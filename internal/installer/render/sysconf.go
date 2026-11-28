@@ -20,8 +20,10 @@ package render
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
+	"github.com/itcmsgr/nftban/internal/installer/detect"
 	"github.com/itcmsgr/nftban/internal/installer/executor"
 	"github.com/itcmsgr/nftban/internal/installer/logging"
 )
@@ -267,16 +269,27 @@ func IntegrateSystemConf(exec executor.Executor, nftConfPath string, dep Include
 	if nftConfPath == "" {
 		return fmt.Errorf("system nftables.conf path is empty")
 	}
+	original := ""
 	if !exec.FileExists(nftConfPath) {
-		log.Warn("system nftables.conf not found at %s — skipping integration", nftConfPath)
-		return nil
+		// openSUSE/SLES ship no file at the path their nftables.service loads, and
+		// the unit is skipped (ConditionPathExists) until one exists. Without it the
+		// Switch phase ended FAILED_NO_FIREWALL on Leap 16.1. Create it holding only
+		// the fenced include; every other distro keeps the skip below unchanged.
+		if nftConfPath != detect.SUSENftConfPath {
+			log.Warn("system nftables.conf not found at %s — skipping integration", nftConfPath)
+			return nil
+		}
+		if err := exec.MkdirAll(filepath.Dir(nftConfPath), 0755); err != nil {
+			return fmt.Errorf("create %s: %w", filepath.Dir(nftConfPath), err)
+		}
+		log.Info("SUSE nftables.service reads %s, which does not exist — creating it with the NFTBan include", nftConfPath)
+	} else {
+		data, err := exec.ReadFile(nftConfPath)
+		if err != nil {
+			return fmt.Errorf("read %s: %w", nftConfPath, err)
+		}
+		original = string(data)
 	}
-
-	data, err := exec.ReadFile(nftConfPath)
-	if err != nil {
-		return fmt.Errorf("read %s: %w", nftConfPath, err)
-	}
-	original := string(data)
 
 	// Normalise: strip any prior nftban lines (collapses accumulated
 	// duplicate legacy comments and removes a previous fenced block), then

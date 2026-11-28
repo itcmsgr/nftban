@@ -2207,7 +2207,7 @@ if [ \$1 -eq 0 ]; then
         fi
         rm -f "\$_tmp" 2>/dev/null || true
     }
-    for nft_conf in /etc/sysconfig/nftables.conf /etc/nftables.conf; do
+    for nft_conf in /etc/sysconfig/nftables.conf /etc/nftables.conf /etc/nftables/rules/main.nft; do
         _nftban_strip_conf_include "\$nft_conf"
     done
 

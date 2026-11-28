@@ -183,9 +183,9 @@ nftban_lifecycle_collect() {
     LF_NFTSVC="$(systemctl is-enabled nftables.service 2>/dev/null || true)"; LF_NFTSVC="${LF_NFTSVC:-UNKNOWN}"
     LF_INCLUDE=UNKNOWN
     local dc=""
-    # NFTBAN_LF_DISTRO_CONFS: test-only override of the two distro locations.
+    # NFTBAN_LF_DISTRO_CONFS: test-only override of the distro locations (EL, Debian, openSUSE).
     local -a _dcs=()
-    IFS=' ' read -r -a _dcs <<<"${NFTBAN_LF_DISTRO_CONFS:-/etc/sysconfig/nftables.conf /etc/nftables.conf}"
+    IFS=' ' read -r -a _dcs <<<"${NFTBAN_LF_DISTRO_CONFS:-/etc/sysconfig/nftables.conf /etc/nftables.conf /etc/nftables/rules/main.nft}"
     for dc in "${_dcs[@]}"; do
         [[ -e "$dc" ]] || continue
         if [[ ! -r "$dc" ]]; then LF_INCLUDE=UNKNOWN; break; fi
