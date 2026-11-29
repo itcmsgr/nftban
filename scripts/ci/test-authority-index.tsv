@@ -459,6 +459,7 @@ version_release_date_authority_test	cli/lib/nftban/tests/version_release_date_au
 vuln_gate_falsifiability_v1235_test	cli/lib/nftban/tests/vuln_gate_falsifiability_v1235_test.sh	security	test	vulnerability-gates	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 watchdog_single_battery_v1229_8_test	cli/lib/nftban/tests/watchdog_single_battery_v1229_8_test.sh	health	test	watchdog-orchestration	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 watchdog_update_swap_race_v1983_test	cli/lib/nftban/tests/watchdog_update_swap_race_v1983_test.sh	update	test	watchdog-update-swap	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+whitelist_baseline_excludes_host_owned_v1238_4_test	cli/lib/nftban/tests/whitelist_baseline_excludes_host_owned_v1238_4_test.sh	whitelist	test	whitelist	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 whitelist_dir_observation_v1228_10_test	cli/lib/nftban/tests/whitelist_dir_observation_v1228_10_test.sh	whitelist	test	whitelist-members	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 whitelist_list_timed_label_v169_test	cli/lib/nftban/tests/whitelist_list_timed_label_v169_test.sh	whitelist	test	whitelist	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 whitelist_ownership_no_accept_v1238_2_test	cli/lib/nftban/tests/whitelist_ownership_no_accept_v1238_2_test.sh	whitelist	test	whitelist	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
