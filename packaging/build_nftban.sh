@@ -2204,6 +2204,11 @@ if [ \$1 -eq 0 ]; then
         ' "\$_f" > "\$_tmp" 2>/dev/null || { rm -f "\$_tmp" 2>/dev/null || true; return 0; }
         if [ -s "\$_tmp" ] || [ ! -s "\$_f" ]; then
             cat "\$_tmp" > "\$_f" 2>/dev/null || true
+        elif [ "\$_f" = /etc/nftables/rules/main.nft ]; then
+            # openSUSE: the installer CREATED this file holding only the fenced include
+            # (the distro ships none). Nothing else is left in it, so remove it; keeping
+            # the include made nftables.service fail ("File not found") after removal.
+            rm -f "\$_f" 2>/dev/null || true
         fi
         rm -f "\$_tmp" 2>/dev/null || true
     }
