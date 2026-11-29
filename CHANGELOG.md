@@ -11,6 +11,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [v1.238.4] - 2026-11-29 — `nftban firewall rebuild` no longer reports DEGRADED for host-owned addresses
+
+v1.238.2 and v1.238.3 were built as drafts and were not published. Release acceptance of v1.238.3 found that every operator rebuild ended DEGRADED. v1.238.4 contains every change listed under v1.238.3, v1.238.2, v1.238.1 and v1.238.0 below, plus this fix.
+
+### Fixed
+
+- **`nftban firewall rebuild` ended with "Final status: DEGRADED (whitelist did not converge)" and exit status 1** (#PENDING-1238-4).
+  - As of v1.238.3, addresses that NFTBan records only because the host owns them are not loaded into the whitelist sets, as intended. The rebuild's convergence check still expected them in the kernel, so it reported failure on every host with such entries. The kernel sets and the protection were correct.
+  - The check now uses the same rule as the set writers: host-owned entries are not part of the expected kernel content. Operator entries, localhost, the admin session and `whitelistme` entries are still checked.
+  - The installer's own result (`INSTALL_STATE`) was not affected.
+
+---
+
 ## [v1.238.3] - 2026-11-28 — SELinux policy module loads on all EL10 hosts
 
 v1.238.2 was built as a draft and was not published. Its release acceptance found that the SELinux policy module did not load on an EL10 host. v1.238.3 contains every change listed under v1.238.2, v1.238.1 and v1.238.0 below, plus this fix.

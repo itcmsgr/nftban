@@ -102,9 +102,18 @@ _nftban_wl_dir_status() {
 }
 
 _nftban_wl_read_baseline() {
-    local fam="$1" f line before_hash ip
+    local fam="$1" f line before_hash ip _wl_base _wl_prev _wl_p
     _nftban_wl_dir_status || return $?
     [[ -d "$_NFTBAN_WHITELIST_CONF_DIR" ]] || return 0
+    # v1.238.4 (REG-REBUILD-WHITELIST-BASELINE-COUNTS-HOST-OWNED-v1238-3): since #1542, addresses
+    # recorded only because the host owns them are NOT loaded into whitelist_ipv4/6 (they keep
+    # self-ban protection through the files). The durable baseline the kernel must match therefore
+    # excludes them, using the SAME classifier as every set writer (lib/nft_ipc.sh). If the
+    # classifier cannot be loaded, they stay counted: a false DEGRADED, never a false success.
+    if ! declare -F nftban_whitelist_line_is_ownership_only >/dev/null 2>&1; then
+        # shellcheck source=/dev/null
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_ipc.sh" >/dev/null 2>&1 || true
+    fi
     for f in "$_NFTBAN_WHITELIST_CONF_DIR"/*.conf; do
         # An unmatched glob is "no files configured" (data). A dangling symlink is
         # a source that exists and cannot be read (error) -- do not skip it silently.
@@ -112,12 +121,19 @@ _nftban_wl_read_baseline() {
         [[ ! -e "$f" && -L "$f" ]] && return $_NFTBAN_WL_RC_UNREADABLE
         [[ -e "$f" && ! -r "$f" ]] && return $_NFTBAN_WL_RC_UNREADABLE
         [[ -e "$f" ]] || continue
+        _wl_base="${f##*/}"; _wl_prev=""
         while IFS= read -r line || [[ -n "$line" ]]; do
+            _wl_p="$_wl_prev"; _wl_prev="$line"
             local trimmed="${line#"${line%%[![:space:]]*}"}"
             [[ -z "$trimmed" ]] && continue
             [[ "${trimmed:0:1}" == "#" ]] && continue
             # Durable baseline = NO EXPIRES_AT marker (session/TTL entries excluded).
             [[ "$line" == *EXPIRES_AT=* ]] && continue
+            # Host-owned only (no INPUT accept since v1.238.3) -> not part of the kernel baseline.
+            if declare -F nftban_whitelist_line_is_ownership_only >/dev/null 2>&1 \
+               && nftban_whitelist_line_is_ownership_only "$_wl_base" "$line" "$_wl_p"; then
+                continue
+            fi
             before_hash="${line%%#*}"
             # shellcheck disable=SC2086
             ip=$(printf '%s' $before_hash | awk '{print $1}')
