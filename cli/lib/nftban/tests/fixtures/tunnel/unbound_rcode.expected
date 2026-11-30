@@ -1,0 +1,6 @@
+192.0.2.20|www.example.com.|A|NOERROR
+192.0.2.25|gone.example.com.|A|NXDOMAIN
+192.0.2.25|gone.example.com.|AAAA|NXDOMAIN
+2001:db8::25|bad.example.net.|TXT|SERVFAIL
+192.0.2.26|noreply.example.org.|A|NOERROR
+192.0.2.27|x9.example.com.|TXT|NXDOMAIN
