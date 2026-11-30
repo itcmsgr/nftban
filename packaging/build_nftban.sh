@@ -1860,17 +1860,6 @@ _nftban_rpmnew_quarantine || true
 # runs BEFORE the installer's validate phase so logretention_policy_ready gates
 # the COMMITTED/DEGRADED verdict. See _nftban_generate_logretention above.
 
-# Install result (fire-and-forget, one-time). v1.238: sent ONLY when the operator set
-# COMMUNITY_STATS_ENABLED=yes (gate inside nftban_send_install_result; default anonymised).
-# Same call in the DEB postinst. Failure is silent and never fails the install.
-# INVARIANT: this is a MINIMAL signal, NOT enrollment. See state-separation invariant.
-if [ -f "/usr/lib/nftban/lib/nftban_pro.sh" ]; then
-    (
-        source "/usr/lib/nftban/lib/nftban_pro.sh" 2>/dev/null || true
-        nftban_send_install_result 2>/dev/null || true
-    ) &
-fi
-
 # D3 (UNINSTALL-PR2): seed operator state ONLY when absent.
 # Runs on install AND upgrade; the -f guard makes upgrade a no-op, so an
 # existing operator file is never overwritten and never renamed. Mirrors
