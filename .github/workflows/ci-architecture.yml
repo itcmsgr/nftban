@@ -1342,8 +1342,11 @@ jobs:
       # generated spec content. el10's rpmbuild failed; el9's tolerated.
       #
       # Scope: packaging/build_nftban.sh, build/generate-*.sh, scripts/*.sh,
-      # scripts/ci/*.sh. Function-context heredocs (usage()) are auto-
-      # detected and allowed to use $(...) at function-call time.
+      # scripts/ci/*.sh and (v1.239, V1239 §1.2) the shipped product shell
+      # code: cli/lib/nftban/**/*.sh (not tests/), cli/sbin/*,
+      # packaging/deb/{preinst,postinst,prerm,postrm}, install/**/*.sh.
+      # Function-context heredocs (usage()) are auto-detected and allowed
+      # to use $(...) at function-call time, except on # / // comment lines.
       # ====================================================================
       - name: "V108 Item 3: heredoc command-substitution safety"
         run: |
