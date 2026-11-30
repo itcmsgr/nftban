@@ -1,0 +1,5 @@
+192.0.2.20|www.example.com.|A|NOERROR
+192.0.2.21|mail.example.net.|MX|NOERROR
+2001:db8::21|v6.example.org.|AAAA|NOERROR
+192.0.2.23|_acme-challenge.www.example.com.|TXT|NOERROR
+192.0.2.24|3f2a.t.example.com.|TXT|NOERROR
