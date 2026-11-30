@@ -256,6 +256,12 @@ export_zabbix() {
         record_export_result "zabbix" "false" "no_transport"
         return 1
     fi
+    # The request JSON is built by jq (Z4, v1.239); never fall back to hand-built JSON.
+    command -v jq >/dev/null 2>&1 || {
+        log_warn "Zabbix: jq is required to build the payload"
+        record_export_result "zabbix" "false" "jq_missing"
+        return 1
+    }
 
     # Create zabbix_sender input file
     local tmp_file
@@ -314,27 +320,42 @@ export_zabbix() {
     }' "$METRICS_CACHE" > "$tmp_file"
 
     # Send to Zabbix via native trapper protocol (nc)
-    local data='{"request":"sender data","data":['
-    local first=true
-    while IFS=' ' read -r host key value; do
-        [[ -z "$key" ]] && continue
-        # Strip outer quotes first (from string values), then escape for JSON
-        value="${value#\"}"   # Remove leading quote
-        value="${value%\"}"   # Remove trailing quote
-        value=$(printf '%s' "$value" | sed 's/\\/\\\\/g; s/"/\\"/g')
-        [[ "$first" != "true" ]] && data+=","
-        data+="{\"host\":\"$host\",\"key\":\"$key\",\"value\":\"$value\"}"
-        first=false
-    done < "$tmp_file"
-    data+=']}'
+    # v1.239 BUG-ZABBIX-PUSH-HOST-AND-CONTROL-CHARS-NOT-JSON-ESCAPED (Z4): the request was
+    # hand-built with only \ and " escaped in the value; host, key and control characters went
+    # in raw, so a quote or \x01 produced invalid JSON. It is now built by jq from typed values
+    # (the export_portal pattern); without jq nothing hand-built is ever sent.
+    local data
+    data=$(jq -Rnc --arg host "$hostname" '
+        {request: "sender data",
+         data: [inputs
+                | ltrimstr($host + " ")
+                | capture("^(?<key>[^ ]*) ?(?<value>.*)$")
+                | select(.key != "")
+                | {host: $host, key: .key,
+                   value: (.value | sub("\\s+$"; "") | ltrimstr("\"") | rtrimstr("\""))}]}' \
+        < "$tmp_file") || {
+        record_export_result "zabbix" "false" "payload_build_failed"
+        log_warn "Zabbix: could not build the request payload"
+        return 1
+    }
 
-    local data_len=${#data}
     local nc_cmd
     nc_cmd=$(command -v ncat || command -v nc)
 
     # Write ZBXD protocol packet to temp file (more reliable than piping)
-    local zabbix_pkt
+    local zabbix_pkt zabbix_body
     zabbix_pkt=$(mktemp)
+    zabbix_body=$(mktemp)
+    # shellcheck disable=SC2064
+    trap "rm -f '$tmp_file' '$zabbix_pkt' '$zabbix_body'" RETURN
+
+    # v1.239 BUG-ZABBIX-PUSH-LENGTH-COUNTS-CHARACTERS-NOT-BYTES (Z2): ${#data} counts
+    # characters under a UTF-8 locale; the header must carry the BYTE length of exactly
+    # the bytes sent, so it is measured on the body file itself.
+    printf '%s' "$data" > "$zabbix_body"
+    local data_len
+    data_len=$(LC_ALL=C wc -c < "$zabbix_body")
+    data_len=${data_len//[[:space:]]/}
 
     # ZBXD protocol: header (5 bytes) + length (8 bytes LE) + data
     printf 'ZBXD\x01' > "$zabbix_pkt"
@@ -344,20 +365,31 @@ export_zabbix() {
     printf "\\x$(printf '%02x' $(((data_len >> 16) & 0xFF)))" >> "$zabbix_pkt"
     printf "\\x$(printf '%02x' $(((data_len >> 24) & 0xFF)))" >> "$zabbix_pkt"
     printf '\x00\x00\x00\x00' >> "$zabbix_pkt"
-    printf '%s' "$data" >> "$zabbix_pkt"
+    cat "$zabbix_body" >> "$zabbix_pkt"
 
     # Send via nc from file (avoids pipeline buffer issues)
     local result
     result=$(timeout "$timeout" "$nc_cmd" "$server" "$port" < "$zabbix_pkt" 2>/dev/null | tr -d '\0') || result=""
-    rm -f "$zabbix_pkt"
 
-    if echo "$result" | grep -q '"response":"success"'; then
-        record_export_result "zabbix" "true"
-        log_info "Zabbix: all metrics sent to $server:$port"
-    else
-        record_export_result "zabbix" "false" "${result:-no_response}"
-        log_warn "Zabbix: send failed - ${result:-no response}"
+    # v1.239 BUG-ZABBIX-PUSH-SUCCESS-IGNORES-FAILED-ITEMS (Z1): Zabbix answers
+    # "response":"success" even when items were rejected (unknown key, wrong type);
+    # the per-item outcome is in info ("processed: N; failed: M; ..."). Success
+    # only when the reply says success AND failed == 0.
+    local re_info='processed: ([0-9]+); failed: ([0-9]+)'
+    if [[ "$result" == *'"response":"success"'* ]] && [[ "$result" =~ $re_info ]]; then
+        local z_processed="${BASH_REMATCH[1]}" z_failed="${BASH_REMATCH[2]}"
+        if (( z_failed == 0 )); then
+            record_export_result "zabbix" "true"
+            log_info "Zabbix: all metrics sent to $server:$port (processed: $z_processed)"
+            return 0
+        fi
+        record_export_result "zabbix" "false" "partial: processed=$z_processed failed=$z_failed"
+        log_warn "Zabbix accepted $z_processed, rejected $z_failed items ($server:$port)"
+        return 1
     fi
+    record_export_result "zabbix" "false" "${result:-no_response}"
+    log_warn "Zabbix: send failed - ${result:-no response}"
+    return 1
 }
 
 # =============================================================================
