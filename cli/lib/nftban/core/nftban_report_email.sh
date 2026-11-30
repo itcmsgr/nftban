@@ -254,8 +254,11 @@ nftban_report_email_generate() {
         local tomorrow
         tomorrow=$(date -d 'tomorrow' '+%Y-%m-%d')
         # Only count BANNED entries (not UNBANNED), with proper date range
+        # v1.239 BUG-STATS-BOTSCAN-BANS-COUNTED-AS-PORTSCAN: PortScan = exact source names
+        # (portscan, portscan-*, legacy aliases scan/port-scan); botscan/botscan-campaign
+        # are HTTP bot scanning and are no longer counted as PortScan.
         bans_login=$(awk -F'|' -v since="$yesterday" -v until="$tomorrow" '$1 >= since && $1 < until && $6 == "BANNED" && $3 ~ /login|ssh|auth/ {count++} END {print count+0}' "$ban_log")
-        bans_portscan=$(awk -F'|' -v since="$yesterday" -v until="$tomorrow" '$1 >= since && $1 < until && $6 == "BANNED" && $3 ~ /portscan|scan/ {count++} END {print count+0}' "$ban_log")
+        bans_portscan=$(awk -F'|' -v since="$yesterday" -v until="$tomorrow" '$1 >= since && $1 < until && $6 == "BANNED" && ($3 == "portscan" || $3 ~ /^portscan-/ || $3 == "scan" || $3 == "port-scan") {count++} END {print count+0}' "$ban_log")
         bans_ddos=$(awk -F'|' -v since="$yesterday" -v until="$tomorrow" '$1 >= since && $1 < until && $6 == "BANNED" && $3 ~ /ddos|flood/ {count++} END {print count+0}' "$ban_log")
         manual_bans=$(awk -F'|' -v since="$yesterday" -v until="$tomorrow" '$1 >= since && $1 < until && $6 == "BANNED" && $3 == "manual" {count++} END {print count+0}' "$ban_log")
         # Strip non-digits and ensure defaults

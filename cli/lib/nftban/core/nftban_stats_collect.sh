@@ -398,7 +398,11 @@ nftban_stats_ban_sources() {
     BEGIN {login=0; portscan=0; ddos=0; manual=0; feeds=0; suricata=0}
     $1 >= since && $1 <= until && $6 == "BANNED" {
         if ($3 ~ /login|ssh|auth|fail2ban/) login++
-        else if ($3 ~ /portscan|scan/) portscan++
+        # v1.239 BUG-STATS-BOTSCAN-BANS-COUNTED-AS-PORTSCAN: exact source names only.
+        # The old /portscan|scan/ also matched botscan and botscan-campaign (HTTP bot
+        # scanning, not port scanning). Writers emit "portscan" (internal/banlog
+        # SourcePortscan); "scan"/"port-scan" are the aliases banlog normalizes.
+        else if ($3 == "portscan" || $3 ~ /^portscan-/ || $3 == "scan" || $3 == "port-scan") portscan++
         else if ($3 ~ /ddos|flood|synflood/) ddos++
         else if ($3 == "manual" || $3 == "user") manual++
         else if ($3 ~ /feed/) feeds++
