@@ -146,7 +146,7 @@ _maint_table_absent_confirmed() {
 # =============================================================================
 # NOTE: Locking is handled by systemd via flock (see nftban-maintenance.service)
 # The flock command wraps this script: flock -n /run/nftban-writers/maintenance.lock
-# (v1.238; plus the v1.237 path /run/nftban/maintenance.lock for one release).
+# (v1.238; v1.239: the only maintenance lock, the old /run/nftban copy is no longer taken).
 # This means systemd creates the lock file BEFORE the script runs.
 # DO NOT add internal lock checks here - they conflict with flock and cause
 # "Maintenance already running (lock exists)" false positives.
