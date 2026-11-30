@@ -156,13 +156,15 @@ listrun(){  # <status json> <abuseipdb ENABLED>
         eval "$1"; nftban_feeds_list' _ "$lfns" 2>&1
 }
 out=$(listrun "$NOTSEL" false)
-grep -A2 -F 'ABUSEIPDB' <<<"$out" | grep -qF "API key: absent" && ok "not selected: key state on the row" || no "key state" "$out"
-grep -A2 -F 'ABUSEIPDB' <<<"$out" | grep -qF "→ run: sudo nftban feeds abuseipdb setup" && ok "not selected: the setup command" || no "setup hint"
+_hint=$(grep -A3 -F 'ABUSEIPDB' <<<"$out")
+[[ "$_hint" == *"API key: absent"* ]] && ok "not selected: key state on the row" || no "key state" "$out"
+[[ "$_hint" == *"→ Ask your server administrator to run"* && "$_hint" == *"nftban feeds abuseipdb setup."* ]] && ok "not selected: the setup step for the administrator" || no "setup hint" "$_hint"
+[[ "$out" != *"sudo"* ]] && ok "no sudo hint (owner wording 2026-11-30)" || no "sudo still shown"
 out=$(listrun "$ENFORCED" true)
 [[ "$out" != *"(deferred)"* ]] && ok "fresh feed not labelled (deferred)" || no "(deferred) shown"
 [[ "$out" == *"last 11-29 10:00 · next allowed request 11-29 16:00"* && "$out" == *"scheduled 11-30 03:20 UTC"* ]] \
     && ok "next allowed request + scheduled shown" || no "next allowed/scheduled" "$out"
-[[ "$out" != *"→ run: sudo nftban feeds abuseipdb setup"* ]] && ok "selected: no setup hint" || no "hint on a selected feed"
+[[ "$out" != *"Ask your server administrator to run"* ]] && ok "selected: no setup hint" || no "hint on a selected feed"
 
 echo "=== 7. update right after enable ==="
 rc=0; out=$(run ok "$ENFORCED" deferred true 0 update) || rc=$?

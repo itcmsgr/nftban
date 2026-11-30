@@ -503,7 +503,8 @@ nftban_feeds_list() {
                     _ab_cred=$(jq -r '.feeds[]? | select(.feed == "abuseipdb") | .credential // empty' <<<"$_fs_json" 2>/dev/null) || _ab_cred=""
                 fi
                 printf "│      %-52s │\n" "API key: ${_ab_cred:-unknown (nftban feeds abuseipdb key status)}"
-                printf "│      %-52s │\n" "→ run: sudo nftban feeds abuseipdb setup"
+                printf "│      %-52s │\n" "→ Ask your server administrator to run"
+                printf "│      %-52s │\n" "  nftban feeds abuseipdb setup."
             fi
         done
 
