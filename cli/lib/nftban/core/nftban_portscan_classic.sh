@@ -706,18 +706,21 @@ _nftban_portscan_classic_line_epoch() {
 #   journald -> --after-cursor / --show-cursor (the LoginMon model,
 #               core/nftban_login_classic.sh)
 #
-# ⚠ COMMIT SEMANTICS DIFFER BETWEEN THE TWO — stated plainly rather than
-# papered over:
+# COMMIT SEMANTICS — BOTH SOURCES AT-LEAST-ONCE (v1.239,
+# BUG-PORTSCAN-CLASSIC-OFFSET-COMMITTED-BEFORE-PROCESSING):
 #
-#   FILE     = AT-MOST-ONCE. nftban_http_read_incremental persists the new
-#              offset immediately after writing bytes to stdout and before the
-#              consumer has finished reading them. PortScan inherits that
-#              established behaviour unchanged; it is what BotScan already
-#              relies on. A crash mid-batch loses that batch.
-#   JOURNALD = AT-LEAST-ONCE. This module owns that code, so the cursor is
-#              committed ONLY after the batch has passed through the processing
-#              loop. Advancing first would trade replay for permanently skipped
-#              records, which is the worse failure.
+#   FILE     = the shared reader STAGES the new offset (NFTBAN_HTTP_CURSOR_PENDING)
+#              instead of persisting it while the consumer is still reading;
+#              _nftban_portscan_classic_file_commit moves it into place.
+#              (Before v1.239 the offset was persisted right after the read, so an
+#              aborted cycle lost its batch: EL9 enforcing, pre-#1534.)
+#   JOURNALD = the batch-end cursor is committed by _nftban_portscan_classic_journal_commit.
+#
+#   Both commits run at the END of nftban_portscan_classic_process_logs, after
+#   the line loop, the analysis (bans) and save_state. A cycle that aborts before
+#   that point re-reads the same batch next cycle: replay, never loss. A replayed
+#   batch does not ban twice: every successful ban is persisted (save_state)
+#   immediately, and analyze_all skips an address already recorded as BLOCKED.
 : "${PORTSCAN_CLASSIC_CURSOR_ENABLED:=true}"
 : "${PORTSCAN_CLASSIC_CURSOR_DIR:=${NFTBAN_DATA_DIR:-/var/lib/nftban}/portscan/log-cursors}"
 : "${PORTSCAN_CLASSIC_CURSOR_MAX_BYTES:=1048576}"
@@ -795,6 +798,11 @@ _nftban_portscan_classic_read_file_source() {
        && type -t nftban_http_read_incremental &>/dev/null; then
         if mkdir -p "$PORTSCAN_CLASSIC_CURSOR_DIR" 2>/dev/null; then
             _nftban_portscan_classic_warn_backlog "$f"
+            # v1.239: the new offset is STAGED, not persisted; it is committed only
+            # after this batch has been processed (_nftban_portscan_classic_file_commit).
+            # A staged offset left by an aborted cycle is never committed.
+            rm -f "${PORTSCAN_CLASSIC_CURSOR_DIR}/file.pending" 2>/dev/null || true
+            NFTBAN_HTTP_CURSOR_PENDING="${PORTSCAN_CLASSIC_CURSOR_DIR}/file.pending" \
             NFTBAN_HTTP_LOG_OFFSET_DIR="$PORTSCAN_CLASSIC_CURSOR_DIR" \
             NFTBAN_HTTP_LOG_MAX_BYTES="$PORTSCAN_CLASSIC_CURSOR_MAX_BYTES" \
             nftban_http_read_incremental "$f"
@@ -866,6 +874,31 @@ _nftban_portscan_classic_journal_commit() {
     return 0
 }
 
+# v1.239 (BUG-PORTSCAN-CLASSIC-OFFSET-COMMITTED-BEFORE-PROCESSING): commit the
+# file offset the shared reader STAGED for this batch. Called ONLY after the batch
+# has been processed. No staged offset (cursor disabled, degraded read, stat
+# failure) = nothing to commit. A staged entry that does not name a cursor in
+# PortScan's own cursor dir, or carries no inode:offset, is discarded with a WARN.
+_nftban_portscan_classic_file_commit() {
+    [[ "${PORTSCAN_CLASSIC_CURSOR_ENABLED:-true}" == "true" ]] || return 0
+    local pending="${PORTSCAN_CLASSIC_CURSOR_DIR}/file.pending" statefile="" value=""
+    [[ -r "$pending" ]] || return 0
+    IFS=$'\t' read -r statefile value < "$pending" 2>/dev/null || true
+    rm -f "$pending" 2>/dev/null || true
+    if [[ "$statefile" != "${PORTSCAN_CLASSIC_CURSOR_DIR}/"* || "$statefile" == *"/../"* \
+          || ! "$value" =~ ^[0-9]+:[0-9]+$ ]]; then
+        _nftban_portscan_classic_log "WARN" "staged file cursor malformed — not committed; next cycle re-reads this batch (replay, not loss)"
+        return 0
+    fi
+    if printf '%s\n' "$value" > "${statefile}.tmp" 2>/dev/null \
+       && mv -f "${statefile}.tmp" "$statefile" 2>/dev/null; then
+        return 0
+    fi
+    rm -f "${statefile}.tmp" 2>/dev/null || true
+    _nftban_portscan_classic_log "WARN" "file cursor commit failed — next cycle re-reads this batch (replay, not loss)"
+    return 0
+}
+
 nftban_portscan_classic_process_logs() {
     # BUGFIX v1.78.1: Self-initialize config before using variables
     # Invariant: No module function may assume config is loaded by its caller
@@ -917,6 +950,8 @@ nftban_portscan_classic_process_logs() {
     # Escape regex metacharacters in log prefixes for safe use in grep -E
     # This prevents injection attacks if config values contain special characters
     local log_prefix_escaped log_prefix_legacy_escaped
+    # Journal batch file + its end cursor (set by the journal branch; committed at the end).
+    local _ps_jbatch="" _ps_jcursor=""
     log_prefix_escaped=$(printf '%s' "$log_prefix" | sed 's/[][\.|$(){}?+*^]/\\&/g')
     log_prefix_legacy_escaped=$(printf '%s' "$log_prefix_legacy" | sed 's/[][\.|$(){}?+*^]/\\&/g')
 
@@ -926,7 +961,6 @@ nftban_portscan_classic_process_logs() {
     if [[ "$log_source" == "journalctl" ]]; then
         # Use journalctl for kernel logs on systemd systems
         _nftban_portscan_classic_log "DEBUG" "Reading from journalctl (kernel logs)"
-        local _ps_jbatch _ps_jcursor=""
         # v1.238.1: this runs every detection cycle inside nftband (nftband_t, PrivateTmp), which may
         # not create in /tmp — batch in the labelled runtime dir (lib/nft_probe.sh _nftban_probe_capture_dir).
         if ! declare -F _nftban_probe_capture_dir >/dev/null 2>&1 \
@@ -996,11 +1030,9 @@ nftban_portscan_classic_process_logs() {
         # matches. Bracing keeps the cap on the match path, as the file branch does.
         done < <({ _nftban_portscan_classic_journal_stream "$_ps_jbatch" "$time_window"; } | { tail -5000 || true; } | { grep -E -- "${log_prefix_escaped}|${log_prefix_legacy_escaped}" 2>/dev/null || true; } | { tail -1000 || true; })
 
-        # COMMIT-AFTER-PROCESSING. Reaching this point means the loop drained
-        # without aborting the function, so the cursor may advance. Advancing
-        # before this would convert replay into permanently skipped records.
-        _nftban_portscan_classic_journal_commit "$_ps_jcursor"
-        [[ -n "$_ps_jbatch" ]] && rm -f "$_ps_jbatch" 2>/dev/null || true
+        # v1.239: the cursor is committed at the END of this function (after the
+        # analysis and save_state), not here: an abort in the analysis would
+        # otherwise skip this batch for good.
     else
         # grep returns 1 when no matches found - use || true to handle this
         _nftban_portscan_classic_log "DEBUG" "Reading from file: $log_source"
@@ -1071,6 +1103,18 @@ nftban_portscan_classic_process_logs() {
 
     # Save state for progressive banning persistence
     nftban_portscan_classic_save_state
+
+    # v1.239 COMMIT-AFTER-PROCESSING (BUG-PORTSCAN-CLASSIC-OFFSET-COMMITTED-BEFORE-PROCESSING).
+    # Reaching this point means the batch was read, recorded, analysed (bans) and the
+    # state saved, so the read position may advance. Before v1.239 the file offset was
+    # persisted by the reader itself and the journal cursor before the analysis, so an
+    # aborted cycle lost its batch. Advancing any earlier converts replay into loss.
+    if [[ "$log_source" == "journalctl" ]]; then
+        _nftban_portscan_classic_journal_commit "$_ps_jcursor"
+        if [[ -n "$_ps_jbatch" ]]; then rm -f "$_ps_jbatch" 2>/dev/null || true; fi
+    else
+        _nftban_portscan_classic_file_commit
+    fi
 
     return 0
 }
@@ -1677,6 +1721,12 @@ nftban_portscan_classic_block_ip() {
     else
         _PORTSCAN_CLASSIC_IP_BLOCKED["$ip"]=$(date +%s)
     fi
+    # v1.239 (BUG-PORTSCAN-CLASSIC-OFFSET-COMMITTED-BEFORE-PROCESSING): persist the ban
+    # NOW, not only at the end of the cycle. The read position is committed after the
+    # cycle, so an abort after this point replays the batch; the persisted BLOCKED
+    # entry is what stops the replay from banning this address a second time.
+    nftban_portscan_classic_save_state 2>/dev/null \
+        || _nftban_portscan_classic_log "WARN" "state not saved after banning ${ip}; a replayed batch may ban it again"
 
     _nftban_portscan_classic_log "INFO" "Blocked ${ip} for ${duration}s (${scan_type} scan)"
 

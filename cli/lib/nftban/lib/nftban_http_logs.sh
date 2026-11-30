@@ -853,6 +853,15 @@ nftban_http_read_incremental() {
         fi
         new_off="$size"
     fi
+    # v1.239 (BUG-PORTSCAN-CLASSIC-OFFSET-COMMITTED-BEFORE-PROCESSING): a caller that may only
+    # advance AFTER it has processed the bytes (PortScan) names a staging file in
+    # NFTBAN_HTTP_CURSOR_PENDING. The new offset is staged there as "<statefile><TAB><inode>:<offset>"
+    # and the caller moves it into place once the batch is processed; an aborted batch is then
+    # re-read, never lost. Unset (every other caller): unchanged, persisted here.
+    if [[ -n "${NFTBAN_HTTP_CURSOR_PENDING:-}" ]]; then
+        printf '%s\t%s:%s\n' "$statefile" "$inode" "$new_off" > "${NFTBAN_HTTP_CURSOR_PENDING}" 2>/dev/null || true
+        return 0
+    fi
     # Persist new offset (atomic-ish).
     printf '%s:%s\n' "$inode" "$new_off" > "${statefile}.tmp" 2>/dev/null && mv -f "${statefile}.tmp" "$statefile" 2>/dev/null
     return 0
