@@ -175,7 +175,7 @@ for kind in file journal; do
     B="H1_PARTIAL_$kind"; setup_arm "$B" "$kind"; two_scanners > "$WORK/$B/kern.log"
     cycle "$B" abort_at_2
     [[ "$(rc_of "$B")" == "137" ]] && ok "cycle 1 banned one scanner, then aborted (rc 137, injected)" || no "abort not injected" "rc=$(rc_of "$B")"
-    first=$(sed -n 's/^BAN \([^ ]*\) .*/\1/p' "$WORK/$B/ban.witness" 2>/dev/null | head -1)
+    first=$(awk '$1 == "BAN" { print $2; exit }' "$WORK/$B/ban.witness" 2>/dev/null) || first=""
     cycle "$B" ok
     b21=$(bans_of "$B" 203.0.113.21); b22=$(bans_of "$B" 203.0.113.22)
     if [[ "$b21" == 1 && "$b22" == 1 ]]; then
@@ -205,7 +205,7 @@ for kind in file journal; do
     cycle "$C" refuse_at_1
     [[ "$(rc_of "$C")" == "0" ]] && ok "the classic run completed (rc 0)" \
         || no "the cycle ABORTED on the refused ban" "rc=$(rc_of "$C")"
-    refused=$(sed -n 's/^REFUSED \([^ ]*\)$/\1/p' "$WORK/$C/ban.witness" 2>/dev/null | head -1)
+    refused=$(awk '$1 == "REFUSED" { print $2; exit }' "$WORK/$C/ban.witness" 2>/dev/null) || refused=""
     other=203.0.113.22; [[ "$refused" == "$other" ]] && other=203.0.113.21
     [[ -n "$refused" ]] && ok "one ban was refused (injected: $refused)" || no "no refusal injected" "$(cat "$WORK/$C/ban.witness" 2>/dev/null)"
     [[ "$(bans_of "$C" "$other")" == 1 ]] && ok "the other scanner ($other) was still banned in the same cycle" \
@@ -366,7 +366,7 @@ rd() {
 }
 out1=$(rd)
 [[ "$out1" != *"DPT=4" && "$out1" != *"DPT=4"$'\n'* ]] && ok "read 1: the partial line (DPT=4…) is not emitted" \
-    || no "read 1 handed over a half-written line" "$(printf '%s\n' "$out1" | tail -1)"
+    || no "read 1 handed over a half-written line" "${out1##*$'\n'}"
 printf '%s\n' "${full#*DPT=4}" >> "$P/kern.log"     # the writer completes the line: "43 WINDOW=…"
 out2=$(rd)
 n443=$(printf '%s\n' "$out2" | grep -c 'DPT=443 ') || n443=0
