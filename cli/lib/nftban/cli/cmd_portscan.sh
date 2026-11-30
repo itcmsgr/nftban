@@ -256,7 +256,7 @@ _nftban_portscan_stats_json() {
     if [[ ! -e "$ban_log" ]]; then
         reason="ban log not found: $ban_log"
     elif [[ ! -r "$ban_log" ]]; then
-        reason="ban log not readable: $ban_log (run as root)"
+        reason="ban log not readable: $ban_log (read access requires nftban group membership)"
     elif [[ -z "$cutoff" ]]; then
         reason="cannot compute the 24-hour cutoff (date -d not supported)"
     else
