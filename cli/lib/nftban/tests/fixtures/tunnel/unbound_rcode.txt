@@ -1,0 +1,11 @@
+[1795960801] unbound[1234:0] info: 192.0.2.20 www.example.com. A IN
+[1795960801] unbound[1234:0] info: 192.0.2.20 www.example.com. A IN NOERROR 0.012000 0 60
+[1795960802] unbound[1234:0] info: 192.0.2.25 gone.example.com. A IN
+[1795960802] unbound[1234:0] info: 192.0.2.25 gone.example.com. AAAA IN
+[1795960802] unbound[1234:0] info: 192.0.2.25 gone.example.com. AAAA IN NXDOMAIN 0.020000 0 110
+[1795960802] unbound[1234:0] info: 192.0.2.25 gone.example.com. A IN NXDOMAIN 0.021000 0 110
+[1795960803] unbound[1234:0] info: 2001:db8::25 bad.example.net. TXT IN
+[1795960803] unbound[1234:0] info: 2001:db8::25 bad.example.net. TXT IN SERVFAIL 1.500000 0 40
+[1795960804] unbound[1234:0] info: 192.0.2.26 noreply.example.org. A IN
+Nov 30 10:00:05 resolver1 unbound: [1234:0] info: 192.0.2.27 x9.example.com. TXT IN
+Nov 30 10:00:05 resolver1 unbound: [1234:0] info: 192.0.2.27 x9.example.com. TXT IN NXDOMAIN 0.000000 1 98
