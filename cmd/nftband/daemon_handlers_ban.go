@@ -467,8 +467,14 @@ func (d *Daemon) setPermanentBanMetrics(r cleanupReport) {
 type daemonCleanupKernel struct{ d *Daemon }
 
 func (k daemonCleanupKernel) Unban(ip string) error {
-	if _, err := k.d.backend.Unban(k.d.ctx, nftbackend.UnbanRequest{IP: ip}); err != nil {
+	result, err := k.d.backend.Unban(k.d.ctx, nftbackend.UnbanRequest{IP: ip})
+	if err != nil {
 		return err
+	}
+	// v1.239: count only a real removal (same rule as the manual unban); "not in the set"
+	// (Removed=false) is not an unban and must not move the counters.
+	if !result.Removed {
+		return nil
 	}
 	family := "ipv4"
 	if strings.Contains(ip, ":") {
