@@ -378,7 +378,7 @@ EOF
                     # THEN: conservatively remove the OLD port from BOTH sets,
                     # only if it is no longer a listener and not the active session.
                     if [[ -n "$OLD_SSH_PORT" ]]; then
-                        local _active_ssh_port="${SSH_CLIENT##* }" _old_still_listener=0 _u
+                        local _active_ssh_port="${SSH_CLIENT:-}"; _active_ssh_port="${_active_ssh_port##* }"; local _old_still_listener=0 _u
                         for _u in "${SSH_PORTS[@]}"; do
                             if [[ "$_u" == "$OLD_SSH_PORT" ]]; then _old_still_listener=1; break; fi
                         done
