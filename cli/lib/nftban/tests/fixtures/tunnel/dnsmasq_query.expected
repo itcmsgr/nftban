@@ -1,0 +1,4 @@
+192.0.2.30|www.example.com|A|NOERROR
+2001:db8::30|v6.example.org|AAAA|NOERROR
+192.0.2.31|selector1._domainkey.example.net|TXT|NOERROR
+192.0.2.35|svcb.example.com|type=65|NOERROR

@@ -56,7 +56,7 @@ func init() {
 //  1. Socket activation (systemd): uses pre-created socket from nftband.socket
 //  2. Manual start: creates socket directly (for testing/development)
 func (d *Daemon) startSocket() error {
-	socketPath := getSocketPath()
+	socketPath := daemonSocketPath()
 
 	// Accept-loop serving acknowledgment (closed by acceptSocketConnections when
 	// the loop reaches its serving state). Lets us mark ipc_accepting only when the
@@ -87,8 +87,17 @@ func (d *Daemon) startSocket() error {
 	// Manual start - create socket ourselves (for testing/development)
 	log.Printf("No systemd socket, creating socket manually at %s", socketPath)
 
-	// Remove stale socket
-	os.Remove(socketPath)
+	// v1.239: remove the socket file only when it is proven stale (no listener).
+	// A live owner (running nftband or the nftband.socket unit) → refuse, untouched.
+	stale, err := checkSocketPathFree(socketPath)
+	if err != nil {
+		return err
+	}
+	if stale {
+		if rerr := os.Remove(socketPath); rerr != nil && !os.IsNotExist(rerr) {
+			return fmt.Errorf("remove stale socket %s: %w", socketPath, rerr)
+		}
+	}
 
 	ln, err := net.Listen("unix", socketPath)
 	if err != nil {
@@ -111,6 +120,49 @@ func (d *Daemon) startSocket() error {
 
 	// Handle connections
 	return d.launchAcceptAndWait()
+}
+
+// daemonSocketPath resolves the control socket path (package var so tests can
+// point it at a temp dir; production is getSocketPath).
+var daemonSocketPath = getSocketPath
+
+// socketOwnerProbeTimeout bounds the connect test that proves a socket is stale.
+const socketOwnerProbeTimeout = 2 * time.Second
+
+// checkSocketPathFree decides whether this process may bind socketPath.
+//
+// v1.239 (BUG-DOWNGRADE-OLD-BINARY-IGNORES-AUTHORITY-CHECK-SECOND-DAEMON-DELETES-SOCKET):
+// a second nftband (manual start, or a start while the service runs) used to
+// unlink the live daemon's socket unconditionally and bind its own, whose close
+// at exit then removed the path: the live daemon kept running with no IPC.
+// Now the path is a connect test first:
+//   - connect succeeds    → a live listener owns it: error, file untouched
+//   - ENOENT              → free (stale=false)
+//   - ECONNREFUSED        → a socket file with no listener: stale=true (caller removes)
+//   - anything else       → cannot prove stale: error, file untouched (fail closed)
+func checkSocketPathFree(socketPath string) (stale bool, err error) {
+	conn, derr := net.DialTimeout("unix", socketPath, socketOwnerProbeTimeout)
+	if derr == nil {
+		_ = conn.Close()
+		return false, fmt.Errorf("refusing to start: %s is served by a live listener "+
+			"(a running nftband or the nftband.socket unit); a second nftband must not "+
+			"replace it, the live socket is left untouched", socketPath)
+	}
+	switch {
+	case errors.Is(derr, unix.ENOENT):
+		return false, nil
+	case errors.Is(derr, unix.ECONNREFUSED):
+		return true, nil
+	default:
+		return false, fmt.Errorf("refusing to start: cannot prove %s is stale (%v); "+
+			"the socket is left untouched", socketPath, derr)
+	}
+}
+
+// socketActivated reports whether systemd passed this process its listening
+// socket (LISTEN_PID/LISTEN_FDS). Read before activation.Listeners() unsets them.
+func socketActivated() bool {
+	return os.Getenv("LISTEN_PID") == strconv.Itoa(os.Getpid()) && os.Getenv("LISTEN_FDS") != ""
 }
 
 // acceptReadyTimeout bounds how long startSocket waits for the accept loop to reach
