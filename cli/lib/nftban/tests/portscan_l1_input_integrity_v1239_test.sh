@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-11-30"
-# meta:description="v1.239 PortScan classic L1 input integrity. Drives the REAL classic cycle (nftban_portscan_classic_run over a fixture kernel log; file and journald sources) in fresh bash processes under set -Eeuo pipefail and the strict.sh IFS; only side effects are stubbed (ban -> witness file, journalctl honouring --after-cursor, nft/logger shims). H1 BUG-PORTSCAN-CLASSIC-OFFSET-COMMITTED-BEFORE-PROCESSING: a cycle aborted during the analysis does not advance the read position (file offset or journal cursor), the next cycle replays the batch and bans, a replay after a partly completed batch does not ban an already-banned address twice, and a later cycle with no new records reads nothing. H2 BUG-PORTSCAN-CYCLE-STOPS-AFTER-A-FAILED-BAN: a refused ban does not abort the cycle, the other detection in the same batch is still banned, the refusal is logged (PORTSCAN_BAN_FAILED) and not recorded as blocked, and nftban_portscan_run still runs every source and returns rc 1. H3 BUG-PORTSCAN-CLASSIC-INPUT-WINDOW-COUNTS-FOREIGN-LINES: PortScan lines followed by 6000 foreign kernel lines are all processed (the bound counts matching lines), and a batch over the matching-line bound reports PORTSCAN_INPUT_SKIPPED with the count. H4a BUG-PORTSCAN-CLASSIC-PREFERS-RSYSLOG-FILE-OVER-JOURNAL: USE_JOURNALCTL=auto with the shipped LOG_FILE reads the kernel journal, the effective source is reported once (PORTSCAN_INPUT_SOURCE), an operator-named LOG_FILE and USE_JOURNALCTL=false are honoured. H4b BUG-PORTSCAN-AGGREGATE-JOURNAL-FIRST-IGNORES-FILE-WHEN-PARTIAL: the stealth aggregate merges journal and file records (per record the higher count), so a partly filled journal does not hide file records, overlap is not counted twice, identical records from distinct packets are kept, and per-source counts are logged. In-memory unit test with reserved documentation IPs only; no traffic, no firewall change."
+# meta:description="v1.239 PortScan classic L1 input integrity. Drives the REAL classic cycle (nftban_portscan_classic_run over a fixture kernel log; file and journald sources) in fresh bash processes under set -Eeuo pipefail and the strict.sh IFS; only side effects are stubbed (ban -> witness file, journalctl honouring --after-cursor, nft/logger shims). H1 BUG-PORTSCAN-CLASSIC-OFFSET-COMMITTED-BEFORE-PROCESSING: a cycle aborted during the analysis does not advance the read position (file offset or journal cursor), the next cycle replays the batch and bans, a replay after a partly completed batch does not ban an already-banned address twice, and a later cycle with no new records reads nothing. H2 BUG-PORTSCAN-CYCLE-STOPS-AFTER-A-FAILED-BAN: a refused ban does not abort the cycle, the other detection in the same batch is still banned, the refusal is logged (PORTSCAN_BAN_FAILED) and not recorded as blocked, and nftban_portscan_run still runs every source and returns rc 1. H3 BUG-PORTSCAN-CLASSIC-INPUT-WINDOW-COUNTS-FOREIGN-LINES: PortScan lines followed by 6000 foreign kernel lines are all processed (the bound counts matching lines), and a batch over the matching-line bound reports PORTSCAN_INPUT_SKIPPED with the count. H4a BUG-PORTSCAN-CLASSIC-PREFERS-RSYSLOG-FILE-OVER-JOURNAL: USE_JOURNALCTL=auto with the shipped LOG_FILE reads the kernel journal, the effective source is reported once (PORTSCAN_INPUT_SOURCE), an operator-named LOG_FILE and USE_JOURNALCTL=false are honoured. H4b BUG-PORTSCAN-AGGREGATE-JOURNAL-FIRST-IGNORES-FILE-WHEN-PARTIAL: the stealth aggregate merges journal and file records (per record the higher count), so a partly filled journal does not hide file records, overlap is not counted twice, identical records from distinct packets are kept, and per-source counts are logged. H5 P12-W01 (PortScan file input): a half-written last line is not emitted and arrives whole on the next read. In-memory unit test with reserved documentation IPs only; no traffic, no firewall change."
 # meta:input="cli/lib/nftban/core/nftban_portscan_classic.sh,cli/lib/nftban/lib/nftban_http_logs.sh,cli/lib/nftban/lib/strict.sh,etc/nftban/conf.d/portscan/classic.conf"
 # meta:output="Pass/fail assertions on stdout; exit 0 on all-pass"
 # meta:depends="bash,date,grep,mktemp,tail,sed,wc"
@@ -349,6 +349,30 @@ m=$(NFTBAN_LIB_DIR="$LIB_DIR" NFTBAN_LOG_DIR="$WORK/agg-merge-log" SUBJECT="$SUB
     _nftban_portscan_agg_merge "$J" "$F"' 2>/dev/null | grep -c 'ts=') || m=0
 [[ "$m" == 3 ]] && ok "journal x2 + file x3 of one record -> 3 (the higher count), not 1 and not 5" \
     || no "multiset merge wrong" "got $m"
+
+# ---------------------------------------------------------------------------
+# H5  P12-W01 (shared reader partial lines), PortScan file input
+# ---------------------------------------------------------------------------
+echo; echo "[H5] a half-written last line is not handed over; it is read whole next cycle"
+P="$WORK/H5"; mkdir -p "$P/cur"
+NOW=$(date +%s)
+full=$(kline 5 203.0.113.50 443)
+{ kline 6 203.0.113.50 21; kline 6 203.0.113.50 22; printf '%s' "${full%%DPT=443*}DPT=4"; } > "$P/kern.log"
+rd() {
+    NFTBAN_LIB_DIR="$LIB_DIR" NFTBAN_LOG_DIR="$P" PORTSCAN_CLASSIC_CURSOR_DIR="$P/cur" SUBJECT="$SUBJECT" F="$P/kern.log" bash -c '
+        source "$SUBJECT" >/dev/null 2>&1 || exit 9
+        _nftban_portscan_classic_read_file_source "$F"
+        if declare -F _nftban_portscan_classic_file_commit >/dev/null; then _nftban_portscan_classic_file_commit; fi' 2>/dev/null
+}
+out1=$(rd)
+[[ "$out1" != *"DPT=4" && "$out1" != *"DPT=4"$'\n'* ]] && ok "read 1: the partial line (DPT=4…) is not emitted" \
+    || no "read 1 handed over a half-written line" "$(printf '%s\n' "$out1" | tail -1)"
+printf '%s\n' "${full#*DPT=4}" >> "$P/kern.log"     # the writer completes the line: "43 WINDOW=…"
+out2=$(rd)
+n443=$(printf '%s\n' "$out2" | grep -c 'DPT=443 ') || n443=0
+frag=$(printf '%s\n' "$out2" | grep -c '^43 ') || frag=0
+[[ "$n443" == 1 && "$frag" == 0 ]] && ok "read 2: the completed line arrives whole (DPT=443), no fragment" \
+    || no "the line was split across reads" "whole=$n443 fragment=$frag"
 
 echo
 echo "RESULTS: PASS=$PASS FAIL=$FAIL"

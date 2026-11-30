@@ -843,15 +843,33 @@ nftban_http_read_incremental() {
             echo "[http-logs] tail read skipped ${_skipped} B of backlog in ${file} (cursor ${start} -> record start ${_aligned}); records in that range are NOT read" >&2
             start="$_aligned"
         fi
+        new_off="$size"
         if [[ "$size" -gt "$start" ]]; then
             # P0-A: identical pipeline SHAPE as the forward branch, so identical
             # exposure. Fixed by shape identity; the collector path that uses this
             # branch needs its own verification before it is called proven.
             _rd_want=$(( size - start ))
             [[ "$_rd_want" -gt "${NFTBAN_HTTP_LOG_MAX_BYTES}" ]] && _rd_want="${NFTBAN_HTTP_LOG_MAX_BYTES}"
-            nftban_http_bounded_read "$file" "$start" "$_rd_want" "${statefile}.rd" || return 1
+            if [[ "${NFTBAN_HTTP_COMPLETE_RECORDS_ONLY:-false}" == "true" ]]; then
+                # v1.239 (P12-W01, PortScan input): a live log's last line may still be
+                # half-written. Emit complete records only and stop the offset at the
+                # last newline; the fragment is re-read WHOLE next cycle instead of being
+                # handed over as two broken lines (a truncated DPT= is a false port).
+                # Opt-in: unset (BotScan collector, LoginMon-WP) is unchanged.
+                nftban_http_bounded_read_records "$file" "$start" "$_rd_want" "${statefile}.rd" 0 || return 1
+                new_off=$(( start + ${NFTBAN_HTTP_LAST_EMITTED_BYTES:-0} ))
+                if [[ "${NFTBAN_HTTP_LAST_EMITTED_BYTES:-0}" -le 0 && "$_rd_want" -ge "${NFTBAN_HTTP_LOG_MAX_BYTES}" ]]; then
+                    # One record longer than the whole window: discard it whole (never
+                    # emit from mid-record), exactly as the forward branch does.
+                    new_off="$(_nftban_http_skip_oversized "$file" "$start" "$size" \
+                                "${NFTBAN_HTTP_LOG_MAX_BYTES}" "${statefile}.skip")"
+                    [[ "$new_off" =~ ^[0-9]+$ ]] || new_off="$size"
+                    echo "[http-logs] oversized record exceeds ${NFTBAN_HTTP_LOG_MAX_BYTES} B in ${file}; discarded whole, resumed at record boundary ${new_off}" >&2
+                fi
+            else
+                nftban_http_bounded_read "$file" "$start" "$_rd_want" "${statefile}.rd" || return 1
+            fi
         fi
-        new_off="$size"
     fi
     # v1.239 (BUG-PORTSCAN-CLASSIC-OFFSET-COMMITTED-BEFORE-PROCESSING): a caller that may only
     # advance AFTER it has processed the bytes (PortScan) names a staging file in

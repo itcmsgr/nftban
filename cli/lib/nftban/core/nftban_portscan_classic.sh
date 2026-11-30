@@ -833,6 +833,8 @@ _nftban_portscan_classic_read_file_source() {
             # after this batch has been processed (_nftban_portscan_classic_file_commit).
             # A staged offset left by an aborted cycle is never committed.
             rm -f "${PORTSCAN_CLASSIC_CURSOR_DIR}/file.pending" 2>/dev/null || true
+            # v1.239 (P12-W01): complete records only; a half-written last line waits.
+            NFTBAN_HTTP_COMPLETE_RECORDS_ONLY=true \
             NFTBAN_HTTP_CURSOR_PENDING="${PORTSCAN_CLASSIC_CURSOR_DIR}/file.pending" \
             NFTBAN_HTTP_LOG_OFFSET_DIR="$PORTSCAN_CLASSIC_CURSOR_DIR" \
             NFTBAN_HTTP_LOG_MAX_BYTES="$PORTSCAN_CLASSIC_CURSOR_MAX_BYTES" \
