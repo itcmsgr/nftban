@@ -7,8 +7,8 @@
 // meta:type="core"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-06-29"
-// meta:description="Authoritative never-ban exemption resolver consulted by Backend.Ban() before any IP is written to a drop set. Establishes the never-ban invariant for admin/management/whitelist/system/live-SSH IPs at the durable apply boundary (NOT relying on firewall rule order or the unprivileged shell scanner gate). Range-aware (CIDR), v4+v6 parity, fail-safe (a resolver failure NEVER blocks a legitimate ban — it falls back to no-exemption + rule-order). Sources: whitelist.d (operator 99-manual / session 00-session / system 00-system, CIDR-aware via internal/whitelist), DetectSystemIPs (server/gateway/dns/loopback/current-SSH), live established SSH peers (/proc/net/tcp{,6}), and an optional NFTBAN_MANAGEMENT_IPS env. Also publishes the resolved exempt list to a scanner-readable file so the unprivileged BotScan scanner can suppress signals cheaply (no nft read)."
-// meta:inventory.files="/etc/nftban/whitelist.d/*.conf,/proc/net/tcp,/proc/net/tcp6,/etc/ssh/sshd_config"
+// meta:description="Authoritative never-ban exemption resolver consulted by Backend.Ban() before any IP is written to a drop set. Establishes the never-ban invariant for admin/management/whitelist/system/live-SSH IPs at the durable apply boundary (NOT relying on firewall rule order or the unprivileged shell scanner gate). Range-aware (CIDR), v4+v6 parity, fail-safe (a resolver failure NEVER blocks a legitimate ban — it falls back to no-exemption + rule-order). Sources: whitelist.d (operator 99-manual / session 00-session / system 00-system, CIDR-aware via internal/whitelist), DetectSystemIPs (server/gateway/dns/loopback/current-SSH), live AUTHENTICATED SSH sessions (ESTABLISHED to an SSH port in /proc/net/tcp{,6} AND a utmp USER_PROCESS login from the same address; v1.239: a pre-auth connection is never exempt), and an optional NFTBAN_MANAGEMENT_IPS env. Also publishes the resolved exempt list to a scanner-readable file so the unprivileged BotScan scanner can suppress signals cheaply (no nft read)."
+// meta:inventory.files="/etc/nftban/whitelist.d/*.conf,/proc/net/tcp,/proc/net/tcp6,/run/utmp,/var/run/utmp,/etc/ssh/sshd_config"
 // meta:inventory.binaries=""
 // meta:inventory.env_vars="NFTBAN_MANAGEMENT_IPS"
 // meta:inventory.config_files="/etc/nftban/whitelist.d/*.conf"
@@ -489,8 +489,9 @@ func (r *Resolver) Refresh() {
 		}
 	}
 
-	// 3. Live established inbound SSH peers — protects whoever is connected right now,
-	//    even if not whitelisted (the strongest lockout guard).
+	// 3. Live AUTHENTICATED inbound SSH sessions — protects the admin who is logged in
+	//    right now, even if not whitelisted. A connection that has not authenticated
+	//    (pre-auth, e.g. a brute-force attempt) is never exempt (v1.239).
 	for _, ip := range detectActiveSSHPeers() {
 		if a, err := netip.ParseAddr(ip); err == nil {
 			exact[a.Unmap().String()] = struct{}{}
@@ -555,17 +556,47 @@ func (r *Resolver) writeScannerFile(exact map[string]struct{}, prefixes []netip.
 	_ = safety.SafeWriteFile(r.scannerFile, []byte(b.String()), 0o644)
 }
 
+// Sources of detectActiveSSHPeers; variables so tests can point them at fixtures.
+var (
+	procNetTCPPaths = []string{"/proc/net/tcp", "/proc/net/tcp6"}
+	// authenticatedRemoteIPs: remote addresses of logged-in users (utmp USER_PROCESS,
+	// written by sshd only after authentication).
+	authenticatedRemoteIPs = safety.LoggedInRemoteIPs
+)
+
 // detectActiveSSHPeers returns the remote IPs of currently-ESTABLISHED inbound
-// connections whose local port is an SSH listening port. Pure-Go via /proc/net/tcp{,6}
-// (root-readable); returns nil on any error.
+// connections to an SSH listening port (/proc/net/tcp{,6}) whose remote address
+// also has an AUTHENTICATED login session (utmp USER_PROCESS).
+//
+// v1.239 BUG-NEVER-BAN-LIVE-SSH-EXEMPTION-COVERS-PREAUTH-ATTACKER: an ESTABLISHED
+// TCP connection alone is not a session: sshd's pre-auth phase is ESTABLISHED too, so
+// an attacker holding one connection open was exempt from every ban while it brute-
+// forced over others. Owner rule: only an authenticated session is protected; a
+// connection that has not authenticated is never exempt. utmp unreadable -> no peer
+// (authentication unknown = not exempt); the other never-ban sources are unaffected.
+// Returns nil on any error.
 func detectActiveSSHPeers() []string {
 	ports := sshListenPorts()
 	if len(ports) == 0 {
 		return nil
 	}
+	ips, err := authenticatedRemoteIPs()
+	if err != nil || len(ips) == 0 {
+		return nil
+	}
+	authed := make(map[string]struct{}, len(ips))
+	for _, ip := range ips {
+		if a, ok := netip.AddrFromSlice(ip); ok {
+			authed[a.Unmap().String()] = struct{}{}
+		}
+	}
 	var peers []string
-	for _, path := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
-		peers = append(peers, parseProcNetTCP(path, ports)...)
+	for _, path := range procNetTCPPaths {
+		for _, p := range parseProcNetTCP(path, ports) {
+			if _, ok := authed[p]; ok {
+				peers = append(peers, p)
+			}
+		}
 	}
 	return peers
 }

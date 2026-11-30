@@ -53,7 +53,7 @@ import (
 //     candidate.
 //
 // The one leg that makes this more than a restatement of the rebuild's own report is the
-// EFFECTIVE CONVERGENCE GENERATION. In the shell, /run/nftban/convergence-generation is
+// EFFECTIVE CONVERGENCE GENERATION. In the shell, /run/nftban-writers/convergence-generation is
 // written by exactly one function, nftban_plan_txn_commit (module_authority.sh), and the
 // rebuild reaches that commit ONLY from disposition COMPLETE — cmd_firewall.sh asserts
 // that structurally before committing. So:
@@ -106,7 +106,7 @@ const BootProjectionPath = "/etc/nftban/generated/nftban-boot.nft"
 // Canonical value of NFTBAN_PLAN_GENERATION_FILE (lib/module_authority.sh). tmpfs, so
 // it resets at boot; only the BEFORE/AFTER DELTA within one run is read here, never the
 // absolute value.
-const ConvergenceGenerationPath = "/run/nftban/convergence-generation"
+const ConvergenceGenerationPath = "/run/nftban-writers/convergence-generation"
 
 // ConvergenceVerdict is the installer's post-update convergence conclusion.
 type ConvergenceVerdict string
