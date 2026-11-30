@@ -686,7 +686,9 @@ cc_abandon() {
     # rollback that held it may finish afterwards and leave the record confirmed/rolled-back with the
     # marker still present. That hold is stale: clear it here, so no file has to be removed by hand.
     local st smsg; st="$(cc_status)"
-    if [[ -e "$CC_FAILED_MARK" && "$st" != "rollback-failed" ]]; then
+    # Only a RESOLVED record makes the hold stale. A marker beside a still-pending record means the hold
+    # was interrupted before its record writes: the change is live and unreverted, so the hold stays.
+    if [[ -e "$CC_FAILED_MARK" && ( "$st" == "confirmed" || "$st" == "rolled-back" || "$st" == "abandoned" ) ]]; then
         rm -f "$CC_FAILED_MARK"; cc_unlock
         smsg="Cleared a stale rollback-failed hold for apply $(cc_get apply_id): the record shows ${st:-no status}; normal operation may resume."
         logger -t nftban -p auth.warning "$smsg" 2>/dev/null || true

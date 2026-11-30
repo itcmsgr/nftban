@@ -242,6 +242,17 @@ else
     ko "R7 stale hold (confirm=$c_st rc=$rc status=$(get status) marker=$([[ -e "$MARK" ]] && echo y || echo n))"; sed 's/^/      cc.out| /' "$SB/cc.out"
 fi
 
+# ---- R7b: a marker beside a STILL-PENDING record (hold interrupted before its record writes) is NOT stale:
+# the change is live and unreverted, so abandon must not clear it (it refuses; the marker stays).
+fresh; stage_pending; ID=$(get apply_id)
+: > "$MARK"; : > "$SB/calls.log"
+rc=0; cc "cc_abandon" || rc=$?
+if [[ $rc -ne 0 && -e "$MARK" && "$(get status)" == "pending" ]] && ! has "$SB/cc.out" "Cleared a stale"; then
+    ok "R7b marker beside a pending record -> abandon refuses; the hold (marker) stays"
+else
+    ko "R7b pending + marker (rc=$rc status=$(get status) marker=$([[ -e "$MARK" ]] && echo y || echo n))"; sed 's/^/      cc.out| /' "$SB/cc.out"
+fi
+
 # ---- R6 (control, unchanged behaviour): a MANUAL rollback with the lock busy errors out, no re-arm, no hold
 fresh; stage_pending; ID=$(get apply_id); : > "$SB/lock_busy"; cp -p "$REC" "$SB/rec.before"
 ATTEMPT=""; rc=0; cc "cc_rollback $ID" || rc=$?
