@@ -628,6 +628,26 @@ jobs:
             exit "$rc"
           fi
 
+      # v1.239 CI-GO-KERNEL-WRITER-STATIC-GATE-001: Go counterpart of the shell gate above.
+      # go/ast scan: netlink Conn mutators, exec of nft with a mutating verb/-f, sh -c "nft …",
+      # installer nft write wrappers — outside scripts/ci/data/go-kernel-writers-allowlist.tsv.
+      # REPORT-ONLY first (HANDLES plan: owner decides blocking): a violation (rc=1) warns; a
+      # broken gate (rc=2: unparseable Go file, bad allowlist, empty scan) fails. To make it
+      # blocking, replace the rc=1 branch with `exit "$rc"`.
+      - name: Check Go kernel writers stay in approved writers (v1.239, REPORT-ONLY)
+        run: |
+          set +e
+          output="$(go run ./scripts/ci/gokernelwriter 2>&1)"
+          rc=$?
+          set -e
+          printf '%s\n' "$output"
+          if [ "$rc" -eq 1 ]; then
+            echo "::warning::Go kernel write outside the approved writers (report-only) — see scripts/ci/data/go-kernel-writers-allowlist.tsv"
+          elif [ "$rc" -ne 0 ]; then
+            echo "::error::Go kernel-writer gate could not run (rc=$rc)"
+            exit "$rc"
+          fi
+
       - name: Check nft consumer execution authority (v1.228.4 PR-1, BLOCKING)
         run: |
           set +e
