@@ -119,6 +119,7 @@ cmd_update_detection_v135_clean_ownership_test	cli/lib/nftban/tests/cmd_update_d
 cmd_update_lock_cleanup_v135_test	cli/lib/nftban/tests/cmd_update_lock_cleanup_v135_test.sh	update	test	update-lock	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 cmd_whitelist_management_v218_10_test	cli/lib/nftban/tests/cmd_whitelist_management_v218_10_test.sh	whitelist	test	whitelist-management	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 cmd_whitelist_static_v149_test	cli/lib/nftban/tests/cmd_whitelist_static_v149_test.sh	whitelist	test	whitelist-static	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+commit_confirm_lock_busy_retry_v1239_test	cli/lib/nftban/tests/commit_confirm_lock_busy_retry_v1239_test.sh	firewall	test	lifecycle	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 commit_confirm_v1235_test	cli/lib/nftban/tests/commit_confirm_v1235_test.sh	firewall	test	lifecycle	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 comms_a1_centralization_test	cli/lib/nftban/tests/comms_a1_centralization_test.sh	comms	test	mail	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 comms_a1b_emulate_test	cli/lib/nftban/tests/comms_a1b_emulate_test.sh	comms	test	mail-emulate	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
