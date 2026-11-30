@@ -2028,8 +2028,23 @@ nftban_botscan_count_404_tail() {
     # the object's mtime, i.e. the collector's last append to it. Each request keeps its own
     # _BS_REQ_TS; the 60 s / 300 s windows are unchanged; the future-time guard stays on the
     # processor `now`. A direct (non-spool) log keeps the processor `now` as its reference.
-    local _bs_spool="${BOTSCAN_SPOOL_DIR:-/var/lib/nftban/botscan/spool}" ref _mt _is_spool
+    local _bs_spool="${BOTSCAN_SPOOL_DIR:-/var/lib/nftban/botscan/spool}" ref _mt _is_spool _judged
     local -r _bs_mark='#NFTBAN-BATCH ts='
+    # v1.239 D8 — JUDGED ONCE. This tail ignores the forward cursor, so a spool object that
+    # is not reaped in a cycle is re-read next cycle; a batch anchored at its own time would
+    # then qualify again (duplicate). A batch (marker ts, or the object's mtime without a
+    # marker) that is <= the PREVIOUS cycle's start was already judged by that cycle and is
+    # treated as old. Previous cycle start = runstate.json last_run_ts - last_duration_sec
+    # (EXISTING state, written by nftban_botscan_record_runstate at the end of every cycle,
+    # i.e. still the previous cycle while this tail runs). No previous cycle -> judge normally.
+    local _bs_prev_start=0 _bs_lrt="" _bs_ldur=""
+    local _bs_rs="${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/runstate.json"
+    if [[ -r "$_bs_rs" ]] && command -v jq >/dev/null 2>&1; then
+        IFS=' ' read -r _bs_lrt _bs_ldur < <(jq -r '"\(.last_run_ts//0) \(.last_duration_sec//0)"' "$_bs_rs" 2>/dev/null) || true
+        if [[ "$_bs_lrt" =~ ^[0-9]+$ && "$_bs_ldur" =~ ^[0-9]+$ ]] && (( _bs_lrt > _bs_ldur && _bs_lrt - _bs_ldur <= now )); then
+            _bs_prev_start=$(( _bs_lrt - _bs_ldur ))
+        fi
+    fi
     # BOTSCAN-ENDPOINT-FLOOD — reset cycle-scoped counts + (re)parse the endpoint token list,
     # and widen the C-speed tail grep so endpoint POST lines (any status) survive alongside
     # 404 lines. Without widening, a POST /xmlrpc.php 200 would be filtered out before counting.
@@ -2071,16 +2086,22 @@ nftban_botscan_count_404_tail() {
         covered=$(( covered + 1 ))
         [[ -f "$f" && -r "$f" ]] || continue
         consumed=$(( consumed + tail_bytes ))
-        ref="$now"; _is_spool=0
+        ref="$now"; _is_spool=0; _judged=0
         if [[ -n "$_bs_spool" && "$f" == "$_bs_spool"/* ]]; then
             _is_spool=1
             _mt="$(stat -c %Y -- "$f" 2>/dev/null || true)"
-            if [[ "$_mt" =~ ^[0-9]+$ ]] && (( _mt < now )); then ref="$_mt"; fi
+            if [[ "$_mt" =~ ^[0-9]+$ ]] && (( _mt < now )); then
+                ref="$_mt"
+                if (( _bs_prev_start > 0 && ref <= _bs_prev_start )); then _judged=1; fi
+            fi
         fi
         while IFS= read -r line; do
             if [[ "$line" == "$_bs_mark"* ]]; then
                 _mt="${line#"$_bs_mark"}"
-                if (( _is_spool )) && [[ "$_mt" =~ ^[0-9]+$ ]] && (( _mt <= now )); then ref="$_mt"; fi
+                if (( _is_spool )) && [[ "$_mt" =~ ^[0-9]+$ ]] && (( _mt <= now )); then
+                    ref="$_mt"; _judged=0
+                    if (( _bs_prev_start > 0 && ref <= _bs_prev_start )); then _judged=1; fi
+                fi
                 continue
             fi
             nftban_botscan_parse_line_g "$line" || continue   # v1.187.1 no-fork
@@ -2088,6 +2109,8 @@ nftban_botscan_count_404_tail() {
             # v1.234.0 — place the event in REQUEST time (fork-free); unreadable => excluded.
             if ! nftban_botscan_request_epoch "$line"; then _t_bad=$(( _t_bad + 1 )); continue; fi
             if (( _BS_REQ_TS > now )); then _t_future=$(( _t_future + 1 )); continue; fi
+            # v1.239 D8 — batch already judged by the previous cycle: old for both windows.
+            if (( _judged )); then [[ "$_BS_STATUS" == "404" ]] && _t_old=$(( _t_old + 1 )); continue; fi
             # BOTSCAN-ENDPOINT-FLOOD: STATUS-INDEPENDENT POST volume to sensitive endpoints.
             # Fork-free (builtin == only); only POSTs enter the tiny endpoint loop.
             if [[ "$_bs_ef_on" == "true" && "$_BS_METHOD" == "$BOTSCAN_ENDPOINT_FLOOD_METHOD" ]]; then

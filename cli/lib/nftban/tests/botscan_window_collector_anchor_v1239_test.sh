@@ -10,10 +10,10 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-11-30"
-# meta:description="BOTSCAN-404-ENDPOINT-TAIL-ANCHORED-AT-PROCESSOR-NOW (owner D8): a spool object's 404 (300 s) and endpoint (60 s) windows are measured from the collector batch time (the #NFTBAN-BATCH ts= marker the collector writes before each batch; object mtime for an object without markers), not the processor run time. Delayed delivery (processor runs 600 s after the collector batch) preserves the verdict, for objects with and without markers: A1/A3 a genuine burst still qualifies; A2/A4 requests spread too far apart still do not qualify (no widening); A5 a burst in the OLDER of two batches in one object qualifies. Hermetic fixtures, documentation IPs, in-memory verdict via the batch-signal file."
+# meta:description="BOTSCAN-404-ENDPOINT-TAIL-ANCHORED-AT-PROCESSOR-NOW (owner D8): a spool object's 404 (300 s) and endpoint (60 s) windows are measured from the collector batch time (the #NFTBAN-BATCH ts= marker the collector writes before each batch; object mtime for an object without markers), not the processor run time. Delayed delivery (processor runs 600 s after the collector batch) preserves the verdict, for objects with and without markers: A1/A3 a genuine burst still qualifies; A2/A4 requests spread too far apart still do not qualify (no widening); A5 a burst in the OLDER of two batches in one object qualifies; A6 a batch already judged by the previous cycle (run-state last_run_ts - last_duration_sec) is not judged again when an unreaped object is re-read. Hermetic fixtures, documentation IPs, in-memory verdict via the batch-signal file."
 #
 # meta:inventory.files="botscan_window_collector_anchor_v1239_test.sh"
-# meta:inventory.binaries="bash,date,touch,grep,tail,stat"
+# meta:inventory.binaries="bash,date,touch,grep,tail,stat,jq"
 # meta:inventory.env_vars="NFTBAN_DATA_DIR,BOTSCAN_SPOOL_DIR,BOTSCAN_BATCH_SIGNAL_FILE,BOTSCAN_BATCH_SIGNAL_MODE"
 # meta:inventory.config_files=""
 # meta:inventory.systemd_units=""
@@ -126,6 +126,25 @@ vd="$(verdict "$f" 198.51.100.25 "$(( T2 + DELAY ))")"
 [[ "$v0" == qualifies ]] || fail "A5: processor at T2 (next batch, no extra delay): older-batch burst '$v0'"
 [[ "$vd" == qualifies ]] || fail "A5: burst in the older batch lost under delayed delivery ('$vd')"
 echo "PASS A5 two batches: older-batch burst no-delay=$v0 delayed(+${DELAY}s)=$vd"
+
+# A6 — JUDGED ONCE: an object that is NOT reaped is re-read by the tail next cycle. Cycle 1
+# (processor at T + 600, no previous cycle) qualifies the burst; the cycle is recorded through
+# the real run-state writer; cycle 2 (T + 1200) re-reads the same object and must NOT qualify
+# the same batch again (its marker ts T <= the previous cycle's start).
+command -v jq >/dev/null 2>&1 || fail "A6 needs jq (the run-state reader)"
+f="$BOTSCAN_SPOOL_DIR/_var_log_a6.log"
+{ printf '%s%s\n' "$MARK" "$T"
+  for i in $(seq 0 54); do line $(( T - 64 + i )) 198.51.100.26 GET "/m$i.php" 404; done; } > "$f"
+touch -d "@$T" "$f"
+rs="$NFTBAN_DATA_DIR/botscan/runstate.json"; rm -f "$rs"
+v1="$(verdict "$f" 198.51.100.26 "$(( T + DELAY ))")"
+nftban_botscan_record_runstate ts="$(( T + DELAY ))" dur=5 health_state=OK_SCANNED_NO_BOTS >/dev/null 2>&1
+[[ -s "$rs" ]] || fail "A6: run-state writer did not record cycle 1"
+v2="$(verdict "$f" 198.51.100.26 "$(( T + 2 * DELAY ))")"
+rm -f "$rs"
+[[ "$v1" == qualifies ]] || fail "A6: cycle 1 must qualify the burst (got '$v1')"
+[[ "$v2" == not-qualifying ]] || fail "A6: cycle 2 re-judged an already-judged batch (duplicate: '$v2')"
+echo "PASS A6 judged once: cycle1=$v1 cycle2(same unreaped object)=$v2"
 
 # Scope: a DIRECT (non-spool) log keeps the processor run time as its reference, even if it
 # contains a marker-shaped line.
