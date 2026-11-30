@@ -520,6 +520,17 @@ export_portal() {
 
     record_export_start "portal"
 
+    # v1.239 BUG-PRIVACY-EXPORT-PORTAL-SENDS-RAW-MACHINE-ID-HOSTNAME-IP (owner 2026-11-30, Tier 1;
+    # PRO transport decision B2: no PRO send path in v1.239): when enabled, this sender posted the
+    # raw /etc/machine-id (fallback SHA256(mac+hostname)), hostname, FQDN and primary IP to
+    # /api/v1/ingest, an endpoint the receiver does not serve (404). It is RETIRED: nothing is
+    # collected and nothing leaves the host. The setting is reported as "not applied". The
+    # replacement is the PRO sender planned for v1.241+. The code below is kept (no removal in
+    # v1.239, owner B8) and is unreachable; it is deleted with the v1.241+ replacement.
+    log_warn "Portal: export retired in v1.239 (it sent raw host identifiers to an endpoint that does not exist); NFTBAN_PORTAL_ENABLED is not applied. Nothing was sent."
+    record_export_result "portal" "false" "retired_not_applied"
+    return 1
+
     local portal_url="${NFTBAN_PORTAL_URL:-https://pro.nftban.com/api/v1/ingest}"
     local api_key="${NFTBAN_PORTAL_API_KEY:-}"
     local timeout="${NFTBAN_PORTAL_TIMEOUT:-30}"
