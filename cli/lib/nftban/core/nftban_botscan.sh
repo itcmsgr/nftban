@@ -775,6 +775,61 @@ nftban_botscan_migrate_legacy_patterns() {
     (( _have_legacy )) || printf '%s WARNING: %s missing — every definition that differs from the v1.234 default is reported as edited (cannot tell old shipped from operator edits)\n' \
         "$(date -u +%FT%TZ 2>/dev/null || echo unknown)" "$_lrec" >> "$report" 2>/dev/null || true
 
+    # --- v1.239 (BUG-BOTSCAN-STALE-V1234-MIGRATION-REPORT-SURVIVES-UPGRADE): a host migrated
+    # by v1.234 keeps its report, and its legacy files are already renamed .migrated-v1234, so
+    # the loop below never re-reads them: the false "NOT APPLIED" lines survived every upgrade.
+    # Re-classify each NOT APPLIED line against the migrated file it came from (report header
+    # "<ts> legacy file <path>") with the records list above; a line whose definition IS a
+    # released one becomes "upgraded". Genuine edits stay listed. Report text only (the v1.234
+    # default applied in both cases); rewritten atomically, and only when a line changes.
+    if (( _have_legacy )) && [[ -f "$report" ]] && grep -q '^  NOT APPLIED ' "$report" 2>/dev/null; then
+        local _rtmp _rl _rn _rd _rk _ri _rfix=0 _rhit
+        local -a _rnm=() _rdef=()
+        _rtmp="$(mktemp "${rep_dir}/.pattern-migration.report.XXXXXX" 2>/dev/null)" || _rtmp=""
+        if [[ -n "$_rtmp" ]]; then
+            while IFS= read -r _rl || [[ -n "$_rl" ]]; do
+                if [[ "$_rl" != " "* && "$_rl" == *" legacy file "* ]]; then
+                    _rnm=(); _rdef=()
+                    f="${_rl#* legacy file }"; f="$od/${f##*/}.migrated-v1234"
+                    if [[ -r "$f" ]]; then
+                        while IFS= read -r l || [[ -n "$l" ]]; do
+                            _botscan_parse_record "$l" 2>/dev/null || continue
+                            _rd="${_BSREC_pattern}|${_BSREC_match_type}|${_BSREC_threshold}|${_BSREC_window}|${_BSREC_ban}"
+                            _rk="${_BSREC_name}|${_rd}"
+                            [[ -n "${_ldef[$_rk]:-}" ]] || continue     # released definitions only
+                            _rnm+=("$_BSREC_name"); _rdef+=("$_rd")
+                        done < "$f"
+                    fi
+                elif [[ "$_rl" == "  NOT APPLIED "* ]]; then
+                    _rn="${_rl#  NOT APPLIED }"; _rn="${_rn%%:*}"; _rhit=0
+                    for _ri in "${!_rnm[@]}"; do
+                        [[ "${_rnm[$_ri]}" == "$_rn" ]] || continue
+                        # v1.235+ line / v1.234 line: both print the legacy definition first
+                        if [[ "$_rl" == "  NOT APPLIED ${_rn}: your edited definition (${_rdef[$_ri]})"* \
+                           || "$_rl" == "  NOT APPLIED ${_rn}: local definition differs from the v1.234 default (${_rdef[$_ri]});"* ]]; then
+                            _rhit=1; break
+                        fi
+                    done
+                    if (( _rhit )); then
+                        _rl="  upgraded ${_rn}: unedited previously shipped definition -> v1.234 default (reclassified; was reported NOT APPLIED)"
+                        _rfix=$(( _rfix + 1 ))
+                    fi
+                fi
+                printf '%s\n' "$_rl"
+            done < "$report" > "$_rtmp" 2>/dev/null || _rfix=0   # incomplete copy: keep the old report
+            if (( _rfix > 0 )); then
+                printf '%s reclassified %d NOT APPLIED line(s): unedited previously shipped definitions (the v1.234 default applied; nothing to re-create)\n' \
+                    "$(date -u +%FT%TZ 2>/dev/null || echo unknown)" "$_rfix" >> "$_rtmp" 2>/dev/null || true
+                chmod --reference="$report" "$_rtmp" 2>/dev/null || true
+                chown --reference="$report" "$_rtmp" 2>/dev/null || true
+                if mv -f "$_rtmp" "$report" 2>/dev/null; then
+                    echo "botscan pattern migration: report corrected: ${_rfix} line(s) previously listed NOT APPLIED are unedited shipped definitions (report: ${report})"
+                fi
+            fi
+            rm -f -- "$_rtmp" 2>/dev/null || true
+        fi
+    fi
+
     local n_files=0 n_state=0 n_kept=0 n_dropped=0 n_upgraded=0 ts c sfx
     ts="$(date -u +%FT%TZ 2>/dev/null || echo unknown)"
     # IFS-independent split: the module runs under IFS=$'\n\t' (v1.186.1 class)
