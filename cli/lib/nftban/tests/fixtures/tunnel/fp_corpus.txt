@@ -1,0 +1,43 @@
+# Tunnel suspicion false-positive corpus (v1.239, TEST-TUNNEL-SUSPICION-COVERAGE-GAP).
+# Synthetic, legitimate-looking DNS names under example/test/invalid domains only.
+# Format: CATEGORY|QNAME|QTYPE|RCODE   (RCODE = what a resolver would answer)
+# The test gives each CATEGORY its own client and repeats its lines up to the volume
+# under test, so every category is scored as one busy client.
+dkim|selector1._domainkey.example.com|TXT|NOERROR
+dkim|selector2._domainkey.example.com|TXT|NOERROR
+dkim|s2048-20261101._domainkey.example.net|TXT|NOERROR
+dkim|q4z7mk3vb2xw5ytn8rjc6hd9fg1spl0a._domainkey.example.org|TXT|NOERROR
+dkim|hx7ud2lq9wbe4kcm3vtn6rzy8pfa5gj1._domainkey.mail.example.org|TXT|NOERROR
+dkim|k1._domainkey.news.example.net|TXT|NOERROR
+dkim|_dmarc.example.com|TXT|NOERROR
+dkim|example.net|TXT|NOERROR
+acme|_acme-challenge.www.example.com|TXT|NOERROR
+acme|_acme-challenge.example.com|TXT|NOERROR
+acme|_acme-challenge.shop.example.net|TXT|NOERROR
+acme|_acme-challenge.api.eu.example.org|TXT|NOERROR
+acme|_acme-challenge.mail.example.org|TXT|NXDOMAIN
+cdn|internal-app-prod-1846305721.eu-west-1.elb.example.com|A|NOERROR
+cdn|web-public-alb-930417265.us-east-2.elb.example.com|A|NOERROR
+cdn|dualstack.k8s-ingress-7f3e9c2a1b-1302947716.eu-central-1.elb.example.com|AAAA|NOERROR
+cdn|d3k9x7q2mb5zrt.cloudfront.example.net|A|NOERROR
+cdn|d1q8vw4ne7c2ux.cloudfront.example.net|AAAA|NOERROR
+cdn|app-7f3e9c2a1b.azurewebsites.example.net|A|NOERROR
+cdn|stg4k2m9x1q7.blob.core.example.net|A|NOERROR
+cdn|cdn-4f1e8b.azureedge.example.net|A|NOERROR
+cdn|e8a3f.dscx.akamaiedge.example.net|A|NOERROR
+dnssec|example.com|DNSKEY|NOERROR
+dnssec|example.com|DS|NOERROR
+dnssec|_443._tcp.www.example.com|TLSA|NOERROR
+dnssec|_25._tcp.mx1.example.net|TLSA|NOERROR
+dnssec|b4um86eghhds6nea196smvmlo4ors995.example.org|A|NXDOMAIN
+dnssec|9f86d081884c7d659a2feaa0c55ad015.a3bf4f1b2b0b822cd15d6c15b0f00a08.acme.invalid|A|NXDOMAIN
+dnssec|7d865e959b2466918c9863afca942d0f.b5bb9d8014a0f9b1d61e21e796d78dcc.acme.invalid|A|NXDOMAIN
+rbl|9.113.0.203.zen.rbl.example.org|A|NXDOMAIN
+rbl|17.113.0.203.zen.rbl.example.org|A|NXDOMAIN
+rbl|201.100.51.198.zen.rbl.example.org|A|NXDOMAIN
+rbl|33.2.0.192.bl.example.net|A|NXDOMAIN
+rbl|77.100.51.198.bl.example.net|A|NOERROR
+rbl|5.2.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.zen.rbl.example.org|A|NXDOMAIN
+rbl|c.4.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.zen.rbl.example.org|A|NXDOMAIN
+rbl|1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.bl.example.net|A|NXDOMAIN
+rbl|a3f1c2e4.dbl.example.org|A|NXDOMAIN
