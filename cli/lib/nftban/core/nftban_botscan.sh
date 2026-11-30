@@ -2018,6 +2018,15 @@ nftban_botscan_count_404_tail() {
     # time (even by 1 s) or an unreadable one is excluded and reported -- never "now".
     local _w404=$(( ${BOTSCAN_404_WINDOW:-300} )) _wef=$(( ${BOTSCAN_ENDPOINT_FLOOD_WINDOW:-60} ))
     local _t_old=0 _t_bad=0 _t_future=0 _t_counted=0
+    # v1.239 (owner D8, BOTSCAN-404-ENDPOINT-TAIL-ANCHORED-AT-PROCESSOR-NOW) — the windows are
+    # measured from the COLLECTOR's batch time for a spool object, not the processor run time.
+    # The collector (cli/sbin/nftban-botscan-collector) writes no time marker into the object;
+    # its append is the only writer of the object's content, so the object's mtime IS the time
+    # of the collector's last batch for it (spool.status ts= is directory-wide and rewritten
+    # every cycle, so it is not a per-object batch time). Each request keeps its own
+    # _BS_REQ_TS; the 60 s / 300 s windows are unchanged; the future-time guard stays on the
+    # processor `now`. A direct (non-spool) log keeps the processor `now` as its reference.
+    local _bs_spool="${BOTSCAN_SPOOL_DIR:-/var/lib/nftban/botscan/spool}" ref _mt
     # BOTSCAN-ENDPOINT-FLOOD — reset cycle-scoped counts + (re)parse the endpoint token list,
     # and widen the C-speed tail grep so endpoint POST lines (any status) survive alongside
     # 404 lines. Without widening, a POST /xmlrpc.php 200 would be filtered out before counting.
@@ -2058,6 +2067,11 @@ nftban_botscan_count_404_tail() {
         covered=$(( covered + 1 ))
         [[ -f "$f" && -r "$f" ]] || continue
         consumed=$(( consumed + tail_bytes ))
+        ref="$now"
+        if [[ -n "$_bs_spool" && "$f" == "$_bs_spool"/* ]]; then
+            _mt="$(stat -c %Y -- "$f" 2>/dev/null || true)"
+            if [[ "$_mt" =~ ^[0-9]+$ ]] && (( _mt < now )); then ref="$_mt"; fi
+        fi
         while IFS= read -r line; do
             nftban_botscan_parse_line_g "$line" || continue   # v1.187.1 no-fork
             nftban_botscan_is_whitelisted "$_BS_IP" "$_BS_UA" && continue
@@ -2070,7 +2084,7 @@ nftban_botscan_count_404_tail() {
                 local _efep
                 for _efep in "${_BOTSCAN_ENDPOINT_FLOOD_LIST[@]}"; do
                     if [[ "$_BS_URL" == *"$_efep"* ]]; then
-                        (( _BS_REQ_TS >= now - _wef )) || break      # outside the endpoint window
+                        (( _BS_REQ_TS >= ref - _wef )) || break      # outside the endpoint window (D8: collector batch time)
                         local _efk="${_BS_IP}|${_efep}"
                         _BOTSCAN_IP_ENDPOINT_COUNT["$_efk"]=$(( ${_BOTSCAN_IP_ENDPOINT_COUNT[$_efk]:-0} + 1 ))
                         if [[ -z "${_BOTSCAN_IP_ENDPOINT_FIRST_SEEN[$_efk]:-}" ]] || (( _BS_REQ_TS < _BOTSCAN_IP_ENDPOINT_FIRST_SEEN[$_efk] )); then
@@ -2086,7 +2100,7 @@ nftban_botscan_count_404_tail() {
             # 404 flood (status-specific)
             [[ "$_bs_404_on" == "true" && "$_BS_STATUS" == "404" ]] || continue
             nftban_botscan_is_path_whitelisted "$_BS_URL" && continue
-            if (( _BS_REQ_TS < now - _w404 )); then _t_old=$(( _t_old + 1 )); continue; fi
+            if (( _BS_REQ_TS < ref - _w404 )); then _t_old=$(( _t_old + 1 )); continue; fi
             _t_counted=$(( _t_counted + 1 ))
             _BOTSCAN_IP_404_COUNT["$_BS_IP"]=$(( ${_BOTSCAN_IP_404_COUNT[$_BS_IP]:-0} + 1 ))
             if [[ -z "${_BOTSCAN_IP_404_FIRST_SEEN[$_BS_IP]:-}" ]] || (( _BS_REQ_TS < _BOTSCAN_IP_404_FIRST_SEEN[$_BS_IP] )); then
