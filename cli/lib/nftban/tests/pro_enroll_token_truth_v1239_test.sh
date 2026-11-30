@@ -71,6 +71,9 @@ run A 200 no --token "$NEW"
 [[ "$(cat "$W/A.rc")" == 2 ]] && ok "rc 2" || no "rc $(cat "$W/A.rc")"
 [[ "$(tok)" == ABSENT ]] && ok "nothing written" || no "token written from argv"
 grep -q -- '--token-file' "$W/A.out" && ok "names the safe alternatives" || no "no alternative named"
+grep -qF "$NEW" "$W/A.out" && no "the refusal echoes the supplied token" || ok "the refusal never shows the supplied token"
+run A2 200 no --token="$NEW"
+[[ "$(cat "$W/A2.rc")" == 2 && "$(tok)" == ABSENT ]] && ! grep -qF "$NEW" "$W/A2.out" && ok "--token=VALUE form refused too, token not shown" || no "--token=VALUE form" "$(cat "$W/A2.out" | head -3)"
 
 echo "=== B. 401 reaches the 401 branch; the stored token is unchanged ==="
 run B 401 yes
