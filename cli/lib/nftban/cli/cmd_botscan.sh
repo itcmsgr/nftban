@@ -814,10 +814,12 @@ _nftban_botscan_cmd_logs() {
     # v1.178-A: spool-aware override. If direct source readability is DEGRADED/UNKNOWN
     # but the privileged collector is feeding the spool, the scanner DOES get input →
     # report OK (via collector spool) while still showing the upstream source reason.
-    local _spool="${BOTSCAN_SPOOL_DIR:-/run/nftban/botscan}" _spool_fed=0 _sf
-    if [[ -d "$_spool" ]]; then
-        for _sf in "$_spool"/*; do [[ -f "$_sf" && -r "$_sf" && -s "$_sf" ]] && { _spool_fed=1; break; }; done
-    fi
+    # v1.239 (BUG-HEALTH-BOTSCAN-COVERAGE-DISAGREES-WITH-BOTSCAN-LOGS-VERDICT): "is the
+    # collector feeding?" comes from the same function the scanner uses to record its
+    # run-state, so this verdict and the one in `nftban health` / `nftban status` agree.
+    # (The old inline check also defaulted to the pre-v1.209.3 /run spool path.)
+    local _spool="${BOTSCAN_SPOOL_DIR:-/var/lib/nftban/botscan/spool}" _spool_fed=0
+    declare -F nftban_botscan_collector_feeding >/dev/null 2>&1 && nftban_botscan_collector_feeding && _spool_fed=1
     if [[ "$_spool_fed" -eq 1 && ( "$verdict" == "DEGRADED" || "$verdict" == "UNKNOWN" ) ]]; then
         echo "  Verdict: OK (served via collector spool) — direct source readability is ${verdict} for"
         echo "  '${svc}', but nftban-botscan-collector.service is feeding ${_spool} (read-authority active)."
