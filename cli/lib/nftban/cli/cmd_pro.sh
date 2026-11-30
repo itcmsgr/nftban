@@ -145,7 +145,9 @@ nftban_pro_cmd_enroll() {
     # Usage:
     #   nftban pro enroll                    # Interactive prompt
     #   nftban pro enroll --token-file PATH  # Copy from file
-    #   nftban pro enroll --token VALUE      # Direct (not recommended)
+    #   NFTBAN_PRO_TOKEN=… nftban pro enroll # From the environment
+    #   (--token VALUE is refused since v1.239: a token on the command line is visible to every
+    #    local user in the process list and is kept in shell history.)
 
     local token=""
     local token_file=""
@@ -155,12 +157,18 @@ nftban_pro_cmd_enroll() {
     # Parse arguments
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            --token)
-                token="$2"
-                shift 2
+            --token|--token=*)
+                # v1.239 BUG-PRO-ENROLL-TOKEN-ON-ARGV-ACCEPTED: refused, not warned about.
+                echo "  ERROR: --token is not accepted: a token on the command line is visible to every" >&2
+                echo "         local user (process list) and is kept in shell history." >&2
+                echo "         Use one of: nftban pro enroll            (hidden prompt)" >&2
+                echo "                     nftban pro enroll --token-file <root-only file>" >&2
+                echo "                     NFTBAN_PRO_TOKEN=<token> nftban pro enroll" >&2
+                return 2
                 ;;
             --token-file)
-                token_file="$2"
+                token_file="${2:-}"
+                [[ -n "$token_file" ]] || { echo "  ERROR: --token-file needs a path" >&2; return 2; }
                 shift 2
                 ;;
             *)
@@ -178,17 +186,12 @@ nftban_pro_cmd_enroll() {
     # Check for existing token
     if [[ -f "$NFTBAN_PRO_TOKEN_FILE" ]]; then
         echo "  Note: Existing token found at $NFTBAN_PRO_TOKEN_FILE"
-        echo "        This will be replaced."
+        echo "        It is replaced only if pro.nftban.com accepts the new token."
         echo ""
     fi
 
     # Get token from various sources
-    if [[ -n "$token" ]]; then
-        # Direct token (warn about shell history)
-        echo "  WARNING: Using --token stores the token in shell history."
-        echo "           Consider using --token-file or interactive mode instead."
-        echo ""
-    elif [[ -n "$token_file" ]]; then
+    if [[ -n "$token_file" ]]; then
         # Read from file
         if [[ ! -f "$token_file" ]]; then
             echo "  ERROR: Token file not found: $token_file"
@@ -229,14 +232,20 @@ nftban_pro_cmd_enroll() {
     server_id=$(nftban_pro_ensure_server_id)
     echo "    Server ID: $server_id"
 
-    # Write token securely
-    echo ""
-    echo "  Writing token..."
-    if ! _pro_write_token_secure "$token"; then
-        echo "  ERROR: Failed to write token"
-        return 1
-    fi
-    echo "    Saved to: $NFTBAN_PRO_TOKEN_FILE (mode 0640)"
+    # v1.239 BUG-PRO-ENROLL-WRITES-TOKEN-BEFORE-VALIDATION: the token is validated FIRST and written
+    # only when pro.nftban.com accepts it (200) or knows it (402/403: valid, subscription inactive).
+    # A rejected token (401) or an unexpected answer never replaces the stored token; a network
+    # error keeps an existing token and saves a new one only when none is stored (retry later).
+    local had_token=false
+    [[ -f "$NFTBAN_PRO_TOKEN_FILE" ]] && had_token=true
+    _pro_enroll_save_token() {
+        echo "  Writing token..."
+        if ! _pro_write_token_secure "$token"; then
+            echo "  ERROR: Failed to write token"
+            return 1
+        fi
+        echo "    Saved to: $NFTBAN_PRO_TOKEN_FILE (mode 0640)"
+    }
 
     # Validate token against Pro endpoint
     echo ""
@@ -254,11 +263,15 @@ nftban_pro_cmd_enroll() {
     trap 'rm -f "${response_file:-}" "${auth_hdr:-}"' RETURN
     printf 'Authorization: Bearer %s\n' "$token" > "$auth_hdr"
 
-    http_code=$(curl -sf --connect-timeout "$NFTBAN_PRO_TIMEOUT" \
+    # v1.239 BUG-PRO-ENROLL-HTTP-CODE-CAPTURE-CURL-F-APPENDS-000: no -f. With -f curl exits non-zero
+    # on 4xx AFTER printing the code, so '|| echo 000' produced "401000" and the 401 branch never ran.
+    # Without -f, -w prints the real status (000 when no HTTP answer was received).
+    http_code=$(curl -s --connect-timeout "$NFTBAN_PRO_TIMEOUT" \
         -H @"$auth_hdr" \
         -w "%{http_code}" \
         -o "$response_file" \
-        "${NFTBAN_PRO_STATUS_URL}?server_id=${server_id}" 2>/dev/null || echo "000")
+        "${NFTBAN_PRO_STATUS_URL}?server_id=${server_id}" 2>/dev/null) || true
+    [[ "$http_code" =~ ^[0-9]{3}$ ]] || http_code="000"
 
     local response=""
     [[ -f "$response_file" ]] && response=$(cat "$response_file")
@@ -267,6 +280,7 @@ nftban_pro_cmd_enroll() {
     echo ""
     case "$http_code" in
         200)
+            _pro_enroll_save_token || return 1
             # Parse response
             local plan status expires_at
             plan=$(echo "$response" | jq -r '.plan // "unknown"' 2>/dev/null || echo "unknown")
@@ -304,8 +318,12 @@ nftban_pro_cmd_enroll() {
             echo ""
             echo "    Get a new token at: https://pro.nftban.com"
             echo ""
-            # Remove invalid token
-            rm -f "$NFTBAN_PRO_TOKEN_FILE"
+            if [[ "$had_token" == true ]]; then
+                echo "    The token already stored on this server was not changed."
+            else
+                echo "    Nothing was saved."
+            fi
+            echo ""
             return 1
             ;;
         402|403)
@@ -318,6 +336,7 @@ nftban_pro_cmd_enroll() {
             echo ""
             echo "    Renew at: https://pro.nftban.com/billing"
             echo ""
+            _pro_enroll_save_token || return 1
             echo "    Token saved for when subscription is renewed."
             echo ""
             return 1
@@ -329,7 +348,14 @@ nftban_pro_cmd_enroll() {
             echo ""
             echo "    Could not reach pro.nftban.com"
             echo ""
-            echo "    Token saved locally. Validation will retry when Pro is enabled."
+            if [[ "$had_token" == true ]]; then
+                echo "    The token already stored on this server was NOT replaced (the new one is unverified)."
+                echo "    Retry when pro.nftban.com is reachable: nftban pro enroll"
+                echo ""
+                return 1
+            fi
+            _pro_enroll_save_token || return 1
+            echo "    Token saved locally (unverified). Validation will retry when Pro is enabled."
             echo "    You can proceed with: nftban metrics enable --pro"
             echo ""
             ;;
@@ -339,6 +365,7 @@ nftban_pro_cmd_enroll() {
             echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
             echo ""
             echo "    Please try again later or contact support."
+            echo "    Nothing was saved."
             echo ""
             return 1
             ;;
