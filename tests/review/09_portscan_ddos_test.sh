@@ -197,17 +197,18 @@ else
     check "PORTSCAN_CLASSIC_HORIZONTAL_TARGETS declared in classic.conf" 1
 fi
 
-# Check main controller references PORTSCAN_THRESHOLD and PORTSCAN_TIME_WINDOW
-if _has 'PORTSCAN_THRESHOLD' "$PORTSCAN_MAIN"; then
-    check "PORTSCAN_THRESHOLD referenced in main controller" 0
+# v1.239 (BUG-PORTSCAN-STATUS-SHOWS-UNREAD-THRESHOLD-KEYS): status shows the keys the
+# classic detector reads (PORTSCAN_THRESHOLD / PORTSCAN_TIME_WINDOW have no reader).
+if _has 'PORTSCAN_CLASSIC_MIN_PORTS' "$PORTSCAN_MAIN"; then
+    check "PORTSCAN_CLASSIC_MIN_PORTS referenced in main controller" 0
 else
-    check "PORTSCAN_THRESHOLD referenced in main controller" 1
+    check "PORTSCAN_CLASSIC_MIN_PORTS referenced in main controller" 1
 fi
 
-if _has 'PORTSCAN_TIME_WINDOW' "$PORTSCAN_MAIN"; then
-    check "PORTSCAN_TIME_WINDOW referenced in main controller" 0
+if _has 'PORTSCAN_CLASSIC_TIME_WINDOW' "$PORTSCAN_MAIN"; then
+    check "PORTSCAN_CLASSIC_TIME_WINDOW referenced in main controller" 0
 else
-    check "PORTSCAN_TIME_WINDOW referenced in main controller" 1
+    check "PORTSCAN_CLASSIC_TIME_WINDOW referenced in main controller" 1
 fi
 
 echo ""
