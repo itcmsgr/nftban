@@ -4,7 +4,7 @@
 // meta:name="nftband_ipc_authz_test"
 // meta:type="test"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
-// meta:description="v1.236 per-peer IPC authorization: the nftban service account gets the read-only methods and sync, nothing that changes sets, bans, ports, access or the ruleset, and no unknown method; root and other group members keep every method; no restriction applies when the account does not exist."
+// meta:description="v1.236 per-peer IPC authorization: the nftban service account gets the read-only methods and sync, nothing that changes sets, bans, ports, access or the ruleset, and no unknown method; root and other group members keep every method; when the account cannot be resolved every non-root peer is limited to the read-only methods (v1.239 fail closed)."
 // meta:inventory.files=""
 // meta:inventory.binaries=""
 // meta:inventory.env_vars=""
@@ -50,12 +50,25 @@ func TestMethodPermitted_ServiceAccount(t *testing.T) {
 	}
 }
 
-func TestMethodPermitted_NoServiceAccount(t *testing.T) {
+// v1.239: an unresolved service account fails CLOSED. The daemon cannot tell the service account
+// from an operator, so a non-root peer gets the read-only methods only; root keeps every method.
+func TestMethodPermitted_NoServiceAccountFailsClosed(t *testing.T) {
 	saved := serviceAccountUID
 	t.Cleanup(func() { serviceAccountUID = saved })
 	serviceAccountUID = -1
-	if !methodPermitted(4242, "flush_set") {
-		t.Fatal("restriction applied although no nftban service account exists")
+
+	for _, m := range []string{"flush_set", "apply_ruleset", "ban", "unban", "access_allow", "sync", "no_such_method"} {
+		if methodPermitted(4242, m) {
+			t.Errorf("non-root uid 4242 was permitted %q although the service account is unresolved", m)
+		}
+		if !methodPermitted(0, m) {
+			t.Errorf("root was refused %q", m)
+		}
+	}
+	for _, m := range []string{"status", "check", "ping"} {
+		if !methodPermitted(4242, m) {
+			t.Errorf("non-root uid 4242 was refused the read-only method %q", m)
+		}
 	}
 }
 

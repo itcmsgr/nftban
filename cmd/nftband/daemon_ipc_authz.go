@@ -20,20 +20,43 @@
 package main
 
 import (
+	"errors"
+	"log"
 	"os/user"
 	"strconv"
+	"sync"
 )
 
-// serviceAccountUID caches the uid of the nftban service account; -1 when it does not exist
-// (then nothing is restricted, because no peer can have that uid).
+// serviceAccountUID caches the uid of the nftban service account; -1 when it could not be
+// resolved. v1.239: an unresolved account FAILS CLOSED (see methodPermitted): the daemon can then
+// no longer tell the service account from an operator, so every non-root peer is limited to the
+// read-only methods. Before v1.239 this case restricted nobody (fail open).
 var serviceAccountUID = -1
 
+// serviceAccountLookupErr says why serviceAccountUID is -1 ("user nftban absent" and "lookup
+// failed" are different causes with the same, fail-closed, effect).
+var serviceAccountLookupErr = "not resolved"
+
+// serviceAccountUnresolvedLog makes the fail-closed notice appear once per daemon run.
+var serviceAccountUnresolvedLog sync.Once
+
 func init() {
-	if u, err := user.Lookup("nftban"); err == nil {
-		if id, err := strconv.Atoi(u.Uid); err == nil {
-			serviceAccountUID = id
+	u, err := user.Lookup("nftban")
+	if err != nil {
+		var unknown user.UnknownUserError
+		if errors.As(err, &unknown) {
+			serviceAccountLookupErr = "user nftban does not exist"
+		} else {
+			serviceAccountLookupErr = "lookup of user nftban failed: " + err.Error()
 		}
+		return
 	}
+	id, err := strconv.Atoi(u.Uid)
+	if err != nil {
+		serviceAccountLookupErr = "user nftban has a non-numeric uid " + strconv.Quote(u.Uid)
+		return
+	}
+	serviceAccountUID = id
 }
 
 // serviceAccountMethods are the IPC methods the nftban service account may call: methods that
@@ -47,10 +70,21 @@ var serviceAccountMethods = map[string]bool{
 	"sync": true,
 }
 
-// methodPermitted reports whether a peer with the given uid may call method. Only the nftban
-// service account is restricted.
+// methodPermitted reports whether a peer with the given uid may call method. Root may call every
+// method. When the service account is resolved, only that account is restricted (operators in the
+// nftban group keep every method). When it is NOT resolved, every non-root peer gets the read-only
+// methods only (no sync, no write): fail closed.
 func methodPermitted(uid uint32, method string) bool {
-	if serviceAccountUID < 0 || int64(uid) != int64(serviceAccountUID) {
+	if uid == 0 {
+		return true
+	}
+	if serviceAccountUID < 0 {
+		serviceAccountUnresolvedLog.Do(func() {
+			log.Printf("IPC authorization FAIL-CLOSED: nftban service account unresolved (%s); non-root peers are limited to read-only methods until the account exists and nftband restarts", serviceAccountLookupErr)
+		})
+		return method != "sync" && serviceAccountMethods[method]
+	}
+	if int64(uid) != int64(serviceAccountUID) {
 		return true
 	}
 	return serviceAccountMethods[method]
