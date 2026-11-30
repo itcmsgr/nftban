@@ -335,15 +335,16 @@ func (d *Daemon) handleUnbanRequest(params map[string]any) SocketResponse {
 		}
 	}
 
-	// Record in stats collector
-	d.stats.RecordUnban()
-
-	// Record Prometheus metric
-	family := "ipv4"
-	if strings.Contains(ip, ":") {
-		family = "ipv6"
+	// v1.239: count only a real removal. Success is also true for "was not in the
+	// blocklist" (Removed=false); that is not an unban and must not move the counters.
+	if result.Removed {
+		d.stats.RecordUnban()
+		family := "ipv4"
+		if strings.Contains(ip, ":") {
+			family = "ipv6"
+		}
+		metrics.RecordUnbanWithIP("manual", family, ip)
 	}
-	metrics.RecordUnbanWithIP("manual", family, ip)
 
 	// v1.41.0: Log unban with correlation ID from original ban
 	country := lookupCountry(ip)
