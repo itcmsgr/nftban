@@ -102,6 +102,32 @@ nftban_health_check_modules() {
                     _fa_reasons="${_fa_reasons:+$_fa_reasons$'\n'}$_fs_lines"
                 fi
             fi
+            # v1.239 (BUG-HEALTH-NO-FEED-KERNEL-PARITY-CHECK-EMPTY-FEED-SET-INVISIBLE, srv3 2026-11-28):
+            # the authority above says which feeds SHOULD be loaded ("enforced" = enabled feeds whose
+            # file holds >=1 entry); only the kernel says what IS loaded. Feeds enforced while
+            # blacklist_ipv4 + blacklist_ipv6 hold 0 elements = feed protection silently gone.
+            # Only "0 vs more than 0" is judged: these sets also hold geoban/country ranges and the
+            # interval sets merge/overlap CIDRs, so the kernel count never equals the feed entry
+            # count exactly and no ratio is claimed. Counted with nftban_nft_count_set_elements
+            # (nft -j, lib/nft_schema.sh); UNKNOWN (kernel unreadable) is never reported as OK.
+            local _fk_enf _fk_v4=UNKNOWN _fk_v6=UNKNOWN _fk_sum=UNKNOWN
+            _fk_enf=$(jq -r '(.enforced // []) | length' <<<"$_fa" 2>/dev/null || true)
+            if [[ "$_fk_enf" =~ ^[1-9][0-9]*$ ]]; then
+                if declare -F nftban_nft_count_set_elements >/dev/null 2>&1 \
+                   && declare -F nftban_count_sum >/dev/null 2>&1; then
+                    _fk_v4=$(nftban_nft_count_set_elements ip nftban blacklist_ipv4)
+                    _fk_v6=$(nftban_nft_count_set_elements ip6 nftban blacklist_ipv6)
+                    _fk_sum=$(nftban_count_sum "$_fk_v4" "$_fk_v6")
+                fi
+                if [[ "$_fk_sum" == "0" ]]; then
+                    module_issues+=("Feeds: CRITICAL: Feeds are enabled but the kernel blacklist set is empty ($_fk_enf feed(s) enforced with entries; blacklist_ipv4 = 0, blacklist_ipv6 = 0 elements). Feed addresses are NOT blocked. Next: nftban sync")
+                    status=$HEALTH_CRITICAL
+                elif [[ "$_fk_sum" == "UNKNOWN" ]]; then
+                    module_issues+=("Feeds: UNKNOWN: $_fk_enf feed(s) enforced, but the kernel blacklist sets could not be read (blacklist_ipv4 = $_fk_v4, blacklist_ipv6 = $_fk_v6), so feed loading is NOT confirmed")
+                    NFTBAN_HEALTH_WARNINGS+=("Feeds: kernel blacklist sets unreadable — feed loading NOT confirmed")
+                    [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
+                fi
+            fi
         else
             _fa_reasons="[feeds_authority_unknown] the feed authority could not be decided (nftban-core feeds effective failed)"
         fi
