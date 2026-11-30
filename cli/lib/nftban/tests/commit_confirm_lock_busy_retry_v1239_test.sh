@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-11-30"
-# meta:description="BEHAVIORAL regression for BUG-COMMIT-CONFIRM-LOCK-BUSY-LEAVES-PENDING-WITHOUT-HOLD-OR-ALARM. Drives the REAL lib/commit_confirm.sh in a sandbox with stubbed nft, systemd-run, systemctl, logger and a flock wrapper that makes the commit-confirm lock (fd 9) busy on demand. Owner acceptance rule 2026-11-30: each retry belongs to the apply ID it was armed for. Asserts: (R1) the deadline rollback (--auto) finding the lock busy re-arms a transient timer for the SAME apply ID with attempt+1 and changes nothing (status pending, no nft write, config unchanged); (R2) the re-armed retry, lock free, rolls that apply back exactly once and clears its pending state, and a later stale retry changes nothing; (R3) a retry for apply A while a NEWER apply B is pending leaves everything alone (rc 0, record byte-identical, no re-arm, no nft write), lock busy or free; (R4) a retry after the operator confirmed A leaves everything alone; (R5) retries exhausted with A still pending -> D10 hold (status rollback-failed, marker, reason) + auth.crit alarm, kernel and config unchanged; (R5b) a retry that cannot be armed -> the same D10 hold + alarm; (R6, control) a manual rollback with the lock busy keeps its pre-v1.239 behaviour (error, rc 1, no re-arm, no hold)."
+# meta:description="BEHAVIORAL regression for BUG-COMMIT-CONFIRM-LOCK-BUSY-LEAVES-PENDING-WITHOUT-HOLD-OR-ALARM. Drives the REAL lib/commit_confirm.sh in a sandbox with stubbed nft, systemd-run, systemctl, logger and a flock wrapper that makes the commit-confirm lock (fd 9) busy on demand. Owner acceptance rule 2026-11-30: each retry belongs to the apply ID it was armed for. Asserts: (R1) the deadline rollback (--auto) finding the lock busy re-arms a transient timer for the SAME apply ID with attempt+1 and changes nothing (status pending, no nft write, config unchanged); (R2) the re-armed retry, lock free, rolls that apply back exactly once and clears its pending state, and a later stale retry changes nothing; (R3) a retry for apply A while a NEWER apply B is pending leaves everything alone (rc 0, record byte-identical, no re-arm, no nft write), lock busy or free; (R4) a retry after the operator confirmed A leaves everything alone; (R5) retries exhausted with A still pending -> D10 hold (status rollback-failed, marker, reason) + auth.crit alarm, kernel and config unchanged; (R5b) a retry that cannot be armed -> the same D10 hold + alarm; (R7) a stale hold (marker present, record confirmed by a confirm that finished after the lock-free hold) is cleared by abandon (rc 0, auth.warning), the record stays confirmed; (R6, control) a manual rollback with the lock busy keeps its pre-v1.239 behaviour (error, rc 1, no re-arm, no hold)."
 # meta:input="None (self-contained sandbox; stubbed system tools)"
 # meta:output="Pass/fail assertions on stdout; exit 0 on all-pass"
 # meta:depends="bash,awk,grep,sed,tar,sha256sum,flock,join,mktemp,cmp"
@@ -226,6 +226,21 @@ if [[ $rc -ne 0 && "$(get status)" == "rollback-failed" && -e "$MARK" && "$(get 
    && has "$SB/calls.log" "auth.crit" && ! has "$SB/calls.log" "nft -f"; then
     ok "R5b retry cannot be armed (systemd-run fails) -> D10 hold + auth.crit"
 else ko "R5b arm failure (rc=$rc status=$(get status) error=$(get error))"; fi
+
+# ---- R7: the lock-busy hold is written without the lock; a confirm that held the lock finishes after it,
+# leaving the record confirmed with the marker present (the race outcome, staged directly). Abandon must
+# clear that stale hold (rc 0, one clear line, auth.warning), not refuse it; the record stays confirmed.
+fresh; stage_pending; ID=$(get apply_id)
+ATTEMPT=""; cc "cc_confirm $ID" || true
+: > "$MARK"; c_st=$(get status); : > "$SB/calls.log"
+rc=0; cc "cc_abandon" || rc=$?
+if [[ "$c_st" == "confirmed" && $rc -eq 0 && ! -e "$MARK" && "$(get status)" == "confirmed" ]] \
+   && has "$SB/cc.out" "Cleared a stale rollback-failed hold for apply $ID: the record shows confirmed" \
+   && has "$SB/calls.log" "auth.warning"; then
+    ok "R7 stale hold (record confirmed, marker present) -> abandon clears the marker, rc 0, auth.warning; record stays confirmed"
+else
+    ko "R7 stale hold (confirm=$c_st rc=$rc status=$(get status) marker=$([[ -e "$MARK" ]] && echo y || echo n))"; sed 's/^/      cc.out| /' "$SB/cc.out"
+fi
 
 # ---- R6 (control, unchanged behaviour): a MANUAL rollback with the lock busy errors out, no re-arm, no hold
 fresh; stage_pending; ID=$(get apply_id); : > "$SB/lock_busy"; cp -p "$REC" "$SB/rec.before"

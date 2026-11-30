@@ -682,7 +682,18 @@ cc_boot() {
 cc_abandon() {
     local id="${1:-}"
     cc_lock || return 1
-    if [[ "$(cc_status)" != "rollback-failed" || ( -n "$id" && "$id" != "$(cc_get apply_id)" ) ]]; then
+    # v1.239: the lock-busy hold (_cc_rollback_lock_busy) is written without the lock; a confirm or
+    # rollback that held it may finish afterwards and leave the record confirmed/rolled-back with the
+    # marker still present. That hold is stale: clear it here, so no file has to be removed by hand.
+    local st smsg; st="$(cc_status)"
+    if [[ -e "$CC_FAILED_MARK" && "$st" != "rollback-failed" ]]; then
+        rm -f "$CC_FAILED_MARK"; cc_unlock
+        smsg="Cleared a stale rollback-failed hold for apply $(cc_get apply_id): the record shows ${st:-no status}; normal operation may resume."
+        logger -t nftban -p auth.warning "$smsg" 2>/dev/null || true
+        echo "$smsg"
+        return 0
+    fi
+    if [[ "$st" != "rollback-failed" || ( -n "$id" && "$id" != "$(cc_get apply_id)" ) ]]; then
         echo "Nothing to abandon." >&2; cc_unlock; return 1
     fi
     cc_set status abandoned; cc_set at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
