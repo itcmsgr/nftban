@@ -156,6 +156,56 @@ nftban_botscan_load_config() {
     # account cannot read looked applied and was not. Say so (never an error: defaults apply).
     [[ -e "$config_local" && ! -r "$config_local" ]] && _botscan_warn_unreadable "$config_local"
     _source_local "$config_local"
+    nftban_botscan_resolve_action_mode
+    return 0
+}
+
+# v1.239 (BUG-BOTSCAN-CENTRAL-ACTION-MODE-NOT-READ-BY-SCANNER, owner 2026-11-30) — the action
+# mode comes from THE shared reader (lib/module_authority.sh nftban_botscan_action_mode_resolve):
+# main.conf < main.conf.local < central nftban.conf.local, the rule status already showed. Only
+# when no file sets the key does an inherited value (or the default both) stay. Any value other
+# than alert|ban|both is a configuration error: BOTSCAN_ACTION_MODE_ERROR names file and value,
+# it is printed (stderr + syslog, once per process) and nftban_botscan_mode_bans refuses.
+nftban_botscan_resolve_action_mode() {
+    local r="" _m="" val="" src="" st=""
+    if declare -F nftban_botscan_action_mode_resolve >/dev/null 2>&1 \
+       || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" 2>/dev/null; then
+        r="$(nftban_botscan_action_mode_resolve)" || r=""
+    fi
+    IFS=$'\t' read -r _m val src st <<<"$r" || true
+    if [[ "$st" == valid || "$st" == invalid ]]; then
+        BOTSCAN_ACTION_MODE="$val"; BOTSCAN_ACTION_MODE_SOURCE="$src"
+    elif [[ "$st" == unreadable ]]; then
+        BOTSCAN_ACTION_MODE="paused"; BOTSCAN_ACTION_MODE_SOURCE="$src"
+    else
+        BOTSCAN_ACTION_MODE="${BOTSCAN_ACTION_MODE:-both}"; BOTSCAN_ACTION_MODE_SOURCE="${BOTSCAN_ACTION_MODE_SOURCE:-default/environment}"
+    fi
+    BOTSCAN_ACTION_MODE_ERROR=""
+    nftban_botscan_mode_bans || [[ "$BOTSCAN_ACTION_MODE" == "alert" ]] || {
+        if [[ "$st" == unreadable ]]; then
+            BOTSCAN_ACTION_MODE_ERROR="BotScan enforcement paused: the scanner cannot read ${BOTSCAN_ACTION_MODE_SOURCE}. Check that file's permissions. Existing bans remain active."
+        else
+            BOTSCAN_ACTION_MODE_ERROR="invalid BOTSCAN_ACTION_MODE=\"${BOTSCAN_ACTION_MODE}\" in ${BOTSCAN_ACTION_MODE_SOURCE} (accepted: alert, ban, both) — BotScan does NOT ban until this is corrected"
+        fi
+        if [[ "${_BS_MODE_ERROR_REPORTED:-}" != "$BOTSCAN_ACTION_MODE_ERROR" ]]; then
+            _BS_MODE_ERROR_REPORTED="$BOTSCAN_ACTION_MODE_ERROR"
+            printf '[ERROR] botscan: %s\n' "$BOTSCAN_ACTION_MODE_ERROR" >&2
+            if command -v logger >/dev/null 2>&1; then
+                logger -t nftban-botscan -p user.err "$BOTSCAN_ACTION_MODE_ERROR" 2>/dev/null || true
+            fi
+        fi
+    }
+    return 0
+}
+
+# rc0 iff the action mode authorizes a ban (ban|both). alert and any invalid value never do.
+nftban_botscan_mode_bans() {
+    case "${BOTSCAN_ACTION_MODE:-}" in ban|both) return 0 ;; *) return 1 ;; esac
+}
+
+# The "would ban" record's suffix: empty for alert, the configuration error otherwise.
+_botscan_mode_note() {
+    [[ -n "${BOTSCAN_ACTION_MODE_ERROR:-}" ]] && printf ' (NOT banned: %s)' "$BOTSCAN_ACTION_MODE_ERROR"
     return 0
 }
 
@@ -1816,8 +1866,8 @@ nftban_botscan_analyze() {
             local _efreason="endpoint_flood ${BOTSCAN_ENDPOINT_FLOOD_METHOD} ${_efep}: ${_cnt} in ${_el}s (request time)"
             # v1.234.0 — never ban a shared CDN edge (endpoint-flood path).
             nftban_botscan_shared_edge_guard "$_efip" "botscan-endpoint-flood" "$_efreason" && continue
-            if [[ "$BOTSCAN_ACTION_MODE" == "alert" ]]; then
-                echo "[ALERT] Would ban ${_efip} for ${BOTSCAN_ENDPOINT_FLOOD_BAN}s: ${_efreason}"
+            if ! nftban_botscan_mode_bans; then   # v1.239: alert or an invalid mode never bans
+                echo "[ALERT] Would ban ${_efip} for ${BOTSCAN_ENDPOINT_FLOOD_BAN}s: ${_efreason}$(_botscan_mode_note)"
             else
                 # batch-signal path (mirrors ban_ip's batch branch; NOT the direct branch)
                 # v1.191 8B inc3 — real method+endpoint evidence → dynamic_abuse.
@@ -2217,6 +2267,8 @@ nftban_botscan_campaign_eval() {
     local emitted=0 capped=0 crawler_kept=0 site k n cid nets members target
     local enforce=0
     [[ " ${BOTSCAN_CAMPAIGN_PRESSURE:-ELEVATED HIGH CRITICAL} " == *" ${pressure} "* ]] && enforce=1
+    # v1.239: campaign signals are bans too — alert or an invalid action mode withholds them.
+    nftban_botscan_mode_bans || enforce=0
 
     # Crawler claims by network (/24, or the IPv6 address). A network holding a claimed
     # crawler is signalled only when every claim in it is PROVEN false (FCrDNS verdict BAD):
@@ -2510,7 +2562,7 @@ nftban_botscan_shared_edge_guard() {
     local ip="$1" source="$2" reason="$3"
     nftban_botscan_shared_edge "$ip" || return 1
     local why="skipped: address is a shared CDN edge (${_BS_EDGE_MATCH}); the web log records the proxy, not the client; configure real-IP restoration in the web server"
-    if [[ "${BOTSCAN_ACTION_MODE:-}" == "alert" ]]; then
+    if ! nftban_botscan_mode_bans; then
         echo "[ALERT] Would NOT ban $ip — ${why} (${reason})"
     fi
     echo "$(date -Iseconds)|$source|$ip|0|SKIPPED_SHARED_EDGE|${why} — ${reason}" >> "${BOTSCAN_LOG_FILE:-/dev/null}" 2>/dev/null || true
@@ -2528,8 +2580,9 @@ nftban_botscan_ban_ip() {
     # v1.234.0 — never ban a shared CDN edge (pattern and 404-flood paths; all modes).
     nftban_botscan_shared_edge_guard "$ip" "$source" "$reason" && return 0
 
-    [[ "$BOTSCAN_ACTION_MODE" == "alert" ]] && {
-        echo "[ALERT] Would ban $ip for ${duration}s: $reason"
+    # v1.239: only ban|both authorize a ban; alert and an invalid mode report and stop here.
+    nftban_botscan_mode_bans || {
+        echo "[ALERT] Would ban $ip for ${duration}s: ${reason}$(_botscan_mode_note)"
         return 0
     }
 
@@ -3114,7 +3167,9 @@ nftban_botscan_status() {
     echo "Enabled:        $BOTSCAN_ENABLED"
     echo "Timer:          $(systemctl is-active nftban-botscan.timer 2>/dev/null || echo inactive) (nftban-botscan.timer)"
     echo "Action Mode:    $BOTSCAN_ACTION_MODE"
-    echo "Patterns Dir:   $BOTSCAN_PATTERNS_DIR (operator: override.local + your *.patterns)"
+    echo "Mode Source:    ${BOTSCAN_ACTION_MODE_SOURCE:-default}"
+    [[ -n "${BOTSCAN_ACTION_MODE_ERROR:-}" ]] && echo "Mode ERROR:     ${BOTSCAN_ACTION_MODE_ERROR}"
+    echo "Patterns Dir:  $BOTSCAN_PATTERNS_DIR (operator: override.local + your *.patterns)"
     echo "Shipped rules:  $(nftban_botscan_shipped_patterns_dir)/botscan_*.patterns (package defaults; never edit)"
     echo ""
 
