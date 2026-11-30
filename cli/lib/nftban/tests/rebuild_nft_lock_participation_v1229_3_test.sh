@@ -77,12 +77,11 @@ else
         else
             SHELL_DEFAULT=""
         fi
-        GO_LEGACY="$(sed -n 's/^const LegacyLockPath = "\(.*\)"$/\1/p' "$NFTLOCK_GO" | head -1)"
-        SHELL_LEGACY="$(env -u NFTBAN_WRITERS_DIR -u NFTBAN_RUN_DIR bash -c 'source "$1"; nftban_legacy_lock_path nft_operations.lock' _ "$WRITERS_LIB")"
-        if [[ -n "$GO_LEGACY" && "$SHELL_LEGACY" == "$GO_LEGACY" ]]; then
-            pass "one-release legacy lock path: shell == Go ($GO_LEGACY)"
+        # v1.239: the v1.238 one-release legacy path is retired on both sides.
+        if grep -q 'LegacyLockPath' "$NFTLOCK_GO" || grep -q 'nftban_legacy_lock_path' "$WRITERS_LIB"; then
+            fail "RETIRED legacy lock path still declared (Go LegacyLockPath / shell nftban_legacy_lock_path)"
         else
-            fail "LEGACY LOCK PATH DRIFT: shell '$SHELL_LEGACY', Go '$GO_LEGACY'"
+            pass "legacy /run/nftban lock path retired in Go and shell (v1.239)"
         fi
         if [[ "$SHELL_DEFAULT" == "$GO_PATH" ]]; then
             pass "rebuild lock path == internal/nftlock canonical const ($GO_PATH)"

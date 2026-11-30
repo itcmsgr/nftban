@@ -45,11 +45,11 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	sessionWhitelistLockPath = filepath.Join(d, "session_whitelist.lock")
-	// v1.238: the legacy compatibility lock is redirected too (never the real /run/nftban).
+	// v1.239: a sandbox stand-in for the retired /run/nftban copy (never the real /run/nftban).
 	if err := os.MkdirAll(filepath.Join(d, "legacy"), 0o700); err != nil {
 		panic(err)
 	}
-	sessionWhitelistLegacyLockPath = filepath.Join(d, "legacy", "session_whitelist.lock")
+	oldSessionWhitelistLockPath = filepath.Join(d, "legacy", "session_whitelist.lock")
 	code := m.Run()
 	_ = os.RemoveAll(d)
 	os.Exit(code)
@@ -398,10 +398,14 @@ func TestExtractIPField_Basics(t *testing.T) {
 	}
 }
 
-// v1.238 legacy root locks: a process of the previous version holds only the LEGACY lock; the
-// new code must still wait for it (it takes the canonical lock, then the legacy one).
-func TestSessionWhitelistLockWaitsForLegacyHolder(t *testing.T) {
-	old, err := os.OpenFile(sessionWhitelistLegacyLockPath, os.O_CREATE|os.O_RDWR, 0o600)
+// oldSessionWhitelistLockPath stands in for the retired /run/nftban copy (set in TestMain).
+var oldSessionWhitelistLockPath string
+
+// v1.239 SEC-LEGACY-RUN-NFTBAN-LOCKS-STILL-TAKEN-SERVICE-ACCOUNT-CAN-HOLD: a file held at the old
+// location (a v1.237 process, or the nftban service account replacing and holding it) must not
+// block the session-whitelist lock, which waits with no timeout.
+func TestSessionWhitelistLockIgnoresOldLocationHolder(t *testing.T) {
+	old, err := os.OpenFile(oldSessionWhitelistLockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,19 +424,11 @@ func TestSessionWhitelistLockWaitsForLegacyHolder(t *testing.T) {
 		got <- unlock
 	}()
 	select {
-	case <-got:
-		t.Fatal("acquired while a v1.237 process held the legacy lock")
-	case <-time.After(300 * time.Millisecond):
-	}
-	_ = syscall.Flock(int(old.Fd()), syscall.LOCK_UN)
-	select {
 	case unlock := <-got:
 		unlock()
 	case <-time.After(5 * time.Second):
-		t.Fatal("not acquired after the legacy holder released")
-	}
-	// the legacy file is never unlinked or replaced by the new code
-	if _, err := os.Stat(sessionWhitelistLegacyLockPath); err != nil {
-		t.Fatalf("legacy lock file removed: %v", err)
+		_ = syscall.Flock(int(old.Fd()), syscall.LOCK_UN)
+		<-got
+		t.Fatal("session-whitelist lock blocked on a holder of the old /run/nftban location")
 	}
 }
