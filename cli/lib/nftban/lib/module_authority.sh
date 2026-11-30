@@ -148,6 +148,29 @@ nftban_module_enable_resolve() {
     printf '%s\t%s\t%s\n' "$val" "$src" "$st"
 }
 
+# nftban_botscan_action_mode_resolve -> "<mode>\t<raw value>\t<source file>\t<valid|invalid|unset>"
+# v1.239 (BUG-BOTSCAN-CENTRAL-ACTION-MODE-NOT-READ-BY-SCANNER, owner 2026-11-30): THE reader of
+# BOTSCAN_ACTION_MODE for the scanner and every status surface, with the enable-switch rule above:
+#   conf.d/botscan/main.conf  <  conf.d/botscan/main.conf.local  <  nftban.conf.local
+# Before v1.239 the scanner read only the two module files while `nftban config set` wrote the
+# central file and `nftban status` applied it: status said alert while the scanner banned.
+# Accepted values: alert | ban | both (exact). Anything else -> mode "invalid": a visible
+# configuration error that NEVER authorizes a ban. Unset everywhere -> both (shipped default).
+nftban_botscan_action_mode_resolve() {
+    local cfg="${NFTBAN_CONFIG_DIR:-/etc/nftban}" f v val="" src="" mode st
+    for f in "$cfg/conf.d/botscan/main.conf" "$cfg/conf.d/botscan/main.conf.local" "$cfg/nftban.conf.local"; do
+        v="$(_nftban_module_read_key "$f" BOTSCAN_ACTION_MODE)" || v=""
+        v="${v//\'/}"; v="${v%%[[:space:]]*}"   # 'alert' and a trailing comment read as sourcing does
+        if [[ -n "$v" ]]; then val="$v"; src="$f"; fi
+    done
+    case "$val" in
+        "")             mode="both";    st="unset" ;;
+        alert|ban|both) mode="$val";    st="valid" ;;
+        *)              mode="invalid"; st="invalid" ;;
+    esac
+    printf '%s\t%s\t%s\t%s\n' "$mode" "$val" "$src" "$st"
+}
+
 # nftban_module_enable_state <module> [--json] — v1.238 D1/D2 status, option A (owner 2026-11-23): what
 # the configuration asks for, what nftband reports, what is observed in the kernel — shown separately,
 # no new state file. CONSISTENT when all three agree; INCONSISTENT when they conflict; UNKNOWN when a

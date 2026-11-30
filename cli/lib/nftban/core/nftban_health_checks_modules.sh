@@ -1000,8 +1000,7 @@ _nftban_health_botscan_facts() {
     local enabled="false" mode="both"
     if [[ -f "$conf" ]]; then
         enabled=$(grep -m1 '^BOTSCAN_ENABLED=' "$conf" 2>/dev/null | cut -d= -f2- | tr -d '"' || echo false)
-        mode=$(grep -m1 '^BOTSCAN_ACTION_MODE=' "$conf" 2>/dev/null | cut -d= -f2- | tr -d '"' || echo both)
-        local lconf="$conf.local" le lm
+        local lconf="$conf.local" le
         if [[ -f "$lconf" ]]; then
             # v1.235 H1 — a .local that does not set the key is the normal case (our own
             # containment wrote one holding only BOTSCAN_404_TRACKING=false). grep's
@@ -1009,9 +1008,17 @@ _nftban_health_botscan_facts() {
             # process substitution the callers read from, and BotScan rendered DISABLED
             # with empty fields. No match = keep the main.conf value, as above.
             le=$(grep -m1 '^BOTSCAN_ENABLED=' "$lconf" 2>/dev/null | cut -d= -f2- | tr -d '"' || true); [[ -n "$le" ]] && enabled="$le"
-            lm=$(grep -m1 '^BOTSCAN_ACTION_MODE=' "$lconf" 2>/dev/null | cut -d= -f2- | tr -d '"' || true); [[ -n "$lm" ]] && mode="$lm"
         fi
     fi
+    # v1.239 (BUG-BOTSCAN-CENTRAL-ACTION-MODE-NOT-READ-BY-SCANNER): the action mode from THE
+    # reader the scanner uses (main.conf < .local < central nftban.conf.local). The facts field
+    # is alert|ban|both, "invalid" (the scanner refuses to ban) or UNKNOWN (reader not loadable).
+    local _bsr=""
+    if declare -F nftban_botscan_action_mode_resolve >/dev/null 2>&1 \
+       || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" 2>/dev/null; then
+        _bsr="$(nftban_botscan_action_mode_resolve)" || _bsr=""
+    fi
+    mode="${_bsr%%$'\t'*}"; [[ -n "$mode" ]] || mode="UNKNOWN"
     local timer="inactive"
     systemctl is-active nftban-botscan.timer &>/dev/null && timer="active"
     local rs="${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/runstate.json"
@@ -1149,6 +1156,22 @@ _nftban_health_botscan_collect() {
     return 0
 }
 
+# v1.239 — the operator-facing text for an action mode that does not authorize bans because it
+# is not a valid value (names file and value) or could not be resolved at all.
+_nftban_health_botscan_mode_error() {
+    local r="" _m="" _v="" _s="" _st=""
+    if declare -F nftban_botscan_action_mode_resolve >/dev/null 2>&1 \
+       || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" 2>/dev/null; then
+        r="$(nftban_botscan_action_mode_resolve)" || r=""
+    fi
+    if [[ -z "$r" ]]; then
+        printf '%s' "action mode UNKNOWN (lib/module_authority.sh not loadable) — cannot tell whether BotScan bans"
+        return 0
+    fi
+    IFS=$'\t' read -r _m _v _s _st <<<"$r" || true
+    printf 'CONFIG ERROR: invalid BOTSCAN_ACTION_MODE="%s" in %s (accepted: alert, ban, both) — BotScan does NOT ban' "$_v" "$_s"
+}
+
 _nftban_health_render_botscan() {
     echo ""
     echo "  HTTP Exploit Scanner (BotScan) — periodic access-log exploit scanner (bans via blacklist_manual)"
@@ -1168,6 +1191,7 @@ _nftban_health_render_botscan() {
     IFS='|' read -r enabled mode timer hs last bans spool handoff stale <<<"$_NFTBAN_BOTSCAN_FACTS"
     local mode_note="enforces via blacklist_manual"
     [[ "$mode" == "alert" ]] && mode_note="DETECT-ONLY (does not ban)"
+    [[ "$mode" == "invalid" || "$mode" == "UNKNOWN" ]] && mode_note="$(_nftban_health_botscan_mode_error)"
     # v1.229.10 — enforcement proof is read from the daemon's DURABLE per-ban
     # side-record (internal/botguard/botscan_truth.go), which exists precisely so
     # ban truth survives batch-signal consumption. It is the only artefact here
@@ -1195,6 +1219,8 @@ _nftban_health_render_botscan() {
     local verdict
     if [[ "$enabled" != "true" ]]; then
         verdict="DISABLED (not scanning; no bans)"
+    elif [[ "$mode" == "invalid" || "$mode" == "UNKNOWN" ]]; then
+        verdict="ENABLED but ${mode_note}"
     elif [[ "$broken_handoff" == "yes" ]]; then
         verdict="ENABLED but CONSUMER HAND-OFF BROKEN (handoff_errors=${handoff}, stale_backlog=${stale}) — bans NOT reaching the kernel"
     elif [[ "$spool" == *BACKPRESSURED* ]]; then
@@ -1318,7 +1344,11 @@ nftban_health_check_botscan() {
     IFS=' ' read -r _bs_age_state _bs_age _bs_age_thr \
         < <(_nftban_health_botscan_run_staleness "$last")
     if [[ "$enabled" == "true" ]]; then
-        if [[ "$broken_handoff" == "yes" ]]; then
+        if [[ "$mode" == "invalid" || "$mode" == "UNKNOWN" ]]; then
+            # v1.239 — a configuration error is never a healthy BotScan.
+            NFTBAN_HEALTH_ISSUES["botscan"]="HTTP Exploit Scanner ENABLED but $(_nftban_health_botscan_mode_error)"
+            status=$HEALTH_WARNING
+        elif [[ "$broken_handoff" == "yes" ]]; then
             NFTBAN_HEALTH_ISSUES["botscan"]="HTTP Exploit Scanner consumer HAND-OFF BROKEN (handoff_errors=${handoff}, stale_backlog=${stale}) — bans NOT reaching the kernel"
             status=$HEALTH_WARNING
         elif [[ "$spool" == *BACKPRESSURED* ]]; then
@@ -1407,7 +1437,7 @@ nftban_health_check_botscan() {
     return "$status"
 }
 
-export -f _nftban_health_botscan_facts _nftban_health_botscan_collect _nftban_health_render_botscan nftban_health_check_botscan
+export -f _nftban_health_botscan_facts _nftban_health_botscan_collect _nftban_health_render_botscan nftban_health_check_botscan _nftban_health_botscan_mode_error
 export -f _nftban_health_botscan_stale_threshold _nftban_health_botscan_run_staleness _nftban_health_botscan_age_human
 export -f nftban_health_check_communication _health_eval_communication_component
 export -f nftban_health_check_modules nftban_health_check_geoip
