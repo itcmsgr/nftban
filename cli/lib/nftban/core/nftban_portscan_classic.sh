@@ -499,6 +499,28 @@ nftban_portscan_classic_remove_rules() {
 
 # Find the correct log source
 # Returns: file path OR "journalctl" for systemd journal
+#
+# v1.239 (BUG-PORTSCAN-CLASSIC-PREFERS-RSYSLOG-FILE-OVER-JOURNAL). The kernel
+# journal is the PortScan lines' first stop; the rsyslog file is a copy that
+# rsyslog rate-limits (dns4: ~34% fewer PortScan lines in /var/log/messages than
+# in the journal). Selection, explicit choices first:
+#   PORTSCAN_CLASSIC_USE_JOURNALCTL=true   -> journal (unchanged)
+#   PORTSCAN_CLASSIC_USE_JOURNALCTL=false  -> files only (unchanged)
+#   auto + PORTSCAN_CLASSIC_LOG_FILE set to a path other than the shipped
+#        default (/var/log/kern.log)       -> that file first (operator's choice)
+#   auto otherwise                         -> journal when `journalctl -k` returns
+#        kernel records (readable here), else the file chain as before
+# The effective source is reported when it changes (PORTSCAN_INPUT_SOURCE).
+_PORTSCAN_CLASSIC_SHIPPED_LOG_FILE="/var/log/kern.log"
+
+# rc 0 when the kernel journal returns at least one record to this process.
+_nftban_portscan_classic_journal_usable() {
+    command -v journalctl &>/dev/null || return 1
+    local probe
+    probe=$(journalctl -k -n 1 -q --no-pager 2>/dev/null) || return 1
+    nftban_has_non_whitespace "$probe"
+}
+
 nftban_portscan_classic_find_log() {
     local log_file="${PORTSCAN_CLASSIC_LOG_FILE}"
     local alt_logs="${PORTSCAN_CLASSIC_LOG_FILE_ALT:-/var/log/messages,/var/log/syslog}"
@@ -510,6 +532,13 @@ nftban_portscan_classic_find_log() {
             echo "journalctl"
             return 0
         fi
+    fi
+
+    # v1.239: auto prefers the journal unless the operator named their own file.
+    if [[ "$use_journalctl" == "auto" && "$log_file" == "$_PORTSCAN_CLASSIC_SHIPPED_LOG_FILE" ]] \
+       && _nftban_portscan_classic_journal_usable; then
+        echo "journalctl"
+        return 0
     fi
 
     # Check primary log file
@@ -937,6 +966,24 @@ _nftban_portscan_classic_report_skip() {
     return 0
 }
 
+# v1.239 (BUG-PORTSCAN-CLASSIC-PREFERS-RSYSLOG-FILE-OVER-JOURNAL): the effective
+# input source is VISIBLE. Logged once when it changes (first cycle, a switch
+# journal <-> file), not every minute; an explicit journal choice that cannot be
+# honoured is a WARN every cycle.
+_nftban_portscan_classic_report_source() {
+    local src="$1" mark="${PORTSCAN_CLASSIC_CURSOR_DIR}/source.effective" prev=""
+    if [[ "${PORTSCAN_CLASSIC_USE_JOURNALCTL:-auto}" == "true" && "$src" != "journalctl" ]]; then
+        _nftban_portscan_classic_log "WARN" "PORTSCAN_INPUT_SOURCE USE_JOURNALCTL=true but journalctl is unavailable; reading ${src}"
+    fi
+    [[ -r "$mark" ]] && prev=$(<"$mark")
+    [[ "$prev" == "$src" ]] && return 0
+    _nftban_portscan_classic_log "INFO" "PORTSCAN_INPUT_SOURCE source=${src} previous=${prev:-none} USE_JOURNALCTL=${PORTSCAN_CLASSIC_USE_JOURNALCTL:-auto} LOG_FILE=${PORTSCAN_CLASSIC_LOG_FILE:-}"
+    if mkdir -p "$PORTSCAN_CLASSIC_CURSOR_DIR" 2>/dev/null; then
+        printf '%s\n' "$src" > "$mark" 2>/dev/null || true
+    fi
+    return 0
+}
+
 nftban_portscan_classic_process_logs() {
     # BUGFIX v1.78.1: Self-initialize config before using variables
     # Invariant: No module function may assume config is loaded by its caller
@@ -947,6 +994,7 @@ nftban_portscan_classic_process_logs() {
         _nftban_portscan_classic_log "ERROR" "No log source found (checked /var/log/kern.log, /var/log/messages, /var/log/syslog, journalctl)"
         return 1
     }
+    _nftban_portscan_classic_report_source "$log_source"
 
     # All config variables use safe defaults for strict mode (set -u)
     local log_prefix="${PORTSCAN_CLASSIC_LOG_PREFIX:-NFTBAN_PORTSCAN:}"
@@ -2007,6 +2055,33 @@ _nftban_portscan_agg_last_ban_epoch() {
     date -d "$d" +%s 2>/dev/null || true
 }
 
+# _nftban_portscan_agg_merge "<journal lines>" "<file lines>" -> merged records, one per line.
+# A record is the text from "ts=" to the end of the line (the journal adds a
+# syslog header before it). Per identical record: max(journal count, file count).
+_nftban_portscan_agg_merge() {
+    { printf '%s\n' "$1"; printf '\036\n'; printf '%s\n' "$2"; } | awk '
+        $0 == "\036" { part = 2; next }
+        {
+            i = index($0, "ts="); if (i == 0) next
+            r = substr($0, i); sub(/[ \t\r]+$/, "", r)
+            if (part == 2) f[r]++; else j[r]++
+            if (!(r in seen)) { seen[r] = 1; key[++n] = r }
+        }
+        END {
+            for (k = 1; k <= n; k++) {
+                r = key[k]; c = (j[r] > f[r]) ? j[r] : f[r]
+                for (x = 0; x < c; x++) print r
+            }
+        }'
+}
+
+# _nftban_portscan_agg_count "<lines>" -> number of lines carrying a record (ts=).
+_nftban_portscan_agg_count() {
+    local n
+    n=$(printf '%s\n' "$1" | grep -c 'ts=') || n=0
+    printf '%s' "${n:-0}"
+}
+
 # Aggregation function - called by maintenance.sh every 15 min
 nftban_portscan_aggregate() {
     local since="${1:---since 24h}"
@@ -2026,15 +2101,22 @@ nftban_portscan_aggregate() {
     # Read events from journald (preferred) or file.
     # v1.82: Added tail -10000 cap on journalctl output to prevent timeout
     # on high-volume hosts (monitor: 1.4M+ journal entries caused SIGTERM).
-    local events=""
+    # v1.239 (BUG-PORTSCAN-AGGREGATE-JOURNAL-FIRST-IGNORES-FILE-WHEN-PARTIAL): BOTH
+    # sources are read and merged. The file was used only when the journal answer was
+    # EMPTY, so a partly filled journal (EL enforcing denies the daemon's logger, CLI
+    # runs still log) hid the daemon's file records. Every event is written to both
+    # when both work, so the merge takes, per identical record, the HIGHER of its two
+    # counts: overlap is not counted twice, and distinct packets that produce identical
+    # records (1 s resolution, no source port) are not collapsed.
+    local events="" j_events="" f_events=""
     if command -v journalctl &>/dev/null; then
-        events=$(journalctl -t nftban-portscan-event --since "24 hours ago" --no-pager 2>/dev/null | { grep "src=" || true; } | { tail -10000 || true; })
+        j_events=$(journalctl -t nftban-portscan-event --since "24 hours ago" --no-pager 2>/dev/null | { grep "src=" || true; } | { tail -10000 || true; })
     fi
-
-    # Fallback to file if journald empty
-    if [[ -z "$events" ]] && [[ -f "${NFTBAN_LOG_DIR:-/var/log/nftban}/portscan-events.log" ]]; then
-        events=$({ tail -10000 "${NFTBAN_LOG_DIR:-/var/log/nftban}/portscan-events.log" 2>/dev/null || true; })
+    if [[ -f "${NFTBAN_LOG_DIR:-/var/log/nftban}/portscan-events.log" ]]; then
+        f_events=$({ tail -10000 "${NFTBAN_LOG_DIR:-/var/log/nftban}/portscan-events.log" 2>/dev/null || true; })
     fi
+    events=$(_nftban_portscan_agg_merge "$j_events" "$f_events")
+    _nftban_portscan_classic_log "INFO" "aggregate input: journal=$(_nftban_portscan_agg_count "$j_events") file=$(_nftban_portscan_agg_count "$f_events") merged=$(_nftban_portscan_agg_count "$events")"
 
     if [[ -z "$events" ]]; then
         _nftban_portscan_classic_log "INFO" "No events to aggregate"

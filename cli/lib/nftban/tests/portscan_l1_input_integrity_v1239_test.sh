@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-11-30"
-# meta:description="v1.239 PortScan classic L1 input integrity. Drives the REAL classic cycle (nftban_portscan_classic_run over a fixture kernel log; file and journald sources) in fresh bash processes under set -Eeuo pipefail and the strict.sh IFS; only side effects are stubbed (ban -> witness file, journalctl honouring --after-cursor, nft/logger shims). H1 BUG-PORTSCAN-CLASSIC-OFFSET-COMMITTED-BEFORE-PROCESSING: a cycle aborted during the analysis does not advance the read position (file offset or journal cursor), the next cycle replays the batch and bans, a replay after a partly completed batch does not ban an already-banned address twice, and a later cycle with no new records reads nothing. H2 BUG-PORTSCAN-CYCLE-STOPS-AFTER-A-FAILED-BAN: a refused ban does not abort the cycle, the other detection in the same batch is still banned, the refusal is logged (PORTSCAN_BAN_FAILED) and not recorded as blocked, and nftban_portscan_run still runs every source and returns rc 1. H3 BUG-PORTSCAN-CLASSIC-INPUT-WINDOW-COUNTS-FOREIGN-LINES: PortScan lines followed by 6000 foreign kernel lines are all processed (the bound counts matching lines), and a batch over the matching-line bound reports PORTSCAN_INPUT_SKIPPED with the count. In-memory unit test with reserved documentation IPs only; no traffic, no firewall change."
+# meta:description="v1.239 PortScan classic L1 input integrity. Drives the REAL classic cycle (nftban_portscan_classic_run over a fixture kernel log; file and journald sources) in fresh bash processes under set -Eeuo pipefail and the strict.sh IFS; only side effects are stubbed (ban -> witness file, journalctl honouring --after-cursor, nft/logger shims). H1 BUG-PORTSCAN-CLASSIC-OFFSET-COMMITTED-BEFORE-PROCESSING: a cycle aborted during the analysis does not advance the read position (file offset or journal cursor), the next cycle replays the batch and bans, a replay after a partly completed batch does not ban an already-banned address twice, and a later cycle with no new records reads nothing. H2 BUG-PORTSCAN-CYCLE-STOPS-AFTER-A-FAILED-BAN: a refused ban does not abort the cycle, the other detection in the same batch is still banned, the refusal is logged (PORTSCAN_BAN_FAILED) and not recorded as blocked, and nftban_portscan_run still runs every source and returns rc 1. H3 BUG-PORTSCAN-CLASSIC-INPUT-WINDOW-COUNTS-FOREIGN-LINES: PortScan lines followed by 6000 foreign kernel lines are all processed (the bound counts matching lines), and a batch over the matching-line bound reports PORTSCAN_INPUT_SKIPPED with the count. H4a BUG-PORTSCAN-CLASSIC-PREFERS-RSYSLOG-FILE-OVER-JOURNAL: USE_JOURNALCTL=auto with the shipped LOG_FILE reads the kernel journal, the effective source is reported once (PORTSCAN_INPUT_SOURCE), an operator-named LOG_FILE and USE_JOURNALCTL=false are honoured. H4b BUG-PORTSCAN-AGGREGATE-JOURNAL-FIRST-IGNORES-FILE-WHEN-PARTIAL: the stealth aggregate merges journal and file records (per record the higher count), so a partly filled journal does not hide file records, overlap is not counted twice, identical records from distinct packets are kept, and per-source counts are logged. In-memory unit test with reserved documentation IPs only; no traffic, no firewall change."
 # meta:input="cli/lib/nftban/core/nftban_portscan_classic.sh,cli/lib/nftban/lib/nftban_http_logs.sh,cli/lib/nftban/lib/strict.sh,etc/nftban/conf.d/portscan/classic.conf"
 # meta:output="Pass/fail assertions on stdout; exit 0 on all-pass"
 # meta:depends="bash,date,grep,mktemp,tail,sed,wc"
@@ -73,7 +73,11 @@ nftban_ban() {
 }
 nftban_portscan_classic_load_config
 nftban_portscan_classic_init_state
-nftban_portscan_classic_run
+if [[ "${ENTRY:-run}" == "aggregate" ]]; then
+    nftban_portscan_aggregate --since 24h
+else
+    nftban_portscan_classic_run
+fi
 echo COMPLETE >> "$S/marker"
 DRV
 
@@ -100,10 +104,15 @@ setup_arm() {
     mkdir -p "$S/cfg/conf.d/portscan" "$S/log" "$S/data" "$S/bin" "$S/run"
     cp "$SHIPPED_CONF" "$S/cfg/conf.d/portscan/classic.conf"
     {
-        echo "PORTSCAN_CLASSIC_LOG_FILE=\"$S/kern.log\""
+        # auto: the SHIPPED LOG_FILE default and USE_JOURNALCTL=auto (H4);
+        # autofile: auto with an operator-named file
+        [[ "$2" == "auto" ]] || echo "PORTSCAN_CLASSIC_LOG_FILE=\"$S/kern.log\""
         echo "PORTSCAN_CLASSIC_LOG_FILE_ALT=\"$S/none1,$S/none2\""
-        if [[ "$2" == "journal" ]]; then echo 'PORTSCAN_CLASSIC_USE_JOURNALCTL="true"'
-        else echo 'PORTSCAN_CLASSIC_USE_JOURNALCTL="false"'; fi
+        case "$2" in
+            journal)       echo 'PORTSCAN_CLASSIC_USE_JOURNALCTL="true"' ;;
+            auto|autofile) echo 'PORTSCAN_CLASSIC_USE_JOURNALCTL="auto"' ;;
+            *)             echo 'PORTSCAN_CLASSIC_USE_JOURNALCTL="false"' ;;
+        esac
         echo "PORTSCAN_CLASSIC_STATE_FILE=\"$S/data/portscan-state.db\""
         echo "PORTSCAN_CLASSIC_MODULE_LOG=\"$S/log/portscan-classic.log\""
     } > "$S/cfg/conf.d/portscan/classic.conf.local"
@@ -113,9 +122,11 @@ setup_arm() {
     # journalctl -k stub over the fixture file; cursor "n=<lines consumed>"; honours --after-cursor.
     cat > "$S/bin/journalctl" <<STUB
 #!/usr/bin/env bash
+echo "\$*" >> "$S/journalctl.args"
+# the PortScan event records (journalctl -t nftban-portscan-event): a separate fixture
+case " \$* " in *" nftban-portscan-event "*) cat "$S/jevents" 2>/dev/null; exit 0 ;; esac
 start=0
 for a in "\$@"; do case "\$a" in --after-cursor=n=*) start="\${a#--after-cursor=n=}" ;; esac; done
-echo "\$*" >> "$S/journalctl.args"
 total=\$(wc -l < "$S/kern.log")
 tail -n +\$((start + 1)) "$S/kern.log"
 echo "-- cursor: n=\$total"
@@ -130,7 +141,7 @@ cycle() {
         NFTBAN_LOG_DIR="$S/log" NFTBAN_DATA_DIR="$S/data" NFTBAN_CORE_BIN="$S/bin/absent-nftban-core" \
         NFTBAN_PROBE_TMPDIR="$S/run" TMPDIR="$S/run" \
         PORTSCAN_CLASSIC_CURSOR_DIR="$S/data/portscan/log-cursors" \
-        S="$S" SUBJECT="$SUBJECT" STRICT_IFS_LINE="$STRICT_IFS_LINE" BAN_MODE="${2:-ok}" \
+        S="$S" SUBJECT="$SUBJECT" STRICT_IFS_LINE="$STRICT_IFS_LINE" BAN_MODE="${2:-ok}" ENTRY="${ENTRY:-run}" \
         bash "$DRIVER" >> "$S/stdout" 2>> "$S/stderr" || rc=$?
     echo "$rc" > "$S/rc.last"
 }
@@ -268,6 +279,76 @@ for kind in file journal; do
     n=$(events_of "$F")
     [[ "$n" == 1000 ]] && ok "exactly the newest 1000 matching lines were processed" || no "processed $n lines, want 1000" ""
 done
+
+# ---------------------------------------------------------------------------
+# H4a BUG-PORTSCAN-CLASSIC-PREFERS-RSYSLOG-FILE-OVER-JOURNAL
+# ---------------------------------------------------------------------------
+echo; echo "[H4a] USE_JOURNALCTL=auto with the shipped LOG_FILE: the journal is read, and the source is reported"
+G="H4_AUTO"; setup_arm "$G" auto; two_scanners > "$WORK/$G/kern.log"
+cycle "$G" ok
+[[ "$(rc_of "$G")" == "0" ]] && ok "cycle completed" || no "cycle failed" "rc=$(rc_of "$G")"
+if [[ "$(bans_of "$G" 203.0.113.21)" == 1 && "$(bans_of "$G" 203.0.113.22)" == 1 ]]; then
+    ok "auto read the kernel journal (both scanners banned)"
+else
+    no "auto did not read the journal (the rsyslog file copy was preferred)" \
+       "bans .21=$(bans_of "$G" 203.0.113.21) .22=$(bans_of "$G" 203.0.113.22)"
+fi
+cycle "$G" ok
+n=$(grep -c "PORTSCAN_INPUT_SOURCE source=journalctl" "$WORK/$G/log/portscan-classic.log" 2>/dev/null) || n=0
+[[ "$n" == 1 ]] && ok "effective source reported once over two cycles (PORTSCAN_INPUT_SOURCE source=journalctl)" \
+    || no "effective source not reported exactly once" "count=$n"
+
+echo; echo "[H4a] explicit choices are preserved"
+H="H4_AUTOFILE"; setup_arm "$H" autofile; two_scanners > "$WORK/$H/kern.log"
+cycle "$H" ok
+grep -q -- "--after-cursor\|--since" "$WORK/$H/journalctl.args" 2>/dev/null \
+    && no "auto with an operator-named LOG_FILE read the journal" "" \
+    || ok "auto + operator-named LOG_FILE: that file is read, not the journal"
+[[ "$(bans_of "$H" 203.0.113.21)" == 1 ]] && ok "the named file's scanner was banned" || no "named file not processed" ""
+I="H4_FALSE"; setup_arm "$I" file; two_scanners > "$WORK/$I/kern.log"
+cycle "$I" ok
+grep -q -- "-k" "$WORK/$I/journalctl.args" 2>/dev/null \
+    && no "USE_JOURNALCTL=false still queried the kernel journal" "$(cat "$WORK/$I/journalctl.args")" \
+    || ok "USE_JOURNALCTL=false: the kernel journal is not touched"
+
+# ---------------------------------------------------------------------------
+# H4b BUG-PORTSCAN-AGGREGATE-JOURNAL-FIRST-IGNORES-FILE-WHEN-PARTIAL
+# ---------------------------------------------------------------------------
+# rec <i>: one event record, 30 distinct ports over the last hour
+rec() { printf 'ts=%s src=203.0.113.40 dst=198.51.100.10 proto=TCP dpt=%s flags=SYN\n' \
+            "$(date -d "@$(( NOW - 3600 + $1 * 60 ))" -Iseconds)" "$(( 4000 + $1 ))"; }
+jhdr() { printf '%s lab nftban-portscan-event[99]: ' "$(stamp $((NOW - 60)))"; }
+echo; echo "[H4b] the journal holds 10 of the 30 records the file holds: the aggregate uses all 30"
+K="H4_AGG_PARTIAL"; setup_arm "$K" file; NOW=$(date +%s)
+for i in $(seq 1 30); do rec "$i"; done > "$WORK/$K/log/portscan-events.log"
+for i in $(seq 1 10); do jhdr; rec "$i"; done > "$WORK/$K/jevents"
+ENTRY=aggregate cycle "$K" ok
+[[ "$(rc_of "$K")" == "0" ]] && ok "aggregate completed" || no "aggregate failed" "rc=$(rc_of "$K")"
+grep -q "Stealth scan detected: 203.0.113.40" "$WORK/$K/log/portscan-classic.log" 2>/dev/null \
+    && ok "detected from the merged input (file records not ignored)" \
+    || no "the file records were IGNORED because the journal was partly filled" "$(grep -m1 'aggregate' "$WORK/$K/log/portscan-classic.log" 2>/dev/null)"
+grep -q "aggregate input: journal=10 file=30 merged=30" "$WORK/$K/log/portscan-classic.log" 2>/dev/null \
+    && ok "per-source counts are visible (journal=10 file=30 merged=30)" || no "per-source counts not reported" ""
+
+echo; echo "[H4b] both sources hold the same 30 records: merged once, not twice"
+L="H4_AGG_OVERLAP"; setup_arm "$L" file; NOW=$(date +%s)
+for i in $(seq 1 30); do rec "$i"; done > "$WORK/$L/log/portscan-events.log"
+for i in $(seq 1 30); do jhdr; rec "$i"; done > "$WORK/$L/jevents"
+ENTRY=aggregate cycle "$L" ok
+grep -q "aggregate input: journal=30 file=30 merged=30" "$WORK/$L/log/portscan-classic.log" 2>/dev/null \
+    && ok "overlapping records deduplicated (merged=30)" \
+    || no "overlap not deduplicated" "$(grep -m1 'aggregate input' "$WORK/$L/log/portscan-classic.log" 2>/dev/null || echo 'no count line')"
+grep -q "Stealth scan detected: 203.0.113.40 - stealth_scan: events=30 " "$WORK/$L/log/portscan-classic.log" 2>/dev/null \
+    && ok "scored on 30 events, not 60" || no "overlap inflated the score" "$(grep -m1 'Stealth' "$WORK/$L/log/portscan-classic.log" 2>/dev/null)"
+
+echo; echo "[H4b] identical records from distinct packets survive the merge"
+r=$(rec 1)
+m=$(NFTBAN_LIB_DIR="$LIB_DIR" NFTBAN_LOG_DIR="$WORK/agg-merge-log" SUBJECT="$SUBJECT" J="$(jhdr)$r"$'\n'"$(jhdr)$r" F="$r"$'\n'"$r"$'\n'"$r" bash -c '
+    source "$SUBJECT" >/dev/null 2>&1 || exit 9
+    declare -F _nftban_portscan_agg_merge >/dev/null || exit 8
+    _nftban_portscan_agg_merge "$J" "$F"' 2>/dev/null | grep -c 'ts=') || m=0
+[[ "$m" == 3 ]] && ok "journal x2 + file x3 of one record -> 3 (the higher count), not 1 and not 5" \
+    || no "multiset merge wrong" "got $m"
 
 echo
 echo "RESULTS: PASS=$PASS FAIL=$FAIL"
