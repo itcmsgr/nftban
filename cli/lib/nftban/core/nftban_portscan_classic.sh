@@ -264,6 +264,8 @@ declare -g _PORTSCAN_CLASSIC_EVIDENCE_NOW=""
 # Cycle start (epoch): the reference for year-less syslog stamps.
 declare -g _PORTSCAN_CLASSIC_EVIDENCE_START=""
 declare -g _PORTSCAN_CLASSIC_EXCLUDED_MALFORMED=0 _PORTSCAN_CLASSIC_EXCLUDED_STALE=0 _PORTSCAN_CLASSIC_EXCLUDED_FUTURE=0
+# v1.239 (BUG-PORTSCAN-CYCLE-STOPS-AFTER-A-FAILED-BAN): refused bans in the running cycle.
+declare -g _PORTSCAN_CLASSIC_BAN_FAILURES=0
 declare -ga _PORTSCAN_CLASSIC_EVIDENCE_WINDOWS=()
 declare -g _PORTSCAN_CLASSIC_EVENT_EPOCH="" _PORTSCAN_CLASSIC_EPOCH_CACHE_KEY="" _PORTSCAN_CLASSIC_EPOCH_CACHE_VAL=""
 
@@ -946,6 +948,7 @@ nftban_portscan_classic_process_logs() {
     _PORTSCAN_CLASSIC_EXCLUDED_MALFORMED=0
     _PORTSCAN_CLASSIC_EXCLUDED_STALE=0
     _PORTSCAN_CLASSIC_EXCLUDED_FUTURE=0
+    _PORTSCAN_CLASSIC_BAN_FAILURES=0
 
     # Escape regex metacharacters in log prefixes for safe use in grep -E
     # This prevents injection attacks if config values contain special characters
@@ -1116,6 +1119,10 @@ nftban_portscan_classic_process_logs() {
         _nftban_portscan_classic_file_commit
     fi
 
+    # v1.239 (BUG-PORTSCAN-CYCLE-STOPS-AFTER-A-FAILED-BAN): refused bans stay in
+    # _PORTSCAN_CLASSIC_BAN_FAILURES; nftban_portscan_run turns them into the cycle
+    # result (rc 1) AFTER every source has run. Returning 1 here would abort the
+    # remaining sources (hybrid) under set -e.
     return 0
 }
 
@@ -1304,10 +1311,18 @@ nftban_portscan_classic_analyze_all() {
         scan_type=$(nftban_portscan_classic_detect_scan_type "$ip") || true
 
         if [[ -n "$scan_type" ]]; then
-            nftban_portscan_classic_handle_detection "$ip" "$scan_type"
+            # v1.239 (BUG-PORTSCAN-CYCLE-STOPS-AFTER-A-FAILED-BAN): a failed action for one
+            # address is counted and the loop goes on. Bare, a refused ban aborted the
+            # whole cycle under set -e: every address after it was never acted on.
+            if ! nftban_portscan_classic_handle_detection "$ip" "$scan_type"; then
+                _PORTSCAN_CLASSIC_BAN_FAILURES=$(( ${_PORTSCAN_CLASSIC_BAN_FAILURES:-0} + 1 ))
+            fi
         fi
     done
 
+    if (( ${_PORTSCAN_CLASSIC_BAN_FAILURES:-0} > 0 )); then
+        _nftban_portscan_classic_log "ERROR" "PORTSCAN_BAN_FAILED count=${_PORTSCAN_CLASSIC_BAN_FAILURES} this cycle; the other detections were still processed; failed addresses are not recorded as blocked and are retried on new evidence"
+    fi
     return 0
 }
 
@@ -1652,9 +1667,12 @@ nftban_portscan_classic_handle_detection() {
 
     _nftban_portscan_classic_log "WARN" "Detected ${scan_type} scan from ${ip}"
 
+    # v1.239 (BUG-PORTSCAN-CYCLE-STOPS-AFTER-A-FAILED-BAN): a failed ban is RETURNED
+    # (the caller counts it and goes on); block_and_alert still alerts.
+    local rc=0
     case "$action" in
         block)
-            nftban_portscan_classic_block_ip "$ip" "$scan_type"
+            nftban_portscan_classic_block_ip "$ip" "$scan_type" || rc=1
             ;;
         log)
             _nftban_portscan_classic_log "INFO" "Logged ${scan_type} scan from ${ip} (no block)"
@@ -1663,12 +1681,12 @@ nftban_portscan_classic_handle_detection() {
             nftban_portscan_classic_send_alert "$ip" "$scan_type"
             ;;
         block_and_alert)
-            nftban_portscan_classic_block_ip "$ip" "$scan_type"
+            nftban_portscan_classic_block_ip "$ip" "$scan_type" || rc=1
             nftban_portscan_classic_send_alert "$ip" "$scan_type"
             ;;
     esac
 
-    return 0
+    return "$rc"
 }
 
 # Block an IP
@@ -1688,8 +1706,9 @@ nftban_portscan_classic_block_ip() {
     esac
 
     # Progressive banning
+    local ban_count=""
     if [[ "${PORTSCAN_CLASSIC_PROGRESSIVE_BAN:-true}" == "true" ]]; then
-        local ban_count="${_PORTSCAN_CLASSIC_IP_BAN_COUNT[$ip]:-0}"
+        ban_count="${_PORTSCAN_CLASSIC_IP_BAN_COUNT[$ip]:-0}"
         local multiplier="${PORTSCAN_CLASSIC_PROGRESSIVE_MULTIPLIER:-2}"
         local max_duration="${PORTSCAN_CLASSIC_PROGRESSIVE_MAX:-86400}"
 
@@ -1697,22 +1716,34 @@ nftban_portscan_classic_block_ip() {
             duration=$((duration * multiplier * ban_count))
             [[ $duration -gt $max_duration ]] && duration=$max_duration
         fi
-
-        _PORTSCAN_CLASSIC_IP_BAN_COUNT["$ip"]=$((ban_count + 1))
     fi
 
+    # v1.239 (BUG-PORTSCAN-CYCLE-STOPS-AFTER-A-FAILED-BAN): the ban result is CHECKED.
+    # A refused ban is logged (with the IPC error, which the daemon otherwise discards),
+    # is not recorded as blocked or counted toward progressive banning, and returns 1
+    # to the caller, which goes on with the remaining detections.
+    local ban_err=""
     # Use nftban ban command if available (preferred - handles all logic)
     if type -t nftban_ban &>/dev/null; then
-        nftban_ban "$ip" \
+        if ! nftban_ban "$ip" \
             --timeout "$duration" \
             --reason "portscan:${scan_type}" \
-            --source "portscan-classic"
+            --source "portscan-classic"; then
+            _nftban_portscan_classic_log "ERROR" "PORTSCAN_BAN_FAILED ip=${ip} type=${scan_type} via=nftban_ban; not recorded as blocked"
+            return 1
+        fi
     # Fall back to IPC directly (single-writer architecture)
     elif type -t nft_ipc_ban &>/dev/null; then
-        nft_ipc_ban "$ip" "$duration" "portscan:${scan_type}" "portscan-classic"
+        if ! ban_err=$(nft_ipc_ban "$ip" "$duration" "portscan:${scan_type}" "portscan-classic" 2>&1); then
+            _nftban_portscan_classic_log "ERROR" "PORTSCAN_BAN_FAILED ip=${ip} type=${scan_type} via=ipc error=${ban_err//$'\n'/ }; not recorded as blocked"
+            return 1
+        fi
     else
-        _nftban_portscan_classic_log "ERROR" "No ban method available (IPC library not loaded)"
+        _nftban_portscan_classic_log "ERROR" "PORTSCAN_BAN_FAILED ip=${ip} type=${scan_type}: no ban method available (IPC library not loaded)"
         return 1
+    fi
+    if [[ -n "$ban_count" ]]; then
+        _PORTSCAN_CLASSIC_IP_BAN_COUNT["$ip"]=$((ban_count + 1))
     fi
 
     # Record block - use timestamp library if available
@@ -2068,11 +2099,16 @@ nftban_portscan_aggregate() {
                 local duration="${PORTSCAN_AGG_BAN_DURATION:-3600}"
 
                 if type -t nftban_ban &>/dev/null; then
-                    # v1.19.20 FIX
-                    nftban_ban "$src" \
+                    # v1.19.20 FIX. v1.239 (BUG-PORTSCAN-CYCLE-STOPS-AFTER-A-FAILED-BAN):
+                    # a refused ban is logged, not silently uncounted.
+                    if nftban_ban "$src" \
                         --timeout "$duration" \
                         --reason "portscan:stealth:$reason" \
-                        --source "portscan-aggregate" 2>/dev/null && { ((banned++)) || true; }
+                        --source "portscan-aggregate" 2>/dev/null; then
+                        ((banned++)) || true
+                    else
+                        _nftban_portscan_classic_log "ERROR" "PORTSCAN_BAN_FAILED ip=$src type=stealth via=nftban_ban"
+                    fi
                 elif type -t nft_ipc_ban &>/dev/null; then
                     local ipc_result
                     if ipc_result=$(nft_ipc_ban "$src" "$duration" "portscan:stealth" "portscan-aggregate" 2>&1); then

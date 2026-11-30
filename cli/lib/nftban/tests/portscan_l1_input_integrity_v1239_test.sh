@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-11-30"
-# meta:description="v1.239 PortScan classic L1 input integrity. Drives the REAL classic cycle (nftban_portscan_classic_run over a fixture kernel log; file and journald sources) in fresh bash processes under set -Eeuo pipefail and the strict.sh IFS; only side effects are stubbed (ban -> witness file, journalctl honouring --after-cursor, nft/logger shims). H1 BUG-PORTSCAN-CLASSIC-OFFSET-COMMITTED-BEFORE-PROCESSING: a cycle aborted during the analysis does not advance the read position (file offset or journal cursor), the next cycle replays the batch and bans, a replay after a partly completed batch does not ban an already-banned address twice, and a later cycle with no new records reads nothing. In-memory unit test with reserved documentation IPs only; no traffic, no firewall change."
+# meta:description="v1.239 PortScan classic L1 input integrity. Drives the REAL classic cycle (nftban_portscan_classic_run over a fixture kernel log; file and journald sources) in fresh bash processes under set -Eeuo pipefail and the strict.sh IFS; only side effects are stubbed (ban -> witness file, journalctl honouring --after-cursor, nft/logger shims). H1 BUG-PORTSCAN-CLASSIC-OFFSET-COMMITTED-BEFORE-PROCESSING: a cycle aborted during the analysis does not advance the read position (file offset or journal cursor), the next cycle replays the batch and bans, a replay after a partly completed batch does not ban an already-banned address twice, and a later cycle with no new records reads nothing. H2 BUG-PORTSCAN-CYCLE-STOPS-AFTER-A-FAILED-BAN: a refused ban does not abort the cycle, the other detection in the same batch is still banned, the refusal is logged (PORTSCAN_BAN_FAILED) and not recorded as blocked, and nftban_portscan_run still runs every source and returns rc 1. In-memory unit test with reserved documentation IPs only; no traffic, no firewall change."
 # meta:input="cli/lib/nftban/core/nftban_portscan_classic.sh,cli/lib/nftban/lib/nftban_http_logs.sh,cli/lib/nftban/lib/strict.sh,etc/nftban/conf.d/portscan/classic.conf"
 # meta:output="Pass/fail assertions on stdout; exit 0 on all-pass"
 # meta:depends="bash,date,grep,mktemp,tail,sed,wc"
@@ -175,13 +175,59 @@ for kind in file journal; do
 
     echo; echo "[H1/$kind] a further cycle with no new records reads nothing"
     ev_before=$(events_of "$B")
+    w_before=$(grep -c . "$WORK/$B/ban.witness" 2>/dev/null) || w_before=0
     cycle "$B" ok
     [[ "$(rc_of "$B")" == "0" ]] && ok "cycle 3 completed" || no "cycle 3 failed" "rc=$(rc_of "$B")"
     [[ "$(events_of "$B")" == "$ev_before" ]] && ok "no record re-emitted (events $ev_before -> $(events_of "$B"))" \
         || no "records replayed although the batch was committed" "events $ev_before -> $(events_of "$B")"
-    [[ "$(bans_of "$B" 203.0.113.21)" == 1 && "$(bans_of "$B" 203.0.113.22)" == 1 ]] \
-        && ok "no further ban" || no "duplicate ban in a cycle without new records" "$(cat "$WORK/$B/ban.witness")"
+    w_after=$(grep -c . "$WORK/$B/ban.witness" 2>/dev/null) || w_after=0
+    [[ "$w_after" == "$w_before" ]] && ok "no ban action in a cycle without new records" \
+        || no "ban action in a cycle without new records" "$(cat "$WORK/$B/ban.witness")"
 done
+
+# ---------------------------------------------------------------------------
+# H2  BUG-PORTSCAN-CYCLE-STOPS-AFTER-A-FAILED-BAN
+# ---------------------------------------------------------------------------
+for kind in file journal; do
+    echo; echo "[H2/$kind] the first ban is refused: the other detection is still acted on, the failure is visible"
+    C="H2_REFUSE_$kind"; setup_arm "$C" "$kind"; two_scanners > "$WORK/$C/kern.log"
+    cycle "$C" refuse_at_1
+    [[ "$(rc_of "$C")" == "0" ]] && ok "the classic run completed (rc 0)" \
+        || no "the cycle ABORTED on the refused ban" "rc=$(rc_of "$C")"
+    refused=$(sed -n 's/^REFUSED \([^ ]*\)$/\1/p' "$WORK/$C/ban.witness" 2>/dev/null | head -1)
+    other=203.0.113.22; [[ "$refused" == "$other" ]] && other=203.0.113.21
+    [[ -n "$refused" ]] && ok "one ban was refused (injected: $refused)" || no "no refusal injected" "$(cat "$WORK/$C/ban.witness" 2>/dev/null)"
+    [[ "$(bans_of "$C" "$other")" == 1 ]] && ok "the other scanner ($other) was still banned in the same cycle" \
+        || no "the remaining detection was DISCARDED after the refused ban" "witness: $(cat "$WORK/$C/ban.witness" 2>/dev/null)"
+    grep -q "PORTSCAN_BAN_FAILED ip=${refused} " "$WORK/$C/log/portscan-classic.log" 2>/dev/null \
+        && ok "the refused ban is logged (PORTSCAN_BAN_FAILED ip=$refused)" \
+        || no "the refused ban is not visible in portscan-classic.log" ""
+    if grep -q "^BLOCKED|${refused}|" "$WORK/$C/data/portscan-state.db" 2>/dev/null; then
+        no "the refused address was recorded as BLOCKED" "it would never be retried"
+    else
+        ok "the refused address is not recorded as blocked (retried on new evidence)"
+    fi
+done
+
+echo; echo "[H2] the cycle result carries the failure after every source has run"
+R="$WORK/H2_RUN"; mkdir -p "$R"
+run_fn=$(awk '/^nftban_portscan_run\(\) \{/,/^}/' "$LIB_DIR/core/nftban_portscan.sh")
+if [[ -z "$run_fn" ]]; then
+    no "nftban_portscan_run not found in nftban_portscan.sh" ""
+else
+    rc=0
+    R="$R" RUN_FN="$run_fn" bash -c '
+        set -Eeuo pipefail
+        eval "$RUN_FN"
+        PORTSCAN_ENABLED=true; _PORTSCAN_INITIALIZED=1; _PORTSCAN_ACTIVE_MODE=hybrid
+        nftban_portscan_classic_run()  { _PORTSCAN_CLASSIC_BAN_FAILURES=1; echo classic >> "$R/ran"; }
+        nftban_portscan_suricata_run() { echo suricata >> "$R/ran"; }
+        nftban_portscan_run' 2> "$R/stderr" || rc=$?
+    [[ "$(cat "$R/ran" 2>/dev/null | tr '\n' ' ')" == "classic suricata " ]] \
+        && ok "hybrid: Suricata still ran after a classic ban failure" || no "sources after the failure did not run" "$(cat "$R/ran" 2>/dev/null)"
+    [[ "$rc" == 1 ]] && ok "the cycle result is rc 1 (nftband records it as the module error)" \
+        || no "a cycle with a refused ban reports success" "rc=$rc"
+fi
 
 echo
 echo "RESULTS: PASS=$PASS FAIL=$FAIL"
