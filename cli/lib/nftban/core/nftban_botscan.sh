@@ -167,8 +167,7 @@ nftban_botscan_load_config() {
 # than alert|ban|both is a configuration error: BOTSCAN_ACTION_MODE_ERROR names file and value,
 # it is printed (stderr + syslog, once per process) and nftban_botscan_mode_bans refuses.
 nftban_botscan_resolve_action_mode() {
-    local central="${NFTBAN_CONFIG_DIR:-/etc/nftban}/nftban.conf.local" r="" _m="" val="" src="" st=""
-    [[ -e "$central" && ! -r "$central" ]] && _botscan_warn_unreadable "$central"
+    local r="" _m="" val="" src="" st=""
     if declare -F nftban_botscan_action_mode_resolve >/dev/null 2>&1 \
        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" 2>/dev/null; then
         r="$(nftban_botscan_action_mode_resolve)" || r=""
@@ -176,12 +175,18 @@ nftban_botscan_resolve_action_mode() {
     IFS=$'\t' read -r _m val src st <<<"$r" || true
     if [[ "$st" == valid || "$st" == invalid ]]; then
         BOTSCAN_ACTION_MODE="$val"; BOTSCAN_ACTION_MODE_SOURCE="$src"
+    elif [[ "$st" == unreadable ]]; then
+        BOTSCAN_ACTION_MODE="paused"; BOTSCAN_ACTION_MODE_SOURCE="$src"
     else
         BOTSCAN_ACTION_MODE="${BOTSCAN_ACTION_MODE:-both}"; BOTSCAN_ACTION_MODE_SOURCE="${BOTSCAN_ACTION_MODE_SOURCE:-default/environment}"
     fi
     BOTSCAN_ACTION_MODE_ERROR=""
     nftban_botscan_mode_bans || [[ "$BOTSCAN_ACTION_MODE" == "alert" ]] || {
-        BOTSCAN_ACTION_MODE_ERROR="invalid BOTSCAN_ACTION_MODE=\"${BOTSCAN_ACTION_MODE}\" in ${BOTSCAN_ACTION_MODE_SOURCE} (accepted: alert, ban, both) — BotScan does NOT ban until this is corrected"
+        if [[ "$st" == unreadable ]]; then
+            BOTSCAN_ACTION_MODE_ERROR="BotScan enforcement paused: the scanner cannot read ${BOTSCAN_ACTION_MODE_SOURCE}. Check that file's permissions. Existing bans remain active."
+        else
+            BOTSCAN_ACTION_MODE_ERROR="invalid BOTSCAN_ACTION_MODE=\"${BOTSCAN_ACTION_MODE}\" in ${BOTSCAN_ACTION_MODE_SOURCE} (accepted: alert, ban, both) — BotScan does NOT ban until this is corrected"
+        fi
         if [[ "${_BS_MODE_ERROR_REPORTED:-}" != "$BOTSCAN_ACTION_MODE_ERROR" ]]; then
             _BS_MODE_ERROR_REPORTED="$BOTSCAN_ACTION_MODE_ERROR"
             printf '[ERROR] botscan: %s\n' "$BOTSCAN_ACTION_MODE_ERROR" >&2

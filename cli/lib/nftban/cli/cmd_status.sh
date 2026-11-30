@@ -1628,6 +1628,7 @@ _status_section_protection() {
             alert) _bs_mode_note=" — DETECT-ONLY, does not ban" ;;
             ban|both) _bs_mode_note=" — enforces via blacklist_manual" ;;
             invalid) _bs_mode_note=" — CONFIG ERROR: invalid BOTSCAN_ACTION_MODE in ${_bs_src} (accepted: alert, ban, both); does NOT ban" ;;
+            paused) _bs_mode_note=" — ENFORCEMENT PAUSED: the scanner cannot read ${_bs_src} (check its permissions); existing bans remain active" ;;
             *) _bs_mode_note=" — action mode UNKNOWN (lib/module_authority.sh not loadable)" ;;
         esac
         botscan_status="ENABLED (action=${botscan_mode}${_bs_mode_note}, timer ${botscan_timer})"

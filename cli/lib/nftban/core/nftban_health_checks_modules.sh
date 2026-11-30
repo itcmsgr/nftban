@@ -1169,6 +1169,10 @@ _nftban_health_botscan_mode_error() {
         return 0
     fi
     IFS=$'\t' read -r _m _v _s _st <<<"$r" || true
+    if [[ "$_st" == "unreadable" ]]; then
+        printf 'BotScan enforcement paused: the scanner cannot read %s. Check that file'"'"'s permissions. Existing bans remain active.' "$_s"
+        return 0
+    fi
     printf 'CONFIG ERROR: invalid BOTSCAN_ACTION_MODE="%s" in %s (accepted: alert, ban, both) — BotScan does NOT ban' "$_v" "$_s"
 }
 
@@ -1191,7 +1195,7 @@ _nftban_health_render_botscan() {
     IFS='|' read -r enabled mode timer hs last bans spool handoff stale <<<"$_NFTBAN_BOTSCAN_FACTS"
     local mode_note="enforces via blacklist_manual"
     [[ "$mode" == "alert" ]] && mode_note="DETECT-ONLY (does not ban)"
-    [[ "$mode" == "invalid" || "$mode" == "UNKNOWN" ]] && mode_note="$(_nftban_health_botscan_mode_error)"
+    [[ "$mode" == "invalid" || "$mode" == "paused" || "$mode" == "UNKNOWN" ]] && mode_note="$(_nftban_health_botscan_mode_error)"
     # v1.229.10 — enforcement proof is read from the daemon's DURABLE per-ban
     # side-record (internal/botguard/botscan_truth.go), which exists precisely so
     # ban truth survives batch-signal consumption. It is the only artefact here
@@ -1219,7 +1223,7 @@ _nftban_health_render_botscan() {
     local verdict
     if [[ "$enabled" != "true" ]]; then
         verdict="DISABLED (not scanning; no bans)"
-    elif [[ "$mode" == "invalid" || "$mode" == "UNKNOWN" ]]; then
+    elif [[ "$mode" == "invalid" || "$mode" == "paused" || "$mode" == "UNKNOWN" ]]; then
         verdict="ENABLED but ${mode_note}"
     elif [[ "$broken_handoff" == "yes" ]]; then
         verdict="ENABLED but CONSUMER HAND-OFF BROKEN (handoff_errors=${handoff}, stale_backlog=${stale}) — bans NOT reaching the kernel"
@@ -1344,7 +1348,7 @@ nftban_health_check_botscan() {
     IFS=' ' read -r _bs_age_state _bs_age _bs_age_thr \
         < <(_nftban_health_botscan_run_staleness "$last")
     if [[ "$enabled" == "true" ]]; then
-        if [[ "$mode" == "invalid" || "$mode" == "UNKNOWN" ]]; then
+        if [[ "$mode" == "invalid" || "$mode" == "paused" || "$mode" == "UNKNOWN" ]]; then
             # v1.239 — a configuration error is never a healthy BotScan.
             NFTBAN_HEALTH_ISSUES["botscan"]="HTTP Exploit Scanner ENABLED but $(_nftban_health_botscan_mode_error)"
             status=$HEALTH_WARNING

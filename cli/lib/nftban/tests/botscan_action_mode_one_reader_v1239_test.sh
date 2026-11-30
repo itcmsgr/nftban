@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-11-30"
-# meta:description="BUG-BOTSCAN-CENTRAL-ACTION-MODE-NOT-READ-BY-SCANNER (v1.239, owner 2026-11-30). Before: the scanner loader read only conf.d/botscan/main.conf + main.conf.local, while `nftban config set` writes the central nftban.conf.local and `nftban status` applied it, so status said alert while the scanner banned; only the exact value alert stopped bans (Alert, detect and any typo enforced). Drives the REAL scanner (sources core/nftban_botscan.sh in a fresh process, real loader, real nftban_botscan_analyze 404-flood + endpoint-flood decisions, ban function nftban_botscan_write_signal STUBBED to record calls) and the REAL status surfaces (nftban botscan status, botscan stats/config, the nftban status BotScan row, the nftban health BotScan block and check) on one fixture per arm. Arms: A central alert over module both -> no ban call, every surface shows alert; B main.conf.local alert over main.conf both -> no ban; B2 main.conf alert + main.conf.local ban -> ban calls (positive control: the harness sees bans); C central Alert / C2 module .local detect -> no ban call, an error naming file and value on the scanner and on every status surface, health WARNING; D unset everywhere -> both (bans). Non-vacuity: set BSM_SUBJECT_ROOT to a v1.238.4 / origin/main tree: A, C and C2 must FAIL there. Sandbox only; reserved documentation IPs; no traffic, no firewall change."
+# meta:description="BUG-BOTSCAN-CENTRAL-ACTION-MODE-NOT-READ-BY-SCANNER (v1.239, owner 2026-11-30). Before: the scanner loader read only conf.d/botscan/main.conf + main.conf.local, while `nftban config set` writes the central nftban.conf.local and `nftban status` applied it, so status said alert while the scanner banned; only the exact value alert stopped bans (Alert, detect and any typo enforced). Drives the REAL scanner (sources core/nftban_botscan.sh in a fresh process, real loader, real nftban_botscan_analyze 404-flood + endpoint-flood decisions, ban function nftban_botscan_write_signal STUBBED to record calls) and the REAL status surfaces (nftban botscan status, botscan stats/config, the nftban status BotScan row, the nftban health BotScan block and check) on one fixture per arm. Arms: A central alert over module both -> no ban call, every surface shows alert; B main.conf.local alert over main.conf both -> no ban; B2 main.conf alert + main.conf.local ban -> ban calls (positive control: the harness sees bans); C central Alert / C2 module .local detect -> no ban call, an error naming file and value on the scanner and on every status surface, health WARNING; D unset everywhere -> both (bans). Non-vacuity: set BSM_SUBJECT_ROOT to a v1.238.4 / origin/main tree: A, C and C2 must FAIL there. Sandbox only; reserved documentation IPs; no traffic, no firewall change. Owner 2026-11-30: an applicable file that exists but is unreadable pauses enforcement (arms E, E2) and the resolved mode resumes once it is readable (E3)."
 # meta:input="cli/lib/nftban/core/nftban_botscan.sh, cli/lib/nftban/lib/module_authority.sh, cli/lib/nftban/cli/cmd_botscan.sh, cli/lib/nftban/cli/cmd_status.sh, cli/lib/nftban/core/nftban_health_checks_modules.sh (repo, read-only); temp dirs"
 # meta:output="Pass/fail assertions; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,mktemp,grep,timeout"
@@ -176,6 +176,31 @@ expect_no_ban C2; expect_error C2 detect "$sb/etc/conf.d/botscan/main.conf.local
 echo "=== D: unset everywhere -> both ==="
 sb=$(fixture D - - -); run_arm "$sb"
 expect_mode D both; expect_bans D
+
+# expect_paused <arm> <file> : owner 2026-11-30 — an applicable file that exists but cannot be read
+# pauses enforcement (it may hold the alert override); every surface says so in one line.
+expect_paused(){
+    local a="$1" f="$2" msg="BotScan enforcement paused: the scanner cannot read $2"
+    [[ -z "$BANS" ]] && ok "$a scanner: NO ban call while paused" || no "$a scanner: ban function called while paused" "$(tr '\n' ';' <<<"$BANS")"
+    has "$SCAN" "[ERROR] botscan: $msg" && ok "$a scanner: one-line paused message names the file" || no "$a scanner: paused message" "$(grep -m1 -i 'error' <<<"$SCAN")"
+    has "$SCAN" "Existing bans remain active" && ok "$a scanner: says existing bans remain active" || no "$a scanner: existing-bans note missing"
+    has "$SCAN" "Mode ERROR:     $msg" && ok "$a nftban botscan status: paused reason" || no "$a nftban botscan status: paused reason" "$(grep -m1 'Mode' <<<"$SCAN")"
+    has "$STATUS_ROW" "ENFORCEMENT PAUSED" && has "$STATUS_ROW" "$f" && ok "$a nftban status: ENFORCEMENT PAUSED (file named)" || no "$a nftban status row" "$STATUS_ROW"
+    has "$HEALTH" "$msg" && ok "$a nftban health: paused reason" || no "$a nftban health: paused reason" "$(grep -m2 -E 'State:|Config:' <<<"$HEALTH" | tr '\n' ';')"
+}
+
+echo "=== E: central nftban.conf.local exists but is unreadable (it holds alert) -> paused, never both ==="
+sb=$(fixture E both - alert); chmod 000 "$sb/etc/nftban.conf.local"; run_arm "$sb"
+expect_paused E "$sb/etc/nftban.conf.local"
+
+echo "=== E2: module main.conf.local exists but is unreadable -> paused ==="
+sb=$(fixture E2 both alert -); chmod 000 "$sb/etc/conf.d/botscan/main.conf.local"; run_arm "$sb"
+expect_paused E2 "$sb/etc/conf.d/botscan/main.conf.local"
+
+echo "=== E3: the central file becomes readable again -> the resolved mode (alert) resumes, no paused message ==="
+chmod 0644 "$W/E/etc/nftban.conf.local"; rm -f "$W/E/ban_calls"; run_arm "$W/E"
+expect_mode E3 alert; expect_no_ban E3
+has "$SCAN$STATUS_ROW$HEALTH" "enforcement paused" && no "E3: paused message still shown after recovery" || ok "E3: no paused message after recovery"
 
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"

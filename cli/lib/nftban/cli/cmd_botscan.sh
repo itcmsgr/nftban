@@ -264,7 +264,10 @@ _nftban_botscan_mode_view() {
     fi
     IFS=$'\t' read -r _m _v _s _st <<<"$r" || true
     action_mode="$_m"; mode_error=""
-    if [[ "$_st" == "invalid" ]]; then
+    if [[ "$_st" == "unreadable" ]]; then
+        action_mode="paused"
+        mode_error="BotScan enforcement paused: the scanner cannot read ${_s}. Check that file's permissions. Existing bans remain active."
+    elif [[ "$_st" == "invalid" ]]; then
         action_mode="$_v"
         mode_error="invalid BOTSCAN_ACTION_MODE=\"${_v}\" in ${_s} (accepted: alert, ban, both) — BotScan does NOT ban until this is corrected"
     fi
