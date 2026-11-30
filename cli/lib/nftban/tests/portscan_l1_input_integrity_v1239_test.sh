@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-11-30"
-# meta:description="v1.239 PortScan classic L1 input integrity. Drives the REAL classic cycle (nftban_portscan_classic_run over a fixture kernel log; file and journald sources) in fresh bash processes under set -Eeuo pipefail and the strict.sh IFS; only side effects are stubbed (ban -> witness file, journalctl honouring --after-cursor, nft/logger shims). H1 BUG-PORTSCAN-CLASSIC-OFFSET-COMMITTED-BEFORE-PROCESSING: a cycle aborted during the analysis does not advance the read position (file offset or journal cursor), the next cycle replays the batch and bans, a replay after a partly completed batch does not ban an already-banned address twice, and a later cycle with no new records reads nothing. H2 BUG-PORTSCAN-CYCLE-STOPS-AFTER-A-FAILED-BAN: a refused ban does not abort the cycle, the other detection in the same batch is still banned, the refusal is logged (PORTSCAN_BAN_FAILED) and not recorded as blocked, and nftban_portscan_run still runs every source and returns rc 1. In-memory unit test with reserved documentation IPs only; no traffic, no firewall change."
+# meta:description="v1.239 PortScan classic L1 input integrity. Drives the REAL classic cycle (nftban_portscan_classic_run over a fixture kernel log; file and journald sources) in fresh bash processes under set -Eeuo pipefail and the strict.sh IFS; only side effects are stubbed (ban -> witness file, journalctl honouring --after-cursor, nft/logger shims). H1 BUG-PORTSCAN-CLASSIC-OFFSET-COMMITTED-BEFORE-PROCESSING: a cycle aborted during the analysis does not advance the read position (file offset or journal cursor), the next cycle replays the batch and bans, a replay after a partly completed batch does not ban an already-banned address twice, and a later cycle with no new records reads nothing. H2 BUG-PORTSCAN-CYCLE-STOPS-AFTER-A-FAILED-BAN: a refused ban does not abort the cycle, the other detection in the same batch is still banned, the refusal is logged (PORTSCAN_BAN_FAILED) and not recorded as blocked, and nftban_portscan_run still runs every source and returns rc 1. H3 BUG-PORTSCAN-CLASSIC-INPUT-WINDOW-COUNTS-FOREIGN-LINES: PortScan lines followed by 6000 foreign kernel lines are all processed (the bound counts matching lines), and a batch over the matching-line bound reports PORTSCAN_INPUT_SKIPPED with the count. In-memory unit test with reserved documentation IPs only; no traffic, no firewall change."
 # meta:input="cli/lib/nftban/core/nftban_portscan_classic.sh,cli/lib/nftban/lib/nftban_http_logs.sh,cli/lib/nftban/lib/strict.sh,etc/nftban/conf.d/portscan/classic.conf"
 # meta:output="Pass/fail assertions on stdout; exit 0 on all-pass"
 # meta:depends="bash,date,grep,mktemp,tail,sed,wc"
@@ -228,6 +228,46 @@ else
     [[ "$rc" == 1 ]] && ok "the cycle result is rc 1 (nftband records it as the module error)" \
         || no "a cycle with a refused ban reports success" "rc=$rc"
 fi
+
+# ---------------------------------------------------------------------------
+# H3  BUG-PORTSCAN-CLASSIC-INPUT-WINDOW-COUNTS-FOREIGN-LINES
+# ---------------------------------------------------------------------------
+# foreign <count>: other kernel lines (base drop log), newer than the scan lines
+foreign() {
+    local i st; st=$(stamp $((NOW - 5)))
+    for (( i = 0; i < $1; i++ )); do
+        printf '%s lab kernel: nftban: drop: IN=eth0 OUT= SRC=192.0.2.9 DST=198.51.100.10 PROTO=UDP DPT=389\n' "$st"
+    done
+}
+for kind in file journal; do
+    echo; echo "[H3/$kind] 24 PortScan lines followed by 6000 foreign kernel lines in one batch"
+    E="H3_FOREIGN_$kind"; setup_arm "$E" "$kind"
+    { two_scanners; foreign 6000; } > "$WORK/$E/kern.log"
+    cycle "$E" ok
+    [[ "$(rc_of "$E")" == "0" ]] && ok "cycle completed" || no "cycle failed" "rc=$(rc_of "$E")"
+    if [[ "$(bans_of "$E" 203.0.113.21)" == 1 && "$(bans_of "$E" 203.0.113.22)" == 1 ]]; then
+        ok "both scanners banned: foreign lines do not consume the input bound"
+    else
+        no "PortScan lines dropped behind foreign lines (raw-line bound before the prefix filter)" \
+           "bans .21=$(bans_of "$E" 203.0.113.21) .22=$(bans_of "$E" 203.0.113.22)"
+    fi
+    grep -q "PORTSCAN_INPUT_SKIPPED" "$WORK/$E/log/portscan-classic.log" 2>/dev/null \
+        && no "a skip was reported although no matching line was dropped" "" || ok "no skip reported (none happened)"
+
+    echo; echo "[H3/$kind] 1200 matching lines in one batch: the bound skips 200 and says so"
+    F="H3_OVERCAP_$kind"; setup_arm "$F" "$kind"
+    NOW=$(date +%s)
+    for (( i = 0; i < 1200; i++ )); do kline 30 203.0.113.30 $(( 3000 + i )); done > "$WORK/$F/kern.log"
+    cycle "$F" ok
+    [[ "$(rc_of "$F")" == "0" ]] && ok "cycle completed" || no "cycle failed" "rc=$(rc_of "$F")"
+    if grep -q "PORTSCAN_INPUT_SKIPPED matching_lines=200 cap=1000 source=$kind" "$WORK/$F/log/portscan-classic.log" 2>/dev/null; then
+        ok "skipped input is visible (PORTSCAN_INPUT_SKIPPED matching_lines=200 cap=1000 source=$kind)"
+    else
+        no "the bound dropped matching lines silently" "$(grep -m1 SKIPPED "$WORK/$F/log/portscan-classic.log" 2>/dev/null || echo 'no report')"
+    fi
+    n=$(events_of "$F")
+    [[ "$n" == 1000 ]] && ok "exactly the newest 1000 matching lines were processed" || no "processed $n lines, want 1000" ""
+done
 
 echo
 echo "RESULTS: PASS=$PASS FAIL=$FAIL"

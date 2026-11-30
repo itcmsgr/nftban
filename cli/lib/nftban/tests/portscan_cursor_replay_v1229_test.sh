@@ -52,6 +52,9 @@ eval "$(awk '/^_nftban_portscan_classic_warn_backlog\(\)/,/^}/'    "$REPO_ROOT/c
 eval "$(awk '/^_nftban_portscan_classic_file_commit\(\)/,/^}/'      "$REPO_ROOT/cli/lib/nftban/core/nftban_portscan_classic.sh")"
 type -t _nftban_portscan_classic_read_file_source >/dev/null || { echo "helpers not extracted"; exit 1; }
 type -t _nftban_portscan_classic_file_commit >/dev/null || { echo "file commit helper not extracted"; exit 1; }
+# v1.239: the wired pipeline bounds MATCHING lines (BUG-PORTSCAN-CLASSIC-INPUT-WINDOW-COUNTS-FOREIGN-LINES).
+eval "$(awk '/^_nftban_portscan_classic_bound_matches\(\)/,/^}/'    "$REPO_ROOT/cli/lib/nftban/core/nftban_portscan_classic.sh")"
+type -t _nftban_portscan_classic_bound_matches >/dev/null || { echo "bound helper not extracted"; exit 1; }
 export PORTSCAN_CLASSIC_CURSOR_ENABLED=true
 export PORTSCAN_CLASSIC_CURSOR_MAX_BYTES=1048576
 
@@ -235,7 +238,7 @@ rm -f "$(_cursor_path "$BIG")"
 (
   set -Eeuo pipefail
   c=0
-  while IFS= read -r _l; do c=$((c+1)); done < <( { PORTSCAN_CLASSIC_CURSOR_MAX_BYTES=65536 _nftban_portscan_classic_read_file_source "$BIG"; } | { tail -5000 || true; } | { grep -E -- "NFTBAN_PORTSCAN:" 2>/dev/null || true; } | { tail -1000 || true; } )
+  while IFS= read -r _l; do c=$((c+1)); done < <( { PORTSCAN_CLASSIC_CURSOR_MAX_BYTES=65536 _nftban_portscan_classic_read_file_source "$BIG"; } | { grep -E -- "NFTBAN_PORTSCAN:" 2>/dev/null || true; } | _nftban_portscan_classic_bound_matches )
   # v1.239: the cycle commits the staged offset after the batch is processed.
   _nftban_portscan_classic_file_commit
   echo "$c" > "$SBX/n9"
@@ -269,7 +272,7 @@ else
       set -Eeuo pipefail
       # the declared inversion: the bounded read fails, nothing is obtained
       nftban_http_bounded_read() { return 1; }
-      while IFS= read -r _l; do :; done < <( { PORTSCAN_CLASSIC_CURSOR_MAX_BYTES=65536 _nftban_portscan_classic_read_file_source "$BIG"; } | { tail -5000 || true; } | { grep -E -- "NFTBAN_PORTSCAN:" 2>/dev/null || true; } | { tail -1000 || true; } )
+      while IFS= read -r _l; do :; done < <( { PORTSCAN_CLASSIC_CURSOR_MAX_BYTES=65536 _nftban_portscan_classic_read_file_source "$BIG"; } | { grep -E -- "NFTBAN_PORTSCAN:" 2>/dev/null || true; } | _nftban_portscan_classic_bound_matches )
       _nftban_portscan_classic_file_commit
     ) 2>/dev/null
     [ -s "$(_cursor_path "$BIG")" ] \

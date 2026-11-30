@@ -901,6 +901,42 @@ _nftban_portscan_classic_file_commit() {
     return 0
 }
 
+# v1.239 (BUG-PORTSCAN-CLASSIC-INPUT-WINDOW-COUNTS-FOREIGN-LINES): the per-cycle
+# volume bound counts MATCHING lines only. Before v1.239 both pipelines ran
+# `tail -5000` over RAW lines before the prefix filter, so on a busy kernel log
+# (drop logs, other modules) PortScan lines older than the last 5000 raw lines of
+# the batch were silently dropped, and `tail -1000` after the filter dropped more
+# without a word. Internal bound (deliberately not a config key).
+declare -g _PORTSCAN_CLASSIC_MATCH_CAP=1000
+# Sentinel line the bound emits after the kept lines when it dropped any
+# (record separator byte: never the first byte of a kernel log line).
+declare -g _PORTSCAN_CLASSIC_SKIP_SENTINEL=$'\036PORTSCAN_INPUT_SKIPPED'
+
+# Keep the newest _PORTSCAN_CLASSIC_MATCH_CAP lines of the (already prefix-filtered)
+# stream; when more arrived, append "<sentinel> <skipped> <cap>". awk reads to EOF,
+# so its producer never takes SIGPIPE under pipefail.
+_nftban_portscan_classic_bound_matches() {
+    awk -v cap="${_PORTSCAN_CLASSIC_MATCH_CAP:-1000}" -v sent="${_PORTSCAN_CLASSIC_SKIP_SENTINEL}" '
+        { buf[NR % cap] = $0 }
+        END {
+            first = (NR > cap) ? NR - cap + 1 : 1
+            for (i = first; i <= NR; i++) print buf[i % cap]
+            if (NR > cap) printf "%s %d %d\n", sent, NR - cap, cap
+        }'
+}
+
+# Report the sentinel line (input skipped by the bound) in the module log. rc 0 = it was the sentinel.
+_nftban_portscan_classic_report_skip() {
+    local line="$1" rest skipped cap
+    [[ "$line" == "${_PORTSCAN_CLASSIC_SKIP_SENTINEL} "* ]] || return 1
+    # Split by expansion, not read: the module runs under IFS=$'\n\t' (strict.sh).
+    rest="${line#"${_PORTSCAN_CLASSIC_SKIP_SENTINEL} "}"
+    skipped="${rest%% *}"; cap="${rest#* }"
+    _nftban_portscan_classic_log "WARN" \
+        "PORTSCAN_INPUT_SKIPPED matching_lines=${skipped:-?} cap=${cap:-?} source=${2:-?}: more PortScan lines than the per-cycle bound arrived; the oldest were not processed"
+    return 0
+}
+
 nftban_portscan_classic_process_logs() {
     # BUGFIX v1.78.1: Self-initialize config before using variables
     # Invariant: No module function may assume config is loaded by its caller
@@ -989,6 +1025,7 @@ nftban_portscan_classic_process_logs() {
             _ps_jcursor=$(_nftban_portscan_classic_journal_fetch "$_ps_jbatch" "$time_window")
         fi
         while IFS= read -r line; do
+            _nftban_portscan_classic_report_skip "$line" journal && continue
             local parsed
             parsed=$(nftban_portscan_classic_parse_line "$line") || continue
 
@@ -1025,13 +1062,13 @@ nftban_portscan_classic_process_logs() {
             fi
 
         # v1.229.x PORTSCAN-CURSOR: resume after the last COMMITTED cursor so
-        # already-consumed records are not re-emitted. tail caps retained as a
-        # volume bound. The batch is buffered because the cursor must not be
-        # committed until the loop below has actually processed it.
-        # NOTE the braces around grep: `grep ... || true | { tail ...; }` parses as
-        # `grep || (true | tail)`, which silently DROPS the tail cap whenever grep
-        # matches. Bracing keeps the cap on the match path, as the file branch does.
-        done < <({ _nftban_portscan_classic_journal_stream "$_ps_jbatch" "$time_window"; } | { tail -5000 || true; } | { grep -E -- "${log_prefix_escaped}|${log_prefix_legacy_escaped}" 2>/dev/null || true; } | { tail -1000 || true; })
+        # already-consumed records are not re-emitted. The batch is buffered because
+        # the cursor must not be committed until the batch has been processed.
+        # v1.239: the prefix filter runs FIRST and the bound counts matching lines
+        # (_nftban_portscan_classic_bound_matches); a skip is reported, never silent.
+        # NOTE the braces around grep: an unbraced `grep ... || true | next` parses as
+        # `grep || (true | next)`, which silently DROPS the bound whenever grep matches.
+        done < <({ _nftban_portscan_classic_journal_stream "$_ps_jbatch" "$time_window"; } | { grep -E -- "${log_prefix_escaped}|${log_prefix_legacy_escaped}" 2>/dev/null || true; } | _nftban_portscan_classic_bound_matches)
 
         # v1.239: the cursor is committed at the END of this function (after the
         # analysis and save_state), not here: an abort in the analysis would
@@ -1040,6 +1077,7 @@ nftban_portscan_classic_process_logs() {
         # grep returns 1 when no matches found - use || true to handle this
         _nftban_portscan_classic_log "DEBUG" "Reading from file: $log_source"
         while IFS= read -r line; do
+            _nftban_portscan_classic_report_skip "$line" file && continue
             local parsed
             parsed=$(nftban_portscan_classic_parse_line "$line") || continue
 
@@ -1075,17 +1113,14 @@ nftban_portscan_classic_process_logs() {
                 _PORTSCAN_CLASSIC_EXCLUDED_MALFORMED=$((_PORTSCAN_CLASSIC_EXCLUDED_MALFORMED + 1))
             fi
 
-        # v1.82 Step 5: Performance fix for high-volume log files.
-        # Previously: grep entire file then tail -1000 (scans 300K+ lines).
-        # Now: tail -5000 first (bound input), then grep (filter matches),
-        # then tail -1000 (limit output). This caps processing regardless
-        # of total file size. 5000 raw lines ≈ covers several minutes of
-        # high-volume portscan logging with margin.
-        # SIGPIPE fix: { cmd || true; } prevents pipefail exit 141.
         # v1.229.x PORTSCAN-CURSOR: emit only bytes not yet consumed (inode:offset
-        # via the canonical incremental reader). AT-MOST-ONCE — see the commit
-        # semantics note above. tail caps retained as a volume bound.
-        done < <({ _nftban_portscan_classic_read_file_source "$log_source"; } | { tail -5000 || true; } | { grep -E -- "${log_prefix_escaped}|${log_prefix_legacy_escaped}" 2>/dev/null || true; } | { tail -1000 || true; })
+        # via the canonical incremental reader, itself bounded by
+        # PORTSCAN_CLASSIC_CURSOR_MAX_BYTES with a WARN on a skipped backlog).
+        # v1.239: the prefix filter runs FIRST and the bound counts MATCHING lines
+        # (_nftban_portscan_classic_bound_matches); the v1.82 raw `tail -5000` before
+        # the filter silently dropped PortScan lines behind foreign kernel lines.
+        # SIGPIPE: { cmd || true; } and an awk that reads to EOF.
+        done < <({ _nftban_portscan_classic_read_file_source "$log_source"; } | { grep -E -- "${log_prefix_escaped}|${log_prefix_legacy_escaped}" 2>/dev/null || true; } | _nftban_portscan_classic_bound_matches)
     fi
 
     # v1.233.1 EVENT-TIME: sample "processing now" once the read is complete and
