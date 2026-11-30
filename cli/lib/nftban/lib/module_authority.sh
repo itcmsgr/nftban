@@ -148,6 +148,53 @@ nftban_module_enable_resolve() {
     printf '%s\t%s\t%s\n' "$val" "$src" "$st"
 }
 
+# nftban_botscan_action_mode_resolve -> "<mode>\t<raw value>\t<source file>\t<valid|invalid|unset>"
+# v1.239 (BUG-BOTSCAN-CENTRAL-ACTION-MODE-NOT-READ-BY-SCANNER, owner 2026-11-30): THE reader of
+# BOTSCAN_ACTION_MODE for the scanner and every status surface, with the enable-switch rule above:
+#   conf.d/botscan/main.conf  <  conf.d/botscan/main.conf.local  <  nftban.conf.local
+# Before v1.239 the scanner read only the two module files while `nftban config set` wrote the
+# central file and `nftban status` applied it: status said alert while the scanner banned.
+# Accepted values: alert | ban | both (exact). Anything else -> mode "invalid": a visible
+# configuration error that NEVER authorizes a ban. Unset everywhere -> both (shipped default).
+# _nftban_botscan_cfg_unreadable <file>: rc0 when the file EXISTS but the BotScan scanner cannot
+# read it. The scanner runs as the nftban service account, so a root caller (nftban status, health)
+# tests as that account: status must show what the scanner sees, not what root sees.
+_nftban_botscan_cfg_unreadable() {
+    local f="$1"
+    [[ -e "$f" ]] || return 1
+    if [[ "${EUID:-$(id -u)}" -eq 0 ]] && id -u nftban >/dev/null 2>&1 && command -v runuser >/dev/null 2>&1; then
+        runuser -u nftban -- test -r "$f" 2>/dev/null && return 1
+        return 0
+    fi
+    [[ -r "$f" ]] && return 1
+    return 0
+}
+
+nftban_botscan_action_mode_resolve() {
+    local cfg="${NFTBAN_CONFIG_DIR:-/etc/nftban}" f v val="" src="" mode st
+    for f in "$cfg/conf.d/botscan/main.conf" "$cfg/conf.d/botscan/main.conf.local" "$cfg/nftban.conf.local"; do
+        # v1.239 owner 2026-11-30: an applicable file that EXISTS but cannot be read may hold the
+        # administrator's alert override, so falling back would recreate the defect. Enforcement is
+        # PAUSED (mode "paused": never bans, campaign signals included) until it is readable again.
+        # An absent optional .local file is simply skipped (normal precedence).
+        if _nftban_botscan_cfg_unreadable "$f"; then
+            printf '%s\t%s\t%s\t%s\n' "paused" "-" "$f" "unreadable"
+            return 0
+        fi
+        v="$(_nftban_module_read_key "$f" BOTSCAN_ACTION_MODE)" || v=""
+        v="${v//\'/}"; v="${v%%[[:space:]]*}"   # 'alert' and a trailing comment read as sourcing does
+        if [[ -n "$v" ]]; then val="$v"; src="$f"; fi
+    done
+    case "$val" in
+        "")             mode="both";    st="unset" ;;
+        alert|ban|both) mode="$val";    st="valid" ;;
+        *)              mode="invalid"; st="invalid" ;;
+    esac
+    # No empty field: a tab is IFS whitespace, so `read` would collapse it and shift the columns
+    # (the state would land in the value field). "-" marks "none".
+    printf '%s\t%s\t%s\t%s\n' "$mode" "${val:--}" "${src:--}" "$st"
+}
+
 # nftban_module_enable_state <module> [--json] — v1.238 D1/D2 status, option A (owner 2026-11-23): what
 # the configuration asks for, what nftband reports, what is observed in the kernel — shown separately,
 # no new state file. CONSISTENT when all three agree; INCONSISTENT when they conflict; UNKNOWN when a
