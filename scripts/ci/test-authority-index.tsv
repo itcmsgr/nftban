@@ -322,6 +322,7 @@ pro_export_profile_authority_v1229_11_test	cli/lib/nftban/tests/pro_export_profi
 protection_claim_matrix_v194_test	cli/lib/nftban/tests/protection_claim_matrix_v194_test.sh	cross-cutting	test	protection-claim-matrix	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 rbl_cli_correctness_v220_3_test	cli/lib/nftban/tests/rbl_cli_correctness_v220_3_test.sh	rbl	test	rbl-cli-correctness	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 rbl_enable_readiness_test	cli/lib/nftban/tests/rbl_enable_readiness_test.sh	rbl	test	rbl-enable-readiness	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+rbl_enabled_one_reader_v1239_test	cli/lib/nftban/tests/rbl_enabled_one_reader_v1239_test.sh	rbl	test	rbl	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 rbl_false_clean_v150_test	cli/lib/nftban/tests/rbl_false_clean_v150_test.sh	rbl	test	rbl-resolver-false-clean	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 rbl_hostname_admission_v220_1_test	cli/lib/nftban/tests/rbl_hostname_admission_v220_1_test.sh	rbl	test	rbl-hostname-admission	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 rbl_nonpublic_admission_v220_1_test	cli/lib/nftban/tests/rbl_nonpublic_admission_v220_1_test.sh	rbl	test	rbl-nonpublic-admission	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
