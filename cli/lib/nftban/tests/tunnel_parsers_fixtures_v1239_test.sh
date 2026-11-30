@@ -10,9 +10,9 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-11-30"
-# meta:description="TEST-TUNNEL-SUSPICION-COVERAGE-GAP item 1 (v1.239). Drives the REAL parsers in core/nftban_tunnel_parsers.sh on hermetic fixtures (fixtures/tunnel/, documentation IPs and example domains only). F1-F4: BIND (old 'queries: info:' and new prefix, IPv6 client, view clause), Unbound ([epoch], log-time-ascii and syslog-forwarded forms, IPv6 client), dnsmasq (syslog and RFC3339 time, IPv6 client, type=NN), systemd-resolved (journalctl stubbed on PATH, the parser's documented 'query ... from IP' form): the output must equal the .expected file byte for byte, so a dropped valid line, a wrong field or a malformed line let through all FAIL; malformed lines in each fixture (no #port, truncated query:, no 'from', non-query lines) must be skipped. R1 the resolved parser passes --since from since_ts. M1-M3 missing / unreadable (non-root only) / empty log: missing and unreadable return non-zero, empty returns 0 with no records. Y1 syslog time without a year: a line dated 2 days ahead is read as last year (out of the window), a line 1 h ahead stays this year (in). N1-N2 negative controls: a fixture with one valid line corrupted and an expected file with one field changed must both be reported as a mismatch by the same comparator. Known parser defects are NOT asserted here (reported to the lead): every parser hard-codes RCODE NOERROR, dnsmasq log-queries=extra lines are dropped, Unbound verbosity>=2 'resolving'/'response for' lines become pseudo-client records. Set TUN_PARSERS_SUBJECT_ROOT to another tree to run the same arms against it."
-# meta:inventory.files="tunnel_parsers_fixtures_v1239_test.sh,fixtures/tunnel/bind_query.txt,fixtures/tunnel/bind_query.expected,fixtures/tunnel/unbound_query.txt,fixtures/tunnel/unbound_query.expected,fixtures/tunnel/dnsmasq_query.txt,fixtures/tunnel/dnsmasq_query.expected,fixtures/tunnel/resolved_journal.txt,fixtures/tunnel/resolved_journal.expected,cli/lib/nftban/core/nftban_tunnel_parsers.sh"
-# meta:inventory.binaries="bash,gawk,awk,date,mktemp,diff,sed,chmod"
+# meta:description="TEST-TUNNEL-SUSPICION-COVERAGE-GAP item 1 (v1.239). Drives the REAL parsers in core/nftban_tunnel_parsers.sh on hermetic fixtures (fixtures/tunnel/, documentation IPs and example domains only). F1-F4: BIND (old 'queries: info:' and new prefix, IPv6 client, view clause), Unbound ([epoch], log-time-ascii and syslog-forwarded forms, IPv6 client), dnsmasq (syslog and RFC3339 time, IPv6 client, type=NN), systemd-resolved (journalctl stubbed on PATH, the parser's documented 'query ... from IP' form): the output must equal the .expected file byte for byte, so a dropped valid line, a wrong field or a malformed line let through all FAIL; malformed lines in each fixture (no #port, truncated query:, no 'from', non-query lines) must be skipped. R1 the resolved parser passes --since from since_ts. M1-M3 missing / unreadable (non-root only) / empty log: missing and unreadable return non-zero, empty returns 0 with no records. Y1 syslog time without a year: a line dated 2 days ahead is read as last year (out of the window), a line 1 h ahead stays this year (in). N1-N2 negative controls: a fixture with one valid line corrupted and an expected file with one field changed must both be reported as a mismatch by the same comparator. v1.239 detector fixes (each arm FAILS on the coverage branch cbf8e10e = main behaviour): RC BUG-TUNNEL-PARSERS-NEVER-REPORT-NXDOMAIN dnsmasq_rcode / unbound_rcode / unbound_replies_only fixtures: the RCODE comes from the answer line matched to its query (dnsmasq by name, or serial+name in log-queries=extra; Unbound log-replies by client+name+type, FIFO; a reply-only Unbound log gives records of its own); RC2 NXDOMAIN is reported; RU1-RU3 BIND query log, Unbound without log-replies and systemd-resolved report RCODE_UNAVAILABLE on stderr; RU4 control: logs with answer lines do not. X1 BUG-TUNNEL-DNSMASQ-EXTRA-FORMAT-DROPPED: serial + client/port prefixed dnsmasq lines parsed (IPv4, IPv6, RFC3339), a non-IP 'from' skipped. V1 BUG-TUNNEL-UNBOUND-VERBOSE-LINES-BECOME-FAKE-CLIENTS: 'info: resolving', 'info: response for', 'info: IP A IN' and an invalid IPv4 are skipped (formats from fixtures, to be confirmed against real Unbound in the VM row). Set TUN_PARSERS_SUBJECT_ROOT to another tree to run the same arms against it."
+# meta:inventory.files="tunnel_parsers_fixtures_v1239_test.sh,fixtures/tunnel/bind_query.txt,fixtures/tunnel/bind_query.expected,fixtures/tunnel/unbound_query.txt,fixtures/tunnel/unbound_query.expected,fixtures/tunnel/dnsmasq_query.txt,fixtures/tunnel/dnsmasq_query.expected,fixtures/tunnel/resolved_journal.txt,fixtures/tunnel/resolved_journal.expected,fixtures/tunnel/dnsmasq_rcode.txt,fixtures/tunnel/dnsmasq_rcode.expected,fixtures/tunnel/unbound_rcode.txt,fixtures/tunnel/unbound_rcode.expected,fixtures/tunnel/unbound_replies_only.txt,fixtures/tunnel/unbound_replies_only.expected,fixtures/tunnel/unbound_verbose.txt,fixtures/tunnel/unbound_verbose.expected,cli/lib/nftban/core/nftban_tunnel_parsers.sh"
+# meta:inventory.binaries="bash,gawk,awk,date,mktemp,diff,sed,chmod,grep,cut,tr"
 # meta:inventory.env_vars="TUN_PARSERS_SUBJECT_ROOT"
 # meta:inventory.config_files=""
 # meta:inventory.systemd_units=""
@@ -117,6 +117,47 @@ else ok "N1 control: a valid BIND line without #port is dropped and the comparat
 sed '1s/|A|/|AAAA|/' "$FX/dnsmasq_query.expected" > "$SB/dnsmasq_wrong.expected"
 if same "$SB/dnsmasq.out" "$SB/dnsmasq_wrong.expected"; then no "N2 control: changed field not detected"
 else ok "N2 control: one changed QTYPE in the expected file is reported as a mismatch"; fi
+
+# ---------------------------------------------------------------- v1.239 detector fixes
+# RC: BUG-TUNNEL-PARSERS-NEVER-REPORT-NXDOMAIN — the RCODE comes from the server's reply lines
+for fx in dnsmasq_rcode:dnsmasq unbound_rcode:unbound unbound_replies_only:unbound; do
+    f="${fx%%:*}"; srv="${fx#*:}"
+    rc=0; run "nftban_tunnel_parse_${srv}" "$FX/$f.txt" 0 > "$SB/$f.out" 2>"$SB/$f.err" || rc=$?
+    if [[ $rc -eq 0 ]] && same "$SB/$f.out" "$FX/$f.expected"; then
+        ok "RC ${f}: records equal $f.expected (NXDOMAIN/SERVFAIL from the reply matched to its query; unanswered query NOERROR)"
+    else
+        no "RC ${f} records" "rc=$rc $(tr '\n' ' ' < "$SB/diff")"
+    fi
+done
+grep -q '|NXDOMAIN$' "$SB/dnsmasq_rcode.out" 2>/dev/null && grep -q '|NXDOMAIN$' "$SB/unbound_rcode.out" 2>/dev/null \
+    && ok "RC2 dnsmasq and Unbound parsers report NXDOMAIN (not a hard-coded NOERROR)" \
+    || no "RC2 NXDOMAIN never reported"
+# RU: a log without response codes says so (stderr RCODE_UNAVAILABLE); one with replies does not
+grep -q '^RCODE_UNAVAILABLE ' "$SB/bind.err" && ok "RU1 BIND query log: RCODE_UNAVAILABLE reported ($(grep -m1 '^RCODE_UNAVAILABLE ' "$SB/bind.err"))" \
+    || no "RU1 BIND: no RCODE_UNAVAILABLE" "err=[$(tr '\n' ' ' < "$SB/bind.err")]"
+grep -q '^RCODE_UNAVAILABLE ' "$SB/unbound.err" && ok "RU2 Unbound log-queries only (no reply lines): RCODE_UNAVAILABLE reported" \
+    || no "RU2 Unbound without replies: no RCODE_UNAVAILABLE" "err=[$(tr '\n' ' ' < "$SB/unbound.err")]"
+STUB_PATH="$SB/bin" run nftban_tunnel_parse_resolved "$since_r" > /dev/null 2>"$SB/resolved.err" || true
+grep -q '^RCODE_UNAVAILABLE ' "$SB/resolved.err" && ok "RU3 systemd-resolved journal: RCODE_UNAVAILABLE reported" \
+    || no "RU3 resolved: no RCODE_UNAVAILABLE"
+if ! grep -q '^RCODE_UNAVAILABLE ' "$SB/dnsmasq.err" "$SB/unbound_rcode.err" "$SB/dnsmasq_rcode.err" 2>/dev/null; then
+    ok "RU4 control: logs that carry reply lines (dnsmasq, Unbound log-replies) report no RCODE_UNAVAILABLE"
+else no "RU4 control: RCODE_UNAVAILABLE on a log with replies"; fi
+# X1: BUG-TUNNEL-DNSMASQ-EXTRA-FORMAT-DROPPED — log-queries=extra lines (serial + client/port) parsed
+cut -d'|' -f1-3 "$SB/dnsmasq_rcode.out" > "$SB/x1" 2>/dev/null || true
+if grep -qxF '192.0.2.32|example.org|MX' "$SB/x1" && grep -qxF '192.0.2.33|example.org|MX' "$SB/x1" \
+   && grep -qxF '2001:db8::33|x7.example.com|A' "$SB/x1" && ! grep -q 'badclient' "$SB/x1"; then
+    ok "X1 dnsmasq log-queries=extra: 3 serial/client-prefixed queries parsed (IPv4, IPv6, RFC3339); a non-IP 'from' skipped"
+else
+    no "X1 dnsmasq extra format" "got=[$(tr '\n' ' ' < "$SB/x1")]"
+fi
+# V1: BUG-TUNNEL-UNBOUND-VERBOSE-LINES-BECOME-FAKE-CLIENTS — only lines whose client field is an IP
+rc=0; run nftban_tunnel_parse_unbound "$FX/unbound_verbose.txt" 0 > "$SB/uv.out" 2>/dev/null || rc=$?
+if [[ $rc -eq 0 ]] && same "$SB/uv.out" "$FX/unbound_verbose.expected"; then
+    ok "V1 Unbound verbosity>=2: 'resolving', 'response for', 'IP A IN' and an invalid IP skipped; the one real query kept"
+else
+    no "V1 Unbound verbose lines" "rc=$rc $(tr '\n' ' ' < "$SB/diff")"
+fi
 
 echo ""
 echo "RESULT: $([[ $FAIL -eq 0 ]] && echo PASS || echo FAIL) (pass=$PASS fail=$FAIL)"
