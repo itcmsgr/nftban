@@ -206,7 +206,7 @@ nftban_pro_cmd_enroll() {
     else
         # Interactive prompt (hidden input)
         echo "  Enter your Pro token (hidden input):"
-        echo "  Get your token at: https://pro.nftban.com"
+        echo "  Pro tokens are issued by NFTBan on request (there is no self-service page)."
         echo ""
         read -rsp "  Token: " token
         echo ""
@@ -316,7 +316,7 @@ nftban_pro_cmd_enroll() {
             echo "    - Token has not been revoked"
             echo "    - Token is for the correct account"
             echo ""
-            echo "    Get a new token at: https://pro.nftban.com"
+            echo "    Ask NFTBan for a new Pro token (tokens are issued on request)."
             echo ""
             if [[ "$had_token" == true ]]; then
                 echo "    The token already stored on this server was not changed."
@@ -334,7 +334,7 @@ nftban_pro_cmd_enroll() {
             echo "    Token is valid but subscription is inactive."
             echo "    Reason: $(echo "$response" | jq -r '.reason // "payment required"' 2>/dev/null)"
             echo ""
-            echo "    Renew at: https://pro.nftban.com/billing"
+            echo "    Ask NFTBan to renew the subscription (there is no online billing page)."
             echo ""
             _pro_enroll_save_token || return 1
             echo "    Token saved for when subscription is renewed."
@@ -642,8 +642,8 @@ nftban_pro_cmd_token_rotate() {
     echo ""
     echo "  To rotate your token:"
     echo ""
-    echo "  1. Generate a new token in the Pro portal:"
-    echo "     https://pro.nftban.com/settings/tokens"
+    echo "  1. Ask NFTBan for a new Pro token (tokens are issued on request;"
+    echo "     there is no self-service page)."
     echo ""
     echo "  2. Install the new token:"
     echo "     nftban pro enroll --token-file /path/to/new/token"
@@ -699,7 +699,7 @@ nftban_pro_cmd_token_revoke() {
 
     echo ""
     echo "  Token revoked locally."
-    echo "  Remember to also revoke in portal: https://pro.nftban.com/settings/tokens"
+    echo "  Also ask NFTBan to revoke the old token on the Pro side."
     echo ""
 }
 

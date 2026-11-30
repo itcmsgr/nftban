@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-11-30"
-# meta:description="BUG-PRO-ENROLL-HTTP-CODE-CAPTURE-CURL-F-APPENDS-000, BUG-PRO-ENROLL-WRITES-TOKEN-BEFORE-VALIDATION, BUG-PRO-ENROLL-TOKEN-ON-ARGV-ACCEPTED (E1 core review 2026-11-28, lead-verified). Drives the REAL nftban_pro_cmd_enroll + _pro_write_token_secure from cli/cmd_pro.sh with a fake curl on PATH that behaves like curl (-f: exit 22 after printing the code on >=400; no HTTP answer: prints 000, exit 7). Cases: --token VALUE refused (rc 2, nothing written); 401 reaches the 401 branch and leaves an existing token unchanged; 200 writes the new token; network error keeps an existing token and saves a new one only when none is stored; an unexpected code writes nothing. Non-vacuity: v1.238.4 fails (401 read as 401000; token written before validation; --token accepted). Sandbox only; fake tokens; no network, no firewall change."
+# meta:description="BUG-PRO-CLI-TOKEN-BILLING-TEXTS-POINT-TO-NONEXISTENT-SELF-SERVICE (F), BUG-PRO-ENROLL-HTTP-CODE-CAPTURE-CURL-F-APPENDS-000, BUG-PRO-ENROLL-WRITES-TOKEN-BEFORE-VALIDATION, BUG-PRO-ENROLL-TOKEN-ON-ARGV-ACCEPTED (E1 core review 2026-11-28, lead-verified). Drives the REAL nftban_pro_cmd_enroll + _pro_write_token_secure from cli/cmd_pro.sh with a fake curl on PATH that behaves like curl (-f: exit 22 after printing the code on >=400; no HTTP answer: prints 000, exit 7). Cases: --token VALUE refused (rc 2, nothing written); 401 reaches the 401 branch and leaves an existing token unchanged; 200 writes the new token; network error keeps an existing token and saves a new one only when none is stored; an unexpected code writes nothing. Non-vacuity: v1.238.4 fails (401 read as 401000; token written before validation; --token accepted). Sandbox only; fake tokens; no network, no firewall change."
 # meta:input="cli/lib/nftban/cli/cmd_pro.sh (repo, read-only); temp dirs"
 # meta:output="Pass/fail assertions; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,awk,mktemp,jq"
@@ -97,6 +97,11 @@ echo "=== E. unexpected code writes nothing ==="
 run E 500 yes
 [[ "$(tok)" == "$OLD" ]] && ok "stored token unchanged on HTTP 500" || no "token changed on 500"
 grep -q 'Unexpected Error (HTTP 500)' "$W/E.out" && ok "reports the real code 500" || no "code shown" "$(grep -m1 Unexpected "$W/E.out")"
+
+echo "=== F. no message points to a self-service, billing or token page that does not exist (portal B10) ==="
+if grep -nE 'pro\.nftban\.com(/billing|/settings/tokens)|Get (your|a new) token at' "$LIB/cli/cmd_pro.sh" >/dev/null; then
+    no "nonexistent page still named" "$(grep -nE 'pro\.nftban\.com(/billing|/settings/tokens)|Get (your|a new) token at' "$LIB/cli/cmd_pro.sh" | head -1)"
+else ok "texts describe the on-request process"; fi
 
 echo ""
 echo "RESULTS: PASS=$PASS FAIL=$FAIL"
