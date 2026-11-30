@@ -526,6 +526,16 @@
       "description": "format classified v1.230.0 PR-5a-1; role/owner pending PR-5a-2",
       "validator_owner": "cli/lib/nftban/tests/validate_distro_configs.sh"
     },
+    "distros/rhel-10.conf": {
+      "format": "INI",
+      "description": "RHEL 10 distro profile (v1.239); values mirror rocky-10.conf",
+      "validator_owner": "cli/lib/nftban/tests/validate_distro_configs.sh"
+    },
+    "distros/rhel-9.conf": {
+      "format": "INI",
+      "description": "RHEL 9 distro profile (v1.239); values mirror rocky-9.conf",
+      "validator_owner": "cli/lib/nftban/tests/validate_distro_configs.sh"
+    },
     "distros/rocky-10.conf": {
       "format": "INI",
       "description": "format classified v1.230.0 PR-5a-1; role/owner pending PR-5a-2",
