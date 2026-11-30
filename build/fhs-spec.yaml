@@ -1719,6 +1719,15 @@ file_permissions:
     note: "apply work dir (kernel-before.nft, change set). Root-only boundary: the directory only, never its contents."
   - path: /var/lib/nftban/state
     artifact_class: state
+    pattern: "tmpfiles-override"
+    mode: "0700"
+    owner: root
+    group: root
+    exact: true
+    type: dir
+    note: "v1.239 (BUG-ETC-TMPFILES-NFTBAN-CONF-MASKS-PACKAGED-FHS-SPEC): backups of verified obsolete /etc/tmpfiles.d/nftban.conf copies removed by auto-heal, plus heal.log (lib/tmpfiles_override.sh). Created by that writer on first use. Root-only boundary: the directory only, never its contents."
+  - path: /var/lib/nftban/state
+    artifact_class: state
     pattern: "install_state"
     mode: "0640"
     owner: root
