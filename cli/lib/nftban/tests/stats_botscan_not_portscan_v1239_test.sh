@@ -9,12 +9,12 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-11-30"
-# meta:description="v1.239 BUG-STATS-BOTSCAN-BANS-COUNTED-AS-PORTSCAN. The stats source breakdown (nftban_stats_ban_sources, log path) and the email report (bans_portscan) classified bans.log SOURCE by /portscan|scan/, so botscan and botscan-campaign bans were counted as PortScan. One fixture bans.log (documentation IPs) with 2 portscan, 2 botscan and 1 botscan-campaign BANNED rows; PortScan must be 2 on both surfaces. In-memory/hermetic: reserved documentation IPs, no traffic, no firewall change, no root."
+# meta:description="v1.239 BUG-STATS-BOTSCAN-BANS-COUNTED-AS-PORTSCAN. The stats source breakdown (nftban_stats_ban_sources, log path) and the email report (bans_portscan) classified bans.log SOURCE by /portscan|scan/, so botscan and botscan-campaign bans were counted as PortScan. One fixture bans.log (documentation IPs) with 2 portscan, 2 botscan and 1 botscan-campaign BANNED rows; PortScan must be 2 and the BotScan category 3 (botscan + botscan-*) on both surfaces. In-memory/hermetic: reserved documentation IPs, no traffic, no firewall change, no root."
 # meta:input="None (self-contained sandbox)"
 # meta:output="Pass/fail assertions on stdout; exit 0 on all-pass"
-# meta:depends="bash,awk,sed,date"
-# meta:inventory.files="cli/lib/nftban/core/nftban_stats_collect.sh,cli/lib/nftban/core/nftban_report_email.sh"
-# meta:inventory.binaries="bash,awk,sed,date"
+# meta:depends="bash,awk,sed,grep,date"
+# meta:inventory.files="cli/lib/nftban/core/nftban_stats_collect.sh,cli/lib/nftban/core/nftban_report_email.sh,install/share/nftban/templates/email/report_template.html"
+# meta:inventory.binaries="bash,awk,sed,grep,date"
 # meta:inventory.env_vars="NFTBAN_BAN_LOG"
 # meta:inventory.config_files=""
 # meta:inventory.systemd_units=""
@@ -47,7 +47,8 @@ no() { FAIL=$((FAIL+1)); echo "  ✗ $1${2:+ — got: $2}"; }
 SBOX="$(mktemp -d)"; trap 'rm -rf "$SBOX"' EXIT
 
 # Fixture: bans.log format DATE|TIME|SOURCE|IP|COUNTRY|STATUS|REASON|BAN_ID|TIMEOUT|CLASS
-# Documentation IPs only (RFC 5737). Expected PortScan = 2 (only the portscan rows).
+# Documentation IPs only (RFC 5737). Expected PortScan = 2 (only the portscan rows),
+# BotScan = 3 (2 botscan + 1 botscan-campaign).
 TODAY="$(date +%Y-%m-%d)"
 BANLOG="$SBOX/bans.log"
 cat > "$BANLOG" <<EOF
@@ -74,18 +75,29 @@ else
     J="$(nftban_stats_ban_sources "1970-01-01" "$TODAY")"
     ps="$(sed -n 's/.*"portscan":\([0-9]*\).*/\1/p' <<<"$J")"
     if [[ "$ps" == "2" ]]; then ok "stats PortScan = 2 (portscan rows only)"; else no "stats PortScan = 2" "$J"; fi
+    bs="$(sed -n 's/.*"botscan":\([0-9]*\).*/\1/p' <<<"$J")"
+    if [[ "$bs" == "3" ]]; then ok "stats BotScan = 3 (botscan + botscan-campaign)"; else no "stats BotScan = 3" "$J"; fi
 fi
 
-echo "=== Arm 2: email report bans_portscan (subject's own awk line) ==="
-line="$(grep -E '^[[:space:]]*bans_portscan=\$\(awk ' "$MAIL_SRC" || true)"
-if [[ -z "$line" ]]; then
-    no "bans_portscan assignment found in subject"
+echo "=== Arm 2: email report bans_portscan / bans_botscan (subject's own awk lines) ==="
+# shellcheck disable=SC2034  # read by the eval'd subject lines
+ban_log="$BANLOG" yesterday="$TODAY" tomorrow="9999-12-31"
+email_count() { # var name -> evaluates the subject's "<var>=$(awk ...)" line, prints the value
+    local v="$1" l
+    l="$(grep -E "^[[:space:]]*${v}=\\\$\\(awk " "$MAIL_SRC" || true)"
+    [[ -n "$l" ]] || { echo "absent"; return 0; }
+    eval "$l"
+    echo "${!v}"
+}
+got="$(email_count bans_portscan)"
+if [[ "$got" == "2" ]]; then ok "email PortScan = 2 (portscan rows only)"; else no "email PortScan = 2" "$got"; fi
+got="$(email_count bans_botscan)"
+if [[ "$got" == "3" ]]; then ok "email BotScan = 3 (botscan + botscan-campaign)"; else no "email BotScan = 3" "$got"; fi
+if grep -q '{{BOTSCAN_BANS}}' "$REPO_ROOT/install/share/nftban/templates/email/report_template.html" \
+   && grep -q 'BOTSCAN_BANS' "$MAIL_SRC"; then
+    ok "email template has the BotScan row and the generator fills it"
 else
-    # shellcheck disable=SC2034  # read by the eval'd subject line
-    ban_log="$BANLOG" yesterday="$TODAY" tomorrow="9999-12-31"
-    bans_portscan=""
-    eval "$line"
-    if [[ "$bans_portscan" == "2" ]]; then ok "email PortScan = 2 (portscan rows only)"; else no "email PortScan = 2" "$bans_portscan"; fi
+    no "email template BotScan row + substitution"
 fi
 
 echo "=== PASS=$PASS FAIL=$FAIL ==="

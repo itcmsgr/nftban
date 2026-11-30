@@ -215,7 +215,7 @@ nftban_report_email_generate() {
     # GET NEW BANS FROM LOG (Last 24h)
     # ==========================================================================
 
-    local login_bans=0 portscan_bans=0 ddos_bans=0 manual_bans=0
+    local login_bans=0 portscan_bans=0 ddos_bans=0 manual_bans=0 botscan_bans=0
     local yesterday
     yesterday=$(date -d '1 day ago' '+%Y-%m-%d')
     local today
@@ -250,7 +250,7 @@ nftban_report_email_generate() {
     # Format: DATE|TIME|SOURCE|IP|COUNTRY|STATUS|REASON ($1|$2|$3|$4|$5|$6|$7)
     local ban_log="${NFTBAN_LOG_DIR}/bans.log"
     if [[ -f "$ban_log" ]]; then
-        local bans_login bans_portscan bans_ddos
+        local bans_login bans_portscan bans_ddos bans_botscan
         local tomorrow
         tomorrow=$(date -d 'tomorrow' '+%Y-%m-%d')
         # Only count BANNED entries (not UNBANNED), with proper date range
@@ -259,17 +259,20 @@ nftban_report_email_generate() {
         # are HTTP bot scanning and are no longer counted as PortScan.
         bans_login=$(awk -F'|' -v since="$yesterday" -v until="$tomorrow" '$1 >= since && $1 < until && $6 == "BANNED" && $3 ~ /login|ssh|auth/ {count++} END {print count+0}' "$ban_log")
         bans_portscan=$(awk -F'|' -v since="$yesterday" -v until="$tomorrow" '$1 >= since && $1 < until && $6 == "BANNED" && ($3 == "portscan" || $3 ~ /^portscan-/ || $3 == "scan" || $3 == "port-scan") {count++} END {print count+0}' "$ban_log")
+        bans_botscan=$(awk -F'|' -v since="$yesterday" -v until="$tomorrow" '$1 >= since && $1 < until && $6 == "BANNED" && ($3 == "botscan" || $3 ~ /^botscan-/) {count++} END {print count+0}' "$ban_log")
         bans_ddos=$(awk -F'|' -v since="$yesterday" -v until="$tomorrow" '$1 >= since && $1 < until && $6 == "BANNED" && $3 ~ /ddos|flood/ {count++} END {print count+0}' "$ban_log")
         manual_bans=$(awk -F'|' -v since="$yesterday" -v until="$tomorrow" '$1 >= since && $1 < until && $6 == "BANNED" && $3 == "manual" {count++} END {print count+0}' "$ban_log")
         # Strip non-digits and ensure defaults
         bans_login=${bans_login//[^0-9]/}; bans_login=${bans_login:-0}
         bans_portscan=${bans_portscan//[^0-9]/}; bans_portscan=${bans_portscan:-0}
         bans_ddos=${bans_ddos//[^0-9]/}; bans_ddos=${bans_ddos:-0}
+        bans_botscan=${bans_botscan//[^0-9]/}; bans_botscan=${bans_botscan:-0}
         manual_bans=${manual_bans//[^0-9]/}; manual_bans=${manual_bans:-0}
         # Add to totals
         login_bans=$((login_bans + bans_login))
         portscan_bans=$((portscan_bans + bans_portscan))
         ddos_bans=$((ddos_bans + bans_ddos))
+        botscan_bans=$((botscan_bans + bans_botscan))
     fi
 
     # ==========================================================================
@@ -609,6 +612,7 @@ nftban_report_email_generate() {
     html="${html//\{\{FEEDS_STATUS\}\}/$feeds_status_escaped}"
     html="${html//\{\{LOGIN_BANS\}\}/$login_bans}"
     html="${html//\{\{PORTSCAN_BANS\}\}/$portscan_bans}"
+    html="${html//\{\{BOTSCAN_BANS\}\}/$botscan_bans}"
     html="${html//\{\{DDOS_BANS\}\}/$ddos_bans}"
     html="${html//\{\{MANUAL_BANS\}\}/$manual_bans}"
     html="${html//\{\{PROTECTION_STATUS\}\}/$protection_status_escaped}"
