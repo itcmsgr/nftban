@@ -1,0 +1,9 @@
+192.0.2.36|gone.example.com|A|NXDOMAIN
+2001:db8::36|gone.example.com|AAAA|NXDOMAIN
+192.0.2.37|www.example.com|A|NOERROR
+192.0.2.38|www.example.com|A|NOERROR
+192.0.2.37|blocked.example.net|A|NXDOMAIN
+192.0.2.39|noanswer.example.org|TXT|NOERROR
+192.0.2.32|example.org|MX|NXDOMAIN
+192.0.2.33|example.org|MX|NOERROR
+2001:db8::33|x7.example.com|A|NXDOMAIN

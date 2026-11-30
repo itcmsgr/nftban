@@ -564,16 +564,32 @@ nftban_module_resolve_plan() {
 # `nftban <mod> reload` as a subprocess, published UNBOUND plan records while a
 # standalone module reload and the daemon published correctly.
 #   AN EXPORTED FUNCTION MUST NOT DEPEND ON AN UNEXPORTED VARIABLE.
-export NFTBAN_PLAN_GENERATION_FILE="${NFTBAN_PLAN_GENERATION_FILE:-/run/nftban/convergence-generation}"
+# v1.239 (SEC-ROOT-PLAN-RECORD-WRITE-FOLLOWS-SYMLINK-IN-NFTBAN-RUN-DIR): the generation
+# file, the plan records and the module transaction records live in the ROOT-ONLY
+# /run/nftban-writers (0700 root:root, tmpfiles), not in /run/nftban. Every writer and
+# every reader that acts on them is root: they are written only inside a convergence
+# transaction, which already holds /run/nftban-writers/nft_operations.lock, and the
+# files were already root:root 0640/0600, so no nftban-uid reader could read them.
+# In /run/nftban (owned by the service account, not sticky) that account could replace
+# the record root carried forward (WHAT root writes) and plant a symlink at the
+# predictable staging name (WHERE root writes); fs.protected_symlinks does not cover a
+# non-sticky directory. Same rule as the v1.236/v1.238 locks: a file root relies on
+# does not live in a directory the service account owns. Records a v1.238 process left
+# in /run/nftban are never read (tmpfs; gone at reboot; never unlinked from here).
+# Go readers: nftbanconf.PlanRecordDir, validator.RunDir,
+# switchop.ConvergenceGenerationPath, reconcile.GenerationPath.
+export NFTBAN_PLAN_GENERATION_FILE="${NFTBAN_PLAN_GENERATION_FILE:-/run/nftban-writers/convergence-generation}"
 # v1.229.7 PR-4: the transient plan-record directory, as a variable so the read
 # contract is testable without rewriting source text. Mirrors validator.RunDir.
-export NFTBAN_PLAN_RECORD_DIR="${NFTBAN_PLAN_RECORD_DIR:-/run/nftban}"
+# lib/module_txn.sh (module-txn-<m>.env) and the PortScan/DDoS publishers derive their
+# paths from this exported value.
+export NFTBAN_PLAN_RECORD_DIR="${NFTBAN_PLAN_RECORD_DIR:-/run/nftban-writers}"
 
 nftban_plan_generation_current() {
     # Defence in depth: an inherited copy of this function must still resolve the
     # canonical path if the variable did not travel with it. This is the SAME
     # canonical location, not an invented one -- it manufactures no authority.
-    local gf="${NFTBAN_PLAN_GENERATION_FILE:-/run/nftban/convergence-generation}"
+    local gf="${NFTBAN_PLAN_GENERATION_FILE:-/run/nftban-writers/convergence-generation}"
     local g=""
     [[ -r "$gf" ]] && read -r g < "$gf" 2>/dev/null
     # An absent file is generation 0, not an error: a host that has never
@@ -820,9 +836,9 @@ nftban_module_plan_provenance_ok() {
 # their generation commits. The generation file is the SOLE selector and the
 # SOLE commit point — one atomic rename switches the entire set:
 #
-#     /run/nftban/module-plan-ddos.env.42
-#     /run/nftban/module-plan-portscan.env.42
-#     /run/nftban/convergence-generation      -> 42
+#     /run/nftban-writers/module-plan-ddos.env.42      (v1.239: was /run/nftban)
+#     /run/nftban-writers/module-plan-portscan.env.42
+#     /run/nftban-writers/convergence-generation      -> 42
 #
 #     WRITER   begin -> stage *.env.N+1 -> validate -> COMMIT generation LAST
 #     READER   G = read(generation) ; read *.env.G ; confirm G unchanged
@@ -861,7 +877,35 @@ _nftban_plan_bearing_modules() { printf 'ddos\nportscan\n'; }
 # nftban_plan_record_path <module> <generation>
 nftban_plan_record_path() {
     printf '%s/module-plan-%s.env.%s' \
-        "${NFTBAN_PLAN_RECORD_DIR:-/run/nftban}" "${1:?module}" "${2:?generation}"
+        "${NFTBAN_PLAN_RECORD_DIR:-/run/nftban-writers}" "${1:?module}" "${2:?generation}"
+}
+
+# _nftban_plan_dir_trusted <dir>
+# v1.239: root acts on what it reads here and writes here, so the directory must be one
+# only the running uid can change: a real directory (not a symlink), owned by the running
+# uid, no group/other write. /run/nftban (0755 nftban:nftban) fails this for root.
+# NFTBAN_PLAN_TRUST_UID (tests only) names the required owner, like CC_TRUST_UID.
+# Two stat calls, no `read` field split: the CLI runs with IFS=$'\n\t' (strict mode).
+_nftban_plan_dir_trusted() {
+    local d="${1:-}" u m
+    [[ -n "$d" && -d "$d" && ! -L "$d" ]] || return 1
+    u=$(stat -c '%u' -- "$d" 2>/dev/null) || return 1
+    m=$(stat -c '%a' -- "$d" 2>/dev/null) || return 1
+    [[ "$u" == "${NFTBAN_PLAN_TRUST_UID:-$EUID}" ]] || return 1
+    [[ "$m" =~ ^[0-7]+$ ]] && (( (8#$m & 8#022) == 0 ))
+}
+
+# _nftban_plan_dir_refuse <who> <dir> — the operator message for an untrusted directory.
+_nftban_plan_dir_refuse() {
+    local who="$1" d="$2" u m
+    u=$(stat -c '%u' -- "$d" 2>/dev/null) || u="?"
+    m=$(stat -c '%a' -- "$d" 2>/dev/null) || m="?"
+    [[ -L "$d" ]] && m="symlink"
+    echo "${who}: $d is not a root-only directory (owner uid ${u}, mode ${m};" >&2
+    echo "  required: owner uid ${NFTBAN_PLAN_TRUST_UID:-$EUID}, no group/other write, not a symlink)." >&2
+    echo "  Plan records there are NOT trusted — convergence transaction NOT opened; nothing was changed." >&2
+    echo "  The canonical directory is /run/nftban-writers (0700 root:root, systemd-tmpfiles):" >&2
+    echo "  systemd-tmpfiles --create /usr/lib/tmpfiles.d/nftban.conf" >&2
 }
 
 # nftban_plan_target_generation
@@ -940,7 +984,7 @@ nftban_plan_txn_required_modules() {
         esac
         [[ -n "$target" ]] || continue
         if [[ -r "$(nftban_plan_record_path "$m" "$cur")" ]] \
-        || [[ -r "${NFTBAN_PLAN_RECORD_DIR:-/run/nftban}/module-plan-${m}.env" ]]; then
+        || [[ -r "${NFTBAN_PLAN_RECORD_DIR:-/run/nftban-writers}/module-plan-${m}.env" ]]; then
             out="${out}${m}"$'\n'
         fi
     done < <(_nftban_plan_bearing_modules)
@@ -1090,7 +1134,9 @@ _nftban_plan_lock_release() {
 #     instead would let a truncated rebuild inherit the previous generation's
 #     records and commit anyway — reintroducing the exact defect being fixed.
 nftban_plan_txn_begin() {
-    local dir="${NFTBAN_PLAN_RECORD_DIR:-/run/nftban}"
+    local dir="${NFTBAN_PLAN_RECORD_DIR:-/run/nftban-writers}"
+    local gdir="${NFTBAN_PLAN_GENERATION_FILE:-/run/nftban-writers/convergence-generation}"
+    gdir="${gdir%/*}"
     local cur target m src dst tmp
     if [[ -n "${NFTBAN_PLAN_TARGET_GENERATION:-}" ]]; then
         echo "nftban_plan_txn_begin: a transaction is already open (target ${NFTBAN_PLAN_TARGET_GENERATION})." >&2
@@ -1101,6 +1147,17 @@ nftban_plan_txn_begin() {
         echo "                       it is owned by systemd-tmpfiles; restore it with:" >&2
         echo "                       systemd-tmpfiles --create /usr/lib/tmpfiles.d/nftban.conf" >&2
         return 5
+    fi
+    # v1.239: INPUT TRUST. The records carried forward below, the generation that selects
+    # them, and the files the publishers and the commit stage next to them are trusted only
+    # in a directory no other account can change. One check here covers every owner of a
+    # transaction (firewall rebuild/reload/reset, ddos/portscan reload, enable/disable).
+    if ! _nftban_plan_dir_trusted "$dir"; then
+        _nftban_plan_dir_refuse nftban_plan_txn_begin "$dir"; return 5
+    fi
+    # (An absent generation directory reads as generation 0 and cannot be written to.)
+    if [[ "$gdir" != "$dir" && -e "$gdir" ]] && ! _nftban_plan_dir_trusted "$gdir"; then
+        _nftban_plan_dir_refuse nftban_plan_txn_begin "$gdir"; return 5
     fi
     # ⛔ ACQUIRE BEFORE READING THE GENERATION. If two writers both read N and
     # then serialize, both compute target N+1 and the second silently overwrites
@@ -1156,7 +1213,14 @@ nftban_plan_txn_begin() {
             return 4
         fi
         dst="$(nftban_plan_record_path "$m" "$target")"
-        tmp="${dst}.tmp.$$"
+        # v1.239: DESTINATION. mktemp creates a NEW file (O_EXCL; never opens an existing
+        # name or follows a symlink), in the same root-only directory, then rename(2) —
+        # which replaces a symlink at $dst instead of writing through it.
+        if ! tmp="$(mktemp "${dst}.tmp.XXXXXX" 2>/dev/null)" || [[ -z "$tmp" ]]; then
+            echo "nftban_plan_txn_begin: cannot create a staging file in ${dst%/*} — '$m' not carried forward." >&2
+            nftban_plan_txn_abort
+            return 4
+        fi
         if ! sed "s/^NFTBAN_PLAN_BOUND_GENERATION=.*/NFTBAN_PLAN_BOUND_GENERATION=${target}/" \
                 "$src" > "$tmp" 2>/dev/null; then
             rm -f "$tmp"
@@ -1205,8 +1269,8 @@ nftban_plan_txn_abort() {
 # single atomic rename that makes the whole set authoritative.
 nftban_plan_txn_commit() {
     local target="${NFTBAN_PLAN_TARGET_GENERATION:-}"
-    local gf="${NFTBAN_PLAN_GENERATION_FILE:-/run/nftban/convergence-generation}"
-    local m required tmp
+    local gf="${NFTBAN_PLAN_GENERATION_FILE:-/run/nftban-writers/convergence-generation}"
+    local m required tmp=""
     if [[ -z "$target" ]]; then
         echo "nftban_plan_txn_commit: no open transaction — nothing to commit." >&2
         return 3
@@ -1227,10 +1291,11 @@ nftban_plan_txn_commit() {
     # skipped: never carried forward, never validated before commit.
     #     A LOOP THAT DROPS ITS LAST ELEMENT VALIDATES A SMALLER SET THAN IT CLAIMS.
     done < <(printf '%s\n' "$required")
-    tmp="${gf}.$$"
-    if ! printf '%s\n' "$target" > "$tmp" 2>/dev/null; then
-        rm -f "$tmp"
-        echo "nftban_plan_txn_commit: cannot write $tmp — generation NOT advanced." >&2
+    # v1.239: a new file (mktemp, O_EXCL) in the root-only directory, then rename(2).
+    if ! tmp="$(mktemp "${gf}.XXXXXX" 2>/dev/null)" || [[ -z "$tmp" ]] \
+       || ! printf '%s\n' "$target" > "$tmp" 2>/dev/null; then
+        [[ -n "$tmp" ]] && rm -f "$tmp"
+        echo "nftban_plan_txn_commit: cannot stage the generation in ${gf%/*} — generation NOT advanced." >&2
         nftban_plan_txn_abort
         return 5
     fi
@@ -1253,7 +1318,7 @@ nftban_plan_txn_commit() {
 #     in principle find G reaped by the time it opens the record. That is why the
 #     reader re-reads the generation and retries rather than trusting retention.
 nftban_plan_generation_reap() {
-    local committed="${1:-}" dir="${NFTBAN_PLAN_RECORD_DIR:-/run/nftban}"
+    local committed="${1:-}" dir="${NFTBAN_PLAN_RECORD_DIR:-/run/nftban-writers}"
     [[ "$committed" =~ ^[0-9]+$ ]] || return 0
     local floor=$(( committed - NFTBAN_PLAN_RETAIN_GENERATIONS + 1 ))
     if (( floor < 0 )); then floor=0; fi
@@ -1268,7 +1333,7 @@ nftban_plan_generation_reap() {
 }
 
 export -f _nftban_plan_lock_acquire _nftban_plan_lock_release nftban_plan_record_path nftban_plan_target_generation _nftban_plan_bearing_modules \
-    _nftban_plan_record_valid nftban_plan_txn_required_modules nftban_plan_txn_begin \
+    _nftban_plan_record_valid _nftban_plan_dir_trusted _nftban_plan_dir_refuse nftban_plan_txn_required_modules nftban_plan_txn_begin \
     nftban_plan_txn_abort nftban_plan_txn_commit nftban_plan_generation_reap
 export -f nftban_bool_is_true _nftban_module_feeds_enabled
 export -f nftban_module_report_modes nftban_plan_generation_current _nftban_module_enable_var _nftban_module_read_key nftban_module_effective_enabled nftban_module_set_enabled _nftban_module_mode_var nftban_module_resolve_plan nftban_module_plan_provenance_ok

@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-11-30"
-# meta:description="TEST-TUNNEL-SUSPICION-COVERAGE-GAP item 2 (v1.239). Drives the REAL nftban_tunnel_compute_signals, nftban_tunnel_score_ip and nftban_tunnel_score_level (core/nftban_tunnel.sh) with the shipped defaults (entropy 25, TXT 20, depth 20, volume 20, NXDOMAIN 15; thresholds 3.5 / 0.15 / 4 / 100 / 0.20; levels 30/60/80). C1-C6 signal extraction from records: TXT and NXDOMAIN ratios, max depth (trailing dot ignored), query count, Shannon entropy of the subdomain labels (0 bits for 'aaaa', 1 for 'ab', 2 for 'abcd'), empty file -> 0:0:0:0:0. W1-W7 each weight in isolation: one signal at (or above) 2x its threshold and the rest 0 gives exactly that weight, at 1x its threshold half of it (truncated); clamp at 100. B1-B3 composite scores at 29/30, 59/60, 79/80 map to NONE/LOW, LOW/MEDIUM, MEDIUM/HIGH; L1 the level boundaries directly, non-numeric score -> NONE. K1-K13 every scoring/level config key is read: setting it changes the result of the same input (a key without a reader FAILS its arm); K14 the keys set in conf.d/tunnel/main.conf reach the engine through nftban_tunnel_load_config. Values chosen with x.25-x.75 margins so %d truncation never depends on float noise. Each arm compares an exact value, so a changed weight, a moved boundary or an ignored key fails. Set TUN_SCORE_SUBJECT_ROOT to another tree to run the same arms against it."
+# meta:description="TEST-TUNNEL-SUSPICION-COVERAGE-GAP item 2 (v1.239). Drives the REAL nftban_tunnel_compute_signals, nftban_tunnel_score_ip and nftban_tunnel_score_level (core/nftban_tunnel.sh) with the shipped defaults (entropy 25, TXT 20, depth 20, volume 20, NXDOMAIN 15; thresholds 3.5 / 0.15 / 4 / 100 / 0.20; levels 30/60/80). C1-C6 signal extraction from records: TXT and NXDOMAIN ratios, max depth (trailing dot ignored), query count, Shannon entropy of the subdomain labels (0 bits for 'aaaa', 1 for 'ab', 2 for 'abcd'), empty file -> 0:0:0:0:0; C7 (v1.239 RBL guard, FAILS on the coverage branch cbf8e10e) a LEADING reversed address (32 nibble labels / 4 decimal labels: DNSBL, in-addr.arpa) adds no depth and no entropy, C7d control: behind a payload label it is not collapsed. W1-W7 each weight in isolation: one signal at (or above) 2x its threshold and the rest 0 gives exactly that weight, at 1x its threshold half of it (truncated); clamp at 100. B1-B3 composite scores at 29/30, 59/60, 79/80 map to NONE/LOW, LOW/MEDIUM, MEDIUM/HIGH; L1 the level boundaries directly, non-numeric score -> NONE. K1-K13 every scoring/level config key is read: setting it changes the result of the same input (a key without a reader FAILS its arm); K14 the keys set in conf.d/tunnel/main.conf reach the engine through nftban_tunnel_load_config. Values chosen with x.25-x.75 margins so %d truncation never depends on float noise. Each arm compares an exact value, so a changed weight, a moved boundary or an ignored key fails. Set TUN_SCORE_SUBJECT_ROOT to another tree to run the same arms against it."
 # meta:inventory.files="tunnel_scoring_boundaries_v1239_test.sh,cli/lib/nftban/core/nftban_tunnel.sh,cli/lib/nftban/core/nftban_tunnel_parsers.sh"
 # meta:inventory.binaries="bash,gawk,awk,mktemp"
 # meta:inventory.env_vars="TUN_SCORE_SUBJECT_ROOT"
@@ -73,6 +73,19 @@ eq "C2 entropy 'aaaa' = 0 bits/char" "$(eng -- nftban_tunnel_compute_signals "$S
 eq "C3 entropy 'ab' = 1 bit/char" "$(eng -- nftban_tunnel_compute_signals "$SB/e1" | cut -d: -f1)" "1.00"
 eq "C4 entropy of all subdomain labels joined ('abcd') = 2 bits/char, domain.tld excluded" \
    "$(eng -- nftban_tunnel_compute_signals "$SB/e2" | cut -d: -f1)" "2.00"
+# C7 (v1.239 RBL guard): a LEADING reversed address (4 decimal labels / 32 nibble labels) adds no
+# depth and no entropy; the zone labels after it still count
+v6n="1.2.3.4.5.6.7.8.9.0.a.b.c.d.e.f.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2"
+printf '192.0.2.3|%s.zen.rbl.example.org|A|NXDOMAIN\n' "$v6n" > "$SB/r6"
+printf '192.0.2.3|33.2.0.192.bl.example.net|TXT|NXDOMAIN\n' > "$SB/r4"
+printf '192.0.2.3|33.2.0.192.in-addr.arpa|PTR|NOERROR\n' > "$SB/rp"
+printf '192.0.2.3|x.%s.zen.rbl.example.org|A|NXDOMAIN\n' "$v6n" > "$SB/rx"
+eq "C7a IPv6 nibble DNSBL name (starts with 4 digit nibbles): depth 2 (zen.rbl), entropy log2(6) of 'zenrbl'" \
+   "$(eng -- nftban_tunnel_compute_signals "$SB/r6" | cut -d: -f1,3)" "2.58:2"
+eq "C7b IPv4 DNSBL name: depth 1 (bl), entropy of 'bl' = 1" "$(eng -- nftban_tunnel_compute_signals "$SB/r4" | cut -d: -f1,3)" "1.00:1"
+eq "C7c in-addr.arpa PTR name: depth 0, no entropy sample" "$(eng -- nftban_tunnel_compute_signals "$SB/rp" | cut -d: -f1,3)" "0.00:0"
+eq "C7d control: the same IPv6 name behind a leading payload label is NOT collapsed (depth 35)" \
+   "$(eng -- nftban_tunnel_compute_signals "$SB/rx" | cut -d: -f3)" "35"
 printf '192.0.2.2|q.example.com.|A|NOERROR\n' > "$SB/dot"
 eq "C5 trailing dot does not add a label (depth 1)" "$(eng -- nftban_tunnel_compute_signals "$SB/dot" | cut -d: -f3)" "1"
 : > "$SB/empty"
