@@ -269,24 +269,10 @@ _wizard_compute_config() {
             ;;
     esac
 
-    # Compute portscan tuning based on security level
-    case "$PROFILE_SECURITY_LEVEL" in
-        standard)
-            PORTSCAN_THRESHOLD=30
-            PORTSCAN_WINDOW_SECONDS=60
-            PORTSCAN_BAN_DURATION_SECONDS=$((24 * 3600))
-            ;;
-        strict)
-            PORTSCAN_THRESHOLD=20
-            PORTSCAN_WINDOW_SECONDS=60
-            PORTSCAN_BAN_DURATION_SECONDS=$((3 * 24 * 3600))
-            ;;
-        paranoid)
-            PORTSCAN_THRESHOLD=10
-            PORTSCAN_WINDOW_SECONDS=60
-            PORTSCAN_BAN_DURATION_SECONDS=$((7 * 24 * 3600))
-            ;;
-    esac
+    # v1.239 (CONFIG-DEAD-KEYS-001): the wizard no longer writes PORTSCAN_THRESHOLD /
+    # PORTSCAN_WINDOW_SECONDS / PORTSCAN_AUTOBAN_ENABLED / PORTSCAN_BAN_DURATION_SECONDS: no detection
+    # path reads them. The classic detector reads conf.d/portscan/classic.conf
+    # (PORTSCAN_CLASSIC_MIN_PORTS, PORTSCAN_CLASSIC_TIME_WINDOW, PORTSCAN_CLASSIC_ACTION).
 
     # Login tuning
     case "$PROFILE_SECURITY_LEVEL" in
@@ -390,8 +376,6 @@ _wizard_write_config() {
         "SSH_PROTECT_LEVEL=$SSH_PROTECT_LEVEL" "SSH_PORTS=$SSH_PORTS" \
         "WEB_TCP_PORTS=$WEB_TCP_PORTS" "MAIL_TCP_PORTS=$MAIL_TCP_PORTS" "DB_TCP_PORTS=$DB_TCP_PORTS" \
         "DDOS_SYNFLOOD_RATE=$DDOS_SYNFLOOD_RATE" "DDOS_SYNFLOOD_BURST=$DDOS_SYNFLOOD_BURST" "DDOS_CONN_LIMIT_PER_IP=$DDOS_CONN_LIMIT_PER_IP" \
-        "PORTSCAN_THRESHOLD=$PORTSCAN_THRESHOLD" "PORTSCAN_WINDOW_SECONDS=$PORTSCAN_WINDOW_SECONDS" "PORTSCAN_AUTOBAN_ENABLED=1" \
-        "PORTSCAN_BAN_DURATION_SECONDS=$PORTSCAN_BAN_DURATION_SECONDS" \
         "LOGIN_MAX_ATTEMPTS=$LOGIN_MAX_ATTEMPTS" "LOGIN_BAN_DURATION_SECONDS=$LOGIN_BAN_DURATION_SECONDS" \
         "LOG_VERBOSITY=info"; do
         k="${kv%%=*}"; v="${kv#*=}"
