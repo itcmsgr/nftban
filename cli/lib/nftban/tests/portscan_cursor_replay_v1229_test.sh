@@ -272,6 +272,8 @@ else
       set -Eeuo pipefail
       # the declared inversion: the bounded read fails, nothing is obtained
       nftban_http_bounded_read() { return 1; }
+      # v1.239 (P12-W01): PortScan's tail read uses the record-boundary reader.
+      nftban_http_bounded_read_records() { return 1; }
       while IFS= read -r _l; do :; done < <( { PORTSCAN_CLASSIC_CURSOR_MAX_BYTES=65536 _nftban_portscan_classic_read_file_source "$BIG"; } | { grep -E -- "NFTBAN_PORTSCAN:" 2>/dev/null || true; } | _nftban_portscan_classic_bound_matches )
       _nftban_portscan_classic_file_commit
     ) 2>/dev/null
