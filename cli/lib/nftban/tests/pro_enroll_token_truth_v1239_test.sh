@@ -100,7 +100,7 @@ grep -q 'Unexpected Error (HTTP 500)' "$W/E.out" && ok "reports the real code 50
 
 echo "=== F. no message points to a self-service, billing or token page that does not exist (portal B10) ==="
 if grep -nE 'pro\.nftban\.com(/billing|/settings/tokens)|Get (your|a new) token at' "$LIB/cli/cmd_pro.sh" >/dev/null; then
-    no "nonexistent page still named" "$(grep -nE 'pro\.nftban\.com(/billing|/settings/tokens)|Get (your|a new) token at' "$LIB/cli/cmd_pro.sh" | head -1)"
+    no "nonexistent page still named" "$(grep -nE 'pro\.nftban\.com(/billing|/settings/tokens)|Get (your|a new) token at' "$LIB/cli/cmd_pro.sh" -m1)"
 else ok "texts describe the on-request process"; fi
 
 echo ""
