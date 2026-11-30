@@ -2019,14 +2019,17 @@ nftban_botscan_count_404_tail() {
     local _w404=$(( ${BOTSCAN_404_WINDOW:-300} )) _wef=$(( ${BOTSCAN_ENDPOINT_FLOOD_WINDOW:-60} ))
     local _t_old=0 _t_bad=0 _t_future=0 _t_counted=0
     # v1.239 (owner D8, BOTSCAN-404-ENDPOINT-TAIL-ANCHORED-AT-PROCESSOR-NOW) — the windows are
-    # measured from the COLLECTOR's batch time for a spool object, not the processor run time.
-    # The collector (cli/sbin/nftban-botscan-collector) writes no time marker into the object;
-    # its append is the only writer of the object's content, so the object's mtime IS the time
-    # of the collector's last batch for it (spool.status ts= is directory-wide and rewritten
-    # every cycle, so it is not a per-object batch time). Each request keeps its own
+    # measured from the COLLECTOR's batch time, not the processor run time. The collector
+    # (cli/sbin/nftban-botscan-collector, spool_append_batch) writes `#NFTBAN-BATCH ts=<epoch>`
+    # before every batch it appends; that marker sets the reference for the lines after it
+    # (only if numeric and <= the processor now, else the previous reference is kept). Marker
+    # lines are never parsed or counted. Lines before the first visible marker (an object
+    # written by an older collector, or a batch whose marker fell outside the tail window) use
+    # the object's mtime, i.e. the collector's last append to it. Each request keeps its own
     # _BS_REQ_TS; the 60 s / 300 s windows are unchanged; the future-time guard stays on the
     # processor `now`. A direct (non-spool) log keeps the processor `now` as its reference.
-    local _bs_spool="${BOTSCAN_SPOOL_DIR:-/var/lib/nftban/botscan/spool}" ref _mt
+    local _bs_spool="${BOTSCAN_SPOOL_DIR:-/var/lib/nftban/botscan/spool}" ref _mt _is_spool
+    local -r _bs_mark='#NFTBAN-BATCH ts='
     # BOTSCAN-ENDPOINT-FLOOD — reset cycle-scoped counts + (re)parse the endpoint token list,
     # and widen the C-speed tail grep so endpoint POST lines (any status) survive alongside
     # 404 lines. Without widening, a POST /xmlrpc.php 200 would be filtered out before counting.
@@ -2047,6 +2050,7 @@ nftban_botscan_count_404_tail() {
         done
     fi
     [[ -z "$_bs_tail_grep" ]] && return 0
+    _bs_tail_grep+="|^${_bs_mark}"     # v1.239 D8: batch markers survive the prefilter
     local files=("$@")
     local n=${#files[@]}
     [[ "$n" -eq 0 ]] && return 0
@@ -2067,12 +2071,18 @@ nftban_botscan_count_404_tail() {
         covered=$(( covered + 1 ))
         [[ -f "$f" && -r "$f" ]] || continue
         consumed=$(( consumed + tail_bytes ))
-        ref="$now"
+        ref="$now"; _is_spool=0
         if [[ -n "$_bs_spool" && "$f" == "$_bs_spool"/* ]]; then
+            _is_spool=1
             _mt="$(stat -c %Y -- "$f" 2>/dev/null || true)"
             if [[ "$_mt" =~ ^[0-9]+$ ]] && (( _mt < now )); then ref="$_mt"; fi
         fi
         while IFS= read -r line; do
+            if [[ "$line" == "$_bs_mark"* ]]; then
+                _mt="${line#"$_bs_mark"}"
+                if (( _is_spool )) && [[ "$_mt" =~ ^[0-9]+$ ]] && (( _mt <= now )); then ref="$_mt"; fi
+                continue
+            fi
             nftban_botscan_parse_line_g "$line" || continue   # v1.187.1 no-fork
             nftban_botscan_is_whitelisted "$_BS_IP" "$_BS_UA" && continue
             # v1.234.0 — place the event in REQUEST time (fork-free); unreadable => excluded.
@@ -2930,6 +2940,7 @@ nftban_botscan_process_logs() {
         _bs_chunk_lines=0
         while IFS= read -r line; do
             _bs_chunk_lines=$((_bs_chunk_lines + 1))
+            [[ "$line" == '#NFTBAN-BATCH ts='* ]] && continue   # v1.239 D8 collector batch marker: never a request
             nftban_botscan_parse_line_g "$line" || continue   # v1.187.1 no-fork (was $(parse_line))
             # v1.234.0 — the line's own REQUEST time; "" = unreadable (excluded, reported).
             _bs_rts=""; nftban_botscan_request_epoch "$line" && _bs_rts="$_BS_REQ_TS"

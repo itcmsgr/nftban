@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-11-30"
-# meta:description="BOTSCAN-404-ENDPOINT-TAIL-ANCHORED-AT-PROCESSOR-NOW (owner D8): a spool object's 404 (300 s) and endpoint (60 s) windows are measured from the collector batch time (object mtime), not the processor run time. Delayed delivery (processor runs 600 s after the collector batch) preserves the verdict: A1/A3 a genuine burst still qualifies; A2/A4 requests spread too far apart still do not qualify (no widening). Hermetic fixtures, documentation IPs, in-memory verdict via the batch-signal file."
+# meta:description="BOTSCAN-404-ENDPOINT-TAIL-ANCHORED-AT-PROCESSOR-NOW (owner D8): a spool object's 404 (300 s) and endpoint (60 s) windows are measured from the collector batch time (the #NFTBAN-BATCH ts= marker the collector writes before each batch; object mtime for an object without markers), not the processor run time. Delayed delivery (processor runs 600 s after the collector batch) preserves the verdict, for objects with and without markers: A1/A3 a genuine burst still qualifies; A2/A4 requests spread too far apart still do not qualify (no widening); A5 a burst in the OLDER of two batches in one object qualifies. Hermetic fixtures, documentation IPs, in-memory verdict via the batch-signal file."
 #
 # meta:inventory.files="botscan_window_collector_anchor_v1239_test.sh"
 # meta:inventory.binaries="bash,date,touch,grep,tail,stat"
@@ -69,15 +69,24 @@ verdict() {
     if grep -q "\"ip\":\"$2\"" "$BOTSCAN_BATCH_SIGNAL_FILE" 2>/dev/null; then echo qualifies; else echo not-qualifying; fi
 }
 
-# arm <name> <object> <ip> <expected> — same object, no delay vs delayed delivery
+MARK='#NFTBAN-BATCH ts='   # collector batch marker (cli/sbin/nftban-botscan-collector, v1.239)
+
+# arm <name> <object> <ip> <expected> — same object, no delay vs delayed delivery, in both
+# forms: with the collector's batch marker (current collector) and without it (an object
+# written by an older collector: mtime fallback).
 arm() {
-    touch -d "@$T" "$2"
-    local v0 vd
-    v0="$(verdict "$2" "$3" "$T")"
-    vd="$(verdict "$2" "$3" "$(( T + DELAY ))")"
-    [[ "$v0" == "$4" ]] || fail "$1: no-delay verdict '$v0' != expected '$4' (fixture wrong)"
-    [[ "$vd" == "$v0" ]] || fail "$1: delayed delivery (+${DELAY}s) changed the verdict: '$v0' -> '$vd'"
-    echo "PASS $1: no-delay=$v0 delayed(+${DELAY}s)=$vd"
+    local form obj v0 vd
+    for form in marker no-marker; do
+        obj="$2.$form"
+        if [[ "$form" == marker ]]; then { printf '%s%s\n' "$MARK" "$T"; cat "$2"; } > "$obj"; else cp "$2" "$obj"; fi
+        touch -d "@$T" "$obj"
+        v0="$(verdict "$obj" "$3" "$T")"
+        vd="$(verdict "$obj" "$3" "$(( T + DELAY ))")"
+        [[ "$v0" == "$4" ]] || fail "$1 [$form]: no-delay verdict '$v0' != expected '$4' (fixture wrong)"
+        [[ "$vd" == "$v0" ]] || fail "$1 [$form]: delayed delivery (+${DELAY}s) changed the verdict: '$v0' -> '$vd'"
+        echo "PASS $1 [$form]: no-delay=$v0 delayed(+${DELAY}s)=$vd"
+    done
+    rm -f "$2"
 }
 
 # A1 — 404 GENUINE burst: 55 x 404 over 54 s (<= 300 s, >= 50), ending 10 s before the batch.
@@ -100,8 +109,29 @@ f="$BOTSCAN_SPOOL_DIR/_var_log_a4.log"
 for i in $(seq 0 39); do line $(( T - 117 + i * 3 )) 198.51.100.24 POST /xmlrpc.php 200; done > "$f"
 arm "A4 endpoint spread" "$f" 198.51.100.24 not-qualifying
 
-# Scope: a DIRECT (non-spool) log keeps the processor run time as its reference.
-mkdir -p "$tmp/direct"; cp "$BOTSCAN_SPOOL_DIR/_var_log_a1.log" "$tmp/direct/access.log"; touch -d "@$T" "$tmp/direct/access.log"
+# A5 — TWO batches in one object (collector every 5 min, processor every 10 min): batch 1 at
+# T1 carries a genuine 404 burst, batch 2 at T2 = T1 + 300 carries ordinary 200 lines; the
+# object's mtime is T2. Processor at T2 + 600: the burst in the OLDER batch is measured from
+# T1 and qualifies (with an mtime-only anchor it is measured from T2 and is classified old).
+T1=$T T2=$(( T + 300 ))
+f="$BOTSCAN_SPOOL_DIR/_var_log_a5.log"
+{ printf '%s%s\n' "$MARK" "$T1"
+  for i in $(seq 0 54); do line $(( T1 - 64 + i )) 198.51.100.25 GET "/m$i.php" 404; done
+  printf '%s%s\n' "$MARK" "$T2"
+  for i in $(seq 0 4); do line $(( T2 - 30 + i )) 203.0.113.50 GET /index.html 200; done
+} > "$f"
+touch -d "@$T2" "$f"
+v0="$(verdict "$f" 198.51.100.25 "$T2")"
+vd="$(verdict "$f" 198.51.100.25 "$(( T2 + DELAY ))")"
+[[ "$v0" == qualifies ]] || fail "A5: processor at T2 (next batch, no extra delay): older-batch burst '$v0'"
+[[ "$vd" == qualifies ]] || fail "A5: burst in the older batch lost under delayed delivery ('$vd')"
+echo "PASS A5 two batches: older-batch burst no-delay=$v0 delayed(+${DELAY}s)=$vd"
+
+# Scope: a DIRECT (non-spool) log keeps the processor run time as its reference, even if it
+# contains a marker-shaped line.
+mkdir -p "$tmp/direct"
+{ printf '%s%s\n' "$MARK" "$T"; for i in $(seq 0 54); do line $(( T - 64 + i )) 198.51.100.21 GET "/m$i.php" 404; done; } > "$tmp/direct/access.log"
+touch -d "@$T" "$tmp/direct/access.log"
 v="$(verdict "$tmp/direct/access.log" 198.51.100.21 "$(( T + DELAY ))")"
 [[ "$v" == "not-qualifying" ]] || fail "scope: direct log must stay anchored at processor now (got '$v')"
 echo "PASS scope: direct (non-spool) log still measured from the processor run time"
