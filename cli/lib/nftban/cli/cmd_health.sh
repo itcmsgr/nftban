@@ -442,7 +442,7 @@ EXAMPLES:
     nftban health config --verbose   # Include config file paths
 
     # Security posture (low noise check)
-    nftban health posture            # SSH, sudo, systemd, MAC (AppArmor/SELinux)
+    nftban health posture            # SSH, sudo, systemd, MAC (AppArmor/SELinux), time sync
     # Posture is advisory (never changes exit code). Compact summary also shows in
     # 'nftban status'. Posture output is text-only; --json is accepted but the
     # posture subcommand does not serialize posture fields as JSON

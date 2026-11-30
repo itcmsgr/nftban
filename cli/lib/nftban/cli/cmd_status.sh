@@ -2030,6 +2030,7 @@ _status_section_health() {
     local posture_mac_verdict="INFO"
     local posture_mac_summary=""
     local posture_mac_system="none"
+    local posture_time_sync="unknown" posture_time_summary="" posture_time_hint=""
     if [[ -f "${NFTBAN_LIB_DIR}/lib/nftban_report_data.sh" ]]; then
         # shellcheck source=/dev/null
         source "${NFTBAN_LIB_DIR}/lib/nftban_report_data.sh" 2>/dev/null || true
@@ -2045,6 +2046,11 @@ _status_section_health() {
             posture_mac_verdict="${_posture_data[POSTURE_MAC_VERDICT]:-INFO}"
             posture_mac_summary="${_posture_data[POSTURE_MAC_SUMMARY]:-}"
             posture_mac_system="${_posture_data[POSTURE_MAC_SYSTEM]:-none}"
+            # v1.239: time sync row. NOT synchronized already feeds the advisory
+            # count + posture_details; OK and UNKNOWN rows are printed below.
+            posture_time_sync="${_posture_data[POSTURE_TIME_SYNC]:-unknown}"
+            posture_time_summary="${_posture_data[POSTURE_TIME_SUMMARY]:-}"
+            posture_time_hint="${_posture_data[POSTURE_TIME_HINT]:-}"
             unset _posture_data
         fi
     fi
@@ -2082,6 +2088,14 @@ _status_section_health() {
     # nothing to avoid noise on hosts without that MAC system.
     if [[ "$posture_mac_system" != "none" && "$posture_mac_verdict" == "PASS" && -n "$posture_mac_summary" ]]; then
         printf "      → MAC: %s\n" "$posture_mac_summary"
+    fi
+
+    # v1.239: time sync. The NOT-synchronized advisory is printed above with the
+    # other details; here: its next-step command, or the OK / UNKNOWN row.
+    if [[ "$posture_time_sync" == "no" ]]; then
+        [[ -n "$posture_time_hint" ]] && printf "      → Check time sync: %s\n" "$posture_time_hint"
+    elif [[ -n "$posture_time_summary" ]]; then
+        printf "      → %s\n" "$posture_time_summary"
     fi
 
     # Show hints if not OK (only in non-quiet mode)
