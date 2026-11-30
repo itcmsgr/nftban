@@ -631,10 +631,11 @@ jobs:
       # v1.239 CI-GO-KERNEL-WRITER-STATIC-GATE-001: Go counterpart of the shell gate above.
       # go/ast scan: netlink Conn mutators, exec of nft with a mutating verb/-f, sh -c "nft …",
       # installer nft write wrappers — outside scripts/ci/data/go-kernel-writers-allowlist.tsv.
-      # REPORT-ONLY first (HANDLES plan: owner decides blocking): a violation (rc=1) warns; a
-      # broken gate (rc=2: unparseable Go file, bad allowlist, empty scan) fails. To make it
-      # blocking, replace the rc=1 branch with `exit "$rc"`.
-      - name: Check Go kernel writers stay in approved writers (v1.239, REPORT-ONLY)
+      # BLOCKING (owner GO 2026-11-30). Guarantee: Go kernel writes detected outside the listed
+      # files fail CI. The allowlist is keyed by FILE: a new write added inside an already-listed
+      # file still passes. rc=1 (violation) and rc=2 (unparseable Go file, bad allowlist, empty
+      # scan) both fail the job.
+      - name: Check Go kernel writers stay in approved writers (v1.239, BLOCKING)
         run: |
           set +e
           output="$(go run ./scripts/ci/gokernelwriter 2>&1)"
@@ -642,7 +643,8 @@ jobs:
           set -e
           printf '%s\n' "$output"
           if [ "$rc" -eq 1 ]; then
-            echo "::warning::Go kernel write outside the approved writers (report-only) — see scripts/ci/data/go-kernel-writers-allowlist.tsv"
+            echo "::error::Go kernel write outside the listed files — see scripts/ci/data/go-kernel-writers-allowlist.tsv"
+            exit "$rc"
           elif [ "$rc" -ne 0 ]; then
             echo "::error::Go kernel-writer gate could not run (rc=$rc)"
             exit "$rc"
