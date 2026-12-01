@@ -76,6 +76,16 @@ func (d *Daemon) Run() error {
 
 	// Ensure directories exist
 	d.lifecycle.BeginPhase(PhaseRuntimePathsInit, "paths")
+
+	// v1.239: a second nftband (not socket-activated) refuses BEFORE it writes the
+	// PID file, sanitizes state or initializes modules, when a live listener already
+	// owns the control socket. startSocket repeats the check before any unlink.
+	if !socketActivated() {
+		if _, err := checkSocketPathFree(daemonSocketPath()); err != nil {
+			d.lifecycle.FailPhase(PhaseRuntimePathsInit, err)
+			return err
+		}
+	}
 	if err := d.ensureDirectories(); err != nil {
 		d.lifecycle.FailPhase(PhaseRuntimePathsInit, err)
 		return fmt.Errorf("failed to create directories: %w", err)

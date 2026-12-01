@@ -10,9 +10,9 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-11-30"
-# meta:description="TEST-TUNNEL-SUSPICION-COVERAGE-GAP items 3+4 (v1.239). Shipped default weights/thresholds, the REAL engine (core/nftban_tunnel.sh). RECORD LEVEL (normalized SOURCE_IP|QNAME|QTYPE|RCODE records carrying the RCODE a resolver answers): FP1-FP5 every category of fixtures/tunnel/fp_corpus.txt (DKIM selectors, _acme-challenge TXT, ELB/CloudFront/Azure-style CDN hashes, DNSSEC/TLSA and long hashed labels, IPv4/IPv6 mail RBL lookups mostly NXDOMAIN) scored as ONE busy client at 200 queries per window (2x the volume threshold) stays BELOW High (score < 80). DT1-DT2 detection corpus generated deterministically (Park-Miller LCG, fixed seeds): base32 and hex labels, 4 payload labels + 1 (depth 5), TXT burst, NXDOMAIN answers, 200 queries per client reaches High; DT3 ablations (same corpus as A queries / as NOERROR / at 40 queries) each drop below High, proving each arm can fail; DT4 the FP checker applied to the detection corpus reports High (the 'below High' assertion can fail). SCAN LEVEL (the REAL nftban_tunnel_scan over an Unbound log with fresh [epoch] lines; mktemp is stubbed into the sandbox so nothing is written outside it): S1 FP corpus, default config: every category client is scored and saved, none HIGH, summary HIGH=0, no alert; S2 the pipeline marks a base32 TXT-burst client HIGH (state file, HIGH log line, one alert) while the FP clients stay below High — run with NFTBAN_TUNNEL_WEIGHT_NXDOMAIN_RATIO=0 because the shipped parsers never report NXDOMAIN (reported defect: with defaults this client stays MEDIUM through the parser path); S3 NFTBAN_TUNNEL_EXCLUDE_IPS and NFTBAN_TUNNEL_EXCLUDE_DOMAINS remove the HIGH client; S4 control: NFTBAN_TUNNEL_ENABLED=NO writes no state. Set TUN_CORPUS_SUBJECT_ROOT to another tree to run the same arms against it."
+# meta:description="TEST-TUNNEL-SUSPICION-COVERAGE-GAP items 3+4 (v1.239). Shipped default weights/thresholds, the REAL engine (core/nftban_tunnel.sh). RECORD LEVEL (normalized SOURCE_IP|QNAME|QTYPE|RCODE records carrying the RCODE a resolver answers): FP1-FP5 every category of fixtures/tunnel/fp_corpus.txt (DKIM selectors, _acme-challenge TXT, ELB/CloudFront/Azure-style CDN hashes, DNSSEC/TLSA and long hashed labels, IPv4/IPv6 mail RBL lookups mostly NXDOMAIN) scored as ONE busy client at 200 queries per window (2x the volume threshold) stays BELOW High (score < 80). DT1-DT2 detection corpus generated deterministically (Park-Miller LCG, fixed seeds): base32 and hex labels, 4 payload labels + 1 (depth 5), TXT burst, NXDOMAIN answers, 200 queries per client reaches High; DT3 ablations (same corpus as A queries / as NOERROR / at 40 queries) each drop below High, proving each arm can fail; DT4 the FP checker applied to the detection corpus reports High (the 'below High' assertion can fail). SCAN LEVEL (the REAL nftban_tunnel_scan over an Unbound log with fresh [epoch] lines; mktemp is stubbed into the sandbox so nothing is written outside it): S1 FP corpus, default config: every category client is scored and saved, none HIGH, summary HIGH=0, no alert; S2 the pipeline marks a base32 TXT-burst client HIGH (state file, HIGH log line, one alert) while the FP clients stay below High — run with NFTBAN_TUNNEL_WEIGHT_NXDOMAIN_RATIO=0 (written when the parsers never reported NXDOMAIN; kept unchanged — SN1/SN2 below run the same pipeline with the shipped defaults); S3 NFTBAN_TUNNEL_EXCLUDE_IPS and NFTBAN_TUNNEL_EXCLUDE_DOMAINS remove the HIGH client; S4 control: NFTBAN_TUNNEL_ENABLED=NO writes no state. v1.239 detector fixes (each FAILS on the coverage branch cbf8e10e unless named a control): FP6/FP7 generated IPv6 / IPv4 DNSBL lookups (documentation addresses, every 3rd a TXT reason lookup, 9/10 NXDOMAIN, x200) stay below High — the reversed-address guard in nftban_tunnel_compute_signals (a LEADING reversed IPv4/IPv6 address adds no depth or entropy); FP8 control: the same names behind one payload label still reach High. SN1 dnsmasq log (query + answer lines) and SN2 Unbound log-queries + log-replies, SHIPPED defaults, no weight override: base32 and hex TXT tunnels reach HIGH with NXDOMAIN taken from the answer lines while every FP/RBL client stays below High; SN3 a BIND log: scan output and tunnel log say 'NXDOMAIN signal unavailable for bind logs'. SM1 missing / SM2 unreadable (non-root) DNS log: rc 1, 'ERROR: DNS log unavailable: PATH (not found|not readable)' on stderr also with --quiet and an ERROR line in the tunnel log, no '0 queries'; SM3 control: an empty readable log is a true '0 queries', rc 0. Set TUN_CORPUS_SUBJECT_ROOT to another tree to run the same arms against it."
 # meta:inventory.files="tunnel_corpus_fp_detection_v1239_test.sh,fixtures/tunnel/fp_corpus.txt,cli/lib/nftban/core/nftban_tunnel.sh,cli/lib/nftban/core/nftban_tunnel_parsers.sh"
-# meta:inventory.binaries="bash,gawk,awk,mktemp,date,grep,sort"
+# meta:inventory.binaries="bash,gawk,awk,mktemp,date,grep,sort,cut,chmod,find"
 # meta:inventory.env_vars="TUN_CORPUS_SUBJECT_ROOT"
 # meta:inventory.config_files=""
 # meta:inventory.systemd_units=""
@@ -112,6 +112,33 @@ done
 if below_high "$SB/dt_b32" >/dev/null; then no "DT4 control: FP checker did not flag the detection corpus"
 else ok "DT4 control: the 'below High' check fails on the detection corpus"; fi
 
+# ---------------------------------------------------------------- v1.239 RBL guard (record level)
+# rbl_records <ip> <v4|v6> <n> <seed> : mail-server DNSBL lookups of documentation addresses,
+# every 3rd a TXT reason lookup, 9 in 10 NXDOMAIN (not listed), two list zones. With NXDOMAIN
+# counted, the IPv6 form (32 nibble labels) scored High before the reversed-address guard.
+rbl_records() {
+    awk -v ip="$1" -v fam="$2" -v n="$3" -v seed="$4" '
+        function rnd() { seed = (seed * 16807) % 2147483647; return seed }
+        BEGIN { H = "0123456789abcdef"; split("192.0.2 198.51.100 203.0.113", v4p, " ")
+            for (i = 0; i < n; i++) {
+                if (fam == "v6") { a = ""; for (c = 0; c < 24; c++) a = a substr(H, rnd() % 16 + 1, 1) "."; a = a "8.b.d.0.1.0.0.2" }
+                else { split(v4p[rnd() % 3 + 1], o, "."); a = (rnd() % 254 + 1) "." o[3] "." o[2] "." o[1] }
+                z = (i % 2) ? "bl.example.net" : "zen.rbl.example.org"
+                print ip "|" a "." z "|" ((i % 3 == 2) ? "TXT" : "A") "|" ((i % 10 == 0) ? "NOERROR" : "NXDOMAIN") } }'
+}
+rbl_records 192.0.2.106 v6 "$VOL" 4242 > "$SB/fp_rbl6txt"
+rbl_records 192.0.2.107 v4 "$VOL" 4343 > "$SB/fp_rbl4txt"
+if r=$(below_high "$SB/fp_rbl6txt"); then ok "FP6 IPv6 RBL lookups, 1/3 TXT, 9/10 NXDOMAIN x$VOL stay below High ($r)"
+else no "FP6 IPv6 RBL + TXT reaches High" "$r"; fi
+if r=$(below_high "$SB/fp_rbl4txt"); then ok "FP7 IPv4 RBL lookups, 1/3 TXT, 9/10 NXDOMAIN x$VOL stay below High ($r)"
+else no "FP7 IPv4 RBL + TXT reaches High" "$r"; fi
+# FP8 control: the guard collapses only a LEADING reversed address; nibble-shaped labels
+# behind a payload label are still payload (depth/entropy counted)
+awk -F'|' '{ print $1 "|x." $2 "|" $3 "|" $4 }' "$SB/fp_rbl6txt" > "$SB/fp_rbl6_shifted"
+r=$(score_file "$SB/fp_rbl6_shifted")
+[[ "${r##* }" == HIGH ]] && ok "FP8 control: the same names behind one extra leading label are not collapsed -> High ($r)" \
+    || no "FP8 control: guard collapsed a non-leading address" "$r"
+
 # ---------------------------------------------------------------- scan level (real nftban_tunnel_scan)
 now=$(date +%s)
 # unbound_log <records...> : records -> Unbound log-queries lines stamped inside the scan window
@@ -126,7 +153,10 @@ scan() {
             mktemp() { command mktemp -d "$D/tmp/scan.XXXXXX"; }
             nftban_mail_alert() { echo "$1" >> "$D/alerts"; }
             source "$NFTBAN_LIB_DIR/core/nftban_tunnel.sh"
-            rc=0; nftban_tunnel_scan --quiet || rc=$?; echo "$rc"' 2>"$d/stderr"
+            rc=0
+            if [[ -n "${LOUD:-}" ]]; then nftban_tunnel_scan > "$D/out" || rc=$?
+            else nftban_tunnel_scan --quiet > "$D/out" || rc=$?; fi
+            echo "$rc"' 2>"$d/stderr"
 }
 lvl_of() { local f="$1/state/$2.state"; [[ -f "$f" ]] && cut -d'|' -f3 "$f" || echo ABSENT; }
 
@@ -168,6 +198,83 @@ S4="$SB/s4"; mkdir -p "$S4"; cp "$S2/unbound.log" "$S4/"
 rc=$(scan "$S4" NFTBAN_TUNNEL_ENABLED=NO)
 n=$(find "$S4/state" -name '*.state' | grep -c . || true)
 [[ "$rc" == 0 && "$n" == 0 ]] && ok "S4 control: NFTBAN_TUNNEL_ENABLED=NO -> no state written" || no "S4 disabled control" "rc=$rc states=$n"
+
+# ---------------------------------------------------------------- v1.239 scan level, SHIPPED defaults
+# NXDOMAIN now reaches the score through the parsers: no weight override in these arms.
+iso_now=$(date -u -d "@$((now - 30))" '+%Y-%m-%dT%H:%M:%S+00:00')
+# dnsmasq_log <records...> : query line + its answer line (NXDOMAIN, or an address / <TXT>)
+dnsmasq_log() { awk -F'|' -v t="$iso_now" '{
+    print t " r1 dnsmasq[777]: query[" $3 "] " $2 " from " $1
+    print t " r1 dnsmasq[777]: reply " $2 " is " (($4 == "NXDOMAIN") ? "NXDOMAIN" : (($3 == "TXT") ? "<TXT>" : "203.0.113.80")) }' "$@"; }
+# unbound_log_replies <records...> : log-queries + log-replies lines
+unbound_log_replies() { awk -F'|' -v t="$((now - 30))" '{
+    print "[" t "] unbound[4242:0] info: " $1 " " $2 ". " $3 " IN"
+    print "[" t "] unbound[4242:0] info: " $1 " " $2 ". " $3 " IN " $4 " 0.010000 0 80" }' "$@"; }
+FPCL=("${CATS[@]}"); declare -A FPIP; for c in "${CATS[@]}"; do FPIP[$c]="${CLIENT[$c]}"; done
+FPCL+=(rbl6txt rbl4txt); FPIP[rbl6txt]=192.0.2.106; FPIP[rbl4txt]=192.0.2.107
+fp_not_high() { local d="$1" b="" c l; for c in "${FPCL[@]}"; do l=$(lvl_of "$d" "${FPIP[$c]}"); [[ "$l" == HIGH || "$l" == ABSENT ]] && b+=" $c=$l"; done; echo "$b"; }
+
+SN1="$SB/sn1"; mkdir -p "$SN1"
+cat "$S1/records" "$SB/fp_rbl6txt" "$SB/fp_rbl4txt" "$SB/dt_b32" "$SB/dt_hex" > "$SN1/records"
+dnsmasq_log "$SN1/records" > "$SN1/dnsmasq.log"
+rc=$(scan "$SN1" NFTBAN_TUNNEL_DNS_SOURCE=dnsmasq NFTBAN_TUNNEL_DNSMASQ_LOG="$SN1/dnsmasq.log")
+bad=$(fp_not_high "$SN1")
+if [[ "$rc" == 0 && "$(lvl_of "$SN1" 192.0.2.201)" == HIGH && "$(lvl_of "$SN1" 192.0.2.202)" == HIGH && -z "$bad" ]] \
+   && grep -q 'HIGH=2 ' "$SN1/tunnel.log" && ! grep -q 'NXDOMAIN signal unavailable' "$SN1/tunnel.log"; then
+    ok "SN1 dnsmasq log, defaults: base32 ($(cut -d'|' -f2 "$SN1/state/192.0.2.201.state")) and hex ($(cut -d'|' -f2 "$SN1/state/192.0.2.202.state")) tunnels HIGH with NXDOMAIN from the reply lines; FP + RBL v4/v6+TXT clients not HIGH (rbl6txt=$(cut -d'|' -f2-3 "$SN1/state/192.0.2.106.state" 2>/dev/null))"
+else
+    no "SN1 dnsmasq defaults" "rc=$rc b32=$(lvl_of "$SN1" 192.0.2.201) hex=$(lvl_of "$SN1" 192.0.2.202) bad=[$bad]"
+fi
+SN2="$SB/sn2"; mkdir -p "$SN2"
+cat "$SB/fp_rbl6txt" "$SB/dt_b32" "$SB/dt_hex" > "$SN2/records"
+unbound_log_replies "$SN2/records" > "$SN2/unbound.log"
+rc=$(scan "$SN2")
+if [[ "$rc" == 0 && "$(lvl_of "$SN2" 192.0.2.201)" == HIGH && "$(lvl_of "$SN2" 192.0.2.202)" == HIGH && "$(lvl_of "$SN2" 192.0.2.106)" != HIGH && "$(lvl_of "$SN2" 192.0.2.106)" != ABSENT ]]; then
+    ok "SN2 Unbound log-queries + log-replies, defaults: base32 and hex tunnels HIGH, IPv6 RBL+TXT client $(lvl_of "$SN2" 192.0.2.106)"
+else
+    no "SN2 Unbound replies defaults" "rc=$rc b32=$(lvl_of "$SN2" 192.0.2.201) hex=$(lvl_of "$SN2" 192.0.2.202) rbl6=$(lvl_of "$SN2" 192.0.2.106)"
+fi
+# SN3: a BIND query log has no RCODE: the scan says the NXDOMAIN signal is unavailable
+SN3="$SB/sn3"; mkdir -p "$SN3"
+bts="$(TZ=UTC LC_ALL=C date -d "@$((now - 30))" '+%d-%b-%Y %H:%M:%S').000"
+awk -F'|' -v t="$bts" '{ print t " queries: info: client @0x7f3a1c0010a0 " $1 "#53001 (" $2 "): query: " $2 " IN " $3 " +E(0) (198.51.100.53)" }' "$SB/dt_b32" > "$SN3/bind.log"
+rc=$(scan "$SN3" TZ=UTC LOUD=1 NFTBAN_TUNNEL_DNS_SOURCE=bind NFTBAN_TUNNEL_BIND_LOG="$SN3/bind.log")
+if [[ "$rc" == 0 ]] && grep -q 'NXDOMAIN signal unavailable for bind logs' "$SN3/out" \
+   && grep -q '|WARN|NXDOMAIN signal unavailable for bind logs' "$SN3/tunnel.log" && [[ "$(lvl_of "$SN3" 192.0.2.201)" != ABSENT ]]; then
+    ok "SN3 BIND log: scan output and tunnel log say 'NXDOMAIN signal unavailable for bind logs' (queries still scored)"
+else
+    no "SN3 BIND RCODE unavailable" "rc=$rc out=[$(tr '\n' ' ' < "$SN3/out")]"
+fi
+# SM: BUG-TUNNEL-MISSING-LOG-REPORTED-AS-ZERO-QUERIES
+SM1="$SB/sm1"; mkdir -p "$SM1"
+rc=$(scan "$SM1" NFTBAN_TUNNEL_UNBOUND_LOG="$SM1/absent.log")
+if [[ "$rc" != 0 ]] && grep -qF "ERROR: DNS log unavailable: $SM1/absent.log (not found)" "$SM1/stderr" \
+   && grep -qF "|ERROR|DNS log unavailable: $SM1/absent.log (not found)" "$SM1/tunnel.log" && ! grep -q '0 queries' "$SM1/tunnel.log"; then
+    ok "SM1 missing DNS log: rc=$rc, 'DNS log unavailable: … (not found)' on stderr (--quiet) and in the tunnel log, no '0 queries'"
+else
+    no "SM1 missing log reported as 0" "rc=$rc err=[$(tr '\n' ' ' < "$SM1/stderr")] log=[$(tr '\n' ' ' < "$SM1/tunnel.log" 2>/dev/null)]"
+fi
+if [[ "$(id -u)" -ne 0 ]]; then
+    SM2="$SB/sm2"; mkdir -p "$SM2"; cp "$S1/unbound.log" "$SM2/unbound.log"; chmod 000 "$SM2/unbound.log"
+    rc=$(scan "$SM2")
+    if [[ "$rc" != 0 ]] && grep -qF "DNS log unavailable: $SM2/unbound.log (not readable)" "$SM2/stderr" \
+       && grep -qF "|ERROR|DNS log unavailable: $SM2/unbound.log (not readable)" "$SM2/tunnel.log"; then
+        ok "SM2 unreadable DNS log (mode 000, non-root): rc=$rc, 'DNS log unavailable: … (not readable)'"
+    else
+        no "SM2 unreadable log" "rc=$rc err=[$(tr '\n' ' ' < "$SM2/stderr")]"
+    fi
+    chmod 600 "$SM2/unbound.log"
+else
+    echo "  - SM2 unreadable log: NOT_EXECUTED as root (root reads mode 000); run as an unprivileged user"
+fi
+SM3="$SB/sm3"; mkdir -p "$SM3"; : > "$SM3/unbound.log"
+rc=$(scan "$SM3" LOUD=1)
+if [[ "$rc" == 0 ]] && grep -q 'No DNS queries found in scan interval' "$SM3/out" \
+   && grep -q '|INFO|Scan complete — 0 queries found' "$SM3/tunnel.log" && ! grep -q 'ERROR' "$SM3/tunnel.log" "$SM3/stderr"; then
+    ok "SM3 control: empty READABLE log -> rc 0, true '0 queries', no error"
+else
+    no "SM3 empty readable log" "rc=$rc out=[$(tr '\n' ' ' < "$SM3/out")]"
+fi
 
 echo ""
 echo "RESULT: $([[ $FAIL -eq 0 ]] && echo PASS || echo FAIL) (pass=$PASS fail=$FAIL)"

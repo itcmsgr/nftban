@@ -1,0 +1,5 @@
+[1795960801] unbound[1234:0] info: resolving www.example.com. A IN
+[1795960801] unbound[1234:0] info: response for www.example.com. A IN
+[1795960801] unbound[1234:0] info: 192.0.2.50 A IN
+[1795960801] unbound[1234:0] info: 999.0.2.51 www.example.com. A IN
+[1795960802] unbound[1234:0] info: 192.0.2.52 www.example.com. A IN
