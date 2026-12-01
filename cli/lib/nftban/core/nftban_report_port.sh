@@ -759,10 +759,8 @@ nftban_port_render_active_exports() {
         portal_url="$(grep -E '^NFTBAN_PORTAL_URL=' ${NFTBAN_CONFIG_DIR}/conf.d/portal.conf 2>/dev/null | tail -1 | cut -d'=' -f2 | tr -d '"' || echo "")"
     fi
     if [[ "$portal_enabled" == "true" ]]; then
-        # Extract hostname from URL for display
-        local portal_host
-        portal_host="$(echo "$portal_url" | sed -E 's|https?://([^/]+).*|\1|' || echo "pro.nftban.com")"
-        portal_status="✅ Enabled (${portal_host})"
+        # v1.239: the portal sender is retired (privacy; see export_portal) — the key is not applied.
+        portal_status="⚠️  NFTBAN_PORTAL_ENABLED=true is not applied: portal export retired in v1.239 (nothing is sent)"
     fi
 
     # Render the section

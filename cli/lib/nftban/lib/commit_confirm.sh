@@ -12,7 +12,7 @@
 # meta:description="Repairs the JunOS-style commit-confirm mechanism (origin v0.10.0; orphaned since v1.0.0-beta). Contract: NFTBAN_ROADMAP/CLI_AUDIT_V1235/ROW486_BEHAVIOUR_CONTRACT_V1235.md §4. Last-known-good is the APPLIED BASELINE recorded at every successful rule load (never a snapshot taken when the risky command starts). The rollback is armed BEFORE the change, with the exact grace, under an apply ID; the candidate boot projection is published only at confirm (atomic rename = commit point); every outcome is durable (no in-progress limbo): a crash after the commit point is completed, before it is rolled back. Rollback restores only the change set and never overwrites a file edited again after the apply. A failed rollback KEEPS the current kernel state and alarms (owner D10); NFTBan never removes protection on its own."
 # meta:inventory.files="/var/lib/nftban/state/applied/,/var/lib/nftban/state/commit-confirm/,/var/lib/nftban/state/commit-confirm.state,/var/lib/nftban/state/commit-confirm.rollback-failed"
 # meta:inventory.binaries="nft,tar,sha256sum,flock,systemd-run,systemctl,find,sort"
-# meta:inventory.env_vars="NFTBAN_CONFIG_DIR,NFTBAN_DATA_DIR,NFTBAN_CONFIRM_GRACE_SECONDS,NFTBAN_REBOOT_GRACE_PERIOD"
+# meta:inventory.env_vars="NFTBAN_CONFIG_DIR,NFTBAN_DATA_DIR,NFTBAN_CONFIRM_GRACE_SECONDS,NFTBAN_REBOOT_GRACE_PERIOD,_NFTBAN_CC_ROLLBACK_ATTEMPT"
 # meta:inventory.privileges="root"
 # =============================================================================
 
@@ -450,10 +450,65 @@ cc_restore_changeset() {
     printf '%s' "$conflicts"
 }
 
+# v1.239 (BUG-COMMIT-CONFIRM-LOCK-BUSY-LEAVES-PENDING-WITHOUT-HOLD-OR-ALARM): the deadline rollback
+# is ONE transient timer; a busy lock used to leave the apply pending with no hold and no alarm until
+# the next boot. In --auto mode a busy lock now re-arms a transient timer for the SAME apply ID, a
+# bounded number of times; the attempt number travels in the unit's environment. Internal constants,
+# not configuration. Each attempt also waits up to 60 s for the lock (cc_lock), so the whole window
+# is about CC_RETRY_MAX x (CC_RETRY_INTERVAL + 60) s after the deadline.
+CC_RETRY_MAX=5
+CC_RETRY_INTERVAL=60
+
+# Lock busy in --auto mode (lock NOT held). Owner acceptance rule 2026-11-30: a retry belongs to the
+# apply ID it was armed for; when that apply is no longer the pending change (confirmed, rolled back,
+# or a NEWER apply is pending) it leaves everything alone (rc 0); while it is still pending it re-arms;
+# when the retries are exhausted (or cannot be armed) it enters the D10 hold + auth.crit alarm, as the
+# other failure paths of cc_rollback. The record is read without the lock only to make that decision.
+_cc_rollback_lock_busy() {  # apply_id
+    local id="$1" n="${_NFTBAN_CC_ROLLBACK_ATTEMPT:-0}" rec_id st next why msg
+    [[ "$n" =~ ^[0-9]+$ ]] || n=0
+    rec_id="$(cc_get apply_id)"; st="$(cc_status)"
+    if [[ -z "$id" || "$id" != "$rec_id" || "$st" != "pending" ]]; then
+        echo "commit-confirm lock busy; apply ${id:-?} is not the pending change (record: ${rec_id:-none}, ${st:-none}); nothing to retry, nothing changed." >&2
+        return 0
+    fi
+    if (( n < CC_RETRY_MAX )); then
+        next=$(( n + 1 ))
+        if systemd-run --quiet --unit="nftban-commit-rollback-${id}-retry${next}" --on-active="${CC_RETRY_INTERVAL}s" \
+                --timer-property=AccuracySec=1s --setenv="_NFTBAN_CC_ROLLBACK_ATTEMPT=${next}" \
+                --description="NFTBan commit-confirm rollback for apply ${id} (retry ${next}/${CC_RETRY_MAX})" \
+                "$CC_NFTBAN_BIN" firewall rollback "$id" --auto >/dev/null 2>&1; then
+            echo "commit-confirm lock busy: the rollback of apply $id is re-armed (retry ${next}/${CC_RETRY_MAX} in ${CC_RETRY_INTERVAL}s); it is still pending." >&2
+            return 0
+        fi
+        why="the retry could not be armed (systemd-run failed) after attempt $(( n + 1 ))"
+    else
+        why="the lock stayed busy on all $(( CC_RETRY_MAX + 1 )) attempts"
+    fi
+    # D10 hold: marker first (writers are held at once), then the record. Kernel and files unchanged.
+    : > "$CC_FAILED_MARK"
+    cc_set status rollback-failed
+    cc_set error "commit-confirm lock busy: $why"
+    cc_set at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    cc_set kernel "candidate still active (the rollback never started: commit-confirm lock busy)"
+    msg="NFTBan commit-confirm ROLLBACK FAILED for apply $id: commit-confirm lock busy ($why); the candidate is still active. NFTBan writers are held."
+    logger -t nftban -p auth.crit "$msg" 2>/dev/null || true
+    echo "❌ $msg" >&2
+    echo "   Recover: retry 'nftban firewall rollback $id'; or from the console 'nftban disable all --flush-rules';" >&2
+    echo "   or boot once with the kernel parameter nftban=disabled." >&2
+    return 1
+}
+
 # nftban firewall rollback <apply_id> [--auto|--boot]
 cc_rollback() {
     local id="${1:-}" mode="${2:-manual}" rec_id st conflicts tx err tables proj_fail=""
-    cc_lock || { echo "ERROR: commit-confirm lock busy" >&2; return 1; }
+    if ! cc_lock; then
+        if [[ "$mode" == "--auto" ]]; then
+            _cc_rollback_lock_busy "$id" && return 0
+            return 1
+        fi
+        echo "ERROR: commit-confirm lock busy" >&2; return 1
+    fi
     rec_id="$(cc_get apply_id)"; st="$(cc_status)"
     if [[ -z "$rec_id" || ( -n "$id" && "$id" != "$rec_id" ) ]]; then
         echo "Nothing to roll back for apply ${id:-?} (current record: ${rec_id:-none})." >&2; cc_unlock; return 0
@@ -627,7 +682,20 @@ cc_boot() {
 cc_abandon() {
     local id="${1:-}"
     cc_lock || return 1
-    if [[ "$(cc_status)" != "rollback-failed" || ( -n "$id" && "$id" != "$(cc_get apply_id)" ) ]]; then
+    # v1.239: the lock-busy hold (_cc_rollback_lock_busy) is written without the lock; a confirm or
+    # rollback that held it may finish afterwards and leave the record confirmed/rolled-back with the
+    # marker still present. That hold is stale: clear it here, so no file has to be removed by hand.
+    local st smsg; st="$(cc_status)"
+    # Only a RESOLVED record makes the hold stale. A marker beside a still-pending record means the hold
+    # was interrupted before its record writes: the change is live and unreverted, so the hold stays.
+    if [[ -e "$CC_FAILED_MARK" && ( "$st" == "confirmed" || "$st" == "rolled-back" || "$st" == "abandoned" ) ]]; then
+        rm -f "$CC_FAILED_MARK"; cc_unlock
+        smsg="Cleared a stale rollback-failed hold for apply $(cc_get apply_id): the record shows ${st:-no status}; normal operation may resume."
+        logger -t nftban -p auth.warning "$smsg" 2>/dev/null || true
+        echo "$smsg"
+        return 0
+    fi
+    if [[ "$st" != "rollback-failed" || ( -n "$id" && "$id" != "$(cc_get apply_id)" ) ]]; then
         echo "Nothing to abandon." >&2; cc_unlock; return 1
     fi
     cc_set status abandoned; cc_set at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"

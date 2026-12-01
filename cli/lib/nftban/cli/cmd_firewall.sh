@@ -1144,8 +1144,8 @@ _NFTBAN_SESSION_WHITELIST_PATH="${_NFTBAN_SESSION_WHITELIST_PATH:-/etc/nftban/wh
 # `nftban update` (Go) and a CLI add/remove/cleanup can't lose an update (atomic
 # rename only prevents torn reads, not lost updates). Volatile /run, on-demand;
 # overridable for hermetic tests.
-# v1.238: in the root-only writers dir (fhs-spec); the v1.237 path is also taken for one
-# release (nftban_legacy_lock_take, after this one).
+# v1.238: in the root-only writers dir (fhs-spec). v1.239: this is the only session-whitelist
+# lock (the v1.237 copy in /run/nftban is no longer taken; upgrade bridge = v1.238).
 _NFTBAN_SESSION_WL_LOCK="${_NFTBAN_SESSION_WL_LOCK:-${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/session_whitelist.lock}"
 
 # Ensure the shared lock file exists at mode 0600 BEFORE the `9>` redirect opens
@@ -1289,7 +1289,6 @@ _whitelist_session_add() {
     _whitelist_session_ensure_lock
     (
         flock 9 || { echo "ERROR: could not acquire session-whitelist lock" >&2; exit 1; }
-        nftban_legacy_lock_take session_whitelist.lock -b || { echo "ERROR: could not acquire the legacy session-whitelist lock" >&2; exit 1; }
 
         _whitelist_session_ensure_header
 
@@ -1448,7 +1447,6 @@ _whitelist_session_remove() {
     _whitelist_session_ensure_lock
     (
         flock 9 || { echo "ERROR: could not acquire session-whitelist lock" >&2; exit 1; }
-        nftban_legacy_lock_take session_whitelist.lock -b || { echo "ERROR: could not acquire the legacy session-whitelist lock" >&2; exit 1; }
 
     local tmp
     tmp=$(mktemp "${_NFTBAN_SESSION_WHITELIST_PATH}.XXXXXX")
@@ -1532,7 +1530,6 @@ _whitelist_session_cleanup() {
         # matching the plain-subshell `( ... ) 9>LOCK` form used by add/remove.
         exec 9>"$_NFTBAN_SESSION_WL_LOCK" || { echo "ERROR: could not open session-whitelist lock" >&2; exit 1; }
         flock 9 || { echo "ERROR: could not acquire session-whitelist lock" >&2; exit 1; }
-        nftban_legacy_lock_take session_whitelist.lock -b || { echo "ERROR: could not acquire the legacy session-whitelist lock" >&2; exit 1; }
 
         local now_unix
         now_unix=$(date -u +%s)
@@ -3917,7 +3914,7 @@ _rebuild_tx_is_terminal() {
 
 # v1.229.3 P0-J — SHELL REBUILD JOINS THE CANONICAL nft SERIALIZATION AUTHORITY.
 #
-# internal/nftlock declares /run/nftban/nft_operations.lock as "the canonical lock
+# internal/nftlock declares /run/nftban-writers/nft_operations.lock as "the canonical lock
 # file for all nft operations" and states that Go and shell use the SAME file. The
 # Go side honours it (daemon_reconciliation.go, opqueue/queue.go take
 # AcquireExclusive; botguard/suspect.go takes AcquireShared). The shell rebuild did
@@ -4114,17 +4111,6 @@ _firewall_rebuild_serialized() {
     else
         flock -n 8 && _nftlock_got=1                      # interactive: refuse now
     fi
-    # v1.238: then the legacy lock (same policy), so a v1.237 holder during the upgrade still
-    # excludes this rebuild. Busy there = busy: release the canonical lock, refuse below.
-    local _nftlock_legacy_fd=""
-    if (( _nftlock_got == 1 )); then
-        if [[ -n "$_nftlock_wait" ]]; then
-            nftban_legacy_lock_take nft_operations.lock -w "$_nftlock_wait" || _nftlock_got=0
-        else
-            nftban_legacy_lock_take nft_operations.lock -n || _nftlock_got=0
-        fi
-        _nftlock_legacy_fd="${NFTBAN_LEGACY_LOCK_FD:-}"
-    fi
     if (( _nftlock_got == 0 )); then
         # REFUSE, never proceed unserialized: a rebuild that cannot serialize could
         # interleave with reconciliation/OpQueue. Nothing has been mutated here.
@@ -4222,7 +4208,6 @@ _firewall_rebuild_serialized() {
     # ancestor still held it and converge UNSERIALIZED — a stale marker is worse
     # than no marker, because it fails open and says nothing.
     #     THE MARKER'S LIFETIME MUST EQUAL THE LOCK'S LIFETIME.
-    nftban_legacy_lock_drop "$_nftlock_legacy_fd"
     exec 8>&-
     unset NFTBAN_NFTLOCK_HELD
     return "$_rebuild_rc"
