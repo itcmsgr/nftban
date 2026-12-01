@@ -207,6 +207,30 @@ if [ -d "${NFTBAN_DATA_DIR}" ]; then
 
     log_info "✅ /var/lib/nftban files fixed (nftban:nftban 0640)"
 fi
+
+# =============================================================================
+# v1.239 (BUG-ETC-TMPFILES-NFTBAN-CONF-MASKS-PACKAGED-FHS-SPEC): an obsolete NFTBan copy of
+# /etc/tmpfiles.d/nftban.conf replaces the packaged directory rules at every boot. The shared
+# check (also `nftban health check`) removes only a VERIFIED obsolete copy (sha256 shipped by an
+# earlier release), after a backup into the root-only state/tmpfiles-override, then applies the
+# packaged rules once. Any other override is preserved and reported. Runs after the FHS
+# directory fixes above, so the backup's parent (state/) is root-owned again.
+# =============================================================================
+_ah_tmpf="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/tmpfiles_override.sh"
+if [ -r "$_ah_tmpf" ]; then
+    # shellcheck source=/usr/lib/nftban/lib/tmpfiles_override.sh
+    source "$_ah_tmpf"
+    _ah_tmpf_rc=0
+    _ah_tmpf_out="$(nftban_tmpfiles_override_check heal)" || _ah_tmpf_rc=$?
+    if [ -n "$_ah_tmpf_out" ]; then
+        while IFS= read -r _ah_tmpf_line; do
+            if [ "$_ah_tmpf_rc" -eq 0 ]; then log_info "$_ah_tmpf_line"; else log_warn "$_ah_tmpf_line"; fi
+        done <<< "$_ah_tmpf_out"
+    fi
+    unset _ah_tmpf_rc _ah_tmpf_out _ah_tmpf_line
+else
+    log_warn "tmpfiles override check not found: $_ah_tmpf"
+fi
 # CRITICAL: Set CAP_NET_ADMIN on nftban-core for ban/unban functionality
 if [ -x "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core" ]; then
     setcap cap_net_admin+ep "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core" 2>/dev/null || log_warn "Failed to set CAP_NET_ADMIN on nftban-core"
