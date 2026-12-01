@@ -9,7 +9,7 @@
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-03-21"
 // meta:description="Global file-based lock for serializing nft kernel operations"
-// meta:inventory.files="/run/nftban/nft_operations.lock"
+// meta:inventory.files="/run/nftban-writers/nft_operations.lock"
 // meta:inventory.binaries=""
 // meta:inventory.env_vars=""
 // meta:inventory.config_files=""
@@ -32,7 +32,6 @@
 package nftlock
 
 import (
-	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -49,28 +48,20 @@ import (
 // root-only /run/nftban-writers (build/fhs-spec.yaml), not in /run/nftban, which the nftban
 // service account owns and where it could unlink and recreate the file so two root holders
 // would lock different inodes.
+//
+// v1.239 (SEC-LEGACY-RUN-NFTBAN-LOCKS-STILL-TAKEN-SERVICE-ACCOUNT-CAN-HOLD): this is the ONLY
+// path taken. The v1.238 one-release compatibility acquisition of /run/nftban/nft_operations.lock
+// is retired (the service account could replace and hold that file); the package refuses an
+// upgrade from a version older than 1.238 (nftban_lock_bridge_preflight).
 const LockPath = "/run/nftban-writers/nft_operations.lock"
 
-// LegacyLockPath is where v1.237 and earlier take the same lock. For ONE release (v1.238) every
-// holder also takes it, AFTER LockPath (fixed order, so two new holders cannot deadlock), so a
-// process of the previous version still running during the package upgrade stays excluded. It
-// is never unlinked or replaced, and a symlink there is not followed. Known limitation until
-// v1.239 drops this compatibility acquisition: the legacy directory is owned by the service
-// account, which can still swap that inode; the exclusion between v1.238 processes comes from
-// LockPath.
-const LegacyLockPath = "/run/nftban/nft_operations.lock"
-
-// lockPath / legacyLockPath are the paths in use (tests point them at a temp dir).
-var (
-	lockPath       = LockPath
-	legacyLockPath = LegacyLockPath
-)
+// lockPath is the path in use (tests point it at a temp dir).
+var lockPath = LockPath
 
 // Lock represents an acquired file lock
 type Lock struct {
-	file   *os.File
-	legacy *os.File // the compatibility lock (nil when its directory does not exist)
-	path   string
+	file *os.File
+	path string
 }
 
 // AcquireExclusive acquires an exclusive lock for nft write operations.
@@ -98,12 +89,6 @@ func (l *Lock) Release() {
 	if l == nil || l.file == nil {
 		return
 	}
-	// Release in reverse order of acquisition: legacy first, then the canonical lock.
-	if l.legacy != nil {
-		_ = syscall.Flock(int(l.legacy.Fd()), syscall.LOCK_UN) // #nosec G104
-		_ = l.legacy.Close()                                   // #nosec G104
-		l.legacy = nil
-	}
 	// Unlock — errors are intentionally ignored during cleanup
 	_ = syscall.Flock(int(l.file.Fd()), syscall.LOCK_UN) // #nosec G104
 	_ = l.file.Close()                                   // #nosec G104
@@ -124,36 +109,13 @@ func openLockFile() (*os.File, error) {
 	return file, nil
 }
 
-// openLegacyLockFile opens the compatibility lock without creating its directory, without
-// truncating, and without following a symlink. (nil, nil) when the legacy directory does not
-// exist (nothing older can hold a lock there) or when a symlink was placed at the name (the
-// service account replaced it; following it would let that account choose what root opens).
-func openLegacyLockFile() (*os.File, error) {
-	if filepath.Clean(legacyLockPath) == filepath.Clean(lockPath) {
-		return nil, nil // one file: already held through the canonical descriptor
-	}
-	if _, err := os.Stat(filepath.Dir(legacyLockPath)); os.IsNotExist(err) {
-		return nil, nil
-	}
-	f, err := os.OpenFile(legacyLockPath, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600) // #nosec G304 -- fixed path (var only for tests)
-	if err != nil {
-		if errors.Is(err, syscall.ELOOP) {
-			log.Printf("[nftlock] %s is a symlink; compatibility lock not taken (canonical %s is held)", legacyLockPath, lockPath)
-			return nil, nil
-		}
-		return nil, fmt.Errorf("open legacy lock file %s: %w", legacyLockPath, err)
-	}
-	return f, nil
-}
-
 // ErrLockTimeout is returned when lock acquisition times out
 var ErrLockTimeout = fmt.Errorf("nft lock timeout")
 
 // ErrLockBusy is returned when a non-blocking lock attempt finds the lock held
 var ErrLockBusy = fmt.Errorf("nft lock busy")
 
-// acquireLock acquires a lock with timeout using polling: the canonical lock, then (one
-// release) the legacy one, both within the same deadline.
+// acquireLock acquires a lock with timeout using polling.
 func acquireLock(lockType int, timeout time.Duration) (*Lock, error) {
 	file, err := openLockFile()
 	if err != nil {
@@ -165,22 +127,7 @@ func acquireLock(lockType int, timeout time.Duration) (*Lock, error) {
 		logTimeout(lockType, timeout)
 		return nil, err
 	}
-	legacy, err := openLegacyLockFile()
-	if err != nil {
-		_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN) // #nosec G104
-		_ = file.Close()
-		return nil, err
-	}
-	if legacy != nil {
-		if err := pollFlock(legacy, lockType, deadline); err != nil {
-			_ = legacy.Close()
-			_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN) // #nosec G104
-			_ = file.Close()
-			logTimeout(lockType, timeout)
-			return nil, err
-		}
-	}
-	return &Lock{file: file, legacy: legacy, path: lockPath}, nil
+	return &Lock{file: file, path: lockPath}, nil
 }
 
 // pollFlock takes lockType on f, polling until deadline (ErrLockTimeout).
@@ -212,7 +159,7 @@ func logTimeout(lockType int, timeout time.Duration) {
 	log.Printf("[nftlock] %s lock timeout after %v", lockName, timeout)
 }
 
-// tryLock attempts a non-blocking lock: the canonical lock, then (one release) the legacy one.
+// tryLock attempts a non-blocking lock.
 func tryLock(lockType int) (*Lock, error) {
 	file, err := openLockFile()
 	if err != nil {
@@ -222,19 +169,5 @@ func tryLock(lockType int) (*Lock, error) {
 		_ = file.Close()
 		return nil, ErrLockBusy
 	}
-	legacy, err := openLegacyLockFile()
-	if err != nil {
-		_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN) // #nosec G104
-		_ = file.Close()
-		return nil, err
-	}
-	if legacy != nil {
-		if err := syscall.Flock(int(legacy.Fd()), lockType|syscall.LOCK_NB); err != nil {
-			_ = legacy.Close()
-			_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN) // #nosec G104
-			_ = file.Close()
-			return nil, ErrLockBusy
-		}
-	}
-	return &Lock{file: file, legacy: legacy, path: lockPath}, nil
+	return &Lock{file: file, path: lockPath}, nil
 }

@@ -1,0 +1,10 @@
+Nov 30 10:00:01 resolver1 dnsmasq[777]: query[A] www.example.com from 192.0.2.30
+Nov 30 10:00:01 resolver1 dnsmasq[777]: forwarded www.example.com to 198.51.100.53
+Nov 30 10:00:01 resolver1 dnsmasq[777]: reply www.example.com is 203.0.113.80
+Nov 30 10:00:02 resolver1 dnsmasq[777]: query[AAAA] v6.example.org from 2001:db8::30
+Nov 30 10:00:03 resolver1 dnsmasq[777]: cached v6.example.org is 2001:db8::80
+2026-11-30T10:00:04.123456+00:00 resolver1 dnsmasq[777]: query[TXT] selector1._domainkey.example.net from 192.0.2.31
+Nov 30 10:00:06 resolver1 dnsmasq[777]: query[A] nofrom.example.com
+Nov 30 10:00:07 resolver1 dnsmasq[777]: query[A] badfrom.example.com to 192.0.2.33
+Nov 30 10:00:08 resolver1 dnsmasq-dhcp[778]: DHCPACK(eth0) 192.0.2.34 00:00:5e:00:53:01 host1
+Nov 30 10:00:09 resolver1 dnsmasq[777]: query[type=65] svcb.example.com from 192.0.2.35
