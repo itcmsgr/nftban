@@ -768,6 +768,21 @@ nftban_health_cmd_truth() {
         source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/lifecycle_facts.sh"
         nftban_lifecycle_collect && nftban_lifecycle_render
     fi
+    # v1.239 (BUG-ETC-TMPFILES-NFTBAN-CONF-MASKS-PACKAGED-FHS-SPEC): an /etc/tmpfiles.d/nftban.conf
+    # that replaces the packaged directory rules. Read-only here (auto-heal acts); prints only for
+    # a verified obsolete NFTBan copy or a concrete conflict. The verdict (exit code) is unchanged.
+    if [[ -r "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/tmpfiles_override.sh" ]]; then
+        local _tmpf_out=""
+        # shellcheck source=/dev/null
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/tmpfiles_override.sh" \
+            && _tmpf_out=$(nftban_tmpfiles_override_check report) || true
+        if [[ -n "$_tmpf_out" ]]; then
+            echo ""
+            echo "  Packaged directory rules (tmpfiles.d)"
+            echo "  ─────────────────────────────────────────"
+            printf '%s\n' "$_tmpf_out"
+        fi
+    fi
     echo ""
     # v1.235: return the validator verdict (0/1/2). SF-1's contract (2 after a
     # DOWN table) is kept; a DEGRADED table now returns 1 instead of the old

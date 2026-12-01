@@ -17,7 +17,7 @@ say(){ printf '%s\n' "$*"; }
 ok(){  say "  ok    $*"; }
 bad(){ F=$((F+1)); say "  FAIL  $*"; }
 
-gen(){ cat /run/nftban/convergence-generation 2>/dev/null || echo 0; }
+gen(){ cat /run/nftban-writers/convergence-generation 2>/dev/null || echo 0; }
 
 # Observables for the daemon-restart execution witness (set by proot).
 WPID0=""; WPID1=""; WBOOT0=""; WBOOT1=""
@@ -30,8 +30,8 @@ WPID0=""; WPID1=""; WBOOT0=""; WBOOT1=""
 rt_stat(){ stat -c '%U:%G:%a' /run/nftban 2>/dev/null || echo "ABSENT"; }
 sock_ok(){ [[ -S /run/nftban/nftband.sock ]]; }
 daemon_ok(){ [[ "$(systemctl is-active nftband 2>/dev/null)" == active ]]; }
-bound(){ sed -n 's/^NFTBAN_PLAN_BOUND_GENERATION=//p' "/run/nftban/module-plan-$1.env" 2>/dev/null; }
-rid(){ sed -n 's/^NFTBAN_PLAN_RESOLUTION_ID=//p' "/run/nftban/module-plan-$1.env" 2>/dev/null; }
+bound(){ sed -n 's/^NFTBAN_PLAN_BOUND_GENERATION=//p' "/run/nftban-writers/module-plan-$1.env" 2>/dev/null; }
+rid(){ sed -n 's/^NFTBAN_PLAN_RESOLUTION_ID=//p' "/run/nftban-writers/module-plan-$1.env" 2>/dev/null; }
 valcons(){ /usr/lib/nftban/bin/nftban-validate 2>&1 | grep -c 'VAL-CONS-002' || true; }
 
 # ⛔ THE EXPECTED POPULATION IS DERIVED FROM DURABLE INTENT, NOT FROM WHICH
@@ -65,7 +65,7 @@ expected_modules(){
 }
 
 # Enumerate ACTUAL record files explicitly -- never rely on glob expansion.
-actual_records(){ local m; for m in ddos portscan; do [[ -f "/run/nftban/module-plan-$m.env" ]] && printf '%s\n' "$m"; done; }
+actual_records(){ local m; for m in ddos portscan; do [[ -f "/run/nftban-writers/module-plan-$m.env" ]] && printf '%s\n' "$m"; done; }
 
 # Fails on EITHER: a required record missing, OR present but unbound/stale.
 # scope: "" = all expected modules (convergence roots) | "<mod>" = that one only
@@ -75,7 +75,7 @@ population_ok(){
     while read -r m; do
         [[ -n "$scope" && "$m" != "$scope" ]] && continue
         [[ -z "$m" ]] && continue
-        if [[ ! -f "/run/nftban/module-plan-$m.env" ]]; then miss="$miss $m"; continue; fi
+        if [[ ! -f "/run/nftban-writers/module-plan-$m.env" ]]; then miss="$miss $m"; continue; fi
         b="$(bound "$m")"
         [[ -z "$b" ]] && { unb="$unb $m(empty)"; continue; }
         [[ "$b" != "$g" ]] && unb="$unb $m($b!=$g)"
@@ -281,7 +281,7 @@ modes_eff(){   # <module> -> what `nftban modes` reports
     row="$(nftban modes 2>/dev/null | grep -iE "^\s*${mod}\b" | head -1)"
     awk '{print $3}' <<<"$row"
 }
-plan_eff(){ sed -n 's/^NFTBAN_PLAN_EFFECTIVE_MODE=//p' "/run/nftban/module-plan-$1.env" 2>/dev/null; }
+plan_eff(){ sed -n 's/^NFTBAN_PLAN_EFFECTIVE_MODE=//p' "/run/nftban-writers/module-plan-$1.env" 2>/dev/null; }
 
 # WITNESS_ONLY=arms runs ONLY these read-path arms; portscan-roots skips them.
 if [[ "${WITNESS_ONLY:-all}" == "all" || "${WITNESS_ONLY:-}" == "arms" ]]; then
@@ -338,7 +338,7 @@ for mod in ddos portscan; do
     fi
 
     # Plan absent -> unknown, never a re-resolution.
-    rm -f "/run/nftban/module-plan-$mod.env"
+    rm -f "/run/nftban-writers/module-plan-$mod.env"
     m="$(modes_eff "$mod")"
     # ARM C — plan absent.
     [[ "$m" == "unknown" ]] \
@@ -389,7 +389,7 @@ if suricata_available_per_product portscan; then
         return 1
     }
 
-    plan_get(){ sed -n "s/^$2=//p" "/run/nftban/module-plan-$1.env" 2>/dev/null; }
+    plan_get(){ sed -n "s/^$2=//p" "/run/nftban-writers/module-plan-$1.env" 2>/dev/null; }
 
     # proot <n> <label> -- <command...>
     proot(){

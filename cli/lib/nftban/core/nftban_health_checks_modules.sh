@@ -340,10 +340,20 @@ nftban_health_check_rbl() {
     local rbl_config="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d/rbl/main.conf"
     local rbl_cache_dir="${NFTBAN_LOG_DIR:-/var/log/nftban}/rbl"
 
-    # Check if RBL is enabled
-    local rbl_enabled="NO"
-    if [[ -f "$rbl_config" ]]; then
-        rbl_enabled=$(grep -E "^NFTBAN_RBL_ENABLED=" "$rbl_config" 2>/dev/null | cut -d'"' -f2 || echo "NO")
+    # Check if RBL is enabled — v1.239: the shared module rule (module_authority.sh: main.conf <
+    # main.conf.local < nftban.conf.local, nftban_bool_is_true); was main.conf only, exact "YES".
+    local rbl_enabled="UNKNOWN" _rbl_rc=3
+    if declare -F nftban_module_effective_enabled >/dev/null 2>&1 \
+       || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" 2>/dev/null; then
+        _rbl_rc=0; nftban_module_effective_enabled rbl >/dev/null 2>&1 || _rbl_rc=$?
+    fi
+    case "$_rbl_rc" in 0) rbl_enabled="YES" ;; 1) rbl_enabled="NO" ;; esac
+
+    if [[ "$rbl_enabled" == "UNKNOWN" ]]; then
+        # Unresolved (main.conf absent, a config file unreadable, authority not loadable): never OK.
+        NFTBAN_HEALTH_RESULTS["rbl"]=$HEALTH_WARNING
+        NFTBAN_HEALTH_ISSUES["rbl"]="RBL enabled state UNKNOWN (conf.d/rbl/main.conf missing or a config file unreadable)"
+        return $HEALTH_WARNING
     fi
 
     if [[ "$rbl_enabled" != "YES" ]]; then
@@ -820,7 +830,11 @@ nftban_health_check_communication() {
     # only the producer-specific recipient is set).
     local _rbl_on=0 _rbl_rcpt="" _tunnel_on=0 _tunnel_rcpt="" _mail_on=0
     local _rbl_conf="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d/rbl/main.conf"
-    if [[ -f "$_rbl_conf" ]] && grep -qE '^[[:space:]]*NFTBAN_RBL_ENABLED="?YES' "$_rbl_conf" 2>/dev/null; then
+    # v1.239: RBL enabled through the shared module rule (module_authority.sh), not a main.conf grep.
+    # UNKNOWN (rc>=2) does not count as an enabled producer.
+    if { declare -F nftban_module_effective_enabled >/dev/null 2>&1 \
+         || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" 2>/dev/null; } \
+       && nftban_module_effective_enabled rbl >/dev/null 2>&1; then
         _rbl_on=1; producers+=("rbl-alerts")
         _rbl_rcpt="${NFTBAN_RBL_ALERT_EMAIL:-}"
         [[ -z "$_rbl_rcpt" ]] && _rbl_rcpt=$(grep -E '^[[:space:]]*NFTBAN_RBL_ALERT_EMAIL=' "$_rbl_conf" 2>/dev/null | head -n1 \

@@ -157,7 +157,7 @@ HELP
 #
 # The verbs now converge through the EXISTING atomic rebuild, which already owns
 # every property the restart lacked:
-#   - serialization on the canonical /run/nftban/nft_operations.lock (it refuses,
+#   - serialization on the canonical /run/nftban-writers/nft_operations.lock (it refuses,
 #     never queues silently, when another convergence holds it);
 #   - a snapshot of the LIVE kernel before anything changes, so detector TTL bans
 #     are restored with their remaining timeout (a service restart destroys them

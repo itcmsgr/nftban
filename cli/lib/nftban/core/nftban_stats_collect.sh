@@ -309,10 +309,24 @@ nftban_stats_count_rules() {
 # BAN SOURCE ANALYSIS
 # =============================================================================
 
+# v1.239 BUG-STATS-BOTSCAN-BANS-COUNTED-AS-PORTSCAN: BotScan ban events (bans.log
+# SOURCE "botscan" or "botscan-*", e.g. botscan-campaign) in the date window. The
+# unified cache has no botscan field, so this is always counted from bans.log.
+_nftban_stats_botscan_count() {
+    local since="$1" until="$2"
+    if [[ ! -f "${NFTBAN_BAN_LOG:-}" ]]; then
+        echo 0
+        return 0
+    fi
+    awk -F'|' -v since="$since" -v until="$until" '
+    $1 >= since && $1 <= until && $6 == "BANNED" && ($3 == "botscan" || $3 ~ /^botscan-/) {c++}
+    END {print c+0}' "$NFTBAN_BAN_LOG" 2>/dev/null || echo 0
+}
+
 nftban_stats_ban_sources() {
-    # Get ban breakdown by source (login, portscan, ddos, manual, feeds, suricata)
+    # Get ban breakdown by source (login, portscan, ddos, manual, feeds, suricata, botscan)
     # Usage: nftban_stats_ban_sources [since] [until]
-    # Returns: JSON {"login":N,"portscan":N,"ddos":N,"manual":N,"feeds":N,"suricata":N}
+    # Returns: JSON {"login":N,"portscan":N,"ddos":N,"manual":N,"feeds":N,"suricata":N,"botscan":N}
     #
     # SINGLE SOURCE OF TRUTH: Uses unified cache when available
 
@@ -324,7 +338,8 @@ nftban_stats_ban_sources() {
     # Try unified cache first (Single Source of Truth)
     # Use bans_by_source for all-time, bans_by_source_24h for 24h window
     if nftban_stats_unified_available; then
-        local login portscan ddos manual feeds suricata
+        local login portscan ddos manual feeds suricata botscan
+        botscan=$(_nftban_stats_botscan_count "$since" "$until")
 
         # Determine which cache to use based on time window
         if [[ "$since" == "1970-01-01" ]] && [[ "$until" == "$today" ]]; then
@@ -339,7 +354,7 @@ nftban_stats_ban_sources() {
             local feeds_loaded
             feeds_loaded=$(nftban_stats_get_unified ".feeds.ips_total" "0")
             [[ "$feeds_loaded" -gt 0 ]] 2>/dev/null && feeds="$feeds_loaded"
-            echo "{\"login\":$login,\"portscan\":$portscan,\"ddos\":$ddos,\"manual\":$manual,\"feeds\":$feeds,\"suricata\":$suricata}"
+            echo "{\"login\":$login,\"portscan\":$portscan,\"ddos\":$ddos,\"manual\":$manual,\"feeds\":$feeds,\"suricata\":$suricata,\"botscan\":$botscan}"
             return 0
         fi
 
@@ -358,7 +373,7 @@ nftban_stats_ban_sources() {
             local feeds_loaded
             feeds_loaded=$(nftban_stats_get_unified ".feeds.ips_total" "0")
             [[ "$feeds_loaded" -gt 0 ]] 2>/dev/null && feeds="$feeds_loaded"
-            echo "{\"login\":$login,\"portscan\":$portscan,\"ddos\":$ddos,\"manual\":$manual,\"feeds\":$feeds,\"suricata\":$suricata}"
+            echo "{\"login\":$login,\"portscan\":$portscan,\"ddos\":$ddos,\"manual\":$manual,\"feeds\":$feeds,\"suricata\":$suricata,\"botscan\":$botscan}"
             return 0
         fi
     fi
@@ -382,7 +397,7 @@ nftban_stats_ban_sources() {
             fi
         fi
         feed_total=${feed_total:-0}
-        echo "{\"login\":0,\"portscan\":0,\"ddos\":0,\"manual\":0,\"feeds\":$feed_total,\"suricata\":0}"
+        echo "{\"login\":0,\"portscan\":0,\"ddos\":0,\"manual\":0,\"feeds\":$feed_total,\"suricata\":0,\"botscan\":0}"
         return 0
     fi
 
@@ -395,17 +410,22 @@ nftban_stats_ban_sources() {
     # Analyze sources from log
     local result
     result=$(awk -F'|' -v since="$since" -v until="$until" '
-    BEGIN {login=0; portscan=0; ddos=0; manual=0; feeds=0; suricata=0}
+    BEGIN {login=0; portscan=0; ddos=0; manual=0; feeds=0; suricata=0; botscan=0}
     $1 >= since && $1 <= until && $6 == "BANNED" {
         if ($3 ~ /login|ssh|auth|fail2ban/) login++
-        else if ($3 ~ /portscan|scan/) portscan++
+        # v1.239 BUG-STATS-BOTSCAN-BANS-COUNTED-AS-PORTSCAN: exact source names only.
+        # The old /portscan|scan/ also matched botscan and botscan-campaign (HTTP bot
+        # scanning, not port scanning). Writers emit "portscan" (internal/banlog
+        # SourcePortscan); "scan"/"port-scan" are the aliases banlog normalizes.
+        else if ($3 == "portscan" || $3 ~ /^portscan-/ || $3 == "scan" || $3 == "port-scan") portscan++
+        else if ($3 == "botscan" || $3 ~ /^botscan-/) botscan++
         else if ($3 ~ /ddos|flood|synflood/) ddos++
         else if ($3 == "manual" || $3 == "user") manual++
         else if ($3 ~ /feed/) feeds++
         else if ($3 ~ /suricata|ids/) suricata++
     }
     END {
-        printf "{\"login\":%d,\"portscan\":%d,\"ddos\":%d,\"manual\":%d,\"feeds\":%d,\"suricata\":%d}", login, portscan, ddos, manual, feeds, suricata
+        printf "{\"login\":%d,\"portscan\":%d,\"ddos\":%d,\"manual\":%d,\"feeds\":%d,\"suricata\":%d,\"botscan\":%d}", login, portscan, ddos, manual, feeds, suricata, botscan
     }' "$NFTBAN_BAN_LOG")
 
     # Feeds: override with actual loaded IPs (feeds are bulk-loaded, not logged in bans.log)
