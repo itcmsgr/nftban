@@ -1,5 +1,5 @@
-NFTBan statistics collection @ 2026-11-30T13:29:29Z
-releases_measured=515 assets=7010 package=12260 unclassified_legacy=2
+NFTBan statistics collection @ 2026-12-01T20:55:56Z
+releases_measured=515 assets=7010 package=12305 unclassified_legacy=2
 reconcile package==sum(platforms)==DEB+RPM: PASS
 traffic_auth: PASS
-snapshot_date=2026-11-30 package_delta=38 traffic_daily_rows=154 dup_dates=0
+snapshot_date=2026-12-01 package_delta=45 traffic_daily_rows=155 dup_dates=0
