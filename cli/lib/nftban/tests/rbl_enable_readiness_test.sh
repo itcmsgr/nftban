@@ -122,6 +122,8 @@ awk '/^nftban_health_check_rbl\(\) \{/{f=1} f{print} f&&/^\}/{exit}' "$MODULES" 
 hrbl() {  # env-var assignments as $1 (conf lines), returns "CODE=n" + issue text
   bash -c '
     set +e
+    # v1.239: the check resolves RBL through lib/module_authority.sh — load the repo copy, never the host install.
+    export NFTBAN_LIB_DIR="'"$REPO"'/cli/lib/nftban"
     export NFTBAN_CONFIG_DIR="'"$WORK"'/etc" NFTBAN_LOG_DIR="'"$WORK"'/log"
     mkdir -p "$NFTBAN_CONFIG_DIR/conf.d/rbl" "$NFTBAN_LOG_DIR/rbl"
     HEALTH_OK=0; HEALTH_WARNING=1; HEALTH_ERROR=2
@@ -171,6 +173,7 @@ echo "$r" | grep -q 'CODE=1' && echo "$r" | grep -q 'no watch targets' && ok "§
 #    no watchlist line → the grep fallbacks must NOT abort the function mid-body (deputy-2 finding).
 r=$(bash -c '
   set -eEuo pipefail
+  export NFTBAN_LIB_DIR="'"$REPO"'/cli/lib/nftban"
   export NFTBAN_CONFIG_DIR="'"$WORK"'/etcs" NFTBAN_LOG_DIR="'"$WORK"'/logs"
   mkdir -p "$NFTBAN_CONFIG_DIR/conf.d/rbl" "$NFTBAN_LOG_DIR/rbl"
   HEALTH_OK=0; HEALTH_WARNING=1; HEALTH_ERROR=2
