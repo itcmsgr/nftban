@@ -17,7 +17,7 @@
 # journalctl_exec_t / systemd_systemctl_exec_t which EL8 refpolicy 3.14.3 lacks;
 # wrap in optional_policy() if EL8 is ever in scope).
 
-policy_module(nftban, 1.2.6)
+policy_module(nftban, 1.2.7)
 
 ########################################
 # External type requires
@@ -41,6 +41,9 @@ gen_require(`
 	# future EL renames or removes the domain, the policy fails to COMPILE — and the
 	# package build now fails with it, rather than silently shipping no policy.
 	type iptables_t;
+	# v1.239: targets of the NNP transitions granted below (exporter metrics path).
+	type hostname_t;
+	type ifconfig_t;
 ')
 
 ########################################
@@ -95,6 +98,25 @@ allow init_t nftband_exec_t:file { read open getattr execute map };
 # this one, so we transition into nftband_t WITHOUT relaxing NNP anywhere.
 allow init_t nftband_t:process2 nnp_transition;
 allow initrc_t nftband_t:process2 nnp_transition;
+
+# v1.239 BUG-SELINUX-UNIFIED-EXPORTER-NFT-NNP-TRANSITION-DENIED-EL10
+# nftban-unified-exporter.service (NoNewPrivileges=yes) runs its shell scripts in initrc_t.
+# They exec nft (iptables_exec_t), hostname (hostname_exec_t) and ip (ifconfig_exec_t); the
+# base policy transitions initrc_t into iptables_t / hostname_t / ifconfig_t for those, and
+# under NNP the kernel refuses each transition (in Enforcing, check_nnp_nosuid() fails the
+# exec with EPERM, so the nft/hostname/ip-derived metrics are not collected; the metric
+# loss follows from the kernel code and is not separately measured). Rocky 9 Enforcing (2026-11-29):
+#   avc: denied { nnp_transition } comm="bash" scontext=system_u:system_r:initrc_t:s0
+#        tcontext=system_u:system_r:iptables_t:s0 tclass=process2
+# ~14,400/day (plus hostname_t ~91, ifconfig_t ~18); EL10 and RHEL 9.9 the same.
+#
+# Why this is safe: NNP forbids exec from GAINING privilege. Each target is a confined subset
+# of initrc_t: the base policy already gives initrc_t every process permission on these three
+# domains (transition, ptrace, setcurrent, noatsecure, ...), and they read initrc_t's pipes and
+# fds by design. Entering them is a privilege REDUCTION. The unit keeps NoNewPrivileges=yes;
+# nosuid_transition is NOT granted (no nosuid mount is involved); no other source or target
+# domain is touched. Same idiom as the nftband_t lines above and refpolicy's sysnet_nnp_domtrans_ifconfig().
+allow initrc_t { iptables_t hostname_t ifconfig_t }:process2 nnp_transition;
 
 ########################################
 # Own config / state / log / runtime

@@ -117,16 +117,8 @@ units:
     evidence: "v1.238: nftban_pro.sh:1081 nftban_community_submit -> nftban_community_build_payload_v3 -> :938 `/usr/lib/nftban/bin/nftban-validate --json` -> internal/validator/nftjson.go:137 `nft -j list ruleset`; and :955 `nft list tables` (read). Was the v2 builder (:814) until v1.238."
 
   # -------------------------------------------------------------- CONDITIONAL
-  - name: nftban-queue.service
-    state: conditional_consumer
-    user: nftban
-    nft_operation: write
-    requires_capabilities: [CAP_NET_ADMIN]
-    capability_decision: denied_v1_228_4
-    activation: operator_action_required
-    condition: "a geoban_apply or feeds_sync task is pending"
-    evidence: "helpers/nftban_task_queue.sh:418 -> nftban_geoban.sh:198,:206,:215,:222; :414 -> nftban_feeds.sh:672,:677"
-    note: "User=nftban with no AmbientCapabilities. AF_NETLINK alone is insufficient. NOT modified in v1.228.4 — see OPEN_UNPRIVILEGED_NFT_OPERATION_AUTHORITY."
+  # nftban-queue.service was a conditional_consumer here until v1.239 (its feeds_sync/geoban_apply
+  # handlers ran nft without CAP_NET_ADMIN/AF_NETLINK and always ended in the DLQ); now listed below.
 
   - name: nftban-botscan.service
     state: conditional_consumer
@@ -155,6 +147,7 @@ units:
   - { name: nftban-core-geoip.service,        state: no_nft_path_bounded_trace, user: root,    evidence: "cmd_geoip.go:118-264 cmdGeoipUpdate = HTTP download + gzip/tar + maxminddb.Open + rename; no os/exec, no netlink imports on this path" }
   - { name: nftban-pro-inventory.service,     state: no_nft_path_bounded_trace, user: root,    evidence: "cmd_pro.sh:941 -> :772 -> nftban_pro.sh:49,:101,:483,:299; leaves = hostname, uname, /proc, df, jq, curl" }
   - { name: nftban-pro-license.service,       state: no_nft_path_bounded_trace, user: root,    evidence: "cmd_pro.sh:944 -> :858 nftban_pro_cmd_license_check() -> nftban_pro.sh:483,:414,:540,:517; leaves = jq, curl, date, systemctl" }
+  - { name: nftban-queue.service,             state: no_nft_path_bounded_trace, user: nftban,  evidence: "v1.239: cli/sbin/nftban-queue-processor -> helpers/nftban_task_queue.sh _queue_execute_task: feeds_sync|geoban_apply -> lib/nft_ipc.sh nft_ipc_sync (daemon IPC 'sync' over AF_UNIX, permitted for the service account by cmd/nftband/daemon_ipc_authz.go); mail_send -> core/nftban_mail.sh send path (nft sites there are in check_status/check_ports only)" }
   - { name: nftban-rbl-check.service,         state: no_nft_path_bounded_trace, user: root,    evidence: "full source closure grepped, zero reachable nft; note core/nftban_hostaddr.sh:97-105 execs `ip` (rtnetlink, not libmnl/nftables)" }
   - { name: nftban-tunnel.service,            state: no_nft_path_bounded_trace, user: root,    evidence: "cmd_tunnel.sh:76 -> core/nftban_tunnel.sh:491; zero nft tokens across tunnel sources; nftban_output.sh:725 banner is --quiet-suppressed" }
   - { name: nftban-update-check.service,      state: no_nft_path_bounded_trace, user: root,    evidence: "cmd_update.sh:2628 -> :224 _cmd_update_check = curl+jq+cache; all 5 nft blocks belong to _cmd_update_main_locked/_preflight/_verify, none called here" }

@@ -63,6 +63,7 @@ nftban_fhs_enforce_exact_entries() {
     # directories first, then files
     _nftban_fhs_exact dir root:root 0700 "/var/lib/nftban/state/applied"
     _nftban_fhs_exact dir root:root 0700 "/var/lib/nftban/state/commit-confirm"
+    _nftban_fhs_exact dir root:root 0700 "/var/lib/nftban/state/tmpfiles-override"
     _nftban_fhs_exact file root:root 0600 "/etc/nftban/abuseipdb.key"
     _nftban_fhs_exact file root:root 0600 "/var/lib/nftban/state/legacy-backup-migration.state"
     _nftban_fhs_exact file root:root 0600 "/var/lib/nftban/state/installer.lock"

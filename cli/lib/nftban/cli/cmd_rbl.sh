@@ -305,6 +305,15 @@ nftban_cmd_rbl_config() {
 
     local config_file="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d/rbl/main.conf"
     local config_local="${config_file}.local"
+    # v1.239: Enabled comes from THE shared module rule (main.conf < main.conf.local <
+    # nftban.conf.local, nftban_bool_is_true), the same answer status and health give. It was the
+    # sourced variable with an unreachable ':-YES' default.
+    local _rbl_en="UNKNOWN" _rbl_rc=3
+    if declare -F nftban_module_effective_enabled >/dev/null 2>&1 \
+       || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" 2>/dev/null; then
+        _rbl_rc=0; nftban_module_effective_enabled rbl >/dev/null 2>&1 || _rbl_rc=$?
+    fi
+    case "$_rbl_rc" in 0) _rbl_en="YES" ;; 1) _rbl_en="NO" ;; esac
 
     if [[ "$format" == "json" ]] && declare -f json_output >/dev/null 2>&1; then
         local data
@@ -313,7 +322,7 @@ nftban_cmd_rbl_config() {
                 --arg config_file "$config_file" \
                 --arg config_local "$config_local" \
                 --arg local_exists "$([[ -f "$config_local" ]] && echo "true" || echo "false")" \
-                --arg enabled "${NFTBAN_RBL_ENABLED:-YES}" \
+                --arg enabled "$_rbl_en" \
                 --arg auto_discover "${NFTBAN_RBL_AUTO_DISCOVER_IPS:-YES}" \
                 --arg check_ipv6 "${NFTBAN_RBL_CHECK_IPV6:-YES}" \
                 --arg cache_ttl "${NFTBAN_RBL_CACHE_TTL:-24}" \
@@ -323,7 +332,7 @@ nftban_cmd_rbl_config() {
                     config_local: $config_local,
                     local_exists: ($local_exists == "true"),
                     settings: {
-                        enabled: ($enabled == "YES"),
+                        enabled: (if $enabled == "UNKNOWN" then null else ($enabled == "YES") end),
                         auto_discover: ($auto_discover == "YES"),
                         check_ipv6: ($check_ipv6 == "YES"),
                         cache_ttl_hours: ($cache_ttl | tonumber),
@@ -349,7 +358,7 @@ nftban_cmd_rbl_config() {
     fi
     echo ""
     echo "Settings:"
-    echo "  Enabled:        ${NFTBAN_RBL_ENABLED:-YES}"
+    echo "  Enabled:        ${_rbl_en}$([[ "$_rbl_en" == UNKNOWN ]] && echo ' (rbl config missing or unreadable)')"
     echo "  Auto-Discover:  ${NFTBAN_RBL_AUTO_DISCOVER_IPS:-YES}"
     echo "  Check IPv6:     ${NFTBAN_RBL_CHECK_IPV6:-YES}"
     echo "  Cache TTL:      ${NFTBAN_RBL_CACHE_TTL:-24} hours"
@@ -1034,7 +1043,18 @@ nftban_cmd_rbl_enable() {
     systemctl enable nftban-rbl-check.timer
     systemctl start nftban-rbl-check.timer
 
-    echo "✅ RBL monitoring enabled"
+    # v1.239: the central nftban.conf.local wins over main.conf.local (shared module rule). If it
+    # holds a value that keeps RBL off, say so instead of claiming success.
+    local _rbl_rb="" _rbl_central="${NFTBAN_CONFIG_DIR:-/etc/nftban}/nftban.conf.local"
+    if declare -F nftban_module_enable_resolve >/dev/null 2>&1 \
+       || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" 2>/dev/null; then
+        _rbl_rb=$(nftban_module_enable_resolve rbl 2>/dev/null) || _rbl_rb=""
+    fi
+    if [[ "$(cut -f2 <<<"$_rbl_rb")" == "$_rbl_central" ]] && ! nftban_module_effective_enabled rbl >/dev/null 2>&1; then
+        echo "⚠ RBL timer enabled, but NFTBAN_RBL_ENABLED=\"$(cut -f1 <<<"$_rbl_rb")\" in $_rbl_central overrides main.conf.local: configuration stays DISABLED (change it there)"
+    else
+        echo "✅ RBL monitoring enabled"
+    fi
     echo ""
     echo "Next run:"
     systemctl status nftban-rbl-check.timer | grep "Trigger:" || echo "  (Check with: systemctl status nftban-rbl-check.timer)"
@@ -1062,7 +1082,18 @@ nftban_cmd_rbl_disable() {
     systemctl stop nftban-rbl-check.timer 2>/dev/null || true
     systemctl disable nftban-rbl-check.timer 2>/dev/null || true
 
-    echo "✅ RBL monitoring disabled"
+    # v1.239: the central nftban.conf.local wins over main.conf.local (shared module rule). If it
+    # holds a value that keeps RBL on, say so instead of claiming success.
+    local _rbl_rb="" _rbl_central="${NFTBAN_CONFIG_DIR:-/etc/nftban}/nftban.conf.local"
+    if declare -F nftban_module_enable_resolve >/dev/null 2>&1 \
+       || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" 2>/dev/null; then
+        _rbl_rb=$(nftban_module_enable_resolve rbl 2>/dev/null) || _rbl_rb=""
+    fi
+    if [[ "$(cut -f2 <<<"$_rbl_rb")" == "$_rbl_central" ]] && nftban_module_effective_enabled rbl >/dev/null 2>&1; then
+        echo "⚠ RBL timer disabled, but NFTBAN_RBL_ENABLED=\"$(cut -f1 <<<"$_rbl_rb")\" in $_rbl_central overrides main.conf.local: configuration stays ENABLED (change it there)"
+    else
+        echo "✅ RBL monitoring disabled"
+    fi
 }
 
 nftban_cmd_rbl_cache() {
