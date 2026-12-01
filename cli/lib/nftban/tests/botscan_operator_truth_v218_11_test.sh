@@ -60,6 +60,8 @@ render() {  # render <enabled> <action_mode> <timer-active:1|0>
   STIMER="$tmr" bash -c '
     set +e
     NFTBAN_CONFIG_DIR="'"$SANDBOX"'"
+    # v1.239: the block resolves the action mode through lib/module_authority.sh — the subject tree, not /usr/lib.
+    NFTBAN_LIB_DIR="'"$REPO/cli/lib/nftban"'"
     _source_local(){ source "$1"; }
     systemctl(){ [ "${STIMER:-0}" = 1 ] && return 0 || return 1; }
     render(){

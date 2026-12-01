@@ -114,7 +114,7 @@ nftban_get_public_ip() {
 
 nftban_get_current_user_ip() {
     # Try SSH_CLIENT first (most reliable for SSH connections)
-    local ssh_client="${SSH_CLIENT%% *}"
+    local ssh_client="${SSH_CLIENT:-}"; ssh_client="${ssh_client%% *}"
     if [[ -n "$ssh_client" ]]; then
         echo "$ssh_client"
         return 0
