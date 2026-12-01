@@ -142,16 +142,28 @@ _tunnel_cmd_status() {
         done < <(nftban_tunnel_load_scores 2>/dev/null)
     fi
 
-    # Last scan time
-    local last_scan=""
+    # Last scan result (v1.239 BUG-TUNNEL-STATUS-HIDES-SCAN-ERRORS-AND-SIGNAL-WARNINGS): the newest of
+    # "Scan complete" and "DNS log unavailable" decides, so a failed scan is not hidden behind an older
+    # success; a "NXDOMAIN signal unavailable" note written by that same run is shown with it.
+    local last_scan="" last_scan_ok="" last_scan_error="" nxdomain_note=""
     local log_file="${NFTBAN_TUNNEL_LOG:-/var/log/nftban/tunnel.log}"
-    if [[ -f "$log_file" ]]; then
+    if [[ -f "$log_file" && -r "$log_file" ]]; then
         local last_line
-        last_line=$(grep "|INFO|Scan complete" "$log_file" 2>/dev/null | tail -1 || true)
+        last_line=$(grep -E '\|INFO\|Scan complete|\|ERROR\|DNS log unavailable' "$log_file" 2>/dev/null | tail -1 || true)
         if [[ -n "$last_line" ]]; then
-            last_scan=$(echo "$last_line" | cut -d'|' -f1)
+            last_scan="${last_line%%|*}"
+            if [[ "$last_line" == *"|ERROR|"* ]]; then
+                last_scan_ok="false"; last_scan_error="${last_line#*|ERROR|}"
+            else
+                last_scan_ok="true"
+            fi
+            local _nx
+            _nx=$(grep -F "${last_scan}|WARN|NXDOMAIN signal unavailable" "$log_file" 2>/dev/null | tail -1 || true)
+            [[ -n "$_nx" ]] && nxdomain_note="${_nx#*|WARN|}"
         fi
     fi
+    local _je="${last_scan_error//\\/\\\\}"; _je="${_je//\"/\\\"}"
+    local _jn="${nxdomain_note//\\/\\\\}"; _jn="${_jn//\"/\\\"}"
 
     if [[ "$json" == "true" ]]; then
         cat <<EOF
@@ -165,6 +177,9 @@ _tunnel_cmd_status() {
   "medium": $medium_count,
   "low": $low_count,
   "last_scan": "$last_scan",
+  "last_scan_ok": ${last_scan_ok:-null},
+  "last_scan_error": $([[ -n "$last_scan_error" ]] && printf '"%s"' "$_je" || echo null),
+  "nxdomain_signal_note": $([[ -n "$nxdomain_note" ]] && printf '"%s"' "$_jn" || echo null),
   "advisory_only": true
 }
 EOF
@@ -199,9 +214,13 @@ EOF
     printf "    %-18s %d\n" "Total tracked:" "$total_tracked"
     echo ""
 
-    if [[ -n "$last_scan" ]]; then
+    if [[ "$last_scan_ok" == "false" ]]; then
+        printf "  %-22s %s\n" "Last scan:" "FAILED at $last_scan: $last_scan_error"
+        echo "    Fix the DNS log path or permissions, then run: nftban tunnel scan"
+    elif [[ -n "$last_scan" ]]; then
         printf "  %-22s %s\n" "Last scan:" "$last_scan"
     fi
+    [[ -n "$nxdomain_note" ]] && printf "  %-22s %s\n" "Note:" "$nxdomain_note"
 
     echo ""
     echo "  Commands:"

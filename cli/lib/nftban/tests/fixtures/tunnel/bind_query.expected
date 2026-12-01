@@ -1,0 +1,5 @@
+192.0.2.10|www.example.com|A|NOERROR
+192.0.2.11|mail.example.net|MX|NOERROR
+2001:db8::25|v6.example.org|AAAA|NOERROR
+192.0.2.12|selector1._domainkey.example.com|TXT|NOERROR
+192.0.2.15|a1b2c3.t.example.com|TXT|NOERROR

@@ -1438,9 +1438,9 @@
     },
     "nftban_eventbus_events_by_type": {
       "type": "counter",
-      "help": "Events by type",
+      "help": "Events by type (v1.239: no ddos_detected/portscan_detected series - nothing publishes those event types, so they were always 0)",
       "labels": ["type"],
-      "label_values": {"type": ["ban", "unban", "login_fail", "ddos_detected", "portscan_detected", "suricata_alert", "feed_sync"]},
+      "label_values": {"type": ["ban", "unban", "login_fail", "suricata_alert", "feed_sync"]},
       "category": "eventbus",
       "phase": 3
     },

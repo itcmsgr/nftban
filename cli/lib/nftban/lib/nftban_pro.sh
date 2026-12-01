@@ -981,7 +981,14 @@ nftban_community_build_payload_v3() {
     local cdir="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d"
     _flag() { grep -hoE "^[[:space:]]*$2=\"?(yes|no|true|false|YES|NO)" "$1" 2>/dev/null | grep -oE '(yes|no|true|false|YES|NO)$' | head -1; }
     local rbl_en rblmon_en botguard_en geoban_en
-    rbl_en=$(_flag "$cdir/rbl/main.conf" NFTBAN_RBL_ENABLED); rbl_en=${rbl_en:-unknown}
+    # v1.239: RBL through the shared module rule (module_authority.sh: main.conf < main.conf.local <
+    # nftban.conf.local, nftban_bool_is_true); was main.conf only. Payload vocabulary kept: YES|NO|unknown.
+    local _rbl_rc=3
+    if declare -F nftban_module_effective_enabled >/dev/null 2>&1 \
+       || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" 2>/dev/null; then
+        _rbl_rc=0; nftban_module_effective_enabled rbl >/dev/null 2>&1 || _rbl_rc=$?
+    fi
+    case "$_rbl_rc" in 0) rbl_en="YES" ;; 1) rbl_en="NO" ;; *) rbl_en="unknown" ;; esac
     botguard_en=$(_flag "$cdir/botguard/main.conf" HTTP_BOTGUARD_ENABLED); botguard_en=${botguard_en:-unknown}
     geoban_en=$(_flag "$cdir/geoban/main.conf" GEOBAN_ENABLED); geoban_en=${geoban_en:-unknown}
     # rblmon = rbl monitor timer present + rbl enabled (observe-only); watchlist-empty (bool, no IPs)

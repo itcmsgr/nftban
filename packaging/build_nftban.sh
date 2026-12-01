@@ -851,6 +851,12 @@ end
 # (record-proven) and reports a re-lock that fails.
 ${rpm_immut_lib}
 trap '_nftban_rc=\$?; if [ "\$_nftban_rc" -ne 0 ]; then nftban_immut_relock_owned | sed "s/^/[NFTBan] immutable flag /" >&2; fi' EXIT
+# v1.239 (owner 2026-11-30): the root locks live only in /run/nftban-writers; on upgrade (\$1 >= 2)
+# a version older than 1.238, or one that cannot be read from the old package's VERSION file,
+# stops here, first, before any other check (the trap above relocks).
+if [ "\$1" -ge 2 ] 2>/dev/null; then
+    nftban_lock_bridge_preflight upgrade "\$(head -n 1 /usr/lib/nftban/VERSION 2>/dev/null)" || exit 1
+fi
 # v1.235 C20 (owner D5): stop before the rebuild would erase forward rules NFTBan did
 # not create (srv1-class Docker hosts). Nothing has changed yet; the trap above relocks.
 # Every install and upgrade (owner 2026-10-08): confirmed absence proceeds; unmanaged
