@@ -65,7 +65,7 @@ module_enabled(){ # <module> -> true|false
 }
 
 plan_field(){ # <module> <field>
-  local f="/run/nftban/module-plan-$1.env"
+  local f="/run/nftban-writers/module-plan-$1.env"
   [[ -r "$f" ]] || { echo ""; return; }
   sed -n "s/^NFTBAN_PLAN_$2=//p" "$f" | tail -1
 }
@@ -143,7 +143,7 @@ assert_state(){ # <module> <state-label> <operation> [expected-configured-mode]
   local rid gen curgen
   rid="$(plan_field "$mod" RESOLUTION_ID)"
   gen="$(plan_field "$mod" BOUND_GENERATION)"
-  curgen="$(cat /run/nftban/convergence-generation 2>/dev/null || echo 0)"
+  curgen="$(cat /run/nftban-writers/convergence-generation 2>/dev/null || echo 0)"
 
   # DURABLE INTENT: a lifecycle op must not rewrite configured mode.
   # Compare configured mode against what was actually SET, not against the
@@ -292,12 +292,12 @@ suricata_down(){ systemctl stop  suricata 2>/dev/null || true; }
 settle(){
     local deadline=$(( SECONDS + ${MATRIX_SETTLE_MAX:-90} )) last="" now stable=0
     while (( SECONDS < deadline )); do
-        now="$(cat /run/nftban/convergence-generation 2>/dev/null || echo 0)"
+        now="$(cat /run/nftban-writers/convergence-generation 2>/dev/null || echo 0)"
         if [[ "$now" == "$last" ]]; then
             local ok=1 m
             for m in ddos portscan; do
                 local g ena
-                g="$(sed -n 's/^NFTBAN_PLAN_BOUND_GENERATION=//p' "/run/nftban/module-plan-$m.env" 2>/dev/null)"
+                g="$(sed -n 's/^NFTBAN_PLAN_BOUND_GENERATION=//p' "/run/nftban-writers/module-plan-$m.env" 2>/dev/null)"
                 # ⛔ An ABSENT record for an ENABLED module is NOT convergence.
                 # The earlier condition only rejected a MISMATCH, so an absent
                 # record satisfied it and settle returned immediately -- which
