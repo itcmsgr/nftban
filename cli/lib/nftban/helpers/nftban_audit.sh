@@ -81,7 +81,7 @@ nftban_audit_log() {
     hostname=$(hostname -f 2>/dev/null || hostname 2>/dev/null || echo "unknown")
 
     # Get source IP (if available from SSH)
-    local source_ip="${SSH_CLIENT%% *}"
+    local source_ip="${SSH_CLIENT:-}"; source_ip="${source_ip%% *}"
     source_ip="${source_ip:-local}"
 
     # Ensure audit log directory exists

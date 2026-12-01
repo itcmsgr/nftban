@@ -81,6 +81,9 @@ readonly QUEUE_COUNTERS_DIR="${NFTBAN_DATA_DIR}/metrics/counters"
 source "${NFTBAN_LIB_DIR}/core/nftban_feeds.sh" 2>/dev/null || true
 # shellcheck source=/dev/null
 source "${NFTBAN_LIB_DIR}/core/nftban_geoban.sh" 2>/dev/null || true
+# feeds_sync / geoban_apply ask the daemon for its full sync (nft_ipc_sync); see _queue_execute_task.
+# shellcheck source=/dev/null
+source "${NFTBAN_LIB_DIR}/lib/nft_ipc.sh" 2>/dev/null || true
 
 # =============================================================================
 # INITIALIZATION
@@ -410,13 +413,25 @@ _queue_execute_task() {
     local error_output
 
     case "$task_type" in
-        feeds_sync)
-            _queue_log "INFO" "Executing: $task_description"
-            error_output=$(nftban_feeds_sync_to_nftables 2>&1) && return 0
-            ;;
-        geoban_apply)
-            _queue_log "INFO" "Executing: geoban apply"
-            error_output=$(nftban_geoban_apply_to_nftables 2>&1) && return 0
+        feeds_sync|geoban_apply)
+            # v1.239 BUG-FEEDS-QUEUE-SYNC-TABLE-VAR-UNSET-ALWAYS-DLQ: these handlers called
+            # nftban_feeds_sync_to_nftables / nftban_geoban_apply_to_nftables, which run `nft`
+            # themselves. This worker runs as the nftban service account (nftban-queue.service:
+            # User=nftban, no capabilities, RestrictAddressFamilies without AF_NETLINK), so the
+            # first `nft list set` failed ("Unable to initialize Netlink socket") and EVERY such
+            # task ended in the DLQ as "IPv4 blacklist set missing!" (lab4 queue.log, 2026-11-25).
+            # The daemon's full sync rebuilds blacklist_ipv4/_ipv6 from the durable feed, geoban
+            # and blacklist.d sources in one transaction, and `sync` is the IPC method the
+            # service account is allowed to send for exactly these tasks
+            # (cmd/nftband/daemon_ipc_authz.go). force=1: a coalesced request did no work.
+            # A PARTIAL sync did not commit everything, so it is not a success.
+            _queue_log "INFO" "Executing: $task_description (daemon full sync)"
+            local sync_rc=0
+            error_output=$(nft_ipc_sync 1 2>&1) || sync_rc=$?
+            if [[ $sync_rc -eq 0 && "$error_output" != *"full sync PARTIAL"* ]]; then
+                return 0
+            fi
+            error_output="daemon full sync not completed (rc=${sync_rc}): ${error_output}"
             ;;
         mail_send)
             _queue_log "INFO" "Executing: mail send"
