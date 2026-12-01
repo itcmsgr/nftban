@@ -136,8 +136,15 @@ nc3(){ printf 'AmbientCapabilities=CAP_NET_ADMIN\n' >> "$1/install/systemd/nftba
          || printf 'User=nftban\n' >> "$1/install/systemd/nftban-tunnel.service"
        sed -i 's/^User=root$/User=nftban/' "$1/install/systemd/nftban-tunnel.service"; }
 # ---------------------------------------------------------------- NC-4
+# v1.239 (PR #1553): nftban-queue.service is no longer a conditional consumer -
+# its feeds_sync/geoban_apply tasks go through the daemon full sync, and the YAML
+# lists it as no_nft_path_bounded_trace. botscan is now the unit that carries
+# capability_decision=denied_v1_228_4, so the E-group control targets it.
 nc4(){ sed -i 's/^RestrictAddressFamilies=\(.*\)$/RestrictAddressFamilies=\1 AF_NETLINK/' \
-         "$1/install/systemd/nftban-queue.service"; }
+         "$1/install/systemd/nftban-botscan.service"; }
+# NC-4b: the queue's AF_NETLINK denial must stay enforced under its new class.
+nc4b(){ sed -i 's/^RestrictAddressFamilies=\(.*\)$/RestrictAddressFamilies=\1 AF_NETLINK/' \
+          "$1/install/systemd/nftban-queue.service"; }
 # ---------------------------------------------------------------- NC-5
 nc5(){ sed -i 's/state: no_nft_path_bounded_trace/state: no_nft_path_found/' \
          "$1/build/nft-consumer-authority.yaml"; }
@@ -159,7 +166,8 @@ nc7(){ sed -i '/^already_authorized:/a\  - nftban-does-not-exist.service' \
 control NC-1 "confirmed consumer stripped of AF_NETLINK -> B group fails" '\[FAIL\] B1' nc1
 control NC-2 "bounded-trace non-consumer granted AF_NETLINK -> C group fails" '\[FAIL\] C1' nc2
 control NC-3 "unprivileged unit gains CAP_NET_ADMIN undeclared -> D group fails" '\[FAIL\] D1' nc3
-control NC-4 "queue violates denied_v1_228_4 -> E group fails" '\[FAIL\] E1' nc4
+control NC-4 "botscan violates denied_v1_228_4 -> E group fails" '\[FAIL\] E1' nc4
+control NC-4b "queue (bounded-trace since v1.239) granted AF_NETLINK -> C group fails" '\[FAIL\] C1' nc4b
 control NC-5 "evidence state drifts to an absolute name -> F group fails" '\[FAIL\] F(1|3)' nc5
 control NC-6 "shipped unit dropped from inventory -> A group fails" '\[FAIL\] A1' nc6
 control NC-7 "inventory names a unit that is not shipped -> A group fails" '\[FAIL\] A2' nc7
@@ -228,8 +236,9 @@ control NC-11 "conditional_consumer with no activation -> B3 hard-fails" \
 
 # NC-12: an operator_action_required consumer that withholds the family WITHOUT a
 # recorded capability_decision is drift, not a decision. Strip the decision from
-# queue and assert the omission stops being tolerated.
-nc12(){ sed -i '/^  - name: nftban-queue.service$/,/^$/{/^    capability_decision: /d}' \
+# botscan (queue left the conditional class in v1.239) and assert the omission
+# stops being tolerated.
+nc12(){ sed -i '/^  - name: nftban-botscan.service$/,/^$/{/^    capability_decision: /d}' \
           "$1/build/nft-consumer-authority.yaml"; }
 control NC-12 "operator_action_required with unrecorded omission -> B3 fails" \
         '\[FAIL\] B3' nc12
@@ -248,8 +257,8 @@ control NC-13 "templated phantom in already_authorized -> A2 fails" \
 echo "=== NC-14 legitimate inactive conditional state must PASS ==="
 d14=$(mkcopy NC-14)
 rc14=0; run_guard "$d14" || rc14=$?
-if [[ $rc14 -eq 0 ]] && grep -q 'B3 nftban-queue.service operator_action_required' "$d14/.guard.out"; then
-    ok "NC-14 queue/botscan withhold the family under a RECORDED decision and PASS (rule discriminates)"
+if [[ $rc14 -eq 0 ]] && grep -q 'B3 nftban-botscan.service operator_action_required' "$d14/.guard.out"; then
+    ok "NC-14 botscan withholds the family under a RECORDED decision and PASS (rule discriminates)"
 else
     no "NC-14 legitimate inactive conditional passes" "rc=$rc14 — B3 is rejecting a valid recorded omission"
 fi

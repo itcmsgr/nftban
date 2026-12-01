@@ -12,7 +12,7 @@
 // meta:package="botguard"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-10-26"
-// meta:description="BotScan HTTP campaign consumer. A campaign_prefix signal escalates an IPv4 /24 into campaign_prefix_ipv4 (HTTP/HTTPS drop); a campaign_member signal bans one IPv6 address in blacklist_manual_ipv6. Same code for BotGuard enabled and disabled. Writes only through the opqueue and never publishes EventBan, so a campaign ban never reaches persistent-offender escalation. Duration is decided here: 3600 s, a fresh recurrence after expiry 5400 s, never 0 (permanent). An active target is never renewed. A /24 is refused whole when it touches never-ban space, a shared CDN edge, or when that protection data is unavailable; it is reported not-enforced when the set or its drop rule is absent."
+// meta:description="BotScan HTTP campaign consumer. A campaign_prefix signal escalates an IPv4 /24 into campaign_prefix_ipv4 (HTTP/HTTPS drop); a campaign_member signal bans one IPv6 address in blacklist_manual_ipv6. Same code for BotGuard enabled and disabled. Writes only through the opqueue and never publishes EventBan, so a campaign ban never reaches persistent-offender escalation. Duration is decided here: 3600 s, a fresh recurrence after expiry 5400 s, never 0 (permanent). An active target is never renewed. A /24 is refused whole when it touches never-ban space, a shared CDN edge, or when that protection data is unavailable; it is reported not-enforced when the set or its drop rule is absent. Each successfully enqueued campaign ban writes one bans.log BANNED record (source botscan-campaign, target = prefix or member, ban_id, timeout, class)."
 // meta:inventory.files="campaign.go"
 // meta:inventory.binaries=""
 // meta:inventory.env_vars=""
@@ -32,7 +32,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/itcmsgr/nftban/internal/banlog"
 	"github.com/itcmsgr/nftban/internal/constants"
+	"github.com/itcmsgr/nftban/internal/geoip"
 	"github.com/itcmsgr/nftban/internal/safeconv"
 )
 
@@ -49,6 +51,29 @@ type CampaignKernel interface {
 	CampaignDropRuleLive() (bool, error)
 	// AdmitPrefix is the whole-prefix, fail-closed never-ban decision (nftbackend).
 	AdmitPrefix(prefix string) (bool, string)
+}
+
+// recordCampaignBan writes the bans.log record of one campaign ban this consumer enqueued.
+// v1.239 BUG-BANSLOG-BOTSCAN-CAMPAIGN-PREFIX-BANS-NOT-RECORDED: a campaign ban never travels as
+// EventBan (no daemon subscriber writes it), so without this line bans.log had no ban_id /
+// banned_at / timeout for it. Same writer (banlog.LogBanFull) and class rule (timeout 0
+// permanent, > 900 s escalated, else temp) as the per-IP BotScan path; the target is the /24
+// prefix (country UNK) or the IPv6 member (GeoIP country). Called only after a successful
+// enqueue; refused / not-enforced / enqueue-error paths continue before it.
+func recordCampaignBan(target, setName string, ttlSec int, reason string) {
+	class := banlog.ClassTemp
+	if ttlSec == 0 {
+		class = banlog.ClassPermanent
+	} else if ttlSec > 900 {
+		class = banlog.ClassEscalated
+	}
+	country := ""
+	if setName != constants.CampaignPrefixSetIPv4 {
+		country, _ = geoip.LookupIP(target) // empty → banlog writes UNK
+	}
+	if err := banlog.LogBanFull(target, campaignSource, country, reason, banlog.GenerateBanID(), ttlSec, class); err != nil {
+		log.Printf("[botguard] campaign ban %s enqueued but bans.log record failed: %v", target, err)
+	}
 }
 
 // SetCampaignKernel injects the kernel side. Safe to call once at daemon init.
@@ -298,6 +323,7 @@ func (m *Module) applyCampaignSignals(sigs []BatchSignal) int {
 			notEnforced++
 			continue
 		}
+		recordCampaignBan(target, setName, int(ttlSec), reason)
 		// A prefix is confirmed by a later kernel read (the apply guard may still refuse it);
 		// an IPv6 member has no apply guard.
 		m.rememberCampaign(target, now.Add(ttl), now, setName != constants.CampaignPrefixSetIPv4)
