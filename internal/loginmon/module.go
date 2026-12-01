@@ -1781,7 +1781,11 @@ func (m *Module) triggerBan(action *detector.BanAction) {
 	// Record ban metrics
 	metrics.RecordLoginmonBan(family, action.Reason)
 	metrics.RecordLoginmonScoreAtBan(float64(action.Score))
-	metrics.RecordBan("loginmon", family)
+	// v1.239 (BUG-METRICS-LOGINMON-BANS-TOTAL-COUNTED-TWICE): nftban_bans_total is NOT
+	// incremented here. The daemon's EventBan consumer counts it once, after the ban
+	// is applied (cmd/nftband/daemon_init.go), the same place every module source is
+	// counted; the IPC handler counts manual bans the same way. Counting here too gave
+	// +2 per LoginMon ban.
 
 	// Build event with extra fields when this is a subnet ban so downstream
 	// readers (audit logs, portal) can distinguish.
