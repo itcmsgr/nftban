@@ -72,6 +72,14 @@ func utmpRemoteIPs() ([]net.IP, error) {
 	return nil, fmt.Errorf("utmp unreadable: %w", lastErr)
 }
 
+// LoggedInRemoteIPs returns the remote address of every logged-in remote user
+// (utmp USER_PROCESS). sshd writes that record only after authentication, so a
+// connection still in pre-auth never appears here. An unreadable utmp is an
+// error, never an empty success.
+func LoggedInRemoteIPs() ([]net.IP, error) {
+	return utmpRemoteIPs()
+}
+
 func parseUtmp(data []byte) []net.IP {
 	var ips []net.IP
 	for off := 0; off+utmpRecordSize <= len(data); off += utmpRecordSize {

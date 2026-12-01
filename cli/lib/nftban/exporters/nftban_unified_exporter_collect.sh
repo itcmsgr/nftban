@@ -693,7 +693,10 @@ collect_all_metrics() {
         # --- Event Bus Metrics (Phase 3) ---
         local eventbus_events_total=0
         local eventbus_events_ban=0 eventbus_events_unban=0 eventbus_events_login_fail=0
-        local eventbus_events_ddos_detected=0 eventbus_events_portscan_detected=0
+        # v1.239 (B14 G2): no ddos_detected / portscan_detected series. Nothing in the
+        # daemon publishes eventbus.EventDDoSDetected or eventbus.EventPortscan (both are
+        # subscribe-only), so those two values were ALWAYS 0 — a false zero a dashboard
+        # reads as "no attacks". Not exported until a producer exists.
         local eventbus_events_suricata_alert=0 eventbus_events_feed_sync=0
         local eventbus_events_dropped_total=0
         local eventbus_queue_size=0
@@ -707,8 +710,6 @@ collect_all_metrics() {
             eventbus_events_ban=$(jq -r '.events_by_type.ban // 0' "$eventbus_stats" 2>/dev/null || echo "0")
             eventbus_events_unban=$(jq -r '.events_by_type.unban // 0' "$eventbus_stats" 2>/dev/null || echo "0")
             eventbus_events_login_fail=$(jq -r '.events_by_type.login_fail // 0' "$eventbus_stats" 2>/dev/null || echo "0")
-            eventbus_events_ddos_detected=$(jq -r '.events_by_type.ddos_detected // 0' "$eventbus_stats" 2>/dev/null || echo "0")
-            eventbus_events_portscan_detected=$(jq -r '.events_by_type.portscan_detected // 0' "$eventbus_stats" 2>/dev/null || echo "0")
             eventbus_events_suricata_alert=$(jq -r '.events_by_type.suricata_alert // 0' "$eventbus_stats" 2>/dev/null || echo "0")
             eventbus_events_feed_sync=$(jq -r '.events_by_type.feed_sync // 0' "$eventbus_stats" 2>/dev/null || echo "0")
             eventbus_events_dropped_total=$(jq -r '.events_dropped_total // 0' "$eventbus_stats" 2>/dev/null || echo "0")
@@ -741,8 +742,6 @@ collect_all_metrics() {
         metrics+="nftban_eventbus_events_by_type{type=\"ban\"} $eventbus_events_ban\n"
         metrics+="nftban_eventbus_events_by_type{type=\"unban\"} $eventbus_events_unban\n"
         metrics+="nftban_eventbus_events_by_type{type=\"login_fail\"} $eventbus_events_login_fail\n"
-        metrics+="nftban_eventbus_events_by_type{type=\"ddos_detected\"} $eventbus_events_ddos_detected\n"
-        metrics+="nftban_eventbus_events_by_type{type=\"portscan_detected\"} $eventbus_events_portscan_detected\n"
         metrics+="nftban_eventbus_events_by_type{type=\"suricata_alert\"} $eventbus_events_suricata_alert\n"
         metrics+="nftban_eventbus_events_by_type{type=\"feed_sync\"} $eventbus_events_feed_sync\n"
         metrics+="nftban_eventbus_events_dropped_total $eventbus_events_dropped_total\n"
@@ -1863,8 +1862,6 @@ collect_all_metrics() {
       "ban": ${eventbus_events_ban:-0},
       "unban": ${eventbus_events_unban:-0},
       "login_fail": ${eventbus_events_login_fail:-0},
-      "ddos_detected": ${eventbus_events_ddos_detected:-0},
-      "portscan_detected": ${eventbus_events_portscan_detected:-0},
       "suricata_alert": ${eventbus_events_suricata_alert:-0},
       "feed_sync": ${eventbus_events_feed_sync:-0}
     },

@@ -536,13 +536,15 @@ nftban_report_substitute() {
 
 _collect_rbl_info() {
     local -n _rdata="$1"
-    local rbl_enabled="NO"
-    local rbl_conf="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d/rbl/main.conf"
+    local rbl_enabled="UNKNOWN" _rbl_rc=3
 
-    # Check if RBL is enabled
-    if [[ -f "$rbl_conf" ]]; then
-        rbl_enabled=$(grep -E "^NFTBAN_RBL_ENABLED=" "$rbl_conf" 2>/dev/null | cut -d'"' -f2 || echo "NO")
+    # Check if RBL is enabled — v1.239: the shared module rule (module_authority.sh: main.conf <
+    # main.conf.local < nftban.conf.local, nftban_bool_is_true); was main.conf only, exact "YES".
+    if declare -F nftban_module_effective_enabled >/dev/null 2>&1 \
+       || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" 2>/dev/null; then
+        _rbl_rc=0; nftban_module_effective_enabled rbl >/dev/null 2>&1 || _rbl_rc=$?
     fi
+    case "$_rbl_rc" in 0) rbl_enabled="YES" ;; 1) rbl_enabled="NO" ;; esac
 
     if [[ "$rbl_enabled" == "YES" ]]; then
         _rdata[MODULE_RBL_STATUS]="Active"
@@ -596,6 +598,11 @@ _collect_rbl_info() {
         _rdata[RBL_CLEAN_COUNT]="0"
         _rdata[RBL_WATCHED_COUNT]="0"
         _rdata[RBL_LAST_CHECK]="N/A"
+        # Unresolved enable state is reported as such, never as a measured "Disabled".
+        if [[ "$rbl_enabled" == "UNKNOWN" ]]; then
+            _rdata[MODULE_RBL_STATUS]="Unknown"
+            _rdata[MODULE_RBL_ACTIVITY]="enabled state unknown (rbl config missing or unreadable)"
+        fi
     fi
 }
 
