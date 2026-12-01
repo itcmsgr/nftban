@@ -55,7 +55,6 @@ package safety
 import (
 	"bufio"
 	"bytes"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -83,13 +82,10 @@ var sessionWhitelistPath = "/etc/nftban/whitelist.d/00-session.conf"
 //
 // v1.238 (SEC-WRITE-BOUNDARY-LEGACY-ROOT-LOCKS-IN-NFTBAN-OWNED-RUN-DIR): it lives in the
 // root-only /run/nftban-writers (build/fhs-spec.yaml), not in the service-account-owned
-// /run/nftban. sessionWhitelistLegacyLockPath is taken AFTER it for one release only, so a
-// v1.237 process still running during the upgrade stays excluded; it is never unlinked or
-// replaced and a symlink there is not followed (limitation until v1.239 drops it: the service
-// account can still swap that legacy inode).
+// /run/nftban. v1.239 (SEC-LEGACY-RUN-NFTBAN-LOCKS-STILL-TAKEN-SERVICE-ACCOUNT-CAN-HOLD): it is
+// the ONLY lock taken; the v1.238 one-release copy in /run/nftban is retired (the service
+// account could replace and hold it, and this lock blocks with no timeout).
 var sessionWhitelistLockPath = "/run/nftban-writers/session_whitelist.lock"
-
-var sessionWhitelistLegacyLockPath = "/run/nftban/session_whitelist.lock"
 
 // lockSessionWhitelist takes an exclusive advisory lock (flock LOCK_EX) on
 // sessionWhitelistLockPath for the full duration of a session-whitelist
@@ -113,40 +109,6 @@ func lockSessionWhitelist() (func(), error) {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil { // #nosec G115 -- fd always fits in int
 		_ = f.Close()
 		return nil, fmt.Errorf("flock session-whitelist lock %s: %w", sessionWhitelistLockPath, err)
-	}
-	legacy, err := lockSessionWhitelistLegacy()
-	if err != nil {
-		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) // #nosec G115 -- fd always fits in int
-		_ = f.Close()
-		return nil, err
-	}
-	return func() {
-		legacy()                                        // reverse order: legacy first
-		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) // #nosec G115 -- fd always fits in int
-		_ = f.Close()
-	}, nil
-}
-
-// lockSessionWhitelistLegacy takes the v1.237 lock path (one release only, after the canonical
-// one). No-op when its directory is absent or a symlink sits at the name.
-func lockSessionWhitelistLegacy() (func(), error) {
-	noop := func() {}
-	if filepath.Clean(sessionWhitelistLegacyLockPath) == filepath.Clean(sessionWhitelistLockPath) {
-		return noop, nil // one file: already held through the canonical descriptor
-	}
-	if _, err := os.Stat(filepath.Dir(sessionWhitelistLegacyLockPath)); os.IsNotExist(err) {
-		return noop, nil
-	}
-	f, err := os.OpenFile(filepath.Clean(sessionWhitelistLegacyLockPath), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
-	if err != nil {
-		if errors.Is(err, syscall.ELOOP) {
-			return noop, nil
-		}
-		return nil, fmt.Errorf("open legacy session-whitelist lock %s: %w", sessionWhitelistLegacyLockPath, err)
-	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil { // #nosec G115 -- fd always fits in int
-		_ = f.Close()
-		return nil, fmt.Errorf("flock legacy session-whitelist lock %s: %w", sessionWhitelistLegacyLockPath, err)
 	}
 	return func() {
 		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) // #nosec G115 -- fd always fits in int

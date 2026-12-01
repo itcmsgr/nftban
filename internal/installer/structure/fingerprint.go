@@ -39,7 +39,7 @@ import (
 // so that a durable lifecycle record means something after the tmpfs convergence
 // counter has been reset by a reboot.
 //
-// ⛔ WHY IT IS NOT THE CONVERGENCE GENERATION. /run/nftban/convergence-generation is
+// ⛔ WHY IT IS NOT THE CONVERGENCE GENERATION. /run/nftban-writers/convergence-generation is
 // the authoritative generation concept, but its own contract
 // (switchop/convergence.go: "tmpfs, so it resets at boot; only the BEFORE/AFTER DELTA
 // within one run is read here, never the absolute value") explicitly refuses durable

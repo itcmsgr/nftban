@@ -1,0 +1,9 @@
+30-Nov-2026 10:00:01.101 queries: info: client @0x7f3a1c0010a0 192.0.2.10#53001 (www.example.com): query: www.example.com IN A +E(0)K (198.51.100.53)
+30-Nov-2026 10:00:02.202 client @0x7f3a1c0010a0 192.0.2.11#53002 (mail.example.net): query: mail.example.net IN MX +E(0)DC (198.51.100.53)
+30-Nov-2026 10:00:03.303 queries: info: client @0x7f3a1c0010a0 2001:db8::25#53003 (v6.example.org): query: v6.example.org IN AAAA +E(0) (2001:db8::53)
+30-Nov-2026 10:00:04.404 queries: info: client @0x7f3a1c0010a0 192.0.2.12#53004 (selector1._domainkey.example.com): view internal: query: selector1._domainkey.example.com IN TXT +E(0) (198.51.100.53)
+30-Nov-2026 10:00:05.505 general: info: zone example.com/IN: loaded serial 2026113001
+30-Nov-2026 10:00:06.606 queries: info: client @0x7f3a1c0010a0 192.0.2.13 (noport.example.com): query: noport.example.com IN A + (198.51.100.53)
+30-Nov-2026 10:00:07.707 queries: info: client @0x7f3a1c0010a0 192.0.2.14#53007 (truncated.example.com): query:
+30-Nov-2026 10:00:08.808 lame-servers: info: lame server resolving 'lame.example.com' (in 'example.com'?): 203.0.113.9#53
+30-Nov-2026 10:00:09.909 queries: info: client @0x7f3a1c0010a0 192.0.2.15#53009 (a1b2c3.t.example.com): query: a1b2c3.t.example.com IN TXT -E(0) (198.51.100.53)

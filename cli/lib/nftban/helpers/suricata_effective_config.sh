@@ -75,20 +75,71 @@ _suricata_get_distro_family() {
 # PROFILE MANAGEMENT
 # =============================================================================
 
+# _suricata_profile_conf_read <file>
+# v1.239 (SEC-ROOT-SOURCES-SERVICE-WRITABLE-SURICATA-PROFILE-CONF): profile.conf is writable by the
+# service account (664 root:nftban; the watchdog rewrites it), so it is read as DATA and never
+# sourced. Only NFTBAN_SURICATA_PROFILE_MODE and NFTBAN_SURICATA_PROFILE are read; the last
+# definition wins; a value is the text inside matching quotes, otherwise up to a '#', trimmed.
+# Allowed: mode auto|pinned; profile empty, "auto", or a name with a shipped
+# ${NFTBAN_SURICATA_DIR}/profiles/<name>.yaml. An invalid value is treated as absent (auto);
+# an invalid value or any other non-comment line gives ONE WARN on stderr.
+# Sets _SURICATA_PROFILE_CONF_MODE and _SURICATA_PROFILE_CONF_NAME. No pipes (EPIPE rule).
+_suricata_profile_conf_read() {
+    local file="$1" line key v mode="" name="" warn=""
+    _SURICATA_PROFILE_CONF_MODE="auto"
+    _SURICATA_PROFILE_CONF_NAME=""
+    [[ -f "$file" && -r "$file" ]] || return 0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line#"${line%%[![:space:]]*}"}"
+        case "$line" in
+            ''|'#'*) continue ;;
+            NFTBAN_SURICATA_PROFILE_MODE=*) key="mode" ;;
+            NFTBAN_SURICATA_PROFILE=*) key="name" ;;
+            *) warn="unrecognised line ignored"; continue ;;
+        esac
+        v="${line#*=}"
+        if [[ "$v" == \"* && "${v:1}" == *\"* ]]; then
+            v="${v:1}"; v="${v%%\"*}"
+        elif [[ "$v" == \'* && "${v:1}" == *\'* ]]; then
+            v="${v:1}"; v="${v%%\'*}"
+        else
+            v="${v%%#*}"
+        fi
+        v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
+        if [[ "$key" == "mode" ]]; then mode="$v"; else name="$v"; fi
+    done < "$file"
+
+    case "$mode" in
+        ''|auto) mode="auto" ;;
+        pinned) ;;
+        *) warn="invalid NFTBAN_SURICATA_PROFILE_MODE treated as auto"; mode="auto" ;;
+    esac
+    if [[ -n "$name" && "$name" != "auto" ]]; then
+        if [[ ! "$name" =~ ^[a-z][a-z0-9_-]{0,31}$ || ! -f "${NFTBAN_SURICATA_DIR}/profiles/${name}.yaml" ]]; then
+            warn="invalid or unknown NFTBAN_SURICATA_PROFILE treated as auto"; name=""
+        fi
+    fi
+    if [[ -n "$warn" ]]; then
+        printf 'WARN: %s: %s (read as data, never executed)\n' "$file" "$warn" >&2
+    fi
+    _SURICATA_PROFILE_CONF_MODE="$mode"
+    _SURICATA_PROFILE_CONF_NAME="$name"
+    return 0
+}
+
 # Ensure a profile is selected, auto-detect if missing
 _suricata_ensure_profile_selected() {
     local profile_conf="${NFTBAN_SURICATA_DIR}/config/profile.conf"
 
-    # If profile exists and is not "auto", use it
+    # If profile exists and is not "auto", use it (read as data, never sourced)
     if [[ -f "$profile_conf" ]]; then
-        # shellcheck source=/dev/null
-        source "$profile_conf" || true
-        if [[ "${NFTBAN_SURICATA_PROFILE_MODE:-auto}" == "pinned" ]]; then
-            echo "${NFTBAN_SURICATA_PROFILE:-standard}"
+        _suricata_profile_conf_read "$profile_conf"
+        if [[ "$_SURICATA_PROFILE_CONF_MODE" == "pinned" ]]; then
+            echo "${_SURICATA_PROFILE_CONF_NAME:-standard}"
             return 0
         fi
-        if [[ -n "${NFTBAN_SURICATA_PROFILE:-}" && "${NFTBAN_SURICATA_PROFILE}" != "auto" ]]; then
-            echo "${NFTBAN_SURICATA_PROFILE}"
+        if [[ -n "$_SURICATA_PROFILE_CONF_NAME" && "$_SURICATA_PROFILE_CONF_NAME" != "auto" ]]; then
+            echo "$_SURICATA_PROFILE_CONF_NAME"
             return 0
         fi
     fi
@@ -580,6 +631,7 @@ suricata_generate_effective_config() {
 # =============================================================================
 
 export -f _suricata_get_distro_family 2>/dev/null || true
+export -f _suricata_profile_conf_read 2>/dev/null || true
 export -f _suricata_ensure_profile_selected 2>/dev/null || true
 export -f _suricata_detect_optimal_profile 2>/dev/null || true
 export -f _suricata_get_server_role 2>/dev/null || true
