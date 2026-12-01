@@ -613,10 +613,20 @@ func (m *NFTManager) DeleteSetElements(set *nftables.Set, ips []string) error {
 	return nil
 }
 
+// errNilTable (v1.239) is returned when a set helper is given a nil table: a family
+// whose table init failed (e.g. IPv6 disabled in the kernel) must degrade with an
+// error instead of panicking in conn.GetSets(nil).
+func errNilTable(setName string) error {
+	return fmt.Errorf("set %s: table not initialized (nil table)", setName)
+}
+
 // GetPortSet retrieves an existing port set without creating it
 // Returns nil, nil if the set doesn't exist (not an error - idempotent behavior)
 // Port sets use TypeInetService (uint16) for port numbers
 func (m *NFTManager) GetPortSet(table *nftables.Table, setName string) (*nftables.Set, error) {
+	if table == nil {
+		return nil, errNilTable(setName)
+	}
 	// INV-NFT-TX-01: private connection, owned for this transaction only (read-only).
 	conn, errTx := m.readConn()
 	if errTx != nil {
@@ -640,6 +650,9 @@ func (m *NFTManager) GetPortSet(table *nftables.Table, setName string) (*nftable
 // GetOrCreatePortSet creates or gets an existing port set for TCP or UDP
 // Port sets use TypeInetService (uint16) for port numbers
 func (m *NFTManager) GetOrCreatePortSet(table *nftables.Table, setName string) (*nftables.Set, error) {
+	if table == nil {
+		return nil, errNilTable(setName)
+	}
 	release, err := BeginWrite()
 	if err != nil {
 		return nil, err
@@ -900,6 +913,9 @@ func CanonicalCIDRElements(cidrs []string) ([]string, *MergeStats, error) {
 // GetOrCreateConcatSet creates or retrieves a concat set (IP . port) for per-IP port access.
 // The set type is ipv4_addr . inet_service (or ipv6_addr) with timeout flag.
 func (m *NFTManager) GetOrCreateConcatSet(table *nftables.Table, setName string, ipv4 bool) (*nftables.Set, error) {
+	if table == nil {
+		return nil, errNilTable(setName)
+	}
 	release, err := BeginWrite()
 	if err != nil {
 		return nil, err
