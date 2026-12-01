@@ -40,7 +40,7 @@ var ConfigDir = "/etc/nftban"
 
 // RunDir holds the transient runtime records. A package var, like ConfigDir, so
 // the plan-record failure contract is testable without a real /run.
-var RunDir = "/run/nftban"
+var RunDir = nftbanconf.PlanRecordDir
 
 // modeUnknown is returned when the effective mode CANNOT be established.
 // It is never a mode the system runs in -- it is the refusal to guess one.
@@ -786,7 +786,7 @@ func evaluateBlacklist(doc *RulesetDocument) *BlacklistHealth {
 // readEffectiveMode returns the module's EFFECTIVE mode for this transaction.
 //
 // v1.229.7 PR-3A. Prefers the transient plan record published by the shell
-// reconcile root (/run/nftban/module-plan-<module>.env), which carries the
+// reconcile root (/run/nftban-writers/module-plan-<module>.env.<gen>), which carries the
 // single authorised resolution of `auto`. Falls back to the configured mode
 // when no record exists.
 //

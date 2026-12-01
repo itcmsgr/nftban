@@ -34,7 +34,7 @@ The only identifier is a random, stable `install_id` (generated locally at `enab
 - `nftban pro community send-test` — sends **one** payload and prints the server response.
 - `nftban pro community disable` — stops all future sends.
 - `nftban pro community status` — shows enrollment state, id, endpoint, schema version.
-- **No automatic periodic sends occur until explicitly enabled.** From v1.238 the one-time `/install-result` event (DEB and RPM) is sent only when `COMMUNITY_STATS_ENABLED=yes`; by default it carries no identifier (`COMMUNITY_STATS_ANONYMIZE=yes`). **Correction:** RPM installs of v1.218.8 – v1.237.0 sent it on every install without this opt-in, with an identifier derived from `/etc/machine-id` (see the v1.238 release notes).
+- **No automatic periodic sends occur until explicitly enabled.** From v1.239 the DEB and RPM install scriptlets send no `/install-result` event at all (v1.238 sent it only when `COMMUNITY_STATS_ENABLED=yes`, and `COMMUNITY_STATS_ANONYMIZE` applied only to that event and is no longer read). The daily Community v3 report is unchanged. **Correction:** RPM installs of v1.218.8 – v1.237.0 sent it on every install without this opt-in, with an identifier derived from `/etc/machine-id` (see the v1.238 release notes).
 
 ## v3 payload (field-for-field)
 

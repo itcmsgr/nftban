@@ -52,6 +52,14 @@ const (
 // writer.
 const snapshotRetries = 3
 
+// PlanRecordDir holds the convergence generation and the module plan records.
+// v1.239 (SEC-ROOT-PLAN-RECORD-WRITE-FOLLOWS-SYMLINK-IN-NFTBAN-RUN-DIR): the root-only
+// /run/nftban-writers (0700 root:root, tmpfiles), not /run/nftban, which the nftban service
+// account owns and could use to replace a record root acts on. Canonical value of
+// NFTBAN_PLAN_RECORD_DIR / NFTBAN_PLAN_GENERATION_FILE in lib/module_authority.sh.
+// A package var so tests can point it at a temp dir.
+var PlanRecordDir = "/run/nftban-writers"
+
 // ReadEffectiveMode reports the effective mode for a module WITHOUT ever
 // resolving `auto`.
 //

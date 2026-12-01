@@ -491,9 +491,20 @@ nftban_feeds_list() {
             if [[ "$enabled" == "true" && -n "$_fs_json" ]]; then
                 local _fs_short
                 _fs_short=$(_nftban_feeds_refresh_short "$_fs_json" "${feed,,}")
-                if [[ -n "$_fs_short" ]]; then
-                    printf "│      %-52s │\n" "$_fs_short"
+                local _fs_line
+                while IFS= read -r _fs_line; do
+                    if [[ -n "$_fs_line" ]]; then printf "│      %-52s │\n" "$_fs_line"; fi
+                done <<<"$_fs_short"
+            fi
+            # v1.239 (owner 2026-11-29, §1.1c): a not-selected AbuseIPDB row says what to do next.
+            if [[ "$enabled" != "true" && "${feed^^}" == "ABUSEIPDB" ]]; then
+                local _ab_cred=""
+                if [[ -n "$_fs_json" ]]; then
+                    _ab_cred=$(jq -r '.feeds[]? | select(.feed == "abuseipdb") | .credential // empty' <<<"$_fs_json" 2>/dev/null) || _ab_cred=""
                 fi
+                printf "│      %-52s │\n" "API key: ${_ab_cred:-unknown (nftban feeds abuseipdb key status)}"
+                printf "│      %-52s │\n" "→ Ask your server administrator to run"
+                printf "│      %-52s │\n" "  nftban feeds abuseipdb setup."
             fi
         done
 
@@ -1120,6 +1131,69 @@ _nftban_abuseipdb_config() {
     esac
 }
 
+# _nftban_abuseipdb_status_json: the one reader (nftban-core feeds status) for this feed, or "".
+_nftban_abuseipdb_status_json() {
+    _nftban_abuseipdb_core feeds status --feed abuseipdb --json 2>/dev/null || true
+}
+
+# _nftban_abuseipdb_outcome (v1.239, owner 2026-11-29 §1.1c): what setup achieved, from the status
+# reader only. "Active" only when the last successful full sync included the feed (enforced).
+_nftban_abuseipdb_outcome() {
+    local js out=""
+    js=$(_nftban_abuseipdb_status_json)
+    if [[ -n "$js" ]] && command -v jq >/dev/null 2>&1; then
+        out=$(jq -r '
+            def t: if . == null then "unknown" else (.[0:16] | sub("T"; " ")) + " UTC" end;
+            .feeds[0] as $f | .last_full_sync as $s
+            | if $f == null then empty
+              elif $f.enforcement == "enforced" then
+                "✓ AbuseIPDB is active on this server.",
+                "  Accepted:               \($f.provider.accepted // "unknown") of \($f.provider.received // "unknown") addresses in this download",
+                "  Applied at:             \($s.last_ok_at | t) (last successful firewall full sync)",
+                "  Downloads left:         " + (if $f.provider.quota_known then "\($f.provider.quota_remaining // 0) of \($f.provider.quota_limit // 0) (as AbuseIPDB last stated)" else "unknown (AbuseIPDB did not state it)" end),
+                "  Next automatic refresh: \($f.next_update_text // "none")",
+                "No action needed. To check this feed later: nftban feeds abuseipdb status"
+              else
+                "AbuseIPDB is enabled but not active yet: \($f.enforcement_text // $f.state_text // "state unknown")",
+                "Check it: nftban feeds abuseipdb status"
+              end' <<<"$js" 2>/dev/null) || out=""
+    fi
+    if [[ -n "$out" ]]; then
+        printf '%s\n' "$out"
+    else
+        echo "Could not read the feed status to confirm the result. Check it: nftban feeds abuseipdb status"
+    fi
+}
+
+# _nftban_abuseipdb_update (v1.239, owner 2026-11-29 §1.1c): `feeds update ABUSEIPDB` through
+# nftban-core. When the ONLY error is the core's documented deferral of a named feed
+# (cmd/nftban-core/cmd_feeds.go updateOutcome: "<FEED> not refreshed: request deferred (...)";
+# the full sync ran and succeeded) and the status reader shows a current list (fresh or stale,
+# last attempt not failed), it is "not due yet", exit 0. Anything else keeps the core's text and rc.
+_nftban_abuseipdb_update() {
+    local uerr="" urc=0 js next=""
+    { uerr=$(_nftban_abuseipdb_core feeds update "$_NFTBAN_ABUSEIPDB_FEED" 2>&1 1>&3 3>&-); } 3>&1 || urc=$?
+    if (( urc == 0 )); then
+        [[ -z "$uerr" ]] || printf '%s\n' "$uerr" >&2
+        return 0
+    fi
+    if [[ "$uerr" == "Error: ${_NFTBAN_ABUSEIPDB_FEED} not refreshed: request deferred (see: nftban-core feeds status)" ]] \
+        && command -v jq >/dev/null 2>&1; then
+        js=$(_nftban_abuseipdb_status_json)
+        next=$(jq -r '.feeds[0]? // empty
+            | select(.state == "fresh" or .state == "stale")
+            | select(.last_attempt == null or .last_attempt.ok == true)
+            | .next_permitted_retry // empty
+            | (.[0:16] | sub("T"; " ")) + " UTC"' <<<"$js" 2>/dev/null) || next=""
+        if [[ -n "$next" ]]; then
+            echo "AbuseIPDB: not due yet: next request after $next; the current list stays in force."
+            return 0
+        fi
+    fi
+    [[ -z "$uerr" ]] || printf '%s\n' "$uerr" >&2
+    return "$urc"
+}
+
 _nftban_abuseipdb_help() {
     cat <<'HELP'
 nftban feeds abuseipdb <command>   AbuseIPDB blacklist feed (needs your own AbuseIPDB API key)
@@ -1176,8 +1250,15 @@ nftban_feeds_abuseipdb() {
             echo "Step 2: test the key"
             _nftban_abuseipdb_core feeds abuseipdb-test || { echo "The key test failed; the feed was not enabled." >&2; return 1; }
             echo "Step 3: enable"
-            if _nftban_abuseipdb_confirm "Enable the AbuseIPDB feed now (downloads the list, then a full sync)?" "$@"; then
-                nftban_feeds_enable_json "$_NFTBAN_ABUSEIPDB_FEED" false
+            if _nftban_abuseipdb_confirm "Enable AbuseIPDB now? This downloads its IP list and applies it to this server's firewall." "$@"; then
+                local erc=0
+                nftban_feeds_enable_json "$_NFTBAN_ABUSEIPDB_FEED" false || erc=$?
+                echo ""
+                if (( erc != 0 )); then
+                    echo "Enabling AbuseIPDB did not complete. Check it: nftban feeds abuseipdb status" >&2
+                    return "$erc"
+                fi
+                _nftban_abuseipdb_outcome
             else
                 echo "Not enabled. Later: nftban feeds abuseipdb enable"
             fi
@@ -1194,13 +1275,21 @@ nftban_feeds_abuseipdb() {
             fi
             _nftban_abuseipdb_confirm "Disable the AbuseIPDB feed (removes only its contribution)?" "$@" || return 1
             nftban_feeds_disable_json "$_NFTBAN_ABUSEIPDB_FEED" false || return $?
+            # v1.239 (owner 2026-11-29, §1.7): the next command at the moment it is needed
+            local dkst=""
+            dkst=$(_nftban_abuseipdb_core feeds abuseipdb-key status 2>/dev/null) || dkst=""
+            if [[ "$dkst" == *": ok" ]]; then
+                echo "AbuseIPDB feed disabled. Your API key is still saved. To delete it from this server: nftban feeds abuseipdb key remove"
+            else
+                echo "AbuseIPDB feed disabled."
+            fi
             echo "Only AbuseIPDB's contribution is removed; an address banned for another reason (another feed, a manual or module ban) stays."
             ;;
         update)
             if declare -F nftban_require_net_admin_or_exit >/dev/null 2>&1; then
                 nftban_require_net_admin_or_exit
             fi
-            _nftban_abuseipdb_core feeds update "$_NFTBAN_ABUSEIPDB_FEED"
+            _nftban_abuseipdb_update
             ;;
         list)
             _nftban_abuseipdb_list "$@"
@@ -1239,10 +1328,39 @@ nftban_feeds_abuseipdb() {
             shift || true
             case "$ksub" in
                 status) _nftban_abuseipdb_core feeds abuseipdb-key status ;;
-                set) _nftban_abuseipdb_key_set ;;
+                set)
+                    # v1.239 (owner 2026-11-29, §1.1c): over a saved key, say it was replaced
+                    local before="" sout="" src=0
+                    before=$(_nftban_abuseipdb_core feeds abuseipdb-key status 2>/dev/null) || before=""
+                    if [[ "$before" != *": ok" ]]; then
+                        _nftban_abuseipdb_key_set
+                        return $?
+                    fi
+                    sout=$(_nftban_abuseipdb_key_set) || src=$?
+                    if (( src != 0 )); then
+                        [[ -z "$sout" ]] || printf '%s\n' "$sout"
+                        return "$src"
+                    fi
+                    echo "Replaced the saved API key (neither key is shown)."
+                    echo "Check that AbuseIPDB accepts the new key: nftban feeds abuseipdb test"
+                    ;;
                 remove)
+                    # v1.239 (owner correction 2026-11-29, §1.7): with the feed enabled, refuse
+                    # BEFORE anything is deleted (the non-destructive choice; --yes does not override).
+                    local fen="" rout="" rrc=0
+                    fen=$(nftban_feeds_get_property "$_NFTBAN_ABUSEIPDB_FEED" "ENABLED" 2>/dev/null) || fen=""
+                    if [[ "$fen" == "true" ]]; then
+                        echo "The AbuseIPDB feed is enabled; the API key was not removed." >&2
+                        echo "Disable the feed first: nftban feeds abuseipdb disable" >&2
+                        return 1
+                    fi
                     _nftban_abuseipdb_confirm "Remove the stored AbuseIPDB API key?" "$@" || return 1
-                    _nftban_abuseipdb_core feeds abuseipdb-key remove
+                    rout=$(_nftban_abuseipdb_core feeds abuseipdb-key remove) || rrc=$?
+                    if (( rrc != 0 )); then
+                        [[ -z "$rout" ]] || printf '%s\n' "$rout"
+                        return "$rrc"
+                    fi
+                    echo "API key removed from this server."
                     ;;
                 *) echo "usage: nftban feeds abuseipdb key <set|status|remove>" >&2; return 1 ;;
             esac
@@ -1599,10 +1717,17 @@ _nftban_feeds_status_json() {
 }
 
 # _nftban_feeds_refresh_short <json> <feed_lower>: "last MM-DD HH:MM - next MM-DD HH:MM UTC"
+# v1.239 (owner 2026-11-29, §1.1c): while a minimum interval or back-off holds the next request,
+# two lines "last <t> · next allowed request <t>" / "scheduled <t> UTC" (a fresh feed is not
+# labelled "deferred"). Times are the reader's, never computed here.
 _nftban_feeds_refresh_short() {
     jq -r --arg f "$2" '.feeds[]? | select(.feed == $f)
         | def t: if . == null then "never" else (.[5:16] | sub("T"; " ")) end;
-        "last \(.last_success_at | t) - next \(if .next_update_at then (.next_update_at | t) else "none" end) UTC\(if .next_permitted_retry then " (deferred)" else "" end)"' \
+        if .next_permitted_retry then
+            "last \(.last_success_at | t) · next allowed request \(.next_permitted_retry | t)\nscheduled \(if .next_update_at then "\(.next_update_at | t) UTC" else "none" end)"
+        else
+            "last \(.last_success_at | t) - next \(if .next_update_at then (.next_update_at | t) else "none" end) UTC"
+        end' \
         <<<"$1" 2>/dev/null || true
 }
 
