@@ -62,15 +62,13 @@ out=$(PATH="$W/bin:$PATH" NFTBAN_CONFIG_DIR="$W/etc" NFTBAN_RUN_DIR="$W/run" NFT
       NFTBAN_PORTAL_ENABLED=true NFTBAN_PORTAL_API_KEY="placeholder" NFTBAN_PORTAL_URL="https://portal.example.invalid/api" \
       bash -c 'log_info(){ :; }; log_warn(){ echo "WARN $*"; }; source "$1"; set +e; METRICS_CACHE="$W/metrics.cache"; export_portal; echo "RC=$?"' _ \
       "$LIB/exporters/nftban_unified_exporter_export.sh" 2>&1)
-if [[ -s "$W/payload" ]] && jq -e . "$W/payload" >/dev/null 2>&1; then ok "payload is valid JSON"; else no "payload not valid JSON" "$(head -c 300 "$W/payload" 2>/dev/null) $out"; fi
-P="$W/payload"
-[[ "$(jq -r '[.metrics[] | select(.name=="nftban_daemon_up")][0].ts' "$P" 2>/dev/null)" == "null" ]] && ok "metric without timestamp -> ts null (was \"ts\":})" || no "ts handling"
-[[ "$(jq -r '[.metrics[] | select(.name=="nftban_bans_total")][0].value' "$P" 2>/dev/null)" == "42" ]] && ok "numeric metric kept" || no "numeric metric"
-[[ "$(jq -r '[.metrics[] | select(.name|test("version.info$"))] | length' "$P" 2>/dev/null)" == "0" ]] && ok "string metric skipped" || no "string metric present"
-st(){ jq -r --arg m "$1" '.modules[] | select(.name==$m) | .status' "$P" 2>/dev/null; }
-[[ "$(st ddos)" == "1" ]] && ok "ddos enabled in config -> status 1 (was always 0)" || no "ddos status $(st ddos)"
-[[ "$(st portscan)" == "0" ]] && ok "portscan .local false overrides base true -> 0" || no "portscan status $(st portscan)"
-[[ "$(st watchdog)" == "null" ]] && ok "unresolvable module (watchdog) -> null, not 0" || no "watchdog status $(st watchdog)"
+# v1.239 BUG-PRIVACY-EXPORT-PORTAL-SENDS-RAW-MACHINE-ID-HOSTNAME-IP: the portal sender is retired
+# (it sent raw host identifiers to an endpoint that does not exist). Enabled => nothing is sent.
+if [[ ! -s "$W/payload" && "$out" == *"export retired in v1.239"* && "$out" == *"RC=1"* ]]; then
+    ok "portal export retired in v1.239: no request, no payload; NFTBAN_PORTAL_ENABLED not applied"
+else
+    no "portal export still sends" "$(head -c 200 "$W/payload" 2>/dev/null) $out"
+fi
 
 echo "=== G: geoip config show ==="
 printf 'GEOIP_PROVIDER="dbip"\n' > "$W/etc/conf.d/geoip/main.conf"

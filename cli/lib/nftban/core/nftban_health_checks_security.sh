@@ -851,7 +851,7 @@ EOF
                 # session port. Remove from BOTH sets (parity). v1.145 PR-B:
                 # conservative removal; apply-verification hardening = PR-C.
                 if [[ -n "$old_ssh_port" ]] && [[ "$_add_ok" == "true" ]]; then
-                    local _active_ssh_port="${SSH_CLIENT##* }" _old_listener=0 _u
+                    local _active_ssh_port="${SSH_CLIENT:-}"; _active_ssh_port="${_active_ssh_port##* }"; local _old_listener=0 _u
                     for _u in "${ssh_ports_union[@]}"; do
                         if [[ "$_u" == "$old_ssh_port" ]]; then _old_listener=1; break; fi
                     done

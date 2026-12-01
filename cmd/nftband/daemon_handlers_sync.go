@@ -90,6 +90,14 @@ func recordFullSync(feedsDir string, resp SocketResponse, now time.Time) {
 	newly, err := feeds.WriteSync(feedsDir, rec)
 	if err != nil {
 		log.Printf("[SYNC] feeds: could not write the full-sync record: %v", err)
+		// v1.239: leave a note so `feeds status` does not present the previous record as this sync.
+		if nerr := feeds.WriteSyncUnsaved(feedsDir, rec, err); nerr != nil {
+			log.Printf("[SYNC] feeds: could not write the unsaved-record note either: %v", nerr)
+		}
+	} else if prev, removed, cerr := feeds.ClearSyncUnsaved(feedsDir); cerr != nil {
+		log.Printf("[SYNC] feeds: full-sync record saved; could not remove %s: %v", feeds.SyncUnsavedName, cerr)
+	} else if removed {
+		log.Printf("[SYNC] feeds: full-sync record saved again (recovered; the last failed write was for the sync at %s)", prev.At.Format(time.RFC3339))
 	}
 	for _, f := range newly {
 		if rec.OK {

@@ -1,0 +1,8 @@
+[1795960801] unbound[1234:0] info: 192.0.2.20 www.example.com. A IN
+[1795960802] unbound[1234:0] info: 192.0.2.21 mail.example.net. MX IN
+[1795960803] unbound[1234:0] info: 2001:db8::21 v6.example.org. AAAA IN
+[1795960804] unbound[1234:0] info: start of service (unbound 1.19.0).
+[1795960805] unbound[1234:0] info: 192.0.2.22 truncated.example.com.
+[1795960806] unbound[1234:0] error: could not open logfile /var/log/unbound/unbound.log: Permission denied
+Nov 30 10:00:07 unbound[1234:0] info: 192.0.2.23 _acme-challenge.www.example.com. TXT IN
+Nov 30 10:00:08 resolver1 unbound: [1234:0] info: 192.0.2.24 3f2a.t.example.com. TXT IN
