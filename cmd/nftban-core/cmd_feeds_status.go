@@ -124,6 +124,17 @@ type syncView struct {
 	FeedsSkipped bool       `json:"feeds_skipped,omitempty"`
 	Recorded     bool       `json:"recorded"`
 	Error        string     `json:"error,omitempty"`
+	// v1.239: a later sync whose record could not be written (the daemon's note), newer than
+	// the record above; nil otherwise.
+	Unsaved *feeds.SyncUnsaved `json:"unsaved_record,omitempty"`
+}
+
+// syncUnsavedText is the operator line for a sync whose record could not be written.
+func syncUnsavedText(u *feeds.SyncUnsaved) string {
+	if u.SyncOK {
+		return "Feed sync completed. NFTBan could not save its status record."
+	}
+	return "Feed sync did not complete (" + u.Effect + ": " + u.Reason + "). NFTBan could not save its status record."
 }
 
 type feedsStatusReport struct {
@@ -174,6 +185,11 @@ func buildFeedsStatus(configDir, dataDir string, master bool, configs []FeedConf
 		if errors.Is(serr, fs.ErrPermission) {
 			rep.LastFullSync.Error = recordNeedsRoot
 		}
+	}
+	// v1.239: shown only when the note is newer than the saved record (both facts known: the
+	// sync's outcome and the failed write). An unreadable note adds nothing.
+	if u, uok, uerr := feeds.ReadSyncUnsaved(feedsDir); uerr == nil && uok && (!sok || u.At.After(srec.At)) {
+		rep.LastFullSync.Unsaved = &u
 	}
 
 	sort.Slice(configs, func(i, j int) bool { return configs[i].Name < configs[j].Name })
@@ -385,6 +401,9 @@ func feedsAttention(rep feedsStatusReport) []attentionItem {
 		}
 		add("feeds_sync_failed", "", fmt.Sprintf("last full sync failed at %s (%s: %s); last successful full sync %s", at, s.Effect, s.Reason, last))
 	}
+	if u := s.Unsaved; u != nil {
+		add("feeds_sync_record_unsaved", "", fmt.Sprintf("%s Record: %s (sync at %s; %s)", syncUnsavedText(u), u.Record, u.At.Format("2006-01-02 15:04 UTC"), u.Error))
+	}
 	return out
 }
 
@@ -526,6 +545,11 @@ func printFeedsStatus(rep feedsStatusReport, all bool) {
 		fmt.Println()
 	}
 	s := rep.LastFullSync
+	if u := s.Unsaved; u != nil {
+		fmt.Println(syncUnsavedText(u))
+		fmt.Printf("  Record: %s (sync at %s; %s)\n", u.Record, fmtTime(&u.At, now), u.Error)
+		fmt.Print("  Last saved record — ")
+	}
 	switch {
 	case s.Error != "":
 		fmt.Printf("Last full sync: unreadable record (%s)\n", s.Error)

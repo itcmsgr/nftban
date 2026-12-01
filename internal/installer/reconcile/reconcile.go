@@ -96,7 +96,7 @@ const DefaultLockTimeout = 20 * time.Second
 
 // GenerationPath is the canonical convergence generation counter. ⛔ tmpfs; its
 // ABSOLUTE value is forensic only — see Event.ObservedGenerationPre.
-const GenerationPath = "/run/nftban/convergence-generation"
+const GenerationPath = "/run/nftban-writers/convergence-generation"
 
 // bootIDPath identifies the boot the (tmpfs) generation counter belongs to.
 const bootIDPath = "/proc/sys/kernel/random/boot_id"
