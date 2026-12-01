@@ -194,16 +194,36 @@ nftban_tunnel_compute_signals() {
         n = split(qname, parts, ".")
         # Remove trailing empty element from FQDN with trailing dot
         if (parts[n] == "") n--
-        # Depth = labels minus domain.tld (2)
-        depth = n - 2
+
+        # v1.239 BUG-TUNNEL-PARSERS-NEVER-REPORT-NXDOMAIN (FP guard): a name that STARTS
+        # with a reversed IP address is a DNSBL lookup (RFC 5782: 4 decimal labels for
+        # IPv4, 32 single-nibble labels for IPv6, then the list zone) or a reverse-DNS
+        # lookup (in-addr.arpa / ip6.arpa, same layout). Those labels carry one looked-up
+        # address, not subdomain payload, so they add neither depth nor entropy. The
+        # query itself still counts (volume, TXT, NXDOMAIN). Without this, an IPv6 RBL
+        # client (32 labels deep, mostly NXDOMAIN, TXT reason lookups) scores High once
+        # NXDOMAIN is reported. Only a LEADING address followed by a non-address label is
+        # left out. IPv6 is tested first: a nibble name may start with 4 digit nibbles.
+        skip = 0
+        if (n >= 34 && parts[33] !~ /^[0-9A-Fa-f]$/) {
+            skip = 32
+            for (i = 1; i <= 32; i++) if (parts[i] !~ /^[0-9A-Fa-f]$/) { skip = 0; break }
+        }
+        if (skip == 0 && n >= 6 && parts[5] !~ /^[0-9]+$/) {
+            skip = 4
+            for (i = 1; i <= 4; i++) if (parts[i] !~ /^[0-9]+$/ || length(parts[i]) > 3 || parts[i] + 0 > 255) { skip = 0; break }
+        }
+
+        # Depth = labels minus domain.tld (2), a leading reversed address counted as none
+        depth = n - skip - 2
         if (depth < 0) depth = 0
         if (depth > max_depth) max_depth = depth
 
         # Signal 1: Label entropy (computed on subdomain labels only)
-        # Concatenate labels except last 2
-        if (n > 2) {
+        # Concatenate labels except last 2 (and except a leading reversed address)
+        if (n - skip > 2) {
             payload = ""
-            for (i = 1; i <= n - 2; i++) {
+            for (i = skip + 1; i <= n - 2; i++) {
                 payload = payload parts[i]
             }
             # Shannon entropy of payload
@@ -561,7 +581,24 @@ nftban_tunnel_scan() {
     trap 'rm -rf "$tmp_dir"' RETURN
 
     local all_records="${tmp_dir}/all_records.txt"
-    nftban_tunnel_parse_dns_logs "$TUNNEL_DNS_TYPE" "$TUNNEL_DNS_LOG_PATH" "$since_ts" > "$all_records" 2>"${tmp_dir}/parse.err" || true
+    # v1.239 BUG-TUNNEL-MISSING-LOG-REPORTED-AS-ZERO-QUERIES: a log that cannot be read is
+    # an ERROR of the scan (output — also with --quiet —, tunnel log, rc 1), never
+    # "0 queries". A readable log with no queries in the window stays a true 0.
+    local parse_rc=0
+    nftban_tunnel_parse_dns_logs "$TUNNEL_DNS_TYPE" "$TUNNEL_DNS_LOG_PATH" "$since_ts" > "$all_records" 2>"${tmp_dir}/parse.err" || parse_rc=$?
+    if [[ "$parse_rc" -ne 0 ]]; then
+        local _reason
+        if [[ "$TUNNEL_DNS_LOG_PATH" == "journalctl" ]]; then _reason="journal read failed, rc=$parse_rc"
+        elif [[ ! -e "$TUNNEL_DNS_LOG_PATH" ]]; then _reason="not found"
+        elif [[ ! -f "$TUNNEL_DNS_LOG_PATH" ]]; then _reason="not a regular file"
+        elif [[ ! -r "$TUNNEL_DNS_LOG_PATH" ]]; then _reason="not readable"
+        else _reason="parser failed, rc=$parse_rc"
+        fi
+        local _umsg="DNS log unavailable: ${TUNNEL_DNS_LOG_PATH} (${_reason})"
+        echo "ERROR: ${_umsg}" >&2
+        echo "$ts_human|ERROR|${_umsg}" >> "$log_file" 2>/dev/null || true
+        return 1
+    fi
     # v1.235: lines whose timestamp could not be read are left out of the window and
     # reported here, never silently counted or silently dropped.
     local _unparsed
@@ -569,6 +606,15 @@ nftban_tunnel_scan() {
     if [[ -n "$_unparsed" ]]; then
         [[ "$quiet" == "false" ]] && echo "WARNING: ${_unparsed#UNPARSED }" >&2
         echo "$ts_human|WARN|${_unparsed#UNPARSED }" >> "$log_file" 2>/dev/null || true
+    fi
+    # v1.239 BUG-TUNNEL-PARSERS-NEVER-REPORT-NXDOMAIN: where the log has no response
+    # code, every query is scored as NOERROR — say so instead of implying "no NXDOMAIN".
+    local _rcna
+    _rcna=$(grep -m1 '^RCODE_UNAVAILABLE ' "${tmp_dir}/parse.err" 2>/dev/null || true)
+    if [[ -n "$_rcna" ]]; then
+        local _nmsg="NXDOMAIN signal unavailable for ${TUNNEL_DNS_TYPE} logs: ${_rcna#RCODE_UNAVAILABLE } (queries scored as NOERROR)"
+        [[ "$quiet" == "false" ]] && echo "NOTE: ${_nmsg}"
+        echo "$ts_human|WARN|${_nmsg}" >> "$log_file" 2>/dev/null || true
     fi
 
     local total_records
