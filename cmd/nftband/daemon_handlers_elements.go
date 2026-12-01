@@ -187,6 +187,22 @@ func (d *Daemon) handleApplyRulesetRequest(params map[string]any) SocketResponse
 		return SocketResponse{Success: false, Error: "file path must be within " + dataDir + "/, " + configDir + "/, or " + runDir + "/"}
 	}
 
+	// v1.239: the path check alone let a non-root user who can write a file under these
+	// directories have it loaded as root. Require a root-owned file and parent chain that no
+	// group/other can write, without following symlinks (daemon_apply_ruleset_owner.go).
+	allowedRoot, runRoot := configDir, false
+	switch {
+	case strings.HasPrefix(absPath, configDir+"/"):
+	case strings.HasPrefix(absPath, dataDir+"/"):
+		allowedRoot = dataDir
+	default:
+		allowedRoot, runRoot = runDir, true
+	}
+	if verr := verifyApplyRulesetFile(absPath, allowedRoot, runRoot); verr != nil {
+		log.Printf("[APPLY_RULESET] REFUSED: %v", verr)
+		return SocketResponse{Success: false, Error: "refused: ruleset file is not root-controlled: " + verr.Error()}
+	}
+
 	// P1S-A — RETIRE THE ENFORCEMENT-SET ELEMENT-ADD FALLBACK (v1.231.0).
 	//
 	// apply_ruleset hands a file to `nft -f` and was restricted BY PATH ONLY. A

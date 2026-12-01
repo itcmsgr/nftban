@@ -330,7 +330,7 @@ nftban_ddos_reconcile() {
     # The old `if [[ -d ... ]]` had no else, so a missing runtime directory was a
     # silent no-op. Creating the directory we own is not inventing a plan; the
     # root still resolves, this only makes the resolved decision observable.
-    local _dir="${NFTBAN_PLAN_RECORD_DIR:-/run/nftban}"
+    local _dir="${NFTBAN_PLAN_RECORD_DIR:-/run/nftban-writers}"
     # ⛔ DO NOT create the canonical runtime directory here. /run/nftban is owned
     # by systemd-tmpfiles (see /usr/lib/tmpfiles.d/nftban.conf) and must carry
     # its declared ownership: the daemon's socket lives there. An earlier
@@ -761,7 +761,7 @@ nftban_ddos_apply() {
 #
 # THE TRANSACTION is the one PortScan proved (lib/module_txn.sh,
 # nftban_module_txn): the same canonical lock, the same runtime record
-# (/run/nftban/module-txn-ddos.env), the same outcome derivation and rc table
+# (/run/nftban-writers/module-txn-ddos.env; /run/nftban before v1.239), the same outcome derivation and rc table
 #   CONVERGED 0 · FAILED_ROLLED_BACK 1 · DEGRADED 3 · PENDING_TIMED_OUT 4
 #   REFUSED 7 (convergence lock busy) or 5 (another precondition)
 # and exactly one terminal NFTBAN_OUTCOME line. What is DDoS-specific is below:
