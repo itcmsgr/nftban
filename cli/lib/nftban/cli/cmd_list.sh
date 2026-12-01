@@ -92,26 +92,100 @@ parse_nft_set() {
         done || true
 }
 
-parse_nft_set_full() {
-    # Parse nft set output and extract full entries (IP + timeout + expires)
-    # For JSON output that needs structured metadata fields
-    # Args: $1 = nft output
-    # Output: pipe-delimited "ip|timeout|expires" per line
-    local output="$1"
+# =============================================================================
+# BAN EXPIRY for the per-IP ban sets (blacklist_manual_ipv4/ipv6) (v1.239)
+# =============================================================================
+# Read ONLY from the kernel element: `nft -j list set` gives a timed element as
+# {"elem": {"val": IP, "timeout": S, "expires": S}} and a permanent one as the bare "IP"
+# string (the shape cmd_search.sh reads too). The interval sets (feeds/geoban) carry no
+# per-IP time and are listed without one.
 
-    echo "$output" | \
-        tr '\n' ' ' | \
-        sed -n 's/.*elements = { *\([^}]*\).*/\1/p' | \
-        tr ',' '\n' | \
-        sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | \
-        grep -v '^$' | \
-        while IFS= read -r entry; do
-            local ip_only="${entry%% *}"
-            local timeout_val="" expires_val=""
-            [[ "$entry" =~ timeout[[:space:]]+([^[:space:]]+) ]] && timeout_val="${BASH_REMATCH[1]}"
-            [[ "$entry" =~ expires[[:space:]]+([^[:space:]]+) ]] && expires_val="${BASH_REMATCH[1]}"
-            echo "${ip_only}|${timeout_val:-permanent}|${expires_val:-never}"
-        done || true
+# The formatters below set a variable instead of printing, so the per-row table/JSON loop
+# runs without a subshell per address.
+
+# _list_fmt_duration <seconds> -> _LIST_DUR = "1h", "59m59s", "2d3h" (the nft style).
+_list_fmt_duration() {
+    local s="$1"
+    _LIST_DUR=""
+    [[ "$s" =~ ^[0-9]+$ ]] || { _LIST_DUR="?"; return 0; }
+    if (( s >= 86400 )); then _LIST_DUR+="$((s / 86400))d"; s=$((s % 86400)); fi
+    if (( s >= 3600 )); then _LIST_DUR+="$((s / 3600))h"; s=$((s % 3600)); fi
+    if (( s >= 60 )); then _LIST_DUR+="$((s / 60))m"; s=$((s % 60)); fi
+    if (( s > 0 )) || [[ -z "$_LIST_DUR" ]]; then _LIST_DUR+="${s}s"; fi
+    return 0
+}
+
+# _list_add_ban_set <table> <set> <ipv4|ipv6> <now>
+# Adds the set's addresses to the caller's all_ips and their ban window to ban_win:
+#   "permanent" | "timed|TIMEOUT|EXPIRES_IN|EXPIRES_AT_UTC_ISO" | "unknown" (jq missing or
+#   the JSON not parseable: the addresses come from the text form, the window is not
+#   known). An unreadable set adds nothing (as before).
+_list_add_ban_set() {
+    local table="$1" set="$2" ver="$3" now="$4" js rows ip tmo exp iso
+    js=$(timeout 10s nft -j list set "$table" "$set" 2>/dev/null) || return 0
+    if command -v jq >/dev/null 2>&1 && rows=$(jq -r --argjson now "$now" '
+            .nftables[]? | (.set? // empty) | .elem[]?
+            | if type == "string" then {v: ., t: "", e: ""}
+              elif (.elem.val? | type) == "string" then {v: .elem.val, t: (.elem.timeout // ""), e: (.elem.expires // "")}
+              else empty end
+            | [.v, (.t | tostring), (.e | tostring), (if (.e | type) == "number" then ($now + .e | todate) else "" end)]
+            | @tsv' <<< "$js" 2>/dev/null); then
+        while IFS=$'\t' read -r ip tmo exp iso; do
+            [[ -n "$ip" ]] || continue
+            all_ips["$ip"]="blacklist:$ver"
+            if [[ "$tmo" =~ ^[0-9]+$ ]] && (( tmo > 0 )); then
+                ban_win["$ip"]="timed|${tmo}|${exp}|${iso}"
+            else
+                ban_win["$ip"]="permanent"
+            fi
+        done <<< "$rows"
+        return 0
+    fi
+    while IFS= read -r ip; do
+        [[ -n "$ip" ]] || continue
+        all_ips["$ip"]="blacklist:$ver"; ban_win["$ip"]="unknown"
+    done < <(parse_nft_set "$(timeout 10s nft list set "$table" "$set" 2>/dev/null)" "$set")
+    return 0
+}
+
+# _list_expiry_text <window> <now> -> _LIST_EXP = the Expires column of the text table.
+_list_expiry_text() {
+    local w="$1" now="$2" tmo exp at
+    case "$w" in
+        permanent) _LIST_EXP="never" ;;
+        timed\|*)
+            IFS='|' read -r _ tmo exp _ <<< "$w"
+            if [[ "$exp" =~ ^[0-9]+$ ]]; then
+                printf -v at '%(%Y-%m-%d %H:%M:%S %Z)T' "$((now + exp))"
+                _list_fmt_duration "$exp"
+                _LIST_EXP="$at (in $_LIST_DUR)"
+            else
+                _list_fmt_duration "$tmo"
+                _LIST_EXP="unknown (timeout $_LIST_DUR)"
+            fi
+            ;;
+        unknown) _LIST_EXP="unknown" ;;
+        *) _LIST_EXP="-" ;;
+    esac
+    return 0
+}
+
+# _list_expiry_json <window> -> _LIST_EXPJ = the expiry fields of one --json entry
+# (null = not known, or not a per-IP ban set entry; expires_at null with permanent true =
+# the ban never expires).
+_list_expiry_json() {
+    local w="$1" tmo exp iso
+    case "$w" in
+        permanent) _LIST_EXPJ='"permanent": true, "expires_at": null, "expires_in_seconds": null, "timeout_seconds": null' ;;
+        timed\|*)
+            IFS='|' read -r _ tmo exp iso <<< "$w"
+            [[ "$exp" =~ ^[0-9]+$ ]] || exp="null"
+            if [[ -n "$iso" ]]; then iso="\"$iso\""; else iso="null"; fi
+            _LIST_EXPJ="\"permanent\": false, \"expires_at\": $iso, \"expires_in_seconds\": $exp, \"timeout_seconds\": $tmo"
+            ;;
+        *) _LIST_EXPJ='"permanent": null, "expires_at": null, "expires_in_seconds": null, "timeout_seconds": null' ;;
+    esac
+    return 0
 }
 
 # =============================================================================
@@ -168,21 +242,18 @@ nftban_cmd_list() {
 
     # Collect IPs from sets
     declare -A all_ips=()
+    # v1.239: ban window per address of the per-IP ban sets (see _list_add_ban_set)
+    declare -A ban_win=()
     # shellcheck disable=SC2034  # Reserved for pagination
     local ip_count=0
+    local now
+    now=$(date +%s)
 
     if [[ "$list_type" == "banned" || "$list_type" == "all" ]]; then
-        # v1.33.0: Hash sets first (manual/auto-detect, O(1))
-        if timeout 10s nft list set "${NFTBAN_TABLE_IPV4}" blacklist_manual_ipv4 &>/dev/null; then
-            while IFS= read -r ip; do
-                [[ -n "$ip" ]] && all_ips["$ip"]="blacklist:ipv4"
-            done < <(parse_nft_set "$(timeout 10s nft list set "${NFTBAN_TABLE_IPV4}" blacklist_manual_ipv4 2>/dev/null)" "blacklist_manual_ipv4")
-        fi
-        if timeout 10s nft list set "${NFTBAN_TABLE_IPV6}" blacklist_manual_ipv6 &>/dev/null; then
-            while IFS= read -r ip; do
-                [[ -n "$ip" ]] && all_ips["$ip"]="blacklist:ipv6"
-            done < <(parse_nft_set "$(timeout 10s nft list set "${NFTBAN_TABLE_IPV6}" blacklist_manual_ipv6 2>/dev/null)" "blacklist_manual_ipv6")
-        fi
+        # v1.33.0: Hash sets first (manual/auto-detect, O(1)); v1.239: read as JSON so
+        # each address keeps its own timeout/expires.
+        _list_add_ban_set "${NFTBAN_TABLE_IPV4}" blacklist_manual_ipv4 ipv4 "$now"
+        _list_add_ban_set "${NFTBAN_TABLE_IPV6}" blacklist_manual_ipv6 ipv6 "$now"
 
         # Interval sets (feeds/geoban, CIDR aggregation)
         if timeout 10s nft list set "${NFTBAN_TABLE_IPV4}" blacklist_ipv4 &>/dev/null; then
@@ -236,8 +307,13 @@ nftban_cmd_list() {
                     echo ","
                 fi
 
+                # v1.239: expiry of a per-IP ban set entry (null fields otherwise)
+                local win=""
+                [[ "$set_name" == "blacklist" ]] && win="${ban_win[$ip]:-}"
+
                 # v1.24.0: Output structured IP field (ip only, no embedded metadata)
-                echo -n "    {\"ip\": \"$ip\", \"set\": \"$set_name\", \"version\": \"$ip_version\"}"
+                _list_expiry_json "$win"
+                echo -n "    {\"ip\": \"$ip\", \"set\": \"$set_name\", \"version\": \"$ip_version\", $_LIST_EXPJ}"
             done
         fi
 
@@ -299,7 +375,7 @@ nftban_cmd_list() {
         echo "   IPv4: $ipv4_count | IPv6: $ipv6_count"
         echo ""
         echo "────────────────────────────────────────────────────────────────────"
-        printf "  %-42s %-12s %-8s\n" "IP Address" "Type" "Version"
+        printf "  %-42s %-12s %-8s %s\n" "IP Address" "Type" "Version" "Expires"
         echo "────────────────────────────────────────────────────────────────────"
 
         # Safe array iteration compatible with set -u
@@ -330,7 +406,12 @@ nftban_cmd_list() {
                 if (( ${#ip_disp} > _ipcol_w )); then
                     ip_disp="${ip_disp:0:_ipcol_w-3}..."
                 fi
-                printf "  %s %-40s %-12s %-8s\n" "$icon" "$ip_disp" "$set_name" "$ip_version"
+                # v1.239: Expires = "never" (permanent), local time + time left (timed),
+                # "-" for an entry with no per-IP time (feed/geoban range, whitelist).
+                local win=""
+                [[ "$set_name" == "blacklist" ]] && win="${ban_win[$ip]:-}"
+                _list_expiry_text "$win" "$now"
+                printf "  %s %-40s %-12s %-8s %s\n" "$icon" "$ip_disp" "$set_name" "$ip_version" "$_LIST_EXP"
             done
         else
             echo ""
@@ -394,6 +475,14 @@ TYPES:
 OPTIONS:
   --json, -j    Output in JSON format
   --help, -h    Show this help message
+
+EXPIRES (banned IPs of the manual/auto-detect sets, read from the kernel):
+  never                          Permanent ban
+  <local time> (in <time left>)  Timed ban: when it ends
+  -                              Feed/geoban range or whitelist: no per-IP time
+  --json adds per IP: permanent, expires_at (UTC, null when permanent),
+  expires_in_seconds, timeout_seconds. 'nftban search <IP>' also shows
+  when the ban started and its source.
 
 EXAMPLES:
   nftban list                    # List all banned IPs

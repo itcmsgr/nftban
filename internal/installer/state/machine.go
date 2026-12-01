@@ -50,7 +50,7 @@ package state
 //
 // ⛔ WHY ALLOWING (1) IS SAFE — THE EVIDENCE IS NOT THE REBUILD'S OWN OUTPUT.
 // The effective convergence generation is INDEPENDENT of anything the rebuild
-// reports about itself. /run/nftban/convergence-generation advances only via
+// reports about itself. /run/nftban-writers/convergence-generation advances only via
 // nftban_plan_txn_commit (cli/lib/nftban/lib/module_authority.sh, documented there
 // as "THE ONLY PLACE THE GENERATION EVER ADVANCES"), and cli/lib/nftban/cli/
 // cmd_firewall.sh structurally refuses to reach that commit from any disposition

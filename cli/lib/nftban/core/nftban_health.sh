@@ -173,6 +173,16 @@ fi
 # INSTALLATION VERIFICATION
 # =============================================================================
 
+# _nftban_health_fmt_age <seconds> — "3d 4h", "2h 5min", "7min", "40s".
+_nftban_health_fmt_age() {
+    local s="${1:-0}"
+    if (( s >= 86400 )); then printf '%dd %dh' $((s / 86400)) $((s % 86400 / 3600))
+    elif (( s >= 3600 )); then printf '%dh %dmin' $((s / 3600)) $((s % 3600 / 60))
+    elif (( s >= 60 )); then printf '%dmin' $((s / 60))
+    else printf '%ds' "$s"
+    fi
+}
+
 nftban_health_verify_installation() {
     # Comprehensive installation verification
     # Returns: 0=COMPLETE, 1=INCOMPLETE (warnings), 2=BROKEN (errors)
@@ -216,8 +226,20 @@ nftban_health_verify_installation() {
 
     local timer_ok=0
     local timer_missing=0
+    # v1.239 BUG-HEALTH-REQUIRED-TIMERS-CHECKS-UNIT-STATE-ONLY: an active timer
+    # proves nothing about its work. For each timer counted OK below, the
+    # service it triggers (the timer's own Unit=) is read once: last result and
+    # last start. Stale bound = 3x the timer's own interval (OnUnitActiveSec /
+    # OnUnitInactiveSec, or next elapse - last trigger for OnCalendar timers).
+    # Unreadable state is UNKNOWN, never OK. Findings go to work_warnings (rc 1).
+    local -a work_warnings=()
+    local timer_counted=0 t_show="" s_show="" line="" t_unit="" t_span="" t_next="" t_last=""
+    local s_load="" s_active="" s_result="" s_status="" s_start=""
+    local every_s="" now_s="" start_s="" age_s="" next_s="" last_s=""
+    local re_span='OnUnit(Active|Inactive)USec=([^;]+);'
 
     for timer in "${required_timers[@]}"; do
+        timer_counted=0
         if systemctl list-unit-files "$timer" --no-legend 2>/dev/null | grep -q "^$timer"; then
             # HLT-04: a failed-but-enabled unit must NOT pass as OK. Check
             # is-failed FIRST so a failed timer is recorded as broken (status=2),
@@ -229,9 +251,11 @@ nftban_health_verify_installation() {
             elif systemctl is-active --quiet "$timer" 2>/dev/null; then
                 printf "  ✔ %-30s ACTIVE\n" "$timer"
                 timer_ok=$((timer_ok + 1))
+                timer_counted=1
             elif systemctl is-enabled --quiet "$timer" 2>/dev/null; then
                 printf "  ⚠ %-30s ENABLED (stopped)\n" "$timer"
                 timer_ok=$((timer_ok + 1))
+                timer_counted=1
             else
                 printf "  ✖ %-30s DISABLED\n" "$timer"
                 missing_required+=("Timer: $timer (${timer_desc[$timer]})")
@@ -242,10 +266,102 @@ nftban_health_verify_installation() {
             missing_required+=("Timer: $timer (${timer_desc[$timer]})")
             timer_missing=$((timer_missing + 1))
         fi
+        [[ $timer_counted -eq 1 ]] || continue
+
+        # ── The work behind the timer (one show per unit) ──
+        t_unit="" t_span="" t_next="" t_last="" s_load="" s_active="" s_result="" s_status="" s_start=""
+        t_show=$(LC_ALL=C TZ=UTC systemctl show "$timer" -p Unit -p TimersMonotonic \
+            -p NextElapseUSecRealtime -p LastTriggerUSec 2>/dev/null) || t_show=""
+        while IFS= read -r line; do
+            case "$line" in
+                Unit=*) t_unit="${line#Unit=}" ;;
+                NextElapseUSecRealtime=*) t_next="${line#NextElapseUSecRealtime=}" ;;
+                LastTriggerUSec=*) t_last="${line#LastTriggerUSec=}" ;;
+                TimersMonotonic=*)
+                    if [[ "$line" =~ $re_span ]]; then
+                        t_span="${BASH_REMATCH[2]}"
+                    fi ;;
+            esac
+        done <<< "$t_show"
+        if [[ -n "$t_unit" ]]; then
+            s_show=$(LC_ALL=C TZ=UTC systemctl show "$t_unit" -p LoadState -p ActiveState \
+                -p Result -p ExecMainStatus -p ExecMainStartTimestamp 2>/dev/null) || s_show=""
+            while IFS= read -r line; do
+                case "$line" in
+                    LoadState=*) s_load="${line#LoadState=}" ;;
+                    ActiveState=*) s_active="${line#ActiveState=}" ;;
+                    Result=*) s_result="${line#Result=}" ;;
+                    ExecMainStatus=*) s_status="${line#ExecMainStatus=}" ;;
+                    ExecMainStartTimestamp=*) s_start="${line#ExecMainStartTimestamp=}" ;;
+                esac
+            done <<< "$s_show"
+        fi
+        if [[ -z "$t_unit" || "$s_load" != "loaded" || -z "$s_result" ]]; then
+            printf "      ? %s last run: UNKNOWN (cannot read its state)\n" "${t_unit:-${timer%.timer}.service}"
+            printf "        Check: systemctl status %s\n" "${t_unit:-${timer%.timer}.service}"
+            work_warnings+=("${t_unit:-${timer%.timer}.service}: last run UNKNOWN")
+            continue
+        fi
+        case "$s_active" in
+            activating|active|reloading)
+                printf "      ✔ %s is running now\n" "$t_unit"
+                continue ;;
+        esac
+        if [[ "$s_result" != "success" ]]; then
+            printf "      ⚠ %s last run FAILED (result %s, exit status %s)\n" "$t_unit" "$s_result" "${s_status:-?}"
+            printf "        Check: journalctl -u %s -n 20\n" "$t_unit"
+            work_warnings+=("$t_unit: last run FAILED ($s_result)")
+            continue
+        fi
+        if [[ -z "$s_start" || "$s_start" == "n/a" ]]; then
+            printf "      ○ %s not run yet\n" "$t_unit"
+            continue
+        fi
+        # Interval from the timer itself: the recurring monotonic span, else the
+        # calendar distance between its last and its next elapse.
+        every_s=""
+        if [[ -n "$t_span" ]]; then
+            every_s=$(awk '{ n = 0
+                for (i = 1; i <= NF; i++) {
+                    if (!match($i, /^[0-9.]+/)) { print ""; exit }
+                    v = substr($i, 1, RLENGTH); u = substr($i, RLENGTH + 1)
+                    m = -1
+                    if (u == "us") m = 0.000001; if (u == "ms") m = 0.001; if (u == "s") m = 1
+                    if (u == "min") m = 60; if (u == "h") m = 3600; if (u == "d") m = 86400
+                    if (u == "w") m = 604800; if (u == "month") m = 2629800; if (u == "y") m = 31557600
+                    if (m < 0) { print ""; exit }
+                    n += v * m }
+                printf "%d\n", n }' <<< "$t_span")
+        elif [[ -n "$t_next" && "$t_next" != "n/a" && -n "$t_last" && "$t_last" != "n/a" ]]; then
+            next_s=$(LC_ALL=C date -d "$t_next" +%s 2>/dev/null) || next_s=""
+            last_s=$(LC_ALL=C date -d "$t_last" +%s 2>/dev/null) || last_s=""
+            if [[ -n "$next_s" && -n "$last_s" ]]; then every_s=$((next_s - last_s)); fi
+        fi
+        now_s=$(date +%s)
+        start_s=$(LC_ALL=C date -d "$s_start" +%s 2>/dev/null) || start_s=""
+        if [[ -z "$start_s" || ! "$every_s" =~ ^[0-9]+$ ]] || (( every_s <= 0 )); then
+            printf "      ? %s last ran at %s; age check UNKNOWN (cannot read the timer interval)\n" "$t_unit" "$s_start"
+            printf "        Check: systemctl list-timers %s\n" "$timer"
+            work_warnings+=("$t_unit: age UNKNOWN")
+            continue
+        fi
+        age_s=$((now_s - start_s))
+        if (( age_s < 0 )); then age_s=0; fi
+        if (( age_s > 3 * every_s )); then
+            printf "      ⚠ %s last ran %s ago (runs every %s)\n" "$t_unit" \
+                "$(_nftban_health_fmt_age "$age_s")" "$(_nftban_health_fmt_age "$every_s")"
+            printf "        Check: journalctl -u %s -n 20\n" "$t_unit"
+            work_warnings+=("$t_unit: last ran $(_nftban_health_fmt_age "$age_s") ago")
+        else
+            printf "      ✔ %s last run OK, %s ago\n" "$t_unit" "$(_nftban_health_fmt_age "$age_s")"
+        fi
     done
 
     echo ""
     printf "  Summary: %d/%d timers OK\n" "$timer_ok" "${#required_timers[@]}"
+    if [[ ${#work_warnings[@]} -gt 0 ]]; then
+        printf "  Timer work: %d warning(s)\n" "${#work_warnings[@]}"
+    fi
     echo ""
 
     # ─────────────────────────────────────────────────────────────────────
@@ -473,6 +589,15 @@ nftban_health_verify_installation() {
         echo ""
         echo "Or reinstall the package."
         status=2
+    fi
+
+    if [[ ${#work_warnings[@]} -gt 0 ]]; then
+        echo ""
+        echo "⚠ Timer work warnings (${#work_warnings[@]}); see the REQUIRED TIMERS lines above:"
+        for item in "${work_warnings[@]}"; do
+            echo "  - $item"
+        done
+        [[ $status -eq 0 ]] && status=1
     fi
 
     if [[ ${#missing_optional[@]} -gt 0 && $verbose -eq 1 ]]; then

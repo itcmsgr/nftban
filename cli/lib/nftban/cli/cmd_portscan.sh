@@ -193,7 +193,7 @@ WHITELIST:
 
 LOG FILES:
     Detection logs: ${NFTBAN_LOG_DIR}/portscan.log
-    Statistics: /var/lib/nftban/portscan/stats.json
+    Statistics: nftban portscan stats (reads ${NFTBAN_LOG_DIR}/bans.log)
     Tracking database: /var/lib/nftban/portscan/tracker.db
 
 REQUIREMENTS:
@@ -206,98 +206,167 @@ HELP
 
 # =============================================================================
 
-# PORT SCAN STATISTICS (JSON)
+# PORT SCAN STATISTICS
 # =============================================================================
+# v1.239 BUG-PORTSCAN-STATS-FALSE-ZEROS-AND-UNBOUNDED-HANG. Before: 'All Time' read
+# portscan/stats.json (no writer anywhere -> always 0); '24h' matched ^YYYY-MM-DD against
+# portscan.log, whose lines start with '[' and carry module messages, not detections
+# (-> always 0); and an echo|grep|head + date fork per line over the whole log hung on busy
+# hosts. Now:
+#   - the only PortScan count shown comes from bans.log (internal/banlog/banlog.go:
+#     DATE|TIME|SOURCE|IP|COUNTRY|STATUS|..., one line per ban; source "portscan", status
+#     BANNED), plus the uncompressed previous rotation bans.log.1;
+#   - the read is bounded: at most _NFTBAN_PS_STATS_MAX_LINES (+1) lines per file, one awk
+#     process for all lines (no per-line fork), under a time limit when `timeout` exists;
+#   - the 24-hour count is given only when the read reaches back past the 24-hour cutoff
+#     (complete read; 0 then means 0). Otherwise the count for the OBSERVED interval is
+#     shown with its start and end, and the 24-hour total is "unavailable" (null + reason
+#     in --json) — never a 0 that looks measured. Detections and all-time totals have no
+#     complete source, so they are always unavailable.
+_NFTBAN_PS_STATS_MAX_LINES=200000
+_NFTBAN_PS_STATS_TIME_LIMIT=15
+
+# _nftban_portscan_stats_jstr <text> -> JSON string literal, or null for empty text.
+_nftban_portscan_stats_jstr() {
+    local s="$1"
+    if [[ -z "$s" ]]; then printf 'null'; return 0; fi
+    s=${s//\\/\\\\}; s=${s//\"/\\\"}
+    s=${s//$'\n'/ }; s=${s//$'\t'/ }
+    printf '"%s"' "$s"
+}
 
 _nftban_portscan_stats_json() {
     local json_mode="${1:-false}"
-    local stats_file="${NFTBAN_DATA_DIR:-/var/lib/nftban}/portscan/stats.json"
-    local log_file="${NFTBAN_LOG_DIR:-/var/log/nftban}/portscan.log"
+    local ban_log="${NFTBAN_LOG_DIR:-/var/log/nftban}/bans.log"
+    local max_lines="${_NFTBAN_PS_STATS_MAX_LINES:-200000}" time_limit="${_NFTBAN_PS_STATS_TIME_LIMIT:-15}"
+    local src_desc="bans.log (+ bans.log.1): lines with source portscan and status BANNED"
+    local detected_why="no detection counter exists: NFTBan records bans (bans.log), not every detection"
+    local total_why="no all-time PortScan counter exists; older ban logs are rotated and compressed, not read here"
 
-    # Initialize counters
-    local detected_24h=0
-    local blocked_24h=0
-    local detected_total=0
-    local blocked_total=0
-    local last_detection=""
-    local last_block=""
+    # Results. last_24h is set only for a complete read; otherwise reason says why.
+    local last_24h="" obs_count="" obs_from="" obs_to="" obs_hours="" reason=""
+    local last_ban="" last_ban_why=""
 
-    # Read stats from JSON file if exists
-    if [[ -f "$stats_file" ]] && command -v jq &>/dev/null; then
-        detected_total=$(jq -r '.detected_total // 0' "$stats_file" 2>/dev/null || echo "0")
-        blocked_total=$(jq -r '.blocked_total // 0' "$stats_file" 2>/dev/null || echo "0")
-        last_detection=$(jq -r '.last_detection // ""' "$stats_file" 2>/dev/null || echo "")
-        last_block=$(jq -r '.last_block // ""' "$stats_file" 2>/dev/null || echo "")
+    local now_epoch cutoff="" now_ts=""
+    now_epoch=$(date +%s)
+    cutoff=$(date -d "@$((now_epoch - 86400))" '+%Y-%m-%d %H:%M:%S' 2>/dev/null) || cutoff=""
+    now_ts=$(date -d "@$now_epoch" '+%Y-%m-%d %H:%M:%S' 2>/dev/null) || now_ts=""
+
+    local -a files=()
+    if [[ ! -e "$ban_log" ]]; then
+        reason="ban log not found: $ban_log"
+    elif [[ ! -r "$ban_log" ]]; then
+        reason="ban log not readable: $ban_log (read access requires nftban group membership)"
+    elif [[ -z "$cutoff" ]]; then
+        reason="cannot compute the 24-hour cutoff (date -d not supported)"
+    else
+        [[ -r "${ban_log}.1" ]] && files+=("${ban_log}.1")
+        files+=("$ban_log")
     fi
 
-    # Count last 24 hours from log
-    if [[ -f "$log_file" ]]; then
-        local cutoff_epoch
-        cutoff_epoch=$(date -d "24 hours ago" +%s 2>/dev/null || date -v-24H +%s 2>/dev/null || echo "0")
-        
-        # Parse log for detections and blocks in last 24h
-        while IFS= read -r line; do
-            # Extract timestamp (assumes ISO format at start)
-            local ts
-            ts=$(echo "$line" | grep -oP '^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}' | head -1)
-            if [[ -n "$ts" ]]; then
-                local line_epoch
-                line_epoch=$(date -d "$ts" +%s 2>/dev/null || echo "0")
-                if [[ "$line_epoch" -ge "$cutoff_epoch" ]]; then
-                    if echo "$line" | grep -q "detected"; then
-                        ((detected_24h++)) || true
-                    fi
-                    if echo "$line" | grep -q "blocked\|banned"; then
-                        ((blocked_24h++)) || true
-                    fi
-                fi
-            fi
-        done < "$log_file"
-    fi
-
-    # JSON output
-    if [[ "$json_mode" == "true" ]] && declare -f json_output &>/dev/null; then
-        local data
-        if command -v jq &>/dev/null; then
-            data=$(jq -n \
-                --argjson detected_24h "$detected_24h" \
-                --argjson blocked_24h "$blocked_24h" \
-                --argjson detected_total "$detected_total" \
-                --argjson blocked_total "$blocked_total" \
-                --arg last_detection "$last_detection" \
-                --arg last_block "$last_block" \
-                '{
-                    stats: {
-                        detected_24h: $detected_24h,
-                        blocked_24h: $blocked_24h,
-                        detected_total: $detected_total,
-                        blocked_total: $blocked_total,
-                        last_detection: (if $last_detection == "" then null else $last_detection end),
-                        last_block: (if $last_block == "" then null else $last_block end)
-                    }
-                }')
-        else
-            local ld_json="null"
-            local lb_json="null"
-            [[ -n "$last_detection" ]] && ld_json="\"$last_detection\""
-            [[ -n "$last_block" ]] && lb_json="\"$last_block\""
-            data="{\"stats\":{\"detected_24h\":$detected_24h,\"blocked_24h\":$blocked_24h,\"detected_total\":$detected_total,\"blocked_total\":$blocked_total,\"last_detection\":$ld_json,\"last_block\":$lb_json}}"
+    local out="" rc=0
+    if [[ -z "$reason" ]]; then
+        local -a runner=()
+        local f
+        command -v timeout >/dev/null 2>&1 && runner=(timeout "$time_limit")
+        # One awk over the bounded tails (awk reads to EOF: no early pipe close): oldest
+        # dated line read, PortScan bans at/after the cutoff, newest PortScan ban.
+        out=$(for f in "${files[@]}"; do tail -n "$((max_lines + 1))" -- "$f" 2>/dev/null || true; done \
+            | "${runner[@]}" awk -F'|' -v cutoff="$cutoff" '
+            $1 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ && $2 ~ /^[0-9][0-9]:[0-9][0-9]:[0-9][0-9]$/ {
+                ts = $1 " " $2
+                if (oldest == "" || ts < oldest) oldest = ts
+                if ($3 ~ /^portscan/ && $6 == "BANNED") {
+                    if (ts >= cutoff) d24++
+                    if (ts > last) last = ts
+                }
+            }
+            END { printf "%d|%s|%s\n", d24 + 0, oldest, last }' 2>/dev/null) || rc=$?
+        if (( rc == 124 )); then
+            reason="reading the ban log took longer than ${time_limit}s"
+        elif (( rc != 0 )) || [[ -z "$out" ]]; then
+            reason="ban log could not be parsed (awk rc=$rc)"
         fi
-        json_output "true" "$data"
+    fi
+
+    if [[ -n "$reason" ]]; then
+        last_ban_why="$reason"
+    else
+        local n_24h oldest last
+        IFS='|' read -r n_24h oldest last <<<"$out"
+        if [[ -z "$oldest" ]]; then
+            reason="no dated lines in the ban log read; no interval observed"
+            last_ban_why="$reason"
+        else
+            obs_count="$n_24h"; obs_to="$now_ts"
+            if [[ "$oldest" < "$cutoff" ]]; then
+                # The read reaches back past the cutoff: the 24-hour count is complete.
+                last_24h="$n_24h"; obs_from="$cutoff"
+            else
+                obs_from="$oldest"
+                local oldest_epoch mins
+                oldest_epoch=$(date -d "$oldest" +%s 2>/dev/null) || oldest_epoch="$now_epoch"
+                mins=$(( (now_epoch - oldest_epoch) / 60 ))
+                (( mins < 0 )) && mins=0
+                obs_hours="$(( mins / 60 )).$(( (mins % 60) / 6 ))"
+                reason="only ${obs_hours} h observed: the ban log read (bans.log.1 + bans.log, last ${max_lines} lines each) starts at ${oldest}"
+            fi
+            if [[ -n "$last" ]]; then
+                last_ban="$last"
+            else
+                last_ban_why="no PortScan ban in the ban log read (since $oldest)"
+            fi
+        fi
+    fi
+
+    if [[ "$json_mode" == "true" ]]; then
+        local data
+        data="{\"stats\":{"
+        data+="\"last_24h\":${last_24h:-null},"
+        data+="\"observed_count\":${obs_count:-null},"
+        data+="\"observed_from\":$(_nftban_portscan_stats_jstr "$obs_from"),"
+        data+="\"observed_to\":$(_nftban_portscan_stats_jstr "$obs_to"),"
+        data+="\"reason\":$(_nftban_portscan_stats_jstr "$reason"),"
+        data+="\"source\":$(_nftban_portscan_stats_jstr "$src_desc"),"
+        data+="\"blocked_24h\":${last_24h:-null},"
+        data+="\"blocked_total\":null,\"detected_24h\":null,\"detected_total\":null,"
+        data+="\"last_detection\":null,\"last_block\":$(_nftban_portscan_stats_jstr "$last_ban"),"
+        data+="\"unavailable\":{"
+        data+="\"blocked_24h\":$(_nftban_portscan_stats_jstr "$reason"),"
+        data+="\"blocked_total\":$(_nftban_portscan_stats_jstr "$total_why"),"
+        data+="\"detected_24h\":$(_nftban_portscan_stats_jstr "$detected_why"),"
+        data+="\"detected_total\":$(_nftban_portscan_stats_jstr "$detected_why"),"
+        data+="\"last_detection\":$(_nftban_portscan_stats_jstr "$detected_why"),"
+        data+="\"last_block\":$(_nftban_portscan_stats_jstr "$last_ban_why")"
+        data+="}}}"
+        if declare -f json_output >/dev/null 2>&1; then
+            json_output "true" "$data"
+        else
+            printf '{"success":true,"data":%s}\n' "$data"
+        fi
         return 0
     fi
 
-    # Human-readable output
+    # Human-readable output: one line per number; "unavailable (reason)" when not measurable.
     echo "Port Scan Statistics"
     echo "===================="
+    echo "  Source: $src_desc"
     echo ""
-    echo "  Last 24 Hours:"
-    echo "  Detected:         $detected_24h"
-    echo "  Blocked:          $blocked_24h"
-    echo ""
-    echo "  All Time:"
-    echo "  Detected (Total): $detected_total"
-    echo "  Blocked (Total):  $blocked_total"
+    if [[ -n "$last_24h" ]]; then
+        echo "  PortScan bans, last 24 h:    $last_24h in the last 24 h (complete read)"
+    elif [[ -n "$obs_count" ]]; then
+        echo "  PortScan bans observed:      $obs_count since $obs_from (partial: ${obs_hours} h observed, until $obs_to)"
+        echo "  PortScan bans, 24 h total:   unavailable (only ${obs_hours} h observed)"
+    else
+        echo "  PortScan bans, last 24 h:    unavailable ($reason)"
+    fi
+    if [[ -n "$last_ban" ]]; then
+        echo "  Last PortScan ban:           $last_ban"
+    else
+        echo "  Last PortScan ban:           unavailable ($last_ban_why)"
+    fi
+    echo "  Scans detected:              unavailable ($detected_why)"
+    echo "  All-time totals:             unavailable ($total_why)"
     echo ""
 }
 
@@ -650,6 +719,7 @@ nftban_cmd_portscan() {
 export -f nftban_cmd_portscan
 export -f _nftban_portscan_help
 export -f _nftban_portscan_stats_json
+export -f _nftban_portscan_stats_jstr
 export -f _nftban_portscan_mode
 export -f _nftban_portscan_config
 
