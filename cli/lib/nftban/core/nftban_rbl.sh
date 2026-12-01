@@ -1669,7 +1669,18 @@ nftban_rbl_status() {
     # input — the status projection == the RBL projection == what the timer checks.
     # No separate status discoverer, no inline `ip … addr show`.
     local monitored_ipv4=0 monitored_ipv6=0
-    if [[ "${NFTBAN_RBL_ENABLED}" == "YES" ]]; then
+    # v1.239 (BUG-RBL-ENABLED-HAS-FIVE-READERS): enabled comes from THE shared module rule
+    # (lib/module_authority.sh: main.conf < main.conf.local < nftban.conf.local, nftban_bool_is_true),
+    # the answer `nftban status` and `nftban health` give. It compared the sourced value to exactly
+    # "YES", so "true"/"1"/"on" showed DISABLED here while the other surfaces said enabled.
+    # Unresolved (config absent/unreadable, authority not loadable) = UNKNOWN, never DISABLED.
+    local _rbl_en="UNKNOWN" _rbl_rc=3
+    if declare -F nftban_module_effective_enabled >/dev/null 2>&1 \
+       || source "${_NFTBAN_RBL_LIB_DIR}/lib/module_authority.sh" 2>/dev/null; then
+        _rbl_rc=0; nftban_module_effective_enabled rbl >/dev/null 2>&1 || _rbl_rc=$?
+    fi
+    case "$_rbl_rc" in 0) _rbl_en="YES" ;; 1) _rbl_en="NO" ;; esac
+    if [[ "$_rbl_en" == "YES" ]]; then
         local _mon_ip
         while IFS= read -r _mon_ip; do
             [[ -z "$_mon_ip" ]] && continue
@@ -1684,7 +1695,9 @@ nftban_rbl_status() {
 
     # Brief mode (one-line)
     if [[ "$format" == "brief" ]]; then
-        if [[ "${NFTBAN_RBL_ENABLED}" == "YES" ]]; then
+        if [[ "$_rbl_en" == "UNKNOWN" ]]; then
+            echo "RBL: UNKNOWN (rbl config missing or unreadable)"
+        elif [[ "$_rbl_en" == "YES" ]]; then
             if [[ $listed_count -gt 0 ]]; then
                 echo "RBL: ENABLED — ${listed_count} IP(s) BLACKLISTED — ${provider_count} providers — last check: ${last_check_ago:-never}"
             else
@@ -1699,7 +1712,7 @@ nftban_rbl_status() {
     if [[ "$format" == "json" ]]; then
         if command -v jq &>/dev/null; then
             jq -n \
-                --arg enabled "${NFTBAN_RBL_ENABLED}" \
+                --arg enabled "$_rbl_en" \
                 --arg last_check "$last_check" \
                 --arg last_check_ago "${last_check_ago:-}" \
                 --argjson cached_ips "$cache_count" \
@@ -1711,7 +1724,7 @@ nftban_rbl_status() {
                 --argjson monitored_ipv4 "$monitored_ipv4" \
                 --argjson monitored_ipv6 "$monitored_ipv6" \
                 '{
-                    enabled: ($enabled == "YES"),
+                    enabled: (if $enabled == "UNKNOWN" then null else ($enabled == "YES") end),
                     last_check: $last_check,
                     last_check_ago: $last_check_ago,
                     cached_ips: $cached_ips,
@@ -1725,7 +1738,7 @@ nftban_rbl_status() {
                 }'
         else
             echo "{"
-            echo "  \"enabled\": \"${NFTBAN_RBL_ENABLED}\","
+            echo "  \"enabled\": \"${_rbl_en}\","
             echo "  \"last_check\": \"$last_check\","
             echo "  \"cached_ips\": $cache_count,"
             echo "  \"cache_ttl_hours\": ${NFTBAN_RBL_CACHE_TTL},"
@@ -1737,8 +1750,8 @@ nftban_rbl_status() {
         echo "RBL Monitoring Status"
         echo "─────────────────────────────────────────────────────────"
         echo "  Module:       RBL (Self-IP reputation monitoring)"
-        echo "  Enabled:      ${NFTBAN_RBL_ENABLED}"
-        if [[ "${NFTBAN_RBL_ENABLED}" != "YES" ]]; then
+        echo "  Enabled:      ${_rbl_en}$([[ "$_rbl_en" == UNKNOWN ]] && echo ' (rbl config missing or unreadable)')"
+        if [[ "$_rbl_en" == "NO" ]]; then
             echo "                (enable with: nftban rbl enable)"
         fi
         echo "  Timer:        $timer_status"
