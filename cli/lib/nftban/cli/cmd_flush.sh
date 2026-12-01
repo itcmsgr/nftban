@@ -68,7 +68,12 @@ source "${NFTBAN_LIB_DIR}/lib/nft_ipc.sh" 2>/dev/null || true
 : "${NFTBAN_BLACKLIST_DIR:=/etc/nftban/blacklist.d}"
 
 # System whitelist file (anti-lockout)
-: "${NFTBAN_SYSTEM_WHITELIST:=/etc/nftban/whitelist.d/00-system-ip.conf}"
+: "${NFTBAN_SYSTEM_WHITELIST:=${NFTBAN_WHITELIST_DIR}/00-system.conf}"
+# v1.239 (BUG-FLUSH-RESTORE-…): the restore source was 00-system-ip.conf, which holds only the host's
+# default-route address (host-owned, never re-added since #1542), so localhost, ::1, the admin session and
+# the whitelistme entries in 00-system.conf were not restored. Unexpired installer/operator session
+# entries (00-session.conf) are restored with their remaining time.
+: "${NFTBAN_SESSION_WHITELIST:=${NFTBAN_WHITELIST_DIR}/00-session.conf}"
 
 # =============================================================================
 # HELP TEXT
@@ -191,107 +196,103 @@ _count_file_ips() {
     echo "$count"
 }
 
-# Restore system whitelist after flush
+# _flush_wl_ip <line>: the address of a whitelist line (first field before '#'), or nothing when the
+# field is not a plain IPv4/IPv6 address or CIDR.
+_flush_wl_ip() {
+    local f="${1%%#*}"
+    f="${f#"${f%%[![:space:]]*}"}"
+    f="${f%%[[:space:]]*}"
+    [[ -n "$f" && "$f" =~ ^[0-9a-fA-F:./]+$ ]] && printf '%s' "$f"
+    return 0
+}
+
+# _flush_wl_remaining <line> <now>: seconds left for a line with EXPIRES_AT=<ISO time>; 0 = no expiry;
+# -1 = expired or unreadable (the entry is not restored).
+_flush_wl_remaining() {
+    local line="$1" now="$2" exp ts
+    [[ "$line" == *EXPIRES_AT=* ]] || { echo 0; return 0; }
+    exp="${line#*EXPIRES_AT=}"; exp="${exp%%[[:space:]]*}"
+    ts=$(date -d "$exp" +%s 2>/dev/null) || { echo -1; return 0; }
+    if (( ts > now )); then echo $(( ts - now )); else echo -1; fi
+}
+
+# Restore system whitelist after flush (anti-lockout).
+# v1.239 (BUG-FLUSH-RESTORE-SYSTEM-WHITELIST-APPENDS-COMMENT-AND-COLON-MEANS-IPV6, owner spec 2026-11-29):
+#   - restores what flush promises: the system whitelist (00-system.conf, except host-owned lines, which
+#     keep self-ban protection through the file and never enter the accept set since #1542), unexpired
+#     session entries (00-session.conf, with their remaining time) and the current SSH address;
+#   - the SSH address is optional: sudo, the console and automation have no SSH_CLIENT (the old code
+#     stopped under set -u after both sets were already flushed, leaving them empty);
+#   - every address goes to the set of its own family (an IPv6 admin went to whitelist_ipv4 before);
+#   - only the address field is used (the old code sent the whole line, comment included);
+#   - returns non-zero when an entry could not be restored, so the caller never reports RESTORED falsely.
 _restore_system_whitelist() {
     local dry_run="${1:-false}"
+    local -a r_ip=() r_to=()
+    local seen=" " line prev ip rem f now base
+    now=$(date +%s)
 
     echo "Restoring system whitelist (anti-lockout)..."
 
-    # Collect IPv4 and IPv6 IPs
-    local ips_v4=""
-    local ips_v6=""
-    local count_v4=0
-    local count_v6=0
-
-    # Read from system whitelist file
-    if [[ -f "$NFTBAN_SYSTEM_WHITELIST" ]]; then
-        local _wl_prev=""
-        while IFS= read -r line; do
-            local _wl_p="$_wl_prev"; _wl_prev="$line"
-            [[ -z "$line" ]] && continue
-            [[ "$line" =~ ^#.* ]] && continue
-            # v1.238.2 (SEC-WHITELIST-SELF-ADDRESSES-…): an address recorded only because the host
-            # owns it (00-system-ip.conf = default-route source) keeps self-ban protection via the
-            # file but is NOT put back into the kernel accept set. The SSH client below still is.
+    for f in "$NFTBAN_SYSTEM_WHITELIST" "$NFTBAN_SESSION_WHITELIST"; do
+        [[ -f "$f" && -r "$f" ]] || continue
+        base="${f##*/}"; prev=""
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            local _wl_p="$prev"; prev="$line"
+            [[ "${line#"${line%%[![:space:]]*}"}" == \#* || -z "${line//[[:space:]]/}" ]] && continue
+            # v1.238.2: a host-owned line is not put back into the kernel accept set.
             if declare -F nftban_whitelist_line_is_ownership_only >/dev/null 2>&1 \
-               && nftban_whitelist_line_is_ownership_only "${NFTBAN_SYSTEM_WHITELIST##*/}" "$line" "$_wl_p"; then
+               && nftban_whitelist_line_is_ownership_only "$base" "$line" "$_wl_p"; then
                 continue
             fi
+            ip=$(_flush_wl_ip "$line"); [[ -n "$ip" ]] || continue
+            rem=$(_flush_wl_remaining "$line" "$now"); (( rem >= 0 )) || continue
+            [[ "$seen" == *" ${ip,,} "* ]] && continue
+            seen+="${ip,,} "; r_ip+=("$ip"); r_to+=("$rem")
+        done < "$f"
+    done
 
-            if [[ "$line" =~ : ]]; then
-                [[ -n "$ips_v6" ]] && ips_v6+=","
-                ips_v6+="$line"
-                # v1.19.20 FIX
-                ((count_v6++)) || true
+    # Current SSH address (anti-lockout). Optional: absent under sudo, on the console or in automation.
+    local ssh_src="${SSH_CONNECTION:-${SSH_CLIENT:-}}"
+    ip=$(_flush_wl_ip "${ssh_src%% *}")
+    if [[ -n "$ip" && "$seen" != *" ${ip,,} "* ]]; then
+        seen+="${ip,,} "; r_ip+=("$ip"); r_to+=(0)
+    fi
+
+    local i n4=0 n6=0 failed=0 failed_list="" table set ok
+    for i in "${!r_ip[@]}"; do
+        ip="${r_ip[$i]}"
+        if [[ "$ip" == *:* ]]; then table="$NFTBAN_TABLE_IPV6"; set="whitelist_ipv6"; else table="$NFTBAN_TABLE_IPV4"; set="whitelist_ipv4"; fi
+        if [[ "$dry_run" == "true" ]]; then
+            if (( r_to[i] > 0 )); then
+                echo "  [DRY-RUN] Would restore $ip to $set (timeout ${r_to[$i]}s)"
             else
-                [[ -n "$ips_v4" ]] && ips_v4+=","
-                ips_v4+="$line"
-                # v1.19.20 FIX
-                ((count_v4++)) || true
+                echo "  [DRY-RUN] Would restore $ip to $set"
             fi
-        done < "$NFTBAN_SYSTEM_WHITELIST"
-    fi
-
-    # Also add current SSH source IP (anti-lockout)
-    local ssh_ip="${SSH_CLIENT%% *}"
-    if [[ -n "$ssh_ip" ]] && [[ ! "$ips_v4" =~ $ssh_ip ]]; then
-        [[ -n "$ips_v4" ]] && ips_v4+=","
-        ips_v4+="$ssh_ip"
-        # v1.19.20 FIX
-        ((count_v4++)) || true
-    fi
-
-    if [[ "$dry_run" == "true" ]]; then
-        echo "  [DRY-RUN] Would restore IPv4: $ips_v4"
-        echo "  [DRY-RUN] Would restore IPv6: $ips_v6"
-        return 0
-    fi
-
-    # Add IPv4 system IPs back via IPC (v1.18.0: IPC-only writes)
-    if [[ -n "$ips_v4" ]]; then
-        if declare -f nft_ipc_add_element &>/dev/null; then
-            # H25 fix: IPs are comma-separated, split on comma for iteration
-            local IFS_OLD="$IFS"
-            IFS=','
-            for ip in $ips_v4; do
-                IFS="$IFS_OLD"
-                ip="${ip// /}"  # trim whitespace
-                [[ -z "$ip" ]] && continue
-                nft_ipc_add_element "$NFTBAN_TABLE_IPV4" "whitelist_ipv4" "$ip" 2>/dev/null || true
-            done
-            IFS="$IFS_OLD"
-        else
-            # Fallback for emergency - direct nft (should rarely be used)
-            # v1.19.27 SECURITY: Validate IPs contain only safe characters
-            if [[ "$ips_v4" =~ ^[0-9.,/[:space:]]+$ ]]; then
-                nftban_nft_write add element "${NFTBAN_TABLE_IPV4}" whitelist_ipv4 "{ $ips_v4 }" 2>/dev/null || true
-            fi
+            continue
         fi
-        echo "  Restored $count_v4 IPv4 system IPs"
-    fi
-
-    # Add IPv6 system IPs back via IPC (v1.18.0: IPC-only writes)
-    if [[ -n "$ips_v6" ]]; then
-        if declare -f nft_ipc_add_element &>/dev/null; then
-            # H25 fix: IPs are comma-separated, split on comma for iteration
-            local IFS_OLD="$IFS"
-            IFS=','
-            for ip in $ips_v6; do
-                IFS="$IFS_OLD"
-                ip="${ip// /}"  # trim whitespace
-                [[ -z "$ip" ]] && continue
-                nft_ipc_add_element "$NFTBAN_TABLE_IPV6" "whitelist_ipv6" "$ip" 2>/dev/null || true
-            done
-            IFS="$IFS_OLD"
+        if declare -F nft_ipc_add_element >/dev/null 2>&1; then
+            nft_ipc_add_element "$table" "$set" "$ip" "${r_to[$i]}" >/dev/null 2>&1 && ok=1 || ok=0
         else
-            # Fallback for emergency - direct nft (should rarely be used)
-            # v1.19.27 SECURITY: Validate IPs contain only safe characters
-            if [[ "$ips_v6" =~ ^[0-9a-fA-F:,/[:space:]]+$ ]]; then
-                nftban_nft_write add element "${NFTBAN_TABLE_IPV6}" whitelist_ipv6 "{ $ips_v6 }" 2>/dev/null || true
-            fi
+            # Emergency fallback: direct nft (rarely used). The address was validated by _flush_wl_ip.
+            local elem="$ip"; (( r_to[i] > 0 )) && elem="$ip timeout ${r_to[$i]}s"
+            nftban_nft_write add element "$table" "$set" "{ $elem }" >/dev/null 2>&1 && ok=1 || ok=0
         fi
-        echo "  Restored $count_v6 IPv6 system IPs"
+        if (( ok )); then
+            [[ "$set" == whitelist_ipv6 ]] && n6=$((n6 + 1)) || n4=$((n4 + 1))
+        else
+            failed=$((failed + 1)); failed_list+=" $ip"
+        fi
+    done
+    [[ "$dry_run" == "true" ]] && return 0
+
+    echo "  Restored $n4 IPv4 and $n6 IPv6 entries"
+    if (( failed > 0 )); then
+        echo "  [WARN] $failed entries could not be restored:$failed_list" >&2
+        echo "  To reload the whole whitelist from /etc/nftban/whitelist.d: nftban firewall rebuild" >&2
+        return 1
     fi
+    return 0
 }
 
 # Prompt user for confirmation
@@ -525,12 +526,17 @@ _flush_whitelist() {
 
     # Restore system whitelist (anti-lockout)
     echo ""
-    _restore_system_whitelist false
+    local _restore_rc=0
+    _restore_system_whitelist false || _restore_rc=$?
 
     echo ""
     echo "Whitelist flush complete:"
     echo "  - Removed ~$count_v4 manual IPv4 entries"
     echo "  - Removed ~$count_v6 manual IPv6 entries"
+    if (( _restore_rc != 0 )); then
+        echo "  - System whitelist: NOT fully restored. Run: nftban firewall rebuild"
+        return 1
+    fi
     echo "  - System whitelist: RESTORED (anti-lockout)"
 
     return 0
@@ -885,13 +891,18 @@ _flush_all() {
 
     # CRITICAL: Restore system whitelist immediately
     echo ""
-    _restore_system_whitelist false
+    local _restore_rc=0
+    _restore_system_whitelist false || _restore_rc=$?
 
     echo ""
     echo "=========================================="
     echo "  EMERGENCY FLUSH COMPLETE"
     echo "=========================================="
     echo ""
+    if (( _restore_rc != 0 )); then
+        echo "All sets flushed. System whitelist NOT fully restored. Run: nftban firewall rebuild"
+        return 1
+    fi
     echo "All sets flushed. System whitelist restored."
     echo ""
     echo "To reload configuration:"

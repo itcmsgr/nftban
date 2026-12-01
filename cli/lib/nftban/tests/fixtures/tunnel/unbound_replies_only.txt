@@ -1,0 +1,2 @@
+[1795960801] unbound[1234:0] info: 192.0.2.28 www.example.com. A IN NOERROR 0.010000 0 60
+[1795960802] unbound[1234:0] info: 192.0.2.28 gone.example.com. TXT IN NXDOMAIN 0.010000 1 98

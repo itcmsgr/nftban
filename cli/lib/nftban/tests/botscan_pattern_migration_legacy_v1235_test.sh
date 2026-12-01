@@ -11,9 +11,9 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-10-06"
-# meta:description="BUG-BOTSCAN-PATTERN-MIGRATION-NOT-APPLIED-DEFINITIONS-SILENT + BUG-BOTSCAN-STATUS-MISSES-DEB-MIGRATED-PATTERN-FILES (v1.235). The v1.234 migration compared a legacy record only with the v1.234 default, so every definition v1.234 itself changed (url-* -> distinct-*, regex hardening) was reported as an operator edit ('82 edited definition(s) NOT applied' on every rollout host; legacy files untouched since install), and the report printed the LEGACY line under 'differs from the v1.234 default (X)'. The DEB status glob missed <cat>.patterns.nftban-saved.migrated-v1234. Drives the REAL nftban_botscan_migrate_legacy_patterns with the shipped v1.234 rules and the shipped data/botscan_legacy_shipped.list. Arms: L1 a pristine legacy file built from released definitions that differ from v1.234 -> 0 NOT APPLIED, all counted as upgraded, no override.local entry; L2 a truly edited definition (threshold) is still reported NOT APPLIED and the v1.234 definition is loaded; L3 a state-only edit of a pristine definition keeps the decision in override.local and is not 'NOT APPLIED'; L4 the NOT APPLIED line labels the operator's line and the v1.234 default separately; L5 without the records file the report says so (visible fallback); M1 nftban_botscan_pattern_sidecars all lists the DEB and RPM .migrated-v1234 names; R1 every records line parses as name|pattern|type|thr|win|ban|enabled. Set PMIG_SUBJECT_ROOT to an older tree (e.g. e79a1173): L1, L4 and M1 must FAIL there."
+# meta:description="BUG-BOTSCAN-PATTERN-MIGRATION-NOT-APPLIED-DEFINITIONS-SILENT + BUG-BOTSCAN-STATUS-MISSES-DEB-MIGRATED-PATTERN-FILES (v1.235). The v1.234 migration compared a legacy record only with the v1.234 default, so every definition v1.234 itself changed (url-* -> distinct-*, regex hardening) was reported as an operator edit ('82 edited definition(s) NOT applied' on every rollout host; legacy files untouched since install), and the report printed the LEGACY line under 'differs from the v1.234 default (X)'. The DEB status glob missed <cat>.patterns.nftban-saved.migrated-v1234. Drives the REAL nftban_botscan_migrate_legacy_patterns with the shipped v1.234 rules and the shipped data/botscan_legacy_shipped.list. Arms: L1 a pristine legacy file built from released definitions that differ from v1.234 -> 0 NOT APPLIED, all counted as upgraded, no override.local entry; L2 a truly edited definition (threshold) is still reported NOT APPLIED and the v1.234 definition is loaded; L3 a state-only edit of a pristine definition keeps the decision in override.local and is not 'NOT APPLIED'; L4 the NOT APPLIED line labels the operator's line and the v1.234 default separately; L5 without the records file the report says so (visible fallback); M1 nftban_botscan_pattern_sidecars all lists the DEB and RPM .migrated-v1234 names; R1 every records line parses as name|pattern|type|thr|win|ban|enabled. v1.239 BUG-BOTSCAN-STALE-V1234-MIGRATION-REPORT-SURVIVES-UPGRADE: S1 a host migrated by v1.234 (legacy file already .migrated-v1234, v1.234-format report) gets its false NOT APPLIED line for an unedited released definition corrected to 'upgraded'; S2 a genuinely edited definition stays NOT APPLIED; S3 a second run changes nothing (report byte-identical, operator dir untouched). Set PMIG_SUBJECT_ROOT to an older tree (e.g. e79a1173): L1, L4 and M1 must FAIL there; S1 FAILs on any tree before v1.239."
 # meta:inventory.files="botscan_pattern_migration_legacy_v1235_test.sh"
-# meta:inventory.binaries="bash,awk,grep,cp,mktemp"
+# meta:inventory.binaries="bash,awk,grep,cp,cmp,ls,sed,mktemp"
 # meta:inventory.env_vars="PMIG_SUBJECT_ROOT"
 # meta:inventory.config_files=""
 # meta:inventory.systemd_units=""
@@ -139,6 +139,43 @@ cp "$W/pristine.patterns" "$od/exploit.patterns.nftban-saved"
 run_mod "$od" "$W/ship_norec" "$W/d5" 'nftban_botscan_migrate_legacy_patterns' >/dev/null 2>&1 || true
 grep -q 'WARNING: .*botscan_legacy_shipped.list missing' "$W/d5/botscan/pattern-migration.report" 2>/dev/null \
     && ok "L5 without the records file the report says so" || no "L5 missing records file not disclosed"
+
+# ---- S1-S3 v1.239: a STALE v1.234 report on an already-migrated host is corrected -------
+# Fixture = the state a v1.234 host carries: the legacy file is already renamed
+# .migrated-v1234 (so the migration loop never re-reads it) and the v1.234-format report
+# lists an unedited released definition (A) and a genuinely edited one (B) as NOT APPLIED.
+v234(){ local n p t thr win ban
+        IFS='|' read -r n p t thr win ban _ <<<"$1"
+        printf '  NOT APPLIED %s: local definition differs from the v1.234 default (%s|%s|%s|%s|%s); re-create it under a new name if still wanted\n' "$n" "$p" "$t" "$thr" "$win" "$ban"; }
+if (( npr >= 2 )); then
+    a="$(sed -n 1p "$W/pristine.list")"; b="$(sed -n 2p "$W/pristine.list")"
+    ra="$(grep -m1 "^${a}|" "$W/pristine.patterns")"; rb="$(grep -m1 "^${b}|" "$W/pristine.patterns")"
+    IFS='|' read -r n p t thr win ban en desc <<<"$rb"
+    rb_ed="$(printf '%s|%s|%s|%s|%s|%s|%s|%s' "$n" "$p" "$t" "$((thr + 7))" "$win" "$ban" "$en" "$desc")"
+    od="$W/s1"; mkdir -p "$od" "$W/ds/botscan"
+    printf '%s\n%s\n' "$ra" "$rb_ed" > "$od/exploit.patterns.nftban-saved.migrated-v1234"
+    rep="$W/ds/botscan/pattern-migration.report"
+    { echo "2026-10-05T19:20:47Z legacy file /etc/nftban/patterns.d/botscan/exploit.patterns.nftban-saved"
+      v234 "$ra"; v234 "$rb_ed"; } > "$rep"
+    before_od="$(ls -lA --time-style=+%s "$od")"
+    out1="$(run_mod "$od" "$W/ship" "$W/ds" 'nftban_botscan_migrate_legacy_patterns' 2>&1 || true)"
+    if ! grep -q "NOT APPLIED ${a}:" "$rep" && grep -q "^  upgraded ${a}: " "$rep"; then
+        ok "S1 stale v1.234 report: unedited released definition ${a} is no longer NOT APPLIED (upgraded)"
+    else
+        no "S1 stale NOT APPLIED line survives the migration" "$(grep -m1 " ${a}:" "$rep" | cut -c1-120) | ${out1:0:160}"
+    fi
+    grep -q "^  NOT APPLIED ${b}: " "$rep" && ok "S2 the genuinely edited definition ${b} is still listed NOT APPLIED" || no "S2 genuine edit dropped from the report"
+    cp "$rep" "$W/s1.rep1"
+    out2="$(run_mod "$od" "$W/ship" "$W/ds" 'nftban_botscan_migrate_legacy_patterns' 2>&1 || true)"
+    after_od="$(ls -lA --time-style=+%s "$od")"
+    if cmp -s "$rep" "$W/s1.rep1" && [[ -z "$out2" && "$before_od" == "$after_od" ]]; then
+        ok "S3 a second run changes nothing (report byte-identical, no output, operator dir untouched)"
+    else
+        no "S3 not idempotent / operator dir touched" "out2=${out2:0:120}"
+    fi
+else
+    no "S1 fixture needs 2 released definitions that differ from v1.234" "npr=$npr"
+fi
 
 # ---- M1 status lists DEB/RPM migrated files ---------------------------------------------
 od="$W/m1"; mkdir -p "$od"

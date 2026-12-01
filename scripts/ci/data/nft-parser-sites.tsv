@@ -16,11 +16,11 @@ cli/lib/nftban/cli/cmd_firewall.sh	22
 cli/lib/nftban/cli/cmd_flush.sh	9
 cli/lib/nftban/cli/cmd_health_analysis.sh	3
 cli/lib/nftban/cli/cmd_health_core.sh	1
-cli/lib/nftban/cli/cmd_list.sh	12
+cli/lib/nftban/cli/cmd_list.sh	10
 cli/lib/nftban/cli/cmd_polkit.sh	1
 cli/lib/nftban/cli/cmd_portscan.sh	3
 cli/lib/nftban/cli/cmd_port.sh	10
-cli/lib/nftban/cli/cmd_search.sh	12
+cli/lib/nftban/cli/cmd_search.sh	11
 cli/lib/nftban/cli/cmd_snapshot.sh	2
 cli/lib/nftban/cli/cmd_stats.sh	2
 cli/lib/nftban/cli/cmd_status.sh	9
