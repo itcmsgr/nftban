@@ -139,6 +139,40 @@ func TestParse_MultipleBracketIPs_FirstWins(t *testing.T) {
 	}
 }
 
+// v1.239 BUG-EXIM-PARSER-TAKES-HELO-LITERAL-AS-SOURCE-IP: HELO literal != peer.
+// The HELO in "H=(...)" is client-controlled and must never become SrcIP.
+// In-memory unit test, documentation-range peer addresses, no traffic.
+func TestParse_HeloLiteralIsNotThePeer(t *testing.T) {
+	p := New()
+	cases := []struct {
+		name, line, want string
+	}{
+		{"loopback HELO", `2026-12-01 08:17:22 plain authenticator failed for H=([127.0.0.1]) [198.51.100.104]: 535 Incorrect authentication data (set_id=user@example.test)`, "198.51.100.104"},
+		{"private HELO", `2026-12-01 08:17:22 login authenticator failed for H=([192.168.1.6]) [203.0.113.253]: 535 Incorrect authentication data`, "203.0.113.253"},
+		{"third-party HELO, IPv6 peer", `2026-12-01 08:17:22 plain authenticator failed for H=([192.0.2.7]) [2001:db8:1300:12e::a]: 535 Incorrect authentication data`, "2001:db8:1300:12e::a"},
+		{"H=name (helo [lit]) [peer]", `2026-12-01 08:17:22 login authenticator failed for H=mail.example.test (helo [192.0.2.4]) [198.51.100.8]: 535 Incorrect authentication data`, "198.51.100.8"},
+		{"peer first, HELO differs", `2026-12-01 08:17:22 login authenticator failed for [198.51.100.9]:25 H=([192.0.2.99]) [198.51.100.9] I=[10.0.0.1]:25`, "198.51.100.9"},
+		{"HELO word (unchanged)", `2026-12-01 08:17:22 plain authenticator failed for H=(x21z503cwshqhvt6mhdf3) [203.0.113.137]: 535 Incorrect authentication data`, "203.0.113.137"},
+	}
+	for _, c := range cases {
+		r := p.Parse(mkLine(c.line))
+		if r.Outcome != event.ParseMatched {
+			t.Fatalf("%s: Outcome %v, want ParseMatched", c.name, r.Outcome)
+		}
+		if r.Event.SrcIP != netip.MustParseAddr(c.want) {
+			t.Errorf("%s: SrcIP %v, want %s (the HELO literal must never be the source)", c.name, r.Event.SrcIP, c.want)
+		}
+	}
+}
+
+// Only the HELO carries a bracket IP: no source IP may be produced.
+func TestParse_OnlyHeloBracket_Malformed(t *testing.T) {
+	r := New().Parse(mkLine(`2026-12-01 08:17:22 login authenticator failed for H=([192.0.2.9]): 535 Incorrect authentication data`))
+	if r.Outcome != event.ParseMalformed {
+		t.Errorf("got %v (SrcIP %v), want ParseMalformed", r.Outcome, r.Event.SrcIP)
+	}
+}
+
 func TestParse_IPv6(t *testing.T) {
 	p := New()
 	line := mkLine(`2026-04-09 04:28:42 login authenticator failed for [2001:db8::1]:587`)

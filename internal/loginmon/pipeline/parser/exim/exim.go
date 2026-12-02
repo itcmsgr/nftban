@@ -32,16 +32,20 @@
 // The parser matches lines containing "authenticator" + "failed" and
 // extracts:
 //
-//   - IP: first valid bracket-enclosed IP using forward scan ([203.0.113.211])
+//   - IP: the first valid bracket-enclosed IP that is NOT inside (...) ([203.0.113.211]).
+//     Exim writes the client's HELO in parentheses: "H=(helo) [peer]" or
+//     "H=name (helo) [peer]". The HELO is chosen by the client, so an address
+//     literal there ("H=([127.0.0.1]) [peer]") must never become the source IP
+//     (v1.239 BUG-EXIM-PARSER-TAKES-HELO-LITERAL-AS-SOURCE-IP).
 //   - Username: value inside "(set_id=...)" if present
 //   - Timestamp: first 19 chars as YYYY-MM-DD HH:MM:SS
 //
-// PARITY TARGET
+// # PARITY TARGET
 //
 // The legacy parser is internal/loginmon/detector/mail.go detectExim()
-// (lines 233-252) + extractFirstBracketIP() (lines 254-272). Parity:
+// + extractPeerBracketIP() (same algorithm). Parity:
 //
-//	legacy.IP == pipeline.SrcIP  (same forward-scan bracket extraction)
+//	legacy.IP == pipeline.SrcIP  (same peer-bracket extraction, HELO skipped)
 //
 // The Go parser additionally extracts set_id (username), which the legacy
 // parser does not. This is an improvement, not a deviation — parity on IP
@@ -83,9 +87,10 @@ func (p *Parser) Parse(line event.RawLine) event.ParseResult {
 		return event.ParseResult{Outcome: event.ParseSkipped}
 	}
 
-	// Extract first valid bracket IP using forward scan.
-	// Exim puts the remote peer IP first: [attacker]:port H=(...) [attacker] I=[local]:port
-	addr, ok := extractFirstBracketIP(line.Line)
+	// Extract the peer IP: the first valid [ip] outside (...). Both Exim layouts
+	// put the peer before I=[local]:  "[peer]:port H=(helo) [peer] I=[local]:port"
+	// and "H=([helo]) [peer]: 535 ..."; the HELO in parentheses is skipped.
+	addr, ok := extractPeerBracketIP(line.Line)
 	if !ok {
 		return event.ParseResult{
 			Outcome: event.ParseMalformed,
@@ -112,22 +117,34 @@ func (p *Parser) Parse(line event.RawLine) event.ParseResult {
 	}
 }
 
-// extractFirstBracketIP finds the first valid IP inside [...] using a
-// forward scan. This is the exact same algorithm as the legacy
-// extractFirstBracketIP in detector/mail.go (lines 254-272).
-func extractFirstBracketIP(line []byte) (netip.Addr, bool) {
+// extractPeerBracketIP returns the first valid IP inside [...] that is NOT
+// inside parentheses. Exim's H= field is "H=(helo) [ip]" or "H=name (helo) [ip]";
+// the HELO is client-controlled, so an address literal in it (e.g. [127.0.0.1],
+// a private address, or any third party's address) must never be the event IP.
+// A line whose only bracket IP is inside (...) yields no IP (ParseMalformed).
+// Same algorithm as extractPeerBracketIP in detector/mail.go (parity).
+func extractPeerBracketIP(line []byte) (netip.Addr, bool) {
+	depth := 0
 	for i := 0; i < len(line); i++ {
-		if line[i] != '[' {
-			continue
-		}
-		for j := i + 1; j < len(line); j++ {
-			if line[j] == ']' {
-				ipBytes := line[i+1 : j]
-				if addr, err := netip.ParseAddr(string(ipBytes)); err == nil {
-					return addr, true
-				}
-				break
+		switch line[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
 			}
+		case '[':
+			if depth > 0 {
+				continue
+			}
+			end := bytes.IndexByte(line[i+1:], ']')
+			if end < 0 {
+				return netip.Addr{}, false
+			}
+			if addr, err := netip.ParseAddr(string(line[i+1 : i+1+end])); err == nil {
+				return addr.Unmap(), true
+			}
+			i += end + 1
 		}
 	}
 	return netip.Addr{}, false
