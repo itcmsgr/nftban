@@ -879,7 +879,7 @@ nftban_health_check_loginmon_mail_journal() {
         for u in "${su[@]}"; do m+=("_SYSTEMD_UNIT=$u"); uargs+=" -u $u"; done
         out=$(timeout "$t" journalctl -q --no-pager -o short-unix -n 1 --since="$since" "${m[@]}" "${fac[@]}" 2>/dev/null); rc=$?
         if [[ $rc -ne 0 ]]; then
-            issues+=("UNKNOWN: the journal query for $svc failed (journalctl rc=$rc); $svc visibility NOT checked.")
+            issues+=("UNKNOWN: the journal query for $svc failed (exit code $rc); $svc visibility NOT checked.")
             unknown=true
         elif [[ -z "$out" ]]; then
             issues+=("LoginMon cannot see $svc in the journal — mail login failures are not detected (check journald storage / $svc log_path). $svc (${su[*]}) is active but wrote no journal entry LoginMon reads in the last 24h. Check: journalctl${uargs} --since -24h -n 5")
