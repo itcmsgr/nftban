@@ -36,42 +36,11 @@ import (
 )
 
 // FTPDetector detects FTP authentication failures
-type FTPDetector struct {
-	// Pure-FTPd signals
-	sigPureFTPd []byte
-	sigAuthFail []byte
-
-	// vsftpd signals
-	sigVsftpd    []byte
-	sigFailLogin []byte
-
-	// ProFTPD signals
-	sigProFTPD    []byte
-	sigNoSuchUser []byte
-
-	// Common markers
-	markerFrom         []byte
-	markerClient       []byte
-	markerBracketOpen  []byte
-	markerBracketClose []byte
-	markerQuote        []byte
-}
+type FTPDetector struct{}
 
 // NewFTPDetector creates a new FTP detector
 func NewFTPDetector() *FTPDetector {
-	return &FTPDetector{
-		sigPureFTPd:        []byte("pure-ftpd"),
-		sigAuthFail:        []byte("Authentication failed"),
-		sigVsftpd:          []byte("vsftpd"),
-		sigFailLogin:       []byte("FAIL LOGIN"),
-		sigProFTPD:         []byte("proftpd"),
-		sigNoSuchUser:      []byte("no such user"),
-		markerFrom:         []byte("from "),
-		markerClient:       []byte("Client \""),
-		markerBracketOpen:  []byte("["),
-		markerBracketClose: []byte("]"),
-		markerQuote:        []byte("\""),
-	}
+	return &FTPDetector{}
 }
 
 // Name returns the detector identifier
@@ -79,192 +48,169 @@ func (d *FTPDetector) Name() string {
 	return "ftp"
 }
 
-// Detect checks if a log line is an FTP authentication failure
+var (
+	ftpPureAuthFailed = []byte("Authentication failed")
+	ftpPureWarning    = []byte(" [WARNING] Authentication failed for user ")
+	ftpVsftpdFail     = []byte("FAIL LOGIN: Client \"")
+	ftpProNoSuchUser  = []byte("no such user found from ")
+)
+
+// accepts: pure-ftpd / proftpd / vsftpd lines from the journal (program tag + provenance),
+// and vsftpd's / proftpd's own log files (one source per daemon, so one daemon's
+// client-chosen text never reaches the other daemon's parser).
+func (d *FTPDetector) accepts(src Source) bool {
+	return src == SourceJournal || src == SourceVsftpdFile || src == SourceProftpdFile
+}
+
+// Detect tries the line as a journal/syslog line, then as a vsftpd file line, then as a
+// proftpd file line (diagnostics and tests).
 func (d *FTPDetector) Detect(line []byte) (Verdict, bool) {
-	lineLower := bytes.ToLower(line)
-
-	// Stage 1: Pure-FTPd detection
-	if bytes.Contains(lineLower, d.sigPureFTPd) {
-		if v, ok := d.detectPureFTPd(line); ok {
-			return v, true
+	for _, src := range []Source{SourceJournal, SourceVsftpdFile, SourceProftpdFile} {
+		if r := d.detectSource(src, line); r.Matched {
+			return r.Verdict, true
 		}
 	}
-
-	// Stage 2: vsftpd detection.
-	// vsftpd's own log file (/var/log/vsftpd.log) does NOT contain the daemon
-	// name "vsftpd" on each line — only the distinctive `FAIL LOGIN: Client "<ip>"`.
-	// The "vsftpd" substring only appears when vsftpd logs via syslog. Gate on the
-	// daemon name OR the distinctive failure phrase so the file source is covered.
-	if bytes.Contains(lineLower, d.sigVsftpd) || bytes.Contains(line, d.sigFailLogin) {
-		if v, ok := d.detectVsftpd(line); ok {
-			return v, true
-		}
-	}
-
-	// Stage 3: ProFTPD detection
-	if bytes.Contains(lineLower, d.sigProFTPD) {
-		if v, ok := d.detectProFTPD(line, lineLower); ok {
-			return v, true
-		}
-	}
-
 	return Verdict{}, false
 }
 
-// detectPureFTPd handles "pure-ftpd: ... Authentication failed for user ... [<ip>]"
-func (d *FTPDetector) detectPureFTPd(line []byte) (Verdict, bool) {
-	if !bytes.Contains(line, d.sigAuthFail) {
-		return Verdict{}, false
+func (d *FTPDetector) detectSource(src Source, line []byte) Result {
+	switch src {
+	case SourceVsftpdFile:
+		return d.vsftpd(line)
+	case SourceProftpdFile:
+		return d.proftpd(line)
+	case SourceJournal:
+	default:
+		return Result{}
 	}
+	prog, msg, ok := syslogTag(line)
+	if ok {
+		switch {
+		case bytes.HasPrefix(prog, []byte("pure-ftpd")):
+			return d.pureftpd(msg)
+		case bytes.Equal(prog, []byte("vsftpd")):
+			return d.vsftpd(msg)
+		case bytes.Equal(prog, []byte("proftpd")):
+			return d.proftpd(msg)
+		}
+	}
+	if isPureFTPdFailure(line) {
+		return rejected(RejectUntagged)
+	}
+	if _, m, ok := messageAfterTag(line); ok && isPureFTPdFailure(m) {
+		return rejected(RejectUntagged)
+	}
+	return Result{}
+}
 
-	// pure-ftpd's real syslog format carries the client IP in the connection
-	// prefix "(<logname>@<ip>)" (logname is "?" on a failed login), e.g.
-	//   pure-ftpd: (?@203.0.113.7) [WARNING] Authentication failed for user [bob]
-	// The bracketed fields are [WARNING] and the *username*, NOT the IP, so try
-	// the paren-at form first and fall back to a bracketed IP (some configs append
-	// a trailing "[<ip>]"). Validated against sample traffic.
-	addr, ok := d.extractParenAtIP(line)
+func ftpVerdict(addr netip.Addr, service string) Result {
+	return matched(Verdict{IP: addr, Reason: ReasonFTPAuthFail, ScoreDelta: 15, Service: service})
+}
+
+// isPureFTPdFailure: "(<logname>@<ip>) [WARNING] Authentication failed for user [<u>]".
+func isPureFTPdFailure(msg []byte) bool {
+	if !bytes.HasPrefix(msg, []byte("(")) {
+		return false
+	}
+	cl := bytes.IndexByte(msg, ')')
+	return cl > 0 && bytes.HasPrefix(msg[cl+1:], ftpPureWarning)
+}
+
+// pureftpd: the peer is in the connection prefix "(<logname>@<ip>)" that STARTS the message
+// (logname is "?" on a failed login). The username "[<u>]" comes later and is never read.
+// v1.239: the old "last [ip]" fallback is removed (the last bracket is the username).
+func (d *FTPDetector) pureftpd(msg []byte) Result {
+	if !bytes.Contains(msg, ftpPureAuthFailed) {
+		return Result{}
+	}
+	if !isPureFTPdFailure(msg) {
+		return rejected(RejectAmbiguousPeer)
+	}
+	inner := msg[1:bytes.IndexByte(msg, ')')]
+	at := bytes.LastIndexByte(inner, '@')
+	if at < 0 {
+		return rejected(RejectAmbiguousPeer)
+	}
+	addr, ok := parsePeer(inner[at+1:])
 	if !ok {
-		addr, ok = d.extractBracketIP(line)
+		return rejected(RejectAmbiguousPeer)
 	}
+	return ftpVerdict(addr, "pure-ftpd")
+}
+
+// vsftpd: "[pid N] [<u>] FAIL LOGIN: Client "<ip>"" (own file, or after a vsftpd tag). The
+// peer is the LAST `FAIL LOGIN: Client "` value and its closing quote must end the line or be
+// followed by ", " (the username comes BEFORE it). v1.239: was the first occurrence.
+func (d *FTPDetector) vsftpd(t []byte) Result {
+	ci := bytes.LastIndex(t, ftpVsftpdFail)
+	if ci < 0 {
+		return Result{}
+	}
+	rest := t[ci+len(ftpVsftpdFail):]
+	q := bytes.IndexByte(rest, '"')
+	if q <= 0 {
+		return rejected(RejectAmbiguousPeer)
+	}
+	after := bytes.TrimRight(rest[q+1:], "\r\n")
+	if len(after) != 0 && !bytes.HasPrefix(after, []byte(", ")) {
+		return rejected(RejectAmbiguousPeer)
+	}
+	addr, ok := parsePeer(rest[:q])
 	if !ok {
-		return Verdict{}, false
+		return rejected(RejectAmbiguousPeer)
 	}
-
-	return Verdict{
-		IP:         addr,
-		Reason:     ReasonFTPAuthFail,
-		ScoreDelta: 15,
-		Service:    "pure-ftpd",
-	}, true
+	return ftpVerdict(addr, "vsftpd")
 }
 
-// extractParenAtIP extracts the IP from pure-ftpd's "(<logname>@<ip>)" connection
-// prefix: the bytes between the first '@' and the following ')'. Handles IPv4 and
-// IPv6. Returns false if no parseable address is present.
-func (d *FTPDetector) extractParenAtIP(line []byte) (netip.Addr, bool) {
-	at := bytes.IndexByte(line, '@')
-	if at == -1 || at+1 >= len(line) {
-		return netip.Addr{}, false
+// proftpd: "<srv> (<host>[<ip>]) - USER <u>: no such user found from <host> [<ip>] to <l>"
+// or "<srv> (<host>[<ip>]) - USER <u> (Login failed): ...". The peer is read from the
+// session prefix "(<host>[<ip>])" (the first "(" in the text: the server writes it before
+// the client-chosen USER). Without that prefix only the strict tail "no such user found
+// from <tok> [<ip>][ to <addr>]" that ENDS the text is used. v1.239: the "last from" and
+// "last [ip]" fallbacks are removed (both can land in the USER text).
+func (d *FTPDetector) proftpd(t []byte) Result {
+	low := bytes.ToLower(t)
+	if !bytes.Contains(low, []byte("no such user")) && !bytes.Contains(low, []byte("login failed")) &&
+		!bytes.Contains(low, []byte("authentication failed")) {
+		return Result{}
 	}
-	rest := line[at+1:]
-	end := bytes.IndexByte(rest, ')')
-	if end <= 0 {
-		return netip.Addr{}, false
-	}
-	if addr, err := netip.ParseAddr(string(rest[:end])); err == nil {
-		return addr, true
-	}
-	return netip.Addr{}, false
-}
-
-// detectVsftpd handles "vsftpd: ... FAIL LOGIN: Client \"<ip>\""
-func (d *FTPDetector) detectVsftpd(line []byte) (Verdict, bool) {
-	if !bytes.Contains(line, d.sigFailLogin) {
-		return Verdict{}, false
-	}
-
-	// Find "Client \""
-	clientIdx := bytes.Index(line, d.markerClient)
-	if clientIdx == -1 {
-		return Verdict{}, false
-	}
-
-	// Extract IP between quotes
-	ipStart := clientIdx + len(d.markerClient)
-	// Bounds check: ensure ipStart is within line
-	if ipStart >= len(line) {
-		return Verdict{}, false
-	}
-	ipEnd := bytes.Index(line[ipStart:], d.markerQuote)
-	if ipEnd == -1 || ipEnd <= 0 {
-		return Verdict{}, false
-	}
-	// Bounds check: ensure we have valid slice
-	if ipStart+ipEnd > len(line) {
-		return Verdict{}, false
-	}
-
-	ipBytes := line[ipStart : ipStart+ipEnd]
-	addr, err := netip.ParseAddr(string(ipBytes))
-	if err != nil {
-		return Verdict{}, false
-	}
-
-	return Verdict{
-		IP:         addr,
-		Reason:     ReasonFTPAuthFail,
-		ScoreDelta: 15,
-		Service:    "vsftpd",
-	}, true
-}
-
-// detectProFTPD handles "proftpd[...]: ... no such user found from <ip>"
-func (d *FTPDetector) detectProFTPD(line, lineLower []byte) (Verdict, bool) {
-	// Check for auth failure indicators
-	hasFailure := bytes.Contains(lineLower, d.sigNoSuchUser) ||
-		bytes.Contains(lineLower, []byte("login failed")) ||
-		bytes.Contains(lineLower, []byte("authentication failed"))
-
-	if !hasFailure {
-		return Verdict{}, false
-	}
-
-	// Try to find IP after "from "
-	fromIdx := lastIndexFoldASCII(line, d.markerFrom)  // INDEX_SOURCE == SLICE_SOURCE (see marker.go)
-	if fromIdx != -1 {
-		ipStart := fromIdx + len(d.markerFrom)
-		// Bounds check: ensure ipStart is within line
-		if ipStart >= len(line) {
-			return Verdict{}, false
-		}
-		ipEnd := bytes.IndexAny(line[ipStart:], " \n\r\t[]")
-		if ipEnd == -1 {
-			ipEnd = len(line) - ipStart
-		}
-		// Bounds check: ensure we have valid slice
-		if ipEnd <= 0 || ipStart+ipEnd > len(line) {
-			return Verdict{}, false
-		}
-
-		ipBytes := line[ipStart : ipStart+ipEnd]
-		if addr, err := netip.ParseAddr(string(ipBytes)); err == nil {
-			return Verdict{
-				IP:         addr,
-				Reason:     ReasonFTPAuthFail,
-				ScoreDelta: 15,
-				Service:    "proftpd",
-			}, true
-		}
-	}
-
-	// Fallback: try bracket IP
-	if addr, ok := d.extractBracketIP(line); ok {
-		return Verdict{
-			IP:         addr,
-			Reason:     ReasonFTPAuthFail,
-			ScoreDelta: 15,
-			Service:    "proftpd",
-		}, true
-	}
-
-	return Verdict{}, false
-}
-
-// extractBracketIP extracts an IP address from [x.x.x.x] format
-func (d *FTPDetector) extractBracketIP(line []byte) (netip.Addr, bool) {
-	for i := len(line) - 1; i >= 0; i-- {
-		if line[i] == ']' {
-			for j := i - 1; j >= 0; j-- {
-				if line[j] == '[' {
-					ipBytes := line[j+1 : i]
-					if addr, err := netip.ParseAddr(string(ipBytes)); err == nil {
-						return addr, true
-					}
-					break
+	if op := bytes.IndexByte(t, '('); op >= 0 {
+		if cl := bytes.IndexByte(t[op:], ')'); cl > 0 {
+			inner := t[op+1 : op+cl]
+			if lb := bytes.LastIndexByte(inner, '['); lb >= 0 && bytes.HasSuffix(inner, []byte("]")) {
+				if addr, ok := parsePeer(inner[lb+1 : len(inner)-1]); ok {
+					return ftpVerdict(addr, "proftpd")
 				}
 			}
 		}
 	}
-	return netip.Addr{}, false
+	if addr, ok := proftpdTail(t); ok {
+		return ftpVerdict(addr, "proftpd")
+	}
+	return rejected(RejectAmbiguousPeer)
+}
+
+// proftpdTail parses "no such user found from <tok>[ [<ip>]][ to <addr>]" at the END of t.
+func proftpdTail(t []byte) (netip.Addr, bool) {
+	li := bytes.LastIndex(t, ftpProNoSuchUser)
+	if li < 0 {
+		return netip.Addr{}, false
+	}
+	f := bytes.Fields(t[li+len(ftpProNoSuchUser):])
+	if len(f) == 0 {
+		return netip.Addr{}, false
+	}
+	peer := f[0]
+	f = f[1:]
+	if len(f) > 0 && bytes.HasPrefix(f[0], []byte("[")) && bytes.HasSuffix(f[0], []byte("]")) {
+		peer = f[0][1 : len(f[0])-1]
+		f = f[1:]
+	}
+	if len(f) == 2 && bytes.Equal(f[0], []byte("to")) {
+		f = f[2:]
+	}
+	if len(f) != 0 {
+		return netip.Addr{}, false
+	}
+	return parsePeer(peer)
 }

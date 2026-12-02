@@ -95,23 +95,27 @@ func runCorpus(t *testing.T, label string, build func(user string) string, want 
 	}
 }
 
-func TestIndexSourceInvariant_PleskFallback(t *testing.T) {
-	d := NewPanelDetector()
-	runCorpus(t, "plesk",
-		func(u string) string {
-			// "plesk" satisfies the stage-3 signature; the generic " from " fallback
-			// is the path under test. The documented "from IP " path indexes the
-			// ORIGINAL line and is deliberately NOT touched by this fix.
-			return fmt.Sprintf("plesk sw-engine: Authentication failed for user %s from %s", u, "192.0.2.10")
-		}, "192.0.2.10", d.Detect)
+// v1.239 owner decision (fallbacks): the Plesk generic " from " fallback and the cPanel
+// legacy "from "/"ip=" branches are REMOVED (they read client text). The shapes these two
+// tests exercised must now produce no verdict on their own source, for every corpus user.
+func TestIndexSourceInvariant_PleskFallbackRemoved(t *testing.T) {
+	r := NewRegistry()
+	for _, c := range evasionCorpus {
+		line := fmt.Sprintf("plesk sw-engine: Authentication failed for user %s from %s", c.user, "192.0.2.10")
+		if res := r.DetectFrom(SourcePleskPanel, []byte(line)); res.Matched {
+			t.Errorf("plesk/%s: removed generic-from fallback produced a verdict: %+v", c.name, res.Verdict)
+		}
+	}
 }
 
-func TestIndexSourceInvariant_CPanelFallback(t *testing.T) {
-	d := NewPanelDetector()
-	runCorpus(t, "cpanel",
-		func(u string) string {
-			return fmt.Sprintf("cpanel login: failed login for user %s from %s", u, "203.0.113.30")
-		}, "203.0.113.30", d.Detect)
+func TestIndexSourceInvariant_CPanelFallbackRemoved(t *testing.T) {
+	r := NewRegistry()
+	for _, c := range evasionCorpus {
+		line := fmt.Sprintf("cpanel login: failed login for user %s from %s", c.user, "203.0.113.30")
+		if res := r.DetectFrom(SourceCPanelAccess, []byte(line)); res.Matched {
+			t.Errorf("cpanel/%s: removed legacy fallback produced a verdict: %+v", c.name, res.Verdict)
+		}
+	}
 }
 
 func TestIndexSourceInvariant_FTPFrom(t *testing.T) {
@@ -126,12 +130,18 @@ func TestIndexSourceInvariant_FTPFrom(t *testing.T) {
 // original three-site report: a manual sweep found only the markerFrom sites, and
 // the structural guard below is what surfaced it. Proven exploitable by the same
 // corpus before the fix (delta != 0 -> evaded).
+//
+// v1.239: the cPanel legacy branch is removed; the remaining "ip=" reader is the
+// DirectAdmin legacy form (exactly one "ip=" on the line), fed from the DA log.
 func TestIndexSourceInvariant_IpEqualsMarker(t *testing.T) {
-	d := NewPanelDetector()
-	runCorpus(t, "cpanel-ip=",
+	r := NewRegistry()
+	runCorpus(t, "directadmin-ip=",
 		func(u string) string {
-			return fmt.Sprintf("cpanel: FAILED LOGIN user=%s ip=%s", u, "192.0.2.77")
-		}, "192.0.2.77", d.Detect)
+			return fmt.Sprintf("directadmin: FAILED LOGIN user=%s ip=%s", u, "192.0.2.77")
+		}, "192.0.2.77", func(b []byte) (Verdict, bool) {
+			res := r.DetectFrom(SourceDirectAdmin, b)
+			return res.Verdict, res.Matched
+		})
 }
 
 // IPv6 must survive the same treatment (RFC 3849 documentation range).

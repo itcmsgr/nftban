@@ -57,21 +57,22 @@ func (m *Module) ftpFileDaemonDetected() bool {
 // (facility 11) and its dedicated file carries stats, not auth failures — globbing
 // it would tail a no-auth file and risk double-counting clf-configured hosts.
 func (m *Module) ftpLogGlobs() []string {
-	var g []string
-	if m.detectedServices["vsftpd"] {
-		g = append(g,
-			"/var/log/vsftpd.log",
-			"/var/log/vsftpd/*.log",
-		)
+	return append(m.ftpDaemonLogGlobs("vsftpd"), m.ftpDaemonLogGlobs("proftpd")...)
+}
+
+// ftpDaemonLogGlobs returns the log globs of ONE file-logging FTP daemon (v1.239: each
+// daemon's files are their own detector source).
+func (m *Module) ftpDaemonLogGlobs(daemon string) []string {
+	if !m.detectedServices[daemon] {
+		return nil
 	}
-	if m.detectedServices["proftpd"] {
-		g = append(g,
-			"/var/log/proftpd/*.log",
-			"/var/log/proftpd/auth.log",
-			"/var/log/proftpd.log",
-		)
+	switch daemon {
+	case "vsftpd":
+		return []string{"/var/log/vsftpd.log", "/var/log/vsftpd/*.log"}
+	case "proftpd":
+		return []string{"/var/log/proftpd/*.log", "/var/log/proftpd/auth.log", "/var/log/proftpd.log"}
 	}
-	return g
+	return nil
 }
 
 // discoverFTPLogs returns existing, regular, non-rotated/.gz FTP log files
