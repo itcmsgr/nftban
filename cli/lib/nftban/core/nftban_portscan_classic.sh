@@ -2084,11 +2084,56 @@ _nftban_portscan_agg_count() {
     printf '%s' "${n:-0}"
 }
 
+# _nftban_portscan_agg_ts_epoch "<ts>" -> sets _PS_AGG_EPOCH to the record's own time (epoch),
+# or empty when it is unreadable. The one time reader of the aggregate (events and coverage).
+_nftban_portscan_agg_ts_epoch() {
+    local ts="$1"
+    _PS_AGG_EPOCH=""
+    [[ -n "$ts" ]] || return 0
+    if declare -f nftban_timestamp_to_unix &>/dev/null; then
+        _PS_AGG_EPOCH=$(nftban_timestamp_to_unix "$ts" 2>/dev/null) || _PS_AGG_EPOCH=""
+    fi
+    [[ "$_PS_AGG_EPOCH" =~ ^[1-9][0-9]*$ ]] || _PS_AGG_EPOCH=$(date -d "$ts" +%s 2>/dev/null) || _PS_AGG_EPOCH=""
+    [[ "$_PS_AGG_EPOCH" =~ ^[0-9]+$ ]] || _PS_AGG_EPOCH=""
+    return 0
+}
+
+# _nftban_portscan_agg_first_epoch "<lines>" -> sets _PS_AGG_EPOCH to the time of the first
+# line whose record time is readable (sources are read oldest first), or empty.
+_nftban_portscan_agg_first_epoch() {
+    local line
+    _PS_AGG_EPOCH=""
+    while IFS= read -r line; do
+        [[ "$line" =~ ts=([0-9T:+-]+) ]] || continue
+        _nftban_portscan_agg_ts_epoch "${BASH_REMATCH[1]}"
+        [[ -n "$_PS_AGG_EPOCH" ]] && return 0
+    done <<< "$1"
+    return 0
+}
+
+# _nftban_portscan_agg_fmt <epoch> [<same-day-epoch>] -> local "YYYY-MM-DD HH:MM", or only
+# "HH:MM" when the second epoch is on the same local day.
+_nftban_portscan_agg_fmt() {
+    if [[ -n "${2:-}" && "$(date -d "@$1" +%F)" == "$(date -d "@$2" +%F)" ]]; then
+        date -d "@$1" +%H:%M
+    else
+        date -d "@$1" '+%Y-%m-%d %H:%M'
+    fi
+}
+
 # Aggregation function - called by maintenance.sh every 15 min
+# v1.239 (BUG-PORTSCAN-AGGREGATE-24H-WINDOW-CAPPED-AT-10000-LINES): each source is still capped
+# at the last 10000 lines (cap and ban gate unchanged). On a busy host that is about an hour, not
+# 24 h, so every run now logs the interval it really covered ("aggregate coverage: ..."), and
+# `--json` prints it on stdout: requested_since, covered_from, covered_to, capped, events_observed,
+# events_24h (null when the 24 h window was not fully read).
 nftban_portscan_aggregate() {
     local since="${1:---since 24h}"
     local do_ban=false
     [[ "$*" == *"--ban"* ]] && do_ban=true
+    local json_out=false
+    [[ "$*" == *"--json"* ]] && json_out=true
+    local agg_cap=10000
 
     _nftban_portscan_classic_log "INFO" "Starting stealth aggregation (since=$since, ban=$do_ban)"
 
@@ -2110,20 +2155,25 @@ nftban_portscan_aggregate() {
     # when both work, so the merge takes, per identical record, the HIGHER of its two
     # counts: overlap is not counted twice, and distinct packets that produce identical
     # records (1 s resolution, no source port) are not collapsed.
-    local events="" j_events="" f_events=""
+    # v1.239: one line beyond the cap is read only to know whether the cap cut the source; that
+    # line is dropped, so the same last 10000 lines are processed as before.
+    local events="" j_events="" f_events="" j_cut=false f_cut=false
     if command -v journalctl &>/dev/null; then
-        j_events=$(journalctl -t nftban-portscan-event --since "24 hours ago" --no-pager 2>/dev/null | { grep "src=" || true; } | { tail -10000 || true; })
+        j_events=$(journalctl -t nftban-portscan-event --since "24 hours ago" --no-pager 2>/dev/null | { grep "src=" || true; } | { tail -n $((agg_cap + 1)) || true; })
     fi
     if [[ -f "${NFTBAN_LOG_DIR:-/var/log/nftban}/portscan-events.log" ]]; then
-        f_events=$({ tail -10000 "${NFTBAN_LOG_DIR:-/var/log/nftban}/portscan-events.log" 2>/dev/null || true; })
+        f_events=$({ tail -n $((agg_cap + 1)) "${NFTBAN_LOG_DIR:-/var/log/nftban}/portscan-events.log" 2>/dev/null || true; })
+    fi
+    if [[ -n "$j_events" ]] && (( $(printf '%s\n' "$j_events" | wc -l) > agg_cap )); then
+        j_cut=true; j_events=${j_events#*$'\n'}
+    fi
+    if [[ -n "$f_events" ]] && (( $(printf '%s\n' "$f_events" | wc -l) > agg_cap )); then
+        f_cut=true; f_events=${f_events#*$'\n'}
     fi
     events=$(_nftban_portscan_agg_merge "$j_events" "$f_events")
     _nftban_portscan_classic_log "INFO" "aggregate input: journal=$(_nftban_portscan_agg_count "$j_events") file=$(_nftban_portscan_agg_count "$f_events") merged=$(_nftban_portscan_agg_count "$events")"
 
-    if [[ -z "$events" ]]; then
-        _nftban_portscan_classic_log "INFO" "No events to aggregate"
-        return 0
-    fi
+    [[ -z "$events" ]] && _nftban_portscan_classic_log "INFO" "No events to aggregate"
 
     # v1.238.2 (owner 2026-11-28; BUG-PORTSCAN-AGGREGATE-24H-RESCAN-RE-BANS-EVERY-CYCLE-AND-FALLBACK-UNWINDOWED).
     # MEASURED on EL10 enforcing: this 15-min aggregate re-banned two addresses from file records
@@ -2141,6 +2191,24 @@ nftban_portscan_aggregate() {
     local now_epoch cutoff_epoch skipped_old=0 skipped_bad=0
     now_epoch=$(date +%s)
     cutoff_epoch=$(( now_epoch - 86400 ))
+
+    # v1.239: the interval this run really covered. A source cut by the cap covers only from its
+    # first record read; when that record is older than the 24 h start, the window was read in full.
+    local capped=false cov_from="$cutoff_epoch" cov_to="" seen_last="" observed=0 src_cut
+    for src_cut in "j:$j_cut" "f:$f_cut"; do
+        [[ "${src_cut#*:}" == "true" ]] || continue
+        if [[ "${src_cut%%:*}" == "j" ]]; then
+            _nftban_portscan_agg_first_epoch "$j_events"
+        else
+            _nftban_portscan_agg_first_epoch "$f_events"
+        fi
+        if [[ -z "$_PS_AGG_EPOCH" ]]; then
+            capped=true; cov_from=""
+        elif (( _PS_AGG_EPOCH > cutoff_epoch )); then
+            capped=true
+            [[ -n "$cov_from" ]] && (( _PS_AGG_EPOCH > cov_from )) && cov_from="$_PS_AGG_EPOCH"
+        fi
+    done
 
     while IFS= read -r line; do
         [[ -z "$line" ]] && continue
@@ -2160,15 +2228,17 @@ nftban_portscan_aggregate() {
 
         # The event's own time; unreadable = skipped, never "now".
         local ts_epoch=""
-        if [[ -n "$ts" ]]; then
-            if declare -f nftban_timestamp_to_unix &>/dev/null; then
-                ts_epoch=$(nftban_timestamp_to_unix "$ts" 2>/dev/null) || ts_epoch=""
-            fi
-            [[ "$ts_epoch" =~ ^[1-9][0-9]*$ ]] || ts_epoch=$(date -d "$ts" +%s 2>/dev/null) || ts_epoch=""
-        fi
+        _nftban_portscan_agg_ts_epoch "$ts"; ts_epoch="$_PS_AGG_EPOCH"
         if [[ ! "$ts_epoch" =~ ^[0-9]+$ ]]; then skipped_bad=$((skipped_bad + 1)); continue; fi
         if (( ts_epoch < cutoff_epoch || ts_epoch > now_epoch + 300 )); then skipped_old=$((skipped_old + 1)); continue; fi
-
+        # v1.239: the reported count covers only the reported interval. Scoring is unchanged:
+        # every in-window event is still scored, as before.
+        if [[ "$capped" != "true" ]]; then
+            observed=$((observed + 1))
+        elif [[ -n "$cov_from" ]] && (( ts_epoch >= cov_from )); then
+            observed=$((observed + 1))
+        fi
+        if [[ -z "$seen_last" ]] || (( ts_epoch > seen_last )); then seen_last="$ts_epoch"; fi
         ip_evts[$src]="${ip_evts[$src]:-} ${ts_epoch}:${dpt}"
     done <<< "$events"
     (( skipped_old + skipped_bad > 0 )) && \
@@ -2242,6 +2312,33 @@ nftban_portscan_aggregate() {
     done
 
     _nftban_portscan_classic_log "INFO" "Aggregation complete: detected=$detected banned=$banned already_acted=$acted_skip"
+
+    # v1.239: report the interval really covered. Complete window: the count is the 24 h total
+    # (no events = 0). Capped: the count observed in the covered interval; the 24 h total is unknown.
+    local cov_text j_from="null" j_to j_24h
+    if [[ "$capped" == "true" ]]; then
+        cov_to="${seen_last:-$now_epoch}"
+        if [[ -n "$cov_from" ]]; then
+            cov_text="covered $(_nftban_portscan_agg_fmt "$cov_from") to $(_nftban_portscan_agg_fmt "$cov_to" "$cov_from") ($(( (cov_to - cov_from) / 60 )) min of the requested 24 h; capped at ${agg_cap} lines)"
+            j_from="\"$(date -u -d "@$cov_from" +%Y-%m-%dT%H:%M:%SZ)\""
+        else
+            cov_text="covered an unknown part of the requested 24 h (capped at ${agg_cap} lines; first record time unreadable)"
+        fi
+        cov_text+="; events seen=${observed}; 24 h total=unavailable"
+        j_24h="null"
+    else
+        cov_to="$now_epoch"
+        cov_text="covered the full 24 h ($(_nftban_portscan_agg_fmt "$cov_from") to $(_nftban_portscan_agg_fmt "$cov_to" "$cov_from")); events in 24 h=${observed}"
+        j_from="\"$(date -u -d "@$cov_from" +%Y-%m-%dT%H:%M:%SZ)\""
+        j_24h="$observed"
+    fi
+    j_to=$(date -u -d "@$cov_to" +%Y-%m-%dT%H:%M:%SZ)
+    _nftban_portscan_classic_log "INFO" "aggregate coverage: ${cov_text}"
+    if [[ "$json_out" == "true" ]]; then
+        printf '{"requested_since":"%s","covered_from":%s,"covered_to":"%s","capped":%s,"cap_lines":%s,"events_observed":%s,"events_24h":%s,"detected":%s,"banned":%s}\n' \
+            "$(date -u -d "@$cutoff_epoch" +%Y-%m-%dT%H:%M:%SZ)" "$j_from" "$j_to" "$capped" "$agg_cap" \
+            "$observed" "$j_24h" "$detected" "$banned"
+    fi
     return 0
 }
 

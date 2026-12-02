@@ -1131,6 +1131,51 @@ _nftban_portscan_status_json() {
         "$([[ "$suricata_available" == true ]] && echo true || echo false)"
 }
 
+# _nftban_portscan_detector_settings <mode> -> the values the running detector uses, read by the
+# detector's OWN config reader (no second parser), in a subshell so status changes nothing here.
+# v1.239 (BUG-PORTSCAN-STATUS-SHOWS-UNREAD-THRESHOLD-KEYS): status printed PORTSCAN_THRESHOLD /
+# PORTSCAN_TIME_WINDOW (10/300), which no detection path reads.
+#   classic  -> "<PORTSCAN_CLASSIC_MIN_PORTS> <PORTSCAN_CLASSIC_TIME_WINDOW>"
+#   suricata -> "<PORTSCAN_SURICATA_THRESHOLD_BLOCK_SHORT>"
+# Empty output = the reader is unavailable. The readers' module logs go to /dev/null: read-only.
+_nftban_portscan_detector_settings() {
+    local mode="$1"
+    (
+        set +e
+        local core_dir="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core" dev_dir="${BASH_SOURCE[0]%/*}" p
+        export PORTSCAN_CLASSIC_MODULE_LOG=/dev/null PORTSCAN_SURICATA_LOG_FILE=/dev/null
+        case "$mode" in
+            classic)
+                if ! declare -F nftban_portscan_classic_load_config >/dev/null 2>&1; then
+                    for p in "${core_dir}/nftban_portscan_classic.sh" "${dev_dir}/nftban_portscan_classic.sh"; do
+                        # shellcheck source=/dev/null
+                        [[ -f "$p" ]] && { source "$p" >/dev/null 2>&1; break; }
+                    done
+                    set +e
+                fi
+                declare -F nftban_portscan_classic_load_config >/dev/null 2>&1 || exit 0
+                nftban_portscan_classic_load_config >/dev/null 2>&1 || exit 0
+                [[ "${PORTSCAN_CLASSIC_MIN_PORTS:-}" =~ ^[0-9]+$ && "${PORTSCAN_CLASSIC_TIME_WINDOW:-}" =~ ^[0-9]+$ ]] || exit 0
+                printf '%s %s\n' "$PORTSCAN_CLASSIC_MIN_PORTS" "$PORTSCAN_CLASSIC_TIME_WINDOW"
+                ;;
+            suricata)
+                if ! declare -F nftban_portscan_suricata_load_config >/dev/null 2>&1; then
+                    for p in "${core_dir}/nftban_portscan_suricata.sh" "${dev_dir}/nftban_portscan_suricata.sh"; do
+                        # shellcheck source=/dev/null
+                        [[ -f "$p" ]] && { source "$p" >/dev/null 2>&1; break; }
+                    done
+                    set +e
+                fi
+                declare -F nftban_portscan_suricata_load_config >/dev/null 2>&1 || exit 0
+                nftban_portscan_suricata_load_config >/dev/null 2>&1 || exit 0
+                [[ -n "${PORTSCAN_SURICATA_THRESHOLD_BLOCK_SHORT:-}" ]] || exit 0
+                printf '%s\n' "$PORTSCAN_SURICATA_THRESHOLD_BLOCK_SHORT"
+                ;;
+        esac
+        exit 0
+    )
+}
+
 # Get portscan detection status
 # v1.141 PR-B (J-PORT): function now takes optional json_mode arg.
 # shellcheck disable=SC2120
@@ -1216,7 +1261,8 @@ nftban_portscan_status() {
             ;;
         classic)
             echo "  Using:       Classic nftables log parsing"
-            echo "  Mode:        Monitoring closed port connection attempts"
+            # v1.239: the rule logs every new TCP SYN, to open and closed ports (nft_fragment.sh).
+            echo "  Mode:        Logs every new TCP connection attempt (open and closed ports)"
             ;;
         hybrid)
             echo "  Using:       Hybrid (Suricata + nftables logs)"
@@ -1316,12 +1362,32 @@ nftban_portscan_status() {
     # ==========================================================================
     echo "DETECTION SETTINGS"
     echo "───────────────────────────────────────────────────────────"
-    echo "  Threshold:   ${PORTSCAN_THRESHOLD:-10} unique ports triggers detection"
-    echo "  Time Window: ${PORTSCAN_TIME_WINDOW:-300} seconds ($(( ${PORTSCAN_TIME_WINDOW:-300} / 60 )) minutes)"
-    echo "  Ban Type:    ${PORTSCAN_BAN_TYPE:-temporary}"
-    if [[ "${PORTSCAN_BAN_TYPE:-temporary}" == "temporary" ]]; then
-        echo "  Ban Duration: ${PORTSCAN_BAN_TIME:-3600} seconds ($(( ${PORTSCAN_BAN_TIME:-3600} / 60 )) minutes)"
-    fi
+    # v1.239: the values the running detector uses (see _nftban_portscan_detector_settings).
+    local ps_set="" ps_min="" ps_win=""
+    case "$active_mode" in
+        classic)
+            ps_set=$(_nftban_portscan_detector_settings classic)
+            IFS=' ' read -r ps_min ps_win <<< "$ps_set" || true
+            if [[ -n "$ps_min" && -n "$ps_win" ]]; then
+                echo "  Detects at:  ${ps_min} different ports from one address within ${ps_win} seconds"
+                echo "  Set in:      conf.d/portscan/classic.conf (PORTSCAN_CLASSIC_MIN_PORTS, PORTSCAN_CLASSIC_TIME_WINDOW)"
+            else
+                echo "  Detects at:  unknown (the classic detector settings could not be read)"
+            fi
+            ;;
+        suricata)
+            ps_set=$(_nftban_portscan_detector_settings suricata)
+            echo "  Detects at:  set by the Suricata rules"
+            if [[ -n "$ps_set" ]]; then
+                echo "  Bans at:     alert score ${ps_set} or higher (conf.d/portscan/suricata.conf)"
+            fi
+            ;;
+        *)
+            echo "  Detects at:  unknown (detection mode not resolved)"
+            ;;
+    esac
+    # v1.239: Ban Type / Ban Duration (PORTSCAN_BAN_TYPE / PORTSCAN_BAN_TIME) are no longer
+    # printed: no detection path reads them (CONFIG-DEAD-KEYS-001).
     echo ""
 
     # ==========================================================================
@@ -1352,7 +1418,7 @@ nftban_portscan_status() {
     echo "DETECTION MODES"
     echo "───────────────────────────────────────────────────────────"
     echo ""
-    echo "  classic   - Uses nftables logging of closed port attempts"
+    echo "  classic   - Uses nftables logging of new connection attempts (open and closed ports)"
     echo "              Parses kernel/journalctl logs for scan patterns"
     echo ""
     echo "  suricata  - Uses Suricata IDS with portscan rules"
@@ -1386,11 +1452,11 @@ nftban_portscan_status() {
     echo "    PORTSCAN_ENABLED=true|false"
     echo "    PORTSCAN_MODE=auto|classic|suricata   (hybrid = legacy, refuses)"
     echo "    PORTSCAN_AUTO_BAN=true|false   - Auto-ban detected scanners"
-    echo "    PORTSCAN_THRESHOLD=10          - Ports to trigger detection"
-    echo "    PORTSCAN_TIME_WINDOW=300       - Detection window (seconds)"
-    echo "    PORTSCAN_BAN_TIME=3600         - Ban duration (seconds)"
+    echo "  Classic detector (classic.conf):"
+    echo "    PORTSCAN_CLASSIC_MIN_PORTS     - Different ports that trigger detection"
+    echo "    PORTSCAN_CLASSIC_TIME_WINDOW   - Detection window (seconds)"
     echo ""
-    echo "  Note: Put custom settings in main.conf.local (survives upgrades)"
+    echo "  Note: Put custom settings in main.conf.local / classic.conf.local (survive upgrades)"
     echo ""
 
     # Trusted-monitoring-flow exclusion (event-generation suppression only)
