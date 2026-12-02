@@ -255,8 +255,11 @@ _oldest_age=0; [[ "${_oldest:-}" =~ ^[0-9] ]] && _oldest_age=$(( _now - ${_oldes
 _pct=0; [[ "$SPOOL_TOTAL_MAX_BYTES" -gt 0 ]] && _pct=$(( ${_post_total:-0} * 100 / SPOOL_TOTAL_MAX_BYTES ))
 if mkdir -p "${SPOOL_STATUS_FILE%/*}" 2>/dev/null; then
     {
-        printf 'total_bytes=%s\nfile_count=%s\noldest_age_sec=%s\ncap_bytes=%s\ncap_pct=%s\nbackpressure=%s\nspool_dir=%s\nts=%s\n' \
-            "${_post_total:-0}" "${_fcount:-0}" "${_oldest_age:-0}" "$SPOOL_TOTAL_MAX_BYTES" "${_pct:-0}" "$backpressure" "$SPOOL_DIR" "${_now:-0}"
+        # v1.239: sources= is the number of access logs this cycle read (allowlisted
+        # candidates). nftban_botscan_collector_feeding (core/nftban_botscan_adaptive.sh)
+        # needs it to tell a quiet collector-fed host (empty spool) from a host with no input.
+        printf 'total_bytes=%s\nfile_count=%s\noldest_age_sec=%s\ncap_bytes=%s\ncap_pct=%s\nbackpressure=%s\nspool_dir=%s\nts=%s\nsources=%s\n' \
+            "${_post_total:-0}" "${_fcount:-0}" "${_oldest_age:-0}" "$SPOOL_TOTAL_MAX_BYTES" "${_pct:-0}" "$backpressure" "$SPOOL_DIR" "${_now:-0}" "${count:-0}"
     } > "${SPOOL_STATUS_FILE}.tmp" 2>/dev/null && mv -f "${SPOOL_STATUS_FILE}.tmp" "$SPOOL_STATUS_FILE" 2>/dev/null || true
 fi
 
