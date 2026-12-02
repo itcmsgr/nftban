@@ -124,7 +124,7 @@ func (d *MailDetector) detectSource(src Source, line []byte) Result {
 		case bytes.Equal(prog, []byte("auth")) && pamDovecotPhrase(msg) != nil:
 			// dovecot's auth worker (v1.239 live replay, srv2): no SYSLOG_IDENTIFIER, so the
 			// module names it by its trusted _EXE (/usr/libexec/dovecot/auth -> "auth"), and
-			// its own label stays in the message: "auth worker: pam_unix(dovecot:auth): ...".
+			// its own labels stay in the message: "auth worker: PASSV: pam_unix(dovecot:auth): ...".
 			// Provenance is still required from the dovecot unit/binary.
 			return d.dovecotPam(pamDovecotPhrase(msg))
 		case bytes.Equal(prog, []byte("exim")) || bytes.Equal(prog, []byte("exim4")):
@@ -137,21 +137,29 @@ func (d *MailDetector) detectSource(src Source, line []byte) Result {
 	return Result{}
 }
 
+// pamDovecotLabelsMax is the most server-written labels accepted before the PAM phrase.
+const pamDovecotLabelsMax = 3
+
 // pamDovecotPhrase returns msg from the dovecot PAM failure phrase on, when the phrase starts
-// msg or follows one leading process label ("auth worker: "). The label is written by the
-// logging process; it must be short and carry no '=' or ':' (no client field). nil otherwise.
+// msg or follows up to pamDovecotLabelsMax leading labels, each ending ": ". srv2 (live, all
+// 26 of 26 entries): "auth worker: PASSV: pam_unix(dovecot:auth): authentication failure;
+// ...". The labels are written by the logging process; each must be 1-40 bytes and carry no
+// '=', '(' or ':' (so a client field such as ruser= can never pose as one). nil otherwise.
 func pamDovecotPhrase(msg []byte) []byte {
-	if bytes.HasPrefix(msg, mailPamDovecot) {
-		return msg
+	rest := msg
+	for n := 0; ; n++ {
+		if bytes.HasPrefix(rest, mailPamDovecot) {
+			return rest
+		}
+		if n == pamDovecotLabelsMax {
+			return nil
+		}
+		i := bytes.Index(rest, []byte(": "))
+		if i <= 0 || i > 40 || bytes.ContainsAny(rest[:i], "=(:") {
+			return nil
+		}
+		rest = rest[i+2:]
 	}
-	i := bytes.Index(msg, []byte(": "))
-	if i <= 0 || i > 40 || bytes.ContainsAny(msg[:i], "=:") {
-		return nil
-	}
-	if rest := msg[i+2:]; bytes.HasPrefix(rest, mailPamDovecot) {
-		return rest
-	}
-	return nil
 }
 
 // isPostfixSmtpd: "postfix/smtpd", "postfix/submission/smtpd", "postfix-out/smtpd".
@@ -179,7 +187,7 @@ func isPostfixFailure(msg []byte) bool {
 // foreign-tagged line's message.
 func isMailFailureText(line []byte) bool {
 	check := func(m []byte) bool {
-		if bytes.HasPrefix(m, mailPamDovecot) || isPostfixFailure(m) {
+		if pamDovecotPhrase(m) != nil || isPostfixFailure(m) {
 			return true
 		}
 		if k := bytes.Index(m, []byte("-login: ")); k > 0 && bytes.IndexByte(m[:k], ' ') < 0 && isDovecotFailure(m) {

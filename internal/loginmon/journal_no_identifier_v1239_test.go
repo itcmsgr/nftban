@@ -7,7 +7,7 @@
 // meta:type="test"
 // meta:version="1.239.0"
 // meta:owner="NFTBan Project / Antonios Voulvoulis"
-// meta:description="Live replay finding on #1597 (srv2, 24 h journal): dovecot's auth worker logs PAM failures with NO SYSLOG_IDENTIFIER (MESSAGE 'auth worker: pam_unix(dovecot:auth): authentication failure; ... rhost=<ip> ...', _SYSTEMD_UNIT=dovecot.service, _EXE=/usr/libexec/dovecot/auth, _UID=0). The v1.239 reader dropped them silently. Asserts: such an entry selects the parser by its TRUSTED _EXE name ('auth'), passes provenance and scores dovecot_pam_fail (3 entries reach the existing threshold, one ban); an entry with no identifier and an untrusted _EXE (/tmp) never scores and is counted once as untagged_auth_line; an unrelated entry without identifier is not counted; the PAM phrase is accepted after a short process label but not after a label carrying '='. In-memory unit test, documentation-range addresses (RFC 5737), no traffic, no firewall change."
+// meta:description="Live replay finding on #1597 (srv2, 24 h journal): dovecot's auth worker logs PAM failures with NO SYSLOG_IDENTIFIER (MESSAGE 'auth worker: PASSV: pam_unix(dovecot:auth): authentication failure; logname=<x> uid=<x> euid=<x> tty=<x> ruser=<x> rhost=<IP>', all 26 of 26, _SYSTEMD_UNIT=dovecot.service, _EXE=/usr/libexec/dovecot/auth, _UID=0). The v1.239 reader dropped them silently. Asserts: such an entry selects the parser by its TRUSTED _EXE name ('auth'), passes provenance and scores dovecot_pam_fail (3 entries reach the existing threshold, one ban); an entry with no identifier and an untrusted _EXE (/tmp) never scores and is counted once as untagged_auth_line; an unrelated entry without identifier is not counted; the PAM phrase is accepted after up to 3 server labels (each <=40 bytes, no '=', '(' or ':'), never after a label carrying '=' or '(' or after 4 labels, and two rhost= stay ambiguous. In-memory unit test, documentation-range addresses (RFC 5737), no traffic, no firewall change."
 // meta:inventory.files="internal/loginmon/journal_provenance.go,internal/loginmon/module.go,internal/loginmon/detector/mail.go"
 // meta:inventory.binaries=""
 // meta:inventory.env_vars=""
@@ -40,8 +40,11 @@ func noIdentEntry(t *testing.T, msg string, trusted map[string]string) string {
 	return string(b)
 }
 
+// pamAuthWorkerMsg is the exact srv2 shape (all 26 of 26 entries, values masked there):
+// "auth worker: PASSV: pam_unix(dovecot:auth): authentication failure; logname=<x> uid=<x>
+// euid=<x> tty=<x> ruser=<x> rhost=<IP>". Masked values filled with neutral ones.
 func pamAuthWorkerMsg(ip string) string {
-	return "auth worker: pam_unix(dovecot:auth): authentication failure; logname= uid=0 euid=0 tty=dovecot ruser=u rhost=" + ip + "  user=u"
+	return "auth worker: PASSV: pam_unix(dovecot:auth): authentication failure; logname=x uid=0 euid=0 tty=dovecot ruser=x rhost=" + ip
 }
 
 // srv2 shape: scored through the trusted _EXE name, provenance confirmed, one ban.
@@ -88,15 +91,25 @@ func TestJournalNoIdentifier_UntrustedExeCountedNotScored(t *testing.T) {
 	}
 }
 
-// Parser level: the PAM phrase after a short process label; never after a label with '='.
+// Parser level: the PAM phrase after up to 3 server labels; never after a label with '=' or
+// '(', never after 4 labels, and the peer is still the ONLY rhost=.
 func TestDovecotPAM_AfterProcessLabel(t *testing.T) {
 	r := detector.NewRegistry()
 	ok := r.DetectFrom(detector.SourceJournal, []byte("auth[5151]: "+pamAuthWorkerMsg("203.0.113.92")))
 	if !ok.Matched || ok.Verdict.IP.String() != "203.0.113.92" || ok.Verdict.Reason != detector.ReasonDovecotPamFail {
 		t.Fatalf("auth-worker PAM line: %+v, want dovecot_pam_fail for 203.0.113.92", ok)
 	}
-	bad := r.DetectFrom(detector.SourceJournal, []byte("auth[5151]: x=y: pam_unix(dovecot:auth): authentication failure; ruser= rhost=198.51.100.92"))
-	if bad.Matched {
-		t.Fatalf("PAM phrase after a label carrying '=' must not be a verdict: %+v", bad)
+	for _, l := range []string{
+		"auth[5151]: auth worker: x=y: pam_unix(dovecot:auth): authentication failure; ruser= rhost=198.51.100.92",
+		"auth[5151]: auth worker: pam(u,1.2.3.4): pam_unix(dovecot:auth): authentication failure; ruser= rhost=198.51.100.92",
+		"auth[5151]: a: b: c: d: pam_unix(dovecot:auth): authentication failure; ruser= rhost=198.51.100.92",
+	} {
+		if bad := r.DetectFrom(detector.SourceJournal, []byte(l)); bad.Matched {
+			t.Fatalf("PAM phrase after a refused label sequence must not be a verdict: %+v\n  %s", bad, l)
+		}
+	}
+	amb := r.DetectFrom(detector.SourceJournal, []byte("auth[5151]: auth worker: PASSV: pam_unix(dovecot:auth): authentication failure; logname=x uid=0 euid=0 tty=dovecot ruser=rhost=198.51.100.93 rhost=203.0.113.93"))
+	if amb.Matched || amb.Reject != detector.RejectAmbiguousPeer {
+		t.Fatalf("two rhost= after the labels must be ambiguous: %+v", amb)
 	}
 }
