@@ -470,6 +470,10 @@ func (m *Module) Start(ctx context.Context) error {
 	case ModeClassic:
 		go m.runJournalWatcher(ctx)
 	case ModeSuricata:
+		// v1.239 owner decision 2026-12-02: explicit LOGIN_MODE=suricata keeps the SSH
+		// journal watcher too (same as auto, #1566). Suricata EVE feeds no LoginMon
+		// detector, so without the journal watcher this mode detected nothing.
+		go m.runJournalWatcher(ctx)
 		go m.runEVEWatcher(ctx)
 	case ModeHybrid:
 		go m.runJournalWatcher(ctx)
@@ -1057,12 +1061,19 @@ func (m *Module) detectMode() Mode {
 // journalAuthFacilities is the exact set of syslog facilities the LoginMon journal
 // watcher consumes, by facility NAME (for the source-ownership guard) → numeric value:
 //
-//	auth (4) · authpriv (10) · ftp (11, v1.180: pure-ftpd logs auth failures here by
-//	default since SyslogFacility ftp; its dedicated AltLog is stats-only).
+//	mail (2, v1.239) · auth (4) · authpriv (10) · ftp (11, v1.180: pure-ftpd logs auth
+//	failures here by default since SyslogFacility ftp; its dedicated AltLog is stats-only).
+//
+// v1.239 LOG_SOURCE_OWNERSHIP_DECLARATION (owner decision 2026-12-02, service identity):
+// mail (2) REPLACES the shared maillog/mail.log file watcher for postfix and dovecot. That
+// file carries several services (lab2: postfix, dovecot, plesk_saslauthd, postfix/anvil) and
+// its name proves nothing; the journal entry of the same event carries trusted fields
+// (_SYSTEMD_UNIT, _EXE) that do. The shared file is no longer tailed, so each mail event
+// enters once (non-duplicate). Exim's own mainlog stays a dedicated file source.
 //
 // Changing this set feeds new input to the detector registry → requires a
 // LOG_SOURCE_OWNERSHIP_DECLARATION (guarded by TestSourceOwnershipGuard_JournalFacilities).
-var journalAuthFacilities = []string{"4", "10", "11"}
+var journalAuthFacilities = []string{"2", "4", "10", "11"}
 
 // runJournalWatcher SUPERVISES the journalctl follow watcher: it (re)spawns the
 // child via runJournalWatcherOnce and, if the child dies while ctx is still alive,
@@ -1147,7 +1158,11 @@ func (m *Module) runJournalWatcherOnce(ctx context.Context, attempt int) error {
 			"-f",      // Follow mode
 			"-n", "0", // Don't show historical entries
 			"--no-pager",
-			"-o", "short-iso",
+			// v1.239: JSON with a bounded field set, so every entry carries the trusted
+			// fields journald adds (_SYSTEMD_UNIT, _EXE, _UID, _PID). short-iso printed only
+			// the sender-chosen program name, which cannot prove who wrote the line.
+			"-o", "json",
+			"--output-fields=" + journalOutputFields,
 		}
 		for _, f := range journalAuthFacilities {
 			args = append(args, "SYSLOG_FACILITY="+f)
@@ -1183,7 +1198,7 @@ func (m *Module) runJournalWatcherOnce(ctx context.Context, attempt int) error {
 		case <-ctx.Done():
 			return nil
 		default:
-			m.processLine(scanner.Bytes())
+			m.processJournalEntry(scanner.Bytes())
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -1225,6 +1240,27 @@ var mailLogPaths = map[string][]string{
 		"/var/log/maillog",  // EL9, Ubuntu via rsyslog
 		"/var/log/mail.log", // Debian default
 	},
+}
+
+// sharedSyslogPaths are files that rsyslog fills from many programs. v1.239 owner decision:
+// a line from such a file has no provenance (any local program can write a line there under
+// any name), so no detector reads it; the same events are read from the journal.
+var sharedSyslogPaths = map[string]bool{
+	"/var/log/maillog": true, "/var/log/mail.log": true, "/var/log/mail.err": true,
+	"/var/log/mail.warn": true, "/var/log/mail.info": true,
+	"/var/log/secure": true, "/var/log/auth.log": true,
+	"/var/log/messages": true, "/var/log/syslog": true,
+}
+
+// isSharedSyslogPath reports whether path is one of sharedSyslogPaths.
+func isSharedSyslogPath(path string) bool {
+	return sharedSyslogPaths[filepath.Clean(path)]
+}
+
+// isRegularFile reports whether path exists and is a regular file.
+func isRegularFile(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.Mode().IsRegular()
 }
 
 // resolveSourcePath implements the BUG-4/BUG-12/BUG-15 layered resolution
@@ -1416,44 +1452,54 @@ func queryPostfixMaillogPath() (string, error) {
 // Every binding emits a [LOGINMON] init line in journald that records the
 // chosen path AND the resolution origin, so coverage is observable.
 func (m *Module) startFileWatchers(ctx context.Context) {
-	watchedPaths := make(map[string]bool) // dedup shared paths (e.g. dovecot+postfix on /var/log/maillog)
+	watchedPaths := make(map[string]bool) // dedup: a path is watched once, as its first source
 
-	startWatcher := func(service, path string) {
+	// v1.239: every watcher carries the SOURCE of its file; only the detectors of that
+	// source parse its lines (detector.Registry.DetectFrom).
+	startWatcher := func(service string, src detector.Source, path string) {
 		if path == "" || watchedPaths[path] {
 			return
 		}
 		watchedPaths[path] = true
-		go m.runFileWatcher(ctx, service, path)
+		go m.runFileWatcher(ctx, service, src, path)
 	}
 
-	// === BUG-4: exim ===
+	// === BUG-4: exim (its own mainlog = dedicated; a shared syslog file is not) ===
 	if m.detectedServices["exim"] {
-		if p, na := m.resolveEximLogPath(); !na {
-			startWatcher("exim", p)
+		if p, na := m.resolveEximLogPath(); !na && p != "" {
+			if isSharedSyslogPath(p) {
+				log.Printf("[LOGINMON] exim: exim_log=%s state=NOT_USED reason=shared_syslog_file_no_provenance (exim via syslog is read from the journal)", p)
+			} else {
+				startWatcher("exim", detector.SourceEximMainlog, p)
+			}
 		}
 	}
 
-	// === BUG-12: postfix ===
+	// === postfix / dovecot (v1.239 owner decision: a shared maillog is not provenance) ===
+	// Their syslog lines are read from the journal (mail facility, trusted fields). The
+	// only postfix FILE still used is postfix's own postlog file (maillog_file), which
+	// postlogd writes for postfix alone.
 	if m.detectedServices["postfix"] {
-		if p, na := m.resolvePostfixLogPath(); !na {
-			startWatcher("postfix", p)
+		if p, err := queryPostfixMaillogPath(); err == nil && p != "" && !isSharedSyslogPath(p) && isRegularFile(p) {
+			log.Printf("[LOGINMON] postfix: maillog_file=%s resolved_by=authority(postconf -h maillog_file) source=postfix_file", p)
+			startWatcher("postfix", detector.SourcePostfixFile, p)
+		} else if p, na := m.resolvePostfixLogPath(); !na && p != "" {
+			log.Printf("[LOGINMON] postfix: maillog=%s state=NOT_USED reason=shared_syslog_file_no_provenance (postfix is read from the journal, mail facility)", p)
 		}
 	}
-
-	// === dovecot ===
 	if m.detectedServices["dovecot"] {
-		if p, na := m.resolveDovecotLogPath(); !na {
-			startWatcher("dovecot", p)
+		if p, na := m.resolveDovecotLogPath(); !na && p != "" {
+			log.Printf("[LOGINMON] dovecot: dovecot_log=%s state=NOT_USED reason=shared_syslog_file_no_provenance (dovecot is read from the journal, mail/authpriv facility)", p)
 		}
 	}
 
 	// === BUG-2: directadmin (login.log + security.log, both via distroconf) ===
 	if m.detectedServices["directadmin"] {
 		if p, na := m.resolveDirectAdminLoginLogPath(); !na {
-			startWatcher("directadmin", p)
+			startWatcher("directadmin", detector.SourceDirectAdmin, p)
 		}
 		if p, na := m.resolveDirectAdminSecurityLogPath(); !na {
-			startWatcher("directadmin", p)
+			startWatcher("directadmin", detector.SourceDirectAdmin, p)
 		}
 	}
 
@@ -1467,11 +1513,15 @@ func (m *Module) startFileWatchers(ctx context.Context) {
 		if !m.detectedServices[service] {
 			continue
 		}
+		src := detector.SourcePleskPanel
+		if service == "cpanel" {
+			src = detector.SourceCPanelAccess
+		}
 		for _, logPath := range paths {
 			if _, err := os.Stat(logPath); err != nil {
 				continue
 			}
-			startWatcher(service, logPath)
+			startWatcher(service, src, logPath)
 		}
 	}
 
@@ -1486,7 +1536,7 @@ func (m *Module) startFileWatchers(ctx context.Context) {
 		log.Printf("[LOGINMON] webauth: state=OK resolved_by=discovery files=%d", len(webLogs))
 		m.recordInputState("webauth", inputStateOK)
 		for _, p := range webLogs {
-			startWatcher("webauth", p)
+			startWatcher("webauth", detector.SourceWebAccess, p)
 		}
 	case m.webStackDetected():
 		log.Printf("[LOGINMON] webauth: state=WARN_NO_LOGS resolved_by=discovery files=0 reason=web_stack_present_no_access_logs")
@@ -1511,7 +1561,7 @@ func (m *Module) startFileWatchers(ctx context.Context) {
 		log.Printf("[LOGINMON] roundcube: state=OK resolved_by=discovery files=%d", len(rcLogs))
 		m.recordInputState("roundcube", inputStateOK)
 		for _, p := range rcLogs {
-			startWatcher("roundcube", p)
+			startWatcher("roundcube", detector.SourceRoundcube, p)
 		}
 	case m.roundcubeDetected():
 		log.Printf("[LOGINMON] roundcube: state=WARN_NO_LOGS resolved_by=discovery files=0 reason=roundcube_present_log_logins_off_or_no_userlogins")
@@ -1538,8 +1588,13 @@ func (m *Module) startFileWatchers(ctx context.Context) {
 		log.Printf("[LOGINMON] ftpauth: state=OK resolved_by=journal+files files=%d journal_ftp=%t",
 			len(ftpFileLogs), journalCovered)
 		m.recordInputState("ftpauth", inputStateOK)
-		for _, p := range ftpFileLogs {
-			startWatcher("ftp", p)
+		// v1.239: one source per daemon, so one daemon's client text never reaches the
+		// other daemon's parser.
+		for _, p := range discoverFromGlobs(m.ftpDaemonLogGlobs("vsftpd")) {
+			startWatcher("ftp", detector.SourceVsftpdFile, p)
+		}
+		for _, p := range discoverFromGlobs(m.ftpDaemonLogGlobs("proftpd")) {
+			startWatcher("ftp", detector.SourceProftpdFile, p)
 		}
 	case m.ftpFileDaemonDetected():
 		log.Printf("[LOGINMON] ftpauth: state=WARN_NO_LOGS resolved_by=discovery files=0 reason=ftp_file_daemon_present_no_logs")
@@ -1595,14 +1650,14 @@ func (m *Module) inputStateSnapshot() map[string]string {
 // abnormal stream end) would leave that log source DARK until daemon restart —
 // a silent detection-availability hole (v1.176 LOGINMON-WATCHER-NO-RESPAWN).
 // On ctx cancellation (clean shutdown) it returns without respawning.
-func (m *Module) runFileWatcher(ctx context.Context, service, logPath string) {
+func (m *Module) runFileWatcher(ctx context.Context, service string, src detector.Source, logPath string) {
 	backoff := m.watcherBackoffMin
 	for attempt := 0; ; attempt++ {
 		if ctx.Err() != nil {
 			return
 		}
 		start := time.Now()
-		err := m.runFileWatcherOnce(ctx, service, logPath, attempt)
+		err := m.runFileWatcherOnce(ctx, service, src, logPath, attempt)
 		// Clean shutdown → do not respawn.
 		if ctx.Err() != nil {
 			return
@@ -1631,7 +1686,7 @@ func (m *Module) runFileWatcher(ctx context.Context, service, logPath string) {
 // the run ended (nil on clean ctx cancellation). The child cmd is registered in
 // fileWatcherCmds for the duration of the run and unregistered on exit so the
 // slice always reflects the currently-live watchers (no leak across respawns).
-func (m *Module) runFileWatcherOnce(ctx context.Context, service, logPath string, attempt int) error {
+func (m *Module) runFileWatcherOnce(ctx context.Context, service string, src detector.Source, logPath string, attempt int) error {
 	var cmd *exec.Cmd
 	if m.newWatcherCmd != nil {
 		cmd = m.newWatcherCmd(ctx, logPath)
@@ -1663,7 +1718,7 @@ func (m *Module) runFileWatcherOnce(ctx context.Context, service, logPath string
 		case <-ctx.Done():
 			return nil
 		default:
-			m.processLine(scanner.Bytes())
+			m.processLine(src, scanner.Bytes())
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -1693,15 +1748,57 @@ func (m *Module) unregisterWatcherCmd(cmd *exec.Cmd) {
 	}
 }
 
-// processLine processes a single log line using high-performance detector
-func (m *Module) processLine(line []byte) {
-	startTime := time.Now()
+// LoginMon rejection counters on the existing nftban_errors_total{module="loginmon"} family
+// (v1.239 owner decision 4: fixed error_type values, counted ONCE per rejected candidate
+// authentication event; unrelated lines are never counted).
+const (
+	// errAmbiguousPeer: a recognised failure line without one unambiguous server-written peer.
+	errAmbiguousPeer = "ambiguous_peer"
+	// errUntaggedAuthLine: a failure phrase with no program tag or another program's tag.
+	errUntaggedAuthLine = "untagged_auth_line"
+	// errProvenanceUnconfirmed: the program tag selected a parser and the line parsed, but
+	// journald's trusted fields do not attribute the entry to that service (PROPOSED NAME,
+	// pending lead approval).
+	errProvenanceUnconfirmed = "provenance_unconfirmed"
+)
 
-	// Use high-performance signal-based detection
-	verdict, ok := m.registry.Detect(line)
+// processJournalEntry handles one `journalctl -o json` record: the program name selects the
+// parser, and a verdict may act only when the trusted fields confirm the service.
+func (m *Module) processJournalEntry(raw []byte) {
+	start := time.Now()
+	entry, line, ok := parseJournalEntry(raw)
 	if !ok {
-		return // No match - fast path (0 allocations)
+		return
 	}
+	res := m.registry.DetectFrom(detector.SourceJournal, line)
+	if res.Matched && !provenanceConfirmed(&entry, res.Verdict.Service) {
+		metrics.RecordError(ModuleName, errProvenanceUnconfirmed)
+		return
+	}
+	m.handleResult(res, start)
+}
+
+// processLine processes a single line from a source whose provenance is the file itself.
+func (m *Module) processLine(src detector.Source, line []byte) {
+	start := time.Now()
+	m.handleResult(m.registry.DetectFrom(src, line), start)
+}
+
+// handleResult acts on a routed detection result. A rejected candidate is counted and
+// never reaches the scorer (owner decision 1: skipped BEFORE it counts toward the threshold).
+func (m *Module) handleResult(res detector.Result, startTime time.Time) {
+	switch res.Reject {
+	case detector.RejectAmbiguousPeer:
+		metrics.RecordError(ModuleName, errAmbiguousPeer)
+		return
+	case detector.RejectUntagged:
+		metrics.RecordError(ModuleName, errUntaggedAuthLine)
+		return
+	}
+	if !res.Matched {
+		return // No match - fast path
+	}
+	verdict := res.Verdict
 
 	// v1.238: a confirmed successful login clears the IP's score (bounded; never lifts a
 	// ban). It is not a detection: no event, no detection metric.
@@ -1893,8 +1990,10 @@ func (m *Module) processEVELines() {
 				strings.Contains(signature, "failed") ||
 				strings.Contains(signature, "login") {
 
-				// Also try to detect from raw line using our detectors
-				m.processLine(line)
+				// v1.239 owner decision 2: Suricata EVE is excluded from the LoginMon
+				// detectors (EVE alerts carry client text such as the HTTP User-Agent).
+				// SourceEVE is accepted by no detector.
+				m.processLine(detector.SourceEVE, line)
 			}
 		}
 	}

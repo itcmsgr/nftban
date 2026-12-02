@@ -120,7 +120,9 @@ type Detector interface {
 
 	// Detect checks if a log line matches this detector's patterns
 	// Returns (verdict, true) if matched, (zero, false) if not
-	// The line is passed as []byte to enable zero-copy processing
+	// The line is passed as []byte to enable zero-copy processing.
+	// v1.239: Detect tries the line as each source this detector accepts (diagnostics and
+	// tests). The daemon routes through Registry.DetectFrom with the watcher's source.
 	Detect(line []byte) (Verdict, bool)
 }
 
@@ -160,28 +162,10 @@ func (r *Registry) Register(d Detector) {
 	r.detectors = append(r.detectors, d)
 }
 
-// Detect runs all registered detectors on a line
-// Returns on first match (detectors are ordered by likelihood)
-func (r *Registry) Detect(line []byte) (Verdict, bool) {
-	for _, d := range r.detectors {
-		if v, ok := d.Detect(line); ok {
-			return v, true
-		}
-	}
-	return Verdict{}, false
-}
-
-// DetectAll runs all detectors and returns all matches
-// Useful for hybrid mode where multiple signals may be present
-func (r *Registry) DetectAll(line []byte) []Verdict {
-	var results []Verdict
-	for _, d := range r.detectors {
-		if v, ok := d.Detect(line); ok {
-			results = append(results, v)
-		}
-	}
-	return results
-}
+// v1.239: Registry.Detect (every detector on every line, first match wins) and DetectAll
+// were removed. They let client text in any watched log reach any detector (an HTTP
+// User-Agent "Invalid user z from <X>" banned <X> as ssh_invalid_user). Callers use
+// DetectFrom(src, line) (source.go), which runs only the detectors of the line's source.
 
 // Detectors returns the list of registered detector names
 func (r *Registry) Detectors() []string {

@@ -14,11 +14,11 @@
 // meta:created_date="2026-01-12"
 // meta:description="Signal-based mail authentication failure detection"
 //
-// Detection Patterns:
-// - Dovecot native: "auth failed, rip=<ip>"
-// - Dovecot PAM:    "pam_unix(dovecot:auth): authentication failure ... rhost=<ip>"
-// - Postfix: "SASL LOGIN authentication failed.*[<ip>]"
-// - Exim: "authenticator failed for.*[<ip>]"
+// Detection Patterns (v1.239: peer = the server-written field, anchored by position):
+// - Dovecot native (tag dovecot): "... (auth failed, ...): user=<u>, ..., rip=<ip>, lip=..." -> LAST ", rip="
+// - Dovecot PAM:    "pam_unix(dovecot:auth): authentication failure; ... rhost=<ip> ..." -> the ONLY rhost=
+// - Postfix (tag postfix.../smtpd): "warning: <host>[<ip>]: SASL <mech> authentication failed" -> first token
+// - Exim (mainlog, or tag exim/exim4): "authenticator failed for ... [<ip>]" (PR #1596 rule)
 //
 // meta:inventory.files="mail.go"
 // meta:inventory.binaries=""
@@ -38,55 +38,15 @@ import (
 
 // MailDetector detects mail authentication failures (Dovecot, Postfix, Exim)
 type MailDetector struct {
-	// Dovecot native signals ("auth failed, rip=<ip>")
-	sigDovecot    []byte
-	sigAuthFailed []byte
-	markerRip     []byte // "rip="
-
-	// Dovecot PAM signals ("pam_unix(dovecot:auth): authentication failure ... rhost=<ip>")
-	sigPamDovecot  []byte // "pam_unix(dovecot"
-	sigAuthFailure []byte // "authentication failure"
-	markerRhost    []byte // "rhost="
-
-	// Postfix signals
-	sigPostfix []byte
-	sigSASL    []byte
-
-	// Exim signals
-	sigExim          []byte
 	sigAuthenticator []byte
 	sigFailed        []byte
-
-	// Common markers
-	markerBracketOpen  []byte
-	markerBracketClose []byte
 }
 
 // NewMailDetector creates a new mail detector
 func NewMailDetector() *MailDetector {
 	return &MailDetector{
-		// Dovecot
-		sigDovecot:    []byte("dovecot"),
-		sigAuthFailed: []byte("auth failed"),
-		markerRip:     []byte("rip="),
-
-		// Dovecot PAM
-		sigPamDovecot:  []byte("pam_unix(dovecot"),
-		sigAuthFailure: []byte("authentication failure"),
-		markerRhost:    []byte("rhost="),
-
-		// Postfix
-		sigPostfix: []byte("postfix"),
-		sigSASL:    []byte("SASL"),
-
-		// Exim
-		sigExim:          []byte("exim"),
 		sigAuthenticator: []byte("authenticator"),
 		sigFailed:        []byte("failed"),
-
-		// Common
-		markerBracketOpen:  []byte("["),
-		markerBracketClose: []byte("]"),
 	}
 }
 
@@ -95,46 +55,132 @@ func (d *MailDetector) Name() string {
 	return "mail"
 }
 
-// Detect checks if a log line is a mail authentication failure
-func (d *MailDetector) Detect(line []byte) (Verdict, bool) {
-	lineLower := bytes.ToLower(line)
+var (
+	mailDovecotAuthFailed = []byte("auth failed")
+	mailDovecotUser       = []byte("user=<")
+	mailDovecotRip        = []byte(", rip=")
+	mailPamDovecot        = []byte("pam_unix(dovecot:auth): authentication failure;")
+	mailPostfixWarning    = []byte("warning: ")
+	mailPostfixSASL       = []byte("SASL ")
+)
 
-	// Stage 1: Dovecot detection
-	if bytes.Contains(lineLower, d.sigDovecot) && bytes.Contains(lineLower, d.sigAuthFailed) {
-		return d.detectDovecot(line)
-	}
-
-	// Stage 2: Dovecot PAM detection (auth.log / secure)
-	if bytes.Contains(line, d.sigPamDovecot) && bytes.Contains(lineLower, d.sigAuthFailure) {
-		return d.detectDovecotPam(line)
-	}
-
-	// Stage 3: Postfix SASL detection
-	if bytes.Contains(lineLower, d.sigPostfix) && bytes.Contains(line, d.sigSASL) {
-		return d.detectPostfix(line)
-	}
-
-	// Stage 4: Exim detection
-	// Match either "exim" + "authenticator" (syslog format) or
-	// "authenticator" + "failed" (bare Exim mainlog without syslog prefix)
-	if bytes.Contains(lineLower, d.sigAuthenticator) && bytes.Contains(lineLower, d.sigFailed) {
-		return d.detectExim(line)
-	}
-
-	// Stage 5 (v1.238): dovecot confirmed success, after every failure stage.
-	return d.detectDovecotLogin(line)
+// accepts: dovecot/postfix/exim lines from the journal (program tag + provenance), exim's own
+// mainlog, and postfix's own postlog file. A shared maillog/mail.log/secure file is not a
+// source: its watcher name does not identify the writing service (v1.239 owner decision).
+func (d *MailDetector) accepts(src Source) bool {
+	return src == SourceJournal || src == SourceEximMainlog || src == SourcePostfixFile
 }
 
-// detectDovecotLogin reports "dovecot[pid]: <proto>-login: Login: user=<u>, ..., rip=<ip>" as a
-// Success verdict. The message after the dovecot tag must START with "<proto>-login: Login:
-// user=<" and rip= is read only after the user=<...> field closes, so neither the username
-// nor anything after it can forge the success or its IP. A webmail-proxied login carries
-// rip=127.0.0.1, which the scorer never tracked, so it changes nothing.
-func (d *MailDetector) detectDovecotLogin(line []byte) (Verdict, bool) {
-	tag, msg, ok := messageAfterTag(line)
-	if !ok || !bytes.Contains(tag, d.sigDovecot) {
-		return Verdict{}, false
+// Detect parses a line as a journal/syslog line, then as a bare exim mainlog line
+// (diagnostics and tests).
+func (d *MailDetector) Detect(line []byte) (Verdict, bool) {
+	if r := d.detectSource(SourceJournal, line); r.Matched {
+		return r.Verdict, true
 	}
+	r := d.detectSource(SourceEximMainlog, line)
+	return r.Verdict, r.Matched
+}
+
+// isEximCandidate is the exim failure prefilter ("authenticator" + "failed", any case).
+func (d *MailDetector) isEximCandidate(b []byte) bool {
+	low := bytes.ToLower(b)
+	return bytes.Contains(low, d.sigAuthenticator) && bytes.Contains(low, d.sigFailed)
+}
+
+// exim runs the exim parser on a recognised failure line: no peer = ambiguous. v1.239: it is
+// reached only from exim's own mainlog or an exim-tagged journal entry.
+func (d *MailDetector) exim(b []byte) Result {
+	if !d.isEximCandidate(b) {
+		return Result{}
+	}
+	if v, ok := d.detectExim(b); ok {
+		return matched(v)
+	}
+	return rejected(RejectAmbiguousPeer)
+}
+
+func (d *MailDetector) detectSource(src Source, line []byte) Result {
+	switch src {
+	case SourceEximMainlog:
+		return d.exim(line)
+	case SourceJournal, SourcePostfixFile:
+	default:
+		return Result{}
+	}
+	prog, msg, ok := syslogTag(line)
+	if ok && isPostfixSmtpd(prog) {
+		return d.postfix(msg)
+	}
+	if src == SourceJournal && ok {
+		switch {
+		case bytes.HasPrefix(prog, []byte("dovecot")):
+			if bytes.HasPrefix(msg, mailPamDovecot) {
+				return d.dovecotPam(msg)
+			}
+			if isDovecotFailure(msg) {
+				return d.dovecot(msg)
+			}
+			return fromBool(d.detectDovecotLogin(msg))
+		case bytes.Equal(prog, []byte("auth")) && bytes.HasPrefix(msg, mailPamDovecot):
+			// dovecot's auth worker logging PAM without openlog(): ident "auth" (UNVERIFIED
+			// on a live host; provenance is still required from the dovecot unit/binary).
+			return d.dovecotPam(msg)
+		case bytes.Equal(prog, []byte("exim")) || bytes.Equal(prog, []byte("exim4")):
+			return d.exim(msg)
+		}
+	}
+	if src == SourceJournal && isMailFailureText(line) {
+		return rejected(RejectUntagged)
+	}
+	return Result{}
+}
+
+// isPostfixSmtpd: "postfix/smtpd", "postfix/submission/smtpd", "postfix-out/smtpd".
+func isPostfixSmtpd(p []byte) bool {
+	return bytes.HasPrefix(p, []byte("postfix")) && bytes.HasSuffix(p, []byte("/smtpd"))
+}
+
+// isDovecotFailure: "auth failed" appears before the client-chosen user=<...> field.
+func isDovecotFailure(msg []byte) bool {
+	af := bytes.Index(msg, mailDovecotAuthFailed)
+	if af < 0 {
+		return false
+	}
+	u := bytes.Index(msg, mailDovecotUser)
+	return u < 0 || af < u
+}
+
+// isPostfixFailure: "warning: <client>: SASL <mech> authentication failed: ...".
+func isPostfixFailure(msg []byte) bool {
+	return bytes.HasPrefix(msg, mailPostfixWarning) && bytes.Contains(msg, mailPostfixSASL) &&
+		bytes.Contains(bytes.ToLower(msg), []byte("authentication failed"))
+}
+
+// isMailFailureText reports a mail failure phrase at the start of an untagged or
+// foreign-tagged line's message.
+func isMailFailureText(line []byte) bool {
+	check := func(m []byte) bool {
+		if bytes.HasPrefix(m, mailPamDovecot) || isPostfixFailure(m) {
+			return true
+		}
+		if k := bytes.Index(m, []byte("-login: ")); k > 0 && bytes.IndexByte(m[:k], ' ') < 0 && isDovecotFailure(m) {
+			return true
+		}
+		return false
+	}
+	if check(line) {
+		return true
+	}
+	_, m, ok := messageAfterTag(line)
+	return ok && check(m)
+}
+
+// detectDovecotLogin reports "<proto>-login: Login: user=<u>, ..., rip=<ip>" (the message
+// after a dovecot tag) as a Success verdict. The message must START with "<proto>-login:
+// Login: user=<" and rip= is read only after the user=<...> field closes, so neither the
+// username nor anything after it can forge the success or its IP. A webmail-proxied login
+// carries rip=127.0.0.1, which the scorer never tracked, so it changes nothing.
+func (d *MailDetector) detectDovecotLogin(msg []byte) (Verdict, bool) {
 	k := bytes.Index(msg, []byte("-login: Login: user=<"))
 	if k <= 0 || bytes.IndexByte(msg[:k], ' ') >= 0 {
 		return Verdict{}, false // "<proto>" must be the single first token
@@ -145,11 +191,11 @@ func (d *MailDetector) detectDovecotLogin(line []byte) (Verdict, bool) {
 		return Verdict{}, false
 	}
 	rest = rest[gt:]
-	ri := bytes.Index(rest, d.markerRip)
+	ri := bytes.Index(rest, []byte("rip="))
 	if ri < 0 {
 		return Verdict{}, false
 	}
-	ipb := rest[ri+len(d.markerRip):]
+	ipb := rest[ri+len("rip="):]
 	if end := bytes.IndexAny(ipb, ", \n\r\t"); end >= 0 {
 		ipb = ipb[:end]
 	}
@@ -160,111 +206,85 @@ func (d *MailDetector) detectDovecotLogin(line []byte) (Verdict, bool) {
 	return Verdict{IP: addr, Reason: ReasonDovecotAuthFail, Service: "dovecot", Success: true}, true
 }
 
-// detectDovecot handles "dovecot: ... auth failed, rip=<ip>"
-func (d *MailDetector) detectDovecot(line []byte) (Verdict, bool) {
-	// Find "rip=" marker
-	ripIdx := bytes.Index(line, d.markerRip)
-	if ripIdx == -1 {
-		return Verdict{}, false
+// dovecot handles "<proto>-login: Disconnected (auth failed, N attempts ...): user=<u>,
+// method=M, rip=<ip>, lip=<ip>, ..." (message after a dovecot tag). The peer is the value
+// after the LAST ", rip=": dovecot writes user=<...> first and only server fields after rip
+// (v1.239 BUG-LOGINMON-DOVECOT-FIRST-RIP-USERNAME-SPOOF; user=<x, rip=S, y> used to win).
+func (d *MailDetector) dovecot(msg []byte) Result {
+	ri := bytes.LastIndex(msg, mailDovecotRip)
+	if ri < 0 {
+		return rejected(RejectAmbiguousPeer)
 	}
-
-	// Extract IP after "rip="
-	ipStart := ripIdx + len(d.markerRip)
-	// Bounds check: ensure ipStart is within line
-	if ipStart >= len(line) {
-		return Verdict{}, false
+	ipb := msg[ri+len(mailDovecotRip):]
+	if end := bytes.IndexAny(ipb, ", \n\r\t"); end >= 0 {
+		ipb = ipb[:end]
 	}
-	ipEnd := bytes.IndexAny(line[ipStart:], ", \n\r\t")
-	if ipEnd == -1 {
-		ipEnd = len(line) - ipStart
-	}
-	// Bounds check: ensure we have valid slice
-	if ipEnd <= 0 || ipStart+ipEnd > len(line) {
-		return Verdict{}, false
-	}
-
-	ipBytes := line[ipStart : ipStart+ipEnd]
-	addr, err := netip.ParseAddr(string(ipBytes))
-	if err != nil {
-		return Verdict{}, false
-	}
-
-	return Verdict{
-		IP:         addr,
-		Reason:     ReasonDovecotAuthFail,
-		ScoreDelta: 15,
-		Service:    "dovecot",
-	}, true
-}
-
-// detectDovecotPam handles "pam_unix(dovecot:auth): authentication failure; ... rhost=<ip> user=<user>"
-func (d *MailDetector) detectDovecotPam(line []byte) (Verdict, bool) {
-	// Find "rhost=" marker
-	rhostIdx := bytes.Index(line, d.markerRhost)
-	if rhostIdx == -1 {
-		return Verdict{}, false
-	}
-
-	// Extract IP after "rhost="
-	ipStart := rhostIdx + len(d.markerRhost)
-	if ipStart >= len(line) {
-		return Verdict{}, false
-	}
-	ipEnd := bytes.IndexAny(line[ipStart:], " \t\n\r")
-	if ipEnd == -1 {
-		ipEnd = len(line) - ipStart
-	}
-	if ipEnd <= 0 || ipStart+ipEnd > len(line) {
-		return Verdict{}, false
-	}
-
-	ipBytes := line[ipStart : ipStart+ipEnd]
-	addr, err := netip.ParseAddr(string(ipBytes))
-	if err != nil {
-		return Verdict{}, false
-	}
-
-	// Try to extract user from "user=" or "ruser=" field
-	var user string
-	if idx := bytes.Index(line, []byte(" user=")); idx != -1 {
-		uStart := idx + 6
-		uEnd := bytes.IndexAny(line[uStart:], " \t\n\r")
-		if uEnd == -1 {
-			uEnd = len(line) - uStart
-		}
-		if uEnd > 0 && uStart+uEnd <= len(line) {
-			user = string(line[uStart : uStart+uEnd])
-		}
-	}
-
-	return Verdict{
-		IP:         addr,
-		Reason:     ReasonDovecotPamFail,
-		ScoreDelta: 15,
-		Service:    "dovecot",
-		User:       user,
-	}, true
-}
-
-// detectPostfix handles "postfix/smtpd[...]: ... SASL LOGIN authentication failed: ... [<ip>]"
-func (d *MailDetector) detectPostfix(line []byte) (Verdict, bool) {
-	// Must contain "authentication failed"
-	if !bytes.Contains(bytes.ToLower(line), []byte("authentication failed")) {
-		return Verdict{}, false
-	}
-
-	// Find IP in brackets [x.x.x.x]
-	addr, ok := d.extractBracketIP(line)
+	addr, ok := parsePeer(ipb)
 	if !ok {
-		return Verdict{}, false
+		return rejected(RejectAmbiguousPeer)
 	}
+	return matched(Verdict{IP: addr, Reason: ReasonDovecotAuthFail, ScoreDelta: 15, Service: "dovecot"})
+}
 
-	return Verdict{
-		IP:         addr,
-		Reason:     ReasonPostfixSASL,
-		ScoreDelta: 15,
-		Service:    "postfix",
-	}, true
+// dovecotPam handles "pam_unix(dovecot:auth): authentication failure; logname= uid=0 euid=0
+// tty=dovecot ruser=<u> rhost=<ip>  user=<u>". ruser= (before) and user= (after) are client
+// chosen, so the line is used only when it carries exactly ONE "rhost=" (v1.239
+// BUG-LOGINMON-DOVECOT-PAM-FIRST-RHOST-RUSER-SPOOF); otherwise it is ambiguous.
+func (d *MailDetector) dovecotPam(msg []byte) Result {
+	if bytes.Count(msg, []byte("rhost=")) != 1 {
+		return rejected(RejectAmbiguousPeer)
+	}
+	ri := bytes.Index(msg, []byte(" rhost="))
+	if ri < 0 {
+		return rejected(RejectAmbiguousPeer)
+	}
+	ipb := msg[ri+len(" rhost="):]
+	if end := bytes.IndexAny(ipb, " \t\n\r"); end >= 0 {
+		ipb = ipb[:end]
+	}
+	addr, ok := parsePeer(ipb)
+	if !ok {
+		return rejected(RejectAmbiguousPeer)
+	}
+	var user string
+	if idx := bytes.Index(msg, []byte(" user=")); idx != -1 {
+		u := msg[idx+len(" user="):]
+		if end := bytes.IndexAny(u, " \t\n\r"); end >= 0 {
+			u = u[:end]
+		}
+		user = string(u)
+	}
+	return matched(Verdict{IP: addr, Reason: ReasonDovecotPamFail, ScoreDelta: 15, Service: "dovecot", User: user})
+}
+
+// postfix handles "warning: <host>[<ip>]: SASL <mech> authentication failed: ...[,
+// sasl_username=<u>]" (message after a postfix .../smtpd tag). The peer is the bracket of
+// the FIRST token after "warning: " (postfix writes the client as name[addr]; a hostname
+// never contains '[' or a space), and that token must be followed by "SASL ". The
+// client-chosen sasl_username comes later and is never read (v1.239
+// BUG-LOGINMON-POSTFIX-SASL-LAST-BRACKET-USERNAME-SPOOF).
+func (d *MailDetector) postfix(msg []byte) Result {
+	if !isPostfixFailure(msg) {
+		return Result{}
+	}
+	rest := msg[len(mailPostfixWarning):]
+	sp := bytes.IndexByte(rest, ' ')
+	if sp < 0 || !bytes.HasPrefix(rest[sp+1:], mailPostfixSASL) {
+		return rejected(RejectAmbiguousPeer)
+	}
+	tok := rest[:sp]
+	if !bytes.HasSuffix(tok, []byte("]:")) {
+		return rejected(RejectAmbiguousPeer)
+	}
+	lb := bytes.IndexByte(tok, '[')
+	if lb < 0 || bytes.Count(tok, []byte("[")) != 1 {
+		return rejected(RejectAmbiguousPeer)
+	}
+	addr, ok := parsePeer(tok[lb+1 : len(tok)-2])
+	if !ok {
+		return rejected(RejectAmbiguousPeer)
+	}
+	return matched(Verdict{IP: addr, Reason: ReasonPostfixSASL, ScoreDelta: 15, Service: "postfix"})
 }
 
 // detectExim handles "exim ... authenticator failed for ... [<ip>]:port"
@@ -324,7 +344,9 @@ func (d *MailDetector) extractPeerBracketIP(line []byte) (netip.Addr, bool) {
 	return netip.Addr{}, false
 }
 
-// extractBracketIP extracts an IP address from [x.x.x.x] format
+// extractBracketIP extracts an IP address from [x.x.x.x] format (the LAST one).
+// v1.239: no detector uses it any more (postfix reads the client token after "warning: ");
+// kept only for its unit test until the #1596 merge settles this file.
 func (d *MailDetector) extractBracketIP(line []byte) (netip.Addr, bool) {
 	// Search from end of line (IP usually at end)
 	for i := len(line) - 1; i >= 0; i-- {

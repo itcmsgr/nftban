@@ -46,7 +46,7 @@ type RoundcubeDetector struct {
 	sigSuccess    []byte // "Successful login" — prefilter only
 	sigSuccessFor []byte // "Successful login for " — v1.238 success phrase (position-checked)
 	sigFrom       []byte // " from " — precedes the client IP
-	sigInSession  []byte // " in session" — the IP is the token immediately before this
+	sigInSession  []byte // " in session " — the IP is the token immediately before the LAST one
 }
 
 // NewRoundcubeDetector creates a new Roundcube webmail-auth detector.
@@ -56,7 +56,7 @@ func NewRoundcubeDetector() *RoundcubeDetector {
 		sigSuccess:    []byte("Successful login"),
 		sigSuccessFor: []byte("Successful login for "),
 		sigFrom:       []byte(" from "),
-		sigInSession:  []byte(" in session"),
+		sigInSession:  []byte(" in session "),
 	}
 }
 
@@ -75,38 +75,24 @@ func isPublicLoginIP(addr netip.Addr) bool {
 	return addr.IsValid() && addr.IsGlobalUnicast() && !addr.IsPrivate()
 }
 
-// roundcubeExtractIP returns the client IP token from a Roundcube userlogins line.
-// Primary anchor: the token immediately before " in session" (the format is
-// "... from <IP> in session <sid> ..."), which is robust to a username containing
-// " from ". On a proxied panel that logs "from 127.0.0.1 (X-Forwarded-For: <ip>)"
-// the token before " in session" is the parenthetical close → ParseAddr fails →
-// no verdict (safe no-op; cPanel/Plesk real-IP extraction is deferred to v1.186.x).
+// roundcubeExtractIP returns the client IP from a Roundcube userlogins line
+// "... Failed login for <user> from <IP> in session <sid> (error: N)".
+// v1.239 (BUG-LOGINMON-ROUNDCUBE-VSFTPD-PROFTPD-DA-PARSER-LEVEL-SPOOF): the IP is the token
+// right before the LAST " in session " and it must follow " from "; the username comes
+// before both, so it can no longer choose the address (it used to be the FIRST " in
+// session", and a first-" from " fallback). On a proxied panel that logs
+// "from 127.0.0.1 (X-Forwarded-For: <ip>)" the token is the parenthetical close: no IP.
 func (d *RoundcubeDetector) roundcubeExtractIP(line []byte) (netip.Addr, bool) {
-	var tok []byte
-	if si := bytes.Index(line, d.sigInSession); si > 0 {
-		seg := line[:si]
-		if sp := bytes.LastIndexByte(seg, ' '); sp >= 0 && sp+1 < len(seg) {
-			tok = seg[sp+1:]
-		}
-	}
-	if len(tok) == 0 {
-		// Fallback: first whitespace-delimited token after " from ".
-		fi := bytes.Index(line, d.sigFrom)
-		if fi < 0 {
-			return netip.Addr{}, false
-		}
-		rest := line[fi+len(d.sigFrom):]
-		if end := bytes.IndexByte(rest, ' '); end >= 0 {
-			tok = rest[:end]
-		} else {
-			tok = rest
-		}
-	}
-	addr, err := netip.ParseAddr(string(tok))
-	if err != nil {
+	si := bytes.LastIndex(line, d.sigInSession)
+	if si <= 0 {
 		return netip.Addr{}, false
 	}
-	return addr, true
+	seg := line[:si]
+	sp := bytes.LastIndexByte(seg, ' ')
+	if sp < 0 || sp+1 >= len(seg) || !bytes.HasSuffix(seg[:sp], []byte(" from")) {
+		return netip.Addr{}, false
+	}
+	return parsePeer(seg[sp+1:])
 }
 
 // roundcubePhrase returns the message from where the login phrase may start: after a
@@ -127,12 +113,28 @@ func (d *RoundcubeDetector) roundcubePhrase(line []byte) []byte {
 	return nil
 }
 
-// Detect matches Roundcube failed-login events (and, v1.238, confirmed successful logins)
-// with a PUBLIC client IP.
+// accepts: the Roundcube userlogins log only.
+func (d *RoundcubeDetector) accepts(src Source) bool { return src == SourceRoundcube }
+
+func (d *RoundcubeDetector) detectSource(src Source, line []byte) Result {
+	if src != SourceRoundcube {
+		return Result{}
+	}
+	return d.detect(line)
+}
+
+// Detect parses a Roundcube userlogins line (diagnostics and tests).
 func (d *RoundcubeDetector) Detect(line []byte) (Verdict, bool) {
+	r := d.detect(line)
+	return r.Verdict, r.Matched
+}
+
+// detect matches Roundcube failed-login events (and, v1.238, confirmed successful logins)
+// with a PUBLIC client IP.
+func (d *RoundcubeDetector) detect(line []byte) Result {
 	// Prefilter: only lines that can be a login result.
 	if !bytes.Contains(line, d.sigFailed) && !bytes.Contains(line, d.sigSuccess) {
-		return Verdict{}, false
+		return Result{}
 	}
 	// v1.238: classify by POSITION, not by substring. The phrase must open the message
 	// (after the "[date]: " header and an optional session token). The username is
@@ -143,38 +145,38 @@ func (d *RoundcubeDetector) Detect(line []byte) (Verdict, bool) {
 	if bytes.HasPrefix(phrase, d.sigSuccessFor) {
 		addr, ok := d.roundcubeExtractIP(line)
 		if !ok || !isPublicLoginIP(addr) {
-			return Verdict{}, false
+			return Result{}
 		}
-		return Verdict{IP: addr, Reason: ReasonRoundcubeAuthFail, Service: "roundcube", Success: true}, true
+		return matched(Verdict{IP: addr, Reason: ReasonRoundcubeAuthFail, Service: "roundcube", Success: true})
 	}
 	if !bytes.HasPrefix(phrase, d.sigFailed) {
-		return Verdict{}, false
+		return Result{}
 	}
 
 	addr, ok := d.roundcubeExtractIP(line)
 	if !ok {
-		return Verdict{}, false // malformed / unparseable IP → no ban (hard stop)
+		return rejected(RejectAmbiguousPeer) // recognised failure, no server-written peer
 	}
 
-	// MANDATORY public-IP-only guard.
+	// MANDATORY public-IP-only guard (a proxied panel logs 127.0.0.1: safe no-op).
 	if !isPublicLoginIP(addr) {
-		return Verdict{}, false
+		return Result{}
 	}
 
 	// Username (best-effort): between "Failed login for " and " from ".
 	user := ""
 	if ui := bytes.Index(line, d.sigFailed); ui >= 0 {
 		useg := line[ui+len(d.sigFailed):]
-		if uf := bytes.Index(useg, d.sigFrom); uf > 0 {
+		if uf := bytes.LastIndex(useg, d.sigFrom); uf > 0 {
 			user = string(useg[:uf])
 		}
 	}
 
-	return Verdict{
+	return matched(Verdict{
 		IP:         addr,
 		Reason:     ReasonRoundcubeAuthFail,
 		ScoreDelta: scoreRoundcubeAuthFail,
 		User:       user,
 		Service:    "roundcube",
-	}, true
+	})
 }

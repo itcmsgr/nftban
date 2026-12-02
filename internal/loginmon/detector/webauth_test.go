@@ -94,15 +94,18 @@ func TestWebAuthDetector(t *testing.T) {
 func TestWebAuthOwnershipOrdering(t *testing.T) {
 	r := NewRegistry()
 	cpanel := []byte(`203.0.113.20 - - [..] "POST /login/?login_only=1 HTTP/1.1" 401 0 "-" "x"`)
-	if v, ok := r.Detect(cpanel); !ok || v.Reason != ReasonCPanelLogin {
+	// v1.239: both lines are fed from the cPanel access_log, where Panel then WebAuth run.
+	if res := r.DetectFrom(SourceCPanelAccess, cpanel); !res.Matched || res.Verdict.Reason != ReasonCPanelLogin {
+		v, ok := res.Verdict, res.Matched
 		t.Errorf("cPanel /login/ 401 → reason=%d ok=%v, want ReasonCPanelLogin (PanelDetector owns it)", v.Reason, ok)
 	}
 	generic := []byte(`198.51.100.9 - - [..] "GET /secret HTTP/1.1" 401 0 "-" "x"`)
-	if v, ok := r.Detect(generic); !ok || v.Reason != ReasonGenericAuthFail {
+	if res := r.DetectFrom(SourceCPanelAccess, generic); !res.Matched || res.Verdict.Reason != ReasonGenericAuthFail {
+		v, ok := res.Verdict, res.Matched
 		t.Errorf("generic 401 → reason=%d ok=%v, want ReasonGenericAuthFail (WebAuth owns it)", v.Reason, ok)
 	}
 	xmlrpc := []byte(`203.0.113.9 - - [..] "POST /xmlrpc.php HTTP/1.1" 200 800 "-" "x"`)
-	if _, ok := r.Detect(xmlrpc); ok {
+	if res := r.DetectFrom(SourceWebAccess, xmlrpc); res.Matched {
 		t.Errorf("xmlrpc must NOT produce a LoginMon verdict (web_abuse → BotScan)")
 	}
 }

@@ -13,7 +13,11 @@
 // meta:created_date="2026-01-12"
 // meta:description="CLI tool to test detector against real log lines"
 //
-// Usage: journalctl ... | go run main.go
+// Usage: <lines> | go run main.go [-source journal|exim_mainlog|postfix_file|directadmin_log|
+//        plesk_panel|cpanel_access|web_access|roundcube_log|vsftpd_file|proftpd_file]
+// v1.239: a line is parsed only by the detectors of its source (default journal, where a
+// line is "<program>[<pid>]: <message>" or a syslog line). Journal provenance (trusted
+// journald fields) is checked by the daemon, not by this tool.
 //
 // meta:inventory.files="main.go"
 // meta:inventory.binaries=""
@@ -28,6 +32,7 @@ package main
 
 import (
 	"bufio"
+	"flag"
 	"fmt"
 	"os"
 
@@ -35,9 +40,16 @@ import (
 )
 
 func main() {
+	srcName := flag.String("source", "journal", "input source of the lines")
+	flag.Parse()
+	src, ok := detector.ParseSource(*srcName)
+	if !ok {
+		fmt.Fprintf(os.Stderr, "unknown -source %q\n", *srcName)
+		os.Exit(2)
+	}
 	r := detector.NewRegistry()
 
-	fmt.Printf("Registered detectors: %v\n", r.Detectors())
+	fmt.Printf("Registered detectors: %v (source=%s)\n", r.Detectors(), src)
 	fmt.Println("---")
 
 	scanner := bufio.NewScanner(os.Stdin)
@@ -48,7 +60,10 @@ func main() {
 		line := scanner.Bytes()
 		lineCount++
 
-		if v, ok := r.Detect(line); ok {
+		res := r.DetectFrom(src, line)
+		switch {
+		case res.Matched:
+			v := res.Verdict
 			matchCount++
 			reasonName := detector.ReasonName[v.Reason]
 			kind := "MATCH"
@@ -58,10 +73,16 @@ func main() {
 			fmt.Printf("[%s] IP=%s User=%q Reason=%s Score=%d Service=%s\n",
 				kind, v.IP, v.User, reasonName, v.ScoreDelta, v.Service)
 			fmt.Printf("        Line: %s\n", string(line))
+		case res.Reject == detector.RejectAmbiguousPeer:
+			fmt.Printf("[REJECT ambiguous_peer]\n        Line: %s\n", string(line))
+		case res.Reject == detector.RejectUntagged:
+			fmt.Printf("[REJECT untagged_auth_line]\n        Line: %s\n", string(line))
 		}
 	}
 
 	fmt.Println("---")
-	fmt.Printf("Processed %d lines, %d matches (%.2f%%)\n",
-		lineCount, matchCount, float64(matchCount)/float64(lineCount)*100)
+	if lineCount > 0 {
+		fmt.Printf("Processed %d lines, %d matches (%.2f%%)\n",
+			lineCount, matchCount, float64(matchCount)/float64(lineCount)*100)
+	}
 }

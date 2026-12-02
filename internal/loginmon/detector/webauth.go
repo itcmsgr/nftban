@@ -158,6 +158,19 @@ func wpCredentialPost(req []byte) bool {
 	return !wpNonCredentialActions[acts[len(acts)-1]]
 }
 
+// accepts: web server access logs, and the cPanel access_log (where the PanelDetector runs
+// first and owns POST /login/ 401, exactly as the old first-match order did).
+func (d *WebAuthDetector) accepts(src Source) bool {
+	return src == SourceWebAccess || src == SourceCPanelAccess
+}
+
+func (d *WebAuthDetector) detectSource(src Source, line []byte) Result {
+	if !d.accepts(src) {
+		return Result{}
+	}
+	return fromBool(d.Detect(line))
+}
+
 // Detect matches AUTH-failure events only. web_abuse is excluded by design.
 func (d *WebAuthDetector) Detect(line []byte) (Verdict, bool) {
 	req, status, ok := parseRequestAndStatus(line)
