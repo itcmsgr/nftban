@@ -87,5 +87,4 @@ LEDGER_BROKEN_ADVERTISED|loginmon|suricata|cli/lib/nftban/helpers/nftban_mode.sh
 # -----------------------------------------------------------------------------
 # CHECK 4 — MARKRUNNING_LIVENESS  (Lesson B)  [STATIC APPROXIMATION]
 # -----------------------------------------------------------------------------
-MARKRUNNING_LIVENESS|internal/loginmon/module.go|Start|runEVEWatcher	MUST_FIX	LoginMon/suricata=BROKEN when source missing	internal/loginmon/module.go:439 MarkRunning(); :454/:457 go m.runEVEWatcher(ctx); :1764 runEVEWatcher opens DefaultEVEPath and on error does RecordError(err) + return. RecordError sets Healthy=false but NOT Running=false (internal/module/module.go:140-148 vs :132-138), so the module reports RUNNING with zero detection. Exactly Lesson B.
 MARKRUNNING_LIVENESS|internal/loginmon/module.go|Start|runJournalWatcher	ACCEPTED_DEBT	LoginMon/classic=STATICALLY_REACHABLE	internal/loginmon/module.go:1043 — this one IS a respawn supervisor (runJournalWatcherOnce with retry), so its early-return paths are less severe than the EVE case, but it still never transitions status off RUNNING when it gives up. Tracked, not blocking.
