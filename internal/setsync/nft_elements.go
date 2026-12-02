@@ -21,6 +21,7 @@
 package setsync
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"log"
@@ -238,6 +239,46 @@ func (m *NFTManager) AddIPWithTimeout(set *nftables.Set, ipStr string, timeout t
 		// Not present: fall through to the plain add.
 	}
 
+	// v1.239 BUG-BAN-LATER-SHORTER-BAN-SHORTENS-EXISTING-LONGER-BAN (owner rule 2026-11-30): a
+	// TIMED add over an existing element keeps the LATER expiry. A plain add of an existing
+	// element with a timeout replaces its timeout on the fleet kernels (measured v1.238.4: a
+	// 24 h BotScan ban followed by a 1 h ban was gone after 1 h), so it must not be sent when it
+	// would shorten the ban. Permanent element -> unchanged; remaining >= requested -> unchanged;
+	// remaining < requested -> extended (delete + add in ONE transaction, the IP is never absent).
+	if timeout > 0 {
+		rconn, err := m.readConn()
+		if err != nil {
+			return err
+		}
+		current, err := rconn.GetSetElements(set)
+		if err != nil {
+			return fmt.Errorf("failed to read %s before timed add: %w", set.Name, err)
+		}
+		switch planTimedAdd(current, key, timeout) {
+		case timedAddKeep:
+			return nil
+		case timedAddExtend:
+			swap, err := m.txConn() // INV-NFT-TX-01: its own private transaction
+			if err != nil {
+				return err
+			}
+			if err := swap.SetDeleteElements(set, []nftables.SetElement{{Key: key}}); err != nil {
+				return fmt.Errorf("failed to queue element extend: %w", err)
+			}
+			if err := swap.SetAddElements(set, []nftables.SetElement{element}); err != nil {
+				return fmt.Errorf("failed to queue element extend: %w", err)
+			}
+			err = swap.Flush()
+			if err == nil {
+				return nil
+			}
+			if !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("failed to extend element: %w", err)
+			}
+			// Expired between the read and the commit: fall through to the plain add.
+		}
+	}
+
 	if err := conn.SetAddElements(set, []nftables.SetElement{element}); err != nil {
 		return fmt.Errorf("failed to add element: %w", err)
 	}
@@ -251,6 +292,33 @@ func (m *NFTManager) AddIPWithTimeout(set *nftables.Set, ipStr string, timeout t
 	}
 
 	return nil
+}
+
+// timedAddAction is what a timed add does to an element that may already be in the set.
+type timedAddAction int
+
+const (
+	timedAddNew    timedAddAction = iota // absent: plain add with the requested timeout
+	timedAddKeep                         // permanent, or its remaining time >= requested: unchanged
+	timedAddExtend                       // remaining time < requested: replace with the requested timeout
+)
+
+// planTimedAdd decides a timed add of key (timeout > 0) against the set's current elements:
+// the later expiry wins and a permanent element is never given a timeout. Pure (unit-tested).
+func planTimedAdd(current []nftables.SetElement, key []byte, timeout time.Duration) timedAddAction {
+	for _, e := range current {
+		if e.IntervalEnd || !bytes.Equal(e.Key, key) {
+			continue
+		}
+		if e.Timeout == 0 && e.Expires == 0 {
+			return timedAddKeep // permanent
+		}
+		if e.Expires >= timeout {
+			return timedAddKeep
+		}
+		return timedAddExtend
+	}
+	return timedAddNew
 }
 
 // upsertConn is the subset of *nftables.Conn the permanent upsert commit uses, so its
@@ -545,10 +613,20 @@ func (m *NFTManager) DeleteSetElements(set *nftables.Set, ips []string) error {
 	return nil
 }
 
+// errNilTable (v1.239) is returned when a set helper is given a nil table: a family
+// whose table init failed (e.g. IPv6 disabled in the kernel) must degrade with an
+// error instead of panicking in conn.GetSets(nil).
+func errNilTable(setName string) error {
+	return fmt.Errorf("set %s: table not initialized (nil table)", setName)
+}
+
 // GetPortSet retrieves an existing port set without creating it
 // Returns nil, nil if the set doesn't exist (not an error - idempotent behavior)
 // Port sets use TypeInetService (uint16) for port numbers
 func (m *NFTManager) GetPortSet(table *nftables.Table, setName string) (*nftables.Set, error) {
+	if table == nil {
+		return nil, errNilTable(setName)
+	}
 	// INV-NFT-TX-01: private connection, owned for this transaction only (read-only).
 	conn, errTx := m.readConn()
 	if errTx != nil {
@@ -572,6 +650,9 @@ func (m *NFTManager) GetPortSet(table *nftables.Table, setName string) (*nftable
 // GetOrCreatePortSet creates or gets an existing port set for TCP or UDP
 // Port sets use TypeInetService (uint16) for port numbers
 func (m *NFTManager) GetOrCreatePortSet(table *nftables.Table, setName string) (*nftables.Set, error) {
+	if table == nil {
+		return nil, errNilTable(setName)
+	}
 	release, err := BeginWrite()
 	if err != nil {
 		return nil, err
@@ -832,6 +913,9 @@ func CanonicalCIDRElements(cidrs []string) ([]string, *MergeStats, error) {
 // GetOrCreateConcatSet creates or retrieves a concat set (IP . port) for per-IP port access.
 // The set type is ipv4_addr . inet_service (or ipv6_addr) with timeout flag.
 func (m *NFTManager) GetOrCreateConcatSet(table *nftables.Table, setName string, ipv4 bool) (*nftables.Set, error) {
+	if table == nil {
+		return nil, errNilTable(setName)
+	}
 	release, err := BeginWrite()
 	if err != nil {
 		return nil, err

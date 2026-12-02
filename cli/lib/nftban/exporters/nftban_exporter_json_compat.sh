@@ -189,55 +189,54 @@ _build_legacy_dynamic() {
             (.module_status.geoban // 0),
             (.module_status.watchdog // 0),
             (.module_status.botguard // 0),
-            # eventbus (25-34)
+            # eventbus (25-32). v1.239 (B14 G2): no ddos_detected / portscan_detected —
+            # nothing publishes those event types, so they were always 0 (false zero).
             (.eventbus.events_total // 0),
             (.eventbus.events_by_type.ban // 0),
             (.eventbus.events_by_type.unban // 0),
             (.eventbus.events_by_type.login_fail // 0),
-            (.eventbus.events_by_type.ddos_detected // 0),
-            (.eventbus.events_by_type.portscan_detected // 0),
             (.eventbus.events_by_type.suricata_alert // 0),
             (.eventbus.events_by_type.feed_sync // 0),
             (.eventbus.events_dropped_total // 0),
             (.eventbus.queue_size // 0),
-            # eventbus handlers (35)
+            # eventbus handlers (33)
             (.eventbus.handlers_total // 0),
-            # firewall (36-37)
+            # firewall (34-35)
             (.firewall.sets_total // 0),
             (.firewall.elements_total // 0),
-            # ban_details from bans_by_source (38-43)
+            # ban_details from bans_by_source (36-41)
             (.bans_by_source.manual // 0),
             (.bans_by_source.feeds // 0),
             (.bans_by_source.login // 0),
             (.bans_by_source.portscan // 0),
             (.bans_by_source.ddos // 0),
             (.bans_by_source.suricata // 0),
-            # feeds (44-47)
+            # feeds (42-45)
             (.feeds.enabled // 0),
             (.feeds.loaded // 0),
             (.feeds.failed // 0),
             (.feeds.ips_total // 0),
-            # network (48-52)
+            # network (46-50)
             (.network.connections_active // 0),
             (.network.connections_established // 0),
             (.network.connections_time_wait // 0),
             (.network.bytes_received_total // 0),
             (.network.bytes_sent_total // 0),
-            # activity/analytics (53-55)
+            # activity/analytics (51-53)
             (.activity.unique_ips_24h // 0),
             (.activity.unique_ips // 0),
             (.activity.bans_7d // 0),
-            # geoban (56)
+            # geoban (54)
             (.geoban.countries_blocked // 0),
-            # kernel (57-61)
+            # kernel (55-59)
             (.kernel.conntrack_entries // 0),
             (.kernel.conntrack_max // 0),
             (.kernel.conntrack_utilization_percent // 0),
             (.kernel.softnet_drops // 0),
             (.kernel.softnet_drops_rate_per_minute // 0),
-            # server version (62)
+            # server version (60)
             (.server.nftban_version // "unknown"),
-            # feed_health (63-64)
+            # feed_health (61-62)
             (.feed_health.sync_errors_total // 0),
             (.feed_health.stale_count // 0)
         ] | @tsv
@@ -253,7 +252,7 @@ _build_legacy_dynamic() {
     local m_rss m_fds m_threads m_goroutines
     local mod_enabled mod_active mod_failed
     local ms_suricata ms_loginmon ms_portscan ms_ddos ms_feeds ms_geoban ms_watchdog ms_botguard
-    local eb_total eb_ban eb_unban eb_login_fail eb_ddos eb_portscan eb_suricata eb_feed_sync
+    local eb_total eb_ban eb_unban eb_login_fail eb_suricata eb_feed_sync
     local eb_dropped eb_queue eb_handlers
     local fw_sets fw_elements
     local bd_manual bd_feeds bd_loginmon bd_portscan bd_ddos bd_suricata
@@ -272,7 +271,7 @@ _build_legacy_dynamic() {
         m_rss m_fds m_threads m_goroutines \
         mod_enabled mod_active mod_failed \
         ms_suricata ms_loginmon ms_portscan ms_ddos ms_feeds ms_geoban ms_watchdog ms_botguard \
-        eb_total eb_ban eb_unban eb_login_fail eb_ddos eb_portscan eb_suricata eb_feed_sync \
+        eb_total eb_ban eb_unban eb_login_fail eb_suricata eb_feed_sync \
         eb_dropped eb_queue \
         eb_handlers \
         fw_sets fw_elements \
@@ -495,8 +494,6 @@ _build_legacy_dynamic() {
       "ban": ${eb_ban:-0},
       "unban": ${eb_unban:-0},
       "login_fail": ${eb_login_fail:-0},
-      "ddos_detected": ${eb_ddos:-0},
-      "portscan_detected": ${eb_portscan:-0},
       "suricata_alert": ${eb_suricata:-0},
       "feed_sync": ${eb_feed_sync:-0}
     },

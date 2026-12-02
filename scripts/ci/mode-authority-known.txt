@@ -20,6 +20,11 @@
 # branch). NO row added, NO disposition changed, NO ledger status changed.
 # THIS IS KEY MAINTENANCE, NOT AN ALLOWLIST WIDENING.
 #
+# v1.239 (2026-11-30): the two LEDGER_BROKEN_ADVERTISED|loginmon|auto rows were
+# REMOVED because the defect they recorded is fixed: internal/loginmon/module.go
+# detectMode resolves auto + Suricata to hybrid (journal watcher kept), and the
+# ledger row LoginMon/auto is no longer BROKEN. Rows removed, none added.
+#
 # Format (TAB separated, 4 fields):
 #   KEY <TAB> DISPOSITION <TAB> LEDGER_STATUS <TAB> NOTE
 #
@@ -78,8 +83,6 @@ LEDGER_BROKEN_ADVERTISED|ddos|suricata|cli/lib/nftban/cli/cmd_modes.sh	MUST_FIX	
 LEDGER_BROKEN_ADVERTISED|ddos|suricata|cli/lib/nftban/helpers/nftban_mode.sh	MUST_FIX	DDoS/suricata=BROKEN	nftban_mode.sh:32 NFTBAN_VALID_MODES="auto classic suricata hybrid" — this is the config-validation accept-list the contract says must REJECT a BROKEN mode; plus :220-237 validation branch and error text, :335 generated config comment, :420 usage line.
 LEDGER_BROKEN_ADVERTISED|loginmon|suricata|cli/lib/nftban/cli/cmd_modes.sh	MUST_FIX	LoginMon/suricata=BROKEN when source missing	Ledger: selected on presence (score >= 2, no EVE required), then only the EVE watcher runs. cmd_modes.sh advertises the mode with no availability marker.
 LEDGER_BROKEN_ADVERTISED|loginmon|suricata|cli/lib/nftban/helpers/nftban_mode.sh	MUST_FIX	LoginMon/suricata=BROKEN when source missing	Same accept-list/validation surface as the DDoS row above; the validator admits suricata for LoginMon too.
-LEDGER_BROKEN_ADVERTISED|loginmon|auto|cli/lib/nftban/cli/cmd_modes.sh	MUST_FIX	LoginMon/auto=BROKEN readiness resolution	Ledger: auto + Suricata present => ModeSuricata on presence alone, silently darkening journal sources (Lesson A).
-LEDGER_BROKEN_ADVERTISED|loginmon|auto|cli/lib/nftban/helpers/nftban_mode.sh	MUST_FIX	LoginMon/auto=BROKEN readiness resolution	Same accept-list/validation surface; auto is admitted without a readiness contract.
 
 # -----------------------------------------------------------------------------
 # CHECK 4 — MARKRUNNING_LIVENESS  (Lesson B)  [STATIC APPROXIMATION]

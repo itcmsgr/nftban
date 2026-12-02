@@ -335,15 +335,16 @@ func (d *Daemon) handleUnbanRequest(params map[string]any) SocketResponse {
 		}
 	}
 
-	// Record in stats collector
-	d.stats.RecordUnban()
-
-	// Record Prometheus metric
-	family := "ipv4"
-	if strings.Contains(ip, ":") {
-		family = "ipv6"
+	// v1.239: count only a real removal. Success is also true for "was not in the
+	// blocklist" (Removed=false); that is not an unban and must not move the counters.
+	if result.Removed {
+		d.stats.RecordUnban()
+		family := "ipv4"
+		if strings.Contains(ip, ":") {
+			family = "ipv6"
+		}
+		metrics.RecordUnbanWithIP("manual", family, ip)
 	}
-	metrics.RecordUnbanWithIP("manual", family, ip)
 
 	// v1.41.0: Log unban with correlation ID from original ban
 	country := lookupCountry(ip)
@@ -466,8 +467,14 @@ func (d *Daemon) setPermanentBanMetrics(r cleanupReport) {
 type daemonCleanupKernel struct{ d *Daemon }
 
 func (k daemonCleanupKernel) Unban(ip string) error {
-	if _, err := k.d.backend.Unban(k.d.ctx, nftbackend.UnbanRequest{IP: ip}); err != nil {
+	result, err := k.d.backend.Unban(k.d.ctx, nftbackend.UnbanRequest{IP: ip})
+	if err != nil {
 		return err
+	}
+	// v1.239: count only a real removal (same rule as the manual unban); "not in the set"
+	// (Removed=false) is not an unban and must not move the counters.
+	if !result.Removed {
+		return nil
 	}
 	family := "ipv4"
 	if strings.Contains(ip, ":") {

@@ -1480,9 +1480,20 @@ _status_section_protection() {
     # operator override is applied LAST: BASE < MODULE_LOCAL < CENTRAL.
     declare -F nftban_config_apply_final_operator_overlay >/dev/null 2>&1 \
         && nftban_config_apply_final_operator_overlay
-    if [[ "${NFTBAN_RBL_ENABLED:-NO}" == "YES" ]]; then
-        rbl_status="ENABLED"
+    # v1.239 (BUG-RBL-ENABLED-HAS-FIVE-READERS): the decision comes from THE shared module rule
+    # (lib/module_authority.sh nftban_module_effective_enabled rbl: same files and order as above,
+    # nftban_bool_is_true), not from an exact "YES" on the sourced variable — so status, health and
+    # `nftban rbl status` agree on true/1/on. Unresolved = UNKNOWN, never DISABLED.
+    local _rbl_rc=3
+    if declare -F nftban_module_effective_enabled >/dev/null 2>&1 \
+       || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" 2>/dev/null; then
+        _rbl_rc=0; nftban_module_effective_enabled rbl >/dev/null 2>&1 || _rbl_rc=$?
     fi
+    case "$_rbl_rc" in
+        0) rbl_status="ENABLED" ;;
+        1) rbl_status="DISABLED" ;;
+        *) rbl_status="UNKNOWN (rbl config missing or unreadable)" ;;
+    esac
 
     # Check last check time
     local rbl_last_file="${NFTBAN_LOG_DIR:-/var/log/nftban}/rbl/last_check"
@@ -1607,15 +1618,29 @@ _status_section_protection() {
     declare -F nftban_config_apply_final_operator_overlay >/dev/null 2>&1 \
         && nftban_config_apply_final_operator_overlay
     botscan_enabled="${BOTSCAN_ENABLED:-false}"
-    botscan_mode="${BOTSCAN_ACTION_MODE:-both}"
+    # v1.239 (BUG-BOTSCAN-CENTRAL-ACTION-MODE-NOT-READ-BY-SCANNER): the mode comes from THE reader
+    # the scanner uses (lib/module_authority.sh nftban_botscan_action_mode_resolve), not from the
+    # variables sourced above, so status cannot show a mode the scanner does not apply.
+    local _bs_r="" _bs_m="both" _bs_v="" _bs_src="" _bs_st=""
+    if declare -F nftban_botscan_action_mode_resolve >/dev/null 2>&1 \
+       || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" 2>/dev/null; then
+        _bs_r="$(nftban_botscan_action_mode_resolve)" || _bs_r=""
+    fi
+    [[ -n "$_bs_r" ]] && IFS=$'\t' read -r _bs_m _bs_v _bs_src _bs_st <<<"$_bs_r"
+    [[ -n "$_bs_r" ]] || _bs_m="UNKNOWN"
+    botscan_mode="$_bs_m"
+    [[ "$_bs_st" == "invalid" ]] && botscan_mode="$_bs_v"
     if [[ "$botscan_enabled" == "true" ]]; then
         local botscan_timer="stopped"
         systemctl is-active nftban-botscan.timer &>/dev/null && botscan_timer="active"
         # v1.219.0 action-mode honesty: alert = detect-only (no ban); ban == both (enforce).
         local _bs_mode_note=""
-        case "$botscan_mode" in
+        case "$_bs_m" in
             alert) _bs_mode_note=" — DETECT-ONLY, does not ban" ;;
             ban|both) _bs_mode_note=" — enforces via blacklist_manual" ;;
+            invalid) _bs_mode_note=" — CONFIG ERROR: invalid BOTSCAN_ACTION_MODE in ${_bs_src} (accepted: alert, ban, both); does NOT ban" ;;
+            paused) _bs_mode_note=" — ENFORCEMENT PAUSED: the scanner cannot read ${_bs_src} (check its permissions); existing bans remain active" ;;
+            *) _bs_mode_note=" — action mode UNKNOWN (lib/module_authority.sh not loadable)" ;;
         esac
         botscan_status="ENABLED (action=${botscan_mode}${_bs_mode_note}, timer ${botscan_timer})"
         # v1.219.0 operator-truth: a scanner that is enabled but BLIND/DEGRADED is not enforcing.

@@ -49,11 +49,24 @@ export NFTBAN_HTTP_LOG_MAX_BYTES=$((1024*1024))
 
 LOG="$WORK/access.log"; SPF="$WORK/spool"
 
-# gather_one — the EXACT v1.209.2 streaming gather primitive from the collector.
+# spool_append_batch — copy of the collector's v1.239 (owner D8) batch-marker writer.
+spool_append_batch() {
+    local c LC_ALL=C
+    IFS= read -r -N 1 c || return 0
+    printf '#NFTBAN-BATCH ts=%s\n%s' "$1" "$c"
+    cat
+}
+
+# gather_one — the streaming gather primitive from the collector (v1.209.2; v1.239 marker).
 gather_one(){
-  local canon="$1" spf="$2" _bsz sz
+  local canon="$1" spf="$2" _bsz sz _bts _spfd _rr=0 _wr=0
   _bsz="$(stat -c %s "$spf" 2>/dev/null || echo 0)"
-  nftban_http_read_incremental "$canon" 2>/dev/null >> "$spf" || return 1
+  printf -v _bts '%(%s)T' -1
+  { exec {_spfd}>>"$spf"; } 2>/dev/null || return 1
+  nftban_http_read_incremental "$canon" 2>/dev/null > >(spool_append_batch "$_bts" >&"$_spfd") || _rr=$?
+  wait "$!" 2>/dev/null || _wr=$?
+  exec {_spfd}>&-
+  (( _rr == 0 && _wr == 0 )) || return 1
   sz="$(stat -c %s "$spf" 2>/dev/null || echo 0)"
   [[ "$sz" -le "$_bsz" ]] && return 2   # no NEW bytes
   printf '\n' >> "$spf" 2>/dev/null || true
@@ -66,8 +79,8 @@ echo "=== v1.209.2 BotScan collector gather streaming ==="
 if grep -qE 'new="\$\(nftban_http_read_incremental' "$COLLECTOR"; then
   no "T0 collector still uses new=\$(read_incremental) bash slurp"
 else ok "T0 collector no longer captures read into a bash variable (no 10MB/source slurp)"; fi
-grep -qE 'nftban_http_read_incremental "\$canon" 2>/dev/null >> "\$spf"' "$COLLECTOR" \
-  && ok "T0 collector streams read_incremental >> spool" || no "T0 streaming append not found in collector"
+grep -qE 'nftban_http_read_incremental "\$canon" 2>/dev/null > >\(spool_append_batch "\$_bts" >&"\$_spfd"\)' "$COLLECTOR" \
+  && ok "T0 collector streams read_incremental into the spool (v1.239 batch-marker writer)" || no "T0 streaming append not found in collector"
 
 # T1: cycle 1 — new bytes stream to spool, cursor advances.
 printf 'A line1\nB line2\nC line3\n' > "$LOG"
@@ -82,6 +95,8 @@ rc=0; gather_one "$LOG" "$SPF" || rc=$?
 [[ "$rc" == 2 ]] && ok "T2 no-new-bytes returns skip" || no "T2 rc=$rc (expected 2)"
 [[ "$(stat -c %s "$SPF")" == "$sz_before" ]] && ok "T2 spool unchanged (no duplicate)" || no "T2 spool grew on no-new"
 [[ "$(grep -c 'A line1' "$SPF")" == 1 ]] && ok "T2 line A present exactly once (no dup)" || no "T2 line A duplicated"
+[[ "$(grep -c '^#NFTBAN-BATCH ts=[0-9][0-9]*$' "$SPF")" == 1 && "$(head -n 1 "$SPF")" == "#NFTBAN-BATCH ts="* ]] \
+  && ok "T2 one batch marker, before the batch; none for the empty append (v1.239)" || no "T2 batch marker count/position wrong"
 
 # T3: append new lines → only the NEW lines appended (no loss, no dup of old).
 printf 'D line4\nE line5\n' >> "$LOG"
@@ -111,7 +126,8 @@ yes 'BIGLINE bigbigbig' 2>/dev/null | head -n 200000 > "$LOG3" || true   # head 
 BSPF="$WORK/bspool"; : > "$BSPF"
 rc=0; gather_one "$LOG3" "$BSPF" || rc=$?
 appended=$(stat -c %s "$BSPF")
-[[ "$rc" == 0 && "$appended" -le $((NFTBAN_HTTP_LOG_MAX_BYTES + 16)) ]] && ok "T6 large source bounded to MAX_BYTES ($appended B), streamed not slurped" || no "T6 large source append=$appended"
+# v1.239: + one batch-marker line ("#NFTBAN-BATCH ts=<epoch>\n", <= 40 B) per batch.
+[[ "$rc" == 0 && "$appended" -le $((NFTBAN_HTTP_LOG_MAX_BYTES + 16 + 40)) ]] && ok "T6 large source bounded to MAX_BYTES ($appended B), streamed not slurped" || no "T6 large source append=$appended"
 
 # T7 (R22A): the collector applies the SHARED class filter (not the old bare case)
 # so cPanel ftpxferlog/.offset/.bytes/mail/state files are never spooled.

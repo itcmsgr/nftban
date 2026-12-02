@@ -188,6 +188,28 @@ _tunnel_find_dnsmasq_log() {
 #   QNAME    = fully qualified domain name queried
 #   QTYPE    = query type (A, AAAA, TXT, MX, etc.)
 #   RCODE    = response code (NOERROR, NXDOMAIN, SERVFAIL, etc.)
+#
+# v1.239 BUG-TUNNEL-PARSERS-NEVER-REPORT-NXDOMAIN: the RCODE comes from the server's own
+# reply lines where its log has them (dnsmasq 'reply/cached/config NAME is NXDOMAIN',
+# Unbound log-replies 'info: IP NAME TYPE IN RCODE TIME CACHED SIZE'), matched to the query
+# it answers. A query without a logged answer stays NOERROR. Where the log carries no
+# response code at all (BIND query log, systemd-resolved, Unbound without log-replies,
+# dnsmasq without answer lines) the parser says so on stderr with one line
+#   RCODE_UNAVAILABLE <reason>
+# and the scan reports "NXDOMAIN signal unavailable" — the code is never invented.
+
+# v1.239 BUG-TUNNEL-UNBOUND-VERBOSE-LINES-BECOME-FAKE-CLIENTS: a client field must be an
+# IPv4 dotted quad or an IPv6 address (hex digits and colons, optional dotted tail).
+_TUNNEL_AWK_IP='
+function tun_is_ip(s,   p, i) {
+    if (s ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) {
+        split(s, p, ".")
+        for (i = 1; i <= 4; i++) if (length(p[i]) > 3 || p[i] + 0 > 255) return 0
+        return 1
+    }
+    return (s ~ /^[0-9A-Fa-f:.]+$/ && s ~ /:.*:/ && length(s) <= 45)
+}
+'
 
 # v1.235 BUG-TUNNEL-DNS-PARSERS-IGNORE-SINCE-LIFETIME-COUNTS-SCORED-AS-5MIN-WINDOW:
 # timestamp functions shared by the BIND, unbound and dnsmasq parsers (gawk: a package
@@ -282,15 +304,23 @@ nftban_tunnel_parse_bind() {
         if (client_ip != "" && qname != "") {
             # BIND query log does not include RCODE in the query line
             print client_ip "|" qname "|" qtype "|NOERROR"
+            nrec++
         }
     }
+    END { if (nrec > 0) print "RCODE_UNAVAILABLE the BIND query log carries no response code" > "/dev/stderr" }
     ' "$log_file"
 }
 
 nftban_tunnel_parse_unbound() {
     # Parse Unbound log
-    # Format: [TIMESTAMP] unbound[PID:TID] info: IP QNAME QTYPE QCLASS
-    # With verbosity 2+: also shows replies with RCODE
+    # Query (log-queries: yes):  [TIMESTAMP] unbound[PID:TID] info: IP QNAME QTYPE IN
+    # Reply (log-replies: yes):  [TIMESTAMP] unbound[PID:TID] info: IP QNAME QTYPE IN RCODE TIME CACHED SIZE
+    # v1.239: a reply gives its RCODE to the oldest unanswered query of the same client,
+    # name and type in the window; a reply without such a query (log-replies only) is a
+    # record of its own, unless query lines are logged too (then its query was outside
+    # the window). Lines whose client field is not an IP address (verbosity >= 2:
+    # 'info: resolving NAME A IN', 'info: response for NAME A IN', 'info: IP A IN') are
+    # skipped.
     local log_file="$1"
     local since_ts="${2:-0}"
 
@@ -298,19 +328,32 @@ nftban_tunnel_parse_unbound() {
         return 1
     fi
 
-    gawk -v since="$since_ts" -v tun_fmt="unbound" "$_TUNNEL_AWK_TS"'
-    /info:/ && / [A-Z]+ IN$/ {
-        if (!tun_in_window()) next
-        # Query line: info: CLIENT_IP QNAME QTYPE CLASS
-        for (i = 1; i <= NF; i++) {
-            if ($i == "info:") {
-                client_ip = $(i+1)
-                qname = $(i+2)
-                qtype = $(i+3)
-                print client_ip "|" qname "|" qtype "|NOERROR"
-                break
-            }
+    gawk -v since="$since_ts" -v tun_fmt="unbound" "$_TUNNEL_AWK_TS$_TUNNEL_AWK_IP"'
+    / info: / {
+        p = 0
+        for (i = 1; i <= NF; i++) if ($i == "info:") { p = i; break }
+        if (p == 0) next
+        k = NF - p
+        client_ip = $(p+1); qname = $(p+2); qtype = $(p+3)
+        if (k < 4 || $(p+4) != "IN" || qtype !~ /^[A-Z][A-Z0-9]*$/ || !tun_is_ip(client_ip)) next
+        key = client_ip SUBSEP tolower(qname) SUBSEP qtype
+        if (k == 4) {
+            nq_all++
+            if (!tun_in_window()) next
+            n++; rec[n] = client_ip "|" qname "|" qtype; rc[n] = "NOERROR"; nq++
+            pend[key, ++ptail[key]] = n
+            next
         }
+        if (k >= 6 && $(p+5) ~ /^[A-Z][A-Z0-9]*$/ && $(p+6) ~ /^[0-9]+(\.[0-9]+)?$/) {
+            nrep++
+            if (phead[key] < ptail[key]) { rc[pend[key, ++phead[key]]] = $(p+5); next }
+            if (nq_all > 0 || !tun_in_window()) next
+            n++; rec[n] = client_ip "|" qname "|" qtype; rc[n] = $(p+5)
+        }
+    }
+    END {
+        for (j = 1; j <= n; j++) print rec[j] "|" rc[j]
+        if (nq > 0 && nrep == 0) print "RCODE_UNAVAILABLE no Unbound reply lines in the log (log-replies is off)" > "/dev/stderr"
     }
     ' "$log_file"
 }
@@ -319,6 +362,14 @@ nftban_tunnel_parse_dnsmasq() {
     # Parse dnsmasq log (syslog format)
     # Format: Mon DD HH:MM:SS hostname dnsmasq[PID]: query[QTYPE] QNAME from IP
     # Reply:  Mon DD HH:MM:SS hostname dnsmasq[PID]: reply QNAME is <CNAME|IP|NXDOMAIN>
+    #         (also 'cached', 'config', '/etc/hosts' ... QNAME is ...)
+    # log-queries=extra adds a serial and the client before the verb:
+    #         ... dnsmasq[PID]: SERIAL IP/PORT query[QTYPE] QNAME from IP
+    #         ... dnsmasq[PID]: SERIAL IP/PORT reply QNAME is NXDOMAIN
+    # v1.239: the first answer line for a name (and serial, in the extra format) answers
+    # every unanswered query for it in the window: 'is NXDOMAIN' -> NXDOMAIN, anything
+    # else -> NOERROR; further answer lines for the same name (several A records) change
+    # nothing. A query without an answer line stays NOERROR.
     local log_file="$1"
     local since_ts="${2:-0}"
 
@@ -326,24 +377,35 @@ nftban_tunnel_parse_dnsmasq() {
         return 1
     fi
 
-    gawk -v since="$since_ts" -v tun_fmt="dnsmasq" "$_TUNNEL_AWK_TS"'
-    /dnsmasq\[.*\]: query\[/ {
-        if (!tun_in_window()) next
-        # Extract: query[TYPE] QNAME from IP
-        for (i = 1; i <= NF; i++) {
-            if ($i ~ /^query\[/) {
-                qtype = $i
-                sub(/^query\[/, "", qtype)
-                sub(/\]$/, "", qtype)
-                qname = $(i+1)
-                # "from" should be $(i+2)
-                if ($(i+2) == "from") {
-                    client_ip = $(i+3)
-                    print client_ip "|" qname "|" qtype "|NOERROR"
-                }
-                break
-            }
+    gawk -v since="$since_ts" -v tun_fmt="dnsmasq" "$_TUNNEL_AWK_TS$_TUNNEL_AWK_IP"'
+    /dnsmasq\[[0-9]+\]: / {
+        d = 0
+        for (i = 1; i <= NF; i++) if ($i ~ /^dnsmasq\[[0-9]+\]:$/) { d = i; break }
+        if (d == 0) next
+        v = d + 1; serial = ""
+        if ($v ~ /^[0-9]+$/ && $(v+1) ~ /\/[0-9]+$/) { serial = $v; v += 2 }
+        qname = $(v+1)
+        key = serial SUBSEP tolower(qname)
+        if ($v ~ /^query\[/) {
+            # query[TYPE] QNAME from IP
+            if ($(v+2) != "from" || !tun_is_ip($(v+3))) next
+            if (!tun_in_window()) next
+            qtype = $v
+            sub(/^query\[/, "", qtype)
+            sub(/\]$/, "", qtype)
+            n++; rec[n] = $(v+3) "|" qname "|" qtype; rc[n] = "NOERROR"; nq++
+            pend[key, ++ptail[key]] = n
+            next
         }
+        if ($(v+2) == "is" && qname != "") {
+            nans++
+            r = ($(v+3) ~ /^NXDOMAIN/) ? "NXDOMAIN" : "NOERROR"
+            while (phead[key] < ptail[key]) rc[pend[key, ++phead[key]]] = r
+        }
+    }
+    END {
+        for (j = 1; j <= n; j++) print rec[j] "|" rc[j]
+        if (nq > 0 && nans == 0) print "RCODE_UNAVAILABLE no dnsmasq answer lines (reply/cached/config ... is ...) in the log" > "/dev/stderr"
     }
     ' "$log_file"
 }
@@ -383,8 +445,10 @@ nftban_tunnel_parse_resolved() {
         }
         if (client_ip != "" && qname != "") {
             print client_ip "|" qname "|" qtype "|NOERROR"
+            nrec++
         }
     }
+    END { if (nrec > 0) print "RCODE_UNAVAILABLE the systemd-resolved journal carries no response code" > "/dev/stderr" }
     '
 }
 

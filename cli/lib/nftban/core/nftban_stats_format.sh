@@ -372,17 +372,21 @@ nftban_stats_generate_dashboard() {
     local sources
     sources=$(nftban_stats_ban_sources "$since" "$until")
     if command -v jq &>/dev/null && [[ -n "$sources" ]]; then
-        local login_bans portscan_bans ddos_bans manual feeds suricata_bans
+        local login_bans portscan_bans ddos_bans manual feeds suricata_bans botscan_bans
         login_bans=$(echo "$sources" | jq -r '.login // 0')
         portscan_bans=$(echo "$sources" | jq -r '.portscan // 0')
         ddos_bans=$(echo "$sources" | jq -r '.ddos // 0')
         manual=$(echo "$sources" | jq -r '.manual // 0')
         feeds=$(echo "$sources" | jq -r '.feeds // 0')
         suricata_bans=$(echo "$sources" | jq -r '.suricata // 0')
+        botscan_bans=$(echo "$sources" | jq -r '.botscan // 0')
 
         echo "  By source (ban events, this period):"
         printf "      %-18s %s\n" "Login.........." "$login_bans"
         printf "      %-18s %s\n" "Port Scan......" "$portscan_bans"
+        # v1.239 BUG-STATS-BOTSCAN-BANS-COUNTED-AS-PORTSCAN: BotScan (HTTP bot scanning) is
+        # its own line; it was previously counted under Port Scan.
+        printf "      %-18s %s\n" "BotScan........" "$botscan_bans"
         printf "      %-18s %s\n" "DDoS..........." "$ddos_bans"
         # v1.206.2 (BUG-STATS labels): "Manual" here = ban EVENTS whose source was
         # operator/CLI (manual). It is NOT the manual-hash SET (persistent-offenders
@@ -401,7 +405,7 @@ nftban_stats_generate_dashboard() {
         # counter. If the breakdown does not sum to the total, surface the remainder
         # as Other/Unclassified rather than silently dropping it.
         if [[ "$total_bans" =~ ^[0-9]+$ ]]; then
-            local _src_sum=$(( login_bans + portscan_bans + ddos_bans + manual + suricata_bans ))
+            local _src_sum=$(( login_bans + portscan_bans + ddos_bans + manual + suricata_bans + botscan_bans ))
             local _other=$(( total_bans - _src_sum ))
             if [[ $_other -gt 0 ]]; then
                 printf "      %-18s %s\n" "Other/Unclass.." "$_other"
@@ -411,7 +415,7 @@ nftban_stats_generate_dashboard() {
             fi
         fi
 
-        if [[ "$login_bans" == "0" ]] && [[ "$portscan_bans" == "0" ]] && [[ "$ddos_bans" == "0" ]] && [[ "$manual" == "0" ]] && [[ "$suricata_bans" == "0" ]]; then
+        if [[ "$login_bans" == "0" ]] && [[ "$portscan_bans" == "0" ]] && [[ "$ddos_bans" == "0" ]] && [[ "$manual" == "0" ]] && [[ "$suricata_bans" == "0" ]] && [[ "$botscan_bans" == "0" ]]; then
             echo ""
             echo "  Summary: No new attacks detected this period."
             if [[ $total_black -gt 0 ]]; then
