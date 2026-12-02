@@ -268,14 +268,19 @@ func (d *MailDetector) detectPostfix(line []byte) (Verdict, bool) {
 }
 
 // detectExim handles "exim ... authenticator failed for ... [<ip>]:port"
-// Exim log format has multiple bracket IPs:
-//   [attacker]:port H=([claimed]) [attacker] I=[local]:port
-// We extract the FIRST valid bracket IP, which is the remote peer.
+// Exim log formats have several bracket IPs:
+//
+//	[peer]:port H=(helo) [peer] I=[local]:port
+//	H=([helo]) [peer]: 535 ...            (DirectAdmin)
+//
+// The HELO inside (...) is chosen by the client and is skipped; we take the
+// first valid bracket IP outside parentheses, which is the remote peer
+// (v1.239 BUG-EXIM-PARSER-TAKES-HELO-LITERAL-AS-SOURCE-IP).
 func (d *MailDetector) detectExim(line []byte) (Verdict, bool) {
 	// "authenticator" + "failed" already verified by Detect() prefilter
 
-	// Find first valid bracket IP (forward scan — Exim puts attacker IP first)
-	addr, ok := d.extractFirstBracketIP(line)
+	// Peer IP = first valid [ip] outside (...); the HELO literal is never used.
+	addr, ok := d.extractPeerBracketIP(line)
 	if !ok {
 		return Verdict{}, false
 	}
@@ -288,21 +293,32 @@ func (d *MailDetector) detectExim(line []byte) (Verdict, bool) {
 	}, true
 }
 
-// extractFirstBracketIP extracts the first valid IP from [x.x.x.x] format (forward scan)
-// Used by Exim where the remote peer IP appears before H= and I= fields
-func (d *MailDetector) extractFirstBracketIP(line []byte) (netip.Addr, bool) {
+// extractPeerBracketIP returns the first valid IP inside [...] that is NOT inside
+// parentheses (Exim's client-controlled HELO in "H=(helo)" / "H=name (helo)").
+// A line whose only bracket IP is inside (...) yields no IP.
+// Same algorithm as extractPeerBracketIP in pipeline/parser/exim (parity).
+func (d *MailDetector) extractPeerBracketIP(line []byte) (netip.Addr, bool) {
+	depth := 0
 	for i := 0; i < len(line); i++ {
-		if line[i] == '[' {
-			// Find matching ]
-			for j := i + 1; j < len(line); j++ {
-				if line[j] == ']' {
-					ipBytes := line[i+1 : j]
-					if addr, err := netip.ParseAddr(string(ipBytes)); err == nil {
-						return addr, true
-					}
-					break
-				}
+		switch line[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
 			}
+		case '[':
+			if depth > 0 {
+				continue
+			}
+			end := bytes.IndexByte(line[i+1:], ']')
+			if end < 0 {
+				return netip.Addr{}, false
+			}
+			if addr, err := netip.ParseAddr(string(line[i+1 : i+1+end])); err == nil {
+				return addr.Unmap(), true
+			}
+			i += end + 1
 		}
 	}
 	return netip.Addr{}, false
