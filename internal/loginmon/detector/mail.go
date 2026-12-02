@@ -87,7 +87,8 @@ func (d *MailDetector) isEximCandidate(b []byte) bool {
 	return bytes.Contains(low, d.sigAuthenticator) && bytes.Contains(low, d.sigFailed)
 }
 
-// exim runs the exim parser on a recognised failure line: no peer = ambiguous.
+// exim runs the exim parser on a recognised failure line: no peer = ambiguous. v1.239: it is
+// reached only from exim's own mainlog or an exim-tagged journal entry.
 func (d *MailDetector) exim(b []byte) Result {
 	if !d.isEximCandidate(b) {
 		return Result{}
@@ -287,7 +288,6 @@ func (d *MailDetector) postfix(msg []byte) Result {
 }
 
 // detectExim handles "exim ... authenticator failed for ... [<ip>]:port"
-// v1.239: reached only from exim's own mainlog or an exim-tagged journal entry.
 // Exim log format has multiple bracket IPs:
 //   [attacker]:port H=([claimed]) [attacker] I=[local]:port
 // We extract the FIRST valid bracket IP, which is the remote peer.
