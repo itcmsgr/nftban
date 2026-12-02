@@ -851,6 +851,12 @@ end
 # (record-proven) and reports a re-lock that fails.
 ${rpm_immut_lib}
 trap '_nftban_rc=\$?; if [ "\$_nftban_rc" -ne 0 ]; then nftban_immut_relock_owned | sed "s/^/[NFTBan] immutable flag /" >&2; fi' EXIT
+# v1.239 (owner 2026-11-30): the root locks live only in /run/nftban-writers; on upgrade (\$1 >= 2)
+# a version older than 1.238, or one that cannot be read from the old package's VERSION file,
+# stops here, first, before any other check (the trap above relocks).
+if [ "\$1" -ge 2 ] 2>/dev/null; then
+    nftban_lock_bridge_preflight upgrade "\$(head -n 1 /usr/lib/nftban/VERSION 2>/dev/null)" || exit 1
+fi
 # v1.235 C20 (owner D5): stop before the rebuild would erase forward rules NFTBan did
 # not create (srv1-class Docker hosts). Nothing has changed yet; the trap above relocks.
 # Every install and upgrade (owner 2026-10-08): confirmed absence proceeds; unmanaged
@@ -1251,12 +1257,30 @@ fi
 # Guarded + idempotent + strict no-op on SELinux Disabled/absent.
 if command -v semodule >/dev/null 2>&1 && selinuxenabled 2>/dev/null; then
     _nftban_sel=/usr/share/nftban/selinux
-    if [ -f "\$_nftban_sel/nftban.pp" ]; then
-        semodule -i "\$_nftban_sel/nftban.pp" 2>/dev/null || true
+    _nftban_sel_ok=no
+    # v1.238.3: the shipped module first; if it does not load (built against a different policy
+    # version), compile on this host when selinux-policy-devel is present (in a temp dir, never in
+    # the package directory); if it still is not loaded, SAY SO. A silent failure here left nftband
+    # without its domain and BotGuard unapplied on EL10 (FAILED_REBUILD), with nothing on screen.
+    if [ -f "\$_nftban_sel/nftban.pp" ] && semodule -i "\$_nftban_sel/nftban.pp" 2>/dev/null; then
+        _nftban_sel_ok=yes
     elif [ -f /usr/share/selinux/devel/Makefile ]; then
-        ( cd "\$_nftban_sel" && make -f /usr/share/selinux/devel/Makefile nftban.pp 2>/dev/null \
-            && semodule -i nftban.pp 2>/dev/null ) || true
+        _nftban_selw=\$(mktemp -d /var/tmp/nftban-selinux.XXXXXX 2>/dev/null) || _nftban_selw=""
+        if [ -n "\$_nftban_selw" ] \
+           && cp "\$_nftban_sel/nftban.te" "\$_nftban_sel/nftban.fc" "\$_nftban_sel/nftban.if" "\$_nftban_selw/" 2>/dev/null \
+           && ( cd "\$_nftban_selw" && make -f /usr/share/selinux/devel/Makefile nftban.pp >/dev/null 2>&1 \
+                && semodule -i nftban.pp 2>/dev/null ); then
+            _nftban_sel_ok=yes
+        fi
+        case "\$_nftban_selw" in /var/tmp/nftban-selinux.*) rm -rf -- "\$_nftban_selw" ;; esac
+        unset _nftban_selw
     fi
+    if [ "\$_nftban_sel_ok" != yes ]; then
+        echo "[NFTBan WARNING] The NFTBan SELinux policy module was NOT loaded (semodule -i failed)." >&2
+        echo "[NFTBan WARNING] nftband then runs without its SELinux domain and firewall rebuilds may fail." >&2
+        echo "[NFTBan WARNING] Fix: install selinux-policy-devel, then reinstall nftban-core (it compiles the module for this host)." >&2
+    fi
+    unset _nftban_sel_ok
     restorecon -R /usr/sbin/nftban /usr/lib/nftban/bin /etc/nftban /var/lib/nftban /var/log/nftban /run/nftban /run/nftban-writers /var/cache/nftban 2>/dev/null || true
     unset _nftban_sel
 fi
@@ -1841,17 +1865,6 @@ _nftban_rpmnew_quarantine || true
 # (v1.222.0 DELTA-L1) Log-retention policy generation moved to STEP 0b — it now
 # runs BEFORE the installer's validate phase so logretention_policy_ready gates
 # the COMMITTED/DEGRADED verdict. See _nftban_generate_logretention above.
-
-# Install result (fire-and-forget, one-time). v1.238: sent ONLY when the operator set
-# COMMUNITY_STATS_ENABLED=yes (gate inside nftban_send_install_result; default anonymised).
-# Same call in the DEB postinst. Failure is silent and never fails the install.
-# INVARIANT: this is a MINIMAL signal, NOT enrollment. See state-separation invariant.
-if [ -f "/usr/lib/nftban/lib/nftban_pro.sh" ]; then
-    (
-        source "/usr/lib/nftban/lib/nftban_pro.sh" 2>/dev/null || true
-        nftban_send_install_result 2>/dev/null || true
-    ) &
-fi
 
 # D3 (UNINSTALL-PR2): seed operator state ONLY when absent.
 # Runs on install AND upgrade; the -f guard makes upgrade a no-op, so an

@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"os"
 	"os/user"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -239,6 +240,69 @@ func ReadSync(feedsDir string) (SyncRecord, bool, error) {
 		return SyncRecord{}, false, fmt.Errorf("sync record: %w", err)
 	}
 	return s, true, nil
+}
+
+// SyncUnsavedName is the daemon's note that a full sync finished but its record (SyncRecordName)
+// could not be written (v1.239 BUG-ETC-TMPFILES-NFTBAN-CONF-MASKS-PACKAGED-FHS-SPEC: an obsolete
+// /etc/tmpfiles.d/nftban.conf left the feed directory without its setgid bit, the record's chown
+// failed and `feeds status` presented the previous record as the last sync). Covered by the
+// fhs-spec "*.status" entry of the feed directory. Removed by the next successful record write.
+const SyncUnsavedName = "full-sync-unsaved.status"
+
+// SyncUnsaved is the outcome of the sync whose record could not be written, and why.
+type SyncUnsaved struct {
+	At     time.Time `json:"at"`
+	SyncOK bool      `json:"sync_ok"` // the feed sets were applied in full
+	Effect string    `json:"effect,omitempty"`
+	Reason string    `json:"reason,omitempty"`
+	Record string    `json:"record"` // the record that could not be written
+	Error  string    `json:"error"`
+}
+
+// WriteSyncUnsaved records that the full-sync record s could not be written (werr). No chown is
+// attempted (a failed chown is the usual cause): the note keeps the writer's owner, mode 0640.
+func WriteSyncUnsaved(feedsDir string, s SyncRecord, werr error) error {
+	u := SyncUnsaved{At: s.At.UTC(), SyncOK: s.OK, Effect: s.Effect, Reason: s.Reason,
+		Record: filepath.Join(feedsDir, SyncRecordName)}
+	if werr != nil {
+		u.Error = werr.Error()
+	}
+	data, err := json.MarshalIndent(u, "", "  ")
+	if err != nil {
+		return err
+	}
+	return WriteFeedDirFile(feedsDir, SyncUnsavedName, append(data, '\n'), nil)
+}
+
+// ReadSyncUnsaved returns the daemon's note; ok=false when there is none.
+func ReadSyncUnsaved(feedsDir string) (SyncUnsaved, bool, error) {
+	var u SyncUnsaved
+	err := readJSON(feedsDir, SyncUnsavedName, &u)
+	if os.IsNotExist(err) {
+		return SyncUnsaved{}, false, nil
+	}
+	if err != nil {
+		return SyncUnsaved{}, false, fmt.Errorf("unsaved-record note: %w", err)
+	}
+	return u, true, nil
+}
+
+// ClearSyncUnsaved removes the note after a successful record write. removed=false when there was
+// none; prev is the removed note (zero when it could not be read).
+func ClearSyncUnsaved(feedsDir string) (prev SyncUnsaved, removed bool, err error) {
+	prev, _, _ = ReadSyncUnsaved(feedsDir)
+	root, err := os.OpenRoot(feedsDir)
+	if err != nil {
+		return prev, false, err
+	}
+	defer func() { _ = root.Close() }()
+	if err := root.Remove(SyncUnsavedName); err != nil {
+		if os.IsNotExist(err) {
+			return SyncUnsaved{}, false, nil
+		}
+		return prev, false, err
+	}
+	return prev, true, nil
 }
 
 // Transitions reported (and logged) once, when they happen.

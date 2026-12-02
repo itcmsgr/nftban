@@ -663,6 +663,33 @@ nftban_module_switch_preflight() {
     return 1
 }
 
+# nftban_lock_bridge_preflight <install|upgrade> [installed version] : v1.239 (owner 2026-11-30,
+# SEC-LEGACY-RUN-NFTBAN-LOCKS-STILL-TAKEN-SERVICE-ACCOUNT-CAN-HOLD). From v1.239 the root locks
+# nft_operations.lock, session_whitelist.lock and maintenance.lock are taken ONLY in the root-only
+# /run/nftban-writers. Versions before 1.238 take them only in /run/nftban, so a rebuild or
+# maintenance run of such a version still active during the package transaction would not exclude
+# the new code. Every 1.238.x release takes both copies, so 1.238.x is the upgrade bridge.
+# The installed version is the one the package manager reports (DEB preinst: dpkg's old-version
+# argument; RPM %pre: the old package's /usr/lib/nftban/VERSION, as for the module-switch check).
+# install -> 0. upgrade: >= 1.238 -> 0; older, or not determinable -> 1 with the one message,
+# before this package changes anything.
+nftban_lock_bridge_preflight() {
+    [ "${1:-}" = upgrade ] || return 0
+    _nlb_v=${2:-}
+    _nlb_v=${_nlb_v#*:}
+    _nlb_v=${_nlb_v%%[-~+]*}
+    _nlb_maj=${_nlb_v%%.*}; _nlb_rest=${_nlb_v#*.}; _nlb_min=${_nlb_rest%%.*}
+    case $_nlb_v in *.*) ;; *) _nlb_maj="" ;; esac
+    case "$_nlb_maj:$_nlb_min" in
+        *[!0-9:]*|:*|*:) ;;
+        *) if [ "$_nlb_maj" -gt 1 ] || { [ "$_nlb_maj" -eq 1 ] && [ "$_nlb_min" -ge 238 ]; }; then
+               return 0
+           fi ;;
+    esac
+    echo "Install NFTBan v1.238.4 and let any active rebuild or maintenance job finish. Then retry the v1.239 upgrade." >&2
+    return 1
+}
+
 # Shared entry point: package (DEB preinst / RPM %pre) AND every CLI path that replaces the
 # forward chain (firewall rebuild/init/reload/reset/restore/takeover, update git/local).
 # $1 = what is stopped (default: the package install/upgrade). Returns 0 = proceed, 1 = stop.
@@ -724,6 +751,11 @@ nftban_forward_unmanaged_preflight() {
 # (if any) stays configured and untouched.
 case "$1" in
     install|upgrade)
+        # v1.239 (owner 2026-11-30): the root locks live only in /run/nftban-writers; an upgrade
+        # from a version older than 1.238 (or an unknown one: dpkg passes it as $2) stops here.
+        if ! nftban_lock_bridge_preflight "$1" "${2:-}"; then
+            exit 1
+        fi
         if ! nftban_immut_pkg_preflight deb; then
             echo "nftban: refused before any change by this package (see the paths above)." >&2
             exit 1

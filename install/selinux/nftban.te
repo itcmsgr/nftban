@@ -17,7 +17,7 @@
 # journalctl_exec_t / systemd_systemctl_exec_t which EL8 refpolicy 3.14.3 lacks;
 # wrap in optional_policy() if EL8 is ever in scope).
 
-policy_module(nftban, 1.2.4)
+policy_module(nftban, 1.2.7)
 
 ########################################
 # External type requires
@@ -41,6 +41,9 @@ gen_require(`
 	# future EL renames or removes the domain, the policy fails to COMPILE — and the
 	# package build now fails with it, rather than silently shipping no policy.
 	type iptables_t;
+	# v1.239: targets of the NNP transitions granted below (exporter metrics path).
+	type hostname_t;
+	type ifconfig_t;
 ')
 
 ########################################
@@ -95,6 +98,25 @@ allow init_t nftband_exec_t:file { read open getattr execute map };
 # this one, so we transition into nftband_t WITHOUT relaxing NNP anywhere.
 allow init_t nftband_t:process2 nnp_transition;
 allow initrc_t nftband_t:process2 nnp_transition;
+
+# v1.239 BUG-SELINUX-UNIFIED-EXPORTER-NFT-NNP-TRANSITION-DENIED-EL10
+# nftban-unified-exporter.service (NoNewPrivileges=yes) runs its shell scripts in initrc_t.
+# They exec nft (iptables_exec_t), hostname (hostname_exec_t) and ip (ifconfig_exec_t); the
+# base policy transitions initrc_t into iptables_t / hostname_t / ifconfig_t for those, and
+# under NNP the kernel refuses each transition (in Enforcing, check_nnp_nosuid() fails the
+# exec with EPERM, so the nft/hostname/ip-derived metrics are not collected; the metric
+# loss follows from the kernel code and is not separately measured). Rocky 9 Enforcing (2026-11-29):
+#   avc: denied { nnp_transition } comm="bash" scontext=system_u:system_r:initrc_t:s0
+#        tcontext=system_u:system_r:iptables_t:s0 tclass=process2
+# ~14,400/day (plus hostname_t ~91, ifconfig_t ~18); EL10 and RHEL 9.9 the same.
+#
+# Why this is safe: NNP forbids exec from GAINING privilege. Each target is a confined subset
+# of initrc_t: the base policy already gives initrc_t every process permission on these three
+# domains (transition, ptrace, setcurrent, noatsecure, ...), and they read initrc_t's pipes and
+# fds by design. Entering them is a privilege REDUCTION. The unit keeps NoNewPrivileges=yes;
+# nosuid_transition is NOT granted (no nosuid mount is involved); no other source or target
+# domain is touched. Same idiom as the nftband_t lines above and refpolicy's sysnet_nnp_domtrans_ifconfig().
+allow initrc_t { iptables_t hostname_t ifconfig_t }:process2 nnp_transition;
 
 ########################################
 # Own config / state / log / runtime
@@ -308,12 +330,34 @@ kernel_read_net_sysctls(nftband_t)
 logging_read_syslog_pid(nftband_t)
 logging_mmap_journal(nftband_t)
 logging_watch_journal_dir(nftband_t)
+# (3) v1.238.2 BUG-LOGINMON-BLIND-ON-PERSISTENT-JOURNAL-SELINUX-WATCH-DENIED. (2) covers the
+#     VOLATILE journal only: logging_watch_journal_dir grants watch on syslogd_var_run_t
+#     (/run/log/journal). With a PERSISTENT journal the files live in /var/log/journal and
+#     /var/log/journal/<machine-id>, both labelled var_log_t. The follower already READS them
+#     (logging_read_generic_logs above), but it could not inotify-watch the directories, so it
+#     stayed alive, never woke on new entries and delivered no line: 4 fixture SSH failures,
+#     0 LoginMon detections, no ban (Rocky 10.1 Enforcing, 2026-11-28).
+#     Measured: avc denied { watch } comm="journalctl" path="/var/log/journal"
+#     scontext=nftband_t tcontext=var_log_t tclass=dir (and the same for the machine-id dir).
+#     logging_watch_generic_log_dirs = var_log_t:dir { getattr watch } + files_search_var.
+#     Directories only: no file permission, no other log type.
+logging_watch_generic_log_dirs(nftband_t)
 
 ########################################
 # Shell-outs (ACCEPT_BROAD_DOMAIN_NOW_REDUCE_LATER — see D-V147-REDUCE-NFTBAND-SHELLOUTS)
 ########################################
 # Children inherit nftband_t (execute_no_trans) — the daemon runs them inline.
-corecmd_exec_bin(nftband_t)
+# v1.238.3 (BUG-SELINUX-EL10-MODULE-NOT-LOADED-SYS-RESOURCE-TYPE): newer EL10 policies
+# (selinux-policy 42.1.27, el10_3) make corecmd_exec_bin() add `typeattribute $1 sys_resource_type`.
+# A module built there does not load on older EL10 hosts (42.1.18 has no such attribute):
+# "Failed to resolve typeattributeset". Those policies offer corecmd_exec_bin_noattr() with the same
+# permissions and no attribute; older ones (EL9 38.x, EL10 42.1.18) lack it, but their
+# corecmd_exec_bin() adds no attribute either. Same access everywhere, loadable everywhere.
+ifdef(`corecmd_exec_bin_noattr',`
+	corecmd_exec_bin_noattr(nftband_t)
+',`
+	corecmd_exec_bin(nftband_t)
+')
 corecmd_exec_shell(nftband_t)
 can_exec(nftband_t, nftband_exec_t)
 can_exec(nftband_t, { iptables_exec_t rpm_exec_t ssh_exec_t journalctl_exec_t systemd_systemctl_exec_t })

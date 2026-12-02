@@ -641,11 +641,8 @@ nftban_community_enable() {
     if [[ "$_assume_yes" -eq 0 ]]; then
         echo "About to ENABLE community telemetry (opt-in, private, internal analysis)."
         echo "  Sends ONLY: NFTBan version, OS/CPU/RAM buckets, per-module/health CLASS, a random installation id"
-        echo "  (pseudonymous: random, not derived from this machine). Also, once per install/upgrade, an"
-        echo "  install result (version, distro, arch, package type, protection verdict, time)."
-        echo "  Install statistics are optional. With anonymisation enabled, the install report contains no persistent identifier."
+        echo "  (pseudonymous: random, not derived from this machine)."
         echo "  The receiving server can see the connection's source IP."
-        echo "  Anonymisation (COMMUNITY_STATS_ANONYMIZE) is currently: $( [[ "$(_nftban_community_conf_value COMMUNITY_STATS_ANONYMIZE)" == "no" ]] && echo "disabled — the install report includes the random pseudonymous id" || echo "enabled (default)" )"
         echo "  NEVER sends: IPs, hostnames, domains, emails, usernames, logs, tokens, config, ban lists."
         echo "  Preview the exact payload first:  nftban pro community show-v3"
         printf "Type 'yes' to enable (anything else cancels): "
@@ -944,6 +941,14 @@ nftban_community_build_payload_v3() {
     local package_type=unknown
     if command -v dpkg >/dev/null 2>&1 && dpkg -l nftban-core >/dev/null 2>&1; then package_type=deb
     elif command -v rpm >/dev/null 2>&1 && rpm -q nftban-core >/dev/null 2>&1; then package_type=rpm
+    # v1.239 BUG-COMMUNITY-PACKAGE-TYPE-SOURCE-ON-EL9-SELINUX-SERVICE: the package query can fail
+    # (EL9 SELinux enforcing, service domain), so a failed query is never evidence of a source
+    # install. Read files the package itself ships: BUILD_TARGET is written only by the RPM/DEB
+    # build (packaging/build_nftban.sh); the RPM %license LICENSE / DEB doc copyright name the
+    # family. Packaged but family unreadable = unknown; only a tree without BUILD_TARGET is source.
+    elif [[ -f /usr/lib/nftban/BUILD_TARGET ]]; then
+        if compgen -G '/usr/share/licenses/nftban-core*/LICENSE' >/dev/null; then package_type=rpm
+        elif [[ -f /usr/share/doc/nftban-core/copyright ]]; then package_type=deb; fi
     elif [[ -f /usr/lib/nftban/VERSION ]]; then package_type=source; fi
     [[ "$container" == true && "$package_type" == unknown ]] && package_type=docker
     local install_id=""
@@ -976,7 +981,14 @@ nftban_community_build_payload_v3() {
     local cdir="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d"
     _flag() { grep -hoE "^[[:space:]]*$2=\"?(yes|no|true|false|YES|NO)" "$1" 2>/dev/null | grep -oE '(yes|no|true|false|YES|NO)$' | head -1; }
     local rbl_en rblmon_en botguard_en geoban_en
-    rbl_en=$(_flag "$cdir/rbl/main.conf" NFTBAN_RBL_ENABLED); rbl_en=${rbl_en:-unknown}
+    # v1.239: RBL through the shared module rule (module_authority.sh: main.conf < main.conf.local <
+    # nftban.conf.local, nftban_bool_is_true); was main.conf only. Payload vocabulary kept: YES|NO|unknown.
+    local _rbl_rc=3
+    if declare -F nftban_module_effective_enabled >/dev/null 2>&1 \
+       || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" 2>/dev/null; then
+        _rbl_rc=0; nftban_module_effective_enabled rbl >/dev/null 2>&1 || _rbl_rc=$?
+    fi
+    case "$_rbl_rc" in 0) rbl_en="YES" ;; 1) rbl_en="NO" ;; *) rbl_en="unknown" ;; esac
     botguard_en=$(_flag "$cdir/botguard/main.conf" HTTP_BOTGUARD_ENABLED); botguard_en=${botguard_en:-unknown}
     geoban_en=$(_flag "$cdir/geoban/main.conf" GEOBAN_ENABLED); geoban_en=${geoban_en:-unknown}
     # rblmon = rbl monitor timer present + rbl enabled (observe-only); watchlist-empty (bool, no IPs)
@@ -1122,103 +1134,6 @@ nftban_community_submit() {
             ;;
     esac
 }
-
-# =============================================================================
-# INSTALL RESULT EVENT (Task 1 — default, minimal, fire-and-forget)
-# =============================================================================
-# Sends ONE install_result event after install or upgrade — ONLY with the operator's explicit consent.
-#
-# v1.238 BUG-PRIVACY-RPM-INSTALL-RESULT-SENT-WITHOUT-OPTIN (owner 2026-11-23): until v1.237.0 the RPM
-# %post sent this unconditionally (no consent check) with a machine-id-derived node_id, although the
-# documentation said it required opt-in. Now:
-#   - participation: COMMUNITY_STATS_ENABLED=yes in conf.d/community_stats.conf (the existing,
-#     explicitly enabled community-stats switch). Unset, empty, any other value, or an unreadable
-#     file = no consent = nothing sent and nothing written.
-#   - anonymisation: COMMUNITY_STATS_ANONYMIZE (default yes, owner 2026-11-23). yes = no identifier.
-#     no = the community participant id (COMMUNITY_STATS_ID, a random UUID created at opt-in;
-#     pseudonymous, not derived from machine-id). The machine-id-derived server_id is never sent
-#     and is not created by this function.
-#   - the receiver also sees the connection's source IP (not part of the payload).
-#   - DEB and RPM: same call, same gate. Failure never fails the installation.
-#
-# STATE SEPARATION: health_state here is the kernel protection verdict,
-# NOT the community enrollment state. These are independent axes.
-
-: "${NFTBAN_INSTALL_RESULT_MARKER:=${NFTBAN_PRO_DATA_DIR}/install_result_sent}"
-: "${NFTBAN_INSTALL_RESULT_URL:=https://pro.nftban.com/api/v1/install-result}"
-
-# _nftban_community_conf_value <KEY> — last value of KEY in the community config, read as data (never
-# sourced); empty when the file is missing, unreadable or a symlink.
-_nftban_community_conf_value() {
-    local conf="${NFTBAN_COMMUNITY_CONF:-/etc/nftban/conf.d/community_stats.conf}" line=""
-    [[ -f "$conf" && -r "$conf" && ! -L "$conf" ]] || return 0
-    line=$(grep -E "^[[:space:]]*$1=" "$conf" 2>/dev/null | tail -n 1) || line=""
-    line="${line#*=}"; line="${line%%#*}"; line="${line//\"/}"; line="${line//\'/}"
-    printf '%s' "${line//[[:space:]]/}"
-}
-
-nftban_send_install_result() {
-    # Consent first: nothing below runs (no directory, no marker, no id) without it.
-    [[ "$(_nftban_community_conf_value COMMUNITY_STATS_ENABLED)" == "yes" ]] || return 0
-
-    # Skip if already sent (one-time only)
-    if [[ -f "$NFTBAN_INSTALL_RESULT_MARKER" ]]; then
-        return 0
-    fi
-
-    # Ensure data directory exists
-    mkdir -p "$NFTBAN_PRO_DATA_DIR" 2>/dev/null || return 0
-
-    local version distro arch package_type health_state participant_id=""
-    if [[ "$(_nftban_community_conf_value COMMUNITY_STATS_ANONYMIZE)" == "no" ]]; then
-        participant_id="$(_nftban_community_conf_value COMMUNITY_STATS_ID)"
-    fi
-    # Version fallback chain (same as community payload)
-    local version=""
-    [[ -z "$version" ]] && version=$(cat /usr/lib/nftban/VERSION 2>/dev/null | tr -d '\n')
-    [[ -z "$version" ]] && version=$(cat /VERSION 2>/dev/null | tr -d '\n')
-    [[ -z "$version" ]] && version=$(rpm -q --queryformat '%{VERSION}' nftban-core 2>/dev/null)
-    [[ -z "$version" ]] && version=$(dpkg-query -W -f '${Version}' nftban-core 2>/dev/null | cut -d- -f1)
-    [[ -z "$version" ]] && version="unknown"
-    distro=$(. /etc/os-release 2>/dev/null && echo "${ID:-unknown}-${VERSION_ID:-}" || echo "unknown")
-    arch=$(uname -m 2>/dev/null || echo "unknown")
-
-    package_type="unknown"
-    if command -v dpkg >/dev/null 2>&1 && dpkg -l nftban-core >/dev/null 2>&1; then
-        package_type="deb"
-    elif command -v rpm >/dev/null 2>&1 && rpm -q nftban-core >/dev/null 2>&1; then
-        package_type="rpm"
-    fi
-
-    health_state=$(/usr/lib/nftban/bin/nftban-validate --json 2>/dev/null | jq -r '.status // "UNKNOWN"' 2>/dev/null || echo "UNKNOWN")
-    # Normalize to UPPERCASE (canonical — prevents PROTECTED vs protected mismatch)
-    health_state=$(echo "$health_state" | tr '[:lower:]' '[:upper:]')
-
-    # Build minimal payload — the existing fields; node_id only when not anonymised (random
-    # participant id, never machine-derived).
-    local payload
-    payload=$(jq -n -c --arg node_id "$participant_id" --arg version "$version" --arg distro "$distro" \
-        --arg arch "$arch" --arg package_type "$package_type" --arg health_state "$health_state" \
-        --arg timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-        '{event:"install_result", version:$version, distro:$distro, arch:$arch, package_type:$package_type,
-          health_state:$health_state, timestamp:$timestamp} + (if $node_id == "" then {} else {node_id:$node_id} end)' \
-        2>/dev/null) || return 0
-
-    # Fire-and-forget — DO NOT block installer, DO NOT retry
-    # Reuses same curl pattern as nftban_community_submit
-    printf '%s' "$payload" | curl -s -o /dev/null --proto '=https' \
-        -X POST \
-        -H "Content-Type: application/json" \
-        -d @- \
-        --connect-timeout 5 \
-        --max-time 10 \
-        "$NFTBAN_INSTALL_RESULT_URL" 2>/dev/null || true
-
-    # Mark as sent (even if curl failed — don't spam on repeated installs)
-    touch "$NFTBAN_INSTALL_RESULT_MARKER" 2>/dev/null || true
-}
-
-export -f nftban_send_install_result
 
 export -f nftban_pro_cmd_community
 export -f nftban_community_enable

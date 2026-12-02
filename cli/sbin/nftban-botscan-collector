@@ -83,6 +83,17 @@ export NFTBAN_HTTP_LOG_MAX_BYTES="$MAX_BYTES"
 
 audit() { echo "[botscan-collector] $*"; }
 
+# v1.239 (owner D8) — batch time marker. `#` can never start an access-log line the
+# processor parses (nftban_botscan_parse_line_g requires a leading IP and a quoted
+# request), and the marker carries no quote. Writes the marker + the batch only when
+# stdin has at least one byte; an empty batch writes nothing.
+spool_append_batch() {
+    local c LC_ALL=C
+    IFS= read -r -N 1 c || return 0
+    printf '#NFTBAN-BATCH ts=%s\n%s' "$1" "$c"
+    cat
+}
+
 # Test-only allowlist override (hermetic CI fixtures). Space-separated roots.
 # Never set in production; the hardcoded ALLOW_ROOTS above is the real boundary.
 if [[ -n "${NFTBAN_BOTSCAN_COLLECTOR_ALLOW_ROOTS:-}" ]]; then
@@ -200,7 +211,19 @@ for g in "${globs[@]}"; do
         # v1.235: the reader's stderr is discarded here, so the tail-skip it reports (part a) is
         # read from its exported counter in THIS shell and written to the audit channel.
         _ts0="${NFTBAN_HTTP_TAIL_SKIPPED_BYTES:-0}"
-        if ! nftban_http_read_incremental "$canon" 2>/dev/null >> "$spf"; then audit "spool-write-failed: $spf"; continue; fi
+        # v1.239 (owner D8, BOTSCAN-404-ENDPOINT-TAIL-ANCHORED-AT-PROCESSOR-NOW): each appended
+        # batch is preceded by ONE marker line carrying this collector's batch time, so the
+        # processor measures the 404/endpoint windows from the batch time of each batch, not its
+        # own run time. The marker is written only when the reader emits at least one byte (no
+        # marker for an empty append). The spool is opened HERE, before the read, so a spool
+        # that cannot be opened still skips the source without advancing its cursor (the old
+        # `>> "$spf"` contract); the reader still runs in THIS shell (its tail-skip counter).
+        printf -v _bts '%(%s)T' -1
+        if ! { exec {_spfd}>>"$spf"; } 2>/dev/null; then audit "spool-write-failed: $spf"; continue; fi
+        _rr=0; nftban_http_read_incremental "$canon" 2>/dev/null > >(spool_append_batch "$_bts" >&"$_spfd") || _rr=$?
+        _wr=0; wait "$!" 2>/dev/null || _wr=$?
+        exec {_spfd}>&-
+        if (( _rr != 0 || _wr != 0 )); then audit "spool-write-failed: $spf"; continue; fi
         _ts1="${NFTBAN_HTTP_TAIL_SKIPPED_BYTES:-0}"
         if (( _ts1 > _ts0 )); then
             audit "tail-skip: $canon $(( _ts1 - _ts0 ))B (records in that range not read; not recovered)"

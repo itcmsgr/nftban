@@ -10,7 +10,7 @@
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-09-25"
 # meta:description="The owner-ruled 11-step enable/disable transaction (V1_234_0 claim-truth contract §6-§7, rulings L1-L3), shared by every module that has a plan-bearing reconcile root. It was written for PortScan (lane v1233-1-portscan) and moved here UNCHANGED IN BEHAVIOUR so DDoS reuses the same lock acquisition, transaction-record writer/format, outcome derivation + rc table and kernel-postcondition discipline instead of copying them. The module supplies only what is module-specific, through named hooks: its reconcile root, its kernel observation, its expected kernel class per effective mode, its input loader, its labels and a record-write wrapper. v1.233.1 minimal reuse, not the v1.234 generic framework."
-# meta:inventory.files="/run/nftban/module-txn-<module>.env, /run/nftban/nft_operations.lock"
+# meta:inventory.files="/run/nftban/module-txn-<module>.env, /run/nftban-writers/nft_operations.lock"
 # meta:inventory.binaries="systemctl,date"
 # meta:inventory.env_vars="NFTBAN_PLAN_RECORD_DIR,NFTBAN_RUN_DIR"
 # meta:inventory.config_files="conf.d/<module>/main.conf.local (through nftban_module_set_enabled only)"
@@ -20,7 +20,7 @@
 # =============================================================================
 #
 # THE TRANSACTION (owner rulings L1-L3, V1_234_0 §7):
-#    1 acquire the canonical convergence lock (/run/nftban/nft_operations.lock)
+#    1 acquire the canonical convergence lock (/run/nftban-writers/nft_operations.lock)
 #    2 create the runtime transaction record
 #    3 atomically persist the requested intent, and prove it resolves
 #    4 run THE reconcile root in-process, under the lock, against that intent

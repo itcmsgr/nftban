@@ -194,13 +194,19 @@ func (b *Backend) initCachedObjects() {
 	// These must exist before any port operations can succeed
 	portSets := []string{"tcp_ports_in", "tcp_ports_out", "udp_ports_in", "udp_ports_out"}
 	for _, setName := range portSets {
+		// v1.239: a family whose table init failed is skipped (already logged above);
+		// a nil table must not reach GetOrCreatePortSet.
 		// IPv4
-		if _, err := b.nft.GetOrCreatePortSet(b.tableIPv4, setName); err != nil {
-			log.Printf("Warning: failed to create IPv4 port set %s: %v", setName, err)
+		if b.tableIPv4 != nil {
+			if _, err := b.nft.GetOrCreatePortSet(b.tableIPv4, setName); err != nil {
+				log.Printf("Warning: failed to create IPv4 port set %s: %v", setName, err)
+			}
 		}
 		// IPv6
-		if _, err := b.nft.GetOrCreatePortSet(b.tableIPv6, setName); err != nil {
-			log.Printf("Warning: failed to create IPv6 port set %s: %v", setName, err)
+		if b.tableIPv6 != nil {
+			if _, err := b.nft.GetOrCreatePortSet(b.tableIPv6, setName); err != nil {
+				log.Printf("Warning: failed to create IPv6 port set %s: %v", setName, err)
+			}
 		}
 	}
 	log.Printf("Port sets initialized: %v", portSets)

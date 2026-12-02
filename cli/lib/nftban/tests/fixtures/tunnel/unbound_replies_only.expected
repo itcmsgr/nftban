@@ -1,0 +1,2 @@
+192.0.2.28|www.example.com.|A|NOERROR
+192.0.2.28|gone.example.com.|TXT|NXDOMAIN
