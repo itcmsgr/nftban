@@ -1088,7 +1088,7 @@ _nftban_portscan_txn_status_lines() {
 # mirror the text-mode status section labels.
 _nftban_portscan_status_json() {
     local is_enabled="${PORTSCAN_ENABLED:-false}"
-    local auto_ban="${PORTSCAN_AUTO_BAN:-true}"
+    local auto_ban
     local configured_mode="${PORTSCAN_MODE:-auto}"
 
     local detected_mode active_mode suricata_available=false
@@ -1104,11 +1104,22 @@ _nftban_portscan_status_json() {
        && _nftban_portscan_suricata_is_available; then
         suricata_available=true
     fi
+    # v1.239: auto_ban = what the running detector does (_nftban_portscan_autoban), not the unread
+    # PORTSCAN_AUTO_BAN. Disabled -> false (nothing runs); unknown -> null.
+    if [[ "$is_enabled" != "true" && "$is_enabled" != "1" ]]; then
+        auto_ban=false
+    else
+        case "$(_nftban_portscan_autoban "$active_mode")" in
+            yes*) auto_ban=true ;;
+            no*)  auto_ban=false ;;
+            *)    auto_ban=null ;;
+        esac
+    fi
 
     if command -v jq >/dev/null 2>&1; then
         jq -n \
             --arg enabled    "$is_enabled" \
-            --arg auto_ban   "$auto_ban" \
+            --argjson auto_ban "$auto_ban" \
             --arg cfg_mode   "$configured_mode" \
             --arg det_mode   "$detected_mode" \
             --arg act_mode   "$active_mode" \
@@ -1116,7 +1127,7 @@ _nftban_portscan_status_json() {
             '{
                 module: "portscan",
                 enabled: ($enabled == "true" or $enabled == "1"),
-                auto_ban: ($auto_ban == "true" or $auto_ban == "1"),
+                auto_ban: $auto_ban,
                 configured_mode: $cfg_mode,
                 detected_mode: $det_mode,
                 active_mode: $act_mode,
@@ -1126,54 +1137,84 @@ _nftban_portscan_status_json() {
     fi
     printf '{"module":"portscan","enabled":%s,"auto_ban":%s,"configured_mode":"%s","detected_mode":"%s","active_mode":"%s","suricata":{"available":%s},"jq_unavailable":true}\n' \
         "$([[ "$is_enabled" == "true" ]] && echo true || echo false)" \
-        "$([[ "$auto_ban" == "true" ]] && echo true || echo false)" \
+        "$auto_ban" \
         "$configured_mode" "$detected_mode" "$active_mode" \
         "$([[ "$suricata_available" == true ]] && echo true || echo false)"
 }
 
-# _nftban_portscan_detector_settings <mode> -> the values the running detector uses, read by the
+# _nftban_portscan_detector_settings <what> -> the values the running detector uses, read by the
 # detector's OWN config reader (no second parser), in a subshell so status changes nothing here.
 # v1.239 (BUG-PORTSCAN-STATUS-SHOWS-UNREAD-THRESHOLD-KEYS): status printed PORTSCAN_THRESHOLD /
 # PORTSCAN_TIME_WINDOW (10/300), which no detection path reads.
-#   classic  -> "<PORTSCAN_CLASSIC_MIN_PORTS> <PORTSCAN_CLASSIC_TIME_WINDOW>"
-#   suricata -> "<PORTSCAN_SURICATA_THRESHOLD_BLOCK_SHORT>"
+#   classic        -> "<PORTSCAN_CLASSIC_MIN_PORTS> <PORTSCAN_CLASSIC_TIME_WINDOW>"
+#   classic-action -> "<PORTSCAN_CLASSIC_ACTION>" (what nftban_portscan_classic_handle_detection does)
+#   suricata       -> "<PORTSCAN_SURICATA_THRESHOLD_BLOCK_SHORT>"
 # Empty output = the reader is unavailable. The readers' module logs go to /dev/null: read-only.
 _nftban_portscan_detector_settings() {
-    local mode="$1"
+    local what="$1"
     (
         set +e
-        local core_dir="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core" dev_dir="${BASH_SOURCE[0]%/*}" p
+        local core_dir="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core" dev_dir="${BASH_SOURCE[0]%/*}" p fam
         export PORTSCAN_CLASSIC_MODULE_LOG=/dev/null PORTSCAN_SURICATA_LOG_FILE=/dev/null
-        case "$mode" in
+        case "$what" in
+            classic|classic-action) fam=classic ;;
+            suricata)               fam=suricata ;;
+            *)                      exit 0 ;;
+        esac
+        if ! declare -F "nftban_portscan_${fam}_load_config" >/dev/null 2>&1; then
+            for p in "${core_dir}/nftban_portscan_${fam}.sh" "${dev_dir}/nftban_portscan_${fam}.sh"; do
+                # shellcheck source=/dev/null
+                [[ -f "$p" ]] && { source "$p" >/dev/null 2>&1; break; }
+            done
+            set +e
+        fi
+        declare -F "nftban_portscan_${fam}_load_config" >/dev/null 2>&1 || exit 0
+        "nftban_portscan_${fam}_load_config" >/dev/null 2>&1 || exit 0
+        case "$what" in
             classic)
-                if ! declare -F nftban_portscan_classic_load_config >/dev/null 2>&1; then
-                    for p in "${core_dir}/nftban_portscan_classic.sh" "${dev_dir}/nftban_portscan_classic.sh"; do
-                        # shellcheck source=/dev/null
-                        [[ -f "$p" ]] && { source "$p" >/dev/null 2>&1; break; }
-                    done
-                    set +e
-                fi
-                declare -F nftban_portscan_classic_load_config >/dev/null 2>&1 || exit 0
-                nftban_portscan_classic_load_config >/dev/null 2>&1 || exit 0
                 [[ "${PORTSCAN_CLASSIC_MIN_PORTS:-}" =~ ^[0-9]+$ && "${PORTSCAN_CLASSIC_TIME_WINDOW:-}" =~ ^[0-9]+$ ]] || exit 0
                 printf '%s %s\n' "$PORTSCAN_CLASSIC_MIN_PORTS" "$PORTSCAN_CLASSIC_TIME_WINDOW"
                 ;;
+            classic-action)
+                [[ -n "${PORTSCAN_CLASSIC_ACTION:-}" ]] || exit 0
+                printf '%s\n' "$PORTSCAN_CLASSIC_ACTION"
+                ;;
             suricata)
-                if ! declare -F nftban_portscan_suricata_load_config >/dev/null 2>&1; then
-                    for p in "${core_dir}/nftban_portscan_suricata.sh" "${dev_dir}/nftban_portscan_suricata.sh"; do
-                        # shellcheck source=/dev/null
-                        [[ -f "$p" ]] && { source "$p" >/dev/null 2>&1; break; }
-                    done
-                    set +e
-                fi
-                declare -F nftban_portscan_suricata_load_config >/dev/null 2>&1 || exit 0
-                nftban_portscan_suricata_load_config >/dev/null 2>&1 || exit 0
                 [[ -n "${PORTSCAN_SURICATA_THRESHOLD_BLOCK_SHORT:-}" ]] || exit 0
                 printf '%s\n' "$PORTSCAN_SURICATA_THRESHOLD_BLOCK_SHORT"
                 ;;
         esac
         exit 0
     )
+}
+
+# _nftban_portscan_autoban <active_mode> -> "yes|no|unknown <detail>": does the running detector ban?
+# v1.239 (owner 2026-11-30 "fix autoban"): status read PORTSCAN_AUTO_BAN, which no detection path
+# reads (CONFIG-DEAD-KEYS-001). The answer now comes from the detector's own action reader:
+#   classic  -> PORTSCAN_CLASSIC_ACTION (classic.conf): block|block_and_alert ban; log|alert do not;
+#               any other value matches no arm of nftban_portscan_classic_handle_detection -> no ban.
+#   suricata -> no action switch: nftban_portscan_suricata_check_thresholds bans at score >=
+#               PORTSCAN_SURICATA_THRESHOLD_BLOCK_SHORT (suricata.conf).
+#   other / reader unavailable -> unknown.
+_nftban_portscan_autoban() {
+    local mode="$1" v
+    case "$mode" in
+        classic)
+            v=$(_nftban_portscan_detector_settings classic-action)
+            case "$v" in
+                "")                    echo "unknown" ;;
+                block|block_and_alert) echo "yes $v" ;;
+                *)                     echo "no $v" ;;
+            esac
+            ;;
+        suricata)
+            v=$(_nftban_portscan_detector_settings suricata)
+            if [[ -n "$v" ]]; then echo "yes $v"; else echo "unknown"; fi
+            ;;
+        *)
+            echo "unknown"
+            ;;
+    esac
 }
 
 # Get portscan detection status
@@ -1211,7 +1252,6 @@ nftban_portscan_status() {
     # ==========================================================================
     # v1.19.20 FIX (B5): Correct default to false (matches config loader)
     local is_enabled="${PORTSCAN_ENABLED:-false}"
-    local auto_ban="${PORTSCAN_AUTO_BAN:-true}"
 
     # v1.233.1: an OPEN/interrupted enable/disable transaction in this boot, or
     # a last transaction that did not converge, must never render as success.
@@ -1230,11 +1270,8 @@ nftban_portscan_status() {
         return 0
     fi
 
-    if [[ "$auto_ban" == "true" ]]; then
-        echo "  Auto-Ban:    ✅ ON - Detected scanners will be automatically banned"
-    else
-        echo "  Auto-Ban:    ⚠️  OFF - Monitoring only, no automatic bans"
-    fi
+    # v1.239: Auto-Ban is printed after the mode is resolved (see DETECTION METHOD below); it
+    # reports what the running detector does, not the unread PORTSCAN_AUTO_BAN.
     echo ""
 
     # ==========================================================================
@@ -1270,6 +1307,23 @@ nftban_portscan_status() {
             ;;
         *)
             echo "  Using:       Unknown (needs initialization)"
+            ;;
+    esac
+    local ab_state ab_detail
+    IFS=' ' read -r ab_state ab_detail <<< "$(_nftban_portscan_autoban "$active_mode")" || true
+    case "$ab_state" in
+        yes)
+            if [[ "$active_mode" == "suricata" ]]; then
+                echo "  Auto-Ban:    ✅ ON - scanners at alert score ${ab_detail} or higher are banned (suricata.conf)"
+            else
+                echo "  Auto-Ban:    ✅ ON - detected scanners are banned (PORTSCAN_CLASSIC_ACTION=${ab_detail}, classic.conf)"
+            fi
+            ;;
+        no)
+            echo "  Auto-Ban:    ⚠️  OFF - detections are not banned (PORTSCAN_CLASSIC_ACTION=${ab_detail}, classic.conf)"
+            ;;
+        *)
+            echo "  Auto-Ban:    unknown (the detector's action could not be read)"
             ;;
     esac
     echo ""
@@ -1451,10 +1505,10 @@ nftban_portscan_status() {
     echo "  Key Settings:"
     echo "    PORTSCAN_ENABLED=true|false"
     echo "    PORTSCAN_MODE=auto|classic|suricata   (hybrid = legacy, refuses)"
-    echo "    PORTSCAN_AUTO_BAN=true|false   - Auto-ban detected scanners"
     echo "  Classic detector (classic.conf):"
     echo "    PORTSCAN_CLASSIC_MIN_PORTS     - Different ports that trigger detection"
     echo "    PORTSCAN_CLASSIC_TIME_WINDOW   - Detection window (seconds)"
+    echo "    PORTSCAN_CLASSIC_ACTION        - block|block_and_alert (ban) or log|alert (no ban)"
     echo ""
     echo "  Note: Put custom settings in main.conf.local / classic.conf.local (survive upgrades)"
     echo ""
