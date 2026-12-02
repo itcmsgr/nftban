@@ -266,9 +266,14 @@ nftban_login_detect_mode() {
             echo "hybrid"
             ;;
         auto|*)
-            # Auto-detect: prefer Suricata if available
+            # v1.239: same rule as the daemon (internal/loginmon/module.go
+            # detectMode, BUG-LOGINMON-AUTO-MODE-WITH-SURICATA-HAS-NO-JOURNAL-WATCHER):
+            # auto + Suricata available runs hybrid — the journal watcher stays and
+            # the EVE watcher is added. Printing "suricata" here made `nftban login
+            # status` show an Active Mode the daemon does not run. Pinned to the Go
+            # table by tests/login_detect_mode_matches_daemon_v1239_test.sh.
             if nftban_login_suricata_available; then
-                echo "suricata"
+                echo "hybrid"
             else
                 echo "classic"
             fi

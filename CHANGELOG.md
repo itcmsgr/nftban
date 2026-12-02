@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased] — v1.239
+
+### Changed (upgrade note)
+
+- **`nftban pro enroll --token VALUE` is no longer accepted** (#1551). A token on the command line is visible to every local user in the process list and is kept in shell history. Put the token in a root-only file and run `nftban pro enroll --token-file /root/nftban-pro.token` (file mode 0600, owner root), or use the hidden prompt (`nftban pro enroll`). For automation, `NFTBAN_PRO_TOKEN` remains available. The refusal message never shows the token.
+
+---
+
 ## [v1.238.4] - 2026-11-29 — `nftban firewall rebuild` no longer reports DEGRADED for host-owned addresses
 
 v1.238.2 and v1.238.3 were built as drafts and were not published. Release acceptance of v1.238.3 found that every operator rebuild ended DEGRADED. v1.238.4 contains every change listed under v1.238.3, v1.238.2, v1.238.1 and v1.238.0 below, plus this fix.
