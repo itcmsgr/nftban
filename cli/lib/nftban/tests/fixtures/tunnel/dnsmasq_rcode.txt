@@ -1,0 +1,21 @@
+Nov 30 10:00:01 resolver1 dnsmasq[777]: query[A] gone.example.com from 192.0.2.36
+Nov 30 10:00:01 resolver1 dnsmasq[777]: forwarded gone.example.com to 198.51.100.53
+Nov 30 10:00:01 resolver1 dnsmasq[777]: reply gone.example.com is NXDOMAIN
+Nov 30 10:00:02 resolver1 dnsmasq[777]: query[AAAA] gone.example.com from 2001:db8::36
+Nov 30 10:00:02 resolver1 dnsmasq[777]: cached gone.example.com is NXDOMAIN
+Nov 30 10:00:03 resolver1 dnsmasq[777]: query[A] www.example.com from 192.0.2.37
+Nov 30 10:00:03 resolver1 dnsmasq[777]: query[A] www.example.com from 192.0.2.38
+Nov 30 10:00:03 resolver1 dnsmasq[777]: forwarded www.example.com to 198.51.100.53
+Nov 30 10:00:03 resolver1 dnsmasq[777]: reply www.example.com is 203.0.113.80
+Nov 30 10:00:03 resolver1 dnsmasq[777]: reply www.example.com is 203.0.113.81
+Nov 30 10:00:04 resolver1 dnsmasq[777]: query[A] blocked.example.net from 192.0.2.37
+Nov 30 10:00:04 resolver1 dnsmasq[777]: config blocked.example.net is NXDOMAIN
+Nov 30 10:00:05 resolver1 dnsmasq[777]: query[TXT] noanswer.example.org from 192.0.2.39
+Nov 30 10:00:06 resolver1 dnsmasq[777]: 41 192.0.2.32/53211 query[MX] example.org from 192.0.2.32
+Nov 30 10:00:06 resolver1 dnsmasq[777]: 41 192.0.2.32/53211 forwarded example.org to 198.51.100.53
+Nov 30 10:00:06 resolver1 dnsmasq[777]: 42 192.0.2.33/53212 query[MX] example.org from 192.0.2.33
+Nov 30 10:00:06 resolver1 dnsmasq[777]: 42 192.0.2.33/53212 reply example.org is <MX>
+Nov 30 10:00:07 resolver1 dnsmasq[777]: 41 192.0.2.32/53211 reply example.org is NXDOMAIN
+2026-11-30T10:00:08.000000+00:00 resolver1 dnsmasq[777]: 43 2001:db8::33/40001 query[A] x7.example.com from 2001:db8::33
+2026-11-30T10:00:08.000000+00:00 resolver1 dnsmasq[777]: 43 2001:db8::33/40001 reply x7.example.com is NXDOMAIN
+Nov 30 10:00:09 resolver1 dnsmasq[777]: 44 192.0.2.34/53213 query[A] badclient.example.com from 2001:db8::zz

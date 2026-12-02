@@ -163,7 +163,7 @@ func (m *Module) loadConfig() {
 	// which Start() invokes -- so at New() there is usually no plan yet and the
 	// honest answer is UNKNOWN. loadModeConfig is therefore called again from
 	// Start() once the plan exists. Nothing here probes availability.
-	m.loadModeConfig(cfg.ConfigDir, cfg.RunDir, configDir)
+	m.loadModeConfig(cfg.ConfigDir, nftbanconf.PlanRecordDir, configDir)
 
 	m.enabled = m.config.Enabled
 	m.mode = m.config.Mode
@@ -323,7 +323,7 @@ func (m *Module) Start(ctx context.Context) error {
 	// not become another authority while fixing the ordering.
 	{
 		cfg := nftbanconf.MustLoad()
-		m.loadModeConfig(cfg.ConfigDir, cfg.RunDir, filepath.Join(cfg.ConfigDir, "conf.d", "portscan"))
+		m.loadModeConfig(cfg.ConfigDir, nftbanconf.PlanRecordDir, filepath.Join(cfg.ConfigDir, "conf.d", "portscan"))
 		if m.modeConfigSource == "" {
 			log.Printf("[portscan] no mode-specific config loaded after reconcile (%s)", m.modeConfigBasis)
 		}

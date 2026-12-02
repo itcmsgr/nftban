@@ -48,8 +48,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/itcmsgr/nftban/internal/banlog"
 	"github.com/itcmsgr/nftban/internal/botguard/decisioncache"
 	"github.com/itcmsgr/nftban/internal/eventbus"
+	"github.com/itcmsgr/nftban/internal/geoip"
 	"github.com/itcmsgr/nftban/internal/module"
 	"github.com/itcmsgr/nftban/internal/nftbanconf"
 	"github.com/itcmsgr/nftban/internal/opqueue"
@@ -1109,7 +1111,29 @@ func (m *Module) applyBotscanBanSignal(sig *BatchSignal) bool {
 		m.logger.LogEvent("INFO", fmt.Sprintf("botscan ban → %s ip=%s ttl=%ds requested=%s reason=%s",
 			setName, ip, ttlSec, botscanRequestedTTLText(sig), reason))
 	}
+	recordBotscanBan(ip.String(), int(ttlSec), reason)
 	return true
+}
+
+// recordBotscanBan writes the bans.log record of one BotScan ban this path enqueued.
+// v1.239 BUG-BANSLOG-BOTSCAN-BANS-NOT-RECORDED-WHEN-BOTGUARD-DISABLED: with BotGuard disabled the
+// ban reached blacklist_manual but bans.log got no line, so every bans.log count showed 0 BotScan
+// bans. With BotGuard enabled the ban travels as EventBan and the daemon's subscriber writes the
+// record (cmd/nftband/daemon_init.go); this path publishes no EventBan (that would ban a second
+// time), so it writes the record itself through the same writer (banlog.LogBanFull), source label
+// (botscan) and class rule (timeout 0 permanent, > 900 s escalated, else temp) as that subscriber.
+// Called only after a successful enqueue; skipped/exempt/enqueue-error paths return before it.
+func recordBotscanBan(ip string, ttlSec int, reason string) {
+	class := banlog.ClassTemp
+	if ttlSec == 0 {
+		class = banlog.ClassPermanent
+	} else if ttlSec > 900 {
+		class = banlog.ClassEscalated
+	}
+	country, _ := geoip.LookupIP(ip) // empty → banlog writes UNK
+	if err := banlog.LogBanFull(ip, banlog.SourceBotScan, country, reason, banlog.GenerateBanID(), ttlSec, class); err != nil {
+		log.Printf("[botguard] botscan ban %s applied but bans.log record failed: %v", ip, err)
+	}
 }
 
 // runBatchSignalConsumer drains BotScan batch signals on a ticker, INDEPENDENT of the BotGuard

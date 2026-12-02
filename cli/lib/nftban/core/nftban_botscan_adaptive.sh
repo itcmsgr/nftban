@@ -125,6 +125,43 @@ nftban_botscan_health_state() {
     echo "OK_SCANNED_NO_BOTS"
 }
 
+# --- v1.239: is the collector feeding the scanner? (ONE answer) --------------
+# BUG-HEALTH-BOTSCAN-COVERAGE-DISAGREES-WITH-BOTSCAN-LOGS-VERDICT (dns3 v1.238.4,
+# DirectAdmin + LiteSpeed). The access logs there are unreadable by the nftban
+# account; nftban-botscan-collector reads them and appends new requests to the
+# spool, and the scanner reaps each spool file once it has read it. On a quiet
+# host the spool is therefore EMPTY at most scans. The scanner then fell back to
+# direct discovery, found nothing it could read, and recorded NO_INPUT_DISCOVERED,
+# so `nftban health` and `nftban status` said COVERAGE DEGRADED while
+# `nftban botscan logs` (which happened to see a fresh spool file) said OK.
+#
+# This function is the one derivation all of them use:
+#   fed  = a non-empty readable spool file exists (new requests waiting), OR
+#          the collector's own record (spool.status, rewritten every cycle) is
+#          for THIS spool dir, is fresh, is not backpressured and says it read
+#          at least one access log (sources>0).
+# A record without sources= (older collector), a stale record or another spool
+# dir is NOT fed: the caller keeps its uncovered verdict.
+# Fresh = 3 collector cycles: nftban-botscan-collector.timer OnUnitActiveSec=5min
+# + RandomizedDelaySec=1min -> 360s worst gap, x3.
+_BS_COLLECTOR_FRESH_SEC=1080
+nftban_botscan_collector_feeding() {
+    local spool="${BOTSCAN_SPOOL_DIR:-/var/lib/nftban/botscan/spool}" f
+    [[ -d "$spool" ]] || return 1
+    for f in "$spool"/*; do [[ -f "$f" && -r "$f" && -s "$f" ]] && return 0; done
+    local ss="${BOTSCAN_SPOOL_STATUS_FILE:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/spool.status}"
+    [[ -r "$ss" ]] || return 1
+    local k v ts="" bp="" src="" dir=""
+    while IFS='=' read -r k v; do case "$k" in
+        ts) ts="$v" ;; backpressure) bp="$v" ;; sources) src="$v" ;; spool_dir) dir="$v" ;;
+    esac; done < "$ss"
+    [[ "$dir" == "$spool" && "$bp" == "0" && "$src" =~ ^[0-9]+$ && "$ts" =~ ^[0-9]+$ ]] || return 1
+    (( src > 0 )) || return 1
+    local age=$(( $(date +%s) - ts ))
+    (( age >= 0 && age <= _BS_COLLECTOR_FRESH_SEC )) || return 1
+    return 0
+}
+
 # --- RECORDING DISCIPLINE: should we record this run at all? -----------------
 # Returns 0 (record) only if BotScan is enabled OR a meaningful prior run-state
 # exists. A disabled+never-run module records nothing (no counters/noise).
@@ -152,7 +189,8 @@ nftban_botscan_should_record() {
 #
 # All three production call sites pass health_state explicitly
 # (nftban_botscan.sh:1661 DISABLED_BY_CONFIG, :1682 NO_INPUT_DISCOVERED, :1908 the
-# classifier's verdict), so this changes no classified run — only the unclassified
+# classifier's verdict; v1.239 adds OK_NO_NEW_INPUT for a collector-fed host whose
+# spool is empty), so this changes no classified run — only the unclassified
 # one that should never have read as clean.
 nftban_botscan_record_runstate() {
     # k=v pairs on argv: ts dur lines_seen lines_scanned lines_prefiltered
@@ -279,6 +317,7 @@ nftban_botscan_advisory() {
         WARN_PARTIAL_PROGRESS|DEGRADED_PRESSURE_THROTTLED) echo "BotScan: WARN — $hs (mode=$mode, pressure=$pr); coverage reduced but VISIBLE (not clean)." ;;
         DEGRADED_*)                echo "BotScan: DEGRADED — $hs (mode=$mode, pressure=$pr); NOT clean." ;;
         DISABLED_BY_CONFIG)        echo "BotScan: DISABLED (by config)." ;;
+        OK_NO_NEW_INPUT)           echo "BotScan: OK — no new requests since the last scan (the collector read its access logs; the spool is empty)." ;;
         NO_INPUT_DISCOVERED)       echo "BotScan: NO INPUT — no web access logs found on this host (not scanning; not 'clean'). Informational on a non-web host." ;;
         *)                         echo "BotScan: $hs (mode=$mode)." ;;
     esac
