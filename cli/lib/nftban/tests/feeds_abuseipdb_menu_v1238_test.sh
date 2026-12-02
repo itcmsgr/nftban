@@ -73,7 +73,8 @@ KEY="fixturekey$(printf 'x%.0s' {1..20})"   # test fixture, not a credential
 
 echo "=== key set: stdin only, never argv ==="
 rc=0; out=$(printf '%s\n' "$KEY" | run key set) || rc=$?
-[[ $rc -eq 0 && "$(cat "$W/argv")" == "feeds abuseipdb-key set" ]] && ok "key set calls nftban-core feeds abuseipdb-key set" || no "key set argv" "rc=$rc argv=$(cat "$W/argv")"
+# v1.239: key set first reads the key status (to say "replaced"), then hands the key over
+[[ $rc -eq 0 && "$(cat "$W/argv")" == "feeds abuseipdb-key status"$'\n'"feeds abuseipdb-key set" ]] && ok "key set calls nftban-core feeds abuseipdb-key set" || no "key set argv" "rc=$rc argv=$(cat "$W/argv")"
 grep -qF "$KEY" "$W/stdin" && ok "the key reaches nftban-core on stdin" || no "key not on stdin"
 grep -qF "$KEY" "$W/argv" && no "the key appeared in argv" || ok "the key never appears in argv"
 grep -qF "$KEY" <<<"$out" && no "the key was printed" || ok "the key is never printed"
@@ -147,7 +148,8 @@ echo "=== per-feed last/next update lines (format the one reader) ==="
 hl=$(awk '/^_nftban_feeds_refresh_(short|long)\(\) \{/ {f=1} f {print} f && /^\}/ {f=0}' "$CMD_FEEDS")
 J='{"feeds":[{"feed":"abuseipdb","last_success_at":"2026-11-21T03:22:10Z","next_update_at":"2026-11-23T03:20:00Z","next_update_text":"2026-11-23 03:20 + up to 15 min (host time; daily feeds timer); earlier runs skip it until 2026-11-22 05:00 UTC (back-off or minimum interval)","next_permitted_retry":"2026-11-22T05:00:00Z","last_attempt":{"ok":false,"reason":"abuseipdb: rate_limited (HTTP 429)"}},{"feed":"spamhaus_drop","last_success_at":null,"next_update_at":"2026-11-22T03:20:00Z","next_update_text":"Sun 2026-11-22 03:27:41 UTC (daily feeds timer)"}]}'
 short=$(bash -c 'eval "$1"; _nftban_feeds_refresh_short "$2" abuseipdb' _ "$hl" "$J")
-[[ "$short" == "last 11-21 03:22 - next 11-23 03:20 UTC (deferred)" && ${#short} -le 52 ]] && ok "list line: last and next update, deferral marked, fits the box" || no "list line" "$short"
+# v1.239 (owner 2026-11-29, §1.1c): no "(deferred)" label; next allowed request + scheduled, two lines
+[[ "$short" == "last 11-21 03:22 · next allowed request 11-22 05:00"$'\n'"scheduled 11-23 03:20 UTC" ]] && ok "list lines: last update, next allowed request and the scheduled run" || no "list line" "$short"
 long=$(bash -c 'eval "$1"; _nftban_feeds_refresh_long "$2" abuseipdb' _ "$hl" "$J")
 # v1.238 (owner 2026-11-23): labels Last successful refresh / Last failed attempt / Next scheduled refresh
 [[ "$long" == *"Last successful refresh: 2026-11-21 03:22 UTC"* && "$long" == *"Last failed attempt:"*"abuseipdb: rate_limited (HTTP 429)"* && "$long" == *"Next scheduled refresh:  2026-11-23 03:20"*"earlier runs skip it"* ]] && ok "status lines: last successful refresh, last failed attempt and the next scheduled refresh with its reason" || no "status lines" "$long"
