@@ -327,10 +327,10 @@ func TestMailDetector_ExtractBracketIP(t *testing.T) {
 	d := NewMailDetector()
 
 	tests := []struct {
-		name    string
-		line    string
-		wantIP  string
-		wantOK  bool
+		name   string
+		line   string
+		wantIP string
+		wantOK bool
 	}{
 		{
 			name:   "single bracket IP",
@@ -386,56 +386,48 @@ func TestMailDetector_ExtractBracketIP(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// extractFirstBracketIP (forward scan — used by Exim)
+// extractPeerBracketIP (used by Exim): first [ip] outside (...), HELO skipped.
+// v1.239 BUG-EXIM-PARSER-TAKES-HELO-LITERAL-AS-SOURCE-IP: the HELO literal is
+// client-controlled; the old forward scan returned it, so an attacker could hide
+// behind [127.0.0.1] / a private address, or get any third-party address banned.
+// In-memory unit test, documentation-range peer addresses, no traffic.
 // ---------------------------------------------------------------------------
 
-func TestMailDetector_ExtractFirstBracketIP(t *testing.T) {
+func TestMailDetector_ExtractPeerBracketIP(t *testing.T) {
 	d := NewMailDetector()
 
 	tests := []struct {
-		name    string
-		line    string
-		wantIP  string
-		wantOK  bool
+		name   string
+		line   string
+		wantIP string
+		wantOK bool
 	}{
-		{
-			name:   "single bracket IP",
-			line:   "something [10.0.0.1] something",
-			wantIP: "10.0.0.1",
-			wantOK: true,
-		},
-		{
-			// Exim dual-IP: first valid IP is attacker, not local I= interface
-			name:   "Exim format returns first (attacker) IP",
-			line:   `[203.0.113.10]:58023 H=([10.0.0.99]) [203.0.113.10] I=[10.0.0.1]:465`,
-			wantIP: "203.0.113.10",
-			wantOK: true,
-		},
-		{
-			name:   "skips non-IP first bracket",
-			line:   `[not-an-ip] then [203.0.113.1]:25`,
-			wantIP: "203.0.113.1",
-			wantOK: true,
-		},
-		{
-			name:   "no brackets",
-			line:   "no brackets here",
-			wantOK: false,
-		},
+		{name: "single bracket IP", line: "something [10.0.0.1] something", wantIP: "10.0.0.1", wantOK: true},
+		{name: "peer first, then H=(helo) and I=", line: `[203.0.113.10]:58023 H=([10.0.0.99]) [203.0.113.10] I=[10.0.0.1]:465`, wantIP: "203.0.113.10", wantOK: true},
+		{name: "skips non-IP first bracket", line: `[not-an-ip] then [203.0.113.1]:25`, wantIP: "203.0.113.1", wantOK: true},
+		{name: "no brackets", line: "no brackets here", wantOK: false},
+		{name: "HELO loopback literal is not the peer", line: `plain authenticator failed for H=([127.0.0.1]) [198.51.100.104]: 535 Incorrect authentication data`, wantIP: "198.51.100.104", wantOK: true},
+		{name: "HELO private literal is not the peer", line: `login authenticator failed for H=([192.168.1.6]) [203.0.113.253]: 535 Incorrect authentication data`, wantIP: "203.0.113.253", wantOK: true},
+		{name: "HELO third-party IPv4, peer IPv6", line: `plain authenticator failed for H=([192.0.2.7]) [2001:db8:1300:12e::a]: 535 Incorrect authentication data`, wantIP: "2001:db8:1300:12e::a", wantOK: true},
+		{name: "H=name (helo [lit]) [peer]", line: `login authenticator failed for H=mail.example.test (helo [192.0.2.4]) [198.51.100.8]: 535 Incorrect authentication data`, wantIP: "198.51.100.8", wantOK: true},
+		{name: "HELO word, unchanged behaviour", line: `plain authenticator failed for H=(x21z503cwshqhvt6mhdf3) [203.0.113.137]: 535 Incorrect authentication data`, wantIP: "203.0.113.137", wantOK: true},
+		{name: "only the HELO has a bracket IP: no IP", line: `login authenticator failed for H=([192.0.2.9]): 535 Incorrect authentication data`, wantOK: false},
+		{name: "syslog pid bracket is skipped", line: `Apr  3 08:12:33 host exim[1234]: dovecot_plain authenticator failed for (User) [203.0.113.10]:58023 I=[10.0.0.1]:465`, wantIP: "203.0.113.10", wantOK: true},
+		{name: "IPv4-mapped peer is unmapped", line: `login authenticator failed for H=([192.0.2.1]) [::ffff:198.51.100.20]: 535`, wantIP: "198.51.100.20", wantOK: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			addr, ok := d.extractFirstBracketIP([]byte(tt.line))
+			addr, ok := d.extractPeerBracketIP([]byte(tt.line))
 			if ok != tt.wantOK {
-				t.Errorf("extractFirstBracketIP() ok = %v, want %v", ok, tt.wantOK)
+				t.Errorf("extractPeerBracketIP() ok = %v, want %v", ok, tt.wantOK)
 				return
 			}
 			if !tt.wantOK {
 				return
 			}
 			if addr.String() != tt.wantIP {
-				t.Errorf("extractFirstBracketIP() IP = %v, want %v", addr.String(), tt.wantIP)
+				t.Errorf("extractPeerBracketIP() IP = %v, want %v", addr.String(), tt.wantIP)
 			}
 		})
 	}
