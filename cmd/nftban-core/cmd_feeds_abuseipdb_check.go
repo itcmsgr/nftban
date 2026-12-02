@@ -116,6 +116,12 @@ func cmdFeedsAbuseIPDBCheck(cfg *nftbanconf.Config) error {
 	if len(os.Args) > 3 {
 		args = os.Args[3:]
 	}
+	return abuseIPDBCheckCLI(os.Stdout, cfg, args)
+}
+
+// abuseIPDBCheckCLI is the command body: arguments, then the target, then the key, then the one
+// request. A refused target never reads the key and never sends anything.
+func abuseIPDBCheckCLI(w io.Writer, cfg *nftbanconf.Config, args []string) error {
 	ipArg, maxAge, asJSON, err := parseAbuseIPDBCheckArgs(args)
 	if err != nil {
 		return err
@@ -124,19 +130,19 @@ func cmdFeedsAbuseIPDBCheck(cfg *nftbanconf.Config) error {
 	if verr != nil {
 		rep := newAbuseIPDBCheckReport("", maxAge)
 		rep.Endpoint, rep.Cost, rep.ErrorKind, rep.Error = "none (refused before any request)", "none", "refused_target", verr.Error()
-		return finishAbuseIPDBCheck(os.Stdout, rep, asJSON)
+		return finishAbuseIPDBCheck(w, rep, asJSON)
 	}
 	key, kerr := feeds.ReadCredentialFile(abuseIPDBKeyPath(cfg))
 	if kerr != nil {
 		rep := newAbuseIPDBCheckReport(addr.String(), maxAge)
 		rep.Endpoint, rep.Cost, rep.ErrorKind, rep.Error = "none (no usable API key)", "none", "no_key", kerr.Error()
-		return finishAbuseIPDBCheck(os.Stdout, rep, asJSON)
+		return finishAbuseIPDBCheck(w, rep, asJSON)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	rep := runAbuseIPDBCheck(ctx, nil, "", key, addr, maxAge)
 	rep.RecordNote = recordAbuseIPDBCheckQuota(cfg, rep.rl)
-	return finishAbuseIPDBCheck(os.Stdout, rep, asJSON)
+	return finishAbuseIPDBCheck(w, rep, asJSON)
 }
 
 // runAbuseIPDBCheck performs the one request for a validated address and builds the report.

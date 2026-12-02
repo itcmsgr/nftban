@@ -17,8 +17,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"strings"
 	"testing"
+
+	"github.com/itcmsgr/nftban/internal/nftbanconf"
 )
 
 var checkCLIKey = strings.Repeat("f2clifix", 4)
@@ -135,6 +138,38 @@ func TestAbuseIPDBCheckRateLimitedPrintsNextAllowed(t *testing.T) {
 	}
 	if strings.Contains(s, checkCLIKey) || strings.Contains(rep.Error, checkCLIKey) {
 		t.Fatal("output leaks the key")
+	}
+}
+
+// v1.240: the command body refuses a target before it reads the key (no key file exists here, so
+// reading it first would report no_key), sends nothing and records nothing.
+func TestAbuseIPDBCheckCLIRefusesTargetBeforeKey(t *testing.T) {
+	cfgDir, dataDir, fd := partBSandbox(t, "FEED_ABUSEIPDB_ENABLED=false\nFEED_ABUSEIPDB_FORMAT=abuseipdb\n")
+	cfg := &nftbanconf.Config{ConfigDir: cfgDir, DataDir: dataDir}
+	for _, target := range []string{"192.0.2.1", "2001:db8::7", "203.0.113.0/24", "2001:db8::7%eth0", "not-an-ip"} {
+		var out bytes.Buffer
+		err := abuseIPDBCheckCLI(&out, cfg, []string{target, "--json"})
+		if err == nil {
+			t.Fatalf("%s: a refused target must fail", target)
+		}
+		var m map[string]any
+		if jerr := json.Unmarshal(out.Bytes(), &m); jerr != nil {
+			t.Fatalf("%s: json %v: %s", target, jerr, out.String())
+		}
+		if m["error_kind"] != "refused_target" || m["cost"] != "none" || m["ok"] != false || m["information_only"] != true {
+			t.Fatalf("%s: %v", target, m)
+		}
+	}
+	var out bytes.Buffer
+	_ = abuseIPDBCheckCLI(&out, cfg, []string{"198.51.100.20"})
+	if s := out.String(); !strings.Contains(s, "documentation") || !strings.Contains(s, "nothing was sent") || !strings.Contains(s, "never bans, unbans or whitelists") {
+		t.Fatalf("text refusal must name the cause and the effect:\n%s", s)
+	}
+	if ents, _ := os.ReadDir(fd); len(ents) != 0 {
+		t.Fatalf("a refused lookup must write nothing: %v", ents)
+	}
+	if err := abuseIPDBCheckCLI(&out, cfg, []string{"--max-age-days", "400", "203.0.113.7"}); err == nil {
+		t.Fatal("an out-of-range --max-age-days must be refused")
 	}
 }
 
