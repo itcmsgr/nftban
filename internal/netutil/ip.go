@@ -29,7 +29,6 @@ import (
 	"bufio"
 	"fmt"
 	"net"
-	"net/http"
 	"net/netip"
 	"os"
 	"strings"
@@ -100,49 +99,6 @@ func EnforcementClassReject(ipStr string) (bool, string) {
 		}
 	}
 	return false, "" // public routable
-}
-
-// =============================================================================
-// Client IP Extraction
-// =============================================================================
-
-// GetClientIP extracts the real client IP address from an HTTP request.
-// SECURITY: Only trusts X-Forwarded-For and X-Real-IP headers when the
-// direct connection comes from a trusted proxy (loopback or private network).
-// This prevents IP spoofing via forged headers from external clients.
-func GetClientIP(r *http.Request) string {
-	// Extract direct connection IP first
-	remoteIP, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		remoteIP = r.RemoteAddr
-	}
-
-	// Only trust proxy headers from trusted sources (loopback/private networks)
-	if isTrustedProxy(remoteIP) {
-		// Check X-Forwarded-For header (may contain multiple IPs)
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			ips := strings.Split(xff, ",")
-			if len(ips) > 0 {
-				return strings.TrimSpace(ips[0])
-			}
-		}
-
-		// Check X-Real-IP header
-		if xri := r.Header.Get("X-Real-IP"); xri != "" {
-			return xri
-		}
-	}
-
-	return remoteIP
-}
-
-// isTrustedProxy checks if an IP is from a trusted proxy (loopback or RFC1918 private).
-func isTrustedProxy(ip string) bool {
-	parsed := net.ParseIP(ip)
-	if parsed == nil {
-		return false
-	}
-	return parsed.IsLoopback() || parsed.IsPrivate()
 }
 
 // =============================================================================
