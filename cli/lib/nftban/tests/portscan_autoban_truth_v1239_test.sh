@@ -79,6 +79,10 @@ echo "=== W. wizard writes no PORTSCAN_* key (none has a reader) ==="
 fn=$(awk '/^_wizard_write_config\(\) \{/ {f=1} f {print} f && /^\}/ {f=0}' "$LIBDIR/cli/cmd_wizard.sh")
 env -i PATH="$PATH" HOME="$W" NFTBAN_LIB_DIR="$LIBDIR" NFTBAN_CONFIG_LOCAL="$W/nftban.conf.local" \
     NFTBAN_PROFILE_CURRENT="$W/profile.current" bash -c 'chown(){ :; }
+    # Hermetic: the wizard first runs "mkdir -p /etc/nftban /var/lib/nftban" (cmd_wizard.sh). On a host
+    # without NFTBan (the CI runner, non-root) that fails and the wizard returns before writing, so the
+    # case measured host state, not the wizard. Only that exact system-dir call is skipped here.
+    mkdir(){ [[ "$*" == "-p /etc/nftban /var/lib/nftban" ]] && return 0; command mkdir "$@"; }
     PROFILE_ENV=web PROFILE_SECURITY_LEVEL=strict PROFILE_TRAFFIC_LEVEL=low ENABLE_DDOS=1 ENABLE_PORTSCAN=1
     ENABLE_LOGIN_MONITOR=1 ENABLE_FEEDS=0 ENABLE_GEOBAN=0 ENABLE_IDS_INTEGRATION=0 ENABLE_GUI=0 ENABLE_METRICS=0
     SSH_PROTECT_LEVEL=2 SSH_PORTS=22 WEB_TCP_PORTS="80 443" MAIL_TCP_PORTS="" DB_TCP_PORTS=""
