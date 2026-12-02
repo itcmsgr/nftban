@@ -188,28 +188,6 @@ func syslogTag(line []byte) (program, msg []byte, ok bool) {
 
 func isAlpha(c byte) bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
 
-// startsWithAny reports whether b starts with one of the phrases.
-func startsWithAny(b []byte, phrases [][]byte) bool {
-	for _, p := range phrases {
-		if bytes.HasPrefix(b, p) {
-			return true
-		}
-	}
-	return false
-}
-
-// untaggedPhrase reports whether a line that no tag claimed carries one of the phrases at
-// the start of its message or at the start of the whole line (a bare, unprefixed line).
-func untaggedPhrase(line []byte, phrases [][]byte) bool {
-	if startsWithAny(line, phrases) {
-		return true
-	}
-	if _, m, ok := messageAfterTag(line); ok && startsWithAny(m, phrases) {
-		return true
-	}
-	return false
-}
-
 // parsePeer parses a server-written peer token. Surrounding brackets are not accepted
 // here; callers slice them off.
 func parsePeer(tok []byte) (netip.Addr, bool) {
