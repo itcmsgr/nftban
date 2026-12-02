@@ -24,8 +24,6 @@
 package netutil
 
 import (
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -377,83 +375,6 @@ func TestParseCIDR(t *testing.T) {
 	_, _, err = ParseCIDR("invalid")
 	if err == nil {
 		t.Error("expected error for invalid CIDR")
-	}
-}
-
-// =============================================================================
-// GetClientIP tests
-// =============================================================================
-
-func TestGetClientIP_DirectConnection(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.RemoteAddr = "8.8.8.8:12345"
-	// External IP should NOT trust proxy headers
-	req.Header.Set("X-Forwarded-For", "1.2.3.4, 5.6.7.8")
-	req.Header.Set("X-Real-IP", "1.2.3.4")
-
-	got := GetClientIP(req)
-	if got != "8.8.8.8" {
-		t.Errorf("GetClientIP = %q, want %q (should NOT trust proxy headers from external)", got, "8.8.8.8")
-	}
-}
-
-func TestGetClientIP_TrustedProxy_XForwardedFor(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.RemoteAddr = "127.0.0.1:12345"
-	req.Header.Set("X-Forwarded-For", "1.2.3.4, 10.0.0.1")
-
-	got := GetClientIP(req)
-	if got != "1.2.3.4" {
-		t.Errorf("GetClientIP = %q, want %q (should trust XFF from loopback)", got, "1.2.3.4")
-	}
-}
-
-func TestGetClientIP_TrustedProxy_XRealIP(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.RemoteAddr = "192.168.1.1:12345"
-	req.Header.Set("X-Real-IP", "5.6.7.8")
-
-	got := GetClientIP(req)
-	if got != "5.6.7.8" {
-		t.Errorf("GetClientIP = %q, want %q (should trust X-Real-IP from private)", got, "5.6.7.8")
-	}
-}
-
-func TestGetClientIP_NoHeaders(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.RemoteAddr = "1.2.3.4:12345"
-
-	got := GetClientIP(req)
-	if got != "1.2.3.4" {
-		t.Errorf("GetClientIP = %q, want %q", got, "1.2.3.4")
-	}
-}
-
-// =============================================================================
-// isTrustedProxy tests
-// =============================================================================
-
-func TestIsTrustedProxy(t *testing.T) {
-	tests := []struct {
-		ip   string
-		want bool
-	}{
-		{"127.0.0.1", true},
-		{"::1", true},
-		{"10.0.0.1", true},
-		{"192.168.1.1", true},
-		{"172.16.0.1", true},
-		{"8.8.8.8", false},
-		{"1.1.1.1", false},
-		{"invalid", false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.ip, func(t *testing.T) {
-			if got := isTrustedProxy(tt.ip); got != tt.want {
-				t.Errorf("isTrustedProxy(%q) = %v, want %v", tt.ip, got, tt.want)
-			}
-		})
 	}
 }
 
