@@ -688,7 +688,7 @@ EXAMPLES:
   nftban tunnel scan                 Scan DNS logs now
   nftban tunnel top                  Show top 10 suspects
   nftban tunnel top --limit 20       Show top 20 suspects
-  nftban tunnel explain 192.168.1.1  Signal breakdown for IP
+  nftban tunnel explain 192.0.2.10   Signal breakdown for IP
   nftban tunnel config --json        Show config in JSON
 
 SIGNALS:

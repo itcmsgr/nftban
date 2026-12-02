@@ -432,9 +432,9 @@ Options:
   --help, -h            Show this help message
 
 Examples:
-  nftban ban 192.168.1.100
-  nftban ban 192.168.1.100 --reason "Brute force attack"
-  nftban ban 192.168.1.100 --timeout 3600 --reason "SSH brute-force"
+  nftban ban 192.0.2.10
+  nftban ban 192.0.2.10 --reason "Brute force attack"
+  nftban ban 192.0.2.10 --timeout 3600 --reason "SSH brute-force"
   nftban ban --file /tmp/bad-ips.txt --reason "Bulk import" --source manual
   nftban ban 2001:db8::1
 
