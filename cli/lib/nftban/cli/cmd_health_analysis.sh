@@ -656,7 +656,8 @@ nftban_health_cmd_botscan() {
 nftban_health_cmd_posture() {
     # Check security posture (low noise, limited scope - NOT audit replacement)
     # Args: none
-    # Checks: SSH config, sudoers basics, systemd hardening, config integrity
+    # Checks: SSH config, sudoers basics, systemd hardening, config integrity,
+    #         MAC, time synchronization (v1.239)
 
     echo ""
     echo "Security Posture Check"
@@ -997,6 +998,43 @@ nftban_health_cmd_posture() {
         esac
     else
         printf "  %-28s ℹ️  %s\n" "MAC profile" "MAC detection unavailable"
+    fi
+    echo ""
+
+    # ───────────────────────────────────────────────────────────────────────
+    # 6. TIME SYNCHRONIZATION — v1.239
+    # ───────────────────────────────────────────────────────────────────────
+    # Read-only (timedatectl / systemctl is-active / chronyc tracking, each
+    # bounded). NOT synchronized = advisory; unreadable = UNKNOWN row.
+    echo "Time Synchronization"
+    echo "  ─────────────────────────────────────"
+    if declare -f _nftban_time_posture >/dev/null 2>&1; then
+        local _t_line _t_sync _t_service _t_unit _t_ntp _t_offset
+        _t_line=$(_nftban_time_posture 2>/dev/null) || _t_line="unknown|unknown|||"
+        IFS='|' read -r _t_sync _t_service _t_unit _t_ntp _t_offset <<<"$_t_line"
+        case "$_t_sync" in
+            yes)
+                ((total_checks++)) || true
+                printf "  %-28s ✅ synchronized (service: %s)\n" "Clock sync" "$_t_service"
+                [[ -n "$_t_offset" ]] && printf "      Offset: %s s (chronyc tracking)\n" "$_t_offset"
+                ;;
+            no)
+                ((total_checks++)) || true
+                printf "  %-28s ⚠️  NOT synchronized (service: %s, NTP enabled: %s)\n" "Clock sync" "$_t_service" "$_t_ntp"
+                printf "      Next: %s\n" "$(_nftban_time_hint "$_t_unit")"
+                ((warnings++)) || true
+                ;;
+            *)
+                # Not via _posture_unknown_row: that helper counts a warning and
+                # triggers the "re-run with privileges" note, which does not
+                # apply here (timedatectl needs no privileges). UNKNOWN is shown,
+                # never OK, and not counted, the same as the status line.
+                printf "  %-28s ❔ UNKNOWN: %s\n" "Clock sync" "sync state not readable (timedatectl unavailable or no answer)"
+                printf "      Next: %s\n" "timedatectl status"
+                ;;
+        esac
+    else
+        printf "  %-28s ℹ️  %s\n" "Clock sync" "time sync detection unavailable"
     fi
     echo ""
 

@@ -841,6 +841,66 @@ _nftban_mac_posture() {
     return 0
 }
 
+# Time synchronization posture (v1.239, owner 2026-11-30 "add ntp to checks").
+# Read-only: never starts/restarts a service, never changes the clock. Every
+# external call is bounded by `timeout 2s`.
+# Output: one line "sync|service|unit|ntp|offset"
+#   sync    yes | no | unknown  (timedatectl NTPSynchronized; unknown = no
+#           timedatectl, timeout, non-systemd, unparseable answer)
+#   service chrony | timesyncd | ntpd | ntpsec | none | unknown
+#           (first ACTIVE unit; none = systemctl answered and no unit active;
+#           unknown = systemctl not available)
+#   unit    the systemd unit that answered active (for the next-step hint)
+#   ntp     yes | no | unknown  (timedatectl NTP = sync enabled)
+#   offset  seconds (signed, + = fast) from `chronyc tracking` "System time"
+#           when chrony is the active service; empty when not measured
+_nftban_time_posture() {
+    local sync="unknown" service="unknown" unit="" ntp="unknown" offset="" v
+    if command -v timedatectl >/dev/null 2>&1; then
+        v=$(timeout 2s timedatectl show -p NTPSynchronized --value 2>/dev/null) || v=""
+        case "$v" in yes) sync="yes" ;; no) sync="no" ;; esac
+        v=$(timeout 2s timedatectl show -p NTP --value 2>/dev/null) || v=""
+        case "$v" in yes) ntp="yes" ;; no) ntp="no" ;; esac
+    fi
+    if command -v systemctl >/dev/null 2>&1; then
+        service="none"
+        local pair
+        for pair in chronyd:chrony chrony:chrony systemd-timesyncd:timesyncd ntpd:ntpd ntpsec:ntpsec ntp:ntpd; do
+            if timeout 2s systemctl is-active --quiet "${pair%%:*}" 2>/dev/null; then
+                unit="${pair%%:*}"
+                service="${pair##*:}"
+                break
+            fi
+        done
+    fi
+    if [[ "$service" == "chrony" ]] && command -v chronyc >/dev/null 2>&1; then
+        local out="" line num dir _rest
+        out=$(timeout 2s chronyc tracking 2>/dev/null) || out=""
+        # "System time     : 0.000012345 seconds slow of NTP time"
+        while IFS= read -r line; do
+            [[ "$line" == "System time"* ]] || continue
+            read -r num _rest dir _rest <<<"${line#*:}"
+            if [[ "$num" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+                case "$dir" in
+                    fast) offset="+${num}" ;;
+                    slow) offset="-${num}" ;;
+                esac
+            fi
+            break
+        done <<<"$out"
+    fi
+    printf '%s|%s|%s|%s|%s\n' "$sync" "$service" "$unit" "$ntp" "$offset"
+}
+
+# Next-step command for an unsynchronized clock: one command, no sudo.
+_nftban_time_hint() {
+    if [[ -n "${1:-}" ]]; then
+        printf 'systemctl status %s\n' "$1"
+    else
+        printf 'timedatectl status\n'
+    fi
+}
+
 _collect_posture_info() {
     local -n _pdata="$1"
     local issues=0
@@ -964,6 +1024,34 @@ _collect_posture_info() {
         ((warnings++)) || true
         posture_details+="MAC: ${mac_summary}; "
     fi
+
+    # 6. Time synchronization (v1.239). synchronized=no is an advisory;
+    # unreadable is UNKNOWN (never OK, never counted as an advisory).
+    local t_line t_sync t_service t_unit t_ntp t_offset
+    t_line=$(_nftban_time_posture 2>/dev/null) || t_line="unknown|unknown|||"
+    IFS='|' read -r t_sync t_service t_unit t_ntp t_offset <<<"$t_line"
+    _pdata[POSTURE_TIME_SYNC]="${t_sync:-unknown}"
+    _pdata[POSTURE_TIME_SERVICE]="${t_service:-unknown}"
+    _pdata[POSTURE_TIME_NTP]="${t_ntp:-unknown}"
+    [[ -n "${t_offset:-}" ]] && _pdata[POSTURE_TIME_OFFSET_SEC]="$t_offset"
+    case "${t_sync:-unknown}" in
+        yes)
+            if [[ "$t_service" == "none" || "$t_service" == "unknown" ]]; then
+                _pdata[POSTURE_TIME_SUMMARY]="Time: synchronized"
+            else
+                _pdata[POSTURE_TIME_SUMMARY]="Time: synchronized (${t_service})"
+            fi
+            ;;
+        no)
+            _pdata[POSTURE_TIME_SUMMARY]="Time: NOT synchronized (service: ${t_service})"
+            _pdata[POSTURE_TIME_HINT]="$(_nftban_time_hint "${t_unit:-}")"
+            ((warnings++)) || true
+            posture_details+="${_pdata[POSTURE_TIME_SUMMARY]}; "
+            ;;
+        *)
+            _pdata[POSTURE_TIME_SUMMARY]="Time: UNKNOWN (sync state not readable)"
+            ;;
+    esac
 
     # Determine overall posture status
     local posture_status="PROTECTED"
