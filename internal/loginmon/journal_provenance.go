@@ -144,9 +144,10 @@ type serviceProvenance struct {
 //	postfix/smtpd _SYSTEMD_UNIT=postfix@-.service _EXE=/usr/lib/postfix/sbin/smtpd           _UID=111 (lab2)
 //	proftpd       _SYSTEMD_UNIT=xinetd.service   _EXE=/usr/sbin/proftpd                      _UID=0  (lab2)
 //
-// A short-lived sshd-session can exit before journald reads /proc: then _EXE and/or
-// _SYSTEMD_UNIT are missing (lab4: on 5 of 609 failure entries one of them was missing,
-// never both). pure-ftpd, vsftpd, exim and dovecot PAM had no live entry on either lab:
+// A short-lived sshd process can exit before journald reads /proc: then _EXE or
+// _SYSTEMD_UNIT is missing. sshd failure entries over 24 h, 2026-12-02: lab4 360 (355 with
+// both, 4 without _EXE, 1 without _SYSTEMD_UNIT), lab2 1064 (1063 with both, 1 without
+// _EXE); none lacked both, all _UID=0, so the rule below confirmed every one. pure-ftpd, vsftpd, exim and dovecot PAM had no live entry on either lab:
 // their rules are from the packaged unit/binary names only (parser verified).
 var journalProvenance = map[string]serviceProvenance{
 	"ssh": {
