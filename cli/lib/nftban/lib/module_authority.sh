@@ -95,6 +95,9 @@ _nftban_module_enable_var() {
         # feeds' master switch is NFTBAN_FEEDS_ENABLED in nftban.conf / nftban.conf.local
         # (v1.238: the canonical loader's sources). See _nftban_module_feeds_enabled.
         feeds)    echo "NFTBAN_FEEDS_ENABLED" ;;
+        # v1.239: RBL monitoring (conf.d/rbl/main.conf:29). See the rbl block in
+        # nftban_module_effective_enabled for its UNKNOWN case.
+        rbl)      echo "NFTBAN_RBL_ENABLED" ;;
         *)        return 1 ;;
     esac
 }
@@ -127,8 +130,11 @@ _nftban_module_read_key() {
 # Before v1.238 the shell gate ignored the central file while the DDoS/PortScan daemons read it and
 # accepted only "true": on lab4 the kernel ran the chains while the daemon and health said off.
 # GeoBan, LoginMon and feeds keep their own (already agreeing) rules.
+# v1.239 (BUG-RBL-ENABLED-HAS-FIVE-READERS-DIFFERENT-SOURCES-AND-DEFAULTS): RBL follows the same rule.
+# Before v1.239 "is RBL enabled" had five readers (health grepped a key that does not exist, others
+# read main.conf only, one defaulted to YES) and they could disagree with the running timer.
 # -----------------------------------------------------------------------------
-_nftban_module_central_wins() { case "$1" in ddos|portscan|botguard) return 0 ;; *) return 1 ;; esac; }
+_nftban_module_central_wins() { case "$1" in ddos|portscan|botguard|rbl) return 0 ;; *) return 1 ;; esac; }
 
 # nftban_module_enable_resolve <module> -> "<raw value>\t<source file>\t<valid|invalid|unset>"
 nftban_module_enable_resolve() {
@@ -288,6 +294,17 @@ nftban_module_effective_enabled() {
     if [[ "$module" == "feeds" ]]; then
         _nftban_module_feeds_enabled
         return $?
+    fi
+    # v1.239 rbl: rc 3 = UNKNOWN, never a measured enabled/disabled, when the shipped main.conf is
+    # ABSENT or an applicable file EXISTS but cannot be read. The RBL check runs as the nftban
+    # service account, so a root caller (status, health) tests readability as that account (same
+    # check as BotScan). An absent optional .local file is simply skipped.
+    if [[ "$module" == "rbl" ]]; then
+        local _rcfg="${NFTBAN_CONFIG_DIR:-/etc/nftban}" _rf
+        [[ -e "$_rcfg/conf.d/rbl/main.conf" ]] || return 3
+        for _rf in "$_rcfg/conf.d/rbl/main.conf" "$_rcfg/conf.d/rbl/main.conf.local" "$_rcfg/nftban.conf.local"; do
+            _nftban_botscan_cfg_unreadable "$_rf" && return 3
+        done
     fi
 
     local base="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d/${module}/main.conf"
@@ -1347,3 +1364,5 @@ export -f nftban_module_report_modes nftban_plan_generation_current _nftban_modu
 # (the v1.238.1 DDoS auto defect) in a rebuild child. Guarded by
 # exported_function_closure_v1238_2_test (every exported function's library callees are exported).
 export -f _nftban_module_central_wins nftban_module_mode_unadmitted
+# v1.239: nftban_module_effective_enabled rbl calls it (unreadable config -> UNKNOWN), same closure rule.
+export -f _nftban_botscan_cfg_unreadable

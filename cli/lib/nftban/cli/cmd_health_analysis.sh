@@ -410,8 +410,6 @@ nftban_health_cmd_rbl() {
     # Args: none
     # Checks: enabled status, timer, last check, cache directory
 
-    local config_dir="${NFTBAN_CONFIG_DIR:-/etc/nftban}"
-    local rbl_config="$config_dir/conf.d/rbl/main.conf"
     # v1.206 (TODO-1): the AUTHORITATIVE RBL state store is the cache dir written
     # by nftban_rbl_update_state (/var/cache/nftban/rbl), NOT /var/log. The old
     # /var/log path was a key/state-path drift → health read a non-existent store
@@ -435,12 +433,16 @@ nftban_health_cmd_rbl() {
     echo "RBL Health Check"
     echo "─────────────────────────────────────────"
 
-    # 1. Check RBL enabled status from main.conf
-    if [[ -f "$rbl_config" ]]; then
-        if grep -qE "^RBL_ENABLED.*=.*[\"']?(true|yes|1|YES|TRUE)" "$rbl_config" 2>/dev/null; then
-            rbl_enabled="YES"
-        fi
+    # 1. RBL enabled: the shared module rule (module_authority.sh) — main.conf < main.conf.local <
+    #    nftban.conf.local, nftban_bool_is_true. v1.239: this grepped ^RBL_ENABLED, a key that does
+    #    not exist (the key is NFTBAN_RBL_ENABLED), so health always read NO and never warned.
+    #    Unresolved (config absent/unreadable, authority not loadable) = UNKNOWN, never PROTECTED.
+    local _rbl_rc=3
+    if declare -F nftban_module_effective_enabled >/dev/null 2>&1 \
+       || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" 2>/dev/null; then
+        _rbl_rc=0; nftban_module_effective_enabled rbl >/dev/null 2>&1 || _rbl_rc=$?
     fi
+    case "$_rbl_rc" in 0) rbl_enabled="YES" ;; 1) rbl_enabled="NO" ;; *) rbl_enabled="UNKNOWN" ;; esac
 
     # 2. Check timer status
     if systemctl is-active --quiet nftban-rbl-check.timer 2>/dev/null; then
@@ -552,9 +554,18 @@ nftban_health_cmd_rbl() {
         overall_status="PROTECTED"
         status_color="\033[32m"  # Green
     fi
+    # v1.239: an unresolved enable state is never shown as PROTECTED (ERROR stays ERROR).
+    if [[ "$rbl_enabled" == "UNKNOWN" && "$overall_status" != "ERROR" ]]; then
+        overall_status="UNKNOWN"
+        status_color="\033[33m"  # Yellow
+    fi
 
     # Display results
-    printf "  RBL Enabled:     %s\n" "$rbl_enabled"
+    if [[ "$rbl_enabled" == "UNKNOWN" ]]; then
+        printf "  RBL Enabled:     %s\n" "UNKNOWN (conf.d/rbl/main.conf missing or a config file unreadable)"
+    else
+        printf "  RBL Enabled:     %s\n" "$rbl_enabled"
+    fi
     printf "  Timer Active:    %s\n" "$timer_active"
     printf "  Last Check:      %s\n" "$last_check_status"
     printf "  Cache Dir:       %s\n" "$cache_dir_status"

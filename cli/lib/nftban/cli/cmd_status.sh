@@ -1480,9 +1480,20 @@ _status_section_protection() {
     # operator override is applied LAST: BASE < MODULE_LOCAL < CENTRAL.
     declare -F nftban_config_apply_final_operator_overlay >/dev/null 2>&1 \
         && nftban_config_apply_final_operator_overlay
-    if [[ "${NFTBAN_RBL_ENABLED:-NO}" == "YES" ]]; then
-        rbl_status="ENABLED"
+    # v1.239 (BUG-RBL-ENABLED-HAS-FIVE-READERS): the decision comes from THE shared module rule
+    # (lib/module_authority.sh nftban_module_effective_enabled rbl: same files and order as above,
+    # nftban_bool_is_true), not from an exact "YES" on the sourced variable — so status, health and
+    # `nftban rbl status` agree on true/1/on. Unresolved = UNKNOWN, never DISABLED.
+    local _rbl_rc=3
+    if declare -F nftban_module_effective_enabled >/dev/null 2>&1 \
+       || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" 2>/dev/null; then
+        _rbl_rc=0; nftban_module_effective_enabled rbl >/dev/null 2>&1 || _rbl_rc=$?
     fi
+    case "$_rbl_rc" in
+        0) rbl_status="ENABLED" ;;
+        1) rbl_status="DISABLED" ;;
+        *) rbl_status="UNKNOWN (rbl config missing or unreadable)" ;;
+    esac
 
     # Check last check time
     local rbl_last_file="${NFTBAN_LOG_DIR:-/var/log/nftban}/rbl/last_check"
