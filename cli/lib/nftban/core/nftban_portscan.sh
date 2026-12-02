@@ -1563,6 +1563,15 @@ nftban_portscan_run() {
             ;;
     esac
 
+    # v1.239 (BUG-PORTSCAN-CYCLE-STOPS-AFTER-A-FAILED-BAN): a refused classic ban no
+    # longer aborts the cycle (the remaining detections and sources still run), but it
+    # stays VISIBLE: the cycle's result is rc 1, which nftband records as the module's
+    # last error (internal/portscan/module.go runCycle). Details: portscan-classic.log
+    # PORTSCAN_BAN_FAILED.
+    if (( ${_PORTSCAN_CLASSIC_BAN_FAILURES:-0} > 0 )); then
+        echo "nftban: ERROR portscan: ${_PORTSCAN_CLASSIC_BAN_FAILURES} ban(s) failed this cycle (see portscan-classic.log PORTSCAN_BAN_FAILED)" >&2
+        return 1
+    fi
     return 0
 }
 

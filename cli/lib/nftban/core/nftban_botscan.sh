@@ -775,6 +775,61 @@ nftban_botscan_migrate_legacy_patterns() {
     (( _have_legacy )) || printf '%s WARNING: %s missing — every definition that differs from the v1.234 default is reported as edited (cannot tell old shipped from operator edits)\n' \
         "$(date -u +%FT%TZ 2>/dev/null || echo unknown)" "$_lrec" >> "$report" 2>/dev/null || true
 
+    # --- v1.239 (BUG-BOTSCAN-STALE-V1234-MIGRATION-REPORT-SURVIVES-UPGRADE): a host migrated
+    # by v1.234 keeps its report, and its legacy files are already renamed .migrated-v1234, so
+    # the loop below never re-reads them: the false "NOT APPLIED" lines survived every upgrade.
+    # Re-classify each NOT APPLIED line against the migrated file it came from (report header
+    # "<ts> legacy file <path>") with the records list above; a line whose definition IS a
+    # released one becomes "upgraded". Genuine edits stay listed. Report text only (the v1.234
+    # default applied in both cases); rewritten atomically, and only when a line changes.
+    if (( _have_legacy )) && [[ -f "$report" ]] && grep -q '^  NOT APPLIED ' "$report" 2>/dev/null; then
+        local _rtmp _rl _rn _rd _rk _ri _rfix=0 _rhit
+        local -a _rnm=() _rdef=()
+        _rtmp="$(mktemp "${rep_dir}/.pattern-migration.report.XXXXXX" 2>/dev/null)" || _rtmp=""
+        if [[ -n "$_rtmp" ]]; then
+            while IFS= read -r _rl || [[ -n "$_rl" ]]; do
+                if [[ "$_rl" != " "* && "$_rl" == *" legacy file "* ]]; then
+                    _rnm=(); _rdef=()
+                    f="${_rl#* legacy file }"; f="$od/${f##*/}.migrated-v1234"
+                    if [[ -r "$f" ]]; then
+                        while IFS= read -r l || [[ -n "$l" ]]; do
+                            _botscan_parse_record "$l" 2>/dev/null || continue
+                            _rd="${_BSREC_pattern}|${_BSREC_match_type}|${_BSREC_threshold}|${_BSREC_window}|${_BSREC_ban}"
+                            _rk="${_BSREC_name}|${_rd}"
+                            [[ -n "${_ldef[$_rk]:-}" ]] || continue     # released definitions only
+                            _rnm+=("$_BSREC_name"); _rdef+=("$_rd")
+                        done < "$f"
+                    fi
+                elif [[ "$_rl" == "  NOT APPLIED "* ]]; then
+                    _rn="${_rl#  NOT APPLIED }"; _rn="${_rn%%:*}"; _rhit=0
+                    for _ri in "${!_rnm[@]}"; do
+                        [[ "${_rnm[$_ri]}" == "$_rn" ]] || continue
+                        # v1.235+ line / v1.234 line: both print the legacy definition first
+                        if [[ "$_rl" == "  NOT APPLIED ${_rn}: your edited definition (${_rdef[$_ri]})"* \
+                           || "$_rl" == "  NOT APPLIED ${_rn}: local definition differs from the v1.234 default (${_rdef[$_ri]});"* ]]; then
+                            _rhit=1; break
+                        fi
+                    done
+                    if (( _rhit )); then
+                        _rl="  upgraded ${_rn}: unedited previously shipped definition -> v1.234 default (reclassified; was reported NOT APPLIED)"
+                        _rfix=$(( _rfix + 1 ))
+                    fi
+                fi
+                printf '%s\n' "$_rl"
+            done < "$report" > "$_rtmp" 2>/dev/null || _rfix=0   # incomplete copy: keep the old report
+            if (( _rfix > 0 )); then
+                printf '%s reclassified %d NOT APPLIED line(s): unedited previously shipped definitions (the v1.234 default applied; nothing to re-create)\n' \
+                    "$(date -u +%FT%TZ 2>/dev/null || echo unknown)" "$_rfix" >> "$_rtmp" 2>/dev/null || true
+                chmod --reference="$report" "$_rtmp" 2>/dev/null || true
+                chown --reference="$report" "$_rtmp" 2>/dev/null || true
+                if mv -f "$_rtmp" "$report" 2>/dev/null; then
+                    echo "botscan pattern migration: report corrected: ${_rfix} line(s) previously listed NOT APPLIED are unedited shipped definitions (report: ${report})"
+                fi
+            fi
+            rm -f -- "$_rtmp" 2>/dev/null || true
+        fi
+    fi
+
     local n_files=0 n_state=0 n_kept=0 n_dropped=0 n_upgraded=0 ts c sfx
     ts="$(date -u +%FT%TZ 2>/dev/null || echo unknown)"
     # IFS-independent split: the module runs under IFS=$'\n\t' (v1.186.1 class)
@@ -2018,6 +2073,33 @@ nftban_botscan_count_404_tail() {
     # time (even by 1 s) or an unreadable one is excluded and reported -- never "now".
     local _w404=$(( ${BOTSCAN_404_WINDOW:-300} )) _wef=$(( ${BOTSCAN_ENDPOINT_FLOOD_WINDOW:-60} ))
     local _t_old=0 _t_bad=0 _t_future=0 _t_counted=0
+    # v1.239 (owner D8, BOTSCAN-404-ENDPOINT-TAIL-ANCHORED-AT-PROCESSOR-NOW) — the windows are
+    # measured from the COLLECTOR's batch time, not the processor run time. The collector
+    # (cli/sbin/nftban-botscan-collector, spool_append_batch) writes `#NFTBAN-BATCH ts=<epoch>`
+    # before every batch it appends; that marker sets the reference for the lines after it
+    # (only if numeric and <= the processor now, else the previous reference is kept). Marker
+    # lines are never parsed or counted. Lines before the first visible marker (an object
+    # written by an older collector, or a batch whose marker fell outside the tail window) use
+    # the object's mtime, i.e. the collector's last append to it. Each request keeps its own
+    # _BS_REQ_TS; the 60 s / 300 s windows are unchanged; the future-time guard stays on the
+    # processor `now`. A direct (non-spool) log keeps the processor `now` as its reference.
+    local _bs_spool="${BOTSCAN_SPOOL_DIR:-/var/lib/nftban/botscan/spool}" ref _mt _is_spool _judged
+    local -r _bs_mark='#NFTBAN-BATCH ts='
+    # v1.239 D8 — JUDGED ONCE. This tail ignores the forward cursor, so a spool object that
+    # is not reaped in a cycle is re-read next cycle; a batch anchored at its own time would
+    # then qualify again (duplicate). A batch (marker ts, or the object's mtime without a
+    # marker) that is <= the PREVIOUS cycle's start was already judged by that cycle and is
+    # treated as old. Previous cycle start = runstate.json last_run_ts - last_duration_sec
+    # (EXISTING state, written by nftban_botscan_record_runstate at the end of every cycle,
+    # i.e. still the previous cycle while this tail runs). No previous cycle -> judge normally.
+    local _bs_prev_start=0 _bs_lrt="" _bs_ldur=""
+    local _bs_rs="${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/runstate.json"
+    if [[ -r "$_bs_rs" ]] && command -v jq >/dev/null 2>&1; then
+        IFS=' ' read -r _bs_lrt _bs_ldur < <(jq -r '"\(.last_run_ts//0) \(.last_duration_sec//0)"' "$_bs_rs" 2>/dev/null) || true
+        if [[ "$_bs_lrt" =~ ^[0-9]+$ && "$_bs_ldur" =~ ^[0-9]+$ ]] && (( _bs_lrt > _bs_ldur && _bs_lrt - _bs_ldur <= now )); then
+            _bs_prev_start=$(( _bs_lrt - _bs_ldur ))
+        fi
+    fi
     # BOTSCAN-ENDPOINT-FLOOD — reset cycle-scoped counts + (re)parse the endpoint token list,
     # and widen the C-speed tail grep so endpoint POST lines (any status) survive alongside
     # 404 lines. Without widening, a POST /xmlrpc.php 200 would be filtered out before counting.
@@ -2038,6 +2120,7 @@ nftban_botscan_count_404_tail() {
         done
     fi
     [[ -z "$_bs_tail_grep" ]] && return 0
+    _bs_tail_grep+="|^${_bs_mark}"     # v1.239 D8: batch markers survive the prefilter
     local files=("$@")
     local n=${#files[@]}
     [[ "$n" -eq 0 ]] && return 0
@@ -2058,19 +2141,38 @@ nftban_botscan_count_404_tail() {
         covered=$(( covered + 1 ))
         [[ -f "$f" && -r "$f" ]] || continue
         consumed=$(( consumed + tail_bytes ))
+        ref="$now"; _is_spool=0; _judged=0
+        if [[ -n "$_bs_spool" && "$f" == "$_bs_spool"/* ]]; then
+            _is_spool=1
+            _mt="$(stat -c %Y -- "$f" 2>/dev/null || true)"
+            if [[ "$_mt" =~ ^[0-9]+$ ]] && (( _mt < now )); then
+                ref="$_mt"
+                if (( _bs_prev_start > 0 && ref <= _bs_prev_start )); then _judged=1; fi
+            fi
+        fi
         while IFS= read -r line; do
+            if [[ "$line" == "$_bs_mark"* ]]; then
+                _mt="${line#"$_bs_mark"}"
+                if (( _is_spool )) && [[ "$_mt" =~ ^[0-9]+$ ]] && (( _mt <= now )); then
+                    ref="$_mt"; _judged=0
+                    if (( _bs_prev_start > 0 && ref <= _bs_prev_start )); then _judged=1; fi
+                fi
+                continue
+            fi
             nftban_botscan_parse_line_g "$line" || continue   # v1.187.1 no-fork
             nftban_botscan_is_whitelisted "$_BS_IP" "$_BS_UA" && continue
             # v1.234.0 — place the event in REQUEST time (fork-free); unreadable => excluded.
             if ! nftban_botscan_request_epoch "$line"; then _t_bad=$(( _t_bad + 1 )); continue; fi
             if (( _BS_REQ_TS > now )); then _t_future=$(( _t_future + 1 )); continue; fi
+            # v1.239 D8 — batch already judged by the previous cycle: old for both windows.
+            if (( _judged )); then [[ "$_BS_STATUS" == "404" ]] && _t_old=$(( _t_old + 1 )); continue; fi
             # BOTSCAN-ENDPOINT-FLOOD: STATUS-INDEPENDENT POST volume to sensitive endpoints.
             # Fork-free (builtin == only); only POSTs enter the tiny endpoint loop.
             if [[ "$_bs_ef_on" == "true" && "$_BS_METHOD" == "$BOTSCAN_ENDPOINT_FLOOD_METHOD" ]]; then
                 local _efep
                 for _efep in "${_BOTSCAN_ENDPOINT_FLOOD_LIST[@]}"; do
                     if [[ "$_BS_URL" == *"$_efep"* ]]; then
-                        (( _BS_REQ_TS >= now - _wef )) || break      # outside the endpoint window
+                        (( _BS_REQ_TS >= ref - _wef )) || break      # outside the endpoint window (D8: collector batch time)
                         local _efk="${_BS_IP}|${_efep}"
                         _BOTSCAN_IP_ENDPOINT_COUNT["$_efk"]=$(( ${_BOTSCAN_IP_ENDPOINT_COUNT[$_efk]:-0} + 1 ))
                         if [[ -z "${_BOTSCAN_IP_ENDPOINT_FIRST_SEEN[$_efk]:-}" ]] || (( _BS_REQ_TS < _BOTSCAN_IP_ENDPOINT_FIRST_SEEN[$_efk] )); then
@@ -2086,7 +2188,7 @@ nftban_botscan_count_404_tail() {
             # 404 flood (status-specific)
             [[ "$_bs_404_on" == "true" && "$_BS_STATUS" == "404" ]] || continue
             nftban_botscan_is_path_whitelisted "$_BS_URL" && continue
-            if (( _BS_REQ_TS < now - _w404 )); then _t_old=$(( _t_old + 1 )); continue; fi
+            if (( _BS_REQ_TS < ref - _w404 )); then _t_old=$(( _t_old + 1 )); continue; fi
             _t_counted=$(( _t_counted + 1 ))
             _BOTSCAN_IP_404_COUNT["$_BS_IP"]=$(( ${_BOTSCAN_IP_404_COUNT[$_BS_IP]:-0} + 1 ))
             if [[ -z "${_BOTSCAN_IP_404_FIRST_SEEN[$_BS_IP]:-}" ]] || (( _BS_REQ_TS < _BOTSCAN_IP_404_FIRST_SEEN[$_BS_IP] )); then
@@ -2930,6 +3032,7 @@ nftban_botscan_process_logs() {
         _bs_chunk_lines=0
         while IFS= read -r line; do
             _bs_chunk_lines=$((_bs_chunk_lines + 1))
+            [[ "$line" == '#NFTBAN-BATCH ts='* ]] && continue   # v1.239 D8 collector batch marker: never a request
             nftban_botscan_parse_line_g "$line" || continue   # v1.187.1 no-fork (was $(parse_line))
             # v1.234.0 — the line's own REQUEST time; "" = unreadable (excluded, reported).
             _bs_rts=""; nftban_botscan_request_epoch "$line" && _bs_rts="$_BS_REQ_TS"

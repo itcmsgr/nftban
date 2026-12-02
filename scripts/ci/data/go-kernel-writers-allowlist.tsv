@@ -1,0 +1,25 @@
+# NFTBan — Go files/packages allowed to write to nftables (CI-GO-KERNEL-WRITER-STATIC-GATE-001, v1.239)
+#
+# Read by scripts/ci/gokernelwriter (go run ./scripts/ci/gokernelwriter). Any Go kernel write
+# (netlink Conn mutator, exec of nft with a mutating verb or -f, sh -c "nft add …", or a call of an
+# installer nft write wrapper) in a file NOT matched here fails the gate.
+#
+# Columns (TAB-separated): path <TAB> class <TAB> reason
+#   path    repo-relative file, or a directory prefix ending in "/" (covers everything below it)
+#   class   APPROVED-WRITER  the sanctioned writer; kernel writes run inside the write boundary
+#           OUTSIDE-BOUNDARY writes only tables that are never part of an nftban replacement
+#                            (foreign/emergency tables) — the Go form of the shell marker nftban:outside-boundary
+#           KNOWN-GAP        writes nftban tables without nft_writers.lock; recorded in
+#                            KERNEL_WRITER_AUDIT_d016f838 (Bypass B2); must shrink, never grow
+#   reason  one line
+# An entry that matches no write site is reported as WARN (stale entry).
+# Source of the classification: NFTBAN_ROADMAP/v1238_release/KERNEL_WRITER_AUDIT_d016f838.md Table A.
+internal/setsync/	APPROVED-WRITER	A1/A2 nftband netlink writer (NFTManager); every mutating method opens setsync.BeginWrite = nft_writers.lock SHARED in nftband (cmd/nftband/authority.go nftsync.WriteSection = boundary.Begin)
+internal/nftbackend/backend.go	APPROVED-WRITER	A1/A4 nftband backend (Ban/Unban/AddElement/ApplyRuleset nft -f) — WriteGate + write boundary inside nftband
+internal/opqueue/nftbackend_wrapper.go	APPROVED-WRITER	A3 BotGuard OpQueue — writes through the nftband backend/setsync manager
+internal/installer/executor/real.go	APPROVED-WRITER	installer exec primitive (NftAddElement/NftDeleteTable); each caller is checked separately as WRAPPER-WRITE
+internal/installer/switchop/sshguard.go	OUTSIDE-BOUNDARY	emergency inet SSH table (inject -f / delete); the tcp_ports_in add (AssertSSHInLiveSet) holds sshPortWriteBoundary
+internal/installer/detect/cve_inet_filter.go	OUTSIDE-BOUNDARY	deletes the foreign distro inet filter skeleton (empty, or operator opt-in override)
+internal/installer/switchop/ghost.go	OUTSIDE-BOUNDARY	deletes classified-empty foreign ghost tables and inet filter (ClassifyTable before act)
+internal/installer/uninstall/apply.go	KNOWN-GAP	A14/B2 uninstall flush/delete ip|ip6 nftban (table writers stopped+masked first, no nft_writers.lock) and foreign raw prerouting rule delete
+cmd/nftban-installer/restore_deps_csf.go	KNOWN-GAP	A14/B2 CSF restore A.7 deletes ip|ip6 nftban tables (installer lock only, no nft_writers.lock)

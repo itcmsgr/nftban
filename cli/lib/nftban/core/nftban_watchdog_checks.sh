@@ -493,9 +493,13 @@ nftban_watchdog_check_suricata_drift() {
     local profile="standard"
     local profile_conf="${NFTBAN_CONFIG_DIR:-/etc/nftban}/suricata/config/profile.conf"
     if [[ -f "$profile_conf" ]]; then
-        # shellcheck source=/dev/null
-        source "$profile_conf" || true
-        profile="${NFTBAN_SURICATA_PROFILE:-standard}"
+        # v1.239: service-account-writable file -> read as data, never sourced (the reader ships
+        # in helpers/suricata_effective_config.sh, loaded by nftban_watchdog.sh); without the
+        # reader the profile stays "standard".
+        if declare -f _suricata_profile_conf_read &>/dev/null; then
+            _suricata_profile_conf_read "$profile_conf"
+            profile="${_SURICATA_PROFILE_CONF_NAME:-standard}"
+        fi
     else
         if declare -f _suricata_detect_optimal_profile &>/dev/null; then
             profile=$(_suricata_detect_optimal_profile)

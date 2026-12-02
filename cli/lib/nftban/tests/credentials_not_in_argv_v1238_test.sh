@@ -68,14 +68,12 @@ run_portal(){ PATH="$W/bin:$PATH" bash -c '
   log_info(){ echo "INFO $*"; }; log_warn(){ echo "WARN $*"; }
   source "$1"; set +e; METRICS_CACHE=/dev/null; export_portal; rc=$?
   echo "RESULT ${EXPORT_SUCCESSES[portal]:-0}/${EXPORT_FAILURES[portal]:-0} rc=$rc"' _ "$EXP" 2>&1; }
+# v1.239 BUG-PRIVACY-EXPORT-PORTAL-SENDS-RAW-MACHINE-ID-HOSTNAME-IP: the portal sender is retired;
+# enabled => no request at all, so the sentinel key is never used.
 clean; out=$(NFTBAN_PORTAL_ENABLED=true NFTBAN_PORTAL_API_KEY="$SENT" NFTBAN_PORTAL_URL="https://portal.example.invalid/api" run_portal)
-if grep -q "$SENT" "$W/argv"; then no "portal: sentinel key is in curl argv"; else ok "portal: sentinel key absent from curl argv"; fi
-grep -qx "Authorization: Bearer $SENT" "$W/hdr" && grep -qx 'MODE 600' "$W/hdr" && ok "portal: key passed via a 0600 header file" || no "portal: header file" "$(cat "$W/hdr" 2>/dev/null)"
-f=$(head -1 "$W/hdrfiles" 2>/dev/null || true); [[ -n "$f" && ! -e "$f" ]] && ok "portal: header file removed after the request" || no "portal: header file left behind ($f)"
-grep -q '"host_key"' "$W/stdin" 2>/dev/null && ! grep -q '"host_key"' "$W/argv" && ok "portal: payload sent on stdin, not argv" || no "portal: payload not on stdin"
-[[ "$out" == *"RESULT 1/0"* ]] && ok "portal: 2xx still recorded as success" || no "portal result" "$out"
-clean; out=$(NFTBAN_PORTAL_ENABLED=true NFTBAN_PORTAL_API_KEY="$SENT" NFTBAN_PORTAL_URL="http://portal.example.invalid/api" run_portal)
-[[ ! -e "$W/argv" && "$out" == *"must use https://"* && "$out" == *"RESULT 0/1"* ]] && ok "portal: http:// URL refused before any request (insecure_url)" || no "portal http" "$out"
+[[ ! -e "$W/argv" && ! -e "$W/stdin" && "$out" == *"export retired in v1.239"* && "$out" == *"RESULT 0/1"* ]] \
+    && ok "portal: retired in v1.239 — no request made, sentinel key never used" || no "portal: still sends" "$out"
+grep -q "$SENT" <<<"$out" && no "portal: sentinel key printed" || ok "portal: sentinel key not printed"
 
 echo "=== Pro licence check (real nftban_pro_check_license) ==="
 mkdir -p "$W/pro"; printf '%s\n' "$SENT" > "$W/pro.token"; echo "srv-test" > "$W/server_id"
