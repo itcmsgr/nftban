@@ -228,6 +228,7 @@ health_timer_work_result_v1239_test	cli/lib/nftban/tests/health_timer_work_resul
 health_timers_truth_v150_test	cli/lib/nftban/tests/health_timers_truth_v150_test.sh	health	test	health-timers	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 help_truth_behaviour_v1238_test	cli/lib/nftban/tests/help_truth_behaviour_v1238_test.sh	cli	test	cli-help-truth	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 help_verb_icons_v153_test	cli/lib/nftban/tests/help_verb_icons_v153_test.sh	cli	test	help-render	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+heredoc_safety_product_scope_v1239_test	cli/lib/nftban/tests/heredoc_safety_product_scope_v1239_test.sh	cross-cutting	test	heredoc-safety	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 hostname_fallback_v1_139_1_test	cli/lib/nftban/tests/hostname_fallback_v1_139_1_test.sh	metrics	test	exporter	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 http_log_discovery_v177_test	cli/lib/nftban/tests/http_log_discovery_v177_test.sh	botscan	test	http-logs	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 http_logs_cursor_safety_v1235_test	cli/lib/nftban/tests/http_logs_cursor_safety_v1235_test.sh	botscan	test	http-logs-reader	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
@@ -333,6 +334,7 @@ portscan_thresholds_window_truth_v1239_test	cli/lib/nftban/tests/portscan_thresh
 portscan_trusted_flow_state_dir_authority_v1235_1_test	cli/lib/nftban/tests/portscan_trusted_flow_state_dir_authority_v1235_1_test.sh	portscan	test	portscan	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 portscan_trusted_flow_test	cli/lib/nftban/tests/portscan_trusted_flow_test.sh	portscan	test	portscan-trusted-flow	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 posture_observation_truth_v1229_3_test	cli/lib/nftban/tests/posture_observation_truth_v1229_3_test.sh	health	test	health	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+posture_time_sync_v1239_test	cli/lib/nftban/tests/posture_time_sync_v1239_test.sh	security	test	posture	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 pro_enroll_token_truth_v1239_test	cli/lib/nftban/tests/pro_enroll_token_truth_v1239_test.sh	cli	test	pro	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 pro_export_profile_authority_v1229_11_test	cli/lib/nftban/tests/pro_export_profile_authority_v1229_11_test.sh	metrics	test	pro-export-authority	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 pro_install_result_retired_pkgtype_v1239_test	cli/lib/nftban/tests/pro_install_result_retired_pkgtype_v1239_test.sh	core	test	telemetry	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
