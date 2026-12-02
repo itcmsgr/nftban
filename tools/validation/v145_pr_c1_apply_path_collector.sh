@@ -55,7 +55,7 @@ probe_set() {
             fails=$((fails+1))
             h=""
             if command -v fuser >/dev/null 2>&1; then
-                h="$(fuser /run/nftban/nft_operations.lock 2>/dev/null | tr -s ' ' || true)"
+                h="$(fuser /run/nftban-writers/nft_operations.lock 2>/dev/null | tr -s ' ' || true)"
             fi
             echo "    FLAP $label iter=$i rc=$rc nft_operations.lock-holders='${h:-none}'"
         fi

@@ -1,0 +1,5 @@
+Received DNS query for www.example.com A from 192.0.2.40
+Received DNS query for selector1._domainkey.example.org TXT from 192.0.2.41
+Received DNS query for noclient.example.com AAAA
+Positive Trust Anchors:
+Received query without a domain from 192.0.2.42

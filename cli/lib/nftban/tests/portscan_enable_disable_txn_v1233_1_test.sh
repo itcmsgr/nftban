@@ -134,6 +134,10 @@ apply_line() {
         "add chain") f="${w[2]}"; t="${w[3]}"; c="${w[4]}"
                      have_table "$S" "$f" "$t" || { enoent "$line"; return 1; }
                      [[ -e "$(cdir "$S" "$f" "$t")/$c" ]] || : > "$(cdir "$S" "$f" "$t")/$c"; return 0 ;;
+        # v1.239: the classic fragment declares two named counters (instrumentation only;
+        # `add` on an existing counter is a no-op, so the fake only needs the table).
+        "add counter") have_table "$S" "${w[2]}" "${w[3]}" || { enoent "$line"; return 1; }
+                     return 0 ;;
         "flush chain") f="${w[2]}"; t="${w[3]}"; c="${w[4]}"
                      [[ -e "$(cdir "$S" "$f" "$t")/$c" ]] || { enoent "$line"; return 1; }
                      : > "$(cdir "$S" "$f" "$t")/$c"; return 0 ;;

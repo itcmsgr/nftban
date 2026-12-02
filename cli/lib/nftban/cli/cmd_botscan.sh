@@ -249,6 +249,31 @@ _nftban_botscan_banner() {
 # JSON STATS FUNCTION (for scripts/API)
 # =============================================================================
 
+# v1.239 (BUG-BOTSCAN-CENTRAL-ACTION-MODE-NOT-READ-BY-SCANNER): sets the caller's action_mode and
+# mode_error from lib/module_authority.sh nftban_botscan_action_mode_resolve — the reader the
+# scanner uses. An invalid value is shown as configured, with the error naming file and value.
+_nftban_botscan_mode_view() {
+    local r="" _m="" _v="" _s="" _st=""
+    if declare -F nftban_botscan_action_mode_resolve >/dev/null 2>&1 \
+       || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" 2>/dev/null; then
+        r="$(nftban_botscan_action_mode_resolve)" || r=""
+    fi
+    if [[ -z "$r" ]]; then
+        action_mode="UNKNOWN"; mode_error="action mode could not be resolved (lib/module_authority.sh not loadable)"
+        return 0
+    fi
+    IFS=$'\t' read -r _m _v _s _st <<<"$r" || true
+    action_mode="$_m"; mode_error=""
+    if [[ "$_st" == "unreadable" ]]; then
+        action_mode="paused"
+        mode_error="BotScan enforcement paused: the scanner cannot read ${_s}. Check that file's permissions. Existing bans remain active."
+    elif [[ "$_st" == "invalid" ]]; then
+        action_mode="$_v"
+        mode_error="invalid BOTSCAN_ACTION_MODE=\"${_v}\" in ${_s} (accepted: alert, ban, both) — BotScan does NOT ban until this is corrected"
+    fi
+    return 0
+}
+
 _nftban_botscan_stats_json() {
     local json_mode="${1:-false}"
 
@@ -268,11 +293,10 @@ _nftban_botscan_stats_json() {
         local enabled_val
         enabled_val=$(grep "^BOTSCAN_ENABLED=" "$config_file" 2>/dev/null | head -1 | cut -d= -f2 | tr -d '"' | tr -d "'" | tr -d ' ') || true
         [[ "$enabled_val" == "true" ]] && botscan_enabled="true"
-
-        local mode_val
-        mode_val=$(grep "^BOTSCAN_ACTION_MODE=" "$config_file" 2>/dev/null | cut -d= -f2 | tr -d '"' | tr -d "'") || true
-        [[ -n "$mode_val" ]] && action_mode="$mode_val" || true
     fi
+    # v1.239: the action mode from THE shared reader (main.conf < .local < central), as the scanner.
+    local mode_error=""
+    _nftban_botscan_mode_view
 
     # Count patterns (v1.234.0: shipped defaults under /usr/lib/nftban/data + operator files)
     if [[ -d "$patterns_dir" || -d "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/data" ]]; then
@@ -322,10 +346,12 @@ _nftban_botscan_stats_json() {
                 --arg patterns_enabled "$patterns_enabled" \
                 --arg blocked_24h "$blocked_24h" \
                 --arg blocked_total "$blocked_total" \
+                --arg mode_error "$mode_error" \
                 '{
                     botscan: {
                         enabled: ($enabled == "true"),
                         action_mode: $mode,
+                        action_mode_error: (if $mode_error == "" then null else $mode_error end),
                         patterns_total: ($patterns_total | tonumber),
                         patterns_enabled: ($patterns_enabled | tonumber),
                         blocked_24h: ($blocked_24h | tonumber),
@@ -355,6 +381,7 @@ _nftban_botscan_stats_json() {
     echo ""
     echo "  Enabled:           $botscan_enabled"
     echo "  Action Mode:       $action_mode"
+    [[ -n "$mode_error" ]] && echo "  Mode ERROR:        $mode_error"
     echo "  Patterns Total:    $patterns_total"
     echo "  Patterns Enabled:  $patterns_enabled"
     echo "  Blocked (24h):     $blocked_24h"
@@ -370,6 +397,8 @@ _nftban_botscan_cmd_config() {
     local json_mode="${1:-false}"
     local config_file="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d/botscan/main.conf"
     local config_local="${config_file}.local"
+    local action_mode="both" mode_error=""
+    _nftban_botscan_mode_view   # v1.239: same reader as the scanner
 
     if [[ "$json_mode" == "true" ]] && declare -f json_output >/dev/null 2>&1; then
         local data
@@ -379,7 +408,7 @@ _nftban_botscan_cmd_config() {
                 --arg config_local "$config_local" \
                 --arg local_exists "$([[ -f "$config_local" ]] && echo "true" || echo "false")" \
                 --arg enabled "${BOTSCAN_ENABLED:-false}" \
-                --arg action_mode "${BOTSCAN_ACTION_MODE:-both}" \
+                --arg action_mode "$action_mode" \
                 --arg default_threshold "${BOTSCAN_DEFAULT_THRESHOLD:-5}" \
                 --arg default_window "${BOTSCAN_DEFAULT_WINDOW:-60}" \
                 '{
@@ -416,7 +445,8 @@ _nftban_botscan_cmd_config() {
     echo "Settings:"
     echo "  Enabled:        ${BOTSCAN_ENABLED:-false}"
     echo "  Timer:          $(systemctl is-active nftban-botscan.timer 2>/dev/null || echo inactive) (nftban-botscan.timer)"
-    echo "  Action Mode:    ${BOTSCAN_ACTION_MODE:-both}"
+    echo "  Action Mode:    ${action_mode}"
+    [[ -n "$mode_error" ]] && echo "  Mode ERROR:     ${mode_error}"
     echo "  Threshold:      ${BOTSCAN_DEFAULT_THRESHOLD:-5} hits"
     echo "  Time Window:    ${BOTSCAN_DEFAULT_WINDOW:-60} seconds"
     echo "  404 Tracking:   ${BOTSCAN_404_TRACKING:-true}"
@@ -784,10 +814,12 @@ _nftban_botscan_cmd_logs() {
     # v1.178-A: spool-aware override. If direct source readability is DEGRADED/UNKNOWN
     # but the privileged collector is feeding the spool, the scanner DOES get input →
     # report OK (via collector spool) while still showing the upstream source reason.
-    local _spool="${BOTSCAN_SPOOL_DIR:-/run/nftban/botscan}" _spool_fed=0 _sf
-    if [[ -d "$_spool" ]]; then
-        for _sf in "$_spool"/*; do [[ -f "$_sf" && -r "$_sf" && -s "$_sf" ]] && { _spool_fed=1; break; }; done
-    fi
+    # v1.239 (BUG-HEALTH-BOTSCAN-COVERAGE-DISAGREES-WITH-BOTSCAN-LOGS-VERDICT): "is the
+    # collector feeding?" comes from the same function the scanner uses to record its
+    # run-state, so this verdict and the one in `nftban health` / `nftban status` agree.
+    # (The old inline check also defaulted to the pre-v1.209.3 /run spool path.)
+    local _spool="${BOTSCAN_SPOOL_DIR:-/var/lib/nftban/botscan/spool}" _spool_fed=0
+    declare -F nftban_botscan_collector_feeding >/dev/null 2>&1 && nftban_botscan_collector_feeding && _spool_fed=1
     if [[ "$_spool_fed" -eq 1 && ( "$verdict" == "DEGRADED" || "$verdict" == "UNKNOWN" ) ]]; then
         echo "  Verdict: OK (served via collector spool) — direct source readability is ${verdict} for"
         echo "  '${svc}', but nftban-botscan-collector.service is feeding ${_spool} (read-authority active)."
@@ -971,6 +1003,7 @@ export -f _nftban_botscan_cmd_patterns
 export -f _nftban_botscan_cmd_test
 export -f _nftban_botscan_help
 export -f _nftban_botscan_stats_json
+export -f _nftban_botscan_mode_view
 
 # Execute if called directly
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
