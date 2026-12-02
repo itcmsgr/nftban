@@ -787,7 +787,115 @@ nftban_health_check_login_monitor_ipc() {
 
     NFTBAN_HEALTH_RESULTS["login_monitor_ipc"]=$status
     [[ ${#ipc_issues[@]} -gt 0 ]] && NFTBAN_HEALTH_ISSUES["login_monitor_ipc"]="${ipc_issues[*]}"
+
+    # v1.239: mail coverage of the SAME LoginMon, only when it runs. Its own row
+    # (loginmon_mail_journal) so it never changes this IPC verdict or its return code.
+    if [[ "$_lm_active" == "true" ]] && declare -F nftban_health_check_loginmon_mail_journal >/dev/null; then
+        nftban_health_check_loginmon_mail_journal || true
+    fi
     return $status
+}
+
+# =============================================================================
+# LOGINMON MAIL JOURNAL VISIBILITY (v1.239, owner 2026-12-02)
+# =============================================================================
+# Since v1.239 (#1597) the Go LoginMon reads postfix and dovecot ONLY from the
+# systemd journal (SYSLOG_FACILITY 2,4,10,11 — internal/loginmon/module.go
+# journalAuthFacilities); the shared maillog/mail.log is NOT_USED. A host whose
+# mail daemons do not reach the journal (journald Storage=none, dovecot log_path
+# to its own file, ...) loses mail login detection silently. This row makes that
+# loss visible. It is read-only, every external call is bounded by `timeout`.
+#
+# Called only from nftban_health_check_login_monitor_ipc when nftband is active
+# and NFTBAN_LOGIN_MONITOR_ENABLED is true. Sets NFTBAN_HEALTH_RESULTS
+# [loginmon_mail_journal] only when an active postfix/dovecot unit exists:
+#   OK       every active mail service has >=1 entry LoginMon can read (24h)
+#   WARNING  an active service has none (coverage lost) — never ERROR/CRITICAL
+#   UNKNOWN  (6) the journal could not be read, or this account cannot see
+#            system entries — not OK, and not counted as a warning
+# Window = 24h: an internet-facing postfix/dovecot logs every connection (and
+# its own start), so a full day without one entry means the logs go elsewhere;
+# a shorter window would warn on quiet hosts, a longer one would hide a recent
+# log_path change for days.
+# exim is NOT probed: LoginMon reads exim from its own mainlog file unless that
+# path is a shared syslog file, and that resolution lives in the Go module only.
+nftban_health_check_loginmon_mail_journal() {
+    local key="loginmon_mail_journal" since="-24h" t=10
+    local status=$HEALTH_OK
+    local -a issues=()
+    local -a fac=(SYSLOG_FACILITY=2 SYSLOG_FACILITY=4 SYSLOG_FACILITY=10 SYSLOG_FACILITY=11)
+    local units rc out
+
+    units=$(timeout "$t" systemctl list-units --type=service --state=active --plain --no-legend \
+                'postfix.service' 'postfix@*.service' 'dovecot.service' 2>/dev/null); rc=$?
+    if [[ $rc -ne 0 ]]; then
+        NFTBAN_HEALTH_RESULTS[$key]=${HEALTH_UNKNOWN:-6}
+        NFTBAN_HEALTH_ISSUES[$key]="UNKNOWN: could not list the active mail services (systemctl rc=$rc), so LoginMon mail visibility was NOT checked. Check: systemctl status postfix dovecot"
+        return 0
+    fi
+    local -a postfix_units=() dovecot_units=()
+    local u
+    while read -r u _; do
+        case "$u" in
+            postfix.service|postfix@*.service) postfix_units+=("$u") ;;
+            dovecot.service)                   dovecot_units+=("$u") ;;
+        esac
+    done <<< "$units"
+
+    # postfix with its own maillog_file (postlogd) is read from that FILE by
+    # LoginMon (module.go: source=postfix_file), not from the journal.
+    if [[ ${#postfix_units[@]} -gt 0 ]] && command -v postconf >/dev/null 2>&1; then
+        local mf
+        mf=$(timeout "$t" postconf -h maillog_file 2>/dev/null) || mf=""
+        case "$mf" in
+            ""|/var/log/maillog|/var/log/mail.log|/var/log/mail.err|/var/log/mail.warn|/var/log/mail.info|/var/log/messages|/var/log/syslog) ;;
+            *) [[ -f "$mf" ]] && postfix_units=() ;;
+        esac
+    fi
+    [[ ${#postfix_units[@]} -eq 0 && ${#dovecot_units[@]} -eq 0 ]] && return 0
+
+    # Can this account read the system journal at all? PID 1 logs every day
+    # (timers, sessions), so an empty answer means no access or nothing stored.
+    out=$(timeout "$t" journalctl -q --no-pager -o short-unix -n 1 --since="$since" _PID=1 2>/dev/null); rc=$?
+    if [[ $rc -ne 0 ]]; then
+        NFTBAN_HEALTH_RESULTS[$key]=${HEALTH_UNKNOWN:-6}
+        NFTBAN_HEALTH_ISSUES[$key]="UNKNOWN: the journal could not be read (journalctl rc=$rc), so LoginMon mail visibility was NOT checked. Check: journalctl -n 5 _PID=1"
+        return 0
+    fi
+    if [[ -z "$out" && "${EUID:-$(id -u)}" -ne 0 ]]; then
+        NFTBAN_HEALTH_RESULTS[$key]=${HEALTH_UNKNOWN:-6}
+        NFTBAN_HEALTH_ISSUES[$key]="UNKNOWN: this account sees no system entries in the journal (last 24h), so LoginMon mail visibility was NOT checked. Check: journalctl -n 5 _PID=1"
+        return 0
+    fi
+
+    local svc unknown=false
+    local -a su
+    for svc in postfix dovecot; do
+        if [[ "$svc" == postfix ]]; then su=("${postfix_units[@]+"${postfix_units[@]}"}")
+        else su=("${dovecot_units[@]+"${dovecot_units[@]}"}"); fi
+        [[ ${#su[@]} -gt 0 ]] || continue
+        local -a m=()
+        local uargs=""
+        for u in "${su[@]}"; do m+=("_SYSTEMD_UNIT=$u"); uargs+=" -u $u"; done
+        out=$(timeout "$t" journalctl -q --no-pager -o short-unix -n 1 --since="$since" "${m[@]}" "${fac[@]}" 2>/dev/null); rc=$?
+        if [[ $rc -ne 0 ]]; then
+            issues+=("UNKNOWN: the journal query for $svc failed (journalctl rc=$rc); $svc visibility NOT checked.")
+            unknown=true
+        elif [[ -z "$out" ]]; then
+            issues+=("LoginMon cannot see $svc in the journal — mail login failures are not detected (check journald storage / $svc log_path). $svc (${su[*]}) is active but wrote no journal entry LoginMon reads in the last 24h. Check: journalctl${uargs} --since -24h -n 5")
+            status=$HEALTH_WARNING
+        fi
+    done
+
+    if [[ $status -eq $HEALTH_OK && "$unknown" == "true" ]]; then
+        status=${HEALTH_UNKNOWN:-6}
+    fi
+    NFTBAN_HEALTH_RESULTS[$key]=$status
+    if [[ ${#issues[@]} -gt 0 ]]; then
+        NFTBAN_HEALTH_ISSUES[$key]="${issues[*]}"
+        [[ $status -eq $HEALTH_WARNING ]] && NFTBAN_HEALTH_WARNINGS+=("LoginMon mail journal: ${issues[*]}")
+    fi
+    return 0
 }
 
 # =============================================================================
@@ -904,5 +1012,5 @@ nftban_health_check_hung_processes() {
 export -f nftban_health_check_services nftban_health_check_daemon
 export -f nftban_health_check_suricata nftban_health_check_suricata_capture
 export -f nftban_health_check_timers
-export -f nftban_health_check_maintenance_lock nftban_health_check_login_monitor_ipc
+export -f nftban_health_check_maintenance_lock nftban_health_check_login_monitor_ipc nftban_health_check_loginmon_mail_journal
 export -f nftban_health_check_hung_processes

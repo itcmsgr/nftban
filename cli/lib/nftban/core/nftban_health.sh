@@ -66,6 +66,10 @@ readonly HEALTH_CRITICAL=3
 readonly HEALTH_NOT_INSTALLED=4
 # shellcheck disable=SC2034  # Constants exported for external use
 readonly HEALTH_DISABLED=5
+# v1.239: UNKNOWN = the subject could not be measured. Rendered UNKNOWN, never OK,
+# and not counted as a warning or an error (_nftban_health_derive_counts).
+# shellcheck disable=SC2034  # Constants exported for external use
+readonly HEALTH_UNKNOWN=6
 
 # Load main configuration (service names, paths)
 # shellcheck source=/etc/nftban/nftban.conf
