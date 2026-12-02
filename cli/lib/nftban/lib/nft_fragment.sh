@@ -112,6 +112,16 @@ nft_fragment_apply() {
 
 # Render portscan classic detection fragment
 # Writes to: /var/lib/nftban/rules.d/10-portscan-classic.nft
+#
+# v1.239 INSTR-PORTSCAN-SYN-LOG-COUNTER (owner GO 2026-11-28): instrumentation only.
+# The SYN log rule has ONE limiter per family, shared by every source (not per IP).
+# Two named counters per family measure it; neither changes a verdict or the order:
+#   portscan_syn_eligible  before the limiter: every new SYN that reaches the limiter
+#   portscan_syn_logged    after the limiter: SYNs it admitted to the log statement
+# eligible - logged = SYNs the limiter kept out of the log (never seen by PortScan).
+# What PortScan consumed is a reader count (journal lines it parsed), not kernel state.
+# Read: nft list counter ip nftban portscan_syn_eligible   (same for ip6 / _logged)
+# Names start with portscan_ so a rebuild carries them with the module (ruleset/modules.go).
 nft_fragment_render_portscan_classic() {
     local table_ipv4="${PORTSCAN_NFT_TABLE_IPV4:-ip nftban}"
     local table_ipv6="${PORTSCAN_NFT_TABLE_IPV6:-ip6 nftban}"
@@ -135,18 +145,22 @@ nft_fragment_render_portscan_classic() {
 # Managed by nftband - DO NOT EDIT MANUALLY
 
 # --- IPv4 ---
+add counter ${table_ipv4} portscan_syn_eligible
+add counter ${table_ipv4} portscan_syn_logged
 add chain ${table_ipv4} ${chain}
 flush chain ${table_ipv4} ${chain}
 
-add rule ${table_ipv4} ${chain} tcp flags syn / syn,ack,fin,rst ct state new limit rate ${log_rate} burst ${log_burst} packets log prefix "${log_prefix}SYN " level info
+add rule ${table_ipv4} ${chain} tcp flags syn / syn,ack,fin,rst ct state new counter name portscan_syn_eligible limit rate ${log_rate} burst ${log_burst} packets counter name portscan_syn_logged log prefix "${log_prefix}SYN " level info
 
 add rule ${table_ipv4} ${chain} udp dport != { 53, 123, 443 } ct state new limit rate ${log_rate} burst ${log_burst} packets log prefix "${log_prefix}UDP " level info
 
 # --- IPv6 ---
+add counter ${table_ipv6} portscan_syn_eligible
+add counter ${table_ipv6} portscan_syn_logged
 add chain ${table_ipv6} ${chain}
 flush chain ${table_ipv6} ${chain}
 
-add rule ${table_ipv6} ${chain} tcp flags syn / syn,ack,fin,rst ct state new limit rate ${log_rate} burst ${log_burst} packets log prefix "${log_prefix}SYN " level info
+add rule ${table_ipv6} ${chain} tcp flags syn / syn,ack,fin,rst ct state new counter name portscan_syn_eligible limit rate ${log_rate} burst ${log_burst} packets counter name portscan_syn_logged log prefix "${log_prefix}SYN " level info
 
 add rule ${table_ipv6} ${chain} udp dport != { 53, 123, 443 } ct state new limit rate ${log_rate} burst ${log_burst} packets log prefix "${log_prefix}UDP " level info
 EOF

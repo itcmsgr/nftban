@@ -57,7 +57,13 @@ product	cli/lib/nftban/cli/cmd_portscan.sh	60695ea17725d86a	1	head	B	shared	UNVE
 product	cli/lib/nftban/cli/cmd_portscan.sh	8899430261a49106	1	grep-q	B	shared	UNVERIFIED	mode=shared: reached from a subcommand branch, renders the mode as data; not mode-dispatched
 product	cli/lib/nftban/cli/cmd_portscan.sh	fba2cefb5c8288d1	1	grep-q	B	shared	UNVERIFIED	mode=shared: reached from a subcommand branch, renders the mode as data; not mode-dispatched
 product	cli/lib/nftban/cli/cmd_search.sh	17ebcf24b9634a5b	1	head	C	n/a	UNVERIFIED	-
+product	cli/lib/nftban/cli/cmd_search.sh	2183ea315fd88318	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
+product	cli/lib/nftban/cli/cmd_search.sh	2240d165754601fd	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
+product	cli/lib/nftban/cli/cmd_search.sh	7b10bafde3550944	1	head	C	n/a	UNVERIFIED	-
+product	cli/lib/nftban/cli/cmd_search.sh	ba9fbd28d233bd53	1	head	C	n/a	UNVERIFIED	-
+product	cli/lib/nftban/cli/cmd_search.sh	c454a3e181fe2877	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_search.sh	d695792f5a94536f	1	head	C	n/a	UNVERIFIED	-
+product	cli/lib/nftban/cli/cmd_search.sh	d9dd4c86032892f3	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_status.sh	525ccd7a059ff104	1	grep-q	A	n/a	UNVERIFIED	fn=_nftban_prefetch_unit_states; security_or_count_surface=YES; MEASURED 65024 (~1600 set elements); 20/20 fail at 205291B
 product	cli/lib/nftban/cli/cmd_status.sh	759920c145a68a79	1	grep-q	A	n/a	UNVERIFIED	fn=_nftban_prefetch_unit_states; security_or_count_surface=YES; MEASURED 65024 (~1600 set elements); 20/20 fail at 205291B
 product	cli/lib/nftban/cli/cmd_status.sh	9584e0826e93c6be	1	grep-q	A	n/a	UNVERIFIED	fn=_nftban_prefetch_unit_states; security_or_count_surface=YES; MEASURED 65024 (~1600 set elements); 20/20 fail at 205291B
@@ -78,6 +84,7 @@ product	cli/lib/nftban/core/nftban_stats_format.sh	162852f14b3de3d3	1	head	E	n/a
 product	cli/lib/nftban/core/nftban_sync.sh	dd7eb2cc39e98694	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_watchdog_checks.sh	ecc8b5efe8e0225a	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/exporters/nftban_unified_exporter_export.sh	1201d7cd3fe37b48	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
+product	cli/lib/nftban/exporters/nftban_unified_exporter_export.sh	1a9ce87942441fd4	1	grep-q	E	n/a	UNVERIFIED	fn=export_zabbix; needs a producer-size probe on a representative host
 product	cli/lib/nftban/exporters/nftban_unified_exporter_export.sh	1af6c1db6f1c88e4	1	awk-exit	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/exporters/nftban_unified_exporter_export.sh	380ff8e74e2e0380	1	grep-q	UNCLASSIFIED	n/a	UNVERIFIED	-
 product	cli/lib/nftban/exporters/nftban_unified_exporter_export.sh	6e150cba461b4f66	1	awk-exit	UNCLASSIFIED	n/a	UNVERIFIED	-

@@ -1037,8 +1037,18 @@ func (m *Module) detectMode() Mode {
 	case ModeHybrid:
 		return ModeHybrid
 	default: // Auto
+		// v1.239 BUG-LOGINMON-AUTO-MODE-WITH-SURICATA-HAS-NO-JOURNAL-WATCHER:
+		// `auto` must never leave LoginMon without a working detector. Suricata
+		// does not replace auth-log detection: SSH auth is encrypted, the shipped
+		// /etc/nftban/suricata/rules/local.rules carries no SSH-auth rule, and
+		// processEVELines hands EVE JSON to log-line detectors that need sshd text
+		// ("Failed password"). Returning ModeSuricata here made Start() run ONLY
+		// the EVE watcher, so sshd failures were never banned (lab2 v1.234.0:
+		// 721 failures in 30 min, 0 bans). With Suricata available, auto now runs
+		// hybrid: the journal watcher stays and the EVE watcher is added. An
+		// explicit LOGIN_MODE=suricata is operator intent and is unchanged.
 		if m.suricataAvail {
-			return ModeSuricata
+			return ModeHybrid
 		}
 		return ModeClassic
 	}
@@ -1781,7 +1791,11 @@ func (m *Module) triggerBan(action *detector.BanAction) {
 	// Record ban metrics
 	metrics.RecordLoginmonBan(family, action.Reason)
 	metrics.RecordLoginmonScoreAtBan(float64(action.Score))
-	metrics.RecordBan("loginmon", family)
+	// v1.239 (BUG-METRICS-LOGINMON-BANS-TOTAL-COUNTED-TWICE): nftban_bans_total is NOT
+	// incremented here. The daemon's EventBan consumer counts it once, after the ban
+	// is applied (cmd/nftband/daemon_init.go), the same place every module source is
+	// counted; the IPC handler counts manual bans the same way. Counting here too gave
+	// +2 per LoginMon ban.
 
 	// Build event with extra fields when this is a subnet ban so downstream
 	// readers (audit logs, portal) can distinguish.
