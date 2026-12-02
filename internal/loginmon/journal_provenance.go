@@ -80,20 +80,43 @@ func (e *journalEntry) message() ([]byte, bool) {
 	return nil, false
 }
 
+// program returns the name that selects the parser: SYSLOG_IDENTIFIER, or, when the entry
+// has none, the file name of a TRUSTED _EXE (inside a root-owned system directory).
+// v1.239 live replay (srv2): dovecot's auth worker logs PAM failures with no
+// SYSLOG_IDENTIFIER (its tag "auth worker:" contains a space, so journald keeps it in
+// MESSAGE), but with _EXE=/usr/libexec/dovecot/auth and _SYSTEMD_UNIT=dovecot.service.
+// The name only SELECTS a parser; provenanceConfirmed still decides whether it may score.
+func (e *journalEntry) program() string {
+	if e.Identifier != "" {
+		if strings.ContainsAny(e.Identifier, " :\n") {
+			return ""
+		}
+		return e.Identifier
+	}
+	if inTrustedDir(e.Exe) {
+		if b := path.Base(e.Exe); b != "" && !strings.ContainsAny(b, " :\n[]") {
+			return b
+		}
+	}
+	return ""
+}
+
 // parseJournalEntry renders one JSON record as "<program>[<pid>]: <message>", the form the
 // detectors parse on SourceJournal. ok is false for a record that is not valid JSON, has no
-// message, or has no program name (such a record cannot select a parser).
+// message, or has no program name (no SYSLOG_IDENTIFIER and no trusted _EXE): such a record
+// cannot select a parser (the caller counts it when it is an auth line, see bareMessage).
 func parseJournalEntry(raw []byte) (journalEntry, []byte, bool) {
 	var e journalEntry
 	if err := json.Unmarshal(raw, &e); err != nil {
 		return e, nil, false
 	}
 	msg, ok := e.message()
-	if !ok || e.Identifier == "" || strings.ContainsAny(e.Identifier, " :\n") {
+	prog := e.program()
+	if !ok || prog == "" {
 		return e, nil, false
 	}
-	line := make([]byte, 0, len(e.Identifier)+len(e.PID)+4+len(msg))
-	line = append(line, e.Identifier...)
+	line := make([]byte, 0, len(prog)+len(e.PID)+4+len(msg))
+	line = append(line, prog...)
 	if e.PID != "" {
 		line = append(line, '[')
 		line = append(line, e.PID...)

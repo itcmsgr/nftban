@@ -1768,6 +1768,15 @@ func (m *Module) processJournalEntry(raw []byte) {
 	start := time.Now()
 	entry, line, ok := parseJournalEntry(raw)
 	if !ok {
+		// No program name (no SYSLOG_IDENTIFIER, no trusted _EXE): no parser can be selected
+		// and nothing may score. The coverage loss is made visible: counted once as
+		// untagged_auth_line when a detector recognises an auth line in the bare message;
+		// unrelated entries are not counted.
+		if msg, has := entry.message(); has {
+			if r := m.registry.DetectFrom(detector.SourceJournal, msg); r.Matched || r.Reject != detector.RejectNone {
+				metrics.RecordError(ModuleName, errUntaggedAuthLine)
+			}
+		}
 		return
 	}
 	res := m.registry.DetectFrom(detector.SourceJournal, line)

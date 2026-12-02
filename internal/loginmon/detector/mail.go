@@ -114,17 +114,19 @@ func (d *MailDetector) detectSource(src Source, line []byte) Result {
 	if src == SourceJournal && ok {
 		switch {
 		case bytes.HasPrefix(prog, []byte("dovecot")):
-			if bytes.HasPrefix(msg, mailPamDovecot) {
-				return d.dovecotPam(msg)
+			if pam := pamDovecotPhrase(msg); pam != nil {
+				return d.dovecotPam(pam)
 			}
 			if isDovecotFailure(msg) {
 				return d.dovecot(msg)
 			}
 			return fromBool(d.detectDovecotLogin(msg))
-		case bytes.Equal(prog, []byte("auth")) && bytes.HasPrefix(msg, mailPamDovecot):
-			// dovecot's auth worker logging PAM without openlog(): ident "auth" (UNVERIFIED
-			// on a live host; provenance is still required from the dovecot unit/binary).
-			return d.dovecotPam(msg)
+		case bytes.Equal(prog, []byte("auth")) && pamDovecotPhrase(msg) != nil:
+			// dovecot's auth worker (v1.239 live replay, srv2): no SYSLOG_IDENTIFIER, so the
+			// module names it by its trusted _EXE (/usr/libexec/dovecot/auth -> "auth"), and
+			// its own label stays in the message: "auth worker: pam_unix(dovecot:auth): ...".
+			// Provenance is still required from the dovecot unit/binary.
+			return d.dovecotPam(pamDovecotPhrase(msg))
 		case bytes.Equal(prog, []byte("exim")) || bytes.Equal(prog, []byte("exim4")):
 			return d.exim(msg)
 		}
@@ -133,6 +135,23 @@ func (d *MailDetector) detectSource(src Source, line []byte) Result {
 		return rejected(RejectUntagged)
 	}
 	return Result{}
+}
+
+// pamDovecotPhrase returns msg from the dovecot PAM failure phrase on, when the phrase starts
+// msg or follows one leading process label ("auth worker: "). The label is written by the
+// logging process; it must be short and carry no '=' or ':' (no client field). nil otherwise.
+func pamDovecotPhrase(msg []byte) []byte {
+	if bytes.HasPrefix(msg, mailPamDovecot) {
+		return msg
+	}
+	i := bytes.Index(msg, []byte(": "))
+	if i <= 0 || i > 40 || bytes.ContainsAny(msg[:i], "=:") {
+		return nil
+	}
+	if rest := msg[i+2:]; bytes.HasPrefix(rest, mailPamDovecot) {
+		return rest
+	}
+	return nil
 }
 
 // isPostfixSmtpd: "postfix/smtpd", "postfix/submission/smtpd", "postfix-out/smtpd".
