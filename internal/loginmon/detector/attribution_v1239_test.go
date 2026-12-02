@@ -103,7 +103,7 @@ func TestAttribution_SSH(t *testing.T) {
 		attrCase{"username-with-port", SourceJournal, "sshd[1]: Invalid user a " + attrS + " port 22 from " + attrP + " port 4242", attrP, 0, ReasonSSHInvalidUser},
 		// Genuine Rocky 9.8 sshd-session line (lab4, address replaced): was missed (coverage).
 		attrCase{"rocky98-disconnected-invalid-user", SourceJournal,
-			"2026-11-30T19:54:01+0000 lab4.mywebhost.gr sshd-session[744311]: Disconnected from invalid user deploy " + attrP + " port 51234 [preauth]", attrP, 0, ReasonSSHPreauth},
+			"2026-11-30T19:54:01+0000 host.example.net sshd-session[744311]: Disconnected from invalid user deploy " + attrP + " port 51234 [preauth]", attrP, 0, ReasonSSHPreauth},
 		// Ambiguous: recognised phrase, no server-written peer.
 		attrCase{"ambiguous-trailing-text", SourceJournal, "sshd[1]: Invalid user a from " + attrS + " b", "", RejectAmbiguousPeer, 0},
 		attrCase{"ambiguous-unparseable", SourceJournal, "sshd[1]: Failed password for root from notanip port 22 ssh2", "", RejectAmbiguousPeer, 0},
@@ -166,7 +166,7 @@ func TestAttribution_PostfixSASL(t *testing.T) {
 	for _, cv := range clientValues {
 		cs = append(cs,
 			attrCase{"P1-bracket-user/" + cv.class, SourceJournal,
-				"Dec  2 12:46:54 lab2 postfix/smtpd[1103501]: warning: li982-32.members.linode.com[" + attrP + "]: SASL LOGIN authentication failed: authentication failure, sasl_username=[" + cv.val + "]", attrP, 0, ReasonPostfixSASL},
+				"Dec  2 12:46:54 lab2 postfix/smtpd[1103501]: warning: client.example.net[" + attrP + "]: SASL LOGIN authentication failed: authentication failure, sasl_username=[" + cv.val + "]", attrP, 0, ReasonPostfixSASL},
 			attrCase{"P3-ssh-text/" + cv.class, SourceJournal,
 				"postfix/smtpd[1103497]: warning: unknown[" + attrP + "]: SASL LOGIN authentication failed: authentication failure, sasl_username=Invalid user z from " + cv.val, attrP, 0, ReasonPostfixSASL},
 		)
@@ -331,7 +331,7 @@ func TestAttribution_TagFormCoverage(t *testing.T) {
 	headers := map[string]string{
 		"classic":  "Dec  2 12:45:28 lab2 ",
 		"rfc3339":  "2026-11-29T01:27:23.431258+00:00 lab2 ",
-		"shortiso": "2026-11-30T19:54:01+0000 lab4.mywebhost.gr ",
+		"shortiso": "2026-11-30T19:54:01+0000 host.example.net ",
 		"journal":  "",
 	}
 	r := NewRegistry()
