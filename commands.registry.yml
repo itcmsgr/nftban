@@ -620,8 +620,8 @@ whitelist:
       mutates: true
       description: "Auto-detect and whitelist system IPs"
   examples:
-    - "nftban whitelist add 10.0.0.1"
-    - "nftban whitelist remove 10.0.0.1"
+    - "nftban whitelist add 192.0.2.10"
+    - "nftban whitelist remove 192.0.2.10"
     - "nftban whitelist list"
     - "nftban whitelist show --json"
 
@@ -699,9 +699,9 @@ blacklist:
     - "'blacklist flush' delegates to 'nftban flush blacklist'"
   examples:
     - "nftban blacklist list"
-    - "nftban blacklist add 192.168.1.100"
-    - "nftban blacklist add 10.0.0.1 --timeout 3600"
-    - "nftban blacklist remove 192.168.1.100"
+    - "nftban blacklist add 192.0.2.10"
+    - "nftban blacklist add 192.0.2.7 --timeout 3600"
+    - "nftban blacklist remove 192.0.2.10"
     - "nftban blacklist count"
     - "nftban blacklist files"
     - "nftban blacklist flush --yes"
@@ -1319,7 +1319,7 @@ tunnel:
     - "nftban tunnel scan"
     - "nftban tunnel top"
     - "nftban tunnel top --limit 20"
-    - "nftban tunnel explain 192.168.1.100"
+    - "nftban tunnel explain 192.0.2.10"
     - "nftban tunnel status --json"
   subcommands:
     status:
@@ -3215,7 +3215,7 @@ emulate:
     - "nftban emulate 192.0.2.10 --proto tcp --port 22  # Test SSH from IP"
     - "nftban emulate --out 8.8.8.8:443         # Test outbound HTTPS"
     - "nftban emulate --out :3306               # Test outbound MySQL (any dest)"
-    - "nftban emulate --out 10.0.0.1:25         # Test outbound SMTP to IP"
+    - "nftban emulate --out 198.51.100.25:25    # Test outbound SMTP to IP"
   notes:
     - "Inbound (default): Tests if IP can connect TO this server"
     - "Outbound (--out): Tests if this server can connect OUT to IP:port"

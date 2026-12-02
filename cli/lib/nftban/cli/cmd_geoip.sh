@@ -702,7 +702,7 @@ USAGE:
 
 GEOIP LOOKUP COMMANDS:
     lookup <IP> [format]    Lookup single IP address
-                            Formats: json (default), compact, country
+                            Formats: compact (default), json, country
 
     bulk [file]             Bulk lookup from file or stdin
                             Outputs JSONL (one JSON per line)
@@ -713,12 +713,13 @@ GEOIP LOOKUP COMMANDS:
     test                    Run built-in tests
                             Tests database and performance
 
-    update                  Update GeoLite2 database
+    update                  Update the GeoIP database (DB-IP Lite by
+                            default; MaxMind GeoLite2 when configured)
                             Downloads latest database
 
     config <cmd>            Configure database source and settings
                             show - Show current configuration
-                            set-source <github|maxmind> - Set database source
+                            set-source <dbip|maxmind> - Set database source
                             set-key <KEY> - Set MaxMind license key
                             test-download - Test database download
 
@@ -743,11 +744,11 @@ GEOBAN COUNTRY BLOCKING COMMANDS:
     help                    Show this help message
 
 GEOIP LOOKUP EXAMPLES:
-    # Lookup single IP (JSON)
+    # Lookup single IP (compact, the default)
     nftban geoip lookup 8.8.8.8
 
-    # Lookup with compact format
-    nftban geoip lookup 8.8.8.8 compact
+    # Lookup with JSON format
+    nftban geoip lookup 8.8.8.8 json
 
     # Get country only
     nftban geoip lookup 8.8.8.8 country
