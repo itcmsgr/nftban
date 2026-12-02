@@ -26,7 +26,7 @@ Every row cites what was actually checked. Rows without traffic evidence are **n
 | LoginMon | classic | `STATICALLY_REACHABLE` | `Start()` → `runJournalWatcher`. |
 | LoginMon | suricata | **`BROKEN` when source missing** | Selected on presence (score ≥ 2 = binary + service, **no EVE required**); `Start()` then runs **only** the EVE watcher. `runEVEWatcher` exits on open failure while status stays `RUNNING` (Lessons A + B). |
 | LoginMon | hybrid | `DECLARED` | Both watchers started; dedup authority unproven. |
-| LoginMon | auto | **`BROKEN` readiness resolution** | `auto` + Suricata present ⇒ `ModeSuricata` on presence alone, silently darkening journal sources. Fail-safe direction is correct (configured `suricata` + unavailable ⇒ falls back to `classic`). |
+| LoginMon | auto | `STATICALLY_REACHABLE` (journal watcher) | As of v1.239 (BUG-LOGINMON-AUTO-MODE-WITH-SURICATA-HAS-NO-JOURNAL-WATCHER): `detectMode` resolves `auto` + Suricata available ⇒ `ModeHybrid`, otherwise `ModeClassic`, so `Start()` always runs `runJournalWatcher`; the EVE half inherits the hybrid row's `DECLARED` status. Unit + `Start()` fixture: `internal/loginmon/auto_mode_journal_watcher_v1239_test.go`. The shell resolver behind `nftban login status` ("Active Mode") applies the same rule, pinned to that Go table by `login_detect_mode_matches_daemon_v1239_test.sh`. Configured `suricata` + unavailable still falls back to `classic` in the daemon. No traffic evidence yet. Before v1.239 this row was `BROKEN` (auto + Suricata ⇒ `ModeSuricata`, journal sources dark). |
 
 ### v1.238.1 — DDoS `auto` does not select `suricata`
 

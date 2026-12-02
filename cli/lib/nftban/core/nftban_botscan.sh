@@ -2786,6 +2786,20 @@ nftban_botscan_process_logs() {
     else
         while IFS= read -r f; do [[ -n "$f" ]] && logs+=("$f"); done < <(nftban_botscan_discover_logs)
         if [[ ${#logs[@]} -eq 0 ]]; then
+            # v1.239 (BUG-HEALTH-BOTSCAN-COVERAGE-DISAGREES-WITH-BOTSCAN-LOGS-VERDICT): an
+            # empty spool on a collector-fed host is a quiet cycle, not missing input. The
+            # scanner reaps each spool file after reading it, so on a quiet host the spool is
+            # empty at most scans. Recording NO_INPUT_DISCOVERED here made health and status
+            # say COVERAGE DEGRADED while `botscan logs` said OK. nftban_botscan_collector_feeding
+            # (core/nftban_botscan_adaptive.sh) is the one derivation both use.
+            if declare -F nftban_botscan_collector_feeding >/dev/null 2>&1 && nftban_botscan_collector_feeding; then
+                echo "No new requests: the collector read its access logs and the spool is empty."
+                if declare -F nftban_botscan_record_runstate >/dev/null 2>&1; then
+                    nftban_botscan_record_runstate ts="$(date +%s)" health_state="OK_NO_NEW_INPUT" \
+                        pressure_state="NORMAL" scan_mode="NONE" backlog_state="STABLE"
+                fi
+                return 0
+            fi
             echo "ERROR: No access log found" >&2
             echo "  Hint: run 'nftban botscan logs --detect' to see candidate paths and panel detection." >&2
             echo "  Or set BOTSCAN_LOG_PATHS in /etc/nftban/conf.d/botscan/main.conf to your access-log glob(s)." >&2
@@ -3334,10 +3348,9 @@ nftban_botscan_status() {
         nftban_http_classify_candidates "${BOTSCAN_LOG_PATHS:-}" >/dev/null 2>&1 || true
         local verdict="${_NFTBAN_HTTP_READ_VERDICT:-UNKNOWN}"
         # v1.178-A: collector spool feeds the scanner even when direct source is unreadable.
-        local _spool="${BOTSCAN_SPOOL_DIR:-/var/lib/nftban/botscan/spool}" _spool_fed=0 _sf
-        if [[ -d "$_spool" ]]; then
-            for _sf in "$_spool"/*; do [[ -f "$_sf" && -r "$_sf" && -s "$_sf" ]] && { _spool_fed=1; break; }; done
-        fi
+        # v1.239: same derivation as the scanner's run-state (nftban_botscan_collector_feeding).
+        local _spool="${BOTSCAN_SPOOL_DIR:-/var/lib/nftban/botscan/spool}" _spool_fed=0
+        nftban_botscan_collector_feeding && _spool_fed=1
         if [[ "$_spool_fed" -eq 1 && ( "$verdict" == "DEGRADED" || "$verdict" == "UNKNOWN" ) ]]; then
             echo "Readability:    OK via collector spool (direct source ${verdict} for ${svc}; collector feeding ${_spool})"
         else

@@ -90,14 +90,6 @@ nftban_root_lock_dir_ready() {
     [[ -d "$dir" ]] || mkdir -m 0700 -- "$dir" 2>/dev/null || true
 }
 
-# shellcheck disable=SC2034  # NFTBAN_LEGACY_LOCK_FD is read by the remaining caller
-# nftban_legacy_lock_take / nftban_legacy_lock_drop — RETIRED in v1.239: they take and release
-# NOTHING (rc 0, NFTBAN_LEGACY_LOCK_FD empty) and never open a path. Kept only because
-# lib/module_authority.sh (_nftban_plan_lock_acquire / _release) still calls them and that file
-# belongs to another open lane; delete these two stubs together with those calls.
-nftban_legacy_lock_take() { NFTBAN_LEGACY_LOCK_FD=""; return 0; }
-nftban_legacy_lock_drop() { return 0; }
-
 # Remove the intent only if it is still ours (a later waiter may have replaced it).
 _nftban_writers_drop_intent() {
     local ipath="$1/nft_writers.intent" own
@@ -133,5 +125,4 @@ nftban_nft_write() {
 # v1.238.2: the root-lock helpers are called by module_authority.sh's EXPORTED
 # _nftban_plan_lock_acquire / _nftban_plan_lock_release, so they must reach the same child shells
 # (see the export note in module_authority.sh). Guarded by exported_function_closure_v1238_2_test.
-export -f nftban_root_lock_path nftban_root_lock_dir_ready \
-    nftban_legacy_lock_take nftban_legacy_lock_drop
+export -f nftban_root_lock_path nftban_root_lock_dir_ready

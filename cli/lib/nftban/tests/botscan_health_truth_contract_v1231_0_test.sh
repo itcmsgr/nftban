@@ -663,8 +663,9 @@ if [[ "$EMITTED" == "$DECLARED" ]]; then
 else
   no "C5.1 emittable-state population changed" "emitted=[$(printf '%s' "$EMITTED" | tr '\n' ' ')] declared=[$(printf '%s' "$DECLARED" | tr '\n' ' ')]"
 fi
-# Plus the two states written directly by nftban_botscan.sh, bypassing the classifier.
-for s in DISABLED_BY_CONFIG NO_INPUT_DISCOVERED; do
+# Plus the states written directly by nftban_botscan.sh, bypassing the classifier
+# (v1.239: OK_NO_NEW_INPUT = collector-fed host, empty spool).
+for s in DISABLED_BY_CONFIG NO_INPUT_DISCOVERED OK_NO_NEW_INPUT; do
   grep -q "health_state=\"$s\"" "$BOTSCAN" \
     && ok "C5.2 direct-write state $s is present in nftban_botscan.sh (bypasses the classifier)" \
     || no "C5.2 direct-write state $s no longer written — reader coverage assumptions change"
