@@ -135,7 +135,7 @@ ENTRYPOINTS=(
   "ddos|classic|nftban_ddos_classic_enable|cli/lib/nftban/core/nftban_ddos_classic.sh|external_file"
   "ddos|suricata|nftban_ddos_suricata_process|cli/lib/nftban/core/nftban_ddos_suricata.sh|external_file"
   "loginmon|classic|runJournalWatcher|internal/loginmon/module.go|any_caller"
-  "loginmon|suricata|runEVEWatcher|internal/loginmon/module.go|any_caller"
+  "loginmon|suricata|runJournalWatcher|internal/loginmon/module.go|any_caller"
 )
 
 # Surfaces that advertise mode values to a human operator. A `BROKEN` ledger row
