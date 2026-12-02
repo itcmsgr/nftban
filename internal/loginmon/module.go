@@ -18,7 +18,8 @@
 // - Implements the module.Module interface for daemon integration
 // - Uses internal/loginmon/detector for high-performance signal-based detection
 // - Uses internal/loginmon/detector.Scorer for threshold-based ban decisions
-// - Dual-mode: Classic (journalctl) or Suricata (EVE JSON)
+// - Every mode (classic, auto, suricata, hybrid) runs the journal watcher; the
+//   Suricata EVE file is not read (v1.239: EVE feeds no LoginMon detector)
 // - Publishes events to the central event bus
 // - Runs log watchers as goroutines
 //
@@ -43,9 +44,7 @@ package loginmon
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"log"
 	"os"
 	"os/exec"
@@ -139,8 +138,6 @@ type Module struct {
 
 	// Log watchers
 	journalCmd *exec.Cmd
-	eveFile    *os.File
-	eveReader  *bufio.Reader
 
 	// v1.48.0: File watchers for services that don't log to journalctl
 	// (DirectAdmin, cPanel, Plesk use their own log files)
@@ -473,11 +470,11 @@ func (m *Module) Start(ctx context.Context) error {
 		// v1.239 owner decision 2026-12-02: explicit LOGIN_MODE=suricata keeps the SSH
 		// journal watcher too (same as auto, #1566). Suricata EVE feeds no LoginMon
 		// detector, so without the journal watcher this mode detected nothing.
+		// v1.239 (owner 2026-12-02, dead-code follow-up of #1597): the EVE watcher
+		// that ran here and in hybrid fed no detector and is removed.
 		go m.runJournalWatcher(ctx)
-		go m.runEVEWatcher(ctx)
 	case ModeHybrid:
 		go m.runJournalWatcher(ctx)
-		go m.runEVEWatcher(ctx)
 	}
 
 	// v1.48.0: Start file watchers for panel services that don't log to journalctl
@@ -549,11 +546,6 @@ func (m *Module) Stop() error {
 		if cmd != nil && cmd.Process != nil {
 			cmd.Process.Kill()
 		}
-	}
-
-	// Close EVE file if open
-	if m.eveFile != nil {
-		m.eveFile.Close()
 	}
 
 	m.mu.Lock()
@@ -1045,11 +1037,11 @@ func (m *Module) detectMode() Mode {
 		// `auto` must never leave LoginMon without a working detector. Suricata
 		// does not replace auth-log detection: SSH auth is encrypted, the shipped
 		// /etc/nftban/suricata/rules/local.rules carries no SSH-auth rule, and
-		// processEVELines hands EVE JSON to log-line detectors that need sshd text
-		// ("Failed password"). Returning ModeSuricata here made Start() run ONLY
+		// the (since removed) EVE reader handed EVE JSON to log-line detectors that
+		// need sshd text ("Failed password"). Returning ModeSuricata here made Start() run ONLY
 		// the EVE watcher, so sshd failures were never banned (lab2 v1.234.0:
 		// 721 failures in 30 min, 0 bans). With Suricata available, auto now runs
-		// hybrid: the journal watcher stays and the EVE watcher is added. An
+		// hybrid: the journal watcher stays (hybrid no longer adds an EVE watcher, v1.239). An
 		// explicit LOGIN_MODE=suricata is operator intent and is unchanged.
 		if m.suricataAvail {
 			return ModeHybrid
@@ -1926,86 +1918,6 @@ func (m *Module) triggerBan(action *detector.BanAction) {
 	}
 
 	m.bus.Publish(ev)
-}
-
-// runEVEWatcher watches Suricata EVE JSON log for auth failures
-func (m *Module) runEVEWatcher(ctx context.Context) {
-	var err error
-	m.eveFile, err = os.Open(DefaultEVEPath)
-	if err != nil {
-		m.status.RecordError(err)
-		return
-	}
-
-	// Seek to end of file
-	m.eveFile.Seek(0, io.SeekEnd)
-
-	m.eveReader = bufio.NewReader(m.eveFile)
-
-	ticker := time.NewTicker(constants.LoginmonEVEPollInterval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			m.processEVELines()
-		}
-	}
-}
-
-// EVEEvent represents a Suricata EVE JSON event
-type EVEEvent struct {
-	Timestamp string `json:"timestamp"`
-	EventType string `json:"event_type"`
-	SrcIP     string `json:"src_ip"`
-	DestIP    string `json:"dest_ip"`
-	SrcPort   int    `json:"src_port"`
-	DestPort  int    `json:"dest_port"`
-	Alert     *struct {
-		Action      string `json:"action"`
-		Category    string `json:"category"`
-		Signature   string `json:"signature"`
-		SignatureID int    `json:"signature_id"`
-	} `json:"alert,omitempty"`
-	SSH *struct {
-		Client string `json:"client"`
-		Server string `json:"server"`
-	} `json:"ssh,omitempty"`
-}
-
-// processEVELines processes new lines from EVE JSON log
-func (m *Module) processEVELines() {
-	for {
-		line, err := m.eveReader.ReadBytes('\n')
-		if err != nil {
-			return // No more lines
-		}
-
-		var event EVEEvent
-		if err := json.Unmarshal(line, &event); err != nil {
-			continue
-		}
-
-		// Look for authentication-related alerts
-		if event.Alert != nil {
-			category := strings.ToLower(event.Alert.Category)
-			signature := strings.ToLower(event.Alert.Signature)
-
-			// Check for auth failure patterns
-			if strings.Contains(category, "authentication") ||
-				strings.Contains(signature, "brute") ||
-				strings.Contains(signature, "failed") ||
-				strings.Contains(signature, "login") {
-
-				// v1.239 owner decision 2: Suricata EVE is excluded from the LoginMon
-				// detectors (EVE alerts carry client text such as the HTTP User-Agent).
-				// SourceEVE is accepted by no detector.
-				m.processLine(detector.SourceEVE, line)
-			}
-		}
-	}
 }
 
 // handleExternalLoginEvent handles login events from other sources
