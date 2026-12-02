@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/itcmsgr/nftban/internal/eventbus"
+	"github.com/itcmsgr/nftban/internal/loginmon/detector"
 )
 
 // newTestModule builds a Module with a live bus and fast (test) backoff so the
@@ -59,7 +60,7 @@ func TestFileWatcherRespawnsOnChildDeath_AndStopsClean(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	go m.runFileWatcher(ctx, "test", "/var/log/does-not-exist.log")
+	go m.runFileWatcher(ctx, "test", detector.SourceWebAccess, "/var/log/does-not-exist.log")
 
 	// Respawn proof: the supervisor must invoke the builder many times.
 	deadline := time.Now().Add(3 * time.Second)
@@ -107,7 +108,7 @@ func TestFileWatcherKillRealTailRespawns(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go m.runFileWatcher(ctx, "test", logPath) // default builder = real tail -F
+	go m.runFileWatcher(ctx, "test", detector.SourceWebAccess, logPath) // default builder = real tail -F
 
 	// Wait for the first child to register.
 	first := waitForLiveChild(t, m, nil, 3*time.Second)

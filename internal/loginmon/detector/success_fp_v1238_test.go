@@ -82,7 +82,7 @@ func replayScorer() *Scorer {
 func feed(t *testing.T, r *Registry, s *Scorer, lines ...string) (bans []*BanAction) {
 	t.Helper()
 	for _, l := range lines {
-		v, ok := r.Detect([]byte(l))
+		v, ok := detectAnySource(r, []byte(l))
 		if !ok {
 			continue
 		}
@@ -212,7 +212,7 @@ func TestSuccessLinesNeverScore(t *testing.T) {
 		t.Fatalf("expected the DA sample's success lines, found %d", da)
 	}
 	for _, l := range lines {
-		v, ok := r.Detect([]byte(l))
+		v, ok := detectAnySource(r, []byte(l))
 		if !ok || !v.Success || v.ScoreDelta != 0 {
 			t.Errorf("success line must be a Success verdict: ok=%v %+v\n  %s", ok, v, l)
 		}
@@ -229,7 +229,7 @@ func TestSuccessCannotBeForgedThroughAUsername(t *testing.T) {
 		"Apr 03 14:22:01 host dovecot: imap-login: Disconnected (auth failed, 1 attempts): user=<a-login: Login: user=<b>, rip=203.0.113.22>, method=PLAIN, rip=203.0.113.23",
 		"2026:04:04-13:00:00: '203.0.113.24' 1 failed login attempts. Account '' successful login to 'x'",
 	} {
-		if v, ok := r.Detect([]byte(l)); ok && v.Success {
+		if v, ok := detectAnySource(r, []byte(l)); ok && v.Success {
 			t.Errorf("forged success: %+v\n  %s", v, l)
 		}
 	}

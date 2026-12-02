@@ -107,11 +107,11 @@ func FuzzParseLogLine(f *testing.F) {
 	registry := detector.NewRegistry()
 
 	f.Fuzz(func(t *testing.T, input string) {
-		// The detector should never panic on any input
-		_, _ = registry.Detect([]byte(input))
-
-		// Also test DetectAll
-		_ = registry.DetectAll([]byte(input))
+		// The detectors should never panic on any input, from any source (v1.239:
+		// lines are routed per source; Registry.Detect/DetectAll were removed).
+		for src := detector.SourceJournal; src <= detector.SourceEVE; src++ {
+			_ = registry.DetectFrom(src, []byte(input))
+		}
 	})
 }
 

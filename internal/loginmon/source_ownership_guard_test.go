@@ -84,12 +84,13 @@ func TestSourceOwnershipGuard_FTPGlobsNoPureFTPdOrReject(t *testing.T) {
 
 // TestSourceOwnershipGuard_JournalFacilities pins the journal facility set the watcher
 // consumes. Any change feeds new input to the detector registry and must come with a
-// LOG_SOURCE_OWNERSHIP_DECLARATION. Expected: auth(4), authpriv(10), ftp(11, v1.180).
+// LOG_SOURCE_OWNERSHIP_DECLARATION. Expected: mail(2, v1.239: replaces the shared maillog
+// file watcher, declaration at journalAuthFacilities), auth(4), authpriv(10), ftp(11, v1.180).
 func TestSourceOwnershipGuard_JournalFacilities(t *testing.T) {
-	want := map[string]bool{"4": true, "10": true, "11": true}
+	want := map[string]bool{"2": true, "4": true, "10": true, "11": true}
 	if len(journalAuthFacilities) != len(want) {
 		t.Fatalf("journalAuthFacilities=%v, want exactly %v — a change here %s",
-			journalAuthFacilities, []string{"4", "10", "11"}, declRef)
+			journalAuthFacilities, []string{"2", "4", "10", "11"}, declRef)
 	}
 	for _, f := range journalAuthFacilities {
 		if !want[f] {

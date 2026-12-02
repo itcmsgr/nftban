@@ -77,24 +77,28 @@ func TestFTPDetector(t *testing.T) {
 			true, "2001:db8::b", "proftpd",
 		},
 		{
-			"proftpd login failed bracket-IP IPv4",
+			// v1.239 owner decision (fallbacks): this synthetic shape has no server-written
+			// session prefix "(<host>[<ip>])"; its trailing [ip] could be USER text, so the
+			// line is rejected as ambiguous (no verdict, never scored).
+			"proftpd login failed bracket-IP IPv4 (synthetic, no session prefix: ambiguous)",
 			`Jun 13 10:00:00 host proftpd[4321]: proftpd login failed for user bob [203.0.113.50]`,
-			true, "203.0.113.50", "proftpd",
+			false, "", "",
 		},
 		{
-			"proftpd login failed bracket-IP IPv6",
+			"proftpd login failed bracket-IP IPv6 (synthetic, no session prefix: ambiguous)",
 			`Jun 13 10:00:00 host proftpd[4321]: proftpd login failed for user bob [2001:db8::a]`,
-			true, "2001:db8::a", "proftpd",
+			false, "", "",
 		},
 		{
-			"proftpd authentication failed IPv4",
+			// v1.239: the generic "last from" fallback is removed (synthetic shape).
+			"proftpd authentication failed IPv4 (synthetic, generic from: ambiguous)",
 			`Jun 13 10:00:00 host proftpd[4321]: SECURITY VIOLATION: authentication failed from 203.0.113.99`,
-			true, "203.0.113.99", "proftpd",
+			false, "", "",
 		},
 		{
-			"proftpd authentication failed IPv6",
+			"proftpd authentication failed IPv6 (synthetic, generic from: ambiguous)",
 			`Jun 13 10:00:00 host proftpd[4321]: SECURITY VIOLATION: authentication failed from 2001:db8::c`,
-			true, "2001:db8::c", "proftpd",
+			false, "", "",
 		},
 
 		// --- NOT owned: non-auth FTP + unrelated lines (wrong-module prevention) ---
@@ -156,11 +160,13 @@ func TestFTPDetector(t *testing.T) {
 func TestFTPDetectorViaRegistry(t *testing.T) {
 	r := NewRegistry()
 	ftp := []byte(`Jun 13 10:00:00 host pure-ftpd: (?@203.0.113.7) [WARNING] Authentication failed for user [bob] [203.0.113.7]`)
-	if v, ok := r.Detect(ftp); !ok || v.Reason != ReasonFTPAuthFail {
+	if res := r.DetectFrom(SourceJournal, ftp); !res.Matched || res.Verdict.Reason != ReasonFTPAuthFail {
+		v, ok := res.Verdict, res.Matched
 		t.Errorf("pure-ftpd auth fail → reason=%d ok=%v, want ReasonFTPAuthFail", v.Reason, ok)
 	}
+	// v1.239: the same web line on its own source never reaches the FTP detector.
 	web := []byte(`203.0.113.30 - - [13/Jun/2026:10:00:00 +0000] "GET /index.html HTTP/1.1" 200 1500 "-" "x"`)
-	if v, ok := r.Detect(web); ok && v.Reason == ReasonFTPAuthFail {
+	if res := r.DetectFrom(SourceWebAccess, web); res.Matched && res.Verdict.Reason == ReasonFTPAuthFail {
 		t.Errorf("normal web access-log line must NOT be classified as FTP auth fail")
 	}
 }

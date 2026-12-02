@@ -36,48 +36,11 @@ import (
 )
 
 // PanelDetector detects control panel authentication failures
-type PanelDetector struct {
-	// DirectAdmin signals
-	sigDirectAdmin    []byte
-	sigFailedLogin    []byte
-	sigFailedLoginLow []byte // v1.48.0: DA format "'IP' N failed login attempts"
-	markerIP          []byte // "IP=" or "ip="
-
-	// cPanel signals
-	sigCPanel     []byte
-	sigCPHulk     []byte
-	markerIpLower []byte // "ip="
-
-	// Plesk signals
-	sigPlesk     []byte
-	sigPsaFailed []byte
-	sigPleskPanel []byte // v1.48.0: "[panel]" in panel.log
-	markerFromIP []byte  // v1.48.0: "from IP " (Plesk uses "from IP x.x.x.x")
-
-	// cPanel access_log signals
-	sigPostLogin []byte // v1.48.0: "POST /login/" for cPanel access_log 401
-
-	// Common
-	markerFrom []byte
-}
+type PanelDetector struct{}
 
 // NewPanelDetector creates a new panel detector
 func NewPanelDetector() *PanelDetector {
-	return &PanelDetector{
-		sigDirectAdmin:    []byte("directadmin"),
-		sigFailedLogin:    []byte("FAILED LOGIN"),
-		sigFailedLoginLow: []byte("failed login"),
-		markerIP:          []byte("IP="),
-		sigCPanel:         []byte("cpanel"),
-		sigCPHulk:         []byte("cphulkd"),
-		markerIpLower:     []byte("ip="),
-		sigPlesk:          []byte("plesk"),
-		sigPsaFailed:      []byte("sw-cp-server"),
-		sigPleskPanel:     []byte("[panel]"),
-		markerFromIP:      []byte("from IP "),
-		sigPostLogin:      []byte("POST /login/"),
-		markerFrom:        []byte("from "),
-	}
+	return &PanelDetector{}
 }
 
 // Name returns the detector identifier
@@ -85,39 +48,44 @@ func (d *PanelDetector) Name() string {
 	return "panel"
 }
 
-// Detect checks if a log line is a panel authentication failure
+var (
+	panelFailedLoginUpper = []byte("FAILED LOGIN")
+	panelFailedLoginLow   = []byte("failed login")
+	panelPleskAttempt     = []byte("Failed login attempt")
+	panelFromIP           = []byte("from IP ")
+	panelPostLogin        = []byte("POST /login/")
+)
+
+// accepts: each panel log is its own dedicated file.
+func (d *PanelDetector) accepts(src Source) bool {
+	return src == SourceDirectAdmin || src == SourcePleskPanel || src == SourceCPanelAccess
+}
+
+// Detect tries the line as a DirectAdmin, Plesk panel.log and cPanel access_log line
+// (diagnostics and tests).
 func (d *PanelDetector) Detect(line []byte) (Verdict, bool) {
-	lineLower := bytes.ToLower(line)
-
-	// Stage 1: DirectAdmin detection
-	// v1.48.0: Also detect DA's native log format "'IP' N failed login attempts"
-	// which does NOT contain "directadmin" keyword — triggered by "failed login"
-	if bytes.Contains(lineLower, d.sigDirectAdmin) || bytes.Contains(lineLower, d.sigFailedLoginLow) {
-		if v, ok := d.detectDirectAdmin(line); ok {
-			return v, true
+	for _, src := range []Source{SourceDirectAdmin, SourcePleskPanel, SourceCPanelAccess} {
+		if r := d.detectSource(src, line); r.Matched {
+			return r.Verdict, true
 		}
 	}
+	return Verdict{}, false
+}
 
-	// Stage 2: cPanel detection (including cPHulk + access_log 401)
-	// v1.48.0: Also trigger on "POST /login/" for access_log format
-	if bytes.Contains(lineLower, d.sigCPanel) || bytes.Contains(lineLower, d.sigCPHulk) ||
-		bytes.Contains(line, d.sigPostLogin) {
-		if v, ok := d.detectCPanel(line, lineLower); ok {
-			return v, true
+func (d *PanelDetector) detectSource(src Source, line []byte) Result {
+	switch src {
+	case SourceDirectAdmin:
+		if r := d.detectDirectAdmin(line); r.Matched || r.Reject != RejectNone {
+			return r
 		}
+		// v1.238: DirectAdmin confirmed success, after every failure check.
+		return fromBool(d.detectDASuccess(line))
+	case SourcePleskPanel:
+		return d.detectPlesk(line)
+	case SourceCPanelAccess:
+		return d.detectCPanel(line)
 	}
-
-	// Stage 3: Plesk detection
-	// v1.48.0: Also trigger on "[panel]" — Plesk panel.log uses this, not "plesk"
-	if bytes.Contains(lineLower, d.sigPlesk) || bytes.Contains(lineLower, d.sigPsaFailed) ||
-		bytes.Contains(line, d.sigPleskPanel) {
-		if v, ok := d.detectPlesk(line, lineLower); ok {
-			return v, true
-		}
-	}
-
-	// Stage 4 (v1.238): DirectAdmin confirmed success, after every failure stage.
-	return d.detectDASuccess(line)
+	return Result{}
 }
 
 // detectDASuccess reports DA's native "<date>: '<ip>' successful login to '<user>'" as a
@@ -139,295 +107,110 @@ func (d *PanelDetector) detectDASuccess(line []byte) (Verdict, bool) {
 	return Verdict{IP: addr, Reason: ReasonDirectAdminLogin, Service: "directadmin", Success: true}, true
 }
 
-// detectDirectAdmin handles DirectAdmin login failures
-// Supports two formats:
-//   - Legacy/syslog: "directadmin: FAILED LOGIN ... IP=<ip>"
-//   - Native DA log: "'<ip>' N failed login attempts. Account '<user>'"
-func (d *PanelDetector) detectDirectAdmin(line []byte) (Verdict, bool) {
-	lineLower := bytes.ToLower(line)
-
-	// v1.48.0: Try native DA log format first: "'IP' N failed login attempts"
-	if bytes.Contains(lineLower, d.sigFailedLoginLow) {
-		if v, ok := d.detectDANativeFormat(line); ok {
-			return v, true
-		}
+// daMessage returns DA's message: the line itself when it starts with the quoted IP, else
+// the text after the "<date>: " header.
+func daMessage(line []byte) []byte {
+	if len(line) > 0 && line[0] == '\'' {
+		return line
 	}
-
-	// Legacy format: "FAILED LOGIN ... IP=<ip>"
-	if !bytes.Contains(line, d.sigFailedLogin) {
-		return Verdict{}, false
+	if _, m, ok := messageAfterTag(line); ok {
+		return m
 	}
-
-	// Find "IP=" marker (case-sensitive first, then insensitive)
-	ipIdx := bytes.Index(line, d.markerIP)
-	if ipIdx == -1 {
-		ipIdx = bytes.Index(bytes.ToLower(line), d.markerIpLower)
-		if ipIdx == -1 {
-			return Verdict{}, false
-		}
-	}
-
-	// Extract IP after "IP="
-	ipStart := ipIdx + 3 // len("IP=")
-	// Bounds check: ensure ipStart is within line
-	if ipStart >= len(line) {
-		return Verdict{}, false
-	}
-	ipEnd := bytes.IndexAny(line[ipStart:], " \n\r\t,;")
-	if ipEnd == -1 {
-		ipEnd = len(line) - ipStart
-	}
-	// Bounds check: ensure we have valid slice
-	if ipEnd <= 0 || ipStart+ipEnd > len(line) {
-		return Verdict{}, false
-	}
-
-	ipBytes := line[ipStart : ipStart+ipEnd]
-	addr, err := netip.ParseAddr(string(ipBytes))
-	if err != nil {
-		return Verdict{}, false
-	}
-
-	return Verdict{
-		IP:         addr,
-		Reason:     ReasonDirectAdminLogin,
-		ScoreDelta: 20,
-		Service:    "directadmin",
-	}, true
+	return nil
 }
 
-// detectDANativeFormat handles DA's native login.log format:
-// "'192.0.2.122' 1 failed login attempts. Account 'admin'"
-func (d *PanelDetector) detectDANativeFormat(line []byte) (Verdict, bool) {
-	// Look for pattern: '<ip>' ... failed login
-	// Find first single quote
-	qStart := bytes.IndexByte(line, '\'')
-	if qStart == -1 {
-		return Verdict{}, false
+// detectDirectAdmin handles DirectAdmin login failures (own log files only):
+//   - native: "<date>: '<ip>' N failed login attempts. Account '<user>'" — the peer is the
+//     quoted IP that STARTS the message; the account name comes later;
+//   - legacy: "... FAILED LOGIN ... IP=<ip>" (format UNVERIFIED on a live host) — used only
+//     when the line carries exactly ONE "ip=" (any case); otherwise ambiguous.
+func (d *PanelDetector) detectDirectAdmin(line []byte) Result {
+	low := bytes.ToLower(line)
+	if !bytes.Contains(low, panelFailedLoginLow) {
+		return Result{}
 	}
-	// Find closing quote
-	rest := line[qStart+1:]
-	qEnd := bytes.IndexByte(rest, '\'')
-	if qEnd == -1 || qEnd == 0 {
-		return Verdict{}, false
-	}
-
-	ipBytes := rest[:qEnd]
-	addr, err := netip.ParseAddr(string(ipBytes))
-	if err != nil {
-		return Verdict{}, false
-	}
-
-	// Extract username from "Account '<user>'" if present
-	user := ""
-	accountMarker := []byte("Account '")
-	if idx := bytes.Index(line, accountMarker); idx != -1 {
-		uStart := idx + len(accountMarker)
-		if uStart < len(line) {
-			uEnd := bytes.IndexByte(line[uStart:], '\'')
-			if uEnd > 0 {
-				user = string(line[uStart : uStart+uEnd])
+	if msg := daMessage(line); len(msg) > 1 && msg[0] == '\'' {
+		q := bytes.IndexByte(msg[1:], '\'')
+		if q > 0 {
+			if addr, ok := parsePeer(msg[1 : 1+q]); ok {
+				user := ""
+				if idx := bytes.Index(msg, []byte("Account '")); idx != -1 {
+					u := msg[idx+len("Account '"):]
+					if e := bytes.IndexByte(u, '\''); e > 0 {
+						user = string(u[:e])
+					}
+				}
+				return matched(Verdict{IP: addr, Reason: ReasonDirectAdminLogin, ScoreDelta: 20, User: user, Service: "directadmin"})
 			}
 		}
+		return rejected(RejectAmbiguousPeer)
 	}
-
-	return Verdict{
-		IP:         addr,
-		Reason:     ReasonDirectAdminLogin,
-		ScoreDelta: 20,
-		User:       user,
-		Service:    "directadmin",
-	}, true
+	if !bytes.Contains(line, panelFailedLoginUpper) {
+		return rejected(RejectAmbiguousPeer)
+	}
+	if bytes.Count(low, []byte("ip=")) != 1 {
+		return rejected(RejectAmbiguousPeer)
+	}
+	ipIdx := indexFoldASCII(line, []byte("ip=")) // INDEX_SOURCE == SLICE_SOURCE (see marker.go)
+	ipb := line[ipIdx+len("ip="):]
+	if end := bytes.IndexAny(ipb, " \n\r\t,;"); end >= 0 {
+		ipb = ipb[:end]
+	}
+	addr, ok := parsePeer(ipb)
+	if !ok {
+		return rejected(RejectAmbiguousPeer)
+	}
+	return matched(Verdict{IP: addr, Reason: ReasonDirectAdminLogin, ScoreDelta: 20, Service: "directadmin"})
 }
 
-// detectCPanel handles cPanel/WHM and cPHulk login failures
-// Supports:
-//   - Legacy: "FAILED LOGIN user=admin ip=1.2.3.4"
-//   - access_log: "IP - user [date] "POST /login/?login_only=1" 401"
-func (d *PanelDetector) detectCPanel(line, lineLower []byte) (Verdict, bool) {
-	// v1.48.0: Try access_log 401 format first: "IP - user [...] POST /login/ ... 401"
-	if bytes.Contains(line, d.sigPostLogin) && bytes.Contains(line, []byte(" 401 ")) {
-		// IP is at start of line, ends at first space
-		spIdx := bytes.IndexByte(line, ' ')
-		if spIdx > 0 {
-			if addr, err := netip.ParseAddr(string(line[:spIdx])); err == nil {
-				return Verdict{
-					IP:         addr,
-					Reason:     ReasonCPanelLogin,
-					ScoreDelta: 20,
-					Service:    "cpanel",
-				}, true
-			}
+// detectCPanel handles the cPanel access_log failure "IP - user [date] "POST /login/..." 401".
+// The peer is the first field (written by cpsrvd). v1.239: the legacy "ip=" and "from "
+// branches are removed; on this file they read client text.
+func (d *PanelDetector) detectCPanel(line []byte) Result {
+	if !bytes.Contains(line, panelPostLogin) || !bytes.Contains(line, []byte(" 401 ")) {
+		return Result{}
+	}
+	if sp := bytes.IndexByte(line, ' '); sp > 0 {
+		if addr, ok := parsePeer(line[:sp]); ok {
+			return matched(Verdict{IP: addr, Reason: ReasonCPanelLogin, ScoreDelta: 20, Service: "cpanel"})
 		}
 	}
-
-	// Must contain failure indicator for legacy formats
-	hasFailure := bytes.Contains(lineLower, []byte("failed")) ||
-		bytes.Contains(lineLower, []byte("invalid")) ||
-		bytes.Contains(lineLower, []byte("blocked"))
-
-	if !hasFailure {
-		return Verdict{}, false
-	}
-
-	// Try "ip=" marker
-	ipIdx := indexFoldASCII(line, d.markerIpLower)  // INDEX_SOURCE == SLICE_SOURCE (see marker.go)
-	if ipIdx != -1 {
-		ipStart := ipIdx + 3
-		// Bounds check: ensure ipStart is within line
-		if ipStart >= len(line) {
-			return Verdict{}, false
-		}
-		ipEnd := bytes.IndexAny(line[ipStart:], " \n\r\t,;\"'")
-		if ipEnd == -1 {
-			ipEnd = len(line) - ipStart
-		}
-		// Bounds check: ensure we have valid slice
-		if ipEnd <= 0 || ipStart+ipEnd > len(line) {
-			return Verdict{}, false
-		}
-
-		ipBytes := line[ipStart : ipStart+ipEnd]
-		if addr, err := netip.ParseAddr(string(ipBytes)); err == nil {
-			return Verdict{
-				IP:         addr,
-				Reason:     ReasonCPanelLogin,
-				ScoreDelta: 20,
-				Service:    "cpanel",
-			}, true
-		}
-	}
-
-	// Try "from " marker
-	fromIdx := lastIndexFoldASCII(line, d.markerFrom)  // INDEX_SOURCE == SLICE_SOURCE (see marker.go)
-	if fromIdx != -1 {
-		ipStart := fromIdx + len(d.markerFrom)
-		// Bounds check: ensure ipStart is within line
-		if ipStart >= len(line) {
-			return Verdict{}, false
-		}
-		ipEnd := bytes.IndexAny(line[ipStart:], " \n\r\t,;\"'[]")
-		if ipEnd == -1 {
-			ipEnd = len(line) - ipStart
-		}
-		// Bounds check: ensure we have valid slice
-		if ipEnd <= 0 || ipStart+ipEnd > len(line) {
-			return Verdict{}, false
-		}
-
-		ipBytes := line[ipStart : ipStart+ipEnd]
-		if addr, err := netip.ParseAddr(string(ipBytes)); err == nil {
-			return Verdict{
-				IP:         addr,
-				Reason:     ReasonCPanelLogin,
-				ScoreDelta: 20,
-				Service:    "cpanel",
-			}, true
-		}
-	}
-
-	return Verdict{}, false
+	return rejected(RejectAmbiguousPeer)
 }
 
-// detectPlesk handles Plesk authentication failures
-// Real format: "[Action Log] Failed login attempt with login 'user' from IP 192.0.2.122"
-func (d *PanelDetector) detectPlesk(line, lineLower []byte) (Verdict, bool) {
-	// Must contain failure indicator
-	hasFailure := bytes.Contains(lineLower, []byte("failed")) ||
+// detectPlesk handles Plesk panel.log failures:
+// "[date] pid:id ERR [panel] [Action Log] Failed login attempt with login '<u>' from IP <ip>".
+// The peer is the "from IP <ip>" that ENDS the line (the login comes before it). v1.239: the
+// generic " from " and last-"[ip]" fallbacks are removed. A "Failed login attempt" line
+// without that ending is ambiguous.
+func (d *PanelDetector) detectPlesk(line []byte) Result {
+	low := bytes.ToLower(line)
+	hasFailure := bytes.Contains(low, []byte("failed")) ||
 		// v1.238: not bare "authentication" (an "Authentication succeeded" line would have
 		// scored as a failure); only an explicit authentication failure phrase.
-		bytes.Contains(lineLower, []byte("authentication failed")) ||
-		bytes.Contains(lineLower, []byte("authentication failure")) ||
-		bytes.Contains(lineLower, []byte("invalid")) ||
-		bytes.Contains(lineLower, []byte("incorrect"))
-
+		bytes.Contains(low, []byte("authentication failed")) ||
+		bytes.Contains(low, []byte("authentication failure")) ||
+		bytes.Contains(low, []byte("invalid")) ||
+		bytes.Contains(low, []byte("incorrect"))
 	if !hasFailure {
-		return Verdict{}, false
+		return Result{}
 	}
-
-	// v1.48.0: Try "from IP " marker first (Plesk panel.log real format)
-	fromIPIdx := bytes.LastIndex(line, d.markerFromIP)
-	if fromIPIdx != -1 {
-		ipStart := fromIPIdx + len(d.markerFromIP)
-		if ipStart < len(line) {
-			ipEnd := bytes.IndexAny(line[ipStart:], " \n\r\t,;\"'[]")
-			if ipEnd == -1 {
-				ipEnd = len(line) - ipStart
-			}
-			if ipEnd > 0 && ipStart+ipEnd <= len(line) {
-				ipBytes := line[ipStart : ipStart+ipEnd]
-				if addr, err := netip.ParseAddr(string(ipBytes)); err == nil {
-					// Extract username from "login 'user'" if present
-					user := ""
-					loginMarker := []byte("login '")
-					if idx := bytes.Index(line, loginMarker); idx != -1 {
-						uStart := idx + len(loginMarker)
-						if uStart < len(line) {
-							uEnd := bytes.IndexByte(line[uStart:], '\'')
-							if uEnd > 0 {
-								user = string(line[uStart : uStart+uEnd])
-							}
-						}
-					}
-					return Verdict{
-						IP:         addr,
-						Reason:     ReasonPleskLogin,
-						ScoreDelta: 20,
-						User:       user,
-						Service:    "plesk",
-					}, true
+	t := bytes.TrimRight(line, " \r\n")
+	fi := bytes.LastIndex(t, panelFromIP)
+	if fi >= 0 {
+		if addr, ok := parsePeer(t[fi+len(panelFromIP):]); ok {
+			user := ""
+			if idx := bytes.Index(t, []byte("login '")); idx != -1 {
+				u := t[idx+len("login '"):]
+				if e := bytes.IndexByte(u, '\''); e > 0 {
+					user = string(u[:e])
 				}
 			}
+			return matched(Verdict{IP: addr, Reason: ReasonPleskLogin, ScoreDelta: 20, User: user, Service: "plesk"})
 		}
 	}
-
-	// Try "from " marker (generic)
-	fromIdx := lastIndexFoldASCII(line, d.markerFrom)  // INDEX_SOURCE == SLICE_SOURCE (see marker.go)
-	if fromIdx != -1 {
-		ipStart := fromIdx + len(d.markerFrom)
-		// Bounds check: ensure ipStart is within line
-		if ipStart >= len(line) {
-			return Verdict{}, false
-		}
-		ipEnd := bytes.IndexAny(line[ipStart:], " \n\r\t,;\"'[]")
-		if ipEnd == -1 {
-			ipEnd = len(line) - ipStart
-		}
-		// Bounds check: ensure we have valid slice
-		if ipEnd <= 0 || ipStart+ipEnd > len(line) {
-			return Verdict{}, false
-		}
-
-		ipBytes := line[ipStart : ipStart+ipEnd]
-		if addr, err := netip.ParseAddr(string(ipBytes)); err == nil {
-			return Verdict{
-				IP:         addr,
-				Reason:     ReasonPleskLogin,
-				ScoreDelta: 20,
-				Service:    "plesk",
-			}, true
-		}
+	if bytes.Contains(line, panelPleskAttempt) {
+		return rejected(RejectAmbiguousPeer)
 	}
-
-	// Try bracket IP [x.x.x.x]
-	for i := len(line) - 1; i >= 0; i-- {
-		if line[i] == ']' {
-			for j := i - 1; j >= 0; j-- {
-				if line[j] == '[' {
-					ipBytes := line[j+1 : i]
-					if addr, err := netip.ParseAddr(string(ipBytes)); err == nil {
-						return Verdict{
-							IP:         addr,
-							Reason:     ReasonPleskLogin,
-							ScoreDelta: 20,
-							Service:    "plesk",
-						}, true
-					}
-					break
-				}
-			}
-		}
-	}
-
-	return Verdict{}, false
+	return Result{}
 }

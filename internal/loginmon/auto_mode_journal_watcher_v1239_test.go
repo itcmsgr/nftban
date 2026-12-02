@@ -72,9 +72,10 @@ func TestAutoWithSuricata_JournalWatcherBansSSHFailures(t *testing.T) {
 	var journalSpawns int64
 	m.newJournalCmd = func(ctx context.Context) *exec.Cmd {
 		atomic.AddInt64(&journalSpawns, 1)
-		// short-iso journal lines; 192.0.2.10 = RFC 5737 documentation address.
+		// journalctl -o json entries (v1.239 reader) with the trusted fields of a real
+		// sshd entry; 192.0.2.10 = RFC 5737 documentation address.
 		script := `i=0; while [ $i -lt 30 ]; do ` +
-			`printf '2026-11-30T10:00:00+0000 lab sshd[4242]: Failed password for root from 192.0.2.10 port 50000 ssh2\n'; ` +
+			`printf '%s\n' '{"MESSAGE":"Failed password for root from 192.0.2.10 port 50000 ssh2","SYSLOG_IDENTIFIER":"sshd","_PID":"4242","_UID":"0","_EXE":"/usr/sbin/sshd","_SYSTEMD_UNIT":"ssh.service"}'; ` +
 			`i=$((i+1)); done; exec sleep 30`
 		return exec.CommandContext(ctx, "sh", "-c", script)
 	}

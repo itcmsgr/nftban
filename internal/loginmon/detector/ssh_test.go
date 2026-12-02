@@ -237,9 +237,10 @@ func TestRegistry(t *testing.T) {
 
 	// Test detection through registry
 	line := []byte("Jan 12 10:15:30 server sshd[12345]: Failed password for admin from 192.168.1.100 port 52342 ssh2")
-	v, ok := r.Detect(line)
+	res := r.DetectFrom(SourceJournal, line)
+	v, ok := res.Verdict, res.Matched
 	if !ok {
-		t.Error("Registry.Detect() should match SSH failed password")
+		t.Error("Registry.DetectFrom(journal) should match SSH failed password")
 		return
 	}
 	if v.Service != "ssh" {
@@ -274,7 +275,7 @@ func BenchmarkRegistry_Detect(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		r.Detect(line)
+		r.DetectFrom(SourceJournal, line)
 	}
 }
 
@@ -311,11 +312,15 @@ func TestSSHDetector_IPv4MappedIPv6(t *testing.T) {
 // on "publickey" would also fire on "Accepted publickey ...", turning every
 // successful key login into a ban.
 //
-// Non-vacuity: every case is replayed twice - bare, and with a full syslog
-// prefix - and both replays must return the same verdict. The hasSshd prefilter
-// is commented out (ssh.go), so the prefix must not change the outcome.
+// Non-vacuity: every case is replayed with a full syslog prefix and as the v1.239
+// journal rendering ("sshd-session[pid]: <msg>"); both must return the same verdict.
+// v1.239: the sshd program tag is REQUIRED, so the bare message is an untagged auth
+// line (no verdict).
 
 const sshSyslogPrefix = "Sep  6 11:02:13 host sshd[28340]: "
+
+// sshJournalPrefix is how the v1.239 journal watcher renders an entry (lab4 Rocky 9.8 tag).
+const sshJournalPrefix = "sshd-session[744311]: "
 
 func TestSSHDetector_ModernOpenSSHCorpus(t *testing.T) {
 	d := NewSSHDetector()
@@ -403,12 +408,17 @@ func TestSSHDetector_ModernOpenSSHCorpus(t *testing.T) {
 	}
 
 	for _, tt := range match {
+		// v1.239: an sshd line must carry an sshd program tag. The bare message (no tag) is
+		// no longer a verdict; it is an untagged auth line (counted, never scored).
+		if r := d.detectSource(SourceJournal, []byte(tt.line)); r.Matched || r.Reject != RejectUntagged {
+			t.Errorf("%s: bare untagged line = %+v, want RejectUntagged", tt.name, r)
+		}
 		for _, arm := range []struct {
 			suffix string
 			line   string
 		}{
-			{"", tt.line},
 			{"/with-syslog-prefix", sshSyslogPrefix + tt.line},
+			{"/journal-sshd-session", sshJournalPrefix + tt.line},
 		} {
 			t.Run(tt.name+arm.suffix, func(t *testing.T) {
 				v, ok := d.Detect([]byte(arm.line))
@@ -473,6 +483,7 @@ func TestSSHDetector_ModernOpenSSHCorpus(t *testing.T) {
 		}{
 			{"", tt.line},
 			{"/with-syslog-prefix", sshSyslogPrefix + tt.line},
+			{"/journal-sshd-session", sshJournalPrefix + tt.line},
 		} {
 			t.Run("nomatch/"+tt.name+arm.suffix, func(t *testing.T) {
 				v, ok := d.Detect([]byte(arm.line))
@@ -498,11 +509,17 @@ func TestSSHDetector_NonVacuity(t *testing.T) {
 
 	bare := "Connection closed by authenticating user root 127.0.0.1 port 6536 [preauth]"
 	prefixed := sshSyslogPrefix + bare
+	journal := sshJournalPrefix + bare
 
-	vb, okb := d.Detect([]byte(bare))
+	// v1.239: the bare line has no sshd tag → untagged (never a verdict); the syslog and
+	// journal renderings must agree.
+	if _, ok := d.Detect([]byte(bare)); ok {
+		t.Fatalf("bare untagged line must not be a verdict")
+	}
+	vb, okb := d.Detect([]byte(journal))
 	vp, okp := d.Detect([]byte(prefixed))
 	if !okb || !okp {
-		t.Fatalf("both replays must match: bare=%v prefixed=%v", okb, okp)
+		t.Fatalf("both replays must match: journal=%v prefixed=%v", okb, okp)
 	}
 	if vb.IP != vp.IP || vb.Reason != vp.Reason || vb.User != vp.User || vb.ScoreDelta != vp.ScoreDelta {
 		t.Errorf("prefixed replay differs: bare=%+v prefixed=%+v", vb, vp)

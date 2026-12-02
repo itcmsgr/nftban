@@ -8,32 +8,37 @@
 //
 // meta:name="ssh_detector"
 // meta:type="package"
-// meta:version="1.0.0"
+// meta:version="1.239.0"
 // meta:package="detector"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-01-12"
 // meta:description="Signal-based SSH authentication failure detection"
 //
-// Detection Patterns (from production Bash patterns):
-// - "Failed password for <user> from <ip>"
-// - "Failed password for invalid user <user> from <ip>"
-// - "Invalid user <user> from <ip>"
-// - "Disconnected from <ip> ... preauth"
-// - "Too many authentication failures for <user> from <ip>"
+// Detection Patterns (message after an sshd / sshd-session / sshd-auth tag):
+// - "Failed password for [invalid user ]<user> from <ip> port <n> ssh2"
+// - "Invalid user <user> from <ip> port <n>"
+// - "Disconnected from [authenticating user <user> |invalid user <user> ]<ip> port <n> [preauth]"
+// - "Too many authentication failures for <user> from <ip> port <n> ssh2"
 // - "Connection closed by authenticating user <user> <ip> port <n> [preauth]"
-// - "Disconnecting authenticating user <user> <ip> port <n>: Too many ... [preauth]"
-// - "error: maximum authentication attempts exceeded for <user> from <ip> ..."
+// - "Disconnecting authenticating|invalid user <user> <ip> port <n>: Too many authentication failures [preauth]"
+// - "error: maximum authentication attempts exceeded for <user> from <ip> port <n> ssh2 [preauth]"
+//
+// v1.239 attribution rule (BUG-LOGINMON-SSH-INVALID-USER-IP-FROM-FIRST-FROM-USERNAME-SPOOF,
+// BUG-LOGINMON-SSH-PREAUTH-INVALID-USER-LINE-MISSED-ROCKY-SSHD-SESSION):
+//   - the line must carry an sshd program tag (sshd, sshd-session, sshd-auth);
+//   - the failure phrase must START the message (the client-chosen username comes later);
+//   - the peer is the token right before the LAST " port <digits>", and only a server
+//     suffix may follow the digits (end, " ssh2", " [preauth]", " ssh2 [preauth]",
+//     ": Too many authentication failures [preauth]"). For the "from" forms the token
+//     must also follow " from ". The username is printed before the peer, so it can no
+//     longer choose the address. A recognised failure without such a peer is rejected
+//     as ambiguous (no verdict, never scored).
 //
 // Safety rule: the detector matches the FAILURE SIGNAL, never the authentication
 // METHOD NAME. Matching "publickey" would also match
 // "Accepted publickey for root from <ip> ..." and turn a successful key login
 // into a ban. The "authenticating user" phrase is emitted by sshd only while
 // authentication is still in progress, so it cannot appear on a success line.
-//
-// Performance:
-// - bytes.Contains prefilter skips 99%+ of lines instantly
-// - Zero-copy []byte slicing for IP extraction
-// - netip.ParseAddr for validated IPv4/IPv6 parsing
 //
 // meta:inventory.files="ssh.go"
 // meta:inventory.binaries=""
@@ -52,42 +57,11 @@ import (
 )
 
 // SSHDetector detects SSH authentication failures
-type SSHDetector struct {
-	// Prefilter signals (cheap checks)
-	sigFailed     []byte // "Failed password"
-	sigInvalid    []byte // "Invalid user"
-	sigDisconnect []byte // "Disconnected from"
-	sigTooMany    []byte // "Too many authentication"
-	sigMaxAuth    []byte // "maximum authentication attempts exceeded"
-	sigAuthUser   []byte // "authenticating user " (preauth-only phrase)
-	sigSshd       []byte // "sshd"
+type SSHDetector struct{}
 
-	// Extraction markers
-	markerFrom    []byte // "from "
-	markerPort    []byte // " port"
-	markerFor     []byte // "for "
-	markerPreauth []byte // "preauth"
-	markerRoot    []byte // "root"
-	markerInvalid []byte // "invalid user "
-}
-
-// NewSSHDetector creates a new SSH detector with precomputed signals
+// NewSSHDetector creates a new SSH detector
 func NewSSHDetector() *SSHDetector {
-	return &SSHDetector{
-		sigFailed:     []byte("Failed password"),
-		sigInvalid:    []byte("Invalid user"),
-		sigDisconnect: []byte("Disconnected from"),
-		sigTooMany:    []byte("Too many authentication"),
-		sigMaxAuth:    []byte("maximum authentication attempts exceeded"),
-		sigAuthUser:   []byte("authenticating user "),
-		sigSshd:       []byte("sshd"),
-		markerFrom:    []byte("from "),
-		markerPort:    []byte(" port"),
-		markerFor:     []byte("for "),
-		markerPreauth: []byte("preauth"),
-		markerRoot:    []byte("root"),
-		markerInvalid: []byte("invalid user "),
-	}
+	return &SSHDetector{}
 }
 
 // Name returns the detector identifier
@@ -95,61 +69,180 @@ func (d *SSHDetector) Name() string {
 	return "ssh"
 }
 
-// Detect checks if a log line is an SSH authentication failure
-func (d *SSHDetector) Detect(line []byte) (Verdict, bool) {
-	// Stage 0: Quick check for sshd (optional but helps on mixed logs)
-	// Skip this check if using journalctl with -u sshd filter
-	// hasSshd := bytes.Contains(line, d.sigSshd)
-
-	// Stage 1: Check for "Failed password" signal
-	if bytes.Contains(line, d.sigFailed) {
-		return d.detectFailedPassword(line)
-	}
-
-	// Stage 2: Check for "Invalid user" signal
-	if bytes.Contains(line, d.sigInvalid) {
-		return d.detectInvalidUser(line)
-	}
-
-	// Stage 3: Check for "Disconnected from ... preauth" signal
-	if bytes.Contains(line, d.sigDisconnect) && bytes.Contains(line, d.markerPreauth) {
-		return d.detectPreauth(line)
-	}
-
-	// Stage 4: Check for "maximum authentication attempts exceeded" signal
-	// OpenSSH 8.x/9.x: "error: maximum authentication attempts exceeded for
-	// root from <ip> port <n> ssh2 [preauth]" - emitted for publickey brute
-	// force against a VALID account, where "Failed password" never appears.
-	if bytes.Contains(line, d.sigMaxAuth) {
-		return d.detectMaxAuthAttempts(line)
-	}
-
-	// Stage 5: Check for "Too many authentication" signal
-	if bytes.Contains(line, d.sigTooMany) {
-		return d.detectTooMany(line)
-	}
-
-	// Stage 6: Check for the preauth-only "authenticating user" phrase
-	// "Connection closed by authenticating user root <ip> port <n> [preauth]"
-	// sshd emits "authenticating user" only while authentication is still in
-	// progress; a completed login logs "user <name>" without it. The [preauth]
-	// marker is required as a second, independent proof of failure context.
-	if bytes.Contains(line, d.sigAuthUser) && bytes.Contains(line, d.markerPreauth) {
-		return d.detectAuthUserPreauth(line, ReasonSSHPreauth, 20)
-	}
-
-	// Stage 7 (v1.238): confirmed success, checked only after every failure stage.
-	return d.detectAccepted(line)
+// sshForm describes one sshd failure message shape.
+type sshForm struct {
+	phrase   []byte // must start the message
+	fromForm bool   // peer is written as "from <ip>"
+	preauth  bool   // message must end with "[preauth]" (else it is not a failure)
+	reason   uint16
+	score    int16
 }
 
-// detectAccepted reports "sshd[pid]: Accepted <method> for <user> from <ip> port <n> ..." as
-// a Success verdict. The message must START with "Accepted " right after an sshd tag
-// (sshd or sshd-session); a username containing "Accepted ..." can only appear later in a
-// line and never at that position.
-func (d *SSHDetector) detectAccepted(line []byte) (Verdict, bool) {
-	tag, msg, ok := messageAfterTag(line)
-	if !ok || !bytes.Contains(tag, d.sigSshd) || !bytes.HasSuffix(tag, []byte("]")) ||
-		!bytes.HasPrefix(msg, []byte("Accepted ")) {
+var sshForms = []sshForm{
+	{phrase: []byte("Failed password for "), fromForm: true, reason: ReasonSSHFailedPassword, score: 10},
+	{phrase: []byte("Invalid user "), fromForm: true, reason: ReasonSSHInvalidUser, score: 15},
+	{phrase: []byte("Disconnected from "), preauth: true, reason: ReasonSSHPreauth, score: 20},
+	{phrase: []byte("error: maximum authentication attempts exceeded for "), fromForm: true, reason: ReasonSSHTooManyFailures, score: 30},
+	{phrase: []byte("Too many authentication failures for "), fromForm: true, reason: ReasonSSHTooManyFailures, score: 30},
+	{phrase: []byte("Disconnecting authenticating user "), reason: ReasonSSHTooManyFailures, score: 30},
+	{phrase: []byte("Disconnecting invalid user "), reason: ReasonSSHTooManyFailures, score: 30},
+	{phrase: []byte("Connection closed by authenticating user "), preauth: true, reason: ReasonSSHPreauth, score: 20},
+	{phrase: []byte("Connection reset by authenticating user "), preauth: true, reason: ReasonSSHPreauth, score: 20},
+}
+
+var (
+	sshSuffixPreauth  = []byte("[preauth]")
+	sshTooManySuffix  = []byte(": Too many authentication failures")
+	sshInvalidUserPfx = []byte("invalid user ")
+	sshAuthUserPfx    = []byte("authenticating user ")
+)
+
+// isSSHProgram reports whether a syslog program name is sshd's (OpenSSH < 9.8 "sshd",
+// 9.8+ "sshd-session", 10.x "sshd-auth").
+func isSSHProgram(p []byte) bool {
+	return bytes.Equal(p, []byte("sshd")) || bytes.HasPrefix(p, []byte("sshd-"))
+}
+
+// classifySSH returns the failure form whose phrase starts msg, or nil.
+func classifySSH(msg []byte) *sshForm {
+	for i := range sshForms {
+		f := &sshForms[i]
+		if !bytes.HasPrefix(msg, f.phrase) {
+			continue
+		}
+		if f.preauth && !bytes.HasSuffix(msg, sshSuffixPreauth) {
+			return nil // e.g. post-auth "Disconnected from user root <ip> port <n>"
+		}
+		return f
+	}
+	return nil
+}
+
+// sshServerSuffix reports whether s (what follows " port <digits>") is a suffix sshd writes.
+func sshServerSuffix(s []byte) bool {
+	s = bytes.TrimSuffix(s, []byte(" [preauth]"))
+	s = bytes.TrimSuffix(s, []byte(" ssh2"))
+	return len(s) == 0 || bytes.Equal(s, sshTooManySuffix)
+}
+
+// sshPeer returns the server-written peer of an sshd failure message and the offset where
+// its token starts. The token is the one right before the LAST " port <digits>" that is
+// followed only by a server suffix; for fromForm it must follow " from ". Legacy sshd without
+// a port field ("Invalid user u from <ip>") is accepted only when the address after the last
+// " from " ends the message.
+func sshPeer(msg []byte, fromForm bool) (netip.Addr, int, bool) {
+	if pi := bytes.LastIndex(msg, []byte(" port ")); pi >= 0 {
+		j := pi + len(" port ")
+		k := j
+		for k < len(msg) && msg[k] >= '0' && msg[k] <= '9' {
+			k++
+		}
+		if k > j && sshServerSuffix(msg[k:]) {
+			head := msg[:pi]
+			sp := bytes.LastIndexByte(head, ' ')
+			if sp < 0 {
+				return netip.Addr{}, 0, false
+			}
+			if fromForm && !bytes.HasSuffix(head[:sp], []byte(" from")) {
+				return netip.Addr{}, 0, false
+			}
+			a, ok := parsePeer(head[sp+1:])
+			return a, sp + 1, ok
+		}
+	}
+	if fromForm {
+		if fi := bytes.LastIndex(msg, []byte(" from ")); fi >= 0 {
+			tok := msg[fi+len(" from "):]
+			if bytes.IndexByte(tok, ' ') < 0 {
+				a, ok := parsePeer(tok)
+				return a, fi + len(" from "), ok
+			}
+		}
+	}
+	return netip.Addr{}, 0, false
+}
+
+// accepts: sshd lines come only from the journal (facility auth/authpriv).
+func (d *SSHDetector) accepts(src Source) bool { return src == SourceJournal }
+
+// Detect parses a syslog-tagged sshd line (diagnostics and tests).
+func (d *SSHDetector) Detect(line []byte) (Verdict, bool) {
+	r := d.detectSource(SourceJournal, line)
+	return r.Verdict, r.Matched
+}
+
+// detectSource parses one journal/syslog line.
+func (d *SSHDetector) detectSource(src Source, line []byte) Result {
+	if !d.accepts(src) {
+		return Result{}
+	}
+	prog, msg, ok := syslogTag(line)
+	if !ok || !isSSHProgram(prog) {
+		if classifySSHLine(line) {
+			return rejected(RejectUntagged)
+		}
+		return Result{}
+	}
+	f := classifySSH(msg)
+	if f == nil {
+		// v1.238: confirmed success, checked only after every failure form.
+		return fromBool(d.detectAccepted(msg))
+	}
+	addr, tokStart, ok := sshPeer(msg, f.fromForm)
+	if !ok {
+		return rejected(RejectAmbiguousPeer)
+	}
+	user := sshUser(msg, f, tokStart)
+	v := Verdict{IP: addr, Reason: f.reason, ScoreDelta: f.score, User: user, Service: "ssh"}
+	if f.reason == ReasonSSHFailedPassword {
+		userSeg := msg[len(f.phrase):tokStart]
+		if bytes.HasPrefix(userSeg, sshInvalidUserPfx) {
+			v.Reason, v.ScoreDelta = ReasonSSHInvalidUser, 15
+		}
+		if bytes.Contains(userSeg, []byte("root")) {
+			v.Reason, v.ScoreDelta = ReasonSSHRootAttempt, v.ScoreDelta+10
+		}
+	}
+	return matched(v)
+}
+
+// classifySSHLine reports whether an untagged/foreign-tagged line carries an sshd failure
+// phrase at the start of its message or of the bare line.
+func classifySSHLine(line []byte) bool {
+	if classifySSH(line) != nil {
+		return true
+	}
+	if _, m, ok := messageAfterTag(line); ok && classifySSH(m) != nil {
+		return true
+	}
+	return false
+}
+
+// sshUser extracts the username printed between the phrase and the peer (best effort; the
+// username never affects attribution).
+func sshUser(msg []byte, f *sshForm, tokStart int) string {
+	// "Disconnected from ..." never reported a user (unchanged).
+	if tokStart < len(f.phrase) || f.reason == ReasonSSHPreauth && f.phrase[0] == 'D' {
+		return ""
+	}
+	seg := msg[len(f.phrase):tokStart]
+	if f.fromForm {
+		seg = bytes.TrimSuffix(bytes.TrimRight(seg, " "), []byte(" from"))
+		if bytes.Equal(seg, []byte("from")) {
+			seg = nil
+		}
+	}
+	seg = bytes.TrimPrefix(seg, sshInvalidUserPfx)
+	seg = bytes.TrimPrefix(seg, sshAuthUserPfx)
+	return string(bytes.TrimSpace(seg))
+}
+
+// detectAccepted reports "Accepted <method> for <user> from <ip> port <n> ..." (the message
+// after an sshd tag) as a Success verdict. The message must START with "Accepted "; a
+// username containing "Accepted ..." can only appear later in a line and never at that
+// position.
+func (d *SSHDetector) detectAccepted(msg []byte) (Verdict, bool) {
+	if !bytes.HasPrefix(msg, []byte("Accepted ")) {
 		return Verdict{}, false
 	}
 	fi := bytes.LastIndex(msg, []byte(" from "))
@@ -165,321 +258,4 @@ func (d *SSHDetector) detectAccepted(line []byte) (Verdict, bool) {
 		return Verdict{}, false
 	}
 	return Verdict{IP: addr, Reason: ReasonSSHFailedPassword, Service: "ssh", Success: true}, true
-}
-
-// detectFailedPassword handles "Failed password for [invalid user] <user> from <ip>"
-func (d *SSHDetector) detectFailedPassword(line []byte) (Verdict, bool) {
-	// Find "from " marker
-	fromIdx := bytes.Index(line, d.markerFrom)
-	if fromIdx == -1 {
-		return Verdict{}, false
-	}
-
-	// Extract IP: starts after "from ", ends at " port" or end
-	ipStart := fromIdx + len(d.markerFrom)
-	// Bounds check: ensure ipStart is within line
-	if ipStart >= len(line) {
-		return Verdict{}, false
-	}
-	ipEnd := bytes.Index(line[ipStart:], d.markerPort)
-	if ipEnd == -1 {
-		// No " port" found, try to find end of IP by space or newline
-		ipEnd = bytes.IndexAny(line[ipStart:], " \n\r\t")
-		if ipEnd == -1 {
-			ipEnd = len(line) - ipStart
-		}
-	}
-	// Bounds check: ensure we have valid slice
-	if ipEnd <= 0 || ipStart+ipEnd > len(line) {
-		return Verdict{}, false
-	}
-
-	// Parse IP address (only allocation point)
-	ipBytes := line[ipStart : ipStart+ipEnd]
-	addr, err := netip.ParseAddr(string(ipBytes))
-	if err != nil {
-		return Verdict{}, false
-	}
-
-	// Extract username (between "for " and "from ")
-	user := d.extractUser(line, fromIdx)
-
-	// Determine score based on context
-	scoreDelta := int16(10) // Base score for failed password
-	reason := ReasonSSHFailedPassword
-
-	// Check if this was an invalid user attempt (higher risk)
-	if bytes.Contains(line[:fromIdx], d.markerInvalid) {
-		scoreDelta = 15
-		reason = ReasonSSHInvalidUser
-	}
-
-	// Root attempt bonus
-	if bytes.Contains(line[:fromIdx], d.markerRoot) {
-		scoreDelta += 10
-		reason = ReasonSSHRootAttempt
-	}
-
-	return Verdict{
-		IP:         addr,
-		Reason:     reason,
-		ScoreDelta: scoreDelta,
-		User:       user,
-		Service:    "ssh",
-	}, true
-}
-
-// detectInvalidUser handles "Invalid user <user> from <ip>"
-func (d *SSHDetector) detectInvalidUser(line []byte) (Verdict, bool) {
-	// Find "from " marker
-	fromIdx := bytes.Index(line, d.markerFrom)
-	if fromIdx == -1 {
-		return Verdict{}, false
-	}
-
-	// Extract IP
-	ipStart := fromIdx + len(d.markerFrom)
-	// Bounds check: ensure ipStart is within line
-	if ipStart >= len(line) {
-		return Verdict{}, false
-	}
-	ipEnd := bytes.IndexAny(line[ipStart:], " \n\r\t")
-	if ipEnd == -1 {
-		ipEnd = len(line) - ipStart
-	}
-	// Bounds check: ensure we have valid slice
-	if ipEnd <= 0 || ipStart+ipEnd > len(line) {
-		return Verdict{}, false
-	}
-
-	ipBytes := line[ipStart : ipStart+ipEnd]
-	addr, err := netip.ParseAddr(string(ipBytes))
-	if err != nil {
-		return Verdict{}, false
-	}
-
-	// Extract username (between "Invalid user " and "from ")
-	user := ""
-	invIdx := bytes.Index(line, d.sigInvalid)
-	if invIdx != -1 {
-		userStart := invIdx + len(d.sigInvalid)
-		userEnd := fromIdx - 1 // -1 for the space before "from"
-		if userEnd > userStart && userEnd < len(line) {
-			user = string(bytes.TrimSpace(line[userStart:userEnd]))
-		}
-	}
-
-	return Verdict{
-		IP:         addr,
-		Reason:     ReasonSSHInvalidUser,
-		ScoreDelta: 15, // Higher score for unknown users
-		User:       user,
-		Service:    "ssh",
-	}, true
-}
-
-// detectPreauth handles "Disconnected from <ip> ... preauth"
-func (d *SSHDetector) detectPreauth(line []byte) (Verdict, bool) {
-	// Find "Disconnected from " or "from "
-	fromIdx := bytes.Index(line, d.markerFrom)
-	if fromIdx == -1 {
-		return Verdict{}, false
-	}
-
-	// Extract IP
-	ipStart := fromIdx + len(d.markerFrom)
-
-	// Handle optional "authenticating user" before IP
-	// Format: "Disconnected from authenticating user root 1.2.3.4 port..."
-	// or: "Disconnected from 1.2.3.4 port..."
-	segment := line[ipStart:]
-
-	// Skip "authenticating user <user> " if present
-	if len(segment) > 20 && bytes.HasPrefix(segment, []byte("authenticating user ")) {
-		// Find the IP after "authenticating user <user> "
-		space1 := bytes.IndexByte(segment[20:], ' ')
-		if space1 != -1 {
-			ipStart = ipStart + 20 + space1 + 1
-			if ipStart < len(line) {
-				segment = line[ipStart:]
-			}
-		}
-	}
-
-	// Find end of IP (space before "port" or other delimiter)
-	ipEnd := bytes.IndexAny(segment, " \n\r\t")
-	if ipEnd == -1 {
-		ipEnd = len(segment)
-	}
-
-	ipBytes := segment[:ipEnd]
-	addr, err := netip.ParseAddr(string(ipBytes))
-	if err != nil {
-		return Verdict{}, false
-	}
-
-	return Verdict{
-		IP:         addr,
-		Reason:     ReasonSSHPreauth,
-		ScoreDelta: 20, // High score for scanner behavior
-		Service:    "ssh",
-	}, true
-}
-
-// detectTooMany handles "Too many authentication failures for <user> from <ip>"
-func (d *SSHDetector) detectTooMany(line []byte) (Verdict, bool) {
-	// Find "from " marker
-	fromIdx := bytes.Index(line, d.markerFrom)
-	if fromIdx == -1 {
-		// OpenSSH 9.x emits the failure without a "from " marker:
-		// "Disconnecting authenticating user root <ip> port <n>: Too many
-		// authentication failures [preauth]". Without this fallback the
-		// signal fires and IP extraction silently yields nothing.
-		return d.detectAuthUserPreauth(line, ReasonSSHTooManyFailures, 30)
-	}
-
-	// Extract IP
-	ipStart := fromIdx + len(d.markerFrom)
-	// Bounds check: ensure ipStart is within line
-	if ipStart >= len(line) {
-		return Verdict{}, false
-	}
-	ipEnd := bytes.IndexAny(line[ipStart:], " \n\r\t")
-	if ipEnd == -1 {
-		ipEnd = len(line) - ipStart
-	}
-	// Bounds check: ensure we have valid slice
-	if ipEnd <= 0 || ipStart+ipEnd > len(line) {
-		return Verdict{}, false
-	}
-
-	ipBytes := line[ipStart : ipStart+ipEnd]
-	addr, err := netip.ParseAddr(string(ipBytes))
-	if err != nil {
-		return Verdict{}, false
-	}
-
-	user := d.extractUser(line, fromIdx)
-
-	return Verdict{
-		IP:         addr,
-		Reason:     ReasonSSHTooManyFailures,
-		ScoreDelta: 30, // Very high score for repeated failures
-		User:       user,
-		Service:    "ssh",
-	}, true
-}
-
-// detectMaxAuthAttempts handles the OpenSSH publickey exhaustion line:
-// "error: maximum authentication attempts exceeded for <user> from <ip> port <n> ssh2 [preauth]"
-// This is a failure signal, not a method name: it is never logged on success.
-func (d *SSHDetector) detectMaxAuthAttempts(line []byte) (Verdict, bool) {
-	fromIdx := bytes.Index(line, d.markerFrom)
-	if fromIdx == -1 {
-		// Same failure with the "authenticating user <user> <ip>" shape.
-		return d.detectAuthUserPreauth(line, ReasonSSHTooManyFailures, 30)
-	}
-
-	ipStart := fromIdx + len(d.markerFrom)
-	if ipStart >= len(line) {
-		return Verdict{}, false
-	}
-	ipEnd := bytes.IndexAny(line[ipStart:], " \n\r\t")
-	if ipEnd == -1 {
-		ipEnd = len(line) - ipStart
-	}
-	if ipEnd <= 0 || ipStart+ipEnd > len(line) {
-		return Verdict{}, false
-	}
-
-	addr, err := netip.ParseAddr(string(line[ipStart : ipStart+ipEnd]))
-	if err != nil {
-		return Verdict{}, false
-	}
-
-	return Verdict{
-		IP:         addr,
-		Reason:     ReasonSSHTooManyFailures,
-		ScoreDelta: 30, // Authentication attempt budget exhausted
-		User:       d.extractUser(line, fromIdx),
-		Service:    "ssh",
-	}, true
-}
-
-// detectAuthUserPreauth handles the OpenSSH 8.x/9.x "authenticating user" family:
-//
-//	"Connection closed by authenticating user root 1.2.3.4 port 6536 [preauth]"
-//	"Disconnecting authenticating user root 1.2.3.4 port 28340: Too many authentication failures [preauth]"
-//
-// These carry no "from " marker and no method name. The address is the token
-// immediately preceding " port"; the username is the token immediately after
-// "authenticating user ".
-func (d *SSHDetector) detectAuthUserPreauth(line []byte, reason uint16, score int16) (Verdict, bool) {
-	idx := bytes.Index(line, d.sigAuthUser)
-	if idx == -1 {
-		return Verdict{}, false
-	}
-	rest := line[idx+len(d.sigAuthUser):]
-
-	// Username: token right after "authenticating user ".
-	userEnd := bytes.IndexByte(rest, ' ')
-	if userEnd <= 0 || userEnd >= len(rest)-1 {
-		return Verdict{}, false
-	}
-	user := string(rest[:userEnd])
-
-	// Address: token immediately before " port". Fall back to the token that
-	// follows the username when sshd omitted the port field.
-	var ipBytes []byte
-	if portIdx := bytes.Index(rest, d.markerPort); portIdx > userEnd {
-		head := rest[:portIdx]
-		if sp := bytes.LastIndexByte(head, ' '); sp != -1 {
-			ipBytes = head[sp+1:]
-		} else {
-			ipBytes = head
-		}
-	} else {
-		seg := rest[userEnd+1:]
-		end := bytes.IndexAny(seg, " \n\r\t")
-		if end == -1 {
-			end = len(seg)
-		}
-		ipBytes = seg[:end]
-	}
-	if len(ipBytes) == 0 {
-		return Verdict{}, false
-	}
-
-	addr, err := netip.ParseAddr(string(ipBytes))
-	if err != nil {
-		return Verdict{}, false
-	}
-
-	return Verdict{
-		IP:         addr,
-		Reason:     reason,
-		ScoreDelta: score,
-		User:       user,
-		Service:    "ssh",
-	}, true
-}
-
-// extractUser extracts username from "for <user> from" pattern
-func (d *SSHDetector) extractUser(line []byte, fromIdx int) string {
-	forIdx := bytes.Index(line[:fromIdx], d.markerFor)
-	if forIdx == -1 {
-		return ""
-	}
-
-	userStart := forIdx + len(d.markerFor)
-	userEnd := fromIdx - 1 // -1 for the space before "from"
-
-	if userEnd <= userStart {
-		return ""
-	}
-
-	// Handle "invalid user <user>" case
-	userBytes := bytes.TrimPrefix(line[userStart:userEnd], d.markerInvalid)
-
-	return string(bytes.TrimSpace(userBytes))
 }
