@@ -11,10 +11,19 @@
 // was a correct subprocess result converted into an incorrect installer verdict.
 //
 // TIME IS SCALED, ORDER IS NOT. Waiting 318 real seconds per case would make this suite
-// unrunnable. The harness passes runInstall a ctx whose deadline stands in for the global
-// budget, and a mock rebuild that sleeps a scaled duration. What is reproduced is the
-// ORDERING and the deadline STATE at each phase boundary, which is what the defect turned
-// on. A genuinely slow run is covered separately on lab2/lab4.
+// unrunnable. The harness passes runInstall a ctx that stands in for the global budget,
+// and a mock rebuild that occupies a scaled duration. What is reproduced is the ORDERING
+// and the deadline STATE at each phase boundary, which is what the defect turned on. A
+// genuinely slow run is covered separately on lab2/lab4.
+//
+// v1.239 TEST-INSTALLER-DEADLINE-E2E-120MS-BUDGET-FLAKES-UNDER-RACE-ON-CI: the budget is
+// a SIMULATED clock (budgetClockCtx), not the wall clock. Only the mocked rebuild advances
+// it, by its scaled duration; Detect, Prepare, Configure and Validate consume no simulated
+// time. With a wall-clock 120 ms budget, Detect+Prepare under -race on a loaded runner
+// consumed the whole budget before the rebuild ran ("installer deadline expired after phase
+// Prepare"; lab4 under a 5% CPU quota: 9/20 runs). The boundary cases now turn only on
+// rebuild duration vs budget, which is what they assert. Expiry before any phase is
+// still covered (budget 0), and production code is unchanged.
 package main
 
 import (
@@ -22,6 +31,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -35,8 +45,48 @@ import (
 	"github.com/itcmsgr/nftban/pkg/version"
 )
 
-// scaled budget: 120ms stands in for the 300s global budget.
+// scaled budget: 120ms stands in for the 300s global budget. It is measured on the
+// simulated clock of budgetClockCtx, never on the wall clock.
 const testBudget = 120 * time.Millisecond
+
+// budgetClockCtx is the installer's global-budget context with an injected clock. It
+// expires (Done closed, Err = DeadlineExceeded) once the simulated time consumed reaches
+// budget; advance is called only by the rebuild simulation. Deadline reports none: the
+// phase loop and the phases read only Err/Done, and a wall-clock deadline here would
+// reintroduce the runner-speed dependence. A budget of 0 is expired from the start.
+type budgetClockCtx struct {
+	context.Context // Value() only; never cancelled
+	mu              sync.Mutex
+	budget          time.Duration
+	elapsed         time.Duration
+	done            chan struct{}
+	err             error
+}
+
+func newBudgetClockCtx(budget time.Duration) *budgetClockCtx {
+	c := &budgetClockCtx{Context: context.Background(), budget: budget, done: make(chan struct{})}
+	c.advance(0)
+	return c
+}
+
+// advance consumes d of simulated time and expires the context at the budget.
+func (c *budgetClockCtx) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.elapsed += d
+	if c.err == nil && c.elapsed >= c.budget {
+		c.err = context.DeadlineExceeded
+		close(c.done)
+	}
+}
+
+func (c *budgetClockCtx) Deadline() (time.Time, bool) { return time.Time{}, false }
+func (c *budgetClockCtx) Done() <-chan struct{}       { return c.done }
+func (c *budgetClockCtx) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
 
 // rebuildSim describes how the mocked rebuild behaves.
 type rebuildSim struct {
@@ -120,6 +170,9 @@ func driveInstall(t *testing.T, budget time.Duration, sim rebuildSim) e2eResult 
 		m.NftCheckErr = fmt.Errorf("syntax error, unexpected junk")
 	}
 
+	// The global budget, on the simulated clock (see budgetClockCtx).
+	ctx := newBudgetClockCtx(budget)
+
 	// Intercept the rebuild: occupy `dur`, then return `exit`.
 	invoked := false
 	m.RunHook = func(name string, args []string) (executor.Result, bool) {
@@ -132,7 +185,10 @@ func driveInstall(t *testing.T, budget time.Duration, sim rebuildSim) e2eResult 
 		}
 		if name == fhs.NftbanCLI && len(args) >= 2 && args[0] == "firewall" && args[1] == "rebuild" {
 			invoked = true
+			// Real sleep keeps the measured REBUILD_DURATION_MS non-zero (R7 tests); the
+			// budget is consumed on the simulated clock, independent of runner speed.
 			time.Sleep(sim.dur)
+			ctx.advance(sim.dur)
 			// Publish the result record the real shell writes. The consumer validates a
 			// schema_version and a disposition; a bare {"status":"ok"} is rejected as
 			// "no usable result contract", which would make every case here fail for a
@@ -212,8 +268,6 @@ func driveInstall(t *testing.T, budget time.Duration, sim rebuildSim) e2eResult 
 	logPath := dir + "/installer.log"
 	log := logging.New(logPath, false)
 
-	ctx, cancel := context.WithTimeout(context.Background(), budget)
-	defer cancel()
 	rc := runInstall(ctx, m, sf, cfg, log)
 
 	b, _ := os.ReadFile(logPath)
@@ -248,14 +302,19 @@ func TestE2E_RebuildFastWithinBudget_NoFalseFailure(t *testing.T) {
 func TestE2E_RebuildJustInsideBudget_NoFalseFailure(t *testing.T) {
 	r := driveInstall(t, testBudget, rebuildSim{dur: 100 * time.Millisecond, exit: 0})
 	r.mustHaveReachedRebuild(t)
-	// Fixture precondition: this case leaves ~20 ms of budget after the rebuild, so it is
-	// only meaningful when validation passes on the first pass. A VALIDATE_1 failure here
-	// is a non-hermetic fixture, not a deadline verdict — say so instead of flaking.
+	// Fixture precondition: this case leaves 20 ms of simulated budget after the rebuild,
+	// so it is only meaningful when validation passes on the first pass. A VALIDATE_1
+	// failure here is a non-hermetic fixture, not a deadline verdict — say so instead of
+	// flaking.
 	if r.says("VALIDATE_1:") {
 		t.Fatalf("TEST_INVALID: the all-pass fixture failed VALIDATE_1 (non-hermetic host dependency)\n%s", r.log)
 	}
 	if r.sf.State == state.StateFailedRebuild {
 		t.Fatalf("rebuild just inside budget recorded FAILED_REBUILD (rc=%d)\n%s", r.rc, r.log)
+	}
+	// Just inside means the budget never expired: no credit was needed or granted.
+	if r.says("granting a single fresh budget") {
+		t.Errorf("rebuild inside the budget was treated as having outlived it\n%s", r.log)
 	}
 }
 
@@ -310,7 +369,7 @@ func TestE2E_RebuildOutlivesBudgetAndFails_NoCredit(t *testing.T) {
 
 // Budget already gone before anything ran: the first phase must not be blamed.
 func TestE2E_ExpiredBeforeAnyPhase_DoesNotBlameFirstPhase(t *testing.T) {
-	r := driveInstall(t, 1*time.Nanosecond, rebuildSim{dur: time.Millisecond, exit: 0})
+	r := driveInstall(t, 0, rebuildSim{dur: time.Millisecond, exit: 0})
 	if !r.says("was not entered") {
 		t.Errorf("expiry before any phase did not state that the phase was not entered\n%s", r.log)
 	}
