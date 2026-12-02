@@ -91,6 +91,7 @@ nftban_health_render_terminal() {
         [protection]="Protection"
         [maintenance_lock]="Maintenance Lock"
         [login_monitor_ipc]="Login Monitor IPC"
+        [loginmon_mail_journal]="Login Mail Journal"
         [portscan_prefix]="Portscan Prefix"
         [v030_helpers]="CLI Helpers"
         [pro]="Pro Features"
@@ -117,7 +118,7 @@ nftban_health_render_terminal() {
     echo "SYSTEM CHECKS"
     echo "───────────────────────────────────────────────────────────"
 
-    for check in binaries binary_integrity paths permissions auditor_acls services daemon timers modules config geoip geoban rbl databases nftables_security nft_schema conflicting_firewalls resources fhs nftban_bin queue_processor protection maintenance_lock login_monitor_ipc suricata suricata_capture registry cli_errors ssh_port boot_safety firewall_transition; do
+    for check in binaries binary_integrity paths permissions auditor_acls services daemon timers modules config geoip geoban rbl databases nftables_security nft_schema conflicting_firewalls resources fhs nftban_bin queue_processor protection maintenance_lock login_monitor_ipc loginmon_mail_journal suricata suricata_capture registry cli_errors ssh_port boot_safety firewall_transition; do
         if [[ -n "${NFTBAN_HEALTH_RESULTS[$check]:-}" ]]; then
             local status=${NFTBAN_HEALTH_RESULTS[$check]}
             local status_text
@@ -394,6 +395,8 @@ nftban_health_render_json() {
             local status_name="ok"
             [[ $status -eq 1 ]] && status_name="warning"
             [[ $status -eq 2 ]] && status_name="error"
+            # v1.239: an unmeasured subject (6) must not be reported as "ok".
+            [[ $status -eq 6 ]] && status_name="unknown"
             # shellcheck disable=SC2178  # Intentional string from array
             local issues="${NFTBAN_HEALTH_ISSUES[$check]:-}"
 

@@ -197,9 +197,6 @@ const (
 	// LoginmonIPRetention is how long IP entries are retained.
 	LoginmonIPRetention = 24 * time.Hour
 
-	// LoginmonEVEPollInterval is how often EVE JSON lines are polled.
-	LoginmonEVEPollInterval = 100 * time.Millisecond
-
 	// LoginmonCleanupInterval is how often stale IP entries are cleaned up.
 	LoginmonCleanupInterval = 1 * time.Hour
 

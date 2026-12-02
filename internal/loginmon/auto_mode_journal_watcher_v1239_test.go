@@ -43,7 +43,7 @@ func TestDetectMode_AutoWithSuricataKeepsJournal(t *testing.T) {
 		{"auto-no-suricata", ModeAuto, false, ModeClassic},
 		{"classic+suricata", ModeClassic, true, ModeClassic},
 		{"hybrid+suricata", ModeHybrid, true, ModeHybrid},
-		// Explicit suricata = operator intent: EVE watcher only (documented).
+		// Explicit suricata = operator intent; Start() runs the journal watcher (no EVE watcher since v1.239).
 		{"suricata+available", ModeSuricata, true, ModeSuricata},
 		{"suricata+unavailable", ModeSuricata, false, ModeClassic},
 	}
