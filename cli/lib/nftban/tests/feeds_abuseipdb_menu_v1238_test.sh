@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-11-20"
-# meta:description="v1.238 part B2 (owner 2026-11-20). The nftban feeds abuseipdb menu is thin: key set hands the key to nftban-core on STDIN, never as an argument; key remove and disable ask and refuse without a terminal unless --yes; config set accepts only CONFIDENCE_MINIMUM/LIMIT/MAX_AGE/MIN_INTERVAL with valid values and writes through the generic property writer; test/update/status delegate to nftban-core (test = abuseipdb-test, update = the single-feed update). A provider feed is never downloaded by the shell curl fallback, and enabling it downloads through nftban-core. nftban feeds help is no longer a two-line dispatcher stub and includes the abuseipdb commands. Behavioural, stubbed (fake nftban-core records argv and stdin); no network, no firewall change; the key is a test fixture."
+# meta:description="v1.238 part B2 (owner 2026-11-20). The nftban feeds abuseipdb menu is thin: key set hands the key to nftban-core on STDIN, never as an argument; key remove and disable ask and refuse without a terminal unless --yes; config set accepts only CONFIDENCE_MINIMUM/LIMIT/MAX_AGE/MIN_INTERVAL with valid values and writes through the generic property writer; test/update/status delegate to nftban-core (test = abuseipdb-test, update = the single-feed update); v1.240: check delegates to nftban-core feeds abuseipdb-check with its arguments unchanged, and the help shows it as information only. A provider feed is never downloaded by the shell curl fallback, and enabling it downloads through nftban-core. nftban feeds help is no longer a two-line dispatcher stub and includes the abuseipdb commands. Behavioural, stubbed (fake nftban-core records argv and stdin); no network, no firewall change; the key is a test fixture."
 # meta:input="None (repo source read-only; temp dirs)"
 # meta:output="Pass/fail assertions; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,grep,awk,jq"
@@ -100,6 +100,11 @@ rc=0; run config set max_age 48h >/dev/null || rc=$?
 
 echo "=== delegation ==="
 sub="test"; run "$sub" >/dev/null; [[ "$(cat "$W/argv")" == "feeds abuseipdb-test" ]] && ok "test -> nftban-core feeds abuseipdb-test" || no "test argv" "$(cat "$W/argv")"
+# v1.240 reputation lookup (documentation address; the stub sends nothing)
+run check 203.0.113.7 --json --max-age-days 90 >/dev/null; [[ "$(cat "$W/argv")" == "feeds abuseipdb-check 203.0.113.7 --json --max-age-days 90" ]] && ok "check -> nftban-core feeds abuseipdb-check with the arguments unchanged" || no "check argv" "$(cat "$W/argv")"
+ah=$(run help)
+[[ "$ah" == *"check <ip> [--json] [--max-age-days N]"* && "$ah" == *"never bans, unbans or whitelists"* && "$ah" == *"Reporting to AbuseIPDB: not available"* && "$ah" != *"Remote lookup"* ]] \
+    && ok "abuseipdb help lists check as information only; reporting stays not available" || no "abuseipdb help check lines" "$ah"
 run update >/dev/null; [[ "$(cat "$W/argv")" == "feeds update ABUSEIPDB" ]] && ok "update -> the single-feed update" || no "update argv" "$(cat "$W/argv")"
 run status >/dev/null; [[ "$(cat "$W/argv")" == "feeds status --feed abuseipdb" ]] && ok "status -> the one status reader" || no "status argv" "$(cat "$W/argv")"
 rc=0; run bogus >/dev/null || rc=$?; [[ $rc -ne 0 ]] && ok "unknown command refused" || no "unknown command rc=0"
