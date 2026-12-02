@@ -26,6 +26,9 @@ Each fixture directory may also contain a fixture-scoped allowlist file.
 | `fail-unescaped-arith.sh` | Unquoted heredoc with raw `$((1+2))` | 1 |
 | `fail-unclosed-heredoc.shfix` | Heredoc opener with no closer | 1 |
 | `warn-should-be-quoted.sh` | Unquoted heredoc with NO `$` and NO backticks (style WARN) | 0 (WARN only) |
+| `fail-backtick-in-function-heredoc-comment.sh` | v1.239: the v1.238 BotGuard shape — `content=$(cat <<EOF` inside a function, backticked word on a `#` comment line | 1 |
+| `fail-cmdsubst-in-heredoc-comment.sh` | v1.239: `$(...)` on a `#` comment line of an in-function unquoted heredoc (`CMD_SUBST_IN_HEREDOC_COMMENT_LINE`) | 1 |
+| `pass-comment-marker-lt.sh` | v1.239 parser: `# <<< NAME <<<` marker, `"..<<END"` in quotes, `$(( 1 << n ))`, here-string, trailing comment — none is an opener; `"$(cat <<EOF"` is | 0 |
 
 ## Running fixtures
 
@@ -46,6 +49,8 @@ done
 ### Note on `.shfix` extension
 
 `fail-unclosed-heredoc` uses the `.shfix` extension instead of `.sh` because the file is intentionally malformed (unclosed heredoc) — that's what the fixture tests. Naming it `.sh` would cause the repo-wide `ShellCheck - Find bash errors` CI job (which runs `find . -name "*.sh" -exec shellcheck`) to FAIL on the fixture's parse error. The `.shfix` extension is invisible to that job's find pattern while preserving the bash shebang for the gate-runner. The gate itself accepts any filename via `--paths=`.
+
+The fixtures are asserted by `cli/lib/nftban/tests/heredoc_safety_product_scope_v1239_test.sh` (Policy Gates).
 
 ## Notes
 
