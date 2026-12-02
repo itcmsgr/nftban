@@ -470,6 +470,10 @@ func (m *Module) Start(ctx context.Context) error {
 	case ModeClassic:
 		go m.runJournalWatcher(ctx)
 	case ModeSuricata:
+		// v1.239 owner decision 2026-12-02: explicit LOGIN_MODE=suricata keeps the SSH
+		// journal watcher too (same as auto, #1566). Suricata EVE feeds no LoginMon
+		// detector, so without the journal watcher this mode detected nothing.
+		go m.runJournalWatcher(ctx)
 		go m.runEVEWatcher(ctx)
 	case ModeHybrid:
 		go m.runJournalWatcher(ctx)
