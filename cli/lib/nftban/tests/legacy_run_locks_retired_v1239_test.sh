@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-11-30"
-# meta:description="v1.239 SEC-LEGACY-RUN-NFTBAN-LOCKS-STILL-TAKEN-SERVICE-ACCOUNT-CAN-HOLD (owner GO 2026-11-30). A census: no product code line (shell, Go, systemd units, packaging; comments excluded) names nft_operations.lock, session_whitelist.lock, maintenance.lock or nft_writers.lock under /run/nftban or builds them from NFTBAN_RUN_DIR; the Go and shell legacy-lock helpers are gone; the maintenance unit takes one flock, on /run/nftban-writers. Behaviour: with the old /run/nftban copy of nft_operations.lock HELD (sandbox), the shell compatibility helper takes nothing and the REAL module_authority.sh convergence lock is acquired (it holds the writers lock only). Upgrade gate: the REAL nftban_lock_bridge_preflight (shared package library) proceeds for a fresh install and for 1.238.x or later, and refuses 1.237.x or older and an unknown installed version with exactly the owner message; the REAL DEB preinst refuses an upgrade from 1.237.0 and from an unknown version before running any command, and DEB preinst / RPM %pre call the gate first. Sandbox only; no firewall change, no /run access."
+# meta:description="v1.239 SEC-LEGACY-RUN-NFTBAN-LOCKS-STILL-TAKEN-SERVICE-ACCOUNT-CAN-HOLD (owner GO 2026-11-30). A census: no product code line (shell, Go, systemd units, packaging; comments excluded) names nft_operations.lock, session_whitelist.lock, maintenance.lock or nft_writers.lock under /run/nftban or builds them from NFTBAN_RUN_DIR; the Go and shell legacy-lock helpers are gone (v1.239 stub cleanup: no nftban_legacy_lock_* stub, call or LEGACY_LOCK variable left in nft_writers.sh / module_authority.sh); the maintenance unit takes one flock, on /run/nftban-writers. Behaviour: with the old /run/nftban copy of nft_operations.lock HELD (sandbox), the REAL module_authority.sh convergence lock is acquired (it holds the writers lock only). Upgrade gate: the REAL nftban_lock_bridge_preflight (shared package library) proceeds for a fresh install and for 1.238.x or later, and refuses 1.237.x or older and an unknown installed version with exactly the owner message; the REAL DEB preinst refuses an upgrade from 1.237.0 and from an unknown version before running any command, and DEB preinst / RPM %pre call the gate first. Sandbox only; no firewall change, no /run access."
 # meta:input="None (repo source read-only; temp dirs)"
 # meta:output="Pass/fail assertions; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,sh,flock,grep,find"
@@ -57,10 +57,10 @@ done < <(find "$REPO/cli/lib/nftban" "$REPO/cli/sbin" "$REPO/internal" "$REPO/cm
                  || ok "no code line names a root lock under /run/nftban (shell, Go, units, packaging)"
 if grep -qE 'LegacyLockPath|openLegacyLockFile' "$REPO/internal/nftlock/lock.go" \
    || grep -qE 'sessionWhitelistLegacyLockPath|lockSessionWhitelistLegacy' "$REPO/internal/installer/safety/session_whitelist.go" \
-   || grep -q 'nftban_legacy_lock_path' "$LIB/lib/nft_writers.sh"; then
+   || grep -qE 'nftban_legacy_lock_|LEGACY_LOCK' "$LIB/lib/nft_writers.sh" "$LIB/lib/module_authority.sh"; then
     no "Go/shell legacy-lock helpers still present"
 else
-    ok "Go nftlock / installer safety / shell nft_writers carry no legacy-lock helper"
+    ok "Go nftlock / installer safety / shell nft_writers + module_authority carry no legacy-lock helper or call"
 fi
 U="$REPO/install/systemd/nftban-maintenance.service"
 es=$(grep -E '^ExecStart=' "$U" || true)
@@ -72,10 +72,6 @@ grep -q 'LIMITATION until v1.239' "$REPO/build/fhs-spec.yaml" && no "fhs-spec st
 echo "=== behaviour: a held /run/nftban copy blocks nothing (sandbox) ==="
 mkdir -p "$W/run" "$W/writers"
 exec 7>"$W/run/nft_operations.lock"; flock -n 7      # the old location, held (v1.237 / service account)
-rc=0; out=$(NFTBAN_RUN_DIR="$W/run" NFTBAN_WRITERS_DIR="$W/writers" bash -c '
-    source "$1"; nftban_legacy_lock_take nft_operations.lock -n || exit 3
-    [[ -z "${NFTBAN_LEGACY_LOCK_FD:-}" ]] || exit 4' _ "$LIB/lib/nft_writers.sh" 2>&1) || rc=$?
-[[ $rc -eq 0 ]] && ok "compatibility helper takes nothing while the old copy is held" || no "legacy helper" "rc=$rc $out"
 rc=0; out=$(NFTBAN_RUN_DIR="$W/run" NFTBAN_WRITERS_DIR="$W/writers" bash -c '
     source "$1" >/dev/null 2>&1 || true
     _nftban_plan_lock_acquire || exit 3
