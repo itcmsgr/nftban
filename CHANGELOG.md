@@ -62,6 +62,7 @@ v1.239 is a stability release: bug fixes, operator-visible output that now match
 - **An obsolete `/etc/tmpfiles.d/nftban.conf` is detected and healed** (#1554). The file overrides the packaged tmpfiles rules. Health reports it; maintenance removes a copy whose sha256 matches a file NFTBan shipped at a release tag, after a verified backup. A custom copy is kept and reported only for a concrete conflict. `nftban feeds status` now says when a sync completed but its status record could not be saved.
 - **One reader for `NFTBAN_RBL_ENABLED`; unresolved is UNKNOWN, never PROTECTED** (#1575). Health had read a key that does not exist (`RBL_ENABLED`). `true`, `1` and `on` are no longer read as off.
 - **Security Posture reports time synchronization** (#1592). `nftban status` shows `Time: synchronized (<service>)`; when the clock is not synchronized, the advisory count rises by 1. `nftban health posture` has a "Time Synchronization" section. Read-only (`timedatectl`, `systemctl is-active`, `chronyc tracking`, each bounded by 2 s); no service or clock change, no new config keys.
+- **Health warns when LoginMon cannot see a running mail service in the journal** (#1601). When `nftband` is active, LoginMon is enabled and `postfix.service`, `postfix@*.service` or `dovecot.service` is active, health adds a "Login Mail Journal" row: OK if that service wrote at least one entry at LoginMon's facilities in the last 24 h, WARNING if it wrote none, UNKNOWN if the journal query fails or this account sees no system entries. A postfix with its own `maillog_file` is not probed. Each query is bounded (`-n 1`, `--since`, `timeout`).
 
 #### Metrics and stats
 
@@ -77,6 +78,8 @@ v1.239 is a stability release: bug fixes, operator-visible output that now match
 - **The shell "Active Mode" matches the daemon for `auto`** (#1569). `nftban login status` shows `hybrid` for auto with Suricata available; the mode-admission ledger is updated.
 - **Exim: the banned address is the connecting peer, never the client's HELO** (#1596). In the DirectAdmin layout `H=([helo]) [peer]`, both Exim parsers took the HELO literal, which the client chooses: an attacker using HELO `[127.0.0.1]` or a private address was never banned, and an address written only in a HELO could be banned instead. The peer is now the first bracketed address outside parentheses; a line whose only address is the HELO produces no ban. Thresholds are unchanged.
 - **LoginMon bans only the address the service itself recorded** (#1597). Each log line now goes only to the detectors of its own source, and a ban needs the line's origin confirmed by the systemd journal's own fields (unit, executable, user). The peer address is read only from the field the service writes about the connection; text a client can choose (user names, HELO, request headers) is never used as the address. A recognised failure line without one clear peer is skipped before it counts toward the threshold, and the next valid line is processed normally. Such lines are counted on `nftban_errors_total` (`ambiguous_peer`, `untagged_auth_line`, `provenance_unconfirmed`). The Rocky 9 `sshd-session` line "Disconnected from invalid user … [preauth]" is now detected.
+- **Journal entries without `SYSLOG_IDENTIFIER` are read by their trusted executable, or counted** (#1602). Dovecot's auth worker writes PAM failures with no identifier (`_EXE=/usr/libexec/dovecot/auth`); since #1597 they were dropped without a count. When the identifier is empty, the file name of an `_EXE` in a root-owned system directory now selects the parser; the unit and executable must still confirm the service before a failure counts. An entry with neither, whose text a detector recognises as an auth failure, is counted once as `untagged_auth_line`. The Dovecot PAM failure phrase is accepted after up to 3 server-written labels (`auth worker: PASSV: `); a label containing `=`, `(` or `:` is not accepted, and the peer is still the only `rhost=`.
+- **The Suricata EVE watcher that fed no detector is removed** (#1599). Since #1597 no LoginMon detector accepts EVE lines, so in `suricata` and `hybrid` mode the watcher read `eve-alerts.json` and scored nothing. Those modes now start only the journal watcher. Mode resolution still checks the EVE file to decide whether Suricata is available; no detection change.
 
 #### DNS Tunnel
 
@@ -95,7 +98,7 @@ v1.239 is a stability release: bug fixes, operator-visible output that now match
 
 ### Behaviour changes operators will notice
 
-- **LoginMon reads postfix and dovecot from the systemd journal** (#1597), not from the shared mail log file. The file is reported as not used. A host whose mail services do not log to journald loses LoginMon mail detection.
+- **LoginMon reads postfix and dovecot from the systemd journal** (#1597), not from the shared mail log file. The file is reported as not used. A host whose mail services do not log to journald loses LoginMon mail detection; from #1601 health shows this as a "Login Mail Journal" WARNING.
 
 - **Stats and the daily email have a BotScan line; the PortScan count drops** (#1589). Stats and the daily email report now show BotScan bans (botscan, botscan-campaign) on their own BotScan line instead of counting them as PortScan; the PortScan count drops by that number. Stats JSON gains the key `botscan`; the email gains a "BotScan (HTTP bots)" row. This applies to stats and the email only: the metrics exporter's `nftban_bans_by_source` does not yet count BotScan (v1.240).
 - **`COMMUNITY_STATS_ANONYMIZE` is removed** (#1576). It was read only by the removed install-result sender. It is dropped from `community_stats.conf.default` and from the `community enable` prompt. An existing config keeps a line that nothing reads; an orphan `install_result_sent` marker may remain on older hosts, and nothing reads it.
@@ -135,6 +138,11 @@ v1.239 is a stability release: bug fixes, operator-visible output that now match
 - **The heredoc/command-substitution gate covers product code** (#1559). Scope grows from 106 to 348 files, with a new FAIL class `CMD_SUBST_IN_HEREDOC_COMMENT_LINE`; backtick findings can no longer be allowlisted.
 - **Go kernel-writer static gate** (#1568). `go run ./scripts/ci/gokernelwriter` fails CI on a Go nftables write in a file not listed in `scripts/ci/data/go-kernel-writers-allowlist.tsv`. The allowlist is per file, so a new write inside a listed file still passes.
 - **DNS Tunnel Suspicion test coverage** (#1560). Parser fixtures (BIND, Unbound, dnsmasq, systemd-resolved), scoring boundaries, and false-positive and detection corpora. Tests only.
+- **The installer deadline end-to-end tests use a simulated clock** (#1603). The harness gave the install a 120 ms wall-clock budget, so a slow CI runner could expire it before the rebuild phase ran. The budget now advances only with the simulated rebuild time. Tests only; `runInstall` and the expiry decision are unchanged.
+
+### Code removed
+
+- **`netutil.GetClientIP` and `isTrustedProxy` are removed** (#1600). The function returned the first `X-Forwarded-For` entry, which a client can set, when the direct peer was private. Nothing called it.
 
 ### Not in this release
 
