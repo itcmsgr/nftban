@@ -282,6 +282,7 @@ module_orchestrator_unbound_var_v1229_7_test	cli/lib/nftban/tests/module_orchest
 module_reapply_warning_precedence_test	cli/lib/nftban/tests/module_reapply_warning_precedence_test.sh	firewall	test	firewall-reset	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 module_switch_unified_v1238_test	cli/lib/nftban/tests/module_switch_unified_v1238_test.sh	core	test	module-authority	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 mutation_rc_suppression_guard_v1233_1_test	cli/lib/nftban/tests/mutation_rc_suppression_guard_v1233_1_test.sh	cli	test	claim-truth	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	120		
+needrestart_oneshot_override_v1240_test	cli/lib/nftban/tests/needrestart_oneshot_override_v1240_test.sh	packaging	test	needrestart	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 nft_bounded_limiter_render_v1228_6_test	cli/lib/nftban/tests/nft_bounded_limiter_render_v1228_6_test.sh	firewall	test	nft-bounded-limiters	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	120		
 nft_capture_dir_daemon_sites_v1238_1_test	cli/lib/nftban/tests/nft_capture_dir_daemon_sites_v1238_1_test.sh	cli	test	nft-probe-authority	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 nft_capture_without_files_v1238_2_test	cli/lib/nftban/tests/nft_capture_without_files_v1238_2_test.sh	cli	test	nft-probe-authority	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
