@@ -26,14 +26,17 @@
 
 # nftban_suricata_binary [CONFIGURED_PATH] — prints the executable; returns 1 if none.
 nftban_suricata_binary() {
-    local IFS=$' \t\n'   # the CLI runs with IFS=$'\n\t'; the candidate list is space-separated
     local configured="${1:-}" c
     if [[ -n "$configured" && "$configured" != /usr/bin/suricata ]]; then
         [[ -x "$configured" ]] || return 1
         printf '%s\n' "$configured"; return 0
     fi
-    # _NFTBAN_SURICATA_CANDIDATES: test seam only (a hermetic test cannot create /usr/sbin files).
-    for c in ${_NFTBAN_SURICATA_CANDIDATES:-/usr/bin/suricata /usr/sbin/suricata}; do
+    # The candidates are an array: no word splitting, so the caller's IFS (the CLI runs with
+    # IFS=$'\n\t') cannot change the list. _NFTBAN_SURICATA_CANDIDATES: test seam only (a
+    # hermetic test cannot create /usr/sbin files); IFS is scoped to that one read.
+    local -a cands=(/usr/bin/suricata /usr/sbin/suricata)
+    [[ -n "${_NFTBAN_SURICATA_CANDIDATES:-}" ]] && IFS=' ' read -ra cands <<<"$_NFTBAN_SURICATA_CANDIDATES"
+    for c in "${cands[@]}"; do
         [[ -f "$c" && -x "$c" ]] && { printf '%s\n' "$c"; return 0; }
     done
     c=$(command -v suricata 2>/dev/null) || return 1
@@ -44,8 +47,10 @@ nftban_suricata_binary() {
 # nftban_suricata_binary_is_candidate PATH — true when PATH came from the fixed list
 # (label "default"), false when it came from the PATH search (label "PATH").
 nftban_suricata_binary_is_candidate() {
-    local IFS=$' \t\n' c
-    for c in ${_NFTBAN_SURICATA_CANDIDATES:-/usr/bin/suricata /usr/sbin/suricata}; do
+    local c
+    local -a cands=(/usr/bin/suricata /usr/sbin/suricata)
+    [[ -n "${_NFTBAN_SURICATA_CANDIDATES:-}" ]] && IFS=' ' read -ra cands <<<"$_NFTBAN_SURICATA_CANDIDATES"
+    for c in "${cands[@]}"; do
         [[ "$c" == "$1" ]] && return 0
     done
     return 1

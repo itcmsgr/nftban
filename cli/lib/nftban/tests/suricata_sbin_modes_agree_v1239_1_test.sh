@@ -71,10 +71,20 @@ got=$(modes_login 0 "$W/none1 $W/none2")
 got=$(modes_login 3 "$UB $US")
 [[ "$got" == classic ]] && ok "A3 control: service not running → classic (score 1)" || no "A3 service down" "got '$got'"
 
-echo "--- B. the shared rule under the CLI IFS ---"
-r=$(env -i PATH="/usr/bin:/bin" _NFTBAN_SURICATA_CANDIDATES="$UB $US" NFTBAN_CONFIG_DIR="$W/etc" bash -c \
-    'set -Eeuo pipefail; IFS=$'"'"'\n\t'"'"'; source "'"$ROOT"'/cli/lib/nftban/lib/suricata_binary.sh"; nftban_suricata_binary ""' 2>&1)
-[[ "$r" == "$US" ]] && ok "B1 nftban_suricata_binary → the /usr/sbin candidate (CLI IFS)" || no "B1 shared rule" "got '$r'"
+echo "--- B. the shared rule, identical under the CLI IFS and the default IFS ---"
+# rule <ifs-setup> : prints "<found path>|<is_candidate rc>|<caller IFS unchanged yes/no>"
+rule() {
+  env -i PATH="/usr/bin:/bin" _NFTBAN_SURICATA_CANDIDATES="$UB $US" NFTBAN_CONFIG_DIR="$W/etc" bash -c \
+    'set -Eeuo pipefail; '"$1"'; before=$(printf %q "$IFS"); source "'"$ROOT"'/cli/lib/nftban/lib/suricata_binary.sh"
+     p=$(nftban_suricata_binary ""); c=0; nftban_suricata_binary_is_candidate "$p" || c=$?
+     [[ "$(printf %q "$IFS")" == "$before" ]] && u=yes || u=no; printf "%s|%s|%s" "$p" "$c" "$u"' 2>&1
+}
+r_cli=$(rule 'IFS=$'"'"'\n\t'"'"'')
+r_def=$(rule ':')
+[[ "$r_cli" == "$US|0|yes" ]] && ok "B1 CLI IFS: /usr/sbin candidate found, is_candidate true, caller IFS unchanged" || no "B1 CLI IFS" "got '$r_cli'"
+[[ "$r_def" == "$US|0|yes" ]] && ok "B1b default IFS: same answer" || no "B1b default IFS" "got '$r_def'"
+grep -qE '^[[:space:]]*local[[:space:]]+IFS' "$ROOT/cli/lib/nftban/lib/suricata_binary.sh" \
+  && no "B1c function-level IFS in suricata_binary.sh (Semgrep ifs-tampering)" || ok "B1c no function-level IFS assignment in suricata_binary.sh"
 r=$(env -i PATH="/usr/bin:/bin" _NFTBAN_SURICATA_CANDIDATES="$UB $US" NFTBAN_CONFIG_DIR="$W/etc" bash -c \
     'source "'"$ROOT"'/cli/lib/nftban/lib/suricata_binary.sh"; nftban_suricata_binary "'"$W"'/custom/suricata" || echo RC1' 2>&1)
 [[ "$r" == RC1 ]] && ok "B2 an explicit non-default configured path is the only path checked" || no "B2 configured path" "got '$r'"
