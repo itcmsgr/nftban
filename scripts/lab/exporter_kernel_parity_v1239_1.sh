@@ -71,15 +71,26 @@ for s in blacklist_ipv4:ip whitelist_ipv4:ip blacklist_ipv6:ip6 whitelist_ipv6:i
 done
 
 # ---- AVC since T0 ----
-if command -v ausearch >/dev/null 2>&1; then
-  avc=$(ausearch -m AVC,USER_AVC -ts "$T0" -i 2>/dev/null || true)
-  n_lock=$(grep -cE 'exporter\.lock|nft_writers\.lock' <<<"$avc" || true)
-  n_comm=$(grep -E 'comm=(nft|ip|hostname) ' <<<"$avc" | grep -c 'avc:' || true)
-  [[ "${n_lock:-0}" -eq 0 ]] && ok "A1 0 AVC naming exporter.lock / nft_writers.lock since the run started" || no "A1 lock-fd AVC present" "$n_lock record(s)"
-  echo "  (info) AVC from comm=nft/ip/hostname since start: ${n_comm:-0}"
-  [[ "${n_comm:-0}" -gt 0 ]] && grep -E 'comm=(nft|ip|hostname) ' <<<"$avc" | grep 'avc:' | sed -E 's/.*(avc: +denied +\{[^}]*\}).*comm=([a-z]+).*(path=[^ ]+)?.*scontext=([^ ]+) tcontext=([^ ]+) tclass=([a-z_]+).*/    \1 comm=\2 \4 -> \5 \6/' | sort | uniq -c | head -5
+# Raw audit.log by record epoch: on RHEL 10.3 (audit 4.2.1) `ausearch -ts "<date time>"`
+# returned 0 records while audit.log held 104 matching denials — a false PASS. ausearch is
+# only the fallback when audit.log cannot be read.
+AUDIT_LOG=/var/log/audit/audit.log
+if [[ -r "$AUDIT_LOG" ]]; then
+  avc=$(awk -v t0="$T0_EPOCH" '/type=(USER_)?AVC/ { if (match($0, /audit\(([0-9]+)\./, m) && m[1] >= t0) print }' "$AUDIT_LOG" 2>/dev/null || true)
+  src="audit.log since epoch $T0_EPOCH"
+elif command -v ausearch >/dev/null 2>&1; then
+  avc=$(ausearch -m AVC,USER_AVC -ts "$T0" -i 2>/dev/null || true); src="ausearch (fallback)"
 else
-  echo "  (info) ausearch not available: AVC row not applicable on this host"
+  avc=""; src=""
+fi
+if [[ -n "$src" ]]; then
+  n_lock=$(grep -cE 'exporter\.lock|nft_writers\.lock' <<<"$avc" || true)
+  n_comm=$(grep -cE 'comm="?(nft|ip|hostname)"? ' <<<"$avc" || true)
+  [[ "${n_lock:-0}" -eq 0 ]] && ok "A1 0 AVC naming exporter.lock / nft_writers.lock since the run started ($src)" || no "A1 lock-fd AVC present" "$n_lock record(s) ($src)"
+  echo "  (info) AVC from comm=nft/ip/hostname since start: ${n_comm:-0}"
+  [[ "${n_comm:-0}" -gt 0 ]] && grep -E 'comm="?(nft|ip|hostname)"? ' <<<"$avc" | sed -E 's/.*avc: +denied +(\{[^}]*\}).*comm="?([a-z]+)"?.*scontext=([^ ]+) tcontext=([^ ]+) tclass=([a-z_]+).*/    \1 comm=\2 \3 -> \4 \5/' | sort | uniq -c | head -5
+else
+  echo "  (info) no audit source readable: AVC row not applicable on this host"
 fi
 
 echo
