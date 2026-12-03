@@ -820,6 +820,10 @@ nftban_health_check_login_monitor_ipc() {
 # exim is NOT probed: LoginMon reads exim from its own mainlog file unless that
 # path is a shared syslog file, and that resolution lives in the Go module only.
 nftban_health_check_loginmon_mail_journal() {
+    # cmd_health.sh sets IFS=$'\n\t'. Under it `read -r u _` takes the whole
+    # space-separated systemctl line, no unit matched and the row never appeared
+    # (v1.239.0 RC R5); "${x[*]}" also joined with newlines. Default IFS here only.
+    local IFS=$' \t\n'
     local key="loginmon_mail_journal" since="-24h" t=10
     local status=$HEALTH_OK
     local -a issues=()
