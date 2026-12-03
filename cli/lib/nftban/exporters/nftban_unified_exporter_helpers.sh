@@ -197,13 +197,20 @@ run_under_exporter_lock() {
 # rules of the ip/ip6 nftban tables. Before, the exporter counted lines of `nft list table
 # ip nftban` that START with a verdict keyword, so rules such as `tcp dport 22 accept`
 # were missed (v1.239.0 RC R2: 132 vs 146). -t (terse) omits set elements, so large feed
-# sets are not printed. Prints nothing and returns 1 when the kernel cannot be read.
-nftban_exporter_rule_counts() {
+# sets are not printed. Prints "UNKNOWN UNKNOWN" when the kernel cannot be read, and always
+# returns 0: the exporter's ERR trap is inherited by the process substitution callers use,
+# so a non-zero return printed a false "nftban-unified-exporter aborted rc=1" journal line
+# (RHEL 10.3 Enforcing, run without CAP_NET_ADMIN) while the run went on. Callers accept
+# only numbers; anything else means no sample / null.
+_nftban_exporter_rule_counts_read() {
     local out
     out=$(nft -j -t list ruleset 2>/dev/null) || return 1
     [[ -n "$out" ]] || return 1
     jq -r '[.nftables[]? | select(has("rule")) | .rule] as $r
            | "\($r | length) \([$r[] | select(.table == "nftban")] | length)"' <<<"$out" 2>/dev/null || return 1
+}
+nftban_exporter_rule_counts() {
+    _nftban_exporter_rule_counts_read || printf 'UNKNOWN UNKNOWN\n'
 }
 
 # Inside the locked run: record the holder PID (short open/close; no fd stays open).

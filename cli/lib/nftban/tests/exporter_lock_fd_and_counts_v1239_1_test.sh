@@ -53,6 +53,7 @@ done
 if flock -n "$FAKE_LOCK" true 2>/dev/null; then echo "FREE $*" >> "$FAKE_DIR/nft.lockstate"; else echo "HELD $*" >> "$FAKE_DIR/nft.lockstate"; fi
 case "$*" in
   *"list ruleset"*)
+    [[ -n "${FAKE_RULESET_FAIL:-}" ]] && exit 1
     cat <<'J'
 {"nftables":[{"metainfo":{"json_schema_version":1}},
 {"table":{"family":"ip","name":"nftban","handle":1}},
@@ -135,6 +136,17 @@ if [[ -f "$M" ]] && grep -q '^nftban_nft_rules_total ' "$M"; then
 else
   no "C4 nftban_nft_rules_total not emitted by the live group"
 fi
+
+echo "--- D. the kernel rule read fails: no false 'aborted' line, no sample, JSON null ---"
+# RHEL 10.3 Enforcing (#1608 owner check): a non-zero return inside the process substitution
+# fired the inherited ERR trap: "nftban-unified-exporter aborted rc=1" while the run went on.
+run_exporter FAKE_RULESET_FAIL=1; drc=$?
+if grep -q 'aborted rc=' "$W/run.out"; then no "D1 false 'aborted' line logged" "$(grep -m1 'aborted rc=' "$W/run.out")"
+else ok "D1 no 'aborted' line when the rule read fails (rc=$drc)"; fi
+grep -q '^nftban_nft_rules_total ' "$W/cache/metrics.cache" 2>/dev/null \
+  && no "D2 nftban_nft_rules_total emitted although the kernel read failed" || ok "D2 no nftban_nft_rules_total sample (absent, not 0)"
+d_rt=$(jf rules_by_table .rules_total)
+[[ -z "$d_rt" ]] && ok "D3 combined.json rules_total is null (unknown, not 0)" || no "D3 rules_total" "got '$d_rt' want null"
 
 echo
 echo "=== PASS=$PASS FAIL=$FAIL ==="
