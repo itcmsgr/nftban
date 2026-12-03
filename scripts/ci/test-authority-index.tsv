@@ -168,6 +168,7 @@ daemon_callable_neutrality_v1229_7_test	cli/lib/nftban/tests/daemon_callable_neu
 ddos_auto_not_admitted_v1238_1_test	cli/lib/nftban/tests/ddos_auto_not_admitted_v1238_1_test.sh	cli	test	mode-authority	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 ddos_enable_disable_txn_v1233_1_test	cli/lib/nftban/tests/ddos_enable_disable_txn_v1233_1_test.sh	firewall	test	daemon-runtime-authority	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	2400		
 ddos_penalty_ladder_readiness_truth_v1229_10_test	cli/lib/nftban/tests/ddos_penalty_ladder_readiness_truth_v1229_10_test.sh	ddos	test	ddos-status-truth	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
+ddos_penalty_scan_one_jq_pass_v1240_test	cli/lib/nftban/tests/ddos_penalty_scan_one_jq_pass_v1240_test.sh	ddos	test	ddos-penalty-ladder	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 ddos_status_empty_chain_v1235_test	cli/lib/nftban/tests/ddos_status_empty_chain_v1235_test.sh	ddos	test	ddos-status-truth	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 ddos_stop_is_not_disable_v1233_1_test	cli/lib/nftban/tests/ddos_stop_is_not_disable_v1233_1_test.sh	ddos	test	ddos-lifecycle	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	180		
 deb_conffile_parity_v1227_test	cli/lib/nftban/tests/deb_conffile_parity_v1227_test.sh	mail	test	deb-conffile-parity	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
