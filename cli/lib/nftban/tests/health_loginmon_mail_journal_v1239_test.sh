@@ -188,6 +188,24 @@ reset; export FAKE_UNITS="$PF"$'\n'"$DV" FAKE_MAIL="postfix.service dovecot.serv
 r=$(CLI_IFS=1 drive "$GO_ON")
 [[ "$(res "$r")" == "0" ]] && ok "C3 CLI IFS: both visible -> OK row present" || no "C3 CLI IFS: OK row missing" "$r"
 
+# L: the REAL command (owner 2026-12-03). cli/sbin/nftban with its own set -Eeuo pipefail and
+# IFS; `health diagnostics` is the command that runs and renders the shell SYSTEM CHECKS (plain
+# `nftban health` is the Go-validator truth path). Fake systemctl/journalctl first on PATH
+# (nftband "active"), a temp NFTBAN_CONFIG_DIR with LoginMon enabled; nothing else is faked.
+echo "--- L. real command: nftban health diagnostics ---"
+LCFG="$WORK/lcfg"; mkdir -p "$LCFG"; printf 'NFTBAN_LOGIN_MONITOR_ENABLED="true"\n' > "$LCFG/nftban.conf"
+real_health(){ env PATH="$BIN:$PATH" NFTBAN_LIB_DIR="$ROOT/cli/lib/nftban" NFTBAN_CONFIG_DIR="$LCFG" \
+    FAKE_LOG="$WORK/l.args" timeout 300 bash "$ROOT/cli/sbin/nftban" health diagnostics 2>&1; }
+reset; export FAKE_UNITS="$PF"$'\n'"$DV" FAKE_MAIL="postfix.service"
+out="$(real_health)"; row="$(grep -m1 'Login Mail Journal' <<<"$out")"
+[[ "$row" == *WARNING* ]] && ok "L1 nftban health diagnostics: 'Login Mail Journal' row = WARNING (dovecot blind)" \
+    || no "L1 real command, WARNING case" "row='${row:-<absent>}'"
+reset; export FAKE_UNITS="$PF"$'\n'"$DV" FAKE_MAIL="postfix.service dovecot.service"
+out="$(real_health)"; row="$(grep -m1 'Login Mail Journal' <<<"$out")"
+[[ "$row" == *OK* && "$row" != *WARNING* ]] && ok "L2 nftban health diagnostics: 'Login Mail Journal' row = OK (both visible)" \
+    || no "L2 real command, OK case" "row='${row:-<absent>}'"
+reset
+
 echo "--- R. rendering and counting ---"
 if awk '/for check in binaries/,/esac/' "$HR" | grep -F 'loginmon_mail_journal' >/dev/null; then
     ok "R1 the SYSTEM CHECKS loop renders loginmon_mail_journal"
