@@ -85,7 +85,8 @@ fi
 # Only the heal call is a precondition; a missing failure flag (v1.239.0) must show up as S1 FAIL.
 grep -q 'nftban_tmpfiles_override_check heal' "$WORK/ah_block.sh" \
     || { echo "PRECONDITION: could not extract the autoheal tmpfiles block"; exit 2; }
-mkdir -p "$WORK/libroot/lib"; cp "$LIB" "$WORK/libroot/lib/tmpfiles_override.sh"; chmod -R a+rX "$WORK"
+mkdir -p "$WORK/libroot/lib"; cp "$LIB" "$WORK/libroot/lib/tmpfiles_override.sh"
+chmod 0755 "$WORK/libroot" "$WORK/libroot/lib"; chmod 0644 "$WORK/libroot/lib/tmpfiles_override.sh"
 
 ENVS=(NFTBAN_TMPFILES_ETC_DIR="$ETCD" NFTBAN_TMPFILES_USR_DIR="$WORK/usr" NFTBAN_TMPFILES_SHIPPED_LIST="$WORK/list"
       NFTBAN_TMPFILES_BACKUP_DIR="$WORK/state/tmpfiles-override" NFTBAN_TMPFILES_BIN="$WORK/stub-tmpfiles")
