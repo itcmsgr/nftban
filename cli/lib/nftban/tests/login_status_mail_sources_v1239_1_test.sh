@@ -91,8 +91,9 @@ blk=$(sed -n '/^Mail Services/,/^Active Mode/p' <<<"$out")
 
 out=$(status '{"mode":"classic","mail_sources":{"dovecot":{"source":"journal","state":"ACTIVE"}}}')
 blk=$(sed -n '/^Mail Services/,/^Active Mode/p' <<<"$out")
+dov=$(grep -A1 -F 'dovecot: ✅ detected' <<<"$blk")   # captured first: no grep -q downstream of a pipe (EPIPE gate)
 grep -qF 'LoginMon reads: nothing — the running nftband does not monitor postfix' <<<"$blk" \
-  && grep -A1 -F 'dovecot: ✅ detected' <<<"$blk" | grep -qF 'LoginMon reads: the systemd journal only.' \
+  && grep -qF 'LoginMon reads: the systemd journal only.' <<<"$dov" \
   && ok "S6 journal ACTIVE without a file; a service nftband does not report is said not monitored" || no "S6" "$blk"
 
 echo
