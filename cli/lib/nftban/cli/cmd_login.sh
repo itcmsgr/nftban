@@ -186,9 +186,15 @@ nftban_login_cmd_status() {
         nftban_login_init 2>/dev/null || true
         echo ""
         echo "Mail Services (auto-detected):"
+        # v1.239.1 D3 (owner 2026-12-02 decision 3): say what LoginMon READS for each mail
+        # service, from nftband's own answer (status extra.mail_sources). Since v1.239 a
+        # shared mail log is not read; postfix/dovecot come from the journal only.
+        local _lm_extra=""
+        _lm_extra=$(_loginmon_ipc_call 2>/dev/null | _loginmon_extract_extra 2>/dev/null) || _lm_extra=""
         for svc in dovecot postfix exim; do
             if nftban_login_service_detected "$svc" 2>/dev/null; then
                 echo "  $svc: ✅ detected"
+                _nftban_login_mail_source_line "$svc" "$_lm_extra"
             else
                 echo "  $svc: ⚪ not installed"
             fi
@@ -213,6 +219,36 @@ nftban_login_cmd_status() {
     else
         echo "Log File: $log_file (not created yet)"
     fi
+}
+
+# v1.239.1 D3: one line per detected mail service stating what LoginMon reads.
+# $1 service, $2 LoginMon status extra JSON from nftband (may be empty). Facts only:
+# the source nftband reports; never a warning derived from a quiet log.
+_nftban_login_mail_source_line() {
+    local svc="$1" extra="${2:-}" src="" file="" state=""
+    if [[ -z "$extra" ]] || ! command -v jq >/dev/null 2>&1; then
+        echo "     LoginMon source: unknown (nftband did not answer)"
+        return 0
+    fi
+    # '|' (not tab): IFS whitespace would merge an empty file field into the next one.
+    IFS='|' read -r src file state < <(jq -r --arg s "$svc" \
+        '.mail_sources[$s] // {} | [(.source // ""), (.file // ""), (.state // "")] | join("|")' <<<"$extra" 2>/dev/null) || true
+    case "$src|$state" in
+        journal\|NOT_USED)
+            echo "     LoginMon reads: the systemd journal only. $file is a shared log file and is NOT read."
+            echo "     If $svc does not log to the journal, LoginMon does not see its login failures." ;;
+        journal\|ACTIVE)
+            echo "     LoginMon reads: the systemd journal only."
+            echo "     If $svc does not log to the journal, LoginMon does not see its login failures." ;;
+        file\|ACTIVE)
+            echo "     LoginMon reads: its own log file $file" ;;
+        *\|DISABLED)
+            echo "     LoginMon reads: nothing — the distro configuration marks this log source as not applicable" ;;
+        *\|MISSING)
+            echo "     LoginMon reads: nothing — no $svc log file was found" ;;
+        *)
+            echo "     LoginMon reads: nothing — the running nftband does not monitor $svc" ;;
+    esac
 }
 
 # JSON-aware status function
