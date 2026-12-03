@@ -14,7 +14,7 @@
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,jq,python3"
 # meta:ta.id="login_status_mail_sources_v1239_1_test"
-# meta:ta.owner="login"
+# meta:ta.owner="loginmon"
 # meta:ta.module="login-status-mail-sources"
 # meta:ta.execution_class="CI_HERMETIC_SHELL"
 # meta:ta.gate="ci-bash"
