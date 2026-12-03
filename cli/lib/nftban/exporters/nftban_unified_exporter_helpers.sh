@@ -172,7 +172,15 @@ run_under_exporter_lock() {
 
     NFTBAN_EXPORTER_LOCK_HELD=1 flock -o -E "$NFTBAN_EXPORTER_LOCK_BUSY_RC" -w "$lock_timeout" \
         "$METRICS_LOCK" "${BASH:-/bin/bash}" "$self" "$@" || rc=$?
-    [[ $rc -ne $NFTBAN_EXPORTER_LOCK_BUSY_RC ]] && exit "$rc"
+    if [[ $rc -ne $NFTBAN_EXPORTER_LOCK_BUSY_RC ]]; then
+        # The locked run cleaned its own temp files. This process no longer holds the lock,
+        # so its EXIT trap (cleanup_temp_files) must not run: it would delete the .tmp files
+        # of a next run that has just taken the lock (RHEL 10.3 sampling: lock free for the
+        # last ~0.4 s of the cycle, while this trap ran). Before v1.239.1 the cleanup ran
+        # with the lock fd still open.
+        trap - EXIT INT TERM HUP
+        exit "$rc"
+    fi
 
     log_error "Lock acquisition timed out after ${lock_timeout}s (concurrent exporter still running?)"
     log_error "Previous PID: $prev_pid"

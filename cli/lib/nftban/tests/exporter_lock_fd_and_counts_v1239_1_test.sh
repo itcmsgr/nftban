@@ -148,6 +148,30 @@ grep -q '^nftban_nft_rules_total ' "$W/cache/metrics.cache" 2>/dev/null \
 d_rt=$(jf rules_by_table .rules_total)
 [[ -z "$d_rt" ]] && ok "D3 combined.json rules_total is null (unknown, not 0)" || no "D3 rules_total" "got '$d_rt' want null"
 
+echo "--- E. after the locked run, the outer process does not clean temp files without the lock ---"
+# RHEL 10.3 sampling (#1608 owner check): the lock is free for the last ~0.4 s of a cycle while
+# the outer process ran its EXIT trap (cleanup_temp_files); a next run that took the lock in that
+# window could lose its .tmp files. Harness = the main script's trap + the REAL helper; the locked
+# child leaves "${METRICS_CACHE}.tmp" (standing in for the next run's temp file) and exits 0.
+E="$W/e"; mkdir -p "$E/cache"
+cat > "$E/child.sh" <<'EOF'
+#!/bin/bash
+touch "$METRICS_CACHE.tmp"
+exit 0
+EOF
+env -i PATH="/usr/bin:/bin" E="$E" NFTBAN_LIB_DIR="$ROOT/cli/lib/nftban" _NFTBAN_LIB_DIR="$ROOT/cli/lib/nftban" \
+    NFTBAN_LOG_DIR="$E/log" \
+    HS="$ROOT/cli/lib/nftban/exporters/nftban_unified_exporter_helpers.sh" bash -c '
+  export METRICS_LOCK="$E/cache/exporter.lock" METRICS_CACHE="$E/cache/metrics.cache" BANDWIDTH_STATE="$E/cache/bandwidth_state.dat"
+  export NFTBAN_CACHE_DIR="$E/cache" NFTBAN_JSON_CACHE_DIR="$E/cache/metrics" NFTBAN_PROMETHEUS_TEXTFILE_DIR="$E/prom"
+  log_error(){ :; }; log_warn(){ :; }; log_info(){ :; }
+  source "$HS" >/dev/null 2>&1
+  trap cleanup_temp_files EXIT INT TERM HUP      # the same trap nftban_unified_exporter.sh sets
+  run_under_exporter_lock "$E/child.sh"' >/dev/null 2>&1; erc=$?
+[[ $erc -eq 0 && -f "$E/cache/metrics.cache.tmp" ]] \
+  && ok "E1 temp file left by the locked run survives the outer exit (no unlocked cleanup)" \
+  || no "E1 outer process ran cleanup_temp_files after releasing the lock" "rc=$erc tmp=$([[ -f "$E/cache/metrics.cache.tmp" ]] && echo kept || echo DELETED)"
+
 echo
 echo "=== PASS=$PASS FAIL=$FAIL ==="
 [[ "$FAIL" -eq 0 ]] || exit 1
