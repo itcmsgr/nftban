@@ -25,10 +25,13 @@ import (
 
 	"github.com/itcmsgr/nftban/internal/installer/executor"
 	"github.com/itcmsgr/nftban/internal/installer/logging"
+	"github.com/itcmsgr/nftban/internal/system"
 )
 
+// confLocal is a var only so the real-executor test can point it at a temp file.
+var confLocal = "/etc/nftban/nftban.conf.local"
+
 const (
-	confLocal    = "/etc/nftban/nftban.conf.local"
 	sshStateFile = "/var/lib/nftban/state/ssh_port_active.state"
 	// portsDSSHFile is the durable SSH-port whitelist consumed by the ports
 	// loader and by the shell reload/rebuild union fallback.
@@ -195,7 +198,9 @@ func updateConfLocal(exec executor.Executor, key, value string, log *logging.Log
 		content := fmt.Sprintf("# NFTBan local overrides (machine-generated entries)\n%s%s\n", prefix, value)
 		if err := exec.WriteFileAtomic(confLocal, []byte(content), 0640); err != nil {
 			log.Warn("create %s: %v", confLocal, err)
+			return
 		}
+		setConfLocalGroup(exec, log)
 		return
 	}
 
@@ -219,5 +224,23 @@ func updateConfLocal(exec executor.Executor, key, value string, log *logging.Log
 	}
 	if err := exec.WriteFileAtomic(confLocal, []byte(content), 0640); err != nil {
 		log.Warn("update %s: %v", confLocal, err)
+		return
+	}
+	setConfLocalGroup(exec, log)
+}
+
+// setConfLocalGroup gives the replaced file its fhs-spec owner (file_permissions
+// /etc/nftban "*.local": 0640 root:nftban). WriteFileAtomic renames a new root-created
+// temp file over the old one, so without this the file became root:root 0640 and every
+// User=nftban reader (BotScan's BOTSCAN_ACTION_MODE resolver, #1550) could not read it
+// ("BotScan enforcement paused"). v1.239.1 B1, v1.239.0 RC R1/R2.
+func setConfLocalGroup(exec executor.Executor, log *logging.Logger) {
+	gid, err := system.LookupGroupID("nftban")
+	if err != nil {
+		log.Warn("%s: group nftban not found (%v); the file stays root-only and nftban services cannot read it", confLocal, err)
+		return
+	}
+	if err := exec.Chown(confLocal, 0, gid); err != nil {
+		log.Warn("%s: chown root:nftban failed (%v); nftban services cannot read it", confLocal, err)
 	}
 }
