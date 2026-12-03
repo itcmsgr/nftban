@@ -11,11 +11,145 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased] — v1.239
+## [v1.239.0] - 2026-12-02 — Stability release: LoginMon bans only the peer the service recorded; bug fixes and operator-visible output that matches the code
 
-### Changed (upgrade note)
+v1.239 is a stability release: bug fixes, operator-visible output that now matches what the code does, and CI gates. Unless a line says otherwise, there is no change to ban policy, thresholds or the firewall ruleset. As of v1.239, the behaviour below applies.
 
-- **`nftban pro enroll --token VALUE` is no longer accepted** (#1551). A token on the command line is visible to every local user in the process list and is kept in shell history. Put the token in a root-only file and run `nftban pro enroll --token-file /root/nftban-pro.token` (file mode 0600, owner root), or use the hidden prompt (`nftban pro enroll`). For automation, `NFTBAN_PRO_TOKEN` remains available. The refusal message never shows the token.
+### Security
+
+- **Module-plan records moved to the root-only `/run/nftban-writers`** (#1584). `nftban firewall rebuild` and `nftban ddos enable` run as root and read and wrote their module-plan records in `/run/nftban`, which the nftban service account owns. They now use `/run/nftban-writers` (0700 root:root), stage writes with `mktemp` and `rename(2)`, and refuse with rc 5 if the record or generation directory is a symlink, is owned by another uid, or is group/other-writable.
+- **The daemon applies a rule file only if it is root-owned, not writable by group or others, and not a symlink** (#1585). The `apply_ruleset` IPC method previously checked only that the path lay under the config directory. The file is now opened with `O_NOFOLLOW`, and every parent directory must be root-owned and not group/other-writable; the top run directory `/run/nftban` is the one exception, so `nftban flush` keeps working. IPC authorization is unchanged.
+- **Suricata `profile.conf` is read as data and never executed** (#1571). The file ships `664 root:nftban` and was run with `source`, including from `nftban watchdog run`. Only `NFTBAN_SURICATA_PROFILE_MODE` and `NFTBAN_SURICATA_PROFILE` are now read; other lines are ignored with a WARN.
+- **The legacy root locks in `/run/nftban` are retired** (#1558). Since #1498 the root locks live in `/run/nftban-writers`; during the v1.238 window every holder also took the old copy in `/run/nftban`, which the service account could replace and hold. Every holder, including `nftban-maintenance.service`, now takes only the `/run/nftban-writers` lock. See the upgrade bridge under "Upgrade and operator notes".
+- **The no-op legacy-lock stubs left by #1558 are removed** (#1593). `nftban_legacy_lock_take` and `nftban_legacy_lock_drop` always returned 0; their calls in `module_authority.sh` are deleted. No behaviour change: the root-only lock in `/run/nftban-writers` and its wait policy are untouched.
+- **The live-SSH never-ban exemption covers only authenticated sessions** (#1555). It previously exempted the remote address of every ESTABLISHED connection to an SSH port, which includes sshd's pre-authentication phase. A live peer is now exempt only if it also has a utmp `USER_PROCESS` login from the same address. If utmp cannot be read, no live peer is exempt.
+- **The portal export that sent raw host identifiers is retired** (#1552). With `NFTBAN_PORTAL_ENABLED=true` (default `false`), `export_portal` sent the raw `/etc/machine-id`, hostname, FQDN and primary IP to an endpoint the receiver does not serve. It now logs "export retired in v1.239 … Nothing was sent." and returns before any data is collected. `nftban report` shows `NFTBAN_PORTAL_ENABLED=true` as not applied.
+
+### Fixed
+
+#### Bans and data (including feeds, flush and the daemon)
+
+- **A timed ban no longer shortens a longer existing ban** (#1547). The ban path reads the existing element first: a permanent element or one with at least as much time left is unchanged; one with less time left is replaced by delete + add in one transaction. Measured on the fleet (v1.238.4): 11 of 574 BotScan bans and 5 of about 820 module bans were released early.
+- **`nftban flush whitelist` restores what it promises without an SSH session** (#1549). Under `sudo` the restore stopped with `SSH_CLIENT: unbound variable` after both whitelist sets were flushed. It now reads `00-system.conf`, restores unexpired `00-session.conf` entries with their remaining timeout, puts an SSH address in its own family's set, and prints "NOT fully restored. Run: nftban firewall rebuild" with a non-zero exit when an address could not be restored.
+- **Queued `feeds_sync` and `geoban_apply` tasks apply through the daemon's full sync** (#1553). The queue worker runs as `User=nftban` without netlink access, so every such task ended in the DLQ ("IPv4 blacklist set missing!"). Both handlers now call `nft_ipc_sync 1`; a failed or partial sync counts as a task failure. Tasks already in the DLQ are not replayed.
+- **A second `nftband` never removes a live control socket** (#1570). Before binding, the daemon connects to the socket path: a live listener makes the second start refuse; a refused connection means a stale file, which is removed. The check runs before the PID file, state cleanup or module start.
+- **The automatic commit-confirm rollback retries a busy lock** (#1557). It previously gave up once and left the change pending with no hold or alarm. It now re-arms up to 5 retries, 60 s apart, for the same apply_id; when retries are exhausted it writes the existing hold and the `auth.crit` alarm. `nftban firewall rollback --abandon` clears a hold marker left beside an already-resolved record.
+- **A failed IPv4 or IPv6 table init runs degraded instead of crashing the daemon** (#1583). The port-set helpers return an error for a nil table, and the backend skips that family.
+- **AbuseIPDB operator guidance in the CLI** (#1561). Setup ends with an outcome block; disable says the API key is still saved; `key set` says a saved key was replaced; `update` right after enable reports "not due yet" with rc 0 instead of an error; the key is never printed. `key remove` is refused while the feed is enabled.
+- **`nftban search` shows when an address was banned and when the ban expires** (#1588). Expiry and the start of a timed ban come from the kernel element (`nft -j list set`, exact per-address match); source and the start of a permanent ban come from `bans.log`. `--json` adds `banned_at`, `expires_at`, `expires_in_seconds`, `timeout_seconds`, `permanent`, `source` and `ban_set`. Previously the shown expiry could belong to another address (192.0.2.1 also matched 192.0.2.10).
+
+#### BotScan
+
+- **One reader for `BOTSCAN_ACTION_MODE`; an invalid mode never bans** (#1550). The scanner did not read the central `/etc/nftban/nftban.conf.local` that `nftban config set` writes, so it could ban while `nftban status` showed `alert`. All readers now use one resolver (`main.conf` < `main.conf.local` < `nftban.conf.local`). Accepted values are `alert`, `ban`, `both`; any other value is reported as a configuration error and no ban is made.
+- **BotScan bans write `bans.log` when BotGuard is disabled** (#1548). With BotGuard disabled (all 8 banning fleet hosts), 574 BotScan bans produced 0 `bans.log` lines. One `botscan|BANNED` record is now written after a successful enqueue.
+- **BotScan campaign bans write their `BANNED` line to `bans.log`** (#1587). /24 prefix bans and IPv6 member bans now have a ban ID, class and time, with source `botscan-campaign`.
+- **404 and endpoint windows are measured from the collector's batch time** (#1591). Spool input reaches the processor up to about 15 minutes late, so genuine bursts were classified as old. The collector now writes a batch-time marker; each request keeps its own time; the 60 s and 300 s windows are unchanged; each batch is judged once.
+- **One coverage verdict for health, status and `botscan logs` on collector-fed hosts** (#1582). On a quiet collector-fed host, health and status showed `NO_INPUT_DISCOVERED — COVERAGE DEGRADED` while `botscan logs` showed OK. An empty cycle with a feeding collector is now recorded as `OK_NO_NEW_INPUT`.
+- **The stale v1.234 pattern-migration report is corrected on upgrade** (#1590). "NOT APPLIED" lines for unedited shipped definitions are rewritten as reclassified; genuine operator edits stay listed. Effective rules are unchanged.
+
+#### PortScan
+
+- **Classic input integrity** (#1556). The read position is committed only after processing; a failed ban is logged as `PORTSCAN_BAN_FAILED` and no longer ends the cycle; the input window counts only PortScan lines (newest 1000); `auto` reads the kernel journal when it has records; the aggregate merges journal and event file; a half-written last line is not processed.
+- **`nftban portscan stats` is bounded and says what it measured** (#1562). The old "All Time" and "24h" figures were always 0, and the command could run for more than 90 s. It now reads `bans.log` and `bans.log.1` in one pass under a 15 s limit and labels each figure as a complete read, a partial read with its interval, or "unavailable (reason)".
+- **`nftban portscan status` shows the thresholds the detector uses; the aggregate reports the interval it covered** (#1578). The previous status values (10/300) came from keys nothing reads. The mode text now says "Logs every new TCP connection attempt (open and closed ports)". No detection or ban-policy change.
+- **Auto-Ban shows what the detector does; the wizard stops writing unread keys** (#1586). The value comes from `PORTSCAN_CLASSIC_ACTION` (classic) or the Suricata score threshold, not from `PORTSCAN_AUTO_BAN`. The wizard no longer writes four `PORTSCAN_*` keys that have no reader.
+- **Named counters around the classic SYN log limiter** (#1574). `portscan_syn_eligible` and `portscan_syn_logged` in the `ip` and `ip6` nftban tables. Read with `nft list counter ip nftban portscan_syn_eligible`. A counter statement does not end a rule; there is no CLI display yet. These counters are not exported as metrics in v1.239 (no active nftband metrics reader for rule and named counters; planned for v1.240). They count packets matching the rule, not attacks or drops.
+
+#### Health and status
+
+- **Required timers also report the work behind them** (#1572). Health reads each timer's service: a failed last run, a run older than 3× the timer's own interval, and an unreadable unit are reported; "not run yet" is not a failure.
+- **Feeds enforced with an empty kernel blacklist set is CRITICAL** (#1579). When feeds are enforced with entries and `blacklist_ipv4` + `blacklist_ipv6` hold 0 elements, health reports CRITICAL with "Next: nftban sync". An unreadable set is a WARNING, never OK.
+- **An obsolete `/etc/tmpfiles.d/nftban.conf` is detected and healed** (#1554). The file overrides the packaged tmpfiles rules. Health reports it; maintenance removes a copy whose sha256 matches a file NFTBan shipped at a release tag, after a verified backup. A custom copy is kept and reported only for a concrete conflict. `nftban feeds status` now says when a sync completed but its status record could not be saved.
+- **One reader for `NFTBAN_RBL_ENABLED`; unresolved is UNKNOWN, never PROTECTED** (#1575). Health had read a key that does not exist (`RBL_ENABLED`). `true`, `1` and `on` are no longer read as off.
+- **Security Posture reports time synchronization** (#1592). `nftban status` shows `Time: synchronized (<service>)`; when the clock is not synchronized, the advisory count rises by 1. `nftban health posture` has a "Time Synchronization" section. Read-only (`timedatectl`, `systemctl is-active`, `chronyc tracking`, each bounded by 2 s); no service or clock change, no new config keys.
+- **Health warns when LoginMon cannot see a running mail service in the journal** (#1601). When `nftband` is active, LoginMon is enabled and `postfix.service`, `postfix@*.service` or `dovecot.service` is active, health adds a "Login Mail Journal" row: OK if that service wrote at least one entry at LoginMon's facilities in the last 24 h, WARNING if it wrote none, UNKNOWN if the journal query fails or this account sees no system entries. A postfix with its own `maillog_file` is not probed. Each query is bounded (`-n 1`, `--since`, `timeout`).
+
+#### Metrics and stats
+
+- **BotScan bans get their own category in stats and the daily email** (#1589). The classifier matched `/portscan|scan/`, so `botscan` and `botscan-campaign` bans counted as PortScan.
+- **LoginMon bans are counted once in `nftban_bans_total`** (#1577). LoginMon added one increment before publishing the ban event and the daemon added another after applying it; 10 bans showed as 20. Only the daemon's applied-ban count remains.
+- **`ddos_detected` and `portscan_detected` eventbus series are no longer exported** (#1580). Nothing publishes those events, so they were always 0.
+- **Manual and eviction unbans are counted only when an address was removed** (#1581). Applies to `nftban_unbans_total{source="manual"}`, `nftban_unbans_total{source="eviction"}` and the daemon's unban stat.
+- **Zabbix push reports rejected items, sends a byte-exact length and builds JSON with `jq`** (#1573). A reply with `failed > 0` is now rc 1 and logged as "Zabbix accepted N, rejected M items". Without `jq` the push is skipped (`jq_missing`).
+
+#### LoginMon
+
+- **`auto` keeps the journal watcher when Suricata runs** (#1566). `auto` with Suricata available now means hybrid. Measured on lab2: 721 sshd failures in 30 minutes produced 0 LoginMon bans. An explicit `LOGIN_MODE=suricata` is unchanged.
+- **The shell "Active Mode" matches the daemon for `auto`** (#1569). `nftban login status` shows `hybrid` for auto with Suricata available; the mode-admission ledger is updated.
+- **Exim: the banned address is the connecting peer, never the client's HELO** (#1596). In the DirectAdmin layout `H=([helo]) [peer]`, both Exim parsers took the HELO literal, which the client chooses: an attacker using HELO `[127.0.0.1]` or a private address was never banned, and an address written only in a HELO could be banned instead. The peer is now the first bracketed address outside parentheses; a line whose only address is the HELO produces no ban. Thresholds are unchanged.
+- **LoginMon bans only the address the service itself recorded** (#1597). Each log line now goes only to the detectors of its own source, and a ban needs the line's origin confirmed by the systemd journal's own fields (unit, executable, user). The peer address is read only from the field the service writes about the connection; text a client can choose (user names, HELO, request headers) is never used as the address. A recognised failure line without one clear peer is skipped before it counts toward the threshold, and the next valid line is processed normally. Such lines are counted on `nftban_errors_total` (`ambiguous_peer`, `untagged_auth_line`, `provenance_unconfirmed`). The Rocky 9 `sshd-session` line "Disconnected from invalid user … [preauth]" is now detected.
+- **Journal entries without `SYSLOG_IDENTIFIER` are read by their trusted executable, or counted** (#1602). Dovecot's auth worker writes PAM failures with no identifier (`_EXE=/usr/libexec/dovecot/auth`); since #1597 they were dropped without a count. When the identifier is empty, the file name of an `_EXE` in a root-owned system directory now selects the parser; the unit and executable must still confirm the service before a failure counts. An entry with neither, whose text a detector recognises as an auth failure, is counted once as `untagged_auth_line`. The Dovecot PAM failure phrase is accepted after up to 3 server-written labels (`auth worker: PASSV: `); a label containing `=`, `(` or `:` is not accepted, and the peer is still the only `rhost=`.
+- **The Suricata EVE watcher that fed no detector is removed** (#1599). Since #1597 no LoginMon detector accepts EVE lines, so in `suricata` and `hybrid` mode the watcher read `eve-alerts.json` and scored nothing. Those modes now start only the journal watcher. Mode resolution still checks the EVE file to decide whether Suricata is available; no detection change.
+
+#### DNS Tunnel
+
+- **NXDOMAIN signal, reverse-lookup guard, missing-log error, dnsmasq and Unbound formats** (#1564). dnsmasq and Unbound answer lines now set NXDOMAIN; for BIND, systemd-resolved and logs without answer lines a NOTE says the signal is unavailable. Reverse-address names (in-addr.arpa, ip6.arpa, RBL lookups) get no depth or entropy credit. A missing or unreadable DNS log is an ERROR with rc 1, not "0 queries".
+- **`nftban tunnel status` shows the last scan's failure and the NXDOMAIN note** (#1565). A failed scan newer than the last success is shown as `Last scan: FAILED at <t>: <reason>`. `--json` adds `last_scan_ok`, `last_scan_error` and `nxdomain_signal_note`.
+
+#### PRO and portal
+
+- **`nftban pro enroll` validates the token before it writes it, reads the real HTTP code, and refuses a token on the command line** (#1551). A rejected token no longer replaces a stored one; a 401 was read as `401000` and is now handled.
+- **The install-result send is removed; `package_type` is never `source` for a package install** (#1576). The RPM `%post` and DEB postinst no longer send an install result. `package_type` uses `/usr/lib/nftban/BUILD_TARGET` when the rpm and dpkg queries fail. The daily Community v3 report is unchanged.
+
+#### Packaging and distro
+
+- **RHEL 9 and RHEL 10 distro profiles ship** (#1567). On hosts with `ID=rhel`, every CLI, watchdog and maintenance call printed "No configuration file found for rhel …". `rhel-9.conf` and `rhel-10.conf` copy the Rocky values.
+- **SELinux: the unified exporter's NNP transitions from `initrc_t` are permitted** (#1563). Policy module 1.2.7 allows `initrc_t` to transition under `NoNewPrivileges` into `iptables_t`, `hostname_t` and `ifconfig_t`. Measured on Rocky 9 Enforcing: about 14 400 denials per day. Other services running as `initrc_t` can use these transitions too, where the existing policy already permits the executable.
+
+### Behaviour changes operators will notice
+
+- **LoginMon reads postfix and dovecot from the systemd journal** (#1597), not from the shared mail log file. The file is reported as not used. A host whose mail services do not log to journald loses LoginMon mail detection; from #1601 health shows this as a "Login Mail Journal" WARNING.
+
+- **Stats and the daily email have a BotScan line; the PortScan count drops** (#1589). Stats and the daily email report now show BotScan bans (botscan, botscan-campaign) on their own BotScan line instead of counting them as PortScan; the PortScan count drops by that number. Stats JSON gains the key `botscan`; the email gains a "BotScan (HTTP bots)" row. This applies to stats and the email only: the metrics exporter's `nftban_bans_by_source` does not yet count BotScan (v1.240).
+- **`COMMUNITY_STATS_ANONYMIZE` is removed** (#1576). It was read only by the removed install-result sender. It is dropped from `community_stats.conf.default` and from the `community enable` prompt. An existing config keeps a line that nothing reads; an orphan `install_result_sent` marker may remain on older hosts, and nothing reads it.
+- **The install-result send is removed** (#1576). Package install and upgrade no longer send an install result. The daily Community v3 report is unchanged.
+- **The LoginMon ban rate in `nftban_bans_total` halves** (#1577). Dashboards built on the doubled LoginMon rate will see it halve. That is the correction. `nftban_loginmon_bans_total` is unchanged.
+- **`nftban portscan status --json` `auto_ban` reflects the detector** (#1586). It changes on hosts where `PORTSCAN_AUTO_BAN` disagreed with the real action. It is `null` when the mode is unresolved, hybrid or unreadable, and `false` when the module is disabled.
+- **Two eventbus series are removed; no DDoS metric is added** (#1580). `nftban_eventbus_events_by_type{type="ddos_detected"}` and `{type="portscan_detected"}`, and their fields in `stats.json` and the legacy `dynamic.json`, are gone. An external panel on these two values shows "no data" instead of 0. No series counts DDoS drops or attacking sources in v1.239.
+- **Health reports timer work, and `nftban health install` can exit 1** (#1572). Health may now show `⚠ <svc> last run FAILED …`, `last ran <age> ago`, or `? … UNKNOWN` lines. A warning returns 1; missing or failed components still return 2. After a reboot a service reads "not run yet" until its first run.
+- **BotScan health may stay degraded for about 10 minutes after the upgrade** (#1582). Health stays degraded until the collector writes its new `sources=` line and the next scan runs.
+- **The BotScan collector spool has a marker line** (#1591). Before each non-empty appended batch the collector writes `#NFTBAN-BATCH ts=<epoch>`. The processor does not count it as a request.
+- **Unbans are counted only when an address was removed** (#1581). `nftban_unbans_total` (sources `manual` and `eviction`) no longer rises for an unban of an address that was not in the set.
+- **PRO enroll text and the `--token VALUE` refusal** (#1551, branch CHANGELOG). `nftban pro enroll --token VALUE` is no longer accepted (exit 2). A token on the command line is visible to every local user in the process list and is kept in shell history. Put the token in a root-only file and run `nftban pro enroll --token-file /root/nftban-pro.token` (file mode 0600, owner root), or use the hidden prompt (`nftban pro enroll`). For automation, `NFTBAN_PRO_TOKEN` remains available. The refusal message never shows the token. The "existing token found" note now says the token is replaced only if the new one is accepted; on a 401 the output says "the token already stored on this server was not changed".
+- **A later, shorter timed ban no longer shortens an existing ban** (#1547). This also applies to operator timed bans. To shorten a ban, unban and ban again.
+- **`nftban feeds abuseipdb key remove` is refused while the feed is enabled** (#1561), also with `--yes` (rc 1). Disable the feed first.
+- **Suricata profile resolution** (#1571). A pinned but invalid profile resolves to `standard`. A hand-written `profile.conf` with shell syntax beyond simple `KEY=value` is ignored with a WARN.
+- **LoginMon `auto` with Suricata runs as hybrid** (#1566, #1569). `nftban login status` shows `hybrid`, and the legacy alert monitor loads both its classic and suricata modules.
+- **Health can report CRITICAL for an empty feed blacklist** (#1579), **UNKNOWN for RBL state it cannot resolve** (#1575), and an obsolete tmpfiles override (#1554).
+- **Commit-confirm retry units** (#1557). While the commit-confirm lock is busy at the deadline, transient units named `nftban-commit-rollback-<id>-retry<N>` appear.
+
+### Upgrade and operator notes
+
+- **Upgrade from v1.238.x only** (#1558). The DEB preinst and RPM `%pre` check the installed version before anything changes. A fresh install or an installed 1.238 or later proceeds. An installed 1.237 or older, or an empty or unparseable version, stops the upgrade with exit 1 and exactly this message:
+
+  > Install NFTBan v1.238.4 and let any active rebuild or maintenance job finish. Then retry the v1.239 upgrade.
+
+  Public instructions name v1.238.4 only; v1.238.0–v1.238.3 were unpublished drafts.
+- **Unattended SSH administration and ban exemption** (#1555). For unattended SSH administration such as Ansible, configure a trusted management address before relying on ban exemption. A connection without a pty (scp, sftp, ansible, `ssh host cmd`) writes no utmp record and is no longer covered by the live-SSH exemption. It stays covered by `whitelist.d`, the installer's `00-session` entry or `NFTBAN_MANAGEMENT_IPS`, but only if that entry exists, covers the address and is still valid; an old installer session entry is not a permanent guarantee.
+- **Module-plan records move to `/run/nftban-writers`** (#1584). Records a running v1.238 left in `/run/nftban` are never read or trusted. The first v1.239 transaction regenerates them from generation 0. Until that first commit, the reconcile freshness check refuses, as after any reboot.
+- **The BotScan migration report is corrected on upgrade** (#1590). On hosts migrated under v1.234, the postinst rewrites false "NOT APPLIED" lines and prints `report corrected: N line(s)`. A reinstall leaves the report unchanged.
+- **PRO enroll scripts** (#1551). Scripts that used `--token VALUE` must switch to `--token-file` or `NFTBAN_PRO_TOKEN`.
+- **First PortScan journal cycle after the upgrade** (#1556). It may re-emit lines already read from the file once; the BLOCKED state prevents a second ban.
+- **Queued feed tasks** (#1553). Each queued `feeds_sync`/`geoban_apply` task now triggers one full sync. Tasks already in the DLQ are not replayed.
+
+### CI and test gates
+
+- **Required named assertions per test** (#1541). A test can declare `meta:ta.required_assertions`; exit 0 with a missing `[PASS] NAME` or an explicit `[FAIL] NAME` is a FAIL. With `GITHUB_STEP_SUMMARY` set, test id, commit and assertion results are added to the Job Summary.
+- **The heredoc/command-substitution gate covers product code** (#1559). Scope grows from 106 to 348 files, with a new FAIL class `CMD_SUBST_IN_HEREDOC_COMMENT_LINE`; backtick findings can no longer be allowlisted.
+- **Go kernel-writer static gate** (#1568). `go run ./scripts/ci/gokernelwriter` fails CI on a Go nftables write in a file not listed in `scripts/ci/data/go-kernel-writers-allowlist.tsv`. The allowlist is per file, so a new write inside a listed file still passes.
+- **DNS Tunnel Suspicion test coverage** (#1560). Parser fixtures (BIND, Unbound, dnsmasq, systemd-resolved), scoring boundaries, and false-positive and detection corpora. Tests only.
+- **The installer deadline end-to-end tests use a simulated clock** (#1603). The harness gave the install a 120 ms wall-clock budget, so a slow CI runner could expire it before the rebuild phase ran. The budget now advances only with the simulated rebuild time. Tests only; `runInstall` and the expiry decision are unchanged.
+
+### Code removed
+
+- **`netutil.GetClientIP` and `isTrustedProxy` are removed** (#1600). The function returned the first `X-Forwarded-For` entry, which a client can set, when the direct peer was private. Nothing called it.
+
+### Not in this release
+
+- **IPC authorization and nftban group work** → a later release (SEC-IPC-NFTBAN-GROUP-HOLDS-ALL-WRITE-METHODS-CLI-ROOT-GATES-BYPASSABLE, named in #1585). #1585 keeps `daemon_ipc_authz.go` identical to main.
+- **AbuseIPDB on-demand IP lookup and administrator-confirmed reporting** → planned for a later release (owner 2026-12-02; #1543 closed, superseded by draft #1594).
+- **A PRO sender** → a later release (#1552: "no PRO send path in v1.239").
+- **A DDoS metric** → not added (#1580: "the gap stays open … portal G1, a later release").
 
 ---
 
