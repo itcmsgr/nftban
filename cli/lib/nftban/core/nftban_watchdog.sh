@@ -1038,9 +1038,11 @@ nftban_watchdog_collect_module_resources() {
         fi
 
         # Get daemon memory from /proc/pid/status (redirect failure is safe with || true)
+        # The line is "VmRSS:<TAB>   1234 kB": the TAB must be in IFS, otherwise
+        # value is the TAB itself and the memory reads 0.
         local vmrss=0
         if [[ -r "/proc/$daemon_pid/status" ]]; then
-            while IFS=': ' read -r key value _; do
+            while IFS=$': \t' read -r key value _; do
                 [[ "$key" == "VmRSS" ]] && { vmrss=$value; break; }
             done < "/proc/$daemon_pid/status" 2>/dev/null || true
         fi
