@@ -513,8 +513,11 @@ _nftban_nftables_cmd_check() {
         return 1
     fi
 
-    # Check if service is available (loaded or exists)
-    if ! systemctl list-units --all --full | grep -q "${NFTABLES_SERVICE}"; then
+    # Check if service is available (loaded or exists). v1.239.1 O4: same SIGPIPE class as
+    # cmd_rbl/cmd_tunnel (registry: MEASURED 20/20 fail at 42646B); ask for this unit only.
+    local _nft_units=""
+    _nft_units=$(systemctl list-units --all --full --no-legend "${NFTABLES_SERVICE}" 2>/dev/null) || _nft_units=""
+    if [[ "$_nft_units" != *"${NFTABLES_SERVICE}"* ]]; then
         if ! systemctl status "${NFTABLES_SERVICE}" &>/dev/null; then
             echo "WARNING: nftables service not found"
             return 1
