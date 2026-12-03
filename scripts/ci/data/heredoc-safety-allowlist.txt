@@ -67,6 +67,6 @@ cli/lib/nftban/lib/nftban_metrics_helpers.sh:297:generated-header timestamp $(da
 # UNESCAPED_ARITH_IN_UNQUOTED_HEREDOC — computed values (opener line)
 cli/lib/nftban/core/nftban_botscan_adaptive.sh:212:runstate JSON value budget_hit_total computed with $(( )) at write time
 cli/lib/nftban/core/nftban_rbl.sh:1802:rbl counters file value total_checks computed with $(( )) at write time
-cli/lib/nftban/exporters/nftban_exporter_json_compat.sh:446:exporter JSON value geoban_database_age_seconds computed with $(( )) at write time
+cli/lib/nftban/exporters/nftban_exporter_json_compat.sh:473:exporter JSON value geoban_database_age_seconds computed with $(( )) at write time
 # UNESCAPED_CMD_SUBST_IN_UNQUOTED_HEREDOC — top level, outside a function (opener line)
 cli/sbin/nftban:75:permission-denied text shows $(whoami) / $(id -u) / $(id -Gn) of the caller at run time

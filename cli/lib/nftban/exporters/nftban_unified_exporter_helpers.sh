@@ -133,15 +133,27 @@ calculate_host_jitter() {
 # =============================================================================
 # LOCKING: Prevent concurrent runs with timeout
 # =============================================================================
-acquire_lock() {
-    local lock_fd=200
-    local lock_timeout="${NFTBAN_COLLECT_LOCK_TIMEOUT:-10}"
+# v1.239.1 B3: the run holds the lock through `flock -o`, never through a descriptor
+# of this shell. Before, `exec 200>"$METRICS_LOCK"` (bash sets no close-on-exec) was
+# inherited by every nft/ip/hostname the run started; since policy 1.2.7 those enter
+# iptables_t/ifconfig_t/hostname_t, where SELinux revalidates the inherited fd and
+# denies it: ~36 AVC per run (v1.239.0 RC: Rocky 9/10, RHEL 9.9/10.3 Enforcing).
+# flock(1) takes the lock on its own fd and, with -o, closes that fd in the command it
+# runs, so nothing below the exporter can inherit it. The lock is released when the
+# command exits (flock waits for it) or when the unit is stopped (whole cgroup).
+#
+# run_under_exporter_lock SELF ARGS... — never returns.
+#   lock taken      → runs SELF with NFTBAN_EXPORTER_LOCK_HELD=1, exits with its rc
+#   lock timed out  → same as before: fresh cache → run unlocked (warned), else exit 1
+NFTBAN_EXPORTER_LOCK_BUSY_RC=75
+run_under_exporter_lock() {
+    local self="$1"; shift
+    local lock_timeout="${NFTBAN_COLLECT_LOCK_TIMEOUT:-10}" rc=0
 
     # Create lock file directory
-    mkdir -p "$(dirname "$METRICS_LOCK")" || return 1
+    mkdir -p "$(dirname "$METRICS_LOCK")" || exit 1
 
     # FIX v1.17.0 + v1.60.8 TOCTOU: Attempt touch directly; if it fails, try removal once
-    # Avoids check-then-remove race where another process could recreate the lock between test and rm
     if ! touch "$METRICS_LOCK" 2>/dev/null; then
         rm -f "$METRICS_LOCK" 2>/dev/null || {
             log_error "Cannot remove stale lock file: $METRICS_LOCK (permission denied)"
@@ -154,38 +166,50 @@ acquire_lock() {
         }
     fi
 
-    # Read current lock holder PID BEFORE exec truncates the file
     local prev_pid
     prev_pid="$(cat "$METRICS_LOCK" 2>/dev/null || true)"
     [[ -z "$prev_pid" ]] && prev_pid="unknown"
 
-    # v1.19.0: Remove eval — use exec with explicit fd (R16)
-    exec 200>"$METRICS_LOCK"
+    NFTBAN_EXPORTER_LOCK_HELD=1 flock -o -E "$NFTBAN_EXPORTER_LOCK_BUSY_RC" -w "$lock_timeout" \
+        "$METRICS_LOCK" "${BASH:-/bin/bash}" "$self" "$@" || rc=$?
+    [[ $rc -ne $NFTBAN_EXPORTER_LOCK_BUSY_RC ]] && exit "$rc"
 
-    # Try to acquire lock with timeout (blocking)
-    # This prevents silent metrics gaps when concurrent runs overlap
-    if ! timeout $lock_timeout flock 200 2>/dev/null; then
-        log_error "Lock acquisition timed out after ${lock_timeout}s (concurrent exporter still running?)"
-        log_error "Previous PID: $prev_pid"
-
-        # Export stale metrics from cache if available (better than nothing)
-        if [[ "${NFTBAN_COLLECT_USE_STALE_CACHE:-true}" == "true" ]] && [[ -f "$METRICS_CACHE" ]]; then
-            local cache_age stale_max_age
-            stale_max_age="${NFTBAN_COLLECT_STALE_MAX_AGE:-300}"
-            cache_age=$(($(date +%s) - $(stat -c %Y "$METRICS_CACHE" 2>/dev/null || echo 0)))
-            if [[ $cache_age -lt $stale_max_age ]]; then
-                log_warn "Using cached metrics (age: ${cache_age}s) to prevent monitoring gap"
-                # Exports will use existing cache
-                return 0
-            fi
+    log_error "Lock acquisition timed out after ${lock_timeout}s (concurrent exporter still running?)"
+    log_error "Previous PID: $prev_pid"
+    # Export stale metrics from cache if available (better than nothing) — unchanged
+    # behaviour: with a fresh cache the run continues without the lock.
+    if [[ "${NFTBAN_COLLECT_USE_STALE_CACHE:-true}" == "true" ]] && [[ -f "$METRICS_CACHE" ]]; then
+        local cache_age stale_max_age
+        stale_max_age="${NFTBAN_COLLECT_STALE_MAX_AGE:-300}"
+        cache_age=$(($(date +%s) - $(stat -c %Y "$METRICS_CACHE" 2>/dev/null || echo 0)))
+        if [[ $cache_age -lt $stale_max_age ]]; then
+            log_warn "Using cached metrics (age: ${cache_age}s) to prevent monitoring gap"
+            NFTBAN_EXPORTER_LOCK_HELD=unlocked exec "${BASH:-/bin/bash}" "$self" "$@"
         fi
-
-        log_error "No recent cache available - metrics collection skipped"
-        exit 1  # Exit with error code so systemd logs failure
     fi
+    log_error "No recent cache available - metrics collection skipped"
+    exit 1  # Exit with error code so systemd logs failure
+}
 
-    # Write PID to lock file
-    echo $$ >&$lock_fd
+# v1.239.1 O2: rule counts from the kernel's own rule objects.
+# Prints "TOTAL NFTBAN": TOTAL = every rule of every table (the meaning of the canonical
+# watchdog gauge nftban_nft_rules_total, internal/watchdog/collector_nftables.go), NFTBAN =
+# rules of the ip/ip6 nftban tables. Before, the exporter counted lines of `nft list table
+# ip nftban` that START with a verdict keyword, so rules such as `tcp dport 22 accept`
+# were missed (v1.239.0 RC R2: 132 vs 146). -t (terse) omits set elements, so large feed
+# sets are not printed. Prints nothing and returns 1 when the kernel cannot be read.
+nftban_exporter_rule_counts() {
+    local out
+    out=$(nft -j -t list ruleset 2>/dev/null) || return 1
+    [[ -n "$out" ]] || return 1
+    jq -r '[.nftables[]? | select(has("rule")) | .rule] as $r
+           | "\($r | length) \([$r[] | select(.table == "nftban")] | length)"' <<<"$out" 2>/dev/null || return 1
+}
+
+# Inside the locked run: record the holder PID (short open/close; no fd stays open).
+note_exporter_lock_holder() {
+    [[ "${NFTBAN_EXPORTER_LOCK_HELD:-}" == "1" ]] || return 0
+    printf '%s\n' "$$" > "$METRICS_LOCK" 2>/dev/null || true
 }
 
 # =============================================================================
