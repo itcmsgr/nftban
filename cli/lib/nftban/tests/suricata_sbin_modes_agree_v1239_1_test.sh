@@ -14,7 +14,7 @@
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,jq"
 # meta:ta.id="suricata_sbin_modes_agree_v1239_1_test"
-# meta:ta.owner="login"
+# meta:ta.owner="loginmon"
 # meta:ta.module="suricata-binary-resolution"
 # meta:ta.execution_class="CI_HERMETIC_SHELL"
 # meta:ta.gate="ci-bash"
