@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-11-15"
-# meta:description="Owner 2026-11-15 C1+C2: /var/lib/nftban/state is 0750 root:nftban in the canonical FHS spec (tmpfiles, installer RequiredDirs follow); the broad /var/lib/nftban nftban:nftban file rule excludes state/; the identified entries are exact spec entries restored IN PLACE by ONE generated policy (fhs-state-policy.sh) that fhs-permissions.sh, perms_enforce_var_files and autoheal all call (state/ pruned from their sweeps); the two locks are root-only; trust markers are declared but never enforced. Commit-confirm: root applies rollback/confirm inputs only when the state chain is root-owned and closed, the root-only trust marker is valid, and applied/ + commit-confirm/ are exactly 0700 with no foreign-owned, group/other-writable or symlinked entry; the marker is written only after a fresh baseline while no apply is pending. Hermetic: repo source + temp dirs; the policy's in-place re-own runs only as root (labs/package acceptance)."
+# meta:description="Owner 2026-11-15 C1+C2: /var/lib/nftban/state is 0750 root:nftban in the canonical FHS spec (tmpfiles, installer RequiredDirs follow); the broad /var/lib/nftban nftban:nftban file rule excludes state/; the identified entries are exact spec entries restored IN PLACE by ONE generated policy (fhs-state-policy.sh) that fhs-permissions.sh and perms_enforce_var_files call (autoheal through `nftban permissions enforce` since v1.240; state/ pruned from their sweeps); the two locks are root-only; trust markers are declared but never enforced. Commit-confirm: root applies rollback/confirm inputs only when the state chain is root-owned and closed, the root-only trust marker is valid, and applied/ + commit-confirm/ are exactly 0700 with no foreign-owned, group/other-writable or symlinked entry; the marker is written only after a fresh baseline while no apply is pending. Hermetic: repo source + temp dirs; the policy's in-place re-own runs only as root (labs/package acceptance)."
 # meta:input="None (repo source read-only; temp dirs)"
 # meta:output="Pass/fail assertions; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,grep,awk,stat,find"
@@ -68,8 +68,10 @@ grep -qF 'nftban_fhs_enforce_exact_entries' "$PERMS_SH" && ok "fhs-permissions.s
 fn=$(awk '/^perms_enforce_var_files\(\) \{/ {f=1} f {print} f && /^\}/ {exit}' "$PERMS")
 [[ $(grep -cF -- '-o -path "$PERMS_VAR/state" \) -prune' <<<"$fn" || true) -eq 2 ]] && ok "perms_enforce_var_files prunes state/ in both sweeps" || no "perms_enforce_var_files does not prune state/"
 grep -qF 'setup/fhs-state-policy.sh' <<<"$fn" && grep -qF 'nftban_fhs_enforce_exact_entries' <<<"$fn" && ok "perms_enforce_var_files calls the policy" || no "perms_enforce_var_files does not call the policy"
-[[ $(grep -cF -- '-path "${NFTBAN_DATA_DIR}/state" -prune' "$HEAL" || true) -eq 2 ]] && ok "autoheal prunes state/ in both sweeps" || no "autoheal does not prune state/"
-grep -qF 'nftban_fhs_enforce_exact_entries' "$HEAL" && ok "autoheal calls the policy" || no "autoheal does not call the policy"
+# v1.240 (PERF-AUTOHEAL-...-EVERY-PASS): autoheal no longer repeats that sweep; it runs
+# `nftban permissions enforce` (perms_enforce_var_files above: state/ pruned, the policy called).
+grep -qF -- 'find "${NFTBAN_DATA_DIR}"' "$HEAL" && no "autoheal sweeps /var/lib/nftban itself (second authority)" || ok "autoheal has no /var/lib/nftban sweep of its own"
+grep -qE '^"\$NFTBAN_CMD" permissions enforce' "$HEAL" && ok "autoheal delegates to permissions enforce (state/ pruned, policy called)" || no "autoheal does not call permissions enforce"
 
 # every enforced exact spec entry appears in the policy with the same triple, nothing else does
 spec_rows=$(awk '
