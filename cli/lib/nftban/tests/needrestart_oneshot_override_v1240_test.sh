@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-03"
-# meta:description="PKG-NEEDRESTART-RESTARTS-TIMER-ONESHOTS-BLOCKS-DNF. needrestart restarted nftban-maintenance.service (Type=oneshot, timer-run) during dnf update; the restart blocks for a full run. install/needrestart/nftban.conf (shipped as /etc/needrestart/conf.d/nftban.conf) sets override_rc = 0 for every unit in install/systemd/ that is Type=oneshot or triggered by a .timer, derived here from the unit files so a new unit cannot be forgotten; nftband.service (and any other non-oneshot, non-timer unit) stays restartable. The snippet is evaluated with needrestart's own conf.d loader (eval do { local(@ARGV, $/) = $fn; <> }) and override_rc match loop (sorted keys, $rc =~ /$re/, first match wins), quoted from liske/needrestart. Both packages ship it as a conffile (RPM %config(noreplace), DEB conffiles predicate) and the conffile-mutation gate tracks its source."
+# meta:description="PKG-NEEDRESTART-RESTARTS-TIMER-ONESHOTS-BLOCKS-DNF. needrestart restarted nftban-maintenance.service (Type=oneshot, timer-run) during dnf update; the restart blocks for a full run. install/needrestart/nftban.conf (shipped as /etc/needrestart/conf.d/nftban.conf) sets override_rc = 0 for every unit in install/systemd/ that is Type=oneshot or triggered by a .timer, plus nftban-firewall-init.service by exact name (owner 2026-12-03: its ExecStop deletes the ip/ip6 nftban tables), derived here from the unit files so a new unit cannot be forgotten; nftband.service (and any other non-oneshot, non-timer unit) stays restartable. The snippet is evaluated with needrestart's own conf.d loader (eval do { local(@ARGV, $/) = $fn; <> }) and override_rc match loop (sorted keys, $rc =~ /$re/, first match wins), quoted from liske/needrestart. Both packages ship it as a conffile (RPM %config(noreplace), DEB conffiles predicate) and the conffile-mutation gate tracks its source."
 # meta:input="None (repo source read-only)"
 # meta:output="Pass/fail assertions; exit 0 all-pass, 1 any failure"
 # meta:depends="bash,awk,grep,perl"
@@ -62,7 +62,8 @@ expected=""; restartable=""
 for s in "$UNITS"/*.service; do
     n=$(basename "$s")
     ty=$(awk -F= '/^\[Service\]/ {f=1; next} /^\[/ {f=0} f && /^Type=/ {print $2; exit}' "$s")
-    if [[ "$ty" == oneshot ]] || grep -qxF "$n" <<<"$triggered"; then expected+="$n"$'\n'
+    # owner decision 2026-12-03: firewall-init's ExecStop deletes the ip/ip6 nftban tables.
+    if [[ "$ty" == oneshot || "$n" == nftban-firewall-init.service ]] || grep -qxF "$n" <<<"$triggered"; then expected+="$n"$'\n'
     else restartable+="$n"$'\n'; fi
 done
 # unit name -> the anchored regex the snippet must carry (template: instance part is .+)
@@ -75,6 +76,8 @@ if [[ "$exp_re" == "$got_re" ]]; then ok "snippet list == derived list ($n_exp e
     no "snippet list differs from install/systemd" "$(diff <(echo "$exp_re") <(echo "$got_re") | grep '^[<>]' | tr '\n' ' ')"; fi
 other=$(grep -vE '^[[:space:]]*(#|$)' "$SNIP" | grep -vcE '^\$nrconf\{override_rc\}->\{qr\(.*\)\} = 0;$' || true)
 [[ "$other" -eq 0 ]] && ok "snippet sets nothing but override_rc = 0 entries" || no "snippet has $other other statements"
+grep -qxF 'qr(^nftban-firewall-init\.service$)} = 0;' <(sed 's/^.*->{//' "$SNIP") && ok "nftban-firewall-init.service listed by exact name" || no "nftban-firewall-init.service not listed"
+grep -qF 'nftband' <(grep -vE '^[[:space:]]*#' "$SNIP") && no "nftband listed" || ok "nftband.service not listed"
 grep -qxF 'nftband.service' <<<"$restartable" && ok "nftband.service is not oneshot/timer (stays restartable)" || no "nftband.service classified oneshot/timer"
 grep -vE '^[[:space:]]*#' "$SNIP" | grep -qE 'qr\(\^nftban\)|qr\(\^nftban[^-]' && no "broad prefix regex present (would match nftband)" || ok "no broad qr(^nftban) prefix"
 
@@ -99,6 +102,8 @@ if command -v perl >/dev/null 2>&1; then
     bad=""
     while IFS= read -r n; do [[ -z "$n" ]] && continue
         grep -qxF "$n 1" <<<"$out" || bad+=" $n"; done <<<"$restartable"
+    grep -qxF 'nftban-firewall-init.service 0' <<<"$out" && grep -qxF 'nftban-maintenance.service 0' <<<"$out" \
+        && grep -qxF 'nftband.service 1' <<<"$out" && ok "firewall-init 0, maintenance 0, nftband 1" || no "named selection" "$out"
     [[ -z "$bad" ]] && ok "restartable units unaffected ($(grep -c . <<<"$restartable") incl. nftband.service)" || no "wrongly deferred:$bad"
 else
     echo "  (perl not installed: loader/match check not executed)"
