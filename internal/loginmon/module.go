@@ -687,39 +687,30 @@ func (m *Module) Status() module.Status {
 	return m.status
 }
 
+// loginmonConfigFiles is the ordered list of files LoginMon parses; the last definition of a key
+// wins. v1.239.1 §3d(d): the shell reader of LOGIN_MODE (cli/lib/nftban/lib/module_authority.sh
+// nftban_login_mode_resolve, used by `nftban modes`, `nftban login status` and the config schema)
+// reads the SAME list in the SAME order; TestLoginModePrecedence_SharedFixtures and
+// tests/login_mode_central_override_v1239_1_test.sh replay one fixture table through both.
+func loginmonConfigFiles(loginConfigDir, centralConfigDir string) []string {
+	return []string{
+		filepath.Join(loginConfigDir, "main.conf"),
+		filepath.Join(loginConfigDir, "scorer.conf"),       // scorer-specific settings
+		filepath.Join(loginConfigDir, "main.conf.local"),   // module overrides
+		filepath.Join(loginConfigDir, "scorer.conf.local"), // scorer overrides
+		// Central override (nftban.conf.local — highest priority; where `nftban config set` writes)
+		filepath.Join(centralConfigDir, "nftban.conf.local"),
+	}
+}
+
 // loadConfig loads configuration from files
 func (m *Module) loadConfig() error {
 	configDir, _, _, _ := getLoginmonPaths()
-
-	// Try to load main.conf
-	mainConfig := filepath.Join(configDir, "main.conf")
-	if data, err := os.ReadFile(mainConfig); err == nil {
-		m.parseShellConfig(string(data))
-	}
-
-	// Try to load scorer.conf (scorer-specific settings)
-	scorerConfig := filepath.Join(configDir, "scorer.conf")
-	if data, err := os.ReadFile(scorerConfig); err == nil {
-		m.parseShellConfig(string(data))
-	}
-
-	// Try to load main.conf.local for overrides
-	localConfig := filepath.Join(configDir, "main.conf.local")
-	if data, err := os.ReadFile(localConfig); err == nil {
-		m.parseShellConfig(string(data))
-	}
-
-	// Try to load scorer.conf.local for overrides
-	scorerLocalConfig := filepath.Join(configDir, "scorer.conf.local")
-	if data, err := os.ReadFile(scorerLocalConfig); err == nil {
-		m.parseShellConfig(string(data))
-	}
-
-	// Central override (nftban.conf.local — highest priority)
 	cfg := nftbanconf.MustLoad()
-	centralLocal := filepath.Join(cfg.ConfigDir, "nftban.conf.local")
-	if data, err := os.ReadFile(centralLocal); err == nil {
-		m.parseShellConfig(string(data))
+	for _, f := range loginmonConfigFiles(configDir, cfg.ConfigDir) {
+		if data, err := os.ReadFile(f); err == nil {
+			m.parseShellConfig(string(data))
+		}
 	}
 
 	// Rebuild scorer with loaded configuration

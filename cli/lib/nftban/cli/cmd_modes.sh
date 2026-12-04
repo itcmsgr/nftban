@@ -134,6 +134,21 @@ _modes_read_config() {
     echo "${value:-auto}"
 }
 
+# _modes_login_config — configured LOGIN_MODE through THE shared reader (v1.239.1 §3d(d)):
+# lib/module_authority.sh nftban_login_mode_resolve reads the files nftband's LoginMon reads, in
+# its order, central nftban.conf.local last. Before v1.239.1 this surface read
+# conf.d/login/main.conf(.local) only and kept showing the old mode after
+# `nftban config set login LOGIN_MODE=…` (which writes nftban.conf.local).
+_modes_login_config() {
+    local r mode=""
+    if declare -F nftban_login_mode_resolve >/dev/null 2>&1 \
+       || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" >/dev/null 2>&1; then
+        r="$(nftban_login_mode_resolve)" || r=""
+        mode="${r%%$'\t'*}"
+    fi
+    echo "${mode:-unknown}"
+}
+
 # Resolve effective mode based on config and Suricata availability
 # Args: $1 = configured mode, $2 = suricata_running (true/false)
 # v1.229.7 PR-5C — ddos/portscan rows CONSUME the published plan.
@@ -175,6 +190,10 @@ _modes_resolve_effective() {
         classic|suricata|hybrid)
             echo "$config_mode"
             ;;
+        unknown)
+            # v1.239.1: the configured mode could not be read (see _modes_login_config).
+            echo "unknown"
+            ;;
         *)
             echo "classic"
             ;;
@@ -197,7 +216,9 @@ _modes_get_reason() {
     local effective_mode="$2"
     local suricata_running="$3"
 
-    if [[ "$config_mode" == "auto" ]]; then
+    if [[ "$config_mode" == "unknown" ]]; then
+        echo "Config not readable"
+    elif [[ "$config_mode" == "auto" ]]; then
         if [[ "$suricata_running" == "true" ]]; then
             echo "Auto-resolved (advanced)"
         else
@@ -261,7 +282,7 @@ _modes_overview() {
     local portscan_config ddos_config login_config
     portscan_config=$(_modes_read_config "PORTSCAN_MODE" "${NFTBAN_CONFIG_DIR}/conf.d/portscan/main.conf")
     ddos_config=$(_modes_read_config "DDOS_MODE" "${NFTBAN_CONFIG_DIR}/conf.d/ddos/main.conf")
-    login_config=$(_modes_read_config "LOGIN_MODE" "${NFTBAN_CONFIG_DIR}/conf.d/login/main.conf")
+    login_config=$(_modes_login_config)
     
     # Calculate effective modes
     local portscan_effective ddos_effective login_effective
@@ -323,7 +344,7 @@ _modes_json() {
     local portscan_config ddos_config login_config
     portscan_config=$(_modes_read_config "PORTSCAN_MODE" "${NFTBAN_CONFIG_DIR}/conf.d/portscan/main.conf")
     ddos_config=$(_modes_read_config "DDOS_MODE" "${NFTBAN_CONFIG_DIR}/conf.d/ddos/main.conf")
-    login_config=$(_modes_read_config "LOGIN_MODE" "${NFTBAN_CONFIG_DIR}/conf.d/login/main.conf")
+    login_config=$(_modes_login_config)
     
     # Calculate effective modes
     local portscan_effective ddos_effective login_effective
