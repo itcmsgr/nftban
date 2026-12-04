@@ -179,8 +179,11 @@ nftban_login_load_mode_config() {
 
 # Check if Suricata binary exists
 _nftban_login_suricata_binary_exists() {
-    local binary="${LOGIN_SURICATA_BINARY:-/usr/bin/suricata}"
-    [[ -x "$binary" ]]
+    # v1.239.1 O3: same rule as the daemon (lib/suricata_binary.sh); EPEL's
+    # /usr/sbin/suricata made `login status` and nftband disagree on `auto`.
+    declare -F nftban_suricata_binary >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/suricata_binary.sh" 2>/dev/null || true
+    nftban_suricata_binary "${LOGIN_SURICATA_BINARY:-}" >/dev/null 2>&1
 }
 
 # Check if Suricata service is running
