@@ -195,6 +195,7 @@ nftban_login_cmd_status() {
         done
         echo ""
         echo "Active Mode: ${_LOGIN_ACTIVE_MODE:-classic}"
+        _nftban_login_mode_sources_lines "${_LOGIN_ACTIVE_MODE:-classic}"
     fi
 
     echo ""
@@ -213,6 +214,29 @@ nftban_login_cmd_status() {
     else
         echo "Log File: $log_file (not created yet)"
     fi
+}
+
+# v1.239.1 D2 (owner 2026-12-02 decision 2): in suricata and hybrid mode, say where SSH is
+# read from and that Suricata EVE feeds no LoginMon detection. Since #1597/#1599 every mode
+# runs the SSH journal watcher and no LoginMon detector reads EVE; an operator who chose
+# LOGIN_MODE=suricata must see that. The mode shown is nftband's own when it answers.
+# $1 = the CLI's resolved mode (fallback when nftband gives no answer).
+_nftban_login_mode_sources_lines() {
+    local mode="${1:-classic}" extra="" dm=""
+    extra=$(_loginmon_ipc_call 2>/dev/null | _loginmon_extract_extra 2>/dev/null) || extra=""
+    if [[ -n "$extra" ]] && command -v jq >/dev/null 2>&1; then
+        dm=$(jq -r '.mode // empty' <<<"$extra" 2>/dev/null) || dm=""
+        [[ -n "$dm" ]] && mode="$dm"
+    fi
+    # One mode per line: check-mode-authority reads a line naming two modes as a mode list.
+    local show=false
+    [[ "$mode" == suricata ]] && show=true
+    [[ "$mode" == hybrid ]] && show=true
+    if [[ "$show" == true ]]; then
+        echo "  SSH logins: read from the systemd journal (also in $mode mode)"
+        echo "  Suricata EVE alerts: not read by LoginMon (no login detection uses them)"
+    fi
+    return 0
 }
 
 # JSON-aware status function
