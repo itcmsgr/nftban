@@ -25,6 +25,7 @@ package validator
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/itcmsgr/nftban/internal/nftbanconf"
 	"os"
 	"path/filepath"
@@ -730,6 +731,9 @@ func evaluateBlacklist(doc *RulesetDocument) *BlacklistHealth {
 			bh.Feeds = BlacklistSubHealth{State: "stale"}
 		}
 	}
+	// v1.239.1 O1: judged on the feed authority's own "enforced" list, not on the enablement
+	// reader above, so there is one answer to "which feeds should be in the kernel".
+	evaluateFeedsKernelParity()
 
 	// Geoban
 	geoEnabled := readConfigBool("conf.d/geoban/main.conf.local", "conf.d/geoban/main.conf", "GEOBAN_ENABLED")
@@ -775,6 +779,82 @@ func evaluateBlacklist(doc *RulesetDocument) *BlacklistHealth {
 	}
 
 	return bh
+}
+
+// coreBinPath is the nftban-core that serves the feed authority: the sibling of the running
+// validator (both ship in /usr/lib/nftban/bin), else the installed default.
+func coreBinPath() string {
+	if exe, err := os.Executable(); err == nil {
+		if p := filepath.Join(filepath.Dir(exe), "nftban-core"); fileIsExecutable(p) {
+			return p
+		}
+	}
+	return "/usr/lib/nftban/bin/nftban-core"
+}
+
+func fileIsExecutable(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0
+}
+
+// feedsEnforcedCountFunc is the test seam for the feed authority.
+var feedsEnforcedCountFunc = feedsEnforcedCountReal
+
+// feedsEnforcedCountReal returns how many feeds the feed authority enforces ("enforced" =
+// enabled feeds whose file holds >= 1 entry, after the master switch and expiry), via
+// `nftban-core feeds effective` — the same authority `nftban feeds status`, the sync and the
+// #1579 diagnostics check use. Executed, not imported: internal/feeds imports internal/metrics,
+// which imports this package. ok=false when the authority cannot be decided.
+func feedsEnforcedCountReal() (n int, ok bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := procenv.CommandContext(ctx, coreBinPath(), "feeds", "effective").Output()
+	if err != nil {
+		return 0, false
+	}
+	var d struct {
+		Enforced []string `json:"enforced"`
+	}
+	if json.Unmarshal(out, &d) != nil {
+		return 0, false
+	}
+	return len(d.Enforced), true
+}
+
+// evaluateFeedsKernelParity — v1.239.1 O1 (v1.239.0 RC R1/R2: the #1579 "feeds enforced, kernel
+// blacklist set empty" verdict existed only in `nftban health diagnostics`; `nftban health`,
+// `health check` and `health json` run this validator and showed nothing). Only "0 vs more
+// than 0" is judged: blacklist_ipv4/6 also hold geoban ranges and interval sets merge CIDRs,
+// so no ratio is claimed. A failed set read is never taken as empty.
+//
+// Severity is ERROR (verdict DEGRADED, rc 1), not CRITICAL: a critical finding makes the whole
+// verdict DOWN (evaluateOverallStatus), while manual bans, ports and the other modules still
+// enforce when the feed sets are empty.
+func evaluateFeedsKernelParity() {
+	enforced, ok := feedsEnforcedCountFunc()
+	if !ok || enforced == 0 {
+		return // nothing enforced, or the authority itself is undecidable (diagnostics reports that)
+	}
+	v4, _, u4 := countSetElementsState("ip", "blacklist_ipv4")
+	v6, _, u6 := countSetElementsState("ip6", "blacklist_ipv6")
+	switch {
+	case u4 || u6:
+		moduleFindings = append(moduleFindings, Finding{
+			Code:        CodeFeedsKernelUnknown,
+			Severity:    SeverityWarn,
+			Component:   "module",
+			Message:     fmt.Sprintf("Feeds: %d feed(s) enforced, but the kernel blacklist sets could not be read, so feed loading is NOT confirmed", enforced),
+			Remediation: "Check: nft list set ip nftban blacklist_ipv4",
+		})
+	case v4+v6 == 0:
+		moduleFindings = append(moduleFindings, Finding{
+			Code:        CodeFeedsKernelEmpty,
+			Severity:    SeverityError,
+			Component:   "module",
+			Message:     fmt.Sprintf("Feeds are enabled but the kernel blacklist set is empty (%d feed(s) enforced with entries; blacklist_ipv4 = 0, blacklist_ipv6 = 0 elements). Feed addresses are NOT blocked. Next: nftban sync", enforced),
+			Remediation: "Run: nftban sync",
+		})
+	}
 }
 
 // =============================================================================
