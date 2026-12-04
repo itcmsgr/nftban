@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-11-30"
-# meta:description="BEHAVIORAL regression for BUG-COMMIT-CONFIRM-LOCK-BUSY-LEAVES-PENDING-WITHOUT-HOLD-OR-ALARM. Drives the REAL lib/commit_confirm.sh in a sandbox with stubbed nft, systemd-run, systemctl, logger and a flock wrapper that makes the commit-confirm lock (fd 9) busy on demand. Owner acceptance rule 2026-11-30: each retry belongs to the apply ID it was armed for. Asserts: (R1) the deadline rollback (--auto) finding the lock busy re-arms a transient timer for the SAME apply ID with attempt+1 and changes nothing (status pending, no nft write, config unchanged); (R2) the re-armed retry, lock free, rolls that apply back exactly once and clears its pending state, and a later stale retry changes nothing; (R3) a retry for apply A while a NEWER apply B is pending leaves everything alone (rc 0, record byte-identical, no re-arm, no nft write), lock busy or free; (R4) a retry after the operator confirmed A leaves everything alone; (R5) retries exhausted with A still pending -> D10 hold (status rollback-failed, marker, reason) + auth.crit alarm, kernel and config unchanged; (R5b) a retry that cannot be armed -> the same D10 hold + alarm; (R7) a stale hold (marker present, record confirmed by a confirm that finished after the lock-free hold) is cleared by abandon (rc 0, auth.warning), the record stays confirmed; (R6, control) a manual rollback with the lock busy keeps its pre-v1.239 behaviour (error, rc 1, no re-arm, no hold)."
+# meta:description="BEHAVIORAL regression for BUG-COMMIT-CONFIRM-LOCK-BUSY-LEAVES-PENDING-WITHOUT-HOLD-OR-ALARM. Drives the REAL lib/commit_confirm.sh in a sandbox with stubbed nft, systemd-run, systemctl, logger and a flock wrapper that makes the commit-confirm lock (fd 9) busy on demand. Owner acceptance rule 2026-11-30: each retry belongs to the apply ID it was armed for. Asserts: (R0, v1.239.1) the apply arms the deadline rollback and retries 1..5 for the SAME apply ID (grace + k x 120 s) before any change; (R1) the deadline rollback (--auto) finding the lock busy leaves the apply to the next armed retry, arms nothing from the unit and changes nothing (status pending, no nft write, config unchanged); (R2) the armed retry, lock free, rolls that apply back exactly once and clears its pending state, and a later stale retry changes nothing; (R3) a retry for apply A while a NEWER apply B is pending leaves everything alone (rc 0, record byte-identical, no re-arm, no nft write), lock busy or free; (R4) a retry after the operator confirmed A leaves everything alone; (R5) retries exhausted with A still pending -> D10 hold (status rollback-failed, marker, reason) + auth.crit alarm, kernel and config unchanged; (R5b, v1.239.1) a retry that cannot be armed -> the apply is REFUSED before any change with systemd-run's error text, armed timers stopped; (R7) a stale hold (marker present, record confirmed by a confirm that finished after the lock-free hold) is cleared by abandon (rc 0, auth.warning), the record stays confirmed; (R6, control) a manual rollback with the lock busy keeps its pre-v1.239 behaviour (error, rc 1, no re-arm, no hold)."
 # meta:input="None (self-contained sandbox; stubbed system tools)"
 # meta:output="Pass/fail assertions on stdout; exit 0 on all-pass"
 # meta:depends="bash,awk,grep,sed,tar,sha256sum,flock,join,mktemp,cmp"
@@ -79,6 +79,8 @@ EOF
 cat > "$STUB/systemd-run" <<'EOF'
 #!/usr/bin/env bash
 echo "systemd-run $*" >> "$SBX/calls.log"
+# v1.239.1: sdrun_retry_err makes only the RETRY arming fail, with that text on stderr.
+if [[ -s "$SBX/sdrun_retry_err" && "$*" == *"-retry"* ]]; then cat "$SBX/sdrun_retry_err" >&2; exit 1; fi
 exit "$(cat "$SBX/sdrun_rc" 2>/dev/null || echo 0)"
 EOF
 cat > "$STUB/systemctl" <<'EOF'
@@ -103,7 +105,7 @@ EOF
 chmod +x "$STUB"/*
 
 fresh(){
-    rm -rf "${SB:?}/etc" "${SB:?}/data" "${SB:?}"/calls.log "${SB:?}"/sdrun_rc "${SB:?}"/lock_busy
+    rm -rf "${SB:?}/etc" "${SB:?}/data" "${SB:?}"/calls.log "${SB:?}"/sdrun_rc "${SB:?}"/sdrun_retry_err "${SB:?}"/lock_busy
     mkdir -p "$SB/etc/conf.d" "$SB/etc/generated" "$SB/data/state"
     : > "$SB/calls.log"
     echo 'A=1' > "$SB/etc/conf.d/a.conf"
@@ -138,29 +140,41 @@ nothing_applied(){  # no nft write, config still the candidate's, no hold
     ! has "$SB/calls.log" "nft -f" && has_line "$SB/etc/conf.d/a.conf" "A=2" && [[ ! -e "$MARK" ]]
 }
 
-# ---- R1: deadline rollback, lock busy -> re-armed for the SAME apply ID with attempt+1, nothing changed
+# ---- R0 (v1.239.1): the retries are armed WITH the apply, for the SAME apply ID, attempt k at
+# grace + k x 120 s (the v1.239.0 chain armed them from the failed attempt, inside the confined
+# rollback unit, which EL9 refuses: "Failed to start transient timer unit: Access denied").
+fresh; cc 'cc_record_applied_baseline "'"$SB"'/loaded.nft"' || true; echo 'A=2' > "$SB/etc/conf.d/a.conf"; : > "$SB/calls.log"
+rc=0; cc 'cc_apply_begin 120' || rc=$?; ID=$(get apply_id); r0=y
+for k in 1 2 3 4 5; do
+    awk -v u="--unit=nftban-commit-rollback-${ID}-retry${k} " -v a="--on-active=$(( 120 + k * 120 ))s" \
+        -v e="--setenv=_NFTBAN_CC_ROLLBACK_ATTEMPT=${k}" -v r="firewall rollback $ID --auto" \
+        'index($0, u) && index($0, a) && index($0, e) && index($0, r) { f = 1 } END { exit !f }' "$SB/calls.log" || r0=n
+done
+if [[ $rc -eq 0 && $r0 == y && "$(get status)" == "pending" ]] && ! has "$SB/calls.log" "nft -f"; then
+    ok "R0 apply arms the deadline rollback AND retries 1..5 for the same apply ID (grace + k x 120 s), before any change"
+else
+    ko "R0 retries armed with the apply (rc=$rc r0=$r0)"; sed 's/^/      calls| /' "$SB/calls.log"
+fi
+
+# ---- R1: deadline rollback, lock busy -> left to the next (already armed) retry, nothing changed, nothing armed here
 fresh; stage_pending; ID=$(get apply_id); : > "$SB/lock_busy"
 ATTEMPT=""; rc=0; cc "cc_rollback $ID --auto" || rc=$?
 r1a=n
-if [[ "$(get status)" == "pending" ]] && nothing_applied \
-   && has "$SB/calls.log" "--unit=nftban-commit-rollback-${ID}-retry1" \
-   && has "$SB/calls.log" "--setenv=_NFTBAN_CC_ROLLBACK_ATTEMPT=1" \
-   && has "$SB/calls.log" "firewall rollback $ID --auto"; then r1a=y; fi
+if [[ $rc -eq 0 && "$(get status)" == "pending" ]] && nothing_applied && ! has "$SB/calls.log" "systemd-run" \
+   && has "$SB/cc.out" "retry 1/5 is armed"; then r1a=y; fi
 : > "$SB/calls.log"
 ATTEMPT=2; rc2=0; cc "cc_rollback $ID --auto" || rc2=$?
-if [[ $r1a == y && "$(get status)" == "pending" ]] && nothing_applied \
-   && has "$SB/calls.log" "--unit=nftban-commit-rollback-${ID}-retry3" \
-   && has "$SB/calls.log" "--setenv=_NFTBAN_CC_ROLLBACK_ATTEMPT=3" \
-   && has "$SB/calls.log" "firewall rollback $ID --auto"; then
-    ok "R1 lock busy -> retry re-armed for the same apply ID with attempt+1 (1, then 2->3); still pending, nothing applied (rc=$rc/$rc2)"
+if [[ $r1a == y && $rc2 -eq 0 && "$(get status)" == "pending" ]] && nothing_applied && ! has "$SB/calls.log" "systemd-run" \
+   && has "$SB/cc.out" "retry 3/5 is armed"; then
+    ok "R1 lock busy -> left to the next armed retry of the same apply (1, then 2->3); still pending, nothing applied, no systemd-run from the unit (rc=$rc/$rc2)"
 else
-    ko "R1 lock-busy re-arm (rc=$rc/$rc2 first=$r1a status=$(get status))"; sed 's/^/      calls| /' "$SB/calls.log"; sed 's/^/      cc.out| /' "$SB/cc.out"
+    ko "R1 lock-busy (rc=$rc/$rc2 first=$r1a status=$(get status))"; sed 's/^/      calls| /' "$SB/calls.log"; sed 's/^/      cc.out| /' "$SB/cc.out"
 fi
 
 # ---- R2: the re-armed retry runs with the lock free -> that apply rolled back ONCE, pending cleared
 fresh; stage_pending; ID=$(get apply_id); : > "$SB/lock_busy"
 ATTEMPT=""; cc "cc_rollback $ID --auto" || true
-armed=n; has "$SB/calls.log" "--setenv=_NFTBAN_CC_ROLLBACK_ATTEMPT=1" && has "$SB/calls.log" "firewall rollback $ID --auto" && armed=y
+armed=n; has "$SB/cc.out" "retry 1/5 is armed" && armed=y
 rm -f "$SB/lock_busy"; : > "$SB/calls.log"
 ATTEMPT=1; rc=0; cc "cc_rollback $ID --auto" || rc=$?
 st1=$(get status); n1=$(count "$SB/calls.log" "nft -f")
@@ -219,13 +233,16 @@ if [[ $rc -ne 0 && $rc_ab -eq 0 && ! -e "$MARK" && "$(get status)" == "abandoned
     ok "R5c the hold is the existing D10 hold: a new apply is refused, abandon clears it"
 else ko "R5c D10 hold semantics (apply rc=$rc abandon rc=$rc_ab status=$(get status))"; fi
 
-# ---- R5b: the retry cannot be armed -> the same D10 hold + alarm (no silent pending)
-fresh; stage_pending; ID=$(get apply_id); : > "$SB/lock_busy"; echo 1 > "$SB/sdrun_rc"
-ATTEMPT=""; rc=0; cc "cc_rollback $ID --auto" || rc=$?
-if [[ $rc -ne 0 && "$(get status)" == "rollback-failed" && -e "$MARK" && "$(get error)" == *"could not be armed"* ]] \
-   && has "$SB/calls.log" "auth.crit" && ! has "$SB/calls.log" "nft -f"; then
-    ok "R5b retry cannot be armed (systemd-run fails) -> D10 hold + auth.crit"
-else ko "R5b arm failure (rc=$rc status=$(get status) error=$(get error))"; fi
+# ---- R5b (v1.239.1): a retry that cannot be armed fails the APPLY before any change (no silent
+# pending): REFUSED with systemd-run's own error, no record, every timer already armed is stopped.
+fresh; cc 'cc_record_applied_baseline "'"$SB"'/loaded.nft"' || true; echo 'A=2' > "$SB/etc/conf.d/a.conf"; : > "$SB/calls.log"
+echo 'Failed to start transient timer unit: Access denied' > "$SB/sdrun_retry_err"
+rc=0; cc 'cc_apply_begin 120' || rc=$?
+if [[ $rc -ne 0 && ! -e "$REC" && ! -e "$MARK" ]] && has "$SB/cc.out" "could not be armed" \
+   && has "$SB/cc.out" "Failed to start transient timer unit: Access denied" \
+   && grep -q "^systemctl stop nftban-commit-rollback-.*\.timer .*-retry1\.timer" "$SB/calls.log" && ! has "$SB/calls.log" "nft -f"; then
+    ok "R5b retry cannot be armed -> apply REFUSED before any change, systemd-run's error shown, armed timers stopped"
+else ko "R5b arm failure (rc=$rc rec=$([[ -e "$REC" ]] && echo y || echo n))"; sed 's/^/      cc.out| /' "$SB/cc.out"; fi
 
 # ---- R7: the lock-busy hold is written without the lock; a confirm that held the lock finishes after it,
 # leaving the record confirmed with the marker present (the race outcome, staged directly). Abandon must
