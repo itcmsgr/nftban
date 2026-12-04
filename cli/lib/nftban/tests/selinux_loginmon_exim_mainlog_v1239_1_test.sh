@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-04"
-# meta:description="v1.239.1 S3 control for BUG-SELINUX-NFTBAND-TAIL-MAILLOG-NO-INOTIFY-UNDER-ENFORCING (L6). Under EL9 Enforcing nftband_t was denied search on the exim_log_t directory, so LoginMon reported the Exim mainlog MISSING and genuine Exim AUTH failures produced no ban. This control asserts the read-only grant (exim_log_t dir search; file getattr open read; exim_exec_t file getattr) is a POLICY STATEMENT inside an optional_policy block whose gen_require names the exim types (module still builds where the exim types are absent), the exim types are NOT in the top-level gen_require, the module version moved past 1.2.7, and nothing broader is granted (no write/append/watch/ioctl/lock, no execute, no exim_* interface, no logfile attribute). Injection controls prove each assertion can fail. Static - reads policy source only, no SELinux operations, no privileges."
+# meta:description="v1.239.1 S3 control for BUG-SELINUX-NFTBAND-TAIL-MAILLOG-NO-INOTIFY-UNDER-ENFORCING (L6). Under EL9 Enforcing nftband_t was denied search on the exim_log_t directory, so LoginMon reported the Exim mainlog MISSING and genuine Exim AUTH failures produced no ban. This control asserts the read-only grant (exim_log_t dir search read watch; file getattr open read watch - the LoginMon tail -F child uses inotify; exim_exec_t file getattr) is a POLICY STATEMENT inside an optional_policy block whose gen_require names the exim types (module still builds where the exim types are absent), the exim types are NOT in the top-level gen_require, the module version moved past 1.2.7, and nothing broader is granted (no write/append/create/add_name/ioctl/lock, no execute, no exim_* interface, no logfile attribute). Injection controls prove each assertion can fail. Static - reads policy source only, no SELinux operations, no privileges."
 # meta:input="install/selinux/nftban.te"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,grep,sed,awk"
@@ -51,8 +51,9 @@ has_allow(){
 # grant_present FILE: all four permissions, inside optional_policy, with the types required there.
 grant_present(){
   local blk; blk="$(optional_blocks "$1")"
-  has_allow "$blk" exim_log_t dir search || return 1
-  local p; for p in getattr open read; do has_allow "$blk" exim_log_t file "$p" || return 1; done
+  local p
+  for p in search read watch; do has_allow "$blk" exim_log_t dir "$p" || return 1; done
+  for p in getattr open read watch; do has_allow "$blk" exim_log_t file "$p" || return 1; done
   has_allow "$blk" exim_exec_t file getattr || return 1
   grep -qE '^[[:space:]]*type[[:space:]]+exim_log_t;' <<<"$blk" || return 1
   grep -qE '^[[:space:]]*type[[:space:]]+exim_exec_t;' <<<"$blk" || return 1
@@ -65,8 +66,8 @@ top_level_requires_exim(){
 }
 
 # broad_scan FILE: 0 when nothing broader than the intended grant exists.
-ALLOWED_PERMS_exim_log_t_dir=" search "
-ALLOWED_PERMS_exim_log_t_file=" getattr open read "
+ALLOWED_PERMS_exim_log_t_dir=" search read watch "
+ALLOWED_PERMS_exim_log_t_file=" getattr open read watch "
 ALLOWED_PERMS_exim_exec_t_file=" getattr "
 broad_scan(){
   local f=$1 hit=0 code line tc perms p key allowed
@@ -95,7 +96,7 @@ broad_scan(){
 version_raised(){ grep -qE '^policy_module\(nftban, 1\.2\.([8-9]|[1-9][0-9])\)' "$1"; }
 
 # ── P1: the read-only grant is present inside optional_policy ──
-grant_present "$TE" && ok "P1 exim_log_t dir search + file {getattr open read} + exim_exec_t getattr inside optional_policy with its gen_require" \
+grant_present "$TE" && ok "P1 exim_log_t dir {search read watch} + file {getattr open read watch} + exim_exec_t getattr inside optional_policy with its gen_require" \
   || no "P1 Exim mainlog grant MISSING (or outside optional_policy / types not required there)"
 
 # ── P2: exim types are not required at top level (portable build) ──
@@ -110,7 +111,7 @@ grep -qE 'avc denied \{ search \} .*tcontext=exim_log_t tclass=dir' "$TE" \
 version_raised "$TE" && ok "P3 module version raised (>= 1.2.8)" || no "P3 module version not raised past 1.2.7"
 
 # ── P4: not broadened ──
-broad_scan "$TE" && ok "P4 no broader grant (write/append/watch/ioctl/lock/execute, exim_* interface, logfile, all-logs, permissive)" \
+broad_scan "$TE" && ok "P4 no broader grant (write/append/create/add_name/ioctl/lock/execute, exim_* interface, logfile, all-logs, permissive)" \
   || no "P4 broader grant present - the fix must stay read-only on exim_log_t + getattr on exim_exec_t"
 
 # ── CONTROLS (throwaway copies; the shipped file is never written) ──
@@ -124,11 +125,11 @@ done
 
 # C2: grant only in comments -> P1 not satisfied
 grep -vE '^[[:space:]]*allow[[:space:]]+nftband_t[[:space:]]+exim_' "$TE" > "$_g/b.te"
-{ cat "$_g/b.te"; echo '# allow nftband_t exim_log_t:dir search;'; echo '# allow nftband_t exim_log_t:file { getattr open read };'; echo '# allow nftband_t exim_exec_t:file getattr;'; } > "$_g/b2.te"
+{ cat "$_g/b.te"; echo '# allow nftband_t exim_log_t:dir { search read watch };'; echo '# allow nftband_t exim_log_t:file { getattr open read watch };'; echo '# allow nftband_t exim_exec_t:file getattr;'; } > "$_g/b2.te"
 grant_present "$_g/b2.te" && no "C2 commented grant satisfies P1 (VACUOUS PASS)" || ok "C2 commented grant correctly does NOT satisfy P1"
 
 # C3: grant moved OUT of optional_policy (top level) -> P1 fails
-{ cat "$_g/b.te"; echo 'allow nftband_t exim_log_t:dir search;'; echo 'allow nftband_t exim_log_t:file { getattr open read };'; echo 'allow nftband_t exim_exec_t:file getattr;'; } > "$_g/c.te"
+{ cat "$_g/b.te"; echo 'allow nftband_t exim_log_t:dir { search read watch };'; echo 'allow nftband_t exim_log_t:file { getattr open read watch };'; echo 'allow nftband_t exim_exec_t:file getattr;'; } > "$_g/c.te"
 grant_present "$_g/c.te" && no "C3 top-level grant satisfies P1 (optional_policy not enforced)" || ok "C3 grant outside optional_policy correctly does NOT satisfy P1"
 
 # C4: exim type added to the top-level gen_require -> P2 detects
@@ -136,11 +137,13 @@ sed -E '0,/^[[:space:]]*type init_t;/s//\ttype init_t;\n\ttype exim_log_t;/' "$T
 top_level_requires_exim "$_g/d.te" && ok "C4 P2 detects exim_log_t in the top-level gen_require" || no "C4 P2 blind to top-level exim require"
 
 # C5: each broadening injection is detected
-for inj in 'allow nftband_t exim_log_t:file { getattr open read append };' \
+for inj in 'allow nftband_t exim_log_t:file { getattr open read watch append };' \
            'allow nftband_t exim_log_t:file write;' \
-           'allow nftband_t exim_log_t:dir { search watch };' \
+           'allow nftband_t exim_log_t:dir { search add_name };' \
            'allow nftband_t exim_log_t:file ioctl;' \
            'allow nftband_t exim_log_t:file lock;' \
+           'allow nftband_t exim_log_t:file create;' \
+           'allow nftband_t exim_log_t:dir remove_name;' \
            'allow nftband_t exim_exec_t:file { getattr execute };' \
            'allow nftband_t exim_spool_t:dir search;' \
            'exim_read_log(nftband_t)' 'exim_domtrans(nftband_t)' \

@@ -347,17 +347,22 @@ logging_watch_generic_log_dirs(nftband_t)
 # LoginMon: Exim mainlog (read-only)
 ########################################
 # v1.239.1 S3 (BUG-SELINUX-NFTBAND-TAIL-MAILLOG-NO-INOTIFY-UNDER-ENFORCING, L6):
-# LoginMon's exim source resolves /var/log/exim/mainlog (os.Stat,
-# internal/loginmon/pipeline/source/source.go) and tails it with the stdlib polling
-# watcher (os.Open + read + os.Stat, internal/loginmon/pipeline/watcher/poll.go):
-# no inotify, no write. Service detection looks the binary up on PATH (stat).
-#   Measured (EL9 Enforcing, v1.238.4 and v1.239.0, 2026-12-03):
-#     avc denied { search } scontext=nftband_t tcontext=exim_log_t tclass=dir
+# LoginMon resolves /var/log/exim/mainlog (os.Stat, internal/loginmon/pipeline/source/source.go)
+# and follows it with a `tail -F -n 0` child (internal/loginmon/module.go runFileWatcherOnce),
+# which runs in nftband_t and uses inotify on the file AND its directory
+# (inotify_add_watch checks read + watch on the watched inode). Read-only: nothing is written.
+# Service detection looks the exim binary up on PATH (stat).
+#   Measured (EL9 / RHEL 9.9 Enforcing, v1.238.4 and v1.239.0, 2026-12-03/04):
+#     avc denied { search } comm="nftband" name="exim" scontext=nftband_t tcontext=exim_log_t tclass=dir
 #     avc denied { getattr } path="/usr/sbin/exim" scontext=nftband_t tcontext=exim_exec_t tclass=file
 #   -> "exim: distroconf path /var/log/exim/mainlog not on disk ... state=MISSING";
 #      genuine Exim AUTH failures produced no ban.
-# Grant: dir search; file getattr/open/read on exim_log_t; getattr on the exim binary.
-# NOT granted: write/append, watch, ioctl, lock, exim_exec_t execute.
+#   With search alone granted (RHEL 9.9, 2026-12-04): P banned, then
+#     avc denied { read } comm="tail" name="exim" scontext=nftband_t tcontext=exim_log_t tclass=dir
+#   (tail -F adding its inotify watch on the directory).
+# Grant: dir { search read watch }; file { getattr open read watch } on exim_log_t;
+# getattr on the exim binary.
+# NOT granted: write/append/create/add_name/remove_name, ioctl, lock, exim_exec_t execute.
 # optional_policy: on a policy without the exim types the block is dropped and the
 # module still builds and loads.
 optional_policy(`
@@ -365,8 +370,8 @@ optional_policy(`
 		type exim_log_t;
 		type exim_exec_t;
 	')
-	allow nftband_t exim_log_t:dir search;
-	allow nftband_t exim_log_t:file { getattr open read };
+	allow nftband_t exim_log_t:dir { search read watch };
+	allow nftband_t exim_log_t:file { getattr open read watch };
 	allow nftband_t exim_exec_t:file getattr;
 ')
 
