@@ -81,8 +81,10 @@ nftban_detect_suricata() {
         service_ok=true
     fi
 
-    # Binary check
-    if [[ -x "/usr/bin/suricata" ]]; then
+    # Binary check (v1.239.1 O3: shared rule, finds EPEL's /usr/sbin/suricata)
+    declare -F nftban_suricata_binary >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/suricata_binary.sh" 2>/dev/null || true
+    if nftban_suricata_binary >/dev/null 2>&1; then
         binary_ok=true
     fi
 
@@ -748,9 +750,11 @@ nftban_configtest() {
 
     # Detect runtime environment
     local suricata_status="not detected"
+    declare -F nftban_suricata_binary >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/suricata_binary.sh" 2>/dev/null || true
     if nftban_detect_suricata; then
         suricata_status="running"
-    elif [[ -x "/usr/bin/suricata" ]]; then
+    elif nftban_suricata_binary >/dev/null 2>&1; then
         suricata_status="installed (not running)"
     fi
 
