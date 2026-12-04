@@ -79,7 +79,9 @@ other=$(grep -vE '^[[:space:]]*(#|$)' "$SNIP" | grep -vcE '^\$nrconf\{override_r
 grep -qxF 'qr(^nftban-firewall-init\.service$)} = 0;' <(sed 's/^.*->{//' "$SNIP") && ok "nftban-firewall-init.service listed by exact name" || no "nftban-firewall-init.service not listed"
 grep -qF 'nftband' <(grep -vE '^[[:space:]]*#' "$SNIP") && no "nftband listed" || ok "nftband.service not listed"
 grep -qxF 'nftband.service' <<<"$restartable" && ok "nftband.service is not oneshot/timer (stays restartable)" || no "nftband.service classified oneshot/timer"
-grep -vE '^[[:space:]]*#' "$SNIP" | grep -qE 'qr\(\^nftban\)|qr\(\^nftban[^-]' && no "broad prefix regex present (would match nftband)" || ok "no broad qr(^nftban) prefix"
+# grep -c reads all of its input (no early exit), so the upstream grep never gets SIGPIPE under pipefail.
+broad=$(grep -vE '^[[:space:]]*#' "$SNIP" | grep -cE 'qr\(\^nftban\)|qr\(\^nftban[^-]' || true)
+if [[ "${broad:-0}" -gt 0 ]]; then no "broad prefix regex present (would match nftband)"; else ok "no broad qr(^nftban) prefix"; fi
 
 echo "=== 3. needrestart's own loader + match loop (perl) ==="
 if command -v perl >/dev/null 2>&1; then
