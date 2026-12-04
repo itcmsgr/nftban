@@ -1022,8 +1022,13 @@ nftban_cmd_rbl_enable() {
         fi
     fi
 
-    # Check if timer exists
-    if ! systemctl list-unit-files | grep -q "nftban-rbl-check.timer"; then
+    # Check if timer exists. v1.239.1 O4 (v1.239.0 RC R1/R2): `systemctl list-unit-files |
+    # grep -q` under the CLI's pipefail failed intermittently (grep -q exits at the match,
+    # systemctl gets SIGPIPE, rc 141) and reported an existing timer as "not found".
+    # Ask for this unit only, into a variable: no pipe.
+    local _rbl_units=""
+    _rbl_units=$(systemctl list-unit-files --no-legend "nftban-rbl-check.timer" 2>/dev/null) || _rbl_units=""
+    if [[ "$_rbl_units" != *"nftban-rbl-check.timer"* ]]; then
         echo "ERROR: nftban-rbl-check.timer not found" >&2
         echo "Please install nftban RBL systemd units first" >&2
         return 1

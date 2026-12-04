@@ -28,6 +28,15 @@ fi
 # shellcheck source=/dev/null
 source "${NFTBAN_LIB_DIR}/lib/nft_ipc.sh" 2>/dev/null || true
 
+# v1.239.1 PERF: bounded non-whitespace predicate (loader pair, lib/shell_predicates.sh
+# convention: soft source + byte-identical `declare -F` fallback).
+if [[ -f "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/shell_predicates.sh" ]]; then
+    # shellcheck source=/usr/lib/nftban/lib/shell_predicates.sh
+    source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/shell_predicates.sh" 2>/dev/null || true
+fi
+declare -F nftban_has_non_whitespace >/dev/null 2>&1 || \
+    nftban_has_non_whitespace() { [[ ${1-} =~ [^[:space:]] ]]; }
+
 # NFTBan - NFTables Service Management CLI Handler
 # =============================================================================
 
@@ -242,7 +251,7 @@ _nftban_nftables_json() {
     local out
     command -v jq >/dev/null 2>&1 || return 1
     out=$(nft -j "$@" 2>/dev/null) || return 1
-    [[ -n "${out//[[:space:]]/}" ]] || return 1
+    nftban_has_non_whitespace "$out" || return 1
     jq -e 'type == "object" and has("nftables")' >/dev/null 2>&1 <<<"$out" || return 1
     printf '%s' "$out"
 }
@@ -513,8 +522,11 @@ _nftban_nftables_cmd_check() {
         return 1
     fi
 
-    # Check if service is available (loaded or exists)
-    if ! systemctl list-units --all --full | grep -q "${NFTABLES_SERVICE}"; then
+    # Check if service is available (loaded or exists). v1.239.1 O4: same SIGPIPE class as
+    # cmd_rbl/cmd_tunnel (registry: MEASURED 20/20 fail at 42646B); ask for this unit only.
+    local _nft_units=""
+    _nft_units=$(systemctl list-units --all --full --no-legend "${NFTABLES_SERVICE}" 2>/dev/null) || _nft_units=""
+    if [[ "$_nft_units" != *"${NFTABLES_SERVICE}"* ]]; then
         if ! systemctl status "${NFTABLES_SERVICE}" &>/dev/null; then
             echo "WARNING: nftables service not found"
             return 1
