@@ -691,6 +691,10 @@ install -D -m 0755 install/helpers/nftban-boot-early.sh %{buildroot}/usr/lib/nft
 # Sysctl tuning profile (v1.38.0)
 install -D -m 0644 install/sysctl/90-nftban.conf %{buildroot}/etc/sysctl.d/90-nftban.conf
 
+# v1.240 PKG-NEEDRESTART-RESTARTS-TIMER-ONESHOTS-BLOCKS-DNF: needrestart must not restart the
+# oneshot/timer units during a package transaction (Perl snippet, read only when needrestart is installed)
+install -D -m 0644 install/needrestart/nftban.conf %{buildroot}/etc/needrestart/conf.d/nftban.conf
+
 # v1.47.0 DEPLOY-006: tmpfiles.d for /run/nftban ownership (prevents root revert on restart)
 install -D -m 0644 install/systemd/tmpfiles.d/nftban.conf %{buildroot}/usr/lib/tmpfiles.d/nftban.conf
 
@@ -2329,6 +2333,7 @@ fi
 # conf.d/logs.conf; edits to this file are lost on the next regeneration.
 %ghost %attr(0644,root,root) /etc/logrotate.d/nftban
 %config(noreplace) /etc/sysctl.d/90-nftban.conf
+%config(noreplace) /etc/needrestart/conf.d/nftban.conf
 /usr/lib/tmpfiles.d/nftban.conf
 # Systemd unit globs (Layer 1 — MFST-C1 will replace these with nftban-systemd-install.inc)
 /usr/lib/systemd/system/*.service
@@ -2655,6 +2660,7 @@ EOF
     #     - all *.conf (covers /etc/nftban/nftables.conf + every conf.d/**/*.conf)
     #     - the botguard crawler profiles (conf.d/**/*.yaml|*.yml)
     #     - the sysctl drop-in (/etc/sysctl.d/90-nftban.conf)
+    #     - the needrestart snippet (/etc/needrestart/conf.d/nftban.conf, v1.240)
     #   excluded = shipped references, never operator-owned-in-place:
     #     - *.default / *.example (always-replaced templates)
     #     - *.local (operator override files, dpkg must never touch)
@@ -2680,6 +2686,7 @@ EOF
             find etc/nftban/conf.d -type f \( -name '*.yaml' -o -name '*.yml' \) \
                  ! -name '*.default' ! -name '*.example' ! -name '*.local' 2>/dev/null
             [ -f etc/sysctl.d/90-nftban.conf ] && echo etc/sysctl.d/90-nftban.conf
+            [ -f etc/needrestart/conf.d/nftban.conf ] && echo etc/needrestart/conf.d/nftban.conf
         ) | sed 's,^,/,' | LC_ALL=C sort -u
     } > "${BUILD_DIR}/deb/DEBIAN/conffiles"
 }
@@ -2706,6 +2713,7 @@ build_deb() {
              "${deb_root}/etc/logrotate.d" \
              "${deb_root}/etc/nftables" \
              "${deb_root}/etc/sysctl.d" \
+             "${deb_root}/etc/needrestart/conf.d" \
              "${deb_root}/usr/bin" \
              "${deb_root}/usr/sbin" \
              "${deb_root}/usr/libexec" \
@@ -2887,6 +2895,9 @@ build_deb() {
 
     # Sysctl tuning profile (v1.38.0)
     install -m 0644 "${PROJECT_ROOT}/install/sysctl/90-nftban.conf" "${deb_root}/etc/sysctl.d/"
+
+    # v1.240: needrestart snippet (conffile; see the RPM install line)
+    install -m 0644 "${PROJECT_ROOT}/install/needrestart/nftban.conf" "${deb_root}/etc/needrestart/conf.d/"
 
     # v1.47.0 DEPLOY-006: tmpfiles.d for /run/nftban ownership
     install -m 0644 "${PROJECT_ROOT}/install/systemd/tmpfiles.d/nftban.conf" "${deb_root}/usr/lib/tmpfiles.d/"
