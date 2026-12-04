@@ -410,6 +410,8 @@ const (
 
 	// Module-specific findings (M81-4)
 	CodeGeobanDBMissing    = "VAL-GEOBAN-001"   // geoip database missing/empty
+	CodeFeedsKernelEmpty   = "VAL-FEEDS-001"    // v1.239.1: feeds enforced, both kernel blacklist sets 0 elements
+	CodeFeedsKernelUnknown = "VAL-FEEDS-002"    // v1.239.1: feeds enforced, kernel blacklist sets unreadable
 	CodeBotGuardNoEvidence = "VAL-BOTGUARD-001" // v1.84: no recent BotGuard runtime evidence
 	CodeLoginMonNoEvidence = "VAL-LOGINMON-001" // v1.84: no recent LoginMon runtime evidence
 	CodeLoginMonNoInput    = "VAL-LOGINMON-002" // v1.183: enabled but a detection source reports no input

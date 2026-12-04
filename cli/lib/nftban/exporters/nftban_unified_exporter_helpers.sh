@@ -254,7 +254,10 @@ should_collect_component() {
     case "$component" in
         suricata)
             # Suricata: binary exists AND module config exists
-            [[ -x "/usr/bin/suricata" ]] && \
+            # (v1.239.1 O3: the shared rule finds /usr/sbin/suricata on EL too)
+            { declare -F nftban_suricata_binary >/dev/null 2>&1 \
+                || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/suricata_binary.sh" 2>/dev/null || true; } && \
+            nftban_suricata_binary >/dev/null 2>&1 && \
             [[ -f "${NFTBAN_CONFIG_DIR}/modules/suricata.conf" ]] && return 0
             ;;
         feeds)
