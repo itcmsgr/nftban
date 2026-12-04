@@ -246,6 +246,12 @@ declare -gA _BOTSCAN_IP_CRAWLER_CLAIM  # v1.189 FCrDNS: IP -> claimed search-cra
 declare -gA _BOTSCAN_IP_ENDPOINT_COUNT      # BOTSCAN-ENDPOINT-FLOOD: "ip|endpoint" -> POST count (status-independent)
 declare -gA _BOTSCAN_IP_ENDPOINT_FIRST_SEEN # "ip|endpoint" -> EARLIEST counted REQUEST time (cycle-scoped, reset by count_404_tail)
 declare -gA _BOTSCAN_IP_ENDPOINT_LAST_SEEN  # "ip|endpoint" -> LATEST counted REQUEST time (v1.234)
+declare -gA _BOTSCAN_IP_ENDPOINT_RING       # v1.239.1 3d-b: "ip|endpoint" -> last <= THRESHOLD request times (sliding window)
+declare -gA _BOTSCAN_IP_ENDPOINT_RING_N     # v1.239.1 3d-b: entries in the ring
+declare -gA _BOTSCAN_IP_ENDPOINT_QUAL       # v1.239.1 3d-b: 1 once THRESHOLD requests fell inside one WINDOW
+declare -gA _BOTSCAN_IP_404_RING            # v1.239.1 3d-b: IP -> last <= BOTSCAN_404_THRESHOLD 404 request times
+declare -gA _BOTSCAN_IP_404_RING_N          # v1.239.1 3d-b: entries in the ring
+declare -gA _BOTSCAN_IP_404_QUAL            # v1.239.1 3d-b: 1 once THRESHOLD 404s fell inside one WINDOW
 declare -ga _BOTSCAN_ENDPOINT_FLOOD_LIST    # parsed endpoint tokens (rebuilt per cycle)
 # v1.234.0 — pattern evidence in REQUEST time (BUG-BOTSCAN-PATTERN-WINDOW-USES-SCAN-TIME-NOT-REQUEST-TIME)
 declare -gA _BOTSCAN_DISTINCT_SEEN          # "ip<US>pattern<US>target" -> 1 (distinct-* patterns count a target once)
@@ -300,6 +306,8 @@ nftban_botscan_init_state() {
     _BOTSCAN_IP_ENDPOINT_COUNT=()
     _BOTSCAN_IP_ENDPOINT_FIRST_SEEN=()
     _BOTSCAN_IP_ENDPOINT_LAST_SEEN=()
+    _BOTSCAN_IP_ENDPOINT_RING=(); _BOTSCAN_IP_ENDPOINT_RING_N=(); _BOTSCAN_IP_ENDPOINT_QUAL=()
+    _BOTSCAN_IP_404_RING=(); _BOTSCAN_IP_404_RING_N=(); _BOTSCAN_IP_404_QUAL=()
     _BOTSCAN_ENDPOINT_FLOOD_LIST=()
     _BOTSCAN_DISTINCT_SEEN=()
     _BOTSCAN_IPPAT_TS=()
@@ -2041,6 +2049,42 @@ nftban_botscan_build_prefilter() {
     [[ "$n" -gt 0 ]]
 }
 
+# v1.239.1 3d-b (BUG-BOTSCAN-ENDPOINT-FLOOD-WINDOW-SHORTER-THAN-COLLECTOR-PERIOD) — ONE sliding
+# window for the 404 and endpoint rules, on REQUEST timestamps:
+#   a key qualifies iff THRESHOLD of its requests satisfy last - first <= WINDOW (inclusive),
+# exactly the rule analyze() applies (COUNT >= THRESHOLD and LAST - FIRST <= WINDOW). Fork-free:
+# the key keeps only its last THRESHOLD request times in log order. Once qualified, only the
+# requests inside THAT window are counted (the reason's "N in Xs"). Before qualification
+# COUNT/FIRST/LAST span every counted request, so analyze() can only pass when they all lie in
+# one WINDOW, i.e. the rule is met: a longer lookback never widens the rule.
+# _nftban_botscan_window_feed <key> <ts> <threshold> <window> <COUNT> <FIRST> <LAST> <RING> <RING_N> <QUAL>
+_nftban_botscan_window_feed() {
+    local k="$1" t="$2" thr="$3" w="$4"
+    local -n _wf_c="$5" _wf_f="$6" _wf_l="$7" _wf_r="$8" _wf_n="$9" _wf_q="${10}"
+    local fk="${_wf_f[$k]:-}" lk="${_wf_l[$k]:-}"
+    if [[ -n "${_wf_q[$k]:-}" ]]; then
+        if (( t >= fk && t - fk <= w )); then
+            _wf_c[$k]=$(( ${_wf_c[$k]:-0} + 1 ))
+            if (( t > lk )); then _wf_l[$k]="$t"; fi
+        fi
+        return 0
+    fi
+    _wf_c[$k]=$(( ${_wf_c[$k]:-0} + 1 ))
+    if [[ -z "$fk" ]] || (( t < fk )); then _wf_f[$k]="$t"; fi
+    if [[ -z "$lk" ]] || (( t > lk )); then _wf_l[$k]="$t"; fi
+    local r="${_wf_r[$k]:-}" n=$(( ${_wf_n[$k]:-0} + 1 )) f0
+    r="${r:+$r }$t"
+    if (( n > thr )); then r="${r#* }"; n=$thr; fi
+    _wf_r[$k]="$r"; _wf_n[$k]=$n
+    if (( n >= thr )); then
+        f0="${r%% *}"
+        if (( t >= f0 && t - f0 <= w )); then
+            _wf_q[$k]=1; _wf_c[$k]=$n; _wf_f[$k]="$f0"; _wf_l[$k]="$t"; _wf_r[$k]=""
+        fi
+    fi
+    return 0
+}
+
 # v1.187 Lane A / v1.187.1 — 404-window OPTION 1 (fixed-tail re-read), INDEPENDENT of the
 # forward processor cursor (does NOT read/advance its offset). Re-reads a bounded tail of
 # each file, prefilters to 404 lines (C-speed), counts per-IP 404s into analyze()'s arrays.
@@ -2072,6 +2116,20 @@ nftban_botscan_count_404_tail() {
     # rule only if  0 <= now - request_ts <= WINDOW  (both bounds inclusive). A future
     # time (even by 1 s) or an unreadable one is excluded and reported -- never "now".
     local _w404=$(( ${BOTSCAN_404_WINDOW:-300} )) _wef=$(( ${BOTSCAN_ENDPOINT_FLOOD_WINDOW:-60} ))
+    # v1.239.1 3d-b — LOOKBACK (how far back a spool batch is read), never the counting window:
+    #   lookback = rule WINDOW + max collector delay + slack of one more collector period
+    #            = WINDOW + 2 * _BS_COLLECTOR_PERIOD_MAX   (390 s each, derived from
+    #   nftban-botscan-collector.timer OnUnitActiveSec 5min + RandomizedDelaySec 1min + AccuracySec
+    #   30s; drift-guarded by botscan_detection_correctness_v1234_test S1)
+    #   -> endpoint 60 + 780 = 840 s, 404 300 + 780 = 1080 s. Only for lines under a collector batch
+    #   marker: that batch time is exact and "judged once" (below) stops a re-read object from being
+    #   judged again. An object without markers (mtime reference) and a direct log keep WINDOW, the
+    #   v1.239.0 behaviour, because no batch time proves their lines were not judged already.
+    # Before: lookback = WINDOW from the batch time, so a burst the collector delivered later than
+    # WINDOW (endpoint 60 s, 404 300 s) was never counted (RC R1 #1591 arm, §3d(b) EL9).
+    local _efthr=$(( ${BOTSCAN_ENDPOINT_FLOOD_THRESHOLD:-30} )) _thr404=$(( ${BOTSCAN_404_THRESHOLD:-50} )) _bs_late=0
+    (( _efthr >= 1 )) || _efthr=1
+    (( _thr404 >= 1 )) || _thr404=1
     local _t_old=0 _t_bad=0 _t_future=0 _t_counted=0
     # v1.239 (owner D8, BOTSCAN-404-ENDPOINT-TAIL-ANCHORED-AT-PROCESSOR-NOW) — the windows are
     # measured from the COLLECTOR's batch time, not the processor run time. The collector
@@ -2106,6 +2164,8 @@ nftban_botscan_count_404_tail() {
     _BOTSCAN_IP_ENDPOINT_COUNT=()
     _BOTSCAN_IP_ENDPOINT_FIRST_SEEN=()
     _BOTSCAN_IP_ENDPOINT_LAST_SEEN=()
+    _BOTSCAN_IP_ENDPOINT_RING=(); _BOTSCAN_IP_ENDPOINT_RING_N=(); _BOTSCAN_IP_ENDPOINT_QUAL=()
+    _BOTSCAN_IP_404_RING=(); _BOTSCAN_IP_404_RING_N=(); _BOTSCAN_IP_404_QUAL=()
     _BOTSCAN_ENDPOINT_FLOOD_LIST=()
     # IFS=' ' REQUIRED under strict IFS=$'\n\t' (else one space-joined token; v1.186.1 class).
     [[ "$_bs_ef_on" == "true" ]] && IFS=' ' read -ra _BOTSCAN_ENDPOINT_FLOOD_LIST <<< "${BOTSCAN_ENDPOINT_FLOOD_ENDPOINTS:-}"
@@ -2141,7 +2201,7 @@ nftban_botscan_count_404_tail() {
         covered=$(( covered + 1 ))
         [[ -f "$f" && -r "$f" ]] || continue
         consumed=$(( consumed + tail_bytes ))
-        ref="$now"; _is_spool=0; _judged=0
+        ref="$now"; _is_spool=0; _judged=0; _bs_late=0
         if [[ -n "$_bs_spool" && "$f" == "$_bs_spool"/* ]]; then
             _is_spool=1
             _mt="$(stat -c %Y -- "$f" 2>/dev/null || true)"
@@ -2154,7 +2214,7 @@ nftban_botscan_count_404_tail() {
             if [[ "$line" == "$_bs_mark"* ]]; then
                 _mt="${line#"$_bs_mark"}"
                 if (( _is_spool )) && [[ "$_mt" =~ ^[0-9]+$ ]] && (( _mt <= now )); then
-                    ref="$_mt"; _judged=0
+                    ref="$_mt"; _judged=0; _bs_late=$(( 2 * _BS_COLLECTOR_PERIOD_MAX ))
                     if (( _bs_prev_start > 0 && ref <= _bs_prev_start )); then _judged=1; fi
                 fi
                 continue
@@ -2172,15 +2232,12 @@ nftban_botscan_count_404_tail() {
                 local _efep
                 for _efep in "${_BOTSCAN_ENDPOINT_FLOOD_LIST[@]}"; do
                     if [[ "$_BS_URL" == *"$_efep"* ]]; then
-                        (( _BS_REQ_TS >= ref - _wef )) || break      # outside the endpoint window (D8: collector batch time)
-                        local _efk="${_BS_IP}|${_efep}"
-                        _BOTSCAN_IP_ENDPOINT_COUNT["$_efk"]=$(( ${_BOTSCAN_IP_ENDPOINT_COUNT[$_efk]:-0} + 1 ))
-                        if [[ -z "${_BOTSCAN_IP_ENDPOINT_FIRST_SEEN[$_efk]:-}" ]] || (( _BS_REQ_TS < _BOTSCAN_IP_ENDPOINT_FIRST_SEEN[$_efk] )); then
-                            _BOTSCAN_IP_ENDPOINT_FIRST_SEEN["$_efk"]="$_BS_REQ_TS"
-                        fi
-                        if [[ -z "${_BOTSCAN_IP_ENDPOINT_LAST_SEEN[$_efk]:-}" ]] || (( _BS_REQ_TS > _BOTSCAN_IP_ENDPOINT_LAST_SEEN[$_efk] )); then
-                            _BOTSCAN_IP_ENDPOINT_LAST_SEEN["$_efk"]="$_BS_REQ_TS"
-                        fi
+                        # v1.239.1 3d-b: lookback WINDOW + delivery allowance (see _bs_late); counting
+                        # is the sliding WINDOW on request time (_nftban_botscan_window_feed).
+                        (( _BS_REQ_TS >= ref - _wef - _bs_late )) || break
+                        _nftban_botscan_window_feed "${_BS_IP}|${_efep}" "$_BS_REQ_TS" "$_efthr" "$_wef" \
+                            _BOTSCAN_IP_ENDPOINT_COUNT _BOTSCAN_IP_ENDPOINT_FIRST_SEEN _BOTSCAN_IP_ENDPOINT_LAST_SEEN \
+                            _BOTSCAN_IP_ENDPOINT_RING _BOTSCAN_IP_ENDPOINT_RING_N _BOTSCAN_IP_ENDPOINT_QUAL
                         break
                     fi
                 done
@@ -2188,15 +2245,12 @@ nftban_botscan_count_404_tail() {
             # 404 flood (status-specific)
             [[ "$_bs_404_on" == "true" && "$_BS_STATUS" == "404" ]] || continue
             nftban_botscan_is_path_whitelisted "$_BS_URL" && continue
-            if (( _BS_REQ_TS < ref - _w404 )); then _t_old=$(( _t_old + 1 )); continue; fi
+            # v1.239.1 3d-b: lookback WINDOW + delivery allowance; counting = sliding WINDOW.
+            if (( _BS_REQ_TS < ref - _w404 - _bs_late )); then _t_old=$(( _t_old + 1 )); continue; fi
             _t_counted=$(( _t_counted + 1 ))
-            _BOTSCAN_IP_404_COUNT["$_BS_IP"]=$(( ${_BOTSCAN_IP_404_COUNT[$_BS_IP]:-0} + 1 ))
-            if [[ -z "${_BOTSCAN_IP_404_FIRST_SEEN[$_BS_IP]:-}" ]] || (( _BS_REQ_TS < _BOTSCAN_IP_404_FIRST_SEEN[$_BS_IP] )); then
-                _BOTSCAN_IP_404_FIRST_SEEN["$_BS_IP"]="$_BS_REQ_TS"
-            fi
-            if [[ -z "${_BOTSCAN_IP_404_LAST_SEEN[$_BS_IP]:-}" ]] || (( _BS_REQ_TS > _BOTSCAN_IP_404_LAST_SEEN[$_BS_IP] )); then
-                _BOTSCAN_IP_404_LAST_SEEN["$_BS_IP"]="$_BS_REQ_TS"
-            fi
+            _nftban_botscan_window_feed "$_BS_IP" "$_BS_REQ_TS" "$_thr404" "$_w404" \
+                _BOTSCAN_IP_404_COUNT _BOTSCAN_IP_404_FIRST_SEEN _BOTSCAN_IP_404_LAST_SEEN \
+                _BOTSCAN_IP_404_RING _BOTSCAN_IP_404_RING_N _BOTSCAN_IP_404_QUAL
         done < <( tail -c "$tail_bytes" -- "$f" 2>/dev/null | LC_ALL=C grep -E "$_bs_tail_grep" 2>/dev/null || true )
     done
     # Persist rotation: next cycle starts after the last file covered this cycle.

@@ -90,7 +90,7 @@ raw_writes(){
         cur ~ /^[[:space:]]*(echo|printf|log|log_[a-z]+|_[a-z_]*log)[[:space:]]/ { prev = cur; next }
         cur ~ /^[[:space:]]*[A-Za-z_]+\+=\(/                     { prev = cur; next }
         cur ~ /nftban:held/ || prev ~ /nftban:held/              { prev = cur; next }
-        cur ~ /flock[[:space:]]+-w[[:space:]]+[0-9]+[[:space:]]+[^[:space:]]*nft_writers\.lock[[:space:]]+nft[[:space:]]/ { prev = cur; next }
+        cur ~ /flock[[:space:]]+(-o[[:space:]]+)?-w[[:space:]]+[0-9]+[[:space:]]+[^[:space:]]*nft_writers\.lock[[:space:]]+nft[[:space:]]/ { prev = cur; next }
         prev ~ /nftban:outside-boundary/                         { prev = cur; next }
         { printf "%s:%d: %s\n", f, NR, cur; prev = cur }
     ' "$1"
