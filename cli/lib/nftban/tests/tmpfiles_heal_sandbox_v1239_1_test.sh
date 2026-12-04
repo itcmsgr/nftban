@@ -22,7 +22,7 @@
 # meta:inventory.network=""
 # meta:inventory.privileges="root"
 # meta:ta.id="tmpfiles_heal_sandbox_v1239_1_test"
-# meta:ta.owner="maintenance"
+# meta:ta.owner="packaging"
 # meta:ta.module="tmpfiles-override"
 # meta:ta.execution_class="ROOT_LAB"
 # meta:ta.gate="lab-manual"
