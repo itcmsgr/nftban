@@ -63,7 +63,10 @@ FORBIDDEN_RE=(
 )
 p5_scan(){
   local f=$1 hit=0 re stmts
-  stmts="$(grep -vE '^[[:space:]]*#' "$f")"
+  # v1.239.1 S3: the ONE file-watch exception is the Exim mainlog (exim_log_t:file, LoginMon's
+  # tail -F inotify watch); its permission set is bounded by
+  # selinux_loginmon_exim_mainlog_v1239_1_test.sh P4. Every other file watch stays forbidden.
+  stmts="$(grep -vE '^[[:space:]]*#' "$f" | grep -vE '^[[:space:]]*allow[[:space:]]+nftband_t[[:space:]]+exim_log_t:file[[:space:]]')"
   for re in "${FORBIDDEN_RE[@]}"; do
     grep -qE "$re" <<<"$stmts" && { echo "      forbidden: $re"; hit=1; }
   done
@@ -94,7 +97,7 @@ done
 for inj in 'logging_watch_all_log_dirs_path(nftband_t)' 'logging_watch_audit_log_dirs(nftband_t)' \
            'logging_watch_audit_log_files(nftband_t)' 'logging_watch_generic_log_files(nftband_t)' \
            'allow nftband_t var_log_t:dir watch;' 'allow nftband_t logfile:dir { search watch };' \
-           'allow nftband_t var_log_t:file { read watch };'; do
+           'allow nftband_t var_log_t:file { read watch };' 'allow nftband_t maillog_t:file { read watch };'; do
   { cat "$TE"; echo "$inj"; } > "$_g/e.te"
   p5_scan "$_g/e.te" >/dev/null && no "C4 P5 blind to injected grant: $inj" || ok "C4 P5 detects injected: $inj"
 done
