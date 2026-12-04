@@ -38,6 +38,8 @@ CC_CONFIG="${NFTBAN_CONFIG_DIR:-/etc/nftban}"
 CC_NFTBAN_BIN="${NFTBAN_BIN:-/usr/sbin/nftban}"
 
 cc_now()   { date -u +%s; }
+# One line, bounded: a tool's stderr as it goes into the record, the journal and the console.
+_cc_oneline() { local s; s=$(printf '%s' "${1:-}" | tr '\n\t' '  ' | cut -c1-300); printf '%s' "${s:-no error text}"; }
 cc_utc()   { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "?"; }
 cc_sha()   { sha256sum "$1" 2>/dev/null | awk '{print $1}'; }
 
@@ -320,13 +322,23 @@ cc_apply_begin() {
     cc_write_record "apply_id=$id" "status=pending" "deadline_epoch=$deadline" "grace=$grace" \
         "at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" "candidate_projection_sha=" "confirm_requested=" "conflicts=" \
         || { rm -rf "$CC_WORK"; cc_unlock; return 1; }
-    # ARM before any change. A failure to arm aborts with nothing changed.
-    if ! systemd-run --quiet --unit="nftban-commit-rollback-${id}" --on-active="${grace}s" \
+    # ARM before any change: the deadline rollback AND its bounded retries (v1.239.1, see
+    # _cc_arm_retry). A failure to arm any of them aborts with nothing changed.
+    # v1.239.1: systemd-run's own error is kept (it used to go to /dev/null).
+    local _arm_err _k
+    if ! _arm_err=$(systemd-run --quiet --unit="nftban-commit-rollback-${id}" --on-active="${grace}s" \
             --timer-property=AccuracySec=1s --description="NFTBan commit-confirm rollback for apply ${id}" \
-            "$CC_NFTBAN_BIN" firewall rollback "$id" --auto >/dev/null 2>&1; then
-        echo "REFUSED: the automatic rollback could not be armed (systemd-run failed); nothing was changed." >&2
+            "$CC_NFTBAN_BIN" firewall rollback "$id" --auto 2>&1 >/dev/null); then
+        echo "REFUSED: the automatic rollback could not be armed (systemd-run failed: $(_cc_oneline "$_arm_err")); nothing was changed." >&2
         rm -f "$CC_RECORD"; rm -rf "$CC_WORK"; cc_unlock; return 1
     fi
+    for (( _k = 1; _k <= CC_RETRY_MAX; _k++ )); do
+        if ! _arm_err=$(_cc_arm_retry "$id" "$_k" "$grace" 2>&1 >/dev/null); then
+            echo "REFUSED: retry ${_k}/${CC_RETRY_MAX} of the automatic rollback could not be armed (systemd-run failed: $(_cc_oneline "$_arm_err")); nothing was changed." >&2
+            _cc_stop_rollback_timers "$id"
+            rm -f "$CC_RECORD"; rm -rf "$CC_WORK"; cc_unlock; return 1
+        fi
+    done
     cc_unlock
     export CC_APPLY_ID="$id"
     return 0
@@ -355,7 +367,7 @@ cc_apply_loaded() {  # loaded_ruleset
 # The candidate failed to load (nft -f is atomic: nothing changed). Disarm and forget.
 cc_apply_abort() {
     [[ -n "${CC_APPLY_ID:-}" ]] || return 0
-    systemctl stop "nftban-commit-rollback-${CC_APPLY_ID}.timer" >/dev/null 2>&1 || true
+    _cc_stop_rollback_timers "$CC_APPLY_ID"
     cc_lock && { rm -f "$CC_RECORD"; rm -rf "$CC_WORK"; cc_unlock; }
     return 0
 }
@@ -387,7 +399,7 @@ cc_finish_confirm() {  # (lock held)
     cc_set status confirmed
     cc_set at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     cc_promote_candidate || echo "WARNING: confirmed, but the applied baseline could not be updated" >&2
-    systemctl stop "nftban-commit-rollback-$(cc_get apply_id).timer" >/dev/null 2>&1 || true
+    _cc_stop_rollback_timers "$(cc_get apply_id)"
 }
 
 # nftban firewall confirm [apply_id]
@@ -452,46 +464,70 @@ cc_restore_changeset() {
 
 # v1.239 (BUG-COMMIT-CONFIRM-LOCK-BUSY-LEAVES-PENDING-WITHOUT-HOLD-OR-ALARM): the deadline rollback
 # is ONE transient timer; a busy lock used to leave the apply pending with no hold and no alarm until
-# the next boot. In --auto mode a busy lock now re-arms a transient timer for the SAME apply ID, a
-# bounded number of times; the attempt number travels in the unit's environment. Internal constants,
-# not configuration. Each attempt also waits up to 60 s for the lock (cc_lock), so the whole window
+# the next boot. In --auto mode a busy lock now leaves the apply to the next retry for the SAME apply
+# ID, a bounded number of times; the attempt number travels in the unit's environment (v1.239.1: the
+# retries are armed with the apply, see _cc_arm_retry). Internal constants, not configuration. Each attempt also waits up to 60 s for the lock (cc_lock), so the whole window
 # is about CC_RETRY_MAX x (CC_RETRY_INTERVAL + 60) s after the deadline.
 CC_RETRY_MAX=5
 CC_RETRY_INTERVAL=60
 
+# v1.239.1 (S1-retry, lab 2026-12-04): the v1.239.0 retry was armed by the FAILED attempt itself,
+# i.e. by `systemd-run` called from inside the rollback unit. On EL9 that unit runs confined
+# (/usr/sbin/nftban = nftband_exec_t -> nftband_t) and systemd refuses it: "Failed to start
+# transient timer unit: Access denied" (Rocky 9.9 Enforcing, systemd 252; EL10 worked only because its
+# /usr/sbin/nftban is labelled bin_t, so the unit ran unconfined). Granting the confined daemon
+# domain the right to start transient units would let it run any command outside its domain, so
+# the retries are now armed WITH the apply, by the same caller and in the same step as the deadline
+# rollback (cc_apply_begin, before any change): retry k fires at grace + k x (CC_RETRY_INTERVAL +
+# 60) s, i.e. as the v1.239.0 chain did at the latest (each attempt waits up to 60 s for the lock).
+# A retry acts only while ITS apply is still pending (owner rule 2026-11-30, unchanged); confirm,
+# a finished rollback and an abort stop them; one that still fires changes nothing.
+# stdout/stderr are systemd-run's own.
+_cc_arm_retry() {  # apply_id k grace
+    local id="$1" k="$2" grace="$3"
+    systemd-run --quiet --unit="nftban-commit-rollback-${id}-retry${k}" \
+        --on-active="$(( grace + k * (CC_RETRY_INTERVAL + 60) ))s" \
+        --timer-property=AccuracySec=1s --setenv="_NFTBAN_CC_ROLLBACK_ATTEMPT=${k}" \
+        --description="NFTBan commit-confirm rollback for apply ${id} (retry ${k}/${CC_RETRY_MAX})" \
+        "$CC_NFTBAN_BIN" firewall rollback "$id" --auto
+}
+# Stop the deadline timer and every retry timer of an apply (best effort: from the confined
+# rollback unit this may be refused, and a retry that still fires leaves a non-pending apply alone).
+_cc_stop_rollback_timers() {  # apply_id
+    local id="$1" k u=()
+    [[ -n "$id" ]] || return 0
+    u+=("nftban-commit-rollback-${id}.timer")
+    for (( k = 1; k <= CC_RETRY_MAX; k++ )); do u+=("nftban-commit-rollback-${id}-retry${k}.timer"); done
+    systemctl stop "${u[@]}" >/dev/null 2>&1 || true
+}
+
 # Lock busy in --auto mode (lock NOT held). Owner acceptance rule 2026-11-30: a retry belongs to the
 # apply ID it was armed for; when that apply is no longer the pending change (confirmed, rolled back,
-# or a NEWER apply is pending) it leaves everything alone (rc 0); while it is still pending it re-arms;
-# when the retries are exhausted (or cannot be armed) it enters the D10 hold + auth.crit alarm, as the
+# or a NEWER apply is pending) it leaves everything alone (rc 0); while it is still pending it leaves
+# it to the next (already armed) retry; when the retries are exhausted it enters the D10 hold + auth.crit alarm, as the
 # other failure paths of cc_rollback. The record is read without the lock only to make that decision.
-_cc_rollback_lock_busy() {  # apply_id
-    local id="$1" n="${_NFTBAN_CC_ROLLBACK_ATTEMPT:-0}" rec_id st next why msg
+_cc_rollback_lock_busy() {  # apply_id [what is busy]
+    local id="$1" what="${2:-commit-confirm lock busy}" n="${_NFTBAN_CC_ROLLBACK_ATTEMPT:-0}" rec_id st next why msg
     [[ "$n" =~ ^[0-9]+$ ]] || n=0
     rec_id="$(cc_get apply_id)"; st="$(cc_status)"
     if [[ -z "$id" || "$id" != "$rec_id" || "$st" != "pending" ]]; then
-        echo "commit-confirm lock busy; apply ${id:-?} is not the pending change (record: ${rec_id:-none}, ${st:-none}); nothing to retry, nothing changed." >&2
+        echo "${what}; apply ${id:-?} is not the pending change (record: ${rec_id:-none}, ${st:-none}); nothing to retry, nothing changed." >&2
         return 0
     fi
     if (( n < CC_RETRY_MAX )); then
+        # v1.239.1: retry n+1 was armed with the apply (_cc_arm_retry); nothing is armed from here.
         next=$(( n + 1 ))
-        if systemd-run --quiet --unit="nftban-commit-rollback-${id}-retry${next}" --on-active="${CC_RETRY_INTERVAL}s" \
-                --timer-property=AccuracySec=1s --setenv="_NFTBAN_CC_ROLLBACK_ATTEMPT=${next}" \
-                --description="NFTBan commit-confirm rollback for apply ${id} (retry ${next}/${CC_RETRY_MAX})" \
-                "$CC_NFTBAN_BIN" firewall rollback "$id" --auto >/dev/null 2>&1; then
-            echo "commit-confirm lock busy: the rollback of apply $id is re-armed (retry ${next}/${CC_RETRY_MAX} in ${CC_RETRY_INTERVAL}s); it is still pending." >&2
-            return 0
-        fi
-        why="the retry could not be armed (systemd-run failed) after attempt $(( n + 1 ))"
-    else
-        why="the lock stayed busy on all $(( CC_RETRY_MAX + 1 )) attempts"
+        echo "${what}: the rollback of apply $id stays pending; retry ${next}/${CC_RETRY_MAX} is armed (since the apply) and runs at $(cc_utc "$(( $(cc_get deadline_epoch) + next * (CC_RETRY_INTERVAL + 60) ))")." >&2
+        return 0
     fi
+    why="the lock stayed busy on all $(( CC_RETRY_MAX + 1 )) attempts"
     # D10 hold: marker first (writers are held at once), then the record. Kernel and files unchanged.
     : > "$CC_FAILED_MARK"
     cc_set status rollback-failed
-    cc_set error "commit-confirm lock busy: $why"
+    cc_set error "${what}: $why"
     cc_set at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    cc_set kernel "candidate still active (the rollback never started: commit-confirm lock busy)"
-    msg="NFTBan commit-confirm ROLLBACK FAILED for apply $id: commit-confirm lock busy ($why); the candidate is still active. NFTBan writers are held."
+    cc_set kernel "candidate still active (the rollback never started: ${what})"
+    msg="NFTBan commit-confirm ROLLBACK FAILED for apply $id: ${what} ($why); the candidate is still active. NFTBan writers are held."
     logger -t nftban -p auth.crit "$msg" 2>/dev/null || true
     echo "❌ $msg" >&2
     echo "   Recover: retry 'nftban firewall rollback $id'; or from the console 'nftban disable all --flush-rules';" >&2
@@ -499,8 +535,53 @@ _cc_rollback_lock_busy() {  # apply_id
     return 1
 }
 
+# v1.239.1 (S1 timing): the deadline timer is armed BEFORE the rebuild (by design: a rebuild that
+# hangs or locks the operator out is still rolled back). A deadline shorter than the rebuild used to
+# fire WHILE the rebuild was still loading and re-applying modules: the rollback restored the kernel,
+# the rebuild then kept writing (R2 EL10: --confirm=30, rebuild 75 s -> rollback-failed). The rebuild
+# holds the canonical nft operations lock (nft_operations.lock, fd 8) for its whole run, and takes the
+# commit-confirm lock only INSIDE it; the rollback now takes the same outer lock first (same order:
+# nft operations, then commit-confirm), so it runs after the rebuild has finished, never during it.
+# --auto: busy -> the existing bounded retry (#1557). Skipped at boot (no kernel write; the daemon
+# is not up) and when the caller already holds it (NFTBAN_NFTLOCK_HELD: the rebuild's own abort path).
+CC_NFTLOCK_FD=""
+CC_NFTLOCK_WAIT=60   # internal constant (as CC_RETRY_INTERVAL), not configuration
+_cc_nftlock_take() {
+    local p
+    p="$(nftban_root_lock_path nft_operations.lock)"
+    nftban_root_lock_dir_ready
+    { exec {CC_NFTLOCK_FD}>>"$p"; } 2>/dev/null || { CC_NFTLOCK_FD=""; return 1; }
+    flock -w "$CC_NFTLOCK_WAIT" "$CC_NFTLOCK_FD" && return 0
+    exec {CC_NFTLOCK_FD}>&-; CC_NFTLOCK_FD=""; return 1
+}
+_cc_nftlock_drop() {
+    [[ -n "$CC_NFTLOCK_FD" ]] || return 0
+    exec {CC_NFTLOCK_FD}>&-; CC_NFTLOCK_FD=""; return 0
+}
+
 # nftban firewall rollback <apply_id> [--auto|--boot]
 cc_rollback() {
+    local id="${1:-}" mode="${2:-manual}" rc=0
+    CC_RESTART_DAEMON=""
+    if [[ "$mode" != "--boot" && -z "${NFTBAN_NFTLOCK_HELD:-}" ]] && ! _cc_nftlock_take; then
+        if [[ "$mode" == "--auto" ]]; then
+            _cc_rollback_lock_busy "$id" "nft operations lock busy (a rebuild or reconciliation is still running)" && return 0
+            return 1
+        fi
+        echo "ERROR: nft operations lock busy (a rebuild or reconciliation is running); nothing was changed, retry the rollback." >&2
+        return 1
+    fi
+    _cc_rollback_locked "$id" "$mode" || rc=$?
+    _cc_nftlock_drop
+    # The daemon re-reads the restored configuration; after the nft lock is released, because the
+    # daemon's start-up reconciliation takes that lock too.
+    if [[ -n "$CC_RESTART_DAEMON" ]] && systemctl is-active --quiet nftband.service 2>/dev/null; then
+        systemctl restart nftband.service >/dev/null 2>&1 || true
+    fi
+    return "$rc"
+}
+
+_cc_rollback_locked() {
     local id="${1:-}" mode="${2:-manual}" rec_id st conflicts tx err tables proj_fail=""
     if ! cc_lock; then
         if [[ "$mode" == "--auto" ]]; then
@@ -512,6 +593,12 @@ cc_rollback() {
     rec_id="$(cc_get apply_id)"; st="$(cc_status)"
     if [[ -z "$rec_id" || ( -n "$id" && "$id" != "$rec_id" ) ]]; then
         echo "Nothing to roll back for apply ${id:-?} (current record: ${rec_id:-none})." >&2; cc_unlock; return 0
+    fi
+    # v1.239.1: the retries are armed with the apply, so an automatic attempt may find a rollback that
+    # already FAILED (D10 hold). That hold is resolved only by the operator (retry or --abandon): an
+    # automatic attempt leaves it alone.
+    if [[ "$mode" == "--auto" && "$st" == "rollback-failed" ]]; then
+        echo "Apply $rec_id: rollback-failed hold stands; it is resolved by the operator, nothing done." >&2; cc_unlock; return 0
     fi
     case "$st" in
         confirmed|rolled-back|abandoned) echo "Apply $rec_id is already $st; nothing to do."; cc_unlock; return 0 ;;
@@ -609,7 +696,7 @@ cc_rollback() {
             proj_fail="baseline boot projection NOT republished (publication authority not loaded)"
         fi
     fi
-    systemctl stop "nftban-commit-rollback-${rec_id}.timer" >/dev/null 2>&1 || true
+    _cc_stop_rollback_timers "$rec_id"
     # Owner 2026-10-07: an UNRESOLVED conflict means the rollback could not restore the
     # whole change set. The later edit is kept (never overwritten), but the writers that
     # would apply it (nftband sync, maintenance, autoheal rebuild) must not resume on
@@ -653,10 +740,9 @@ cc_rollback() {
     cc_set at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     rm -f "$CC_FAILED_MARK"
     cc_unlock
-    # 4. The daemon re-reads the restored configuration (not at boot: it starts after us).
-    if [[ "$mode" != "--boot" ]] && systemctl is-active --quiet nftband.service 2>/dev/null; then
-        systemctl restart nftband.service >/dev/null 2>&1 || true
-    fi
+    # 4. The daemon re-reads the restored configuration (not at boot: it starts after us);
+    #    restarted by cc_rollback once the nft operations lock is released.
+    [[ "$mode" != "--boot" ]] && CC_RESTART_DAEMON=1
     echo "↩️  Apply $rec_id ROLLED BACK to the applied baseline."
     return 0
 }
