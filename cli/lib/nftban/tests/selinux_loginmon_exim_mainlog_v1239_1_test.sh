@@ -66,8 +66,12 @@ top_level_requires_exim(){
 }
 
 # broad_scan FILE: 0 when nothing broader than the intended grant exists.
+# Read indirectly by broad_scan (key="ALLOWED_PERMS_${tc//:/_}"), which shellcheck cannot see.
+# shellcheck disable=SC2034
 ALLOWED_PERMS_exim_log_t_dir=" search read watch "
+# shellcheck disable=SC2034
 ALLOWED_PERMS_exim_log_t_file=" getattr open read watch "
+# shellcheck disable=SC2034
 ALLOWED_PERMS_exim_exec_t_file=" getattr "
 broad_scan(){
   local f=$1 hit=0 code line tc perms p key allowed
