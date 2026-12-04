@@ -1032,12 +1032,31 @@ func (m *Module) getServiceList() string {
 	return strings.Join(services, ",")
 }
 
+// suricataBinCandidates is the fixed search order for the Suricata executable. EL/EPEL
+// installs /usr/sbin/suricata; only /usr/bin was checked, so on Rocky 9/10 `auto` resolved
+// to classic while `nftban modes` said hybrid (v1.239.0 RC R1/R2). Same order as the shell
+// rule lib/suricata_binary.sh. A variable only so tests can point it elsewhere.
+var suricataBinCandidates = []string{DefaultSuricataBin, "/usr/sbin/suricata"}
+
+// findSuricataBinary returns the first executable candidate, then a PATH lookup.
+func findSuricataBinary() (string, bool) {
+	for _, p := range suricataBinCandidates {
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 {
+			return p, true
+		}
+	}
+	if p, err := exec.LookPath("suricata"); err == nil {
+		return p, true
+	}
+	return "", false
+}
+
 // checkSuricataAvailable checks if Suricata is available for login monitoring
 func (m *Module) checkSuricataAvailable() bool {
 	score := 0
 
-	// Check binary
-	if _, err := os.Stat(DefaultSuricataBin); err == nil {
+	// Check binary (v1.239.1 O3: /usr/bin, /usr/sbin, then PATH)
+	if _, ok := findSuricataBinary(); ok {
 		score++
 	}
 
