@@ -1,0 +1,18 @@
+# v1.239.1 §3d(d) shared LOGIN_MODE precedence fixtures. Read by internal/loginmon/login_mode_precedence_v1239_1_test.go (daemon) and cli/lib/nftban/tests/login_mode_central_override_v1239_1_test.sh (shell reader). TAB-separated.
+# name	main.conf	scorer.conf	main.conf.local	scorer.conf.local	nftban.conf.local	want_daemon_mode	want_effective_no_suricata
+# file cell: - = file absent; otherwise the file content, \n = newline. want_daemon_mode: Module.mode after parsing (<empty> = empty string).
+shipped_auto	LOGIN_MODE="auto"	-	-	-	-	auto	classic
+central_suricata_3dd	LOGIN_MODE="auto"	-	-	-	# NFTBan Local Configuration Overrides\n\n# --- LOGIN Configuration ---\nLOGIN_MODE="suricata"	suricata	classic
+central_hybrid	LOGIN_MODE="auto"	-	-	-	# --- LOGIN Configuration ---\nLOGIN_MODE="hybrid"	hybrid	hybrid
+central_over_module_local	LOGIN_MODE="auto"	-	LOGIN_MODE="classic"	-	LOGIN_MODE="hybrid"	hybrid	hybrid
+module_local_only	LOGIN_MODE="auto"	-	LOGIN_MODE=hybrid	-	-	hybrid	hybrid
+central_without_key	LOGIN_MODE="auto"	-	LOGIN_MODE="hybrid"	-	NFTBAN_FEEDS_ENABLED="YES"	hybrid	hybrid
+central_empty_value	LOGIN_MODE="hybrid"	-	-	-	LOGIN_MODE=""	<empty>	classic
+central_single_quoted_indented	LOGIN_MODE="auto"	-	-	-	   LOGIN_MODE = 'hybrid'  	hybrid	hybrid
+central_commented	LOGIN_MODE="classic"	-	-	-	# LOGIN_MODE="hybrid"	classic	classic
+central_invalid	LOGIN_MODE="auto"	-	-	-	LOGIN_MODE="turbo"	turbo	classic
+scorer_local_hybrid	LOGIN_MODE="auto"	-	-	LOGIN_MODE="hybrid"	-	hybrid	hybrid
+central_over_scorer_local	LOGIN_MODE="auto"	LOGIN_MODE="hybrid"	LOGIN_MODE="hybrid"	LOGIN_MODE="hybrid"	LOGIN_MODE="classic"	classic	classic
+last_definition_wins	LOGIN_MODE="auto"	-	-	-	LOGIN_MODE="classic"\nLOGIN_MODE="hybrid"	hybrid	hybrid
+none_anywhere	-	-	-	-	-	auto	classic
+no_key_anywhere	LOGIN_ENABLED="true"	-	-	-	-	auto	classic
