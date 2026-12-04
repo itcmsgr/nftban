@@ -323,8 +323,12 @@ EOF
         echo "${var_name}=\"${value}\"" >> "$temp_file"
     fi
 
+    # v1.239.1 B1: fhs-spec "*.local" = 0640 root:nftban, set on the temp BEFORE the mv
+    # (mv kept the temp's root:root; User=nftban readers then could not read the file).
+    chmod 640 "$temp_file"
+    chgrp nftban "$temp_file" 2>/dev/null \
+        || echo "WARNING: could not set group nftban on $local_conf; nftban services may not be able to read it" >&2
     mv "$temp_file" "$local_conf"
-    chmod 640 "$local_conf"
 }
 
 # Get all feeds in a category
