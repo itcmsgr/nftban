@@ -585,8 +585,11 @@ nftban_health_cmd_truth() {
         # ALWAYS present (the anti-false-zero gate); counters/nft are added only when
         # present so the contract-phase "absent ≠ zero" rule is preserved. Without this
         # the view would advertise schema_version 1.84.0 while hiding its new fields.
+        # v1.239.1 O1 (v1.239.0 RC R1): `findings` was not projected, so `health json` showed
+        # status "degraded" with no reason (e.g. VAL-FEEDS-001, empty feed sets). Additive key;
+        # the validator always emits it (an array, possibly empty).
         local _json_rc=0
-        echo "$output" | jq '{schema_version, status, service_state, modules, consistency, counters_phase}
+        echo "$output" | jq '{schema_version, status, service_state, modules, consistency, counters_phase, findings}
             + ({counters, nft} | with_entries(select(.value != null)))' 2>/dev/null || _json_rc=$?
         (( _json_rc != 0 )) && return "$_json_rc"
         # The verdict is the exit code (0/1/2), as on the text path below.
