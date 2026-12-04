@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [v1.239.1] - 2026-12-04 — First published v1.239 release: BotScan after config set, tmpfiles repair at upgrade, exporter lock, commit-confirm rollback with DDoS, and operator output fixes
+## [v1.239.1] - 2026-12-05 — First published v1.239 release: BotScan after config set, tmpfiles repair at upgrade, exporter lock, commit-confirm rollback with DDoS, and operator output fixes
 
 v1.239.1 is the first published v1.239 release. The v1.239.0 tag and draft release exist, but v1.239.0 was never published, because its RC acceptance found defects that block publishing. v1.239.1 contains everything listed under v1.239.0 below, with the corrections in "Corrections to the v1.239.0 notes", plus the fixes in this section. Upgrade from v1.238.4, as for v1.239.0 (#1558, unchanged). As of v1.239.1, the behaviour below applies. Unless a line says otherwise, ban policy, BotScan thresholds and counting windows, and the firewall ruleset do not change.
 
