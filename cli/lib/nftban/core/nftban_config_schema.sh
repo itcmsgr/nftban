@@ -134,8 +134,18 @@ nftban_get_effective_mode() {
     local main_conf="$config_dir/conf.d/$module/main.conf"
     local local_conf="$config_dir/conf.d/$module/main.conf.local"
 
+    # v1.239.1 §3d(d): LOGIN_MODE through THE shared reader (lib/module_authority.sh
+    # nftban_login_mode_resolve: the daemon's files and order, central nftban.conf.local last);
+    # the module-file lookup below missed `nftban config set login LOGIN_MODE=…`.
+    if [[ "$module" == login ]] && { declare -F nftban_login_mode_resolve >/dev/null 2>&1 \
+         || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" >/dev/null 2>&1; }; then
+        local _lm_r=""
+        _lm_r="$(NFTBAN_CONFIG_DIR="$config_dir" nftban_login_mode_resolve)" || _lm_r=""
+        mode="${_lm_r%%$'\t'*}"
+    fi
+
     # Check local override first
-    if [[ -f "$local_conf" ]]; then
+    if [[ -z "$mode" && -f "$local_conf" ]]; then
         mode=$(grep -E "^${mode_key}=" "$local_conf" 2>/dev/null | tail -1 | cut -d= -f2 | tr -d '"' | tr -d "'")
     fi
 

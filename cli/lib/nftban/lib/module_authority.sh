@@ -201,6 +201,62 @@ nftban_botscan_action_mode_resolve() {
     printf '%s\t%s\t%s\t%s\n' "$mode" "${val:--}" "${src:--}" "$st"
 }
 
+# nftban_login_mode_resolve -> "<mode>\t<raw value>\t<source file>\t<valid|invalid|unset|unreadable>"
+# v1.239.1 §3d(d) (BUG-LOGIN-MODE-CLI-READERS-IGNORE-CENTRAL-OVERRIDE): THE shell reader of
+# LOGIN_MODE for `nftban modes`, `nftban login status` (core/nftban_login.sh) and the config schema
+# (core/nftban_config_schema.sh). It reads the files nftband's LoginMon reads, in the daemon's
+# order (internal/loginmon/module.go loginmonConfigFiles; the last definition wins):
+#   conf.d/login/main.conf < scorer.conf < main.conf.local < scorer.conf.local < nftban.conf.local
+# (the BotScan / enable-switch rule main.conf < main.conf.local < nftban.conf.local, with the two
+# scorer files the daemon also parses for every key in their places).
+# Before v1.239.1 the shell readers read conf.d/login/main.conf(.local) only, while
+# `nftban config set login LOGIN_MODE=…` writes the central nftban.conf.local, which the daemon
+# applies: `nftban modes` / `login status` kept showing the old mode.
+# Line parsing mirrors the daemon's parseShellConfig: trimmed line, '#' comment skipped, split at
+# the first '=', key trimmed, value trimmed then stripped of surrounding " and ' characters; an
+# empty value counts as a definition. mode = what the daemon acts on: auto|classic|suricata|hybrid;
+# an empty or unrecognised value -> auto (detectMode's default branch; state "invalid" when
+# unrecognised). An applicable file that EXISTS but cannot be read by the caller -> mode "unknown",
+# state "unreadable": nftband (root) reads it, so the caller must not print a stale mode.
+# The daemon reads these files at start only: a change applies after `systemctl restart nftband`
+# (cmd_config.sh prints that after a LOGIN_MODE write).
+_nftban_login_mode_read() {   # <file> -> "<0|1>\t<last value>"
+    local file="$1" line k v found=0 val=""
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
+        [[ -z "$line" || "$line" == \#* || "$line" != *=* ]] && continue
+        k="${line%%=*}"; k="${k#"${k%%[![:space:]]*}"}"; k="${k%"${k##*[![:space:]]}"}"
+        [[ "$k" == LOGIN_MODE ]] || continue
+        v="${line#*=}"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
+        while [[ "$v" == [\"\']* ]]; do v="${v:1}"; done
+        while [[ "$v" == *[\"\'] ]]; do v="${v:0:${#v}-1}"; done
+        found=1; val="$v"
+    done < "$file"
+    printf '%s\t%s\n' "$found" "$val"
+}
+
+nftban_login_mode_resolve() {
+    local cfg="${NFTBAN_CONFIG_DIR:-/etc/nftban}" f r found v val="" src="" set=0 mode st
+    local d="$cfg/conf.d/login"
+    for f in "$d/main.conf" "$d/scorer.conf" "$d/main.conf.local" "$d/scorer.conf.local" "$cfg/nftban.conf.local"; do
+        [[ -e "$f" ]] || continue
+        if [[ ! -r "$f" ]]; then
+            printf '%s\t%s\t%s\t%s\n' "unknown" "-" "$f" "unreadable"
+            return 0
+        fi
+        r="$(_nftban_login_mode_read "$f")" || r="0"
+        found="${r%%$'\t'*}"; v="${r#*$'\t'}"
+        if [[ "$found" == 1 ]]; then val="$v"; src="$f"; set=1; fi
+    done
+    case "$val" in
+        auto|classic|suricata|hybrid) mode="$val"; st="valid" ;;
+        "")                           mode="auto"; st="unset"; [[ $set -eq 1 ]] && st="valid" ;;
+        *)                            mode="auto"; st="invalid" ;;
+    esac
+    # No empty field ("-" marks none): a tab is IFS whitespace, `read` would shift the columns.
+    printf '%s\t%s\t%s\t%s\n' "$mode" "${val:--}" "${src:--}" "$st"
+}
+
 # nftban_module_enable_state <module> [--json] — v1.238 D1/D2 status, option A (owner 2026-11-23): what
 # the configuration asks for, what nftband reports, what is observed in the kernel — shown separately,
 # no new state file. CONSISTENT when all three agree; INCONSISTENT when they conflict; UNKNOWN when a
