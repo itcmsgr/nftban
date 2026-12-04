@@ -1055,6 +1055,23 @@ case "$1" in
             systemd-tmpfiles --create /usr/lib/tmpfiles.d/nftban.conf 2>/dev/null || true
         fi
 
+        # --- v1.239.1 B2: remove a VERIFIED obsolete /etc/tmpfiles.d/nftban.conf here, as root and
+        # outside any service sandbox, before the next boot applies it instead of the packaged
+        # rules (v1.239.0 RC R1: /run/nftban-writers missing after reboot, nftband did not start).
+        # Same shared check as health/auto-heal: only a copy whose sha256 an NFTBan release
+        # shipped is removed, after a backup; any other override is kept and reported. Never
+        # fails the configure step; a failed removal is printed as a WARNING.
+        if [ -r /usr/lib/nftban/lib/tmpfiles_override.sh ]; then
+            _nftban_tmpf_rc=0
+            _nftban_tmpf_out=$(bash -c '. /usr/lib/nftban/lib/tmpfiles_override.sh && nftban_tmpfiles_override_check heal' 2>&1) || _nftban_tmpf_rc=$?
+            if [ -n "$_nftban_tmpf_out" ]; then
+                while IFS= read -r _nftban_tmpf_line; do
+                    if [ "$_nftban_tmpf_rc" -eq 0 ]; then log_info "$_nftban_tmpf_line"; else log_warn "$_nftban_tmpf_line"; fi
+                done <<< "$_nftban_tmpf_out"
+            fi
+            unset _nftban_tmpf_rc _nftban_tmpf_out _nftban_tmpf_line
+        fi
+
         # =================================================================
         # GO INSTALLER
         # =================================================================
