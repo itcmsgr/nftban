@@ -623,7 +623,13 @@ _nftban_ddos_compose_replace_txn() {
         return 1
     }
     local _txn="${_rendered%.nft}-txn.nft"
+    # v1.239.1 S1a: the "# Managed by nftband" line in the first 5 lines is THE marker of a
+    # rules.d file rendered by NFTBan (lib/commit_confirm.sh cc_is_rendered_fragment, the same
+    # rule as every lib/nft_fragment.sh render). Without it this file, rewritten with a new
+    # embedded timestamp by every DDoS re-apply, counted as operator configuration: each
+    # `rebuild --confirm` rollback with DDoS on ended INCOMPLETE ("edited after the apply").
     _nft_fragment_write "$_txn" "#!/usr/sbin/nft -f
+# Managed by nftband - DO NOT EDIT MANUALLY
 # NFTBan v1.233.1 — atomic replace transaction (generated; DO NOT EDIT)
 ${_preamble}
 ${_body}" || {
