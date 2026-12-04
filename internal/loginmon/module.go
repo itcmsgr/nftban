@@ -745,7 +745,7 @@ func (m *Module) loadConfig() error {
 	configDir, _, _, _ := getLoginmonPaths()
 	cfg := nftbanconf.MustLoad()
 	for _, f := range loginmonConfigFiles(configDir, cfg.ConfigDir) {
-		if data, err := os.ReadFile(f); err == nil {
+		if data, err := os.ReadFile(filepath.Clean(f)); err == nil { // #nosec G304 -- fixed config files from loginmonConfigFiles (login + central config dirs)
 			m.parseShellConfig(string(data))
 		}
 	}
