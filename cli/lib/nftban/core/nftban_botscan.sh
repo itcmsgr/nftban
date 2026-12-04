@@ -246,6 +246,9 @@ declare -gA _BOTSCAN_IP_CRAWLER_CLAIM  # v1.189 FCrDNS: IP -> claimed search-cra
 declare -gA _BOTSCAN_IP_ENDPOINT_COUNT      # BOTSCAN-ENDPOINT-FLOOD: "ip|endpoint" -> POST count (status-independent)
 declare -gA _BOTSCAN_IP_ENDPOINT_FIRST_SEEN # "ip|endpoint" -> EARLIEST counted REQUEST time (cycle-scoped, reset by count_404_tail)
 declare -gA _BOTSCAN_IP_ENDPOINT_LAST_SEEN  # "ip|endpoint" -> LATEST counted REQUEST time (v1.234)
+declare -gA _BOTSCAN_IP_ENDPOINT_RING       # v1.239.1 3d-b: "ip|endpoint" -> last <= THRESHOLD request times (sliding window)
+declare -gA _BOTSCAN_IP_ENDPOINT_RING_N     # v1.239.1 3d-b: entries in the ring
+declare -gA _BOTSCAN_IP_ENDPOINT_QUAL       # v1.239.1 3d-b: 1 once THRESHOLD requests fell inside one WINDOW
 declare -ga _BOTSCAN_ENDPOINT_FLOOD_LIST    # parsed endpoint tokens (rebuilt per cycle)
 # v1.234.0 — pattern evidence in REQUEST time (BUG-BOTSCAN-PATTERN-WINDOW-USES-SCAN-TIME-NOT-REQUEST-TIME)
 declare -gA _BOTSCAN_DISTINCT_SEEN          # "ip<US>pattern<US>target" -> 1 (distinct-* patterns count a target once)
@@ -300,6 +303,7 @@ nftban_botscan_init_state() {
     _BOTSCAN_IP_ENDPOINT_COUNT=()
     _BOTSCAN_IP_ENDPOINT_FIRST_SEEN=()
     _BOTSCAN_IP_ENDPOINT_LAST_SEEN=()
+    _BOTSCAN_IP_ENDPOINT_RING=(); _BOTSCAN_IP_ENDPOINT_RING_N=(); _BOTSCAN_IP_ENDPOINT_QUAL=()
     _BOTSCAN_ENDPOINT_FLOOD_LIST=()
     _BOTSCAN_DISTINCT_SEEN=()
     _BOTSCAN_IPPAT_TS=()
@@ -2072,6 +2076,8 @@ nftban_botscan_count_404_tail() {
     # rule only if  0 <= now - request_ts <= WINDOW  (both bounds inclusive). A future
     # time (even by 1 s) or an unreadable one is excluded and reported -- never "now".
     local _w404=$(( ${BOTSCAN_404_WINDOW:-300} )) _wef=$(( ${BOTSCAN_ENDPOINT_FLOOD_WINDOW:-60} ))
+    local _efthr=$(( ${BOTSCAN_ENDPOINT_FLOOD_THRESHOLD:-30} )) _efd=0   # v1.239.1 3d-b (see the endpoint branch)
+    (( _efthr >= 1 )) || _efthr=1
     local _t_old=0 _t_bad=0 _t_future=0 _t_counted=0
     # v1.239 (owner D8, BOTSCAN-404-ENDPOINT-TAIL-ANCHORED-AT-PROCESSOR-NOW) — the windows are
     # measured from the COLLECTOR's batch time, not the processor run time. The collector
@@ -2106,6 +2112,7 @@ nftban_botscan_count_404_tail() {
     _BOTSCAN_IP_ENDPOINT_COUNT=()
     _BOTSCAN_IP_ENDPOINT_FIRST_SEEN=()
     _BOTSCAN_IP_ENDPOINT_LAST_SEEN=()
+    _BOTSCAN_IP_ENDPOINT_RING=(); _BOTSCAN_IP_ENDPOINT_RING_N=(); _BOTSCAN_IP_ENDPOINT_QUAL=()
     _BOTSCAN_ENDPOINT_FLOOD_LIST=()
     # IFS=' ' REQUIRED under strict IFS=$'\n\t' (else one space-joined token; v1.186.1 class).
     [[ "$_bs_ef_on" == "true" ]] && IFS=' ' read -ra _BOTSCAN_ENDPOINT_FLOOD_LIST <<< "${BOTSCAN_ENDPOINT_FLOOD_ENDPOINTS:-}"
@@ -2141,9 +2148,9 @@ nftban_botscan_count_404_tail() {
         covered=$(( covered + 1 ))
         [[ -f "$f" && -r "$f" ]] || continue
         consumed=$(( consumed + tail_bytes ))
-        ref="$now"; _is_spool=0; _judged=0
+        ref="$now"; _is_spool=0; _judged=0; _efd=0
         if [[ -n "$_bs_spool" && "$f" == "$_bs_spool"/* ]]; then
-            _is_spool=1
+            _is_spool=1; _efd=$_BS_COLLECTOR_PERIOD_MAX
             _mt="$(stat -c %Y -- "$f" 2>/dev/null || true)"
             if [[ "$_mt" =~ ^[0-9]+$ ]] && (( _mt < now )); then
                 ref="$_mt"
@@ -2172,14 +2179,48 @@ nftban_botscan_count_404_tail() {
                 local _efep
                 for _efep in "${_BOTSCAN_ENDPOINT_FLOOD_LIST[@]}"; do
                     if [[ "$_BS_URL" == *"$_efep"* ]]; then
-                        (( _BS_REQ_TS >= ref - _wef )) || break      # outside the endpoint window (D8: collector batch time)
+                        # v1.239.1 3d-b (BUG-BOTSCAN-ENDPOINT-FLOOD-WINDOW-SHORTER-THAN-COLLECTOR-PERIOD):
+                        # a spool batch is written up to one collector period after its requests
+                        # (_BS_COLLECTOR_PERIOD_MAX), so the burst's LAST request may be that old at
+                        # the batch time (§15 C3: span <= W AND delay <= D). Before, only requests
+                        # within W (60 s) of the batch time counted: a burst collected > 60 s later
+                        # was never counted (RC R1 #1591 arm, §3d(b) EL9), while the 404 rule's
+                        # 300 s window survived the same delay. A direct log keeps ref - W.
+                        (( _BS_REQ_TS >= ref - _wef - _efd )) || break   # older than one collector period + W
                         local _efk="${_BS_IP}|${_efep}"
+                        if [[ -n "${_BOTSCAN_IP_ENDPOINT_QUAL[$_efk]:-}" ]]; then
+                            # Qualified: count the rest of THAT window only (the reason's "N in Xs").
+                            if (( _BS_REQ_TS >= _BOTSCAN_IP_ENDPOINT_FIRST_SEEN[$_efk] && _BS_REQ_TS - _BOTSCAN_IP_ENDPOINT_FIRST_SEEN[$_efk] <= _wef )); then
+                                _BOTSCAN_IP_ENDPOINT_COUNT["$_efk"]=$(( _BOTSCAN_IP_ENDPOINT_COUNT[$_efk] + 1 ))
+                                if (( _BS_REQ_TS > _BOTSCAN_IP_ENDPOINT_LAST_SEEN[$_efk] )); then _BOTSCAN_IP_ENDPOINT_LAST_SEEN["$_efk"]="$_BS_REQ_TS"; fi
+                            fi
+                            break
+                        fi
                         _BOTSCAN_IP_ENDPOINT_COUNT["$_efk"]=$(( ${_BOTSCAN_IP_ENDPOINT_COUNT[$_efk]:-0} + 1 ))
                         if [[ -z "${_BOTSCAN_IP_ENDPOINT_FIRST_SEEN[$_efk]:-}" ]] || (( _BS_REQ_TS < _BOTSCAN_IP_ENDPOINT_FIRST_SEEN[$_efk] )); then
                             _BOTSCAN_IP_ENDPOINT_FIRST_SEEN["$_efk"]="$_BS_REQ_TS"
                         fi
                         if [[ -z "${_BOTSCAN_IP_ENDPOINT_LAST_SEEN[$_efk]:-}" ]] || (( _BS_REQ_TS > _BOTSCAN_IP_ENDPOINT_LAST_SEEN[$_efk] )); then
                             _BOTSCAN_IP_ENDPOINT_LAST_SEEN["$_efk"]="$_BS_REQ_TS"
+                        fi
+                        # Sliding window (fork-free): the last THRESHOLD request times in log order;
+                        # THRESHOLD of them inside W seconds qualifies, wherever they fall in the
+                        # counted range (widening the range alone would let a straggler push
+                        # first..last over W). analyze() is unchanged: COUNT >= THRESHOLD and
+                        # LAST - FIRST <= W, now describing the qualifying window.
+                        local _efr="${_BOTSCAN_IP_ENDPOINT_RING[$_efk]:-}" _efn=$(( ${_BOTSCAN_IP_ENDPOINT_RING_N[$_efk]:-0} + 1 ))
+                        _efr="${_efr:+$_efr }$_BS_REQ_TS"
+                        if (( _efn > _efthr )); then _efr="${_efr#* }"; _efn=$_efthr; fi
+                        _BOTSCAN_IP_ENDPOINT_RING["$_efk"]="$_efr"; _BOTSCAN_IP_ENDPOINT_RING_N["$_efk"]=$_efn
+                        if (( _efn >= _efthr )); then
+                            local _eff="${_efr%% *}"
+                            if (( _BS_REQ_TS >= _eff && _BS_REQ_TS - _eff <= _wef )); then
+                                _BOTSCAN_IP_ENDPOINT_QUAL["$_efk"]=1
+                                _BOTSCAN_IP_ENDPOINT_COUNT["$_efk"]=$_efn
+                                _BOTSCAN_IP_ENDPOINT_FIRST_SEEN["$_efk"]="$_eff"
+                                _BOTSCAN_IP_ENDPOINT_LAST_SEEN["$_efk"]="$_BS_REQ_TS"
+                                unset '_BOTSCAN_IP_ENDPOINT_RING[$_efk]'
+                            fi
                         fi
                         break
                     fi

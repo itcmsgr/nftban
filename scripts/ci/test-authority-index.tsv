@@ -35,6 +35,7 @@ botscan_detection_correctness_v1234_test	cli/lib/nftban/tests/botscan_detection_
 botscan_direct_ban_flag_v1903_test	cli/lib/nftban/tests/botscan_direct_ban_flag_v1903_test.sh	botscan	test	botscan-direct-ban-flag	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 botscan_drain_convergence_v1232_test	cli/lib/nftban/tests/botscan_drain_convergence_v1232_test.sh	botscan	test	botscan-drain-convergence	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 botscan_emission_count_truth_v1231_0_test	cli/lib/nftban/tests/botscan_emission_count_truth_v1231_0_test.sh	botscan	test	botscan-emission-count-truth	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+botscan_endpoint_collector_delay_v1239_1_test	cli/lib/nftban/tests/botscan_endpoint_collector_delay_v1239_1_test.sh	botscan	test	botscan-404-tail	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 botscan_endpoint_flood_test	cli/lib/nftban/tests/botscan_endpoint_flood_test.sh	botscan	test	botscan-endpoint-flood	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 botscan_enforcement_claim_evidence_backed_v1229_10_test	cli/lib/nftban/tests/botscan_enforcement_claim_evidence_backed_v1229_10_test.sh	botscan	test	botscan-report-truth	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 botscan_exp_rfi_fp_v218_13_test	cli/lib/nftban/tests/botscan_exp_rfi_fp_v218_13_test.sh	botscan	test	botscan-pattern-exp-rfi	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
