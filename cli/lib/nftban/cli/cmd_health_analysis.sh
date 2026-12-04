@@ -31,6 +31,15 @@ set -Eeuo pipefail
 [[ -n "${_CMD_HEALTH_ANALYSIS_LOADED:-}" ]] && return 0
 _CMD_HEALTH_ANALYSIS_LOADED="true"
 
+# v1.239.1 PERF: bounded non-whitespace predicate (loader pair, lib/shell_predicates.sh
+# convention: soft source + byte-identical `declare -F` fallback).
+if [[ -f "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/shell_predicates.sh" ]]; then
+    # shellcheck source=/usr/lib/nftban/lib/shell_predicates.sh
+    source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/shell_predicates.sh" 2>/dev/null || true
+fi
+declare -F nftban_has_non_whitespace >/dev/null 2>&1 || \
+    nftban_has_non_whitespace() { [[ ${1-} =~ [^[:space:]] ]]; }
+
 # =============================================================================
 # COMMAND: conflicts
 # =============================================================================
@@ -183,7 +192,7 @@ nftban_health_cmd_conflicts() {
         live_tables=$(nft list tables 2>/dev/null) || tables_readable=false
         # rc=0 with no output is not an empty table list: nft lists what it can
         # see, and this host is running NFTBan's own tables.
-        [[ -z "${live_tables//[[:space:]]/}" ]] && tables_readable=false
+        nftban_has_non_whitespace "$live_tables" || tables_readable=false
         echo "┌────────────────────────────────────────────────────────────┐"
         echo "│ GHOST NFT TABLES (live state)                              │"
         echo "├────────────────────────────────────────────────────────────┤"

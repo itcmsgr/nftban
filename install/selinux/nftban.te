@@ -17,7 +17,7 @@
 # journalctl_exec_t / systemd_systemctl_exec_t which EL8 refpolicy 3.14.3 lacks;
 # wrap in optional_policy() if EL8 is ever in scope).
 
-policy_module(nftban, 1.2.7)
+policy_module(nftban, 1.2.8)
 
 ########################################
 # External type requires
@@ -342,6 +342,38 @@ logging_watch_journal_dir(nftband_t)
 #     logging_watch_generic_log_dirs = var_log_t:dir { getattr watch } + files_search_var.
 #     Directories only: no file permission, no other log type.
 logging_watch_generic_log_dirs(nftband_t)
+
+########################################
+# LoginMon: Exim mainlog (read-only)
+########################################
+# v1.239.1 S3 (BUG-SELINUX-NFTBAND-TAIL-MAILLOG-NO-INOTIFY-UNDER-ENFORCING, L6):
+# LoginMon resolves /var/log/exim/mainlog (os.Stat, internal/loginmon/pipeline/source/source.go)
+# and follows it with a `tail -F -n 0` child (internal/loginmon/module.go runFileWatcherOnce),
+# which runs in nftband_t and uses inotify on the file AND its directory
+# (inotify_add_watch checks read + watch on the watched inode). Read-only: nothing is written.
+# Service detection looks the exim binary up on PATH (stat).
+#   Measured (EL9 / RHEL 9.9 Enforcing, v1.238.4 and v1.239.0, 2026-12-03/04):
+#     avc denied { search } comm="nftband" name="exim" scontext=nftband_t tcontext=exim_log_t tclass=dir
+#     avc denied { getattr } path="/usr/sbin/exim" scontext=nftband_t tcontext=exim_exec_t tclass=file
+#   -> "exim: distroconf path /var/log/exim/mainlog not on disk ... state=MISSING";
+#      genuine Exim AUTH failures produced no ban.
+#   With search alone granted (RHEL 9.9, 2026-12-04): P banned, then
+#     avc denied { read } comm="tail" name="exim" scontext=nftband_t tcontext=exim_log_t tclass=dir
+#   (tail -F adding its inotify watch on the directory).
+# Grant: dir { search read watch }; file { getattr open read watch } on exim_log_t;
+# getattr on the exim binary.
+# NOT granted: write/append/create/add_name/remove_name, ioctl, lock, exim_exec_t execute.
+# optional_policy: on a policy without the exim types the block is dropped and the
+# module still builds and loads.
+optional_policy(`
+	gen_require(`
+		type exim_log_t;
+		type exim_exec_t;
+	')
+	allow nftband_t exim_log_t:dir { search read watch };
+	allow nftband_t exim_log_t:file { getattr open read watch };
+	allow nftband_t exim_exec_t:file getattr;
+')
 
 ########################################
 # Shell-outs (ACCEPT_BROAD_DOMAIN_NOW_REDUCE_LATER — see D-V147-REDUCE-NFTBAND-SHELLOUTS)

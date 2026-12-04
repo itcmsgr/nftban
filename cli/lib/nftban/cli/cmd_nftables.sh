@@ -28,6 +28,15 @@ fi
 # shellcheck source=/dev/null
 source "${NFTBAN_LIB_DIR}/lib/nft_ipc.sh" 2>/dev/null || true
 
+# v1.239.1 PERF: bounded non-whitespace predicate (loader pair, lib/shell_predicates.sh
+# convention: soft source + byte-identical `declare -F` fallback).
+if [[ -f "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/shell_predicates.sh" ]]; then
+    # shellcheck source=/usr/lib/nftban/lib/shell_predicates.sh
+    source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/shell_predicates.sh" 2>/dev/null || true
+fi
+declare -F nftban_has_non_whitespace >/dev/null 2>&1 || \
+    nftban_has_non_whitespace() { [[ ${1-} =~ [^[:space:]] ]]; }
+
 # NFTBan - NFTables Service Management CLI Handler
 # =============================================================================
 
@@ -242,7 +251,7 @@ _nftban_nftables_json() {
     local out
     command -v jq >/dev/null 2>&1 || return 1
     out=$(nft -j "$@" 2>/dev/null) || return 1
-    [[ -n "${out//[[:space:]]/}" ]] || return 1
+    nftban_has_non_whitespace "$out" || return 1
     jq -e 'type == "object" and has("nftables")' >/dev/null 2>&1 <<<"$out" || return 1
     printf '%s' "$out"
 }

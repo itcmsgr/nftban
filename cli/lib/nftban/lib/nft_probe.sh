@@ -68,6 +68,19 @@ NFTBAN_NFT_PROBE_TABLE=""; NFTBAN_NFT_PROBE_COMPONENT=""
 # not of each caller remembering to be careful.
 NFTBAN_NFT_PROBE_SESSION_DEGRADED=0
 
+# v1.239.1 PERF (PERF-NFT-PROBE-WHITESPACE-SUBSTITUTION-17S-PER-MAINTENANCE-RUN): the
+# empty-output tests below use the bounded predicate instead of building a
+# whitespace-stripped copy of the whole nft listing. Loader pair (lib/shell_predicates.sh
+# convention, scripts/ci/check-predicate-loader-authority.sh): soft source of the canonical
+# helper + a `declare -F` fallback with the byte-identical body, so every caller of this
+# library (CLI, maintenance, sandboxed units, boot-early) resolves it.
+if [[ -f "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/shell_predicates.sh" ]]; then
+    # shellcheck source=/usr/lib/nftban/lib/shell_predicates.sh
+    source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/shell_predicates.sh" 2>/dev/null || true
+fi
+declare -F nftban_has_non_whitespace >/dev/null 2>&1 || \
+    nftban_has_non_whitespace() { [[ ${1-} =~ [^[:space:]] ]]; }
+
 # True if ANY probe in this session could not read. Never recovers.
 nftban_nft_probe_session_degraded() {
     [[ "${NFTBAN_NFT_PROBE_SESSION_DEGRADED:-0}" -ne 0 ]]
@@ -309,7 +322,7 @@ nftban_nft_probe_table() {
     # genuinely zero nft tables yields CANNOT_READ and will not auto-rebuild —
     # which is correct, because zero tables on an installed system is an
     # operator-visible anomaly, not something to silently rebuild through.
-    if [[ -z "${_out//[[:space:]]/}" ]]; then
+    if ! nftban_has_non_whitespace "$_out"; then
         _probe_fail_closed "EMPTY_OUTPUT_NO_ABSENCE_PROOF" \
             "nft exited 0 but listed no tables — absence is unproven"
         return 1
@@ -377,7 +390,7 @@ nftban_nft_probe_set() {
         NFTBAN_NFT_PROBE_SESSION_DEGRADED=1
         return 1
     fi
-    if [[ -z "${_out//[[:space:]]/}" ]]; then
+    if ! nftban_has_non_whitespace "$_out"; then
         _probe_fail_closed "EMPTY_OUTPUT_NO_ABSENCE_PROOF" \
             "nft exited 0 but listed no sets — absence is unproven"
         return 1
