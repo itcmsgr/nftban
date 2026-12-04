@@ -78,9 +78,12 @@ for b in ip hostname; do
 done
 chmod 0755 "$W/bin"/*
 
+# _NFTBAN_LIB_DIR: the exporter helpers source the logger from it (default /usr/lib/nftban);
+# without it the test passed only on hosts with nftban installed (CI runner: log_info rc 127).
 run_exporter() {  # extra env as args; JSON export only (default), every other target off
   env -i PATH="$W/bin:/usr/bin:/bin" HOME="$W" FAKE_DIR="$W" FAKE_LOCK="$LOCK" \
-      NFTBAN_CONFIG_DIR="$W/etc" NFTBAN_LIB_DIR="$ROOT/cli/lib/nftban" NFTBAN_RUN_DIR="$W/run" \
+      NFTBAN_CONFIG_DIR="$W/etc" NFTBAN_LIB_DIR="$ROOT/cli/lib/nftban" _NFTBAN_LIB_DIR="$ROOT/cli/lib/nftban" \
+      NFTBAN_RUN_DIR="$W/run" \
       NFTBAN_LOG_DIR="$W/log" NFTBAN_CACHE_DIR="$W/cache" NFTBAN_DATA_DIR="$W/data" \
       NFTBAN_JSON_CACHE_DIR="$W/cache/metrics" NFTBAN_EXPORT_PROMETHEUS=false \
       NFTBAN_PROMETHEUS_TEXTFILE_DIR="$W/prom" NFTBAN_COLLECT_JITTER_ENABLED=false \
