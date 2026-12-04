@@ -1,6 +1,6 @@
 {
-  "snapshot_at": "2026-12-03T02:06:07Z",
-  "snapshot_date": "2026-12-03",
+  "snapshot_at": "2026-12-04T04:10:29Z",
+  "snapshot_date": "2026-12-04",
   "disclosure": "GitHub Release asset download requests and repository traffic counters. These INCLUDE NFTBan-operated infrastructure: an ~11-host fleet (dns1-4, srv1-4, monitor, lab2, lab4) self-updates by downloading DEB/RPM assets from GitHub Releases, and package-native validation downloads official assets too. GitHub exposes aggregate counts only, with no downloader identity or IP, so NFTBan-owned traffic cannot be identified or removed and historical counts are NOT retroactively adjusted. Do not read raw package downloads or clones as purely external adoption, or as unique users, installations, active systems, mirrors, CI jobs, or fleet size. Unique visitors are substantially less fleet-contaminated (automated hosts do not browse the repository web UI); non-release-day package-download deltas are the cleanest external-interest signal. A typical release-day internal baseline is approximately 11 fleet hosts plus validation downloads -- this is an ESTIMATE and is never subtracted from the reported counts. Future mirror routing of fleet updates can reduce this contamination prospectively (see OPEN_FLEET_UPDATE_MIRROR_SOURCE_SCOPE).",
   "fleet_contamination": {
     "raw_counts_include_nftban_infrastructure": true,
@@ -28,20 +28,20 @@
     "historical_counts_retroactively_adjusted": false,
     "fabricated_fleet_excluded_metric": false
   },
-  "package_downloads": 12323,
-  "package_delta": 18,
-  "deb_downloads": 8527,
-  "rpm_downloads": 3796,
+  "package_downloads": 12327,
+  "package_delta": 4,
+  "deb_downloads": 8530,
+  "rpm_downloads": 3797,
   "standalone_binary_downloads": 2069,
-  "metadata_downloads": 6248,
-  "all_release_asset_downloads": 21466,
+  "metadata_downloads": 6250,
+  "all_release_asset_downloads": 21472,
   "per_platform": {
-    "Ubuntu 22.04": 1484,
-    "Ubuntu 24.04": 3586,
+    "Ubuntu 22.04": 1485,
+    "Ubuntu 24.04": 3588,
     "Ubuntu 26.04": 590,
     "Debian 12": 1513,
     "Debian 13": 1354,
-    "EL9": 1923,
+    "EL9": 1924,
     "EL10": 1764,
     "Fedora 42": 54,
     "Fedora 43": 55
@@ -50,12 +50,12 @@
   "assets_scanned": 7010,
   "stars": 9,
   "forks": 2,
-  "open_issues": 12,
+  "open_issues": 28,
   "rolling_14d": {
-    "clones": 21529,
-    "unique_cloners": 567,
-    "views": 126,
-    "unique_visitors": 33
+    "clones": 24580,
+    "unique_cloners": 617,
+    "views": 137,
+    "unique_visitors": 39
   },
   "traffic_auth": "PASS",
   "reconciles": true
