@@ -175,6 +175,25 @@ _modes_effective_for() {   # <module> <configured> <suricata_running>
     _modes_resolve_effective "$2" "$3"
 }
 
+# _modes_login_effective <configured> — LoginMon's OWN resolver (not the .7 module plan).
+# v1.239.1 O3: the login row used _modes_resolve_effective, i.e. "suricata service running"
+# → "suricata". nftband runs auto + Suricata available as HYBRID (#1566) and decides
+# availability from executable + service + EVE (score >= 2); on Rocky 9/10 with EPEL's
+# /usr/sbin/suricata the two disagreed (v1.239.0 RC R1/R2). nftban_login_detect_mode is
+# pinned to the daemon's table by tests/login_detect_mode_matches_daemon_v1239_test.sh. A
+# forced suricata mode that is unavailable falls back to classic in the daemon, so here too.
+# Always called inside $(...): sourcing nftban_login.sh (set -Eeuo pipefail) stays in the subshell.
+_modes_login_effective() {
+    declare -F nftban_login_detect_mode >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_login.sh" >/dev/null 2>&1 || true
+    if declare -F nftban_login_detect_mode >/dev/null 2>&1; then
+        local lm
+        lm="$(LOGIN_MODE="$1" nftban_login_detect_mode 2>/dev/null)" || lm="classic"
+        printf '%s' "${lm:-classic}"; return 0
+    fi
+    printf 'unknown'
+}
+
 _modes_resolve_effective() {
     local config_mode="$1"
     local suricata_running="$2"
@@ -288,13 +307,13 @@ _modes_overview() {
     local portscan_effective ddos_effective login_effective
     portscan_effective=$(_modes_effective_for portscan "$portscan_config" "$suricata_running")
     ddos_effective=$(_modes_effective_for ddos "$ddos_config" "$suricata_running")
-    login_effective=$(_modes_resolve_effective "$login_config" "$suricata_running")
+    login_effective=$(_modes_login_effective "$login_config")
     
     # Get reasons
     local portscan_reason ddos_reason login_reason
     portscan_reason=$(_modes_get_reason "$portscan_config" "$portscan_effective" "$suricata_running")
     ddos_reason=$(_modes_get_reason "$ddos_config" "$ddos_effective" "$suricata_running")
-    login_reason=$(_modes_get_reason "$login_config" "$login_effective" "$suricata_running")
+    login_reason=$(_modes_get_reason "$login_config" "$login_effective" "$([[ "$login_effective" == classic ]] && echo false || echo true)")
     
     # Print formatted output
     echo ""
@@ -350,13 +369,13 @@ _modes_json() {
     local portscan_effective ddos_effective login_effective
     portscan_effective=$(_modes_effective_for portscan "$portscan_config" "$suricata_running")
     ddos_effective=$(_modes_effective_for ddos "$ddos_config" "$suricata_running")
-    login_effective=$(_modes_resolve_effective "$login_config" "$suricata_running")
+    login_effective=$(_modes_login_effective "$login_config")
     
     # Get reasons
     local portscan_reason ddos_reason login_reason
     portscan_reason=$(_modes_get_reason "$portscan_config" "$portscan_effective" "$suricata_running")
     ddos_reason=$(_modes_get_reason "$ddos_config" "$ddos_effective" "$suricata_running")
-    login_reason=$(_modes_get_reason "$login_config" "$login_effective" "$suricata_running")
+    login_reason=$(_modes_get_reason "$login_config" "$login_effective" "$([[ "$login_effective" == classic ]] && echo false || echo true)")
     
     # Output JSON
     printf '{\n'

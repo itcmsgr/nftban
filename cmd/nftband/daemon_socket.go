@@ -30,6 +30,7 @@ import (
 	"os"
 	"os/user"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -99,7 +100,11 @@ func (d *Daemon) startSocket() error {
 		}
 	}
 
-	ln, err := net.Listen("unix", socketPath)
+	// v1.239.1 (S2 case 2): the listener unlinks its path at close ONLY while the
+	// path is still the socket this process bound (see ownedUnixListener). A plain
+	// net.Listen listener unlinks the path unconditionally on Close(), which deleted
+	// the live socket systemd had re-created at the same path in the meantime.
+	ln, err := listenOwnedUnix(socketPath)
 	if err != nil {
 		return err
 	}
@@ -156,6 +161,78 @@ func checkSocketPathFree(socketPath string) (stale bool, err error) {
 	default:
 		return false, fmt.Errorf("refusing to start: cannot prove %s is stale (%v); "+
 			"the socket is left untouched", socketPath, derr)
+	}
+}
+
+// ownedUnixListener is the manually created control-socket listener. It records
+// the identity (device + inode) of the socket file it bound and, on Close, removes
+// the path only while the path is still that same socket file.
+//
+// v1.239.1 (S2 case 2): Go's *net.UnixListener created by net.Listen unlinks its
+// path on Close() unconditionally. When the manual nftband was started first and
+// systemd then (re)created /run/nftban/nftband.sock for nftband.socket, the manual
+// daemon's exit removed the path, i.e. the socket the running service was serving:
+// the CLI lost IPC until a restart. The path is now left alone when it is no longer
+// ours (another inode, not a socket, or absent).
+//
+// Residual window: Linux has no "unlink if inode is X"; another process replacing
+// the path between the Lstat and the Remove below (microseconds, at our own exit)
+// is not covered.
+type ownedUnixListener struct {
+	*net.UnixListener
+	path      string
+	dev       uint64
+	ino       uint64
+	closeOnce sync.Once
+	closeErr  error
+}
+
+// listenOwnedUnix binds a Unix stream socket at path with unlink-on-close disabled
+// and records the identity of the socket file it created.
+func listenOwnedUnix(path string) (*ownedUnixListener, error) {
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		return nil, err
+	}
+	ln.SetUnlinkOnClose(false)
+	var st unix.Stat_t
+	if err := unix.Lstat(path, &st); err != nil {
+		// Cannot identify the file just bound: close without unlinking (the path
+		// is never removed without proof that it is ours) and fail the start.
+		_ = ln.Close()
+		return nil, fmt.Errorf("cannot identify the socket just bound at %s: %w", path, err)
+	}
+	return &ownedUnixListener{UnixListener: ln, path: path, dev: uint64(st.Dev), ino: st.Ino}, nil
+}
+
+// Close stops accepting and removes the socket path only if it is still the
+// socket file this listener bound. Safe to call more than once.
+func (l *ownedUnixListener) Close() error {
+	l.closeOnce.Do(func() {
+		l.closeErr = l.UnixListener.Close()
+		l.removePathIfStillOurs()
+	})
+	return l.closeErr
+}
+
+// stillOwnsPath reports whether the path is still the socket file this listener bound.
+func (l *ownedUnixListener) stillOwnsPath() bool {
+	var st unix.Stat_t
+	if err := unix.Lstat(l.path, &st); err != nil {
+		return false
+	}
+	return st.Mode&unix.S_IFMT == unix.S_IFSOCK && uint64(st.Dev) == l.dev && st.Ino == l.ino
+}
+
+func (l *ownedUnixListener) removePathIfStillOurs() {
+	if !l.stillOwnsPath() {
+		if _, err := os.Lstat(l.path); err == nil {
+			log.Printf("Socket %s now belongs to another listener; left in place at exit", l.path)
+		}
+		return
+	}
+	if err := os.Remove(l.path); err != nil && !os.IsNotExist(err) {
+		log.Printf("Warning: could not remove own socket %s at exit: %v", l.path, err)
 	}
 }
 
