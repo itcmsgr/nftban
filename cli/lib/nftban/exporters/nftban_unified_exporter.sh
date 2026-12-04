@@ -204,11 +204,15 @@ main() {
         exit 0
     fi
 
+    # Prevent concurrent runs. v1.239.1 B3: the run re-enters this script under
+    # `flock -o`, so no nft/ip/hostname child inherits the lock fd (helpers module).
+    if [[ -z "${NFTBAN_EXPORTER_LOCK_HELD:-}" ]]; then
+        run_under_exporter_lock "${BASH_SOURCE[0]}" "$@"
+    fi
+    note_exporter_lock_holder
+
     local start_time
     start_time=$(date +%s%N)
-
-    # Acquire lock to prevent concurrent runs
-    acquire_lock
 
     # Apply hostname-based jitter (only on first boot, not every run)
     if [[ "${NFTBAN_COLLECT_JITTER_ENABLED:-true}" == "true" ]] && [[ "${NFTBAN_APPLY_JITTER:-false}" == "true" ]]; then

@@ -71,8 +71,9 @@ if [[ "$DELAY" -eq 0 ]]; then
             # Boot-time fallback: daemon not ready yet, use direct nft
             # This is safe because we're loading our own snapshot
             # v1.236: the write boundary, inline (the library may not be loaded at boot).
+            # v1.239.1: -o, flock keeps the lock and nft gets no inherited lock fd (SELinux denies it).
             mkdir -p /run/nftban 2>/dev/null || true
-            flock -w 60 /run/nftban-writers/nft_writers.lock nft -f /var/lib/nftban/snapshots/last.nft 2>/dev/null || true
+            flock -o -w 60 /run/nftban-writers/nft_writers.lock nft -f /var/lib/nftban/snapshots/last.nft 2>/dev/null || true
         fi
     fi
 fi
