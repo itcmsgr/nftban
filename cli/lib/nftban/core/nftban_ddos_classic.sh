@@ -1471,32 +1471,66 @@ nftban_ddos_penalty_scan() {
     now=$(date +%s)
     local promoted=0
 
-    # Process each offender (IPv4 + IPv6)
-    local ip family table_fam
+    # Pass 1 — skip whitelisted IPs (whitelist_ipv4 in ip table, whitelist_ipv6
+    # in ip6 table), keeping the offender order (IPv4 then IPv6, sorted).
+    local ip table_fam wl_set
+    local -a _eligible=()
     for ip in $offenders_v4 $offenders_v6; do
-        # Determine family
         if [[ "$ip" =~ : ]]; then
-            family="ip6"; table_fam="$table_v6"
-            local suffix="6"
+            table_fam="$table_v6"; wl_set="whitelist_ipv6"
         else
-            family="ip"; table_fam="$table_v4"
-            local suffix=""
+            table_fam="$table_v4"; wl_set="whitelist_ipv4"
         fi
-
-        # Skip whitelisted IPs (whitelist_ipv4 in ip table, whitelist_ipv6 in ip6 table)
-        local wl_set="whitelist_ipv4"
-        [[ "$family" == "ip6" ]] && wl_set="whitelist_ipv6"
         if nft get element ${table_fam} ${wl_set} "{ $ip }" &>/dev/null; then
             continue
         fi
+        _eligible+=("$ip")
+    done
 
-        # Increment strike counter
-        local current_strikes
-        current_strikes=$(echo "$strikes_json" | jq -r --arg ip "$ip" '.[$ip].strikes // 0') 2>/dev/null || current_strikes=0
+    # Pass 2 — ONE jq pass increments the strikes of every eligible offender.
+    # v1.240 (perf): this used to be two jq runs per offender over the whole,
+    # growing strikes JSON (quadratic: 9.5 s at 768 offenders, during an attack).
+    # Same result: .[ip] = {strikes: old+1, last_seen: now}, key order kept.
+    # Output line 1 = the new strikes JSON (compact; the prune below re-renders
+    # it), then one "ip<TAB>strikes" line per eligible offender, in order.
+    # Degenerate states reproduce the old per-IP outcome: an EMPTY state file
+    # gave every offender strike 1 and stayed empty; a non-object state (array,
+    # number...) failed the first offender's jq, which emptied the state, and the
+    # rest then counted as on an empty state. A multi-document state (the old
+    # code hit a bash arithmetic error) is treated as a fresh {}.
+    local _batch="" _new_json current_strikes
+    if [[ ${#_eligible[@]} -gt 0 ]]; then
+        # shellcheck disable=SC2016  # $vars are jq variables
+        _batch=$(printf '%s' "$strikes_json" | jq -n -r --argjson t "$now" \
+            --rawfile ips <(printf '%s\n' "${_eligible[@]}") '
+            [inputs] as $d
+            | ($ips | split("\n") | map(select(length > 0))) as $L
+            | if ($d | length) == 0 then "", ($L[] | "\(.)\t1")
+              else (if ($d | length) == 1 then $d[0] else {} end) as $s0
+              | if ($s0 | type) == "object" or ($s0 | type) == "null" then
+                  (reduce $L[] as $ip ($s0;
+                      ((.[$ip].strikes // 0)
+                       | if type == "number" then . else (tostring | tonumber? // 0) end) as $c
+                      | .[$ip] = {"strikes": ($c + 1), "last_seen": $t})) as $s1
+                  | ($s1 | tojson), ($L[] | "\(.)\t\($s1[.].strikes)")
+                else "", ($L[1:][] | "\(.)\t1") end
+              end' 2>/dev/null) || _batch=""
+    fi
 
-        current_strikes=$((current_strikes + 1))
-        strikes_json=$(echo "$strikes_json" | jq --arg ip "$ip" --argjson s "$current_strikes" --argjson t "$now" \
-            '.[$ip] = {"strikes": $s, "last_seen": $t}') 2>/dev/null || continue
+    # Pass 3 — promotions, in the same offender order as before.
+    {
+    IFS= read -r -u 3 _new_json || _new_json=""
+    # A failed/absent jq leaves the state as read (the old per-IP jq failed too).
+    [[ -n "$_batch" ]] && strikes_json="$_new_json"
+    while IFS=$'\t' read -r -u 3 ip current_strikes; do
+        [[ -n "$ip" && "$current_strikes" =~ ^[0-9]+$ ]] || continue
+        if [[ "$ip" =~ : ]]; then
+            table_fam="$table_v6"
+            local suffix="6"
+        else
+            table_fam="$table_v4"
+            local suffix=""
+        fi
 
         # Determine penalty level based on strikes (+ the matching per-tier
         # timeout, so the IPC-routed add carries the same expiry the set default
@@ -1542,6 +1576,7 @@ nftban_ddos_penalty_scan() {
             fi
         fi
     done
+    } 3< <(printf '%s\n' "$_batch")
 
     # Prune stale entries (not seen in 2 hours)
     local cutoff=$((now - 7200))
