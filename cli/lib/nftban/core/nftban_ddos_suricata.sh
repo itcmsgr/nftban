@@ -144,8 +144,10 @@ _nftban_ddos_suricata_log() {
 
 # Check if Suricata binary exists
 nftban_ddos_suricata_binary_exists() {
-    local binary="${DDOS_SURICATA_BINARY:-/usr/bin/suricata}"
-    [[ -x "$binary" ]] || command -v suricata &>/dev/null
+    # v1.239.1 O3: same rule as every other reader (lib/suricata_binary.sh).
+    declare -F nftban_suricata_binary >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/suricata_binary.sh" 2>/dev/null || true
+    nftban_suricata_binary "${DDOS_SURICATA_BINARY:-}" >/dev/null 2>&1
 }
 
 # Check if Suricata service is running

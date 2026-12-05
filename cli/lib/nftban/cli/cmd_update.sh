@@ -424,6 +424,29 @@ _cmd_update_main() {
     return $_update_rc
 }
 
+# _update_render_module_off_info <installer_log> <lines_before_this_run>
+# v1.239.2 (owner 2026-12-05): the installer reports an optional module that NFTBan's configuration
+# has switched off, whose unit was already failed before this upgrade, as INFO and does not count it
+# against the upgrade (internal/installer/validate INFO_PREEXISTING_MODULE_OFF). Show the same
+# classification here, in the same plain words, from THIS run's installer.log lines only.
+_update_render_module_off_info() {
+    local _log="$1" _before="${2:-0}" _lines="" _l _unit _key
+    [[ -f "$_log" ]] || return 0
+    _lines=$(tail -n +$((_before + 1)) "$_log" 2>/dev/null | grep -F 'INFO_PREEXISTING_MODULE_OFF unit=' || true)
+    [[ -n "$_lines" ]] || return 0
+    while IFS= read -r _l; do
+        _unit=$(sed -n 's/.*INFO_PREEXISTING_MODULE_OFF unit=\([^ ]*\) .*/\1/p' <<<"$_l")
+        _key=$(sed -n 's/.*INFO_PREEXISTING_MODULE_OFF unit=[^ ]* key=\([A-Z0-9_]*\).*/\1/p' <<<"$_l")
+        [[ "$_unit" =~ ^nftban-[a-z0-9-]+\.service$ ]] || continue
+        echo "  ℹ️  $_unit was already failed before this upgrade started."
+        echo "      Its module is switched off in NFTBan configuration (${_key:-switch}), so this old"
+        echo "      failure is not counted against the upgrade. To clear it:"
+        echo "      systemctl reset-failed $_unit"
+        echo ""
+    done <<<"$_lines"
+    return 0
+}
+
 # _render_degraded_failed_units <install_state_file>
 # Renders the failed-NFTBan-unit remediation lines for a DEGRADED update, from the
 # STRUCTURED install_state (SERVICES_FAILED + attribution) — never a hardcoded unit.
@@ -474,8 +497,13 @@ _render_degraded_failed_units() {
             # Only render injection-safe canonical nftban unit names.
             [[ "$_u" =~ ^nftband?[A-Za-z0-9@._-]*\.(service|timer|socket|target|path)$ ]] || continue
             _pre="NO"; case ",$_svc_pre," in *",$_u,"*) _pre="YES";; esac
-            echo "      # Failed unit: $_u  (predates this upgrade: $_pre)"
-            [[ "$_pre" == "YES" ]] && echo "      systemctl reset-failed $_u   # clear the confirmed stale latch"
+            # v1.239.2: plain words instead of "predates this upgrade: YES/NO" (owner 2026-12-05).
+            if [[ "$_pre" == "YES" ]]; then
+                echo "      # Failed unit: $_u  (failed BEFORE this upgrade started; not caused by this upgrade)"
+                echo "      systemctl reset-failed $_u   # clears the old failed state only; it does not show that the service works"
+            else
+                echo "      # Failed unit: $_u  (failed during this upgrade)"
+            fi
             echo "      systemctl start $_u          # run once now (or wait for the timer)"
             echo "      systemctl status $_u --no-pager"
             _rendered=$((_rendered + 1))
@@ -1137,6 +1165,7 @@ _update_finalize_verdict() {
                 echo ""
             fi
 
+            _update_render_module_off_info "${_ilog_file:-}" "${_ilog_before_lines:-0}"
             echo "  Log: $UPDATE_LOG_FILE"
             echo "  History: nftban update history"
             echo ""
@@ -1180,6 +1209,7 @@ _update_finalize_verdict() {
                 echo "  Reason: $_failure_reason"
                 echo ""
             fi
+            _update_render_module_off_info "${_ilog_file:-}" "${_ilog_before_lines:-0}"
             echo "  A failed NFTBan unit was found during post-install validation."
             echo "  This may be a CURRENT failure, or a STALE pre-existing systemd failed-state"
             echo "  (a unit that failed BEFORE this upgrade) — the system may already be healthy."
