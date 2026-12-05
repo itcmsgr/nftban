@@ -474,8 +474,13 @@ _render_degraded_failed_units() {
             # Only render injection-safe canonical nftban unit names.
             [[ "$_u" =~ ^nftband?[A-Za-z0-9@._-]*\.(service|timer|socket|target|path)$ ]] || continue
             _pre="NO"; case ",$_svc_pre," in *",$_u,"*) _pre="YES";; esac
-            echo "      # Failed unit: $_u  (predates this upgrade: $_pre)"
-            [[ "$_pre" == "YES" ]] && echo "      systemctl reset-failed $_u   # clear the confirmed stale latch"
+            # v1.239.2: plain words instead of "predates this upgrade: YES/NO" (owner 2026-12-05).
+            if [[ "$_pre" == "YES" ]]; then
+                echo "      # Failed unit: $_u  (failed BEFORE this upgrade started; not caused by this upgrade)"
+                echo "      systemctl reset-failed $_u   # clears the old failed state only; it does not show that the service works"
+            else
+                echo "      # Failed unit: $_u  (failed during this upgrade)"
+            fi
             echo "      systemctl start $_u          # run once now (or wait for the timer)"
             echo "      systemctl status $_u --no-pager"
             _rendered=$((_rendered + 1))
