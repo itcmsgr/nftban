@@ -26,6 +26,7 @@ import (
 	"archive/tar"
 	"bufio"
 	"compress/gzip"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -179,6 +180,10 @@ func cmdGeoip(action string, cfg *nftbanconf.Config) error {
 	case "update":
 		return cmdGeoipUpdate(cfg)
 	case "status":
+		// v1.240 BUG-GEOBAN-GEOIP-STATUS-IGNORE-JSON-FLAG: --json was ignored.
+		if len(os.Args) > 3 && os.Args[3] == "--json" {
+			return cmdGeoipStatusJSON(os.Stdout, getGeoipDir(cfg))
+		}
 		return cmdGeoipStatus(cfg)
 	case "lookup":
 		if len(os.Args) < 4 {
@@ -462,6 +467,70 @@ func cmdGeoipStatus(cfg *nftbanconf.Config) error {
 	fmt.Println()
 
 	return nil
+}
+
+// geoipStatusReport is the JSON form of `geoip status`: the same database search and facts as
+// the text form, without the timing test (a measurement, not a status).
+type geoipStatusReport struct {
+	OK           bool     `json:"ok"`
+	Found        bool     `json:"found"`
+	Path         string   `json:"path,omitempty"`
+	Checked      []string `json:"checked"`
+	SizeBytes    int64    `json:"size_bytes,omitempty"`
+	Modified     string   `json:"modified,omitempty"`
+	DatabaseType string   `json:"database_type,omitempty"`
+	BuildDate    string   `json:"build_date,omitempty"`
+	IPVersion    uint     `json:"ip_version,omitempty"`
+	NodeCount    uint     `json:"node_count,omitempty"`
+	Error        string   `json:"error,omitempty"`
+}
+
+// geoipDBCandidates lists the databases `geoip status` looks for, in order of preference.
+func geoipDBCandidates(dbDir string) []string {
+	return []string{
+		dbDir + "/dbip-country-lite.mmdb", // Default: DB-IP Country
+		dbDir + "/GeoLite2-City.mmdb",     // Legacy: MaxMind City
+		dbDir + "/GeoLite2-Country.mmdb",  // Legacy: MaxMind Country
+	}
+}
+
+// cmdGeoipStatusJSON writes one JSON object; it returns an error (rc 1) when the database is
+// missing or cannot be opened, as the text form does.
+func cmdGeoipStatusJSON(w io.Writer, dbDir string) error {
+	rep := geoipStatusReport{Checked: geoipDBCandidates(dbDir)}
+	var info os.FileInfo
+	for _, f := range rep.Checked {
+		if fi, err := os.Stat(f); err == nil {
+			rep.Found, rep.Path, info = true, f, fi
+			break
+		}
+	}
+	var result error
+	if !rep.Found {
+		rep.Error = "database not found"
+		result = errors.New("database not found")
+	} else {
+		rep.SizeBytes = info.Size()
+		rep.Modified = info.ModTime().UTC().Format(time.RFC3339)
+		db, err := maxminddb.Open(rep.Path)
+		if err != nil {
+			rep.Error = "failed to open database: " + err.Error()
+			result = fmt.Errorf("failed to open database: %w", err)
+		} else {
+			md := db.Metadata
+			rep.DatabaseType = md.DatabaseType
+			rep.BuildDate = time.Unix(safeconv.UintToInt64OrMax(md.BuildEpoch), 0).UTC().Format("2006-01-02")
+			rep.IPVersion = md.IPVersion
+			rep.NodeCount = md.NodeCount
+			rep.OK = true
+			_ = db.Close()
+		}
+	}
+	enc := json.NewEncoder(w)
+	if err := enc.Encode(rep); err != nil {
+		return err
+	}
+	return result
 }
 
 // cmdGeoipLookup performs IP→Country lookup
