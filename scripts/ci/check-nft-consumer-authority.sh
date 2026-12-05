@@ -247,7 +247,12 @@ for name, u in sorted(units_decl.items()):
     if not path:
         continue
     declared, raf, _, _ = read_unit(path)
-    if declared and REQUIRED_FAMILY in raf:
+    # v1.240: a recorded NON-nft netlink need (rtnetlink, e.g. `ip -o addr show`) is a
+    # functional reason. It must carry its own evidence; the nft classification is unchanged.
+    rtnl = str(u.get("rtnetlink_need", "")).strip()
+    if declared and REQUIRED_FAMILY in raf and rtnl:
+        ok(f"C1 {name} declares {REQUIRED_FAMILY} for a recorded rtnetlink need (not nft): {rtnl[:80]}")
+    elif declared and REQUIRED_FAMILY in raf:
         no(f"C1 {name} does not declare {REQUIRED_FAMILY} unnecessarily",
            f"no nft path found by trace, yet RestrictAddressFamilies={raf} — "
            f"granting it without a functional reason weakens the sandbox. "
