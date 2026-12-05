@@ -66,7 +66,7 @@ set +e
 declare -F _firewall_publish_conf >/dev/null || { no "_firewall_publish_conf not loaded"; echo "Results: $P passed, $F failed"; exit 1; }
 
 LOCK="$SB/nft_operations.lock"
-PLAN_LOCK="$SB/plan_nft_operations.lock"
+PLAN_LOCK="$SB/plan.lock"
 exec 8>>"$LOCK"
 exec {plan_fd}>>"$PLAN_LOCK"
 printf 'table ip nftban {}\n' > "$SB/conf/out.nft.tmp"
@@ -80,7 +80,7 @@ if [[ -f "$SB/restorecon.args" ]] && [[ "$(<"$SB/restorecon.args")" == *"$SB/con
 else
     no "restorecon did not run on the final path"
 fi
-fds=$(<"$SB/restorecon.fds" 2>/dev/null) || fds=""
+fds=$(cat "$SB/restorecon.fds" 2>/dev/null) || fds=""
 if [[ "$fds" == *"$LOCK"* ]]; then
     no "restorecon inherited the rebuild lock (fd 8): $LOCK"
 else
