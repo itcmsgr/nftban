@@ -74,7 +74,9 @@ func runAttr(t *testing.T, cases []attrCase) {
 			if c.reason != 0 && res.Verdict.Reason != c.reason {
 				t.Fatalf("reason=%s, want %s", ReasonName[res.Verdict.Reason], ReasonName[c.reason])
 			}
-			if res.Verdict.ScoreDelta <= 0 {
+			// v1.240 (owner 2026-12-05): the Dovecot PAM line is a 0-point detection while
+			// Dovecot's own summary line is the scoring source (dovecot_count_once_v1240_test.go).
+			if res.Verdict.ScoreDelta <= 0 && res.Verdict.Reason != ReasonDovecotPamFail {
 				t.Fatalf("scoreDelta=%d, want >0", res.Verdict.ScoreDelta)
 			}
 		})

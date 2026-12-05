@@ -15,8 +15,10 @@
 // meta:description="Signal-based mail authentication failure detection"
 //
 // Detection Patterns (v1.239: peer = the server-written field, anchored by position):
-// - Dovecot native (tag dovecot): "... (auth failed, ...): user=<u>, ..., rip=<ip>, lip=..." -> LAST ", rip="
+// - Dovecot native (tag dovecot): "... (auth failed, N attempts ...): user=<u>, ..., rip=<ip>, lip=..." -> LAST ", rip="
+//   v1.240: 15 x min(N, 3); also read from Dovecot's own log file (SourceDovecotFile)
 // - Dovecot PAM:    "pam_unix(dovecot:auth): authentication failure; ... rhost=<ip> ..." -> the ONLY rhost=
+//   v1.240: 0 points unless it is the only readable Dovecot source (SetDovecotPamOnly)
 // - Postfix (tag postfix.../smtpd): "warning: <host>[<ip>]: SASL <mech> authentication failed" -> first token
 // - Exim (mainlog, or tag exim/exim4): "authenticator failed for ... [<ip>]" (PR #1596 rule)
 //
@@ -34,12 +36,45 @@ package detector
 import (
 	"bytes"
 	"net/netip"
+	"sync/atomic"
+)
+
+// Dovecot scoring (v1.240 owner decision 2026-12-05, BUG-LOGINMON-DOVECOT-ONE-WRONG-PASSWORD-
+// SCORES-TWICE-PAM-PLUS-DISCONNECTED): one scoring source at a time.
+//   - Dovecot's own summary "(auth failed, N attempts ...)" scores scoreDovecotFailure x
+//     min(N, dovecotAttemptsCap): at most 45 points from one line, so one connection can
+//     never jump past the temp-ban threshold to the permanent one.
+//   - The PAM line pam_unix(dovecot:auth) scores 0 while the summary is readable (it is the
+//     same failure); it scores scoreDovecotFailure only when the module has decided, from
+//     Dovecot's configuration, that the PAM line is the ONLY Dovecot source nftband reads
+//     (SetDovecotPamOnly). Traffic never changes the choice.
+const (
+	scoreDovecotFailure = 15
+	dovecotAttemptsCap  = 3
 )
 
 // MailDetector detects mail authentication failures (Dovecot, Postfix, Exim)
 type MailDetector struct {
 	sigAuthenticator []byte
 	sigFailed        []byte
+	// dovecotPamOnly: the PAM dovecot:auth line is the only readable Dovecot source.
+	dovecotPamOnly atomic.Bool
+}
+
+// SetDovecotPamOnly records whether the PAM dovecot:auth line is the only Dovecot failure
+// source nftband can read (decided by the module from Dovecot's log settings).
+func (d *MailDetector) SetDovecotPamOnly(b bool) { d.dovecotPamOnly.Store(b) }
+
+// DovecotPamOnly reports the current selection.
+func (d *MailDetector) DovecotPamOnly() bool { return d.dovecotPamOnly.Load() }
+
+// SetDovecotPamOnly forwards the Dovecot source selection to the registered MailDetector.
+func (r *Registry) SetDovecotPamOnly(b bool) {
+	for _, det := range r.detectors {
+		if md, ok := det.(*MailDetector); ok {
+			md.SetDovecotPamOnly(b)
+		}
+	}
 }
 
 // NewMailDetector creates a new mail detector
@@ -65,10 +100,12 @@ var (
 )
 
 // accepts: dovecot/postfix/exim lines from the journal (program tag + provenance), exim's own
-// mainlog, and postfix's own postlog file. A shared maillog/mail.log/secure file is not a
-// source: its watcher name does not identify the writing service (v1.239 owner decision).
+// mainlog, postfix's own postlog file and (v1.240) Dovecot's own log file. A shared
+// maillog/mail.log/secure file is not a source: its watcher name does not identify the
+// writing service (v1.239 owner decision).
 func (d *MailDetector) accepts(src Source) bool {
-	return src == SourceJournal || src == SourceEximMainlog || src == SourcePostfixFile
+	return src == SourceJournal || src == SourceEximMainlog || src == SourcePostfixFile ||
+		src == SourceDovecotFile
 }
 
 // Detect parses a line as a journal/syslog line, then as a bare exim mainlog line
@@ -103,6 +140,8 @@ func (d *MailDetector) detectSource(src Source, line []byte) Result {
 	switch src {
 	case SourceEximMainlog:
 		return d.exim(line)
+	case SourceDovecotFile:
+		return d.dovecotFile(line)
 	case SourceJournal, SourcePostfixFile:
 	default:
 		return Result{}
@@ -250,7 +289,80 @@ func (d *MailDetector) dovecot(msg []byte) Result {
 	if !ok {
 		return rejected(RejectAmbiguousPeer)
 	}
-	return matched(Verdict{IP: addr, Reason: ReasonDovecotAuthFail, ScoreDelta: 15, Service: "dovecot"})
+	n := dovecotAttempts(msg)
+	if n > dovecotAttemptsCap {
+		n = dovecotAttemptsCap
+	}
+	return matched(Verdict{IP: addr, Reason: ReasonDovecotAuthFail, ScoreDelta: int16(scoreDovecotFailure * n), Service: "dovecot"})
+}
+
+// dovecotAttempts returns N from the server-written "auth failed, N attempts" (the FIRST
+// "auth failed", which isDovecotFailure placed before the client-chosen user=<...>). A
+// summary without a count, or with 0, is one failure (as before v1.240).
+func dovecotAttempts(msg []byte) int {
+	i := bytes.Index(msg, mailDovecotAuthFailed)
+	if i < 0 {
+		return 1
+	}
+	rest := msg[i+len(mailDovecotAuthFailed):]
+	if !bytes.HasPrefix(rest, []byte(", ")) {
+		return 1
+	}
+	rest = rest[2:]
+	n, k := 0, 0
+	for k < len(rest) && rest[k] >= '0' && rest[k] <= '9' {
+		if n < 1000 { // the caller caps at 3; this only bounds the arithmetic
+			n = n*10 + int(rest[k]-'0')
+		}
+		k++
+	}
+	if k == 0 || n < 1 || !bytes.HasPrefix(rest[k:], []byte(" attempt")) {
+		return 1
+	}
+	return n
+}
+
+// dovecotFile parses one line of Dovecot's own log file (log_path / info_log_path set to a
+// dedicated file). Dovecot writes "<log_timestamp><process>: <Level>: <text>", by default
+// "Dec 05 20:51:43 imap-login: Info: Disconnected (auth failed, 1 attempts ...): ...".
+// The timestamp and "Info: " are removed and the rest is the journal message format
+// ("imap-login: Disconnected ..."), parsed by the same rules (LAST ", rip="). Only the
+// login processes' Info lines are read; anything else in the file is not a source.
+func (d *MailDetector) dovecotFile(line []byte) Result {
+	msg := stripDovecotTimestamp(line)
+	i := bytes.Index(msg, []byte(": "))
+	if i <= 0 || bytes.IndexByte(msg[:i], ' ') >= 0 || !bytes.HasSuffix(msg[:i], []byte("-login")) {
+		return Result{}
+	}
+	rest := msg[i+2:]
+	if !bytes.HasPrefix(rest, []byte("Info: ")) {
+		return Result{}
+	}
+	m := make([]byte, 0, len(msg))
+	m = append(m, msg[:i+2]...)
+	m = append(m, rest[len("Info: "):]...)
+	if isDovecotFailure(m) {
+		return d.dovecot(m)
+	}
+	return fromBool(d.detectDovecotLogin(m))
+}
+
+// stripDovecotTimestamp removes Dovecot's default log_timestamp "%b %d %H:%M:%S "
+// ("Dec 05 20:51:43 "). A line without it (log_timestamp = "") is returned unchanged.
+func stripDovecotTimestamp(line []byte) []byte {
+	const n = len("Dec 05 20:51:43 ")
+	if len(line) < n {
+		return line
+	}
+	t := line[:n]
+	isD := func(c byte) bool { return c >= '0' && c <= '9' }
+	if isAlpha(t[0]) && isAlpha(t[1]) && isAlpha(t[2]) && t[3] == ' ' &&
+		(isD(t[4]) || t[4] == ' ') && isD(t[5]) && t[6] == ' ' &&
+		isD(t[7]) && isD(t[8]) && t[9] == ':' && isD(t[10]) && isD(t[11]) && t[12] == ':' &&
+		isD(t[13]) && isD(t[14]) && t[15] == ' ' {
+		return line[n:]
+	}
+	return line
 }
 
 // dovecotPam handles "pam_unix(dovecot:auth): authentication failure; logname= uid=0 euid=0
@@ -281,7 +393,13 @@ func (d *MailDetector) dovecotPam(msg []byte) Result {
 		}
 		user = string(u)
 	}
-	return matched(Verdict{IP: addr, Reason: ReasonDovecotPamFail, ScoreDelta: 15, Service: "dovecot", User: user})
+	// v1.240: 0 points while Dovecot's own summary line is the scoring source (it is the same
+	// failure); the line still reaches the scorer as a detection (diagnostics, counters).
+	var delta int16
+	if d.dovecotPamOnly.Load() {
+		delta = scoreDovecotFailure
+	}
+	return matched(Verdict{IP: addr, Reason: ReasonDovecotPamFail, ScoreDelta: delta, Service: "dovecot", User: user})
 }
 
 // postfix handles "warning: <host>[<ip>]: SASL <mech> authentication failed: ...[,

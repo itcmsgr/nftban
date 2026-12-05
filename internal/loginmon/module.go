@@ -137,6 +137,14 @@ type Module struct {
 	// `nftban login status` can state a coverage limitation plainly.
 	mailSources map[string]MailSource
 
+	// v1.240: paths that already have a file watcher (a path is watched once, as its first
+	// source). Module-level so the mail re-scan (runCleanup) never starts a second watcher
+	// on a path. Guarded by mu.
+	watchedPaths map[string]bool
+	// quietResolve silences resolveSourcePath's binding lines during a periodic re-scan
+	// (set and read only by the goroutine running the scan).
+	quietResolve bool
+
 	// BUG-15: central distro config loader (single source of truth for log paths)
 	// Loaded once at Init(); nil means loader unavailable (parser falls through
 	// to authoritative tool query, then hard-coded fallback list).
@@ -618,13 +626,22 @@ const (
 	MailStateNotUsed  = "NOT_USED" // File exists but is a shared syslog file: not read
 	MailStateDisabled = "DISABLED" // distro config says this source does not apply
 	MailStateMissing  = "MISSING"  // no log file resolved for a file-only source
+	// v1.240: the service writes its failures where nftband does not read them (Reason says
+	// why: shared_file, stderr, syslog_facility, unreadable, unsupported_path).
+	MailStateNotRead = "NOT_READ"
+	// v1.240: a real Sendmail MTA runs; LoginMon has no Sendmail detector (v1.241).
+	MailStateNotMonitored = "NOT_MONITORED"
 )
 
 // MailSource is what LoginMon reads for one mail service.
 type MailSource struct {
 	Source string `json:"source"`         // journal | file | "" (nothing read)
-	File   string `json:"file,omitempty"` // file read (file) or file NOT read (NOT_USED)
-	State  string `json:"state"`          // ACTIVE | NOT_USED | DISABLED | MISSING
+	File   string `json:"file,omitempty"` // file read (file) or file NOT read (NOT_USED, NOT_READ)
+	State  string `json:"state"`          // ACTIVE | NOT_USED | NOT_READ | DISABLED | MISSING | NOT_MONITORED
+	// v1.240 (owner clarification (a)): does the service run? running | stopped | unknown.
+	Running string `json:"running,omitempty"`
+	// v1.240: why a source is not read, or config_unreadable (MailReason* constants).
+	Reason string `json:"reason,omitempty"`
 }
 
 // ToExtraInfo serializes the typed struct into the module.ExtraInfo
@@ -1328,32 +1345,38 @@ func (m *Module) resolveSourcePath(
 	authorityName string,
 	fallback []string,
 ) (path string, naSkip bool) {
+	// v1.240: the periodic mail re-scan resolves again every minute; only the first
+	// resolution (at Start) writes the binding lines (logMailDecision logs a change).
+	logf := log.Printf
+	if m.quietResolve {
+		logf = func(string, ...any) {}
+	}
 	// Layer 1: distroconf
 	r := m.distroConf.Resolve(key) // safe on nil receiver — returns LoaderUnavailable
 	switch r.Outcome {
 	case distroconf.Resolved:
 		if _, err := os.Stat(r.Path); err == nil {
-			log.Printf("[LOGINMON] %s: %s=%s resolved_by=distroconf distro=%s",
+			logf("[LOGINMON] %s: %s=%s resolved_by=distroconf distro=%s",
 				service, key, r.Path, r.DistroID)
 			return r.Path, false
 		}
-		log.Printf("[LOGINMON] %s: distroconf path %s not on disk (%s); falling through",
+		logf("[LOGINMON] %s: distroconf path %s not on disk (%s); falling through",
 			service, r.Path, r.Reason)
 		// fall through to layer 2
 	case distroconf.NotApplicable:
-		log.Printf("[LOGINMON] %s: state=DISABLED reason=%s", service, r.Reason)
+		logf("[LOGINMON] %s: state=DISABLED reason=%s", service, r.Reason)
 		return "", true
 	case distroconf.Absent:
 		if authorityFn != nil {
-			log.Printf("[LOGINMON] %s: distroconf=absent (%s); trying authoritative tool", service, r.Reason)
+			logf("[LOGINMON] %s: distroconf=absent (%s); trying authoritative tool", service, r.Reason)
 		} else {
-			log.Printf("[LOGINMON] %s: distroconf=absent (%s); trying fallback", service, r.Reason)
+			logf("[LOGINMON] %s: distroconf=absent (%s); trying fallback", service, r.Reason)
 		}
 	case distroconf.LoaderUnavailable:
 		if authorityFn != nil {
-			log.Printf("[LOGINMON] %s: distroconf=unavailable; trying authoritative tool", service)
+			logf("[LOGINMON] %s: distroconf=unavailable; trying authoritative tool", service)
 		} else {
-			log.Printf("[LOGINMON] %s: distroconf=unavailable; trying fallback", service)
+			logf("[LOGINMON] %s: distroconf=unavailable; trying fallback", service)
 		}
 	}
 
@@ -1361,25 +1384,25 @@ func (m *Module) resolveSourcePath(
 	if authorityFn != nil {
 		if p, err := authorityFn(); err == nil && p != "" {
 			if _, err := os.Stat(p); err == nil {
-				log.Printf("[LOGINMON] %s: %s=%s resolved_by=authority(%s)", service, key, p, authorityName)
+				logf("[LOGINMON] %s: %s=%s resolved_by=authority(%s)", service, key, p, authorityName)
 				return p, false
 			}
-			log.Printf("[LOGINMON] %s: authority returned %s but file missing; falling through", service, p)
+			logf("[LOGINMON] %s: authority returned %s but file missing; falling through", service, p)
 		} else if err != nil {
-			log.Printf("[LOGINMON] %s: authority probe failed: %v", service, err)
+			logf("[LOGINMON] %s: authority probe failed: %v", service, err)
 		}
 	}
 
 	// Layer 3: hard-coded fallback list (preserves legacy behavior)
 	for _, p := range fallback {
 		if _, err := os.Stat(p); err == nil {
-			log.Printf("[LOGINMON] %s: %s=%s resolved_by=fallback warning=hardcoded_probe", service, key, p)
+			logf("[LOGINMON] %s: %s=%s resolved_by=fallback warning=hardcoded_probe", service, key, p)
 			return p, false
 		}
 	}
 
 	// Layer 4: MISSING
-	log.Printf("[LOGINMON] %s: state=MISSING reason=no candidate path resolved (distroconf, authority, fallback all failed)", service)
+	logf("[LOGINMON] %s: state=MISSING reason=no candidate path resolved (distroconf, authority, fallback all failed)", service)
 	return "", false
 }
 
@@ -1397,12 +1420,10 @@ func (m *Module) resolvePostfixLogPath() (path string, naSkip bool) {
 	return m.resolveSourcePath("postfix", "maillog", queryPostfixMaillogPath, "postconf -h maillog_file", mailLogPaths["postfix"])
 }
 
-// resolveDovecotLogPath is the dovecot entry point: layered resolution for
-// dovecot_log. Dovecot has no authoritative tool query (it does not expose
-// its log path via CLI), so layer 2 is skipped. Distroconf or fallback only.
-func (m *Module) resolveDovecotLogPath() (path string, naSkip bool) {
-	return m.resolveSourcePath("dovecot", "dovecot_log", nil, "", mailLogPaths["dovecot"])
-}
+// v1.240: Dovecot's log destination comes from Dovecot itself (`doveconf -h log_path`,
+// info_log_path, syslog_facility; mailsources.go decideDovecotSource), no longer from a
+// fallback list of shared files. The v1.239 comment "Dovecot has no authoritative tool
+// query" was wrong.
 
 // resolveDirectAdminLoginLogPath is the BUG-2 entry point (login.log half):
 // layered resolution for directadmin_login_log. No authoritative tool;
@@ -1491,60 +1512,19 @@ func queryPostfixMaillogPath() (string, error) {
 // Every binding emits a [LOGINMON] init line in journald that records the
 // chosen path AND the resolution origin, so coverage is observable.
 func (m *Module) startFileWatchers(ctx context.Context) {
-	watchedPaths := make(map[string]bool) // dedup: a path is watched once, as its first source
-
 	// v1.239: every watcher carries the SOURCE of its file; only the detectors of that
-	// source parse its lines (detector.Registry.DetectFrom).
+	// source parse its lines (detector.Registry.DetectFrom). v1.240: the dedup set is
+	// module-level (m.watchedPaths) so the periodic mail re-scan shares it.
 	startWatcher := func(service string, src detector.Source, path string) {
-		if path == "" || watchedPaths[path] {
-			return
-		}
-		watchedPaths[path] = true
-		go m.runFileWatcher(ctx, service, src, path)
+		m.startWatcherOnce(ctx, service, src, path)
 	}
 
-	// === BUG-4: exim (its own mainlog = dedicated; a shared syslog file is not) ===
-	// v1.239.1 D3: each branch also records what is read (recordMailSource) for status.
-	if m.detectedServices["exim"] {
-		p, na := m.resolveEximLogPath()
-		switch {
-		case na:
-			m.recordMailSource("exim", MailSource{State: MailStateDisabled})
-		case p == "":
-			m.recordMailSource("exim", MailSource{State: MailStateMissing})
-		case isSharedSyslogPath(p):
-			log.Printf("[LOGINMON] exim: exim_log=%s state=NOT_USED reason=shared_syslog_file_no_provenance (exim via syslog is read from the journal)", p)
-			m.recordMailSource("exim", MailSource{Source: MailSourceJournal, File: p, State: MailStateNotUsed})
-		default:
-			startWatcher("exim", detector.SourceEximMainlog, p)
-			m.recordMailSource("exim", MailSource{Source: MailSourceFile, File: p, State: MailStateActive})
-		}
-	}
-
-	// === postfix / dovecot (v1.239 owner decision: a shared maillog is not provenance) ===
-	// Their syslog lines are read from the journal (mail facility, trusted fields). The
-	// only postfix FILE still used is postfix's own postlog file (maillog_file), which
-	// postlogd writes for postfix alone.
-	if m.detectedServices["postfix"] {
-		if p, err := queryPostfixMaillogPath(); err == nil && p != "" && !isSharedSyslogPath(p) && isRegularFile(p) {
-			log.Printf("[LOGINMON] postfix: maillog_file=%s resolved_by=authority(postconf -h maillog_file) source=postfix_file", p)
-			startWatcher("postfix", detector.SourcePostfixFile, p)
-			m.recordMailSource("postfix", MailSource{Source: MailSourceFile, File: p, State: MailStateActive})
-		} else if p, na := m.resolvePostfixLogPath(); !na && p != "" {
-			log.Printf("[LOGINMON] postfix: maillog=%s state=NOT_USED reason=shared_syslog_file_no_provenance (postfix is read from the journal, mail facility)", p)
-			m.recordMailSource("postfix", MailSource{Source: MailSourceJournal, File: p, State: MailStateNotUsed})
-		} else {
-			m.recordMailSource("postfix", MailSource{Source: MailSourceJournal, State: MailStateActive})
-		}
-	}
-	if m.detectedServices["dovecot"] {
-		if p, na := m.resolveDovecotLogPath(); !na && p != "" {
-			log.Printf("[LOGINMON] dovecot: dovecot_log=%s state=NOT_USED reason=shared_syslog_file_no_provenance (dovecot is read from the journal, mail/authpriv facility)", p)
-			m.recordMailSource("dovecot", MailSource{Source: MailSourceJournal, File: p, State: MailStateNotUsed})
-		} else {
-			m.recordMailSource("dovecot", MailSource{Source: MailSourceJournal, State: MailStateActive})
-		}
-	}
+	// === exim / postfix / dovecot / sendmail (v1.240 mailsources.go) ===
+	// Running state and the source read per service; exim's own mainlog, postfix's own
+	// postlog file and Dovecot's own dedicated log file get a file watcher; a shared syslog
+	// file is never read (v1.239 owner decision). Re-run every mailRescanInterval from
+	// runCleanup, so a mail service started after nftband is picked up without a restart.
+	m.scanMailSources(ctx)
 
 	// === BUG-2: directadmin (login.log + security.log, both via distroconf) ===
 	if m.detectedServices["directadmin"] {
@@ -1896,11 +1876,17 @@ func (m *Module) handleResult(res detector.Result, startTime time.Time) {
 	if banAction != nil {
 		m.triggerBan(banAction)
 	} else {
-		// Publish detection event (not yet banned)
+		// Publish detection event (not yet banned). v1.240: the message carries the points
+		// this line added and the IP's score, so one failure counted once is visible in the
+		// journal ("+0" = a detection that does not score, e.g. the Dovecot PAM line).
+		score := int32(0)
+		if st, ok := m.scorer.GetIPState(verdict.IP); ok {
+			score = st.Score
+		}
 		m.bus.Publish(eventbus.NewEvent(eventbus.EventLoginFailed, ModuleName).
 			WithIP(verdict.IP.String()).
 			WithUser(verdict.User).
-			WithMessage(fmt.Sprintf("Login failure: %s", detector.ReasonName[verdict.Reason])).
+			WithMessage(fmt.Sprintf("Login failure: %s (+%d points, score %d)", detector.ReasonName[verdict.Reason], verdict.ScoreDelta, score)).
 			WithSeverity(eventbus.SeverityWarning).
 			WithData("service", verdict.Service).
 			WithData("reason", detector.ReasonName[verdict.Reason]).
@@ -2012,10 +1998,15 @@ func (m *Module) runScoreDecay(ctx context.Context) {
 	}
 }
 
-// runCleanup periodically cleans up old IP entries
+// runCleanup periodically cleans up old IP entries. v1.240: the same goroutine re-runs the
+// mail source scan (scanMailSources) every mailRescanInterval, so a mail service started or
+// reconfigured after nftband gets its running state, its source and (for a dedicated file)
+// its watcher without a daemon restart (design row 9; no new goroutine).
 func (m *Module) runCleanup(ctx context.Context) {
 	ticker := time.NewTicker(constants.LoginmonCleanupInterval)
 	defer ticker.Stop()
+	mailTicker := time.NewTicker(mailRescanInterval)
+	defer mailTicker.Stop()
 
 	for {
 		select {
@@ -2023,6 +2014,9 @@ func (m *Module) runCleanup(ctx context.Context) {
 			return
 		case <-ticker.C:
 			_ = m.scorer.Cleanup() // Periodically clean stale IP entries
+		case <-mailTicker.C:
+			m.quietResolve = true
+			m.scanMailSources(ctx)
 		}
 	}
 }

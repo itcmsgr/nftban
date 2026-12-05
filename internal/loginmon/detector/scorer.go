@@ -281,6 +281,13 @@ func (s *Scorer) RecordVerdict(v Verdict) *BanAction {
 		s.stats.DetectionsIPv6.Add(1)
 	}
 
+	// v1.240: a 0-point verdict (the Dovecot PAM line while Dovecot's own summary is the
+	// scoring source) is a detection only. It adds nothing and must not re-run the ban
+	// decision on points earned by the other line of the same failure.
+	if v.ScoreDelta == 0 {
+		return nil
+	}
+
 	// v1.113: subnet aggregation runs BEFORE per-IP threshold check so that
 	// a /24 ban can fire on an IP whose own score is still below temp-ban.
 	// The per-IP path still runs after to preserve original ban semantics.
