@@ -119,4 +119,3 @@ func TestEmptyHelperChainMixedModules(t *testing.T) {
 		}
 	}
 }
-
