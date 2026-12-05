@@ -117,7 +117,7 @@ grep -q '^FEED_ABUSECH_SSL_DESCRIPTION=".*RETIRED upstream 2025-01-03' "$SHIPPED
 grep -q '^FEED_ABUSECH_SSL_SIZE="~3,000' "$SHIPPED" && no "SSL still advertised as ~3,000 IPs" || ok "SSL no longer advertised as ~3,000 IPs"
 grep -q '^FEED_ABUSECH_FEODO_SIZE="~5,000' "$SHIPPED" && no "Feodo still advertised as ~5,000 IPs" || ok "Feodo no longer advertised as ~5,000 IPs"
 grep -q '5 blacklist requests/day' "$SHIPPED" && no "AbuseIPDB comment still says 5 requests/day" || ok "no '5 blacklist requests/day'"
-grep -q '10 blacklist requests/day' "$SHIPPED" && grep -q 'per AbuseIPDB' "$SHIPPED" && grep -q 'ACCOUNT and shared by every key' "$SHIPPED" \
+grep -q '10 blacklist requests/day' "$SHIPPED" && grep -q 'AbuseIPDB ACCOUNT and shared by every key' "$SHIPPED" \
   && ok "10/day, per account, shared by every key" || no "quota text" "$(grep -n -A4 'Free plan' "$SHIPPED")"
 grep -q '^FEED_ABUSECH_SSL_URL=' "$SHIPPED" && grep -q '^FEED_ABUSECH_SSL_ENABLED="false"' "$SHIPPED" && ok "SSL keys still present (no conffile breakage)" || no "SSL keys removed"
 

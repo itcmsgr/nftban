@@ -50,37 +50,38 @@ EXP="$(date -u -d "@$EPOCH" '+%Y-%m-%d %H:%M:%S UTC')"
 # run <after-source snippet>: sources version.sh with a recording rpm() stub, then runs the snippet.
 run() {
     : > "$W/rpm_calls"
-    env -u NFTBAN_BUILD_DATE NFTBAN_LIB_DIR="$W" CALLS="$W/rpm_calls" EPOCH="$EPOCH" PRESET="${PRESET:-}" bash -c '
+    env -u NFTBAN_BUILD_DATE NFTBAN_LIB_DIR="$W" NFTBAN_CACHE_DIR="$W" CALLS="$W/rpm_calls" EPOCH="$EPOCH" PRESET="${PRESET:-}" bash -c '
         set +e
         rpm() { echo call >> "$CALLS"; echo "$EPOCH"; }
         [[ -n "$PRESET" ]] && NFTBAN_BUILD_DATE="$PRESET"
         # shellcheck source=/dev/null
         source "$1" >/dev/null 2>&1
+        set +e +u   # version.sh turns strict mode on
         echo "sourced"
         eval "$2"
     ' _ "$VS" "$1"
 }
 
 echo "=== 1. sourcing version.sh makes no rpm call ==="
-out="$(run 'true')"
+out="$(run 'true')" || true
 [[ "$out" == *sourced* ]] && ok "version.sh sourced" || no "source failed" "$out"
 n=$(wc -l < "$W/rpm_calls")
 [[ "$n" -eq 0 ]] && ok "0 rpm calls at source time" || no "rpm called $n time(s) while sourcing"
 
 echo "=== 2. nftban_build_date resolves on demand ==="
-out="$(run 'nftban_build_date')"
+out="$(run 'nftban_build_date')" || true
 [[ "$out" == *"$EXP"* ]] && ok "rpm BUILDTIME shown ($EXP)" || no "build date" "$out"
 n=$(wc -l < "$W/rpm_calls")
 [[ "$n" -eq 1 ]] && ok "exactly 1 rpm call, when asked" || no "rpm calls: $n"
 
 echo "=== 3. a caller-set NFTBAN_BUILD_DATE is kept, no rpm call ==="
-out="$(PRESET="2026-01-02 03:04:05 UTC" run 'nftban_build_date')"
+out="$(PRESET="2026-01-02 03:04:05 UTC" run 'nftban_build_date')" || true
 [[ "$out" == *"2026-01-02 03:04:05 UTC"* ]] && ok "preset value returned" || no "preset" "$out"
 n=$(wc -l < "$W/rpm_calls")
 [[ "$n" -eq 0 ]] && ok "0 rpm calls with a preset" || no "rpm calls with preset: $n"
 
 echo "=== 4. the version text still shows Build Date ==="
-out="$(run 'NFTBAN_NO_BANNER=1 nftban_version_info 2>/dev/null')"
+out="$(run 'NFTBAN_NO_BANNER=1 nftban_version_info 2>/dev/null')" || true
 [[ "$out" == *"Build Date:     $EXP"* ]] && ok "Build Date line rendered" || no "Build Date line" "$out"
 
 echo ""
