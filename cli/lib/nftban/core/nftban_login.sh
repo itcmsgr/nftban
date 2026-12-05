@@ -119,6 +119,17 @@ nftban_login_load_config() {
         _source_local "$main_local"
     fi
 
+    # v1.239.1 §3d(d): LOGIN_MODE through THE shared reader (lib/module_authority.sh
+    # nftban_login_mode_resolve: the daemon's files and order, central nftban.conf.local last).
+    # Sourcing main.conf(.local) alone missed `nftban config set login LOGIN_MODE=…`, which
+    # writes nftban.conf.local: `nftban login status` showed the old Active Mode.
+    local _lm_r=""
+    if declare -F nftban_login_mode_resolve >/dev/null 2>&1 \
+       || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" >/dev/null 2>&1; then
+        _lm_r="$(nftban_login_mode_resolve)" || _lm_r=""
+        [[ -n "$_lm_r" ]] && LOGIN_MODE="${_lm_r%%$'\t'*}"
+    fi
+
     # Set defaults
     : "${LOGIN_ENABLED:=true}"
     : "${LOGIN_MODE:=auto}"
@@ -179,8 +190,11 @@ nftban_login_load_mode_config() {
 
 # Check if Suricata binary exists
 _nftban_login_suricata_binary_exists() {
-    local binary="${LOGIN_SURICATA_BINARY:-/usr/bin/suricata}"
-    [[ -x "$binary" ]]
+    # v1.239.1 O3: same rule as the daemon (lib/suricata_binary.sh); EPEL's
+    # /usr/sbin/suricata made `login status` and nftband disagree on `auto`.
+    declare -F nftban_suricata_binary >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/suricata_binary.sh" 2>/dev/null || true
+    nftban_suricata_binary "${LOGIN_SURICATA_BINARY:-}" >/dev/null 2>&1
 }
 
 # Check if Suricata service is running
@@ -264,6 +278,11 @@ nftban_login_detect_mode() {
             ;;
         hybrid)
             echo "hybrid"
+            ;;
+        unknown)
+            # v1.239.1: the configured mode could not be read (nftban_login_mode_resolve
+            # state "unreadable"); never present a guessed mode.
+            echo "unknown"
             ;;
         auto|*)
             # v1.239: same rule as the daemon (internal/loginmon/module.go

@@ -770,16 +770,15 @@ collect_all_metrics() {
             fi
             metrics+="nftban_nftables_apply_errors_total $nft_apply_errors\n"
 
-            # nftban_nft_rules_total - count rules in nftban table
-            local nft_rules_total=0
-            local table_output
+            # nftban_nft_rules_total - every rule in the ruleset, same meaning as the watchdog
+            # gauge (v1.239.1 O2: counted from rule objects, not from guessed text lines).
+            # Unreadable kernel → no sample (absent, never a false 0).
+            local table_output _rc_total
             table_output=$(nft list table ${NFTBAN_TABLE_IPV4} 2>/dev/null || echo "")
-            if [[ -n "$table_output" ]]; then
-                # Count lines that look like rules (contain accept, drop, jump, counter, etc.)
-                nft_rules_total=$(echo "$table_output" | grep -cE '^\s+(accept|drop|reject|jump|goto|counter|log|limit|ct )' 2>/dev/null | tr -d '[:space:]') || true
-                [[ -z "$nft_rules_total" || ! "$nft_rules_total" =~ ^[0-9]+$ ]] && nft_rules_total=0
+            if read -r _rc_total _ < <(nftban_exporter_rule_counts) \
+               && [[ "$_rc_total" =~ ^[0-9]+$ ]]; then
+                metrics+="nftban_nft_rules_total $_rc_total\n"
             fi
-            metrics+="nftban_nft_rules_total $nft_rules_total\n"
 
             # nftban_nftables_sets_total - count sets in nftban table
             local nft_sets_total=0

@@ -11,6 +11,144 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [v1.239.2] - 2026-12-05 — First published v1.239 release: LoginMon mode shown from nftband, one record per unban, clearer upgrade and login status output
+
+v1.239.2 is the first published v1.239 release. The v1.239.0 and v1.239.1 tags and draft releases exist, but neither was published. The v1.239.1 RC found that on Rocky 9.9 and 10.3 with SELinux Enforcing, `nftban modes` showed LoginMon as `hybrid` while nftband ran it as `classic`. v1.239.2 contains everything listed under v1.239.1 and v1.239.0 below, with the corrections in "Corrections to the v1.239.1 notes", plus the changes in this section. Upgrade from v1.238.4, as for v1.239.1. As of v1.239.2, the behaviour below applies. Ban policy, BotScan thresholds and counting windows, and the firewall ruleset do not change.
+
+### Fixed
+
+- **`nftban modes` and `nftban login status` show the LoginMon mode nftband reports** (#1630). Both commands used to work out `LOGIN_MODE=auto` themselves. Running as root, they said `hybrid` while the SELinux-confined daemon resolved `classic`. They now show the configured value and the daemon's answer separately (existing `modules` IPC answer, no new method). `nftban login status` prints `Configured Mode: auto` and `Active Mode: classic (reported by nftband)`. When nftband does not answer, the active mode is `Unavailable`; in `nftban modes --json` it is `unavailable`.
+- **One manual unban writes one `UNBANNED` line** (#1630). nftband wrote the record in its unban handler, then `nftban unban` wrote a second one. On a host in UTC the pair was identical; on RHEL 9.9 (UTC-5) one line was in local time and one in UTC. nftband is now the only writer, and only when an IP was removed from the kernel. An unban that removed nothing, or that only cleaned a stored blacklist entry, writes no `UNBANNED` line. Present since v1.41.0.
+- **An old failure of a switched-off optional module no longer makes an upgrade DEGRADED** (#1630). This applies when the DNS Tunnel or RBL unit failed before the upgrade started and the module is off in NFTBan's configuration (`NFTBAN_TUNNEL_ENABLED`, `NFTBAN_RBL_ENABLED`; the timer state alone is never used). The installer and `nftban update` report it as information (`INFO_PREEXISTING_MODULE_OFF`) and do not reset it. A module that is on, a switch that cannot be read, or a failure during the upgrade is handled as before.
+- **The installer describes a failed unit in plain words** (#1630). Instead of `Failure classification: PREEXISTING_STILL_FAILED`, it says whether the unit failed before the upgrade (not caused by it) or during it, whether its timer is enabled, and that `systemctl reset-failed` only clears the old state. `nftban update` uses the same words. The install state is decided as before.
+
+### Changed
+
+- **`nftban login status` shows the ban rule nftband applies** (#1630). The "Configured ban rule" block shows the score threshold (`THRESHOLD_TEMP_BAN`, default 45), the first ban (`TEMP_BAN_DURATION`, default 15m) and the decay (`SCORE_DECAY_AMOUNT` points every 5 minutes). Values come from the files LoginMon reads, in its order. It adds the fixed points per failure and an example: with the defaults, 5 wrong SSH passwords from one IP within a few minutes lead to a ban.
+  - `NFTBAN_LOGIN_FAILED_THRESHOLD` and `_WINDOW` are now labelled as the email alert threshold of the legacy shell monitor (`nftban login run`). nftband does not read them.
+  - One line states that every `LOGIN_MODE` reads the same sources (SSH from the systemd journal), and that the mode does not change what is detected or banned.
+- **`nftban login alert-mode [realtime|digest|both]`** shows or sets how login alert emails are sent (#1630). `nftban login mode` keeps its behaviour with and without an argument; help lists it as the old name and points detection questions to `nftban login status`.
+- **`conf.d/login/main.conf` comments match the daemon** (#1630). The mode comment no longer promises Suricata detection in hybrid mode. `LOGIN_EVE_FRESHNESS_THRESHOLD` and the auto-detection keys are marked as legacy (nftband uses fixed checks).
+
+### Not changed in v1.239.2
+
+- **nftband's own Suricata detection under SELinux Enforcing.** On EL Enforcing, nftband still resolves `auto` to `classic` when Suricata runs. Two of its three checks do not pass for the confined daemon:
+  - SELinux denies the `systemctl` status query.
+  - The daemon checks an EVE path Suricata does not write.
+
+  Detection and bans are not affected: every mode reads SSH from the journal. Planned for v1.240.
+- **Dovecot writing only to its own `log_path` file is not read**. Dovecot is read from the systemd journal. Planned for v1.240.
+- **Sendmail SMTP AUTH is not monitored.**
+
+### Corrections to the v1.239.1 notes
+
+The v1.239.1 notes below are kept as written. These statements are wrong on EL hosts with SELinux Enforcing and are corrected here.
+
+1. **#1609: "on EL hosts LoginMon `auto` resolved to classic while `nftban modes` showed suricata … The `nftban modes` login row uses LoginMon's own resolver."** The lookup fix is real: the Suricata executable at `/usr/sbin/suricata` is found. But under Enforcing the confined daemon still resolves `auto` to `classic`, while the row's own resolver ran as root and said `hybrid` (v1.239.1 RC, Rocky 9.9 and 10.3). From v1.239.2 the row shows nftband's answer.
+2. **"On EL hosts with EPEL Suricata, LoginMon `auto` resolves to hybrid" (#1609)** does not hold under SELinux Enforcing (see above).
+3. **#1569 "fixed by #1609"**: the shell and the daemon disagreed again under Enforcing. From v1.239.2 the shell no longer computes the active mode.
+
+## [v1.239.1] - 2026-12-05 — First published v1.239 release: BotScan after config set, tmpfiles repair at upgrade, exporter lock, commit-confirm rollback with DDoS, and operator output fixes
+
+v1.239.1 is the first published v1.239 release. The v1.239.0 tag and draft release exist, but v1.239.0 was never published, because its RC acceptance found defects that block publishing. v1.239.1 contains everything listed under v1.239.0 below, with the corrections in "Corrections to the v1.239.0 notes", plus the fixes in this section. Upgrade from v1.238.4, as for v1.239.0 (#1558, unchanged). As of v1.239.1, the behaviour below applies. Unless a line says otherwise, ban policy, BotScan thresholds and counting windows, and the firewall ruleset do not change.
+
+### Fixed
+
+#### BotScan and configuration
+
+- **`nftban.conf.local` stays `root:nftban 0640` after every writer** (#1605). Since #1550, the BotScan scanner reads `/etc/nftban/nftban.conf.local` as the `nftban` user. Writers that replaced the file (temp file + `mv`, or the installer's atomic rename) left it `root:root 0640`. The scanner then could not read it and reported "BotScan enforcement paused". This happened after any `nftban config set`, after the config reset functions, after the feeds property writer, and after every install or upgrade.
+  - The shell writers set mode 0640 and group `nftban` on the temp file before the `mv`, so the final file never has the wrong group.
+  - The installer sets the group after its atomic write, on create and on update.
+  - When the group is missing or the change fails, a WARNING names the file.
+- **BotScan counts bursts that the collector delivered late** (#1622). v1.239.0 could miss bursts that the collector delivered late. Since #1591, a spool batch was read back only one counting window from its collection time (endpoint flood 60 s, 404 300 s), while the collector runs about every 5 minutes. A burst older than the window at collection time was never counted (v1.239.0 RC: 40 × `POST /xmlrpc.php`, no ban).
+  - Each batch is now read back over a lookback of window + 780 s (two collector periods): 840 s for the endpoint rule, 1080 s for 404.
+  - The counting is unchanged: a key qualifies only if THRESHOLD of its requests fall within WINDOW. Thresholds and windows are the same as before (endpoint 30 in 60 s, 404 50 in 300 s).
+- **`nftban modes`, `nftban login status` and the config schema read `LOGIN_MODE` like the daemon** (#1621). `nftban config set login LOGIN_MODE=…` writes `/etc/nftban/nftban.conf.local`. nftband reads that file last, but the shell readers did not, so they kept showing the old mode. One resolver now reads the same five files in the daemon's order. The daemon applies a new mode only after a restart; `nftban config set|reset login LOGIN_MODE…` now prints `systemctl restart nftband`.
+
+#### Firewall: commit-confirm
+
+- **Automatic rollback completes with DDoS on** (#1625). The DDoS transaction files (`rules.d/18-ddos-prefix-txn.nft`, `20-ddos-classic-txn.nft`) did not carry the `# Managed by nftband` header. Commit-confirm counted them as operator files edited after the apply, and the automatic rollback stopped as incomplete. These files now carry the header.
+- **The rollback waits for a running rebuild.** It takes the canonical `nft_operations.lock` first, in the same order as the rebuild; when the lock is busy, the bounded retry runs.
+- **Retries work on EL9** (#1557 follow-up). The retries were armed with `systemd-run` from inside the rollback unit. On EL9 that unit runs confined, and systemd refused it ("Failed to start transient timer unit: Access denied"). Retries 1–5 are now armed at apply time. An arming failure refuses the apply with systemd-run's message.
+
+#### Daemon
+
+- **A manually started `nftband` no longer removes the running service's socket when it exits** (#1623). Go's Unix listener removes its path on close. When the service had taken over `/run/nftban/nftband.sock`, the manual daemon's exit removed the service's socket, and the CLI lost IPC until a restart. The manual listener now removes the path only while it is still its own socket (same device and inode).
+
+#### Maintenance and tmpfiles
+
+- **The package install/upgrade removes an obsolete `/etc/tmpfiles.d/nftban.conf`** (#1606). In v1.239.0 the #1554 repair ran only inside `nftban-maintenance.service`, where `ProtectSystem=strict` makes `/etc/tmpfiles.d` read-only. The copy was backed up but not removed, and maintenance still logged "Auto-heal: OK". At the next reboot the obsolete copy replaced the packaged rules, `/run/nftban-writers` was missing, and `nftband` did not start (v1.239.0 RC).
+  - The RPM `%post` and DEB `postinst` run the shared check as root, outside any sandbox and before the next boot.
+  - The hook removes only a copy whose sha256 is in the shipped list (`tmpfiles_nftban_conf_shipped.list`), after a 0600 backup. Any other copy is kept and reported.
+  - A failed removal prints `[NFTBan WARN]` and never fails the scriptlet.
+  - Inside the maintenance unit, a read-only directory gives "NOT removed: … read-only for this process" and the next step, and auto-heal reports issues instead of "Auto-heal: OK".
+- **The nft probe's "is there output" test is bounded** (#1613). It built a whitespace-stripped copy of the whole nft listing just to test emptiness, which took about 30 s per call on a 483 KB listing (lab measurement). It now uses the existing `nftban_has_non_whitespace` helper (under 1 s on the same listing). The verdicts are unchanged.
+
+#### Health
+
+- **The "Login Mail Journal" row appears in `nftban health diagnostics`** (#1604). Under the CLI's `IFS=$'\n\t'`, the #1601 check read each `systemctl` line as one field, so the row was never set. The check now reads with its own field separator. `nftban health`, `health check` and `health json` (Go validator) do not show this row yet (planned for v1.240).
+- **Empty feed sets are reported by `nftban health`, `health check` and `health json`** (#1607). The Go validator asks the feed authority (`nftban-core feeds effective`) which feeds are enforced.
+  - With at least one feed enforced and `blacklist_ipv4` + `blacklist_ipv6` holding 0 elements: **VAL-FEEDS-001**, severity error, verdict DEGRADED, rc 1, with "Next: nftban sync".
+  - A set that cannot be read gives **VAL-FEEDS-002** (warning). It is never taken as empty.
+  - `nftban health json` gains a `findings` key (additive).
+
+#### Exporter and SELinux
+
+- **The exporter lock is no longer inherited by `nft`, `ip` or `hostname`** (#1608). Under policy 1.2.7 (#1563) each child inherited the lock fd and SELinux denied it: about 36 AVCs per exporter run on Rocky 9, Rocky 10, RHEL 9.9 and RHEL 10.3 (v1.239.0 RC). The exporter now runs itself under `flock -o`, which holds the lock and closes it for the command. The boot helpers take `nft_writers.lock` the same way. Busy-lock behaviour is unchanged.
+- **Exporter counts are read from kernel objects** (#1608). `nftban_nft_rules_total` counts every rule object (one `nft -j -t list ruleset` read), the same meaning as the watchdog gauge. JSON set counts use the per-set readers; before, they were a literal 0. An unknown value is `null` or absent, never 0.
+- **SELinux: `nftband_t` can read the Exim main log** (#1624, policy module 1.2.7 → 1.2.8). Under Enforcing, LoginMon reported the Exim log as missing and Exim authentication failures were not banned. The module adds read-only access (`search read watch` on `exim_log_t` directories; `getattr open read watch` on `exim_log_t` files; `getattr` on `exim_exec_t`) inside `optional_policy`, so it still loads where the Exim types are absent.
+
+#### LoginMon and Suricata mode
+
+- **Suricata at `/usr/sbin/suricata` is found** (#1609). EPEL installs Suricata there; the readers checked only `/usr/bin/suricata`, so on EL hosts LoginMon `auto` resolved to classic while `nftban modes` showed suricata. Shell and Go now use one lookup order: a configured non-default path alone; otherwise `/usr/bin/suricata`, `/usr/sbin/suricata`, then `PATH`. The `nftban modes` login row uses LoginMon's own resolver.
+- **`nftban login status` says where SSH logins are read in suricata and hybrid mode** (#1610): `SSH logins: read from the systemd journal (also in suricata mode)` and `Suricata EVE alerts: not read by LoginMon (no login detection uses them)`. Classic output is unchanged.
+- **`nftban login status` says what LoginMon reads for each mail service** (#1611): the source (journal or file), the file, and the state (ACTIVE, NOT_USED, DISABLED or MISSING). The JSON status is unchanged.
+
+#### CLI and packaging
+
+- **`nftban tunnel enable`, `nftban rbl enable` and `nftban nftables check` find installed units every time** (#1612). The probes piped `systemctl` into `grep -q` under `pipefail`; the SIGPIPE return (141) read as "not found". Each probe now queries its unit into a variable, with no pipe. Already present in v1.238.4.
+- **needrestart leaves NFTBan's one-shot and timer units alone** (#1615). The package ships `/etc/needrestart/conf.d/nftban.conf`, which sets needrestart's `override_rc` to 0 for NFTBan's timer-driven and one-shot units and for `nftban-firewall-init.service` (its stop step deletes the NFTBan tables), so `dnf`/`apt` upgrades do not restart them by default. `nftband.service` stays restartable.
+
+### Corrections to the v1.239.0 notes
+
+The v1.239.0 notes below are kept as written. These statements are wrong and are corrected here.
+
+1. **#1566: "An explicit `LOGIN_MODE=suricata` is unchanged"** is wrong. Since #1597, every LoginMon mode, `suricata` included, runs the SSH journal watcher, and no LoginMon detector reads Suricata EVE lines (#1599). From v1.239.1, `nftban login status` states both facts (#1610).
+2. **#1601: "health adds a 'Login Mail Journal' row"** is wrong as written. In v1.239.0 no command showed the row (fixed by #1604). From v1.239.1 the row is available in `nftban health diagnostics`; `nftban health`, `health check` and `health json` do not show it yet (planned for v1.240). `nftban login status` shows where LoginMon expects events for each mail service (#1611); `nftban health diagnostics` shows whether that service wrote journal entries in the last 24 hours, and UNKNOWN when the journal could not be read.
+3. **#1579: "Feeds enforced with an empty kernel blacklist set is CRITICAL"** is wrong. In v1.239.0, `nftban health`, `health check` and `health json` did not report the condition. From v1.239.1 (#1607) they report VAL-FEEDS-001 as an error: verdict DEGRADED, rc 1. The CRITICAL wording stays only on the `nftban health diagnostics` path.
+4. **#1569: "The shell 'Active Mode' matches the daemon for `auto`"** did not hold on EL hosts with EPEL Suricata (`/usr/sbin/suricata`). Fixed by #1609.
+
+### Behaviour changes operators will notice
+
+- **`nftban health` / `health check` / `health json` can return rc 1 for empty feed sets** (#1607). `health json` has a new `findings` key.
+- **Upgrade removes a verified obsolete `/etc/tmpfiles.d/nftban.conf`** (#1606). The package output names the removal; a 0600 backup stays under `state/tmpfiles-override`. A copy whose sha256 is not in the shipped list is kept and reported.
+- **Exporter numbers change** (#1608). `nftban_nft_rules_total` counts every rule object, so dashboards see a step up. JSON set counts show real values instead of 0. An unknown value is `null` or absent instead of 0.
+- **On EL hosts with EPEL Suricata, LoginMon `auto` resolves to hybrid** (#1609). Before, it resolved to classic.
+- **BotScan can now ban a burst that the collector delivered late** (#1622). Thresholds and windows are unchanged.
+- **`nftban config set login LOGIN_MODE=…` is shown at once by `nftban modes` and `nftban login status`**, with a `systemctl restart nftband` hint (#1621).
+- **`nftban login status` has new lines** (#1610, #1611).
+- **`nftban config set` no longer pauses BotScan** (#1605).
+- **`dnf`/`apt` upgrades with needrestart no longer restart NFTBan's one-shot units or `nftban-firewall-init.service` by default** (#1615).
+
+### Upgrade notes
+
+- **Upgrade from v1.238.4**, as for v1.239.0 (#1558, unchanged). An installed 1.237 or older stops the upgrade with exit 1. The v1.239.0 packages were never published.
+- **Hosts with an obsolete `/etc/tmpfiles.d/nftban.conf`:** the upgrade removes a copy only if its sha256 is in the shipped list (#1606). A copy with other content is kept; while it exists it overrides the packaged tmpfiles rules, so check it before the reboot after the upgrade (`nftban health` reports it).
+- **SELinux (EL):** the policy module changes from 1.2.7 to 1.2.8 (#1624, Exim log read). The 1.2.8 `dontaudit` prepared earlier for the exporter is not included; #1608 closes those fd leaks in code.
+
+### Not in this release
+
+- **BotScan thresholds** stay as they are. Calibration from live fleet data is planned for v1.240.
+- **RC items not reproduced or not fixed:** BotScan writes 2 identical `BANNED` lines after a reboot; PortScan Suricata mode with a stale EVE file.
+- **A manually started `nftband` still removes `/run/nftban/nftband.pid` on exit** (#1623 notes it; systemd tracks the main PID itself). Planned for v1.240.
+- **A burst split across two processor cycles whose first object was already reaped** is not covered by #1622 (it would need new state). Planned for v1.240.
+- **Auto-heal performance** (dedupe, batched find, daemon-reload only on change) → v1.240.
+- **`systemctl … | grep -q` in setup scripts** (`setup/deploy_metrics.sh`, `setup/validate_node_exporter.sh`, `setup/install_node_exporter.sh`, `setup/provision_grafana_dashboards.sh`, `setup/validate_prometheus.sh`) are not changed.
+- **Minor items registered for v1.240:** the `rpm -q` Build Date denied under NNP (`lib/version.sh:121`); the `tunnel scan` RETURN trap (`core/nftban_tunnel.sh:581`).
+- **Everything listed under "Not in this release" for v1.239.0** (IPC authorization, AbuseIPDB lookup/reporting, PRO sender, DDoS metric).
+
+---
+
 ## [v1.239.0] - 2026-12-02 — Stability release: LoginMon bans only the peer the service recorded; bug fixes and operator-visible output that matches the code
 
 v1.239 is a stability release: bug fixes, operator-visible output that now matches what the code does, and CI gates. Unless a line says otherwise, there is no change to ban policy, thresholds or the firewall ruleset. As of v1.239, the behaviour below applies.

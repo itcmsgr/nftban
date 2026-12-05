@@ -203,7 +203,18 @@ nftban_cmd_config_set() {
     local module="$1"
     local key_value="$2"
 
-    nftban_config_set "$module" "$key_value"
+    nftban_config_set "$module" "$key_value" || return $?
+    _config_login_mode_apply_hint "${key_value%%=*}"
+}
+
+# v1.239.1 §3d(d): nftband's LoginMon reads LOGIN_MODE when it starts (internal/loginmon/module.go
+# Init -> loadConfig; there is no reload path), so a saved value is not running until a restart.
+# `nftban modes` / `nftban login status` show the saved value at once (nftban_login_mode_resolve).
+_config_login_mode_apply_hint() {
+    [[ "${1:-}" == LOGIN_MODE ]] || return 0
+    echo "  LoginMon reads LOGIN_MODE when nftband starts. Apply it with:"
+    echo "    systemctl restart nftband    # nftban group members are polkit-authorized"
+    return 0
 }
 
 nftban_cmd_config_reset() {
@@ -211,7 +222,8 @@ nftban_cmd_config_reset() {
     local module="$1"
     local key="$2"
 
-    nftban_config_reset "$module" "$key"
+    nftban_config_reset "$module" "$key" || return $?
+    _config_login_mode_apply_hint "$key"
 }
 
 nftban_cmd_config_reset_all() {

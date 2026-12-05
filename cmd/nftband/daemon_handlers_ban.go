@@ -309,6 +309,40 @@ func (d *Daemon) handleBanRequest(params map[string]any) SocketResponse {
 	}
 }
 
+// unbanLogWriter writes the bans.log UNBANNED record (a variable so tests count calls
+// without touching the host's bans.log).
+var unbanLogWriter = banlog.LogUnbanWithID
+
+// recordUnbanResult records one IPC unban: counters and EXACTLY ONE bans.log UNBANNED line for a
+// real removal (removed=true), nothing for an unban that removed nothing.
+// v1.239 counted only real removals but still wrote UNBANNED for "was not in the blocklist".
+// v1.239.2 (v1.239.1 RC, BUG-BANLOG-MANUAL-UNBAN-LOGGED-TWICE-DAEMON-UTC-CLI-LOCAL): nftband is
+// the ONLY writer of the unban record. `nftban unban` (cmd/nftban-core) also wrote one, so every
+// manual unban had two UNBANNED lines (Rocky 10.3: identical pair; RHEL 9.9: local + UTC pair).
+// Every unban caller (Go CLI, shell nft_ipc_unban, DDoS classic) goes through this handler.
+func (d *Daemon) recordUnbanResult(ip string, removed bool) {
+	if !removed {
+		return
+	}
+	d.stats.RecordUnban()
+	family := "ipv4"
+	if strings.Contains(ip, ":") {
+		family = "ipv6"
+	}
+	metrics.RecordUnbanWithIP("manual", family, ip)
+
+	// v1.41.0: correlation ID from the original ban
+	banID := ""
+	if storedID, ok := d.banIDMap.LoadAndDelete(ip); ok {
+		if id, ok := storedID.(string); ok {
+			banID = id
+		}
+	}
+	if err := unbanLogWriter(ip, banlog.SourceManual, lookupCountry(ip), "", banID); err != nil {
+		log.Printf("unban %s applied but bans.log record failed: %v", ip, err)
+	}
+}
+
 // handleUnbanRequest unbans an IP
 func (d *Daemon) handleUnbanRequest(params map[string]any) SocketResponse {
 	ip, ok := params["ip"].(string)
@@ -335,26 +369,7 @@ func (d *Daemon) handleUnbanRequest(params map[string]any) SocketResponse {
 		}
 	}
 
-	// v1.239: count only a real removal. Success is also true for "was not in the
-	// blocklist" (Removed=false); that is not an unban and must not move the counters.
-	if result.Removed {
-		d.stats.RecordUnban()
-		family := "ipv4"
-		if strings.Contains(ip, ":") {
-			family = "ipv6"
-		}
-		metrics.RecordUnbanWithIP("manual", family, ip)
-	}
-
-	// v1.41.0: Log unban with correlation ID from original ban
-	country := lookupCountry(ip)
-	banID := ""
-	if storedID, ok := d.banIDMap.LoadAndDelete(ip); ok {
-		if id, ok := storedID.(string); ok {
-			banID = id
-		}
-	}
-	_ = banlog.LogUnbanWithID(ip, banlog.SourceManual, country, "", banID)
+	d.recordUnbanResult(ip, result.Removed)
 
 	// Publish unban event
 	d.bus.Publish(eventbus.NewEvent(eventbus.EventUnban, "cli").

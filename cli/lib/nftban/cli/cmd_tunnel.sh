@@ -241,8 +241,13 @@ _tunnel_cmd_enable() {
         return 1
     fi
 
-    # Check if timer exists
-    if ! systemctl list-unit-files 2>/dev/null | grep -q "nftban-tunnel.timer"; then
+    # Check if timer exists. v1.239.1 O4 (v1.239.0 RC R5/R1/R2): `systemctl list-unit-files |
+    # grep -q` under the CLI's pipefail failed 1 run in 3 (grep -q exits at the match,
+    # systemctl gets SIGPIPE, rc 141) and reported an existing timer as "not found".
+    # Ask for this unit only, into a variable: no pipe.
+    local _tun_units=""
+    _tun_units=$(systemctl list-unit-files --no-legend "nftban-tunnel.timer" 2>/dev/null) || _tun_units=""
+    if [[ "$_tun_units" != *"nftban-tunnel.timer"* ]]; then
         echo "ERROR: nftban-tunnel.timer not found" >&2
         echo "Please install nftban tunnel systemd units first" >&2
         return 1

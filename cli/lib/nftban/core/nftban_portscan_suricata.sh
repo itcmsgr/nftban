@@ -129,21 +129,22 @@ _nftban_portscan_suricata_log() {
 #     Limitation: an operator who explicitly writes the default value cannot be told apart from it.
 # The chosen executable is kept in _PORTSCAN_SURICATA_BINARY_SELECTED (with its source) for the
 # enable log line; nothing else reads it.
+# v1.239.1 O3: the rule itself now lives in lib/suricata_binary.sh, shared by every
+# shell reader and mirrored by the daemon; /usr/sbin/suricata is checked before the PATH search.
 nftban_portscan_suricata_binary_exists() {
     local binary="${PORTSCAN_SURICATA_BINARY:-/usr/bin/suricata}" found=""
     _PORTSCAN_SURICATA_BINARY_SELECTED=""
+    declare -F nftban_suricata_binary >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/suricata_binary.sh" 2>/dev/null || true
+    declare -F nftban_suricata_binary >/dev/null 2>&1 || return 1
+    found=$(nftban_suricata_binary "$binary") || return 1
     if [[ "$binary" != "/usr/bin/suricata" ]]; then
-        [[ -x "$binary" ]] || return 1
-        _PORTSCAN_SURICATA_BINARY_SELECTED="$binary (configured)"
-        return 0
+        _PORTSCAN_SURICATA_BINARY_SELECTED="$found (configured)"
+    elif nftban_suricata_binary_is_candidate "$found"; then
+        _PORTSCAN_SURICATA_BINARY_SELECTED="$found (default)"
+    else
+        _PORTSCAN_SURICATA_BINARY_SELECTED="$found (PATH)"
     fi
-    if [[ -x "$binary" ]]; then
-        _PORTSCAN_SURICATA_BINARY_SELECTED="$binary (default)"
-        return 0
-    fi
-    found=$(command -v suricata 2>/dev/null) || return 1
-    [[ -n "$found" && -x "$found" ]] || return 1
-    _PORTSCAN_SURICATA_BINARY_SELECTED="$found (PATH)"
     return 0
 }
 
