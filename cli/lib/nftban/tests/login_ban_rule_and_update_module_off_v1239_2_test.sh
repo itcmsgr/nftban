@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# =============================================================================
+# NFTBan - login status shows nftband's ban rule; nftban update shows the module-off INFO (v1.239.2)
+# =============================================================================
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
+# meta:name="login_ban_rule_and_update_module_off_v1239_2_test"
+# meta:type="test"
+# meta:version="1.0.0"
+# meta:owner="Antonios Voulvoulis <contact@nftban.com>"
+# meta:created_date="2026-12-05"
+# meta:description="v1.239.2 (owner 2026-12-05). Part A: NFTBAN_LOGIN_FAILED_THRESHOLD/WINDOW are read only by the legacy shell monitor (nftban login run); nftband bans on the score rule (THRESHOLD_TEMP_BAN, TEMP_BAN_DURATION, SCORE_DECAY_AMOUNT from the files LoginMon reads). Runs the REAL CLI entry `nftban login status` on a sandbox config tree: the Ban rule block shows the configured threshold (scorer.conf.local wins over scorer.conf), duration and decay, the example count, and the legacy keys are labelled as the email alert threshold of the legacy shell monitor; nftban_login_key_resolve follows the daemon's file order. Part B: cmd_update.sh _update_render_module_off_info renders the installer's INFO_PREEXISTING_MODULE_OFF line of THIS run only (lines before the run are ignored) in plain words with the reset-failed hint. Hermetic: sandbox dirs, fake systemctl/socat, no daemon, no root."
+# meta:input="cli/sbin/nftban,cli/lib/nftban/cli/cmd_login.sh,cli/lib/nftban/lib/module_authority.sh,cli/lib/nftban/cli/cmd_update.sh"
+# meta:output="Pass/fail assertions; exit 0 on all-pass"
+# meta:depends="bash,jq,python3"
+# meta:ta.id="login_ban_rule_and_update_module_off_v1239_2_test"
+# meta:ta.owner="loginmon"
+# meta:ta.module="login-status-ban-rule"
+# meta:ta.execution_class="CI_HERMETIC_SHELL"
+# meta:ta.gate="ci-bash"
+# meta:ta.hermetic="true"
+# meta:ta.requires_root="false"
+# meta:ta.requires_network="false"
+# meta:ta.requires_systemd="false"
+# meta:ta.requires_nftables="false"
+# meta:ta.requires_package="false"
+# =============================================================================
+set -uo pipefail
+PASS=0; FAIL=0
+ok(){ printf '  [PASS] %s\n' "$1"; PASS=$((PASS+1)); }
+no(){ printf '  [FAIL] %s%s\n' "$1" "${2:+ — $2}"; FAIL=$((FAIL+1)); }
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
+CLI="$ROOT/cli/sbin/nftban"
+for t in jq python3; do command -v "$t" >/dev/null 2>&1 || { echo "  FATAL: $t needed"; exit 2; }; done
+
+W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
+mkdir -p "$W/etc/conf.d/login" "$W/bin" "$W/log" "$W/run" "$W/cache" "$W/data"
+printf 'NFTBAN_LOGIN_ALERT_ENABLED=true\nNFTBAN_LOGIN_FAILED_THRESHOLD="10"\nNFTBAN_LOGIN_FAILED_WINDOW="300"\n' > "$W/etc/conf.d/login_alert.conf"
+printf 'LOGIN_MODE="classic"\n' > "$W/etc/conf.d/login/main.conf"
+printf 'THRESHOLD_TEMP_BAN="45"\nTEMP_BAN_DURATION="15m"\nSCORE_DECAY_AMOUNT="5"\n' > "$W/etc/conf.d/login/scorer.conf"
+printf 'THRESHOLD_TEMP_BAN="30"\n' > "$W/etc/conf.d/login/scorer.conf.local"
+: > "$W/etc/nftban.conf"
+cat > "$W/bin/systemctl" <<'EOF'
+#!/bin/bash
+case "$1" in
+  is-active) for a in "$@"; do [[ "$a" == nftband* ]] && exit 0; done; exit 3 ;;
+  show) echo "LoadState=not-found"; exit 0 ;;
+esac
+exit 0
+EOF
+printf '#!/bin/sh\nexit 1\n' > "$W/bin/pgrep"
+chmod 0755 "$W/bin"/*
+
+echo "--- A. login status: the ban rule nftband applies ---"
+r=$(env -u THRESHOLD_TEMP_BAN NFTBAN_CONFIG_DIR="$W/etc" bash -c "source '$ROOT/cli/lib/nftban/lib/module_authority.sh' >/dev/null 2>&1; nftban_login_key_resolve THRESHOLD_TEMP_BAN" 2>&1)
+[[ "$r" == 30 ]] && ok "A1 nftban_login_key_resolve: scorer.conf.local (30) wins over scorer.conf (45)" || no "A1 key resolve" "got '$r'"
+out=$(env -i PATH="$W/bin:/usr/bin:/bin" HOME="$W" \
+      NFTBAN_LIB_DIR="$ROOT/cli/lib/nftban" NFTBAN_CONFIG_DIR="$W/etc" NFTBAN_LOG_DIR="$W/log" \
+      NFTBAN_RUN_DIR="$W/run" NFTBAN_CACHE_DIR="$W/cache" NFTBAN_DATA_DIR="$W/data" \
+      bash "$CLI" login status 2>&1)
+grep -q '^Ban rule (nftband LoginMon, configured):$' <<<"$out" && ok "A2 subject executed: Ban rule block present" || no "A2 Ban rule block missing" "$(head -c 300 <<<"$out")"
+grep -qF 'An IP is banned when its score reaches 30 points (THRESHOLD_TEMP_BAN); first ban: 15m.' <<<"$out" \
+  && ok "A3 threshold 30 and first ban 15m shown" || no "A3 threshold line" "$(grep -m1 'score reaches' <<<"$out")"
+grep -qF 'the score drops by 5 points every 5 minutes.' <<<"$out" && ok "A4 decay shown" || no "A4 decay" "$(grep -m1 'drops by' <<<"$out")"
+grep -qF 'Example: 3 wrong SSH passwords from one IP within a few minutes → ban.' <<<"$out" \
+  && ok "A5 example: ceil(30/10)=3 wrong SSH passwords" || no "A5 example" "$(grep -m1 'Example' <<<"$out")"
+grep -qF "Email alert threshold (legacy shell monitor 'nftban login run' only; nftband does not use it):" <<<"$out" \
+  && grep -qF '  10 attempts in 300 seconds' <<<"$out" \
+  && ok "A6 legacy keys labelled as the legacy shell monitor's email alert threshold" || no "A6 legacy label" "$(grep -A2 -m1 'Email alert' <<<"$out")"
+grep -q '^Failed Attempts:' <<<"$out" && no "A7 old unlabelled 'Failed Attempts' block still printed" || ok "A7 old unlabelled block gone"
+
+echo "--- B. nftban update: the installer's module-off INFO, this run only ---"
+fn=$(awk '/^_update_render_module_off_info\(\) \{/,/^}/' "$ROOT/cli/lib/nftban/cli/cmd_update.sh")
+[[ -n "$fn" ]] || { no "B0 _update_render_module_off_info not found in cmd_update.sh"; echo "=== PASS=$PASS FAIL=$FAIL ==="; exit 1; }
+LOG="$W/installer.log"
+printf '%s\n' "2026-12-04T01:00:00Z INFO INFO_PREEXISTING_MODULE_OFF unit=nftban-rbl-check.service key=NFTBAN_RBL_ENABLED: older run" > "$LOG"
+before=$(wc -l < "$LOG")
+printf '%s\n' "2026-12-05T01:32:53Z INFO INFO_PREEXISTING_MODULE_OFF unit=nftban-tunnel.service key=NFTBAN_TUNNEL_ENABLED: this unit was already failed before this upgrade started; its module is switched off" >> "$LOG"
+b=$(bash -c "set -Eeuo pipefail; $fn"$'\n'"_update_render_module_off_info '$LOG' $before" 2>&1)
+grep -qF 'nftban-tunnel.service was already failed before this upgrade started.' <<<"$b" \
+  && grep -qF '(NFTBAN_TUNNEL_ENABLED)' <<<"$b" && grep -qF 'systemctl reset-failed nftban-tunnel.service' <<<"$b" \
+  && ok "B1 this run's INFO rendered in plain words with key and reset-failed hint (strict mode)" || no "B1 render" "$b"
+grep -q 'nftban-rbl-check' <<<"$b" && no "B2 a previous run's line was rendered" || ok "B2 lines before this run are ignored"
+e=$(bash -c "set -Eeuo pipefail; $fn"$'\n'"_update_render_module_off_info '$W/none.log' 0; echo rc=\$?" 2>&1)
+[[ "$e" == "rc=0" ]] && ok "B3 no installer log → no output, rc 0" || no "B3 missing log" "$e"
+
+echo
+echo "=== PASS=$PASS FAIL=$FAIL ==="
+[[ "$FAIL" -eq 0 ]] || exit 1
+exit 0

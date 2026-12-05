@@ -220,13 +220,13 @@ nftban_botscan_action_mode_resolve() {
 # state "unreadable": nftband (root) reads it, so the caller must not print a stale mode.
 # The daemon reads these files at start only: a change applies after `systemctl restart nftband`
 # (cmd_config.sh prints that after a LOGIN_MODE write).
-_nftban_login_mode_read() {   # <file> -> "<0|1>\t<last value>"
-    local file="$1" line k v found=0 val=""
+_nftban_login_mode_read() {   # <file> [KEY, default LOGIN_MODE] -> "<0|1>\t<last value>"
+    local file="$1" key="${2:-LOGIN_MODE}" line k v found=0 val=""
     while IFS= read -r line || [[ -n "$line" ]]; do
         line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
         [[ -z "$line" || "$line" == \#* || "$line" != *=* ]] && continue
         k="${line%%=*}"; k="${k#"${k%%[![:space:]]*}"}"; k="${k%"${k##*[![:space:]]}"}"
-        [[ "$k" == LOGIN_MODE ]] || continue
+        [[ "$k" == "$key" ]] || continue
         v="${line#*=}"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
         while [[ "$v" == [\"\']* ]]; do v="${v:1}"; done
         while [[ "$v" == *[\"\'] ]]; do v="${v:0:${#v}-1}"; done
@@ -255,6 +255,25 @@ nftban_login_mode_resolve() {
     esac
     # No empty field ("-" marks none): a tab is IFS whitespace, `read` would shift the columns.
     printf '%s\t%s\t%s\t%s\n' "$mode" "${val:--}" "${src:--}" "$st"
+}
+
+# nftban_login_key_resolve <KEY> -> the last value of KEY across the files nftband's LoginMon reads,
+# in its order (same list and parser as nftban_login_mode_resolve); empty when no file sets it,
+# rc 2 when an applicable file exists but cannot be read by the caller. v1.239.2: `nftban login
+# status` shows the configured ban rule (THRESHOLD_TEMP_BAN, TEMP_BAN_DURATION, SCORE_DECAY_AMOUNT)
+# from here. nftband reads these at start only; a change applies after a restart.
+nftban_login_key_resolve() {
+    local key="$1" cfg="${NFTBAN_CONFIG_DIR:-/etc/nftban}" f r found v val=""
+    local d="$cfg/conf.d/login"
+    [[ "$key" =~ ^[A-Z][A-Z0-9_]*$ ]] || return 1
+    for f in "$d/main.conf" "$d/scorer.conf" "$d/main.conf.local" "$d/scorer.conf.local" "$cfg/nftban.conf.local"; do
+        [[ -e "$f" ]] || continue
+        [[ -r "$f" ]] || return 2
+        r="$(_nftban_login_mode_read "$f" "$key")" || r="0"
+        found="${r%%$'\t'*}"; v="${r#*$'\t'}"
+        [[ "$found" == 1 ]] && val="$v"
+    done
+    printf '%s\n' "$val"
 }
 
 # nftban_login_daemon_mode -> the mode nftband's LoginMon is running (classic|suricata|hybrid),

@@ -223,10 +223,13 @@ nftban_login_cmd_status() {
     fi
 
     echo ""
-    echo "Failed Attempts:"
+    _nftban_login_ban_rule_lines
+    echo ""
+    # v1.239.2: these two keys are read only by the legacy shell monitor (`nftban login run`,
+    # core/nftban_login_alert.sh nftban_login_track_failed); nftband does not read them.
+    echo "Email alert threshold (legacy shell monitor 'nftban login run' only; nftband does not use it):"
     echo "  Alert on Failed: ${NFTBAN_LOGIN_ALERT_FAILED:-false}"
-    echo "  Threshold: ${NFTBAN_LOGIN_FAILED_THRESHOLD:-5} attempts"
-    echo "  Time Window: ${NFTBAN_LOGIN_FAILED_WINDOW:-300} seconds"
+    echo "  ${NFTBAN_LOGIN_FAILED_THRESHOLD:-10} attempts in ${NFTBAN_LOGIN_FAILED_WINDOW:-300} seconds"
     echo ""
 
     # Check log file
@@ -238,6 +241,39 @@ nftban_login_cmd_status() {
     else
         echo "Log File: $log_file (not created yet)"
     fi
+}
+
+# v1.239.2 (owner 2026-12-05: "after how many failures, in how much time, is an IP banned?"):
+# the rule nftband's LoginMon applies, from the files it reads (lib/module_authority.sh
+# nftban_login_key_resolve; nftband defaults when unset: internal/loginmon/types.go
+# DefaultConfig). Points per failure are fixed in the detectors (scorer.conf PER-SERVICE notes,
+# e.g. internal/loginmon/detector/ssh.go "Failed password" = 10); decay runs every 5 minutes.
+# Configured values: nftband applies a change after a restart.
+_nftban_login_ban_rule_lines() {
+    local thr="" dur="" dec="" rc=0
+    declare -F nftban_login_key_resolve >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" >/dev/null 2>&1 || true
+    if declare -F nftban_login_key_resolve >/dev/null 2>&1; then
+        thr="$(nftban_login_key_resolve THRESHOLD_TEMP_BAN)" || rc=$?
+        dur="$(nftban_login_key_resolve TEMP_BAN_DURATION)" || rc=$?
+        dec="$(nftban_login_key_resolve SCORE_DECAY_AMOUNT)" || rc=$?
+    else
+        rc=1
+    fi
+    echo "Ban rule (nftband LoginMon, configured):"
+    if [[ $rc -ne 0 ]]; then
+        echo "  unknown — the LoginMon configuration files cannot be read by this user"
+        return 0
+    fi
+    thr="${thr:-45}"; dur="${dur:-15m}"; dec="${dec:-5}"
+    echo "  An IP is banned when its score reaches ${thr} points (THRESHOLD_TEMP_BAN); first ban: ${dur}."
+    echo "  Each failure adds fixed points: SSH wrong password 10, SSH unknown user 15,"
+    echo "  mail login failure 15; the score drops by ${dec} points every 5 minutes."
+    if [[ "$thr" =~ ^[0-9]+$ && "$thr" -gt 0 ]]; then
+        echo "  Example: $(( (thr + 9) / 10 )) wrong SSH passwords from one IP within a few minutes → ban."
+    fi
+    echo "  Details: /etc/nftban/conf.d/login/scorer.conf"
+    return 0
 }
 
 # v1.239.1 D3: one line per detected mail service stating what LoginMon reads.
@@ -1380,7 +1416,9 @@ nftban_login_cmd_config() {
     echo "  SUDO:           ${NFTBAN_LOGIN_ALERT_SUDO:-false}"
     echo "  Console:        ${NFTBAN_LOGIN_ALERT_CONSOLE:-false}"
     echo ""
-    echo "Failed Login Threshold: ${NFTBAN_LOGIN_FAILED_THRESHOLD:-5} attempts in ${NFTBAN_LOGIN_FAILED_WINDOW:-300}s"
+    echo "Email alert threshold (legacy shell monitor 'nftban login run' only; nftband does not use it):"
+    echo "  ${NFTBAN_LOGIN_FAILED_THRESHOLD:-10} attempts in ${NFTBAN_LOGIN_FAILED_WINDOW:-300}s"
+    echo "  The ban rule nftband applies: nftban login status (Ban rule)"
     echo ""
     echo "To override settings, create/edit: $config_local"
 }
