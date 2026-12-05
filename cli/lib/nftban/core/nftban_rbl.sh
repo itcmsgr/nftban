@@ -617,6 +617,18 @@ nftban_rbl_check_ip_parallel() {
             fi
         done
 
+        # v1.240 (BUG-RBL-CHECK-FAILURE-EXIT-COUNTS-AS-SUCCESS): a dispatched lookup that left
+        # no result (its result file could not be written, e.g. no writable temp dir) and a
+        # run with NO provider at all verified nothing. Count them as errors so the run is
+        # degraded (rc 2), never "fully verified clean" (rc 0) with Clean: 0.
+        local _accounted=$(( listed_count + clean_count + timeout_count + blocked_count + skipped_count + unsupported_count ))
+        local _expected=${#rbl_list[@]}
+        [[ $_expected -eq 0 ]] && _expected=1
+        if [[ $_accounted -lt $_expected ]]; then
+            timeout_count=$(( timeout_count + _expected - _accounted ))
+            [[ "$format" == "text" ]] && echo "⏱️  ERROR: $(( _expected - _accounted )) lookup(s) produced no result (not verified)"
+        fi
+
         # v1.206: total degraded = every non-LISTED, non-CLEAN outcome. When >0
         # the IP's reputation is NOT fully verified — callers/posture must not
         # report "fully protected/clean".
@@ -886,6 +898,13 @@ nftban_rbl_check_ip() {
         fi
     done < <(nftban_rbl_effective_providers)
 
+    # v1.240 (BUG-RBL-CHECK-FAILURE-EXIT-COUNTS-AS-SUCCESS): no provider at all = nothing
+    # verified → degraded (rc 2), never "fully verified clean" (rc 0).
+    if [[ $(( listed_count + clean_count + timeout_count + blocked_count + skipped_count + unsupported_count )) -eq 0 ]]; then
+        timeout_count=1
+        [[ "$format" == "text" ]] && echo "⏱️  ERROR: no RBL provider was queried (not verified)"
+    fi
+
     local degraded_count=$(( timeout_count + blocked_count + skipped_count + unsupported_count ))
 
     if [[ "$format" == "json" ]]; then
@@ -959,7 +978,10 @@ nftban_rbl_dns_lookup() {
     #   dig status SERVFAIL  → ERROR (authority/delegation failure — NOT clean)
     #   dig status NXDOMAIN / empty 127/8-absent → CLEAN (authoritative negative)
     #   other 127/8 answer   → LISTED (RFC 5782 valid hit)
-    #   non-127/8 answer     → CLEAN (invalid per RFC 5782)
+    #   non-127/8 answer     → ERROR (invalid per RFC 5782; v1.240, was CLEAN)
+    #   rc 0, no answer and no NXDOMAIN → ERROR (v1.240, was CLEAN)
+    #   NXDOMAIN on a *.spamhaus.org zone whose test point 127.0.0.2 is not listed
+    #                        → RESOLVER_BLOCKED (v1.240, _nftban_rbl_negative_trusted)
 
     local reversed_ip="$1"
     local rbl_domain="$2"
@@ -990,6 +1012,14 @@ nftban_rbl_dns_lookup() {
     case "$resolver" in
         host)
             dns_result=$(timeout "$timeout" host -t A "$lookup_host" 2>/dev/null) || rc=$?
+            # v1.240 (BUG-RBL-NON-127-OR-EMPTY-ANSWER-CLASSIFIED-CLEAN): keep only the answer
+            # addresses. host prints "<reversed-ip>.<zone> has address 127.0.0.2"; the first
+            # dotted quad on that line is the REVERSED QUERY NAME, so the old parse read
+            # e.g. 2.0.0.127 as the answer and classified every listing as CLEAN (lab4
+            # 2026-12-05: test point 127.0.0.2 on bl.spamcop.net → CLEAN via host, LISTED via dig).
+            if [[ $rc -eq 0 ]]; then
+                dns_result=$(printf '%s\n' "$dns_result" | awk '/ has address /{print $NF}')
+            fi
             ;;
         dig)
             # +noall +answer +comments → answer records AND the "status:" line in
@@ -1002,6 +1032,13 @@ nftban_rbl_dns_lookup() {
         nslookup)
             dns_result=$(timeout "$timeout" nslookup -type=A "$lookup_host" 2>/dev/null) || rc=$?
             dns_status=$(printf '%s\n' "$dns_result" | grep -oiP '\b(REFUSED|SERVFAIL|NXDOMAIN)\b' | head -1 | tr '[:lower:]' '[:upper:]')
+            # v1.240 (BUG-RBL-NON-127-OR-EMPTY-ANSWER-CLASSIFIED-CLEAN): keep only the
+            # answer section. The header's "Server:/Address: <resolver>#53" lines are the
+            # RESOLVER's address, not an answer; parsed as one they turned a no-answer
+            # reply into LISTED (127.0.0.53) or, with a non-127 resolver, into CLEAN.
+            if [[ -z "$dns_status" ]]; then
+                dns_result=$(printf '%s\n' "$dns_result" | awk '/^Name:/ {a=1; next} a && /^Address/ {print $NF}')
+            fi
             ;;
     esac
 
@@ -1025,6 +1062,8 @@ nftban_rbl_dns_lookup() {
         # already handled above via dns_status.
         if [[ "$resolver" == "host" ]] && \
            printf '%s' "$dns_result" | grep -qi "not found\|NXDOMAIN\|has no .* record"; then
+            # v1.240: same test-point trust rule as the rc 0 NXDOMAIN path below.
+            _nftban_rbl_negative_trusted "$rbl_domain" || { echo "RESOLVER_BLOCKED"; return 0; }
             echo "CLEAN"
         elif [[ "$resolver" == "host" ]] && \
              printf '%s' "$dns_result" | grep -qi "REFUSED"; then
@@ -1036,12 +1075,26 @@ nftban_rbl_dns_lookup() {
     fi
 
     # rc==0 + authoritative negative → CLEAN.
+    # v1.240 (BUG-RBL-PUBLIC-RESOLVER-NO-SPAMHAUS-VERDICT): a resolver that suppresses a
+    # zone also answers NXDOMAIN (lab4 2026-12-05: 8.8.8.8 answers NXDOMAIN for the Spamhaus
+    # test point 127.0.0.2, which Spamhaus always lists). For such a zone the negative is
+    # only trusted when the test point resolves as listed (_nftban_rbl_negative_trusted).
     if [[ "$dns_status" == "NXDOMAIN" ]]; then
+        _nftban_rbl_negative_trusted "$rbl_domain" || { echo "RESOLVER_BLOCKED"; return 0; }
         echo "CLEAN"
         return 0
     fi
-    if [[ -z "$dns_result" ]] || printf '%s' "$dns_result" | grep -qi "not found\|NXDOMAIN"; then
+    local _dns_lc="${dns_result,,}"
+    if [[ "$_dns_lc" == *"not found"* || "$_dns_lc" == *"nxdomain"* ]]; then
+        _nftban_rbl_negative_trusted "$rbl_domain" || { echo "RESOLVER_BLOCKED"; return 0; }
         echo "CLEAN"
+        return 0
+    fi
+    # v1.240 (BUG-RBL-NON-127-OR-EMPTY-ANSWER-CLASSIFIED-CLEAN): rc 0 with NO answer and
+    # no NXDOMAIN (NODATA, a missing status line, an empty reply) is not an authoritative
+    # negative: the reputation is UNKNOWN, never CLEAN (fail closed).
+    if [[ -z "$dns_result" ]]; then
+        echo "ERROR"
         return 0
     fi
 
@@ -1060,14 +1113,38 @@ nftban_rbl_dns_lookup() {
     esac
     if [[ -n "$response_ip" ]] && [[ "$response_ip" =~ ^127\. ]]; then
         echo "LISTED"
-    elif [[ -n "$response_ip" ]]; then
-        # Non-127.x.x.x response is invalid per RFC 5782 - treat as CLEAN
-        echo "CLEAN"
     else
-        # rc==0 but no parseable A record (e.g. nslookup header text only) →
-        # treat as CLEAN (a resolver success that returned no listing address).
-        echo "CLEAN"
+        # v1.240 (BUG-RBL-NON-127-OR-EMPTY-ANSWER-CLASSIFIED-CLEAN): a non-127/8 answer is
+        # invalid per RFC 5782 (a hijacking or NXDOMAIN-rewriting resolver answers this way),
+        # and an answer with no parseable A record is no answer. Both mean the reputation is
+        # UNKNOWN: ERROR (degraded), never CLEAN.
+        echo "ERROR"
     fi
+}
+
+# v1.240 (BUG-RBL-PUBLIC-RESOLVER-NO-SPAMHAUS-VERDICT-RESOLVER-NOT-CONFIGURABLE): is a
+# negative answer from this zone trustworthy through the resolver in use?
+# Spamhaus documents 127.0.0.2 as permanently listed in every zone (RFC 5782 section 5
+# test point), and some public resolvers (8.8.8.8, measured on lab4 2026-12-05) answer
+# NXDOMAIN for Spamhaus zones instead of the 127.255.255.254 block code. For a
+# *.spamhaus.org zone the negative is trusted only when the test point resolves to a
+# 127/8 listing code through the same resolver. Other zones: trusted (unchanged), since
+# not every DNSBL lists the test point. The probe result is cached per shell (each
+# parallel lookup runs in its own subshell, so there it is one probe per clean answer).
+# Return: 0 = trusted, 1 = not trusted (report RESOLVER_BLOCKED, never CLEAN).
+_nftban_rbl_negative_trusted() {
+    local zone="$1"
+    # The probe itself returns the raw classification (no recursion).
+    [[ -n "${_NFTBAN_RBL_TESTPOINT_PROBE:-}" ]] && return 0
+    [[ "$zone" == *.spamhaus.org ]] || return 0
+    local _key="${zone//[^A-Za-z0-9]/_}"
+    local _var="_NFTBAN_RBL_TESTPOINT_${_key}"
+    if [[ -z "${!_var:-}" ]]; then
+        local _tp
+        _tp=$(_NFTBAN_RBL_TESTPOINT_PROBE=1 nftban_rbl_dns_lookup "2.0.0.127" "$zone")
+        printf -v "$_var" '%s' "$_tp"
+    fi
+    [[ "${!_var}" == "LISTED" ]]
 }
 
 nftban_rbl_get_txt_record() {
@@ -1147,8 +1224,10 @@ nftban_rbl_cache_set() {
     # Create cache directory if needed
     mkdir -p "$NFTBAN_RBL_CACHE_DIR" || return 1
 
-    # Write cache file
-    cat > "$cache_file"
+    # Write cache file. v1.240 (BUG-RBL-CHECK-FAILURE-EXIT-COUNTS-AS-SUCCESS): a failed
+    # write is a failure of this call (the CLI runs with errexit off under `main || exit`,
+    # so an unchecked write failure was silently ignored and the run still ended rc 0).
+    cat > "$cache_file" || return 1
 
     # Set permissions
     chmod 640 "$cache_file" 2>/dev/null || true
@@ -1291,7 +1370,9 @@ nftban_rbl_update_state() {
     mkdir -p "$NFTBAN_RBL_CACHE_DIR" || return 1
 
     # Initialize state file if missing
-    [[ ! -f "$state_file" ]] && touch "$state_file"
+    # v1.240 (BUG-RBL-CHECK-FAILURE-EXIT-COUNTS-AS-SUCCESS): every write below is checked;
+    # a state that could not be saved is a failure of this call, not a silent success.
+    if [[ ! -f "$state_file" ]]; then touch "$state_file" || return 1; fi
 
     # Get previous state for this IP (for history tracking)
     local prev_entry=""
@@ -1307,12 +1388,14 @@ nftban_rbl_update_state() {
 
     # Remove old entry for this IP
     if [[ -f "$state_file" ]]; then
+        # grep rc 1 (no other line) is fine; a temp file that was not written is not.
         grep -v "^${ip}=" "$state_file" > "${state_file}.tmp" 2>/dev/null || true
-        mv "${state_file}.tmp" "$state_file"
+        [[ -f "${state_file}.tmp" ]] || return 1
+        mv "${state_file}.tmp" "$state_file" || return 1
     fi
 
     # Add updated entry (format: IP=status|timestamp|prev_status|prev_timestamp)
-    echo "${ip}=${status}|${timestamp}|${prev_status}|${prev_timestamp}" >> "$state_file"
+    echo "${ip}=${status}|${timestamp}|${prev_status}|${prev_timestamp}" >> "$state_file" || return 1
 
     # Log state transitions
     if [[ "$status" != "$prev_status" ]] && [[ -n "$prev_status" ]]; then
@@ -1320,7 +1403,7 @@ nftban_rbl_update_state() {
     fi
 
     # Generate JSON view for API compatibility
-    _nftban_rbl_state_to_json > "$state_json"
+    _nftban_rbl_state_to_json > "$state_json" || return 1
 }
 
 nftban_rbl_prune_state() {
