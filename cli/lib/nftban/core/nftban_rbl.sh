@@ -1015,7 +1015,7 @@ nftban_rbl_dns_lookup() {
             # v1.240 (BUG-RBL-NON-127-OR-EMPTY-ANSWER-CLASSIFIED-CLEAN): keep only the answer
             # addresses. host prints "<reversed-ip>.<zone> has address 127.0.0.2"; the first
             # dotted quad on that line is the REVERSED QUERY NAME, so the old parse read
-            # e.g. 2.0.0.127 as the answer and classified every listing as CLEAN (lab4
+            # the reversed octets of the queried IP as the answer and classified every listing as CLEAN (lab4
             # 2026-12-05: test point 127.0.0.2 on bl.spamcop.net → CLEAN via host, LISTED via dig).
             if [[ $rc -eq 0 ]]; then
                 dns_result=$(printf '%s\n' "$dns_result" | awk '/ has address /{print $NF}')
@@ -1141,7 +1141,7 @@ _nftban_rbl_negative_trusted() {
     local _var="_NFTBAN_RBL_TESTPOINT_${_key}"
     if [[ -z "${!_var:-}" ]]; then
         local _tp
-        _tp=$(_NFTBAN_RBL_TESTPOINT_PROBE=1 nftban_rbl_dns_lookup "2.0.0.127" "$zone")
+        _tp=$(_NFTBAN_RBL_TESTPOINT_PROBE=1 nftban_rbl_dns_lookup "$(nftban_rbl_reverse_ip 127.0.0.2)" "$zone")
         printf -v "$_var" '%s' "$_tp"
     fi
     [[ "${!_var}" == "LISTED" ]]
