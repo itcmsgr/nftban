@@ -3294,17 +3294,25 @@ _fw_restore_timed_set() {
 # dump (multiline-safe). Echoes an integer (0 if file missing/empty). Used by the
 # L2c blacklist-empty-during-refresh fail-open detector.
 _fw_count_dump_elems() {
-    local f="$1" blob commas
+    local f="$1" n
     [[ -f "$f" ]] || { echo 0; return 0; }
-    blob=$(tr '\n\t' '  ' < "$f" 2>/dev/null | grep -oP 'elements = \{\s*\K[^}]+' || true)
     # Ignore nft element comments (may contain commas) BEFORE stripping spaces,
     # so `comment "a,b,c"` is not miscounted as 3 elements.
-    blob=$(printf '%s' "$blob" | sed 's/comment "[^"]*"//g')
-    blob="${blob// /}"
-    blob="${blob%,}"                       # tolerate a trailing comma
-    [[ -z "$blob" ]] && { echo 0; return 0; }
-    commas="${blob//[^,]/}"
-    echo $(( ${#commas} + 1 ))
+    # v1.240 (perf): the space strip, trailing-comma strip and comma count run in
+    # ONE awk pass. They used to be bash substitutions over the whole elements
+    # blob (`${blob// /}`, `${blob%,}`, `${blob//[^,]/}`), whose cost grows
+    # quadratically with the dump (21 s at 3,482 elements, 172 s at 10,000) inside
+    # the rebuild write boundary (step 7). Same rules, same count: trailing
+    # newlines dropped, spaces dropped, ONE trailing comma tolerated, empty -> 0,
+    # else commas + 1.
+    n=$(tr '\n\t' '  ' < "$f" 2>/dev/null \
+        | grep -oP 'elements = \{\s*\K[^}]+' \
+        | sed 's/comment "[^"]*"//g' \
+        | LC_ALL=C awk '{ s = (NR > 1 ? s "\n" : "") $0 }
+            END { sub(/\n+$/, "", s); gsub(/ /, "", s); sub(/,$/, "", s)
+                  if (s == "") print 0; else print gsub(/,/, "", s) + 1 }' \
+        || true)
+    echo "${n:-0}"
 }
 
 _rebuild_rollback() {
