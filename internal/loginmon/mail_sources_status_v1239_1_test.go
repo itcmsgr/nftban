@@ -17,6 +17,10 @@ import (
 // REAL startFileWatchers for a detected dovecot and checks the Status() payload the CLI
 // reads (extra.mail_sources). In-memory; no file is watched (context cancelled).
 func TestStartFileWatchers_RecordsDovecotJournalSource(t *testing.T) {
+	// v1.240: installed/running and Dovecot's log settings come from systemctl and doveconf
+	// (stubbed): an installed Dovecot on syslog, facility mail.
+	stub := installMailStub(t)
+	stub.set(func(s *mailStub) { s.units["dovecot"] = MailRunning })
 	m := New()
 	m.detectedServices = map[string]bool{"dovecot": true}
 	ctx, cancel := context.WithCancel(context.Background())

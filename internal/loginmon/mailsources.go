@@ -1,0 +1,378 @@
+// =============================================================================
+// NFTBan v1.240 - LoginMon mail sources: running state, Dovecot log settings, re-scan
+// =============================================================================
+// SPDX-License-Identifier: MPL-2.0
+// SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
+// Package: loginmon
+// Purpose: Decide, per mail service, whether it runs and where nftband reads its login
+// failures; choose the ONE Dovecot scoring source from Dovecot's own configuration.
+//
+// meta:name="loginmon_mailsources"
+// meta:type="package"
+// meta:version="1.240.0"
+// meta:package="loginmon"
+// meta:owner="Antonios Voulvoulis <contact@nftban.com>"
+// meta:created_date="2026-12-05"
+// meta:description="v1.240 mail coverage (owner GO 2026-12-05, design V1240_MAIL_COVERAGE_DESIGN §3 rows 1-3, 5-11 and §7): status answers separately 'does the service run?' (running/stopped/unknown from systemctl show) and 'does nftband read its failures?'; Dovecot's log_path/info_log_path/syslog_facility (doveconf -h) decide journal, its own dedicated file (new file watcher, source dovecot_file), or not read (shared syslog file, /dev/stderr, facility outside mail/auth/authpriv, unreadable file); the Dovecot PAM line scores only when it is the only readable Dovecot source; a real Sendmail MTA is named as not monitored; the scan re-runs inside the existing cleanup goroutine so a mail service started after nftband is picked up without a restart."
+//
+// meta:inventory.files="mailsources.go"
+// meta:inventory.binaries="systemctl,doveconf,postconf,exim"
+// meta:inventory.env_vars=""
+// meta:inventory.config_files=""
+// meta:inventory.systemd_units="dovecot.service,postfix.service,exim.service,exim4.service,sendmail.service"
+// meta:inventory.network=""
+// meta:inventory.privileges=""
+// =============================================================================
+
+package loginmon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/itcmsgr/nftban/internal/loginmon/detector"
+	"github.com/itcmsgr/nftban/internal/procenv"
+)
+
+// Running state of a mail service (MailSource.Running).
+const (
+	MailRunning = "running" // systemctl: ActiveState active/reloading
+	MailStopped = "stopped" // installed, systemctl: ActiveState inactive/failed
+	MailUnknown = "unknown" // systemctl did not answer, or no systemd unit
+)
+
+// Reasons for MailStateNotRead / MailStateMissing / a config fallback (MailSource.Reason).
+const (
+	MailReasonSharedFile   = "shared_file"     // writes straight into a shared syslog file
+	MailReasonStderr       = "stderr"          // log_path=/dev/stderr: journal facility 3, not read
+	MailReasonFacility     = "syslog_facility" // syslog facility outside mail/auth/authpriv
+	MailReasonUnreadable   = "unreadable"      // dedicated file the daemon cannot open
+	MailReasonNotCreated   = "not_created"     // dedicated file does not exist yet
+	MailReasonUnsupported  = "unsupported_path"
+	MailReasonConfigFailed = "config_unreadable" // doveconf failed: Dovecot's default (journal) assumed
+)
+
+// mailCommandTimeout bounds every systemctl / doveconf call of the scan.
+const mailCommandTimeout = 5 * time.Second
+
+// mailRescanInterval is how often the mail scan re-runs (inside runCleanup, no new
+// goroutine). The cleanup ticker itself is one hour; a service started after nftband must
+// show up within a minute (design row 9). A variable only so tests can shorten it.
+var mailRescanInterval = 1 * time.Minute
+
+// mailUnitProbe returns whether a unit is installed and its running state. A variable so
+// tests can replace systemctl.
+var mailUnitProbe = probeUnit
+
+// dovecotConfigQuery reads Dovecot's log settings. A variable so tests can replace doveconf.
+var dovecotConfigQuery = queryDovecotLogConfig
+
+// postfixMaillogQuery reads `postconf -h maillog_file`. A variable for tests.
+var postfixMaillogQuery = queryPostfixMaillogPath
+
+// sendmailBinary is the path every MTA installs; Sendmail is confirmed only when it
+// resolves to Sendmail's own binary. A variable for tests.
+var sendmailBinary = "/usr/sbin/sendmail"
+
+// probeUnit asks systemd for <name>.service: LoadState decides "installed", ActiveState the
+// running state. Without an answer, installation falls back to the v1.239 checks (SysV
+// script, binary on PATH) and the running state is unknown.
+func probeUnit(name string) (installed bool, running string) {
+	ctx, cancel := context.WithTimeout(context.Background(), mailCommandTimeout)
+	defer cancel()
+	out, err := procenv.CommandContext(ctx, "systemctl", "show", "-p", "LoadState", "-p", "ActiveState", name+".service").Output()
+	load, active := "", ""
+	if err == nil {
+		for _, l := range strings.Split(string(out), "\n") {
+			k, v, ok := strings.Cut(strings.TrimSpace(l), "=")
+			if !ok {
+				continue
+			}
+			switch k {
+			case "LoadState":
+				load = v
+			case "ActiveState":
+				active = v
+			}
+		}
+	}
+	if load == "loaded" || load == "masked" {
+		return true, unitRunningState(active)
+	}
+	// systemctl did not answer, or no such unit (not-found): SysV / binary, state unknown.
+	return legacyInstalled(name), MailUnknown
+}
+
+// unitRunningState maps a systemd ActiveState to running/stopped/unknown.
+func unitRunningState(active string) string {
+	switch active {
+	case "active", "reloading":
+		return MailRunning
+	case "inactive", "failed":
+		return MailStopped
+	default:
+		return MailUnknown
+	}
+}
+
+// legacyInstalled is the pre-v1.240 non-systemd detection: SysV script or binary on PATH.
+func legacyInstalled(name string) bool {
+	if _, err := os.Stat("/etc/init.d/" + name); err == nil {
+		return true
+	}
+	_, err := exec.LookPath(name)
+	return err == nil
+}
+
+// dovecotLogConfig holds Dovecot's log settings (doveconf -h <name>).
+type dovecotLogConfig struct {
+	LogPath        string
+	InfoLogPath    string
+	SyslogFacility string
+}
+
+// queryDovecotLogConfig runs `doveconf -h log_path` (required), then info_log_path and
+// syslog_facility (empty when a setting is unknown to this Dovecot version).
+func queryDovecotLogConfig() (dovecotLogConfig, error) {
+	bin, err := exec.LookPath("doveconf")
+	if err != nil {
+		return dovecotLogConfig{}, fmt.Errorf("doveconf not found: %w", err)
+	}
+	get := func(name string) (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), mailCommandTimeout)
+		defer cancel()
+		// #nosec G204 -- doveconf from PATH lookup; the setting names are constants.
+		out, err := procenv.CommandContext(ctx, bin, "-h", name).Output()
+		if err != nil {
+			return "", fmt.Errorf("doveconf -h %s: %w", name, err)
+		}
+		return strings.TrimSpace(string(out)), nil
+	}
+	var c dovecotLogConfig
+	if c.LogPath, err = get("log_path"); err != nil {
+		return dovecotLogConfig{}, err
+	}
+	c.InfoLogPath, _ = get("info_log_path")
+	c.SyslogFacility, _ = get("syslog_facility")
+	return c, nil
+}
+
+// dovecotJournalFacilities are the Dovecot syslog_facility names whose entries the journal
+// watcher reads (journalAuthFacilities 2, 4, 10).
+var dovecotJournalFacilities = map[string]bool{"mail": true, "auth": true, "authpriv": true}
+
+// decideDovecotSource returns what nftband reads for Dovecot and whether the PAM
+// dovecot:auth line is the only readable Dovecot source. Dovecot writes its failure summary
+// at Info level: to info_log_path, or log_path when info_log_path is empty. open is the
+// daemon's own open of a dedicated file (os.Open in production).
+func decideDovecotSource(c dovecotLogConfig, cfgErr error, open func(string) error) (MailSource, bool) {
+	if cfgErr != nil {
+		// Dovecot's compiled default is syslog, facility mail: read from the journal. The
+		// status names the unread configuration as a problem.
+		return MailSource{Source: MailSourceJournal, State: MailStateActive, Reason: MailReasonConfigFailed}, false
+	}
+	p := c.InfoLogPath
+	if p == "" {
+		p = c.LogPath
+	}
+	switch {
+	case p == "" || p == "syslog":
+		fac := c.SyslogFacility
+		if fac == "" {
+			fac = "mail"
+		}
+		if dovecotJournalFacilities[fac] {
+			return MailSource{Source: MailSourceJournal, State: MailStateActive}, false
+		}
+		return MailSource{State: MailStateNotRead, Reason: MailReasonFacility, File: "syslog_facility=" + fac}, true
+	case p == "/dev/stderr" || p == "/dev/stdout":
+		return MailSource{State: MailStateNotRead, Reason: MailReasonStderr, File: p}, true
+	case !filepath.IsAbs(p) || strings.HasPrefix(filepath.Clean(p), "/dev/"):
+		return MailSource{State: MailStateNotRead, Reason: MailReasonUnsupported, File: p}, true
+	case isSharedSyslogPath(p):
+		return MailSource{State: MailStateNotRead, Reason: MailReasonSharedFile, File: p}, true
+	}
+	if err := open(p); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return MailSource{Source: MailSourceFile, State: MailStateMissing, Reason: MailReasonNotCreated, File: p}, true
+		}
+		return MailSource{State: MailStateNotRead, Reason: MailReasonUnreadable, File: p}, true
+	}
+	return MailSource{Source: MailSourceFile, State: MailStateActive, File: p}, false
+}
+
+// openForRead checks that the daemon itself can open path for reading.
+func openForRead(path string) error {
+	f, err := os.Open(path) // #nosec G304 -- path from Dovecot's own configuration
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+// isRealSendmail reports whether path resolves to Sendmail's own binary and not the
+// sendmail-compatible binary of another MTA: EL alternatives sendmail.sendmail, Debian
+// /usr/lib/sm.bin/sendmail. Postfix (sendmail.postfix, or a regular file on Debian) and
+// Exim (a link to exim/exim4) are never Sendmail.
+func isRealSendmail(path string) bool {
+	r, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	return filepath.Base(r) == "sendmail.sendmail" || strings.Contains(r, "/sm.bin/")
+}
+
+// startWatcherOnce starts a file watcher for path unless a watcher already follows it (a
+// path is watched once, as its first source). Safe for concurrent use.
+func (m *Module) startWatcherOnce(ctx context.Context, service string, src detector.Source, path string) {
+	if path == "" {
+		return
+	}
+	m.mu.Lock()
+	if m.watchedPaths == nil {
+		m.watchedPaths = make(map[string]bool)
+	}
+	if m.watchedPaths[path] {
+		m.mu.Unlock()
+		return
+	}
+	m.watchedPaths[path] = true
+	m.mu.Unlock()
+	go m.runFileWatcher(ctx, service, src, path)
+}
+
+// setDetected records a mail service as installed or not (guarded: Status reads the map).
+func (m *Module) setDetected(svc string, installed bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if installed {
+		m.detectedServices[svc] = true
+	} else {
+		delete(m.detectedServices, svc)
+	}
+}
+
+// forgetMailSource removes a service from the status (not installed / not a real Sendmail).
+func (m *Module) forgetMailSource(svc string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.mailSources, svc)
+}
+
+// scanMailSources decides, for every mail service, whether it is installed and running and
+// what nftband reads; it starts the file watcher of a newly resolved dedicated file and
+// sets the Dovecot scoring source. It runs at Start and again every mailRescanInterval
+// from runCleanup. Nothing in it depends on traffic.
+func (m *Module) scanMailSources(ctx context.Context) {
+	// === exim (its own mainlog = dedicated; a shared syslog file is not) ===
+	eximInst, eximRun := mailUnitProbe("exim")
+	if !eximInst || eximRun == MailUnknown {
+		if i4, r4 := mailUnitProbe("exim4"); i4 {
+			eximInst, eximRun = true, r4
+		}
+	}
+	m.setDetected("exim", eximInst)
+	if eximInst {
+		var s MailSource
+		p, na := m.resolveEximLogPath()
+		switch {
+		case na:
+			s = MailSource{State: MailStateDisabled}
+		case p == "":
+			s = MailSource{State: MailStateMissing}
+		case isSharedSyslogPath(p):
+			s = MailSource{Source: MailSourceJournal, File: p, State: MailStateNotUsed}
+		default:
+			m.startWatcherOnce(ctx, "exim", detector.SourceEximMainlog, p)
+			s = MailSource{Source: MailSourceFile, File: p, State: MailStateActive}
+		}
+		s.Running = eximRun
+		m.logMailDecision("exim", s, "")
+		m.recordMailSource("exim", s)
+	} else {
+		m.forgetMailSource("exim")
+	}
+
+	// === postfix: its own postlog file (maillog_file) when dedicated, else the journal ===
+	pfInst, pfRun := mailUnitProbe("postfix")
+	m.setDetected("postfix", pfInst)
+	if pfInst {
+		var s MailSource
+		if p, err := postfixMaillogQuery(); err == nil && p != "" && !isSharedSyslogPath(p) && isRegularFile(p) {
+			m.startWatcherOnce(ctx, "postfix", detector.SourcePostfixFile, p)
+			s = MailSource{Source: MailSourceFile, File: p, State: MailStateActive}
+		} else if p, na := m.resolvePostfixLogPath(); !na && p != "" {
+			s = MailSource{Source: MailSourceJournal, File: p, State: MailStateNotUsed}
+		} else {
+			s = MailSource{Source: MailSourceJournal, State: MailStateActive}
+		}
+		s.Running = pfRun
+		m.logMailDecision("postfix", s, "")
+		m.recordMailSource("postfix", s)
+	} else {
+		m.forgetMailSource("postfix")
+	}
+
+	// === dovecot: Dovecot's own log settings decide (v1.240) ===
+	dvInst, dvRun := mailUnitProbe("dovecot")
+	m.setDetected("dovecot", dvInst)
+	if dvInst {
+		cfg, err := dovecotConfigQuery()
+		s, pamOnly := decideDovecotSource(cfg, err, openForRead)
+		if s.Source == MailSourceFile && s.State == MailStateActive {
+			m.startWatcherOnce(ctx, "dovecot", detector.SourceDovecotFile, s.File)
+		}
+		m.registry.SetDovecotPamOnly(pamOnly)
+		s.Running = dvRun
+		m.logMailDecision("dovecot", s, dovecotScoringDetail(pamOnly, err))
+		m.recordMailSource("dovecot", s)
+	} else {
+		// No Dovecot found: Dovecot's default (summary in the journal) is assumed, so a
+		// Dovecot this scan cannot see is still counted once.
+		m.registry.SetDovecotPamOnly(false)
+		m.forgetMailSource("dovecot")
+	}
+
+	// === sendmail: named only when a real Sendmail MTA runs (v1.240 status line) ===
+	if smInst, smRun := mailUnitProbe("sendmail"); smInst && smRun == MailRunning && isRealSendmail(sendmailBinary) {
+		s := MailSource{State: MailStateNotMonitored, Running: MailRunning}
+		m.logMailDecision("sendmail", s, " (no Sendmail detector before v1.241)")
+		m.recordMailSource("sendmail", s)
+	} else {
+		m.forgetMailSource("sendmail")
+	}
+}
+
+// logMailDecision writes one journal line when a service's decision changes (not every
+// re-scan).
+func (m *Module) logMailDecision(svc string, s MailSource, detail string) {
+	m.mu.RLock()
+	prev, had := m.mailSources[svc]
+	m.mu.RUnlock()
+	if had && prev == s {
+		return
+	}
+	log.Printf("[LOGINMON] %s: running=%s source=%s file=%s state=%s reason=%s%s",
+		svc, s.Running, s.Source, s.File, s.State, s.Reason, detail)
+}
+
+// dovecotScoringDetail is the Dovecot part of the decision line.
+func dovecotScoringDetail(pamOnly bool, cfgErr error) string {
+	d := " scoring=summary (Dovecot's own line; PAM dovecot:auth = 0 points)"
+	if pamOnly {
+		d = " scoring=pam_only (PAM dovecot:auth is the only Dovecot line nftband reads)"
+	}
+	if cfgErr != nil {
+		d += " config_error=" + strconv.Quote(cfgErr.Error())
+	}
+	return d
+}

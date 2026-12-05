@@ -1,0 +1,381 @@
+// =============================================================================
+// NFTBan v1.240 - LoginMon mail sources: running state, Dovecot source, re-scan
+// =============================================================================
+// SPDX-License-Identifier: MPL-2.0
+// SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
+// meta:name="loginmon_mail_sources_v1240_test"
+// meta:type="test"
+// meta:version="1.240.0"
+// meta:owner="NFTBan Project / Antonios Voulvoulis"
+// meta:description="v1.240 mail coverage (owner GO 2026-12-05, design V1240_MAIL_COVERAGE_DESIGN rows 1-3, 5-11, §7). Drives the REAL scanMailSources / runCleanup / processJournalEntry / processLine with systemctl and doveconf replaced by in-memory stubs. Asserts: Dovecot's log settings decide the source (syslog+mail/auth/authpriv = journal; dedicated file = file watcher with source dovecot_file; shared syslog file, /dev/stderr, another facility, unreadable file = NOT_READ with the reason; doveconf failure = journal default + config_unreadable) and the scoring source (PAM-only exactly when the summary is not readable); running/stopped/unknown are reported separately from the source; a Dovecot that appears after Start is picked up by the runCleanup re-scan without a restart and a watched path is never watched twice; Sendmail is named only for a running sendmail.service whose /usr/sbin/sendmail resolves to Sendmail itself; module path from score 0: dedicated file 1/2/3 failures = 15/30/45 + one ban, PAM journal lines 0 points meanwhile; /dev/stderr case: PAM lines 15 each, ban at the 3rd. In-memory unit test, documentation-range addresses (RFC 5737), temp files only, no traffic, no firewall change: the ban is the module's EventBan on an in-process bus."
+// meta:inventory.files="internal/loginmon/mailsources.go,internal/loginmon/module.go"
+// meta:inventory.binaries=""
+// meta:inventory.env_vars=""
+// meta:inventory.config_files=""
+// meta:inventory.systemd_units=""
+// meta:inventory.network=""
+// meta:inventory.privileges="none"
+// =============================================================================
+package loginmon
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/itcmsgr/nftban/internal/loginmon/detector"
+)
+
+// mailStub replaces systemctl and doveconf for one test (concurrency-safe: runCleanup reads it).
+type mailStub struct {
+	mu     sync.Mutex
+	units  map[string]string // unit -> running|stopped|unknown; absent = not installed
+	cfg    dovecotLogConfig
+	cfgErr error
+	pfFile string
+}
+
+func (s *mailStub) set(f func(*mailStub)) { s.mu.Lock(); f(s); s.mu.Unlock() }
+
+func installMailStub(t *testing.T) *mailStub {
+	t.Helper()
+	s := &mailStub{units: map[string]string{}, cfg: dovecotLogConfig{LogPath: "syslog", SyslogFacility: "mail"}}
+	oldProbe, oldCfg, oldPf, oldSm, oldIv := mailUnitProbe, dovecotConfigQuery, postfixMaillogQuery, sendmailBinary, mailRescanInterval
+	mailUnitProbe = func(name string) (bool, string) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		r, ok := s.units[name]
+		return ok, r
+	}
+	dovecotConfigQuery = func() (dovecotLogConfig, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.cfg, s.cfgErr
+	}
+	postfixMaillogQuery = func() (string, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.pfFile, nil
+	}
+	sendmailBinary = filepath.Join(t.TempDir(), "no-sendmail")
+	t.Cleanup(func() {
+		mailUnitProbe, dovecotConfigQuery, postfixMaillogQuery, sendmailBinary, mailRescanInterval = oldProbe, oldCfg, oldPf, oldSm, oldIv
+	})
+	return s
+}
+
+func mailSource(m *Module, svc string) (MailSource, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	s, ok := m.mailSources[svc]
+	return s, ok
+}
+
+func watched(m *Module, p string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.watchedPaths[p]
+}
+
+func cancelledCtx() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return ctx
+}
+
+func TestDecideDovecotSource_FromDovecotSettings(t *testing.T) {
+	dir := t.TempDir()
+	own := filepath.Join(dir, "dovecot.log")
+	if err := os.WriteFile(own, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	openOK := openForRead
+	denied := func(string) error { return fs.ErrPermission }
+	cases := []struct {
+		name    string
+		c       dovecotLogConfig
+		err     error
+		open    func(string) error
+		want    MailSource
+		pamOnly bool
+	}{
+		{"row1 syslog mail", dovecotLogConfig{"syslog", "", "mail"}, nil, openOK, MailSource{Source: MailSourceJournal, State: MailStateActive}, false},
+		{"row1 syslog authpriv", dovecotLogConfig{"syslog", "", "authpriv"}, nil, openOK, MailSource{Source: MailSourceJournal, State: MailStateActive}, false},
+		{"row1 empty settings = default", dovecotLogConfig{}, nil, openOK, MailSource{Source: MailSourceJournal, State: MailStateActive}, false},
+		{"row2 log_path dedicated file", dovecotLogConfig{own, "", "mail"}, nil, openOK, MailSource{Source: MailSourceFile, State: MailStateActive, File: own}, false},
+		{"row2 info_log_path wins", dovecotLogConfig{"syslog", own, "mail"}, nil, openOK, MailSource{Source: MailSourceFile, State: MailStateActive, File: own}, false},
+		{"row2 file not created yet", dovecotLogConfig{filepath.Join(dir, "later.log"), "", ""}, nil, openOK, MailSource{Source: MailSourceFile, State: MailStateMissing, Reason: MailReasonNotCreated, File: filepath.Join(dir, "later.log")}, true},
+		{"row2 file unreadable", dovecotLogConfig{own, "", ""}, nil, denied, MailSource{State: MailStateNotRead, Reason: MailReasonUnreadable, File: own}, true},
+		{"row3 shared syslog file", dovecotLogConfig{"/var/log/maillog", "", "mail"}, nil, openOK, MailSource{State: MailStateNotRead, Reason: MailReasonSharedFile, File: "/var/log/maillog"}, true},
+		{"row4 /dev/stderr", dovecotLogConfig{"/dev/stderr", "", "mail"}, nil, openOK, MailSource{State: MailStateNotRead, Reason: MailReasonStderr, File: "/dev/stderr"}, true},
+		{"row4 facility local0", dovecotLogConfig{"syslog", "", "local0"}, nil, openOK, MailSource{State: MailStateNotRead, Reason: MailReasonFacility, File: "syslog_facility=local0"}, true},
+		{"doveconf failed", dovecotLogConfig{}, errors.New("doveconf: exit 89"), openOK, MailSource{Source: MailSourceJournal, State: MailStateActive, Reason: MailReasonConfigFailed}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, pamOnly := decideDovecotSource(c.c, c.err, c.open)
+			if got != c.want || pamOnly != c.pamOnly {
+				t.Fatalf("got %+v pamOnly=%v, want %+v pamOnly=%v", got, pamOnly, c.want, c.pamOnly)
+			}
+		})
+	}
+}
+
+func TestUnitRunningState(t *testing.T) {
+	for in, want := range map[string]string{"active": MailRunning, "reloading": MailRunning, "inactive": MailStopped,
+		"failed": MailStopped, "activating": MailUnknown, "": MailUnknown} {
+		if got := unitRunningState(in); got != want {
+			t.Fatalf("%q -> %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestIsRealSendmail(t *testing.T) {
+	dir := t.TempDir()
+	mk := func(target string) string {
+		tp := filepath.Join(dir, target)
+		_ = os.MkdirAll(filepath.Dir(tp), 0o755)
+		if err := os.WriteFile(tp, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		l := filepath.Join(dir, "link-"+filepath.Base(filepath.Dir(tp))+"-"+filepath.Base(tp))
+		if err := os.Symlink(tp, l); err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	for target, want := range map[string]bool{
+		"sbin/sendmail.sendmail": true,  // EL alternatives, Sendmail
+		"sm.bin/sendmail":        true,  // Debian sendmail-bin
+		"sbin/sendmail.postfix":  false, // EL alternatives, Postfix
+		"sbin/exim4":             false, // Debian Exim
+		"sbin/exim":              false, // DirectAdmin Exim
+	} {
+		if got := isRealSendmail(mk(target)); got != want {
+			t.Fatalf("%s: %v, want %v", target, got, want)
+		}
+	}
+	plain := filepath.Join(dir, "sendmail") // Debian Postfix ships a regular file
+	_ = os.WriteFile(plain, nil, 0o755)
+	if isRealSendmail(plain) || isRealSendmail(filepath.Join(dir, "absent")) {
+		t.Fatal("a regular sendmail file or a missing path counted as Sendmail")
+	}
+}
+
+// Row 2 at module level: a dedicated Dovecot file gets a watcher, the summary in it scores
+// 15 per failure, and the PAM line in the journal adds 0 points meanwhile.
+func TestScanMailSources_DedicatedFile_CountsOnceAndBans(t *testing.T) {
+	st := installMailStub(t)
+	own := filepath.Join(t.TempDir(), "dovecot.log")
+	if err := os.WriteFile(own, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st.set(func(s *mailStub) {
+		s.units["dovecot"] = MailRunning
+		s.cfg = dovecotLogConfig{LogPath: own, SyslogFacility: "mail"}
+	})
+	m, bl := attrModule(t)
+	m.scanMailSources(cancelledCtx())
+
+	got, ok := mailSource(m, "dovecot")
+	if !ok || got != (MailSource{Source: MailSourceFile, File: own, State: MailStateActive, Running: MailRunning}) {
+		t.Fatalf("dovecot source %+v, want the dedicated file, running", got)
+	}
+	if !watched(m, own) {
+		t.Fatal("no file watcher for the dedicated Dovecot file")
+	}
+	const ip = "203.0.113.41"
+	pamTrust := map[string]string{"_UID": "0", "_EXE": "/usr/libexec/dovecot/auth", "_SYSTEMD_UNIT": "dovecot.service"}
+	pam := "pam_unix(dovecot:auth): authentication failure; logname= uid=0 euid=0 tty=dovecot ruser=u1 rhost=" + ip + "  user=u1"
+	sum := "Dec 05 20:51:43 imap-login: Info: Disconnected (auth failed, 1 attempts in 2 secs): user=<u1>, method=PLAIN, rip=" + ip + ", lip=192.0.2.1, session=<x>"
+	score := func() int32 { s, _ := m.scorer.GetIPState(netip.MustParseAddr(ip)); return s.Score }
+	for i, want := range []int32{15, 30, 45} {
+		feedJournal(m, jentry(t, "auth", pam, pamTrust))
+		if score() != want-15 {
+			t.Fatalf("failure %d: the PAM line changed the score to %d (want %d)", i+1, score(), want-15)
+		}
+		feedFile(m, detector.SourceDovecotFile, sum)
+		if score() != want {
+			t.Fatalf("failure %d: score %d, want %d", i+1, score(), want)
+		}
+		if i < 2 {
+			time.Sleep(20 * time.Millisecond)
+			if bl.count(ip) != 0 {
+				t.Fatalf("banned after %d failures", i+1)
+			}
+		}
+	}
+	if waitBan(bl, ip, 2*time.Second) != 1 {
+		t.Fatalf("3 failures did not ban %s exactly once (bans=%d)", ip, bl.count(ip))
+	}
+}
+
+// Row 4 (/dev/stderr, facility 3 not read): the PAM line is the only source and counts once.
+func TestScanMailSources_Stderr_PamOnlyCountsOnce(t *testing.T) {
+	st := installMailStub(t)
+	st.set(func(s *mailStub) {
+		s.units["dovecot"] = MailRunning
+		s.cfg = dovecotLogConfig{LogPath: "/dev/stderr", SyslogFacility: "mail"}
+	})
+	m, bl := attrModule(t)
+	m.scanMailSources(cancelledCtx())
+	got, _ := mailSource(m, "dovecot")
+	if got.State != MailStateNotRead || got.Reason != MailReasonStderr || got.Running != MailRunning {
+		t.Fatalf("stderr source %+v, want NOT_READ/stderr/running", got)
+	}
+	const ip = "203.0.113.42"
+	pamTrust := map[string]string{"_UID": "0", "_EXE": "/usr/libexec/dovecot/auth", "_SYSTEMD_UNIT": "dovecot.service"}
+	pam := "pam_unix(dovecot:auth): authentication failure; logname= uid=0 euid=0 tty=dovecot ruser=u1 rhost=" + ip + "  user=u1"
+	for i, want := range []int32{15, 30, 45} {
+		feedJournal(m, jentry(t, "auth", pam, pamTrust))
+		s, _ := m.scorer.GetIPState(netip.MustParseAddr(ip))
+		if s.Score != want {
+			t.Fatalf("PAM failure %d: score %d, want %d", i+1, s.Score, want)
+		}
+	}
+	if waitBan(bl, ip, 2*time.Second) != 1 {
+		t.Fatalf("3 PAM failures did not ban %s exactly once", ip)
+	}
+	// Dovecot back on syslog: the next scan switches the PAM line back to 0 points.
+	st.set(func(s *mailStub) { s.cfg = dovecotLogConfig{LogPath: "syslog", SyslogFacility: "mail"} })
+	m.scanMailSources(cancelledCtx())
+	if r := m.registry.DetectFrom(detector.SourceJournal, []byte("auth: "+pam)); r.Verdict.ScoreDelta != 0 {
+		t.Fatalf("after the switch to syslog the PAM line scores %d, want 0", r.Verdict.ScoreDelta)
+	}
+}
+
+// Rows 7/8: running state is reported separately from the source.
+func TestScanMailSources_RunningStoppedUnknown(t *testing.T) {
+	for _, run := range []string{MailRunning, MailStopped, MailUnknown} {
+		st := installMailStub(t)
+		st.set(func(s *mailStub) { s.units["dovecot"] = run })
+		m := newTestModule()
+		m.scanMailSources(cancelledCtx())
+		got, ok := mailSource(m, "dovecot")
+		if !ok || got.Running != run || got.Source != MailSourceJournal || got.State != MailStateActive {
+			t.Fatalf("%s: %+v", run, got)
+		}
+	}
+	// Not installed: no entry, and nothing named.
+	installMailStub(t)
+	m := newTestModule()
+	m.scanMailSources(cancelledCtx())
+	if _, ok := mailSource(m, "dovecot"); ok {
+		t.Fatal("a Dovecot that is not installed is reported")
+	}
+}
+
+// Row 9: Dovecot installed and started after nftband is picked up by the runCleanup
+// re-scan, with its dedicated file watched once, without a restart.
+func TestRunCleanup_RescanPicksUpLateDovecot(t *testing.T) {
+	st := installMailStub(t)
+	mailRescanInterval = 10 * time.Millisecond
+	own := filepath.Join(t.TempDir(), "dovecot.log")
+	if err := os.WriteFile(own, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := newTestModule()
+	ctx, cancel := context.WithCancel(context.Background())
+	m.startFileWatchers(cancelledCtx()) // Start-time scan: no Dovecot yet
+	if _, ok := mailSource(m, "dovecot"); ok {
+		t.Fatal("dovecot reported before it exists")
+	}
+	done := make(chan struct{})
+	go func() { m.runCleanup(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	st.set(func(s *mailStub) {
+		s.units["dovecot"] = MailRunning
+		s.cfg = dovecotLogConfig{LogPath: own}
+	})
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if got, ok := mailSource(m, "dovecot"); ok && got.State == MailStateActive && got.File == own && got.Running == MailRunning {
+			break
+		}
+		if time.Now().After(deadline) {
+			got, _ := mailSource(m, "dovecot")
+			t.Fatalf("re-scan did not pick up the late Dovecot: %+v", got)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !watched(m, own) {
+		t.Fatal("late Dovecot file has no watcher")
+	}
+	m.mu.RLock()
+	n := len(m.watchedPaths)
+	m.mu.RUnlock()
+	time.Sleep(50 * time.Millisecond) // several more re-scans
+	m.mu.RLock()
+	n2 := len(m.watchedPaths)
+	m.mu.RUnlock()
+	if n2 != n {
+		t.Fatalf("re-scans added watchers: %d -> %d", n, n2)
+	}
+	// Stopping Dovecot is seen on the next scan too.
+	st.set(func(s *mailStub) { s.units["dovecot"] = MailStopped })
+	deadline = time.Now().Add(2 * time.Second)
+	for {
+		if got, _ := mailSource(m, "dovecot"); got.Running == MailStopped {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("re-scan did not see Dovecot stop")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// Row 10: Sendmail only when sendmail.service runs AND /usr/sbin/sendmail is Sendmail.
+func TestScanMailSources_SendmailOnlyWhenRealAndRunning(t *testing.T) {
+	dir := t.TempDir()
+	link := func(target string) string {
+		tp := filepath.Join(dir, target)
+		_ = os.WriteFile(tp, nil, 0o755)
+		l := filepath.Join(dir, "sendmail-"+target)
+		_ = os.Symlink(tp, l)
+		return l
+	}
+	smReal, compat := link("sendmail.sendmail"), link("sendmail.postfix")
+	for _, c := range []struct {
+		bin, state string
+		want       bool
+	}{
+		{smReal, MailRunning, true},
+		{smReal, MailStopped, false},
+		{compat, MailRunning, false},
+		{smReal, "", false}, // no sendmail.service
+	} {
+		st := installMailStub(t)
+		sendmailBinary = c.bin
+		if c.state != "" {
+			st.set(func(s *mailStub) { s.units["sendmail"] = c.state })
+		}
+		m := newTestModule()
+		m.scanMailSources(cancelledCtx())
+		got, ok := mailSource(m, "sendmail")
+		if ok != c.want || (ok && (got.State != MailStateNotMonitored || got.Running != MailRunning)) {
+			t.Fatalf("bin=%s state=%q: entry=%v %+v, want %v", filepath.Base(c.bin), c.state, ok, got, c.want)
+		}
+	}
+}
+
+// Row 5: Postfix with its own postlog file keeps its file source and gains a running state.
+func TestScanMailSources_PostfixOwnFileRunning(t *testing.T) {
+	st := installMailStub(t)
+	pf := filepath.Join(t.TempDir(), "postfix.log")
+	_ = os.WriteFile(pf, nil, 0o600)
+	st.set(func(s *mailStub) { s.units["postfix"] = MailRunning; s.pfFile = pf })
+	m := newTestModule()
+	m.scanMailSources(cancelledCtx())
+	got, _ := mailSource(m, "postfix")
+	if got != (MailSource{Source: MailSourceFile, File: pf, State: MailStateActive, Running: MailRunning}) || !watched(m, pf) {
+		t.Fatalf("postfix %+v watched=%v", got, watched(m, pf))
+	}
+}
