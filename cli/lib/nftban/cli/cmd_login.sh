@@ -219,6 +219,9 @@ nftban_login_cmd_status() {
         else
             echo "Active Mode: Unavailable (nftband did not answer)"
         fi
+        # v1.239.2 (owner 2026-12-05): internal/loginmon/module.go Start runs the same journal
+        # watcher and file watchers for every LOGIN_MODE; the mode is a label only.
+        echo "  Every mode reads the same sources (SSH from the systemd journal); the mode does not change what is detected or banned."
         _nftban_login_mode_sources_lines "$_lm_active"
     fi
 
@@ -260,7 +263,7 @@ _nftban_login_ban_rule_lines() {
     else
         rc=1
     fi
-    echo "Ban rule (nftband LoginMon, configured):"
+    echo "Configured ban rule (nftband LoginMon):"
     if [[ $rc -ne 0 ]]; then
         echo "  unknown — the LoginMon configuration files cannot be read by this user"
         return 0
@@ -1244,7 +1247,7 @@ nftban_login_cmd_mode() {
         echo "  File: $digest_file"
         echo "  Pending alerts: $digest_count"
         echo ""
-        echo "Usage: nftban login mode <realtime|digest|both>"
+        echo "Usage: nftban login alert-mode [realtime|digest|both]   (old name: nftban login mode)"
         return 0
     fi
 
@@ -1429,13 +1432,13 @@ nftban_login_cmd_help() {
     echo ""
 
     cat <<EOF
-NFTBan Login Alert - Monitor and Alert on System Logins
+NFTBan LoginMon — authentication monitoring and email alerts
 
 USAGE:
     nftban login <command> [options]
 
 COMMANDS:
-    status [--json]     Show login monitoring status and configuration
+    status [--json]     Show daemon status, log sources, active mode and configured ban rule
     stats [--json]      Show login statistics (for Prometheus/metrics)
     enable [TARGET]     Enable monitoring (ssh|su|sudo|console|all)
     disable [TARGET]    Disable monitoring (ssh|su|sudo|console|all)
@@ -1443,7 +1446,9 @@ COMMANDS:
     logs [N]            Show last N lines of logs (default: 50)
     test                Send a test alert email
     run                 Run the legacy shell login monitor in the foreground
-    mode [MODE]         Set email alert mode (realtime|digest|both)
+    alert-mode [MODE]   Show email delivery mode or set realtime, digest or both
+    mode [MODE]         Old name of alert-mode (email delivery only).
+                        For LoginMon detection and bans, see: nftban login status
     digest [ACTION]     Manage daily digest (status|send|clear)
     config [--json]     Show login monitoring configuration
     install [TARGET]    Install/provision login monitoring
@@ -1478,7 +1483,7 @@ MONITORED SERVICES (auto-detected):
     Panel:
       • DirectAdmin       - Control panel login failures
 
-BAN THRESHOLDS (as of v1.238):
+BAN THRESHOLDS:
     The loginmon module in nftband bans by SCORE, not by a per-service
     attempt count. Each detected failure adds a fixed number of points to
     the source IP; the score decays over time. Settings are read from
@@ -1504,8 +1509,10 @@ BAN THRESHOLDS (as of v1.238):
     /etc/nftban/conf.d/login/services.conf are NOT read by nftband. Some
     are read only by the legacy shell monitor ('nftban login run', run in
     the foreground; its systemd service was retired in v1.23.0).
-    LOGIN_MODE=classic selects the daemon's journal/log input, not the
-    shell monitor.
+    All LOGIN_MODE values use the same authentication sources. SSH is read
+    from the systemd journal. LoginMon does not consume Suricata EVE alerts.
+    In login status, Configured Mode comes from configuration files and
+    Active Mode comes from nftband. Unavailable means nftband did not answer.
 
 TARGETS:
     ssh                 SSH login monitoring
@@ -1519,7 +1526,7 @@ EXAMPLES:
     # Quick setup (one command - enables all monitoring)
     nftban login enable
 
-    # Check status (shows detected services)
+    # Which sources are monitored, and what score triggers a ban?
     nftban login status
 
     # Enable all monitoring types
@@ -1527,6 +1534,9 @@ EXAMPLES:
 
     # Disable login monitoring
     nftban login disable
+
+    # Check email delivery mode
+    nftban login alert-mode
 
     # Send test alert
     nftban login test
@@ -1623,7 +1633,7 @@ nftban_cmd_login() {
         run)
             nftban_login_cmd_run "${clean_args[@]}"
             ;;
-        mode)
+        alert-mode|mode)
             nftban_login_cmd_mode "${clean_args[@]}"
             ;;
         digest)

@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-05"
-# meta:description="v1.239.2 (owner 2026-12-05). Part A: NFTBAN_LOGIN_FAILED_THRESHOLD/WINDOW are read only by the legacy shell monitor (nftban login run); nftband bans on the score rule (THRESHOLD_TEMP_BAN, TEMP_BAN_DURATION, SCORE_DECAY_AMOUNT from the files LoginMon reads). Runs the REAL CLI entry `nftban login status` on a sandbox config tree: the Ban rule block shows the configured threshold (scorer.conf.local wins over scorer.conf), duration and decay, the example count, and the legacy keys are labelled as the email alert threshold of the legacy shell monitor; nftban_login_key_resolve follows the daemon's file order. Part B: cmd_update.sh _update_render_module_off_info renders the installer's INFO_PREEXISTING_MODULE_OFF line of THIS run only (lines before the run are ignored) in plain words with the reset-failed hint. Hermetic: sandbox dirs, fake systemctl/socat, no daemon, no root."
+# meta:description="v1.239.2 (owner 2026-12-05). Part C: `nftban login alert-mode` and the old name `nftban login mode` show and save the same email delivery mode; help marks mode as the old name and points detection to login status. Part A: NFTBAN_LOGIN_FAILED_THRESHOLD/WINDOW are read only by the legacy shell monitor (nftban login run); nftband bans on the score rule (THRESHOLD_TEMP_BAN, TEMP_BAN_DURATION, SCORE_DECAY_AMOUNT from the files LoginMon reads). Runs the REAL CLI entry `nftban login status` on a sandbox config tree: the Ban rule block shows the configured threshold (scorer.conf.local wins over scorer.conf), duration and decay, the example count, and the legacy keys are labelled as the email alert threshold of the legacy shell monitor; nftban_login_key_resolve follows the daemon's file order. Part B: cmd_update.sh _update_render_module_off_info renders the installer's INFO_PREEXISTING_MODULE_OFF line of THIS run only (lines before the run are ignored) in plain words with the reset-failed hint. Hermetic: sandbox dirs, fake systemctl/socat, no daemon, no root."
 # meta:input="cli/sbin/nftban,cli/lib/nftban/cli/cmd_login.sh,cli/lib/nftban/lib/module_authority.sh,cli/lib/nftban/cli/cmd_update.sh"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,jq,python3"
@@ -59,7 +59,7 @@ out=$(env -i PATH="$W/bin:/usr/bin:/bin" HOME="$W" \
       NFTBAN_LIB_DIR="$ROOT/cli/lib/nftban" NFTBAN_CONFIG_DIR="$W/etc" NFTBAN_LOG_DIR="$W/log" \
       NFTBAN_RUN_DIR="$W/run" NFTBAN_CACHE_DIR="$W/cache" NFTBAN_DATA_DIR="$W/data" \
       bash "$CLI" login status 2>&1)
-grep -q '^Ban rule (nftband LoginMon, configured):$' <<<"$out" && ok "A2 subject executed: Ban rule block present" || no "A2 Ban rule block missing" "$(head -c 300 <<<"$out")"
+grep -q '^Configured ban rule (nftband LoginMon):$' <<<"$out" && ok "A2 subject executed: Configured ban rule block present" || no "A2 Ban rule block missing" "$(head -c 300 <<<"$out")"
 grep -qF 'An IP is banned when its score reaches 30 points (THRESHOLD_TEMP_BAN); first ban: 15m.' <<<"$out" \
   && ok "A3 threshold 30 and first ban 15m shown" || no "A3 threshold line" "$(grep -m1 'score reaches' <<<"$out")"
 grep -qF 'the score drops by 5 points every 5 minutes.' <<<"$out" && ok "A4 decay shown" || no "A4 decay" "$(grep -m1 'drops by' <<<"$out")"
@@ -69,6 +69,23 @@ grep -qF "Email alert threshold (legacy shell monitor 'nftban login run' only; n
   && grep -qF '  10 attempts in 300 seconds' <<<"$out" \
   && ok "A6 legacy keys labelled as the legacy shell monitor's email alert threshold" || no "A6 legacy label" "$(grep -A2 -m1 'Email alert' <<<"$out")"
 grep -q '^Failed Attempts:' <<<"$out" && no "A7 old unlabelled 'Failed Attempts' block still printed" || ok "A7 old unlabelled block gone"
+grep -qF 'Every mode reads the same sources (SSH from the systemd journal); the mode does not change what is detected or banned.' <<<"$out" \
+  && ok "A8 status says every mode reads the same sources" || no "A8 same-sources sentence missing"
+
+echo "--- C. email delivery: alert-mode and the old name mode ---"
+cli() { env -i PATH="$W/bin:/usr/bin:/bin" HOME="$W" NFTBAN_LIB_DIR="$ROOT/cli/lib/nftban" NFTBAN_CONFIG_DIR="$W/etc" \
+        NFTBAN_LOG_DIR="$W/log" NFTBAN_RUN_DIR="$W/run" NFTBAN_CACHE_DIR="$W/cache" NFTBAN_DATA_DIR="$W/data" bash "$CLI" "$@" 2>&1; }
+a=$(cli login alert-mode); m=$(cli login mode)
+grep -q '^Current Mode: ' <<<"$a" && [[ "$a" == "$m" ]] && ok "C1 'login alert-mode' and 'login mode' (no argument) print the same email-mode page" \
+  || no "C1 alert-mode vs mode" "$(diff <(echo "$a") <(echo "$m") | head -5)"
+cli login alert-mode digest >/dev/null; c1=$(cli login alert-mode | grep '^Current Mode:')
+cli login mode realtime >/dev/null; c2=$(cli login alert-mode | grep '^Current Mode:')
+[[ "$c1" == "Current Mode: digest" && "$c2" == "Current Mode: realtime" ]] \
+  && ok "C2 'alert-mode digest' and the old 'mode realtime' both save the email mode" || no "C2 set" "after alert-mode digest: '$c1'; after mode realtime: '$c2'"
+h=$(cli login help)
+grep -qE '^ +alert-mode \[MODE\] +Show email delivery mode' <<<"$h" && grep -qF 'Old name of alert-mode (email delivery only).' <<<"$h" \
+  && grep -qF 'For LoginMon detection and bans, see: nftban login status' <<<"$h" \
+  && ok "C3 help lists alert-mode, marks mode as its old name and points detection to login status" || no "C3 help" "$(grep -nE 'alert-mode|mode \[MODE\]' <<<"$h")"
 
 echo "--- B. nftban update: the installer's module-off INFO, this run only ---"
 fn=$(awk '/^_update_render_module_off_info\(\) \{/,/^}/' "$ROOT/cli/lib/nftban/cli/cmd_update.sh")
