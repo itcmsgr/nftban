@@ -99,6 +99,8 @@ drive(){
     printf '%s\n' "$1" > "$w/etc/nftban.conf"
     {
         echo 'set -uo pipefail'
+        # CLI_IFS=1: the IFS the real CLI runs under (cmd_health.sh: IFS=$'\n\t').
+        [[ "${CLI_IFS:-0}" == 1 ]] && echo "IFS=\$'\\n\\t'"
         echo 'HEALTH_OK=0; HEALTH_WARNING=1; HEALTH_ERROR=2; HEALTH_CRITICAL=3; HEALTH_DISABLED=5; HEALTH_UNKNOWN=6'
         echo 'declare -A NFTBAN_HEALTH_RESULTS; declare -A NFTBAN_HEALTH_ISSUES'
         echo 'NFTBAN_HEALTH_ERRORS=(); NFTBAN_HEALTH_WARNINGS=()'
@@ -171,6 +173,38 @@ if [[ "$(res "$r")" == "0" && "$args" == *"SYSLOG_FACILITY=2 SYSLOG_FACILITY=4 S
       && "$args" == *"--since=-24h"* && "$args" == *"-n 1"* ]]; then
     ok "M9 Debian postfix@-.service matched; query bounded to 24h and LoginMon's facilities 2,4,10,11"
 else no "M9 query shape" "res=$(res "$r") args=$args"; fi
+
+echo "--- C. under the CLI's IFS (cmd_health.sh: IFS=\$'\\n\\t'; v1.239.0 RC R5: row never appeared) ---"
+grep -qxF "IFS=\$'\\n\\t'" "$ROOT/cli/lib/nftban/cli/cmd_health.sh" \
+    && ok "C0 cmd_health.sh still sets IFS=\$'\\n\\t' (this section mirrors it)" || no "C0 cmd_health.sh IFS changed: update this section"
+reset; export FAKE_UNITS="$PF"$'\n'"$DV" FAKE_MAIL="postfix.service"
+r=$(CLI_IFS=1 drive "$GO_ON")
+if [[ "$(res "$r")" == "1" && "$r" == *"cannot see dovecot"* && "$r" != *"cannot see postfix"* ]]; then
+    ok "C1 CLI IFS: the blind service (dovecot) is still found and named"
+else no "C1 CLI IFS: row missing or wrong" "$r"; fi
+[[ "$r" == *"dovecot (dovecot.service) is active"* && "$(wc -l <<<"$r")" -eq 1 ]] \
+    && ok "C2 CLI IFS: message on one line, units joined with spaces" || no "C2 CLI IFS: message split" "$r"
+reset; export FAKE_UNITS="$PF"$'\n'"$DV" FAKE_MAIL="postfix.service dovecot.service"
+r=$(CLI_IFS=1 drive "$GO_ON")
+[[ "$(res "$r")" == "0" ]] && ok "C3 CLI IFS: both visible -> OK row present" || no "C3 CLI IFS: OK row missing" "$r"
+
+# L: the REAL command (owner 2026-12-03). cli/sbin/nftban with its own set -Eeuo pipefail and
+# IFS; `health diagnostics` is the command that runs and renders the shell SYSTEM CHECKS (plain
+# `nftban health` is the Go-validator truth path). Fake systemctl/journalctl first on PATH
+# (nftband "active"), a temp NFTBAN_CONFIG_DIR with LoginMon enabled; nothing else is faked.
+echo "--- L. real command: nftban health diagnostics ---"
+LCFG="$WORK/lcfg"; mkdir -p "$LCFG"; printf 'NFTBAN_LOGIN_MONITOR_ENABLED="true"\n' > "$LCFG/nftban.conf"
+real_health(){ env PATH="$BIN:$PATH" NFTBAN_LIB_DIR="$ROOT/cli/lib/nftban" NFTBAN_CONFIG_DIR="$LCFG" \
+    FAKE_LOG="$WORK/l.args" timeout 300 bash "$ROOT/cli/sbin/nftban" health diagnostics 2>&1; }
+reset; export FAKE_UNITS="$PF"$'\n'"$DV" FAKE_MAIL="postfix.service"
+out="$(real_health)"; row="$(grep -m1 'Login Mail Journal' <<<"$out")"
+[[ "$row" == *WARNING* ]] && ok "L1 nftban health diagnostics: 'Login Mail Journal' row = WARNING (dovecot blind)" \
+    || no "L1 real command, WARNING case" "row='${row:-<absent>}'"
+reset; export FAKE_UNITS="$PF"$'\n'"$DV" FAKE_MAIL="postfix.service dovecot.service"
+out="$(real_health)"; row="$(grep -m1 'Login Mail Journal' <<<"$out")"
+[[ "$row" == *OK* && "$row" != *WARNING* ]] && ok "L2 nftban health diagnostics: 'Login Mail Journal' row = OK (both visible)" \
+    || no "L2 real command, OK case" "row='${row:-<absent>}'"
+reset
 
 echo "--- R. rendering and counting ---"
 if awk '/for check in binaries/,/esac/' "$HR" | grep -F 'loginmon_mail_journal' >/dev/null; then

@@ -131,6 +131,12 @@ type Module struct {
 	// watcher starvation, so this is the daemon-side observability foundation.
 	inputSources map[string]string
 
+	// v1.239.1 D3 (owner 2026-12-02 decision 3): which source LoginMon reads for each
+	// detected mail service, recorded where startFileWatchers decides it (until now only
+	// a journald line). Guarded by mu; surfaced via Status().Extra.MailSources so
+	// `nftban login status` can state a coverage limitation plainly.
+	mailSources map[string]MailSource
+
 	// BUG-15: central distro config loader (single source of truth for log paths)
 	// Loaded once at Init(); nil means loader unavailable (parser falls through
 	// to authoritative tool query, then hard-coded fallback list).
@@ -598,6 +604,27 @@ type LoginMonStatusExtra struct {
 	// byte-equivalent for existing readers when no input-state has been captured.
 	// Makes an enabled-but-starved detection source observable via daemon status.
 	InputSources map[string]string `json:"input_sources,omitempty"`
+
+	// v1.239.1 D3: per detected mail service (postfix/dovecot/exim), the source LoginMon
+	// reads. omitempty: absent on hosts without a detected mail service.
+	MailSources map[string]MailSource `json:"mail_sources,omitempty"`
+}
+
+// MailSource values, decided by startFileWatchers from facts the daemon holds.
+const (
+	MailSourceJournal = "journal"  // read from the systemd journal only
+	MailSourceFile    = "file"     // read from the service's own log file
+	MailStateActive   = "ACTIVE"   // the source above is read
+	MailStateNotUsed  = "NOT_USED" // File exists but is a shared syslog file: not read
+	MailStateDisabled = "DISABLED" // distro config says this source does not apply
+	MailStateMissing  = "MISSING"  // no log file resolved for a file-only source
+)
+
+// MailSource is what LoginMon reads for one mail service.
+type MailSource struct {
+	Source string `json:"source"`         // journal | file | "" (nothing read)
+	File   string `json:"file,omitempty"` // file read (file) or file NOT read (NOT_USED)
+	State  string `json:"state"`          // ACTIVE | NOT_USED | DISABLED | MISSING
 }
 
 // ToExtraInfo serializes the typed struct into the module.ExtraInfo
@@ -638,6 +665,9 @@ func (e LoginMonStatusExtra) ToExtraInfo() module.ExtraInfo {
 	// keeping the wire format byte-identical for existing readers at zero.
 	if len(e.InputSources) > 0 {
 		out["input_sources"] = e.InputSources
+	}
+	if len(e.MailSources) > 0 {
+		out["mail_sources"] = e.MailSources
 	}
 	return out
 }
@@ -682,44 +712,42 @@ func (m *Module) Status() module.Status {
 		}
 		extra.InputSources = src
 	}
+	if len(m.mailSources) > 0 {
+		ms := make(map[string]MailSource, len(m.mailSources))
+		for k, v := range m.mailSources {
+			ms[k] = v
+		}
+		extra.MailSources = ms
+	}
 	m.status.Extra = extra.ToExtraInfo()
 
 	return m.status
 }
 
+// loginmonConfigFiles is the ordered list of files LoginMon parses; the last definition of a key
+// wins. v1.239.1 §3d(d): the shell reader of LOGIN_MODE (cli/lib/nftban/lib/module_authority.sh
+// nftban_login_mode_resolve, used by `nftban modes`, `nftban login status` and the config schema)
+// reads the SAME list in the SAME order; TestLoginModePrecedence_SharedFixtures and
+// tests/login_mode_central_override_v1239_1_test.sh replay one fixture table through both.
+func loginmonConfigFiles(loginConfigDir, centralConfigDir string) []string {
+	return []string{
+		filepath.Join(loginConfigDir, "main.conf"),
+		filepath.Join(loginConfigDir, "scorer.conf"),       // scorer-specific settings
+		filepath.Join(loginConfigDir, "main.conf.local"),   // module overrides
+		filepath.Join(loginConfigDir, "scorer.conf.local"), // scorer overrides
+		// Central override (nftban.conf.local — highest priority; where `nftban config set` writes)
+		filepath.Join(centralConfigDir, "nftban.conf.local"),
+	}
+}
+
 // loadConfig loads configuration from files
 func (m *Module) loadConfig() error {
 	configDir, _, _, _ := getLoginmonPaths()
-
-	// Try to load main.conf
-	mainConfig := filepath.Join(configDir, "main.conf")
-	if data, err := os.ReadFile(mainConfig); err == nil {
-		m.parseShellConfig(string(data))
-	}
-
-	// Try to load scorer.conf (scorer-specific settings)
-	scorerConfig := filepath.Join(configDir, "scorer.conf")
-	if data, err := os.ReadFile(scorerConfig); err == nil {
-		m.parseShellConfig(string(data))
-	}
-
-	// Try to load main.conf.local for overrides
-	localConfig := filepath.Join(configDir, "main.conf.local")
-	if data, err := os.ReadFile(localConfig); err == nil {
-		m.parseShellConfig(string(data))
-	}
-
-	// Try to load scorer.conf.local for overrides
-	scorerLocalConfig := filepath.Join(configDir, "scorer.conf.local")
-	if data, err := os.ReadFile(scorerLocalConfig); err == nil {
-		m.parseShellConfig(string(data))
-	}
-
-	// Central override (nftban.conf.local — highest priority)
 	cfg := nftbanconf.MustLoad()
-	centralLocal := filepath.Join(cfg.ConfigDir, "nftban.conf.local")
-	if data, err := os.ReadFile(centralLocal); err == nil {
-		m.parseShellConfig(string(data))
+	for _, f := range loginmonConfigFiles(configDir, cfg.ConfigDir) {
+		if data, err := os.ReadFile(filepath.Clean(f)); err == nil { // #nosec G304 -- fixed config files from loginmonConfigFiles (login + central config dirs)
+			m.parseShellConfig(string(data))
+		}
 	}
 
 	// Rebuild scorer with loaded configuration
@@ -995,12 +1023,31 @@ func (m *Module) getServiceList() string {
 	return strings.Join(services, ",")
 }
 
+// suricataBinCandidates is the fixed search order for the Suricata executable. EL/EPEL
+// installs /usr/sbin/suricata; only /usr/bin was checked, so on Rocky 9/10 `auto` resolved
+// to classic while `nftban modes` said hybrid (v1.239.0 RC R1/R2). Same order as the shell
+// rule lib/suricata_binary.sh. A variable only so tests can point it elsewhere.
+var suricataBinCandidates = []string{DefaultSuricataBin, "/usr/sbin/suricata"}
+
+// findSuricataBinary returns the first executable candidate, then a PATH lookup.
+func findSuricataBinary() (string, bool) {
+	for _, p := range suricataBinCandidates {
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 {
+			return p, true
+		}
+	}
+	if p, err := exec.LookPath("suricata"); err == nil {
+		return p, true
+	}
+	return "", false
+}
+
 // checkSuricataAvailable checks if Suricata is available for login monitoring
 func (m *Module) checkSuricataAvailable() bool {
 	score := 0
 
-	// Check binary
-	if _, err := os.Stat(DefaultSuricataBin); err == nil {
+	// Check binary (v1.239.1 O3: /usr/bin, /usr/sbin, then PATH)
+	if _, ok := findSuricataBinary(); ok {
 		score++
 	}
 
@@ -1457,13 +1504,20 @@ func (m *Module) startFileWatchers(ctx context.Context) {
 	}
 
 	// === BUG-4: exim (its own mainlog = dedicated; a shared syslog file is not) ===
+	// v1.239.1 D3: each branch also records what is read (recordMailSource) for status.
 	if m.detectedServices["exim"] {
-		if p, na := m.resolveEximLogPath(); !na && p != "" {
-			if isSharedSyslogPath(p) {
-				log.Printf("[LOGINMON] exim: exim_log=%s state=NOT_USED reason=shared_syslog_file_no_provenance (exim via syslog is read from the journal)", p)
-			} else {
-				startWatcher("exim", detector.SourceEximMainlog, p)
-			}
+		p, na := m.resolveEximLogPath()
+		switch {
+		case na:
+			m.recordMailSource("exim", MailSource{State: MailStateDisabled})
+		case p == "":
+			m.recordMailSource("exim", MailSource{State: MailStateMissing})
+		case isSharedSyslogPath(p):
+			log.Printf("[LOGINMON] exim: exim_log=%s state=NOT_USED reason=shared_syslog_file_no_provenance (exim via syslog is read from the journal)", p)
+			m.recordMailSource("exim", MailSource{Source: MailSourceJournal, File: p, State: MailStateNotUsed})
+		default:
+			startWatcher("exim", detector.SourceEximMainlog, p)
+			m.recordMailSource("exim", MailSource{Source: MailSourceFile, File: p, State: MailStateActive})
 		}
 	}
 
@@ -1475,13 +1529,20 @@ func (m *Module) startFileWatchers(ctx context.Context) {
 		if p, err := queryPostfixMaillogPath(); err == nil && p != "" && !isSharedSyslogPath(p) && isRegularFile(p) {
 			log.Printf("[LOGINMON] postfix: maillog_file=%s resolved_by=authority(postconf -h maillog_file) source=postfix_file", p)
 			startWatcher("postfix", detector.SourcePostfixFile, p)
+			m.recordMailSource("postfix", MailSource{Source: MailSourceFile, File: p, State: MailStateActive})
 		} else if p, na := m.resolvePostfixLogPath(); !na && p != "" {
 			log.Printf("[LOGINMON] postfix: maillog=%s state=NOT_USED reason=shared_syslog_file_no_provenance (postfix is read from the journal, mail facility)", p)
+			m.recordMailSource("postfix", MailSource{Source: MailSourceJournal, File: p, State: MailStateNotUsed})
+		} else {
+			m.recordMailSource("postfix", MailSource{Source: MailSourceJournal, State: MailStateActive})
 		}
 	}
 	if m.detectedServices["dovecot"] {
 		if p, na := m.resolveDovecotLogPath(); !na && p != "" {
 			log.Printf("[LOGINMON] dovecot: dovecot_log=%s state=NOT_USED reason=shared_syslog_file_no_provenance (dovecot is read from the journal, mail/authpriv facility)", p)
+			m.recordMailSource("dovecot", MailSource{Source: MailSourceJournal, File: p, State: MailStateNotUsed})
+		} else {
+			m.recordMailSource("dovecot", MailSource{Source: MailSourceJournal, State: MailStateActive})
 		}
 	}
 
@@ -1609,6 +1670,16 @@ const (
 	inputStateWatcherDegraded = "WATCHER_DEGRADED"
 	inputStateWatcherDown     = "WATCHER_DOWN"
 )
+
+// recordMailSource stores what LoginMon reads for one mail service (v1.239.1 D3).
+func (m *Module) recordMailSource(service string, s MailSource) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.mailSources == nil {
+		m.mailSources = make(map[string]MailSource)
+	}
+	m.mailSources[service] = s
+}
 
 // recordInputState stores the input-state of a detection source (v1.182
 // HEALTH-NO-INPUT-AXIS). Surfaced via Status().Extra.InputSources so an

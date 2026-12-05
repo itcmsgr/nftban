@@ -33,6 +33,7 @@ echo "  candidate: $CAND"
 #     etc/nftban/**/*.conf                      minus *.default *.example *.local
 #     etc/nftban/conf.d/**/*.{yaml,yml}         minus the same
 #     etc/sysctl.d/90-nftban.conf
+#     etc/needrestart/conf.d/nftban.conf
 # We apply the SAME predicate to the SOURCE trees that packaging stages from, so
 # the gate cannot drift from packaging by carrying its own path list.
 # ⛔ If packaging's predicate changes, this must change with it — the parity
@@ -68,6 +69,7 @@ conffile_sources() { # $1=ref -> source paths, sorted
         #       See packaging/build_nftban.sh, which excludes the same path from
         #       the generated DEBIAN/conffiles and ships it as a plain %attr file.
         $0 == "install/sysctl/90-nftban.conf" { print; next }
+        $0 == "install/needrestart/nftban.conf" { print; next }
     ' | grep -vE '\.(default|example|local)$' | LC_ALL=C sort -u
 }
 

@@ -49,7 +49,10 @@ printf '#!/bin/sh\nexit 0\n' > "$W/custom/suri";    chmod +x "$W/custom/suri"
 # prints: "<public rc> <private rc> <selected>"
 probe() {
     local p="$1" b="$2"
-    local -a envv=(PATH="$p" HOME="$W" NFTBAN_LOG_DIR="$W/log" NFTBAN_LIB_DIR="$LIBDIR" NFTBAN_CONFIG_DIR="$W/etc")
+    # v1.239.1: the fixed candidates (/usr/bin, /usr/sbin) point nowhere here, so a Suricata
+    # installed on the test host never leaks in; the PATH search under test is unchanged.
+    local -a envv=(PATH="$p" HOME="$W" NFTBAN_LOG_DIR="$W/log" NFTBAN_LIB_DIR="$LIBDIR" NFTBAN_CONFIG_DIR="$W/etc"
+                   _NFTBAN_SURICATA_CANDIDATES="$W/no-usr-bin/suricata $W/no-usr-sbin/suricata")
     [[ "$b" != "-" ]] && envv+=(PORTSCAN_SURICATA_BINARY="$b")
     env -i "${envv[@]}" bash -c '
         source "$1" >/dev/null 2>&1 || { echo SOURCE_FAILED_PS; exit 9; }

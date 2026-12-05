@@ -820,6 +820,11 @@ nftban_health_check_login_monitor_ipc() {
 # exim is NOT probed: LoginMon reads exim from its own mainlog file unless that
 # path is a shared syslog file, and that resolution lives in the Go module only.
 nftban_health_check_loginmon_mail_journal() {
+    # cmd_health.sh sets IFS=$'\n\t'. Under it `read -r u _` took the whole
+    # space-separated systemctl line, no unit matched and the row never appeared
+    # (v1.239.0 RC R5); "${x[*]}" also joined with newlines. The read sets its own
+    # field separator and the joins use an explicit one, so the result is the same
+    # under the CLI's IFS and the default IFS (the shell's IFS is not changed).
     local key="loginmon_mail_journal" since="-24h" t=10
     local status=$HEALTH_OK
     local -a issues=()
@@ -835,7 +840,7 @@ nftban_health_check_loginmon_mail_journal() {
     fi
     local -a postfix_units=() dovecot_units=()
     local u
-    while read -r u _; do
+    while IFS=$' \t' read -r u _; do
         case "$u" in
             postfix.service|postfix@*.service) postfix_units+=("$u") ;;
             dovecot.service)                   dovecot_units+=("$u") ;;
@@ -882,7 +887,9 @@ nftban_health_check_loginmon_mail_journal() {
             issues+=("UNKNOWN: the journal query for $svc failed (exit code $rc); $svc visibility NOT checked.")
             unknown=true
         elif [[ -z "$out" ]]; then
-            issues+=("LoginMon cannot see $svc in the journal — mail login failures are not detected (check journald storage / $svc log_path). $svc (${su[*]}) is active but wrote no journal entry LoginMon reads in the last 24h. Check: journalctl${uargs} --since -24h -n 5")
+            local su_list=""
+            printf -v su_list '%s ' "${su[@]}"; su_list="${su_list% }"
+            issues+=("LoginMon cannot see $svc in the journal — mail login failures are not detected (check journald storage / $svc log_path). $svc (${su_list}) is active but wrote no journal entry LoginMon reads in the last 24h. Check: journalctl${uargs} --since -24h -n 5")
             status=$HEALTH_WARNING
         fi
     done
@@ -892,8 +899,10 @@ nftban_health_check_loginmon_mail_journal() {
     fi
     NFTBAN_HEALTH_RESULTS[$key]=$status
     if [[ ${#issues[@]} -gt 0 ]]; then
-        NFTBAN_HEALTH_ISSUES[$key]="${issues[*]}"
-        [[ $status -eq $HEALTH_WARNING ]] && NFTBAN_HEALTH_WARNINGS+=("LoginMon mail journal: ${issues[*]}")
+        local issues_text=""
+        printf -v issues_text '%s ' "${issues[@]}"; issues_text="${issues_text% }"
+        NFTBAN_HEALTH_ISSUES[$key]="$issues_text"
+        [[ $status -eq $HEALTH_WARNING ]] && NFTBAN_HEALTH_WARNINGS+=("LoginMon mail journal: $issues_text")
     fi
     return 0
 }

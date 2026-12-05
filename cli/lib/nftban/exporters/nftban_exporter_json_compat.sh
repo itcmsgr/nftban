@@ -435,12 +435,39 @@ _build_legacy_dynamic() {
     fi
 
     # nftables rules/packets (gap fill — not in stats.json)
-    local nft_rules=0 nft_pkt_v4=0 nft_pkt_v6=0
+    # v1.239.1 O2: rules counted from the kernel's rule objects (helpers module); total =
+    # every rule (same meaning as nftban_nft_rules_total), by_table.nftban = ip+ip6 nftban.
+    # Set elements: the same per-set counts the Prometheus loop uses (were literal 0 here;
+    # v1.239.0 RC R1: blacklist_ipv4 0 vs 624 in the kernel). Unknown → null, never 0.
+    local nft_rules=null nft_rules_nftban=null nft_pkt_v4=0 nft_pkt_v6=0
+    local se_bl4=null se_bl6=null se_wl4=null se_wl6=null
+    _compat_set_count() {
+        local s="$1" fam="ip" n=""
+        [[ "$s" == *_ipv6 ]] && fam="ip6"
+        if declare -f nftban_nft_count_set_cached >/dev/null 2>&1; then
+            n=$(nftban_nft_count_set_cached "$s" 2>/dev/null) || n=""
+        fi
+        if [[ ! "$n" =~ ^[0-9]+$ ]] && declare -f nftban_nft_count_set_elements >/dev/null 2>&1; then
+            n=$(nftban_nft_count_set_elements "$fam" nftban "$s" 2>/dev/null) || n=""
+        fi
+        [[ "$n" =~ ^[0-9]+$ ]] && printf '%s' "$n" || printf 'null'
+    }
     if command -v nft &>/dev/null; then
-        nft_rules=$(nft list table ${NFTBAN_TABLE_IPV4:-ip\ nftban} 2>/dev/null | grep -cE "^\s+(accept|drop|reject|return|jump|goto)") || nft_rules=0
+        local _rt _rn
+        if declare -f nftban_exporter_rule_counts >/dev/null 2>&1 \
+           && read -r _rt _rn < <(nftban_exporter_rule_counts) \
+           && [[ "$_rt" =~ ^[0-9]+$ && "$_rn" =~ ^[0-9]+$ ]]; then
+            nft_rules=$_rt; nft_rules_nftban=$_rn
+        fi
+        se_bl4=$(_compat_set_count blacklist_ipv4); se_bl6=$(_compat_set_count blacklist_ipv6)
+        se_wl4=$(_compat_set_count whitelist_ipv4); se_wl6=$(_compat_set_count whitelist_ipv6)
         nft_pkt_v4=$(nft -j list chain ${NFTBAN_TABLE_IPV4:-ip\ nftban} input 2>/dev/null | jq -r '[.nftables[]?.rule?.expr[]? | select(.counter) | .counter.packets] | add // 0' 2>/dev/null || echo "0")
         nft_pkt_v6=$(nft -j list chain ${NFTBAN_TABLE_IPV6:-ip6\ nftban} input6 2>/dev/null | jq -r '[.nftables[]?.rule?.expr[]? | select(.counter) | .counter.packets] | add // 0' 2>/dev/null || echo "0")
     fi
+    # A missing chain gives jq empty input: it prints nothing with rc 0, and the template
+    # below wrote `"packets_blocked_ipv4": ,` — invalid dynamic.json/combined.json.
+    [[ "$nft_pkt_v4" =~ ^[0-9]+$ ]] || nft_pkt_v4=null
+    [[ "$nft_pkt_v6" =~ ^[0-9]+$ ]] || nft_pkt_v6=null
 
     # --- Output legacy dynamic.json ---
     cat <<EOF
@@ -504,16 +531,16 @@ _build_legacy_dynamic() {
   "nftables_perf": {
     "apply_latency_ms": ${nftp_latency:-0},
     "apply_errors_total": ${nftp_errors:-0},
-    "rules_total": ${nft_rules:-0},
+    "rules_total": ${nft_rules},
     "rules_by_table": {
-      "nftban": ${nft_rules:-0}
+      "nftban": ${nft_rules_nftban}
     },
     "sets_total": ${fw_sets:-0},
     "set_elements": {
-      "blacklist_ipv4": 0,
-      "blacklist_ipv6": 0,
-      "whitelist_ipv4": 0,
-      "whitelist_ipv6": 0
+      "blacklist_ipv4": ${se_bl4},
+      "blacklist_ipv6": ${se_bl6},
+      "whitelist_ipv4": ${se_wl4},
+      "whitelist_ipv6": ${se_wl6}
     },
     "commands_total": ${nftp_commands:-0}
   },

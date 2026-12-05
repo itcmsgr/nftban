@@ -296,6 +296,15 @@ type FailedUnitFinding struct {
 	// OwnershipWhy explains a non-package attribution so an operator can act on a
 	// blocked install that names a unit not called nftban-*.
 	OwnershipWhy string
+
+	// ModuleSwitchKey / ModuleSwitchKnown / ModuleSwitchOn: v1.239.2 (owner 2026-12-05). For a
+	// unit that belongs to an OPTIONAL module with its own NFTBan switch (optionalModuleSwitches:
+	// DNS Tunnel, RBL), the switch as NFTBan's configuration resolves it. Known=false when the
+	// unit has no switch or the value cannot be read/parsed (then nothing changes: fail safe).
+	// The timer state alone is never used as the switch.
+	ModuleSwitchKey   string
+	ModuleSwitchKnown bool
+	ModuleSwitchOn    bool
 }
 
 // PayloadInventory describes which paths are considered known after
@@ -412,6 +421,10 @@ type FailedUnitPostInstall struct {
 	// non-fatal). Diagnostic only; the fatal/non-fatal decision is encoded
 	// by which result bucket the entry lands in.
 	Classification string
+
+	// ModuleSwitchKey names the NFTBan switch that was read for an
+	// INFO_PREEXISTING_MODULE_OFF entry (v1.239.2); empty otherwise.
+	ModuleSwitchKey string
 }
 
 // SystemdPayloadValidationResult is the structured outcome.
@@ -458,6 +471,14 @@ type SystemdPayloadValidationResult struct {
 	// FAILED-UNIT-POSTINSTALL-001. A cadence-oneshot whose re-run still fails
 	// (or was never re-verified) stays in FailedUnits (fatal) — no-mask.
 	FailedUnitsTransientRecovered []FailedUnitPostInstall
+
+	// FailedUnitsPreExistingModuleOff holds units of an OPTIONAL module that NFTBan's
+	// configuration has switched OFF and that were already failed BEFORE this install window.
+	// v1.239.2 (owner 2026-12-05, v1.239.1 RC lab2 nftban-tunnel.service): an old failure of a
+	// module nobody runs does not, by itself, justify DEGRADED. Surfaced as
+	// INFO_PREEXISTING_MODULE_OFF; does NOT fail FAILED-UNIT-POSTINSTALL-001; never reset-failed.
+	// A module switched ON, an unknown switch, or an in-window failure stays where it was.
+	FailedUnitsPreExistingModuleOff []FailedUnitPostInstall
 
 	// FailedUnitQueryError mirrors SystemdPayloadInputs.FailedUnitQueryError
 	// for the assertion-side detail message. When non-empty,
@@ -553,6 +574,14 @@ func ValidateInstalledSystemdPayload(in SystemdPayloadInputs) SystemdPayloadVali
 		preExisting := in.InstallWindowStartKnown &&
 			f.FailureTimeKnown &&
 			f.FailureTime.Before(in.InstallWindowStart)
+		// v1.239.2: an optional module switched OFF in NFTBan's configuration whose unit was
+		// already failed before this upgrade → INFO, non-fatal (see FailedUnitsPreExistingModuleOff).
+		if preExisting && f.ModuleSwitchKnown && !f.ModuleSwitchOn {
+			entry.Classification = "INFO_PREEXISTING_MODULE_OFF"
+			entry.ModuleSwitchKey = f.ModuleSwitchKey
+			res.FailedUnitsPreExistingModuleOff = append(res.FailedUnitsPreExistingModuleOff, entry)
+			continue
+		}
 		// General rule: pre-existing + clean live health = stale latch, recovered.
 		recovered := preExisting && in.LiveHealthKnown && in.LiveHealthClean
 		// v1.185.1: a stale-clearable oneshot processor (nftban-botscan.service,

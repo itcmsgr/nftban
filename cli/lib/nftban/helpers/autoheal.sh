@@ -227,6 +227,11 @@ if [ -r "$_ah_tmpf" ]; then
             if [ "$_ah_tmpf_rc" -eq 0 ]; then log_info "$_ah_tmpf_line"; else log_warn "$_ah_tmpf_line"; fi
         done <<< "$_ah_tmpf_out"
     fi
+    # v1.239.1 B2: a verified obsolete copy that could NOT be removed keeps masking the packaged
+    # rules at the next boot (RC R1: /run/nftban-writers missing, nftband did not start). That is
+    # a failed heal: the run ends non-zero below, so maintenance never logs "Auto-heal: OK".
+    # A preserved custom override (also rc 1) is a report, not a failed heal.
+    case "$_ah_tmpf_out" in *"NOT removed:"*) _ah_tmpf_failed=1 ;; esac
     unset _ah_tmpf_rc _ah_tmpf_out _ah_tmpf_line
 else
     log_warn "tmpfiles override check not found: $_ah_tmpf"
@@ -962,6 +967,10 @@ if echo "$HEALTH_OUTPUT" | grep -q "Overall Status:.*ERROR"; then
 else
     # OK or only warnings - both are fine
     HEALTH_STATUS="OK"
+fi
+if [ "${_ah_tmpf_failed:-0}" = "1" ]; then
+    log_warn "Obsolete /etc/tmpfiles.d/nftban.conf NOT removed: the next boot applies it instead of the packaged rules (see the TMPFILES-OVERRIDE lines above)"
+    HEALTH_STATUS="ERROR"
 fi
 
 # =============================================================================
