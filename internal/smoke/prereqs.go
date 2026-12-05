@@ -187,14 +187,16 @@ var moduleConfigs = map[string]moduleConfig{
 		"/etc/nftban/conf.d/botguard/main.conf.local",
 		"/etc/nftban/conf.d/botguard/main.conf",
 	}},
-	// module_health.go:271
-	"loginmon": {key: "NFTBAN_LOGIN_ALERT_ENABLED", paths: []string{
-		"/etc/nftban/conf.d/login_alert.conf.local",
-		"/etc/nftban/conf.d/login_alert.conf",
+	// module_health.go readLoginMonEnabled (v1.240: LOGIN_ENABLED, not the alert switch)
+	"loginmon": {key: "LOGIN_ENABLED", paths: []string{
+		"/etc/nftban/nftban.conf.local",
+		"/etc/nftban/conf.d/login/main.conf.local",
+		"/etc/nftban/conf.d/login/main.conf",
 	}},
-	"login": {key: "NFTBAN_LOGIN_ALERT_ENABLED", paths: []string{
-		"/etc/nftban/conf.d/login_alert.conf.local",
-		"/etc/nftban/conf.d/login_alert.conf",
+	"login": {key: "LOGIN_ENABLED", paths: []string{
+		"/etc/nftban/nftban.conf.local",
+		"/etc/nftban/conf.d/login/main.conf.local",
+		"/etc/nftban/conf.d/login/main.conf",
 	}},
 	"suricata": {key: "SURICATA_ENABLED", paths: []string{
 		"/etc/nftban/conf.d/suricata/main.conf.local",
