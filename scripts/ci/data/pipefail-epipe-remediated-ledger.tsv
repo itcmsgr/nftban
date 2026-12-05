@@ -82,6 +82,7 @@ product	cli/lib/nftban/core/nftban_firewall_conflicts.sh	fb2896e195b3ed48	1	grep
 product	cli/lib/nftban/core/nftban_health_checks_services.sh	dd9432502d01d4fc	1	head	E	n/a	UNVERIFIED	fn=nftban_health_check_services; needs a producer-size probe on a representative host
 product	cli/lib/nftban/core/nftban_stats_format.sh	162852f14b3de3d3	1	head	E	n/a	UNVERIFIED	fn=nftban_stats_generate_dashboard; needs a producer-size probe on a representative host
 product	cli/lib/nftban/core/nftban_sync.sh	dd7eb2cc39e98694	1	grep-q	B	n/a	UNVERIFIED	-
+product	cli/lib/nftban/core/nftban_watchdog_checks.sh	c54c141cc9af3d42	2	head	E	n/a	UNVERIFIED	fn=nftban_watchdog_get_top_mem; needs a producer-size probe on a representative host; REMEDIATED v1.240 (#1616: top-memory list built from one /proc walk in shell, no head pipe)
 product	cli/lib/nftban/core/nftban_watchdog_checks.sh	ecc8b5efe8e0225a	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/exporters/nftban_unified_exporter_export.sh	1201d7cd3fe37b48	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
 product	cli/lib/nftban/exporters/nftban_unified_exporter_export.sh	1a9ce87942441fd4	1	grep-q	E	n/a	UNVERIFIED	fn=export_zabbix; needs a producer-size probe on a representative host
