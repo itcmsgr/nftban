@@ -71,7 +71,7 @@ func optionalModuleSwitchState(unit string) (key string, on, known bool) {
 // lastShellValue returns the last KEY=value in a shell-style config file (comments skipped,
 // surrounding quotes removed). A missing file is ("", false, nil); an unreadable one is an error.
 func lastShellValue(path, key string) (string, bool, error) {
-	fh, err := os.Open(path) // #nosec G304 -- fixed NFTBan configuration paths (optionalModuleSwitches)
+	fh, err := os.Open(filepath.Clean(path)) // #nosec G304 -- fixed NFTBan configuration paths (optionalModuleSwitches)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", false, nil
