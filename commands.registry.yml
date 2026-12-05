@@ -2611,7 +2611,7 @@ zabbix:
     - "nftban zabbix push"
     - "nftban zabbix push --dry-run"
     - "nftban zabbix reload"
-    - "nftban zabbix discovery"
+    - "nftban zabbix discover"
     - "nftban zabbix template --version 7.0"
     - "nftban zabbix config"
   subcommands:
@@ -2651,21 +2651,21 @@ zabbix:
       description: "Re-read config and push metrics"
     template:
       mutates: false
-      description: "Export Zabbix template (5.x/6.x/7.x)"
+      description: "Export the Zabbix 7.x template (only 7.x ships)"
       options:
         --format:
           type: enum
-          values: [xml, yaml]
-          default: xml
+          values: [yaml]
+          default: yaml
           description: "Output format"
         --version:
           type: string
-          default: "5.0"
-          description: "Zabbix version (5.0/6.0/7.0)"
+          default: "7.0"
+          description: "Zabbix version (7.0/7.2)"
         --output: {type: string, description: "Output file path"}
-    discovery:
+    discover:
       mutates: false
-      description: "Trigger LLD discovery data send"
+      description: "Print LLD discovery JSON (not sent by push)"
       arguments:
         type:
           type: enum
@@ -2674,7 +2674,7 @@ zabbix:
           default: all
     targets:
       mutates: conditional
-      description: "Manage multiple Zabbix targets"
+      description: "Manage stored Zabbix targets (additional targets are stored, not sent, as of v1.240)"
       subcommands:
         list:
           mutates: false
