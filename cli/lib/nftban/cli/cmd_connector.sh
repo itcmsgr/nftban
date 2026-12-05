@@ -498,8 +498,8 @@ _cmd_connector_disable() {
 # =============================================================================
 # v1.240 BUG-CONNECTOR-TEST-RUNS-AS-ROOT-NOT-EXPORTER: `connector test` ran its checks as the
 # caller (normally root) and passed for files the exporter cannot use: the unified exporter runs as
-# the nftban service account (nftban-unified-exporter.service User=nftban). Run as root, the check
-# runs as nftban; otherwise as the caller, and the output says so.
+# the nftban service account (nftban-unified-exporter.service User=nftban). When the CLI process is
+# uid 0 the check switches to nftban with runuser; otherwise it runs as the caller and says so.
 # Args: test-operator (-r|-w) path. Returns the test result.
 _connector_test_as_exporter() {
     if [[ $EUID -eq 0 ]] && id -u nftban >/dev/null 2>&1 && command -v runuser >/dev/null 2>&1; then
@@ -513,7 +513,7 @@ _connector_exporter_identity() {
     if [[ $EUID -eq 0 ]] && id -u nftban >/dev/null 2>&1 && command -v runuser >/dev/null 2>&1; then
         echo "nftban (the exporter account)"
     else
-        echo "$(id -un 2>/dev/null || echo "uid $EUID") (not the exporter account; run as root to check as nftban)"
+        echo "$(id -un 2>/dev/null || echo "uid $EUID") (not the exporter account nftban; the result may differ for the exporter)"
     fi
 }
 
