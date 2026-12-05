@@ -214,7 +214,7 @@ zabbix_export:
         - uuid: d3132fbbb12e491998cdc1ea0c398fe1
           name: 'NFTBan: Memory RSS'
           type: TRAP
-          key: nftban.memory.rss.bytes
+          key: nftban.proc.rss.bytes
           value_type: UNSIGNED
           units: B
           description: 'Daemon memory usage (RSS)'
@@ -227,7 +227,7 @@ zabbix_export:
         - uuid: 0c2af91a438c468db9678f053df3e0af
           name: 'NFTBan: Goroutines'
           type: TRAP
-          key: nftban.goroutines
+          key: nftban.runtime.goroutines
           value_type: UNSIGNED
           description: 'Active goroutines'
         - uuid: 19fbf4513ab44aea84bf45c3b7757977
@@ -254,7 +254,7 @@ zabbix_export:
         - uuid: 82c385c3a6284477b9c15aa797190864
           name: 'NFTBan: nftables rules'
           type: TRAP
-          key: nftban.nftables.rules.total
+          key: nftban.nft.rules.total
           value_type: UNSIGNED
           description: 'Total firewall rules'
         - uuid: a3f1c9d2e4b54a6c8d7e9f0a1b2c3d41
@@ -705,7 +705,7 @@ zabbix_export:
         - uuid: 3d545af23940428983a93a972d69ad49
           name: 'NFTBan: Conntrack entries'
           type: TRAP
-          key: nftban.conntrack.entries
+          key: nftban.conntrack.used
           value_type: UNSIGNED
           description: 'Current number of tracked connections'
         - uuid: 73e2ef1411844dfa99af508889088651

@@ -123,8 +123,8 @@ conf e-kafka 'CONNECTOR_NAME="e-kafka"' 'CONNECTOR_TYPE="kafka"' 'CONNECTOR_ENAB
 conf f-syslog 'CONNECTOR_NAME="f-syslog"' 'CONNECTOR_TYPE="syslog"' 'CONNECTOR_ENABLED="true"'
 conf g-file 'CONNECTOR_NAME="g-file"' 'CONNECTOR_TYPE="file"' 'CONNECTOR_ENABLED="true"' "CONNECTOR_FILE_PATH=\"$W/log/out.json\""
 out=$(PATH="/usr/bin:/bin" run)
-if command -v kafkacat >/dev/null 2>&1; then echo "  - kafkacat installed here; missing-tool case not exercised"
-else [[ "$out" == *"kafkacat is not installed"* && "$out" == *"R kafka 0/1"* ]] && ok "Kafka without kafkacat reported as failed (was silent)" || no "kafka missing" "$out"; fi
+if PATH="/usr/bin:/bin" command -v kafkacat >/dev/null 2>&1 || PATH="/usr/bin:/bin" command -v kcat >/dev/null 2>&1; then echo "  - kcat/kafkacat installed here; missing-tool case not exercised"
+else [[ "$out" == *"kcat (kafkacat) is not installed"* && "$out" == *"R kafka 0/1"* ]] && ok "Kafka without kafkacat reported as failed (was silent)" || no "kafka missing" "$out"; fi
 [[ "$out" == *"syslog (f-syslog) is not sent by the periodic exporter"* && "$out" == *"R syslog 0/1"* ]] && ok "syslog reported as not supported by the timer (was silent)" || no "syslog" "$out"
 grep -q 'nftban_test_metric' "$W/log/out.json" 2>/dev/null && [[ "$out" == *"R file 1/0"* ]] && ok "file connector writes and is recorded" || no "file connector" "$out"
 

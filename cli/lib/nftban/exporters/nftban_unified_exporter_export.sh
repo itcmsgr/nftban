@@ -152,7 +152,9 @@ export_prometheus() {
     # Convert to Prometheus format (remove timestamp for textfile collector)
     # Skip string metrics (|STRING|) as they are Zabbix-only
     # Use mktemp in same directory for atomic rename on same filesystem
-    # BUG-015 FIX: Add HELP/TYPE annotations for OpenMetrics compliance
+    # BUG-015 FIX: Add HELP/TYPE annotations. The file is Prometheus text format (node_exporter
+    # textfile), NOT OpenMetrics; only the families listed below carry HELP/TYPE, the rest are
+    # untyped (v1.240 BUG-METRICS-PROM-TEXTFILE-CLAIMS-OPENMETRICS-COMPLIANCE).
     local tmp_prom
     tmp_prom=$(mktemp "${output_file}.XXXXXX") || {
         exec 200>&-  # Release lock
@@ -160,7 +162,7 @@ export_prometheus() {
         return 1
     }
 
-    # Write HELP/TYPE header annotations (OpenMetrics compliance)
+    # Write HELP/TYPE header annotations (Prometheus text format; partial coverage)
     cat >> "$tmp_prom" << 'PROM_HEADER'
 # HELP nftban_daemon_up NFTBan daemon status (1=running, 0=stopped)
 # TYPE nftban_daemon_up gauge
@@ -497,11 +499,16 @@ export_connectors() {
 
             kafka)
                 record_export_start "kafka"
-                if ! command -v kafkacat &>/dev/null; then
-                    log_warn "Connector: Kafka (${CONNECTOR_NAME}) skipped — kafkacat is not installed"
+                # v1.240 BUG-CONNECTOR-KAFKA-CHECKS-KAFKACAT-ONLY: current distributions ship the
+                # tool as `kcat` (kafkacat is the old name); only kafkacat was looked for, so a host
+                # with kcat reported kafkacat_missing. Same CLI options for both names.
+                local kafka_tool=""
+                kafka_tool=$(command -v kcat 2>/dev/null || command -v kafkacat 2>/dev/null) || kafka_tool=""
+                if [[ -z "$kafka_tool" ]]; then
+                    log_warn "Connector: Kafka (${CONNECTOR_NAME}) skipped — kcat (kafkacat) is not installed"
                     record_export_result "kafka" "false" "kafkacat_missing"
                     any_failed=1
-                elif echo "$json_payload" | kafkacat -P -b "${CONNECTOR_KAFKA_BROKERS}" -t "${CONNECTOR_KAFKA_TOPIC:-nftban}" 2>/dev/null; then
+                elif echo "$json_payload" | "$kafka_tool" -P -b "${CONNECTOR_KAFKA_BROKERS}" -t "${CONNECTOR_KAFKA_TOPIC:-nftban}" 2>/dev/null; then
                     record_export_result "kafka" "true"
                     log_info "Connector: sent to Kafka (${CONNECTOR_NAME})"
                 else

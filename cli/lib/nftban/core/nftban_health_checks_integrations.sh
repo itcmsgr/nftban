@@ -516,9 +516,17 @@ nftban_health_check_connectors() {
     local connector_issues=()
     local enabled_count=0
 
-    # Load connectors config
+    # v1.240 BUG-HEALTH-CONNECTORS-CHECK-READS-UNUSED-KEYS: this check read NFTBAN_CONNECTOR_ENABLED
+    # and NFTBAN_CONNECTOR_{ES,KAFKA,FILE,SYSLOG,WEBHOOK}_* keys that nothing else uses, and never
+    # looked at ${NFTBAN_CONFIG_DIR}/connectors/*.conf. It now reads what the exporter reads
+    # (nftban_unified_exporter.sh + export_connectors): the NFTBAN_EXPORT_CONNECTORS switch
+    # (metrics.conf < metrics.conf.local < connectors.conf < connectors.conf.local <
+    # nftban.conf.local) and the connector files.
+    local connectors_dir="${NFTBAN_CONFIG_DIR}/connectors"
     local connectors_conf="${NFTBAN_CONFIG_DIR}/conf.d/connectors.conf"
     local connectors_local="${NFTBAN_CONFIG_DIR}/conf.d/connectors.conf.local"
+    [[ -f "${NFTBAN_CONFIG_DIR}/conf.d/metrics.conf" ]] && source "${NFTBAN_CONFIG_DIR}/conf.d/metrics.conf" 2>/dev/null || true
+    _source_local "${NFTBAN_CONFIG_DIR}/conf.d/metrics.conf.local"
     [[ -f "$connectors_conf" ]] && source "$connectors_conf" 2>/dev/null || true
     _source_local "$connectors_local"
 
@@ -528,75 +536,98 @@ nftban_health_check_connectors() {
     declare -F nftban_config_apply_final_operator_overlay >/dev/null 2>&1 \
         && nftban_config_apply_final_operator_overlay
 
-    # Check if connector framework is enabled
-    if [[ "${NFTBAN_CONNECTOR_ENABLED:-false}" != "true" ]]; then
+    local export_switch=false
+    [[ "${NFTBAN_EXPORT_CONNECTORS:-false}" == "true" ]] && export_switch=true
+
+    local conf_files=() f
+    if [[ -d "$connectors_dir" ]]; then
+        for f in "$connectors_dir"/*.conf; do
+            [[ -f "$f" ]] && conf_files+=("$f")
+        done
+    fi
+    if [[ ${#conf_files[@]} -eq 0 ]]; then
         if [[ -f "$connectors_conf" ]]; then
-            NFTBAN_HEALTH_ISSUES["connectors"]="Disabled (set NFTBAN_CONNECTOR_ENABLED=true)"
+            NFTBAN_HEALTH_ISSUES["connectors"]="Disabled: no connectors configured in ${connectors_dir} (optional feature)"
             NFTBAN_HEALTH_RESULTS["connectors"]=$HEALTH_DISABLED
             return $HEALTH_DISABLED
-        else
-            NFTBAN_HEALTH_ISSUES["connectors"]="Not installed (optional feature)"
-            NFTBAN_HEALTH_RESULTS["connectors"]=$HEALTH_NOT_INSTALLED
-            return $HEALTH_NOT_INSTALLED
         fi
+        NFTBAN_HEALTH_ISSUES["connectors"]="Not installed (optional feature)"
+        NFTBAN_HEALTH_RESULTS["connectors"]=$HEALTH_NOT_INSTALLED
+        return $HEALTH_NOT_INSTALLED
     fi
 
-    connector_issues+=("✓ Connector framework: Enabled")
-
-    # Check Elasticsearch connector
-    if [[ "${NFTBAN_CONNECTOR_ES_ENABLED:-false}" == "true" ]]; then
-        enabled_count=$((enabled_count + 1))
-        connector_issues+=("✓ Elasticsearch: Enabled (${NFTBAN_CONNECTOR_ES_ADDRESSES:-localhost:9200})")
-
-        local es_addr="${NFTBAN_CONNECTOR_ES_ADDRESSES%%,*}"
-        if command -v curl >/dev/null 2>&1; then
-            if curl -s --connect-timeout "${NFTBAN_TIMEOUT_FAST:-5}" "${es_addr}/_cluster/health" >/dev/null 2>&1; then
-                connector_issues+=("  ✓ Elasticsearch: Reachable")
-            else
-                connector_issues+=("  ⚠ Elasticsearch: Not reachable")
+    local c_name c_type c_enabled c_line
+    for f in "${conf_files[@]}"; do
+        c_line=$(
+            if [[ ! -r "$f" ]]; then echo "unreadable"; exit 0; fi
+            # shellcheck source=/dev/null
+            source "$f" >/dev/null 2>&1 || { echo "unloadable"; exit 0; }
+            # \x1f, not a tab: IFS whitespace would merge an empty field into the next one.
+            printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\n' "${CONNECTOR_NAME:-$(basename "$f" .conf)}" "${CONNECTOR_TYPE:-unknown}" \
+                "${CONNECTOR_ENABLED:-false}" "${CONNECTOR_ES_URL:-}" "${CONNECTOR_FILE_PATH:-}"
+        )
+        case "$c_line" in
+            unreadable|unloadable)
+                connector_issues+=("⚠ $(basename "$f"): ${c_line}")
                 [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
-            fi
-        fi
-    fi
-
-    # Check Kafka connector
-    if [[ "${NFTBAN_CONNECTOR_KAFKA_ENABLED:-false}" == "true" ]]; then
+                continue
+                ;;
+        esac
+        local c_es c_file
+        IFS=$'\x1f' read -r c_name c_type c_enabled c_es c_file <<< "$c_line"
+        [[ "$c_enabled" == "true" ]] || { connector_issues+=("- ${c_name} (${c_type}): disabled"); continue; }
         enabled_count=$((enabled_count + 1))
-        connector_issues+=("✓ Kafka: Enabled (${NFTBAN_CONNECTOR_KAFKA_BROKERS:-localhost:9092})")
-    fi
+        connector_issues+=("✓ ${c_name} (${c_type}): enabled")
+        [[ "$export_switch" == "true" ]] || continue
+        case "$c_type" in
+            elasticsearch)
+                if [[ -n "$c_es" ]] && command -v curl >/dev/null 2>&1; then
+                    if curl -s --connect-timeout "${NFTBAN_TIMEOUT_FAST:-5}" "${c_es}/_cluster/health" >/dev/null 2>&1; then
+                        connector_issues+=("  ✓ Elasticsearch: Reachable")
+                    else
+                        connector_issues+=("  ⚠ Elasticsearch: Not reachable")
+                        [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
+                    fi
+                fi
+                ;;
+            kafka)
+                if ! command -v kcat >/dev/null 2>&1 && ! command -v kafkacat >/dev/null 2>&1; then
+                    connector_issues+=("  ⚠ kcat (kafkacat) is not installed; not sent")
+                    [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
+                fi
+                ;;
+            file)
+                local file_dir
+                file_dir=$(dirname "${c_file:-${NFTBAN_LOG_DIR:-/var/log/nftban}/metrics.json}")
+                if [[ -d "$file_dir" ]] && [[ -w "$file_dir" ]]; then
+                    connector_issues+=("  ✓ Output directory: Writable ($file_dir)")
+                elif [[ ! -d "$file_dir" ]]; then
+                    connector_issues+=("  ⚠ Output directory does not exist ($file_dir)")
+                    [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
+                else
+                    connector_issues+=("  ⚠ Output directory not writable ($file_dir)")
+                    [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
+                fi
+                ;;
+            syslog|webhook)
+                connector_issues+=("  ⚠ ${c_type} is not sent by the periodic exporter (only by 'nftban connector push')")
+                [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
+                ;;
+        esac
+    done
 
-    # Check file connector
-    if [[ "${NFTBAN_CONNECTOR_FILE_ENABLED:-false}" == "true" ]]; then
-        enabled_count=$((enabled_count + 1))
-        local file_dir="${NFTBAN_CONNECTOR_FILE_DIR:-/var/log/nftban/metrics}"
-        connector_issues+=("✓ File (NDJSON): Enabled ($file_dir)")
-
-        if [[ -d "$file_dir" ]] && [[ -w "$file_dir" ]]; then
-            connector_issues+=("  ✓ Output directory: Writable")
-        elif [[ ! -d "$file_dir" ]]; then
-            connector_issues+=("  ⚠ Output directory does not exist")
-            [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
-        else
-            connector_issues+=("  ⚠ Output directory not writable")
-            [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
-        fi
+    if [[ "$export_switch" != "true" ]]; then
+        local off_msg="Disabled: periodic export is off (NFTBAN_EXPORT_CONNECTORS=false)"
+        [[ $enabled_count -gt 0 ]] && off_msg="${off_msg}; ${enabled_count} enabled connector(s) are not sent"
+        NFTBAN_HEALTH_ISSUES["connectors"]="${off_msg}. Turn on: nftban config set metrics NFTBAN_EXPORT_CONNECTORS=true"
+        NFTBAN_HEALTH_RESULTS["connectors"]=$HEALTH_DISABLED
+        return $HEALTH_DISABLED
     fi
-
-    # Check syslog connector
-    if [[ "${NFTBAN_CONNECTOR_SYSLOG_ENABLED:-false}" == "true" ]]; then
-        enabled_count=$((enabled_count + 1))
-        connector_issues+=("✓ Syslog: Enabled (${NFTBAN_CONNECTOR_SYSLOG_SERVER:-localhost}:${NFTBAN_CONNECTOR_SYSLOG_PORT:-514})")
-    fi
-
-    # Check webhook connector
-    if [[ "${NFTBAN_CONNECTOR_WEBHOOK_ENABLED:-false}" == "true" ]]; then
-        enabled_count=$((enabled_count + 1))
-        connector_issues+=("✓ Webhook: Enabled (${NFTBAN_CONNECTOR_WEBHOOK_URL:-not set})")
-    fi
+    connector_issues=("✓ Periodic export: ON (NFTBAN_EXPORT_CONNECTORS=true)" "${connector_issues[@]}")
 
     if [[ $enabled_count -eq 0 ]]; then
         connector_issues+=("⚠ No connectors enabled")
-        connector_issues+=("Enable at least one: ES, Kafka, File, Syslog, or Webhook")
+        connector_issues+=("Enable one: nftban connector enable NAME")
         [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
     else
         connector_issues+=("Total enabled connectors: $enabled_count")

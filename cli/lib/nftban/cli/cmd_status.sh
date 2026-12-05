@@ -1821,6 +1821,8 @@ _status_section_protection() {
     local connector_status="NOT CONFIGURED"
     local connectors_conf="${NFTBAN_CONFIG_DIR}/conf.d/connectors.conf"
     local connectors_local="${NFTBAN_CONFIG_DIR}/conf.d/connectors.conf.local"
+    [[ -f "${NFTBAN_CONFIG_DIR}/conf.d/metrics.conf" ]] && source "${NFTBAN_CONFIG_DIR}/conf.d/metrics.conf" 2>/dev/null || true
+    _source_local "${NFTBAN_CONFIG_DIR}/conf.d/metrics.conf.local"
     [[ -f "$connectors_conf" ]] && source "$connectors_conf" 2>/dev/null || true
     _source_local "$connectors_local"
     # v1.230.0 PR-5c-B1: END OF CONFIG LOAD TRANSACTION. All base/module-local loads for this
@@ -1829,19 +1831,22 @@ _status_section_protection() {
     declare -F nftban_config_apply_final_operator_overlay >/dev/null 2>&1 \
         && nftban_config_apply_final_operator_overlay
 
-    if [[ "${NFTBAN_CONNECTOR_ENABLED:-false}" == "true" ]]; then
-        local connector_count=0
-        [[ "${NFTBAN_CONNECTOR_ES_ENABLED:-false}" == "true" ]] && connector_count=$((connector_count + 1))
-        [[ "${NFTBAN_CONNECTOR_KAFKA_ENABLED:-false}" == "true" ]] && connector_count=$((connector_count + 1))
-        [[ "${NFTBAN_CONNECTOR_FILE_ENABLED:-false}" == "true" ]] && connector_count=$((connector_count + 1))
-        [[ "${NFTBAN_CONNECTOR_SYSLOG_ENABLED:-false}" == "true" ]] && connector_count=$((connector_count + 1))
-        [[ "${NFTBAN_CONNECTOR_WEBHOOK_ENABLED:-false}" == "true" ]] && connector_count=$((connector_count + 1))
-
+    # v1.240 BUG-HEALTH-CONNECTORS-CHECK-READS-UNUSED-KEYS (same reader class): this read
+    # NFTBAN_CONNECTOR_ENABLED / NFTBAN_CONNECTOR_*_ENABLED, keys nothing else uses. The exporter
+    # sends the enabled files in ${NFTBAN_CONFIG_DIR}/connectors/ when NFTBAN_EXPORT_CONNECTORS=true.
+    local connector_count=0 _cf
+    for _cf in "${NFTBAN_CONFIG_DIR}/connectors"/*.conf; do
+        [[ -r "$_cf" ]] || continue
+        grep -qsE '^[[:space:]]*CONNECTOR_ENABLED="?true"?[[:space:]]*$' "$_cf" && connector_count=$((connector_count + 1))
+    done
+    if [[ "${NFTBAN_EXPORT_CONNECTORS:-false}" == "true" ]]; then
         if _unit_is_active nftban-unified-exporter.timer; then
             connector_status="ACTIVE ($connector_count connectors)"
         else
             connector_status="ENABLED ($connector_count connectors, timer inactive)"
         fi
+    elif [[ $connector_count -gt 0 ]]; then
+        connector_status="DISABLED ($connector_count enabled connectors not sent: NFTBAN_EXPORT_CONNECTORS=false)"
     elif [[ -f "$connectors_conf" ]]; then
         connector_status="DISABLED"
     fi

@@ -832,8 +832,11 @@ _cmd_zabbix_push() {
 # Command: nftban zabbix template
 # =============================================================================
 _cmd_zabbix_template() {
-    local format="xml"
-    local version="5.0"
+    # v1.240 BUG-ZABBIX-REGISTRY-TEMPLATE-MISMATCH: the default was 5.0 (format xml), but only
+    # nftban_template_7x.yaml ships, so the default and every 5.x/6.x request failed with a
+    # "HELPER-1" placeholder message. Default = the shipped 7.x YAML template.
+    local format="yaml"
+    local version="7.0"
     local output=""
 
     while [[ $# -gt 0 ]]; do
@@ -851,42 +854,30 @@ _cmd_zabbix_template() {
     local template_dir="${NFTBAN_SHARE_DIR}/templates/zabbix"
     local template_file=""
 
-    # Determine template file based on version
+    # Determine template file based on version. Only the Zabbix 7.x template ships.
     case "$version" in
-        5.0|5.2|5.4)
-            template_file="$template_dir/nftban_template_5x.xml"
-            format="xml"  # Force XML for 5.x
-            ;;
-        6.0|6.2|6.4)
-            if [[ "$format" == "yaml" ]]; then
-                template_file="$template_dir/nftban_template_6x.yaml"
-            else
-                template_file="$template_dir/nftban_template_6x.xml"
-            fi
-            ;;
         7.0|7.2)
             # Zabbix 7.x uses template_groups instead of groups
             template_file="$template_dir/nftban_template_7x.yaml"
-            format="yaml"  # 7.x only supports YAML
+            if [[ "$format" != "yaml" ]]; then
+                _zabbix_print_warning "Only YAML is shipped for Zabbix 7.x; writing YAML"
+            fi
+            format="yaml"
+            ;;
+        5.*|6.*)
+            _zabbix_print_error "No template is shipped for Zabbix $version"
+            echo "Shipped: Zabbix 7.0/7.2 (YAML). Use: nftban zabbix template --version 7.0"
+            return 1
             ;;
         *)
             _zabbix_print_error "Unknown Zabbix version: $version"
-            echo "Supported versions: 5.0, 5.2, 5.4, 6.0, 6.2, 6.4, 7.0, 7.2"
+            echo "Supported versions: 7.0, 7.2"
             return 1
             ;;
     esac
 
     if [[ ! -f "$template_file" ]]; then
-        _zabbix_print_warning "Template not found: $template_file"
-        echo ""
-        echo "Templates will be available after HELPER-1 completes template creation."
-        echo "Expected locations:"
-        echo "  - $template_dir/nftban_template_5x.xml"
-        echo "  - $template_dir/nftban_template_6x.yaml"
-        echo ""
-        echo "For now, you can:"
-        echo "  1. Wait for template files to be created"
-        echo "  2. Download from: https://nftban.com/downloads/zabbix/"
+        _zabbix_print_error "Template file missing: $template_file (it is part of the nftban package)"
         return 1
     fi
 
@@ -1077,8 +1068,11 @@ _cmd_zabbix_targets() {
                 target_enabled=$(_zabbix_config_get "NFTBAN_ZABBIX_TARGET_${i}_ENABLED" "false")
                 target_filter=$(_zabbix_config_get "NFTBAN_ZABBIX_TARGET_${i}_FILTER" "all")
 
-                local status="disabled"
-                [[ "$target_enabled" == "true" ]] && status="enabled"
+                # v1.240 BUG-ZABBIX-EXTRA-TARGETS-STORED-NEVER-SENT: export_zabbix sends to
+                # NFTBAN_ZABBIX_SERVER only; nothing reads the additional targets. They are shown
+                # as stored, never as "enabled".
+                local status="stored-off"
+                [[ "$target_enabled" == "true" ]] && status="stored-on"
                 printf "%-15s %-30s %-10s %-15s\n" "$name" "${target_server}:${target_port}" "$status" "$target_filter"
                 # v1.19.20 FIX
                 ((i++)) || true
@@ -1089,6 +1083,11 @@ _cmd_zabbix_targets() {
                 echo ""
                 echo "Setup primary target: nftban zabbix setup"
                 echo "Add additional:       nftban zabbix targets add NAME --server HOST"
+            fi
+            if [[ $i -gt 1 ]]; then
+                echo ""
+                echo "stored-on/stored-off: additional targets are saved but NOT sent."
+                echo "As of v1.240 metrics go to the primary target only."
             fi
             echo ""
             ;;
@@ -1126,6 +1125,7 @@ _cmd_zabbix_targets() {
             _zabbix_config_set "NFTBAN_ZABBIX_TARGET_${i}_FILTER" "$filter"
 
             _zabbix_print_success "Added target: $name ($server:$port)"
+            _zabbix_print_warning "Stored only: as of v1.240 metrics are sent to the primary target (NFTBAN_ZABBIX_SERVER) only; '$name' receives nothing."
             ;;
         enable|disable)
             local name="$1"
@@ -1151,7 +1151,7 @@ _cmd_zabbix_targets() {
                     local value="true"
                     [[ "$action" == "disable" ]] && value="false"
                     _zabbix_config_set "NFTBAN_ZABBIX_TARGET_${i}_ENABLED" "$value"
-                    _zabbix_print_success "Target $name ${action}d"
+                    _zabbix_print_success "Target $name ${action}d (stored only; additional targets are not sent as of v1.240)"
                     return 0
                 fi
                 # v1.19.20 FIX
@@ -1159,11 +1159,43 @@ _cmd_zabbix_targets() {
             done
             ;;
         remove)
-            local name="$1"
+            # v1.240 BUG-ZABBIX-TARGETS-REMOVE-NOT-IMPLEMENTED-RC0: this printed "not yet
+            # implemented" and returned 0. It now deletes the target's stored keys from
+            # zabbix.conf.local (where `targets add` writes them) and moves the later targets down
+            # one slot, because `targets list` stops at the first missing slot.
+            local name="${1:-}"
             [[ -z "$name" ]] && { _zabbix_print_error "Target name required"; return 1; }
+            if [[ "$name" == "primary" ]]; then
+                _zabbix_print_error "The primary target cannot be removed. Turn it off with: nftban zabbix disable"
+                return 1
+            fi
 
-            _zabbix_print_warning "Target removal not yet implemented"
-            echo "For now, disable the target: nftban zabbix targets disable $name"
+            local i=1 found=0 tname
+            while tname=$(_zabbix_config_get "NFTBAN_ZABBIX_TARGET_${i}_NAME" ""); [[ -n "$tname" ]]; do
+                [[ "$tname" == "$name" ]] && { found=$i; break; }
+                ((i++)) || true
+            done
+            [[ $found -eq 0 ]] && { _zabbix_print_error "Target not found: $name"; return 1; }
+
+            local conf_local="${NFTBAN_CONFIG_DIR}/conf.d/zabbix.conf.local" f j=$found next
+            next=$((j + 1))
+            while [[ -n "$(_zabbix_config_get "NFTBAN_ZABBIX_TARGET_${next}_NAME" "")" ]]; do
+                for f in NAME SERVER PORT ENABLED FILTER; do
+                    _zabbix_config_set "NFTBAN_ZABBIX_TARGET_${j}_${f}" \
+                        "$(_zabbix_config_get "NFTBAN_ZABBIX_TARGET_${next}_${f}" "")" || return 1
+                done
+                j=$next; next=$((j + 1))
+            done
+            for f in NAME SERVER PORT ENABLED FILTER; do
+                sed -i "/^NFTBAN_ZABBIX_TARGET_${j}_${f}=/d" "$conf_local" || return 1
+                unset "NFTBAN_ZABBIX_TARGET_${j}_${f}"
+            done
+            # A key that survives elsewhere (e.g. nftban.conf.local) would keep the target listed.
+            if grep -qs "^NFTBAN_ZABBIX_TARGET_${j}_NAME=" "${NFTBAN_CONFIG_DIR}/nftban.conf.local"; then
+                _zabbix_print_error "NFTBAN_ZABBIX_TARGET_${j}_* is also set in ${NFTBAN_CONFIG_DIR}/nftban.conf.local; remove it there"
+                return 1
+            fi
+            _zabbix_print_success "Removed target: $name"
             ;;
         *)
             _zabbix_print_error "Unknown action: $action"
@@ -1182,8 +1214,16 @@ _cmd_zabbix_config() {
 
     case "$action" in
         show)
+            # v1.240 BUG-ZABBIX-CONFIG-SHOW-READS-WRONG-FILE: this grepped nftban.conf, which holds no
+            # NFTBAN_ZABBIX_ keys, so it always printed "No Zabbix configuration found". It now prints
+            # the effective values this file loaded above: conf.d/zabbix.conf < zabbix.conf.local <
+            # nftban.conf.local (the same files the exporter reads).
             _zabbix_print_header "Zabbix Configuration"
-            grep -E "^NFTBAN_ZABBIX_" "${NFTBAN_CONFIG_DIR}/nftban.conf" 2>/dev/null || echo "No Zabbix configuration found"
+            echo "Effective values (conf.d/zabbix.conf < conf.d/zabbix.conf.local < nftban.conf.local):"
+            local _zk
+            while IFS= read -r _zk; do
+                [[ -n "$_zk" ]] && printf '  %s="%s"\n' "$_zk" "${!_zk}"
+            done < <(compgen -A variable NFTBAN_ZABBIX_ | LC_ALL=C sort)
             echo ""
             ;;
         set)
@@ -1315,8 +1355,8 @@ PUSH OPTIONS:
     --dry-run           Show what would be sent
 
 TEMPLATE OPTIONS:
-    --format xml|yaml   Output format (default: xml)
-    --version VER       Zabbix version (5.0, 6.0, 7.0, etc.)
+    --format yaml       Output format (only YAML is shipped)
+    --version VER       Zabbix version: 7.0 or 7.2 (default: 7.0; only the 7.x template ships)
     --output FILE       Save to file instead of stdout
 
 DISCOVER TYPES:
@@ -1328,6 +1368,8 @@ DISCOVER TYPES:
     --all               Discover all types
 
 TARGETS OPTIONS:
+    (As of v1.240 metrics are sent to the primary target only;
+     additional targets are stored but not sent.)
     list                List configured targets
     add NAME            Add new target (requires --server)
     enable NAME         Enable target
@@ -1357,14 +1399,14 @@ EXAMPLES:
     # Test connection
     nftban zabbix test --verbose
 
-    # Export template for Zabbix 6.x
-    nftban zabbix template --version 6.0 --format yaml --output /tmp/nftban.yaml
+    # Export template for Zabbix 7.x
+    nftban zabbix template --version 7.0 --output /tmp/nftban.yaml
 
     # Run LLD discovery
     nftban zabbix discover modules
     nftban zabbix discover --all
 
-    # Multi-target setup (DR/backup)
+    # Store an additional target (stored only; not sent as of v1.240)
     nftban zabbix targets add backup --server zabbix-dr.example.com
     nftban zabbix targets list
 
