@@ -393,7 +393,6 @@ product	cli/lib/nftban/core/nftban_portscan.sh	b8a47983351c6530	1	head	C	shared	
 product	cli/lib/nftban/core/nftban_portscan.sh	c04c895e470c4802	1	head	C	shared	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_portscan_classic.sh	a2e64c81a78a1e35	1	head	B	classic	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_rbl.sh	026c69ba4fb54928	1	head	E	n/a	UNVERIFIED	fn=nftban_rbl_get_critical_ips; needs a producer-size probe on a representative host
-product	cli/lib/nftban/core/nftban_rbl.sh	02c06f750729316d	1	grep-q	E	n/a	UNVERIFIED	fn=nftban_rbl_get_critical_ips; needs a producer-size probe on a representative host
 product	cli/lib/nftban/core/nftban_rbl.sh	1239f431f7a8cebc	2	head	E	n/a	UNVERIFIED	fn=nftban_rbl_get_critical_ips; needs a producer-size probe on a representative host
 product	cli/lib/nftban/core/nftban_rbl.sh	29143428e0545bea	1	grep-q	E	n/a	UNVERIFIED	fn=nftban_rbl_get_critical_ips; needs a producer-size probe on a representative host
 product	cli/lib/nftban/core/nftban_rbl.sh	35baecbc3c8ede21	1	head	B	n/a	UNVERIFIED	-
