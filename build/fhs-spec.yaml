@@ -1569,7 +1569,9 @@ file_permissions:
     glob: true
     type: file
   # v1.238 part B: the refresh records next to the snapshots, same owner and mode. <feed>.status is
-  # written only by the downloader (nftban-core feeds update, root), full-sync.status only by the
+  # written by the downloader (nftban-core feeds update, root); v1.240: abuseipdb.status also gets its
+  # check_quota_* fields from the key test and the reputation lookup (nftban-core, root), through the
+  # same writer, other fields untouched. full-sync.status is written only by the
   # daemon (nftband, User=root), both through the one feed-directory writer (os.Root, exclusive
   # 0600 temp file owned through its descriptor, widened to 0640, renamed). They report; the feed
   # authority decides enforcement.
