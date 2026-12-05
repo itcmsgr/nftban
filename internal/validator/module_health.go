@@ -972,6 +972,34 @@ func readModuleSwitch(basePath, key string) ConfigState {
 	return ConfigDisabled
 }
 
+// helperChainModuleSwitchedOff reports whether the module that owns a helper chain is
+// explicitly switched off in the config (same resolution as readModuleSwitch). An
+// absent or unrecognised value is NOT off: the caller then keeps its DEGRADED finding.
+func helperChainModuleSwitchedOff(chain string) bool {
+	var base, key string
+	switch {
+	case strings.HasPrefix(chain, "ddos_"):
+		base, key = "conf.d/ddos/main.conf", "DDOS_ENABLED"
+	case chain == "portscan_detection":
+		base, key = "conf.d/portscan/main.conf", "PORTSCAN_ENABLED"
+	case chain == "http_bot_guard":
+		base, key = "conf.d/botguard/main.conf", "HTTP_BOTGUARD_ENABLED"
+	default:
+		return false
+	}
+	val, found := "", false
+	for _, p := range []string{base, base + ".local", "nftban.conf.local"} {
+		if v, ok := readLastKeyFromFile(filepath.Join(ConfigDir, p), key); ok {
+			val, found = v, true
+		}
+	}
+	if !found {
+		return false
+	}
+	on, valid := util.ModuleSwitchValue(val)
+	return valid && !on
+}
+
 // loginMonConfigFiles is the ordered list of files nftband's LoginMon parses (last definition
 // wins); it mirrors internal/loginmon/module.go loginmonConfigFiles.
 var loginMonConfigFiles = []string{
