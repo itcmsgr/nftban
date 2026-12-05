@@ -130,10 +130,10 @@ func (d *Daemon) Run() error {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("PANIC during daemon operation: %v", r)
-			os.Remove(pidFile)
+			removeOwnPidFile(pidFile, os.Getpid())
 			panic(r) // Re-panic after cleanup
 		}
-		os.Remove(pidFile)
+		removeOwnPidFile(pidFile, os.Getpid())
 	}()
 
 	// Initialize OpQueue and SourceIndex (v1.13.0 async IPC). NFT_MANAGER_INIT and
@@ -478,6 +478,22 @@ func (d *Daemon) ensureDirectories() error {
 	}
 
 	return nil
+}
+
+// removeOwnPidFile removes the PID file only while it still names this process.
+// v1.240 (BUG-DAEMON-MANUAL-EXIT-REMOVES-SERVICE-PIDFILE): a manually started nftband
+// whose PID file was since rewritten by the service's nftband must leave the
+// service's PID file in place when it exits. Returns true when the file was removed.
+func removeOwnPidFile(pidFile string, pid int) bool {
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		return false
+	}
+	if strings.TrimSpace(string(data)) != fmt.Sprintf("%d", pid) {
+		log.Printf("PID file %s names another process (%q); left in place", pidFile, strings.TrimSpace(string(data)))
+		return false
+	}
+	return os.Remove(pidFile) == nil
 }
 
 // writePidFile writes the daemon PID

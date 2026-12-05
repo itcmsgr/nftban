@@ -344,6 +344,25 @@ _firewall_substitute_placeholders() {
 # i.e. when our file-context rule is actually authoritative for this path. Making it
 # unconditional would turn a host whose policy module failed to load into a total
 # render outage — trading one failure class for a worse one.
+_firewall_restorecon_nolock() {
+    # v1.240 (BUG-RPM-POST-RESTORECON-INHERITS-NFT-OPERATIONS-LOCK-FD): the publish runs
+    # under the rebuild's nft_operations.lock (fd 8, opened for append) and the plan /
+    # commit-confirm locks; restorecon (setfiles_t) inherited them and SELinux logged
+    # `denied { append }` on nftban_var_run_t (v1.239.1 RC upgrade). The child gets
+    # stdio only; the locks stay held by this shell. Descriptors are listed before the
+    # loop, so the /proc read itself is not among them.
+    local _fd_path _fd
+    (
+        for _fd_path in /proc/"$BASHPID"/fd/*; do
+            _fd="${_fd_path##*/}"
+            if [[ "$_fd" =~ ^[0-9]+$ ]] && (( _fd > 2 )); then
+                eval "exec ${_fd}>&-" 2>/dev/null || true
+            fi
+        done
+        exec restorecon -- "$1" 2>/dev/null
+    )
+}
+
 _firewall_publish_conf() {
     local _tmp="$1" _final="$2"
     mv -- "$_tmp" "$_final" || {
@@ -362,7 +381,7 @@ _firewall_publish_conf() {
     fi
 
     if command -v restorecon >/dev/null 2>&1; then
-        if ! restorecon -- "$_final" 2>/dev/null; then
+        if ! _firewall_restorecon_nolock "$_final"; then
             if [[ $_authoritative -eq 1 ]]; then
                 echo "ERROR: failed to restore the SELinux context on $_final" >&2
                 echo "  nftables.service runs nft in iptables_t and could not read it." >&2
