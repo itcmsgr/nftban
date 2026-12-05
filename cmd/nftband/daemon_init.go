@@ -485,7 +485,7 @@ func (d *Daemon) ensureDirectories() error {
 // whose PID file was since rewritten by the service's nftband must leave the
 // service's PID file in place when it exits. Returns true when the file was removed.
 func removeOwnPidFile(pidFile string, pid int) bool {
-	data, err := os.ReadFile(pidFile)
+	data, err := os.ReadFile(filepath.Clean(pidFile)) // #nosec G304 -- the daemon's own PID file path (getPidFile) or a test temp file
 	if err != nil {
 		return false
 	}
