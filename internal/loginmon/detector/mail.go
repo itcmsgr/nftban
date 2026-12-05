@@ -53,6 +53,10 @@ const (
 	dovecotAttemptsCap  = 3
 )
 
+// dovecotSummaryScore[n] = scoreDovecotFailure x n for n = 1..dovecotAttemptsCap (index 0
+// unused: dovecotAttempts never returns less than 1).
+var dovecotSummaryScore = [dovecotAttemptsCap + 1]int16{0, scoreDovecotFailure, 2 * scoreDovecotFailure, 3 * scoreDovecotFailure}
+
 // MailDetector detects mail authentication failures (Dovecot, Postfix, Exim)
 type MailDetector struct {
 	sigAuthenticator []byte
@@ -293,7 +297,7 @@ func (d *MailDetector) dovecot(msg []byte) Result {
 	if n > dovecotAttemptsCap {
 		n = dovecotAttemptsCap
 	}
-	return matched(Verdict{IP: addr, Reason: ReasonDovecotAuthFail, ScoreDelta: int16(scoreDovecotFailure * n), Service: "dovecot"})
+	return matched(Verdict{IP: addr, Reason: ReasonDovecotAuthFail, ScoreDelta: dovecotSummaryScore[n], Service: "dovecot"})
 }
 
 // dovecotAttempts returns N from the server-written "auth failed, N attempts" (the FIRST

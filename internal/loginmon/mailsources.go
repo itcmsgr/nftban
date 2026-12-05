@@ -237,7 +237,7 @@ func decideDovecotSource(c dovecotLogConfig, cfgErr error, open func(string) err
 
 // openForRead checks that the daemon itself can open path for reading.
 func openForRead(path string) error {
-	f, err := os.Open(path) // #nosec G304 -- path from Dovecot's own configuration
+	f, err := os.Open(filepath.Clean(path)) // #nosec G304 -- read-only open of the path Dovecot's own configuration names
 	if err != nil {
 		return err
 	}
