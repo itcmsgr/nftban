@@ -706,7 +706,7 @@ _display_results() {
     else
         echo "✓ STATUS: NOT BANNED"
         echo ""
-        echo "Not found in nftables sets:"
+        echo "Absent from nftables sets:"
         echo "───────────────────────────────────────────────────────────────"
         echo "  ✗ whitelist"
         echo "  ✗ temp_ban"
@@ -980,7 +980,7 @@ nftban_cmd_search() {
         else
             echo "X STATUS: NOT WHITELISTED (port is blocked by default)"
             echo ""
-            echo "Not found in:"
+            echo "Absent from:"
             echo "-------------------------------------------------------------------"
             echo "  X nftables tcp_ports_in/tcp_ports_out sets"
             echo "  X nftables udp_ports_in/udp_ports_out sets"

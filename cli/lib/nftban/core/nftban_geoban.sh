@@ -1022,6 +1022,15 @@ nftban_geoban_unwhitelist_countries() {
 nftban_geoban_list() {
     nftban_geoban_check_enabled || return 1
 
+    # v1.240 BUG-GEOBAN-GEOIP-STATUS-IGNORE-JSON-FLAG: --json was ignored (text only).
+    local _arg
+    for _arg in "$@"; do
+        if [[ "$_arg" == "--json" ]]; then
+            _nftban_geoban_list_json
+            return $?
+        fi
+    done
+
     echo "╔═══════════════════════════════════════════════════════════════════════════╗"
     echo "║  🌍 GeoBan Active Countries                                              ║"
     echo "║  NFTBan — Open-source Linux IPS and nftables firewall manager            ║"
@@ -1087,6 +1096,8 @@ nftban_geoban_list() {
     echo "   Banned: ${banned_count}"
     echo "   Exceptions: ${whitelist_count}"
     echo "   Files directory: ${GEOBAN_FILES_DIR}"
+    # v1.240 BUG-GEOBAN-COUNTRY-DATA-IPV4-ONLY: the country data is the IPDENY IPv4 zone only.
+    echo "   Coverage: IPv4 only (IPv6 traffic from these countries is not blocked by GeoBan)"
     echo ""
 
     # Usage hints
@@ -1096,6 +1107,31 @@ nftban_geoban_list() {
         echo "   nftban geoip whitelist US GB - Exempt US and UK from GeoBan blocking only"
         echo ""
     fi
+}
+
+# _nftban_geoban_list_json: the same country files as nftban_geoban_list, as one JSON object.
+_nftban_geoban_list_json() {
+    command -v jq >/dev/null 2>&1 || { echo '{"error":"jq is required for --json"}'; return 1; }
+    local file name v4 v6 banned="" excepted=""
+    for file in "${GEOBAN_FILES_DIR}"/50-ban-*.conf "${GEOBAN_FILES_DIR}"/40-whitelist-*.conf; do
+        [[ -f "$file" ]] || continue
+        name=$(basename "$file" .conf)
+        v4=$(grep -cE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(/[0-9]+)?[[:space:]]*$' "$file" 2>/dev/null) || v4=0
+        v6=$(grep -cE '^[0-9A-Fa-f]*:[0-9A-Fa-f:]*(/[0-9]+)?[[:space:]]*$' "$file" 2>/dev/null) || v6=0
+        if [[ "$name" == 50-ban-* ]]; then
+            banned+=$(jq -cn --arg cc "${name#50-ban-}" --argjson a "${v4:-0}" --argjson b "${v6:-0}" \
+                '{country: $cc, ipv4_ranges: $a, ipv6_ranges: $b}')$'\n'
+        else
+            excepted+=$(jq -cn --arg cc "${name#40-whitelist-}" --argjson a "${v4:-0}" --argjson b "${v6:-0}" \
+                '{country: $cc, ipv4_ranges: $a, ipv6_ranges: $b}')$'\n'
+        fi
+    done
+    jq -n --arg dir "${GEOBAN_FILES_DIR}" \
+        --argjson banned "$(printf '%s' "$banned" | jq -s '.')" \
+        --argjson excepted "$(printf '%s' "$excepted" | jq -s '.')" \
+        '{enabled: true, coverage: "ipv4", files_directory: $dir,
+          banned: $banned, exceptions: $excepted,
+          summary: {banned: ($banned | length), exceptions: ($excepted | length)}}'
 }
 
 # Update all active GeoBan countries

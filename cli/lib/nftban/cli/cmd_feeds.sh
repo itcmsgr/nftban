@@ -318,6 +318,21 @@ nftban_feeds_select() {
     local unique_feeds=()
     mapfile -t unique_feeds < <(printf '%s\n' "${feeds_to_enable[@]}" | sort -u)
 
+    # v1.240: a feed retired upstream is not enabled; 'all', ranges and categories skip it.
+    local _kept=() _f _since
+    for _f in "${unique_feeds[@]}"; do
+        if declare -F nftban_feeds_retired_since >/dev/null 2>&1 && _since=$(nftban_feeds_retired_since "$_f"); then
+            echo "Skipped: $_f (retired by its provider on $_since; the list is empty)"
+        else
+            _kept+=("$_f")
+        fi
+    done
+    unique_feeds=("${_kept[@]}")
+    if (( ${#unique_feeds[@]} == 0 )); then
+        echo "No feed left to enable (the selected feed is retired upstream)." >&2
+        return 1
+    fi
+
     echo ""
     echo "Enabling ${#unique_feeds[@]} feed(s)..."
     echo ""
@@ -584,7 +599,9 @@ nftban_feeds_status_json() {
                     --arg last_update "$mtime" \
                     --arg src "$(nftban_feeds_property_source "$feed" ENABLED)" \
                     --argjson rec "${_rec:-null}" \
+                    --arg retired "$(nftban_feeds_retired_since "$feed" 2>/dev/null || true)" \
                     '{name: $name, enabled: $enabled, ip_count: $ip_count, last_update: $last_update,
+                      retired_upstream: (if $retired == "" then null else $retired end),
                       entries: $ip_count, snapshot_timestamp: (if $last_update == "" then null else $last_update end),
                       selected_source: (if $src == "" then null else $src end),
                       last_successful_refresh: ($rec.last_success_at // null),
@@ -763,6 +780,11 @@ nftban_feeds_status() {
                 printf "  • %-30s %8s entries in snapshot%s\n" "$feed" "$count" "${_sel_src:+   (selected in $_sel_src)}"
             else
                 printf "  • %-30s %s%s\n" "$feed" "not yet downloaded" "${_sel_src:+   (selected in $_sel_src)}"
+            fi
+            # v1.240: a selection made before the provider retired the feed.
+            local _since
+            if _since=$(nftban_feeds_retired_since "$feed" 2>/dev/null); then
+                printf "      Retired upstream on %s: the list is empty and contributes nothing; remove it with: nftban feeds disable %s\n" "$_since" "$feed"
             fi
             # v1.238: refresh record (last successful refresh, last failed attempt, next scheduled
             # refresh = the feeds timer's actual next run). Without a record, only the snapshot
