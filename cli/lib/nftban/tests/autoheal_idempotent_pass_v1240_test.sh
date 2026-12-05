@@ -85,7 +85,7 @@ build_tree(){   # $1 = tree root
     mkdir -p "$T/usr/lib" "$T/usr/sbin" "$T/usr/share/nftban/templates/mail" "$T/fakebin" "$T/rec"
     cp -a "$REPO_ROOT/cli/lib/nftban" "$T/usr/lib/nftban"
     cp -a "$REPO_ROOT/cli/sbin/." "$T/usr/sbin/"
-    chown -R root:root "$T/usr"   # package-installed code is root-owned (a checkout may not be)
+    find "$T/usr" -exec chown -h root:root {} +   # package-installed code is root-owned (a checkout may not be); explicit walk of the temp tree only
     # The two GENERATED path tables are rebased onto the tree (data, not code).
     sed -i "s#NFTBAN_FHS_DIRECTORIES\[\"/#NFTBAN_FHS_DIRECTORIES[\"$T/#" "$T/usr/lib/nftban/core/nftban_fhs_spec.sh"
     sed -i "s#\"/var/lib/nftban#\"$T/var/lib/nftban#g" "$T/usr/lib/nftban/setup/fhs-state-policy.sh"
@@ -115,7 +115,7 @@ EOF
     printf 'x\n' >"$T/var/log/nftban/m1.log-20261201"; printf 'x' | gzip >"$T/var/log/nftban/m2.log.gz"
     printf '<p>t</p>\n' >"$T/usr/share/nftban/templates/mail/t.html"
     # Drift: wrong owners/modes a pass must repair.
-    chown -R root:root "$T/etc/nftban" "$T/var/lib/nftban" "$T/var/log/nftban"
+    find "$T/etc/nftban" "$T/var/lib/nftban" "$T/var/log/nftban" -exec chown -h root:root {} +
     chmod 0644 "$T"/etc/nftban/conf.d/*.conf "$T/etc/nftban/nftban.conf" "$T/etc/nftban/blacklist.d/manual.conf.lock"
     chmod 0600 "$T"/var/lib/nftban/banned/*.txt "$T"/var/log/nftban/*.log
     chown root:nftban "$T/var/lib/nftban/feeds/f.txt" "$T/var/lib/nftban/state/install_state"
