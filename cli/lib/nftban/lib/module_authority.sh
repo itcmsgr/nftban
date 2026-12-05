@@ -257,6 +257,28 @@ nftban_login_mode_resolve() {
     printf '%s\t%s\t%s\t%s\n' "$mode" "${val:--}" "${src:--}" "$st"
 }
 
+# nftban_login_daemon_mode -> the mode nftband's LoginMon is running (classic|suricata|hybrid),
+# read from the EXISTING `modules` IPC answer (loginmon extra.mode; no new IPC method; same call
+# as nftban_module_enable_state below). rc 1 and no output when nftband gives no such answer (not
+# running, no socket, no socat/jq, LoginMon absent, no recognised mode): callers print
+# "Unavailable", never a guess.
+# v1.239.2 (v1.239.1 RC O3, Rocky 9.9 / 10.3 Enforcing): `nftban modes` and `login status`
+# recomputed auto as root and showed hybrid while the confined daemon resolved classic. The
+# daemon's answer is the only authority for the active mode; the CLI shows the configured mode
+# (nftban_login_mode_resolve) beside it and does not resolve auto itself.
+nftban_login_daemon_mode() {
+    local sock="${NFTBAN_RUN_DIR:-/run/nftban}/nftband.sock" resp="" m=""
+    [[ -S "$sock" ]] || return 1
+    command -v socat >/dev/null 2>&1 || return 1
+    command -v jq >/dev/null 2>&1 || return 1
+    resp=$(echo '{"method":"modules","params":{}}' | timeout 5 socat -t 5 - "UNIX-CONNECT:$sock" 2>/dev/null) || return 1
+    m=$(jq -r '[.data[]? | select(.name=="loginmon") | .extra.mode // empty][0] // empty' <<<"$resp" 2>/dev/null) || m=""
+    case "$m" in
+        classic|suricata|hybrid) printf '%s\n' "$m"; return 0 ;;
+    esac
+    return 1
+}
+
 # nftban_module_enable_state <module> [--json] — v1.238 D1/D2 status, option A (owner 2026-11-23): what
 # the configuration asks for, what nftband reports, what is observed in the kernel — shown separately,
 # no new state file. CONSISTENT when all three agree; INCONSISTENT when they conflict; UNKNOWN when a

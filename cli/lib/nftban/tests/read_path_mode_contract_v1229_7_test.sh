@@ -302,8 +302,8 @@ fi
 
 # ⛔ Login must NOT have been dragged into .7 semantics.
 #   COLLAPSING A DUPLICATE AUTHORITY != EXTENDING IT TO NEW SUBJECTS.
-#   v1.239.1 O3: the login row now uses LoginMon's OWN resolver (_modes_login_effective →
-#   nftban_login_detect_mode, pinned to nftband by login_detect_mode_matches_daemon_v1239_test).
+#   v1.239.2 (v1.239.1 RC O3): the login row shows nftband's OWN answer (_modes_login_effective →
+#   lib/module_authority.sh nftban_login_daemon_mode, existing modules IPC), never a CLI resolve.
 #   Still never the .7 module plan: every login_effective assignment must use one of the two
 #   login paths, and _modes_login_effective must not reach nftban_module_report_modes.
 _cm="$ROOT/cli/lib/nftban/cli/cmd_modes.sh"

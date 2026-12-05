@@ -175,23 +175,36 @@ _modes_effective_for() {   # <module> <configured> <suricata_running>
     _modes_resolve_effective "$2" "$3"
 }
 
-# _modes_login_effective <configured> — LoginMon's OWN resolver (not the .7 module plan).
-# v1.239.1 O3: the login row used _modes_resolve_effective, i.e. "suricata service running"
-# → "suricata". nftband runs auto + Suricata available as HYBRID (#1566) and decides
-# availability from executable + service + EVE (score >= 2); on Rocky 9/10 with EPEL's
-# /usr/sbin/suricata the two disagreed (v1.239.0 RC R1/R2). nftban_login_detect_mode is
-# pinned to the daemon's table by tests/login_detect_mode_matches_daemon_v1239_test.sh. A
-# forced suricata mode that is unavailable falls back to classic in the daemon, so here too.
-# Always called inside $(...): sourcing nftban_login.sh (set -Eeuo pipefail) stays in the subshell.
+# _modes_login_effective <configured> — the mode nftband's LoginMon is RUNNING, from the daemon's
+# own answer (lib/module_authority.sh nftban_login_daemon_mode, existing `modules` IPC); never the
+# .7 module plan and never a CLI recomputation. "unavailable" when nftband gives no answer.
+# v1.239.2 (v1.239.1 RC O3): the row recomputed auto as root (nftban_login_detect_mode) and said
+# hybrid on Rocky 9.9 / 10.3 Enforcing while the confined daemon resolved classic. The configured
+# value (<configured>, unused here) is shown in its own column.
+# Always called inside $(...): sourcing the lib stays in the subshell.
 _modes_login_effective() {
-    declare -F nftban_login_detect_mode >/dev/null 2>&1 \
-        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_login.sh" >/dev/null 2>&1 || true
-    if declare -F nftban_login_detect_mode >/dev/null 2>&1; then
-        local lm
-        lm="$(LOGIN_MODE="$1" nftban_login_detect_mode 2>/dev/null)" || lm="classic"
-        printf '%s' "${lm:-classic}"; return 0
+    declare -F nftban_login_daemon_mode >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" >/dev/null 2>&1 || true
+    local dm=""
+    if declare -F nftban_login_daemon_mode >/dev/null 2>&1; then
+        dm="$(nftban_login_daemon_mode 2>/dev/null)" || dm=""
     fi
-    printf 'unknown'
+    printf '%s' "${dm:-unavailable}"
+}
+
+# _modes_login_reason <configured> <effective> — where the Login row's effective mode comes from.
+_modes_login_reason() {
+    if [[ "$2" == unavailable ]]; then
+        echo "nftband did not answer"
+    elif [[ "$1" == unknown ]]; then
+        echo "Config not readable; reported by nftband"
+    elif [[ "$1" == auto ]]; then
+        echo "Auto, resolved by nftband"
+    elif [[ "$1" == "$2" ]]; then
+        echo "Manually configured"
+    else
+        echo "nftband runs a different mode"
+    fi
 }
 
 _modes_resolve_effective() {
@@ -313,7 +326,7 @@ _modes_overview() {
     local portscan_reason ddos_reason login_reason
     portscan_reason=$(_modes_get_reason "$portscan_config" "$portscan_effective" "$suricata_running")
     ddos_reason=$(_modes_get_reason "$ddos_config" "$ddos_effective" "$suricata_running")
-    login_reason=$(_modes_get_reason "$login_config" "$login_effective" "$([[ "$login_effective" == classic ]] && echo false || echo true)")
+    login_reason=$(_modes_login_reason "$login_config" "$login_effective")
     
     # Print formatted output
     echo ""
@@ -323,7 +336,9 @@ _modes_overview() {
     echo "──────────  ────────  ──────────  ────────────────────"
     printf "%-11s  %-8s  %-10s  %-20s\n" "Portscan" "$portscan_config" "$portscan_effective" "$portscan_reason"
     printf "%-11s  %-8s  %-10s  %-20s\n" "DDoS" "$ddos_config" "$ddos_effective" "$ddos_reason"
-    printf "%-11s  %-8s  %-10s  %-20s\n" "Login" "$login_config" "$login_effective" "$login_reason"
+    local login_effective_text="$login_effective"
+    [[ "$login_effective" == unavailable ]] && login_effective_text="Unavailable"
+    printf "%-11s  %-8s  %-10s  %-20s\n" "Login" "$login_config" "$login_effective_text" "$login_reason"
     echo ""
     echo "To change modes:"
     echo "  nftban portscan mode set <auto|classic|suricata|hybrid>"
@@ -375,7 +390,7 @@ _modes_json() {
     local portscan_reason ddos_reason login_reason
     portscan_reason=$(_modes_get_reason "$portscan_config" "$portscan_effective" "$suricata_running")
     ddos_reason=$(_modes_get_reason "$ddos_config" "$ddos_effective" "$suricata_running")
-    login_reason=$(_modes_get_reason "$login_config" "$login_effective" "$([[ "$login_effective" == classic ]] && echo false || echo true)")
+    login_reason=$(_modes_login_reason "$login_config" "$login_effective")
     
     # Output JSON
     printf '{\n'
@@ -446,6 +461,8 @@ _modes_help() {
     echo "    Config      Configured mode (from conf.d/<module>/main.conf)"
     echo "    Effective   Actual mode in use after auto-detection"
     echo "    Reason      Why this effective mode was chosen"
+    echo "    Login: Effective is the mode nftband reports it is running;"
+    echo "    Unavailable when nftband does not answer."
     echo ""
     echo "EXAMPLES:"
     echo "    nftban modes              # Show detection modes overview"

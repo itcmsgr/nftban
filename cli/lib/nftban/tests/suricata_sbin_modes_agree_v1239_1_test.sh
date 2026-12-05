@@ -6,13 +6,13 @@
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 # meta:name="suricata_sbin_modes_agree_v1239_1_test"
 # meta:type="test"
-# meta:version="1.0.0"
+# meta:version="1.1.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-03"
-# meta:description="v1.239.1 O3 (v1.239.0 RC R1 Rocky 9 / R2 Rocky 10: EPEL installs /usr/sbin/suricata; readers checked only /usr/bin/suricata, nftband resolved LoginMon auto to classic while nftban modes said suricata). Runs the REAL CLI entry (cli/sbin/nftban, its own set -Eeuo pipefail) as `nftban modes --json` with LOGIN_MODE=auto, a fake systemctl reporting suricata active, no EVE file, and the executable only at the second candidate (/usr/sbin role, via the test seam _NFTBAN_SURICATA_CANDIDATES). Expect login effective = hybrid, the daemon's answer for auto + Suricata available (internal/loginmon detectMode, pinned by login_detect_mode_matches_daemon_v1239_test.sh), and the shared rule nftban_suricata_binary (lib/suricata_binary.sh) returning the /usr/sbin candidate under the CLI IFS. Controls: no executable anywhere -> classic; service down -> classic. Hermetic: no root, no Suricata, no daemon. The daemon side is internal/loginmon/suricata_sbin_v1239_1_test.go; the real EL run (EPEL suricata, nftband + modes + login status) is an RC row."
-# meta:input="cli/sbin/nftban,cli/lib/nftban/lib/suricata_binary.sh,cli/lib/nftban/cli/cmd_modes.sh,cli/lib/nftban/core/nftban_login.sh"
+# meta:description="v1.239.1 O3 (v1.239.0 RC R1 Rocky 9 / R2 Rocky 10: EPEL installs /usr/sbin/suricata; readers checked only /usr/bin/suricata, nftband resolved LoginMon auto to classic while nftban modes said suricata). Runs the REAL CLI entry (cli/sbin/nftban, its own set -Eeuo pipefail) as `nftban modes --json` with LOGIN_MODE=auto, a fake systemctl reporting suricata active, no EVE file, and the executable only at the second candidate (/usr/sbin role, via the test seam _NFTBAN_SURICATA_CANDIDATES). v1.239.2 (v1.239.1 RC O3: on Rocky 9.9/10.3 Enforcing the root CLI still said hybrid while the confined daemon resolved classic): part A drives `nftban modes` with a socket file + fake socat answering the existing modules IPC and expects Login effective = nftband's answer (classic while every CLI-side check passes; hybrid while none does; unavailable with no answer; table text). Part B keeps the shared binary rule nftban_suricata_binary returning the /usr/sbin candidate under the CLI IFS. Hermetic: no root, no Suricata, no daemon. The daemon side is internal/loginmon/suricata_sbin_v1239_1_test.go; the real EL run (EPEL suricata, nftband + modes + login status) is an RC row."
+# meta:input="cli/sbin/nftban,cli/lib/nftban/lib/module_authority.sh,cli/lib/nftban/lib/suricata_binary.sh,cli/lib/nftban/cli/cmd_modes.sh,cli/lib/nftban/core/nftban_login.sh"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
-# meta:depends="bash,jq"
+# meta:depends="bash,jq,python3"
 # meta:ta.id="suricata_sbin_modes_agree_v1239_1_test"
 # meta:ta.owner="loginmon"
 # meta:ta.module="suricata-binary-resolution"
@@ -54,22 +54,42 @@ EOF
 printf '#!/bin/bash\n[[ "${FAKE_SURI_ACTIVE:-0}" == 0 ]]\n' > "$W/bin/pgrep"
 chmod 0755 "$W/bin/systemctl" "$W/bin/pgrep"
 
-modes_login() {  # prints login.effective from `nftban modes --json`
-  env -i PATH="$W/bin:/usr/bin:/bin" HOME="$W" FAKE_SURI_ACTIVE="${1:-0}" \
+# v1.239.2: `nftban modes` Login Effective is nftband's own answer (existing modules IPC), never the
+# CLI's recomputation. A socket file + fake socat stand in for nftband (FAKE_IPC = its answer).
+python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.close()' "$W/run/nftband.sock"
+cat > "$W/bin/socat" <<'EOF2'
+#!/bin/bash
+cat >/dev/null
+[[ -n "${FAKE_IPC:-}" ]] || exit 1
+printf '%s\n' "$FAKE_IPC"
+EOF2
+chmod 0755 "$W/bin/socat"
+ipc_mode() { jq -cn --arg m "$1" '{ok:true,data:[{name:"loginmon",enabled:true,running:true,extra:{mode:$m,suricata_available:false}}]}'; }
+
+modes_login() {  # $1 service rc, $2 candidates, $3 nftband answer ("" = none), $4 json|"" → login.effective or the table
+  env -i PATH="$W/bin:/usr/bin:/bin" HOME="$W" FAKE_SURI_ACTIVE="${1:-0}" FAKE_IPC="${3:-}" \
       _NFTBAN_SURICATA_CANDIDATES="$2" \
       NFTBAN_LIB_DIR="$ROOT/cli/lib/nftban" NFTBAN_CONFIG_DIR="$W/etc" NFTBAN_LOG_DIR="$W/log" \
       NFTBAN_RUN_DIR="$W/run" NFTBAN_CACHE_DIR="$W/cache" NFTBAN_DATA_DIR="$W/data" \
-      bash "$CLI" modes --json 2>"$W/err" | jq -r '.login.effective // .modules.login.effective // empty' 2>/dev/null
+      bash "$CLI" modes ${4:+--json} 2>"$W/err" | { if [[ -n "${4:-}" ]]; then jq -r '.modules.login.effective // empty' 2>/dev/null; else cat; fi; }
 }
 
-echo "--- A. nftban modes --json (real CLI entry) ---"
-got=$(modes_login 0 "$UB $US")
-[[ "$got" == hybrid ]] && ok "A1 executable only at /usr/sbin + service active → login effective hybrid (nftband's answer)" \
-  || no "A1 modes login effective" "got '${got}' want hybrid; $(head -c 300 "$W/err")"
-got=$(modes_login 0 "$W/none1 $W/none2")
-[[ "$got" == classic ]] && ok "A2 control: no executable anywhere → classic" || no "A2 no executable" "got '$got'"
-got=$(modes_login 3 "$UB $US")
-[[ "$got" == classic ]] && ok "A3 control: service not running → classic (score 1)" || no "A3 service down" "got '$got'"
+echo "--- A. nftban modes shows nftband's mode (real CLI entry) ---"
+# A1 = the v1.239.1 RC O3 case: as root every CLI check passes (executable at /usr/sbin, service
+# active), while the confined daemon answers classic. The row must say classic.
+got=$(modes_login 0 "$UB $US" "$(ipc_mode classic)" json)
+[[ "$got" == classic ]] && ok "A1 CLI-side checks all pass, nftband answers classic → login effective classic (the daemon's mode)" \
+  || no "A1 modes login effective" "got '${got}' want classic; $(head -c 300 "$W/err")"
+got=$(modes_login 3 "$W/none1 $W/none2" "$(ipc_mode hybrid)" json)
+[[ "$got" == hybrid ]] && ok "A2 nftband answers hybrid → hybrid, whatever the CLI would compute" || no "A2 hybrid" "got '$got'"
+got=$(modes_login 0 "$UB $US" "" json)
+[[ "$got" == unavailable ]] && ok "A3 nftband gives no answer → unavailable (no CLI guess)" || no "A3 no answer" "got '$got'"
+t=$(modes_login 0 "$UB $US" "" "")
+grep -qE '^Login +auto +Unavailable +nftband did not answer' <<<"$t" && ok "A4 table: Login auto Unavailable 'nftband did not answer'" \
+  || no "A4 table" "$(grep -m1 '^Login' <<<"$t")"
+t=$(modes_login 0 "$UB $US" "$(ipc_mode classic)" "")
+grep -qE '^Login +auto +classic +Auto, resolved by nftband' <<<"$t" && ok "A5 table: Login auto classic 'Auto, resolved by nftband'" \
+  || no "A5 table" "$(grep -m1 '^Login' <<<"$t")"
 
 echo "--- B. the shared rule, identical under the CLI IFS and the default IFS ---"
 # rule <ifs-setup> : prints "<found path>|<is_candidate rc>|<caller IFS unchanged yes/no>"

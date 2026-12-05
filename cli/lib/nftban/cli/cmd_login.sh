@@ -200,8 +200,26 @@ nftban_login_cmd_status() {
             fi
         done
         echo ""
-        echo "Active Mode: ${_LOGIN_ACTIVE_MODE:-classic}"
-        _nftban_login_mode_sources_lines "${_LOGIN_ACTIVE_MODE:-classic}"
+        # v1.239.2 (v1.239.1 RC O3): the configured value and the mode nftband runs, shown
+        # separately. The active mode is the daemon's own answer (existing modules IPC), never
+        # this CLI's recomputation of auto (as root it said hybrid; the confined daemon ran classic).
+        local _lm_cfg="" _lm_active=""
+        declare -F nftban_login_daemon_mode >/dev/null 2>&1 \
+            || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" >/dev/null 2>&1 || true
+        if declare -F nftban_login_mode_resolve >/dev/null 2>&1; then
+            _lm_cfg="$(nftban_login_mode_resolve 2>/dev/null)" || _lm_cfg=""
+            _lm_cfg="${_lm_cfg%%$'\t'*}"
+        fi
+        if declare -F nftban_login_daemon_mode >/dev/null 2>&1; then
+            _lm_active="$(nftban_login_daemon_mode 2>/dev/null)" || _lm_active=""
+        fi
+        echo "Configured Mode: ${_lm_cfg:-unknown}"
+        if [[ -n "$_lm_active" ]]; then
+            echo "Active Mode: $_lm_active (reported by nftband)"
+        else
+            echo "Active Mode: Unavailable (nftband did not answer)"
+        fi
+        _nftban_login_mode_sources_lines "$_lm_active"
     fi
 
     echo ""
@@ -256,15 +274,11 @@ _nftban_login_mail_source_line() {
 # v1.239.1 D2 (owner 2026-12-02 decision 2): in suricata and hybrid mode, say where SSH is
 # read from and that Suricata EVE feeds no LoginMon detection. Since #1597/#1599 every mode
 # runs the SSH journal watcher and no LoginMon detector reads EVE; an operator who chose
-# LOGIN_MODE=suricata must see that. The mode shown is nftband's own when it answers.
-# $1 = the CLI's resolved mode (fallback when nftband gives no answer).
+# LOGIN_MODE=suricata must see that.
+# $1 = the mode nftband reports (nftban_login_daemon_mode); empty when nftband gave no answer.
+# v1.239.2: no CLI fallback mode; without the daemon's answer the lines are not printed.
 _nftban_login_mode_sources_lines() {
-    local mode="${1:-classic}" extra="" dm=""
-    extra=$(_loginmon_ipc_call 2>/dev/null | _loginmon_extract_extra 2>/dev/null) || extra=""
-    if [[ -n "$extra" ]] && command -v jq >/dev/null 2>&1; then
-        dm=$(jq -r '.mode // empty' <<<"$extra" 2>/dev/null) || dm=""
-        [[ -n "$dm" ]] && mode="$dm"
-    fi
+    local mode="${1:-}"
     # One mode per line: check-mode-authority reads a line naming two modes as a mode list.
     local show=false
     [[ "$mode" == suricata ]] && show=true
