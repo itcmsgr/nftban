@@ -93,6 +93,11 @@ has "Dovecot: running state unknown (systemctl did not answer)." "$blk" \
   && has "nftband reads its login failures from the system journal." "$blk" \
   && ok "R8 running state unknown, source still stated from config" || no "R8" "$blk"
 
+# Lead decision 2026-12-06: Dovecot settings unreadable -> the selection reason is stated.
+out=$(status '{"mode":"classic","mail_sources":{"dovecot":{"source":"journal","state":"ACTIVE","running":"running","reason":"config_unreadable"}}}')
+has "Problem: Dovecot settings could not be read (doveconf); counting PAM failures (passdb pam), one per failure." "$(block "$out")" \
+  && ok "R12 settings unreadable: status says PAM failures are counted" || no "R12" "$(block "$out")"
+
 # R3 shared file / R4 stderr / facility: Problem line + PAM-only note
 for c in "shared_file|/var/log/maillog|Problem: Dovecot writes its login failures straight into /var/log/maillog, a shared file nftband does not read." \
          "stderr|/dev/stderr|Problem: Dovecot writes its log to /dev/stderr (log_path), which nftband does not read" \

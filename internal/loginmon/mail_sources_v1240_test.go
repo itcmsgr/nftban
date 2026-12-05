@@ -115,13 +115,19 @@ func TestDecideDovecotSource_FromDovecotSettings(t *testing.T) {
 		{"row3 shared syslog file", dovecotLogConfig{"/var/log/maillog", "", "mail"}, nil, openOK, MailSource{State: MailStateNotRead, Reason: MailReasonSharedFile, File: "/var/log/maillog"}, true},
 		{"row4 /dev/stderr", dovecotLogConfig{"/dev/stderr", "", "mail"}, nil, openOK, MailSource{State: MailStateNotRead, Reason: MailReasonStderr, File: "/dev/stderr"}, true},
 		{"row4 facility local0", dovecotLogConfig{"syslog", "", "local0"}, nil, openOK, MailSource{State: MailStateNotRead, Reason: MailReasonFacility, File: "syslog_facility=local0"}, true},
-		{"doveconf failed", dovecotLogConfig{}, errors.New("doveconf: exit 89"), openOK, MailSource{Source: MailSourceJournal, State: MailStateActive, Reason: MailReasonConfigFailed}, false},
+		// Lead decision 2026-12-06: settings unknown -> PAM scores (and the summary is 0).
+		{"doveconf failed", dovecotLogConfig{}, errors.New("doveconf: exit 89"), openOK, MailSource{Source: MailSourceJournal, State: MailStateActive, Reason: MailReasonConfigFailed}, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, pamOnly := decideDovecotSource(c.c, c.err, c.open)
+			got, mode := decideDovecotSource(c.c, c.err, c.open)
+			pamOnly := mode != detector.DovecotScoreSummary
 			if got != c.want || pamOnly != c.pamOnly {
-				t.Fatalf("got %+v pamOnly=%v, want %+v pamOnly=%v", got, pamOnly, c.want, c.pamOnly)
+				t.Fatalf("got %+v mode=%v, want %+v pamScores=%v", got, mode, c.want, c.pamOnly)
+			}
+			wantUnknown := c.err != nil
+			if (mode == detector.DovecotScorePamNotSummary) != wantUnknown {
+				t.Fatalf("mode=%v: settings-unknown mode must be used exactly when doveconf failed", mode)
 			}
 		})
 	}
@@ -271,6 +277,60 @@ func TestScanMailSources_Stderr_PamOnlyCountsOnce(t *testing.T) {
 	m.scanMailSources(cancelledCtx())
 	if r := m.registry.DetectFrom(detector.SourceJournal, []byte("auth: "+pam)); r.Verdict.ScoreDelta != 0 {
 		t.Fatalf("after the switch to syslog the PAM line scores %d, want 0", r.Verdict.ScoreDelta)
+	}
+}
+
+// Lead decision 2026-12-06 (owner §7): Dovecot settings cannot be read (doveconf denied
+// under SELinux on EL Enforcing) -> nftband does not know it reads Dovecot's summary, so the
+// PAM line counts each failure (+15) and the summary is a 0-point detection. Owner table from
+// score 0: 3 connections x 1 failure = 15 / 30 (no ban) / 45 ban; 1 connection x 3 = ban at
+// the 3rd PAM line; the summary lines never add points.
+func TestScanMailSources_SettingsUnknown_PamCountsOnce(t *testing.T) {
+	st := installMailStub(t)
+	st.set(func(s *mailStub) {
+		s.units["dovecot"] = MailRunning
+		s.cfgErr = errors.New("doveconf -h log_path: exit status 89")
+	})
+	m, bl := attrModule(t)
+	m.scanMailSources(cancelledCtx())
+	got, _ := mailSource(m, "dovecot")
+	if got.Reason != MailReasonConfigFailed || got.Source != MailSourceJournal {
+		t.Fatalf("dovecot %+v, want journal + config_unreadable", got)
+	}
+	pamTrust := map[string]string{"_UID": "0", "_EXE": "/usr/libexec/dovecot/auth", "_SYSTEMD_UNIT": "dovecot.service"}
+	pam := func(ip string) string {
+		return jentry(t, "auth", "pam_unix(dovecot:auth): authentication failure; logname= uid=0 euid=0 tty=dovecot ruser=u1 rhost="+ip+"  user=u1", pamTrust)
+	}
+	sum := func(ip string, n int) string {
+		return jentry(t, "dovecot", "imap-login: Disconnected: Aborted login by logging out (auth failed, "+string(rune('0'+n))+" attempts in 3 secs): user=<u1>, rip="+ip+", lip=192.0.2.1, session=<x>", trustDovecot)
+	}
+	score := func(ip string) int32 { s, _ := m.scorer.GetIPState(netip.MustParseAddr(ip)); return s.Score }
+
+	const a = "203.0.113.51" // 3 connections x 1 wrong password
+	for i, want := range []int32{15, 30, 45} {
+		feedJournal(m, pam(a))
+		feedJournal(m, sum(a, 1))
+		if score(a) != want {
+			t.Fatalf("connection %d: score %d, want %d", i+1, score(a), want)
+		}
+		if i < 2 {
+			time.Sleep(20 * time.Millisecond)
+			if bl.count(a) != 0 {
+				t.Fatalf("banned after %d failures", i+1)
+			}
+		}
+	}
+	if waitBan(bl, a, 2*time.Second) != 1 {
+		t.Fatalf("3 failures did not ban %s exactly once", a)
+	}
+
+	const b = "203.0.113.52" // 1 connection x 3 wrong passwords
+	for i := 0; i < 3; i++ {
+		feedJournal(m, pam(b))
+	}
+	feedJournal(m, sum(b, 3))
+	if score(b) != 45 || waitBan(bl, b, 2*time.Second) != 1 {
+		t.Fatalf("1 connection x 3: score %d bans %d, want 45 and one ban", score(b), bl.count(b))
 	}
 }
 

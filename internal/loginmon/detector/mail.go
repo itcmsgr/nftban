@@ -48,9 +48,25 @@ import (
 //     same failure); it scores scoreDovecotFailure only when the module has decided, from
 //     Dovecot's configuration, that the PAM line is the ONLY Dovecot source nftband reads
 //     (SetDovecotPamOnly). Traffic never changes the choice.
+//   - Lead decision 2026-12-06 (owner §7 binding): PAM may get 0 points ONLY when nftband is
+//     known to read Dovecot's own summary. When Dovecot's settings cannot be read (state
+//     unknown, e.g. doveconf denied under SELinux), the PAM line scores 15 per failure and the
+//     summary line is a 0-point detection (DovecotScorePamNotSummary).
 const (
 	scoreDovecotFailure = 15
 	dovecotAttemptsCap  = 3
+)
+
+// DovecotScoring is the Dovecot scoring source selected by the module.
+type DovecotScoring uint32
+
+const (
+	// DovecotScoreSummary: Dovecot's summary is read; it scores, PAM = 0 (default).
+	DovecotScoreSummary DovecotScoring = iota
+	// DovecotScorePamOnly: the configuration says the summary is not readable; PAM scores.
+	DovecotScorePamOnly
+	// DovecotScorePamNotSummary: the configuration is unknown; PAM scores, summary = 0.
+	DovecotScorePamNotSummary
 )
 
 // dovecotSummaryScore[n] = scoreDovecotFailure x n for n = 1..dovecotAttemptsCap (index 0
@@ -61,18 +77,39 @@ var dovecotSummaryScore = [dovecotAttemptsCap + 1]int16{0, scoreDovecotFailure, 
 type MailDetector struct {
 	sigAuthenticator []byte
 	sigFailed        []byte
-	// dovecotPamOnly: the PAM dovecot:auth line is the only readable Dovecot source.
-	dovecotPamOnly atomic.Bool
+	// dovecotScoring: the selected DovecotScoring (atomic: the module sets it from the
+	// re-scan goroutine while watchers parse).
+	dovecotScoring atomic.Uint32
 }
 
-// SetDovecotPamOnly records whether the PAM dovecot:auth line is the only Dovecot failure
-// source nftband can read (decided by the module from Dovecot's log settings).
-func (d *MailDetector) SetDovecotPamOnly(b bool) { d.dovecotPamOnly.Store(b) }
+// SetDovecotScoring records the Dovecot scoring source (decided by the module from
+// Dovecot's log settings, or DovecotScorePamNotSummary when they cannot be read).
+func (d *MailDetector) SetDovecotScoring(s DovecotScoring) { d.dovecotScoring.Store(uint32(s)) }
 
-// DovecotPamOnly reports the current selection.
-func (d *MailDetector) DovecotPamOnly() bool { return d.dovecotPamOnly.Load() }
+// DovecotScoringMode reports the current selection.
+func (d *MailDetector) DovecotScoringMode() DovecotScoring {
+	return DovecotScoring(d.dovecotScoring.Load())
+}
 
-// SetDovecotPamOnly forwards the Dovecot source selection to the registered MailDetector.
+// SetDovecotPamOnly is SetDovecotScoring(DovecotScorePamOnly) or (DovecotScoreSummary).
+func (d *MailDetector) SetDovecotPamOnly(b bool) {
+	if b {
+		d.SetDovecotScoring(DovecotScorePamOnly)
+		return
+	}
+	d.SetDovecotScoring(DovecotScoreSummary)
+}
+
+// SetDovecotScoring forwards the Dovecot scoring source to the registered MailDetector.
+func (r *Registry) SetDovecotScoring(s DovecotScoring) {
+	for _, det := range r.detectors {
+		if md, ok := det.(*MailDetector); ok {
+			md.SetDovecotScoring(s)
+		}
+	}
+}
+
+// SetDovecotPamOnly forwards SetDovecotPamOnly to the registered MailDetector.
 func (r *Registry) SetDovecotPamOnly(b bool) {
 	for _, det := range r.detectors {
 		if md, ok := det.(*MailDetector); ok {
@@ -297,7 +334,11 @@ func (d *MailDetector) dovecot(msg []byte) Result {
 	if n > dovecotAttemptsCap {
 		n = dovecotAttemptsCap
 	}
-	return matched(Verdict{IP: addr, Reason: ReasonDovecotAuthFail, ScoreDelta: dovecotSummaryScore[n], Service: "dovecot"})
+	delta := dovecotSummaryScore[n]
+	if d.DovecotScoringMode() == DovecotScorePamNotSummary {
+		delta = 0 // settings unknown: the PAM line counts the failure (lead decision 2026-12-06)
+	}
+	return matched(Verdict{IP: addr, Reason: ReasonDovecotAuthFail, ScoreDelta: delta, Service: "dovecot"})
 }
 
 // dovecotAttempts returns N from the server-written "auth failed, N attempts" (the FIRST
@@ -400,7 +441,7 @@ func (d *MailDetector) dovecotPam(msg []byte) Result {
 	// v1.240: 0 points while Dovecot's own summary line is the scoring source (it is the same
 	// failure); the line still reaches the scorer as a detection (diagnostics, counters).
 	var delta int16
-	if d.dovecotPamOnly.Load() {
+	if d.DovecotScoringMode() != DovecotScoreSummary {
 		delta = scoreDovecotFailure
 	}
 	return matched(Verdict{IP: addr, Reason: ReasonDovecotPamFail, ScoreDelta: delta, Service: "dovecot", User: user})

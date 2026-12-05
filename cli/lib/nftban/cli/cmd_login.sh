@@ -324,7 +324,7 @@ _nftban_login_mail_service_lines() {
                 echo "     nftband reads its login failures from the system journal."
             fi
             [[ "$reason" == config_unreadable ]] \
-                && echo "     ⚠️  Problem: nftband could not read the $name settings (doveconf); it assumes the default, the system journal." ;;
+                && echo "     ⚠️  Problem: $name settings could not be read (doveconf); counting PAM failures (passdb pam), one per failure." ;;
         NOT_USED)
             echo "     nftband reads its login failures from the system journal ($file is a shared log file and is not read)." ;;
         NOT_READ)

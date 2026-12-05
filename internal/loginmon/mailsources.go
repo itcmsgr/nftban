@@ -58,7 +58,7 @@ const (
 	MailReasonUnreadable   = "unreadable"      // dedicated file the daemon cannot open
 	MailReasonNotCreated   = "not_created"     // dedicated file does not exist yet
 	MailReasonUnsupported  = "unsupported_path"
-	MailReasonConfigFailed = "config_unreadable" // doveconf failed: Dovecot's default (journal) assumed
+	MailReasonConfigFailed = "config_unreadable" // doveconf failed: PAM lines count, summary = 0 (lead 2026-12-06)
 )
 
 // mailCommandTimeout bounds every systemctl / doveconf call of the scan.
@@ -195,16 +195,27 @@ func queryDovecotLogConfig() (dovecotLogConfig, error) {
 // watcher reads (journalAuthFacilities 2, 4, 10).
 var dovecotJournalFacilities = map[string]bool{"mail": true, "auth": true, "authpriv": true}
 
-// decideDovecotSource returns what nftband reads for Dovecot and whether the PAM
-// dovecot:auth line is the only readable Dovecot source. Dovecot writes its failure summary
-// at Info level: to info_log_path, or log_path when info_log_path is empty. open is the
-// daemon's own open of a dedicated file (os.Open in production).
-func decideDovecotSource(c dovecotLogConfig, cfgErr error, open func(string) error) (MailSource, bool) {
+// decideDovecotSource returns what nftband reads for Dovecot and the Dovecot scoring source.
+// Dovecot writes its failure summary at Info level: to info_log_path, or log_path when
+// info_log_path is empty. open is the daemon's own open of a dedicated file (os.Open in
+// production).
+func decideDovecotSource(c dovecotLogConfig, cfgErr error, open func(string) error) (MailSource, detector.DovecotScoring) {
 	if cfgErr != nil {
-		// Dovecot's compiled default is syslog, facility mail: read from the journal. The
-		// status names the unread configuration as a problem.
-		return MailSource{Source: MailSourceJournal, State: MailStateActive, Reason: MailReasonConfigFailed}, false
+		// Lead decision 2026-12-06 (owner §7): nftband does not know that it reads Dovecot's
+		// summary, so the PAM line counts each failure (+15) and the summary is a 0-point
+		// detection. The journal is still read (PAM lines, and the summary if it is there).
+		return MailSource{Source: MailSourceJournal, State: MailStateActive, Reason: MailReasonConfigFailed}, detector.DovecotScorePamNotSummary
 	}
+	s, pamOnly := decideDovecotSourceFromConfig(c, open)
+	if pamOnly {
+		return s, detector.DovecotScorePamOnly
+	}
+	return s, detector.DovecotScoreSummary
+}
+
+// decideDovecotSourceFromConfig is decideDovecotSource for readable settings: the source,
+// and whether the PAM dovecot:auth line is the only readable Dovecot source.
+func decideDovecotSourceFromConfig(c dovecotLogConfig, open func(string) error) (MailSource, bool) {
 	p := c.InfoLogPath
 	if p == "" {
 		p = c.LogPath
@@ -352,13 +363,13 @@ func (m *Module) scanMailSources(ctx context.Context) {
 	m.setDetected("dovecot", dvInst)
 	if dvInst {
 		cfg, err := dovecotConfigQuery()
-		s, pamOnly := decideDovecotSource(cfg, err, openForRead)
+		s, scoring := decideDovecotSource(cfg, err, openForRead)
 		if s.Source == MailSourceFile && s.State == MailStateActive {
 			m.startWatcherOnce(ctx, "dovecot", detector.SourceDovecotFile, s.File)
 		}
-		m.registry.SetDovecotPamOnly(pamOnly)
+		m.registry.SetDovecotScoring(scoring)
 		s.Running = dvRun
-		m.logMailDecision("dovecot", s, dovecotScoringDetail(pamOnly, err))
+		m.logMailDecision("dovecot", s, dovecotScoringDetail(scoring, err))
 		m.recordMailSource("dovecot", s)
 	} else {
 		// No Dovecot found: Dovecot's default (summary in the journal) is assumed, so a
@@ -391,10 +402,13 @@ func (m *Module) logMailDecision(svc string, s MailSource, detail string) {
 }
 
 // dovecotScoringDetail is the Dovecot part of the decision line.
-func dovecotScoringDetail(pamOnly bool, cfgErr error) string {
+func dovecotScoringDetail(scoring detector.DovecotScoring, cfgErr error) string {
 	d := " scoring=summary (Dovecot's own line; PAM dovecot:auth = 0 points)"
-	if pamOnly {
+	switch scoring {
+	case detector.DovecotScorePamOnly:
 		d = " scoring=pam_only (PAM dovecot:auth is the only Dovecot line nftband reads)"
+	case detector.DovecotScorePamNotSummary:
+		d = " scoring=pam (Dovecot settings could not be read; PAM dovecot:auth +15 per failure, summary = 0 points)"
 	}
 	if cfgErr != nil {
 		d += " config_error=" + strconv.Quote(cfgErr.Error())

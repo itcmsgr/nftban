@@ -158,6 +158,41 @@ func TestDovecotOneFailureCountsOnce_OwnerTable(t *testing.T) {
 	}
 }
 
+// Lead decision 2026-12-06: Dovecot settings unknown -> PAM +15 per failure, summary 0 (a
+// detection), so each failure still counts once on a PAM-backed host.
+func TestDovecotSettingsUnknown_PamScoresSummaryZero(t *testing.T) {
+	const ip = "203.0.113.13"
+	d := NewMailDetector()
+	d.SetDovecotScoring(DovecotScorePamNotSummary)
+	if r := d.detectSource(SourceJournal, []byte(summaryLine(ip, 3))); !r.Matched || r.Verdict.ScoreDelta != 0 {
+		t.Fatalf("summary with settings unknown: %+v, want a 0-point detection", r)
+	}
+	if r := d.detectSource(SourceJournal, []byte(pamLine(ip))); !r.Matched || r.Verdict.ScoreDelta != 15 {
+		t.Fatalf("PAM with settings unknown: %+v, want +15", r)
+	}
+	one := []string{pamLine(ip), summaryLine(ip, 1)}
+	for _, c := range []struct {
+		name  string
+		lines []string
+		want  int32
+		ban   bool
+	}{
+		{"1 failure", one, 15, false},
+		{"2 failures", append(append([]string{}, one...), one...), 30, false},
+		{"3 connections", append(append(append([]string{}, one...), one...), one...), 45, true},
+		{"1 connection x 3", []string{pamLine(ip), pamLine(ip), pamLine(ip), summaryLine(ip, 3)}, 45, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			reg := NewRegistry()
+			reg.SetDovecotScoring(DovecotScorePamNotSummary)
+			score, ban := run(t, reg, NewScorerDefault(), c.lines)
+			if score != c.want || (ban != nil) != c.ban {
+				t.Fatalf("score=%d ban=%v, want score=%d ban=%v", score, ban != nil, c.want, c.ban)
+			}
+		})
+	}
+}
+
 // A 0-point verdict is a detection only: it never runs the ban decision.
 func TestScorer_ZeroPointVerdictNeverBans(t *testing.T) {
 	cfg := DefaultScorerConfig()
