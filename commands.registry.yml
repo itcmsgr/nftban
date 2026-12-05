@@ -957,9 +957,14 @@ login:
     test:
       mutates: false
       description: "Send a test alert email"
+    alert-mode:
+      mutates: true
+      description: "Show or set email delivery: realtime, digest or both. For detection, see nftban login status."
+      arguments:
+        mode: {type: enum, required: false, values: [realtime, digest, both]}
     mode:
       mutates: true
-      description: "Set the login alert email cadence (realtime|digest|both). Does not change LOGIN_MODE — see 'nftban modes'."
+      description: "Old name of login alert-mode (email delivery only). For LoginMon detection and bans, see nftban login status."
       arguments:
         mode: {type: enum, required: false, values: [realtime, digest, both]}
     digest:

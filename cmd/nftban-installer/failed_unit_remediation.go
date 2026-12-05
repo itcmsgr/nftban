@@ -7,7 +7,10 @@
 package main
 
 import (
+	"context"
+	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/itcmsgr/nftban/internal/installer/logging"
 	"github.com/itcmsgr/nftban/internal/installer/state"
@@ -45,22 +48,63 @@ func renderFailedUnitRemediation(sf *state.StateFile, log *logging.Logger) {
 	for _, p := range pre {
 		preSet[p] = true
 	}
+	allPre := true
 	for _, u := range units {
-		predates := "NO"
-		class := validate.AttrNewFailed
-		if preSet[u] {
-			predates = "YES"
-			class = validate.AttrPreexistingFailed
+		if !preSet[u] {
+			allPre = false
 		}
+	}
+	// v1.239.2 (owner 2026-12-05, v1.239.1 RC lab2): "Failure classification:
+	// PREEXISTING_STILL_FAILED" under "State: DEGRADED" read as "the upgrade went wrong".
+	// Say in plain words what the attribution already knows: did THIS upgrade cause it,
+	// is the module scheduled at all, and what reset-failed does (clears the old state only).
+	// The attribution itself (install_state SERVICES_FAILED_PREEXISTING) and the state
+	// machine are unchanged.
+	if allPre {
+		log.Result("[NFTBan] This upgrade did not cause the failure below: the service was already failed before the upgrade started.")
+	}
+	for _, u := range units {
 		log.Result("[NFTBan] Failed unit: %s", u)
-		log.Result("[NFTBan]   Failure classification: %s", class)
-		log.Result("[NFTBan]   Failure predates this upgrade: %s", predates)
-		if predates == "YES" {
-			log.Result("[NFTBan]   To clear the confirmed stale latch:")
+		if preSet[u] {
+			log.Result("[NFTBan]   Failed before this upgrade started (not caused by this upgrade).")
+			if line := timerScheduleLine(u); line != "" {
+				log.Result("[NFTBan]   %s", line)
+			}
+			log.Result("[NFTBan]   To clear the old failed state (this does not show that the service works):")
 			log.Result("[NFTBan]     systemctl reset-failed %s", u)
+		} else {
+			log.Result("[NFTBan]   Failed during this upgrade.")
 		}
-		log.Result("[NFTBan]   To execute and verify:")
+		log.Result("[NFTBan]   To run it now and check the result:")
 		log.Result("[NFTBan]     systemctl start %s", u)
 		log.Result("[NFTBan]     systemctl status %s --no-pager", u)
 	}
+}
+
+// timerEnabledState returns `systemctl is-enabled <timer>` output ("enabled", "disabled",
+// ...) or "" when it cannot be read. A variable so tests do not call systemctl.
+var timerEnabledState = func(timer string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, _ := exec.CommandContext(ctx, "systemctl", "is-enabled", timer).Output() // #nosec G204 -- timer is a validated canonical nftban unit name (validate.SafeNftbanUnitName)
+	return strings.TrimSpace(string(out))
+}
+
+// timerScheduleLine says whether the failed service's own timer schedules it, so an operator
+// knows whether the module is in use. "" when there is no matching timer or its state is unknown.
+func timerScheduleLine(unit string) string {
+	if !strings.HasSuffix(unit, ".service") || strings.Contains(unit, "@") {
+		return ""
+	}
+	timer := strings.TrimSuffix(unit, ".service") + ".timer"
+	if !validate.SafeNftbanUnitName(timer) {
+		return ""
+	}
+	switch timerEnabledState(timer) {
+	case "enabled":
+		return "Its timer " + timer + " is enabled: this module is in use; run it now (below) and check that it succeeds."
+	case "disabled":
+		return "Its timer " + timer + " is disabled: this module is not scheduled to run; the failure is an old record."
+	}
+	return ""
 }

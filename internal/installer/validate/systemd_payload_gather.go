@@ -403,6 +403,8 @@ func queryFailedUnitsOnce(exec executor.Executor, log *logging.Logger) (findings
 		// pre-existing vs in-window. Parse error => FailureTimeKnown stays
 		// false (fail closed → fatal).
 		finding.FailureTime, finding.FailureTimeKnown = queryUnitFailureTime(exec, unit, log)
+		// v1.239.2: the NFTBan switch of an optional module (DNS Tunnel, RBL); never the timer.
+		finding.ModuleSwitchKey, finding.ModuleSwitchOn, finding.ModuleSwitchKnown = optionalModuleSwitchState(unit)
 		// v1.201 (A2 + stale-oneshot/SOAK): for a cadence oneshot
 		// (watchdog/soak/maintenance) attempt the GATED live re-verify — clear the
 		// latch and run once; the latch is recoverable ONLY if that fresh run is

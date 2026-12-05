@@ -220,13 +220,13 @@ nftban_botscan_action_mode_resolve() {
 # state "unreadable": nftband (root) reads it, so the caller must not print a stale mode.
 # The daemon reads these files at start only: a change applies after `systemctl restart nftband`
 # (cmd_config.sh prints that after a LOGIN_MODE write).
-_nftban_login_mode_read() {   # <file> -> "<0|1>\t<last value>"
-    local file="$1" line k v found=0 val=""
+_nftban_login_mode_read() {   # <file> [KEY, default LOGIN_MODE] -> "<0|1>\t<last value>"
+    local file="$1" key="${2:-LOGIN_MODE}" line k v found=0 val=""
     while IFS= read -r line || [[ -n "$line" ]]; do
         line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
         [[ -z "$line" || "$line" == \#* || "$line" != *=* ]] && continue
         k="${line%%=*}"; k="${k#"${k%%[![:space:]]*}"}"; k="${k%"${k##*[![:space:]]}"}"
-        [[ "$k" == LOGIN_MODE ]] || continue
+        [[ "$k" == "$key" ]] || continue
         v="${line#*=}"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
         while [[ "$v" == [\"\']* ]]; do v="${v:1}"; done
         while [[ "$v" == *[\"\'] ]]; do v="${v:0:${#v}-1}"; done
@@ -255,6 +255,47 @@ nftban_login_mode_resolve() {
     esac
     # No empty field ("-" marks none): a tab is IFS whitespace, `read` would shift the columns.
     printf '%s\t%s\t%s\t%s\n' "$mode" "${val:--}" "${src:--}" "$st"
+}
+
+# nftban_login_key_resolve <KEY> -> the last value of KEY across the files nftband's LoginMon reads,
+# in its order (same list and parser as nftban_login_mode_resolve); empty when no file sets it,
+# rc 2 when an applicable file exists but cannot be read by the caller. v1.239.2: `nftban login
+# status` shows the configured ban rule (THRESHOLD_TEMP_BAN, TEMP_BAN_DURATION, SCORE_DECAY_AMOUNT)
+# from here. nftband reads these at start only; a change applies after a restart.
+nftban_login_key_resolve() {
+    local key="$1" cfg="${NFTBAN_CONFIG_DIR:-/etc/nftban}" f r found v val=""
+    local d="$cfg/conf.d/login"
+    [[ "$key" =~ ^[A-Z][A-Z0-9_]*$ ]] || return 1
+    for f in "$d/main.conf" "$d/scorer.conf" "$d/main.conf.local" "$d/scorer.conf.local" "$cfg/nftban.conf.local"; do
+        [[ -e "$f" ]] || continue
+        [[ -r "$f" ]] || return 2
+        r="$(_nftban_login_mode_read "$f" "$key")" || r="0"
+        found="${r%%$'\t'*}"; v="${r#*$'\t'}"
+        [[ "$found" == 1 ]] && val="$v"
+    done
+    printf '%s\n' "$val"
+}
+
+# nftban_login_daemon_mode -> the mode nftband's LoginMon is running (classic|suricata|hybrid),
+# read from the EXISTING `modules` IPC answer (loginmon extra.mode; no new IPC method; same call
+# as nftban_module_enable_state below). rc 1 and no output when nftband gives no such answer (not
+# running, no socket, no socat/jq, LoginMon absent, no recognised mode): callers print
+# "Unavailable", never a guess.
+# v1.239.2 (v1.239.1 RC O3, Rocky 9.9 / 10.3 Enforcing): `nftban modes` and `login status`
+# recomputed auto as root and showed hybrid while the confined daemon resolved classic. The
+# daemon's answer is the only authority for the active mode; the CLI shows the configured mode
+# (nftban_login_mode_resolve) beside it and does not resolve auto itself.
+nftban_login_daemon_mode() {
+    local sock="${NFTBAN_RUN_DIR:-/run/nftban}/nftband.sock" resp="" m=""
+    [[ -S "$sock" ]] || return 1
+    command -v socat >/dev/null 2>&1 || return 1
+    command -v jq >/dev/null 2>&1 || return 1
+    resp=$(echo '{"method":"modules","params":{}}' | timeout 5 socat -t 5 - "UNIX-CONNECT:$sock" 2>/dev/null) || return 1
+    m=$(jq -r '[.data[]? | select(.name=="loginmon") | .extra.mode // empty][0] // empty' <<<"$resp" 2>/dev/null) || m=""
+    case "$m" in
+        classic|suricata|hybrid) printf '%s\n' "$m"; return 0 ;;
+    esac
+    return 1
 }
 
 # nftban_module_enable_state <module> [--json] — v1.238 D1/D2 status, option A (owner 2026-11-23): what

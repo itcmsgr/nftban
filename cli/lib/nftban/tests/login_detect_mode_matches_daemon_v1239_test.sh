@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-11-30"
-# meta:description="v1.239 follow-up of BUG-LOGINMON-AUTO-MODE-WITH-SURICATA-HAS-NO-JOURNAL-WATCHER. The daemon (internal/loginmon/module.go detectMode) resolves LOGIN_MODE=auto with Suricata available to hybrid; the shell resolver nftban_login_detect_mode (core/nftban_login.sh), which feeds the 'Active Mode' line of `nftban login status` and the legacy alert monitor, still printed suricata. This test drives the shell resolver from the daemon's OWN mode table (TestDetectMode_AutoWithSuricataKeepsJournal in internal/loginmon/auto_mode_journal_watcher_v1239_test.go, which Go CI executes against detectMode) so the two cannot drift: every Go row is replayed through the shell with Suricata availability stubbed. Rows: auto+suricata -> hybrid, empty+suricata -> hybrid, auto without suricata -> classic, classic -> classic, hybrid -> hybrid, explicit suricata available -> suricata. One recorded divergence: explicit suricata with Suricata unavailable falls back to classic in the daemon but is refused (rc!=0) by the shell resolver (operator intent, unchanged); the test asserts that refusal so a change to either side is noticed. Also asserts the status line renders _LOGIN_ACTIVE_MODE and that nftban_login_init assigns it from nftban_login_detect_mode. Hermetic: sources the repo shell library with an empty temp config dir, Suricata availability and logging stubbed; no daemon, no root, no network, no firewall change."
+# meta:description="v1.239 follow-up of BUG-LOGINMON-AUTO-MODE-WITH-SURICATA-HAS-NO-JOURNAL-WATCHER. The daemon (internal/loginmon/module.go detectMode) resolves LOGIN_MODE=auto with Suricata available to hybrid; the shell resolver nftban_login_detect_mode (core/nftban_login.sh), which feeds the 'Active Mode' line of `nftban login status` and the legacy alert monitor, still printed suricata. This test drives the shell resolver from the daemon's OWN mode table (TestDetectMode_AutoWithSuricataKeepsJournal in internal/loginmon/auto_mode_journal_watcher_v1239_test.go, which Go CI executes against detectMode) so the two cannot drift: every Go row is replayed through the shell with Suricata availability stubbed. Rows: auto+suricata -> hybrid, empty+suricata -> hybrid, auto without suricata -> classic, classic -> classic, hybrid -> hybrid, explicit suricata available -> suricata. One recorded divergence: explicit suricata with Suricata unavailable falls back to classic in the daemon but is refused (rc!=0) by the shell resolver (operator intent, unchanged); the test asserts that refusal so a change to either side is noticed. Also asserts (v1.239.2) that the status line renders nftband's answer instead of _LOGIN_ACTIVE_MODE, and that nftban_login_init assigns it from nftban_login_detect_mode. Hermetic: sources the repo shell library with an empty temp config dir, Suricata availability and logging stubbed; no daemon, no root, no network, no firewall change."
 # meta:input="None (repo source read-only; temp dir)"
 # meta:output="Pass/fail assertions; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,grep,sed,awk"
@@ -119,9 +119,13 @@ echo "=== the status line shows the resolver's answer ==="
 grep -qE '_LOGIN_ACTIVE_MODE=\$\(nftban_login_detect_mode\)' "$CORE" \
     && ok "nftban_login_init assigns _LOGIN_ACTIVE_MODE from nftban_login_detect_mode" \
     || no "nftban_login_init assigns _LOGIN_ACTIVE_MODE from nftban_login_detect_mode"
-grep -qE 'echo "Active Mode: \$\{_LOGIN_ACTIVE_MODE' "$CMD" \
-    && ok "cmd_login.sh 'Active Mode' renders _LOGIN_ACTIVE_MODE" \
-    || no "cmd_login.sh 'Active Mode' renders _LOGIN_ACTIVE_MODE"
+# v1.239.2 (v1.239.1 RC O3): `login status` Active Mode is nftband's own answer, not this resolver
+# (as root it said hybrid while the confined daemon ran classic); the resolver still feeds the
+# legacy alert monitor. Assert the status line no longer renders the shell resolver's value.
+grep -qE 'echo "Active Mode: \$_lm_active \(reported by nftband\)"' "$CMD" \
+    && ! grep -qE 'echo "Active Mode: \$\{_LOGIN_ACTIVE_MODE' "$CMD" \
+    && ok "cmd_login.sh 'Active Mode' renders nftband's answer (_lm_active), not _LOGIN_ACTIVE_MODE" \
+    || no "cmd_login.sh 'Active Mode' renders nftband's answer (_lm_active), not _LOGIN_ACTIVE_MODE"
 
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"

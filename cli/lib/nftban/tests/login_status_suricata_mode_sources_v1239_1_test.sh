@@ -6,10 +6,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 # meta:name="login_status_suricata_mode_sources_v1239_1_test"
 # meta:type="test"
-# meta:version="1.0.0"
+# meta:version="1.1.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-03"
-# meta:description="v1.239.1 D2 (owner 2026-12-02 decision 2: an explicit LOGIN_MODE=suricata now also runs the SSH journal watcher; the existing status must say that SSH is monitored through the journal and that Suricata EVE feeds no LoginMon detection). Runs the REAL CLI entry (cli/sbin/nftban login status, its own set -Eeuo pipefail) with fake systemctl, a socket file and a fake socat answering the modules IPC with nftband's LoginMon extra. Mode suricata and hybrid (from nftband) → the two lines; classic → neither; nftband gives no answer → the CLI's own resolved mode decides (classic here → neither). Hermetic: no root, no daemon, no Suricata. The real EL run (LOGIN_MODE=suricata with nftband) is an RC row."
+# meta:description="v1.239.1 D2 (owner 2026-12-02 decision 2: an explicit LOGIN_MODE=suricata now also runs the SSH journal watcher; the existing status must say that SSH is monitored through the journal and that Suricata EVE feeds no LoginMon detection). Runs the REAL CLI entry (cli/sbin/nftban login status, its own set -Eeuo pipefail) with fake systemctl, a socket file and a fake socat answering the modules IPC with nftband's LoginMon extra. Mode suricata and hybrid (from nftband) → the two lines; classic → neither; nftband gives no answer → neither, and Active Mode: Unavailable (v1.239.2). Configured auto + nftband classic → both modes shown separately (v1.239.1 RC O3). Hermetic: no root, no daemon, no Suricata. The real EL run (LOGIN_MODE=suricata with nftband) is an RC row."
 # meta:input="cli/sbin/nftban,cli/lib/nftban/cli/cmd_login.sh"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,jq,python3"
@@ -79,7 +79,15 @@ grep -qF "$L1 (also in hybrid mode)" <<<"$out" && grep -qF "$L2" <<<"$out" \
 out=$(status classic)
 grep -qF "$L1" <<<"$out" || grep -qF "$L2" <<<"$out" && no "S3 classic printed suricata-mode lines" || ok "S3 classic → no suricata-mode lines"
 out=$(status "")
-grep -qF "$L1" <<<"$out" || grep -qF "$L2" <<<"$out" && no "S4 no answer + CLI mode classic printed the lines" || ok "S4 nftband gives no answer → the CLI's own mode (classic) decides: no lines"
+grep -qF "$L1" <<<"$out" || grep -qF "$L2" <<<"$out" && no "S4 no answer printed the lines" || ok "S4 nftband gives no answer → no source lines"
+grep -q '^Active Mode: Unavailable (nftband did not answer)$' <<<"$out" && ok "S5 no answer → Active Mode: Unavailable (v1.239.2: no CLI guess)" \
+  || no "S5 no answer" "$(grep -m1 'Active Mode' <<<"$out")"
+# S6 (v1.239.1 RC O3): configured auto, nftband runs classic → shown separately, the daemon's mode wins.
+printf 'LOGIN_MODE="auto"\n' > "$W/etc/conf.d/login/main.conf"
+out=$(status classic)
+grep -q '^Configured Mode: auto$' <<<"$out" && grep -q '^Active Mode: classic (reported by nftband)$' <<<"$out" \
+  && ok "S6 configured auto + nftband classic → 'Configured Mode: auto' and 'Active Mode: classic (reported by nftband)'" \
+  || no "S6 configured vs active" "$(grep -E '^(Configured|Active) Mode' <<<"$out" | tr '\n' '|')"
 
 echo
 echo "=== PASS=$PASS FAIL=$FAIL ==="

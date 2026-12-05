@@ -839,6 +839,14 @@ func assertTimerLiveness(exec executor.Executor, log *logging.Logger) AssertionR
 
 func assertFailedUnitsPostInstall(spr SystemdPayloadValidationResult, log *logging.Logger) AssertionResult {
 	r := AssertionResult{Name: "failed_units_postinstall_ok", Passed: spr.FailedUnitsOK()}
+	// v1.239.2 (owner 2026-12-05): an optional module switched off in NFTBan's configuration
+	// whose unit was already failed before this upgrade is reported as INFO, in plain words, and
+	// is not counted against the upgrade. Printed whether or not other units failed. The token
+	// INFO_PREEXISTING_MODULE_OFF and the unit=/key= fields are read by `nftban update`.
+	for _, f := range spr.FailedUnitsPreExistingModuleOff {
+		log.Info("INFO_PREEXISTING_MODULE_OFF unit=%s key=%s: this unit was already failed before this upgrade started; its module is switched off in NFTBan configuration, so the old failure is not counted against the upgrade (systemctl reset-failed %s clears it)",
+			f.Unit, f.ModuleSwitchKey, f.Unit)
+	}
 	if r.Passed {
 		// v1.174 D-INSTALL-FAILED-UNITS-STALE-LATCHED-STATE: a protection-
 		// critical unit that was ALREADY failed before this install window

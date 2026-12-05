@@ -200,15 +200,39 @@ nftban_login_cmd_status() {
             fi
         done
         echo ""
-        echo "Active Mode: ${_LOGIN_ACTIVE_MODE:-classic}"
-        _nftban_login_mode_sources_lines "${_LOGIN_ACTIVE_MODE:-classic}"
+        # v1.239.2 (v1.239.1 RC O3): the configured value and the mode nftband runs, shown
+        # separately. The active mode is the daemon's own answer (existing modules IPC), never
+        # this CLI's recomputation of auto (as root it said hybrid; the confined daemon ran classic).
+        local _lm_cfg="" _lm_active=""
+        declare -F nftban_login_daemon_mode >/dev/null 2>&1 \
+            || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" >/dev/null 2>&1 || true
+        if declare -F nftban_login_mode_resolve >/dev/null 2>&1; then
+            _lm_cfg="$(nftban_login_mode_resolve 2>/dev/null)" || _lm_cfg=""
+            _lm_cfg="${_lm_cfg%%$'\t'*}"
+        fi
+        if declare -F nftban_login_daemon_mode >/dev/null 2>&1; then
+            _lm_active="$(nftban_login_daemon_mode 2>/dev/null)" || _lm_active=""
+        fi
+        echo "Configured Mode: ${_lm_cfg:-unknown}"
+        if [[ -n "$_lm_active" ]]; then
+            echo "Active Mode: $_lm_active (reported by nftband)"
+        else
+            echo "Active Mode: Unavailable (nftband did not answer)"
+        fi
+        # v1.239.2 (owner 2026-12-05): internal/loginmon/module.go Start runs the same journal
+        # watcher and file watchers for every LOGIN_MODE; the mode is a label only.
+        echo "  Every mode reads the same sources (SSH from the systemd journal); the mode does not change what is detected or banned."
+        _nftban_login_mode_sources_lines "$_lm_active"
     fi
 
     echo ""
-    echo "Failed Attempts:"
+    _nftban_login_ban_rule_lines
+    echo ""
+    # v1.239.2: these two keys are read only by the legacy shell monitor (`nftban login run`,
+    # core/nftban_login_alert.sh nftban_login_track_failed); nftband does not read them.
+    echo "Email alert threshold (legacy shell monitor 'nftban login run' only; nftband does not use it):"
     echo "  Alert on Failed: ${NFTBAN_LOGIN_ALERT_FAILED:-false}"
-    echo "  Threshold: ${NFTBAN_LOGIN_FAILED_THRESHOLD:-5} attempts"
-    echo "  Time Window: ${NFTBAN_LOGIN_FAILED_WINDOW:-300} seconds"
+    echo "  ${NFTBAN_LOGIN_FAILED_THRESHOLD:-10} attempts in ${NFTBAN_LOGIN_FAILED_WINDOW:-300} seconds"
     echo ""
 
     # Check log file
@@ -220,6 +244,39 @@ nftban_login_cmd_status() {
     else
         echo "Log File: $log_file (not created yet)"
     fi
+}
+
+# v1.239.2 (owner 2026-12-05: "after how many failures, in how much time, is an IP banned?"):
+# the rule nftband's LoginMon applies, from the files it reads (lib/module_authority.sh
+# nftban_login_key_resolve; nftband defaults when unset: internal/loginmon/types.go
+# DefaultConfig). Points per failure are fixed in the detectors (scorer.conf PER-SERVICE notes,
+# e.g. internal/loginmon/detector/ssh.go "Failed password" = 10); decay runs every 5 minutes.
+# Configured values: nftband applies a change after a restart.
+_nftban_login_ban_rule_lines() {
+    local thr="" dur="" dec="" rc=0
+    declare -F nftban_login_key_resolve >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" >/dev/null 2>&1 || true
+    if declare -F nftban_login_key_resolve >/dev/null 2>&1; then
+        thr="$(nftban_login_key_resolve THRESHOLD_TEMP_BAN)" || rc=$?
+        dur="$(nftban_login_key_resolve TEMP_BAN_DURATION)" || rc=$?
+        dec="$(nftban_login_key_resolve SCORE_DECAY_AMOUNT)" || rc=$?
+    else
+        rc=1
+    fi
+    echo "Configured ban rule (nftband LoginMon):"
+    if [[ $rc -ne 0 ]]; then
+        echo "  unknown — the LoginMon configuration files cannot be read by this user"
+        return 0
+    fi
+    thr="${thr:-45}"; dur="${dur:-15m}"; dec="${dec:-5}"
+    echo "  An IP is banned when its score reaches ${thr} points (THRESHOLD_TEMP_BAN); first ban: ${dur}."
+    echo "  Each failure adds fixed points: SSH wrong password 10, SSH unknown user 15,"
+    echo "  mail login failure 15; the score drops by ${dec} points every 5 minutes."
+    if [[ "$thr" =~ ^[0-9]+$ && "$thr" -gt 0 ]]; then
+        echo "  Example: $(( (thr + 9) / 10 )) wrong SSH passwords from one IP within a few minutes → ban."
+    fi
+    echo "  Details: /etc/nftban/conf.d/login/scorer.conf"
+    return 0
 }
 
 # v1.239.1 D3: one line per detected mail service stating what LoginMon reads.
@@ -256,15 +313,11 @@ _nftban_login_mail_source_line() {
 # v1.239.1 D2 (owner 2026-12-02 decision 2): in suricata and hybrid mode, say where SSH is
 # read from and that Suricata EVE feeds no LoginMon detection. Since #1597/#1599 every mode
 # runs the SSH journal watcher and no LoginMon detector reads EVE; an operator who chose
-# LOGIN_MODE=suricata must see that. The mode shown is nftband's own when it answers.
-# $1 = the CLI's resolved mode (fallback when nftband gives no answer).
+# LOGIN_MODE=suricata must see that.
+# $1 = the mode nftband reports (nftban_login_daemon_mode); empty when nftband gave no answer.
+# v1.239.2: no CLI fallback mode; without the daemon's answer the lines are not printed.
 _nftban_login_mode_sources_lines() {
-    local mode="${1:-classic}" extra="" dm=""
-    extra=$(_loginmon_ipc_call 2>/dev/null | _loginmon_extract_extra 2>/dev/null) || extra=""
-    if [[ -n "$extra" ]] && command -v jq >/dev/null 2>&1; then
-        dm=$(jq -r '.mode // empty' <<<"$extra" 2>/dev/null) || dm=""
-        [[ -n "$dm" ]] && mode="$dm"
-    fi
+    local mode="${1:-}"
     # One mode per line: check-mode-authority reads a line naming two modes as a mode list.
     local show=false
     [[ "$mode" == suricata ]] && show=true
@@ -1194,7 +1247,7 @@ nftban_login_cmd_mode() {
         echo "  File: $digest_file"
         echo "  Pending alerts: $digest_count"
         echo ""
-        echo "Usage: nftban login mode <realtime|digest|both>"
+        echo "Usage: nftban login alert-mode [realtime|digest|both]   (old name: nftban login mode)"
         return 0
     fi
 
@@ -1366,7 +1419,9 @@ nftban_login_cmd_config() {
     echo "  SUDO:           ${NFTBAN_LOGIN_ALERT_SUDO:-false}"
     echo "  Console:        ${NFTBAN_LOGIN_ALERT_CONSOLE:-false}"
     echo ""
-    echo "Failed Login Threshold: ${NFTBAN_LOGIN_FAILED_THRESHOLD:-5} attempts in ${NFTBAN_LOGIN_FAILED_WINDOW:-300}s"
+    echo "Email alert threshold (legacy shell monitor 'nftban login run' only; nftband does not use it):"
+    echo "  ${NFTBAN_LOGIN_FAILED_THRESHOLD:-10} attempts in ${NFTBAN_LOGIN_FAILED_WINDOW:-300}s"
+    echo "  The ban rule nftband applies: nftban login status (Ban rule)"
     echo ""
     echo "To override settings, create/edit: $config_local"
 }
@@ -1377,13 +1432,13 @@ nftban_login_cmd_help() {
     echo ""
 
     cat <<EOF
-NFTBan Login Alert - Monitor and Alert on System Logins
+NFTBan LoginMon — authentication monitoring and email alerts
 
 USAGE:
     nftban login <command> [options]
 
 COMMANDS:
-    status [--json]     Show login monitoring status and configuration
+    status [--json]     Show daemon status, log sources, active mode and configured ban rule
     stats [--json]      Show login statistics (for Prometheus/metrics)
     enable [TARGET]     Enable monitoring (ssh|su|sudo|console|all)
     disable [TARGET]    Disable monitoring (ssh|su|sudo|console|all)
@@ -1391,7 +1446,9 @@ COMMANDS:
     logs [N]            Show last N lines of logs (default: 50)
     test                Send a test alert email
     run                 Run the legacy shell login monitor in the foreground
-    mode [MODE]         Set email alert mode (realtime|digest|both)
+    alert-mode [MODE]   Show email delivery mode or set realtime, digest or both
+    mode [MODE]         Old name of alert-mode (email delivery only).
+                        For LoginMon detection and bans, see: nftban login status
     digest [ACTION]     Manage daily digest (status|send|clear)
     config [--json]     Show login monitoring configuration
     install [TARGET]    Install/provision login monitoring
@@ -1426,7 +1483,7 @@ MONITORED SERVICES (auto-detected):
     Panel:
       • DirectAdmin       - Control panel login failures
 
-BAN THRESHOLDS (as of v1.238):
+BAN THRESHOLDS:
     The loginmon module in nftband bans by SCORE, not by a per-service
     attempt count. Each detected failure adds a fixed number of points to
     the source IP; the score decays over time. Settings are read from
@@ -1452,8 +1509,10 @@ BAN THRESHOLDS (as of v1.238):
     /etc/nftban/conf.d/login/services.conf are NOT read by nftband. Some
     are read only by the legacy shell monitor ('nftban login run', run in
     the foreground; its systemd service was retired in v1.23.0).
-    LOGIN_MODE=classic selects the daemon's journal/log input, not the
-    shell monitor.
+    All LOGIN_MODE values use the same authentication sources. SSH is read
+    from the systemd journal. LoginMon does not consume Suricata EVE alerts.
+    In login status, Configured Mode comes from configuration files and
+    Active Mode comes from nftband. Unavailable means nftband did not answer.
 
 TARGETS:
     ssh                 SSH login monitoring
@@ -1467,7 +1526,7 @@ EXAMPLES:
     # Quick setup (one command - enables all monitoring)
     nftban login enable
 
-    # Check status (shows detected services)
+    # Which sources are monitored, and what score triggers a ban?
     nftban login status
 
     # Enable all monitoring types
@@ -1475,6 +1534,9 @@ EXAMPLES:
 
     # Disable login monitoring
     nftban login disable
+
+    # Check email delivery mode
+    nftban login alert-mode
 
     # Send test alert
     nftban login test
@@ -1571,7 +1633,7 @@ nftban_cmd_login() {
         run)
             nftban_login_cmd_run "${clean_args[@]}"
             ;;
-        mode)
+        alert-mode|mode)
             nftban_login_cmd_mode "${clean_args[@]}"
             ;;
         digest)
