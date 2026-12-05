@@ -382,6 +382,17 @@ nftban_feeds_list_enabled() {
 # FEED OPERATIONS
 # =============================================================================
 
+# nftban_feeds_retired_since <FEED>: prints the date the provider retired the feed (rc 0), or
+# rc 1. v1.240 FEED-ABUSECH-SSL-RETIRED-UPSTREAM-2025-01-03: the URL still answers with an
+# empty list. The feed's keys stay readable (no conffile change is needed); it is not enabled
+# again, and an existing selection is reported by `feeds status` as contributing nothing.
+nftban_feeds_retired_since() {
+    case "${1^^}" in
+        ABUSECH_SSL) printf '%s' "2025-01-03" ;;
+        *) return 1 ;;
+    esac
+}
+
 # Enable a feed
 nftban_feeds_enable() {
     local feed_name="$1"
@@ -392,6 +403,13 @@ nftban_feeds_enable() {
     feed_url=$(nftban_feeds_get_property "$feed_name" "URL")
     if [[ -z "$feed_url" ]]; then
         nftban_feeds_log ERROR "Feed not found: $feed_name"
+        return 1
+    fi
+
+    local _retired
+    if _retired=$(nftban_feeds_retired_since "$feed_name"); then
+        nftban_feeds_log ERROR "Feed not enabled: $feed_name was retired upstream on $_retired"
+        echo "ERROR: $feed_name was retired by its provider on $_retired (the list is empty); not enabled" >&2
         return 1
     fi
 
@@ -1296,6 +1314,7 @@ export -f nftban_feeds_property_source
 export -f _nftban_feeds_selection_readback
 export -f nftban_feeds_get_by_category
 export -f nftban_feeds_get_categories
+export -f nftban_feeds_retired_since
 export -f nftban_feeds_enable
 export -f nftban_feeds_disable
 export -f nftban_feeds_update_single
