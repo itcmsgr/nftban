@@ -79,7 +79,7 @@ func (d *Daemon) handleSignals(pidFile string) {
 			if !complete {
 				// During startup: minimal cleanup and exit
 				log.Printf("Received %v during startup, cleaning up PID file...", sig)
-				os.Remove(pidFile)
+				removeOwnPidFile(pidFile, os.Getpid())
 				os.Exit(1)
 			}
 			// After startup: graceful shutdown
