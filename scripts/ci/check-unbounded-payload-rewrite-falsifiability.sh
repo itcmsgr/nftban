@@ -140,10 +140,15 @@ arm "control: same fixture on \`list table\` (contents) -> FAIL" fail '_fx_tabs'
     _fx_tabs=$(nft list table ip nftban 2>/dev/null) || _fx_tabs=""
     _fx_tabs="${_fx_tabs//table /}"'
 
-arm "lookalike: bounded predicate nftban_has_non_whitespace -> PASS" pass '_fx_pred' \
+# The predicate name is spliced in from a variable so THIS file holds the call only
+# as fixture data: check-predicate-loader-authority.sh counts a literal
+# `<predicate> "` invocation as a caller that must source lib/shell_predicates.sh.
+# The injected product text still carries the literal call the guard must see.
+_FX_PRED_FN=nftban_has_non_whitespace
+arm "lookalike: bounded predicate ${_FX_PRED_FN} -> PASS" pass '_fx_pred' \
 '    local _fx_pred
     _fx_pred=$(nft list ruleset 2>/dev/null) || _fx_pred=""
-    nftban_has_non_whitespace "$_fx_pred" || return 2'
+    '"${_FX_PRED_FN}"' "$_fx_pred" || return 2'
 arm "control: rule A applies to a bounded listing too (\`list tables\` whitespace test) -> FAIL" fail '_fx_pred' \
 '    local _fx_pred
     _fx_pred=$(nft list tables 2>/dev/null) || _fx_pred=""
