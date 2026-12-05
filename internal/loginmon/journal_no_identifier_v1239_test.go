@@ -51,6 +51,10 @@ func pamAuthWorkerMsg(ip string) string {
 func TestJournalNoIdentifier_DovecotAuthWorkerPAMScores(t *testing.T) {
 	const P = "203.0.113.91"
 	m, bl := attrModule(t)
+	// v1.240 (owner 2026-12-05): the PAM line scores only when it is the only Dovecot source
+	// nftband reads (e.g. log_path=/dev/stderr); while Dovecot's own summary is readable it is
+	// a 0-point detection (mail_sources_v1240_test.go). This scenario is the PAM-only case.
+	m.registry.SetDovecotPamOnly(true)
 	prov0 := errCount(t, "provenance_unconfirmed")
 	unt0 := errCount(t, "untagged_auth_line")
 	srv2 := map[string]string{"_UID": "0", "_EXE": "/usr/libexec/dovecot/auth", "_SYSTEMD_UNIT": "dovecot.service"}
