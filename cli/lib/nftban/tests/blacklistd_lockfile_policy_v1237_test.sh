@@ -73,10 +73,10 @@ loop_chown=$(grep -E 'find "\$PERMS_ETC/\$subdir" -type f .*-exec chown root:nft
 loop_chmod=$(grep -E 'find "\$PERMS_ETC/\$subdir" -type f .*-exec chmod 0640' <<<"$fn" || true)
 grep -qF '! -name "*.conf.lock"' <<<"$loop_chown" && ok "subdir config chown excludes *.conf.lock" || no "subdir chown root:nftban still matches lockfiles"
 grep -qF '! -name "*.conf.lock"' <<<"$loop_chmod" && ok "subdir config chmod 0640 excludes *.conf.lock" || no "subdir chmod 0640 still matches lockfiles"
-grep -qE "find \"\\\$PERMS_ETC/blacklist\.d\" .*-name \"\*\.conf\.lock\" -exec chown ${s_owner}:${s_group} " <<<"$fn" && ok "lockfiles restored to ${s_owner}:${s_group}" || no "no chown ${s_owner}:${s_group} for lockfiles"
-grep -qE "find \"\\\$PERMS_ETC/blacklist\.d\" .*-name \"\*\.conf\.lock\" -exec chmod ${s_mode} " <<<"$fn" && ok "lockfiles restored to ${s_mode}" || no "no chmod ${s_mode} for lockfiles"
+grep -qE "find \"\\\$PERMS_ETC/blacklist\.d\" .*-name \"\*\.conf\.lock\" .*-exec chown ${s_owner}:${s_group} " <<<"$fn" && ok "lockfiles restored to ${s_owner}:${s_group}" || no "no chown ${s_owner}:${s_group} for lockfiles"
+grep -qE "find \"\\\$PERMS_ETC/blacklist\.d\" .*-name \"\*\.conf\.lock\" .*-exec chmod ${s_mode} " <<<"$fn" && ok "lockfiles restored to ${s_mode}" || no "no chmod ${s_mode} for lockfiles"
 grep -qE 'blacklist\.d.*\.conf\.lock.*(\bmv\b|\bcp\b|\brm\b|install )' <<<"$fn" && no "repair replaces/removes lockfiles (inode must be kept)" || ok "repair only chown/chmod (inode kept)"
-grep -qE 'find "\$PERMS_ETC/conf\.d" -type f -name "\*\.conf" -exec chmod 0640' <<<"$fn" && ok "conf.d/*.conf keep 0640 (config unchanged)" || no "conf.d config mode changed"
+grep -qE 'find "\$PERMS_ETC/conf\.d" -type f -name "\*\.conf" .*-exec chmod 0640' <<<"$fn" && ok "conf.d/*.conf keep 0640 (config unchanged)" || no "conf.d config mode changed"
 
 echo "================================================================"
 echo "blacklistd_lockfile_policy_v1237_test: PASS=$PASS FAIL=$FAIL"
