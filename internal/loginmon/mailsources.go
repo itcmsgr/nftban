@@ -13,7 +13,7 @@
 // meta:package="loginmon"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-12-05"
-// meta:description="v1.240 mail coverage (owner GO 2026-12-05, design V1240_MAIL_COVERAGE_DESIGN §3 rows 1-3, 5-11 and §7): status answers separately 'does the service run?' (running/stopped/unknown from systemctl show) and 'does nftband read its failures?'; Dovecot's log_path/info_log_path/syslog_facility (doveconf -h) decide journal, its own dedicated file (new file watcher, source dovecot_file), or not read (shared syslog file, /dev/stderr, facility outside mail/auth/authpriv, unreadable file); the Dovecot PAM line scores only when it is the only readable Dovecot source; a real Sendmail MTA is named as not monitored; the scan re-runs inside the existing cleanup goroutine so a mail service started after nftband is picked up without a restart."
+// meta:description="v1.240 mail coverage (owner GO 2026-12-05, design V1240_MAIL_COVERAGE_DESIGN §3 rows 1-3, 5-11 and §7): status answers separately 'does the service run?' (running/stopped/unknown from systemctl list-units, list-unit-files) and 'does nftband read its failures?'; Dovecot's log_path/info_log_path/syslog_facility (doveconf -h) decide journal, its own dedicated file (new file watcher, source dovecot_file), or not read (shared syslog file, /dev/stderr, facility outside mail/auth/authpriv, unreadable file); the Dovecot PAM line scores only when it is the only readable Dovecot source; a real Sendmail MTA is named as not monitored; the scan re-runs inside the existing cleanup goroutine so a mail service started after nftband is picked up without a restart."
 //
 // meta:inventory.files="mailsources.go"
 // meta:inventory.binaries="systemctl,doveconf,postconf,exim"
@@ -83,33 +83,58 @@ var postfixMaillogQuery = queryPostfixMaillogPath
 // resolves to Sendmail's own binary. A variable for tests.
 var sendmailBinary = "/usr/sbin/sendmail"
 
-// probeUnit asks systemd for <name>.service: LoadState decides "installed", ActiveState the
-// running state. Without an answer, installation falls back to the v1.239 checks (SysV
-// script, binary on PATH) and the running state is unknown.
+// probeUnit asks systemd for <name>.service with MANAGER-level calls only. RC 2026-12-05
+// (f2-r9-rc239, EL9 Enforcing): `systemctl show <unit>` from nftband_t is refused by systemd
+// ("SELinux policy denies access", the per-unit status check on the unit file label), while
+// the manager-level list calls are allowed (v1.239 serviceExists already used
+// list-unit-files). So: `list-units --all` gives LOAD/ACTIVE of a unit systemd has loaded; a
+// unit not loaded but present in `list-unit-files` is installed and not running. Without an
+// answer, installation falls back to the v1.239 checks (SysV script, binary on PATH) and the
+// running state is unknown.
 func probeUnit(name string) (installed bool, running string) {
-	ctx, cancel := context.WithTimeout(context.Background(), mailCommandTimeout)
-	defer cancel()
-	out, err := procenv.CommandContext(ctx, "systemctl", "show", "-p", "LoadState", "-p", "ActiveState", name+".service").Output()
-	load, active := "", ""
-	if err == nil {
-		for _, l := range strings.Split(string(out), "\n") {
-			k, v, ok := strings.Cut(strings.TrimSpace(l), "=")
-			if !ok {
-				continue
-			}
-			switch k {
-			case "LoadState":
-				load = v
-			case "ActiveState":
-				active = v
-			}
-		}
+	unit := name + ".service"
+	run := func(args ...string) (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), mailCommandTimeout)
+		defer cancel()
+		out, err := procenv.CommandContext(ctx, "systemctl", args...).Output()
+		return string(out), err
 	}
-	if load == "loaded" || load == "masked" {
+	out, err := run("list-units", "--all", "--plain", "--no-legend", "--full", unit)
+	if err != nil {
+		return legacyInstalled(name), MailUnknown
+	}
+	if load, active, ok := parseListUnits(out, unit); ok && load != "not-found" {
 		return true, unitRunningState(active)
 	}
-	// systemctl did not answer, or no such unit (not-found): SysV / binary, state unknown.
-	return legacyInstalled(name), MailUnknown
+	files, err := run("list-unit-files", "--no-legend", unit)
+	if err != nil {
+		return legacyInstalled(name), MailUnknown
+	}
+	for _, l := range strings.Split(files, "\n") {
+		if f := strings.Fields(l); len(f) > 0 && f[0] == unit {
+			return true, MailStopped // a unit file systemd has not loaded is not running
+		}
+	}
+	// Not a systemd unit: SysV / binary, state unknown.
+	if legacyInstalled(name) {
+		return true, MailUnknown
+	}
+	return false, MailUnknown
+}
+
+// parseListUnits finds unit in `systemctl list-units --plain --no-legend --full` output
+// ("UNIT LOAD ACTIVE SUB DESCRIPTION..."; a failed unit may start with a "●" marker).
+func parseListUnits(out, unit string) (load, active string, ok bool) {
+	for _, l := range strings.Split(out, "\n") {
+		f := strings.Fields(l)
+		if len(f) > 0 && (f[0] == "●" || f[0] == "*") {
+			f = f[1:]
+		}
+		if len(f) >= 3 && f[0] == unit {
+			return f[1], f[2], true
+		}
+	}
+	return "", "", false
 }
 
 // unitRunningState maps a systemd ActiveState to running/stopped/unknown.

@@ -136,6 +136,30 @@ func TestUnitRunningState(t *testing.T) {
 	}
 }
 
+// RC 2026-12-05: the probe reads manager-level `systemctl list-units` output (per-unit
+// `show` is refused for nftband_t by systemd's SELinux check).
+func TestParseListUnits(t *testing.T) {
+	out := "dovecot.service loaded active running Dovecot IMAP/POP3 email server\n" +
+		"● postfix.service loaded failed failed Postfix Mail Transport Agent\n" +
+		"exim.service not-found inactive dead exim.service\n"
+	for _, c := range []struct{ unit, load, active string }{
+		{"dovecot.service", "loaded", "active"},
+		{"postfix.service", "loaded", "failed"},
+		{"exim.service", "not-found", "inactive"},
+	} {
+		l, a, ok := parseListUnits(out, c.unit)
+		if !ok || l != c.load || a != c.active {
+			t.Fatalf("%s: %q %q %v", c.unit, l, a, ok)
+		}
+	}
+	if _, _, ok := parseListUnits(out, "sendmail.service"); ok {
+		t.Fatal("absent unit found")
+	}
+	if _, _, ok := parseListUnits(out, "dovecot"); ok {
+		t.Fatal("partial name matched")
+	}
+}
+
 func TestIsRealSendmail(t *testing.T) {
 	dir := t.TempDir()
 	mk := func(target string) string {
