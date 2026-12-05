@@ -976,7 +976,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "nftban_watchdog_cpu_score{instance=~\"$instance\"}",
+          "expr": "nftban_pressure_score{dim=\"cpu\",instance=~\"$instance\"}",
           "legendFormat": "CPU",
           "refId": "A"
         },
@@ -985,7 +985,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "nftban_watchdog_mem_score{instance=~\"$instance\"}",
+          "expr": "nftban_pressure_score{dim=\"mem\",instance=~\"$instance\"}",
           "legendFormat": "Memory",
           "refId": "B"
         },
@@ -994,7 +994,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "nftban_watchdog_io_score{instance=~\"$instance\"}",
+          "expr": "nftban_pressure_score{dim=\"io\",instance=~\"$instance\"}",
           "legendFormat": "I/O",
           "refId": "C"
         }
