@@ -77,7 +77,7 @@ cli() { env -i PATH="$W/bin:/usr/bin:/bin" HOME="$W" NFTBAN_LIB_DIR="$ROOT/cli/l
         NFTBAN_LOG_DIR="$W/log" NFTBAN_RUN_DIR="$W/run" NFTBAN_CACHE_DIR="$W/cache" NFTBAN_DATA_DIR="$W/data" bash "$CLI" "$@" 2>&1; }
 a=$(cli login alert-mode); m=$(cli login mode)
 grep -q '^Current Mode: ' <<<"$a" && [[ "$a" == "$m" ]] && ok "C1 'login alert-mode' and 'login mode' (no argument) print the same email-mode page" \
-  || no "C1 alert-mode vs mode" "$(diff <(echo "$a") <(echo "$m") | head -5)"
+  || no "C1 alert-mode vs mode" "$(diff <(echo "$a") <(echo "$m") | sed -n '1,5p')"
 cli login alert-mode digest >/dev/null; c1=$(cli login alert-mode | grep '^Current Mode:')
 cli login mode realtime >/dev/null; c2=$(cli login alert-mode | grep '^Current Mode:')
 [[ "$c1" == "Current Mode: digest" && "$c2" == "Current Mode: realtime" ]] \
