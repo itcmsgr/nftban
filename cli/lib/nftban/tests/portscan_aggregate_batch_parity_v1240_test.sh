@@ -131,7 +131,7 @@ check_arm() { local tag="$1" fail="$2" d="$W/run.$1" ms calls
     echo "  [$tag] ${ms} ms, nft whitelist reads=$calls, rc=$(cat "$d/rc")"
     [[ "$(cat "$d/rc")" == "RC_OK" ]] && ok "[$tag] maintenance-style call returns 0" || no "[$tag] rc" "$(cat "$d/rc")"
     diff <(exp_bans "$fail") "$d/bans" >/dev/null && ok "[$tag] banned set = expected ($(wc -l < "$d/bans") addresses)" \
-        || no "[$tag] banned set differs" "$(diff <(exp_bans "$fail") "$d/bans" | head -5 | tr '\n' ' ')"
+        || no "[$tag] banned set differs" "$(diff <(exp_bans "$fail") "$d/bans" | sed -n "1,5p" | tr '\n' ' ')"
     grep -qxF "[CLASSIC] [INFO] $skip_line" "$d/lines" && ok "[$tag] skip counts: 60 old, 130 unreadable (whitelisted unreadable not counted)" \
         || no "[$tag] skip line" "$(grep 'aggregate: skipped' "$d/lines")"
     grep -qE '203\.0\.113\.[1-5]$' "$d/bans" && no "[$tag] a whitelist.d address was banned" || ok "[$tag] whitelist.d addresses never banned"
@@ -177,9 +177,9 @@ if [[ -n "$REF" ]]; then
         echo "  [$tag] (NFT_FAIL=$f) $(cat "$W/run.$tag/ms") ms, nft whitelist reads=$(wc -l < "$W/run.$tag/nftcalls")"
         cmp -s "$W/run.$tag/rc" "$W/run.$s/rc" && ok "[$tag] same return" || no "[$tag] return differs"
         cmp -s "$W/run.$tag/bans" "$W/run.$s/bans" && ok "[$tag] same banned addresses ($(wc -l < "$W/run.$tag/bans"))" \
-            || no "[$tag] banned addresses differ" "$(diff "$W/run.$tag/bans" "$W/run.$s/bans" | head -5 | tr '\n' ' ')"
+            || no "[$tag] banned addresses differ" "$(diff "$W/run.$tag/bans" "$W/run.$s/bans" | sed -n "1,5p" | tr '\n' ' ')"
         cmp -s "$W/run.$tag/lines" "$W/run.$s/lines" && ok "[$tag] same log lines ($(wc -l < "$W/run.$tag/lines"), order included)" \
-            || no "[$tag] log lines differ" "$(diff "$W/run.$tag/lines" "$W/run.$s/lines" | head -6 | tr '\n' ' ')"
+            || no "[$tag] log lines differ" "$(diff "$W/run.$tag/lines" "$W/run.$s/lines" | sed -n "1,6p" | tr '\n' ' ')"
     done
 fi
 
