@@ -44,6 +44,9 @@ ExecStart=/usr/sbin/nftban rbl check --quiet --alert
 # verified. Listed and degraded are valid informational outcomes (new listings are
 # alerted in-band via --alert), NOT unit failures — so the timer is not marked failed
 # on a listing or a transient DNSBL timeout. Only an unexpected rc (>2) fails the unit.
+# v1.240 (BUG-RBL-CHECK-FAILURE-EXIT-COUNTS-AS-SUCCESS): a FAILED check (host-address
+# scan returned nothing, or results could not be saved) now exits 3, so it fails the unit
+# instead of ending 1/2 and counting as success.
 SuccessExitStatus=1 2
 
 # Logging
@@ -65,11 +68,20 @@ RestrictSUIDSGID=true
 LockPersonality=true
 RestrictNamespaces=true
 
-# Network access for RBL DNS queries
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# Network access for RBL DNS queries.
+# v1.240 (BUG-RBL-CHECK-UNIT-DENIES-NETLINK-HOST-ADDRESS-SCAN-FAILS): AF_NETLINK is needed
+# by the self-IP discovery (`ip -o link show up` / `ip -o addr show`, core/nftban_hostaddr.sh).
+# Without it both exit 1 under this unit and the timer never checked the host's own IPs.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 
-# Filesystem access
-ReadWritePaths=/var/log/nftban/rbl
+# Filesystem access.
+# v1.240 (BUG-RBL-CHECK-CACHE-DIR-NOT-WRITABLE-UNDER-PROTECTSYSTEM): the RBL cache, state
+# (state.dat/state.json) and last_check live in NFTBAN_RBL_CACHE_DIR (default
+# /var/cache/nftban/rbl, conf.d/rbl/main.conf). ProtectSystem=strict left it read-only.
+# /var/cache/nftban (tmpfiles + FHS spec, nftban:nftban 0755) is listed rather than the rbl
+# subdir because the code creates that subdir on first use and ReadWritePaths= on a missing
+# path fails the unit.
+ReadWritePaths=/var/log/nftban/rbl /var/cache/nftban
 
 # Timeout (allow up to 10 minutes for all RBL checks)
 # 20+ RBLs × 4s timeout + overhead = ~5-10 minutes max
