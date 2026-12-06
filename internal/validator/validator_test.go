@@ -325,6 +325,8 @@ func TestEmptyHelperChain(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			// v1.240: hermetic config (no module switch found = state unknown), never the host's /etc/nftban.
+			defer setupTestConfig(t, map[string]string{})()
 			raw := &NftRuleset{Nftables: tt.objects}
 			doc := ParseRuleset(raw)
 			result := &ValidationResult{Findings: make([]Finding, 0)}

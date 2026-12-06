@@ -508,7 +508,7 @@ func TestPortscanEnabledMissing(t *testing.T) {
 
 func TestLoginMonDisabled(t *testing.T) {
 	cleanup := setupTestConfig(t, map[string]string{
-		"conf.d/login_alert.conf": `NFTBAN_LOGIN_ALERT_ENABLED="false"`,
+		"conf.d/login/main.conf": `LOGIN_ENABLED="false"`,
 	})
 	defer cleanup()
 
