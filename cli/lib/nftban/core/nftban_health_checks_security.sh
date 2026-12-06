@@ -1454,7 +1454,9 @@ nftban_health_check_ddos_penalty_ladder() {
         _rc=0
         _err=$(nft -j list set "$family" nftban "ddos_syn_offenders${sfx}" 2>&1 >/dev/null) || _rc=$?
         if [[ $_rc -ne 0 ]]; then
-            _err="${_err//$'\n'/ }"
+            local _msg="${_err:0:200}"
+            _msg="${_msg//$'\n'/ }"
+            _err="$_msg"
             if [[ "$_err" == *"No such file or directory"* ]]; then
                 issues+=("penalty ladder: not working — input set ${family} nftban ddos_syn_offenders${sfx} is absent, no source can be penalised. Fix: nftban ddos reload")
             else

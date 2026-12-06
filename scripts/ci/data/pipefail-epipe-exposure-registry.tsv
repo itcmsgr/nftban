@@ -120,8 +120,6 @@ product	cli/lib/nftban/cli/cmd_botguard.sh	45772b65e846a702	1	head	B	n/a	UNVERIF
 product	cli/lib/nftban/cli/cmd_botguard.sh	cb48257bec03f716	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_botscan.sh	f7e567b4a2866bd6	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_connector.sh	2d19f2964ecba7f5	1	grep-q	E	n/a	UNVERIFIED	fn=_cmd_connector_add; needs a producer-size probe on a representative host
-product	cli/lib/nftban/cli/cmd_ddos.sh	370edebe381c6559	1	head	E	shared	UNVERIFIED	fn=_nftban_ddos_stats_json; needs a producer-size probe on a representative host
-product	cli/lib/nftban/cli/cmd_ddos.sh	d2f983193912522c	1	head	E	shared	UNVERIFIED	fn=_nftban_ddos_stats_json; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_debug.sh	00c02cd4bb5816cd	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_egress.sh	3030bcb04d6d1096	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_egress.sh	6480ef947802b18a	1	head	C	n/a	UNVERIFIED	-

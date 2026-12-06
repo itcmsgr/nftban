@@ -1463,12 +1463,15 @@ _nftban_ddos_penalty_read_set() {
     # shellcheck disable=SC2086  # table spec is "<family> <table>"
     _out=$(nft -j list set $_tbl "$_set" 2>&1) || _rc=$?
     if [[ $_rc -ne 0 ]]; then
-        _out="${_out//$'\n'/ }"
-        if [[ "$_out" == *"No such file or directory"* ]]; then
+        # On failure the capture is nft's error text; only a bounded prefix is
+        # reworded (no substitution over an nft payload).
+        local _msg="${_out:0:200}"
+        _msg="${_msg//$'\n'/ }"
+        if [[ "$_msg" == *"No such file or directory"* ]]; then
             _NFTBAN_DDOS_PENALTY_READ_ERR="set ${_tbl} ${_set} does not exist"
             return 1
         fi
-        _NFTBAN_DDOS_PENALTY_READ_ERR="cannot read ${_tbl} ${_set} (nft rc=${_rc}: ${_out:0:160})"
+        _NFTBAN_DDOS_PENALTY_READ_ERR="cannot read ${_tbl} ${_set} (nft rc=${_rc}: ${_msg:0:160})"
         return 2
     fi
     # A set object must be present; an absent "elem" key is an empty set.
