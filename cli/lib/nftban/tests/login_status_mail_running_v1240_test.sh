@@ -94,9 +94,21 @@ has "Dovecot: running state unknown (systemctl did not answer)." "$blk" \
   && ok "R8 running state unknown, source still stated from config" || no "R8" "$blk"
 
 # Lead decision 2026-12-06: Dovecot settings unreadable -> the selection reason is stated.
-out=$(status '{"mode":"classic","mail_sources":{"dovecot":{"source":"journal","state":"ACTIVE","running":"running","reason":"config_unreadable"}}}')
-has "Problem: Dovecot settings could not be read (doveconf); counting PAM failures (passdb pam), one per failure." "$(block "$out")" \
-  && ok "R12 settings unreadable: status says PAM failures are counted" || no "R12" "$(block "$out")"
+# v1.240 mail2 (lead 2026-12-06): the reason names how doveconf failed, and status says what
+# is really counted. nftband does not know Dovecot's passdb: "passdb pam" is never claimed.
+PAMLINE="nftband counts a Dovecot login failure only when PAM logs it (pam_unix dovecot:auth), one per failure."
+NOTCOUNTED="Failures PAM does not log are NOT counted on this host: users in passwd-file or SQL when Dovecot has no passdb pam."
+for c in "config_unreadable:timeout|doveconf: timed out" "config_unreadable:denied|doveconf: permission denied" \
+         "config_unreadable:exit_89|doveconf: exit code 89" "config_unreadable:not_found|doveconf: not found" \
+         "config_unreadable:failed|doveconf: failed" "config_unreadable|doveconf: failed"; do
+  IFS='|' read -r reason how <<<"$c"
+  out=$(status "{\"mode\":\"classic\",\"mail_sources\":{\"dovecot\":{\"source\":\"journal\",\"state\":\"ACTIVE\",\"running\":\"running\",\"reason\":\"$reason\"}}}")
+  blk=$(block "$out")
+  if has "Problem: Dovecot settings could not be read ($how)." "$blk" && has "$PAMLINE" "$blk" && has "$NOTCOUNTED" "$blk" \
+     && ! has "(passdb pam), one per failure" "$blk"; then
+    ok "R12 $reason: '$how' + only PAM-logged failures counted + non-PAM users NOT counted, no passdb pam claim"
+  else no "R12 $reason" "$blk"; fi
+done
 
 # R3 shared file / R4 stderr / facility: Problem line + PAM-only note
 for c in "shared_file|/var/log/maillog|Problem: Dovecot writes its login failures straight into /var/log/maillog, a shared file nftband does not read." \
@@ -105,7 +117,7 @@ for c in "shared_file|/var/log/maillog|Problem: Dovecot writes its login failure
   IFS='|' read -r reason file want <<<"$c"
   out=$(status "{\"mode\":\"classic\",\"mail_sources\":{\"dovecot\":{\"source\":\"\",\"file\":\"$file\",\"state\":\"NOT_READ\",\"reason\":\"$reason\",\"running\":\"running\"}}}")
   blk=$(block "$out")
-  has "$want" "$blk" && has "nftband counts only Dovecot's PAM failure lines (passdb pam), one per failure." "$blk" \
+  has "$want" "$blk" && has "$PAMLINE" "$blk" && has "$NOTCOUNTED" "$blk" && ! has "(passdb pam), one per failure" "$blk" \
     && ok "R3/R4 $reason: Problem line names $file + PAM-only note" || no "R3/R4 $reason" "$blk"
 done
 
