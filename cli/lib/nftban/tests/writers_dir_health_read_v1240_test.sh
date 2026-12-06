@@ -103,10 +103,11 @@ else
 
     # REAL convergence transaction as root WITHOUT CAP_CHOWN (nftband's bounding set has none, and
     # nftband publishes the plan records at start): rebuild-shaped, then DDoS-enable-shaped
-    # (carry-forward). A chgrp in the writer would fail here; the setgid directory does not need it.
+    # (carry-forward), and with no supplementary groups (root may be in group nftban on a lab host,
+    # where chgrp would then work without CAP_CHOWN). A chgrp in the writer fails here; setgid does not.
     out="$(NFTBAN_CONFIG_DIR="$TMP" NFTBAN_WRITERS_DIR="$W" NFTBAN_PLAN_RECORD_DIR="$W" \
         NFTBAN_PLAN_GENERATION_FILE="$W/convergence-generation" \
-        setpriv --bounding-set=-chown --inh-caps=-chown bash -c '
+        setpriv --bounding-set=-chown --inh-caps=-chown --clear-groups bash -c '
         source "$1" >/dev/null 2>&1 || exit 9
         stage() { printf "NFTBAN_PLAN_MODULE=%s\nNFTBAN_PLAN_CONFIGURED_MODE=auto\nNFTBAN_PLAN_EFFECTIVE_MODE=classic\nNFTBAN_PLAN_BOUND_GENERATION=%s\n" \
             "$1" "$2" > "$(nftban_plan_record_path "$1" "$2")"; }
