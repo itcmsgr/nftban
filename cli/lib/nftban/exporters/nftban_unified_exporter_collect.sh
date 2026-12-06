@@ -20,6 +20,12 @@ set -Eeuo pipefail
 [[ -n "${_UNIFIED_EXPORTER_COLLECT_LOADED:-}" ]] && return 0
 _UNIFIED_EXPORTER_COLLECT_LOADED="true"
 
+# v1.240 rotation: bans.log window counters read the rotated copies too (functions only)
+if ! declare -F nftban_banlog_window_rotated_events >/dev/null 2>&1; then
+    # shellcheck source=/usr/lib/nftban/lib/nftban_banlog_history.sh
+    source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_banlog_history.sh" 2>/dev/null || true
+fi
+
 # =============================================================================
 # METRIC COLLECTION (Single collection for all targets)
 # =============================================================================
@@ -472,11 +478,23 @@ collect_all_metrics() {
 
         # --- Time-based ban stats (from log) ---
         # Format: DATE|TIME|SOURCE|IP|COUNTRY|STATUS|REASON
+        # v1.240 rotation (owner GO 2026-12-06): the WINDOW counters (5m, 1h, 24h, 7d, 30d,
+        # unique_ips_24h, *_24h by source and reason) read bans.log AND the rotated copies that
+        # can hold the last 30 days (numbered or dated, plain or .gz; mtime bound), each event
+        # once (dedup rule: lib/nftban_banlog_history.sh nftban_banlog_window_rotated_events).
+        # They read only bans.log before, so every rotation dropped them toward 0.
+        # The ALL-TIME counters keep their meaning: they count the LIVE bans.log only, i.e.
+        # "since the last rotation of bans.log" (nftban_bans_total, nftban_unique_ips_total,
+        # nftban_bans_by_source, and the event-bus fallback below). They drop at each rotation.
         local bans_log="${NFTBAN_LOG_DIR}/bans.log"
         if [[ -f "$bans_log" ]]; then
-            # Single awk pass for time windows, source breakdown, reason breakdown, AND unique IPs
+            # Single awk pass for time windows, source breakdown, reason breakdown, AND unique IPs.
+            # Input 1 (rot=1): the rotated copies' in-window events (none when nothing rotated
+            # in the last 30 days); input 2 (rot=0): the live bans.log.
             local stats
-            stats=$(awk -F'|' -v now="$timestamp" '
+            stats=$( { if declare -F nftban_banlog_window_rotated_events >/dev/null 2>&1; then
+                           nftban_banlog_window_rotated_events "$bans_log" "$((timestamp - 2592000))"
+                       fi; } | awk -F'|' -v now="$timestamp" '
                 BEGIN {
                     # Time window counters
                     h1=0; h24=0; d7=0; d30=0; m5=0; total=0
@@ -495,9 +513,17 @@ collect_all_metrics() {
                     if ($1 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) {
                         # New format: 2026-01-25|14:30:45|source|ip|country|status|reason
                         # Pure awk: convert "YYYY-MM-DD" "HH:MM:SS" to epoch via mktime()
-                        split($1, d, "-")
-                        split($2, t, ":")
-                        epoch = mktime(d[1] " " d[2] " " d[3] " " t[1] " " t[2] " " t[3])
+                        # v1.240 rotation (CPU: up to 30 days of rows per run): non-BANNED rows
+                        # are skipped before the time is parsed, and mktime() runs once per
+                        # minute (start of the minute + the seconds), not once per row.
+                        if ($6 != "BANNED") next
+                        mk = $1 " " substr($2, 1, 5)
+                        if (!(mk in mkmin)) {
+                            split($1, d, "-")
+                            split($2, t, ":")
+                            mkmin[mk] = mktime(d[1] " " d[2] " " d[3] " " t[1] " " t[2] " 0")
+                        }
+                        epoch = mkmin[mk] + substr($2, 7, 2)
                         source = $3
                         ip = $4
                         status = $6
@@ -525,16 +551,20 @@ collect_all_metrics() {
                     if (age <= 86400)   { h24++; unique_24h[ip]=1 }
                     if (age <= 604800)  d7++
                     if (age <= 2592000) d30++
-                    total++
-                    unique_all[ip]=1
 
-                    # Source breakdown (all time)
-                    if (source == "login")    src_login++
-                    if (source == "portscan") src_portscan++
-                    if (source == "ddos")     src_ddos++
-                    if (source == "manual")   src_manual++
-                    if (source == "feeds")    src_feeds++
-                    if (source == "suricata") src_suricata++
+                    # All-time counters: the live bans.log only (since the last rotation)
+                    if (!rot) {
+                        total++
+                        unique_all[ip]=1
+
+                        # Source breakdown (all time)
+                        if (source == "login")    src_login++
+                        if (source == "portscan") src_portscan++
+                        if (source == "ddos")     src_ddos++
+                        if (source == "manual")   src_manual++
+                        if (source == "feeds")    src_feeds++
+                        if (source == "suricata") src_suricata++
+                    }
 
                     # Source breakdown (24h)
                     if (age <= 86400) {
@@ -561,7 +591,7 @@ collect_all_metrics() {
                     printf "%d %d ", length(unique_24h), length(unique_all)
                     printf "%d %d %d %d %d\n", rsn_ssh_invalid_user, rsn_ssh_preauth_disconnect, rsn_ssh_auth_failure, rsn_module_ban, rsn_other
                 }
-            ' "$bans_log" 2>/dev/null || echo "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0")
+            ' rot=1 - rot=0 "$bans_log" 2>/dev/null || echo "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0")
 
             # Parse all stats (including reason breakdown)
             read -r bans_5m bans_1h bans_24h bans_7d bans_30d bans_total \
@@ -718,7 +748,9 @@ collect_all_metrics() {
         else
             # Fallback: derive event counts from ban log
             if [[ -f "$bans_log" ]]; then
-                # Count BANNED entries as ban events, UNBANNED as unban events
+                # Count BANNED entries as ban events, UNBANNED as unban events.
+                # v1.240 rotation: an all-time estimate, kept on the LIVE bans.log only ("since
+                # the last rotation", like nftban_bans_total); it has no time window to complete.
                 eventbus_events_ban=$(grep -c "|BANNED|" "$bans_log" 2>/dev/null) || eventbus_events_ban=0
                 eventbus_events_unban=$(grep -c "|UNBANNED|" "$bans_log" 2>/dev/null) || eventbus_events_unban=0
                 # Estimate total events from ban activity
