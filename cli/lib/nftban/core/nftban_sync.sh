@@ -64,8 +64,9 @@ nftban_sync_full() {
     # v1.236: the daemon runs the sync off the IPC connection and joins repeated
     # requests by generation (nftband daemon_sync_coord.go). The exit code of
     # `nftban-core sync` is returned AS IS, because callers act on it:
-    #   0 completed (applied or partial)   1 failed / refused / usage
-    #   69 not delivered (nothing ran)      74 completion unknown
+    #   0 completed, every set committed   1 failed / refused / usage
+    #   3 completed PARTIALLY (v1.236 F1b)  69 not delivered (nothing ran)
+    #   74 completion unknown
     #   75 still running when --wait ran out (join with --join <generation>)
     #
     # BUG-SYNC-DRY-RUN-AND-VALIDATE-PERFORM-REAL-SYNC (D1): --dry-run used to reach
@@ -272,8 +273,9 @@ DESCRIPTION:
   'sync validate' refuse and change nothing.
 
 EXIT CODES:
-  0   completed (a partial result is printed as a warning)
+  0   completed; every requested set committed
   1   failed, refused, or usage error
+  3   completed PARTIALLY: some requested state was NOT committed (reasons printed)
   69  daemon unreachable, nothing ran
   74  completion unknown (no answer)
   75  still running at the wait limit; join with --join <generation>

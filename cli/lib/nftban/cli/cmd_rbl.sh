@@ -570,10 +570,32 @@ nftban_cmd_rbl_check() {
     fi
 
     if [[ ${#ips_to_check[@]} -eq 0 ]]; then
+        # v1.240 (BUG-RBL-CHECK-FAILURE-EXIT-COUNTS-AS-SUCCESS): when self-discovery found
+        # NO address at all (not even loopback), the host-address scan itself failed (no
+        # `ip`, or netlink denied by the unit sandbox). That is a failed check, not a
+        # degraded one: rc 3, which the timer unit does not accept as success. A host that
+        # has addresses but none public keeps rc 2 (nothing RBL-eligible).
+        if [[ -z "$ip" && "${NFTBAN_RBL_AUTO_DISCOVER_IPS:-YES}" == "YES" ]] \
+           && [[ -z "$(nftban_hostaddr_inventory 2>/dev/null)" ]]; then
+            echo "ERROR: RBL check failed: the host-address scan returned no address at all (no 'ip' tool, or netlink denied?)" >&2
+            return 3
+        fi
         # Either no sources, or every candidate was non-public (rejected above).
         [[ $quiet -eq 0 ]] && echo "No RBL-eligible (public) IPs to check." >&2
         return 2
     fi
+
+    # v1.240 (BUG-RBL-MANUAL-TEST-IPS-SHARE-HOST-STATE): a manual `--ip` check is an operator
+    # query about ANY address. Its result is shown and cached per IP, but it never writes the
+    # host's monitoring state (state.dat/state.json: the "Blacklisted" count of `rbl status`)
+    # nor last_check (the scheduled check's age). Before, `rbl check --ip 8.8.8.8` was stored
+    # as a host IP and made a stale timer look fresh.
+    local host_state=1
+    [[ -n "$ip" ]] && host_state=0
+    # v1.240 (BUG-RBL-CHECK-FAILURE-EXIT-COUNTS-AS-SUCCESS): set when a result could not be
+    # saved (cache, state, last_check). Such a run ends rc 3: the next run's new-listing
+    # detection and `rbl status` depend on what this run saves.
+    local save_failed=0
 
     # Check each IP
     local any_listed=0
@@ -603,7 +625,9 @@ nftban_cmd_rbl_check() {
             fi
 
             # Cache results
-            echo "$results" | nftban_rbl_cache_set "$check_ip"
+            if ! printf '%s\n' "$results" | nftban_rbl_cache_set "$check_ip"; then
+                save_failed=1
+            fi
 
             # Output results
             echo "$results"
@@ -632,22 +656,24 @@ nftban_cmd_rbl_check() {
                         fi
                     fi
                 fi
-                nftban_rbl_update_state "$check_ip" "listed"
             elif [[ "$_rbl_state" == "degraded" ]]; then
                 # Persist degraded — NEVER clean. Posture/health must not show
                 # "fully protected" when the lookup could not be completed.
                 any_degraded=1
                 [[ $quiet -eq 0 ]] && echo "⚠️  RBL result DEGRADED for $check_ip — reputation NOT fully verified (not marked clean)"
-                nftban_rbl_update_state "$check_ip" "degraded"
-            else
-                nftban_rbl_update_state "$check_ip" "clean"
+            fi
+            if [[ $host_state -eq 1 ]] && ! nftban_rbl_update_state "$check_ip" "$_rbl_state"; then
+                save_failed=1
             fi
         fi
     done
 
-    # Update last check timestamp
-    mkdir -p "${NFTBAN_RBL_CACHE_DIR}" || return 1
-    date -Iseconds > "${NFTBAN_RBL_CACHE_DIR}/last_check"
+    if [[ $host_state -eq 1 ]]; then
+        # Update last check timestamp (host scheduled-check age; never for a manual --ip query)
+        if ! { mkdir -p "${NFTBAN_RBL_CACHE_DIR}" && date -Iseconds > "${NFTBAN_RBL_CACHE_DIR}/last_check"; } 2>/dev/null; then
+            save_failed=1
+        fi
+    fi
 
     # Prune expired cache entries (v1.46.0 — prevent unbounded cache growth)
     nftban_rbl_cache_purge --expired 2>/dev/null || true
@@ -662,6 +688,12 @@ nftban_cmd_rbl_check() {
     # Return-code contract (v1.220.0): 1 = listed; 2 = degraded/not-fully-verified
     # (no listing but coverage incomplete); 0 = fully-verified clean. A degraded run
     # is NEVER rc0 — automation must be able to tell "clean" from "could not verify".
+    # v1.240: 3 = the check failed (results not saved; see also the host-address scan
+    # failure above). The timer unit accepts only 0/1/2 (SuccessExitStatus=1 2).
+    if [[ $save_failed -eq 1 ]]; then
+        echo "ERROR: RBL check failed: results could not be saved under ${NFTBAN_RBL_CACHE_DIR} (read-only or not writable?)" >&2
+        return 3
+    fi
     [[ $any_listed -eq 1 ]] && return 1
     [[ $any_degraded -eq 1 ]] && return 2
     return 0
@@ -807,6 +839,12 @@ nftban_cmd_rbl_server() {
     all_ips=("${_uniq_ips[@]:-}")
 
     if [[ ${#all_ips[@]} -eq 0 || -z "${all_ips[0]:-}" ]]; then
+        # v1.240 (BUG-RBL-CHECK-FAILURE-EXIT-COUNTS-AS-SUCCESS): no address at all (not even
+        # loopback) = the host-address scan failed → rc 3 (failed), not rc 2 (degraded).
+        if [[ -z "$(nftban_hostaddr_inventory 2>/dev/null)" ]]; then
+            echo "ERROR: RBL server check failed: the host-address scan returned no address at all (no 'ip' tool, or netlink denied?)" >&2
+            return 3
+        fi
         # Inventory produced nothing checkable — reputation is UNKNOWN, never clean.
         [[ $quiet -eq 0 ]] && echo "⚠️  No self IPs available to check — RBL coverage UNKNOWN (not verified, not clean)" >&2
         return 2
@@ -826,6 +864,8 @@ nftban_cmd_rbl_server() {
     local total_clean=0
     local total_degraded=0
     local total_checked=0
+    # v1.240 (BUG-RBL-CHECK-FAILURE-EXIT-COUNTS-AS-SUCCESS): results not saved → rc 3.
+    local save_failed=0
 
     for ip_entry in "${all_ips[@]}"; do
         # TAB split — preserves full IPv6 addresses.
@@ -848,7 +888,7 @@ nftban_cmd_rbl_server() {
             else
                 results=$(nftban_rbl_check_ip_parallel "$check_ip" "$format")
             fi
-            echo "$results" | nftban_rbl_cache_set "$check_ip"
+            printf '%s\n' "$results" | nftban_rbl_cache_set "$check_ip" || save_failed=1
         fi
         [[ $quiet -eq 0 ]] && printf '%s\n' "$results"
 
@@ -873,14 +913,14 @@ nftban_cmd_rbl_server() {
                     nftban_rbl_send_alert "$check_ip" "$first_rbl" "$first_reason" "$ip_source"
                 fi
             fi
-            nftban_rbl_update_state "$check_ip" "listed"
+            nftban_rbl_update_state "$check_ip" "listed" || save_failed=1
         elif [[ "$_srv_state" == "degraded" ]]; then
             total_degraded=$((total_degraded + 1))
             [[ $quiet -eq 0 ]] && echo "⚠️  DEGRADED for $check_ip — reputation NOT fully verified (not marked clean)"
-            nftban_rbl_update_state "$check_ip" "degraded"
+            nftban_rbl_update_state "$check_ip" "degraded" || save_failed=1
         else
             total_clean=$((total_clean + 1))
-            nftban_rbl_update_state "$check_ip" "clean"
+            nftban_rbl_update_state "$check_ip" "clean" || save_failed=1
         fi
 
         [[ $quiet -eq 0 ]] && echo "" || true
@@ -909,12 +949,16 @@ nftban_cmd_rbl_server() {
     fi
 
     # Update last check timestamp
-    mkdir -p "${NFTBAN_RBL_CACHE_DIR}" || return 1
-    date -Iseconds > "${NFTBAN_RBL_CACHE_DIR}/last_check"
+    if ! { mkdir -p "${NFTBAN_RBL_CACHE_DIR}" && date -Iseconds > "${NFTBAN_RBL_CACHE_DIR}/last_check"; } 2>/dev/null; then
+        save_failed=1
+    fi
 
     # Return-code contract (v1.220.0): 1 = listed; 2 = degraded/not-fully-verified;
-    # 0 = fully-verified clean.
-    if [[ $any_listed -eq 1 ]]; then
+    # 0 = fully-verified clean. v1.240: 3 = results could not be saved (check failed).
+    if [[ $save_failed -eq 1 ]]; then
+        echo "ERROR: RBL server check failed: results could not be saved under ${NFTBAN_RBL_CACHE_DIR} (read-only or not writable?)" >&2
+        return 3
+    elif [[ $any_listed -eq 1 ]]; then
         return 1
     elif [[ $total_degraded -gt 0 || $total_checked -eq 0 ]]; then
         return 2

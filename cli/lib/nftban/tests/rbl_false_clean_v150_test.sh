@@ -128,15 +128,17 @@ T2A=$(
 assert_eq "$T2A" "LISTED" "T2.1 dig 127/8 answer → LISTED"
 t2_dig_rc=0; [[ -f "$SANDBOX/dig_called" ]] || t2_dig_rc=1
 assert_ok "$t2_dig_rc" "T2.2 dig was actually invoked"
-# 2b: dig returns empty (NXDOMAIN) rc 0 → CLEAN (a real, observed clean result).
+# 2b: dig NXDOMAIN (status line, empty answer) rc 0 → CLEAN (a real, observed clean result).
+# v1.240 (BUG-RBL-NON-127-OR-EMPTY-ANSWER-CLASSIFIED-CLEAN): a bare empty reply WITHOUT a
+# status line is no authoritative negative any more (ERROR, see rbl_check_truth_v1240_test A3).
 T2B=$(
     nftban_rbl_resolver() { echo "dig"; }
     timeout() { shift; "$@"; }
-    dig() { echo ""; return 0; }
+    dig() { echo ";; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN, id: 1"; return 0; }
     _NFTBAN_RBL_QUERY_COUNT=0
     nftban_rbl_dns_lookup "1.2.3.4" "zen.example.test"
 )
-assert_eq "$T2B" "CLEAN" "T2.3 dig empty rc0 → CLEAN"
+assert_eq "$T2B" "CLEAN" "T2.3 dig NXDOMAIN rc0 → CLEAN"
 
 # ---------------------------------------------------------------------------
 # T3 (11.1): NO resolver at all → ERROR, never CLEAN
