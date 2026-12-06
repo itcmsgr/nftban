@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-06"
-# meta:description="v1.240 BUG-EXPORTER-COUNTERS-WRONG-SOURCES-X1-X11. The REAL _build_legacy_dynamic (combined.json/dynamic.json) against fixtures: a fake nft returning nft -j documents (named counters, manual sets with timed and untimed elements), stats.json with an inflated interval-set permanent count, current.json, persistent-offenders files and a fake nftban-core feeds status. X1 packets_blocked_ipv4/_ipv6 = the named counters input_blacklist_manual_drop + input_blacklist_drop of ip/ip6 nftban (was 0: inline counters, chain input6); an unreadable counter -> null. X2 persistent_offenders_total = addresses in blacklist.d/30-persistent-offenders.conf (was permanent.list). X3 escalations_total = escalation lines of persistent-offenders.log (was hard-coded 0). X4 .bans.permanent = untimed elements of blacklist_manual_* (feeds excluded). X5 bans_by_source has botscan/botguard/persistent; the REAL _nftban_exporter_bans_by_source_extra counts botscan (incl. botscan-404) and botguard BANNED rows and escalation lines, unreadable log -> UNKNOWN. X6 feed_health from the feeds authority (2 enabled, 1 enforced, 1 stale); authority absent -> null. X7 the REAL _nftban_exporter_feeds_status: enforced -> 1, master off -> 0, failing -> -1, no answer -> empty. X8 throughput.bans_total from stats/current.json. X9 set_elements lists blacklist_manual_ipv4/6. X10 registry meaning of nftban_protection_active is memory protection. Reserved documentation IPs; in-memory unit test; no traffic, no firewall change."
+# meta:description="v1.240 BUG-EXPORTER-COUNTERS-WRONG-SOURCES-X1-X11. The REAL _build_legacy_dynamic (combined.json/dynamic.json) against fixtures: a fake nft returning nft -j documents (named counters, manual sets with timed and untimed elements), stats.json with an inflated interval-set permanent count, current.json, persistent-offenders files and a fake nftban-core feeds status. X1 packets_blocked_ipv4/_ipv6 = the named counters input_blacklist_manual_drop + input_blacklist_drop of ip/ip6 nftban (was 0: inline counters, chain input6); an unreadable counter -> null. X2 persistent_offenders_total = addresses in blacklist.d/30-persistent-offenders.conf (was permanent.list). X3 escalations_total = escalation lines of persistent-offenders.log (was hard-coded 0). X4 .bans.permanent = untimed elements of blacklist_manual_* (feeds excluded). X5 bans_by_source has botscan/botguard/persistent; the REAL _nftban_exporter_bans_by_source_extra counts botscan (incl. botscan-404), botguard and persistent BANNED rows of bans.log (persistent-offenders.log is not read). A the REAL _nftban_exporter_active_bans_by_source attributes current kernel elements (manual + interval sets, both families) to one source each from blacklist.d and the newest bans.log row; an unreadable family drops its samples. X6 feed_health from the feeds authority (2 enabled, 1 enforced, 1 stale); authority absent -> null. X7 the REAL _nftban_exporter_feeds_status: enforced -> 1, master off -> 0, failing -> -1, no answer -> empty. X8 throughput.bans_total from stats/current.json. X9 set_elements lists blacklist_manual_ipv4/6. X10 registry meaning of nftban_protection_active is memory protection. Reserved documentation IPs; in-memory unit test; no traffic, no firewall change."
 # meta:input="cli/lib/nftban/exporters/nftban_exporter_json_compat.sh,cli/lib/nftban/exporters/nftban_unified_exporter_collect.sh,cli/lib/nftban/data/metrics-registry.json (repo, read-only); temp dirs"
 # meta:output="Pass/fail assertions on stdout; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,mktemp,jq,awk,grep"
@@ -121,14 +121,14 @@ cat > "$W/log/bans.log" <<'L'
 2026-12-06|10:00:03|botguard|192.0.2.62|XX|BANNED|bot|c|3600|temp
 2026-12-06|10:00:04|botscan|192.0.2.60|XX|UNBANNED|expired|a|0|unban
 2026-12-06|10:00:05|login|192.0.2.63|XX|BANNED|ssh|d|600|temp
+2026-12-06|10:00:06|persistent|192.0.2.70|XX|BANNED|>=3 bans in 24h0m0s from loginmon|e|0|permanent
+2026-12-06|10:00:07|customer-rule|192.0.2.91|XX|BANNED|operator|f|3600|temp
+2026-12-06|10:00:08|portscan|2001:db8::beef|XX|BANNED|block scan|g|7200|escalated
 L
+# persistent-offenders.log (3 lines, incl. refused promotions) must NOT be counted any more
 extra=$("${E[@]}" bash -c 'source "$1/exporters/nftban_unified_exporter_collect.sh" >/dev/null 2>&1; set +e
-    _nftban_exporter_bans_by_source_extra "$2/log/bans.log" "$2/log/persistent-offenders.log"' _ "$LIBDIR" "$W")
-[[ "$extra" == "2 1 3" ]] && ok "collect: botscan 2 (incl. botscan-404), botguard 1, persistent 3" || no "collect bans_by_source extra" "[$extra]"
-
-extra=$("${E[@]}" bash -c 'source "$1/exporters/nftban_unified_exporter_collect.sh" >/dev/null 2>&1; set +e
-    _nftban_exporter_bans_by_source_extra "$2/log/bans.log" "$2/log/unreadable.log/x"; _nftban_exporter_bans_by_source_extra "$2/log/bans.log" "$2/log/none.log"' _ "$LIBDIR" "$W" | tr '\n' ';')
-[[ "$extra" == "2 1 0;2 1 0;" ]] && ok "collect: persistent log missing -> 0" || no "collect persistent missing" "[$extra]"
+    _nftban_exporter_bans_by_source_extra "$2/log/bans.log"' _ "$LIBDIR" "$W")
+[[ "$extra" == "2 1 1" ]] && ok "collect: botscan 2 (incl. botscan-404), botguard 1, persistent 1 (bans.log rows, not persistent-offenders.log)" || no "collect bans_by_source extra" "[$extra]"
 
 echo "=== X6 feed_health from the feeds authority ==="
 [[ "$(q '.feed_health | [.total_feeds, .active_feeds, .stale_feeds]')" == "[2,1,1]" ]] && ok "feed_health total 2 / active 1 / stale 1" || no "feed_health counts" "$(q '.feed_health')"
@@ -152,6 +152,27 @@ dyn=$("${E[@]}" bash -c 'log_warn(){ :; }; log_error(){ :; }; log_debug(){ :; }
     source "$1/exporters/nftban_exporter_json_compat.sh"; set +e; _build_legacy_dynamic "$2" 1796570000' _ "$LIBDIR" "$STATS")
 [[ "$(q '.nftables.packets_blocked_ipv4')" == "null" ]] && ok "unreadable counter -> packets_blocked_ipv4 null" || no "unreadable counter" "$(q '.nftables.packets_blocked_ipv4')"
 [[ "$(q '.feed_health.total_feeds')" == "null" ]] && ok "no feeds authority -> feed_health null" || no "feeds authority absent" "$(q '.feed_health')"
+
+echo "=== A. nftban_active_bans_by_source: current kernel entries by source ==="
+cat > "$W/fx/ip.blacklist_manual_ipv4" <<'J'
+{"nftables":[{"metainfo":{"json_schema_version":1}},{"set":{"family":"ip","name":"blacklist_manual_ipv4","table":"nftban","type":"ipv4_addr","flags":["timeout"],"elem":["192.0.2.50","192.0.2.60","192.0.2.61","192.0.2.63","192.0.2.70","192.0.2.80","192.0.2.90",{"elem":{"val":"192.0.2.91","timeout":3600,"expires":3000}}]}}]}
+J
+cat > "$W/fx/ip.blacklist_ipv4" <<'J'
+{"nftables":[{"metainfo":{"json_schema_version":1}},{"set":{"family":"ip","name":"blacklist_ipv4","table":"nftban","type":"ipv4_addr","flags":["interval"],"elem":[{"prefix":{"addr":"203.0.113.0","len":24}},{"prefix":{"addr":"198.51.100.0","len":24}}]}}]}
+J
+cat > "$W/fx/ip6.blacklist_manual_ipv6" <<'J'
+{"nftables":[{"metainfo":{"json_schema_version":1}},{"set":{"family":"ip6","name":"blacklist_manual_ipv6","table":"nftban","type":"ipv6_addr","elem":["2001:db8::50","2001:db8::beef"]}}]}
+J
+printf '{"nftables":[{"set":{"family":"ip6","name":"blacklist_ipv6","table":"nftban","type":"ipv6_addr","flags":["interval"]}}]}\n' > "$W/fx/ip6.blacklist_ipv6"
+printf '%s\n' "# operator" "192.0.2.80  # manual" "198.51.100.0/24" > "$W/etc/blacklist.d/10-manual.conf"
+ab() { "${E[@]}" bash -c 'source "$1/exporters/nftban_unified_exporter_collect.sh" >/dev/null 2>&1; set +e
+    _nftban_exporter_active_bans_by_source "$2/log/bans.log" "$2/etc/blacklist.d"' _ "$LIBDIR" "$W" | sort | tr '\n' ';'; }
+got=$(ab)
+want="botguard ipv4 0;botguard ipv6 0;botscan ipv4 2;botscan ipv6 0;ddos ipv4 0;ddos ipv6 0;feeds ipv4 1;feeds ipv6 0;login ipv4 1;login ipv6 0;manual ipv4 3;manual ipv6 0;persistent ipv4 2;persistent ipv6 1;portscan ipv4 0;portscan ipv6 1;suricata ipv4 0;suricata ipv6 0;unknown ipv4 1;unknown ipv6 0;"
+[[ "$got" == "$want" ]] && ok "v4: persistent 2 (file + bans.log row), botscan 2, login 1, manual 3 (blacklist.d IP + CIDR + operator label), feeds 1, unknown 1; v6: persistent 1, portscan 1" || no "active bans by source" "[$got]"
+rm -f "$W/fx/ip6.blacklist_ipv6"
+got=$(ab)
+[[ "$got" != *ipv6* && "$got" == *"persistent ipv4 2;"* ]] && ok "an unreadable ipv6 set drops every ipv6 sample (never 0); ipv4 still emitted" || no "unreadable family" "[$got]"
 
 echo "=== X10 registry meaning ==="
 d=$(jq -r '.metrics.nftban_protection_active.description // empty' "$LIBDIR/data/metrics-registry.json" 2>/dev/null)

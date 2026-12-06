@@ -52,26 +52,105 @@ _nftban_exporter_loginmon_status() {
 
 # v1.240 X5 (BUG-EXPORTER-COUNTERS-WRONG-SOURCES-X1-X11): nftban_bans_by_source left out botscan and
 # botguard (srv4: ~44k of 110k bans attributed to no source) and persistent.
-# _nftban_exporter_bans_by_source_extra <bans.log> <persistent-offenders.log> -> "botscan botguard persistent"
-#   botscan / botguard: BANNED rows of the live bans.log, the same scope as the other sources; the
-#     label family before ':' (botscan-404 -> botscan).
-#   persistent: an escalation writes no bans.log row; it writes one line per event to
-#     persistent-offenders.log (escalation.LogPersistentOffender), so those lines are counted.
-#     Log missing = 0; present but unreadable = "UNKNOWN" (the caller drops the sample).
+# _nftban_exporter_bans_by_source_extra <bans.log> -> "botscan botguard persistent"
+#   BANNED rows of the live bans.log, the same scope as the other sources; the label family before
+#   ':' (botscan-404 -> botscan). persistent = rows with source "persistent": from v1.240 a
+#   successful escalation writes one BANNED row (timeout 0) and only on success (#1655).
+#   persistent-offenders.log is NOT read here: it is written before the ban, so it also holds
+#   refused / exempt promotions. bans.log unreadable -> "0 0 0" is never printed: the caller sees
+#   empty fields and keeps its own defaults (the block runs only when bans.log exists).
 _nftban_exporter_bans_by_source_extra() {
-    local bl="$1" pl="$2" b=0 g=0 p=UNKNOWN out=""
-    if [[ -r "$bl" ]]; then
-        out=$(awk -F'|' '$6 == "BANNED" { s = $3; sub(/:.*/, "", s)
-                if (s ~ /^botscan/) b++; else if (s == "botguard") g++ }
-            END { printf "%d %d\n", b, g }' "$bl" 2>/dev/null) || out=""
-        read -r b g <<<"${out:-0 0}" || true
-    fi
-    if [[ ! -e "$pl" ]]; then
-        p=0
-    elif [[ -r "$pl" ]]; then
-        p=$(grep -c ' escalated to permanent$' "$pl" 2>/dev/null) || p=0
-    fi
-    printf '%s %s %s\n' "${b:-0}" "${g:-0}" "$p"
+    local bl="$1"
+    [[ -r "$bl" ]] || return 0
+    awk -F'|' '$6 == "BANNED" { s = $3; sub(/:.*/, "", s)
+            if (s ~ /^botscan/) b++; else if (s == "botguard") g++; else if (s == "persistent") p++ }
+        END { printf "%d %d %d\n", b, g, p }' "$bl" 2>/dev/null || true
+}
+
+# v1.240 (portal contract row nftban_active_bans_by_source, lead 2026-12-06):
+# _nftban_exporter_active_bans_by_source <bans.log> <blacklist.d dir>
+#   -> lines "<source> <ipv4|ipv6> <count>": CURRENT elements of the kernel ban sets
+#   (blacklist_manual_ipv4/6 and blacklist_ipv4/6), each attributed to ONE source:
+#     1. listed in blacklist.d/30-persistent-offenders.conf          -> persistent
+#     2. the newest BANNED row for that exact element in bans.log   -> its label family:
+#          login (loginmon, login-monitor, nftban-sshd, sshd, ssh, dovecot, exim, postfix, vsftpd,
+#          proftpd, pureftpd, directadmin, cpanel), portscan*, ddos*, botscan*, botguard, suricata,
+#          persistent, feeds (feeds, feed, blacklist, threat-intel, geoban); any other label is an
+#          operator label -> manual (bansource.Resolve: an operator command may use any label)
+#     3. listed in another blacklist.d/*.conf                        -> manual
+#     4. an interval-set element with no record                      -> feeds (the interval sets
+#          hold feed and blacklist.d CIDR content; blacklist.d was matched in 1/3)
+#     5. a manual-set element with no record                         -> unknown
+#   Every source of the closed enum is printed for a family whose two sets were read (a measured
+#   0 is 0). A family whose sets could not be read prints nothing (the samples are dropped).
+#   The daemon's source index is not used: backend.Ban (module and CLI bans) records no
+#   provenance there, so it labels nearly every element "unknown" (lab2: 3840 of 3841).
+#   Limits: bans.log is the live file only (an element banned before the last rotation and not in
+#   blacklist.d counts as unknown / feeds); a row written with an expanded IPv6 form (PortScan before
+#   v1.240) does not match the kernel's compressed form.
+_NFTBAN_ACTIVE_SOURCES="login portscan ddos botscan botguard suricata persistent manual feeds unknown"
+_nftban_exporter_active_bans_by_source() {
+    local bl="$1" bdir="$2" spec lab f st kind raw els="" okfam=" "
+    local -a confs=()
+    command -v nft >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || return 0
+    for lab in ipv4 ipv6; do
+        local ok=1 part=""
+        for spec in "blacklist_manual hash" "blacklist interval"; do
+            read -r st kind <<<"$spec"
+            f=ip; [[ "$lab" == ipv6 ]] && f=ip6
+            raw=$(nft -j list set "$f" nftban "${st}_${lab}" 2>/dev/null) || { ok=0; break; }
+            part+=$(jq -r --arg l "$lab" --arg k "$kind" '
+                [.nftables[]?.set? | select(. != null)] | if length != 1 then error("no set") else .[0] end
+                | .elem[]?
+                | (if type == "object" and has("elem") then .elem.val else . end)
+                | (if type == "string" then .
+                   elif type == "object" and has("prefix") then "\(.prefix.addr)/\(.prefix.len)"
+                   elif type == "object" and has("range") then "\(.range[0])-\(.range[1])"
+                   else tostring end)
+                | "E \($l) \($k) \(.)"' <<<"$raw" 2>/dev/null) || { ok=0; break; }
+            part+=$'\n'
+        done
+        (( ok )) || continue
+        okfam+="$lab "
+        els+="$part"
+    done
+    [[ "$okfam" == " " ]] && return 0
+    shopt -s nullglob; confs=("$bdir"/*.conf); shopt -u nullglob
+    {
+        [[ -r "$bl" ]] && awk -F'|' '$6 == "BANNED" { print "B " $4 " " $3 }' "$bl" 2>/dev/null
+        local c
+        for c in "${confs[@]}"; do
+            awk -v k="$([[ "${c##*/}" == 30-persistent-offenders.conf ]] && echo P || echo M)" \
+                '$1 !~ /^#/ && NF { print k " " $1 }' "$c" 2>/dev/null
+        done
+        printf '%s\n' "$els"
+    } | awk -v fams="$okfam" -v srcs="$_NFTBAN_ACTIVE_SOURCES" '
+        function family(s) {
+            sub(/:.*/, "", s); s = tolower(s)
+            if (s ~ /^(login|loginmon|login-monitor|nftban-sshd|sshd|ssh|dovecot|exim|postfix|vsftpd|proftpd|pureftpd|directadmin|cpanel)$/) return "login"
+            if (s ~ /^portscan/) return "portscan"
+            if (s ~ /^ddos/) return "ddos"
+            if (s ~ /^botscan/) return "botscan"
+            if (s == "botguard" || s == "suricata" || s == "persistent") return s
+            if (s ~ /^(feeds|feed|blacklist|threat-intel|geoban)$/) return "feeds"
+            return "manual"
+        }
+        $1 == "B" { last[$2] = $3; next }
+        $1 == "P" { pers[$2] = 1; next }
+        $1 == "M" { man[$2] = 1; next }
+        $1 == "E" {
+            e = $4
+            if (e in pers) src = "persistent"
+            else if (e in last) src = family(last[e])
+            else if (e in man) src = "manual"
+            else if ($3 == "interval") src = "feeds"
+            else src = "unknown"
+            n[src " " $2]++
+        }
+        END {
+            ns = split(srcs, S, " "); nf = split(fams, F, " ")
+            for (i = 1; i <= nf; i++) for (j = 1; j <= ns; j++) printf "%s %s %d\n", S[j], F[i], n[S[j] " " F[i]] + 0
+        }'
 }
 
 # v1.240 X7 (BUG-EXPORTER-COUNTERS-WRONG-SOURCES-X1-X11): feeds module status from the feeds
@@ -637,13 +716,13 @@ collect_all_metrics() {
             metrics+="nftban_bans_by_source{source=\"suricata\"} $src_suricata\n"
             # v1.240 X5: botscan, botguard, persistent (see _nftban_exporter_bans_by_source_extra)
             read -r src_botscan src_botguard src_persistent \
-                < <(_nftban_exporter_bans_by_source_extra "$bans_log" "${NFTBAN_LOG_DIR}/persistent-offenders.log") || true
+                < <(_nftban_exporter_bans_by_source_extra "$bans_log") || true
             [[ "${src_botscan:-}" =~ ^[0-9]+$ ]] || src_botscan=0
             [[ "${src_botguard:-}" =~ ^[0-9]+$ ]] || src_botguard=0
-            [[ "${src_persistent:-}" =~ ^[0-9]+$ ]] || src_persistent=""
+            [[ "${src_persistent:-}" =~ ^[0-9]+$ ]] || src_persistent=0
             metrics+="nftban_bans_by_source{source=\"botscan\"} $src_botscan\n"
             metrics+="nftban_bans_by_source{source=\"botguard\"} $src_botguard\n"
-            [[ -n "$src_persistent" ]] && metrics+="nftban_bans_by_source{source=\"persistent\"} $src_persistent\n"
+            metrics+="nftban_bans_by_source{source=\"persistent\"} $src_persistent\n"
 
             # Bans by source (24h) - for trend analysis
             metrics+="nftban_bans_by_source_24h{source=\"login\"} $src_login_24h\n"
@@ -1055,6 +1134,13 @@ collect_all_metrics() {
         fi
         module_botguard_status=$botguard_status_val
         metrics+="nftban_module_botguard_status $botguard_status_val\n"
+
+        # v1.240: current kernel ban-set elements by source and family (_nftban_exporter_active_bans_by_source)
+        local _ab_src _ab_fam _ab_n
+        while read -r _ab_src _ab_fam _ab_n; do
+            [[ -n "$_ab_src" && "$_ab_n" =~ ^[0-9]+$ ]] || continue
+            metrics+="nftban_active_bans_by_source{source=\"${_ab_src}\",family=\"${_ab_fam}\"} ${_ab_n}\n"
+        done < <(_nftban_exporter_active_bans_by_source "${NFTBAN_LOG_DIR}/bans.log" "${NFTBAN_CONFIG_DIR:-/etc/nftban}/blacklist.d")
 
 
         # --- nftables Extended Metrics (EXTENDED only - sets total, elements total) ---
@@ -1805,7 +1891,7 @@ collect_all_metrics() {
     "suricata": ${src_suricata:-0},
     "botscan": ${src_botscan:-0},
     "botguard": ${src_botguard:-0},
-    "persistent": ${src_persistent:-null}
+    "persistent": ${src_persistent:-0}
   },
   "bans_by_source_24h": {
     "login": ${src_login_24h:-0},
