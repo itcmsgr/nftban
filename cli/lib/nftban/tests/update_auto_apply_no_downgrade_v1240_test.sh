@@ -45,6 +45,7 @@ ok(){ printf '  [PASS] %s\n' "$1"; PASS=$((PASS+1)); }
 no(){ printf '  [FAIL] %s (%s)\n' "$1" "$2"; FAIL=$((FAIL+1)); FAILED+=("$1"); }
 
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+export W
 FN=$(awk '/^_cmd_update_auto_apply\(\) \{/{f=1} f{print} f&&/^\}/{exit}' "$SRC")
 [[ -n "$FN" ]] || { echo "NOT_EXECUTED: _cmd_update_auto_apply not found" >&2; exit 1; }
 
@@ -53,7 +54,7 @@ run(){
     mkdir -p "$W/cache"; rm -f "$W/main"
     printf '{"eligible":true,"latest":"%s","current":"%s","reason":"ok"}\n' "$2" "$1" > "$W/cache/update_available.json"
     touch "$W/cache/update_available.json"
-    LIVE="$1" W="$W" NFTBAN_CACHE_DIR="$W/cache" bash -c '
+    LIVE="$1" NFTBAN_CACHE_DIR="$W/cache" bash -c '
         set -Eeuo pipefail; IFS=$'"'"'\n\t'"'"'
         _update_log(){ printf "[%s] %s\n" "$1" "${*:2}"; }
         _get_current_version(){ printf "%s\n" "$LIVE"; }

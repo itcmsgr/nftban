@@ -53,7 +53,7 @@ FN="${FN//\/proc\/meminfo/$W/meminfo}"
 # Memory line of the preflight for the fixture in $W/meminfo.
 memline(){
     local out
-    out=$(W="$W" NFTBAN_CONFIG_DIR="$W/etc" NFTBAN_CACHE_DIR="$W/cache" NFTBAN_DATA_DIR="$W/data" \
+    out=$(NFTBAN_CONFIG_DIR="$W/etc" NFTBAN_CACHE_DIR="$W/cache" NFTBAN_DATA_DIR="$W/data" \
           NFTBAN_UPDATE_SKIP_HIGH_LOAD=0 UPDATE_LOCK_FILE="$W/none.lock" bash -c '
         set -Eeuo pipefail; IFS=$'"'"'\n\t'"'"'
         nft(){ return 1; }
