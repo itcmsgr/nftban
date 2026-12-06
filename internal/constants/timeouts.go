@@ -251,6 +251,12 @@ const (
 	// OpQueueFlushInterval is the default flush interval for the operation queue.
 	OpQueueFlushInterval = 100 * time.Millisecond
 
+	// OpQueueStopDrainTimeout bounds how long OpQueue.Stop waits for the final drain
+	// (flushAllFinal) to apply the queued operations. It stays well under nftband's
+	// TimeoutStopSec=30s so the rest of the shutdown (SourceIndex save, cache flush)
+	// still runs before systemd sends SIGKILL.
+	OpQueueStopDrainTimeout = 10 * time.Second
+
 	// OpQueueInitialDelay is the initial backoff delay for retries.
 	OpQueueInitialDelay = 10 * time.Millisecond
 
