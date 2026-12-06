@@ -169,9 +169,25 @@ _geoip_available() {
 # =============================================================================
 
 # Search in nftables sets
+# Output (stdout), first line is the verdict:
+#   FOUND + one "nftban:<set>[:manual]" line per set     -> return 0
+#   NOT_FOUND (every set was read; the address is absent) -> return 1
+#   UNAVAILABLE + one cause line (a set could not be read) -> return 2
+# v1.240 (CLI audit 2026-12-06): `nft get element` returns 1 both for an absent element and
+# for an unreadable set (no nft, no privilege, no table), so its exit status alone said
+# "NOT BANNED" for an address whose sets were never read. Each set is first read with
+# `nft -t list set` (terse: no elements); only after that read succeeds does a get-element
+# "No such file or directory" mean "absent". Shapes read on nftables 1.0.9: absent element
+# and missing set both give ENOENT, non-root gives "Operation not permitted", a prefix
+# against a hash set gives "You must add 'flags interval'" (the set cannot hold a prefix).
 _search_nftables() {
     local ip="$1"
     local found_in=()
+
+    if ! command -v nft >/dev/null 2>&1; then
+        printf 'UNAVAILABLE\n%s\n' "could not read kernel sets: nft command not found"
+        return 2
+    fi
 
     # Determine IP version and table family
     local table_family
@@ -188,17 +204,36 @@ _search_nftables() {
     # v1.33.0: Check hash set (manual O(1)) first, then interval set (feeds)
     local all_sets=("whitelist_${ip_suffix}" "blacklist_manual_${ip_suffix}" "blacklist_${ip_suffix}")
     for set in "${all_sets[@]}"; do
-        # Temporarily disable errexit and ERR trap for this check
-        # Save current trap, disable it, then restore
-        # v1.19.0: Replaced eval "$old_trap" with safe subshell pattern (R16)
-        local result
-        result=$(
-            set +e
-            timeout 10 nft get element "${table_family}" nftban "$set" "{ $ip }" &>/dev/null
-            echo $?
-        ) || true
+        local err="" rc=0
+        # 1. The set must be readable, or no verdict can be given.
+        if err=$(timeout 10 nft -t list set "${table_family}" nftban "$set" 2>&1 >/dev/null); then
+            rc=0
+        else
+            rc=$?
+        fi
+        if [[ $rc -ne 0 ]]; then
+            [[ $rc -eq 124 ]] && err="timed out after 10 s"
+            err="${err%%$'\n'*}"
+            printf 'UNAVAILABLE\n%s\n' "could not read kernel set ${table_family} nftban ${set}: ${err:-nft exit ${rc}}"
+            return 2
+        fi
+        # 2. The set was read: look the address up.
+        if err=$(timeout 10 nft get element "${table_family}" nftban "$set" "{ $ip }" 2>&1 >/dev/null); then
+            rc=0
+        else
+            rc=$?
+        fi
+        if [[ $rc -ne 0 ]]; then
+            if [[ "$err" == *"No such file or directory"* || "$err" == *"flags interval"* ]]; then
+                continue   # absent from a set that was read
+            fi
+            [[ $rc -eq 124 ]] && err="timed out after 10 s"
+            err="${err%%$'\n'*}"
+            printf 'UNAVAILABLE\n%s\n' "could not look up ${ip} in kernel set ${table_family} nftban ${set}: ${err:-nft exit ${rc}}"
+            return 2
+        fi
 
-        if [[ $result -eq 0 ]]; then
+        if [[ $rc -eq 0 ]]; then
             # Normalize set names for display (remove _ipv4/_ipv6 suffix)
             local display_set="${set//_ipv4/}"
             display_set="${display_set//_ipv6/}"
@@ -269,6 +304,33 @@ _search_banlog_last() {
         END { print r }' 2>/dev/null || true
 }
 
+# _search_banlog_temp_history <ip> -> "COUNT|LAST DATE TIME|SOURCE" of the timed BANNED lines
+# for the address since its last UNBANNED line, or empty (v1.240, srv4 CLI review F7).
+_search_banlog_temp_history() {
+    local ip="$1" dir="${NFTBAN_LOG_DIR:-/var/log/nftban}"
+    declare -F nftban_banlog_history_cat >/dev/null 2>&1 || return 0
+    nftban_banlog_history_cat "$dir/bans.log" \
+        | grep -aF -- "|${ip}|" \
+        | awk -F'|' -v ip="$ip" '
+        $4 == ip && $6 == "BANNED" && ($9 + 0) > 0 { n++; last = $1 " " $2; src = $3 }
+        $4 == ip && $6 == "UNBANNED"               { n = 0; last = ""; src = "" }
+        END { if (n > 0) print n "|" last "|" src }' 2>/dev/null || true
+}
+
+# _search_permanent_record <ip> -> "ADDED_AT_EPOCH|SOURCE|AGE_SOURCE" from the daemon's
+# permanent-ban tracking state (state/permanent_bans.json, root:nftban 0640), or empty.
+_search_permanent_record() {
+    local ip="$1" f="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/permanent_bans.json"
+    [[ -r "$f" ]] && command -v jq >/dev/null 2>&1 || return 0
+    local rec added src age at=""
+    rec=$(jq -r --arg ip "$ip" '.bans[$ip] // empty
+        | "\(.added_at // "")|\((.source // "") | gsub("[|\n]"; " "))|\(.age_source // "")"' "$f" 2>/dev/null) || rec=""
+    [[ -n "$rec" ]] || return 0
+    IFS='|' read -r added src age <<< "$rec"
+    [[ -n "$added" ]] && at=$(date -d "$added" +%s 2>/dev/null) || at=""
+    printf '%s|%s|%s\n' "$at" "$src" "$age"
+}
+
 # _search_ban_window <ip> <family> <set>
 # -> KIND|BANNED_AT|EXPIRES_AT|TIMEOUT|SOURCE (epoch seconds; an empty field = not known)
 #    KIND: timed | permanent | range (only a range entry covers the address: no per-address
@@ -316,13 +378,38 @@ _search_ban_window() {
             src="$rec_src"
         fi
     fi
-    echo "${kind}|${banned_at}|${expires_at}|${tmo}|${src}"
+
+    # v1.240 (srv4 CLI review F7): a permanent element with no permanent ledger line. Repeat
+    # offenders are escalated to permanent by the daemon, and that step is not written to
+    # bans.log (daemon fix: go-daemon lane), so the time is taken from the permanent-ban
+    # tracking state when it is a real ban time, and the escalation is named from the timed
+    # ledger lines. The kernel element alone decides "permanent".
+    local note=""
+    if [[ "$kind" == "permanent" && -z "$banned_at" ]]; then
+        local th="" th_n="" th_last="" th_src="" pr="" pr_at="" pr_src="" pr_age=""
+        th=$(_search_banlog_temp_history "$ip")
+        [[ -n "$th" ]] && IFS='|' read -r th_n th_last th_src <<< "$th"
+        pr=$(_search_permanent_record "$ip")
+        [[ -n "$pr" ]] && IFS='|' read -r pr_at pr_src pr_age <<< "$pr"
+        if [[ -n "$pr_at" && "$pr_age" == "ban-time-v1237" ]]; then
+            banned_at="$pr_at"; src="${pr_src:-$th_src}"
+        fi
+        if [[ -n "$th_n" ]]; then
+            note="escalated to permanent after ${th_n} temporary ban(s), last ${th_last}${th_src:+ (source: ${th_src})}; the escalation itself is not in bans.log"
+        elif [[ -n "$pr" ]]; then
+            note="tracked in permanent_bans.json${pr_src:+ (source: ${pr_src})}; no ban record in bans.log"
+        fi
+        if [[ -n "$pr_at" && "$pr_age" != "ban-time-v1237" ]]; then
+            note="${note:+$note; }permanent_bans.json tracks it since $(date -d "@$pr_at" '+%Y-%m-%d %H:%M:%S %Z') (a pre-v1.237 record: not the ban time)"
+        fi
+    fi
+    echo "${kind}|${banned_at}|${expires_at}|${tmo}|${src}|${note//|/ }"
 }
 
 # _search_ban_window_lines <window> -> the "Banned:" / "Expires:" lines for the text view.
 _search_ban_window_lines() {
-    local w="$1" kind banned_at expires_at tmo src now
-    IFS='|' read -r kind banned_at expires_at tmo src <<< "$w"
+    local w="$1" kind banned_at expires_at tmo src note now
+    IFS='|' read -r kind banned_at expires_at tmo src note <<< "$w"
     now=$(date +%s)
     local src_txt=""
     [[ -n "$src" ]] && src_txt=" (source: $src)"
@@ -339,12 +426,19 @@ _search_ban_window_lines() {
             fi
             ;;
         permanent)
-            echo "    → Type: Permanent ban"
+            if [[ "$note" == escalated* ]]; then
+                echo "    → Type: Permanent ban (escalated)"
+            else
+                echo "    → Type: Permanent ban"
+            fi
             if [[ -n "$banned_at" ]]; then
                 echo "    → Banned:  $(date -d "@$banned_at" '+%Y-%m-%d %H:%M:%S %Z')${src_txt}"
+            elif [[ -n "$note" ]]; then
+                echo "    → Banned:  time not recorded"
             else
                 echo "    → Banned:  unknown (no matching ban record in bans.log or its rotated copies)"
             fi
+            [[ -n "$note" ]] && echo "    → History: ${note}"
             echo "    → Expires: never (permanent)"
             ;;
         range)
@@ -714,16 +808,25 @@ _display_results() {
         done <<< "$found_sets"
 
         echo ""
-    else
+    elif [[ "$nft_result" == "NOT_FOUND"* ]]; then
+        # v1.240: only after every set below was read (see _search_nftables).
+        local sfx="ipv4"
+        [[ "$ip" == *:* ]] && sfx="ipv6"
         echo "✓ STATUS: NOT BANNED"
         echo ""
         echo "Absent from nftables sets:"
         echo "───────────────────────────────────────────────────────────────"
-        echo "  ✗ whitelist"
-        echo "  ✗ temp_ban"
-        echo "  ✗ user_blacklist"
-        echo "  ✗ system_blacklist"
-        echo "  ✗ feeds"
+        echo "  ✗ whitelist_${sfx}         (read from the kernel)"
+        echo "  ✗ blacklist_manual_${sfx}  (read from the kernel)"
+        echo "  ✗ blacklist_${sfx}         (read from the kernel)"
+        echo ""
+    else
+        # v1.240: no successful kernel read, no ban verdict (CLI audit 2026-12-06).
+        local cause
+        cause=$(printf '%s\n' "$nft_result" | sed -n '2p')
+        echo "? Current ban status: unavailable — ${cause:-could not read kernel sets}"
+        echo "  No ban verdict is given: the kernel sets were not read."
+        echo "  The sections below (feeds, cache) are not the ban status."
         echo ""
     fi
 
@@ -855,11 +958,13 @@ DESCRIPTION:
     - Port configuration files (${NFTBAN_CONFIG_DIR}/ports.d/*.conf)
 
     If IP/port is found, shows location and details.
-    If IP is not found, offers interactive options to ban or whitelist.
+    If the address is not banned, suggests the ban/whitelist commands.
+    If the kernel sets cannot be read, the ban status is "unavailable" (exit 3).
 
 OPTIONS:
-    --no-interactive    Show results only, no interactive menu
+    --no-interactive    Show results only, no suggested commands
     --json              Output in JSON format (includes GeoIP data)
+    -h, --help          Show this help
 
 EXAMPLES:
     # Search for IP (shows country + ban status)
@@ -896,7 +1001,9 @@ NOTES:
     - Shows ban priority and type
     - Shows when a banned IP was banned (and by which source) and when
       the ban ends: a date for a timed ban, "never" for a permanent one
-      (--json: banned_at, expires_at, permanent, source)
+      (--json: banned_at, expires_at, permanent, source; ban_note for a
+      permanent ban escalated from temporary bans; ban_status:
+      banned | whitelisted | not_banned | unavailable)
     - GeoIP requires nftban-core binary and GeoIP database
     - CIDR containment: IPv4 is native bash; IPv6 requires python3
 
@@ -1021,6 +1128,26 @@ nftban_cmd_search() {
     # Perform searches (these functions return 1 when IP not found, which is expected)
     local nft_result=""
     nft_result=$(_search_nftables "$ip" 2>/dev/null) || true
+    # v1.240: banned | whitelisted | not_banned | unavailable (unavailable = the kernel sets
+    # were not read; exit 3, never "not banned").
+    local ban_status="unavailable" ban_status_cause=""
+    case "$nft_result" in
+        FOUND*)
+            ban_status="whitelisted"
+            local _bs_loc
+            while IFS= read -r _bs_loc; do
+                [[ -n "$_bs_loc" && "${_bs_loc##*:}" != "whitelist" ]] && ban_status="banned"
+            done <<< "$(printf '%s\n' "$nft_result" | tail -n +2)"
+            ;;
+        NOT_FOUND*) ban_status="not_banned" ;;
+        *)
+            ban_status_cause=$(printf '%s\n' "$nft_result" | sed -n '2p')
+            [[ -n "$ban_status_cause" ]] || ban_status_cause="could not read kernel sets"
+            nft_result=$'UNAVAILABLE\n'"$ban_status_cause"
+            ;;
+    esac
+    local search_rc=0
+    [[ "$ban_status" == "unavailable" ]] && search_rc=3
     local feeds_result=""
     feeds_result=$(_search_feeds "$ip" 2>/dev/null) || true
 
@@ -1104,10 +1231,10 @@ nftban_cmd_search() {
         if command -v jq &>/dev/null; then
             # v1.239: ban window of the first ban set (see _search_ban_window). Epochs become
             # UTC ISO-8601; null = not known, except expires_at null with permanent=true.
-            local bw_set="" bw_kind="" bw_banned="" bw_expires="" bw_tmo="" bw_src="" bw
+            local bw_set="" bw_kind="" bw_banned="" bw_expires="" bw_tmo="" bw_src="" bw_note="" bw
             bw=$(_search_first_ban_window "$ip" "$nft_result")
             if [[ -n "$bw" ]]; then
-                IFS='|' read -r bw_set bw_kind bw_banned bw_expires bw_tmo bw_src <<< "$bw"
+                IFS='|' read -r bw_set bw_kind bw_banned bw_expires bw_tmo bw_src bw_note <<< "$bw"
             fi
             data=$(jq -n \
                 --arg ip "$ip" \
@@ -1117,27 +1244,35 @@ nftban_cmd_search() {
                 --arg country_name "$geoip_cn" \
                 --arg country_banned "$geoip_banned" \
                 --arg bw_set "$bw_set" --arg bw_kind "$bw_kind" --arg bw_banned "$bw_banned" \
-                --arg bw_expires "$bw_expires" --arg bw_tmo "$bw_tmo" --arg bw_src "$bw_src" \
+                --arg bw_expires "$bw_expires" --arg bw_tmo "$bw_tmo" --arg bw_src "$bw_src" --arg bw_note "$bw_note" \
                 --arg now "$(date +%s)" \
+                --arg ban_status "$ban_status" --arg ban_status_cause "$ban_status_cause" \
                 'def iso: if . == "" then null else (tonumber | todate) end;
-                 {ip: $ip, found: ($found == "true"), locations: $locations, count: ($locations | length), geoip: {country_code: $country_code, country_name: $country_name, country_banned: ($country_banned == "true")},
+                 {ip: $ip, found: ($found == "true"), ban_status: $ban_status, ban_status_cause: (if $ban_status_cause == "" then null else $ban_status_cause end), locations: $locations, count: ($locations | length), geoip: {country_code: $country_code, country_name: $country_name, country_banned: ($country_banned == "true")},
                   ban_set: (if $bw_set == "" then null else $bw_set end),
                   banned_at: ($bw_banned | iso),
                   expires_at: ($bw_expires | iso),
                   expires_in_seconds: (if $bw_expires == "" then null else ([($bw_expires | tonumber) - ($now | tonumber), 0] | max) end),
                   timeout_seconds: (if $bw_tmo == "" then null else ($bw_tmo | tonumber) end),
                   permanent: (if $bw_kind == "permanent" then true elif $bw_kind == "timed" then false else null end),
-                  source: (if $bw_src == "" then null else $bw_src end)}')
+                  source: (if $bw_src == "" then null else $bw_src end),
+                  ban_note: (if $bw_note == "" then null else $bw_note end)}')
         else
             local found_bool="false"
             [[ "$found" == "true" ]] && found_bool="true"
             local banned_bool="false"
             [[ "$geoip_banned" == "true" ]] && banned_bool="true"
             # Without jq the kernel element cannot be read: the ban window is not known (null).
-            data="{\"ip\":\"$ip\",\"found\":$found_bool,\"locations\":$locations_json,\"count\":${#locations[@]},\"geoip\":{\"country_code\":\"$geoip_cc\",\"country_name\":\"$geoip_cn\",\"country_banned\":$banned_bool},\"ban_set\":null,\"banned_at\":null,\"expires_at\":null,\"expires_in_seconds\":null,\"timeout_seconds\":null,\"permanent\":null,\"source\":null}"
+            local bsc_json="null"
+            if [[ -n "$ban_status_cause" ]]; then
+                local _dq='"' _bs='\\'
+                local _bsc="${ban_status_cause//$_bs/}"
+                bsc_json="\"${_bsc//$_dq/}\""
+            fi
+            data="{\"ip\":\"$ip\",\"found\":$found_bool,\"ban_status\":\"$ban_status\",\"ban_status_cause\":$bsc_json,\"locations\":$locations_json,\"count\":${#locations[@]},\"geoip\":{\"country_code\":\"$geoip_cc\",\"country_name\":\"$geoip_cn\",\"country_banned\":$banned_bool},\"ban_set\":null,\"banned_at\":null,\"expires_at\":null,\"expires_in_seconds\":null,\"timeout_seconds\":null,\"permanent\":null,\"source\":null,\"ban_note\":null}"
         fi
         json_output "true" "$data"
-        return 0
+        return "$search_rc"
     fi
 
     # Display results (human-readable)
@@ -1156,13 +1291,14 @@ nftban_cmd_search() {
             done <<< "$_found_sets_check"
         fi
 
-        _suggest_actions "$ip" "$is_banned"
+        # No quick actions without a ban verdict (v1.240).
+        [[ "$ban_status" == "unavailable" ]] || _suggest_actions "$ip" "$is_banned"
     fi
 
     # Exit marker for testing validation
     command -v nftban_cmd_exit >/dev/null 2>&1 && nftban_cmd_exit "search"
 
-    return 0
+    return "$search_rc"
 }
 
 # =============================================================================

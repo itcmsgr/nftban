@@ -127,7 +127,8 @@ nftban_botguard_explain_render() {
               (.last_seen | d("")), (.expires_at | d("")), (.timeout_seconds | d("")) ]
             | join("\u001f")' 2>/dev/null || true) || true
 
-    echo "BotGuard decision-cache — CACHE ONLY — not currently enforced (not durable nft/kernel state; the kernel-set verdict above is authoritative):"
+    # v1.240: no claim about the status above: `search` may have printed "unavailable".
+    echo "BotGuard decision-cache — CACHE ONLY — not currently enforced (not durable nft/kernel state; it never changes the kernel-set status above):"
     echo "───────────────────────────────────────────────────────────────"
     if [[ "$avail" != "true" ]]; then
         if [[ "$state" == "timed_out" ]]; then

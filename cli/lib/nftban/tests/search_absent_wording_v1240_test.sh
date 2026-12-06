@@ -46,7 +46,9 @@ set +e +u; trap - ERR
 mkdir -p "$tmp/bin"; printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/nft"; chmod 755 "$tmp/bin/nft"
 PATH="$tmp/bin:$PATH"; export PATH
 
-out=$(_display_results "203.0.113.9" "" "" 2>&1)
+# v1.240: NOT_FOUND is the verdict after every set was read; an empty result is no verdict
+# (search_ban_status_unavailable_v1240_test.sh).
+out=$(_display_results "203.0.113.9" "NOT_FOUND" "" 2>&1)
 grep -q "STATUS: NOT BANNED" <<< "$out" || fail "absent: status line missing: $out"
 n=$(grep -ci "found in" <<< "$out") || true
 [[ "${n:-0}" -eq 0 ]] || fail "absent address output contains 'found in' ($n line(s)): $(grep -i 'found in' <<< "$out")"
