@@ -21,9 +21,11 @@ package loginmon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -116,7 +118,12 @@ func TestDecideDovecotSource_FromDovecotSettings(t *testing.T) {
 		{"row4 /dev/stderr", dovecotLogConfig{"/dev/stderr", "", "mail"}, nil, openOK, MailSource{State: MailStateNotRead, Reason: MailReasonStderr, File: "/dev/stderr"}, true},
 		{"row4 facility local0", dovecotLogConfig{"syslog", "", "local0"}, nil, openOK, MailSource{State: MailStateNotRead, Reason: MailReasonFacility, File: "syslog_facility=local0"}, true},
 		// Lead decision 2026-12-06: settings unknown -> PAM scores (and the summary is 0).
-		{"doveconf failed", dovecotLogConfig{}, errors.New("doveconf: exit 89"), openOK, MailSource{Source: MailSourceJournal, State: MailStateActive, Reason: MailReasonConfigFailed}, true},
+		{"doveconf failed", dovecotLogConfig{}, errors.New("doveconf: exit 89"), openOK, MailSource{Source: MailSourceJournal, State: MailStateActive, Reason: MailReasonConfigFailed + ":failed"}, true},
+		// v1.240 mail2: the reason names how doveconf failed.
+		{"doveconf timed out", dovecotLogConfig{}, &doveconfError{kind: doveconfFailTimeout, err: errors.New("signal: killed")}, openOK, MailSource{Source: MailSourceJournal, State: MailStateActive, Reason: "config_unreadable:timeout"}, true},
+		{"doveconf denied", dovecotLogConfig{}, &doveconfError{kind: doveconfFailDenied, err: errors.New("exit status 89")}, openOK, MailSource{Source: MailSourceJournal, State: MailStateActive, Reason: "config_unreadable:denied"}, true},
+		{"doveconf exit 75", dovecotLogConfig{}, &doveconfError{kind: "exit_75", err: errors.New("exit status 75")}, openOK, MailSource{Source: MailSourceJournal, State: MailStateActive, Reason: "config_unreadable:exit_75"}, true},
+		{"doveconf not found", dovecotLogConfig{}, &doveconfError{kind: doveconfFailNotFound, err: errors.New("not found")}, openOK, MailSource{Source: MailSourceJournal, State: MailStateActive, Reason: "config_unreadable:not_found"}, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -294,8 +301,8 @@ func TestScanMailSources_SettingsUnknown_PamCountsOnce(t *testing.T) {
 	m, bl := attrModule(t)
 	m.scanMailSources(cancelledCtx())
 	got, _ := mailSource(m, "dovecot")
-	if got.Reason != MailReasonConfigFailed || got.Source != MailSourceJournal {
-		t.Fatalf("dovecot %+v, want journal + config_unreadable", got)
+	if got.Reason != MailReasonConfigFailed+":failed" || got.Source != MailSourceJournal {
+		t.Fatalf("dovecot %+v, want journal + config_unreadable:failed", got)
 	}
 	pamTrust := map[string]string{"_UID": "0", "_EXE": "/usr/libexec/dovecot/auth", "_SYSTEMD_UNIT": "dovecot.service"}
 	pam := func(ip string) string {
@@ -461,5 +468,40 @@ func TestScanMailSources_PostfixOwnFileRunning(t *testing.T) {
 	got, _ := mailSource(m, "postfix")
 	if got != (MailSource{Source: MailSourceFile, File: pf, State: MailStateActive, Running: MailRunning}) || !watched(m, pf) {
 		t.Fatalf("postfix %+v watched=%v", got, watched(m, pf))
+	}
+}
+
+// v1.240 mail2 (lead 2026-12-06): how doveconf failed is classified from the real process
+// result: the context deadline (timeout), doveconf's own "Permission denied" (denied), any
+// other exit code (exit_<N>). Runs sh/sleep only; no Dovecot, no privileges.
+func TestClassifyDoveconfFailure(t *testing.T) {
+	// timeout: the call's context expired and the process was killed.
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	err := exec.CommandContext(ctx, "sleep", "5").Run()
+	if got := classifyDoveconfFailure(ctx.Err(), err, nil); got != doveconfFailTimeout {
+		t.Fatalf("killed by the deadline -> %q, want timeout (err=%v)", got, err)
+	}
+	// exit code, and denied from doveconf's own stderr (EL Enforcing: exit 89 + EACCES).
+	err = exec.Command("sh", "-c", "exit 89").Run()
+	if got := classifyDoveconfFailure(nil, err, nil); got != "exit_89" {
+		t.Fatalf("exit 89 -> %q, want exit_89", got)
+	}
+	stderr := []byte("doveconf: Fatal: Error in configuration file /etc/dovecot/dovecot.conf: open(/etc/dovecot/dovecot.conf) failed: Permission denied")
+	if got := classifyDoveconfFailure(nil, err, stderr); got != doveconfFailDenied {
+		t.Fatalf("Permission denied on stderr -> %q, want denied", got)
+	}
+	if got := classifyDoveconfFailure(nil, errors.New("other"), nil); got != doveconfFailOther {
+		t.Fatalf("unknown error -> %q, want failed", got)
+	}
+	// The reason field carries the kind; a plain error is "failed".
+	if r := doveconfFailureReason(&doveconfError{kind: doveconfFailTimeout, err: errors.New("x")}); r != "config_unreadable:timeout" {
+		t.Fatalf("reason %q", r)
+	}
+	if r := doveconfFailureReason(fmt.Errorf("wrapped: %w", &doveconfError{kind: "exit_89", err: errors.New("x")})); r != "config_unreadable:exit_89" {
+		t.Fatalf("wrapped reason %q", r)
+	}
+	if r := doveconfFailureReason(errors.New("x")); r != "config_unreadable:failed" {
+		t.Fatalf("plain error reason %q", r)
 	}
 }

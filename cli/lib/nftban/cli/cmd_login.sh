@@ -323,8 +323,18 @@ _nftban_login_mail_service_lines() {
             else
                 echo "     nftband reads its login failures from the system journal."
             fi
-            [[ "$reason" == config_unreadable ]] \
-                && echo "     ⚠️  Problem: $name settings could not be read (doveconf); counting PAM failures (passdb pam), one per failure." ;;
+            if [[ "$reason" == config_unreadable* ]]; then
+                # v1.240 mail2: the reason carries how doveconf failed (config_unreadable:<kind>).
+                local how="failed" kind="${reason#config_unreadable}"
+                case "${kind#:}" in
+                    timeout)   how="timed out" ;;
+                    denied)    how="permission denied" ;;
+                    not_found) how="not found" ;;
+                    exit_*)    how="exit code ${kind#:exit_}" ;;
+                esac
+                echo "     ⚠️  Problem: $name settings could not be read (doveconf: $how)."
+                pam_note=true
+            fi ;;
         NOT_USED)
             echo "     nftband reads its login failures from the system journal ($file is a shared log file and is not read)." ;;
         NOT_READ)
@@ -348,9 +358,14 @@ _nftban_login_mail_service_lines() {
         *)
             echo "     nftband reads nothing for $svc (state ${state:-none})." ;;
     esac
-    # Dovecot: without its own summary line, only the PAM line (passdb pam) is counted.
-    [[ "$svc" == dovecot && "$pam_note" == true ]] \
-        && echo "     nftband counts only Dovecot's PAM failure lines (passdb pam), one per failure."
+    # Dovecot: without its own summary line, only the PAM line counts. nftband does not know
+    # Dovecot's passdb, so it names what is not counted instead of claiming passdb pam
+    # (v1.240 mail2, measured: with passdb pam + passwd-file, pam_unix logs the failure of a
+    # passwd-file user too; with passwd-file or SQL alone there is no PAM line).
+    if [[ "$svc" == dovecot && "$pam_note" == true ]]; then
+        echo "     nftband counts a Dovecot login failure only when PAM logs it (pam_unix dovecot:auth), one per failure."
+        echo "     Failures PAM does not log are NOT counted on this host: users in passwd-file or SQL when Dovecot has no passdb pam."
+    fi
     return 0
 }
 
