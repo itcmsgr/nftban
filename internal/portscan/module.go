@@ -70,13 +70,6 @@ type portscanConfig struct {
 	TrackWindow  time.Duration // Time window to track events
 }
 
-// ipTracker tracks portscan events per IP
-type ipTracker struct {
-	count     int
-	firstSeen time.Time
-	lastSeen  time.Time
-}
-
 // Module implements the portscan detection module
 type Module struct {
 	bus           *eventbus.Bus
@@ -96,11 +89,6 @@ type Module struct {
 	// Empty source means NONE was loaded (inactive or unknown).
 	modeConfigSource string
 	modeConfigBasis  string
-	scansDetected    int64
-
-	// IP tracking for ban decisions
-	ipTrackers map[string]*ipTracker
-	bannedIPs  map[string]time.Time // Track recently banned to avoid duplicates
 }
 
 // New creates a new portscan detection module
@@ -281,8 +269,8 @@ func (m *Module) Name() string {
 func (m *Module) Init(bus *eventbus.Bus) error {
 	m.bus = bus
 
-	// Subscribe to relevant events
-	bus.Subscribe(eventbus.EventPortscan, m.handlePortscanEvent)
+	// v1.240 (BUG-DDOS-GO-EVENT-BAN-PATH-DEAD): no EventPortscan subscription. Nothing
+	// publishes that event; Classic detection bans through runCycle (the bash detector).
 
 	// Detect current mode
 	m.detectMode()
@@ -385,7 +373,6 @@ func (m *Module) Stop() error {
 type PortscanStatusExtra struct {
 	Mode              string `json:"mode"`
 	SuricataAvailable bool   `json:"suricata_available"`
-	ScansDetected     int64  `json:"scans_detected"`
 }
 
 // ToExtraInfo serializes the typed struct into the module.ExtraInfo
@@ -394,7 +381,6 @@ func (e PortscanStatusExtra) ToExtraInfo() module.ExtraInfo {
 	return module.ExtraInfo{
 		"mode":               e.Mode,
 		"suricata_available": e.SuricataAvailable,
-		"scans_detected":     e.ScansDetected,
 	}
 }
 
@@ -407,7 +393,6 @@ func (m *Module) Status() module.Status {
 	extra := PortscanStatusExtra{
 		Mode:              m.mode,
 		SuricataAvailable: m.suricataAvail,
-		ScansDetected:     m.scansDetected,
 	}
 	m.status.Extra = extra.ToExtraInfo()
 
@@ -467,65 +452,6 @@ func (m *Module) runCycle() {
 		m.status.RecordError(err)
 	} else {
 		m.status.ClearError()
-	}
-}
-
-// handlePortscanEvent handles portscan events from other sources
-func (m *Module) handlePortscanEvent(e eventbus.Event) {
-	if e.IP == "" {
-		return
-	}
-
-	m.mu.Lock()
-	m.scansDetected++
-	m.status.RecordEvent()
-
-	// Track IP for ban threshold
-	if m.ipTrackers == nil {
-		m.ipTrackers = make(map[string]*ipTracker)
-	}
-	if m.bannedIPs == nil {
-		m.bannedIPs = make(map[string]time.Time)
-	}
-
-	// Skip if recently banned
-	if bannedAt, exists := m.bannedIPs[e.IP]; exists {
-		if time.Since(bannedAt) < m.config.BanDuration {
-			m.mu.Unlock()
-			return
-		}
-		delete(m.bannedIPs, e.IP)
-	}
-
-	// Track this IP
-	tracker, exists := m.ipTrackers[e.IP]
-	if !exists || time.Since(tracker.firstSeen) > m.config.TrackWindow {
-		tracker = &ipTracker{
-			count:     0,
-			firstSeen: time.Now(),
-		}
-		m.ipTrackers[e.IP] = tracker
-	}
-	tracker.count++
-	tracker.lastSeen = time.Now()
-
-	shouldBan := tracker.count >= m.config.BanThreshold
-	scanCount := tracker.count
-	banDuration := m.config.BanDuration
-	if shouldBan {
-		m.bannedIPs[e.IP] = time.Now()
-	}
-	m.mu.Unlock()
-
-	// Trigger ban if threshold exceeded
-	if shouldBan && m.bus != nil {
-		m.bus.Publish(eventbus.NewEvent(eventbus.EventBan, ModuleName).
-			WithIP(e.IP).
-			WithMessage("Banning "+e.IP+": portscan threshold exceeded").
-			WithSeverity(eventbus.SeverityCritical).
-			WithData("duration", banDuration.String()).
-			WithData("reason", "portscan_detection").
-			WithData("scan_count", scanCount))
 	}
 }
 

@@ -297,15 +297,12 @@ func (d *Daemon) Run() error {
 		finish(result, err)
 	})
 
-	// v1.41.0: Subscribe attack rate tracker to ban/ddos/portscan events
+	// v1.41.0: the attack rate tracker counts ban events. v1.240 (BUG-DDOS-GO-EVENT-BAN-PATH-DEAD):
+	// the EventDDoSDetected/EventPortscan subscriptions are gone; nothing published them.
 	attackTracker := metrics.GetAttackRateTracker()
-	for _, et := range []eventbus.EventType{eventbus.EventBan, eventbus.EventDDoSDetected, eventbus.EventPortscan} {
-		et := et // capture for closure
-		d.bus.Subscribe(et, func(e eventbus.Event) {
-			_ = et // avoid unused warning
-			attackTracker.RecordAttack()
-		})
-	}
+	d.bus.Subscribe(eventbus.EventBan, func(e eventbus.Event) {
+		attackTracker.RecordAttack()
+	})
 
 	// Start Unix socket
 	log.Println("Starting Unix socket...")
