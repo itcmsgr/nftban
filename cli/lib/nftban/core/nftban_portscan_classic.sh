@@ -616,6 +616,56 @@ nftban_portscan_classic_find_log() {
     return 1
 }
 
+# _nftban_portscan_classic_canon_ip <ip> -> sets _PSC_CANON_IP (no subshell: runs per event).
+# v1.240 (BUG-PORTSCAN-IPV6-SRC-EXPANDED-FORM, phase E2 1b): the kernel logs an IPv6 SRC= in full
+# expanded form (2001:0db8:0000:...:0011). It reached bans.log, portscan-events.log, the per-IP
+# tracking keys and the whitelist.d string compare verbatim, so `search` lost the source and a
+# whitelisted address written compressed did not match. Every address is canonicalised at intake:
+# IPv6 -> RFC 5952 (lowercase, leading zeros dropped, the longest run of >= 2 zero groups -> "::",
+# the first on a tie), the same text form Go's netip/net.IP String() writes. IPv4 and anything
+# that is not a plain 8-group IPv6 address (IPv4-mapped dotted tail, malformed) are returned
+# unchanged apart from lowercase.
+_nftban_portscan_classic_canon_ip() {
+    local ip="${1,,}" h t i n best=-1 bestlen=0 run=-1 runlen=0 out=""
+    _PSC_CANON_IP="$ip"
+    [[ "$ip" == *:* && "$ip" != *.* ]] || return 0
+    local -a g=() hd=() tl=()
+    if [[ "$ip" == *::* ]]; then
+        h="${ip%%::*}"; t="${ip#*::}"
+        [[ "$t" == *::* ]] && return 0
+        [[ -n "$h" ]] && IFS=':' read -ra hd <<<"$h"
+        [[ -n "$t" ]] && IFS=':' read -ra tl <<<"$t"
+        n=$(( 8 - ${#hd[@]} - ${#tl[@]} ))
+        (( n >= 1 )) || return 0
+        g=("${hd[@]}")
+        for (( i = 0; i < n; i++ )); do g+=(0); done
+        g+=("${tl[@]}")
+    else
+        IFS=':' read -ra g <<<"$ip"
+    fi
+    (( ${#g[@]} == 8 )) || return 0
+    for (( i = 0; i < 8; i++ )); do
+        [[ "${g[i]}" =~ ^[0-9a-f]{1,4}$ ]] || return 0
+        printf -v "g[i]" '%x' "$(( 16#${g[i]} ))"
+        if [[ "${g[i]}" == 0 ]]; then
+            (( run < 0 )) && { run=$i; runlen=0; }
+            runlen=$(( runlen + 1 ))
+            (( runlen > bestlen )) && { best=$run; bestlen=$runlen; }
+        else
+            run=-1
+        fi
+    done
+    (( bestlen >= 2 )) || best=-1
+    for (( i = 0; i < 8; i++ )); do
+        if (( i == best )); then
+            out+="::"; i=$(( i + bestlen - 1 )); continue
+        fi
+        [[ -n "$out" && "$out" != *:: ]] && out+=":"
+        out+="${g[i]}"
+    done
+    _PSC_CANON_IP="$out"
+}
+
 # Parse a log line for portscan info
 # Returns: SRC_IP|DST_IP|DST_PORT|PROTO
 nftban_portscan_classic_parse_line() {
@@ -630,13 +680,14 @@ nftban_portscan_classic_parse_line() {
     local src_ip="" dst_ip="" dst_port="" proto=""
 
     # Extract source IP
+    # v1.240: canonical form at intake (see _nftban_portscan_classic_canon_ip)
     if [[ "$line" =~ SRC=([0-9a-fA-F.:]+) ]]; then
-        src_ip="${BASH_REMATCH[1]}"
+        _nftban_portscan_classic_canon_ip "${BASH_REMATCH[1]}"; src_ip="$_PSC_CANON_IP"
     fi
 
     # Extract destination IP
     if [[ "$line" =~ DST=([0-9a-fA-F.:]+) ]]; then
-        dst_ip="${BASH_REMATCH[1]}"
+        _nftban_portscan_classic_canon_ip "${BASH_REMATCH[1]}"; dst_ip="$_PSC_CANON_IP"
     fi
 
     # Extract destination port
@@ -2304,7 +2355,11 @@ nftban_portscan_aggregate() {
 
         local src="" dpt="" ts=""
         # Parse key=value format
-        if [[ "$line" =~ src=([0-9a-fA-F.:]+) ]]; then src="${BASH_REMATCH[1]}"; fi
+        # v1.240: events written before the intake fix hold expanded IPv6; one key per address.
+        if [[ "$line" =~ src=([0-9a-fA-F.:]+) ]]; then
+            src="${BASH_REMATCH[1]}"
+            [[ "$src" == *:* ]] && { _nftban_portscan_classic_canon_ip "$src"; src="$_PSC_CANON_IP"; }
+        fi
         if [[ "$line" =~ dpt=([0-9]+) ]]; then dpt="${BASH_REMATCH[1]}"; fi
         if [[ "$line" =~ ts=([0-9T:+-]+) ]]; then ts="${BASH_REMATCH[1]}"; fi
 
