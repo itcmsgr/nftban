@@ -1934,13 +1934,14 @@ fi
 # (an .rpmsave written by that erase appears only then). Idempotent. Never fails the scriptlet.
 if [ -r /usr/lib/nftban/lib/displaced_config.sh ]; then
     _nftban_dsp_out=\$(NFTBAN_LIB_DIR=/usr/lib/nftban bash -c '. /usr/lib/nftban/lib/displaced_config.sh && nftban_displaced_config_check heal' 2>&1) || true
+    # POSIX (no here-string): RPM scriptlets run under /bin/sh.
     if [ -n "\$_nftban_dsp_out" ]; then
-        while IFS= read -r _nftban_dsp_line; do
+        printf '%s\n' "\$_nftban_dsp_out" | while IFS= read -r _nftban_dsp_line; do
             case "\$_nftban_dsp_line" in
                 WARNING:*|REFUSED*|FAILED*|KEPT*|*"needs review"*) echo "[NFTBan WARN] \$_nftban_dsp_line" ;;
                 *) echo "[NFTBan] \$_nftban_dsp_line" ;;
             esac
-        done <<< "\$_nftban_dsp_out"
+        done
     fi
     unset _nftban_dsp_out _nftban_dsp_line
 fi
@@ -2005,13 +2006,14 @@ fi
 # Second pass, after rpm erased the old package (its .rpmsave files exist now). Idempotent. Never fails the scriptlet.
 if [ -r /usr/lib/nftban/lib/displaced_config.sh ]; then
     _nftban_dsp_out=\$(NFTBAN_LIB_DIR=/usr/lib/nftban bash -c '. /usr/lib/nftban/lib/displaced_config.sh && nftban_displaced_config_check heal' 2>&1) || true
+    # POSIX (no here-string): RPM scriptlets run under /bin/sh.
     if [ -n "\$_nftban_dsp_out" ]; then
-        while IFS= read -r _nftban_dsp_line; do
+        printf '%s\n' "\$_nftban_dsp_out" | while IFS= read -r _nftban_dsp_line; do
             case "\$_nftban_dsp_line" in
                 WARNING:*|REFUSED*|FAILED*|KEPT*|*"needs review"*) echo "[NFTBan WARN] \$_nftban_dsp_line" ;;
                 *) echo "[NFTBan] \$_nftban_dsp_line" ;;
             esac
-        done <<< "\$_nftban_dsp_out"
+        done
     fi
     unset _nftban_dsp_out _nftban_dsp_line
 fi
