@@ -44,6 +44,22 @@ nftban_bool_is_true() {
     esac
 }
 
+# nftban_mail_enabled_effective — is mail delivery switched on (display/producer signal)?
+# v1.240 (OPEN_DIRECT_COMMUNICATION_BYPASS_RETIREMENT, MAIL_ENABLED half): status, health and the
+# PRO payload each grepped conf.d/mail.conf for the literal `MAIL_ENABLED=true`. The file ships
+# NFTBAN_MAIL_ENABLED="NO" and `nftban mail setup` writes NFTBAN_MAIL_ENABLED="YES" to
+# mail.conf.local, so a configured host was never seen as enabled. One reader now:
+# conf.d/mail.conf < conf.d/mail.conf.local (last definition wins); the legacy MAIL_ENABLED key
+# is honoured first when present, the same precedence as cmd_report.sh; nftban_bool_is_true.
+nftban_mail_enabled_effective() {
+    local _d="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d" _f _v _legacy="" _canon=""
+    for _f in "$_d/mail.conf" "$_d/mail.conf.local"; do
+        _v="$(_nftban_module_read_key "$_f" MAIL_ENABLED)"; [[ -n "$_v" ]] && _legacy="$_v"
+        _v="$(_nftban_module_read_key "$_f" NFTBAN_MAIL_ENABLED)"; [[ -n "$_v" ]] && _canon="$_v"
+    done
+    nftban_bool_is_true "${_legacy:-$_canon}"
+}
+
 # -----------------------------------------------------------------------------
 # _nftban_module_feeds_enabled — feeds resolves from the authority that EXISTS.
 #
@@ -1440,7 +1456,7 @@ nftban_plan_generation_reap() {
 export -f _nftban_plan_lock_acquire _nftban_plan_lock_release nftban_plan_record_path nftban_plan_target_generation _nftban_plan_bearing_modules \
     _nftban_plan_record_valid _nftban_plan_dir_trusted _nftban_plan_dir_refuse nftban_plan_txn_required_modules nftban_plan_txn_begin \
     nftban_plan_txn_abort nftban_plan_txn_commit nftban_plan_generation_reap
-export -f nftban_bool_is_true _nftban_module_feeds_enabled
+export -f nftban_bool_is_true _nftban_module_feeds_enabled nftban_mail_enabled_effective
 export -f nftban_module_report_modes nftban_plan_generation_current _nftban_module_enable_var _nftban_module_read_key nftban_module_effective_enabled nftban_module_set_enabled _nftban_module_mode_var nftban_module_resolve_plan nftban_module_plan_provenance_ok
 # v1.238.2 (owner 2026-11-28, RC rebuild after a mode switch): the callees of the exported
 # functions above travel WITH them. `firewall rebuild` runs `nftban <module> reload` as a child;

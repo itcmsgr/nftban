@@ -146,9 +146,11 @@ nftban_login_alert_check_email() {
     fi
 
     # Check if mail module provides a recipient check
-    if declare -f nftban_mail_get_recipient &>/dev/null; then
+    # v1.240: the mail module's resolver is nftban_mail_resolve_recipient (core/nftban_mail.sh);
+    # nftban_mail_get_recipient never existed, so this probe was always skipped.
+    if declare -f nftban_mail_resolve_recipient &>/dev/null; then
         local recipient
-        recipient=$(nftban_mail_get_recipient 2>/dev/null || true)
+        recipient=$(nftban_mail_resolve_recipient "" 2>/dev/null || true)
         if [[ -n "$recipient" ]]; then
             return 0
         fi
@@ -1247,8 +1249,8 @@ nftban_login_alert_test() {
     fi
 
     # Get effective recipient
-    if declare -f nftban_mail_get_recipient &>/dev/null; then
-        email_recipient=$(nftban_mail_get_recipient 2>/dev/null || echo "$email_recipient")
+    if declare -f nftban_mail_resolve_recipient &>/dev/null; then
+        email_recipient=$(nftban_mail_resolve_recipient "" 2>/dev/null || echo "$email_recipient")
     fi
 
     # Check configuration

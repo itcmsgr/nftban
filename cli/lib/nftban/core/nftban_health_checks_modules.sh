@@ -824,7 +824,7 @@ nftban_health_check_communication() {
         source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_mail.sh" 2>/dev/null || true
     fi
 
-    local recipient="" mail_conf="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d/mail.conf"
+    local recipient=""
     declare -F nftban_mail_resolve_recipient >/dev/null 2>&1 && \
         recipient="$(nftban_mail_resolve_recipient "" 2>/dev/null || echo "")"
 
@@ -873,7 +873,13 @@ nftban_health_check_communication() {
     if [[ -n "${NFTBAN_TUNNEL_ALERT_EMAIL:-}${NFTBAN_ALERT_EMAIL:-}" ]]; then
         _tunnel_on=1; producers+=("tunnel-alerts"); _tunnel_rcpt="${NFTBAN_TUNNEL_ALERT_EMAIL:-${NFTBAN_ALERT_EMAIL:-}}"
     fi
-    [[ -f "$mail_conf" ]] && grep -q 'MAIL_ENABLED=true' "$mail_conf" 2>/dev/null && { _mail_on=1; producers+=("mail-enabled"); }
+    # v1.240: mail.conf < mail.conf.local through the shared reader (was a literal `MAIL_ENABLED=true`
+    # grep of mail.conf, which never matched the shipped/written NFTBAN_MAIL_ENABLED="YES").
+    if { declare -F nftban_mail_enabled_effective >/dev/null 2>&1 \
+         || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" 2>/dev/null; } \
+       && nftban_mail_enabled_effective; then
+        _mail_on=1; producers+=("mail-enabled")
+    fi
     local producer_enabled=0; [[ ${#producers[@]} -gt 0 ]] && producer_enabled=1
 
     # Per-producer deliverability — a producer WARNs when IT SPECIFICALLY cannot deliver, judged by
