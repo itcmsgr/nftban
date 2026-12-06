@@ -131,12 +131,14 @@ SB="$tmp/ps"; mkdir -p "$SB/lib/core" "$SB/log"
 pline() { printf '%s|portscan|%s|UNK|BANNED|r|id|3600|temp\n' "$(date -d "@$(( now - $1 ))" '+%Y-%m-%d|%H:%M:%S')" "$2"; }
 { pline 172800 192.0.2.31; pline 50000 203.0.113.41; } > "$SB/log/bans.log-$(date -d "@$(( now - 40000 ))" '+%Y%m%d')"
 pline 3600 203.0.113.42 > "$SB/log/bans.log"
+common_lib="$NFTBAN_LIB_DIR/lib/cmd_common.sh"; ps_cli="$NFTBAN_LIB_DIR/cli/cmd_portscan.sh"
+# shellcheck disable=SC2016  # $1/$2 expand in the child shell
 out=$(NFTBAN_LIB_DIR="$SB/lib" NFTBAN_LOG_DIR="$SB/log" NFTBAN_DATA_DIR="$tmp/psdata" TZ=UTC \
     timeout 20 bash -c '
     source "$1" >/dev/null 2>&1 || { echo "SOURCE_FAILED"; exit 99; }
     source "$2" >/dev/null 2>&1 || { echo "SOURCE_FAILED"; exit 99; }
     rc=0; nftban_cmd_portscan stats --json || rc=$?; echo "RC=$rc"' _ \
-    "$NFTBAN_LIB_DIR/lib/cmd_common.sh" "$NFTBAN_LIB_DIR/cli/cmd_portscan.sh" 2>&1) || true
+    "$common_lib" "$ps_cli" 2>&1) || true
 js="${out%RC=*}"
 jq -e '.data.stats.last_24h == 2 and .data.stats.reason == null' <<< "$js" >/dev/null 2>&1 || fail "R5 portscan stats must count the ban in bans.log-YYYYMMDD (want last_24h 2): $out"
 pass "R5 portscan stats: previous rotation bans.log-YYYYMMDD read (complete 24 h, 2 bans)"

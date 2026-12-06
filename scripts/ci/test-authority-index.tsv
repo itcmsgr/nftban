@@ -25,6 +25,7 @@ botguard_count_truth_v1231_test	cli/lib/nftban/tests/botguard_count_truth_v1231_
 botguard_diag_6b2_test	cli/lib/nftban/tests/botguard_diag_6b2_test.sh	botguard	test	botguard-explain-diag	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 botguard_epipe_failzero_v1231_0_test	cli/lib/nftban/tests/botguard_epipe_failzero_v1231_0_test.sh	botguard	test	botguard-epipe-failzero	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 botguard_explain_shell_6b1_test	cli/lib/nftban/tests/botguard_explain_shell_6b1_test.sh	botguard	test	botguard-explain-client	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+botguard_explain_timeout_v1240_test	cli/lib/nftban/tests/botguard_explain_timeout_v1240_test.sh	botguard	test	botguard-explain-client	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 botscan_404_tail_bound_v1871_test	cli/lib/nftban/tests/botscan_404_tail_bound_v1871_test.sh	botscan	test	botscan-404-tail	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 botscan_action_mode_one_reader_v1239_test	cli/lib/nftban/tests/botscan_action_mode_one_reader_v1239_test.sh	botscan	test	botscan	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 botscan_adaptive_v207_test	cli/lib/nftban/tests/botscan_adaptive_v207_test.sh	botscan	test	botscan-adaptive	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
@@ -406,6 +407,7 @@ sbom_no_fabrication_v1229_4_test	cli/lib/nftban/tests/sbom_no_fabrication_v1229_
 sbom_shipped_subject_scope_v1229_5_test	cli/lib/nftban/tests/sbom_shipped_subject_scope_v1229_5_test.sh	cross-cutting	test	core	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 search_absent_wording_v1240_test	cli/lib/nftban/tests/search_absent_wording_v1240_test.sh	cli	test	search	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 search_ban_window_v1239_test	cli/lib/nftban/tests/search_ban_window_v1239_test.sh	cli	test	search	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+search_banlog_rotation_v1240_test	cli/lib/nftban/tests/search_banlog_rotation_v1240_test.sh	cli	test	search	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 search_found_sets_display_v1236_test	cli/lib/nftban/tests/search_found_sets_display_v1236_test.sh	cli	test	search	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 secure_go_gate_coverage_v1229_4_test	cli/lib/nftban/tests/secure_go_gate_coverage_v1229_4_test.sh	cross-cutting	test	core	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 secure_go_release_proof_authority_v1230_test	cli/lib/nftban/tests/secure_go_release_proof_authority_v1230_test.sh	release	test	secure-go-release-proof	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		

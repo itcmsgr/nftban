@@ -43,6 +43,7 @@ command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not present"; exit 0; }
 # shellcheck source=/dev/null
 source "$NFTBAN_LIB_DIR/lib/nftban_botguard_explain.sh"
 set +e; trap - ERR
+export NFTBAN_BOTGUARD_EXPLAIN_TIMEOUT
 
 STUB_DELAY=0
 MARK="$tmp/slow-child-finished"
