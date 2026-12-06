@@ -135,11 +135,11 @@ else
     out="$(NFTBAN_WRITERS_DIR="$W" bash -c '
         source "$1" >/dev/null 2>&1 || exit 9
         nftban_writers_acquire || exit 1
-        printf "%s|%s|%s\n" "$(stat -c "%U:%G:%a" "$2/nft_writers.intent")" "$(cat "$2/nft_writers.intent")" "pid=$BASHPID"
+        printf "%s|%s|%s\n" "$(stat -c "%U:%a" "$2/nft_writers.intent")" "$(cat "$2/nft_writers.intent")" "pid=$BASHPID"
         nftban_writers_release
         [[ -e "$2/nft_writers.intent" ]] && echo LEFT || echo GONE' _ "$NW" "$W" 2>&1)" || out="rc=$? $out"
     IFS='|' read -r i_st i_body i_pid <<<"${out%%$'\n'*}" || true
-    eq "intent written root:root 0600" "$i_st" "root:root:600"
+    eq "intent written root-owned 0600 (group from setgid, no group access)" "$i_st" "root:600"
     [[ "$i_body" == "$i_pid boot="* ]] && ok "intent names the caller's pid" || fail "intent pid ($i_body vs $i_pid)"
     eq "release removes the caller's intent" "${out##*$'\n'}" "GONE"
 fi

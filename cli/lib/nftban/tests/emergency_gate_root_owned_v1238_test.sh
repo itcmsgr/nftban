@@ -113,7 +113,7 @@ else
     touch "$SB_DIR/.emergency_unlock"
     chmod 2750 "$SB_DIR"
     r=$(gate); [[ "$r" == "$REFUSED" ]] && ok "v1.240: 2750 root:nftban (group can list): ignored" || no "2750 root:nftban" "$r"
-    chmod 0710 "$SB_DIR"
+    chmod g-s "$SB_DIR"; chmod 0710 "$SB_DIR"           # GNU chmod keeps a directory's setgid on a numeric mode
     r=$(gate); [[ "$r" == "$REFUSED" ]] && ok "v1.240: 0710 root:nftban (not the spec mode): ignored" || no "0710 root:nftban" "$r"
     chmod 2710 "$SB_DIR"; chgrp root "$SB_DIR"
     r=$(gate); [[ "$r" == "$REFUSED" ]] && ok "v1.240: 2710 with a group other than nftban: ignored" || no "2710 root:root" "$r"
