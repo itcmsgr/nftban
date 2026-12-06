@@ -299,9 +299,9 @@ _botguard_kernel_set_count() {
 # metadata follows it) and compares with `==` against a QUOTED right-hand side,
 # which is a literal string comparison and not a pattern match.
 #
-# Pure parameter expansion throughout: no pipeline, no subshell producer, no
-# word-splitting and no globbing over kernel-derived text. Size- and
-# position-independent by construction.
+# In-shell throughout: no pipeline, no subshell producer, and no globbing over
+# kernel-derived text (the one split is on commas only, under set -f).
+# Position-independent, and linear in the size of the dump (v1.240).
 #
 # An element spelled as an interval ("a-b") or prefix ("a/len") is compared as
 # the literal element text; this helper answers membership, not containment.
@@ -314,12 +314,24 @@ _botguard_set_contains_ip() {
     # Narrow to the elements block. No block -> the set was read and is empty.
     local body="${output#*elements = \{}"
     [[ "$body" != "$output" ]] || return 1
-    body="${body%%\}*}"
+    # v1.240 (PERF-BOTGUARD-SET-CONTAINS-IP-QUADRATIC): the block end and the
+    # element walk were ${body%%\}*} and ${rest#*,} per element. Each of those
+    # rescans/copies the remaining text, so a 3072-element dump took ~10 s and a
+    # full 65535-element http_bot_suspect far longer. The block end is now one
+    # regex match and the elements one split; the elements compared are the same.
+    local _end_re='^[^}]*'
+    [[ "$body" =~ $_end_re ]] && body="${BASH_REMATCH[0]}"
 
-    local rest="$body" elem field
-    while [[ -n "$rest" ]]; do
-        elem="${rest%%,*}"
-        if [[ "$elem" == "$rest" ]]; then rest=""; else rest="${rest#*,}"; fi
+    # Split on commas only, with globbing off for this function (`local -`
+    # restores the shell options on return), so element text is never expanded.
+    local -
+    set -f
+    local -a elems=()
+    local IFS=','
+    # shellcheck disable=SC2206  # deliberate split on IFS=',' with set -f
+    elems=($body)
+    local elem field
+    for elem in "${elems[@]+"${elems[@]}"}"; do
         # Trim leading whitespace (elements are rendered indented, one per line).
         elem="${elem#"${elem%%[![:space:]]*}"}"
         # The address is the first whitespace-delimited field of the element.
