@@ -107,10 +107,18 @@ done
 echo "=== C. router help must not advertise verbs the dormant router rejects ==="
 
 # cmd_suricata.sh routes exactly `status` and `help|--help|-h`; everything else
-# returns 1. The one-line description in the router must not contradict that.
-line=$(grep -n 'suricata)\s*echo' "$ROUTER" | head -1 || true)
-if [[ -z "$line" ]]; then
-    no "C1 router carries a suricata description" "no 'suricata) echo' line in $ROUTER"
+# returns 1. v1.240 (BUG-CLI-MODULE-HELP-INCOMPLETE-AND-INCONSISTENT residual): the router
+# no longer prints its own one-line suricata stub; `nftban suricata --help` reaches the
+# module help, so the COMMANDS list of cmd_suricata_help is what must not advertise them.
+if grep -q 'suricata)\s*echo' "$ROUTER"; then
+    line=$(grep -n 'suricata)\s*echo' "$ROUTER" | sed -n '1p' || true)
+else
+    line=$(awk '/^cmd_suricata_help\(\)/{f=1} f&&/^COMMANDS:/{c=1;next} f&&c&&/^[A-Z]/{exit} f&&c{print}' \
+        "$REPO/cli/lib/nftban/cli/cmd_suricata.sh" | awk 'NF{print $1}' | tr '\n' ',')
+    line="(${line%,})"
+fi
+if [[ "$line" == "()" || -z "$line" ]]; then
+    no "C1 suricata help lists its commands" "neither a router stub nor a COMMANDS list in cmd_suricata_help"
 else
     bad=()
     for verb in install enable rules profile; do

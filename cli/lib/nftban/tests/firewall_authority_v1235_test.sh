@@ -154,7 +154,11 @@ done
 grep -q '_fw_authority_guard "firewall takeover"' "$FW" && s1bad+=" takeover-must-not-be-gated"
 [[ -z "$s1bad" ]] && ok "S1 init/reload/rebuild/reset/restore/render-boot are gated; takeover (the approval path) is not" || ko "S1:$s1bad"
 
-echo "=== A4. help is inert only as the verb's first argument (REAL dispatcher, NFTBan disabled) ==="
+# v1.240 (CLI audit 2026-12-06, owner priority 2): a help FLAG after a firewall verb prints that
+# verb's help BEFORE any guard (authority, preflight) and the verb never runs. Before v1.240 the
+# later help token was refused by the authority guard (safe, but help said "refused"); now it is
+# help. A bare word `help` is still not a help flag for render-boot (refused install below).
+echo "=== A4. a help flag after the verb is help, never the verb (REAL dispatcher, NFTBan disabled) ==="
 build_case "$SB/h" no off present COMMITTED TAKEOVER none
 fwv() { # <verb args...> -> "rc=<n> ran=<yes|no>"; the verb bodies are recorded, never executed
     rm -f "$SB/ran"
@@ -168,10 +172,10 @@ fwv() { # <verb args...> -> "rc=<n> ran=<yes|no>"; the verb bodies are recorded,
     echo "rc=$rc ran=$([[ -e "$SB/ran" ]] && echo yes || echo no)"
 }
 a4bad=""
-r=$(fwv restore /tmp/x.nft --help); [[ "$r" == "rc=1 ran=no" ]] || a4bad+=" [restore <file> --help: $r, want refused]"
-r=$(fwv restore ufw -h);            [[ "$r" == "rc=1 ran=no" ]] || a4bad+=" [restore ufw -h: $r, want refused]"
-r=$(fwv restore --help);            [[ "$r" == *"ran=yes" ]]     || a4bad+=" [restore --help: $r, want the verb's help]"
-r=$(fwv reset --help);              [[ "$r" == *"ran=yes" ]]     || a4bad+=" [reset --help: $r, want the verb's help]"
+r=$(fwv restore /tmp/x.nft --help); [[ "$r" == "rc=0 ran=no" ]] || a4bad+=" [restore <file> --help: $r, want help, verb not run]"
+r=$(fwv restore ufw -h);            [[ "$r" == "rc=0 ran=no" ]] || a4bad+=" [restore ufw -h: $r, want help, verb not run]"
+r=$(fwv restore --help);            [[ "$r" == "rc=0 ran=no" ]] || a4bad+=" [restore --help: $r, want the verb's help, verb not run]"
+r=$(fwv reset --help);              [[ "$r" == "rc=0 ran=no" ]] || a4bad+=" [reset --help: $r, want the verb's help, verb not run]"
 r=$(fwv reset --force);             [[ "$r" == "rc=1 ran=no" ]] || a4bad+=" [reset --force: $r, want refused]"
 # render-boot does not know a bare `help`: it must not pass as help (switch ON, refused install).
 build_case "$SB/r" no on present FAILED_AUTHORITY_ABORT ABORT none
@@ -184,7 +188,7 @@ rb() { rm -f "$SB/ran"; local rc=0
     echo "rc=$rc ran=$([[ -e "$SB/ran" ]] && echo yes || echo no)"; }
 r=$(rb render-boot help);   [[ "$r" == "rc=1 ran=no" ]] || a4bad+=" [render-boot help (refused install): $r, want refused]"
 r=$(rb render-boot --help); [[ "$r" == *"ran=yes" ]]     || a4bad+=" [render-boot --help: $r, want the verb's help]"
-[[ -z "$a4bad" ]] && ok "A4 a later help token is not an exemption (restore <file> --help refused); <verb> --help still reaches the verb" || ko "A4:$a4bad"
+[[ -z "$a4bad" ]] && ok "A4 a help flag after the verb prints help and never runs the verb (restore <file> --help, restore ufw -h); a bare 'help' is not a flag" || ko "A4:$a4bad"
 
 echo "=== S2. units carry the ExecCondition ==="
 U="$REPO_ROOT/install/systemd"; s2bad=""
