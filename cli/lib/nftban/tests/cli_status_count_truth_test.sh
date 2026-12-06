@@ -87,11 +87,12 @@ echo "=========================================================="
 
 OUT=$(run_firewall_section)
 
-# T1 — headline uses kernel total (18 = 10+5+2+1).
-if grep -qE 'Banned IPs\.+\s+18($|\s)' <<<"$OUT"; then
-    ok "T1 headline 'Banned IPs' = kernel total (18)"
+# T1 — headline uses kernel total (18 = 10+5+2+1). v1.240: the headline says what it
+# counts — "Ban entries" (set entries), no longer "Banned IPs".
+if grep -qE 'Ban entries\.+\s+18($|\s)' <<<"$OUT"; then
+    ok "T1 headline 'Ban entries' = kernel total (18)"
 else
-    no "T1 headline kernel total" "expected '18' on Banned IPs line; got: $(grep -E 'Banned IPs' <<<\"$OUT\" | head -2 | tr '\n' '|')"
+    no "T1 headline kernel total" "expected '18' on Ban entries line; got: $(grep -E 'Ban entries' <<<\"$OUT\" | head -2 | tr '\n' '|')"
 fi
 
 # T2 — automatic split (12 = 10 v4_auto + 2 v6_auto).

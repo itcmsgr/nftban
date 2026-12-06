@@ -421,6 +421,93 @@ _nftban_sum_or_unknown() {
     echo "$t"
 }
 
+# v1.240 (srv4 review F4): entries of campaign_prefix_ipv4 (BotScan HTTP campaign, own drop
+# rule on tcp 80/443). Prints the count, or NOTHING when the set cannot be counted: the set
+# exists only on hosts where the campaign was set up, and the four blacklist sets already
+# carry the "kernel unreadable" verdict, so an absent campaign set must not turn the total
+# into UNKNOWN. Shared by the text and the JSON surface.
+_status_campaign_entries() {
+    local c=""
+    declare -f nftban_nft_count_set >/dev/null 2>&1 || return 0
+    c=$(nftban_nft_count_set ip nftban campaign_prefix_ipv4 2>/dev/null) || c=""
+    [[ "$c" =~ ^[0-9]+$ ]] && printf '%s' "$c"
+    return 0
+}
+
+# v1.240 (srv4 review F3): ADDRESSES covered by one interval set, from `nft -j list set`.
+# An element is an address (1), a prefix (2^(bits-len)) or a range (last-first+1); a timed
+# element wraps it as {"elem":{"val":...}}. nft keeps an interval set free of overlaps, so the
+# sum is the exact number of distinct addresses in that set. IPv6 prefixes/ranges other
+# than a single address are not summed (UNKNOWN), so no rounded float is ever reported.
+# Prints an integer or UNKNOWN.
+_status_set_addresses() {
+    local fam="$1" set="$2" raw="" n=""
+    command -v jq >/dev/null 2>&1 || { printf 'UNKNOWN'; return 0; }
+    raw=$(nft -j list set "$fam" nftban "$set" 2>/dev/null) || raw=""
+    [[ -n "$raw" ]] || { printf 'UNKNOWN'; return 0; }
+    n=$(jq -r --arg fam "$fam" '
+        def ip4: split(".") | map(tonumber) | .[0]*16777216 + .[1]*65536 + .[2]*256 + .[3];
+        [ .nftables[] | select(type == "object" and has("set")) | (.set.elem // [])[] ]
+        | map(if type == "object" and has("elem") then .elem.val else . end)
+        | map(if type == "string" then 1
+              elif type == "object" and has("prefix") then
+                  (if $fam == "ip" then pow(2; 32 - .prefix.len)
+                   elif .prefix.len == 128 then 1 else null end)
+              elif type == "object" and has("range") then
+                  (if $fam == "ip" then ((.range[1] | ip4) - (.range[0] | ip4) + 1) else null end)
+              else null end)
+        | if any(. == null) then "UNKNOWN" else ((add // 0) | floor | tostring) end' <<<"$raw" 2>/dev/null) || n=""
+    [[ "$n" =~ ^[0-9]+$ ]] && { printf '%s' "$n"; return 0; }
+    printf 'UNKNOWN'
+}
+
+# Addresses in the two feed sets (blacklist_ipv4 + blacklist_ipv6), or UNKNOWN.
+_status_feed_addresses() {
+    _nftban_sum_or_unknown "$(_status_set_addresses ip blacklist_ipv4)" "$(_status_set_addresses ip6 blacklist_ipv6)"
+}
+
+# v1.240 (srv4 review F2): events in bans.log during the LAST 24 HOURS. A record starts
+# DATE|TIME (local time, internal/banlog/banlog.go and core/nftban_login_alert.sh), so the
+# window is compared as "YYYY-MM-DD HH:MM:SS". The old readers compared whole days (text:
+# up to 48 h) or an EPOCH against a date string (JSON: every line ever). Read-only: no
+# cache file is written. Prints a count, 0 when there is no ban log, UNKNOWN when unreadable.
+# Args: BANNED | UNBANNED
+_status_ban_log_count_24h() {
+    local kind="${1:-BANNED}" log="${NFTBAN_LOG_DIR:-/var/log/nftban}/bans.log" since="" c=""
+    [[ -e "$log" ]] || { printf '0'; return 0; }
+    [[ -r "$log" ]] || { printf 'UNKNOWN'; return 0; }
+    since=$(date -d '24 hours ago' '+%Y-%m-%d %H:%M:%S' 2>/dev/null) || since=""
+    [[ -n "$since" ]] || { printf 'UNKNOWN'; return 0; }
+    c=$(awk -F'|' -v since="$since" -v kind="$kind" \
+        '($1 " " $2) >= since && $6 == kind {n++} END {print n+0}' "$log" 2>/dev/null) || c=""
+    [[ "$c" =~ ^[0-9]+$ ]] && { printf '%s' "$c"; return 0; }
+    printf 'UNKNOWN'
+}
+
+# v1.240 (srv4 review F5): is LoginMon enabled, decided the way nftband decides it
+# (internal/loginmon: default Enabled=true, types.go; files in loginmonConfigFiles order,
+# module.go; the LAST definition of LOGIN_ENABLED wins; enabled only for the value "true"
+# after trimming quotes, module.go parseShellConfig). rc 0 = enabled, rc 1 = disabled.
+_status_loginmon_config_enabled() {
+    local cfg="${NFTBAN_CONFIG_DIR:-/etc/nftban}" val="true" f v
+    for f in "$cfg/conf.d/login/main.conf" "$cfg/conf.d/login/scorer.conf" \
+             "$cfg/conf.d/login/main.conf.local" "$cfg/conf.d/login/scorer.conf.local" \
+             "$cfg/nftban.conf.local"; do
+        [[ -r "$f" ]] || continue
+        v=$(awk -F= '
+            { line = $0; sub(/^[ \t]+/, "", line); sub(/[ \t\r]+$/, "", line) }
+            line == "" || substr(line, 1, 1) == "#" { next }
+            { k = substr(line, 1, index(line, "=") - 1); gsub(/[ \t]/, "", k) }
+            k == "LOGIN_ENABLED" && index(line, "=") > 0 {
+                val = substr(line, index(line, "=") + 1)
+                sub(/^[ \t]+/, "", val); sub(/[ \t]+$/, "", val)
+                gsub(/^["\047]+|["\047]+$/, "", val); last = val; seen = 1 }
+            END { if (seen) print "v:" last }' "$f" 2>/dev/null) || v=""
+        [[ "$v" == v:* ]] && val="${v#v:}"
+    done
+    [[ "$val" == "true" ]]
+}
+
 _nftban_count_rules() {
     # Count nftables rules consistently for both human and JSON output.
     #
@@ -1002,16 +1089,30 @@ _status_section_firewall() {
     local _auto_total _manual_total kernel_total
     _auto_total=$(_nftban_sum_or_unknown "$kernel_v4_auto" "$kernel_v6_auto")
     _manual_total=$(_nftban_sum_or_unknown "$kernel_v4_manual" "$kernel_v6_manual")
-    kernel_total=$(_nftban_sum_or_unknown "$kernel_v4_auto" "$kernel_v6_auto" "$kernel_v4_manual" "$kernel_v6_manual")
+    # v1.240 (srv4 review F4): campaign_prefix_ipv4 has its own drop rule (BotScan HTTP
+    # campaign, /24 on tcp 80/443) and was left out of the total. Counted when the set exists.
+    local _campaign
+    _campaign=$(_status_campaign_entries)
+    kernel_total=$(_nftban_sum_or_unknown "$kernel_v4_auto" "$kernel_v6_auto" "$kernel_v4_manual" "$kernel_v6_manual" "${_campaign:-0}")
     # ban_count stays the headline-authority count so existing quick-commands
     # gating on it works unchanged.
     local ban_count=$kernel_total
 
-    printf "  %-20s %s\n" "Banned IPs.........." "$kernel_total"
-    printf "  %-20s %s\n" "  Automatic (feeds)." "$_auto_total"
+    # v1.240 (srv4 review F3/F4): these are SET ENTRIES. nft merges adjacent addresses
+    # of an interval set into one prefix or range entry, so entries != addresses. The feed
+    # sets also get their address count (exact: one interval set never overlaps itself).
+    local _feed_addr _auto_val="$_auto_total"
+    _feed_addr=$(_status_feed_addresses)
+    [[ "$_auto_total" =~ ^[0-9]+$ ]] && _auto_val="$_auto_total entries"
+    [[ "$_feed_addr" =~ ^[0-9]+$ ]] && _auto_val="$_auto_val · $_feed_addr addresses"
+    local _total_val="$kernel_total"
+    [[ "$kernel_total" =~ ^[0-9]+$ ]] && _total_val="$kernel_total set entries (a prefix or range counts once)"
+    printf "  %-20s %s\n" "Ban entries........." "$_total_val"
+    printf "  %-20s %s\n" "  Automatic (feeds)." "$_auto_val"
     # v1.240 (owner 2026-12-06): blacklist_manual_* holds admin bans AND module bans (BotScan
     # bans land here, see the BotScan rows), so it is not labelled as the admin's alone.
-    printf "  %-20s %s\n" "  Local ban set....." "$_manual_total — admin and module bans"
+    printf "  %-20s %s\n" "  Local ban set....." "$_manual_total entries — admin and module bans"
+    [[ -n "$_campaign" ]] && printf "  %-20s %s\n" "  Campaign /24s....." "$_campaign entries — BotScan HTTP campaign, ports 80/443 only"
     printf "  %-20s %s\n" "  Total kernel......" "$kernel_total"
 
     if declare -f nftban_stats_count_active_bans >/dev/null 2>&1; then
@@ -1455,21 +1556,15 @@ _status_section_protection() {
     # Login Monitor (v1.52.0: runs inside nftband as loginmon module)
     # v1.56.0 FIX: Check both LOGIN_ENABLED (Go daemon config) and
     #   NFTBAN_LOGIN_ALERT_ENABLED (bash alert config) — `nftban login enable` writes LOGIN_ENABLED
+    # v1.240 (srv4 review F5): ONE reader, the one nftband uses (_status_loginmon_config_enabled:
+    # absent LOGIN_ENABLED = enabled). The text and --json now agree; the old reader treated an
+    # absent key as disabled and fell back to the shell login_alert key nftband never reads.
     local login_mon_status="DISABLED"
-    if _unit_is_active nftband.service; then
-        local _lm_en="false"
-        # Check Go daemon loginmon config (LOGIN_ENABLED — written by `nftban login enable`)
-        local _lm_go_conf="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d/login/main.conf"
-        [[ -f "${_lm_go_conf}.local" ]] && _lm_en=$(grep -m1 '^LOGIN_ENABLED=' "${_lm_go_conf}.local" 2>/dev/null | cut -d'"' -f2 || echo "false")
-        [[ "$_lm_en" != "true" ]] && [[ -f "$_lm_go_conf" ]] && _lm_en=$(grep -m1 '^LOGIN_ENABLED=' "$_lm_go_conf" 2>/dev/null | cut -d'"' -f2 || echo "false")
-        # Fallback: check bash alert config (NFTBAN_LOGIN_ALERT_ENABLED)
-        if [[ "$_lm_en" != "true" ]]; then
-            local _lm_alert_conf="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d/login_alert.conf"
-            [[ -f "${_lm_alert_conf}.local" ]] && _lm_en=$(grep -m1 '^NFTBAN_LOGIN_ALERT_ENABLED=' "${_lm_alert_conf}.local" 2>/dev/null | cut -d'"' -f2 || echo "false")
-            [[ "$_lm_en" != "true" ]] && [[ -f "$_lm_alert_conf" ]] && _lm_en=$(grep -m1 '^NFTBAN_LOGIN_ALERT_ENABLED=' "$_lm_alert_conf" 2>/dev/null | cut -d'"' -f2 || echo "false") || true
-        fi
-        if [[ "$_lm_en" == "true" ]]; then
+    if _status_loginmon_config_enabled; then
+        if _unit_is_active nftband.service; then
             login_mon_status="ACTIVE (nftband loginmon)"
+        else
+            login_mon_status="ENABLED — not running: nftband is not active (fix: systemctl start nftband)"
         fi
     fi
     printf "  %-20s %s\n" "Login Monitor......." "$login_mon_status"
@@ -2246,24 +2341,11 @@ _status_section_activity() {
     echo "RECENT ACTIVITY"
     echo "───────────────────────────────────────────────────────────────"
 
-    # Count bans in last 24 hours from bans.log (consistent with nftban stats)
-    local bans_24h="0"
-    local unbans_24h="0"
-    local ban_log="${NFTBAN_LOG_DIR}/bans.log"
-    local since_date
-    local until_date
-    since_date=$(date -d '24 hours ago' +%Y-%m-%d)
-    until_date=$(date +%Y-%m-%d)
-
-    if [[ -r "$ban_log" ]]; then
-        # Use awk to count bans in last 24 hours (same logic as nftban_stats_count_bans)
-        bans_24h=$(awk -F'|' -v since="$since_date" -v until="$until_date" \
-            '$1 >= since && $1 <= until && $6 == "BANNED" {count++} END {print count+0}' \
-            "$ban_log" 2>/dev/null) || bans_24h=0
-        unbans_24h=$(awk -F'|' -v since="$since_date" -v until="$until_date" \
-            '$1 >= since && $1 <= until && $6 == "UNBANNED" {count++} END {print count+0}' \
-            "$ban_log" 2>/dev/null) || unbans_24h=0
-    fi
+    # v1.240 (srv4 review F2): a real 24-hour window (date AND time), shared with --json.
+    # The day-granular compare used here before counted from yesterday 00:00 (up to 48 h).
+    local bans_24h unbans_24h
+    bans_24h=$(_status_ban_log_count_24h BANNED)
+    unbans_24h=$(_status_ban_log_count_24h UNBANNED)
 
     printf "  %-20s %s\n" "Bans (24h).........." "$bans_24h"
     printf "  %-20s %s\n" "Unbans (24h)........" "$unbans_24h"
@@ -2641,7 +2723,10 @@ output_json() {
     local kernel_automatic kernel_manual kernel_count
     kernel_automatic=$(_nftban_sum_or_unknown "$jk_v4_auto" "$jk_v6_auto")
     kernel_manual=$(_nftban_sum_or_unknown "$jk_v4_manual" "$jk_v6_manual")
-    kernel_count=$(_nftban_sum_or_unknown "$jk_v4_auto" "$jk_v6_auto" "$jk_v4_manual" "$jk_v6_manual")
+    # v1.240 (srv4 review F4): the campaign set has a drop rule; it is part of the total.
+    local jk_campaign
+    jk_campaign=$(_status_campaign_entries)
+    kernel_count=$(_nftban_sum_or_unknown "$jk_v4_auto" "$jk_v6_auto" "$jk_v4_manual" "$jk_v6_manual" "${jk_campaign:-0}")
     # null, not 0: a JSON consumer must be able to tell "no bans" from
     # "the kernel could not be read". Emitting 0 for an unreadable set would
     # report an unprotected-looking host as a measured empty one.
@@ -2681,6 +2766,7 @@ output_json() {
     echo "      \"kernel_total\": $_jt,"
     echo "      \"kernel_automatic\": $_ja,"
     echo "      \"kernel_manual\": $_jm,"
+    echo "      \"kernel_campaign\": ${jk_campaign:-null},"
     echo "      \"kernel_elements\": $_jt,"
     echo "      \"cache_count\": $cache_count,"
     echo "      \"source_index_count\": $source_index_count"
@@ -2707,20 +2793,23 @@ output_json() {
     [[ "$_jw" =~ ^[0-9]+$ ]] || _jw=null
     echo "    \"whitelist_ips\": $_jw,"
 
-    # feed_ips: Count of IPs from threat feeds (part of unified blacklist in v0.7.3)
-    # NOTE: In v0.7.3, feeds are loaded into unified blacklist, can't distinguish
-    # Return 0 or query feed config files for count
-    echo "    \"feed_ips\": 0,"
+    # feed_ips: distinct ADDRESSES in the kernel feed sets (blacklist_ipv4 + blacklist_ipv6).
+    # v1.240 (srv4 review F3): this was a hard-coded 0. null = could not be established.
+    local _jf
+    _jf=$(_status_feed_addresses)
+    [[ "$_jf" =~ ^[0-9]+$ ]] || _jf=null
+    echo "    \"feed_ips\": $_jf,"
 
     # M81-5/M81-6: renamed from threats_blocked_24h to enforcement_events_24h.
     # "threats blocked" is a banned interpretation per vocabulary.
     # This counter represents enforcement events (bans issued), not threats mitigated.
-    local enforcement_24h=0
-    if command -v nftban_stats_count_bans >/dev/null 2>&1; then
-        local since
-        since=$(($(date +%s) - 86400))
-        enforcement_24h=$(nftban_stats_count_bans "$since" 2>/dev/null || echo 0)
-    fi
+    # v1.240 (srv4 review F2): an epoch was passed to nftban_stats_count_bans, which compares
+    # it as a DATE STRING ("2026-..." >= "1796..." is always true), so every line of bans.log
+    # was counted (srv4: 110,569 vs 248 in the last 24 h), and each call wrote a new cache
+    # file. Now the shared read-only 24-hour reader; null when bans.log is unreadable.
+    local enforcement_24h
+    enforcement_24h=$(_status_ban_log_count_24h BANNED)
+    [[ "$enforcement_24h" =~ ^[0-9]+$ ]] || enforcement_24h=null
     echo "    \"enforcement_events_24h\": $enforcement_24h"
     echo "  },"
 
@@ -2958,8 +3047,10 @@ output_json() {
     echo "    \"suricata\": {\"enabled\": $suricata_enabled, \"banning\": $suricata_banning},"
 
     # Login monitoring (nftband loginmon module, replaces deprecated login-monitor service)
+    # v1.240 (srv4 review F5): the same reader as the text row (nftband's rule: absent
+    # LOGIN_ENABLED = enabled). The old test was a loginmon.pid file that nothing writes.
     local loginmon_enabled=false
-    [[ -f "${NFTBAN_RUN_DIR:-/run/nftban}/loginmon.pid" ]] && loginmon_enabled=true
+    _status_loginmon_config_enabled && loginmon_enabled=true
     echo "    \"login_monitor\": {\"enabled\": $loginmon_enabled},"
 
     # GeoIP (database) - use nftban-core for accurate detection
@@ -3205,7 +3296,12 @@ READING THE OUTPUT (plain words):
   Installed version     CONSISTENT = the package and the installed files match.
   Last install/upgrade  "Completed successfully" with the time in UTC; anything else
                         prints the details and the recovery step below it.
+  Ban entries           Kernel set ENTRIES. A prefix or a range of addresses counts
+                        once, so entries are fewer than addresses. The feed row
+                        also shows the number of addresses.
   Local ban set         Admin bans AND module bans (BotScan and others write here).
+  Campaign /24s         BotScan HTTP campaign prefixes (ports 80/443 only).
+  Bans (24h)            bans.log records of the last 24 hours (date and time).
   BotGuard              Live per-request HTTP guard. OFF is a valid choice.
   BotScan               Periodic web access-log scanner, separate from BotGuard.
                         "Alerts only" = records detections, is not set to ban.
