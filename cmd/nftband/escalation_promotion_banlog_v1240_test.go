@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
-// meta:name="escalation_promotion_banlog_v1240_test" meta:type="test" meta:version="1.0.0" meta:owner="Antonios Voulvoulis <contact@nftban.com>" meta:description="In-memory unit test, no traffic/firewall change. Fixture IPs are the persistence-test placeholders 1.2.3.4 / 5.6.7.8 (internal/persistence tests): the persistence writer refuses documentation ranges by design (reserved-doc-or-cgnat), so a reserved fixture could not reach the promotion. v1.240 srv4 review F7: when checkAndEscalate promotes a repeat offender to a permanent ban it writes exactly ONE bans.log BANNED record (source persistent, timeout 0, class permanent) through escalationBanLogWriter; a re-escalation of the same offender writes none; a refused promotion (backend error or never-ban exempt) writes none. The kernel ban goes through the escalationPermanentBan seam (recorded, no netlink). Config, bans.log fixture, offenders files and permanent_bans.json live in a temp dir (never the host's)."
+// meta:name="escalation_promotion_banlog_v1240_test" meta:type="test" meta:version="1.0.0" meta:owner="Antonios Voulvoulis <contact@nftban.com>" meta:description="In-memory unit test, no traffic/firewall change. Fixture IPs are the persistence-test placeholders 1.2.3.4 / 5.6.7.8 (internal/persistence tests): the persistence writer refuses documentation ranges by design (reserved-doc-or-cgnat), so a reserved fixture could not reach the promotion. v1.240 srv4 review F7: when checkAndEscalate promotes a repeat offender to a permanent ban it writes the blacklist.d/30-persistent-offenders.conf entry (survives reboot via the file) and exactly ONE bans.log BANNED record (source persistent, timeout 0, class permanent) through escalationBanLogWriter; a re-escalation of the same offender writes none; a refused promotion (backend error or never-ban exempt) writes neither the file entry nor a record. The kernel ban goes through the escalationPermanentBan seam (recorded, no netlink). Config, bans.log fixture, offenders files and permanent_bans.json live in a temp dir (never the host's)."
 // meta:inventory.files=""
 // meta:inventory.binaries=""
 // meta:inventory.env_vars=""
@@ -87,6 +87,24 @@ func promotionFixture(t *testing.T, ip string, banErr error, exempt bool) (*Daem
 	return d, &recs
 }
 
+// inOffendersFile reports whether ip has an entry in the temp blacklist.d/30-persistent-offenders.conf.
+func inOffendersFile(t *testing.T, d *Daemon, ip string) bool {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(d.configDir, "blacklist.d", "30-persistent-offenders.conf"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false
+		}
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if f := strings.Fields(line); len(f) > 0 && f[0] == ip {
+			return true
+		}
+	}
+	return false
+}
+
 func TestEscalationPromotion_WritesOnePermanentRecord_V1240(t *testing.T) {
 	const ip = "1.2.3.4"
 	d, recs := promotionFixture(t, ip, nil, false)
@@ -98,6 +116,9 @@ func TestEscalationPromotion_WritesOnePermanentRecord_V1240(t *testing.T) {
 	got := (*recs)[0]
 	if got.ip != ip || got.source != "persistent" || got.timeout != 0 || got.class != banlog.ClassPermanent {
 		t.Fatalf("record = %+v, want ip=%s source=persistent timeout=0 class=%s", got, ip, banlog.ClassPermanent)
+	}
+	if !inOffendersFile(t, d, ip) {
+		t.Fatalf("promotion is not in blacklist.d/30-persistent-offenders.conf: a permanent ban must survive reboot via the file")
 	}
 
 	// Re-escalation of the same (already persistent) offender: no second BANNED row.
@@ -114,12 +135,18 @@ func TestEscalationPromotion_RefusedWritesNoRecord_V1240(t *testing.T) {
 		if len(*recs) != 0 {
 			t.Fatalf("refused promotion wrote %d records: %+v", len(*recs), *recs)
 		}
+		if inOffendersFile(t, d, "1.2.3.4") {
+			t.Fatal("refused promotion left a permanent file entry")
+		}
 	})
 	t.Run("never-ban exempt", func(t *testing.T) {
 		d, recs := promotionFixture(t, "1.2.3.4", nil, true)
 		d.checkAndEscalate("1.2.3.4", "login", "UNK")
 		if len(*recs) != 0 {
 			t.Fatalf("exempt (refused) promotion wrote %d records: %+v", len(*recs), *recs)
+		}
+		if inOffendersFile(t, d, "1.2.3.4") {
+			t.Fatal("exempt (refused) promotion left a permanent file entry")
 		}
 	})
 	t.Run("below threshold", func(t *testing.T) {

@@ -126,15 +126,12 @@ func (d *Daemon) checkAndEscalate(ip, source, country string) {
 	// Log persistent offender event
 	_ = escalation.LogPersistentOffender(cfg.OffendersLog, ip, filterName, banCount)
 
-	// Add to persistent offenders config file
 	reason := fmt.Sprintf(">=%d bans in %s from %s", filterCfg.Threshold, filterCfg.Period, filterName)
-	newOffender, err := escalation.AddToPersistentOffenders(cfg.OffendersConf, ip, reason)
-	if err != nil {
-		log.Printf("[ESCALATE] Failed to add %s to persistent offenders file: %v", ip, err)
-		return
-	}
 
-	// Re-ban as permanent (timeout=0)
+	// Re-ban as permanent (timeout=0). v1.240 (srv4 review F7): the kernel ban comes FIRST and
+	// the blacklist.d file entry only after it was accepted, so a refused promotion (backend
+	// error, never-ban exempt) leaves no permanent file entry behind (it used to be written
+	// before the ban, so an exempt IP landed in 30-persistent-offenders.conf).
 	result, err := escalationPermanentBan(d, nftbackend.BanRequest{
 		IP:      ip,
 		Timeout: 0, // permanent
@@ -151,6 +148,16 @@ func (d *Daemon) checkAndEscalate(ip, source, country string) {
 	}
 	if result != nil && result.Exempt {
 		log.Printf("[ESCALATE] %s is never-ban exempt: permanent ban refused, nothing recorded", ip)
+		return
+	}
+
+	// The permanent entry lives in the FILE (blacklist.d/30-persistent-offenders.conf, through
+	// the single persistence writer), which the full sync reloads into blacklist_manual_* after
+	// a reboot. If it cannot be written, no bans.log row is written either; the next
+	// re-escalation of this IP retries the file (created=true then) and writes the row.
+	newOffender, err := escalation.AddToPersistentOffenders(cfg.OffendersConf, ip, reason)
+	if err != nil {
+		log.Printf("[ESCALATE] Failed to add %s to persistent offenders file: %v (kernel-only until the next escalation retries)", ip, err)
 		return
 	}
 
