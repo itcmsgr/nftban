@@ -50,6 +50,51 @@ _nftban_exporter_loginmon_status() {
     esac
 }
 
+# v1.240 X5 (BUG-EXPORTER-COUNTERS-WRONG-SOURCES-X1-X11): nftban_bans_by_source left out botscan and
+# botguard (srv4: ~44k of 110k bans attributed to no source) and persistent.
+# _nftban_exporter_bans_by_source_extra <bans.log> <persistent-offenders.log> -> "botscan botguard persistent"
+#   botscan / botguard: BANNED rows of the live bans.log, the same scope as the other sources; the
+#     label family before ':' (botscan-404 -> botscan).
+#   persistent: an escalation writes no bans.log row; it writes one line per event to
+#     persistent-offenders.log (escalation.LogPersistentOffender), so those lines are counted.
+#     Log missing = 0; present but unreadable = "UNKNOWN" (the caller drops the sample).
+_nftban_exporter_bans_by_source_extra() {
+    local bl="$1" pl="$2" b=0 g=0 p=UNKNOWN out=""
+    if [[ -r "$bl" ]]; then
+        out=$(awk -F'|' '$6 == "BANNED" { s = $3; sub(/:.*/, "", s)
+                if (s ~ /^botscan/) b++; else if (s == "botguard") g++ }
+            END { printf "%d %d\n", b, g }' "$bl" 2>/dev/null) || out=""
+        read -r b g <<<"${out:-0 0}" || true
+    fi
+    if [[ ! -e "$pl" ]]; then
+        p=0
+    elif [[ -r "$pl" ]]; then
+        p=$(grep -c ' escalated to permanent$' "$pl" 2>/dev/null) || p=0
+    fi
+    printf '%s %s %s\n' "${b:-0}" "${g:-0}" "$p"
+}
+
+# v1.240 X7 (BUG-EXPORTER-COUNTERS-WRONG-SOURCES-X1-X11): feeds module status from the feeds
+# authority, `nftban-core feeds status --json` (what `nftban feeds status` prints):
+#   master off, or no feed enabled                         -> 0
+#   master on and at least one enabled feed enforced       -> 1
+#   master on, feeds enabled, none enforced, a feed failing -> -1
+#   master on, feeds enabled, none enforced, none failing  -> 0 (e.g. waiting for the first sync)
+# No answer / unparseable -> empty (the metric is omitted and JSON is null).
+_nftban_exporter_feeds_status() {
+    local core="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core" raw=""
+    [[ -x "$core" ]] && command -v jq >/dev/null 2>&1 || { echo ""; return 0; }
+    raw=$(timeout 15 "$core" feeds status --json 2>/dev/null) || raw=""
+    jq -r 'if (.master | type) != "boolean" or (.feeds | type) != "array" then ""
+           elif .master == false then "0"
+           else [.feeds[] | select(.enabled == true)] as $e
+             | if ($e | length) == 0 then "0"
+               elif ([$e[] | select(.enforcement == "enforced")] | length) > 0 then "1"
+               elif ([$e[] | select((.consecutive_failures // 0) > 0 or .state == "expired" or .state == "missing")] | length) > 0 then "-1"
+               else "0" end
+           end' <<<"$raw" 2>/dev/null || echo ""
+}
+
 collect_all_metrics() {
     local collection_groups="${1:-live extended inventory}"
     log_debug "Collecting metrics (groups: $collection_groups)..."
@@ -590,6 +635,15 @@ collect_all_metrics() {
             metrics+="nftban_bans_by_source{source=\"manual\"} $src_manual\n"
             metrics+="nftban_bans_by_source{source=\"feeds\"} $src_feeds\n"
             metrics+="nftban_bans_by_source{source=\"suricata\"} $src_suricata\n"
+            # v1.240 X5: botscan, botguard, persistent (see _nftban_exporter_bans_by_source_extra)
+            read -r src_botscan src_botguard src_persistent \
+                < <(_nftban_exporter_bans_by_source_extra "$bans_log" "${NFTBAN_LOG_DIR}/persistent-offenders.log") || true
+            [[ "${src_botscan:-}" =~ ^[0-9]+$ ]] || src_botscan=0
+            [[ "${src_botguard:-}" =~ ^[0-9]+$ ]] || src_botguard=0
+            [[ "${src_persistent:-}" =~ ^[0-9]+$ ]] || src_persistent=""
+            metrics+="nftban_bans_by_source{source=\"botscan\"} $src_botscan\n"
+            metrics+="nftban_bans_by_source{source=\"botguard\"} $src_botguard\n"
+            [[ -n "$src_persistent" ]] && metrics+="nftban_bans_by_source{source=\"persistent\"} $src_persistent\n"
 
             # Bans by source (24h) - for trend analysis
             metrics+="nftban_bans_by_source_24h{source=\"login\"} $src_login_24h\n"
@@ -862,7 +916,7 @@ collect_all_metrics() {
     # Module status variables (declared at function level for JSON cache)
     local mod_enabled=0 mod_active=0 mod_failed=0
     local module_login_status="" module_portscan_status=0 module_ddos_status=0
-    local module_suricata_status=0 module_feeds_status=0 module_geoban_status=0
+    local module_suricata_status=0 module_feeds_status="" module_geoban_status=0
     local module_watchdog_status=0 module_botguard_status=0
     # Feed health variables
     local feeds_sync_errors=0 feeds_stale_count=0
@@ -942,6 +996,13 @@ collect_all_metrics() {
             if [[ "$module" == "login" ]]; then
                 module_login_status=$(_nftban_exporter_loginmon_status)
                 [[ -n "$module_login_status" ]] && metrics+="nftban_module_login_status $module_login_status\n"
+                continue
+            fi
+            # v1.240 X7: feeds have no modules/feeds.conf and no nftban-feeds.timer either, so this
+            # was always 0 while feeds were enforced. Same authority as `nftban feeds status`.
+            if [[ "$module" == "feeds" ]]; then
+                module_feeds_status=$(_nftban_exporter_feeds_status)
+                [[ -n "$module_feeds_status" ]] && metrics+="nftban_module_feeds_status $module_feeds_status\n"
                 continue
             fi
 
@@ -1741,7 +1802,10 @@ collect_all_metrics() {
     "ddos": ${src_ddos:-0},
     "manual": ${src_manual:-0},
     "feeds": ${src_feeds:-0},
-    "suricata": ${src_suricata:-0}
+    "suricata": ${src_suricata:-0},
+    "botscan": ${src_botscan:-0},
+    "botguard": ${src_botguard:-0},
+    "persistent": ${src_persistent:-null}
   },
   "bans_by_source_24h": {
     "login": ${src_login_24h:-0},
@@ -1782,7 +1846,7 @@ collect_all_metrics() {
     "portscan": ${module_portscan_status:-0},
     "ddos": ${module_ddos_status:-0},
     "suricata": ${module_suricata_status:-0},
-    "feeds": ${module_feeds_status:-0},
+    "feeds": ${module_feeds_status:-null},
     "geoban": ${module_geoban_status:-0},
     "watchdog": ${module_watchdog_status:-0},
     "botguard": ${module_botguard_status:-0}
