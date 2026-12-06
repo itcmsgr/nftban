@@ -575,7 +575,7 @@ screen_tools() {
         geoip "GeoIP lookup" \
         services_fix "Fix services" \
         permissions "Enforce file permissions" \
-        health_fix "Auto-heal system issues" \
+        health_fix "Auto-heal (health diagnostics --auto-heal)" \
         back "Back")" || return
 
     case "$choice" in
@@ -586,7 +586,9 @@ screen_tools() {
             ;;
         services_fix) require_root && run_cmd "Services Fix" nftban services fix ;;
         permissions) require_root && run_cmd "Permissions Enforce" nftban permissions enforce ;;
-        health_fix) require_root && run_cmd "Health Auto-Heal" nftban health check --auto-heal ;;
+        # v1.240 (BUG-HEALTH-AUTOHEAL-CALLERS-REPAIR-NOTHING): `health check` is read-only and
+        # ignores --auto-heal; the existing repair entry is `health diagnostics --auto-heal`.
+        health_fix) require_root && run_cmd "Health Auto-Heal" nftban health diagnostics --auto-heal ;;
         back) ;;
     esac
 }

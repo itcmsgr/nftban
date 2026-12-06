@@ -758,13 +758,15 @@ _cmd_update_main_locked() {
     rm -f "${NFTBAN_CACHE_DIR:-/var/cache/nftban}/health/health_status.cache" 2>/dev/null || true
     _update_phase 4 "Health check"
     local health_output health_status
-    health_output=$(nftban health check --auto-heal --cache-status 2>&1) || health_status=$?
+    # v1.240 (BUG-HEALTH-AUTOHEAL-CALLERS-REPAIR-NOTHING): read-only protection truth; it never
+    # repaired (it ignored the --auto-heal this call used to pass), so the log says what it checked.
+    health_output=$(nftban health check --cache-status 2>&1) || health_status=$?
     health_status="${health_status:-0}"
 
     if [[ $health_status -eq 0 ]]; then
-        _update_log OK "Health check passed"
+        _update_log OK "Health check (nftban health check, read-only): exit 0"
     else
-        _update_log WARN "Health check reported issues"
+        _update_log WARN "Health check (nftban health check, read-only): exit ${health_status} (1 = degraded, 2 = down); nothing was repaired"
         # Show warning details (filter to show only warnings/errors)
         echo "$health_output" | grep -E "(WARN|WARNING|ERROR|FAIL|\[!\])" | head -5 | while read -r line; do
             echo "    $line"
@@ -1901,13 +1903,15 @@ _cmd_update_verify() {
 
     # VF3: Health check
     local _health_exit=0
-    nftban health check --auto-heal --cache-status &>/dev/null || _health_exit=$?
+    # v1.240: read-only protection truth (exit 0 protected/idle/converging, 1 degraded, 2 down);
+    # the --auto-heal it used to pass was ignored, so the check names what it is.
+    nftban health check --cache-status &>/dev/null || _health_exit=$?
     if [[ $_health_exit -eq 0 ]]; then
-        _vf_check "Health check passed" "PASS"
+        _vf_check "nftban health check: exit 0 (protected, idle or converging)" "PASS"
     elif [[ $_health_exit -eq 1 ]]; then
-        _vf_check "Health check: warnings (non-critical)" "WARN"
+        _vf_check "nftban health check: exit 1 (degraded)" "WARN"
     else
-        _vf_check "Health check: critical errors (exit $_health_exit)" "FAIL"
+        _vf_check "nftban health check: exit $_health_exit (down, or the truth could not be collected)" "FAIL"
     fi
 
     # VF4: Daemon responsive
