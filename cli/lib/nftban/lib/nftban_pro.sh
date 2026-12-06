@@ -998,7 +998,12 @@ nftban_community_build_payload_v3() {
 
     # --- comms transport CLASS only (no recipients/addresses) ---
     local mail_on=false webhook_on=false
-    grep -q 'MAIL_ENABLED=true' "$cdir/mail.conf" 2>/dev/null && mail_on=true
+    # v1.240: the shared mail reader (mail.conf < mail.conf.local, lib/module_authority.sh).
+    if { declare -F nftban_mail_enabled_effective >/dev/null 2>&1 \
+         || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" 2>/dev/null; } \
+       && nftban_mail_enabled_effective; then
+        mail_on=true
+    fi
     grep -rqE '^[[:space:]]*NFTBAN_WEBHOOK_URL=' "$cdir" 2>/dev/null && webhook_on=true
     local transport_class=none
     if   [[ "$mail_on" == true && "$webhook_on" == true ]]; then transport_class=mixed

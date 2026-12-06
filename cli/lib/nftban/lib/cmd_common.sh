@@ -302,12 +302,17 @@ EOF
 #
 # Output (stderr only, no banner chrome, no decorative ━━━ runs):
 #   (blank line)
-#   Need root for "<operation>". Re-run with one of:
-#     sudo VAR=value /usr/lib/nftban/bin/nftban <command>     # sudo user
+#   Need root for "<operation>". Run it from a root shell:
 #         VAR=value /usr/lib/nftban/bin/nftban <command>     # root shell
-#   (Inline VAR=value is preserved across the sudo boundary. Do NOT export
+#   (Put VAR=value on the same command line. Do NOT export
 #    VAR=value first and elevate in a separate command — the export is dropped.)
+#   NFTBan operators are authorized through PolicyKit/polkit (nftban group), not sudo.
+#   Roles: nftban polkit groups list
 #   (blank line)
+#
+# v1.240 (OPEN_POLKIT_WORDING_REWORD, owner 2026-11-30 "we don't use sudo, we have polkit"):
+# the "sudo VAR=value ... # sudo user" line is gone; the hint names the root shell and the
+# polkit operator role instead.
 #
 # Returns 0 always; never short-circuits the caller's own return value.
 # (Scope: NFTBAN_ROADMAP/V1_142_0_CLEANUP_PLAN.md §2 UX-RESIDUAL UX-C6.)
@@ -325,11 +330,12 @@ _v142_sudo_hint() {
     local _bin="${NFTBAN_BIN:-/usr/lib/nftban/bin/nftban}"
     {
         echo ""
-        echo "Need root for \"${_op}\". Re-run with one of:"
-        echo "  sudo VAR=value ${_bin} <command>     # sudo user"
+        echo "Need root for \"${_op}\". Run it from a root shell:"
         echo "      VAR=value ${_bin} <command>     # root shell"
-        echo "(Inline VAR=value is preserved across the sudo boundary. Do NOT export"
+        echo "(Put VAR=value on the same command line. Do NOT export"
         echo " VAR=value first and elevate in a separate command — the export is dropped.)"
+        echo "NFTBan operators are authorized through PolicyKit/polkit (nftban group), not sudo."
+        echo "Roles: nftban polkit groups list"
         echo ""
     } >&2
     return 0
