@@ -198,6 +198,16 @@ else no "generated sweep descends into backups/" "$GEN"; fi
 if grep -qF '_nftban_fhs_exact dir root:root 0700 "/var/lib/nftban/backups/displaced"' "$LIBDIR/setup/fhs-state-policy.sh"; then
     ok "fhs-state-policy declares backups/displaced root:root 0700"; else no "state policy lacks backups/displaced" ""; fi
 
+echo "── W1  wiring: every repair path calls the same heal ──────────────────"
+HEAL='nftban_displaced_config_check heal'
+NB=$(grep -cF "$HEAL" "$REPO_ROOT/packaging/build_nftban.sh" || true)
+if [ "${NB:-0}" -eq 2 ]; then ok "RPM post + posttrans run the heal"; else no "RPM scriptlets heal count=$NB (want 2)" ""; fi
+if grep -qF "$HEAL" "$REPO_ROOT/packaging/deb/postinst"; then ok "DEB postinst runs the heal"; else no "DEB postinst lacks the heal" ""; fi
+if grep -qF "$HEAL" "$LIBDIR/helpers/autoheal.sh"; then ok "maintenance autoheal runs the heal"; else no "autoheal lacks the heal" ""; fi
+if grep -qF 'nftban_displaced_config_check "$mode"' "$LIBDIR/cli/cmd_health_core.sh" \
+   && grep -qF 'nftban_health_fix_displaced || true' "$LIBDIR/cli/cmd_health_core.sh"; then
+    ok "nftban health fix displaced (and fix all) run the heal"; else no "health fix wiring" ""; fi
+
 echo "── S1  support bundle lists displaced files ───────────────────────────"
 FN="$W/div.sh"
 awk '/^_collect_config_divergence\(\) \{/{f=1} f{print} f&&/^\}/{exit}' "$SUPPORT" > "$FN"

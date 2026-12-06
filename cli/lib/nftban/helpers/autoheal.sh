@@ -214,14 +214,16 @@ _ah_dsp="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/displaced_config.sh"
 if [ -r "$_ah_dsp" ]; then
     # shellcheck source=/usr/lib/nftban/lib/displaced_config.sh
     source "$_ah_dsp"
-    _ah_dsp_rc=0
-    _ah_dsp_out="$(nftban_displaced_config_check heal)" || _ah_dsp_rc=$?
+    _ah_dsp_out="$(nftban_displaced_config_check heal)" || true
     if [ -n "$_ah_dsp_out" ]; then
         while IFS= read -r _ah_dsp_line; do
-            if [ "$_ah_dsp_rc" -eq 0 ]; then log_info "$_ah_dsp_line"; else log_warn "$_ah_dsp_line"; fi
+            case "$_ah_dsp_line" in
+                WARNING:*|REFUSED*|FAILED*|KEPT*|*"needs review"*) log_warn "$_ah_dsp_line" ;;
+                *) log_info "$_ah_dsp_line" ;;
+            esac
         done <<< "$_ah_dsp_out"
     fi
-    unset _ah_dsp_rc _ah_dsp_out _ah_dsp_line
+    unset _ah_dsp_out _ah_dsp_line
 fi
 unset _ah_dsp
 # Fix HTML templates (not covered by permissions enforce). Only files whose mode differs, batched.

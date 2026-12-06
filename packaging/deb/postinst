@@ -1591,14 +1591,16 @@ _nftban_migrate_reports_to_log() {
         # entries are reported for review only. Same shared check as health/autoheal (twin of
         # the RPM post + posttrans blocks). Never fails the configure step.
         if [ -r /usr/lib/nftban/lib/displaced_config.sh ]; then
-            _nftban_dsp_rc=0
-            _nftban_dsp_out=$(NFTBAN_LIB_DIR=/usr/lib/nftban bash -c '. /usr/lib/nftban/lib/displaced_config.sh && nftban_displaced_config_check heal' 2>&1) || _nftban_dsp_rc=$?
+            _nftban_dsp_out=$(NFTBAN_LIB_DIR=/usr/lib/nftban bash -c '. /usr/lib/nftban/lib/displaced_config.sh && nftban_displaced_config_check heal' 2>&1) || true
             if [ -n "$_nftban_dsp_out" ]; then
                 while IFS= read -r _nftban_dsp_line; do
-                    if [ "$_nftban_dsp_rc" -eq 0 ]; then log_info "$_nftban_dsp_line"; else log_warn "$_nftban_dsp_line"; fi
+                    case "$_nftban_dsp_line" in
+                        WARNING:*|REFUSED*|FAILED*|KEPT*|*"needs review"*) log_warn "$_nftban_dsp_line" ;;
+                        *) log_info "$_nftban_dsp_line" ;;
+                    esac
                 done <<< "$_nftban_dsp_out"
             fi
-            unset _nftban_dsp_rc _nftban_dsp_out _nftban_dsp_line
+            unset _nftban_dsp_out _nftban_dsp_line
         fi
 
         # v1.234: if the installer did not re-apply NFTBan's own +i (e.g. it stopped
