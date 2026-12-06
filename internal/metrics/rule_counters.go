@@ -209,13 +209,22 @@ func nftListAllCountersJSON(ctx context.Context) ([]byte, error) {
 	return procenv.CommandContext(ctx, "nft", "-j", "list", "counters").Output() // #nosec G204
 }
 
+// nftListTableTimeout bounds one fallback `nft -j list table` call. A variable only so a test can
+// shorten it. v1.240 (RISK-RULECOUNTER-NFTLISTTABLE-EXEC-NO-CONTEXT): CollectRuleCounters holds
+// ruleCounterMu across this call; without a deadline a stalled nft held the mutex forever and every
+// later CollectRuleCounters / CollectNamedCounters waited behind it. At the deadline the call fails
+// and collectFamilyCounters skips that family for this cycle (the same result as a missing table).
+var nftListTableTimeout = 5 * time.Second
+
 // nftListTable runs nft -j list table for a specific family.
 func nftListTable(family string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), nftListTableTimeout)
+	defer cancel()
 	switch family {
 	case "ip":
-		return procenv.Command("nft", "-j", "list", "table", "ip", "nftban").Output() // #nosec G204
+		return procenv.CommandContext(ctx, "nft", "-j", "list", "table", "ip", "nftban").Output() // #nosec G204
 	case "ip6":
-		return procenv.Command("nft", "-j", "list", "table", "ip6", "nftban").Output() // #nosec G204
+		return procenv.CommandContext(ctx, "nft", "-j", "list", "table", "ip6", "nftban").Output() // #nosec G204
 	default:
 		return nil, nil
 	}

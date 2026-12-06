@@ -170,7 +170,9 @@ const (
 	// Includes string storage + parsing + temporary merge buffers
 	BytesPerCIDREstimate = 300
 
-	// BanAgeThresholdDays is how long a permanent ban must be inactive before eviction
+	// BanAgeThresholdDays is the minimum age of a permanent ban (measured from its ban time, added_at;
+	// NOT from its last activity) before `nftban cleanup` treats it as eligible
+	// (EvaluateCleanup, cleanup_eligibility.go). Memory pressure does not use it (see PressureCritical).
 	BanAgeThresholdDays = 30
 )
 
@@ -458,7 +460,9 @@ const (
 	PressureWarning
 	// PressureHigh - 85-95% of budget, skip geoban refresh
 	PressureHigh
-	// PressureCritical - >95% of budget, trim cold bans + skip feeds
+	// PressureCritical - >95% of budget, skip feeds (and geoban, ShouldSkipFeeds/ShouldSkipGeoban).
+	// v1.240 (DESIGN-MEMORY-PRESSURE-TRIM-COLD-BANS-NEVER-WIRED): no ban is trimmed under pressure;
+	// the "trim cold bans" intent of v1.8.16 was never implemented.
 	PressureCritical
 )
 

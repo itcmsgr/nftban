@@ -25,11 +25,15 @@ package ports
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/itcmsgr/nftban/internal/procenv"
 	"github.com/itcmsgr/nftban/internal/safety"
@@ -164,6 +168,38 @@ func SetPanelEnabled(panelName string, enabled bool) error {
 	return nil
 }
 
+// panelConfigSourceTimeout bounds one `bash -c 'source <panel config>'` read. A variable only so a
+// test can shorten it; production never reassigns it. v1.240 (RISK-PANEL-CONFIG-BASH-NO-TIMEOUT-UNDER-
+// SYNCMUTEX): the daemon full sync calls LoadAllPorts while it holds syncMutex, so a panel config that
+// never returns (a blocking command in the sourced file) used to hold syncMutex forever and every later
+// sync waited behind it. Sourcing a panel config normally takes milliseconds.
+var panelConfigSourceTimeout = 10 * time.Second
+
+// ErrPanelConfigTimeout is returned (wrapped) when sourcing a panel config does not finish within
+// panelConfigSourceTimeout. LoadAllPanelPorts propagates it instead of skipping the panel, so the
+// caller fails the whole port load: the daemon sync is then reported failed and applies nothing,
+// rather than applying a port set without that panel's ports.
+var ErrPanelConfigTimeout = errors.New("panel config read timed out")
+
+// sourcePanelVar runs `bash -c 'source "$1" && echo "${VAR:-}"'` with a deadline. The shell runs in
+// its own process group and the whole group is killed at the deadline (a child of the sourced file
+// would otherwise keep stdout open); WaitDelay bounds the pipe drain after the kill.
+func sourcePanelVar(panelConfigPath, varName string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), panelConfigSourceTimeout)
+	defer cancel()
+	// VULN-20: quote path via $1 to prevent injection
+	bashCmd := fmt.Sprintf("source \"$1\" && echo \"${%s:-}\"", varName)
+	cmd := procenv.CommandContext(ctx, "bash", "-c", bashCmd, "_", panelConfigPath)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 2 * time.Second
+	output, err := cmd.Output()
+	if err != nil && ctx.Err() == context.DeadlineExceeded {
+		return nil, fmt.Errorf("%w: %s (%s) after %v", ErrPanelConfigTimeout, panelConfigPath, varName, panelConfigSourceTimeout)
+	}
+	return output, err
+}
+
 // LoadPanelConfig loads port configuration for a specific panel by reading its bash config file
 func LoadPanelConfig(configDir, panelName string) (*PanelConfig, error) {
 	panelConfigPath := filepath.Join(configDir, "conf.d", "panels", panelName, "main.conf")
@@ -198,10 +234,10 @@ func LoadPanelConfig(configDir, panelName string) (*PanelConfig, error) {
 
 	// Extract each variable using bash
 	for varName, portList := range varNames {
-		// VULN-20: quote path via $1 to prevent injection
-		bashCmd := fmt.Sprintf("source \"$1\" && echo \"${%s:-}\"", varName)
-		cmd := procenv.Command("bash", "-c", bashCmd, "_", panelConfigPath)
-		output, err := cmd.Output()
+		output, err := sourcePanelVar(panelConfigPath, varName)
+		if errors.Is(err, ErrPanelConfigTimeout) {
+			return nil, err
+		}
 		if err != nil {
 			// Variable might not be defined - that's OK, skip it
 			continue
@@ -248,6 +284,10 @@ func LoadAllPanelPorts(configDir string) (*PortConfig, error) {
 	// Load each enabled panel's config
 	for _, panelName := range enabledPanels {
 		panelCfg, err := LoadPanelConfig(configDir, panelName)
+		if errors.Is(err, ErrPanelConfigTimeout) {
+			// A hung panel config is not "panel absent": fail the load (see ErrPanelConfigTimeout).
+			return nil, err
+		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: Failed to load panel config for %s: %v\n", panelName, err)
 			continue

@@ -42,10 +42,11 @@
 //
 // # Memory Protection
 //
-// Memory limits prevent the watchdog and feeds from consuming excessive RAM:
+// Memory limits keep the full sync from consuming excessive RAM: under pressure it skips work,
+// it never removes bans:
 //
-//	if safety.IsMemoryPressureHigh() {
-//	    // Trigger garbage collection or reduce operations
+//	if safety.ShouldSkipFeeds() {
+//	    // critical pressure: skip the feed refresh this cycle
 //	}
 //
 // # File Safety
