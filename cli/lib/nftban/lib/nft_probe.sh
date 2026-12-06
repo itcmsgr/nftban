@@ -376,10 +376,14 @@ nftban_nft_probe_set() {
     NFTBAN_NFT_PROBE_FAMILY="$_family"
     NFTBAN_NFT_PROBE_TABLE="$_table/$_set"
     NFTBAN_NFT_PROBE_COMPONENT="$_component"
-    NFTBAN_NFT_PROBE_ARGV="$_nft list sets $_family"
+    NFTBAN_NFT_PROBE_ARGV="$_nft -t list sets $_family"
 
     # Captured WITHOUT files (v1.238.2): see nftban_nft_probe_table and _nftban_capture3.
-    _nftban_capture3 _out _err _rc "$_nft" list sets "$_family" \
+    # v1.240 (PERF-NFT-PROBE-SET-FULL-LIST-SETS-WHERE-TERSE-SUFFICES): -t (terse)
+    # leaves out set ELEMENTS only. Existence is read from the `table` and `set`
+    # header lines, which -t prints unchanged, so the verdict is the same while the
+    # capture no longer carries every element of every set in the family.
+    _nftban_capture3 _out _err _rc "$_nft" -t list sets "$_family" \
         || { _probe_fail_closed "PROBE_CAPTURE_FAILED" "stdout/stderr/rc capture failed"; return 1; }
 
     if [[ $_rc -ne 0 ]]; then

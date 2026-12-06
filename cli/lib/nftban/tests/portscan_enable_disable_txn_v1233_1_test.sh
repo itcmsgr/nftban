@@ -111,7 +111,11 @@ while (( ${#args[@]} )); do
         -a) annot=1; args=("${args[@]:1}") ;;
         -c) check=1; args=("${args[@]:1}") ;;
         -f) file="${args[1]:-}"; args=("${args[@]:2}") ;;
-        -j|-t|-n|-s) echo "UNSUPPORTED flag ${args[0]} in: $*" >> "$FAKE_T/unsupported"
+        # -t/--terse: real nft omits set CONTENTS only. This fake models no set
+        # contents, so the answer is the same. v1.240: nftban_nft_probe_set
+        # reads `nft -t list sets <family>`.
+        -t|--terse) args=("${args[@]:1}") ;;
+        -j|-n|-s) echo "UNSUPPORTED flag ${args[0]} in: $*" >> "$FAKE_T/unsupported"
                      echo "fake nft: unsupported flag ${args[0]}" >&2; exit 99 ;;
         *) break ;;
     esac

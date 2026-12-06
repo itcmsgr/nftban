@@ -57,7 +57,8 @@ nft() {
                 return 1; }
             [[ "$MODE" == "no-table" ]] && { printf 'table ip filter\n'; return 0; }
             printf 'table ip filter\ntable ip nftban\n'; return 0 ;;
-        "list sets ip")
+        # v1.240: the set probe reads the terse listing (`nft -t list sets ip`).
+        "list sets ip"|"-t list sets ip")
             [[ "$MODE" == "no-table" ]] && { printf 'table ip filter\n'; return 0; }
             [[ "$MODE" == "no-sets" ]] && {
                 printf 'table ip nftban {\n\tset tcp_ports_in {\n'; return 0; }
