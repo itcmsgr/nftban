@@ -5,7 +5,7 @@
 # meta:name="verify-release-assembly_test"
 # meta:type="script"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
-# meta:description="Hermetic tests for verify-release-assembly.sh: both modes exit 0 on a well-formed assembly (regression guard for the v1.221.1 push-path failure), mode-specific asset counts (push=12, dry-run=13), and negative cases (missing asset, wrong count, push-with-premature-SHA256SUMS, bad mode) fail closed. Parity is stubbed via the script's source-guard so the harness needs no real packages; real parity is exercised by the CI dry-run against real packages."
+# meta:description="Hermetic tests for verify-release-assembly.sh: both modes exit 0 on a well-formed assembly (regression guard for the v1.221.1 push-path failure), mode-specific asset counts (push=12, dry-run=13), and negative cases (missing asset, wrong count, push-with-premature-SHA256SUMS, bad mode) fail closed. Parity is stubbed via the script's source-guard so the harness needs no real packages; real parity is exercised by the CI dry-run against real packages. v1.240: --expect-source is required; verify_binary_identity fails a binary whose --version source or commit differs from the expectation (stub binaries with real-format version lines); the SBOM must record the source commit in a document annotation."
 # meta:inventory.files=""
 # meta:inventory.binaries="bash"
 # meta:inventory.env_vars=""
@@ -32,7 +32,10 @@ mkfixture() {
       for i in ubuntu22.04 ubuntu24.04 ubuntu26.04 debian12 debian13; do : > "nftban-${i}-amd64.deb"; done
       for i in el9 el10; do : > "nftban-${i}-x86_64.rpm"; done
       : > nftband-linux-amd64
-      : > sbom.spdx.json; : > SHA256SUMS.build; : > MANIFEST.txt; : > VERIFY.txt )
+      # v1.240: the SBOM must record the source commit (verify_sbom_source).
+      printf '{"spdxVersion":"SPDX-2.3","packages":[{"name":"x"}],"annotations":[{"annotationType":"OTHER","annotator":"Tool: nftban-release-workflow","annotationDate":"2026-12-06T00:00:00Z","comment":"source_commit=%s source_ref=refs/tags/v1.240.0"}]}\n' \
+          "0123456789abcdef0123456789abcdef01234567" > sbom.spdx.json
+      : > SHA256SUMS.build; : > MANIFEST.txt; : > VERIFY.txt )
     echo "$d"
 }
 
@@ -42,6 +45,8 @@ mkfixture() {
 # case would fail on argument validation instead of on the property it tests.
 #   THE HARNESS MUST MODEL THE CONTRACT, NOT AN IMPOSSIBLE SUBSET OF IT.
 FIXTURE_COMMIT="0123456789abcdef0123456789abcdef01234567"
+# v1.240: --expect-source is required authority too (tag:<tag> on a tag push).
+FIXTURE_SOURCE="tag:v1.240.0"
 
 # run_case MODE DISTDIR STUB_PARITY_RC [EXTRA_ARGS...]  → sets global RC / LAST_OUT
 run_case() {
@@ -54,7 +59,7 @@ run_case() {
         if [ "$#" -gt 0 ]; then
             main --mode "$mode" --dist-dir "$dir" "$@"
         else
-            main --mode "$mode" --dist-dir "$dir" --expect-commit "$FIXTURE_COMMIT"
+            main --mode "$mode" --dist-dir "$dir" --expect-commit "$FIXTURE_COMMIT" --expect-source "$FIXTURE_SOURCE"
         fi
     )" || RC=$?
     LAST_OUT="$out"
@@ -105,7 +110,7 @@ out="$(
     # shellcheck disable=SC1090
     source "$SCRIPT" 2>/dev/null || true
     verify_parity() { echo "EVIDENCE_PARITY=STUBBED"; return 0; }
-    main --mode push --dist-dir "$sub" --expect-commit "$FIXTURE_COMMIT"
+    main --mode push --dist-dir "$sub" --expect-commit "$FIXTURE_COMMIT" --expect-source "$FIXTURE_SOURCE"
 )" || RC=$?
 { [ "$RC" = 0 ] && grep -q 'PASS (mode=push)' <<<"$out"; } \
   && ok "relative --dist-dir resolves (regression: parity path survives inner cd)" || bad "relative --dist-dir (RC=$RC)"
@@ -215,6 +220,100 @@ if grep -qE '^[[:space:]]*if \[ -z "\$EXPECT_COMMIT" \]' <<<"$code_only"; then
 else
     bad "N4b no required-field validation for EXPECT_COMMIT — absence would be silent again"
 fi
+
+rm -rf "$d"
+
+# =============================================================================
+# v1.240 — OPEN-RELEASE-TAG-PATH-DOES-NOT-AUTOMATICALLY-VERIFY-BUILD-SOURCE
+# Every build.sh-produced binary in the assembly must declare the expected
+# source kind (tag:vX.Y.Z on a tag push) as well as the expected commit.
+# verify_binary_identity is exercised directly against stub binaries that print
+# a real-format --version line (pkg/version.Line).
+# =============================================================================
+d="$(mkfixture)"
+mkstub() {   # mkstub PATH VERSION_LINE
+    printf '#!/usr/bin/env bash\nprintf "%%s\\n" %q\n' "$2" > "$1"; chmod +x "$1"
+}
+mkstub "$d/good" "nftband v1.240.0 (git $FIXTURE_COMMIT, build 2026-12-06T00:00:00Z, source $FIXTURE_SOURCE)"
+mkstub "$d/branch" "nftband v1.240.0 (git $FIXTURE_COMMIT, build 2026-12-06T00:00:00Z, source main)"
+mkstub "$d/unknown" "nftband v1.240.0 (git $FIXTURE_COMMIT, build 2026-12-06T00:00:00Z, source unknown)"
+mkstub "$d/nosource" "nftband v1.240.0 (git $FIXTURE_COMMIT, build 2026-12-06T00:00:00Z)"
+mkstub "$d/othercommit" "nftband v1.240.0 (git fedcba9876543210fedcba9876543210fedcba98, build 2026-12-06T00:00:00Z, source $FIXTURE_SOURCE)"
+
+# id_case BIN → RC / LAST_OUT from verify_binary_identity with the fixture expectations
+id_case() {
+    RC=0
+    LAST_OUT="$(
+        # shellcheck disable=SC1090
+        source "$SCRIPT" 2>/dev/null || true
+        EXPECT_COMMIT="$FIXTURE_COMMIT"; EXPECT_SOURCE="$FIXTURE_SOURCE"
+        verify_binary_identity T "$1"
+    )" || RC=$?
+}
+id_case "$d/good"
+{ [ "$RC" = 0 ] && grep -q 'EVIDENCE_T_SOURCE_MATCH=YES' <<<"$LAST_OUT" && grep -q 'EVIDENCE_T_COMMIT_MATCH=YES' <<<"$LAST_OUT"; } \
+    && ok "S1 a binary declaring the expected tag source and commit passes" || bad "S1 good binary rejected (rc=$RC)"
+id_case "$d/branch"
+{ [ "$RC" != 0 ] && grep -q "declares source 'main'" <<<"$LAST_OUT"; } \
+    && ok "S2 a non-tag source on the tag path FAILS (the register's D1 gap)" || bad "S2 non-tag source accepted (rc=$RC)"
+id_case "$d/unknown"
+[ "$RC" != 0 ] && ok "S3 an uninjected 'source unknown' binary FAILS (the v1.232.0 SLSA shape)" || bad "S3 'unknown' accepted"
+id_case "$d/nosource"
+{ [ "$RC" != 0 ] && grep -q 'EMBEDDED_SOURCE=absent' <<<"$LAST_OUT"; } \
+    && ok "S4 a binary with no source field FAILS" || bad "S4 missing source field accepted (rc=$RC)"
+id_case "$d/othercommit"
+[ "$RC" != 0 ] && ok "S5 a commit mismatch still FAILS" || bad "S5 commit mismatch accepted"
+id_case "$d/does-not-exist"
+[ "$RC" != 0 ] && ok "S6 a missing binary FAILS (no output is not a pass)" || bad "S6 missing binary accepted"
+
+# S7/S8 — --expect-source is required authority, like --expect-commit.
+run_case_raw push "$d" --expect-commit "$FIXTURE_COMMIT"
+{ [ "$RC" = 2 ] && grep -qi 'expect-source is REQUIRED' <<<"$LAST_OUT"; } \
+    && ok "S7 push without --expect-source fails with an explicit diagnostic" || bad "S7 missing --expect-source accepted (rc=$RC)"
+run_case_raw dry-run "$d" --expect-commit "$FIXTURE_COMMIT" --expect-source ""
+{ [ "$RC" = 2 ] && grep -qi 'expect-source is REQUIRED' <<<"$LAST_OUT"; } \
+    && ok "S7b dry-run with an empty --expect-source fails like omission" || bad "S7b empty --expect-source accepted (rc=$RC)"
+run_case_raw push "$d" --expect-commit "$FIXTURE_COMMIT" --expect-source "unknown"
+[ "$RC" = 2 ] && ok "S8 --expect-source unknown is refused" || bad "S8 'unknown' expectation accepted (rc=$RC)"
+run_case_raw push "$d" --expect-commit "$FIXTURE_COMMIT" --expect-source 'tag:v1 x'
+[ "$RC" = 2 ] && ok "S8b --expect-source with a space is refused" || bad "S8b bad charset accepted (rc=$RC)"
+
+# S9 — STRUCTURAL: verify_parity must call the identity check for all three
+# build.sh-produced binaries in the assembly (comments stripped: MENTION != CODE).
+code_only="$(sed 's/[[:space:]]*#.*$//' "$SCRIPT")"
+for b in 'DEB_NFTBAND "$work/deb/x/usr/lib/nftban/bin/nftband"' \
+         'DEB_NFTBAN_CORE "$work/deb/x/usr/lib/nftban/bin/nftban-core"' \
+         'STANDALONE_NFTBAND "$dir/nftband-linux-amd64"'; do
+    if grep -qF "verify_binary_identity $b" <<<"$code_only"; then
+        ok "S9 verify_parity checks ${b%% *}"
+    else
+        bad "S9 verify_parity does not check ${b%% *}"
+    fi
+done
+rm -rf "$d"
+
+# =============================================================================
+# v1.240 — OPEN-RELEASE-SBOM-DOES-NOT-RECORD-SOURCE-COMMIT
+# The SBOM must carry a document annotation "source_commit=<expected sha> ...".
+# =============================================================================
+d="$(mkfixture)"
+run_case push "$d" 0
+{ [ "$RC" = 0 ] && grep -q "EVIDENCE_SBOM_SOURCE_COMMIT=$FIXTURE_COMMIT" <<<"$LAST_OUT"; } \
+    && ok "B1 an SBOM annotated with the expected commit passes" || bad "B1 annotated SBOM rejected (rc=$RC)"
+# B2 — syft's raw output shape: no annotations at all (the pre-v1.240 shape).
+printf '{"spdxVersion":"SPDX-2.3","packages":[{"name":"x"}]}\n' > "$d/sbom.spdx.json"
+run_case push "$d" 0
+{ [ "$RC" != 0 ] && grep -q 'no document annotation recording source_commit' <<<"$LAST_OUT"; } \
+    && ok "B2 an SBOM that does not record the source commit FAILS" || bad "B2 un-annotated SBOM accepted (rc=$RC)"
+# B3 — annotated, but with a DIFFERENT commit.
+printf '{"spdxVersion":"SPDX-2.3","packages":[{"name":"x"}],"annotations":[{"comment":"source_commit=fedcba9876543210fedcba9876543210fedcba98 source_ref=refs/heads/main"}]}\n' > "$d/sbom.spdx.json"
+run_case push "$d" 0
+[ "$RC" != 0 ] && ok "B3 an SBOM recording a different commit FAILS" || bad "B3 wrong-commit SBOM accepted (rc=$RC)"
+# B4 — not JSON.
+printf 'not json\n' > "$d/sbom.spdx.json"
+run_case push "$d" 0
+[ "$RC" != 0 ] && ok "B4 an unreadable SBOM FAILS" || bad "B4 unreadable SBOM accepted (rc=$RC)"
+rm -rf "$d"
 
 echo "verify-release-assembly tests: PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" = 0 ] || exit 1
