@@ -73,21 +73,22 @@ render() {  # render <enabled> <action_mode> <timer-active:1|0>
 
 echo "=== v1.218.11 BotScan operator-truth ==="
 
+# v1.240 (owner 2026-12-06): plain-words rows — "BotScan.... ON · <action> · Timer <state>",
+# "OFF — periodic web access-log scanning is disabled"; the raw mode stays as (action=<mode>).
 out=$(render true ban 1)
-has "$out" "HTTP Exploit Scan" && ok "enabled: HTTP Exploit Scan row rendered" || no "enabled: row"
-has "$out" "ENABLED"           && ok "enabled: shows ENABLED"                   || no "enabled: ENABLED"
+has "$out" "BotScan....."      && ok "enabled: BotScan row rendered"            || no "enabled: row"
+has "$out" "ON · Bans"         && ok "enabled: shows ON + what it does"         || no "enabled: ON"
 has "$out" "action=ban"        && ok "enabled: shows action mode"              || no "enabled: action mode"
-has "$out" "timer active"      && ok "enabled: shows timer active"             || no "enabled: timer state"
-has "$out" "BotGuard disabled != BotScan disabled" && ok "independence note present" || no "independence note"
+has "$out" "Timer active"      && ok "enabled: shows timer active"             || no "enabled: timer state"
 
 out=$(render true ban 0)
-has "$out" "timer stopped" && ok "enabled+timer-off: shows timer stopped" || no "timer stopped"
+has "$out" "Timer stopped" && ok "enabled+timer-off: shows timer stopped" || no "timer stopped"
 
 out=$(render false both 0)
-has "$out" "HTTP Exploit Scan" && has "$out" "DISABLED" && ok "disabled: row shows DISABLED" || no "disabled: row"
+has "$out" "BotScan....." && has "$out" "OFF — periodic web access-log scanning is disabled" && ok "disabled: row shows OFF" || no "disabled: row"
 
-# Bot Guard row relabeled to HTTP Guard (display label)
-grep -q 'HTTP Guard' "$STATUS" && ok "status: BotGuard relabeled 'HTTP Guard'" || no "status: HTTP Guard label"
+# BotGuard row says what it is (live HTTP request protection) — independent of BotScan
+grep -q 'live HTTP request protection' "$STATUS" && ok "status: BotGuard described as live HTTP request protection" || no "status: BotGuard description"
 
 # help exposes botscan + the distinction
 help=$(cat "$HELP")
