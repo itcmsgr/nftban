@@ -51,7 +51,7 @@ args=" $* "
 case "$args" in
   *" list tables "*) printf 'table ip nftban\ntable ip6 nftban\n' ;;
   *" list chains "*) printf 'table %s nftban {\n\tchain input {\n\t}\n\tchain portscan_detection {\n\t}\n}\n' "${3:-ip}" ;;
-  *" list sets "*)   printf 'table %s nftban {\n\tset ddos_blocked {\n\t\ttype ipv4_addr\n\t}\n}\n' "${3:-ip}" ;;
+  *" list sets "*)   printf 'table %s nftban {\n\tset ddos_blocked {\n\t\ttype ipv4_addr\n\t}\n}\n' "${@: -1}" ;;
   *" list chain "*)  printf 'table ip nftban {\n\tchain input { # handle 1\n\t\tjump portscan_detection # handle 7\n\t}\n}\n' ;;
   *) printf 'table ip nftban {\n}\n' ;;
 esac
