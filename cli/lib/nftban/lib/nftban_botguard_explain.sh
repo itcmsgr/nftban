@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 # meta:name="nftban_botguard_explain" meta:type="lib" meta:version="1.191.0" meta:owner="Antonios Voulvoulis <contact@nftban.com>" meta:description="Read-only shell client for the BotGuard decision-cache explain_ip daemon verb (v1.191 8B inc6B1)"
 # meta:inventory.files="/usr/lib/nftban/lib/nftban_botguard_explain.sh"
-# meta:inventory.binaries="socat,jq"
+# meta:inventory.binaries="socat,jq,pgrep"
 # meta:inventory.env_vars="NFTBAN_DAEMON_SOCKET,NFTBAN_BOTGUARD_EXPLAIN_TIMEOUT"
 # meta:inventory.config_files=""
 # meta:inventory.systemd_units=""
@@ -33,6 +33,12 @@ _nftban_botguard_explain_unavailable_json() {
     printf '%s' '{"cache_available":false,"present":false,"temporary":true,"state":"unavailable","durable_authority":"not_evaluated","source":"botguard_decision_cache","note":"cache: unavailable"}'
 }
 
+# _nftban_botguard_explain_timeout_json <budget>: the answer when the query did not finish
+# within the budget. Same shape as unavailable; state "timed_out" so callers can say so.
+_nftban_botguard_explain_timeout_json() {
+    printf '{"cache_available":false,"present":false,"temporary":true,"state":"timed_out","timeout_seconds":"%s","durable_authority":"not_evaluated","source":"botguard_decision_cache","note":"explain timed out"}' "$1"
+}
+
 # nftban_botguard_explain_json <ip>
 # Echoes the daemon's explain `data` object as JSON on success, or the bounded unavailable
 # JSON on any failure. ALWAYS returns 0 (never aborts the caller). READ-ONLY.
@@ -50,11 +56,30 @@ nftban_botguard_explain_json() {
         _nftban_botguard_explain_unavailable_json; return 0
     fi
 
-    local resp
-    resp=$(NFTBAN_IPC_TIMEOUT="$NFTBAN_BOTGUARD_EXPLAIN_TIMEOUT" \
-        nft_ipc_request "explain_ip" "{\"ip\":\"${ip}\"}" 2>/dev/null) || {
-        _nftban_botguard_explain_unavailable_json; return 0
-    }
+    # v1.240 BUG-SEARCH-BOTGUARD-EXPLAIN-EXCEEDS-2S-TIMEOUT: the budget used to reach only the
+    # socat step inside nft_ipc_request. The firewall-authority check before it (lib/nft_ipc.sh
+    # _nft_ipc_authority_cached -> lib/service_control.sh, which walks the kernel lock table)
+    # ran unbounded, so `nftban search` waited 3.6-7.3 s on busy hosts. Now the WHOLE request
+    # runs in a worker and `read -t` is the deadline: past it the worker is stopped and the
+    # answer says "timed out" (never a partial or silent result). The IPC step gets one second
+    # more than the deadline, so the deadline is what fires.
+    local budget="$NFTBAN_BOTGUARD_EXPLAIN_TIMEOUT"
+    [[ "$budget" =~ ^[0-9]+(\.[0-9]+)?$ && ! "$budget" =~ ^0+(\.0+)?$ ]] || budget=2
+    local resp="" rc=0 fd wpid
+    exec {fd}< <(NFTBAN_IPC_TIMEOUT="$(( 10#${budget%.*} + 1 ))" \
+        nft_ipc_request "explain_ip" "{\"ip\":\"${ip}\"}" 2>/dev/null || true)
+    wpid=$!
+    IFS= read -r -d '' -t "$budget" -u "$fd" resp || rc=$?
+    exec {fd}<&-
+    if (( rc > 128 )); then
+        # Children first collected, then the worker stopped (so it cannot act on a child's
+        # exit), then the children. A deeper helper ends at its own IPC timeout.
+        local -a kids=()
+        mapfile -t kids < <(pgrep -P "$wpid" 2>/dev/null || true)
+        kill -TERM "$wpid" 2>/dev/null || true
+        if (( ${#kids[@]} > 0 )); then kill -TERM "${kids[@]}" 2>/dev/null || true; fi
+        _nftban_botguard_explain_timeout_json "$budget"; return 0
+    fi
     if [[ -z "$resp" ]]; then
         _nftban_botguard_explain_unavailable_json; return 0
     fi
@@ -88,36 +113,38 @@ _nftban_botguard_explain_field() {
 # implies the IP is safe/not-banned.
 nftban_botguard_explain_render() {
     local ip="${1:-}"
-    local data avail present
+    local data avail="" present="" state="" cls="" fam="" reason="" ev="" ttl="" first="" last="" expires="" tmo=""
     data=$(nftban_botguard_explain_json "$ip")
-    avail=$(_nftban_botguard_explain_field "$data" '.cache_available' "false")
+    # One jq call for every field (v1.240: one jq per field cost 9 extra processes per search).
+    # An empty or missing value takes the default the per-field reader used.
+    IFS=$'\x1f' read -r avail present state cls fam reason ev ttl first last expires tmo < <(
+        printf '%s' "$data" | jq -r '
+            def d($x): if . == null or . == "" or . == false then $x
+                       else tostring | gsub("[\n\r\t\u001f]"; " ") end;
+            [ (.cache_available | d("false")), (.present | d("false")), (.state | d("unknown")),
+              (.request_class | d("-")), (.family | d("-")), (.reason | d("-")),
+              (.evidence_summary | d("-")), (.ttl_remaining_ms | d("0")), (.first_seen | d("")),
+              (.last_seen | d("")), (.expires_at | d("")), (.timeout_seconds | d("")) ]
+            | join("\u001f")' 2>/dev/null || true) || true
 
     echo "BotGuard decision-cache — CACHE ONLY — not currently enforced (not durable nft/kernel state; the kernel-set verdict above is authoritative):"
     echo "───────────────────────────────────────────────────────────────"
     if [[ "$avail" != "true" ]]; then
-        echo "  BotGuard temporary cache: unavailable"
+        if [[ "$state" == "timed_out" ]]; then
+            echo "  BotGuard temporary cache: no answer within ${tmo:-$NFTBAN_BOTGUARD_EXPLAIN_TIMEOUT} s (explain timed out; nothing above depends on it)"
+        else
+            echo "  BotGuard temporary cache: unavailable"
+        fi
         echo "  (cache failure does NOT imply this IP is safe or not banned;"
         echo "   durable nft/kernel state is the source of truth)"
         return 0
     fi
 
-    present=$(_nftban_botguard_explain_field "$data" '.present' "false")
     if [[ "$present" != "true" ]]; then
         echo "  State: unknown (no temporary BotGuard cache entry)"
         echo "  (absence is NOT proof of not-banned; see durable nft/kernel state)"
         return 0
     fi
-
-    local state cls fam reason ev ttl first last expires
-    state=$(_nftban_botguard_explain_field "$data" '.state' "unknown")
-    cls=$(_nftban_botguard_explain_field "$data" '.request_class' "-")
-    fam=$(_nftban_botguard_explain_field "$data" '.family' "-")
-    reason=$(_nftban_botguard_explain_field "$data" '.reason' "-")
-    ev=$(_nftban_botguard_explain_field "$data" '.evidence_summary' "-")
-    ttl=$(_nftban_botguard_explain_field "$data" '.ttl_remaining_ms' "0")
-    first=$(_nftban_botguard_explain_field "$data" '.first_seen' "")
-    last=$(_nftban_botguard_explain_field "$data" '.last_seen' "")
-    expires=$(_nftban_botguard_explain_field "$data" '.expires_at' "")
 
     echo "  State:             ${state} (temporary)"
     echo "  Request class:     ${cls}"
@@ -144,7 +171,11 @@ nftban_botguard_explain_emulate_note() {
     echo "BotGuard decision-cache — CACHE ONLY — not currently enforced (read-only; does NOT change the kernel-authoritative verdict above):"
     echo "───────────────────────────────────────────────────────────────"
     if [[ "$avail" != "true" ]]; then
-        echo "  BotGuard temporary cache: unavailable (durable decision above is unaffected)"
+        if [[ "$(_nftban_botguard_explain_field "$data" '.state' "")" == "timed_out" ]]; then
+            echo "  BotGuard temporary cache: no answer within $(_nftban_botguard_explain_field "$data" '.timeout_seconds' "$NFTBAN_BOTGUARD_EXPLAIN_TIMEOUT") s (explain timed out; durable decision above is unaffected)"
+        else
+            echo "  BotGuard temporary cache: unavailable (durable decision above is unaffected)"
+        fi
         return 0
     fi
     present=$(_nftban_botguard_explain_field "$data" '.present' "false")
