@@ -364,7 +364,10 @@ nftban_health_check_rbl() {
 
     # Load RBL configuration
     local rbl_config="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d/rbl/main.conf"
-    local rbl_cache_dir="${NFTBAN_LOG_DIR:-/var/log/nftban}/rbl"
+    # v1.240 (BUG-RBL-STATUS-READERS-USE-LOG-DIR-WRITER-USES-CACHE-DIR): the writer's dir
+    # (core/nftban_rbl.sh NFTBAN_RBL_CACHE_DIR, default /var/cache/nftban/rbl), as
+    # `nftban health rbl` (cmd_health_analysis.sh) reads it. /var/log/nftban/rbl holds no result.
+    local rbl_cache_dir="${NFTBAN_RBL_CACHE_DIR:-${NFTBAN_CACHE_DIR:-/var/cache/nftban}/rbl}"
 
     # Check if RBL is enabled — v1.239: the shared module rule (module_authority.sh: main.conf <
     # main.conf.local < nftban.conf.local, nftban_bool_is_true); was main.conf only, exact "YES".
@@ -435,21 +438,30 @@ nftban_health_check_rbl() {
             [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
         fi
     else
-        # v1.25.0: RBL is optional — unconfigured is INFO, not WARNING
-        rbl_issues+=("RBL monitoring not configured (optional feature)")
-        rbl_issues+=("  └─ RBL checks if your server IP is blacklisted on spam lists")
-        rbl_issues+=("  └─ To enable: nftban rbl enable")
-        # Not a warning — user choice to not configure RBL
+        # v1.240: RBL is ENABLED here (the disabled case returned above), so a missing
+        # last_check means no check has completed: not measured, never "not configured"/OK.
+        # (Same rule as `nftban health rbl`: enabled + Never = WARNING.)
+        rbl_issues+=("RBL enabled but no completed check recorded (${last_check_file}) — reputation not measured")
+        rbl_issues+=("  └─ Run: nftban rbl check   (timer log: journalctl -u nftban-rbl-check)")
+        [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
     fi
 
     # Check for blacklisted IPs in state file — show WHICH IP on WHICH RBL
-    local state_file="${rbl_cache_dir}/state.json"
+    # v1.240: read the CURRENT status field of state.dat (IP=status|ts|prev_status|prev_ts).
+    # state.json was grepped for '"listed"', which also matched '"previous_status": "listed"'
+    # (a delisted IP raised ERROR). Degraded results are not clean: WARNING.
+    local state_file="${rbl_cache_dir}/state.dat"
     if [[ -f "$state_file" ]]; then
-        if grep -q '"listed"' "$state_file" 2>/dev/null; then
+        local degraded_n=0
+        degraded_n=$(grep -c '=degraded|' "$state_file" 2>/dev/null || true)
+        if [[ "${degraded_n:-0}" -gt 0 ]]; then
+            rbl_issues+=("RBL result NOT fully verified for ${degraded_n} IP(s) (degraded: timeout/error/resolver-blocked)")
+            [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
+        fi
+        local listed_ips=""
+        listed_ips=$(awk -F'[=|]' '$2 == "listed" {print $1}' "$state_file" 2>/dev/null || true)
+        if [[ -n "$listed_ips" ]]; then
             status=$HEALTH_ERROR
-            # Extract listed IPs from state.json
-            local listed_ips=""
-            listed_ips=$(grep -B1 '"listed"' "$state_file" 2>/dev/null | grep -oP '^\s*"\K[0-9a-f.:]+' || true)
             if [[ -n "$listed_ips" ]]; then
                 while IFS= read -r listed_ip; do
                     [[ -z "$listed_ip" ]] && continue

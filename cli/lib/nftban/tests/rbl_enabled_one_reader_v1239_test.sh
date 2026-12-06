@@ -73,7 +73,9 @@ cli(){
 
 # hcheck <sandbox> — the health check on the strict dispatcher plane -> "rc|issue"
 hcheck(){
+    # v1.240: the check reads the RBL writer dir (NFTBAN_RBL_CACHE_DIR); keep it in the sandbox.
     env -u NFTBAN_RBL_ENABLED NFTBAN_CONFIG_DIR="$1/etc" NFTBAN_LIB_DIR="$LIB" NFTBAN_LOG_DIR="$1/log" \
+        NFTBAN_CACHE_DIR="$1/cache" NFTBAN_RBL_CACHE_DIR="$1/cache/rbl" \
         NFTBAN_ENABLE_ERROR_LOGGING=0 PATH="$W/bin:$PATH" timeout 120 bash -c '
 set -Eeuo pipefail
 source "$NFTBAN_LIB_DIR/lib/strict.sh"
