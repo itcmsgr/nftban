@@ -65,8 +65,10 @@ p5_scan(){
   local f=$1 hit=0 re stmts
   # v1.239.1 S3: the ONE file-watch exception is the Exim mainlog (exim_log_t:file, LoginMon's
   # tail -F inotify watch); its permission set is bounded by
-  # selinux_loginmon_exim_mainlog_v1239_1_test.sh P4. Every other file watch stays forbidden.
-  stmts="$(grep -vE '^[[:space:]]*#' "$f" | grep -vE '^[[:space:]]*allow[[:space:]]+nftband_t[[:space:]]+exim_log_t:file[[:space:]]')"
+  # selinux_loginmon_exim_mainlog_v1239_1_test.sh P4. v1.240 mail2: the second is Dovecot's
+  # dedicated log file (dovecot_var_log_t:file, same tail -F watch), bounded by
+  # selinux_loginmon_dovecot_config_v1240_test.sh P4. Every other file watch stays forbidden.
+  stmts="$(grep -vE '^[[:space:]]*#' "$f" | grep -vE '^[[:space:]]*allow[[:space:]]+nftband_t[[:space:]]+(exim_log_t|dovecot_var_log_t):file[[:space:]]')"
   for re in "${FORBIDDEN_RE[@]}"; do
     grep -qE "$re" <<<"$stmts" && { echo "      forbidden: $re"; hit=1; }
   done
