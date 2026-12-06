@@ -11,17 +11,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [v1.239.3] - 2026-12-06 — Upgrade from v1.238.x with `nftban update` ends VERIFIED
+## [v1.239.3] - 2026-12-06 — Upgrade from v1.238.4 with `nftban update`: convergence verified again
 
-v1.239.3 contains everything in v1.239.2 plus the fix below. Nothing else changes: ban policy, BotScan thresholds and counting windows, and the firewall ruleset are the same as in v1.239.2. As of v1.239.3, the behaviour below applies.
+v1.239.3 is v1.239.2 plus the installer fix below. Ban policy, BotScan thresholds and counting windows, and the firewall ruleset are the same as in v1.239.2. As of v1.239.3, the behaviour below applies.
 
 ### Fixed
 
-- **The installer ignores runtime-path overrides inherited from an older `nftban update`** (the installer fix from #1636, OBS-UPDATE-PATH-CONVERGENCE-UNVERIFIED-SRV1-NFTBAN-UPDATE).
-  - A v1.238.x `nftban update` exports `NFTBAN_PLAN_GENERATION_FILE=/run/nftban/convergence-generation` and `NFTBAN_PLAN_RECORD_DIR=/run/nftban`. v1.239 moved both to `/run/nftban-writers`.
-  - The old values reached the v1.239 installer through apt/dnf and the package scriptlet. Its firewall rebuild wrote the convergence generation under `/run/nftban`, while the convergence check read `/run/nftban-writers`. The upgrade ended `UNVERIFIED`; in some runs the rebuild failed instead (`FAILED_REBUILD`, "/run/nftban is not a root-only directory").
-  - The installer now unsets both variables at start and logs one line for each one it removed, so the package's own paths apply.
-  - Affected: hosts on v1.238.x that upgrade to v1.239.x with `nftban update`, including the `nftban-update-apply.timer` path. Upgrades started from v1.239.x export the new paths and were not affected.
+- **The installer no longer runs with settings inherited from the `nftban update` that started it** (OBS-UPDATE-PATH-CONVERGENCE-UNVERIFIED-SRV1-NFTBAN-UPDATE).
+  - Upgrading from v1.238.4 to v1.239.2 with `nftban update` ended with `CONVERGENCE_VERIFIED=UNVERIFIED`. The firewall rebuild wrote the convergence generation to `/run/nftban/convergence-generation`, while the check reads `/run/nftban-writers/convergence-generation`.
+  - The v1.238.4 CLI passes two things through apt/dnf to the new installer: the variables `NFTBAN_PLAN_GENERATION_FILE` and `NFTBAN_PLAN_RECORD_DIR`, and its exported shell functions, such as `nftban_plan_txn_commit`. Both carry the old `/run/nftban` path.
+  - At start, the installer now removes both variables and every exported shell function (`BASH_FUNC_…%%`) from its environment, so no command it runs inherits them. It logs one `ignored …` line for each name it removes.
+  - Checked on Ubuntu 22.04: v1.238.4 → `nftban update` → v1.239.3 ends `INSTALL_STATE=COMMITTED` and `CONVERGENCE_VERIFIED=VERIFIED`, with the generation under `/run/nftban-writers`.
 
 ## [v1.239.2] - 2026-12-05 — First published v1.239 release: LoginMon mode shown from nftband, one record per unban, clearer upgrade and login status output
 

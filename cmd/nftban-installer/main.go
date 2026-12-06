@@ -151,6 +151,9 @@ func main() {
 	for _, k := range scrubInheritedRuntimePaths() {
 		log.Info("ignored %s inherited from the calling nftban process; this package uses its own runtime path", k)
 	}
+	for _, k := range scrubInheritedExportedFunctions() {
+		log.Info("ignored %s inherited from the calling nftban process; this package uses its own shell functions", k)
+	}
 
 	// v1.174 D-INSTALL-FAILED-UNITS-STALE-LATCHED-STATE: record the install-
 	// window start ONCE, before any phase runs, so post-install validation can
@@ -1169,6 +1172,34 @@ func scrubInheritedRuntimePaths() []string {
 	var removed []string
 	for _, k := range inheritedRuntimePathVars {
 		if _, ok := os.LookupEnv(k); ok {
+			_ = os.Unsetenv(k)
+			removed = append(removed, k)
+		}
+	}
+	return removed
+}
+
+// exportedFunctionEnvPrefix/Suffix name an exported bash function in the environment
+// (`export -f f` -> BASH_FUNC_f%%=() { ... }).
+const (
+	exportedFunctionEnvPrefix = "BASH_FUNC_"
+	exportedFunctionEnvSuffix = "%%"
+)
+
+// scrubInheritedExportedFunctions unsets every exported bash function this process
+// inherited, for this process and every command it runs. v1.238.x lib/module_authority.sh
+// exports nftban_module_effective_enabled, nftban_plan_txn_begin, nftban_plan_txn_commit, ...
+// whose own defaults are the pre-v1.239 /run/nftban paths. v1.239 cmd_firewall.sh loads its
+// own module_authority.sh only when nftban_module_effective_enabled is not defined, so the
+// inherited copies ran in the rebuild and wrote the generation to /run/nftban: UNVERIFIED
+// even with the path variables unset (f2-u2204, 2026-12-06: v1.238.4 `nftban update` ->
+// v1.239.3 candidate). No child of this installer needs a function from the caller.
+// Returns the environment names it removed, sorted as os.Environ lists them.
+func scrubInheritedExportedFunctions() []string {
+	var removed []string
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(k, exportedFunctionEnvPrefix) && strings.HasSuffix(k, exportedFunctionEnvSuffix) {
 			_ = os.Unsetenv(k)
 			removed = append(removed, k)
 		}
