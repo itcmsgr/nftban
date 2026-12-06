@@ -642,6 +642,10 @@ type MailSource struct {
 	Running string `json:"running,omitempty"`
 	// v1.240: why a source is not read, or config_unreadable (MailReason* constants).
 	Reason string `json:"reason,omitempty"`
+	// v1.240 mail3 (Dovecot, config_unreadable only): a Dovecot failure summary with
+	// confirmed provenance has been received, so it is the scoring source (PAM = 0).
+	// Filled by Status from the detector; never stored by the scan.
+	SummaryReceived bool `json:"summary_received,omitempty"`
 }
 
 // ToExtraInfo serializes the typed struct into the module.ExtraInfo
@@ -733,6 +737,12 @@ func (m *Module) Status() module.Status {
 		ms := make(map[string]MailSource, len(m.mailSources))
 		for k, v := range m.mailSources {
 			ms[k] = v
+		}
+		// v1.240 mail3: read at status time from the detector (the one place the
+		// transition is decided), so the re-scan and a transition cannot race the field.
+		if dv, ok := ms["dovecot"]; ok && strings.HasPrefix(dv.Reason, MailReasonConfigFailed) {
+			dv.SummaryReceived = m.registry.DovecotSummaryReceived()
+			ms["dovecot"] = dv
 		}
 		extra.MailSources = ms
 	}
@@ -1859,6 +1869,18 @@ func (m *Module) handleResult(res detector.Result, startTime time.Time) {
 			log.Printf("[LOGINMON] success ip=%s service=%s: accumulated score cleared (an existing ban is not lifted)", verdict.IP, verdict.Service)
 		}
 		return
+	}
+
+	// v1.240 mail3 (owner option (b)): a Dovecot failure reaches this point only with
+	// confirmed provenance (processJournalEntry checks journald's trusted fields; a file
+	// source is Dovecot's own file). Here one failure is counted once when the scoring source
+	// moves from the PAM line to Dovecot's own summary.
+	if verdict.Service == "dovecot" {
+		var switched bool
+		verdict, switched = m.registry.DovecotCountOnce(verdict, time.Now())
+		if switched {
+			m.dovecotSummaryReceived(verdict)
+		}
 	}
 
 	m.status.RecordEvent()

@@ -420,6 +420,9 @@ func (m *Module) scanMailSources(ctx context.Context) {
 			m.startWatcherOnce(ctx, "dovecot", detector.SourceDovecotFile, s.File)
 		}
 		m.registry.SetDovecotScoring(scoring)
+		if scoring == detector.DovecotScorePamNotSummary && m.registry.DovecotSummaryReceived() {
+			scoring = detector.DovecotScoreSummary // v1.240 mail3: a received summary decided
+		}
 		s.Running = dvRun
 		m.logMailDecision("dovecot", s, dovecotScoringDetail(scoring, err))
 		m.recordMailSource("dovecot", s)
@@ -451,6 +454,15 @@ func (m *Module) logMailDecision(svc string, s MailSource, detail string) {
 	}
 	log.Printf("[LOGINMON] %s: running=%s source=%s file=%s state=%s reason=%s%s",
 		svc, s.Running, s.Source, s.File, s.State, s.Reason, detail)
+}
+
+// dovecotSummaryReceived logs the moment Dovecot scoring moves from the PAM line to Dovecot's
+// own summary while Dovecot's settings cannot be read (v1.240 mail3, owner option (b)): the
+// summary v, with confirmed provenance and a valid peer, was received. It runs once per
+// change (DovecotCountOnce reports switched only on the change).
+func (m *Module) dovecotSummaryReceived(v detector.Verdict) {
+	log.Printf("[LOGINMON] dovecot: scoring=summary from now on: Dovecot's own failure summary was received with confirmed provenance (rip=%s, %d attempts, +%d points after the failures PAM already counted for that IP); PAM dovecot:auth = 0 points (Dovecot settings still unreadable)",
+		v.IP, v.Attempts, v.ScoreDelta)
 }
 
 // dovecotScoringDetail is the Dovecot part of the decision line.
