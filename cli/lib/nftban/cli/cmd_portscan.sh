@@ -239,7 +239,7 @@ _nftban_portscan_stats_json() {
     local json_mode="${1:-false}"
     local ban_log="${NFTBAN_LOG_DIR:-/var/log/nftban}/bans.log"
     local max_lines="${_NFTBAN_PS_STATS_MAX_LINES:-200000}" time_limit="${_NFTBAN_PS_STATS_TIME_LIMIT:-15}"
-    local src_desc="bans.log (+ bans.log.1): lines with source portscan and status BANNED"
+    local src_desc="bans.log (+ the previous rotation, bans.log.1 or bans.log-YYYYMMDD): lines with source portscan and status BANNED"
     local detected_why="no detection counter exists: NFTBan records bans (bans.log), not every detection"
     local total_why="no all-time PortScan counter exists; older ban logs are rotated and compressed, not read here"
 
@@ -260,7 +260,17 @@ _nftban_portscan_stats_json() {
     elif [[ -z "$cutoff" ]]; then
         reason="cannot compute the 24-hour cutoff (date -d not supported)"
     else
-        [[ -r "${ban_log}.1" ]] && files+=("${ban_log}.1")
+        # v1.240 BUG-SEARCH-MISSES-DATE-NAMED-ROTATED-BANS-LOG (same class): the previous
+        # rotation is bans.log.1 on a numbered host and bans.log-YYYYMMDD on a dateext host
+        # (delaycompress keeps it plain); only bans.log.1 was read. A compressed newest copy
+        # is not read here (the read is a bounded tail).
+        local prev=""
+        if declare -F nftban_banlog_rotated_files >/dev/null 2>&1; then
+            prev=$(nftban_banlog_rotated_files "$ban_log" 1)
+        elif [[ -r "${ban_log}.1" ]]; then
+            prev="${ban_log}.1"
+        fi
+        [[ -n "$prev" && "$prev" != *.gz ]] && files+=("$prev")
         files+=("$ban_log")
     fi
 
@@ -309,7 +319,7 @@ _nftban_portscan_stats_json() {
                 mins=$(( (now_epoch - oldest_epoch) / 60 ))
                 (( mins < 0 )) && mins=0
                 obs_hours="$(( mins / 60 )).$(( (mins % 60) / 6 ))"
-                reason="only ${obs_hours} h observed: the ban log read (bans.log.1 + bans.log, last ${max_lines} lines each) starts at ${oldest}"
+                reason="only ${obs_hours} h observed: the ban log read (previous rotation + bans.log, last ${max_lines} lines each) starts at ${oldest}"
             fi
             if [[ -n "$last" ]]; then
                 last_ban="$last"

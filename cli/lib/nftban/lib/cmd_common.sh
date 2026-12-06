@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 # meta:name="cmd_common" meta:type="lib" meta:version="1.39.0" meta:owner="Antonios Voulvoulis <contact@nftban.com>" meta:description="Reduces boilerplate in CLI handlers by providing common functions"
 # meta:inventory.files=""
-# meta:inventory.binaries=""
+# meta:inventory.binaries="gzip,sort,cut"
 # meta:inventory.env_vars="NFTBAN_CONFIG_DIR,NFTBAN_LIB_DIR"
 # meta:inventory.config_files=""
 # meta:inventory.systemd_units=""
@@ -563,6 +563,58 @@ if ! declare -F nftban_module_effective_enabled >/dev/null 2>&1; then
     source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" 2>/dev/null || true
 fi
 
+# nftban_banlog_rotated_files <live log path> [max]: the rotated copies of a log that exist on
+# this host, OLDEST first, one path per line, at most <max> (default 32) newest ones.
+# v1.240 BUG-SEARCH-MISSES-DATE-NAMED-ROTATED-BANS-LOG: install/config/nftban.logrotate sets
+# neither dateext nor nodateext, so the host's /etc/logrotate.conf decides the names:
+#   numbered  bans.log.1, bans.log.2.gz, ...           (Debian/Ubuntu default; higher N = older)
+#   dated     bans.log-20261115, bans.log-20260819.gz  (EL default dateext; later date = newer;
+#             a dateformat with dashes, bans.log-2026-11-15, is read the same way)
+# Either may be compressed (.gz). Readers that opened only "<log>.1" saw no rotated history on
+# a dateext host. When both styles exist (dateext switched on or off later) the numbered
+# copies are listed first. Other names (bans.log.lock, editor backups) are ignored.
+nftban_banlog_rotated_files() {
+    local live="$1" max="${2:-32}" f sfx
+    local -a num=() dat=() all=()
+    [[ "$max" =~ ^[0-9]+$ ]] || max=32
+    (( max > 0 )) || return 0
+    for f in "$live".* "$live"-*; do
+        [[ -f "$f" && -r "$f" ]] || continue
+        sfx="${f#"$live"}"; sfx="${sfx%.gz}"
+        if [[ "$sfx" =~ ^\.([0-9]+)$ ]]; then
+            num+=("${BASH_REMATCH[1]}"$'\t'"$f")
+        elif [[ "$sfx" =~ ^-([0-9][0-9-]{7,})$ ]]; then
+            dat+=("${BASH_REMATCH[1]//-/}"$'\t'"$f")
+        fi
+    done
+    if (( ${#num[@]} > 0 )); then
+        mapfile -t -O "${#all[@]}" all < <(printf '%s\n' "${num[@]}" | sort -t $'\t' -k1,1nr | cut -f2-)
+    fi
+    if (( ${#dat[@]} > 0 )); then
+        mapfile -t -O "${#all[@]}" all < <(printf '%s\n' "${dat[@]}" | sort -t $'\t' -k1,1n | cut -f2-)
+    fi
+    (( ${#all[@]} > 0 )) || return 0
+    if (( ${#all[@]} > max )); then all=("${all[@]: -max}"); fi
+    printf '%s\n' "${all[@]}"
+}
+
+# nftban_banlog_history_cat <live log path> [max]: the rotated copies (oldest first, .gz
+# decompressed) and then the live log, as one stream in time order. Unreadable files are
+# skipped. Bounded by nftban_banlog_rotated_files.
+nftban_banlog_history_cat() {
+    local live="$1" max="${2:-32}" f
+    local -a files=()
+    mapfile -t files < <(nftban_banlog_rotated_files "$live" "$max")
+    [[ -r "$live" ]] && files+=("$live")
+    for f in "${files[@]}"; do
+        [[ -n "$f" ]] || continue
+        case "$f" in
+            *.gz) gzip -dc -- "$f" 2>/dev/null || true ;;
+            *)    cat -- "$f" 2>/dev/null || true ;;
+        esac
+    done
+}
+
 # =============================================================================
 # EXPORT FUNCTIONS
 # =============================================================================
@@ -588,6 +640,8 @@ export -f cmd_success
 export -f cmd_get_core_binary
 export -f cmd_get_geoip_database
 export -f cmd_load_module_config
+export -f nftban_banlog_rotated_files
+export -f nftban_banlog_history_cat
 
 # =============================================================================
 # MARK AS LOADED
