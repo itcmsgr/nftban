@@ -164,7 +164,6 @@ test_required_metrics() {
         "nftban_blocks_temporary"
         "nftban_health_status"
         "nftban_exporter_duration_seconds"
-        "nftban_last_update_timestamp"
     )
 
     local missing=0

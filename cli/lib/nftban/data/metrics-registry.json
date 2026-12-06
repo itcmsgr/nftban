@@ -2,7 +2,7 @@
   "registry_version": "1.0.0",
   "schema_version": "2",
   "generated_at": "2026-01-26",
-  "description": "NFTBan Metrics Registry - Single source of truth for all telemetry",
+  "description": "NFTBan Metrics Registry. Not a complete or current list (v1.240 BUG-METRICS-REGISTRY-SINGLE-SOURCE-DRIFTED): some names here have no producer and some produced names are missing; the producers are the code paths under sources.",
   "purpose": {
     "documentation": "Generate METRICS_CONTRACT.md automatically",
     "validation": "Schema validation for exporters",
@@ -12,24 +12,24 @@
   },
   "sources": {
     "go_nftban": {
-      "file": "pkg/metrics/nftban.go",
+      "file": "internal/metrics/nftban.go",
       "description": "Application-level operation metrics (bans, feeds, sync, auth, modules)",
       "registration": "promauto (default registry)"
     },
     "go_sampler": {
-      "file": "pkg/metrics/sampler.go",
+      "file": "internal/metrics/sampler.go",
       "description": "Daemon sampler metrics (blocks, network, health, sessions)",
       "registration": "custom registry (sampler.Registry())"
     },
     "go_collector": {
-      "file": "pkg/metrics/collector.go",
-      "description": "Textfile collector for node_exporter",
+      "file": "internal/metrics/collector.go",
+      "description": "Textfile writer run by `nftban-core metrics export` (no scheduled caller as of v1.240)",
       "output": "/var/lib/node_exporter/textfile_collector/nftban.prom"
     },
-    "shell_zabbix": {
-      "file": "cli/lib/nftban/exporters/nftban_zabbix_exporter.sh",
-      "description": "Shell-based Zabbix exporter (trapper items)",
-      "output": "zabbix_sender"
+    "shell_unified_exporter": {
+      "file": "cli/lib/nftban/exporters/nftban_unified_exporter.sh",
+      "description": "Shell unified exporter (nftban-unified-exporter.timer): Prometheus textfile, Zabbix trapper, connectors",
+      "output": "nftban.prom (when NFTBAN_EXPORT_PROMETHEUS=true), Zabbix trapper protocol"
     }
   },
   "design_principles": {
@@ -37,11 +37,11 @@
     "consumer_agnostic": "Users choose how they ingest, store, and visualize",
     "stable_contract": "Metric names and semantics are stable (semantic versioning)",
     "bounded_cardinality": "Labels have bounded value sets to prevent explosion",
-    "no_vendor_lock": "OpenMetrics format works with any compatible backend",
+    "no_vendor_lock": "Prometheus text format works with any compatible backend",
     "local_retention_capped": "Local storage limited to 4 weeks maximum"
   },
   "external_interface": {
-    "format": "OpenMetrics (Prometheus text exposition format 0.0.4)",
+    "format": "Prometheus text exposition format 0.0.4 (not OpenMetrics)",
     "endpoints": {
       "daemon_http": {
         "path": "/metrics",
@@ -56,11 +56,11 @@
       }
     },
     "optional_outputs": {
-      "zabbix": "Push via zabbix_sender (trapper items)",
+      "zabbix": "Push via the Zabbix trapper protocol (nc/ncat; trapper items)",
       "ndjson": "Local file connector with retention"
     },
     "what_nftban_provides": [
-      "OpenMetrics endpoint (/metrics)",
+      "Prometheus text endpoint (/metrics)",
       "Textfile collector output (.prom files)",
       "Stable metric naming contract",
       "Bounded label cardinality",
@@ -3002,8 +3002,8 @@
       "nftban_bans_last_24h": "nftban.bans.last.24h",
       "nftban_bans_last_1h": "nftban.bans.last.1h",
       "nftban_throughput_bans_per_minute": "nftban.throughput.bans.per.minute",
-      "nftban_runtime_goroutines": "nftban.goroutines",
-      "nftban_conntrack_used": "nftban.conntrack.entries",
+      "nftban_runtime_goroutines": "nftban.runtime.goroutines",
+      "nftban_conntrack_used": "nftban.conntrack.used",
       "nftban_conntrack_max": "nftban.conntrack.max",
       "nftban_conntrack_utilization": "nftban.conntrack.utilization",
       "nftban_softnet_drops_total": "nftban.softnet.drops.total",

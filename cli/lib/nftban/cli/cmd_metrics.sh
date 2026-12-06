@@ -101,7 +101,7 @@ fi
 # the precondition subject IS the configured input (GUARD SUBJECT == GUARD INPUT).
 # setup/install_vmagent.sh writes `targets: ['localhost:9100']` — the
 # node_exporter textfile surface, which is this CLI's canonical local export
-# (see nftban_metrics_status: "OpenMetrics format (node_exporter textfile)").
+# (Prometheus text format, node_exporter textfile; see nftban_metrics_status).
 : "${NFTBAN_METRICS_SCRAPE_TARGET:=localhost:9100}"
 
 _metrics_vmagent_script() {
@@ -495,14 +495,49 @@ nftban_metrics_disable() {
 # Command: nftban metrics status
 # ==============================================================================
 nftban_metrics_status() {
+    # v1.240 BUG-METRICS-STATUS-LAST-RUN-AND-JSON: `status --json` printed this text report.
+    # status has no JSON form; say so instead of printing text to a JSON reader.
+    if [[ $# -gt 0 ]]; then
+        if [[ "$1" == "--json" ]]; then
+            echo "metrics status has no JSON output. For JSON use: nftban metrics pipeline --json" >&2
+        else
+            echo "Unknown option for metrics status: $1" >&2
+        fi
+        return 2
+    fi
+
     echo ""
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo "  NFTBan Metrics Status"
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo ""
 
+    # v1.240 BUG-METRICS-STATUS-SHOWS-PROM-PATH-WHILE-OFF: the textfile path was printed whenever
+    # the timer ran, also with NFTBAN_EXPORT_PROMETHEUS=false (file stale or absent). Read the
+    # switch the way the exporter does (nftban_unified_exporter.sh: metrics.conf <
+    # metrics.conf.local < nftban.conf.local; unset = on only if the node_exporter dir exists).
+    local prom_on prom_file
+    prom_on=$(
+        source "${NFTBAN_CONFIG_DIR}/conf.d/metrics.conf" 2>/dev/null || true
+        source "${NFTBAN_LIB_DIR}/lib/env.sh" 2>/dev/null || true
+        declare -F _source_local >/dev/null 2>&1 && _source_local "${NFTBAN_CONFIG_DIR}/conf.d/metrics.conf.local"
+        declare -F nftban_config_apply_final_operator_overlay >/dev/null 2>&1 \
+            && nftban_config_apply_final_operator_overlay
+        if [[ -z "${NFTBAN_EXPORT_PROMETHEUS:-}" ]]; then
+            [[ -d /var/lib/node_exporter/textfile_collector ]] && NFTBAN_EXPORT_PROMETHEUS=true || NFTBAN_EXPORT_PROMETHEUS=false
+        fi
+        printf '%s\t%s/%s\n' "$NFTBAN_EXPORT_PROMETHEUS" \
+            "${NFTBAN_PROMETHEUS_TEXTFILE_DIR:-/var/lib/node_exporter/textfile_collector}" \
+            "${NFTBAN_PROMETHEUS_OUTPUT_FILE:-nftban.prom}"
+    )
+    prom_file="${prom_on#*$'\t'}"
+    prom_on="${prom_on%%$'\t'*}"
+
     # Show export configuration
-    local local_export="OpenMetrics format (node_exporter textfile)"
+    # v1.240 BUG-METRICS-PROM-TEXTFILE-CLAIMS-OPENMETRICS-COMPLIANCE: the file is Prometheus text
+    # format, not OpenMetrics.
+    local local_export="Prometheus textfile export: off (NFTBAN_EXPORT_PROMETHEUS=false)"
+    [[ "$prom_on" == "true" ]] && local_export="Prometheus text format (node_exporter textfile): $prom_file"
     local remote_export="None"
 
     if [[ "${NFTBAN_ZABBIX_ENABLED:-false}" == "true" ]]; then
@@ -555,13 +590,32 @@ nftban_metrics_status() {
     # Check NFTBan metrics exporter
     if systemctl is-active nftban-unified-exporter.timer &>/dev/null; then
         echo "  NFTBan Exporter:   Running"
-        local last_run
-        last_run=$(systemctl show nftban-unified-exporter.timer -p LastTriggerUSec --value 2>/dev/null || echo "n/a")
-        if [[ -n "$last_run" ]] && [[ "$last_run" != "n/a" ]]; then
-            echo "   Last run:          $(date -d "$last_run" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo "$last_run")"
+        # v1.240 BUG-METRICS-STATUS-LAST-RUN-AND-JSON: "Last run" was the timer's LastTriggerUSec
+        # (when the timer fired), not when the exporter service last finished, and not whether
+        # that run succeeded. Read the service's own exit time and result.
+        local _k _v last_exit="" last_result=""
+        while IFS='=' read -r _k _v; do
+            case "$_k" in
+                ExecMainExitTimestamp) last_exit="$_v" ;;
+                Result) last_result="$_v" ;;
+            esac
+        done < <(systemctl show nftban-unified-exporter.service -p ExecMainExitTimestamp -p Result 2>/dev/null || true)
+        if [[ -n "$last_exit" && "$last_exit" != "n/a" ]]; then
+            echo "   Last run:          $(date -d "$last_exit" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo "$last_exit") (result: ${last_result:-unknown})"
+        else
+            echo "   Last run:          none recorded since boot"
         fi
         echo "   Interval:          60 seconds"
-        echo "   Output:            /var/lib/node_exporter/textfile_collector/nftban.prom"
+        if [[ "$prom_on" == "true" ]]; then
+            if [[ -f "$prom_file" ]]; then
+                echo "   Output:            $prom_file (updated $(date -d "@$(stat -c %Y "$prom_file" 2>/dev/null || echo 0)" '+%Y-%m-%d %H:%M:%S' 2>/dev/null))"
+            else
+                echo "   Output:            $prom_file (not written yet)"
+            fi
+        else
+            echo "   Output:            no Prometheus textfile (NFTBAN_EXPORT_PROMETHEUS=false)"
+            echo "   Turn on:           nftban config set metrics NFTBAN_EXPORT_PROMETHEUS=true"
+        fi
     else
         echo "  NFTBan Exporter:   Stopped"
         all_running=false
@@ -626,7 +680,7 @@ nftban_cmd_metrics() {
             nftban_metrics_disable
             ;;
         status)
-            nftban_metrics_status
+            nftban_metrics_status "$@"
             ;;
         pipeline)
             # Show pipeline validation report
