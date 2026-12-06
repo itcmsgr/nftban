@@ -54,6 +54,7 @@
 /etc/nftban/patterns.d/botscan
 /etc/nftban/whitelist.d
 /etc/nftban/blacklist.d
+/etc/nftban/geoban.d
 /etc/nftban/ports.d
 /etc/nftban/rules.d
 /etc/nftban/access.d

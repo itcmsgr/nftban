@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 # meta:name="service_control" meta:type="lib" meta:version="1.48.0" meta:owner="Antonios Voulvoulis <contact@nftban.com>" meta:description="Centralized service control for enable/disable NFTBan and subsystems"
 # meta:inventory.files=""
-# meta:inventory.binaries="systemctl,nftban,nftban-core"
+# meta:inventory.binaries="systemctl,nftban,nftban-core,awk"
 # meta:inventory.env_vars="NFTBAN_CONFIG_DIR"
 # meta:inventory.config_files="/etc/nftban/nftban.conf"
 # meta:inventory.systemd_units="nftables.service"
@@ -217,20 +217,24 @@ NFTBAN_PROC_LOCKS="${NFTBAN_PROC_LOCKS:-/proc/locks}"
 # installer.lock by the PID the file names. Never takes the lock (a probe would make a
 # concurrent installer fail); a PID file alone is not a held lock.
 _nftban_installer_lock_held() {
-    local lf="$1/installer.lock" ino pid line
-    local -a f=()
+    local lf="$1/installer.lock" ino pid
     [[ -f "$lf" ]] || return 1
     ino=$(stat -c %i -- "$lf" 2>/dev/null) || return 1
     pid=$(cat -- "$lf" 2>/dev/null) || return 1
     [[ "$pid" =~ ^[[:space:]]*([0-9]+)[[:space:]]*$ ]] || return 1
     pid="${BASH_REMATCH[1]}"
     [[ -r "$NFTBAN_PROC_LOCKS" ]] || return 1
-    while IFS= read -r line || [[ -n "$line" ]]; do
-        IFS=' ' read -r -a f <<< "$line"
-        [[ ${#f[@]} -ge 6 && "${f[1]}" == "FLOCK" ]] || continue
-        [[ "${f[4]}" == "$pid" && "${f[5]##*:}" == "$ino" ]] && return 0
-    done < "$NFTBAN_PROC_LOCKS"
-    return 1
+    # One awk pass (v1.240 BUG-SEARCH-BOTGUARD-EXPLAIN-EXCEEDS-2S-TIMEOUT): the bash loop with
+    # a here-string per line cost ~50 us per lock (1 s at 20k locks on lab4), and installer.lock
+    # stays on disk after every install, so every IPC request paid it on a host with many
+    # locks. Same match, compared as strings: field 2 FLOCK, field 5 the PID, inode after the
+    # last ':' of field 6.
+    awk -v pid="$pid" -v ino="$ino" '
+        NF >= 6 && $2 == "FLOCK" && ($5 "") == (pid "") {
+            i = $6; sub(/.*:/, "", i)
+            if ((i "") == (ino "")) { found = 1; exit }
+        }
+        END { exit !found }' "$NFTBAN_PROC_LOCKS" 2>/dev/null
 }
 
 # nftban_firewall_authority: prints "GRANTED|DENIED <reason> <detail>"; rc 0 granted, 1 denied.
@@ -550,11 +554,21 @@ nftban_enable_all() {
     # [1/10] Fix permissions and create directories
     # =========================================================================
     echo "[1/10] Fixing permissions and creating directories..."
+    # v1.240 (BUG-HEALTH-AUTOHEAL-CALLERS-REPAIR-NOTHING): directories are created by the existing
+    # repair `health fix directories` (FHS spec); `health check --auto-heal`, called here before,
+    # is read-only and created nothing. The result line reports both exit codes.
+    local _en_perm_rc=0 _en_dir_rc=0
     if command -v nftban &>/dev/null; then
-        nftban permissions enforce >/dev/null 2>&1 || true
-        nftban health check --auto-heal >/dev/null 2>&1 || true
+        nftban permissions enforce >/dev/null 2>&1 || _en_perm_rc=$?
+        nftban health fix directories >/dev/null 2>&1 || _en_dir_rc=$?
+        if [[ $_en_perm_rc -eq 0 && $_en_dir_rc -eq 0 ]]; then
+            echo "  ✅ Permissions and directories (permissions enforce, health fix directories: exit 0)"
+        else
+            echo "  ⚠️  permissions enforce exit ${_en_perm_rc}, health fix directories exit ${_en_dir_rc} (details: nftban health fix directories)"
+        fi
+    else
+        echo "  ⚠️  nftban CLI not in PATH: permissions and directories not checked"
     fi
-    echo "  ✅ Permissions fixed"
     echo ""
 
     # =========================================================================

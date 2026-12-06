@@ -284,7 +284,7 @@ _nftban_login_ban_rule_lines() {
 # "Problem:" line only where failures are written somewhere nftband does not read. A quiet
 # log is never a problem.
 _nftban_login_mail_service_lines() {
-    local svc="$1" extra="${2:-}" has="" src="" file="" state="" running="" reason="" name=""
+    local svc="$1" extra="${2:-}" has="" src="" file="" state="" running="" reason="" summary_received="" name=""
     case "$svc" in
         dovecot) name="Dovecot" ;; postfix) name="Postfix" ;; exim) name="Exim" ;; *) name="$svc" ;;
     esac
@@ -298,8 +298,8 @@ _nftban_login_mail_service_lines() {
         return 0
     fi
     # '|' (not tab): IFS whitespace would merge an empty field into the next one.
-    IFS='|' read -r has src file state running reason < <(jq -r --arg s "$svc" \
-        'if ((.mail_sources // {}) | has($s)) then .mail_sources[$s] | ["1", (.source // ""), (.file // ""), (.state // ""), (.running // ""), (.reason // "")] else ["0"] end | join("|")' \
+    IFS='|' read -r has src file state running reason summary_received < <(jq -r --arg s "$svc" \
+        'if ((.mail_sources // {}) | has($s)) then .mail_sources[$s] | ["1", (.source // ""), (.file // ""), (.state // ""), (.running // ""), (.reason // ""), ((.summary_received // false) | tostring)] else ["0"] end | join("|")' \
         <<<"$extra" 2>/dev/null) || true
     if [[ "$has" != 1 ]]; then
         if nftban_login_service_detected "$svc" 2>/dev/null; then
@@ -323,8 +323,26 @@ _nftban_login_mail_service_lines() {
             else
                 echo "     nftband reads its login failures from the system journal."
             fi
-            [[ "$reason" == config_unreadable ]] \
-                && echo "     ⚠️  Problem: $name settings could not be read (doveconf); counting PAM failures (passdb pam), one per failure." ;;
+            if [[ "$reason" == config_unreadable* ]]; then
+                # v1.240 mail2: the reason carries how doveconf failed (config_unreadable:<kind>).
+                local how="failed" kind="${reason#config_unreadable}"
+                case "${kind#:}" in
+                    timeout)   how="timed out" ;;
+                    denied)    how="permission denied" ;;
+                    not_found) how="not found" ;;
+                    exit_*)    how="exit code ${kind#:exit_}" ;;
+                esac
+                echo "     ⚠️  Problem: $name settings could not be read (doveconf: $how)."
+                # v1.240 mail3 (owner option (b)): what nftband received decides, not a
+                # quiet period. summary_received = a Dovecot summary with journald-verified
+                # provenance and a valid peer reached nftband (internal/loginmon/detector
+                # mail.go DovecotCountOnce).
+                if [[ "$summary_received" == true ]]; then
+                    echo "     nftband has received Dovecot's own login-failure summary (provenance verified by journald), so it counts each Dovecot login failure once from it, for every password database."
+                else
+                    pam_note=unknown
+                fi
+            fi ;;
         NOT_USED)
             echo "     nftband reads its login failures from the system journal ($file is a shared log file and is not read)." ;;
         NOT_READ)
@@ -348,9 +366,18 @@ _nftban_login_mail_service_lines() {
         *)
             echo "     nftband reads nothing for $svc (state ${state:-none})." ;;
     esac
-    # Dovecot: without its own summary line, only the PAM line (passdb pam) is counted.
-    [[ "$svc" == dovecot && "$pam_note" == true ]] \
-        && echo "     nftband counts only Dovecot's PAM failure lines (passdb pam), one per failure."
+    # Dovecot: without its own summary line, only the PAM line counts. nftband does not know
+    # Dovecot's passdb, so it names what is not counted instead of claiming passdb pam
+    # (v1.240 mail2, measured: with passdb pam + passwd-file, pam_unix logs the failure of a
+    # passwd-file user too; with passwd-file or SQL alone there is no PAM line).
+    if [[ "$svc" == dovecot && "$pam_note" == true ]]; then
+        echo "     nftband counts a Dovecot login failure only when PAM logs it (pam_unix dovecot:auth), one per failure."
+        echo "     Failures PAM does not log are NOT counted on this host: users in passwd-file or SQL when Dovecot has no passdb pam."
+    elif [[ "$svc" == dovecot && "$pam_note" == unknown ]]; then
+        echo "     nftband counts a Dovecot login failure only when PAM logs it (pam_unix dovecot:auth), one per failure."
+        echo "     Unknown: whether Dovecot's own login-failure summary reaches nftband. None has been received yet."
+        echo "     Until one is received, failures PAM does not log are NOT counted (users in passwd-file or SQL when Dovecot has no passdb pam); from the first one, every failure is counted once from it."
+    fi
     return 0
 }
 

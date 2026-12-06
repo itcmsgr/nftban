@@ -17,7 +17,7 @@
 # journalctl_exec_t / systemd_systemctl_exec_t which EL8 refpolicy 3.14.3 lacks;
 # wrap in optional_policy() if EL8 is ever in scope).
 
-policy_module(nftban, 1.2.8)
+policy_module(nftban, 1.2.9)
 
 ########################################
 # External type requires
@@ -373,6 +373,46 @@ optional_policy(`
 	allow nftband_t exim_log_t:dir { search read watch };
 	allow nftband_t exim_log_t:file { getattr open read watch };
 	allow nftband_t exim_exec_t:file getattr;
+')
+
+########################################
+# LoginMon: Dovecot settings (doveconf) + Dovecot's own log file (read-only)
+########################################
+# v1.240 mail2 (BUG-LOGINMON-DOVECOT-DEDICATED-LOG-FILE-NEVER-READ, owner GO 2026-12-06):
+# LoginMon reads Dovecot's log settings with `doveconf -h log_path|info_log_path|syslog_facility`
+# (internal/loginmon/mailsources.go queryDovecotLogConfig). doveconf runs inline in nftband_t.
+# When it cannot read the configuration, nftband does not know where Dovecot writes its failure
+# summary: it counts only PAM dovecot:auth lines, so a passwd-file / SQL user's failures counted 0.
+# Each permission below was a recorded denial on Rocky 9.9 Enforcing (selinux-policy 38.1.86,
+# dovecot 2.3.16, dontaudit off), added one at a time until doveconf exited 0 with no AVC:
+#     avc denied { search }  comm="doveconf" name="dovecot"      tcontext=dovecot_etc_t tclass=dir
+#     avc denied { read }    comm="doveconf" name="dovecot.conf" tcontext=dovecot_etc_t tclass=file
+#     avc denied { open }    comm="doveconf" path="/etc/dovecot/dovecot.conf"   tclass=file
+#     avc denied { getattr } comm="doveconf" path="/etc/dovecot/dovecot.conf"   tclass=file
+#     avc denied { read }    comm="doveconf" name="conf.d"       tcontext=dovecot_etc_t tclass=dir
+#     avc denied { open }    comm="doveconf" path="/etc/dovecot/conf.d"         tclass=dir
+#     avc denied { getattr } comm="doveconf" path="/etc/dovecot/conf.d"         tclass=dir
+#     avc denied { search }  comm="doveconf" name="dovecot" tcontext=dovecot_var_lib_t tclass=dir
+#       (doveconf looks for /var/lib/dovecot/ssl-parameters.dat; EACCES there is fatal, exit 89)
+# With log_path set to a dedicated file (/var/log/dovecot.log, dovecot_var_log_t), the daemon's
+# open check and the `tail -F -n 0` watcher (inotify) were denied in turn:
+#     avc denied { read }  comm="nftband" name="dovecot.log" tcontext=dovecot_var_log_t tclass=file
+#     avc denied { open }  comm="nftband" path="/var/log/dovecot.log" tclass=file
+#     avc denied { watch } comm="tail"    path="/var/log/dovecot.log" tclass=file
+# NOT granted: write/append/create/add_name/remove_name, ioctl, lock, dovecot_var_lib_t files,
+# dovecot_cert_t (certificates and keys), dovecot_* interfaces, dovecot_exec_t execute.
+# optional_policy: on a policy without the dovecot types the block is dropped and the module
+# still builds and loads.
+optional_policy(`
+	gen_require(`
+		type dovecot_etc_t;
+		type dovecot_var_lib_t;
+		type dovecot_var_log_t;
+	')
+	allow nftband_t dovecot_etc_t:dir { getattr search open read };
+	allow nftband_t dovecot_etc_t:file { getattr open read };
+	allow nftband_t dovecot_var_lib_t:dir search;
+	allow nftband_t dovecot_var_log_t:file { open read watch };
 ')
 
 ########################################

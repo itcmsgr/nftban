@@ -104,7 +104,15 @@ func (m *Module) writeBotscanConsumerStatus() {
 	}
 	b = append(b, '\n')
 	// Durable atomic write via the project's fsync-before-rename safety writer (v1.176 idiom).
-	_ = safety.SafeWriteFile(filepath.Join(dir, botscanConsumerStatusName), b, 0o600)
+	//
+	// v1.240 (fleet audit 2026-12-06): 0644, not 0600. nftband writes this file as root;
+	// its reader is the shell health check, which nftban-health.service runs as the
+	// nftban account. With 0600 root:root that reader could never open it, so the daily
+	// health report said "handoff=UNKNOWN (daemon status not yet written)" on every host
+	// while an interactive root `nftban health` showed the counters. The file holds
+	// counters only, and its directory (/var/lib/nftban/botguard, 0750 nftban:nftban)
+	// already limits who can reach it.
+	_ = safety.SafeWriteFile(filepath.Join(dir, botscanConsumerStatusName), b, 0o644)
 }
 
 // appendBotscanEvidence appends a bounded durable evidence record for an ENFORCED BotScan ban.

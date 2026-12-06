@@ -410,6 +410,19 @@ directories:
       description: "Blacklist entries"
       created_by: package
 
+    # v1.240 (owner GO 2026-12-06, BUG-GEOBAN-HEALTH-FOLLOWS-GEOIP-DB-NOT-COUNTRY-FILES): the GeoBan
+    # country files (50-ban-<CC>.conf, 40-whitelist-<CC>.conf). Before, the CLI created this directory
+    # root:root 0750 (core/nftban_geoban.sh) and no spec entry existed, so the health check
+    # (nftban-health.service, User=nftban) could not see which countries are configured. Same model as
+    # blacklist.d: root writes, group nftban reads (files root:nftban 0640, perms_enforce_etc_files).
+    - path: /etc/nftban/geoban.d
+      artifact_class: config
+      mode: "0750"
+      owner: root
+      group: nftban
+      description: "GeoBan country files (read by nftband sync and the health check)"
+      created_by: package
+
     - path: /etc/nftban/ports.d
       artifact_class: config
       mode: "0750"
@@ -1299,10 +1312,10 @@ directories:
 
     - path: /run/nftban-writers
       artifact_class: runtime
-      mode: "0700"
+      mode: "2710"
       owner: root
-      group: root
-      description: "nft write boundary (v1.236): nft_writers.lock and nft_writers.intent. nftband holds the lock SHARED for each kernel transaction; every other nft writer (root shell paths, the boot helper) holds it EXCLUSIVE. v1.238: also the root locks nft_operations.lock (the OUTER nft lock, taken before nft_writers.lock), session_whitelist.lock and maintenance.lock (moved from /run/nftban). Root only."
+      group: nftban
+      description: "nft write boundary (v1.236): nft_writers.lock and nft_writers.intent. nftband holds the lock SHARED for each kernel transaction; every other nft writer (root shell paths, the boot helper) holds it EXCLUSIVE. v1.238: also the root locks nft_operations.lock (the OUTER nft lock, taken before nft_writers.lock), session_whitelist.lock and maintenance.lock (moved from /run/nftban). Root writes only. v1.240: setgid, the nftban group has search permission only, to read the plan records by name."
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
       note: |
@@ -1322,6 +1335,21 @@ directories:
         the old copies in /run/nftban is removed. The package refuses an upgrade from a version
         older than 1.238 before any change (nftban_lock_bridge_preflight). Old files left in
         /run/nftban are not opened by anything and disappear at the next reboot (tmpfs).
+        v1.240 (owner GO 2026-12-06, BUG-HEALTH-TIMER-DEGRADED-VAL-CONS-002-WHILE-CLI-PROTECTED):
+        2710 root:nftban, was 0700 root:root. nftban-health.service runs as nftban and reads the
+        convergence generation and the module plan records (internal/nftbanconf ReadEffectiveMode);
+        in a 0700 directory it saw no plan and reported VAL-CONS-002 for `auto` while root saw
+        PROTECTED. The group gets search (x) only: it opens known names, cannot list, create,
+        rename or unlink (no w), so the #1584 rule holds (only root changes what root acts on).
+        setgid (same mechanism as /run/nftban-firewall-validate and /var/lib/nftban/state): every
+        entry root creates here belongs to group nftban AT CREATION, without CAP_CHOWN. A chgrp in
+        the writer is not enough: nftband (no CAP_CHOWN in its bounding set) publishes the plan
+        records at start, and on f2-u2204 those stayed root:root after a reboot. The read files
+        are 0640 (group nftban reads): convergence-generation and module-plan-<module>.env.<gen>
+        (file_permissions below). Every other entry stays closed to the group by its mode: the four root locks are created 0600 root:root by tmpfiles (file_permissions,
+        created_by: tmpfiles; `f` also re-modes a 0644 copy at install/upgrade), because
+        flock(LOCK_EX) works on a read-only descriptor and a readable lock could be held by the
+        service account; nft_writers.intent and module-txn-<module>.env are written 0600.
   # ---------------------------------------------------------------------------
   # Shared Data (root:root, 755) - Read-only application data
   # ---------------------------------------------------------------------------
@@ -1495,6 +1523,63 @@ file_permissions:
     mode: "0600"
     owner: root
     group: root
+    install_enforce: false
+
+  # v1.240 (owner GO 2026-12-06, VAL-CONS-002): /run/nftban-writers entries (directories:
+  # /run/nftban-writers note). The four root locks: 0600 root:root, created by tmpfiles (`f`, the
+  # generator emits it for created_by: tmpfiles) before any service starts, and re-moded at
+  # install/upgrade if an older creator left 0644 (flock(1) and the shell `exec {fd}>>` create
+  # with the umask). MUST NOT be readable by the nftban group: flock(LOCK_EX) works on a read-only
+  # descriptor. install_enforce:false: tmpfiles is the authority; fhs-permissions emits nothing.
+  - path: /run/nftban-writers
+    artifact_class: runtime
+    pattern: "nft_operations.lock"
+    mode: "0600"
+    owner: root
+    group: root
+    install_enforce: false
+    created_by: tmpfiles
+  - path: /run/nftban-writers
+    artifact_class: runtime
+    pattern: "nft_writers.lock"
+    mode: "0600"
+    owner: root
+    group: root
+    install_enforce: false
+    created_by: tmpfiles
+  - path: /run/nftban-writers
+    artifact_class: runtime
+    pattern: "session_whitelist.lock"
+    mode: "0600"
+    owner: root
+    group: root
+    install_enforce: false
+    created_by: tmpfiles
+  - path: /run/nftban-writers
+    artifact_class: runtime
+    pattern: "maintenance.lock"
+    mode: "0600"
+    owner: root
+    group: root
+    install_enforce: false
+    created_by: tmpfiles
+  # The files nftban-health.service reads (by name). Writer-owned (install_enforce:false): the
+  # convergence transaction (lib/module_authority.sh nftban_plan_txn_begin/commit) and the DDoS /
+  # PortScan publishers write them 0640; the setgid directory gives them group nftban at creation.
+  # A record written before v1.240 stays root:root until the next normal write.
+  - path: /run/nftban-writers
+    artifact_class: runtime
+    pattern: "convergence-generation"
+    mode: "0640"
+    owner: root
+    group: nftban
+    install_enforce: false
+  - path: /run/nftban-writers
+    artifact_class: runtime
+    pattern: "module-plan-*.env.*"
+    mode: "0640"
+    owner: root
+    group: nftban
     install_enforce: false
 
   # /usr/lib/nftban - shell scripts executable

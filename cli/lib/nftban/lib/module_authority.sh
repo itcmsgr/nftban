@@ -680,7 +680,7 @@ nftban_module_resolve_plan() {
 #   AN EXPORTED FUNCTION MUST NOT DEPEND ON AN UNEXPORTED VARIABLE.
 # v1.239 (SEC-ROOT-PLAN-RECORD-WRITE-FOLLOWS-SYMLINK-IN-NFTBAN-RUN-DIR): the generation
 # file, the plan records and the module transaction records live in the ROOT-ONLY
-# /run/nftban-writers (0700 root:root, tmpfiles), not in /run/nftban. Every writer and
+# /run/nftban-writers (root-owned, tmpfiles), not in /run/nftban. Every writer and
 # every reader that acts on them is root: they are written only inside a convergence
 # transaction, which already holds /run/nftban-writers/nft_operations.lock, and the
 # files were already root:root 0640/0600, so no nftban-uid reader could read them.
@@ -1018,7 +1018,7 @@ _nftban_plan_dir_refuse() {
     echo "${who}: $d is not a root-only directory (owner uid ${u}, mode ${m};" >&2
     echo "  required: owner uid ${NFTBAN_PLAN_TRUST_UID:-$EUID}, no group/other write, not a symlink)." >&2
     echo "  Plan records there are NOT trusted — convergence transaction NOT opened; nothing was changed." >&2
-    echo "  The canonical directory is /run/nftban-writers (0700 root:root, systemd-tmpfiles):" >&2
+    echo "  The canonical directory is /run/nftban-writers (2710 root:nftban, systemd-tmpfiles):" >&2
     echo "  systemd-tmpfiles --create /usr/lib/tmpfiles.d/nftban.conf" >&2
 }
 
@@ -1329,6 +1329,8 @@ nftban_plan_txn_begin() {
             nftban_plan_txn_abort
             return 4
         fi
+        # v1.240 (VAL-CONS-002): group nftban comes from the setgid directory (2710 root:nftban,
+        # fhs-spec), so nftban-health.service (User=nftban) reads it. No chgrp: needs CAP_CHOWN.
         chmod 0640 "$tmp" 2>/dev/null || true
         if ! mv -f "$tmp" "$dst" 2>/dev/null; then
             rm -f "$tmp"
@@ -1400,7 +1402,9 @@ nftban_plan_txn_commit() {
         nftban_plan_txn_abort
         return 5
     fi
-    chmod 0644 "$tmp" 2>/dev/null || true
+    # v1.240 (VAL-CONS-002): 0640 (was 0644); group nftban from the setgid directory. The health
+    # service (User=nftban) reads it.
+    chmod 0640 "$tmp" 2>/dev/null || true
     if ! mv -f "$tmp" "$gf" 2>/dev/null; then
         rm -f "$tmp"
         echo "nftban_plan_txn_commit: atomic commit of $gf failed — generation NOT advanced." >&2

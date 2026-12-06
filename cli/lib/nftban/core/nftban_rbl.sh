@@ -671,28 +671,10 @@ nftban_rbl_check_ip_parallel() {
 # RBL PROVIDER FUNCTIONS
 # =============================================================================
 
-nftban_rbl_load_providers() {
-    # Load RBL providers from configuration files
-    # Output: domain:url (one per line)
-
+# The valid entries of rbls.conf (domain:url), in file order, before custom.conf. The one
+# rbls.conf reader: nftban_rbl_load_providers and `nftban rbl list` (skip reasons) use it.
+nftban_rbl_rbls_conf_entries() {
     local providers=()
-    local disabled_rbls=()
-    local enabled_rbls=()
-
-    # Load custom disable/enable list first
-    if [[ -f "$NFTBAN_RBL_CUSTOM_FILE" ]]; then
-        while IFS= read -r line; do
-            # Skip comments and empty lines
-            [[ "$line" =~ ^#.*$ ]] && continue
-            [[ -z "$line" ]] && continue
-
-            if [[ "$line" =~ ^disablerbl:(.*)$ ]]; then
-                disabled_rbls+=("${BASH_REMATCH[1]}")
-            elif [[ "$line" =~ ^enablerbl:(.*)$ ]]; then
-                enabled_rbls+=("${BASH_REMATCH[1]}")
-            fi
-        done < "$NFTBAN_RBL_CUSTOM_FILE"
-    fi
 
     # Load main RBL list.
     # v1.220.3 (BUG-RBL-BLANK-PROVIDER): trim whitespace, skip blank/comment
@@ -723,26 +705,23 @@ nftban_rbl_load_providers() {
                 continue
             fi
 
-            # Check if disabled
-            local is_disabled=0
-            for disabled in "${disabled_rbls[@]:-}"; do
-                [[ -n "$disabled" && "$domain" == "$disabled" ]] && { is_disabled=1; break; }
-            done
-
-            [[ $is_disabled -eq 0 ]] && providers+=("$line")
+            providers+=("$line")
         done < "$NFTBAN_RBL_PROVIDERS_FILE"
     fi
+    if [[ ${#providers[@]} -gt 0 ]]; then printf '%s\n' "${providers[@]}"; fi
+    return 0
+}
 
-    # Add enabled custom RBLs. Guard the empty element that an unset array yields
-    # under `"${enabled_rbls[@]:-}"` — that empty string was the root cause of the
-    # blank provider surfacing first after `sort -u`.
-    for enabled in "${enabled_rbls[@]:-}"; do
-        [[ -n "$enabled" ]] && providers+=("$enabled")
-    done
+nftban_rbl_load_providers() {
+    # Load RBL providers from configuration files
+    # Output: domain:url (one per line)
 
+    # custom.conf (disablerbl:<zone> / enablerbl:<zone>[:url]). v1.240 (lane rbl3): read by
+    # THE shared reader in nftban_rbl_registry.sh (nftban_rbl_custom_overrides), which the
+    # default REGISTRY projection applies too. A disabled zone is never emitted, even when it
+    # is also enabled; an invalid enabled zone is reported on stderr and ignored.
     # Output unique, non-empty providers
-    [[ ${#providers[@]} -eq 0 ]] && return 0
-    printf '%s\n' "${providers[@]}" | sort -u
+    nftban_rbl_rbls_conf_entries | _nftban_rbl_apply_custom | sort -u
 }
 
 # =============================================================================
@@ -1816,7 +1795,7 @@ nftban_rbl_status() {
             echo "RBL: UNKNOWN (rbl config missing or unreadable)"
         elif [[ "$_rbl_en" == "YES" ]]; then
             if [[ $measured -eq 0 ]]; then
-                echo "RBL: ENABLED — result UNKNOWN (${unmeasured_why}) — ${provider_count} providers — last check: ${last_check_ago:-never}"
+                echo "RBL: ENABLED — result Unavailable (${unmeasured_why}) — ${provider_count} providers — last check: ${last_check_ago:-never}"
             elif [[ $listed_count -gt 0 ]]; then
                 echo "RBL: ENABLED — ${listed_count} IP(s) BLACKLISTED — ${provider_count} providers — last check: ${last_check_ago:-never}"
             elif [[ $degraded_count -gt 0 ]]; then
@@ -1830,9 +1809,10 @@ nftban_rbl_status() {
         return 0
     fi
 
-    # v1.240: one verdict for every format: unknown (not measured) / listed / degraded / clean.
+    # v1.240: one verdict for every format: unavailable (no valid measurement) / listed /
+    # degraded / clean. Lane rbl3: the owner wording for "no valid measurement" is Unavailable.
     local result="clean"
-    if [[ $measured -eq 0 ]]; then result="unknown"
+    if [[ $measured -eq 0 ]]; then result="unavailable"
     elif [[ $listed_count -gt 0 ]]; then result="listed"
     elif [[ $degraded_count -gt 0 ]]; then result="degraded"
     fi
@@ -1894,7 +1874,7 @@ nftban_rbl_status() {
         echo "  Providers:    $provider_count active"
         echo "  Monitored:    $monitored_total IPs ($monitored_ipv4 IPv4, $monitored_ipv6 IPv6)"
         case "$result" in
-            unknown)  echo "  Blacklisted:  UNKNOWN — not measured (${unmeasured_why})"
+            unavailable) echo "  Blacklisted:  Unavailable — no valid measurement (${unmeasured_why})"
                       [[ $listed_count -gt 0 ]] && echo "                (last recorded: $listed_count listed)" ;;
             listed)   echo "  Blacklisted:  $listed_count (run 'nftban rbl check' for details)"
                       [[ $degraded_count -gt 0 ]] && echo "                ($degraded_count other IP(s) NOT fully verified: degraded)" ;;
@@ -2000,7 +1980,7 @@ export -f nftban_rbl_cache_purge
 export -f nftban_rbl_cache_get
 export -f nftban_rbl_cache_set
 export -f nftban_rbl_status
-export -f nftban_rbl_load_providers
+export -f nftban_rbl_load_providers nftban_rbl_rbls_conf_entries
 export -f nftban_rbl_get_severity
 export -f nftban_rbl_send_alert
 export -f nftban_rbl_send_degraded_alert

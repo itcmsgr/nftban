@@ -1519,8 +1519,12 @@ _status_section_protection() {
                 rbl_last_check="$((diff / 86400)) days ago"
             fi
             # Same STALE limit as `nftban health rbl` (48 h).
-            [[ $diff -gt 172800 ]] && rbl_last_check+=", STALE"
+            [[ $diff -gt 172800 ]] && rbl_last_check+=", STALE — result Unavailable"
         fi
+    fi
+    # v1.240 (lane rbl3): enabled with no completed check = no valid measurement.
+    if [[ "$rbl_status" == "ENABLED" && -z "$rbl_last_check" ]]; then
+        rbl_last_check="never — result Unavailable"
     fi
 
     printf "  %-21s %s" "RBL Monitoring........" "$rbl_status"

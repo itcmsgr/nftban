@@ -103,7 +103,8 @@ seed_cursor() { # $1 = fixture path
   local d="$NFTBAN_DATA_DIR/botscan/proc-offsets" base
   mkdir -p "$d"
   base="$(printf '%s' "$1" | tr '/' '_')"
-  stat -c %s "$1" > "$d/$base"
+  # v1.240: the reader's cursor format is "<inode>:<offset>" (nftban_http_read_incremental).
+  printf '%s:%s\n' "$(stat -c %i "$1")" "$(stat -c %s "$1")" > "$d/$base"
 }
 
 jqi() { # $1=file $2=jq filter -> integer (0 on any failure)

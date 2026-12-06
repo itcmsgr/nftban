@@ -95,6 +95,11 @@ type Verdict struct {
 	// service's success phrase (attacker-chosen usernames appear later in the line), and only
 	// after every failure check of that detector has not matched.
 	Success bool
+
+	// Attempts is N of Dovecot's summary "(auth failed, N attempts ...)" (v1.240 mail3; 1 when
+	// the line has no count); 0 for every other verdict. MailDetector.DovecotCountOnce uses it
+	// to subtract the failures the PAM line already counted for the same IP.
+	Attempts uint16
 }
 
 // messageAfterTag splits a log line at its FIRST ": " into the header/tag and the message:

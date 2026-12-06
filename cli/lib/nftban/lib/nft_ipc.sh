@@ -928,7 +928,7 @@ export -f nft_ipc_delete_port
 
 nftban_ipc_check_or_emergency() {
     # v1.238 (owner 2026-11-24, audit KERNEL_WRITER_AUDIT_d016f838 V3): the marker lives in the
-    # root-only /run/nftban-writers (build/fhs-spec.yaml, tmpfiles.d: d 0700 root root), so the
+    # root-written /run/nftban-writers (build/fhs-spec.yaml, tmpfiles.d: d 2710 root nftban), so the
     # nftban service account controls no part of the path. The old /run/nftban/.emergency_unlock
     # (service-owned directory) no longer enables anything.
     local gate_dir="/run/nftban-writers"
@@ -946,21 +946,22 @@ nftban_ipc_check_or_emergency() {
     fi
 
     # 2. Emergency marker. Decided ONCE from one lstat of each object (stat without -L does not
-    #    follow symlinks): the directory must be root:root 0700 and a real directory, the marker a
+    #    follow symlinks): the directory must be a real directory owned by root, either root:root
+    #    0700 or (fhs-spec v1.240) root:nftban 2710 (setgid, group search only, no write), the marker a
     #    regular file owned by root. Only root can change the contents of such a directory, so
     #    what was observed is what root authorised; nothing re-tests the path afterwards.
     # LC_ALL=C: %F is localised ("regular file" differs under e.g. el_GR), the comparison below is not.
-    dir_st=$(LC_ALL=C stat -c '%u:%g:%a:%F' -- "$gate_dir" 2>/dev/null) || dir_st=""
+    dir_st=$(LC_ALL=C stat -c '%u:%G:%a:%F' -- "$gate_dir" 2>/dev/null) || dir_st=""
     gate_st=$(LC_ALL=C stat -c '%u:%F' -- "$emergency_gate" 2>/dev/null) || gate_st=""
     if [[ -n "$gate_st" ]]; then
-        if [[ "$dir_st" == "0:0:700:directory" ]] \
+        if [[ "$dir_st" == "0:root:700:directory" || "$dir_st" == "0:nftban:2710:directory" ]] \
            && [[ "$gate_st" == "0:regular file" || "$gate_st" == "0:regular empty file" ]]; then
             echo "WARNING: Daemon not running. Using emergency direct access." >&2
             logger -t nftban "EMERGENCY GATE: Direct nft access via $emergency_gate"
             export NFTBAN_EMERGENCY_MODE=1
             return 1
         fi
-        echo "WARNING: ignoring $emergency_gate (dir '$dir_st', marker '$gate_st'): needs a root:root 0700 directory and a regular root-owned file" >&2
+        echo "WARNING: ignoring $emergency_gate (dir '$dir_st', marker '$gate_st'): needs a root:root 0700 or root:nftban 2710 directory and a regular root-owned file" >&2
         logger -t nftban "EMERGENCY GATE IGNORED: $emergency_gate dir=$dir_st marker=$gate_st" 2>/dev/null || true
     fi
 

@@ -614,6 +614,9 @@ nftban_geoban_fetch_bash() {
         echo "# Coverage: IPv4 only (IPv6 not downloaded)"
         cat "$cache_file"
     } > "$tmp_out" && mv -f "$tmp_out" "$output_file" || { rm -f "$tmp_out"; nftban_error "Could not write $output_file"; return 1; }
+    # v1.240: root:nftban 0640 like the other /etc/nftban/*.d files (perms_enforce_etc_files), so
+    # the health check (nftban-health.service, User=nftban) can read the country data.
+    chown root:nftban "$output_file" 2>/dev/null || true; chmod 0640 "$output_file" 2>/dev/null || true
 
     # Create tracking JSON (simple format for bash mode)
     # v1.61.1 TOCTOU fix: atomic write via tmp+mv

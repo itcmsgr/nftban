@@ -27,6 +27,7 @@
 package loginmon
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -58,7 +59,7 @@ const (
 	MailReasonUnreadable   = "unreadable"      // dedicated file the daemon cannot open
 	MailReasonNotCreated   = "not_created"     // dedicated file does not exist yet
 	MailReasonUnsupported  = "unsupported_path"
-	MailReasonConfigFailed = "config_unreadable" // doveconf failed: PAM lines count, summary = 0 (lead 2026-12-06)
+	MailReasonConfigFailed = "config_unreadable" // doveconf failed: PAM lines count, summary = 0 (lead 2026-12-06); Reason is "config_unreadable:<kind>" (doveconfFail*)
 )
 
 // mailCommandTimeout bounds every systemctl / doveconf call of the scan.
@@ -165,12 +166,58 @@ type dovecotLogConfig struct {
 	SyslogFacility string
 }
 
+// Kinds of doveconf failure, appended to MailReasonConfigFailed as "config_unreadable:<kind>"
+// so status can say how doveconf failed (v1.240 mail2). exit_<N> for any other exit code;
+// "failed" when nothing more is known.
+const (
+	doveconfFailTimeout  = "timeout"   // killed by mailCommandTimeout
+	doveconfFailDenied   = "denied"    // doveconf could not read its configuration (EACCES)
+	doveconfFailNotFound = "not_found" // no doveconf on PATH
+	doveconfFailOther    = "failed"
+)
+
+// doveconfError is a doveconf failure with its kind.
+type doveconfError struct {
+	kind string
+	err  error
+}
+
+func (e *doveconfError) Error() string { return e.err.Error() }
+func (e *doveconfError) Unwrap() error { return e.err }
+
+// classifyDoveconfFailure returns the kind of a failed doveconf run: ctxErr is the call's
+// context error after the run, stderr is doveconf's own error output.
+func classifyDoveconfFailure(ctxErr, err error, stderr []byte) string {
+	if errors.Is(ctxErr, context.DeadlineExceeded) {
+		return doveconfFailTimeout
+	}
+	if bytes.Contains(stderr, []byte("Permission denied")) {
+		return doveconfFailDenied
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && ee.ExitCode() >= 0 {
+		return "exit_" + strconv.Itoa(ee.ExitCode())
+	}
+	return doveconfFailOther
+}
+
+// doveconfFailureReason is the MailSource.Reason for a doveconf failure.
+func doveconfFailureReason(err error) string {
+	kind := doveconfFailOther
+	var de *doveconfError
+	if errors.As(err, &de) && de.kind != "" {
+		kind = de.kind
+	}
+	return MailReasonConfigFailed + ":" + kind
+}
+
 // queryDovecotLogConfig runs `doveconf -h log_path` (required), then info_log_path and
-// syslog_facility (empty when a setting is unknown to this Dovecot version).
+// syslog_facility (empty when a setting is unknown to this Dovecot version). A failure is a
+// *doveconfError carrying its kind.
 func queryDovecotLogConfig() (dovecotLogConfig, error) {
 	bin, err := exec.LookPath("doveconf")
 	if err != nil {
-		return dovecotLogConfig{}, fmt.Errorf("doveconf not found: %w", err)
+		return dovecotLogConfig{}, &doveconfError{kind: doveconfFailNotFound, err: fmt.Errorf("doveconf not found: %w", err)}
 	}
 	get := func(name string) (string, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), mailCommandTimeout)
@@ -178,7 +225,12 @@ func queryDovecotLogConfig() (dovecotLogConfig, error) {
 		// #nosec G204 -- doveconf from PATH lookup; the setting names are constants.
 		out, err := procenv.CommandContext(ctx, bin, "-h", name).Output()
 		if err != nil {
-			return "", fmt.Errorf("doveconf -h %s: %w", name, err)
+			var stderr []byte
+			var ee *exec.ExitError
+			if errors.As(err, &ee) {
+				stderr = ee.Stderr
+			}
+			return "", &doveconfError{kind: classifyDoveconfFailure(ctx.Err(), err, stderr), err: fmt.Errorf("doveconf -h %s: %w", name, err)}
 		}
 		return strings.TrimSpace(string(out)), nil
 	}
@@ -204,7 +256,7 @@ func decideDovecotSource(c dovecotLogConfig, cfgErr error, open func(string) err
 		// Lead decision 2026-12-06 (owner §7): nftband does not know that it reads Dovecot's
 		// summary, so the PAM line counts each failure (+15) and the summary is a 0-point
 		// detection. The journal is still read (PAM lines, and the summary if it is there).
-		return MailSource{Source: MailSourceJournal, State: MailStateActive, Reason: MailReasonConfigFailed}, detector.DovecotScorePamNotSummary
+		return MailSource{Source: MailSourceJournal, State: MailStateActive, Reason: doveconfFailureReason(cfgErr)}, detector.DovecotScorePamNotSummary
 	}
 	s, pamOnly := decideDovecotSourceFromConfig(c, open)
 	if pamOnly {
@@ -368,6 +420,9 @@ func (m *Module) scanMailSources(ctx context.Context) {
 			m.startWatcherOnce(ctx, "dovecot", detector.SourceDovecotFile, s.File)
 		}
 		m.registry.SetDovecotScoring(scoring)
+		if scoring == detector.DovecotScorePamNotSummary && m.registry.DovecotSummaryReceived() {
+			scoring = detector.DovecotScoreSummary // v1.240 mail3: a received summary decided
+		}
 		s.Running = dvRun
 		m.logMailDecision("dovecot", s, dovecotScoringDetail(scoring, err))
 		m.recordMailSource("dovecot", s)
@@ -399,6 +454,15 @@ func (m *Module) logMailDecision(svc string, s MailSource, detail string) {
 	}
 	log.Printf("[LOGINMON] %s: running=%s source=%s file=%s state=%s reason=%s%s",
 		svc, s.Running, s.Source, s.File, s.State, s.Reason, detail)
+}
+
+// dovecotSummaryReceived logs the moment Dovecot scoring moves from the PAM line to Dovecot's
+// own summary while Dovecot's settings cannot be read (v1.240 mail3, owner option (b)): the
+// summary v, with confirmed provenance and a valid peer, was received. It runs once per
+// change (DovecotCountOnce reports switched only on the change).
+func (m *Module) dovecotSummaryReceived(v detector.Verdict) {
+	log.Printf("[LOGINMON] dovecot: scoring=summary from now on: Dovecot's own failure summary was received with confirmed provenance (rip=%s, %d attempts, +%d points after the failures PAM already counted for that IP); PAM dovecot:auth = 0 points (Dovecot settings still unreadable)",
+		v.IP, v.Attempts, v.ScoreDelta)
 }
 
 // dovecotScoringDetail is the Dovecot part of the decision line.

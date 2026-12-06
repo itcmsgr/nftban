@@ -67,6 +67,10 @@ product	cli/lib/nftban/cli/cmd_search.sh	ba9fbd28d233bd53	1	head	C	n/a	UNVERIFIE
 product	cli/lib/nftban/cli/cmd_search.sh	c454a3e181fe2877	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_search.sh	d695792f5a94536f	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_search.sh	d9dd4c86032892f3	1	head	C	n/a	UNVERIFIED	-
+product	cli/lib/nftban/cli/cmd_setup.sh	649001df242ef0f8	1	head	E	n/a	UNVERIFIED	fn=nftban_cmd_setup; needs a producer-size probe on a representative host
+product	cli/lib/nftban/cli/cmd_setup.sh	761487d53b249e32	1	grep-q	E	n/a	UNVERIFIED	fn=nftban_cmd_setup; needs a producer-size probe on a representative host
+product	cli/lib/nftban/cli/cmd_setup.sh	98706701350c70b4	1	grep-q	E	n/a	UNVERIFIED	fn=nftban_cmd_setup; needs a producer-size probe on a representative host
+product	cli/lib/nftban/cli/cmd_setup.sh	9a796493b097fdd4	1	grep-q	E	n/a	UNVERIFIED	fn=nftban_cmd_setup; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_status.sh	525ccd7a059ff104	1	grep-q	A	n/a	UNVERIFIED	fn=_nftban_prefetch_unit_states; security_or_count_surface=YES; MEASURED 65024 (~1600 set elements); 20/20 fail at 205291B
 product	cli/lib/nftban/cli/cmd_status.sh	759920c145a68a79	1	grep-q	A	n/a	UNVERIFIED	fn=_nftban_prefetch_unit_states; security_or_count_surface=YES; MEASURED 65024 (~1600 set elements); 20/20 fail at 205291B
 product	cli/lib/nftban/cli/cmd_status.sh	9584e0826e93c6be	1	grep-q	A	n/a	UNVERIFIED	fn=_nftban_prefetch_unit_states; security_or_count_surface=YES; MEASURED 65024 (~1600 set elements); 20/20 fail at 205291B
@@ -95,6 +99,7 @@ product	cli/lib/nftban/exporters/nftban_unified_exporter_export.sh	1af6c1db6f1c8
 product	cli/lib/nftban/exporters/nftban_unified_exporter_export.sh	380ff8e74e2e0380	1	grep-q	UNCLASSIFIED	n/a	UNVERIFIED	-
 product	cli/lib/nftban/exporters/nftban_unified_exporter_export.sh	6e150cba461b4f66	1	awk-exit	UNCLASSIFIED	n/a	UNVERIFIED	-
 product	cli/lib/nftban/exporters/nftban_unified_exporter_export.sh	d93d8dd3d15e52f3	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
+product	cli/lib/nftban/helpers/autoheal.sh	d16ef8a23d9b13a7	1	grep-q	E	n/a	UNVERIFIED	fn=(file scope); needs a producer-size probe on a representative host
 product	cli/lib/nftban/lib/nft_probe.sh	323ad0874e5c301a	1	grep-q	E	n/a	UNVERIFIED	fn=nftban_nft_probe_redact; needs a producer-size probe on a representative host; REMEDIATED v1.233.1 (in-shell [[ =~ ]], no pipe); MEASURED ~200 KiB listing: pre-fix 18/18 wrong verdicts (MALFORMED_OUTPUT / ABSENT), post-fix 45/0 x3 (typed_nft_probe arm P)
 product	cli/lib/nftban/lib/nft_probe.sh	88294984ad502035	1	grep-q	E	n/a	UNVERIFIED	fn=nftban_nft_probe_redact; needs a producer-size probe on a representative host; REMEDIATED v1.233.1 (in-shell [[ =~ ]], no pipe); MEASURED ~200 KiB listing: pre-fix 18/18 wrong verdicts (MALFORMED_OUTPUT / ABSENT), post-fix 45/0 x3 (typed_nft_probe arm P)
 product	cli/lib/nftban/lib/nft_probe.sh	a3a9c5b0b5bec270	1	grep-q	E	n/a	UNVERIFIED	fn=nftban_nft_probe_redact; needs a producer-size probe on a representative host; REMEDIATED v1.233.1 (in-shell [[ =~ ]], no pipe); MEASURED ~200 KiB listing: pre-fix 18/18 wrong verdicts (MALFORMED_OUTPUT / ABSENT), post-fix 45/0 x3 (typed_nft_probe arm P)

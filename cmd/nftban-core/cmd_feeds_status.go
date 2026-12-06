@@ -491,7 +491,9 @@ func printFeedsStatus(rep feedsStatusReport, all bool) {
 			fmt.Println("                           (from the snapshot time: refreshed without a refresh record)")
 		}
 		if v.ProviderGeneratedAt != "" {
-			fmt.Printf("  Provider generated at:   %s (provider time)\n", v.ProviderGeneratedAt)
+			// v1.240: the provider's own date for this list, next to OUR last download time. An
+			// old date or a short list is the provider's state, not a refresh failure.
+			fmt.Printf("  Provider list date:      %s (the provider's own date for this list; our download time is the line above)\n", v.ProviderGeneratedAt)
 		}
 		if v.LastAttempt != nil {
 			res := "succeeded"

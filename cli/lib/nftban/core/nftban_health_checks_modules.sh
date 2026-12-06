@@ -249,38 +249,30 @@ nftban_health_check_geoban() {
     local status=$HEALTH_OK
     local geoban_issues=()
 
-    # Check for country blocking configurations
-    local geoban_dir="${NFTBAN_DATA_DIR}/geoban"
-    local blocked_count=0
+    # v1.240 (BUG-GEOBAN-HEALTH-FOLLOWS-GEOIP-DB-NOT-COUNTRY-FILES): the selected countries are
+    # the files the daemon loads, ${NFTBAN_CONFIG_DIR}/geoban.d/50-ban-<CC>.conf. This check
+    # used to count "MODE=...block" lines in ${NFTBAN_DATA_DIR}/geoban/*.conf, which no writer
+    # produces, so it never saw a configured country; and it judged GeoBan by the GeoIP lookup
+    # database, which GeoBan blocking does not use (the GeoIP check reports that database).
+    local geoban_dir="${NFTBAN_CONFIG_DIR:-/etc/nftban}/geoban.d"
+    local file cc
 
-    if [[ -d "$geoban_dir" ]]; then
-        # Count blocked countries
+    if [[ -d "$geoban_dir" && ! ( -r "$geoban_dir" && -x "$geoban_dir" ) ]]; then
+        geoban_issues+=("GeoBan country files not checked: $geoban_dir is not readable by $(id -un 2>/dev/null || echo this user) (FHS spec: root:nftban 0750; fix: nftban permissions enforce)")
+        status=$HEALTH_WARNING
+    elif [[ -d "$geoban_dir" ]]; then
         shopt -s nullglob 2>/dev/null || true
-        for file in "$geoban_dir"/*.conf; do
-            if [[ -f "$file" ]] && grep -q "^MODE=.*block" "$file" 2>/dev/null; then
-                # v1.19.20 FIX
-                ((blocked_count++)) || true
+        for file in "$geoban_dir"/50-ban-*.conf; do
+            cc="${file##*/50-ban-}"; cc="${cc%.conf}"
+            if [[ ! -r "$file" ]]; then
+                geoban_issues+=("$cc IPv4: country file unreadable ($file)")
+                status=$HEALTH_WARNING
+            elif ! grep -qE '^[[:space:]]*[0-9A-Fa-f:.]+(/[0-9]+)?([[:space:]]|$)' "$file" 2>/dev/null; then
+                geoban_issues+=("$cc IPv4: country file has no prefix ($file); fix: nftban geoip refresh")
+                status=$HEALTH_WARNING
             fi
         done
         shopt -u nullglob 2>/dev/null || true
-    fi
-
-    # GeoBan is optional - not having it configured is fine
-    if [[ $blocked_count -gt 0 ]]; then
-        # If GeoBan is configured, verify GeoIP database is available
-        local nftban_core="${NFTBAN_LIB_DIR}/bin/nftban-core"
-        [[ ! -x "$nftban_core" ]] && nftban_core=$(command -v nftban-core 2>/dev/null || echo "")
-
-        if [[ -n "$nftban_core" ]] && [[ -x "$nftban_core" ]]; then
-            if ! "$nftban_core" geoip status >/dev/null 2>&1; then
-                geoban_issues+=("GeoBan has $blocked_count countries configured but GeoIP database is missing")
-                geoban_issues+=("FIX: Run 'nftban geoip update' to download the database")
-                status=$HEALTH_WARNING
-            fi
-        else
-            geoban_issues+=("GeoBan has $blocked_count countries configured but nftban-core is missing")
-            status=$HEALTH_WARNING
-        fi
     fi
 
     # Store results

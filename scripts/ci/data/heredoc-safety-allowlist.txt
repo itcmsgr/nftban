@@ -49,7 +49,7 @@ cli/lib/nftban/cli/cmd_connector.sh:133:generated-header timestamp $(date -Iseco
 cli/lib/nftban/cli/cmd_firewall_logs.sh:106:generated-header timestamp $(date -Iseconds) in firewall-logs config comment
 cli/lib/nftban/cli/cmd_firewall_logs.sh:134:generated-header timestamp $(date -Iseconds) in firewall-logs include comment
 cli/lib/nftban/cli/cmd_system.sh:167:generated-header timestamp $(date -Iseconds) in system file comment
-cli/lib/nftban/cli/cmd_update.sh:2408:generated-header timestamp $(date) in update file comment
+cli/lib/nftban/cli/cmd_update.sh:2412:generated-header timestamp $(date) in update file comment
 cli/lib/nftban/cli/cmd_zabbix.sh:431:generated-header timestamp $(date) in zabbix agent config comment
 cli/lib/nftban/cli/cmd_zabbix.sh:438:generated-header timestamp $(date) in zabbix agent config comment
 cli/lib/nftban/core/nftban_feeds.sh:1204:generated-header timestamp $(date) in feed-sync file comment
@@ -65,8 +65,8 @@ cli/lib/nftban/helpers/suricata_effective_config.sh:155:generated-header timesta
 cli/lib/nftban/helpers/suricata_effective_config.sh:398:generated-header timestamp $(date -Iseconds) in suricata effective config comment
 cli/lib/nftban/lib/nftban_metrics_helpers.sh:297:generated-header timestamp $(date -Iseconds) in metrics file comment
 # UNESCAPED_ARITH_IN_UNQUOTED_HEREDOC — computed values (opener line)
-cli/lib/nftban/core/nftban_botscan_adaptive.sh:212:runstate JSON value budget_hit_total computed with $(( )) at write time
-cli/lib/nftban/core/nftban_rbl.sh:1939:rbl counters file value total_checks computed with $(( )) at write time
+cli/lib/nftban/core/nftban_botscan_adaptive.sh:240:runstate JSON value budget_hit_total computed with $(( )) at write time
+cli/lib/nftban/core/nftban_rbl.sh:1919:rbl counters file value total_checks computed with $(( )) at write time
 cli/lib/nftban/exporters/nftban_exporter_json_compat.sh:473:exporter JSON value geoban_database_age_seconds computed with $(( )) at write time
 # UNESCAPED_CMD_SUBST_IN_UNQUOTED_HEREDOC — top level, outside a function (opener line)
 cli/sbin/nftban:75:permission-denied text shows $(whoami) / $(id -u) / $(id -Gn) of the caller at run time
