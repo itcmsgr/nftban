@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-07-13"
-# meta:description="Locks OPEN_SCOPE_RBL_PROVIDER_REGISTRY slice 2 — READ-ONLY inspection surfaces. Proves nftban rbl providers list (23 rows, ID/Zone/Type/State + effective count + no-curation note), validate (no registry ⇒ legacy authoritative 23; invalid registry ⇒ non-zero + legacy-authoritative message), explain <id> (full typed record; unknown id errors), and test (RFC5782 reachability classification into the current result vocabulary + truthful coverage render + OK/DEGRADED verdict) — with dig STUBBED so there is no real network. Mutation is DEFERRED: providers enable/disable return a deferred error (rc2) and change nothing. Read-only invariant: the live loader nftban_rbl_load_providers and the legacy rbl list stay 23; rbls.conf/custom.conf are untouched by any providers command. Shell-only; daemon byte-identical; RBL observe-only; no curation/weighting/grouping/default-profile migration."
+# meta:description="Locks OPEN_SCOPE_RBL_PROVIDER_REGISTRY slice 2 — READ-ONLY inspection surfaces. Proves nftban rbl providers list (20 rows since v1.240, ID/Zone/Type/State + effective count + no-curation note), validate (no registry ⇒ legacy authoritative 20; invalid registry ⇒ non-zero + legacy-authoritative message), explain <id> (full typed record; unknown id errors), and test (RFC5782 reachability classification into the current result vocabulary + truthful coverage render + OK/DEGRADED verdict) — with dig STUBBED so there is no real network. Mutation is DEFERRED: providers enable/disable return a deferred error (rc2) and change nothing. Read-only invariant: the live loader nftban_rbl_load_providers and the legacy rbl list stay 20 (the rbls.conf zones); rbls.conf/custom.conf are untouched by any providers command. Shell-only; daemon byte-identical; RBL observe-only; no curation/weighting/grouping/default-profile migration."
 # meta:input="Stubbed dig + repo cmd_rbl.sh/nftban_rbl.sh/nftban_rbl_registry.sh + real rbls.conf"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,grep"
@@ -61,8 +61,8 @@ COMMON='export NFTBAN_RBL_PROVIDERS_FILE="'"$REAL_RBLS"'" NFTBAN_RBL_CUSTOM_FILE
 # A — providers list
 # --------------------------------------------------------------------------
 outA="$( ( eval "$COMMON"; source "$CMD_RBL" 2>/dev/null || true; set +eE; nftban_cmd_rbl_providers list ) 2>&1 )"
-[[ "$(printf '%s\n' "$outA" | grep -cE '[[:space:]]IP_DNSBL[[:space:]]')" -eq 23 ]] && ok "A1 list shows 23 IP_DNSBL rows" || no "A1 list rows ($(printf '%s\n' "$outA" | grep -cE 'IP_DNSBL'))"
-printf '%s\n' "$outA" | grep -q 'Records: 23' && ok "A2 list record count 23" || no "A2 count"
+[[ "$(printf '%s\n' "$outA" | grep -cE '[[:space:]]IP_DNSBL[[:space:]]')" -eq 20 ]] && ok "A1 list shows 20 IP_DNSBL rows" || no "A1 list rows ($(printf '%s\n' "$outA" | grep -cE 'IP_DNSBL'))"
+printf '%s\n' "$outA" | grep -q 'Records: 20' && ok "A2 list record count 20" || no "A2 count"
 # Slice 3C: with no registry present the list reports the LEGACY projection source
 # and that the registry is not authoritative (the pre-3C "module-only / no curation"
 # wording was replaced when the registry became the projection authority).
@@ -73,8 +73,8 @@ printf '%s\n' "$outA" | grep -qi 'legacy rbls.conf projection' && ok "A4 list no
 # B — providers validate (no registry, then invalid registry)
 # --------------------------------------------------------------------------
 outB="$( ( eval "$COMMON"; source "$CMD_RBL" 2>/dev/null || true; set +eE; nftban_cmd_rbl_providers validate; echo "RC=$?" ) 2>&1 )"
-{ printf '%s\n' "$outB" | grep -qi 'No registry data file' && printf '%s\n' "$outB" | grep -q 'authoritative — 23' && printf '%s\n' "$outB" | grep -q 'RC=0'; } \
-  && ok "B1 validate (no registry) → legacy authoritative 23, rc0" || no "B1 validate no-registry ($outB)"
+{ printf '%s\n' "$outB" | grep -qi 'No registry data file' && printf '%s\n' "$outB" | grep -q 'authoritative — 20' && printf '%s\n' "$outB" | grep -q 'RC=0'; } \
+  && ok "B1 validate (no registry) → legacy authoritative 20, rc0" || no "B1 validate no-registry ($outB)"
 outBi="$( ( eval "$COMMON"; RF="$(mktemp)"; printf '[x]\nzone = a.example.net\n[x]\nzone = b.example.net\n' > "$RF"; export NFTBAN_RBL_REGISTRY_FILE="$RF"; source "$CMD_RBL" 2>/dev/null || true; set +eE; nftban_cmd_rbl_providers validate; echo "RC=$?"; rm -f "$RF" ) 2>&1 )"
 { printf '%s\n' "$outBi" | grep -qi 'INVALID' && ! printf '%s\n' "$outBi" | grep -q 'RC=0'; } \
   && ok "B2 validate (invalid registry) → INVALID + non-zero, legacy remains authoritative" || no "B2 validate invalid ($outBi)"
@@ -113,12 +113,12 @@ classify(){ # $1 = canned dig stdout (empty = timeout)
 [[ "$(classify ';; status: REFUSED, id: 1')" == REFUSED ]] && ok "E3 REFUSED → REFUSED" || no "E3 refused"
 [[ "$(classify ';; status: SERVFAIL, id: 1')" == SERVFAIL ]] && ok "E4 SERVFAIL → SERVFAIL" || no "E4 servfail"
 [[ "$(classify '')" == TIMEOUT ]] && ok "E5 empty/no-answer → TIMEOUT (never CLEAN)" || no "E5 timeout"
-# E6: providers test --all with an all-NXDOMAIN dig stub → coverage OK, 23 clean
+# E6: providers test --all with an all-NXDOMAIN dig stub → coverage OK, 20 clean
 outE="$( ( eval "$COMMON"; source "$CMD_RBL" 2>/dev/null || true; set +eE
   eval 'dig(){ printf "%s" ";; status: NXDOMAIN, id: 1"; }'; export -f dig
   nftban_cmd_rbl_providers test --all ) 2>&1 )"
-{ printf '%s\n' "$outE" | grep -q 'Queried:              23' && printf '%s\n' "$outE" | grep -q 'Clean (NXDOMAIN):     23' && printf '%s\n' "$outE" | grep -qi 'Verdict: OK'; } \
-  && ok "E6 test --all coverage render (23 queried, 23 clean, OK)" || no "E6 coverage ($(printf '%s\n' "$outE" | grep -E 'Queried|Clean|Verdict'))"
+{ printf '%s\n' "$outE" | grep -q 'Queried:              20' && printf '%s\n' "$outE" | grep -q 'Clean (NXDOMAIN):     20' && printf '%s\n' "$outE" | grep -qi 'Verdict: OK'; } \
+  && ok "E6 test --all coverage render (20 queried, 20 clean, OK)" || no "E6 coverage ($(printf '%s\n' "$outE" | grep -E 'Queried|Clean|Verdict'))"
 
 # --------------------------------------------------------------------------
 # F — READ-ONLY invariant: live loader + legacy list unchanged; configs untouched
@@ -128,8 +128,8 @@ outF="$( ( eval "$COMMON"; source "$CMD_RBL" 2>/dev/null || true; set +eE
   legc="$(nftban_rbl_load_providers | grep -c .)"
   listc="$(nftban_cmd_rbl_list 2>/dev/null | grep -oiE 'Total: *[0-9]+' | grep -oE '[0-9]+' | head -1)"
   echo "LEG=$legc LIST=$listc" ) 2>&1 )"
-{ printf '%s\n' "$outF" | grep -q 'LEG=23' && printf '%s\n' "$outF" | grep -q 'LIST=23'; } \
-  && ok "F1 live loader + legacy 'rbl list' still 23 (unchanged)" || no "F1 live path changed ($outF)"
+{ printf '%s\n' "$outF" | grep -q 'LEG=20' && printf '%s\n' "$outF" | grep -q 'LIST=20'; } \
+  && ok "F1 live loader + legacy 'rbl list' still 20 (the rbls.conf zones)" || no "F1 live path changed ($outF)"
 POST_RBLS="$(sha256sum "$REAL_RBLS" | awk '{print $1}')"
 [[ "$PRE_RBLS" == "$POST_RBLS" ]] && ok "F2 rbls.conf byte-identical after providers commands" || no "F2 rbls.conf changed"
 

@@ -1728,7 +1728,7 @@ _nftban_rbl_providers_help() {
 Usage: nftban rbl providers <subcommand>
 
   list                 Typed provider table (ID · Zone · Type · State · Class) + counts
-  projection           Effective projection: source · hash · class counts · diff vs legacy 23
+  projection           Effective projection: source · hash · class counts · diff vs legacy rbls.conf
   validate             Validate the registry data file (if any); report errors
   test [<id>|--all]    Live RFC5782 reachability probe from this host's resolver
                        (read-only; classifies each zone; changes NO state)
@@ -1771,7 +1771,7 @@ _nftban_rbl_providers_list() {
             "$(nftban_rbl_registry_class conditional|grep -c .)" "$(nftban_rbl_registry_class excluded|grep -c .)" \
             "$(nftban_rbl_registry_class retired|grep -c .)"
         printf 'Effective queried (voting) set = curated registry projection. See '\''providers projection'\''.\n'
-        printf 'rbls.conf retained as rollback carrier (RBL_PROJECTION_AUTHORITY=LEGACY restores 23 zones).\n'
+        printf 'rbls.conf retained as rollback carrier (RBL_PROJECTION_AUTHORITY=LEGACY queries its zones).\n'
     else
         printf 'Registry not authoritative — legacy rbls.conf projection (%s zones) in effect.\n' \
             "$(nftban_rbl_load_providers 2>/dev/null | grep -c .)"
