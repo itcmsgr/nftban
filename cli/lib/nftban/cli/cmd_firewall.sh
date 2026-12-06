@@ -875,6 +875,30 @@ nftban_cmd_firewall() {
     # when not in an SSH session / on opt-out. shellcheck source=/dev/null
     source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/ssh_admin_port_guard.sh" 2>/dev/null || true
 
+    # v1.240 (CLI audit 2026-12-06, BUG-CLI-HELP-NOT-INERT-RESIDUAL-AT-V1235-1): a help flag
+    # after a guarded verb prints that verb's help BEFORE the bypass/authority/commit-confirm/
+    # forward guards. `firewall reset|restore|takeover --help` ran the kernel forward-chain
+    # preflight and exited 1; `firewall restore csf --help` re-armed csf; `whitelist-session
+    # remove --help` checked write authority. Nothing below runs on a help request.
+    local _fw_ha
+    for _fw_ha in "${@:2}"; do
+        case "$_fw_ha" in
+            --) break ;;
+            -h|--help)
+                case "$subcommand" in
+                    reset)             show_reset_help; return 0 ;;
+                    restore)           show_restore_help; return 0 ;;
+                    record)            show_record_help; return 0 ;;
+                    takeover)          firewall_takeover --help; return 0 ;;
+                    render-boot)       _firewall_render_boot --help; return 0 ;;
+                    whitelist-session) firewall_whitelist_session --help; return 0 ;;
+                    init|rebuild|confirm|rollback) show_firewall_help; return 0 ;;
+                esac
+                break
+                ;;
+        esac
+    done
+
     case "$subcommand" in
         help|-h|--help)
             show_firewall_help
