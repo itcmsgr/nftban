@@ -126,8 +126,17 @@ _nftban_resolve_build_date() {
     fi
     printf ''
 }
-NFTBAN_BUILD_DATE="$(_nftban_resolve_build_date)"
-readonly NFTBAN_BUILD_DATE
+# v1.240 BUG-VERSION-BUILD-DATE-RPM-QUERY-DENIED-UNDER-NNP-INITRC: resolved only when shown
+# (nftban version), never at source time. Every script that sources this file used to run
+# `rpm -q` — under a NoNewPrivileges unit SELinux denies that transition (one AVC per run).
+# A caller-set NFTBAN_BUILD_DATE is kept as given.
+nftban_build_date() {
+    if [[ -n "${NFTBAN_BUILD_DATE:-}" ]]; then
+        printf '%s' "$NFTBAN_BUILD_DATE"
+    else
+        _nftban_resolve_build_date
+    fi
+}
 
 # Component versions (kept in sync with main version)
 # V127 UX-1 item 1.3: GUI/API component slots are NOT shipped in v1.127+ —
@@ -143,7 +152,7 @@ readonly NFTBAN_MIN_NFT_VERSION="0.9.3"
 
 # Export all version variables (required for subshells/child processes)
 export NFTBAN_VERSION NFTBAN_VERSION_MAJOR NFTBAN_VERSION_MINOR NFTBAN_VERSION_PATCH
-export NFTBAN_VERSION_NAME NFTBAN_VERSION_DATE NFTBAN_BUILD_DATE
+export NFTBAN_VERSION_NAME NFTBAN_VERSION_DATE
 export NFTBAN_CLI_VERSION NFTBAN_CORE_VERSION
 export NFTBAN_MIN_BASH_VERSION NFTBAN_MIN_NFT_VERSION
 
@@ -233,7 +242,9 @@ Release Date:   ${NFTBAN_VERSION_DATE}
 EOF
     # Build Date: render ONLY when authoritative build metadata exists; omit the
     # field entirely otherwise (no "unknown", no invented timestamp).
-    [[ -n "${NFTBAN_BUILD_DATE}" ]] && printf 'Build Date:     %s\n' "${NFTBAN_BUILD_DATE}"
+    local _build_date
+    _build_date=$(nftban_build_date)
+    [[ -n "${_build_date}" ]] && printf 'Build Date:     %s\n' "${_build_date}"
     cat <<EOF
 
 Components:
