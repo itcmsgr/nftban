@@ -53,6 +53,25 @@ func TestBotscanConsumerStatus_SurfacesBrokenHandoff(t *testing.T) {
 	}
 }
 
+// v1.240 (fleet audit): nftband writes the status as root, nftban-health.service reads it
+// as the nftban account. The file must be readable by a non-owner, or the timer reports
+// handoff=UNKNOWN on every host.
+func TestBotscanConsumerStatus_ReadableByHealthServiceAccount(t *testing.T) {
+	bdir := filepath.Join(t.TempDir(), "botguard")
+	if err := os.MkdirAll(bdir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	m := &Module{config: &Config{BatchSignalFile: filepath.Join(bdir, "batch_signals.jsonl")}}
+	m.writeBotscanConsumerStatus()
+	fi, err := os.Stat(filepath.Join(bdir, "botscan_consumer_status.json"))
+	if err != nil {
+		t.Fatalf("consumer status not written: %v", err)
+	}
+	if got := fi.Mode().Perm(); got&0o004 == 0 || got&0o022 != 0 {
+		t.Fatalf("consumer status mode = %o, want other-readable and not group/other-writable (0644)", got)
+	}
+}
+
 func TestBotscanEvidence_SurvivesConsume(t *testing.T) {
 	dir := t.TempDir()
 	bdir := filepath.Join(dir, "botguard")
