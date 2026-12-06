@@ -52,11 +52,14 @@ for f in "$ST" "$HM"; do
 done
 
 # --- P2 coverage degradation is still reported (not suppressed) --------------
-for f in "$ST" "$HM"; do
-    has "$f" 'COVERAGE DEGRADED' \
-      && ok "P2 $(basename "$f"): degraded coverage is still surfaced" \
-      || no "P2 $(basename "$f"): degradation was suppressed instead of reworded"
-done
+# v1.240 (owner 2026-12-06): `nftban status` words it plainly ("Scan coverage ... Partial");
+# `nftban health` keeps the technical verdict.
+has "$HM" 'COVERAGE DEGRADED' \
+  && ok "P2 $(basename "$HM"): degraded coverage is still surfaced" \
+  || no "P2 $(basename "$HM"): degradation was suppressed instead of reworded"
+has "$ST" 'Partial — some log sources were not scanned' \
+  && ok "P2 $(basename "$ST"): degraded coverage is still surfaced (plain words)" \
+  || no "P2 $(basename "$ST"): degradation was suppressed instead of reworded"
 
 # --- P3 enforcement is reported from DURABLE EVIDENCE ------------------------
 for f in "$ST" "$HM"; do
@@ -66,13 +69,16 @@ for f in "$ST" "$HM"; do
 done
 
 # --- P4 absent evidence is UNPROVEN, never 'proven absent' -------------------
-for f in "$ST" "$HM"; do
-    has "$f" 'enforcement UNPROVEN' \
-      && ok "P4 $(basename "$f"): absent evidence -> UNPROVEN" \
-      || no "P4 $(basename "$f"): absent evidence not reported as UNPROVEN"
-done
-has "$ST" 'not the same as proven absent' \
-  && ok "P4b status states ABSENCE OF EVIDENCE != EVIDENCE OF ABSENCE" \
+has "$HM" 'enforcement UNPROVEN' \
+  && ok "P4 $(basename "$HM"): absent evidence -> UNPROVEN" \
+  || no "P4 $(basename "$HM"): absent evidence not reported as UNPROVEN"
+# v1.240 (owner 2026-12-06): `nftban status` shows ban evidence only when the action mode
+# bans, as "None recorded" (a record count, never "not enforcing").
+has "$ST" 'None recorded — normal when no attack has needed a ban' \
+  && ok "P4 $(basename "$ST"): absent evidence -> 'None recorded' (not an enforcement claim)" \
+  || no "P4 $(basename "$ST"): absent evidence not reported as none recorded"
+has "$HM" 'not the same as proven absent' \
+  && ok "P4b health states ABSENCE OF EVIDENCE != EVIDENCE OF ABSENCE" \
   || no "P4b the distinction is not stated to the operator"
 
 # --- P5 the enforcement-BACKED branch is untouched ---------------------------

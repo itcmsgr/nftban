@@ -257,6 +257,30 @@ _unit_is_active() {
     [[ "${_UNIT_STATE[$unit]:-inactive}" == "active" ]]
 }
 
+# v1.240 plain status rows. Seconds since boot, read as the banner and the exporters read
+# it (/proc/uptime, integer part). NFTBAN_STATUS_PROC_UPTIME is a test seam only (fixture
+# file in the same format). Prints nothing when unreadable: the caller then makes no
+# before/after-boot statement.
+_status_uptime_seconds() {
+    local _f="${NFTBAN_STATUS_PROC_UPTIME:-/proc/uptime}" _u=""
+    [[ -r "$_f" ]] || return 0
+    _u=$(awk '{print int($1)}' "$_f" 2>/dev/null) || _u=""
+    [[ "$_u" =~ ^[0-9]+$ ]] && printf '%s' "$_u"
+    return 0
+}
+
+# Human age for an operator: 52s / 12m 52s / 3h 4m / 2d 5h.
+_status_age_human() {
+    local s="${1:-0}"
+    [[ "$s" =~ ^[0-9]+$ ]] || { printf 'unknown'; return 0; }
+    if [[ "$s" -lt 60 ]]; then printf '%ss' "$s"
+    elif [[ "$s" -lt 3600 ]]; then printf '%sm %ss' "$(( s / 60 ))" "$(( s % 60 ))"
+    elif [[ "$s" -lt 86400 ]]; then printf '%sh %sm' "$(( s / 3600 ))" "$(( s % 3600 / 60 ))"
+    else printf '%sd %sh' "$(( s / 86400 ))" "$(( s % 86400 / 3600 ))"
+    fi
+    return 0
+}
+
 _nftban_protection_state_validator() {
     # v1.84: Go validator is the sole authority for protection state.
     # Returns: PROTECTED | DEGRADED[:reason] | DOWN
@@ -395,6 +419,93 @@ _nftban_sum_or_unknown() {
         t=$((t + v))
     done
     echo "$t"
+}
+
+# v1.240 (srv4 review F4): entries of campaign_prefix_ipv4 (BotScan HTTP campaign, own drop
+# rule on tcp 80/443). Prints the count, or NOTHING when the set cannot be counted: the set
+# exists only on hosts where the campaign was set up, and the four blacklist sets already
+# carry the "kernel unreadable" verdict, so an absent campaign set must not turn the total
+# into UNKNOWN. Shared by the text and the JSON surface.
+_status_campaign_entries() {
+    local c=""
+    declare -f nftban_nft_count_set >/dev/null 2>&1 || return 0
+    c=$(nftban_nft_count_set ip nftban campaign_prefix_ipv4 2>/dev/null) || c=""
+    [[ "$c" =~ ^[0-9]+$ ]] && printf '%s' "$c"
+    return 0
+}
+
+# v1.240 (srv4 review F3): ADDRESSES covered by one interval set, from `nft -j list set`.
+# An element is an address (1), a prefix (2^(bits-len)) or a range (last-first+1); a timed
+# element wraps it as {"elem":{"val":...}}. nft keeps an interval set free of overlaps, so the
+# sum is the exact number of distinct addresses in that set. IPv6 prefixes/ranges other
+# than a single address are not summed (UNKNOWN), so no rounded float is ever reported.
+# Prints an integer or UNKNOWN.
+_status_set_addresses() {
+    local fam="$1" set="$2" raw="" n=""
+    command -v jq >/dev/null 2>&1 || { printf 'UNKNOWN'; return 0; }
+    raw=$(nft -j list set "$fam" nftban "$set" 2>/dev/null) || raw=""
+    [[ -n "$raw" ]] || { printf 'UNKNOWN'; return 0; }
+    n=$(jq -r --arg fam "$fam" '
+        def ip4: split(".") | map(tonumber) | .[0]*16777216 + .[1]*65536 + .[2]*256 + .[3];
+        [ .nftables[] | select(type == "object" and has("set")) | (.set.elem // [])[] ]
+        | map(if type == "object" and has("elem") then .elem.val else . end)
+        | map(if type == "string" then 1
+              elif type == "object" and has("prefix") then
+                  (if $fam == "ip" then pow(2; 32 - .prefix.len)
+                   elif .prefix.len == 128 then 1 else null end)
+              elif type == "object" and has("range") then
+                  (if $fam == "ip" then ((.range[1] | ip4) - (.range[0] | ip4) + 1) else null end)
+              else null end)
+        | if any(. == null) then "UNKNOWN" else ((add // 0) | floor | tostring) end' <<<"$raw" 2>/dev/null) || n=""
+    [[ "$n" =~ ^[0-9]+$ ]] && { printf '%s' "$n"; return 0; }
+    printf 'UNKNOWN'
+}
+
+# Addresses in the two feed sets (blacklist_ipv4 + blacklist_ipv6), or UNKNOWN.
+_status_feed_addresses() {
+    _nftban_sum_or_unknown "$(_status_set_addresses ip blacklist_ipv4)" "$(_status_set_addresses ip6 blacklist_ipv6)"
+}
+
+# v1.240 (srv4 review F2): events in bans.log during the LAST 24 HOURS. A record starts
+# DATE|TIME (local time, internal/banlog/banlog.go and core/nftban_login_alert.sh), so the
+# window is compared as "YYYY-MM-DD HH:MM:SS". The old readers compared whole days (text:
+# up to 48 h) or an EPOCH against a date string (JSON: every line ever). Read-only: no
+# cache file is written. Prints a count, 0 when there is no ban log, UNKNOWN when unreadable.
+# Args: BANNED | UNBANNED
+_status_ban_log_count_24h() {
+    local kind="${1:-BANNED}" log="${NFTBAN_LOG_DIR:-/var/log/nftban}/bans.log" since="" c=""
+    [[ -e "$log" ]] || { printf '0'; return 0; }
+    [[ -r "$log" ]] || { printf 'UNKNOWN'; return 0; }
+    since=$(date -d '24 hours ago' '+%Y-%m-%d %H:%M:%S' 2>/dev/null) || since=""
+    [[ -n "$since" ]] || { printf 'UNKNOWN'; return 0; }
+    c=$(awk -F'|' -v since="$since" -v kind="$kind" \
+        '($1 " " $2) >= since && $6 == kind {n++} END {print n+0}' "$log" 2>/dev/null) || c=""
+    [[ "$c" =~ ^[0-9]+$ ]] && { printf '%s' "$c"; return 0; }
+    printf 'UNKNOWN'
+}
+
+# v1.240 (srv4 review F5): is LoginMon enabled, decided the way nftband decides it
+# (internal/loginmon: default Enabled=true, types.go; files in loginmonConfigFiles order,
+# module.go; the LAST definition of LOGIN_ENABLED wins; enabled only for the value "true"
+# after trimming quotes, module.go parseShellConfig). rc 0 = enabled, rc 1 = disabled.
+_status_loginmon_config_enabled() {
+    local cfg="${NFTBAN_CONFIG_DIR:-/etc/nftban}" val="true" f v
+    for f in "$cfg/conf.d/login/main.conf" "$cfg/conf.d/login/scorer.conf" \
+             "$cfg/conf.d/login/main.conf.local" "$cfg/conf.d/login/scorer.conf.local" \
+             "$cfg/nftban.conf.local"; do
+        [[ -r "$f" ]] || continue
+        v=$(awk -F= '
+            { line = $0; sub(/^[ \t]+/, "", line); sub(/[ \t\r]+$/, "", line) }
+            line == "" || substr(line, 1, 1) == "#" { next }
+            { k = substr(line, 1, index(line, "=") - 1); gsub(/[ \t]/, "", k) }
+            k == "LOGIN_ENABLED" && index(line, "=") > 0 {
+                val = substr(line, index(line, "=") + 1)
+                sub(/^[ \t]+/, "", val); sub(/[ \t]+$/, "", val)
+                gsub(/^["\047]+|["\047]+$/, "", val); last = val; seen = 1 }
+            END { if (seen) print "v:" last }' "$f" 2>/dev/null) || v=""
+        [[ "$v" == v:* ]] && val="${v#v:}"
+    done
+    [[ "$val" == "true" ]]
 }
 
 _nftban_count_rules() {
@@ -629,25 +740,34 @@ _status_install_txn_summary() {
         _state=$(nftban_install_state_field "$_f" "INSTALL_STATE") || _state=""
         _ts=$(nftban_install_state_field "$_f" "INSTALL_TIMESTAMP") || _ts=""
     fi
+    # v1.240 (owner 2026-12-06): plain words, minute precision in UTC. The machine class
+    # (COMMITTED ...) and the full timestamp stay in --json (_status_json_install_transaction).
+    # The installer writes INSTALL_TIMESTAMP as RFC3339 UTC (internal/installer/state/file.go).
+    local _when=""
+    if [[ "${_ts:-}" =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})T([0-9]{2}:[0-9]{2}).*Z$ ]]; then
+        _when="${BASH_REMATCH[1]} ${BASH_REMATCH[2]} UTC"
+    elif [[ -n "${_ts:-}" ]]; then
+        _when="$_ts"
+    fi
     case "$_class" in
         COMMITTED)
-            if [[ -n "${_ts:-}" ]]; then
-                printf 'COMMITTED (recorded %s)' "$_ts"
+            if [[ -n "$_when" ]]; then
+                printf 'Completed successfully · %s' "$_when"
             else
-                printf 'COMMITTED'
+                printf 'Completed successfully'
             fi
             ;;
         NOT_COMMITTED)
-            printf '%s — NOT COMMITTED (see below)' "${_state:-UNKNOWN}"
+            printf 'Did not complete — stopped at %s (details below)' "${_state:-UNKNOWN}"
             ;;
         CONTRADICTORY)
-            printf '%s — CONTRADICTORY, NOT COMMITTED (see below)' "${_state:-UNKNOWN}"
+            printf 'Unclear — the install record contradicts itself (%s; details below)' "${_state:-UNKNOWN}"
             ;;
         INDETERMINATE)
-            printf 'INDETERMINATE — no readable install state (see below)'
+            printf 'Unknown — no readable install record (details below)'
             ;;
         *)
-            printf 'UNKNOWN — install-state authority unavailable (see below)'
+            printf 'Unknown — the install-state check is unavailable (details below)'
             ;;
     esac
 }
@@ -876,8 +996,26 @@ _status_section_system() {
         [[ "$_rr" != "$runtime_raw" ]] && _rt="$_rt ($_rr)"
         local _pc="${pkg_line%%|*}" _rest="${pkg_line#*|}"
         local _pd="${_rest%%|*}" _prc="${_rest#*|}"
-        printf "  %-20s %s\n" "Firewall runtime...." "$_rt"
-        printf "  %-20s %s\n" "Installation........" "$_pc — $_pd"
+        # v1.240 (owner 2026-12-06): each state is followed by what it means in plain words.
+        # PROTECTED is the validator's verdict, and the validator checks the daemon
+        # (VAL-SERVICE-001) and timers itself (see _nftban_protection_state_validator).
+        local _rt_plain _pc_plain
+        case "${runtime_raw%%:*}" in
+            PROTECTED) _rt_plain="$_rt — rules loaded, nftband active" ;;
+            DEGRADED)  _rt_plain="$_rt — protection is reduced (check: nftban health check)" ;;
+            *)         _rt_plain="$_rt — this host is not protected (check: nftban health check)" ;;
+        esac
+        case "$_pc" in
+            CONSISTENT)
+                if [[ "$_pd" =~ installed\ files\ ([^ ]+)$ ]]; then
+                    _pc_plain="CONSISTENT — package and installed files match (${BASH_REMATCH[1]})"
+                else
+                    _pc_plain="CONSISTENT — package and installed files match"
+                fi ;;
+            *) _pc_plain="$_pc — $_pd" ;;
+        esac
+        printf "  %-20s %s\n" "Firewall............" "$_rt_plain"
+        printf "  %-20s %s\n" "Installed version..." "$_pc_plain"
         [[ "$_pc" == "INCOMPLETE" && "$_prc" != "-" ]] && printf "  %-20s %s\n" "" "Recovery: $_prc"
     fi
     # v1.230.0 P0-D3/D4: the headline above reports ENFORCEMENT (PROTECTED /
@@ -886,7 +1024,7 @@ _status_section_system() {
     # correctly while its last upgrade never committed. ⛔ PROTECTED IS NEVER
     # PRINTED WITHOUT THE TRANSACTION LINE BESIDE IT, so this line is
     # unconditional; the detail block below appears only when it is not COMMITTED.
-    printf "  %-20s %s\n" "Install txn........." "$(_status_install_txn_summary)"
+    printf "  %-20s %s\n" "Last install/upgrade" "$(_status_install_txn_summary)"
 
     # v1.66.0: Config divergence hint
     local _divergence
@@ -951,14 +1089,30 @@ _status_section_firewall() {
     local _auto_total _manual_total kernel_total
     _auto_total=$(_nftban_sum_or_unknown "$kernel_v4_auto" "$kernel_v6_auto")
     _manual_total=$(_nftban_sum_or_unknown "$kernel_v4_manual" "$kernel_v6_manual")
-    kernel_total=$(_nftban_sum_or_unknown "$kernel_v4_auto" "$kernel_v6_auto" "$kernel_v4_manual" "$kernel_v6_manual")
+    # v1.240 (srv4 review F4): campaign_prefix_ipv4 has its own drop rule (BotScan HTTP
+    # campaign, /24 on tcp 80/443) and was left out of the total. Counted when the set exists.
+    local _campaign
+    _campaign=$(_status_campaign_entries)
+    kernel_total=$(_nftban_sum_or_unknown "$kernel_v4_auto" "$kernel_v6_auto" "$kernel_v4_manual" "$kernel_v6_manual" "${_campaign:-0}")
     # ban_count stays the headline-authority count so existing quick-commands
     # gating on it works unchanged.
     local ban_count=$kernel_total
 
-    printf "  %-20s %s\n" "Banned IPs.........." "$kernel_total"
-    printf "  %-20s %s\n" "  Automatic (feeds)." "$_auto_total"
-    printf "  %-20s %s\n" "  Manual (admin)...." "$_manual_total"
+    # v1.240 (srv4 review F3/F4): these are SET ENTRIES. nft merges adjacent addresses
+    # of an interval set into one prefix or range entry, so entries != addresses. The feed
+    # sets also get their address count (exact: one interval set never overlaps itself).
+    local _feed_addr _auto_val="$_auto_total"
+    _feed_addr=$(_status_feed_addresses)
+    [[ "$_auto_total" =~ ^[0-9]+$ ]] && _auto_val="$_auto_total entries"
+    [[ "$_feed_addr" =~ ^[0-9]+$ ]] && _auto_val="$_auto_val · $_feed_addr addresses"
+    local _total_val="$kernel_total"
+    [[ "$kernel_total" =~ ^[0-9]+$ ]] && _total_val="$kernel_total set entries (a prefix or range counts once)"
+    printf "  %-20s %s\n" "Ban entries........." "$_total_val"
+    printf "  %-20s %s\n" "  Automatic (feeds)." "$_auto_val"
+    # v1.240 (owner 2026-12-06): blacklist_manual_* holds admin bans AND module bans (BotScan
+    # bans land here, see the BotScan rows), so it is not labelled as the admin's alone.
+    printf "  %-20s %s\n" "  Local ban set....." "$_manual_total entries — admin and module bans"
+    [[ -n "$_campaign" ]] && printf "  %-20s %s\n" "  Campaign /24s....." "$_campaign entries — BotScan HTTP campaign, ports 80/443 only"
     printf "  %-20s %s\n" "  Total kernel......" "$kernel_total"
 
     if declare -f nftban_stats_count_active_bans >/dev/null 2>&1; then
@@ -1402,21 +1556,15 @@ _status_section_protection() {
     # Login Monitor (v1.52.0: runs inside nftband as loginmon module)
     # v1.56.0 FIX: Check both LOGIN_ENABLED (Go daemon config) and
     #   NFTBAN_LOGIN_ALERT_ENABLED (bash alert config) — `nftban login enable` writes LOGIN_ENABLED
+    # v1.240 (srv4 review F5): ONE reader, the one nftband uses (_status_loginmon_config_enabled:
+    # absent LOGIN_ENABLED = enabled). The text and --json now agree; the old reader treated an
+    # absent key as disabled and fell back to the shell login_alert key nftband never reads.
     local login_mon_status="DISABLED"
-    if _unit_is_active nftband.service; then
-        local _lm_en="false"
-        # Check Go daemon loginmon config (LOGIN_ENABLED — written by `nftban login enable`)
-        local _lm_go_conf="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d/login/main.conf"
-        [[ -f "${_lm_go_conf}.local" ]] && _lm_en=$(grep -m1 '^LOGIN_ENABLED=' "${_lm_go_conf}.local" 2>/dev/null | cut -d'"' -f2 || echo "false")
-        [[ "$_lm_en" != "true" ]] && [[ -f "$_lm_go_conf" ]] && _lm_en=$(grep -m1 '^LOGIN_ENABLED=' "$_lm_go_conf" 2>/dev/null | cut -d'"' -f2 || echo "false")
-        # Fallback: check bash alert config (NFTBAN_LOGIN_ALERT_ENABLED)
-        if [[ "$_lm_en" != "true" ]]; then
-            local _lm_alert_conf="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d/login_alert.conf"
-            [[ -f "${_lm_alert_conf}.local" ]] && _lm_en=$(grep -m1 '^NFTBAN_LOGIN_ALERT_ENABLED=' "${_lm_alert_conf}.local" 2>/dev/null | cut -d'"' -f2 || echo "false")
-            [[ "$_lm_en" != "true" ]] && [[ -f "$_lm_alert_conf" ]] && _lm_en=$(grep -m1 '^NFTBAN_LOGIN_ALERT_ENABLED=' "$_lm_alert_conf" 2>/dev/null | cut -d'"' -f2 || echo "false") || true
-        fi
-        if [[ "$_lm_en" == "true" ]]; then
+    if _status_loginmon_config_enabled; then
+        if _unit_is_active nftband.service; then
             login_mon_status="ACTIVE (nftband loginmon)"
+        else
+            login_mon_status="ENABLED — not running: nftband is not active (fix: systemctl start nftband)"
         fi
     fi
     printf "  %-20s %s\n" "Login Monitor......." "$login_mon_status"
@@ -1608,11 +1756,19 @@ _status_section_protection() {
     # nowhere an operator scanning this list would see it.
     #   THE NAME AN OPERATOR TYPES MUST BE THE NAME THE REPORT PRINTS.
     # Label kept at exactly 20 chars so column alignment is unchanged.
-    printf "  %-20s %s\n" "BotGuard (HTTP Grd)." "$botguard_status"
+    # v1.240 (owner 2026-12-06): plain words. The label is the name the operator types; the
+    # value says ON/OFF and what the module does. botguard_status keeps the measured state.
+    local _bg_plain
+    case "$botguard_status" in
+        DISABLED) _bg_plain="OFF — live HTTP request protection is disabled" ;;
+        ACTIVE*)  _bg_plain="ON — live HTTP request protection · ${v4_suspects} IPv4 + ${v6_suspects} IPv6 addresses currently marked suspect" ;;
+        *)        _bg_plain="ON — but its suspect lists could not be read (fix: systemctl restart nftband)" ;;
+    esac
+    printf "  %-20s %s\n" "BotGuard............" "$_bg_plain"
 
     # HTTP Exploit Scanner (BotScan) — periodic access-log exploit scanner (v1.218.11 operator-truth).
     # INDEPENDENT of BotGuard: BotScan can enforce bans via blacklist_manual_* even when BotGuard is OFF.
-    local botscan_status="DISABLED" botscan_enabled="false" botscan_mode="both"
+    local botscan_enabled="false" botscan_mode="both"
     if [[ -f "${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d/botscan/main.conf" ]]; then
         # shellcheck source=/dev/null
         source "${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d/botscan/main.conf" || true
@@ -1639,97 +1795,127 @@ _status_section_protection() {
     [[ -n "$_bs_r" ]] || _bs_m="UNKNOWN"
     botscan_mode="$_bs_m"
     [[ "$_bs_st" == "invalid" ]] && botscan_mode="$_bs_v"
-    if [[ "$botscan_enabled" == "true" ]]; then
-        local botscan_timer="stopped"
-        systemctl is-active nftban-botscan.timer &>/dev/null && botscan_timer="active"
-        # v1.219.0 action-mode honesty: alert = detect-only (no ban); ban == both (enforce).
-        local _bs_mode_note=""
+    # v1.240 (owner 2026-12-06, srv4 output: "I understand nothing from this"): the BotScan rows
+    # are written in plain words, one fact per row. The previous single row mixed the scheduler
+    # (timer), the action mode, the last scan's coverage, an enforcement-evidence verdict and
+    # three counters, and printed the health token twice. Now:
+    #   header        ON/OFF · what BotScan does when it detects something · timer (scheduling only)
+    #   Action        the action mode in words, raw value kept as (action=<mode>)
+    #   Current boot  only when the last recorded scan is older than this boot
+    #   Last recorded scan  when, and how long it took
+    #   Scan coverage ONE description of that scan's result; the raw health token once, in [ ]
+    #   Bans recorded only when the action mode bans (never next to alert mode)
+    #   Details       the command with the full picture
+    # The run-state counters (bans_emitted_total, signals_emitted_total, budget_hit_total) are NOT
+    # shown here: bans_emitted is incremented for every ban DECISION, including alert-mode
+    # "would ban" records (core/nftban_botscan.sh nftban_botscan_analyze), and accumulated over
+    # every recorded scan (core/nftban_botscan_adaptive.sh nftban_botscan_record_runstate), so
+    # "bans N" was neither "bans" nor recent. --json and `nftban health` keep the raw states.
+    if [[ "$botscan_enabled" != "true" ]]; then
+        printf "  %-20s %s\n" "BotScan............." "OFF — periodic web access-log scanning is disabled"
+    else
+        local botscan_timer="stopped" _bs_tw="Timer stopped"
+        if systemctl is-active nftban-botscan.timer &>/dev/null; then
+            botscan_timer="active"; _bs_tw="Timer active"
+        fi
+        local _bs_aw="" _bs_al="" _bs_bans=0
         case "$_bs_m" in
-            alert) _bs_mode_note=" — DETECT-ONLY, does not ban" ;;
-            ban|both) _bs_mode_note=" — enforces via blacklist_manual" ;;
-            invalid) _bs_mode_note=" — CONFIG ERROR: invalid BOTSCAN_ACTION_MODE in ${_bs_src} (accepted: alert, ban, both); does NOT ban" ;;
-            paused) _bs_mode_note=" — ENFORCEMENT PAUSED: the scanner cannot read ${_bs_src} (check its permissions); existing bans remain active" ;;
-            *) _bs_mode_note=" — action mode UNKNOWN (lib/module_authority.sh not loadable)" ;;
+            alert)
+                _bs_aw="Alerts only"
+                _bs_al="Alerts only — BotScan records detections and is not set to ban (action=alert)" ;;
+            ban|both)
+                _bs_aw="Bans"; _bs_bans=1
+                _bs_al="Bans — BotScan bans the source address of each detection (action=${botscan_mode})" ;;
+            invalid)
+                _bs_aw="CONFIG ERROR"
+                _bs_al="CONFIG ERROR: invalid BOTSCAN_ACTION_MODE in ${_bs_src} (action=${botscan_mode}; accepted: alert, ban, both) — BotScan does NOT ban until this is fixed" ;;
+            paused)
+                _bs_aw="Bans paused"
+                _bs_al="ENFORCEMENT PAUSED — the scanner cannot read ${_bs_src} (check its permissions); BotScan does not ban; existing bans remain active" ;;
+            *)
+                _bs_aw="Action unknown"
+                _bs_al="UNKNOWN — the action mode could not be read (lib/module_authority.sh not loadable)" ;;
         esac
-        botscan_status="ENABLED (action=${botscan_mode}${_bs_mode_note}, timer ${botscan_timer})"
-        # v1.219.0 operator-truth: a scanner that is enabled but BLIND/DEGRADED is not enforcing.
-        # Cheap read only — runstate.json (health_state / last cycle), NEVER an access-log content scan.
+        printf "  %-20s %s\n" "BotScan............." "ON · ${_bs_aw} · ${_bs_tw}"
+        printf "  %-20s %s\n" "  Action............" "$_bs_al"
+
         local _bs_rs="${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/runstate.json"
-        if [[ -r "$_bs_rs" ]] && command -v jq &>/dev/null; then
-            local _bs_hs _bs_ls _bs_bud _bs_bans _bs_uips _bs_line=""
-            # v1.235 (BUG-STATUS-ABORTS-ON-DAMAGED-BOTSCAN-RUNSTATE): this used to read
-            # `< <(jq ...)`. jq exits non-zero on a truncated/partial runstate.json,
-            # errexit killed the process substitution and the ERR trap aborted the whole
-            # status (measured lab3 v1.234.0, RC smoke R1: "ERROR: Script failed",
-            # cmd_status.sh _status_section_protection). Read it with a guard; an
-            # unreadable run-state is SHOWN as such, never silently skipped.
-            _bs_line=$(jq -r '"\(.health_state//"UNKNOWN")|\(.last_run_ts//0)|\(.budget_hit_total//0)|\(.bans_emitted_total//0)|\(.unique_ips_flagged_last//0)"' "$_bs_rs" 2>/dev/null) || _bs_line=""
-            if [[ -z "$_bs_line" ]]; then
-                botscan_status="${botscan_status} · run-state UNREADABLE (${_bs_rs}: not valid JSON) — coverage UNKNOWN"
+        local _bs_line="" _bs_hs="" _bs_ts="" _bs_dur="" _bs_fs="" _bs_fd=""
+        if [[ ! -e "$_bs_rs" ]]; then
+            if [[ "$botscan_timer" == "active" ]]; then
+                printf "  %-20s %s\n" "  Last recorded scan" "None yet — the first scan runs when the timer fires"
+            else
+                printf "  %-20s %s\n" "  Last recorded scan" "None — the timer is stopped, so no scan is scheduled (see: nftban timers)"
             fi
-            IFS='|' read -r _bs_hs _bs_ls _bs_bud _bs_bans _bs_uips <<<"${_bs_line:-UNREADABLE||||}"
-            # v1.229.10 — a degraded health state describes SCAN COVERAGE. It is not
-            # an observation of enforcement, and this line used to convert it into one:
-            # it printed "NOT currently enforcing" purely because health_state matched
-            # DEGRADED_*, without consulting anything that speaks to enforcement.
-            #
-            # On srv3 (2026-08-25) that was measurably false. The scanner was budget-hit
-            # and reported DEGRADED_BUDGET_HIT — while it was actively banning an
-            # xmlrpc.php flood. The kernel held three of the flooding sources in
-            # ip nftban blacklist_manual_ipv4, and the daemon's durable side-record
-            # carried 1,241 ban records. The report told the operator the control was
-            # blind at the exact moment it was working. (Addresses deliberately not
-            # reproduced here: shipped files must carry no real IPs — the evidence
-            # lives in the private register.)
-            #
-            #   "NOT ENFORCING" IS AN ENFORCEMENT CLAIM.
-            #   IT MUST BE BACKED BY ENFORCEMENT EVIDENCE, NOT BY A COVERAGE VERDICT.
-            #
-            #   DEGRADED COVERAGE != ABSENT ENFORCEMENT.
-            #   ABSENCE OF EVIDENCE != EVIDENCE OF ABSENCE.
-            #
-            # Authority direction is one-way: durable ban evidence informs the report.
-            # The report never reinterprets proven enforcement as absent.
-            if [[ "$_bs_hs" == DEGRADED_* || "$_bs_hs" == NO_INPUT_* ]]; then
-                # botscan_ban_evidence.jsonl is the daemon's DURABLE per-ban side-record
-                # (internal/botguard/botscan_truth.go) — written precisely so that ban
-                # truth survives batch-signal consumption. Presence of records is
-                # positive proof this scanner has enforced.
-                local _bs_ev="${NFTBAN_DATA_DIR:-/var/lib/nftban}/botguard/botscan_ban_evidence.jsonl"
-                local _bs_enf="UNPROVEN"
-                if [[ -s "$_bs_ev" ]]; then
-                    _bs_enf="PROVEN"
-                fi
-                if [[ "$_bs_enf" == "PROVEN" ]]; then
-                    botscan_status="ENABLED · ${_bs_hs} — COVERAGE DEGRADED (some sources not scanned this cycle); enforcement PROVEN by durable ban evidence, action=${botscan_mode}, timer ${botscan_timer}"
-                else
-                    botscan_status="ENABLED · ${_bs_hs} — COVERAGE DEGRADED (some sources not scanned this cycle); enforcement UNPROVEN (no ban evidence recorded — not the same as proven absent), action=${botscan_mode}, timer ${botscan_timer}"
-                fi
-            fi
-        fi
-    fi
-    # v1.229.10 — same: the command is `nftban botscan ...`. An operator on a host
-    # under attack read this list and reported "i dont see botscan", because the
-    # token only appeared in the explanatory note underneath the row.
-    printf "  %-20s %s\n" "BotScan (HTTP Scan)." "$botscan_status"
-    if [[ "$botscan_enabled" == "true" && -r "${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/runstate.json" ]] && command -v jq &>/dev/null; then
-        local _r="${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/runstate.json"
-        # v1.235: one guarded read (six bare jq reads used to abort status on a
-        # damaged run-state: an empty last_run_ts made "$(( now - ))" a syntax
-        # error under errexit). A non-numeric timestamp shows "?", not a number.
-        local _rl="" _r_ts _r_dur _r_bans _r_sig _r_bud _r_hs _r_age="?"
-        _rl=$(jq -r '[(.last_run_ts//0), (.last_duration_sec//0), (.bans_emitted_total//0), (.signals_emitted_total//0), (.budget_hit_total//0), (.health_state//"UNKNOWN")] | map(tostring) | join("|")' "$_r" 2>/dev/null) || _rl=""
-        if [[ -n "$_rl" ]]; then
-            IFS='|' read -r _r_ts _r_dur _r_bans _r_sig _r_bud _r_hs <<<"$_rl"
-            [[ "$_r_ts" =~ ^[0-9]+$ ]] && _r_age=$(( $(date +%s) - _r_ts ))
-            printf "      last scan %ss ago · %ss · bans %s · signals %s · budget-hits %s · %s\n" \
-                "$_r_age" "$_r_dur" "$_r_bans" "$_r_sig" "$_r_bud" "$_r_hs"
+        elif [[ ! -r "$_bs_rs" ]] || ! command -v jq &>/dev/null; then
+            printf "  %-20s %s\n" "  Last recorded scan" "UNKNOWN — run-state UNREADABLE (${_bs_rs}: no read access or jq missing)"
         else
-            printf "      last scan: UNKNOWN (run-state unreadable)\n"
+            # v1.235 (BUG-STATUS-ABORTS-ON-DAMAGED-BOTSCAN-RUNSTATE): one guarded read; a
+            # damaged run-state is SHOWN as such, never aborts status, never skipped.
+            _bs_line=$(jq -r '[(.health_state//"UNKNOWN"), (.last_run_ts//0), (.last_duration_sec//0), (.vhosts_scanned//0), (.vhosts_deferred//0)] | map(tostring) | join("|")' "$_bs_rs" 2>/dev/null) || _bs_line=""
+            if [[ -z "$_bs_line" ]]; then
+                printf "  %-20s %s\n" "  Last recorded scan" "UNKNOWN — run-state UNREADABLE (${_bs_rs}: not valid JSON); scan coverage is unknown"
+            else
+                IFS='|' read -r _bs_hs _bs_ts _bs_dur _bs_fs _bs_fd <<<"$_bs_line"
+                local _bs_now _bs_age="" _bs_up="" _bs_before_boot=0 _bs_when=""
+                _bs_now=$(date +%s)
+                if [[ "$_bs_ts" =~ ^[0-9]+$ ]] && [[ "$_bs_ts" -gt 0 ]]; then
+                    _bs_age=$(( _bs_now - _bs_ts ))
+                    [[ "$_bs_age" -lt 0 ]] && _bs_age=0
+                    # Boot time = now - /proc/uptime, as the exporters and the banner read it.
+                    _bs_up=$(_status_uptime_seconds)
+                    if [[ "$_bs_up" =~ ^[0-9]+$ ]] && [[ "$_bs_ts" -lt $(( _bs_now - _bs_up )) ]]; then
+                        _bs_before_boot=1
+                    fi
+                fi
+                [[ "$_bs_dur" =~ ^[0-9]+$ ]] || _bs_dur="?"
+                if [[ -z "$_bs_age" ]]; then
+                    _bs_when="UNKNOWN — the run-state carries no scan time"
+                elif [[ "$_bs_before_boot" -eq 1 ]]; then
+                    if [[ "$botscan_timer" == "active" ]]; then
+                        printf "  %-20s %s\n" "  Current boot......" "Awaiting first recorded scan"
+                    else
+                        printf "  %-20s %s\n" "  Current boot......" "No scan this boot — the timer is stopped (see: nftban timers)"
+                    fi
+                    _bs_when="Before reboot · $(_status_age_human "$_bs_age") ago · duration ${_bs_dur}s"
+                else
+                    _bs_when="$(_status_age_human "$_bs_age") ago · duration ${_bs_dur}s"
+                fi
+                printf "  %-20s %s\n" "  Last recorded scan" "$_bs_when"
+                [[ "$_bs_fs" =~ ^[0-9]+$ ]] || _bs_fs=0
+                [[ "$_bs_fd" =~ ^[0-9]+$ ]] || _bs_fd=0
+                local _bs_files="" _bs_cov=""
+                [[ $(( _bs_fs + _bs_fd )) -gt 0 ]] && _bs_files="read ${_bs_fs} of $(( _bs_fs + _bs_fd )) log file(s); "
+                case "$_bs_hs" in
+                    OK_SCANNED_NO_BOTS)    _bs_cov="Full — ${_bs_files}nothing suspicious found" ;;
+                    OK_SCANNED_BOTS_FOUND) _bs_cov="Full — ${_bs_files}detections recorded (see: nftban botscan status)" ;;
+                    OK_NO_NEW_INPUT)       _bs_cov="Full — no new web requests since the scan before it" ;;
+                    DEGRADED_BUDGET_HIT)   _bs_cov="Partial — that scan reached its time limit; ${_bs_files}the next scan starts with the files not read" ;;
+                    DEGRADED_*)            _bs_cov="Partial — some log sources were not scanned in that run" ;;
+                    NO_INPUT_*)            _bs_cov="None — no readable web access log was found in that run" ;;
+                    ERROR_*)               _bs_cov="Unknown — that scan failed before it finished (see: nftban botscan logs)" ;;
+                    DISABLED_BY_CONFIG)    _bs_cov="None — BotScan was disabled when that run was recorded" ;;
+                    *)                     _bs_cov="Unknown — the scan result was not recorded" ;;
+                esac
+                printf "  %-20s %s\n" "  Scan coverage....." "${_bs_cov} [${_bs_hs:-UNKNOWN}]"
+            fi
         fi
+        # Ban evidence is shown ONLY when the action mode bans (owner rule: never next to alert).
+        # botscan_ban_evidence.jsonl is the daemon's durable per-ban record
+        # (internal/botguard/botscan_truth.go): present = BotScan bans reached the daemon.
+        # Absent = none recorded; v1.229.10: absence of evidence is not evidence of absence, so
+        # the row says "none recorded", never "not enforcing".
+        if [[ "$_bs_bans" -eq 1 ]]; then
+            local _bs_ev="${NFTBAN_DATA_DIR:-/var/lib/nftban}/botguard/botscan_ban_evidence.jsonl"
+            if [[ -s "$_bs_ev" ]]; then
+                printf "  %-20s %s\n" "  Bans recorded....." "Yes — BotScan bans are on record"
+            else
+                printf "  %-20s %s\n" "  Bans recorded....." "None recorded — normal when no attack has needed a ban"
+            fi
+        fi
+        printf "  %-20s %s\n" "  Details..........." "nftban botscan status"
     fi
-    echo "    (HTTP Guard = BotGuard, live request-time guard; HTTP Exploit Scan = BotScan, periodic"
-    echo "     access-log scanner — can ban via the manual blacklist. BotGuard disabled != BotScan disabled.)"
+    # end of the BotScan rows (two modules: BotGuard disabled != BotScan disabled)
 
     # Tunnel Suspicion (v1.30.0)
     local tunnel_status="DISABLED"
@@ -2155,24 +2341,11 @@ _status_section_activity() {
     echo "RECENT ACTIVITY"
     echo "───────────────────────────────────────────────────────────────"
 
-    # Count bans in last 24 hours from bans.log (consistent with nftban stats)
-    local bans_24h="0"
-    local unbans_24h="0"
-    local ban_log="${NFTBAN_LOG_DIR}/bans.log"
-    local since_date
-    local until_date
-    since_date=$(date -d '24 hours ago' +%Y-%m-%d)
-    until_date=$(date +%Y-%m-%d)
-
-    if [[ -r "$ban_log" ]]; then
-        # Use awk to count bans in last 24 hours (same logic as nftban_stats_count_bans)
-        bans_24h=$(awk -F'|' -v since="$since_date" -v until="$until_date" \
-            '$1 >= since && $1 <= until && $6 == "BANNED" {count++} END {print count+0}' \
-            "$ban_log" 2>/dev/null) || bans_24h=0
-        unbans_24h=$(awk -F'|' -v since="$since_date" -v until="$until_date" \
-            '$1 >= since && $1 <= until && $6 == "UNBANNED" {count++} END {print count+0}' \
-            "$ban_log" 2>/dev/null) || unbans_24h=0
-    fi
+    # v1.240 (srv4 review F2): a real 24-hour window (date AND time), shared with --json.
+    # The day-granular compare used here before counted from yesterday 00:00 (up to 48 h).
+    local bans_24h unbans_24h
+    bans_24h=$(_status_ban_log_count_24h BANNED)
+    unbans_24h=$(_status_ban_log_count_24h UNBANNED)
 
     printf "  %-20s %s\n" "Bans (24h).........." "$bans_24h"
     printf "  %-20s %s\n" "Unbans (24h)........" "$unbans_24h"
@@ -2550,7 +2723,10 @@ output_json() {
     local kernel_automatic kernel_manual kernel_count
     kernel_automatic=$(_nftban_sum_or_unknown "$jk_v4_auto" "$jk_v6_auto")
     kernel_manual=$(_nftban_sum_or_unknown "$jk_v4_manual" "$jk_v6_manual")
-    kernel_count=$(_nftban_sum_or_unknown "$jk_v4_auto" "$jk_v6_auto" "$jk_v4_manual" "$jk_v6_manual")
+    # v1.240 (srv4 review F4): the campaign set has a drop rule; it is part of the total.
+    local jk_campaign
+    jk_campaign=$(_status_campaign_entries)
+    kernel_count=$(_nftban_sum_or_unknown "$jk_v4_auto" "$jk_v6_auto" "$jk_v4_manual" "$jk_v6_manual" "${jk_campaign:-0}")
     # null, not 0: a JSON consumer must be able to tell "no bans" from
     # "the kernel could not be read". Emitting 0 for an unreadable set would
     # report an unprotected-looking host as a measured empty one.
@@ -2590,6 +2766,7 @@ output_json() {
     echo "      \"kernel_total\": $_jt,"
     echo "      \"kernel_automatic\": $_ja,"
     echo "      \"kernel_manual\": $_jm,"
+    echo "      \"kernel_campaign\": ${jk_campaign:-null},"
     echo "      \"kernel_elements\": $_jt,"
     echo "      \"cache_count\": $cache_count,"
     echo "      \"source_index_count\": $source_index_count"
@@ -2616,20 +2793,23 @@ output_json() {
     [[ "$_jw" =~ ^[0-9]+$ ]] || _jw=null
     echo "    \"whitelist_ips\": $_jw,"
 
-    # feed_ips: Count of IPs from threat feeds (part of unified blacklist in v0.7.3)
-    # NOTE: In v0.7.3, feeds are loaded into unified blacklist, can't distinguish
-    # Return 0 or query feed config files for count
-    echo "    \"feed_ips\": 0,"
+    # feed_ips: distinct ADDRESSES in the kernel feed sets (blacklist_ipv4 + blacklist_ipv6).
+    # v1.240 (srv4 review F3): this was a hard-coded 0. null = could not be established.
+    local _jf
+    _jf=$(_status_feed_addresses)
+    [[ "$_jf" =~ ^[0-9]+$ ]] || _jf=null
+    echo "    \"feed_ips\": $_jf,"
 
     # M81-5/M81-6: renamed from threats_blocked_24h to enforcement_events_24h.
     # "threats blocked" is a banned interpretation per vocabulary.
     # This counter represents enforcement events (bans issued), not threats mitigated.
-    local enforcement_24h=0
-    if command -v nftban_stats_count_bans >/dev/null 2>&1; then
-        local since
-        since=$(($(date +%s) - 86400))
-        enforcement_24h=$(nftban_stats_count_bans "$since" 2>/dev/null || echo 0)
-    fi
+    # v1.240 (srv4 review F2): an epoch was passed to nftban_stats_count_bans, which compares
+    # it as a DATE STRING ("2026-..." >= "1796..." is always true), so every line of bans.log
+    # was counted (srv4: 110,569 vs 248 in the last 24 h), and each call wrote a new cache
+    # file. Now the shared read-only 24-hour reader; null when bans.log is unreadable.
+    local enforcement_24h
+    enforcement_24h=$(_status_ban_log_count_24h BANNED)
+    [[ "$enforcement_24h" =~ ^[0-9]+$ ]] || enforcement_24h=null
     echo "    \"enforcement_events_24h\": $enforcement_24h"
     echo "  },"
 
@@ -2867,8 +3047,10 @@ output_json() {
     echo "    \"suricata\": {\"enabled\": $suricata_enabled, \"banning\": $suricata_banning},"
 
     # Login monitoring (nftband loginmon module, replaces deprecated login-monitor service)
+    # v1.240 (srv4 review F5): the same reader as the text row (nftband's rule: absent
+    # LOGIN_ENABLED = enabled). The old test was a loginmon.pid file that nothing writes.
     local loginmon_enabled=false
-    [[ -f "${NFTBAN_RUN_DIR:-/run/nftban}/loginmon.pid" ]] && loginmon_enabled=true
+    _status_loginmon_config_enabled && loginmon_enabled=true
     echo "    \"login_monitor\": {\"enabled\": $loginmon_enabled},"
 
     # GeoIP (database) - use nftban-core for accurate detection
@@ -3107,6 +3289,27 @@ DESCRIPTION:
     • Protection modules (DDoS, port-scan, Cloudflare, feeds)
     • Health check summary
     • Recent activity statistics
+
+READING THE OUTPUT (plain words):
+  Firewall              PROTECTED = rules loaded, nftband active. DEGRADED or DOWN:
+                        run 'nftban health check'.
+  Installed version     CONSISTENT = the package and the installed files match.
+  Last install/upgrade  "Completed successfully" with the time in UTC; anything else
+                        prints the details and the recovery step below it.
+  Ban entries           Kernel set ENTRIES. A prefix or a range of addresses counts
+                        once, so entries are fewer than addresses. The feed row
+                        also shows the number of addresses.
+  Local ban set         Admin bans AND module bans (BotScan and others write here).
+  Campaign /24s         BotScan HTTP campaign prefixes (ports 80/443 only).
+  Bans (24h)            bans.log records of the last 24 hours (date and time).
+  BotGuard              Live per-request HTTP guard. OFF is a valid choice.
+  BotScan               Periodic web access-log scanner, separate from BotGuard.
+                        "Alerts only" = records detections, is not set to ban.
+                        "Timer active" = scans are scheduled; the result is on
+                        "Scan coverage". "Awaiting first recorded scan" after a
+                        reboot is normal until the timer runs.
+                        Counters and full detail: 'nftban botscan status'.
+  --json keeps the machine states (COMMITTED, health_state tokens, timestamps).
 
 SUBCOMMANDS:
   pending, queue  Show pending/queued daemon operations

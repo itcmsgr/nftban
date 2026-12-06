@@ -111,7 +111,8 @@ run_arm(){
     SCAN=$(env -u BOTSCAN_ACTION_MODE PATH="$W/bin:$PATH" timeout 180 bash "$W/scan.sh" "$LIB" "$sb" 2>&1)
     BANS=$(cat "$sb/ban_calls" 2>/dev/null || true)
     local _st; _st=$(cli "$sb" cli/cmd_status.sh "_status_section_protection false")
-    STATUS_ROW=$(grep -m1 'BotScan (HTTP Scan)' <<<"$_st" || true)
+    # v1.240 plain-status: BotScan is a block of rows (header ... Details), not one row.
+    STATUS_ROW=$(sed -n '/^  BotScan\.\.\./,/^    Details\.\.\./p' <<<"$_st")
     STATS=$(cli "$sb" cli/cmd_botscan.sh "_nftban_botscan_stats_json false")
     CONFIG=$(cli "$sb" cli/cmd_botscan.sh "_nftban_botscan_cmd_config false")
     HEALTH=$(NFTBAN_CONFIG_DIR="$sb/etc" NFTBAN_DATA_DIR="$sb/data" HS_TIMER=active hs_call _nftban_health_render_botscan 2>&1)

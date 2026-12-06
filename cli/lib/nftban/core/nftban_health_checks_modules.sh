@@ -1239,7 +1239,7 @@ _nftban_health_render_botscan() {
         NFTBAN_HEALTH_INCOMPLETE="${NFTBAN_HEALTH_INCOMPLETE:+${NFTBAN_HEALTH_INCOMPLETE} }botscan"
         printf "  %-11s  %s\n" "State:" "UNKNOWN (fact collection failed: ${_NFTBAN_BOTSCAN_FACTS_ERR})"
         printf "  %-11s  enabled=? · action=? · timer=?\n" "Config:"
-        printf "  %-11s  health_state=? · last_scan=? · bans_emitted=? · spool=?\n" "Runtime:"
+        printf "  %-11s  health_state=? · last_scan=? · spool=?\n" "Runtime:"
         printf "  %-11s  %s\n" "Handoff:" "handoff=?"
         printf "  %-11s  %s\n" "Health:" "EVALUATION INCOMPLETE — BotScan was not evaluated; the Overall verdict does not cover it"
         return 0
@@ -1368,7 +1368,13 @@ _nftban_health_render_botscan() {
     esac
     printf "  %-11s  %s\n" "State:" "$verdict"
     printf "  %-11s  enabled=%s · action=%s (%s) · timer=%s\n" "Config:" "$enabled" "$mode" "$mode_note" "$timer"
-    printf "  %-11s  health_state=%s · last_scan=%s · bans_emitted=%s · spool=%s\n" "Runtime:" "$hs" "${last:+${last} ago}" "$bans" "$spool"
+    # v1.240 (srv4 review F6): bans_emitted_total is a LIFETIME total of ban decisions over every
+    # recorded scan (alert-mode "would ban" records included), so it no longer sits on the
+    # last-scan row, and it is not shown at all next to a mode that does not ban.
+    printf "  %-11s  health_state=%s · last_scan=%s · spool=%s\n" "Runtime:" "$hs" "${last:+${last} ago}" "$spool"
+    case "$mode" in
+        ban|both) printf "  %-11s  ban decisions=%s (all recorded scans; detail: nftban botscan status)\n" "Lifetime:" "$bans" ;;
+    esac
     printf "  %-11s  %s\n" "Handoff:" "$handoff_line"
     echo "  (BotGuard disabled does NOT disable BotScan — they are independent. HTTP Guard = BotGuard.)"
 }
