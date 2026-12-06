@@ -2098,6 +2098,44 @@ _nftban_portscan_agg_ts_epoch() {
     return 0
 }
 
+# _nftban_portscan_agg_ts_epochs <ts>... -> sets the array _PS_AGG_EPOCHS, one entry per argument
+# in order: the value _nftban_portscan_agg_ts_epoch gives for it (epoch, or empty when unreadable).
+# v1.240 (PERF-PORTSCAN-AGGREGATE-PER-EVENT-WHITELIST-AND-DATE): ONE `date -f -` process for the
+# whole batch instead of one `date -d` per event (14 s at the 10000-event cap). `date -f` prints
+# nothing for an unreadable line, so a fixed marker line ("@0.5" -> "0 500000000") follows every
+# record: a readable record prints "<epoch> 000000000" (records carry no fraction, ts=[0-9T:+-]+)
+# before its marker, an unreadable one prints only the marker. Anything else (no date, a different
+# shape) -> the per-record reader for every entry, so the result is never different, only slower.
+_nftban_portscan_agg_ts_epochs() {
+    _PS_AGG_EPOCHS=()
+    (( $# > 0 )) || return 0
+    local -a out=()
+    local t e k=0 n ok=true mark="0 500000000"
+    mapfile -t out < <(for t in "$@"; do
+        [[ -n "$t" ]] && printf '%s\n' "$t"
+        printf '@0.5\n'
+    done | { date -f - '+%s %N' 2>/dev/null || true; })
+    n=${#out[@]}
+    for t in "$@"; do
+        e=""
+        if [[ -n "$t" ]] && (( k < n )) && [[ "${out[k]}" != "$mark" ]]; then
+            if [[ "${out[k]}" =~ ^(-?[0-9]+)\ 0{9}$ ]]; then e="${BASH_REMATCH[1]}"; else ok=false; break; fi
+            k=$((k + 1))
+        fi
+        if (( k < n )) && [[ "${out[k]}" == "$mark" ]]; then k=$((k + 1)); else ok=false; break; fi
+        [[ "$e" =~ ^[0-9]+$ ]] || e=""
+        _PS_AGG_EPOCHS+=("$e")
+    done
+    (( k == n )) || ok=false
+    [[ "$ok" == "true" ]] && return 0
+    _PS_AGG_EPOCHS=()
+    for t in "$@"; do
+        _nftban_portscan_agg_ts_epoch "$t"
+        _PS_AGG_EPOCHS+=("$_PS_AGG_EPOCH")
+    done
+    return 0
+}
+
 # _nftban_portscan_agg_first_epoch "<lines>" -> sets _PS_AGG_EPOCH to the time of the first
 # line whose record time is readable (sources are read oldest first), or empty.
 _nftban_portscan_agg_first_epoch() {
@@ -2210,6 +2248,14 @@ nftban_portscan_aggregate() {
         fi
     done
 
+    # v1.240 (PERF-PORTSCAN-AGGREGATE-PER-EVENT-WHITELIST-AND-DATE): pass 1 parses and applies the
+    # whitelist; pass 2 converts every kept event's time in ONE date process and scores as before.
+    # The whitelist verdict is read once per distinct address and kept for THIS run only (the list
+    # can change between runs; no cache outlives the call): 32.7 s -> 0.6 s at the 10000-event cap.
+    # A failed read still counts as "not whitelisted", now for every event of that address in the
+    # run instead of only that event.
+    local -A wl_seen=()
+    local -a k_src=() k_dpt=() k_ts=()
     while IFS= read -r line; do
         [[ -z "$line" ]] && continue
 
@@ -2222,13 +2268,21 @@ nftban_portscan_aggregate() {
         [[ -z "$src" ]] && continue
 
         # Skip whitelisted IPs (HARD GATE - no state accumulation)
-        if nftban_portscan_classic_is_whitelisted "$src"; then
-            continue
+        if [[ -z "${wl_seen[$src]:-}" ]]; then
+            if nftban_portscan_classic_is_whitelisted "$src"; then wl_seen[$src]=yes; else wl_seen[$src]=no; fi
         fi
+        [[ "${wl_seen[$src]}" == "yes" ]] && continue
+
+        k_src+=("$src"); k_dpt+=("$dpt"); k_ts+=("$ts")
+    done <<< "$events"
+
+    _nftban_portscan_agg_ts_epochs ${k_ts[@]+"${k_ts[@]}"}
+    local ki
+    for (( ki = 0; ki < ${#k_src[@]}; ki++ )); do
+        local src="${k_src[ki]}" dpt="${k_dpt[ki]}"
 
         # The event's own time; unreadable = skipped, never "now".
-        local ts_epoch=""
-        _nftban_portscan_agg_ts_epoch "$ts"; ts_epoch="$_PS_AGG_EPOCH"
+        local ts_epoch="${_PS_AGG_EPOCHS[ki]:-}"
         if [[ ! "$ts_epoch" =~ ^[0-9]+$ ]]; then skipped_bad=$((skipped_bad + 1)); continue; fi
         if (( ts_epoch < cutoff_epoch || ts_epoch > now_epoch + 300 )); then skipped_old=$((skipped_old + 1)); continue; fi
         # v1.239: the reported count covers only the reported interval. Scoring is unchanged:
@@ -2240,7 +2294,7 @@ nftban_portscan_aggregate() {
         fi
         if [[ -z "$seen_last" ]] || (( ts_epoch > seen_last )); then seen_last="$ts_epoch"; fi
         ip_evts[$src]="${ip_evts[$src]:-} ${ts_epoch}:${dpt}"
-    done <<< "$events"
+    done
     (( skipped_old + skipped_bad > 0 )) && \
         _nftban_portscan_classic_log "INFO" "aggregate: skipped ${skipped_old} event(s) outside the 24 h window and ${skipped_bad} with an unreadable time"
 
