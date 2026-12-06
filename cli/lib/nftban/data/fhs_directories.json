@@ -336,6 +336,14 @@
         "created_by": "package"
       },
       {
+        "path": "/etc/nftban/geoban.d",
+        "mode": "0750",
+        "owner": "root",
+        "group": "nftban",
+        "description": "GeoBan country files (read by nftband sync and the health check)",
+        "created_by": "package"
+      },
+      {
         "path": "/etc/nftban/ports.d",
         "mode": "0750",
         "owner": "root",

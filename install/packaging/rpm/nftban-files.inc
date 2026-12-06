@@ -60,6 +60,7 @@
 %dir %attr(0750,root,nftban) /etc/nftban/patterns.d/botscan
 %dir %attr(0750,root,nftban) /etc/nftban/whitelist.d
 %dir %attr(0750,root,nftban) /etc/nftban/blacklist.d
+%dir %attr(0750,root,nftban) /etc/nftban/geoban.d
 %dir %attr(0750,root,nftban) /etc/nftban/ports.d
 %dir %attr(0750,root,nftban) /etc/nftban/rules.d
 %dir %attr(0750,root,nftban) /etc/nftban/access.d

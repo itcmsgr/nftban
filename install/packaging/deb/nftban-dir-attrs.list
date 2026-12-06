@@ -36,6 +36,7 @@
 /etc/nftban/patterns.d/botscan|0750|root|nftban
 /etc/nftban/whitelist.d|0750|root|nftban
 /etc/nftban/blacklist.d|0750|root|nftban
+/etc/nftban/geoban.d|0750|root|nftban
 /etc/nftban/ports.d|0750|root|nftban
 /etc/nftban/rules.d|0750|root|nftban
 /etc/nftban/access.d|0750|root|nftban
