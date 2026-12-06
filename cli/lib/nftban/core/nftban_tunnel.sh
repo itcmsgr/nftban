@@ -577,8 +577,10 @@ nftban_tunnel_scan() {
     # Parse DNS logs into temp file
     local tmp_dir
     tmp_dir=$(mktemp -d /tmp/nftban-tunnel.XXXXXX)
-    # Clean up temp dir on exit — use RETURN trap to avoid clobbering caller's EXIT trap
-    trap 'rm -rf "$tmp_dir"' RETURN
+    # Clean up temp dir on exit — use RETURN trap to avoid clobbering caller's EXIT trap.
+    # v1.240: the trap clears itself. A RETURN trap set here stays set after this function
+    # and fired again at the caller's return, where tmp_dir is unbound (set -u -> rc 1).
+    trap 'rm -rf "${tmp_dir:-}"; trap - RETURN' RETURN
 
     local all_records="${tmp_dir}/all_records.txt"
     # v1.239 BUG-TUNNEL-MISSING-LOG-REPORTED-AS-ZERO-QUERIES: a log that cannot be read is

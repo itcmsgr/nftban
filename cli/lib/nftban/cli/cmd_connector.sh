@@ -155,6 +155,25 @@ EOF
 # =============================================================================
 # Command: nftban connector list
 # =============================================================================
+# v1.240 BUG-CONNECTOR-LIST-ENABLED-WITHOUT-EXPORT-SWITCH: the exporter timer sends connectors
+# only when NFTBAN_EXPORT_CONNECTORS=true (nftban_unified_exporter.sh main). Read it the way the
+# exporter does: metrics.conf < metrics.conf.local < connectors.conf < connectors.conf.local <
+# nftban.conf.local. Prints true or false.
+_connector_export_switch() {
+    (
+        source "${NFTBAN_CONFIG_DIR}/conf.d/metrics.conf" 2>/dev/null || true
+        source "${NFTBAN_LIB_DIR}/lib/env.sh" 2>/dev/null || true
+        if declare -F _source_local >/dev/null 2>&1; then
+            _source_local "${NFTBAN_CONFIG_DIR}/conf.d/metrics.conf.local"
+            source "${NFTBAN_CONFIG_DIR}/conf.d/connectors.conf" 2>/dev/null || true
+            _source_local "${NFTBAN_CONFIG_DIR}/conf.d/connectors.conf.local"
+        fi
+        declare -F nftban_config_apply_final_operator_overlay >/dev/null 2>&1 \
+            && nftban_config_apply_final_operator_overlay
+        [[ "${NFTBAN_EXPORT_CONNECTORS:-false}" == "true" ]] && echo true || echo false
+    ) 2>/dev/null || echo false
+}
+
 _cmd_connector_list() {
     local json="false"
 
@@ -165,18 +184,24 @@ _cmd_connector_list() {
         esac
     done
 
+    local export_switch
+    export_switch=$(_connector_export_switch)
+
     if [[ "$json" == "true" ]]; then
-        echo '{"connectors":['
+        echo "{\"periodic_export\":${export_switch},\"connectors\":["
         local first=true
         if [[ -d "${NFTBAN_CONNECTORS_DIR}" ]]; then
             for conf in "${NFTBAN_CONNECTORS_DIR}"/*.conf; do
                 [[ -f "$conf" ]] || continue
                 local name type enabled
                 name=$(basename "$conf" .conf)
+                # No value may carry over from the previous connector file.
+                unset CONNECTOR_TYPE CONNECTOR_ENABLED
                 # shellcheck source=/dev/null
                 source "$conf" || true
                 type="${CONNECTOR_TYPE:-unknown}"
-                enabled="${CONNECTOR_ENABLED:-false}"
+                enabled=false
+                [[ "${CONNECTOR_ENABLED:-false}" == "true" ]] && enabled=true
 
                 [[ "$first" != "true" ]] && echo ","
                 echo "{\"name\":\"$name\",\"type\":\"$type\",\"enabled\":$enabled}"
@@ -198,6 +223,9 @@ _cmd_connector_list() {
             [[ -f "$conf" ]] || continue
             local name type enabled target
             name=$(basename "$conf" .conf)
+            # No value may carry over from the previous connector file.
+            unset CONNECTOR_TYPE CONNECTOR_ENABLED CONNECTOR_ES_URL CONNECTOR_KAFKA_BROKERS \
+                  CONNECTOR_SYSLOG_HOST CONNECTOR_SYSLOG_PORT CONNECTOR_WEBHOOK_URL CONNECTOR_FILE_PATH
             # shellcheck source=/dev/null
             source "$conf" || true
             type="${CONNECTOR_TYPE:-unknown}"
@@ -214,12 +242,25 @@ _cmd_connector_list() {
             esac
 
             local status="disabled"
-            [[ "$enabled" == "true" ]] && status="enabled"
+            if [[ "$enabled" == "true" ]]; then
+                status="enabled"
+                [[ "$export_switch" != "true" ]] && status="not sent"
+            fi
 
             printf "%-20s %-15s %-10s %-30s\n" "$name" "$type" "$status" "$target"
             # v1.19.20 FIX
             ((count++)) || true
         done
+    fi
+
+    if [[ $count -gt 0 ]]; then
+        echo ""
+        if [[ "$export_switch" == "true" ]]; then
+            echo "Periodic export: ON (NFTBAN_EXPORT_CONNECTORS=true); enabled connectors are sent by nftban-unified-exporter.timer."
+        else
+            echo "Periodic export: OFF (NFTBAN_EXPORT_CONNECTORS=false); the timer sends no connector (\"not sent\")."
+            echo "Turn on: nftban config set metrics NFTBAN_EXPORT_CONNECTORS=true"
+        fi
     fi
 
     if [[ $count -eq 0 ]]; then
@@ -455,6 +496,27 @@ _cmd_connector_disable() {
 # =============================================================================
 # Command: nftban connector test
 # =============================================================================
+# v1.240 BUG-CONNECTOR-TEST-RUNS-AS-ROOT-NOT-EXPORTER: `connector test` ran its checks as the
+# caller (normally root) and passed for files the exporter cannot use: the unified exporter runs as
+# the nftban service account (nftban-unified-exporter.service User=nftban). When the CLI process is
+# uid 0 the check switches to nftban with runuser; otherwise it runs as the caller and says so.
+# Args: test-operator (-r|-w) path. Returns the test result.
+_connector_test_as_exporter() {
+    if [[ $EUID -eq 0 ]] && id -u nftban >/dev/null 2>&1 && command -v runuser >/dev/null 2>&1; then
+        runuser -u nftban -- test "$1" "$2"
+    else
+        test "$1" "$2"
+    fi
+}
+
+_connector_exporter_identity() {
+    if [[ $EUID -eq 0 ]] && id -u nftban >/dev/null 2>&1 && command -v runuser >/dev/null 2>&1; then
+        echo "nftban (the exporter account)"
+    else
+        echo "$(id -un 2>/dev/null || echo "uid $EUID") (not the exporter account nftban; the result may differ for the exporter)"
+    fi
+}
+
 _cmd_connector_test() {
     local name="${1:-}"
     local verbose="false"
@@ -480,7 +542,16 @@ _cmd_connector_test() {
     _connector_load "$name"
 
     _connector_print_info "Testing connector '$name' (type: $CONNECTOR_TYPE)..."
+    echo "Checks run as: $(_connector_exporter_identity)"
     echo ""
+
+    # The exporter skips a connector file it cannot read.
+    local config_file
+    config_file=$(_connector_config_path "$name")
+    if ! _connector_test_as_exporter -r "$config_file"; then
+        _connector_print_error "The exporter cannot read $config_file (expected mode 0640, group nftban)"
+        return 1
+    fi
 
     case "$CONNECTOR_TYPE" in
         elasticsearch)
@@ -513,6 +584,12 @@ _cmd_connector_test() {
                 return 1
             fi
             [[ "$verbose" == "true" ]] && echo "      ✅ OK"
+
+            # The periodic exporter sends with kcat (or its old name kafkacat).
+            if ! command -v kcat >/dev/null 2>&1 && ! command -v kafkacat >/dev/null 2>&1; then
+                _connector_print_error "kcat (kafkacat) is not installed; the exporter cannot send to Kafka"
+                return 1
+            fi
 
             [[ "$verbose" == "true" ]] && echo "[2/2] Test complete"
             _connector_print_success "Kafka connector test passed"
@@ -555,17 +632,24 @@ _cmd_connector_test() {
             ;;
 
         file)
-            local path="${CONNECTOR_FILE_PATH:-}"
+            # Same default as export_connectors (nftban_unified_exporter_export.sh).
+            local path="${CONNECTOR_FILE_PATH:-${NFTBAN_LOG_DIR:-/var/log/nftban}/metrics.json}"
             local dir
             dir=$(dirname "$path")
 
-            [[ "$verbose" == "true" ]] && echo "[1/2] Checking directory: $dir"
-            if [[ ! -d "$dir" ]]; then
-                _connector_print_warning "Directory does not exist: $dir"
-                echo "Will be created on first write"
-            else
-                [[ "$verbose" == "true" ]] && echo "      ✅ OK" || true
+            [[ "$verbose" == "true" ]] && echo "[1/2] Checking that the exporter can write: $path"
+            # The exporter appends to the file, or creates it (mkdir -p for missing directories).
+            local probe="$path"
+            if [[ ! -e "$probe" ]]; then
+                probe="$dir"
+                while [[ ! -e "$probe" && "$probe" != "/" ]]; do probe=$(dirname "$probe"); done
+                [[ "$probe" != "$dir" ]] && _connector_print_warning "Directory does not exist: $dir (the exporter creates it under $probe)"
             fi
+            if ! _connector_test_as_exporter -w "$probe"; then
+                _connector_print_error "The exporter cannot write $probe — the file connector would fail"
+                return 1
+            fi
+            [[ "$verbose" == "true" ]] && echo "      ✅ OK" || true
 
             [[ "$verbose" == "true" ]] && echo "[2/2] Test complete"
             _connector_print_success "File connector test passed"

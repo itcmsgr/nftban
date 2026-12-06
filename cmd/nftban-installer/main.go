@@ -10,7 +10,7 @@
 // meta:description="Go-based RPM/DEB install finalizer replacing shell postinst"
 // meta:inventory.files="/usr/lib/nftban/bin/nftban-installer"
 // meta:inventory.binaries="nftban-installer"
-// meta:inventory.env_vars="NFTBAN_TAKEOVER, NFTBAN_INSTALLER_LOG"
+// meta:inventory.env_vars="NFTBAN_TAKEOVER, NFTBAN_INSTALLER_LOG, NFTBAN_PLAN_GENERATION_FILE, NFTBAN_PLAN_RECORD_DIR"
 // meta:inventory.config_files="/etc/nftban/nftban.conf"
 // meta:inventory.systemd_units=""
 // meta:inventory.network=""
@@ -145,6 +145,12 @@ func main() {
 	// Write run header to log file for post-mortem analysis
 	hostname, osInfo := systemIdentity()
 	log.RunHeader(version.Version, cfg.mode, hostname, osInfo)
+
+	// v1.240 (OBS-UPDATE-PATH-CONVERGENCE-UNVERIFIED-SRV1-NFTBAN-UPDATE): drop runtime-path
+	// overrides exported by the nftban process that started the package manager.
+	for _, k := range scrubInheritedRuntimePaths() {
+		log.Info("ignored %s inherited from the calling nftban process; this package uses its own runtime path", k)
+	}
 
 	// v1.174 D-INSTALL-FAILED-UNITS-STALE-LATCHED-STATE: record the install-
 	// window start ONCE, before any phase runs, so post-install validation can
@@ -1146,4 +1152,26 @@ func historyInstallType(cfg *config) string {
 		// this as "origin unknown" if stricter attribution is needed.
 		return "rpm"
 	}
+}
+
+// inheritedRuntimePathVars are path overrides lib/module_authority.sh exports to its own
+// children. Their defaults moved in v1.239 (/run/nftban -> the root-only /run/nftban-writers).
+// `nftban update` run by an OLDER CLI exports the old values, and they reach this installer
+// through dnf/apt and the package scriptlet. The rebuild run from here then wrote the
+// convergence generation (and plan records) under /run/nftban, and the convergence leg,
+// which reads switchop.ConvergenceGenerationPath, reported UNKNOWN -> UNVERIFIED
+// (reproduced 2026-12-05 on f2-u2204: v1.238.4 `nftban update` -> v1.239.2).
+var inheritedRuntimePathVars = []string{"NFTBAN_PLAN_GENERATION_FILE", "NFTBAN_PLAN_RECORD_DIR"}
+
+// scrubInheritedRuntimePaths unsets inheritedRuntimePathVars for this process and every
+// command it runs, so the package's own defaults apply. Returns the names it removed.
+func scrubInheritedRuntimePaths() []string {
+	var removed []string
+	for _, k := range inheritedRuntimePathVars {
+		if _, ok := os.LookupEnv(k); ok {
+			_ = os.Unsetenv(k)
+			removed = append(removed, k)
+		}
+	}
+	return removed
 }

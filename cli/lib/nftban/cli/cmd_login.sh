@@ -567,6 +567,19 @@ _nftban_login_apply_daemon_state() {
         echo "       Start it: systemctl start nftband" >&2
         return 1
     fi
+    local i raw st=""
+    # v1.240 (BUG-INSTALLER-LOGIN-ENABLE-EXIT-MINUS1-DURING-UPGRADE-WARNING): when the running
+    # nftband already reports loginmon in the wanted state, nothing is left to apply: no restart.
+    # The installer calls `login enable` right after it (re)started nftband; the extra restart
+    # plus this wait exceeded the installer's 30 s command timeout (exit -1 warning).
+    if raw=$(_loginmon_ipc_call 2>/dev/null) && command -v jq >/dev/null 2>&1; then
+        st=$(jq -r '.data[]? | select(.name=="loginmon") | "\(.enabled) \(.running)"' <<<"$raw" 2>/dev/null) || st=""
+        if [[ "$st" == "$want $want" ]]; then
+            echo "✅ Login monitoring $([[ "$want" == true ]] && echo enabled || echo disabled) — verified: nftband already reports loginmon enabled=$want running=$want (no restart needed)"
+            return 0
+        fi
+    fi
+    st=""
     # nftband reads LOGIN_ENABLED only at start (a reload does not reconfigure running modules).
     echo "  Restarting nftband to apply (existing bans stay in the kernel sets)..."
     if declare -F nftban_daemon_restart >/dev/null 2>&1; then
@@ -574,7 +587,6 @@ _nftban_login_apply_daemon_state() {
     else
         systemctl restart nftband.service || { echo "ERROR: nftband restart failed — state not applied" >&2; return 1; }
     fi
-    local i raw st=""
     for (( i = 0; i < 30; i++ )); do
         if raw=$(_loginmon_ipc_call 2>/dev/null) && command -v jq >/dev/null 2>&1; then
             st=$(jq -r '.data[]? | select(.name=="loginmon") | "\(.enabled) \(.running)"' <<<"$raw" 2>/dev/null) || st=""

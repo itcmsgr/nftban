@@ -14689,6 +14689,150 @@
       "module": "core",
       "config_file": "nftban.conf",
       "$ref": "#/definitions/path"
+    },
+    "NFTBAN_EXTERNAL_ADMIN_SSH_PORTS": {
+      "type": "string",
+      "description": "Declared external admin SSH port(s) reached through a redirect nftban does not own (comma/space separated). Warning input for firewall ssh-audit and the pre-rebuild lockout-net only; never imported into ssh_ports (read by lib/ssh_admin_port_guard.sh; docs/SSH-EXTERNAL-ADMIN-PORT.md)",
+      "introduced_in": "1.240.0",
+      "default": "",
+      "module": "core",
+      "config_file": "nftban.conf.local"
+    },
+    "NFTBAN_NO_PREREBUILD_LOCKOUT": {
+      "type": "string",
+      "description": "1 = opt out of the pre-rebuild lockout-net (session whitelist of the active admin IP before firewall rebuild/reload/takeover); read by lib/ssh_admin_port_guard.sh",
+      "introduced_in": "1.240.0",
+      "default": "0",
+      "module": "core",
+      "config_file": "nftban.conf.local",
+      "enum": [
+        "0",
+        "1"
+      ]
+    },
+    "NFTBAN_PREREBUILD_LOCKOUT_TTL": {
+      "type": "string",
+      "description": "TTL of the pre-rebuild lockout-net session whitelist entry (e.g. 1h, 2h); read by lib/ssh_admin_port_guard.sh",
+      "introduced_in": "1.240.0",
+      "default": "1h",
+      "module": "core",
+      "config_file": "nftban.conf.local"
+    },
+    "PIPELINE_ENABLED": {
+      "type": "string",
+      "description": "LoginMon Go pipeline in addition to the legacy watcher (read by internal/loginmon/module.go)",
+      "introduced_in": "1.240.0",
+      "default": "false",
+      "category": "modules",
+      "config_file": "conf.d/login/main.conf",
+      "active_when": "always",
+      "$ref": "#/definitions/boolean_string"
+    },
+    "LOGIN_MAX_FAILED_ATTEMPTS": {
+      "type": "string",
+      "description": "LoginMon max failed attempts before blocking (read by internal/loginmon/module.go)",
+      "introduced_in": "1.240.0",
+      "default": "5",
+      "category": "modules",
+      "config_file": "conf.d/login/main.conf",
+      "active_when": "always",
+      "$ref": "#/definitions/positive_integer"
+    },
+    "DOVECOT_PAM_FAIL_SCORE": {
+      "type": "string",
+      "description": "LoginMon score for a Dovecot PAM authentication failure (read by internal/loginmon/module.go)",
+      "introduced_in": "1.240.0",
+      "default": "15",
+      "category": "modules",
+      "config_file": "conf.d/login/scorer.conf",
+      "active_when": "always",
+      "$ref": "#/definitions/positive_integer"
+    },
+    "LOGINMON_EXIM_SUBNET_AGG_ENABLED": {
+      "type": "string",
+      "description": "Exim subnet aggregation master toggle (explicit opt-in; read by internal/loginmon/module.go)",
+      "introduced_in": "1.240.0",
+      "default": "false",
+      "category": "modules",
+      "config_file": "conf.d/login/main.conf",
+      "active_when": "always",
+      "$ref": "#/definitions/boolean_string"
+    },
+    "LOGINMON_EXIM_SUBNET_AGG_MODE": {
+      "type": "string",
+      "description": "Exim subnet aggregation mode: observe or enforce (read by internal/loginmon/module.go)",
+      "introduced_in": "1.240.0",
+      "default": "observe",
+      "category": "modules",
+      "config_file": "conf.d/login/main.conf",
+      "active_when": "always"
+    },
+    "LOGINMON_EXIM_SUBNET_WINDOW": {
+      "type": "string",
+      "description": "Exim subnet aggregation rolling window, Go duration (e.g. 5m) (read by internal/loginmon/module.go)",
+      "introduced_in": "1.240.0",
+      "default": "5m",
+      "category": "modules",
+      "config_file": "conf.d/login/main.conf",
+      "active_when": "always"
+    },
+    "LOGINMON_EXIM_SUBNET_UNIQUE_IPS": {
+      "type": "string",
+      "description": "Exim subnet aggregation: minimum distinct IPs in the window (read by internal/loginmon/module.go)",
+      "introduced_in": "1.240.0",
+      "default": "5",
+      "category": "modules",
+      "config_file": "conf.d/login/main.conf",
+      "active_when": "always",
+      "$ref": "#/definitions/positive_integer"
+    },
+    "LOGINMON_EXIM_SUBNET_MIN_TOTAL_EVENTS": {
+      "type": "string",
+      "description": "Exim subnet aggregation: minimum total events in the window (read by internal/loginmon/module.go)",
+      "introduced_in": "1.240.0",
+      "default": "10",
+      "category": "modules",
+      "config_file": "conf.d/login/main.conf",
+      "active_when": "always",
+      "$ref": "#/definitions/positive_integer"
+    },
+    "LOGINMON_EXIM_SUBNET_IPV4_PREFIX": {
+      "type": "string",
+      "description": "Exim subnet aggregation IPv4 prefix bits (read by internal/loginmon/module.go)",
+      "introduced_in": "1.240.0",
+      "default": "24",
+      "category": "modules",
+      "config_file": "conf.d/login/main.conf",
+      "active_when": "always",
+      "$ref": "#/definitions/positive_integer"
+    },
+    "LOGINMON_EXIM_SUBNET_IPV6_PREFIX": {
+      "type": "string",
+      "description": "Exim subnet aggregation IPv6 prefix bits (read by internal/loginmon/module.go)",
+      "introduced_in": "1.240.0",
+      "default": "64",
+      "category": "modules",
+      "config_file": "conf.d/login/main.conf",
+      "active_when": "always",
+      "$ref": "#/definitions/positive_integer"
+    },
+    "LOGINMON_EXIM_SUBNET_ACTION": {
+      "type": "string",
+      "description": "Exim subnet aggregation action: ban_cidr (pressure_score and dynamic_threshold are accepted and behave as ban_cidr) (read by internal/loginmon/module.go)",
+      "introduced_in": "1.240.0",
+      "default": "ban_cidr",
+      "category": "modules",
+      "config_file": "conf.d/login/main.conf",
+      "active_when": "always"
+    },
+    "LOGINMON_EXIM_SUBNET_CIDR_BAN_DURATION": {
+      "type": "string",
+      "description": "Exim subnet aggregation ban duration, Go duration (e.g. 24h) (read by internal/loginmon/module.go)",
+      "introduced_in": "1.240.0",
+      "default": "24h",
+      "category": "modules",
+      "config_file": "conf.d/login/main.conf",
+      "active_when": "always"
     }
   },
   "deprecated": {

@@ -292,22 +292,21 @@ nftban_geoban_stats() {
     if [[ -d "$geoban_dir" ]]; then
         # Use glob safely - check if files exist
         shopt -s nullglob 2>/dev/null || true
+        # v1.240 BUG-GEOBAN-STATS-ALWAYS-ZERO: the kind comes from the file name the writer
+        # uses (50-ban-<CC>.conf / 40-whitelist-<CC>.conf, nftban_geoban_fetch_bash); no
+        # writer produces a ^MODE= line, so every count was 0. The range count is the data
+        # lines of the ban file the daemon loads (not the cache copy).
+        local file name cc count
         for file in "$geoban_dir"/*.conf; do
             [[ -f "$file" ]] || continue
-            local cc
-            cc=$(basename "$file" .conf)
-            # Check if it's a ban or whitelist
-            if grep -q "^MODE=.*ban" "$file" 2>/dev/null; then
+            name=$(basename "$file" .conf)
+            if [[ "$name" =~ ^[0-9]+-ban-([A-Za-z]{2})$ ]]; then
+                cc="${BASH_REMATCH[1]}"
                 banned_countries+=("$cc")
-                # Count IPs in the country file
-                local ip_file="${NFTBAN_CACHE_DIR}/geoban/${cc}.txt"
-                if [[ -f "$ip_file" ]]; then
-                    local count
-                    count=$(wc -l < "$ip_file" 2>/dev/null) || count=0
-                    total_blocked_ips=$((total_blocked_ips + count))
-                fi
-            elif grep -q "^MODE=.*whitelist" "$file" 2>/dev/null; then
-                whitelisted_countries+=("$cc")
+                count=$(grep -cE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(/[0-9]+)?[[:space:]]*$' "$file" 2>/dev/null) || count=0
+                total_blocked_ips=$((total_blocked_ips + ${count:-0}))
+            elif [[ "$name" =~ ^[0-9]+-whitelist-([A-Za-z]{2})$ ]]; then
+                whitelisted_countries+=("${BASH_REMATCH[1]}")
             fi
         done
         shopt -u nullglob 2>/dev/null || true
@@ -375,7 +374,7 @@ nftban_geoban_stats() {
     echo "  GeoIP Enabled:      $geoip_enabled"
     echo "  Banned Countries:   $banned_count"
     echo "  Exceptions:         $whitelisted_count"
-    echo "  Total Blocked IPs:  $total_blocked_ips"
+    echo "  Blocked ranges:     $total_blocked_ips (IPv4 CIDRs; GeoBan country data is IPv4 only)"
     echo ""
     if [[ $banned_count -gt 0 ]]; then
         echo "  Countries Banned:   ${banned_countries[*]}"

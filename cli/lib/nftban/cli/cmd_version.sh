@@ -212,12 +212,17 @@ nftban_cmd_version() {
 
     # Output based on format
     if [[ "$json_output" == "true" ]]; then
+        # v1.240: the build date is resolved here, not when version.sh is sourced.
+        local _build_date="${NFTBAN_BUILD_DATE:-}"
+        if [[ -z "$_build_date" ]] && declare -F nftban_build_date >/dev/null 2>&1; then
+            _build_date=$(nftban_build_date)
+        fi
         cat <<EOF
 {
   "version": "${NFTBAN_VERSION}",
   "version_name": "${NFTBAN_VERSION_NAME}",
   "version_date": "${NFTBAN_VERSION_DATE}",
-  "build_date": "${NFTBAN_BUILD_DATE}",
+  "build_date": "${_build_date}",
   "components": {
     "cli": "${NFTBAN_CLI_VERSION}",
     "core": "${NFTBAN_CORE_VERSION}"

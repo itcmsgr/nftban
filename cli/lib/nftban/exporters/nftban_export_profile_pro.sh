@@ -47,8 +47,13 @@
 # =============================================================================
 # WHY export_portal()'s 18 FIELDS WERE NOT ADOPTED
 # =============================================================================
-# nftban_unified_exporter_export.sh:430 builds an 18-field payload and never
-# sends it (zero curl calls). Its field set was AUDITED, not inherited:
+# export_portal() (nftban_unified_exporter_export.sh) builds an 18-field payload.
+# Correction (v1.240 BUG-CLAIM-FBEF4F45-EXPORT-PORTAL-NEVER-SENDS-WRONG): this
+# comment said it "never sends it (zero curl calls)". That was wrong: from v1.15.0
+# until v1.239 it POSTed the payload with curl (Bearer + X-NFTBan-Host-Key) to
+# /api/v1/ingest whenever NFTBAN_PORTAL_ENABLED=true and an API key was set. Since
+# v1.239 it returns before collecting or sending anything (retired). Its field set
+# was AUDITED, not inherited:
 #
 #   AN EXISTING FIELD SET IS A PROPOSAL, NOT A CONTRACT.
 #

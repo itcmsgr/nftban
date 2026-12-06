@@ -1043,6 +1043,13 @@ nftban_community_build_payload_v3() {
     m_api=$(_nftban_v3_module_state "" "$api_enabled" "$a1")
 
     local now; now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    # v1.240 BUG-COMMUNITY-V3-PAYLOAD-HEREDOC-UNESCAPED-JSON: values went into the heredoc raw, so
+    # a quote, backslash or control character (e.g. from /etc/os-release or the validator) made the
+    # payload invalid JSON (receiver 400). Every string value is now encoded by jq (_v3s) and every
+    # count is forced to an integer (_v3n). A plain value encodes to the same text as before, so the
+    # payload layout and payload_hash are unchanged for normal hosts.
+    _v3s() { jq -cn --arg v "$1" '$v' 2>/dev/null || printf '"unknown"'; }
+    _v3n() { [[ "$1" =~ ^[0-9]+$ ]] && printf '%s' "$1" || printf '0'; }
     local body
     body=$(cat <<JSONV3
 {
@@ -1050,32 +1057,32 @@ nftban_community_build_payload_v3() {
   "trial_mode": true,
   "internal_analysis_only": true,
   "consent_version": "1",
-  "nftban_version": "$nftban_version",
-  "payload_created_at": "$now",
-  "anonymous_install_id": "$install_id",
-  "package_type": "$package_type",
+  "nftban_version": $(_v3s "$nftban_version"),
+  "payload_created_at": $(_v3s "$now"),
+  "anonymous_install_id": $(_v3s "$install_id"),
+  "package_type": $(_v3s "$package_type"),
   "update_channel": "unknown",
   "platform": {
-    "os_family": "$os_family", "distro": "$distro", "distro_version": "$distro_version",
-    "kernel_major_minor": "$kernel_mm", "architecture": "$arch",
-    "cpu_count_bucket": "$cpu_bucket", "ram_bucket": "$ram_bucket", "container": "$container"
+    "os_family": $(_v3s "$os_family"), "distro": $(_v3s "$distro"), "distro_version": $(_v3s "$distro_version"),
+    "kernel_major_minor": $(_v3s "$kernel_mm"), "architecture": $(_v3s "$arch"),
+    "cpu_count_bucket": $(_v3s "$cpu_bucket"), "ram_bucket": $(_v3s "$ram_bucket"), "container": $(_v3s "$container")
   },
   "modules": {
-    "ddos": "$m_ddos", "portscan": "$m_ps", "loginmon": "$m_lm", "geoban": "$m_geo",
-    "feeds": "$m_feeds", "botguard": "$m_bg", "botscan": "$m_bs", "suricata": "$m_suri",
-    "rbl": "$m_rbl", "rblmon": "$m_rblmon", "tunnel": "$m_tun", "communication": "$m_comm",
-    "watchdog": "$m_wd", "metrics": "$m_metrics", "api": "$m_api"
+    "ddos": $(_v3s "$m_ddos"), "portscan": $(_v3s "$m_ps"), "loginmon": $(_v3s "$m_lm"), "geoban": $(_v3s "$m_geo"),
+    "feeds": $(_v3s "$m_feeds"), "botguard": $(_v3s "$m_bg"), "botscan": $(_v3s "$m_bs"), "suricata": $(_v3s "$m_suri"),
+    "rbl": $(_v3s "$m_rbl"), "rblmon": $(_v3s "$m_rblmon"), "tunnel": $(_v3s "$m_tun"), "communication": $(_v3s "$m_comm"),
+    "watchdog": $(_v3s "$m_wd"), "metrics": $(_v3s "$m_metrics"), "api": $(_v3s "$m_api")
   },
   "health": {
-    "validator_schema_version": "$vschema", "overall_status": "$overall",
-    "ok_count": ${ok_c:-0}, "warn_count": ${warn_c:-0}, "degraded_count": ${deg_c:-0}, "fatal_count": ${fatal_c:-0},
-    "daemon_active": "$daemon_active", "nft_table_present": "$nft_present",
-    "failed_nftban_units_count": ${failed_units:-0}, "last_validate_age_bucket": "$validate_age"
+    "validator_schema_version": $(_v3s "$vschema"), "overall_status": $(_v3s "$overall"),
+    "ok_count": $(_v3n "${ok_c:-0}"), "warn_count": $(_v3n "${warn_c:-0}"), "degraded_count": $(_v3n "${deg_c:-0}"), "fatal_count": $(_v3n "${fatal_c:-0}"),
+    "daemon_active": $(_v3s "$daemon_active"), "nft_table_present": $(_v3s "$nft_present"),
+    "failed_nftban_units_count": $(_v3n "${failed_units:-0}"), "last_validate_age_bucket": $(_v3s "$validate_age")
   },
-  "communication": { "central_comms_available": "true", "alert_transport_classes": "$transport_class" },
-  "api_metrics": { "api_enabled": "$api_enabled", "api_bind_class": "$api_bind_class", "metrics_available": "$metrics_avail" },
-  "rbl": { "rbl_enabled": "$rbl_en", "rblmon_enabled": "$rblmon_en", "rblmon_watchlist_empty": "$wl_empty" },
-  "suricata": { "suricata_available": "$suri_avail", "suricata_enabled": "$suri_enabled", "eve_source_visible": "$eve_visible" },
+  "communication": { "central_comms_available": "true", "alert_transport_classes": $(_v3s "$transport_class") },
+  "api_metrics": { "api_enabled": $(_v3s "$api_enabled"), "api_bind_class": $(_v3s "$api_bind_class"), "metrics_available": $(_v3s "$metrics_avail") },
+  "rbl": { "rbl_enabled": $(_v3s "$rbl_en"), "rblmon_enabled": $(_v3s "$rblmon_en"), "rblmon_watchlist_empty": $(_v3s "$wl_empty") },
+  "suricata": { "suricata_available": $(_v3s "$suri_avail"), "suricata_enabled": $(_v3s "$suri_enabled"), "eve_source_visible": $(_v3s "$eve_visible") },
   "last_send_result": "none"
 JSONV3
 )

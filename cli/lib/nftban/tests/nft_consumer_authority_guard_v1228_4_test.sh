@@ -162,9 +162,15 @@ PY
 # instead of the A2 phantom-unit assertion this control exists to prove.
 nc7(){ sed -i '/^already_authorized:/a\  - nftban-does-not-exist.service' \
          "$1/build/nft-consumer-authority.yaml"; }
+# ---------------------------------------------------------------- NC-2b
+# v1.240: nftban-rbl-check.service declares AF_NETLINK for rtnetlink (`ip -o addr show`),
+# admitted ONLY by its recorded rtnetlink_need. Dropping that record must fail rule C.
+nc2b(){ sed -i '/name: nftban-rbl-check.service/s/, rtnetlink_need: "[^"]*"//' \
+          "$1/build/nft-consumer-authority.yaml"; }
 
 control NC-1 "confirmed consumer stripped of AF_NETLINK -> B group fails" '\[FAIL\] B1' nc1
 control NC-2 "bounded-trace non-consumer granted AF_NETLINK -> C group fails" '\[FAIL\] C1' nc2
+control NC-2b "rbl AF_NETLINK without its recorded rtnetlink_need -> C group fails" '\[FAIL\] C1' nc2b
 control NC-3 "unprivileged unit gains CAP_NET_ADMIN undeclared -> D group fails" '\[FAIL\] D1' nc3
 control NC-4 "botscan violates denied_v1_228_4 -> E group fails" '\[FAIL\] E1' nc4
 control NC-4b "queue (bounded-trace since v1.239) granted AF_NETLINK -> C group fails" '\[FAIL\] C1' nc4b

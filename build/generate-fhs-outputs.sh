@@ -928,7 +928,7 @@ generate_state_policy() {
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:homepage="https://nftban.com"
 #
-# meta:description="Restores owner and mode of the exact (exact: true) and glob (glob: true, v1.238) file_permissions entries IN PLACE: chown -h / chmod, inode and held locks kept; regular files or directories only (directories never recursive), never through a symlink, only when the parent is root-owned and closed to group/other writes. Sourced (function definitions only, no shell options changed) by fhs-permissions.sh, nftban_permissions.sh perms_enforce_var_files and helpers/autoheal.sh. GENERATED"
+# meta:description="Restores owner and mode of the exact (exact: true) and glob (glob: true, v1.238) file_permissions entries IN PLACE: chown -h / chmod, inode and held locks kept; regular files or directories only (directories never recursive), never through a symlink, only when the parent is root-owned and closed to group/other writes. Sourced (function definitions only, no shell options changed) by fhs-permissions.sh and nftban_permissions.sh perms_enforce_var_files (helpers/autoheal.sh reaches it through `nftban permissions enforce`). GENERATED"
 # meta:inventory.files="/var/lib/nftban/state,/var/lib/nftban/feeds"
 # meta:inventory.binaries="chown,chmod,stat"
 # meta:inventory.env_vars=""
@@ -971,8 +971,11 @@ _nftban_fhs_exact() {
         dir)  [[ -d "$p" ]] || return 0 ;;
         *)    return 0 ;;
     esac
-    chown -h "$og" -- "$p" 2>/dev/null || true
-    [[ -L "$p" ]] || chmod "$m" -- "$p" 2>/dev/null || true
+    # v1.240: only what differs (an unconditional chown/chmod changes the ctime on every pass).
+    local cur
+    cur=$(stat -c '%U:%G %a' -- "$p" 2>/dev/null) || cur=""
+    [[ "${cur% *}" == "$og" ]] || chown -h "$og" -- "$p" 2>/dev/null || true
+    [[ "${cur#* }" == "${m#0}" || -L "$p" ]] || chmod "$m" -- "$p" 2>/dev/null || true
 }
 
 nftban_fhs_enforce_exact_entries() {
