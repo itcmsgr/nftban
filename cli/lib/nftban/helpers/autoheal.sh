@@ -913,34 +913,14 @@ fi
 # =============================================================================
 # Run final health check - only report real errors, not warnings
 # =============================================================================
-HEALTH_OUTPUT=$("$NFTBAN_CMD" health check 2>&1 || true)
-
-# Check for real errors (not warnings)
-if echo "$HEALTH_OUTPUT" | grep -q "Overall Status:.*ERROR"; then
-    ERROR_COUNT=$(echo "$HEALTH_OUTPUT" | grep -oP "Errors: \K\d+" || echo "0")
-    # shellcheck disable=SC2034  # WARNING_COUNT reserved for future alerting logic
-    WARNING_COUNT=$(echo "$HEALTH_OUTPUT" | grep -oP "Warnings: \K\d+" || echo "0")
-
-    # Only alert if real errors exist (not just warnings)
-    if [ "$ERROR_COUNT" != "0" ]; then
-        echo ""
-        echo "$HEALTH_OUTPUT"
-        echo ""
-        log_warn "================================================================="
-        log_warn "⚠️  Some issues require manual attention"
-        log_warn "================================================================="
-        echo ""
-        echo "Run: nftban health check --verbose"
-        echo ""
-        HEALTH_STATUS="ERROR"
-    else
-        # Only warnings, treat as success
-        HEALTH_STATUS="OK"
-    fi
-else
-    # OK or only warnings - both are fine
-    HEALTH_STATUS="OK"
-fi
+# v1.240 (BUG-HEALTH-AUTOHEAL-CALLERS-REPAIR-NOTHING): the verdict is the EXIT CODE of
+# `nftban health check` (read-only protection truth: 0 protected/idle/converging, 1 degraded,
+# 2 down or not collected). This block used to match "Overall Status:.*ERROR", a line that
+# command never prints, so every pass ended "Health: OK (system ready)" whatever the check said.
+# The exit code of this helper is unchanged by the health result (only the text names it).
+AH_HEALTH_RC=0
+"$NFTBAN_CMD" health check >/dev/null 2>&1 || AH_HEALTH_RC=$?
+HEALTH_STATUS="OK"
 if [ "${_ah_tmpf_failed:-0}" = "1" ]; then
     log_warn "Obsolete /etc/tmpfiles.d/nftban.conf NOT removed: the next boot applies it instead of the packaged rules (see the TMPFILES-OVERRIDE lines above)"
     HEALTH_STATUS="ERROR"
@@ -980,8 +960,12 @@ if [ "${HEALTH_STATUS:-OK}" = "ERROR" ]; then
     log_warn "Health: ${HEALTH_STATUS} (some issues need attention)"
     echo ""
     exit 1
+elif [ "$AH_HEALTH_RC" -eq 0 ]; then
+    log_info "Health: OK (nftban health check: exit 0)"
+elif [ "$AH_HEALTH_RC" -eq 1 ]; then
+    log_warn "Health: degraded (nftban health check: exit 1). Details: nftban health"
 else
-    log_info "Health: OK (system ready)"
+    log_warn "Health: down or not collected (nftban health check: exit ${AH_HEALTH_RC}). Details: nftban health"
 fi
 echo ""
 

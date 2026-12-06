@@ -157,8 +157,16 @@ func (r *ValidationResult) PrintSummary() {
 		if feedsShown == "loaded" {
 			feedsShown = "loaded(snapshot available; kernel not checked)"
 		}
+		// v1.240: geoban follows the country files; "loaded" = applied by the last full sync.
+		geobanShown := r.Modules.Blacklist.Geoban.State
+		switch geobanShown {
+		case "primed":
+			geobanShown = "primed(country data on disk; application not confirmed)"
+		case "loaded":
+			geobanShown = "loaded(applied by the last full sync)"
+		}
 		fmt.Printf("  Blacklist: manual=%s feeds=%s geoban=%s\n",
-			r.Modules.Blacklist.Manual.State, feedsShown, r.Modules.Blacklist.Geoban.State)
+			r.Modules.Blacklist.Manual.State, feedsShown, geobanShown)
 	}
 	fmt.Println()
 

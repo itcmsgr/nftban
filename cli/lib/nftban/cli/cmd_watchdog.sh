@@ -165,7 +165,10 @@ CONFIGURATION:
   History dir: /var/lib/nftban/stats/history/
   Profile dir: /var/lib/nftban/stats/profiles/
   Reports dir: /var/lib/nftban/reports/watchdog/
-  Metrics:     /var/lib/nftban/metrics/watchdog.prom
+  Metrics:     /var/lib/nftban/metrics/watchdog.prom (written by 'watchdog run' and
+               'watchdog report' when NFTBAN_WATCHDOG_METRICS_ENABLED=true; a local
+               file: no shipped collector reads it, neither the node_exporter
+               textfile directory nor nftband :9580)
 
 EOF
 }

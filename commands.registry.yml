@@ -2595,7 +2595,7 @@ metrics:
 # =============================================================================
 zabbix:
   category: intelligence_reporting
-  description: "Zabbix trapper export with multi-target support and LLD"
+  description: "Zabbix trapper export to one server, and LLD (extra targets are stored, not sent, as of v1.240)"
   risk: core
   audience: [cli]
   capability: service_control

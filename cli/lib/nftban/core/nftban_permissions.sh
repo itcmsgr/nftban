@@ -183,7 +183,10 @@ perms_enforce_etc_files() {
         # process take flock(LOCK_EX) on a read-only fd and stall every writer) and restored to the
         # spec triple in place: chown/chmod keep the inode, so a lock held across the repair still
         # excludes. Config file permissions are unchanged.
-        for subdir in whitelist.d blacklist.d ports.d rules.d patterns.d; do
+        # v1.240 (owner GO 2026-12-06, BUG-GEOBAN-HEALTH-FOLLOWS-GEOIP-DB-NOT-COUNTRY-FILES): geoban.d
+        # joins the same model (dir root:nftban 0750 in build/fhs-spec.yaml, files root:nftban 0640),
+        # so the health check (User=nftban) can read the country files. Group read only.
+        for subdir in whitelist.d blacklist.d ports.d rules.d patterns.d geoban.d; do
             if [[ -d "$PERMS_ETC/$subdir" ]]; then
                 perms_run find "$PERMS_ETC/$subdir" -type f ! -name "*.conf.lock" \( ! -user root -o ! -group nftban \) -exec chown root:nftban {} +
                 perms_run find "$PERMS_ETC/$subdir" -type f ! -name "*.conf.lock" ! -perm 0640 -exec chmod 0640 {} +

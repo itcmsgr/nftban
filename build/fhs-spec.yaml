@@ -410,6 +410,19 @@ directories:
       description: "Blacklist entries"
       created_by: package
 
+    # v1.240 (owner GO 2026-12-06, BUG-GEOBAN-HEALTH-FOLLOWS-GEOIP-DB-NOT-COUNTRY-FILES): the GeoBan
+    # country files (50-ban-<CC>.conf, 40-whitelist-<CC>.conf). Before, the CLI created this directory
+    # root:root 0750 (core/nftban_geoban.sh) and no spec entry existed, so the health check
+    # (nftban-health.service, User=nftban) could not see which countries are configured. Same model as
+    # blacklist.d: root writes, group nftban reads (files root:nftban 0640, perms_enforce_etc_files).
+    - path: /etc/nftban/geoban.d
+      artifact_class: config
+      mode: "0750"
+      owner: root
+      group: nftban
+      description: "GeoBan country files (read by nftband sync and the health check)"
+      created_by: package
+
     - path: /etc/nftban/ports.d
       artifact_class: config
       mode: "0750"

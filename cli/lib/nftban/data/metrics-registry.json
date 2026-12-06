@@ -30,6 +30,11 @@
       "file": "cli/lib/nftban/exporters/nftban_unified_exporter.sh",
       "description": "Shell unified exporter (nftban-unified-exporter.timer): Prometheus textfile, Zabbix trapper, connectors",
       "output": "nftban.prom (when NFTBAN_EXPORT_PROMETHEUS=true), Zabbix trapper protocol"
+    },
+    "shell_watchdog_file": {
+      "file": "cli/lib/nftban/core/nftban_watchdog.sh",
+      "description": "nftban_watchdog_metrics_export (nftban watchdog run/report, NFTBAN_WATCHDOG_METRICS_ENABLED=true). LOCAL FILE ONLY as of v1.240: no shipped collector reads it (not the node_exporter textfile directory, not nftband :9580, not the Zabbix exporter)",
+      "output": "/var/lib/nftban/metrics/watchdog.prom"
     }
   },
   "design_principles": {
@@ -187,43 +192,6 @@
       "labels": {},
       "thresholds": {
         "warning": "== 0"
-      }
-    },
-    "nftban_watchdog_info": {
-      "type": "gauge",
-      "unit": "info",
-      "category": "watchdog",
-      "description": "Always 1, carries mode label",
-      "labels": {
-        "mode": {
-          "type": "enum",
-          "values": ["normal", "degraded", "survival"],
-          "description": "Watchdog pressure mode"
-        }
-      }
-    },
-    "nftban_watchdog_pressure_score": {
-      "type": "gauge",
-      "unit": "percent",
-      "category": "watchdog",
-      "description": "System pressure score (0-100)",
-      "labels": {
-        "type": {
-          "type": "enum",
-          "values": ["cpu", "memory", "io"],
-          "description": "Pressure dimension"
-        }
-      },
-      "cardinality": 3,
-      "thresholds": {
-        "warning": ">= 60",
-        "critical": ">= 80"
-      },
-      "interpretation": {
-        "0-40": "Normal (green)",
-        "40-60": "Elevated (yellow)",
-        "60-80": "High - degraded mode triggered (orange)",
-        "80-100": "Critical - survival mode triggered (red)"
       }
     },
     "nftban_runtime_goroutines": {
@@ -1565,13 +1533,6 @@
       "category": "analytics",
       "phase": 5
     },
-    "nftban_watchdog_mode_transitions_total": {
-      "type": "counter",
-      "help": "Watchdog mode transitions",
-      "labels": [],
-      "category": "watchdog",
-      "phase": 5
-    },
     "nftban_alerts_active": {
       "type": "gauge",
       "help": "Active alerts by level",
@@ -2226,44 +2187,11 @@
       "added_version": "1.4.0",
       "phase": 1
     },
-    "nftban_watchdog_mem_score": {
-      "type": "gauge",
-      "unit": "percent",
-      "category": "watchdog",
-      "source": "shell_prometheus",
-      "description": "Watchdog memory pressure score (0-100)",
-      "labels": {},
-      "added_version": "1.4.0",
-      "phase": 1
-    },
-    "nftban_watchdog_io_score": {
-      "type": "gauge",
-      "unit": "percent",
-      "category": "watchdog",
-      "source": "shell_prometheus",
-      "description": "Watchdog I/O pressure score (0-100)",
-      "labels": {},
-      "added_version": "1.4.0",
-      "phase": 1
-    },
-    "nftban_watchdog_net_score": {
-      "type": "gauge",
-      "unit": "percent",
-      "category": "watchdog",
-      "source": "go_nftban",
-      "description": "Network pressure score (0-100)",
-      "labels": {},
-      "added_version": "1.12.0",
-      "thresholds": {
-        "warning": ">= 60",
-        "critical": ">= 80"
-      }
-    },
     "nftban_watchdog_load_avg": {
       "type": "gauge",
       "unit": "load",
       "category": "watchdog",
-      "source": "shell_prometheus",
+      "source": "shell_watchdog_file",
       "description": "System load average",
       "labels": {
         "period": {
@@ -2279,7 +2207,7 @@
       "type": "gauge",
       "unit": "percent",
       "category": "watchdog",
-      "source": "shell_prometheus",
+      "source": "shell_watchdog_file",
       "description": "Memory usage percentage",
       "labels": {},
       "thresholds": {
@@ -2292,7 +2220,7 @@
       "type": "gauge",
       "unit": "bytes",
       "category": "watchdog",
-      "source": "shell_prometheus",
+      "source": "shell_watchdog_file",
       "description": "Memory usage by type",
       "labels": {
         "type": {
@@ -2308,7 +2236,7 @@
       "type": "gauge",
       "unit": "percent",
       "category": "watchdog",
-      "source": "shell_prometheus",
+      "source": "shell_watchdog_file",
       "description": "I/O wait percentage (disk bottleneck indicator)",
       "labels": {},
       "thresholds": {
@@ -2321,7 +2249,7 @@
       "type": "gauge",
       "unit": "percent",
       "category": "watchdog",
-      "source": "shell_prometheus",
+      "source": "shell_watchdog_file",
       "description": "Disk usage percentage",
       "labels": {
         "path": {
@@ -2339,7 +2267,7 @@
       "type": "gauge",
       "unit": "count",
       "category": "watchdog",
-      "source": "shell_prometheus",
+      "source": "shell_watchdog_file",
       "description": "File descriptors currently allocated",
       "labels": {},
       "added_version": "1.10.0"
@@ -2348,7 +2276,7 @@
       "type": "gauge",
       "unit": "count",
       "category": "watchdog",
-      "source": "shell_prometheus",
+      "source": "shell_watchdog_file",
       "description": "Maximum file descriptors allowed",
       "labels": {},
       "added_version": "1.10.0"
@@ -2357,8 +2285,8 @@
       "type": "counter",
       "unit": "count",
       "category": "watchdog",
-      "source": "shell_prometheus",
-      "description": "Total alerts triggered",
+      "source": "shell_watchdog_file",
+      "description": "Alerts in the last watchdog run, by severity (rewritten each run, not a running total)",
       "labels": {
         "severity": {
           "type": "enum",
@@ -2373,7 +2301,7 @@
       "type": "gauge",
       "unit": "timestamp",
       "category": "watchdog",
-      "source": "shell_prometheus",
+      "source": "shell_watchdog_file",
       "description": "Unix timestamp of last watchdog check",
       "labels": {},
       "added_version": "1.10.0"
@@ -2382,37 +2310,10 @@
       "type": "gauge",
       "unit": "flags",
       "category": "watchdog",
-      "source": "shell_prometheus",
-      "description": "Watchdog capability flags (bitmask)",
+      "source": "shell_watchdog_file",
+      "description": "Watchdog capability: 0 local, 1 perf_degraded, 2 perf_full (lib/nftban_pipeline_validation.sh)",
       "labels": {},
       "added_version": "1.10.0"
-    },
-    "nftban_watchdog_actions_taken": {
-      "type": "counter",
-      "unit": "count",
-      "category": "watchdog",
-      "source": "go_nftban",
-      "description": "Total actions taken by dynamic watchdog",
-      "labels": {},
-      "added_version": "1.12.0"
-    },
-    "nftban_watchdog_mode_changes": {
-      "type": "counter",
-      "unit": "count",
-      "category": "watchdog",
-      "source": "go_nftban",
-      "description": "Total mode transitions (normal/degraded/survival)",
-      "labels": {},
-      "added_version": "1.12.0"
-    },
-    "nftban_watchdog_last_action": {
-      "type": "gauge",
-      "unit": "info",
-      "category": "watchdog",
-      "source": "go_nftban",
-      "description": "Description of last watchdog action taken",
-      "labels": {},
-      "added_version": "1.12.0"
     },
     "nftban_server_memory_total": {
       "type": "gauge",
@@ -3045,22 +2946,8 @@
       "nftban_modules_enabled": "nftban.modules.enabled",
       "nftban_modules_active": "nftban.modules.active",
       "nftban_modules_failed": "nftban.modules.failed",
-      "nftban_watchdog_status": "nftban.watchdog.status",
       "nftban_operating_mode": "nftban.watchdog.mode",
       "nftban_pressure_score{dim=net}": "nftban.watchdog.net_score",
-      "nftban_watchdog_actions_taken": "nftban.watchdog.actions_taken",
-      "nftban_watchdog_last_action": "nftban.watchdog.last_action",
-      "nftban_watchdog_mode_changes": "nftban.watchdog.mode_changes",
-      "nftban_watchdog_load_avg": "nftban.watchdog.load_avg",
-      "nftban_watchdog_memory_used_percent": "nftban.watchdog.memory_used_percent",
-      "nftban_watchdog_memory_bytes": "nftban.watchdog.memory_bytes",
-      "nftban_watchdog_iowait_percent": "nftban.watchdog.iowait_percent",
-      "nftban_watchdog_disk_used_percent": "nftban.watchdog.disk_used_percent",
-      "nftban_watchdog_fd_allocated": "nftban.watchdog.fd_allocated",
-      "nftban_watchdog_fd_max": "nftban.watchdog.fd_max",
-      "nftban_watchdog_alert_total": "nftban.watchdog.alert_total",
-      "nftban_watchdog_last_check_timestamp": "nftban.watchdog.last_check_timestamp",
-      "nftban_watchdog_capability": "nftban.watchdog.capability",
       "nftban_nft_rules_total": "nftban.nft.rules_total",
       "nftban_nft_sets_total": "nftban.nft.sets_total",
       "nftban_nft_elements_total": "nftban.nft.elements_total",

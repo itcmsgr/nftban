@@ -76,13 +76,14 @@ nftban_cmd_setup() {
         echo "Interactive setup wizard for first-time NFTBan installation."
         echo ""
         echo "Options:"
-        echo "  --auto    Non-interactive mode (auto-fix everything)"
+        echo "  --auto    Non-interactive mode (answers every question with the default, incl. the repair)"
         echo "  --help    Show this help message"
         echo ""
         echo "The wizard will:"
-        echo "  1. Fix all permissions"
-        echo "  2. Create missing directories"
-        echo "  3. Run health check"
+        echo "  1. Fix all permissions (nftban permissions enforce)"
+        echo "  2. Create missing directories (nftban health fix directories)"
+        echo "  3. Run health check (nftban health check); on a non-zero exit, offer"
+        echo "     the repair (nftban health diagnostics --auto-heal)"
         echo "  4. Enable NFTBan services (optional)"
         return 0
     fi
@@ -141,10 +142,16 @@ nftban_cmd_setup() {
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo ""
 
-    if nftban health check --auto-heal >/dev/null 2>&1; then
-        echo "  ✅ All directories created"
+    # v1.240 (BUG-HEALTH-AUTOHEAL-CALLERS-REPAIR-NOTHING): this step used to run
+    # `nftban health check --auto-heal`, the read-only truth check that ignores --auto-heal,
+    # and then printed "All directories created". It now runs the existing directory repair
+    # (FHS spec directories) and reports its exit code.
+    local _setup_rc=0
+    nftban health fix directories || _setup_rc=$?
+    if [[ $_setup_rc -eq 0 ]]; then
+        echo "  ✅ Directory repair ran (nftban health fix directories, exit 0; see the lines above)"
     else
-        echo "  ⚠️  Auto-heal completed with warnings"
+        echo "  ⚠️  nftban health fix directories exit ${_setup_rc} (see the lines above)"
     fi
 
     echo ""
@@ -153,68 +160,37 @@ nftban_cmd_setup() {
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo ""
 
-    # Run health check and capture output
-    HEALTH_OUTPUT=$(nftban health check 2>&1 || true)
+    # v1.240: the verdict is the exit code of `nftban health check` (protection truth:
+    # 0 = protected, idle or converging; 1 = degraded; 2 = down or not collected).
+    # The old text matched "Overall Status:" lines that this command never prints, so it
+    # fell through to guesses about GeoIP/mail and claimed "SSH port protected: Yes".
+    local _setup_hc_rc=0
+    HEALTH_OUTPUT=$(nftban health check 2>&1) || _setup_hc_rc=$?
 
-    # Check if only optional stuff is missing (GeoIP, mail, modules)
-    # These are NOT critical - firewall works without them
-    HAS_GEOIP_WARNING=$(echo "$HEALTH_OUTPUT" | grep -c "GeoIP" || true)
-    HAS_MAIL_WARNING=$(echo "$HEALTH_OUTPUT" | grep -c "mail\|sendmail" || true)
-    HAS_MODULE_WARNING=$(echo "$HEALTH_OUTPUT" | grep -c "disabled" || true)
-    HAS_CRITICAL_ERROR=$(echo "$HEALTH_OUTPUT" | grep -E "Services.*ERROR|Config.*ERROR|Binaries.*ERROR" || true)
-
-    # If only optional warnings, treat as OK
-    if echo "$HEALTH_OUTPUT" | grep -q "Overall Status:.*OK"; then
-        echo "  ✅ System health: PERFECT!"
-        HEALTH_OK=true
-    elif echo "$HEALTH_OUTPUT" | grep -q "Overall Status:.*WARNING"; then
-        echo "  ✅ System health: READY! (optional features not installed)"
-        HEALTH_OK=true
-    elif [[ -z "$HAS_CRITICAL_ERROR" ]] && [[ $HAS_GEOIP_WARNING -gt 0 || $HAS_MAIL_WARNING -gt 0 ]]; then
-        # Only optional stuff missing - this is OK!
-        echo "  ✅ System health: READY!"
-        echo ""
-        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-        echo ""
-        echo "✅ Good news! Your firewall is READY and WORKING!"
-        echo ""
-        echo "Everything important is installed:"
-        echo "  ✅ Firewall protection: Working"
-        echo "  ✅ SSH port protected: Yes"
-        echo "  ✅ Core security: Active"
-        echo ""
-        echo "Some optional extras are not installed (don't worry about these):"
-        [[ $HAS_GEOIP_WARNING -gt 0 ]] && echo "  ⊘ Country lookup tool (optional - you can add later)"
-        [[ $HAS_MAIL_WARNING -gt 0 ]] && echo "  ⊘ Email alerts (optional - you can add later)"
-        [[ $HAS_MODULE_WARNING -gt 0 ]] && echo "  ⊘ Extra features (optional - you can add later)"
-        echo ""
-        echo "👉 Your server is PROTECTED right now!"
-        echo "👉 You don't need to install anything else!"
-        echo ""
+    if [[ $_setup_hc_rc -eq 0 ]]; then
+        echo "  ✅ nftban health check: exit 0 (protected, idle or converging)"
         HEALTH_OK=true
     else
-        echo "  ⚠️  Found some small issues (don't worry, we can fix them!)"
+        case "$_setup_hc_rc" in
+            1) echo "  ⚠️  nftban health check: exit 1 (degraded)" ;;
+            2) echo "  ⚠️  nftban health check: exit 2 (down, or the truth could not be collected)"
+               echo "     Before Step 4 this is expected when NFTBan is not enabled yet." ;;
+            *) echo "  ⚠️  nftban health check: exit ${_setup_hc_rc}" ;;
+        esac
         echo ""
-
-        # Show what the issues are
-        if echo "$HEALTH_OUTPUT" | grep -q "FHS:"; then
-            echo "Issues found:"
-            echo "$HEALTH_OUTPUT" | grep -E "❌|⚠️" | head -5
-            echo ""
-        fi
 
         echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
         echo ""
-        echo "OK my friend, what do you want to do?"
+        echo "What do you want to do?"
         echo ""
-        echo "  A) Auto-fix everything now (recommended - takes 10 seconds)"
-        echo "  B) Continue anyway (skip the optional stuff)"
-        echo "  C) Show me details"
+        echo "  A) Repair now: nftban health diagnostics --auto-heal"
+        echo "  B) Continue without repair"
+        echo "  C) Show the health check output"
         echo ""
 
         if [[ "$AUTO_MODE" == true ]]; then
             CHOICE="A"
-            echo "Auto mode: Choosing A (auto-fix)"
+            echo "Auto mode: Choosing A (repair)"
         else
             read -p "Choose A, B, or C [A]: " CHOICE
             CHOICE=${CHOICE:-A}
@@ -223,9 +199,16 @@ nftban_cmd_setup() {
         case "$CHOICE" in
             A|a)
                 echo ""
-                echo "Great! Auto-fixing issues..."
-                nftban health check --auto-heal >/dev/null 2>&1 || true
-                echo "  ✅ Auto-fix complete!"
+                echo "Running: nftban health diagnostics --auto-heal"
+                # The existing repair entry: the extended checks plus their fixes. Without
+                # firewall authority it prints "Auto-heal: DISABLED for this run" and only checks.
+                _setup_rc=0
+                nftban health diagnostics --auto-heal || _setup_rc=$?
+                if [[ $_setup_rc -eq 0 ]]; then
+                    echo "  ✅ Repair ran (nftban health diagnostics --auto-heal, exit 0)"
+                else
+                    echo "  ⚠️  nftban health diagnostics --auto-heal exit ${_setup_rc}: errors remain (see above)"
+                fi
                 HEALTH_OK=true
                 ;;
             C|c)
@@ -239,7 +222,7 @@ nftban_cmd_setup() {
                 ;;
             B|b|*)
                 echo ""
-                echo "  ⊘ OK, continuing anyway..."
+                echo "  ⊘ OK, continuing without repair..."
                 HEALTH_OK=true
                 ;;
         esac
@@ -250,11 +233,9 @@ nftban_cmd_setup() {
         echo ""
         echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
         echo ""
-        echo "✅ Good news! Your system is ready!"
-        echo ""
         echo "What to do next:"
         echo "  👉 Continue to Step 4 to ENABLE your firewall"
-        echo "  👉 Then you're PROTECTED! That's it!"
+        echo "  👉 Then check the result: nftban health"
         echo ""
         if [[ "$AUTO_MODE" == false ]]; then
             read -p "Press ENTER to continue to Step 4..."
@@ -396,8 +377,9 @@ When to use:
 
 What it does:
   1. Runs: nftban permissions enforce
-  2. Runs: nftban health check --auto-heal
-  3. Checks system health
+  2. Runs: nftban health fix directories
+  3. Runs: nftban health check (read-only); if it does not exit 0, offers the repair
+     nftban health diagnostics --auto-heal (--auto chooses it)
   4. Asks if you want to enable NFTBan
 
 EOF

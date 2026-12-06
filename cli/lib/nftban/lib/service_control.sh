@@ -550,11 +550,21 @@ nftban_enable_all() {
     # [1/10] Fix permissions and create directories
     # =========================================================================
     echo "[1/10] Fixing permissions and creating directories..."
+    # v1.240 (BUG-HEALTH-AUTOHEAL-CALLERS-REPAIR-NOTHING): directories are created by the existing
+    # repair `health fix directories` (FHS spec); `health check --auto-heal`, called here before,
+    # is read-only and created nothing. The result line reports both exit codes.
+    local _en_perm_rc=0 _en_dir_rc=0
     if command -v nftban &>/dev/null; then
-        nftban permissions enforce >/dev/null 2>&1 || true
-        nftban health check --auto-heal >/dev/null 2>&1 || true
+        nftban permissions enforce >/dev/null 2>&1 || _en_perm_rc=$?
+        nftban health fix directories >/dev/null 2>&1 || _en_dir_rc=$?
+        if [[ $_en_perm_rc -eq 0 && $_en_dir_rc -eq 0 ]]; then
+            echo "  ✅ Permissions and directories (permissions enforce, health fix directories: exit 0)"
+        else
+            echo "  ⚠️  permissions enforce exit ${_en_perm_rc}, health fix directories exit ${_en_dir_rc} (details: nftban health fix directories)"
+        fi
+    else
+        echo "  ⚠️  nftban CLI not in PATH: permissions and directories not checked"
     fi
-    echo "  ✅ Permissions fixed"
     echo ""
 
     # =========================================================================

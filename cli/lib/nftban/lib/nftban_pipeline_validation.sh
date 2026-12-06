@@ -44,7 +44,6 @@ declare -F nftban_config_apply_final_operator_overlay >/dev/null 2>&1 \
 
 # Pipeline defaults (fallbacks if not set in config)
 : "${NFTBAN_METRICS_PROM_FILE:=/var/lib/node_exporter/textfile_collector/nftban.prom}"
-: "${NFTBAN_METRICS_WATCHDOG_FILE:=/var/lib/nftban/metrics/watchdog.prom}"
 : "${NFTBAN_METRICS_NODE_EXPORTER_ADDR:=localhost:9100}"
 : "${NFTBAN_METRICS_PROMETHEUS_ADDR:=localhost:9090}"
 : "${NFTBAN_METRICS_VICTORIA_ADDR:=localhost:8428}"
@@ -94,16 +93,11 @@ nftban_validate_metrics_endpoint() {
         [[ "$verbose" == "true" ]] && echo "  [A] NFTBan metrics: NOT FOUND ($NFTBAN_METRICS_PROM_FILE)"
     fi
 
-    # Check 2: Watchdog .prom textfile (secondary check)
-    if [[ $result -ne 0 ]] && [[ -f "$NFTBAN_METRICS_WATCHDOG_FILE" ]]; then
-        local file_age
-        file_age=$(( $(date +%s) - $(stat -c %Y "$NFTBAN_METRICS_WATCHDOG_FILE" 2>/dev/null || echo 0) ))
-
-        if [[ $file_age -lt 300 ]]; then
-            result=0
-            [[ "$verbose" == "true" ]] && echo "  [A] Watchdog metrics: OK (${file_age}s old)"
-        fi
-    fi
+    # v1.240 (BUG-METRICS-USER-FACING-REFS-WITHOUT-PRODUCER, #1637 remainder): a fresh
+    # ${NFTBAN_DATA_DIR}/metrics/watchdog.prom used to count as "[A] Watchdog metrics: OK" when
+    # nftban.prom was absent. Nothing collects that file (it is not in the node_exporter textfile
+    # directory and nftband does not serve it), so it proves no export. It is no longer evidence
+    # here; this also stops the watchdog's own capability value from counting its own file.
 
     return $result
 }

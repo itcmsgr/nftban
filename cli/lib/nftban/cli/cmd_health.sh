@@ -733,6 +733,17 @@ nftban_health_cmd_truth() {
                 stale)  entries="no enabled feed has a snapshot newer than 7 days (nftban feeds status)" ;;
             esac
         fi
+        # v1.240 (BUG-GEOBAN-HEALTH-FOLLOWS-GEOIP-DB-NOT-COUNTRY-FILES): the geoban state comes
+        # from the country files in geoban.d and the daemon's full-sync record, not from the
+        # GeoIP lookup database (that one has its own finding, VAL-GEOBAN-001).
+        if [[ "$sub" == "geoban" ]]; then
+            case "$state" in
+                idle)     entries="no country selected (geoban.d has no 50-ban-<CC>.conf)" ;;
+                primed)   entries="country data on disk; no full sync recorded since it changed (VAL-GEOBAN-003)" ;;
+                loaded)   entries="country data applied by the last full sync (daemon record)" ;;
+                degraded) entries="country data not usable or not readable (VAL-GEOBAN-002)" ;;
+            esac
+        fi
         printf "  %-11s  %-9s  %s\n" "$sub" "$state" "$entries"
     done
 

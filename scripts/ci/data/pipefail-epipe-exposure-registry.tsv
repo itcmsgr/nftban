@@ -184,10 +184,6 @@ product	cli/lib/nftban/cli/cmd_search.sh	cf7204a6c87a2647	1	grep-q	A	n/a	UNVERIF
 product	cli/lib/nftban/cli/cmd_search.sh	edb4d55389a14ecf	1	grep-q	A	n/a	UNVERIFIED	fn=_search_nftables; security_or_count_surface=YES; MEASURED 65024 (~1600 set elements); 20/20 fail at 205291B
 product	cli/lib/nftban/cli/cmd_search.sh	fb05b6496d51e454	1	grep-q	E	n/a	UNVERIFIED	fn=_search_nftables; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_selftest.sh	69f52c1195dd148b	1	head	E	n/a	UNVERIFIED	fn=_verify_geoban; needs a producer-size probe on a representative host
-product	cli/lib/nftban/cli/cmd_setup.sh	649001df242ef0f8	1	head	E	n/a	UNVERIFIED	fn=nftban_cmd_setup; needs a producer-size probe on a representative host
-product	cli/lib/nftban/cli/cmd_setup.sh	761487d53b249e32	1	grep-q	E	n/a	UNVERIFIED	fn=nftban_cmd_setup; needs a producer-size probe on a representative host
-product	cli/lib/nftban/cli/cmd_setup.sh	98706701350c70b4	1	grep-q	E	n/a	UNVERIFIED	fn=nftban_cmd_setup; needs a producer-size probe on a representative host
-product	cli/lib/nftban/cli/cmd_setup.sh	9a796493b097fdd4	1	grep-q	E	n/a	UNVERIFIED	fn=nftban_cmd_setup; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_snapshot.sh	888285e6c3ee1114	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_stats.sh	21e154b4a8630c05	1	head	E	n/a	UNVERIFIED	fn=nftban_stats_cmd_ip; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_stats.sh	4bdcea68e0504cc2	1	head	C	n/a	UNVERIFIED	-
@@ -457,7 +453,6 @@ product	cli/lib/nftban/exporters/nftban_unified_exporter_export.sh	819b32e8c5f7f
 product	cli/lib/nftban/helpers/autoheal.sh	45d8f9815668c76b	1	grep-q	E	n/a	UNVERIFIED	fn=(file scope); needs a producer-size probe on a representative host
 product	cli/lib/nftban/helpers/autoheal.sh	ab885c5834b0705f	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/helpers/autoheal.sh	b7ff10a51d7c9acc	1	grep-q	B	n/a	UNVERIFIED	-
-product	cli/lib/nftban/helpers/autoheal.sh	d16ef8a23d9b13a7	1	grep-q	E	n/a	UNVERIFIED	fn=(file scope); needs a producer-size probe on a representative host
 product	cli/lib/nftban/helpers/nftban_task_queue.sh	3091fd8964c11d9d	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
 product	cli/lib/nftban/helpers/nftban_task_queue.sh	415b30b24ec28215	1	head	A	n/a	UNVERIFIED	fn=_queue_write_metrics; security_or_count_surface=assign; INFERRED ~65024; depends on tree size
 product	cli/lib/nftban/helpers/nftban_task_queue.sh	e5b172af8f4d37d8	1	head	E	n/a	UNVERIFIED	fn=_queue_acquire_lock; needs a producer-size probe on a representative host
