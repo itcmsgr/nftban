@@ -2373,7 +2373,11 @@ fi
 # is NOT shipped (operator copies + edits the example to activate).
 %attr(640,root,nftban) /etc/nftban/conf.d/portscan/*.conf.example
 %attr(640,root,nftban) %config(noreplace) /etc/nftban/conf.d/suricata/interfaces.conf
-%attr(640,root,nftban) %config(noreplace) /etc/nftban/conf.d/rbl/*
+# P12-E06 (v1.240): *.conf like every sibling line, never a bare /* glob. A bare glob
+# would package-own conf.d/rbl/main.conf.local (operator override) the moment the
+# install-section purge of *.conf.local stopped running first. Same shipped set:
+# custom, main, rbls, registry, watchlist.
+%attr(640,root,nftban) %config(noreplace) /etc/nftban/conf.d/rbl/*.conf
 %attr(640,root,nftban) %config(noreplace) /etc/nftban/conf.d/tunnel/main.conf
 %attr(640,root,nftban) %config(noreplace) /etc/nftban/conf.d/panels/directadmin/*.conf
 %attr(640,root,nftban) %config(noreplace) /etc/nftban/conf.d/panels/cpanel/*.conf

@@ -290,6 +290,34 @@ if [ -s "${SPEC:-}" ]; then
     if [ -z "$_k19" ]; then ok "K19 every shipped /etc/nftban *.conf is %config(noreplace) in the RPM (DEB conffile parity)"
     else no "K19 RPM ships /etc/nftban *.conf WITHOUT %config (an upgrade overwrites edits)" "$_k19"; fi
 fi
+
+echo "── T9  P12-E06: no %files glob can claim an operator *.conf.local ─────"
+# The %install purge of *.conf.local is the only thing that kept the former bare
+# conf.d/rbl/* glob from owning rbl/main.conf.local. The declaration itself must not
+# be able to match one: each /etc/nftban %files pattern is matched (bash glob) against
+# a *.conf.local probe in its own directory. Comments stripped first.
+glob_claims_local() { # $1 = %files path pattern -> 0 if it would own <dir>/main.conf.local
+    local pat="$1" probe
+    probe="${pat%/*}/main.conf.local"
+    # shellcheck disable=SC2053  # $pat is intentionally a glob
+    [[ "$probe" == $pat ]]
+}
+if [ -s "${SPEC:-}" ]; then
+    _t9=""; _t9_rbl=0
+    while IFS= read -r _p; do
+        [ -n "$_p" ] || continue
+        if glob_claims_local "$_p"; then _t9="${_t9}${_p} "; fi
+        # shellcheck disable=SC2053
+        [[ /etc/nftban/conf.d/rbl/main.conf == $_p ]] && _t9_rbl=1
+    done < <(sed 's|#.*||' "$SPEC" | awk '/^%files/{f=1} f' | awk '{print $NF}' | grep -E '^/etc/nftban/' || true)
+    [ -z "$_t9" ] && ok "no /etc/nftban %files pattern can own a *.conf.local" \
+                  || no "a %files glob would package-own operator *.conf.local (P12-E06)" "$_t9"
+    [ "$_t9_rbl" -eq 1 ] && ok "rbl/main.conf is still package-owned (shipped set unchanged; detector sighted)" \
+                         || no "rbl/main.conf no longer owned by any %files line — shipped set changed" ""
+fi
+glob_claims_local '/etc/nftban/conf.d/rbl/*' \
+    && ok "NEGATIVE CONTROL: the pre-fix bare rbl/* glob IS detected — T9 non-vacuous" \
+    || no "detector blind to the bare rbl/* glob" "T9 would be vacuous"
 echo
 echo "══ RESULT: PASS=$PASS FAIL=$FAIL ══"
 [ "$FAIL" -eq 0 ] || exit 1
