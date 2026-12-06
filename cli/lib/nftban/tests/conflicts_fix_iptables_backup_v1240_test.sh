@@ -47,6 +47,9 @@ no(){ printf '  [FAIL] %s (%s)\n' "$1" "$2"; FAIL=$((FAIL+1)); FAILED+=("$1"); }
 
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 export W
+mkdir -p "$W/etc/sysconfig" "$W/etc/firewalld/zones"
+printf '*filter\n:INPUT DROP [0:0]\nCOMMIT\n' > "$W/etc/sysconfig/iptables"
+printf '<zone/>\n' > "$W/etc/firewalld/zones/public.xml"
 
 # run <panel> <active units> [backup-dir-present yes|no] ; SAVE_FAIL=1 makes iptables-save fail.
 run(){
@@ -71,6 +74,8 @@ run(){
                          echo "SAVE v4" >> "$W/calls"; printf "*nat\n-A DOCKER -j RETURN\nCOMMIT\n"; }
         ip6tables-save(){ echo "SAVE v6" >> "$W/calls"; printf "*filter\nCOMMIT\n"; }
         ufw(){ return 1; }
+        # hermetic: the per-firewall rule files come from the sandbox, never the host /etc
+        _nftban_conflict_paths(){ case "$1" in iptables) echo "$W/etc/sysconfig/iptables" ;; firewalld) echo "$W/etc/firewalld" ;; esac; }
         nftban_detect_distro(){ echo rhel; }
         nftban_remove_fail2ban(){ echo "remove fail2ban" >> "$W/calls"; }
         nftban_remove_firewalld(){ echo "remove firewalld" >> "$W/calls"; }
@@ -93,6 +98,7 @@ s=$(line_of 'SAVE v4'); d=$(line_of 'systemctl disable')
 [[ -n "$s" && -n "$d" && $s -lt $d ]] && ok "A iptables-save ran BEFORE the first disable" || no "A order" "save=$s disable=$d"
 b=$(bkdir)
 [[ -n "$b" && -s "$b/iptables-save.rules" && -s "$b/ip6tables-save.rules" && -f "$b/MANIFEST" ]] && ok "A backup dir with both saves + MANIFEST" || no "A backup content" "$b"
+cmp -s "$W/etc/sysconfig/iptables" "$b/files$W/etc/sysconfig/iptables" && ok "A service rule file copied" || no "A rule file" "$(ls -R "$b" 2>/dev/null | sed -n 1,10p)"
 [[ -n "$b" && "$(stat -c %a "$b")" == 700 ]] && ok "A backup dir is 0700" || no "A mode" "$(stat -c %a "$b" 2>/dev/null)"
 grep -qF "iptables-restore < $b/iptables-save.rules" "$b/RESTORE" 2>/dev/null && grep -qx 'systemctl enable --now iptables' "$b/RESTORE" \
     && ok "A RESTORE has iptables-restore + systemctl enable --now iptables" || no "A RESTORE" "$(cat "$b/RESTORE" 2>/dev/null)"
@@ -128,6 +134,7 @@ s=$(line_of 'SAVE v4'); d=$(line_of 'remove firewalld')
 [[ -n "$s" && -n "$d" && $s -lt $d ]] && ok "F backup before firewalld removal" || no "F order" "save=$s remove=$d"
 b=$(bkdir)
 grep -qx 'systemctl enable --now firewalld' "$b/RESTORE" 2>/dev/null && ok "F RESTORE re-enables firewalld" || no "F RESTORE" "$(cat "$b/RESTORE" 2>/dev/null)"
+[[ -f "$b/files$W/etc/firewalld/zones/public.xml" ]] && ok "F firewalld config copied" || no "F config copy" "missing"
 
 echo
 echo "Results: PASS=$PASS  FAIL=$FAIL"

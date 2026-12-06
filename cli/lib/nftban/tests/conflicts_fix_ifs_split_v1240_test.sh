@@ -59,6 +59,7 @@ run(){
         systemctl(){ [[ "${1:-}" == "is-active" ]] || return 0; local u="${!#}"; [[ " $ACTIVE " == *" $u "* ]]; }
         iptables-save(){ :; }       # v1.240: --fix backs up first (covered by the iptables/backup test)
         ip6tables-save(){ :; }
+        _nftban_conflict_paths(){ :; }  # hermetic: never copy the host /etc
         ufw(){ return 1; }
         nftban_detect_distro(){ echo rhel; }
         nftban_remove_fail2ban(){ echo "remove fail2ban" >> "$W/calls"; }

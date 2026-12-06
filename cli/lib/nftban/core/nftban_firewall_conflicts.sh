@@ -1796,7 +1796,7 @@ _nftban_conflicts_backup() {
     for fw in "$@"; do
         while IFS= read -r p; do
             [[ -n "$p" && -e "$p" ]] || continue
-            if ! { mkdir -p -m 0700 -- "$dir/files" && cp -a --parents -- "$p" "$dir/files/"; } 2>/dev/null; then
+            if ! { { [[ -d "$dir/files" ]] || mkdir -m 0700 -- "$dir/files"; } && cp -a --parents -- "$p" "$dir/files/"; } 2>/dev/null; then
                 echo "cannot copy $p into $dir/files" >&2
                 return 1
             fi
@@ -1980,6 +1980,7 @@ nftban_remove_conflicts() {
     echo ""
     echo "=============================================="
     echo "Removed $removed_count conflicting firewall(s)"
+    echo "Backup of their state: ${NFTBAN_CONFLICTS_BACKUP_DIR:-none} (restore commands in RESTORE)"
     echo "=============================================="
     echo ""
     echo "NFTBan is now the primary firewall."
