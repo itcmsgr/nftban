@@ -271,7 +271,10 @@ nftban_geoip_cmd_status() {
     fi
 
     # Call nftban-core geoip status (shows database info and performance)
-    "$nftban_core_bin" geoip status
+    # v1.240: --json is passed on (it was dropped, so `geoip status --json` printed text).
+    local _a _json=()
+    for _a in "$@"; do [[ "$_a" == "--json" ]] && _json=(--json) || true; done
+    "$nftban_core_bin" geoip status "${_json[@]}"
 }
 
 nftban_geoip_cmd_test() {
@@ -451,7 +454,7 @@ nftban_geoip_cmd_list() {
         }
     fi
 
-    nftban_geoban_list
+    nftban_geoban_list "$@"
 }
 
 nftban_geoip_cmd_refresh() {

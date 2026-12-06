@@ -275,10 +275,11 @@ test_nftban_metrics() {
     fi
 
     # Check for other key metrics
+    # v1.240 BUG-METRICS-USER-FACING-REFS-WITHOUT-PRODUCER: nftban_last_update_timestamp removed;
+    # no NFTBan component produces it.
     local metrics_to_check=(
         "nftban_health_status"
         "nftban_exporter_duration_seconds"
-        "nftban_last_update_timestamp"
     )
 
     for metric in "${metrics_to_check[@]}"; do
