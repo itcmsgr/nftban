@@ -456,7 +456,7 @@ func checkPersistentOffender(configDir, ip, filterName string) (bool, error) {
 
 		// Add to persistent offenders file
 		reason := fmt.Sprintf(">=%d bans in %s from %s", filterCfg.Threshold, filterCfg.Period, filterName)
-		if err := escalation.AddToPersistentOffenders(cfg.OffendersConf, ip, reason); err != nil {
+		if _, err := escalation.AddToPersistentOffenders(cfg.OffendersConf, ip, reason); err != nil {
 			return false, fmt.Errorf("failed to add to persistent offenders: %w", err)
 		}
 		// v1.237 (BUG-PERMANENT-BANS-TRACKING-LIST-NOT-FED-BY-MODULE-PERMANENT-BANS): this escalation is
