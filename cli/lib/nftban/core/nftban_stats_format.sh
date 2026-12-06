@@ -481,13 +481,16 @@ nftban_stats_generate_dashboard() {
     # ─────────────────────────────────────────────────────────────────────
     # FIREWALL COUNTERS (nftables packet/byte counters since last reboot)
     # ─────────────────────────────────────────────────────────────────────
-    local ipv4_pkt_count ipv6_pkt_count
-    # v1.235: the forward chain's ban rules (comment "nftban:fwd:") carry their own anonymous
-    # counters; they are not this input-side figure and are excluded so it does not change meaning.
-    ipv4_pkt_count=$(nft list table "${NFTBAN_TABLE_IPV4}" 2>/dev/null | grep 'blacklist_ipv4.*counter' | grep -v 'nftban:fwd:' | grep -oP 'packets \K[0-9]+' || true)
-    ipv4_pkt_count=${ipv4_pkt_count:-0}
-    ipv6_pkt_count=$(nft list table "${NFTBAN_TABLE_IPV6}" 2>/dev/null | grep 'blacklist_ipv6.*counter' | grep -v 'nftban:fwd:' | grep -oP 'packets \K[0-9]+' || true)
-    ipv6_pkt_count=${ipv6_pkt_count:-0}
+    local ipv4_pkt_count=0 ipv6_pkt_count=0 _ctr_out
+    # v1.240 (STATS-FIREWALL-COUNTERS-SECTION-NEVER-SHOWN): the input ban rule uses the NAMED
+    # counter input_blacklist_drop (`... counter name input_blacklist_drop ...`), so the rule line
+    # has no "packets" and the old rule-line grep always read 0: this section was never shown.
+    # Read the named counter object itself. The forward chain's ban rules ("nftban:fwd:") keep
+    # their own anonymous counters and stay out of this input-side figure (v1.235).
+    _ctr_out=$(nft list counter "${NFTBAN_TABLE_IPV4}" input_blacklist_drop 2>/dev/null) || _ctr_out=""
+    [[ "$_ctr_out" =~ packets\ ([0-9]+) ]] && ipv4_pkt_count="${BASH_REMATCH[1]}"
+    _ctr_out=$(nft list counter "${NFTBAN_TABLE_IPV6}" input_blacklist_drop 2>/dev/null) || _ctr_out=""
+    [[ "$_ctr_out" =~ packets\ ([0-9]+) ]] && ipv6_pkt_count="${BASH_REMATCH[1]}"
     local total_pkt_blocked=$((ipv4_pkt_count + ipv6_pkt_count))
 
     if [[ $total_pkt_blocked -gt 0 ]]; then
