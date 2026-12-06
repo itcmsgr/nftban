@@ -607,6 +607,17 @@ nftban_pro_cmd_community() {
     local action="${1:-help}"
     shift || true
 
+    # v1.240 (CLI audit 2026-12-06): a help flag after the action shows this help and runs
+    # nothing. `pro community enable --help` reached the telemetry consent prompt and
+    # `enable --yes --help` enabled telemetry; `submit --help` checked the opt-in state.
+    local _pc_a
+    for _pc_a in "$@"; do
+        case "$_pc_a" in
+            --) break ;;
+            -h|--help) action="help"; break ;;
+        esac
+    done
+
     case "$action" in
         enable)   nftban_community_enable "$@" ;;
         disable)  nftban_community_disable ;;
@@ -625,6 +636,13 @@ nftban_pro_cmd_community() {
             echo "  show     - Display exact JSON payload (verify no PII)"
             echo "  status   - Show current state and timer info"
             echo "  submit   - Manually submit stats now"
+            echo ""
+            echo "  enable asks for a typed 'yes' (or --yes), writes the community config and"
+            echo "  enables the nftban-community-stats timer; disable turns both off."
+            echo ""
+            echo "Example:"
+            echo "  nftban pro community show-v3    # see the exact payload first"
+            echo "  nftban pro community enable"
             ;;
         *)
             echo "ERROR: Unknown community action: $action" >&2

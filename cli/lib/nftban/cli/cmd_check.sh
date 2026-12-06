@@ -134,15 +134,18 @@ DESCRIPTION:
   This command traces an IP address or port through the nftables ruleset
   and determines if it is allowed or blocked. It shows:
 
-  - Current status (allowed/blocked/unknown)
+  - Current status (allowed / blocked / not in any ban set / unavailable)
   - Which table/chain/set matched
   - Processing path through the firewall
   - Available actions (block, allow, whitelist, etc.)
 
   The check follows the actual nftables priority order:
     1. ip/ip6 nftban whitelist (highest priority - full access)
-    2. ip/ip6 nftban blacklist (permanent + temporary with timeout)
-    3. Default deny policy
+    2. the ban sets: blacklist_manual_* (manual and auto-detect bans),
+       blacklist_* (feeds, GeoBan), campaign_prefix_ipv4 (BotScan, HTTP/HTTPS only)
+    3. not in any ban set: service ports (tcp_ports_in/udp_ports_in) accept new
+       connections; other ports fall to the default drop policy
+  A banned address shows the set that matched and the unban command.
 
 EXAMPLES:
   # Check if IP is allowed
@@ -157,7 +160,7 @@ EXAMPLES:
 OUTPUT:
   Human-readable format shows:
     - Type (IPv4 address or TCP port)
-    - Status (✅ ALLOWED or ❌ BLOCKED)
+    - Status (✅ ALLOWED, ❌ BLOCKED, NOT IN ANY BAN SET, or ❓ unavailable)
     - Matched table, chain, and set
     - Full processing path
     - Available actions
@@ -166,7 +169,8 @@ OUTPUT:
 
 EXIT STATUS:
   0  Check completed successfully
-  1  Error (invalid value, nft command failed, etc.)
+  1  Error (invalid value, nft ruleset could not be read, etc.)
+  3  Ban status unavailable: a ban set could not be read (the cause is shown)
 
 SEE ALSO:
   nftban validate           Validate entire nftables structure

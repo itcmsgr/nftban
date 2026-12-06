@@ -149,6 +149,18 @@ func TestMapConsistency_DefaultOK(t *testing.T) {
 	}
 }
 
+// v1.240 (CLI audit 2026-12-06): Validate returns before the consistency check when the
+// kernel ruleset cannot be read; that empty value is "unknown", never "ok".
+func TestMapConsistency_NotEvaluatedIsUnknown(t *testing.T) {
+	if c := mapConsistency(""); c.KernelVsValidator != "unknown" {
+		t.Errorf("kernel_vs_validator for a check that never ran = %q, want unknown", c.KernelVsValidator)
+	}
+	r := &ValidationResult{Status: StatusDown, Findings: []Finding{{Code: CodeNftFailed, Severity: SeverityCritical, Component: "kernel", Message: "Failed to load nftables ruleset: nft not found"}}}
+	if h := MapToHealthOutput(r); h.Consistency.KernelVsValidator != "unknown" {
+		t.Errorf("early-return result reports consistency %q, want unknown", h.Consistency.KernelVsValidator)
+	}
+}
+
 func TestMapFindings(t *testing.T) {
 	findings := []Finding{
 		{Code: "VAL-SERVICE-001", Severity: SeverityError, Component: "service", Message: "nftband stopped"},
@@ -177,6 +189,7 @@ func TestFullOutput_ValidJSON(t *testing.T) {
 			Nftband:       RuntimeRunning,
 			NftbandDetail: "active",
 		},
+		ConsistencyOverall: "ok", // set by Validate on the full path (v1.240: empty = never ran = unknown)
 		Modules: ModuleHealthMap{
 			BotGuard: &ModuleHealth{Config: ConfigDisabled},
 			DDoS: &ModuleHealth{
