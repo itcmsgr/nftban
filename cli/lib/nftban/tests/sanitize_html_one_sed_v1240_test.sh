@@ -21,7 +21,7 @@
 # meta:inventory.network=""
 # meta:inventory.privileges="none"
 # meta:ta.id="sanitize_html_one_sed_v1240_test"
-# meta:ta.owner="reporting"
+# meta:ta.owner="security"
 # meta:ta.module="validation"
 # meta:ta.execution_class="CI_HERMETIC_SHELL"
 # meta:ta.gate="ci-bash"
