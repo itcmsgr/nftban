@@ -1926,6 +1926,26 @@ if [ -f /usr/lib/nftban/core/nftban_botscan.sh ]; then
     NFTBAN_LIB_DIR=/usr/lib/nftban bash -c 'source /usr/lib/nftban/core/nftban_botscan.sh >/dev/null 2>&1 && nftban_botscan_migrate_legacy_patterns' 2>/dev/null || true
 fi
 
+# v1.240 (P12-E01, owner 2026-12-06): displaced package-manager config (twin of the DEB
+# postinst block). Blacklist entries missing from the active blacklist are re-banned through
+# \`nftban ban\` (refusals logged, never forced); other copies are archived to
+# /var/lib/nftban/backups/displaced; displaced whitelist entries are reported for review only.
+# The posttrans scriptlet repeats it after rpm erases the old package
+# (an .rpmsave written by that erase appears only then). Idempotent. Never fails the scriptlet.
+if [ -r /usr/lib/nftban/lib/displaced_config.sh ]; then
+    _nftban_dsp_out=\$(NFTBAN_LIB_DIR=/usr/lib/nftban bash -c '. /usr/lib/nftban/lib/displaced_config.sh && nftban_displaced_config_check heal' 2>&1) || true
+    # POSIX (no here-string): RPM scriptlets run under /bin/sh.
+    if [ -n "\$_nftban_dsp_out" ]; then
+        printf '%s\n' "\$_nftban_dsp_out" | while IFS= read -r _nftban_dsp_line; do
+            case "\$_nftban_dsp_line" in
+                WARNING:*|REFUSED*|FAILED*|KEPT*|*"needs review"*) echo "[NFTBan WARN] \$_nftban_dsp_line" ;;
+                *) echo "[NFTBan] \$_nftban_dsp_line" ;;
+            esac
+        done
+    fi
+    unset _nftban_dsp_out _nftban_dsp_line
+fi
+
 # Ensure the post scriptlet exits 0 (RPM treats non-zero as scriptlet failure)
 exit 0
 
@@ -1977,6 +1997,25 @@ rm -f /run/nftban-rpm-txn-start 2>/dev/null || true
 # absent, never overwrite override.local, each legacy file renamed once). Never fails.
 if [ -f /usr/lib/nftban/core/nftban_botscan.sh ]; then
     NFTBAN_LIB_DIR=/usr/lib/nftban bash -c 'source /usr/lib/nftban/core/nftban_botscan.sh >/dev/null 2>&1 && nftban_botscan_migrate_legacy_patterns' 2>/dev/null || true
+fi
+
+# v1.240 (P12-E01, owner 2026-12-06): displaced package-manager config (twin of the DEB
+# postinst block). Blacklist entries missing from the active blacklist are re-banned through
+# \`nftban ban\` (refusals logged, never forced); other copies are archived to
+# /var/lib/nftban/backups/displaced; displaced whitelist entries are reported for review only.
+# Second pass, after rpm erased the old package (its .rpmsave files exist now). Idempotent. Never fails the scriptlet.
+if [ -r /usr/lib/nftban/lib/displaced_config.sh ]; then
+    _nftban_dsp_out=\$(NFTBAN_LIB_DIR=/usr/lib/nftban bash -c '. /usr/lib/nftban/lib/displaced_config.sh && nftban_displaced_config_check heal' 2>&1) || true
+    # POSIX (no here-string): RPM scriptlets run under /bin/sh.
+    if [ -n "\$_nftban_dsp_out" ]; then
+        printf '%s\n' "\$_nftban_dsp_out" | while IFS= read -r _nftban_dsp_line; do
+            case "\$_nftban_dsp_line" in
+                WARNING:*|REFUSED*|FAILED*|KEPT*|*"needs review"*) echo "[NFTBan WARN] \$_nftban_dsp_line" ;;
+                *) echo "[NFTBan] \$_nftban_dsp_line" ;;
+            esac
+        done
+    fi
+    unset _nftban_dsp_out _nftban_dsp_line
 fi
 exit 0
 
@@ -2373,7 +2412,11 @@ fi
 # is NOT shipped (operator copies + edits the example to activate).
 %attr(640,root,nftban) /etc/nftban/conf.d/portscan/*.conf.example
 %attr(640,root,nftban) %config(noreplace) /etc/nftban/conf.d/suricata/interfaces.conf
-%attr(640,root,nftban) %config(noreplace) /etc/nftban/conf.d/rbl/*
+# P12-E06 (v1.240): *.conf like every sibling line, never a bare /* glob. A bare glob
+# would package-own conf.d/rbl/main.conf.local (operator override) the moment the
+# install-section purge of *.conf.local stopped running first. Same shipped set:
+# custom, main, rbls, registry, watchlist.
+%attr(640,root,nftban) %config(noreplace) /etc/nftban/conf.d/rbl/*.conf
 %attr(640,root,nftban) %config(noreplace) /etc/nftban/conf.d/tunnel/main.conf
 %attr(640,root,nftban) %config(noreplace) /etc/nftban/conf.d/panels/directadmin/*.conf
 %attr(640,root,nftban) %config(noreplace) /etc/nftban/conf.d/panels/cpanel/*.conf
@@ -2680,8 +2723,11 @@ EOF
             #    so the correction was never delivered. The same seam was hit in
             #    v1.228.6 and answered with a release note telling operators to pass
             #    --force-confnew; that is evidence of the problem, not a mechanism.
+            # v1.240 (P12-E01): whitelist.d/ and blacklist.d/ hold operator DATA (the CLI and the
+            # daemon write them); excluded by path, not only by what happens to be staged.
             find etc/nftban -type f -name '*.conf' \
                  ! -name 'nftables.conf' \
+                 ! -path 'etc/nftban/whitelist.d/*' ! -path 'etc/nftban/blacklist.d/*' \
                  ! -name '*.default' ! -name '*.example' ! -name '*.local' 2>/dev/null
             find etc/nftban/conf.d -type f \( -name '*.yaml' -o -name '*.yml' \) \
                  ! -name '*.default' ! -name '*.example' ! -name '*.local' 2>/dev/null
