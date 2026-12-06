@@ -163,50 +163,14 @@ if [ -f "${NFTBAN_CONFIG_DIR}/nftban.conf" ]; then
         log_info "✅ Fixed ${NFTBAN_CONFIG_DIR}/nftban.conf (group root → nftban, mode 640)"
     fi
 fi
-# Fix conf.d directory files (same issue)
-if [ -d "${NFTBAN_CONFIG_DIR}/conf.d" ]; then
-    find "${NFTBAN_CONFIG_DIR}/conf.d" -type f -name "*.conf" \
-        ! -group nftban -exec chgrp nftban {} \; 2>/dev/null || true
-    find "${NFTBAN_CONFIG_DIR}/conf.d" -type f -name "*.conf" \
-        ! -perm 640 -exec chmod 640 {} \; 2>/dev/null || true
-    log_info "✅ Fixed ${NFTBAN_CONFIG_DIR}/conf.d/*.conf permissions"
-fi
-
-# Make all shell scripts executable
-find "${NFTBAN_LIB_DIR:-/usr/lib/nftban}" -type f -name "*.sh" -exec chmod 755 {} \; 2>/dev/null || true
-# Make binaries executable
-find "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin" -type f -exec chmod 755 {} \; 2>/dev/null || true
-
-# =============================================================================
-# CRITICAL: Fix /var/lib/nftban file permissions (feeds, banned, whitelist, etc.)
-# v1.13.12: Go binaries may create files with root:root - fix them for exporter access
-# =============================================================================
-log_info "Fixing /var/lib/nftban file permissions..."
-if [ -d "${NFTBAN_DATA_DIR}" ]; then
-    # Fix all files EXCEPT auditors directory (which has different ownership)
-    # v1.237 C2 (fhs-spec): state/ is root's and excluded from the nftban:nftban sweep (pruned);
-    # its declared entries are restored by the generated policy below (in place).
-    # v1.238: feeds/ likewise (enforced feed snapshots are root:nftban 0640, fhs-spec feeds/*.txt).
-    find "${NFTBAN_DATA_DIR}" -path "${NFTBAN_DATA_DIR}/state" -prune -o -path "${NFTBAN_DATA_DIR}/feeds" -prune -o -type f \
-        -not -path "*/reports/auditors/*" \
-        \( -not -user nftban -o -not -group nftban \) \
-        -exec chown nftban:nftban {} \; 2>/dev/null || true
-
-    find "${NFTBAN_DATA_DIR}" -path "${NFTBAN_DATA_DIR}/state" -prune -o -path "${NFTBAN_DATA_DIR}/feeds" -prune -o -type f \
-        -not -path "*/reports/auditors/*" \
-        -not -perm 640 \
-        -exec chmod 640 {} \; 2>/dev/null || true
-
-    _ah_pol="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/setup/fhs-state-policy.sh"
-    if [ -r "$_ah_pol" ]; then
-        # shellcheck source=/dev/null
-        . "$_ah_pol" && nftban_fhs_enforce_exact_entries
-    else
-        log_warn "state policy not found: $_ah_pol"
-    fi
-
-    log_info "✅ /var/lib/nftban files fixed (nftban:nftban 0640)"
-fi
+# v1.240 (PERF-AUTOHEAL-UNCONDITIONAL-CHMOD-DAEMON-RELOAD-DUPLICATE-HEALTH-EVERY-PASS): the
+# conf.d/*.conf, /usr/lib/nftban *.sh + bin/, /var/lib/nftban file (state/ + feeds/ pruned, the
+# generated state policy) and nftban-core CAP_NET_ADMIN repairs that stood here are done by
+# `nftban permissions enforce` below (core/nftban_permissions.sh perms_enforce_etc_files,
+# perms_enforce_lib_files, perms_enforce_var_files), which runs later in every pass that reaches
+# them: autoheal's only caller (cron/maintenance.sh) runs it only with firewall authority, so the
+# authority gate below never stops a maintenance pass before that call. Running both repaired
+# every file twice per pass, one fork per file.
 
 # =============================================================================
 # v1.239 (BUG-ETC-TMPFILES-NFTBAN-CONF-MASKS-PACKAGED-FHS-SPEC): an obsolete NFTBan copy of
@@ -236,12 +200,9 @@ if [ -r "$_ah_tmpf" ]; then
 else
     log_warn "tmpfiles override check not found: $_ah_tmpf"
 fi
-# CRITICAL: Set CAP_NET_ADMIN on nftban-core for ban/unban functionality
-if [ -x "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core" ]; then
-    setcap cap_net_admin+ep "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core" 2>/dev/null || log_warn "Failed to set CAP_NET_ADMIN on nftban-core"
-fi
-# Fix HTML templates
-find /usr/share/nftban/templates -type f -name "*.html" -exec chmod 644 {} \; 2>/dev/null || true
+# Fix HTML templates (not covered by permissions enforce). Only files whose mode differs, batched.
+find "${NFTBAN_SHARE_DIR:-/usr/share/nftban}/templates" -type f -name "*.html" ! -perm 644 \
+    -exec chmod 644 {} + 2>/dev/null || true
 
 # =============================================================================
 # CRITICAL: Fix log directory and ALL log files for nftban-auditor access
@@ -254,23 +215,25 @@ if getent group nftban-auditor >/dev/null 2>&1; then
     log_info "Using nftban-auditor group for log file access"
 fi
 
-# Fix log directory ownership and permissions
-chown nftban:"$AUDIT_GROUP" "${NFTBAN_LOG_DIR}"
-chmod 750 "${NFTBAN_LOG_DIR}"
+# v1.240: the log DIRECTORY is not re-owned here. It is an FHS spec directory (nftban:nftban 0750,
+# core/nftban_fhs_spec.sh) restored by section 2 above and by `permissions enforce` below; the
+# nftban:$AUDIT_GROUP chown that stood here was overwritten by both in every pass.
 
 # Fix ALL log files (including those created by root like cloudflare.log, portscan.log)
 # This ensures auditors can read all logs for compliance
+# v1.240: only files whose owner/group/mode differs, batched (no fork per file, no ctime churn).
 log_info "Fixing log file ownership (including root-owned logs)..."
 if [ -d "${NFTBAN_LOG_DIR}" ]; then
     find "${NFTBAN_LOG_DIR}" -type f \( -name "*.log" -o -name "*.log-*" -o -name "*.gz" \) \
-        -exec chown nftban:"$AUDIT_GROUP" {} \; 2>/dev/null || true
+        \( ! -user nftban -o ! -group "$AUDIT_GROUP" \) \
+        -exec chown nftban:"$AUDIT_GROUP" {} + 2>/dev/null || true
 
-    find "${NFTBAN_LOG_DIR}" -type f \( -name "*.log" -o -name "*.log-*" \) \
-        -exec chmod 640 {} \; 2>/dev/null || true
+    find "${NFTBAN_LOG_DIR}" -type f \( -name "*.log" -o -name "*.log-*" \) ! -perm 640 \
+        -exec chmod 640 {} + 2>/dev/null || true
 
     # Compressed logs can be read-only
-    find "${NFTBAN_LOG_DIR}" -type f -name "*.gz" \
-        -exec chmod 440 {} \; 2>/dev/null || true
+    find "${NFTBAN_LOG_DIR}" -type f -name "*.gz" ! -perm 440 \
+        -exec chmod 440 {} + 2>/dev/null || true
 
     log_info "✅ All log files now accessible to $AUDIT_GROUP group"
 fi
@@ -344,7 +307,16 @@ if { declare -f nftban_bool_is_true >/dev/null 2>&1 \
     CRITICAL_TIMERS+=("nftban-core-feeds.timer")
 fi
 
-systemctl daemon-reload 2>/dev/null || true
+# v1.240: reload systemd only when a loaded NFTBan unit's file or drop-in changed on disk
+# (systemd's own NeedDaemonReload property). A unit file that was never loaded needs no
+# reload: list-unit-files, enable and start below read it from disk. If the property cannot
+# be read, reload as before.
+_ah_ndr=""
+if ! _ah_ndr="$(systemctl show --property=NeedDaemonReload --value 'nftban*' 2>/dev/null)" \
+        || [[ "$_ah_ndr" == *yes* ]]; then
+    systemctl daemon-reload 2>/dev/null || true
+fi
+unset _ah_ndr
 
 for timer in "${CRITICAL_TIMERS[@]}"; do
     if systemctl list-unit-files "$timer" --no-legend 2>/dev/null | grep -q "^$timer"; then
@@ -716,8 +688,9 @@ NFTBAN_CMD="${NFTBAN_BIN:-/usr/sbin/nftban}"
 # Fix permissions silently
 "$NFTBAN_CMD" permissions enforce >/dev/null 2>&1 || true
 
-# Fix FHS issues silently
-"$NFTBAN_CMD" health check --auto-heal >/dev/null 2>&1 || true
+# v1.240: no `health check --auto-heal` here. `health check` is the read-only truth path and
+# ignores --auto-heal (cli/cmd_health.sh, check case); its output was discarded. The one health
+# check of this pass is the final one below, whose result sets HEALTH_STATUS.
 
 # =============================================================================
 # Check and auto-heal Suricata IDS (replaces fail2ban in v1.0)
