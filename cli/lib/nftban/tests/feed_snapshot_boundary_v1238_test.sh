@@ -80,7 +80,8 @@ grep -qF 'for _nftban_fhs_p in' <<<"$polfn" \
 echo "=== repair consumers prune feeds/; writers create root:nftban ==="
 fn=$(awk '/^perms_enforce_var_files\(\) \{/ {f=1} f {print} f && /^\}/ {exit}' "$PERMS")
 [[ $(grep -cF -- '-prune -o -path "$PERMS_VAR/feeds" -prune -o -type f' <<<"$fn" || true) -eq 2 ]] && ok "perms_enforce_var_files prunes feeds/ in both sweeps" || no "perms_enforce_var_files does not prune feeds/"
-[[ $(grep -cF -- '-prune -o -path "${NFTBAN_DATA_DIR}/feeds" -prune -o -type f' "$HEAL" || true) -eq 2 ]] && ok "autoheal prunes feeds/ in both sweeps" || no "autoheal does not prune feeds/"
+# v1.240: autoheal has no sweep of its own; it runs `nftban permissions enforce` (perms_enforce_var_files).
+grep -qF -- 'find "${NFTBAN_DATA_DIR}"' "$HEAL" && no "autoheal sweeps /var/lib/nftban itself (feeds/ unpruned risk)" || ok "autoheal has no /var/lib/nftban sweep of its own (enforce prunes feeds/)"
 grep -qF 'chown root:nftban "${staging_file}.tmp"' "$FEEDS_SH" && ok "bash writer: staging file root:nftban" || no "bash writer owner"
 grep -qE 'chown nftban:nftban "\$\{staging_file\}' "$FEEDS_SH" && no "bash writer still chowns nftban:nftban" || ok "bash writer no longer hands the snapshot to the service account"
 # v1.238 part B: the snapshot writer is the one feed-directory writer (internal/feeds/refresh.go
