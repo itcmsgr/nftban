@@ -769,6 +769,7 @@ nftban_feeds_update_all() {
 
     local success_count=0
     local fail_count=0
+    local _load_failed=0
 
     # Download all feeds WITHOUT syncing (sync once at the end for efficiency)
     for feed in $all_feeds; do
@@ -795,27 +796,36 @@ nftban_feeds_update_all() {
     echo "⏳ Loading feeds into nftables..."
     if [[ -x "${NFTBAN_FEEDS_BINARY}" ]]; then
         # v1.24.0: Capture output first to avoid pipefail when grep matches nothing
-        local _feeds_output=""
-        _feeds_output=$("${NFTBAN_FEEDS_BINARY}" feeds load 2>&1) || true
+        local _feeds_output="" _load_rc=0
+        _feeds_output=$("${NFTBAN_FEEDS_BINARY}" feeds load 2>&1) || _load_rc=$?
         local _feeds_summary=""
         _feeds_summary=$(echo "$_feeds_output" | grep -E "^(✅|⚠️|Feed entries:|Total)" || true)
-        if [[ -n "$_feeds_summary" ]]; then
+        if [[ -n "$_feeds_summary" && $_load_rc -eq 0 ]]; then
             echo "$_feeds_summary"
             nftban_feeds_log INFO "Feeds loaded into nftables successfully"
             echo ""
         else
-            nftban_feeds_log ERROR "Failed to load feeds into nftables"
+            [[ -n "$_feeds_summary" ]] && echo "$_feeds_summary"
+            nftban_feeds_log ERROR "Failed to load feeds into nftables (rc=${_load_rc})"
             echo "❌ Failed to load feeds - check logs"
             echo ""
+            _load_failed=1
         fi
     else
         nftban_feeds_log "WARN" "Go binary not found at ${NFTBAN_FEEDS_BINARY}, feeds downloaded but not loaded"
         echo "⚠️ Feeds downloaded but Go binary not found at: ${NFTBAN_FEEDS_BINARY}"
         echo "   Check NFTBAN_CORE_BIN in /etc/nftban/nftban.conf"
         echo ""
+        _load_failed=1
     fi
 
-    # Lock will be released by trap
+    # v1.240 (OPEN_FEEDS_UPDATE_RC0_FALSE_SUCCESS): this returned 0 after counting failed
+    # downloads and after a failed load, so the caller and the feeds timer reported success.
+    # Same outcome rule as the Go path (cmd_feeds.go updateOutcome): a failed download or a
+    # load that did not complete is non-zero. Lock will be released by trap.
+    if [[ $fail_count -gt 0 || $_load_failed -ne 0 ]]; then
+        return 1
+    fi
     return 0
 }
 
