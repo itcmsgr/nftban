@@ -21,12 +21,14 @@ package persistence
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/itcmsgr/nftban/internal/netutil"
 )
@@ -128,9 +130,8 @@ func PersistBan(configDir, ip, reason, source string) (Result, string, error) {
 		return "", "", fmt.Errorf("failed to open lock %s: %w", lockPath, err)
 	}
 	defer lockF.Close()
-	// G115: Fd() returns uintptr, but a file descriptor always fits in int.
-	if err := syscall.Flock(int(lockF.Fd()), syscall.LOCK_EX); err != nil { // #nosec G115
-		return "", "", fmt.Errorf("failed to lock %s: %w", lockPath, err)
+	if err := flockExclusiveBounded(lockF, lockPath); err != nil {
+		return "", "", err
 	}
 	defer func() { _ = syscall.Flock(int(lockF.Fd()), syscall.LOCK_UN) }() // #nosec G115
 
@@ -263,6 +264,41 @@ func UnpersistBan(configDir, ip string) (int, error) {
 	return modified, nil
 }
 
+// reasonLockTimeout bounds the wait for a reason file's sibling lock. A variable only so a test can
+// shorten it. v1.240 (RISK-PERSISTBAN-FLOCK-UNBOUNDED-UNDER-BANMUTEX): the daemon's escalation calls
+// PersistBan while it holds banMutex; a blocking LOCK_EX meant a holder that never released the lock
+// (a stopped process) held banMutex forever and serialized every later escalation behind it. Holders
+// keep the lock for one file rewrite or one cleanup item (milliseconds to seconds).
+var reasonLockTimeout = 30 * time.Second
+
+// ErrReasonLockTimeout is returned (wrapped) when a reason file's sibling lock stays held past
+// reasonLockTimeout. The write is NOT done and the caller reports it as a failed write (the escalation
+// logs "[ESCALATE] Failed to add ... to persistent offenders file", IPC persist returns the error).
+var ErrReasonLockTimeout = errors.New("reason file lock timeout")
+
+// flockExclusiveBounded takes LOCK_EX on f, polling with LOCK_NB until reasonLockTimeout.
+func flockExclusiveBounded(f *os.File, lockPath string) error {
+	deadline := time.Now().Add(reasonLockTimeout)
+	poll := 10 * time.Millisecond
+	for {
+		// G115: Fd() returns uintptr, but a file descriptor always fits in int.
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) // #nosec G115
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
+			return fmt.Errorf("failed to lock %s: %w", lockPath, err)
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("failed to lock %s: %w after %v", lockPath, ErrReasonLockTimeout, reasonLockTimeout)
+		}
+		time.Sleep(poll)
+		if poll < 200*time.Millisecond {
+			poll *= 2
+		}
+	}
+}
+
 // lockSibling takes the exclusive flock on the STABLE sibling lockfile `filePath + ".lock"`, the same
 // boundary PersistBan uses (D-UXV-17: the atomic rename replaces the file's inode, so a flock on the
 // file's own fd does not exclude a concurrent writer). Returns the unlock function.
@@ -272,10 +308,9 @@ func lockSibling(filePath string) (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to open lock %s: %w", lockPath, err)
 	}
-	// G115: Fd() returns uintptr, but a file descriptor always fits in int.
-	if err := syscall.Flock(int(lockF.Fd()), syscall.LOCK_EX); err != nil { // #nosec G115
+	if err := flockExclusiveBounded(lockF, lockPath); err != nil {
 		_ = lockF.Close()
-		return nil, fmt.Errorf("failed to lock %s: %w", lockPath, err)
+		return nil, err
 	}
 	return func() {
 		_ = syscall.Flock(int(lockF.Fd()), syscall.LOCK_UN) // #nosec G115

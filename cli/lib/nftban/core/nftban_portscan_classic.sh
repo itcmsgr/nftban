@@ -46,6 +46,9 @@ source "${NFTBAN_LIB_DIR}/lib/nftban_timestamp.sh" 2>/dev/null || true
 source "${NFTBAN_LIB_DIR}/lib/nftban_file_utils.sh" 2>/dev/null || true
 # shellcheck source=/dev/null
 source "${NFTBAN_LIB_DIR}/lib/nftban_alert_throttle.sh" 2>/dev/null || true
+# v1.240 rotation: bans.log + its rotated copies (the aggregate's last-ban gate reads the window)
+# shellcheck source=/dev/null
+source "${NFTBAN_LIB_DIR}/lib/nftban_banlog_history.sh" 2>/dev/null || true
 # v1.229.x PORTSCAN-CURSOR: canonical incremental file reader (inode:offset,
 # rotation/truncation, forward drain). Reused, never reimplemented — the same
 # authority BotScan consumes. Guarded: absence degrades to the legacy bounded
@@ -2044,15 +2047,34 @@ _nftban_portscan_agg_qualifies() {
     [[ $1 -ge $4 && $2 -ge $5 && $3 -ge $6 ]]
 }
 
-# _nftban_portscan_agg_last_ban_epoch <ip> -> epoch of the most recent PortScan BANNED line for the
-# address in bans.log (+ the uncompressed previous rotation, bans.log.1), or empty.
-# Format (internal/banlog/banlog.go): DATE|TIME|SOURCE|IP|COUNTRY|STATUS|REASON|BAN_ID, local time.
+# _nftban_portscan_agg_last_ban_epoch <ip> [window seconds] -> epoch of the most recent PortScan
+# BANNED line for the address inside the window (default 86400, the aggregate's event window), or
+# empty. Format (internal/banlog/banlog.go): DATE|TIME|SOURCE|IP|COUNTRY|STATUS|REASON|BAN_ID, local.
+# v1.240 rotation (owner GO 2026-12-06): reads bans.log + every rotated copy that can hold the
+# window (numbered or dated, plain or .gz; lib/nftban_banlog_history.sh, mtime bound). Only
+# bans.log.1 was read, so on a dateext host (bans.log-YYYYMMDD) or after a second rotation in a
+# day (bans.log.2.gz) a ban from before the rotation was not seen and the same evidence was
+# acted on again. A ban older than the window changes nothing (every in-window event is newer),
+# and the newest time wins, so a line found in two copies changes nothing either.
 _nftban_portscan_agg_last_ban_epoch() {
-    local ip="$1" dir="${NFTBAN_LOG_DIR:-/var/log/nftban}" f d=""
+    local ip="$1" win="${2:-86400}" live="${NFTBAN_LOG_DIR:-/var/log/nftban}/bans.log" f d="" now
     local -a files=()
-    for f in "$dir/bans.log.1" "$dir/bans.log"; do [[ -r "$f" ]] && files+=("$f"); done
-    (( ${#files[@]} > 0 )) || return 0
-    d=$(awk -F'|' -v ip="$ip" '$4 == ip && $3 ~ /^portscan/ && $6 == "BANNED" { d = $1 " " $2 } END { print d }' "${files[@]}" 2>/dev/null)
+    [[ "$win" =~ ^[0-9]+$ ]] || win=86400
+    now=$(date +%s)
+    if declare -F nftban_banlog_window_files >/dev/null 2>&1; then
+        mapfile -t files < <(nftban_banlog_window_files "$live" "$((now - win))")
+    elif [[ -r "${live}.1" ]]; then
+        files=("${live}.1")
+    fi
+    [[ -r "$live" ]] && files+=("$live")
+    (( ${#files[@]} > 0 )) && [[ -n "${files[0]}" ]] || return 0
+    d=$(for f in "${files[@]}"; do
+            [[ -n "$f" ]] || continue
+            case "$f" in
+                *.gz) gzip -dc -- "$f" 2>/dev/null || true ;;
+                *)    cat -- "$f" 2>/dev/null || true ;;
+            esac
+        done | awk -F'|' -v ip="$ip" '$4 == ip && $3 ~ /^portscan/ && $6 == "BANNED" && $1 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ { s = $1 " " $2; if (s > d) d = s } END { print d }' 2>/dev/null)
     [[ -n "$d" ]] || return 0
     date -d "$d" +%s 2>/dev/null || true
 }

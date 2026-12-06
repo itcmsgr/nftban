@@ -956,6 +956,29 @@ jobs:
              # No output = every claimed artifact is present.
              # Any output = do not treat this release as complete; report it.
 
+          2c. What the checks above do NOT verify:
+
+             - SHA256SUMS is not signed (no GPG or other signature). A match shows
+               your file equals the checksum published in this same GitHub release.
+               It does not prove who published that release.
+             - SLSA build provenance exists for ONE asset only:
+               nftban-core-linux-amd64 (nftban-core-linux-amd64.intoto.jsonl).
+               The .rpm/.deb packages and nftband-linux-amd64 have no SLSA
+               provenance; they are covered by SHA256SUMS only. To check the
+               provenance of nftban-core-linux-amd64:
+
+               slsa-verifier verify-artifact nftban-core-linux-amd64 \
+                 --provenance-path nftban-core-linux-amd64.intoto.jsonl \
+                 --source-uri github.com/itcmsgr/nftban \
+                 --source-tag <this release tag>
+
+             - sbom.spdx.json, MANIFEST.txt and VERIFY.txt are not listed in
+               SHA256SUMS. sbom.spdx.json is a syft scan of the release packages
+               and nftband-linux-amd64; it does not include
+               nftban-core-linux-amd64, and it is a component list, not a
+               vulnerability report.
+             - None of these checks test how NFTBan behaves on your host.
+
           3. Install package:
 
              # Rocky / Alma / RHEL
@@ -1091,6 +1114,44 @@ jobs:
             exit 1
           fi
           echo "SBOM validation passed (authoritative artifact, not synthesized)"
+
+      # v1.240 (OPEN-RELEASE-SBOM-DOES-NOT-RECORD-SOURCE-COMMIT): syft's SBOM names the
+      # product and its components but recorded the source commit zero times, so only
+      # the SLSA attestation tied a release to its source. Add ONE document-level SPDX
+      # annotation "source_commit=<sha> source_ref=<ref>", and list this workflow as a
+      # creator because it changed the document. Runs after the validator, on syft's
+      # own output; it never creates an SBOM (absent file = failure).
+      # verify-release-assembly.sh checks the annotation on both the dry-run and tag paths.
+      - name: Record source commit in SBOM
+        env:
+          SOURCE_COMMIT: ${{ github.sha }}
+          SOURCE_REF: ${{ github.ref }}
+        run: |
+          python3 - dist/packages/sbom.spdx.json <<'PY'
+          import json, os, sys, datetime
+          path = sys.argv[1]
+          if not os.path.isfile(path):
+              print("::error title=SBOM absent::%s does not exist; nothing to annotate (not creating one)." % path)
+              sys.exit(1)
+          with open(path, encoding="utf-8") as f:
+              doc = json.load(f)
+          commit, ref = os.environ["SOURCE_COMMIT"], os.environ["SOURCE_REF"]
+          tool = "Tool: nftban-release-workflow"
+          ci = doc.setdefault("creationInfo", {})
+          creators = ci.setdefault("creators", [])
+          if tool not in creators:
+              creators.append(tool)
+          doc.setdefault("annotations", []).append({
+              "annotationDate": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "annotationType": "OTHER",
+              "annotator": tool,
+              "comment": "source_commit=%s source_ref=%s" % (commit, ref),
+          })
+          with open(path, "w", encoding="utf-8") as f:
+              json.dump(doc, f, indent=2)
+              f.write("\n")
+          print("SBOM annotated: source_commit=%s source_ref=%s" % (commit, ref))
+          PY
       - name: Extract release notes
         run: |
           VERSION="$REF"
@@ -1144,7 +1205,19 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PUBLISH: ${{ inputs.publish }}
           EXPECT_COMMIT: ${{ github.sha }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
+          # v1.240 (OPEN-RELEASE-TAG-PATH-DOES-NOT-AUTOMATICALLY-VERIFY-BUILD-SOURCE):
+          # the binaries must also declare WHICH SOURCE built them. On a tag push that is
+          # fixed by the event: tag:<tag>. A manual run from a branch has no tag, so the
+          # expectation is derived with the same resolver build.sh used, on the same ref.
+          if [ "$REF_TYPE" = "tag" ]; then
+            EXPECT_SOURCE="tag:${REF_NAME}"
+          else
+            EXPECT_SOURCE="$(bash -c 'source packaging/lib/provenance.sh && prov_resolve_source_identity "$PWD" && prov_resolve_source_kind "$PWD" && printf "%s" "$PROV_SOURCE_KIND"')"
+          fi
+          echo "expected build source: ${EXPECT_SOURCE:-<unresolved>}"
           # v1.221.2: delegate ALL assembly verification to one shared, mode-aware,
           # explicitly-exiting script invoked identically on BOTH the dry-run and the
           # tag-push paths. This removes the v1.221.1 push-path regression where the
@@ -1156,7 +1229,7 @@ jobs:
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$PUBLISH" != "true" ]; then MODE=dry-run; fi
           echo "verify mode resolved: EVENT=$EVENT_NAME PUBLISH=${PUBLISH:-} -> MODE=$MODE"
           chmod +x scripts/ci/verify-release-assembly.sh
-          scripts/ci/verify-release-assembly.sh --mode "$MODE" --dist-dir dist/packages --expect-commit "$EXPECT_COMMIT"
+          scripts/ci/verify-release-assembly.sh --mode "$MODE" --dist-dir dist/packages --expect-commit "$EXPECT_COMMIT" --expect-source "$EXPECT_SOURCE"
 
       - name: Upload assembled release directory (artifact, for dry-run inspection)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -1618,6 +1691,48 @@ jobs:
             exit 1
           fi
           echo "SLSA provenance verified for all ${VERIFIED} declared subject(s)."
+
+      # v1.240 (OPEN-RELEASE-TAG-PATH-DOES-NOT-AUTOMATICALLY-VERIFY-BUILD-SOURCE +
+      # OPEN-RELEASE-BUILD-PRODUCER-ENUMERATION-INCOMPLETE): the SLSA builder is the
+      # SECOND producer of nftban-core, with its own ldflags. v1.232.0 shipped it as
+      # "source unknown" and only a manual gate caught it. The assembly verifier checks
+      # the build.sh binaries; this step checks the SLSA one, so every shipped binary is
+      # read on the tag path. Expected values are exactly what the builder job injects
+      # (GIT_COMMIT = github.sha, BuildSource = <tag|branch>:<ref_name>).
+      - name: Verify nftban-core declares its build source
+        env:
+          EXPECT_COMMIT: ${{ github.sha }}
+          EXPECT_SOURCE: ${{ github.ref_type == 'tag' && format('tag:{0}', github.ref_name) || format('branch:{0}', github.ref_name) }}
+        run: |
+          set -euo pipefail
+          BIN=/tmp/release-verify/nftban-core-linux-amd64
+          if [ ! -f "$BIN" ]; then
+            echo "::error title=nftban-core missing::$BIN is absent; its declared source cannot be read. ABSENCE IS NOT A SKIP."
+            exit 1
+          fi
+          # Run a COPY: downloaded artifacts lose the exec bit, and the checksummed
+          # asset itself is left untouched.
+          RUN_DIR="$(mktemp -d)"
+          cp "$BIN" "$RUN_DIR/nftban-core"
+          chmod +x "$RUN_DIR/nftban-core"
+          LINE="$("$RUN_DIR/nftban-core" --version 2>/dev/null || true)"
+          rm -rf "$RUN_DIR"
+          echo "nftban-core --version: ${LINE:-<no output>}"
+          EMB_COMMIT="$(sed -n 's/.*(git \([0-9a-f]\{40\}\),.*/\1/p;q' <<< "$LINE")"
+          EMB_SOURCE="$(sed -n 's/.*, source \([^)]*\))[[:space:]]*$/\1/p;q' <<< "$LINE")"
+          FAILS=0
+          if [ "$EMB_COMMIT" != "$EXPECT_COMMIT" ]; then
+            echo "::error title=nftban-core commit mismatch::declares commit '${EMB_COMMIT:-none}', expected ${EXPECT_COMMIT}"
+            FAILS=$((FAILS+1))
+          fi
+          if [ "$EMB_SOURCE" != "$EXPECT_SOURCE" ]; then
+            echo "::error title=nftban-core source mismatch::declares source '${EMB_SOURCE:-absent}', expected '${EXPECT_SOURCE}'. The SLSA producer did not inject the build source."
+            FAILS=$((FAILS+1))
+          fi
+          if [ "$FAILS" -ne 0 ]; then
+            exit 1
+          fi
+          echo "nftban-core declares commit ${EMB_COMMIT} and source ${EMB_SOURCE}"
 
 
       - name: Set up Go (PR-D binary witness)

@@ -245,11 +245,12 @@ _search_fmt_duration() {
     echo "$out"
 }
 
-# The rotation-set reader (nftban_banlog_history_cat) lives in lib/cmd_common.sh, which the
-# dispatcher loads; load it here too when this file is sourced on its own.
+# The rotation-set reader (nftban_banlog_history_cat) lives in lib/nftban_banlog_history.sh
+# (also loaded by lib/cmd_common.sh, which the dispatcher loads); load it here too when this
+# file is sourced on its own.
 if ! declare -F nftban_banlog_history_cat >/dev/null 2>&1; then
-    # shellcheck source=/usr/lib/nftban/lib/cmd_common.sh
-    source "${NFTBAN_LIB_DIR}/lib/cmd_common.sh" 2>/dev/null || true
+    # shellcheck source=/usr/lib/nftban/lib/nftban_banlog_history.sh
+    source "${NFTBAN_LIB_DIR}/lib/nftban_banlog_history.sh" 2>/dev/null || true
 fi
 
 # _search_banlog_last <ip> -> "DATE TIME|TIMEOUT|SOURCE" of the last BANNED line for the

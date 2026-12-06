@@ -20,7 +20,6 @@
 package escalation
 
 import (
-	"bufio"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -100,42 +99,68 @@ func LogTempBan(logPath, ip, jail, reason string) error {
 	return banlog.LogBanFull(ip, jail, "", reason, "", 0, banlog.ClassTemp)
 }
 
-// CountRecentBans counts how many times an IP was banned in the given period
+// CountRecentBans counts how many times an IP was banned in the given period.
+//
+// v1.240 rotation (owner GO 2026-12-06): the period is read across log rotation. It read
+// only logPath, so a rotation inside the period (weekly, or at 10M) reset the count and an
+// offender over the threshold was not escalated. Now: the live log plus every rotated copy
+// (bans.log.N / bans.log-YYYYMMDD, plain or .gz) whose mtime can hold the period, each event
+// once (mergeMax: an identical line in two files is one event). The same history gives the
+// same count, and so the same permanent-ban decision, before and after a rotation.
+// A rotated copy that cannot be read is skipped (before v1.240 none was read); an error on
+// the live log is returned as before.
 func CountRecentBans(logPath, ip string, period time.Duration) (int, error) {
-	f, err := os.Open(logPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return 0, nil // Log doesn't exist yet = 0 bans
-		}
-		return 0, fmt.Errorf("failed to open ban log: %w", err)
-	}
-	defer f.Close()
-
 	cutoff := time.Now().Add(-period)
-	count := 0
 
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		line := scanner.Text()
+	// Count only BANNED events for this IP after the cutoff time.
+	// (BLC-1 also logs UNBANNED/RESYNC rows for the same IP — those are
+	// not bans and must not inflate the repeat-offender count.)
+	// v1.236: pre-v1.236 escalation echo rows are skipped too, so history written
+	// before the upgrade does not keep the threshold halved for one period.
+	keep := func(line string) bool {
+		if !strings.Contains(line, ip) {
+			return false
+		}
 		entry, err := parseBanEntry(line)
 		if err != nil {
-			continue // Skip malformed lines
+			return false // Skip malformed lines
 		}
-
-		// Count only BANNED events for this IP after the cutoff time.
-		// (BLC-1 also logs UNBANNED/RESYNC rows for the same IP — those are
-		// not bans and must not inflate the repeat-offender count.)
-		// v1.236: pre-v1.236 escalation echo rows are skipped too, so history written
-		// before the upgrade does not keep the threshold halved for one period.
-		if entry.IP == ip && entry.Status == banlog.StatusBanned && entry.Timestamp.After(cutoff) && !isEscalationEcho(entry) {
-			count++
-		}
+		return entry.IP == ip && entry.Status == banlog.StatusBanned && entry.Timestamp.After(cutoff) && !isEscalationEcho(entry)
 	}
 
-	if err := scanner.Err(); err != nil {
-		return 0, fmt.Errorf("failed to read ban log: %w", err)
+	events := map[string]int{}
+	for _, p := range windowBanLogs(logPath, cutoff) {
+		r, closeFn, err := openBanLog(p)
+		if err != nil {
+			continue
+		}
+		counts, err := countMatchingLines(r, keep)
+		closeFn()
+		if err != nil {
+			continue
+		}
+		mergeMax(events, counts)
 	}
 
+	f, err := os.Open(filepath.Clean(logPath)) // #nosec G304 -- configured bans.log path (cfg.BanLog)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return 0, fmt.Errorf("failed to open ban log: %w", err)
+		}
+		// Log doesn't exist (yet, or between rename and create): the rotated copies count.
+	} else {
+		counts, err := countMatchingLines(f, keep)
+		_ = f.Close()
+		if err != nil {
+			return 0, fmt.Errorf("failed to read ban log: %w", err)
+		}
+		mergeMax(events, counts)
+	}
+
+	count := 0
+	for _, n := range events {
+		count += n
+	}
 	return count, nil
 }
 
