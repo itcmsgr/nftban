@@ -142,7 +142,7 @@ func CountRecentBans(logPath, ip string, period time.Duration) (int, error) {
 		mergeMax(events, counts)
 	}
 
-	f, err := os.Open(logPath)
+	f, err := os.Open(filepath.Clean(logPath)) // #nosec G304 -- configured bans.log path (cfg.BanLog)
 	if err != nil {
 		if !os.IsNotExist(err) {
 			return 0, fmt.Errorf("failed to open ban log: %w", err)
@@ -150,7 +150,7 @@ func CountRecentBans(logPath, ip string, period time.Duration) (int, error) {
 		// Log doesn't exist (yet, or between rename and create): the rotated copies count.
 	} else {
 		counts, err := countMatchingLines(f, keep)
-		f.Close()
+		_ = f.Close()
 		if err != nil {
 			return 0, fmt.Errorf("failed to read ban log: %w", err)
 		}

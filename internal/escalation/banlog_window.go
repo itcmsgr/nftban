@@ -106,19 +106,19 @@ func windowBanLogs(live string, cutoff time.Time) []string {
 
 // openBanLog opens a plain or .gz bans.log copy for reading.
 func openBanLog(path string) (io.Reader, func(), error) {
-	f, err := os.Open(path)
+	f, err := os.Open(filepath.Clean(path)) // #nosec G304 -- rotated copy of the configured bans.log (cfg.BanLog + logrotate suffix grammar)
 	if err != nil {
 		return nil, nil, err
 	}
 	if !strings.HasSuffix(path, ".gz") {
-		return f, func() { f.Close() }, nil
+		return f, func() { _ = f.Close() }, nil
 	}
 	zr, err := gzip.NewReader(f)
 	if err != nil {
-		f.Close()
+		_ = f.Close()
 		return nil, nil, err
 	}
-	return zr, func() { zr.Close(); f.Close() }, nil
+	return zr, func() { _ = zr.Close(); _ = f.Close() }, nil
 }
 
 // countMatchingLines returns, per identical line, how many times it occurs in r among the
