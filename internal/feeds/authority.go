@@ -54,6 +54,7 @@ type Decision struct {
 	Enforced    []string // feed names (file stems) whose files are loaded
 	NotEnabled  []string // files with entries that are not enforced (reported)
 	Expired     []string // v1.238: would be enforced, but older than FEED_<NAME>_MAX_AGE (reported; file kept)
+	Removed     []string // v1.240: files of feeds removed from the catalogue (never loaded; file kept)
 	Reasons     []string // structured reason keys
 	Texts       []string // one text per reason, same order
 	NeedsRecord bool     // the state file must be written (first evaluation, or a change)
@@ -202,9 +203,20 @@ const ReasonFreshInstall = "fresh_install"
 // Files with entries that are not enforced are reported, never dropped silently.
 func Decide(master bool, perFeed map[string]bool, files []string, recorded string) Decision {
 	d := Decision{Master: master, Recorded: recorded}
+	// v1.240: a feed removed from the catalogue is never enforced, whatever the selection or
+	// the recorded state; its snapshot is reported (Removed), not loaded and not deleted.
+	kept := make([]string, 0, len(files))
+	for _, f := range files {
+		if RemovedIn(f) != "" {
+			d.Removed = append(d.Removed, f)
+			continue
+		}
+		kept = append(kept, f)
+	}
+	files = kept
 	anyOn := false
-	for _, on := range perFeed {
-		if on {
+	for name, on := range perFeed {
+		if on && RemovedIn(name) == "" {
 			anyOn = true
 			break
 		}

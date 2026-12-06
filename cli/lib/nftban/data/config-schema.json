@@ -10432,7 +10432,8 @@
       "type": "string",
       "description": "Source URL for ABUSECH_SSL feed",
       "introduced_in": "1.43.0",
-      "module": "feeds"
+      "module": "feeds",
+      "deprecated": true
     },
     "FEED_ABUSECH_SSL_ENABLED": {
       "type": "string",
@@ -10440,31 +10441,36 @@
       "introduced_in": "1.43.0",
       "default": "false",
       "module": "feeds",
-      "$ref": "#/definitions/boolean_string"
+      "$ref": "#/definitions/boolean_string",
+      "deprecated": true
     },
     "FEED_ABUSECH_SSL_CATEGORY": {
       "type": "string",
       "description": "Category for ABUSECH_SSL feed",
       "introduced_in": "1.43.0",
-      "module": "feeds"
+      "module": "feeds",
+      "deprecated": true
     },
     "FEED_ABUSECH_SSL_DESCRIPTION": {
       "type": "string",
       "description": "Description of ABUSECH_SSL feed",
       "introduced_in": "1.43.0",
-      "module": "feeds"
+      "module": "feeds",
+      "deprecated": true
     },
     "FEED_ABUSECH_SSL_INTERVAL": {
       "type": "string",
       "description": "Update interval for ABUSECH_SSL feed",
       "introduced_in": "1.43.0",
-      "module": "feeds"
+      "module": "feeds",
+      "deprecated": true
     },
     "FEED_ABUSECH_SSL_SIZE": {
       "type": "string",
       "description": "Approximate size of ABUSECH_SSL feed",
       "introduced_in": "1.43.0",
-      "module": "feeds"
+      "module": "feeds",
+      "deprecated": true
     },
     "FEED_FIREHOL_LEVEL1_URL": {
       "type": "string",
@@ -10812,7 +10818,8 @@
       "type": "string",
       "description": "Source URL for FIREHOL_PROXIES feed",
       "introduced_in": "1.43.0",
-      "module": "feeds"
+      "module": "feeds",
+      "deprecated": true
     },
     "FEED_FIREHOL_PROXIES_ENABLED": {
       "type": "string",
@@ -10820,37 +10827,43 @@
       "introduced_in": "1.43.0",
       "default": "false",
       "module": "feeds",
-      "$ref": "#/definitions/boolean_string"
+      "$ref": "#/definitions/boolean_string",
+      "deprecated": true
     },
     "FEED_FIREHOL_PROXIES_CATEGORY": {
       "type": "string",
       "description": "Category for FIREHOL_PROXIES feed",
       "introduced_in": "1.43.0",
-      "module": "feeds"
+      "module": "feeds",
+      "deprecated": true
     },
     "FEED_FIREHOL_PROXIES_DESCRIPTION": {
       "type": "string",
       "description": "Description of FIREHOL_PROXIES feed",
       "introduced_in": "1.43.0",
-      "module": "feeds"
+      "module": "feeds",
+      "deprecated": true
     },
     "FEED_FIREHOL_PROXIES_INTERVAL": {
       "type": "string",
       "description": "Update interval for FIREHOL_PROXIES feed",
       "introduced_in": "1.43.0",
-      "module": "feeds"
+      "module": "feeds",
+      "deprecated": true
     },
     "FEED_FIREHOL_PROXIES_SIZE": {
       "type": "string",
       "description": "Approximate size of FIREHOL_PROXIES feed",
       "introduced_in": "1.43.0",
-      "module": "feeds"
+      "module": "feeds",
+      "deprecated": true
     },
     "FEED_FIREHOL_ANONYMOUS_URL": {
       "type": "string",
       "description": "Source URL for FIREHOL_ANONYMOUS feed",
       "introduced_in": "1.43.0",
-      "module": "feeds"
+      "module": "feeds",
+      "deprecated": true
     },
     "FEED_FIREHOL_ANONYMOUS_ENABLED": {
       "type": "string",
@@ -10858,31 +10871,36 @@
       "introduced_in": "1.43.0",
       "default": "false",
       "module": "feeds",
-      "$ref": "#/definitions/boolean_string"
+      "$ref": "#/definitions/boolean_string",
+      "deprecated": true
     },
     "FEED_FIREHOL_ANONYMOUS_CATEGORY": {
       "type": "string",
       "description": "Category for FIREHOL_ANONYMOUS feed",
       "introduced_in": "1.43.0",
-      "module": "feeds"
+      "module": "feeds",
+      "deprecated": true
     },
     "FEED_FIREHOL_ANONYMOUS_DESCRIPTION": {
       "type": "string",
       "description": "Description of FIREHOL_ANONYMOUS feed",
       "introduced_in": "1.43.0",
-      "module": "feeds"
+      "module": "feeds",
+      "deprecated": true
     },
     "FEED_FIREHOL_ANONYMOUS_INTERVAL": {
       "type": "string",
       "description": "Update interval for FIREHOL_ANONYMOUS feed",
       "introduced_in": "1.43.0",
-      "module": "feeds"
+      "module": "feeds",
+      "deprecated": true
     },
     "FEED_FIREHOL_ANONYMOUS_SIZE": {
       "type": "string",
       "description": "Approximate size of FIREHOL_ANONYMOUS feed",
       "introduced_in": "1.43.0",
-      "module": "feeds"
+      "module": "feeds",
+      "deprecated": true
     },
     "NFTBAN_FEEDS_ENABLED": {
       "type": "string",

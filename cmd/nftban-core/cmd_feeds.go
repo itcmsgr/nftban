@@ -192,6 +192,7 @@ func cmdFeedsEffective(cfg *nftbanconf.Config) error {
 		"enforced":    d.Enforced,
 		"not_enabled": d.NotEnabled,
 		"expired":     d.Expired,
+		"removed":     d.Removed,
 		"reasons":     d.Reasons,
 		"texts":       d.Texts,
 	}
@@ -229,6 +230,14 @@ func cmdFeedsList(feedsDir string, cfg *nftbanconf.Config) error {
 		}
 		return fmt.Errorf("failed to list feeds: %w", err)
 	}
+	// v1.240: an old snapshot of a feed removed from the catalogue is not a feed (not loaded).
+	kept := feedsList[:0]
+	for _, f := range feedsList {
+		if feeds.RemovedIn(f) == "" {
+			kept = append(kept, f)
+		}
+	}
+	feedsList = kept
 
 	if jsonOutput {
 		// Get feed stats for counts
@@ -593,10 +602,14 @@ func cmdFeedsEnable(configPath, feedName string, enable bool) error {
 	// Convert feed name to uppercase for config variable
 	feedNameUpper := strings.ToUpper(feedName)
 	enabledVar := fmt.Sprintf("FEED_%s_ENABLED", feedNameUpper)
+	// v1.240: a feed removed from the catalogue cannot be selected again (disable still works).
+	if rel := feeds.RemovedIn(feedNameUpper); enable && rel != "" {
+		return fmt.Errorf("feed '%s' was removed from the feed catalogue in %s; not enabled", feedNameUpper, rel)
+	}
 
 	// Check if feed exists in config (URL must be defined in feeds.conf)
 	urlVar := fmt.Sprintf("FEED_%s_URL", feedNameUpper)
-	if !strings.Contains(string(content), urlVar) {
+	if !strings.Contains(string(content), urlVar) && feeds.RemovedIn(feedNameUpper) == "" {
 		return fmt.Errorf("feed '%s' not found in config\nAvailable feeds: run 'nftban feeds list'", feedName)
 	}
 
@@ -1048,6 +1061,11 @@ func parseFeedsConfig(configPath string) ([]FeedConfig, error) {
 
 	// Build feed configs from collected data
 	for name, url := range feedURLs {
+		// v1.240: a feed removed from the catalogue is not a feed any more, even when an old
+		// feeds.conf still defines it: not listed, not downloaded (feeds.RemovedIn).
+		if feeds.RemovedIn(name) != "" {
+			continue
+		}
 		fc := FeedConfig{
 			Name:        name,
 			URL:         url,

@@ -176,7 +176,12 @@ nftban_feeds_discover_all() {
     for f in "$NFTBAN_FEEDS_CONFIG" "${NFTBAN_FEEDS_CONFIG}.local" "${NFTBAN_CONFIG_DIR:-/etc/nftban}/nftban.conf.local"; do
         [[ -f "$f" ]] && files+=("$f")
     done
-    grep -hoP '^[[:space:]]*FEED_\K[A-Z0-9_]+(?=_URL=)' "${files[@]}" 2>/dev/null | sort -u || true
+    # v1.240: a feed removed from the catalogue is not discovered (nftban_feeds_removed_in).
+    local _names _n
+    _names=$(grep -hoP '^[[:space:]]*FEED_\K[A-Z0-9_]+(?=_URL=)' "${files[@]}" 2>/dev/null | sort -u || true)
+    for _n in $_names; do
+        nftban_feeds_removed_in "$_n" >/dev/null || printf '%s\n' "$_n"
+    done
 }
 
 # Get feed property dynamically
@@ -382,13 +387,16 @@ nftban_feeds_list_enabled() {
 # FEED OPERATIONS
 # =============================================================================
 
-# nftban_feeds_retired_since <FEED>: prints the date the provider retired the feed (rc 0), or
-# rc 1. v1.240 FEED-ABUSECH-SSL-RETIRED-UPSTREAM-2025-01-03: the URL still answers with an
-# empty list. The feed's keys stay readable (no conffile change is needed); it is not enabled
-# again, and an existing selection is reported by `feeds status` as contributing nothing.
-nftban_feeds_retired_since() {
+# nftban_feeds_removed_in <FEED>: prints the release that removed the feed from the catalogue
+# (rc 0), or rc 1. Owner decision 2026-12-06 (v1.240): ABUSECH_SSL (retired by its provider on
+# 2025-01-03, empty list), FIREHOL_PROXIES and FIREHOL_ANONYMOUS (~3.0 M entries each; on every
+# host profile measured the set never reached the kernel). A feeds.conf kept from an older
+# release may still define them and nftban.conf.local may still select them: they are not
+# discovered (list, select, categories, 'all'), enabling one is refused, a selection is ignored
+# and `feeds status` says so. The Go list is internal/feeds/removed.go; keep both in step.
+nftban_feeds_removed_in() {
     case "${1^^}" in
-        ABUSECH_SSL) printf '%s' "2025-01-03" ;;
+        ABUSECH_SSL|FIREHOL_PROXIES|FIREHOL_ANONYMOUS) printf '%s' "v1.240" ;;
         *) return 1 ;;
     esac
 }
@@ -398,18 +406,18 @@ nftban_feeds_enable() {
     local feed_name="$1"
     local quiet="${2:-false}"  # Optional: quiet mode for batch operations
 
+    local _removed
+    if _removed=$(nftban_feeds_removed_in "$feed_name"); then
+        nftban_feeds_log ERROR "Feed not enabled: ${feed_name^^} was removed from the feed catalogue in $_removed"
+        echo "ERROR: ${feed_name^^} was removed from the feed catalogue in $_removed; not enabled" >&2
+        return 1
+    fi
+
     # Validate feed exists
     local feed_url
     feed_url=$(nftban_feeds_get_property "$feed_name" "URL")
     if [[ -z "$feed_url" ]]; then
         nftban_feeds_log ERROR "Feed not found: $feed_name"
-        return 1
-    fi
-
-    local _retired
-    if _retired=$(nftban_feeds_retired_since "$feed_name"); then
-        nftban_feeds_log ERROR "Feed not enabled: $feed_name was retired upstream on $_retired"
-        echo "ERROR: $feed_name was retired by its provider on $_retired (the list is empty); not enabled" >&2
         return 1
     fi
 
@@ -866,7 +874,7 @@ nftban_feeds_sync_to_nftables_go() {
     nftban_feeds_log INFO "Enabled feeds: $enabled_feeds"
 
     # Convert feed names to lowercase for Go binary compatibility
-    # Go binary expects: "firehol_anonymous", Bash config has: "FIREHOL_ANONYMOUS"
+    # Go binary expects: "spamhaus_drop", Bash config has: "SPAMHAUS_DROP"
     local enabled_feeds_lowercase
     enabled_feeds_lowercase=$(echo "$enabled_feeds" | tr '[:upper:]' '[:lower:]')
 
@@ -1314,7 +1322,7 @@ export -f nftban_feeds_property_source
 export -f _nftban_feeds_selection_readback
 export -f nftban_feeds_get_by_category
 export -f nftban_feeds_get_categories
-export -f nftban_feeds_retired_since
+export -f nftban_feeds_removed_in
 export -f nftban_feeds_enable
 export -f nftban_feeds_disable
 export -f nftban_feeds_update_single
