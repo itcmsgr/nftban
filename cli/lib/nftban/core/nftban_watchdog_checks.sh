@@ -652,44 +652,62 @@ EOF
     return $status
 }
 
+# _nftban_watchdog_proc_rows <cpu|mem>
+# One awk pass over /proc/<pid>/{comm,stat,status}; no fork per process
+# (TUNE-008: the previous walk ran ~13 fork/exec per PID every 120 s).
+# A PID that vanishes during the walk is skipped (getline < 0), as before.
+#   cpu -> "<utime+stime ticks> <pid> <VmRSS kB, 0 if none> <comm>"  every PID
+#   mem -> "<VmRSS kB> <pid> <comm>"                                  VmRSS > 0 only
+# VmRSS is "VmRSS:<TAB>   1234 kB": the separator is a TAB, so it is matched
+# with [ \t]* here (an IFS of ': ' kept the TAB as the value, i.e. 0).
+# utime/stime are taken after the LAST ") " of /proc/<pid>/stat so a comm
+# containing spaces does not shift the fields.
+_nftban_watchdog_proc_rows() {
+    local mode="$1"
+    local -a dirs=(/proc/[0-9]*/)
+    [[ -e "${dirs[0]}" ]] || return 0
+    printf '%s\n' "${dirs[@]}" | LC_ALL=C awk -v mode="$mode" '
+    {
+        d = $0; n = split(d, p, "/"); pid = p[n - 1]
+        f = d "comm"; comm = ""
+        r = (getline comm < f); close(f)
+        if (r < 0) next
+        cpu = 0
+        if (mode == "cpu") {
+            f = d "stat"; st = ""
+            r = (getline st < f); close(f)
+            if (r < 0) next
+            sub(/^.*\) /, "", st)
+            split(st, a, " ")
+            cpu = a[12] + a[13]
+        }
+        vm = 0
+        f = d "status"
+        while ((getline line < f) > 0) {
+            if (line ~ /^VmRSS:/) { sub(/^VmRSS:[ \t]*/, "", line); vm = line + 0; break }
+        }
+        close(f)
+        if (mode == "cpu") printf "%.0f %s %.0f %s\n", cpu, pid, vm, comm
+        else if (vm > 0)   printf "%.0f %s %s\n", vm, pid, comm
+    }'
+}
+
 nftban_watchdog_get_top_cpu() {
     # Get top CPU-consuming processes from /proc
     if [[ "$NFTBAN_WATCHDOG_PROC_ENABLED" != "true" ]]; then return 0; fi
 
-    # Process stats - only some fields used
-    # count used in head -n below
-    # shellcheck disable=SC2034
     local count="${NFTBAN_WATCHDOG_PROC_TOP_COUNT:-10}"
     [[ ! "$count" =~ ^[1-9][0-9]*$ ]] && count=10
-    local -a procs=()
 
-    # shellcheck disable=SC2034  # Structured read - only some fields used
-    local pid cmdline comm state utime stime stat_line cpu_time vmrss
-    for proc_dir in /proc/[0-9]*/; do
-        pid="${proc_dir#/proc/}"
-        pid="${pid%/}"
-        [[ ! -d "/proc/$pid" ]] && continue
-
-        comm=$(cat "/proc/$pid/comm" 2>/dev/null) || continue
-        stat_line=$(cat "/proc/$pid/stat" 2>/dev/null) || continue
-        cpu_time=$(echo "$stat_line" | awk '{print $14 + $15}')
-
-        vmrss=0
-        if [[ -r "/proc/$pid/status" ]]; then
-            while IFS=': ' read -r key value _; do
-                [[ "$key" == "VmRSS" ]] && { vmrss=$value; break; }
-            done < "/proc/$pid/status" 2>/dev/null || true
-        fi
-
-        procs+=("$cpu_time $pid $vmrss $comm")
-    done
-
+    # Top N is taken in the loop below, not with head: head closing the pipe
+    # early can SIGPIPE sort under pipefail.
     local sorted
-    sorted=$(printf '%s\n' "${procs[@]}" | sort -rn | head -"$count")
+    sorted=$(_nftban_watchdog_proc_rows cpu | sort -rn)
 
-    local i=0
+    local i=0 cpu_time pid vmrss comm
     while IFS=' ' read -r cpu_time pid vmrss comm; do
         [[ -z "$pid" ]] && continue
+        [[ $i -ge $count ]] && break
         WATCHDOG_RESULTS["top_cpu_${i}_pid"]="$pid"
         WATCHDOG_RESULTS["top_cpu_${i}_comm"]="$comm"
         WATCHDOG_RESULTS["top_cpu_${i}_cpu_ticks"]="$cpu_time"
@@ -707,35 +725,18 @@ nftban_watchdog_get_top_mem() {
 
     local count="${NFTBAN_WATCHDOG_PROC_TOP_COUNT:-10}"
     [[ ! "$count" =~ ^[1-9][0-9]*$ ]] && count=10
-    local -a procs=()
-
-    local pid comm vmrss
-    for proc_dir in /proc/[0-9]*/; do
-        pid="${proc_dir#/proc/}"
-        pid="${pid%/}"
-        [[ ! -d "/proc/$pid" ]] && continue
-
-        comm=$(cat "/proc/$pid/comm" 2>/dev/null) || continue
-
-        vmrss=0
-        if [[ -r "/proc/$pid/status" ]]; then
-            while IFS=': ' read -r key value _; do
-                [[ "$key" == "VmRSS" ]] && { vmrss=$value; break; }
-            done < "/proc/$pid/status" 2>/dev/null || true
-        fi
-
-        [[ $vmrss -gt 0 ]] && procs+=("$vmrss $pid $comm")
-    done
 
     local sorted
-    sorted=$(printf '%s\n' "${procs[@]}" | sort -rn | head -"$count")
+    sorted=$(_nftban_watchdog_proc_rows mem | sort -rn)
 
     local i=0
     local alert_threshold_kb
     alert_threshold_kb=$((NFTBAN_WATCHDOG_PROC_MEM_ALERT * 1024))
 
+    local pid comm vmrss
     while IFS=' ' read -r vmrss pid comm; do
         [[ -z "$pid" ]] && continue
+        [[ $i -ge $count ]] && break
         WATCHDOG_RESULTS["top_mem_${i}_pid"]="$pid"
         WATCHDOG_RESULTS["top_mem_${i}_comm"]="$comm"
         WATCHDOG_RESULTS["top_mem_${i}_mem_kb"]="$vmrss"
@@ -766,5 +767,6 @@ export -f nftban_watchdog_check_iowait
 export -f nftban_watchdog_check_disk
 export -f nftban_watchdog_check_fd
 export -f nftban_watchdog_check_suricata_drift
+export -f _nftban_watchdog_proc_rows
 export -f nftban_watchdog_get_top_cpu
 export -f nftban_watchdog_get_top_mem

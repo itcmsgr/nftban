@@ -168,9 +168,12 @@ perms_enforce_etc_files() {
     # Secure files in /etc/nftban (readable by nftban group)
     if [[ -d "$PERMS_ETC" ]]; then
         # Fix conf.d/*.conf files - MUST be readable by nftban group for services
+        # v1.240 (PERF-AUTOHEAL-...-EVERY-PASS): every sweep in this module touches only the files
+        # whose owner/group/mode differs from the target, batched (-exec ... +). The unconditional
+        # form forked once per file and changed the ctime of every file on every maintenance pass.
         if [[ -d "$PERMS_ETC/conf.d" ]]; then
-            perms_run find "$PERMS_ETC/conf.d" -type f -name "*.conf" -exec chown root:nftban {} \;
-            perms_run find "$PERMS_ETC/conf.d" -type f -name "*.conf" -exec chmod 0640 {} \;
+            perms_run find "$PERMS_ETC/conf.d" -type f -name "*.conf" \( ! -user root -o ! -group nftban \) -exec chown root:nftban {} +
+            perms_run find "$PERMS_ETC/conf.d" -type f -name "*.conf" ! -perm 0640 -exec chmod 0640 {} +
         fi
 
         # Fix whitelist.d, blacklist.d, etc.
@@ -182,18 +185,18 @@ perms_enforce_etc_files() {
         # excludes. Config file permissions are unchanged.
         for subdir in whitelist.d blacklist.d ports.d rules.d patterns.d; do
             if [[ -d "$PERMS_ETC/$subdir" ]]; then
-                perms_run find "$PERMS_ETC/$subdir" -type f ! -name "*.conf.lock" -exec chown root:nftban {} \;
-                perms_run find "$PERMS_ETC/$subdir" -type f ! -name "*.conf.lock" -exec chmod 0640 {} \;
+                perms_run find "$PERMS_ETC/$subdir" -type f ! -name "*.conf.lock" \( ! -user root -o ! -group nftban \) -exec chown root:nftban {} +
+                perms_run find "$PERMS_ETC/$subdir" -type f ! -name "*.conf.lock" ! -perm 0640 -exec chmod 0640 {} +
             fi
         done
         if [[ -d "$PERMS_ETC/blacklist.d" ]]; then
-            perms_run find "$PERMS_ETC/blacklist.d" -maxdepth 1 -type f -name "*.conf.lock" -exec chown root:root {} \;
-            perms_run find "$PERMS_ETC/blacklist.d" -maxdepth 1 -type f -name "*.conf.lock" -exec chmod 0600 {} \;
+            perms_run find "$PERMS_ETC/blacklist.d" -maxdepth 1 -type f -name "*.conf.lock" \( ! -user root -o ! -group root \) -exec chown root:root {} +
+            perms_run find "$PERMS_ETC/blacklist.d" -maxdepth 1 -type f -name "*.conf.lock" ! -perm 0600 -exec chmod 0600 {} +
         fi
 
         # Handle .local files (user overrides)
-        perms_run find "$PERMS_ETC" -type f -name "*.local" -exec chown root:nftban {} \;
-        perms_run find "$PERMS_ETC" -type f -name "*.local" -exec chmod 0640 {} \;
+        perms_run find "$PERMS_ETC" -type f -name "*.local" \( ! -user root -o ! -group nftban \) -exec chown root:nftban {} +
+        perms_run find "$PERMS_ETC" -type f -name "*.local" ! -perm 0640 -exec chmod 0640 {} +
     fi
 }
 
@@ -208,21 +211,31 @@ perms_enforce_lib_files() {
     if [[ -d "$PERMS_LIB" ]]; then
         # CRITICAL: Shell scripts in lib need to be executable (755)
         # Scripts like cron/maintenance.sh are executed directly by systemd
-        perms_run find "$PERMS_LIB" -type f -name "*.sh" -exec chmod 0755 {} \;
+        perms_run find "$PERMS_LIB" -type f -name "*.sh" ! -perm 0755 -exec chmod 0755 {} +
 
         # CRITICAL: Go binaries in bin/ need to be executable (755)
         # BUG FIX: Previously all non-.sh files got 644, breaking nftban-core/nftband
         if [[ -d "$PERMS_LIB/bin" ]]; then
-            perms_run find "$PERMS_LIB/bin" -type f -exec chmod 0755 {} \;
-            perms_run find "$PERMS_LIB/bin" -type f -exec chown root:root {} \;
+            perms_run find "$PERMS_LIB/bin" -type f ! -perm 0755 -exec chmod 0755 {} +
+            perms_run find "$PERMS_LIB/bin" -type f \( ! -user root -o ! -group root \) -exec chown root:root {} +
             perms_say "  ✓ Binaries in $PERMS_LIB/bin set to 755 (executable)"
 
             # CRITICAL: Restore CAP_NET_ADMIN for nftables operations
             # Without this capability, nftban-core and nftband cannot modify firewall rules
+            # v1.240: set only when the file's capability set is not exactly cap_net_admin+ep
+            # (setcap rewrites the security.capability xattr, which changes the ctime).
             if command -v setcap &>/dev/null; then
+                local _cap
                 for binary in nftban-core nftband; do
                     if [[ -f "$PERMS_LIB/bin/$binary" ]]; then
-                        if setcap 'cap_net_admin+ep' "$PERMS_LIB/bin/$binary" 2>/dev/null; then
+                        # getcap prints "<path> cap_net_admin=ep" (libcap >= 2.4x) or
+                        # "<path> = cap_net_admin+ep" (older libcap).
+                        _cap="$(getcap "$PERMS_LIB/bin/$binary" 2>/dev/null || true)"
+                        _cap="${_cap#"$PERMS_LIB/bin/$binary"}"
+                        _cap="${_cap# }"
+                        if [[ "$_cap" == "cap_net_admin=ep" || "$_cap" == "= cap_net_admin+ep" ]]; then
+                            perms_say "  ✓ CAP_NET_ADMIN already set on $binary"
+                        elif setcap 'cap_net_admin+ep' "$PERMS_LIB/bin/$binary" 2>/dev/null; then
                             perms_say "  ✓ CAP_NET_ADMIN set on $binary"
                         else
                             perms_warn "  Failed to set CAP_NET_ADMIN on $binary"
@@ -235,13 +248,13 @@ perms_enforce_lib_files() {
         # CRITICAL: Internal sbin binaries need to be executable (755)
         # These are helper scripts called by systemd units (queue-processor, apply, rollback, etc.)
         if [[ -d "$PERMS_LIB/sbin" ]]; then
-            perms_run find "$PERMS_LIB/sbin" -type f -exec chmod 0755 {} \;
-            perms_run find "$PERMS_LIB/sbin" -type f -exec chown root:root {} \;
+            perms_run find "$PERMS_LIB/sbin" -type f ! -perm 0755 -exec chmod 0755 {} +
+            perms_run find "$PERMS_LIB/sbin" -type f \( ! -user root -o ! -group root \) -exec chown root:root {} +
             perms_say "  ✓ Binaries in $PERMS_LIB/sbin set to 755 (executable)"
         fi
 
         # Other files are 644 (EXCLUDING bin/ and sbin/ directories which were handled above)
-        perms_run find "$PERMS_LIB" -type f ! -name "*.sh" ! -path "*/bin/*" ! -path "*/sbin/*" -exec chmod 0644 {} \;
+        perms_run find "$PERMS_LIB" -type f ! -name "*.sh" ! -path "*/bin/*" ! -path "*/sbin/*" ! -perm 0644 -exec chmod 0644 {} +
     fi
 }
 
@@ -258,16 +271,12 @@ perms_enforce_sbin() {
         groupadd nftban 2>/dev/null || perms_err "Failed to create nftban group"
     fi
 
-    if [[ -f "$PERMS_SBIN/nftban" ]]; then
-        perms_run chown root:nftban "$PERMS_SBIN/nftban"
-        perms_run chmod 0750 "$PERMS_SBIN/nftban"
-    fi
-
-    # Other nftban-* binaries (also restricted)
-    for bin in "$PERMS_SBIN"/nftban-*; do
+    # /usr/sbin/nftban, then the other nftban-* binaries (also restricted).
+    # v1.240: changed only when owner/group/mode differs (stat -L: chown/chmod follow a symlink).
+    for bin in "$PERMS_SBIN/nftban" "$PERMS_SBIN"/nftban-*; do
         if [[ -f "$bin" ]]; then
-            perms_run chown root:nftban "$bin"
-            perms_run chmod 0750 "$bin"
+            [[ "$(stat -L -c '%U:%G' "$bin" 2>/dev/null)" == "root:nftban" ]] || perms_run chown root:nftban "$bin"
+            [[ "$(stat -L -c '%a' "$bin" 2>/dev/null)" == "750" ]] || perms_run chmod 0750 "$bin"
         fi
     done
 }
@@ -287,10 +296,10 @@ perms_enforce_var_files() {
         # v1.237 C2 (fhs-spec): state/ is root's and excluded from this sweep (pruned, never descended);
         # its declared entries are restored below by the generated policy.
         # v1.238: feeds/ likewise (enforced feed snapshots are root:nftban 0640, fhs-spec feeds/*.txt).
-        perms_run find "$PERMS_VAR" \( -path "$PERMS_VAR/reports/auditors" -o -path "$PERMS_VAR/state" \) -prune -o -path "$PERMS_VAR/feeds" -prune -o -type f \( -not -user nftban -o -not -group nftban \) -exec chown nftban:nftban {} \;
+        perms_run find "$PERMS_VAR" \( -path "$PERMS_VAR/reports/auditors" -o -path "$PERMS_VAR/state" \) -prune -o -path "$PERMS_VAR/feeds" -prune -o -type f \( -not -user nftban -o -not -group nftban \) -exec chown nftban:nftban {} +
 
         # Files 640 (only owner read/write, group read)
-        perms_run find "$PERMS_VAR" \( -path "$PERMS_VAR/reports/auditors" -o -path "$PERMS_VAR/state" \) -prune -o -path "$PERMS_VAR/feeds" -prune -o -type f -not -perm 0640 -exec chmod 0640 {} \;
+        perms_run find "$PERMS_VAR" \( -path "$PERMS_VAR/reports/auditors" -o -path "$PERMS_VAR/state" \) -prune -o -path "$PERMS_VAR/feeds" -prune -o -type f -not -perm 0640 -exec chmod 0640 {} +
 
         # v1.237: the exact state entries (fhs-spec file_permissions exact: true), restored IN PLACE by
         # the ONE generated policy that fhs-permissions.sh and autoheal also use.
@@ -304,8 +313,8 @@ perms_enforce_var_files() {
 
         # Files in auditors directory need group write with nftban-auditor group
         if [[ -d "$PERMS_VAR/reports/auditors" ]]; then
-            perms_run find "$PERMS_VAR/reports/auditors" -type f -exec chown root:nftban-auditor {} \;
-            perms_run find "$PERMS_VAR/reports/auditors" -type f -exec chmod 0660 {} \;
+            perms_run find "$PERMS_VAR/reports/auditors" -type f \( ! -user root -o ! -group nftban-auditor \) -exec chown root:nftban-auditor {} +
+            perms_run find "$PERMS_VAR/reports/auditors" -type f ! -perm 0660 -exec chmod 0660 {} +
         fi
     fi
 }
@@ -321,13 +330,13 @@ perms_enforce_cache_files() {
 
     if [[ -d "$PERMS_CACHE" ]]; then
         # Fix ownership: nftban:nftban for all files (exporter runs as nftban)
-        perms_run find "$PERMS_CACHE" -type f \( -not -user nftban -o -not -group nftban \) -exec chown nftban:nftban {} \;
+        perms_run find "$PERMS_CACHE" -type f \( -not -user nftban -o -not -group nftban \) -exec chown nftban:nftban {} +
 
         # Fix directory ownership recursively
-        perms_run find "$PERMS_CACHE" -type d \( -not -user nftban -o -not -group nftban \) -exec chown nftban:nftban {} \;
+        perms_run find "$PERMS_CACHE" -type d \( -not -user nftban -o -not -group nftban \) -exec chown nftban:nftban {} +
 
         # Files 0640 (owner read/write, group read)
-        perms_run find "$PERMS_CACHE" -type f -not -perm 0640 -exec chmod 0640 {} \;
+        perms_run find "$PERMS_CACHE" -type f -not -perm 0640 -exec chmod 0640 {} +
     fi
 }
 
@@ -378,15 +387,15 @@ perms_enforce_log_files() {
             # Directory: suricata:nftban 770 (suricata writes, nftban reads)
             # Only chown to suricata if user exists, otherwise use root
             if id suricata &>/dev/null; then
-                perms_run chown suricata:nftban "$PERMS_LOG/suricata"
-                perms_run find "$PERMS_LOG/suricata" -type f -exec chown suricata:nftban {} \;
+                perms_run find "$PERMS_LOG/suricata" -maxdepth 0 \( ! -user suricata -o ! -group nftban \) -exec chown suricata:nftban {} +
+                perms_run find "$PERMS_LOG/suricata" -type f \( ! -user suricata -o ! -group nftban \) -exec chown suricata:nftban {} +
             else
-                perms_run chown root:nftban "$PERMS_LOG/suricata"
-                perms_run find "$PERMS_LOG/suricata" -type f -exec chown root:nftban {} \;
+                perms_run find "$PERMS_LOG/suricata" -maxdepth 0 \( ! -user root -o ! -group nftban \) -exec chown root:nftban {} +
+                perms_run find "$PERMS_LOG/suricata" -type f \( ! -user root -o ! -group nftban \) -exec chown root:nftban {} +
             fi
-            perms_run chmod 0770 "$PERMS_LOG/suricata"
+            perms_run find "$PERMS_LOG/suricata" -maxdepth 0 ! -perm 0770 -exec chmod 0770 {} +
             # Files: 640
-            perms_run find "$PERMS_LOG/suricata" -type f -exec chmod 0640 {} \;
+            perms_run find "$PERMS_LOG/suricata" -type f ! -perm 0640 -exec chmod 0640 {} +
         fi
     fi
 }
