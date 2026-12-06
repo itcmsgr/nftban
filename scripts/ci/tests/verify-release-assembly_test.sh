@@ -246,8 +246,11 @@ id_case() {
     LAST_OUT="$(
         # shellcheck disable=SC1090
         source "$SCRIPT" 2>/dev/null || true
-        # shellcheck disable=SC2034  # read by the sourced verify_binary_identity
-        EXPECT_COMMIT="$FIXTURE_COMMIT"; EXPECT_SOURCE="$FIXTURE_SOURCE"
+        # Both are read by the sourced verify_binary_identity.
+        # shellcheck disable=SC2034
+        EXPECT_COMMIT="$FIXTURE_COMMIT"
+        # shellcheck disable=SC2034
+        EXPECT_SOURCE="$FIXTURE_SOURCE"
         verify_binary_identity T "$1"
     )" || RC=$?
 }
