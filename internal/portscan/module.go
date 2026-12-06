@@ -21,12 +21,16 @@ package portscan
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/itcmsgr/nftban/internal/constants"
@@ -438,11 +442,45 @@ func (m *Module) runDetectionCycle(ctx context.Context) {
 	}
 }
 
+// errCycleTimeout marks a cycle killed at cycleTimeout (recorded as the module's last error).
+var errCycleTimeout = errors.New("portscan cycle timed out")
+
+// cycleTimeout bounds one detection cycle; cycleCommand builds it. Package variables only so
+// tests can shorten the bound and substitute the script; production never reassigns them.
+var (
+	cycleTimeout = constants.PortscanCycleTimeout
+	cycleCommand = func(ctx context.Context) *exec.Cmd {
+		return procenv.CommandContext(ctx, "bash", "-c", "source \"$1\" && nftban_portscan_run", "_", getPortscanScript())
+	}
+)
+
+// runBoundedCycle runs one cycle command in its own process group and kills the whole group
+// when cycleTimeout expires. v1.240 (BUG-PORTSCAN-DAEMON-CYCLE-HAS-NO-TIMEOUT-UNBOUNDED-GAP):
+// the cycle used to run with no bound, and the ticker drops ticks while a run overruns, so a
+// hung cycle (or a hung child such as journalctl/nft) stopped Classic detection with no
+// visible failure. Killing the group (not just bash) also ends a child that holds a lock.
+func runBoundedCycle() error {
+	ctx, cancel := context.WithTimeout(context.Background(), cycleTimeout)
+	defer cancel()
+	cmd := cycleCommand(ctx)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	cmd.WaitDelay = 5 * time.Second
+	err := cmd.Run()
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("%w after %s and was killed; the next cycle re-reads its batch", errCycleTimeout, cycleTimeout)
+	}
+	return err
+}
+
 // runCycle runs a single detection cycle
 func (m *Module) runCycle() {
-	// Run the bash detection script
-	cmd := procenv.Command("bash", "-c", "source \"$1\" && nftban_portscan_run", "_", getPortscanScript())
-	err := cmd.Run()
+	err := runBoundedCycle()
+	if errors.Is(err, errCycleTimeout) {
+		log.Printf("[portscan] %v", err)
+	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()

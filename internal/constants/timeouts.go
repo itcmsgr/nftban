@@ -164,6 +164,13 @@ const (
 	// PortscanCheckInterval is the default check interval.
 	PortscanCheckInterval = 60 * time.Second
 
+	// PortscanCycleTimeout bounds one Classic/Suricata detection cycle (the bash
+	// nftban_portscan_run). A cycle that runs longer is killed with its process group and
+	// recorded as the module's last error; the read position is committed only after a
+	// completed cycle, so the next cycle re-reads the batch. Measured worst case on a
+	// loaded host: 73 s.
+	PortscanCycleTimeout = 5 * time.Minute
+
 	// PortscanBanDuration is the default ban duration for scan sources.
 	PortscanBanDuration = 30 * time.Minute
 
