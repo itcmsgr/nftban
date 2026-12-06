@@ -185,6 +185,46 @@ HELP
 # JSON STATS FUNCTION (for scripts/API)
 # =============================================================================
 
+# _nftban_ddos_drop_counters — v1.240. Prints ONE line:
+#   "<packets> <bytes> <by-stage JSON>"   or   "UNKNOWN UNKNOWN {}"
+# Sums the anonymous counter of every rule that ends in DROP in each DDoS chain
+# (ddos_sanity, ddos_prefix, ddos_protection, ddos_penalty), ip and ip6, read with
+# `nft -j` (no text column parsing). The named counter total_input_drop that the
+# same rules also update is shared with the base chain, so it is not used here.
+# A chain that does not exist ("No such file or directory") adds nothing; any
+# other read or parse failure makes the result UNKNOWN (never 0).
+_nftban_ddos_drop_counters() {
+    if ! command -v nft >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
+        echo "UNKNOWN UNKNOWN {}"; return 0
+    fi
+    local fam chain out rc pb stages="" tp=0 tb=0 p b
+    for chain in ddos_sanity ddos_prefix ddos_protection ddos_penalty; do
+        local cp=0 cb=0
+        for fam in ip ip6; do
+            rc=0
+            out=$(nft -j list chain "$fam" nftban "$chain" 2>&1) || rc=$?
+            if [[ $rc -ne 0 ]]; then
+                [[ "$out" == *"No such file or directory"* ]] && continue
+                echo "UNKNOWN UNKNOWN {}"; return 0
+            fi
+            # shellcheck disable=SC2016  # jq program
+            pb=$(printf '%s' "$out" | jq -r '
+                [.nftables[]? | select(type == "object" and has("rule")) | .rule
+                 | select(any(.expr[]?; type == "object" and has("drop")))
+                 | .expr[]? | select(type == "object" and (.counter | type) == "object") | .counter]
+                | "\(map(.packets // 0) | add // 0) \(map(.bytes // 0) | add // 0)"' 2>/dev/null) || pb=""
+            if ! [[ "$pb" =~ ^[0-9]+\ [0-9]+$ ]]; then
+                echo "UNKNOWN UNKNOWN {}"; return 0
+            fi
+            p="${pb% *}"; b="${pb#* }"
+            cp=$((cp + p)); cb=$((cb + b))
+        done
+        tp=$((tp + cp)); tb=$((tb + cb))
+        stages+="${stages:+,}\"${chain}\":{\"packets\":${cp},\"bytes\":${cb}}"
+    done
+    echo "$tp $tb {${stages}}"
+}
+
 _nftban_ddos_stats_json() {
     local json_mode="${1:-false}"
 
@@ -255,25 +295,28 @@ _nftban_ddos_stats_json() {
         blocked_total=$({ jq -r 'select(.source == "ddos" and .event == "ban")' "${NFTBAN_LOG_DIR:-/var/log/nftban}/nftban-actions.log" 2>/dev/null || true; } | jq -s 'length' 2>/dev/null || true)
     fi
 
-    # Try to get nftables counter stats (packets/bytes dropped)
-    # Check DDoS-related chains for drop counters
-    if command -v nft &>/dev/null; then
-        # Get counter stats from ddos_protection chain if it exists
-        local counter_output
-        counter_output=$(nft list chain ip nftban ddos_protection 2>/dev/null || true)
-        if [[ -n "$counter_output" ]]; then
-            # Parse packets and bytes from counter output
-            # Format: counter packets X bytes Y
-            # Wrap grep so a no-match (rc=1) or head-closes-pipe SIGPIPE (rc=141) can't
-            # pair with `|| echo "0"` to emit a second line; head -1 keeps it single.
-            packets_dropped=$(echo "$counter_output" | { grep -oP 'counter packets \K[0-9]+' || true; } | head -1)
-            bytes_dropped=$(echo "$counter_output" | { grep -oP 'bytes \K[0-9]+' || true; } | head -1)
-        fi
-    fi
+    # Packets/bytes dropped by the DDoS stages (v1.240, phase E2 lab finding).
+    # This took the FIRST `counter packets` of `ip nftban ddos_protection` (the DNS
+    # concurrency rule), so a UDP/ICMP flood dropped by the rules below it read 0, and
+    # IPv6 and the other DDoS chains were never counted. Now: the anonymous counter of
+    # every DROP rule in each DDoS chain, ip + ip6 (the shared named counter
+    # total_input_drop is not per protection and is not used). A chain that does not
+    # exist adds nothing; a chain that cannot be read makes the total UNKNOWN.
+    local dropped_by_stage="{}" _dc=""
+    _dc=$(_nftban_ddos_drop_counters) || _dc=""
+    # IFS pinned: cmd_init leaves IFS=$'\n\t', which would put the whole line into
+    # packets_dropped (measured on the lab VM: digits of all three fields concatenated).
+    IFS=' ' read -r packets_dropped bytes_dropped dropped_by_stage <<< "${_dc:-UNKNOWN UNKNOWN {\}}"
 
-    # Ensure numeric values (strip any non-digit so the `| tonumber` jq feed never aborts)
-    packets_dropped=${packets_dropped//[^0-9]/}; packets_dropped=${packets_dropped:-0}
-    bytes_dropped=${bytes_dropped//[^0-9]/};     bytes_dropped=${bytes_dropped:-0}
+    # Ensure numeric values (strip any non-digit so the `| tonumber` jq feed never aborts);
+    # an unmeasured total stays UNKNOWN (JSON null, text "unknown"), never 0.
+    if [[ "$packets_dropped" != UNKNOWN ]]; then
+        packets_dropped=${packets_dropped//[^0-9]/}; packets_dropped=${packets_dropped:-0}
+        bytes_dropped=${bytes_dropped//[^0-9]/};     bytes_dropped=${bytes_dropped:-0}
+    else
+        bytes_dropped=UNKNOWN
+    fi
+    [[ "$dropped_by_stage" == "{"* ]] || dropped_by_stage="{}"
     blocked_24h=${blocked_24h//[^0-9]/};         blocked_24h=${blocked_24h:-0}
     blocked_total=${blocked_total//[^0-9]/};     blocked_total=${blocked_total:-0}
 
@@ -289,10 +332,12 @@ _nftban_ddos_stats_json() {
                 --arg rate "$rate_limit" \
                 --arg mode "$ddos_mode" \
                 --arg suricata "$suricata_available" \
+                --argjson stages "$dropped_by_stage" \
                 '{
                     ddos: {
-                        packets_dropped: ($packets | tonumber),
-                        bytes_dropped: ($bytes | tonumber),
+                        packets_dropped: (if $packets == "UNKNOWN" then null else ($packets | tonumber) end),
+                        bytes_dropped: (if $bytes == "UNKNOWN" then null else ($bytes | tonumber) end),
+                        dropped_by_stage: (if $packets == "UNKNOWN" then null else $stages end),
                         blocked_24h: ($blocked_24h | tonumber),
                         blocked_total: ($blocked_total | tonumber),
                         enabled: ($enabled == "true"),
@@ -306,7 +351,10 @@ _nftban_ddos_stats_json() {
             local suricata_json="false"
             [[ "$ddos_enabled" == "true" ]] && enabled_json="true"
             [[ "$suricata_available" == "true" ]] && suricata_json="true"
-            data="{\"ddos\":{\"packets_dropped\":$packets_dropped,\"bytes_dropped\":$bytes_dropped,\"blocked_24h\":$blocked_24h,\"blocked_total\":$blocked_total,\"enabled\":$enabled_json,\"rate_limit\":$rate_limit,\"mode\":\"$ddos_mode\",\"suricata_available\":$suricata_json}}"
+            local _pj="$packets_dropped" _bj="$bytes_dropped"
+            [[ "$_pj" == UNKNOWN ]] && _pj="null"
+            [[ "$_bj" == UNKNOWN ]] && _bj="null"
+            data="{\"ddos\":{\"packets_dropped\":$_pj,\"bytes_dropped\":$_bj,\"blocked_24h\":$blocked_24h,\"blocked_total\":$blocked_total,\"enabled\":$enabled_json,\"rate_limit\":$rate_limit,\"mode\":\"$ddos_mode\",\"suricata_available\":$suricata_json}}"
         fi
 
         json_output "true" "$data"
@@ -321,8 +369,19 @@ _nftban_ddos_stats_json() {
     echo "  Mode:            $ddos_mode"
     echo "  Suricata:        $suricata_available"
     echo "  Rate Limit:      $rate_limit conn/s"
-    echo "  Packets Dropped: $packets_dropped"
-    echo "  Bytes Dropped:   $bytes_dropped"
+    if [[ "$packets_dropped" == UNKNOWN ]]; then
+        echo "  Packets Dropped: unknown (a DDoS chain could not be read)"
+        echo "  Bytes Dropped:   unknown"
+    else
+        echo "  Packets Dropped: $packets_dropped (ip + ip6, all DDoS stages)"
+        echo "  Bytes Dropped:   $bytes_dropped"
+        if command -v jq >/dev/null 2>&1; then
+            local _st
+            while IFS= read -r _st; do
+                [[ -n "$_st" ]] && echo "    $_st"
+            done < <(jq -r 'to_entries[] | "\(.key): \(.value.packets) packets"' <<<"$dropped_by_stage" 2>/dev/null || true)
+        fi
+    fi
     echo "  Blocked (24h):   $blocked_24h"
     echo "  Blocked (Total): $blocked_total"
     echo ""
