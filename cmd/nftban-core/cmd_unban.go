@@ -23,8 +23,11 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/itcmsgr/nftban/internal/blacklist"
 	"github.com/itcmsgr/nftban/internal/netutil"
@@ -38,9 +41,54 @@ func getUnbanConfigDir(cfg *nftbanconf.Config) string {
 	return cfg.ConfigDir
 }
 
+// unbanIPC is the daemon surface cmdUnban uses (a seam for tests).
+type unbanIPC interface {
+	Check(ip string) (*ipc.Response, error)
+	UnpersistBan(ip string) (*ipc.Response, error)
+	Unban(ip string) (*ipc.Response, error)
+}
+
+var (
+	newUnbanIPC         = func() unbanIPC { return ipc.NewClient() }
+	unbanPrivilegeCheck = checkPrivilege
+	// unbanKernelHolds answers "is the address an element of a ban set?" from the kernel
+	// itself, for when nftband does not answer. (set, true, nil) = held; ("", false, nil) =
+	// every ban set was read and the address is absent; err = the kernel could not be read.
+	unbanKernelHolds = kernelBanSetHolds
+)
+
+// kernelBanSetHolds looks the address up in the ban sets with `nft get element` (the same
+// rule `nftban search` uses since v1.240: ENOENT = absent, any other failure = unknown).
+func kernelBanSetHolds(ip string, isIPv4 bool) (string, bool, error) {
+	family, sfx := "ip", "ipv4"
+	if !isIPv4 {
+		family, sfx = "ip6", "ipv6"
+	}
+	for _, set := range []string{"blacklist_manual_" + sfx, "blacklist_" + sfx} {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		out, err := exec.CommandContext(ctx, "nft", "get", "element", family, "nftban", set, "{ "+ip+" }").CombinedOutput() //#nosec G204 -- ip validated by netutil, set names are constants
+		cancel()
+		if err == nil {
+			return set, true, nil
+		}
+		msg := strings.TrimSpace(string(out))
+		if strings.Contains(msg, "No such file or directory") || strings.Contains(msg, "flags interval") {
+			continue // absent from this set
+		}
+		if msg == "" {
+			msg = err.Error()
+		}
+		if i := strings.IndexByte(msg, '\n'); i > 0 {
+			msg = msg[:i]
+		}
+		return "", false, fmt.Errorf("could not read kernel set %s nftban %s: %s", family, set, msg)
+	}
+	return "", false, nil
+}
+
 func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 	// Check for privilege (root OR CAP_NET_ADMIN capability)
-	if err := checkPrivilege(); err != nil {
+	if err := unbanPrivilegeCheck(); err != nil {
 		return err
 	}
 
@@ -82,25 +130,56 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 	}
 
 	// Also check nftables via IPC (handles orphan entries not in files)
-	ipcClient := ipc.NewClient()
+	ipcClient := newUnbanIPC()
 	isBannedInNFT := false
 
+	// v1.240 (lab phase E2, srv4 CLI review): with nftband stopped a failed Check was read as
+	// "not banned": rc 0 "Nothing to do" while the element stayed in the kernel. A daemon
+	// that does not answer is now never a verdict: the kernel sets are read directly, and
+	// "not banned" is said only when that read succeeded and found nothing.
+	isCIDR := strings.Contains(normalizedIP, "/")
 	resp, err := ipcClient.Check(normalizedIP)
-	if err != nil {
-		// Daemon not running - warn but continue with file-based unban
-		fmt.Printf("  ⚠️  Could not check nftables (daemon not running?): %v\n", err)
-	} else if resp.Success {
+	daemonErr := ""
+	switch {
+	case err != nil:
+		daemonErr = err.Error()
+	case !resp.Success:
+		daemonErr = resp.Error
+		if daemonErr == "" {
+			daemonErr = "check failed"
+		}
+	default:
 		if data, ok := resp.Data.(map[string]any); ok {
 			if banned, ok := data["banned"].(bool); ok && banned {
 				isBannedInNFT = true
 			}
 		}
 	}
+	if daemonErr != "" {
+		fmt.Printf("  ⚠️  nftband did not answer the check: %s\n", daemonErr)
+		if isCIDR {
+			return fmt.Errorf("daemon unavailable — cannot verify or unban %s (only nftband removes bans): %s; start nftband (systemctl start nftband) and run nftban unban again", normalizedIP, daemonErr)
+		}
+		set, held, kerr := unbanKernelHolds(normalizedIP, isIPv4)
+		switch {
+		case kerr != nil:
+			return fmt.Errorf("daemon unavailable — cannot verify or unban %s: nftband: %s; kernel: %v", normalizedIP, daemonErr, kerr)
+		case held:
+			fmt.Printf("  ❌ %s IS in kernel set %s (read from the kernel)\n", normalizedIP, set)
+			return fmt.Errorf("daemon unavailable — %s is still banned (kernel set %s); only nftband removes bans: start nftband (systemctl start nftband) and run nftban unban %s again", normalizedIP, set, normalizedIP)
+		case isBannedInFile:
+			return fmt.Errorf("daemon unavailable — cannot remove %s from the blacklist files (only nftband writes them): %s; start nftband and run nftban unban again", normalizedIP, daemonErr)
+		default:
+			fmt.Printf("  ✅ %s is in no ban set (read from the kernel; nftband did not answer)\n", normalizedIP)
+			fmt.Println()
+			fmt.Println("Nothing to do - IP is not banned.")
+			return nil
+		}
+	}
 
 	// v1.236 F7: the daemon's check answers for a single address only, so a CIDR that exists
 	// only in the kernel (a timed LoginMon / detector ban) always read as "not banned" and
 	// was never removed. For a CIDR the unban itself decides (Step 4).
-	isCIDR := strings.Contains(normalizedIP, "/")
 	if !isBannedInFile && !isBannedInNFT && !isCIDR {
 		fmt.Printf("  ⚠️  IP %s is not currently banned\n", normalizedIP)
 		fmt.Println()
