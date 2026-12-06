@@ -9,12 +9,12 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-06"
-# meta:description="v1.240 (owner GO 2026-12-06, BUG-HEALTH-TIMER-DEGRADED-VAL-CONS-002-WHILE-CLI-PROTECTED). nftban-health.service runs as nftban; /run/nftban-writers was 0700 root:root, so it never saw the resolved plan for mode auto and reported VAL-CONS-002 while root saw PROTECTED. Static: the shipped tmpfiles rules make the directory 0710 root:nftban (d + z) and create the four root locks 0600 root:root (f); every writer of the convergence generation and of a module plan record gives the new file group nftban before the rename that publishes it. As root with the real nftban account (lab): the REAL convergence transaction (nftban_plan_txn_begin carry-forward + nftban_plan_txn_commit) in a 0710 root:nftban sandbox -> generation and carried record 0640 root:nftban, readable by nftban; nftban cannot list, create, unlink or rename there; the shipped f lines (systemd-tmpfiles, sandbox path) create the locks 0600 and re-mode a 0644 copy, so nftban cannot open (and so cannot flock) a lock; the REAL nftban_writers_acquire writes the intent 0600 with the caller's pid and release removes it. Sandbox only; no firewall change."
+# meta:description="v1.240 (owner GO 2026-12-06, BUG-HEALTH-TIMER-DEGRADED-VAL-CONS-002-WHILE-CLI-PROTECTED). nftban-health.service runs as nftban; /run/nftban-writers was 0700 root:root, so it never saw the resolved plan for mode auto and reported VAL-CONS-002 while root saw PROTECTED. Static: the shipped tmpfiles rules make the directory 2710 root:nftban (setgid; d + z) and create the four root locks 0600 root:root (f); the four writers of the generation and the plan records (carry-forward, commit, DDoS and PortScan publishers) write 0640. As root with the real nftban account (lab): the REAL convergence transaction (nftban_plan_txn_begin carry-forward + nftban_plan_txn_commit) run WITHOUT CAP_CHOWN in its bounding set (as nftband, which publishes the plan records at start) in the sandbox the shipped lines create -> generation and carried record 0640 root:nftban, readable by nftban; nftban cannot list, create, unlink or rename there; the shipped f lines (systemd-tmpfiles, sandbox path) create the locks 0600 and re-mode a 0644 copy, so nftban cannot open (and so cannot flock) a lock; the REAL nftban_writers_acquire writes the intent 0600 with the caller's pid and release removes it. Sandbox only; no firewall change."
 # meta:input="None (repo source read-only; temp dir)"
 # meta:output="Pass/fail assertions; exit 0 on all-pass, 1 on any failure"
-# meta:depends="bash,stat,runuser,systemd-tmpfiles,flock"
+# meta:depends="bash,stat,runuser,systemd-tmpfiles,flock,setpriv"
 # meta:inventory.files="install/systemd/tmpfiles.d/nftban.conf,cli/lib/nftban/lib/module_authority.sh,cli/lib/nftban/lib/nft_writers.sh,cli/lib/nftban/core/nftban_ddos.sh,cli/lib/nftban/core/nftban_portscan.sh"
-# meta:inventory.binaries="bash,stat,runuser,systemd-tmpfiles,flock"
+# meta:inventory.binaries="bash,stat,runuser,systemd-tmpfiles,flock,setpriv"
 # meta:inventory.env_vars="NFTBAN_CONFIG_DIR,NFTBAN_PLAN_RECORD_DIR,NFTBAN_PLAN_GENERATION_FILE,NFTBAN_WRITERS_DIR"
 # meta:inventory.config_files=""
 # meta:inventory.systemd_units=""
@@ -53,7 +53,7 @@ done
 echo "=== /run/nftban-writers: health service read access (v1.240) ==="
 echo "--- static: shipped tmpfiles rules ---"
 tmpf="$(cat "$TMPF")"
-for want in "d /run/nftban-writers 0710 root nftban -" "z /run/nftban-writers 0710 root nftban -" \
+for want in "d /run/nftban-writers 2710 root nftban -" "z /run/nftban-writers 2710 root nftban -" \
             "f /run/nftban-writers/nft_operations.lock 0600 root root -" \
             "f /run/nftban-writers/nft_writers.lock 0600 root root -" \
             "f /run/nftban-writers/session_whitelist.lock 0600 root root -" \
@@ -61,27 +61,26 @@ for want in "d /run/nftban-writers 0710 root nftban -" "z /run/nftban-writers 07
     if [[ $'\n'"$tmpf"$'\n' == *$'\n'"$want"$'\n'* ]]; then ok "tmpfiles: $want"; else fail "tmpfiles line missing: $want"; fi
 done
 
-echo "--- static: every generation / plan-record writer sets group nftban before publishing ---"
-# A writer = a `chmod 0640|0644 "$tmp|$_tmp"` that precedes the `mv -f` publishing a record or the
-# generation. Each must be followed (next line) by chgrp nftban on the same temp file.
-writers=0; grouped=0
+echo "--- static: every generation / plan-record writer publishes 0640 (group read via setgid) ---"
+# A writer = the `chmod <mode> "$tmp|$_tmp"` right before the `mv -f` that publishes a record or
+# the generation (carry-forward, commit, DDoS publisher, PortScan publisher).
+w640=0; wother=0
 for f in "$AUTH" "$DD" "$PS"; do
     prev=""
     while IFS= read -r line; do
-        if [[ "$prev" =~ ^[[:space:]]*chmod\ 06[04][04]\ \"(\$_?tmp)\" ]]; then
-            writers=$((writers + 1))
-            v="${BASH_REMATCH[1]}"
-            [[ "$line" == *"chgrp nftban -- \"$v\""* ]] && grouped=$((grouped + 1))
+        if [[ "$line" =~ ^[[:space:]]*if\ !\ mv\ -f\ \"\$_?tmp\" && "$prev" =~ ^[[:space:]]*chmod\ (0[0-7]+)\  ]]; then
+            if [[ "${BASH_REMATCH[1]}" == 0640 ]]; then w640=$((w640 + 1)); else wother=$((wother + 1)); fi
         fi
         prev="$line"
     done < "$f"
 done
-eq "plan-record/generation writers found (carry-forward, commit, ddos, portscan)" "$writers" "4"
-eq "writers that give the file group nftban" "$grouped" "4"
+eq "writers publishing 0640 (carry-forward, commit, ddos, portscan)" "$w640" "4"
+eq "writers publishing another mode" "$wother" "0"
 
 echo "--- role split (root + real nftban account) ---"
-if [[ "$(id -u)" != 0 ]] || ! id nftban >/dev/null 2>&1 || ! command -v systemd-tmpfiles >/dev/null 2>&1; then
-    echo "  - SKIP: needs root, the nftban account and systemd-tmpfiles (run on a lab host as root)"; SKIP=1
+if [[ "$(id -u)" != 0 ]] || ! id nftban >/dev/null 2>&1 || ! command -v systemd-tmpfiles >/dev/null 2>&1 \
+   || ! command -v setpriv >/dev/null 2>&1; then
+    echo "  - SKIP: needs root, the nftban account, systemd-tmpfiles and setpriv (run on a lab host as root)"; SKIP=1
 else
     TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
     chmod 0755 "$TMP"
@@ -96,15 +95,18 @@ else
     mkdir -m 0700 "$W"; : > "$W/nft_writers.lock"; chmod 0644 "$W/nft_writers.lock"
     sed -n 's#^\([dzf]\) /run/nftban-writers#\1 '"$W"'#p' "$TMPF" > "$TMP/t.conf"
     systemd-tmpfiles --create "$TMP/t.conf" >/dev/null 2>&1 || true
-    eq "sandbox directory as tmpfiles leaves it" "$(stat -c '%U:%G:%a' "$W")" "root:nftban:710"
+    eq "sandbox directory as tmpfiles leaves it" "$(stat -c '%U:%G:%a' "$W")" "root:nftban:2710"
     for l in nft_operations.lock nft_writers.lock session_whitelist.lock maintenance.lock; do
         eq "lock $l" "$(stat -c '%U:%G:%a' "$W/$l" 2>/dev/null || echo absent)" "root:root:600"
         if as_nftban flock -n "$W/$l" true; then fail "nftban opened and locked $l"; else ok "nftban cannot open/lock $l"; fi
     done
 
-    # REAL convergence transaction (as root): rebuild-shaped, then DDoS-enable-shaped (carry-forward).
+    # REAL convergence transaction as root WITHOUT CAP_CHOWN (nftband's bounding set has none, and
+    # nftband publishes the plan records at start): rebuild-shaped, then DDoS-enable-shaped
+    # (carry-forward). A chgrp in the writer would fail here; the setgid directory does not need it.
     out="$(NFTBAN_CONFIG_DIR="$TMP" NFTBAN_WRITERS_DIR="$W" NFTBAN_PLAN_RECORD_DIR="$W" \
-        NFTBAN_PLAN_GENERATION_FILE="$W/convergence-generation" bash -c '
+        NFTBAN_PLAN_GENERATION_FILE="$W/convergence-generation" \
+        setpriv --bounding-set=-chown --inh-caps=-chown bash -c '
         source "$1" >/dev/null 2>&1 || exit 9
         stage() { printf "NFTBAN_PLAN_MODULE=%s\nNFTBAN_PLAN_CONFIGURED_MODE=auto\nNFTBAN_PLAN_EFFECTIVE_MODE=classic\nNFTBAN_PLAN_BOUND_GENERATION=%s\n" \
             "$1" "$2" > "$(nftban_plan_record_path "$1" "$2")"; }

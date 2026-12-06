@@ -557,9 +557,7 @@ nftban_portscan_reconcile() {
         if [[ "$_txn_owned" == "true" ]]; then nftban_plan_txn_abort; fi
         return 4
     fi
-    # v1.240 (VAL-CONS-002): group nftban, read by nftban-health.service (User=nftban).
     chmod 0640 "$_tmp" 2>/dev/null || true
-    chgrp nftban -- "$_tmp" 2>/dev/null || true
     if ! mv -f "$_tmp" "$_pf" 2>/dev/null; then
         rm -f "$_tmp"
         echo "nftban_portscan_reconcile: atomic publication failed." >&2

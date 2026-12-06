@@ -170,7 +170,7 @@ nftban_nft_probe_redact() {
 # (BotGuard kernel-layer apply at start) with PrivateTmp=true under SELinux nftband_t, which may not
 # create files in /tmp (tmp_t): on EL9/EL10 Enforcing the mktemp was denied, the probe failed closed
 # and BotGuard was not applied after a reboot. The captures now go to NFTBan's root-only runtime
-# directory /run/nftban-writers (fhs-spec: root-written, 0710 root:nftban since v1.240; SELinux nftban_var_run_t, which nftband_t
+# directory /run/nftban-writers (fhs-spec: root-written, 2710 root:nftban since v1.240; SELinux nftban_var_run_t, which nftband_t
 # manages; in the unit's ReadWritePaths). NFTBAN_PROBE_TMPDIR overrides (tests). A caller that cannot
 # write there (a non-root CLI) keeps the previous ${TMPDIR:-/tmp}, so nothing regresses for it.
 # v1.238.2: the probes, nft_fragment_observe_* and the DDoS Suricata block-rule listing no longer

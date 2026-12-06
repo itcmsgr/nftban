@@ -1018,7 +1018,7 @@ _nftban_plan_dir_refuse() {
     echo "${who}: $d is not a root-only directory (owner uid ${u}, mode ${m};" >&2
     echo "  required: owner uid ${NFTBAN_PLAN_TRUST_UID:-$EUID}, no group/other write, not a symlink)." >&2
     echo "  Plan records there are NOT trusted — convergence transaction NOT opened; nothing was changed." >&2
-    echo "  The canonical directory is /run/nftban-writers (0710 root:nftban, systemd-tmpfiles):" >&2
+    echo "  The canonical directory is /run/nftban-writers (2710 root:nftban, systemd-tmpfiles):" >&2
     echo "  systemd-tmpfiles --create /usr/lib/tmpfiles.d/nftban.conf" >&2
 }
 
@@ -1329,10 +1329,9 @@ nftban_plan_txn_begin() {
             nftban_plan_txn_abort
             return 4
         fi
-        # v1.240 (VAL-CONS-002): group nftban, so nftban-health.service (User=nftban) reads it
-        # through the 0710 root:nftban directory. Set before the rename that publishes it.
+        # v1.240 (VAL-CONS-002): group nftban comes from the setgid directory (2710 root:nftban,
+        # fhs-spec), so nftban-health.service (User=nftban) reads it. No chgrp: needs CAP_CHOWN.
         chmod 0640 "$tmp" 2>/dev/null || true
-        chgrp nftban -- "$tmp" 2>/dev/null || true
         if ! mv -f "$tmp" "$dst" 2>/dev/null; then
             rm -f "$tmp"
             echo "nftban_plan_txn_begin: atomic staging of '$m' failed." >&2
@@ -1403,9 +1402,9 @@ nftban_plan_txn_commit() {
         nftban_plan_txn_abort
         return 5
     fi
-    # v1.240 (VAL-CONS-002): 0640 root:nftban (was 0644 root:root); the health service reads it.
+    # v1.240 (VAL-CONS-002): 0640 (was 0644); group nftban from the setgid directory. The health
+    # service (User=nftban) reads it.
     chmod 0640 "$tmp" 2>/dev/null || true
-    chgrp nftban -- "$tmp" 2>/dev/null || true
     if ! mv -f "$tmp" "$gf" 2>/dev/null; then
         rm -f "$tmp"
         echo "nftban_plan_txn_commit: atomic commit of $gf failed — generation NOT advanced." >&2

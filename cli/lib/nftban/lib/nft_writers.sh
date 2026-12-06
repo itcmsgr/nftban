@@ -45,7 +45,7 @@ nftban_writers_acquire() {
         echo "nftban: cannot open $dir/nft_writers.lock — nft write NOT applied" >&2
         return 75
     fi
-    # v1.240: 0600 (umask 077), as the daemon writes it: the directory is 0710 root:nftban, so a
+    # v1.240: 0600 (umask 077), as the daemon writes it: the directory is 2710 root:nftban, so a
     # umask-default 0644 intent would be readable by the nftban group. The pid is taken HERE:
     # inside the subshell $BASHPID is the subshell's, and _nftban_writers_drop_intent compares it.
     local _own_pid="$BASHPID"
