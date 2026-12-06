@@ -348,7 +348,21 @@ func validateFamily(doc *RulesetDocument, family string, result *ValidationResul
 	for _, chain := range AllHelperChains {
 		if doc.ChainExists(family, "nftban", chain) {
 			ruleCount := doc.CountRulesInChain(family, "nftban", chain)
-			if ruleCount == 0 {
+			if ruleCount == 0 && helperChainModuleSwitchedOff(chain) {
+				// v1.240 (BUG-MODULE-DISABLE-LEAVES-EMPTY-HELPER-CHAINS-STATUS-DEGRADED):
+				// `<module> disable` flushes its chain and keeps it. With the owning module
+				// switched off in the config there is no protection to defeat: the empty
+				// chain is reported (INFO), never DEGRADED. An enabled module, or one whose
+				// switch cannot be read, keeps the DEGRADED finding below.
+				result.Findings = append(result.Findings, Finding{
+					Code:        CodeChainEmpty,
+					Severity:    SeverityInfo,
+					Component:   "chain",
+					Family:      family,
+					Message:     "Helper chain left empty by a disabled module: " + chain + " (no rules; the module is off)",
+					Remediation: "None required; nftban firewall rebuild removes it",
+				})
+			} else if ruleCount == 0 {
 				fr.Status = StatusDegraded
 				result.Findings = append(result.Findings, Finding{
 					Code:        CodeChainEmpty,

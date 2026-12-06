@@ -19,17 +19,25 @@
 package services
 
 import (
+	"time"
+
 	"github.com/itcmsgr/nftban/internal/installer/executor"
 	"github.com/itcmsgr/nftban/internal/installer/fhs"
 	"github.com/itcmsgr/nftban/internal/installer/logging"
 )
+
+// loginEnableTimeout bounds `nftban login enable`. When LoginMon must change state it restarts
+// nftband (TimeoutStopSec=30s, Type=notify start up to systemd's 90 s default) and then waits up
+// to 30 s for the modules IPC confirmation. The executor default (30 s) killed it mid-wait on
+// upgrades: exit -1 and a spurious warning (BUG-INSTALLER-LOGIN-ENABLE-EXIT-MINUS1-DURING-UPGRADE-WARNING).
+const loginEnableTimeout = 180 * time.Second
 
 // EnableLogin runs "nftban login enable" to activate login monitoring.
 // Non-fatal — logs warnings.
 func EnableLogin(exec executor.Executor, log *logging.Logger) {
 	log.Info("enabling login monitoring")
 
-	res := exec.Run(fhs.NftbanCLI, "login", "enable")
+	res := exec.RunTimeout(loginEnableTimeout, fhs.NftbanCLI, "login", "enable")
 	log.CmdResult("nftban login enable", res.ExitCode, res.Stderr)
 
 	if res.ExitCode != 0 {

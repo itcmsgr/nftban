@@ -11,7 +11,7 @@
 // meta:inventory.files="internal/validator/module_health.go"
 // meta:inventory.binaries=""
 // meta:inventory.env_vars=""
-// meta:inventory.config_files="conf.d/botguard/main.conf,conf.d/ddos/main.conf,conf.d/portscan/main.conf,conf.d/login_alert.conf"
+// meta:inventory.config_files="conf.d/botguard/main.conf,conf.d/ddos/main.conf,conf.d/portscan/main.conf,conf.d/login/main.conf"
 // meta:inventory.systemd_units=""
 // meta:inventory.network=""
 // meta:inventory.privileges="root"
@@ -418,7 +418,7 @@ func evaluatePortscan(doc *RulesetDocument) *ModuleHealth {
 func evaluateLoginMon(svcState ServiceState) *ModuleHealth {
 	h := &ModuleHealth{}
 
-	h.Config = readConfigBool("conf.d/login_alert.conf.local", "conf.d/login_alert.conf", "NFTBAN_LOGIN_ALERT_ENABLED")
+	h.Config = readLoginMonEnabled()
 	if h.Config == ConfigDisabled {
 		return h
 	}
@@ -967,6 +967,62 @@ func readModuleSwitch(basePath, key string) ConfigState {
 		return ConfigDisabled
 	}
 	if on, _ := util.ModuleSwitchValue(val); on {
+		return ConfigEnabled
+	}
+	return ConfigDisabled
+}
+
+// helperChainModuleSwitchedOff reports whether the module that owns a helper chain is
+// explicitly switched off in the config (same resolution as readModuleSwitch). An
+// absent or unrecognised value is NOT off: the caller then keeps its DEGRADED finding.
+func helperChainModuleSwitchedOff(chain string) bool {
+	var base, key string
+	switch {
+	case strings.HasPrefix(chain, "ddos_"):
+		base, key = "conf.d/ddos/main.conf", "DDOS_ENABLED"
+	case chain == "portscan_detection":
+		base, key = "conf.d/portscan/main.conf", "PORTSCAN_ENABLED"
+	case chain == "http_bot_guard":
+		base, key = "conf.d/botguard/main.conf", "HTTP_BOTGUARD_ENABLED"
+	default:
+		return false
+	}
+	val, found := "", false
+	for _, p := range []string{base, base + ".local", "nftban.conf.local"} {
+		if v, ok := readLastKeyFromFile(filepath.Join(ConfigDir, p), key); ok {
+			val, found = v, true
+		}
+	}
+	if !found {
+		return false
+	}
+	on, valid := util.ModuleSwitchValue(val)
+	return valid && !on
+}
+
+// loginMonConfigFiles is the ordered list of files nftband's LoginMon parses (last definition
+// wins); it mirrors internal/loginmon/module.go loginmonConfigFiles.
+var loginMonConfigFiles = []string{
+	"conf.d/login/main.conf",
+	"conf.d/login/scorer.conf",
+	"conf.d/login/main.conf.local",
+	"conf.d/login/scorer.conf.local",
+	"nftban.conf.local",
+}
+
+// readLoginMonEnabled — v1.240 (BUG-VALIDATOR-LOGINMON-STATE-READS-ALERT-KEY-NOT-LOGIN-ENABLED):
+// the LoginMon config state as nftband resolves it: LOGIN_ENABLED over loginMonConfigFiles,
+// the last definition wins, exactly "true" enables, and an absent key keeps the daemon's
+// default (enabled). Before this, health read NFTBAN_LOGIN_ALERT_ENABLED (the e-mail alert
+// switch in login_alert.conf) and reported LoginMon disabled on a default install while it banned.
+func readLoginMonEnabled() ConfigState {
+	val, found := "", false
+	for _, p := range loginMonConfigFiles {
+		if v, ok := readLastKeyFromFile(filepath.Join(ConfigDir, p), "LOGIN_ENABLED"); ok {
+			val, found = v, true
+		}
+	}
+	if !found || val == "true" {
 		return ConfigEnabled
 	}
 	return ConfigDisabled

@@ -37,26 +37,31 @@ import (
 )
 
 func main() {
-	// Handle version/help and parse flags
-	for _, arg := range os.Args[1:] {
-		switch arg {
-		case "--version", "-v":
-			fmt.Println(version.Line("nftband"))
-			return
-		case "--help", "-h":
-			printHelp()
-			return
-		case "--profile":
-			profileEnabled = true
-		case "--authority-check":
-			// v1.235: the unit's ExecCondition. 0 = may run; 1 = skip the start (not a failure).
-			d := state.FirewallAuthority(authorityInputs())
-			fmt.Println(authorityText(d))
-			if !d.Granted {
-				os.Exit(1)
-			}
-			return
+	// Handle version/help and parse flags. v1.240: an unknown argument is refused
+	// (exit 2) and never starts a daemon (BUG-NFTBAND-UNKNOWN-ARG-STARTS-DAEMON-OVERWRITES-PIDFILE).
+	action, profile, err := parseDaemonArgs(os.Args[1:])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "nftband: %v\n", err)
+		os.Exit(2)
+	}
+	if profile {
+		profileEnabled = true
+	}
+	switch action {
+	case actionVersion:
+		fmt.Println(version.Line("nftband"))
+		return
+	case actionHelp:
+		printHelp()
+		return
+	case actionAuthorityCheck:
+		// v1.235: the unit's ExecCondition. 0 = may run; 1 = skip the start (not a failure).
+		d := state.FirewallAuthority(authorityInputs())
+		fmt.Println(authorityText(d))
+		if !d.Granted {
+			os.Exit(1)
 		}
+		return
 	}
 
 	// v1.235 (owner 2026-10-10): no authority, no daemon — checked BEFORE the backend is
@@ -122,4 +127,37 @@ func main() {
 	if err := d.Run(); err != nil {
 		log.Fatalf("Daemon error: %v", err)
 	}
+}
+
+// daemonAction is what the command line asks nftband to do.
+type daemonAction int
+
+const (
+	actionRun daemonAction = iota
+	actionVersion
+	actionHelp
+	actionAuthorityCheck
+)
+
+// parseDaemonArgs maps the command line to one action. Arguments are read in order;
+// --version, --help and --authority-check act at once, --profile is a modifier.
+// Any other argument is an error: the daemon is never started on a mistyped
+// command (e.g. `nftband version`), which would overwrite the service's PID file.
+func parseDaemonArgs(args []string) (daemonAction, bool, error) {
+	profile := false
+	for _, arg := range args {
+		switch arg {
+		case "--version", "-v":
+			return actionVersion, profile, nil
+		case "--help", "-h":
+			return actionHelp, profile, nil
+		case "--authority-check":
+			return actionAuthorityCheck, profile, nil
+		case "--profile":
+			profile = true
+		default:
+			return actionRun, profile, fmt.Errorf("unknown argument %q (see nftband --help); the daemon was not started", arg)
+		}
+	}
+	return actionRun, profile, nil
 }

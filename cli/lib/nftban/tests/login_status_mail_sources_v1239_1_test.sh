@@ -75,13 +75,13 @@ EXTRA='{"mode":"classic","mail_sources":{
   "exim":{"source":"","state":"MISSING"}}}'
 out=$(status "$EXTRA")
 blk=$(sed -n '/^Mail Services/,/^Active Mode/p' <<<"$out")
-if [[ "$blk" == *"dovecot: ✅ detected"* ]]; then ok "S0 subject executed: login status listed the detected mail services"
+# v1.240: the payload carries no running field here → "running state unknown" per service.
+if [[ "$blk" == *"Dovecot: running state unknown (systemctl did not answer)."* ]]; then ok "S0 subject executed: login status listed the reported mail services"
 else no "S0 login status did not reach the mail block" "$(head -c 400 <<<"$out")"; fi
-grep -qF 'LoginMon reads: the systemd journal only. /var/log/maillog is a shared log file and is NOT read.' <<<"$blk" \
-  && grep -qF 'If dovecot does not log to the journal, LoginMon does not see its login failures.' <<<"$blk" \
-  && ok "S1 dovecot: journal only, names the shared file NOT read and the coverage limit" || no "S1 dovecot line" "$blk"
-grep -qF 'LoginMon reads: its own log file /var/log/postfix.log' <<<"$blk" && ok "S2 postfix: own log file named" || no "S2 postfix line" "$blk"
-grep -qF 'LoginMon reads: nothing — no exim log file was found' <<<"$blk" && ok "S3 exim MISSING: nothing read, said plainly" || no "S3 exim line" "$blk"
+grep -qF 'nftband reads its login failures from the system journal (/var/log/maillog is a shared log file and is not read).' <<<"$blk" \
+  && ok "S1 dovecot: journal, names the shared file that is not read" || no "S1 dovecot line" "$blk"
+grep -qF 'nftband reads its login failures from /var/log/postfix.log.' <<<"$blk" && ok "S2 postfix: own log file named" || no "S2 postfix line" "$blk"
+grep -qF 'nftband reads nothing: no exim log file was found.' <<<"$blk" && ok "S3 exim MISSING: nothing read, said plainly" || no "S3 exim line" "$blk"
 grep -qiE 'warn|⚠' <<<"$blk" && no "S4 a warning appeared in the mail block" "$blk" || ok "S4 no warning in the mail block (facts only)"
 
 out=$(status "")
@@ -91,10 +91,10 @@ blk=$(sed -n '/^Mail Services/,/^Active Mode/p' <<<"$out")
 
 out=$(status '{"mode":"classic","mail_sources":{"dovecot":{"source":"journal","state":"ACTIVE"}}}')
 blk=$(sed -n '/^Mail Services/,/^Active Mode/p' <<<"$out")
-dov=$(grep -A1 -F 'dovecot: ✅ detected' <<<"$blk")   # captured first: no grep -q downstream of a pipe (EPIPE gate)
-grep -qF 'LoginMon reads: nothing — the running nftband does not monitor postfix' <<<"$blk" \
-  && grep -qF 'LoginMon reads: the systemd journal only.' <<<"$dov" \
-  && ok "S6 journal ACTIVE without a file; a service nftband does not report is said not monitored" || no "S6" "$blk"
+dov=$(grep -A1 -F 'Dovecot: running state unknown' <<<"$blk")   # captured first: no grep -q downstream of a pipe (EPIPE gate)
+grep -qF 'nftband has not reported postfix yet (it re-checks mail services every minute).' <<<"$blk" \
+  && grep -qF 'nftband reads its login failures from the system journal.' <<<"$dov" \
+  && ok "S6 journal ACTIVE without a file; a service nftband does not report yet is said so (v1.240)" || no "S6" "$blk"
 
 echo
 echo "=== PASS=$PASS FAIL=$FAIL ==="
