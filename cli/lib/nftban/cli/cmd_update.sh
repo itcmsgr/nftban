@@ -2072,6 +2072,26 @@ _cmd_update_auto_apply() {
         _update_log INFO "Already up to date: v${_live_current}"
         return 0
     fi
+    # v1.240 (OPEN_UPDATE_AUTO_APPLY_STALE_CACHE_DOWNGRADE_GUARD): the comment above said
+    # "current < target" but only equality was tested, so a cache written before a newer
+    # release was installed (still inside the 48h window) installed the OLDER release.
+    # X.Y.Z is compared numerically; a target that is not newer is never installed here.
+    if [[ "$_live_current" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
+        local _c1="${BASH_REMATCH[1]}" _c2="${BASH_REMATCH[2]}" _c3="${BASH_REMATCH[3]}"
+        local _t1="" _t2="" _t3="" _newer=0
+        IFS=. read -r _t1 _t2 _t3 <<< "$_target"
+        if (( 10#$_t1 != 10#$_c1 )); then
+            _newer=$(( 10#$_t1 > 10#$_c1 ))
+        elif (( 10#$_t2 != 10#$_c2 )); then
+            _newer=$(( 10#$_t2 > 10#$_c2 ))
+        else
+            _newer=$(( 10#$_t3 > 10#$_c3 ))
+        fi
+        if [[ $_newer -ne 1 ]]; then
+            _update_log WARN "Cached target v${_target} is not newer than installed v${_live_current}: nothing to apply, no downgrade. Refresh the cache: nftban update check --cache"
+            return 0
+        fi
+    fi
 
     _update_log INFO "Auto-apply: v${_live_current} → v${_target}"
 
