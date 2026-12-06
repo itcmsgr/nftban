@@ -597,7 +597,7 @@ _collect_rbl_info() {
         elif [[ $degraded_count -gt 0 ]]; then
             _rdata[MODULE_RBL_ACTIVITY]="${degraded_count} IP(s) not fully verified (degraded), ${clean_count} clean (advisory reputation monitoring)"
         elif [[ ! -f "$last_check_file" || $clean_count -eq 0 ]]; then
-            _rdata[MODULE_RBL_ACTIVITY]="no RBL result recorded (advisory reputation monitoring)"
+            _rdata[MODULE_RBL_ACTIVITY]="Unavailable — no RBL result recorded (advisory reputation monitoring)"
         else
             _rdata[MODULE_RBL_ACTIVITY]="${clean_count} IPs clean (advisory reputation monitoring)"
         fi

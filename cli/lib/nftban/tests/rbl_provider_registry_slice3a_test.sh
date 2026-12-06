@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-07-13"
-# meta:description="Locks OPEN_SCOPE_RBL_PROVIDER_REGISTRY slice 3A — typed provider METADATA. Proves the shipped registry.conf: validates deterministically; carries exactly one record per configured rbls.conf zone (23) with unique stable IDs; every record has an ISO audit_date + confidence + license (UNVERIFIED rendered verbatim, never inferred permitted); valid enums incl the new scope/access/role tokens; the accepted metadata decisions are encoded (Spamhaus ZEN=AGGREGATE/conditional, SBL/XBL/PBL=COMPONENT/excluded, CBL replacement=xbl.spamhaus.org, URIBL=DOMAIN_URIBL/excluded, UCEPROTECT L1/L2/L3 scopes, tor=TOR_EXIT/CLASSIFICATION, Barracuda=REGISTERED_RESOLVER, SpamRATS=CREDENTIALED, DroneBL replacement=EXTERNAL:dnsbl.dronebl.org, dead providers=retired, anti-spam.org.cn UNUSABLE_FROM_TESTED_RESOLVER+HIGH_STATUS_LOW_SEMANTICS). The METADATA OVERLAY never changes membership: effective==legacy byte-identical, 23 zones in order, providers enable/disable still rc2. Validator negatives: replacement cycle, undeclared non-EXTERNAL replacement, missing audit_date, missing license, unsafe injection all fail. Registry is parsed, never sourced/evaled. providers list+explain expose the metadata. Shell-only; daemon byte-identical; RBL observe-only; rbls.conf byte-identical."
+# meta:description="Locks OPEN_SCOPE_RBL_PROVIDER_REGISTRY slice 3A — typed provider METADATA. Proves the shipped registry.conf: validates deterministically; carries exactly one record per configured rbls.conf zone (20 since v1.240) with unique stable IDs; every record has an ISO audit_date + confidence + license (UNVERIFIED rendered verbatim, never inferred permitted); valid enums incl the new scope/access/role tokens; the accepted metadata decisions are encoded (Spamhaus ZEN=AGGREGATE/conditional, SBL/XBL/PBL=COMPONENT/excluded, CBL replacement=xbl.spamhaus.org, URIBL=DOMAIN_URIBL/excluded, UCEPROTECT L1/L2/L3 scopes, tor=TOR_EXIT/CLASSIFICATION, Barracuda=REGISTERED_RESOLVER, SpamRATS=CREDENTIALED, DroneBL replacement=EXTERNAL:dnsbl.dronebl.org, dead providers=retired, anti-spam.org.cn UNUSABLE_FROM_TESTED_RESOLVER+HIGH_STATUS_LOW_SEMANTICS). The METADATA OVERLAY never changes membership: effective==legacy byte-identical, 20 zones in order, providers enable/disable still rc2. Validator negatives: replacement cycle, undeclared non-EXTERNAL replacement, missing audit_date, missing license, unsafe injection all fail. Registry is parsed, never sourced/evaled. providers list+explain expose the metadata. Shell-only; daemon byte-identical; RBL observe-only; rbls.conf byte-identical."
 # meta:input="Repo registry.conf + rbls.conf + cmd_rbl.sh/nftban_rbl.sh/nftban_rbl_registry.sh; synthetic negatives"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,awk,grep,sort"
@@ -74,25 +74,25 @@ outA="$( ( eval "$COMMON"; source "$RBL_CORE" 2>/dev/null || true; set +eE
   echo "MISS=$bad"
 ) 2>&1 )"
 grep -q 'VRC=0' <<<"$outA" && ok "A1 shipped registry.conf validates (rc0)" || no "A1 registry invalid ($outA)"
-grep -q 'N=23' <<<"$outA" && ok "A2 exactly 23 typed records" || no "A2 record count ($(grep -o 'N=[0-9]*' <<<"$outA"))"
-grep -q 'IDS=23' <<<"$outA" && ok "A3 23 unique stable IDs" || no "A3 ids ($(grep -o 'IDS=[0-9]*' <<<"$outA"))"
+grep -q 'N=20' <<<"$outA" && ok "A2 exactly 20 typed records (v1.240: SORBS x2 + WPBL removed)" || no "A2 record count ($(grep -o 'N=[0-9]*' <<<"$outA"))"
+grep -q 'IDS=20' <<<"$outA" && ok "A3 20 unique stable IDs" || no "A3 ids ($(grep -o 'IDS=[0-9]*' <<<"$outA"))"
 grep -q 'ZMATCH=1' <<<"$outA" && ok "A4 exactly one record per configured rbls.conf zone" || no "A4 zone mismatch"
 grep -q 'MISS=0' <<<"$outA" && ok "A5 every record carries ISO audit_date + confidence + license" || no "A5 missing metadata ($(grep -o 'MISS=[0-9]*' <<<"$outA"))"
 
 # --------------------------------------------------------------------------
-# B — METADATA OVERLAY never changes membership (effective==legacy, 23, order, rc2)
+# B — METADATA OVERLAY never changes membership (effective==legacy, 20, order, rc2)
 # --------------------------------------------------------------------------
 outB="$( ( eval "$COMMON"; source "$CMD_RBL" 2>/dev/null || true; set +eE
   leg="$(nftban_rbl_load_providers)"; eff="$(nftban_rbl_registry_effective 2>/dev/null)"
   [ "$leg" = "$eff" ] && echo "EFFEQ=1" || echo "EFFEQ=0"
   echo "RECS=$(nftban_rbl_registry_records | grep -c .)"
-  # legacy rbl list still 23
+  # v1.240 lane rbl3: rbl list prints the queried set (REGISTRY here: the 4 voting zones)
   echo "LIST=$(nftban_cmd_rbl_list 2>/dev/null | grep -oiE 'Total: *[0-9]+' | grep -oE '[0-9]+' | head -1)"
   nftban_cmd_rbl_providers enable spamhaus_zen >/dev/null 2>&1; echo "EN=$?"
   nftban_cmd_rbl_providers disable spamhaus_zen >/dev/null 2>&1; echo "DIS=$?"
 ) 2>&1 )"
-{ grep -q 'EFFEQ=1' <<<"$outB" && grep -q 'RECS=23' <<<"$outB" && grep -q 'LIST=23' <<<"$outB"; } \
-  && ok "B1 overlay: effective==legacy, 23 records, legacy rbl list=23 (membership unchanged)" || no "B1 membership changed ($outB)"
+{ grep -q 'EFFEQ=1' <<<"$outB" && grep -q 'RECS=20' <<<"$outB" && grep -q 'LIST=4' <<<"$outB"; } \
+  && ok "B1 overlay: effective==legacy, 20 records, rbl list = the 4 queried zones" || no "B1 membership changed ($outB)"
 { grep -q 'EN=2' <<<"$outB" && grep -q 'DIS=2' <<<"$outB"; } && ok "B2 providers enable/disable still rc2 (non-mutating)" || no "B2 enable/disable ($outB)"
 
 # --------------------------------------------------------------------------
@@ -118,13 +118,13 @@ E="$(xget dronebl)"; chk _ "$E" 'Replacement:.*EXTERNAL:dnsbl.dronebl.org' && ok
 # D — lifecycle: dead=retired; anti-spam.org.cn separates status from semantics;
 #     UNVERIFIED license rendered verbatim (never inferred permitted)
 # --------------------------------------------------------------------------
-for id in sorbs_dnsbl sorbs_dul wpbl inps_de abusech_drone casa_cblless casa_cdl; do
+for id in inps_de abusech_drone casa_cblless casa_cdl; do   # v1.240: sorbs x2 + wpbl removed (operator shutdown)
   E="$(xget "$id")"; chk _ "$E" 'State.*retired' || { no "D dead provider $id not retired"; break; }
 done
 [ $FAIL -eq 0 ] && ok "D1 all shutdown/defunct providers state=retired" 2>/dev/null || true
 E="$(xget casa_cblless)"; { chk _ "$E" 'Operational:.*UNUSABLE_FROM_TESTED_RESOLVER' && chk _ "$E" 'Confidence:.*HIGH_STATUS_LOW_SEMANTICS'; } \
   && ok "D2 anti-spam.org.cn: UNUSABLE_FROM_TESTED_RESOLVER + HIGH_STATUS_LOW_SEMANTICS" || no "D2 casa ($E)"
-E="$(xget sorbs_dnsbl)"; chk _ "$E" 'License:.*UNVERIFIED' && ok "D3 UNVERIFIED license rendered verbatim (never inferred permitted)" || no "D3 license"
+E="$(xget inps_de)"; chk _ "$E" 'License:.*UNVERIFIED' && ok "D3 UNVERIFIED license rendered verbatim (never inferred permitted)" || no "D3 license"
 
 # --------------------------------------------------------------------------
 # E — validator NEGATIVES (each deterministically rejected)

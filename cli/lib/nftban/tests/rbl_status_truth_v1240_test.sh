@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-06"
-# meta:description="v1.240 lane rbl2. (A) BUG-RBL-NSLOOKUP-NXDOMAIN-CLASSIFIED-ERROR: nslookup exits 1 on NXDOMAIN, which was classified ERROR; it is CLEAN (Spamhaus: RESOLVER_BLOCKED when the test point is suppressed); an rc 1 reply without NXDOMAIN stays ERROR. (B) BUG-RBL-STATUS-READERS-USE-LOG-DIR-WRITER-USES-CACHE-DIR: rbl status never shows 'Blacklisted: 0' for an unmeasured result (no completed check, last check older than 48 h, no recorded result), shows degraded results as not verified, and counts the current status (a delisted IP is not listed); nftban status, the full health check and the report read last_check/state.dat from NFTBAN_RBL_CACHE_DIR (the writer dir), not NFTBAN_LOG_DIR/rbl. (C) BUG-RBL-WATCHLIST-DEGRADED-COUNTED-CLEAN-AND-WRITES-HOST-STATE: a degraded watchlist result is not counted clean (rc 2), watchlist IPs are not written into the host state.dat, and an alert is sent only for a listing the previous cached result did not show. (D) BUG-RBL-LOG-NOT-WRITABLE-UNDER-UNIT: the unit's ReadWritePaths covers /var/log/nftban/rbl.log. In-memory unit test: resolvers, checkers, discovery and systemctl are stubbed; test IPs are reserved documentation addresses; no DNS traffic, no firewall change."
+# meta:description="v1.240 lane rbl2. (A) BUG-RBL-NSLOOKUP-NXDOMAIN-CLASSIFIED-ERROR: nslookup exits 1 on NXDOMAIN, which was classified ERROR; it is CLEAN (Spamhaus: RESOLVER_BLOCKED when the test point is suppressed); an rc 1 reply without NXDOMAIN stays ERROR. (B) BUG-RBL-STATUS-READERS-USE-LOG-DIR-WRITER-USES-CACHE-DIR: rbl status never shows 'Blacklisted: 0' for an unmeasured result (no completed check, last check older than 48 h, no recorded result), shows degraded results as not verified, and counts the current status (a delisted IP is not listed); nftban status, the full health check and the report read last_check/state.dat from NFTBAN_RBL_CACHE_DIR (the writer dir), not NFTBAN_LOG_DIR/rbl. (C) BUG-RBL-WATCHLIST-DEGRADED-COUNTED-CLEAN-AND-WRITES-HOST-STATE: a degraded watchlist result is not counted clean (rc 2), watchlist IPs are not written into the host state.dat, and an alert is sent only for a listing the previous cached result did not show. (D) BUG-RBL-LOG-NOT-WRITABLE-UNDER-UNIT: the unit's ReadWritePaths covers /var/log/nftban/rbl.log. Lane rbl3: no valid measurement shows 'Unavailable' (rbl status text/brief/json, nftban status, report activity). In-memory unit test: resolvers, checkers, discovery and systemctl are stubbed; test IPs are reserved documentation addresses; no DNS traffic, no firewall change."
 # meta:input="Repo cmd_rbl.sh + nftban_rbl.sh + cmd_status.sh + nftban_health_checks_modules.sh + nftban_report_data.sh + install/systemd/nftban-rbl-check.service; stubbed nslookup/systemctl/checkers"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,awk,grep,sed,mktemp,date"
@@ -144,14 +144,14 @@ bl_line(){ grep -m1 'Blacklisted:' <<<"$1" || true; }
 brief_line(){ grep -m1 '^RBL: ' <<<"$1" || true; }
 
 sb=$(sandbox b1); o=$(rbl_status "$sb")
-has "$(bl_line "$o")" "UNKNOWN" && ok "B1 no completed check → Blacklisted: UNKNOWN" || no "B1 no completed check → Blacklisted: UNKNOWN (got '$(bl_line "$o")')"
+has "$(bl_line "$o")" "Unavailable" && ok "B1 no completed check → Blacklisted: Unavailable" || no "B1 no completed check → Blacklisted: Unavailable (got '$(bl_line "$o")')"
 ! has "$(brief_line "$o")" "clean" && ok "B1b brief does not say clean" || no "B1b brief says clean: $(brief_line "$o")"
-has "$o" '"result": "unknown"' && ok "B1c json result unknown" || no "B1c json result unknown"
+has "$o" '"result": "unavailable"' && ok "B1c json result unavailable" || no "B1c json result unavailable"
 
 sb=$(sandbox b2); printf '%s\n' "$OLD_ISO" > "$sb/cache/rbl/last_check"
 state "$sb" "203.0.113.10=clean|$OLD_ISO||"
 o=$(rbl_status "$sb")
-{ has "$(bl_line "$o")" "UNKNOWN" && has "$(bl_line "$o")" "STALE"; } && ok "B2 last check 5 days old → Blacklisted: UNKNOWN (STALE), not 0" \
+{ has "$(bl_line "$o")" "Unavailable" && has "$(bl_line "$o")" "STALE"; } && ok "B2 last check 5 days old → Blacklisted: Unavailable (STALE), not 0" \
     || no "B2 stale check (got '$(bl_line "$o")')"
 
 sb=$(sandbox b3); printf '%s\n' "$NOW_ISO" > "$sb/cache/rbl/last_check"
@@ -176,7 +176,7 @@ echo "[C] other readers use the writer dir (BUG-RBL-STATUS-READERS-USE-LOG-DIR-W
 sb=$(sandbox c1); printf '%s\n' "$OLD_ISO" > "$sb/cache/rbl/last_check"
 o=$(cli "$sb" cli/cmd_status.sh "_status_section_protection false")
 st_line=$(grep -m1 'RBL Monitoring' <<<"$o" || true)
-{ has "$st_line" "(last: 5 days ago, STALE)"; } && ok "C1 nftban status reads cache/rbl/last_check (ISO) → 'last: 5 days ago, STALE'" \
+{ has "$st_line" "(last: 5 days ago, STALE — result Unavailable)"; } && ok "C1 nftban status reads cache/rbl/last_check (ISO) → 'last: 5 days ago, STALE — result Unavailable'" \
     || no "C1 nftban status RBL line (got '$st_line')"
 
 # full health check (core/nftban_health_checks_modules.sh)
@@ -213,6 +213,16 @@ state "$sb" "203.0.113.10=listed|$NOW_ISO||" "203.0.113.11=degraded|$NOW_ISO||"
 o=$(cli "$sb" lib/nftban_report_data.sh 'declare -A d=(); _collect_rbl_info d; echo "L=${d[RBL_LISTED_COUNT]:-} LC=${d[RBL_LAST_CHECK]:-}"; nftban_report_rbl_table')
 has "$o" "L=1 LC=$NOW_ISO" && ok "C6 report reads cache/rbl (listed count 1, last check)" || no "C6 report counts (got '$(grep -m1 '^L=' <<<"$o")')"
 has "$o" "Not verified" && ok "C7 report table: degraded IP is 'Not verified', not 'Clean'" || no "C7 report table degraded row"
+# v1.240 lane rbl3: no valid measurement is shown as "Unavailable" (owner wording).
+sb=$(sandbox c8)
+o=$(cli "$sb" cli/cmd_status.sh "_status_section_protection false")
+st_line=$(grep -m1 'RBL Monitoring' <<<"$o" || true)
+has "$st_line" "ENABLED (last: never — result Unavailable)" && ok "C8 nftban status: enabled, no completed check → 'last: never — result Unavailable'" \
+    || no "C8 nftban status never checked (got '$st_line')"
+o=$(cli "$sb" lib/nftban_report_data.sh 'declare -A d=(); _collect_rbl_info d; echo "ACT=${d[MODULE_RBL_ACTIVITY]:-}"')
+has "$(grep -m1 '^ACT=' <<<"$o" || true)" "ACT=Unavailable" && ok "C9 report: no recorded result → activity 'Unavailable …'" || no "C9 report activity (got '$(grep -m1 '^ACT=' <<<"$o" || true)')"
+o=$(rbl_status "$sb")
+has "$(brief_line "$o")" "result Unavailable" && ok "C10 rbl status brief: no completed check → 'result Unavailable'" || no "C10 brief (got '$(brief_line "$o")')"
 
 # --------------------------------------------------------------------------
 echo "[D] watchlist (BUG-RBL-WATCHLIST-DEGRADED-COUNTED-CLEAN-AND-WRITES-HOST-STATE)"

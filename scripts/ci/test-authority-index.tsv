@@ -367,6 +367,7 @@ protection_claim_matrix_v194_test	cli/lib/nftban/tests/protection_claim_matrix_v
 queue_feeds_sync_via_daemon_v1239_test	cli/lib/nftban/tests/queue_feeds_sync_via_daemon_v1239_test.sh	firewall	test	task-queue	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 rbl_check_truth_v1240_test	cli/lib/nftban/tests/rbl_check_truth_v1240_test.sh	rbl	test	rbl-check-truth	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 rbl_cli_correctness_v220_3_test	cli/lib/nftban/tests/rbl_cli_correctness_v220_3_test.sh	rbl	test	rbl-cli-correctness	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+rbl_custom_override_both_modes_v1240_test	cli/lib/nftban/tests/rbl_custom_override_both_modes_v1240_test.sh	rbl	test	rbl-provider-registry	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 rbl_enable_readiness_test	cli/lib/nftban/tests/rbl_enable_readiness_test.sh	rbl	test	rbl-enable-readiness	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 rbl_enabled_one_reader_v1239_test	cli/lib/nftban/tests/rbl_enabled_one_reader_v1239_test.sh	rbl	test	rbl	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 rbl_false_clean_v150_test	cli/lib/nftban/tests/rbl_false_clean_v150_test.sh	rbl	test	rbl-resolver-false-clean	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			

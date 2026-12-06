@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-07-14"
-# meta:description="Locks OPEN_RBL_PROVIDER_REGISTRY_SLICE_3C_CURATED_PROJECTION — the registry becomes the effective-set projection authority. Proves: source-selection returns REGISTRY for the valid shipped registry; exact VOTING set (4: psbl.surriel.com,bl.spamcop.net,dnsbl-1.uceprotect.net,dnsbl.dronebl.org), INFORMATIONAL set (3: tor.dan.me.uk,dnsbl-2/-3.uceprotect.net), CONDITIONAL set (3: zen.spamhaus.org,b.barracudacentral.org,spam.spamrats.com), EXCLUDED (6: sbl/xbl/pbl.spamhaus.org,cbl.abuseat.org,multi/black.uribl.com), RETIRED (7: sorbs x2,drone.abuse.ch,db.wpbl.info,cblless/cdl.anti-spam.org.cn,dnsbl.inps.de); voting==4, informational==3, conditional==3, threshold==2; corrected DroneBL dnsbl.dronebl.org present + dnsbl-1.dronebl.org absent from live IP queries; no retired/excluded zone queried; informational + conditional zones never in the voting queried set (cannot vote); deterministic reproducible projection hash; before/after projection diff (only + dnsbl.dronebl.org); LEGACY rollback (RBL_PROJECTION_AUTHORITY=LEGACY) restores the 23 legacy zones byte-for-byte == nftban_rbl_load_providers; malformed registry triggers DEGRADED_LEGACY_FALLBACK to legacy 23; a VALID smaller registry (4 voting) does NOT fall back; the live check path (nftban_rbl.sh) consumes nftban_rbl_effective_providers; registry parsed never sourced/evaled; providers projection CLI renders source+hash+diff. Shell-only; daemon byte-identical; RBL observe-only; rbls.conf retained byte-identical."
+# meta:description="Locks OPEN_RBL_PROVIDER_REGISTRY_SLICE_3C_CURATED_PROJECTION — the registry becomes the effective-set projection authority. Proves: source-selection returns REGISTRY for the valid shipped registry; exact VOTING set (4: psbl.surriel.com,bl.spamcop.net,dnsbl-1.uceprotect.net,dnsbl.dronebl.org), INFORMATIONAL set (3: tor.dan.me.uk,dnsbl-2/-3.uceprotect.net), CONDITIONAL set (3: zen.spamhaus.org,b.barracudacentral.org,spam.spamrats.com), EXCLUDED (6: sbl/xbl/pbl.spamhaus.org,cbl.abuseat.org,multi/black.uribl.com), RETIRED (4 since v1.240: drone.abuse.ch,cblless/cdl.anti-spam.org.cn,dnsbl.inps.de; SORBS x2 + WPBL removed from rbls.conf and registry.conf); voting==4, informational==3, conditional==3, threshold==2; corrected DroneBL dnsbl.dronebl.org present + dnsbl-1.dronebl.org absent from live IP queries; no retired/excluded zone queried; informational + conditional zones never in the voting queried set (cannot vote); deterministic reproducible projection hash; before/after projection diff (only + dnsbl.dronebl.org); LEGACY rollback (RBL_PROJECTION_AUTHORITY=LEGACY) restores the 20 legacy zones byte-for-byte == nftban_rbl_load_providers; malformed registry triggers DEGRADED_LEGACY_FALLBACK to legacy 20; a VALID smaller registry (4 voting) does NOT fall back; the live check path (nftban_rbl.sh) consumes nftban_rbl_effective_providers; registry parsed never sourced/evaled; providers projection CLI renders source+hash+diff. Shell-only; daemon byte-identical; RBL observe-only; rbls.conf retained byte-identical."
 # meta:input="Repo registry.conf + rbls.conf + cmd_rbl.sh/nftban_rbl.sh/nftban_rbl_registry.sh; synthetic malformed + minimal-valid registries"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,awk,grep,sort,comm,sha256sum,diff"
@@ -84,7 +84,7 @@ eq "3" "$(g NINFO)" "A5 informational count == 3"
 eq "b.barracudacentral.org,spam.spamrats.com,zen.spamhaus.org" "$(g COND)" "A6 exact CONDITIONAL set (3)"
 eq "3" "$(g NCOND)" "A7 conditional count == 3"
 eq "6" "$(g NEXCL)" "A8 excluded count == 6"
-eq "7" "$(g NRET)" "A9 retired count == 7"
+eq "4" "$(g NRET)" "A9 retired count == 4"
 eq "2" "$(g THRESH)" "A10 minimum voting threshold == 2"
 
 # --------------------------------------------------------------------------
@@ -131,7 +131,7 @@ eq "dnsbl.dronebl.org" "$(c ADDED)" "C2 before/after diff adds ONLY the correcte
 eq "1" "$(c NADDED)" "C3 exactly one zone added vs legacy"
 
 # --------------------------------------------------------------------------
-# D — LEGACY rollback restores the 23 legacy zones byte-for-byte
+# D — LEGACY rollback restores the 20 legacy zones byte-for-byte
 # --------------------------------------------------------------------------
 outD="$( ( eval "$COMMON"; export RBL_PROJECTION_AUTHORITY=LEGACY
   source "$RBL_MAIN" 2>/dev/null || true; set +eE
@@ -142,11 +142,11 @@ outD="$( ( eval "$COMMON"; export RBL_PROJECTION_AUTHORITY=LEGACY
 ) )"
 d(){ printf '%s\n' "$outD" | sed -n "s/^$1=//p"; }
 eq "LEGACY" "$(d SRC)" "D1 RBL_PROJECTION_AUTHORITY=LEGACY selects LEGACY source"
-eq "23" "$(d NEFF)" "D2 LEGACY effective set == 23 zones"
+eq "20" "$(d NEFF)" "D2 LEGACY effective set == 20 zones"
 eq "1" "$(d IDENT)" "D3 LEGACY effective == nftban_rbl_load_providers byte-for-byte"
 
 # --------------------------------------------------------------------------
-# E — malformed registry => DEGRADED_LEGACY_FALLBACK to legacy 23 (fail-closed)
+# E — malformed registry => DEGRADED_LEGACY_FALLBACK to legacy 20 (fail-closed)
 # --------------------------------------------------------------------------
 BAD="$(mktemp)"; printf 'not a valid [registry\nzone == broken\n' > "$BAD"
 outE="$( ( eval "$COMMON"; export NFTBAN_RBL_REGISTRY_FILE="$BAD"
@@ -159,7 +159,7 @@ rm -f "$BAD"
 e(){ printf '%s\n' "$outE" | sed -n "s/^$1=//p"; }
 case "$(e SRCERR)" in *DEGRADED_LEGACY_FALLBACK*) ok "E1 malformed registry emits DEGRADED_LEGACY_FALLBACK (not silent)";; *) no "E1 degraded warning (got [$(e SRCERR)])";; esac
 eq "LEGACY" "$(e SRC)" "E2 malformed registry selects LEGACY"
-eq "23" "$(e NEFF)" "E3 malformed registry falls back to the 23 legacy zones (never empty/partial)"
+eq "20" "$(e NEFF)" "E3 malformed registry falls back to the 20 legacy zones (never empty/partial)"
 
 # --------------------------------------------------------------------------
 # F — a VALID smaller registry (fewer-but-valid) does NOT fall back
@@ -173,9 +173,9 @@ MIN="$(mktemp)"
 # Build a minimal valid registry: copy the shipped file but keep only the 4 voting
 # record blocks (id lines + their fields). Simplest robust path: reuse the shipped
 # file and prove that fewer-but-valid (the shipped 4-voting projection, which is
-# already < 23) does not fall back — the shipped registry IS the fewer-but-valid case.
+# already < 20) does not fall back — the shipped registry IS the fewer-but-valid case.
 outF="$( ( eval "$COMMON"; source "$RBL_MAIN" 2>/dev/null || true; set +eE
-  # 4 voting < 23 legacy, yet source stays REGISTRY (no size-based fallback)
+  # 4 voting < 20 legacy, yet source stays REGISTRY (no size-based fallback)
   src="$(nftban_rbl_projection_source 2>/dev/null)"
   n="$(nftban_rbl_effective_providers | grep -c .)"
   echo "SRC=$src NEFF=$n"
@@ -185,7 +185,7 @@ outF="$( ( eval "$COMMON"; source "$RBL_MAIN" 2>/dev/null || true; set +eE
 ) )"
 rm -f "$MIN"
 case "$outF" in
-  *"SRC=REGISTRY NEFF=4"*) ok "F1 valid smaller projection (4<23) stays REGISTRY — no size-based fallback";;
+  *"SRC=REGISTRY NEFF=4"*) ok "F1 valid smaller projection (4<20) stays REGISTRY — no size-based fallback";;
   *) no "F1 fewer-but-valid stays REGISTRY (got [$outF])";;
 esac
 case "$outF" in *'WARN=[]'*) ok "F2 no DEGRADED warning for a valid smaller projection";; *) no "F2 no warning on valid smaller (got [$outF])";; esac

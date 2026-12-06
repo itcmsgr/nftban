@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-07-13"
-# meta:description="Locks OPEN_SCOPE_RBL_PROVIDER_REGISTRY slice 1. Proves the additive registry substrate NEVER changes provider membership: registry-absent ⇒ nftban_rbl_registry_effective is byte-identical to nftban_rbl_load_providers (real rbls.conf → 23, order preserved); legacy bare zones project into CONSERVATIVE typed records (IP_DNSBL/enabled/PRIMARY/own-group/no-weight); nftban_rbl_registry_records yields one such record per effective zone. Validator is deterministic: duplicate id, duplicate zone, invalid enum, invalid zone name, structural malformation, and unsafe shell content each FAIL; a valid registry passes. A malformed/invalid registry artifact present ⇒ effective STILL returns the authoritative legacy set (never empty). No runtime YAML (INI blocks parsed line-by-line, never sourced). Shell-only; daemon byte-identical; RBL observe-only; rbls.conf unchanged."
+# meta:description="Locks OPEN_SCOPE_RBL_PROVIDER_REGISTRY slice 1. Proves the additive registry substrate NEVER changes provider membership: registry-absent ⇒ nftban_rbl_registry_effective is byte-identical to nftban_rbl_load_providers (real rbls.conf → 20 since v1.240, order preserved); legacy bare zones project into CONSERVATIVE typed records (IP_DNSBL/enabled/PRIMARY/own-group/no-weight); nftban_rbl_registry_records yields one such record per effective zone. Validator is deterministic: duplicate id, duplicate zone, invalid enum, invalid zone name, structural malformation, and unsafe shell content each FAIL; a valid registry passes. A malformed/invalid registry artifact present ⇒ effective STILL returns the authoritative legacy set (never empty). No runtime YAML (INI blocks parsed line-by-line, never sourced). Shell-only; daemon byte-identical; RBL observe-only; rbls.conf unchanged."
 # meta:input="Stubbed providers/registry temp files + repo nftban_rbl.sh/nftban_rbl_registry.sh + real rbls.conf"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,sort,cut"
@@ -54,7 +54,7 @@ no(){ printf '  [FAIL] %s\n' "$1"; FAIL=$((FAIL+1)); FAILED+=("$1"); }
 echo "=== RBL provider registry — slice 1 (substrate + flat-list compat) ==="
 
 # --------------------------------------------------------------------------
-# A — registry-absent ⇒ effective byte-identical to legacy; real rbls.conf → 23
+# A — registry-absent ⇒ effective byte-identical to legacy; real rbls.conf → 20
 # --------------------------------------------------------------------------
 (
   # shellcheck source=/dev/null
@@ -71,7 +71,7 @@ echo "=== RBL provider registry — slice 1 (substrate + flat-list compat) ==="
   diff <(printf '%s\n' "$leg") <(printf '%s\n' "$eff") >/dev/null 2>&1 && echo "A_ORDER_OK" || echo "A_ORDER_FAIL"
 ) > /tmp/rA.$$ 2>&1
 grep -q A1_OK /tmp/rA.$$ && ok "A1 registry-absent effective == legacy (byte-identical)" || no "A1 effective != legacy"
-grep -q 'A_COUNT=23' /tmp/rA.$$ && ok "A2 real rbls.conf effective count == 23" || no "A2 count ($(grep A_COUNT /tmp/rA.$$))"
+grep -q 'A_COUNT=20' /tmp/rA.$$ && ok "A2 real rbls.conf effective count == 20 (v1.240: SORBS x2 + WPBL removed)" || no "A2 count ($(grep A_COUNT /tmp/rA.$$))"
 grep -q A_ORDER_OK /tmp/rA.$$ && ok "A3 provider order preserved" || no "A3 order changed"
 rm -f /tmp/rA.$$
 
@@ -188,7 +188,7 @@ rm -f "$VALID" "$DUPID" "$DUPZONE" "$BADENUM" "$BADZONE" "$MISSZONE" "$MALFORMED
   rm -f "$BAD" /tmp/dwarn.$$
 ) > /tmp/rD.$$ 2>&1
 d="$(cat /tmp/rD.$$)"; rm -f /tmp/rD.$$
-{ grep -q 'D_EQ=1' <<<"$d" && grep -q 'D_COUNT=23' <<<"$d"; } && ok "D1 invalid registry ⇒ effective == legacy (23, never empty/altered)" || no "D1 invalid registry altered effective ($d)"
+{ grep -q 'D_EQ=1' <<<"$d" && grep -q 'D_COUNT=20' <<<"$d"; } && ok "D1 invalid registry ⇒ effective == legacy (20, never empty/altered)" || no "D1 invalid registry altered effective ($d)"
 grep -q 'D_WARN=1' <<<"$d" && ok "D2 invalid registry warns (ignored, not silent)" || no "D2 no warning ($d)"
 
 # --------------------------------------------------------------------------
