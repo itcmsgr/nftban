@@ -150,7 +150,7 @@ func TestPersistentOffenders_ConcurrentNoClobber(t *testing.T) {
 		go func(i int, ip string) {
 			defer wg.Done()
 			if i%2 == 0 {
-				_ = AddToPersistentOffenders(confPath, ip, "concurrent")
+				_, _ = AddToPersistentOffenders(confPath, ip, "concurrent")
 			} else {
 				_, _, _ = persistence.PersistBan(configDir, ip, "concurrent", "persistent")
 			}
@@ -188,7 +188,7 @@ func TestPersistentOffenders_ConcurrentSameIPDedup(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			if i%2 == 0 {
-				_ = AddToPersistentOffenders(confPath, ip, "dup test")
+				_, _ = AddToPersistentOffenders(confPath, ip, "dup test")
 			} else {
 				_, _, _ = persistence.PersistBan(configDir, ip, "dup test", "persistent")
 			}

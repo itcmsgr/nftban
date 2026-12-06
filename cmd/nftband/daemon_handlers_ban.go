@@ -62,6 +62,16 @@ func (d *Daemon) isWhitelisted(ip string) bool {
 	return whitelist.IsIPInWhitelistFile(ip, ipv4Set)
 }
 
+// escalationPermanentBan applies the promotion in the kernel and escalationBanLogWriter writes
+// its bans.log row. Package variables only so tests can observe them; production never
+// reassigns them.
+var (
+	escalationPermanentBan = func(d *Daemon, req nftbackend.BanRequest) (*nftbackend.BanResult, error) {
+		return d.backend.Ban(d.ctx, req)
+	}
+	escalationBanLogWriter = banlog.LogBanFull
+)
+
 // checkAndEscalate checks if a temp-banned IP has exceeded the persistent
 // offender threshold and should be escalated to a permanent ban.
 // Called asynchronously after each temp ban from EventBan handler.
@@ -118,13 +128,14 @@ func (d *Daemon) checkAndEscalate(ip, source, country string) {
 
 	// Add to persistent offenders config file
 	reason := fmt.Sprintf(">=%d bans in %s from %s", filterCfg.Threshold, filterCfg.Period, filterName)
-	if err := escalation.AddToPersistentOffenders(cfg.OffendersConf, ip, reason); err != nil {
+	newOffender, err := escalation.AddToPersistentOffenders(cfg.OffendersConf, ip, reason)
+	if err != nil {
 		log.Printf("[ESCALATE] Failed to add %s to persistent offenders file: %v", ip, err)
 		return
 	}
 
 	// Re-ban as permanent (timeout=0)
-	_, err = d.backend.Ban(d.ctx, nftbackend.BanRequest{
+	result, err := escalationPermanentBan(d, nftbackend.BanRequest{
 		IP:      ip,
 		Timeout: 0, // permanent
 		Reason:  reason,
@@ -137,6 +148,20 @@ func (d *Daemon) checkAndEscalate(ip, source, country string) {
 	if err != nil {
 		log.Printf("[ESCALATE] Failed to permanent-ban %s: %v", ip, err)
 		return
+	}
+	if result != nil && result.Exempt {
+		log.Printf("[ESCALATE] %s is never-ban exempt: permanent ban refused, nothing recorded", ip)
+		return
+	}
+
+	// v1.240 (srv4 review F7): the promotion is a ban of its own (permanent), so it gets ONE
+	// bans.log BANNED row with timeout 0 / class permanent. Without it `nftban search` showed
+	// "Banned: unknown" for every escalated IP. Written only after the kernel accepted it, and
+	// only for a NEW persistent offender (a re-escalation of a known one writes no second row).
+	if newOffender {
+		if lerr := escalationBanLogWriter(ip, "persistent", country, reason, banlog.GenerateBanID(), 0, banlog.ClassPermanent); lerr != nil {
+			log.Printf("[ESCALATE] Warning: failed to write the bans.log record for %s: %v", ip, lerr)
+		}
 	}
 
 	// Persist to blacklist.d/30-persistent-offenders.conf via persistence package
