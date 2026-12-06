@@ -11,6 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [v1.239.3] - 2026-12-06 — Upgrade from v1.238.x with `nftban update` ends VERIFIED
+
+v1.239.3 contains everything in v1.239.2 plus the fix below. Nothing else changes: ban policy, BotScan thresholds and counting windows, and the firewall ruleset are the same as in v1.239.2. As of v1.239.3, the behaviour below applies.
+
+### Fixed
+
+- **The installer ignores runtime-path overrides inherited from an older `nftban update`** (the installer fix from #1636, OBS-UPDATE-PATH-CONVERGENCE-UNVERIFIED-SRV1-NFTBAN-UPDATE).
+  - A v1.238.x `nftban update` exports `NFTBAN_PLAN_GENERATION_FILE=/run/nftban/convergence-generation` and `NFTBAN_PLAN_RECORD_DIR=/run/nftban`. v1.239 moved both to `/run/nftban-writers`.
+  - The old values reached the v1.239 installer through apt/dnf and the package scriptlet. Its firewall rebuild wrote the convergence generation under `/run/nftban`, while the convergence check read `/run/nftban-writers`. The upgrade ended `UNVERIFIED`; in some runs the rebuild failed instead (`FAILED_REBUILD`, "/run/nftban is not a root-only directory").
+  - The installer now unsets both variables at start and logs one line for each one it removed, so the package's own paths apply.
+  - Affected: hosts on v1.238.x that upgrade to v1.239.x with `nftban update`, including the `nftban-update-apply.timer` path. Upgrades started from v1.239.x export the new paths and were not affected.
+
 ## [v1.239.2] - 2026-12-05 — First published v1.239 release: LoginMon mode shown from nftband, one record per unban, clearer upgrade and login status output
 
 v1.239.2 is the first published v1.239 release. The v1.239.0 and v1.239.1 tags and draft releases exist, but neither was published. The v1.239.1 RC found that on Rocky 9.9 and 10.3 with SELinux Enforcing, `nftban modes` showed LoginMon as `hybrid` while nftband ran it as `classic`. v1.239.2 contains everything listed under v1.239.1 and v1.239.0 below, with the corrections in "Corrections to the v1.239.1 notes", plus the changes in this section. Upgrade from v1.238.4, as for v1.239.1. As of v1.239.2, the behaviour below applies. Ban policy, BotScan thresholds and counting windows, and the firewall ruleset do not change.
