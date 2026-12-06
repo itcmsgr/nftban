@@ -288,13 +288,17 @@ nftban_sanitize_html() {
 
     local input="$1"
 
-    # Escape HTML special characters
+    # Escape HTML special characters. & FIRST: escaping it after the others would
+    # re-escape the ampersands they introduce.
+    # v1.240 (REPORT-HTML-SANITIZER-PROCESS-OVERHEAD): one sed running the five
+    # expressions in the same order, instead of five chained sed processes. sed
+    # applies -e expressions in order to each line, which is what the chain did.
     printf '%s' "$input" | \
-        sed 's/&/\&amp;/g' | \
-        sed 's/</\&lt;/g' | \
-        sed 's/>/\&gt;/g' | \
-        sed 's/"/\&quot;/g' | \
-        sed "s/'/\&#39;/g"
+        sed -e 's/&/\&amp;/g' \
+            -e 's/</\&lt;/g' \
+            -e 's/>/\&gt;/g' \
+            -e 's/"/\&quot;/g' \
+            -e "s/'/\&#39;/g"
 }
 
 nftban_sanitize_log() {
