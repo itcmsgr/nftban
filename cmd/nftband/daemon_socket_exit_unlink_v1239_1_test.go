@@ -12,6 +12,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -59,15 +60,67 @@ func pingOver(t *testing.T, path string) SocketResponse {
 		t.Fatalf("IPC connect to %s failed: %v", path, err)
 	}
 	defer c.Close()
-	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
-	if err := json.NewEncoder(c).Encode(SocketRequest{Method: "ping"}); err != nil {
-		t.Fatalf("IPC write: %v", err)
-	}
-	var resp SocketResponse
-	if err := json.NewDecoder(c).Decode(&resp); err != nil {
-		t.Fatalf("IPC read: %v", err)
+	resp, err := ipcPingExchange(c)
+	if err != nil {
+		t.Fatalf("%v", err)
 	}
 	return resp
+}
+
+// ipcPingExchange writes a ping request and reads the daemon's one reply.
+//
+// v1.240 (TEST-NFTBAND-MANUAL-EXIT-FOREIGN-SOCKET-BROKEN-PIPE-FLAKE): for a
+// non-root runner the daemon refuses on peer credentials BEFORE it reads the
+// request (handleSocketConnection writes the refusal and closes). When that
+// close wins the race, the request write fails with EPIPE although the refusal
+// is already queued on this end. The reply is what proves the round trip, so a
+// failed write is reported only when no reply can be read either.
+func ipcPingExchange(c net.Conn) (SocketResponse, error) {
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	werr := json.NewEncoder(c).Encode(SocketRequest{Method: "ping"})
+	var resp SocketResponse
+	if rerr := json.NewDecoder(c).Decode(&resp); rerr != nil {
+		if werr != nil {
+			return resp, fmt.Errorf("IPC write: %v; IPC read: %v", werr, rerr)
+		}
+		return resp, fmt.Errorf("IPC read: %v", rerr)
+	}
+	return resp, nil
+}
+
+// Deterministic form of the CI flake: the peer writes its refusal and closes
+// before the request is written. The write gets EPIPE; the queued refusal must
+// still be returned. Before v1.240 the write error alone failed the test.
+func TestIPCPingExchangeReadsReplyAfterPeerClosed(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "refuse.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		s, aerr := ln.Accept()
+		if aerr != nil {
+			return
+		}
+		_ = json.NewEncoder(s).Encode(SocketResponse{Success: false, Error: "unauthorized: not root or member of nftban group"})
+		_ = s.Close()
+	}()
+	c, err := net.DialTimeout("unix", sock, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	<-closed // the peer has replied and closed before anything is written
+	resp, err := ipcPingExchange(c)
+	if err != nil {
+		t.Fatalf("refusal not read after the peer closed: %v", err)
+	}
+	if resp.Error == "" {
+		t.Fatalf("want the queued refusal, got %+v", resp)
+	}
 }
 
 func requirePong(t *testing.T, resp SocketResponse) {
