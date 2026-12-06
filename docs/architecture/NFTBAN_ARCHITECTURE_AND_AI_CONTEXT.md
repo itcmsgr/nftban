@@ -151,10 +151,12 @@ remain present in the tree. Verify the consumer, not only the setting.
 **Web traffic** is covered by BotScan over Apache and Nginx access logs, and by BotGuard
 using dedicated nftables HTTP signal sets.
 
-**Threat feeds ship configured** — 14 sources in `install/config/feeds.conf`, including
-Spamhaus DROP, abuse.ch Feodo Tracker, abuse.ch SSL blacklist, four Blocklist.de lists
-(ssh, apache, bruteforce, mail), four FireHOL sets, Tor exit nodes, GreenSnow and
-StopForumSpam.
+**Threat feeds ship configured** — 15 sources in `install/config/feeds.conf`: Spamhaus
+DROP, abuse.ch Feodo Tracker, four Blocklist.de lists (ssh, apache, bruteforce, mail),
+four FireHOL sets, Tor exit nodes, GreenSnow, StopForumSpam and AbuseIPDB (API key
+required). The abuse.ch SSL blacklist entry (`ABUSECH_SSL`) is kept only so existing
+selections stay readable: its provider retired the list on 2025-01-03, and as of v1.240
+NFTBan refuses to enable it.
 
 Feeds are **disabled by default** (`NFTBAN_FEEDS_ENABLED="false"`) and reach the kernel
 through the daemon's serialised path with CIDR aggregation, not per-address shell mutation.

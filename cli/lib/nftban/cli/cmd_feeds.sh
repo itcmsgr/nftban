@@ -191,6 +191,13 @@ nftban_feeds_select() {
 
             local status_icon="[✗]"
             [[ "$enabled" == "true" ]] && status_icon="[✓]"
+            # v1.240: a retired feed is labelled from the code, not from feeds.conf (an operator
+            # copy of feeds.conf kept from before the retirement still carries the old text).
+            local _ret_since
+            if declare -F nftban_feeds_retired_since >/dev/null 2>&1 && _ret_since=$(nftban_feeds_retired_since "$feed"); then
+                size="retired"
+                description="Retired by its provider on $_ret_since (the list is empty); cannot be enabled"
+            fi
 
             printf "%3d. %-4s %-25s %-12s (%s)\n" "$feed_num" "$status_icon" "${feed:0:25}" "${size:-~? IPs}" "${interval:-DAILY}"
             printf "      └─ %s\n" "$description"
@@ -407,13 +414,15 @@ nftban_feeds_list() {
                         --arg description "${_desc:-}" \
                         --arg interval    "${_interval:-DAILY}" \
                         --argjson ips     "${_count:-0}" \
+                        --arg retired     "$(nftban_feeds_retired_since "$_feed" 2>/dev/null || true)" \
                         '{
                             name: $name,
                             category: $category,
                             enabled: ($enabled == "true" or $enabled == "1"),
                             description: $description,
                             interval: $interval,
-                            ips: $ips
+                            ips: $ips,
+                            retired_upstream: (if $retired == "" then null else $retired end)
                         }')
                     _stream+="${_obj}"$'\n'
                 fi
@@ -501,7 +510,17 @@ nftban_feeds_list() {
                 fi
             fi
 
+            # v1.240: a retired feed says so (from the code, not from feeds.conf).
+            local _ret_since=""
+            if _ret_since=$(nftban_feeds_retired_since "$feed" 2>/dev/null); then
+                [[ "$enabled" == "true" ]] || status_text="retired"
+            fi
+
             printf "│ %-4s %-25s %-15s %-10s │\n" "$status_icon" "${feed:0:25}" "$status_text" "${interval:-DAILY}"
+            if [[ -n "$_ret_since" ]]; then
+                printf "│      %-52s │\n" "Retired by its provider on $_ret_since: empty list,"
+                printf "│      %-52s │\n" "cannot be enabled."
+            fi
             # v1.238: when it was last updated and when the next update is due (one reader).
             if [[ "$enabled" == "true" && -n "$_fs_json" ]]; then
                 local _fs_short
@@ -1758,6 +1777,7 @@ _nftban_feeds_refresh_long() {
     jq -r --arg f "$2" '.feeds[]? | select(.feed == $f)
         | def t: if . == null then "never" else (.[0:16] | sub("T"; " ")) + " UTC" end;
         "      Last successful refresh: \(.last_success_at | t)"
+        + (if .provider_generated_at then "\n      Provider list date:      \(.provider_generated_at) (the provider'"'"'s own date for this list)" else "" end)
         + (if .last_attempt and (.last_attempt.ok | not) then "\n      Last failed attempt:     \(if .last_attempt.at then (.last_attempt.at | t) else "time not recorded" end) — \(.last_attempt.reason)" else "" end)
         + "\n      Next scheduled refresh:  \(.next_update_text // "none (feed or feeds switched off)")"' \
         <<<"$1" 2>/dev/null || true

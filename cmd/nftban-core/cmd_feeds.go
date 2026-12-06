@@ -937,7 +937,7 @@ func refreshOne(feed FeedConfig, feedsDir, configDir string, now time.Time) refr
 		fmt.Printf("     %s\n", res.detail)
 	}
 	if res.generatedAt != "" {
-		fmt.Printf("     Provider generated at: %s (provider time; the local refresh time is now)\n", res.generatedAt)
+		fmt.Printf("     Provider list date: %s (the provider's own date for this list; the local refresh time is now)\n", res.generatedAt)
 	}
 	return refreshResult{outcome: refreshOK, entries: len(res.entries)}
 }
@@ -1099,7 +1099,7 @@ func applyFeedExtras(fc *FeedConfig, extra map[string]string) error {
 // fetchResult is one successful download (before the snapshot is replaced).
 type fetchResult struct {
 	entries     []string
-	generatedAt string               // provider's own time (abuseipdb meta.generatedAt), "" when none
+	generatedAt string               // provider's own time (abuseipdb meta.generatedAt, plain-list "Last updated:" header), "" when none
 	detail      string               // one line for the operator
 	prov        *feeds.ProviderStats // provider feeds only
 }
@@ -1161,7 +1161,28 @@ func fetchPlain(url string) (*fetchResult, error) {
 	if len(validIPs) == 0 {
 		return nil, fmt.Errorf("no valid IPs found in feed")
 	}
-	return &fetchResult{entries: validIPs}, nil
+	return &fetchResult{entries: validIPs, generatedAt: providerListDate(string(body))}, nil
+}
+
+// providerListDateRe matches the provider's own list date in a comment header line, e.g. the
+// abuse.ch Feodo Tracker "# Last updated: 2026-03-04 14:28:39 UTC   #" (v1.240).
+var providerListDateRe = regexp.MustCompile(`^[#;]\s*Last updated:\s*(.*?)[\s#]*$`)
+
+// providerListDateHeaderLines bounds the header scan: the date is in the comment block at the top.
+const providerListDateHeaderLines = 30
+
+// providerListDate returns the provider's own list date from the comment header of a plain
+// feed, "" when the header has none. It is recorded in the existing provider_generated_at
+// field of the refresh record (no new state) and shown by `feeds status` as the provider list
+// date, separate from our last successful refresh.
+func providerListDate(content string) string {
+	scanner := bufio.NewScanner(strings.NewReader(content))
+	for n := 0; n < providerListDateHeaderLines && scanner.Scan(); n++ {
+		if m := providerListDateRe.FindStringSubmatch(strings.TrimSpace(scanner.Text())); m != nil && m[1] != "" {
+			return m[1]
+		}
+	}
+	return ""
 }
 
 // parseIPsFromFeed extracts valid IPv4/IPv6 addresses and CIDRs from feed content
