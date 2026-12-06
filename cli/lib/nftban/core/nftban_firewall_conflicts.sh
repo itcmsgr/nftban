@@ -230,21 +230,19 @@ nftban_detect_iptables_service() {
     # These are systemd services that manage iptables rules
     # Returns: 0=not active, 1=service active
 
-    local status=0
+    local status=0 _u
 
-    if systemctl is-active --quiet iptables 2>/dev/null; then
-        status=1
-        NFTBAN_FIREWALL_CONFLICTS+=("IPTABLES: iptables.service is ACTIVE")
-        [[ $NFTBAN_FIREWALL_SEVERITY -lt $CONFLICT_CRITICAL ]] && NFTBAN_FIREWALL_SEVERITY=$CONFLICT_CRITICAL
-        NFTBAN_FIREWALL_FIXES+=("Disable iptables: systemctl disable --now iptables")
-    fi
-
-    if systemctl is-active --quiet ip6tables 2>/dev/null; then
-        status=1
-        NFTBAN_FIREWALL_CONFLICTS+=("IP6TABLES: ip6tables.service is ACTIVE")
-        [[ $NFTBAN_FIREWALL_SEVERITY -lt $CONFLICT_CRITICAL ]] && NFTBAN_FIREWALL_SEVERITY=$CONFLICT_CRITICAL
-        NFTBAN_FIREWALL_FIXES+=("Disable ip6tables: systemctl disable --now ip6tables")
-    fi
+    # v1.240: same unit set as the --fix arm (adds netfilter-persistent); the fix hint points at
+    # --fix, which backs up first and does not stop the service live when a container runtime
+    # is active (on EL `systemctl disable --now iptables` flushes Docker NAT too).
+    while IFS= read -r _u; do
+        if systemctl is-active --quiet "$_u" 2>/dev/null; then
+            status=1
+            NFTBAN_FIREWALL_CONFLICTS+=("IPTABLES: ${_u}.service is ACTIVE")
+            [[ $NFTBAN_FIREWALL_SEVERITY -lt $CONFLICT_CRITICAL ]] && NFTBAN_FIREWALL_SEVERITY=$CONFLICT_CRITICAL
+            NFTBAN_FIREWALL_FIXES+=("Disable ${_u}: nftban health conflicts --fix")
+        fi
+    done < <(_nftban_iptables_units)
 
     return $status
 }
@@ -1573,40 +1571,90 @@ nftban_remove_firewalld() {
     return 0
 }
 
+# v1.240 (OPEN_DUPLICATE_AUTHORITY_LOCKOUT_P1S part a, owner decision 2026-12-06: "there must be
+# no other firewall authorities"). An iptables SERVICE that loads a rule set at boot is a competing
+# authority: iptables.service / ip6tables.service (EL iptables-services) and
+# netfilter-persistent.service (Debian iptables-persistent). iptables-nft RULES alone (Docker,
+# panels) are NOT an authority and never trigger this.
+# (a function, not an array: these helpers are export -f'd and arrays do not cross exec)
+_nftban_iptables_units() { printf 'iptables\nip6tables\nnetfilter-persistent\n'; }
+
+# _nftban_iptables_services_active — print the active iptables service units, one per line.
+_nftban_iptables_services_active() {
+    local u
+    while IFS= read -r u; do
+        if systemctl is-active --quiet "$u" 2>/dev/null; then echo "$u"; fi
+    done < <(_nftban_iptables_units)
+    return 0
+}
+
+# _nftban_container_runtime_active — print the first active container runtime (docker,
+# containerd, podman), rc 1 when none. Their NAT/filter chains live in the same kernel tables.
+_nftban_container_runtime_active() {
+    local r
+    for r in docker containerd podman; do
+        if systemctl is-active --quiet "$r" 2>/dev/null; then
+            echo "$r"
+            return 0
+        fi
+    done
+    return 1
+}
+
 # shellcheck disable=SC2120  # Function accepts optional --uninstall flag
 nftban_remove_iptables() {
-    # Remove/disable iptables services and flush rules
+    # Disable the iptables service authority (never the rules other software writes)
     # Usage: nftban_remove_iptables [--uninstall]
     # Returns: 0=success, 1=not installed, 2=failed
+    #
+    # v1.240 (owner 2026-12-06):
+    #   - no container runtime active: stop + disable the iptables service units; then flush the
+    #     FILTER table rules that service loaded (iptables -F/-X, ip6tables -F/-X).
+    #   - a container runtime active: disable only (it no longer loads at boot), do NOT stop it:
+    #     on EL `systemctl stop iptables` flushes ALL tables, including Docker's NAT. Nothing is
+    #     flushed; the operator finishes with a reboot or the explicit command printed below.
+    #   - nat and mangle are never flushed (they carry Docker / panel NAT).
 
     local uninstall=false
     [[ "${1:-}" == "--uninstall" ]] && uninstall=true
 
     echo "Disabling iptables..."
 
-    # Stop and disable iptables/ip6tables services
-    systemctl stop iptables 2>/dev/null || true
-    systemctl disable iptables 2>/dev/null || true
-    systemctl stop ip6tables 2>/dev/null || true
-    systemctl disable ip6tables 2>/dev/null || true
+    local _u _active="" _runtime=""
+    while IFS= read -r _u; do _active+="${_active:+ }$_u"; done < <(_nftban_iptables_services_active)
+    _runtime="$(_nftban_container_runtime_active)" || _runtime=""
 
-    # Flush iptables rules (works for both nft and legacy)
-    if command -v iptables &>/dev/null; then
-        iptables -F 2>/dev/null || true
-        iptables -X 2>/dev/null || true
-        iptables -t nat -F 2>/dev/null || true
-        iptables -t mangle -F 2>/dev/null || true
-    fi
+    if [[ -n "$_runtime" ]]; then
+        while IFS= read -r _u; do
+            systemctl disable "$_u" 2>/dev/null || true
+        done < <(_nftban_iptables_units)
+        echo "  ✓ iptables service(s) disabled: they will not load at the next boot"
+        echo "  ⚠ NOT stopped now: the container runtime '${_runtime}' is active, and on EL"
+        echo "    'systemctl stop iptables' flushes ALL tables, including Docker NAT."
+        echo "    The rules the service loaded stay in the kernel until you finish with ONE of:"
+        echo "      - reboot"
+        echo "      - systemctl stop ${_active:-iptables}; systemctl restart ${_runtime}"
+        echo "        (the restart makes ${_runtime} recreate its NAT rules)"
+    else
+        while IFS= read -r _u; do
+            systemctl stop "$_u" 2>/dev/null || true
+            systemctl disable "$_u" 2>/dev/null || true
+        done < <(_nftban_iptables_units)
 
-    if command -v ip6tables &>/dev/null; then
-        ip6tables -F 2>/dev/null || true
-        ip6tables -X 2>/dev/null || true
-    fi
-
-    # Also flush legacy if exists
-    if command -v iptables-legacy &>/dev/null; then
-        iptables-legacy -F 2>/dev/null || true
-        iptables-legacy -X 2>/dev/null || true
+        # FILTER table only: the rules the iptables service loaded. nat/mangle are left alone.
+        if command -v iptables &>/dev/null; then
+            iptables -F 2>/dev/null || true
+            iptables -X 2>/dev/null || true
+        fi
+        if command -v ip6tables &>/dev/null; then
+            ip6tables -F 2>/dev/null || true
+            ip6tables -X 2>/dev/null || true
+        fi
+        if command -v iptables-legacy &>/dev/null; then
+            iptables-legacy -F 2>/dev/null || true
+            iptables-legacy -X 2>/dev/null || true
+        fi
+        echo "  ✓ iptables service(s) stopped and disabled; filter rules flushed (nat/mangle untouched)"
     fi
 
     # Remove shadow nftables tables created by iptables-nft
@@ -1630,8 +1678,6 @@ nftban_remove_iptables() {
                 ;;
         esac
         echo "  ✓ iptables services uninstalled"
-    else
-        echo "  ✓ iptables disabled and flushed"
     fi
 
     return 0
@@ -1682,6 +1728,98 @@ nftban_remove_csf() {
         echo "  ✓ CSF disabled"
     fi
 
+    return 0
+}
+
+# =============================================================================
+# PRE-DISARM BACKUP (v1.240, owner 2026-12-06)
+# =============================================================================
+# Before --fix disables or stops ANY competing firewall, its state is saved: iptables-save /
+# ip6tables-save (all tables), the firewall's own rule/config files, and the enabled/active state
+# of its units. Location: the FHS-declared firewall backup dir (build/fhs-spec.yaml
+# /var/lib/nftban/backup, 0750 root:nftban), one 0700 directory per --fix run named
+# conflicts_fix_<UTC timestamp>_<pid>. This code never deletes it (the rebuild pruner and the
+# legacy-backup migration only touch rebuild_* dirs). If ANY part of the backup fails, nothing is
+# disabled.
+
+# _nftban_conflict_units <fw> / _nftban_conflict_paths <fw>: what is saved per firewall.
+_nftban_conflict_units() {
+    case "$1" in
+        fail2ban)  echo fail2ban ;;
+        ufw)       echo ufw ;;
+        firewalld) echo firewalld ;;
+        csf)       printf 'csf\nlfd\n' ;;
+        iptables)  _nftban_iptables_units ;;
+    esac
+}
+_nftban_conflict_paths() {
+    case "$1" in
+        fail2ban)  echo /etc/fail2ban ;;
+        ufw)       echo /etc/ufw ;;
+        firewalld) echo /etc/firewalld ;;
+        csf)       echo /etc/csf ;;
+        iptables)  printf '%s\n' /etc/sysconfig/iptables /etc/sysconfig/ip6tables /etc/iptables/rules.v4 /etc/iptables/rules.v6 ;;
+    esac
+}
+
+# _nftban_conflicts_backup <fw>... — sets NFTBAN_CONFLICTS_BACKUP_DIR; rc 1 + reason on stderr.
+_nftban_conflicts_backup() {
+    local base="${NFTBAN_DATA_DIR:-/var/lib/nftban}/backup"
+    local dir fw u p st en act restore=()
+    NFTBAN_CONFLICTS_BACKUP_DIR=""
+    if [[ ! -d "$base" ]]; then
+        echo "backup location $base does not exist (FHS directory missing; check: nftban fhs)" >&2
+        return 1
+    fi
+    dir="$base/conflicts_fix_$(date -u +%Y%m%d_%H%M%S)_$$"
+    if ! ( umask 077 && mkdir -m 0700 -- "$dir" ) 2>/dev/null; then
+        echo "cannot create $dir" >&2
+        return 1
+    fi
+
+    # 1. Kernel rules, all tables (iptables-nft or legacy, whichever the binary is).
+    for p in iptables-save ip6tables-save; do
+        command -v "$p" >/dev/null 2>&1 || { echo "$p: not installed" >> "$dir/MANIFEST"; continue; }
+        if ! ( umask 077 && "$p" > "$dir/$p.rules" ) 2>"$dir/$p.err"; then
+            echo "$p failed: $(cat "$dir/$p.err" 2>/dev/null)" >&2
+            return 1
+        fi
+        echo "$p: $dir/$p.rules" >> "$dir/MANIFEST"
+        if [[ "$p" == iptables-save ]]; then
+            restore+=("iptables-restore < $dir/$p.rules")
+        else
+            restore+=("ip6tables-restore < $dir/$p.rules")
+        fi
+    done
+
+    # 2. Each firewall's own files and 3. its units' state.
+    for fw in "$@"; do
+        while IFS= read -r p; do
+            [[ -n "$p" && -e "$p" ]] || continue
+            if ! { mkdir -p -m 0700 -- "$dir/files" && cp -a --parents -- "$p" "$dir/files/"; } 2>/dev/null; then
+                echo "cannot copy $p into $dir/files" >&2
+                return 1
+            fi
+            echo "file ($fw): $p" >> "$dir/MANIFEST"
+            restore+=("cp -a $dir/files$p ${p%/*}/")
+        done < <(_nftban_conflict_paths "$fw")
+        while IFS= read -r u; do
+            [[ -n "$u" ]] || continue
+            en=$(systemctl is-enabled "$u" 2>/dev/null) || true
+            act=$(systemctl is-active "$u" 2>/dev/null) || true
+            st="${en:-unknown} ${act:-unknown}"
+            echo "unit ($fw): $u enabled=${en:-unknown} active=${act:-unknown}" >> "$dir/MANIFEST"
+            if [[ "$st" == enabled* || "$act" == active ]]; then
+                restore+=("systemctl enable --now $u")
+            fi
+        done < <(_nftban_conflict_units "$fw")
+    done
+
+    printf '%s\n' "${restore[@]}" > "$dir/RESTORE" || { echo "cannot write $dir/RESTORE" >&2; return 1; }
+    NFTBAN_CONFLICTS_BACKUP_DIR="$dir"
+    echo "Backup saved: $dir"
+    echo "To restore:"
+    printf '  %s\n' "${restore[@]}"
     return 0
 }
 
@@ -1770,6 +1908,14 @@ nftban_remove_conflicts() {
                     to_remove+=("csf")
                 fi
                 ;;
+            iptables)
+                # v1.240 (P1S part a, owner 2026-12-06): an ACTIVE iptables service unit
+                # (iptables / ip6tables / netfilter-persistent) is a competing authority.
+                # iptables-nft rules written by Docker or a panel are NOT: rules alone never trigger.
+                if [[ -n "$(_nftban_iptables_services_active)" ]]; then
+                    to_remove+=("iptables")
+                fi
+                ;;
         esac
     done
 
@@ -1786,7 +1932,7 @@ nftban_remove_conflicts() {
 
     # Confirm unless --yes
     if [[ "$auto_yes" != true ]]; then
-        echo "These firewalls will be DISABLED (not uninstalled)."
+        echo "These firewalls will be DISABLED (not uninstalled), after a backup of their state."
         echo "NFTBan will take over firewall protection."
         echo ""
         read -p "Continue? (yes/no) [no]: " confirm
@@ -1796,6 +1942,14 @@ nftban_remove_conflicts() {
         fi
     fi
 
+    # v1.240 (owner 2026-12-06): back up every firewall's state BEFORE anything is disabled.
+    # A failed backup disables nothing.
+    echo ""
+    echo "Backing up firewall state before any change..."
+    if ! _nftban_conflicts_backup "${to_remove[@]}"; then
+        echo "ERROR: backup failed (reason above). NOTHING was disabled." >&2
+        return 2
+    fi
     echo ""
     echo "Removing conflicts..."
     echo ""
@@ -1903,6 +2057,8 @@ export -f nftban_remove_fail2ban
 export -f nftban_remove_ufw
 export -f nftban_remove_firewalld
 export -f nftban_remove_iptables
+export -f _nftban_iptables_units _nftban_iptables_services_active _nftban_container_runtime_active
+export -f _nftban_conflict_units _nftban_conflict_paths _nftban_conflicts_backup
 export -f nftban_remove_csf
 export -f nftban_remove_conflicts
 

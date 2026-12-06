@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-06"
-# meta:description="OPEN_IFS_WORD_SPLIT_ENFORCEMENT_HOTFIX. Sources the REAL core/nftban_firewall_conflicts.sh under the strict.sh IFS ($'\\n\\t', as nftban health does) and runs nftban_remove_conflicts --yes for a panel whose SPACE-separated registry value lists several firewalls. systemctl/command probes and the nftban_remove_* / ghost-cleanup functions are stubs that only RECORD; nothing touches a firewall. Before the fix the whole value was one word, no arm matched and the function printed 'No active conflicting firewalls found' (rc 1). After it, each active entry is detected and its remover is called. iptables has no detection arm and stays untouched (owner decision, P1S part a)."
+# meta:description="OPEN_IFS_WORD_SPLIT_ENFORCEMENT_HOTFIX. Sources the REAL core/nftban_firewall_conflicts.sh under the strict.sh IFS ($'\\n\\t', as nftban health does) and runs nftban_remove_conflicts --yes for a panel whose SPACE-separated registry value lists several firewalls. systemctl/command probes and the nftban_remove_* / ghost-cleanup functions are stubs that only RECORD; nothing touches a firewall. Before the fix the whole value was one word, no arm matched and the function printed 'No active conflicting firewalls found' (rc 1). After it, each active entry is detected and its remover is called. iptables, whose service is not active here, stays untouched (its arm is pinned by conflicts_fix_iptables_backup_v1240_test)."
 # meta:input="cli/lib/nftban/core/nftban_firewall_conflicts.sh"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,mktemp,grep"
@@ -46,16 +46,19 @@ ok(){ printf '  [PASS] %s\n' "$1"; PASS=$((PASS+1)); }
 no(){ printf '  [FAIL] %s (%s)\n' "$1" "$2"; FAIL=$((FAIL+1)); FAILED+=("$1"); }
 
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+export W
 
 # run <panel> <active list> : systemctl is-active says yes only for names in ACTIVE.
 run(){
-    : > "$W/calls"
-    PANEL="$1" ACTIVE="$2" W="$W" NFTBAN_LIB_DIR="$LIBDIR" bash -c '
+    : > "$W/calls"; mkdir -p "$W/data/backup"
+    PANEL="$1" ACTIVE="$2" NFTBAN_LIB_DIR="$LIBDIR" NFTBAN_DATA_DIR="$W/data" bash -c '
         set -Eeuo pipefail
         IFS=$'"'"'\n\t'"'"'            # strict.sh, as in nftban health
         # shellcheck source=/dev/null
         source "$1"
         systemctl(){ [[ "${1:-}" == "is-active" ]] || return 0; local u="${!#}"; [[ " $ACTIVE " == *" $u "* ]]; }
+        iptables-save(){ :; }       # v1.240: --fix backs up first (covered by the iptables/backup test)
+        ip6tables-save(){ :; }
         ufw(){ return 1; }
         nftban_detect_distro(){ echo rhel; }
         nftban_remove_fail2ban(){ echo "remove fail2ban" >> "$W/calls"; }
@@ -74,9 +77,9 @@ grep -qx 'remove fail2ban' "$W/calls" && ok "fail2ban detected and its remover c
 grep -qx 'remove firewalld' "$W/calls" && ok "firewalld detected and its remover called" || no "firewalld not handled" "$out"
 [[ "$out" != *"No active conflicting firewalls found"* && $rc -eq 0 ]] && ok "rc 0, not 'No active conflicting firewalls'" || no "disarm-zero" "rc=$rc"
 if grep -qx 'remove iptables' "$W/calls"; then
-    no "iptables remover reached (owner decision pending)" "$(cat "$W/calls")"
+    no "iptables remover reached without an active iptables service" "$(cat "$W/calls")"
 else
-    ok "iptables untouched (no detection arm; P1S part a is an owner decision)"
+    ok "iptables untouched: its service is not active (rules alone never trigger)"
 fi
 
 echo "=== nothing active: still rc 1 'No active conflicting firewalls found' ==="
