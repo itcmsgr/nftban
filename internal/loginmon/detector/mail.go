@@ -175,18 +175,15 @@ func (d *MailDetector) DovecotCountOnce(v Verdict, now time.Time) (Verdict, bool
 		d.dovecotScoring.Store(uint32(DovecotScoreSummary))
 		switched = true
 	}
-	n := int(v.Attempts)
+	n := v.Attempts
 	if n < 1 {
 		n = 1
 	}
-	c := 0
+	var c uint16
 	if p, ok := d.pamCounted[v.IP]; ok {
 		if now.Sub(p.last) <= dovecotPamCountedTTL {
-			c = int(p.n)
-			if c > n {
-				c = n
-			}
-			p.n -= uint16(c)
+			c = min(p.n, n)
+			p.n -= c
 		} else {
 			p.n = 0
 		}
@@ -521,13 +518,13 @@ func (d *MailDetector) dovecot(msg []byte) Result {
 		delta = 0
 	}
 	return matched(Verdict{IP: addr, Reason: ReasonDovecotAuthFail, ScoreDelta: delta, Service: "dovecot",
-		Attempts: uint16(attempts)})
+		Attempts: attempts})
 }
 
 // dovecotAttempts returns N from the server-written "auth failed, N attempts" (the FIRST
 // "auth failed", which isDovecotFailure placed before the client-chosen user=<...>). A
 // summary without a count, or with 0, is one failure (as before v1.240).
-func dovecotAttempts(msg []byte) int {
+func dovecotAttempts(msg []byte) uint16 {
 	i := bytes.Index(msg, mailDovecotAuthFailed)
 	if i < 0 {
 		return 1
@@ -537,10 +534,11 @@ func dovecotAttempts(msg []byte) int {
 		return 1
 	}
 	rest = rest[2:]
-	n, k := 0, 0
+	var n uint16 // at most 9999: the caller caps the score at 3; this only bounds the arithmetic
+	k := 0
 	for k < len(rest) && rest[k] >= '0' && rest[k] <= '9' {
-		if n < 1000 { // the caller caps at 3; this only bounds the arithmetic
-			n = n*10 + int(rest[k]-'0')
+		if n < 1000 {
+			n = n*10 + uint16(rest[k]-'0')
 		}
 		k++
 	}
