@@ -450,11 +450,21 @@ nftban_portscan_classic_add_jump() {
 #   PRESENT with rules              -> flushed through the sanctioned IPC writer
 #   UNMEASURED                      -> REFUSE (rc 1): absent != unobservable
 # Only a successful query may decide that nothing needs removing.
+#
+# v1.240 (BUG-PORTSCAN-DISABLE-LEAVES-DETECTION-CHAIN-AND-JUMP): the flush kept the
+# empty chain and its input jump "for reference safety", so after `portscan disable`
+# (rc 0) status read `chain portscan_detection present` and reported INCONSISTENT
+# (config=false daemon=true kernel=true). The chain is now REMOVED: jump edges first,
+# then the chain (nft_fragment_delete_object, the sanctioned writer the mode-switch
+# purge already uses), and absence is VERIFIED by query in both families. Residue or
+# an unobservable result returns 1 with the reason; it is never reported as removed.
+# Named counters (portscan_syn_*) are not part of the chain and stay; enable re-adds
+# the chain and the jump (nft_fragment_render_portscan_classic `add chain`).
 nftban_portscan_classic_remove_rules() {
     _nftban_portscan_classic_log "INFO" "Removing portscan rules via IPC"
 
     local chain="${PORTSCAN_NFT_CHAIN:-portscan_detection}" spec fam tbl
-    local -a flush_tables=()
+    local -a flush_tables=() present_fams=()
     if ! declare -F nft_fragment_observe_chain >/dev/null 2>&1; then
         echo "  ERROR: nft_fragment_observe_chain unavailable — cannot establish what to remove." >&2
         _nftban_portscan_classic_log "ERROR" "removal refused: observation authority unavailable"
@@ -467,29 +477,62 @@ nftban_portscan_classic_remove_rules() {
             _nftban_portscan_classic_log "ERROR" "removal refused: ${fam} ${tbl} ${chain} unobservable (${NFT_FRAGMENT_OBS_REASON})"
             return 1
         fi
-        if [[ "$NFT_FRAGMENT_OBS_STATE" == "PRESENT" ]] && (( NFT_FRAGMENT_OBS_RULES > 0 )); then
-            flush_tables+=("$spec")
+        if [[ "$NFT_FRAGMENT_OBS_STATE" == "PRESENT" ]]; then
+            present_fams+=("$fam")
+            (( NFT_FRAGMENT_OBS_RULES > 0 )) && flush_tables+=("$spec")
         fi
     done
-    if (( ${#flush_tables[@]} == 0 )); then
-        _nftban_portscan_classic_log "INFO" "Portscan chain already absent or empty in every family (verified by query) — nothing to remove"
+    if (( ${#present_fams[@]} == 0 )); then
+        _nftban_portscan_classic_log "INFO" "Portscan chain already absent in every family (verified by query) — nothing to remove"
         return 0
     fi
 
-    # Render cleanup fragment
-    local fragment_path
-    fragment_path=$(nft_fragment_render_portscan_classic_cleanup "${flush_tables[@]}") || {
-        _nftban_portscan_classic_log "ERROR" "Failed to render cleanup fragment"
-        return 1
-    }
+    if (( ${#flush_tables[@]} > 0 )); then
+        # Render cleanup fragment
+        local fragment_path
+        fragment_path=$(nft_fragment_render_portscan_classic_cleanup "${flush_tables[@]}") || {
+            _nftban_portscan_classic_log "ERROR" "Failed to render cleanup fragment"
+            return 1
+        }
 
-    # Apply via IPC
-    if ! nft_fragment_apply "$fragment_path"; then
-        _nftban_portscan_classic_log "ERROR" "Failed to apply cleanup fragment via IPC"
+        # Apply via IPC
+        if ! nft_fragment_apply "$fragment_path"; then
+            _nftban_portscan_classic_log "ERROR" "Failed to apply cleanup fragment via IPC"
+            return 1
+        fi
+    fi
+
+    # v1.240: remove the (now empty) chain and its input jump, then verify absence.
+    if ! declare -F nft_fragment_delete_object >/dev/null 2>&1; then
+        echo "  ERROR: nft_fragment_delete_object unavailable — cannot remove chain ${chain}." >&2
+        _nftban_portscan_classic_log "ERROR" "chain removal refused: nft_fragment_delete_object unavailable"
+        return 1
+    fi
+    for fam in "${present_fams[@]}"; do
+        # nftban:rc-suppression-ok: best effort per family; absence is VERIFIED by the query below, which fails the call
+        nft_fragment_delete_object "$fam" chain "$chain" || true
+    done
+    local residue=""
+    for spec in "${PORTSCAN_NFT_TABLE_IPV4:-ip nftban}" "${PORTSCAN_NFT_TABLE_IPV6:-ip6 nftban}"; do
+        IFS=' ' read -r fam tbl <<<"$spec"
+        if ! nft_fragment_observe_chain "$fam" "$tbl" "$chain"; then
+            residue="${residue} ${fam}:unobservable(${NFT_FRAGMENT_OBS_REASON})"
+        elif [[ "$NFT_FRAGMENT_OBS_STATE" != "ABSENT" ]]; then
+            residue="${residue} ${fam}:chain-present"
+        fi
+        if ! nft_fragment_observe_jumps "$fam" "$tbl" "$chain"; then
+            residue="${residue} ${fam}:jumps-unobservable(${NFT_FRAGMENT_OBS_REASON})"
+        elif (( NFT_FRAGMENT_OBS_JUMPS > 0 )); then
+            residue="${residue} ${fam}:jumps=${NFT_FRAGMENT_OBS_JUMPS}"
+        fi
+    done
+    if [[ -n "$residue" ]]; then
+        echo "  ERROR: portscan chain ${chain} not removed:${residue}" >&2
+        _nftban_portscan_classic_log "ERROR" "chain removal unverified:${residue}"
         return 1
     fi
 
-    _nftban_portscan_classic_log "INFO" "Portscan rules removed via IPC"
+    _nftban_portscan_classic_log "INFO" "Portscan rules, chain and input jump removed (verified by query)"
     return 0
 }
 
