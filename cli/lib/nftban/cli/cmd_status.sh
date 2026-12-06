@@ -1496,11 +1496,18 @@ _status_section_protection() {
     esac
 
     # Check last check time
-    local rbl_last_file="${NFTBAN_LOG_DIR:-/var/log/nftban}/rbl/last_check"
+    # v1.240 (BUG-RBL-STATUS-READERS-USE-LOG-DIR-WRITER-USES-CACHE-DIR): read the writer's
+    # file (cmd_rbl.sh: ${NFTBAN_RBL_CACHE_DIR}/last_check, default /var/cache/nftban/rbl, set by
+    # conf.d/rbl/main.conf sourced above), not /var/log/nftban/rbl. The writer stores ISO 8601
+    # (date -Iseconds); an epoch value is still accepted. Unparseable = no age shown.
+    local rbl_last_file="${NFTBAN_RBL_CACHE_DIR:-${NFTBAN_CACHE_DIR:-/var/cache/nftban}/rbl}/last_check"
     if [[ -f "$rbl_last_file" ]]; then
         local last_ts
         last_ts=$(cat "$rbl_last_file" 2>/dev/null)
-        if [[ -n "$last_ts" ]]; then
+        if [[ -n "$last_ts" && ! "$last_ts" =~ ^[0-9]+$ ]]; then
+            last_ts=$(date -d "$last_ts" +%s 2>/dev/null || true)
+        fi
+        if [[ "$last_ts" =~ ^[0-9]+$ ]]; then
             local now_ts
             now_ts=$(date +%s)
             local diff=$((now_ts - last_ts))
@@ -1511,6 +1518,8 @@ _status_section_protection() {
             else
                 rbl_last_check="$((diff / 86400)) days ago"
             fi
+            # Same STALE limit as `nftban health rbl` (48 h).
+            [[ $diff -gt 172800 ]] && rbl_last_check+=", STALE"
         fi
     fi
 

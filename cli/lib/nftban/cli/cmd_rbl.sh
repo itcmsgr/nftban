@@ -194,7 +194,7 @@ CONFIGURATION:
   /etc/nftban/conf.d/rbl/watchlist.conf  Watched IPs
 
 CACHE LOCATION:
-  ${NFTBAN_LOG_DIR}/rbl/{IP}.cache       Cached results per IP
+  ${NFTBAN_RBL_CACHE_DIR:-/var/cache/nftban/rbl}/{IP}.cache   Cached results per IP
 
 PERFORMANCE:
   Parallel DNS queries (default): seconds for the configured providers
@@ -383,21 +383,28 @@ nftban_cmd_rbl_stats() {
     done
 
     # Count cache entries
+    # v1.240 (BUG-RBL-STATUS-READERS-USE-LOG-DIR-WRITER-USES-CACHE-DIR): the fallback is the
+    # writer's default (core/nftban_rbl.sh NFTBAN_RBL_CACHE_DIR), not /var/log/nftban/rbl.
+    local _rbl_dir="${NFTBAN_RBL_CACHE_DIR:-${NFTBAN_CACHE_DIR:-/var/cache/nftban}/rbl}"
     local cache_count=0
-    if [[ -d "${NFTBAN_RBL_CACHE_DIR:-/var/log/nftban/rbl}" ]]; then
-        cache_count=$(find "${NFTBAN_RBL_CACHE_DIR:-/var/log/nftban/rbl}" -name "*.cache" 2>/dev/null | wc -l)
+    if [[ -d "$_rbl_dir" ]]; then
+        cache_count=$(find "$_rbl_dir" -name "*.cache" 2>/dev/null | wc -l)
     fi
 
     # Get last check time
     local last_check=""
-    local last_check_file="${NFTBAN_RBL_CACHE_DIR:-/var/log/nftban/rbl}/last_check"
+    local last_check_file="$_rbl_dir/last_check"
     if [[ -f "$last_check_file" ]]; then
         last_check=$(cat "$last_check_file" 2>/dev/null || echo "")
     fi
 
-    # Count providers
+    # Count providers: the set the check queries (registry projection, or legacy rbls.conf).
     local provider_count=0
-    provider_count=$(nftban_rbl_load_providers 2>/dev/null | wc -l) || provider_count=0
+    if declare -F nftban_rbl_effective_providers >/dev/null 2>&1; then
+        provider_count=$(nftban_rbl_effective_providers 2>/dev/null | wc -l) || provider_count=0
+    else
+        provider_count=$(nftban_rbl_load_providers 2>/dev/null | wc -l) || provider_count=0
+    fi
 
     if [[ "$format" == "json" ]] && declare -f json_output >/dev/null 2>&1; then
         local data
@@ -1579,6 +1586,12 @@ nftban_cmd_rbl_watchlist() {
             local total_checked=0
             local total_listed=0
             local total_clean=0
+            local total_degraded=0
+            # v1.240 (BUG-RBL-WATCHLIST-DEGRADED-COUNTED-CLEAN-AND-WRITES-HOST-STATE): the same
+            # 3-way result as `rbl check` (listed / degraded / clean). `grep -q LISTED` counted
+            # every timeout/error/resolver-blocked result (and every --json result) as clean.
+            local _wl_listed_re='LISTED:|"listed": *[1-9]'
+            local _wl_degraded_re='RESOLVER_BLOCKED|Degraded total:|"degraded": *[1-9]|"resolver_blocked": *[1-9]|⏱️|SKIPPED \(IPv4-only|UNSUPPORTED \(no IPv6'
 
             # Check each watchlist entry
             while IFS='|' read -r ip description tags notify_email; do
@@ -1601,12 +1614,18 @@ nftban_cmd_rbl_watchlist() {
                 echo ""
 
                 # Use parallel or sequential DNS
-                local results
+                local results _wl_rc=0
                 if [[ $sequential -eq 1 ]]; then
-                    results=$(nftban_rbl_check_ip "$ip" "$format")
+                    results=$(nftban_rbl_check_ip "$ip" "$format") || _wl_rc=$?
                 else
-                    results=$(nftban_rbl_check_ip_parallel "$ip" "$format")
+                    results=$(nftban_rbl_check_ip_parallel "$ip" "$format") || _wl_rc=$?
                 fi
+
+                # The previous result for this IP (its cache file) decides whether a listing is
+                # new. v1.240: watchlist IPs are not host IPs, so they are no longer written into
+                # the host state (state.dat/state.json, the `rbl status` and health counts).
+                local _wl_prev=""
+                [[ -f "${NFTBAN_RBL_CACHE_DIR}/${ip}.cache" ]] && _wl_prev=$(cat "${NFTBAN_RBL_CACHE_DIR}/${ip}.cache" 2>/dev/null)
 
                 # Cache results
                 echo "$results" | nftban_rbl_cache_set "$ip"
@@ -1614,11 +1633,17 @@ nftban_cmd_rbl_watchlist() {
                 # Output results
                 echo "$results"
 
+                local _wl_state="clean"
+                if [[ "$results" =~ $_wl_listed_re ]]; then
+                    _wl_state="listed"
+                elif [[ -z "$results" || $_wl_rc -ge 2 || "$results" =~ $_wl_degraded_re ]]; then
+                    _wl_state="degraded"
+                fi
+
                 # Check if listed
-                if echo "$results" | grep -q "LISTED"; then
+                if [[ "$_wl_state" == "listed" ]]; then
                     # v1.19.20 FIX
                     ((total_listed++)) || true
-                    nftban_rbl_update_state "$ip" "listed"
 
                     # Send alert if requested
                     if [[ $alert -eq 1 ]]; then
@@ -1630,16 +1655,21 @@ nftban_cmd_rbl_watchlist() {
                             first_rbl=$(echo "$results" | grep "LISTED:" | head -n1 | awk '{print $3}')
                             first_reason=$(echo "$results" | grep "Reason:" | head -n1 | sed 's/.*Reason: //')
 
-                            if nftban_rbl_check_new_listing "$ip" "listed"; then
+                            # New = the previous cached result for this IP was not a listing.
+                            # (The old code wrote "listed" into the host state first and then
+                            # asked whether the listing was new, so it never alerted.)
+                            if [[ ! "$_wl_prev" =~ $_wl_listed_re ]]; then
                                 NFTBAN_RBL_ALERT_EMAIL="$alert_email" \
                                     nftban_rbl_send_alert "$ip" "$first_rbl" "$first_reason" "watchlist"
                             fi
                         fi
                     fi
+                elif [[ "$_wl_state" == "degraded" ]]; then
+                    ((total_degraded++)) || true
+                    echo "⚠️  RBL result DEGRADED for $ip — reputation NOT fully verified (not counted as clean)"
                 else
                     # v1.19.20 FIX
                     ((total_clean++)) || true
-                    nftban_rbl_update_state "$ip" "clean"
                 fi
 
                 echo ""
@@ -1659,16 +1689,20 @@ nftban_cmd_rbl_watchlist() {
             echo "IPs Checked: $total_checked"
             echo "Listed: $total_listed"
             echo "Clean: $total_clean"
+            echo "Degraded (not fully verified): $total_degraded"
             echo ""
 
             if [[ $total_listed -gt 0 ]]; then
                 echo "⚠️  WARNING: $total_listed watchlist IP(s) on RBL blacklists!"
+            elif [[ $total_degraded -gt 0 ]]; then
+                echo "⚠️  No listings found, but $total_degraded watchlist IP(s) NOT fully verified (degraded)"
             else
                 echo "✅ All watchlist IPs are clean (not blacklisted)"
             fi
 
-            # Return exit code based on listings
+            # Return exit code: same contract as `rbl check` (1 = listed, 2 = degraded, 0 = clean)
             [[ $total_listed -gt 0 ]] && return 1
+            [[ $total_degraded -gt 0 ]] && return 2
             return 0
             ;;
 

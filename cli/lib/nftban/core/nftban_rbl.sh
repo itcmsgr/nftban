@@ -1057,12 +1057,20 @@ nftban_rbl_dns_lookup() {
 
     if [[ $rc -ne 0 ]]; then
         # host returns rc=1 on NXDOMAIN (not listed); dig/nslookup return rc=0
-        # with empty output. For `host`, distinguish "not found" (= CLEAN) from
+        # with empty output (nslookup: rc=1 on NXDOMAIN too, see below).
+        # For `host`, distinguish "not found" (= CLEAN) from
         # a genuine resolver/network failure (= ERROR). dig REFUSED/SERVFAIL were
         # already handled above via dns_status.
         if [[ "$resolver" == "host" ]] && \
            printf '%s' "$dns_result" | grep -qi "not found\|NXDOMAIN\|has no .* record"; then
             # v1.240: same test-point trust rule as the rc 0 NXDOMAIN path below.
+            _nftban_rbl_negative_trusted "$rbl_domain" || { echo "RESOLVER_BLOCKED"; return 0; }
+            echo "CLEAN"
+        elif [[ "$resolver" == "nslookup" && "$dns_status" == "NXDOMAIN" ]]; then
+            # v1.240 (BUG-RBL-NSLOOKUP-NXDOMAIN-CLASSIFIED-ERROR): nslookup also exits 1 on
+            # NXDOMAIN ("** server can't find <name>: NXDOMAIN" on stdout; BIND 9.16 on lab4 and
+            # 9.18 on lab2, 2026-12-06), so every not-listed answer ended as ERROR (degraded).
+            # Same negative rule as host and dig.
             _nftban_rbl_negative_trusted "$rbl_domain" || { echo "RESOLVER_BLOCKED"; return 0; }
             echo "CLEAN"
         elif [[ "$resolver" == "host" ]] && \
@@ -1708,15 +1716,19 @@ nftban_rbl_status() {
     local format="${1:-text}"
     local last_check last_check_ago=""
     local cache_count provider_count
-    local listed_count=0
+    local listed_count=0 degraded_count=0 recorded_count=0
     local timer_status="unknown" timer_next=""
+    # v1.240 (BUG-RBL-STATUS-READERS-USE-LOG-DIR-WRITER-USES-CACHE-DIR, fleet 2026-12-06): the
+    # result is only "measured" when the last completed check is at most 48 h old (the STALE
+    # limit of `nftban health rbl`, cmd_health_analysis.sh) and the host state holds a result.
+    # monitor showed "Last Check: 2026-07-14 … Blacklisted: 0" while every timer run failed.
+    local last_epoch=0 now_epoch measured=1 unmeasured_why=""
 
     # Get last check time
+    now_epoch=$(date +%s)
     if [[ -f "${NFTBAN_RBL_CACHE_DIR}/last_check" ]]; then
         last_check=$(cat "${NFTBAN_RBL_CACHE_DIR}/last_check")
-        local last_epoch now_epoch
         last_epoch=$(date -d "$last_check" +%s 2>/dev/null || echo 0)
-        now_epoch=$(date +%s)
         if [[ $last_epoch -gt 0 ]]; then
             local hours_ago=$(( (now_epoch - last_epoch) / 3600 ))
             last_check_ago="${hours_ago}h ago"
@@ -1728,14 +1740,36 @@ nftban_rbl_status() {
     # Count cache files
     cache_count=$(find "${NFTBAN_RBL_CACHE_DIR}" -name "*.cache" 2>/dev/null | wc -l)
 
-    # Count providers
-    provider_count=$(nftban_rbl_load_providers 2>/dev/null | wc -l) || provider_count=0
+    # Count providers: the set the check queries (registry projection, or legacy rbls.conf).
+    if declare -F nftban_rbl_effective_providers >/dev/null 2>&1; then
+        provider_count=$(nftban_rbl_effective_providers 2>/dev/null | grep -c .) || true
+    else
+        provider_count=$(nftban_rbl_load_providers 2>/dev/null | grep -c .) || true
+    fi
+    provider_count=${provider_count:-0}
 
-    # Check for blacklisted IPs
-    local state_file="${NFTBAN_RBL_CACHE_DIR}/state.json"
+    # Results per IP from the host state (IP=status|timestamp|prev_status|prev_timestamp).
+    # v1.240: counted on the CURRENT status field. state.json was grepped for '"listed"', which
+    # also matched '"previous_status": "listed"', so a delisted IP still counted as listed.
+    local state_file="${NFTBAN_RBL_CACHE_DIR}/state.dat" _st_line _st_status
     if [[ -f "$state_file" ]]; then
-        listed_count=$(grep -c '"listed"' "$state_file" 2>/dev/null || true)
-        listed_count=${listed_count:-0}
+        while IFS= read -r _st_line || [[ -n "$_st_line" ]]; do
+            [[ -z "$_st_line" || "$_st_line" == \#* || "$_st_line" != *=* ]] && continue
+            _st_status="${_st_line#*=}"; _st_status="${_st_status%%|*}"
+            recorded_count=$((recorded_count + 1))
+            case "$_st_status" in
+                listed)   listed_count=$((listed_count + 1)) ;;
+                clean)    ;;
+                *)        degraded_count=$((degraded_count + 1)) ;;
+            esac
+        done < "$state_file"
+    fi
+    if [[ $last_epoch -le 0 ]]; then
+        measured=0; unmeasured_why="no completed check recorded"
+    elif [[ $(( now_epoch - last_epoch )) -gt 172800 ]]; then
+        measured=0; unmeasured_why="last completed check older than 48h (STALE): see journalctl -u nftban-rbl-check"
+    elif [[ $recorded_count -eq 0 ]]; then
+        measured=0; unmeasured_why="no result recorded for this host"
     fi
 
     # Timer status
@@ -1781,8 +1815,12 @@ nftban_rbl_status() {
         if [[ "$_rbl_en" == "UNKNOWN" ]]; then
             echo "RBL: UNKNOWN (rbl config missing or unreadable)"
         elif [[ "$_rbl_en" == "YES" ]]; then
-            if [[ $listed_count -gt 0 ]]; then
+            if [[ $measured -eq 0 ]]; then
+                echo "RBL: ENABLED — result UNKNOWN (${unmeasured_why}) — ${provider_count} providers — last check: ${last_check_ago:-never}"
+            elif [[ $listed_count -gt 0 ]]; then
                 echo "RBL: ENABLED — ${listed_count} IP(s) BLACKLISTED — ${provider_count} providers — last check: ${last_check_ago:-never}"
+            elif [[ $degraded_count -gt 0 ]]; then
+                echo "RBL: ENABLED — NOT fully verified (${degraded_count} IP(s) degraded) — ${provider_count} providers — last check: ${last_check_ago:-never}"
             else
                 echo "RBL: ENABLED — clean — ${provider_count} providers — last check: ${last_check_ago:-never}"
             fi
@@ -1792,10 +1830,19 @@ nftban_rbl_status() {
         return 0
     fi
 
+    # v1.240: one verdict for every format: unknown (not measured) / listed / degraded / clean.
+    local result="clean"
+    if [[ $measured -eq 0 ]]; then result="unknown"
+    elif [[ $listed_count -gt 0 ]]; then result="listed"
+    elif [[ $degraded_count -gt 0 ]]; then result="degraded"
+    fi
+
     if [[ "$format" == "json" ]]; then
         if command -v jq &>/dev/null; then
             jq -n \
                 --arg enabled "$_rbl_en" \
+                --arg result "$result" \
+                --argjson degraded_count "$degraded_count" \
                 --arg last_check "$last_check" \
                 --arg last_check_ago "${last_check_ago:-}" \
                 --argjson cached_ips "$cache_count" \
@@ -1814,6 +1861,8 @@ nftban_rbl_status() {
                     cache_ttl_hours: $cache_ttl,
                     provider_count: $provider_count,
                     listed_count: $listed_count,
+                    degraded_count: $degraded_count,
+                    result: $result,
                     timer_status: $timer_status,
                     timer_next: $timer_next,
                     monitored_ipv4: $monitored_ipv4,
@@ -1826,7 +1875,9 @@ nftban_rbl_status() {
             echo "  \"cached_ips\": $cache_count,"
             echo "  \"cache_ttl_hours\": ${NFTBAN_RBL_CACHE_TTL},"
             echo "  \"provider_count\": $provider_count,"
-            echo "  \"listed_count\": $listed_count"
+            echo "  \"listed_count\": $listed_count,"
+            echo "  \"degraded_count\": $degraded_count,"
+            echo "  \"result\": \"$result\""
             echo "}"
         fi
     else
@@ -1842,11 +1893,14 @@ nftban_rbl_status() {
         echo "  Last Check:   ${last_check}${last_check_ago:+ ($last_check_ago)}"
         echo "  Providers:    $provider_count active"
         echo "  Monitored:    $monitored_total IPs ($monitored_ipv4 IPv4, $monitored_ipv6 IPv6)"
-        if [[ $listed_count -gt 0 ]]; then
-            echo "  Blacklisted:  $listed_count (run 'nftban rbl check' for details)"
-        else
-            echo "  Blacklisted:  0"
-        fi
+        case "$result" in
+            unknown)  echo "  Blacklisted:  UNKNOWN — not measured (${unmeasured_why})"
+                      [[ $listed_count -gt 0 ]] && echo "                (last recorded: $listed_count listed)" ;;
+            listed)   echo "  Blacklisted:  $listed_count (run 'nftban rbl check' for details)"
+                      [[ $degraded_count -gt 0 ]] && echo "                ($degraded_count other IP(s) NOT fully verified: degraded)" ;;
+            degraded) echo "  Blacklisted:  0 listed, $degraded_count IP(s) NOT fully verified (degraded; not clean)" ;;
+            *)        echo "  Blacklisted:  0" ;;
+        esac
         echo "  Cache:        $cache_count entries (${NFTBAN_RBL_CACHE_TTL}h TTL)"
         echo ""
         echo "  Scope:        advisory reputation monitoring (observe-only), not firewall blocking"
