@@ -317,8 +317,10 @@ echo "=== 8. Provider list is configurable ==="
 check "NFTBAN_RBL_PROVIDERS_FILE variable references rbls.conf" \
     grep -qP 'NFTBAN_RBL_PROVIDERS_FILE.*rbls\.conf' "$RBL_CORE"
 
+# v1.240 (lane rbl3): the rbls.conf parse is nftban_rbl_rbls_conf_entries, which the loader calls.
 check "nftban_rbl_load_providers reads from NFTBAN_RBL_PROVIDERS_FILE" \
-    bash -c 'sed -n "/^nftban_rbl_load_providers()/,/^[^ ]/p" "'"$RBL_CORE"'" | grep -q "NFTBAN_RBL_PROVIDERS_FILE"'
+    bash -c 'sed -n "/^nftban_rbl_rbls_conf_entries()/,/^[^ ]/p" "'"$RBL_CORE"'" | grep -q "NFTBAN_RBL_PROVIDERS_FILE" \
+        && sed -n "/^nftban_rbl_load_providers()/,/^[^ ]/p" "'"$RBL_CORE"'" | grep -q "nftban_rbl_rbls_conf_entries"'
 
 check "Provider file is configurable (not hardcoded path)" \
     grep -qP '^\s*:\s+"\$\{NFTBAN_RBL_PROVIDERS_FILE:=' "$RBL_CORE"
