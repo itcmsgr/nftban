@@ -1735,7 +1735,13 @@ nftban_remove_conflicts() {
     # Check what's actually installed and active
     local to_remove=()
 
-    for fw in $conflicts; do
+    # v1.240 (OPEN_IFS_WORD_SPLIT_ENFORCEMENT_HOTFIX): the registry value is SPACE-separated,
+    # but callers run under strict.sh IFS=$'\n\t', where `for fw in $conflicts` gave ONE word
+    # ("csf firewalld iptables"), no case arm matched and --fix disabled nothing. Split on ' '.
+    local fw _conflict_list=()
+    IFS=' ' read -r -a _conflict_list <<< "$conflicts"
+
+    for fw in "${_conflict_list[@]}"; do
         case "$fw" in
             fail2ban)
                 if systemctl is-active --quiet fail2ban 2>/dev/null; then
