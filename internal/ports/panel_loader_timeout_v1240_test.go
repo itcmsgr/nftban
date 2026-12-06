@@ -86,8 +86,8 @@ func TestPanelConfigHang_ReleasesSyncMutex_v1240(t *testing.T) {
 	second := make(chan struct{})
 	go func() {
 		syncMutex.Lock()
+		close(second) // signalled while holding the mutex
 		syncMutex.Unlock()
-		close(second)
 	}()
 
 	select {

@@ -110,8 +110,8 @@ func TestPersistBan_HungLockHolder_ReleasesBanMutex_v1240(t *testing.T) {
 	second := make(chan struct{})
 	go func() {
 		banMutex.Lock()
+		close(second) // signalled while holding the mutex
 		banMutex.Unlock()
-		close(second)
 	}()
 	select {
 	case <-second:
