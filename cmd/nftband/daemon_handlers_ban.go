@@ -62,6 +62,33 @@ func (d *Daemon) isWhitelisted(ip string) bool {
 	return whitelist.IsIPInWhitelistFile(ip, ipv4Set)
 }
 
+// eventBanClass is the bans.log class of a module (EventBan) ban. v1.240 (srv4 review, phase E):
+// every timeout > 900 s used to be labelled "escalated", so a first PortScan (7200 s) or BotScan
+// (86400 s) ban read as an escalation. "escalated" now means the producer says so: LoginMon sends
+// is_new=false when the ban comes from its repeat-offender ladder. Any other timed ban is temp.
+func eventBanClass(timeout int, data map[string]any) string {
+	if timeout == 0 {
+		return banlog.ClassPermanent
+	}
+	if isNew, ok := data["is_new"].(bool); ok && !isNew {
+		return banlog.ClassEscalated
+	}
+	return banlog.ClassTemp
+}
+
+// ipcBanClass is the bans.log class of an IPC ban. The IPC request carries no escalation marker,
+// so a timed non-manual ban is temp whatever its length (v1.240, same cause as eventBanClass).
+func ipcBanClass(classSource string, permanent bool, timeout int) string {
+	switch {
+	case classSource == banlog.SourceManual:
+		return banlog.ClassManual
+	case permanent || timeout == 0:
+		return banlog.ClassPermanent
+	default:
+		return banlog.ClassTemp
+	}
+}
+
 // escalationPermanentBan applies the promotion in the kernel and escalationBanLogWriter writes
 // its bans.log row. Package variables only so tests can observe them; production never
 // reassigns them.
@@ -166,7 +193,7 @@ func (d *Daemon) checkAndEscalate(ip, source, country string) {
 	// "Banned: unknown" for every escalated IP. Written only after the kernel accepted it, and
 	// only for a NEW persistent offender (a re-escalation of a known one writes no second row).
 	if newOffender {
-		if lerr := escalationBanLogWriter(ip, "persistent", country, reason, banlog.GenerateBanID(), 0, banlog.ClassPermanent); lerr != nil {
+		if lerr := escalationBanLogWriter(ip, escalationPromotionSource, country, reason, banlog.GenerateBanID(), 0, banlog.ClassPermanent); lerr != nil {
 			log.Printf("[ESCALATE] Warning: failed to write the bans.log record for %s: %v", ip, lerr)
 		}
 	}
@@ -303,14 +330,7 @@ func (d *Daemon) handleBanRequest(params map[string]any) SocketResponse {
 	banSource := classSource
 	country := lookupCountry(ip)
 	// BLC-1: determine ban class for lifecycle logging
-	banClass := banlog.ClassTemp
-	if banSource == banlog.SourceManual {
-		banClass = banlog.ClassManual
-	} else if permanent || timeout == 0 {
-		banClass = banlog.ClassPermanent
-	} else if timeout > 900 {
-		banClass = banlog.ClassEscalated
-	}
+	banClass := ipcBanClass(banSource, permanent, timeout)
 	banID := banlog.GenerateBanID()
 	_ = banlog.LogBanFull(ip, logSource, country, reason, banID, timeout, banClass)
 

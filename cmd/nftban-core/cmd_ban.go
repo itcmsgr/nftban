@@ -247,10 +247,20 @@ func cmdBan(ipStr string, reason string, source string, timeoutSeconds int, cfg 
 	var wg sync.WaitGroup
 	done := make(chan struct{})
 
+	// v1.240 (srv4 review F7): an escalated ban is the promotion to permanent. The daemon writes its
+	// one bans.log row (it is the only writer), so the request carries source "persistent" and the
+	// escalation reason: row = persistent / timeout 0 / class permanent, like the daemon's own
+	// escalation path (checkAndEscalate).
+	ipcBanSource, ipcBanReason := source, reason
+	if shouldEscalate {
+		ipcBanSource = "persistent"
+		ipcBanReason = fmt.Sprintf("persistent offender (%s)", filterName)
+	}
+
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		banResp, banErr = ipcClient.Ban(normalizedIP, timeoutSeconds, reason, source)
+		banResp, banErr = ipcClient.Ban(normalizedIP, timeoutSeconds, ipcBanReason, ipcBanSource)
 		close(done)
 	}()
 
