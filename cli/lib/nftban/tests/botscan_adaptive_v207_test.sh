@@ -69,7 +69,8 @@ eq "$(nftban_botscan_select_mode NORMAL STARVED)"    "FAIR_SHARE"  "T2.6 NORMAL+
 
 echo "[T3] backlog_state"
 eq "$(nftban_botscan_backlog_state 0 1000)"        "DRAINING" "T3.1 0 backlog → DRAINING"
-eq "$(nftban_botscan_backlog_state 2000 1000)"     "GROWING"  "T3.2 2x prior → GROWING"
+eq "$(nftban_botscan_backlog_state 2000000 1000000)" "GROWING" "T3.2 2x prior (above one 256 KiB read slice) → GROWING"
+eq "$(nftban_botscan_backlog_state 2000 1000)"     "STABLE"   "T3.2b 2x prior but below one read slice → STABLE (v1.240, no flap)"
 eq "$(nftban_botscan_backlog_state 100000000 100000000)" "STARVED" "T3.3 >64MiB → STARVED"
 
 echo "[T4] health model — 0-scanned is NEVER clean"

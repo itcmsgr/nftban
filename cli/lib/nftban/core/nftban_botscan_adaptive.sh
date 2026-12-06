@@ -58,15 +58,36 @@ nftban_botscan_watchdog_pressure() {
 
 # --- per-vhost backlog from the EXISTING forward cursor (file_size - offset) --
 # Args: log files. Echoes "backlog_bytes vhosts_behind".
+#
+# v1.240 (fleet audit 2026-12-06: srv2 backlog=STARVED every cycle with ~4 KB of real
+# lag). This read the cursor as a plain number, but the reader writes
+# "<inode>:<offset>" (lib/nftban_http_logs.sh nftban_http_read_incremental), so the
+# offset was always 0 and the backlog was the whole size of every file. It also built
+# the key with `tr / _` of the full path, while the reader keys spool files as
+# BOTSCAN_SPOOL_CURSOR_NS + basename (nftban_http_cursor_key). The backlog now uses
+# the reader's key and the reader's start rule: a cursor for another inode, or past
+# the end of the file, means the reader starts again at 0.
 nftban_botscan_backlog() {
-    local bytes=0 behind=0 f base off sz
+    local bytes=0 behind=0 f key ns off ino cur_ino sz
     for f in "$@"; do
         [[ -f "$f" ]] || continue
         sz=$(stat -c %s "$f" 2>/dev/null || echo 0)
-        base=$(printf '%s' "$f" | tr '/' '_')
-        off=0
-        [[ -r "$_BS_OFFSET_DIR/$base" ]] && IFS= read -r off < "$_BS_OFFSET_DIR/$base" 2>/dev/null
+        cur_ino=$(stat -c %i "$f" 2>/dev/null || echo 0)
+        ns=""
+        [[ "$f" == "${BOTSCAN_SPOOL_DIR:-/var/lib/nftban/botscan/spool}"/* ]] \
+            && ns="${BOTSCAN_SPOOL_CURSOR_NS:-_botscan_spool_}"
+        if declare -F nftban_http_cursor_key >/dev/null 2>&1; then
+            key=$(NFTBAN_HTTP_CURSOR_NS="$ns" nftban_http_cursor_key "$f")
+        else
+            key=$(printf '%s' "$f" | tr '/' '_')
+        fi
+        ino=0; off=0
+        if [[ -r "$_BS_OFFSET_DIR/$key" ]]; then
+            IFS=':' read -r ino off < "$_BS_OFFSET_DIR/$key" 2>/dev/null || { ino=0; off=0; }
+        fi
+        [[ "$ino" =~ ^[0-9]+$ ]] || ino=0
         [[ "$off" =~ ^[0-9]+$ ]] || off=0
+        [[ "$ino" == "$cur_ino" && "$off" -le "$sz" ]] || off=0
         if [[ "$sz" -gt "$off" ]]; then bytes=$(( bytes + sz - off )); behind=$(( behind + 1 )); fi
     done
     echo "$bytes $behind"
@@ -87,11 +108,18 @@ nftban_botscan_pressure_state() {
 
 # --- backlog_state ----------------------------------------------------------
 # Args: backlog_bytes prev_backlog_bytes
+#
+# v1.240: GROWING also needs a backlog larger than one per-file read slice
+# (BOTSCAN_SCAN_MAX_BYTES_PER_FILE, default 256 KiB). Below that the next cycle's
+# first pass reads all of it, and the relative 25 % rule measured noise: a few KB of
+# new requests after an empty cycle (0 -> 3 KB) reported GROWING, so health_state
+# DEGRADED_BACKLOG_GROWING on quiet hosts.
 nftban_botscan_backlog_state() {
-    local now="${1:-0}" prev="${2:-0}"
+    local now="${1:-0}" prev="${2:-0}" floor="${BOTSCAN_SCAN_MAX_BYTES_PER_FILE:-262144}"
     [[ "$now" =~ ^[0-9]+$ ]] || now=0; [[ "$prev" =~ ^[0-9]+$ ]] || prev=0
+    [[ "$floor" =~ ^[0-9]+$ ]] || floor=262144
     if   [[ "$now" -eq 0 ]]; then echo "DRAINING"
-    elif [[ "$now" -gt $(( prev + prev/4 + 1 )) ]]; then echo "GROWING"
+    elif [[ "$now" -gt $(( prev + prev/4 + 1 )) && "$now" -gt "$floor" ]]; then echo "GROWING"
     elif [[ "$now" -lt $(( prev - prev/4 )) ]]; then echo "DRAINING"
     elif [[ "$now" -gt 67108864 ]]; then echo "STARVED"   # >64MiB behind = starved
     else echo "STABLE"; fi
