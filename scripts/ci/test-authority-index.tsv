@@ -255,6 +255,7 @@ ipc_sync_coalesce_truth_test	cli/lib/nftban/tests/ipc_sync_coalesce_truth_test.s
 k2_7b_verdict_falsifiability_v1235_test	cli/lib/nftban/tests/k2_7b_verdict_falsifiability_v1235_test.sh	packaging	test	installer	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 l2e_replace_set_reachability_guard_test	cli/lib/nftban/tests/l2e_replace_set_reachability_guard_test.sh	firewall	test	set-apply-replace	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 l3a_never_ban_add_element_guard_test	cli/lib/nftban/tests/l3a_never_ban_add_element_guard_test.sh	firewall	test	never-ban-guard	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+ldflags_producer_parity_v1240_test	cli/lib/nftban/tests/ldflags_producer_parity_v1240_test.sh	release	test	build-provenance	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 legacy_backup_migration_v1229_3_test	cli/lib/nftban/tests/legacy_backup_migration_v1229_3_test.sh	firewall	test	firewall	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 legacy_restore_neutralized_v1229_test	cli/lib/nftban/tests/legacy_restore_neutralized_v1229_test.sh	firewall	test	firewall	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 legacy_run_locks_retired_v1239_test	cli/lib/nftban/tests/legacy_run_locks_retired_v1239_test.sh	core	test	fhs-state-ownership	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			

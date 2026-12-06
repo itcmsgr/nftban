@@ -476,7 +476,22 @@ and release workflows — not uniformly "on every commit."
 | **OpenSSF Scorecard** | current score from the linked report | [View Score](https://securityscorecards.dev/viewer/?uri=github.com/itcmsgr/nftban) |
 | **OpenSSF Best Practices** | Passing | [View Badge](https://www.bestpractices.dev/projects/11959) |
 | **SLSA build provenance** | for the standalone `nftban-core` release binary, via GitHub's trusted SLSA release workflow (other assets are checksum-verified) | `.intoto.jsonl` asset |
-| **SBOM** | SPDX-JSON | Attached to every release |
+| **SBOM** | SPDX-JSON (`sbom.spdx.json`); scope below | Attached to every release |
+
+**SBOM scope (as of v1.240.0).** `release.yml` runs syft (pinned v1.42.3) over the
+assembled release directory before upload: the five `.deb` packages, the two `.rpm`
+packages and `nftband-linux-amd64`. It does not cover:
+
+- `nftban-core-linux-amd64`, which the SLSA builder job produces later in the same run;
+- a guaranteed file-by-file list of each package's payload: syft records what its
+  catalogers find in the package files, so check the SBOM for the component you need;
+- anything installed on the host from distribution repositories (nftables, systemd,
+  Python, and so on);
+- vulnerability status: the SBOM lists components and is not a vulnerability report.
+
+Each SBOM carries one document annotation `source_commit=<sha> source_ref=<ref>` that
+names the commit the release was built from, so the SBOM identifies its source without
+the SLSA attestation. The SBOM itself is not signed and is not listed in `SHA256SUMS`.
 
 ### Security Tools by Category
 
