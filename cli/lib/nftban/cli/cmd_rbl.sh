@@ -111,7 +111,7 @@ SUBCOMMANDS:
   check       Check specific IP(s) against RBL servers (parallel DNS)
   server      Check full server (all IPs + hostname)
   status      Show RBL monitoring status
-  list        List configured RBL providers
+  list        List the zones rbl check queries (mode, skipped zones + reason)
   enable      Enable scheduled RBL checks
   disable     Disable scheduled RBL checks
   cache       Manage RBL cache
@@ -1017,8 +1017,11 @@ nftban_cmd_rbl_status() {
 }
 
 nftban_cmd_rbl_list() {
-    # List configured RBL providers
+    # The FINAL list `nftban rbl check` queries, the mode, and every skipped zone with its reason.
     # Options: --verbose
+    # v1.240 (lane rbl3, owner): the queried list comes from the same function the check uses
+    # (nftban_rbl_effective_providers). It printed nftban_rbl_load_providers (rbls.conf), which
+    # in the default REGISTRY mode is not the queried set (e.g. 20 lines while 4 are queried).
 
     local verbose=0
 
@@ -1036,23 +1039,100 @@ nftban_cmd_rbl_list() {
         esac
     done
 
-    echo "RBL Providers"
-    echo "─────────────────────────────────────────────────────────"
-
-    local count=0
-    while IFS=: read -r rbl_domain rbl_url; do
-        # v1.19.20 FIX
-        ((count++)) || true
-        if [[ $verbose -eq 1 ]]; then
-            echo "$count. $rbl_domain"
-            echo "   URL: $rbl_url"
+    local errf mode mode_note="" eff invalid
+    errf=$(mktemp 2>/dev/null) || { echo "ERROR: cannot create a temporary file" >&2; return 1; }
+    # Mode: the same source selection the check uses (REGISTRY, or LEGACY with its reason).
+    mode=$(nftban_rbl_projection_source 2>"$errf") || true
+    if [[ "$mode" == "LEGACY" ]]; then
+        if [[ "${RBL_PROJECTION_AUTHORITY:-REGISTRY}" == "LEGACY" ]]; then
+            mode_note=" (RBL_PROJECTION_AUTHORITY=LEGACY)"
         else
-            echo "$count. $rbl_domain"
+            mode_note=$(sed -n 's/^DEGRADED_LEGACY_FALLBACK://p' "$errf")
+            mode_note=" (fallback: registry not usable: ${mode_note%%$'\n'*})"
         fi
-    done < <(nftban_rbl_load_providers)
+    fi
+    # THE queried list: the function `nftban rbl check` reads (sequential and parallel).
+    eff=$(nftban_rbl_effective_providers 2>"$errf") || true
+    # Invalid entries (rbls.conf, custom.conf): reported by the readers, never queried.
+    invalid=$( { nftban_rbl_rbls_conf_entries >/dev/null; nftban_rbl_custom_overrides >/dev/null; } 2>&1 \
+        | sed -n 's/^nftban: rbl: ignoring invalid //p' | sort -u)
+    rm -f "$errf"
 
+    # Skip reasons. Candidates: rbls.conf zones, custom.conf zones and (REGISTRY) registry zones.
+    local ov rbls_z proj="" recs="" skipped
+    ov=$(nftban_rbl_custom_overrides 2>/dev/null)
+    rbls_z=$(nftban_rbl_rbls_conf_entries 2>/dev/null | cut -d: -f1)
+    if [[ "$mode" == "REGISTRY" ]]; then
+        proj=$(nftban_rbl_registry_projection_table 2>/dev/null)
+        recs=$(nftban_rbl_registry_parse "$NFTBAN_RBL_REGISTRY_FILE" 2>/dev/null)
+    fi
+    skipped=$(_L_MODE="$mode" _L_Q="$(printf '%s\n' "$eff" | cut -d: -f1)" _L_OV="$ov" _L_R="$rbls_z" \
+        _L_P="$proj" _L_RECS="$recs" awk '
+        function add(z) { if (z != "" && !(z in C)) { C[z] = 1; order[++nc] = z } }
+        BEGIN {
+            mode = ENVIRON["_L_MODE"]
+            n = split(ENVIRON["_L_Q"], a, "\n");   for (i = 1; i <= n; i++) if (a[i] != "") Q[a[i]] = 1
+            n = split(ENVIRON["_L_OV"], a, "\n")
+            for (i = 1; i <= n; i++) { split(a[i], f, "\t"); if (f[1] == "disable") D[f[2]] = 1; if (f[1] != "") add(f[2]) }
+            n = split(ENVIRON["_L_R"], a, "\n");   for (i = 1; i <= n; i++) add(a[i])
+            if (mode == "REGISTRY") {
+                n = split(ENVIRON["_L_RECS"], a, "\n")
+                for (i = 1; i <= n; i++) { split(a[i], f, "\t"); if (f[1] != "") Z[f[1]] = f[2] }
+                n = split(ENVIRON["_L_P"], a, "\n")
+                for (i = 1; i <= n; i++) {
+                    split(a[i], f, "\t"); if (f[1] == "") continue
+                    cls = f[1]; ez = f[3]; cz = Z[f[2]]
+                    K[ez] = cls; add(ez)
+                    if (cz != "" && cz != ez) { RP[cz] = ez; RV[ez] = cz; K[cz] = cls; add(cz) }
+                }
+            }
+            for (i = 1; i <= nc; i++) {
+                z = order[i]; if (z in Q) continue
+                if (z in D)                                      r = "disabled in custom.conf"
+                else if (mode == "REGISTRY" && (z in RP) && (RP[z] in Q)) r = "queried as " RP[z] " (registry replacement zone)"
+                else if (mode == "REGISTRY" && (z in RP) && (RP[z] in D)) r = "disabled in custom.conf (as " RP[z] ")"
+                else if (mode == "REGISTRY" && (z in K)) {
+                    if (K[z] == "voting" && (z in RV) && (RV[z] in D)) r = "disabled in custom.conf (as " RV[z] ")"
+                    else if (K[z] == "conditional")   r = "conditional in registry (off by default)"
+                    else if (K[z] == "informational") r = "informational in registry (not queried)"
+                    else                              r = K[z] " in registry"
+                }
+                else if (mode == "REGISTRY")                     r = "no registry record (REGISTRY mode queries registry voting zones only)"
+                else                                             r = "not queried"
+                printf "%s\t%s\n", z, r
+            }
+        }' | sort)
+
+    local count=0 nskip=0 ninv=0 rbl_domain rbl_url line
+    echo "RBL Providers — the final list \`nftban rbl check\` queries"
     echo "─────────────────────────────────────────────────────────"
-    echo "Total: $count RBL providers"
+    echo "Mode: ${mode:-UNKNOWN}${mode_note}"
+    echo "Queried:"
+    while IFS=: read -r rbl_domain rbl_url; do
+        [[ -z "$rbl_domain" ]] && continue
+        count=$((count + 1))
+        echo "  $count. $rbl_domain"
+        [[ $verbose -eq 1 ]] && echo "     URL: $rbl_url"
+    done <<< "$eff"
+    [[ $count -eq 0 ]] && echo "  (none — the check verifies nothing; see the skipped zones)"
+    local _cap="${NFTBAN_RBL_MAX_QUERIES_PER_RUN:-0}"
+    if [[ "$_cap" =~ ^[0-9]+$ && "$_cap" -gt 0 && "$_cap" -lt "$count" ]]; then
+        echo "  (NFTBAN_RBL_MAX_QUERIES_PER_RUN=$_cap: a parallel check queries only the first $_cap)"
+    fi
+    echo "Skipped:"
+    while IFS=$'\t' read -r rbl_domain line; do
+        [[ -z "$rbl_domain" ]] && continue
+        nskip=$((nskip + 1))
+        printf '  %-28s %s\n' "$rbl_domain" "$line"
+    done <<< "$skipped"
+    while IFS= read -r line; do
+        [[ -z "$line" ]] && continue
+        ninv=$((ninv + 1))
+        echo "  invalid entry: $line"
+    done <<< "$invalid"
+    [[ $((nskip + ninv)) -eq 0 ]] && echo "  (none)"
+    echo "─────────────────────────────────────────────────────────"
+    echo "Total: $count RBL providers queried, $((nskip + ninv)) skipped"
 }
 
 nftban_cmd_rbl_enable() {

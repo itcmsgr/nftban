@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-06"
-# meta:description="v1.240 lane rbl3. conf.d/rbl/custom.conf (disablerbl:/enablerbl:) had a reader only in the LEGACY loader (nftban_rbl_load_providers); in the default REGISTRY projection a disabled zone was still queried and an enabled zone was never queried. Proves, for REGISTRY and LEGACY, that the effective set and the zones the sequential and the parallel check actually query: never contain a disabled zone (also when disabled by the configured name of a corrected zone, and when the same zone is also enabled), contain an enabled zone once, ignore an invalid entry (stderr); and that with no custom.conf the REGISTRY set is the unchanged 4 voting zones. Also proves the removed zones (SORBS x2, WPBL) are absent from the shipped rbls.conf and registry.conf. In-memory unit test: the DNS lookup and the public-address check are stubbed; test IPs are reserved documentation addresses; no DNS traffic, no firewall change."
+# meta:description="v1.240 lane rbl3. conf.d/rbl/custom.conf (disablerbl:/enablerbl:) had a reader only in the LEGACY loader (nftban_rbl_load_providers); in the default REGISTRY projection a disabled zone was still queried and an enabled zone was never queried. Proves, for REGISTRY and LEGACY, that the effective set and the zones the sequential and the parallel check actually query: never contain a disabled zone (also when disabled by the configured name of a corrected zone, and when the same zone is also enabled), contain an enabled zone once, ignore an invalid entry (stderr); that nftban rbl list prints the mode, exactly the zones the check queries (same function) and every skipped zone with its reason (disabled in custom.conf / retired, excluded, conditional or informational in registry / invalid entry), and that in LEGACY mode a registry-retired zone is queried; and that with no custom.conf the REGISTRY set is the unchanged 4 voting zones. Also proves the removed zones (SORBS x2, WPBL) are absent from the shipped rbls.conf and registry.conf. In-memory unit test: the DNS lookup and the public-address check are stubbed; test IPs are reserved documentation addresses; no DNS traffic, no firewall change."
 # meta:input="Repo nftban_rbl.sh + nftban_rbl_registry.sh + shipped rbls.conf/registry.conf; a temporary custom.conf"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,awk,grep,sort,mktemp"
@@ -114,6 +114,32 @@ for mode in REGISTRY LEGACY; do
         eq "$bad" "0" "${mode:0:1}8 $path check queried no disabled zone"
     done
 done
+
+echo "[LIST] nftban rbl list prints the final queried list, the mode and every skip reason"
+# list <mode> -> rbl list output, then '#EFF' and the effective set (the function the check reads)
+list(){ run "$1" "$CUSTOM" "source '$LIB/cli/cmd_rbl.sh' >/dev/null 2>&1; set +e +u +o pipefail; trap - ERR
+        nftban_cmd_rbl_list; echo '#EFF'; nftban_rbl_effective_providers 2>/dev/null"; }
+queried(){ sed -n '1,/^#EFF/ s/^  [0-9][0-9]*\. \([^ ]*\)$/\1/p' <<<"$1" | sort | csv; }
+effof(){ sed -n '/^#EFF/,$p' <<<"$1" | sed '1d' | zones | csv; }
+skip(){ grep -E "^  $(sed 's/\./\\./g' <<<"$2")[[:space:]]+" <<<"$1" | sed -E 's/^  [^ ]+ +//' || true; }
+o=$(list REGISTRY)
+grep -qx 'Mode: REGISTRY' <<<"$o" && ok "LR1 REGISTRY: list shows 'Mode: REGISTRY'" || no "LR1 mode line ($(grep -m1 '^Mode' <<<"$o" || true))"
+eq "$(queried "$o")" "$(effof "$o")" "LR2 REGISTRY: queried list == nftban_rbl_effective_providers"
+eq "$(queried "$o")" "bl.spamcop.net,dnsbl-1.uceprotect.net,rbl.example.test" "LR3 REGISTRY: queried = voting minus disabled plus enabled"
+eq "$(skip "$o" psbl.surriel.com)" "disabled in custom.conf" "LR4 REGISTRY: psbl.surriel.com skipped: disabled in custom.conf"
+eq "$(skip "$o" dnsbl.dronebl.org)" "disabled in custom.conf (as dnsbl-1.dronebl.org)" "LR5 REGISTRY: corrected zone disabled by its configured name"
+eq "$(skip "$o" drone.abuse.ch)" "retired in registry" "LR6 REGISTRY: drone.abuse.ch skipped: retired in registry"
+eq "$(skip "$o" zen.spamhaus.org)" "conditional in registry (off by default)" "LR7 REGISTRY: zen skipped: conditional in registry"
+eq "$(skip "$o" both.example.test)" "disabled in custom.conf" "LR8 REGISTRY: zone both enabled and disabled: disabled in custom.conf"
+grep -q 'invalid entry: enablerbl entry "bad_zone!"' <<<"$o" && ok "LR9 REGISTRY: invalid custom.conf entry listed as invalid" || no "LR9 invalid entry not listed"
+grep -q '^Total: 3 RBL providers queried' <<<"$o" && ok "LR10 REGISTRY: total = 3 queried" || no "LR10 total ($(grep -m1 '^Total' <<<"$o" || true))"
+o=$(list LEGACY)
+grep -qx 'Mode: LEGACY (RBL_PROJECTION_AUTHORITY=LEGACY)' <<<"$o" && ok "LL1 LEGACY: list shows the LEGACY mode and why" || no "LL1 mode line ($(grep -m1 '^Mode' <<<"$o" || true))"
+eq "$(queried "$o")" "$(effof "$o")" "LL2 LEGACY: queried list == nftban_rbl_effective_providers"
+eq "$(queried "$o" | tr ',' '\n' | grep -c .)" "19" "LL3 LEGACY: 19 queried (20 rbls.conf - 2 disabled + 1 enabled)"
+eq "$(skip "$o" psbl.surriel.com)" "disabled in custom.conf" "LL4 LEGACY: psbl.surriel.com skipped: disabled in custom.conf"
+eq "$(skip "$o" dnsbl-1.dronebl.org)" "disabled in custom.conf" "LL5 LEGACY: dnsbl-1.dronebl.org skipped: disabled in custom.conf"
+grep -qx '  [0-9]*\. drone.abuse.ch' <<<"$o" && ok "LL6 LEGACY: a registry-retired zone IS queried (the fallback reads rbls.conf)" || no "LL6 drone.abuse.ch not in the LEGACY queried list"
 
 echo "[N] no custom.conf: the REGISTRY set is unchanged"
 eff=$(run REGISTRY "$W/absent.conf" 'nftban_rbl_effective_providers' | zones | csv)

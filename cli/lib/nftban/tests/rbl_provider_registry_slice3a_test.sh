@@ -86,13 +86,13 @@ outB="$( ( eval "$COMMON"; source "$CMD_RBL" 2>/dev/null || true; set +eE
   leg="$(nftban_rbl_load_providers)"; eff="$(nftban_rbl_registry_effective 2>/dev/null)"
   [ "$leg" = "$eff" ] && echo "EFFEQ=1" || echo "EFFEQ=0"
   echo "RECS=$(nftban_rbl_registry_records | grep -c .)"
-  # legacy rbl list = the 20 rbls.conf zones
+  # v1.240 lane rbl3: rbl list prints the queried set (REGISTRY here: the 4 voting zones)
   echo "LIST=$(nftban_cmd_rbl_list 2>/dev/null | grep -oiE 'Total: *[0-9]+' | grep -oE '[0-9]+' | head -1)"
   nftban_cmd_rbl_providers enable spamhaus_zen >/dev/null 2>&1; echo "EN=$?"
   nftban_cmd_rbl_providers disable spamhaus_zen >/dev/null 2>&1; echo "DIS=$?"
 ) 2>&1 )"
-{ grep -q 'EFFEQ=1' <<<"$outB" && grep -q 'RECS=20' <<<"$outB" && grep -q 'LIST=20' <<<"$outB"; } \
-  && ok "B1 overlay: effective==legacy, 20 records, legacy rbl list=20 (membership unchanged)" || no "B1 membership changed ($outB)"
+{ grep -q 'EFFEQ=1' <<<"$outB" && grep -q 'RECS=20' <<<"$outB" && grep -q 'LIST=4' <<<"$outB"; } \
+  && ok "B1 overlay: effective==legacy, 20 records, rbl list = the 4 queried zones" || no "B1 membership changed ($outB)"
 { grep -q 'EN=2' <<<"$outB" && grep -q 'DIS=2' <<<"$outB"; } && ok "B2 providers enable/disable still rc2 (non-mutating)" || no "B2 enable/disable ($outB)"
 
 # --------------------------------------------------------------------------

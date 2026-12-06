@@ -671,10 +671,9 @@ nftban_rbl_check_ip_parallel() {
 # RBL PROVIDER FUNCTIONS
 # =============================================================================
 
-nftban_rbl_load_providers() {
-    # Load RBL providers from configuration files
-    # Output: domain:url (one per line)
-
+# The valid entries of rbls.conf (domain:url), in file order, before custom.conf. The one
+# rbls.conf reader: nftban_rbl_load_providers and `nftban rbl list` (skip reasons) use it.
+nftban_rbl_rbls_conf_entries() {
     local providers=()
 
     # Load main RBL list.
@@ -709,15 +708,20 @@ nftban_rbl_load_providers() {
             providers+=("$line")
         done < "$NFTBAN_RBL_PROVIDERS_FILE"
     fi
+    if [[ ${#providers[@]} -gt 0 ]]; then printf '%s\n' "${providers[@]}"; fi
+    return 0
+}
+
+nftban_rbl_load_providers() {
+    # Load RBL providers from configuration files
+    # Output: domain:url (one per line)
 
     # custom.conf (disablerbl:<zone> / enablerbl:<zone>[:url]). v1.240 (lane rbl3): read by
     # THE shared reader in nftban_rbl_registry.sh (nftban_rbl_custom_overrides), which the
     # default REGISTRY projection applies too. A disabled zone is never emitted, even when it
     # is also enabled; an invalid enabled zone is reported on stderr and ignored.
     # Output unique, non-empty providers
-    {
-        if [[ ${#providers[@]} -gt 0 ]]; then printf '%s\n' "${providers[@]}"; fi
-    } | _nftban_rbl_apply_custom | sort -u
+    nftban_rbl_rbls_conf_entries | _nftban_rbl_apply_custom | sort -u
 }
 
 # =============================================================================
@@ -1976,7 +1980,7 @@ export -f nftban_rbl_cache_purge
 export -f nftban_rbl_cache_get
 export -f nftban_rbl_cache_set
 export -f nftban_rbl_status
-export -f nftban_rbl_load_providers
+export -f nftban_rbl_load_providers nftban_rbl_rbls_conf_entries
 export -f nftban_rbl_get_severity
 export -f nftban_rbl_send_alert
 export -f nftban_rbl_send_degraded_alert
