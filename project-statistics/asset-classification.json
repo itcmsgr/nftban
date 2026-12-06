@@ -1,5 +1,5 @@
 {
-  "snapshot_at": "2026-12-05T11:51:04Z",
+  "snapshot_at": "2026-12-06T11:47:37Z",
   "platforms": [
     "Ubuntu 22.04",
     "Ubuntu 24.04",
@@ -14,12 +14,12 @@
   "unclassified_legacy": [
     {
       "name": "nftban-core_1.0.0_amd64.deb",
-      "downloads": 4,
+      "downloads": 5,
       "tag": "v1.0.0"
     },
     {
       "name": "nftban-x86_64.rpm",
-      "downloads": 3,
+      "downloads": 4,
       "tag": "v1.0.0"
     }
   ]
