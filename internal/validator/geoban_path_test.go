@@ -67,16 +67,17 @@ func TestGeobanDBPath_HonorsDataDir(t *testing.T) {
 
 	moduleFindings = nil
 	bh := evaluateBlacklist(buildDoc(nil, nil))
-	if bh.Geoban.State != "loaded" {
-		t.Errorf("geoban state=%q want loaded (DB under configured DataDir must be found)", bh.Geoban.State)
+	// v1.240: the GeoBan state follows the country files (none here = idle), not the DB.
+	if bh.Geoban.State != "idle" {
+		t.Errorf("geoban state=%q want idle (no country file; the GeoIP DB does not decide GeoBan)", bh.Geoban.State)
 	}
 	if geobanFindingPresent() {
 		t.Error("did not expect CodeGeobanDBMissing when the DB exists under DataDir")
 	}
 }
 
-// TestGeobanDBPath_FallbackMissing: with the DB absent under DataDir, geoban reads
-// stale and emits CodeGeobanDBMissing — deterministic, path-driven fallback.
+// TestGeobanDBPath_FallbackMissing: with the DB absent under DataDir, CodeGeobanDBMissing is
+// emitted — deterministic, path-driven fallback. v1.240: the GeoBan state is not set by the DB.
 func TestGeobanDBPath_FallbackMissing(t *testing.T) {
 	cleanup := setupTestConfig(t, map[string]string{
 		"conf.d/geoban/main.conf": `GEOBAN_ENABLED="true"`,
@@ -88,8 +89,8 @@ func TestGeobanDBPath_FallbackMissing(t *testing.T) {
 
 	moduleFindings = nil
 	bh := evaluateBlacklist(buildDoc(nil, nil))
-	if bh.Geoban.State != "stale" {
-		t.Errorf("geoban state=%q want stale (DB missing under DataDir)", bh.Geoban.State)
+	if bh.Geoban.State != "idle" {
+		t.Errorf("geoban state=%q want idle (no country file; DB missing is a separate finding)", bh.Geoban.State)
 	}
 	if !geobanFindingPresent() {
 		t.Error("expected CodeGeobanDBMissing when the DB is absent under DataDir")

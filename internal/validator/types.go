@@ -270,7 +270,7 @@ type BlacklistHealth struct {
 
 // BlacklistSubHealth represents a blacklist sub-source state.
 type BlacklistSubHealth struct {
-	State   string `json:"state"`             // enforcing|primed|idle|loaded|stale|disabled (feeds "loaded" = a recent snapshot file, not a kernel check)
+	State   string `json:"state"`             // enforcing|primed|idle|loaded|stale|degraded|disabled (feeds "loaded" = a recent snapshot file, not a kernel check; geoban: geoban_country_data.go)
 	Entries int    `json:"entries,omitempty"` // element count (manual/feeds)
 	Drops   int64  `json:"drops,omitempty"`   // counter value (manual only — attributable)
 }
@@ -409,7 +409,9 @@ const (
 	CodeTimerError  = "VAL-TIMER-002"   // v1.83: timer query failed
 
 	// Module-specific findings (M81-4)
-	CodeGeobanDBMissing    = "VAL-GEOBAN-001"   // geoip database missing/empty
+	CodeGeobanDBMissing    = "VAL-GEOBAN-001"   // geoip lookup database missing/empty/old (lookups, not GeoBan blocking)
+	CodeGeobanCountryData  = "VAL-GEOBAN-002"   // v1.240: a GeoBan country file is unreadable, empty or has invalid lines
+	CodeGeobanNotApplied   = "VAL-GEOBAN-003"   // v1.240: country data present, no full-sync record confirms it was applied
 	CodeFeedsKernelEmpty   = "VAL-FEEDS-001"    // v1.239.1: feeds enforced, both kernel blacklist sets 0 elements
 	CodeFeedsKernelUnknown = "VAL-FEEDS-002"    // v1.239.1: feeds enforced, kernel blacklist sets unreadable
 	CodeBotGuardNoEvidence = "VAL-BOTGUARD-001" // v1.84: no recent BotGuard runtime evidence

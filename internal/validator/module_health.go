@@ -740,41 +740,33 @@ func evaluateBlacklist(doc *RulesetDocument) *BlacklistHealth {
 	if geoEnabled == ConfigDisabled {
 		bh.Geoban = BlacklistSubHealth{State: "disabled"}
 	} else {
-		// Check if geoip database exists.
-		// Per M81-3 contract: enabled + DB missing = DEGRADED (not just stale).
-		// Stale = DB exists but older than 45 days (future: check mtime).
-		// Per CF-2 resolution: geoban DB missing uses "stale" (in allowed enum)
-		// and emits a finding for visibility. "degraded" is not in the blacklist
-		// sub-state enum (enforcing|primed|idle|loaded|stale|disabled).
-		// Canonical path: ${NFTBAN_DATA_DIR}/geoip/dbip-country-lite.mmdb
-		// Downloaded by nftban-core-geoip.timer → `nftban-core geoip update`; operator command:
-		// `nftban geoip update`. v1.238: the remediation used to name `nftban geoban sync`, which
-		// is not a command (VAL-GEOBAN-001; same nonexistent verb as cmd_firewall.sh:2153).
-		// Honor NFTBAN_DATA_DIR (via DataDir) instead of hardcoding /var/lib/nftban,
-		// matching the shell sync writer; DataDir falls back to the canonical default.
+		// v1.240 (owner design 2026-11-23, BUG-GEOBAN-HEALTH-FOLLOWS-GEOIP-DB-NOT-COUNTRY-FILES):
+		// the GeoBan state follows the country files GeoBan blocks from (geoban_country_data.go),
+		// not the GeoIP lookup database. "loaded" needs the daemon's full-sync record.
+		bh.Geoban = evaluateGeobanCountryData()
+
+		// The GeoIP lookup database (mmdb) keeps its own finding: it serves `nftban geoip
+		// lookup`, not GeoBan blocking. Canonical path ${NFTBAN_DATA_DIR}/geoip/dbip-country-lite.mmdb,
+		// downloaded by nftban-core-geoip.timer; operator command `nftban geoip update`.
 		dbPath := filepath.Join(DataDir, "geoip", "dbip-country-lite.mmdb")
 		info, err := os.Stat(dbPath)
 		if err != nil || info.Size() == 0 {
-			bh.Geoban = BlacklistSubHealth{State: "stale"} // missing DB = stale data
 			moduleFindings = append(moduleFindings, Finding{
 				Code:        CodeGeobanDBMissing,
 				Severity:    SeverityWarn,
 				Component:   "module",
-				Message:     "GeoIP database missing or empty — geoban enforcement unavailable",
+				Message:     "GeoIP lookup database missing or empty — country lookups (nftban geoip lookup) unavailable; GeoBan blocking uses the country files, not this database",
 				Remediation: "Run: nftban geoip update",
 			})
 		} else if time.Since(info.ModTime()) > 45*24*time.Hour {
-			// GAP-BL3: DB exists but older than 45 days → stale data
-			bh.Geoban = BlacklistSubHealth{State: "stale"}
+			// GAP-BL3: DB exists but older than 45 days
 			moduleFindings = append(moduleFindings, Finding{
 				Code:        CodeGeobanDBMissing,
 				Severity:    SeverityWarn,
 				Component:   "module",
-				Message:     "GeoIP database older than 45 days — data may be inaccurate",
+				Message:     "GeoIP lookup database older than 45 days — country lookups may be inaccurate",
 				Remediation: "Run: nftban geoip update",
 			})
-		} else {
-			bh.Geoban = BlacklistSubHealth{State: "loaded"}
 		}
 	}
 
