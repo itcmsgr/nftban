@@ -69,7 +69,9 @@ echo "--- STAGE 1: render through production generators ---"
 # absent only from a real listing (`nft list sets <family>` exit 0, table header, no such set) and
 # refuses on any nft error (unobservable). "Every set absent" is therefore modelled as nft does it:
 # an empty listing of the nftban table; every other nft call still fails, as before.
+# v1.240: the probe reads the terse listing (`nft -t list sets <family>`); -t drops elements only.
 nft() {
+    [[ "${1:-}" == "-t" ]] && shift
     if [[ "${1:-}" == "list" && "${2:-}" == "sets" ]]; then
         printf 'table %s nftban {\n}\n' "${3:-ip}"
         return 0
