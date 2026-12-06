@@ -291,7 +291,8 @@ func TestScanMailSources_Stderr_PamOnlyCountsOnce(t *testing.T) {
 // under SELinux on EL Enforcing) -> nftband does not know it reads Dovecot's summary, so the
 // PAM line counts each failure (+15) and the summary is a 0-point detection. Owner table from
 // score 0: 3 connections x 1 failure = 15 / 30 (no ban) / 45 ban; 1 connection x 3 = ban at
-// the 3rd PAM line; the summary lines never add points.
+// the 3rd PAM line. v1.240 mail3: the first verified summary switches scoring to the summary
+// and adds nothing for the attempt PAM already counted (dovecot_summary_transition_v1240_test).
 func TestScanMailSources_SettingsUnknown_PamCountsOnce(t *testing.T) {
 	st := installMailStub(t)
 	st.set(func(s *mailStub) {

@@ -36,7 +36,9 @@ package detector
 import (
 	"bytes"
 	"net/netip"
+	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // Dovecot scoring (v1.240 owner decision 2026-12-05, BUG-LOGINMON-DOVECOT-ONE-WRONG-PASSWORD-
@@ -47,11 +49,15 @@ import (
 //   - The PAM line pam_unix(dovecot:auth) scores 0 while the summary is readable (it is the
 //     same failure); it scores scoreDovecotFailure only when the module has decided, from
 //     Dovecot's configuration, that the PAM line is the ONLY Dovecot source nftband reads
-//     (SetDovecotPamOnly). Traffic never changes the choice.
+//     (SetDovecotPamOnly). Traffic never changes a choice made from the configuration.
 //   - Lead decision 2026-12-06 (owner §7 binding): PAM may get 0 points ONLY when nftband is
 //     known to read Dovecot's own summary. When Dovecot's settings cannot be read (state
 //     unknown, e.g. doveconf denied under SELinux), the PAM line scores 15 per failure and the
 //     summary line is a 0-point detection (DovecotScorePamNotSummary).
+//   - v1.240 mail3 (owner option (b)): in that unknown state, the first summary that the
+//     module has confirmed (journald trusted fields, valid peer) proves nftband receives it:
+//     from that line on the summary scores and PAM = 0 (DovecotCountOnce). The first summary
+//     subtracts the failures PAM already counted for the same IP, so each failure counts once.
 const (
 	scoreDovecotFailure = 15
 	dovecotAttemptsCap  = 3
@@ -80,11 +86,184 @@ type MailDetector struct {
 	// dovecotScoring: the selected DovecotScoring (atomic: the module sets it from the
 	// re-scan goroutine while watchers parse).
 	dovecotScoring atomic.Uint32
+
+	// v1.240 mail3 (owner option (b)): count once across a change of the Dovecot scoring
+	// source. dovecotMu guards the three fields below and every change of dovecotScoring.
+	dovecotMu sync.Mutex
+	// summaryReceived: while Dovecot's settings cannot be read, a summary line with confirmed
+	// provenance has been received, so the summary is the scoring source. Cleared when the
+	// settings are readable again (they decide).
+	summaryReceived bool
+	// pamCounted: per IP, the PAM-scored Dovecot failures that no summary has covered yet
+	// (bounded by dovecotPamCountedMax entries and dovecotPamCountedTTL).
+	pamCounted map[netip.Addr]pamCounted
 }
 
-// SetDovecotScoring records the Dovecot scoring source (decided by the module from
-// Dovecot's log settings, or DovecotScorePamNotSummary when they cannot be read).
-func (d *MailDetector) SetDovecotScoring(s DovecotScoring) { d.dovecotScoring.Store(uint32(s)) }
+// pamCounted is the number of PAM-scored Dovecot failures of one IP not yet covered by a
+// summary, and when the last of them was counted.
+type pamCounted struct {
+	n    uint16
+	last time.Time
+}
+
+// Bounds of MailDetector.pamCounted. The PAM line of a failure comes before the summary of
+// its connection (the summary is written when the connection closes); an entry older than
+// the TTL (counted from the IP's LAST PAM-scored failure) no longer covers any summary. The
+// TTL is bookkeeping only: it never decides the scoring source.
+const (
+	dovecotPamCountedMax = 4096
+	dovecotPamCountedTTL = 10 * time.Minute
+)
+
+// SetDovecotScoring records the Dovecot scoring source decided by the module from Dovecot's
+// log settings, or DovecotScorePamNotSummary when they cannot be read. v1.240 mail3: while the
+// settings cannot be read, a summary with confirmed provenance already received keeps the
+// summary as the source (the re-scan does not undo it); readable settings always decide.
+func (d *MailDetector) SetDovecotScoring(s DovecotScoring) {
+	d.dovecotMu.Lock()
+	defer d.dovecotMu.Unlock()
+	if s == DovecotScorePamNotSummary {
+		if d.summaryReceived {
+			s = DovecotScoreSummary
+		}
+	} else {
+		d.summaryReceived = false
+	}
+	d.dovecotScoring.Store(uint32(s))
+}
+
+// DovecotSummaryReceived reports whether the summary is the scoring source because a summary
+// with confirmed provenance was received while Dovecot's settings could not be read.
+func (d *MailDetector) DovecotSummaryReceived() bool {
+	d.dovecotMu.Lock()
+	defer d.dovecotMu.Unlock()
+	return d.summaryReceived
+}
+
+// DovecotCountOnce is called by the module for a Dovecot failure verdict whose provenance is
+// confirmed (journald trusted fields, or Dovecot's own log file), before it is scored. It
+// returns the verdict with its final ScoreDelta, and switched = true when this summary moved
+// the scoring source from PAM to the summary (v1.240 mail3, owner option (b)).
+//
+//   - A PAM line that scored (+15) is remembered for its IP (pamCounted).
+//   - A summary while the settings cannot be read (DovecotScorePamNotSummary) proves that
+//     nftband receives Dovecot's own line: the summary becomes the scoring source from THIS
+//     line on. It is the line actually received that decides, never a quiet period.
+//   - A summary that scores adds scoreDovecotFailure x (min(N, 3) - c), where c = the PAM
+//     failures of the same IP already counted and not yet covered (at most N; they are
+//     consumed). So a failure PAM counted is never counted again by its summary, and a
+//     failure PAM did not log (a passwd-file or SQL user) is counted by the first summary.
+func (d *MailDetector) DovecotCountOnce(v Verdict, now time.Time) (Verdict, bool) {
+	if v.Service != "dovecot" || v.Success || !v.IP.IsValid() {
+		return v, false
+	}
+	d.dovecotMu.Lock()
+	defer d.dovecotMu.Unlock()
+	switch v.Reason {
+	case ReasonDovecotPamFail:
+		if v.ScoreDelta > 0 {
+			d.rememberPamCounted(v.IP, now)
+		}
+		return v, false
+	case ReasonDovecotAuthFail:
+	default:
+		return v, false
+	}
+	switched := false
+	if DovecotScoring(d.dovecotScoring.Load()) == DovecotScorePamNotSummary {
+		d.summaryReceived = true
+		d.dovecotScoring.Store(uint32(DovecotScoreSummary))
+		switched = true
+	}
+	n := int(v.Attempts)
+	if n < 1 {
+		n = 1
+	}
+	c := 0
+	if p, ok := d.pamCounted[v.IP]; ok {
+		if now.Sub(p.last) <= dovecotPamCountedTTL {
+			c = int(p.n)
+			if c > n {
+				c = n
+			}
+			p.n -= uint16(c)
+		} else {
+			p.n = 0
+		}
+		if p.n == 0 {
+			delete(d.pamCounted, v.IP)
+		} else {
+			d.pamCounted[v.IP] = p
+		}
+	}
+	if n > dovecotAttemptsCap {
+		n = dovecotAttemptsCap
+	}
+	if c >= n {
+		v.ScoreDelta = 0
+	} else {
+		v.ScoreDelta = dovecotSummaryScore[n-c]
+	}
+	return v, switched
+}
+
+// rememberPamCounted adds one PAM-scored failure for ip (dovecotMu held). When the map is
+// full, expired entries are dropped first; if it is still full the failure is not
+// remembered (bounded memory; its summary could then add points again).
+func (d *MailDetector) rememberPamCounted(ip netip.Addr, now time.Time) {
+	if d.pamCounted == nil {
+		d.pamCounted = make(map[netip.Addr]pamCounted)
+	}
+	p, ok := d.pamCounted[ip]
+	if !ok && len(d.pamCounted) >= dovecotPamCountedMax {
+		for k, e := range d.pamCounted {
+			if now.Sub(e.last) > dovecotPamCountedTTL {
+				delete(d.pamCounted, k)
+			}
+		}
+		if len(d.pamCounted) >= dovecotPamCountedMax {
+			return
+		}
+	}
+	if ok && now.Sub(p.last) > dovecotPamCountedTTL {
+		p.n = 0
+	}
+	if p.n < ^uint16(0) {
+		p.n++
+	}
+	p.last = now
+	d.pamCounted[ip] = p
+}
+
+// DovecotCountOnce forwards to the registered MailDetector (verdict unchanged without one).
+func (r *Registry) DovecotCountOnce(v Verdict, now time.Time) (Verdict, bool) {
+	for _, det := range r.detectors {
+		if md, ok := det.(*MailDetector); ok {
+			return md.DovecotCountOnce(v, now)
+		}
+	}
+	return v, false
+}
+
+// DovecotScoringMode reports the registered MailDetector's selection (default without one).
+func (r *Registry) DovecotScoringMode() DovecotScoring {
+	for _, det := range r.detectors {
+		if md, ok := det.(*MailDetector); ok {
+			return md.DovecotScoringMode()
+		}
+	}
+	return DovecotScoreSummary
+}
+
+// DovecotSummaryReceived forwards to the registered MailDetector.
+func (r *Registry) DovecotSummaryReceived() bool {
+	for _, det := range r.detectors {
+		if md, ok := det.(*MailDetector); ok {
+			return md.DovecotSummaryReceived()
+		}
+	}
+	return false
+}
 
 // DovecotScoringMode reports the current selection.
 func (d *MailDetector) DovecotScoringMode() DovecotScoring {
@@ -330,15 +509,19 @@ func (d *MailDetector) dovecot(msg []byte) Result {
 	if !ok {
 		return rejected(RejectAmbiguousPeer)
 	}
-	n := dovecotAttempts(msg)
+	attempts := dovecotAttempts(msg)
+	n := attempts
 	if n > dovecotAttemptsCap {
 		n = dovecotAttemptsCap
 	}
 	delta := dovecotSummaryScore[n]
 	if d.DovecotScoringMode() == DovecotScorePamNotSummary {
-		delta = 0 // settings unknown: the PAM line counts the failure (lead decision 2026-12-06)
+		// Settings unknown: the PAM line counts the failure (lead decision 2026-12-06) until
+		// the module confirms this summary's provenance (DovecotCountOnce, v1.240 mail3).
+		delta = 0
 	}
-	return matched(Verdict{IP: addr, Reason: ReasonDovecotAuthFail, ScoreDelta: delta, Service: "dovecot"})
+	return matched(Verdict{IP: addr, Reason: ReasonDovecotAuthFail, ScoreDelta: delta, Service: "dovecot",
+		Attempts: uint16(attempts)})
 }
 
 // dovecotAttempts returns N from the server-written "auth failed, N attempts" (the FIRST
