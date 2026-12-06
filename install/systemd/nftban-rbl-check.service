@@ -81,7 +81,13 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 # /var/cache/nftban (tmpfiles + FHS spec, nftban:nftban 0755) is listed rather than the rbl
 # subdir because the code creates that subdir on first use and ReadWritePaths= on a missing
 # path fails the unit.
-ReadWritePaths=/var/log/nftban/rbl /var/cache/nftban
+# v1.240 (BUG-RBL-LOG-NOT-WRITABLE-UNDER-UNIT): the RBL log is /var/log/nftban/rbl.log
+# (core/nftban_rbl.sh NFTBAN_RBL_LOG_FILE, rotated by install/config/nftban.logrotate), a file
+# in /var/log/nftban itself, so only /var/log/nftban/rbl was writable and every log line was
+# dropped (the writer ignores the error). /var/log/nftban (tmpfiles + FHS spec, nftban:nftban
+# 0750) is listed, as in the other module units (botscan, watchdog, tunnel); it also covers
+# /var/log/nftban/rbl.
+ReadWritePaths=/var/log/nftban /var/cache/nftban
 
 # Timeout (allow up to 10 minutes for all RBL checks)
 # 20+ RBLs × 4s timeout + overhead = ~5-10 minutes max
