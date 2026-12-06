@@ -75,7 +75,7 @@ if grep -q -- 'health check --auto-heal' "$W/calls"; then
 else ok "setup never calls 'health check --auto-heal'"; fi
 if [[ "$out" == *"health check: exit 2"* && "$out" != *"All directories created"* && "$out" != *"Auto-fix complete"* && "$out" != *"SSH port protected: Yes"* ]]; then
     ok "setup reports the health check exit code, no unconditional success lines"
-else no "setup wording" "$(grep -nE 'exit 2|All directories|Auto-fix complete|SSH port protected' <<<"$out" | head -5)"; fi
+else no "setup wording" "$(grep -nE 'exit 2|All directories|Auto-fix complete|SSH port protected' <<<"$out")"; fi
 setup_run 0 >/dev/null
 if grep -qx 'health diagnostics --auto-heal' "$W/calls"; then
     no "setup repairs although 'health check' exited 0"
@@ -83,12 +83,14 @@ else ok "setup does not offer the repair when 'health check' exits 0"; fi
 
 bad=$(grep -rnE 'health check[^#]*--auto-heal' "$LIB" --include='*.sh' | grep -v '/tests/' | grep -vE ':[[:space:]]*#' || true)
 [[ -z "$bad" ]] && ok "no product shell passes --auto-heal to the read-only 'health check'" || no "inert --auto-heal callers" "$bad"
-code "$LIB/cli/cmd_menu.sh" | grep -q 'health_fix) require_root && run_cmd "Health Auto-Heal" nftban health diagnostics --auto-heal' \
+menu_src=$(code "$LIB/cli/cmd_menu.sh")
+[[ "$menu_src" == *'health_fix) require_root && run_cmd "Health Auto-Heal" nftban health diagnostics --auto-heal'* ]] \
     && ok "menu Auto-heal item runs 'health diagnostics --auto-heal'" || no "menu Auto-heal item"
 en=$(awk '/^nftban_enable_all\(\)/{f=1} f&&/^}/{exit} f' "$LIB/lib/service_control.sh")
 [[ "$en" == *'nftban health fix directories'* && "$en" != *'echo "  ✅ Permissions fixed"'* ]] \
     && ok "enable [1/10] runs 'health fix directories' and reports exit codes" || no "enable [1/10]"
-code "$LIB/helpers/autoheal.sh" | grep -q 'Overall Status' \
+ah_src=$(code "$LIB/helpers/autoheal.sh")
+[[ "$ah_src" == *'Overall Status'* ]] \
     && no "autoheal still parses 'Overall Status:' (never printed by health check)" \
     || ok "autoheal verdict comes from the health check exit code"
 grep -q 'AH_HEALTH_RC=\$?' "$LIB/helpers/autoheal.sh" && grep -q 'Health: degraded (nftban health check: exit 1)' "$LIB/helpers/autoheal.sh" \
