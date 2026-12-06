@@ -71,13 +71,6 @@ type ddosConfig struct {
 	TrackWindow       time.Duration // Time window to track events
 }
 
-// ipTracker tracks DDoS events per IP
-type ipTracker struct {
-	count     int
-	firstSeen time.Time
-	lastSeen  time.Time
-}
-
 // Module implements the DDoS protection module
 type Module struct {
 	bus           *eventbus.Bus
@@ -97,10 +90,6 @@ type Module struct {
 	// Empty source means NONE was loaded (inactive or unknown).
 	modeConfigSource string
 	modeConfigBasis  string
-
-	// IP tracking for ban decisions
-	ipTrackers map[string]*ipTracker
-	bannedIPs  map[string]time.Time
 }
 
 // New creates a new DDoS protection module
@@ -291,8 +280,8 @@ func (m *Module) Name() string {
 func (m *Module) Init(bus *eventbus.Bus) error {
 	m.bus = bus
 
-	// Subscribe to relevant events
-	bus.Subscribe(eventbus.EventDDoSDetected, m.handleDDoSEvent)
+	// v1.240 (BUG-DDOS-GO-EVENT-BAN-PATH-DEAD): no EventDDoSDetected subscription. Nothing
+	// publishes that event; DDoS bans come from the bash detectors and the kernel meters.
 
 	// Detect current mode
 	m.detectMode()
@@ -482,70 +471,6 @@ func (m *Module) checkStatus() {
 	m.status.RecordEvent()
 	m.status.ClearError()
 	m.mu.Unlock()
-}
-
-// handleDDoSEvent handles DDoS detection events from other sources
-func (m *Module) handleDDoSEvent(e eventbus.Event) {
-	if e.IP == "" {
-		return
-	}
-
-	m.mu.Lock()
-	m.status.RecordEvent()
-
-	// Track IP for ban threshold
-	if m.ipTrackers == nil {
-		m.ipTrackers = make(map[string]*ipTracker)
-	}
-	if m.bannedIPs == nil {
-		m.bannedIPs = make(map[string]time.Time)
-	}
-
-	// Skip if recently banned (use longest duration)
-	if bannedAt, exists := m.bannedIPs[e.IP]; exists {
-		if time.Since(bannedAt) < m.config.BanDurationLong {
-			m.mu.Unlock()
-			return
-		}
-		delete(m.bannedIPs, e.IP)
-	}
-
-	// Track this IP
-	tracker, exists := m.ipTrackers[e.IP]
-	if !exists || time.Since(tracker.firstSeen) > m.config.TrackWindow {
-		tracker = &ipTracker{
-			count:     0,
-			firstSeen: time.Now(),
-		}
-		m.ipTrackers[e.IP] = tracker
-	}
-	tracker.count++
-	tracker.lastSeen = time.Now()
-
-	shouldBan := tracker.count >= m.config.EscalateThreshold
-	eventCount := tracker.count
-	// Escalate ban duration based on repeat offenses
-	banDuration := m.config.BanDurationShort
-	if eventCount >= m.config.EscalateThreshold*3 {
-		banDuration = m.config.BanDurationLong
-	} else if eventCount >= m.config.EscalateThreshold*2 {
-		banDuration = m.config.BanDurationMedium
-	}
-	if shouldBan {
-		m.bannedIPs[e.IP] = time.Now()
-	}
-	m.mu.Unlock()
-
-	// Trigger ban if threshold exceeded - escalating duration
-	if shouldBan && m.bus != nil {
-		m.bus.Publish(eventbus.NewEvent(eventbus.EventBan, ModuleName).
-			WithIP(e.IP).
-			WithMessage("Banning "+e.IP+": DDoS threshold exceeded").
-			WithSeverity(eventbus.SeverityCritical).
-			WithData("duration", banDuration.String()).
-			WithData("reason", "ddos_protection").
-			WithData("event_count", eventCount))
-	}
 }
 
 // Descriptor returns the module descriptor

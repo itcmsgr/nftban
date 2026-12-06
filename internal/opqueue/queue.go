@@ -576,6 +576,10 @@ type OpQueue struct {
 	// Async channels
 	flushCh chan string        // Signal to flush specific set
 	stopCh  chan struct{}      // Stop signal
+	doneCh  chan struct{}      // Closed when flushWorker has returned (final drain done)
+
+	// stopDrainTimeout bounds Stop's wait for the final drain (tests shorten it).
+	stopDrainTimeout time.Duration
 
 	// Backend for netlink operations
 	backend NetlinkBackend
@@ -647,8 +651,11 @@ func NewOpQueue(backend NetlinkBackend, config QueueConfig) *OpQueue {
 		buffers: make(map[string]*SetBuffer),
 		flushCh: make(chan string, 100), // Buffered to avoid blocking
 		stopCh:  make(chan struct{}),
+		doneCh:  make(chan struct{}),
 		backend: backend,
 		config:  config,
+
+		stopDrainTimeout: constants.OpQueueStopDrainTimeout,
 	}
 	q.lastFlushTime.Store(time.Now())
 	return q
@@ -689,14 +696,25 @@ func (q *OpQueue) Start(ctx context.Context) {
 	go q.flushWorker(ctx)
 }
 
-// Stop signals the queue to stop and drains remaining operations
+// Stop signals the queue to stop and waits, bounded by stopDrainTimeout, for the flush
+// worker's final drain. v1.240 (BUG-DAEMON-STOP-TIMEOUT-AND-INFLIGHT-BAN-LOSS): Stop used
+// to only close stopCh and return, so the daemon went on to close the bus, cancel the
+// context and exit while flushAllFinal was still applying the queued bans; those bans
+// were lost. A drain that outlives the bound is logged with the pending count.
 func (q *OpQueue) Stop() {
-	if !q.running.Load() {
+	if !q.running.CompareAndSwap(true, false) {
 		return
 	}
-
 	close(q.stopCh)
-	q.running.Store(false)
+
+	timer := time.NewTimer(q.stopDrainTimeout)
+	defer timer.Stop()
+	select {
+	case <-q.doneCh:
+	case <-timer.C:
+		log.Printf("[opqueue] final drain did not finish within %s; %d operations may not be applied",
+			q.stopDrainTimeout, q.pendingCount.Load())
+	}
 }
 
 // QueueDepth returns total pending operations - O(1), no locks
@@ -919,6 +937,7 @@ func (q *OpQueue) triggerFlush(setName string) {
 
 // flushWorker is the async goroutine that applies operations to netlink
 func (q *OpQueue) flushWorker(ctx context.Context) {
+	defer close(q.doneCh)
 	ticker := time.NewTicker(q.config.FlushInterval)
 	defer ticker.Stop()
 
