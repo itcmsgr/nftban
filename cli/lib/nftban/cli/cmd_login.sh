@@ -189,16 +189,14 @@ nftban_login_cmd_status() {
         # v1.239.1 D3 (owner 2026-12-02 decision 3): say what LoginMon READS for each mail
         # service, from nftband's own answer (status extra.mail_sources). Since v1.239 a
         # shared mail log is not read; postfix/dovecot come from the journal only.
+        # v1.240 (owner 2026-12-05 clarification (a)): two answers per service, both from
+        # nftband: does it run (running/stopped/unknown), and does nftband read its failures.
         local _lm_extra=""
         _lm_extra=$(_loginmon_ipc_call 2>/dev/null | _loginmon_extract_extra 2>/dev/null) || _lm_extra=""
         for svc in dovecot postfix exim; do
-            if nftban_login_service_detected "$svc" 2>/dev/null; then
-                echo "  $svc: ✅ detected"
-                _nftban_login_mail_source_line "$svc" "$_lm_extra"
-            else
-                echo "  $svc: ⚪ not installed"
-            fi
+            _nftban_login_mail_service_lines "$svc" "$_lm_extra"
         done
+        _nftban_login_sendmail_line "$_lm_extra"
         echo ""
         # v1.239.2 (v1.239.1 RC O3): the configured value and the mode nftband runs, shown
         # separately. The active mode is the daemon's own answer (existing modules IPC), never
@@ -279,34 +277,91 @@ _nftban_login_ban_rule_lines() {
     return 0
 }
 
-# v1.239.1 D3: one line per detected mail service stating what LoginMon reads.
-# $1 service, $2 LoginMon status extra JSON from nftband (may be empty). Facts only:
-# the source nftband reports; never a warning derived from a quiet log.
-_nftban_login_mail_source_line() {
-    local svc="$1" extra="${2:-}" src="" file="" state=""
+# v1.239.1 D3 / v1.240 (owner 2026-12-05, design V1240_MAIL_COVERAGE_DESIGN §3): the lines
+# for one mail service, from nftband's answer (status extra.mail_sources, internal/loginmon
+# mailsources.go): first whether it runs, then where nftband reads its login failures.
+# $1 service, $2 LoginMon status extra JSON from nftband (may be empty). Facts only; a
+# "Problem:" line only where failures are written somewhere nftband does not read. A quiet
+# log is never a problem.
+_nftban_login_mail_service_lines() {
+    local svc="$1" extra="${2:-}" has="" src="" file="" state="" running="" reason="" name=""
+    case "$svc" in
+        dovecot) name="Dovecot" ;; postfix) name="Postfix" ;; exim) name="Exim" ;; *) name="$svc" ;;
+    esac
     if [[ -z "$extra" ]] || ! command -v jq >/dev/null 2>&1; then
-        echo "     LoginMon source: unknown (nftband did not answer)"
+        if nftban_login_service_detected "$svc" 2>/dev/null; then
+            echo "  $svc: ✅ detected"
+            echo "     LoginMon source: unknown (nftband did not answer)"
+        else
+            echo "  $svc: ⚪ not installed"
+        fi
         return 0
     fi
-    # '|' (not tab): IFS whitespace would merge an empty file field into the next one.
-    IFS='|' read -r src file state < <(jq -r --arg s "$svc" \
-        '.mail_sources[$s] // {} | [(.source // ""), (.file // ""), (.state // "")] | join("|")' <<<"$extra" 2>/dev/null) || true
-    case "$src|$state" in
-        journal\|NOT_USED)
-            echo "     LoginMon reads: the systemd journal only. $file is a shared log file and is NOT read."
-            echo "     If $svc does not log to the journal, LoginMon does not see its login failures." ;;
-        journal\|ACTIVE)
-            echo "     LoginMon reads: the systemd journal only."
-            echo "     If $svc does not log to the journal, LoginMon does not see its login failures." ;;
-        file\|ACTIVE)
-            echo "     LoginMon reads: its own log file $file" ;;
-        *\|DISABLED)
-            echo "     LoginMon reads: nothing — the distro configuration marks this log source as not applicable" ;;
-        *\|MISSING)
-            echo "     LoginMon reads: nothing — no $svc log file was found" ;;
-        *)
-            echo "     LoginMon reads: nothing — the running nftband does not monitor $svc" ;;
+    # '|' (not tab): IFS whitespace would merge an empty field into the next one.
+    IFS='|' read -r has src file state running reason < <(jq -r --arg s "$svc" \
+        'if ((.mail_sources // {}) | has($s)) then .mail_sources[$s] | ["1", (.source // ""), (.file // ""), (.state // ""), (.running // ""), (.reason // "")] else ["0"] end | join("|")' \
+        <<<"$extra" 2>/dev/null) || true
+    if [[ "$has" != 1 ]]; then
+        if nftban_login_service_detected "$svc" 2>/dev/null; then
+            echo "  $svc: ✅ detected"
+            echo "     nftband has not reported $svc yet (it re-checks mail services every minute)."
+        else
+            echo "  $svc: ⚪ not installed"
+        fi
+        return 0
+    fi
+    case "$running" in
+        running) echo "  $name is running." ;;
+        stopped) echo "  $name is installed but not running."; return 0 ;;
+        *)       echo "  $name: running state unknown (systemctl did not answer)." ;;
     esac
+    local pam_note=false
+    case "$state" in
+        ACTIVE)
+            if [[ "$src" == file ]]; then
+                echo "     nftband reads its login failures from $file."
+            else
+                echo "     nftband reads its login failures from the system journal."
+            fi
+            [[ "$reason" == config_unreadable ]] \
+                && echo "     ⚠️  Problem: $name settings could not be read (doveconf); counting PAM failures (passdb pam), one per failure." ;;
+        NOT_USED)
+            echo "     nftband reads its login failures from the system journal ($file is a shared log file and is not read)." ;;
+        NOT_READ)
+            pam_note=true
+            case "$reason" in
+                shared_file)     echo "     ⚠️  Problem: $name writes its login failures straight into $file, a shared file nftband does not read." ;;
+                stderr)          echo "     ⚠️  Problem: $name writes its log to $file (log_path), which nftband does not read (journal facility daemon)." ;;
+                syslog_facility) echo "     ⚠️  Problem: $name logs to syslog with $file, a facility nftband does not read (it reads mail, auth, authpriv)." ;;
+                unreadable)      echo "     ⚠️  Problem: nftband cannot open the $name log file $file." ;;
+                *)               echo "     ⚠️  Problem: $name logs to $file, which nftband does not read." ;;
+            esac ;;
+        MISSING)
+            if [[ -n "$file" ]]; then
+                pam_note=true
+                echo "     $name's log file $file does not exist yet; nftband reads it from the first check after it appears (every minute)."
+            else
+                echo "     nftband reads nothing: no $svc log file was found."
+            fi ;;
+        DISABLED)
+            echo "     nftband reads nothing: the distro configuration marks this log source as not applicable." ;;
+        *)
+            echo "     nftband reads nothing for $svc (state ${state:-none})." ;;
+    esac
+    # Dovecot: without its own summary line, only the PAM line (passdb pam) is counted.
+    [[ "$svc" == dovecot && "$pam_note" == true ]] \
+        && echo "     nftband counts only Dovecot's PAM failure lines (passdb pam), one per failure."
+    return 0
+}
+
+# v1.240 (FEAT-LOGINMON-SENDMAIL-SMTP-AUTH-NOT-MONITORED, status line only): nftband names
+# Sendmail only when sendmail.service runs AND /usr/sbin/sendmail is Sendmail itself.
+_nftban_login_sendmail_line() {
+    local extra="${1:-}" st=""
+    [[ -n "$extra" ]] && command -v jq >/dev/null 2>&1 || return 0
+    st=$(jq -r '.mail_sources.sendmail.state // ""' <<<"$extra" 2>/dev/null) || st=""
+    [[ "$st" == NOT_MONITORED ]] \
+        && echo "  Sendmail is running. LoginMon does not monitor Sendmail SMTP AUTH (planned for v1.241)."
     return 0
 }
 

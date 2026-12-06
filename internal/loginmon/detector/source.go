@@ -62,6 +62,9 @@ const (
 	// SourceEVE is Suricata EVE JSON. Owner 2026-12-02: excluded from the LoginMon
 	// detectors (no detector accepts it).
 	SourceEVE
+	// SourceDovecotFile is Dovecot's own log file (log_path / info_log_path set to a
+	// dedicated file, v1.240): provenance by file, Dovecot lines only.
+	SourceDovecotFile
 )
 
 var sourceNames = map[Source]string{
@@ -70,6 +73,7 @@ var sourceNames = map[Source]string{
 	SourcePleskPanel: "plesk_panel", SourceCPanelAccess: "cpanel_access",
 	SourceWebAccess: "web_access", SourceRoundcube: "roundcube_log",
 	SourceVsftpdFile: "vsftpd_file", SourceProftpdFile: "proftpd_file", SourceEVE: "eve",
+	SourceDovecotFile: "dovecot_file",
 }
 
 // String returns the stable source name used in logs and tests.

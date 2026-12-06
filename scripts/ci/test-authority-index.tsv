@@ -267,6 +267,7 @@ login_detect_mode_matches_daemon_v1239_test	cli/lib/nftban/tests/login_detect_mo
 login_disable_apply_v1238_test	cli/lib/nftban/tests/login_disable_apply_v1238_test.sh	core	test	login	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 login_enable_no_restart_when_applied_v1240_test	cli/lib/nftban/tests/login_enable_no_restart_when_applied_v1240_test.sh	core	test	login	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 login_mode_central_override_v1239_1_test	cli/lib/nftban/tests/login_mode_central_override_v1239_1_test.sh	core	test	login	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+login_status_mail_running_v1240_test	cli/lib/nftban/tests/login_status_mail_running_v1240_test.sh	loginmon	test	login-status-mail-sources	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 login_status_mail_sources_v1239_1_test	cli/lib/nftban/tests/login_status_mail_sources_v1239_1_test.sh	loginmon	test	login-status-mail-sources	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 login_status_suricata_mode_sources_v1239_1_test	cli/lib/nftban/tests/login_status_suricata_mode_sources_v1239_1_test.sh	loginmon	test	login-status-mode-sources	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 loginmon_ipc_health_truth_v1231_test	cli/lib/nftban/tests/loginmon_ipc_health_truth_v1231_test.sh	health	test	login-monitor	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
