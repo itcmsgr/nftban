@@ -676,23 +676,6 @@ nftban_rbl_load_providers() {
     # Output: domain:url (one per line)
 
     local providers=()
-    local disabled_rbls=()
-    local enabled_rbls=()
-
-    # Load custom disable/enable list first
-    if [[ -f "$NFTBAN_RBL_CUSTOM_FILE" ]]; then
-        while IFS= read -r line; do
-            # Skip comments and empty lines
-            [[ "$line" =~ ^#.*$ ]] && continue
-            [[ -z "$line" ]] && continue
-
-            if [[ "$line" =~ ^disablerbl:(.*)$ ]]; then
-                disabled_rbls+=("${BASH_REMATCH[1]}")
-            elif [[ "$line" =~ ^enablerbl:(.*)$ ]]; then
-                enabled_rbls+=("${BASH_REMATCH[1]}")
-            fi
-        done < "$NFTBAN_RBL_CUSTOM_FILE"
-    fi
 
     # Load main RBL list.
     # v1.220.3 (BUG-RBL-BLANK-PROVIDER): trim whitespace, skip blank/comment
@@ -723,26 +706,18 @@ nftban_rbl_load_providers() {
                 continue
             fi
 
-            # Check if disabled
-            local is_disabled=0
-            for disabled in "${disabled_rbls[@]:-}"; do
-                [[ -n "$disabled" && "$domain" == "$disabled" ]] && { is_disabled=1; break; }
-            done
-
-            [[ $is_disabled -eq 0 ]] && providers+=("$line")
+            providers+=("$line")
         done < "$NFTBAN_RBL_PROVIDERS_FILE"
     fi
 
-    # Add enabled custom RBLs. Guard the empty element that an unset array yields
-    # under `"${enabled_rbls[@]:-}"` — that empty string was the root cause of the
-    # blank provider surfacing first after `sort -u`.
-    for enabled in "${enabled_rbls[@]:-}"; do
-        [[ -n "$enabled" ]] && providers+=("$enabled")
-    done
-
+    # custom.conf (disablerbl:<zone> / enablerbl:<zone>[:url]). v1.240 (lane rbl3): read by
+    # THE shared reader in nftban_rbl_registry.sh (nftban_rbl_custom_overrides), which the
+    # default REGISTRY projection applies too. A disabled zone is never emitted, even when it
+    # is also enabled; an invalid enabled zone is reported on stderr and ignored.
     # Output unique, non-empty providers
-    [[ ${#providers[@]} -eq 0 ]] && return 0
-    printf '%s\n' "${providers[@]}" | sort -u
+    {
+        if [[ ${#providers[@]} -gt 0 ]]; then printf '%s\n' "${providers[@]}"; fi
+    } | _nftban_rbl_apply_custom | sort -u
 }
 
 # =============================================================================

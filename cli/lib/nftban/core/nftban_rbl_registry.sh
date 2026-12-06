@@ -14,8 +14,8 @@
 # meta:depends="bash,sort,awk"
 # meta:inventory.files="/etc/nftban/conf.d/rbl/registry.conf"
 # meta:inventory.binaries="bash,sort,awk,dig"
-# meta:inventory.env_vars="NFTBAN_RBL_REGISTRY_FILE,NFTBAN_RBL_PROVIDERS_FILE,NFTBAN_CONFIG_DIR,NFTBAN_RBL_TIMEOUT"
-# meta:inventory.config_files="/etc/nftban/conf.d/rbl/registry.conf"
+# meta:inventory.env_vars="NFTBAN_RBL_REGISTRY_FILE,NFTBAN_RBL_PROVIDERS_FILE,NFTBAN_RBL_CUSTOM_FILE,NFTBAN_CONFIG_DIR,NFTBAN_RBL_TIMEOUT"
+# meta:inventory.config_files="/etc/nftban/conf.d/rbl/registry.conf,/etc/nftban/conf.d/rbl/custom.conf"
 # meta:inventory.systemd_units=""
 # meta:inventory.network="RBL DNS lookups (providers test only; read-only diagnostic)"
 # meta:inventory.privileges="none"
@@ -57,6 +57,76 @@ _nftban_rbl_reg_is_dnsname() {
 }
 _nftban_rbl_reg_trim() {
     local s="$1"; s="${s#"${s%%[![:space:]]*}"}"; s="${s%"${s##*[![:space:]]}"}"; printf '%s' "$s"
+}
+
+# v1.240 (lane rbl3): THE reader of conf.d/rbl/custom.conf. Both projection paths use
+# it — LEGACY (nftban_rbl_load_providers) and REGISTRY (_nftban_rbl_effective_impl) — so
+# a zone the admin disabled is queried in neither. Before v1.240 only the LEGACY loader
+# read the file, so in the default REGISTRY mode disablerbl:/enablerbl: had no effect.
+# Output, one line per valid entry, in file order:
+#   disable<TAB>zone
+#   enable<TAB>zone<TAB>zone[:url]
+# A malformed zone is reported on stderr and ignored. The file is parsed, never sourced.
+nftban_rbl_custom_overrides() {
+    local file="${NFTBAN_RBL_CUSTOM_FILE:-}" line lineno=0 kind val zone rest
+    [[ -n "$file" && -f "$file" ]] || return 0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        lineno=$((lineno+1))
+        line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
+        [[ -z "$line" || "$line" == \#* ]] && continue
+        case "$line" in
+            disablerbl:*) kind=disable; val="${line#disablerbl:}" ;;
+            enablerbl:*)  kind=enable;  val="${line#enablerbl:}" ;;
+            *) continue ;;
+        esac
+        zone="${val%%:*}"
+        zone="${zone#"${zone%%[![:space:]]*}"}"; zone="${zone%"${zone##*[![:space:]]}"}"
+        if ! _nftban_rbl_reg_is_dnsname "$zone"; then
+            printf 'nftban: rbl: ignoring invalid %srbl entry "%s" (%s:%d)\n' "$kind" "$zone" "$file" "$lineno" >&2
+            continue
+        fi
+        if [[ "$kind" == disable ]]; then
+            printf 'disable\t%s\n' "$zone"
+        else
+            rest=""; [[ "$val" == *:* ]] && rest=":${val#*:}"
+            printf 'enable\t%s\t%s%s\n' "$zone" "$zone" "$rest"
+        fi
+    done < "$file"
+    return 0
+}
+
+# Apply custom.conf to a provider list. stdin: entries "zone[:url]", one per line.
+# $1 (optional): alias lines "queried_zone<TAB>configured_zone" (a registry record queried
+# at a corrected zone can be disabled by either name). stdout: the entries whose zone is
+# not disabled (first entry per zone wins), then each enabled zone that is neither present
+# nor disabled. A disabled zone is never emitted, even if it is also enabled.
+_nftban_rbl_apply_custom() {
+    _NFTBAN_RBL_OV="$(nftban_rbl_custom_overrides)" _NFTBAN_RBL_ALIAS="${1:-}" awk '
+        BEGIN {
+            n = split(ENVIRON["_NFTBAN_RBL_OV"], O, "\n")
+            for (i = 1; i <= n; i++) {
+                split(O[i], g, "\t")
+                if (g[1] == "disable") D[g[2]] = 1
+                else if (g[1] == "enable") { ne++; EZ[ne] = g[2]; EE[ne] = g[3] }
+            }
+            m = split(ENVIRON["_NFTBAN_RBL_ALIAS"], A, "\n")
+            for (i = 1; i <= m; i++) { split(A[i], h, "\t"); if (h[1] != "") AL[h[1]] = h[2] }
+        }
+        {
+            z = $0; sub(/:.*/, "", z)
+            if (z == "") next
+            if (z in D) next
+            if ((z in AL) && (AL[z] in D)) next
+            if (z in seen) next
+            seen[z] = 1; print
+        }
+        END {
+            for (i = 1; i <= ne; i++) {
+                z = EZ[i]
+                if ((z in D) || (z in seen)) continue
+                seen[z] = 1; print EE[i]
+            }
+        }'
 }
 
 # CONSERVATIVE legacy projection: a bare `zone:url` -> a typed record with safe,
@@ -361,7 +431,7 @@ _nftban_rbl_admit_impl() {
     return 0
 }
 
-# Which source is authoritative: REGISTRY (curated) or LEGACY (23). LEGACY-due-to-
+# Which source is authoritative: REGISTRY (curated) or LEGACY (rbls.conf). LEGACY-due-to-
 # failure emits the reason on stderr. A valid smaller projection NEVER falls back.
 _nftban_rbl_source_impl() {
     [[ "${RBL_PROJECTION_AUTHORITY:-REGISTRY}" == "LEGACY" ]] && { echo LEGACY; return 0; }
@@ -375,11 +445,24 @@ _nftban_rbl_source_impl() {
 }
 
 # THE effective queried set. REGISTRY → VOTING set (domain:url) with corrected
-# zones; LEGACY → nftban_rbl_load_providers (byte-identical historical 23).
+# zones; LEGACY → nftban_rbl_load_providers (the rbls.conf zones).
+# v1.240 (lane rbl3): custom.conf (disablerbl:/enablerbl:) applies in BOTH modes. In
+# REGISTRY mode a voting zone is dropped when its queried zone or its configured zone is
+# disabled; an enabled zone is added unless it is disabled or already queried.
 _nftban_rbl_effective_impl() {
     local src; src="$(_nftban_rbl_source_impl)"
     if [[ "$src" == "REGISTRY" ]]; then
-        _nftban_rbl_proj_class_impl voting | awk -F'\t' '{print $2":"$3}'
+        local vote recs alias
+        vote="$(_nftban_rbl_proj_class_impl voting)"
+        if [[ -n "${_NFTBAN_RBL_RECS+x}" ]]; then recs="$_NFTBAN_RBL_RECS"
+        else recs="$(nftban_rbl_registry_parse "$NFTBAN_RBL_REGISTRY_FILE" 2>/dev/null)"; fi
+        alias="$(_NFTBAN_RBL_V="$vote" _NFTBAN_RBL_R="$recs" awk 'BEGIN {
+            n = split(ENVIRON["_NFTBAN_RBL_R"], R, "\n")
+            for (i = 1; i <= n; i++) { split(R[i], f, "\t"); if (f[1] != "") Z[f[1]] = f[2] }
+            m = split(ENVIRON["_NFTBAN_RBL_V"], V, "\n")
+            for (i = 1; i <= m; i++) { split(V[i], g, "\t"); if (g[1] != "") print g[2] "\t" Z[g[1]] }
+        }')"
+        printf '%s\n' "$vote" | awk -F'\t' 'NF >= 2 {print $2":"$3}' | _nftban_rbl_apply_custom "$alias"
     else
         nftban_rbl_load_providers
     fi
@@ -404,7 +487,7 @@ _nftban_rbl_report_impl() {
         "$(_nftban_rbl_proj_class_impl conditional|grep -c . || true)" \
         "$(_nftban_rbl_proj_class_impl excluded|grep -c . || true)" \
         "$(_nftban_rbl_proj_class_impl retired|grep -c . || true)"
-    printf -- '── diff vs legacy 23 (- removed from live queries / + added) ──\n'
+    printf -- '── diff vs legacy rbls.conf (- removed from live queries / + added) ──\n'
     comm -23 <(printf '%s\n' "$legacy") <(printf '%s\n' "$curated") | sed 's/^/- /'
     comm -13 <(printf '%s\n' "$legacy") <(printf '%s\n' "$curated") | sed 's/^/+ /'
 }
@@ -450,4 +533,5 @@ export -f _nftban_rbl_source_impl _nftban_rbl_effective_impl _nftban_rbl_hash_im
 export -f nftban_rbl_registry_get nftban_rbl_registry_test_zone 2>/dev/null || true
 export -f nftban_rbl_registry_legacy_record nftban_rbl_registry_parse nftban_rbl_registry_validate 2>/dev/null || true
 export -f nftban_rbl_registry_records nftban_rbl_registry_effective 2>/dev/null || true
+export -f nftban_rbl_custom_overrides _nftban_rbl_apply_custom 2>/dev/null || true
 export -f _nftban_rbl_reg_in _nftban_rbl_reg_safe _nftban_rbl_reg_is_dnsname _nftban_rbl_reg_trim 2>/dev/null || true

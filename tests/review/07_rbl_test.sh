@@ -45,6 +45,7 @@ fi
 # Verify key source files exist
 RBL_CORE="${REPO_ROOT}/cli/lib/nftban/core/nftban_rbl.sh"
 RBL_CLI="${REPO_ROOT}/cli/lib/nftban/cli/cmd_rbl.sh"
+RBL_REGISTRY="${REPO_ROOT}/cli/lib/nftban/core/nftban_rbl_registry.sh"
 RBL_PREREQ="${REPO_ROOT}/cli/lib/nftban/lib/nftban_prereq.sh"
 # shellcheck disable=SC2034 # Reserved for future config tests
 RBL_MAIN_CONF="${REPO_ROOT}/etc/nftban/conf.d/rbl/main.conf"
@@ -204,8 +205,11 @@ check "custom.conf supports disablerbl: directive" \
 check "custom.conf supports enablerbl: directive" \
     grep -q 'enablerbl:' "$RBL_CORE"
 
+# v1.240 (lane rbl3): custom.conf has ONE reader (nftban_rbl_registry.sh
+# nftban_rbl_custom_overrides), applied by _nftban_rbl_apply_custom in the legacy
+# loader and in the default REGISTRY projection.
 check "Disabled RBLs are filtered out from provider list" \
-    bash -c 'sed -n "/^nftban_rbl_load_providers()/,/^[^ ]/p" "'"$RBL_CORE"'" | grep -q "is_disabled"'
+    bash -c 'sed -n "/^nftban_rbl_load_providers()/,/^[^ ]/p" "'"$RBL_CORE"'" | grep -q "_nftban_rbl_apply_custom"'
 
 check "Watchlist add function exists" \
     grep -q 'nftban_rbl_watchlist_add()' "$RBL_CORE"
@@ -320,10 +324,10 @@ check "Provider file is configurable (not hardcoded path)" \
     grep -qP '^\s*:\s+"\$\{NFTBAN_RBL_PROVIDERS_FILE:=' "$RBL_CORE"
 
 check "Custom file supports disabling individual RBLs" \
-    bash -c 'sed -n "/^nftban_rbl_load_providers()/,/^[^ ]/p" "'"$RBL_CORE"'" | grep -q "disabled_rbls"'
+    bash -c 'sed -n "/^nftban_rbl_custom_overrides()/,/^[^ ]/p" "'"$RBL_REGISTRY"'" | grep -q "disablerbl:"'
 
 check "Custom file supports enabling additional RBLs" \
-    bash -c 'sed -n "/^nftban_rbl_load_providers()/,/^[^ ]/p" "'"$RBL_CORE"'" | grep -q "enabled_rbls"'
+    bash -c 'sed -n "/^nftban_rbl_custom_overrides()/,/^[^ ]/p" "'"$RBL_REGISTRY"'" | grep -q "enablerbl:"'
 
 check "Provider list is deduplicated (sort -u)" \
     bash -c 'sed -n "/^nftban_rbl_load_providers()/,/^[^ ]/p" "'"$RBL_CORE"'" | grep -q "sort -u"'
