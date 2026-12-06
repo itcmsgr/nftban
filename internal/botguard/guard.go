@@ -968,9 +968,10 @@ func (m *Module) consumeSignalFile(path string) error {
 		}
 	}
 
+	nowUnix := time.Now().Unix()
 	var cutoff int64
 	if m.config.WarmupMaxAge > 0 {
-		cutoff = time.Now().Add(-m.config.WarmupMaxAge).Unix()
+		cutoff = nowUnix - int64(m.config.WarmupMaxAge/time.Second)
 	}
 	maxLines := m.config.WarmupMaxLines
 	maxAccepted := m.config.WarmupMaxAccepted
@@ -989,11 +990,11 @@ func (m *Module) consumeSignalFile(path string) error {
 			continue
 		}
 		var sig BatchSignal
-		if err := json.Unmarshal(line, &sig); err != nil || sig.IP == "" {
-			malformed++
+		if err := json.Unmarshal(line, &sig); err != nil || sig.IP == "" || !batchSignalTSValid(sig.TS, nowUnix) {
+			malformed++ // undated (ts missing/0) or future ts → quarantine, never apply
 			continue
 		}
-		if cutoff > 0 && sig.TS != 0 && sig.TS < cutoff {
+		if cutoff > 0 && sig.TS < cutoff {
 			expired++ // STALE → quarantine, never apply
 			continue
 		}
