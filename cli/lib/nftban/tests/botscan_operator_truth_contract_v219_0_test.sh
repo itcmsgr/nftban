@@ -188,14 +188,15 @@ grep -q 'RESERVED_NO_PRODUCER' "$ADAPT" && ok "runstate: lines_prefiltered marke
 # DEGRADED branch must still exist and must still be honest about degradation,
 # but it must report COVERAGE, and derive the enforcement axis from the daemon's
 # durable ban evidence rather than from the coverage verdict.
-hasf "$STATUS" "COVERAGE DEGRADED" && ok "status: DEGRADED branch still surfaces degradation" || no "status DEGRADED"
+# v1.240 (owner 2026-12-06): the summary words it plainly; the raw health token is still shown once in [ ].
+hasf "$STATUS" "Partial — some log sources were not scanned" && ok "status: DEGRADED branch still surfaces degradation (plain words)" || no "status DEGRADED"
 hasf "$STATUS" "botscan_ban_evidence.jsonl" && ok "status: enforcement axis read from durable ban evidence" || no "status enforcement evidence"
 if hasf "$STATUS" "NOT currently enforcing (scanner blind/degraded)"; then
   no "status: still derives an enforcement claim from a coverage verdict"
 else
   ok "status: no coverage-derived enforcement claim"
 fi
-hasf "$STATUS" "DETECT-ONLY, does not ban" && ok "status: alert-mode note" || no "status alert note"
+hasf "$STATUS" "is not set to ban (action=alert)" && ok "status: alert-mode note (v1.240 plain words)" || no "status alert note"
 hasf "$STATUS" "runstate.json" && ok "status: reads runstate (cheap counters)" || no "status runstate read"
 
 # ---- Search relabel + kernel-authority preserved ----
