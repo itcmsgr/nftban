@@ -65,7 +65,7 @@ cli/lib/nftban/helpers/suricata_effective_config.sh:155:generated-header timesta
 cli/lib/nftban/helpers/suricata_effective_config.sh:398:generated-header timestamp $(date -Iseconds) in suricata effective config comment
 cli/lib/nftban/lib/nftban_metrics_helpers.sh:297:generated-header timestamp $(date -Iseconds) in metrics file comment
 # UNESCAPED_ARITH_IN_UNQUOTED_HEREDOC — computed values (opener line)
-cli/lib/nftban/core/nftban_botscan_adaptive.sh:212:runstate JSON value budget_hit_total computed with $(( )) at write time
+cli/lib/nftban/core/nftban_botscan_adaptive.sh:245:runstate JSON value budget_hit_total computed with $(( )) at write time
 cli/lib/nftban/core/nftban_rbl.sh:1939:rbl counters file value total_checks computed with $(( )) at write time
 cli/lib/nftban/exporters/nftban_exporter_json_compat.sh:473:exporter JSON value geoban_database_age_seconds computed with $(( )) at write time
 # UNESCAPED_CMD_SUBST_IN_UNQUOTED_HEREDOC — top level, outside a function (opener line)
