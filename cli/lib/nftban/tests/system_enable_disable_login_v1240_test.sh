@@ -57,7 +57,6 @@ grep -q "^LOADED$" <<< "$out" || fail "the login module is not loaded by cmd_sys
 pass "cmd_system.sh loads the login module (nftban_login_cmd_enable/disable defined)"
 
 for verb in enable disable; do
-    rc=0
     out=$(run "$LIB" "
         _nftban_system_load_login >/dev/null 2>&1; ${RELAX}
         nftban_login_cmd_${verb}() { echo \"CALLED ${verb} \$*\"; return 7; }

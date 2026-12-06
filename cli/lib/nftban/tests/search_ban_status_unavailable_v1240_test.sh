@@ -50,7 +50,7 @@ BASE_PATH="/usr/bin:/bin"
 
 # mkstub <mode>: an nft stub for one scenario (shapes from nftables 1.0.9).
 mkstub() {
-    rm -rf "$tmp/bin"; mkdir -p "$tmp/bin"
+    rm -rf "${tmp:?}/bin"; mkdir -p "$tmp/bin"
     case "$1" in
         none) return 0 ;;
         eperm) cat > "$tmp/bin/nft" <<'EOF'
