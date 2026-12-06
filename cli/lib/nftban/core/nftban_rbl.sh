@@ -1791,7 +1791,7 @@ nftban_rbl_status() {
             echo "RBL: UNKNOWN (rbl config missing or unreadable)"
         elif [[ "$_rbl_en" == "YES" ]]; then
             if [[ $measured -eq 0 ]]; then
-                echo "RBL: ENABLED — result UNKNOWN (${unmeasured_why}) — ${provider_count} providers — last check: ${last_check_ago:-never}"
+                echo "RBL: ENABLED — result Unavailable (${unmeasured_why}) — ${provider_count} providers — last check: ${last_check_ago:-never}"
             elif [[ $listed_count -gt 0 ]]; then
                 echo "RBL: ENABLED — ${listed_count} IP(s) BLACKLISTED — ${provider_count} providers — last check: ${last_check_ago:-never}"
             elif [[ $degraded_count -gt 0 ]]; then
@@ -1805,9 +1805,10 @@ nftban_rbl_status() {
         return 0
     fi
 
-    # v1.240: one verdict for every format: unknown (not measured) / listed / degraded / clean.
+    # v1.240: one verdict for every format: unavailable (no valid measurement) / listed /
+    # degraded / clean. Lane rbl3: the owner wording for "no valid measurement" is Unavailable.
     local result="clean"
-    if [[ $measured -eq 0 ]]; then result="unknown"
+    if [[ $measured -eq 0 ]]; then result="unavailable"
     elif [[ $listed_count -gt 0 ]]; then result="listed"
     elif [[ $degraded_count -gt 0 ]]; then result="degraded"
     fi
@@ -1869,7 +1870,7 @@ nftban_rbl_status() {
         echo "  Providers:    $provider_count active"
         echo "  Monitored:    $monitored_total IPs ($monitored_ipv4 IPv4, $monitored_ipv6 IPv6)"
         case "$result" in
-            unknown)  echo "  Blacklisted:  UNKNOWN — not measured (${unmeasured_why})"
+            unavailable) echo "  Blacklisted:  Unavailable — no valid measurement (${unmeasured_why})"
                       [[ $listed_count -gt 0 ]] && echo "                (last recorded: $listed_count listed)" ;;
             listed)   echo "  Blacklisted:  $listed_count (run 'nftban rbl check' for details)"
                       [[ $degraded_count -gt 0 ]] && echo "                ($degraded_count other IP(s) NOT fully verified: degraded)" ;;
