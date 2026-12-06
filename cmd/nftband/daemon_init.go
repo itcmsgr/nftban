@@ -249,12 +249,7 @@ func (d *Daemon) Run() error {
 				banID := banlog.GenerateBanID()
 				d.banIDMap.Store(e.IP, banID)
 				// BLC-1: determine ban class from event data
-				banClass := banlog.ClassTemp
-				if timeout == 0 {
-					banClass = banlog.ClassPermanent
-				} else if timeout > 900 { // > 15m default = escalated
-					banClass = banlog.ClassEscalated
-				}
+				banClass := eventBanClass(timeout, e.Data)
 				_ = banlog.LogBanFull(e.IP, banSource, country, reason, banID, timeout, banClass)
 
 				// v1.236 HANDLES:539 (reboot limb): a module's PERMANENT ban existed only in
