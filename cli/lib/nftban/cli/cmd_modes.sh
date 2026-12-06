@@ -134,6 +134,21 @@ _modes_read_config() {
     echo "${value:-auto}"
 }
 
+# _modes_login_config — configured LOGIN_MODE through THE shared reader (v1.239.1 §3d(d)):
+# lib/module_authority.sh nftban_login_mode_resolve reads the files nftband's LoginMon reads, in
+# its order, central nftban.conf.local last. Before v1.239.1 this surface read
+# conf.d/login/main.conf(.local) only and kept showing the old mode after
+# `nftban config set login LOGIN_MODE=…` (which writes nftban.conf.local).
+_modes_login_config() {
+    local r mode=""
+    if declare -F nftban_login_mode_resolve >/dev/null 2>&1 \
+       || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" >/dev/null 2>&1; then
+        r="$(nftban_login_mode_resolve)" || r=""
+        mode="${r%%$'\t'*}"
+    fi
+    echo "${mode:-unknown}"
+}
+
 # Resolve effective mode based on config and Suricata availability
 # Args: $1 = configured mode, $2 = suricata_running (true/false)
 # v1.229.7 PR-5C — ddos/portscan rows CONSUME the published plan.
@@ -160,6 +175,38 @@ _modes_effective_for() {   # <module> <configured> <suricata_running>
     _modes_resolve_effective "$2" "$3"
 }
 
+# _modes_login_effective <configured> — the mode nftband's LoginMon is RUNNING, from the daemon's
+# own answer (lib/module_authority.sh nftban_login_daemon_mode, existing `modules` IPC); never the
+# .7 module plan and never a CLI recomputation. "unavailable" when nftband gives no answer.
+# v1.239.2 (v1.239.1 RC O3): the row recomputed auto as root (nftban_login_detect_mode) and said
+# hybrid on Rocky 9.9 / 10.3 Enforcing while the confined daemon resolved classic. The configured
+# value (<configured>, unused here) is shown in its own column.
+# Always called inside $(...): sourcing the lib stays in the subshell.
+_modes_login_effective() {
+    declare -F nftban_login_daemon_mode >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" >/dev/null 2>&1 || true
+    local dm=""
+    if declare -F nftban_login_daemon_mode >/dev/null 2>&1; then
+        dm="$(nftban_login_daemon_mode 2>/dev/null)" || dm=""
+    fi
+    printf '%s' "${dm:-unavailable}"
+}
+
+# _modes_login_reason <configured> <effective> — where the Login row's effective mode comes from.
+_modes_login_reason() {
+    if [[ "$2" == unavailable ]]; then
+        echo "nftband did not answer"
+    elif [[ "$1" == unknown ]]; then
+        echo "Config not readable; reported by nftband"
+    elif [[ "$1" == auto ]]; then
+        echo "Auto, resolved by nftband"
+    elif [[ "$1" == "$2" ]]; then
+        echo "Manually configured"
+    else
+        echo "nftband runs a different mode"
+    fi
+}
+
 _modes_resolve_effective() {
     local config_mode="$1"
     local suricata_running="$2"
@@ -174,6 +221,10 @@ _modes_resolve_effective() {
             ;;
         classic|suricata|hybrid)
             echo "$config_mode"
+            ;;
+        unknown)
+            # v1.239.1: the configured mode could not be read (see _modes_login_config).
+            echo "unknown"
             ;;
         *)
             echo "classic"
@@ -197,7 +248,9 @@ _modes_get_reason() {
     local effective_mode="$2"
     local suricata_running="$3"
 
-    if [[ "$config_mode" == "auto" ]]; then
+    if [[ "$config_mode" == "unknown" ]]; then
+        echo "Config not readable"
+    elif [[ "$config_mode" == "auto" ]]; then
         if [[ "$suricata_running" == "true" ]]; then
             echo "Auto-resolved (advanced)"
         else
@@ -261,19 +314,19 @@ _modes_overview() {
     local portscan_config ddos_config login_config
     portscan_config=$(_modes_read_config "PORTSCAN_MODE" "${NFTBAN_CONFIG_DIR}/conf.d/portscan/main.conf")
     ddos_config=$(_modes_read_config "DDOS_MODE" "${NFTBAN_CONFIG_DIR}/conf.d/ddos/main.conf")
-    login_config=$(_modes_read_config "LOGIN_MODE" "${NFTBAN_CONFIG_DIR}/conf.d/login/main.conf")
+    login_config=$(_modes_login_config)
     
     # Calculate effective modes
     local portscan_effective ddos_effective login_effective
     portscan_effective=$(_modes_effective_for portscan "$portscan_config" "$suricata_running")
     ddos_effective=$(_modes_effective_for ddos "$ddos_config" "$suricata_running")
-    login_effective=$(_modes_resolve_effective "$login_config" "$suricata_running")
+    login_effective=$(_modes_login_effective "$login_config")
     
     # Get reasons
     local portscan_reason ddos_reason login_reason
     portscan_reason=$(_modes_get_reason "$portscan_config" "$portscan_effective" "$suricata_running")
     ddos_reason=$(_modes_get_reason "$ddos_config" "$ddos_effective" "$suricata_running")
-    login_reason=$(_modes_get_reason "$login_config" "$login_effective" "$suricata_running")
+    login_reason=$(_modes_login_reason "$login_config" "$login_effective")
     
     # Print formatted output
     echo ""
@@ -283,7 +336,9 @@ _modes_overview() {
     echo "──────────  ────────  ──────────  ────────────────────"
     printf "%-11s  %-8s  %-10s  %-20s\n" "Portscan" "$portscan_config" "$portscan_effective" "$portscan_reason"
     printf "%-11s  %-8s  %-10s  %-20s\n" "DDoS" "$ddos_config" "$ddos_effective" "$ddos_reason"
-    printf "%-11s  %-8s  %-10s  %-20s\n" "Login" "$login_config" "$login_effective" "$login_reason"
+    local login_effective_text="$login_effective"
+    [[ "$login_effective" == unavailable ]] && login_effective_text="Unavailable"
+    printf "%-11s  %-8s  %-10s  %-20s\n" "Login" "$login_config" "$login_effective_text" "$login_reason"
     echo ""
     echo "To change modes:"
     echo "  nftban portscan mode set <auto|classic|suricata|hybrid>"
@@ -323,19 +378,19 @@ _modes_json() {
     local portscan_config ddos_config login_config
     portscan_config=$(_modes_read_config "PORTSCAN_MODE" "${NFTBAN_CONFIG_DIR}/conf.d/portscan/main.conf")
     ddos_config=$(_modes_read_config "DDOS_MODE" "${NFTBAN_CONFIG_DIR}/conf.d/ddos/main.conf")
-    login_config=$(_modes_read_config "LOGIN_MODE" "${NFTBAN_CONFIG_DIR}/conf.d/login/main.conf")
+    login_config=$(_modes_login_config)
     
     # Calculate effective modes
     local portscan_effective ddos_effective login_effective
     portscan_effective=$(_modes_effective_for portscan "$portscan_config" "$suricata_running")
     ddos_effective=$(_modes_effective_for ddos "$ddos_config" "$suricata_running")
-    login_effective=$(_modes_resolve_effective "$login_config" "$suricata_running")
+    login_effective=$(_modes_login_effective "$login_config")
     
     # Get reasons
     local portscan_reason ddos_reason login_reason
     portscan_reason=$(_modes_get_reason "$portscan_config" "$portscan_effective" "$suricata_running")
     ddos_reason=$(_modes_get_reason "$ddos_config" "$ddos_effective" "$suricata_running")
-    login_reason=$(_modes_get_reason "$login_config" "$login_effective" "$suricata_running")
+    login_reason=$(_modes_login_reason "$login_config" "$login_effective")
     
     # Output JSON
     printf '{\n'
@@ -406,6 +461,8 @@ _modes_help() {
     echo "    Config      Configured mode (from conf.d/<module>/main.conf)"
     echo "    Effective   Actual mode in use after auto-detection"
     echo "    Reason      Why this effective mode was chosen"
+    echo "    Login: Effective is the mode nftband reports it is running;"
+    echo "    Unavailable when nftband does not answer."
     echo ""
     echo "EXAMPLES:"
     echo "    nftban modes              # Show detection modes overview"

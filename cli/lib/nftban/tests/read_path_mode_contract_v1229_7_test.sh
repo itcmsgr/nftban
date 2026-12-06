@@ -302,10 +302,18 @@ fi
 
 # ⛔ Login must NOT have been dragged into .7 semantics.
 #   COLLAPSING A DUPLICATE AUTHORITY != EXTENDING IT TO NEW SUBJECTS.
-if grep -qE 'login_effective=\$\(_modes_resolve_effective' "$ROOT/cli/lib/nftban/cli/cmd_modes.sh"; then
-    ok "Login row still uses its own legacy path (behaviour unchanged)"
+#   v1.239.2 (v1.239.1 RC O3): the login row shows nftband's OWN answer (_modes_login_effective →
+#   lib/module_authority.sh nftban_login_daemon_mode, existing modules IPC), never a CLI resolve.
+#   Still never the .7 module plan: every login_effective assignment must use one of the two
+#   login paths, and _modes_login_effective must not reach nftban_module_report_modes.
+_cm="$ROOT/cli/lib/nftban/cli/cmd_modes.sh"
+_le_total=$(grep -cE 'login_effective=\$\(' "$_cm" || true)
+_le_own=$(grep -cE 'login_effective=\$\((_modes_resolve_effective|_modes_login_effective)[[:space:]]' "$_cm" || true)
+_lfn=$(awk '/^_modes_login_effective\(\)/,/^}/' "$_cm")
+if [[ "${_le_total:-0}" -ge 1 && "$_le_total" == "$_le_own" ]] && ! grep -q 'nftban_module_report_modes\|_modes_effective_for' <<<"$_lfn"; then
+    ok "Login row uses LoginMon's own resolver, never the .7 module plan ($_le_own/$_le_total assignments)"
 else
-    fail "Login was moved onto .7 mode semantics without its provenance being proven"
+    fail "Login was moved onto .7 mode semantics without its provenance being proven ($_le_own/$_le_total own-path assignments)"
 fi
 
 echo ""

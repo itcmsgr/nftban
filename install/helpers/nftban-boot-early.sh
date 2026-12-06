@@ -231,7 +231,7 @@ mode_content() {
     # AVC logged (dontaudit), and the message itself was lost in a file there. So this shell reads
     # the contents and streams them to `nft -f -`, and nft's messages come back to this shell.
     local lerr
-    if lerr="$(cat -- "$work/content.nft" | flock -w 60 "${NFTBAN_WRITERS_DIR:-/run/nftban-writers}"/nft_writers.lock nft -f - 2>&1)"; then
+    if lerr="$(cat -- "$work/content.nft" | flock -o -w 60 "${NFTBAN_WRITERS_DIR:-/run/nftban-writers}"/nft_writers.lock nft -f - 2>&1)"; then
         record content-loaded "${sum:-RULESET_CONTENT (no summary)}"
     else
         record content-failed "nft -f refused the contents: ${lerr##*$'\n'}; sets stay empty until the daemon's sync"

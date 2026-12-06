@@ -114,6 +114,14 @@ _nftban_tmpf_safe_dir() {
 _nftban_tmpf_heal() {
     local _etc="$1" _usr="$2" _sha="$3" _bdir _ts _bk _rc=0 _bin="${NFTBAN_TMPFILES_BIN:-systemd-tmpfiles}"
     _bdir="${NFTBAN_TMPFILES_BACKUP_DIR:-${NFTBAN_STATE_DIR:-/var/lib/nftban/state}/tmpfiles-override}"
+    # v1.239.1 B2 (v1.239.0 RC R1/R2): nftban-maintenance.service runs with ProtectSystem=strict,
+    # so /etc/tmpfiles.d is read-only there and rm failed after a backup on every 15-min cycle.
+    # Check first: no backup, no removal attempt, a failure the caller reports (never "OK").
+    if [[ ! -w "${_etc%/*}" ]]; then
+        printf '      NOT removed: %s is read-only for this process (a service sandbox such as ProtectSystem=strict); the next boot still applies this obsolete copy\n' "${_etc%/*}"
+        printf '      Next step: the NFTBan package install/upgrade removes it (as root, after a backup); or as root: rm -- %s && systemd-tmpfiles --create %s\n' "$_etc" "$_usr"
+        return 1
+    fi
     if ! _nftban_tmpf_safe_dir "${_bdir%/*}"; then
         printf '      NOT removed: backup location %s is not a root-owned directory closed to group/other writes\n' "${_bdir%/*}"
         return 1
@@ -185,7 +193,7 @@ nftban_tmpfiles_override_check() {
             _nftban_tmpf_heal "$_etc" "$_usr" "$_sha"
             return $?
         fi
-        printf '      Auto-heal (nftban-maintenance) backs it up, removes it and applies the packaged rules once.\n'
+        printf '      The NFTBan package install/upgrade backs it up, removes it and applies the packaged rules once; or as root: rm -- %s && systemd-tmpfiles --create %s\n' "$_etc" "$_usr"
         return 1
     fi
     NFTBAN_TMPFILES_OVERRIDE_CLASS=custom

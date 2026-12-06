@@ -48,7 +48,24 @@ source "$HTTP" >/dev/null 2>&1 || { ne "cannot source http_logs"; fin; }
 source "$CORE" >/dev/null 2>&1 || true
 set +e   # the module arms errexit at file scope; observe, do not die
 declare -F nftban_botscan_process_logs >/dev/null || { ne "process_logs undefined"; fin; }
-nftban_botscan_process_entry(){ return 0; }
+# ⛔ SIMULATED SCAN CLOCK — the budget is spent by WORK, never by the runner's wall clock
+# (TEST-BOTSCAN-INTERCYCLE-RESUME-PART3-TIMING-DEPENDENT). The scan deadline is
+# `$(( SECONDS - start_secs )) -ge BOTSCAN_SCAN_BUDGET_SECS`, checked after every pass
+# (nftban_botscan.sh process_logs). With bash's real SECONDS, WHERE cycle 1 stopped depended
+# on runner speed: when the 2 s budget ran out while the last chunk of _var_log_o01.log was
+# being read, cycle 1 ended exactly at that object's EOF, correctly wrote NO pin, and cycle 2
+# correctly started at o02 — a disjoint set, so case 3 failed on a correct product (CI, 4x).
+# Unsetting SECONDS drops its special (wall-clock) property; it is then a plain variable that
+# only the stub below advances: 1 simulated second per SIM_ENTRIES_PER_SEC processed entries.
+# A 2 s budget therefore always stops after ~200 entries (~5 chunks at CAP), on any host and
+# under any load: mid-object in every case below, never at an object boundary.
+unset SECONDS; SECONDS=0
+SIM_ENTRIES_PER_SEC=100; _sim_entries=0
+nftban_botscan_process_entry(){
+    _sim_entries=$(( _sim_entries + 1 ))
+    if (( _sim_entries % SIM_ENTRIES_PER_SEC == 0 )); then SECONDS=$(( SECONDS + 1 )); fi
+    return 0
+}
 
 L='1.2.3.4 - - [18/Sep/2026:10:00:00 +0000] "GET /wp-login.php HTTP/1.1" 404 12 "-" "curl/8"'
 LLEN=$(( ${#L} + 1 ))
@@ -85,8 +102,8 @@ elif [[ "$res" -gt 0 ]]; then ok "3 RESUMED: $(printf '%s' "$M1"|tr '\n' ' ')adv
 else no "3 NOT RESUMED: cycle2 advanced a disjoint set ($(printf '%s' "$M2"|tr '\n' ' ')) — rotation abandoned the pinned object"; fi
 # 3b — the pin contract, independent of runner speed (TEST-BOTSCAN-INTERCYCLE-RESUME-3B-FAILS-ON-
 # CI-RUNNER-TIMING): the scanner pins ONLY when the cycle stopped mid-object, and clears the pin
-# when the object it was on reached EOF. A fast runner can finish an object exactly at the 2 s
-# budget; then "no pin" is the correct outcome. So: a pin, or else every object cycle 2 advanced
+# when the object it was on reached EOF. Under a wall-clock budget a runner could finish an
+# object exactly at the 2 s budget; then "no pin" is the correct outcome (kept as a fallback). So: a pin, or else every object cycle 2 advanced
 # must be at EOF. An object left part-read with no pin is the real failure.
 if [[ -f "$PIN" ]]; then
     ok "3b a pin record exists while the object is unfinished"
@@ -122,9 +139,9 @@ reset; export BOTSCAN_SPOOL_REAP=true BOTSCAN_SCAN_BUDGET_SECS=2
 small="$SPOOL/_var_log_a_small.log"; mk "$small" $(( CAP*2 )); seed "$small" 0
 for i in 1 2 3; do f="$SPOOL/_var_log_b_big$i.log"; mk "$f" $(( CAP*40 )); seed "$f" "$CAP"; done
 k=0; retired=0
-# v1.236 F4: the bound is in cycles of a 2 s wall-clock scan budget, so how many cycles the
-# small object needs depends on host speed: <= 15 on lab hosts, 20-30 on a 2-vCPU Rocky 10
-# guest (measured), where 15 failed. 60 still fails an object that never retires.
+# v1.236 F4: the bound was set when this ran on a 2 s WALL-CLOCK budget (<= 15 cycles on lab
+# hosts, 20-30 on a 2-vCPU Rocky 10 guest). The budget is now the simulated clock above, so
+# the count no longer depends on host speed; 60 still fails an object that never retires.
 while (( k < 60 )); do
   cycle; k=$((k+1))
   [[ -f "$small" ]] || { retired=1; break; }

@@ -26,9 +26,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/itcmsgr/nftban/internal/banlog"
 	"github.com/itcmsgr/nftban/internal/blacklist"
-	"github.com/itcmsgr/nftban/internal/geoip"
 	"github.com/itcmsgr/nftban/internal/netutil"
 	"github.com/itcmsgr/nftban/internal/nftbanconf"
 	"github.com/itcmsgr/nftban/pkg/ipc"
@@ -173,16 +171,13 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 		return nil
 	}
 
-	// Log the unban action
-	fmt.Println("Step 5: Logging unban...")
-	country, _ := geoip.LookupIP(normalizedIP)
-	if country == "" {
-		country = "UNK"
-	}
-	if err := banlog.LogUnban(normalizedIP, banlog.SourceManual, country); err != nil {
-		fmt.Printf("  ⚠️  Failed to write to ban.log: %v\n", err)
+	// v1.239.2: the bans.log UNBANNED record is written by nftband only (one line per real
+	// removal from the kernel, in the Step 4 handler). This command wrote a second line for the
+	// same unban (BUG-BANLOG-MANUAL-UNBAN-LOGGED-TWICE-DAEMON-UTC-CLI-LOCAL).
+	if removedNFT {
+		fmt.Println("Step 5: Unban recorded in bans.log by nftband")
 	} else {
-		fmt.Printf("  ✅ Unban logged to /var/log/nftban/ban.log\n")
+		fmt.Println("Step 5: Nothing was removed from nftables, so no UNBANNED record is written")
 	}
 	fmt.Println()
 
