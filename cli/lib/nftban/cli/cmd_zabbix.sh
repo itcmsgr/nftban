@@ -1325,7 +1325,7 @@ COMMANDS:
     disable             Disable the Zabbix integration (stops metric push)
     template            Export Zabbix template
     discover            Run LLD discovery
-    targets             Manage multiple Zabbix targets
+    targets             Manage stored extra targets (stored, not sent)
     config              Show/modify configuration
     help                Show this help
 

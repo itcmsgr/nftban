@@ -11271,7 +11271,7 @@
     },
     "NFTBAN_WATCHDOG_METRICS_ENABLED": {
       "type": "string",
-      "description": "Enable watchdog Prometheus metrics",
+      "description": "Write watchdog metrics (Prometheus text) to NFTBAN_WATCHDOG_METRICS_FILE — a local file that no shipped collector reads (not the node_exporter textfile directory, not nftband :9580)",
       "introduced_in": "1.43.0",
       "default": "true",
       "module": "watchdog",
@@ -11279,7 +11279,7 @@
     },
     "NFTBAN_WATCHDOG_METRICS_FILE": {
       "type": "string",
-      "description": "Watchdog metrics file path",
+      "description": "Watchdog metrics file path (local file; not collected unless the operator points a collector at it)",
       "introduced_in": "1.43.0",
       "default": "/var/lib/nftban/metrics/watchdog.prom",
       "module": "watchdog",
@@ -14395,7 +14395,7 @@
     },
     "NFTBAN_ZABBIX_SECONDARY_ENABLED": {
       "type": "string",
-      "description": "Nftban zabbix secondary enabled",
+      "description": "Zabbix secondary target switch — as of v1.240 NOT applied: no code reads it; the exporter sends to NFTBAN_ZABBIX_SERVER only",
       "introduced_in": "1.43.0",
       "module": "zabbix",
       "default": "false",
@@ -14403,7 +14403,7 @@
     },
     "NFTBAN_ZABBIX_SECONDARY_PORT": {
       "type": "string",
-      "description": "Nftban zabbix secondary port",
+      "description": "Zabbix secondary target port — as of v1.240 NOT applied: no code reads it",
       "introduced_in": "1.43.0",
       "module": "zabbix",
       "default": "10051",
@@ -14411,13 +14411,13 @@
     },
     "NFTBAN_ZABBIX_SECONDARY_SERVER": {
       "type": "string",
-      "description": "Nftban zabbix secondary server",
+      "description": "Zabbix secondary target server — as of v1.240 NOT applied: no code reads it",
       "introduced_in": "1.43.0",
       "module": "zabbix"
     },
     "NFTBAN_ZABBIX_SECONDARY_TLS_ENABLED": {
       "type": "string",
-      "description": "Nftban zabbix secondary tls enabled",
+      "description": "Zabbix secondary target TLS — as of v1.240 NOT applied: no code reads it",
       "introduced_in": "1.43.0",
       "module": "zabbix"
     },
