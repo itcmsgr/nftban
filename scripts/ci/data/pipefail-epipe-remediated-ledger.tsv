@@ -57,6 +57,7 @@ product	cli/lib/nftban/cli/cmd_nftables.sh	696b3df4efa891aa	1	grep-q	A	n/a	UNVER
 product	cli/lib/nftban/cli/cmd_portscan.sh	60695ea17725d86a	1	head	B	shared	UNVERIFIED	mode=shared: reached from a subcommand branch, renders the mode as data; not mode-dispatched
 product	cli/lib/nftban/cli/cmd_portscan.sh	8899430261a49106	1	grep-q	B	shared	UNVERIFIED	mode=shared: reached from a subcommand branch, renders the mode as data; not mode-dispatched
 product	cli/lib/nftban/cli/cmd_portscan.sh	fba2cefb5c8288d1	1	grep-q	B	shared	UNVERIFIED	mode=shared: reached from a subcommand branch, renders the mode as data; not mode-dispatched
+product	cli/lib/nftban/cli/cmd_rbl.sh	443f1361a30ccc34	1	grep-q	E	n/a	UNVERIFIED	fn=nftban_cmd_rbl_check; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_rbl.sh	9d8ec711a87718ea	1	grep-q	A	n/a	UNVERIFIED	fn=nftban_cmd_rbl_check; security_or_count_surface=condition; MEASURED 20/20 fail at 42646B (slow producer, flips below 64KiB)
 product	cli/lib/nftban/cli/cmd_search.sh	17ebcf24b9634a5b	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_search.sh	2183ea315fd88318	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-

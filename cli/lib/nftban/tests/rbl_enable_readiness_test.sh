@@ -125,11 +125,13 @@ hrbl() {  # env-var assignments as $1 (conf lines), returns "CODE=n" + issue tex
     # v1.239: the check resolves RBL through lib/module_authority.sh — load the repo copy, never the host install.
     export NFTBAN_LIB_DIR="'"$REPO"'/cli/lib/nftban"
     export NFTBAN_CONFIG_DIR="'"$WORK"'/etc" NFTBAN_LOG_DIR="'"$WORK"'/log"
-    mkdir -p "$NFTBAN_CONFIG_DIR/conf.d/rbl" "$NFTBAN_LOG_DIR/rbl"
+    # v1.240: last_check lives in the writer dir NFTBAN_RBL_CACHE_DIR (not $NFTBAN_LOG_DIR/rbl).
+    export NFTBAN_RBL_CACHE_DIR="'"$WORK"'/cache/rbl"
+    mkdir -p "$NFTBAN_CONFIG_DIR/conf.d/rbl" "$NFTBAN_LOG_DIR/rbl" "$NFTBAN_RBL_CACHE_DIR"
     HEALTH_OK=0; HEALTH_WARNING=1; HEALTH_ERROR=2
     declare -A NFTBAN_HEALTH_RESULTS NFTBAN_HEALTH_ISSUES; declare -a NFTBAN_HEALTH_ERRORS
     systemctl() { return 1; }   # skip timer sub-check (is-enabled fails)
-    date -Iseconds > "$NFTBAN_LOG_DIR/rbl/last_check"   # recent -> no stale WARN
+    date -Iseconds > "$NFTBAN_RBL_CACHE_DIR/last_check"   # recent -> no stale WARN
     unset NFTBAN_RBL_AUTO_DISCOVER_IPS NFTBAN_RBL_CRITICAL_IPS NFTBAN_RBL_WATCHLIST_FILE
     '"$1"'
     source "'"$HFN"'"
@@ -175,11 +177,12 @@ r=$(bash -c '
   set -eEuo pipefail
   export NFTBAN_LIB_DIR="'"$REPO"'/cli/lib/nftban"
   export NFTBAN_CONFIG_DIR="'"$WORK"'/etcs" NFTBAN_LOG_DIR="'"$WORK"'/logs"
-  mkdir -p "$NFTBAN_CONFIG_DIR/conf.d/rbl" "$NFTBAN_LOG_DIR/rbl"
+  export NFTBAN_RBL_CACHE_DIR="'"$WORK"'/caches/rbl"
+  mkdir -p "$NFTBAN_CONFIG_DIR/conf.d/rbl" "$NFTBAN_LOG_DIR/rbl" "$NFTBAN_RBL_CACHE_DIR"
   HEALTH_OK=0; HEALTH_WARNING=1; HEALTH_ERROR=2
   declare -A NFTBAN_HEALTH_RESULTS NFTBAN_HEALTH_ISSUES; declare -a NFTBAN_HEALTH_ERRORS
   systemctl() { return 1; }
-  date -Iseconds > "$NFTBAN_LOG_DIR/rbl/last_check"
+  date -Iseconds > "$NFTBAN_RBL_CACHE_DIR/last_check"
   printf "NFTBAN_RBL_ENABLED=\"YES\"\n" > "$NFTBAN_CONFIG_DIR/conf.d/rbl/main.conf"
   source "'"$HFN"'"
   nftban_health_check_rbl; c=$?

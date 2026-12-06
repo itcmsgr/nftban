@@ -552,9 +552,14 @@ _collect_rbl_info() {
         _rdata[MODULE_RBL_CLASS]="active"
 
         # Get RBL state data
-        local state_file="${NFTBAN_LOG_DIR:-/var/log/nftban}/rbl/state.dat"
+        # v1.240 (BUG-RBL-STATUS-READERS-USE-LOG-DIR-WRITER-USES-CACHE-DIR): state.dat and
+        # last_check are written to NFTBAN_RBL_CACHE_DIR (default /var/cache/nftban/rbl,
+        # core/nftban_rbl.sh), not to /var/log/nftban/rbl.
+        local rbl_dir="${NFTBAN_RBL_CACHE_DIR:-${NFTBAN_CACHE_DIR:-/var/cache/nftban}/rbl}"
+        local state_file="$rbl_dir/state.dat"
         local listed_count=0
         local clean_count=0
+        local degraded_count=0
         local watched_count=0
 
         if [[ -f "$state_file" ]]; then
@@ -562,6 +567,8 @@ _collect_rbl_info() {
             listed_count=${listed_count:-0}
             clean_count=$(grep -c "=clean|" "$state_file" 2>/dev/null || true)
             clean_count=${clean_count:-0}
+            degraded_count=$(grep -c "=degraded|" "$state_file" 2>/dev/null || true)
+            degraded_count=${degraded_count:-0}
         fi
 
         # Count watchlist entries
@@ -576,7 +583,7 @@ _collect_rbl_info() {
         _rdata[RBL_WATCHED_COUNT]="$watched_count"
 
         # Get last check time
-        local last_check_file="${NFTBAN_LOG_DIR:-/var/log/nftban}/rbl/last_check"
+        local last_check_file="$rbl_dir/last_check"
         if [[ -f "$last_check_file" ]]; then
             _rdata[RBL_LAST_CHECK]=$(cat "$last_check_file" 2>/dev/null || echo "Unknown")
         else
@@ -584,8 +591,13 @@ _collect_rbl_info() {
         fi
 
         # Activity summary — RBL is advisory reputation monitoring (observe-only), NOT blocking.
+        # v1.240: no recorded result, or only degraded ones, is never reported as clean.
         if [[ $listed_count -gt 0 ]]; then
             _rdata[MODULE_RBL_ACTIVITY]="${listed_count} IP(s) listed on reputation lists (advisory — not blocked)"
+        elif [[ $degraded_count -gt 0 ]]; then
+            _rdata[MODULE_RBL_ACTIVITY]="${degraded_count} IP(s) not fully verified (degraded), ${clean_count} clean (advisory reputation monitoring)"
+        elif [[ ! -f "$last_check_file" || $clean_count -eq 0 ]]; then
+            _rdata[MODULE_RBL_ACTIVITY]="no RBL result recorded (advisory reputation monitoring)"
         else
             _rdata[MODULE_RBL_ACTIVITY]="${clean_count} IPs clean (advisory reputation monitoring)"
         fi
@@ -608,7 +620,8 @@ _collect_rbl_info() {
 
 # Get RBL table HTML for reports
 nftban_report_rbl_table() {
-    local state_file="${NFTBAN_LOG_DIR:-/var/log/nftban}/rbl/state.dat"
+    # v1.240 (BUG-RBL-STATUS-READERS-USE-LOG-DIR-WRITER-USES-CACHE-DIR): the writer's state file.
+    local state_file="${NFTBAN_RBL_CACHE_DIR:-${NFTBAN_CACHE_DIR:-/var/cache/nftban}/rbl}/state.dat"
     local html=""
 
     if [[ -f "$state_file" ]]; then
@@ -625,6 +638,10 @@ nftban_report_rbl_table() {
             if [[ "$status" == "listed" ]]; then
                 status_class="feed-status-error"
                 status_text="LISTED"
+            elif [[ "$status" != "clean" ]]; then
+                # v1.240: a degraded (or unknown) result is not clean.
+                status_class="feed-status-error"
+                status_text="Not verified"
             fi
 
             html+="<tr>"

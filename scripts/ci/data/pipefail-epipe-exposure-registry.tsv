@@ -163,7 +163,6 @@ product	cli/lib/nftban/cli/cmd_pro.sh	b13d451d24a24c13	1	head	E	n/a	UNVERIFIED	f
 product	cli/lib/nftban/cli/cmd_rbl.sh	1fbae4d9b6c198d1	1	head	E	n/a	UNVERIFIED	fn=nftban_cmd_rbl_check; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_rbl.sh	22004b47cf6e0d86	2	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_rbl.sh	34ee55b00e487570	1	head	E	n/a	UNVERIFIED	fn=nftban_cmd_rbl_check; needs a producer-size probe on a representative host
-product	cli/lib/nftban/cli/cmd_rbl.sh	443f1361a30ccc34	1	grep-q	E	n/a	UNVERIFIED	fn=nftban_cmd_rbl_check; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_rbl.sh	9a17907c24bf0a9a	2	grep-q	E	n/a	UNVERIFIED	fn=nftban_cmd_rbl_check; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_rbl.sh	9fa5e8933469a89d	2	grep-q	E	n/a	UNVERIFIED	fn=nftban_cmd_rbl_check; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_rbl.sh	aeb9f487a066a264	2	head	C	n/a	UNVERIFIED	-
