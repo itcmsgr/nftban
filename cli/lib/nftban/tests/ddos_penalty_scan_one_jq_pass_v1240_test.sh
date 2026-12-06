@@ -74,9 +74,20 @@ run_scan() {
         # shellcheck source=/dev/null
         source "$file"
         declare -A WL=(); while IFS= read -r _w; do [[ -n "$_w" ]] && WL[$_w]=1; done < "$sc/whitelist"
+        # v1.240 (ddos-ladder): the scan reads the ladder input through
+        # `nft -j list set … ddos_syn_offenders[6]`; the same scenario addresses
+        # are served as nft JSON elements (timeout-set object form).
+        _ladder_json() {
+            { grep -oE "[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+|[0-9a-fA-F:]+:[0-9a-fA-F:]+" "$1" || true; } \
+                | { grep -vx "::" || true; } \
+                | jq -R -s -c "split(\"\n\") | map(select(length > 0)) | {nftables: [{metainfo: {}}, {set: {name: \"ddos_syn_offenders\", elem: map({elem: {val: ., expires: 299}})}}]}"
+        }
         nft() {
             local a; printf -v a "%s " "$@"; a="${a% }"
             case "$a" in
+                "-j list set ip nftban ddos_limit_10s") echo "{\"nftables\": [{\"set\": {\"name\": \"ddos_limit_10s\"}}]}"; return 0 ;;
+                "-j list set ip nftban ddos_syn_offenders") _ladder_json "$sc/meter4"; return 0 ;;
+                "-j list set ip6 nftban ddos_syn_offenders6") _ladder_json "$sc/meter6"; return 0 ;;
                 "list set ip nftban ddos_limit_10s") return 0 ;;
                 "list meter ip nftban ddos_syn_flood") cat "$sc/meter4"; return 0 ;;
                 "list meter ip6 nftban ddos_syn_flood6") cat "$sc/meter6"; return 0 ;;

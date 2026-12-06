@@ -1736,6 +1736,36 @@ EOF
 # DDOS PENALTY LADDER FRAGMENTS
 # =============================================================================
 
+# _nft_fragment_ddos_penalty_input_sets <table-spec> — v1.240
+# (BUG-DDOS-PENALTY-SCAN-READS-NONEXISTENT-METER-NEVER-PENALISES).
+# Prints the declarations of the penalty ladder's INPUT for one family: the
+# sources whose new-SYN rate went OVER DDOS_CLASSIC_SYN_RATE/_BURST. Since
+# v1.67.1 the scan read a meter (ddos_syn_flood) that nothing created, so no
+# source was ever penalised. The base SYN meter (syn_meter_v4/v6) cannot be read
+# instead: it holds EVERY source that opened a connection in the last 5 minutes
+# and nft does not show a bucket's state, so reading it would strike every
+# normal client.
+#   ddos_syn_rate[6]       per-source SYN rate state (the limiter)
+#   ddos_syn_offenders[6]  only the sources over that rate (what the scan reads)
+# Bounded like every v1.228.6 limiter (size + timeout). The rule that fills them
+# (nft_fragment_render_ddos_penalty_enforce) has NO verdict: it records and does
+# not drop. At capacity an insert fails, the rule does not match, and traffic is
+# unaffected (FAIL_OPEN_VISIBLE, scripts/ci/data/nft-limiter-capacity-policy.tsv).
+_nft_fragment_ddos_penalty_input_sets() {
+    local t="$1"
+    # Literal names per family: the bounded-limiter guard reads declarations
+    # from this source by name.
+    if [[ "${t%% *}" == "ip6" ]]; then
+        printf '%s\n' \
+            "add set ${t} ddos_syn_rate6 { type ipv6_addr; size 65535; flags dynamic,timeout; timeout 5m; comment \"v1.240 penalty input SYN rate state\"; }" \
+            "add set ${t} ddos_syn_offenders6 { type ipv6_addr; size 65535; flags dynamic,timeout; timeout 5m; comment \"v1.240 penalty input SYN flood sources\"; }"
+    else
+        printf '%s\n' \
+            "add set ${t} ddos_syn_rate { type ipv4_addr; size 65535; flags dynamic,timeout; timeout 5m; comment \"v1.240 penalty input SYN rate state\"; }" \
+            "add set ${t} ddos_syn_offenders { type ipv4_addr; size 65535; flags dynamic,timeout; timeout 5m; comment \"v1.240 penalty input SYN flood sources\"; }"
+    fi
+}
+
 # Render penalty ladder sets with auto-expiry timeouts
 # Writes to: /etc/nftban/rules.d/06-ddos-penalty-sets.nft
 nft_fragment_render_ddos_penalty_sets() {
@@ -1785,6 +1815,10 @@ add set ${table_ipv6} ${set_limit_10s}6 { type ipv6_addr; flags timeout; timeout
 add set ${table_ipv6} ${set_limit_5m}6 { type ipv6_addr; flags timeout; timeout ${timeout_5m}; comment "Moderate rate limit"; }
 add set ${table_ipv6} ${set_drop_5m}6 { type ipv6_addr; flags timeout; timeout ${timeout_5m}; comment "Packet drop"; }
 add set ${table_ipv6} ${set_ban_1h}6 { type ipv6_addr; flags timeout; timeout ${timeout_1h}; comment "Full ban"; }
+
+# --- Ladder input (v1.240): sources over the SYN flood rate ---
+$(_nft_fragment_ddos_penalty_input_sets "$table_ipv4")
+$(_nft_fragment_ddos_penalty_input_sets "$table_ipv6")
 EOF
     )
 
@@ -1815,6 +1849,11 @@ nft_fragment_render_ddos_penalty_enforce() {
     local limit_5m_rate="${DDOS_PENALTY_LIMIT_5M_RATE:-10/second}"
     local limit_5m_burst="${DDOS_PENALTY_LIMIT_5M_BURST:-20}"
 
+    # v1.240: the ladder input threshold is the configured per-source SYN flood
+    # rate (existing keys and defaults; see _nft_fragment_ddos_penalty_input_sets).
+    local syn_rate="${DDOS_CLASSIC_SYN_RATE:-100/second}"
+    local syn_burst="${DDOS_CLASSIC_SYN_BURST:-200}"
+
     nft_fragment_init || return 1
 
     local fragment_path="${NFTBAN_FRAGMENT_DIR}/07-ddos-penalty-enforce.nft"
@@ -1838,6 +1877,10 @@ nft_fragment_render_ddos_penalty_enforce() {
 add chain ${table_ipv4} ${chain}
 flush chain ${table_ipv4} ${chain}
 
+# Ladder input (v1.240): record a source whose new-SYN rate is OVER the SYN
+# flood rate. No verdict: every packet continues to the rules below unchanged.
+add rule ${table_ipv4} ${chain} tcp flags syn ct state new update @ddos_syn_rate { ip saddr limit rate over ${syn_rate} burst ${syn_burst} packets } update @ddos_syn_offenders { ip saddr } comment "Penalty input: SYN flood source"
+
 # Level 4: Full ban - drop all packets immediately
 add rule ${table_ipv4} ${chain} ip saddr @${set_ban_1h} counter name total_input_drop counter drop comment "Penalty: 1h ban"
 
@@ -1858,6 +1901,9 @@ add rule ${table_ipv4} ${chain} return
 # --- IPv6 Enforcement Chain ---
 add chain ${table_ipv6} ${chain}
 flush chain ${table_ipv6} ${chain}
+
+# Ladder input (v1.240): same as IPv4.
+add rule ${table_ipv6} ${chain} tcp flags syn ct state new update @ddos_syn_rate6 { ip6 saddr limit rate over ${syn_rate} burst ${syn_burst} packets } update @ddos_syn_offenders6 { ip6 saddr } comment "Penalty input: SYN flood source"
 
 # Level 4: Full ban - drop all packets immediately
 add rule ${table_ipv6} ${chain} ip6 saddr @${set_ban_1h}6 counter name total_input_drop counter drop comment "Penalty: 1h ban"
@@ -1957,6 +2003,12 @@ nft_fragment_render_ddos_penalty_cleanup() {
         body="${body}delete set ${t} ${set_limit_5m}${sfx}"$'\n'
         body="${body}delete set ${t} ${set_drop_5m}${sfx}"$'\n'
         body="${body}delete set ${t} ${set_ban_1h}${sfx}"$'\n'
+        # v1.240 ladder input sets. A ladder deployed before v1.240 has none,
+        # and `delete set` of an absent set rejects the whole transaction, so
+        # each one is declared first (a no-op when it exists) and then deleted.
+        body="${body}$(_nft_fragment_ddos_penalty_input_sets "$t")"$'\n'
+        body="${body}delete set ${t} ddos_syn_rate${sfx}"$'\n'
+        body="${body}delete set ${t} ddos_syn_offenders${sfx}"$'\n'
     done
 
     nft_fragment_init || return 1

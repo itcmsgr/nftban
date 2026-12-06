@@ -734,6 +734,9 @@ _nftban_ddos_classic_setup_via_ipc() {
     local table_v4="${DDOS_NFT_TABLE_IPV4:-ip nftban}"
     local table_v6="${DDOS_NFT_TABLE_IPV6:-ip6 nftban}"
     local chain="${DDOS_NFT_CHAIN:-ddos_protection}"
+    # syn_meter: the pre-v1.67.1 SYN meter of this chain. Nothing creates it any
+    # more; it is listed only so the replace below deletes a leftover copy. The
+    # penalty ladder reads ddos_syn_offenders[6] (v1.240), not this name.
     local syn_meter="${DDOS_CLASSIC_SYN_METER:-ddos_syn_flood}"
     local icmp_meter="${DDOS_CLASSIC_ICMP_METER:-ddos_icmp_flood}"
     local udp_meter="${DDOS_CLASSIC_UDP_METER:-ddos_udp_flood}"
@@ -1169,29 +1172,46 @@ nftban_ddos_classic_status() {
         #   ABSENT_QUERY != RESOURCE_ABSENT.
         # Called in CONDITIONAL context so its rc cannot trip the caller's set -e,
         # and NEVER in a subshell, which would discard the diagnostic variables.
+        # v1.240: the input is the ddos_syn_offenders set of EACH family (the
+        # probe used to look for ddos_syn_flood, which nothing creates). Both
+        # must be PRESENT; any family ABSENT -> ABSENT; any unreadable -> UNKNOWN.
+        local _pl_missing=""
         if declare -f nftban_nft_probe_set >/dev/null 2>&1; then
-            local _fam="${table_v4%% *}" _tbl="${table_v4##* }"
-            if nftban_nft_probe_set "$_fam" "$_tbl" "${DDOS_CLASSIC_SYN_METER:-ddos_syn_flood}" 2>/dev/null; then
-                case "${NFTBAN_NFT_PROBE_VERDICT:-}" in
-                    "${NFTBAN_NFT_PROBE_PRESENT:-PRESENT}") _pl_input="PRESENT" ;;
-                    "${NFTBAN_NFT_PROBE_ABSENT:-ABSENT}")   _pl_input="ABSENT" ;;
-                esac
+            local _pt _fam _tbl _ps _v4in="UNKNOWN" _v6in="UNKNOWN"
+            for _pt in "${table_v4}|ddos_syn_offenders|_v4in" "${table_v6}|ddos_syn_offenders6|_v6in"; do
+                IFS='|' read -r _fam _ps _tbl <<< "$_pt"
+                local _vn="$_tbl"
+                _tbl="${_fam##* }"; _fam="${_fam%% *}"
+                if nftban_nft_probe_set "$_fam" "$_tbl" "$_ps" 2>/dev/null; then
+                    case "${NFTBAN_NFT_PROBE_VERDICT:-}" in
+                        "${NFTBAN_NFT_PROBE_PRESENT:-PRESENT}") printf -v "$_vn" '%s' "PRESENT" ;;
+                        "${NFTBAN_NFT_PROBE_ABSENT:-ABSENT}")   printf -v "$_vn" '%s' "ABSENT"
+                                                                _pl_missing+=" ${_fam} ${_tbl} ${_ps}" ;;
+                    esac
+                fi
+                # rc=1 means CANNOT_READ -> stays UNKNOWN. No else branch: an
+                # unreadable probe must never resolve to a determination.
+            done
+            if [[ "$_v4in" == "PRESENT" && "$_v6in" == "PRESENT" ]]; then
+                _pl_input="PRESENT"
+            elif [[ "$_v4in" == "ABSENT" || "$_v6in" == "ABSENT" ]]; then
+                _pl_input="ABSENT"
             fi
-            # rc=1 means CANNOT_READ -> _pl_input stays UNKNOWN. No else branch:
-            # an unreadable probe must never resolve to a determination.
         fi
         # An unobservable producer or input is UNKNOWN and must never render as
         # the favourable state.
         if [[ "$_pl_prod" == "LIVE" && "$_pl_input" == "PRESENT" ]]; then
-            echo "  Status: DEPLOYED (sets present · penalty scanner LIVE · SYN meter readable)"
+            echo "  Status: DEPLOYED (sets present · penalty scanner LIVE · ladder input readable)"
         elif [[ "$_pl_prod" == "UNKNOWN" || "$_pl_input" == "UNKNOWN" ]]; then
-            echo "  Status: PRESENT — readiness UNKNOWN (scanner=${_pl_prod}, syn_meter=${_pl_input}); autoban operation NOT established"
+            echo "  Status: PRESENT — readiness UNKNOWN (scanner=${_pl_prod}, input=${_pl_input}); autoban operation NOT established"
         else
-            echo "  Status: PRESENT but STARVED — sets exist, autoban will NOT fire (scanner=${_pl_prod}, syn_meter=${_pl_input})"
+            local _pl_cause=""
             [[ "$_pl_prod" != "LIVE" ]] && \
-                echo "          penalty scanner does not run: nftban-maintenance.timer is ${_pl_prod}"
+                _pl_cause="penalty scanner does not run (nftban-maintenance.timer is ${_pl_prod})"
             [[ "$_pl_input" != "PRESENT" ]] && \
-                echo "          no offender input: SYN meter ${DDOS_CLASSIC_SYN_METER:-ddos_syn_flood} ${_pl_input}"
+                _pl_cause="${_pl_cause:+${_pl_cause}; }no offender input (set${_pl_missing} ABSENT; run: nftban ddos reload)"
+            echo "  Status: PRESENT but STARVED — sets exist, autoban will NOT fire (scanner=${_pl_prod}, input=${_pl_input})"
+            echo "  penalty ladder: NOT WORKING — ${_pl_cause}"
         fi
         echo "  Tier 1 (limit 10s): ${count_10s} IPs"
         echo "  Tier 2 (limit 5m):  ${count_5m} IPs"
@@ -1408,20 +1428,76 @@ _nftban_ddos_ban_has_ipc() {
 # =============================================================================
 # PENALTY LADDER POPULATOR (v1.60.2)
 # =============================================================================
-# Scans nft SYN flood meter for IPs that triggered rate limiting, tracks
-# repeat offenders in a state file, and promotes them through the penalty
-# ladder sets: ddos_limit_10s → ddos_limit_5m → ddos_drop_5m → ddos_ban_1h.
+# Reads the sources whose SYN rate went over DDOS_CLASSIC_SYN_RATE (the
+# ddos_syn_offenders / ddos_syn_offenders6 sets, filled by the first rule of the
+# ddos_penalty chain), tracks repeat offenders in a state file, and promotes
+# them through the penalty ladder sets:
+# ddos_limit_10s → ddos_limit_5m → ddos_drop_5m → ddos_ban_1h.
 #
 # Called from maintenance timer (every 5 minutes).
-# Design: no daemon dependency, no dynamic pressure response, reads nft
-# meter directly, uses atomic state file, nftables expiry handles cleanup.
+# Design: no dynamic pressure response, reads the kernel sets directly, uses an
+# atomic state file, nftables expiry handles cleanup.
+#
+# v1.240 (BUG-DDOS-PENALTY-SCAN-READS-NONEXISTENT-METER-NEVER-PENALISES): this
+# read `nft list meter … ddos_syn_flood`, a meter nothing has created since
+# v1.67.1, so the ladder never penalised any source and the caller still logged
+# "OK". The result is now returned:
+#   rc 0  ran (NFTBAN_DDOS_PENALTY_SCAN_STATE=OK), or the ladder is not deployed
+#         (NOT_DEPLOYED: the penalty sets do not exist)
+#   rc 1  DEGRADED: offenders read, but some promotions were not written
+#   rc 2  NOT_WORKING: the ladder input cannot be read; no strikes applied
+# NFTBAN_DDOS_PENALTY_SCAN_REASON says why. Call it in a conditional, not in a
+# subshell, so the caller sees both variables.
+NFTBAN_DDOS_PENALTY_SCAN_STATE=""
+NFTBAN_DDOS_PENALTY_SCAN_REASON=""
+
+# _nftban_ddos_penalty_read_set <outvar> <table-spec> <set>
+# Reads the addresses in one kernel set through `nft -j` (JSON: text listings
+# give false zeros on several nft versions). rc 0 = read, <outvar> holds one
+# address per line (empty = an empty set); rc 1 = the set does not exist;
+# rc 2 = cannot read or parse. The reason is in _NFTBAN_DDOS_PENALTY_READ_ERR.
+_nftban_ddos_penalty_read_set() {
+    local _ov="$1" _tbl="$2" _set="$3" _out="" _rc=0 _list=""
+    _NFTBAN_DDOS_PENALTY_READ_ERR=""
+    printf -v "$_ov" '%s' ""
+    # shellcheck disable=SC2086  # table spec is "<family> <table>"
+    _out=$(nft -j list set $_tbl "$_set" 2>&1) || _rc=$?
+    if [[ $_rc -ne 0 ]]; then
+        _out="${_out//$'\n'/ }"
+        if [[ "$_out" == *"No such file or directory"* ]]; then
+            _NFTBAN_DDOS_PENALTY_READ_ERR="set ${_tbl} ${_set} does not exist"
+            return 1
+        fi
+        _NFTBAN_DDOS_PENALTY_READ_ERR="cannot read ${_tbl} ${_set} (nft rc=${_rc}: ${_out:0:160})"
+        return 2
+    fi
+    # A set object must be present; an absent "elem" key is an empty set.
+    # shellcheck disable=SC2016  # jq program
+    _list=$(printf '%s' "$_out" | jq -r '
+        [.nftables[]? | select(type == "object" and has("set"))] as $s
+        | if ($s | length) == 0 then error("no set object") else
+            $s[0].set.elem[]?
+            | if type == "string" then .
+              elif type == "object" then (.elem.val // .val // empty)
+              else empty end
+            | strings
+          end' 2>/dev/null) || {
+        _NFTBAN_DDOS_PENALTY_READ_ERR="cannot parse the nft JSON for ${_tbl} ${_set}"
+        return 2
+    }
+    printf -v "$_ov" '%s' "$_list"
+    return 0
+}
 
 nftban_ddos_penalty_scan() {
     _nftban_ddos_classic_load_config
+    NFTBAN_DDOS_PENALTY_SCAN_STATE=""
+    NFTBAN_DDOS_PENALTY_SCAN_REASON=""
 
     local table_v4="${DDOS_NFT_TABLE_IPV4:-ip nftban}"
     local table_v6="${DDOS_NFT_TABLE_IPV6:-ip6 nftban}"
-    local syn_meter="${DDOS_CLASSIC_SYN_METER:-ddos_syn_flood}"
+    # v1.240: the ladder input (nft_fragment.sh _nft_fragment_ddos_penalty_input_sets).
+    local in_set="ddos_syn_offenders"
 
     # Penalty set names
     local set_10s="${DDOS_PENALTY_SET_LIMIT_10S:-ddos_limit_10s}"
@@ -1435,30 +1511,53 @@ nftban_ddos_penalty_scan() {
     local state_file="${state_dir}/ddos_penalty_strikes.json"
     mkdir -p "$state_dir" 2>/dev/null || true
 
+    # The strike state and every read below need jq.
+    if ! command -v jq &>/dev/null; then
+        NFTBAN_DDOS_PENALTY_SCAN_STATE="NOT_WORKING"
+        NFTBAN_DDOS_PENALTY_SCAN_REASON="jq is not installed; the ladder input cannot be read"
+        _nftban_ddos_classic_log "WARN" "Penalty scan NOT WORKING: ${NFTBAN_DDOS_PENALTY_SCAN_REASON}"
+        return 2
+    fi
+
     # Check if penalty sets exist (DDoS must be enabled)
-    if ! nft list set ${table_v4} ${set_10s} &>/dev/null; then
-        return 0  # Penalty ladder not deployed, nothing to do
-    fi
+    local _pl="" _prc=0
+    _nftban_ddos_penalty_read_set _pl "$table_v4" "$set_10s" || _prc=$?
+    case $_prc in
+        0) ;;
+        1)  NFTBAN_DDOS_PENALTY_SCAN_STATE="NOT_DEPLOYED"
+            NFTBAN_DDOS_PENALTY_SCAN_REASON="penalty ladder not deployed (${_NFTBAN_DDOS_PENALTY_READ_ERR})"
+            return 0 ;;
+        *)  NFTBAN_DDOS_PENALTY_SCAN_STATE="NOT_WORKING"
+            NFTBAN_DDOS_PENALTY_SCAN_REASON="${_NFTBAN_DDOS_PENALTY_READ_ERR}"
+            _nftban_ddos_classic_log "WARN" "Penalty scan NOT WORKING: ${NFTBAN_DDOS_PENALTY_SCAN_REASON}"
+            return 2 ;;
+    esac
 
-    # Extract IPs from SYN flood meter (these IPs triggered rate limiting)
-    # Meter entries look like: "1.2.3.4 limit rate 100/second burst 200 packets"
-    local offenders_v4 offenders_v6
-    # A meter that cannot be read is not a meter with no offenders. Both used
-    # to end in the same silent `return 0`, so a broken read looked exactly like
-    # a quiet network and strikes were simply never applied. The autoban POLICY
-    # is unchanged — an unreadable meter still applies no strikes, because
-    # striking on evidence we do not have would be worse — but the condition is
-    # now distinguishable and logged instead of silent.
-    local _m4 _m6 _meter_readable=true
-    _m4=$(nft list meter ${table_v4} ${syn_meter} 2>/dev/null) || _meter_readable=false
-    _m6=$(nft list meter ${table_v6} ${syn_meter}6 2>/dev/null) || _meter_readable=false
-    if [[ "$_meter_readable" != "true" ]]; then
-        _nftban_ddos_classic_log "WARN" "SYN meter unreadable — offender list NOT established; no strikes applied this cycle (this is not evidence of zero offenders)"
-        return 0
+    # The ladder input: sources over the SYN flood rate, both families.
+    # An input that cannot be read is not an input with no offenders: no strikes
+    # are applied (striking on evidence we do not have would be worse), and the
+    # scan says so through its return code instead of a log line nobody reads.
+    local offenders_v4="" offenders_v6="" _in4="" _in6="" _why=""
+    _nftban_ddos_penalty_read_set _in4 "$table_v4" "$in_set" || _why="${_NFTBAN_DDOS_PENALTY_READ_ERR}"
+    _nftban_ddos_penalty_read_set _in6 "$table_v6" "${in_set}6" \
+        || _why="${_why:+${_why}; }${_NFTBAN_DDOS_PENALTY_READ_ERR}"
+    if [[ -n "$_why" ]]; then
+        NFTBAN_DDOS_PENALTY_SCAN_STATE="NOT_WORKING"
+        NFTBAN_DDOS_PENALTY_SCAN_REASON="ladder input unreadable: ${_why}; no strikes applied (run: nftban ddos reload)"
+        _nftban_ddos_classic_log "WARN" "Penalty scan NOT WORKING: ${NFTBAN_DDOS_PENALTY_SCAN_REASON}"
+        return 2
     fi
-    offenders_v4=$(printf '%s' "$_m4" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | sort -u) || true
-    offenders_v6=$(printf '%s' "$_m6" | grep -oE '[0-9a-fA-F:]+:[0-9a-fA-F:]+' | grep -v '^::$' | sort -u) || true
+    local _a
+    while IFS= read -r _a; do
+        if [[ "$_a" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then offenders_v4+="${_a}"$'\n'; fi
+    done <<< "$_in4"
+    while IFS= read -r _a; do
+        if [[ "$_a" =~ ^[0-9a-fA-F:]+:[0-9a-fA-F:]*$ && "$_a" != "::" ]]; then offenders_v6+="${_a}"$'\n'; fi
+    done <<< "$_in6"
+    offenders_v4=$(printf '%s' "$offenders_v4" | sort -u)
+    offenders_v6=$(printf '%s' "$offenders_v6" | sort -u)
 
+    NFTBAN_DDOS_PENALTY_SCAN_STATE="OK"
     [[ -z "$offenders_v4" && -z "$offenders_v6" ]] && return 0
 
     # Read existing strikes (or start fresh)
@@ -1469,7 +1568,7 @@ nftban_ddos_penalty_scan() {
 
     local now
     now=$(date +%s)
-    local promoted=0
+    local promoted=0 not_written=0 last_write_err=""
 
     # Pass 1 — skip whitelisted IPs (whitelist_ipv4 in ip table, whitelist_ipv6
     # in ip6 table), keeping the offender order (IPv4 then IPv6, sorted).
@@ -1556,10 +1655,10 @@ nftban_ddos_penalty_scan() {
         # NFTBAN_EMERGENCY_MODE=1 (default 0) — so a down daemon cannot silently
         # stop DDoS escalation, while normal operation stays daemon-only.
         if [[ -n "$target_set" ]]; then
-            local _to_secs _added=0
+            local _to_secs _added=0 _ipc_err=""
             _to_secs=$(_nftban_ddos_timeout_to_seconds "$target_timeout")
             if declare -f nft_ipc_add_element >/dev/null 2>&1 \
-               && nft_ipc_add_element "${table_fam}" "${target_set}" "$ip" "${_to_secs}" 2>/dev/null; then
+               && _ipc_err=$(nft_ipc_add_element "${table_fam}" "${target_set}" "$ip" "${_to_secs}" 2>&1); then
                 _added=1
             elif [[ "${NFTBAN_EMERGENCY_MODE:-0}" == "1" ]] || ! declare -f nft_ipc_add_element >/dev/null 2>&1; then
                 # Emergency / IPC-unavailable fallback (gated): direct nft write.
@@ -1568,11 +1667,17 @@ nftban_ddos_penalty_scan() {
                     _nftban_ddos_classic_log "WARN" "Penalty via emergency direct-nft (daemon IPC unavailable): ${ip} → ${target_set}"
                 fi
             else
-                _nftban_ddos_classic_log "WARN" "Penalty skipped — daemon IPC unavailable, NFTBAN_EMERGENCY_MODE=0: ${ip} → ${target_set}"
+                # v1.240: name the daemon's answer (it was always reported as
+                # "IPC unavailable", also when the daemon refused the set).
+                _ipc_err="${_ipc_err//$'\n'/ }"
+                _nftban_ddos_classic_log "WARN" "Penalty skipped — daemon IPC refused or unavailable (${_ipc_err:0:160}), NFTBAN_EMERGENCY_MODE=0: ${ip} → ${target_set}"
             fi
             if [[ $_added -eq 1 ]]; then
                 _nftban_ddos_classic_log "INFO" "Penalty: ${ip} → ${target_set} (strikes=${current_strikes})"
                 promoted=$((promoted + 1))
+            else
+                not_written=$((not_written + 1))
+                if [[ -n "$_ipc_err" ]]; then last_write_err="${_ipc_err:0:160}"; fi
             fi
         fi
     done
@@ -1584,12 +1689,28 @@ nftban_ddos_penalty_scan() {
         'to_entries | map(select(.value.last_seen > $cutoff)) | from_entries') 2>/dev/null || true
 
     # Atomic write state file
-    local tmp_state
-    tmp_state=$(mktemp "${state_file}.XXXXXX") || return 0
-    echo "$strikes_json" > "$tmp_state" && mv -f "$tmp_state" "$state_file" || rm -f "$tmp_state"
+    local tmp_state _state_saved=0
+    if tmp_state=$(mktemp "${state_file}.XXXXXX"); then
+        if echo "$strikes_json" > "$tmp_state" && mv -f "$tmp_state" "$state_file"; then
+            _state_saved=1
+        else
+            rm -f "$tmp_state"
+        fi
+    fi
     chmod 0640 "$state_file" 2>/dev/null || true
 
     [[ $promoted -gt 0 ]] && _nftban_ddos_classic_log "INFO" "Penalty scan: ${promoted} IPs promoted"
+
+    # v1.240: a scan that could not write what it decided is not "OK".
+    if [[ $not_written -gt 0 || $_state_saved -eq 0 ]]; then
+        # shellcheck disable=SC2034  # read by the caller (cron/maintenance.sh)
+        NFTBAN_DDOS_PENALTY_SCAN_STATE="DEGRADED"
+        NFTBAN_DDOS_PENALTY_SCAN_REASON=""
+        [[ $not_written -gt 0 ]] && NFTBAN_DDOS_PENALTY_SCAN_REASON="${not_written} promotion(s) not written${last_write_err:+ (${last_write_err})}"
+        [[ $_state_saved -eq 0 ]] && NFTBAN_DDOS_PENALTY_SCAN_REASON="${NFTBAN_DDOS_PENALTY_SCAN_REASON:+${NFTBAN_DDOS_PENALTY_SCAN_REASON}; }strike state not saved to ${state_file}"
+        _nftban_ddos_classic_log "WARN" "Penalty scan DEGRADED: ${NFTBAN_DDOS_PENALTY_SCAN_REASON}"
+        return 1
+    fi
     return 0
 }
 

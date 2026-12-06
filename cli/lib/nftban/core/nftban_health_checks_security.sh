@@ -1429,6 +1429,55 @@ nftban_health_check_module_jump_placement() {
     return $status
 }
 
+# v1.240 (BUG-DDOS-PENALTY-SCAN-READS-NONEXISTENT-METER-NEVER-PENALISES): the
+# DDoS penalty ladder can be present (chain + sets + jump) and still never
+# penalise anyone: its input is the ddos_syn_offenders[6] set (sources over the
+# SYN flood rate) and its producer is the maintenance timer's penalty scan.
+# Until v1.240 the scan read a meter that did not exist and nothing reported it.
+# This check names the cause when either is missing. Not deployed -> DISABLED (5).
+nftban_health_check_ddos_penalty_ladder() {
+    local status=$HEALTH_OK issues=()
+    local chain="${DDOS_PENALTY_CHAIN:-ddos_penalty}"
+    local family sfx chain_rules deployed=0 _rc _err
+    for family in ip ip6; do
+        chain_rules=$(nft list chain "$family" nftban input 2>/dev/null) || continue
+        [[ "$chain_rules" == *"jump ${chain}"* ]] && deployed=1
+    done
+    if [[ $deployed -eq 0 ]]; then
+        # shellcheck disable=SC2034  # Used by render functions externally
+        NFTBAN_HEALTH_RESULTS["ddos_penalty_ladder"]=$HEALTH_DISABLED
+        return $HEALTH_DISABLED
+    fi
+
+    for family in ip ip6; do
+        sfx=""; [[ "$family" == "ip6" ]] && sfx="6"
+        _rc=0
+        _err=$(nft -j list set "$family" nftban "ddos_syn_offenders${sfx}" 2>&1 >/dev/null) || _rc=$?
+        if [[ $_rc -ne 0 ]]; then
+            _err="${_err//$'\n'/ }"
+            if [[ "$_err" == *"No such file or directory"* ]]; then
+                issues+=("penalty ladder: not working — input set ${family} nftban ddos_syn_offenders${sfx} is absent, no source can be penalised. Fix: nftban ddos reload")
+            else
+                issues+=("penalty ladder: not working — input set ${family} nftban ddos_syn_offenders${sfx} cannot be read (nft rc=${_rc}: ${_err:0:120})")
+            fi
+        fi
+    done
+    if command -v systemctl >/dev/null 2>&1 \
+       && ! systemctl is-active --quiet nftban-maintenance.timer 2>/dev/null; then
+        issues+=("penalty ladder: not working — nftban-maintenance.timer is not active, the penalty scan does not run")
+    fi
+
+    if [[ ${#issues[@]} -gt 0 ]]; then
+        status=$HEALTH_WARNING
+        # shellcheck disable=SC2034  # Used by render functions externally
+        NFTBAN_HEALTH_ISSUES["ddos_penalty_ladder"]="${issues[*]}"
+        NFTBAN_HEALTH_WARNINGS+=("DDoS ${issues[*]}")
+    fi
+    # shellcheck disable=SC2034  # Used by render functions externally
+    NFTBAN_HEALTH_RESULTS["ddos_penalty_ladder"]=$status
+    return $status
+}
+
 # v1.63.0: Validate anchor skeleton integrity.
 # Checks: all 7 NFTBAN_ANCHOR markers present exactly once per address family,
 # and anchor order matches the canonical phase model.
@@ -1713,3 +1762,4 @@ export -f nftban_health_check_portscan_placement nftban_health_check_module_jump
 export -f nftban_health_check_anchor_integrity nftban_health_check_kernel_parity
 export -f nftban_health_check_firewall_transition
 export -f nftban_health_check_limiter_capacity
+export -f nftban_health_check_ddos_penalty_ladder

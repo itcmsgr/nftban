@@ -29,14 +29,14 @@ cli/lib/nftban/cli/cmd_update.sh	7
 cli/lib/nftban/cli/cmd_whitelist.sh	8
 cli/lib/nftban/cli/cmd_zabbix.sh	4
 cli/lib/nftban/core/nftban_config_doctor.sh	3
-cli/lib/nftban/core/nftban_ddos_classic.sh	18
+cli/lib/nftban/core/nftban_ddos_classic.sh	16
 cli/lib/nftban/core/nftban_ddos_suricata.sh	3
 cli/lib/nftban/core/nftban_emulate.sh	3
 cli/lib/nftban/core/nftban_feeds.sh	2
 cli/lib/nftban/core/nftban_firewall_conflicts.sh	13
 cli/lib/nftban/core/nftban_geoban.sh	5
 cli/lib/nftban/core/nftban_health_checks_modules.sh	3
-cli/lib/nftban/core/nftban_health_checks_security.sh	16
+cli/lib/nftban/core/nftban_health_checks_security.sh	18
 cli/lib/nftban/core/nftban_health_fixes.sh	6
 cli/lib/nftban/core/nftban_ip_and_stats.sh	7
 cli/lib/nftban/core/nftban_login.sh	1
