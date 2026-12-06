@@ -1648,7 +1648,7 @@ _cmd_update_preflight() {
     }
 
     echo ""
-    echo "  UPDATE PREFLIGHT (9 checks)"
+    echo "  UPDATE PREFLIGHT (10 checks)"
     echo "  ────────────────────────────────────────────────────"
 
     # Load config (grep-based, not source)
@@ -1811,6 +1811,35 @@ _cmd_update_preflight() {
         fi
     else
         _pf_check "Circuit breaker clear" "PASS"
+    fi
+
+    # PF10: Memory pressure (v1.240 OPEN_ROLLOUT_MEMORY_PRESSURE_PREFLIGHT_SCOPE). The update
+    # unpacks a package and restarts the services; on a host without swap an OOM kill during
+    # that step is the risk. WARN only (never blocks); the threshold is the watchdog's own
+    # memory WARNING percentage (NFTBAN_WATCHDOG_MEM_WARNING, default 80).
+    local _mem_warn="${NFTBAN_WATCHDOG_MEM_WARNING:-80}" _mk _mv _mrest
+    local _mem_total=0 _mem_avail=-1 _swap_total=0
+    [[ "$_mem_warn" =~ ^[0-9]+$ ]] || _mem_warn=80
+    if [[ -r /proc/meminfo ]]; then
+        while IFS=': ' read -r _mk _mv _mrest; do
+            case "$_mk" in
+                MemTotal)     _mem_total="${_mv//[^0-9]/}" ;;
+                MemAvailable) _mem_avail="${_mv//[^0-9]/}" ;;
+                SwapTotal)    _swap_total="${_mv//[^0-9]/}" ;;
+            esac
+        done < /proc/meminfo
+    fi
+    if [[ ${_mem_total:-0} -gt 0 && ${_mem_avail:--1} -ge 0 ]]; then
+        local _mem_used_pct=$(( (_mem_total - _mem_avail) * 100 / _mem_total ))
+        local _swap_txt="swap $(( ${_swap_total:-0} / 1024 )) MiB"
+        [[ ${_swap_total:-0} -eq 0 ]] && _swap_txt="no swap"
+        if [[ $_mem_used_pct -ge $_mem_warn ]]; then
+            _pf_check "Memory ${_mem_used_pct}% used (>= ${_mem_warn}%), $(( _mem_avail / 1024 )) MiB available, ${_swap_txt}: the package step may be OOM-killed" "WARN"
+        else
+            _pf_check "Memory ${_mem_used_pct}% used, $(( _mem_avail / 1024 )) MiB available, ${_swap_txt}" "PASS"
+        fi
+    else
+        _pf_check "Memory: not measured (/proc/meminfo has no MemTotal/MemAvailable)" "WARN"
     fi
 
     # Summary
@@ -2127,7 +2156,7 @@ COMMANDS:
     history             Show update history (last 9 updates, --json supported)
     auto [ACTION]       Manage auto-update timer (enable|disable|status)
                         Requires --email for enable (mandatory notification)
-    preflight           Validate system readiness for auto-update (9 checks)
+    preflight           Validate system readiness for auto-update (10 checks)
     verify              Post-update health verification (6 checks)
     verify --expected V Verify and confirm VERSION matches V exactly
     auto-apply          Install from cached eligibility (self-validates)
@@ -2135,7 +2164,7 @@ COMMANDS:
 
 AUTOMATED UPDATE WORKFLOW:
     1. check --cache     Discover updates, write eligibility cache
-    2. preflight         Validate system readiness (9 checks)
+    2. preflight         Validate system readiness (10 checks)
     3. auto-apply        Install from cached eligibility
     4. verify            Confirm post-update health
 
