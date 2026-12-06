@@ -377,8 +377,32 @@ check_ip_or_port() {
 
         processing_path+=("→ Checking ${table_family} nftban input (priority 0)")
 
-        # Check whitelist first (highest priority in ruleset)
-        if nft get element "${table_family}" nftban "whitelist_${set_suffix}" "{ $value }" >/dev/null 2>&1; then
+        # v1.240 (srv4 CLI review F1): every ban-bearing set is checked. Before, only
+        # whitelist_* and blacklist_* were looked up ("all bans are in the unified blacklist",
+        # no longer true since v1.33 put manual/auto-detect bans in blacklist_manual_*), so a
+        # permanent loginmon ban printed "No match in sets / default policy", exactly like an
+        # address that is nowhere, and no unban was offered. A lookup that fails for any
+        # reason other than "absent" makes the result unavailable, never "not banned".
+        local -a _ck_ban_sets=("blacklist_manual_${set_suffix}" "blacklist_${set_suffix}")
+        [[ "$set_suffix" == "ipv4" ]] && _ck_ban_sets+=("campaign_prefix_ipv4")
+        local -a _ck_hits=()
+        local _ck_set _ck_rc _ck_err="" _ck_detail="" _ck_out _ck_unavail=0
+        _ck_member() {   # <set> -> 0 present (sets _ck_out), 1 absent, 2 unavailable (sets _ck_err)
+            local _e
+            if _ck_out=$(timeout 10 nft get element "${table_family}" nftban "$1" "{ $value }" 2>"${_ck_tmp}"); then
+                return 0
+            fi
+            _e=$(cat "${_ck_tmp}" 2>/dev/null)
+            # Absent element, a set this host does not have (e.g. campaign_prefix when BotScan
+            # campaigns are off), or a prefix against a hash set: the address is not in it.
+            [[ "$_e" == *"No such file or directory"* || "$_e" == *"flags interval"* ]] && return 1
+            _ck_err="${_e%%$'\n'*}"; _ck_err="${_ck_err:-nft get element failed}"
+            return 2
+        }
+        local _ck_tmp
+        _ck_tmp=$(mktemp) || { echo "ERROR: cannot create a temp file" >&2; return 1; }
+        _ck_rc=0; _ck_member "whitelist_${set_suffix}" || _ck_rc=$?
+        if (( _ck_rc == 0 )); then
             status="allowed"
             matched_table="${table_family} nftban"
             matched_chain="input"
@@ -386,23 +410,61 @@ check_ip_or_port() {
             verdict="accept"
             priority=0
             processing_path+=("  ✅ MATCHED: whitelist_${set_suffix} → ACCEPT (full access)")
-        # Check blacklist (permanent + temporary with timeout)
-        elif nft get element "${table_family}" nftban "blacklist_${set_suffix}" "{ $value }" >/dev/null 2>&1; then
+        elif (( _ck_rc == 2 )); then
+            _ck_unavail=1
+        else
+            for _ck_set in "${_ck_ban_sets[@]}"; do
+                _ck_rc=0; _ck_member "$_ck_set" || _ck_rc=$?
+                if (( _ck_rc == 0 )); then
+                    _ck_hits+=("$_ck_set")
+                    if [[ -z "$_ck_detail" ]]; then
+                        if [[ "$_ck_out" == *" expires "* ]]; then
+                            _ck_detail="timed, expires in $(sed -n 's/.* expires \([0-9a-z]*\).*/\1/p' <<< "$_ck_out" | sed -n '1p')"
+                        else
+                            _ck_detail="permanent"
+                        fi
+                    fi
+                elif (( _ck_rc == 2 )); then
+                    _ck_unavail=1; break
+                fi
+            done
+        fi
+        rm -f "$_ck_tmp"
+        unset -f _ck_member
+
+        if [[ "$status" == "allowed" ]]; then
+            :
+        elif (( _ck_unavail )); then
+            status="unknown"
+            matched_table="${table_family} nftban"
+            matched_chain="input"
+            verdict="unavailable"
+            matched_rule="ban status unavailable — ${_ck_err}"
+            processing_path+=("  ? Ban status unavailable — ${_ck_err}")
+        elif (( ${#_ck_hits[@]} > 0 )); then
             status="blocked"
             matched_table="${table_family} nftban"
             matched_chain="input"
-            matched_set="blacklist_${set_suffix}"
+            matched_set="${_ck_hits[0]}"
             verdict="drop"
             priority=0
-            processing_path+=("  ❌ MATCHED: blacklist_${set_suffix} → DROP")
+            for _ck_set in "${_ck_hits[@]}"; do
+                case "$_ck_set" in
+                    blacklist_manual_*) processing_path+=("  ❌ MATCHED: ${_ck_set} → DROP (manual/auto-detect ban, ${_ck_detail})") ;;
+                    campaign_prefix_*)  processing_path+=("  ❌ MATCHED: ${_ck_set} → DROP on HTTP/HTTPS ports only (BotScan campaign prefix)") ;;
+                    *)                  processing_path+=("  ❌ MATCHED: ${_ck_set} → DROP (feed/GeoBan set)") ;;
+                esac
+            done
         else
-            processing_path+=("  ⊘ No match in sets")
-            processing_path+=("  → Default policy: DROP")
-            status="blocked"
+            status="not_banned"
             matched_table="${table_family} nftban"
             matched_chain="input"
-            verdict="drop"
-            matched_rule="default policy"
+            verdict="default policy"
+            matched_rule="not in any ban set"
+            local _ck_list
+            _ck_list=$(IFS=','; echo "${_ck_ban_sets[*]}")
+            processing_path+=("  ⊘ Not in any ban set (read: whitelist_${set_suffix},${_ck_list})")
+            processing_path+=("  → New connections to service ports (tcp_ports_in/udp_ports_in) are accepted; other ports fall to the default drop policy")
         fi
 
     elif [[ "$value_type" == "port" ]]; then
@@ -459,14 +521,15 @@ check_ip_or_port() {
                 actions+=("remove_from_whitelist" "add_to_blacklist")
             fi
         elif [[ "$status" == "blocked" ]]; then
-            # v2.1: All bans are in unified blacklist_ipv4/ipv6 set
-            if [[ "$matched_set" == "blacklist_ipv4" || "$matched_set" == "blacklist_ipv6" ]]; then
-                actions+=("remove_from_blacklist" "add_to_whitelist")
-            else
-                # Unknown set - offer whitelist as fallback
-                actions+=("add_to_whitelist")
-            fi
-        else
+            # v1.240: manual/auto-detect bans live in blacklist_manual_* (v1.33 dual sets).
+            case "$matched_set" in
+                blacklist_ipv4|blacklist_ipv6|blacklist_manual_ipv4|blacklist_manual_ipv6)
+                    actions+=("remove_from_blacklist" "add_to_whitelist") ;;
+                *)
+                    # campaign_prefix (expires on its own) or an unknown set: whitelist only
+                    actions+=("add_to_whitelist") ;;
+            esac
+        elif [[ "$status" == "not_banned" ]]; then
             actions+=("add_to_whitelist" "add_to_blacklist")
         fi
     elif [[ "$value_type" == "port" ]]; then
@@ -507,7 +570,7 @@ check_ip_or_port() {
             --arg status "$status" \
             --argjson matched_rule "$matched_rule_json" \
             --argjson path "$(printf '%s\n' "${processing_path[@]}" | jq -R . | jq -s .)" \
-            --argjson actions "$(printf '%s\n' "${actions[@]}" | jq -R . | jq -s .)" \
+            --argjson actions "$(jq -cn '$ARGS.positional' --args "${actions[@]}")" \
             '{value: $value, type: $type, status: $status, matched_rule: $matched_rule, path: $path, actions: $actions}'
     else
         # Human-readable output
@@ -520,6 +583,10 @@ check_ip_or_port() {
             echo "Status: ✅ ALLOWED"
         elif [[ "$status" == "blocked" ]]; then
             echo "Status: ❌ BLOCKED"
+        elif [[ "$status" == "not_banned" ]]; then
+            echo "Status: NOT IN ANY BAN SET"
+        elif [[ "$value_type" == "ip" ]]; then
+            echo "Status: ❓ ${matched_rule:-ban status unavailable}"
         else
             echo "Status: ❓ UNKNOWN"
         fi
@@ -548,7 +615,18 @@ check_ip_or_port() {
             echo "Available Actions:"
             printf '  - %s\n' "${actions[@]}"
         fi
+        local _ck_a
+        for _ck_a in "${actions[@]}"; do
+            [[ "$_ck_a" == "remove_from_blacklist" ]] || continue
+            echo ""
+            echo "To lift the ban:  nftban unban $value"
+            echo "Ban details:      nftban search $value"
+            break
+        done
     fi
+    # v1.240: no kernel read, no verdict -> exit 3 (unavailable), as nftban search.
+    [[ "$status" == "unknown" && "$value_type" == "ip" ]] && return 3
+    return 0
 }
 
 # =============================================================================
