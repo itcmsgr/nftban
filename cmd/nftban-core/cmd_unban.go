@@ -66,7 +66,9 @@ func kernelBanSetHolds(ip string, isIPv4 bool) (string, bool, error) {
 	}
 	for _, set := range []string{"blacklist_manual_" + sfx, "blacklist_" + sfx} {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		out, err := exec.CommandContext(ctx, "nft", "get", "element", family, "nftban", set, "{ "+ip+" }").CombinedOutput() //#nosec G204 -- ip validated by netutil, set names are constants
+		args := []string{"get", "element", family, "nftban", set, "{ " + ip + " }"}
+		cmd := exec.CommandContext(ctx, "nft", args...) //#nosec G204 -- ip validated by netutil, set names are constants
+		out, err := cmd.CombinedOutput()
 		cancel()
 		if err == nil {
 			return set, true, nil
