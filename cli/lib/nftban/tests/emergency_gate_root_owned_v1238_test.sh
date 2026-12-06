@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-11-24"
-# meta:description="v1.238 (owner 2026-11-24; audit KERNEL_WRITER_AUDIT_d016f838 V3). nftban_ipc_check_or_emergency (cli/lib/nftban/lib/nft_ipc.sh) honours only /run/nftban-writers/.emergency_unlock in a root:root 0700 directory, as a regular root-owned file, decided from one lstat; the old /run/nftban marker is ignored. Runs the REAL function (and the REAL cmd_flush.sh _flush_check_daemon caller) with the two paths redirected into a sandbox and the daemon probe stubbed down. As any user: directory not root:root 0700 -> ignored, legacy marker ignored, absent -> refused. As root with a real nftban account (lab): role split in a root:root 0700 sandbox dir - nftban cannot create, symlink or replace the marker; root creates it (honoured) and removes it (refused again); a root-owned symlink marker and a non-0700 dir are ignored. Sandbox only; no firewall change."
+# meta:description="v1.238 (owner 2026-11-24; audit KERNEL_WRITER_AUDIT_d016f838 V3). nftban_ipc_check_or_emergency (cli/lib/nftban/lib/nft_ipc.sh) honours only /run/nftban-writers/.emergency_unlock in a root:root 0700 directory, as a regular root-owned file, decided from one lstat; the old /run/nftban marker is ignored. Runs the REAL function (and the REAL cmd_flush.sh _flush_check_daemon caller) with the two paths redirected into a sandbox and the daemon probe stubbed down. As any user: directory not root:root 0700 -> ignored, legacy marker ignored, absent -> refused. As root with a real nftban account (lab): role split in a root:root 0700 sandbox dir - nftban cannot create, symlink or replace the marker; root creates it (honoured) and removes it (refused again); a root-owned symlink marker and a non-0700 dir are ignored. v1.240: the fhs-spec 0710 root:nftban directory is honoured (nftban still cannot create the marker); 0750 root:nftban and 0710 root:root are ignored. Sandbox only; no firewall change."
 # meta:input="None (repo source read-only; temp dir)"
 # meta:output="Pass/fail assertions; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,stat,runuser"
@@ -104,6 +104,18 @@ else
     r=$(gate); [[ "$r" == "$REFUSED" ]] && ok "directory owned by nftban: ignored (even with a root marker)" || no "dir owner" "$r"
     chown root "$SB_DIR"
     r=$(gate); [[ "$r" == "$HONOURED" ]] && ok "control: restored root:root 0700 + root marker honoured" || no "control" "$r"
+    # v1.240 (fhs-spec): the directory is 0710 root:nftban (group search only). Still root-only for
+    # writes, so the gate honours it; any other group/mode pair stays ignored.
+    chgrp nftban "$SB_DIR"; chmod 0710 "$SB_DIR"
+    r=$(gate); [[ "$r" == "$HONOURED" ]] && ok "v1.240: 0710 root:nftban directory + root marker honoured" || no "0710 root:nftban" "$r"
+    rm -f "$SB_DIR/.emergency_unlock"
+    as_nftban touch "$SB_DIR/.emergency_unlock" && no "nftban created the marker in 0710" || ok "v1.240: nftban cannot create the marker in the 0710 root:nftban directory"
+    touch "$SB_DIR/.emergency_unlock"
+    chmod 0750 "$SB_DIR"
+    r=$(gate); [[ "$r" == "$REFUSED" ]] && ok "v1.240: 0750 root:nftban (group can list): ignored" || no "0750 root:nftban" "$r"
+    chmod 0710 "$SB_DIR"; chgrp root "$SB_DIR"
+    r=$(gate); [[ "$r" == "$REFUSED" ]] && ok "v1.240: 0710 with a group other than nftban: ignored" || no "0710 root:root" "$r"
+    chmod 0700 "$SB_DIR"
 fi
 
 echo ""

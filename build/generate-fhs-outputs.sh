@@ -206,6 +206,12 @@ EOF
     yq -r '.directories.runtime[] | select(.created_by == "tmpfiles") | "d \(.path) \(.mode) \(.owner) \(.group) -"' "$FHS_SPEC" >> "$TMPFILES_OUT"
     yq -r '.directories.runtime[] | select(.created_by == "tmpfiles" and (.tmpfiles_reconcile == "z" or .tmpfiles_reconcile == "Z")) | "\(.tmpfiles_reconcile) \(.path) \(.mode) \(.owner) \(.group) -"' "$FHS_SPEC" >> "$TMPFILES_OUT"
 
+    # v1.240: runtime FILES declared created_by: tmpfiles (file_permissions, exact names). `f`
+    # creates the file when absent and re-modes/re-owns an existing one, after its directory line.
+    echo "" >> "$TMPFILES_OUT"
+    echo "# Runtime files (root locks in /run/nftban-writers)" >> "$TMPFILES_OUT"
+    yq -r '.file_permissions[] | select(.created_by == "tmpfiles") | "f \(.path)/\(.pattern) \(.mode) \(.owner) \(.group) -"' "$FHS_SPEC" >> "$TMPFILES_OUT"
+
     print_status "Generated $TMPFILES_OUT"
 }
 
