@@ -205,7 +205,7 @@ health:
         target:
           type: enum
           required: false
-          values: [permissions, directories, services, config, all]
+          values: [permissions, directories, services, config, displaced, all]
           default: all
     summary:
       mutates: false

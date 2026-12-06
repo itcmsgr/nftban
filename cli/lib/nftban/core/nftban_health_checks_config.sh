@@ -142,46 +142,21 @@ nftban_health_check_config() {
     fi
 
     # P12-E01 + OPEN-STALE-CONFFILE-ARTIFACT-SEMANTIC-REENTRY (v1.240): package-manager
-    # leftovers (.rpmsave/.rpmorig/.dpkg-old) are NEVER loaded, because every loader globs
-    # *.conf. A displaced whitelist.d/blacklist.d 99-manual.conf leaves its entries
-    # unenforced, and nftables.conf.rpmsave holds an older release's ruleset that must not
-    # be restored by hand. Report only: no restore, no move (re-applying old entries is an
-    # operator decision). patterns.d/ is reported by BotScan (nftban_botscan_pattern_sidecars).
-    if [[ -d "${NFTBAN_CONFIG_DIR}" ]]; then
-        local _dp _dp_rel _dp_active _dp_ref _dp_note _dp_n
-        while IFS= read -r -d '' _dp; do
-            _dp_rel="${_dp#"${NFTBAN_CONFIG_DIR}"/}"
-            _dp_active="${_dp%.*}"
-            case "$_dp_rel" in
-                nftables.conf.*)
-                    _dp_note="older release ruleset; never restore it by hand, the live file is rendered from the shipped template"
-                    ;;
-                whitelist.d/*|blacklist.d/*)
-                    _dp_ref=/dev/null
-                    [[ -f "$_dp_active" ]] && _dp_ref="$_dp_active"
-                    # FILENAME==ARGV[1], not NR==FNR: an empty active list must still count.
-                    _dp_n=$(awk 'FILENAME == ARGV[1] { if (NF && $1 !~ /^#/) a[$1] = 1; next }
-                                 NF && $1 !~ /^#/ && !($1 in a) { n++ }
-                                 END { print n + 0 }' "$_dp_ref" "$_dp" 2>/dev/null) || _dp_n="?"
-                    _dp_note="${_dp_n} entries not in the active list"
-                    ;;
-                *)
-                    if [[ ! -f "$_dp_active" ]]; then
-                        _dp_note="active file absent"
-                    elif cmp -s "$_dp" "$_dp_active"; then
-                        _dp_note="same as the active file"
-                    else
-                        _dp_note="differs from the active file"
-                    fi
-                    ;;
-            esac
-            config_issues+=("Displaced file NOT loaded: ${_dp_rel} (${_dp_note}; review it, then delete it)")
+    # leftovers (.rpmsave/.rpmorig/.dpkg-old) are NEVER loaded (every loader globs *.conf).
+    # The shared check (lib/displaced_config.sh) reports each one; the repair paths (package
+    # scriptlets, maintenance autoheal, `nftban health fix displaced`) restore missing blacklist
+    # entries through `nftban ban` and archive the rest. Displaced whitelist entries are
+    # reported as needs-review and never restored automatically (owner 2026-12-06).
+    local _dp_lib="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/displaced_config.sh" _dp_line
+    # shellcheck source=/dev/null
+    if [[ -r "$_dp_lib" ]] && { declare -F nftban_displaced_config_check >/dev/null 2>&1 || source "$_dp_lib"; }; then
+        while IFS= read -r _dp_line; do
+            [[ -n "$_dp_line" ]] || continue
+            config_issues+=("Displaced file NOT loaded: ${_dp_line}")
             if [[ $status -lt $HEALTH_WARNING ]]; then
                 status=$HEALTH_WARNING
             fi
-        done < <(find "${NFTBAN_CONFIG_DIR}" -path "${NFTBAN_CONFIG_DIR}/patterns.d" -prune -o \
-                      -type f \( -name '*.rpmsave' -o -name '*.rpmorig' -o -name '*.dpkg-old' \) \
-                      -print0 2>/dev/null)
+        done < <(nftban_displaced_config_check report 2>/dev/null || true)
     fi
 
     # Check system.conf (UID/GID configuration)

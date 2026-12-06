@@ -302,6 +302,27 @@ nftban_health_cmd_json() {
 # COMMAND: fix
 # =============================================================================
 
+# v1.240 (P12-E01, owner 2026-12-06): repair displaced package-manager config through the
+# shared check (lib/displaced_config.sh, also run by the package scriptlets and the maintenance
+# autoheal): missing blacklist entries are re-banned through `nftban ban` (refusals logged, never
+# forced), other displaced copies are archived to /var/lib/nftban/backups/displaced, displaced
+# whitelist entries are only reported (needs review). --dry-run reports without changing anything.
+nftban_health_fix_displaced() {
+    local lib="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/displaced_config.sh" out rc=0 mode=heal
+    if ! declare -F nftban_displaced_config_check >/dev/null 2>&1; then
+        # shellcheck source=/dev/null
+        source "$lib" 2>/dev/null || { echo "  ⚠ $lib not found"; return 1; }
+    fi
+    [[ "${NFTBAN_FIX_DRY_RUN:-0}" == "1" ]] && mode=report
+    out=$(nftban_displaced_config_check "$mode") || rc=$?
+    if [[ -z "$out" ]]; then
+        echo "  ✓ No displaced package-manager config files"
+    else
+        printf '  %s\n' "${out//$'\n'/$'\n'  }"
+    fi
+    return "$rc"
+}
+
 nftban_health_cmd_fix() {
     # Auto-fix common issues
     # Args: $1 = what to fix (optional: permissions|directories|services|all)
@@ -364,7 +385,7 @@ nftban_health_cmd_fix() {
     # a repair never grants it to itself. File-level fixes (permissions, directories, config,
     # polkit) and --dry-run stay available.
     case "$what" in
-        services|nftables|daemon|memory|whitelist|all)
+        services|nftables|daemon|memory|whitelist|displaced|all)
             if [[ $dry_run -eq 0 ]]; then
                 if ! declare -F nftban_refuse_without_authority >/dev/null 2>&1; then
                     # shellcheck source=/dev/null
@@ -429,6 +450,10 @@ nftban_health_cmd_fix() {
             # Sync server IPs to whitelist (lockout prevention)
             echo "=== WHITELIST SYNC ==="
             nftban_health_fix_whitelist
+            ;;
+        displaced)
+            echo "=== DISPLACED PACKAGE-MANAGER CONFIG ==="
+            nftban_health_fix_displaced
             ;;
         all)
             # =================================================================
@@ -566,6 +591,7 @@ nftban_health_cmd_fix() {
             echo "[9/9] Fixing remaining components..."
             nftban_health_fix_polkit
             nftban_health_fix_daemon_memory
+            nftban_health_fix_displaced || true
             # Run inline auto-heal checks (from log analysis bugs)
             echo "Fixing detected issues (queue, locks, ipc)..."
             nftban_health_check_queue_processor 1 2>/dev/null || true
@@ -573,7 +599,7 @@ nftban_health_cmd_fix() {
             ;;
         *)
             echo "ERROR: Invalid fix target: $what" >&2
-            echo "Valid targets: permissions, directories, services, config, polkit, nftables, whitelist, daemon, all" >&2
+            echo "Valid targets: permissions, directories, services, config, polkit, nftables, whitelist, daemon, displaced, all" >&2
             return 1
             ;;
     esac
