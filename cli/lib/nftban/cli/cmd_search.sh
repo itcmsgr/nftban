@@ -245,17 +245,28 @@ _search_fmt_duration() {
     echo "$out"
 }
 
+# The rotation-set reader (nftban_banlog_history_cat) lives in lib/cmd_common.sh, which the
+# dispatcher loads; load it here too when this file is sourced on its own.
+if ! declare -F nftban_banlog_history_cat >/dev/null 2>&1; then
+    # shellcheck source=/usr/lib/nftban/lib/cmd_common.sh
+    source "${NFTBAN_LIB_DIR}/lib/cmd_common.sh" 2>/dev/null || true
+fi
+
 # _search_banlog_last <ip> -> "DATE TIME|TIMEOUT|SOURCE" of the last BANNED line for the
-# address that no later UNBANNED line cancels (bans.log.1 then bans.log), or empty.
+# address that no later UNBANNED line cancels, or empty. Reads the whole rotation set the host
+# has, oldest first: bans.log.N or bans.log-YYYYMMDD, compressed or not, then bans.log
+# (v1.240 BUG-SEARCH-MISSES-DATE-NAMED-ROTATED-BANS-LOG: only bans.log.1 + bans.log were read,
+# so a dateext host showed no ban older than the last rotation). grep -F keeps awk's input to
+# this address's lines.
 _search_banlog_last() {
-    local ip="$1" dir="${NFTBAN_LOG_DIR:-/var/log/nftban}" f
-    local -a files=()
-    for f in "$dir/bans.log.1" "$dir/bans.log"; do [[ -r "$f" ]] && files+=("$f"); done
-    (( ${#files[@]} > 0 )) || return 0
-    awk -F'|' -v ip="$ip" '
+    local ip="$1" dir="${NFTBAN_LOG_DIR:-/var/log/nftban}"
+    declare -F nftban_banlog_history_cat >/dev/null 2>&1 || return 0
+    nftban_banlog_history_cat "$dir/bans.log" \
+        | grep -aF -- "|${ip}|" \
+        | awk -F'|' -v ip="$ip" '
         $4 == ip && $6 == "BANNED"   { r = $1 " " $2 "|" ($9 == "" ? 0 : $9) "|" $3 }
         $4 == ip && $6 == "UNBANNED" { r = "" }
-        END { print r }' "${files[@]}" 2>/dev/null || true
+        END { print r }' 2>/dev/null || true
 }
 
 # _search_ban_window <ip> <family> <set>
@@ -332,7 +343,7 @@ _search_ban_window_lines() {
             if [[ -n "$banned_at" ]]; then
                 echo "    → Banned:  $(date -d "@$banned_at" '+%Y-%m-%d %H:%M:%S %Z')${src_txt}"
             else
-                echo "    → Banned:  unknown (no matching ban record in bans.log)"
+                echo "    → Banned:  unknown (no matching ban record in bans.log or its rotated copies)"
             fi
             echo "    → Expires: never (permanent)"
             ;;
