@@ -147,6 +147,44 @@ type feedsStatusReport struct {
 	AuthorityReason []string         `json:"authority_texts,omitempty"`
 	Worst           string           `json:"worst_state"`
 	Attention       []attentionItem  `json:"attention"`
+	// v1.240: removed feeds this host still selects or still has a snapshot of (ignored).
+	Removed []removedFeedView `json:"removed_from_catalogue,omitempty"`
+}
+
+// removedFeedView is a feed removed from the catalogue that this host still selects or still
+// has a snapshot of. Nothing is downloaded or loaded for it; the snapshot is not deleted here.
+type removedFeedView struct {
+	Feed      string `json:"feed"`
+	RemovedIn string `json:"removed_in"`
+	Selected  bool   `json:"selected"`
+	Snapshot  bool   `json:"snapshot_on_disk"`
+	Text      string `json:"text"`
+}
+
+// removedFeedViews lists the removed feeds that are selected or have a snapshot (d.Removed).
+func removedFeedViews(configDir string, d feeds.Decision) []removedFeedView {
+	sel := feeds.EnabledStatus(configDir)
+	var out []removedFeedView
+	for _, n := range feeds.RemovedNames() {
+		snap := false
+		for _, f := range d.Removed {
+			if strings.EqualFold(f, n) {
+				snap = true
+			}
+		}
+		if !sel[n] && !snap {
+			continue
+		}
+		rel := feeds.RemovedIn(n)
+		text := "removed from catalogue in " + rel + ": the selection is ignored; nothing is downloaded or loaded"
+		if snap {
+			text += "; its old snapshot is not loaded (remove it with: nftban feeds disable " + n + ")"
+		} else if sel[n] {
+			text += " (clear the selection with: nftban feeds disable " + n + ")"
+		}
+		out = append(out, removedFeedView{Feed: strings.ToLower(n), RemovedIn: rel, Selected: sel[n], Snapshot: snap, Text: text})
+	}
+	return out
 }
 
 func tp(t time.Time) *time.Time {
@@ -329,6 +367,7 @@ func buildFeedsStatus(configDir, dataDir string, master bool, configs []FeedConf
 		rep.Feeds = append(rep.Feeds, v)
 	}
 	rep.Attention = feedsAttention(rep)
+	rep.Removed = removedFeedViews(configDir, d)
 	return rep, nil
 }
 
@@ -545,6 +584,9 @@ func printFeedsStatus(rep feedsStatusReport, all bool) {
 	if shown == 0 {
 		fmt.Println("No enabled feeds (nftban feeds list; --all shows disabled feeds).")
 		fmt.Println()
+	}
+	for _, r := range rep.Removed {
+		fmt.Printf("%s — %s\n\n", strings.ToUpper(r.Feed), r.Text)
 	}
 	s := rep.LastFullSync
 	if u := s.Unsaved; u != nil {

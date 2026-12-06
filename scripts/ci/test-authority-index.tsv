@@ -196,6 +196,7 @@ feed_snapshot_boundary_v1238_test	cli/lib/nftban/tests/feed_snapshot_boundary_v1
 feeds_abuseipdb_guidance_v1239_test	cli/lib/nftban/tests/feeds_abuseipdb_guidance_v1239_test.sh	core	test	feeds	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 feeds_abuseipdb_menu_v1238_test	cli/lib/nftban/tests/feeds_abuseipdb_menu_v1238_test.sh	core	test	feeds	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 feeds_authority_test	cli/lib/nftban/tests/feeds_authority_test.sh	feeds	test	feed-enablement-authority	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
+feeds_removed_catalogue_v1240_test	cli/lib/nftban/tests/feeds_removed_catalogue_v1240_test.sh	cli	test	feeds	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 feeds_retired_catalogue_v1240_test	cli/lib/nftban/tests/feeds_retired_catalogue_v1240_test.sh	cli	test	feeds	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 feeds_retired_upstream_v1240_test	cli/lib/nftban/tests/feeds_retired_upstream_v1240_test.sh	cli	test	feeds	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 feeds_select_strict_e2e_v152_test	cli/lib/nftban/tests/feeds_select_strict_e2e_v152_test.sh	feeds	test	feeds	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
