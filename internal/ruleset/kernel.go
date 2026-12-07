@@ -17,12 +17,25 @@ package ruleset
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
 	"time"
 )
+
+// SetReadTimeout bounds one `nft -j list set|chain` read (v1.240,
+// BUG-FEEDS-SYNC-HANGS-READING-LARGE-LIVE-SET-NO-TIMEOUT). The lab 2026-12-06 saw a full sync
+// wait 6-9.5 min, until the daemon was restarted, on the read of a ~705,000-element set whose nft
+// process was throttled at the unit's MemoryHigh; every later sync queued behind it. A read
+// that does not finish in time is an error, so the caller fails clearly instead of hanging.
+// A variable so tests can shorten it.
+var SetReadTimeout = 60 * time.Second
+
+// readWaitDelay stops Output from waiting on the pipes of an nft process killed at the deadline.
+const readWaitDelay = 5 * time.Second
 
 // NftSetReader reads sets with `nft -j list set <family> nftban <set>`. A set or table
 // that does not exist is an empty result, not an error.
@@ -34,13 +47,19 @@ func NftSetReader(family, set string) ([]Element, error) {
 // NftSetReaderPresent is NftSetReader that also says whether the set exists (an empty set
 // and an absent set are different answers for a caller that must prove enforcement).
 func NftSetReaderPresent(family, set string) ([]Element, bool, error) {
-	cmd := exec.Command("nft", "-j", "list", "set", family, "nftban", set) // #nosec G204 -- fixed table, constant set names
+	ctx, cancel := context.WithTimeout(context.Background(), SetReadTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "nft", "-j", "list", "set", family, "nftban", set) // #nosec G204 -- fixed table, constant set names
+	cmd.WaitDelay = readWaitDelay
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
 		if strings.Contains(stderr.String(), "No such file or directory") {
 			return nil, false, nil
+		}
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, false, fmt.Errorf("nft list set %s nftban %s: timed out after %s (set too large or nft throttled)", family, set, SetReadTimeout)
 		}
 		return nil, false, fmt.Errorf("nft list set %s nftban %s: %v: %s", family, set, err, strings.TrimSpace(stderr.String()))
 	}
@@ -52,11 +71,17 @@ func NftSetReaderPresent(family, set string) ([]Element, bool, error) {
 // (`nft -j list chain <family> nftban <chain>`: rules only, no set elements are printed).
 // An absent chain or table is false, not an error.
 func NftChainDropsFromSet(family, chain, set string) (bool, error) {
-	cmd := exec.Command("nft", "-j", "list", "chain", family, "nftban", chain) // #nosec G204 -- fixed table, constant chain/set names
+	ctx, cancel := context.WithTimeout(context.Background(), SetReadTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "nft", "-j", "list", "chain", family, "nftban", chain) // #nosec G204 -- fixed table, constant chain/set names
+	cmd.WaitDelay = readWaitDelay
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return false, fmt.Errorf("nft list chain %s nftban %s: timed out after %s", family, chain, SetReadTimeout)
+		}
 		if strings.Contains(stderr.String(), "No such file or directory") {
 			return false, nil
 		}

@@ -181,13 +181,13 @@ _build_legacy_dynamic() {
             (.modules.active // 0),
             (.modules.failed // 0),
             # module_status (17-24)
-            (.module_status.suricata // 0),
+            (if .module_status.suricata == null then "null" else .module_status.suricata end),
             (.module_status.login // 0),
-            (.module_status.portscan // 0),
-            (.module_status.ddos // 0),
-            (.module_status.feeds // 0),
-            (.module_status.geoban // 0),
-            (.module_status.watchdog // 0),
+            (if .module_status.portscan == null then "null" else .module_status.portscan end),
+            (if .module_status.ddos == null then "null" else .module_status.ddos end),
+            (if .module_status.feeds == null then "null" else .module_status.feeds end),
+            (if .module_status.geoban == null then "null" else .module_status.geoban end),
+            (if .module_status.watchdog == null then "null" else .module_status.watchdog end),
             (.module_status.botguard // 0),
             # eventbus (25-32). v1.239 (B14 G2): no ddos_detected / portscan_detected —
             # nothing publishes those event types, so they were always 0 (false zero).
@@ -238,7 +238,11 @@ _build_legacy_dynamic() {
             (.server.nftban_version // "unknown"),
             # feed_health (61-62)
             (.feed_health.sync_errors_total // 0),
-            (.feed_health.stale_count // 0)
+            (.feed_health.stale_count // 0),
+            # v1.240 X5 (63-65): sources the breakdown left out
+            (.bans_by_source.botscan // 0),
+            (.bans_by_source.botguard // 0),
+            (if .bans_by_source.persistent == null then "null" else .bans_by_source.persistent end)
         ] | @tsv
     ' 2>/dev/null) || {
         log_error "Legacy JSON compat: jq extraction failed"
@@ -263,6 +267,7 @@ _build_legacy_dynamic() {
     local k_ct_entries k_ct_max k_ct_util k_sn_drops k_sn_rate
     local s_version
     local fh_errors fh_stale
+    local bd_botscan bd_botguard bd_persistent_src
 
     # shellcheck disable=SC2034  # All variables used in heredoc JSON template below
     IFS=$'\t' read -r \
@@ -283,6 +288,7 @@ _build_legacy_dynamic() {
         k_ct_entries k_ct_max k_ct_util k_sn_drops k_sn_rate \
         s_version \
         fh_errors fh_stale \
+        bd_botscan bd_botguard bd_persistent_src \
         <<< "$extracted"
 
     # --- Gap filling: fields not in stats.json ---
@@ -348,7 +354,11 @@ _build_legacy_dynamic() {
     local ipc_requests=0 ipc_latency=0 ipc_errors=0
     local wd_status_val=0 wd_mode="unknown" wd_cpu=0 wd_mem=0 wd_io=0
     local daemon_mode_val="unknown" server_region="unknown"
-    if [[ -f "$daemon_stats_file" ]]; then
+    # v1.240 X8 (BUG-EXPORTER-COUNTERS-WRONG-SOURCES-X1-X11): these keys were read from
+    # /run/nftban/stats.json, which has no writer, so throughput.bans_total was 0 while the
+    # daemon's stats collector (internal/stats, current.json) said 24. Same keys, real writer.
+    local daemon_current_file="${NFTBAN_DATA_DIR:-/var/lib/nftban}/stats/current.json"
+    if [[ -f "$daemon_current_file" ]]; then
         local wd_data
         wd_data=$(jq -r '
             [
@@ -364,7 +374,7 @@ _build_legacy_dynamic() {
                 (.watchdog.io_score // 0),
                 (.daemon.mode // "unknown"), (.server.region // "unknown")
             ] | @tsv
-        ' "$daemon_stats_file" 2>/dev/null || echo "")
+        ' "$daemon_current_file" 2>/dev/null || echo "")
         if [[ -n "$wd_data" ]]; then
             IFS=$'\t' read -r \
                 rt_goroutines rt_heap_mb rt_alloc_mb rt_sys_mb rt_gc_cycles rt_gc_pause_ms \
@@ -414,13 +424,26 @@ _build_legacy_dynamic() {
     feed_health_json=$(_build_legacy_feed_health)
 
     # Ban details: escalations, persistent, recidivist (not in stats.json)
-    # v1.150 (LOG-05): escalations_total is NOT TRACKED. The previous source,
-    # ${NFTBAN_LOG_DIR}/escalations.log, has no writer anywhere in the codebase,
-    # so the metric was always 0 (and falsely implied a real source). Report a
-    # truthful, hard-coded 0 rather than reading a phantom log file.
-    local bd_escalations=0 bd_persistent=0 bd_recidivist=0
-    local permanent_file="${NFTBAN_CONFIG_DIR:-/etc/nftban}/permanent.list"
-    [[ -f "$permanent_file" ]] && { bd_persistent=$(grep -cE "^[0-9]" "$permanent_file" 2>/dev/null) || bd_persistent=0; }
+    # v1.240 X2/X3 (BUG-EXPORTER-COUNTERS-WRONG-SOURCES-X1-X11):
+    #   persistent_offenders_total read /etc/nftban/permanent.list, which nothing writes (always 0).
+    #     Now: addresses in blacklist.d/30-persistent-offenders.conf, the file escalation writes
+    #     (persistence.PersistBan, "IP  # reason" lines).
+    #   escalations_total: v1.240 (BUG-EXPORTER-ESCALATIONS-TOTAL-COUNTS-REFUSED-PROMOTIONS) = the
+    #     successful escalations, i.e. bans.log BANNED rows with source "persistent" (#1655 writes one
+    #     only on success) -- the same value as bans_by_source.persistent, taken from it. It counted
+    #     persistent-offenders.log lines, which are written BEFORE the ban and so include refused /
+    #     exempt promotions. Unknown -> null.
+    # A missing offenders file = nothing escalated yet (0); a file that exists but cannot be read = null.
+    local bd_escalations=null bd_persistent=null bd_recidivist=0
+    local offenders_conf="${NFTBAN_CONFIG_DIR:-/etc/nftban}/blacklist.d/30-persistent-offenders.conf"
+    if [[ ! -e "$offenders_conf" ]]; then
+        bd_persistent=0
+    elif [[ -r "$offenders_conf" ]]; then
+        bd_persistent=$(grep -cE '^[[:space:]]*[0-9A-Fa-f][0-9A-Fa-f.:/]*([[:space:]]|$)' "$offenders_conf" 2>/dev/null) || bd_persistent=0
+    fi
+    bd_escalations="${bd_persistent_src:-null}"
+    [[ "$bd_persistent" =~ ^[0-9]+$ ]] || bd_persistent=null
+    [[ "$bd_escalations" =~ ^[0-9]+$ ]] || bd_escalations=null
     local bans_log="${NFTBAN_LOG_DIR:-/var/log/nftban}/bans.log"
     [[ -f "$bans_log" ]] && { bd_recidivist=$(awk -F'|' '{print $3}' "$bans_log" 2>/dev/null | sort | uniq -d | wc -l) || bd_recidivist=0; }
 
@@ -440,7 +463,33 @@ _build_legacy_dynamic() {
     # Set elements: the same per-set counts the Prometheus loop uses (were literal 0 here;
     # v1.239.0 RC R1: blacklist_ipv4 0 vs 624 in the kernel). Unknown → null, never 0.
     local nft_rules=null nft_rules_nftban=null nft_pkt_v4=0 nft_pkt_v6=0
-    local se_bl4=null se_bl6=null se_wl4=null se_wl6=null
+    local se_bl4=null se_bl6=null se_wl4=null se_wl6=null se_bm4=null se_bm6=null
+    # v1.240 X1: packets dropped by the blacklist rules. The rules count into NAMED counters
+    # (`counter name "input_blacklist_manual_drop"` / `"input_blacklist_drop"`, both families,
+    # chain `input` in ip and ip6 nftban); summing inline rule counters gave 0, and chain
+    # `input6` does not exist. Any counter that cannot be read -> null, never 0.
+    _compat_named_counter_packets() { # $1=family; prints the sum or "null"
+        local fam="$1" c n sum=0
+        for c in input_blacklist_manual_drop input_blacklist_drop; do
+            n=$(nft -j list counter "$fam" nftban "$c" 2>/dev/null \
+                | jq -r '[.nftables[]?.counter?.packets // empty] | if length == 1 then .[0] else empty end' 2>/dev/null) || n=""
+            [[ "$n" =~ ^[0-9]+$ ]] || { printf 'null'; return 0; }
+            sum=$((sum + n))
+        done
+        printf '%s' "$sum"
+    }
+    # v1.240 X4: permanent bans = elements WITHOUT a timeout in blacklist_manual_ipv4/_ipv6 (module,
+    # operator and escalation bans). stats.json .blacklist.*.permanent also counted every untimed
+    # element of the interval sets, i.e. every feed entry (srv4: 17834 vs nftban_permanent_bans_total
+    # 196). Interval-set CIDRs from blacklist.d are not counted here (they share the set with feeds).
+    _compat_untimed_elements() { # $1=family $2=set; prints the count or "null"
+        local n
+        n=$(nft -j list set "$1" nftban "$2" 2>/dev/null \
+            | jq -r '[.nftables[]?.set? | select(. != null)] | if length == 1 then
+                         [.[0].elem[]? | select((type == "object" and (.elem? | type) == "object" and (.elem.timeout? != null)) | not)] | length
+                     else empty end' 2>/dev/null) || n=""
+        [[ "$n" =~ ^[0-9]+$ ]] && printf '%s' "$n" || printf 'null'
+    }
     _compat_set_count() {
         local s="$1" fam="ip" n=""
         [[ "$s" == *_ipv6 ]] && fam="ip6"
@@ -461,8 +510,20 @@ _build_legacy_dynamic() {
         fi
         se_bl4=$(_compat_set_count blacklist_ipv4); se_bl6=$(_compat_set_count blacklist_ipv6)
         se_wl4=$(_compat_set_count whitelist_ipv4); se_wl6=$(_compat_set_count whitelist_ipv6)
-        nft_pkt_v4=$(nft -j list chain ${NFTBAN_TABLE_IPV4:-ip\ nftban} input 2>/dev/null | jq -r '[.nftables[]?.rule?.expr[]? | select(.counter) | .counter.packets] | add // 0' 2>/dev/null || echo "0")
-        nft_pkt_v6=$(nft -j list chain ${NFTBAN_TABLE_IPV6:-ip6\ nftban} input6 2>/dev/null | jq -r '[.nftables[]?.rule?.expr[]? | select(.counter) | .counter.packets] | add // 0' 2>/dev/null || echo "0")
+        # v1.240 X9: every module ban lives in the manual sets; they were missing here.
+        se_bm4=$(_compat_set_count blacklist_manual_ipv4); se_bm6=$(_compat_set_count blacklist_manual_ipv6)
+        nft_pkt_v4=$(_compat_named_counter_packets ip)
+        nft_pkt_v6=$(_compat_named_counter_packets ip6)
+        local _p4 _p6
+        _p4=$(_compat_untimed_elements ip blacklist_manual_ipv4)
+        _p6=$(_compat_untimed_elements ip6 blacklist_manual_ipv6)
+        if [[ "$_p4" =~ ^[0-9]+$ && "$_p6" =~ ^[0-9]+$ ]]; then
+            b_permanent=$((_p4 + _p6))
+        else
+            b_permanent=null
+        fi
+    else
+        b_permanent=null
     fi
     # A missing chain gives jq empty input: it prints nothing with rc 0, and the template
     # below wrote `"packets_blocked_ipv4": ,` — invalid dynamic.json/combined.json.
@@ -540,7 +601,9 @@ _build_legacy_dynamic() {
       "blacklist_ipv4": ${se_bl4},
       "blacklist_ipv6": ${se_bl6},
       "whitelist_ipv4": ${se_wl4},
-      "whitelist_ipv6": ${se_wl6}
+      "whitelist_ipv6": ${se_wl6},
+      "blacklist_manual_ipv4": ${se_bm4},
+      "blacklist_manual_ipv6": ${se_bm6}
     },
     "commands_total": ${nftp_commands:-0}
   },
@@ -552,6 +615,9 @@ _build_legacy_dynamic() {
       "portscan": ${bd_portscan:-0},
       "ddos": ${bd_ddos:-0},
       "suricata": ${bd_suricata:-0},
+      "botscan": ${bd_botscan:-0},
+      "botguard": ${bd_botguard:-0},
+      "persistent": ${bd_persistent_src:-null},
       "geoban": 0
     },
     "escalations_total": $bd_escalations,
@@ -736,58 +802,45 @@ EOF
 # =============================================================================
 # FEED HEALTH SECTION BUILDER
 # =============================================================================
-# Rebuilds per-feed detail from feed state files (not in stats.json)
+# v1.240 X6 (BUG-EXPORTER-COUNTERS-WRONG-SOURCES-X1-X11): this read ${NFTBAN_CONFIG_DIR}/feeds/*.conf
+# and <data>/feeds/<name>.state, which the feeds engine does not write, so it reported
+# total_feeds 0 / active 0 / last_sync 0 while the same document said feeds.enabled 3 and three
+# feeds were enforced. It now reads the feeds authority, `nftban-core feeds status --json` (what
+# `nftban feeds status` prints):
+#   total_feeds    feeds with enabled=true
+#   active_feeds   enabled feeds with enforcement "enforced"
+#   stale_feeds    enabled feeds in state stale / expired / missing
+#   last_sync_timestamp  newest last_success_at of an enabled feed (epoch; 0 = never)
+#   feeds.<name>   {active, last_sync, ips_loaded (entries, null when not recorded), errors
+#                  (consecutive_failures)}
+# The authority unavailable or unparseable -> every count is null (unknown is never 0).
 # Returns JSON fragment for embedding in dynamic.json
 # =============================================================================
 _build_legacy_feed_health() {
-    local total=0 active=0 stale=0 errors=0 last_sync=0
-    local feeds_json=""
-    local now
-    now=$(date +%s)
-    local stale_threshold=$((24 * 3600))
-
-    local config_dir="${NFTBAN_CONFIG_DIR:-/etc/nftban}"
-    local data_dir="${NFTBAN_DATA_DIR:-/var/lib/nftban}"
-
-    for conf in "${config_dir}/feeds"/*.conf; do
-        [[ -f "$conf" ]] || continue
-        local feed_name
-        feed_name=$(basename "$conf" .conf)
-        ((total++)) || true
-
-        local state_file="${data_dir}/feeds/${feed_name}.state"
-        local feed_sync=0 feed_ips=0
-        if [[ -f "$state_file" ]]; then
-            local state_values
-            state_values=$(jq -r '[(.last_sync // 0), (.ips_loaded // 0)] | @tsv' "$state_file" 2>/dev/null || echo "0	0")
-            IFS=$'\t' read -r feed_sync feed_ips <<< "$state_values"
-        fi
-
-        [[ "$feed_sync" -gt "$last_sync" ]] && last_sync="$feed_sync"
-
-        local feed_active=0
-        local feed_age=$((now - feed_sync))
-        if [[ "$feed_sync" -gt 0 ]] && [[ "$feed_age" -lt "$stale_threshold" ]]; then
-            feed_active=1
-            ((active++)) || true
-        elif [[ "$feed_sync" -gt 0 ]]; then
-            ((stale++)) || true
-        fi
-
-        [[ -n "$feeds_json" ]] && feeds_json+=","
-        feeds_json+="\"$feed_name\": {\"active\": $feed_active, \"last_sync\": $feed_sync, \"ips_loaded\": $feed_ips, \"errors\": 0}"
-    done
-
-    cat <<EOF
-"feed_health": {
-    "total_feeds": $total,
-    "active_feeds": $active,
-    "stale_feeds": $stale,
-    "sync_errors_24h": $errors,
-    "last_sync_timestamp": $last_sync,
-    "feeds": {${feeds_json}}
-  }
-EOF
+    local core="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core" raw="" frag=""
+    if [[ -x "$core" ]]; then
+        raw=$(timeout 15 "$core" feeds status --json 2>/dev/null) || raw=""
+    fi
+    if [[ -n "$raw" ]]; then
+        frag=$(jq -c '
+            def epoch: if . == null then 0 else (sub("\\.[0-9]+"; "") | fromdateiso8601? // 0) end;
+            if (.feeds | type) != "array" then empty else
+            [.feeds[] | select(.enabled == true)] as $e
+            | {total_feeds: ($e | length),
+               active_feeds: ([$e[] | select(.enforcement == "enforced")] | length),
+               stale_feeds: ([$e[] | select(.state == "stale" or .state == "expired" or .state == "missing")] | length),
+               sync_errors_24h: ([$e[] | select((.consecutive_failures // 0) > 0)] | length),
+               last_sync_timestamp: ([$e[] | .last_success_at | epoch] | max // 0),
+               feeds: ([$e[] | {key: .feed, value: {active: (if .enforcement == "enforced" then 1 else 0 end),
+                                                     last_sync: (.last_success_at | epoch),
+                                                     ips_loaded: (.entries // null),
+                                                     errors: (.consecutive_failures // 0)}}] | from_entries)}
+            end' <<<"$raw" 2>/dev/null) || frag=""
+    fi
+    if [[ -z "$frag" ]]; then
+        frag='{"total_feeds":null,"active_feeds":null,"stale_feeds":null,"sync_errors_24h":null,"last_sync_timestamp":null,"feeds":{}}'
+    fi
+    printf '"feed_health": %s\n' "$frag"
 }
 
 # =============================================================================

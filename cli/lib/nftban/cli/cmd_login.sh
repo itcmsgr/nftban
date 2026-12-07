@@ -1016,7 +1016,6 @@ nftban_login_cmd_stats() {
     # File-log section (preserved from pre-v1.116 behavior).
     local log_file="$NFTBAN_LOGIN_ALERT_LOG"
     local total_events=0
-    local success_events=0
     local failed_events=0
     local today_events=0
     local today
@@ -1025,14 +1024,16 @@ nftban_login_cmd_stats() {
     if [[ -f "$log_file" ]]; then
         total_events=$(wc -l < "$log_file" 2>/dev/null)
         total_events=${total_events:-0}
-        success_events=$(grep -c "SUCCESS" "$log_file" 2>/dev/null) || success_events=0
         failed_events=$(grep -c "FAILED" "$log_file" 2>/dev/null) || failed_events=0
         today_events=$(grep -c "\[$today" "$log_file" 2>/dev/null) || today_events=0
     fi
 
     echo "Today's logged events (file: $log_file):"
     echo "  Total:                $total_events"
-    echo "  Successful:           $success_events"
+    # v1.240 (BUG-LOGIN-STATS-SUCCESSFUL-READS-RETIRED-LOGIN-ALERT-LOG): successful logins were counted
+    # from login_alert.log, written only by the shell login monitor, which has had no unit since
+    # v1.55.0. A 0 there was not a measurement.
+    echo "  Successful:           Not recorded by NFTBan"
     echo "  Failed:               $failed_events"
     echo "  Today:                $today_events"
     echo ""
@@ -1052,18 +1053,18 @@ _nftban_login_cmd_stats_json() {
     if [[ "$json_mode" == "true" ]] && declare -f json_output >/dev/null 2>&1; then
         local log_file="$NFTBAN_LOGIN_ALERT_LOG"
         local total_events=0
-        local success_events=0
         local failed_events=0
         local today_events=0
         local today
         today=$(date '+%Y-%m-%d')
         local service_running="false"
+        # v1.240 (BUG-LOGIN-STATS-SUCCESSFUL-READS-RETIRED-LOGIN-ALERT-LOG): success = null + reason.
+        local success_reason="not recorded by NFTBan: the shell login monitor that wrote login_alert.log has had no unit since v1.55.0"
         local service_uptime=""
 
         if [[ -f "$log_file" ]]; then
             total_events=$(wc -l < "$log_file" 2>/dev/null)
             total_events=${total_events:-0}
-            success_events=$(grep -c "SUCCESS" "$log_file" 2>/dev/null) || success_events=0
             failed_events=$(grep -c "FAILED" "$log_file" 2>/dev/null) || failed_events=0
             today_events=$(grep -c "\[$today" "$log_file" 2>/dev/null) || today_events=0
         fi
@@ -1087,7 +1088,7 @@ _nftban_login_cmd_stats_json() {
             if [[ -n "$module_extra" ]]; then
                 data=$(jq -n \
                     --arg total "$total_events" \
-                    --arg success "$success_events" \
+                    --arg success_reason "$success_reason" \
                     --arg failed "$failed_events" \
                     --arg today "$today_events" \
                     --arg running "$service_running" \
@@ -1096,7 +1097,8 @@ _nftban_login_cmd_stats_json() {
                     '{
                         events: {
                             total: ($total | tonumber),
-                            success: ($success | tonumber),
+                            success: null,
+                            success_reason: $success_reason,
                             failed: ($failed | tonumber),
                             today: ($today | tonumber)
                         },
@@ -1109,7 +1111,7 @@ _nftban_login_cmd_stats_json() {
             else
                 data=$(jq -n \
                     --arg total "$total_events" \
-                    --arg success "$success_events" \
+                    --arg success_reason "$success_reason" \
                     --arg failed "$failed_events" \
                     --arg today "$today_events" \
                     --arg running "$service_running" \
@@ -1117,7 +1119,8 @@ _nftban_login_cmd_stats_json() {
                     '{
                         events: {
                             total: ($total | tonumber),
-                            success: ($success | tonumber),
+                            success: null,
+                            success_reason: $success_reason,
                             failed: ($failed | tonumber),
                             today: ($today | tonumber)
                         },
@@ -1128,7 +1131,7 @@ _nftban_login_cmd_stats_json() {
                     }')
             fi
         else
-            data="{\"total\":$total_events,\"success\":$success_events,\"failed\":$failed_events,\"today\":$today_events,\"service_running\":$service_running}"
+            data="{\"total\":$total_events,\"success\":null,\"failed\":$failed_events,\"today\":$today_events,\"service_running\":$service_running}"
         fi
 
         json_output "true" "$data"
@@ -1539,11 +1542,16 @@ COMMANDS:
     restart             Restart login monitoring service
     logs [N]            Show last N lines of logs (default: 50)
     test                Send a test alert email
+                        (legacy shell monitor — not started by any service)
     run                 Run the legacy shell login monitor in the foreground
+                        (legacy shell monitor — not started by any service)
     alert-mode [MODE]   Show email delivery mode or set realtime, digest or both
+                        (legacy shell monitor — not started by any service)
     mode [MODE]         Old name of alert-mode (email delivery only).
+                        (legacy shell monitor — not started by any service)
                         For LoginMon detection and bans, see: nftban login status
     digest [ACTION]     Manage daily digest (status|send|clear)
+                        (legacy shell monitor — not started by any service)
     config [--json]     Show login monitoring configuration
     install [TARGET]    Install/provision login monitoring
     help                Show this help message

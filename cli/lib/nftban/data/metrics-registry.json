@@ -1634,16 +1634,38 @@
       "unit": "count",
       "category": "blocks",
       "source": "shell_prometheus",
-      "description": "Total bans by detection source (all time)",
+      "description": "Bans by detection source: BANNED rows of the live bans.log (since its last rotation), by the source label family (botscan-404 -> botscan). persistent (v1.240) = BANNED rows with source persistent, written by a successful escalation. History, not the current kernel content (see nftban_active_bans_by_source).",
       "labels": {
         "source": {
           "type": "enum",
-          "values": ["login", "portscan", "ddos", "manual", "feeds", "suricata"],
-          "description": "Ban source/detection module"
+          "values": ["login", "portscan", "ddos", "manual", "feeds", "suricata", "botscan", "botguard", "persistent"],
+          "description": "Ban source/detection module (botscan, botguard, persistent added in v1.240)"
         }
       },
-      "cardinality": 6,
+      "cardinality": 9,
       "added_version": "1.4.0",
+      "phase": 1
+    },
+    "nftban_active_bans_by_source": {
+      "type": "gauge",
+      "unit": "count",
+      "category": "blocks",
+      "source": "shell_prometheus",
+      "description": "Current kernel entries by ban source: elements of blacklist_manual_ipv4/6 and blacklist_ipv4/6 now, each attributed to one source: listed in blacklist.d/30-persistent-offenders.conf -> persistent; else the newest BANNED row for the element in the live bans.log -> its label family (unrecognised operator labels -> manual); else listed in another blacklist.d file -> manual; else interval-set element -> feeds; else unknown. Every source is emitted for a family whose sets were read (0 is a measured 0); a family whose sets could not be read has no samples. Not from the daemon source index (module and CLI bans record no provenance there). Added v1.240; emitted by the extended collection group.",
+      "labels": {
+        "source": {
+          "type": "enum",
+          "values": ["login", "portscan", "ddos", "botscan", "botguard", "suricata", "persistent", "manual", "feeds", "unknown"],
+          "description": "Ban source of the kernel element"
+        },
+        "family": {
+          "type": "enum",
+          "values": ["ipv4", "ipv6"],
+          "description": "Address family of the set"
+        }
+      },
+      "cardinality": 20,
+      "added_version": "1.240.0",
       "phase": 1
     },
     "nftban_bans_by_source_24h": {
@@ -1858,7 +1880,7 @@
       "unit": "count",
       "category": "feeds",
       "source": "shell_prometheus",
-      "description": "Total IPs loaded from all feeds (IPv4 + IPv6)",
+      "description": "Lines in the parsed feed files under /var/lib/nftban/feeds (*.txt, *.list), IPv4 + IPv6. File lines, not kernel set elements.",
       "labels": {},
       "added_version": "1.4.0",
       "phase": 1
@@ -1868,7 +1890,7 @@
       "unit": "count",
       "category": "feeds",
       "source": "shell_prometheus",
-      "description": "Total IPv4 addresses loaded from all feeds",
+      "description": "IPv4 lines in the parsed feed files under /var/lib/nftban/feeds. File lines, not kernel set elements.",
       "labels": {},
       "added_version": "1.4.0",
       "phase": 1
@@ -1878,7 +1900,7 @@
       "unit": "count",
       "category": "feeds",
       "source": "shell_prometheus",
-      "description": "Total IPv6 addresses loaded from all feeds",
+      "description": "IPv6 lines in the parsed feed files under /var/lib/nftban/feeds. File lines, not kernel set elements.",
       "labels": {},
       "added_version": "1.4.0",
       "phase": 1
@@ -1958,7 +1980,7 @@
       "unit": "count",
       "category": "modules",
       "source": "shell_prometheus",
-      "description": "Feeds module status (1=active, 0=disabled, -1=failed)",
+      "description": "Feeds module status from nftban-core feeds status --json (v1.240): 1 = master on and at least one enabled feed enforced; 0 = master off, no feed enabled, or waiting for the first sync; -1 = feeds enabled, none enforced, at least one failing/expired/missing. Sample dropped when the feeds status cannot be read.",
       "labels": {},
       "added_version": "1.4.0",
       "phase": 1
@@ -2788,7 +2810,7 @@
       "unit": "boolean",
       "category": "watchdog",
       "source": "go_nftban",
-      "description": "1 if protection is fully active, 0 if degraded or disabled",
+      "description": "1 if the daemon's MEMORY protection has triggered (resource pressure; feeds/geoban may then be skipped), 0 otherwise. Not the firewall protection state: 0 is the normal value. Go HELP: '1 if memory protection triggered, 0 otherwise'.",
       "labels": {},
       "added_version": "1.12.0"
     },

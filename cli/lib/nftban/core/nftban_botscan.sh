@@ -3329,6 +3329,31 @@ nftban_botscan_duration_truth() {
 }
 
 # Status
+# nftban_botscan_pattern_counts -> "<enabled> <total> <shipped_files> <operator_files>"
+# v1.240 (CLI audit 2026-12-06): THE pattern count for `botscan status` and `botscan stats`.
+# Effective state as the loader sees it: shipped + operator files, records parsed by
+# _botscan_parse_record ('|'-bearing patterns peeled from both ends), an operator record does
+# not re-count a shipped name, override.local (NAME|true|false) decides enabled. `stats` split
+# each line on '|' and read field 7 without override.local, so with the same config it said
+# 119/154 enabled where status said 139/154.
+nftban_botscan_pattern_counts() {
+    local total=0 enabled=0 n_shipped=0 n_oper=0 _src _cat pattern_file _bs_line
+    local -A _ov=() _owner=()
+    _botscan_read_overrides _ov
+    while IFS=$'\t' read -r _src _cat pattern_file; do
+        [[ -r "$pattern_file" ]] || continue
+        [[ "$_src" == shipped ]] && n_shipped=$((n_shipped + 1)) || n_oper=$((n_oper + 1))
+        while IFS= read -r _bs_line || [[ -n "$_bs_line" ]]; do
+            _botscan_parse_record "$_bs_line" 2>/dev/null || continue
+            [[ "$_src" == "operator" && "${_owner[$_BSREC_name]:-}" == "shipped" ]] && continue
+            _owner["$_BSREC_name"]="$_src"
+            total=$((total + 1))
+            [[ "${_ov[$_BSREC_name]:-$_BSREC_enabled}" == "true" ]] && enabled=$((enabled + 1))
+        done < "$pattern_file"
+    done < <(nftban_botscan_pattern_files)
+    printf '%s %s %s %s\n' "$enabled" "$total" "$n_shipped" "$n_oper"
+}
+
 nftban_botscan_status() {
     nftban_botscan_load_config
 
@@ -3345,21 +3370,8 @@ nftban_botscan_status() {
     echo ""
 
     # Count patterns (v1.234.0: shipped + operator, EFFECTIVE state, as the loader sees them)
-    local total=0 enabled=0 n_shipped=0 n_oper=0 _src _cat pattern_file
-    local -A _ov=() _owner=()
-    _botscan_read_overrides _ov
-    while IFS=$'\t' read -r _src _cat pattern_file; do
-        [[ -r "$pattern_file" ]] || continue
-        [[ "$_src" == shipped ]] && n_shipped=$((n_shipped + 1)) || n_oper=$((n_oper + 1))
-        local _bs_line
-        while IFS= read -r _bs_line || [[ -n "$_bs_line" ]]; do
-            _botscan_parse_record "$_bs_line" 2>/dev/null || continue
-            [[ "$_src" == "operator" && "${_owner[$_BSREC_name]:-}" == "shipped" ]] && continue
-            _owner["$_BSREC_name"]="$_src"
-            total=$((total + 1))
-            [[ "${_ov[$_BSREC_name]:-$_BSREC_enabled}" == "true" ]] && enabled=$((enabled + 1))
-        done < "$pattern_file"
-    done < <(nftban_botscan_pattern_files)
+    local total=0 enabled=0 n_shipped=0 n_oper=0
+    IFS=" " read -r enabled total n_shipped n_oper < <(nftban_botscan_pattern_counts)
 
     echo "Patterns:       $enabled enabled / $total total (${n_shipped} shipped file(s), ${n_oper} operator file(s))"
     local -a _st=() _all=()
@@ -3430,8 +3442,16 @@ nftban_botscan_status() {
             echo "Log source:     ${verdict} (valid:${_NFTBAN_HTTP_COUNT_VALID} never-observed:${_NFTBAN_HTTP_COUNT_NEVER} invalid:${_NFTBAN_HTTP_COUNT_INVALID} unreadable:${_NFTBAN_HTTP_READ_COUNT_UNREADABLE} of ${_NFTBAN_HTTP_READ_COUNT_TOTAL} as ${svc})"
             case "$verdict" in
                 DEGRADED)
-                    echo "                BOTSCAN_READ_AUTHORITY open: access logs discovered but unreadable by the"
-                    echo "                service account — install/enable nftban-botscan-collector.service (read-authority)." ;;
+                    # v1.240 (OBS-BOTSCAN-FIRST-CYCLE-HTTPD-LOG-DIR-0700-UNREADABLE): before the
+                    # collector's first run there is no spool status yet; say so plainly instead of
+                    # telling the operator to install a collector that is installed and scheduled.
+                    if [[ ! -e "${BOTSCAN_SPOOL_STATUS_FILE:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/spool.status}" ]]; then
+                        echo "                Waiting for the first collector run (nftban-botscan-collector.service reads"
+                        echo "                these logs for ${svc}; each scan starts it first)."
+                    else
+                        echo "                BOTSCAN_READ_AUTHORITY open: access logs discovered but unreadable by the"
+                        echo "                service account — install/enable nftban-botscan-collector.service (read-authority)."
+                    fi ;;
                 INVALID_SOURCE)
                     echo "                Bound file(s) are NOT HTTP access logs (FTP/offset/byte-count/state files) —"
                     echo "                BotScan is not scanning web traffic. Set BOTSCAN_LOG_PATHS to the real access-log glob(s)." ;;

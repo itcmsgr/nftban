@@ -609,9 +609,17 @@ _flush_feeds() {
     echo "Removing feed IPs from blacklist..."
 
     # IPv4 deletion
+    # v1.240 (PERF-CMD-FLUSH-CIDR-LIST-JOIN-QUADRATIC): the list was built as
+    # "${cidrs[*]}" then ${list// /, }. "${arr[*]}" joins with the FIRST CHARACTER
+    # OF IFS, and cmd_init (strict.sh) sets IFS=$'\n\t', so the CIDRs were joined
+    # with NEWLINES, the space substitution matched nothing, and nft rejected the
+    # file ("expecting comma or '}'") whenever a feed held more than one entry of
+    # a family. Under a default IFS the substitution made one match per CIDR over
+    # the whole string (quadratic). printf joins with ", " under any IFS, in one pass.
     if [[ ${#cidrs_v4[@]} -gt 0 ]]; then
-        local cidr_list="${cidrs_v4[*]}"
-        cidr_list="${cidr_list// /, }"
+        local cidr_list
+        printf -v cidr_list '%s, ' "${cidrs_v4[@]}"
+        cidr_list="${cidr_list%, }"
 
         # v1.19.0: Use mktemp instead of PID-based temp files (R16)
         local tmp_file
@@ -628,8 +636,9 @@ _flush_feeds() {
 
     # IPv6 deletion
     if [[ ${#cidrs_v6[@]} -gt 0 ]]; then
-        local cidr_list="${cidrs_v6[*]}"
-        cidr_list="${cidr_list// /, }"
+        local cidr_list
+        printf -v cidr_list '%s, ' "${cidrs_v6[@]}"
+        cidr_list="${cidr_list%, }"
 
         # v1.19.0: Use mktemp instead of PID-based temp files (R16)
         local tmp_file

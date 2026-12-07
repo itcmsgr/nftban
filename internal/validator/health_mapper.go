@@ -146,9 +146,13 @@ func mapBlacklist(b *BlacklistHealth) *BlacklistJSON {
 
 // mapConsistency returns the consistency block from real evaluation.
 // v1.82: replaces the v1.81 stub with actual cross-source verification.
+//
+// v1.240 (CLI audit 2026-12-06): an empty value means the consistency check never ran
+// (Validate returns early when the kernel ruleset cannot be read), so it is "unknown",
+// not "ok". `nftban health` printed "Overall: DOWN ... Consistency: ok" when nft was absent.
 func mapConsistency(consistencyOverall string) ConsistencyJSON {
 	if consistencyOverall == "" {
-		consistencyOverall = "ok"
+		consistencyOverall = "unknown"
 	}
 	return ConsistencyJSON{
 		KernelVsValidator: consistencyOverall,

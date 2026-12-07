@@ -1142,7 +1142,9 @@ feeds:
       description: "Enable all feeds in a category"
       aliases: [enable-cat]
       arguments:
-        category: {type: string, required: true, description: "Category name"}
+        category: {type: string, required: true, description: "Category name (see: nftban feeds list)"}
+      examples:
+        - "nftban feeds enable-category anonymity"
     update:
       mutates: true
       description: "Update feed data"
@@ -1286,6 +1288,8 @@ rbl:
           mutates: true
           requires_root: true
           description: "Remove IP from watchlist"
+          examples:
+            - "nftban rbl watchlist remove 198.51.100.5"
         check:
           mutates: false
           description: "Check watched IPs against RBLs"
@@ -1497,6 +1501,8 @@ geoban:
           type: string
           required: true
           description: "ISO country codes"
+      examples:
+        - "nftban geoban unwhitelist US"
     list:
       mutates: false
       description: "List active country blocks"
@@ -2019,6 +2025,8 @@ port:
       syntax: "nftban port allow-panel <panel>"
       arguments:
         panel: {type: enum, values: [directadmin], required: true, description: "Panel name"}
+      examples:
+        - "nftban port allow-panel directadmin"
       notes:
         - "Automatically whitelists all ports required by the control panel"
         - "See 'nftban panel' command for more panel options"
@@ -2026,6 +2034,9 @@ port:
       mutates: true
       description: "Per-IP per-port access control using nft concat sets (v1.41.0)"
       syntax: "nftban port allow <action> <port> from <ip> [--proto tcp|udp] [--timeout 1h] [--comment text]"
+      examples:
+        - "nftban port allow add 22 from 192.0.2.10 --timeout 1h"
+        - "nftban port allow list"
       notes:
         - "Uses nft concat sets (ipv4_addr . inet_service) for IP+port access"
         - "Rules apply AFTER blacklist — banned IPs are always dropped"
@@ -2043,10 +2054,14 @@ port:
             --proto: {type: enum, values: [tcp, udp], default: tcp, description: "Protocol"}
             --timeout: {type: string, default: "0", description: "Timeout duration (e.g., 1h, 30m, 7d). 0 = permanent"}
             --comment: {type: string, description: "Optional comment"}
+          examples:
+            - "nftban port allow add 22 from 192.0.2.10 --timeout 1h"
         remove:
           mutates: true
           description: "Revoke per-IP port access"
           syntax: "nftban port allow remove <port> from <ip> [--proto tcp|udp]"
+          examples:
+            - "nftban port allow remove 22 from 192.0.2.10"
         list:
           mutates: false
           description: "List all per-IP port access rules"
@@ -2057,6 +2072,8 @@ port:
           mutates: true
           description: "Remove all per-IP port access rules"
           syntax: "nftban port allow flush [--yes]"
+          examples:
+            - "nftban port allow flush"
     egress:
       mutates: conditional
       description: "Outbound port policy audit and enforcement"
@@ -2092,6 +2109,9 @@ port:
           mutates: true
           description: "Enable restrictive outbound policy (policy drop)"
           syntax: "nftban port egress enforce"
+          examples:
+            - "nftban port egress audit 24    # review unknown outbound ports first"
+            - "nftban port egress enforce     # asks you to type ENFORCE"
           notes:
             - "Requires confirmation - type 'ENFORCE' to proceed"
             - "Only allowed ports will work after enforcement"
@@ -2412,6 +2432,8 @@ report:
           mutates: true
           description: "Disable a scheduled report timer"
           syntax: "nftban report schedule disable <period>"
+          examples:
+            - "nftban report schedule disable daily"
         status:
           mutates: false
           description: "Show timer status"
@@ -2557,9 +2579,11 @@ metrics:
     # Status
     - "nftban metrics status"
     - "nftban metrics pipeline --json"
-    # Enterprise key
-    - "nftban metrics enterprise-key set"
-    - "nftban metrics enterprise-key status"
+  # v1.240 (CLI audit 2026-12-06): `enterprise-key` and `set-backend` are not listed: the
+  # dispatcher (cli/cmd_metrics.sh nftban_cmd_metrics) has no such verbs ("Unknown command").
+  # VictoriaMetrics Enterprise key handling was retired in dd18c478 (v1.6.0) and its module
+  # lib/nftban_vm_enterprise.sh deleted in b5ae7bc2 (#808); set-backend was the pre-v1.6
+  # backend switch removed with it.
   # ==========================================================================
   # SUBCOMMANDS
   # ==========================================================================
@@ -2576,19 +2600,6 @@ metrics:
     pipeline:
       mutates: false
       description: "Validate metrics pipeline health"
-    set-backend:
-      mutates: true
-      deprecated: true
-      description: "DEPRECATED: Use enable with --agent/--storage"
-    enterprise-key:
-      mutates: conditional
-      description: "Manage VictoriaMetrics Enterprise trial keys"
-      subcommands:
-        set: {mutates: true, description: "Set enterprise trial key"}
-        remove: {mutates: true, description: "Remove enterprise key"}
-        status: {mutates: false, description: "Show enterprise key status"}
-        validate: {mutates: false, description: "Validate key permissions"}
-        fix-permissions: {mutates: true, description: "Fix key permissions"}
 
 # =============================================================================
 # ZABBIX EXPORTER (v1.3.0+)
@@ -2628,6 +2639,8 @@ zabbix:
         --tls: {type: bool, description: "Enable TLS encryption"}
         --psk: {type: bool, description: "Use PSK authentication"}
         --non-interactive: {type: bool, description: "Non-interactive mode"}
+      examples:
+        - "nftban zabbix setup --server zabbix.example.com --hostname myserver"
     status:
       mutates: false
       description: "Show Zabbix exporter status and target health"
@@ -2699,21 +2712,29 @@ zabbix:
               type: string
               default: "all"
               description: "Metrics filter"
+          examples:
+            - "nftban zabbix targets add backup --server zabbix-dr.example.com"
         enable:
           mutates: true
           description: "Enable a target"
           arguments:
             name: {type: string, required: true, description: "Target name"}
+          examples:
+            - "nftban zabbix targets enable backup"
         disable:
           mutates: true
           description: "Disable a target"
           arguments:
             name: {type: string, required: true, description: "Target name"}
+          examples:
+            - "nftban zabbix targets disable backup"
         remove:
           mutates: true
           description: "Remove a target"
           arguments:
             name: {type: string, required: true, description: "Target name"}
+          examples:
+            - "nftban zabbix targets remove backup"
     config:
       mutates: conditional
       description: "Show/modify Zabbix configuration"
@@ -2730,11 +2751,13 @@ zabbix:
             key:
               type: string
               required: true
-              description: "Configuration key"
+              description: "Configuration key (NFTBAN_ZABBIX_ is added when missing)"
             value:
               type: string
               required: true
               description: "Configuration value"
+          examples:
+            - "nftban zabbix config set PORT 10051"
         enable:
           mutates: true
           description: "Enable Zabbix integration"

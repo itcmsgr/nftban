@@ -604,6 +604,14 @@ nftban_health_cmd_truth() {
     nftband_state=$(echo "$output" | jq -r '.service_state.nftband' 2>/dev/null)
     local consistency
     consistency=$(echo "$output" | jq -r '.consistency.kernel_vs_validator' 2>/dev/null)
+    # v1.240 (CLI audit 2026-12-06): the validator stops before the daemon check when it
+    # cannot read the kernel ruleset, so service_state.nftband is empty and the Daemon line
+    # was blank. Say it was not measured and why (the first critical finding).
+    if [[ -z "$nftband_state" || "$nftband_state" == "null" ]]; then
+        local _dm_cause
+        _dm_cause=$(echo "$output" | jq -r '[.findings[]? | select(.severity == "critical") | .message][0] // empty' 2>/dev/null) || _dm_cause=""
+        nftband_state="unavailable — not checked: ${_dm_cause:-the validator did not report the daemon state}"
+    fi
 
     echo ""
     echo "NFTBan Health — Four-Axis Truth Table"
@@ -732,6 +740,9 @@ nftban_health_cmd_truth() {
             case "$state" in
                 loaded) state="available"; entries="a recent snapshot is on disk (< 7 days); kernel loading not checked here (nftban feeds status)" ;;
                 stale)  entries="no enabled feed has a snapshot newer than 7 days (nftban feeds status)" ;;
+                # v1.240: the daemon's last full-sync record for the feed sets
+                refused) entries="last sync refused: over the feed limit (total 500,000 or the resource-profile cap); previous IPv4+IPv6 lists still active (nftban feeds status)" ;;
+                partial) entries="last sync did not apply the feed sets in full; previous lists still active (nftban feeds status)" ;;
             esac
         fi
         # v1.240 (BUG-GEOBAN-HEALTH-FOLLOWS-GEOIP-DB-NOT-COUNTRY-FILES): the geoban state comes

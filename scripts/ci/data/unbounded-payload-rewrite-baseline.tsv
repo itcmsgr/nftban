@@ -4,13 +4,11 @@
 # Do not add rows to make a new site pass: fix the site.
 # Regenerate: scripts/ci/check-unbounded-payload-rewrite.sh --print-baseline
 # file	function	var	form	origin	count
-cli/lib/nftban/cli/cmd_botguard.sh	_botguard_set_contains_ip	body	trim	NFT_DUMP_TEXT	1
 cli/lib/nftban/cli/cmd_firewall.sh	_fw_count_dump_elems	blob	subst	NFT_DUMP_TEXT	2
 cli/lib/nftban/cli/cmd_firewall.sh	_fw_count_dump_elems	blob	trim	NFT_DUMP_TEXT	1
 cli/lib/nftban/cli/cmd_firewall.sh	_fw_restore_timed_set	blob	subst	NFT_DUMP_TEXT	1
 cli/lib/nftban/cli/cmd_health_analysis.sh	nftban_health_cmd_conflicts	live_tables	ws-test	NFT_BOUNDED	1
 cli/lib/nftban/cli/cmd_nftables.sh	_nftban_nftables_json	out	ws-test	NFT_ARGS	1
 cli/lib/nftban/core/nftban_ip_and_stats.sh	get_live_ruleset	output	subst	NFT_DUMP	1
-cli/lib/nftban/lib/nft_probe.sh	nftban_nft_probe_set	_out	ws-test	NFT_DUMP	1
 cli/lib/nftban/lib/nft_probe.sh	nftban_nft_probe_table	_out	ws-test	NFT_BOUNDED	1
 cli/lib/nftban/lib/nftban_forward.sh	nftban_forward_status	out	trim	NFT_DUMP	1

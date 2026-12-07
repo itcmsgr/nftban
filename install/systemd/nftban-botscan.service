@@ -17,7 +17,7 @@
 # meta:inventory.binaries=""
 # meta:inventory.env_vars=""
 # meta:inventory.config_files=""
-# meta:inventory.systemd_units="nftban-botscan.timer"
+# meta:inventory.systemd_units="nftban-botscan.timer,nftban-botscan-collector.service"
 # meta:inventory.network=""
 # meta:inventory.privileges="none"
 # =============================================================================
@@ -31,6 +31,15 @@ ConditionPathExists=!/var/lib/nftban/state/commit-confirm.rollback-failed
 Description=NFTBan Bot Scanner Processor (Clock 3)
 Documentation=man:nftban(8)
 After=network.target nftables.service
+# v1.240 (OBS-BOTSCAN-FIRST-CYCLE-HTTPD-LOG-DIR-0700-UNREADABLE): the access logs the
+# scanner cannot read itself (EL /var/log/httpd is 0700) reach it only through the
+# collector spool. Each scan pulls in one collector run and starts after it, so the
+# first cycle after install or after a new log appears scans a fresh spool instead of
+# reporting "Log source DEGRADED unreadable". Wants= (not Requires=): a failed or
+# absent collector never blocks the scan; the collector unit already orders itself
+# Before= this unit.
+Wants=nftban-botscan-collector.service
+After=nftban-botscan-collector.service
 # Alert on failure (uses template unit)
 OnFailure=nftban-alert@%n.service
 
