@@ -1468,6 +1468,18 @@ nftban_health_check_ddos_penalty_ladder() {
        && ! systemctl is-active --quiet nftban-maintenance.timer 2>/dev/null; then
         issues+=("penalty ladder: not working — nftban-maintenance.timer is not active, the penalty scan does not run")
     fi
+    # v1.240 (owner 2026-12-07): a full input set no longer records NEW flooding
+    # sources (traffic is not affected). Reduced coverage, not an outage.
+    local _s _n
+    if command -v jq >/dev/null 2>&1; then
+        for _s in "ip ddos_syn_rate" "ip ddos_syn_offenders" "ip6 ddos_syn_rate6" "ip6 ddos_syn_offenders6"; do
+            _n=$(nft -j list set "${_s%% *}" nftban "${_s##* }" 2>/dev/null \
+                 | jq '[.nftables[]? | select(type == "object" and has("set")) | .set.elem[]?] | length' 2>/dev/null) || _n=""
+            if [[ "$_n" =~ ^[0-9]+$ ]] && (( _n * 100 >= 65535 * 95 )); then
+                issues+=("penalty ladder input coverage: REDUCED — ${_s} ${_n}/65535, new flooding sources are not recorded until entries expire (traffic is not affected)")
+            fi
+        done
+    fi
 
     if [[ ${#issues[@]} -gt 0 ]]; then
         status=$HEALTH_WARNING

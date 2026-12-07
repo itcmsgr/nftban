@@ -132,9 +132,15 @@ fi
 # =============================================================================
 # scenario dir: in4 / in6 = addresses in the input sets (one per line);
 # mode = normal | absent | unreadable | noladder | ipcrefuse.
+# clock = fake epoch (advanced by STEP seconds, default 300 = the maintenance
+# cadence, before each scan). refresh (optional) = the epoch at which the kernel
+# last refreshed the input entries (one exceedance episode); without it every
+# entry was refreshed 1 s before the scan (a flood still going on). noexpiry
+# (optional) = nft reports no expiry for the elements.
 run_scan() {
-    local sc="$1"
+    local sc="$1" c
     mkdir -p "$sc/state" "$sc/log"; : >> "$sc/ipc.log"
+    c=$(cat "$sc/clock" 2>/dev/null || echo 1800000000); echo $((c + ${STEP:-300})) > "$sc/clock"
     bash -c '
         set -Eeuo pipefail
         IFS=$'"'"'\n\t'"'"'
@@ -146,9 +152,19 @@ run_scan() {
         # shellcheck source=/dev/null
         source "$3"
         mode=$(cat "$sc/mode")
+        _clock=$(cat "$sc/clock")
+        date() { if [[ "${1:-}" == "+%s" ]]; then echo "$_clock"; else command date "$@"; fi; }
+        _exp=299
+        if [[ -f "$sc/refresh" ]]; then _exp=$(( 300 - (_clock - $(cat "$sc/refresh")) )); fi
         _js() {
-            { cat "$1" 2>/dev/null || true; } \
-              | jq -R -s -c "split(\"\n\") | map(select(length > 0)) | {nftables: [{metainfo: {}}, {set: {name: \"x\", elem: map({elem: {val: ., expires: 299}})}}]}"
+            if [[ -f "$sc/noexpiry" ]]; then
+                { cat "$1" 2>/dev/null || true; } \
+                  | jq -R -s -c "split(\"\n\") | map(select(length > 0)) | {nftables: [{metainfo: {}}, {set: {name: \"x\", elem: .}}]}"
+                return 0
+            fi
+            # An entry whose timeout ran out is gone from the kernel set.
+            { if (( _exp > 0 )); then cat "$1" 2>/dev/null || true; fi; } \
+              | jq -R -s -c --argjson e "$_exp" "split(\"\n\") | map(select(length > 0)) | {nftables: [{metainfo: {}}, {set: {name: \"x\", timeout: 300, elem: map({elem: {val: ., expires: \$e}})}}]}"
         }
         nft() {
             local a; printf -v a "%s " "$@"; a="${a% }"
@@ -198,6 +214,46 @@ n10=$(grep -cF "|ddos_limit_10s|203.0.113.66|" "$SC/ipc.log" || true)
 [[ "$n10" -eq 3 ]] && ok "L3 tier 1 from strike 3 (threshold 3): 3 adds at strikes 3-5" || no "L3 tier-1 adds" "$n10"
 grep -q UNEXPECTED "$SC/ipc.log" && no "L4 unexpected nft call" "$(grep UNEXPECTED "$SC/ipc.log" | sed -n 1p)" \
                                  || ok "L4 the scan made no nft call outside the ladder's read set"
+
+echo ""
+echo "--- (E) one exceedance episode = one strike, however often its entry is re-read (owner 2026-12-07) ---"
+# Threshold 1 so every strike is visible as a promotion. One exceedance at T0;
+# the entry stays in the kernel set for its 5 min timeout and four scans 60 s
+# apart read it. It must be struck ONCE (limit_10s), never climb to limit_5m.
+SC="$WORK/episode"; mkdir -p "$SC"; echo normal > "$SC/mode"
+echo "DDOS_CLASSIC_ESCALATE_THRESHOLD=1" > "$SC/env"
+printf '%s\n' 203.0.113.77 > "$SC/in4"; printf '%s\n' 2001:db8::77 > "$SC/in6"
+echo 1800000000 > "$SC/clock"; echo 1800000010 > "$SC/refresh"
+for _ in 1 2 3 4; do STEP=60 run_scan "$SC"; done
+s4=$(jq -r '."203.0.113.77".strikes' "$SC/state/ddos_penalty_strikes.json" 2>/dev/null)
+s6=$(jq -r '."2001:db8::77".strikes' "$SC/state/ddos_penalty_strikes.json" 2>/dev/null)
+p4="$(grep -F '|203.0.113.77|' "$SC/ipc.log" | cut -d'|' -f2 | tr '\n' ' ')"
+p6="$(grep -F '|2001:db8::77|' "$SC/ipc.log" | cut -d'|' -f2 | tr '\n' ' ')"
+if [[ "$s4" == 1 && "$s6" == 1 && "$p4" == "ddos_limit_10s " && "$p6" == "ddos_limit_10s6 " ]]; then
+    ok "E1 4 reads of one episode (v4 + v6): strikes 1, one promotion (limit_10s), no climb"
+else
+    no "E1 one episode climbed" "strikes v4=$s4 v6=$s6; adds v4=[$p4] v6=[$p6]"
+fi
+# A NEW exceedance refreshes the kernel entry: that is new evidence, struck again.
+echo 1800000250 > "$SC/refresh"; STEP=10 run_scan "$SC"
+s4=$(jq -r '."203.0.113.77".strikes' "$SC/state/ddos_penalty_strikes.json" 2>/dev/null)
+[[ "$s4" == 2 ]] && grep -qF '|ddos_limit_5m|203.0.113.77|' "$SC/ipc.log" \
+    && ok "E2 a second exceedance episode is struck (strikes 2 -> limit_5m)" \
+    || no "E2 second episode" "strikes=$s4"
+# After the entry expires (no new exceedance) nothing more happens.
+for _ in 1 2; do STEP=300 run_scan "$SC"; done
+s4=$(jq -r '."203.0.113.77".strikes' "$SC/state/ddos_penalty_strikes.json" 2>/dev/null)
+[[ "$s4" == 2 ]] && ok "E3 expired entry: no further strike" || no "E3 expired entry struck" "strikes=$s4"
+# nft without element expiry: struck at most once per input timeout (300 s).
+SC="$WORK/noexp"; mkdir -p "$SC"; echo normal > "$SC/mode"; : > "$SC/noexpiry"
+echo "DDOS_CLASSIC_ESCALATE_THRESHOLD=1" > "$SC/env"
+printf '%s\n' 198.51.100.77 > "$SC/in4"; : > "$SC/in6"
+for _ in 1 2 3 4; do STEP=60 run_scan "$SC"; done
+s4=$(jq -r '."198.51.100.77".strikes' "$SC/state/ddos_penalty_strikes.json" 2>/dev/null)
+[[ "$s4" == 1 ]] && ok "E4 no expiry from nft: 4 reads in 4 min = 1 strike" || no "E4 no-expiry reads" "strikes=$s4"
+STEP=120 run_scan "$SC"
+s4=$(jq -r '."198.51.100.77".strikes' "$SC/state/ddos_penalty_strikes.json" 2>/dev/null)
+[[ "$s4" == 2 ]] && ok "E5 no expiry from nft: next strike after the 300 s input timeout" || no "E5 no-expiry after timeout" "strikes=$s4"
 
 SC="$WORK/quiet"; mkdir -p "$SC"; echo normal > "$SC/mode"; : > "$SC/in4"; : > "$SC/in6"
 # A normal-rate source is not in the input set (the kernel rule records only
@@ -259,6 +315,34 @@ else
 fi
 grep -q 'penalty ladder: NOT WORKING — ' <<<"$sb" && ok "S2 status prints 'penalty ladder: NOT WORKING — <cause>'" \
                                               || no "S2 no NOT WORKING line in status"
+grep -qxF '        echo "  UDP rate limiting active · excess packets dropped · no source-IP escalation"' "$DDOS" \
+    && ok "S4 status prints the owner's UDP line verbatim" || no "S4 UDP line missing or reworded"
+
+# (C) saturation: a full input set is reported as REDUCED coverage (owner 2026-12-07).
+cov() {  # <n elements in ip ddos_syn_rate>; the other 3 input sets are empty
+    N="$1" bash -c '
+        set -Eeuo pipefail
+        IFS=$'"'"'\n\t'"'"'
+        export NFTBAN_LIB_DIR="$1"
+        # shellcheck source=/dev/null
+        source "$2"
+        nft() {   # nft joins its argv: match the joined command line
+            local a; printf -v a "%s " "$@"; a="${a% }"
+            if [[ "$a" == "-j list set ip nftban ddos_syn_rate" ]]; then
+                jq -n -c --argjson n "$N" "{nftables: [{set: {name: \"ddos_syn_rate\", timeout: 300, elem: [range(0; \$n) | {elem: {val: \"10.\(. / 65536 | floor).\(. / 256 % 256 | floor).\(. % 256)\", expires: 200}}]}}]}"
+                return 0
+            fi
+            echo "{\"nftables\": [{\"set\": {\"name\": \"${a##* }\"}}]}"
+        }
+        _nftban_ddos_penalty_input_coverage "ip nftban" "ip6 nftban"
+    ' _ "$LIB" "$DDOS"
+}
+c_full="$(cov 65535)"; c_95="$(cov 62259)"; c_low="$(cov 1000)"
+[[ "$c_full" == "ip ddos_syn_rate 65535/65535" ]] && ok "C1 full input set reported (ip ddos_syn_rate 65535/65535)" || no "C1 full set" "$c_full"
+[[ "$c_95" == "ip ddos_syn_rate 62259/65535" ]] && ok "C2 >= 95 % reported" || no "C2 95 %" "$c_95"
+[[ -z "$c_low" ]] && ok "C3 1000 entries: coverage full, nothing reported" || no "C3 low fill reported" "$c_low"
+grep -q 'penalty ladder input coverage: REDUCED' <<<"$sb" && ok "C4 ddos status prints REDUCED coverage" || no "C4 no REDUCED line in status"
+
 sc_body="$(awk '/^nftban_ddos_penalty_scan\(\) \{/,/^}/' "$DDOS" | grep -vE '^[[:space:]]*#')"
 if grep -qE 'list meter|ddos_syn_flood' <<<"$sc_body"; then
     no "S3 the scan still reads the dead meter"

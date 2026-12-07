@@ -1009,6 +1009,21 @@ collect_all_metrics() {
                     _pl_c=$(nftban_nft_count_set "${_pl_s%% *}" nftban "${_pl_s##* }" 2>/dev/null || echo UNKNOWN)
                     [[ "$_pl_c" =~ ^[0-9]+$ ]] || _pl_in=0
                 done
+                # v1.240 (owner 2026-12-07): input coverage. The fullest of the 4
+                # input sets, in % of 65,535; >= 95 means new flooding sources are
+                # no longer recorded. Omitted when any count is unknown.
+                local _pl_fill=0 _pl_fk=1
+                for _pl_s in "ip ddos_syn_rate" "ip ddos_syn_offenders" "ip6 ddos_syn_rate6" "ip6 ddos_syn_offenders6"; do
+                    _pl_c=$(nftban_nft_count_set "${_pl_s%% *}" nftban "${_pl_s##* }" 2>/dev/null || echo UNKNOWN)
+                    if [[ "$_pl_c" =~ ^[0-9]+$ ]]; then
+                        if (( _pl_c * 100 / 65535 > _pl_fill )); then _pl_fill=$(( _pl_c * 100 / 65535 )); fi
+                    else
+                        _pl_fk=0
+                    fi
+                done
+                if [[ $_pl_fk -eq 1 ]]; then
+                    metrics+="nftban_ddos_penalty_ladder_input_fill_percent $_pl_fill\n"
+                fi
                 for _pl_f in ip ip6; do
                     local _pl_sfx=""
                     [[ "$_pl_f" == "ip6" ]] && _pl_sfx="6"

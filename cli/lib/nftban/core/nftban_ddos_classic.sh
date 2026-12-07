@@ -1213,10 +1213,21 @@ nftban_ddos_classic_status() {
             echo "  Status: PRESENT but STARVED — sets exist, autoban will NOT fire (scanner=${_pl_prod}, input=${_pl_input})"
             echo "  penalty ladder: NOT WORKING — ${_pl_cause}"
         fi
+        # v1.240 (owner 2026-12-07): a full input set (65,535 sources) stops
+        # recording NEW flooding sources; traffic is not affected. Say so.
+        local _pl_cov=""
+        if [[ "$_pl_input" == "PRESENT" ]]; then
+            _pl_cov=$(_nftban_ddos_penalty_input_coverage "$table_v4" "$table_v6")
+            if [[ -n "$_pl_cov" ]]; then
+                echo "  penalty ladder input coverage: REDUCED — ${_pl_cov}; new flooding sources are not recorded until entries expire (traffic is not affected)"
+            fi
+        fi
         echo "  Tier 1 (limit 10s): ${count_10s} IPs"
         echo "  Tier 2 (limit 5m):  ${count_5m} IPs"
         echo "  Tier 3 (drop 5m):   ${count_drop} IPs"
         echo "  Tier 4 (ban 1h):    ${count_ban} IPs"
+        # v1.240 (owner 2026-12-07): UDP has no ladder input.
+        echo "  UDP rate limiting active · excess packets dropped · no source-IP escalation"
     else
         echo "  Status: NOT DEPLOYED (run 'nftban ddos enable')"
     fi
@@ -1454,8 +1465,10 @@ NFTBAN_DDOS_PENALTY_SCAN_REASON=""
 # _nftban_ddos_penalty_read_set <outvar> <table-spec> <set>
 # Reads the addresses in one kernel set through `nft -j` (JSON: text listings
 # give false zeros on several nft versions). rc 0 = read, <outvar> holds one
-# address per line (empty = an empty set); rc 1 = the set does not exist;
-# rc 2 = cannot read or parse. The reason is in _NFTBAN_DDOS_PENALTY_READ_ERR.
+# "address<TAB>age" line per element (empty = an empty set); age = seconds since
+# the element was last refreshed (timeout - expires), empty when nft does not
+# report an expiry. rc 1 = the set does not exist; rc 2 = cannot read or parse.
+# The reason is in _NFTBAN_DDOS_PENALTY_READ_ERR.
 _nftban_ddos_penalty_read_set() {
     local _ov="$1" _tbl="$2" _set="$3" _out="" _rc=0 _list=""
     _NFTBAN_DDOS_PENALTY_READ_ERR=""
@@ -1479,17 +1492,44 @@ _nftban_ddos_penalty_read_set() {
     _list=$(printf '%s' "$_out" | jq -r '
         [.nftables[]? | select(type == "object" and has("set"))] as $s
         | if ($s | length) == 0 then error("no set object") else
-            $s[0].set.elem[]?
-            | if type == "string" then .
-              elif type == "object" then (.elem.val // .val // empty)
+            ($s[0].set.timeout // null) as $T
+            | $s[0].set.elem[]?
+            | if type == "string" then "\(.)\t"
+              elif type == "object" then
+                  (.elem // .) as $e
+                  | ($e.val // empty) as $v
+                  | if ($v | type) != "string" then empty
+                    elif (($e.expires | type) == "number") and ((($e.timeout // $T) | type) == "number")
+                    then "\($v)\t\((($e.timeout // $T) - $e.expires) | if . < 0 then 0 else floor end)"
+                    else "\($v)\t" end
               else empty end
-            | strings
           end' 2>/dev/null) || {
         _NFTBAN_DDOS_PENALTY_READ_ERR="cannot parse the nft JSON for ${_tbl} ${_set}"
         return 2
     }
     printf -v "$_ov" '%s' "$_list"
     return 0
+}
+
+# _nftban_ddos_penalty_input_coverage <table_v4> <table_v6> — v1.240 (owner
+# 2026-12-07). Prints "<family> <set> <n>/65535" for every ladder input set at
+# 95 % or more of its declared size (nothing when coverage is full). At
+# capacity the input rule cannot insert a new source, so that source is not
+# recorded and cannot be penalised (its packets still pass to the rules below).
+_nftban_ddos_penalty_input_coverage() {
+    local _t4="$1" _t6="$2" _spec _tbl _s _lst _n _out=""
+    for _spec in "${_t4}|ddos_syn_rate" "${_t4}|ddos_syn_offenders" \
+                 "${_t6}|ddos_syn_rate6" "${_t6}|ddos_syn_offenders6"; do
+        IFS='|' read -r _tbl _s <<< "$_spec"
+        _lst=""
+        _nftban_ddos_penalty_read_set _lst "$_tbl" "$_s" || continue
+        _n=0
+        [[ -n "$_lst" ]] && _n=$(printf '%s\n' "$_lst" | wc -l)
+        if (( _n * 100 >= 65535 * 95 )); then
+            _out+="${_out:+, }${_tbl%% *} ${_s} ${_n}/65535"
+        fi
+    done
+    printf '%s' "$_out"
 }
 
 nftban_ddos_penalty_scan() {
@@ -1546,16 +1586,32 @@ nftban_ddos_penalty_scan() {
         || _why="${_why:+${_why}; }${_NFTBAN_DDOS_PENALTY_READ_ERR}"
     if [[ -n "$_why" ]]; then
         NFTBAN_DDOS_PENALTY_SCAN_STATE="NOT_WORKING"
-        NFTBAN_DDOS_PENALTY_SCAN_REASON="ladder input unreadable: ${_why}; no strikes applied (run: nftban ddos reload)"
+        NFTBAN_DDOS_PENALTY_SCAN_REASON="ladder input unreadable: ${_why}; no strikes applied, this is not evidence of zero offenders (run: nftban ddos reload)"
         _nftban_ddos_classic_log "WARN" "Penalty scan NOT WORKING: ${NFTBAN_DDOS_PENALTY_SCAN_REASON}"
         return 2
     fi
-    local _a
-    while IFS= read -r _a; do
-        if [[ "$_a" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then offenders_v4+="${_a}"$'\n'; fi
+    # v1.240 (owner 2026-12-07): ONE exceedance episode is ONE strike. An input
+    # entry stays readable for its whole timeout (5 min) after the last packet
+    # over the rate, so it can be read by several scans. Each entry's last
+    # refresh time ("episode" = now - age) is kept with the strikes; a source is
+    # struck again only when the kernel refreshed its entry after the episode
+    # already counted, i.e. it exceeded the rate again. Without an expiry from
+    # nft the episode is unknown and a source is struck at most once per
+    # input timeout (300 s).
+    local now _a _age
+    now=$(date +%s)
+    local -A _episode=()
+    while IFS=$'\t' read -r _a _age; do
+        if [[ "$_a" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+            offenders_v4+="${_a}"$'\n'
+            if [[ "$_age" =~ ^[0-9]+$ ]]; then _episode[$_a]=$((now - _age)); fi
+        fi
     done <<< "$_in4"
-    while IFS= read -r _a; do
-        if [[ "$_a" =~ ^[0-9a-fA-F:]+:[0-9a-fA-F:]*$ && "$_a" != "::" ]]; then offenders_v6+="${_a}"$'\n'; fi
+    while IFS=$'\t' read -r _a _age; do
+        if [[ "$_a" =~ ^[0-9a-fA-F:]+:[0-9a-fA-F:]*$ && "$_a" != "::" ]]; then
+            offenders_v6+="${_a}"$'\n'
+            if [[ "$_age" =~ ^[0-9]+$ ]]; then _episode[$_a]=$((now - _age)); fi
+        fi
     done <<< "$_in6"
     offenders_v4=$(printf '%s' "$offenders_v4" | sort -u)
     offenders_v6=$(printf '%s' "$offenders_v6" | sort -u)
@@ -1569,8 +1625,6 @@ nftban_ddos_penalty_scan() {
         strikes_json=$(cat "$state_file")
     fi
 
-    local now
-    now=$(date +%s)
     local promoted=0 not_written=0 last_write_err=""
 
     # Pass 1 — skip whitelisted IPs (whitelist_ipv4 in ip table, whitelist_ipv6
@@ -1586,15 +1640,18 @@ nftban_ddos_penalty_scan() {
         if nft get element ${table_fam} ${wl_set} "{ $ip }" &>/dev/null; then
             continue
         fi
-        _eligible+=("$ip")
+        _eligible+=("${ip}"$'\t'"${_episode[$ip]:-}")
     done
 
-    # Pass 2 — ONE jq pass increments the strikes of every eligible offender.
+    # Pass 2 — ONE jq pass increments the strikes of every eligible offender
+    # that is in a NEW exceedance episode (see above).
     # v1.240 (perf): this used to be two jq runs per offender over the whole,
     # growing strikes JSON (quadratic: 9.5 s at 768 offenders, during an attack).
-    # Same result: .[ip] = {strikes: old+1, last_seen: now}, key order kept.
+    # A struck source gets .[ip] = {strikes: old+1, last_seen: now, episode: E}
+    # (episode only when known); a source whose episode was already counted is
+    # left exactly as it was and is not promoted again.
     # Output line 1 = the new strikes JSON (compact; the prune below re-renders
-    # it), then one "ip<TAB>strikes" line per eligible offender, in order.
+    # it), then one "ip<TAB>strikes" line per STRUCK offender, in order.
     # Degenerate states reproduce the old per-IP outcome: an EMPTY state file
     # gave every offender strike 1 and stayed empty; a non-object state (array,
     # number...) failed the first offender's jq, which emptied the state, and the
@@ -1606,15 +1663,27 @@ nftban_ddos_penalty_scan() {
         _batch=$(printf '%s' "$strikes_json" | jq -n -r --argjson t "$now" \
             --rawfile ips <(printf '%s\n' "${_eligible[@]}") '
             [inputs] as $d
-            | ($ips | split("\n") | map(select(length > 0))) as $L
+            | ($ips | split("\n") | map(select(length > 0) | split("\t")
+                | {ip: .[0], ep: ((.[1] // "") | if . == "" then null else (tonumber? // null) end)})) as $R
+            | ($R | map(.ip)) as $L
             | if ($d | length) == 0 then "", ($L[] | "\(.)\t1")
               else (if ($d | length) == 1 then $d[0] else {} end) as $s0
               | if ($s0 | type) == "object" or ($s0 | type) == "null" then
-                  (reduce $L[] as $ip ($s0;
-                      ((.[$ip].strikes // 0)
-                       | if type == "number" then . else (tostring | tonumber? // 0) end) as $c
-                      | .[$ip] = {"strikes": ($c + 1), "last_seen": $t})) as $s1
-                  | ($s1 | tojson), ($L[] | "\(.)\t\($s1[.].strikes)")
+                  (reduce $R[] as $r ({s: $s0, hit: []};
+                      (.s[$r.ip] // {}) as $o
+                      | (($o.strikes // 0)
+                         | if type == "number" then . else (tostring | tonumber? // 0) end) as $c
+                      | (if $r.ep != null then
+                            (($o.episode // null) | if type == "number" then ($r.ep > . + 2) else true end)
+                         else
+                            (($o.last_seen // null) | if type == "number" then (($t - .) >= 300) else true end)
+                         end) as $new
+                      | if $new then
+                          .s[$r.ip] = ({"strikes": ($c + 1), "last_seen": $t}
+                                       + (if $r.ep != null then {"episode": $r.ep} else {} end))
+                          | .hit += [$r.ip]
+                        else . end)) as $acc
+                  | ($acc.s | tojson), ($acc.hit[] as $h | "\($h)\t\($acc.s[$h].strikes)")
                 else "", ($L[1:][] | "\(.)\t1") end
               end' 2>/dev/null) || _batch=""
     fi

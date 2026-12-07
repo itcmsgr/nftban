@@ -36,7 +36,7 @@ cli/lib/nftban/core/nftban_feeds.sh	2
 cli/lib/nftban/core/nftban_firewall_conflicts.sh	13
 cli/lib/nftban/core/nftban_geoban.sh	5
 cli/lib/nftban/core/nftban_health_checks_modules.sh	3
-cli/lib/nftban/core/nftban_health_checks_security.sh	18
+cli/lib/nftban/core/nftban_health_checks_security.sh	19
 cli/lib/nftban/core/nftban_health_fixes.sh	6
 cli/lib/nftban/core/nftban_ip_and_stats.sh	7
 cli/lib/nftban/core/nftban_login.sh	1
