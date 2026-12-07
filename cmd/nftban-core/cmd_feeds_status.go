@@ -191,13 +191,17 @@ func removedFeedViews(configDir string, d feeds.Decision) []removedFeedView {
 	return out
 }
 
-// refusedDetail is the refusal line: which feeds and which limit when recorded (v1.240), or the
-// limit in force for a record written without the detail.
-func refusedDetail(r *feeds.RefusedFeeds) string {
-	if r != nil {
-		return r.Detail()
+// refusedLines is the owner text of a refusal (feeds.RefusalLines), with the recorded machine reason
+// token in brackets. A record written without the detail names the limit in force only.
+func refusedLines(r *feeds.RefusedFeeds, reason string) []string {
+	if reason == "" {
+		reason = feeds.ReasonFeedsRefusedOversize
 	}
-	return "the selected feeds hold more than " + feeds.EffectiveFeedLimit().String() + " allows; the previous IPv4 and IPv6 feed sets stay active"
+	if r != nil {
+		return r.Lines(reason)
+	}
+	lim := feeds.EffectiveFeedLimit()
+	return feeds.RefusalLines(reason, "more than "+feeds.Thousands(lim.Limit), lim, "", "")
 }
 
 func tp(t time.Time) *time.Time {
@@ -453,8 +457,8 @@ func feedsAttention(rep feedsStatusReport) []attentionItem {
 			at = s.At.Format("2006-01-02 15:04 UTC")
 		}
 		if s.Outcome == feeds.SyncOutcomeRefused {
-			add("feeds_sync_refused", "", fmt.Sprintf("last full sync at %s refused the feed part (%s): %s; last applied %s",
-				at, s.Reason, refusedDetail(s.Refused), last))
+			add("feeds_sync_refused", "", fmt.Sprintf("%s; last full sync %s; last applied %s",
+				strings.Join(refusedLines(s.Refused, s.Reason), "; "), at, last))
 			break
 		}
 		add("feeds_sync_failed", "", fmt.Sprintf("last full sync failed at %s (%s: %s); last successful full sync %s", at, s.Effect, s.Reason, last))
@@ -623,8 +627,11 @@ func printFeedsStatus(rep feedsStatusReport, all bool) {
 	case s.OK:
 		fmt.Printf("Last full sync: %s, feed sets applied\n", fmtTime(s.At, now))
 	case s.Outcome == feeds.SyncOutcomeRefused:
-		fmt.Printf("Last full sync: %s, feed part REFUSED (%s): %s; last applied: %s\n",
-			fmtTime(s.At, now), s.Reason, refusedDetail(s.Refused), fmtTime(s.LastOKAt, now))
+		// v1.240 owner text (2026-12-07): the result first, then selected / limit / largest feed.
+		for _, l := range refusedLines(s.Refused, s.Reason) {
+			fmt.Println(l)
+		}
+		fmt.Printf("  Last full sync: %s; last applied: %s\n", fmtTime(s.At, now), fmtTime(s.LastOKAt, now))
 	case s.Outcome == feeds.SyncOutcomePartial && s.Effect == "partial":
 		fmt.Printf("Last full sync: %s, PARTIAL: feed sets NOT applied (%s); the previous feed sets stay active; last applied: %s\n",
 			fmtTime(s.At, now), s.Reason, fmtTime(s.LastOKAt, now))

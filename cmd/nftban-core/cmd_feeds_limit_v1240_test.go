@@ -87,7 +87,7 @@ func TestRefreshOneRefusesAboveTheLimitKeepsSnapshot(t *testing.T) {
 		t.Fatalf("the previous snapshot must stay: %q", b)
 	}
 	rec, _, _ := feeds.ReadRefresh(fd, "spamhaus_drop")
-	for _, want := range []string{"SPAMHAUS_DROP has 75001 entries", "the resource-profile limit 75000 (tier small; total limit 500000)", "the protection already applied stay active"} {
+	for _, want := range []string{"Feed update refused. Previous IPv4 and IPv6 feed sets remain active. [feed_over_limit]", "Selected: 75,001 entries · Small-host limit: 75,000", "Largest feed: spamhaus_drop (75,001 entries)"} {
 		if rec.LastAttemptOK || !strings.Contains(rec.LastAttemptReason, want) {
 			t.Fatalf("record reason must name %q: %+v", want, rec)
 		}
@@ -139,8 +139,8 @@ func TestFetchPlainStopsEarlyAboveTheLimit(t *testing.T) {
 		t.Fatalf("refresh: %+v", r)
 	}
 	rec, _, _ := feeds.ReadRefresh(fd, "spamhaus_drop")
-	if !strings.Contains(rec.LastAttemptReason, "refused: SPAMHAUS_DROP the list has more than 75000 entries (reading stopped there)") ||
-		!strings.Contains(rec.LastAttemptReason, "the resource-profile limit 75000") {
+	if rec.LastAttemptReason != "Feed update refused. Previous IPv4 and IPv6 feed sets remain active. [feed_over_limit]; "+
+		"Selected: more than 75,000 entries · Small-host limit: 75,000; Largest feed: spamhaus_drop (more than 75,000 entries)" {
 		t.Fatalf("reason: %q", rec.LastAttemptReason)
 	}
 	if b, _ := os.ReadFile(snap); string(b) != "192.0.2.0/24\n" {
@@ -167,7 +167,7 @@ func TestFeedsStatusNamesRefusedAndPartialSync(t *testing.T) {
 		mustSkip string
 	}{
 		{feeds.SyncRecord{At: now.Add(-time.Hour), Effect: "partial", Reason: feeds.ReasonFeedsRefusedOversize, Refused: refused},
-			[]string{"feed part REFUSED", "the selected feeds hold 80013 entries (largest: greensnow, 80000), above the resource-profile limit 75000 (tier small; total limit 500000)", "the previous IPv4 and IPv6 feed sets stay active"},
+			[]string{"Feed update refused. Previous IPv4 and IPv6 feed sets remain active. [feeds_refused_oversize]\nSelected: 80,013 entries · Small-host limit: 75,000\nLargest feed: greensnow (80,000 entries)"},
 			"feeds_sync_refused", "feed sets applied"},
 		{feeds.SyncRecord{At: now.Add(-time.Hour), Effect: "partial", Reason: "blacklist_ipv4_replace_failed,blacklist_ipv6_replace_skipped_ipv4_failed"},
 			[]string{"PARTIAL: feed sets NOT applied (blacklist_ipv4_replace_failed,blacklist_ipv6_replace_skipped_ipv4_failed)"}, "feeds_sync_failed", "feed sets applied"},
