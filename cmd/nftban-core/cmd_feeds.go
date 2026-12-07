@@ -914,6 +914,13 @@ func refreshOne(feed FeedConfig, feedsDir, configDir string, now time.Time) refr
 	}
 	feedFile := filepath.Join(feedsDir, strings.ToLower(feed.Name)+".txt")
 	if err == nil {
+		// v1.240 (BUG-FEEDS-OVERSIZE-SYNC-WIPES-IPV6-SET-STATUS-SAYS-APPLIED): one measured limit
+		// for all selected feeds together (feeds.MaxFeedEntries). Above it the new list is
+		// refused and the previous snapshot stays, for an operator `feeds enable` and for the
+		// unattended timer alike (a list that grows upstream).
+		err = checkFeedLimit(feed.Name, len(res.entries), feedsDir, configDir)
+	}
+	if err == nil {
 		// v1.238: root:nftban 0640 at creation, then atomic rename (writeFeedFile)
 		err = writeFeedFile(feedFile, res.entries)
 	}
@@ -940,6 +947,29 @@ func refreshOne(feed FeedConfig, feedsDir, configDir string, now time.Time) refr
 		fmt.Printf("     Provider list date: %s (the provider's own date for this list; the local refresh time is now)\n", res.generatedAt)
 	}
 	return refreshResult{outcome: refreshOK, entries: len(res.entries)}
+}
+
+// checkFeedLimit refuses a downloaded list when it, together with the current snapshots of the
+// other selected feeds, holds more than feeds.MaxFeedEntries entries. The other feeds are counted
+// from their snapshots (an upper bound: the daemon merges duplicates). An unreadable snapshot of
+// another feed counts as 0 here; the daemon's own check still applies at the full sync.
+func checkFeedLimit(feed string, entries int, feedsDir, configDir string) error {
+	others := 0
+	if configDir != "" {
+		for name, on := range feeds.EnabledStatus(configDir) {
+			if !on || strings.EqualFold(name, feed) {
+				continue
+			}
+			if n, err := feeds.SnapshotEntries(feedsDir, name); err == nil {
+				others += n
+			}
+		}
+	}
+	if entries+others > feeds.MaxFeedEntries {
+		return fmt.Errorf("refused: the list has %d entries; with the other selected feeds (%d) that is %d, above the feed limit %d; the previous snapshot is kept",
+			entries, others, entries+others, feeds.MaxFeedEntries)
+	}
+	return nil
 }
 
 // reportRecord prints a refresh-record write problem and the once-only transition line (the

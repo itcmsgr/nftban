@@ -879,6 +879,12 @@ _nftban_feeds_master_resolve() {
     if declare -F nft_ipc_sync >/dev/null 2>&1 \
        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_ipc.sh" 2>/dev/null; then
         nft_ipc_sync 1 >/dev/null 2>&1 || rc=$?
+        # v1.240: a sync that did not apply the feed sets (partial: replace timed out, feed part
+        # refused over the limit, ...) is not "Applied".
+        if [[ $rc -eq 0 ]] && declare -F nft_ipc_sync_feed_sets_applied >/dev/null 2>&1 && ! nft_ipc_sync_feed_sets_applied; then
+            _fmr_out false not_converged "WARNING: selection saved (master switch $state, RESOLVED_${state^^}) but the feed sets were NOT applied — the full sync was partial (${NFTBAN_IPC_SYNC_LAST_REASONS:-unknown}); the previous feed sets stay active. Check: nftban feeds status"
+            return 1
+        fi
     else
         rc=1
     fi

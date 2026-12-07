@@ -83,7 +83,14 @@ func recordFullSync(feedsDir string, resp SocketResponse, now time.Time) {
 			rec.Reason = strings.Join(pr, ",")
 		}
 	}
-	rec.OK = resp.Success && !rec.FeedsSkipped && (rec.Effect == string(ipc.EffectApplied) || rec.Effect == string(ipc.EffectPartial))
+	// v1.240 (BUG-FEEDS-ENABLE-REPORTS-APPLIED-WHILE-SET-REPLACE-TIMED-OUT): a partial sync counts as
+	// applied for the feed sets only when none of its reasons concerns them (feeds.FeedSetsApplied);
+	// a timed-out or skipped blacklist replace, or a refused feed part, is not "applied".
+	var reasons []string
+	if data, ok := resp.Data.(map[string]any); ok {
+		reasons, _ = data["partial_reasons"].([]string)
+	}
+	rec.OK = resp.Success && !rec.FeedsSkipped && feeds.FeedSetsApplied(rec.Effect, reasons)
 	if rec.FeedsSkipped && rec.Reason == "" {
 		rec.Reason = "feeds_skipped_memory"
 	}
@@ -385,6 +392,11 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 	// ==========================================================================
 	var feedsIPv4Loaded, feedsIPv6Loaded int
 	var feedsSkipped, geobanSkipped bool
+	// v1.240 (BUG-FEEDS-OVERSIZE-SYNC-WIPES-IPV6-SET-STATUS-SAYS-APPLIED): the selected feeds hold
+	// more than feeds.MaxFeedEntries; the feed part is refused for BOTH families and the unified
+	// replace is not run, so the previous IPv4 and IPv6 sets stay as they are.
+	var feedsRefusedOversize bool
+	var feedsRefusedCount int
 	var feedDecision feeds.Decision
 	var feedsCIDRCount, geobanCIDRCount int
 	var feedsMemNeeded, geobanMemNeeded int64
@@ -450,27 +462,21 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 						ipv6CIDRs = append(ipv6CIDRs, cidr)
 					}
 
-					// v1.35.0: Global feed entry cap — reject feeds that would exceed limit
-					const maxFeedEntries = 1_000_000 // Safety cap: 1M total CIDRs
+					// v1.240: one measured limit (feeds.MaxFeedEntries) for IPv4 + IPv6 together. Above
+					// it the feed part is REFUSED, never truncated: the v1.35 cap kept the first 1 M
+					// IPv4 entries and gave IPv6 what was left (nothing), so the IPv6 replace removed
+					// the live IPv6 feed entries while the IPv4 replace timed out (lab 2026-12-06).
 					totalFeedCIDRs := len(ipv4CIDRs) + len(ipv6CIDRs)
-					if totalFeedCIDRs > maxFeedEntries {
-						log.Printf("[SYNC] WARNING: Feed total %d exceeds cap %d — truncating to cap",
-							totalFeedCIDRs, maxFeedEntries)
-						if len(ipv4CIDRs) > maxFeedEntries {
-							ipv4CIDRs = ipv4CIDRs[:maxFeedEntries]
-						}
-						remaining := maxFeedEntries - len(ipv4CIDRs)
-						if len(ipv6CIDRs) > remaining {
-							ipv6CIDRs = ipv6CIDRs[:remaining]
-						}
-						totalFeedCIDRs = len(ipv4CIDRs) + len(ipv6CIDRs)
-					}
-
 					// Memory safety check before loading feeds into nftables
 					// CIDR merging can use 3x memory temporarily
 					const bytesPerCIDR = 300 // conservative estimate
 					estimatedFeedBytes := int64(totalFeedCIDRs) * bytesPerCIDR
-					if !safety.CanAllocate(estimatedFeedBytes) {
+					if totalFeedCIDRs > feeds.MaxFeedEntries {
+						log.Printf("[SYNC] Feeds REFUSED: %d entries (IPv4 %d + IPv6 %d) exceed the feed limit %d; feed part not applied, previous IPv4 and IPv6 feed sets kept",
+							totalFeedCIDRs, len(ipv4CIDRs), len(ipv6CIDRs), feeds.MaxFeedEntries)
+						feedsRefusedOversize = true
+						feedsRefusedCount = totalFeedCIDRs
+					} else if !safety.CanAllocate(estimatedFeedBytes) {
 						log.Printf("[SYNC] Warning: Skipping feeds - insufficient memory for %d CIDRs (need ~%s)",
 							totalFeedCIDRs, safety.FormatBytes(estimatedFeedBytes))
 						// Track protection trigger for visibility
@@ -588,7 +594,8 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 	// skipped source's prior content) or in quickMode (feeds/geoban deferred). IPv4+IPv6.
 	var exemptSubtractedV4, exemptSubtractedV6 int
 	var exemptOmitted []string // exemption_split_limit: inputs NOT loaded at all (protection gap)
-	if !quickMode && !feedsSkipped && !geobanSkipped {
+	var v4ReplaceFailed bool
+	if !quickMode && !feedsSkipped && !geobanSkipped && !feedsRefusedOversize {
 		// P1S-A NEVER-BAN ON THE BULK PATH (v1.231.0).
 		//
 		// Every producer feeding this replace — blacklist.d CIDRs, feeds (single IPs
@@ -632,6 +639,14 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 			if u.set == nil {
 				continue
 			}
+			// v1.240: the two families move together. When the IPv4 replace was not applied,
+			// the IPv6 replace is not run either, so the kernel keeps one consistent previous
+			// state (the lab 2026-12-06 saw IPv4 kept and IPv6 emptied).
+			if u.family == "ip6" && v4ReplaceFailed {
+				log.Printf("[SYNC] Warning: unified %s replace not run (set unchanged): the IPv4 replace was not applied", u.name)
+				partialReasons = append(partialReasons, u.name+"_replace_skipped_ipv4_failed")
+				continue
+			}
 			durable, carried, reason, err := d.unifiedBlacklistElements(u.family, u.name, u.union)
 			if err == nil {
 				err = nft.ReplaceCIDRUnion(u.set, append(durable, carried...))
@@ -640,6 +655,9 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 			if err != nil {
 				log.Printf("[SYNC] Warning: unified %s replace not applied (set unchanged): %v", u.name, err)
 				partialReasons = append(partialReasons, reason)
+				if u.family == "ip" {
+					v4ReplaceFailed = true
+				}
 				continue
 			}
 			log.Printf("[SYNC] Unified %s replace: %d durable elements (feeds+geoban+blacklist.d), %d timed kept", u.name, len(durable), len(carried))
@@ -715,6 +733,12 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 	}
 	if feedsSkipped {
 		partialReasons = append(partialReasons, "feeds_skipped_memory")
+	}
+	if feedsRefusedOversize {
+		partialReasons = append(partialReasons, feeds.ReasonFeedsRefusedOversize)
+		respData["feeds_refused_oversize"] = true
+		respData["feeds_refused_count"] = feedsRefusedCount
+		respData["feeds_limit"] = feeds.MaxFeedEntries
 	}
 	if geobanSkipped {
 		partialReasons = append(partialReasons, "geoban_skipped_memory")
@@ -819,6 +843,11 @@ func (d *Daemon) handleLoadCIDRsRequest(params map[string]any) SocketResponse {
 
 			// Memory safety check before CIDR merging (which can 3x memory temporarily)
 			totalCIDRs := len(ipv4CIDRs) + len(ipv6CIDRs)
+			// v1.240: the one feed limit (feeds.MaxFeedEntries), both families together.
+			if totalCIDRs > feeds.MaxFeedEntries {
+				return SocketResponse{Success: false, Error: fmt.Sprintf("feeds refused: %d entries exceed the feed limit %d; nothing loaded, previous feed sets kept", totalCIDRs, feeds.MaxFeedEntries),
+					Data: map[string]any{ipc.KeyEffect: string(ipc.EffectRefused), "partial_reasons": []string{feeds.ReasonFeedsRefusedOversize}}}
+			}
 			estimatedBytes := int64(totalCIDRs) * bytesPerCIDREstimate
 			if !safety.CanAllocate(estimatedBytes) {
 				mem := safety.AvailableMem()

@@ -529,12 +529,16 @@ nftban_feeds_disable() {
        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_ipc.sh" 2>/dev/null; then
         local _fs_rc=0
         nft_ipc_sync 1 >/dev/null 2>&1 || _fs_rc=$?
+        # v1.240: a partial sync that did not apply the feed sets did not remove the addresses.
+        if [[ $_fs_rc -eq 0 ]] && declare -F nft_ipc_sync_feed_sets_applied >/dev/null 2>&1 && ! nft_ipc_sync_feed_sets_applied; then
+            _fs_rc=3
+        fi
         if [[ $_fs_rc -eq 0 ]]; then
             nftban_feeds_log INFO "full sync applied after disabling $feed_name"
             echo "✓ Feed addresses removed from the firewall (full sync completed)"
         else
             nftban_feeds_log WARN "full sync after disabling $feed_name did not complete (rc=$_fs_rc); queued for the timer"
-            echo "⚠ Firewall not updated yet (sync rc=$_fs_rc); the queued sync will remove the feed's addresses"
+            echo "⚠ Firewall not updated yet (sync rc=$_fs_rc${NFTBAN_IPC_SYNC_LAST_REASONS:+, partial: $NFTBAN_IPC_SYNC_LAST_REASONS}); the queued sync will remove the feed's addresses"
         fi
     fi
 

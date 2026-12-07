@@ -730,6 +730,11 @@ func evaluateBlacklist(doc *RulesetDocument) *BlacklistHealth {
 		} else {
 			bh.Feeds = BlacklistSubHealth{State: "stale"}
 		}
+		// v1.240: the last full sync's outcome for the feed sets ranks above file age
+		// (disabled > refused > partial > stale > loaded).
+		if st := feedsSyncOutcome(feedDataDir); st != "" {
+			bh.Feeds = BlacklistSubHealth{State: st}
+		}
 	}
 	// v1.239.1 O1: judged on the feed authority's own "enforced" list, not on the enablement
 	// reader above, so there is one answer to "which feeds should be in the kernel".
