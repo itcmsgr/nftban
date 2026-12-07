@@ -153,6 +153,28 @@ _nftban_exporter_active_bans_by_source() {
         }'
 }
 
+# v1.240 (BUG-EXPORTER-MODULE-STATUS-READS-NONEXISTENT-ETC-MODULES-ALWAYS-0): nftban_module_{portscan,
+# ddos,suricata,geoban,watchdog}_status read ${NFTBAN_CONFIG_DIR}/modules/<m>.conf and nftban-<m>.timer;
+# neither exists, so every value was 0. _nftban_exporter_module_status <module> -> 1 | 0 | "" uses the
+# shared module rule (lib/module_authority.sh nftban_module_effective_enabled) with the mapping the
+# portal payload uses (nftban_unified_exporter_export.sh): 1 = enabled, 0 = disabled (configured state).
+# Empty (no sample, JSON null, never 0): an applicable config file exists but cannot be read, the rule
+# is unavailable or answers unknown, or watchdog (two runtime authorities,
+# CONFIG-WATCHDOG-DUAL-RUNTIME-AUTHORITY-SPLIT).
+_nftban_exporter_module_status() {
+    local m="$1" key="" rc=0 f cfg="${NFTBAN_CONFIG_DIR:-/etc/nftban}"
+    [[ "$m" == watchdog ]] && return 0
+    declare -F nftban_module_effective_enabled >/dev/null 2>&1 || return 0
+    for f in "$cfg/conf.d/$m/main.conf" "$cfg/conf.d/$m/main.conf.local" "$cfg/nftban.conf.local"; do
+        [[ -e "$f" && ! -r "$f" ]] && return 0
+    done
+    [[ "$m" == suricata ]] && key="SURICATA_ENABLED"
+    # shellcheck disable=SC2086  # empty key = omit the argument
+    nftban_module_effective_enabled "$m" $key >/dev/null 2>&1 || rc=$?
+    case "$rc" in 0) echo 1 ;; 1) echo 0 ;; esac
+    return 0
+}
+
 # v1.240 X7 (BUG-EXPORTER-COUNTERS-WRONG-SOURCES-X1-X11): feeds module status from the feeds
 # authority, `nftban-core feeds status --json` (what `nftban feeds status` prints):
 #   master off, or no feed enabled                         -> 0
@@ -994,9 +1016,9 @@ collect_all_metrics() {
     # =========================================================================
     # Module status variables (declared at function level for JSON cache)
     local mod_enabled=0 mod_active=0 mod_failed=0
-    local module_login_status="" module_portscan_status=0 module_ddos_status=0
-    local module_suricata_status=0 module_feeds_status="" module_geoban_status=0
-    local module_watchdog_status=0 module_botguard_status=0
+    local module_login_status="" module_portscan_status="" module_ddos_status=""
+    local module_suricata_status="" module_feeds_status="" module_geoban_status=""
+    local module_watchdog_status="" module_botguard_status=0
     # Feed health variables
     local feeds_sync_errors=0 feeds_stale_count=0
     # GeoBan variables
@@ -1059,12 +1081,15 @@ collect_all_metrics() {
         metrics+="nftban_modules_active $mod_active\n"
         metrics+="nftban_modules_failed $mod_failed\n"
 
+        if ! declare -F nftban_module_effective_enabled >/dev/null 2>&1; then
+            # shellcheck source=/dev/null
+            source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" >/dev/null 2>&1 || true
+        fi
         # --- Individual Module Status Metrics ---
-        # Status values: 1=active, 0=disabled, -1=failed
-        # Checks: config exists, timer/service active, service failed
+        # Status values: login/feeds 1=active, 0=disabled, -1=failed; portscan/ddos/suricata/geoban
+        # 1=enabled, 0=disabled (shared module rule); unknown -> no sample (see below)
         for module in login portscan ddos suricata feeds geoban watchdog; do
-            local status_val=0
-            local config_file="${NFTBAN_CONFIG_DIR}/modules/${module}.conf"
+            local status_val=""
 
             # v1.238 (BUG-PROMETHEUS-MODULE-STATUS-READS-NONEXISTENT-MODULES-DIR, VM pass 2026-11-23):
             # /etc/nftban/modules does not exist, so login was always 0 while LoginMon ran. LoginMon runs
@@ -1085,30 +1110,18 @@ collect_all_metrics() {
                 continue
             fi
 
-            if [[ -f "$config_file" ]]; then
-                # Config exists, check if service/timer is active or failed
-                if systemctl is-active "nftban-${module}.timer" &>/dev/null 2>&1 || \
-                   systemctl is-active "nftban-${module}.service" &>/dev/null 2>&1; then
-                    status_val=1  # active
-                elif systemctl is-failed "nftban-${module}.service" &>/dev/null 2>&1; then
-                    status_val=-1  # failed
-                fi
-                # else remains 0 (disabled - config exists but not running)
-            fi
-            # If config doesnt exist, status remains 0 (disabled)
+            status_val=$(_nftban_exporter_module_status "$module")
 
             # Assign to individual variables for JSON cache
             case "$module" in
-                login)    module_login_status=$status_val ;;
                 portscan) module_portscan_status=$status_val ;;
                 ddos)     module_ddos_status=$status_val ;;
                 suricata) module_suricata_status=$status_val ;;
-                feeds)    module_feeds_status=$status_val ;;
                 geoban)   module_geoban_status=$status_val ;;
                 watchdog) module_watchdog_status=$status_val ;;
             esac
 
-            metrics+="nftban_module_${module}_status $status_val\n"
+            [[ -n "$status_val" ]] && metrics+="nftban_module_${module}_status $status_val\n"
         done
 
         # Botguard module status (uses conf.d config, not modules/ config)
@@ -1929,12 +1942,12 @@ collect_all_metrics() {
   },
   "module_status": {
     "login": ${module_login_status:-null},
-    "portscan": ${module_portscan_status:-0},
-    "ddos": ${module_ddos_status:-0},
-    "suricata": ${module_suricata_status:-0},
+    "portscan": ${module_portscan_status:-null},
+    "ddos": ${module_ddos_status:-null},
+    "suricata": ${module_suricata_status:-null},
     "feeds": ${module_feeds_status:-null},
-    "geoban": ${module_geoban_status:-0},
-    "watchdog": ${module_watchdog_status:-0},
+    "geoban": ${module_geoban_status:-null},
+    "watchdog": ${module_watchdog_status:-null},
     "botguard": ${module_botguard_status:-0}
   },
   "botguard": {

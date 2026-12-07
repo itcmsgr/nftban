@@ -181,13 +181,13 @@ _build_legacy_dynamic() {
             (.modules.active // 0),
             (.modules.failed // 0),
             # module_status (17-24)
-            (.module_status.suricata // 0),
+            (if .module_status.suricata == null then "null" else .module_status.suricata end),
             (.module_status.login // 0),
-            (.module_status.portscan // 0),
-            (.module_status.ddos // 0),
+            (if .module_status.portscan == null then "null" else .module_status.portscan end),
+            (if .module_status.ddos == null then "null" else .module_status.ddos end),
             (if .module_status.feeds == null then "null" else .module_status.feeds end),
-            (.module_status.geoban // 0),
-            (.module_status.watchdog // 0),
+            (if .module_status.geoban == null then "null" else .module_status.geoban end),
+            (if .module_status.watchdog == null then "null" else .module_status.watchdog end),
             (.module_status.botguard // 0),
             # eventbus (25-32). v1.239 (B14 G2): no ddos_detected / portscan_detected —
             # nothing publishes those event types, so they were always 0 (false zero).
@@ -428,22 +428,20 @@ _build_legacy_dynamic() {
     #   persistent_offenders_total read /etc/nftban/permanent.list, which nothing writes (always 0).
     #     Now: addresses in blacklist.d/30-persistent-offenders.conf, the file escalation writes
     #     (persistence.PersistBan, "IP  # reason" lines).
-    #   escalations_total was a hard-coded 0 ("no writer"); escalation now writes one line per event
-    #     to persistent-offenders.log (escalation.LogPersistentOffender, "... escalated to permanent").
-    # A missing file = nothing escalated yet (0); a file that exists but cannot be read = null.
+    #   escalations_total: v1.240 (BUG-EXPORTER-ESCALATIONS-TOTAL-COUNTS-REFUSED-PROMOTIONS) = the
+    #     successful escalations, i.e. bans.log BANNED rows with source "persistent" (#1655 writes one
+    #     only on success) -- the same value as bans_by_source.persistent, taken from it. It counted
+    #     persistent-offenders.log lines, which are written BEFORE the ban and so include refused /
+    #     exempt promotions. Unknown -> null.
+    # A missing offenders file = nothing escalated yet (0); a file that exists but cannot be read = null.
     local bd_escalations=null bd_persistent=null bd_recidivist=0
     local offenders_conf="${NFTBAN_CONFIG_DIR:-/etc/nftban}/blacklist.d/30-persistent-offenders.conf"
-    local offenders_log="${NFTBAN_LOG_DIR:-/var/log/nftban}/persistent-offenders.log"
     if [[ ! -e "$offenders_conf" ]]; then
         bd_persistent=0
     elif [[ -r "$offenders_conf" ]]; then
         bd_persistent=$(grep -cE '^[[:space:]]*[0-9A-Fa-f][0-9A-Fa-f.:/]*([[:space:]]|$)' "$offenders_conf" 2>/dev/null) || bd_persistent=0
     fi
-    if [[ ! -e "$offenders_log" ]]; then
-        bd_escalations=0
-    elif [[ -r "$offenders_log" ]]; then
-        bd_escalations=$(grep -c ' escalated to permanent$' "$offenders_log" 2>/dev/null) || bd_escalations=0
-    fi
+    bd_escalations="${bd_persistent_src:-null}"
     [[ "$bd_persistent" =~ ^[0-9]+$ ]] || bd_persistent=null
     [[ "$bd_escalations" =~ ^[0-9]+$ ]] || bd_escalations=null
     local bans_log="${NFTBAN_LOG_DIR:-/var/log/nftban}/bans.log"
