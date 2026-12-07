@@ -19,19 +19,29 @@
 # =============================================================================
 # Sourced library: defines functions only, changes no shell option.
 
-# nftban_backup_verify <dir> — rc 0 when the backup is complete (MANIFEST, RESTORE, SHA256SUMS
-# non-empty), its checksums match, and every entry is owned by root and not writable by the nftban
-# account (no other-write; no group-write with group nftban). rc 1 prints the reasons on stdout.
-# v1.240 (owner 2026-12-07); the Go installer's switchop.VerifyBackup applies the same rule.
+# nftban_backup_verify <dir> [owner] — rc 0 when the backup is complete (MANIFEST, RESTORE,
+# SHA256SUMS non-empty), its checksums match, and nothing in it can be changed by the nftban account:
+#   - the backup directory itself: owned by <owner>, no group/other access at all (0700)
+#   - every entry: owned by <owner>
+#   - every file: no other-write, no group-write when the group is nftban
+# (inner directories copied with cp -a --parents keep their source mode, e.g. /tmp 1777 in a test,
+# but are unreachable for anyone but <owner> behind the 0700 top directory).
+# <owner> defaults to root (the production writers run as root; a writer passes its own account).
+# rc 1 prints the reasons on stdout. v1.240 (owner 2026-12-07); the Go installer's
+# switchop.VerifyBackup applies the same rule.
 nftban_backup_verify() {
-    local dir="$1" bad="" u g m t p f
+    local dir="$1" own="${2:-root}" bad="" u g m t p f
     for f in MANIFEST RESTORE SHA256SUMS; do
         [[ -s "$dir/$f" ]] || bad+="$f missing or empty; "
     done
     while IFS=' ' read -r u g m t p; do
         [[ -n "$p" ]] || continue
-        if [[ "$u" != root ]]; then bad+="$p owned by $u; "; continue; fi
-        [[ "$t" == l ]] && continue
+        if [[ "$u" != "$own" ]]; then bad+="$p owned by $u; "; continue; fi
+        if [[ "$p" == "$dir" ]]; then
+            (( (8#$m & 8#077) == 0 )) || bad+="$p is not 0700; "
+            continue
+        fi
+        [[ "$t" == f ]] || continue
         if (( (8#$m & 8#002) != 0 )); then bad+="$p writable by others; "
         elif [[ "$g" == nftban ]] && (( (8#$m & 8#020) != 0 )); then bad+="$p writable by group nftban; "; fi
     done < <(find "$dir" -printf '%u %g %m %y %p\n' 2>/dev/null)
@@ -49,6 +59,7 @@ _NFTBAN_BACKUP_UNVERIFIED_LINE="# PROVENANCE UNVERIFIED — review the content b
 # nftban_backup_unverified [--mark] — list the conflicts_fix_* backups whose provenance is not
 # verified (no or mismatching SHA256SUMS, or an entry not root-owned / writable by nftban).
 # --mark (root): prepend _NFTBAN_BACKUP_UNVERIFIED_LINE to their RESTORE once.
+# shellcheck disable=SC2120  # --mark is passed by nftban permissions enforce (another file)
 nftban_backup_unverified() {
     local base="${NFTBAN_DATA_DIR:-/var/lib/nftban}/backup" d mark=false
     [[ "${1:-}" == --mark ]] && mark=true

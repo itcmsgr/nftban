@@ -98,21 +98,22 @@ swrite() {
     umask 022; _nftban_conflicts_backup ufw 2>&1 >/dev/null; echo "rc=$? dir=$NFTBAN_CONFLICTS_BACKUP_DIR"' _ "$LIBDIR/core/nftban_firewall_conflicts.sh"
 }
 out=$(swrite)
-if [[ $EUID -ne 0 ]]; then
-    # not root: the files are owned by this user, so the verification must refuse
-    if [[ "$out" == *"not verified"*"owned by"* && "$out" == *"rc=1 dir="* ]]; then
-        ok "backup not root-owned -> refused (rc 1, no backup dir handed to the disable step)"
-    else
-        no "non-root-owned backup was not refused" "[$out]"
-    fi
+d="${out##*dir=}"
+if [[ "$out" == *"rc=0 "* && -n "$d" && -s "$d/SHA256SUMS" ]]; then
+    m=$(stat -c '%a' "$d" "$d/MANIFEST" "$d/RESTORE" "$d/SHA256SUMS" | tr '\n' ' ')
+    [[ "$m" == "700 600 600 600 " ]] && ok "verified backup: dir 0700, MANIFEST/RESTORE/SHA256SUMS 0600 under umask 022" || no "modes" "[$m]"
 else
-    d="${out##*dir=}"
-    if [[ "$out" == *"rc=0 "* && -n "$d" && -s "$d/SHA256SUMS" ]]; then
-        m=$(stat -c '%a' "$d/MANIFEST" "$d/RESTORE" "$d/SHA256SUMS" | tr '\n' ' ')
-        [[ "$m" == "600 600 600 " ]] && ok "root: verified backup, MANIFEST/RESTORE/SHA256SUMS 0600 under umask 022" || no "modes" "[$m]"
-    else
-        no "root: writer did not produce a verified backup" "[$out]"
-    fi
+    no "writer did not produce a verified backup" "[$out]"
+fi
+vf() { NFTBAN_DATA_DIR="$W/sw" bash -c 'source "$1/lib/nftban_backup_provenance.sh"; nftban_backup_verify "$2" "$3"' _ "$LIBDIR" "$@"; }
+if [[ -n "$d" && -d "$d" ]]; then
+    me=$(id -un)
+    vf "$d" "$me" >/dev/null && ok "nftban_backup_verify accepts it" || no "verify rejects a good backup" "$(vf "$d" "$me")"
+    [[ $EUID -ne 0 ]] && { r=$(vf "$d" root); [[ "$r" == *"owned by $me"* ]] && ok "not owned by root -> refused ('owned by $me')" || no "owner check" "[$r]"; }
+    chmod 0606 "$d/MANIFEST"; r=$(vf "$d" "$me"); chmod 0600 "$d/MANIFEST"
+    [[ "$r" == *"MANIFEST writable by others"* ]] && ok "an other-writable file -> refused" || no "other-write check" "[$r]"
+    echo "tampered" >> "$d/RESTORE"; r=$(vf "$d" "$me")
+    [[ "$r" == *"checksums do not match"* ]] && ok "content changed after the checksum list -> refused" || no "checksum check" "[$r]"
 fi
 
 echo "=== M. old backup (no checksum list) is marked provenance unverified ==="
@@ -145,8 +146,8 @@ else
     [[ "$(stat -c '%U:%G %a' "$f")" == "root:root 600" ]] && ok "re-owned backup copy repaired to root:root 0600" || no "backup copy after sweep" "$(stat -c '%U:%G %a' "$f")"
     mkdir -p "$W/etc"; cp -a "$V/backup/conflicts_fix_20261207_195028_takeover/files/etc/ufw" "$W/etc/"
     [[ "$(stat -c '%U' "$W/etc/ufw/ufw.conf")" == root ]] && ok "RESTORE cp -a produces a root-owned file" || no "restored owner" "$(stat -c '%U' "$W/etc/ufw/ufw.conf")"
-    # a VERIFIED backup (S arm, root) stays verified after the sweep and permissions enforce
-    d="${out##*dir=}"
+    # a fresh VERIFIED backup stays verified after the sweep and permissions enforce
+    rm -rf "$W/sw/backup"; mkdir -p "$W/sw/backup"; out=$(swrite); d="${out##*dir=}"
     sw="$W/sw/var-like"; rm -rf "$sw"; mkdir -p "$sw"; cp -a "$W/sw/backup" "$sw/"
     PERMS_VAR="$sw" PERMS_LIB="$LIBDIR" bash -c '
         perms_say(){ :; }; perms_warn(){ echo "WARN $*"; }; perms_log_audit(){ :; }; perms_run(){ "$@"; }

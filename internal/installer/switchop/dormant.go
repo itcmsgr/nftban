@@ -165,9 +165,11 @@ func writeConflictsBackup(exec executor.Executor, entries []backupEntry, suffix 
 }
 
 // VerifyBackup checks, BEFORE any firewall is stopped (owner 2026-12-07), that the backup is
-// complete (MANIFEST, RESTORE, SHA256SUMS present and non-empty) and that every entry is owned by
-// root and not writable by the nftban account (no group write when the group is nftban, no
-// other write). Any failure returns an error; the caller changes nothing.
+// complete (MANIFEST, RESTORE, SHA256SUMS present and non-empty), that every entry is owned by
+// root, that the backup directory has no group/other access (0700), and that no file is writable
+// by the nftban account (no other write; no group write when the group is nftban). Same rule as
+// lib/nftban_backup_provenance.sh nftban_backup_verify. Any failure returns an error; the caller
+// changes nothing.
 func VerifyBackup(exec executor.Executor, dir string) error {
 	r := exec.Run("find", dir, "-printf", "%u %g %m %y %s %p\n")
 	if r.ExitCode != 0 {
@@ -186,12 +188,16 @@ func VerifyBackup(exec executor.Executor, dir string) error {
 			bad = append(bad, path+": unreadable mode "+modeS)
 			continue
 		}
+		// the top directory: no group/other access at all; inner directories (cp -a --parents keeps
+		// the source modes) are unreachable behind it; every FILE: not writable by nftban
 		switch {
 		case user != "root":
 			bad = append(bad, fmt.Sprintf("%s: owned by %s", path, user))
-		case typ != "l" && mode&0o002 != 0:
+		case path == dir && mode&0o077 != 0:
+			bad = append(bad, path+": not 0700")
+		case typ == "f" && mode&0o002 != 0:
 			bad = append(bad, path+": writable by others")
-		case typ != "l" && group == "nftban" && mode&0o020 != 0:
+		case typ == "f" && group == "nftban" && mode&0o020 != 0:
 			bad = append(bad, path+": writable by group nftban")
 		}
 		if _, ok := need[path]; ok && typ == "f" && size != "0" {

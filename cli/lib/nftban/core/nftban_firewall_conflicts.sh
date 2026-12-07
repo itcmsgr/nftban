@@ -1833,7 +1833,8 @@ _nftban_conflicts_backup() {
         echo "cannot checksum $dir" >&2; return 1
     fi
     local _vbad
-    _vbad=$(nftban_backup_verify "$dir") || { echo "backup $dir not verified: $_vbad" >&2; return 1; }
+    # the writer's own account (root in production: conflicts --fix needs root)
+    _vbad=$(nftban_backup_verify "$dir" "$(id -un)") || { echo "backup $dir not verified: $_vbad" >&2; return 1; }
     NFTBAN_CONFLICTS_BACKUP_DIR="$dir"
     echo "Backup saved: $dir"
     echo "To restore:"
