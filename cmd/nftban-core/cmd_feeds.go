@@ -921,7 +921,8 @@ func refreshOne(feed FeedConfig, feedsDir, configDir string, now time.Time) refr
 	// v1.240: the limit in force (total or resource profile) minus the other selected feeds'
 	// snapshots is what this list may hold; the plain downloader stops reading above it.
 	lim := feeds.EffectiveFeedLimit()
-	others := otherSelectedEntries(feed.Name, feedsDir, configDir)
+	otherFeeds := otherSelectedFeeds(feed.Name, feedsDir, configDir)
+	others := sumEntries(otherFeeds)
 	allowed := lim.Limit - others
 	if allowed < 0 {
 		allowed = 0
@@ -939,12 +940,24 @@ func refreshOne(feed FeedConfig, feedsDir, configDir string, now time.Time) refr
 		// for all selected feeds together (feeds.MaxFeedEntries). Above it the new list is
 		// refused and the previous snapshot stays, for an operator `feeds enable` and for the
 		// unattended timer alike (a list that grows upstream).
-		err = checkFeedLimit(feed.Name, len(res.entries), others, lim)
+		err = checkFeedLimit(feed.Name, len(res.entries), otherFeeds, lim)
 	}
 	var tooLarge *errFeedTooLarge
 	if errors.As(err, &tooLarge) {
-		err = fmt.Errorf("refused: %s %s; with the other selected feeds (%d entries) this is above %s; the previous snapshot and the protection already applied stay active",
-			strings.ToUpper(feed.Name), tooLarge.Error(), others, lim)
+		// The streaming reader stopped above the allowed size: the exact size is not known.
+		err = errFeedRefused{lines: feedRefusalLines(feed.Name, "more than "+feeds.Thousands(tooLarge.allowed),
+			tooLarge.allowed+1, "more than "+feeds.Thousands(others+tooLarge.allowed), otherFeeds, lim)}
+	}
+	var refused errFeedRefused
+	if errors.As(err, &refused) {
+		// v1.240 owner text (2026-12-07): result first, then selected / limit / largest feed.
+		for _, l := range refused.lines {
+			fmt.Printf("  ⛔ %s\n", l)
+		}
+		fmt.Println("     Snapshot not replaced; its last successful refresh time is unchanged.")
+		tr, werr := feeds.RecordFailure(feedsDir, feed.Name, err.Error(), time.Time{}, feeds.RateLimitInfo{}, time.Now())
+		reportRecord(feed.Name, tr, err.Error(), werr)
+		return refreshResult{outcome: refreshFailed}
 	}
 	if err == nil {
 		// v1.238: root:nftban 0640 at creation, then atomic rename (writeFeedFile)
@@ -975,31 +988,60 @@ func refreshOne(feed FeedConfig, feedsDir, configDir string, now time.Time) refr
 	return refreshResult{outcome: refreshOK, entries: len(res.entries)}
 }
 
-// otherSelectedEntries counts the snapshot entries of the other selected feeds (an upper bound:
-// the daemon merges duplicates). An unreadable snapshot counts as 0 here; the daemon's own
-// check before loading still applies at the full sync.
-func otherSelectedEntries(feed, feedsDir, configDir string) int {
-	others := 0
+// otherSelectedFeeds returns the snapshot entries of the other selected feeds (an upper bound: the
+// daemon merges duplicates). An unreadable snapshot counts as 0 here; the daemon's own check before
+// loading still applies at the full sync.
+func otherSelectedFeeds(feed, feedsDir, configDir string) map[string]int {
+	out := map[string]int{}
 	if configDir == "" {
-		return 0
+		return out
 	}
 	for name, on := range feeds.EnabledStatus(configDir) {
 		if !on || strings.EqualFold(name, feed) || feeds.RemovedIn(name) != "" {
 			continue
 		}
 		if n, err := feeds.SnapshotEntries(feedsDir, name); err == nil {
-			others += n
+			out[strings.ToLower(name)] = n
 		}
 	}
-	return others
+	return out
+}
+
+func sumEntries(m map[string]int) int {
+	n := 0
+	for _, v := range m {
+		n += v
+	}
+	return n
+}
+
+// errFeedRefused is a refresh refused over the feed limit; its lines are the owner text and
+// Error() is the same text in one line (the refresh record / status refresh line).
+type errFeedRefused struct{ lines []string }
+
+func (e errFeedRefused) Error() string { return strings.Join(e.lines, "; ") }
+
+// feedRefusalLines builds the owner text for a refused refresh of feed (entries = its count, used to
+// find the largest feed; entriesText = how to print it) together with the other selected feeds.
+func feedRefusalLines(feed, entriesText string, entries int, selectedText string, others map[string]int, lim feeds.FeedLimit) []string {
+	largest, largestN := strings.ToLower(feed), entries
+	for n, c := range others {
+		if c > largestN || (c == largestN && n < largest) {
+			largest, largestN = n, c
+		}
+	}
+	largestText := feeds.Thousands(largestN)
+	if largest == strings.ToLower(feed) {
+		largestText = entriesText
+	}
+	return feeds.RefusalLines(feeds.ReasonFeedOverLimit, selectedText, lim, largest, largestText)
 }
 
 // checkFeedLimit refuses a downloaded list (the provider feeds, whose parser is not streamed)
 // when it plus the other selected feeds exceed the limit in force.
-func checkFeedLimit(feed string, entries, others int, lim feeds.FeedLimit) error {
-	if entries+others > lim.Limit {
-		return fmt.Errorf("refused: %s has %d entries; with the other selected feeds (%d) that is %d, above %s; the previous snapshot and the protection already applied stay active",
-			strings.ToUpper(feed), entries, others, entries+others, lim)
+func checkFeedLimit(feed string, entries int, others map[string]int, lim feeds.FeedLimit) error {
+	if total := entries + sumEntries(others); total > lim.Limit {
+		return errFeedRefused{lines: feedRefusalLines(feed, feeds.Thousands(entries), entries, feeds.Thousands(total), others, lim)}
 	}
 	return nil
 }

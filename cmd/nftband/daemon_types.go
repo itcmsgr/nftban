@@ -101,6 +101,14 @@ var knownNFTBanSets = map[string]bool{
 	// so `nftban ddos` teardown / switch to classic and `nftban flush ddos` never flushed it.
 	// Element adds stay under the never-ban guard (nftbackend.IsEnforcementSet).
 	"ddos_blocked": true,
+	// v1.240 (BUG-DDOS-PENALTY-SCAN-READS-NONEXISTENT-METER-NEVER-PENALISES): the DDoS
+	// penalty ladder sets. The penalty scan promotes a source through add_element
+	// (core/nftban_ddos_classic.sh); without these names the daemon refused every
+	// promotion ("invalid set"). Adds stay under the never-ban guard (IsEnforcementSet).
+	"ddos_limit_10s": true, "ddos_limit_10s6": true,
+	"ddos_limit_5m": true, "ddos_limit_5m6": true,
+	"ddos_drop_5m": true, "ddos_drop_5m6": true,
+	"ddos_ban_1h": true, "ddos_ban_1h6": true,
 }
 
 func validNFTBanSet(set string) bool {

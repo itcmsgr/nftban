@@ -25,6 +25,9 @@ func TestIsEnforcementSet_L3a(t *testing.T) {
 		// add_element-reachable drop sets discovered during implementation:
 		"geoban_ipv4", "geoban_ipv6", "persistent_offenders_ipv4", "persistent_offenders_ipv6",
 		"bogon_ipv4", "bogon_ipv6",
+		// v1.240: the DDoS penalty ladder (add_element-reachable since v1.240)
+		"ddos_limit_10s", "ddos_limit_10s6", "ddos_limit_5m", "ddos_limit_5m6",
+		"ddos_drop_5m", "ddos_drop_5m6", "ddos_ban_1h", "ddos_ban_1h6",
 	} {
 		if !IsEnforcementSet(s) {
 			t.Errorf("%s must be an enforcement set", s)

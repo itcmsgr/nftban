@@ -12,6 +12,7 @@ package feeds
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -94,7 +95,7 @@ func TestCheckEnforcedSizeBeforeLoading(t *testing.T) {
 	if err != nil || r == nil || r.Entries != 93 {
 		t.Fatalf("over the limit: %+v %v", r, err)
 	}
-	if d := r.Detail(); d != "the selected feeds hold 93 entries (largest: greensnow, 80), above the resource-profile limit 90 (tier small; total limit 500000); nothing new was loaded and the previous IPv4 and IPv6 feed sets stay active" {
+	if d := r.Detail(); d != "Feed update refused. Previous IPv4 and IPv6 feed sets remain active. [feeds_refused_oversize]; Selected: 93 entries · Small-host limit: 90; Largest feed: greensnow (80 entries)" {
 		t.Fatalf("detail: %q", d)
 	}
 	if r, err := CheckEnforcedSize(dir, []string{"tor_exits"}, lim); r != nil || err != nil {
@@ -109,5 +110,41 @@ func TestCheckEnforcedSizeBeforeLoading(t *testing.T) {
 	ProfileCap = func() (int, string) { return 600_000, "large" }
 	if l := EffectiveFeedLimit(); l.Limit != MaxFeedEntries || l.Kind != "total" {
 		t.Fatalf("total: %+v", l)
+	}
+}
+
+// v1.240 owner text (2026-12-07): result first; selected / limit kind / limit with thousands
+// separators; largest feed; the machine reason token in brackets.
+func TestRefusalLinesOwnerText(t *testing.T) {
+	r := RefusedFeeds{Entries: 612_345, Limit: FeedLimit{Limit: 75_000, Kind: "profile", Tier: "small", Total: MaxFeedEntries},
+		Feeds: map[string]int{"firehol_level2": 412_000, "greensnow": 200_345}}
+	want := []string{
+		"Feed update refused. Previous IPv4 and IPv6 feed sets remain active. [feeds_refused_oversize]",
+		"Selected: 612,345 entries · Small-host limit: 75,000",
+		"Largest feed: firehol_level2 (412,000 entries)",
+	}
+	got := r.Lines(ReasonFeedsRefusedOversize)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("lines:\n%q\nwant\n%q", got, want)
+	}
+	for _, c := range []struct {
+		l    FeedLimit
+		want string
+	}{
+		{FeedLimit{Limit: 100_000, Kind: "profile", Tier: "medium"}, "Profile"},
+		{FeedLimit{Limit: 150_000, Kind: "profile", Tier: "large"}, "Profile"},
+		{FeedLimit{Limit: 500_000, Kind: "total", Tier: "large"}, "Total"},
+	} {
+		if c.l.Label() != c.want {
+			t.Fatalf("label %+v = %q, want %q", c.l, c.l.Label(), c.want)
+		}
+	}
+	for n, w := range map[int]string{0: "0", 999: "999", 1000: "1,000", 75000: "75,000", 1234567: "1,234,567"} {
+		if Thousands(n) != w {
+			t.Fatalf("Thousands(%d) = %q", n, Thousands(n))
+		}
+	}
+	if l := RefusalLines("", "more than 75,000", FeedLimit{Limit: 75_000, Kind: "profile", Tier: "small"}, "", ""); len(l) != 2 || l[0] != RefusalHeadline {
+		t.Fatalf("no reason, no largest: %q", l)
 	}
 }

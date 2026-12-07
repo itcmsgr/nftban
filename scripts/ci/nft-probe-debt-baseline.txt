@@ -26,7 +26,10 @@
 # `nftban botguard stats` no longer probes-then-counts, and the `nftban status`
 # human row no longer gates the IPv6 read on an IPv4 probe. The ratchet is
 # tightened to 90 in the same change, per the rule above.
-UNTYPED_PROBE_COUNT=87
+# v1.240 (ddos-ladder) LOWERED 87 -> 86: nftban_ddos_penalty_scan no longer
+# gates on an untyped `nft list set … &>/dev/null`; its read is three-valued
+# (read / absent / cannot read) through _nftban_ddos_penalty_read_set.
+UNTYPED_PROBE_COUNT=86
 
 # -----------------------------------------------------------------------------
 # G-2a ALLOWLIST — failure-to-mutation sites that PRE-DATE PR-3

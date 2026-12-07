@@ -922,6 +922,63 @@ _nftban_v3_module_state() {
     esac
 }
 
+# v1.240 (COMMUNITY_STATS_CHECK_v1240 C1/C6/C7): one module's state from ITS OWN enable switch
+# and ITS OWN validator health; the overall validator status is never copied into a module.
+# Args: $1 = enable rc (0 enabled, 1 disabled, other = not determinable),
+#       $2 = own health: ok|warn|degraded|fatal|unknown|none (none = the validator has no health
+#            axis for this module, so an enabled module is enabled_ok as for rbl/botguard before).
+# Echoes the same MODULE_STATE values: installed_disabled|enabled_ok|enabled_warn|
+#       enabled_degraded|enabled_fatal|unknown
+# LEAD DECISION 2026-12-07 (portal fixture review C): for a module with NO validator health axis
+# (botscan, rbl, rblmon, tunnel, watchdog) "enabled_ok" means "enabled, no fault signal
+# measured"; it is not a measured health verdict. Documented in COMMUNITY_STATS_CHECK_v1240.md.
+_nftban_v3_module_state2() {
+    case "$1" in
+        0) ;;
+        1) echo "installed_disabled"; return ;;
+        *) echo "unknown"; return ;;
+    esac
+    case "$2" in
+        ok|none)  echo "enabled_ok" ;;
+        warn)     echo "enabled_warn" ;;
+        degraded) echo "enabled_degraded" ;;
+        fatal)    echo "enabled_fatal" ;;
+        *)        echo "unknown" ;;
+    esac
+}
+
+# _nftban_v3_enabled <module dir> <KEY> [file] -> rc 0 enabled / 1 disabled / 3 not determinable.
+# conf.d/<module>/main.conf modules use the shared module rule (module_authority.sh:
+# main.conf < main.conf.local, central override where the rule has one); a module kept in a
+# single conf.d/<file> (watchdog.conf, mail.conf) reads that file then its .local the same way.
+_nftban_v3_enabled() {
+    local m="$1" key="$2" f="${3:-}" cfg="${NFTBAN_CONFIG_DIR:-/etc/nftban}" v="" vv
+    if [[ -z "$f" ]]; then
+        declare -F nftban_module_effective_enabled >/dev/null 2>&1 || return 3
+        [[ "$m" == feeds || "$m" == rbl || -f "$cfg/conf.d/$m/main.conf" ]] || return 3
+        local rc=0
+        nftban_module_effective_enabled "$m" "$key" >/dev/null 2>&1 || rc=$?
+        return "$rc"
+    fi
+    [[ -f "$cfg/conf.d/$f" && -r "$cfg/conf.d/$f" ]] || return 3
+    declare -F _nftban_module_read_key >/dev/null 2>&1 || return 3
+    vv=$(_nftban_module_read_key "$cfg/conf.d/$f" "$key"); [[ -n "$vv" ]] && v="$vv"
+    vv=$(_nftban_module_read_key "$cfg/conf.d/$f.local" "$key"); [[ -n "$vv" ]] && v="$vv"
+    nftban_bool_is_true "${v:-false}" && return 0
+    return 1
+}
+
+# _nftban_v3_age_bucket <age seconds|""> -> "<1h"|"1-6h"|"6-24h"|"1-7d"|">7d"|"unknown" (C3)
+_nftban_v3_age_bucket() {
+    local a="$1"
+    [[ "$a" =~ ^[0-9]+$ ]] || { echo "unknown"; return; }
+    if   (( a < 3600 ));    then echo "<1h"
+    elif (( a < 21600 ));   then echo "1-6h"
+    elif (( a < 86400 ));   then echo "6-24h"
+    elif (( a < 604800 ));  then echo "1-7d"
+    else echo ">7d"; fi
+}
+
 nftban_community_build_payload_v3() {
   # Collection is best-effort; isolate set +e in a subshell so it can never
   # contaminate the caller's errexit, and so a failed probe just yields unknown.
@@ -953,7 +1010,7 @@ nftban_community_build_payload_v3() {
     [[ "$container" == unknown ]] && [[ -d /proc/1 ]] && container=false
 
     local nftban_version=""
-    [[ -z "$nftban_version" ]] && nftban_version=$(cat /usr/lib/nftban/VERSION 2>/dev/null | tr -d '\n')
+    [[ -z "$nftban_version" ]] && nftban_version=$(cat "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/VERSION" 2>/dev/null | tr -d '\n')
     [[ -z "$nftban_version" ]] && nftban_version=$(cat /VERSION 2>/dev/null | tr -d '\n')
     [[ -z "$nftban_version" ]] && nftban_version="unknown"
     local package_type=unknown
@@ -974,8 +1031,28 @@ nftban_community_build_payload_v3() {
     [[ -z "$install_id" ]] && install_id="unset"
 
     # --- health summary from the validator (kernel-truth), no values ---
-    local vjson vstatus vschema ok_c=0 warn_c=0 deg_c=0 fatal_c=0
-    vjson=$(/usr/lib/nftban/bin/nftban-validate --json 2>/dev/null || echo '')
+    # (D, portal fixture review) ok/warn/degraded/fatal_count stay 0 when there is no validator
+    # result (overall UNKNOWN); the portal shows counts as Unavailable when overall is UNKNOWN.
+    # They count .status keys in the validator JSON (C8): a trend, not a module count.
+    local vjson vstatus vschema ok_c=0 warn_c=0 deg_c=0 fatal_c=0 validate_age=unknown
+    # v1.240 C3: last_validate_age_bucket = the age of the validator result these health fields
+    # come from: a result produced now is "<1h"; when the validator cannot run here, the result
+    # the validate unit last wrote (root:nftban 0640) is used and its age is its file age.
+    local _now_s; _now_s=$(date -u +%s 2>/dev/null)
+    vjson=$("${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-validate" --json 2>/dev/null || true)
+    if [[ -n "$vjson" ]] && echo "$vjson" | jq -e '.status' >/dev/null 2>&1; then
+        validate_age="<1h"
+    else
+        vjson=""
+        local _vlast="${NFTBAN_VALIDATE_DIR:-/run/nftban-firewall-validate}/last.json" _vm
+        if [[ -r "$_vlast" ]] && jq -e '.status' "$_vlast" >/dev/null 2>&1; then
+            vjson=$(cat "$_vlast" 2>/dev/null)
+            _vm=$(stat -c %Y "$_vlast" 2>/dev/null)
+            if [[ "$_vm" =~ ^[0-9]+$ && "$_now_s" =~ ^[0-9]+$ ]] && (( _now_s >= _vm )); then
+                validate_age=$(_nftban_v3_age_bucket $(( _now_s - _vm )))
+            fi
+        fi
+    fi
     if [[ -n "$vjson" ]] && command -v jq >/dev/null 2>&1; then
         vstatus=$(echo "$vjson" | jq -r '.status // "UNKNOWN"' 2>/dev/null | tr '[:lower:]' '[:upper:]')
         vschema=$(echo "$vjson" | jq -r '.schema_version // "unknown"' 2>/dev/null)
@@ -990,15 +1067,22 @@ nftban_community_build_payload_v3() {
     # v1.232.0: CONVERGING maps to OK. It is a transient window, not a fault;
     # without it the default arm would report UNKNOWN on every reload.
     case "$vstatus" in PROTECTED|IDLE|CONVERGING|OK) overall=OK ;; DEGRADED) overall=DEGRADED ;; DOWN|FATAL) overall=FATAL ;; WARN*) overall=WARN ;; *) overall=UNKNOWN ;; esac
-    local daemon_active=unknown nft_present=unknown failed_units=0 validate_age=unknown
+    local daemon_active=unknown nft_present=unknown failed_units=0
     systemctl is-active nftband >/dev/null 2>&1 && daemon_active=true || { systemctl list-unit-files 2>/dev/null | grep -q nftband && daemon_active=false; }
-    if command -v nft >/dev/null 2>&1; then nft list tables 2>/dev/null | grep -q 'table .* nftban' && nft_present=true || nft_present=false; fi
+    # v1.240 (portal fixture review A): "false" only when `nft list tables` SUCCEEDED and lists no
+    # nftban table; a failed read (no privilege, sandbox, nft missing) is "unknown". The timer's
+    # unit (nftban-community-stats.service) runs as root with AF_NETLINK, so it can read tables.
+    if command -v nft >/dev/null 2>&1; then
+        local _nt
+        if _nt=$(nft list tables 2>/dev/null); then
+            grep -qE '^table [a-z0-9]+ nftban$' <<< "$_nt" && nft_present=true || nft_present=false
+        fi
+    fi
     failed_units=$(systemctl --failed --no-legend 2>/dev/null | grep -c nftban 2>/dev/null); failed_units=${failed_units//[^0-9]/}; failed_units=${failed_units:-0}
 
     # --- config-flag helpers (read enable state only; never send values) ---
     local cdir="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d"
-    _flag() { grep -hoE "^[[:space:]]*$2=\"?(yes|no|true|false|YES|NO)" "$1" 2>/dev/null | grep -oE '(yes|no|true|false|YES|NO)$' | head -1; }
-    local rbl_en rblmon_en botguard_en geoban_en
+    local rbl_en rblmon_en
     # v1.239: RBL through the shared module rule (module_authority.sh: main.conf < main.conf.local <
     # nftban.conf.local, nftban_bool_is_true); was main.conf only. Payload vocabulary kept: YES|NO|unknown.
     local _rbl_rc=3
@@ -1006,13 +1090,28 @@ nftban_community_build_payload_v3() {
        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" 2>/dev/null; then
         _rbl_rc=0; nftban_module_effective_enabled rbl >/dev/null 2>&1 || _rbl_rc=$?
     fi
-    case "$_rbl_rc" in 0) rbl_en="YES" ;; 1) rbl_en="NO" ;; *) rbl_en="unknown" ;; esac
-    botguard_en=$(_flag "$cdir/botguard/main.conf" HTTP_BOTGUARD_ENABLED); botguard_en=${botguard_en:-unknown}
-    geoban_en=$(_flag "$cdir/geoban/main.conf" GEOBAN_ENABLED); geoban_en=${geoban_en:-unknown}
-    # rblmon = rbl monitor timer present + rbl enabled (observe-only); watchlist-empty (bool, no IPs)
-    rblmon_en=$( [[ "$rbl_en" =~ ^(yes|YES|true)$ ]] && systemctl list-unit-files 2>/dev/null | grep -q nftban-rbl-check.timer && echo true || echo false )
-    local wl_empty=unknown
-    [[ "$rbl_en" =~ ^(yes|YES|true)$ ]] && wl_empty=true  # default empty unless a non-empty watchlist proven (no IPs read)
+    # v1.240: one normalised form "true"|"false"|"unknown" (agreed values; the receiver keeps the old
+    # YES/NO for older senders).
+    case "$_rbl_rc" in 0) rbl_en="true" ;; 1) rbl_en="false" ;; *) rbl_en="unknown" ;; esac
+    # rblmon = rbl enabled + the rbl monitor timer present (observe-only); unknown when RBL is.
+    case "$rbl_en" in
+        true)  [[ "$(systemctl list-unit-files 2>/dev/null)" == *nftban-rbl-check.timer* ]] && rblmon_en=true || rblmon_en=false ;;
+        false) rblmon_en=false ;;
+        *)     rblmon_en=unknown ;;
+    esac
+    # v1.240 C2: measured from the watchlist ENTRY COUNT only (data rows "IP|..."; no address is
+    # read into the payload): true = 0 entries, false = 1+. "unknown" when the file cannot be read
+    # AND whenever RBL or the RBL monitor is off or unknown (agreed values: the watchlist only
+    # means something while the monitor runs; portal fixture review B).
+    local wl_empty=unknown _wl="${NFTBAN_RBL_WATCHLIST_FILE:-${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d/rbl/watchlist.conf}" _wn
+    if [[ "$rbl_en" != true || "$rblmon_en" != true ]]; then
+        wl_empty=unknown
+    elif [[ ! -e "$_wl" ]]; then
+        wl_empty=true
+    elif [[ -r "$_wl" ]]; then
+        _wn=$(awk '!/^[[:space:]]*#/ && /\|/ { n++ } END { print n + 0 }' "$_wl" 2>/dev/null)
+        [[ "$_wn" =~ ^[0-9]+$ ]] && { (( _wn == 0 )) && wl_empty=true || wl_empty=false; }
+    fi
 
     # --- comms transport CLASS only (no recipients/addresses) ---
     local mail_on=false webhook_on=false
@@ -1037,8 +1136,17 @@ nftban_community_build_payload_v3() {
     elif [[ "$apiaddr" =~ ^10\.|^192\.168\.|^172\.(1[6-9]|2[0-9]|3[01])\. ]]; then api_bind_class=private_lan; api_enabled=true
     elif [[ "$apiaddr" =~ ^0\.0\.0\.0|^\[::\]|^:: ]]; then api_bind_class=public_or_all_interfaces; api_enabled=true
     else api_bind_class=public_or_all_interfaces; api_enabled=true; fi
-    local metrics_avail=unknown
-    [[ -f /var/cache/nftban/metrics/stats.json ]] && metrics_avail=true
+    # v1.240 C4: true = the exporter's stats file exists; false = the exporter timer is not
+    # enabled and no stats file; unknown = neither can be told.
+    local metrics_avail=unknown _met_t
+    if [[ -f "${NFTBAN_CACHE_DIR:-/var/cache/nftban}/metrics/stats.json" ]]; then
+        metrics_avail=true
+    else
+        _met_t=$(systemctl is-enabled nftban-unified-exporter.timer 2>/dev/null)
+        case "$_met_t" in
+            disabled|masked|not-found|"") [[ -n "$_met_t" ]] && metrics_avail=false ;;
+        esac
+    fi
 
     # --- suricata CLASS only (no EVE/signatures/IPs) ---
     local suri_avail=false suri_enabled=unknown eve_visible=false
@@ -1048,21 +1156,48 @@ nftban_community_build_payload_v3() {
 
     # --- per-module state classes ---
     local m_ddos m_ps m_lm m_geo m_feeds m_bg m_bs m_suri m_rbl m_rblmon m_tun m_comm m_wd m_metrics m_api
-    local a1=1  # core modules considered available on any install
-    m_ddos=$(_nftban_v3_module_state "$overall" "" "$a1")
-    m_ps=$(_nftban_v3_module_state "$overall" "" "$a1")
-    m_lm=$(_nftban_v3_module_state "$overall" "" "$a1")
-    m_feeds=$(_nftban_v3_module_state "$overall" "" "$a1")
-    m_geo=$(_nftban_v3_module_state "" "$geoban_en" "$a1")
-    m_bg=$(_nftban_v3_module_state "" "$botguard_en" "$a1")
-    m_bs=$(_nftban_v3_module_state "$overall" "" "$a1")
-    m_rbl=$(_nftban_v3_module_state "" "$rbl_en" "$a1")
-    m_rblmon=$(_nftban_v3_module_state "" "$( [[ "$rblmon_en" == true ]] && echo yes || echo no )" "$a1")
+    # v1.240 C1/C6/C7: each module from its own enable switch (shared module rule) and its own
+    # validator health; never from the overall status.
+    _vh() {   # own validator health of a 4-axis module (ddos|portscan|loginmon|botguard)
+        [[ -n "$vjson" ]] || { echo unknown; return; }
+        printf '%s' "$vjson" | jq -r --arg m "$1" '
+            (.modules[$m] // null) as $x
+            | if $x == null then "unknown"
+              elif ($x.structural // "") == "missing" then "fatal"
+              elif (($x.runtime // "") | ascii_downcase) as $r | ($r == "stopped" or $r == "error") then "degraded"
+              elif ($x.structural // "") == "unknown" then "unknown"
+              elif (($x.effective // "") | IN("enforcing", "observing", "idle", "primed")) then "ok"
+              else "unknown" end' 2>/dev/null || echo unknown
+    }
+    _bh() {   # own validator health of a blacklist source (feeds|geoban)
+        [[ -n "$vjson" ]] || { echo unknown; return; }
+        printf '%s' "$vjson" | jq -r --arg m "$1" '
+            ((.modules.blacklist // {})[$m].state // "") as $s
+            | if ($s | IN("enforcing", "primed", "idle", "loaded")) then "ok"
+              elif $s == "stale" then "warn"
+              elif $s == "degraded" then "degraded"
+              else "unknown" end' 2>/dev/null || echo unknown
+    }
+    local _rc
+    _rc=0; _nftban_v3_enabled ddos DDOS_ENABLED || _rc=$?;              m_ddos=$(_nftban_v3_module_state2 "$_rc" "$(_vh ddos)")
+    _rc=0; _nftban_v3_enabled portscan PORTSCAN_ENABLED || _rc=$?;      m_ps=$(_nftban_v3_module_state2 "$_rc" "$(_vh portscan)")
+    _rc=0; _nftban_v3_enabled login LOGIN_ENABLED || _rc=$?;            m_lm=$(_nftban_v3_module_state2 "$_rc" "$(_vh loginmon)")
+    _rc=0; _nftban_v3_enabled botguard HTTP_BOTGUARD_ENABLED || _rc=$?; m_bg=$(_nftban_v3_module_state2 "$_rc" "$(_vh botguard)")
+    _rc=0; _nftban_v3_enabled feeds NFTBAN_FEEDS_ENABLED || _rc=$?;     m_feeds=$(_nftban_v3_module_state2 "$_rc" "$(_bh feeds)")
+    _rc=0; _nftban_v3_enabled geoban GEOBAN_ENABLED || _rc=$?;          m_geo=$(_nftban_v3_module_state2 "$_rc" "$(_bh geoban)")
+    _rc=0; _nftban_v3_enabled botscan BOTSCAN_ENABLED || _rc=$?;        m_bs=$(_nftban_v3_module_state2 "$_rc" none)
+    m_rbl=$(_nftban_v3_module_state2 "$_rbl_rc" none)
+    case "$rblmon_en" in true) _rc=0 ;; false) _rc=1 ;; *) _rc=3 ;; esac; m_rblmon=$(_nftban_v3_module_state2 "$_rc" none)
     m_suri=$(_nftban_v3_module_state "" "$suri_enabled" "$( [[ "$suri_avail" == true ]] && echo 1 || echo 0 )")
-    m_tun=$(_nftban_v3_module_state "" "$( [[ "$transport_class" =~ webhook|mixed|email ]] && echo yes || echo unknown )" "$a1")
-    m_comm=$(_nftban_v3_module_state "$overall" "" "$a1")
-    m_wd=$(_nftban_v3_module_state "$overall" "" "$a1")
-    m_metrics=$(_nftban_v3_module_state "" "$( [[ "$metrics_avail" == true ]] && echo yes || echo unknown )" "$a1")
+    # C6: the DNS tunnel detector's own switch (conf.d/tunnel/main.conf), not the alert transport.
+    _rc=0; _nftban_v3_enabled tunnel NFTBAN_TUNNEL_ENABLED || _rc=$?;   m_tun=$(_nftban_v3_module_state2 "$_rc" none)
+    # communication = an alert transport is configured (mail or webhook).
+    if [[ "$transport_class" != none ]]; then m_comm=enabled_ok
+    elif [[ -f "$cdir/mail.conf" ]]; then m_comm=installed_disabled
+    else m_comm=unknown; fi
+    _rc=0; _nftban_v3_enabled watchdog NFTBAN_WATCHDOG_ENABLED watchdog.conf || _rc=$?; m_wd=$(_nftban_v3_module_state2 "$_rc" none)
+    local a1=1
+    m_metrics=$(_nftban_v3_module_state "" "$( case "$metrics_avail" in true) echo yes ;; false) echo no ;; *) echo unknown ;; esac )" "$a1")
     m_api=$(_nftban_v3_module_state "" "$api_enabled" "$a1")
 
     local now; now=$(date -u +%Y-%m-%dT%H:%M:%SZ)

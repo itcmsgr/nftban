@@ -1158,12 +1158,22 @@ nftban_health_check_set_sizes() {
 # state and no check reported anything. v1.228.6 converts the meters to
 # explicit named dynamic sets; this check makes their occupancy observable:
 #   >=95% fill  CRITICAL  (saturation: NEW sources take the fallthrough verdict)
+#               WARNING   for a FAIL_OPEN limiter (below): coverage reduced,
+#                         traffic not affected (v1.240,
+#                         BUG-HEALTH-LIMITER-CAPACITY-IGNORES-FAIL-OPEN-POLICY-SAYS-FALLTHROUGH)
 #   >=80% fill  WARNING   (near-capacity)
 #   dynamic set with NO timeout  WARNING  (unbounded legacy limiter — the
 #   runtime did not converge to the bounded v1.228.6 definitions; a rebuild
 #   recreates them)
 # Measurement: `nft -j` ONLY (text parsing measured false zeros on 5/9 hosts).
 # One JSON dump per family — never a per-set enumeration loop.
+
+# The limiters whose at-capacity policy is FAIL_OPEN_VISIBLE in
+# scripts/ci/data/nft-limiter-capacity-policy.tsv (that manifest is not shipped;
+# health_limiter_fail_open_policy_v1240_test keeps this list equal to its
+# FAIL_OPEN rows). At capacity their rule does not match and traffic continues,
+# so "fallthrough verdict" would be wrong.
+_NFTBAN_LIMITER_FAIL_OPEN="syn_prefix_meter_v6 ddos_prefix_syn ddos_prefix_syn6 http_bot_meter http_bot_meter6 connlimit_ssh_v4 connlimit_ssh_v6 connlimit_http_v4 connlimit_http_v6 connlimit_mail_v4 connlimit_mail_v6 connlimit_dns_v4 connlimit_dns_v6 ddos_syn_rate ddos_syn_rate6 ddos_syn_offenders ddos_syn_offenders6"
 
 nftban_health_check_limiter_capacity() {
     local status=$HEALTH_OK
@@ -1199,6 +1209,7 @@ nftban_health_check_limiter_capacity() {
         done < <(printf '%s' "$_dump" | python3 -c '
 import json, sys
 family = sys.argv[1]
+fail_open = set(sys.argv[2].split()) if len(sys.argv) > 2 else set()
 try:
     doc = json.load(sys.stdin)
     objects = doc["nftables"]
@@ -1232,12 +1243,17 @@ for obj in objects:
         continue
     if size:
         pct = count * 100 // size
-        if pct >= 95:
+        if pct >= 95 and name in fail_open:
+            # FAIL_OPEN_VISIBLE (scripts/ci/data/nft-limiter-capacity-policy.tsv):
+            # at capacity the rule does not match and traffic continues.
+            print(f"WARNING: {family} {name} at {count}/{size} ({pct}%) — coverage reduced — "
+                  f"new sources are not recorded until entries expire; traffic is not affected")
+        elif pct >= 95:
             print(f"CRITICAL: {family} {name} at {count}/{size} ({pct}%) — SATURATED: "
                   f"new sources take the fallthrough verdict until entries expire")
         elif pct >= 80:
             print(f"WARNING: {family} {name} at {count}/{size} ({pct}%) — near capacity")
-' "$family" 2>/dev/null)
+' "$family" "$_NFTBAN_LIMITER_FAIL_OPEN" 2>/dev/null)
     done
 
     if [[ ${#limiter_issues[@]} -gt 0 ]]; then
@@ -1426,6 +1442,69 @@ nftban_health_check_module_jump_placement() {
 
     # shellcheck disable=SC2034
     NFTBAN_HEALTH_RESULTS["module_jump_placement"]=$status
+    return $status
+}
+
+# v1.240 (BUG-DDOS-PENALTY-SCAN-READS-NONEXISTENT-METER-NEVER-PENALISES): the
+# DDoS penalty ladder can be present (chain + sets + jump) and still never
+# penalise anyone: its input is the ddos_syn_offenders[6] set (sources over the
+# SYN flood rate) and its producer is the maintenance timer's penalty scan.
+# Until v1.240 the scan read a meter that did not exist and nothing reported it.
+# This check names the cause when either is missing. Not deployed -> DISABLED (5).
+nftban_health_check_ddos_penalty_ladder() {
+    local status=$HEALTH_OK issues=()
+    local chain="${DDOS_PENALTY_CHAIN:-ddos_penalty}"
+    local family sfx chain_rules deployed=0 _rc _err
+    for family in ip ip6; do
+        chain_rules=$(nft list chain "$family" nftban input 2>/dev/null) || continue
+        [[ "$chain_rules" == *"jump ${chain}"* ]] && deployed=1
+    done
+    if [[ $deployed -eq 0 ]]; then
+        # shellcheck disable=SC2034  # Used by render functions externally
+        NFTBAN_HEALTH_RESULTS["ddos_penalty_ladder"]=$HEALTH_DISABLED
+        return $HEALTH_DISABLED
+    fi
+
+    for family in ip ip6; do
+        sfx=""; [[ "$family" == "ip6" ]] && sfx="6"
+        _rc=0
+        _err=$(nft -j list set "$family" nftban "ddos_syn_offenders${sfx}" 2>&1 >/dev/null) || _rc=$?
+        if [[ $_rc -ne 0 ]]; then
+            local _msg="${_err:0:200}"
+            _msg="${_msg//$'\n'/ }"
+            _err="$_msg"
+            if [[ "$_err" == *"No such file or directory"* ]]; then
+                issues+=("penalty ladder: not working — input set ${family} nftban ddos_syn_offenders${sfx} is absent, no source can be penalised. Fix: nftban ddos reload")
+            else
+                issues+=("penalty ladder: not working — input set ${family} nftban ddos_syn_offenders${sfx} cannot be read (nft rc=${_rc}: ${_err:0:120})")
+            fi
+        fi
+    done
+    if command -v systemctl >/dev/null 2>&1 \
+       && ! systemctl is-active --quiet nftban-maintenance.timer 2>/dev/null; then
+        issues+=("penalty ladder: not working — nftban-maintenance.timer is not active, the penalty scan does not run")
+    fi
+    # v1.240 (owner 2026-12-07): a full input set no longer records NEW flooding
+    # sources (traffic is not affected). Reduced coverage, not an outage.
+    local _s _n
+    if command -v jq >/dev/null 2>&1; then
+        for _s in "ip ddos_syn_rate" "ip ddos_syn_offenders" "ip6 ddos_syn_rate6" "ip6 ddos_syn_offenders6"; do
+            _n=$(nft -j list set "${_s%% *}" nftban "${_s##* }" 2>/dev/null \
+                 | jq '[.nftables[]? | select(type == "object" and has("set")) | .set.elem[]?] | length' 2>/dev/null) || _n=""
+            if [[ "$_n" =~ ^[0-9]+$ ]] && (( _n * 100 >= 65535 * 95 )); then
+                issues+=("penalty ladder input coverage: REDUCED — ${_s} ${_n}/65535, new flooding sources are not recorded until entries expire (traffic is not affected)")
+            fi
+        done
+    fi
+
+    if [[ ${#issues[@]} -gt 0 ]]; then
+        status=$HEALTH_WARNING
+        # shellcheck disable=SC2034  # Used by render functions externally
+        NFTBAN_HEALTH_ISSUES["ddos_penalty_ladder"]="${issues[*]}"
+        NFTBAN_HEALTH_WARNINGS+=("DDoS ${issues[*]}")
+    fi
+    # shellcheck disable=SC2034  # Used by render functions externally
+    NFTBAN_HEALTH_RESULTS["ddos_penalty_ladder"]=$status
     return $status
 }
 
@@ -1713,3 +1792,4 @@ export -f nftban_health_check_portscan_placement nftban_health_check_module_jump
 export -f nftban_health_check_anchor_integrity nftban_health_check_kernel_parity
 export -f nftban_health_check_firewall_transition
 export -f nftban_health_check_limiter_capacity
+export -f nftban_health_check_ddos_penalty_ladder
