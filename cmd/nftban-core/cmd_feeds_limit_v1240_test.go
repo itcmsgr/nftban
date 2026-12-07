@@ -139,8 +139,8 @@ func TestFetchPlainStopsEarlyAboveTheLimit(t *testing.T) {
 		t.Fatalf("refresh: %+v", r)
 	}
 	rec, _, _ := feeds.ReadRefresh(fd, "spamhaus_drop")
-	if !strings.Contains(rec.LastAttemptReason, "refused: SPAMHAUS_DROP the list has more than 75000 entries (reading stopped there)") ||
-		!strings.Contains(rec.LastAttemptReason, "the resource-profile limit 75000") {
+	if rec.LastAttemptReason != "Feed update refused. Previous IPv4 and IPv6 feed sets remain active. [feed_over_limit]; "+
+		"Selected: more than 75,000 entries · Small-host limit: 75,000; Largest feed: spamhaus_drop (more than 75,000 entries)" {
 		t.Fatalf("reason: %q", rec.LastAttemptReason)
 	}
 	if b, _ := os.ReadFile(snap); string(b) != "192.0.2.0/24\n" {
