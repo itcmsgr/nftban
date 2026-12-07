@@ -191,13 +191,6 @@ nftban_feeds_select() {
 
             local status_icon="[✗]"
             [[ "$enabled" == "true" ]] && status_icon="[✓]"
-            # v1.240: a retired feed is labelled from the code, not from feeds.conf (an operator
-            # copy of feeds.conf kept from before the retirement still carries the old text).
-            local _ret_since
-            if declare -F nftban_feeds_retired_since >/dev/null 2>&1 && _ret_since=$(nftban_feeds_retired_since "$feed"); then
-                size="retired"
-                description="Retired by its provider on $_ret_since (the list is empty); cannot be enabled"
-            fi
 
             printf "%3d. %-4s %-25s %-12s (%s)\n" "$feed_num" "$status_icon" "${feed:0:25}" "${size:-~? IPs}" "${interval:-DAILY}"
             printf "      └─ %s\n" "$description"
@@ -325,21 +318,6 @@ nftban_feeds_select() {
     local unique_feeds=()
     mapfile -t unique_feeds < <(printf '%s\n' "${feeds_to_enable[@]}" | sort -u)
 
-    # v1.240: a feed retired upstream is not enabled; 'all', ranges and categories skip it.
-    local _kept=() _f _since
-    for _f in "${unique_feeds[@]}"; do
-        if declare -F nftban_feeds_retired_since >/dev/null 2>&1 && _since=$(nftban_feeds_retired_since "$_f"); then
-            echo "Skipped: $_f (retired by its provider on $_since; the list is empty)"
-        else
-            _kept+=("$_f")
-        fi
-    done
-    unique_feeds=("${_kept[@]}")
-    if (( ${#unique_feeds[@]} == 0 )); then
-        echo "No feed left to enable (the selected feed is retired upstream)." >&2
-        return 1
-    fi
-
     echo ""
     echo "Enabling ${#unique_feeds[@]} feed(s)..."
     echo ""
@@ -414,15 +392,13 @@ nftban_feeds_list() {
                         --arg description "${_desc:-}" \
                         --arg interval    "${_interval:-DAILY}" \
                         --argjson ips     "${_count:-0}" \
-                        --arg retired     "$(nftban_feeds_retired_since "$_feed" 2>/dev/null || true)" \
                         '{
                             name: $name,
                             category: $category,
                             enabled: ($enabled == "true" or $enabled == "1"),
                             description: $description,
                             interval: $interval,
-                            ips: $ips,
-                            retired_upstream: (if $retired == "" then null else $retired end)
+                            ips: $ips
                         }')
                     _stream+="${_obj}"$'\n'
                 fi
@@ -510,17 +486,7 @@ nftban_feeds_list() {
                 fi
             fi
 
-            # v1.240: a retired feed says so (from the code, not from feeds.conf).
-            local _ret_since=""
-            if _ret_since=$(nftban_feeds_retired_since "$feed" 2>/dev/null); then
-                [[ "$enabled" == "true" ]] || status_text="retired"
-            fi
-
             printf "│ %-4s %-25s %-15s %-10s │\n" "$status_icon" "${feed:0:25}" "$status_text" "${interval:-DAILY}"
-            if [[ -n "$_ret_since" ]]; then
-                printf "│      %-52s │\n" "Retired by its provider on $_ret_since: empty list,"
-                printf "│      %-52s │\n" "cannot be enabled."
-            fi
             # v1.238: when it was last updated and when the next update is due (one reader).
             if [[ "$enabled" == "true" && -n "$_fs_json" ]]; then
                 local _fs_short
@@ -618,9 +584,7 @@ nftban_feeds_status_json() {
                     --arg last_update "$mtime" \
                     --arg src "$(nftban_feeds_property_source "$feed" ENABLED)" \
                     --argjson rec "${_rec:-null}" \
-                    --arg retired "$(nftban_feeds_retired_since "$feed" 2>/dev/null || true)" \
                     '{name: $name, enabled: $enabled, ip_count: $ip_count, last_update: $last_update,
-                      retired_upstream: (if $retired == "" then null else $retired end),
                       entries: $ip_count, snapshot_timestamp: (if $last_update == "" then null else $last_update end),
                       selected_source: (if $src == "" then null else $src end),
                       last_successful_refresh: ($rec.last_success_at // null),
@@ -648,12 +612,15 @@ nftban_feeds_status_json() {
                 _ms_val=$(jq -r 'if .master then "on" else "off" end' <<<"$_fa")
                 [[ "$(_nftban_feeds_master_effective)" == "$_ms_val "* ]] || _ms_src=""
             fi
+            local _rmj='[]'
+            if declare -F _nftban_feeds_removed_json >/dev/null 2>&1; then _rmj=$(_nftban_feeds_removed_json); fi
             data=$(jq -n \
                 --argjson enabled_count "$enabled_count" \
                 --argjson total_count   "$total_count" \
                 --argjson total_ips     "$total_ips" \
                 --argjson feeds         "$feeds_array" \
                 --argjson authority     "$_fa" \
+                --argjson removed       "$_rmj" \
                 --arg ms "$_ms_val" --arg ms_src "$_ms_src" \
                 '{
                     summary: {
@@ -668,7 +635,8 @@ nftban_feeds_status_json() {
                     authority: (if $authority == null then null else
                         {state: $authority.state, master: $authority.master, enforced: ($authority.enforced // []),
                          reasons: ($authority.reasons // []), texts: ($authority.texts // [])} end),
-                    enabled_feeds: $feeds
+                    enabled_feeds: $feeds,
+                    removed_from_catalogue: $removed
                 }')
         else
             # jq absent fallback: emit a minimal, structurally-valid JSON
@@ -683,6 +651,31 @@ nftban_feeds_status_json() {
 
     # Human-readable mode
     nftban_feeds_status
+}
+
+# _nftban_feeds_removed_present: one line "NAME|release|selected|snapshot" per feed removed from
+# the catalogue (nftban_feeds_removed_in) that this host still selects or has a snapshot of (v1.240).
+_nftban_feeds_removed_present() {
+    local _n _rel _sel _snap
+    for _n in ABUSECH_SSL FIREHOL_ANONYMOUS FIREHOL_PROXIES; do
+        _rel=$(nftban_feeds_removed_in "$_n") || continue
+        _sel=false; _snap=false
+        [[ "$(nftban_feeds_get_property "$_n" ENABLED 2>/dev/null || true)" == "true" ]] && _sel=true
+        [[ -f "${NFTBAN_DATA_DIR:-/var/lib/nftban}/feeds/${_n,,}.txt" ]] && _snap=true
+        [[ "$_sel" == true || "$_snap" == true ]] && printf '%s|%s|%s|%s\n' "$_n" "$_rel" "$_sel" "$_snap"
+    done
+    return 0
+}
+
+# _nftban_feeds_removed_json: the same list as a JSON array (feeds status --json).
+_nftban_feeds_removed_json() {
+    local _n _rel _sel _snap _out="["
+    while IFS='|' read -r _n _rel _sel _snap; do
+        [[ -n "$_n" ]] || continue
+        [[ "$_out" == "[" ]] || _out+=","
+        _out+="{\"name\":\"$_n\",\"removed_in\":\"$_rel\",\"selected\":$_sel,\"snapshot_on_disk\":$_snap,\"text\":\"removed from catalogue in $_rel: the selection is ignored; nothing is downloaded or loaded\"}"
+    done < <(_nftban_feeds_removed_present)
+    printf '%s]' "$_out"
 }
 
 # Show detailed status
@@ -800,11 +793,6 @@ nftban_feeds_status() {
             else
                 printf "  • %-30s %s%s\n" "$feed" "not yet downloaded" "${_sel_src:+   (selected in $_sel_src)}"
             fi
-            # v1.240: a selection made before the provider retired the feed.
-            local _since
-            if _since=$(nftban_feeds_retired_since "$feed" 2>/dev/null); then
-                printf "      Retired upstream on %s: the list is empty and contributes nothing; remove it with: nftban feeds disable %s\n" "$_since" "$feed"
-            fi
             # v1.238: refresh record (last successful refresh, last failed attempt, next scheduled
             # refresh = the feeds timer's actual next run). Without a record, only the snapshot
             # file's modification time is known: labelled "Snapshot timestamp".
@@ -821,6 +809,18 @@ nftban_feeds_status() {
     if [[ "$found_enabled" == "false" ]]; then
         echo "  (none selected)"
     fi
+    # v1.240: feeds removed from the catalogue that this host still selects or still has a
+    # snapshot of. The selection is ignored; nothing is downloaded or loaded.
+    local _rm_name _rm_rel _rm_sel _rm_snap
+    while IFS='|' read -r _rm_name _rm_rel _rm_sel _rm_snap; do
+        [[ -n "$_rm_name" ]] || continue
+        printf "  • %-30s removed from catalogue in %s: the selection is ignored; nothing is downloaded or loaded\n" "$_rm_name" "$_rm_rel"
+        if [[ "$_rm_snap" == "true" ]]; then
+            printf "      Old snapshot not loaded; remove it with: nftban feeds disable %s\n" "$_rm_name"
+        else
+            printf "      Clear the selection with: nftban feeds disable %s\n" "$_rm_name"
+        fi
+    done < <(if declare -F _nftban_feeds_removed_present >/dev/null 2>&1; then _nftban_feeds_removed_present; fi)
 
     echo ""
     # v1.238 part B: per-feed refresh state from the one reader (nftban-core feeds status):

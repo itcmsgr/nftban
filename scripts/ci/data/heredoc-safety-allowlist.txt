@@ -52,7 +52,7 @@ cli/lib/nftban/cli/cmd_system.sh:167:generated-header timestamp $(date -Iseconds
 cli/lib/nftban/cli/cmd_update.sh:2461:generated-header timestamp $(date) in update file comment
 cli/lib/nftban/cli/cmd_zabbix.sh:431:generated-header timestamp $(date) in zabbix agent config comment
 cli/lib/nftban/cli/cmd_zabbix.sh:438:generated-header timestamp $(date) in zabbix agent config comment
-cli/lib/nftban/core/nftban_feeds.sh:1214:generated-header timestamp $(date) in feed-sync file comment
+cli/lib/nftban/core/nftban_feeds.sh:1222:generated-header timestamp $(date) in feed-sync file comment
 cli/lib/nftban/core/nftban_health_checks_security.sh:815:generated-header timestamp $(nftban_timestamp) in ssh-port config comment
 cli/lib/nftban/core/nftban_health_fixes.sh:833:generated-header timestamp $(date -u) in health-fix file comment
 cli/lib/nftban/core/nftban_health_fixes.sh:834:generated-header host name $(hostname) in health-fix file comment
