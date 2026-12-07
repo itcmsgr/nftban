@@ -60,7 +60,7 @@ func TestRefreshOneFailureKeepsSnapshotAndSuccessTime(t *testing.T) {
 	setMtime(t, snap, old)
 	feed := FeedConfig{Name: "SPAMHAUS_DROP", URL: "https://example.invalid/drop.txt", Enabled: true}
 
-	fetchPlainFn = func(string) (*fetchResult, error) { return nil, errors.New("bad HTTP status: 503") }
+	fetchPlainFn = func(string, int) (*fetchResult, error) { return nil, errors.New("bad HTTP status: 503") }
 	if r := refreshOne(feed, fd, "", time.Now()); r.outcome != refreshFailed {
 		t.Fatalf("outcome %q", r.outcome)
 	}
@@ -72,7 +72,7 @@ func TestRefreshOneFailureKeepsSnapshotAndSuccessTime(t *testing.T) {
 		t.Fatalf("failure record: %+v ok=%v err=%v", rec, ok, err)
 	}
 
-	fetchPlainFn = func(string) (*fetchResult, error) {
+	fetchPlainFn = func(string, int) (*fetchResult, error) {
 		return &fetchResult{entries: []string{"198.51.100.0/24", "203.0.113.7"}}, nil
 	}
 	if r := refreshOne(feed, fd, "", time.Now()); r.outcome != refreshOK || r.entries != 2 {
@@ -346,7 +346,7 @@ func TestFeedExtrasValidated(t *testing.T) {
 func TestFeedsUpdateHonoursMasterSwitch(t *testing.T) {
 	cfg, data, fd := partBSandbox(t, partBConf)
 	called := 0
-	fetchPlainFn = func(string) (*fetchResult, error) { called++; return nil, errors.New("must not be called") }
+	fetchPlainFn = func(string, int) (*fetchResult, error) { called++; return nil, errors.New("must not be called") }
 	fetchAbuseIPDBFn = func(FeedConfig, string) (*fetchResult, error) {
 		called++
 		return nil, errors.New("must not be called")

@@ -123,7 +123,10 @@ type syncView struct {
 	LastOKAt     *time.Time `json:"last_ok_at"`
 	FeedsSkipped bool       `json:"feeds_skipped,omitempty"`
 	Recorded     bool       `json:"recorded"`
+	Outcome      string     `json:"outcome,omitempty"` // v1.240: applied / partial / refused (feeds.SyncOutcome); "" = not recorded
 	Error        string     `json:"error,omitempty"`
+	// v1.240: which feeds and which limit, when the feed part was refused
+	Refused *feeds.RefusedFeeds `json:"refused,omitempty"`
 	// v1.239: a later sync whose record could not be written (the daemon's note), newer than
 	// the record above; nil otherwise.
 	Unsaved *feeds.SyncUnsaved `json:"unsaved_record,omitempty"`
@@ -156,6 +159,7 @@ type feedsStatusReport struct {
 type removedFeedView struct {
 	Feed      string `json:"feed"`
 	RemovedIn string `json:"removed_in"`
+	Reason    string `json:"reason"` // v1.240 owner wording, per feed (feeds.RemovedReason)
 	Selected  bool   `json:"selected"`
 	Snapshot  bool   `json:"snapshot_on_disk"`
 	Text      string `json:"text"`
@@ -176,15 +180,24 @@ func removedFeedViews(configDir string, d feeds.Decision) []removedFeedView {
 			continue
 		}
 		rel := feeds.RemovedIn(n)
-		text := "removed from catalogue in " + rel + ": the selection is ignored; nothing is downloaded or loaded"
+		text := "removed from catalogue in " + rel + ": " + feeds.RemovedWhy(n) + "; the selection is ignored; nothing is downloaded or loaded"
 		if snap {
 			text += "; its old snapshot is not loaded (remove it with: nftban feeds disable " + n + ")"
 		} else if sel[n] {
 			text += " (clear the selection with: nftban feeds disable " + n + ")"
 		}
-		out = append(out, removedFeedView{Feed: strings.ToLower(n), RemovedIn: rel, Selected: sel[n], Snapshot: snap, Text: text})
+		out = append(out, removedFeedView{Feed: strings.ToLower(n), RemovedIn: rel, Reason: feeds.RemovedReason(n), Selected: sel[n], Snapshot: snap, Text: text})
 	}
 	return out
+}
+
+// refusedDetail is the refusal line: which feeds and which limit when recorded (v1.240), or the
+// limit in force for a record written without the detail.
+func refusedDetail(r *feeds.RefusedFeeds) string {
+	if r != nil {
+		return r.Detail()
+	}
+	return "the selected feeds hold more than " + feeds.EffectiveFeedLimit().String() + " allows; the previous IPv4 and IPv6 feed sets stay active"
 }
 
 func tp(t time.Time) *time.Time {
@@ -217,7 +230,8 @@ func buildFeedsStatus(configDir, dataDir string, master bool, configs []FeedConf
 
 	srec, sok, serr := feeds.ReadSync(feedsDir)
 	rep.LastFullSync = syncView{At: tp(srec.At), OK: srec.OK, Effect: srec.Effect, Reason: srec.Reason,
-		LastOKAt: tp(srec.LastOKAt), FeedsSkipped: srec.FeedsSkipped, Recorded: sok}
+		LastOKAt: tp(srec.LastOKAt), FeedsSkipped: srec.FeedsSkipped, Recorded: sok,
+		Outcome: feeds.SyncOutcome(srec, sok), Refused: srec.Refused}
 	if serr != nil {
 		rep.LastFullSync.Error = serr.Error()
 		if errors.Is(serr, fs.ErrPermission) {
@@ -438,6 +452,11 @@ func feedsAttention(rep feedsStatusReport) []attentionItem {
 		if s.At != nil {
 			at = s.At.Format("2006-01-02 15:04 UTC")
 		}
+		if s.Outcome == feeds.SyncOutcomeRefused {
+			add("feeds_sync_refused", "", fmt.Sprintf("last full sync at %s refused the feed part (%s): %s; last applied %s",
+				at, s.Reason, refusedDetail(s.Refused), last))
+			break
+		}
 		add("feeds_sync_failed", "", fmt.Sprintf("last full sync failed at %s (%s: %s); last successful full sync %s", at, s.Effect, s.Reason, last))
 	}
 	if u := s.Unsaved; u != nil {
@@ -599,8 +618,16 @@ func printFeedsStatus(rep feedsStatusReport, all bool) {
 		fmt.Printf("Last full sync: unreadable record (%s)\n", s.Error)
 	case !s.Recorded:
 		fmt.Println("Last full sync: not recorded yet (recorded by the daemon from v1.238)")
+	case s.OK && s.Effect == "partial":
+		fmt.Printf("Last full sync: %s, feed sets applied (partial elsewhere: %s)\n", fmtTime(s.At, now), s.Reason)
 	case s.OK:
 		fmt.Printf("Last full sync: %s, feed sets applied\n", fmtTime(s.At, now))
+	case s.Outcome == feeds.SyncOutcomeRefused:
+		fmt.Printf("Last full sync: %s, feed part REFUSED (%s): %s; last applied: %s\n",
+			fmtTime(s.At, now), s.Reason, refusedDetail(s.Refused), fmtTime(s.LastOKAt, now))
+	case s.Outcome == feeds.SyncOutcomePartial && s.Effect == "partial":
+		fmt.Printf("Last full sync: %s, PARTIAL: feed sets NOT applied (%s); the previous feed sets stay active; last applied: %s\n",
+			fmtTime(s.At, now), s.Reason, fmtTime(s.LastOKAt, now))
 	default:
 		fmt.Printf("Last full sync: %s, FAILED (%s: %s); last successful: %s\n", fmtTime(s.At, now), s.Effect, s.Reason, fmtTime(s.LastOKAt, now))
 	}

@@ -401,6 +401,16 @@ nftban_feeds_removed_in() {
     esac
 }
 
+# nftban_feeds_removed_why <FEED>: why it was removed (owner wording 2026-12-07; the reason
+# without its "removed in <release>: " prefix), or rc 1. Go: feeds.RemovedReason/RemovedWhy.
+nftban_feeds_removed_why() {
+    case "${1^^}" in
+        ABUSECH_SSL) printf '%s' "retired upstream 2025-01-03" ;;
+        FIREHOL_PROXIES|FIREHOL_ANONYMOUS) printf '%s' "exceeds the supported capacity of this version (the upstream list is still active)" ;;
+        *) return 1 ;;
+    esac
+}
+
 # Enable a feed
 nftban_feeds_enable() {
     local feed_name="$1"
@@ -408,8 +418,9 @@ nftban_feeds_enable() {
 
     local _removed
     if _removed=$(nftban_feeds_removed_in "$feed_name"); then
-        nftban_feeds_log ERROR "Feed not enabled: ${feed_name^^} was removed from the feed catalogue in $_removed"
-        echo "ERROR: ${feed_name^^} was removed from the feed catalogue in $_removed; not enabled" >&2
+        local _why; _why=$(nftban_feeds_removed_why "$feed_name" 2>/dev/null) || _why=""
+        nftban_feeds_log ERROR "Feed not enabled: ${feed_name^^} was removed from the feed catalogue in $_removed${_why:+: $_why}"
+        echo "ERROR: ${feed_name^^} was removed from the feed catalogue in $_removed${_why:+: $_why}; not enabled" >&2
         return 1
     fi
 
@@ -537,12 +548,16 @@ nftban_feeds_disable() {
        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_ipc.sh" 2>/dev/null; then
         local _fs_rc=0
         nft_ipc_sync 1 >/dev/null 2>&1 || _fs_rc=$?
+        # v1.240: a partial sync that did not apply the feed sets did not remove the addresses.
+        if [[ $_fs_rc -eq 0 ]] && declare -F nft_ipc_sync_feed_sets_applied >/dev/null 2>&1 && ! nft_ipc_sync_feed_sets_applied; then
+            _fs_rc=3
+        fi
         if [[ $_fs_rc -eq 0 ]]; then
             nftban_feeds_log INFO "full sync applied after disabling $feed_name"
             echo "✓ Feed addresses removed from the firewall (full sync completed)"
         else
             nftban_feeds_log WARN "full sync after disabling $feed_name did not complete (rc=$_fs_rc); queued for the timer"
-            echo "⚠ Firewall not updated yet (sync rc=$_fs_rc); the queued sync will remove the feed's addresses"
+            echo "⚠ Firewall not updated yet (sync rc=$_fs_rc${NFTBAN_IPC_SYNC_LAST_REASONS:+, partial: $NFTBAN_IPC_SYNC_LAST_REASONS}); the queued sync will remove the feed's addresses"
         fi
     fi
 
@@ -1333,6 +1348,7 @@ export -f _nftban_feeds_selection_readback
 export -f nftban_feeds_get_by_category
 export -f nftban_feeds_get_categories
 export -f nftban_feeds_removed_in
+export -f nftban_feeds_removed_why
 export -f nftban_feeds_enable
 export -f nftban_feeds_disable
 export -f nftban_feeds_update_single

@@ -669,11 +669,12 @@ _nftban_feeds_removed_present() {
 
 # _nftban_feeds_removed_json: the same list as a JSON array (feeds status --json).
 _nftban_feeds_removed_json() {
-    local _n _rel _sel _snap _out="["
+    local _n _rel _sel _snap _why _out="["
     while IFS='|' read -r _n _rel _sel _snap; do
         [[ -n "$_n" ]] || continue
         [[ "$_out" == "[" ]] || _out+=","
-        _out+="{\"name\":\"$_n\",\"removed_in\":\"$_rel\",\"selected\":$_sel,\"snapshot_on_disk\":$_snap,\"text\":\"removed from catalogue in $_rel: the selection is ignored; nothing is downloaded or loaded\"}"
+        _why=$(nftban_feeds_removed_why "$_n" 2>/dev/null) || _why=""
+        _out+="{\"name\":\"$_n\",\"removed_in\":\"$_rel\",\"reason\":\"removed in $_rel: $_why\",\"selected\":$_sel,\"snapshot_on_disk\":$_snap,\"text\":\"removed from catalogue in $_rel: $_why; the selection is ignored; nothing is downloaded or loaded\"}"
     done < <(_nftban_feeds_removed_present)
     printf '%s]' "$_out"
 }
@@ -814,7 +815,7 @@ nftban_feeds_status() {
     local _rm_name _rm_rel _rm_sel _rm_snap
     while IFS='|' read -r _rm_name _rm_rel _rm_sel _rm_snap; do
         [[ -n "$_rm_name" ]] || continue
-        printf "  • %-30s removed from catalogue in %s: the selection is ignored; nothing is downloaded or loaded\n" "$_rm_name" "$_rm_rel"
+        printf "  • %-30s removed from catalogue in %s: %s; the selection is ignored; nothing is downloaded or loaded\n" "$_rm_name" "$_rm_rel" "$(nftban_feeds_removed_why "$_rm_name" 2>/dev/null || true)"
         if [[ "$_rm_snap" == "true" ]]; then
             printf "      Old snapshot not loaded; remove it with: nftban feeds disable %s\n" "$_rm_name"
         else
@@ -879,6 +880,12 @@ _nftban_feeds_master_resolve() {
     if declare -F nft_ipc_sync >/dev/null 2>&1 \
        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_ipc.sh" 2>/dev/null; then
         nft_ipc_sync 1 >/dev/null 2>&1 || rc=$?
+        # v1.240: a sync that did not apply the feed sets (partial: replace timed out, feed part
+        # refused over the limit, ...) is not "Applied".
+        if [[ $rc -eq 0 ]] && declare -F nft_ipc_sync_feed_sets_applied >/dev/null 2>&1 && ! nft_ipc_sync_feed_sets_applied; then
+            _fmr_out false not_converged "WARNING: selection saved (master switch $state, RESOLVED_${state^^}) but the feed sets were NOT applied — the full sync was partial (${NFTBAN_IPC_SYNC_LAST_REASONS:-unknown}); the previous feed sets stay active. Check: nftban feeds status"
+            return 1
+        fi
     else
         rc=1
     fi

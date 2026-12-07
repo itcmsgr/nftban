@@ -604,7 +604,7 @@ func cmdFeedsEnable(configPath, feedName string, enable bool) error {
 	enabledVar := fmt.Sprintf("FEED_%s_ENABLED", feedNameUpper)
 	// v1.240: a feed removed from the catalogue cannot be selected again (disable still works).
 	if rel := feeds.RemovedIn(feedNameUpper); enable && rel != "" {
-		return fmt.Errorf("feed '%s' was removed from the feed catalogue in %s; not enabled", feedNameUpper, rel)
+		return fmt.Errorf("feed '%s' was removed from the feed catalogue in %s: %s; not enabled", feedNameUpper, rel, feeds.RemovedWhy(feedNameUpper))
 	}
 
 	// Check if feed exists in config (URL must be defined in feeds.conf)
@@ -918,14 +918,34 @@ func refreshOne(feed FeedConfig, feedsDir, configDir string, now time.Time) refr
 		return refreshResult{outcome: refreshDeferred}
 	}
 
+	// v1.240: the limit in force (total or resource profile) minus the other selected feeds'
+	// snapshots is what this list may hold; the plain downloader stops reading above it.
+	lim := feeds.EffectiveFeedLimit()
+	others := otherSelectedEntries(feed.Name, feedsDir, configDir)
+	allowed := lim.Limit - others
+	if allowed < 0 {
+		allowed = 0
+	}
 	var res *fetchResult
 	var err error
 	if feed.Format == FeedFormatAbuseIPDB {
 		res, err = fetchAbuseIPDBFn(feed, configDir)
 	} else {
-		res, err = fetchPlainFn(feed.URL)
+		res, err = fetchPlainFn(feed.URL, allowed)
 	}
 	feedFile := filepath.Join(feedsDir, strings.ToLower(feed.Name)+".txt")
+	if err == nil {
+		// v1.240 (BUG-FEEDS-OVERSIZE-SYNC-WIPES-IPV6-SET-STATUS-SAYS-APPLIED): one measured limit
+		// for all selected feeds together (feeds.MaxFeedEntries). Above it the new list is
+		// refused and the previous snapshot stays, for an operator `feeds enable` and for the
+		// unattended timer alike (a list that grows upstream).
+		err = checkFeedLimit(feed.Name, len(res.entries), others, lim)
+	}
+	var tooLarge *errFeedTooLarge
+	if errors.As(err, &tooLarge) {
+		err = fmt.Errorf("refused: %s %s; with the other selected feeds (%d entries) this is above %s; the previous snapshot and the protection already applied stay active",
+			strings.ToUpper(feed.Name), tooLarge.Error(), others, lim)
+	}
 	if err == nil {
 		// v1.238: root:nftban 0640 at creation, then atomic rename (writeFeedFile)
 		err = writeFeedFile(feedFile, res.entries)
@@ -953,6 +973,35 @@ func refreshOne(feed FeedConfig, feedsDir, configDir string, now time.Time) refr
 		fmt.Printf("     Provider list date: %s (the provider's own date for this list; the local refresh time is now)\n", res.generatedAt)
 	}
 	return refreshResult{outcome: refreshOK, entries: len(res.entries)}
+}
+
+// otherSelectedEntries counts the snapshot entries of the other selected feeds (an upper bound:
+// the daemon merges duplicates). An unreadable snapshot counts as 0 here; the daemon's own
+// check before loading still applies at the full sync.
+func otherSelectedEntries(feed, feedsDir, configDir string) int {
+	others := 0
+	if configDir == "" {
+		return 0
+	}
+	for name, on := range feeds.EnabledStatus(configDir) {
+		if !on || strings.EqualFold(name, feed) || feeds.RemovedIn(name) != "" {
+			continue
+		}
+		if n, err := feeds.SnapshotEntries(feedsDir, name); err == nil {
+			others += n
+		}
+	}
+	return others
+}
+
+// checkFeedLimit refuses a downloaded list (the provider feeds, whose parser is not streamed)
+// when it plus the other selected feeds exceed the limit in force.
+func checkFeedLimit(feed string, entries, others int, lim feeds.FeedLimit) error {
+	if entries+others > lim.Limit {
+		return fmt.Errorf("refused: %s has %d entries; with the other selected feeds (%d) that is %d, above %s; the previous snapshot and the protection already applied stay active",
+			strings.ToUpper(feed), entries, others, entries+others, lim)
+	}
+	return nil
 }
 
 // reportRecord prints a refresh-record write problem and the once-only transition line (the
@@ -1161,7 +1210,7 @@ func fetchAbuseIPDB(feed FeedConfig, configDir string) (*fetchResult, error) {
 
 // fetchPlain downloads a plain IP/CIDR list. Nothing is written here: the caller replaces the
 // snapshot and records the outcome in one place.
-func fetchPlain(url string) (*fetchResult, error) {
+func fetchPlain(url string, maxEntries int) (*fetchResult, error) {
 	client := &http.Client{Timeout: 60 * time.Second}
 	resp, err := client.Get(url)
 	if err != nil {
@@ -1171,15 +1220,51 @@ func fetchPlain(url string) (*fetchResult, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("bad HTTP status: %s", resp.Status)
 	}
-	body, err := io.ReadAll(resp.Body)
+	// v1.240 (owner 2026-12-07): the list is parsed while it streams and the count is checked
+	// as it grows; above maxEntries the download stops at once (the whole body is never held,
+	// and the list is never built in full). maxEntries < 0 = no limit.
+	validIPs, header, err := parseIPsFromReader(resp.Body, maxEntries)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read response: %w", err)
+		return nil, err
 	}
-	validIPs := parseIPsFromFeed(string(body))
 	if len(validIPs) == 0 {
 		return nil, fmt.Errorf("no valid IPs found in feed")
 	}
-	return &fetchResult{entries: validIPs, generatedAt: providerListDate(string(body))}, nil
+	return &fetchResult{entries: validIPs, generatedAt: providerListDate(header)}, nil
+}
+
+// errFeedTooLarge: the list has more than the allowed entries; reading stopped there.
+type errFeedTooLarge struct{ allowed int }
+
+func (e *errFeedTooLarge) Error() string {
+	return fmt.Sprintf("the list has more than %d entries (reading stopped there)", e.allowed)
+}
+
+// parseIPsFromReader extracts valid IPv4/IPv6 addresses and CIDRs from a feed stream: it keeps the first
+// providerListDateHeaderLines lines for providerListDate and stops with errFeedTooLarge as soon
+// as more than maxEntries entries were parsed (maxEntries < 0 = no limit).
+func parseIPsFromReader(r io.Reader, maxEntries int) ([]string, string, error) {
+	validIPs := []string{}
+	var header strings.Builder
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	for n := 0; sc.Scan(); n++ {
+		raw := sc.Text()
+		if n < providerListDateHeaderLines {
+			header.WriteString(raw)
+			header.WriteByte('\n')
+		}
+		if ip, ok := parseFeedLine(raw); ok {
+			validIPs = append(validIPs, ip)
+			if maxEntries >= 0 && len(validIPs) > maxEntries {
+				return nil, "", &errFeedTooLarge{allowed: maxEntries}
+			}
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return nil, "", fmt.Errorf("failed to read response: %w", err)
+	}
+	return validIPs, header.String(), nil
 }
 
 // providerListDateRe matches the provider's own list date in a comment header line, e.g. the
@@ -1203,33 +1288,24 @@ func providerListDate(content string) string {
 	return ""
 }
 
-// parseIPsFromFeed extracts valid IPv4/IPv6 addresses and CIDRs from feed content
-func parseIPsFromFeed(content string) []string {
-	validIPs := []string{}
+// Patterns for one feed entry (IPv4/IPv6 address or CIDR).
+var (
+	feedIPv4Pattern = regexp.MustCompile(`^(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})(/\d{1,2})?$`)
+	feedIPv6Pattern = regexp.MustCompile(`^([0-9a-fA-F:]+)(/\d{1,3})?$`)
+)
 
-	// Regex patterns for IP addresses and CIDRs
-	ipv4Pattern := regexp.MustCompile(`^(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})(/\d{1,2})?$`)
-	ipv6Pattern := regexp.MustCompile(`^([0-9a-fA-F:]+)(/\d{1,3})?$`)
-
-	scanner := bufio.NewScanner(strings.NewReader(content))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-
-		// Skip empty lines and comments
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
-			continue
-		}
-
-		// Some feeds have IP;comment or IP,comment format
-		if idx := strings.IndexAny(line, ";,"); idx != -1 {
-			line = strings.TrimSpace(line[:idx])
-		}
-
-		// Check if it's a valid IPv4 or IPv6 address/CIDR
-		if ipv4Pattern.MatchString(line) || ipv6Pattern.MatchString(line) {
-			validIPs = append(validIPs, line)
-		}
+// parseFeedLine returns the entry of one feed line: comments and blank lines are skipped, an
+// "IP;comment" or "IP,comment" suffix is dropped, and only an IPv4/IPv6 address or CIDR counts.
+func parseFeedLine(raw string) (string, bool) {
+	line := strings.TrimSpace(raw)
+	if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+		return "", false
 	}
-
-	return validIPs
+	if idx := strings.IndexAny(line, ";,"); idx != -1 {
+		line = strings.TrimSpace(line[:idx])
+	}
+	if feedIPv4Pattern.MatchString(line) || feedIPv6Pattern.MatchString(line) {
+		return line, true
+	}
+	return "", false
 }

@@ -457,6 +457,7 @@ _nft_ipc_sync_marker() {
 # shellcheck disable=SC2120  # force is an optional arg; callers may omit it (debounce path)
 nft_ipc_sync() {
     local force="${1:-0}"
+    NFTBAN_IPC_SYNC_LAST_EFFECT=""; NFTBAN_IPC_SYNC_LAST_REASONS=""
     local marker
     marker="$(_nft_ipc_sync_marker)"
 
@@ -512,8 +513,15 @@ nft_ipc_sync() {
             params="{\"quick\":false,\"wait_seconds\":${_wait}}"
         fi
         if nft_ipc_success "$response"; then
+            # v1.240: the effect and reasons of THIS sync, for callers that must not report
+            # "applied" for a partial sync (nft_ipc_sync_feed_sets_applied). rc stays 0: the
+            # sync ran; a partial effect is reported, as before, and named here.
+            NFTBAN_IPC_SYNC_LAST_EFFECT=applied
+            NFTBAN_IPC_SYNC_LAST_REASONS=""
             if [[ "$response" == *'"effect":"partial"'* ]]; then
-                echo "[NFTBan] WARNING: full sync PARTIAL: some requested state was NOT committed ($(printf '%s' "$response" | jq -r '(.data.partial_reasons // []) | join(",")' 2>/dev/null))"
+                NFTBAN_IPC_SYNC_LAST_EFFECT=partial
+                NFTBAN_IPC_SYNC_LAST_REASONS="$(printf '%s' "$response" | jq -r '(.data.partial_reasons // []) | join(",")' 2>/dev/null)" || NFTBAN_IPC_SYNC_LAST_REASONS="unknown"
+                echo "[NFTBan] WARNING: full sync PARTIAL: some requested state was NOT committed (${NFTBAN_IPC_SYNC_LAST_REASONS})"
             fi
             date +%s > "$marker" 2>/dev/null || true
             rm -f "${marker}.pending" 2>/dev/null || true
@@ -531,11 +539,34 @@ nft_ipc_sync() {
             delay=$((delay * 2))
         fi
     done
+    NFTBAN_IPC_SYNC_LAST_EFFECT=failed
+    NFTBAN_IPC_SYNC_LAST_REASONS=""
     # v1.235 (owner 2026-10-08): a full sync that never ran is OWED. Mark it, so the
     # maintenance cycle (every 15 min) re-requests it; without the marker the next
     # attempt was the module's own timer (feeds daily, geoban weekly).
     : > "${marker}.pending" 2>/dev/null || true
     return 1
+}
+
+# nft_ipc_sync_feed_sets_applied: rc 0 when the last nft_ipc_sync in this shell applied the
+# feed sets in full: effect "applied", or "partial" with no reason about the feed sets
+# (blacklist_ipv4*, blacklist_ipv6*, feeds_*, exemption_split_limit). The same rule as
+# internal/feeds.FeedSetsApplied, which decides the daemon's full-sync record (v1.240,
+# BUG-FEEDS-ENABLE-REPORTS-APPLIED-WHILE-SET-REPLACE-TIMED-OUT).
+nft_ipc_sync_feed_sets_applied() {
+    case "${NFTBAN_IPC_SYNC_LAST_EFFECT:-}" in
+        applied) return 0 ;;
+        partial) ;;
+        *) return 1 ;;
+    esac
+    local _r _rs
+    IFS=',' read -ra _rs <<<"${NFTBAN_IPC_SYNC_LAST_REASONS:-unknown}"
+    for _r in "${_rs[@]}"; do
+        case "$_r" in
+            blacklist_ipv4*|blacklist_ipv6*|feeds_*|exemption_split_limit|unknown) return 1 ;;
+        esac
+    done
+    return 0
 }
 
 # Trigger a FULL sync; on IPC failure fall back to the legacy additive apply so

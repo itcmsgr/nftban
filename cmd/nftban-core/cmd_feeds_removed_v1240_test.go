@@ -64,10 +64,11 @@ func TestRemovedFeedsLeaveCatalogueAndStatusSaysSo(t *testing.T) {
 		by[r.Feed] = r
 	}
 	p, s := by["firehol_proxies"], by["abusech_ssl"]
-	if p.RemovedIn != "v1.240" || !p.Selected || !p.Snapshot || !strings.Contains(p.Text, "removed from catalogue in v1.240") {
+	if p.RemovedIn != "v1.240" || !p.Selected || !p.Snapshot || !strings.Contains(p.Text, "removed from catalogue in v1.240") ||
+		p.Reason != "removed in v1.240: exceeds the supported capacity of this version (the upstream list is still active)" {
 		t.Fatalf("firehol_proxies: %+v", p)
 	}
-	if !s.Selected || s.Snapshot {
+	if !s.Selected || s.Snapshot || s.Reason != "removed in v1.240: retired upstream 2025-01-03" {
 		t.Fatalf("abusech_ssl: %+v", s)
 	}
 	j, _ := json.Marshal(rep)
@@ -75,7 +76,7 @@ func TestRemovedFeedsLeaveCatalogueAndStatusSaysSo(t *testing.T) {
 		t.Fatalf("JSON key missing: %s", j)
 	}
 	out := captureFeedsStatusText(t, rep)
-	if !strings.Contains(out, "FIREHOL_PROXIES — removed from catalogue in v1.240: the selection is ignored; nothing is downloaded or loaded") {
+	if !strings.Contains(out, "FIREHOL_PROXIES — removed from catalogue in v1.240: exceeds the supported capacity of this version (the upstream list is still active); the selection is ignored; nothing is downloaded or loaded") {
 		t.Fatalf("status text:\n%s", out)
 	}
 	if _, err := os.Stat(snap); err != nil {

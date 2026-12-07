@@ -154,8 +154,13 @@ func (r *ValidationResult) PrintSummary() {
 		// v1.238: feeds "loaded" is a snapshot file-age check (a recent snapshot is available),
 		// not a kernel check; the text says so, the state value is unchanged.
 		feedsShown := r.Modules.Blacklist.Feeds.State
-		if feedsShown == "loaded" {
+		switch feedsShown {
+		case "loaded":
 			feedsShown = "loaded(snapshot available; kernel not checked)"
+		case feedsStateRefused:
+			feedsShown = "refused(last sync over the feed limit; previous IPv4+IPv6 lists active)"
+		case feedsStatePartial:
+			feedsShown = "partial(last sync did not apply the feed sets in full)"
 		}
 		// v1.240: geoban follows the country files; "loaded" = applied by the last full sync.
 		geobanShown := r.Modules.Blacklist.Geoban.State
