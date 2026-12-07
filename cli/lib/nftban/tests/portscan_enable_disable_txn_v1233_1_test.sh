@@ -111,7 +111,18 @@ while (( ${#args[@]} )); do
         -a) annot=1; args=("${args[@]:1}") ;;
         -c) check=1; args=("${args[@]:1}") ;;
         -f) file="${args[1]:-}"; args=("${args[@]:2}") ;;
-        -j|-t|-n|-s) echo "UNSUPPORTED flag ${args[0]} in: $*" >> "$FAKE_T/unsupported"
+        # -t/--terse: accepted ONLY as `-t list sets <family>` (v1.240:
+        # nftban_nft_probe_set). Real nft omits set CONTENTS only and this fake
+        # models no set contents, so the answer is the same. Any other -t call
+        # stays unsupported (exit 99), so a new terse read elsewhere is not hidden.
+        -t|--terse)
+            if [[ "${args[1]:-} ${args[2]:-}" == "list sets" ]]; then
+                args=("${args[@]:1}")
+            else
+                echo "UNSUPPORTED flag ${args[0]} in: $*" >> "$FAKE_T/unsupported"
+                echo "fake nft: unsupported flag ${args[0]}" >&2; exit 99
+            fi ;;
+        -j|-n|-s) echo "UNSUPPORTED flag ${args[0]} in: $*" >> "$FAKE_T/unsupported"
                      echo "fake nft: unsupported flag ${args[0]}" >&2; exit 99 ;;
         *) break ;;
     esac
