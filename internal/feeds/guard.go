@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/itcmsgr/nftban/internal/safety"
@@ -31,6 +32,10 @@ const MaxFeedEntries = 500_000
 // ReasonFeedsRefusedOversize is the partial reason of a full sync whose feed part was refused
 // because the selected feeds hold more than MaxFeedEntries entries.
 const ReasonFeedsRefusedOversize = "feeds_refused_oversize"
+
+// ReasonFeedOverLimit is the machine token of a feed refresh refused over the feed limit
+// (the downloaded list plus the other selected feeds); the previous snapshot stays.
+const ReasonFeedOverLimit = "feed_over_limit"
 
 // Sync outcomes for the feed sets, derived from the daemon's full-sync record.
 const (
@@ -155,18 +160,73 @@ func (r RefusedFeeds) Largest() (string, int) {
 	return names[0], r.Feeds[names[0]]
 }
 
-// Detail says which feed, which limit (number and kind), and that the previous sets stay active.
-func (r RefusedFeeds) Detail() string {
-	n, c := r.Largest()
-	if n == "" {
-		return fmt.Sprintf("the selected feeds hold %d entries, above %s; nothing new was loaded and the previous IPv4 and IPv6 feed sets stay active", r.Entries, r.Limit)
+// RefusalHeadline is the first line of every feed refusal (owner text 2026-12-07: result first).
+const RefusalHeadline = "Feed update refused. Previous IPv4 and IPv6 feed sets remain active."
+
+// Label names the limit for the operator line: "Small-host" (the resource-profile cap on a small
+// host), "Profile" (the resource-profile cap, medium/large host) or "Total" (MaxFeedEntries).
+func (l FeedLimit) Label() string {
+	switch {
+	case l.Kind == "profile" && l.Tier == "small":
+		return "Small-host"
+	case l.Kind == "profile":
+		return "Profile"
+	default:
+		return "Total"
 	}
-	return fmt.Sprintf("the selected feeds hold %d entries (largest: %s, %d), above %s; nothing new was loaded and the previous IPv4 and IPv6 feed sets stay active",
-		r.Entries, n, c, r.Limit)
 }
 
+// Thousands formats n with "," thousands separators (75000 -> "75,000").
+func Thousands(n int) string {
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	s := strconv.Itoa(n)
+	var b strings.Builder
+	for i, c := range s {
+		if i > 0 && (len(s)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(c)
+	}
+	if neg {
+		return "-" + b.String()
+	}
+	return b.String()
+}
+
+// RefusalLines is the operator text of a feed refusal (owner text 2026-12-07):
+//
+//	Feed update refused. Previous IPv4 and IPv6 feed sets remain active. [<reason token>]
+//	Selected: <selected> entries · <Small-host|Profile|Total> limit: <limit>
+//	Largest feed: <name> (<largest> entries)
+//
+// selected / largest are preformatted counts ("612,345" or "more than 75,000"); an empty
+// largestName omits the third line; an empty reason omits the bracket.
+func RefusalLines(reason, selected string, lim FeedLimit, largestName, largest string) []string {
+	head := RefusalHeadline
+	if reason != "" {
+		head += " [" + reason + "]"
+	}
+	out := []string{head, fmt.Sprintf("Selected: %s entries · %s limit: %s", selected, lim.Label(), Thousands(lim.Limit))}
+	if largestName != "" {
+		out = append(out, fmt.Sprintf("Largest feed: %s (%s entries)", largestName, largest))
+	}
+	return out
+}
+
+// Lines is the operator text of a recorded refusal (see RefusalLines).
+func (r RefusedFeeds) Lines(reason string) []string {
+	n, c := r.Largest()
+	return RefusalLines(reason, Thousands(r.Entries), r.Limit, n, Thousands(c))
+}
+
+// Detail is the refusal in one line (logs, IPC answers, status JSON): the operator lines joined by "; ".
+func (r RefusedFeeds) Detail() string { return strings.Join(r.Lines(ReasonFeedsRefusedOversize), "; ") }
+
 // Text is the operator line for logs and the IPC answer.
-func (r RefusedFeeds) Text() string { return "feed part refused: " + r.Detail() }
+func (r RefusedFeeds) Text() string { return r.Detail() }
 
 // CheckEnforcedSize counts the enforced feeds' snapshot entries BEFORE any of them is loaded
 // (line counts, no per-entry allocation) and returns a refusal when they exceed the limit.

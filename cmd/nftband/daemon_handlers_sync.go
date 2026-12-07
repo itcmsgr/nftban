@@ -870,7 +870,8 @@ func (d *Daemon) handleLoadCIDRsRequest(params map[string]any) SocketResponse {
 			totalCIDRs := len(ipv4CIDRs) + len(ipv6CIDRs)
 			// v1.240: the one feed limit (feeds.MaxFeedEntries), both families together.
 			if lim := feeds.EffectiveFeedLimit(); totalCIDRs > lim.Limit {
-				return SocketResponse{Success: false, Error: fmt.Sprintf("feeds refused: %d entries exceed %s; nothing loaded, previous feed sets kept", totalCIDRs, lim),
+				// v1.240 owner text (2026-12-07): result first, then selected / limit.
+				return SocketResponse{Success: false, Error: strings.Join(feeds.RefusalLines(feeds.ReasonFeedsRefusedOversize, feeds.Thousands(totalCIDRs), lim, "", ""), "; "),
 					Data: map[string]any{ipc.KeyEffect: string(ipc.EffectRefused), "partial_reasons": []string{feeds.ReasonFeedsRefusedOversize}}}
 			}
 			estimatedBytes := int64(totalCIDRs) * bytesPerCIDREstimate
