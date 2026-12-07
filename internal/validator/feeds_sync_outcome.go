@@ -23,7 +23,7 @@ const (
 // internal/feeds cannot be imported here (internal/metrics imports this package and feeds imports
 // metrics), so the rule is repeated: keep both in step.
 func feedsSyncOutcome(feedDataDir string) string {
-	data, err := os.ReadFile(filepath.Join(feedDataDir, "full-sync.status")) // #nosec G304 -- fixed name under the data dir
+	data, err := os.ReadFile(filepath.Clean(filepath.Join(feedDataDir, "full-sync.status"))) // #nosec G304 -- fixed name under the data dir
 	if err != nil {
 		return ""
 	}

@@ -82,7 +82,7 @@ func SyncOutcome(rec SyncRecord, recorded bool) string {
 // SnapshotEntries counts the entries (non-empty, non-comment lines) of the feed's snapshot;
 // a missing snapshot is 0.
 func SnapshotEntries(feedsDir, feed string) (int, error) {
-	f, err := os.Open(filepath.Join(feedsDir, strings.ToLower(feed)+".txt")) // #nosec G304 -- file under the feeds directory
+	f, err := os.Open(filepath.Clean(filepath.Join(feedsDir, strings.ToLower(feed)+".txt"))) // #nosec G304 -- file under the feeds directory
 	if err != nil {
 		if os.IsNotExist(err) {
 			return 0, nil
