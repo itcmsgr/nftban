@@ -90,7 +90,7 @@ received() { awk '/packets transmitted/ {for (i = 1; i <= NF; i++) if ($i ~ /^re
 
 # run_conf <conf> <label> <expect: limited|open>
 run_conf() {
-    local conf="$1" label="$2" expect="$3" r s d4 d6
+    local conf="$1" label="$2" expect="$3" r s d4
     netns_up
     h nft -f "$conf" || { no "$label: conf does not load"; return; }
     sleep 1
