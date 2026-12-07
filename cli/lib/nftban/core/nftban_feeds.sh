@@ -401,6 +401,16 @@ nftban_feeds_removed_in() {
     esac
 }
 
+# nftban_feeds_removed_why <FEED>: why it was removed (owner wording 2026-12-07; the reason
+# without its "removed in <release>: " prefix), or rc 1. Go: feeds.RemovedReason/RemovedWhy.
+nftban_feeds_removed_why() {
+    case "${1^^}" in
+        ABUSECH_SSL) printf '%s' "retired upstream 2025-01-03" ;;
+        FIREHOL_PROXIES|FIREHOL_ANONYMOUS) printf '%s' "exceeds the supported capacity of this version (the upstream list is still active)" ;;
+        *) return 1 ;;
+    esac
+}
+
 # Enable a feed
 nftban_feeds_enable() {
     local feed_name="$1"
@@ -408,8 +418,9 @@ nftban_feeds_enable() {
 
     local _removed
     if _removed=$(nftban_feeds_removed_in "$feed_name"); then
-        nftban_feeds_log ERROR "Feed not enabled: ${feed_name^^} was removed from the feed catalogue in $_removed"
-        echo "ERROR: ${feed_name^^} was removed from the feed catalogue in $_removed; not enabled" >&2
+        local _why; _why=$(nftban_feeds_removed_why "$feed_name" 2>/dev/null) || _why=""
+        nftban_feeds_log ERROR "Feed not enabled: ${feed_name^^} was removed from the feed catalogue in $_removed${_why:+: $_why}"
+        echo "ERROR: ${feed_name^^} was removed from the feed catalogue in $_removed${_why:+: $_why}; not enabled" >&2
         return 1
     fi
 
@@ -1327,6 +1338,7 @@ export -f _nftban_feeds_selection_readback
 export -f nftban_feeds_get_by_category
 export -f nftban_feeds_get_categories
 export -f nftban_feeds_removed_in
+export -f nftban_feeds_removed_why
 export -f nftban_feeds_enable
 export -f nftban_feeds_disable
 export -f nftban_feeds_update_single

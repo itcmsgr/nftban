@@ -77,3 +77,20 @@ func TestEvaluateLeavesRemovedSnapshotOnDisk(t *testing.T) {
 		t.Fatalf("the snapshot must be left on disk: %v", err)
 	}
 }
+
+func TestRemovedReasonOwnerWording(t *testing.T) {
+	capacity := "removed in v1.240: exceeds the supported capacity of this version (the upstream list is still active)"
+	for name, want := range map[string]string{
+		"FIREHOL_PROXIES":   capacity,
+		"firehol_anonymous": capacity,
+		"ABUSECH_SSL":       "removed in v1.240: retired upstream 2025-01-03",
+		"SPAMHAUS_DROP":     "",
+	} {
+		if got := RemovedReason(name); got != want {
+			t.Errorf("RemovedReason(%s) = %q, want %q", name, got, want)
+		}
+	}
+	if RemovedWhy("ABUSECH_SSL") != "retired upstream 2025-01-03" {
+		t.Errorf("RemovedWhy: %q", RemovedWhy("ABUSECH_SSL"))
+	}
+}

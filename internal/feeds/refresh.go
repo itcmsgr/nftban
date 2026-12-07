@@ -19,7 +19,6 @@ package feeds
 // authority (Evaluate) does. The API key never appears in them.
 
 import (
-	"syscall"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -28,6 +27,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -87,6 +87,8 @@ type SyncRecord struct {
 	LastOKAt     time.Time `json:"last_ok_at,omitempty"`
 	LastOKFeeds  []string  `json:"last_ok_enforced,omitempty"` // enforced feeds of the last OK sync
 	FeedsSkipped bool      `json:"feeds_skipped,omitempty"`
+	// v1.240: the feed part refused over the feed limit (which feeds, which limit); nil otherwise.
+	Refused *RefusedFeeds `json:"refused,omitempty"`
 }
 
 // FileOwner is the owner of files in the feed directory: root:nftban (ok=false: no nftban group,

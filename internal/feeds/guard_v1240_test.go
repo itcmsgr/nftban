@@ -75,3 +75,39 @@ func TestSnapshotEntries(t *testing.T) {
 		t.Fatalf("entries: %d %v", n, err)
 	}
 }
+
+func TestCheckEnforcedSizeBeforeLoading(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string, n int) {
+		var b []byte
+		for i := 0; i < n; i++ {
+			b = append(b, "192.0.2.1\n"...)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name+".txt"), b, 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("greensnow", 80)
+	write("tor_exits", 13)
+	lim := FeedLimit{Limit: 90, Kind: "profile", Tier: "small", Total: MaxFeedEntries}
+	r, err := CheckEnforcedSize(dir, []string{"greensnow", "tor_exits"}, lim)
+	if err != nil || r == nil || r.Entries != 93 {
+		t.Fatalf("over the limit: %+v %v", r, err)
+	}
+	if d := r.Detail(); d != "the selected feeds hold 93 entries (largest: greensnow, 80), above the resource-profile limit 90 (tier small; total limit 500000); nothing new was loaded and the previous IPv4 and IPv6 feed sets stay active" {
+		t.Fatalf("detail: %q", d)
+	}
+	if r, err := CheckEnforcedSize(dir, []string{"tor_exits"}, lim); r != nil || err != nil {
+		t.Fatalf("under the limit: %+v %v", r, err)
+	}
+	old := ProfileCap
+	t.Cleanup(func() { ProfileCap = old })
+	ProfileCap = func() (int, string) { return 75_000, "small" }
+	if l := EffectiveFeedLimit(); l.Limit != 75_000 || l.Kind != "profile" {
+		t.Fatalf("profile: %+v", l)
+	}
+	ProfileCap = func() (int, string) { return 600_000, "large" }
+	if l := EffectiveFeedLimit(); l.Limit != MaxFeedEntries || l.Kind != "total" {
+		t.Fatalf("total: %+v", l)
+	}
+}

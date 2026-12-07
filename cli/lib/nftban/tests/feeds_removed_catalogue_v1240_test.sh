@@ -83,7 +83,7 @@ export NFTBAN_CONFIG_DIR="$W/etc" NFTBAN_DATA_DIR="$W/data" NFTBAN_LIB_DIR="$W/l
        NFTBAN_FEEDS_STORAGE_DIR="$W/data/feeds" W
 
 pick(){ awk -v re="$2" '$0 ~ "^("re")\\(\\) \\{" {f=1} f {print} f && /^\}/ {f=0}' "$1"; }
-fns="$(pick "$CORE" '_nftban_feeds_conf_value|nftban_feeds_get_property|nftban_feeds_property_source|nftban_feeds_discover_all|nftban_feeds_list_enabled|nftban_feeds_get_stats|_nftban_feeds_selection_readback|nftban_feeds_get_by_category|nftban_feeds_get_categories|nftban_feeds_removed_in|nftban_feeds_enable')
+fns="$(pick "$CORE" '_nftban_feeds_conf_value|nftban_feeds_get_property|nftban_feeds_property_source|nftban_feeds_discover_all|nftban_feeds_list_enabled|nftban_feeds_get_stats|_nftban_feeds_selection_readback|nftban_feeds_get_by_category|nftban_feeds_get_categories|nftban_feeds_removed_in|nftban_feeds_removed_why|nftban_feeds_enable')
 $(pick "$CMD" '_nftban_feeds_master_effective|_nftban_feeds_enforcement_text|_nftban_feeds_removed_present|_nftban_feeds_removed_json|nftban_feeds_status|nftban_feeds_status_json|nftban_feeds_list|_nftban_feeds_status_json|_nftban_feeds_refresh_short|_nftban_feeds_refresh_long|nftban_feeds_select')"
 run(){ local stub="$1"; shift
        bash -c 'nftban_feeds_log(){ :; }; json_output(){ printf "%s\n" "$2"; }
@@ -116,7 +116,8 @@ en=$(cat "$W/enabled")
 echo "=== enable is refused ==="
 for f in FIREHOL_PROXIES firehol_anonymous ABUSECH_SSL; do
   : > "$W/writes"; rc=0; out=$(run ':' nftban_feeds_enable "$f") || rc=$?
-  [[ $rc -ne 0 && "$out" == *"${f^^} was removed from the feed catalogue in v1.240; not enabled"* && ! -s "$W/writes" ]] \
+  case "${f^^}" in ABUSECH_SSL) why="retired upstream 2025-01-03" ;; *) why="exceeds the supported capacity of this version (the upstream list is still active)" ;; esac
+  [[ $rc -ne 0 && "$out" == *"${f^^} was removed from the feed catalogue in v1.240: $why; not enabled"* && ! -s "$W/writes" ]] \
     && ok "enable $f refused, nothing written" || no "enable $f rc=$rc" "$out $(cat "$W/writes")"
 done
 # with the shipped feeds.conf (no definition at all) the answer is the same, not "not found"
@@ -127,14 +128,15 @@ echo "=== a host selection is ignored and reported ==="
 out=$(run ':' nftban_feeds_list_enabled)
 [[ ! "$out" =~ $RM_RE ]] && [[ "$out" == *SPAMHAUS_DROP* ]] && ok "enabled list ignores the removed selections" || no "enabled" "$out"
 out=$(run ':' nftban_feeds_status)
-[[ "$out" == *"FIREHOL_PROXIES"*"removed from catalogue in v1.240: the selection is ignored; nothing is downloaded or loaded"* ]] && ok "status text: FIREHOL_PROXIES removed" || no "status proxies" "$out"
+[[ "$out" == *"FIREHOL_PROXIES"*"removed from catalogue in v1.240: exceeds the supported capacity of this version (the upstream list is still active); the selection is ignored; nothing is downloaded or loaded"* ]] && ok "status text: FIREHOL_PROXIES removed" || no "status proxies" "$out"
 [[ "$out" == *"Old snapshot not loaded; remove it with: nftban feeds disable FIREHOL_PROXIES"* ]] && ok "status text: old snapshot not loaded" || no "status snapshot" "$out"
-[[ "$out" == *"ABUSECH_SSL"*"removed from catalogue in v1.240"*"Clear the selection with: nftban feeds disable ABUSECH_SSL"* ]] && ok "status text: ABUSECH_SSL removed" || no "status ssl" "$out"
+[[ "$out" == *"ABUSECH_SSL"*"removed from catalogue in v1.240: retired upstream 2025-01-03"*"Clear the selection with: nftban feeds disable ABUSECH_SSL"* ]] && ok "status text: ABUSECH_SSL removed" || no "status ssl" "$out"
 [[ "$out" == *"FIREHOL_ANONYMOUS"* ]] && no "an unselected removed feed without snapshot is shown" || ok "unselected removed feed not shown"
 j=$(run ':' nftban_feeds_status_json true)
 jq -e '.removed_from_catalogue | length == 2' <<<"$j" >/dev/null \
   && jq -e '.removed_from_catalogue[] | select(.name == "FIREHOL_PROXIES") | .removed_in == "v1.240" and .selected and .snapshot_on_disk' <<<"$j" >/dev/null \
-  && jq -e '.removed_from_catalogue[] | select(.name == "ABUSECH_SSL") | .selected and (.snapshot_on_disk | not)' <<<"$j" >/dev/null \
+  && jq -e '.removed_from_catalogue[] | select(.name == "ABUSECH_SSL") | .selected and (.snapshot_on_disk | not) and .reason == "removed in v1.240: retired upstream 2025-01-03"' <<<"$j" >/dev/null \
+  && jq -e '.removed_from_catalogue[] | select(.name == "FIREHOL_PROXIES") | .reason == "removed in v1.240: exceeds the supported capacity of this version (the upstream list is still active)"' <<<"$j" >/dev/null \
   && ok "status JSON removed_from_catalogue" || no "json removed" "$j"
 [[ "$(jq -r '[.enabled_feeds[].name] | join(" ")' <<<"$j")" =~ $RM_RE ]] && no "JSON enabled_feeds lists a removed feed" || ok "JSON enabled_feeds without removed feeds"
 [[ "$(sha256sum "$W/data/feeds/firehol_proxies.txt")" == "$SNAP_SHA" ]] && ok "old snapshot left on disk, unchanged" || no "snapshot touched"

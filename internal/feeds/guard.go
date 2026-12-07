@@ -5,12 +5,17 @@ package feeds
 
 import (
 	"bufio"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+
+	"github.com/itcmsgr/nftban/internal/safety"
 )
 
-// MaxFeedEntries is the one limit on feed entries (all selected feeds together, IPv4 + IPv6).
+// MaxFeedEntries is the total limit on feed entries (all selected feeds together, IPv4 + IPv6).
+// The limit in force is EffectiveFeedLimit: the smaller of this and the resource-profile cap.
 //
 // Measured v1.240 (v1240_release/firehol_profile_eval, 3.5 / 6 / 12 GiB hosts, the same on every
 // profile): up to ~525,000 feed entries load completely in <= 17 s; at ~775,000 the set replace
@@ -93,4 +98,91 @@ func SnapshotEntries(feedsDir, feed string) (int, error) {
 		}
 	}
 	return n, sc.Err()
+}
+
+// FeedLimit is the limit in force on this host: the smaller of MaxFeedEntries (total) and the
+// existing resource-profile CIDR cap (safety.GetMaxCIDRsHardWithTier: 75,000 / 100,000 /
+// 150,000 by RAM tier). No configuration key (owner 2026-12-07).
+type FeedLimit struct {
+	Limit int    `json:"limit"`
+	Kind  string `json:"kind"` // "profile" or "total"
+	Tier  string `json:"tier"` // resource tier of the profile cap
+	Total int    `json:"total_limit"`
+}
+
+// ProfileCap is the resource-profile reader (a variable so tests can pin a tier).
+var ProfileCap = safety.GetMaxCIDRsHardWithTier
+
+// EffectiveFeedLimit returns the feed limit in force on this host.
+func EffectiveFeedLimit() FeedLimit {
+	p, tier := ProfileCap()
+	if p > 0 && p < MaxFeedEntries {
+		return FeedLimit{Limit: p, Kind: "profile", Tier: tier, Total: MaxFeedEntries}
+	}
+	return FeedLimit{Limit: MaxFeedEntries, Kind: "total", Tier: tier, Total: MaxFeedEntries}
+}
+
+// String names the limit for operators: which limit, its number, and the other one.
+func (l FeedLimit) String() string {
+	if l.Kind == "profile" {
+		return fmt.Sprintf("the resource-profile limit %d (tier %s; total limit %d)", l.Limit, l.Tier, l.Total)
+	}
+	return fmt.Sprintf("the total feed limit %d", l.Limit)
+}
+
+// RefusedFeeds describes a feed part refused over the limit (recorded with the full sync).
+type RefusedFeeds struct {
+	Entries int            `json:"entries"` // entries counted before loading (snapshot lines)
+	Limit   FeedLimit      `json:"limit"`
+	Feeds   map[string]int `json:"feeds"` // entries per selected feed
+}
+
+// Largest returns the feed with the most entries (the one that broke the limit, usually).
+func (r RefusedFeeds) Largest() (string, int) {
+	names := make([]string, 0, len(r.Feeds))
+	for n := range r.Feeds {
+		names = append(names, n)
+	}
+	sort.Slice(names, func(i, j int) bool {
+		if r.Feeds[names[i]] != r.Feeds[names[j]] {
+			return r.Feeds[names[i]] > r.Feeds[names[j]]
+		}
+		return names[i] < names[j]
+	})
+	if len(names) == 0 {
+		return "", 0
+	}
+	return names[0], r.Feeds[names[0]]
+}
+
+// Detail says which feed, which limit (number and kind), and that the previous sets stay active.
+func (r RefusedFeeds) Detail() string {
+	n, c := r.Largest()
+	if n == "" {
+		return fmt.Sprintf("the selected feeds hold %d entries, above %s; nothing new was loaded and the previous IPv4 and IPv6 feed sets stay active", r.Entries, r.Limit)
+	}
+	return fmt.Sprintf("the selected feeds hold %d entries (largest: %s, %d), above %s; nothing new was loaded and the previous IPv4 and IPv6 feed sets stay active",
+		r.Entries, n, c, r.Limit)
+}
+
+// Text is the operator line for logs and the IPC answer.
+func (r RefusedFeeds) Text() string { return "feed part refused: " + r.Detail() }
+
+// CheckEnforcedSize counts the enforced feeds' snapshot entries BEFORE any of them is loaded
+// (line counts, no per-entry allocation) and returns a refusal when they exceed the limit.
+// An unreadable snapshot is an error (the caller refuses the sync, as for a load failure).
+func CheckEnforcedSize(feedsDir string, enforced []string, lim FeedLimit) (*RefusedFeeds, error) {
+	r := RefusedFeeds{Limit: lim, Feeds: map[string]int{}}
+	for _, f := range enforced {
+		n, err := SnapshotEntries(feedsDir, f)
+		if err != nil {
+			return nil, fmt.Errorf("feed %s: %w", f, err)
+		}
+		r.Feeds[f] = n
+		r.Entries += n
+	}
+	if r.Entries > lim.Limit {
+		return &r, nil
+	}
+	return nil, nil
 }

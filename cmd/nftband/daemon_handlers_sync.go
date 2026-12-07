@@ -79,6 +79,7 @@ func recordFullSync(feedsDir string, resp SocketResponse, now time.Time) {
 		rec.Enforced, _ = data["feeds_enforced"].([]string)
 		rec.Expired, _ = data["feeds_expired"].([]string)
 		rec.FeedsSkipped, _ = data["feeds_skipped"].(bool)
+		rec.Refused, _ = data["feeds_refused_detail"].(*feeds.RefusedFeeds)
 		if pr, ok := data["partial_reasons"].([]string); ok && rec.Reason == "" {
 			rec.Reason = strings.Join(pr, ",")
 		}
@@ -397,6 +398,7 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 	// replace is not run, so the previous IPv4 and IPv6 sets stay as they are.
 	var feedsRefusedOversize bool
 	var feedsRefusedCount int
+	var feedsRefusedDetail *feeds.RefusedFeeds
 	var feedDecision feeds.Decision
 	var feedsCIDRCount, geobanCIDRCount int
 	var feedsMemNeeded, geobanMemNeeded int64
@@ -438,7 +440,24 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 					log.Printf("[SYNC] feed authority: recorded %s (enforced feeds: %v)", fd.State, fd.Enforced)
 				}
 			}
+			// v1.240 (owner 2026-12-07): the size is checked BEFORE anything is loaded (snapshot line
+			// counts, no per-entry allocation), against the limit in force on this host: the smaller
+			// of the total limit and the resource-profile cap (feeds.EffectiveFeedLimit).
+			feedLimit := feeds.EffectiveFeedLimit()
 			if len(fd.Enforced) > 0 {
+				ref, serr := feeds.CheckEnforcedSize(feedsDir, fd.Enforced, feedLimit)
+				if serr != nil {
+					return SocketResponse{Success: false, Error: "enforced feed unreadable, sync refused (existing feed protection kept): " + serr.Error(),
+						Data: map[string]any{ipc.KeyEffect: string(ipc.EffectRefused)}}
+				}
+				if ref != nil {
+					log.Printf("[SYNC] Feeds REFUSED before loading: %s", ref.Text())
+					feedsRefusedOversize = true
+					feedsRefusedCount = ref.Entries
+					feedsRefusedDetail = ref
+				}
+			}
+			if len(fd.Enforced) > 0 && !feedsRefusedOversize {
 				ipv4Set, ipv6Set, ipv4CIDRSet, ipv6CIDRSet, feedErr := feeds.LoadEnforcedFeeds(feedsDir, fd.Enforced)
 				if feedErr != nil {
 					return SocketResponse{Success: false, Error: "enforced feed unreadable, sync refused (existing feed protection kept): " + feedErr.Error(),
@@ -471,11 +490,12 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 					// CIDR merging can use 3x memory temporarily
 					const bytesPerCIDR = 300 // conservative estimate
 					estimatedFeedBytes := int64(totalFeedCIDRs) * bytesPerCIDR
-					if totalFeedCIDRs > feeds.MaxFeedEntries {
-						log.Printf("[SYNC] Feeds REFUSED: %d entries (IPv4 %d + IPv6 %d) exceed the feed limit %d; feed part not applied, previous IPv4 and IPv6 feed sets kept",
-							totalFeedCIDRs, len(ipv4CIDRs), len(ipv6CIDRs), feeds.MaxFeedEntries)
+					if totalFeedCIDRs > feedLimit.Limit { // the line count above already passed; kept as a second guard
+						log.Printf("[SYNC] Feeds REFUSED: %d entries (IPv4 %d + IPv6 %d) exceed %s; feed part not applied, previous IPv4 and IPv6 feed sets kept",
+							totalFeedCIDRs, len(ipv4CIDRs), len(ipv6CIDRs), feedLimit)
 						feedsRefusedOversize = true
 						feedsRefusedCount = totalFeedCIDRs
+						feedsRefusedDetail = &feeds.RefusedFeeds{Entries: totalFeedCIDRs, Limit: feedLimit, Feeds: map[string]int{}}
 					} else if !safety.CanAllocate(estimatedFeedBytes) {
 						log.Printf("[SYNC] Warning: Skipping feeds - insufficient memory for %d CIDRs (need ~%s)",
 							totalFeedCIDRs, safety.FormatBytes(estimatedFeedBytes))
@@ -738,7 +758,12 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 		partialReasons = append(partialReasons, feeds.ReasonFeedsRefusedOversize)
 		respData["feeds_refused_oversize"] = true
 		respData["feeds_refused_count"] = feedsRefusedCount
-		respData["feeds_limit"] = feeds.MaxFeedEntries
+		if feedsRefusedDetail != nil {
+			respData["feeds_limit"] = feedsRefusedDetail.Limit.Limit
+			respData["feeds_limit_kind"] = feedsRefusedDetail.Limit.Kind
+			respData["feeds_refused_detail"] = feedsRefusedDetail
+			respData["feeds_refused_text"] = feedsRefusedDetail.Text()
+		}
 	}
 	if geobanSkipped {
 		partialReasons = append(partialReasons, "geoban_skipped_memory")
@@ -844,8 +869,8 @@ func (d *Daemon) handleLoadCIDRsRequest(params map[string]any) SocketResponse {
 			// Memory safety check before CIDR merging (which can 3x memory temporarily)
 			totalCIDRs := len(ipv4CIDRs) + len(ipv6CIDRs)
 			// v1.240: the one feed limit (feeds.MaxFeedEntries), both families together.
-			if totalCIDRs > feeds.MaxFeedEntries {
-				return SocketResponse{Success: false, Error: fmt.Sprintf("feeds refused: %d entries exceed the feed limit %d; nothing loaded, previous feed sets kept", totalCIDRs, feeds.MaxFeedEntries),
+			if lim := feeds.EffectiveFeedLimit(); totalCIDRs > lim.Limit {
+				return SocketResponse{Success: false, Error: fmt.Sprintf("feeds refused: %d entries exceed %s; nothing loaded, previous feed sets kept", totalCIDRs, lim),
 					Data: map[string]any{ipc.KeyEffect: string(ipc.EffectRefused), "partial_reasons": []string{feeds.ReasonFeedsRefusedOversize}}}
 			}
 			estimatedBytes := int64(totalCIDRs) * bytesPerCIDREstimate
