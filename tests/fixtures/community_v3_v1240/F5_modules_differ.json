@@ -22,7 +22,7 @@
   "health": {
     "validator_schema_version": "1.84.0", "overall_status": "FATAL",
     "ok_count": 0, "warn_count": 0, "degraded_count": 0, "fatal_count": 1,
-    "daemon_active": "true", "nft_table_present": "false",
+    "daemon_active": "true", "nft_table_present": "true",
     "failed_nftban_units_count": 0, "last_validate_age_bucket": "<1h"
   },
   "communication": { "central_comms_available": "true", "alert_transport_classes": "email" },
@@ -30,5 +30,5 @@
   "rbl": { "rbl_enabled": "true", "rblmon_enabled": "true", "rblmon_watchlist_empty": "false" },
   "suricata": { "suricata_available": "false", "suricata_enabled": "unknown", "eve_source_visible": "false" },
   "last_send_result": "none",
-  "payload_hash": "0551b29aa0168ce48eebb4b7b3903b0748254b643d3d50d6b91bdfafe45a862c"
+  "payload_hash": "861ffb363bc9e719a6e395073eaa032f772256b90247ef6b9f3f7777fac84ce1"
 }
