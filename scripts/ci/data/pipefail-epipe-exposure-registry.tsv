@@ -520,7 +520,6 @@ product	cli/lib/nftban/lib/nftban_pipeline_validation.sh	90d78732a3b763ba	1	grep
 product	cli/lib/nftban/lib/nftban_pipeline_validation.sh	9bdfa86e4e720911	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/lib/nftban_pro.sh	06244c9f791b87fc	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/lib/nftban_pro.sh	0fca3dcc371acac9	1	grep-q	B	n/a	UNVERIFIED	-
-product	cli/lib/nftban/lib/nftban_pro.sh	4113ab63080020d7	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/lib/nftban_pro.sh	5122cade0f0ed50c	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/lib/nftban_pro.sh	5f16bb557390d8e4	1	head	E	n/a	UNVERIFIED	fn=nftban_pro_collect_inventory; needs a producer-size probe on a representative host
 product	cli/lib/nftban/lib/nftban_pro.sh	8349f812ca942705	1	head	C	n/a	UNVERIFIED	-
