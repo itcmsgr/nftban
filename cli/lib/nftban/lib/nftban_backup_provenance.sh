@@ -26,7 +26,7 @@
 #   - every file: no other-write, no group-write when the group is nftban
 # (inner directories copied with cp -a --parents keep their source mode, e.g. /tmp 1777 in a test,
 # but are unreachable for anyone but <owner> behind the 0700 top directory).
-# <owner> defaults to root (the production writers run as root; a writer passes its own account).
+# <owner> defaults to root (the production writers are root processes; a writer passes its own account).
 # rc 1 prints the reasons on stdout. v1.240 (owner 2026-12-07); the Go installer's
 # switchop.VerifyBackup applies the same rule.
 nftban_backup_verify() {
@@ -90,7 +90,7 @@ nftban_backup_unverified() {
 
 # nftban_backup_unverified_report — the backups to show as "provenance unverified" in
 # nftban health: as root the full check; otherwise the markers that nftban permissions enforce
-# (run as root on install, upgrade and maintenance) left next to them.
+# (executed by root on install, upgrade and maintenance) left next to them.
 nftban_backup_unverified_report() {
     local base="${NFTBAN_DATA_DIR:-/var/lib/nftban}/backup" m
     if [[ $EUID -eq 0 ]]; then

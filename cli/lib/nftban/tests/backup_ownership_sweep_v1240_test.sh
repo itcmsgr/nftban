@@ -63,8 +63,15 @@ check_log() { # check_log <label>
             && grep -qF "chmod 0600 $V/$f" "$L" || miss+=" $f"
     done
     [[ -z "$miss" ]] && ok "$1: every backup/update-backups file -> root:root 0600" || no "$1: not restored to root:root 0600:" "$miss"
-    grep -qF "chown nftban:nftban $V/geoip/country.txt" "$L" && grep -qF "chmod 0640 $V/geoip/country.txt" "$L" \
-        && ok "$1: an ordinary state file is still nftban:nftban 0640" || no "$1: ordinary state file not swept"
+    # chown/chmod: logged, or not needed (the enforce sweep only touches files that differ; a CI
+    # runner may already create the file 0640 or own it as nftban)
+    local cf="$V/geoip/country.txt"
+    if { grep -qF "chown nftban:nftban $cf" "$L" || [[ "$(stat -c '%U:%G' "$cf")" == nftban:nftban ]]; } \
+       && { grep -qF "chmod 0640 $cf" "$L" || [[ "$(stat -c '%a' "$cf")" == 640 ]]; }; then
+        ok "$1: an ordinary state file is still nftban:nftban 0640"
+    else
+        no "$1: ordinary state file not swept" "$(grep -F "$cf" "$L" | tr '\n' '|') mode=$(stat -c '%U:%G %a' "$cf")"
+    fi
 }
 
 echo "=== G. generated fhs-permissions.sh (the /var/lib/nftban lines) ==="
