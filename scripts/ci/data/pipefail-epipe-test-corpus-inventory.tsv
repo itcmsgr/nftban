@@ -85,6 +85,7 @@ cli/lib/nftban/tests/count_unknown_propagation_v1231_test.sh	4
 cli/lib/nftban/tests/csf_observation_purity_v1229_test.sh	2
 cli/lib/nftban/tests/deprecated_unit_failed_latch_v1228_2_test.sh	1
 cli/lib/nftban/tests/derived_state_reconcile_v1228_8_test.sh	1
+cli/lib/nftban/tests/displaced_config_report_p12e01_v1240_test.sh	1
 cli/lib/nftban/tests/distro_subject_reachability_contract_test.sh	5
 cli/lib/nftban/tests/error_text_3line_v153_test.sh	10
 cli/lib/nftban/tests/exporter_exit2_resilience_v136_test.sh	4

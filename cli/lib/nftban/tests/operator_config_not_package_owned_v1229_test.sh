@@ -194,14 +194,21 @@ else
         no "conffiles not generated — cannot prove the DEB half" "$(head -3 "$W/deb.err")"
     fi
 
-    # ARM C — NEGATIVE CONTROL. Staging the file under etc/ MUST make the
-    # generator claim it. This proves ARM A is load-bearing: the absence in
-    # ARM B is caused by the staging fix, not by a glob that never matches.
+    # ARM C — v1.240 (P12-E01): even a file STAGED under etc/nftban/whitelist.d or
+    # blacklist.d is not claimed: the generator excludes the operator-data dirs by path,
+    # so ownership no longer depends on staging alone. Sighting: a staged conf.d file in
+    # the same run IS claimed (the glob still matches; absence is not vacuous).
     echo "x" > "$W/deb/etc/nftban/whitelist.d/99-manual.conf"
+    mkdir -p "$W/deb/etc/nftban/blacklist.d"
+    echo "x" > "$W/deb/etc/nftban/blacklist.d/40-operator.conf"
+    echo "x" > "$W/deb/etc/nftban/conf.d/sighting.conf"
     gen_conffiles
-    CTRL=$(grep -F '99-manual.conf' "$W/deb/DEBIAN/conffiles" 2>/dev/null || true)
-    [ -n "$CTRL" ] && ok "staging under etc/ DOES cause ownership — ARM A is load-bearing" \
-                   || no "conffiles glob never claims it regardless — ARM B is vacuous" ""
+    CTRL=$(grep -E '/etc/nftban/(white|black)list\.d/' "$W/deb/DEBIAN/conffiles" 2>/dev/null || true)
+    SIGHT=$(grep -F '/etc/nftban/conf.d/sighting.conf' "$W/deb/DEBIAN/conffiles" 2>/dev/null || true)
+    [ -n "$SIGHT" ] && ok "staged conf.d file IS claimed (generator sighted in this run)" \
+                    || no "generator claimed nothing — ARM C would be vacuous" ""
+    [ -z "$CTRL" ] && ok "staged whitelist.d/blacklist.d files are NOT claimed (path exclusion, P12-E01)" \
+                   || no "DEB conffiles claims operator list data" "$CTRL"
 fi
 
 echo "── T4  install seeds 99-manual.conf when ABSENT ───────────────────────"
@@ -290,6 +297,44 @@ if [ -s "${SPEC:-}" ]; then
     if [ -z "$_k19" ]; then ok "K19 every shipped /etc/nftban *.conf is %config(noreplace) in the RPM (DEB conffile parity)"
     else no "K19 RPM ships /etc/nftban *.conf WITHOUT %config (an upgrade overwrites edits)" "$_k19"; fi
 fi
+
+echo "── T10 P12-E01: no %files line owns whitelist.d/blacklist.d data ─────"
+if [ -s "${SPEC:-}" ]; then
+    _t10=$(sed 's|#.*||' "$SPEC" | awk '/^%files/{f=1} f' | grep -E '/etc/nftban/(white|black)list\.d/' || true)
+    [ -z "$_t10" ] && ok "RPM %files names no file under /etc/nftban/whitelist.d or blacklist.d" \
+                   || no "RPM %files owns operator list data (P12-E01)" "$_t10"
+fi
+_t10n=$(printf '%s\n' '%config(noreplace) /etc/nftban/blacklist.d/*' | grep -E '/etc/nftban/(white|black)list\.d/' || true)
+[ -n "$_t10n" ] && ok "NEGATIVE CONTROL: a blacklist.d %files line IS detected — T10 non-vacuous" \
+                || no "T10 detector blind" ""
+
+echo "── T9  P12-E06: no %files glob can claim an operator *.conf.local ─────"
+# The %install purge of *.conf.local is the only thing that kept the former bare
+# conf.d/rbl/* glob from owning rbl/main.conf.local. The declaration itself must not
+# be able to match one: each /etc/nftban %files pattern is matched (bash glob) against
+# a *.conf.local probe in its own directory. Comments stripped first.
+glob_claims_local() { # $1 = %files path pattern -> 0 if it would own <dir>/main.conf.local
+    local pat="$1" probe
+    probe="${pat%/*}/main.conf.local"
+    # shellcheck disable=SC2053  # $pat is intentionally a glob
+    [[ "$probe" == $pat ]]
+}
+if [ -s "${SPEC:-}" ]; then
+    _t9=""; _t9_rbl=0
+    while IFS= read -r _p; do
+        [ -n "$_p" ] || continue
+        if glob_claims_local "$_p"; then _t9="${_t9}${_p} "; fi
+        # shellcheck disable=SC2053
+        [[ /etc/nftban/conf.d/rbl/main.conf == $_p ]] && _t9_rbl=1
+    done < <(sed 's|#.*||' "$SPEC" | awk '/^%files/{f=1} f' | awk '{print $NF}' | grep -E '^/etc/nftban/' || true)
+    [ -z "$_t9" ] && ok "no /etc/nftban %files pattern can own a *.conf.local" \
+                  || no "a %files glob would package-own operator *.conf.local (P12-E06)" "$_t9"
+    [ "$_t9_rbl" -eq 1 ] && ok "rbl/main.conf is still package-owned (shipped set unchanged; detector sighted)" \
+                         || no "rbl/main.conf no longer owned by any %files line — shipped set changed" ""
+fi
+glob_claims_local '/etc/nftban/conf.d/rbl/*' \
+    && ok "NEGATIVE CONTROL: the pre-fix bare rbl/* glob IS detected — T9 non-vacuous" \
+    || no "detector blind to the bare rbl/* glob" "T9 would be vacuous"
 echo
 echo "══ RESULT: PASS=$PASS FAIL=$FAIL ══"
 [ "$FAIL" -eq 0 ] || exit 1
