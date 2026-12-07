@@ -66,6 +66,14 @@ post="$(awk '/Prefer the build-shipped nftban.pp/{f=1} f{print} f&&/^fi$/{exit}'
 grep -qF 'make -f /usr/share/selinux/devel/Makefile nftban.pp' <<<"$post" && ok "host-compile fallback kept" || no "host-compile fallback removed"
 grep -qE '_nftban_sel_err=\\\$\(semodule -i "\\\$_nftban_sel/nftban\.pp" 2>&1\)' <<<"$post" && ok "semodule error output is kept for the warning" || no "semodule error output discarded"
 grep -qF 'semodule -i failed\${_nftban_sel_why:+: \$_nftban_sel_why}' <<<"$post" && ok "WARNING carries the cause" || no "WARNING does not carry the cause"
+# OBS-GEOIP-DOWNLOAD-CONNECT-PERMISSION-DENIED-IN-UPGRADE-WINDOW: after the module loads and
+# restorecon ran, a GeoIP refresh that failed while running as init_t is cleared and re-run.
+geo="$(awk '/restorecon -R \/usr\/sbin\/nftban/{f=1} f{print}' <<<"$post")"
+grep -qF 'systemctl is-failed --quiet nftban-core-geoip.service' <<<"$geo" \
+    && grep -qF 'systemctl reset-failed nftban-core-geoip.service' <<<"$geo" \
+    && grep -qF 'systemctl start --no-block nftban-core-geoip.service' <<<"$geo" \
+    && ok "GeoIP refresh that failed without the module is re-run AFTER restorecon" || no "failed GeoIP refresh not re-run after the module load"
+grep -qE '_nftban_sel_ok" = yes \] && systemctl is-failed' <<<"$geo" && ok "re-run only when the module did load" || no "GeoIP re-run not gated on the module load"
 
 echo ""
 echo "RESULTS: PASS=$PASS FAIL=$FAIL"

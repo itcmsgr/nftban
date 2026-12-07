@@ -1313,8 +1313,20 @@ if command -v semodule >/dev/null 2>&1 && selinuxenabled 2>/dev/null; then
         echo "[NFTBan WARNING] nftband then runs without its SELinux domain and firewall rebuilds may fail." >&2
         echo "[NFTBan WARNING] Fix: install selinux-policy-devel, then reinstall nftban-core (it compiles the module for this host)." >&2
     fi
-    unset _nftban_sel_ok _nftban_sel_err _nftban_sel_why
     restorecon -R /usr/sbin/nftban /usr/lib/nftban/bin /etc/nftban /var/lib/nftban /var/log/nftban /run/nftban /run/nftban-writers /var/cache/nftban 2>/dev/null || true
+    # v1.240 (OBS-GEOIP-DOWNLOAD-CONNECT-PERMISSION-DENIED-IN-UPGRADE-WINDOW): while the module
+    # was NOT loaded (e.g. v1.239.3 on Rocky 10.1) nftban-core-geoip.service ran as init_t,
+    # which may not name_connect to http_port_t (dontaudit: no AVC) - "connect: permission
+    # denied", a failed unit that the installer below then counted (upgrade DEGRADED).
+    # Measured: every run before this %post loaded the module failed, every run after it
+    # (nftband_exec_t, module loaded) succeeded. Now that the module and labels are in
+    # place, clear that failure and run the refresh once more (no-block: it downloads).
+    if [ "\$_nftban_sel_ok" = yes ] && systemctl is-failed --quiet nftban-core-geoip.service 2>/dev/null; then
+        systemctl reset-failed nftban-core-geoip.service 2>/dev/null || true
+        systemctl start --no-block nftban-core-geoip.service 2>/dev/null || true
+        echo "[NFTBan] SELinux module loaded: re-running the GeoIP refresh that failed without it." >&2
+    fi
+    unset _nftban_sel_ok _nftban_sel_err _nftban_sel_why
     unset _nftban_sel
 fi
 
