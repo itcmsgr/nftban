@@ -17,7 +17,7 @@
 # journalctl_exec_t / systemd_systemctl_exec_t which EL8 refpolicy 3.14.3 lacks;
 # wrap in optional_policy() if EL8 is ever in scope).
 
-policy_module(nftban, 1.2.9)
+policy_module(nftban, 1.2.10)
 
 ########################################
 # External type requires
@@ -297,6 +297,12 @@ dev_read_sysfs(nftband_t)
 fs_read_cgroup_files(nftband_t)
 fs_getattr_all_fs(nftband_t)
 auth_use_nsswitch(nftband_t)
+# v1.240 (SEL-NFTBAND-USERDB-CONNECTTO-AVC-EL10-1): NSS user lookups go through systemd's
+# userdb Varlink socket /run/systemd/userdb/io.systemd.DynamicUser, which PID 1 serves as
+# kernel_t on Rocky 10.1 (24 AVCs per run, measured). Same grant the distro policy gives
+# its own NSS clients (journalctl_t, systemd_oomd_t, sshd_keygen_t, syslog_client_type:
+# allow ... kernel_t:unix_stream_socket { connectto getattr }).
+kernel_stream_connect(nftband_t)
 miscfiles_read_generic_certs(nftband_t)
 logging_read_generic_logs(nftband_t)
 init_use_fds(nftband_t)
