@@ -732,6 +732,14 @@ func committedSummaryLine(warnCount int, logPath string) string {
 	)
 }
 
+// reportDormant prints what the install did with competing firewalls that were installed but
+// not active (v1.240, BUG-INSTALL-ABORTS-ON-INSTALLED-BUT-INACTIVE-UFW).
+func reportDormant(log *logging.Logger) {
+	for _, l := range globalPhaseData.dormantResult.Lines() {
+		log.Result("[NFTBan] %s", l)
+	}
+}
+
 // report prints the final status and returns the process exit code.
 func report(sf *state.StateFile, log *logging.Logger) int {
 	log.Info("")
@@ -752,6 +760,7 @@ func report(sf *state.StateFile, log *logging.Logger) int {
 		if r := globalPhaseData.skipReason(); r != "" {
 			log.Result("[NFTBan] %s", r)
 		}
+		reportDormant(log)
 	case state.StateAppliedUnverified:
 		emitAppliedUnverifiedBlock(sf, log)
 
@@ -763,6 +772,7 @@ func report(sf *state.StateFile, log *logging.Logger) int {
 		// machine still decides COMMITTED vs DEGRADED.)
 		log.Result("[NFTBan] Install/upgrade completed with warnings (non-fatal).")
 		log.Result("[NFTBan] State: DEGRADED")
+		reportDormant(log)
 		if sf.FailureReason != "" {
 			log.Result("[NFTBan] Issues: %s", sf.FailureReason)
 		}

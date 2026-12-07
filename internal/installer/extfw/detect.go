@@ -175,8 +175,13 @@ func Detect(exec executor.Executor, log *logging.Logger) *DetectionResult {
 	seen := make(map[Name]bool)
 
 	// ── UFW ────────────────────────────────────────────────────────────
-	// Signal: ufw.service is active.
-	if exec.ServiceActive("ufw.service") {
+	// Signal: ufw.service is active AND ufw is enabled in its own configuration.
+	// v1.240 (BUG-INSTALL-ABORTS-ON-INSTALLED-BUT-INACTIVE-UFW): ufw.service is a oneshot with
+	// RemainAfterExit; on Ubuntu it is "active" after every boot even when `ufw status` says
+	// inactive (ufw-init exits 0 without loading rules when /etc/ufw/ufw.conf has ENABLED=no).
+	// That host has no ufw rules, yet the install aborted FAILED_AUTHORITY_ABORT. Such a ufw is
+	// reported by DetectDormant (it is disabled with a backup, never coexisted with).
+	if exec.ServiceActive("ufw.service") && !ufwConfigDisabled(exec) {
 		res.Observations = append(res.Observations, Observation{
 			Name: NameUFW, Source: SourceService, Unit: "ufw.service",
 			Detail: "ufw.service active",
@@ -418,4 +423,82 @@ func countNonCommentLines(s string) int {
 		}
 	}
 	return n
+}
+
+// ufwConfigDisabled reports whether /etc/ufw/ufw.conf says ENABLED=no (the state `ufw disable`
+// writes and `ufw status` reports as inactive). An unreadable or missing file, or any other
+// value, is NOT disabled: the caller then keeps treating an active ufw.service as active.
+func ufwConfigDisabled(exec executor.Executor) bool {
+	b, err := exec.ReadFile(ufwConfPath)
+	if err != nil {
+		return false
+	}
+	val := ""
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		if v, ok := strings.CutPrefix(line, "ENABLED="); ok {
+			val = strings.ToLower(strings.Trim(strings.TrimSpace(v), `"'`))
+		}
+	}
+	return val == "no"
+}
+
+const ufwConfPath = "/etc/ufw/ufw.conf"
+
+// Dormant is a competing firewall that is installed but does not enforce now (v1.240,
+// BUG-INSTALL-ABORTS-ON-INSTALLED-BUT-INACTIVE-UFW). Owner rule: NFTBan is the sole firewall
+// authority, so it is disabled and masked (after a backup) so it cannot start at boot; it is
+// never a reason to abort the install.
+type Dormant struct {
+	Name Name `json:"name"`
+	// Unit is the systemd unit that would start it at boot.
+	Unit string `json:"unit"`
+	// Paths are its configuration files/directories (backed up before the unit is changed).
+	Paths []string `json:"paths"`
+	// Detail is a short human string for logs.
+	Detail string `json:"detail,omitempty"`
+}
+
+// DetectDormant lists ufw / firewalld that are installed but not active (read-only):
+//
+//	ufw:       installed (ufw binary or /etc/ufw/ufw.conf) and not active per Detect
+//	           (ufw.service inactive, or active with ENABLED=no)
+//	firewalld: installed (firewall-cmd or firewalld.service enabled) and firewalld.service inactive
+//
+// A unit that is already masked is not listed (nothing left to do).
+func DetectDormant(exec executor.Executor) []Dormant {
+	var out []Dormant
+	ufwInstalled := exec.CommandExists("ufw") || exec.FileExists(ufwConfPath)
+	ufwActive := exec.ServiceActive("ufw.service") && !ufwConfigDisabled(exec)
+	if ufwInstalled && !ufwActive && !unitMasked(exec, "ufw.service") {
+		d := "ufw installed, not active"
+		if exec.ServiceEnabled("ufw.service") {
+			d += " (ufw.service enabled: would run at boot)"
+		}
+		out = append(out, Dormant{Name: NameUFW, Unit: "ufw.service", Paths: []string{"/etc/ufw", "/etc/default/ufw"}, Detail: d})
+	}
+	fwdInstalled := exec.CommandExists("firewall-cmd") || exec.ServiceEnabled("firewalld.service")
+	if fwdInstalled && !exec.ServiceActive("firewalld.service") && !unitMasked(exec, "firewalld.service") {
+		d := "firewalld installed, not active"
+		if exec.ServiceEnabled("firewalld.service") {
+			d += " (firewalld.service enabled: would start at boot)"
+		}
+		out = append(out, Dormant{Name: NameFirewalld, Unit: "firewalld.service", Paths: []string{"/etc/firewalld"}, Detail: d})
+	}
+	return out
+}
+
+// unitMasked reports whether the unit is masked: /etc/systemd/system/<unit> exists and reads as
+// empty (a mask is a symlink to /dev/null; a real override unit file is never empty). Read-only,
+// no command run.
+func unitMasked(exec executor.Executor, unit string) bool {
+	p := "/etc/systemd/system/" + unit
+	if !exec.FileExists(p) {
+		return false
+	}
+	b, err := exec.ReadFile(p)
+	return err == nil && len(b) == 0
 }
