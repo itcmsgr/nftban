@@ -80,7 +80,8 @@ func TestTakeoverGateContainerRuntimeStops(t *testing.T) {
 func TestTakeoverGateUFWPlanOnlyByDefault(t *testing.T) {
 	m := gateMock()
 	m.Env["NFTBAN_TAKEOVER"] = "1"
-	pd := &phaseData{conflicts: []detect.Conflict{{Name: "UFW", Service: "ufw.service"}}, sshPorts: []int{22}}
+	// an active ufw writes its rules through iptables-nft: those observations come with it (VM 2026-12-07)
+	pd := &phaseData{conflicts: []detect.Conflict{{Name: "UFW", Service: "ufw.service"}, {Name: "iptables-nft"}, {Name: "iptables"}}, sshPorts: []int{22}}
 	stop, _, rep := takeoverGate(m, pd, newTestLogger(t))
 	all := strings.Join(rep, "\n")
 	if !stop || touchedUnits(m) {
@@ -116,9 +117,15 @@ func TestTakeoverGateUFWPlanOnlyByDefault(t *testing.T) {
 }
 
 func TestTakeoverGateOtherFirewallUnchanged(t *testing.T) {
-	m := gateMock()
-	m.Env["NFTBAN_TAKEOVER"] = "1"
-	if stop, _, _ := takeoverGate(m, &phaseData{conflicts: []detect.Conflict{{Name: "firewalld", Service: "firewalld.service"}}, sshPorts: []int{22}}, newTestLogger(t)); stop {
-		t.Fatal("a non-UFW takeover without a container runtime must proceed as before")
+	for _, cs := range [][]detect.Conflict{
+		{{Name: "firewalld", Service: "firewalld.service"}},
+		{{Name: "UFW", Service: "ufw.service"}, {Name: "iptables", Service: "iptables.service"}},
+		{{Name: "UFW", Service: "ufw.service"}, {Name: "CSF"}},
+	} {
+		m := gateMock()
+		m.Env["NFTBAN_TAKEOVER"] = "1"
+		if stop, _, _ := takeoverGate(m, &phaseData{conflicts: cs, sshPorts: []int{22}}, newTestLogger(t)); stop {
+			t.Fatalf("not UFW-only (%+v), no container runtime: must proceed as before", cs)
+		}
 	}
 }

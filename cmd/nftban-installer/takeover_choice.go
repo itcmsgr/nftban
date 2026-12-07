@@ -50,17 +50,23 @@ func containerRuntimeActive(exec executor.Executor) string {
 	return ""
 }
 
-// ufwOnly reports whether every detected conflict is UFW.
+// ufwOnly reports whether UFW is the only other firewall: ufw.service is a conflict, and every
+// other conflict is an iptables(-nft) RULE observation without a service (ufw itself writes its
+// rules through iptables-nft, so an active ufw always adds those observations). Any other service
+// (firewalld, csf/lfd, iptables.service) or CSF's config file makes the host not UFW-only. A
+// container runtime is checked before this (its rules are iptables observations too).
 func ufwOnly(conflicts []detect.Conflict) bool {
-	if len(conflicts) == 0 {
-		return false
-	}
+	sawUFW := false
 	for _, c := range conflicts {
-		if c.Name != "UFW" {
+		switch {
+		case c.Name == "UFW" && c.Service == "ufw.service":
+			sawUFW = true
+		case (c.Name == "iptables" || c.Name == "iptables-nft") && c.Service == "":
+		default:
 			return false
 		}
 	}
-	return true
+	return sawUFW
 }
 
 // nftbanInbound asks the effective service-port authority (nftban-core ports render-effective,
