@@ -1002,8 +1002,19 @@ EOF
         fi
 
         if declare -f nftban_ddos_penalty_scan >/dev/null 2>&1; then
-            nftban_ddos_penalty_scan 2>/dev/null || true
-            log "INFO" "DDoS penalty scan: OK"
+            # v1.240: the scan's result decides the line. This said "OK"
+            # unconditionally, also while the scan could not read its input and
+            # had applied no strikes (BUG-DDOS-PENALTY-SCAN-READS-NONEXISTENT-
+            # METER-NEVER-PENALISES). Called in a conditional, NOT a subshell, so
+            # the STATE/REASON variables it sets are visible here.
+            local _pscan_rc=0
+            nftban_ddos_penalty_scan 2>/dev/null || _pscan_rc=$?
+            case "$_pscan_rc:${NFTBAN_DDOS_PENALTY_SCAN_STATE:-}" in
+                0:NOT_DEPLOYED) log "INFO" "DDoS penalty scan: Skipped (penalty ladder not deployed)" ;;
+                0:*)            log "INFO" "DDoS penalty scan: OK" ;;
+                1:*)            log "WARN" "DDoS penalty scan: DEGRADED — ${NFTBAN_DDOS_PENALTY_SCAN_REASON:-reason not reported} (rc=1)" ;;
+                *)              log "WARN" "DDoS penalty scan: NOT WORKING — ${NFTBAN_DDOS_PENALTY_SCAN_REASON:-reason not reported} (rc=${_pscan_rc})" ;;
+            esac
         else
             log "INFO" "DDoS penalty scan: Skipped (function not available)"
         fi

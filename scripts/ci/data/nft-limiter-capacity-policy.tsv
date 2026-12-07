@@ -33,6 +33,10 @@ http_bot_pending_meter	ip	fragment	FAIL_CLOSED_VISIBLE	throttle population bound
 http_bot_pending_meter6	ip6	fragment	FAIL_CLOSED_VISIBLE	v6 pair
 http_bot_meter	ip	fragment	FAIL_OPEN_VISIBLE	rate-over suspect marker; at capacity marking stops, traffic unaffected
 http_bot_meter6	ip6	fragment	FAIL_OPEN_VISIBLE	v6 pair
+ddos_syn_rate	ip	fragment	FAIL_OPEN_VISIBLE	v1.240 DDoS penalty ladder input rate state; the rule has no verdict, at capacity a new source is not recorded and its traffic is unaffected
+ddos_syn_rate6	ip6	fragment	FAIL_OPEN_VISIBLE	v6 pair
+ddos_syn_offenders	ip	fragment	FAIL_OPEN_VISIBLE	v1.240 sources over DDOS_CLASSIC_SYN_RATE read by the penalty scan; at capacity marking stops, traffic unaffected
+ddos_syn_offenders6	ip6	fragment	FAIL_OPEN_VISIBLE	v6 pair
 # --- P12-A02 per-source connection limiters (v1.231.0) ------------------------
 # AT_CAPACITY measured on lab4 (nftables 1.0.9, kernel 5.14) in isolated network
 # namespaces, positive and negative controls green FIRST:

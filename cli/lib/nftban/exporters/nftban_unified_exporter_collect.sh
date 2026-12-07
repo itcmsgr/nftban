@@ -1187,6 +1187,51 @@ collect_all_metrics() {
             metrics+="nftban_active_bans_by_source{source=\"${_ab_src}\",family=\"${_ab_fam}\"} ${_ab_n}\n"
         done < <(_nftban_exporter_active_bans_by_source "${NFTBAN_LOG_DIR}/bans.log" "${NFTBAN_CONFIG_DIR:-/etc/nftban}/blacklist.d")
 
+        # --- DDoS penalty ladder (v1.240, BUG-DDOS-PENALTY-SCAN-READS-NONEXISTENT-METER-NEVER-PENALISES) ---
+        # The ladder read a meter that did not exist and no metric showed it.
+        # Emitted only while the ladder is deployed (its first set is readable).
+        #   input_readable    1 = both ddos_syn_offenders sets readable, else 0
+        #   penalised_sources elements in the 8 penalty sets; omitted when any
+        #                     count is unknown (unknown is never published as 0)
+        if command -v nft &>/dev/null && declare -f nftban_nft_count_set >/dev/null 2>&1; then
+            local _pl_first _pl_in=1 _pl_sum=0 _pl_known=1 _pl_c _pl_s _pl_f
+            _pl_first=$(nftban_nft_count_set ip nftban "${DDOS_PENALTY_SET_LIMIT_10S:-ddos_limit_10s}" 2>/dev/null || echo UNKNOWN)
+            if [[ "$_pl_first" =~ ^[0-9]+$ ]]; then
+                for _pl_s in "ip ddos_syn_offenders" "ip6 ddos_syn_offenders6"; do
+                    _pl_c=$(nftban_nft_count_set "${_pl_s%% *}" nftban "${_pl_s##* }" 2>/dev/null || echo UNKNOWN)
+                    [[ "$_pl_c" =~ ^[0-9]+$ ]] || _pl_in=0
+                done
+                # v1.240 (owner 2026-12-07): input coverage. The fullest of the 4
+                # input sets, in % of 65,535; >= 95 means new flooding sources are
+                # no longer recorded. Omitted when any count is unknown.
+                local _pl_fill=0 _pl_fk=1
+                for _pl_s in "ip ddos_syn_rate" "ip ddos_syn_offenders" "ip6 ddos_syn_rate6" "ip6 ddos_syn_offenders6"; do
+                    _pl_c=$(nftban_nft_count_set "${_pl_s%% *}" nftban "${_pl_s##* }" 2>/dev/null || echo UNKNOWN)
+                    if [[ "$_pl_c" =~ ^[0-9]+$ ]]; then
+                        if (( _pl_c * 100 / 65535 > _pl_fill )); then _pl_fill=$(( _pl_c * 100 / 65535 )); fi
+                    else
+                        _pl_fk=0
+                    fi
+                done
+                if [[ $_pl_fk -eq 1 ]]; then
+                    metrics+="nftban_ddos_penalty_ladder_input_fill_percent $_pl_fill\n"
+                fi
+                for _pl_f in ip ip6; do
+                    local _pl_sfx=""
+                    [[ "$_pl_f" == "ip6" ]] && _pl_sfx="6"
+                    for _pl_s in "${DDOS_PENALTY_SET_LIMIT_10S:-ddos_limit_10s}" "${DDOS_PENALTY_SET_LIMIT_5M:-ddos_limit_5m}" \
+                                 "${DDOS_PENALTY_SET_DROP_5M:-ddos_drop_5m}" "${DDOS_PENALTY_SET_BAN_1H:-ddos_ban_1h}"; do
+                        _pl_c=$(nftban_nft_count_set "$_pl_f" nftban "${_pl_s}${_pl_sfx}" 2>/dev/null || echo UNKNOWN)
+                        if [[ "$_pl_c" =~ ^[0-9]+$ ]]; then _pl_sum=$((_pl_sum + _pl_c)); else _pl_known=0; fi
+                    done
+                done
+                metrics+="nftban_ddos_penalty_ladder_input_readable $_pl_in\n"
+                if [[ $_pl_known -eq 1 ]]; then
+                    metrics+="nftban_ddos_penalty_ladder_penalised_sources $_pl_sum\n"
+                fi
+            fi
+        fi
+
 
         # --- nftables Extended Metrics (EXTENDED only - sets total, elements total) ---
         # Note: Core whitelist/blacklist counts moved to LIVE group for real-time consistency

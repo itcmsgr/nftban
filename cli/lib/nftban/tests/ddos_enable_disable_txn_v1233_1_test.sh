@@ -739,7 +739,9 @@ case "$(outcome_of)" in
     *) fail "W2 expected FAILED_ROLLED_BACK or DEGRADED, got '$(outcome_of)' rc=$(cat "$RCF")" ;;
 esac
 [[ "$(cat "$RCF")" != "0" ]] || fail "W2 rc 0 on a disable that could not remove the DROP rules"
-if grep -q '^NFTBAN_OUTCOME=.*ip/sanity=rules:6,drops:5.*ip6/sanity=rules:6,drops:5' "$OUT" && grep -q '^NFTBAN_OUTCOME=.*ip/penalty=rules:7,drops:4.*ip6/penalty=rules:7,drops:4' "$OUT"; then
+# v1.240 (ddos-ladder): the penalty chain carries one more rule, the ladder input
+# (no verdict), so 8 rules of which still 4 DROP.
+if grep -q '^NFTBAN_OUTCOME=.*ip/sanity=rules:6,drops:5.*ip6/sanity=rules:6,drops:5' "$OUT" && grep -q '^NFTBAN_OUTCOME=.*ip/penalty=rules:8,drops:4.*ip6/penalty=rules:8,drops:4' "$OUT"; then
     ok "W2 the retained DROP rules are reported in the outcome"
 else
     fail "W2 the outcome does not report the retained DROP rules (sanity 5 / penalty 4): $(grep '^NFTBAN_OUTCOME=' "$OUT" | cut -c1-400)"

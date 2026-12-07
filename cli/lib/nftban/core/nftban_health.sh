@@ -687,6 +687,10 @@ nftban_health_check_all() {
     nftban_health_check_boot_safety || { ((errors++)) || true; }
     nftban_health_check_portscan_placement || { ((warnings++)) || true; }
     nftban_health_check_module_jump_placement || { ((errors++)) || true; }
+    # v1.240: HEALTH_DISABLED (5) = penalty ladder not deployed; not a warning.
+    nftban_health_check_ddos_penalty_ladder || {
+        [[ $? -eq 5 ]] || { ((warnings++)) || true; }
+    }
     nftban_health_check_anchor_integrity || { ((errors++)) || true; }
     nftban_health_check_kernel_parity || { ((errors++)) || true; }
     nftban_health_check_firewall_transition || { ((errors++)) || true; }

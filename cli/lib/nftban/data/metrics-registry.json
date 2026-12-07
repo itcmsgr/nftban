@@ -1965,6 +1965,36 @@
       "added_version": "1.4.0",
       "phase": 1
     },
+    "nftban_ddos_penalty_ladder_input_readable": {
+      "type": "gauge",
+      "unit": "boolean",
+      "category": "ddos",
+      "source": "shell_prometheus",
+      "description": "DDoS penalty ladder input (ddos_syn_offenders and ddos_syn_offenders6) readable in the kernel: 1 = yes, 0 = no, the ladder cannot penalise any source. Emitted only while the penalty ladder is deployed.",
+      "labels": {},
+      "added_version": "1.240.0",
+      "phase": 1
+    },
+    "nftban_ddos_penalty_ladder_input_fill_percent": {
+      "type": "gauge",
+      "unit": "percent",
+      "category": "ddos",
+      "source": "shell_prometheus",
+      "description": "Fill of the fullest DDoS penalty ladder input set (ddos_syn_rate[6], ddos_syn_offenders[6]) in % of 65,535. At 95 or more, new flooding sources are no longer recorded (traffic is not affected). Omitted when any count is unknown.",
+      "labels": {},
+      "added_version": "1.240.0",
+      "phase": 1
+    },
+    "nftban_ddos_penalty_ladder_penalised_sources": {
+      "type": "gauge",
+      "unit": "count",
+      "category": "ddos",
+      "source": "shell_prometheus",
+      "description": "Sources currently in the DDoS penalty ladder sets (ddos_limit_10s, ddos_limit_5m, ddos_drop_5m, ddos_ban_1h; IPv4 + IPv6). Omitted when any set count is unknown.",
+      "labels": {},
+      "added_version": "1.240.0",
+      "phase": 1
+    },
     "nftban_module_suricata_status": {
       "type": "gauge",
       "unit": "count",

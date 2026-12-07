@@ -638,6 +638,16 @@ var enforcementSets = map[string]bool{
 	"ddos_blocked":          true,
 	// BotScan HTTP campaign prefixes: an add must pass whole-prefix admission (AdmitPrefix)
 	"campaign_prefix_ipv4": true,
+	// v1.240: DDoS penalty ladder sets (add_element-reachable since v1.240): an
+	// exempt source must never be rate-limited, dropped or banned by the ladder.
+	"ddos_limit_10s":  true,
+	"ddos_limit_10s6": true,
+	"ddos_limit_5m":   true,
+	"ddos_limit_5m6":  true,
+	"ddos_drop_5m":    true,
+	"ddos_drop_5m6":   true,
+	"ddos_ban_1h":     true,
+	"ddos_ban_1h6":    true,
 }
 
 // IsEnforcementSet reports whether set is a drop/block set subject to the never-ban

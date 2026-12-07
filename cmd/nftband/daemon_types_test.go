@@ -111,9 +111,20 @@ func TestKnownNFTBanSets_Count(t *testing.T) {
 	// Verify we have the expected number of known sets
 	// 4 blacklist/whitelist + 2 persistent + 2 bogon + 2 geoban + 4 ports
 	// + 1 ssh_ports (v1.145 PR-B2) + 12 botguard + 4 port_allow + 1 ddos_blocked (v1.236)
-	// + 1 campaign_prefix_ipv4 (BotScan HTTP campaign) = 33
-	if len(knownNFTBanSets) != 33 {
-		t.Errorf("expected 33 known sets, got %d", len(knownNFTBanSets))
+	// + 1 campaign_prefix_ipv4 (BotScan HTTP campaign)
+	// + 8 DDoS penalty ladder sets (v1.240) = 41
+	if len(knownNFTBanSets) != 41 {
+		t.Errorf("expected 41 known sets, got %d", len(knownNFTBanSets))
+	}
+	// v1.240 BUG-DDOS-PENALTY-SCAN-READS-NONEXISTENT-METER-NEVER-PENALISES: the penalty
+	// scan promotes sources through add_element; the daemon refused every ladder set.
+	for _, s := range []string{
+		"ddos_limit_10s", "ddos_limit_10s6", "ddos_limit_5m", "ddos_limit_5m6",
+		"ddos_drop_5m", "ddos_drop_5m6", "ddos_ban_1h", "ddos_ban_1h6",
+	} {
+		if !validNFTBanSet(s) {
+			t.Errorf("%s must be daemon-writable: the DDoS penalty scan adds to it (v1.240)", s)
+		}
 	}
 	if !knownNFTBanSets["ssh_ports"] {
 		t.Error("ssh_ports must be a daemon-writable set (v1.145 PR-B2)")
