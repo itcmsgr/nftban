@@ -207,6 +207,9 @@ func TestAllAssertionsPassFixture_OnlyAllowlistedCommands(t *testing.T) {
 	// os/exec, no mock command), and the empty panel-adapter slice.
 	allowed := map[string]bool{
 		"nft list chain ip nftban input": true,
+		// v1.240 selinux_domain: SELinux mode probe. The fixture's mock answers it
+		// as "not Enforcing", so semodule/ps are never reached here.
+		"getenforce ": true,
 	}
 	for _, c := range m.Commands {
 		key := c.Name + " " + strings.Join(c.Args, " ")

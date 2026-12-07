@@ -158,6 +158,7 @@ func RunAssertionsWithOpts(exec executor.Executor, sshPort int, log *logging.Log
 	results = append(results, assertSSHInSet(exec, sshPort, log))
 	results = append(results, assertNoEmergencyTable(exec, log))
 	results = append(results, assertDaemonActive(exec, log))
+	results = append(results, assertSELinuxDomain(exec, log))
 	results = append(results, assertInstallStateFile(exec, log))
 	results = append(results, assertPayloadInventory(exec, log))
 	results = append(results, assertConfigIntegrity(exec, log))
@@ -334,6 +335,61 @@ func assertDaemonActive(exec executor.Executor, log *logging.Logger) AssertionRe
 	} else {
 		log.Debug("ASSERT daemon_active: PASS")
 	}
+	return r
+}
+
+// selinuxDomainFix is the operator action printed when the NFTBan SELinux policy
+// module is not in force on an Enforcing host.
+const selinuxDomainFix = "fix: install selinux-policy-devel, then reinstall nftban-core (it compiles the module for this host)"
+
+// assertSELinuxDomain — v1.240 (SEL-EL10-1-POLICY-PP-VERSION-24-NOT-LOADABLE).
+//
+// On an SELinux Enforcing host nftband must run in its own domain (nftband_t).
+// When the shipped policy module cannot be loaded (measured: Rocky 10.1 rejected
+// a module built at policy module version 24, range 4-23) the package %post only
+// printed a WARNING; nftband then ran as init_t, NoNewPrivileges blocked every
+// exec of /usr/sbin/nft, and the install ended DEGRADED for an unrelated-looking
+// reason (whitelist convergence). This assertion names the real cause and the
+// fix in one line.
+//
+// Not Enforcing (Permissive, Disabled, no SELinux tooling, Debian/Ubuntu): PASS.
+// Enforcing: FAIL when the nftban module is not listed by `semodule -l`, or when
+// the running nftband is labelled with a domain other than nftband_t.
+func assertSELinuxDomain(exec executor.Executor, log *logging.Logger) AssertionResult {
+	r := AssertionResult{Name: "selinux_domain", Passed: true}
+	ge := exec.Run("getenforce")
+	if ge.ExitCode != 0 || strings.TrimSpace(ge.Stdout) != "Enforcing" {
+		log.Debug("ASSERT selinux_domain: PASS (SELinux not enforcing)")
+		return r
+	}
+	loaded := false
+	if sm := exec.Run("semodule", "-l"); sm.ExitCode == 0 {
+		for _, line := range strings.Split(sm.Stdout, "\n") {
+			f := strings.Fields(line)
+			if len(f) > 0 && f[0] == "nftban" {
+				loaded = true
+				break
+			}
+		}
+	}
+	if !loaded {
+		r.Passed = false
+		r.Detail = "SELinux Enforcing but the nftban policy module is not loaded, so nftband runs without its domain and cannot run nft; " + selinuxDomainFix
+		log.Warn("ASSERT selinux_domain: FAIL — %s", r.Detail)
+		return r
+	}
+	if ps := exec.Run("ps", "-C", "nftband", "-o", "label="); ps.ExitCode == 0 {
+		for _, line := range strings.Split(ps.Stdout, "\n") {
+			label := strings.TrimSpace(line)
+			if label != "" && !strings.Contains(label, ":nftband_t:") {
+				r.Passed = false
+				r.Detail = "SELinux Enforcing and the nftban module is loaded, but nftband runs as " + label + " instead of nftband_t (file labels not applied: restorecon -R /usr/lib/nftban/bin, then systemctl restart nftband)"
+				log.Warn("ASSERT selinux_domain: FAIL — %s", r.Detail)
+				return r
+			}
+		}
+	}
+	log.Debug("ASSERT selinux_domain: PASS")
 	return r
 }
 
