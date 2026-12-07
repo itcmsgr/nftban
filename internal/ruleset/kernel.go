@@ -38,13 +38,10 @@ var SetReadTimeout = 60 * time.Second
 // stops Output from waiting on its pipes after that.
 func nftCommand(args ...string) (*exec.Cmd, context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithTimeout(context.Background(), SetReadTimeout)
-	cmd := exec.CommandContext(ctx, nftBinary, args...) // #nosec G204 -- fixed binary, constant arguments
+	cmd := exec.CommandContext(ctx, "nft", args...) // #nosec G204 -- fixed binary, constant table/set/chain names
 	cmd.WaitDelay = 5 * time.Second
 	return cmd, ctx, cancel
 }
-
-// nftBinary is the nft executable (a variable so tests can run a stand-in).
-var nftBinary = "nft"
 
 // NftSetReader reads sets with `nft -j list set <family> nftban <set>`. A set or table
 // that does not exist is an empty result, not an error.

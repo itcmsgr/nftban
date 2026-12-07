@@ -22,9 +22,10 @@ func TestNftSetReadIsBounded(t *testing.T) {
 	if err := os.WriteFile(stub, []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	oldBin, oldT := nftBinary, SetReadTimeout
-	nftBinary, SetReadTimeout = stub, 300*time.Millisecond
-	t.Cleanup(func() { nftBinary, SetReadTimeout = oldBin, oldT })
+	t.Setenv("PATH", filepath.Dir(stub)+string(os.PathListSeparator)+os.Getenv("PATH")) // the stand-in is found first
+	oldT := SetReadTimeout
+	SetReadTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { SetReadTimeout = oldT })
 
 	start := time.Now()
 	_, _, err := NftSetReaderPresent("ip", "blacklist_ipv4")
