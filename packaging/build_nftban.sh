@@ -750,8 +750,8 @@ semodule_unpackage install/selinux/nftban.pp "\$_nftban_modtmp/nftban.mod" "\$_n
     echo "[NFTBan build] FATAL: semodule_unpackage could not read nftban.pp" >&2
     exit 1
 }
-# .mod layout: u32 magic, u32 len (15), "SE Linux Module", u32 module format version
-_nftban_modver=\$(od -An -tu4 -j 23 -N 4 "\$_nftban_modtmp/nftban.mod" | tr -d ' ')
+# .mod layout: u32 magic, u32 len (15), "SE Linux Module", u32 policy type (2 = module), u32 module format version (offset 27)
+_nftban_modver=\$(od -An -tu4 -j 27 -N 4 "\$_nftban_modtmp/nftban.mod" | tr -d ' ')
 rm -rf "\$_nftban_modtmp"
 if [ "\$_nftban_modver" != "\$NFTBAN_SELINUX_MODULE_VERSION" ]; then
     echo "[NFTBan build] FATAL: nftban.pp module format version is '\$_nftban_modver', expected \$NFTBAN_SELINUX_MODULE_VERSION" >&2

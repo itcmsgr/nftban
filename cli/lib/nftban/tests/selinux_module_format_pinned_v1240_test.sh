@@ -58,7 +58,7 @@ grep -qF "sed -n 's/^CHECKMODULE := //p'" <<<"$inst" && ok "CHECKMODULE (incl. -
 n_plain="$(grep -c 'make -f /usr/share/selinux/devel/Makefile nftban\.pp' <<<"$inst" || true)"
 [[ "$n_plain" == 0 ]] && ok "no unpinned compile left in %install" || no "$n_plain unpinned compile(s) left in %install"
 grep -qF 'semodule_unpackage install/selinux/nftban.pp' <<<"$inst" && ok "the built module is unpacked for a version check" || no "no read-back of the built module"
-grep -qF 'od -An -tu4 -j 23 -N 4' <<<"$inst" && ok "format version read from the .mod header (u32 after 'SE Linux Module')" || no "format version not read"
+grep -qF 'od -An -tu4 -j 27 -N 4' <<<"$inst" && ok "format version read from the .mod header (u32 after 'SE Linux Module' and the policy type)" || no "format version not read"
 grep -qE 'FATAL: nftban\.pp module format version is' <<<"$inst" && ok "a different format version is FATAL" || no "format version mismatch is not fatal"
 
 echo "=== %post: fallback kept, cause printed ==="
