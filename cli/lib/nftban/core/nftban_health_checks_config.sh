@@ -189,6 +189,18 @@ nftban_health_check_config() {
         fi
     fi
 
+    # v1.240 (owner 2026-12-07): firewall backups whose provenance is unverified
+    declare -F nftban_backup_unverified_report >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_backup_provenance.sh" 2>/dev/null || true
+    if declare -F nftban_backup_unverified_report >/dev/null 2>&1; then
+        local _uvb
+        while IFS= read -r _uvb; do
+            [[ -n "$_uvb" ]] || continue
+            config_issues+=("Backup provenance unverified — review the content before restore: $_uvb")
+            [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
+        done < <(nftban_backup_unverified_report 2>/dev/null)
+    fi
+
     # Store results
     if [[ ${#config_issues[@]} -gt 0 ]]; then
         NFTBAN_HEALTH_ISSUES["config"]="${config_issues[*]}"

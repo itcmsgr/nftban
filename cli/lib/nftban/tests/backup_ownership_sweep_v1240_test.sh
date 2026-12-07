@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-07"
-# meta:description="v1.240 BUG-FHS-PERMISSIONS-REOWNS-CONFLICT-BACKUP-FILES (VM 2026-12-07: after a takeover the permissions sweep made the backup's copy of /etc/ufw nftban:nftban 0640, and RESTORE cp -a put uid-nftban files into /etc/ufw). G: the REAL generated fhs-permissions.sh /var/lib/nftban lines (path rewritten to a sandbox) and P: the REAL perms_enforce_var_files, both run with recording chown/chmod stubs: no file under backup/ or update-backups/ is chowned nftban:nftban or chmodded 0640; every such file is chowned root:root and chmodded 0600 (a pre-v1.240 re-owned file is therefore repaired on upgrade / permissions enforce); a normal state file is still nftban:nftban 0640. S: the REAL _nftban_conflicts_backup leaves MANIFEST and RESTORE 0600. R (root only, e.g. a lab run): the same generated lines run for real; a re-owned backup copy ends root:root 0600 and `cp -a` of it produces a root-owned file. Sandbox only; no firewall change."
+# meta:description="v1.240 BUG-FHS-PERMISSIONS-REOWNS-CONFLICT-BACKUP-FILES (VM 2026-12-07: after a takeover the permissions sweep made the backup's copy of /etc/ufw nftban:nftban 0640, and RESTORE cp -a put uid-nftban files into /etc/ufw). G: the REAL generated fhs-permissions.sh /var/lib/nftban lines (path rewritten to a sandbox) and P: the REAL perms_enforce_var_files, both run with recording chown/chmod stubs: no file under backup/ or update-backups/ is chowned nftban:nftban or chmodded 0640; every such file is chowned root:root and chmodded 0600 (a pre-v1.240 re-owned file is therefore repaired on upgrade / permissions enforce); a normal state file is still nftban:nftban 0640. S: the REAL _nftban_conflicts_backup writes SHA256SUMS and verifies the backup before it returns (owner 2026-12-07): a backup not owned by root is refused (rc 1); as root a verified backup has MANIFEST/RESTORE/SHA256SUMS 0600. M: an old backup without a checksum list is marked by the REAL nftban_backup_unverified --mark (RESTORE first line 'PROVENANCE UNVERIFIED — review the content before restore', once; marker name next to it) and listed by nftban_backup_unverified_report (nftban health). R (root only): the generated lines run for real, a re-owned backup copy ends root:root 0600, cp -a of it is root-owned, and a verified backup stays verified after the REAL perms_enforce_var_files. Sandbox only; no firewall change."
 # meta:input="cli/lib/nftban/setup/fhs-permissions.sh,cli/lib/nftban/core/nftban_permissions.sh,cli/lib/nftban/core/nftban_firewall_conflicts.sh (repo, read-only); temp dirs"
 # meta:output="Pass/fail assertions on stdout; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,mktemp,find,grep,sed,stat"
@@ -86,25 +86,55 @@ PATH="$W/bin:$PATH" PERMS_VAR="$V" PERMS_LIB="$W/nolib" bash -c '
     perms_enforce_var_files' _ "$LIBDIR/core/nftban_permissions.sh"
 check_log P
 
-echo "=== S. conflicts --fix backup writer: its own files 0600 ==="
+echo "=== S. conflicts --fix backup writer: verified before anything is disabled ==="
 mkdir -p "$W/sw/backup"
-out=$(NFTBAN_DATA_DIR="$W/sw" bash -c '
+swrite() {
+    NFTBAN_DATA_DIR="$W/sw" NFTBAN_LIB_DIR="$LIBDIR" bash -c '
     systemctl(){ return 1; }; iptables-save(){ echo "*filter"; }; ip6tables-save(){ echo "*filter"; }
     export -f systemctl iptables-save ip6tables-save
+    source "$NFTBAN_LIB_DIR/lib/nftban_backup_provenance.sh"
     eval "$(awk "/^_nftban_conflicts_backup\\(\\)/{g=1} g{print} g&&/^\\}/{exit}" "$1")"
     _nftban_conflict_paths(){ :; }; _nftban_conflict_units(){ echo ufw; }
-    umask 022; _nftban_conflicts_backup ufw >/dev/null 2>&1; echo "dir=$NFTBAN_CONFLICTS_BACKUP_DIR"' _ "$LIBDIR/core/nftban_firewall_conflicts.sh")
-d="${out#dir=}"
-if [[ -n "$d" && -f "$d/MANIFEST" && -f "$d/RESTORE" ]]; then
-    m=$(stat -c '%a' "$d/MANIFEST" "$d/RESTORE" | tr '\n' ' ')
-    [[ "$m" == "600 600 " ]] && ok "MANIFEST and RESTORE are 0600 under umask 022" || no "MANIFEST/RESTORE modes" "[$m]"
+    umask 022; _nftban_conflicts_backup ufw 2>&1 >/dev/null; echo "rc=$? dir=$NFTBAN_CONFLICTS_BACKUP_DIR"' _ "$LIBDIR/core/nftban_firewall_conflicts.sh"
+}
+out=$(swrite)
+if [[ $EUID -ne 0 ]]; then
+    # not root: the files are owned by this user, so the verification must refuse
+    if [[ "$out" == *"not verified"*"owned by"* && "$out" == *"rc=1 dir="* ]]; then
+        ok "backup not root-owned -> refused (rc 1, no backup dir handed to the disable step)"
+    else
+        no "non-root-owned backup was not refused" "[$out]"
+    fi
 else
-    no "backup writer did not produce MANIFEST/RESTORE" "[$out]"
+    d="${out##*dir=}"
+    if [[ "$out" == *"rc=0 "* && -n "$d" && -s "$d/SHA256SUMS" ]]; then
+        m=$(stat -c '%a' "$d/MANIFEST" "$d/RESTORE" "$d/SHA256SUMS" | tr '\n' ' ')
+        [[ "$m" == "600 600 600 " ]] && ok "root: verified backup, MANIFEST/RESTORE/SHA256SUMS 0600 under umask 022" || no "modes" "[$m]"
+    else
+        no "root: writer did not produce a verified backup" "[$out]"
+    fi
 fi
 
-echo "=== R. real run (root only) ==="
+echo "=== M. old backup (no checksum list) is marked provenance unverified ==="
+O="$W/old"; mkdir -p "$O/backup/conflicts_fix_20261201_000000_1234/files/etc/ufw"
+printf 'systemctl unmask ufw.service\n' > "$O/backup/conflicts_fix_20261201_000000_1234/RESTORE"
+echo "x" > "$O/backup/conflicts_fix_20261201_000000_1234/MANIFEST"
+mark() { NFTBAN_DATA_DIR="$O" bash -c 'source "$1/lib/nftban_backup_provenance.sh"; nftban_backup_unverified --mark' _ "$LIBDIR"; }
+r1=$(mark); r2=$(mark)
+R="$O/backup/conflicts_fix_20261201_000000_1234/RESTORE"
+if [[ "$r1" == *conflicts_fix_20261201_000000_1234 && "$(head -n 1 "$R")" == "# PROVENANCE UNVERIFIED"* && "$(grep -c 'PROVENANCE UNVERIFIED' "$R")" == 1 \
+      && "$(sed -n 2p "$R")" == "systemctl unmask ufw.service" && "$r2" == *conflicts_fix_20261201_000000_1234 ]]; then
+    ok "RESTORE starts with 'PROVENANCE UNVERIFIED — review the content before restore' (once; the restore lines kept)"
+else
+    no "old backup not marked" "[$r1|$r2] $(head -n 2 "$R" | tr '\n' '|')"
+fi
+[[ -e "$O/backup/conflicts_fix_20261201_000000_1234.provenance-unverified" ]] && ok "marker name visible in the 0750 backup directory" || no "marker missing"
+h=$(NFTBAN_DATA_DIR="$O" EUID_FAKE=1 bash -c 'source "$1/lib/nftban_backup_provenance.sh"; nftban_backup_unverified_report' _ "$LIBDIR")
+[[ "$h" == *conflicts_fix_20261201_000000_1234 ]] && ok "health report lists it" || no "health report" "[$h]"
+
+echo "=== R. real run (root only): sweep, permissions enforce, restore ==="
 if [[ $EUID -ne 0 ]]; then
-    echo "  - skipped: needs root to chown (precondition, not a verdict); covered by G/P above"
+    echo "  - skipped: needs root to chown (precondition, not a verdict); covered by G/P/S/M above"
 elif ! getent passwd nftban >/dev/null; then
     echo "  - skipped: no nftban account on this host (precondition, not a verdict)"
 else
@@ -115,6 +145,20 @@ else
     [[ "$(stat -c '%U:%G %a' "$f")" == "root:root 600" ]] && ok "re-owned backup copy repaired to root:root 0600" || no "backup copy after sweep" "$(stat -c '%U:%G %a' "$f")"
     mkdir -p "$W/etc"; cp -a "$V/backup/conflicts_fix_20261207_195028_takeover/files/etc/ufw" "$W/etc/"
     [[ "$(stat -c '%U' "$W/etc/ufw/ufw.conf")" == root ]] && ok "RESTORE cp -a produces a root-owned file" || no "restored owner" "$(stat -c '%U' "$W/etc/ufw/ufw.conf")"
+    # a VERIFIED backup (S arm, root) stays verified after the sweep and permissions enforce
+    d="${out##*dir=}"
+    sw="$W/sw/var-like"; rm -rf "$sw"; mkdir -p "$sw"; cp -a "$W/sw/backup" "$sw/"
+    PERMS_VAR="$sw" PERMS_LIB="$LIBDIR" bash -c '
+        perms_say(){ :; }; perms_warn(){ echo "WARN $*"; }; perms_log_audit(){ :; }; perms_run(){ "$@"; }
+        eval "$(awk "/^perms_enforce_var_files\\(\\)/{f=1} f{print} f&&/^\\}/{exit}" "$1")"
+        perms_enforce_var_files' _ "$LIBDIR/core/nftban_permissions.sh" > "$W/pe.out" 2>&1
+    vb="$sw/backup/${d##*/}"
+    if NFTBAN_DATA_DIR="$sw" bash -c 'source "$1/lib/nftban_backup_provenance.sh"; nftban_backup_verify "$2"' _ "$LIBDIR" "$vb" >/dev/null \
+       && ! grep -q "provenance unverified" "$W/pe.out"; then
+        ok "verified backup still verified after permissions enforce (no provenance warning)"
+    else
+        no "verified backup after permissions enforce" "$(cat "$W/pe.out")"
+    fi
 fi
 
 echo ""

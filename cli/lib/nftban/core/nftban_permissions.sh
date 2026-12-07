@@ -307,6 +307,21 @@ perms_enforce_var_files() {
         # Files 640 (only owner read/write, group read)
         perms_run find "$PERMS_VAR" \( -path "$PERMS_VAR/reports/auditors" -o -path "$PERMS_VAR/state" \) -prune -o -path "$PERMS_VAR/backups" -prune -o -path "$PERMS_VAR/backup" -prune -o -path "$PERMS_VAR/update-backups" -prune -o -path "$PERMS_VAR/feeds" -prune -o -type f -not -perm 0640 -exec chmod 0640 {} +
 
+        # v1.240 (owner 2026-12-07): a backup whose provenance cannot be verified (written before
+        # v1.240, when the sweep made its files nftban-owned, or changed since) is marked in its
+        # RESTORE "provenance unverified — review the content before restore": the chown below
+        # fixes the owner, not the content.
+        if [[ "${PERMS_DRYRUN:-0}" != 1 ]]; then
+            declare -F nftban_backup_unverified >/dev/null 2>&1 \
+                || source "${PERMS_LIB}/lib/nftban_backup_provenance.sh" 2>/dev/null || true
+            if declare -F nftban_backup_unverified >/dev/null 2>&1; then
+                local _uv
+                while IFS= read -r _uv; do
+                    [[ -n "$_uv" ]] && perms_warn "backup provenance unverified — review the content before restore: $_uv"
+                done < <(NFTBAN_DATA_DIR="${PERMS_VAR}" nftban_backup_unverified --mark)
+            fi
+        fi
+
         # v1.240: the files under backup/ and update-backups/ are root:root 0600 (fhs-spec recursive
         # entries; the same values fhs-permissions.sh applies). Regular files only, never through a link.
         local _bkd

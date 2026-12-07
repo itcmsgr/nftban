@@ -1762,6 +1762,13 @@ _nftban_conflict_paths() {
     esac
 }
 
+# v1.240: nftban_backup_verify / nftban_backup_unverified live in lib/nftban_backup_provenance.sh
+# (shared with nftban permissions enforce and nftban health).
+if ! declare -F nftban_backup_verify >/dev/null 2>&1; then
+    # shellcheck source=/usr/lib/nftban/lib/nftban_backup_provenance.sh
+    source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_backup_provenance.sh" 2>/dev/null || true
+fi
+
 # _nftban_conflicts_backup <fw>... — sets NFTBAN_CONFLICTS_BACKUP_DIR; rc 1 + reason on stderr.
 _nftban_conflicts_backup() {
     local base="${NFTBAN_DATA_DIR:-/var/lib/nftban}/backup"
@@ -1819,6 +1826,14 @@ _nftban_conflicts_backup() {
     # v1.240 (BUG-FHS-PERMISSIONS-REOWNS-CONFLICT-BACKUP-FILES): the writer's own files are
     # root:root 0600 (MANIFEST was appended under the caller's umask).
     chmod 0600 "$dir/MANIFEST" "$dir/RESTORE" 2>/dev/null || true
+    # v1.240 (owner 2026-12-07): the checksum list is the provenance record, then the backup is
+    # VERIFIED before anything is disabled: complete, every entry root-owned and not writable by
+    # the nftban account. A failure disables nothing.
+    if ! ( umask 077 && find "$dir" -type f ! -name SHA256SUMS -exec sha256sum {} + > "$dir/SHA256SUMS" ); then
+        echo "cannot checksum $dir" >&2; return 1
+    fi
+    local _vbad
+    _vbad=$(nftban_backup_verify "$dir") || { echo "backup $dir not verified: $_vbad" >&2; return 1; }
     NFTBAN_CONFLICTS_BACKUP_DIR="$dir"
     echo "Backup saved: $dir"
     echo "To restore:"

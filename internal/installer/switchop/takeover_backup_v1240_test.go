@@ -46,6 +46,7 @@ func TestTakeoverBacksUpBeforeStoppingActiveUFW(t *testing.T) {
 	m.ServicesEnabled["ufw.service"] = true
 	m.ExistingCommands["iptables-save"] = true
 	m.RunResults["iptables-save:"] = executor.Result{Stdout: "*filter\n-A ufw-user-input -p tcp --dport 22 -j ACCEPT\nCOMMIT\n"}
+	backupFindHook(m, "root", "root", "600")
 	if err := DisableConflicts(m, activeUFW, detect.PanelNone, newTestLogger()); err != nil {
 		t.Fatalf("takeover: %v", err)
 	}
@@ -73,7 +74,7 @@ func TestTakeoverBacksUpBeforeStoppingActiveUFW(t *testing.T) {
 		t.Fatalf("ufw.service not stopped/disabled/masked: %+v", m.Commands)
 	}
 	for i, c := range m.Commands {
-		if (c.Name == "cp" || c.Name == "iptables-save") && i > firstUnit {
+		if (c.Name == "cp" || c.Name == "iptables-save" || c.Name == "find") && i > firstUnit {
 			t.Fatalf("backup step %v after the unit change: %+v", c, m.Commands)
 		}
 	}
