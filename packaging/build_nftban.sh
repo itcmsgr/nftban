@@ -1318,7 +1318,7 @@ if command -v semodule >/dev/null 2>&1 && selinuxenabled 2>/dev/null; then
     # was NOT loaded (e.g. v1.239.3 on Rocky 10.1) nftban-core-geoip.service ran as init_t,
     # which may not name_connect to http_port_t (dontaudit: no AVC) - "connect: permission
     # denied", a failed unit that the installer below then counted (upgrade DEGRADED).
-    # Measured: every run before this %post loaded the module failed, every run after it
+    # Measured: every run before this scriptlet loaded the module failed, every run after it
     # (nftband_exec_t, module loaded) succeeded. Now that the module and labels are in
     # place, clear that failure and run the refresh once more (no-block: it downloads).
     if [ "\$_nftban_sel_ok" = yes ] && systemctl is-failed --quiet nftban-core-geoip.service 2>/dev/null; then
