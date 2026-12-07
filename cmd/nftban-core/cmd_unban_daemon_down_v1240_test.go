@@ -10,7 +10,9 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/itcmsgr/nftban/internal/installer/executor"
 	"github.com/itcmsgr/nftban/internal/nftbanconf"
 	"github.com/itcmsgr/nftban/pkg/ipc"
 )
@@ -108,5 +110,40 @@ func TestUnbanDaemonUp_StillUnbans(t *testing.T) {
 	}
 	if f.unbanCalls != 1 {
 		t.Errorf("Unban calls = %d, want 1", f.unbanCalls)
+	}
+}
+
+// fakeNftRunner answers `nft get element` per set name.
+type fakeNftRunner map[string]executor.Result
+
+func (f fakeNftRunner) RunTimeout(_ time.Duration, _ string, args ...string) executor.Result {
+	if len(args) >= 5 {
+		if r, ok := f[args[4]]; ok {
+			return r
+		}
+	}
+	return executor.Result{ExitCode: 1, Stderr: "Error: Could not process rule: No such file or directory"}
+}
+
+// The kernel reader's verdicts, with the nftables 1.0.9 error shapes read in a netns.
+func TestKernelBanSetHolds_Classification(t *testing.T) {
+	old := unbanExec
+	t.Cleanup(func() { unbanExec = old })
+
+	unbanExec = fakeNftRunner{"blacklist_manual_ipv6": {ExitCode: 0, Stdout: "elements = { 2001:db8::11 }"}}
+	if set, held, err := kernelBanSetHolds("2001:db8::11", false); err != nil || !held || set != "blacklist_manual_ipv6" {
+		t.Errorf("present in manual v6: got (%q, %v, %v)", set, held, err)
+	}
+	unbanExec = fakeNftRunner{}
+	if _, held, err := kernelBanSetHolds("192.0.2.20", true); err != nil || held {
+		t.Errorf("absent (ENOENT everywhere): got held=%v err=%v", held, err)
+	}
+	unbanExec = fakeNftRunner{"blacklist_manual_ipv4": {ExitCode: 1, Stderr: "Operation not permitted (you must be root)\nnetlink: Error: cache initialization failed: Operation not permitted"}}
+	if _, held, err := kernelBanSetHolds("192.0.2.21", true); err == nil || held || !strings.Contains(err.Error(), "Operation not permitted") {
+		t.Errorf("EPERM must be 'could not read', never absent: got held=%v err=%v", held, err)
+	}
+	unbanExec = fakeNftRunner{"blacklist_ipv4": {ExitCode: -1, TimedOut: true}}
+	if _, _, err := kernelBanSetHolds("192.0.2.22", true); err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Errorf("timeout must be 'could not read': got %v", err)
 	}
 }

@@ -43,7 +43,9 @@ source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh"
 source "${NFTBAN_CONFIG_DIR:-/etc/nftban}/nftban.conf" 2>/dev/null || true
 
 : "${NFTBAN_LIB_DIR:=/usr/lib/nftban}"
-: "${NFTBAN_CLI_DIR:=/usr/lib/nftban/cli}"
+# v1.240: follows NFTBAN_LIB_DIR (was a fixed /usr/lib/nftban/cli, so a tree run from another
+# lib dir loaded the installed health/logs modules, or none: 'firewall conflicts' failed).
+: "${NFTBAN_CLI_DIR:=${NFTBAN_LIB_DIR}/cli}"
 
 # Load strict mode library
 # shellcheck source=/usr/lib/nftban/lib/strict.sh

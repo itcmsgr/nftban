@@ -23,13 +23,12 @@
 package main
 
 import (
-	"context"
 	"fmt"
-	"os/exec"
 	"strings"
 	"time"
 
 	"github.com/itcmsgr/nftban/internal/blacklist"
+	"github.com/itcmsgr/nftban/internal/installer/executor"
 	"github.com/itcmsgr/nftban/internal/netutil"
 	"github.com/itcmsgr/nftban/internal/nftbanconf"
 	"github.com/itcmsgr/nftban/pkg/ipc"
@@ -54,8 +53,14 @@ var (
 	// unbanKernelHolds answers "is the address an element of a ban set?" from the kernel
 	// itself, for when nftband does not answer. (set, true, nil) = held; ("", false, nil) =
 	// every ban set was read and the address is absent; err = the kernel could not be read.
-	unbanKernelHolds = kernelBanSetHolds
+	unbanKernelHolds             = kernelBanSetHolds
+	unbanExec        unbanRunner = &executor.RealExecutor{}
 )
+
+// unbanRunner is the one exec method kernelBanSetHolds needs (a seam for tests).
+type unbanRunner interface {
+	RunTimeout(timeout time.Duration, name string, args ...string) executor.Result
+}
 
 // kernelBanSetHolds looks the address up in the ban sets with `nft get element` (the same
 // rule `nftban search` uses since v1.240: ENOENT = absent, any other failure = unknown).
@@ -65,20 +70,20 @@ func kernelBanSetHolds(ip string, isIPv4 bool) (string, bool, error) {
 		family, sfx = "ip6", "ipv6"
 	}
 	for _, set := range []string{"blacklist_manual_" + sfx, "blacklist_" + sfx} {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		args := []string{"get", "element", family, "nftban", set, "{ " + ip + " }"}
-		cmd := exec.CommandContext(ctx, "nft", args...) //#nosec G204 -- ip validated by netutil, set names are constants
-		out, err := cmd.CombinedOutput()
-		cancel()
-		if err == nil {
+		// The shared exec primitive (no new subprocess site): ip validated by netutil, set
+		// names are constants.
+		res := unbanExec.RunTimeout(10*time.Second, "nft", "get", "element", family, "nftban", set, "{ "+ip+" }")
+		if res.ExitCode == 0 && !res.TimedOut {
 			return set, true, nil
 		}
-		msg := strings.TrimSpace(string(out))
-		if strings.Contains(msg, "No such file or directory") || strings.Contains(msg, "flags interval") {
+		msg := strings.TrimSpace(res.Stderr)
+		if res.TimedOut {
+			msg = "timed out after 10 s"
+		} else if strings.Contains(msg, "No such file or directory") || strings.Contains(msg, "flags interval") {
 			continue // absent from this set
 		}
 		if msg == "" {
-			msg = err.Error()
+			msg = fmt.Sprintf("nft exit %d", res.ExitCode)
 		}
 		if i := strings.IndexByte(msg, '\n'); i > 0 {
 			msg = msg[:i]
