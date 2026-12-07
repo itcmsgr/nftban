@@ -46,6 +46,10 @@ type BanEntry struct {
 // whose own BANNED row was already in the log (BUG-ESCALATION-TEMP-BAN-WRITES-TWO-BANNED-ROWS).
 const escalationEchoReasonPrefix = "temp ban from "
 
+// escalationPromotionSource is the bans.log SOURCE of the row nftband writes when it
+// promotes a repeat offender to a permanent ban (cmd/nftband checkAndEscalate).
+const escalationPromotionSource = "persistent"
+
 // isEscalationEcho reports a pre-v1.236 echo row, which is not a ban of its own.
 func isEscalationEcho(e *BanEntry) bool {
 	return e.BanID == "" && strings.HasPrefix(e.Reason, escalationEchoReasonPrefix)
@@ -125,7 +129,10 @@ func CountRecentBans(logPath, ip string, period time.Duration) (int, error) {
 		if err != nil {
 			return false // Skip malformed lines
 		}
-		return entry.IP == ip && entry.Status == banlog.StatusBanned && entry.Timestamp.After(cutoff) && !isEscalationEcho(entry)
+		// v1.240: the promotion row itself (source "persistent", written by nftband when it
+		// escalates) is the result of the count, not a detector ban, so it is not counted.
+		return entry.IP == ip && entry.Status == banlog.StatusBanned && entry.Timestamp.After(cutoff) &&
+			!isEscalationEcho(entry) && entry.Jail != escalationPromotionSource
 	}
 
 	events := map[string]int{}
@@ -211,15 +218,19 @@ func parseBanEntry(line string) (*BanEntry, error) {
 // delegates to persistence.PersistBan, the single canonical writer (stable-lock
 // flock + atomic temp+rename + IP dedup + normalized "IP  # reason" format), so
 // there is exactly ONE writer path for that file.
-func AddToPersistentOffenders(confPath, ip, reason string) error {
+//
+// v1.240: created reports whether the IP was newly added (false = already a persistent
+// offender), so the caller writes the promotion's bans.log row once, not on every re-escalation.
+func AddToPersistentOffenders(confPath, ip, reason string) (created bool, err error) {
 	// confPath is <configDir>/blacklist.d/<file>; PersistBan takes the config
 	// root and derives blacklist.d/30-persistent-offenders.conf for source
 	// "persistent" (see persistence fileMapping).
 	configDir := filepath.Dir(filepath.Dir(confPath))
-	if _, _, err := persistence.PersistBan(configDir, ip, reason, "persistent"); err != nil {
-		return fmt.Errorf("failed to persist offender %s: %w", ip, err)
+	res, _, err := persistence.PersistBan(configDir, ip, reason, "persistent")
+	if err != nil {
+		return false, fmt.Errorf("failed to persist offender %s: %w", ip, err)
 	}
-	return nil
+	return res == persistence.Created, nil
 }
 
 // LogPersistentOffender logs to persistent-offenders.log

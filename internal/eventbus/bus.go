@@ -45,8 +45,8 @@ const (
 
 	// Security detection events
 	EventSuricataAlert EventType = "suricata_alert"
-	EventDDoSDetected  EventType = "ddos_detected"
-	EventPortscan      EventType = "portscan_detected"
+	// v1.240 (BUG-DDOS-GO-EVENT-BAN-PATH-DEAD): EventDDoSDetected ("ddos_detected") and
+	// EventPortscan ("portscan_detected") were removed: no producer ever published them.
 
 	// Feed events
 	EventFeedSync   EventType = "feed_sync"

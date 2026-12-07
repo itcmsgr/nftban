@@ -249,12 +249,7 @@ func (d *Daemon) Run() error {
 				banID := banlog.GenerateBanID()
 				d.banIDMap.Store(e.IP, banID)
 				// BLC-1: determine ban class from event data
-				banClass := banlog.ClassTemp
-				if timeout == 0 {
-					banClass = banlog.ClassPermanent
-				} else if timeout > 900 { // > 15m default = escalated
-					banClass = banlog.ClassEscalated
-				}
+				banClass := eventBanClass(timeout, e.Data)
 				_ = banlog.LogBanFull(e.IP, banSource, country, reason, banID, timeout, banClass)
 
 				// v1.236 HANDLES:539 (reboot limb): a module's PERMANENT ban existed only in
@@ -297,15 +292,12 @@ func (d *Daemon) Run() error {
 		finish(result, err)
 	})
 
-	// v1.41.0: Subscribe attack rate tracker to ban/ddos/portscan events
+	// v1.41.0: the attack rate tracker counts ban events. v1.240 (BUG-DDOS-GO-EVENT-BAN-PATH-DEAD):
+	// the EventDDoSDetected/EventPortscan subscriptions are gone; nothing published them.
 	attackTracker := metrics.GetAttackRateTracker()
-	for _, et := range []eventbus.EventType{eventbus.EventBan, eventbus.EventDDoSDetected, eventbus.EventPortscan} {
-		et := et // capture for closure
-		d.bus.Subscribe(et, func(e eventbus.Event) {
-			_ = et // avoid unused warning
-			attackTracker.RecordAttack()
-		})
-	}
+	d.bus.Subscribe(eventbus.EventBan, func(e eventbus.Event) {
+		attackTracker.RecordAttack()
+	})
 
 	// Start Unix socket
 	log.Println("Starting Unix socket...")

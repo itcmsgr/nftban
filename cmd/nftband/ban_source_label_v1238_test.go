@@ -53,6 +53,7 @@ func TestBotScanLabelBothPathsOthersUnchanged(t *testing.T) {
 		{"feeds", "feed", banlog.SourceFeeds, banlog.SourceFeeds},
 		{"suricata", "suricata", banlog.SourceSuricata, banlog.SourceSuricata},
 		{"botguard over IPC (no caller in tree): unchanged manual", "botguard", banlog.SourceManual, banlog.SourceManual},
+		{"v1.240: nftban-core escalation to permanent", "persistent", "persistent", "persistent"},
 	}
 	for _, c := range ipc {
 		cs, ls := ipcBanLabels(c.source)

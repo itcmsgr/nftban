@@ -968,9 +968,10 @@ func (m *Module) consumeSignalFile(path string) error {
 		}
 	}
 
+	nowUnix := time.Now().Unix()
 	var cutoff int64
 	if m.config.WarmupMaxAge > 0 {
-		cutoff = time.Now().Add(-m.config.WarmupMaxAge).Unix()
+		cutoff = nowUnix - int64(m.config.WarmupMaxAge/time.Second)
 	}
 	maxLines := m.config.WarmupMaxLines
 	maxAccepted := m.config.WarmupMaxAccepted
@@ -989,11 +990,11 @@ func (m *Module) consumeSignalFile(path string) error {
 			continue
 		}
 		var sig BatchSignal
-		if err := json.Unmarshal(line, &sig); err != nil || sig.IP == "" {
-			malformed++
+		if err := json.Unmarshal(line, &sig); err != nil || sig.IP == "" || !batchSignalTSValid(sig.TS, nowUnix) {
+			malformed++ // undated (ts missing/0) or future ts → quarantine, never apply
 			continue
 		}
-		if cutoff > 0 && sig.TS != 0 && sig.TS < cutoff {
+		if cutoff > 0 && sig.TS < cutoff {
 			expired++ // STALE → quarantine, never apply
 			continue
 		}
@@ -1121,14 +1122,14 @@ func (m *Module) applyBotscanBanSignal(sig *BatchSignal) bool {
 // bans. With BotGuard enabled the ban travels as EventBan and the daemon's subscriber writes the
 // record (cmd/nftband/daemon_init.go); this path publishes no EventBan (that would ban a second
 // time), so it writes the record itself through the same writer (banlog.LogBanFull), source label
-// (botscan) and class rule (timeout 0 permanent, > 900 s escalated, else temp) as that subscriber.
+// (botscan) and class rule (timeout 0 permanent, else temp; v1.240) as that subscriber.
 // Called only after a successful enqueue; skipped/exempt/enqueue-error paths return before it.
 func recordBotscanBan(ip string, ttlSec int, reason string) {
+	// v1.240 (srv4 review, phase E): a BotScan ban is not an escalation because its TTL is long
+	// (86400 s was labelled "escalated" on the first ban): timed = temp, 0 = permanent.
 	class := banlog.ClassTemp
 	if ttlSec == 0 {
 		class = banlog.ClassPermanent
-	} else if ttlSec > 900 {
-		class = banlog.ClassEscalated
 	}
 	country, _ := geoip.LookupIP(ip) // empty → banlog writes UNK
 	if err := banlog.LogBanFull(ip, banlog.SourceBotScan, country, reason, banlog.GenerateBanID(), ttlSec, class); err != nil {
