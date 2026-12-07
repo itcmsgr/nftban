@@ -33,6 +33,7 @@ import (
 	"github.com/itcmsgr/nftban/internal/installer/lock"
 	"github.com/itcmsgr/nftban/internal/installer/logging"
 	"github.com/itcmsgr/nftban/internal/installer/state"
+	"github.com/itcmsgr/nftban/internal/installer/switchop"
 	"github.com/itcmsgr/nftban/internal/installer/validate"
 	"github.com/itcmsgr/nftban/pkg/version"
 
@@ -737,6 +738,10 @@ func committedSummaryLine(warnCount int, logPath string) string {
 func reportDormant(log *logging.Logger) {
 	for _, l := range globalPhaseData.dormantResult.Lines() {
 		log.Result("[NFTBan] %s", l)
+	}
+	// v1.240 (BUG-INSTALL-TAKEOVER-ACTIVE-FIREWALL-NO-BACKUP): the backup written before takeover.
+	if d := switchop.TakeoverBackupDir; d != "" {
+		log.Result("[NFTBan] Backup of the firewall state before takeover: %s (restore commands in %s/RESTORE)", d, d)
 	}
 }
 
