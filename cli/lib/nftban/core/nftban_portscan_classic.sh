@@ -453,11 +453,21 @@ nftban_portscan_classic_add_jump() {
 #   PRESENT with rules              -> flushed through the sanctioned IPC writer
 #   UNMEASURED                      -> REFUSE (rc 1): absent != unobservable
 # Only a successful query may decide that nothing needs removing.
+#
+# v1.240 (BUG-PORTSCAN-DISABLE-LEAVES-DETECTION-CHAIN-AND-JUMP): the flush kept the
+# empty chain and its input jump "for reference safety", so after `portscan disable`
+# (rc 0) status read `chain portscan_detection present` and reported INCONSISTENT
+# (config=false daemon=true kernel=true). The chain is now REMOVED: jump edges first,
+# then the chain (nft_fragment_delete_object, the sanctioned writer the mode-switch
+# purge already uses), and absence is VERIFIED by query in both families. Residue or
+# an unobservable result returns 1 with the reason; it is never reported as removed.
+# Named counters (portscan_syn_*) are not part of the chain and stay; enable re-adds
+# the chain and the jump (nft_fragment_render_portscan_classic `add chain`).
 nftban_portscan_classic_remove_rules() {
     _nftban_portscan_classic_log "INFO" "Removing portscan rules via IPC"
 
     local chain="${PORTSCAN_NFT_CHAIN:-portscan_detection}" spec fam tbl
-    local -a flush_tables=()
+    local -a flush_tables=() present_fams=()
     if ! declare -F nft_fragment_observe_chain >/dev/null 2>&1; then
         echo "  ERROR: nft_fragment_observe_chain unavailable — cannot establish what to remove." >&2
         _nftban_portscan_classic_log "ERROR" "removal refused: observation authority unavailable"
@@ -470,29 +480,62 @@ nftban_portscan_classic_remove_rules() {
             _nftban_portscan_classic_log "ERROR" "removal refused: ${fam} ${tbl} ${chain} unobservable (${NFT_FRAGMENT_OBS_REASON})"
             return 1
         fi
-        if [[ "$NFT_FRAGMENT_OBS_STATE" == "PRESENT" ]] && (( NFT_FRAGMENT_OBS_RULES > 0 )); then
-            flush_tables+=("$spec")
+        if [[ "$NFT_FRAGMENT_OBS_STATE" == "PRESENT" ]]; then
+            present_fams+=("$fam")
+            (( NFT_FRAGMENT_OBS_RULES > 0 )) && flush_tables+=("$spec")
         fi
     done
-    if (( ${#flush_tables[@]} == 0 )); then
-        _nftban_portscan_classic_log "INFO" "Portscan chain already absent or empty in every family (verified by query) — nothing to remove"
+    if (( ${#present_fams[@]} == 0 )); then
+        _nftban_portscan_classic_log "INFO" "Portscan chain already absent in every family (verified by query) — nothing to remove"
         return 0
     fi
 
-    # Render cleanup fragment
-    local fragment_path
-    fragment_path=$(nft_fragment_render_portscan_classic_cleanup "${flush_tables[@]}") || {
-        _nftban_portscan_classic_log "ERROR" "Failed to render cleanup fragment"
-        return 1
-    }
+    if (( ${#flush_tables[@]} > 0 )); then
+        # Render cleanup fragment
+        local fragment_path
+        fragment_path=$(nft_fragment_render_portscan_classic_cleanup "${flush_tables[@]}") || {
+            _nftban_portscan_classic_log "ERROR" "Failed to render cleanup fragment"
+            return 1
+        }
 
-    # Apply via IPC
-    if ! nft_fragment_apply "$fragment_path"; then
-        _nftban_portscan_classic_log "ERROR" "Failed to apply cleanup fragment via IPC"
+        # Apply via IPC
+        if ! nft_fragment_apply "$fragment_path"; then
+            _nftban_portscan_classic_log "ERROR" "Failed to apply cleanup fragment via IPC"
+            return 1
+        fi
+    fi
+
+    # v1.240: remove the (now empty) chain and its input jump, then verify absence.
+    if ! declare -F nft_fragment_delete_object >/dev/null 2>&1; then
+        echo "  ERROR: nft_fragment_delete_object unavailable — cannot remove chain ${chain}." >&2
+        _nftban_portscan_classic_log "ERROR" "chain removal refused: nft_fragment_delete_object unavailable"
+        return 1
+    fi
+    for fam in "${present_fams[@]}"; do
+        # nftban:rc-suppression-ok: best effort per family; absence is VERIFIED by the query below, which fails the call
+        nft_fragment_delete_object "$fam" chain "$chain" || true
+    done
+    local residue=""
+    for spec in "${PORTSCAN_NFT_TABLE_IPV4:-ip nftban}" "${PORTSCAN_NFT_TABLE_IPV6:-ip6 nftban}"; do
+        IFS=' ' read -r fam tbl <<<"$spec"
+        if ! nft_fragment_observe_chain "$fam" "$tbl" "$chain"; then
+            residue="${residue} ${fam}:unobservable(${NFT_FRAGMENT_OBS_REASON})"
+        elif [[ "$NFT_FRAGMENT_OBS_STATE" != "ABSENT" ]]; then
+            residue="${residue} ${fam}:chain-present"
+        fi
+        if ! nft_fragment_observe_jumps "$fam" "$tbl" "$chain"; then
+            residue="${residue} ${fam}:jumps-unobservable(${NFT_FRAGMENT_OBS_REASON})"
+        elif (( NFT_FRAGMENT_OBS_JUMPS > 0 )); then
+            residue="${residue} ${fam}:jumps=${NFT_FRAGMENT_OBS_JUMPS}"
+        fi
+    done
+    if [[ -n "$residue" ]]; then
+        echo "  ERROR: portscan chain ${chain} not removed:${residue}" >&2
+        _nftban_portscan_classic_log "ERROR" "chain removal unverified:${residue}"
         return 1
     fi
 
-    _nftban_portscan_classic_log "INFO" "Portscan rules removed via IPC"
+    _nftban_portscan_classic_log "INFO" "Portscan rules, chain and input jump removed (verified by query)"
     return 0
 }
 
@@ -576,6 +619,56 @@ nftban_portscan_classic_find_log() {
     return 1
 }
 
+# _nftban_portscan_classic_canon_ip <ip> -> sets _PSC_CANON_IP (no subshell: runs per event).
+# v1.240 (BUG-PORTSCAN-IPV6-SRC-EXPANDED-FORM, phase E2 1b): the kernel logs an IPv6 SRC= in full
+# expanded form (2001:0db8:0000:...:0011). It reached bans.log, portscan-events.log, the per-IP
+# tracking keys and the whitelist.d string compare verbatim, so `search` lost the source and a
+# whitelisted address written compressed did not match. Every address is canonicalised at intake:
+# IPv6 -> RFC 5952 (lowercase, leading zeros dropped, the longest run of >= 2 zero groups -> "::",
+# the first on a tie), the same text form Go's netip/net.IP String() writes. IPv4 and anything
+# that is not a plain 8-group IPv6 address (IPv4-mapped dotted tail, malformed) are returned
+# unchanged apart from lowercase.
+_nftban_portscan_classic_canon_ip() {
+    local ip="${1,,}" h t i n best=-1 bestlen=0 run=-1 runlen=0 out=""
+    _PSC_CANON_IP="$ip"
+    [[ "$ip" == *:* && "$ip" != *.* ]] || return 0
+    local -a g=() hd=() tl=()
+    if [[ "$ip" == *::* ]]; then
+        h="${ip%%::*}"; t="${ip#*::}"
+        [[ "$t" == *::* ]] && return 0
+        [[ -n "$h" ]] && IFS=':' read -ra hd <<<"$h"
+        [[ -n "$t" ]] && IFS=':' read -ra tl <<<"$t"
+        n=$(( 8 - ${#hd[@]} - ${#tl[@]} ))
+        (( n >= 1 )) || return 0
+        g=("${hd[@]}")
+        for (( i = 0; i < n; i++ )); do g+=(0); done
+        g+=("${tl[@]}")
+    else
+        IFS=':' read -ra g <<<"$ip"
+    fi
+    (( ${#g[@]} == 8 )) || return 0
+    for (( i = 0; i < 8; i++ )); do
+        [[ "${g[i]}" =~ ^[0-9a-f]{1,4}$ ]] || return 0
+        printf -v "g[i]" '%x' "$(( 16#${g[i]} ))"
+        if [[ "${g[i]}" == 0 ]]; then
+            (( run < 0 )) && { run=$i; runlen=0; }
+            runlen=$(( runlen + 1 ))
+            (( runlen > bestlen )) && { best=$run; bestlen=$runlen; }
+        else
+            run=-1
+        fi
+    done
+    (( bestlen >= 2 )) || best=-1
+    for (( i = 0; i < 8; i++ )); do
+        if (( i == best )); then
+            out+="::"; i=$(( i + bestlen - 1 )); continue
+        fi
+        [[ -n "$out" && "$out" != *:: ]] && out+=":"
+        out+="${g[i]}"
+    done
+    _PSC_CANON_IP="$out"
+}
+
 # Parse a log line for portscan info
 # Returns: SRC_IP|DST_IP|DST_PORT|PROTO
 nftban_portscan_classic_parse_line() {
@@ -590,13 +683,14 @@ nftban_portscan_classic_parse_line() {
     local src_ip="" dst_ip="" dst_port="" proto=""
 
     # Extract source IP
+    # v1.240: canonical form at intake (see _nftban_portscan_classic_canon_ip)
     if [[ "$line" =~ SRC=([0-9a-fA-F.:]+) ]]; then
-        src_ip="${BASH_REMATCH[1]}"
+        _nftban_portscan_classic_canon_ip "${BASH_REMATCH[1]}"; src_ip="$_PSC_CANON_IP"
     fi
 
     # Extract destination IP
     if [[ "$line" =~ DST=([0-9a-fA-F.:]+) ]]; then
-        dst_ip="${BASH_REMATCH[1]}"
+        _nftban_portscan_classic_canon_ip "${BASH_REMATCH[1]}"; dst_ip="$_PSC_CANON_IP"
     fi
 
     # Extract destination port
@@ -2283,7 +2377,11 @@ nftban_portscan_aggregate() {
 
         local src="" dpt="" ts=""
         # Parse key=value format
-        if [[ "$line" =~ src=([0-9a-fA-F.:]+) ]]; then src="${BASH_REMATCH[1]}"; fi
+        # v1.240: events written before the intake fix hold expanded IPv6; one key per address.
+        if [[ "$line" =~ src=([0-9a-fA-F.:]+) ]]; then
+            src="${BASH_REMATCH[1]}"
+            [[ "$src" == *:* ]] && { _nftban_portscan_classic_canon_ip "$src"; src="$_PSC_CANON_IP"; }
+        fi
         if [[ "$line" =~ dpt=([0-9]+) ]]; then dpt="${BASH_REMATCH[1]}"; fi
         if [[ "$line" =~ ts=([0-9T:+-]+) ]]; then ts="${BASH_REMATCH[1]}"; fi
 

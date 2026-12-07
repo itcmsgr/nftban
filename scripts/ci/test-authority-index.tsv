@@ -45,6 +45,7 @@ botscan_endpoint_flood_test	cli/lib/nftban/tests/botscan_endpoint_flood_test.sh	
 botscan_enforcement_claim_evidence_backed_v1229_10_test	cli/lib/nftban/tests/botscan_enforcement_claim_evidence_backed_v1229_10_test.sh	botscan	test	botscan-report-truth	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 botscan_exp_rfi_fp_v218_13_test	cli/lib/nftban/tests/botscan_exp_rfi_fp_v218_13_test.sh	botscan	test	botscan-pattern-exp-rfi	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 botscan_fcrdns_v189_test	cli/lib/nftban/tests/botscan_fcrdns_v189_test.sh	botscan	test	botscan-fcrdns-crawler	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+botscan_first_cycle_collector_v1240_test	cli/lib/nftban/tests/botscan_first_cycle_collector_v1240_test.sh	botscan	test	botscan	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 botscan_health_truth_contract_v1231_0_test	cli/lib/nftban/tests/botscan_health_truth_contract_v1231_0_test.sh	botscan	test	botscan-adaptive	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 botscan_http_campaign_test	cli/lib/nftban/tests/botscan_http_campaign_test.sh	botscan	test	botscan-http-campaign	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 botscan_intercycle_resume_v1232_test	cli/lib/nftban/tests/botscan_intercycle_resume_v1232_test.sh	botscan	test	botscan-intercycle-resume	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
@@ -189,6 +190,7 @@ epipe_guard_population_ratchet_v1231_test	cli/lib/nftban/tests/epipe_guard_popul
 error_text_3line_v153_test	cli/lib/nftban/tests/error_text_3line_v153_test.sh	cli	test	cli-ux	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 expensive_predicate_v1229_13_test	cli/lib/nftban/tests/expensive_predicate_v1229_13_test.sh	cross-cutting	test	shell-predicates	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 exported_function_closure_v1238_2_test	cli/lib/nftban/tests/exported_function_closure_v1238_2_test.sh	firewall	test	daemon-runtime-authority	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+exporter_counters_truth_v1240_test	cli/lib/nftban/tests/exporter_counters_truth_v1240_test.sh	metrics	test	exporter	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 exporter_eventbus_no_false_zero_v1239_test	cli/lib/nftban/tests/exporter_eventbus_no_false_zero_v1239_test.sh	metrics	test	exporter-eventbus	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 exporter_exit2_phase2_scale_guard_v1361_test	cli/lib/nftban/tests/exporter_exit2_phase2_scale_guard_v1361_test.sh	metrics	test	exporter-exit2	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 exporter_exit2_resilience_v136_test	cli/lib/nftban/tests/exporter_exit2_resilience_v136_test.sh	metrics	test	exporter-exit2	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
@@ -355,9 +357,11 @@ portscan_autoban_truth_v1239_test	cli/lib/nftban/tests/portscan_autoban_truth_v1
 portscan_classic_event_time_v1233_1_test	cli/lib/nftban/tests/portscan_classic_event_time_v1233_1_test.sh	portscan	test	portscan-classic	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 portscan_cursor_replay_v1229_test	cli/lib/nftban/tests/portscan_cursor_replay_v1229_test.sh	portscan	test	portscan	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 portscan_daemon_stop_no_reconcile_v1235_1_test	cli/lib/nftban/tests/portscan_daemon_stop_no_reconcile_v1235_1_test.sh	portscan	test	portscan	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+portscan_dead_autoban_and_disable_chain_v1240_test	cli/lib/nftban/tests/portscan_dead_autoban_and_disable_chain_v1240_test.sh	portscan	test	portscan-classic	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 portscan_enable_disable_txn_v1233_1_test	cli/lib/nftban/tests/portscan_enable_disable_txn_v1233_1_test.sh	firewall	test	daemon-runtime-authority	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	900		
 portscan_event_logger_nonfatal_v1238_2_test	cli/lib/nftban/tests/portscan_event_logger_nonfatal_v1238_2_test.sh	cli	test	portscan-classic	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 portscan_generic_corroborate_v149_test	cli/lib/nftban/tests/portscan_generic_corroborate_v149_test.sh	portscan	test	portscan-classic	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+portscan_ipv6_canonical_intake_v1240_test	cli/lib/nftban/tests/portscan_ipv6_canonical_intake_v1240_test.sh	portscan	test	portscan-classic	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 portscan_known_open_ports_family_v1235_test	cli/lib/nftban/tests/portscan_known_open_ports_family_v1235_test.sh	portscan	test	portscan-classic	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 portscan_l1_input_integrity_v1239_test	cli/lib/nftban/tests/portscan_l1_input_integrity_v1239_test.sh	portscan	test	portscan-classic	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 portscan_reload_failure_exit_v1235_1_test	cli/lib/nftban/tests/portscan_reload_failure_exit_v1235_1_test.sh	portscan	test	portscan	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			

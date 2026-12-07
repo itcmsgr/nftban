@@ -102,65 +102,44 @@ HOW IT WORKS:
     1. Detection: Monitors nftables logs for connection attempts
     2. Tracking: Records which ports each IP accesses
     3. Threshold: Flags IPs accessing N ports in M seconds
-    4. Auto-Ban: Automatically bans detected scanners (if enabled)
+    4. Action: PORTSCAN_CLASSIC_ACTION decides what happens to a detected scanner
 
-DETECTION PARAMETERS:
+DETECTION PARAMETERS (classic mode, conf.d/portscan/classic.conf):
 
-    PORTSCAN_TIME_WINDOW="300"       # Time window (5 minutes)
-    PORTSCAN_THRESHOLD="10"          # Ports to trigger detection
-    PORTSCAN_DIVERSITY="true"        # Require port diversity
-    PORTSCAN_AUTO_BAN="true"         # Auto-ban detected scanners
+    PORTSCAN_CLASSIC_MIN_PORTS="5"       # Different ports that trigger detection
+    PORTSCAN_CLASSIC_TIME_WINDOW="60"    # Time window in seconds
 
-MONITORING MODES:
+    In Suricata mode the Suricata rules detect scans; an address is banned at
+    alert score PORTSCAN_SURICATA_THRESHOLD_BLOCK_SHORT (conf.d/portscan/suricata.conf).
 
-    "closed"  - Monitor only closed ports (RECOMMENDED)
-                ✅ Detects reconnaissance scans
-                ✅ No false positives from legitimate traffic
-                ✅ Best for most servers
+BAN SETTINGS (classic mode, conf.d/portscan/classic.conf):
 
-    "all"     - Monitor all ports (AGGRESSIVE)
-                ⚠️  May cause false positives
-                ✅ Detects all scan types
-                ⚠️  Only use if under active attack
+    PORTSCAN_CLASSIC_ACTION="block"      # block | block_and_alert | log | alert
+    PORTSCAN_CLASSIC_BAN_BLOCK="7200"    # Ban duration for a block scan (seconds)
+    PORTSCAN_CLASSIC_BAN_DEFAULT="1800"  # Ban duration for other scan types
 
-    "custom"  - Monitor specific ports
-                ✅ Targeted protection
-                ✅ Flexible configuration
-                Set PORTSCAN_CUSTOM_PORTS="1-1024,3306,5432"
+    Monitoring mode (detect, no bans):
+      PORTSCAN_CLASSIC_ACTION="alert"    # or "log"
 
-BAN SETTINGS:
-
-    PORTSCAN_AUTO_BAN="true"         # Enable auto-banning
-    PORTSCAN_BAN_TYPE="temporary"    # Ban type (temporary/permanent)
-    PORTSCAN_BAN_TIME="3600"         # Ban duration (1 hour)
-
-    Examples:
-      • Temporary ban: 1 hour cooling-off period
-      • Permanent ban: Requires manual unban
+    PORTSCAN_AUTO_BAN is not applied: no detection path reads it.
+    Use PORTSCAN_CLASSIC_ACTION instead.
 
 CONFIGURATION:
     Port scan detection is configured in:
-      /etc/nftban/conf.d/portscan/main.conf
+      /etc/nftban/conf.d/portscan/main.conf      (enable, mode)
+      /etc/nftban/conf.d/portscan/classic.conf   (classic detector)
+      /etc/nftban/conf.d/portscan/suricata.conf  (Suricata detector)
 
-    User overrides:
-      /etc/nftban/nftban.conf.local
+    User overrides go in the matching .local file, for example:
+      /etc/nftban/conf.d/portscan/classic.conf.local
 
     Example override:
-      PORTSCAN_THRESHOLD="5"           # Lower threshold (aggressive)
-      PORTSCAN_BAN_TYPE="permanent"    # Permanent bans
-      PORTSCAN_AUTO_BAN="false"        # Monitoring mode (no bans)
+      PORTSCAN_CLASSIC_MIN_PORTS="3"     # Lower threshold (aggressive)
+      PORTSCAN_CLASSIC_ACTION="alert"    # Monitoring mode (no bans)
 
-PROFILE SELECTION:
-    Select a pre-configured profile based on server role:
-
-      nftban wizard
-
-    Profile examples:
-      • Web Server:    10 ports in 5 min, 1-hour temp ban
-      • Mail Server:   8 ports in 3 min, 2-hour temp ban
-      • Database:      5 ports in 2 min, permanent ban
-      • Development:   No auto-ban (monitoring only)
-      • Maximum:       3 ports in 1 min, permanent ban
+WIZARD:
+    nftban wizard turns the module on or off. It does not set thresholds,
+    actions or ban durations; set those in classic.conf.local.
 
 EXAMPLES:
     # Enable port scan detection
@@ -389,6 +368,25 @@ _nftban_portscan_config() {
     local config_file="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d/portscan/main.conf"
     local config_local="${config_file}.local"
 
+    # v1.240 (BUG-PORTSCAN-AUTO-BAN-KEY-UNREAD-HELP-SAYS-MONITORING-MODE, CONFIG-DEAD-KEYS-001):
+    # config printed PORTSCAN_AUTO_BAN / PORTSCAN_THRESHOLD / PORTSCAN_TIME_WINDOW /
+    # PORTSCAN_DIVERSITY / PORTSCAN_BAN_TYPE / PORTSCAN_BAN_TIME. No detection path reads them, and
+    # an operator who set PORTSCAN_AUTO_BAN=false was still banned. Same readers as status now:
+    # the detector's own config (_nftban_portscan_detector_settings / _nftban_portscan_autoban).
+    declare -F nftban_portscan_load_config >/dev/null 2>&1 && nftban_portscan_load_config
+    local active_mode="" ab_state="" ab_detail="" ps_min="" ps_win="" auto_ban=null
+    if declare -F nftban_module_report_modes >/dev/null 2>&1; then
+        eval "$(nftban_module_report_modes portscan)"
+        active_mode="${_PORTSCAN_ACTIVE_MODE:-${NFTBAN_REPORT_EFFECTIVE_MODE:-}}"
+    fi
+    if declare -F _nftban_portscan_autoban >/dev/null 2>&1; then
+        IFS=' ' read -r ab_state ab_detail <<< "$(_nftban_portscan_autoban "$active_mode")" || true
+    fi
+    case "$ab_state" in yes) auto_ban=true ;; no) auto_ban=false ;; esac
+    if [[ "$active_mode" == "classic" ]] && declare -F _nftban_portscan_detector_settings >/dev/null 2>&1; then
+        IFS=' ' read -r ps_min ps_win <<< "$(_nftban_portscan_detector_settings classic)" || true
+    fi
+
     if [[ "$json_mode" == "true" ]] && declare -f json_output >/dev/null 2>&1; then
         local data
         if command -v jq &>/dev/null; then
@@ -398,11 +396,11 @@ _nftban_portscan_config() {
                 --arg local_exists "$([[ -f "$config_local" ]] && echo "true" || echo "false")" \
                 --arg enabled "${PORTSCAN_ENABLED:-false}" \
                 --arg mode "${PORTSCAN_MODE:-auto}" \
-                --arg threshold "${PORTSCAN_THRESHOLD:-10}" \
-                --arg time_window "${PORTSCAN_TIME_WINDOW:-300}" \
-                --arg auto_ban "${PORTSCAN_AUTO_BAN:-true}" \
-                --arg ban_type "${PORTSCAN_BAN_TYPE:-temporary}" \
-                --arg ban_time "${PORTSCAN_BAN_TIME:-3600}" \
+                --arg active_mode "$active_mode" \
+                --arg threshold "$ps_min" \
+                --arg time_window "$ps_win" \
+                --argjson auto_ban "$auto_ban" \
+                --arg action "$ab_detail" \
                 '{
                     config_file: $config_file,
                     config_local: $config_local,
@@ -410,12 +408,14 @@ _nftban_portscan_config() {
                     settings: {
                         enabled: ($enabled == "true"),
                         mode: $mode,
-                        threshold: ($threshold | tonumber),
-                        time_window: ($time_window | tonumber),
-                        auto_ban: ($auto_ban == "true"),
-                        ban_type: $ban_type,
-                        ban_time: ($ban_time | tonumber)
-                    }
+                        active_mode: (if $active_mode == "" then null else $active_mode end),
+                        threshold: (if $threshold == "" then null else ($threshold | tonumber) end),
+                        time_window: (if $time_window == "" then null else ($time_window | tonumber) end),
+                        auto_ban: $auto_ban,
+                        action: (if $action == "" then null else $action end)
+                    },
+                    not_applied: ["PORTSCAN_AUTO_BAN", "PORTSCAN_THRESHOLD", "PORTSCAN_TIME_WINDOW",
+                                  "PORTSCAN_DIVERSITY", "PORTSCAN_BAN_TYPE", "PORTSCAN_BAN_TIME"]
                 }')
         else
             data="{\"config_file\":\"$config_file\",\"enabled\":${PORTSCAN_ENABLED:-false}}"
@@ -438,17 +438,32 @@ _nftban_portscan_config() {
     echo ""
     echo "Detection Settings:"
     echo "  Enabled:        ${PORTSCAN_ENABLED:-false}"
-    echo "  Mode:           ${PORTSCAN_MODE:-auto}"
-    echo "  Threshold:      ${PORTSCAN_THRESHOLD:-10} ports"
-    echo "  Time Window:    ${PORTSCAN_TIME_WINDOW:-300} seconds"
-    echo "  Diversity:      ${PORTSCAN_DIVERSITY:-true}"
+    echo "  Mode:           ${PORTSCAN_MODE:-auto} (active: ${active_mode:-unknown})"
+    if [[ -n "$ps_min" && -n "$ps_win" ]]; then
+        echo "  Detects at:     ${ps_min} ports within ${ps_win} seconds (classic.conf PORTSCAN_CLASSIC_MIN_PORTS, PORTSCAN_CLASSIC_TIME_WINDOW)"
+    elif [[ "$active_mode" == "suricata" ]]; then
+        echo "  Detects at:     set by the Suricata rules"
+    else
+        echo "  Detects at:     unknown (classic detector settings not read)"
+    fi
     echo ""
     echo "Ban Settings:"
-    echo "  Auto-Ban:       ${PORTSCAN_AUTO_BAN:-true}"
-    echo "  Ban Type:       ${PORTSCAN_BAN_TYPE:-temporary}"
-    echo "  Ban Duration:   ${PORTSCAN_BAN_TIME:-3600} seconds"
+    case "$ab_state" in
+        yes) if [[ "$active_mode" == "suricata" ]]; then
+                 echo "  Auto-Ban:       ON (alert score ${ab_detail} or higher, suricata.conf)"
+             else
+                 echo "  Auto-Ban:       ON (PORTSCAN_CLASSIC_ACTION=${ab_detail}, classic.conf)"
+             fi ;;
+        no)  echo "  Auto-Ban:       OFF, monitoring only (PORTSCAN_CLASSIC_ACTION=${ab_detail}, classic.conf)" ;;
+        *)   echo "  Auto-Ban:       unknown (the detector's action could not be read)" ;;
+    esac
+    echo "  Ban durations:  classic.conf PORTSCAN_CLASSIC_BAN_* (per scan type)"
     echo ""
-    echo "To override settings, create/edit: $config_local"
+    echo "  Not applied (no detection path reads them): PORTSCAN_AUTO_BAN, PORTSCAN_THRESHOLD,"
+    echo "  PORTSCAN_TIME_WINDOW, PORTSCAN_DIVERSITY, PORTSCAN_BAN_TYPE, PORTSCAN_BAN_TIME"
+    echo "  Monitoring mode (no bans): PORTSCAN_CLASSIC_ACTION=\"alert\" in classic.conf.local"
+    echo ""
+    echo "To override settings, create/edit: $config_local (enable, mode) or classic.conf.local (detector)"
 }
 
 # =============================================================================
