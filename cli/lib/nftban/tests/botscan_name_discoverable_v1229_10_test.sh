@@ -38,17 +38,21 @@ has(){ grep -q "$1" <<<"$body"; }
 echo "=== the name an operator types is the name the report prints (v1.229.10) ==="
 echo ""
 
+# v1.240 (owner 2026-12-06 plain-status spec): the labels are the bare product names
+# ("BotScan.............", "BotGuard............"); what each module does moved into the
+# VALUE in plain words ("live HTTP request protection", "web access-log scanning").
 # P1 both rows lead with the product name
-has 'BotScan (HTTP Scan)\.' && ok "P1 status row leads with BotScan" || no "P1 BotScan not in the row label"
-has 'BotGuard (HTTP Grd)\.' && ok "P1b status row leads with BotGuard" || no "P1b BotGuard not in the row label"
+has '"BotScan\.\.\.\.\.' && ok "P1 status row leads with BotScan" || no "P1 BotScan not in the row label"
+has '"BotGuard\.\.\.\.\.' && ok "P1b status row leads with BotGuard" || no "P1b BotGuard not in the row label"
 
-# P2 the descriptive term is retained, not replaced
-has 'HTTP Scan' && ok "P2 the HTTP descriptor is retained (renamed, not replaced)" || no "P2 descriptor lost"
+# P2 the descriptive term is retained, not replaced (now in the value)
+has 'live HTTP request protection' && has 'web access-log scanning' \
+    && ok "P2 the HTTP descriptors are retained (in the row value)" || no "P2 descriptor lost"
 
 # P3 column alignment preserved — the printf pads to %-20s, so a label longer
 # than 20 shifts that row's value and breaks the column. Assert the exact
 # literals, not a re-derived pattern: the literal IS the contract.
-for lit in "BotScan (HTTP Scan)." "BotGuard (HTTP Grd)."; do
+for lit in "BotScan............." "BotGuard............"; do
     if ! grep -Fq "\"$lit\"" <<<"$body"; then
         no "P3 label literal not present: $lit"
     elif [[ "${#lit}" -eq 20 ]]; then
@@ -66,9 +70,10 @@ else
 fi
 
 # P5 scope fence — this is TWO labels, not a terminology sweep
-n=$(grep -c 'BotScan (HTTP Scan)\.\|BotGuard (HTTP Grd)\.' <<<"$body" || true)
-[[ "$n" -le 2 ]] && ok "P5 exactly the two row labels changed (no broader cleanup)" \
-                 || no "P5 more than two labels touched ($n)"
+# (BotScan prints its header label on two branches, ON and OFF: at most 3 printf sites.)
+n=$(grep -c '"BotScan\.\.\.\.\.\|"BotGuard\.\.\.\.\.' <<<"$body" || true)
+[[ "$n" -le 3 ]] && ok "P5 only the two module row labels (no broader cleanup)" \
+                 || no "P5 more labels touched ($n)"
 
 # N1 NEGATIVE CONTROL — the guard must reject the pre-fix label
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
