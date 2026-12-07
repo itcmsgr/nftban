@@ -247,7 +247,8 @@ func main() {
 	sf.Version = version.Version
 
 	// Propagate --takeover flag to env so authority.Classify picks it up
-	if cfg.takeover {
+	// v1.240: never downgrade an explicit NFTBAN_TAKEOVER=apply (plan confirmation) to "1".
+	if cfg.takeover && os.Getenv("NFTBAN_TAKEOVER") == "" {
 		os.Setenv("NFTBAN_TAKEOVER", "1")
 	}
 
@@ -829,6 +830,14 @@ func report(sf *state.StateFile, log *logging.Logger) int {
 		log.Result("[!] NFTBan Installation Paused: Existing Firewalls Detected")
 		log.Result("════════════════════════════════════════════════════════════════════════════════")
 		log.Result("")
+		// v1.240 (FEAT-TAKEOVER-EXPLICIT-CHOICE-AND-ACCESS-PREVIEW): what the takeover request did
+		// (backup, access-change preview, plan id, or why it stopped).
+		if rep := globalPhaseData.takeoverReport; len(rep) > 0 {
+			for _, l := range rep {
+				log.Result("%s", l)
+			}
+			log.Result("")
+		}
 		log.Result("NFTBan found other firewall management software on this server:")
 		log.Result("")
 		if sf.Conflicts != "" {
@@ -868,8 +877,18 @@ func report(sf *state.StateFile, log *logging.Logger) int {
 		log.Result("This tells NFTBan:")
 		log.Result("    \"I approve firewall takeover. Continue from where the install stopped.\"")
 		log.Result("")
-		log.Result("NFTBan will then disable or clean up the conflicting firewall setup and")
-		log.Result("activate its own nftables firewall.")
+		log.Result("On a host where UFW is the only other firewall, this first step changes")
+		log.Result("nothing: NFTBan writes a backup, prints which ports change access (UFW today")
+		log.Result("vs the NFTBan policy, per port and IPv4/IPv6) and a plan id. UFW stays active.")
+		log.Result("To apply the NFTBan policy, confirm that plan explicitly:")
+		log.Result("       sudo NFTBAN_TAKEOVER=apply NFTBAN_TAKEOVER_CONFIRM=<plan id> /usr/lib/nftban/bin/nftban-installer --repair")
+		log.Result("The plan id changes when the UFW rules or the NFTBan policy change.")
+		log.Result("")
+		log.Result("On a host with an active container runtime (Docker, containerd, Podman) the")
+		log.Result("takeover stops after the backup: " + ContainerForwardWarning)
+		log.Result("")
+		log.Result("Otherwise NFTBan will then disable or clean up the conflicting firewall setup")
+		log.Result("(after a verified backup) and activate its own nftables firewall.")
 		log.Result("")
 		log.Result("The same command works on Debian/Ubuntu AND on RHEL/CentOS/AlmaLinux/Rocky —")
 		log.Result("the installer binary is the same on every supported distribution.")
