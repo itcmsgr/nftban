@@ -1815,7 +1815,10 @@ _nftban_conflicts_backup() {
         done < <(_nftban_conflict_units "$fw")
     done
 
-    printf '%s\n' "${restore[@]}" > "$dir/RESTORE" || { echo "cannot write $dir/RESTORE" >&2; return 1; }
+    ( umask 077 && printf '%s\n' "${restore[@]}" > "$dir/RESTORE" ) || { echo "cannot write $dir/RESTORE" >&2; return 1; }
+    # v1.240 (BUG-FHS-PERMISSIONS-REOWNS-CONFLICT-BACKUP-FILES): the writer's own files are
+    # root:root 0600 (MANIFEST was appended under the caller's umask).
+    chmod 0600 "$dir/MANIFEST" "$dir/RESTORE" 2>/dev/null || true
     NFTBAN_CONFLICTS_BACKUP_DIR="$dir"
     echo "Backup saved: $dir"
     echo "To restore:"

@@ -300,10 +300,21 @@ perms_enforce_var_files() {
         # its declared entries are restored below by the generated policy.
         # v1.238: feeds/ likewise (enforced feed snapshots are root:nftban 0640, fhs-spec feeds/*.txt).
         # v1.240 (P12-E01): backups/ likewise (archived displaced config, root:root 0600).
-        perms_run find "$PERMS_VAR" \( -path "$PERMS_VAR/reports/auditors" -o -path "$PERMS_VAR/state" \) -prune -o -path "$PERMS_VAR/backups" -prune -o -path "$PERMS_VAR/feeds" -prune -o -type f \( -not -user nftban -o -not -group nftban \) -exec chown nftban:nftban {} +
+        # v1.240 (BUG-FHS-PERMISSIONS-REOWNS-CONFLICT-BACKUP-FILES): backup/ and update-backups/ too
+        # (fhs-spec: firewall/takeover backups and rollback tarballs are root:root 0600, below).
+        perms_run find "$PERMS_VAR" \( -path "$PERMS_VAR/reports/auditors" -o -path "$PERMS_VAR/state" \) -prune -o -path "$PERMS_VAR/backups" -prune -o -path "$PERMS_VAR/backup" -prune -o -path "$PERMS_VAR/update-backups" -prune -o -path "$PERMS_VAR/feeds" -prune -o -type f \( -not -user nftban -o -not -group nftban \) -exec chown nftban:nftban {} +
 
         # Files 640 (only owner read/write, group read)
-        perms_run find "$PERMS_VAR" \( -path "$PERMS_VAR/reports/auditors" -o -path "$PERMS_VAR/state" \) -prune -o -path "$PERMS_VAR/backups" -prune -o -path "$PERMS_VAR/feeds" -prune -o -type f -not -perm 0640 -exec chmod 0640 {} +
+        perms_run find "$PERMS_VAR" \( -path "$PERMS_VAR/reports/auditors" -o -path "$PERMS_VAR/state" \) -prune -o -path "$PERMS_VAR/backups" -prune -o -path "$PERMS_VAR/backup" -prune -o -path "$PERMS_VAR/update-backups" -prune -o -path "$PERMS_VAR/feeds" -prune -o -type f -not -perm 0640 -exec chmod 0640 {} +
+
+        # v1.240: the files under backup/ and update-backups/ are root:root 0600 (fhs-spec recursive
+        # entries; the same values fhs-permissions.sh applies). Regular files only, never through a link.
+        local _bkd
+        for _bkd in "$PERMS_VAR/backup" "$PERMS_VAR/update-backups"; do
+            [[ -d "$_bkd" && ! -L "$_bkd" ]] || continue
+            perms_run find "$_bkd" -type f \( ! -user root -o ! -group root \) -exec chown -h root:root {} +
+            perms_run find "$_bkd" -type f ! -perm 0600 -exec chmod 0600 {} +
+        done
 
         # v1.237: the exact state entries (fhs-spec file_permissions exact: true), restored IN PLACE by
         # the ONE generated policy that fhs-permissions.sh and autoheal also use.

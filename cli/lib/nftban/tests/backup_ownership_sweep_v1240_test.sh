@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# =============================================================================
+# NFTBan - v1.240: the /var/lib/nftban sweep never re-owns backup/ or update-backups/
+# =============================================================================
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
+# meta:name="backup_ownership_sweep_v1240_test"
+# meta:type="test"
+# meta:version="1.0.0"
+# meta:owner="Antonios Voulvoulis <contact@nftban.com>"
+# meta:created_date="2026-12-07"
+# meta:description="v1.240 BUG-FHS-PERMISSIONS-REOWNS-CONFLICT-BACKUP-FILES (VM 2026-12-07: after a takeover the permissions sweep made the backup's copy of /etc/ufw nftban:nftban 0640, and RESTORE cp -a put uid-nftban files into /etc/ufw). G: the REAL generated fhs-permissions.sh /var/lib/nftban lines (path rewritten to a sandbox) and P: the REAL perms_enforce_var_files, both run with recording chown/chmod stubs: no file under backup/ or update-backups/ is chowned nftban:nftban or chmodded 0640; every such file is chowned root:root and chmodded 0600 (a pre-v1.240 re-owned file is therefore repaired on upgrade / permissions enforce); a normal state file is still nftban:nftban 0640. S: the REAL _nftban_conflicts_backup leaves MANIFEST and RESTORE 0600. R (root only, e.g. a lab run): the same generated lines run for real; a re-owned backup copy ends root:root 0600 and `cp -a` of it produces a root-owned file. Sandbox only; no firewall change."
+# meta:input="cli/lib/nftban/setup/fhs-permissions.sh,cli/lib/nftban/core/nftban_permissions.sh,cli/lib/nftban/core/nftban_firewall_conflicts.sh (repo, read-only); temp dirs"
+# meta:output="Pass/fail assertions on stdout; exit 0 on all-pass, 1 on any failure"
+# meta:depends="bash,mktemp,find,grep,sed,stat"
+# meta:inventory.files=""
+# meta:inventory.binaries="bash,mktemp,find,grep,sed,stat"
+# meta:inventory.env_vars="NFTBAN_DATA_DIR,NFTBAN_LIB_DIR"
+# meta:inventory.config_files=""
+# meta:inventory.systemd_units=""
+# meta:inventory.network=""
+# meta:inventory.privileges="none (the R arm runs only as root)"
+# meta:ta.id="backup_ownership_sweep_v1240_test"
+# meta:ta.owner="packaging"
+# meta:ta.module="install-update-package"
+# meta:ta.execution_class="CI_HERMETIC_SHELL"
+# meta:ta.gate="ci-bash"
+# meta:ta.hermetic="true"
+# meta:ta.requires_root="false"
+# meta:ta.requires_network="false"
+# meta:ta.requires_systemd="false"
+# meta:ta.requires_nftables="false"
+# meta:ta.requires_package="false"
+# =============================================================================
+set -uo pipefail
+LIBDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PASS=0; FAIL=0; ok(){ PASS=$((PASS+1)); echo "  ✓ $1"; }; no(){ FAIL=$((FAIL+1)); echo "  ✗ $1${2:+ — $2}"; }
+W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
+V="$W/var/lib/nftban"
+mk_tree() {
+    rm -rf "$V"; mkdir -p "$V/backup/conflicts_fix_20261207_195028_takeover/files/etc/ufw" "$V/update-backups" "$V/state" "$V/feeds" "$V/geoip"
+    echo "ENABLED=yes" > "$V/backup/conflicts_fix_20261207_195028_takeover/files/etc/ufw/ufw.conf"
+    echo "systemctl unmask ufw.service" > "$V/backup/conflicts_fix_20261207_195028_takeover/RESTORE"
+    echo "rules" > "$V/backup/ruleset_manual_20261207.nft"
+    echo "tar" > "$V/update-backups/nftban-1.239.2.tar.gz"
+    echo "state" > "$V/geoip/country.txt"
+}
+# recording stubs: one line per file per call ("<cmd> <arg> <file>")
+mkdir -p "$W/bin"
+for c in chown chmod; do
+    printf '#!/bin/bash\nop="$1"; shift\n[[ "$op" == -h ]] && { op="$1"; shift; }\nfor f in "$@"; do echo "%s $op $f" >> "%s/log"; done\n' "$c" "$W" > "$W/bin/$c"
+    chmod +x "$W/bin/$c"
+done
+check_log() { # check_log <label>
+    local L="$W/log" bad
+    bad=$(grep -E ' (nftban:nftban|0640) .*/(backup|update-backups)/' "$L" 2>/dev/null)
+    [[ -z "$bad" ]] && ok "$1: nothing under backup/ or update-backups/ swept to nftban:nftban / 0640" || no "$1: backup files swept" "$(head -n 3 <<<"$bad")"
+    local f miss=""
+    for f in backup/conflicts_fix_20261207_195028_takeover/files/etc/ufw/ufw.conf backup/conflicts_fix_20261207_195028_takeover/RESTORE backup/ruleset_manual_20261207.nft update-backups/nftban-1.239.2.tar.gz; do
+        # chown: logged, or not needed (the file is already root:root, e.g. a run as root: the
+        # enforce sweep only touches files that differ)
+        { grep -qF "chown root:root $V/$f" "$L" || [[ "$(stat -c '%U:%G' "$V/$f")" == root:root ]]; } \
+            && grep -qF "chmod 0600 $V/$f" "$L" || miss+=" $f"
+    done
+    [[ -z "$miss" ]] && ok "$1: every backup/update-backups file -> root:root 0600" || no "$1: not restored to root:root 0600:" "$miss"
+    grep -qF "chown nftban:nftban $V/geoip/country.txt" "$L" && grep -qF "chmod 0640 $V/geoip/country.txt" "$L" \
+        && ok "$1: an ordinary state file is still nftban:nftban 0640" || no "$1: ordinary state file not swept"
+}
+
+echo "=== G. generated fhs-permissions.sh (the /var/lib/nftban lines) ==="
+mk_tree; rm -f "$W/log"
+GEN=$(grep -E '^    find "/var/lib/nftban(/backup|/update-backups)?" -type f' "$LIBDIR/setup/fhs-permissions.sh")
+if [[ $(grep -c . <<<"$GEN") -ge 6 ]]; then
+    PATH="$W/bin:$PATH" bash -c "${GEN//\/var\/lib\/nftban/$V}"
+    check_log G
+else
+    no "generated lines for /var/lib/nftban, backup/, update-backups/ not found" "$(grep -c . <<<"$GEN")"
+fi
+
+echo "=== P. perms_enforce_var_files (nftban permissions enforce) ==="
+mk_tree; rm -f "$W/log"
+PATH="$W/bin:$PATH" PERMS_VAR="$V" PERMS_LIB="$W/nolib" bash -c '
+    perms_say(){ :; }; perms_warn(){ :; }; perms_log_audit(){ :; }
+    perms_run(){ "$@"; }
+    eval "$(awk "/^perms_enforce_var_files\\(\\)/{f=1} f{print} f&&/^\\}/{exit}" "$1")"
+    perms_enforce_var_files' _ "$LIBDIR/core/nftban_permissions.sh"
+check_log P
+
+echo "=== S. conflicts --fix backup writer: its own files 0600 ==="
+mkdir -p "$W/sw/backup"
+out=$(NFTBAN_DATA_DIR="$W/sw" bash -c '
+    systemctl(){ return 1; }; iptables-save(){ echo "*filter"; }; ip6tables-save(){ echo "*filter"; }
+    export -f systemctl iptables-save ip6tables-save
+    eval "$(awk "/^_nftban_conflicts_backup\\(\\)/{g=1} g{print} g&&/^\\}/{exit}" "$1")"
+    _nftban_conflict_paths(){ :; }; _nftban_conflict_units(){ echo ufw; }
+    umask 022; _nftban_conflicts_backup ufw >/dev/null 2>&1; echo "dir=$NFTBAN_CONFLICTS_BACKUP_DIR"' _ "$LIBDIR/core/nftban_firewall_conflicts.sh")
+d="${out#dir=}"
+if [[ -n "$d" && -f "$d/MANIFEST" && -f "$d/RESTORE" ]]; then
+    m=$(stat -c '%a' "$d/MANIFEST" "$d/RESTORE" | tr '\n' ' ')
+    [[ "$m" == "600 600 " ]] && ok "MANIFEST and RESTORE are 0600 under umask 022" || no "MANIFEST/RESTORE modes" "[$m]"
+else
+    no "backup writer did not produce MANIFEST/RESTORE" "[$out]"
+fi
+
+echo "=== R. real run (root only) ==="
+if [[ $EUID -ne 0 ]]; then
+    echo "  - skipped: needs root to chown (precondition, not a verdict); covered by G/P above"
+elif ! getent passwd nftban >/dev/null; then
+    echo "  - skipped: no nftban account on this host (precondition, not a verdict)"
+else
+    mk_tree
+    f="$V/backup/conflicts_fix_20261207_195028_takeover/files/etc/ufw/ufw.conf"
+    chown nftban:nftban "$f"; chmod 0640 "$f"     # the pre-v1.240 re-owned state
+    bash -c "${GEN//\/var\/lib\/nftban/$V}"
+    [[ "$(stat -c '%U:%G %a' "$f")" == "root:root 600" ]] && ok "re-owned backup copy repaired to root:root 0600" || no "backup copy after sweep" "$(stat -c '%U:%G %a' "$f")"
+    mkdir -p "$W/etc"; cp -a "$V/backup/conflicts_fix_20261207_195028_takeover/files/etc/ufw" "$W/etc/"
+    [[ "$(stat -c '%U' "$W/etc/ufw/ufw.conf")" == root ]] && ok "RESTORE cp -a produces a root-owned file" || no "restored owner" "$(stat -c '%U' "$W/etc/ufw/ufw.conf")"
+fi
+
+echo ""
+echo "PASS=$PASS FAIL=$FAIL"
+(( FAIL == 0 ))
