@@ -128,7 +128,7 @@ has "$out" "Last recorded scan" && no "D scan rows shown while disabled" || ok "
 
 echo "=== E/F/G: BotGuard, Local ban set, install rows (from arm D's render) ==="
 has "$(row "$out" BotGuard)" "OFF — live HTTP request protection is disabled" && ok "E BotGuard OFF in words" || no "E BotGuard" "$(row "$out" BotGuard)"
-has "$(row "$out" 'Local ban set')" "3374 — admin and module bans" && ok "F Local ban set: admin and module bans" || no "F local ban set" "$(row "$out" 'Local ban set')"
+has "$(row "$out" 'Local ban set')" "3374 entries — admin and module bans" && ok "F Local ban set: admin and module bans" || no "F local ban set" "$(row "$out" 'Local ban set')"
 has "$out" "Manual (admin)" && no "F the set is still attributed to the admin alone" || ok "F no 'Manual (admin)' label"
 has "$(sed -n '/^  Last install\/upgrade/p' <<<"$out")" "Completed successfully · 2026-12-05 11:24 UTC" && ok "G last install/upgrade in words, minute precision UTC" || no "G install row" "$(sed -n '/^  Last install/p' <<<"$out")"
 has "$(row "$out" 'Installed version')" "CONSISTENT — package and installed files match (1.239.2)" && ok "G installed version in words" || no "G installed version" "$(row "$out" 'Installed version')"
