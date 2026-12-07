@@ -79,8 +79,9 @@ build() {   # -> PAYLOAD (the wire bytes)
     mkdir -p "$C/lib/bin"
     PAYLOAD=$(NFTBAN_TEST_CASE="$C" PATH="$C/bin:/usr/bin:/bin" NFTBAN_LIB_DIR="$C/lib" NFTBAN_CONFIG_DIR="$C/etc" \
         NFTBAN_CACHE_DIR="$C/cache" NFTBAN_VALIDATE_DIR="$C/validate" NFTBAN_COMMUNITY_CONF="$C/etc/conf.d/community_stats.conf" \
-        bash -c 'source "$NFTBAN_LIB_DIR/lib/nftban_pro.sh" >/dev/null 2>&1; set +e +u; trap - ERR; nftban_community_build_payload_v3' 2>/dev/null)
+        bash -c 'C_CONF="$NFTBAN_COMMUNITY_CONF"; source "$NFTBAN_LIB_DIR/lib/nftban_pro.sh" >/dev/null 2>&1; set +e +u; trap - ERR; NFTBAN_COMMUNITY_CONF="$C_CONF"; nftban_community_build_payload_v3' 2>/dev/null)
     jq -e . >/dev/null <<< "$PAYLOAD" || fail "payload is not JSON: $PAYLOAD"
+    [[ "$(jq -r .anonymous_install_id <<< "$PAYLOAD")" == "00000000-0000-4000-8000-000000000001" ]] || fail "install id not read from the case conf"
 }
 f() { jq -r "$1" <<< "$PAYLOAD"; }
 

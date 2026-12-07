@@ -112,9 +112,11 @@ emit() {
         export NFTBAN_FIX_CASE="$1" PATH="$2:/usr/bin:/bin" NFTBAN_LIB_DIR="$1/lib" NFTBAN_CONFIG_DIR="$1/etc" \
                NFTBAN_CACHE_DIR="$1/cache" NFTBAN_VALIDATE_DIR="$1/validate" NFTBAN_COMMUNITY_CONF="$1/etc/conf.d/community_stats.conf"
         source "$NFTBAN_LIB_DIR/lib/nftban_pro.sh" >/dev/null 2>&1; set +e +u; trap - ERR
+        NFTBAN_COMMUNITY_CONF="$1/etc/conf.d/community_stats.conf"   # the module sets the /etc path at load
         nftban_community_build_payload_v3' _ "$C" "$W/bin")
     printf '%s' "$body" > "$OUT/$1.json"      # $(...) strips the trailing newline, as submit does
     jq -e . "$OUT/$1.json" >/dev/null || { echo "ERROR: $1 is not JSON" >&2; exit 1; }
+    [[ "$(jq -r .anonymous_install_id "$OUT/$1.json")" == "$INSTALL_ID" ]] || { echo "ERROR: $1: install id not the fixed one" >&2; exit 1; }
     for leak in "198.51.100.5" "203.0.113.7" "mail relay" "$(hostname)"; do
         grep -qF -- "$leak" "$OUT/$1.json" && { echo "ERROR: $1 contains '$leak'" >&2; exit 1; }
     done
