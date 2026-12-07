@@ -124,8 +124,8 @@ if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
     ) || true
     printf '%s\n' "$out" | grep -q "insufficient privileges for 'ban an IP'" \
         && ok "emits a root-required line when EUID!=0" || no "root-required line missing" "$out"
-    printf '%s\n' "$out" | grep -q "Re-run with one of:" \
-        && ok "emits the inline sudo / root-shell re-run guidance" || no "sudo hint missing" "$out"
+    printf '%s\n' "$out" | grep -q "Run it from a root shell:" \
+        && ok "emits the inline root-shell re-run guidance (v1.240: no sudo form)" || no "root-shell hint missing" "$out"
     printf '%s\n' "$out" | grep -q "RC=1" \
         && ok "returns non-zero when not root" || no "did not return non-zero" "$out"
 else

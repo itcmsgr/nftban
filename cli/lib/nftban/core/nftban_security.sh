@@ -123,16 +123,15 @@ Members of the nftban group are authorized through PolicyKit/polkit rules
 for supported NFTBan operations.
 
 ERR
-        # v1.142 UX-C6: emit the actionable re-run hint (sudo user + root
-        # shell forms, with anti-pattern warning). Defensive: cmd_common
-        # may not be sourced when this helper is reached.
+        # v1.142 UX-C6: emit the actionable re-run hint (root shell form,
+        # with anti-pattern warning; v1.240 no sudo form, polkit wording).
+        # Defensive: cmd_common may not be sourced when this helper is reached.
         if declare -f _v142_sudo_hint >/dev/null 2>&1; then
             _v142_sudo_hint "$operation" "false"
         else
             local _bin="${NFTBAN_BIN:-/usr/lib/nftban/bin/nftban}"
             {
-                echo "Re-run with one of:"
-                echo "  sudo VAR=value ${_bin} <command>     # sudo user"
+                echo "Run it from a root shell:"
                 echo "      VAR=value ${_bin} <command>     # root shell"
                 echo "(Do NOT export VAR=value first and elevate in a separate command — the export is dropped.)"
             } >&2

@@ -2379,8 +2379,11 @@ _status_section_requirements() {
     # Check Email capability
     local email_status="NOT CONFIGURED"
     local email_working=false
-    if [[ -f "${NFTBAN_CONFIG_DIR}/conf.d/mail.conf" ]]; then
-        if grep -q "MAIL_ENABLED=true" "${NFTBAN_CONFIG_DIR}/conf.d/mail.conf" 2>/dev/null; then
+    # v1.240: one reader for mail.conf < mail.conf.local (lib/module_authority.sh); was a literal
+    # `MAIL_ENABLED=true` grep that never matched NFTBAN_MAIL_ENABLED="YES" (nftban mail setup).
+    if declare -F nftban_mail_enabled_effective >/dev/null 2>&1 \
+       || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" 2>/dev/null; then
+        if nftban_mail_enabled_effective; then
             if command -v sendmail >/dev/null 2>&1 || \
                command -v msmtp >/dev/null 2>&1 || \
                command -v mailx >/dev/null 2>&1; then
