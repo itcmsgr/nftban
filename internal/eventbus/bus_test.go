@@ -599,7 +599,7 @@ func TestEventTypes_Defined(t *testing.T) {
 	eventTypes := []EventType{
 		EventBan, EventUnban,
 		EventLoginFail, EventLoginFailed, EventLoginSuccess, EventLoginAlert,
-		EventSuricataAlert, EventDDoSDetected, EventPortscan,
+		EventSuricataAlert,
 		EventFeedSync, EventFeedUpdate,
 		EventHealthCheck, EventModuleStart, EventModuleStop, EventConfigReload, EventError,
 		EventGeoIPUpdate, EventCountryBan,

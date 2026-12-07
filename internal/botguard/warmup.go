@@ -65,6 +65,19 @@ func defaultWarmupLimits() warmupLimits {
 	}
 }
 
+// batchSignalTSMaxSkew is how far in the future a batch signal's ts may be and still count as
+// dated. Producer (nftban_botscan_write_signal, `date +%s`) and consumer share the host clock,
+// so this only absorbs a clock step between write and read.
+const batchSignalTSMaxSkew = 5 * time.Minute
+
+// batchSignalTSValid reports whether a batch signal carries a usable timestamp. v1.240
+// (BUG-BOTGUARD-BATCH-SIGNAL-STALE-GATE-USES-WRITE-TIME-ADMITS-TS0-AND-FUTURE): the stale gate
+// used to skip `ts == 0`, so an undated signal (ts missing/unparsed) and a future-dated one both
+// passed the WarmupMaxAge gate and were applied. Both are now quarantined as malformed.
+func batchSignalTSValid(ts, nowUnix int64) bool {
+	return ts > 0 && ts <= nowUnix+int64(batchSignalTSMaxSkew/time.Second)
+}
+
 // warmupLimitsFrom builds the replay bounds from operator config (v1.191 8B config-knobs).
 // Config values are already validated/clamped at parse time and defaulted to the inc7 values;
 // any field still <=0 falls back to the conservative default here (defence in depth — there is
@@ -204,11 +217,11 @@ func (m *Module) warmupFromBatchSignals(ctx context.Context, lim warmupLimits) W
 		}
 
 		var sig BatchSignal
-		if err := json.Unmarshal(line, &sig); err != nil || sig.IP == "" {
-			st.SkippedMalformed++
+		if err := json.Unmarshal(line, &sig); err != nil || sig.IP == "" || !batchSignalTSValid(sig.TS, now().Unix()) {
+			st.SkippedMalformed++ // undated (ts missing/0) or future ts → ignore
 			continue
 		}
-		if cutoff > 0 && sig.TS != 0 && sig.TS < cutoff {
+		if cutoff > 0 && sig.TS < cutoff {
 			st.SkippedOld++ // too old → ignore (TTL no longer relevant)
 			continue
 		}

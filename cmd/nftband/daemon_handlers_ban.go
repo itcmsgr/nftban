@@ -62,6 +62,52 @@ func (d *Daemon) isWhitelisted(ip string) bool {
 	return whitelist.IsIPInWhitelistFile(ip, ipv4Set)
 }
 
+// recordPromotionBan counts one successful promotion to permanent in nftban_bans_total.
+func recordPromotionBan(ip string) {
+	family := "ipv4"
+	if strings.Contains(ip, ":") {
+		family = "ipv6"
+	}
+	metrics.RecordBanWithIP(escalationPromotionSource, family, ip)
+}
+
+// eventBanClass is the bans.log class of a module (EventBan) ban. v1.240 (srv4 review, phase E):
+// every timeout > 900 s used to be labelled "escalated", so a first PortScan (7200 s) or BotScan
+// (86400 s) ban read as an escalation. "escalated" now means the producer says so: LoginMon sends
+// is_new=false when the ban comes from its repeat-offender ladder. Any other timed ban is temp.
+func eventBanClass(timeout int, data map[string]any) string {
+	if timeout == 0 {
+		return banlog.ClassPermanent
+	}
+	if isNew, ok := data["is_new"].(bool); ok && !isNew {
+		return banlog.ClassEscalated
+	}
+	return banlog.ClassTemp
+}
+
+// ipcBanClass is the bans.log class of an IPC ban. The IPC request carries no escalation marker,
+// so a timed non-manual ban is temp whatever its length (v1.240, same cause as eventBanClass).
+func ipcBanClass(classSource string, permanent bool, timeout int) string {
+	switch {
+	case classSource == banlog.SourceManual:
+		return banlog.ClassManual
+	case permanent || timeout == 0:
+		return banlog.ClassPermanent
+	default:
+		return banlog.ClassTemp
+	}
+}
+
+// backendBan applies a ban in the kernel and banLogWriter writes its bans.log row, for the IPC
+// ban handler and the escalation promotion alike. Package variables only so tests can observe
+// them; production never reassigns them.
+var (
+	backendBan = func(d *Daemon, req nftbackend.BanRequest) (*nftbackend.BanResult, error) {
+		return d.backend.Ban(d.ctx, req)
+	}
+	banLogWriter = banlog.LogBanFull
+)
+
 // checkAndEscalate checks if a temp-banned IP has exceeded the persistent
 // offender threshold and should be escalated to a permanent ban.
 // Called asynchronously after each temp ban from EventBan handler.
@@ -116,15 +162,13 @@ func (d *Daemon) checkAndEscalate(ip, source, country string) {
 	// Log persistent offender event
 	_ = escalation.LogPersistentOffender(cfg.OffendersLog, ip, filterName, banCount)
 
-	// Add to persistent offenders config file
 	reason := fmt.Sprintf(">=%d bans in %s from %s", filterCfg.Threshold, filterCfg.Period, filterName)
-	if err := escalation.AddToPersistentOffenders(cfg.OffendersConf, ip, reason); err != nil {
-		log.Printf("[ESCALATE] Failed to add %s to persistent offenders file: %v", ip, err)
-		return
-	}
 
-	// Re-ban as permanent (timeout=0)
-	_, err = d.backend.Ban(d.ctx, nftbackend.BanRequest{
+	// Re-ban as permanent (timeout=0). v1.240 (srv4 review F7): the kernel ban comes FIRST and
+	// the blacklist.d file entry only after it was accepted, so a refused promotion (backend
+	// error, never-ban exempt) leaves no permanent file entry behind (it used to be written
+	// before the ban, so an exempt IP landed in 30-persistent-offenders.conf).
+	result, err := backendBan(d, nftbackend.BanRequest{
 		IP:      ip,
 		Timeout: 0, // permanent
 		Reason:  reason,
@@ -137,6 +181,34 @@ func (d *Daemon) checkAndEscalate(ip, source, country string) {
 	if err != nil {
 		log.Printf("[ESCALATE] Failed to permanent-ban %s: %v", ip, err)
 		return
+	}
+	if result != nil && result.Exempt {
+		log.Printf("[ESCALATE] %s is never-ban exempt: permanent ban refused, nothing recorded", ip)
+		return
+	}
+
+	// The permanent entry lives in the FILE (blacklist.d/30-persistent-offenders.conf, through
+	// the single persistence writer), which the full sync reloads into blacklist_manual_* after
+	// a reboot. If it cannot be written, no bans.log row is written either; the next
+	// re-escalation of this IP retries the file (created=true then) and writes the row.
+	newOffender, err := escalation.AddToPersistentOffenders(cfg.OffendersConf, ip, reason)
+	if err != nil {
+		log.Printf("[ESCALATE] Failed to add %s to persistent offenders file: %v (kernel-only until the next escalation retries)", ip, err)
+		return
+	}
+
+	// v1.240 (srv4 review F7): the promotion is a ban of its own (permanent), so it gets ONE
+	// bans.log BANNED row with timeout 0 / class permanent. Without it `nftban search` showed
+	// "Banned: unknown" for every escalated IP. Written only after the kernel accepted it, and
+	// only for a NEW persistent offender (a re-escalation of a known one writes no second row).
+	if newOffender {
+		// v1.240 (portal symmetry): the promotion counts once in nftban_bans_total{source=
+		// "persistent"}, the same series the IPC handler increments for nftban-core's
+		// escalation (source "persistent"). The original timed ban keeps its own count.
+		recordPromotionBan(ip)
+		if lerr := banLogWriter(ip, escalationPromotionSource, country, reason, banlog.GenerateBanID(), 0, banlog.ClassPermanent); lerr != nil {
+			log.Printf("[ESCALATE] Warning: failed to write the bans.log record for %s: %v", ip, lerr)
+		}
 	}
 
 	// Persist to blacklist.d/30-persistent-offenders.conf via persistence package
@@ -219,7 +291,7 @@ func (d *Daemon) handleBanRequest(params map[string]any) SocketResponse {
 	}
 
 	// Perform the ban via AUTHORITATIVE backend
-	result, err := d.backend.Ban(d.ctx, nftbackend.BanRequest{
+	result, err := backendBan(d, nftbackend.BanRequest{
 		IP:      ip,
 		Timeout: timeout,
 		Reason:  reason,
@@ -271,16 +343,9 @@ func (d *Daemon) handleBanRequest(params map[string]any) SocketResponse {
 	banSource := classSource
 	country := lookupCountry(ip)
 	// BLC-1: determine ban class for lifecycle logging
-	banClass := banlog.ClassTemp
-	if banSource == banlog.SourceManual {
-		banClass = banlog.ClassManual
-	} else if permanent || timeout == 0 {
-		banClass = banlog.ClassPermanent
-	} else if timeout > 900 {
-		banClass = banlog.ClassEscalated
-	}
+	banClass := ipcBanClass(banSource, permanent, timeout)
 	banID := banlog.GenerateBanID()
-	_ = banlog.LogBanFull(ip, logSource, country, reason, banID, timeout, banClass)
+	_ = banLogWriter(ip, logSource, country, reason, banID, timeout, banClass)
 
 	// Track permanent ban if requested (timeout=0 and permanent flag set)
 	if permanent && timeout == 0 {

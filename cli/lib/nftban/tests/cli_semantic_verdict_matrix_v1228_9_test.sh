@@ -100,7 +100,7 @@ a0_check() { # <surface> <rc> <stderr>
 a0_check HUMAN "$HUMAN_RC" "$HUMAN_ERR"
 a0_check JSON  "$JSON_RC"  "$JSON_ERR"
 
-for pair in "Banned IPs:banned_ips" "Rules:rule_count"; do
+for pair in "Ban entries:banned_ips" "Rules:rule_count"; do   # v1.240: headline renamed (set entries)
     hlabel="${pair%%:*}"; jkey="${pair##*:}"
     hline="$(printf '%s\n' "$HUMAN" | grep -iE "^[[:space:]]*${hlabel}" | head -1)"
     jline="$(printf '%s\n' "$JSON" | grep -F "\"${jkey}\"" | head -1)"

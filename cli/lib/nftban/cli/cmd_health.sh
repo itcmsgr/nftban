@@ -378,7 +378,8 @@ DIAGNOSTICS:
                             --quiet: Minimal output (for cron/timer use)
 
     fix, enforce [target]   Auto-fix common issues (requires elevated privileges)
-                            Targets: permissions, directories, services, all
+                            Targets: permissions, directories, services, displaced, all
+                            displaced: restore blacklist entries / archive .rpmsave, .rpmorig, .dpkg-old copies
 
     binaries                Check required binaries
     geoip                   Check GeoIP system status

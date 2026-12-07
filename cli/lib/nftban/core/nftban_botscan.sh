@@ -3390,6 +3390,25 @@ nftban_botscan_status() {
     fi
     echo ""
 
+    # v1.240 (owner 2026-12-06): the run-state counters moved here from the `nftban status`
+    # summary, each with what it counts. nftban_botscan_record_runstate adds every recorded
+    # scan to the *_total fields (no reset), so these are totals since runstate.json was
+    # created. bans_emitted is incremented for every ban DECISION in nftban_botscan_analyze,
+    # including alert-mode "would ban" records; signals_emitted by nftban_botscan_write_signal;
+    # budget_hit is 1 for a scan that stopped at its time limit.
+    if [[ -r "$_rs" ]] && command -v jq >/dev/null 2>&1; then
+        local _tl="" _tb="" _tsg="" _tbh=""
+        _tl="$(jq -r '[(.bans_emitted_total//"?"), (.signals_emitted_total//"?"), (.budget_hit_total//"?")] | map(tostring) | join("|")' "$_rs" 2>/dev/null)" || _tl=""
+        if [[ -n "$_tl" ]]; then
+            IFS='|' read -r _tb _tsg _tbh <<<"$_tl"
+            echo "Totals (all recorded scans since ${_rs} was created):"
+            echo "  Ban decisions:   ${_tb}  (addresses a rule decided to ban; in alert mode these are 'would ban' records, not bans)"
+            echo "  Signals:         ${_tsg}  (ban signals written for nftband)"
+            echo "  Time-limit hits: ${_tbh}  (scans that stopped at their time limit before reading every log)"
+            echo ""
+        fi
+    fi
+
     # Log source
     local log
     log=$(nftban_botscan_find_log)

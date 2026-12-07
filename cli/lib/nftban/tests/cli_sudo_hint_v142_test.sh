@@ -6,10 +6,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 # meta:name="cli_sudo_hint_v142_test"
 # meta:type="test"
-# meta:version="1.0.0"
+# meta:version="2.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-05-29"
-# meta:description="v1.142 UX-C6 — asserts that the new _v142_sudo_hint helper emits the two required re-run forms (sudo user + root shell) to STDERR with an inline VAR=value placeholder, that the anti-pattern 'export VAR=value; sudo nftban X' is explicitly warned against, that root callers get no output, that json_mode='true' suppresses the chrome, and that the helper is invoked by the three existing privilege-check helpers (cmd_require_root, nftban_require_root, nftban_require_root_or_exit) via either direct call or defensive fallback."
+# meta:description="v1.142 UX-C6, v1.240 OPEN_POLKIT_WORDING_REWORD — asserts that the _v142_sudo_hint helper emits the root-shell re-run form to STDERR with an inline VAR=value placeholder and the polkit operator-role pointer (nftban polkit groups list), that NO helper prints a 'sudo VAR=value' form any more (polkit architecture, owner 2026-11-30), that the anti-pattern 'export VAR=value; sudo nftban X' is explicitly warned against, that root callers get no output, that json_mode='true' suppresses the chrome, and that the helper is invoked by the three existing privilege-check helpers (cmd_require_root, nftban_require_root, nftban_require_root_or_exit) via either direct call or defensive fallback."
 # meta:input="cli/lib/nftban/lib/cmd_common.sh, cli/lib/nftban/lib/strict.sh, cli/lib/nftban/core/nftban_security.sh"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash"
@@ -83,10 +83,12 @@ echo "=========================================================="
 # T1 — direct invocation of _v142_sudo_hint emits BOTH forms to STDERR
 echo "--- T1: both re-run forms appear on STDERR ---"
 run_cmd_common '_v142_sudo_hint "ban an IP" "false"; echo "STDOUT_MARKER"'
-assert_contains_stderr "T1 sudo-user form (sudo VAR=value)" "sudo VAR=value" "$LAST_ERR"
-assert_contains_stderr "T1 sudo-user form mentions /usr/lib/nftban/bin/nftban" "/usr/lib/nftban/bin/nftban <command>" "$LAST_ERR"
-assert_contains_stderr "T1 sudo-user-form label '# sudo user'" "# sudo user" "$LAST_ERR"
+assert_not_contains "T1 no sudo form (polkit architecture, v1.240)" "sudo VAR=value" "$LAST_ERR"
+assert_not_contains "T1 no '# sudo user' label (v1.240)" "# sudo user" "$LAST_ERR"
+assert_contains_stderr "T1 root-shell form mentions /usr/lib/nftban/bin/nftban" "/usr/lib/nftban/bin/nftban <command>" "$LAST_ERR"
 assert_contains_stderr "T1 root-shell form '# root shell'" "# root shell" "$LAST_ERR"
+assert_contains_stderr "T1 polkit operator role named" "PolicyKit/polkit (nftban group)" "$LAST_ERR"
+assert_contains_stderr "T1 points at the role listing" "nftban polkit groups list" "$LAST_ERR"
 assert_contains_stderr "T1 operation name passes through" "Need root for \"ban an IP\"" "$LAST_ERR"
 assert_contains_stderr "T1 STDOUT untouched" "STDOUT_MARKER" "$LAST_OUT"
 
@@ -98,7 +100,8 @@ assert_contains_stderr "T2 anti-pattern reason explained" "export is dropped" "$
 
 # T3 — inline env preservation contract is explicit
 echo "--- T3: inline env preservation language ---"
-assert_contains_stderr "T3 'preserved across the sudo boundary'" "preserved across the sudo boundary" "$LAST_ERR"
+assert_contains_stderr "T3 'on the same command line'" "Put VAR=value on the same command line" "$LAST_ERR"
+assert_not_contains "T3 no 'sudo boundary' wording (v1.240)" "sudo boundary" "$LAST_ERR"
 
 # T4 — json_mode='true' suppresses the hint chrome
 echo "--- T4: json_mode='true' → no stderr output ---"
@@ -133,7 +136,7 @@ run_cmd_common '
     cmd_require_root_test || true
 '
 assert_contains_stderr "T5 ERROR header present (via cmd_error)" "PolicyKit" "$LAST_ERR"
-assert_contains_stderr "T5 sudo-user form present" "sudo VAR=value" "$LAST_ERR"
+assert_not_contains "T5 no sudo form (v1.240)" "sudo VAR=value" "$LAST_ERR"
 assert_contains_stderr "T5 root-shell form present" "VAR=value /usr/lib/nftban/bin/nftban <command>     # root shell" "$LAST_ERR"
 
 # T6 — structural check on cmd_require_root: returns 0 on the success
@@ -204,6 +207,16 @@ if [[ -z "$LAST_OUT" ]] || [[ "$LAST_OUT" =~ ^[[:space:]]*$ ]]; then
 else
     no "T8 STDOUT pollution" "got stdout: ${LAST_OUT:0:120}"
 fi
+
+# T9 — v1.240 OPEN_POLKIT_WORDING_REWORD: the defensive fallbacks print no sudo form either.
+echo "--- T9: no 'sudo VAR=value' in any of the three helpers ---"
+for _f in "$NFTBAN_LIB_DIR/lib/cmd_common.sh" "$NFTBAN_LIB_DIR/lib/strict.sh" "$NFTBAN_LIB_DIR/core/nftban_security.sh"; do
+    if grep -qE '^[^#]*echo .*sudo VAR=value' "$_f"; then
+        no "T9 ${_f##*/} prints a sudo form" "$(grep -nE '^[^#]*echo .*sudo VAR=value' "$_f")"
+    else
+        ok "T9 ${_f##*/} prints no sudo form"
+    fi
+done
 
 echo "=========================================================="
 echo "RESULTS: PASS=$PASS FAIL=$FAIL"

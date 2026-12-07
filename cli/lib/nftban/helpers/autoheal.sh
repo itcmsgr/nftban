@@ -200,6 +200,32 @@ if [ -r "$_ah_tmpf" ]; then
 else
     log_warn "tmpfiles override check not found: $_ah_tmpf"
 fi
+
+# =============================================================================
+# v1.240 (P12-E01, owner 2026-12-06): displaced package-manager config (.rpmsave/.rpmorig/
+# .dpkg-old under /etc/nftban). The shared check (also the package scriptlets, `nftban health
+# fix displaced` and `nftban health diagnostics`) re-bans blacklist entries missing from the
+# active blacklist through `nftban ban` (refusals logged, never forced), archives the other
+# copies into the root-only /var/lib/nftban/backups/displaced, and only REPORTS displaced
+# whitelist entries (needs review). Idempotent; never fails the pass (a failed entry stays in
+# place and the next pass retries it).
+# =============================================================================
+_ah_dsp="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/displaced_config.sh"
+if [ -r "$_ah_dsp" ]; then
+    # shellcheck source=/usr/lib/nftban/lib/displaced_config.sh
+    source "$_ah_dsp"
+    _ah_dsp_out="$(nftban_displaced_config_check heal)" || true
+    if [ -n "$_ah_dsp_out" ]; then
+        while IFS= read -r _ah_dsp_line; do
+            case "$_ah_dsp_line" in
+                WARNING:*|REFUSED*|FAILED*|KEPT*|*"needs review"*) log_warn "$_ah_dsp_line" ;;
+                *) log_info "$_ah_dsp_line" ;;
+            esac
+        done <<< "$_ah_dsp_out"
+    fi
+    unset _ah_dsp_out _ah_dsp_line
+fi
+unset _ah_dsp
 # Fix HTML templates (not covered by permissions enforce). Only files whose mode differs, batched.
 find "${NFTBAN_SHARE_DIR:-/usr/share/nftban}/templates" -type f -name "*.html" ! -perm 644 \
     -exec chmod 644 {} + 2>/dev/null || true

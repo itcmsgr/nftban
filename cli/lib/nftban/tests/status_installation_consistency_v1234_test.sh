@@ -103,11 +103,11 @@ check_incomplete() {  # LABEL OUTPUT DETAIL_REGEX
     if grep -q '^PKG=INCOMPLETE|' <<< "$out" && grep -qE "$re" <<< "$out" \
        && grep -q '^OVERALL=DEGRADED:D-PACKAGE$' <<< "$out" && grep -q '^OVERALL_DOWN=DOWN$' <<< "$out" \
        && grep -qE '^BRIEF=DEGRADED:D-PACKAGE .* RC=1$' <<< "$out" \
-       && grep -qE 'Firewall runtime\.+ +PROTECTED' <<< "$out" && grep -qE 'Installation\.+ +INCOMPLETE' <<< "$out" \
+       && grep -qE 'Firewall\.+ +PROTECTED' <<< "$out" && grep -qE 'Installed version\.+ +INCOMPLETE' <<< "$out" \
        && grep -q 'Recovery:' <<< "$out"; then
         ok "$label"
     else
-        no "$label" "$(grep -E '^(PKG|OVERALL|BRIEF)=|Firewall runtime|Installation|Recovery' <<< "$out" | tr '\n' ';')"
+        no "$label" "$(grep -E '^(PKG|OVERALL|BRIEF)=|Firewall\.|Installed version|Recovery' <<< "$out" | tr '\n' ';')"
     fi
 }
 

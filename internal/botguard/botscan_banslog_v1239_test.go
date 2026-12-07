@@ -134,8 +134,8 @@ func TestBotscanBansLog_DisabledBanWritesOneRecord(t *testing.T) {
 		if f[4] != "UNK" || !strings.HasPrefix(f[6], "botscan:") || len(f[7]) != 16 {
 			t.Errorf("line %d: country=%q reason=%q ban_id=%q", i, f[4], f[6], f[7])
 		}
-		if f[8] != "86400" || f[9] != "escalated" {
-			t.Errorf("line %d: timeout=%q class=%q, want 86400/escalated (enforced TTL)", i, f[8], f[9])
+		if f[8] != "86400" || f[9] != "temp" {
+			t.Errorf("line %d: timeout=%q class=%q, want 86400/temp (enforced TTL; v1.240: a long TTL is not an escalation)", i, f[8], f[9])
 		}
 	}
 }

@@ -261,18 +261,16 @@ func TestPortscanStatusExtra_ToExtraInfo(t *testing.T) {
 	extra := PortscanStatusExtra{
 		Mode:              "classic",
 		SuricataAvailable: true,
-		ScansDetected:     42,
 	}
 	want := module.ExtraInfo{
 		"mode":               "classic",
 		"suricata_available": true,
-		"scans_detected":     int64(42),
 	}
 	got := extra.ToExtraInfo()
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ToExtraInfo() = %v, want %v", got, want)
 	}
-	if len(got) != 3 {
-		t.Errorf("ToExtraInfo() key count = %d, want 3", len(got))
+	if len(got) != 2 {
+		t.Errorf("ToExtraInfo() key count = %d, want 2", len(got))
 	}
 }

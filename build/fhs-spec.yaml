@@ -1634,6 +1634,9 @@ file_permissions:
       # v1.238 (SEC-FEED-STAGING-SNAPSHOTS-OWNED-BY-NFTBAN-ACCOUNT): feed snapshots are root's
       # (glob entry below), never swept to nftban:nftban.
       - "/var/lib/nftban/feeds"
+      # v1.240 (P12-E01, owner 2026-12-06): archived displaced package-manager config is root's
+      # (exact entries below), never swept to nftban:nftban.
+      - "/var/lib/nftban/backups"
 
   # v1.238 (SEC-FEED-STAGING-SNAPSHOTS-OWNED-BY-NFTBAN-ACCOUNT, owner 2026-11-20): enforced feed
   # snapshots. Root downloads them (nftban-core feeds update) and four root consumers turn them into
@@ -1808,6 +1811,24 @@ file_permissions:
     exact: true
     type: dir
     note: "v1.239 (BUG-ETC-TMPFILES-NFTBAN-CONF-MASKS-PACKAGED-FHS-SPEC): backups of verified obsolete /etc/tmpfiles.d/nftban.conf copies removed by auto-heal, plus heal.log (lib/tmpfiles_override.sh). Created by that writer on first use. Root-only boundary: the directory only, never its contents."
+  - path: /var/lib/nftban
+    artifact_class: state
+    pattern: "backups"
+    mode: "0700"
+    owner: root
+    group: root
+    exact: true
+    type: dir
+    note: "v1.240 (P12-E01, owner 2026-12-06): root-only parent of backups/displaced. Created by lib/displaced_config.sh on first use (umask 077). Excluded from the /var/lib/nftban nftban:nftban sweep. Root-only boundary: the directory only, never its contents."
+  - path: /var/lib/nftban/backups
+    artifact_class: state
+    pattern: "displaced"
+    mode: "0700"
+    owner: root
+    group: root
+    exact: true
+    type: dir
+    note: "v1.240 (P12-E01, owner 2026-12-06): displaced package-manager config (.rpmsave/.rpmorig/.dpkg-old under /etc/nftban) moved here as <UTC stamp>/<relative path>, files root:root 0600 (lib/displaced_config.sh: package scriptlets, maintenance autoheal, nftban health fix displaced). Created by that writer on first use. Root-only boundary: the directory only, never its contents."
   - path: /var/lib/nftban/state
     artifact_class: state
     pattern: "install_state"

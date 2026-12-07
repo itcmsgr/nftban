@@ -87,11 +87,12 @@ echo "=========================================================="
 
 OUT=$(run_firewall_section)
 
-# T1 — headline uses kernel total (18 = 10+5+2+1).
-if grep -qE 'Banned IPs\.+\s+18($|\s)' <<<"$OUT"; then
-    ok "T1 headline 'Banned IPs' = kernel total (18)"
+# T1 — headline uses kernel total (18 = 10+5+2+1). v1.240: the headline says what it
+# counts — "Ban entries" (set entries), no longer "Banned IPs".
+if grep -qE 'Ban entries\.+\s+18($|\s)' <<<"$OUT"; then
+    ok "T1 headline 'Ban entries' = kernel total (18)"
 else
-    no "T1 headline kernel total" "expected '18' on Banned IPs line; got: $(grep -E 'Banned IPs' <<<\"$OUT\" | head -2 | tr '\n' '|')"
+    no "T1 headline kernel total" "expected '18' on Ban entries line; got: $(grep -E 'Ban entries' <<<\"$OUT\" | head -2 | tr '\n' '|')"
 fi
 
 # T2 — automatic split (12 = 10 v4_auto + 2 v6_auto).
@@ -101,11 +102,12 @@ else
     no "T2 Automatic split" "expected 12; got: $(grep -i 'Automatic' <<<\"$OUT\" | head -1)"
 fi
 
-# T3 — manual split (6 = 5 v4_manual + 1 v6_manual).
-if grep -qE 'Manual.*\s6($|\s)' <<<"$OUT"; then
-    ok "T3 Manual split = 6"
+# T3 — local ban set split (6 = 5 v4_manual + 1 v6_manual). v1.240: the row is labelled
+# "Local ban set" (admin AND module bans), no longer "Manual (admin)".
+if grep -qE 'Local ban set.*\s6($|\s)' <<<"$OUT"; then
+    ok "T3 Local ban set split = 6"
 else
-    no "T3 Manual split" "expected 6; got: $(grep -i 'Manual' <<<\"$OUT\" | head -1)"
+    no "T3 Local ban set split" "expected 6; got: $(grep -i 'Local ban set' <<<\"$OUT\" | head -1)"
 fi
 
 # T4 — Total kernel line shows 18.

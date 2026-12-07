@@ -57,6 +57,10 @@ func subscriberBanLabel(source, dataSource string) (banSource, persistKey string
 	return banSource, persistKey
 }
 
+// escalationPromotionSource is the bans.log source of a promotion to permanent (repeat offender),
+// written by checkAndEscalate and by the IPC ban that nftban-core sends for its own escalation.
+const escalationPromotionSource = "persistent"
+
 // ipcBanLabels is the IPC ban handler's label switch (daemon_handlers_ban.go), unchanged.
 // classSource is what the handler derives the ban class from (as before); logSource is what bans.log
 // shows — identical except that a direct BotScan ban is logged as botscan.
@@ -73,6 +77,10 @@ func ipcBanLabels(source string) (classSource, logSource string) {
 		classSource = banlog.SourceFeeds
 	case strings.Contains(source, "suricata"):
 		classSource = banlog.SourceSuricata
+	case source == escalationPromotionSource:
+		// v1.240 (srv4 review F7): nftban-core's escalation to permanent; logged like the
+		// daemon's own promotion row (source persistent, class permanent by timeout 0).
+		classSource = escalationPromotionSource
 	}
 	logSource = classSource
 	if strings.Contains(source, "botscan") {

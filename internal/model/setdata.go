@@ -31,7 +31,7 @@ type SetData struct {
 	// Count is total number of IPs/CIDRs (IPv4 + IPv6)
 	Count int `json:"count"`
 
-	// Source identifies where data came from (e.g., "FIREHOL_ANONYMOUS", "CN")
+	// Source identifies where data came from (e.g., "SPAMHAUS_DROP", "CN")
 	Source string `json:"source"`
 }
 

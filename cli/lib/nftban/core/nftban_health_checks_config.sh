@@ -141,6 +141,24 @@ nftban_health_check_config() {
         done
     fi
 
+    # P12-E01 + OPEN-STALE-CONFFILE-ARTIFACT-SEMANTIC-REENTRY (v1.240): package-manager
+    # leftovers (.rpmsave/.rpmorig/.dpkg-old) are NEVER loaded (every loader globs *.conf).
+    # The shared check (lib/displaced_config.sh) reports each one; the repair paths (package
+    # scriptlets, maintenance autoheal, `nftban health fix displaced`) restore missing blacklist
+    # entries through `nftban ban` and archive the rest. Displaced whitelist entries are
+    # reported as needs-review and never restored automatically (owner 2026-12-06).
+    local _dp_lib="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/displaced_config.sh" _dp_line
+    # shellcheck source=/dev/null
+    if [[ -r "$_dp_lib" ]] && { declare -F nftban_displaced_config_check >/dev/null 2>&1 || source "$_dp_lib"; }; then
+        while IFS= read -r _dp_line; do
+            [[ -n "$_dp_line" ]] || continue
+            config_issues+=("Displaced file NOT loaded: ${_dp_line}")
+            if [[ $status -lt $HEALTH_WARNING ]]; then
+                status=$HEALTH_WARNING
+            fi
+        done < <(nftban_displaced_config_check report 2>/dev/null || true)
+    fi
+
     # Check system.conf (UID/GID configuration)
     local system_conf="${NFTBAN_DATA_DIR}/config/system.conf"
     if [[ ! -f "$system_conf" ]]; then

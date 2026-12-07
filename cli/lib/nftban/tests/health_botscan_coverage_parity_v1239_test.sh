@@ -104,7 +104,8 @@ readers(){
     HCHECK=$(NFTBAN_CONFIG_DIR="$sb/etc" NFTBAN_DATA_DIR="$sb/data" BOTSCAN_SPOOL_DIR="$sb/data/botscan/spool" \
              HS_TIMER=active hs_call _hs_check_botscan 2>&1)
     local _st; _st=$(cli "$sb" cli/cmd_status.sh "_status_section_protection false")
-    STATUS_ROW=$(grep -m1 'BotScan (HTTP Scan)' <<<"$_st" || true)
+    # v1.240 plain-status: BotScan is a block of rows; coverage is the "Scan coverage" row.
+    STATUS_ROW=$(sed -n '/^    Scan coverage\.\.\./p' <<<"$_st")
     LOGS=$(cli "$sb" cli/cmd_botscan.sh "_nftban_botscan_cmd_logs")
     LOGS_VERDICT=$(grep -m1 'Verdict:' <<<"$LOGS" || true)
 }
@@ -113,8 +114,8 @@ expect_covered(){ # <arm>
     local a="$1"
     [[ "${HCHECK%%|*}" == "0" ]] && ! has "$HCHECK" "COVERAGE DEGRADED" \
         && ok "$a nftban health: BotScan OK (covered)" || no "$a nftban health: expected OK (covered)" "$HCHECK"
-    [[ -n "$STATUS_ROW" ]] && ! has "$STATUS_ROW" "COVERAGE DEGRADED" \
-        && ok "$a nftban status: no COVERAGE DEGRADED" || no "$a nftban status: expected covered" "${STATUS_ROW:-<no BotScan row>}"
+    has "$STATUS_ROW" "Full —" \
+        && ok "$a nftban status: Scan coverage Full" || no "$a nftban status: expected covered" "${STATUS_ROW:-<no Scan coverage row>}"
     has "$LOGS_VERDICT" "Verdict: OK (served via collector spool)" \
         && ok "$a nftban botscan logs: OK (served via collector spool)" || no "$a nftban botscan logs: expected OK via spool" "${LOGS_VERDICT:-<no verdict>}"
 }
@@ -122,8 +123,8 @@ expect_degraded(){ # <arm>
     local a="$1"
     [[ "${HCHECK%%|*}" == "1" ]] && has "$HCHECK" "COVERAGE DEGRADED" \
         && ok "$a nftban health: COVERAGE DEGRADED (WARNING)" || no "$a nftban health: expected COVERAGE DEGRADED" "$HCHECK"
-    has "$STATUS_ROW" "COVERAGE DEGRADED" \
-        && ok "$a nftban status: COVERAGE DEGRADED" || no "$a nftban status: expected COVERAGE DEGRADED" "${STATUS_ROW:-<no BotScan row>}"
+    [[ -n "$STATUS_ROW" ]] && ! has "$STATUS_ROW" "Full —" \
+        && ok "$a nftban status: Scan coverage not Full" || no "$a nftban status: expected degraded coverage" "${STATUS_ROW:-<no Scan coverage row>}"
     has "$LOGS_VERDICT" "Verdict: DEGRADED" \
         && ok "$a nftban botscan logs: DEGRADED" || no "$a nftban botscan logs: expected DEGRADED" "${LOGS_VERDICT:-<no verdict>}"
 }

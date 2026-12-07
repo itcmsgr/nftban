@@ -1759,6 +1759,19 @@ _collect_config_divergence() {
         [[ $dpkg_count -eq 0 ]] && echo "  None found"
         echo ""
 
+        # P12-E01 + OPEN-STALE-CONFFILE-ARTIFACT-SEMANTIC-REENTRY (v1.240): displaced copies
+        # are NEVER loaded (every loader globs *.conf). Listed so the reader sees operator
+        # lists that are not enforced and an older-release nftables.conf.rpmsave.
+        echo "=== Displaced Files (.rpmsave/.rpmorig/.dpkg-old) - NOT loaded ==="
+        local displaced_count=0
+        while IFS= read -r -d '' f; do
+            echo "  FOUND: $f ($(stat -c '%y' "$f" 2>/dev/null || echo 'unknown date'))"
+            displaced_count=$((displaced_count + 1))
+        done < <(find "${NFTBAN_CONFIG_DIR:-/etc/nftban}" -type f \
+                      \( -name '*.rpmsave' -o -name '*.rpmorig' -o -name '*.dpkg-old' \) -print0 2>/dev/null)
+        [[ $displaced_count -eq 0 ]] && echo "  None found"
+        echo ""
+
         # Placeholder check in live config
         echo "=== Placeholder Check (nftables.conf) ==="
         if [[ -f /etc/nftban/nftables.conf ]]; then
@@ -2463,7 +2476,7 @@ OUTPUT:
     - recent-errors.txt   Recent errors from logs
     - ssh/                SSH port detection (sshd_config, ss, nft set)
     - conflicts/          Ghost tables, CSF, firewalld, iptables-nft backend
-    - config-divergence/  .rpmnew/.dpkg-dist files, placeholder detection
+    - config-divergence/  .rpmnew/.dpkg-dist + displaced .rpmsave/.rpmorig/.dpkg-old files, placeholder detection
     - feeds-mismatch/     Feed files on disk vs NFT set element counts
     - panel/              Control panel detection (DA, cPanel, Plesk, CSF)
     - boot-safety/        Placeholder scan, nft -c -f validation, include chain

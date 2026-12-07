@@ -164,6 +164,13 @@ const (
 	// PortscanCheckInterval is the default check interval.
 	PortscanCheckInterval = 60 * time.Second
 
+	// PortscanCycleTimeout bounds one Classic/Suricata detection cycle (the bash
+	// nftban_portscan_run). A cycle that runs longer is killed with its process group and
+	// recorded as the module's last error; the read position is committed only after a
+	// completed cycle, so the next cycle re-reads the batch. Measured worst case on a
+	// loaded host: 73 s.
+	PortscanCycleTimeout = 5 * time.Minute
+
 	// PortscanBanDuration is the default ban duration for scan sources.
 	PortscanBanDuration = 30 * time.Minute
 
@@ -250,6 +257,12 @@ const (
 const (
 	// OpQueueFlushInterval is the default flush interval for the operation queue.
 	OpQueueFlushInterval = 100 * time.Millisecond
+
+	// OpQueueStopDrainTimeout bounds how long OpQueue.Stop waits for the final drain
+	// (flushAllFinal) to apply the queued operations. It stays well under nftband's
+	// TimeoutStopSec=30s so the rest of the shutdown (SourceIndex save, cache flush)
+	// still runs before systemd sends SIGKILL.
+	OpQueueStopDrainTimeout = 10 * time.Second
 
 	// OpQueueInitialDelay is the initial backoff delay for retries.
 	OpQueueInitialDelay = 10 * time.Millisecond
