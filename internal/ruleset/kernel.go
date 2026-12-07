@@ -34,14 +34,8 @@ import (
 // A variable so tests can shorten it.
 var SetReadTimeout = 60 * time.Second
 
-// nftCommand runs nft with SetReadTimeout. The process is killed at the deadline; WaitDelay
-// stops Output from waiting on its pipes after that.
-func nftCommand(args ...string) (*exec.Cmd, context.Context, context.CancelFunc) {
-	ctx, cancel := context.WithTimeout(context.Background(), SetReadTimeout)
-	cmd := exec.CommandContext(ctx, "nft", args...) // #nosec G204 -- fixed binary, constant table/set/chain names
-	cmd.WaitDelay = 5 * time.Second
-	return cmd, ctx, cancel
-}
+// readWaitDelay stops Output from waiting on the pipes of an nft process killed at the deadline.
+const readWaitDelay = 5 * time.Second
 
 // NftSetReader reads sets with `nft -j list set <family> nftban <set>`. A set or table
 // that does not exist is an empty result, not an error.
@@ -53,8 +47,10 @@ func NftSetReader(family, set string) ([]Element, error) {
 // NftSetReaderPresent is NftSetReader that also says whether the set exists (an empty set
 // and an absent set are different answers for a caller that must prove enforcement).
 func NftSetReaderPresent(family, set string) ([]Element, bool, error) {
-	cmd, ctx, cancel := nftCommand("-j", "list", "set", family, "nftban", set)
+	ctx, cancel := context.WithTimeout(context.Background(), SetReadTimeout)
 	defer cancel()
+	cmd := exec.CommandContext(ctx, "nft", "-j", "list", "set", family, "nftban", set) // #nosec G204 -- fixed table, constant set names
+	cmd.WaitDelay = readWaitDelay
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -75,8 +71,10 @@ func NftSetReaderPresent(family, set string) ([]Element, bool, error) {
 // (`nft -j list chain <family> nftban <chain>`: rules only, no set elements are printed).
 // An absent chain or table is false, not an error.
 func NftChainDropsFromSet(family, chain, set string) (bool, error) {
-	cmd, ctx, cancel := nftCommand("-j", "list", "chain", family, "nftban", chain)
+	ctx, cancel := context.WithTimeout(context.Background(), SetReadTimeout)
 	defer cancel()
+	cmd := exec.CommandContext(ctx, "nft", "-j", "list", "chain", family, "nftban", chain) // #nosec G204 -- fixed table, constant chain/set names
+	cmd.WaitDelay = readWaitDelay
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
