@@ -48,7 +48,7 @@
 cli/lib/nftban/cli/cmd_connector.sh:133:generated-header timestamp $(date -Iseconds) in connector config comment
 cli/lib/nftban/cli/cmd_firewall_logs.sh:106:generated-header timestamp $(date -Iseconds) in firewall-logs config comment
 cli/lib/nftban/cli/cmd_firewall_logs.sh:134:generated-header timestamp $(date -Iseconds) in firewall-logs include comment
-cli/lib/nftban/cli/cmd_system.sh:167:generated-header timestamp $(date -Iseconds) in system file comment
+cli/lib/nftban/cli/cmd_system.sh:184:generated-header timestamp $(date -Iseconds) in system file comment
 cli/lib/nftban/cli/cmd_update.sh:2461:generated-header timestamp $(date) in update file comment
 cli/lib/nftban/cli/cmd_zabbix.sh:431:generated-header timestamp $(date) in zabbix agent config comment
 cli/lib/nftban/cli/cmd_zabbix.sh:438:generated-header timestamp $(date) in zabbix agent config comment

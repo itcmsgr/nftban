@@ -604,6 +604,14 @@ nftban_health_cmd_truth() {
     nftband_state=$(echo "$output" | jq -r '.service_state.nftband' 2>/dev/null)
     local consistency
     consistency=$(echo "$output" | jq -r '.consistency.kernel_vs_validator' 2>/dev/null)
+    # v1.240 (CLI audit 2026-12-06): the validator stops before the daemon check when it
+    # cannot read the kernel ruleset, so service_state.nftband is empty and the Daemon line
+    # was blank. Say it was not measured and why (the first critical finding).
+    if [[ -z "$nftband_state" || "$nftband_state" == "null" ]]; then
+        local _dm_cause
+        _dm_cause=$(echo "$output" | jq -r '[.findings[]? | select(.severity == "critical") | .message][0] // empty' 2>/dev/null) || _dm_cause=""
+        nftband_state="unavailable — not checked: ${_dm_cause:-the validator did not report the daemon state}"
+    fi
 
     echo ""
     echo "NFTBan Health — Four-Axis Truth Table"

@@ -1288,11 +1288,109 @@ main() {
         fi
         return 0
     }
+    # v1.240 (CLI audit 2026-12-06, BUG-CLI-HELP-NOT-INERT-RESIDUAL-AT-V1235-1): an OWNED
+    # verb used to receive every argument together with the help flag, and its parser
+    # decided. `enable all --help` ran `enable all`, `pro community enable --help` reached the
+    # telemetry prompt, `firewall whitelist-session remove --help` checked write authority.
+    # Now a help flag anywhere after an owned verb hands the module ONLY `<verb> --help`: no
+    # target, sub-verb or option reaches the module on a help request. The verb's own help
+    # (swept as root by cli_help_inertness_universal_test.sh) is what prints.
+    _nftban_owned_verb_help_requested() {
+        local module="$1"; shift
+        (( $# >= 2 )) || return 1
+        case "$1" in -*|help) return 1 ;; esac
+        local owned_var="_NFTBAN_HELP_OWNED_VERBS_${module//-/_}"
+        case " ${!owned_var:-} " in *" $1 "*) ;; *) return 1 ;; esac
+        local a
+        for a in "${@:2}"; do
+            case "$a" in
+                --) return 1 ;;
+                -h|--help) return 0 ;;
+            esac
+        done
+        return 1
+    }
+    # v1.240 (CLI audit 2026-12-06): `nftban <cmd> <verb> --help` printed the parent module's
+    # help verbatim for 324 of 360 subcommands. A STATE-CHANGING subcommand (registry
+    # `mutates: true`, inherited from the parent when the key is absent) now gets its own
+    # short help from commands.registry.yml: usage, what it changes, its arguments and
+    # options, an example (its own, else the parent's example for this path, else the
+    # path with its required arguments). Read-only and `conditional` subcommands keep the
+    # module help. Read-only itself:
+    # the bundled yq and jq read the registry; nothing else runs. Returns 1 (caller falls
+    # back to the module help) when the registry, yq or jq is missing or the path is not a
+    # state-changing registry subcommand.
+    _nftban_registry_verb_help() {
+        local top="$1"; shift
+        local reg="" yqb="" a
+        for a in "${NFTBAN_CONFIG_DIR:-/etc/nftban}/commands.registry.yml" \
+                 "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/../../../commands.registry.yml"; do
+            [[ -r "$a" ]] && { reg="$a"; break; }
+        done
+        [[ -n "$reg" ]] || return 1
+        yqb="${NFTBAN_YQ:-${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/yq}"
+        [[ -x "$yqb" ]] || yqb=$(command -v yq 2>/dev/null) || return 1
+        command -v jq >/dev/null 2>&1 || return 1
+        local -a words=()
+        for a in "$@"; do
+            case "$a" in --|-*|help) break ;; esac
+            words+=("$a")
+        done
+        (( ${#words[@]} >= 1 )) || return 1
+        local tree out
+        tree=$(NFTBAN_REG_TOP="$top" "$yqb" -o=json '.[strenv(NFTBAN_REG_TOP)] // null' "$reg" 2>/dev/null) || return 1
+        [[ -n "$tree" && "$tree" != null ]] || return 1
+        out=$(printf '%s' "$tree" | jq -r --arg top "$top" '
+            def obj: if type == "object" then . elif type == "string" then {description: .} else {} end;
+            def mut($d): if has("mutates") then (.mutates | tostring) else $d end;
+            def exs: (.examples // []) | if type == "array" then map(tostring) else [] end;
+            reduce $ARGS.positional[] as $w (
+                {node: obj, path: [$top], m: (obj | mut("false")), anc: (obj | exs), stop: false};
+                if .stop then .
+                elif ((.node.subcommands // {}) | type) == "object" and ((.node.subcommands // {}) | has($w))
+                then (.node.subcommands[$w] | obj) as $n | .m as $pm
+                     | {node: $n, path: (.path + [$w]), m: ($n | mut($pm)), anc: (.anc + ($n | exs)), stop: false}
+                else .stop = true end)
+            | select((.path | length) >= 2 and .m == "true")
+            | .node as $n | (.path | join(" ")) as $p
+            | ((($n.arguments // {}) | if type == "object" then to_entries | map(.value |= obj) else [] end)) as $args
+            | ((($n.options // {}) | if type == "object" then to_entries | map(.value |= obj) else [] end)) as $opts
+            | ($args | map(if (.value.required // false) == true then " <\(.key)>" else " [\(.key)]" end) | join("")) as $usage_args
+            | (if ($n | exs | length) > 0 then ($n | exs)
+               else [.anc[] | select(. == "nftban " + $p or startswith("nftban " + $p + " "))] end) as $ex
+            | [ (if ($n.syntax // "") != "" then "Usage: \($n.syntax)"
+                 else "Usage: nftban \($p)\($usage_args)\(if ($opts | length) > 0 then " [options]" else "" end)" end),
+                "",
+                "  \($n.description // "(no description in the registry)")",
+                "",
+                "Changes state: yes",
+                (if ($args | length) > 0 then "", "Arguments:",
+                    ($args[] | "  <\(.key)>  \(if (.value.required // false) == true then "required" else "optional" end)\(if ((.value.values // null) | type) == "array" then "; one of: \(.value.values | map(tostring) | join(", "))" else "" end)\(if (.value.description // "") != "" then " — \(.value.description)" else "" end)")
+                 else empty end),
+                (if ($opts | length) > 0 then "", "Options:",
+                    ($opts[] | "  \(if (.key | startswith("-")) then .key else "--" + .key end)  \(.value.description // "")\(if (.value.default // null) != null then " (default: \(.value.default | tostring))" else "" end)")
+                 else empty end),
+                "",
+                (if ($ex | length) > 0 then "Example:", ($ex[] | "  \(.)")
+                 elif ($n.syntax // "") == "" then "Example:", "  nftban \($p)\($args | map(select((.value.required // false) == true) | if ((.value.values // null) | type) == "array" then " " + (.value.values[0] | tostring) else " <\(.key)>" end) | join(""))"
+                 else empty end),
+                "",
+                "More: nftban \($top) --help" ] | .[]
+            ' --args "${words[@]}" 2>/dev/null) || return 1
+        [[ -n "$out" ]] || return 1
+        printf '%s\n' "$out"
+    }
     # Dispatch into nftban_cmd_<module>, routing a verb-level help request to
-    # the module's top-level help. The module must already be sourced.
+    # the verb's own help (owned verbs), the registry help of a state-changing
+    # subcommand, or the module's top-level help. The module must already be sourced.
     _nftban_dispatch_module() {
         local module="$1"; shift
+        if _nftban_owned_verb_help_requested "$module" "$@"; then
+            "nftban_cmd_${module}" "$1" --help
+            return $?
+        fi
         if _nftban_verb_help_requested "$module" "$@"; then
+            _nftban_registry_verb_help "${cmd:-${module//_/-}}" "$@" && return 0
             "nftban_cmd_${module}" --help
             return $?
         fi
@@ -1305,13 +1403,15 @@ main() {
         # v1.238: feeds is not in this list: `nftban feeds help` shows the module's full help
         # (it printed only this two-line stub); a verb-level help request still reaches the
         # module's help via _nftban_dispatch_module and never runs the verb.
-        search|export|suricata|install|uninstall|rebuild)
+        # v1.240 (BUG-CLI-MODULE-HELP-INCOMPLETE-AND-INCONSISTENT residual): search and suricata
+        # are not in this list: their modules parse the help token before anything else
+        # (cmd_search.sh nftban_cmd_search, cmd_suricata.sh nftban_cmd_suricata), so
+        # `nftban search --help` shows the full search help instead of a two-line stub.
+        export|install|uninstall|rebuild)
             if _v141_args_have_help_flag "$@"; then
                 echo "Usage: nftban $cmd [options]"
                 case "$cmd" in
-                    search)   echo "  Search IPs/ports across feeds, ban lists, whitelists." ;;
                     export)   echo "  Export stats snapshot. Alias for 'nftban stats export'." ;;
-                    suricata) echo "  Report Suricata integration state — dormant (status, help)." ;;
                     install|uninstall|rebuild)
                         echo "  Note: '$cmd' is handled by the distro package (DEB/RPM) and the"
                         echo "  systemd nftband service — not a CLI subcommand in this build."

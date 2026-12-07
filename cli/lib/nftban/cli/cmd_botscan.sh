@@ -81,9 +81,11 @@ COMMANDS:
     bots [category]     List bot patterns by category (--enabled|--disabled)
     blockbot <name>     Enable banning a bot (scanner/badbots/aibots/custom)
     allowbot <name>     Stop banning a bot (allow it)
-    stats               Show detection statistics (JSON-capable)
-    config              Show detection configuration
+    stats               Show detection statistics (--json)
+    config              Show detection configuration (--json)
     help                Show this help message
+
+    --json is accepted by stats and config only; other commands refuse it (exit 2).
 
 DESCRIPTION:
     BotScan is the HTTP Exploit Scanner: it identifies web shells, exploit
@@ -285,7 +287,6 @@ _nftban_botscan_stats_json() {
     local blocked_24h=0
     local blocked_total=0
     local config_file="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d/botscan/main.conf"
-    local patterns_dir="${NFTBAN_CONFIG_DIR:-/etc/nftban}/patterns.d/botscan"
     local log_file="${NFTBAN_LOG_DIR:-/var/log/nftban}/botscan.log"
 
     # Read from main.conf
@@ -298,16 +299,16 @@ _nftban_botscan_stats_json() {
     local mode_error=""
     _nftban_botscan_mode_view
 
-    # Count patterns (v1.234.0: shipped defaults under /usr/lib/nftban/data + operator files)
-    if [[ -d "$patterns_dir" || -d "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/data" ]]; then
-        for pattern_file in "${NFTBAN_LIB_DIR:-/usr/lib/nftban}"/data/botscan_*.patterns "$patterns_dir"/*.patterns; do
-            [[ -f "$pattern_file" ]] || continue
-            while IFS='|' read -r name _ _ _ _ _ is_enabled _; do
-                [[ -z "$name" || "$name" =~ ^# ]] && continue
-                patterns_total=$((patterns_total + 1))
-                [[ "$is_enabled" == "true" ]] && patterns_enabled=$((patterns_enabled + 1))
-            done < "$pattern_file"
-        done
+    # Count patterns: THE count `botscan status` prints (core nftban_botscan_pattern_counts,
+    # v1.240). The old per-line '|' split here ignored override.local and misread records
+    # whose pattern contains '|' (CLI audit 2026-12-06: stats 119/154 vs status 139/154).
+    if [[ -f "${NFTBAN_LIB_DIR}/core/nftban_botscan.sh" ]]; then
+        # shellcheck source=/dev/null
+        source "${NFTBAN_LIB_DIR}/core/nftban_botscan.sh" >/dev/null 2>&1 || true
+    fi
+    if declare -F nftban_botscan_pattern_counts >/dev/null 2>&1; then
+        local _pc_shipped _pc_oper
+        IFS=" " read -r patterns_enabled patterns_total _pc_shipped _pc_oper < <(nftban_botscan_pattern_counts 2>/dev/null) || true
     fi
 
     # Count bans from log
@@ -889,6 +890,20 @@ nftban_cmd_botscan() {
         [[ "$arg" == "--json" ]] && json_mode=true && break || true
     done
     shift || true
+
+    # v1.240 (CLI audit 2026-12-06): `botscan status --json` printed text with exit 0. Only
+    # stats and config have a JSON output; any other verb refuses --json (exit 2) instead of
+    # answering a JSON caller with text.
+    if [[ "$json_mode" == "true" ]]; then
+        case "$action" in
+            stats|config|help|--help|-h) ;;
+            *)
+                echo "ERROR: 'nftban botscan ${action}' has no JSON output." >&2
+                echo "JSON is available from: nftban botscan stats --json, nftban botscan config --json" >&2
+                return 2
+                ;;
+        esac
+    fi
 
     case "$action" in
         enable)

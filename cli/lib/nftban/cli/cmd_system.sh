@@ -51,6 +51,24 @@ if [[ -f "${NFTBAN_LIB_DIR}/lib/service_control.sh" ]]; then
     source "${NFTBAN_LIB_DIR}/lib/service_control.sh" || return 1
 fi
 
+# v1.240 (BUG-CLI-ENABLE-DISABLE-LOGIN-IS-NOOP): `nftban enable|disable login` delegates to
+# the login module, which this module never sourced, so both were no-ops that returned 0.
+# Loads cli/cmd_login.sh on demand; returns 1 (with the reason) when it cannot be loaded.
+_nftban_system_load_login() {
+    if ! declare -f nftban_login_cmd_enable >/dev/null 2>&1 || ! declare -f nftban_login_cmd_disable >/dev/null 2>&1; then
+        local _lf="${NFTBAN_LIB_DIR}/cli/cmd_login.sh"
+        if [[ -f "$_lf" ]]; then
+            # shellcheck source=/dev/null
+            source "$_lf" || true
+        fi
+    fi
+    if declare -f nftban_login_cmd_enable >/dev/null 2>&1 && declare -f nftban_login_cmd_disable >/dev/null 2>&1; then
+        return 0
+    fi
+    echo "ERROR: the login module could not be loaded (${NFTBAN_LIB_DIR}/cli/cmd_login.sh); nothing was changed" >&2
+    return 1
+}
+
 # =============================================================================
 # SYSTEM ENABLE - Check config and enable services
 # =============================================================================
@@ -99,11 +117,10 @@ nftban_system_enable() {
         login)
             echo "Enabling login monitoring..."
             # v1.52.0: Delegate to login module (runs inside nftband, not standalone service)
-            if declare -f nftban_login_cmd_enable &>/dev/null; then
-                nftban_login_cmd_enable "service"
-            else
-                echo "  Login module not loaded — run: nftban login enable"
-            fi
+            # v1.240 (BUG-CLI-ENABLE-DISABLE-LOGIN-IS-NOOP): this module never sourced the
+            # login module, so this printed a hint and returned 0 without doing anything.
+            _nftban_system_load_login || return 1
+            nftban_login_cmd_enable "service" || return $?
             ;;
         timers)
             echo "Enabling all NFTBan timers..."
@@ -304,11 +321,9 @@ nftban_system_disable() {
         login)
             echo "Disabling login monitoring..."
             # v1.52.0: Delegate to login module (runs inside nftband, not standalone service)
-            if declare -f nftban_login_cmd_disable &>/dev/null; then
-                nftban_login_cmd_disable "service"
-            else
-                echo "  Login module not loaded — run: nftban login disable"
-            fi
+            # v1.240 (BUG-CLI-ENABLE-DISABLE-LOGIN-IS-NOOP): load it; fail when nothing was done.
+            _nftban_system_load_login || return 1
+            nftban_login_cmd_disable "service" || return $?
             ;;
         timers)
             echo "Disabling all NFTBan timers..."
