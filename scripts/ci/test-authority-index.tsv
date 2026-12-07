@@ -11,6 +11,7 @@ autoheal_idempotent_pass_v1240_test	cli/lib/nftban/tests/autoheal_idempotent_pas
 b1_text_ux_v1872_test	cli/lib/nftban/tests/b1_text_ux_v1872_test.sh	cli	test	banner	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 b1b_banner_compact_v1873_test	cli/lib/nftban/tests/b1b_banner_compact_v1873_test.sh	cli	test	banner	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 b2_badbot_aibot_v188_test	cli/lib/nftban/tests/b2_badbot_aibot_v188_test.sh	botscan	test	botscan	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+backup_ownership_sweep_v1240_test	cli/lib/nftban/tests/backup_ownership_sweep_v1240_test.sh	packaging	test	install-update-package	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 banlog_rotation_window_v1240_test	cli/lib/nftban/tests/banlog_rotation_window_v1240_test.sh	metrics	test	banlog-rotation	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 banner_nobanner_v153_test	cli/lib/nftban/tests/banner_nobanner_v153_test.sh	cli	test	banner	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 binary_metadata_gate_v1229_6_test	cli/lib/nftban/tests/binary_metadata_gate_v1229_6_test.sh	cross-cutting	test	core	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
