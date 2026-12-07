@@ -327,9 +327,10 @@ _botguard_set_contains_ip() {
     local -
     set -f
     local -a elems=()
-    local IFS=','
-    # shellcheck disable=SC2206  # deliberate split on IFS=',' with set -f
-    elems=($body)
+    # The set dump puts elements one per line; fold newlines to spaces, then split on commas.
+    # IFS is set only for this read (no global IFS change).
+    body="${body//$'\n'/ }"
+    IFS=',' read -r -a elems <<< "$body"
     local elem field
     for elem in "${elems[@]+"${elems[@]}"}"; do
         # Trim leading whitespace (elements are rendered indented, one per line).

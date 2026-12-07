@@ -462,7 +462,7 @@ check_ip_or_port() {
             verdict="default policy"
             matched_rule="not in any ban set"
             local _ck_list
-            _ck_list=$(IFS=','; echo "${_ck_ban_sets[*]}")
+            _ck_list=$(printf '%s,' "${_ck_ban_sets[@]}"); _ck_list="${_ck_list%,}"
             processing_path+=("  ⊘ Not in any ban set (read: whitelist_${set_suffix},${_ck_list})")
             processing_path+=("  → New connections to service ports (tcp_ports_in/udp_ports_in) are accepted; other ports fall to the default drop policy")
         fi
