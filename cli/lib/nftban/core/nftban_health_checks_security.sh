@@ -1158,12 +1158,22 @@ nftban_health_check_set_sizes() {
 # state and no check reported anything. v1.228.6 converts the meters to
 # explicit named dynamic sets; this check makes their occupancy observable:
 #   >=95% fill  CRITICAL  (saturation: NEW sources take the fallthrough verdict)
+#               WARNING   for a FAIL_OPEN limiter (below): coverage reduced,
+#                         traffic not affected (v1.240,
+#                         BUG-HEALTH-LIMITER-CAPACITY-IGNORES-FAIL-OPEN-POLICY-SAYS-FALLTHROUGH)
 #   >=80% fill  WARNING   (near-capacity)
 #   dynamic set with NO timeout  WARNING  (unbounded legacy limiter — the
 #   runtime did not converge to the bounded v1.228.6 definitions; a rebuild
 #   recreates them)
 # Measurement: `nft -j` ONLY (text parsing measured false zeros on 5/9 hosts).
 # One JSON dump per family — never a per-set enumeration loop.
+
+# The limiters whose at-capacity policy is FAIL_OPEN_VISIBLE in
+# scripts/ci/data/nft-limiter-capacity-policy.tsv (that manifest is not shipped;
+# health_limiter_fail_open_policy_v1240_test keeps this list equal to its
+# FAIL_OPEN rows). At capacity their rule does not match and traffic continues,
+# so "fallthrough verdict" would be wrong.
+_NFTBAN_LIMITER_FAIL_OPEN="syn_prefix_meter_v6 ddos_prefix_syn ddos_prefix_syn6 http_bot_meter http_bot_meter6 connlimit_ssh_v4 connlimit_ssh_v6 connlimit_http_v4 connlimit_http_v6 connlimit_mail_v4 connlimit_mail_v6 connlimit_dns_v4 connlimit_dns_v6 ddos_syn_rate ddos_syn_rate6 ddos_syn_offenders ddos_syn_offenders6"
 
 nftban_health_check_limiter_capacity() {
     local status=$HEALTH_OK
@@ -1199,6 +1209,7 @@ nftban_health_check_limiter_capacity() {
         done < <(printf '%s' "$_dump" | python3 -c '
 import json, sys
 family = sys.argv[1]
+fail_open = set(sys.argv[2].split()) if len(sys.argv) > 2 else set()
 try:
     doc = json.load(sys.stdin)
     objects = doc["nftables"]
@@ -1232,12 +1243,17 @@ for obj in objects:
         continue
     if size:
         pct = count * 100 // size
-        if pct >= 95:
+        if pct >= 95 and name in fail_open:
+            # FAIL_OPEN_VISIBLE (scripts/ci/data/nft-limiter-capacity-policy.tsv):
+            # at capacity the rule does not match and traffic continues.
+            print(f"WARNING: {family} {name} at {count}/{size} ({pct}%) — coverage reduced — "
+                  f"new sources are not recorded until entries expire; traffic is not affected")
+        elif pct >= 95:
             print(f"CRITICAL: {family} {name} at {count}/{size} ({pct}%) — SATURATED: "
                   f"new sources take the fallthrough verdict until entries expire")
         elif pct >= 80:
             print(f"WARNING: {family} {name} at {count}/{size} ({pct}%) — near capacity")
-' "$family" 2>/dev/null)
+' "$family" "$_NFTBAN_LIMITER_FAIL_OPEN" 2>/dev/null)
     done
 
     if [[ ${#limiter_issues[@]} -gt 0 ]]; then
