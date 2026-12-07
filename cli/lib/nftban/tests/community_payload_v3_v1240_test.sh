@@ -20,7 +20,7 @@
 # meta:inventory.network=""
 # meta:inventory.privileges=""
 # meta:ta.id="community_payload_v3_v1240_test"
-# meta:ta.owner="pro"
+# meta:ta.owner="comms"
 # meta:ta.module="community"
 # meta:ta.execution_class="CI_HERMETIC_SHELL"
 # meta:ta.gate="ci-bash"
