@@ -143,6 +143,7 @@ comms_redact_debug_p_retire1_test	cli/lib/nftban/tests/comms_redact_debug_p_reti
 comms_redact_failloud_p_retire2_test	cli/lib/nftban/tests/comms_redact_failloud_p_retire2_test.sh	security	test	redaction	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	300		
 comms_redact_p2a_noleak_test	cli/lib/nftban/tests/comms_redact_p2a_noleak_test.sh	security	test	redaction	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 comms_redact_p2b1_test	cli/lib/nftban/tests/comms_redact_p2b1_test.sh	security	test	redaction	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+community_payload_v3_v1240_test	cli/lib/nftban/tests/community_payload_v3_v1240_test.sh	pro	test	community	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 community_submit_anonymous_v1238_test	cli/lib/nftban/tests/community_submit_anonymous_v1238_test.sh	core	test	community	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 community_trial_v3_test	cli/lib/nftban/tests/community_trial_v3_test.sh	comms	test	community-trial	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 conf_local_group_botscan_v1239_1_test	cli/lib/nftban/tests/conf_local_group_botscan_v1239_1_test.sh	botscan	test	botscan-action-mode	ROOT_LAB	lab-manual	false	true	false	false	false	false			

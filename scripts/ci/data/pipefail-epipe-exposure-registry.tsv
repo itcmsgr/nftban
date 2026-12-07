@@ -525,8 +525,6 @@ product	cli/lib/nftban/lib/nftban_pro.sh	5122cade0f0ed50c	1	head	B	n/a	UNVERIFIE
 product	cli/lib/nftban/lib/nftban_pro.sh	5f16bb557390d8e4	1	head	E	n/a	UNVERIFIED	fn=nftban_pro_collect_inventory; needs a producer-size probe on a representative host
 product	cli/lib/nftban/lib/nftban_pro.sh	8349f812ca942705	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/lib/nftban_pro.sh	97a4e1fdfcceda15	1	head	B	n/a	UNVERIFIED	-
-product	cli/lib/nftban/lib/nftban_pro.sh	f9c7b7d9b6c2bbaf	1	grep-q	B	n/a	UNVERIFIED	-
-product	cli/lib/nftban/lib/nftban_pro.sh	fe235982ed12874e	1	head	E	n/a	UNVERIFIED	fn=nftban_community_build_payload_v3; needs a producer-size probe on a representative host
 product	cli/lib/nftban/lib/nftban_report_data.sh	26d14608191b323e	1	head	E	n/a	UNVERIFIED	fn=nftban_report_top_ips; needs a producer-size probe on a representative host
 product	cli/lib/nftban/lib/nftban_report_data.sh	3c75d5d1a5fa44f7	1	head	E	n/a	UNVERIFIED	fn=_nftban_mac_posture; needs a producer-size probe on a representative host
 product	cli/lib/nftban/lib/nftban_report_data.sh	420bc7069fb46c25	1	grep-q	B	n/a	UNVERIFIED	-

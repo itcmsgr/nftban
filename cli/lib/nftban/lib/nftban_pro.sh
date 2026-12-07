@@ -1063,7 +1063,7 @@ nftban_community_build_payload_v3() {
     case "$_rbl_rc" in 0) rbl_en="true" ;; 1) rbl_en="false" ;; *) rbl_en="unknown" ;; esac
     # rblmon = rbl enabled + the rbl monitor timer present (observe-only); unknown when RBL is.
     case "$rbl_en" in
-        true)  rblmon_en=$( systemctl list-unit-files 2>/dev/null | grep -q nftban-rbl-check.timer && echo true || echo false ) ;;
+        true)  [[ "$(systemctl list-unit-files 2>/dev/null)" == *nftban-rbl-check.timer* ]] && rblmon_en=true || rblmon_en=false ;;
         false) rblmon_en=false ;;
         *)     rblmon_en=unknown ;;
     esac
