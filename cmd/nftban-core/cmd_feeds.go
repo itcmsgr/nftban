@@ -1240,7 +1240,7 @@ func (e *errFeedTooLarge) Error() string {
 	return fmt.Sprintf("the list has more than %d entries (reading stopped there)", e.allowed)
 }
 
-// parseIPsFromReader is parseIPsFromFeed over a stream: it keeps the first
+// parseIPsFromReader extracts valid IPv4/IPv6 addresses and CIDRs from a feed stream: it keeps the first
 // providerListDateHeaderLines lines for providerListDate and stops with errFeedTooLarge as soon
 // as more than maxEntries entries were parsed (maxEntries < 0 = no limit).
 func parseIPsFromReader(r io.Reader, maxEntries int) ([]string, string, error) {
@@ -1308,10 +1308,4 @@ func parseFeedLine(raw string) (string, bool) {
 		return line, true
 	}
 	return "", false
-}
-
-// parseIPsFromFeed extracts valid IPv4/IPv6 addresses and CIDRs from feed content
-func parseIPsFromFeed(content string) []string {
-	ips, _, _ := parseIPsFromReader(strings.NewReader(content), -1)
-	return ips
 }
