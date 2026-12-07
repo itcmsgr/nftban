@@ -68,7 +68,8 @@ case "$1" in -r) echo "6.8.0-48-generic" ;; -m) echo "x86_64" ;; *) echo Linux ;
 EOF
 printf '#!/bin/sh\necho 2\n' > "$W/bin/nproc"
 printf '#!/bin/sh\nexit 0\n' > "$W/bin/dpkg"
-printf '#!/bin/sh\nexit 1\n' > "$W/bin/nft"
+# nft: a running host's table list from $NFTBAN_FIX_CASE/nft.tables; no file = the read fails
+printf '#!/bin/sh\n[ -f "$NFTBAN_FIX_CASE/nft.tables" ] || exit 1\ncat "$NFTBAN_FIX_CASE/nft.tables"\n' > "$W/bin/nft"
 cat > "$W/bin/systemctl" <<'EOF'
 #!/bin/bash
 v=""; u=""
@@ -98,6 +99,7 @@ case_tree() {
     echo '{}' > "$C/cache/metrics/stats.json"
     echo "nftban-rbl-check.timer enabled" > "$C/systemctl.list-unit-files.none"
     echo active > "$C/systemctl.is-active.nftband"
+    printf 'table ip nftban\ntable ip6 nftban\n' > "$C/nft.tables"
     validator "$VJSON_OK"
 }
 validator() {
@@ -125,8 +127,9 @@ emit() {
 
 # F1 normal host: every agreed field has a measured value
 case_tree F1; emit F1_normal_host
-# F2 agreed fields unknown: no validator result, metrics not determinable, RBL config absent
-case_tree F2; validator none; rm -f "$C/cache/metrics/stats.json" "$C/etc/conf.d/rbl/main.conf"
+# F2 agreed fields unknown: no validator result, metrics not determinable, RBL config absent,
+#    nft table list not readable
+case_tree F2; validator none; rm -f "$C/cache/metrics/stats.json" "$C/etc/conf.d/rbl/main.conf" "$C/nft.tables"
 emit F2_agreed_fields_unknown
 # F3 counts 0: validator IDLE (no OK/WARN/DEGRADED/FATAL status keys), no failed units, empty watchlist
 case_tree F3; validator "$(jq -c '.status = "idle"' <<< "$VJSON_OK")"; printf '# watchlist\n' > "$C/etc/conf.d/rbl/watchlist.conf"

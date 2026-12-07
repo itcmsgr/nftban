@@ -911,6 +911,9 @@ _nftban_v3_module_state() {
 #            axis for this module, so an enabled module is enabled_ok as for rbl/botguard before).
 # Echoes the same MODULE_STATE values: installed_disabled|enabled_ok|enabled_warn|
 #       enabled_degraded|enabled_fatal|unknown
+# LEAD DECISION 2026-12-07 (portal fixture review C): for a module with NO validator health axis
+# (botscan, rbl, rblmon, tunnel, watchdog) "enabled_ok" means "enabled, no fault signal
+# measured"; it is not a measured health verdict. Documented in COMMUNITY_STATS_CHECK_v1240.md.
 _nftban_v3_module_state2() {
     case "$1" in
         0) ;;
@@ -1010,6 +1013,9 @@ nftban_community_build_payload_v3() {
     [[ -z "$install_id" ]] && install_id="unset"
 
     # --- health summary from the validator (kernel-truth), no values ---
+    # (D, portal fixture review) ok/warn/degraded/fatal_count stay 0 when there is no validator
+    # result (overall UNKNOWN); the portal shows counts as Unavailable when overall is UNKNOWN.
+    # They count .status keys in the validator JSON (C8): a trend, not a module count.
     local vjson vstatus vschema ok_c=0 warn_c=0 deg_c=0 fatal_c=0 validate_age=unknown
     # v1.240 C3: last_validate_age_bucket = the age of the validator result these health fields
     # come from: a result produced now is "<1h"; when the validator cannot run here, the result
@@ -1045,7 +1051,15 @@ nftban_community_build_payload_v3() {
     case "$vstatus" in PROTECTED|IDLE|CONVERGING|OK) overall=OK ;; DEGRADED) overall=DEGRADED ;; DOWN|FATAL) overall=FATAL ;; WARN*) overall=WARN ;; *) overall=UNKNOWN ;; esac
     local daemon_active=unknown nft_present=unknown failed_units=0
     systemctl is-active nftband >/dev/null 2>&1 && daemon_active=true || { systemctl list-unit-files 2>/dev/null | grep -q nftband && daemon_active=false; }
-    if command -v nft >/dev/null 2>&1; then nft list tables 2>/dev/null | grep -q 'table .* nftban' && nft_present=true || nft_present=false; fi
+    # v1.240 (portal fixture review A): "false" only when `nft list tables` SUCCEEDED and lists no
+    # nftban table; a failed read (no privilege, sandbox, nft missing) is "unknown". The timer's
+    # unit (nftban-community-stats.service) runs as root with AF_NETLINK, so it can read tables.
+    if command -v nft >/dev/null 2>&1; then
+        local _nt
+        if _nt=$(nft list tables 2>/dev/null); then
+            grep -qE '^table [a-z0-9]+ nftban$' <<< "$_nt" && nft_present=true || nft_present=false
+        fi
+    fi
     failed_units=$(systemctl --failed --no-legend 2>/dev/null | grep -c nftban 2>/dev/null); failed_units=${failed_units//[^0-9]/}; failed_units=${failed_units:-0}
 
     # --- config-flag helpers (read enable state only; never send values) ---
@@ -1068,9 +1082,13 @@ nftban_community_build_payload_v3() {
         *)     rblmon_en=unknown ;;
     esac
     # v1.240 C2: measured from the watchlist ENTRY COUNT only (data rows "IP|..."; no address is
-    # read into the payload): true = 0 entries, false = 1+, unknown = the file cannot be read.
+    # read into the payload): true = 0 entries, false = 1+. "unknown" when the file cannot be read
+    # AND whenever RBL or the RBL monitor is off or unknown (agreed values: the watchlist only
+    # means something while the monitor runs; portal fixture review B).
     local wl_empty=unknown _wl="${NFTBAN_RBL_WATCHLIST_FILE:-${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d/rbl/watchlist.conf}" _wn
-    if [[ ! -e "$_wl" ]]; then
+    if [[ "$rbl_en" != true || "$rblmon_en" != true ]]; then
+        wl_empty=unknown
+    elif [[ ! -e "$_wl" ]]; then
         wl_empty=true
     elif [[ -r "$_wl" ]]; then
         _wn=$(awk '!/^[[:space:]]*#/ && /\|/ { n++ } END { print n + 0 }' "$_wl" 2>/dev/null)

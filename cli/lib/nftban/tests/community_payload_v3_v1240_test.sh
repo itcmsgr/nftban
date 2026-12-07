@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-07"
-# meta:description="COMMUNITY_STATS_CHECK_v1240 C1-C7 (owner GO 2026-12-07). Runs the REAL nftban_community_build_payload_v3 with a temp config tree, a stub nftban-validate, a stub validate-unit result file and PATH stubs (systemctl, nft, date, dpkg), and asserts per row: C1 ddos/portscan/loginmon/feeds/botscan/communication/watchdog come from their own enable switch + own validator health, never the overall status (a disabled DDoS on an OK host is installed_disabled; a module with structural missing is enabled_fatal while the host is OK); C2 rblmon_watchlist_empty from the entry count only (no address in the payload); C3 last_validate_age_bucket <1h / 1-6h / >7d / unknown; C4 metrics_available true / false / unknown; C6 modules.tunnel = the DNS tunnel switch, not the alert transport; C7 botguard/geoban through the shared module rule (.local override wins); rbl_enabled / rblmon_enabled normalised true / false / unknown; every value is inside the agreed sets. No network, no daemon, reserved documentation IPs."
+# meta:description="COMMUNITY_STATS_CHECK_v1240 C1-C7 (owner GO 2026-12-07) + portal fixture review A/B (nft_table_present unknown on a failed read; watchlist_empty unknown while RBL/monitor is off or unknown). Runs the REAL nftban_community_build_payload_v3 with a temp config tree, a stub nftban-validate, a stub validate-unit result file and PATH stubs (systemctl, nft, date, dpkg), and asserts per row: C1 ddos/portscan/loginmon/feeds/botscan/communication/watchdog come from their own enable switch + own validator health, never the overall status (a disabled DDoS on an OK host is installed_disabled; a module with structural missing is enabled_fatal while the host is OK); C2 rblmon_watchlist_empty from the entry count only (no address in the payload); C3 last_validate_age_bucket <1h / 1-6h / >7d / unknown; C4 metrics_available true / false / unknown; C6 modules.tunnel = the DNS tunnel switch, not the alert transport; C7 botguard/geoban through the shared module rule (.local override wins); rbl_enabled / rblmon_enabled normalised true / false / unknown; every value is inside the agreed sets. No network, no daemon, reserved documentation IPs."
 #
 # meta:inventory.files="community_payload_v3_v1240_test.sh"
 # meta:inventory.binaries="bash,jq"
@@ -168,4 +168,23 @@ rm -f "$C/etc/conf.d/rbl/main.conf"
 build; agreed rbl
 [[ "$(f .rbl.rbl_enabled)|$(f .rbl.rblmon_enabled)" == "unknown|unknown" ]] || fail "rbl config absent -> unknown|unknown, got $(f .rbl.rbl_enabled)|$(f .rbl.rblmon_enabled)"
 pass "rbl_enabled/rblmon_enabled normalised true/false/unknown; C2 watchlist_empty from the entry count, no entry in the payload"
+# --- A: nft_table_present "false" only after a successful read --------------------------------
+fresh nft
+build; [[ "$(f .health.nft_table_present)" == unknown ]] || fail "A: nft list tables failed -> unknown, got $(f .health.nft_table_present)"
+printf '#!/bin/sh\necho "table inet filter"\n' > "$C/bin/nft"
+build; [[ "$(f .health.nft_table_present)" == false ]] || fail "A: read OK, no nftban table -> false, got $(f .health.nft_table_present)"
+printf '#!/bin/sh\nprintf "table inet filter\\ntable ip nftban\\ntable ip6 nftban\\n"\n' > "$C/bin/nft"
+build; [[ "$(f .health.nft_table_present)" == true ]] || fail "A: nftban table listed -> true, got $(f .health.nft_table_present)"
+pass "A: nft_table_present unknown (read failed) / false (read, none) / true"
+
+# --- B: watchlist_empty unknown whenever RBL or the RBL monitor is off/unknown -----------------
+fresh wlb
+printf '# watchlist\n' > "$C/etc/conf.d/rbl/watchlist.conf"
+sed -i 's/^NFTBAN_RBL_ENABLED=.*/NFTBAN_RBL_ENABLED="false"/' "$C/etc/conf.d/rbl/main.conf"
+build; [[ "$(f .rbl.rblmon_watchlist_empty)" == unknown ]] || fail "B: RBL off -> unknown, got $(f .rbl.rblmon_watchlist_empty)"
+sed -i 's/^NFTBAN_RBL_ENABLED=.*/NFTBAN_RBL_ENABLED="true"/' "$C/etc/conf.d/rbl/main.conf"
+build; [[ "$(f .rbl.rblmon_enabled)|$(f .rbl.rblmon_watchlist_empty)" == "false|unknown" ]] || fail "B: RBL on, monitor timer absent -> false|unknown, got $(f .rbl.rblmon_enabled)|$(f .rbl.rblmon_watchlist_empty)"
+rm -f "$C/etc/conf.d/rbl/main.conf"
+build; [[ "$(f .rbl.rblmon_watchlist_empty)" == unknown ]] || fail "B: RBL unknown -> unknown"
+pass "B: rblmon_watchlist_empty unknown when RBL or the monitor is off/unknown"
 echo "ALL PASS"
