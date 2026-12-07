@@ -728,10 +728,36 @@ if [ ! -f /usr/share/selinux/devel/Makefile ]; then
     echo "[NFTBan build] FATAL: selinux-policy-devel is required to compile nftban.pp" >&2
     exit 1
 fi
-( cd install/selinux && make -f /usr/share/selinux/devel/Makefile nftban.pp ) || {
+# v1.240 (SEL-EL10-1-POLICY-PP-VERSION-24-NOT-LOADABLE): checkmodule writes the NEWEST
+# module format its libsepol knows. The el10 build image (libsepol 3.11) wrote version 24,
+# which Rocky 10.1 (libsepol 3.9, range 4-23) refuses: the module never loaded, nftband ran
+# as init_t and could not exec nft. Pin the module format to 20 (MOD_POLICYDB_VERSION_GLBLUB,
+# libsepol >= 3.0): accepted by every EL9 (9.0 libsepol 3.3) and EL10 release; the module
+# uses nothing newer. The devel Makefile's own CHECKMODULE (with its -M for MLS/MCS) is
+# kept and only -c is added. The result is checked below; a different version is FATAL.
+NFTBAN_SELINUX_MODULE_VERSION=20
+_nftban_cm=\$(cd install/selinux && make -s -f /usr/share/selinux/devel/Makefile -pn nftban.pp 2>/dev/null | sed -n 's/^CHECKMODULE := //p' | sed -n '1p')
+if [ -z "\$_nftban_cm" ]; then
+    echo "[NFTBan build] FATAL: could not read CHECKMODULE from the selinux devel Makefile" >&2
+    exit 1
+fi
+( cd install/selinux && make -f /usr/share/selinux/devel/Makefile CHECKMODULE="\$_nftban_cm -c \$NFTBAN_SELINUX_MODULE_VERSION" nftban.pp ) || {
     echo "[NFTBan build] FATAL: SELinux policy nftban.pp failed to compile" >&2
     exit 1
 }
+_nftban_modtmp=\$(mktemp -d)
+semodule_unpackage install/selinux/nftban.pp "\$_nftban_modtmp/nftban.mod" "\$_nftban_modtmp/nftban.fc" || {
+    echo "[NFTBan build] FATAL: semodule_unpackage could not read nftban.pp" >&2
+    exit 1
+}
+# .mod layout: u32 magic, u32 len (15), "SE Linux Module", u32 module format version
+_nftban_modver=\$(od -An -tu4 -j 23 -N 4 "\$_nftban_modtmp/nftban.mod" | tr -d ' ')
+rm -rf "\$_nftban_modtmp"
+if [ "\$_nftban_modver" != "\$NFTBAN_SELINUX_MODULE_VERSION" ]; then
+    echo "[NFTBan build] FATAL: nftban.pp module format version is '\$_nftban_modver', expected \$NFTBAN_SELINUX_MODULE_VERSION" >&2
+    exit 1
+fi
+echo "[NFTBan build] nftban.pp module format version \$_nftban_modver (pinned for EL9.0+ and EL10.0+ libsepol)"
 install -D -m 0644 install/selinux/nftban.pp %{buildroot}/usr/share/nftban/selinux/nftban.pp || {
     echo "[NFTBan build] FATAL: compiled nftban.pp could not be staged into the package" >&2
     exit 1
@@ -1266,7 +1292,8 @@ if command -v semodule >/dev/null 2>&1 && selinuxenabled 2>/dev/null; then
     # version), compile on this host when selinux-policy-devel is present (in a temp dir, never in
     # the package directory); if it still is not loaded, SAY SO. A silent failure here left nftband
     # without its domain and BotGuard unapplied on EL10 (FAILED_REBUILD), with nothing on screen.
-    if [ -f "\$_nftban_sel/nftban.pp" ] && semodule -i "\$_nftban_sel/nftban.pp" 2>/dev/null; then
+    _nftban_sel_err=""
+    if [ -f "\$_nftban_sel/nftban.pp" ] && _nftban_sel_err=\$(semodule -i "\$_nftban_sel/nftban.pp" 2>&1); then
         _nftban_sel_ok=yes
     elif [ -f /usr/share/selinux/devel/Makefile ]; then
         _nftban_selw=\$(mktemp -d /var/tmp/nftban-selinux.XXXXXX 2>/dev/null) || _nftban_selw=""
@@ -1280,11 +1307,13 @@ if command -v semodule >/dev/null 2>&1 && selinuxenabled 2>/dev/null; then
         unset _nftban_selw
     fi
     if [ "\$_nftban_sel_ok" != yes ]; then
-        echo "[NFTBan WARNING] The NFTBan SELinux policy module was NOT loaded (semodule -i failed)." >&2
+        # v1.240: name the cause (e.g. "policydb module version 24 does not match my version range 4-23").
+        _nftban_sel_why=\$(echo "\$_nftban_sel_err" | sed -n '/does not match\|Failed to resolve\|rror/p' | sed -n '1p')
+        echo "[NFTBan WARNING] The NFTBan SELinux policy module was NOT loaded (semodule -i failed\${_nftban_sel_why:+: \$_nftban_sel_why})." >&2
         echo "[NFTBan WARNING] nftband then runs without its SELinux domain and firewall rebuilds may fail." >&2
         echo "[NFTBan WARNING] Fix: install selinux-policy-devel, then reinstall nftban-core (it compiles the module for this host)." >&2
     fi
-    unset _nftban_sel_ok
+    unset _nftban_sel_ok _nftban_sel_err _nftban_sel_why
     restorecon -R /usr/sbin/nftban /usr/lib/nftban/bin /etc/nftban /var/lib/nftban /var/log/nftban /run/nftban /run/nftban-writers /var/cache/nftban 2>/dev/null || true
     unset _nftban_sel
 fi
