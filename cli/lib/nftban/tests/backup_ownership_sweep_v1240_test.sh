@@ -52,9 +52,9 @@ for c in chown chmod; do
     chmod +x "$W/bin/$c"
 done
 check_log() { # check_log <label>
-    local L="$W/log" bad
-    bad=$(grep -E ' (nftban:nftban|0640) .*/(backup|update-backups)/' "$L" 2>/dev/null)
-    [[ -z "$bad" ]] && ok "$1: nothing under backup/ or update-backups/ swept to nftban:nftban / 0640" || no "$1: backup files swept" "$(head -n 3 <<<"$bad")"
+    local L="$W/log" bad own="${2:-nftban}"
+    bad=$(grep -E " ($own:$own|0640) .*/(backup|update-backups)/" "$L" 2>/dev/null)
+    [[ -z "$bad" ]] && ok "$1: nothing under backup/ or update-backups/ swept to $own:$own / 0640" || no "$1: backup files swept" "$(head -n 3 <<<"$bad")"
     local f miss=""
     for f in backup/conflicts_fix_20261207_195028_takeover/files/etc/ufw/ufw.conf backup/conflicts_fix_20261207_195028_takeover/RESTORE backup/ruleset_manual_20261207.nft update-backups/nftban-1.239.2.tar.gz; do
         # chown: logged, or not needed (the file is already root:root, e.g. a run as root: the
@@ -63,12 +63,12 @@ check_log() { # check_log <label>
             && grep -qF "chmod 0600 $V/$f" "$L" || miss+=" $f"
     done
     [[ -z "$miss" ]] && ok "$1: every backup/update-backups file -> root:root 0600" || no "$1: not restored to root:root 0600:" "$miss"
-    # chown/chmod: logged, or not needed (the enforce sweep only touches files that differ; a CI
-    # runner may already create the file 0640 or own it as nftban)
+    # the ordinary file is created by this test (owned by the test user, never by $own), so the
+    # sweep must chown it; chmod: logged, or not needed (already 0640 under a 027 umask)
     local cf="$V/geoip/country.txt"
-    if { grep -qF "chown nftban:nftban $cf" "$L" || [[ "$(stat -c '%U:%G' "$cf")" == nftban:nftban ]]; } \
+    if grep -qF "chown $own:$own $cf" "$L" \
        && { grep -qF "chmod 0640 $cf" "$L" || [[ "$(stat -c '%a' "$cf")" == 640 ]]; }; then
-        ok "$1: an ordinary state file is still nftban:nftban 0640"
+        ok "$1: an ordinary state file is still swept to $own:$own 0640"
     else
         no "$1: ordinary state file not swept" "$(grep -F "$cf" "$L" | tr '\n' '|') mode=$(stat -c '%U:%G %a' "$cf")"
     fi
@@ -85,13 +85,29 @@ else
 fi
 
 echo "=== P. perms_enforce_var_files (nftban permissions enforce) ==="
+# The sweep filters with `find -user nftban -group nftban`. On a host without that account (a CI
+# runner) find refuses the predicate ("not the name of a known user") and the chown step never
+# runs, which proves nothing. There the account name is replaced, in the function text only, by an
+# account that exists and does not own the test files (daemon), so the same predicates run.
+ACCT=nftban
+if ! getent passwd nftban >/dev/null 2>&1 || ! getent group nftban >/dev/null 2>&1; then
+    ACCT=daemon
+    if ! getent passwd daemon >/dev/null 2>&1 || ! getent group daemon >/dev/null 2>&1; then
+        echo "NOT_EXECUTED: neither the nftban nor the daemon account exists (precondition, not a verdict)"; exit 2
+    fi
+    echo "  - no nftban account on this host: the sweep's account is replaced by '$ACCT' for this arm"
+fi
 mk_tree; rm -f "$W/log"
-PATH="$W/bin:$PATH" PERMS_VAR="$V" PERMS_LIB="$W/nolib" bash -c '
+PATH="$W/bin:$PATH" PERMS_VAR="$V" PERMS_LIB="$W/nolib" ACCT="$ACCT" bash -c '
     perms_say(){ :; }; perms_warn(){ :; }; perms_log_audit(){ :; }
     perms_run(){ "$@"; }
-    eval "$(awk "/^perms_enforce_var_files\\(\\)/{f=1} f{print} f&&/^\\}/{exit}" "$1")"
+    fn=$(awk "/^perms_enforce_var_files\\(\\)/{f=1} f{print} f&&/^\\}/{exit}" "$1")
+    if [[ "$ACCT" != nftban ]]; then
+        fn=${fn//nftban:nftban/$ACCT:$ACCT}; fn=${fn//-user nftban/-user $ACCT}; fn=${fn//-group nftban/-group $ACCT}
+    fi
+    eval "$fn"
     perms_enforce_var_files' _ "$LIBDIR/core/nftban_permissions.sh"
-check_log P
+check_log P "$ACCT"
 
 echo "=== S. conflicts --fix backup writer: verified before anything is disabled ==="
 mkdir -p "$W/sw/backup"
