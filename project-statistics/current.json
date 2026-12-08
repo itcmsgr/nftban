@@ -1,6 +1,6 @@
 {
-  "snapshot_at": "2026-12-07T13:13:34Z",
-  "snapshot_date": "2026-12-07",
+  "snapshot_at": "2026-12-08T14:18:20Z",
+  "snapshot_date": "2026-12-08",
   "disclosure": "GitHub Release asset download requests and repository traffic counters. These INCLUDE NFTBan-operated infrastructure: an ~11-host fleet (dns1-4, srv1-4, monitor, lab2, lab4) self-updates by downloading DEB/RPM assets from GitHub Releases, and package-native validation downloads official assets too. GitHub exposes aggregate counts only, with no downloader identity or IP, so NFTBan-owned traffic cannot be identified or removed and historical counts are NOT retroactively adjusted. Do not read raw package downloads or clones as purely external adoption, or as unique users, installations, active systems, mirrors, CI jobs, or fleet size. Unique visitors are substantially less fleet-contaminated (automated hosts do not browse the repository web UI); non-release-day package-download deltas are the cleanest external-interest signal. A typical release-day internal baseline is approximately 11 fleet hosts plus validation downloads -- this is an ESTIMATE and is never subtracted from the reported counts. Future mirror routing of fleet updates can reduce this contamination prospectively (see OPEN_FLEET_UPDATE_MIRROR_SOURCE_SCOPE).",
   "fleet_contamination": {
     "raw_counts_include_nftban_infrastructure": true,
@@ -28,21 +28,21 @@
     "historical_counts_retroactively_adjusted": false,
     "fabricated_fleet_excluded_metric": false
   },
-  "package_downloads": 12465,
+  "package_downloads": 12491,
   "package_delta": 26,
-  "deb_downloads": 8639,
-  "rpm_downloads": 3826,
+  "deb_downloads": 8662,
+  "rpm_downloads": 3829,
   "standalone_binary_downloads": 2082,
-  "metadata_downloads": 6301,
-  "all_release_asset_downloads": 21676,
+  "metadata_downloads": 6302,
+  "all_release_asset_downloads": 21703,
   "per_platform": {
     "Ubuntu 22.04": 1502,
-    "Ubuntu 24.04": 3652,
+    "Ubuntu 24.04": 3675,
     "Ubuntu 26.04": 601,
     "Debian 12": 1522,
     "Debian 13": 1362,
-    "EL9": 1937,
-    "EL10": 1780,
+    "EL9": 1939,
+    "EL10": 1781,
     "Fedora 42": 54,
     "Fedora 43": 55
   },
@@ -50,13 +50,78 @@
   "assets_scanned": 7040,
   "stars": 9,
   "forks": 2,
-  "open_issues": 23,
+  "open_issues": 8,
   "rolling_14d": {
-    "clones": 35618,
-    "unique_cloners": 814,
-    "views": 129,
+    "clones": 34296,
+    "unique_cloners": 870,
+    "views": 123,
     "unique_visitors": 43
   },
   "traffic_auth": "PASS",
-  "reconciles": true
+  "reconciles": true,
+  "rolling_derived": {
+    "rolling_7d_views": 40,
+    "rolling_7d_visitor_days": 31,
+    "rolling_7d_clones": 21862,
+    "rolling_7d_cloner_days": 784,
+    "rolling_7d_views_per_visitor_day": 1.29,
+    "rolling_7d_days_observed": 7,
+    "rolling_7d_population_state": "KNOWN",
+    "rolling_7d_population_observed": 7,
+    "rolling_7d_population_expected": 7,
+    "rolling_14d_views": 123,
+    "rolling_14d_visitor_days": 57,
+    "rolling_14d_clones": 34296,
+    "rolling_14d_cloner_days": 1218,
+    "rolling_14d_views_per_visitor_day": 2.16,
+    "rolling_14d_days_observed": 14,
+    "rolling_14d_population_state": "KNOWN",
+    "rolling_14d_population_observed": 14,
+    "rolling_14d_population_expected": 14,
+    "rolling_45d_views": 720,
+    "rolling_45d_visitor_days": 564,
+    "rolling_45d_clones": 48440,
+    "rolling_45d_cloner_days": 1971,
+    "rolling_45d_views_per_visitor_day": 1.28,
+    "rolling_45d_days_observed": 45,
+    "rolling_45d_population_state": "KNOWN",
+    "rolling_45d_population_observed": 45,
+    "rolling_45d_population_expected": 45
+  },
+  "ci_workflow_runs_14d": 2500,
+  "clones_per_workflow_run": 13.72,
+  "external_referrer_views_14d": 6,
+  "referrers_14d": [
+    {
+      "referrer": "github.com",
+      "views": 18,
+      "uniques": 8
+    },
+    {
+      "referrer": "nftban.com",
+      "views": 5,
+      "uniques": 3
+    },
+    {
+      "referrer": "Google",
+      "views": 1,
+      "uniques": 1
+    }
+  ],
+  "metric_semantics": {
+    "_": "How far each number may be pushed. Consumers MUST NOT promote a metric to a stronger class than listed here.",
+    "views": "KNOWN \u2014 page/repo views for the window.",
+    "daily_unique_visitors": "KNOWN \u2014 GitHub-deduplicated for that DAY only.",
+    "rolling_14d_unique_visitors": "KNOWN \u2014 GitHub-deduplicated within the current 14-day window only.",
+    "rolling_Nd_visitor_days": "DERIVED \u2014 a SUM OF DAILY UNIQUES. This is VISITOR-DAYS, not distinct people. One person returning on five days contributes five.",
+    "distinct_visitors_over_any_period_longer_than_the_api_window": "NOT_MEASURABLE \u2014 the traffic API exposes a rolling window and no downloader or visitor identity, so cross-window deduplication is impossible. Never state a 45-day distinct-visitor count.",
+    "views_per_daily_unique": "DERIVED \u2014 engagement-depth ratio. At ~30 reported uniques per week a few repeat readers move it materially; a multi-week move is NOT a demonstrated trend without a variance check against daily noise.",
+    "clones": "KNOWN_BUT_CI_CONTAMINATED \u2014 dominated by our own workflow checkouts (observed ~2-7 clones per run). See clones_per_workflow_run.",
+    "unique_cloners": "KNOWN_BUT_AUTOMATION_CONTAMINATED \u2014 mirrors, scrapers and CI runners each register.",
+    "package_downloads": "KNOWN \u2014 .deb/.rpm asset downloads only.",
+    "all_release_asset_downloads": "KNOWN \u2014 includes SHA256SUMS, SBOM, manifests and standalone binaries. ALWAYS label which of the two is quoted; they differ materially.",
+    "rolling_Nd_population_state": "KNOWN | BOOTSTRAP_INCOMPLETE | SHORT | UNKNOWN. Derived from the raw rows against the calendar, not from a counter. SHORT and UNKNOWN are FATAL; BOOTSTRAP_INCOMPLETE is a named legitimate state carrying its count, never a tolerance band.",
+    "installations": "NOT_MEASURABLE \u2014 a download is not an install.",
+    "users": "NOT_MEASURABLE \u2014 no identity is exposed at any layer."
+  }
 }
