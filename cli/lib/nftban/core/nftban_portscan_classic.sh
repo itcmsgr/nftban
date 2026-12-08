@@ -55,6 +55,17 @@ source "${NFTBAN_LIB_DIR}/lib/nftban_banlog_history.sh" 2>/dev/null || true
 # read, never to silence.
 # shellcheck source=/dev/null
 source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_http_logs.sh" 2>/dev/null || true
+# v1.240 (missing-lib-loads sweep): nftban_portscan_classic_process_logs consults the
+# trusted-monitoring-flow filter (core/nftban_portscan_trusted_flow.sh). Only the module
+# loader in nftban_portscan.sh loaded it; maintenance step 7 sources THIS file alone, so
+# on that ingest path the filter never ran and declared trusted flows emitted events.
+# Load it here when it is not already defined. Absent file: the existing type -t guard
+# in process_logs keeps the previous behaviour (no suppression).
+if ! declare -F nftban_portscan_trusted_flow_suppress >/dev/null 2>&1 \
+   && [[ -f "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_portscan_trusted_flow.sh" ]]; then
+    # shellcheck source=/usr/lib/nftban/core/nftban_portscan_trusted_flow.sh
+    source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_portscan_trusted_flow.sh" 2>/dev/null || true
+fi
 
 # v1.229.13 Lane 2B-1a: bounded non-whitespace predicate.
 # Loaded soft, matching this file's existing tolerance for an absent lib file

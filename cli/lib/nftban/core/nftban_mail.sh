@@ -1468,5 +1468,11 @@ nftban_mail_spool_status() {
 
 # Module loaded notification (only in debug mode)
 if [[ "${NFTBAN_DEBUG_MODE:-false}" == "true" ]]; then
-    nftban_module_loaded "nftban_mail" "1.0.0" "Mail Module" "core" "bash,sendmail,nft"
+    # v1.240 (missing-lib-loads sweep): nftban_module_loaded lives in core/nftban_output.sh,
+    # which nftban-service-alert and cron/maintenance.sh do not load. Unguarded, the call
+    # returned 127 at the end of this file and, under the service-alert's set -e, ended the
+    # alert before the mail was sent. Same guard as the report_* module footers.
+    if type -t nftban_module_loaded >/dev/null 2>&1; then
+        nftban_module_loaded "nftban_mail" "1.0.0" "Mail Module" "core" "bash,sendmail,nft"
+    fi
 fi
