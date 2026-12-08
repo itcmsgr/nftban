@@ -11,6 +11,198 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [v1.240.0] - 2026-12-09 — Maintenance release: DDoS penalty ladder and ICMP limiter take effect, feeds catalogue and size limit, EL10 SELinux module loads, plain-words status
+
+v1.240.0 is a maintenance and bug-fix release. It contains the v1.239.3 installer fix (the same fix landed on main as #1636 and #1639). Upgrade from v1.239.2 or v1.239.3, or from v1.238.4. As of v1.240.0, the behaviour below applies. No configuration key is added. Timed bans stay timed and permanent bans stay permanent.
+
+### Upgrade notes
+
+- **Shipped configuration files changed (DEB conffiles; RPM `%config(noreplace)`).** If you edited one of these files, apt asks whether to keep your copy and dnf writes the new one as `.rpmnew`. These are the only shipped configuration files that differ from v1.239.2; each change is deliberate:
+  - `install/config/feeds.conf` → `/etc/nftban/feeds.conf`: the `FEED_ABUSECH_SSL_*`, `FEED_FIREHOL_PROXIES_*` and `FEED_FIREHOL_ANONYMOUS_*` blocks are removed and a comment takes their place; the Feodo size text is "few IPs"; the AbuseIPDB comment states the free plan as 10 blacklist requests per day per account (#1633, #1663).
+  - `etc/nftban/conf.d/rbl/rbls.conf`: `dnsbl.sorbs.net`, `dul.dnsbl.sorbs.net` and `db.wpbl.info` are removed; the header explains LEGACY and REGISTRY mode (#1644).
+  - `etc/nftban/conf.d/rbl/registry.conf`: the same three zones are removed (#1644).
+  - `etc/nftban/conf.d/watchdog.conf`: comment only. The metrics file is not collected by node_exporter (#1645).
+  - `etc/nftban/conf.d/zabbix.conf`: comment only. The `NFTBAN_ZABBIX_SECONDARY_*` keys are stored but not read; metrics go only to `NFTBAN_ZABBIX_SERVER` (#1645).
+- **Three feeds are removed from the catalogue** (#1663). Owner decision 2026-12-06:
+  - `ABUSECH_SSL`: retired by its provider on 2025-01-03; the list it returns is empty.
+  - `FIREHOL_PROXIES` and `FIREHOL_ANONYMOUS`: about 3.0 million entries each. On every host profile measured, their set never reached the kernel.
+  - A selection kept in `nftban.conf.local` is ignored: nothing is downloaded or loaded. `nftban feeds status` lists it under "removed from catalogue in v1.240". The old snapshot is not loaded and not deleted; `nftban feeds disable <FEED>` clears the selection and the snapshot. `nftban feeds enable` refuses the three names. The 18 keys are marked `deprecated` in the config schema.
+- **`/run/nftban-writers` changes from 0700 root:root to 2710 root:nftban** (#1645). The `nftban` group may open known names but cannot list, create, rename or delete. The convergence generation and the module plan records become 0640 root:nftban; the four root locks are created 0600 root:root by tmpfiles. This lets `nftban-health.service` (User=nftban) read the plan records. The shipped `tmpfiles.d/nftban.conf` changes accordingly.
+- **SELinux module `nftban` 1.2.10** (EL only; #1643, #1672). The package compiles the module at policy module format 20, so stock Rocky 9.x and 10.x load it without `selinux-policy-devel`. The module now also reads Dovecot's settings and its dedicated log (read-only) and may connect to systemd's userdb socket.
+- **DDoS classic: four new sets** in the `nftban` tables (#1662): `ddos_syn_rate` and `ddos_syn_offenders` (ip), `ddos_syn_rate6` and `ddos_syn_offenders6` (ip6). Size 65535, 5-minute timeout.
+
+### Behaviour changes operators must know
+
+- **`nftban health conflicts --fix` now disables the competing firewalls it detects** (#1652, owner-approved 2026-12-06). Before v1.240.0 it reported the conflict but disabled nothing (a word-split error).
+  - It stops and disables fail2ban, ufw, firewalld and csf, and an `iptables`, `ip6tables` or `netfilter-persistent` unit that is **active**. iptables-nft rules alone (Docker, panel NAT) never trigger it.
+  - Before anything is disabled, it writes a backup to `/var/lib/nftban/backup/conflicts_fix_<UTC>_<pid>/`: `iptables-save` / `ip6tables-save` output (all tables), each firewall's rule and config files, and the unit states.
+  - With a container runtime active (docker, containerd or podman), an iptables unit is disabled but not stopped and nothing is flushed; the output says how to finish (reboot, or stop and restart the runtime). nat and mangle tables are never flushed.
+  - The confirmation prompt and `--yes` work as before.
+- **Install: an installed but inactive ufw or firewalld no longer aborts the install** (#1671).
+  - On Ubuntu, `ufw.service` is active after every boot even when ufw is off. The installer now treats ufw as active only when `/etc/ufw/ufw.conf` does not say `ENABLED=no`.
+  - An installed but inactive ufw or firewalld is backed up to `/var/lib/nftban/backup/conflicts_fix_<UTC>_install`, then disabled and masked. If the backup fails, nothing is changed and the failure is reported. The install summary names the unit and the backup.
+  - An **active** ufw or firewalld still stops the install (`FAILED_AUTHORITY_ABORT`) unless `NFTBAN_TAKEOVER=1` is set. With takeover, the rules and configuration are backed up first; if the backup fails, nothing is stopped and the run ends `FAILED_TAKEOVER`.
+  - Proven on Ubuntu 24.04 VMs (evidence_install_ufw): inactive ufw → install COMMITTED, ufw masked, still COMMITTED after reboot.
+- **Install takeover: the backup is verified before any firewall is stopped, and the operator chooses** (#1674, #1675, owner decision 2026-12-07).
+  - Before anything is stopped, disabled or masked, the backup must verify: `MANIFEST`, `RESTORE` and `SHA256SUMS` present, checksums match, the directory is 0700 and every entry is owned by root, and no file is writable by others (or by group nftban). If it does not verify, the run stops and nothing is changed. The same check applies to `nftban health conflicts --fix`.
+  - **UFW-only host:** `NFTBAN_TAKEOVER=1` (or `--takeover`) now writes the backup and prints an access-change preview, one line per port and family (for example "TCP/80 — access change on IPv4 and IPv6. UFW drops today; with the NFTBan policy the port will accept."), and a plan id. UFW stays active and nothing is stopped. Rules that cannot be mapped exactly (interface, source or destination restriction, port range or list, application profile) are listed as "Requires review". To apply the NFTBan policy, run again with `NFTBAN_TAKEOVER=apply NFTBAN_TAKEOVER_CONFIRM=<plan id>`; a wrong or missing id stops with nothing changed. The id changes when the UFW rules or the NFTBan policy change.
+  - **Host with an active container runtime** (`docker.service`, `containerd.service`, `podman.service` or `podman.socket`): the takeover writes the verified backup and then stops before the existing firewall is disabled, printing "With the current forwarding policy, containers may lose their published ports and outbound connectivity." No unit is changed.
+  - Hosts with other firewalls (firewalld, CSF, `iptables.service`) and no container runtime behave as before.
+  - Proven on Ubuntu 24.04 VMs (evidence_install_ufw/takeover_choice): with UFW allowing 22 and denying 80, `NFTBAN_TAKEOVER=1` left port 80 blocked on IPv4 and IPv6 and UFW active; the preview listed TCP/80 and TCP/443; a wrong plan id stopped with nothing changed.
+- **ICMP echo-request is rate-limited when DDoS protection is on** (#1666, owner GO 2026-12-07).
+  - Before, the base ruleset accepted echo-request before the DDoS jump, so the DDoS ICMP/ICMPv6 limiter never saw a ping (lab: `ping -f` 3000/3000 answered, limiter counter 0).
+  - Echo-request is now accepted after the DDoS jump. The established/related accept no longer accepts echo-request either: a continuous ping keeps one ICMP id and is ESTABLISHED after the first reply.
+  - ICMP errors (destination-unreachable, time-exceeded, parameter-problem, packet-too-big), echo-reply and IPv6 neighbour discovery are still accepted early and are not limited.
+  - With DDoS on and the defaults (`DDOS_CLASSIC_ICMP_RATE` 10/s, burst 20, ICMPv6 the same), a continuous flood from one address got about 316 of 3000 replies (burst plus rate over 30 s) and the drop counter rose by 2684, IPv4 and IPv6. A second address kept 5/5. Path MTU errors from the flooding address were accepted.
+  - With DDoS off, ping is answered as before.
+  - Proven on Rocky 9.7 Enforcing and Ubuntu 24.04 VMs, and on Rocky 10.1 Enforcing with the module built on the host (evidence_icmp).
+- **The DDoS penalty ladder now penalises SYN flood sources** (#1662).
+  - Since v1.67.1 the maintenance scan read a meter (`ddos_syn_flood`) that nothing creates, so no source was ever penalised, and maintenance logged "OK". nftband also refused the ladder sets.
+  - The first rule of `ddos_penalty` now records only sources whose new-SYN rate is over `DDOS_CLASSIC_SYN_RATE` / `_BURST` (defaults 100/s, burst 200, unchanged) into `ddos_syn_offenders[6]`. The scan promotes them along the existing ladder (`ddos_limit_10s` → `ddos_limit_5m` → `ddos_drop_5m` → `ddos_ban_1h`). No rate, threshold or timeout changed.
+  - A scan that cannot work says so: maintenance logs WARN, `nftban ddos status` prints `penalty ladder: NOT WORKING — <cause>`, `nftban health` has a `ddos_penalty_ladder` check.
+  - Proven on a Rocky 9 Enforcing VM (evidence_ddos_ladder): a ~400 SYN/s source reached `ddos_ban_1h` after 12 scans (v4 and v6); a normal client was never added. The same flood on v1.239.2 left every set empty.
+- **AbuseIPDB: the blacklist request adapts to the plan of the key** (#1594, owner decision 2026-11-28).
+  - The plan is read from the provider's `X-RateLimit-Limit` header. The blacklist request then asks for the smaller of the configured limit and the plan's maximum; on the Standard, Webmaster and Supporter plans it also asks for confidence 100.
+  - When the plan is not known yet, the configured values are sent unchanged. The configuration file is never written.
+  - `nftban feeds status` shows three new lines for AbuseIPDB: `Plan`, `Lookup quota` and `Effective request`.
+- **New: `nftban feeds abuseipdb check <ip> [--json] [--max-age-days N]`** (#1594). It sends one `GET /api/v2/check` for one public IPv4 or IPv6 address and prints the provider's score, report count, `lastReportedAt` and the query window.
+  - Information only: it never bans, unbans or whitelists, and writes no kernel state.
+  - The target is checked before the key is read; ranges, zoned and non-public addresses are refused and nothing is sent.
+  - The key is read from the existing key file and sent only in the `Key` header, never in the URL or the output. Redirects are not followed; a 429 is not retried and the output gives the next allowed time.
+  - Each call counts against the account's daily check limit.
+  - Nothing is reported to AbuseIPDB: reporting is not part of v1.240.
+  - Checked on a lab host with a real key: one request, rc 0, the key absent from the output.
+- **`nftban status` uses plain words and new labels** (#1654, #1659). `--json` keeps its keys (one key added: `counts.kernel_campaign`).
+  - `Ban entries ... N set entries (a prefix or range counts once)` replaces "Banned IPs". The campaign set is counted and listed as `Campaign /24s` when it exists.
+  - `Firewall ... PROTECTED — rules loaded, nftband active`; `Installed version ... CONSISTENT — package and installed files match (X)`; `Last install/upgrade Completed successfully · <date> UTC`; `Local ban set ... N — admin and module bans`; `BotGuard ... OFF — live HTTP request protection is disabled`.
+  - BotScan shows `ON · Alerts only · Timer active` and separate rows. Alert mode never shows ban wording. The BotScan counters moved to `nftban botscan status` ("Totals").
+  - `Automatic (feeds) N entries · M addresses`; the 24-hour ban and unban counts use a real 24-hour window.
+
+### Fixed
+
+#### Firewall, DDoS and PortScan
+- **`nftban ddos stats` showed "Packets Dropped: 0"** while the rate-limit rules had counted drops. It read the first counter of the chain. It now sums the drop rules of both families (#1662).
+- **Health reported "fallthrough" for limiter sets that fail open by policy** (#1662).
+- **`portscan disable` left the detection chain and its input jump** in place. Disable now removes both (#1661).
+- **`portscan` help offered `PORTSCAN_AUTO_BAN="false"` as monitoring mode**, a key no detection path reads; the address was still banned. Help documents the keys the detector reads and `PORTSCAN_CLASSIC_ACTION=alert` as monitoring mode; `portscan config` lists unread keys under `not_applied`. No conffile changed (#1661).
+- **PortScan stored IPv6 sources in expanded form**, so `nftban search` and the whitelist.d compare missed them. Sources are now stored in RFC 5952 form (#1661).
+- **The PortScan cycle had no time limit**; a hung cycle stopped detection with no visible failure. It now runs in its own process group with a 5-minute bound (#1655).
+- **`nftban flush feeds` removed nothing** when a feed had more than one entry of a family: the element list was newline-joined under the CLI's IFS and nft rejected it. The list is now comma-joined (#1657).
+- **The firewall statistics section never showed the blacklist counters.** It now reads the named counter `input_blacklist_drop` per family (#1652).
+- **The `restorecon` run by the firewall rebuild's publish step inherited the nft operations lock** (the cause of a lock seen during RPM upgrades); it now runs without it (#1636).
+
+#### Bans, search and check
+- **Escalated permanent bans had no `bans.log` row**, so `nftban search` showed "Banned: unknown". nftband now writes one `BANNED` row (source `persistent`, class `permanent`) after the kernel accepts a new persistent offender; the CLI escalation path uses the same source (#1655).
+- **Bans with a timeout over 900 s were labelled `escalated`**, including first PortScan and BotScan bans. `escalated` now requires the producer to say so (LoginMon repeat offenders); other timed bans are `temp` (#1655).
+- **Escalation, PortScan's last-ban gate and the exporter's window counters stopped at `bans.log` rotation.** They now read the rotated copies (numbered or dated, plain or `.gz`) that can hold the window, each event once. The all-time exporter counters keep their meaning: the live `bans.log` since the last rotation (#1650).
+- **`nftban search` missed bans in dated or compressed rotated logs** (`bans.log-YYYYMMDD[.gz]`). It now reads them (#1648).
+- **`nftban search` printed `NOT BANNED` when it could not read the kernel sets.** It now prints `Current ban status: unavailable — <cause>` and exits 3 (#1658).
+- **`nftban check` did not look at `blacklist_manual_*` or the campaign set**, so a permanent manual or LoginMon ban read "No match". It now checks every ban-bearing set, names the set and the time left, and prints the `nftban unban` command (#1658).
+- **`nftban unban` with nftband stopped said "not currently banned"** while the element stayed in the kernel. It now reads the kernel sets directly and exits non-zero with `daemon unavailable — <ip> is still banned` (#1658).
+- **Bans queued when nftband stopped could be lost.** `OpQueue.Stop` now waits for the final drain, bounded at 10 s (#1655).
+- **The search not-found wording matched the found wording** (#1633).
+
+#### Feeds
+- **An oversize feed selection could empty the IPv6 set and still report "Applied".** The selected feeds together now have a limit: the smaller of 500,000 entries and the host's resource-profile cap (75,000 / 100,000 / 150,000 by RAM tier). It is a constant, not a configuration key. Above it, the feed update is refused for both families and the previous IPv4 and IPv6 sets stay. This covers `feeds enable` and the unattended timer. The refusal reads "Feed update refused. Previous IPv4 and IPv6 feed sets remain active." with the selected count, the limit and the largest feed (#1664, #1669). Proven on a Rocky 9.7 SELinux-enforcing VM (small tier, 75,000 limit): the refusal kept the IPv4 and IPv6 sets, and timer growth over the limit was refused (evidence_feeds_guard/vm_f2-fs-r9).
+- **A set read during sync could hang.** `nft -j list set` / `list chain` are bounded at 60 s; a timeout leaves the set unchanged and is recorded (#1664).
+- **A partial sync printed "Applied".** The full-sync record is OK only when the feed sets were applied; `feeds status` prints `feed part REFUSED` or `PARTIAL: feed sets NOT applied`, and enable/disable return non-zero (#1664).
+- **The shell `feeds update` path (used only when nftban-core is absent) always returned 0.** It returns 1 when feeds were not loaded (#1652).
+- **`feeds status` shows the provider's list date** ("Provider list date") for plain lists that carry one, such as Feodo (#1647).
+
+#### Login monitoring (LoginMon) and mail
+- **One wrong Dovecot password scored twice** (PAM line and summary line). Dovecot's summary `auth failed, N attempts` now scores 15 × min(N, 3); the PAM line scores 0 while the summary can be read (#1635).
+- **When Dovecot's settings cannot be read**, the PAM line scores 15 per failure until the first Dovecot summary with verified journald provenance arrives; from then on the summary scores and each failure counts once (#1646).
+- **Dovecot writing only to its own `log_path` file was not read.** nftband now follows that file (#1635); under SELinux Enforcing the module grants read-only access to Dovecot's settings and log (#1643).
+- **`nftban login status` said a mail service was detected when it was only installed.** It now says whether the service is running, where nftband reads its failures, and prints a Problem line only where failures go somewhere nftband does not read. A Sendmail line appears when Sendmail itself runs (status only; SMTP AUTH is not monitored). The mail scan reruns every minute (#1635, #1646).
+- Proven on Rocky 9.9 and 10.3 Enforcing VMs with real Dovecot (evidence_mail_lane, evidence_mail2, evidence_mail3).
+- **The log file reader (DirectAdmin, Exim and Dovecot log files) repeated an unfinished last line on every poll** (#1678). A line without its newline yet is now held and delivered once, when the newline arrives.
+- **The same reader did not notice a log truncated and refilled past its read position** (copytruncate rotation with a large refill); it kept reading from the old offset, mid-line. It now compares the bytes before its position and rereads the file from the start when they changed.
+- **`nftban login stats` showed a Successful count read from a retired log.** It now says "Not recorded by NFTBan"; JSON gives `null` with a reason (#1668).
+- **`nftban enable login` and `disable login` did nothing** and returned 0. They now reach the login module (#1658).
+- **The installer's login enable step timed out (exit -1) during upgrades.** The timeout is 180 s, and no restart happens when nftband already reports the wanted state (#1636).
+
+#### Status, health and validation
+- **`nftban status` counted all of `bans.log` as "events in 24 h"** (a date compared with an epoch). It uses a real 24-hour window and writes no cache file (#1659).
+- **`nftban status --json` reported `login_monitor.enabled=false` while the text said ACTIVE.** Both now use nftband's rule (#1659).
+- **The feed row showed set entries as IP counts; `feed_ips` was always 0.** Addresses are now counted from the sets (#1659).
+- **`nftban-health.service` reported VAL-CONS-002 / DEGRADED while root `nftban health` did not**: the service account could not read the plan records (#1645, see Upgrade notes). Proven on an Ubuntu 22.04 VM upgraded from v1.238.4 (evidence_valcons).
+- **The health service could not read the BotScan handoff file** (root 0600). It is now 0644 (counters only) (#1642).
+- **The BotScan backlog check read the cursor as 0** and flagged GROWING on a few KB (#1642).
+- **BotScan's first scan could run before the collector**; status now says when the collector has not run yet (#1661).
+- **`botscan status` and `botscan stats` counted patterns differently** (119/154 vs 139/154); both share one count. Verbs other than stats/config refuse `--json` with exit 2 (#1658).
+- **`nftban health` printed a blank Daemon line and "ok" consistency when the kernel ruleset could not be read.** It now says unavailable / unknown (#1658).
+- **The validator read the LoginMon alert key instead of `LOGIN_ENABLED`**, and a switched-off module's empty helper chains made status DEGRADED (#1636).
+- **GeoBan health followed the GeoIP database instead of the country files** (#1641).
+- **Setup, menu and enable-all called health repairs that repaired nothing.** They now call the commands that repair (#1641).
+- **Install validation now fails, with the cause and the fix command, when SELinux is Enforcing and nftband has no SELinux domain** (new installer assertion `selinux_domain`, #1672).
+
+#### Install, upgrade, packaging and SELinux
+- **On stock Rocky 10.1 every install ended DEGRADED.** The shipped module was format 24; 10.1 accepts 4–23, so nftband ran as `init_t` and could not run `nft`. The module is now built at format 20 and the build checks it. The published v1.239.3 fails the same way on 10.1 (#1672).
+- **A GeoIP refresh that failed before the module loaded made the upgrade DEGRADED.** The package scriptlet now reruns it once after the module load. The upgrade from v1.239.3 on stock Rocky 10.1 ends COMMITTED without `--revalidate` (#1672).
+- **nftband logged userdb connect denials on Rocky 10.1** (#1672).
+- Proven on fresh Rocky 10.1, 10.3 and 9.7 Enforcing VMs without `selinux-policy-devel`, and on a 10.1 upgrade from v1.239.3 (evidence_selinux_el10).
+- **Config copies displaced by package upgrades (`.rpmsave`) are recovered.** Blacklist entries return through `nftban ban`; whitelist entries are reported for review and never restored automatically; other copies are archived under `/var/lib/nftban/backups/displaced/<UTC>/`. New target: `nftban health fix displaced` (#1649).
+- **The permissions sweep re-owned firewall backups to the nftban account** (#1674). `/var/lib/nftban/backup` (takeover and `conflicts --fix` backups, firewall snapshots) and `/var/lib/nftban/update-backups` (rollback tarballs) were swept to nftban:nftban 0640 like ordinary state; a RESTORE then put nftban-owned files into `/etc/ufw`. Files under both directories are now root:root 0600, and files re-owned before v1.240 are repaired on install or upgrade. Backups that do not verify (written before v1.240, or changed since) get a `# PROVENANCE UNVERIFIED — review the content before restore` first line in their RESTORE file and a `<backup>.provenance-unverified` marker, and `nftban health` lists them as a warning. Restored configuration files come back root-owned with mode 0600, not their original mode.
+- **An unknown nftband argument started the daemon and overwrote the pidfile**; it now exits 2. A manual daemon exit no longer removes the service's pidfile (#1636).
+- **The config schema missed keys LoginMon and the SSH guard read**, so `nftban config doctor` showed them as unknown (#1636).
+- **Auto-apply could install an older cached release.** A cached target that is not newer is skipped with a WARN (#1652).
+- **`nftban update` preflight has a memory check** (WARN only, `NFTBAN_WATCHDOG_MEM_WARNING`, default 80) (#1652).
+- **Release tooling**: the tag path verifies every shipped binary's build source; the SBOM records the source commit; `VERIFY.txt` lists what is not verified (#1653).
+
+#### RBL
+- **`rbl check` exited 0 when nothing was saved or no address was found.** It now exits 3, and the timer unit reports the failure. The unit allows AF_NETLINK and writes the cache and log directories (#1634, #1640).
+- **Non-127 or empty DNS answers counted as CLEAN; `host` answers were misparsed; a resolver that suppresses Spamhaus gave CLEAN.** These now give ERROR or RESOLVER_BLOCKED; a Spamhaus NXDOMAIN counts as CLEAN only when the test point resolves (#1634). An `nslookup` NXDOMAIN now counts as CLEAN through the same rule (#1640).
+- **RBL status, report and health read the log directory, not the cache the check writes.** With no valid measurement, status shows `Unavailable` (#1640, #1644).
+- **`rbl watchlist check` counted degraded results as clean** and wrote watchlist IPs into the host state (#1640).
+- **`custom.conf` `disablerbl:` / `enablerbl:` now apply in the default REGISTRY mode** too; `nftban rbl list` prints the zones `rbl check` queries, the mode and the reason each other zone is skipped (#1644).
+
+#### Metrics, exporter, Zabbix and community stats
+- **Exporter counters read the wrong sources** (blocked packets, persistent offenders, escalations, permanent bans, bans by source, feed health, module status, throughput). Each now reads the source that holds it; `nftban_active_bans_by_source{source,family}` is added (#1661, #1668).
+- **`escalations_total` counted refused promotions** (#1668).
+- **New DDoS ladder metrics**: `nftban_ddos_penalty_ladder_input_readable` and `nftban_ddos_penalty_ladder_penalised_sources` (#1662).
+- **Zabbix**: `zabbix config show` prints the effective values; `targets remove` works; extra targets are labelled "stored, not sent"; four template item keys renamed to the names the exporter produces (#1637, #1641).
+- **Connectors and metrics status**: kafka accepts `kcat`; `connector list` reads the export switch; `connector test` runs as the exporter account; `metrics status` shows the last run and the Prometheus path only when it is enabled (#1637).
+- **The community v3 payload copied the overall status into every module**; each module now reports its own switch and health. String values are JSON-encoded (#1637, #1667).
+- **The watchdog reported 0 memory for nftband and an empty top-memory list** (TAB in `/proc/PID/status`). Fixed, and the `/proc` walk no longer forks per process (#1616).
+
+#### Other CLI fixes
+- **`--help` after any verb runs nothing** (for example `firewall reset --help` ran a kernel preflight) (#1658).
+- **`nftban sync help` now lists exit 3 for a partial sync** (#1632).
+- **`geoip` help gave the wrong lookup default and listed a source that does not exist.** The lookup default is the compact format; `set-source` accepts `dbip` and `maxmind` (#1595).
+- **Help examples use documentation addresses** (192.0.2.x, 198.51.100.x) instead of real ones (#1595).
+- **GeoBan `stats` were always 0; `geoban`/`geoip` status ignored `--json`.** GeoBan status says its country data covers IPv4 only (#1633).
+- **`version` queried rpm on every call** (denied under SELinux for some units); it now does so only when the build date is shown (#1633).
+- **`tunnel scan` with no queries ended with an unbound-variable trap error** (#1633).
+- **The sudo hint is replaced** by the root-shell form and the polkit operator role (`nftban polkit groups list`) (#1652).
+- **Login help labels the legacy shell monitor commands** as "not started by any service" (#1668).
+
+### Changed
+
+- **Maintenance cost**: autoheal repairs each file once per pass and only when it differs, runs `daemon-reload` only when a unit changed, and one health check (#1614). PortScan aggregation reads the whitelist once per address and converts times in one process (lab: 170 s → 6.3 s at 10,000 events, same bans) (#1617). The BotGuard membership check, the set-existence probe (`nft -t`) and the HTML sanitizer cost less (#1657). The firewall rebuild counts set elements in one bounded pass instead of a per-element string scan inside the rebuild lock (#1619). Measured on labs only; production timings are not measured yet.
+- **Go daemon waits under held locks are bounded**: panel config read 10 s, rule counter read 5 s, reason-file lock 30 s (#1651).
+- **The dead Go DDoS/PortScan event ban path is removed** (no publisher existed) (#1655).
+- **BotGuard batch signals with a missing, zero or future timestamp are rejected** as malformed (#1655).
+
+### Known limitations
+
+- **Container hosts (Docker, Podman):** on a host with an active container runtime, the installer takeover backs up and then stops before disabling the existing firewall (#1675). NFTBan's forward policy does not yet manage container traffic; this is planned for v1.241.
+- **UDP floods:** rate limiting is active and excess packets are dropped; the source IP is not escalated on the penalty ladder (`nftban ddos status`: 'UDP rate limiting active · excess packets dropped · no source-IP escalation').
+- **Podman hosts are not yet tested.**
+- **Docker published ports over IPv6:** with Docker's default (no IPv6 on its bridges), Docker serves a published port over IPv6 through `docker-proxy` on the host's input path, not the forward path. NFTBan keeps that path closed (input policy drop): the port is NOT reachable over IPv6, from any source. A `nftban firewall forward allow publish <port> --family 6` record is accepted but has no effect on this path. Not tested: Docker with IPv6 enabled on its bridges, and opening such a port through NFTBan's input rules.
+- Planned for v1.241, carried over: GeoBan country data is IPv4 only; Zabbix secondary targets are stored but not sent.
+
+## [v1.239.3] - 2026-12-06 — Upgrade from v1.238.4 with `nftban update`: convergence verified again
+
+v1.239.3 is v1.239.2 plus the installer fix below. Ban policy, BotScan thresholds and counting windows, and the firewall ruleset are the same as in v1.239.2. As of v1.239.3, the behaviour below applies.
+
+### Fixed
+
+- **The installer no longer runs with settings inherited from the `nftban update` that started it** (OBS-UPDATE-PATH-CONVERGENCE-UNVERIFIED-SRV1-NFTBAN-UPDATE).
+  - Upgrading from v1.238.4 to v1.239.2 with `nftban update` ended with `CONVERGENCE_VERIFIED=UNVERIFIED`. The firewall rebuild wrote the convergence generation to `/run/nftban/convergence-generation`, while the check reads `/run/nftban-writers/convergence-generation`.
+  - The v1.238.4 CLI passes two things through apt/dnf to the new installer: the variables `NFTBAN_PLAN_GENERATION_FILE` and `NFTBAN_PLAN_RECORD_DIR`, and its exported shell functions, such as `nftban_plan_txn_commit`. Both carry the old `/run/nftban` path.
+  - At start, the installer now removes both variables and every exported shell function (`BASH_FUNC_…%%`) from its environment, so no command it runs inherits them. It logs one `ignored …` line for each name it removes.
+  - Checked on Ubuntu 22.04: v1.238.4 → `nftban update` → v1.239.3 ends `INSTALL_STATE=COMMITTED` and `CONVERGENCE_VERIFIED=VERIFIED`, with the generation under `/run/nftban-writers`.
+
 ## [v1.239.2] - 2026-12-05 — First published v1.239 release: LoginMon mode shown from nftband, one record per unban, clearer upgrade and login status output
 
 v1.239.2 is the first published v1.239 release. The v1.239.0 and v1.239.1 tags and draft releases exist, but neither was published. The v1.239.1 RC found that on Rocky 9.9 and 10.3 with SELinux Enforcing, `nftban modes` showed LoginMon as `hybrid` while nftband ran it as `classic`. v1.239.2 contains everything listed under v1.239.1 and v1.239.0 below, with the corrections in "Corrections to the v1.239.1 notes", plus the changes in this section. Upgrade from v1.238.4, as for v1.239.1. As of v1.239.2, the behaviour below applies. Ban policy, BotScan thresholds and counting windows, and the firewall ruleset do not change.
