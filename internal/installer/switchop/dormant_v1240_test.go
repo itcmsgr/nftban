@@ -11,6 +11,7 @@ package switchop
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -27,6 +28,7 @@ func TestDisableDormantBacksUpThenDisablesAndMasks(t *testing.T) {
 	m.Dirs["/etc/ufw"] = true
 	m.Files["/etc/default/ufw"] = []byte("IPV6=yes\n")
 	m.ServicesEnabled["ufw.service"] = true
+	backupFindHook(m, "root", "root", "600")
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	r := DisableDormant(m, dormantUFW, now, newTestLogger())
 	dir := ConflictsBackupBase + "/conflicts_fix_20261207_120000_install"
@@ -95,5 +97,53 @@ func TestDisableDormantNothingToDo(t *testing.T) {
 	m := executor.NewMockExecutor()
 	if r := DisableDormant(m, nil, time.Now(), newTestLogger()); len(r.Lines()) != 0 || len(m.Commands) != 0 {
 		t.Fatalf("no dormant firewall: %+v %+v", r, m.Commands)
+	}
+}
+
+// backupFindHook answers the two find calls of the backup writer from the mock's written files:
+// the checksum list, and the verification listing with the given owner/group/mode for every file.
+func backupFindHook(m *executor.MockExecutor, owner, group, mode string) {
+	m.RunHook = func(name string, args []string) (executor.Result, bool) {
+		if name != "find" || len(args) < 2 {
+			return executor.Result{}, false
+		}
+		dir := args[0]
+		if args[len(args)-2] == "{}" { // sha256sum list
+			return executor.Result{Stdout: "e3b0  " + dir + "/MANIFEST\n"}, true
+		}
+		var b strings.Builder
+		b.WriteString("root root 700 d 4096 " + dir + "\n")
+		for p, data := range m.WrittenFiles {
+			if strings.HasPrefix(p, dir+"/") {
+				b.WriteString(owner + " " + group + " " + mode + " f " + strconv.Itoa(len(data)) + " " + p + "\n")
+			}
+		}
+		return executor.Result{Stdout: b.String()}, true
+	}
+}
+
+func TestDisableDormantVerifiesBackupBeforeDisabling(t *testing.T) {
+	for name, c := range map[string][3]string{
+		"owned by nftban":       {"nftban", "nftban", "640"},
+		"group nftban writable": {"root", "nftban", "660"},
+		"writable by others":    {"root", "root", "606"},
+	} {
+		m := executor.NewMockExecutor()
+		m.Dirs[ConflictsBackupBase] = true
+		backupFindHook(m, c[0], c[1], c[2])
+		r := DisableDormant(m, dormantUFW, time.Now(), newTestLogger())
+		if len(r.Disabled) != 0 || len(r.Failed) != 1 || !strings.Contains(r.Failed[0], "not verified") {
+			t.Fatalf("%s: %+v", name, r)
+		}
+		if m.CommandCalled("systemctl", "disable", "ufw.service") || m.CommandCalled("systemctl", "mask", "ufw.service") {
+			t.Fatalf("%s: unit changed after a failed verification: %+v", name, m.Commands)
+		}
+	}
+	// verified: root-owned 0600, MANIFEST/RESTORE/SHA256SUMS present -> disabled
+	m := executor.NewMockExecutor()
+	m.Dirs[ConflictsBackupBase] = true
+	backupFindHook(m, "root", "root", "600")
+	if r := DisableDormant(m, dormantUFW, time.Now(), newTestLogger()); len(r.Disabled) != 1 {
+		t.Fatalf("verified backup: %+v", r)
 	}
 }

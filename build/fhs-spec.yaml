@@ -1637,6 +1637,14 @@ file_permissions:
       # v1.240 (P12-E01, owner 2026-12-06): archived displaced package-manager config is root's
       # (exact entries below), never swept to nftban:nftban.
       - "/var/lib/nftban/backups"
+      # v1.240 (BUG-FHS-PERMISSIONS-REOWNS-CONFLICT-BACKUP-FILES): backup/ holds the firewall
+      # snapshots and the takeover / conflicts --fix backups of OTHER firewalls' configuration that
+      # RESTORE copies back into /etc with `cp -a`; update-backups/ holds rollback tarballs that the
+      # update repair extracts into / as root. Swept to nftban:nftban, the service account owned
+      # (and could rewrite) what root later restores, and the restored /etc/ufw files came back
+      # owned by uid nftban. Both are root's (recursive entries below), never swept.
+      - "/var/lib/nftban/backup"
+      - "/var/lib/nftban/update-backups"
 
   # v1.238 (SEC-FEED-STAGING-SNAPSHOTS-OWNED-BY-NFTBAN-ACCOUNT, owner 2026-11-20): enforced feed
   # snapshots. Root downloads them (nftban-core feeds update) and four root consumers turn them into
@@ -1690,6 +1698,26 @@ file_permissions:
     mode: "0660"
     owner: root
     group: nftban-auditor
+    recursive: true
+
+  # v1.240 (BUG-FHS-PERMISSIONS-REOWNS-CONFLICT-BACKUP-FILES): every file under backup/ and
+  # update-backups/ is root:root 0600 (the writers create them root-owned; this restores any that a
+  # pre-v1.240 sweep re-owned to nftban:nftban, on install/upgrade and `nftban permissions enforce`).
+  # The directories keep their directory entries (root:nftban 0750: operators list snapshot names,
+  # health checks that a rebuild snapshot exists); the content is root's.
+  - path: /var/lib/nftban/backup
+    artifact_class: state
+    pattern: "*"
+    mode: "0600"
+    owner: root
+    group: root
+    recursive: true
+  - path: /var/lib/nftban/update-backups
+    artifact_class: state
+    pattern: "*"
+    mode: "0600"
+    owner: root
+    group: root
     recursive: true
 
   # /var/log/nftban - log files
