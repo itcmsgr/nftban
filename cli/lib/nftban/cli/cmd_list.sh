@@ -433,7 +433,7 @@ nftban_cmd_list() {
 
         if [[ "$has_ranges" == "true" ]]; then
             echo ""
-            echo "ℹ️  Note: Entries with '-' are IP RANGES (e.g., 1.2.3.4-1.2.3.10)"
+            echo "ℹ️  Note: Entries with '-' are IP RANGES (e.g., 192.0.2.4-192.0.2.10)"
             echo "   nftables auto-merges adjacent IPs for efficiency."
             echo "   Use 'nftban search <IP>' to check if a specific IP is banned."
         fi
