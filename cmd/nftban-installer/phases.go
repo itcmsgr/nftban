@@ -33,6 +33,7 @@ import (
 	"github.com/itcmsgr/nftban/internal/installer/deps"
 	"github.com/itcmsgr/nftban/internal/installer/detect"
 	"github.com/itcmsgr/nftban/internal/installer/executor"
+	"github.com/itcmsgr/nftban/internal/installer/extfw"
 	"github.com/itcmsgr/nftban/internal/installer/fhs"
 	"github.com/itcmsgr/nftban/internal/installer/logging"
 	"github.com/itcmsgr/nftban/internal/installer/panelfw"
@@ -125,6 +126,11 @@ type phaseData struct {
 	// the run ends FAILED, never COMMITTED or DEGRADED ("completed with warnings").
 	switchInvalid     bool
 	switchInvalidWhat string
+
+	// v1.240 (BUG-INSTALL-ABORTS-ON-INSTALLED-BUT-INACTIVE-UFW): installed-but-inactive ufw /
+	// firewalld (not conflicts: they enforce nothing) and what phaseSwitch did with them.
+	dormant       []extfw.Dormant
+	dormantResult switchop.DormantResult
 }
 
 // enforcementSkipped reports whether this run must not touch the firewall or
@@ -306,6 +312,14 @@ func phaseDetect(ctx context.Context, exec executor.Executor, sf *state.StateFil
 		names := detect.ConflictNames(pd.conflicts)
 		sf.Conflicts = strings.Join(names, ",")
 		log.Detect("conflicts", "services", sf.Conflicts)
+	}
+
+	// 4a. v1.240: competing firewalls installed but not active. They are not a conflict (no
+	// abort); phaseSwitch disables and masks them after a backup (owner: NFTBan is the sole
+	// firewall authority).
+	pd.dormant = extfw.DetectDormant(exec)
+	for _, d := range pd.dormant {
+		log.Detect("dormant_firewall", string(d.Name), d.Unit+" ("+d.Detail+")")
 	}
 
 	// 4b. CVE-2025-NFTBAN-001 inet-filter guard (v1.161 INST-CVE-PARITY / A-11).
@@ -657,6 +671,11 @@ func phaseSwitch(ctx context.Context, exec executor.Executor, sf *state.StateFil
 		}
 		log.StateChange(string(sf.State), "takeover_complete", "conflicts disabled")
 	}
+
+	// 2b. v1.240 (BUG-INSTALL-ABORTS-ON-INSTALLED-BUT-INACTIVE-UFW): competing firewalls that are
+	// installed but not active are backed up, then disabled and masked so they cannot start at
+	// boot. Reported in the install summary; a failure leaves them unchanged and is a warning.
+	pd.dormantResult = switchop.DisableDormant(exec, pd.dormant, time.Now(), log)
 
 	// V125 R-3: ctx check after DisableConflicts and BEFORE the
 	// CleanGhostTables → EnableNftables → Rebuild atomic chain begins.
