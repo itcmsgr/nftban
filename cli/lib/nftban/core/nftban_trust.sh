@@ -37,6 +37,17 @@ umask 027
 [[ -n "${NFTBAN_TRUST_LOADED:-}" ]] && return 0
 readonly NFTBAN_TRUST_LOADED=1
 
+# v1.240 (BUG-TRUST-ENABLE-UPDATE-FAIL-VALIDATION-LIB-NOT-LOADED): _trust_validate_cidr
+# (#1410) calls nftban_validate_ip / nftban_validate_ipv4 / nftban_validate_cidr from
+# lib/validation.sh, which this module never loaded. Every `trust enable|update` then
+# printed "nftban_validate_cidr: command not found" per range and failed closed with
+# "no admissible ranges". Load it here when the validators are not already defined.
+if ! declare -F nftban_validate_cidr >/dev/null 2>&1 \
+    && [[ -f "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/validation.sh" ]]; then
+    # shellcheck source=/usr/lib/nftban/lib/validation.sh
+    source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/validation.sh"
+fi
+
 # =============================================================================
 # MODULE CONFIGURATION
 # =============================================================================
