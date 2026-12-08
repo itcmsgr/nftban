@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 // SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 
-// A12 / GitHub #53: the EVE reader used to hold its file BY DESCRIPTOR, so a
-// logrotate rename+create left it on the old inode and detection silently
-// stopped. EVE now runs on PollingWatcher, so these are the lifecycle
-// guarantees the EVE path depends on. TestPollingWatcher_RotationByName already
-// proves a post-rotation line is delivered; this file covers what it does not:
-// no replay, no duplicates, truncation, and the logrotate absence window.
+// meta:name="loginmon_pollwatcher_continuity_w01_test"
+// meta:type="test"
+// meta:description="P12-W01 (v1.240; port of the v1.237 draft #1479 watcher part, without its EVE part: the EVE watcher was removed on main by #1599). PollingWatcher, the reader of the directadmin, exim and dovecot sources: an unterminated tail is held and delivered once when its newline lands (was re-emitted every poll); a copytruncate refill larger than the committed offset is detected by the continuity fingerprint (was read from the stale offset: a corrupted mid-line suffix); smaller-than-offset truncation, rename+create rotation without replay or duplicates, the logrotate absence window, and the fingerprint at initial open-at-EOF."
+// =============================================================================
 package watcher
 
 import (
@@ -39,13 +37,13 @@ func collect(t *testing.T, w *PollingWatcher, settle time.Duration) []string {
 
 func TestPollingWatcher_A12_NoReplayNoDuplicatesAcrossRotation(t *testing.T) {
 	dir := t.TempDir()
-	p := filepath.Join(dir, "eve.json")
+	p := filepath.Join(dir, "mail.log")
 	// Historical content that must NEVER be replayed on start.
 	if err := os.WriteFile(p, []byte("{\"old\":1}\n{\"old\":2}\n"), 0644); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
 
-	w := NewPollingWatcher(PollingWatcherOptions{Source: "eve", Path: p, PollInterval: 40 * time.Millisecond})
+	w := NewPollingWatcher(PollingWatcherOptions{Source: "test", Path: p, PollInterval: 40 * time.Millisecond})
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if err := w.Start(ctx); err != nil {
@@ -87,11 +85,11 @@ func TestPollingWatcher_A12_NoReplayNoDuplicatesAcrossRotation(t *testing.T) {
 
 func TestPollingWatcher_A12_TruncationAndAbsenceWindow(t *testing.T) {
 	dir := t.TempDir()
-	p := filepath.Join(dir, "eve.json")
+	p := filepath.Join(dir, "mail.log")
 	if err := os.WriteFile(p, []byte("{\"seed\":1}\n"), 0644); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	w := NewPollingWatcher(PollingWatcherOptions{Source: "eve", Path: p, PollInterval: 40 * time.Millisecond})
+	w := NewPollingWatcher(PollingWatcherOptions{Source: "test", Path: p, PollInterval: 40 * time.Millisecond})
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if err := w.Start(ctx); err != nil {
@@ -134,11 +132,11 @@ func TestPollingWatcher_A12_TruncationAndAbsenceWindow(t *testing.T) {
 // same partial every poll: one 9-byte partial produced ~200 emissions in 10s.
 func TestPollingWatcher_W01_PartialLineHeldUntilTerminated(t *testing.T) {
 	dir := t.TempDir()
-	p := filepath.Join(dir, "eve.json")
+	p := filepath.Join(dir, "mail.log")
 	if err := os.WriteFile(p, []byte(""), 0644); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	w := NewPollingWatcher(PollingWatcherOptions{Source: "eve", Path: p, PollInterval: 40 * time.Millisecond})
+	w := NewPollingWatcher(PollingWatcherOptions{Source: "test", Path: p, PollInterval: 40 * time.Millisecond})
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if err := w.Start(ctx); err != nil {
@@ -173,11 +171,11 @@ func TestPollingWatcher_W01_PartialLineHeldUntilTerminated(t *testing.T) {
 // committed offset must be detected by the size check.
 func TestPollingWatcher_W01_CopytruncateSmallerThanOffset(t *testing.T) {
 	dir := t.TempDir()
-	p := filepath.Join(dir, "eve.json")
+	p := filepath.Join(dir, "mail.log")
 	if err := os.WriteFile(p, []byte("{\"a\":1}\n{\"b\":2}\n{\"c\":3}\n"), 0644); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	w := NewPollingWatcher(PollingWatcherOptions{Source: "eve", Path: p, PollInterval: 40 * time.Millisecond})
+	w := NewPollingWatcher(PollingWatcherOptions{Source: "test", Path: p, PollInterval: 40 * time.Millisecond})
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if err := w.Start(ctx); err != nil {
@@ -207,7 +205,7 @@ func TestPollingWatcher_W01_CopytruncateSmallerThanOffset(t *testing.T) {
 // this test exists to prevent from returning.
 func TestPollingWatcher_W01_FingerprintPresentAfterInitialOpenAtEOF(t *testing.T) {
 	dir := t.TempDir()
-	p := filepath.Join(dir, "eve.json")
+	p := filepath.Join(dir, "mail.log")
 	// Enough seed content that open-at-EOF leaves a non-zero offset.
 	seed := make([]byte, 0, 256)
 	for i := 0; i < 16; i++ {
@@ -217,7 +215,7 @@ func TestPollingWatcher_W01_FingerprintPresentAfterInitialOpenAtEOF(t *testing.T
 		t.Fatalf("seed: %v", err)
 	}
 
-	w := NewPollingWatcher(PollingWatcherOptions{Source: "eve", Path: p, PollInterval: 40 * time.Millisecond})
+	w := NewPollingWatcher(PollingWatcherOptions{Source: "test", Path: p, PollInterval: 40 * time.Millisecond})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := w.Start(ctx); err != nil {
@@ -244,5 +242,45 @@ func TestPollingWatcher_W01_FingerprintPresentAfterInitialOpenAtEOF(t *testing.T
 	}
 	if want := len(seed); int64(want) != w.offset {
 		t.Errorf("offset: want %d (EOF), got %d", want, w.offset)
+	}
+}
+
+// W01 defect 2, first arm: copytruncate REFILLED past the committed offset keeps the inode and a
+// size >= offset, so neither inode nor size reveals it. Before the fix the watcher read from the
+// stale offset and delivered a corrupted mid-line suffix; the continuity fingerprint (bytes before
+// the committed offset) now detects the refill and the watcher rereads from 0.
+func TestPollingWatcher_W01_CopytruncateRefilledLargerThanOffset(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "mail.log")
+	if err := os.WriteFile(p, []byte("old line one\nold line two\n"), 0644); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	w := NewPollingWatcher(PollingWatcherOptions{Source: "test", Path: p, PollInterval: 200 * time.Millisecond})
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := w.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer w.Stop()
+	collect(t, w, 500*time.Millisecond) // open-at-EOF, nothing delivered
+
+	// same inode: truncate and refill through ONE handle, well inside one poll interval
+	f, err := os.OpenFile(p, os.O_WRONLY, 0644)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	refill := "NEW record number one that is longer than the old content\nNEW record two\n"
+	if err := f.Truncate(0); err != nil {
+		t.Fatalf("truncate: %v", err)
+	}
+	if _, err := f.WriteAt([]byte(refill), 0); err != nil {
+		t.Fatalf("refill: %v", err)
+	}
+	f.Close()
+
+	got := collect(t, w, 1200*time.Millisecond)
+	want := []string{"NEW record number one that is longer than the old content", "NEW record two"}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("copytruncate refilled past the offset: want %q, got %q (a mid-line suffix = read from the stale offset)", want, got)
 	}
 }
