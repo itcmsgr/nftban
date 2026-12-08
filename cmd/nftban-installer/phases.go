@@ -131,6 +131,11 @@ type phaseData struct {
 	// firewalld (not conflicts: they enforce nothing) and what phaseSwitch did with them.
 	dormant       []extfw.Dormant
 	dormantResult switchop.DormantResult
+
+	// v1.240 (FEAT-TAKEOVER-EXPLICIT-CHOICE-AND-ACCESS-PREVIEW): the takeover gate's operator lines
+	// (printed in the FAILED_AUTHORITY_ABORT block) and the confirmed plan id.
+	takeoverReport []string
+	takeoverPlanID string
 }
 
 // enforcementSkipped reports whether this run must not touch the firewall or
@@ -352,7 +357,9 @@ func phaseDetect(ctx context.Context, exec executor.Executor, sf *state.StateFil
 
 	// 6. Authority classification
 	// Read takeover flag from environment or config
-	forceApprove := exec.Getenv("NFTBAN_TAKEOVER") == "1"
+	// v1.240: "apply" (with NFTBAN_TAKEOVER_CONFIRM) is the second, explicit confirmation of a
+	// UFW takeover plan; "1" asks for the plan (UFW-only) or the takeover (other firewalls).
+	forceApprove := takeoverApproved(exec)
 	// v1.235: the decision this host's PREVIOUS transaction recorded (sf.Authority, before it
 	// is overwritten below) — only an authorized one lets orphan artifacts beside a conflict
 	// be repaired; a refused (ABORT) or absent record never does.
@@ -375,6 +382,17 @@ func phaseDetect(ctx context.Context, exec executor.Executor, sf *state.StateFil
 	if pd.decision == authority.Abort && !pd.enforcementSkipped() {
 		return sf.Transition(state.StateFailedAbort, state.PhaseDetect,
 			"conflicts detected, takeover not approved: "+sf.Conflicts)
+	}
+
+	// v1.240 (FEAT-TAKEOVER-EXPLICIT-CHOICE-AND-ACCESS-PREVIEW, owner 2026-12-07): before anything
+	// changes, an approved takeover stops on a container host (forwarding would break containers)
+	// and, on a UFW-only host, prints a backup + access-change preview + plan id until the plan is
+	// confirmed (NFTBAN_TAKEOVER=apply NFTBAN_TAKEOVER_CONFIRM=<plan id>).
+	if pd.decision == authority.Takeover && !pd.enforcementSkipped() {
+		if stop, reason, rep := takeoverGate(exec, pd, log); stop {
+			pd.takeoverReport = rep
+			return sf.Transition(state.StateFailedAbort, state.PhaseDetect, reason)
+		}
 	}
 
 	// V125 R-5: disk-space preflight at the END of phaseDetect, before any
