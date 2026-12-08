@@ -19,13 +19,39 @@
 package switchop
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/itcmsgr/nftban/internal/installer/detect"
 	"github.com/itcmsgr/nftban/internal/installer/executor"
 	"github.com/itcmsgr/nftban/internal/installer/logging"
 )
+
+// TakeoverBackupDir is the backup the last DisableConflicts wrote ("" = none), for the summary.
+var TakeoverBackupDir string
+
+// takeoverBackupFn writes the pre-takeover backup (a variable so tests of the disable logic can
+// stub it; the real writer is tested in dormant_v1240_test.go).
+var takeoverBackupFn = func(exec executor.Executor, conflicts []detect.Conflict) (string, error) {
+	var entries []backupEntry
+	seen := map[string]bool{}
+	for _, c := range conflicts {
+		key := c.Name + "|" + c.Service
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		paths := conflictBackupPaths(c.Name)
+		if seen["paths|"+c.Name] {
+			paths = nil // one copy per firewall (CSF has csf + lfd units)
+		}
+		seen["paths|"+c.Name] = true
+		entries = append(entries, backupEntry{Name: c.Name, Unit: c.Service, Paths: paths, Detail: "active conflict, takeover"})
+	}
+	return writeConflictsBackup(exec, entries, "takeover", true, time.Now())
+}
 
 // DisableConflicts stops, disables, and masks all conflicting firewalls.
 // For CSF conflicts on DirectAdmin servers, also disarms CustomBuild so
@@ -75,6 +101,20 @@ func DisableConflicts(exec executor.Executor, conflicts []detect.Conflict, panel
 		log.Warn("    in those tables. NFTBan does not restore them.")
 		log.Warn("  Continue only if replacing CSF with NFTBan is intended.")
 	}
+
+	// v1.240 (BUG-INSTALL-TAKEOVER-ACTIVE-FIREWALL-NO-BACKUP, owner rule: backup before disabling
+	// any other firewall): the takeover stopped, disabled and masked the active firewall with no
+	// backup. The same writer as DisableDormant now runs FIRST (kernel rules, configuration, unit
+	// states, RESTORE). A failed backup returns before anything is stopped: the caller ends the run
+	// FAILED_TAKEOVER with this reason and the active firewall stays as it was.
+	TakeoverBackupDir = ""
+	dir, err := takeoverBackupFn(exec, conflicts)
+	if err != nil {
+		log.Error("takeover refused: backup of the active firewall state failed: %v — nothing was stopped, disabled or masked", err)
+		return fmt.Errorf("backup before takeover failed (nothing was stopped, disabled or masked): %w", err)
+	}
+	TakeoverBackupDir = dir
+	log.Info("backup of the active firewall state before takeover: %s (restore commands in %s/RESTORE)", dir, dir)
 
 	for _, c := range conflicts {
 		if c.Service == "" {
