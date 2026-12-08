@@ -59,6 +59,21 @@ fi
 declare -F nftban_has_non_whitespace >/dev/null 2>&1 || \
     nftban_has_non_whitespace() { [[ ${1-} =~ [^[:space:]] ]]; }
 
+# v1.240 (RC arm C, C4): nftban_delete_ghost_table_if_empty and nftban_cleanup_ghost_tables
+# need nftban_table_content_class and the TC_CONTENT_* values from nftban_table_classify.sh.
+# Only the firewall rebuild and autoheal loaded it, so `nftban health conflicts --fix`
+# aborted under set -u (TC_CONTENT_EMPTY unbound) in the iptables and firewalld removal
+# steps, after the disable and before the remaining conflicts and the summary.
+if ! declare -F nftban_table_content_class >/dev/null 2>&1 \
+    && [[ -f "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_table_classify.sh" ]]; then
+    # shellcheck source=/usr/lib/nftban/core/nftban_table_classify.sh
+    source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_table_classify.sh" 2>/dev/null || true
+fi
+: "${TC_CONTENT_ABSENT:=TC_CONTENT_ABSENT}"
+: "${TC_CONTENT_EMPTY:=TC_CONTENT_EMPTY}"
+: "${TC_CONTENT_POPULATED:=TC_CONTENT_POPULATED}"
+: "${TC_CONTENT_UNREADABLE:=TC_CONTENT_UNREADABLE}"
+
 declare -g CONFLICT_INFO=1
 declare -g CONFLICT_WARNING=2
 declare -g CONFLICT_CRITICAL=3
@@ -1134,7 +1149,12 @@ nftban_get_panel_conflicts() {
 #   ABSENT     -> no-op (rc 0)
 nftban_delete_ghost_table_if_empty() {
     local family="$1" name="$2" quiet="${3:-false}" cclass
-    cclass="$(nftban_table_content_class "$family" "$name")"
+    # Without the classifier the content is unknown: preserve (same rule as nftban_cleanup_ghost_tables).
+    if declare -F nftban_table_content_class >/dev/null 2>&1; then
+        cclass="$(nftban_table_content_class "$family" "$name")"
+    else
+        cclass="$TC_CONTENT_UNREADABLE"
+    fi
     case "$cclass" in
         "$TC_CONTENT_EMPTY")
             nftban_nft_write delete table "$family" "$name" 2>/dev/null || return 0
