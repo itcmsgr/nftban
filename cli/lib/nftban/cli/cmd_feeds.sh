@@ -1255,6 +1255,12 @@ nftban feeds abuseipdb <command>   AbuseIPDB blacklist feed (needs your own Abus
                               Costs a check request, not a blacklist download (each endpoint has
                               its own daily limit; status shows the blacklist quota the provider
                               last stated). Never changes the snapshot or its refresh time.
+  check <ip> [--json] [--max-age-days N]
+                              Reputation lookup of one public address (N 1-365, default 30):
+                              AbuseIPDB's score, reports, last report time, country and ISP.
+                              Information only: never bans, unbans or whitelists. Costs one
+                              check request (same daily limit as test); private, reserved and
+                              CIDR targets are refused before anything is sent.
   enable | disable            The generic feed switch. Disable removes only AbuseIPDB's
                               contribution; a ban held for another reason stays.
   update                      Refresh AbuseIPDB only (respects the provider back-off and
@@ -1269,7 +1275,7 @@ Expiry: past MAX_AGE (default 72h) the snapshot is excluded by the feed authorit
 contribution leaves the kernel sets at the next successful full sync (addresses also listed by
 another feed or banned for another reason stay banned). The file stays on disk.
 Mutating commands ask first; without a terminal add --yes.
-Remote lookup and reporting: not available (pending a separate decision).
+Reporting to AbuseIPDB: not available (pending a separate decision).
 HELP
 }
 
@@ -1280,8 +1286,8 @@ nftban_feeds_abuseipdb() {
         ""|status)
             _nftban_abuseipdb_core feeds status --feed abuseipdb "$@" || return $?
             if [[ -z "$sub" ]]; then
-                echo "Commands: setup, key set|status|remove, test, enable, disable, update, list, stats, logs, config (nftban feeds help)"
-                echo "Remote lookup and reporting: not available (pending a separate decision)."
+                echo "Commands: setup, key set|status|remove, test, check <ip>, enable, disable, update, list, stats, logs, config (nftban feeds help)"
+                echo "Reporting to AbuseIPDB: not available (pending a separate decision)."
             fi
             ;;
         setup)
@@ -1415,6 +1421,11 @@ nftban_feeds_abuseipdb() {
             ;;
         test)
             _nftban_abuseipdb_core feeds abuseipdb-test "$@"
+            ;;
+        check)
+            # v1.240 (FEAT-ABUSEIPDB-LOOKUP-AND-REPORTING-PROPOSAL, lookup part): information
+            # only; nftban-core validates the target before it reads the key.
+            _nftban_abuseipdb_core feeds abuseipdb-check "$@"
             ;;
         help|-h|--help)
             _nftban_abuseipdb_help

@@ -395,9 +395,9 @@ ALIASES:
 
 EXAMPLES:
   nftban blacklist list                          List all banned IPs
-  nftban blacklist add 192.168.1.100             Ban IP permanently
-  nftban blacklist add 10.0.0.1 --timeout 3600   Ban IP for 1 hour
-  nftban blacklist remove 192.168.1.100          Unban IP
+  nftban blacklist add 192.0.2.10                Ban IP permanently
+  nftban blacklist add 192.0.2.7 --timeout 3600  Ban IP for 1 hour
+  nftban blacklist remove 192.0.2.10             Unban IP
   nftban blacklist files                         Show config files
   nftban blacklist count --json                  Get count as JSON
   nftban blacklist flush --yes                   Flush all bans

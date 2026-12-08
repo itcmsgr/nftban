@@ -24,7 +24,9 @@ cd "$ROOT" || exit 1
 GUARD="scripts/ci/check-unbounded-payload-rewrite.sh"
 SUBJECT="cli/lib/nftban/core/nftban_ddos_classic.sh"
 RATCHET="cli/lib/nftban/cli/cmd_firewall.sh"
-RATCHET_FN="_fw_count_dump_elems"
+# v1.240: _fw_count_dump_elems no longer carries recorded sites (perf: one awk pass), so the
+# ratchet arms use _fw_restore_timed_set, which keeps one recorded site (blob subst).
+RATCHET_FN="_fw_restore_timed_set"
 PASS=0; FAIL=0
 ok(){ PASS=$((PASS+1)); echo "  [PASS] $1"; }
 no(){ FAIL=$((FAIL+1)); echo "  [FAIL] $1${2:+ — $2}"; }
@@ -158,18 +160,18 @@ arm "control: rule A applies to a bounded listing too (\`list tables\` whitespac
 restore
 if inject "$RATCHET" '    local _fx_extra; blob=$(tr " " " " < "$f" | grep -oP "elements = \{\K[^}]+"); _fx_extra="${blob// /}"' "$RATCHET_FN" \
    && grep -q '_fx_extra' "$RATCHET"; then
-    if guard_fails && grep -q "function $RATCHET_FN: 3 site(s), baseline 2" <<< "$GUARD_OUT"; then
-        ok "ratchet: one more site under an existing baseline key -> FAIL (3 > 2)"
+    if guard_fails && grep -q "function $RATCHET_FN: 2 site(s), baseline 1" <<< "$GUARD_OUT"; then
+        ok "ratchet: one more site under an existing baseline key -> FAIL (2 > 1)"
     else
-        no "ratchet: one more site under an existing baseline key" "guard did not report 3 > 2"
+        no "ratchet: one more site under an existing baseline key" "guard did not report 2 > 1"
     fi
 else
     no "ratchet" "fixture could not be injected into $RATCHET_FN"
 fi
 restore
-if grep -q 'commas="${blob//\[^,\]/}"' "$RATCHET"; then
-    sed -i 's|commas="${blob//\[^,\]/}"|commas="$(printf %s "$blob" \| tr -cd ,)"|' "$RATCHET"
-    if ! grep -q 'commas="${blob//\[^,\]/}"' "$RATCHET" && ! guard_fails && grep -q '^STALE \[G2_BASELINE_STALE\]' <<< "$GUARD_OUT"; then
+if grep -qF '[[ -z "${blob// /}" ]] && { echo "0 0 0"; return 0; }' "$RATCHET"; then
+    sed -i 's|\[\[ -z "\${blob// /}" \]\] && { echo "0 0 0"; return 0; }|[[ -z "$(printf %s "$blob" \| tr -d " ")" ]] \&\& { echo "0 0 0"; return 0; }|' "$RATCHET"
+    if ! grep -qF '[[ -z "${blob// /}" ]] && { echo "0 0 0"; return 0; }' "$RATCHET" && ! guard_fails && grep -q '^STALE \[G2_BASELINE_STALE\]' <<< "$GUARD_OUT"; then
         ok "ratchet: a removed recorded site -> PASS, reported STALE"
     else
         no "ratchet: a removed recorded site" "expected PASS + STALE"

@@ -148,7 +148,7 @@ Options:
   --help, -h          Show this help message
 
 Examples:
-  nftban unban 192.168.1.100
+  nftban unban 192.0.2.10
   nftban unban 2001:db8::1
 
 Notes:
