@@ -155,7 +155,7 @@ Options:
   --help, -h            Show this help message
 
 Examples:
-  nftban protect 192.168.1.100
+  nftban protect 192.0.2.10
   nftban protect 2001:db8::1 --json
 
 Notes:

@@ -114,7 +114,7 @@ nftban_cmd_whitelist() {
             done
             if [[ -z "$ip" ]]; then
                 echo "Usage: nftban whitelist add [--static | --ttl <dur>] <IP>" >&2
-                echo "Example: nftban whitelist add --static 192.168.1.100" >&2
+                echo "Example: nftban whitelist add --static 192.0.2.10" >&2
                 return 1
             fi
             if [[ "$_wl_static" == "true" && -n "$_wl_ttl" ]]; then
@@ -150,7 +150,7 @@ nftban_cmd_whitelist() {
             done
             if [[ -z "$ip" ]]; then
                 echo "Usage: nftban whitelist remove [--static] <IP>" >&2
-                echo "Example: nftban whitelist remove 192.168.1.100" >&2
+                echo "Example: nftban whitelist remove 192.0.2.10" >&2
                 return 1
             fi
             if [[ "$_wl_static" == "true" ]]; then
@@ -1110,11 +1110,11 @@ WHITELIST TIERS:
   management               written to 99-management.conf (no expiry, NEVER pruned); lockout-critical operator IPs — refuses a /0.
 
 EXAMPLES:
-  nftban whitelist add 192.168.1.100              # runtime only (temporary)
-  nftban whitelist add --static 192.168.1.100     # permanent (survives rebuild)
+  nftban whitelist add 192.0.2.10                 # runtime only (temporary)
+  nftban whitelist add --static 192.0.2.10        # permanent (survives rebuild)
   nftban whitelist add --static 2001:db8::1        # IPv6 permanent
-  nftban whitelist add --ttl 30m 192.168.1.100    # 30-minute session
-  nftban whitelist remove --static 192.168.1.100  # remove permanent entry + live
+  nftban whitelist add --ttl 30m 192.0.2.10       # 30-minute session
+  nftban whitelist remove --static 192.0.2.10     # remove permanent entry + live
   nftban whitelist management add 203.0.113.10     # permanent lockout-critical mgmt IP
   nftban whitelist management status               # which mgmt IPs are live vs missing
   nftban whitelist list
