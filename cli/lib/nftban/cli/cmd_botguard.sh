@@ -327,10 +327,12 @@ _botguard_set_contains_ip() {
     local -
     set -f
     local -a elems=()
-    # The set dump puts elements one per line; fold newlines to spaces, then split on commas.
-    # IFS is set only for this read (no global IFS change).
-    body="${body//$'\n'/ }"
-    IFS=',' read -r -a elems <<< "$body"
+    # Split on commas only, reading the whole block (-d ''): newlines stay inside
+    # elements and are trimmed below as whitespace. Folding the newlines first with
+    # ${body//$'\n'/ } made a 20000-element lookup 15x slower (v1.240 batch 2f CI).
+    # IFS is set only for this read (no global IFS change); read returns 1 at end
+    # of input with -d '', which is expected here.
+    IFS=',' read -r -d '' -a elems <<< "$body" || true
     local elem field
     for elem in "${elems[@]+"${elems[@]}"}"; do
         # Trim leading whitespace (elements are rendered indented, one per line).

@@ -32,6 +32,12 @@ import (
 // TakeoverBackupDir is the backup the last DisableConflicts wrote ("" = none), for the summary.
 var TakeoverBackupDir string
 
+// TakeoverBackup writes (and verifies) the pre-takeover backup without changing anything
+// (v1.240: the takeover plan / container-runtime stop in phaseDetect).
+func TakeoverBackup(exec executor.Executor, conflicts []detect.Conflict) (string, error) {
+	return takeoverBackupFn(exec, conflicts)
+}
+
 // takeoverBackupFn writes the pre-takeover backup (a variable so tests of the disable logic can
 // stub it; the real writer is tested in dormant_v1240_test.go).
 var takeoverBackupFn = func(exec executor.Executor, conflicts []detect.Conflict) (string, error) {

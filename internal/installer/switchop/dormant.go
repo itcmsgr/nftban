@@ -33,6 +33,8 @@ package switchop
 
 import (
 	"fmt"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -147,7 +149,71 @@ func writeConflictsBackup(exec executor.Executor, entries []backupEntry, suffix 
 	if err := exec.WriteFileAtomic(dir+"/RESTORE", []byte(strings.Join(restore, "\n")+"\n"), 0o600); err != nil {
 		return "", fmt.Errorf("cannot write %s/RESTORE: %w", dir, err)
 	}
+	// v1.240 (owner 2026-12-07): the checksum list is the backup's provenance record; a backup
+	// without a matching SHA256SUMS is reported "provenance unverified" (nftban health, RESTORE).
+	sums := exec.Run("find", dir, "-type", "f", "!", "-name", "SHA256SUMS", "-exec", "sha256sum", "{}", "+")
+	if sums.ExitCode != 0 {
+		return "", fmt.Errorf("cannot checksum %s (exit %d): %s", dir, sums.ExitCode, strings.TrimSpace(sums.Stderr))
+	}
+	if err := exec.WriteFileAtomic(dir+"/SHA256SUMS", []byte(sums.Stdout), 0o600); err != nil {
+		return "", fmt.Errorf("cannot write %s/SHA256SUMS: %w", dir, err)
+	}
+	if err := VerifyBackup(exec, dir); err != nil {
+		return "", err
+	}
 	return dir, nil
+}
+
+// VerifyBackup checks, BEFORE any firewall is stopped (owner 2026-12-07), that the backup is
+// complete (MANIFEST, RESTORE, SHA256SUMS present and non-empty), that every entry is owned by
+// root, that the backup directory has no group/other access (0700), and that no file is writable
+// by the nftban account (no other write; no group write when the group is nftban). Same rule as
+// lib/nftban_backup_provenance.sh nftban_backup_verify. Any failure returns an error; the caller
+// changes nothing.
+func VerifyBackup(exec executor.Executor, dir string) error {
+	r := exec.Run("find", dir, "-printf", "%u %g %m %y %s %p\n")
+	if r.ExitCode != 0 {
+		return fmt.Errorf("cannot verify %s (exit %d): %s", dir, r.ExitCode, strings.TrimSpace(r.Stderr))
+	}
+	need := map[string]bool{dir + "/MANIFEST": false, dir + "/RESTORE": false, dir + "/SHA256SUMS": false}
+	var bad []string
+	for _, line := range strings.Split(strings.TrimSpace(r.Stdout), "\n") {
+		f := strings.SplitN(line, " ", 6)
+		if len(f) != 6 {
+			continue
+		}
+		user, group, modeS, typ, size, path := f[0], f[1], f[2], f[3], f[4], f[5]
+		mode, err := strconv.ParseUint(modeS, 8, 32)
+		if err != nil {
+			bad = append(bad, path+": unreadable mode "+modeS)
+			continue
+		}
+		// the top directory: no group/other access at all; inner directories (cp -a --parents keeps
+		// the source modes) are unreachable behind it; every FILE: not writable by nftban
+		switch {
+		case user != "root":
+			bad = append(bad, fmt.Sprintf("%s: owned by %s", path, user))
+		case path == dir && mode&0o077 != 0:
+			bad = append(bad, path+": not 0700")
+		case typ == "f" && mode&0o002 != 0:
+			bad = append(bad, path+": writable by others")
+		case typ == "f" && group == "nftban" && mode&0o020 != 0:
+			bad = append(bad, path+": writable by group nftban")
+		}
+		if _, ok := need[path]; ok && typ == "f" && size != "0" {
+			need[path] = true
+		}
+	}
+	for p, ok := range need {
+		if !ok {
+			bad = append(bad, p+": missing or empty")
+		}
+	}
+	if len(bad) > 0 {
+		sort.Strings(bad)
+		return fmt.Errorf("backup %s not verified: %s", dir, strings.Join(bad, "; "))
+	}
+	return nil
 }
 
 // DisableDormant backs up, then disables and masks every dormant competing firewall.
