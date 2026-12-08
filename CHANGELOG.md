@@ -17,7 +17,7 @@ v1.240.0 is a maintenance and bug-fix release. It contains the v1.239.3 installe
 
 ### Upgrade notes
 
-- **Shipped configuration files changed (DEB conffiles; RPM `%config(noreplace)`).** If you edited one of these files, apt asks whether to keep your copy and dnf writes the new one as `.rpmnew`. These are the only shipped configuration files that differ from v1.239.2; each change is deliberate:
+- **Shipped configuration files changed (DEB conffiles; RPM `%config(noreplace)`).** If you edited one of these files, your copy is kept. The new shipped version (`.rpmnew` on EL, `.dpkg-dist` on DEB) is moved by the installer to `/var/lib/nftban/state/rpmnew-archive/<UTC>/`, and the upgrade output prints a `diff -u` command to compare it with your copy. These are the only shipped configuration files that differ from v1.239.2; each change is deliberate:
   - `install/config/feeds.conf` → `/etc/nftban/feeds.conf`: the `FEED_ABUSECH_SSL_*`, `FEED_FIREHOL_PROXIES_*` and `FEED_FIREHOL_ANONYMOUS_*` blocks are removed and a comment takes their place; the Feodo size text is "few IPs"; the AbuseIPDB comment states the free plan as 10 blacklist requests per day per account (#1633, #1663).
   - `etc/nftban/conf.d/rbl/rbls.conf`: `dnsbl.sorbs.net`, `dul.dnsbl.sorbs.net` and `db.wpbl.info` are removed; the header explains LEGACY and REGISTRY mode (#1644).
   - `etc/nftban/conf.d/rbl/registry.conf`: the same three zones are removed (#1644).
@@ -37,6 +37,7 @@ v1.240.0 is a maintenance and bug-fix release. It contains the v1.239.3 installe
   - It stops and disables fail2ban, ufw, firewalld and csf, and an `iptables`, `ip6tables` or `netfilter-persistent` unit that is **active**. iptables-nft rules alone (Docker, panel NAT) never trigger it.
   - Before anything is disabled, it writes a backup to `/var/lib/nftban/backup/conflicts_fix_<UTC>_<pid>/`: `iptables-save` / `ip6tables-save` output (all tables), each firewall's rule and config files, and the unit states.
   - With a container runtime active (docker, containerd or podman), an iptables unit is disabled but not stopped and nothing is flushed; the output says how to finish (reboot, or stop and restart the runtime). nat and mangle tables are never flushed.
+  - After the firewalls are disabled, empty tables left by iptables-nft or firewalld are removed; a table that still has rules is kept and named in the output (#1681).
   - The confirmation prompt and `--yes` work as before.
 - **Install: an installed but inactive ufw or firewalld no longer aborts the install** (#1671).
   - On Ubuntu, `ufw.service` is active after every boot even when ufw is off. The installer now treats ufw as active only when `/etc/ufw/ufw.conf` does not say `ENABLED=no`.
