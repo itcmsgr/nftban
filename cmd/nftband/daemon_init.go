@@ -270,7 +270,7 @@ func (d *Daemon) Run() error {
 				// Check persistent offender escalation for temp bans
 				// If this IP has been temp-banned too many times, escalate to permanent
 				if timeout > 0 {
-					go d.checkAndEscalate(e.IP, e.Source, country)
+					go d.checkAndEscalate(e.IP, e.Source, reason, country)
 				}
 			}
 		}

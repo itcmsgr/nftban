@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-05"
-# meta:description="v1.239.2 (owner 2026-12-05). Part C: `nftban login alert-mode` and the old name `nftban login mode` show and save the same email delivery mode; help marks mode as the old name and points detection to login status. Part A: NFTBAN_LOGIN_FAILED_THRESHOLD/WINDOW are read only by the legacy shell monitor (nftban login run); nftband bans on the score rule (THRESHOLD_TEMP_BAN, TEMP_BAN_DURATION, SCORE_DECAY_AMOUNT from the files LoginMon reads). Runs the REAL CLI entry `nftban login status` on a sandbox config tree: the Ban rule block shows the configured threshold (scorer.conf.local wins over scorer.conf), duration and decay, the example count, and the legacy keys are labelled as the email alert threshold of the legacy shell monitor; nftban_login_key_resolve follows the daemon's file order. Part B: cmd_update.sh _update_render_module_off_info renders the installer's INFO_PREEXISTING_MODULE_OFF line of THIS run only (lines before the run are ignored) in plain words with the reset-failed hint. Hermetic: sandbox dirs, fake systemctl/socat, no daemon, no root."
+# meta:description="v1.239.2 (owner 2026-12-05). Part C: `nftban login alert-mode` and the old name `nftban login mode` show and save the same email delivery mode; help marks mode as the old name and points detection to login status. Part A: NFTBAN_LOGIN_FAILED_THRESHOLD/WINDOW are read only by the legacy shell monitor (nftban login run); nftband bans on the score rule (THRESHOLD_TEMP_BAN, TEMP_BAN_DURATION, SCORE_DECAY_AMOUNT from the files LoginMon reads). Runs the REAL CLI entry `nftban login status` on a sandbox config tree: the Ban rule block shows the configured threshold (scorer.conf.local wins over scorer.conf), duration and decay, the example count, the v1.240 mail-auth cap line (20 mail login bans in 24 h → one 24 h ban, all ports, never permanent), and the legacy keys are labelled as the email alert threshold of the legacy shell monitor; nftban_login_key_resolve follows the daemon's file order. Part B: cmd_update.sh _update_render_module_off_info renders the installer's INFO_PREEXISTING_MODULE_OFF line of THIS run only (lines before the run are ignored) in plain words with the reset-failed hint. Hermetic: sandbox dirs, fake systemctl/socat, no daemon, no root."
 # meta:input="cli/sbin/nftban,cli/lib/nftban/cli/cmd_login.sh,cli/lib/nftban/lib/module_authority.sh,cli/lib/nftban/cli/cmd_update.sh"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,jq,python3"
@@ -63,6 +63,9 @@ grep -q '^Configured ban rule (nftband LoginMon):$' <<<"$out" && ok "A2 subject 
 grep -qF 'An IP is banned when its score reaches 30 points (THRESHOLD_TEMP_BAN); first ban: 15m.' <<<"$out" \
   && ok "A3 threshold 30 and first ban 15m shown" || no "A3 threshold line" "$(grep -m1 'score reaches' <<<"$out")"
 grep -qF 'the score drops by 5 points every 5 minutes.' <<<"$out" && ok "A4 decay shown" || no "A4 decay" "$(grep -m1 'drops by' <<<"$out")"
+grep -qF 'Repeated mail login bans: 20 bans of one IP within 24 h → one 24 h ban (all ports,' <<<"$out" \
+  && grep -qF 'Mail login bans never make a ban permanent.' <<<"$out" \
+  && ok "A4b v1.240 mail-auth cap stated (20 in 24 h → 24 h, all ports, never permanent)" || no "A4b mail-auth cap line" "$(grep -m1 -A1 'Repeated mail' <<<"$out")"
 grep -qF 'Example: 3 wrong SSH passwords from one IP within a few minutes → ban.' <<<"$out" \
   && ok "A5 example: ceil(30/10)=3 wrong SSH passwords" || no "A5 example" "$(grep -m1 'Example' <<<"$out")"
 grep -qF "Email alert threshold (legacy shell monitor 'nftban login run' only; nftband does not use it):" <<<"$out" \

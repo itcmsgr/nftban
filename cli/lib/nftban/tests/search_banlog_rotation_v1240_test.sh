@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-06"
-# meta:description="BUG-SEARCH-MISSES-DATE-NAMED-ROTATED-BANS-LOG: nftban search read only bans.log.1 + bans.log, so on a dateext host (bans.log-YYYYMMDD, EL default; install/config/nftban.logrotate sets neither dateext nor nodateext) it found no ban older than the last rotation, and portscan stats read no previous rotation there. Fixtures of both naming styles, plain and .gz: R1 file order (numbered: higher N older; dated: earlier date older; dashed dateformat; foreign names ignored; bound). R2/R3 _search_banlog_last finds a permanent ban only in the oldest compressed copy, keeps time order (an UNBANNED in a newer copy cancels an older BANNED; a newer BANNED wins), for dated and numbered hosts. R4 the search text view shows the ban time from the dated .gz copy. R5 portscan stats reads bans.log-YYYYMMDD as the previous rotation. Temp files only, reserved documentation IPs, no traffic or firewall change."
+# meta:description="BUG-SEARCH-MISSES-DATE-NAMED-ROTATED-BANS-LOG: nftban search read only bans.log.1 + bans.log, so on a dateext host (bans.log-YYYYMMDD, EL default; install/config/nftban.logrotate sets neither dateext nor nodateext) it found no ban older than the last rotation, and portscan stats read no previous rotation there. Fixtures of both naming styles, plain and .gz: R1 file order (numbered: higher N older; dated: earlier date older; dashed dateformat; foreign names ignored; bound). R2/R3 _search_banlog_last finds a permanent ban only in the oldest compressed copy, keeps time order (an UNBANNED in a newer copy cancels an older BANNED; a newer BANNED wins), for dated and numbered hosts. R4 the search text view shows the ban time from the dated .gz copy. R5 portscan stats reads bans.log-YYYYMMDD as the previous rotation. R6 (v1.240 mail-auth cap) a timed ban whose newest ledger line is the mail-auth 24 h ban shows a Reason line naming it and stating it covers all ports; another timed ban gets no such line. Temp files only, reserved documentation IPs, no traffic or firewall change."
 #
 # meta:inventory.files="search_banlog_rotation_v1240_test.sh"
 # meta:inventory.binaries="bash,jq,gzip"
@@ -142,4 +142,24 @@ out=$(NFTBAN_LIB_DIR="$SB/lib" NFTBAN_LOG_DIR="$SB/log" NFTBAN_DATA_DIR="$tmp/ps
 js="${out%RC=*}"
 jq -e '.data.stats.last_24h == 2 and .data.stats.reason == null' <<< "$js" >/dev/null 2>&1 || fail "R5 portscan stats must count the ban in bans.log-YYYYMMDD (want last_24h 2): $out"
 pass "R5 portscan stats: previous rotation bans.log-YYYYMMDD read (complete 24 h, 2 bans)"
+# --- R6: v1.240 mail-auth cap: a timed ban whose newest ledger line is the mail-auth 24 h ban --
+# says so in the text view, and that it covers all ports (owner GO 2026-12-08).
+MA="$tmp/mailauth"; mkdir -p "$MA"
+mline() { printf '%s|login|198.51.100.70|UNK|BANNED|%s|id%s|%s|%s\n' "$(date -d "@$(( now - $1 ))" '+%Y-%m-%d|%H:%M:%S')" "$2" "$1" "$3" "$4"; }
+{ mline 900 dovecot_auth_fail 900 temp
+  mline 400 "mail-auth repeat offender: 20 mail-auth bans in 24h - 24h ban, all ports" 86400 escalated
+  mline 300 ssh_failed_password 900 temp | sed 's/198.51.100.70/198.51.100.71/'; } > "$MA/bans.log"
+printf '%s\n' '#!/usr/bin/env bash' \
+    'case "$*" in' \
+    '    "-j list set ip nftban blacklist_manual_ipv4")' \
+    '        echo '"'"'{"nftables": [{"set": {"family": "ip", "name": "blacklist_manual_ipv4", "table": "nftban", "type": "ipv4_addr", "handle": 1, "flags": ["timeout"], "elem": [{"elem": {"val": "198.51.100.70", "timeout": 86400, "expires": 86000}}, {"elem": {"val": "198.51.100.71", "timeout": 900, "expires": 600}}]}}]}'"'"' ;;' \
+    'esac' 'exit 0' > "$tmp/bin/nft"
+NFTBAN_LOG_DIR="$MA"
+out=$(_display_results "198.51.100.70" $'FOUND\nnftban:blacklist:manual' "" 2>&1)
+grep -qF "Type: Temporary ban (timeout" <<< "$out" || fail "R6 the 24 h ban is a timed ban: $out"
+grep -qF "Reason: mail-auth repeat offender: 20 mail-auth bans in 24h - 24h ban, all ports" <<< "$out" || fail "R6 mail-auth 24 h reason not shown: $out"
+grep -qF "drops ALL traffic from this address, not only the mail ports" <<< "$out" || fail "R6 all-ports scope not shown: $out"
+out=$(_display_results "198.51.100.71" $'FOUND\nnftban:blacklist:manual' "" 2>&1)
+grep -qF "Reason:" <<< "$out" && fail "R6 a non-mail-auth timed ban must not get the mail-auth line: $out"
+pass "R6 search text view: mail-auth 24 h ban named, all ports stated; other timed bans unchanged"
 echo "ALL PASS"

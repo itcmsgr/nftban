@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,6 +40,7 @@ type BanEntry struct {
 	Reason    string
 	Status    string // BLC-1 STATUS field (BANNED/UNBANNED/RESYNC)
 	BanID     string // BLC-1 BAN_ID field ("" for rows written by LogTempBan)
+	Timeout   int    // BLC-1 TIMEOUT field in seconds (0 = permanent or not recorded)
 }
 
 // escalationEchoReasonPrefix marks the rows LogTempBan wrote for the escalation paths
@@ -131,10 +133,31 @@ func CountRecentBans(logPath, ip string, period time.Duration) (int, error) {
 		}
 		// v1.240: the promotion row itself (source "persistent", written by nftband when it
 		// escalates) is the result of the count, not a detector ban, so it is not counted.
+		// v1.240 mail-auth cap (owner GO 2026-12-08): a mail-auth ban (LoginMon, mail service)
+		// and the mail-auth 24 h ban are not counted here. They have their own count
+		// (MailAuthBanHistory) and never feed the permanent escalation, so 19 mail-auth bans
+		// + 1 SSH ban in the period are 1 ban for this counter, not 20.
 		return entry.IP == ip && entry.Status == banlog.StatusBanned && entry.Timestamp.After(cutoff) &&
-			!isEscalationEcho(entry) && entry.Jail != escalationPromotionSource
+			!isEscalationEcho(entry) && entry.Jail != escalationPromotionSource &&
+			!IsMailAuthBan(entry.Jail, entry.Reason)
 	}
 
+	events, err := windowEvents(logPath, cutoff, keep)
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, n := range events {
+		count += n
+	}
+	return count, nil
+}
+
+// windowEvents returns, per identical line, how many times it occurs in the live log and
+// the rotated copies that can hold an event at or after cutoff, among the lines keep
+// accepts (dedup rule: mergeMax). A rotated copy that cannot be read is skipped; an error
+// on the live log is returned.
+func windowEvents(logPath string, cutoff time.Time, keep func(string) bool) (map[string]int, error) {
 	events := map[string]int{}
 	for _, p := range windowBanLogs(logPath, cutoff) {
 		r, closeFn, err := openBanLog(p)
@@ -152,23 +175,18 @@ func CountRecentBans(logPath, ip string, period time.Duration) (int, error) {
 	f, err := os.Open(filepath.Clean(logPath)) // #nosec G304 -- configured bans.log path (cfg.BanLog)
 	if err != nil {
 		if !os.IsNotExist(err) {
-			return 0, fmt.Errorf("failed to open ban log: %w", err)
+			return nil, fmt.Errorf("failed to open ban log: %w", err)
 		}
 		// Log doesn't exist (yet, or between rename and create): the rotated copies count.
 	} else {
 		counts, err := countMatchingLines(f, keep)
 		_ = f.Close()
 		if err != nil {
-			return 0, fmt.Errorf("failed to read ban log: %w", err)
+			return nil, fmt.Errorf("failed to read ban log: %w", err)
 		}
 		mergeMax(events, counts)
 	}
-
-	count := 0
-	for _, n := range events {
-		count += n
-	}
-	return count, nil
+	return events, nil
 }
 
 // parseBanEntry parses a canonical BLC-1 bans.log line into a BanEntry.
@@ -191,12 +209,17 @@ func parseBanEntry(line string) (*BanEntry, error) {
 		return nil, fmt.Errorf("invalid BLC-1 timestamp %q %q: %w", fields[0], fields[1], err)
 	}
 
-	reason, banID := "", ""
+	reason, banID, timeout := "", "", 0
 	if len(fields) > 6 {
 		reason = fields[6]
 	}
 	if len(fields) > 7 {
 		banID = fields[7]
+	}
+	if len(fields) > 8 {
+		if n, err := strconv.Atoi(fields[8]); err == nil && n > 0 {
+			timeout = n
+		}
 	}
 
 	return &BanEntry{
@@ -206,6 +229,7 @@ func parseBanEntry(line string) (*BanEntry, error) {
 		Reason:    reason,
 		Status:    fields[5],
 		BanID:     banID,
+		Timeout:   timeout,
 	}, nil
 }
 

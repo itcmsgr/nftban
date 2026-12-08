@@ -113,7 +113,11 @@ var (
 // Called asynchronously after each temp ban from EventBan handler.
 // Reads thresholds from conf.d/persistent.conf (per-filter or global defaults).
 // Uses banMutex to prevent race conditions during concurrent escalation.
-func (d *Daemon) checkAndEscalate(ip, source, country string) {
+//
+// v1.240 mail-auth cap (owner GO 2026-12-08): reason is the ban's reason. A mail-auth ban
+// (escalation.IsMailAuthBan: LoginMon, mail service) never goes to the permanent path; it
+// has its own rule (escalateMailAuth: 20 distinct mail-auth bans in 24 h → one 24 h ban).
+func (d *Daemon) checkAndEscalate(ip, source, reason, country string) {
 	// Acquire mutex to prevent race conditions when multiple goroutines
 	// attempt to escalate the same IP simultaneously
 	banMutex.Lock()
@@ -135,6 +139,11 @@ func (d *Daemon) checkAndEscalate(ip, source, country string) {
 		return
 	}
 	if !cfg.Enabled {
+		return
+	}
+
+	if logSource, _ := subscriberBanLabel(source, ""); escalation.IsMailAuthBan(logSource, reason) {
+		d.escalateMailAuth(cfg, ip, country)
 		return
 	}
 
@@ -230,6 +239,58 @@ func (d *Daemon) checkAndEscalate(ip, source, country string) {
 	}
 
 	log.Printf("[ESCALATE] IP %s permanently banned and persisted (source: %s, bans: %d)", ip, filterName, banCount)
+}
+
+// escalateMailAuth is the mail-auth repeat-offender rule (v1.240, owner GO 2026-12-08).
+// Called by checkAndEscalate under banMutex after a mail-auth temp ban was applied and logged.
+//
+// When ip has escalation.MailAuthEscalationThreshold (20) DISTINCT mail-auth bans within
+// escalation.MailAuthEscalationPeriod (24 h) and no mail-auth 24 h ban is in force, the ban
+// is raised to escalation.MailAuthEscalationBan (24 h) with an expiry. Never permanent: no
+// blacklist.d entry, no persistent-offenders.log line, no permanent tracking.
+//
+// SCOPE (unchanged by this rule): the ban uses the same set as the LoginMon ban, which has no
+// port match, so the 24 h ban drops ALL traffic from the IP, not only the mail ports. The
+// reason says so ("... 24h ban, all ports"), and nftban search prints it.
+//
+// The IP is already in the set (the temp ban that reached the threshold), so this is the
+// same enforcement made longer: one bans.log row (class escalated, timeout 86400) for the
+// reason, and nftban_bans_total is not incremented a second time.
+func (d *Daemon) escalateMailAuth(cfg *escalation.Config, ip, country string) {
+	now := time.Now()
+	h, err := escalation.MailAuthBanHistory(cfg.BanLog, ip, escalation.MailAuthEscalationPeriod, now)
+	if err != nil {
+		log.Printf("[ESCALATE] Failed to count mail-auth bans for %s: %v", ip, err)
+		return
+	}
+	if !escalation.MailAuthShouldEscalate(h, now) {
+		return
+	}
+
+	timeout := int(escalation.MailAuthEscalationBan / time.Second)
+	reason := escalation.MailAuthEscalationReason(h.Distinct)
+	log.Printf("[ESCALATE] IP %s reached %d distinct mail-auth bans in %s - %s ban (all ports, expires; mail-auth never escalates to permanent)",
+		ip, h.Distinct, escalation.MailAuthEscalationPeriod, escalation.MailAuthEscalationBan)
+
+	result, err := backendBan(d, nftbackend.BanRequest{
+		IP:      ip,
+		Timeout: timeout,
+		Reason:  reason,
+		Source:  "loginmon",
+		Origin:  bansource.OriginDetector,
+	})
+	if err != nil {
+		log.Printf("[ESCALATE] Failed to apply the mail-auth %s ban to %s: %v", escalation.MailAuthEscalationBan, ip, err)
+		return
+	}
+	if result != nil && result.Exempt {
+		log.Printf("[ESCALATE] %s is never-ban exempt: mail-auth %s ban refused, nothing recorded", ip, escalation.MailAuthEscalationBan)
+		return
+	}
+	if lerr := banLogWriter(ip, banlog.SourceLogin, country, reason, banlog.GenerateBanID(), timeout, banlog.ClassEscalated); lerr != nil {
+		log.Printf("[ESCALATE] Warning: failed to write the bans.log record for %s: %v", ip, lerr)
+	}
+	log.Printf("[ESCALATE] IP %s banned for %s (mail-auth repeat offender, all ports, expires)", ip, escalation.MailAuthEscalationBan)
 }
 
 // lookupCountry performs GeoIP lookup and returns country code.
