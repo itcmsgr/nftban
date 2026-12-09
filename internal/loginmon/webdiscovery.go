@@ -222,7 +222,7 @@ func splitWebLogsByAccess(globs, found []string) (readable []string, notRead []W
 		if literal {
 			continue // a single file: checked with the found files below
 		}
-		f, err := os.Open(prefix) // #nosec G304 -- fixed glob prefix from webAccessLogGlobs
+		f, err := os.Open(filepath.Clean(prefix)) // #nosec G304 -- fixed glob prefix from webAccessLogGlobs
 		if err != nil {
 			if deniedErr(err) {
 				add(prefix)
@@ -236,7 +236,7 @@ func splitWebLogsByAccess(globs, found []string) (readable []string, notRead []W
 		}
 	}
 	for _, p := range found {
-		f, err := os.Open(p) // #nosec G304 -- discovered access-log path (discoverFromGlobs)
+		f, err := os.Open(filepath.Clean(p)) // #nosec G304 -- discovered access-log path (discoverFromGlobs)
 		if err != nil {
 			if deniedErr(err) {
 				add(p)
