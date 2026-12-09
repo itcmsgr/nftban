@@ -115,11 +115,17 @@ TRUST_PROVIDERS[AZURE_IPV6_URL]=""
 TRUST_PROVIDERS[AZURE_PARSER]="azure_json"
 TRUST_PROVIDERS[AZURE_MIN]=100
 TRUST_PROVIDERS[AZURE_MAX]=50000
+# v1.240 (trust audit D2): Microsoft renames the weekly ServiceTags file, so the fixed URL
+# above answers HTTP 400. Until the current file can be discovered safely (v1.241), Azure is
+# reported as not available instead of "Failed to download".
+TRUST_PROVIDERS[AZURE_UNAVAILABLE]="Microsoft publishes its ranges under a file name that changes every week; support is planned for v1.241"
 
 # DigitalOcean
 TRUST_PROVIDERS[DIGITALOCEAN_NAME]="DigitalOcean"
 TRUST_PROVIDERS[DIGITALOCEAN_DESC]="DO IP ranges"
-TRUST_PROVIDERS[DIGITALOCEAN_IPV4_URL]="https://digitalocean.com/geo/google.csv"
+# v1.240 (trust audit D3): the bare-domain URL answers 301 to www; curl does not follow
+# redirects here (by design), so the redirect page was parsed and 0 ranges admitted.
+TRUST_PROVIDERS[DIGITALOCEAN_IPV4_URL]="https://www.digitalocean.com/geo/google.csv"
 TRUST_PROVIDERS[DIGITALOCEAN_IPV6_URL]=""
 TRUST_PROVIDERS[DIGITALOCEAN_PARSER]="do_csv"
 TRUST_PROVIDERS[DIGITALOCEAN_MIN]=10
@@ -227,8 +233,12 @@ _trust_get_cache_file() {
 # PARSERS FOR DIFFERENT PROVIDER FORMATS
 # =============================================================================
 _trust_parse_plain() {
-    # Plain text, one CIDR per line
-    cat
+    # Plain text, one CIDR per line.
+    # v1.240 (trust audit D1): normalise to newline-terminated, non-empty lines without CR.
+    # Provider lists such as cloudflare.com/ips-v4 end without a trailing newline; with a bare
+    # `cat` every `wc -l` count (the minimum-ranges check at download, status, stats, list)
+    # was one short. The ranges themselves were unaffected.
+    awk '{ sub(/\r$/, "") } NF { print }'
 }
 
 _trust_parse_aws_json() {
@@ -386,13 +396,36 @@ _trust_download_provider() {
                 esac
                 rm -f "${ipv6_cache}.raw"
                 local count
-                count=$(wc -l < "$ipv6_cache" 2>/dev/null || echo 0)
+                count=$(_trust_count_ranges "$ipv6_cache")
                 [[ $count -gt 0 ]] && _trust_log "INFO" "Extracted $count $name IPv6 ranges"
             fi
         fi
     fi
 
+    # v1.240 (trust audit D6): the caches were root:root 0640 (umask 027, files created by root),
+    # but build/fhs-spec.yaml declares /var/lib/nftban/trust/cache root:nftban 0750 "read by BotScan
+    # and the BotGuard shared-edge list", and the nftban-group operator reads them for status/stats.
+    # Give every cache file of this provider the declared group read: root:nftban 0640.
+    _trust_cache_perms "$provider"
+
     $success && return 0 || return 1
+}
+
+# Cache files are root-written and nftban-group-readable (fhs-spec /var/lib/nftban/trust/cache).
+_trust_cache_perms() {
+    local provider="$1" f
+    for f in "$(_trust_get_cache_file "$provider" "ipv4")" "$(_trust_get_cache_file "$provider" "ipv6")"; do
+        [[ -f "$f" && ! -L "$f" ]] || continue
+        chown -h root:nftban "$f" 2>/dev/null || true
+        chmod 0640 "$f" 2>/dev/null || true
+    done
+}
+
+# Count the ranges in a cache file; 0 when absent or unreadable (never aborts the caller).
+_trust_count_ranges() {
+    local f="$1" n=0
+    [[ -r "$f" ]] && n=$(grep -c . "$f" 2>/dev/null) || n=0
+    printf '%s' "${n:-0}"
 }
 
 # =============================================================================
@@ -774,10 +807,17 @@ _trust_remove_from_nft() {
 # PUBLIC FUNCTIONS
 # =============================================================================
 
+# Reason a known provider cannot be used in this version (empty = available).
+_trust_unavailable_reason() {
+    local provider="${1^^}"
+    printf '%s' "${TRUST_PROVIDERS[${provider}_UNAVAILABLE]:-}"
+}
+
 nftban_trust_list_providers() {
     for provider in "${TRUST_PROVIDER_LIST[@]}"; do
         local name="${TRUST_PROVIDERS[${provider}_NAME]:-$provider}"
         local desc="${TRUST_PROVIDERS[${provider}_DESC]:-}"
+        [[ -n "$(_trust_unavailable_reason "$provider")" ]] && desc="${desc} (not available in this version)"
         printf "    %-15s %s\n" "$provider" "$desc"
     done
 }
@@ -796,8 +836,8 @@ nftban_trust_list() {
             local ipv4_cache ipv6_cache
             ipv4_cache=$(_trust_get_cache_file "$provider" "ipv4")
             ipv6_cache=$(_trust_get_cache_file "$provider" "ipv6")
-            [[ -f "$ipv4_cache" ]] && ipv4_count=$(wc -l < "$ipv4_cache")
-            [[ -f "$ipv6_cache" ]] && ipv6_count=$(wc -l < "$ipv6_cache")
+            [[ -f "$ipv4_cache" ]] && ipv4_count=$(_trust_count_ranges "$ipv4_cache")
+            [[ -f "$ipv6_cache" ]] && ipv6_count=$(_trust_count_ranges "$ipv6_cache")
 
             [[ "$first" == "true" ]] && first=false || json_array+=","
             json_array+="{\"provider\":\"$provider\",\"name\":\"$name\",\"enabled\":$enabled,\"ipv4_count\":$ipv4_count,\"ipv6_count\":$ipv6_count}"
@@ -842,6 +882,14 @@ nftban_trust_enable() {
     fi
 
     local name="${TRUST_PROVIDERS[${provider}_NAME]:-$provider}"
+
+    local unavailable
+    unavailable="$(_trust_unavailable_reason "$provider")"
+    if [[ -n "$unavailable" ]]; then
+        echo "[X] $name is not available in this version: $unavailable." >&2
+        echo "    Nothing was changed." >&2
+        return 1
+    fi
 
     nftban_trust_banner
     echo ""
@@ -899,8 +947,8 @@ nftban_trust_enable() {
     local ipv4_cache ipv6_cache
     ipv4_cache=$(_trust_get_cache_file "$provider" "ipv4")
     ipv6_cache=$(_trust_get_cache_file "$provider" "ipv6")
-    [[ -f "$ipv4_cache" ]] && ipv4_count=$(wc -l < "$ipv4_cache")
-    [[ -f "$ipv6_cache" ]] && ipv6_count=$(wc -l < "$ipv6_cache")
+    [[ -f "$ipv4_cache" ]] && ipv4_count=$(_trust_count_ranges "$ipv4_cache")
+    [[ -f "$ipv6_cache" ]] && ipv6_count=$(_trust_count_ranges "$ipv6_cache")
 
     echo "Statistics:"
     echo "   IPv4 ranges: $ipv4_count"
@@ -980,6 +1028,16 @@ nftban_trust_update() {
         return 1
     fi
     echo "[OK] $name updated"
+
+    # v1.240 (trust audit D4): apply to the kernel, as enable and update-all do. Before, the
+    # whitelist file was rewritten but new ranges were not enforced (and withdrawn ones stayed
+    # exempt) until the next full sync.
+    echo "[*] Applying to firewall..."
+    if _trust_apply_to_nft "$provider"; then
+        echo "[OK] Firewall updated"
+    else
+        echo "[!] IPC unavailable — run 'nftban sync' to apply"
+    fi
 
     _trust_log "INFO" "$name IP ranges updated"
     return 0
@@ -1096,13 +1154,13 @@ nftban_trust_status() {
     local whitelist_entries=0 last_refresh=""
 
     if [[ -f "$ipv4_cache" ]]; then
-        ipv4_count=$(wc -l < "$ipv4_cache")
+        ipv4_count=$(_trust_count_ranges "$ipv4_cache")
         ipv4_age_hours=$(( ($(date +%s) - $(stat -c %Y "$ipv4_cache")) / 3600 ))
         last_refresh=$(date -d "@$(stat -c %Y "$ipv4_cache")" -Iseconds 2>/dev/null || stat -c %Y "$ipv4_cache")
     fi
 
     if [[ -f "$ipv6_cache" ]]; then
-        ipv6_count=$(wc -l < "$ipv6_cache")
+        ipv6_count=$(_trust_count_ranges "$ipv6_cache")
         ipv6_age_hours=$(( ($(date +%s) - $(stat -c %Y "$ipv6_cache")) / 3600 ))
     fi
 
@@ -1134,7 +1192,7 @@ EOF
 
     if [[ -f "$ipv6_cache" ]]; then
         local count age
-        count=$(wc -l < "$ipv6_cache")
+        count=$(_trust_count_ranges "$ipv6_cache")
         age=$(( ($(date +%s) - $(stat -c %Y "$ipv6_cache")) / 3600 ))
         echo "IPv6 Cache:"
         echo "   Ranges: $count"
@@ -1166,8 +1224,8 @@ nftban_trust_status_all() {
             local ipv4_cache ipv6_cache
             ipv4_cache=$(_trust_get_cache_file "$provider" "ipv4")
             ipv6_cache=$(_trust_get_cache_file "$provider" "ipv6")
-            [[ -f "$ipv4_cache" ]] && total_ranges=$((total_ranges + $(wc -l < "$ipv4_cache")))
-            [[ -f "$ipv6_cache" ]] && total_ranges=$((total_ranges + $(wc -l < "$ipv6_cache")))
+            [[ -f "$ipv4_cache" ]] && total_ranges=$((total_ranges + $(_trust_count_ranges "$ipv4_cache")))
+            [[ -f "$ipv6_cache" ]] && total_ranges=$((total_ranges + $(_trust_count_ranges "$ipv6_cache")))
         fi
     done
 
@@ -1184,8 +1242,8 @@ nftban_trust_status_all() {
                 local ipv4_cache ipv6_cache
                 ipv4_cache=$(_trust_get_cache_file "$provider" "ipv4")
                 ipv6_cache=$(_trust_get_cache_file "$provider" "ipv6")
-                [[ -f "$ipv4_cache" ]] && ipv4_count=$(wc -l < "$ipv4_cache")
-                [[ -f "$ipv6_cache" ]] && ipv6_count=$(wc -l < "$ipv6_cache")
+                [[ -f "$ipv4_cache" ]] && ipv4_count=$(_trust_count_ranges "$ipv4_cache")
+                [[ -f "$ipv6_cache" ]] && ipv6_count=$(_trust_count_ranges "$ipv6_cache")
             fi
             [[ "$first" == "true" ]] && first=false || json_array+=","
             json_array+="{\"provider\":\"$provider\",\"name\":\"$name\",\"enabled\":$enabled,\"ipv4_count\":$ipv4_count,\"ipv6_count\":$ipv6_count}"
@@ -1217,8 +1275,8 @@ nftban_trust_status_all() {
             local ipv4_cache ipv6_cache
             ipv4_cache=$(_trust_get_cache_file "$provider" "ipv4")
             ipv6_cache=$(_trust_get_cache_file "$provider" "ipv6")
-            [[ -f "$ipv4_cache" ]] && ipv4_count=$(wc -l < "$ipv4_cache")
-            [[ -f "$ipv6_cache" ]] && ipv6_count=$(wc -l < "$ipv6_cache")
+            [[ -f "$ipv4_cache" ]] && ipv4_count=$(_trust_count_ranges "$ipv4_cache")
+            [[ -f "$ipv6_cache" ]] && ipv6_count=$(_trust_count_ranges "$ipv6_cache")
         fi
 
         if [[ "$status" == "ENABLED" ]]; then
