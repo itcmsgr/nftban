@@ -91,5 +91,13 @@ check_cidr "2001:db8::/0129"   1
 check_cidr "192.0.2.0/33"      1
 check_cidr "2001:db8::/129"    1
 
+# Trust audit D11: DigitalOcean CSV rows split by family.
+printf '192.0.2.0/24,NL,NL-NH\n2001:db8::/32,NL,NL-NH\n198.51.100.0/24,US,US-NY\n' > "$SB/do.csv"
+v4="$(run "_trust_parse_do_csv ipv4 < '$SB/do.csv'")"
+v6="$(run "_trust_parse_do_csv ipv6 < '$SB/do.csv'")"
+if [[ "$v4" == $'192.0.2.0/24\n198.51.100.0/24' && "$v6" == "2001:db8::/32" ]]; then
+    ok "do_csv splits IPv4 (2) and IPv6 (1) rows"
+else no "do_csv split: v4=[${v4//$'\n'/,}] v6=[${v6//$'\n'/,}]"; fi
+
 echo "Results: $PASS passed, $FAIL failed"
 [[ $FAIL -eq 0 ]]
