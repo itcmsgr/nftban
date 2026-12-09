@@ -1026,7 +1026,9 @@ nftban_trust_update_all() {
     fi
 
     _trust_log "INFO" "Trust update complete: $updated updated, $failed failed"
-    return 0
+    # v1.240 (trust audit D7): report a failed provider to the caller (callers chain
+    # `trust enable X && trust update`); before, this always returned 0.
+    (( failed == 0 ))
 }
 
 nftban_trust_load() {
