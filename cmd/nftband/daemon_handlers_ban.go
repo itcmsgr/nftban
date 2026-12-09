@@ -113,7 +113,11 @@ var (
 // Called asynchronously after each temp ban from EventBan handler.
 // Reads thresholds from conf.d/persistent.conf (per-filter or global defaults).
 // Uses banMutex to prevent race conditions during concurrent escalation.
-func (d *Daemon) checkAndEscalate(ip, source, country string) {
+//
+// v1.240 mail-auth cap (owner GO 2026-12-08): reason is the ban's reason. A mail-auth ban
+// (escalation.IsMailAuthBan: LoginMon, mail service) never goes to the permanent path; it
+// has its own rule (escalateMailAuth: 20 distinct mail-auth bans in 24 h → one 24 h ban).
+func (d *Daemon) checkAndEscalate(ip, source, reason, country string) {
 	// Acquire mutex to prevent race conditions when multiple goroutines
 	// attempt to escalate the same IP simultaneously
 	banMutex.Lock()
@@ -135,6 +139,11 @@ func (d *Daemon) checkAndEscalate(ip, source, country string) {
 		return
 	}
 	if !cfg.Enabled {
+		return
+	}
+
+	if logSource, _ := subscriberBanLabel(source, ""); escalation.IsMailAuthBan(logSource, reason) {
+		d.escalateMailAuth(cfg, ip, country)
 		return
 	}
 
@@ -162,7 +171,7 @@ func (d *Daemon) checkAndEscalate(ip, source, country string) {
 	// Log persistent offender event
 	_ = escalation.LogPersistentOffender(cfg.OffendersLog, ip, filterName, banCount)
 
-	reason := fmt.Sprintf(">=%d bans in %s from %s", filterCfg.Threshold, filterCfg.Period, filterName)
+	promoReason := fmt.Sprintf(">=%d bans in %s from %s", filterCfg.Threshold, filterCfg.Period, filterName)
 
 	// Re-ban as permanent (timeout=0). v1.240 (srv4 review F7): the kernel ban comes FIRST and
 	// the blacklist.d file entry only after it was accepted, so a refused promotion (backend
@@ -171,7 +180,7 @@ func (d *Daemon) checkAndEscalate(ip, source, country string) {
 	result, err := backendBan(d, nftbackend.BanRequest{
 		IP:      ip,
 		Timeout: 0, // permanent
-		Reason:  reason,
+		Reason:  promoReason,
 		Source:  "persistent",
 		// v1.229.13 LANE-BST: an operator/IPC command produced this ban, so the label
 		// is ARBITRARY and must not be pattern-matched. `--source customer-rule` is a
@@ -191,7 +200,7 @@ func (d *Daemon) checkAndEscalate(ip, source, country string) {
 	// the single persistence writer), which the full sync reloads into blacklist_manual_* after
 	// a reboot. If it cannot be written, no bans.log row is written either; the next
 	// re-escalation of this IP retries the file (created=true then) and writes the row.
-	newOffender, err := escalation.AddToPersistentOffenders(cfg.OffendersConf, ip, reason)
+	newOffender, err := escalation.AddToPersistentOffenders(cfg.OffendersConf, ip, promoReason)
 	if err != nil {
 		log.Printf("[ESCALATE] Failed to add %s to persistent offenders file: %v (kernel-only until the next escalation retries)", ip, err)
 		return
@@ -206,17 +215,17 @@ func (d *Daemon) checkAndEscalate(ip, source, country string) {
 		// "persistent"}, the same series the IPC handler increments for nftban-core's
 		// escalation (source "persistent"). The original timed ban keeps its own count.
 		recordPromotionBan(ip)
-		if lerr := banLogWriter(ip, escalationPromotionSource, country, reason, banlog.GenerateBanID(), 0, banlog.ClassPermanent); lerr != nil {
+		if lerr := banLogWriter(ip, escalationPromotionSource, country, promoReason, banlog.GenerateBanID(), 0, banlog.ClassPermanent); lerr != nil {
 			log.Printf("[ESCALATE] Warning: failed to write the bans.log record for %s: %v", ip, lerr)
 		}
 	}
 
 	// Persist to blacklist.d/30-persistent-offenders.conf via persistence package
-	_, _, err = persistence.PersistBan(d.configDir, ip, reason, "persistent")
+	_, _, err = persistence.PersistBan(d.configDir, ip, promoReason, "persistent")
 	if err == nil {
 		// v1.237 (BUG-PERMANENT-BANS-TRACKING-LIST-NOT-FED-BY-MODULE-PERMANENT-BANS): escalation is a real
 		// ban event, so it is tracked with its ban-time age (it used to persist without tracking).
-		if terr := trackAtBanTime(d.configDir, ip, reason, "persistent", false); terr != nil {
+		if terr := trackAtBanTime(d.configDir, ip, promoReason, "persistent", false); terr != nil {
 			log.Printf("[ESCALATE] Warning: failed to track permanent ban for %s: %v", ip, terr)
 		}
 	}
@@ -230,6 +239,58 @@ func (d *Daemon) checkAndEscalate(ip, source, country string) {
 	}
 
 	log.Printf("[ESCALATE] IP %s permanently banned and persisted (source: %s, bans: %d)", ip, filterName, banCount)
+}
+
+// escalateMailAuth is the mail-auth repeat-offender rule (v1.240, owner GO 2026-12-08).
+// Called by checkAndEscalate under banMutex after a mail-auth temp ban was applied and logged.
+//
+// When ip has escalation.MailAuthEscalationThreshold (20) DISTINCT mail-auth bans within
+// escalation.MailAuthEscalationPeriod (24 h) and no mail-auth 24 h ban is in force, the ban
+// is raised to escalation.MailAuthEscalationBan (24 h) with an expiry. Never permanent: no
+// blacklist.d entry, no persistent-offenders.log line, no permanent tracking.
+//
+// SCOPE (unchanged by this rule): the ban uses the same set as the LoginMon ban, which has no
+// port match, so the 24 h ban drops ALL traffic from the IP, not only the mail ports. The
+// reason says so ("... 24h ban, all ports"), and nftban search prints it.
+//
+// The IP is already in the set (the temp ban that reached the threshold), so this is the
+// same enforcement made longer: one bans.log row (class escalated, timeout 86400) for the
+// reason, and nftban_bans_total is not incremented a second time.
+func (d *Daemon) escalateMailAuth(cfg *escalation.Config, ip, country string) {
+	now := time.Now()
+	h, err := escalation.MailAuthBanHistory(cfg.BanLog, ip, escalation.MailAuthEscalationPeriod, now)
+	if err != nil {
+		log.Printf("[ESCALATE] Failed to count mail-auth bans for %s: %v", ip, err)
+		return
+	}
+	if !escalation.MailAuthShouldEscalate(h, now) {
+		return
+	}
+
+	timeout := int(escalation.MailAuthEscalationBan / time.Second)
+	reason := escalation.MailAuthEscalationReason(h.Distinct)
+	log.Printf("[ESCALATE] IP %s reached %d distinct mail-auth bans in %s - %s ban (all ports, expires; mail-auth never escalates to permanent)",
+		ip, h.Distinct, escalation.MailAuthEscalationPeriod, escalation.MailAuthEscalationBan)
+
+	result, err := backendBan(d, nftbackend.BanRequest{
+		IP:      ip,
+		Timeout: timeout,
+		Reason:  reason,
+		Source:  "loginmon",
+		Origin:  bansource.OriginDetector,
+	})
+	if err != nil {
+		log.Printf("[ESCALATE] Failed to apply the mail-auth %s ban to %s: %v", escalation.MailAuthEscalationBan, ip, err)
+		return
+	}
+	if result != nil && result.Exempt {
+		log.Printf("[ESCALATE] %s is never-ban exempt: mail-auth %s ban refused, nothing recorded", ip, escalation.MailAuthEscalationBan)
+		return
+	}
+	if lerr := banLogWriter(ip, banlog.SourceLogin, country, reason, banlog.GenerateBanID(), timeout, banlog.ClassEscalated); lerr != nil {
+		log.Printf("[ESCALATE] Warning: failed to write the bans.log record for %s: %v", ip, lerr)
+	}
+	log.Printf("[ESCALATE] IP %s banned for %s (mail-auth repeat offender, all ports, expires)", ip, escalation.MailAuthEscalationBan)
 }
 
 // lookupCountry performs GeoIP lookup and returns country code.

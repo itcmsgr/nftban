@@ -270,6 +270,9 @@ _nftban_login_ban_rule_lines() {
     echo "  An IP is banned when its score reaches ${thr} points (THRESHOLD_TEMP_BAN); first ban: ${dur}."
     echo "  Each failure adds fixed points: SSH wrong password 10, SSH unknown user 15,"
     echo "  mail login failure 15; the score drops by ${dec} points every 5 minutes."
+    # v1.240 mail-auth cap (owner GO 2026-12-08): constants in internal/escalation/mail_auth.go.
+    echo "  Repeated mail login bans: 20 bans of one IP within 24 h → one 24 h ban (all ports,"
+    echo "  then it expires). Mail login bans never make a ban permanent."
     if [[ "$thr" =~ ^[0-9]+$ && "$thr" -gt 0 ]]; then
         echo "  Example: $(( (thr + 9) / 10 )) wrong SSH passwords from one IP within a few minutes → ban."
     fi
