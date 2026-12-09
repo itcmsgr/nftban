@@ -88,7 +88,7 @@ func TestMailAuthBanHistory_CountsDistinctEnforcementsOnce_V1240(t *testing.T) {
 		banRow(t0.Add(16*time.Minute+360*time.Second), "login", ip, "BANNED", "dovecot_auth_fail", "a4", 900, "escalated"), // re-ban
 		banRow(t0.Add(40*time.Minute), "login", ip, "BANNED", "exim_auth_fail", "a5", 900, "temp"),
 		banRow(t0.Add(41*time.Minute), "login", "192.0.2.100", "BANNED", "dovecot_auth_fail", "x1", 900, "temp"), // other IP
-		banRow(t0.Add(42*time.Minute), "login", ip, "BANNED", "ssh_failed_password", "s1", 900, "temp"), // not mail
+		banRow(t0.Add(42*time.Minute), "login", ip, "BANNED", "ssh_failed_password", "s1", 900, "temp"),          // not mail
 	)
 	h, err := MailAuthBanHistory(path, ip, MailAuthEscalationPeriod, now)
 	if err != nil {
