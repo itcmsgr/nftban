@@ -31,11 +31,11 @@ import (
 
 func TestGlobStaticPrefix(t *testing.T) {
 	cases := map[string][2]string{
-		"/var/log/httpd/access_log":                    {"/var/log/httpd/access_log", "lit"},
-		"/var/log/httpd/domains/*.log":                 {"/var/log/httpd/domains", ""},
-		"/var/www/vhosts/system/*/logs/access_log":     {"/var/www/vhosts/system", ""},
-		"/var/log/nginx/*access*":                      {"/var/log/nginx", ""},
-		"/usr/local/apache/domlogs/*/*":                {"/usr/local/apache/domlogs", ""},
+		"/var/log/httpd/access_log":                {"/var/log/httpd/access_log", "lit"},
+		"/var/log/httpd/domains/*.log":             {"/var/log/httpd/domains", ""},
+		"/var/www/vhosts/system/*/logs/access_log": {"/var/www/vhosts/system", ""},
+		"/var/log/nginx/*access*":                  {"/var/log/nginx", ""},
+		"/usr/local/apache/domlogs/*/*":            {"/usr/local/apache/domlogs", ""},
 	}
 	for in, want := range cases {
 		got, lit := globStaticPrefix(in)

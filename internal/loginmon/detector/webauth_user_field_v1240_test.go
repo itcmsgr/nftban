@@ -51,7 +51,7 @@ func TestWebAuth401_UserField(t *testing.T) {
 		name  string
 		line  string
 		want  bool
-		score int
+		score int16
 		ip    string
 	}{
 		{"apache challenge '-' = 0", apacheChallenge, false, 0, ""},
