@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# =============================================================================
+# NFTBan - `nftban login status`: a web log nftband cannot open is named (v1.240)
+# =============================================================================
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
+# meta:name="login_status_web_sources_v1240_test"
+# meta:type="test"
+# meta:version="1.0.0"
+# meta:owner="Antonios Voulvoulis <contact@nftban.com>"
+# meta:created_date="2026-12-09"
+# meta:description="BUG-LOGINMON-HTTP401-CHALLENGE-SCORED part 3 (owner spec 2026-12-08): on Rocky 9 Enforcing nftband could not open /var/log/httpd (SELinux) and status did not say so. Runs the REAL CLI entry (cli/sbin/nftban login status) with a fake socat answering the modules IPC with LoginMon extra.web_sources as nftband emits it (internal/loginmon/webdiscovery.go). Asserts: not_read entry -> 'LoginMon does not monitor this log: <path> (nftband cannot open it: permission denied ...)' and 'not counted'; read files -> 'nftband reads <file>.' / count; no web_sources -> no web block; the ban rule names HTTP 401 with a user 8 and the no-user 401 0. Hermetic: no root, no daemon, no web server."
+# meta:input="cli/sbin/nftban,cli/lib/nftban/cli/cmd_login.sh"
+# meta:output="Pass/fail assertions; exit 0 on all-pass"
+# meta:depends="bash,jq,python3"
+# meta:ta.id="login_status_web_sources_v1240_test"
+# meta:ta.owner="loginmon"
+# meta:ta.module="login-status-web-sources"
+# meta:ta.execution_class="CI_HERMETIC_SHELL"
+# meta:ta.gate="ci-bash"
+# meta:ta.hermetic="true"
+# meta:ta.requires_root="false"
+# meta:ta.requires_network="false"
+# meta:ta.requires_systemd="false"
+# meta:ta.requires_nftables="false"
+# meta:ta.requires_package="false"
+# =============================================================================
+set -uo pipefail
+PASS=0; FAIL=0
+ok(){ printf '  [PASS] %s\n' "$1"; PASS=$((PASS+1)); }
+no(){ printf '  [FAIL] %s%s\n' "$1" "${2:+ — $2}"; FAIL=$((FAIL+1)); }
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
+CLI="$ROOT/cli/sbin/nftban"
+for t in jq python3; do command -v "$t" >/dev/null 2>&1 || { echo "  FATAL: $t needed"; exit 2; }; done
+[[ -f "$CLI" ]] || { echo "  FATAL: $CLI missing"; exit 2; }
+
+W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
+mkdir -p "$W/etc/conf.d" "$W/bin" "$W/log" "$W/run" "$W/cache" "$W/data"
+printf 'NFTBAN_LOGIN_ALERT_ENABLED=true\n' > "$W/etc/conf.d/login_alert.conf"
+: > "$W/etc/nftban.conf"
+python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.close()' "$W/run/nftband.sock"
+
+cat > "$W/bin/systemctl" <<'EOF'
+#!/bin/bash
+case "$1" in
+  is-active) for a in "$@"; do [[ "$a" == nftband* ]] && exit 0; done; exit 3 ;;
+  show) u="${2%.service}"; for x in ${FAKE_UNITS:-}; do [[ "$x" == "$u" ]] && { echo "LoadState=loaded"; exit 0; }; done; echo "LoadState=not-found"; exit 0 ;;
+  list-units) exit 0 ;;
+esac
+exit 0
+EOF
+cat > "$W/bin/socat" <<'EOF'
+#!/bin/bash
+cat >/dev/null
+[[ -n "${FAKE_IPC:-}" ]] || exit 1
+printf '%s\n' "$FAKE_IPC"
+EOF
+chmod 0755 "$W/bin"/*
+
+status() {  # $1 = loginmon extra JSON
+  local ipc
+  ipc=$(jq -cn --argjson e "$1" '{ok:true,data:[{name:"loginmon",enabled:true,running:true,extra:$e}]}')
+  env -i PATH="$W/bin:/usr/bin:/bin" HOME="$W" FAKE_UNITS="" FAKE_IPC="$ipc" \
+      NFTBAN_LIB_DIR="$ROOT/cli/lib/nftban" NFTBAN_CONFIG_DIR="$W/etc" NFTBAN_LOG_DIR="$W/log" \
+      NFTBAN_RUN_DIR="$W/run" NFTBAN_CACHE_DIR="$W/cache" NFTBAN_DATA_DIR="$W/data" \
+      bash "$CLI" login status 2>&1
+}
+block() { sed -n '/^Web logins/,/^Configured Mode/p' <<<"$1"; }
+has() { grep -qF -- "$1" <<<"$2"; }
+
+# W1 SELinux case measured on Rocky 9: the directory cannot be searched, nothing read
+out=$(status '{"mode":"classic","web_sources":{"not_read":[{"path":"/var/log/httpd/access_log","reason":"permission_denied"}]}}')
+blk=$(block "$out")
+if has "Web logins (HTTP Basic auth 401 with a user name, WordPress wp-login):" "$blk"; then ok "S0 subject executed: web block printed"
+else no "S0 web block not reached" "$(head -c 400 <<<"$out")"; fi
+has "LoginMon does not monitor this log: /var/log/httpd/access_log (nftband cannot open it: permission denied (SELinux policy or file permissions))." "$blk" \
+  && has "HTTP login failures written there are not counted." "$blk" \
+  && ok "W1 unreadable web log named: LoginMon does not monitor this log + not counted" || no "W1" "$blk"
+has "nftband reads" "$blk" && no "W1b a read line printed with nothing read" "$blk" || ok "W1b no 'reads' line when nothing is read"
+
+# W2 one file read, one location not read
+out=$(status '{"mode":"classic","web_sources":{"read":["/var/log/nginx/access.log"],"not_read":[{"path":"/var/log/httpd","reason":"permission_denied"}]}}')
+blk=$(block "$out")
+has "nftband reads /var/log/nginx/access.log." "$blk" && has "LoginMon does not monitor this log: /var/log/httpd (" "$blk" \
+  && ok "W2 read file and unreadable location both stated" || no "W2" "$blk"
+
+# W3 several files read, none denied
+out=$(status '{"mode":"classic","web_sources":{"read":["/var/log/httpd/access_log","/var/log/nginx/access.log"]}}')
+blk=$(block "$out")
+has "nftband reads 2 web access logs (e.g. /var/log/httpd/access_log)." "$blk" && ! has "does not monitor" "$blk" \
+  && ok "W3 two logs read, no problem line" || no "W3" "$blk"
+
+# W4 no web_sources (no web server): no web block
+out=$(status '{"mode":"classic"}')
+has "Web logins (" "$out" && no "W4 web block printed without web_sources" "$(block "$out")" || ok "W4 no web block without web_sources"
+
+# W5 the ban rule states the 401 points
+has "HTTP 401 naming the user tried 8 (a 401 with no user, the" "$out" && has "browser's first request, adds 0)" "$out" \
+  && ok "W5 ban rule: HTTP 401 with a user 8, without a user 0" || no "W5" "$(grep -A2 -m1 'Each failure adds' <<<"$out")"
+
+echo
+echo "=== PASS=$PASS FAIL=$FAIL ==="
+[[ "$FAIL" -eq 0 ]] || exit 1
+exit 0
