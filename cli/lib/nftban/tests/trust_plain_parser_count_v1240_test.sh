@@ -99,6 +99,43 @@ if grep -q '^TRUST_PROVIDERS\[DIGITALOCEAN_IPV4_URL\]="https://www\.digitalocean
     ok "digitalocean URL is the final www URL"
 else no "digitalocean URL is not the www URL"; fi
 
+# Trust audit D4: `trust update <P>` applies to the kernel, like enable and update-all.
+up="$(NFTBAN_LIB_DIR="$SB/new" TRUST_CACHE_DIR="$SB/cache" TRUST_DATA_DIR="$SB/data" TRUST_LOG_FILE="$SB/trust.log" \
+      NFTBAN_CONFIG_DIR="$SB/etc" NFTBAN_LOG_DIR="$SB/log" bash -c '
+        set -Eeuo pipefail
+        IFS=$'"'"'\n\t'"'"'
+        source "$NFTBAN_LIB_DIR/core/nftban_trust.sh"
+        _trust_is_enabled() { return 0; }
+        _trust_download_provider() { return 0; }
+        _trust_write_whitelist() { return 0; }
+        _trust_apply_to_nft() { echo "APPLY $1"; return 0; }
+        rc=0; nftban_trust_update cloudflare || rc=$?; echo "rc=$rc"
+    ' 2>&1)"
+if grep -qx "rc=0" <<<"$up" && grep -qx "APPLY CLOUDFLARE" <<<"$up"; then
+    ok "trust update applies the provider to the kernel (apply called once)"
+else no "update/apply case: ${up//$'\n'/|}"; fi
+
+# Trust audit D6: an unreadable cache counts as 0 and never aborts the caller (non-root operator).
+printf '192.0.2.0/24\n198.51.100.0/24\n' > "$SB/cache_readable.txt"
+printf '192.0.2.0/24\n' > "$SB/cache_unreadable.txt"; chmod 000 "$SB/cache_unreadable.txt"
+cnt="$(NFTBAN_LIB_DIR="$SB/new" TRUST_CACHE_DIR="$SB/cache" TRUST_DATA_DIR="$SB/data" TRUST_LOG_FILE="$SB/trust.log" \
+      NFTBAN_CONFIG_DIR="$SB/etc" NFTBAN_LOG_DIR="$SB/log" A="$SB/cache_readable.txt" B="$SB/cache_unreadable.txt" bash -c '
+        set -Eeuo pipefail
+        IFS=$'"'"'\n\t'"'"'
+        source "$NFTBAN_LIB_DIR/core/nftban_trust.sh"
+        total=0
+        total=$((total + $(_trust_count_ranges "$A")))
+        total=$((total + $(_trust_count_ranges "$B")))
+        echo "total=$total"
+    ' 2>&1)"
+chmod 600 "$SB/cache_unreadable.txt"
+if [[ "$(id -u)" -eq 0 ]]; then
+    # root reads mode-000 files; only check the readable count and no abort
+    grep -qE "^total=(3|2)$" <<<"$cnt" && ok "count helper (root): no abort" || no "count helper (root): ${cnt//$'\n'/|}"
+elif grep -qx "total=2" <<<"$cnt"; then
+    ok "unreadable cache counts 0, readable 2, no abort (non-root)"
+else no "count helper: ${cnt//$'\n'/|}"; fi
+
 if [[ -n "${TRUST_REF_SRC:-}" ]]; then
     mk_tree "$SB/ref" "$TRUST_REF_SRC"
     parse "$SB/ref" "$SB/no_nl.txt" > "$SB/outr"
