@@ -171,7 +171,7 @@ type WebSources struct {
 	NotRead []WebLogNotRead `json:"not_read,omitempty"`
 }
 
-// WebLogReasonDenied: open/stat/list returned EACCES/EPERM (SELinux policy or file permissions).
+// WebLogReasonDenied: open/stat/list returned EACCES/EPERM (SELinux or AppArmor policy, or file permissions).
 const WebLogReasonDenied = "permission_denied"
 
 // globStaticPrefix returns the leading part of a glob pattern that holds no meta character

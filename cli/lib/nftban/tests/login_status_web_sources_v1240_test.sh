@@ -74,7 +74,7 @@ out=$(status '{"mode":"classic","web_sources":{"not_read":[{"path":"/var/log/htt
 blk=$(block "$out")
 if has "Web logins (HTTP Basic auth 401 with a user name, WordPress wp-login):" "$blk"; then ok "S0 subject executed: web block printed"
 else no "S0 web block not reached" "$(head -c 400 <<<"$out")"; fi
-has "LoginMon does not monitor this log: /var/log/httpd/access_log (nftband cannot open it: permission denied (SELinux policy or file permissions))." "$blk" \
+has "LoginMon does not monitor this log: /var/log/httpd/access_log (nftband cannot open it: permission denied (SELinux or AppArmor policy, or file permissions))." "$blk" \
   && has "HTTP login failures written there are not counted." "$blk" \
   && ok "W1 unreadable web log named: LoginMon does not monitor this log + not counted" || no "W1" "$blk"
 has "nftband reads" "$blk" && no "W1b a read line printed with nothing read" "$blk" || ok "W1b no 'reads' line when nothing is read"

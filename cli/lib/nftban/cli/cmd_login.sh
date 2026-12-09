@@ -416,7 +416,7 @@ _nftban_login_web_lines() {
     while IFS='|' read -r p r; do
         [[ -n "$p" ]] || continue
         case "$r" in
-            permission_denied) r="nftband cannot open it: permission denied (SELinux policy or file permissions)" ;;
+            permission_denied) r="nftband cannot open it: permission denied (SELinux or AppArmor policy, or file permissions)" ;;
             *)                 r="nftband cannot open it (${r:-unknown reason})" ;;
         esac
         echo "  ⚠️  LoginMon does not monitor this log: $p ($r)."
