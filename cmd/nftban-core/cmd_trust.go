@@ -368,8 +368,10 @@ func cmdTrustUpdate(trustDir, configPath string) error {
 	// Auto-load into nftables
 	if successCount > 0 {
 		fmt.Println("Step 3: Loading trust feeds into nftables whitelist...")
+		// v1.240 (trust audit D9): load does not apply to the kernel any more; return its
+		// error so `nftban-core trust update` exits non-zero and callers see "not applied".
 		if err := cmdTrustLoad(trustDir); err != nil {
-			fmt.Printf("⚠️  Warning: failed to load trust feeds: %v\n", err)
+			return err
 		}
 	}
 
