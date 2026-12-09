@@ -17,7 +17,8 @@
 // Detection patterns (combined/common access-log format: IP is the first token):
 //   - WordPress failed credential: POST /wp-login.php with HTTP 200 (success = 302 redirect;
 //     a 200 re-renders the login form = failed). xmlrpc.php is EXCLUDED (web_abuse).
-//   - HTTP basic-auth failure: 401 Unauthorized ONLY (apache/nginx). 403 Forbidden is
+//   - HTTP basic-auth failure: 401 Unauthorized ONLY (apache/nginx), and only when the log
+//     names the tried user (v1.240: a "-" user = the challenge = 0 points). 403 Forbidden is
 //     web_abuse (authz deny / scanner / WAF block) — NOT matched. xmlrpc.php EXCLUDED.
 //
 // meta:inventory.files="webauth.go"
@@ -38,14 +39,22 @@ import (
 )
 
 // Score deltas (REST_401_SCORING_DECISION = CONSERVATIVE_DEFAULT, operator 2026-06-13).
-// wp-login failed-credential is a high-confidence auth attack → higher score. Generic/REST
-// HTTP 401 is real auth_failure but noisier (logged-out browser/plugin REST 401s) → LOWER
-// score so a few incidental 401s do NOT ban quickly, while sustained probing still
-// accumulates. Ban threshold (scorer TempBan=45) is unchanged: wp-login 20×3=60 → ~3 hits;
-// http-401 8×6=48 → ~6 sustained hits. (Future: make these config-tunable via the module.)
+// wp-login failed-credential is a high-confidence auth attack → higher score. Ban threshold
+// (scorer TempBan=45) is unchanged: wp-login 20×3=60 → ~3 hits; http-401 8×6=48 → ~6 wrong
+// passwords.
+//
+// v1.240 (BUG-LOGINMON-HTTP401-CHALLENGE-SCORED, owner spec 2026-12-08): a 401 scores
+// scoreHTTP401 ONLY when the access log names the user that was tried (the user field of the
+// combined/common format is not "-"). Measured with Basic auth (lab, 2026-12-08): Apache httpd
+// 2.4 and nginx write the user from the Authorization header on a wrong password and "-" on
+// the challenge 401 a browser or client gets before it sends credentials. A "-" therefore
+// means "no user recorded", not "no password sent": it scores 0. Before v1.240 every 401
+// scored 8, so six normal logins (challenge 401 then 200) within a few minutes banned the
+// client. A line whose user field cannot be read (unknown format, a user containing a space
+// or a quote) also scores 0.
 const (
 	scoreWPLoginFail = 20 // POST /wp-login.php failed-credential
-	scoreHTTP401     = 8  // generic/REST HTTP 401 (conservative)
+	scoreHTTP401     = 8  // HTTP 401 with the tried user logged (wrong password)
 )
 
 // WebAuthDetector detects authentication failures in web access logs.
@@ -85,6 +94,35 @@ func extractAccessLogIP(line []byte) (netip.Addr, bool) {
 		return netip.Addr{}, false
 	}
 	return addr, true
+}
+
+// accessLogUser returns the user field (the third space-separated field) of a common/combined
+// access-log line `IP ident user [date] "REQUEST" ...`. ok is false when the line does not have
+// exactly three fields before the "[date]" field, or when the user field holds a quote or a
+// backslash (an escaped client-supplied name: the request line can no longer be located
+// reliably). user is "" when the field is "-" (no user recorded).
+func accessLogUser(line []byte) (user []byte, ok bool) {
+	var fields [3][]byte
+	rest := line
+	for i := 0; i < 3; i++ {
+		sp := bytes.IndexByte(rest, ' ')
+		if sp <= 0 {
+			return nil, false
+		}
+		fields[i] = rest[:sp]
+		rest = rest[sp+1:]
+	}
+	if len(rest) == 0 || rest[0] != '[' {
+		return nil, false
+	}
+	u := fields[2]
+	if bytes.ContainsAny(u, "\"\\") {
+		return nil, false
+	}
+	if len(u) == 1 && u[0] == '-' {
+		return nil, true
+	}
+	return u, true
 }
 
 // parseRequestAndStatus STRUCTURALLY extracts the request-line content (between the
@@ -209,8 +247,16 @@ func (d *WebAuthDetector) Detect(line []byte) (Verdict, bool) {
 	// authorization/deny (scanner probes, WAF/IP blocks) = web_abuse (BotScan->BotGuard);
 	// matching it would make LoginMon a second BotScan. cPanel /login/ 401 stays
 	// PanelDetector-owned (registered first); the /login/ guard keeps this correct even
-	// if called out of order. Conservative score (REST 401 is noisy — see scoreHTTP401).
+	// if called out of order.
+	// v1.240: only a 401 whose access-log line names the tried user is a failed password
+	// (see scoreHTTP401). A challenge 401 ("-"), and a line whose user field cannot be read,
+	// produce no verdict: 0 points, no event. This also keeps form logins that answer 401
+	// with no Basic-auth user (Roundcube, cPanel /login/) from being counted here a second
+	// time next to their own detector.
 	if status == 401 && !bytes.Contains(req, d.sigLoginPath) {
+		if user, ok := accessLogUser(line); !ok || len(user) == 0 {
+			return Verdict{}, false
+		}
 		if addr, ok := extractAccessLogIP(line); ok {
 			return Verdict{IP: addr, Reason: ReasonGenericAuthFail, ScoreDelta: scoreHTTP401, Service: "http-auth"}, true
 		}

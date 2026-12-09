@@ -137,6 +137,10 @@ type Module struct {
 	// `nftban login status` can state a coverage limitation plainly.
 	mailSources map[string]MailSource
 
+	// v1.240: web access logs read and web log locations nftband cannot open. Guarded by
+	// mu; surfaced via Status().Extra.WebSources (`nftban login status`).
+	webSources *WebSources
+
 	// v1.240: paths that already have a file watcher (a path is watched once, as its first
 	// source). Module-level so the mail re-scan (runCleanup) never starts a second watcher
 	// on a path. Guarded by mu.
@@ -616,6 +620,10 @@ type LoginMonStatusExtra struct {
 	// v1.239.1 D3: per detected mail service (postfix/dovecot/exim), the source LoginMon
 	// reads. omitempty: absent on hosts without a detected mail service.
 	MailSources map[string]MailSource `json:"mail_sources,omitempty"`
+
+	// v1.240: web access logs read, and web log locations nftband cannot open (status says
+	// "LoginMon does not monitor this log"). nil before the web discovery ran.
+	WebSources *WebSources `json:"web_sources,omitempty"`
 }
 
 // MailSource values, decided by startFileWatchers from facts the daemon holds.
@@ -690,6 +698,9 @@ func (e LoginMonStatusExtra) ToExtraInfo() module.ExtraInfo {
 	if len(e.MailSources) > 0 {
 		out["mail_sources"] = e.MailSources
 	}
+	if e.WebSources != nil && (len(e.WebSources.Read) > 0 || len(e.WebSources.NotRead) > 0) {
+		out["web_sources"] = e.WebSources
+	}
 	return out
 }
 
@@ -745,6 +756,13 @@ func (m *Module) Status() module.Status {
 			ms["dovecot"] = dv
 		}
 		extra.MailSources = ms
+	}
+	if m.webSources != nil {
+		ws := WebSources{
+			Read:    append([]string(nil), m.webSources.Read...),
+			NotRead: append([]WebLogNotRead(nil), m.webSources.NotRead...),
+		}
+		extra.WebSources = &ws
 	}
 	m.status.Extra = extra.ToExtraInfo()
 
@@ -1573,14 +1591,24 @@ func (m *Module) startFileWatchers(ctx context.Context) {
 	// web_abuse (xmlrpc/floods/scanners) stays with BotScan->BotGuard. The root daemon
 	// (CAP_DAC_OVERRIDE) reads these DIRECTLY — no collector/spool. Health is journal-
 	// visible (resolved_by=discovery state=...) so zero-input never looks healthy. ===
-	webLogs := m.discoverWebAccessLogs()
+	// v1.240 (owner spec 2026-12-08, part 3): a web log location nftband cannot open (SELinux
+	// or file permissions) is named, so status never shows it as watched with 0 failures.
+	webGlobs := m.webAccessLogGlobs()
+	webLogs, webNotRead := splitWebLogsByAccess(webGlobs, discoverFromGlobs(webGlobs))
+	m.recordWebSources(WebSources{Read: webLogs, NotRead: webNotRead})
+	for _, nr := range webNotRead {
+		log.Printf("[LOGINMON] webauth: NOT_MONITORED path=%s reason=%s (nftband cannot open it; HTTP login failures in it are not counted)", nr.Path, nr.Reason)
+	}
 	switch {
 	case len(webLogs) > 0:
-		log.Printf("[LOGINMON] webauth: state=OK resolved_by=discovery files=%d", len(webLogs))
+		log.Printf("[LOGINMON] webauth: state=OK resolved_by=discovery files=%d not_monitored=%d", len(webLogs), len(webNotRead))
 		m.recordInputState("webauth", inputStateOK)
 		for _, p := range webLogs {
 			startWatcher("webauth", detector.SourceWebAccess, p)
 		}
+	case len(webNotRead) > 0:
+		log.Printf("[LOGINMON] webauth: state=WARN_NO_LOGS resolved_by=discovery files=0 not_monitored=%d reason=web_logs_unreadable", len(webNotRead))
+		m.recordInputState("webauth", inputStateWarnNoLogs)
 	case m.webStackDetected():
 		log.Printf("[LOGINMON] webauth: state=WARN_NO_LOGS resolved_by=discovery files=0 reason=web_stack_present_no_access_logs")
 		m.recordInputState("webauth", inputStateWarnNoLogs)
@@ -1660,6 +1688,13 @@ const (
 	inputStateWatcherDegraded = "WATCHER_DEGRADED"
 	inputStateWatcherDown     = "WATCHER_DOWN"
 )
+
+// recordWebSources stores what LoginMon reads from web access logs (v1.240).
+func (m *Module) recordWebSources(ws WebSources) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.webSources = &ws
+}
 
 // recordMailSource stores what LoginMon reads for one mail service (v1.239.1 D3).
 func (m *Module) recordMailSource(service string, s MailSource) {

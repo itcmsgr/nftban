@@ -27,6 +27,8 @@
 package loginmon
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -109,13 +111,6 @@ func isExcludedWebLog(path string) bool {
 	return false
 }
 
-// discoverWebAccessLogs returns existing, regular, non-error/non-rotated web access-log
-// files (canonicalized), bounded to the most-recently-modified webAuthMaxFiles. The root
-// daemon reads them directly (no collector/spool).
-func (m *Module) discoverWebAccessLogs() []string {
-	return discoverFromGlobs(m.webAccessLogGlobs())
-}
-
 // discoverFromGlobs is the testable core: glob → canonicalize → regular-file +
 // non-excluded filter → dedup → most-recent-mtime bound. Separated so it can be
 // unit-tested with real temp files + injected globs.
@@ -158,4 +153,98 @@ func discoverFromGlobs(globs []string) []string {
 		out = append(out, e.path)
 	}
 	return out
+}
+
+// WebLogNotRead is a web access-log location nftband found but cannot open (v1.240,
+// BUG-LOGINMON-HTTP401-CHALLENGE-SCORED part 3, owner spec 2026-12-08). Measured on Rocky 9
+// Enforcing before v1.240: `avc: denied { search } comm="nftband" name="httpd"
+// tcontext=httpd_log_t tclass=dir`, so filepath.Glob saw no file and LoginMon watched no web log
+// while `nftban login status` did not say so.
+type WebLogNotRead struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"` // WebLogReasonDenied
+}
+
+// WebSources is what LoginMon reads from web access logs (status extra.web_sources).
+type WebSources struct {
+	Read    []string        `json:"read,omitempty"`
+	NotRead []WebLogNotRead `json:"not_read,omitempty"`
+}
+
+// WebLogReasonDenied: open/stat/list returned EACCES/EPERM (SELinux or AppArmor policy, or file permissions).
+const WebLogReasonDenied = "permission_denied"
+
+// globStaticPrefix returns the leading part of a glob pattern that holds no meta character
+// (the directory a glob has to list), or the pattern itself when it has none.
+func globStaticPrefix(pattern string) (prefix string, literal bool) {
+	if !strings.ContainsAny(pattern, "*?[\\") {
+		return pattern, true
+	}
+	parts := strings.Split(pattern, "/")
+	var keep []string
+	for _, p := range parts {
+		if strings.ContainsAny(p, "*?[\\") {
+			break
+		}
+		keep = append(keep, p)
+	}
+	return strings.Join(keep, "/"), false
+}
+
+// deniedErr reports a permission error (EACCES / EPERM).
+func deniedErr(err error) bool {
+	return err != nil && errors.Is(err, fs.ErrPermission)
+}
+
+// splitWebLogsByAccess checks every glob location and every discovered file and returns the
+// files nftband can open and the locations it cannot. A location that does not exist is not
+// reported (no web server of that kind). Only a permission error is reported: it means a web
+// log is there and LoginMon does not monitor it.
+func splitWebLogsByAccess(globs, found []string) (readable []string, notRead []WebLogNotRead) {
+	seen := make(map[string]bool)
+	add := func(p string) {
+		if !seen[p] {
+			seen[p] = true
+			notRead = append(notRead, WebLogNotRead{Path: p, Reason: WebLogReasonDenied})
+		}
+	}
+	for _, g := range globs {
+		prefix, literal := globStaticPrefix(g)
+		if prefix == "" {
+			continue
+		}
+		if _, err := os.Stat(prefix); err != nil {
+			if deniedErr(err) {
+				add(prefix)
+			}
+			continue
+		}
+		if literal {
+			continue // a single file: checked with the found files below
+		}
+		f, err := os.Open(prefix) // #nosec G304 -- fixed glob prefix from webAccessLogGlobs
+		if err != nil {
+			if deniedErr(err) {
+				add(prefix)
+			}
+			continue
+		}
+		_, rerr := f.Readdirnames(1)
+		_ = f.Close()
+		if deniedErr(rerr) {
+			add(prefix)
+		}
+	}
+	for _, p := range found {
+		f, err := os.Open(p) // #nosec G304 -- discovered access-log path (discoverFromGlobs)
+		if err != nil {
+			if deniedErr(err) {
+				add(p)
+			}
+			continue
+		}
+		_ = f.Close()
+		readable = append(readable, p)
+	}
+	return readable, notRead
 }
