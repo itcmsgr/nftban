@@ -43,7 +43,7 @@ import (
 const (
 	MailAuthEscalationThreshold = 20
 	MailAuthEscalationPeriod    = 24 * time.Hour
-	MailAuthEscalationBan       = 24 * time.Hour
+	MailAuthEscalationBan       = detector.MailAuthMaxBan
 
 	// MailAuthEscalationReasonPrefix starts the reason of the 24 h ban row (bans.log, kernel
 	// ban request). Readers (CountRecentBans, MailAuthBanHistory, nftban search) key on it.
@@ -59,12 +59,15 @@ const (
 // mail login failure produces: internal/loginmon/detector/mail.go. Roundcube (webmail, an
 // HTTP login, detector/roundcube.go) is not in the list; nor are the "_subnet" reasons (a
 // subnet ban row names a prefix, never the per-IP rows counted here).
-var mailAuthReasons = map[string]bool{
-	detector.ReasonName[detector.ReasonDovecotAuthFail]: true, // dovecot_auth_fail (Dovecot summary line)
-	detector.ReasonName[detector.ReasonDovecotPamFail]:  true, // dovecot_pam_fail  (PAM dovecot:auth)
-	detector.ReasonName[detector.ReasonPostfixSASL]:     true, // postfix_sasl_fail (Postfix SASL)
-	detector.ReasonName[detector.ReasonEximAuthFail]:    true, // exim_auth_fail    (Exim authenticator)
-}
+// Built from detector.MailAuthReasonCodes (the one definition of mail-auth reasons):
+// dovecot_auth_fail, dovecot_pam_fail, postfix_sasl_fail, exim_auth_fail.
+var mailAuthReasons = func() map[string]bool {
+	m := map[string]bool{}
+	for _, r := range detector.MailAuthReasonCodes() {
+		m[detector.ReasonName[r]] = true
+	}
+	return m
+}()
 
 // MailAuthReasons returns the mail-auth reasons, sorted (documentation, tests).
 func MailAuthReasons() []string {

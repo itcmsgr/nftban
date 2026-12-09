@@ -89,18 +89,18 @@ type ScorerConfig struct {
 	// the 45-pt temp-ban threshold. Detection worked; aggregation was missing.
 	// Opt-in default-false; observe-then-enforce maturity progression.
 
-	SubnetAggEnabled        bool          // Master toggle (default: false)
-	SubnetAggMode           string        // "observe" or "enforce" (default: "observe")
-	SubnetWindow            time.Duration // Rolling-window duration (default: 5m)
-	SubnetUniqueIPsMin      int           // Minimum distinct IPs in window (default: 5)
-	SubnetMinTotalEvents    int           // Minimum total events in window (default: 10)
-	SubnetIPv4Prefix        int           // IPv4 aggregation prefix (default: 24)
-	SubnetIPv6Prefix        int           // IPv6 aggregation prefix (default: 64)
-	SubnetAction            string        // "ban_cidr" (initial release); reserved: "pressure_score", "dynamic_threshold"
-	SubnetCIDRBanDuration   time.Duration // Duration for subnet ban (0 = permanent; default: 24h)
-	SubnetMaxTracked        int           // Max simultaneously-tracked subnets (default: 10000; LRU eviction)
+	SubnetAggEnabled        bool           // Master toggle (default: false)
+	SubnetAggMode           string         // "observe" or "enforce" (default: "observe")
+	SubnetWindow            time.Duration  // Rolling-window duration (default: 5m)
+	SubnetUniqueIPsMin      int            // Minimum distinct IPs in window (default: 5)
+	SubnetMinTotalEvents    int            // Minimum total events in window (default: 10)
+	SubnetIPv4Prefix        int            // IPv4 aggregation prefix (default: 24)
+	SubnetIPv6Prefix        int            // IPv6 aggregation prefix (default: 64)
+	SubnetAction            string         // "ban_cidr" (initial release); reserved: "pressure_score", "dynamic_threshold"
+	SubnetCIDRBanDuration   time.Duration  // Duration for subnet ban (0 = permanent; default: 24h)
+	SubnetMaxTracked        int            // Max simultaneously-tracked subnets (default: 10000; LRU eviction)
 	SubnetTrustedAllowlist  []netip.Prefix // Operator-curated trusted-provider subnets (skip aggregation)
-	SubnetTriggerReasonOnly bool          // Restrict aggregation to EXIM_AUTH_FAIL only (default: true)
+	SubnetTriggerReasonOnly bool           // Restrict aggregation to EXIM_AUTH_FAIL only (default: true)
 }
 
 // DefaultScorerConfig returns production defaults
@@ -144,6 +144,36 @@ type IPState struct {
 	LastService  string    // Last service that detected this IP
 	LastReason   uint16    // Last reason code
 	SuccessReset time.Time // v1.238: last time a confirmed success cleared the score
+	// v1.240 (owner GO 2026-12-09): true when any point of the CURRENT score came from a
+	// non-mail-auth reason. Cleared whenever the score returns to 0.
+	NonMailAuthPoints bool
+}
+
+// MailAuthMaxBan caps a LoginMon ban whose score comes only from mail login failures
+// (v1.240, owner GO 2026-12-08/09: mail failures alone give a time-limited penalty; a
+// permanent all-service block needs its own explicit policy).
+const MailAuthMaxBan = 24 * time.Hour
+
+// mailAuthReasonCodes are the mail login failure reasons (detector/mail.go). Roundcube
+// (webmail, an HTTP login) and the "_subnet" reasons are not mail-auth. This is the one
+// definition; internal/escalation derives its bans.log reason list from it.
+var mailAuthReasonCodes = map[uint16]bool{
+	ReasonDovecotAuthFail: true,
+	ReasonDovecotPamFail:  true,
+	ReasonPostfixSASL:     true,
+	ReasonEximAuthFail:    true,
+}
+
+// IsMailAuthReason reports whether r is a mail login failure reason.
+func IsMailAuthReason(r uint16) bool { return mailAuthReasonCodes[r] }
+
+// MailAuthReasonCodes returns the mail login failure reason codes (unordered).
+func MailAuthReasonCodes() []uint16 {
+	out := make([]uint16, 0, len(mailAuthReasonCodes))
+	for r := range mailAuthReasonCodes {
+		out = append(out, r)
+	}
+	return out
 }
 
 // recentBanEntry tracks deduplication state with exponential backoff
@@ -163,12 +193,12 @@ type SubnetState struct {
 	// per-IP timestamp eviction when the rolling window expires.
 	UniqueIPs map[netip.Addr]time.Time
 
-	TotalEvents int       // Total events in this prefix within the rolling window.
-	FirstSeen   time.Time // Anchor for the rolling window (advances on window-expiry reset).
-	LastSeen    time.Time // Most recent event timestamp.
-	Banned      bool      // Set true once the subnet has been banned (in enforce mode).
-	BannedAt    time.Time // Timestamp of the subnet ban.
-	PressureHits int64    // Cumulative observe-mode pressure events emitted (audit counter).
+	TotalEvents  int       // Total events in this prefix within the rolling window.
+	FirstSeen    time.Time // Anchor for the rolling window (advances on window-expiry reset).
+	LastSeen     time.Time // Most recent event timestamp.
+	Banned       bool      // Set true once the subnet has been banned (in enforce mode).
+	BannedAt     time.Time // Timestamp of the subnet ban.
+	PressureHits int64     // Cumulative observe-mode pressure events emitted (audit counter).
 }
 
 // Scorer tracks IP scores and triggers bans
@@ -191,19 +221,19 @@ type Scorer struct {
 
 // Stats holds global statistics
 type Stats struct {
-	TotalDetections   atomic.Int64
-	TotalBans         atomic.Int64
-	TotalEscalations  atomic.Int64
-	TotalPermanent    atomic.Int64
-	UniqueIPs         atomic.Int64
+	TotalDetections  atomic.Int64
+	TotalBans        atomic.Int64
+	TotalEscalations atomic.Int64
+	TotalPermanent   atomic.Int64
+	UniqueIPs        atomic.Int64
 
 	// IPv4/IPv6 tracking
-	DetectionsIPv4    atomic.Int64
-	DetectionsIPv6    atomic.Int64
-	BansIPv4          atomic.Int64
-	BansIPv6          atomic.Int64
-	UniqueIPv4        atomic.Int64
-	UniqueIPv6        atomic.Int64
+	DetectionsIPv4 atomic.Int64
+	DetectionsIPv6 atomic.Int64
+	BansIPv4       atomic.Int64
+	BansIPv6       atomic.Int64
+	UniqueIPv4     atomic.Int64
+	UniqueIPv6     atomic.Int64
 
 	// Per-service detection counts
 	DetectionsByService sync.Map // map[string]*atomic.Int64
@@ -264,6 +294,9 @@ func (s *Scorer) RecordVerdict(v Verdict) *BanAction {
 
 	// Update state
 	state.Score += int32(v.ScoreDelta)
+	if v.ScoreDelta > 0 && !IsMailAuthReason(v.Reason) {
+		state.NonMailAuthPoints = true
+	}
 	state.Detections++
 	state.LastSeen = now
 	state.LastService = v.Service
@@ -324,6 +357,7 @@ func (s *Scorer) RecordSuccess(v Verdict) bool {
 		return false
 	}
 	state.Score = 0
+	state.NonMailAuthPoints = false
 	state.SuccessReset = now
 	return true
 }
@@ -351,6 +385,24 @@ func (s *Scorer) checkThresholds(ip netip.Addr, state *IPState, v Verdict) *BanA
 	// Permanent ban threshold
 	if score >= s.config.ThresholdPermanent {
 		now := time.Now()
+		// v1.240: a score made only of mail login failures is capped at MailAuthMaxBan
+		// (24 h, with an expiry) instead of a permanent ban.
+		if IsMailAuthReason(v.Reason) && !state.NonMailAuthPoints {
+			state.BanCount++
+			state.LastBan = now
+			s.recentBans[ip] = &recentBanEntry{BannedAt: now, Window: s.config.RecentBanWindow}
+			s.stats.TotalBans.Add(1)
+			s.stats.TotalEscalations.Add(1)
+			s.recordBanStats(ip, v)
+			return &BanAction{
+				IP:       ip,
+				Duration: MailAuthMaxBan,
+				Reason:   ReasonName[v.Reason],
+				Score:    score,
+				Service:  v.Service,
+				IsNew:    state.BanCount == 1,
+			}
+		}
 		state.BanCount++
 		state.LastBan = now
 		s.recentBans[ip] = &recentBanEntry{BannedAt: now, Window: s.config.RecentBanWindow}
@@ -508,6 +560,9 @@ func (s *Scorer) DecayScores() {
 			state.Score -= decay
 			if state.Score < 0 {
 				state.Score = 0
+			}
+			if state.Score == 0 {
+				state.NonMailAuthPoints = false
 			}
 		}
 	}
