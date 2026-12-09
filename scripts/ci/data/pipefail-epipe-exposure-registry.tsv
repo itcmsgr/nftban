@@ -499,7 +499,6 @@ product	cli/lib/nftban/lib/nftban_metrics_helpers.sh	aa2b0e6019bce6f7	1	grep-q	B
 product	cli/lib/nftban/lib/nftban_metrics_helpers.sh	ed4a0fc3c0ae2999	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/lib/nftban_panel_common.sh	14ee2ffbc9a6c320	1	grep-q	A	n/a	UNVERIFIED	fn=_nftban_panel_simple_status; security_or_count_surface=YES; INFERRED ~65024
 product	cli/lib/nftban/lib/nftban_panel_common.sh	7f09c27210b92c38	1	grep-q	B	n/a	UNVERIFIED	-
-product	cli/lib/nftban/lib/nftban_panel_common.sh	c4e4bd2a569cc4c8	1	grep-q	E	n/a	UNVERIFIED	fn=_nftban_panel_check_cloudflare; needs a producer-size probe on a representative host
 product	cli/lib/nftban/lib/nftban_panel_common.sh	f3f175c119137c9e	1	grep-q	A	n/a	UNVERIFIED	fn=_nftban_panel_check_port_in_set; security_or_count_surface=YES; MEASURED 65024 (~1600 set elements); 20/20 fail at 205291B
 product	cli/lib/nftban/lib/nftban_panel_cpanel.sh	639ad8978443a097	2	grep-q	A	n/a	UNVERIFIED	fn=nftban_panel_cpanel_status; security_or_count_surface=condition; INFERRED ~65024
 product	cli/lib/nftban/lib/nftban_panel_cpanel.sh	6dddc2020abe4abe	2	head	B	n/a	UNVERIFIED	-
