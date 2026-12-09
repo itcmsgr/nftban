@@ -115,11 +115,17 @@ TRUST_PROVIDERS[AZURE_IPV6_URL]=""
 TRUST_PROVIDERS[AZURE_PARSER]="azure_json"
 TRUST_PROVIDERS[AZURE_MIN]=100
 TRUST_PROVIDERS[AZURE_MAX]=50000
+# v1.240 (trust audit D2): Microsoft renames the weekly ServiceTags file, so the fixed URL
+# above answers HTTP 400. Until the current file can be discovered safely (v1.241), Azure is
+# reported as not available instead of "Failed to download".
+TRUST_PROVIDERS[AZURE_UNAVAILABLE]="Microsoft publishes its ranges under a file name that changes every week; support is planned for v1.241"
 
 # DigitalOcean
 TRUST_PROVIDERS[DIGITALOCEAN_NAME]="DigitalOcean"
 TRUST_PROVIDERS[DIGITALOCEAN_DESC]="DO IP ranges"
-TRUST_PROVIDERS[DIGITALOCEAN_IPV4_URL]="https://digitalocean.com/geo/google.csv"
+# v1.240 (trust audit D3): the bare-domain URL answers 301 to www; curl does not follow
+# redirects here (by design), so the redirect page was parsed and 0 ranges admitted.
+TRUST_PROVIDERS[DIGITALOCEAN_IPV4_URL]="https://www.digitalocean.com/geo/google.csv"
 TRUST_PROVIDERS[DIGITALOCEAN_IPV6_URL]=""
 TRUST_PROVIDERS[DIGITALOCEAN_PARSER]="do_csv"
 TRUST_PROVIDERS[DIGITALOCEAN_MIN]=10
@@ -227,8 +233,12 @@ _trust_get_cache_file() {
 # PARSERS FOR DIFFERENT PROVIDER FORMATS
 # =============================================================================
 _trust_parse_plain() {
-    # Plain text, one CIDR per line
-    cat
+    # Plain text, one CIDR per line.
+    # v1.240 (trust audit D1): normalise to newline-terminated, non-empty lines without CR.
+    # Provider lists such as cloudflare.com/ips-v4 end without a trailing newline; with a bare
+    # `cat` every `wc -l` count (the minimum-ranges check at download, status, stats, list)
+    # was one short. The ranges themselves were unaffected.
+    awk '{ sub(/\r$/, "") } NF { print }'
 }
 
 _trust_parse_aws_json() {
@@ -774,10 +784,17 @@ _trust_remove_from_nft() {
 # PUBLIC FUNCTIONS
 # =============================================================================
 
+# Reason a known provider cannot be used in this version (empty = available).
+_trust_unavailable_reason() {
+    local provider="${1^^}"
+    printf '%s' "${TRUST_PROVIDERS[${provider}_UNAVAILABLE]:-}"
+}
+
 nftban_trust_list_providers() {
     for provider in "${TRUST_PROVIDER_LIST[@]}"; do
         local name="${TRUST_PROVIDERS[${provider}_NAME]:-$provider}"
         local desc="${TRUST_PROVIDERS[${provider}_DESC]:-}"
+        [[ -n "$(_trust_unavailable_reason "$provider")" ]] && desc="${desc} (not available in this version)"
         printf "    %-15s %s\n" "$provider" "$desc"
     done
 }
@@ -842,6 +859,14 @@ nftban_trust_enable() {
     fi
 
     local name="${TRUST_PROVIDERS[${provider}_NAME]:-$provider}"
+
+    local unavailable
+    unavailable="$(_trust_unavailable_reason "$provider")"
+    if [[ -n "$unavailable" ]]; then
+        echo "[X] $name is not available in this version: $unavailable." >&2
+        echo "    Nothing was changed." >&2
+        return 1
+    fi
 
     nftban_trust_banner
     echo ""
