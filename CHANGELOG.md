@@ -28,10 +28,17 @@ v1.240.0 is a maintenance and bug-fix release. It contains the v1.239.3 installe
   - `FIREHOL_PROXIES` and `FIREHOL_ANONYMOUS`: about 3.0 million entries each. On every host profile measured, their set never reached the kernel.
   - A selection kept in `nftban.conf.local` is ignored: nothing is downloaded or loaded. `nftban feeds status` lists it under "removed from catalogue in v1.240". The old snapshot is not loaded and not deleted; `nftban feeds disable <FEED>` clears the selection and the snapshot. `nftban feeds enable` refuses the three names. The 18 keys are marked `deprecated` in the config schema.
 - **`/run/nftban-writers` changes from 0700 root:root to 2710 root:nftban** (#1645). The `nftban` group may open known names but cannot list, create, rename or delete. The convergence generation and the module plan records become 0640 root:nftban; the four root locks are created 0600 root:root by tmpfiles. This lets `nftban-health.service` (User=nftban) read the plan records. The shipped `tmpfiles.d/nftban.conf` changes accordingly.
-- **SELinux module `nftban` 1.2.10** (EL only; #1643, #1672). The package compiles the module at policy module format 20, so stock Rocky 9.x and 10.x load it without `selinux-policy-devel`. The module now also reads Dovecot's settings and its dedicated log (read-only) and may connect to systemd's userdb socket.
+- **SELinux module `nftban` 1.2.11** (EL only; #1643, #1672, #1687). The package compiles the module at policy module format 20, so stock Rocky 9.x and 10.x load it without `selinux-policy-devel`. The module now also reads Dovecot's settings and its dedicated log (read-only), may connect to systemd's userdb socket, and may read and watch the web server access logs (`httpd_log_t`: directory getattr/search/open/read/watch, file open/read/watch) so LoginMon can follow them.
 - **DDoS classic: four new sets** in the `nftban` tables (#1662): `ddos_syn_rate` and `ddos_syn_offenders` (ip), `ddos_syn_rate6` and `ddos_syn_offenders6` (ip6). Size 65535, 5-minute timeout.
 
 ### Behaviour changes operators must know
+
+- **Repeated mail login bans no longer become permanent** (#1685, owner decision 2026-12-08).
+  - A LoginMon ban for a mail login failure (`dovecot_auth_fail`, `dovecot_pam_fail`, `postfix_sasl_fail`, `exim_auth_fail`) does not count toward the permanent escalation (10 bans in 24 h). The first ban is unchanged (15 points per real Dovecot failure, ban at 45, 15 minutes).
+  - 20 distinct mail login bans of one IP within 24 hours give one 24-hour ban, with an expiry. Like every LoginMon ban it drops **all** traffic from that address for those 24 hours, not only the mail ports. `nftban login status` and `nftban search` say so.
+  - Bans from other sources (SSH and others) escalate as before; a mail ban never adds to their count.
+  - Why: with v1.240's count-once Dovecot scoring, a mail client retrying a stale password looped 15-minute bans into the permanent escalation (lab, v1.240.0 candidate); on the fleet most permanent entries came from mail logins.
+- **HTTP 401 scores only when the access log names the user that was tried** (#1687). The first request of a browser to a password-protected page (a 401 with `-` as user) adds 0 points; a wrong password or unknown user (the user is logged) adds 8, counted once. Checked on Apache 2.4.58/2.4.62/2.4.63 and nginx 1.20/1.24/1.26. Before, every 401 added 8, so about six normal logins in a few minutes banned a legitimate client. A web log that LoginMon cannot read (permissions, SELinux, AppArmor) is now named in `nftban login status` ("LoginMon does not monitor this log") instead of showing 0 failures.
 
 - **`nftban health conflicts --fix` now disables the competing firewalls it detects** (#1652, owner-approved 2026-12-06). Before v1.240.0 it reported the conflict but disabled nothing (a word-split error).
   - It stops and disables fail2ban, ufw, firewalld and csf, and an `iptables`, `ip6tables` or `netfilter-persistent` unit that is **active**. iptables-nft rules alone (Docker, panel NAT) never trigger it.
@@ -123,6 +130,7 @@ v1.240.0 is a maintenance and bug-fix release. It contains the v1.239.3 installe
 - **The installer's login enable step timed out (exit -1) during upgrades.** The timeout is 180 s, and no restart happens when nftband already reports the wanted state (#1636).
 
 #### Status, health and validation
+- **Two code paths called functions whose library was not loaded** (#1684), found by a sweep for the class of the `trust` and `conflicts --fix` defects: on the maintenance path, PortScan did not apply the operator's declared trusted monitoring flows (they still produced portscan events); with debug mode on, the service-failure alert mail stopped before it was sent.
 - **`nftban status` counted all of `bans.log` as "events in 24 h"** (a date compared with an epoch). It uses a real 24-hour window and writes no cache file (#1659).
 - **`nftban status --json` reported `login_monitor.enabled=false` while the text said ACTIVE.** Both now use nftband's rule (#1659).
 - **The feed row showed set entries as IP counts; `feed_ips` was always 0.** Addresses are now counted from the sets (#1659).
@@ -166,6 +174,14 @@ v1.240.0 is a maintenance and bug-fix release. It contains the v1.239.3 installe
 - **The community v3 payload copied the overall status into every module**; each module now reports its own switch and health. String values are JSON-encoded (#1637, #1667).
 - **The watchdog reported 0 memory for nftband and an empty top-memory list** (TAB in `/proc/PID/status`). Fixed, and the `/proc` walk no longer forks per process (#1616).
 
+#### Trusted providers (`nftban trust`)
+- **`nftban trust enable` and `trust update` failed for every provider since v1.231** (#1683). The range check added in #1410 called validation functions from `lib/validation.sh`, which the trust module did not load, so each range printed `nftban_validate_cidr: command not found` and the command ended "downloaded feed contained no admissible ranges — whitelist left unchanged". No unsafe whitelist was written, but no provider could be newly trusted and already-trusted ranges (for example Cloudflare) were never refreshed. The module now loads the validators.
+- **`nftban-core trust update` replaced the whole kernel whitelist** (#1689). It loaded only the provider ranges with a whitelist replace, which removed the server's own addresses and the admin session's address from the kernel until the next full sync. The DirectAdmin setup ("Enable CloudFlare") ran it. `nftban-core trust update/load` no longer touch the kernel (they say the ranges are not applied and exit non-zero); the DirectAdmin setup uses `nftban trust enable CLOUDFLARE`.
+- **`nftban trust update <provider>` did not apply the new ranges to the firewall** until the next full sync; it now applies them like `enable` (#1686).
+- **The trust caches were readable only by root**, so the operator's `trust status` / `trust stats` could abort and BotScan (which runs as the nftban account) lost the CDN edge list it reads from them. They are now root:nftban 0640, as the FHS specification declares (#1686).
+- **Provider range counts were one short** for lists without a final newline (Cloudflare), also in the minimum-ranges check (#1686). DigitalOcean never loaded (the URL redirects and redirects are not followed); it now uses the final URL and splits IPv4/IPv6 rows (#1686, #1688). `nftban trust update` (all providers) now exits non-zero when one provider failed (#1688). A zero-padded CIDR prefix is read in base 10 (`/040` was read as octal 32) (#1688).
+- **Azure is reported as not available in this version**: Microsoft renames its weekly ranges file, so the fixed URL failed (#1686). `trust config` no longer claims a daily auto-update: provider ranges change only when you run `nftban trust update` (#1686).
+
 #### Other CLI fixes
 - **`--help` after any verb runs nothing** (for example `firewall reset --help` ran a kernel preflight) (#1658).
 - **`nftban sync help` now lists exit 3 for a partial sync** (#1632).
@@ -186,6 +202,7 @@ v1.240.0 is a maintenance and bug-fix release. It contains the v1.239.3 installe
 
 ### Known limitations
 
+- **`nftban health conflicts --fix` exits 1 even when the fix succeeded.** The exit code reflects what was detected before the fix; read the summary at the end of the output. On hosts with Docker, a later detect-only run also exits 1 because Docker's own nftables tables are counted. Protection is not affected. Planned for v1.241.
 - **Container hosts (Docker, Podman):** on a host with an active container runtime, the installer takeover backs up and then stops before disabling the existing firewall (#1675). NFTBan's forward policy does not yet manage container traffic; this is planned for v1.241.
 - **UDP floods:** rate limiting is active and excess packets are dropped; the source IP is not escalated on the penalty ladder (`nftban ddos status`: 'UDP rate limiting active · excess packets dropped · no source-IP escalation').
 - **Podman hosts are not yet tested.**
