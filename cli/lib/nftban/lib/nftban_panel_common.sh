@@ -267,8 +267,9 @@ _nftban_panel_check_cloudflare() {
     # Check if CLOUDFLARE is enabled in trust feeds
     # First try new trust command, fallback to legacy cloudflare command
     local status_output
-    status_output=$(/usr/lib/nftban/bin/nftban-core trust list 2>/dev/null) || true
-    if echo "$status_output" | grep -q 'CLOUDFLARE.*enabled'; then
+    # v1.240 (trust audit D9): the shell trust module is the one that enables providers
+    # (TRUST_CLOUDFLARE_ENABLED in nftban.conf.local); read the same key it writes.
+    if grep -qs '^TRUST_CLOUDFLARE_ENABLED="true"' "${NFTBAN_CONFIG_DIR:-/etc/nftban}/nftban.conf.local"; then
         return 0
     fi
     # Fallback: check legacy cloudflare command

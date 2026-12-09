@@ -37,7 +37,6 @@ import (
 	"time"
 
 	"github.com/itcmsgr/nftban/internal/nftbanconf"
-	"github.com/itcmsgr/nftban/pkg/ipc"
 	"github.com/itcmsgr/nftban/pkg/version"
 )
 
@@ -369,8 +368,10 @@ func cmdTrustUpdate(trustDir, configPath string) error {
 	// Auto-load into nftables
 	if successCount > 0 {
 		fmt.Println("Step 3: Loading trust feeds into nftables whitelist...")
+		// v1.240 (trust audit D9): load does not apply to the kernel any more; return its
+		// error so `nftban-core trust update` exits non-zero and callers see "not applied".
 		if err := cmdTrustLoad(trustDir); err != nil {
-			fmt.Printf("⚠️  Warning: failed to load trust feeds: %v\n", err)
+			return err
 		}
 	}
 
@@ -440,60 +441,17 @@ func cmdTrustLoad(trustDir string) error {
 		return nil
 	}
 
-	// Connect to daemon
-	fmt.Println("Connecting to nftband daemon...")
-	client := ipc.NewClient()
-	if err := client.Ping(); err != nil {
-		return fmt.Errorf("daemon not running: %w\nStart with: sudo systemctl start nftband", err)
-	}
-	fmt.Println("  ✅ Connected to nftband daemon")
-	fmt.Println()
-
-	// Load into nftables whitelist via IPC
-	fmt.Println("Loading into nftables whitelist sets via daemon...")
-
-	// Combine all CIDRs
-	allCIDRs := append(ipv4List, ipv6List...)
-
-	resp, err := client.LoadCIDRs("whitelist", allCIDRs)
-	if err != nil {
-		return fmt.Errorf("failed to load trust feeds: %w", err)
-	}
-
-	if !resp.Success {
-		return fmt.Errorf("failed to load trust feeds: %s", resp.Error)
-	}
-
-	// Extract results
-	data, ok := resp.Data.(map[string]any)
-	if !ok {
-		return fmt.Errorf("unexpected response format")
-	}
-
-	// Show results
-	if ipv4Input, ok := data["ipv4_input"].(float64); ok && ipv4Input > 0 {
-		if ipv4Ranges, ok := data["ipv4_output_ranges"].(float64); ok {
-			if reduction, ok := data["ipv4_reduction_pct"].(float64); ok {
-				fmt.Printf("  ✅ IPv4: %.0f CIDRs → %.0f ranges (%.1f%% reduction)\n",
-					ipv4Input, ipv4Ranges, reduction)
-			}
-		}
-	}
-	if ipv6Input, ok := data["ipv6_input"].(float64); ok && ipv6Input > 0 {
-		if ipv6Ranges, ok := data["ipv6_output_ranges"].(float64); ok {
-			if reduction, ok := data["ipv6_reduction_pct"].(float64); ok {
-				fmt.Printf("  ✅ IPv6: %.0f CIDRs → %.0f ranges (%.1f%% reduction)\n",
-					ipv6Input, ipv6Ranges, reduction)
-			}
-		}
-	}
-
-	fmt.Println()
-	fmt.Println("✅ Trust feeds loaded into whitelist successfully!")
-	fmt.Println("   These IPs will NEVER be blocked by nftban.")
-	fmt.Println()
-
-	return nil
+	// v1.240 (trust audit D9): this command used to send the trust CIDRs with
+	// client.LoadCIDRs("whitelist", ...), which REPLACES whitelist_ipv4/_ipv6 with only these
+	// CIDRs. That removed every other whitelist entry from the kernel — the server's own
+	// addresses (00-system.conf) and the live installer/admin session (00-session.conf) —
+	// until the next full sync (lab repro on Ubuntu 24.04, kernel verified). The ranges written
+	// above are a durable source that the ruleset render reads; the kernel is rebuilt from ALL
+	// whitelist sources by a full sync, never by this partial replace.
+	fmt.Println("Not applied to the firewall by this command (a partial whitelist replace would")
+	fmt.Println("remove the server's own and the admin session's addresses).")
+	fmt.Println("Apply with:  nftban trust load   (or: nftban sync)")
+	return fmt.Errorf("trust ranges written to %s but not applied; run 'nftban trust load'", trustDir)
 }
 
 // getTrustEnabledStatus reads trust config and returns enabled status map.

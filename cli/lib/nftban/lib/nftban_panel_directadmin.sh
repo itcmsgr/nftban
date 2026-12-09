@@ -215,7 +215,10 @@ EOF
     # Enable CloudFlare if requested
     if [[ "$enable_cloudflare" == "yes" ]]; then
         echo "Enabling CloudFlare IP whitelist..."
-        if /usr/lib/nftban/bin/nftban-core trust enable CLOUDFLARE 2>/dev/null && /usr/lib/nftban/bin/nftban-core trust update 2>/dev/null; then
+        # v1.240 (trust audit D9): the shell trust module writes whitelist.d/30-trust-cloudflare.conf
+        # and applies it with a full sync. `nftban-core trust update` replaced the whole kernel
+        # whitelist with only the provider ranges (server and admin-session addresses removed).
+        if nftban trust enable CLOUDFLARE >/dev/null 2>&1; then
             echo "  ✓ CloudFlare whitelist enabled"
         else
             echo "  ⚠️ Failed to enable CloudFlare (non-critical, continuing...)"
