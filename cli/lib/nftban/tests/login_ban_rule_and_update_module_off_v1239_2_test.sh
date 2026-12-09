@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-05"
-# meta:description="v1.239.2 (owner 2026-12-05). Part C: `nftban login alert-mode` and the old name `nftban login mode` show and save the same email delivery mode; help marks mode as the old name and points detection to login status. Part A: NFTBAN_LOGIN_FAILED_THRESHOLD/WINDOW are read only by the legacy shell monitor (nftban login run); nftband bans on the score rule (THRESHOLD_TEMP_BAN, TEMP_BAN_DURATION, SCORE_DECAY_AMOUNT from the files LoginMon reads). Runs the REAL CLI entry `nftban login status` on a sandbox config tree: the Ban rule block shows the configured threshold (scorer.conf.local wins over scorer.conf), duration and decay, the example count, the v1.240 mail-auth cap line (20 mail login bans in 24 h → one 24 h ban, all ports, never permanent), and the legacy keys are labelled as the email alert threshold of the legacy shell monitor; nftban_login_key_resolve follows the daemon's file order. Part B: cmd_update.sh _update_render_module_off_info renders the installer's INFO_PREEXISTING_MODULE_OFF line of THIS run only (lines before the run are ignored) in plain words with the reset-failed hint. Hermetic: sandbox dirs, fake systemctl/socat, no daemon, no root."
+# meta:description="v1.239.2 (owner 2026-12-05). Part C: `nftban login alert-mode` and the old name `nftban login mode` show and save the same email delivery mode; help marks mode as the old name and points detection to login status. Part A: NFTBAN_LOGIN_FAILED_THRESHOLD/WINDOW are read only by the legacy shell monitor (nftban login run); nftband bans on the score rule (THRESHOLD_TEMP_BAN, TEMP_BAN_DURATION, SCORE_DECAY_AMOUNT from the files LoginMon reads). Runs the REAL CLI entry `nftban login status` on a sandbox config tree: the Ban rule block shows the configured threshold (scorer.conf.local wins over scorer.conf), duration and decay, the example counts (SSH ceil(threshold/10); mail ceil(threshold/9), 9 points per mail login failure, owner 2026-12-09: 5 attempts at the default 45), the v1.240 mail-auth cap line (20 mail login bans in 24 h → one 24 h ban, all ports, never permanent), and the legacy keys are labelled as the email alert threshold of the legacy shell monitor; nftban_login_key_resolve follows the daemon's file order. Part B: cmd_update.sh _update_render_module_off_info renders the installer's INFO_PREEXISTING_MODULE_OFF line of THIS run only (lines before the run are ignored) in plain words with the reset-failed hint. Hermetic: sandbox dirs, fake systemctl/socat, no daemon, no root."
 # meta:input="cli/sbin/nftban,cli/lib/nftban/cli/cmd_login.sh,cli/lib/nftban/lib/module_authority.sh,cli/lib/nftban/cli/cmd_update.sh"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,jq,python3"
@@ -68,6 +68,11 @@ grep -qF 'Repeated mail login bans: 20 bans of one IP within 24 h → one 24 h b
   && ok "A4b v1.240 mail-auth cap stated (20 in 24 h → 24 h, all ports, never permanent)" || no "A4b mail-auth cap line" "$(grep -m1 -A1 'Repeated mail' <<<"$out")"
 grep -qF 'Example: 3 wrong SSH passwords from one IP within a few minutes → ban.' <<<"$out" \
   && ok "A5 example: ceil(30/10)=3 wrong SSH passwords" || no "A5 example" "$(grep -m1 'Example' <<<"$out")"
+# v1.240 (owner 2026-12-09): mail logins get 5 attempts at the default 45 (9 points each).
+grep -qF 'mail login failure 9, HTTP 401 naming the user tried 8' <<<"$out" \
+  && ok "A5b mail login failure scores 9" || no "A5b mail points" "$(grep -m1 'mail login failure' <<<"$out")"
+grep -qF 'Example: 4 wrong mail passwords (IMAP, POP3, SMTP login) from one IP within a few minutes → ban.' <<<"$out" \
+  && ok "A5c mail example: ceil(30/9)=4 wrong mail passwords" || no "A5c mail example" "$(grep 'Example' <<<"$out")"
 grep -qF "Email alert threshold (legacy shell monitor 'nftban login run' only; nftband does not use it):" <<<"$out" \
   && grep -qF '  10 attempts in 300 seconds' <<<"$out" \
   && ok "A6 legacy keys labelled as the legacy shell monitor's email alert threshold" || no "A6 legacy label" "$(grep -A2 -m1 'Email alert' <<<"$out")"

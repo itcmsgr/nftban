@@ -7,7 +7,7 @@
 // meta:type="test"
 // meta:version="1.239.0"
 // meta:owner="NFTBan Project / Antonios Voulvoulis"
-// meta:description="Live replay finding on #1597 (srv2, 24 h journal): dovecot's auth worker logs PAM failures with NO SYSLOG_IDENTIFIER (MESSAGE 'auth worker: PASSV: pam_unix(dovecot:auth): authentication failure; logname=<x> uid=<x> euid=<x> tty=<x> ruser=<x> rhost=<IP>', all 26 of 26, _SYSTEMD_UNIT=dovecot.service, _EXE=/usr/libexec/dovecot/auth, _UID=0). The v1.239 reader dropped them silently. Asserts: such an entry selects the parser by its TRUSTED _EXE name ('auth'), passes provenance and scores dovecot_pam_fail (3 entries reach the existing threshold, one ban); an entry with no identifier and an untrusted _EXE (/tmp) never scores and is counted once as untagged_auth_line; an unrelated entry without identifier is not counted; the PAM phrase is accepted after up to 3 server labels (each <=40 bytes, no '=', '(' or ':'), never after a label carrying '=' or '(' or after 4 labels, and two rhost= stay ambiguous. In-memory unit test, documentation-range addresses (RFC 5737), no traffic, no firewall change."
+// meta:description="Live replay finding on #1597 (srv2, 24 h journal): dovecot's auth worker logs PAM failures with NO SYSLOG_IDENTIFIER (MESSAGE 'auth worker: PASSV: pam_unix(dovecot:auth): authentication failure; logname=<x> uid=<x> euid=<x> tty=<x> ruser=<x> rhost=<IP>', all 26 of 26, _SYSTEMD_UNIT=dovecot.service, _EXE=/usr/libexec/dovecot/auth, _UID=0). The v1.239 reader dropped them silently. Asserts: such an entry selects the parser by its TRUSTED _EXE name ('auth'), passes provenance and scores dovecot_pam_fail (5 entries at 9 points reach the existing threshold 45, one ban; owner 2026-12-09, was 3 at 15); an entry with no identifier and an untrusted _EXE (/tmp) never scores and is counted once as untagged_auth_line; an unrelated entry without identifier is not counted; the PAM phrase is accepted after up to 3 server labels (each <=40 bytes, no '=', '(' or ':'), never after a label carrying '=' or '(' or after 4 labels, and two rhost= stay ambiguous. In-memory unit test, documentation-range addresses (RFC 5737), no traffic, no firewall change."
 // meta:inventory.files="internal/loginmon/journal_provenance.go,internal/loginmon/module.go,internal/loginmon/detector/mail.go"
 // meta:inventory.binaries=""
 // meta:inventory.env_vars=""
@@ -58,7 +58,7 @@ func TestJournalNoIdentifier_DovecotAuthWorkerPAMScores(t *testing.T) {
 	prov0 := errCount(t, "provenance_unconfirmed")
 	unt0 := errCount(t, "untagged_auth_line")
 	srv2 := map[string]string{"_UID": "0", "_EXE": "/usr/libexec/dovecot/auth", "_SYSTEMD_UNIT": "dovecot.service"}
-	for i := 0; i < 3; i++ { // 3 x dovecot_pam_fail (15) = existing threshold 45
+	for i := 0; i < 5; i++ { // 5 x dovecot_pam_fail (9, owner 2026-12-09) = existing threshold 45
 		feedJournal(m, noIdentEntry(t, pamAuthWorkerMsg(P), srv2))
 	}
 	if got := waitBan(bl, P, 2*time.Second); got != 1 {

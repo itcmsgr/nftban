@@ -7,7 +7,7 @@
 // meta:type="test"
 // meta:version="1.240.0"
 // meta:owner="NFTBan Project / Antonios Voulvoulis"
-// meta:description="v1.240 mail coverage (owner GO 2026-12-05, design V1240_MAIL_COVERAGE_DESIGN rows 1-3, 5-11, §7). Drives the REAL scanMailSources / runCleanup / processJournalEntry / processLine with systemctl and doveconf replaced by in-memory stubs. Asserts: Dovecot's log settings decide the source (syslog+mail/auth/authpriv = journal; dedicated file = file watcher with source dovecot_file; shared syslog file, /dev/stderr, another facility, unreadable file = NOT_READ with the reason; doveconf failure = journal default + config_unreadable) and the scoring source (PAM-only exactly when the summary is not readable); running/stopped/unknown are reported separately from the source; a Dovecot that appears after Start is picked up by the runCleanup re-scan without a restart and a watched path is never watched twice; Sendmail is named only for a running sendmail.service whose /usr/sbin/sendmail resolves to Sendmail itself; module path from score 0: dedicated file 1/2/3 failures = 15/30/45 + one ban, PAM journal lines 0 points meanwhile; /dev/stderr case: PAM lines 15 each, ban at the 3rd. In-memory unit test, documentation-range addresses (RFC 5737), temp files only, no traffic, no firewall change: the ban is the module's EventBan on an in-process bus."
+// meta:description="v1.240 mail coverage (owner GO 2026-12-05, design V1240_MAIL_COVERAGE_DESIGN rows 1-3, 5-11, §7). Drives the REAL scanMailSources / runCleanup / processJournalEntry / processLine with systemctl and doveconf replaced by in-memory stubs. Asserts: Dovecot's log settings decide the source (syslog+mail/auth/authpriv = journal; dedicated file = file watcher with source dovecot_file; shared syslog file, /dev/stderr, another facility, unreadable file = NOT_READ with the reason; doveconf failure = journal default + config_unreadable) and the scoring source (PAM-only exactly when the summary is not readable); running/stopped/unknown are reported separately from the source; a Dovecot that appears after Start is picked up by the runCleanup re-scan without a restart and a watched path is never watched twice; Sendmail is named only for a running sendmail.service whose /usr/sbin/sendmail resolves to Sendmail itself; module path from score 0 (owner 2026-12-09: mail logins get 5 attempts before the first ban): dedicated file 1/2/3/4/5 failures = 9/18/27/36/45 + one ban at the 5th, PAM journal lines 0 points meanwhile; /dev/stderr case: PAM lines 9 each, ban at the 5th. In-memory unit test, documentation-range addresses (RFC 5737), temp files only, no traffic, no firewall change: the ban is the module's EventBan on an in-process bus."
 // meta:inventory.files="internal/loginmon/mailsources.go,internal/loginmon/module.go"
 // meta:inventory.binaries=""
 // meta:inventory.env_vars=""
@@ -206,7 +206,7 @@ func TestIsRealSendmail(t *testing.T) {
 }
 
 // Row 2 at module level: a dedicated Dovecot file gets a watcher, the summary in it scores
-// 15 per failure, and the PAM line in the journal adds 0 points meanwhile.
+// 9 per failure (ban at the 5th), and the PAM line in the journal adds 0 points meanwhile.
 func TestScanMailSources_DedicatedFile_CountsOnceAndBans(t *testing.T) {
 	st := installMailStub(t)
 	own := filepath.Join(t.TempDir(), "dovecot.log")
@@ -232,16 +232,16 @@ func TestScanMailSources_DedicatedFile_CountsOnceAndBans(t *testing.T) {
 	pam := "pam_unix(dovecot:auth): authentication failure; logname= uid=0 euid=0 tty=dovecot ruser=u1 rhost=" + ip + "  user=u1"
 	sum := "Dec 05 20:51:43 imap-login: Info: Disconnected (auth failed, 1 attempts in 2 secs): user=<u1>, method=PLAIN, rip=" + ip + ", lip=192.0.2.1, session=<x>"
 	score := func() int32 { s, _ := m.scorer.GetIPState(netip.MustParseAddr(ip)); return s.Score }
-	for i, want := range []int32{15, 30, 45} {
+	for i, want := range []int32{9, 18, 27, 36, 45} {
 		feedJournal(m, jentry(t, "auth", pam, pamTrust))
-		if score() != want-15 {
-			t.Fatalf("failure %d: the PAM line changed the score to %d (want %d)", i+1, score(), want-15)
+		if score() != want-9 {
+			t.Fatalf("failure %d: the PAM line changed the score to %d (want %d)", i+1, score(), want-9)
 		}
 		feedFile(m, detector.SourceDovecotFile, sum)
 		if score() != want {
 			t.Fatalf("failure %d: score %d, want %d", i+1, score(), want)
 		}
-		if i < 2 {
+		if i < 4 {
 			time.Sleep(20 * time.Millisecond)
 			if bl.count(ip) != 0 {
 				t.Fatalf("banned after %d failures", i+1)
@@ -249,7 +249,7 @@ func TestScanMailSources_DedicatedFile_CountsOnceAndBans(t *testing.T) {
 		}
 	}
 	if waitBan(bl, ip, 2*time.Second) != 1 {
-		t.Fatalf("3 failures did not ban %s exactly once (bans=%d)", ip, bl.count(ip))
+		t.Fatalf("5 failures did not ban %s exactly once (bans=%d)", ip, bl.count(ip))
 	}
 }
 
@@ -269,15 +269,21 @@ func TestScanMailSources_Stderr_PamOnlyCountsOnce(t *testing.T) {
 	const ip = "203.0.113.42"
 	pamTrust := map[string]string{"_UID": "0", "_EXE": "/usr/libexec/dovecot/auth", "_SYSTEMD_UNIT": "dovecot.service"}
 	pam := "pam_unix(dovecot:auth): authentication failure; logname= uid=0 euid=0 tty=dovecot ruser=u1 rhost=" + ip + "  user=u1"
-	for i, want := range []int32{15, 30, 45} {
+	for i, want := range []int32{9, 18, 27, 36, 45} {
 		feedJournal(m, jentry(t, "auth", pam, pamTrust))
 		s, _ := m.scorer.GetIPState(netip.MustParseAddr(ip))
 		if s.Score != want {
 			t.Fatalf("PAM failure %d: score %d, want %d", i+1, s.Score, want)
 		}
+		if i < 4 {
+			time.Sleep(20 * time.Millisecond)
+			if bl.count(ip) != 0 {
+				t.Fatalf("banned after %d PAM failures", i+1)
+			}
+		}
 	}
 	if waitBan(bl, ip, 2*time.Second) != 1 {
-		t.Fatalf("3 PAM failures did not ban %s exactly once", ip)
+		t.Fatalf("5 PAM failures did not ban %s exactly once", ip)
 	}
 	// Dovecot back on syslog: the next scan switches the PAM line back to 0 points.
 	st.set(func(s *mailStub) { s.cfg = dovecotLogConfig{LogPath: "syslog", SyslogFacility: "mail"} })
@@ -289,9 +295,9 @@ func TestScanMailSources_Stderr_PamOnlyCountsOnce(t *testing.T) {
 
 // Lead decision 2026-12-06 (owner §7): Dovecot settings cannot be read (doveconf denied
 // under SELinux on EL Enforcing) -> nftband does not know it reads Dovecot's summary, so the
-// PAM line counts each failure (+15) and the summary is a 0-point detection. Owner table from
-// score 0: 3 connections x 1 failure = 15 / 30 (no ban) / 45 ban; 1 connection x 3 = ban at
-// the 3rd PAM line. v1.240 mail3: the first verified summary switches scoring to the summary
+// PAM line counts each failure (+9, owner 2026-12-09; was +15) and the summary is a 0-point
+// detection. Owner table from score 0: 5 connections x 1 failure = 9 / 18 / 27 / 36 (no ban) /
+// 45 ban; 1 connection x 5 = ban at the 5th PAM line. v1.240 mail3: the first verified summary switches scoring to the summary
 // and adds nothing for the attempt PAM already counted (dovecot_summary_transition_v1240_test).
 func TestScanMailSources_SettingsUnknown_PamCountsOnce(t *testing.T) {
 	st := installMailStub(t)
@@ -314,14 +320,14 @@ func TestScanMailSources_SettingsUnknown_PamCountsOnce(t *testing.T) {
 	}
 	score := func(ip string) int32 { s, _ := m.scorer.GetIPState(netip.MustParseAddr(ip)); return s.Score }
 
-	const a = "203.0.113.51" // 3 connections x 1 wrong password
-	for i, want := range []int32{15, 30, 45} {
+	const a = "203.0.113.51" // 5 connections x 1 wrong password
+	for i, want := range []int32{9, 18, 27, 36, 45} {
 		feedJournal(m, pam(a))
 		feedJournal(m, sum(a, 1))
 		if score(a) != want {
 			t.Fatalf("connection %d: score %d, want %d", i+1, score(a), want)
 		}
-		if i < 2 {
+		if i < 4 {
 			time.Sleep(20 * time.Millisecond)
 			if bl.count(a) != 0 {
 				t.Fatalf("banned after %d failures", i+1)
@@ -329,16 +335,16 @@ func TestScanMailSources_SettingsUnknown_PamCountsOnce(t *testing.T) {
 		}
 	}
 	if waitBan(bl, a, 2*time.Second) != 1 {
-		t.Fatalf("3 failures did not ban %s exactly once", a)
+		t.Fatalf("5 failures did not ban %s exactly once", a)
 	}
 
-	const b = "203.0.113.52" // 1 connection x 3 wrong passwords
-	for i := 0; i < 3; i++ {
+	const b = "203.0.113.52" // 1 connection x 5 wrong passwords
+	for i := 0; i < 5; i++ {
 		feedJournal(m, pam(b))
 	}
-	feedJournal(m, sum(b, 3))
+	feedJournal(m, sum(b, 5))
 	if score(b) != 45 || waitBan(bl, b, 2*time.Second) != 1 {
-		t.Fatalf("1 connection x 3: score %d bans %d, want 45 and one ban", score(b), bl.count(b))
+		t.Fatalf("1 connection x 5: score %d bans %d, want 45 and one ban", score(b), bl.count(b))
 	}
 }
 

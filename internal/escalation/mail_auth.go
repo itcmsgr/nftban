@@ -31,8 +31,9 @@ import (
 
 // v1.240 mail-auth escalation cap (owner GO 2026-12-08, LAB_mail_401): a mail client with a
 // stale password is banned for 15 min again and again (each real Dovecot failure = 15
-// points, ban at 45). At the 10th such ban the general persistent escalation made the IP
-// PERMANENT on all ports. Mail-auth bans now have their own rule:
+// points, ban at 45; since owner 2026-12-09: 9 points, ban at the 5th failure). At the 10th
+// such ban the general persistent escalation made the IP PERMANENT on all ports. Mail-auth
+// bans now have their own rule:
 //
 //   - MailAuthEscalationThreshold DISTINCT mail-auth enforcements of one IP within
 //     MailAuthEscalationPeriod → one ban of MailAuthEscalationBan (24 h). Never permanent.

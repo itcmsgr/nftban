@@ -270,13 +270,16 @@ _nftban_login_ban_rule_lines() {
     thr="${thr:-45}"; dur="${dur:-15m}"; dec="${dec:-5}"
     echo "  An IP is banned when its score reaches ${thr} points (THRESHOLD_TEMP_BAN); first ban: ${dur}."
     echo "  Each failure adds fixed points: SSH wrong password 10, SSH unknown user 15,"
-    echo "  mail login failure 15, HTTP 401 naming the user tried 8 (a 401 with no user, the"
+    # v1.240 (owner 2026-12-09): mail logins get 5 attempts before the first ban (9 points
+    # each; internal/loginmon/detector/mail.go scoreDovecotFailure). SSH is unchanged.
+    echo "  mail login failure 9, HTTP 401 naming the user tried 8 (a 401 with no user, the"
     echo "  browser's first request, adds 0); the score drops by ${dec} points every 5 minutes."
     # v1.240 mail-auth cap (owner GO 2026-12-08): constants in internal/escalation/mail_auth.go.
     echo "  Repeated mail login bans: 20 bans of one IP within 24 h → one 24 h ban (all ports,"
     echo "  then it expires). Mail login bans never make a ban permanent."
     if [[ "$thr" =~ ^[0-9]+$ && "$thr" -gt 0 ]]; then
         echo "  Example: $(( (thr + 9) / 10 )) wrong SSH passwords from one IP within a few minutes → ban."
+        echo "  Example: $(( (thr + 8) / 9 )) wrong mail passwords (IMAP, POP3, SMTP login) from one IP within a few minutes → ban."
     fi
     echo "  Details: /etc/nftban/conf.d/login/scorer.conf"
     return 0

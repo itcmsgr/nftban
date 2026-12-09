@@ -34,7 +34,8 @@ v1.240.0 is a maintenance and bug-fix release. It contains the v1.239.3 installe
 ### Behaviour changes operators must know
 
 - **Repeated mail login bans no longer become permanent** (#1685, owner decision 2026-12-08).
-  - A LoginMon ban for a mail login failure (`dovecot_auth_fail`, `dovecot_pam_fail`, `postfix_sasl_fail`, `exim_auth_fail`) does not count toward the permanent escalation (10 bans in 24 h). The first ban is unchanged (15 points per real Dovecot failure, ban at 45, 15 minutes).
+  - A LoginMon ban for a mail login failure (`dovecot_auth_fail`, `dovecot_pam_fail`, `postfix_sasl_fail`, `exim_auth_fail`) does not count toward the permanent escalation (10 bans in 24 h). The first ban: 9 points per real mail login failure, ban at 45 (the 5th failure), 15 minutes.
+  - Mail login failures now need 5 attempts (9 points each) before the first 15-minute ban (was 3 at 15 points); SSH is unchanged. This applies to Dovecot, Postfix SASL and Exim; the ban duration (`TEMP_BAN_DURATION`) is unchanged (owner decision 2026-12-09).
   - 20 distinct mail login bans of one IP within 24 hours give one 24-hour ban, with an expiry. Like every LoginMon ban it drops **all** traffic from that address for those 24 hours, not only the mail ports. `nftban login status` and `nftban search` say so.
   - Bans from other sources (SSH and others) escalate as before; a mail ban never adds to their count.
   - LoginMon's own permanent threshold (score 100, `THRESHOLD_PERMANENT`) is also capped for mail: when every point of the current score comes from mail login failures, the ban is 24 hours with an expiry instead of permanent. A score that includes any SSH or other non-mail point keeps the permanent ban.
@@ -119,8 +120,8 @@ v1.240.0 is a maintenance and bug-fix release. It contains the v1.239.3 installe
 - **`feeds status` shows the provider's list date** ("Provider list date") for plain lists that carry one, such as Feodo (#1647).
 
 #### Login monitoring (LoginMon) and mail
-- **One wrong Dovecot password scored twice** (PAM line and summary line). Dovecot's summary `auth failed, N attempts` now scores 15 × min(N, 3); the PAM line scores 0 while the summary can be read (#1635).
-- **When Dovecot's settings cannot be read**, the PAM line scores 15 per failure until the first Dovecot summary with verified journald provenance arrives; from then on the summary scores and each failure counts once (#1646).
+- **One wrong Dovecot password scored twice** (PAM line and summary line). Dovecot's summary `auth failed, N attempts` now scores 9 × min(N, 5) (at most 45 from one line); the PAM line scores 0 while the summary can be read (#1635).
+- **When Dovecot's settings cannot be read**, the PAM line scores 9 per failure until the first Dovecot summary with verified journald provenance arrives; from then on the summary scores and each failure counts once (#1646).
 - **Dovecot writing only to its own `log_path` file was not read.** nftband now follows that file (#1635); under SELinux Enforcing the module grants read-only access to Dovecot's settings and log (#1643).
 - **`nftban login status` said a mail service was detected when it was only installed.** It now says whether the service is running, where nftband reads its failures, and prints a Problem line only where failures go somewhere nftband does not read. A Sendmail line appears when Sendmail itself runs (status only; SMTP AUTH is not monitored). The mail scan reruns every minute (#1635, #1646).
 - Proven on Rocky 9.9 and 10.3 Enforcing VMs with real Dovecot (evidence_mail_lane, evidence_mail2, evidence_mail3).
