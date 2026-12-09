@@ -7,7 +7,7 @@
 // meta:type="test"
 // meta:version="1.240.0"
 // meta:owner="NFTBan Project / Antonios Voulvoulis"
-// meta:description="v1.240 lane mail3 (owner option (b)). MailDetector.DovecotCountOnce: while Dovecot's settings cannot be read (DovecotScorePamNotSummary) the first confirmed summary switches scoring to the summary and reports it once; a summary adds 15 x (min(N,3) - c) where c = the PAM-scored failures of the same IP not yet covered (at most N, consumed once); PAM lines that scored 0 are not remembered; an entry older than the TTL covers nothing; the map is bounded; SetDovecotScoring(PamNotSummary) keeps the summary once received, any readable decision clears it. In-memory unit test, documentation-range addresses (RFC 5737), no traffic, no firewall change."
+// meta:description="v1.240 lane mail3 (owner option (b)). MailDetector.DovecotCountOnce: while Dovecot's settings cannot be read (DovecotScorePamNotSummary) the first confirmed summary switches scoring to the summary and reports it once; a summary adds 9 x (min(N,5) - c) (owner 2026-12-09; was 15 x (min(N,3) - c)) where c = the PAM-scored failures of the same IP not yet covered (at most N, consumed once); PAM lines that scored 0 are not remembered; an entry older than the TTL covers nothing; the map is bounded; SetDovecotScoring(PamNotSummary) keeps the summary once received, any readable decision clears it. In-memory unit test, documentation-range addresses (RFC 5737), no traffic, no firewall change."
 // meta:inventory.files="internal/loginmon/detector/mail.go"
 // meta:inventory.binaries=""
 // meta:inventory.env_vars=""
@@ -38,12 +38,12 @@ func TestDovecotCountOnce_TransitionSubtractsPamCounted(t *testing.T) {
 	d.SetDovecotScoring(DovecotScorePamNotSummary)
 	now := time.Unix(1796000000, 0)
 	const ip = "198.51.100.10"
-	if v, sw := countOnce(t, d, pamLine(ip), now); v.ScoreDelta != 15 || sw {
-		t.Fatalf("PAM while unknown: %+v switched=%v, want +15 and no switch", v, sw)
+	if v, sw := countOnce(t, d, pamLine(ip), now); v.ScoreDelta != 9 || sw {
+		t.Fatalf("PAM while unknown: %+v switched=%v, want +9 and no switch", v, sw)
 	}
 	v, sw := countOnce(t, d, summaryLine(ip, 5), now)
-	if !sw || v.ScoreDelta != 30 || v.Attempts != 5 {
-		t.Fatalf("first summary N=5 after 1 PAM: %+v switched=%v, want +30 (45-15) and switched", v, sw)
+	if !sw || v.ScoreDelta != 36 || v.Attempts != 5 {
+		t.Fatalf("first summary N=5 after 1 PAM: %+v switched=%v, want +36 (45-9) and switched", v, sw)
 	}
 	if d.DovecotScoringMode() != DovecotScoreSummary || !d.DovecotSummaryReceived() {
 		t.Fatal("not switched to the summary")
@@ -56,8 +56,8 @@ func TestDovecotCountOnce_TransitionSubtractsPamCounted(t *testing.T) {
 	if v, _ := countOnce(t, d, pamLine(ip), now); v.ScoreDelta != 0 {
 		t.Fatalf("PAM after the switch: +%d, want 0", v.ScoreDelta)
 	}
-	if v, _ := countOnce(t, d, summaryLine(ip, 1), now); v.ScoreDelta != 15 {
-		t.Fatalf("summary after the switch: +%d, want 15", v.ScoreDelta)
+	if v, _ := countOnce(t, d, summaryLine(ip, 1), now); v.ScoreDelta != 9 {
+		t.Fatalf("summary after the switch: +%d, want 9", v.ScoreDelta)
 	}
 }
 
@@ -75,8 +75,8 @@ func TestDovecotCountOnce_ConsumedOnceAndCappedAtN(t *testing.T) {
 	if v, _ := countOnce(t, d, summaryLine(ip, 1), now); v.ScoreDelta != 0 {
 		t.Fatalf("second connection's summary N=1, 1 PAM left: +%d, want 0", v.ScoreDelta)
 	}
-	if v, _ := countOnce(t, d, summaryLine(ip, 1), now); v.ScoreDelta != 15 {
-		t.Fatalf("third summary, nothing left: +%d, want 15", v.ScoreDelta)
+	if v, _ := countOnce(t, d, summaryLine(ip, 1), now); v.ScoreDelta != 9 {
+		t.Fatalf("third summary, nothing left: +%d, want 9", v.ScoreDelta)
 	}
 }
 
@@ -85,18 +85,18 @@ func TestDovecotCountOnce_TTLAndBound(t *testing.T) {
 	d.SetDovecotPamOnly(true) // PAM scores; a summary that still arrives subtracts it
 	now := time.Unix(1796000000, 0)
 	countOnce(t, d, pamLine("198.51.100.13"), now)
-	if v, _ := countOnce(t, d, summaryLine("198.51.100.13", 1), now.Add(dovecotPamCountedTTL+time.Second)); v.ScoreDelta != 15 {
-		t.Fatalf("expired PAM entry covered a summary: +%d, want 15", v.ScoreDelta)
+	if v, _ := countOnce(t, d, summaryLine("198.51.100.13", 1), now.Add(dovecotPamCountedTTL+time.Second)); v.ScoreDelta != 9 {
+		t.Fatalf("expired PAM entry covered a summary: +%d, want 9", v.ScoreDelta)
 	}
 	for i := 0; i < dovecotPamCountedMax+10; i++ {
 		a := netip.AddrFrom16([16]byte{0x20, 0x01, 0x0d, 0xb8, 13: byte(i >> 16), 14: byte(i >> 8), 15: byte(i)}) // 2001:db8::/32
-		d.DovecotCountOnce(Verdict{IP: a, Reason: ReasonDovecotPamFail, ScoreDelta: 15, Service: "dovecot"}, now)
+		d.DovecotCountOnce(Verdict{IP: a, Reason: ReasonDovecotPamFail, ScoreDelta: scoreDovecotFailure, Service: "dovecot"}, now)
 	}
 	if n := len(d.pamCounted); n > dovecotPamCountedMax {
 		t.Fatalf("pamCounted has %d entries, bound %d", n, dovecotPamCountedMax)
 	}
 	// Expired entries are dropped to make room.
-	d.DovecotCountOnce(Verdict{IP: netip.MustParseAddr("198.51.100.14"), Reason: ReasonDovecotPamFail, ScoreDelta: 15, Service: "dovecot"}, now.Add(dovecotPamCountedTTL+time.Minute))
+	d.DovecotCountOnce(Verdict{IP: netip.MustParseAddr("198.51.100.14"), Reason: ReasonDovecotPamFail, ScoreDelta: scoreDovecotFailure, Service: "dovecot"}, now.Add(dovecotPamCountedTTL+time.Minute))
 	if _, ok := d.pamCounted[netip.MustParseAddr("198.51.100.14")]; !ok || len(d.pamCounted) != 1 {
 		t.Fatalf("expired entries not dropped when full: %d entries", len(d.pamCounted))
 	}

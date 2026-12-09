@@ -254,8 +254,8 @@ var dovecotJournalFacilities = map[string]bool{"mail": true, "auth": true, "auth
 func decideDovecotSource(c dovecotLogConfig, cfgErr error, open func(string) error) (MailSource, detector.DovecotScoring) {
 	if cfgErr != nil {
 		// Lead decision 2026-12-06 (owner §7): nftband does not know that it reads Dovecot's
-		// summary, so the PAM line counts each failure (+15) and the summary is a 0-point
-		// detection. The journal is still read (PAM lines, and the summary if it is there).
+		// summary, so the PAM line counts each failure (+9, owner 2026-12-09) and the summary
+		// is a 0-point detection. The journal is still read (PAM lines, and the summary if it is there).
 		return MailSource{Source: MailSourceJournal, State: MailStateActive, Reason: doveconfFailureReason(cfgErr)}, detector.DovecotScorePamNotSummary
 	}
 	s, pamOnly := decideDovecotSourceFromConfig(c, open)
@@ -472,7 +472,7 @@ func dovecotScoringDetail(scoring detector.DovecotScoring, cfgErr error) string 
 	case detector.DovecotScorePamOnly:
 		d = " scoring=pam_only (PAM dovecot:auth is the only Dovecot line nftband reads)"
 	case detector.DovecotScorePamNotSummary:
-		d = " scoring=pam (Dovecot settings could not be read; PAM dovecot:auth +15 per failure, summary = 0 points)"
+		d = " scoring=pam (Dovecot settings could not be read; PAM dovecot:auth +9 per failure, summary = 0 points)"
 	}
 	if cfgErr != nil {
 		d += " config_error=" + strconv.Quote(cfgErr.Error())

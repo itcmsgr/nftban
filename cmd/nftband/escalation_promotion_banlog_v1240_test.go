@@ -111,7 +111,7 @@ func TestEscalationPromotion_WritesOnePermanentRecord_V1240(t *testing.T) {
 	const ip = "1.2.3.4"
 	d, recs := promotionFixture(t, ip, nil, false)
 
-	d.checkAndEscalate(ip, "login", "UNK")
+	d.checkAndEscalate(ip, "login", "ssh", "UNK")
 	if len(*recs) != 1 {
 		t.Fatalf("promotion: %d bans.log records, want exactly 1: %+v", len(*recs), *recs)
 	}
@@ -124,7 +124,7 @@ func TestEscalationPromotion_WritesOnePermanentRecord_V1240(t *testing.T) {
 	}
 
 	// Re-escalation of the same (already persistent) offender: no second BANNED row.
-	d.checkAndEscalate(ip, "login", "UNK")
+	d.checkAndEscalate(ip, "login", "ssh", "UNK")
 	if len(*recs) != 1 {
 		t.Fatalf("re-escalation wrote a second record: %+v", *recs)
 	}
@@ -133,7 +133,7 @@ func TestEscalationPromotion_WritesOnePermanentRecord_V1240(t *testing.T) {
 func TestEscalationPromotion_RefusedWritesNoRecord_V1240(t *testing.T) {
 	t.Run("backend error", func(t *testing.T) {
 		d, recs := promotionFixture(t, "1.2.3.4", errors.New("write boundary busy"), false)
-		d.checkAndEscalate("1.2.3.4", "login", "UNK")
+		d.checkAndEscalate("1.2.3.4", "login", "ssh", "UNK")
 		if len(*recs) != 0 {
 			t.Fatalf("refused promotion wrote %d records: %+v", len(*recs), *recs)
 		}
@@ -143,7 +143,7 @@ func TestEscalationPromotion_RefusedWritesNoRecord_V1240(t *testing.T) {
 	})
 	t.Run("never-ban exempt", func(t *testing.T) {
 		d, recs := promotionFixture(t, "1.2.3.4", nil, true)
-		d.checkAndEscalate("1.2.3.4", "login", "UNK")
+		d.checkAndEscalate("1.2.3.4", "login", "ssh", "UNK")
 		if len(*recs) != 0 {
 			t.Fatalf("exempt (refused) promotion wrote %d records: %+v", len(*recs), *recs)
 		}
@@ -153,7 +153,7 @@ func TestEscalationPromotion_RefusedWritesNoRecord_V1240(t *testing.T) {
 	})
 	t.Run("below threshold", func(t *testing.T) {
 		d, recs := promotionFixture(t, "1.2.3.4", nil, false)
-		d.checkAndEscalate("5.6.7.8", "login", "UNK") // an IP with no rows
+		d.checkAndEscalate("5.6.7.8", "login", "ssh", "UNK") // an IP with no rows
 		if len(*recs) != 0 {
 			t.Fatalf("no promotion, yet %d records: %+v", len(*recs), *recs)
 		}
@@ -192,11 +192,11 @@ func persistentBans(t *testing.T) float64 {
 func TestPromotionCountsOnce_DaemonPath_V1240(t *testing.T) {
 	d, _ := promotionFixture(t, "1.2.3.4", nil, false)
 	before := persistentBans(t)
-	d.checkAndEscalate("1.2.3.4", "login", "UNK")
+	d.checkAndEscalate("1.2.3.4", "login", "ssh", "UNK")
 	if got := persistentBans(t) - before; got != 1 {
 		t.Fatalf("daemon-path promotion: persistent counter moved by %v, want exactly 1", got)
 	}
-	d.checkAndEscalate("1.2.3.4", "login", "UNK") // re-escalation of a known offender
+	d.checkAndEscalate("1.2.3.4", "login", "ssh", "UNK") // re-escalation of a known offender
 	if got := persistentBans(t) - before; got != 1 {
 		t.Fatalf("re-escalation counted again: total delta %v, want 1", got)
 	}
@@ -209,7 +209,7 @@ func TestPromotionCountsNothing_WhenRefused_V1240(t *testing.T) {
 	}{"backend error": {errors.New("write boundary busy"), false}, "never-ban exempt": {nil, true}} {
 		d, _ := promotionFixture(t, "1.2.3.4", tc.err, tc.exempt)
 		before := persistentBans(t)
-		d.checkAndEscalate("1.2.3.4", "login", "UNK")
+		d.checkAndEscalate("1.2.3.4", "login", "ssh", "UNK")
 		if got := persistentBans(t) - before; got != 0 {
 			t.Fatalf("%s: refused promotion moved the persistent counter by %v, want 0", name, got)
 		}

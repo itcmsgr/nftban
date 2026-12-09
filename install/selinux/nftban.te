@@ -17,7 +17,7 @@
 # journalctl_exec_t / systemd_systemctl_exec_t which EL8 refpolicy 3.14.3 lacks;
 # wrap in optional_policy() if EL8 is ever in scope).
 
-policy_module(nftban, 1.2.10)
+policy_module(nftban, 1.2.11)
 
 ########################################
 # External type requires
@@ -419,6 +419,43 @@ optional_policy(`
 	allow nftband_t dovecot_etc_t:file { getattr open read };
 	allow nftband_t dovecot_var_lib_t:dir search;
 	allow nftband_t dovecot_var_log_t:file { open read watch };
+')
+
+########################################
+# LoginMon: web server access logs (read-only)
+########################################
+# v1.240 (BUG-LOGINMON-HTTP401-CHALLENGE-SCORED part 2, owner spec 2026-12-08): LoginMon's
+# webauth detector discovers /var/log/httpd/access_log and /var/log/nginx/*access*
+# (internal/loginmon/webdiscovery.go: glob, os.Stat, os.Open) and follows each file with a
+# `tail -F -n 0` child (internal/loginmon/module.go runFileWatcherOnce) running in nftband_t.
+# Without this block nftband could not even search /var/log/httpd, saw no access log and
+# LoginMon protected no web login on EL (webauth state=WARN_NO_LOGS).
+# Measured on Rocky 9.7 (selinux-policy 38.1.65) and Rocky 10.1 (42.1.7) Enforcing,
+# 2026-12-09, httpd + nginx with Basic auth, nftband_t permissive with dontaudit off for the
+# full path (discovery, tail -F, wrong-password requests, logrotate -f of both logs, requests
+# after the rotation); every denial on httpd_log_t, nothing else on these files:
+#     avc denied { search }  comm="nftband" name="httpd"   tcontext=httpd_log_t tclass=dir
+#     avc denied { getattr } comm="nftband" path="/var/log/httpd" (and /var/log/nginx) tclass=dir
+#     avc denied { open }    comm="nftband" path="/var/log/nginx"            tclass=dir
+#     avc denied { read }    comm="nftband" name="nginx"                     tclass=dir
+#     avc denied { open }    comm="nftband" path="/var/log/nginx/access.log" tclass=file
+#     avc denied { read }    comm="nftband" name="access.log"                tclass=file
+#     avc denied { search }  comm="tail"    name="httpd"                     tclass=dir
+#     avc denied { open }    comm="tail"    path="/var/log/httpd/access_log" tclass=file
+#     avc denied { read }    comm="tail"    name="access_log"                tclass=file
+#     avc denied { watch }   comm="tail"    path="/var/log/httpd/access_log" tclass=file
+#     avc denied { watch }   comm="tail"    path="/var/log/httpd" (and /var/log/nginx) tclass=dir
+# The rotation itself (rename + new file, same type by directory default) added no other denial.
+# NOT granted: write/append/create/add_name/remove_name/rename/setattr, ioctl, lock, lnk_file,
+# apache_* interfaces (apache_read_log also grants lnk_file and more), httpd content/exec types.
+# optional_policy: on a policy without httpd_log_t the block is dropped and the module still
+# builds and loads.
+optional_policy(`
+	gen_require(`
+		type httpd_log_t;
+	')
+	allow nftband_t httpd_log_t:dir { getattr search open read watch };
+	allow nftband_t httpd_log_t:file { open read watch };
 ')
 
 ########################################

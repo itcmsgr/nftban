@@ -16,7 +16,7 @@
 //
 // Detection Patterns (v1.239: peer = the server-written field, anchored by position):
 // - Dovecot native (tag dovecot): "... (auth failed, N attempts ...): user=<u>, ..., rip=<ip>, lip=..." -> LAST ", rip="
-//   v1.240: 15 x min(N, 3); also read from Dovecot's own log file (SourceDovecotFile)
+//   v1.240: 9 x min(N, 5) (owner 2026-12-09; was 15 x min(N, 3)); also read from Dovecot's own log file (SourceDovecotFile)
 // - Dovecot PAM:    "pam_unix(dovecot:auth): authentication failure; ... rhost=<ip> ..." -> the ONLY rhost=
 //   v1.240: 0 points unless it is the only readable Dovecot source (SetDovecotPamOnly)
 // - Postfix (tag postfix.../smtpd): "warning: <host>[<ip>]: SASL <mech> authentication failed" -> first token
@@ -52,15 +52,18 @@ import (
 //     (SetDovecotPamOnly). Traffic never changes a choice made from the configuration.
 //   - Lead decision 2026-12-06 (owner §7 binding): PAM may get 0 points ONLY when nftband is
 //     known to read Dovecot's own summary. When Dovecot's settings cannot be read (state
-//     unknown, e.g. doveconf denied under SELinux), the PAM line scores 15 per failure and the
+//     unknown, e.g. doveconf denied under SELinux), the PAM line scores scoreDovecotFailure (9) per failure and the
 //     summary line is a 0-point detection (DovecotScorePamNotSummary).
 //   - v1.240 mail3 (owner option (b)): in that unknown state, the first summary that the
 //     module has confirmed (journald trusted fields, valid peer) proves nftband receives it:
 //     from that line on the summary scores and PAM = 0 (DovecotCountOnce). The first summary
 //     subtracts the failures PAM already counted for the same IP, so each failure counts once.
 const (
-	scoreDovecotFailure = 15
-	dovecotAttemptsCap  = 3
+	// v1.240 (owner 2026-12-09): mail logins get at least 5 attempts before the first ban
+	// (was 3): 9 points per failure, so the 5th failure reaches the temp-ban threshold (45).
+	// The ban duration is unchanged (TEMP_BAN_DURATION, 15 min by default).
+	scoreDovecotFailure = 9
+	dovecotAttemptsCap  = 5
 )
 
 // DovecotScoring is the Dovecot scoring source selected by the module.
@@ -77,7 +80,7 @@ const (
 
 // dovecotSummaryScore[n] = scoreDovecotFailure x n for n = 1..dovecotAttemptsCap (index 0
 // unused: dovecotAttempts never returns less than 1).
-var dovecotSummaryScore = [dovecotAttemptsCap + 1]int16{0, scoreDovecotFailure, 2 * scoreDovecotFailure, 3 * scoreDovecotFailure}
+var dovecotSummaryScore = [dovecotAttemptsCap + 1]int16{0, scoreDovecotFailure, 2 * scoreDovecotFailure, 3 * scoreDovecotFailure, 4 * scoreDovecotFailure, 5 * scoreDovecotFailure}
 
 // MailDetector detects mail authentication failures (Dovecot, Postfix, Exim)
 type MailDetector struct {
@@ -145,11 +148,11 @@ func (d *MailDetector) DovecotSummaryReceived() bool {
 // returns the verdict with its final ScoreDelta, and switched = true when this summary moved
 // the scoring source from PAM to the summary (v1.240 mail3, owner option (b)).
 //
-//   - A PAM line that scored (+15) is remembered for its IP (pamCounted).
+//   - A PAM line that scored (+scoreDovecotFailure) is remembered for its IP (pamCounted).
 //   - A summary while the settings cannot be read (DovecotScorePamNotSummary) proves that
 //     nftband receives Dovecot's own line: the summary becomes the scoring source from THIS
 //     line on. It is the line actually received that decides, never a quiet period.
-//   - A summary that scores adds scoreDovecotFailure x (min(N, 3) - c), where c = the PAM
+//   - A summary that scores adds scoreDovecotFailure x (min(N, dovecotAttemptsCap) - c), where c = the PAM
 //     failures of the same IP already counted and not yet covered (at most N; they are
 //     consumed). So a failure PAM counted is never counted again by its summary, and a
 //     failure PAM did not log (a passwd-file or SQL user) is counted by the first summary.
@@ -655,7 +658,7 @@ func (d *MailDetector) postfix(msg []byte) Result {
 	if !ok {
 		return rejected(RejectAmbiguousPeer)
 	}
-	return matched(Verdict{IP: addr, Reason: ReasonPostfixSASL, ScoreDelta: 15, Service: "postfix"})
+	return matched(Verdict{IP: addr, Reason: ReasonPostfixSASL, ScoreDelta: scoreDovecotFailure, Service: "postfix"})
 }
 
 // detectExim handles "exim ... authenticator failed for ... [<ip>]:port"
@@ -679,7 +682,7 @@ func (d *MailDetector) detectExim(line []byte) (Verdict, bool) {
 	return Verdict{
 		IP:         addr,
 		Reason:     ReasonEximAuthFail,
-		ScoreDelta: 15,
+		ScoreDelta: scoreDovecotFailure,
 		Service:    "exim",
 	}, true
 }

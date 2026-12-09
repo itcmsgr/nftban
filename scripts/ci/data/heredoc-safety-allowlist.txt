@@ -56,7 +56,7 @@ cli/lib/nftban/core/nftban_feeds.sh:1237:generated-header timestamp $(date) in f
 cli/lib/nftban/core/nftban_health_checks_security.sh:815:generated-header timestamp $(nftban_timestamp) in ssh-port config comment
 cli/lib/nftban/core/nftban_health_fixes.sh:833:generated-header timestamp $(date -u) in health-fix file comment
 cli/lib/nftban/core/nftban_health_fixes.sh:834:generated-header host name $(hostname) in health-fix file comment
-cli/lib/nftban/core/nftban_trust.sh:522:generated-header timestamp $(date -Iseconds) in trust file comment
+cli/lib/nftban/core/nftban_trust.sh:564:generated-header timestamp $(date -Iseconds) in trust file comment
 cli/lib/nftban/core/nftban_watchdog_checks.sh:631:generated-header timestamp $(date -Iseconds) in watchdog fallback comment
 cli/lib/nftban/cron/maintenance.sh:349:generated-header timestamp $(date) in ssh-port config comment
 cli/lib/nftban/cron/maintenance.sh:435:generated-header timestamp $(date) in ssh-port config comment

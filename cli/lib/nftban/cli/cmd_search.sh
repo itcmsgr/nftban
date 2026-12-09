@@ -305,6 +305,20 @@ _search_banlog_last() {
         END { print r }' 2>/dev/null || true
 }
 
+# _search_banlog_last_reason <ip> -> REASON of the address's newest BANNED line (empty after an
+# UNBANNED line, or when there is none). v1.240 mail-auth cap: the text view names a mail-auth
+# 24 h ban and that it covers all ports (owner GO 2026-12-08).
+_search_banlog_last_reason() {
+    local ip="$1" dir="${NFTBAN_LOG_DIR:-/var/log/nftban}"
+    declare -F nftban_banlog_history_cat >/dev/null 2>&1 || return 0
+    nftban_banlog_history_cat "$dir/bans.log" \
+        | grep -aF -- "|${ip}|" \
+        | awk -F'|' -v ip="$ip" '
+        $4 == ip && $6 == "BANNED"   { r = $7 }
+        $4 == ip && $6 == "UNBANNED" { r = "" }
+        END { print r }' 2>/dev/null || true
+}
+
 # _search_banlog_temp_history <ip> -> "COUNT|LAST DATE TIME|SOURCE" of the timed BANNED lines
 # for the address since its last UNBANNED line, or empty (v1.240, srv4 CLI review F7).
 _search_banlog_temp_history() {
@@ -380,12 +394,22 @@ _search_ban_window() {
         fi
     fi
 
+    # v1.240 mail-auth cap: a timed ban whose newest ledger line is the mail-auth 24 h ban
+    # (internal/escalation MailAuthEscalationReasonPrefix) says so, and that it covers all ports.
+    local note=""
+    if [[ "$kind" == "timed" ]]; then
+        local last_reason
+        last_reason=$(_search_banlog_last_reason "$ip")
+        if [[ "$last_reason" == "mail-auth repeat offender"* ]]; then
+            note="${last_reason} (mail-auth repeat offender: 24 h, then it expires; never permanent; the ban drops ALL traffic from this address, not only the mail ports)"
+        fi
+    fi
+
     # v1.240 (srv4 CLI review F7): a permanent element with no permanent ledger line. Repeat
     # offenders are escalated to permanent by the daemon, and that step is not written to
     # bans.log (daemon fix: go-daemon lane), so the time is taken from the permanent-ban
     # tracking state when it is a real ban time, and the escalation is named from the timed
     # ledger lines. The kernel element alone decides "permanent".
-    local note=""
     if [[ "$kind" == "permanent" && -z "$banned_at" ]]; then
         local th="" th_n="" th_last="" th_src="" pr="" pr_at="" pr_src="" pr_age=""
         th=$(_search_banlog_temp_history "$ip")
@@ -425,6 +449,7 @@ _search_ban_window_lines() {
             else
                 echo "    → Expires: unknown (the kernel did not report the time left)"
             fi
+            [[ -n "$note" ]] && echo "    → Reason: ${note}"
             ;;
         permanent)
             if [[ "$note" == escalated* ]]; then

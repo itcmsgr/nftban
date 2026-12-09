@@ -239,9 +239,17 @@ func TestAttribution_JournalProvenance(t *testing.T) {
 			return "192.0.2.1 (" + ip + "[" + ip + "]) - USER anonymous: no such user found from " + ip + " [" + ip + "] to 192.0.2.1:21"
 		}
 	}
+	// Failures needed for the first ban: mail logins (Postfix SASL, Dovecot) 5 at 9 points
+	// (owner 2026-12-09), FTP 3 at 15 points.
+	entries := func(ident string) int {
+		if ident == "postfix/smtpd" || ident == "dovecot" {
+			return 5
+		}
+		return 3
+	}
 	for _, c := range svc {
 		t.Run(c.name, func(t *testing.T) {
-			for i := 0; i < 3; i++ {
+			for i := 0; i < entries(c.ident); i++ {
 				feedJournal(m, jentry(t, c.ident, msgFor(c.ident, c.ip, i), c.trusted))
 			}
 			if c.want {

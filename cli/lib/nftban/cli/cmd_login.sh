@@ -197,6 +197,7 @@ nftban_login_cmd_status() {
             _nftban_login_mail_service_lines "$svc" "$_lm_extra"
         done
         _nftban_login_sendmail_line "$_lm_extra"
+        _nftban_login_web_lines "$_lm_extra"
         echo ""
         # v1.239.2 (v1.239.1 RC O3): the configured value and the mode nftband runs, shown
         # separately. The active mode is the daemon's own answer (existing modules IPC), never
@@ -269,9 +270,16 @@ _nftban_login_ban_rule_lines() {
     thr="${thr:-45}"; dur="${dur:-15m}"; dec="${dec:-5}"
     echo "  An IP is banned when its score reaches ${thr} points (THRESHOLD_TEMP_BAN); first ban: ${dur}."
     echo "  Each failure adds fixed points: SSH wrong password 10, SSH unknown user 15,"
-    echo "  mail login failure 15; the score drops by ${dec} points every 5 minutes."
+    # v1.240 (owner 2026-12-09): mail logins get 5 attempts before the first ban (9 points
+    # each; internal/loginmon/detector/mail.go scoreDovecotFailure). SSH is unchanged.
+    echo "  mail login failure 9, HTTP 401 naming the user tried 8 (a 401 with no user, the"
+    echo "  browser's first request, adds 0); the score drops by ${dec} points every 5 minutes."
+    # v1.240 mail-auth cap (owner GO 2026-12-08): constants in internal/escalation/mail_auth.go.
+    echo "  Repeated mail login bans: 20 bans of one IP within 24 h → one 24 h ban (all ports,"
+    echo "  then it expires). Mail login bans never make a ban permanent."
     if [[ "$thr" =~ ^[0-9]+$ && "$thr" -gt 0 ]]; then
         echo "  Example: $(( (thr + 9) / 10 )) wrong SSH passwords from one IP within a few minutes → ban."
+        echo "  Example: $(( (thr + 8) / 9 )) wrong mail passwords (IMAP, POP3, SMTP login) from one IP within a few minutes → ban."
     fi
     echo "  Details: /etc/nftban/conf.d/login/scorer.conf"
     return 0
@@ -389,6 +397,37 @@ _nftban_login_sendmail_line() {
     st=$(jq -r '.mail_sources.sendmail.state // ""' <<<"$extra" 2>/dev/null) || st=""
     [[ "$st" == NOT_MONITORED ]] \
         && echo "  Sendmail is running. LoginMon does not monitor Sendmail SMTP AUTH (planned for v1.241)."
+    return 0
+}
+
+# v1.240 (owner spec 2026-12-08, BUG-LOGINMON-HTTP401-CHALLENGE-SCORED part 3): web access
+# logs, from nftband's answer (status extra.web_sources, internal/loginmon/webdiscovery.go
+# splitWebLogsByAccess). A web log nftband cannot open is named: LoginMon does not monitor it,
+# so no HTTP login failure in it is counted (never shown as watched with 0 failures).
+_nftban_login_web_lines() {
+    local extra="${1:-}" n_read=0 first="" p="" r=""
+    [[ -n "$extra" ]] && command -v jq >/dev/null 2>&1 || return 0
+    jq -e '.web_sources' <<<"$extra" >/dev/null 2>&1 || return 0
+    echo ""
+    echo "Web logins (HTTP Basic auth 401 with a user name, WordPress wp-login):"
+    n_read=$(jq -r '(.web_sources.read // []) | length' <<<"$extra" 2>/dev/null) || n_read=0
+    if [[ "$n_read" =~ ^[0-9]+$ && "$n_read" -gt 0 ]]; then
+        first=$(jq -r '.web_sources.read[0]' <<<"$extra" 2>/dev/null) || first=""
+        if [[ "$n_read" -eq 1 ]]; then
+            echo "  nftband reads $first."
+        else
+            echo "  nftband reads $n_read web access logs (e.g. $first)."
+        fi
+    fi
+    while IFS='|' read -r p r; do
+        [[ -n "$p" ]] || continue
+        case "$r" in
+            permission_denied) r="nftband cannot open it: permission denied (SELinux or AppArmor policy, or file permissions)" ;;
+            *)                 r="nftband cannot open it (${r:-unknown reason})" ;;
+        esac
+        echo "  ⚠️  LoginMon does not monitor this log: $p ($r)."
+        echo "     HTTP login failures written there are not counted."
+    done < <(jq -r '(.web_sources.not_read // [])[] | [.path, (.reason // "")] | join("|")' <<<"$extra" 2>/dev/null)
     return 0
 }
 

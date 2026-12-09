@@ -299,6 +299,7 @@ login_mode_central_override_v1239_1_test	cli/lib/nftban/tests/login_mode_central
 login_status_mail_running_v1240_test	cli/lib/nftban/tests/login_status_mail_running_v1240_test.sh	loginmon	test	login-status-mail-sources	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 login_status_mail_sources_v1239_1_test	cli/lib/nftban/tests/login_status_mail_sources_v1239_1_test.sh	loginmon	test	login-status-mail-sources	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 login_status_suricata_mode_sources_v1239_1_test	cli/lib/nftban/tests/login_status_suricata_mode_sources_v1239_1_test.sh	loginmon	test	login-status-mode-sources	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+login_status_web_sources_v1240_test	cli/lib/nftban/tests/login_status_web_sources_v1240_test.sh	loginmon	test	login-status-web-sources	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 loginmon_ipc_health_truth_v1231_test	cli/lib/nftban/tests/loginmon_ipc_health_truth_v1231_test.sh	health	test	login-monitor	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 logretention_packaging_derivedstate_gateb_test	cli/lib/nftban/tests/logretention_packaging_derivedstate_gateb_test.sh	packaging	test	logretention	PACKAGE_BUILD	package-build	true	false	false	false	false	false			
 logretention_terminology_guard_gateb_test	cli/lib/nftban/tests/logretention_terminology_guard_gateb_test.sh	core	test	logretention	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
@@ -508,7 +509,9 @@ tmpfiles_heal_sandbox_v1239_1_test	cli/lib/nftban/tests/tmpfiles_heal_sandbox_v1
 tmpfiles_override_v1239_test	cli/lib/nftban/tests/tmpfiles_override_v1239_test.sh	core	test	fhs	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 tmpfiles_zz_v139_test	cli/lib/nftban/tests/tmpfiles_zz_v139_test.sh	packaging	test	fhs	PACKAGE_BUILD	package-build	true	false	false	false	false	false			
 trust_load_missing_whitelist_test	cli/lib/nftban/tests/trust_load_missing_whitelist_test.sh	trust	test	trust-load	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+trust_plain_parser_count_v1240_test	cli/lib/nftban/tests/trust_plain_parser_count_v1240_test.sh	firewall	test	trust	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 trust_provider_range_admission_v1232_test	cli/lib/nftban/tests/trust_provider_range_admission_v1232_test.sh	trust	test	trust-provider-admission	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+trust_update_rc_and_cidr_prefix_v1240_test	cli/lib/nftban/tests/trust_update_rc_and_cidr_prefix_v1240_test.sh	firewall	test	trust	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 trust_validation_lib_loaded_v1240_test	cli/lib/nftban/tests/trust_validation_lib_loaded_v1240_test.sh	firewall	test	trust	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 trusted_flow_tempfile_lifecycle_v1229_3_test	cli/lib/nftban/tests/trusted_flow_tempfile_lifecycle_v1229_3_test.sh	portscan	test	portscan	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 trusted_gate_publication_truth_v1229_4_test	cli/lib/nftban/tests/trusted_gate_publication_truth_v1229_4_test.sh	cross-cutting	test	core	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			

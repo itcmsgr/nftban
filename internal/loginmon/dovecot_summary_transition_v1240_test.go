@@ -7,7 +7,7 @@
 // meta:type="test"
 // meta:version="1.240.0"
 // meta:owner="NFTBan Project / Antonios Voulvoulis"
-// meta:description="v1.240 lane mail3 (owner option (b), design V1240_MAIL_COVERAGE_DESIGN §7). doveconf fails (config_unreadable): PAM dovecot:auth scores 15 per failure until a REAL Dovecot failure summary with journald-confirmed provenance and a valid peer is received; from that line on the summary scores and PAM = 0. Drives the REAL scanMailSources / processJournalEntry / Status with doveconf replaced by an in-memory stub. Acceptance cases from score 0, default thresholds: (1) PAM user (PAM line + summary per failure): 3 connections x 1 = 15 / 30 no ban / 45 ban, 1 connection x 3 = ban at 45, the FIRST summary adds 0 because PAM already counted the same attempt; (2) passwd-file user (summary only, no PAM line): 3 connections x 1 = 15 / 30 no ban / 45 ban, 1 connection x 3 = 45 ban, the FIRST summary counts. Also: an attempt PAM counted is subtracted once (another IP's open connection at the transition, N larger than the PAM count); a summary whose trusted fields do not confirm Dovecot never switches; the re-scan with doveconf still failing keeps the summary, readable settings decide again; Status reports summary_received. In-memory unit test, documentation-range addresses (RFC 5737), no traffic, no firewall change: the ban is the module's EventBan on an in-process bus."
+// meta:description="v1.240 lane mail3 (owner option (b), design V1240_MAIL_COVERAGE_DESIGN §7). doveconf fails (config_unreadable): PAM dovecot:auth scores 9 per failure (owner 2026-12-09: mail logins get 5 attempts before the first ban; was 15) until a REAL Dovecot failure summary with journald-confirmed provenance and a valid peer is received; from that line on the summary scores and PAM = 0. Drives the REAL scanMailSources / processJournalEntry / Status with doveconf replaced by an in-memory stub. Acceptance cases from score 0, default thresholds: (1) PAM user (PAM line + summary per failure): 5 connections x 1 = 9 / 18 / 27 / 36 no ban / 45 ban, 1 connection x 5 = ban at 45, the FIRST summary adds 0 because PAM already counted the same attempt; (2) passwd-file user (summary only, no PAM line): 5 connections x 1 = 9 / 18 / 27 / 36 no ban / 45 ban, 1 connection x 5 = 45 ban (x 3 = 27, no ban), the FIRST summary counts. Also: an attempt PAM counted is subtracted once (another IP's open connection at the transition, N larger than the PAM count); a summary whose trusted fields do not confirm Dovecot never switches; the re-scan with doveconf still failing keeps the summary, readable settings decide again; Status reports summary_received. In-memory unit test, documentation-range addresses (RFC 5737), no traffic, no firewall change: the ban is the module's EventBan on an in-process bus."
 // meta:inventory.files="internal/loginmon/module.go,internal/loginmon/mailsources.go,internal/loginmon/detector/mail.go"
 // meta:inventory.binaries=""
 // meta:inventory.env_vars=""
@@ -78,59 +78,61 @@ func statusSummaryReceived(t *testing.T, m *Module) bool {
 	return ms["dovecot"].SummaryReceived
 }
 
-// Acceptance case 1, PAM user, 3 connections x 1 wrong password. Connection 1 is the
-// transition: PAM +15, then the FIRST summary of the same attempt adds 0.
-func TestDovecotTransition_PamUser_ThreeConnections(t *testing.T) {
+// Acceptance case 1, PAM user, 5 connections x 1 wrong password. Connection 1 is the
+// transition: PAM +9, then the FIRST summary of the same attempt adds 0.
+func TestDovecotTransition_PamUser_FiveConnections(t *testing.T) {
 	m, bl, _ := unreadableModule(t)
 	const ip = "203.0.113.61"
 	if statusSummaryReceived(t, m) {
 		t.Fatal("summary_received before any summary")
 	}
 	feedJournal(m, pamEntry(t, ip))
-	if scoreOf(m, ip) != 15 {
-		t.Fatalf("PAM before the transition: score %d, want 15", scoreOf(m, ip))
+	if scoreOf(m, ip) != 9 {
+		t.Fatalf("PAM before the transition: score %d, want 9", scoreOf(m, ip))
 	}
 	feedJournal(m, summaryEntry(t, ip, 1, trustDovecot))
-	if scoreOf(m, ip) != 15 {
-		t.Fatalf("first summary of an attempt PAM already counted: score %d, want 15 (counted twice)", scoreOf(m, ip))
+	if scoreOf(m, ip) != 9 {
+		t.Fatalf("first summary of an attempt PAM already counted: score %d, want 9 (counted twice)", scoreOf(m, ip))
 	}
 	if m.registry.DovecotScoringMode() != detector.DovecotScoreSummary || !statusSummaryReceived(t, m) {
 		t.Fatalf("first verified summary did not switch scoring to the summary")
 	}
 	noBanYet(t, bl, ip, "1 failure")
-	feedJournal(m, pamEntry(t, ip))
-	feedJournal(m, summaryEntry(t, ip, 1, trustDovecot))
-	if scoreOf(m, ip) != 30 {
-		t.Fatalf("2 failures: score %d, want 30", scoreOf(m, ip))
+	for i, want := range []int32{18, 27, 36} {
+		feedJournal(m, pamEntry(t, ip))
+		feedJournal(m, summaryEntry(t, ip, 1, trustDovecot))
+		if scoreOf(m, ip) != want {
+			t.Fatalf("%d failures: score %d, want %d", i+2, scoreOf(m, ip), want)
+		}
+		noBanYet(t, bl, ip, strconv.Itoa(i+2)+" failures")
 	}
-	noBanYet(t, bl, ip, "2 failures")
 	feedJournal(m, pamEntry(t, ip))
 	feedJournal(m, summaryEntry(t, ip, 1, trustDovecot))
 	if scoreOf(m, ip) != 45 || waitBan(bl, ip, 2*time.Second) != 1 {
-		t.Fatalf("3 failures: score %d bans %d, want 45 and one ban", scoreOf(m, ip), bl.count(ip))
+		t.Fatalf("5 failures: score %d bans %d, want 45 and one ban", scoreOf(m, ip), bl.count(ip))
 	}
 }
 
-// Acceptance case 1, PAM user, 1 connection x 3: PAM counts all three (ban at the 3rd PAM
-// line); the first summary (N=3) of those same attempts adds 0.
-func TestDovecotTransition_PamUser_OneConnectionThreeAttempts(t *testing.T) {
+// Acceptance case 1, PAM user, 1 connection x 5: PAM counts all five (ban at the 5th PAM
+// line); the first summary (N=5) of those same attempts adds 0.
+func TestDovecotTransition_PamUser_OneConnectionFiveAttempts(t *testing.T) {
 	m, bl, _ := unreadableModule(t)
 	const ip = "203.0.113.62"
-	for i, want := range []int32{15, 30, 45} {
+	for i, want := range []int32{9, 18, 27, 36, 45} {
 		feedJournal(m, pamEntry(t, ip))
 		if scoreOf(m, ip) != want {
 			t.Fatalf("PAM failure %d: score %d, want %d", i+1, scoreOf(m, ip), want)
 		}
-		if i < 2 {
+		if i < 4 {
 			noBanYet(t, bl, ip, "PAM failure "+strconv.Itoa(i+1))
 		}
 	}
 	if waitBan(bl, ip, 2*time.Second) != 1 {
-		t.Fatalf("3 PAM failures did not ban exactly once")
+		t.Fatalf("5 PAM failures did not ban exactly once")
 	}
-	feedJournal(m, summaryEntry(t, ip, 3, trustDovecot))
+	feedJournal(m, summaryEntry(t, ip, 5, trustDovecot))
 	if scoreOf(m, ip) != 45 {
-		t.Fatalf("first summary (N=3) after 3 PAM-counted failures: score %d, want 45", scoreOf(m, ip))
+		t.Fatalf("first summary (N=5) after 5 PAM-counted failures: score %d, want 45", scoreOf(m, ip))
 	}
 	time.Sleep(20 * time.Millisecond)
 	if bl.count(ip) != 1 || !statusSummaryReceived(t, m) {
@@ -138,33 +140,39 @@ func TestDovecotTransition_PamUser_OneConnectionThreeAttempts(t *testing.T) {
 	}
 }
 
-// Acceptance case 2, passwd-file user (no PAM line), 3 connections x 1: the FIRST summary
+// Acceptance case 2, passwd-file user (no PAM line), 5 connections x 1: the FIRST summary
 // is the transition and counts.
-func TestDovecotTransition_PasswdFileUser_ThreeConnections(t *testing.T) {
+func TestDovecotTransition_PasswdFileUser_FiveConnections(t *testing.T) {
 	m, bl, _ := unreadableModule(t)
 	const ip = "203.0.113.63"
-	for i, want := range []int32{15, 30, 45} {
+	for i, want := range []int32{9, 18, 27, 36, 45} {
 		feedJournal(m, summaryEntry(t, ip, 1, trustDovecot))
 		if scoreOf(m, ip) != want {
 			t.Fatalf("connection %d: score %d, want %d", i+1, scoreOf(m, ip), want)
 		}
-		if i < 2 {
+		if i < 4 {
 			noBanYet(t, bl, ip, "connection "+strconv.Itoa(i+1))
 		}
 	}
 	if waitBan(bl, ip, 2*time.Second) != 1 {
-		t.Fatalf("3 failures did not ban exactly once")
+		t.Fatalf("5 failures did not ban exactly once")
 	}
 }
 
-// Acceptance case 2, passwd-file user, 1 connection x 3: the first summary (N=3) = 45, ban.
-func TestDovecotTransition_PasswdFileUser_OneConnectionThreeAttempts(t *testing.T) {
+// Acceptance case 2, passwd-file user, 1 connection x 5: the first summary (N=5) = 45, ban.
+// 1 connection x 3 (another IP, after the transition) = 27, no ban.
+func TestDovecotTransition_PasswdFileUser_OneConnectionFiveAttempts(t *testing.T) {
 	m, bl, _ := unreadableModule(t)
-	const ip = "203.0.113.64"
-	feedJournal(m, summaryEntry(t, ip, 3, trustDovecot))
+	const ip, ip3 = "203.0.113.64", "203.0.113.70"
+	feedJournal(m, summaryEntry(t, ip, 5, trustDovecot))
 	if scoreOf(m, ip) != 45 || waitBan(bl, ip, 2*time.Second) != 1 {
 		t.Fatalf("score %d bans %d, want 45 and one ban", scoreOf(m, ip), bl.count(ip))
 	}
+	feedJournal(m, summaryEntry(t, ip3, 3, trustDovecot))
+	if scoreOf(m, ip3) != 27 {
+		t.Fatalf("1 connection x 3: score %d, want 27", scoreOf(m, ip3))
+	}
+	noBanYet(t, bl, ip3, "1 connection x 3")
 }
 
 // At the transition another IP has an open connection whose failure PAM already counted:
@@ -179,14 +187,14 @@ func TestDovecotTransition_OtherOpenConnectionCountedOnce(t *testing.T) {
 	feedJournal(m, summaryEntry(t, a, 1, trustDovecot)) // transition
 	feedJournal(m, summaryEntry(t, b, 1, trustDovecot))
 	feedJournal(m, summaryEntry(t, c, 2, trustDovecot)) // 1 attempt PAM logged + 1 it did not
-	if scoreOf(m, a) != 15 || scoreOf(m, b) != 15 || scoreOf(m, c) != 30 {
-		t.Fatalf("scores a=%d b=%d c=%d, want 15/15/30", scoreOf(m, a), scoreOf(m, b), scoreOf(m, c))
+	if scoreOf(m, a) != 9 || scoreOf(m, b) != 9 || scoreOf(m, c) != 18 {
+		t.Fatalf("scores a=%d b=%d c=%d, want 9/9/18", scoreOf(m, a), scoreOf(m, b), scoreOf(m, c))
 	}
 	// The PAM failure is consumed once: the next connection of b counts normally.
 	feedJournal(m, pamEntry(t, b)) // 0 points now
 	feedJournal(m, summaryEntry(t, b, 1, trustDovecot))
-	if scoreOf(m, b) != 30 {
-		t.Fatalf("b after the transition: score %d, want 30", scoreOf(m, b))
+	if scoreOf(m, b) != 18 {
+		t.Fatalf("b after the transition: score %d, want 18", scoreOf(m, b))
 	}
 }
 
@@ -202,8 +210,8 @@ func TestDovecotTransition_UnconfirmedProvenanceDoesNotSwitch(t *testing.T) {
 			scoreOf(m, ip), m.registry.DovecotScoringMode(), statusSummaryReceived(t, m))
 	}
 	feedJournal(m, pamEntry(t, ip))
-	if scoreOf(m, ip) != 15 {
-		t.Fatalf("PAM after a forged summary: score %d, want 15", scoreOf(m, ip))
+	if scoreOf(m, ip) != 9 {
+		t.Fatalf("PAM after a forged summary: score %d, want 9", scoreOf(m, ip))
 	}
 }
 

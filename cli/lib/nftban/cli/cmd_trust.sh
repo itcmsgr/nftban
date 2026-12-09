@@ -256,8 +256,8 @@ _nftban_trust_config() {
                 --arg config_local "$config_local" \
                 --arg local_exists "$([[ -f "$config_local" ]] && echo "true" || echo "false")" \
                 --arg enabled "${TRUST_ENABLED:-true}" \
-                --arg auto_update "${TRUST_AUTO_UPDATE:-true}" \
-                --arg update_interval "${TRUST_AUTO_UPDATE_INTERVAL:-24}" \
+                --arg auto_update "false" \
+                --arg update_interval "none" \
                 --arg cache_dir "${TRUST_CACHE_DIR:-/var/lib/nftban/trust/cache}" \
                 --arg log_file "${TRUST_LOG_FILE:-/var/log/nftban/trust.log}" \
                 '{
@@ -291,13 +291,14 @@ _nftban_trust_config() {
     echo ""
     echo "Settings:"
     echo "  Module Enabled:   ${TRUST_ENABLED:-true}"
-    echo "  Auto-Update:      ${TRUST_AUTO_UPDATE:-true}"
-    echo "  Update Interval:  ${TRUST_AUTO_UPDATE_INTERVAL:-24} hours"
+    # v1.240 (trust audit D5): no timer or maintenance step refreshes provider ranges, and
+    # TRUST_AUTO_UPDATE / _INTERVAL / MIN_RANGES / MAX_RANGES / DOWNLOAD_TIMEOUT have no reader.
+    echo "  Auto-Update:      not available — ranges change only when you run 'nftban trust update'"
     echo "  Cache Directory:  ${TRUST_CACHE_DIR:-/var/lib/nftban/trust/cache}"
     echo "  Log File:         ${TRUST_LOG_FILE:-/var/log/nftban/trust.log}"
-    echo "  Min Ranges:       ${TRUST_MIN_RANGES:-5}"
-    echo "  Max Ranges:       ${TRUST_MAX_RANGES:-50000}"
-    echo "  Download Timeout: ${TRUST_DOWNLOAD_TIMEOUT:-60}s"
+    echo "  Limits:           per provider, built in (TRUST_MIN_RANGES, TRUST_MAX_RANGES and"
+    echo "                    TRUST_DOWNLOAD_TIMEOUT are not applied)"
+    echo "  Enabled providers are stored in: ${NFTBAN_CONFIG_DIR:-/etc/nftban}/nftban.conf.local"
     echo ""
     echo "To override settings, create/edit: $config_local"
 }
@@ -320,8 +321,8 @@ _nftban_trust_stats() {
                 local ipv4_cache ipv6_cache
                 ipv4_cache=$(_trust_get_cache_file "$provider" "ipv4" 2>/dev/null || echo "")
                 ipv6_cache=$(_trust_get_cache_file "$provider" "ipv6" 2>/dev/null || echo "")
-                [[ -f "$ipv4_cache" ]] && total_ipv4=$((total_ipv4 + $(wc -l < "$ipv4_cache")))
-                [[ -f "$ipv6_cache" ]] && total_ipv6=$((total_ipv6 + $(wc -l < "$ipv6_cache"))) || true
+                [[ -f "$ipv4_cache" ]] && total_ipv4=$((total_ipv4 + $(_trust_count_ranges "$ipv4_cache")))
+                [[ -f "$ipv6_cache" ]] && total_ipv6=$((total_ipv6 + $(_trust_count_ranges "$ipv6_cache"))) || true
             fi
         done
     fi
@@ -517,14 +518,14 @@ CONFIGURATION:
     Key settings:
       TRUST_CLOUDFLARE_ENABLED="true|false"
       TRUST_AWS_ENABLED="true|false"
-      TRUST_AUTO_UPDATE="true|false"
+      (TRUST_AUTO_UPDATE is not applied: there is no automatic refresh)
 
 WHY USE TRUSTED PROVIDERS?
     If you use CDN/cloud services:
     - Traffic comes from provider IPs, not real client IPs
     - Need to whitelist them to avoid blocking legitimate traffic
     - Providers update their IP ranges periodically
-    - Auto-update keeps your whitelist current
+    - Run "nftban trust update" to refresh the ranges (there is no automatic refresh)
 
 FILES:
     Cache: /var/lib/nftban/trust/cache/
@@ -532,7 +533,7 @@ FILES:
     Logs: ${NFTBAN_LOG_DIR}/trust.log
 
 NOTES:
-    - Auto-update checks for new ranges daily (configurable)
+    - Ranges are refreshed only by "nftban trust update" (no timer runs it)
     - Provider IPs change occasionally
     - IPv4 and IPv6 support (where available)
     - Cloudflare is also accessible via: nftban cloudflare

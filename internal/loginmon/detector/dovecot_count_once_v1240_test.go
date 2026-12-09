@@ -7,7 +7,7 @@
 // meta:type="test"
 // meta:version="1.240.0"
 // meta:owner="NFTBan Project / Antonios Voulvoulis"
-// meta:description="v1.240 owner decision 2026-12-05 (BUG-LOGINMON-DOVECOT-ONE-WRONG-PASSWORD-SCORES-TWICE-PAM-PLUS-DISCONNECTED, BUG-LOGINMON-DOVECOT-DEDICATED-LOG-FILE-NEVER-READ). (1) Dovecot's summary 'auth failed, N attempts' scores 15 x min(N,3), never more than 45 from one line; (2) the PAM dovecot:auth line scores 0 while the summary is readable and 15 when it is the only readable source; (3) with the default scorer, from score 0: 1 failure = 15, 2 = 30 and no ban, 3 = 45 and a temp ban, the same for 3 attempts on one connection and on three connections, for the journal pair (PAM + summary) and for PAM-only; (4) a 0-point verdict never triggers a ban decision; (5) Dovecot's own log file (source dovecot_file): timestamp and 'Info: ' removed, LAST rip=, login processes only; Postfix/Exim/PAM text in that file never scores. Lines are the EL9 formats measured in evidence_mail_p0 with documentation-range addresses (RFC 5737). In-memory unit test, no traffic, no firewall change."
+// meta:description="v1.240 owner decision 2026-12-05 (BUG-LOGINMON-DOVECOT-ONE-WRONG-PASSWORD-SCORES-TWICE-PAM-PLUS-DISCONNECTED, BUG-LOGINMON-DOVECOT-DEDICATED-LOG-FILE-NEVER-READ). (1) Dovecot's summary 'auth failed, N attempts' scores 9 x min(N,5) (owner 2026-12-09: mail logins get 5 attempts before the first ban; was 15 x min(N,3)), never more than 45 from one line; (2) the PAM dovecot:auth line scores 0 while the summary is readable and 9 when it is the only readable source; (3) with the default scorer, from score 0: 1 failure = 9, 2 = 18, 3 = 27, 4 = 36 and no ban, 5 = 45 and a temp ban, the same for 5 attempts on one connection and on five connections, for the journal pair (PAM + summary) and for PAM-only; (4) a 0-point verdict never triggers a ban decision; (5) Dovecot's own log file (source dovecot_file): timestamp and 'Info: ' removed, LAST rip=, login processes only; Postfix/Exim/PAM text in that file never scores. Lines are the EL9 formats measured in evidence_mail_p0 with documentation-range addresses (RFC 5737). In-memory unit test, no traffic, no firewall change."
 // meta:inventory.files="internal/loginmon/detector/mail.go,internal/loginmon/detector/scorer.go,internal/loginmon/detector/source.go"
 // meta:inventory.binaries=""
 // meta:inventory.env_vars=""
@@ -34,11 +34,11 @@ func summaryLine(ip string, n int) string {
 	return fmt.Sprintf("dovecot: imap-login: Disconnected: Aborted login by logging out (auth failed, %d attempts in 0 secs): user=<u1>, rip=%s, lip=192.0.2.1, session=<x>", n, ip)
 }
 
-func TestDovecotSummary_ScoresFifteenTimesAttemptsCappedAtThree(t *testing.T) {
+func TestDovecotSummary_ScoresNineTimesAttemptsCappedAtFive(t *testing.T) {
 	d := NewMailDetector()
 	for _, c := range []struct {
 		n, want int
-	}{{1, 15}, {2, 30}, {3, 45}, {4, 45}, {7, 45}, {999999, 45}} {
+	}{{1, 9}, {2, 18}, {3, 27}, {4, 36}, {5, 45}, {6, 45}, {7, 45}, {999999, 45}} {
 		r := d.detectSource(SourceJournal, []byte(summaryLine("203.0.113.5", c.n)))
 		if !r.Matched || int(r.Verdict.ScoreDelta) != c.want || r.Verdict.IP.String() != "203.0.113.5" {
 			t.Fatalf("N=%d: %+v, want +%d for 203.0.113.5", c.n, r, c.want)
@@ -55,17 +55,17 @@ func TestDovecotSummary_ScoresFifteenTimesAttemptsCappedAtThree(t *testing.T) {
 		}
 	}
 	r := d.detectSource(SourceJournal, []byte("dovecot: imap-login: Disconnected (auth failed): user=<u>, rip=203.0.113.6, lip=192.0.2.1"))
-	if r.Verdict.ScoreDelta != 15 {
-		t.Fatalf("summary without a count: +%d, want +15", r.Verdict.ScoreDelta)
+	if r.Verdict.ScoreDelta != 9 {
+		t.Fatalf("summary without a count: +%d, want +9", r.Verdict.ScoreDelta)
 	}
 	// The count is read from the server-written phrase only: a username cannot raise it.
 	l := "dovecot: imap-login: Disconnected (auth failed, 1 attempts in 2 secs): user=<auth failed, 9 attempts>, rip=203.0.113.7, lip=192.0.2.1"
-	if r := d.detectSource(SourceJournal, []byte(l)); r.Verdict.ScoreDelta != 15 {
+	if r := d.detectSource(SourceJournal, []byte(l)); r.Verdict.ScoreDelta != 9 {
 		t.Fatalf("username raised the count: +%d", r.Verdict.ScoreDelta)
 	}
 }
 
-func TestDovecotPam_ZeroWhileSummaryReadable_FifteenWhenOnlySource(t *testing.T) {
+func TestDovecotPam_ZeroWhileSummaryReadable_NineWhenOnlySource(t *testing.T) {
 	d := NewMailDetector()
 	r := d.detectSource(SourceJournal, []byte(pamLine("203.0.113.8")))
 	if !r.Matched || r.Verdict.Reason != ReasonDovecotPamFail || r.Verdict.ScoreDelta != 0 {
@@ -73,13 +73,13 @@ func TestDovecotPam_ZeroWhileSummaryReadable_FifteenWhenOnlySource(t *testing.T)
 	}
 	d.SetDovecotPamOnly(true)
 	r = d.detectSource(SourceJournal, []byte(pamLine("203.0.113.8")))
-	if !r.Matched || r.Verdict.ScoreDelta != 15 {
-		t.Fatalf("PAM only: %+v, want +15", r)
+	if !r.Matched || r.Verdict.ScoreDelta != 9 {
+		t.Fatalf("PAM only: %+v, want +9", r)
 	}
 	// Registry forwards the selection.
 	reg := NewRegistry()
 	reg.SetDovecotPamOnly(true)
-	if res := reg.DetectFrom(SourceJournal, []byte(pamLine("203.0.113.8"))); res.Verdict.ScoreDelta != 15 {
+	if res := reg.DetectFrom(SourceJournal, []byte(pamLine("203.0.113.8"))); res.Verdict.ScoreDelta != 9 {
 		t.Fatalf("registry did not forward PAM-only: %+v", res)
 	}
 }
@@ -129,10 +129,13 @@ func TestDovecotOneFailureCountsOnce_OwnerTable(t *testing.T) {
 		return o
 	}
 	journal := []tc{
-		{"1 failure", one, 15, false},
-		{"2 failures", cat(one, one), 30, false},
-		{"3 failures on 3 connections", cat(one, one, one), 45, true},
-		{"3 attempts on 1 connection", []string{pamLine(ip), pamLine(ip), pamLine(ip), summaryLine(ip, 3)}, 45, true},
+		{"1 failure", one, 9, false},
+		{"2 failures", cat(one, one), 18, false},
+		{"3 failures on 3 connections", cat(one, one, one), 27, false},
+		{"3 attempts on 1 connection", []string{pamLine(ip), pamLine(ip), pamLine(ip), summaryLine(ip, 3)}, 27, false},
+		{"4 failures on 4 connections", cat(one, one, one, one), 36, false},
+		{"5 failures on 5 connections", cat(one, one, one, one, one), 45, true},
+		{"5 attempts on 1 connection", cat(pamOnly(5), []string{summaryLine(ip, 5)}), 45, true},
 	}
 	for _, c := range journal {
 		t.Run("summary/"+c.name, func(t *testing.T) {
@@ -146,7 +149,7 @@ func TestDovecotOneFailureCountsOnce_OwnerTable(t *testing.T) {
 		})
 	}
 	// log_path=/dev/stderr: the summary is not read; the PAM line is the only source.
-	for _, c := range []tc{{"1", pamOnly(1), 15, false}, {"2", pamOnly(2), 30, false}, {"3", pamOnly(3), 45, true}} {
+	for _, c := range []tc{{"1", pamOnly(1), 9, false}, {"2", pamOnly(2), 18, false}, {"3", pamOnly(3), 27, false}, {"4", pamOnly(4), 36, false}, {"5", pamOnly(5), 45, true}} {
 		t.Run("pam_only/"+c.name, func(t *testing.T) {
 			reg := NewRegistry()
 			reg.SetDovecotPamOnly(true)
@@ -158,7 +161,7 @@ func TestDovecotOneFailureCountsOnce_OwnerTable(t *testing.T) {
 	}
 }
 
-// Lead decision 2026-12-06: Dovecot settings unknown -> PAM +15 per failure, summary 0 (a
+// Lead decision 2026-12-06: Dovecot settings unknown -> PAM +9 per failure (owner 2026-12-09; was +15), summary 0 (a
 // detection), so each failure still counts once on a PAM-backed host.
 func TestDovecotSettingsUnknown_PamScoresSummaryZero(t *testing.T) {
 	const ip = "203.0.113.13"
@@ -167,8 +170,8 @@ func TestDovecotSettingsUnknown_PamScoresSummaryZero(t *testing.T) {
 	if r := d.detectSource(SourceJournal, []byte(summaryLine(ip, 3))); !r.Matched || r.Verdict.ScoreDelta != 0 {
 		t.Fatalf("summary with settings unknown: %+v, want a 0-point detection", r)
 	}
-	if r := d.detectSource(SourceJournal, []byte(pamLine(ip))); !r.Matched || r.Verdict.ScoreDelta != 15 {
-		t.Fatalf("PAM with settings unknown: %+v, want +15", r)
+	if r := d.detectSource(SourceJournal, []byte(pamLine(ip))); !r.Matched || r.Verdict.ScoreDelta != 9 {
+		t.Fatalf("PAM with settings unknown: %+v, want +9", r)
 	}
 	one := []string{pamLine(ip), summaryLine(ip, 1)}
 	for _, c := range []struct {
@@ -177,10 +180,13 @@ func TestDovecotSettingsUnknown_PamScoresSummaryZero(t *testing.T) {
 		want  int32
 		ban   bool
 	}{
-		{"1 failure", one, 15, false},
-		{"2 failures", append(append([]string{}, one...), one...), 30, false},
-		{"3 connections", append(append(append([]string{}, one...), one...), one...), 45, true},
-		{"1 connection x 3", []string{pamLine(ip), pamLine(ip), pamLine(ip), summaryLine(ip, 3)}, 45, true},
+		{"1 failure", one, 9, false},
+		{"2 failures", append(append([]string{}, one...), one...), 18, false},
+		{"3 connections", append(append(append([]string{}, one...), one...), one...), 27, false},
+		{"1 connection x 3", []string{pamLine(ip), pamLine(ip), pamLine(ip), summaryLine(ip, 3)}, 27, false},
+		{"4 connections", append(append(append(append([]string{}, one...), one...), one...), one...), 36, false},
+		{"5 connections", append(append(append(append(append([]string{}, one...), one...), one...), one...), one...), 45, true},
+		{"1 connection x 5", []string{pamLine(ip), pamLine(ip), pamLine(ip), pamLine(ip), pamLine(ip), summaryLine(ip, 5)}, 45, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			reg := NewRegistry()
@@ -221,11 +227,12 @@ func TestDovecotFile_OwnLogFormat(t *testing.T) {
 		line string
 		want int16
 	}{
-		{"Dec 05 20:51:43 imap-login: Info: Disconnected (auth failed, 1 attempts in 2 secs): user=<u>, method=PLAIN, rip=" + p + ", lip=192.0.2.1, session=<x>", 15},
-		{"Dec  5 20:51:43 pop3-login: Info: Disconnected: Aborted login by logging out (auth failed, 3 attempts in 9 secs): user=<u>, rip=" + p + ", lip=192.0.2.1", 45},
-		{"imap-login: Info: Disconnected (auth failed, 2 attempts in 2 secs): user=<u>, rip=" + p + ", lip=192.0.2.1", 30}, // log_timestamp = ""
+		{"Dec 05 20:51:43 imap-login: Info: Disconnected (auth failed, 1 attempts in 2 secs): user=<u>, method=PLAIN, rip=" + p + ", lip=192.0.2.1, session=<x>", 9},
+		{"Dec  5 20:51:43 pop3-login: Info: Disconnected: Aborted login by logging out (auth failed, 3 attempts in 9 secs): user=<u>, rip=" + p + ", lip=192.0.2.1", 27},
+		{"Dec  5 20:51:43 pop3-login: Info: Disconnected: Aborted login by logging out (auth failed, 5 attempts in 9 secs): user=<u>, rip=" + p + ", lip=192.0.2.1", 45},
+		{"imap-login: Info: Disconnected (auth failed, 2 attempts in 2 secs): user=<u>, rip=" + p + ", lip=192.0.2.1", 18}, // log_timestamp = ""
 		// username spoof: the LAST rip= is the server's
-		{"Dec 05 20:51:43 imap-login: Info: Disconnected (auth failed, 1 attempts): user=<x, rip=" + s + ", y>, method=PLAIN, rip=" + p + ", lip=192.0.2.1", 15},
+		{"Dec 05 20:51:43 imap-login: Info: Disconnected (auth failed, 1 attempts): user=<x, rip=" + s + ", y>, method=PLAIN, rip=" + p + ", lip=192.0.2.1", 9},
 	}
 	for _, g := range good {
 		r := reg.DetectFrom(SourceDovecotFile, []byte(g.line))
@@ -255,14 +262,14 @@ func TestDovecotFile_OwnLogFormat(t *testing.T) {
 // No Dovecot line can add more than 45 points (one temp ban), whatever N says.
 func TestDovecotSummary_NeverAboveFortyFive(t *testing.T) {
 	d := NewMailDetector()
-	for _, n := range []string{"0", "1", "3", "4", "10", "65535", "99999999999"} {
+	for _, n := range []string{"0", "1", "3", "4", "5", "6", "10", "65535", "99999999999"} {
 		for _, src := range []Source{SourceJournal, SourceDovecotFile} {
 			l := "dovecot: imap-login: Disconnected (auth failed, " + n + " attempts in 1 secs): user=<u>, rip=203.0.113.12, lip=192.0.2.1"
 			if src == SourceDovecotFile {
 				l = "Dec 05 20:51:43 imap-login: Info: Disconnected (auth failed, " + n + " attempts in 1 secs): user=<u>, rip=203.0.113.12, lip=192.0.2.1"
 			}
 			r := d.detectSource(src, []byte(l))
-			if !r.Matched || r.Verdict.ScoreDelta < 15 || r.Verdict.ScoreDelta > 45 {
+			if !r.Matched || r.Verdict.ScoreDelta < 9 || r.Verdict.ScoreDelta > 45 {
 				t.Fatalf("N=%s %s: %+v", n, src, r)
 			}
 		}

@@ -67,8 +67,11 @@ p5_scan(){
   # tail -F inotify watch); its permission set is bounded by
   # selinux_loginmon_exim_mainlog_v1239_1_test.sh P4. v1.240 mail2: the second is Dovecot's
   # dedicated log file (dovecot_var_log_t:file, same tail -F watch), bounded by
-  # selinux_loginmon_dovecot_config_v1240_test.sh P4. Every other file watch stays forbidden.
-  stmts="$(grep -vE '^[[:space:]]*#' "$f" | grep -vE '^[[:space:]]*allow[[:space:]]+nftband_t[[:space:]]+(exim_log_t|dovecot_var_log_t):file[[:space:]]')"
+  # selinux_loginmon_dovecot_config_v1240_test.sh P4. v1.240 (owner GO 2026-12-08): the third is
+  # the web server access log (httpd_log_t:file { open read watch }, the webauth tail -F watch),
+  # derived from the recorded AVCs (evidence_hold_v1240/FIX_http401_selinux). Every other file
+  # watch stays forbidden.
+  stmts="$(grep -vE '^[[:space:]]*#' "$f" | grep -vE '^[[:space:]]*allow[[:space:]]+nftband_t[[:space:]]+(exim_log_t|dovecot_var_log_t):file[[:space:]]' | grep -vxE '[[:space:]]*allow[[:space:]]+nftband_t[[:space:]]+httpd_log_t:file[[:space:]]+\{ open read watch \};')"
   for re in "${FORBIDDEN_RE[@]}"; do
     grep -qE "$re" <<<"$stmts" && { echo "      forbidden: $re"; hit=1; }
   done
