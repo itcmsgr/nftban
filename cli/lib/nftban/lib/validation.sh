@@ -95,13 +95,17 @@ nftban_validate_cidr() {
         return 1
     fi
 
-    # Validate prefix
+    # Validate prefix.
+    # v1.240 (trust audit D8): the prefix was compared inside [[ ]], which reads a zero-padded
+    # prefix as OCTAL ("/040" -> 32), so 198.51.100.0/040 was admitted and nft later skipped it.
+    # Compare in base 10, the reading nft uses ("/024" stays 24, valid as the v1.232 A13 test
+    # requires; "/040" is 40 and out of range).
     if nftban_validate_ipv4 "$ip"; then
         # IPv4: prefix must be 0-32
-        [[ $prefix -ge 0 && $prefix -le 32 ]]
+        (( 10#$prefix <= 32 ))
     else
         # IPv6: prefix must be 0-128
-        [[ $prefix -ge 0 && $prefix -le 128 ]]
+        (( 10#$prefix <= 128 ))
     fi
 }
 

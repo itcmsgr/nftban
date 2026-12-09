@@ -125,8 +125,9 @@ TRUST_PROVIDERS[DIGITALOCEAN_NAME]="DigitalOcean"
 TRUST_PROVIDERS[DIGITALOCEAN_DESC]="DO IP ranges"
 # v1.240 (trust audit D3): the bare-domain URL answers 301 to www; curl does not follow
 # redirects here (by design), so the redirect page was parsed and 0 ranges admitted.
+# D11: the same CSV carries the IPv6 rows (parsed by family).
 TRUST_PROVIDERS[DIGITALOCEAN_IPV4_URL]="https://www.digitalocean.com/geo/google.csv"
-TRUST_PROVIDERS[DIGITALOCEAN_IPV6_URL]=""
+TRUST_PROVIDERS[DIGITALOCEAN_IPV6_URL]="https://www.digitalocean.com/geo/google.csv"
 TRUST_PROVIDERS[DIGITALOCEAN_PARSER]="do_csv"
 TRUST_PROVIDERS[DIGITALOCEAN_MIN]=10
 TRUST_PROVIDERS[DIGITALOCEAN_MAX]=500
@@ -270,7 +271,14 @@ _trust_parse_azure_json() {
 
 _trust_parse_do_csv() {
     # DigitalOcean CSV format: network,country,region
-    cut -d',' -f1 2>/dev/null | grep -E '^[0-9]+\.|:' | sort -u
+    # v1.240 (trust audit D11): the CSV carries IPv4 AND IPv6 rows; both went into the IPv4
+    # cache ("IPv4 1245 / IPv6 0" for 1096 + 149). Split by family like the JSON parsers.
+    local family="${1:-ipv4}"
+    if [[ "$family" == "ipv6" ]]; then
+        cut -d',' -f1 2>/dev/null | grep -E ':' | sort -u || true
+    else
+        cut -d',' -f1 2>/dev/null | grep -E '^[0-9]+\.' | sort -u || true
+    fi
 }
 
 _trust_parse_fastly_json() {
@@ -321,7 +329,7 @@ _trust_download_provider() {
                 aws_json)   _trust_parse_aws_json "ipv4" < "$ipv4_tmp" > "$parsed_file" ;;
                 google_json) _trust_parse_google_json "ipv4" < "$ipv4_tmp" > "$parsed_file" ;;
                 azure_json) _trust_parse_azure_json "ipv4" < "$ipv4_tmp" > "$parsed_file" ;;
-                do_csv)     _trust_parse_do_csv < "$ipv4_tmp" > "$parsed_file" ;;
+                do_csv)     _trust_parse_do_csv "ipv4" < "$ipv4_tmp" > "$parsed_file" ;;
                 fastly_json) _trust_parse_fastly_json "ipv4" < "$ipv4_tmp" > "$parsed_file" ;;
                 quiccloud_html) _trust_parse_quiccloud_html < "$ipv4_tmp" > "$parsed_file" ;;
                 *)          _trust_parse_plain < "$ipv4_tmp" > "$parsed_file" ;;
@@ -364,6 +372,7 @@ _trust_download_provider() {
                 aws_json)   _trust_parse_aws_json "ipv6" < "$ipv6_tmp" > "$parsed_file" ;;
                 google_json) _trust_parse_google_json "ipv6" < "$ipv6_tmp" > "$parsed_file" ;;
                 fastly_json) _trust_parse_fastly_json "ipv6" < "$ipv6_tmp" > "$parsed_file" ;;
+                do_csv)     _trust_parse_do_csv "ipv6" < "$ipv6_tmp" > "$parsed_file" ;;
                 *)          cat "$ipv6_tmp" | grep -E ':' > "$parsed_file" || true ;;
             esac
 
@@ -1084,7 +1093,9 @@ nftban_trust_update_all() {
     fi
 
     _trust_log "INFO" "Trust update complete: $updated updated, $failed failed"
-    return 0
+    # v1.240 (trust audit D7): report a failed provider to the caller (callers chain
+    # `trust enable X && trust update`); before, this always returned 0.
+    (( failed == 0 ))
 }
 
 nftban_trust_load() {
