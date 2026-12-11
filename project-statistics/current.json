@@ -1,6 +1,6 @@
 {
-  "snapshot_at": "2026-12-10T18:01:22Z",
-  "snapshot_date": "2026-12-10",
+  "snapshot_at": "2026-12-11T19:25:06Z",
+  "snapshot_date": "2026-12-11",
   "disclosure": "GitHub Release asset download requests and repository traffic counters. These INCLUDE NFTBan-operated infrastructure: an ~11-host fleet (dns1-4, srv1-4, monitor, lab2, lab4) self-updates by downloading DEB/RPM assets from GitHub Releases, and package-native validation downloads official assets too. GitHub exposes aggregate counts only, with no downloader identity or IP, so NFTBan-owned traffic cannot be identified or removed and historical counts are NOT retroactively adjusted. Do not read raw package downloads or clones as purely external adoption, or as unique users, installations, active systems, mirrors, CI jobs, or fleet size. Unique visitors are substantially less fleet-contaminated (automated hosts do not browse the repository web UI); non-release-day package-download deltas are the cleanest external-interest signal. A typical release-day internal baseline is approximately 11 fleet hosts plus validation downloads -- this is an ESTIMATE and is never subtracted from the reported counts. Future mirror routing of fleet updates can reduce this contamination prospectively (see OPEN_FLEET_UPDATE_MIRROR_SOURCE_SCOPE).",
   "fleet_contamination": {
     "raw_counts_include_nftban_infrastructure": true,
@@ -28,18 +28,18 @@
     "historical_counts_retroactively_adjusted": false,
     "fabricated_fleet_excluded_metric": false
   },
-  "package_downloads": 12525,
-  "package_delta": 3,
-  "deb_downloads": 8686,
+  "package_downloads": 12526,
+  "package_delta": 1,
+  "deb_downloads": 8687,
   "rpm_downloads": 3839,
   "standalone_binary_downloads": 2087,
   "metadata_downloads": 6318,
-  "all_release_asset_downloads": 21758,
+  "all_release_asset_downloads": 21759,
   "per_platform": {
     "Ubuntu 22.04": 1506,
     "Ubuntu 24.04": 3686,
     "Ubuntu 26.04": 604,
-    "Debian 12": 1525,
+    "Debian 12": 1526,
     "Debian 13": 1365,
     "EL9": 1943,
     "EL10": 1787,
@@ -52,36 +52,36 @@
   "forks": 2,
   "open_issues": 7,
   "rolling_14d": {
-    "clones": 34667,
-    "unique_cloners": 900,
-    "views": 110,
-    "unique_visitors": 41
+    "clones": 35059,
+    "unique_cloners": 909,
+    "views": 102,
+    "unique_visitors": 39
   },
   "traffic_auth": "PASS",
   "reconciles": true,
   "rolling_derived": {
-    "rolling_7d_views": 33,
-    "rolling_7d_visitor_days": 27,
-    "rolling_7d_clones": 21742,
-    "rolling_7d_cloner_days": 812,
-    "rolling_7d_views_per_visitor_day": 1.22,
+    "rolling_7d_views": 24,
+    "rolling_7d_visitor_days": 21,
+    "rolling_7d_clones": 20410,
+    "rolling_7d_cloner_days": 800,
+    "rolling_7d_views_per_visitor_day": 1.14,
     "rolling_7d_days_observed": 7,
     "rolling_7d_population_state": "KNOWN",
     "rolling_7d_population_observed": 7,
     "rolling_7d_population_expected": 7,
-    "rolling_14d_views": 110,
-    "rolling_14d_visitor_days": 55,
-    "rolling_14d_clones": 34667,
-    "rolling_14d_cloner_days": 1252,
-    "rolling_14d_views_per_visitor_day": 2.0,
+    "rolling_14d_views": 102,
+    "rolling_14d_visitor_days": 52,
+    "rolling_14d_clones": 35059,
+    "rolling_14d_cloner_days": 1233,
+    "rolling_14d_views_per_visitor_day": 1.96,
     "rolling_14d_days_observed": 14,
     "rolling_14d_population_state": "KNOWN",
     "rolling_14d_population_observed": 14,
     "rolling_14d_population_expected": 14,
     "rolling_45d_views": 719,
     "rolling_45d_visitor_days": 562,
-    "rolling_45d_clones": 51354,
-    "rolling_45d_cloner_days": 2085,
+    "rolling_45d_clones": 53252,
+    "rolling_45d_cloner_days": 2160,
     "rolling_45d_views_per_visitor_day": 1.28,
     "rolling_45d_days_observed": 45,
     "rolling_45d_population_state": "KNOWN",
@@ -89,13 +89,13 @@
     "rolling_45d_population_expected": 45
   },
   "ci_workflow_runs_14d": 2500,
-  "clones_per_workflow_run": 13.87,
-  "external_referrer_views_14d": 6,
+  "clones_per_workflow_run": 14.02,
+  "external_referrer_views_14d": 7,
   "referrers_14d": [
     {
       "referrer": "github.com",
-      "views": 16,
-      "uniques": 7
+      "views": 10,
+      "uniques": 5
     },
     {
       "referrer": "nftban.com",
@@ -104,6 +104,11 @@
     },
     {
       "referrer": "Google",
+      "views": 1,
+      "uniques": 1
+    },
+    {
+      "referrer": "chatgpt.com",
       "views": 1,
       "uniques": 1
     }
