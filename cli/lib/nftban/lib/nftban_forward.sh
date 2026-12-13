@@ -449,7 +449,10 @@ nftban_forward_status() {
     local _rs
     if _rs=$(nft list ruleset 2>/dev/null); then
         out=$(printf '%s\n' "$_rs" | awk '/^table /{t=$2" "$3} /hook forward/ && t !~ / nftban$/ {print "  " t}' | sort -u)
-        echo "Foreign forward-hook chains: ${out:+$'\n'$out}${out:-none}"
+        # v1.241: `${out:+\n$out}${out:-none}` printed a non-empty list TWICE (`:-` expands to
+        # $out when it is set), e.g. "ip filter / ip6 filter  ip filter / ip6 filter".
+        if [[ -n "$out" ]]; then printf 'Foreign forward-hook chains:\n%s\n' "$out"
+        else echo "Foreign forward-hook chains: none"; fi
     else
         echo "Foreign forward-hook chains: UNKNOWN (ruleset read failed)"
     fi

@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-13"
-# meta:description="v1.241 Y1-b. `nftban firewall forward status` printed 'Published ports: none' on Docker hosts: its reader (and the port report's) selected only native {\"dnat\":...} expressions, while Docker with the iptables backend (iptables-nft) writes the DNAT target as an xtables-compat expression, which `nft -j` emits as {\"xt\":{\"type\":\"target\",\"name\":\"DNAT\"}} with no destination. Real shape (production Docker host 29.1.3, Docker 29.10.1 lab VM nft 1.1.6, iptables-nft in a netns on nft 1.0.9): DOCKER chain rule = match(iifname != <bridge>), match(tcp dport <port>), counter, xt(target DNAT). Drives the REAL nftban_forward_status and the shared reader nftban_forward_published_dnat (lib/nftban_forward.sh) against a stub nft serving JSON fixtures in that shape (documentation addresses only). Arms: X1 native dnat -> port, bridge, target addr:port; X2 xt DNAT x3 (5432/7700/8080) -> each port 'target: unknown (xt)' with the bridge, blocked by the NFTBan forward policy; X3 mixed native + xt -> both; X4 no DNAT (xt MASQUERADE + xt addrtype match only) -> none; X5 malformed JSON -> UNKNOWN; X6 nft -j fails -> UNKNOWN; X7 nft -j empty output -> UNKNOWN; X8 ip6 native dnat -> [addr]:port; X9 a stored publish record -> allowed for its source; X10 a dport range -> UNKNOWN (port not a single number); X11 the reader's TSV for the xt case is exact. With FWD_REF_ROOT=<older tree> X2 must FAIL there (negative control: 'none'). In-memory/hermetic, documentation IPs, no traffic/firewall change."
+# meta:description="v1.241 Y1-b. `nftban firewall forward status` printed 'Published ports: none' on Docker hosts: its reader (and the port report's) selected only native {\"dnat\":...} expressions, while Docker with the iptables backend (iptables-nft) writes the DNAT target as an xtables-compat expression, which `nft -j` emits as {\"xt\":{\"type\":\"target\",\"name\":\"DNAT\"}} with no destination. Real shape (production Docker host 29.1.3, Docker 29.10.1 lab VM nft 1.1.6, iptables-nft in a netns on nft 1.0.9): DOCKER chain rule = match(iifname != <bridge>), match(tcp dport <port>), counter, xt(target DNAT). Drives the REAL nftban_forward_status and the shared reader nftban_forward_published_dnat (lib/nftban_forward.sh) against a stub nft serving JSON fixtures in that shape (documentation addresses only). Arms: X1 native dnat -> port, bridge, target addr:port; X2 xt DNAT x3 (5432/7700/8080) -> each port 'target: unknown (xt)' with the bridge, blocked by the NFTBan forward policy; X3 mixed native + xt -> both; X4 no DNAT (xt MASQUERADE + xt addrtype match only) -> none; X5 malformed JSON -> UNKNOWN; X6 nft -j fails -> UNKNOWN; X7 nft -j empty output -> UNKNOWN; X8 ip6 native dnat -> [addr]:port; X9 a stored publish record -> allowed for its source; X10 a dport range -> UNKNOWN (port not a single number); X11 the reader's TSV for the xt case is exact; X12 the foreign forward-hook chain list is printed once (it was printed twice). With FWD_REF_ROOT=<older tree> X2 must FAIL there (negative control: 'none'). In-memory/hermetic, documentation IPs, no traffic/firewall change."
 # meta:input="cli/lib/nftban/lib/nftban_forward.sh"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,jq,mktemp,sed,grep"
@@ -52,6 +52,7 @@ mkdir -p "$SB/bin"
 cat > "$SB/bin/nft" <<'EOF'
 #!/usr/bin/env bash
 if [[ "${1:-} ${2:-} ${3:-}" == "-j list ruleset" ]]; then [[ -f "$FIX/json" ]] && { cat "$FIX/json"; exit 0; }; exit 1; fi
+if [[ "${1:-} ${2:-}" == "list ruleset" ]]; then [[ -f "$FIX/text" ]] && { cat "$FIX/text"; exit 0; }; exit 1; fi
 echo "Error: No such file or directory" >&2; exit 1
 EOF
 printf '#!/bin/sh\nexit 0\n' > "$SB/bin/ip"
@@ -151,6 +152,16 @@ r="$(env -i PATH="/usr/bin:/bin" LIB="$REPO/cli/lib/nftban/lib/nftban_forward.sh
     source "$LIB"; nftban_forward_published_dnat < "$J"')"
 [[ "$r" == "ip"$'\t'"nat"$'\t'"tcp"$'\t'"5432"$'\t'"$BR"$'\t'"unknown (xt)"$'\n'"ip"$'\t'"nat"$'\t'"tcp"$'\t'"7700"$'\t'"$BR"$'\t'"unknown (xt)"$'\n'"ip"$'\t'"nat"$'\t'"tcp"$'\t'"8080"$'\t'"$BR"$'\t'"unknown (xt)" ]] \
     && ok "X11 reader TSV: family table proto port bridge target, one line per port" || no "X11" "$(tr '\n\t' '|,' <<<"$r")"
+
+# X12 — the foreign forward-hook chain list is printed once (it used to be printed twice).
+d="$(mkfix x12 "$OTHER_XT")"
+printf 'table ip filter {\n\tchain FORWARD {\n\t\ttype filter hook forward priority filter; policy drop;\n\t}\n}\ntable ip6 filter {\n\tchain FORWARD {\n\t\ttype filter hook forward priority filter; policy accept;\n\t}\n}\n' > "$d/text"
+r="$(env -i PATH="$SB/bin:/usr/bin:/bin" FIX="$d" NFTBAN_CONFIG_DIR="$d/etc" NFTBAN_LIB_DIR="$REPO/cli/lib/nftban" \
+    LIB="$REPO/cli/lib/nftban/lib/nftban_forward.sh" bash -c '
+    # shellcheck source=/dev/null
+    source "$LIB"; nftban_forward_status' 2>/dev/null | sed -n '/^Foreign forward-hook chains/,/^$/p')"
+[[ "$r" == "Foreign forward-hook chains:"$'\n'"  ip filter"$'\n'"  ip6 filter" ]] \
+    && ok "X12 foreign forward-hook chains listed once" || no "X12" "$(tr '\n' '|' <<<"$r")"
 
 if [[ -n "${FWD_REF_ROOT:-}" ]]; then
     echo "--- negative control: reference tree $FWD_REF_ROOT (X2 must FAIL) ---"
