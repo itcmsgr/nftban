@@ -83,6 +83,20 @@ _fx_dur() {
 _fx_mib() { awk -v b="${1:-0}" 'BEGIN { printf "%.1f", b / 1048576 }'; }
 _fx_now() { date +%s; }
 _fx_same_family() { [[ "$1" == *:* ]] && [[ "$2" == *:* ]] && return 0; [[ "$1" != *:* && "$2" != *:* ]]; }
+# Prints the first ancestor directory of <path> that exists but is not searchable by this
+# identity ("/var/lib/nftban/") and returns 0; returns 1 when every ancestor is searchable.
+# A path under such a directory cannot be tested, so "-e false" is never read as "absent".
+_fx_denied_ancestor() {
+    local p="${1%/}" acc="" part
+    local -a segs=()
+    IFS='/' read -r -a segs <<< "${p#/}"
+    for part in "${segs[@]}"; do
+        acc+="/$part"
+        [[ "$acc" == "$p" ]] && break
+        if [[ -d "$acc" && ! -x "$acc" ]]; then printf '%s/' "$acc"; return 0; fi
+    done
+    return 1
+}
 # _fx_addl <assoc-name> <key> <line>: append a line to a newline-separated list value.
 _fx_addl() {
     local -n _a="$1"
@@ -378,6 +392,8 @@ _fx_collect_kernel() {
 _fx_collect_configured() {
     local ip="$1" d="${NFTBAN_CONFIG_DIR:-/etc/nftban}/whitelist.d" f n line entry
     FX_CONF_MATCHES=""; FX_CONF_STATE="ABSENT"
+    local den
+    if den=$(_fx_denied_ancestor "$d"); then FX_CONF_STATE="UNAVAILABLE(permission denied: $den)"; return 0; fi
     if [[ ! -d "$d" ]]; then FX_CONF_STATE="ABSENT"; return 0; fi
     if [[ ! -r "$d" || ! -x "$d" ]]; then FX_CONF_STATE="UNAVAILABLE(permission denied: $d)"; return 0; fi
     local unr_files=""
@@ -405,6 +421,8 @@ _fx_collect_configured() {
 _fx_collect_daemon_list() {
     local ip="$1" f="${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/exempt.list" line
     FX_DAEMON_LIST="not member"
+    local den
+    if den=$(_fx_denied_ancestor "$f"); then FX_DAEMON_LIST="UNAVAILABLE(permission denied: ${den})"; return 0; fi
     if [[ ! -e "$f" ]]; then FX_DAEMON_LIST="UNAVAILABLE(no list published: ${f})"; return 0; fi
     if [[ ! -r "$f" ]]; then FX_DAEMON_LIST="UNAVAILABLE(permission denied)"; return 0; fi
     while IFS= read -r line || [[ -n "$line" ]]; do
@@ -422,6 +440,8 @@ _fx_collect_daemon_list() {
 _fx_collect_permanent() {
     local ip="$1" f="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/permanent_bans.json" rec
     FX_COV[permanent]="POINT_IN_TIME"
+    local den
+    if den=$(_fx_denied_ancestor "$f"); then FX_PRES[permanent]="UNAVAILABLE"; FX_PRES_REASON[permanent]="permission denied: $den"; return 0; fi
     if [[ ! -e "$f" ]]; then FX_PRES[permanent]="ABSENT"; FX_DETAIL[permanent]="no permanent-ban state file"; return 0; fi
     if [[ ! -r "$f" ]]; then FX_PRES[permanent]="UNAVAILABLE"; FX_PRES_REASON[permanent]="permission denied"; return 0; fi
     if ! command -v jq >/dev/null 2>&1; then FX_PRES[permanent]="UNAVAILABLE"; FX_PRES_REASON[permanent]="jq missing"; return 0; fi
@@ -478,6 +498,8 @@ _fx_collect_feeds() {
     local ip="$1" ex="" ci="" cc="" core
     FX_COV[feeds]="POINT_IN_TIME"
     local fd="${NFTBAN_FEEDS_DIR:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/feeds}"
+    local den
+    if den=$(_fx_denied_ancestor "$fd/."); then FX_PRES[feeds]="UNAVAILABLE"; FX_PRES_REASON[feeds]="permission denied: $den"; return 0; fi
     if [[ -d "$fd" && ! -r "$fd" ]]; then FX_PRES[feeds]="UNAVAILABLE"; FX_PRES_REASON[feeds]="permission denied: feeds"; return 0; fi
     ex=$(NFTBAN_FEEDS_DIR="$fd" _search_feeds "$ip" 2>/dev/null) || ex=""
     ci=$(NFTBAN_FEEDS_DIR="$fd" _search_feeds_cidr "$ip" 2>/dev/null) || ci=""
@@ -535,6 +557,8 @@ _forensic_predict() {
 _fx_collect_changes() {
     local d="${NFTBAN_LOG_DIR:-/var/log/nftban}/update-runs" e t
     FX_CHANGES=()
+    local den
+    if den=$(_fx_denied_ancestor "$d"); then FX_CHANGES_STATE="UNAVAILABLE(permission denied: $den)"; return 0; fi
     if [[ ! -e "$d" ]]; then FX_CHANGES_STATE="ABSENT"; return 0; fi
     if [[ ! -r "$d" || ! -x "$d" ]]; then FX_CHANGES_STATE="UNAVAILABLE(permission denied)"; return 0; fi
     for e in "$d"/*; do
@@ -1686,8 +1710,9 @@ nftban_forensic_status() {
     local k v
     while IFS=$'\t' read -r k v; do [[ -n "$k" ]] && en[$k]="${v:-unset}"; done <<< "$mods"
     _fx_rd() {
-        local d="${1%/*}"
-        if [[ -d "$d" && ! -x "$d" ]]; then echo "no (permission denied: $d/)"
+        local d="${1%/*}" den
+        if den=$(_fx_denied_ancestor "$1"); then echo "no (permission denied: $den)"
+        elif [[ -d "$d" && ! -x "$d" ]]; then echo "no (permission denied: $d/)"
         elif [[ -e "$1" ]]; then if [[ -r "$1" ]]; then echo yes; else echo "no (permission denied)"; fi
         else echo "no (absent)"; fi
     }

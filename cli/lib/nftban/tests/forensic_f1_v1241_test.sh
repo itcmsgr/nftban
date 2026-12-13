@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-13"
-# meta:description="v1.241 F1 (FEAT-FORENSIC-INDEPENDENT-READ-ONLY-MODULE): drives the real nftban_cmd_forensic against PATH stubs (nft, journalctl, systemctl, uptime, id, flock) and a sandbox tree whose log timestamps are generated relative to the test clock. Rows: TC (truth contract, rc, forbidden words, JSON schema JS-01), WL-01 (whitelisted address investigated, SUPPRESSION_POSSIBLE), CV (INACTIVITY via K3/K2, UNKNOWN_COVERAGE without proof, K2 spacing above tau, missing rotation member PROVEN_GAP, writer restart POTENTIAL_INTERRUPTION, mtime never proof), EX-05 (package change in window), historical exemption from a daemon refusal line, SU-03 (IPC down, jq missing), WN (inclusive window bounds, rc 4), RG-01 (no planned verb), RL-09 (aggregate budget fair share, scaled with the lower-only seam), P2 (EACCES stub on _forensic_open_stream), P1 (setpriv 65534, root only, validity guard), RO-H1 (sandbox byte identity), RO-H2 (nft verbs, IPC methods, traps), RO-S1 (static audit). In-memory/sandbox test, reserved documentation IPs only, no traffic or firewall change."
+# meta:description="v1.241 F1 (FEAT-FORENSIC-INDEPENDENT-READ-ONLY-MODULE): drives the real nftban_cmd_forensic against PATH stubs (nft, journalctl, systemctl, uptime, id, flock) and a sandbox tree whose log timestamps are generated relative to the test clock. Rows: TC (truth contract, rc, forbidden words, JSON schema JS-01), WL-01 (whitelisted address investigated, SUPPRESSION_POSSIBLE), CV (INACTIVITY via K3/K2, UNKNOWN_COVERAGE without proof, K2 spacing above tau, missing rotation member PROVEN_GAP, writer restart POTENTIAL_INTERRUPTION, mtime never proof), EX-05 (package change in window), historical exemption from a daemon refusal line, SU-03 (IPC down, jq missing), WN (inclusive window bounds, rc 4), RG-01 (no planned verb), RL-09 (aggregate budget fair share, scaled with the lower-only seam), P2 (EACCES stub on _forensic_open_stream), P1 (setpriv 65534, root only, validity guard), P1b (unsearchable data/log dir -> UNAVAILABLE, never ABSENT), RO-H1 (sandbox byte identity), RO-H2 (nft verbs, IPC methods, traps), RO-S1 (static audit). In-memory/sandbox test, reserved documentation IPs only, no traffic or firewall change."
 #
 # meta:inventory.files="forensic_f1_v1241_test.sh"
 # meta:inventory.binaries="bash,jq,awk,gzip,sha256sum,setpriv"
@@ -430,6 +430,20 @@ else
     else
         bad "P1 validity guard failed: row INVALID (CapEff/uid/EACCES not as required)"
     fi
+    # P1b: the data directory itself is not searchable (as /var/lib/nftban 0750 root:nftban for a
+    # non-member). A file under it cannot be tested: permanent record, never-ban list, feeds and
+    # update-runs must read UNAVAILABLE(permission denied), never ABSENT / "no list published".
+    mk_base p1b
+    : > "$SB/lib/state/permanent_bans.json"
+    chown root:root "$SB/lib" "$SB/log"; chmod 0700 "$SB/lib" "$SB/log"
+    chmod 0666 "$SB"/nft.argv "$SB"/ipc.log "$SB"/trap.log "$SB"/journalctl.argv "$SB"/systemctl.argv
+    rc=0
+    setpriv --reuid=65534 --regid=65534 --clear-groups --inh-caps=-all -- env -i HOME=/nonexistent LC_ALL=C.UTF-8 TZ=UTC \
+        PATH="$SB/bin:/usr/local/bin:/usr/bin:/bin" FX_SB="$SB" NFTBAN_LIB_DIR="$LIBROOT" NFTBAN_CONFIG_DIR="$SB/etc" \
+        NFTBAN_DATA_DIR="$SB/lib" NFTBAN_LOG_DIR="$SB/log" NFTBAN_FEEDS_DIR="$SB/lib/feeds" NFTBAN_DAEMON_SOCKET="$SB/none.sock" \
+        FAKE_GROUPS=systemd-journal bash "$SB/driver.sh" ip "$SUBJ" --until "$UISO" --json > "$SB/r.out" 2> "$SB/r.err" || rc=$?
+    chk "P1b unsearchable data/log dir as 65534 -> permanent, feeds, never-ban list, update-runs UNAVAILABLE (never ABSENT), rc 3" \
+        bash -c "[[ $rc == 3 ]] && jq -e '([.sources[]|select(.id==\"permanent.record\" or .id==\"feeds.country\")|.evidence_presence]|all(.==\"UNAVAILABLE\")) and (.exemption.effective_now.daemon_never_ban_list|test(\"^UNAVAILABLE[(]permission denied\")) and (.host_changes_in_window.presence==\"UNAVAILABLE\")' $SB/r.out >/dev/null"
 fi
 
 # --- RL-05: --json identical with and without a TTY; R11 line never on stdout ---------------
