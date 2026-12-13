@@ -246,6 +246,7 @@ geoban_refresh_execcondition_v159_test	cli/lib/nftban/tests/geoban_refresh_execc
 geoban_stats_json_v1240_test	cli/lib/nftban/tests/geoban_stats_json_v1240_test.sh	cli	test	geoban	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 ghost_table_foreign_preservation_v1228_11_test	cli/lib/nftban/tests/ghost_table_foreign_preservation_v1228_11_test.sh	firewall	test	table-classify	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 govulncheck_native_sarif_v1229_4_test	cli/lib/nftban/tests/govulncheck_native_sarif_v1229_4_test.sh	cross-cutting	test	core	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+health_binaries_wget_optional_v1241_test	cli/lib/nftban/tests/health_binaries_wget_optional_v1241_test.sh	health	test	health-binaries	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 health_botscan_coverage_parity_v1239_test	cli/lib/nftban/tests/health_botscan_coverage_parity_v1239_test.sh	botscan	test	botscan	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 health_botscan_facts_local_conf_errexit_v1235_test	cli/lib/nftban/tests/health_botscan_facts_local_conf_errexit_v1235_test.sh	health	test	health-botscan	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 health_brief_reason_names_v1235_test	cli/lib/nftban/tests/health_brief_reason_names_v1235_test.sh	health	test	health-brief	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			

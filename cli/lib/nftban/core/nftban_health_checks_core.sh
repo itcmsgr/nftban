@@ -165,7 +165,11 @@ nftban_health_should_alert() {
 
 nftban_health_check_binaries() {
     local status=$HEALTH_OK
-    local required_binaries=("nft" "systemctl" "journalctl" "awk" "sed" "grep" "jq" "curl" "wget" "socat")
+    # v1.241 UX-2 (BUG-HEALTH-REQUIRES-WGET-NOT-A-PACKAGE-DEPENDENCY-FALSE-ERROR): wget is
+    # not a package dependency (RPM Requires / DEB Depends name curl) and the core paths
+    # use curl; only the optional metrics installers call wget. A host without wget
+    # (stock EL10 image) got ERROR rc 2. wget is no longer checked here.
+    local required_binaries=("nft" "systemctl" "journalctl" "awk" "sed" "grep" "jq" "curl" "socat")
     local nftban_binaries=("${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core" "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftband")
     local mail_binaries=("mail" "sendmail")
 
