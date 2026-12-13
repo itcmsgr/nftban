@@ -170,6 +170,7 @@ conflicts_fix_exit_code_docker_v1241_test	cli/lib/nftban/tests/conflicts_fix_exi
 conflicts_fix_ghost_table_classifier_load_v1240_test	cli/lib/nftban/tests/conflicts_fix_ghost_table_classifier_load_v1240_test.sh	firewall	test	firewall-conflicts	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 conflicts_fix_ifs_split_v1240_test	cli/lib/nftban/tests/conflicts_fix_ifs_split_v1240_test.sh	firewall	test	firewall-conflicts	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 conflicts_fix_iptables_backup_v1240_test	cli/lib/nftban/tests/conflicts_fix_iptables_backup_v1240_test.sh	firewall	test	firewall-conflicts	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+conflicts_fix_podman_runtime_v1241_test	cli/lib/nftban/tests/conflicts_fix_podman_runtime_v1241_test.sh	firewall	test	firewall-conflicts	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 connectors_delivery_truth_v1238_test	cli/lib/nftban/tests/connectors_delivery_truth_v1238_test.sh	metrics	test	connectors	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 connlimit_claim_matches_keying_v1231_test	cli/lib/nftban/tests/connlimit_claim_matches_keying_v1231_test.sh	ddos	test	ddos-status-truth	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 convergence_commit_transaction_v1229_11_test	cli/lib/nftban/tests/convergence_commit_transaction_v1229_11_test.sh	firewall	test	mode-authority	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	90		
