@@ -455,6 +455,7 @@ search_escalated_permanent_v1240_test	cli/lib/nftban/tests/search_escalated_perm
 search_found_sets_display_v1236_test	cli/lib/nftban/tests/search_found_sets_display_v1236_test.sh	cli	test	search	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 secure_go_gate_coverage_v1229_4_test	cli/lib/nftban/tests/secure_go_gate_coverage_v1229_4_test.sh	cross-cutting	test	core	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 secure_go_release_proof_authority_v1230_test	cli/lib/nftban/tests/secure_go_release_proof_authority_v1230_test.sh	release	test	secure-go-release-proof	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
+selftest_expectations_truth_v1241_test	cli/lib/nftban/tests/selftest_expectations_truth_v1241_test.sh	cli	test	selftest	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 selinux_boot_projection_fcontext_v1229_13_test	cli/lib/nftban/tests/selinux_boot_projection_fcontext_v1229_13_test.sh	firewall	test	selinux-policy	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 selinux_el10_module_portable_v1238_3_test	cli/lib/nftban/tests/selinux_el10_module_portable_v1238_3_test.sh	security	test	selinux-el10-module-portable	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 selinux_exporter_nnp_transition_v1239_test	cli/lib/nftban/tests/selinux_exporter_nnp_transition_v1239_test.sh	security	test	selinux-exporter-nnp	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
