@@ -443,6 +443,7 @@ nftban_forward_allow_remove() {
             echo "Docker owner now: $(_nftban_fwd_ident_text "$ident") (recorded; status warns if another network owns '${key#egress|}' later)"
         fi
         [[ $rc -eq 0 ]] && echo "Recorded: $key"
+        [[ $rc -eq 0 && "$kind" == publish ]] && _nftban_fwd_publish_path_note "$key"
     else
         nftban_forward_remove "$key"; rc=$?
         [[ $rc -eq 0 ]] && echo "Removed: $key"
@@ -502,6 +503,53 @@ nftban_forward_published_dnat() {
                     then (.set[] | tostring) else "?" end) as $port
                 | [$r.family, $r.table, $p, $port, $br, $t] end
           ] | unique | .[] | map(tostring) | @tsv' <<<"$js" 2>/dev/null
+}
+
+# v1.241 N-6 + Y1-b: the ONE read of published ports, parsed by the ONE reader above. Used by
+# `forward status` and by `forward allow publish`. stdout = the reader's TSV.
+# rc 0 = parsed; 2 = jq not available; 3 = JSON ruleset read failed; 4 = JSON could not be parsed.
+_nftban_fwd_read_published() {
+    local js
+    command -v jq >/dev/null 2>&1 || return 2
+    js=$(nft -j list ruleset 2>/dev/null) || return 3
+    nftban_forward_published_dnat <<<"$js" || return 4
+}
+_nftban_fwd_unknown_why() {
+    case "$1" in 2) echo "jq not available" ;; 3) echo "JSON ruleset read failed" ;; *) echo "ruleset JSON could not be parsed" ;; esac
+}
+
+# v1.241 N-6 (FWD-PUBLISH-FAMILY6-ACCEPTED-BUT-INEFFECTIVE): one line per stored publish allow
+# that has NO DNAT of its own family for its port: the forward allow then has no effect.
+#   <records> <reader TSV: family table proto port bridge target>
+_nftban_fwd_publish_without_dnat() {
+    awk -F'|' -v dn="$2" '
+        BEGIN { n = split(dn, L, "\n")
+                for (i = 1; i <= n; i++) { split(L[i], c, "\t")
+                    if (c[1] == "ip" || c[1] == "inet")  have["4|" c[3] "|" c[4]] = 1
+                    if (c[1] == "ip6" || c[1] == "inet") have["6|" c[3] "|" c[4]] = 1 } }
+        $1 == "publish" && !(($4 "|" $2 "|" $3) in have) {
+            if ($4 == "6") print $3 "/" $2 " IPv6 allow from " $5 " has NO EFFECT: there is no IPv6 DNAT for this port. Docker serves IPv6 clients of a network without IPv6 through docker-proxy on the host input path, which a forward allow does not open."
+            else print $3 "/" $2 " IPv4 allow from " $5 " has no effect now: there is no IPv4 DNAT for this port (no running container publishes it)." }' <<<"$1"
+}
+
+# After `allow publish`: say at once when the allow cannot take effect (never refuses: the
+# container may be started later).
+_nftban_fwd_publish_path_note() {
+    local key="$1" dn drc=0 msg port proto fam from
+    IFS='|' read -r _ proto port fam from <<<"$key"
+    dn=$(_nftban_fwd_read_published) || drc=$?
+    if [[ $drc -ne 0 ]]; then
+        echo "Note: whether an IPv${fam} DNAT exists for ${port}/${proto} is UNKNOWN ($(_nftban_fwd_unknown_why "$drc"))."
+        return 0
+    fi
+    msg=$(_nftban_fwd_publish_without_dnat "$key" "$dn")
+    [[ -n "$msg" ]] || return 0
+    echo "WARNING: $msg"
+    if [[ "$fam" == 6 ]]; then
+        echo "  To reach it over IPv6 through the forward policy: enable IPv6 on the Docker network (Docker then adds an IPv6 DNAT and this allow applies)."
+        if [[ "$from" == any ]]; then echo "  Or open the host input path for every source instead: nftban port add ${port} ${proto} in"
+        else echo "  Or open the host input path for this source instead: nftban port allow add ${port} from ${from} --proto ${proto}"; fi
+    fi
 }
 
 nftban_forward_status() {
@@ -588,27 +636,29 @@ nftban_forward_status() {
     # v1.241 Y1-b: the shared reader understands native dnat AND Docker's iptables-nft xt DNAT
     # target (the previous `has("dnat")` filter printed "none" on Docker hosts). A read or parse
     # failure prints UNKNOWN, never "none".
-    local dnat
-    if ! command -v jq >/dev/null 2>&1; then
-        echo "  UNKNOWN (jq not available)"
-    elif ! out=$(nft -j list ruleset 2>/dev/null); then
-        echo "  UNKNOWN (JSON ruleset read failed)"
-    elif ! dnat=$(nftban_forward_published_dnat <<<"$out"); then
-        echo "  UNKNOWN (ruleset JSON could not be parsed)"
-    elif [[ -z "$dnat" ]]; then
-        echo "  none"
+    local dnat drc=0
+    dnat=$(_nftban_fwd_read_published) || drc=$?
+    if [[ $drc -ne 0 ]]; then
+        echo "  UNKNOWN ($(_nftban_fwd_unknown_why "$drc"))"
     else
-        local f t p port br tgt what srcs
-        while IFS=$'\t' read -r f t p port br tgt; do
-            [[ -n "$f" ]] || continue
-            what="$f $t DNAT"
-            [[ "$br" == "-" ]] || what+=", bridge $br"
-            what+=", target: $tgt"
-            [[ "$port" =~ ^[0-9]+$ ]] || { echo "  $port/$p ($what): UNKNOWN (port not a single number)"; continue; }
-            srcs=$(printf '%s\n' "$recs" | awk -F'|' -v p="$p" -v n="$port" '$1=="publish" && $2==p && $3==n {print $5" (IPv"$4")"}' | paste -sd, - || true)
-            if [[ -n "$srcs" ]]; then echo "  $port/$p ($what): allowed for $srcs (stored; applied at the last rebuild)"
-            else echo "  $port/$p ($what): not allowed: blocked by the NFTBan forward policy"; fi
-        done <<<"$dnat"
+        if [[ -z "$dnat" ]]; then
+            echo "  none"
+        else
+            local f t p port br tgt what srcs
+            while IFS=$'\t' read -r f t p port br tgt; do
+                [[ -n "$f" ]] || continue
+                what="$f $t DNAT"
+                [[ "$br" == "-" ]] || what+=", bridge $br"
+                what+=", target: $tgt"
+                [[ "$port" =~ ^[0-9]+$ ]] || { echo "  $port/$p ($what): UNKNOWN (port not a single number)"; continue; }
+                # v1.241 N-6: only allows of the DNAT's own family apply to it (inet = both).
+                srcs=$(printf '%s\n' "$recs" | awk -F'|' -v p="$p" -v n="$port" -v f="$f" '$1=="publish" && $2==p && $3==n && (f=="inet" || (f=="ip" && $4=="4") || (f=="ip6" && $4=="6")) {print $5" (IPv"$4")"}' | paste -sd, - || true)
+                if [[ -n "$srcs" ]]; then echo "  $port/$p ($what): allowed for $srcs (stored; applied at the last rebuild)"
+                else echo "  $port/$p ($what): not allowed: blocked by the NFTBan forward policy"; fi
+            done <<<"$dnat"
+        fi
+        # v1.241 N-6: a stored allow with no DNAT of its family has no effect.
+        _nftban_fwd_publish_without_dnat "$recs" "$dnat" | sed 's/^/  /'
     fi
     return 0
 }
