@@ -151,6 +151,7 @@ echo "--- 3. stats consumers do not re-manufacture the zero ---"
 STATS="$(fn "$NS" nftban_nft_count_set)
 $(fn "$NS" nftban_nft_count_blacklist)
 $(fn "$NS" nftban_nft_count_whitelist)
+$(fn "$NS" nftban_nft_ban_entries)
 nftban_stats_get_unified() { return 1; }   # force the kernel fallback path
 $(fn "$SC" nftban_stats_count_active_bans)
 $(fn "$SC" nftban_stats_count_whitelist)
