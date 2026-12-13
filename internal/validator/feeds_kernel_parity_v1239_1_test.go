@@ -16,7 +16,7 @@ import (
 
 // No unit test in this package may reach a real nftban-core on a lab host: the authority seam
 // defaults to "undecidable" for every test; the tests below set it explicitly.
-func init() { feedsEnforcedCountFunc = func() (int, bool) { return 0, false } }
+func init() { feedsAuthorityFunc = func() feedsAuthority { return feedsAuthority{} } }
 
 func feedsParityRun(t *testing.T, enforced int, authOK bool, sets map[string][3]int) ([]Finding, Status) {
 	t.Helper()
@@ -30,9 +30,11 @@ func feedsParityRun(t *testing.T, enforced int, authOK bool, sets map[string][3]
 	t.Cleanup(withDataDir(t, tmp))
 	writeFeedFile(t, tmp, "tor_exits.txt", time.Hour)
 
-	oldA, oldS := feedsEnforcedCountFunc, countSetElementsStateFunc
-	t.Cleanup(func() { feedsEnforcedCountFunc, countSetElementsStateFunc = oldA, oldS })
-	feedsEnforcedCountFunc = func() (int, bool) { return enforced, authOK }
+	oldA, oldS := feedsAuthorityFunc, countSetElementsStateFunc
+	t.Cleanup(func() { feedsAuthorityFunc, countSetElementsStateFunc = oldA, oldS })
+	feedsAuthorityFunc = func() feedsAuthority {
+		return feedsAuthority{OK: authOK, MasterKnown: authOK, Master: authOK, Enforced: enforced}
+	}
 	countSetElementsStateFunc = func(_, name string) (int, bool, bool) {
 		v, ok := sets[name] // {count, exists(0/1), unknown(0/1)}
 		if !ok {

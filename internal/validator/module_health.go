@@ -716,8 +716,15 @@ func evaluateBlacklist(doc *RulesetDocument) *BlacklistHealth {
 	// Feeds share blacklist_ipv4 with geoban so element count is shared.
 	// v1.229.11 FEEDS-HEALTH-TRUTH: enablement, not config presence, and the
 	// feed data dir under DataDir instead of a hardcoded /var/lib/nftban.
+	// v1.241 (BUG-HEALTH-FEEDS-STALE-WHILE-FEEDS-SWITCHED-OFF): the master switch
+	// (NFTBAN_FEEDS_ENABLED) ranks above the per-feed selection. feedsEnabledNames reads only
+	// FEED_<NAME>_ENABLED, so with the master off and feeds still selected the sub-health said
+	// "stale". The master value comes from the same `nftban-core feeds effective` document the
+	// kernel-parity check reads (one call, one authority). Undecidable authority or a document
+	// without "master" keeps the previous path: "off" is never guessed.
+	auth := feedsAuthorityFunc()
 	enabledFeeds := feedsEnabledNames()
-	if len(enabledFeeds) == 0 {
+	if (auth.OK && auth.MasterKnown && !auth.Master) || len(enabledFeeds) == 0 {
 		bh.Feeds = BlacklistSubHealth{State: "disabled"}
 	} else {
 		// At least one feed is enabled → check data freshness.
@@ -738,7 +745,7 @@ func evaluateBlacklist(doc *RulesetDocument) *BlacklistHealth {
 	}
 	// v1.239.1 O1: judged on the feed authority's own "enforced" list, not on the enablement
 	// reader above, so there is one answer to "which feeds should be in the kernel".
-	evaluateFeedsKernelParity()
+	evaluateFeedsKernelParity(auth)
 
 	// Geoban
 	geoEnabled := readConfigBool("conf.d/geoban/main.conf.local", "conf.d/geoban/main.conf", "GEOBAN_ENABLED")
@@ -794,28 +801,49 @@ func fileIsExecutable(p string) bool {
 	return err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0
 }
 
-// feedsEnforcedCountFunc is the test seam for the feed authority.
-var feedsEnforcedCountFunc = feedsEnforcedCountReal
+// feedsAuthority is what this validator takes from `nftban-core feeds effective`.
+// OK=false: the authority could not be decided (exec or parse failure). MasterKnown=false: the
+// document carried no "master" field.
+type feedsAuthority struct {
+	OK          bool
+	MasterKnown bool
+	Master      bool
+	Enforced    int
+}
 
-// feedsEnforcedCountReal returns how many feeds the feed authority enforces ("enforced" =
-// enabled feeds whose file holds >= 1 entry, after the master switch and expiry), via
-// `nftban-core feeds effective` — the same authority `nftban feeds status`, the sync and the
-// #1579 diagnostics check use. Executed, not imported: internal/feeds imports internal/metrics,
-// which imports this package. ok=false when the authority cannot be decided.
-func feedsEnforcedCountReal() (n int, ok bool) {
+// feedsAuthorityFunc is the test seam for the feed authority.
+var feedsAuthorityFunc = feedsAuthorityReal
+
+// feedsAuthorityReal reads the feed authority once: the master switch (NFTBAN_FEEDS_ENABLED as
+// resolved by the authority) and how many feeds it enforces ("enforced" = enabled feeds whose
+// file holds >= 1 entry, after the master switch and expiry), via `nftban-core feeds effective`
+// — the same authority `nftban feeds status`, the sync and the #1579 diagnostics check use.
+// Executed, not imported: internal/feeds imports internal/metrics, which imports this package.
+// OK=false when the authority cannot be decided.
+func feedsAuthorityReal() feedsAuthority {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	out, err := procenv.CommandContext(ctx, coreBinPath(), "feeds", "effective").Output()
 	if err != nil {
-		return 0, false
+		return feedsAuthority{}
 	}
+	return parseFeedsAuthority(out)
+}
+
+// parseFeedsAuthority decodes the `nftban-core feeds effective` JSON document.
+func parseFeedsAuthority(out []byte) feedsAuthority {
 	var d struct {
+		Master   *bool    `json:"master"`
 		Enforced []string `json:"enforced"`
 	}
 	if json.Unmarshal(out, &d) != nil {
-		return 0, false
+		return feedsAuthority{}
 	}
-	return len(d.Enforced), true
+	a := feedsAuthority{OK: true, Enforced: len(d.Enforced)}
+	if d.Master != nil {
+		a.MasterKnown, a.Master = true, *d.Master
+	}
+	return a
 }
 
 // evaluateFeedsKernelParity — v1.239.1 O1 (v1.239.0 RC R1/R2: the #1579 "feeds enforced, kernel
@@ -827,9 +855,9 @@ func feedsEnforcedCountReal() (n int, ok bool) {
 // Severity is ERROR (verdict DEGRADED, rc 1), not CRITICAL: a critical finding makes the whole
 // verdict DOWN (evaluateOverallStatus), while manual bans, ports and the other modules still
 // enforce when the feed sets are empty.
-func evaluateFeedsKernelParity() {
-	enforced, ok := feedsEnforcedCountFunc()
-	if !ok || enforced == 0 {
+func evaluateFeedsKernelParity(auth feedsAuthority) {
+	enforced := auth.Enforced
+	if !auth.OK || enforced == 0 {
 		return // nothing enforced, or the authority itself is undecidable (diagnostics reports that)
 	}
 	v4, _, u4 := countSetElementsState("ip", "blacklist_ipv4")
