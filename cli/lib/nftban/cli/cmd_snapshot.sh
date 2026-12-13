@@ -34,6 +34,11 @@ set -Eeuo pipefail
 # Load common CLI helpers
 # shellcheck source=/dev/null
 source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/cmd_common.sh" || return 1
+# v1.241 R4/R7: canonical set counter (nftban_nft_count_set / nftban_nft_ban_entries).
+# shellcheck source=/usr/lib/nftban/lib/nft_schema.sh
+if [[ -f "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_schema.sh" ]]; then
+    source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_schema.sh" || return 1
+fi
 
 # Initialize CLI environment
 cmd_init
@@ -104,15 +109,18 @@ nftban_snapshot_create() {
         echo "  \"hostname\": \"$(hostname -f 2>/dev/null || hostname)\","
 
         # NFT stats (v1.18.0: use ip/ip6 tables, not inet)
-        local banned_v4=0 banned_v6=0
+        # v1.241 R4/R7 (OPEN_NFT_TRUTH_AND_COUNT_SINGLE_AUTHORITY): `grep -c "elements"`
+        # gave 1 for any non-empty set and read the feed set only. Now: ban set entries
+        # per family from the canonical reader (feeds + local ban set + campaign /24,
+        # as `nftban status`); null when a set could not be read, never a made-up 0.
+        local banned_v4="UNKNOWN" banned_v6="UNKNOWN" _b
         if command -v nft &>/dev/null; then
-            banned_v4=$(timeout 10s nft list set ip nftban blacklist_ipv4 2>/dev/null | grep -c "elements" || true)
-            banned_v4=${banned_v4:-0}
-            banned_v6=$(timeout 10s nft list set ip6 nftban blacklist_ipv6 2>/dev/null | grep -c "elements" || true)
-            banned_v6=${banned_v6:-0}
+            _b=$(nftban_nft_ban_entries ipv4); banned_v4=${_b##* }
+            _b=$(nftban_nft_ban_entries ipv6); banned_v6=${_b##* }
         fi
-        echo "  \"banned_ipv4\": $banned_v4,"
-        echo "  \"banned_ipv6\": $banned_v6,"
+        echo "  \"banned_ipv4\": $(nftban_count_json "$banned_v4"),"
+        echo "  \"banned_ipv6\": $(nftban_count_json "$banned_v6"),"
+        echo "  \"banned_unit\": \"set_entries\","
 
         # Service status
         local services_running=0

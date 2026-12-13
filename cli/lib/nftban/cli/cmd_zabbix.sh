@@ -810,15 +810,27 @@ _cmd_zabbix_push() {
             port=$(_zabbix_config_get "NFTBAN_ZABBIX_PORT" "10051")
 
             # Collect basic metrics
-            local version bans_total
+            local version bans_total _b4 _b6
             version=$(cat /etc/nftban/VERSION 2>/dev/null || echo "unknown")
-            bans_total=$(timeout 10s nft list set "${NFTBAN_TABLE_IPV4}" blacklist_ipv4 2>/dev/null | grep -c "elements" || true)
-            bans_total=${bans_total:-0}
+            # v1.241 R4/R7 (OPEN_NFT_TRUTH_AND_COUNT_SINGLE_AUTHORITY): `grep -c "elements"`
+            # sent 1 for any non-empty set (feed set only). Canonical reader: IPv4 + IPv6
+            # ban set entries, as `nftban status`. An unreadable count is NOT sent as 0.
+            # Loaded here, not at file top: the heredoc-safety allowlist pins line numbers.
+            if ! declare -f nftban_nft_ban_entries >/dev/null 2>&1; then
+                # shellcheck source=/usr/lib/nftban/lib/nft_schema.sh
+                source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_schema.sh" || return 1
+            fi
+            _b4=$(nftban_nft_ban_entries ipv4); _b6=$(nftban_nft_ban_entries ipv6)
+            bans_total=$(nftban_count_sum "${_b4##* }" "${_b6##* }")
 
             echo "Sending basic metrics..."
-            zabbix_sender -z "$server" -p "$port" -s "$hostname" \
-                -k "nftban.version" -o "$version" \
-                -k "nftban.active.count" -o "$bans_total"
+            local -a _zargs=(-k "nftban.version" -o "$version")
+            if nftban_count_is_known "$bans_total"; then
+                _zargs+=(-k "nftban.active.count" -o "$bans_total")
+            else
+                _zabbix_print_warning "Ban count unavailable (nft read failed): nftban.active.count not sent"
+            fi
+            zabbix_sender -z "$server" -p "$port" -s "$hostname" "${_zargs[@]}"
 
             _zabbix_print_success "Basic metrics pushed"
         else

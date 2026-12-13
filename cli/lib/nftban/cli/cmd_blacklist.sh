@@ -327,29 +327,19 @@ nftban_blacklist_count() {
         esac
     done
 
-    # Count from nftables sets
-    # v1.24.0: Capture output first, then count — prevents pipefail empty variable crash
-    # $NFTBAN_TABLE_IPV4 must word-split (e.g. "ip nftban")
-    # shellcheck disable=SC2086
-    local nft_ipv4_count=0 nft_ipv6_count=0
-    local ipv4_raw=""
-    ipv4_raw=$(timeout 10s nft list set ${NFTBAN_TABLE_IPV4} blacklist_ipv4 2>/dev/null) || ipv4_raw=""
-    if [[ -n "$ipv4_raw" ]]; then
-        nft_ipv4_count=$(echo "$ipv4_raw" | tr '\n' ' ' | sed -n 's/.*elements = { *\([^}]*\).*/\1/p' | tr ',' '\n' | grep -cE '[0-9a-fA-F]') || nft_ipv4_count=0
-    fi
-
-    # $NFTBAN_TABLE_IPV6 must word-split (e.g. "ip6 nftban")
-    # shellcheck disable=SC2086
-    local ipv6_raw=""
-    ipv6_raw=$(timeout 10s nft list set ${NFTBAN_TABLE_IPV6} blacklist_ipv6 2>/dev/null) || ipv6_raw=""
-    if [[ -n "$ipv6_raw" ]]; then
-        nft_ipv6_count=$(echo "$ipv6_raw" | tr '\n' ' ' | sed -n 's/.*elements = { *\([^}]*\).*/\1/p' | tr ',' '\n' | grep -cE '[0-9a-fA-F]') || nft_ipv6_count=0
-    fi
-
-    # Ensure counts are valid integers (defense-in-depth)
-    [[ -z "$nft_ipv4_count" || ! "$nft_ipv4_count" =~ ^[0-9]+$ ]] && nft_ipv4_count=0
-    [[ -z "$nft_ipv6_count" || ! "$nft_ipv6_count" =~ ^[0-9]+$ ]] && nft_ipv6_count=0
-    local nft_total=$(( ${nft_ipv4_count:-0} + ${nft_ipv6_count:-0} ))
+    # v1.241 R4/R7 (COUNT-MECH-INDEPENDENT-PARSERS-DISAGREE): the canonical reader, with
+    # the set list `nftban status` uses. The old text parser read the feed sets only
+    # (blacklist_manual_* and campaign_prefix_ipv4 were never counted) and coerced an
+    # unreadable set to 0. Counts are set entries; UNKNOWN when a set cannot be read.
+    local f4 m4 c4 t4 f6 m6 t6 _c6
+    # IFS=' ': lib/strict.sh sets IFS=$'\n\t', which would put all four fields in f4.
+    IFS=' ' read -r f4 m4 c4 t4 <<< "$(nftban_nft_ban_entries ipv4)"
+    IFS=' ' read -r f6 m6 _c6 t6 <<< "$(nftban_nft_ban_entries ipv6)"
+    local nft_total
+    nft_total=$(nftban_count_sum "$t4" "$t6")
+    local feeds_total manual_total
+    feeds_total=$(nftban_count_sum "$f4" "$f6")
+    manual_total=$(nftban_count_sum "$m4" "$m6")
 
     # Count from config files
     local config_count=0
@@ -359,13 +349,19 @@ nftban_blacklist_count() {
     fi
 
     if [[ "$json_mode" == "true" ]]; then
-        cat <<EOF
-{"success":true,"nftables":{"ipv4":${nft_ipv4_count},"ipv6":${nft_ipv6_count},"total":${nft_total}},"config":{"total":${config_count}}}
-EOF
+        local _cj="null"; [[ "$c4" == "-" ]] || _cj=$(nftban_count_json "$c4")
+        printf '{"success":true,"nftables":{"ipv4":%s,"ipv6":%s,"total":%s,"feeds":%s,"manual":%s,"campaign":%s,"unit":"set_entries"},"config":{"total":%s}}\n' \
+            "$(nftban_count_json "$t4")" "$(nftban_count_json "$t6")" "$(nftban_count_json "$nft_total")" \
+            "$(nftban_count_json "$feeds_total")" "$(nftban_count_json "$manual_total")" "$_cj" "$config_count"
     else
-        echo "Blacklist count:"
-        echo "  nftables: ${nft_total} (IPv4: ${nft_ipv4_count}, IPv6: ${nft_ipv6_count})"
+        echo "Blacklist count (kernel set entries; a prefix or range counts once):"
+        echo "  nftables: ${nft_total} (IPv4: ${t4}, IPv6: ${t6})"
+        local _camp=""; [[ "$c4" == "-" ]] || _camp=" · campaign /24: ${c4}"
+        echo "    feeds: ${feeds_total} · local ban set: ${manual_total} (admin and module bans)${_camp}"
         echo "  config:   ${config_count} persistent entries"
+        if ! nftban_count_is_known "$nft_total"; then
+            echo "  UNKNOWN: a ban set could not be read (run: nftban health)"
+        fi
     fi
 }
 
