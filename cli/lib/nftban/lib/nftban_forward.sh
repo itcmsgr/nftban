@@ -171,6 +171,88 @@ nftban_forward_remove() {
 nftban_forward_recognised_bridge() { [[ "$1" == docker0 || "$1" =~ ^br-[0-9a-f]{12}$ ]]; }
 
 # -----------------------------------------------------------------------------
+# v1.241 N-5 (FWD-BOUNDARY-BYPASS-PATHS-NOT-REPORTED, HOOK-AUTHORITY-CRITICAL-ON-DOCKER).
+# In nftables a DROP in any base chain is final and an ACCEPT only ends its own chain, so a
+# foreign table hooked at input/forward cannot override NFTBan's policy drop: its presence
+# is not a violation. What CAN take packets past the nftban forward chain is listed here,
+# from kernel facts only (ruleset text, /proc, /sys, ip), never from the Docker API.
+# Read-only.
+# -----------------------------------------------------------------------------
+
+# nftban_forward_bypass_scan <ruleset text> : one "LEVEL<TAB>text" line per finding in a
+# FOREIGN table (not ip/ip6 nftban, not the ip/ip6 raw tables NFTBan owns):
+#   CRITICAL  `fwd to` / `dup to`: packets are sent out without passing the IP forward hook
+#   WARN      a flowtable: flows offloaded to it skip the forward hook (a new ban does not
+#             cut an offloaded established flow)
+#   WARN      `saddr set`: a source address is rewritten before NFTBan's checks
+# Pure text function (no nft call); the callers pass what they already read.
+nftban_forward_bypass_scan() {
+    printf '%s\n' "$1" | awk '
+        function clean(s) { sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+# handle [0-9]+$/, "", s); return s }
+        /^table / { t = $2 " " $3; own = (t ~ / nftban$/ || t == "ip raw" || t == "ip6 raw"); next }
+        own { next }
+        /^[[:space:]]*flowtable [^[:space:]]+ \{/ {
+            print "WARN\t" t ": flowtable " $2 ": flows offloaded to it skip the forward hook (an established flow is not cut by a new ban)"; next }
+        /(^|[[:space:]])(fwd|dup) to / {
+            v = ($0 ~ /(^|[[:space:]])fwd to /) ? "fwd" : "dup"
+            print "CRITICAL\t" t ": `" v " to` sends packets out without the IP forward hook: " clean($0); next }
+        /(^|[[:space:]])ip6? saddr set / {
+            print "WARN\t" t ": rewrites source addresses before NFTBan checks them: " clean($0) }'
+}
+
+# nftban_forward_boundary_facts : one "LEVEL<TAB>text" line per kernel fact about traffic
+# the nftban forward chain does not see (LEVEL OUTSIDE | INFO | UNKNOWN):
+#   - br_netfilter loaded: bridged traffic also passes the ip/ip6 forward hook (INFO)
+#   - macvlan / ipvlan interfaces in other network namespaces: their traffic leaves by the
+#     parent NIC at layer 2 and never reaches the host's IP hooks (OUTSIDE)
+#   - container processes in the HOST network namespace (container cgroup, host netns):
+#     their traffic is host input/output, not forwarded (OUTSIDE)
+# Other namespaces can only be inspected as root: otherwise UNKNOWN, never "none".
+nftban_forward_boundary_facts() {
+    local v4 v6 host map ns pid links cg
+    if [[ -r /proc/sys/net/bridge/bridge-nf-call-iptables ]]; then
+        v4=$(cat /proc/sys/net/bridge/bridge-nf-call-iptables 2>/dev/null || echo "?")
+        v6=$(cat /proc/sys/net/bridge/bridge-nf-call-ip6tables 2>/dev/null || echo "?")
+        printf 'INFO\tbr_netfilter loaded (bridge-nf-call-iptables=%s, bridge-nf-call-ip6tables=%s): with 1, traffic between ports of the same bridge also passes the ip/ip6 forward hook\n' "$v4" "$v6"
+    fi
+    if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
+        printf 'UNKNOWN\tmacvlan/ipvlan interfaces and host-network containers were NOT checked (other network namespaces need root)\n'
+        return 0
+    fi
+    host=$(readlink /proc/1/ns/net 2>/dev/null) || host=""
+    map=$(find /proc -mindepth 3 -maxdepth 3 -path '/proc/[0-9]*/ns/net' -printf '%h %l\n' 2>/dev/null \
+          | awk '{sub(/^\/proc\//, "", $1); sub(/\/ns$/, "", $1); print $1, $2}') || map=""
+    if [[ -z "$host" || -z "$map" ]]; then
+        printf 'UNKNOWN\tnetwork namespaces could not be listed: macvlan/ipvlan interfaces and host-network containers were NOT checked\n'
+        return 0
+    fi
+    # macvlan / ipvlan in every other namespace (first pid per namespace, at most 512).
+    while read -r ns pid; do
+        links=$(timeout 3 nsenter -t "$pid" -n ip -d -o link show 2>/dev/null) || {
+            printf 'UNKNOWN\tnetwork namespace %s (pid %s) could not be inspected\n' "$ns" "$pid"; continue; }
+        # container id (12 hex) from the cgroup leaf, e.g. docker-<64 hex>.scope -> docker 2e1d52116fe9
+        cg=$(awk -F/ 'NR == 1 { l = $NF; r = (l ~ /libpod/) ? "podman" : (l ~ /containerd|crio/) ? "cri" : (l ~ /docker/) ? "docker" : ""
+                 gsub(/^.*(docker-|\/docker\/|libpod-|cri-containerd-|crio-)/, "", l)
+                 if (r != "" && l ~ /^[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]/) print r " container " substr(l, 1, 12) }' "/proc/$pid/cgroup" 2>/dev/null) || cg=""
+        printf '%s\n' "$links" | awk -v ns="$ns" -v pid="$pid" -v cg="$cg" '
+            / (macvlan|ipvlan) mode / {
+                n = $2; sub(/:$/, "", n); sub(/@.*/, "", n)
+                k = ($0 ~ / macvlan mode /) ? "macvlan" : "ipvlan"
+                print "OUTSIDE\t" k " " n " in network namespace " ns " (pid " pid (cg != "" ? ", " cg : "") "): leaves by its parent NIC at layer 2, never through the host forward chain" }'
+    done < <(printf '%s\n' "$map" | awk -v h="$host" '$2 != h && !seen[$2]++ && n++ < 512 {print $2, $1}')
+    # Container processes in the host network namespace.
+    local hostpids
+    hostpids=$(printf '%s\n' "$map" | awk -v h="$host" '$2 == h {print "/proc/" $1 "/cgroup"}')
+    [[ -n "$hostpids" ]] || return 0
+    printf '%s\n' "$hostpids" | xargs -r grep -sHoE '(docker-[0-9a-f]{12,}\.scope|/docker/[0-9a-f]{12,}|libpod-[0-9a-f]{12,}\.scope|cri-containerd-[0-9a-f]{12,}\.scope|crio-[0-9a-f]{12,}\.scope)' 2>/dev/null \
+        | awk -F: '{ id = $NF; gsub(/^.*(docker-|\/docker\/|libpod-|cri-containerd-|crio-)/, "", id); id = substr(id, 1, 12)
+                     rt = ($NF ~ /libpod/) ? "podman" : ($NF ~ /containerd|crio/) ? "cri" : "docker"
+                     if (!seen[rt id]++) { pid = $1; sub(/^\/proc\//, "", pid); sub(/\/cgroup$/, "", pid)
+                       print "OUTSIDE\thost-network container " rt " " id " (pid " pid "): uses the host input/output path, not the forward chain (inbound is filtered by the nftban input chain)" } }'
+    return 0
+}
+
+# -----------------------------------------------------------------------------
 # v1.241 Y1-a (BUG-FWD-EGRESS-BOUND-TO-BRIDGE-NAME-COMPOSE-DOWN-UP-LOSES-EGRESS).
 # Egress stays bound to an interface NAME (no subnet authorization, no project identity,
 # no automatic migration). Option A: status checks every egress record against the live
@@ -439,6 +521,9 @@ nftban_forward_status() {
         tag=$(printf '%s\n' "$out" | grep -cF 'comment "nftban:fwd:' || true)
         untag=$(printf '%s\n' "$out" | grep -E '# handle [0-9]+$' | grep -vE '^[[:space:]]*(table|chain)[[:space:]]' | grep -vF 'comment "nftban:fwd:' || true)
         echo "  $fam: policy ${rc:-UNKNOWN}, ${tag} NFTBan rule(s)"
+        # v1.241 N-5: unverified is not protected; a policy other than drop is a violation.
+        if [[ -z "$rc" ]]; then echo "  $fam: forwarding protection UNKNOWN (policy not readable)"
+        elif [[ "$rc" != drop ]]; then echo "  $fam: NOT PROTECTED: forwarded traffic is accepted unless a rule drops it (policy $rc, expected drop). Fix: nftban firewall rebuild --confirm"; fi
         if [[ -n "$untag" ]]; then
             echo "  $fam: UNMANAGED rule(s) (not created by NFTBan; rebuild/reset/reload/restore/takeover, update and package upgrade STOP until they are migrated: nftban firewall forward migrate):"
             printf '%s\n' "$untag" | sed 's/^[[:space:]]*/      /'
@@ -453,9 +538,21 @@ nftban_forward_status() {
         # $out when it is set), e.g. "ip filter / ip6 filter  ip filter / ip6 filter".
         if [[ -n "$out" ]]; then printf 'Foreign forward-hook chains:\n%s\n' "$out"
         else echo "Foreign forward-hook chains: none"; fi
+        [[ -n "$out" ]] && echo "  (they coexist: NFTBan's drop is final; an accept in another table cannot override it)"
     else
+        _rs=""
         echo "Foreign forward-hook chains: UNKNOWN (ruleset read failed)"
     fi
+    echo ""
+    # v1.241 N-5 (FWD-BOUNDARY-BYPASS-PATHS-NOT-REPORTED): what can take traffic past the
+    # nftban forward chain, from kernel facts. Read-only.
+    echo "Paths outside the nftban forward chain (kernel facts; read-only):"
+    local _bp
+    if [[ -n "$_rs" ]]; then _bp=$(nftban_forward_bypass_scan "$_rs")
+    else _bp=$'UNKNOWN\tforeign fwd/dup rules and flowtables were NOT checked (ruleset read failed)'; fi
+    _bp="${_bp:+$_bp$'\n'}$(nftban_forward_boundary_facts)"
+    if [[ -z "${_bp//[[:space:]]/}" ]]; then echo "  none found"
+    else printf '%s\n' "$_bp" | awk -F'\t' 'NF >= 2 {print "  " $1 ": " $2}'; fi
     echo ""
     recs=$(nftban_forward_records 2>/dev/null || true)
     # v1.241 Y1-a option A: each stored egress allow checked against the live interfaces.

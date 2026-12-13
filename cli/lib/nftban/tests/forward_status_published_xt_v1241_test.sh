@@ -160,7 +160,8 @@ r="$(env -i PATH="$SB/bin:/usr/bin:/bin" FIX="$d" NFTBAN_CONFIG_DIR="$d/etc" NFT
     LIB="$REPO/cli/lib/nftban/lib/nftban_forward.sh" bash -c '
     # shellcheck source=/dev/null
     source "$LIB"; nftban_forward_status' 2>/dev/null | sed -n '/^Foreign forward-hook chains/,/^$/p')"
-[[ "$r" == "Foreign forward-hook chains:"$'\n'"  ip filter"$'\n'"  ip6 filter" ]] \
+# v1.241 N-5 (integration): the list is followed by one coexist note line; the list itself is printed once.
+[[ "$r" == "Foreign forward-hook chains:"$'\n'"  ip filter"$'\n'"  ip6 filter"$'\n'"  (they coexist: NFTBan's drop is final; an accept in another table cannot override it)" ]] \
     && ok "X12 foreign forward-hook chains listed once" || no "X12" "$(tr '\n' '|' <<<"$r")"
 
 if [[ -n "${FWD_REF_ROOT:-}" ]]; then
