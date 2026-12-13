@@ -1822,9 +1822,44 @@ main() {
     esac
 }
 
+# v1.241 R11 (UX-CLI-ELAPSED-TIME-HUMAN-TTY, owner decided): "Completed in 2.4s" on
+# stderr, only for a person at a terminal: stdout AND stderr are TTYs, no machine or
+# quiet format was asked for (--json/-j, --csv, --format, -q/--quiet/--silent,
+# NFTBAN_QUIET), the command succeeded, and it took at least 1 s. Piped, scripted,
+# JSON, CSV and quiet output are byte-for-byte unchanged. A command that calls
+# `exit` itself ends before this point and prints nothing.
+_nftban_elapsed_wanted() {
+    [[ -t 1 && -t 2 ]] || return 1
+    [[ -z "${NFTBAN_QUIET:-}" && -n "${EPOCHREALTIME:-}" ]] || return 1
+    local a
+    for a in "$@"; do
+        case "$a" in
+            --json|-j|--json=*|--csv|--csv=*|--format|--format=*|-q|--quiet|--silent) return 1 ;;
+        esac
+    done
+    return 0
+}
+
+# _nftban_elapsed_text <start EPOCHREALTIME> <end EPOCHREALTIME>: prints
+# "Completed in N.Ns" when the gap is >= 1 s, nothing otherwise.
+_nftban_elapsed_text() {
+    local s="${1/,/.}" e="${2/,/.}" us
+    [[ "$s" =~ ^[0-9]+\.[0-9]{6}$ && "$e" =~ ^[0-9]+\.[0-9]{6}$ ]] || return 0
+    us=$(( (10#${e%.*} - 10#${s%.*}) * 1000000 + 10#${e#*.} - 10#${s#*.} ))
+    (( us >= 1000000 )) || return 0
+    printf 'Completed in %d.%ds\n' $(( us / 1000000 )) $(( (us % 1000000) / 100000 ))
+}
+
 # Execute
-# SF-1 (v1.100.2): `|| exit $?` so a legitimate non-zero exit from a
-# command (e.g. `nftban health` returning 2 for DOWN on a released
-# host) propagates as the script's exit code without triggering the
-# ERR trap that would print "ERROR: Script failed".
-main "$@" || exit $?
+# SF-1 (v1.100.2): a legitimate non-zero exit from a command (e.g.
+# `nftban health` returning 2 for DOWN on a released host) propagates as the
+# script's exit code without triggering the ERR trap that would print
+# "ERROR: Script failed". `main "$@" || _nftban_rc=$?` keeps that contract
+# (errexit stays suspended for the call tree, exactly as with `|| exit $?`).
+_nftban_t0="${EPOCHREALTIME:-}"
+_nftban_rc=0
+main "$@" || _nftban_rc=$?
+if (( _nftban_rc == 0 )) && _nftban_elapsed_wanted "$@"; then
+    _nftban_elapsed_text "$_nftban_t0" "${EPOCHREALTIME:-}" >&2
+fi
+exit "$_nftban_rc"
