@@ -1168,7 +1168,8 @@ _status_section_firewall() {
         whitelist_count=$(nftban_stats_count_whitelist 2>/dev/null) || whitelist_count=UNKNOWN
         [[ "$whitelist_count" =~ ^[0-9]+$ ]] || whitelist_count=UNKNOWN
     fi
-    printf "  %-20s %s\n" "Whitelisted IPs....." "$whitelist_count"
+    # v1.241 CI-A008: the count is whitelist set entries (a prefix counts once), not IPs.
+    printf "  %-20s %s\n" "Whitelist entries..." "$whitelist_count"
     # v1.235 (BUG-CLI-STATUS-UNBOUND-VARIABLE-UNKNOWN-WHEN-RULESET-UNREADABLE):
     # ban_count is "UNKNOWN" by design when the kernel cannot be read (see
     # _nftban_sum_or_unknown above), and `[[ $ban_count -gt 0 ]]` evaluates a
