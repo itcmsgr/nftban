@@ -93,6 +93,7 @@ cli/lib/nftban/tests/exporter_textfile_no_timestamps_v1229_11_test.sh	2
 cli/lib/nftban/tests/feeds_select_strict_e2e_v152_test.sh	2
 cli/lib/nftban/tests/firewall_transition_health_cli_v1921_test.sh	2
 cli/lib/nftban/tests/firewall_transition_health_v1921_test.sh	4
+cli/lib/nftban/tests/forensic_f1_v1241_test.sh	2
 cli/lib/nftban/tests/fsync_residual_guard_v176_test.sh	3
 cli/lib/nftban/tests/geoban_derived_state_convergence_v1228_8_test.sh	1
 cli/lib/nftban/tests/geoban_migration_v1228_7_test.sh	1
@@ -159,6 +160,7 @@ cli/lib/nftban/tests/rpm_files_no_double_dir_listing_v165_test.sh	1
 cli/lib/nftban/tests/rpm_files_templates_dedup_v166_test.sh	1
 cli/lib/nftban/tests/rpm_spec_no_section_macro_in_comment_v165_test.sh	2
 cli/lib/nftban/tests/ruleset_fingerprint_v138_test.sh	1
+cli/lib/nftban/tests/search_extraction_parity_v1241_test.sh	2
 cli/lib/nftban/tests/secure_go_gate_coverage_v1229_4_test.sh	2
 cli/lib/nftban/tests/selinux_boot_projection_fcontext_v1229_13_test.sh	5
 cli/lib/nftban/tests/snapshot_source_time_dispatch_v1228_2_test.sh	1

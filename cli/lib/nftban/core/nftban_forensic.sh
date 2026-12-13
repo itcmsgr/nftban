@@ -1273,9 +1273,9 @@ _fx_jarr() {
 
 # Execution reason text (human Reason line and JSON execution_reason_detail).
 _fx_reason_text() {
-    local out="" parts="" c r stop alloc used notread lim="" have_dl=0 have_b=0
+    local out="" parts="" c r stop alloc used _notread lim="" have_dl=0 have_b=0
     for c in "${FX_CAPS[@]}"; do
-        IFS='|' read -r r stop alloc used notread <<< "$c"
+        IFS='|' read -r r stop alloc used _notread <<< "$c"
         case "$stop" in
             share) have_b=1; parts+="${parts:+; }${FX_READER_FILE[$r]:-$r} stopped at its share $(_fx_mib "$alloc") MiB, $(( ${R_NMEM[$r]:-0} - ${R_NEXT[$r]:-0} )) of ${R_NMEM[$r]:-0} members not read" ;;
             total) have_b=1; parts+="${parts:+; }${FX_READER_FILE[$r]:-$r} stopped: read budget exhausted" ;;
