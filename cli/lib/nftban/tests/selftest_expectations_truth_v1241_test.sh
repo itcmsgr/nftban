@@ -151,24 +151,24 @@ cnt()  { sed -n 's/.*COUNTS \(.*\)/\1/p' <<<"$1"; }
 
 echo "=== 1. ban of a documentation address: refusal is the PASS; the lifecycle is NOT EXECUTED ==="
 reset refuse; out=$(run run_lifecycle_tests)
-has "$out" "[PASS] IPv4 ban refusal — 198.51.100.99 refused" && ok "1a IPv4 refusal PASS" || bad "1a IPv4 refusal: $(grep 'ban refusal' <<<"$out" | head -2)"
+has "$out" "[PASS] IPv4 ban refusal — 198.51.100.99 refused" && ok "1a IPv4 refusal PASS" || bad "1a IPv4 refusal: $(grep -m2 'ban refusal' <<<"$out")"
 has "$out" "[PASS] IPv6 ban refusal — 2001:db8::dead:beef refused" && ok "1b IPv6 refusal PASS" || bad "1b IPv6 refusal"
 has "$out" "ban → unban lifecycle: NOT EXECUTED" && ok "1c lifecycle reported NOT EXECUTED" || bad "1c lifecycle not reported"
 has "$out" "command failed: nftban ban" && bad "1d old false FAIL still present" || ok "1d no 'command failed: nftban ban' false FAIL"
 [[ "$(cnt "$out")" == *"fail=0"* ]] && ok "1e no FAIL on a correct product: $(cnt "$out")" || bad "1e counts: $(cnt "$out")"
 reset enter; out=$(run run_lifecycle_tests)
-has "$out" "[FAIL] IPv4 ban refusal — 198.51.100.99 ENTERED blacklist_manual_ipv4" && ok "1f planted: an address that enters the set FAILS" || bad "1f planted enter: $(grep 'ban refusal' <<<"$out" | head -1)"
+has "$out" "[FAIL] IPv4 ban refusal — 198.51.100.99 ENTERED blacklist_manual_ipv4" && ok "1f planted: an address that enters the set FAILS" || bad "1f planted enter: $(grep -m1 'ban refusal' <<<"$out")"
 [[ ! -s "$T/fx/sets/blacklist_manual_ipv4" ]] && ok "1g the entered address is removed again" || bad "1g residue: $(cat "$T/fx/sets/blacklist_manual_ipv4")"
 reset other; out=$(run run_lifecycle_tests)
-has "$out" "[FAIL] IPv4 ban refusal — expected a non-bannable-class refusal, got exit=1: Error: failed to ban via IPC" && ok "1h planted: a failure for another reason FAILS with the real message" || bad "1h planted other: $(grep 'ban refusal' <<<"$out" | head -1)"
+has "$out" "[FAIL] IPv4 ban refusal — expected a non-bannable-class refusal, got exit=1: Error: failed to ban via IPC" && ok "1h planted: a failure for another reason FAILS with the real message" || bad "1h planted other: $(grep -m1 'ban refusal' <<<"$out")"
 
 echo "=== 2. ban of a whitelisted IP ==="
 reset refuse; out=$(run run_lifecycle_tests)
-has "$out" "[PASS] Ban correctly rejected whitelisted IP with warning" && ok "2a whitelist guard PASS" || bad "2a: $(grep -i 'whitelisted' <<<"$out" | head -2)"
+has "$out" "[PASS] Ban correctly rejected whitelisted IP with warning" && ok "2a whitelist guard PASS" || bad "2a: $(grep -i -m2 'whitelisted' <<<"$out")"
 reset wl_broken; out=$(run run_lifecycle_tests)
-has "$out" "[FAIL] Ban-whitelisted precondition — 'nftban whitelist add 198.51.100.77' did not reach whitelist_ipv4" && ok "2b planted: whitelist add that never reaches the set FAILS as a precondition" || bad "2b: $(grep -i 'whitelist' <<<"$out" | head -3)"
+has "$out" "[FAIL] Ban-whitelisted precondition — 'nftban whitelist add 198.51.100.77' did not reach whitelist_ipv4" && ok "2b planted: whitelist add that never reaches the set FAILS as a precondition" || bad "2b: $(grep -i -m3 'whitelist' <<<"$out")"
 reset class_only; out=$(run run_lifecycle_tests)
-has "$out" "[FAIL] Ban did not refuse the whitelisted IP (exit=1)" && ok "2c planted: a class refusal is not the whitelist guard" || bad "2c: $(grep -i 'whitelisted' <<<"$out" | head -2)"
+has "$out" "[FAIL] Ban did not refuse the whitelisted IP (exit=1)" && ok "2c planted: a class refusal is not the whitelist guard" || bad "2c: $(grep -i -m2 'whitelisted' <<<"$out")"
 
 echo "=== 3. whitelist removes a ban: skipped (not passed) when the ban never happened ==="
 reset refuse; out=$(run run_lifecycle_tests)
@@ -178,7 +178,7 @@ reset enter; out=$(run run_lifecycle_tests)
 has "$out" "[PASS] Whitelist correctly removed IP from blacklist" && ok "3c ban present + whitelist removes it = PASS" || bad "3c"
 reset wl_keeps_ban
 out=$(run run_lifecycle_tests)
-has "$out" "[FAIL] IP still in blacklist after whitelisting" && ok "3d planted: whitelist that keeps the ban FAILS" || bad "3d: $(grep -i 'blacklist' <<<"$out" | head -3)"
+has "$out" "[FAIL] IP still in blacklist after whitelisting" && ok "3d planted: whitelist that keeps the ban FAILS" || bad "3d: $(grep -i -m3 'blacklist' <<<"$out")"
 
 echo "=== 4. host-owned addresses: whitelisted or never-ban list; otherwise RISK OF LOCKOUT ==="
 reset refuse; echo 203.0.113.10 > "$T/fx/host4"; echo 2001:db8::10 > "$T/fx/host6"
