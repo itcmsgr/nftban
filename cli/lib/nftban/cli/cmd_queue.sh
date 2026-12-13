@@ -109,7 +109,7 @@ ARCHITECTURE:
     - After 3 failures, tasks move to DLQ for manual review
     - DLQ tasks are preserved until manually retried or purged
 
-  Timer: nftban-queue.timer runs every 2 minutes
+  Timer: nftban-queue.timer runs every 5 minutes (first run 3 minutes after boot)
 
 LOG FILES:
   Queue log:    ${NFTBAN_LOG_DIR}/queue.log
