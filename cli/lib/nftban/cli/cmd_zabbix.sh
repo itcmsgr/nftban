@@ -811,7 +811,10 @@ _cmd_zabbix_push() {
 
             # Collect basic metrics
             local version bans_total _b4 _b6
-            version=$(cat /etc/nftban/VERSION 2>/dev/null || echo "unknown")
+            # v1.241 BUG-SNAPSHOT-ZABBIX-READ-NONEXISTENT-VERSION-FILE: /etc/nftban/VERSION
+            # does not exist (always "unknown"); the packaged file is <lib dir>/VERSION.
+            version=$(tr -d '[:space:]' < "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/VERSION" 2>/dev/null) || version=""
+            version="${version:-unknown}"
             # v1.241 R4/R7 (OPEN_NFT_TRUTH_AND_COUNT_SINGLE_AUTHORITY): `grep -c "elements"`
             # sent 1 for any non-empty set (feed set only). Canonical reader: IPv4 + IPv6
             # ban set entries, as `nftban status`. An unreadable count is NOT sent as 0.

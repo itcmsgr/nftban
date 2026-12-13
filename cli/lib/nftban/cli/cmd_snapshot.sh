@@ -105,7 +105,11 @@ nftban_snapshot_create() {
     {
         echo "{"
         echo "  \"timestamp\": \"$(date -Iseconds)\","
-        echo "  \"version\": \"$(cat /usr/share/nftban/VERSION 2>/dev/null || echo 'unknown')\","
+        # v1.241 BUG-SNAPSHOT-ZABBIX-READ-NONEXISTENT-VERSION-FILE: /usr/share/nftban/VERSION
+        # does not exist (always "unknown"); the packaged file is <lib dir>/VERSION.
+        local _ver
+        _ver=$(tr -d '[:space:]' < "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/VERSION" 2>/dev/null) || _ver=""
+        echo "  \"version\": \"${_ver:-unknown}\","
         echo "  \"hostname\": \"$(hostname -f 2>/dev/null || hostname)\","
 
         # NFT stats (v1.18.0: use ip/ip6 tables, not inet)
