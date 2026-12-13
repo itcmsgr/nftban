@@ -369,6 +369,59 @@ nftban_forward_allow_remove() {
     return $rc
 }
 
+# nftban_forward_published_dnat — THE reader of published ports (foreign DNAT rules), shared by
+# `nftban firewall forward status` and the port report (core/nftban_report_port.sh).
+# v1.241 Y1-b: Docker with the iptables backend (iptables-nft) writes its DNAT target as an
+# xtables-compat expression. `nft -j` shows it as {"xt":{"type":"target","name":"DNAT"}} with NO
+# destination (the text listing decodes it through libxtables; JSON does not). Measured on
+# nft 1.0.9 and 1.1.6, Docker 29: DOCKER chain rule = match(iifname != <bridge>),
+# match(<proto> dport <port>), counter, xt(target DNAT). The native form is {"dnat":{...}}.
+# Input (stdin): `nft -j list ruleset` JSON. Output: one TSV line per published port, unique:
+#   <family> <table> <proto|?> <port|?> <bridge|-> <target>
+#   port: one line per number of a numeric dport or anonymous set of numbers; "?" when the
+#         dport is absent, a range or a named set (not attributable);
+#   bridge: the `iifname != <name>` match (Docker's bridge), "-" when absent;
+#   target: <addr>[:<port>] (native dnat), "unknown (xt)" (xt target), "unknown" (native dnat
+#           whose address is not a literal).
+# rc 0: parsed (no output = no DNAT rule in a foreign table). rc 1: UNKNOWN (no jq, input not an
+# nft JSON ruleset, or a jq error): the caller prints UNKNOWN, never "none".
+nftban_forward_published_dnat() {
+    local js
+    command -v jq >/dev/null 2>&1 || return 1
+    js=$(cat) || return 1
+    # Empty input is not "no DNAT": jq exits 0 with no output on an empty stream.
+    [[ $js =~ [^[:space:]] ]] || return 1
+    jq -r '
+        def isdnat: type == "object" and (has("dnat")
+            or (has("xt") and (.xt | type) == "object" and .xt.type == "target"
+                and ((.xt.name // "") | ascii_upcase) == "DNAT"));
+        def target: if has("dnat") then
+                (.dnat | if type != "object" then "unknown" else
+                    ((.addr // null) as $a | (.port // null) as $p
+                    | if ($a | type) == "string" then
+                        ($a | if test(":") then "[" + . + "]" else . end)
+                        + (if ($p | type) == "number" then ":" + ($p | tostring) else "" end)
+                      else "unknown" end) end)
+            else "unknown (xt)" end;
+        if (.nftables | type) != "array" then error("not an nft JSON ruleset") else . end
+        | [ .nftables[] | select(type == "object" and has("rule")) | .rule
+            | select(.table != "nftban") | select((.expr | type) == "array")
+            | select(any(.expr[]; isdnat)) | . as $r
+            | ([.expr[] | select(isdnat)][0] | target) as $t
+            | ([.expr[] | select(type == "object" and has("match")) | .match
+                | select(.op == "!=" and (.left | type) == "object" and .left.meta.key? == "iifname")
+                | .right | select(type == "string")][0] // "-") as $br
+            | ([.expr[] | select(type == "object" and has("match")) | .match
+                | select((.left | type) == "object" and .left.payload.field? == "dport")][0]) as $m
+            | if $m == null then [$r.family, $r.table, "?", "?", $br, $t]
+              else ($m.left.payload.protocol // "?") as $p
+                | ($m.right | if type == "number" then tostring
+                    elif type == "object" and (.set | type) == "array" and all(.set[]; type == "number")
+                    then (.set[] | tostring) else "?" end) as $port
+                | [$r.family, $r.table, $p, $port, $br, $t] end
+          ] | unique | .[] | map(tostring) | @tsv' <<<"$js" 2>/dev/null
+}
+
 nftban_forward_status() {
     local fam out rc tag untag recs
     echo "NFTBan forwarding (v1.235): forwarded traffic is dropped unless allowed below;"
@@ -432,24 +485,30 @@ nftban_forward_status() {
     fi
     echo ""
     echo "Published ports (DNAT in foreign tables) and NFTBan's stored verdict:"
-    if command -v jq >/dev/null 2>&1 && out=$(nft -j list ruleset 2>/dev/null); then
-        out=$(printf '%s' "$out" | jq -r '
-            .nftables[] | select(.rule) | .rule | select(.table != "nftban")
-            | select([.expr[]? | has("dnat")] | any)
-            | [ .family,
-                ([.expr[]? | .match? | select(.left.payload.field? == "dport") | .left.payload.protocol][0] // "?"),
-                ([.expr[]? | .match? | select(.left.payload.field? == "dport") | .right][0] // "?") ]
-            | @tsv' 2>/dev/null | sort -u || true)
-        if [[ -z "$out" ]]; then echo "  none"; else
-            while IFS=$'\t' read -r f p port; do
-                [[ "$port" =~ ^[0-9]+$ ]] || { echo "  $f $p/$port: UNKNOWN (port not a single number)"; continue; }
-                local srcs; srcs=$(printf '%s\n' "$recs" | awk -F'|' -v p="$p" -v n="$port" '$1=="publish" && $2==p && $3==n {print $5" (IPv"$4")"}' | paste -sd, - || true)
-                if [[ -n "$srcs" ]]; then echo "  $port/$p ($f DNAT): allowed for $srcs (stored; applied at the last rebuild)"
-                else echo "  $port/$p ($f DNAT): not allowed: blocked by the NFTBan forward policy"; fi
-            done <<<"$out"
-        fi
+    # v1.241 Y1-b: the shared reader understands native dnat AND Docker's iptables-nft xt DNAT
+    # target (the previous `has("dnat")` filter printed "none" on Docker hosts). A read or parse
+    # failure prints UNKNOWN, never "none".
+    local dnat
+    if ! command -v jq >/dev/null 2>&1; then
+        echo "  UNKNOWN (jq not available)"
+    elif ! out=$(nft -j list ruleset 2>/dev/null); then
+        echo "  UNKNOWN (JSON ruleset read failed)"
+    elif ! dnat=$(nftban_forward_published_dnat <<<"$out"); then
+        echo "  UNKNOWN (ruleset JSON could not be parsed)"
+    elif [[ -z "$dnat" ]]; then
+        echo "  none"
     else
-        echo "  UNKNOWN (nft -j / jq not available)"
+        local f t p port br tgt what srcs
+        while IFS=$'\t' read -r f t p port br tgt; do
+            [[ -n "$f" ]] || continue
+            what="$f $t DNAT"
+            [[ "$br" == "-" ]] || what+=", bridge $br"
+            what+=", target: $tgt"
+            [[ "$port" =~ ^[0-9]+$ ]] || { echo "  $port/$p ($what): UNKNOWN (port not a single number)"; continue; }
+            srcs=$(printf '%s\n' "$recs" | awk -F'|' -v p="$p" -v n="$port" '$1=="publish" && $2==p && $3==n {print $5" (IPv"$4")"}' | paste -sd, - || true)
+            if [[ -n "$srcs" ]]; then echo "  $port/$p ($what): allowed for $srcs (stored; applied at the last rebuild)"
+            else echo "  $port/$p ($what): not allowed: blocked by the NFTBan forward policy"; fi
+        done <<<"$dnat"
     fi
     return 0
 }

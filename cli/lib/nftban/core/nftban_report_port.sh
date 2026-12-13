@@ -38,6 +38,15 @@ umask 027
 : "${NFTBAN_TABLE_IPV4:=ip nftban}"
 : "${NFTBAN_TABLE_IPV6:=ip6 nftban}"
 
+# v1.241 Y1-b: published ports (native dnat AND Docker's iptables-nft xt DNAT) come from the ONE
+# shared reader nftban_forward_published_dnat (lib/nftban_forward.sh, also used by
+# `nftban firewall forward status`). Missing reader = the published-port check is UNKNOWN.
+if ! declare -F nftban_forward_published_dnat >/dev/null 2>&1 \
+    && [[ -f "${BASH_SOURCE[0]%/*}/../lib/nftban_forward.sh" ]]; then
+    # shellcheck source=cli/lib/nftban/lib/nftban_forward.sh
+    source "${BASH_SOURCE[0]%/*}/../lib/nftban_forward.sh" || true
+fi
+
 # =============================================================================
 # GLOBALS
 # =============================================================================
@@ -447,17 +456,18 @@ nftban_port_gather_nft_rules() {
     if command -v jq >/dev/null 2>&1 && rs_json="$(nft -j list ruleset 2>/dev/null)" \
         && jq -e '.nftables | type == "array"' <<<"$rs_json" >/dev/null 2>&1; then
         NFTBAN_PORT_DNAT_STATE="read"
-        # IFS=' ' explicitly: this module runs with IFS=$'\n\t' (line 31).
-        while IFS=' ' read -r fam tbl pr pt; do
-            [[ -n "$pt" ]] || continue
-            NFTBAN_PORT_DNAT["${pt}_${pr}"]+="${fam} ${tbl}"$'\n'
-        done < <(jq -r '.nftables[] | select(.rule) | .rule | select(.table != "nftban")
-            | select(any(.expr[]?; type == "object" and has("dnat"))) | . as $r
-            | .expr[]? | select(type == "object" and has("match")) | .match
-            | select(.left.payload.field? == "dport") | .left.payload.protocol as $p
-            | (.right | if type == "number" then . elif type == "object" and has("set")
-                  then (.set[] | select(type == "number")) else empty end)
-            | "\($r.family) \($r.table) \($p) \(.)"' <<<"$rs_json" 2>/dev/null)
+        # v1.241 Y1-b: the shared reader (native dnat + iptables-nft xt DNAT). Its failure, or
+        # its absence, makes the published-port check UNKNOWN (never "no DNAT").
+        local dnat_lines="" _br _tgt
+        if declare -F nftban_forward_published_dnat >/dev/null 2>&1 \
+            && dnat_lines="$(nftban_forward_published_dnat <<<"$rs_json")"; then
+            while IFS=$'\t' read -r fam tbl pr pt _br _tgt; do
+                [[ "$pt" =~ ^[0-9]+$ ]] || continue
+                NFTBAN_PORT_DNAT["${pt}_${pr}"]+="${fam} ${tbl}"$'\n'
+            done <<<"$dnat_lines"
+        else
+            NFTBAN_PORT_DNAT_STATE="unreadable"
+        fi
         for fam in ip ip6; do
             # v1.235 audit K13: accept rules NFTBan manages (comment "nftban:fwd:...": return path,
             # egress, publish) are not "unknown"; only UNMANAGED accepts make the verdict UNKNOWN.
