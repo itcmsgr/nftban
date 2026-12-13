@@ -1759,9 +1759,12 @@ main() {
             # Check if nftban-core recognizes this command (silently)
             # Only forward if nftban-core explicitly handles it
             if command -v /usr/lib/nftban/bin/nftban-core &>/dev/null; then
-                # List of known nftban-core commands
+                # Tokens served by nftban-core only. v1.241 RAT-001: sync, check, feeds,
+                # trust, country, geoip and suricata were listed here too, but each has a
+                # cli/cmd_<token>.sh module that the loader above always takes first, so
+                # this arm could never see them.
                 case "$cmd" in
-                    init|sync|check|feeds|trust|country|ports|geoip|suricata|analytics|profile-sync)
+                    init|ports|analytics|profile-sync)
                         # These are valid nftban-core commands, forward them
                         /usr/lib/nftban/bin/nftban-core "$@"
                         return $?
