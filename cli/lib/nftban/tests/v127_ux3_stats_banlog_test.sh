@@ -76,7 +76,7 @@ echo "[2.1/3.1] stats label disambiguation (live vs cumulative)"
 
 # Blocked IPs line: must say "(live)" so the value cannot be confused with
 # the BANS BY MODULE cumulative values
-if grep -q 'Blocked IPs (live)' "$_stats_format"; then
+if grep -q 'Ban entries (live)' "$_stats_format"; then
     _t_assert "2.1/3.1 Blocked IPs row labeled '(live)'" 0
 else
     _t_assert "2.1/3.1 Blocked IPs row labeled '(live)'" 1 "missing '(live)' qualifier"

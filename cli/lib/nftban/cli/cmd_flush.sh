@@ -308,8 +308,8 @@ _confirm_flush() {
 
     echo ""
     echo "This will remove:"
-    echo "  - $count_v4 IPv4 addresses from $target"
-    echo "  - $count_v6 IPv6 addresses from $target"
+    echo "  - $count_v4 IPv4 entries from $target"
+    echo "  - $count_v6 IPv6 entries from $target"
     echo ""
     read -r -p "Proceed? [y/N] " response
 
