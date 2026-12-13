@@ -85,7 +85,7 @@ for args in "all" "all --json" "nft" "nft --json" "ipc --json" "sets --json"; do
     rm -f "$T/writes"
     # shellcheck disable=SC2086  # args are intentionally split
     out=$(bench $args -n 3); rc=$?
-    [[ "$(writes)" == 0 ]] && ok "1 '$args': no set write (rc=$rc)" || bad "1 '$args': $(cat "$T/writes" | head -2)"
+    [[ "$(writes)" == 0 ]] && ok "1 '$args': no set write (rc=$rc)" || bad "1 '$args': $(head -2 "$T/writes")"
 done
 
 echo "=== 2. JSON: not measured = null; measured = number; keys unchanged (+ipc.ban_latency_ms) ==="
