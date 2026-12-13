@@ -31,22 +31,6 @@ source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_distro_config.sh" 2>/dev/n
 # SERVICE STATUS FUNCTIONS
 # =============================================================================
 
-# Check if a systemd service is active (running)
-# Usage: nftban_systemd_is_active "nftables.service"
-# Returns: 0 if active, 1 if inactive/failed/not-found
-nftban_systemd_is_active() {
-    local service="$1"
-    systemctl is-active --quiet "$service" 2>/dev/null
-}
-
-# Check if a systemd service is enabled (starts at boot)
-# Usage: nftban_systemd_is_enabled "nftables.service"
-# Returns: 0 if enabled, 1 if disabled/static/not-found
-nftban_systemd_is_enabled() {
-    local service="$1"
-    systemctl is-enabled --quiet "$service" 2>/dev/null
-}
-
 # Check if a systemd service unit file exists
 # Usage: nftban_systemd_exists "nftables.service"
 # Returns: 0 if exists, 1 if not found
@@ -69,85 +53,8 @@ nftban_systemd_exists() {
     return 1
 }
 
-# Get the status of a systemd service as a string
-# Usage: status=$(nftban_systemd_status "nftables.service")
-# Returns: "active" | "inactive" | "failed" | "activating" | "deactivating" | "not-found"
-nftban_systemd_status() {
-    local service="$1"
-    local status
-
-    # First check if service exists
-    if ! nftban_systemd_exists "$service"; then
-        echo "not-found"
-        return 0
-    fi
-
-    # Get actual status from systemctl
-    status=$(systemctl is-active "$service" 2>/dev/null) || status="unknown"
-
-    echo "$status"
-}
-
-# =============================================================================
-# SERVICE CONTROL FUNCTIONS
-# =============================================================================
-
-# Start a systemd service
-# Usage: nftban_systemd_start "nftables.service"
-# Returns: 0 on success, 1 on failure
-nftban_systemd_start() {
-    local service="$1"
-
-    if [[ $EUID -ne 0 ]]; then
-        echo "ERROR: PolicyKit/polkit authorization failed or insufficient privileges (start service)" >&2
-        return 1
-    fi
-
-    if ! nftban_systemd_exists "$service"; then
-        echo "ERROR: Service '$service' not found" >&2
-        return 1
-    fi
-
-    systemctl start "$service" 2>/dev/null
-}
-
-# Stop a systemd service
-# Usage: nftban_systemd_stop "nftables.service"
-# Returns: 0 on success, 1 on failure
-nftban_systemd_stop() {
-    local service="$1"
-
-    if [[ $EUID -ne 0 ]]; then
-        echo "ERROR: PolicyKit/polkit authorization failed or insufficient privileges (stop service)" >&2
-        return 1
-    fi
-
-    if ! nftban_systemd_exists "$service"; then
-        echo "ERROR: Service '$service' not found" >&2
-        return 1
-    fi
-
-    systemctl stop "$service" 2>/dev/null
-}
-
-# Restart a systemd service
-# Usage: nftban_systemd_restart "nftables.service"
-# Returns: 0 on success, 1 on failure
-nftban_systemd_restart() {
-    local service="$1"
-
-    if [[ $EUID -ne 0 ]]; then
-        echo "ERROR: PolicyKit/polkit authorization failed or insufficient privileges (restart service)" >&2
-        return 1
-    fi
-
-    if ! nftban_systemd_exists "$service"; then
-        echo "ERROR: Service '$service' not found" >&2
-        return 1
-    fi
-
-    systemctl restart "$service" 2>/dev/null
-}
+# v1.241 RAT-048: nftban_systemd_is_active/_is_enabled/_status/_start/_stop/_restart
+# removed (0 callers; every caller uses systemctl or service_control.sh).
 
 # =============================================================================
 # TIMER FUNCTIONS
@@ -248,13 +155,7 @@ nftban_validator_json_routed() {
 # EXPORTS
 # =============================================================================
 
-export -f nftban_systemd_is_active
-export -f nftban_systemd_is_enabled
 export -f nftban_systemd_exists
-export -f nftban_systemd_status
-export -f nftban_systemd_start
-export -f nftban_systemd_stop
-export -f nftban_systemd_restart
 export -f nftban_timer_is_active
 export -f nftban_timer_next_run
 export -f nftban_validator_json_routed
