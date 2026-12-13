@@ -127,12 +127,12 @@ _nftban_fwd_write() {
 
 # nftban_forward_add <record-without-date> [comment] : appends one validated record.
 # rc 0 added, 1 invalid, 3 already present (same key), 2 store unreadable/unwritable.
-#   [ident] (v1.241 Y1-a, egress only): "docker:<project>:<compose network>:<network>" of the
-#   network that owned the bridge at add time, stored as a 5th field. Older readers ignore it.
+#   v1.241 (owner 2026-12-13): no 5th field is written. A 5th field written by a v1.241
+#   development build (docker:<project>:<compose network>:<network>) is still read and ignored:
+#   no migration, no rewrite of stored records.
 nftban_forward_add() {
-    local rec="$1" comment="${2:-}" ident="${3:-}" why key cur tmp
+    local rec="$1" comment="${2:-}" why key cur tmp
     why=$(nftban_forward_valid_record "$rec") || { echo "nftban: refused: $why" >&2; return 1; }
-    [[ -z "$ident" || "$ident" =~ ^docker:[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+$ ]] || ident=""
     comment="${comment//|/ }"; comment="${comment//$'\n'/ }"; comment="${comment:0:120}"
     key="$rec"
     cur=$(nftban_forward_records) || return 2
@@ -140,7 +140,7 @@ nftban_forward_add() {
         echo "nftban: already present: $key" >&2; return 3
     fi
     tmp=$(mktemp) || return 2
-    { [[ -e "$(nftban_forward_store_path)" ]] && cat "$(nftban_forward_store_path)"; printf '%s|%s|%s%s\n' "$rec" "$comment" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${ident:+|$ident}"; } > "$tmp"
+    { [[ -e "$(nftban_forward_store_path)" ]] && cat "$(nftban_forward_store_path)"; printf '%s|%s|%s\n' "$rec" "$comment" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"; } > "$tmp"
     _nftban_fwd_write "$tmp" || { rm -f "$tmp"; return 2; }
     rm -f "$tmp"
 }
@@ -256,8 +256,12 @@ nftban_forward_boundary_facts() {
 # v1.241 Y1-a (BUG-FWD-EGRESS-BOUND-TO-BRIDGE-NAME-COMPOSE-DOWN-UP-LOSES-EGRESS).
 # Egress stays bound to an interface NAME (no subnet authorization, no project identity,
 # no automatic migration). Option A: status checks every egress record against the live
-# interfaces and names a replacement only when the record carries the Docker network
-# identity recorded at `allow` time (status WARNs when the owner of a name changed).
+# interfaces. Owner 2026-12-13: no Docker network identity is recorded, so a MISSING allow
+# names no replacement bridge: the operator reviews (Docker bridges not allowed are listed
+# under Bridges). A stored 5th field from a development build is ignored.
+# Reduced Option A: MISSING detection remains. Automatic replacement-bridge identification,
+# migration-command suggestions and OWNER CHANGED detection are not provided. The bridge
+# lifecycle requirement stays OPEN for the unified forwarding design.
 # -----------------------------------------------------------------------------
 
 # _nftban_fwd_docker_bridges : read-only. One line per Docker bridge network:
@@ -300,56 +304,25 @@ _nftban_fwd_ident_text() {
 }
 
 # _nftban_fwd_egress_check <recs> : Option A, read-only. One block per stored egress record:
-# OK / OWNER CHANGED / MISSING [+ replacement candidate + exact commands]. Never writes.
+# OK (present) / MISSING + Review. Never names a replacement, never writes. Fields after the
+# 4th (a development-build Docker identity) are ignored.
 _nftban_fwd_egress_check() {
-    local recs="$1" map="" maprc=0 links line name ident cur want cand pp pc
+    local recs="$1" map="" maprc=0 links line name cur
     local -a f=()
     links=$(_nftban_fwd_links) || { echo "  UNKNOWN (cannot list interfaces: ip -o link failed)"; return 0; }
     map=$(_nftban_fwd_docker_bridges) || maprc=$?
     while IFS= read -r line; do
         [[ "$line" == egress\|* ]] || continue
         IFS='|' read -r -a f <<<"$line"
-        name="${f[1]}"; ident="${f[4]:-}"
-        [[ "$ident" == docker:* ]] || ident=""
+        name="${f[1]}"
         if [[ $'\n'"$links"$'\n' == *$'\n'"$name"$'\n'* ]]; then
             cur=""; [[ $maprc -eq 0 ]] && cur=$(_nftban_fwd_ident_of "$name" "$map")
-            if [[ -n "$ident" && $maprc -eq 0 && -z "$cur" ]]; then
-                echo "  egress $name: OWNER CHANGED: no Docker network owns $name now"
-                echo "      recorded at allow time: $(_nftban_fwd_ident_text "$ident")"
-                echo "      the NAME is what is allowed: traffic entering $name has egress. If that is not intended:"
-                echo "      run: nftban firewall forward remove egress $name && nftban firewall rebuild --confirm"
-            elif [[ -n "$ident" && -n "$cur" && "$cur" != "$ident" ]]; then
-                echo "  egress $name: OWNER CHANGED: now $(_nftban_fwd_ident_text "$cur")"
-                echo "      recorded at allow time: $(_nftban_fwd_ident_text "$ident")"
-                echo "      the NAME is what is allowed: this network's containers have egress. If that is not intended:"
-                echo "      run: nftban firewall forward remove egress $name && nftban firewall rebuild --confirm"
-            elif [[ -n "$cur" ]]; then
-                echo "  egress $name: OK (present; $(_nftban_fwd_ident_text "$cur"))"
-            else
-                echo "  egress $name: OK (present)"
-            fi
+            if [[ -n "$cur" ]]; then echo "  egress $name: OK (present; $(_nftban_fwd_ident_text "$cur"))"
+            else echo "  egress $name: OK (present)"; fi
             continue
         fi
         echo "  egress $name: MISSING (no interface named $name: this allow matches nothing; traffic from a new bridge is dropped)"
-        if [[ -z "$ident" ]]; then
-            echo "      no Docker network was recorded for this allow: no replacement can be named (Docker bridges not allowed are listed under Bridges)"
-            continue
-        fi
-        if [[ $maprc -ne 0 ]]; then
-            echo "      replacement: UNKNOWN (docker network inspect failed); recorded: $(_nftban_fwd_ident_text "$ident")"
-            continue
-        fi
-        want="${ident#docker:}"; pp="${want%%:*}"; want="${want#*:}"; pc="${want%%:*}"
-        cand=""
-        if [[ "$pp" != "-" && "$pc" != "-" ]]; then
-            cand=$(printf '%s\n' "$map" | awk -F'\t' -v p="$pp" -v c="$pc" '$3 == p && $4 == c {print $1}')
-        fi
-        if [[ -n "$cand" && "$cand" != *$'\n'* ]]; then
-            echo "      $(_nftban_fwd_ident_text "$ident") now uses bridge $cand"
-            echo "      run: nftban firewall forward allow egress $cand && nftban firewall forward remove egress $name && nftban firewall rebuild --confirm"
-        else
-            echo "      no replacement candidate: no single Docker bridge of $(_nftban_fwd_ident_text "$ident")"
-        fi
+        echo "      Review: if the Docker network was recreated, its new bridge is listed under Bridges; allow that bridge and remove this allow, then rebuild"
     done <<<"$recs"
     return 0
 }
@@ -432,16 +405,8 @@ nftban_forward_allow_remove() {
         echo "nftban: refused: '${key#egress|}' is not a recognised and tested bridge (v1.235 supports the Docker CE bridge driver: docker0, br-<12 hex>)" >&2
         return 1
     fi
-    local ident="" map=""
-    # v1.241 Y1-a option A: record which Docker network owns the bridge now (status uses it).
-    if [[ "$verb" == allow && "$kind" == egress ]] && map=$(_nftban_fwd_docker_bridges); then
-        ident=$(_nftban_fwd_ident_of "${key#egress|}" "$map")
-    fi
     if [[ "$verb" == allow ]]; then
-        nftban_forward_add "$key" "$_FWD_COMMENT" "$ident"; rc=$?
-        if [[ $rc -eq 0 && -n "$ident" ]]; then
-            echo "Docker owner now: $(_nftban_fwd_ident_text "$ident") (recorded; status warns if another network owns '${key#egress|}' later)"
-        fi
+        nftban_forward_add "$key" "$_FWD_COMMENT"; rc=$?
         [[ $rc -eq 0 ]] && echo "Recorded: $key"
         [[ $rc -eq 0 && "$kind" == publish ]] && _nftban_fwd_publish_path_note "$key"
     else

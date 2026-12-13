@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-13"
-# meta:description="BUG-FWD-EGRESS-BOUND-TO-BRIDGE-NAME-COMPOSE-DOWN-UP-LOSES-EGRESS (v1.241 Y1-a). Egress is stored per bridge NAME; `docker compose down/up` gives the network a new br-<id> and egress silently stops. Option A (detect and tell, read-only): `forward status` checks every egress allow against the live interfaces: OK / OWNER CHANGED / MISSING, and names a replacement (with the exact commands, never applied) ONLY when the allow carries the Docker network identity recorded at allow time and exactly one current Docker bridge has the same compose project + network. Drives the REAL lib/nftban_forward.sh with stub ip / docker / id (fixtures; documentation IPs only). Arms: A1 legacy allow (no recorded network) MISSING -> no candidate; A2 recorded network, same project+network on a new bridge -> candidate + exact commands; A3 (N1) another project took over -> no candidate; A4 present + same owner -> OK; A5 (N2) pinned name now owned by another project -> OWNER CHANGED; A6 ip fails -> UNKNOWN; A7 docker fails -> replacement UNKNOWN; A8 (N10) status x20 writes nothing (store sha, no new file); A9 allow of a recognised bridge records the owner as a 5th field; A10 the render ignores the 5th field; A11 (N8) existing records byte-identical after an allow. In-memory/hermetic, documentation IPs, no traffic/firewall change."
+# meta:description="BUG-FWD-EGRESS-BOUND-TO-BRIDGE-NAME-COMPOSE-DOWN-UP-LOSES-EGRESS (v1.241 Y1-a; owner decision 2026-12-13: stop writing the 5th field). Egress is stored per bridge NAME; `docker compose down/up` gives the network a new br-<id> and egress silently stops. Option A (detect and tell, read-only): `forward status` checks every egress allow against the live interfaces: OK (present) / MISSING + Review. No Docker network identity is recorded, so no replacement bridge is ever named. A 5th field written by a v1.241 development build is still read and ignored (no migration, no rewrite). Drives the REAL lib/nftban_forward.sh with stub ip / docker / id (fixtures; documentation IPs only). Arms: A9 a new `allow egress` writes 4 fields (no Docker identity) and prints no owner line; A1 4-field allow MISSING -> MISSING + Review, no bridge named; A2 a 5th-field allow whose network was recreated on a new bridge -> MISSING + Review, the new bridge is NOT named; A3 another project took over -> MISSING + Review, nothing named; A4 present -> OK with the current Docker owner; A5 a 5th field naming another project than the current owner -> plain OK (field ignored); A6 ip fails -> UNKNOWN; A7 docker fails -> MISSING + Review (no Docker needed); A8 (N10) status x20 writes nothing (store sha, no new file); A10 the render ignores a 5th field; A11 (N8) existing records byte-identical after an allow; A12 status of a store with 5th fields is byte-identical to the same store without them. Negative control: on the reference tree (631373c6, which wrote the field) A9 fails. In-memory/hermetic, documentation IPs, no traffic/firewall change."
 # meta:input="cli/lib/nftban/lib/nftban_forward.sh"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,mktemp,sha256sum,grep,awk"
@@ -99,36 +99,42 @@ LINKS_NEW=$'lo lo\neth0 nic\ndocker0 bridge\n'"$NEW"' bridge'
 DOCKER_NEW="$ID_NEW app_default - app default"
 UPL=$'uplink|eth0|lab|2026-12-13T00:00:00Z\n'
 
-suite(){ # arms that must FAIL on the pre-fix tree
-    local root="$1" d r
-    d="$(mkfix a2 "egress|$OLD|lab|2026-12-13T00:00:00Z|$APP"$'\n'"$UPL" "$LINKS_NEW" "$DOCKER_NEW")"
-    r="$(status "$root" "$d")"
-    if [[ "$r" == *"egress $OLD: MISSING"* && "$r" == *"network app_default (compose project app, network default) now uses bridge $NEW"* \
-          && "$r" == *"run: nftban firewall forward allow egress $NEW && nftban firewall forward remove egress $OLD && nftban firewall rebuild --confirm"* ]]; then
-        ok "A2 recorded network recreated on a new bridge -> MISSING + replacement $NEW + exact commands"
-    else no "A2" "$(tr '\n' '|' <<<"$r")"; fi
+suite(){ # arms that must FAIL on the pre-fix tree (631373c6 wrote the 5th field)
+    local root="$1" d r rc
+    # A9 a new allow of a recognised bridge writes exactly 4 fields and prints no owner line.
+    d="$(mkfix a9-$RANDOM "$UPL" "$LINKS_NEW" "$DOCKER_NEW")"
+    r="$(lib "$root" "$d" "nftban_forward_cli allow egress $NEW")"; rc=$?
+    if [[ $rc -eq 0 ]] && grep -qE "^egress\|$NEW\|\|[0-9TZ:-]+$" "$d/etc/forward.d/forward.conf" \
+        && ! grep -q "docker:" "$d/etc/forward.d/forward.conf" && [[ "$r" != *"Docker owner"* && "$r" == *"Recorded: egress|$NEW"* ]]; then
+        ok "A9 allow egress $NEW writes 4 fields (no Docker identity), no owner line"
+    else no "A9" "rc=$rc $(tr '\n' '|' <<<"$r") store=$(tr '\n' '|' < "$d/etc/forward.d/forward.conf")"; fi
 }
 suite "$REPO"
 
 d="$(mkfix a1 "egress|$OLD|migrated|2026-12-05T12:29:42Z"$'\n'"$UPL" "$LINKS_NEW" "$DOCKER_NEW")"
 r="$(status "$REPO" "$d")"
-[[ "$r" == *"egress $OLD: MISSING"* && "$r" == *"no Docker network was recorded for this allow: no replacement can be named"* && "$r" != *"allow egress $NEW"* ]] \
-    && ok "A1 legacy allow (no recorded network) MISSING -> no candidate named" || no "A1" "$(tr '\n' '|' <<<"$r")"
+[[ "$r" == *"egress $OLD: MISSING"* && "$r" == *"Review: if the Docker network was recreated, its new bridge is listed under Bridges"* && "$r" != *"$NEW"* ]] \
+    && ok "A1 4-field allow MISSING -> MISSING + Review, no bridge named" || no "A1" "$(tr '\n' '|' <<<"$r")"
+
+d="$(mkfix a2 "egress|$OLD|lab|2026-12-13T00:00:00Z|$APP"$'\n'"$UPL" "$LINKS_NEW" "$DOCKER_NEW")"
+r="$(status "$REPO" "$d")"
+[[ "$r" == *"egress $OLD: MISSING"* && "$r" == *"Review: if the Docker network was recreated, its new bridge is listed under Bridges"* && "$r" != *"$NEW"* && "$r" != *"run:"* ]] \
+    && ok "A2 5th-field allow, network recreated on $NEW -> MISSING + Review; $NEW is NOT named" || no "A2" "$(tr '\n' '|' <<<"$r")"
 
 d="$(mkfix a3 "egress|$OLD|lab|2026-12-13T00:00:00Z|$APP"$'\n'"$UPL" $'lo lo\neth0 nic\n'"$OTHER bridge" "$ID_OTHER other_default - other default")"
 r="$(status "$REPO" "$d")"
-[[ "$r" == *"egress $OLD: MISSING"* && "$r" == *"no replacement candidate"* && "$r" != *"allow egress $OTHER"* ]] \
-    && ok "A3 (N1) another project took the freed subnet/bridge -> no candidate" || no "A3" "$(tr '\n' '|' <<<"$r")"
+[[ "$r" == *"egress $OLD: MISSING"* && "$r" == *"Review: if the Docker network was recreated, its new bridge is listed under Bridges"* && "$r" != *"$OTHER"* ]] \
+    && ok "A3 (N1) another project took the freed subnet/bridge -> MISSING + Review, nothing named" || no "A3" "$(tr '\n' '|' <<<"$r")"
 
 d="$(mkfix a4 "egress|$NEW|lab|2026-12-13T00:00:00Z|$APP"$'\n'"$UPL" "$LINKS_NEW" "$DOCKER_NEW")"
 r="$(status "$REPO" "$d")"
 [[ "$r" == *"egress $NEW: OK (present; network app_default (compose project app, network default))"* ]] \
-    && ok "A4 present, same owner -> OK" || no "A4" "$(tr '\n' '|' <<<"$r")"
+    && ok "A4 present -> OK with the current Docker owner" || no "A4" "$(tr '\n' '|' <<<"$r")"
 
 d="$(mkfix a5 "egress|app-br0|lab|2026-12-13T00:00:00Z|$APP"$'\n'"$UPL" $'lo lo\neth0 nic\napp-br0 bridge' "$ID_PIN evil_default app-br0 evil default")"
 r="$(status "$REPO" "$d")"
-[[ "$r" == *"egress app-br0: OWNER CHANGED: now network evil_default (compose project evil, network default)"* && "$r" == *"recorded at allow time: network app_default"* ]] \
-    && ok "A5 (N2) pinned name owned by another project -> OWNER CHANGED warning" || no "A5" "$(tr '\n' '|' <<<"$r")"
+[[ "$r" == *"egress app-br0: OK (present; network evil_default (compose project evil, network default))"* && "$r" != *"OWNER CHANGED"* && "$r" != *"app_default"* ]] \
+    && ok "A5 a 5th field naming another project is ignored -> plain OK with the current owner" || no "A5" "$(tr '\n' '|' <<<"$r")"
 
 d="$(mkfix a6 "egress|$OLD|x|2026-12-13T00:00:00Z"$'\n' "$LINKS_NEW" "$DOCKER_NEW")"; : > "$d/ip.fail"
 r="$(status "$REPO" "$d")"
@@ -136,8 +142,8 @@ r="$(status "$REPO" "$d")"
 
 d="$(mkfix a7 "egress|$OLD|x|2026-12-13T00:00:00Z|$APP"$'\n' "$LINKS_NEW" "$DOCKER_NEW")"; : > "$d/docker.fail"
 r="$(status "$REPO" "$d")"
-[[ "$r" == *"egress $OLD: MISSING"* && "$r" == *"replacement: UNKNOWN (docker network inspect failed)"* ]] \
-    && ok "A7 docker fails -> replacement UNKNOWN" || no "A7" "$(tr '\n' '|' <<<"$r")"
+[[ "$r" == *"egress $OLD: MISSING"* && "$r" == *"Review: if the Docker network was recreated, its new bridge is listed under Bridges"* ]] \
+    && ok "A7 docker fails -> MISSING + Review (Docker not needed)" || no "A7" "$(tr '\n' '|' <<<"$r")"
 
 # A8 (N10) status never writes: 20 runs, store byte-identical, no new file under the config dir.
 d="$(mkfix a8 "egress|$OLD|lab|2026-12-13T00:00:00Z|$APP"$'\n'"$UPL" "$LINKS_NEW" "$DOCKER_NEW")"
@@ -145,14 +151,6 @@ s0=$(sha256sum "$d/etc/forward.d/forward.conf"); l0=$(find "$d/etc" | sort)
 for _ in $(seq 20); do lib "$REPO" "$d" 'nftban_forward_status' >/dev/null; done
 [[ "$s0" == "$(sha256sum "$d/etc/forward.d/forward.conf")" && "$l0" == "$(find "$d/etc" | sort)" ]] \
     && ok "A8 (N10) status x20: store byte-identical, nothing created" || no "A8"
-
-# A9 allow of a recognised bridge records the owning Docker network as the 5th field.
-d="$(mkfix a9 "$UPL" "$LINKS_NEW" "$DOCKER_NEW")"
-r="$(lib "$REPO" "$d" "nftban_forward_cli allow egress $NEW")"; rc=$?
-if [[ $rc -eq 0 ]] && grep -qE "^egress\|$NEW\|\|[0-9TZ:-]+\|$APP$" "$d/etc/forward.d/forward.conf" \
-    && [[ "$r" == *"Docker owner now: network app_default"* && "$r" != *"not for the project"* ]]; then
-    ok "A9 allow egress $NEW records the Docker owner (5th field)"
-else no "A9" "rc=$rc $(tr '\n' '|' <<<"$r") store=$(tr '\n' '|' < "$d/etc/forward.d/forward.conf")"; fi
 
 # A10 the render ignores the 5th field (kernel set unchanged by the recorded owner).
 d="$(mkfix a10 "egress|$NEW|lab|2026-12-13T00:00:00Z|$APP"$'\n'"$UPL" "$LINKS_NEW" "$DOCKER_NEW")"
@@ -166,13 +164,23 @@ lib "$REPO" "$d" "nftban_forward_cli allow egress $NEW" >/dev/null
 [[ "$(head -c ${#LEG} "$d/etc/forward.d/forward.conf")" == "${LEG%$'\n'}" && "$(wc -l < "$d/etc/forward.d/forward.conf")" -eq 5 ]] \
     && ok "A11 (N8) legacy records + plan marker byte-identical; one line appended" || no "A11" "$(tr '\n' '|' < "$d/etc/forward.d/forward.conf")"
 
+# A12 a store with 5th fields gives byte-identical status to the same store without them.
+S5="egress|$NEW|lab|2026-12-13T00:00:00Z|$APP"$'\n'"egress|$OLD|lab|2026-12-13T00:00:00Z|$APP"$'\n'"$UPL"
+S4="egress|$NEW|lab|2026-12-13T00:00:00Z"$'\n'"egress|$OLD|lab|2026-12-13T00:00:00Z"$'\n'"$UPL"
+# Same fixture directory for both runs (status prints the store path).
+d="$(mkfix a12 "$S4" "$LINKS_NEW" "$DOCKER_NEW")"
+r4="$(lib "$REPO" "$d" 'nftban_forward_status' | grep -v '^  egress|')"
+printf '%s' "$S5" > "$d/etc/forward.d/forward.conf"
+r5="$(lib "$REPO" "$d" 'nftban_forward_status' | grep -v '^  egress|')"
+[[ -n "$r5" && "$r5" == "$r4" && "$r5" == *"egress $NEW: OK"* && "$r5" == *"egress $OLD: MISSING"* ]] \
+    && ok "A12 status with 5th fields == status without them (field read and ignored)" || no "A12" "$(diff <(printf '%s\n' "$r4") <(printf '%s\n' "$r5") | tr '\n' '|')"
 
 if [[ -n "${FWD_REF_ROOT:-}" ]]; then
-    echo "--- negative control: reference tree $FWD_REF_ROOT (A2 must FAIL) ---"
+    echo "--- negative control: reference tree $FWD_REF_ROOT (A9 must FAIL) ---"
     p0=$PASS; f0=$FAIL
     suite "$FWD_REF_ROOT" >/dev/null
     nf=$((FAIL - f0)); PASS=$p0; FAIL=$f0
-    if [[ $nf -eq 1 ]]; then ok "negative control: A2 fails on the reference tree"; else no "negative control: A2 passed on the reference tree"; fi
+    if [[ $nf -eq 1 ]]; then ok "negative control: A9 fails on the reference tree (it writes the 5th field)"; else no "negative control: A9 passed on the reference tree"; fi
 fi
 
 echo ""
