@@ -761,6 +761,7 @@ func report(sf *state.StateFile, log *logging.Logger) int {
 		// the COMMITTED/DEGRADED state selection itself is unchanged.
 		log.Result("%s", committedSummaryLine(log.WarnCount(), log.LogPath()))
 		log.Result("[NFTBan] State: COMMITTED")
+		reportSessionWhitelistHint(sf, log)
 		// v1.235 row 486: a disabled or bypassed run is COMMITTED on its disabled
 		// invariants, never on runtime health; say so explicitly.
 		if r := globalPhaseData.skipReason(); r != "" {
@@ -778,6 +779,7 @@ func report(sf *state.StateFile, log *logging.Logger) int {
 		// machine still decides COMMITTED vs DEGRADED.)
 		log.Result("[NFTBan] Install/upgrade completed with warnings (non-fatal).")
 		log.Result("[NFTBan] State: DEGRADED")
+		reportSessionWhitelistHint(sf, log)
 		reportDormant(log)
 		if sf.FailureReason != "" {
 			log.Result("[NFTBan] Issues: %s", sf.FailureReason)
