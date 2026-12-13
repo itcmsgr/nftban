@@ -10,13 +10,13 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-13"
-# meta:description="FWD-EGRESS-BRIDGE-MISSING (v1.241, BUG-FWD-EGRESS-BOUND-TO-BRIDGE-NAME-COMPOSE-DOWN-UP-LOSES-EGRESS). nftban_health_check_forward_egress (core/nftban_health_checks_security.sh) reuses the Option A checker of lib/nftban_forward.sh and is read-only. Drives the REAL libs with stub ip / docker and a fixture store. Arms: H1 (negative) an egress allow whose interface exists -> OK, no warning; H2 a legacy allow whose interface is missing -> WARNING naming it + the status command; H3 a missing allow carrying a development-build 5th field whose network now uses a new bridge -> WARNING + Review, the new bridge is NOT named (owner 2026-12-13: the field is inert); H4 (negative) ip fails -> UNKNOWN, never OK, no warning; H5 the store cannot be read -> UNKNOWN; H6 no egress allow -> OK; H7 one OK and one missing allow -> exactly one warning, for the missing one; H8 read-only: the fix command is never run (stub nftban logs nothing) and the store is byte-identical; H9 nftban_health_check_all calls the check. Negative control: on a reference tree without the check, H3 fails. In-memory/hermetic, documentation-style names, no traffic/firewall change."
+# meta:description="FWD-EGRESS-BRIDGE-MISSING (v1.241, BUG-FWD-EGRESS-BOUND-TO-BRIDGE-NAME-COMPOSE-DOWN-UP-LOSES-EGRESS). nftban_health_check_forward_egress (core/nftban_health_checks_security.sh) reuses the Option A checker of lib/nftban_forward.sh and is read-only. Drives the REAL libs with stub ip / docker and a fixture store. Arms: H1 (negative) an egress allow whose interface exists -> OK, no warning; H2 a legacy allow whose interface is missing -> WARNING naming it + the status command; H3 a missing allow carrying a development-build 5th field whose network now uses a new bridge -> WARNING + Review, the new bridge is NOT named (owner 2026-12-13: the field is inert); H4 (negative) ip fails -> UNKNOWN, never OK, no warning; H5 the store cannot be read -> UNKNOWN; H6 no egress allow -> OK; H7 one OK and one missing allow -> exactly one warning, for the missing one; H8 read-only: the fix command is never run (stub nftban logs nothing) and the store is byte-identical; H9 nftban_health_check_all calls the check; H10 the terminal renderer shows a Forward Egress line for WARNING and for UNKNOWN, each with its issue. Negative controls: on a reference tree without the check, H3 fails (FWD_REF_ROOT); on a tree without the render entry, H10 fails (FWD_RENDER_REF_ROOT). In-memory/hermetic, documentation-style names, no traffic/firewall change."
 # meta:input="cli/lib/nftban/core/nftban_health_checks_security.sh"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,mktemp,sha256sum,grep"
-# meta:inventory.files="cli/lib/nftban/core/nftban_health_checks_security.sh,cli/lib/nftban/core/nftban_health.sh,cli/lib/nftban/lib/nftban_forward.sh"
+# meta:inventory.files="cli/lib/nftban/core/nftban_health_render.sh,cli/lib/nftban/core/nftban_health_checks_security.sh,cli/lib/nftban/core/nftban_health.sh,cli/lib/nftban/lib/nftban_forward.sh"
 # meta:inventory.binaries="bash,mktemp,sha256sum,grep"
-# meta:inventory.env_vars="FWD_REF_ROOT"
+# meta:inventory.env_vars="FWD_REF_ROOT,FWD_RENDER_REF_ROOT"
 # meta:inventory.config_files=""
 # meta:inventory.systemd_units=""
 # meta:inventory.network=""
@@ -145,6 +145,36 @@ for _ in 1 2 3 4 5; do hc "$REPO" "$d" >/dev/null; done
 if grep -qE '^[[:space:]]+nftban_health_check_forward_egress \|\| \{ \(\(warnings\+\+\)\) \|\| true; \}$' "$REPO/cli/lib/nftban/core/nftban_health.sh"; then
     ok "H9 nftban_health_check_all calls nftban_health_check_forward_egress"
 else no "H9 the check is not called by nftban_health_check_all"; fi
+
+# H10 the terminal renderer shows the check as a line: WARNING and UNKNOWN, each with its issue.
+rend(){ # <root> <result> <issue>
+    env -i PATH="/usr/bin:/bin" ROOT="$1" RES="$2" ISS="$3" bash -c '
+        HEALTH_OK=0; HEALTH_WARNING=1; HEALTH_ERROR=2; HEALTH_CRITICAL=3; HEALTH_UNKNOWN=6
+        declare -A NFTBAN_HEALTH_RESULTS=([forward_egress]="$RES") NFTBAN_HEALTH_ISSUES=([forward_egress]="$ISS")
+        declare -a NFTBAN_HEALTH_WARNINGS=() NFTBAN_HEALTH_ERRORS=()
+        NFTBAN_HEALTH_ERROR_COUNT=0; NFTBAN_HEALTH_WARNING_COUNT=0; NFTBAN_HEALTH_TOTAL_CHECKS=1
+        # shellcheck source=/dev/null
+        source "$ROOT/cli/lib/nftban/core/nftban_health_render.sh" >/dev/null 2>&1
+        nftban_health_render_terminal 2>/dev/null' 2>&1
+}
+h10(){
+    local root="$1" w u
+    w="$(rend "$root" 1 "1 egress allow(s) match no interface")"
+    u="$(rend "$root" 6 "UNKNOWN: the interfaces could not be listed (ip -o link failed)")"
+    if grep -qE '^  Forward Egress\.* WARNING$' <<<"$w" && grep -qF '    Issue: 1 egress allow(s) match no interface' <<<"$w" \
+       && grep -qE '^  Forward Egress\.* UNKNOWN$' <<<"$u" && grep -qF '    Issue: UNKNOWN: the interfaces could not be listed' <<<"$u"; then
+        ok "H10 terminal render: 'Forward Egress ... WARNING' and '... UNKNOWN', each with its issue line"
+    else no "H10 render" "$(grep -i 'forward' <<<"$w$u" | tr '\n' '|')"; fi
+}
+h10 "$REPO"
+
+if [[ -n "${FWD_RENDER_REF_ROOT:-}" ]]; then
+    echo "--- negative control: render reference tree $FWD_RENDER_REF_ROOT (H10 must FAIL) ---"
+    p0=$PASS; f0=$FAIL
+    h10 "$FWD_RENDER_REF_ROOT" >/dev/null
+    nf=$((FAIL - f0)); PASS=$p0; FAIL=$f0
+    if [[ $nf -eq 1 ]]; then ok "negative control: H10 fails on the render reference tree"; else no "negative control: H10 passed on the render reference tree"; fi
+fi
 
 if [[ -n "${FWD_REF_ROOT:-}" ]]; then
     echo "--- negative control: reference tree $FWD_REF_ROOT (H3 must FAIL) ---"
