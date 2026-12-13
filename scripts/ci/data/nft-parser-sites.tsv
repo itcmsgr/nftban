@@ -88,5 +88,5 @@ internal/nftbackend/backend.go	2
 internal/rulefp/baseline.go	2
 internal/ruleset/kernel.go	2
 internal/ruleset/modules.go	1
-internal/validator/module_health.go	2
+internal/validator/module_health.go	1
 internal/validator/nftjson.go	1
