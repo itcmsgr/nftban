@@ -257,6 +257,34 @@ _unit_is_active() {
     [[ "${_UNIT_STATE[$unit]:-inactive}" == "active" ]]
 }
 
+# THREAT FEEDS LINE (v1.241, BUG-STATUS-THREAT-FEEDS-ACTIVE-COUNTS-SELECTED-WHILE-SWITCH-OFF)
+# Arg: the `nftban-core feeds status --json` document (may be empty). Prints "TEXT|HINT".
+# Master switch off: OFF with the selected and enforced counts. On: enforced of selected, plus
+# feeds pending a sync or of unknown kernel presence. An empty, unparseable or incomplete
+# document (or no jq) is UNKNOWN: the selected feed files are never shown as active.
+_status_threat_feeds_line() {
+    local fj="$1" out=""
+    if [[ -n "$fj" ]] && command -v jq >/dev/null 2>&1; then
+        out=$(jq -r '
+            ([.feeds[]? | select(.enabled == true)]) as $sel
+            | ($sel | length) as $n
+            | ([.feeds[]? | select(.enforcement == "enforced")] | length) as $e
+            | ([.feeds[]? | select(.enforcement == "pending_sync")] | length) as $p
+            | ([.feeds[]? | select(.enforcement == "unknown")] | length) as $u
+            | ([.feeds[]? | select(.enforcement == "pending_removal")] | length) as $r
+            | (if $p > 0 then ", \($p) pending sync" else "" end) as $ps
+            | (if $u > 0 then ", \($u) unknown" else "" end) as $us
+            | (if $r > 0 then ", \($r) pending removal" else "" end) as $rs
+            | if (.feeds | type) != "array" then "UNKNOWN (feeds status incomplete)|(details: nftban feeds status)"
+              elif .master == false then "OFF (master switch off; \($n) selected, \($e) enforced\($ps)\($rs)\($us))|(turn on: nftban feeds enable | details: nftban feeds status)"
+              elif .master == true and $n == 0 then "ON, no feed selected|(list: nftban feeds list | enable: nftban feeds enable <FEED>)"
+              elif .master == true then "ON (\($e) of \($n) selected enforced\($ps)\($rs)\($us))|"
+              else "UNKNOWN (master switch not reported)|(details: nftban feeds status)" end' <<<"$fj" 2>/dev/null) || out=""
+    fi
+    [[ -n "$out" ]] || out="UNKNOWN (feeds status could not be read)|(details: nftban feeds status)"
+    printf '%s\n' "$out"
+}
+
 # v1.240 plain status rows. Seconds since boot, read as the banner and the exporters read
 # it (/proc/uptime, integer part). NFTBAN_STATUS_PROC_UPTIME is a test seam only (fixture
 # file in the same format). Prints nothing when unreadable: the caller then makes no
@@ -1526,23 +1554,19 @@ _status_section_protection() {
         fi
     fi
 
-    # Feeds — v1.167 BUG-CtCount-feeds: route through the shared
-    # nftban_feed_file_count() helper (enabled-aware) instead of counting every
-    # on-disk *.txt (incl. disabled/orphans). Mirrors the status :2086 surface.
-    local feeds_enabled=0
-    if declare -f nftban_feed_file_count >/dev/null 2>&1; then
-        feeds_enabled=$(nftban_feed_file_count)
-    elif [[ -d "${NFTBAN_DATA_DIR}/feeds" ]]; then
-        feeds_enabled=$(find "${NFTBAN_DATA_DIR}/feeds" -name "*.txt" -type f 2>/dev/null | wc -l)
-    fi
-    feeds_enabled="${feeds_enabled:-0}"
-    printf "  %-20s %s Active\n" "Threat Feeds........" "$feeds_enabled"
-    [[ "$feeds_enabled" -eq 0 ]] && printf "      %-16s %s\n" "" "(list: nftban feeds list | enable: nftban feeds enable <FEED>)"
+    # Feeds — v1.241 (BUG-STATUS-THREAT-FEEDS-ACTIVE-COUNTS-SELECTED-WHILE-SWITCH-OFF): the line
+    # follows the master switch and the enforcement state of the one feeds reader
+    # (`nftban-core feeds status --json`, as the --json verdict does). It printed "N Active" from
+    # the selected feed files even with the master switch off. Unreadable = UNKNOWN.
+    local _fs_core="${NFTBAN_LIB_DIR}/bin/nftban-core" _fs_json="" _fs_line _fs_n=0 _fs_text _fs_hint
+    [[ -x "$_fs_core" ]] && { _fs_json=$("$_fs_core" feeds status --json 2>/dev/null) || _fs_json=""; }
+    IFS='|' read -r _fs_text _fs_hint <<<"$(_status_threat_feeds_line "$_fs_json")"
+    printf "  %-20s %s\n" "Threat Feeds........" "$_fs_text"
+    [[ -n "$_fs_hint" ]] && printf "      %-16s %s\n" "" "$_fs_hint"
     # v1.238 part B3: refresh state from the one reader (nftban-core feeds status): expired,
     # stale or missing snapshots, failed downloads, the API key and a failed full sync, each on
     # its own line. No thresholds here: this only prints the reader's attention list.
-    local _fs_core="${NFTBAN_LIB_DIR}/bin/nftban-core" _fs_json _fs_line _fs_n=0
-    if [[ -x "$_fs_core" ]] && _fs_json=$("$_fs_core" feeds status --json 2>/dev/null) && [[ -n "$_fs_json" ]]; then
+    if [[ -n "$_fs_json" ]]; then
         while IFS= read -r _fs_line; do
             [[ -n "$_fs_line" ]] || continue
             _fs_n=$((_fs_n + 1))
