@@ -50,7 +50,6 @@ install/share/nftban/**
 install/packaging/**
 packaging/polkit-1/rules.d/*
 packaging/deb/*
-packaging/systemd/*
 
 # --- Binary-package payload: the four repo scripts staged into /usr/lib/nftban
 #     (build_nftban.sh install lines for generate-help / generate-wiki-* / soak). ---
