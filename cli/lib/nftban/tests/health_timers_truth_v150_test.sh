@@ -238,6 +238,23 @@ for u in nftban-botscan.timer nftban-community-stats.timer nftban-rebuild-recove
     assert_contains "$joined" "$u" "TMR-02 NFTBAN_TIMERS has $u"
 done
 
+# v1.241 R2: EVERY shipped install/systemd/*.timer is listed (array, description, help).
+# Derived from the shipped units, so a new timer that is not listed fails here.
+echo; echo "[R2] every shipped timer is in NFTBAN_TIMERS, TIMER_DESC and the help list"
+desc_block=$(awk '/^declare -A TIMER_DESC=\(/{c=1} c{print} c&&/^\)/{exit}' "$TIMERS_SRC")
+eval "$desc_block"
+_r2_units=$(cd "$REPO_ROOT/install/systemd" && ls -1 -- nftban-*.timer)
+[[ -n "$_r2_units" ]] && assert_contains "x" "x" "R2.0 shipped timer population is non-empty" || assert_contains "" "x" "R2.0 shipped timer population is non-empty"
+while IFS= read -r u; do
+    assert_contains "$joined" "$u" "R2 NFTBAN_TIMERS has shipped $u"
+    assert_contains "${TIMER_DESC[$u]:-}" " " "R2 TIMER_DESC has $u"
+    assert_contains "$(grep -E "^  $u " "$TIMERS_SRC")" "$u" "R2 help lists $u"
+done <<< "$_r2_units"
+# negative: a list without the two v1.240-missing units must be caught by the same predicate
+_r2_neg=$(printf '%s\n' "${NFTBAN_TIMERS[@]}" | grep -vxE 'nftban-(botscan-collector|geoban-refresh)\.timer')
+_r2_miss=0; while IFS= read -r u; do grep -qxF -- "$u" <<< "$_r2_neg" || _r2_miss=$((_r2_miss+1)); done <<< "$_r2_units"
+assert_contains "missing=$_r2_miss" "missing=2" "R2.NEG the v1.240 list (without the 2 units) is detected as incomplete"
+
 # ---------------------------------------------------------------------------
 # T5 (TMR-01): nftban_enable_all's force-enabled core_timers set must exclude
 # the apply/confirm-managed rollback (and snapshot) timers. We inspect the
