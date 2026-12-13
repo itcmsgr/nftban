@@ -322,6 +322,26 @@ func validateFamily(doc *RulesetDocument, family string, result *ValidationResul
 	if !fr.BaseChains.AllFound {
 		fr.Status = StatusDegraded
 	}
+	// v1.241 N-5 (STATUS-PROTECTED-IGNORES-FORWARD): a present input/forward chain only
+	// protects when it is a base chain at its own hook with policy drop. A forward chain at
+	// policy accept used to leave the status PROTECTED. Error = DEGRADED, not DOWN: the other
+	// chain may still protect. A missing chain is VAL-CHAIN-001 above.
+	for _, name := range []string{"input", "forward"} {
+		c := doc.GetChain(family, "nftban", name)
+		if c == nil {
+			continue
+		}
+		if c.Hook != name || c.Policy != "drop" {
+			fr.Status = StatusDegraded
+			result.Findings = append(result.Findings, Finding{
+				Code:      CodeBaseChainNotDrop,
+				Severity:  SeverityError,
+				Component: "chain",
+				Family:    family,
+				Message:   "Chain " + name + " does not protect: hook=" + orUnset(c.Hook) + " policy=" + orUnset(c.Policy) + " (expected hook " + name + ", policy drop)",
+			})
+		}
+	}
 
 	// Validate helper chains
 	fr.HelperChains = validateChains(doc, family, RequiredHelperChains, result)
@@ -701,4 +721,12 @@ func computeSummary(result *ValidationResult) SummaryCounts {
 
 func countFoundChains(found []string) int {
 	return len(found)
+}
+
+// orUnset renders an empty chain attribute as "unset" in a finding message.
+func orUnset(s string) string {
+	if s == "" {
+		return "unset"
+	}
+	return s
 }
