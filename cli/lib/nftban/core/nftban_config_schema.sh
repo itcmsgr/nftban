@@ -304,53 +304,97 @@ nftban_schema_get_renamed() {
     jq -r '.renamed // {}' "$schema_file" 2>/dev/null || true
 }
 
-# v1.227 MAIL-F3: secret-value classification for redaction in `config show`.
-# AUTHORITY = schema "sensitive": true (a credential VALUE). A schema key WITHOUT
-# sensitive:true is NEVER redacted — so in-schema flags/settings that merely end in
-# _PASS (e.g. NFTBAN_COLLECT_LOG_SINGLE_PASS) or name a header (…_API_KEY_HEADER) are
-# shown, not masked. A suffix fail-safe applies ONLY to keys ABSENT from the schema,
-# so an unknown FOO_TOKEN is still masked rather than leaked.
-# Returns 0 (sensitive) / 1 (not).
+# v1.227 MAIL-F3 / v1.241 P1 (BUG-PRIVACY-CONFIG-CLI-PRINTS-CREDENTIAL-VALUES):
+# secret-value classification for redaction in `config show/get/defaults/overrides/diff`.
+# ONE classifier, ONE registry: a key is sensitive when
+#   schema "sensitive": true
+#   OR its name is credential-class by the SHARED redactor (lib/nftban_redact.sh,
+#      NFTBAN_REDACT_KEY_CLASS / nftban_redact_key_is_credential: the same list the
+#      support bundle uses — MaxMind keys included),
+#   EXCEPT a key with an explicit schema "sensitive": false (a reviewed, per-key
+#   exemption for non-credential keys whose names look like one, e.g.
+#   NFTBAN_COLLECT_LOG_SINGLE_PASS). The former local suffix regex is gone.
+# FAIL CLOSED: when the shared redactor cannot be loaded, or jq fails, the functions
+# print nothing and return 3; callers print no values.
+
+# _nftban_config_redactor_ready — the shared redactor is ready IN THIS SHELL
+# (marker, function, non-empty pattern array), else (re)source it. rc 0 / 3.
+_nftban_config_redactor_ready() {
+    if [[ -n "${_NFTBAN_REDACT_LOADED:-}" && -n "${_NFTBAN_REDACT_SED_ARGS[0]+x}" ]] \
+       && declare -F nftban_redact_key_is_credential >/dev/null 2>&1; then
+        return 0
+    fi
+    local lib="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_redact.sh"
+    # shellcheck source=/dev/null
+    [[ -f "$lib" ]] && source "$lib" 2>/dev/null
+    declare -F nftban_redact_ensure >/dev/null 2>&1 && nftban_redact_ensure \
+        && declare -F nftban_redact_key_is_credential >/dev/null 2>&1 \
+        && [[ -n "${NFTBAN_REDACT_KEY_CLASS:-}" ]] && return 0
+    return 3
+}
+
+# Returns 0 (sensitive) / 1 (not) / 3 (classifier unavailable: treat as a failure).
 nftban_config_key_is_sensitive() {
     local key="$1"
     local schema_file="${2:-$NFTBAN_SCHEMA_FILE}"
+    _nftban_config_redactor_ready || return 3
     if [[ -f "$schema_file" ]]; then
-        local flagged known
-        flagged=$(jq -r --arg k "$key" '.properties[$k].sensitive // false' "$schema_file" 2>/dev/null || echo false)
+        local flagged
+        flagged=$(jq -r --arg k "$key" '.properties[$k].sensitive | if . == null then "unset" else tostring end' "$schema_file" 2>/dev/null) \
+            || return 3
         [[ "$flagged" == "true" ]] && return 0
-        known=$(jq -r --arg k "$key" 'if (.properties | has($k)) then "yes" else "no" end' "$schema_file" 2>/dev/null || echo no)
-        [[ "$known" == "yes" ]] && return 1   # in-schema but not sensitive → never redact
+        [[ "$flagged" == "false" ]] && return 1   # explicit, reviewed exemption
     fi
-    # schema-unknown key → suffix fail-safe
-    [[ "$key" =~ (PASS|PASSWORD|SECRET|TOKEN|API_KEY)$ ]] && return 0
+    nftban_redact_key_is_credential "$key" && return 0
     return 1
 }
 
-# v1.227 MAIL-F3: emit the JSON array of keys to redact for a given effective-config
-# JSON object, so `config show` text AND --json share ONE classification (no drift).
-# = (schema sensitive keys) ∪ (effective keys absent from schema that match the
-# credential suffix). With no argument, returns just the schema sensitive keys.
+# Emit the JSON array of keys to redact for a given effective-config JSON object,
+# so text AND --json share ONE classification (no drift).
+# = (schema sensitive:true) ∪ (effective keys credential-class by the shared registry,
+#   minus explicit sensitive:false). With no argument: just the schema sensitive keys.
+# rc 3 with NOTHING printed when the redactor or jq is unavailable (no fallback list).
 nftban_config_sensitive_keys_json() {
     local effective_json="${1:-}"
     local schema_file="${2:-$NFTBAN_SCHEMA_FILE}"
-    local schema_sensitive="[]" schema_keys="[]"
+    local schema_sensitive="[]" schema_exempt="[]" out
+    _nftban_config_redactor_ready || return 3
     if [[ -f "$schema_file" ]]; then
-        schema_sensitive=$(jq -c '[.properties | to_entries[] | select(.value.sensitive == true) | .key]' "$schema_file" 2>/dev/null || echo '[]')
-        schema_keys=$(jq -c '[.properties | keys[]]' "$schema_file" 2>/dev/null || echo '[]')
+        schema_sensitive=$(jq -c '[.properties | to_entries[] | select(.value.sensitive == true) | .key]' "$schema_file" 2>/dev/null) || return 3
+        schema_exempt=$(jq -c '[.properties | to_entries[] | select(.value.sensitive == false) | .key]' "$schema_file" 2>/dev/null) || return 3
     fi
-    if [[ -z "$effective_json" ]]; then
-        printf '%s' "$schema_sensitive"
-        return 0
-    fi
-    printf '%s' "$effective_json" | jq -c \
+    [[ -n "$effective_json" ]] || effective_json='{}'
+    out=$(printf '%s' "$effective_json" | jq -c \
         --argjson sens "$schema_sensitive" \
-        --argjson known "$schema_keys" '
+        --argjson exempt "$schema_exempt" \
+        --arg cls "$NFTBAN_REDACT_KEY_CLASS" '
         ([keys[] | select(
-            (. as $k | $known | index($k) | not) and
-            (test("(PASS|PASSWORD|SECRET|TOKEN|API_KEY)$"))
-        )]) as $suffix
-        | ($sens + $suffix) | unique
-    ' 2>/dev/null || printf '%s' "$schema_sensitive"
+            test("^([A-Za-z0-9_]*_)?(" + $cls + ")$"; "i") and
+            (. as $k | $exempt | index($k) | not)
+        )]) as $byname
+        | ($sens + $byname) | unique
+    ' 2>/dev/null) || return 3
+    [[ -n "$out" ]] || return 3
+    printf '%s' "$out"
+}
+
+# nftban_config_redact_json <json> [jq-path ...] — replace the value of every sensitive
+# key in the object at each path (default `.`) with "[REDACTED]". Prints the compact
+# JSON; rc 3 with NOTHING printed on any failure.
+nftban_config_redact_json() {
+    local json="${1:-}"; shift || true
+    local paths=("$@") p obj sens
+    [[ ${#paths[@]} -gt 0 ]] || paths=(.)
+    [[ -n "$json" ]] || return 3
+    for p in "${paths[@]}"; do
+        obj=$(printf '%s' "$json" | jq -c "$p // {}" 2>/dev/null) || return 3
+        sens=$(nftban_config_sensitive_keys_json "$obj") || return 3
+        json=$(printf '%s' "$json" | jq -c --argjson s "$sens" \
+            "if ($p | type) == \"object\" then $p |= with_entries(if (.key as \$k | \$s | index(\$k)) then .value = \"[REDACTED]\" else . end) else . end" \
+            2>/dev/null) || return 3
+    done
+    [[ -n "$json" ]] || return 3
+    printf '%s\n' "$json"
 }
 
 # =============================================================================

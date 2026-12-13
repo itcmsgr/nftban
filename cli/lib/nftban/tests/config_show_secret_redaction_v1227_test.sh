@@ -61,7 +61,10 @@ EFF=$(jq -cn --arg s "$SECRET" '{
   FOO_TOKEN: "unknown-suffix-secret",
   NFTBAN_CONNECTOR_WEBHOOK_API_KEY: "connector-key-should-mask",
   NFTBAN_CONNECTOR_WEBHOOK_API_KEY_HEADER: "X-Api-Key",
-  NFTBAN_SMTP_USER: ""
+  NFTBAN_SMTP_USER: "",
+  GEOIP_MAXMIND_KEY: "maxmind-key-should-mask",
+  NFTBAN_CONNECTOR_WEBHOOK_PASS: "webhook-pass-should-mask",
+  NFTBAN_CONNECTOR_WEBHOOK_AUTH: "basic"
 }')
 nftban_config_load_effective() { printf '%s' "$EFF"; }
 
@@ -84,10 +87,23 @@ assert "UNKNOWN_SECRET_SUFFIX_FAILSAFE"    '[[ "$(jq -r ".FOO_TOKEN" <<<"$JSON")
 assert "SCHEMA_SENSITIVE_KEY_REDACTED"     '[[ "$(jq -r ".NFTBAN_CONNECTOR_WEBHOOK_API_KEY" <<<"$JSON")" == "[REDACTED]" ]]'
 assert "EMPTY_SECRET_HANDLED (no crash)"   '[[ -n "$JSON" ]] && jq -e . <<<"$JSON" >/dev/null'
 
-# schema authority sanity: the 8 credential VALUES are flagged, the 2 lookalikes are not
-assert "SCHEMA_FLAGS_8_CREDENTIALS"        '[[ "$(jq "[.properties|to_entries[]|select(.value.sensitive==true)]|length" "$ROOT/cli/lib/nftban/data/config-schema.json")" == "8" ]]'
+# v1.241 P1: one classifier (shared lib key class + schema): MaxMind keys and WEBHOOK_PASS/TOKEN
+# are credentials; *_AUTH mode selectors and *_SINGLE_PASS are explicit sensitive:false exemptions.
+assert "MAXMIND_KEY_REDACTED"              '[[ "$(jq -r ".GEOIP_MAXMIND_KEY" <<<"$JSON")" == "[REDACTED]" ]]'
+assert "WEBHOOK_PASS_REDACTED"             '[[ "$(jq -r ".NFTBAN_CONNECTOR_WEBHOOK_PASS" <<<"$JSON")" == "[REDACTED]" ]]'
+assert "WEBHOOK_AUTH_MODE_NOT_REDACTED"    '[[ "$(jq -r ".NFTBAN_CONNECTOR_WEBHOOK_AUTH" <<<"$JSON")" == "basic" ]]'
+# schema authority sanity: the 10 credential VALUES are flagged (8 + WEBHOOK_PASS/TOKEN, v1.241 P1),
+# the 4 lookalikes carry an explicit sensitive:false
+assert "SCHEMA_FLAGS_10_CREDENTIALS"       '[[ "$(jq "[.properties|to_entries[]|select(.value.sensitive==true)]|length" "$ROOT/cli/lib/nftban/data/config-schema.json")" == "10" ]]'
+assert "SCHEMA_EXEMPTIONS_4"               '[[ "$(jq "[.properties|to_entries[]|select(.value.sensitive==false)]|length" "$ROOT/cli/lib/nftban/data/config-schema.json")" == "4" ]]'
 assert "SINGLE_PASS_NOT_SCHEMA_SENSITIVE"  '! nftban_config_key_is_sensitive NFTBAN_COLLECT_LOG_SINGLE_PASS'
 assert "API_KEY_HEADER_NOT_SCHEMA_SENSITIVE" '! nftban_config_key_is_sensitive NFTBAN_CONNECTOR_WEBHOOK_API_KEY_HEADER'
+
+# v1.241 P1: classifier unavailable -> FAIL CLOSED (no values, rc 3), never the old "[]" fallback
+# shellcheck disable=SC2034  # NOLIB_OUT/NOLIB_RC are consumed by the assert eval expressions below
+NOLIB_OUT="$( (unset -f nftban_config_sensitive_keys_json; nftban_cmd_config_show) 2>/dev/null)" && NOLIB_RC=0 || NOLIB_RC=$?
+assert "CLASSIFIER_MISSING_RC3"            '[[ "$NOLIB_RC" == "3" ]]'
+assert "CLASSIFIER_MISSING_NO_VALUES"      '! grep -qF "$SECRET" <<<"$NOLIB_OUT" && ! grep -q "smtp.example.test" <<<"$NOLIB_OUT"'
 
 echo ""
 echo "=== config_show_secret_redaction_v1227: PASS=$PASS FAIL=$FAIL ==="

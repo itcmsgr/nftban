@@ -63,39 +63,41 @@ extract() { awk "/^$2\(\) \{/{f=1} f{print} f&&/^\}/{exit}" "$1"; }
 # --- cmd_support wrappers (use _redact_unavailable) — force lib unavailable ---
 SFN="$WORK/support_fns.sh"
 extract "$SUPPORT" "_redact_unavailable" >  "$SFN"
+extract "$SUPPORT" "_support_redaction_ready"  >> "$SFN"   # v1.241 P1 readiness (re-sources from NFTBAN_LIB_DIR)
+extract "$SUPPORT" "_support_redaction_failed" >> "$SFN"
 extract "$SUPPORT" "_redact_secrets"     >> "$SFN"
 extract "$SUPPORT" "_redact_comms"       >> "$SFN"
 extract "$SUPPORT" "_support_scrub_stream" >> "$SFN"
 
 # _redact_secrets fail-loud (string)
-out=$(bash -c "source '$SFN'; set +e; _redact_secrets 'NFTBAN_SMTP_PASS=${M}-a'" 2>"$WORK/e1"); rc=$?
-echo "$out" | grep -qF "$MARKER" && ! echo "$out" | grep -q "$M" && [ "$rc" = 0 ] && grep -q 'SECURITY..ERROR. nftban_redact.sh unavailable' "$WORK/e1" \
-  && ok "_redact_secrets fail-loud: marker, no secret, stderr alarm, rc0" || no "_redact_secrets: out='$out' rc=$rc err=$(cat "$WORK/e1")"
+rc=0; out=$(bash -c "export NFTBAN_LIB_DIR='$NOLIB'; source '$SFN'; set +e; _redact_secrets 'NFTBAN_SMTP_PASS=${M}-a'" 2>"$WORK/e1") || rc=$?
+echo "$out" | grep -qF "$MARKER" && ! echo "$out" | grep -q "$M" && [ "$rc" = 3 ] && grep -q 'SECURITY..ERROR. nftban_redact.sh unavailable' "$WORK/e1" \
+  && ok "_redact_secrets fail-loud: marker, no secret, stderr alarm, rc3 (v1.241 P1)" || no "_redact_secrets: out='$out' rc=$rc err=$(cat "$WORK/e1")"
 
 # _redact_comms fail-loud (string)
-out=$(bash -c "source '$SFN'; set +e; _redact_comms 'NFTBAN_SMTP_PASS=${M}-b'" 2>/dev/null)
-echo "$out" | grep -qF "$MARKER" && ! echo "$out" | grep -q "$M" && ok "_redact_comms fail-loud: marker, no secret" || no "_redact_comms: $out"
+rc=0; out=$(bash -c "export NFTBAN_LIB_DIR='$NOLIB'; source '$SFN'; set +e; _redact_comms 'NFTBAN_SMTP_PASS=${M}-b'" 2>/dev/null) || rc=$?
+echo "$out" | grep -qF "$MARKER" && ! echo "$out" | grep -q "$M" && [ "$rc" = 3 ] && ok "_redact_comms fail-loud: marker, no secret, rc3" || no "_redact_comms: $out rc=$rc"
 
 # _support_scrub_stream fail-loud (stream — must DISCARD stdin, not cat)
-out=$(bash -c "source '$SFN'; set +e; printf '%s\n' 'NFTBAN_SMTP_PASS=${M}-c' 'attacker 1.2.3.4' | _support_scrub_stream" 2>/dev/null)
-echo "$out" | grep -qF "$MARKER" && ! echo "$out" | grep -q "$M" && ! echo "$out" | grep -q '1.2.3.4' \
-  && ok "_support_scrub_stream fail-loud: marker, stdin discarded (no passthrough)" || no "_support_scrub_stream: $out"
+rc=0; out=$(bash -c "export NFTBAN_LIB_DIR='$NOLIB'; source '$SFN'; set +e; printf '%s\n' 'NFTBAN_SMTP_PASS=${M}-c' 'attacker 1.2.3.4' | _support_scrub_stream" 2>/dev/null) || rc=$?
+echo "$out" | grep -qF "$MARKER" && ! echo "$out" | grep -q "$M" && ! echo "$out" | grep -q '1.2.3.4' && [ "$rc" = 3 ] \
+  && ok "_support_scrub_stream fail-loud: marker, stdin discarded (no passthrough), rc3" || no "_support_scrub_stream: $out rc=$rc"
 
 # --- cmd_debug _debug_scrub_stream (self-sources; point NFTBAN_LIB_DIR at a lib-less dir) ---
 DFN="$WORK/debug_fn.sh"; extract "$DEBUG" "_debug_scrub_stream" > "$DFN"
-out=$(bash -c "export NFTBAN_LIB_DIR='$NOLIB'; source '$DFN'; set +e; printf '%s\n' 'NFTBAN_SMTP_PASS=${M}-d' | _debug_scrub_stream" 2>"$WORK/e2"); rc=$?
-echo "$out" | grep -qF "$MARKER" && ! echo "$out" | grep -q "$M" && [ "$rc" = 0 ] && grep -q 'SECURITY..ERROR' "$WORK/e2" \
-  && ok "_debug_scrub_stream fail-loud: marker, no secret, stderr, rc0 (no else cat)" || no "_debug_scrub_stream: out='$out' rc=$rc"
+rc=0; out=$(bash -c "export NFTBAN_LIB_DIR='$NOLIB'; source '$DFN'; set +e; printf '%s\n' 'NFTBAN_SMTP_PASS=${M}-d' | _debug_scrub_stream" 2>"$WORK/e2") || rc=$?
+echo "$out" | grep -qF "$MARKER" && ! echo "$out" | grep -q "$M" && [ "$rc" = 3 ] && grep -q 'SECURITY..ERROR' "$WORK/e2" \
+  && ok "_debug_scrub_stream fail-loud: marker, no secret, stderr, rc3 (no else cat)" || no "_debug_scrub_stream: out='$out' rc=$rc"
 
 # --- cmd_update _fx_redact (self-sources; lib-less dir) ---
 FFN="$WORK/fx_fn.sh"; extract "$UPD" "_fx_redact" > "$FFN"
-out=$(bash -c "export NFTBAN_LIB_DIR='$NOLIB'; source '$FFN'; set +e; printf '%s\n' 'NFTBAN_SMTP_PASS=${M}-e' | _fx_redact" 2>/dev/null)
+out=$(bash -c "export NFTBAN_LIB_DIR='$NOLIB'; source '$FFN'; set +e; printf '%s\n' 'NFTBAN_SMTP_PASS=${M}-e' | _fx_redact" 2>/dev/null) || true   # v1.241 P1: rc 3 on failure
 echo "$out" | grep -qF "$MARKER" && ! echo "$out" | grep -q "$M" && ok "_fx_redact fail-loud: marker, no secret (weak sed retired)" || no "_fx_redact: $out"
 
 # --- source-level retirement assertions ---
 [ "$(grep -c 'else cat' "$SUPPORT" "$DEBUG" "$UPD" 2>/dev/null | awk -F: '{s+=$2}END{print s}')" = 0 ] && ok "no 'else cat' passthrough remains in any wrapper" || no "else cat still present"
 grep -qE '^\s*readonly -a SECRET_PATTERNS' "$SUPPORT" && no "SECRET_PATTERNS array still present" || ok "SECRET_PATTERNS array retired"
-grep -q 'source .*nftban_redact.sh' "$VERIFY" && grep -q 'declare -F nftban_redact_string' "$VERIFY" && ok "verify_installation asserts nftban_redact.sh + API" || no "verify_installation missing redactor assertion"
+grep -q 'source .*nftban_redact.sh' "$VERIFY" && grep -q 'nftban_redact_ensure' "$VERIFY" && ok "verify_installation asserts nftban_redact.sh + readiness probe (v1.241 P1)" || no "verify_installation missing redactor assertion"
 
 # --- no coverage shrink WITH the lib present (wrappers still redact via the authority) ---
 out=$(bash -c "source '$LIB'; source '$SFN'; set +e; _redact_secrets 'NFTBAN_SMTP_PASS=${M}-f NFTBAN_CONNECTOR_KAFKA_PARTITION_KEY=part-keep bypass=5'")
