@@ -1,0 +1,27 @@
+{
+  "success": true,
+  "timestamp": "2026-12-13T10:00:00Z",
+  "data": {
+    "ip": "203.0.113.32",
+    "found": true,
+    "ban_status": "banned",
+    "ban_status_cause": null,
+    "locations": [
+      "nftban:blacklist:manual"
+    ],
+    "count": 1,
+    "geoip": {
+      "country_code": "",
+      "country_name": "",
+      "country_banned": false
+    },
+    "ban_set": "blacklist_manual_ipv4",
+    "banned_at": "2026-12-12T02:00:00Z",
+    "expires_at": null,
+    "expires_in_seconds": null,
+    "timeout_seconds": null,
+    "permanent": true,
+    "source": "login",
+    "ban_note": "escalated to permanent after 3 temporary ban(s), last 2026-12-12 01:00:00 (source: login); the escalation itself is not in bans.log"
+  }
+}

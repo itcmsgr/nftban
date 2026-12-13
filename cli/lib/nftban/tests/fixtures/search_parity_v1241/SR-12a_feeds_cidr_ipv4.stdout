@@ -1,0 +1,42 @@
+
+
+═══════════════════════════════════════════════════════════════
+  IP Search Results: 203.0.113.50
+═══════════════════════════════════════════════════════════════
+
+✓ STATUS: NOT BANNED
+
+Absent from nftables sets:
+───────────────────────────────────────────────────────────────
+  ✗ whitelist_ipv4         (read from the kernel)
+  ✗ blacklist_manual_ipv4  (read from the kernel)
+  ✗ blacklist_ipv4         (read from the kernel)
+
+Found in threat feeds (exact match):
+───────────────────────────────────────────────────────────────
+  ✓ blocklist_de
+
+Found in threat feed CIDR ranges (containment match):
+───────────────────────────────────────────────────────────────
+  ✓ blocklist_de → CIDR (IP 203.0.113.50 is within this range)
+
+
+BotGuard decision-cache — CACHE ONLY — not currently enforced (not durable nft/kernel state; it never changes the kernel-set status above):
+───────────────────────────────────────────────────────────────
+  BotGuard temporary cache: unavailable
+  (cache failure does NOT imply this IP is safe or not banned;
+   durable nft/kernel state is the source of truth)
+
+═══════════════════════════════════════════════════════════════
+
+💡 Quick Actions:
+───────────────────────────────────────────────────────────────
+  Ban temporarily (1 hour):
+    nftban ban 203.0.113.50 --timeout 3600
+
+  Ban permanently:
+    nftban ban 203.0.113.50
+
+  Add to whitelist (permanent protection):
+    nftban whitelist add 203.0.113.50
+

@@ -1,0 +1,27 @@
+{
+  "success": true,
+  "timestamp": "2026-12-13T10:00:00Z",
+  "data": {
+    "ip": "203.0.113.30",
+    "found": true,
+    "ban_status": "banned",
+    "ban_status_cause": null,
+    "locations": [
+      "nftban:blacklist:manual"
+    ],
+    "count": 1,
+    "geoip": {
+      "country_code": "",
+      "country_name": "",
+      "country_banned": false
+    },
+    "ban_set": "blacklist_manual_ipv4",
+    "banned_at": "2026-12-13T09:30:00Z",
+    "expires_at": "2026-12-13T10:30:00Z",
+    "expires_in_seconds": 1800,
+    "timeout_seconds": 3600,
+    "permanent": false,
+    "source": "login",
+    "ban_note": null
+  }
+}

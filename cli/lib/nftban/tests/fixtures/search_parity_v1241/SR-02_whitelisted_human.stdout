@@ -1,0 +1,33 @@
+
+
+═══════════════════════════════════════════════════════════════
+  IP Search Results: 192.0.2.20
+═══════════════════════════════════════════════════════════════
+
+✓ STATUS: WHITELISTED
+
+Found in nftables sets:
+───────────────────────────────────────────────────────────────
+  ✓ WHITELISTED in nftban
+    → Priority: HIGHEST (cannot be banned)
+
+
+BotGuard decision-cache — CACHE ONLY — not currently enforced (not durable nft/kernel state; it never changes the kernel-set status above):
+───────────────────────────────────────────────────────────────
+  BotGuard temporary cache: unavailable
+  (cache failure does NOT imply this IP is safe or not banned;
+   durable nft/kernel state is the source of truth)
+
+═══════════════════════════════════════════════════════════════
+
+💡 Quick Actions:
+───────────────────────────────────────────────────────────────
+  Ban temporarily (1 hour):
+    nftban ban 192.0.2.20 --timeout 3600
+
+  Ban permanently:
+    nftban ban 192.0.2.20
+
+  Add to whitelist (permanent protection):
+    nftban whitelist add 192.0.2.20
+
