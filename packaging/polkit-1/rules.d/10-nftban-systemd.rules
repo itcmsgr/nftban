@@ -133,8 +133,8 @@ polkit.addRule(function (action, subject) {
             // nftban-suricata-stats.service was NEVER in this allowlist and is
             // not added here.
 
-            // NFTBan Login Monitor
-            "nftban-login-monitor.service",
+            // NFTBan Login Monitor — REMOVED v1.241 (RAT-020): the unit was
+            // removed in v1.23.0 (LoginMon runs inside nftband.service).
 
             // Native Suricata Services (direct management)
             "suricata.service",
