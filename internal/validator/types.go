@@ -390,6 +390,9 @@ const (
 	CodeHelperChainMissing = "VAL-CHAIN-002"
 	CodeChainCountDrop     = "VAL-CHAIN-003"
 	CodeChainEmpty         = "VAL-CHAIN-004" // B80-3: chain exists but has no rules
+	// v1.241 N-5 (STATUS-PROTECTED-IGNORES-FORWARD): input/forward exists but is not a base
+	// chain at its hook with policy drop, so it does not protect.
+	CodeBaseChainNotDrop = "VAL-CHAIN-005"
 
 	// Anchor findings
 	CodeAnchorMissing  = "VAL-ANCHOR-001"

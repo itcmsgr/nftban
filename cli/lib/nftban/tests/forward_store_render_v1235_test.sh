@@ -99,7 +99,7 @@ for fam in ip ip6; do
     sa="ip saddr"; F=ipv4; [[ $fam == ip6 ]] && { sa="ip6 saddr"; F=ipv6; }
     blk=$(awk -v t="table $fam nftban {" '$0==t{p=1} p&&/^    chain forward \{/{c=1} c{print} c&&/^    \}/{exit}' "$TPL")
     seq=$(printf '%s\n' "$blk" | grep -oE 'comment "nftban:fwd:[a-z-]+"' | sed 's/.*fwd:\([a-z-]*\)"/\1/' | paste -sd' ' -)
-    [[ "$seq" == "ban-manual ban ct invalid egress publish-tcp publish-udp" ]] || { order_ok=0; echo "      $fam order: $seq"; }
+    [[ "$seq" == "ban-manual ban ct invalid antispoof egress publish-tcp publish-udp" ]] || { order_ok=0; echo "      $fam order: $seq"; }
     [[ "$blk" == *"policy drop;"* ]] || { order_ok=0; echo "      $fam: no policy drop"; }
     [[ "$blk" == *"$sa != @whitelist_$F $sa @blacklist_$F counter drop"* ]] || { order_ok=0; echo "      $fam: ban rule without whitelist exemption"; }
     wla=$(printf '%s\n' "$blk" | grep -vE '^[[:space:]]*#' | grep -E 'whitelist' | grep -cw 'accept' || true)
@@ -107,7 +107,7 @@ for fam in ip ip6; do
     untag=$(printf '%s\n' "$blk" | grep -vE '^[[:space:]]*#' | grep -E ' (accept|drop) ' | grep -vc 'nftban:fwd:' || true)
     [[ "$untag" -eq 0 ]] || { order_ok=0; echo "      $fam: $untag untagged rule(s)"; }
 done
-[[ $order_ok -eq 1 ]] && ok "S6/S9 forward order bans -> ct -> invalid -> egress -> publish; whitelist only as ban exemption; all tagged; policy drop (ip, ip6)" || no "S6 chain order"
+[[ $order_ok -eq 1 ]] && ok "S6/S9 forward order bans -> ct -> invalid -> antispoof -> egress -> publish; whitelist only as ban exemption; all tagged; policy drop (ip, ip6)" || no "S6 chain order"
 
 # S7 add / remove / dedupe
 : > "$STORE"
