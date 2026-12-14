@@ -76,10 +76,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # SHA-pinned like every other action in this workflow (B4). fetch-depth: 0
-      # is REQUIRED, not cosmetic: the conffile gate resolves its baseline with
-      # `git describe --tags`, which returns nothing in a shallow checkout — the
-      # gate would then exit 2 on every run, or worse, be given a baseline that
-      # silently does not exist.
+      # is REQUIRED, not cosmetic: the conffile gate resolves its baseline from
+      # the repository's v* tags, which a shallow checkout does not have — the
+      # gate would then exit 2 on every run.
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           fetch-depth: 0
@@ -101,6 +100,24 @@ jobs:
       #    ZERO release protection while reading, on a green board, exactly like one
       #    that does. No `|| true`, no `continue-on-error`: a non-zero rc must fail
       #    this job, and this job gates every build/publish job in the file.
+      # ⛔ v1.241 R1. The baseline is the previous PUBLISHED release, never the
+      #    candidate. Up to v1.240 the gate took `git describe --tags`, which on a
+      #    tag push IS the release tag: it compared the release with itself and
+      #    passed by construction. Drafts are excluded here; the gate itself
+      #    excludes the candidate (same tag or same commit) and fails when no
+      #    baseline resolves. The file is exported to both gate invocations below.
+      - name: Resolve published releases (conffile gate baseline)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          f="$RUNNER_TEMP/nftban-published-tags.txt"
+          gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases \
+              --limit 1000 --json tagName --jq '.[].tagName' > "$f"
+          grep -qE '^v[0-9]' "$f" || { echo "::error::no published release found - the conffile gate has no baseline"; exit 1; }
+          echo "published releases: $(grep -c . "$f"), newest: $(sort -V "$f" | tail -1)"
+          echo "NFTBAN_CONFFILE_PUBLISHED_TAGS_FILE=$f" >> "$GITHUB_ENV"
+
       - name: No shipped conffile silently mutated since the last release
         run: ./scripts/ci/check-conffile-mutation.sh
 
@@ -259,9 +276,9 @@ jobs:
     # protected `privacy-gate` environment (not repo-level, by design). Declare the
     # environment so they resolve here — preserving maintainer approval + scoping.
     environment: privacy-gate
-    # v1.157 PR-C: setup-go installs the exact go.mod patch (1.26.11); a single
+    # v1.157 PR-C: setup-go installs the exact go.mod patch (1.26.12); a single
     # unconditional setup-go feeds the build, so GOTOOLCHAIN=local avoids a
-    # redundant toolchain re-download. Compiler version is unchanged (1.26.11),
+    # redundant toolchain re-download. Compiler version is unchanged (1.26.12),
     # so binary output stays byte-reproducible.
     env:
       GOTOOLCHAIN: local
@@ -310,8 +327,8 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v5.6.0
         with:
-          # v1.157 PR-C: pin exact patch (matches go.mod `go 1.26.11`).
-          go-version: '1.26.11'
+          # v1.157 PR-C: pin exact patch (matches go.mod `go 1.26.12`).
+          go-version: '1.26.12'
 
       - name: Build binaries
         run: |
@@ -675,10 +692,10 @@ jobs:
     # (slsa-github-generator internal/builders/go/README.md "Referencing the SLSA builder").
     uses: slsa-framework/slsa-github-generator/.github/workflows/builder_go_slsa3.yml@v2.1.0
     with:
-      # v1.157 PR-C: pin exact patch (matches go.mod `go 1.26.11`) so the SLSA builder
+      # v1.157 PR-C: pin exact patch (matches go.mod `go 1.26.12`) so the SLSA builder
       # selects the same toolchain patch. GOTOOLCHAIN cannot be injected into a
       # third-party reusable workflow, so it is left to the builder.
-      go-version: "1.26.11"
+      go-version: "1.26.12"
       config-file: .github/slsa/nftban-core.yml
       # v1.231.0 SLSA-IDENTITY: VERSION is now BARE (see build-binaries.outputs)
       # and GIT_COMMIT carries chain-of-custody back to the provenance subject.
@@ -1738,8 +1755,8 @@ jobs:
       - name: Set up Go (PR-D binary witness)
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v5.6.0
         with:
-          # v1.157 PR-C: pin exact patch (matches go.mod `go 1.26.11`).
-          go-version: '1.26.11'
+          # v1.157 PR-C: pin exact patch (matches go.mod `go 1.26.12`).
+          go-version: '1.26.12'
 
       - name: PR-D binary govulncheck witness over shipped artifacts
         run: |

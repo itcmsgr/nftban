@@ -44,59 +44,20 @@ declare -F nftban_has_non_whitespace >/dev/null 2>&1 || \
 # COMMAND: conflicts
 # =============================================================================
 
-nftban_health_cmd_conflicts() {
-    # Detect and optionally remove conflicting firewalls
-    # Usage: nftban health conflicts [--fix] [--yes]
-    # Args: --fix = remove conflicts, --yes = auto-confirm
-
-    local fix_mode=false
-    local auto_yes=false
-
-    for arg in "$@"; do
-        case "$arg" in
-            --fix|--remove) fix_mode=true ;;
-            --yes|-y) auto_yes=true ;;
-            --help|-h)
-                echo "Usage: nftban health conflicts [--fix] [--yes]"
-                echo ""
-                echo "Detect and optionally remove conflicting firewalls."
-                echo ""
-                echo "Options:"
-                echo "  --fix, --remove    Remove detected conflicts"
-                echo "  --yes, -y          Auto-confirm removal (no prompts)"
-                echo ""
-                echo "Detects: fail2ban, ufw, firewalld, CSF, iptables"
-                echo "Panel-aware: Uses correct conflicts per panel+distro"
-                return 0
-                ;;
-        esac
-    done
-
-    # Load firewall conflicts module
-    if ! declare -f nftban_detect_all_conflicts >/dev/null 2>&1; then
-        if [[ -f "${NFTBAN_LIB_DIR}/core/nftban_firewall_conflicts.sh" ]]; then
-            source "${NFTBAN_LIB_DIR}/core/nftban_firewall_conflicts.sh" || return 1
-        else
-            echo "ERROR: Firewall conflicts module not found" >&2
-            return 1
-        fi
-    fi
-
-    # Detect panel and distro
-    local panel distro
-    panel=$(nftban_detect_panel)
-    distro=$(nftban_detect_distro)
-
-    echo ""
-    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    echo "  NFTBan Firewall Conflict Detection"
-    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    echo ""
-    echo "  System:  $panel on $distro"
-    echo ""
-
-    # Run detection FIRST (returns severity as exit code, don't let set -e kill us)
-    nftban_detect_all_conflicts || true
+# _nftban_health_conflicts_scan — print the ACTIVE CONFLICTS and GHOST NFT TABLES boxes and set
+# the verdict globals. v1.241 Y1-e: a function so that `--fix` can re-run the SAME scan after the
+# fix (output suppressed) and return the post-fix verdict.
+#   _HC_HAS_CONFLICTS   true|false  a competing firewall service is active/enabled
+#   _HC_GHOST_FOUND     true|false  an unattributed foreign table exists
+#   _HC_GHOST_COUNT     n
+#   _HC_DOCKER_COUNT    n           foreign tables attributed to Docker (nftban_table_docker_managed)
+#   _HC_TABLES_READABLE true|false  false = the live table list could not be read (UNKNOWN)
+_nftban_health_conflicts_scan() {
+    _HC_HAS_CONFLICTS=false
+    _HC_GHOST_FOUND=false
+    _HC_GHOST_COUNT=0
+    _HC_DOCKER_COUNT=0
+    _HC_TABLES_READABLE=true
 
     # Show DETECTED CONFLICTS (what's ACTUALLY active)
     echo "┌────────────────────────────────────────────────────────────┐"
@@ -182,7 +143,7 @@ nftban_health_cmd_conflicts() {
     echo ""
 
     # v1.48.0: Ghost table detection (live nft state)
-    local ghost_found=false
+    local ghost_found=false docker_count=0
     if command -v nft &>/dev/null; then
         # `|| true` swallowed the read failure and left live_tables empty, and
         # an empty list walks straight into the "sole authority" branch below.
@@ -193,6 +154,7 @@ nftban_health_cmd_conflicts() {
         # rc=0 with no output is not an empty table list: nft lists what it can
         # see, and this host is running NFTBan's own tables.
         nftban_has_non_whitespace "$live_tables" || tables_readable=false
+        _HC_TABLES_READABLE="$tables_readable"
         echo "┌────────────────────────────────────────────────────────────┐"
         echo "│ GHOST NFT TABLES (live state)                              │"
         echo "├────────────────────────────────────────────────────────────┤"
@@ -204,6 +166,15 @@ nftban_health_cmd_conflicts() {
             case "$tspec" in
                 "ip nftban"|"ip6 nftban"|"ip raw"|"ip6 raw") continue ;;
             esac
+            # v1.241 Y1-e: Docker's iptables-nft tables are Docker-managed, not an unresolved
+            # ghost. They are reported, never counted in the verdict, and never touched here
+            # (owner: Docker NAT rules are not an authority to remove).
+            if declare -F nftban_table_docker_managed >/dev/null 2>&1 \
+                && nftban_table_docker_managed "${tspec%% *}" "${tspec#* }"; then
+                printf "│  ● %-56s│\n" "$tspec: Docker-managed (preserved)"
+                ((docker_count++)) || true
+                continue
+            fi
             printf "│  ✗ %-56s│\n" "$tspec"
             ghost_found=true
             ((ghost_count++)) || true
@@ -211,34 +182,120 @@ nftban_health_cmd_conflicts() {
         if [[ "$tables_readable" != "true" ]]; then
             printf "│  %-58s│\n" "? Cannot read live nft tables — ghost tables NOT checked"
             printf "│  %-58s│\n" "  (this is not evidence of sole authority)"
+        elif [[ "$ghost_found" == "false" && "$docker_count" -gt 0 ]]; then
+            printf "│  %-58s│\n" "✓ No ghost tables (Docker tables are not a conflict)"
         elif [[ "$ghost_found" == "false" ]]; then
             echo "│  ✓ No ghost tables — NFTBan has sole authority             │"
         fi
         echo "└────────────────────────────────────────────────────────────┘"
         echo ""
+        _HC_GHOST_COUNT="$ghost_count"
     fi
+    _HC_HAS_CONFLICTS="$has_conflicts"
+    _HC_GHOST_FOUND="$ghost_found"
+    _HC_DOCKER_COUNT="$docker_count"
+    return 0
+}
 
-    # Show verdict
-    if [[ "$has_conflicts" == true ]] || [[ "$ghost_found" == true ]]; then
+# _nftban_health_conflicts_rc — the verdict as an exit code, from the scan globals.
+# 1 = a conflict or an unattributed ghost table remains, or the live tables could not be read
+# (an unread table list is never a clean verdict); 0 = clean.
+_nftban_health_conflicts_rc() {
+    if [[ "$_HC_HAS_CONFLICTS" == true || "$_HC_GHOST_FOUND" == true || "$_HC_TABLES_READABLE" != true ]]; then
+        return 1
+    fi
+    return 0
+}
+
+# _nftban_health_conflicts_verdict_box — the human verdict box, from the scan globals.
+_nftban_health_conflicts_verdict_box() {
+    if [[ "$_HC_HAS_CONFLICTS" == true ]] || [[ "$_HC_GHOST_FOUND" == true ]]; then
         echo "  ┌──────────────────────────────────────────────────────────┐"
         echo "  │  CONFLICTS DETECTED                                      │"
         echo "  │                                                          │"
-        if [[ "$has_conflicts" == true ]]; then
+        if [[ "$_HC_HAS_CONFLICTS" == true ]]; then
             echo "  │  Conflicting firewalls may interfere with NFTBan.        │"
         fi
-        if [[ "$ghost_found" == true ]]; then
+        if [[ "$_HC_GHOST_FOUND" == true ]]; then
             echo "  │  Ghost nft tables found (left by disabled firewalls).    │"
         fi
         echo "  │  Run: nftban health conflicts --fix                      │"
+        echo "  └──────────────────────────────────────────────────────────┘"
+    elif [[ "$_HC_TABLES_READABLE" != true ]]; then
+        echo "  ┌──────────────────────────────────────────────────────────┐"
+        echo "  │  CONFLICT CHECK INCOMPLETE                               │"
+        echo "  │                                                          │"
+        echo "  │  Live nft tables could not be read: verdict UNKNOWN.     │"
         echo "  └──────────────────────────────────────────────────────────┘"
     else
         echo "  ┌──────────────────────────────────────────────────────────┐"
         echo "  │  NO CONFLICTS DETECTED                                   │"
         echo "  │                                                          │"
         echo "  │  System is clean. NFTBan can operate without conflicts.  │"
+        if [[ "$_HC_DOCKER_COUNT" -gt 0 ]]; then
+            printf "  │  %-56s│\n" "Docker-managed tables: ${_HC_DOCKER_COUNT} (preserved, not a conflict)"
+        fi
         echo "  └──────────────────────────────────────────────────────────┘"
     fi
     echo ""
+}
+
+nftban_health_cmd_conflicts() {
+    # Detect and optionally remove conflicting firewalls
+    # Usage: nftban health conflicts [--fix] [--yes]
+    # Args: --fix = remove conflicts, --yes = auto-confirm
+
+    local fix_mode=false
+    local auto_yes=false
+
+    for arg in "$@"; do
+        case "$arg" in
+            --fix|--remove) fix_mode=true ;;
+            --yes|-y) auto_yes=true ;;
+            --help|-h)
+                echo "Usage: nftban health conflicts [--fix] [--yes]"
+                echo ""
+                echo "Detect and optionally remove conflicting firewalls."
+                echo ""
+                echo "Options:"
+                echo "  --fix, --remove    Remove detected conflicts"
+                echo "  --yes, -y          Auto-confirm removal (no prompts)"
+                echo ""
+                echo "Detects: fail2ban, ufw, firewalld, CSF, iptables"
+                echo "Panel-aware: Uses correct conflicts per panel+distro"
+                return 0
+                ;;
+        esac
+    done
+
+    # Load firewall conflicts module
+    if ! declare -f nftban_detect_all_conflicts >/dev/null 2>&1; then
+        if [[ -f "${NFTBAN_LIB_DIR}/core/nftban_firewall_conflicts.sh" ]]; then
+            source "${NFTBAN_LIB_DIR}/core/nftban_firewall_conflicts.sh" || return 1
+        else
+            echo "ERROR: Firewall conflicts module not found" >&2
+            return 1
+        fi
+    fi
+
+    # Detect panel and distro
+    local panel distro
+    panel=$(nftban_detect_panel)
+    distro=$(nftban_detect_distro)
+
+    echo ""
+    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+    echo "  NFTBan Firewall Conflict Detection"
+    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+    echo ""
+    echo "  System:  $panel on $distro"
+    echo ""
+
+    # Run detection FIRST (returns severity as exit code, don't let set -e kill us)
+    nftban_detect_all_conflicts || true
+
+    _nftban_health_conflicts_scan
+    _nftban_health_conflicts_verdict_box
 
     # Show registry info as reference (smaller, informational)
     local expected_conflicts
@@ -247,30 +304,66 @@ nftban_health_cmd_conflicts() {
     echo "    $expected_conflicts"
     echo ""
 
-    # Fix if requested
-    if [[ "$fix_mode" == true ]]; then
-        echo ""
-        if [[ "$auto_yes" == true ]]; then
-            nftban_remove_conflicts --yes --panel "$panel"
-        else
-            nftban_remove_conflicts --panel "$panel"
-        fi
-        # v1.48.0: Always run ghost cleanup on --fix (idempotent)
-        if declare -f nftban_cleanup_ghost_tables &>/dev/null; then
-            echo ""
-            echo "Cleaning ghost nftables tables..."
-            nftban_cleanup_ghost_tables
-            echo ""
-            echo "Validating hook authority..."
-            nftban_validate_hook_authority || true
-        fi
+    if [[ "$fix_mode" != true ]]; then
+        _nftban_health_conflicts_rc
+        return $?
     fi
 
-    # Return based on actual conflicts found
-    if [[ "$has_conflicts" == true ]] || [[ "$ghost_found" == true ]]; then
-        return 1
+    # Fix requested.
+    # v1.241 Y1-e (BUG-HEALTH-CONFLICTS-FIX-EXIT-1-AFTER-SUCCESSFUL-FIX-DOCKER-TABLES-COUNT-AS-GHOST):
+    # the exit code is the POST-FIX verdict (a fresh scan after the fix), not the pre-fix one,
+    # and the fix's own failure (rc 2: backup failed, nothing disabled) is propagated.
+    # nftban_remove_conflicts contract: 0 = done (or aborted at the prompt), 1 = nothing to
+    # remove, 2 = failed.
+    echo ""
+    local fix_rc=0
+    NFTBAN_CONFLICTS_GHOST_PASS_DONE=0
+    if [[ "$auto_yes" == true ]]; then
+        nftban_remove_conflicts --yes --panel "$panel" || fix_rc=$?
+    else
+        nftban_remove_conflicts --panel "$panel" || fix_rc=$?
     fi
-    return 0
+    # v1.48.0: Always run ghost cleanup on --fix (idempotent). v1.241 Y1-e: ONE pass —
+    # nftban_remove_conflicts already ran it when it disabled something; the same tables are
+    # removed either way (removal stays gated by nftban_table_content_class).
+    if [[ "${NFTBAN_CONFLICTS_GHOST_PASS_DONE:-0}" != 1 ]] && declare -f nftban_cleanup_ghost_tables &>/dev/null; then
+        echo ""
+        echo "Cleaning ghost nftables tables..."
+        nftban_cleanup_ghost_tables
+        echo ""
+        echo "Validating hook authority..."
+        nftban_validate_hook_authority || true
+    fi
+
+    # Post-fix verdict: the same scan, output suppressed (the globals are set in this shell).
+    _nftban_health_conflicts_scan >/dev/null 2>&1
+    echo ""
+    echo "Post-fix check:"
+    if [[ "$_HC_HAS_CONFLICTS" == true ]]; then
+        echo "  Conflicting firewalls: STILL PRESENT (see: nftban health conflicts)"
+    else
+        echo "  Conflicting firewalls: none active"
+    fi
+    if [[ "$_HC_TABLES_READABLE" != true ]]; then
+        echo "  Foreign nft tables: UNKNOWN (live tables could not be read)"
+    elif [[ "$_HC_GHOST_FOUND" == true ]]; then
+        echo "  Foreign nft tables: ${_HC_GHOST_COUNT} unresolved (not removed: populated or unreadable, not attributable)"
+    else
+        echo "  Foreign nft tables: none unresolved"
+    fi
+    if [[ "$_HC_DOCKER_COUNT" -gt 0 ]]; then
+        echo "  Docker-managed tables: ${_HC_DOCKER_COUNT} (Docker's own NAT/filter rules; preserved, not a conflict)"
+    fi
+    if [[ $fix_rc -eq 2 ]]; then
+        echo "  Result: FIX FAILED (see the reason above); exit 2"
+        return 2
+    fi
+    if _nftban_health_conflicts_rc; then
+        echo "  Result: RESOLVED; exit 0"
+        return 0
+    fi
+    echo "  Result: NOT RESOLVED; exit 1"
+    return 1
 }
 
 # =============================================================================
@@ -1266,6 +1359,7 @@ nftban_health_cmd_botguard() {
 # EXPORTS
 # =============================================================================
 
+export -f _nftban_health_conflicts_scan _nftban_health_conflicts_rc _nftban_health_conflicts_verdict_box
 export -f nftban_health_cmd_conflicts
 export -f nftban_health_cmd_config
 export -f nftban_health_cmd_rbl
