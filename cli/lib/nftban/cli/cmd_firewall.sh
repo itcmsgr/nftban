@@ -291,11 +291,20 @@ _firewall_substitute_placeholders() {
     # the fwd_* set placeholders, in the SAME render (one transaction with the rules, and the
     # boot projection). A store that exists but cannot be read REFUSES the render: loading
     # empty allows would silently cut every approved forwarded flow.
+    # v1.241 S2: the route rows are projected here too (rule placeholders + the anti-spoof set).
+    # A route row that cannot be projected (invalid line, over the cap) also REFUSES the render:
+    # a skipped drop row would silently widen what is forwarded (owner N1).
     # Exported function-locals: the awk below reads them through ENVIRON (no -v escape processing).
     local -x FWD_EL_EGRESS="" FWD_EL_UPLINK="" FWD_EL_PUB_TCP4="" FWD_EL_PUB_UDP4="" FWD_EL_PUB_TCP6="" FWD_EL_PUB_UDP6=""
+    local -x FWD_EL_ANTISPOOF4="" FWD_EL_ANTISPOOF6="" FWD_RT_DROP4="" FWD_RT_ACCEPT4="" FWD_RT_DROP6="" FWD_RT_ACCEPT6=""
     if declare -F nftban_forward_render_elements >/dev/null 2>&1 \
        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_forward.sh"; then
-        if ! nftban_forward_render_elements; then
+        local _fwd_rc=0
+        nftban_forward_render_elements || _fwd_rc=$?
+        if [[ $_fwd_rc -eq 3 ]]; then
+            echo "[NFTBan ERROR] forwarding route rows cannot be applied: render refused (the running rules are kept)" >&2
+            return 1
+        elif [[ $_fwd_rc -ne 0 ]]; then
             echo "[NFTBan ERROR] forwarding store unreadable: render refused (the running rules are kept)" >&2
             return 1
         fi
@@ -316,6 +325,12 @@ _firewall_substitute_placeholders() {
         /^__FWD_PUBLISH_UDP4_ELEMENTS__$/ { if (ENVIRON["FWD_EL_PUB_UDP4"] != "") print ENVIRON["FWD_EL_PUB_UDP4"]; next }
         /^__FWD_PUBLISH_TCP6_ELEMENTS__$/ { if (ENVIRON["FWD_EL_PUB_TCP6"] != "") print ENVIRON["FWD_EL_PUB_TCP6"]; next }
         /^__FWD_PUBLISH_UDP6_ELEMENTS__$/ { if (ENVIRON["FWD_EL_PUB_UDP6"] != "") print ENVIRON["FWD_EL_PUB_UDP6"]; next }
+        /^__FWD_ANTISPOOF4_ELEMENTS__$/   { if (ENVIRON["FWD_EL_ANTISPOOF4"] != "") print ENVIRON["FWD_EL_ANTISPOOF4"]; next }
+        /^__FWD_ANTISPOOF6_ELEMENTS__$/   { if (ENVIRON["FWD_EL_ANTISPOOF6"] != "") print ENVIRON["FWD_EL_ANTISPOOF6"]; next }
+        /^__FWD_ROUTE4_DROP_RULES__$/     { if (ENVIRON["FWD_RT_DROP4"]   != "") print ENVIRON["FWD_RT_DROP4"];   next }
+        /^__FWD_ROUTE4_ACCEPT_RULES__$/   { if (ENVIRON["FWD_RT_ACCEPT4"] != "") print ENVIRON["FWD_RT_ACCEPT4"]; next }
+        /^__FWD_ROUTE6_DROP_RULES__$/     { if (ENVIRON["FWD_RT_DROP6"]   != "") print ENVIRON["FWD_RT_DROP6"];   next }
+        /^__FWD_ROUTE6_ACCEPT_RULES__$/   { if (ENVIRON["FWD_RT_ACCEPT6"] != "") print ENVIRON["FWD_RT_ACCEPT6"]; next }
         { print }
       ' > "$output"
 }

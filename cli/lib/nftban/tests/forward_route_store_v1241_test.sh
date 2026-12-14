@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-14"
-# meta:description="v1.241 unified forwarding S1 (owner GO 2026-12-14): the route row route|<4|6>|<in-if|any>|<src>|<out-if|host|any>|<dst>|<tcp|udp|icmp|any>|<ports|any>|<accept|drop>|<comment>|<date> in /etc/nftban/forward.d/forward.conf. Store only: no projection (S2). Sources the REAL lib/nftban_forward.sh + lib/validation.sh + lib/nftban_immutable_owned.sh in a child bash; the store lives in a temp dir; `id -u` is stubbed to 0. Arms: V valid shapes accepted; F field errors refused; R1-R5 each refusal rule with its reason and the store unchanged, R6 the 256-per-family cap (the other family still accepted); U0 the 5th egress field accepted by _nfw_store_valid; K1-K6 key/duplicate rules (same tuple+action = already present, other action = refused, canonical ports, comment not in the key, remove by key whatever the action, remove of an absent key rc 4); L legacy rows untouched by route add/remove; N no projection (render output identical with and without route rows); O list/CLI text says stored only; U _nfw_store_valid accepts route rows and refuses a malformed one; C v1.240.0 reader compatibility: a frozen copy of the v1.240.0 reader skips route rows with a stderr line and rc 0 and returns the legacy rows (when the v1.240.0 tag is reachable the frozen copy is checked byte-equal to it), and the v1.240.0 _nfw_store_valid refuses them (known downgrade limit: only `forward migrate` / an approved upgrade migration STOPs). With FWD_REF_ROOT=<older tree> the route arms must FAIL there (negative control). In-memory, documentation addresses only, no nft, no traffic/firewall change."
+# meta:description="v1.241 unified forwarding S1 (owner GO 2026-12-14): the route row route|<4|6>|<in-if|any>|<src>|<out-if|host|any>|<dst>|<tcp|udp|icmp|any>|<ports|any>|<accept|drop>|<comment>|<date> in /etc/nftban/forward.d/forward.conf. Store and CLI (S2 projects the forward rows: forward_route_render_v1241_test). Sources the REAL lib/nftban_forward.sh + lib/validation.sh + lib/nftban_immutable_owned.sh in a child bash; the store lives in a temp dir; `id -u` is stubbed to 0. Arms: V valid shapes accepted; F field errors refused; R1-R5 each refusal rule with its reason and the store unchanged, R6 the 256-per-family cap (the other family still accepted); U0 the 5th egress field accepted by _nfw_store_valid; K1-K6 key/duplicate rules (same tuple+action = already present, other action = refused, canonical ports, comment not in the key, remove by key whatever the action, remove of an absent key rc 4); L legacy rows untouched by route add/remove; N (v1.241 S2) out-interface host rows are not projected (render identical with and without them); O list/CLI text: a forward row is applied at rebuild; U _nfw_store_valid accepts route rows and refuses a malformed one; C v1.240.0 reader compatibility: a frozen copy of the v1.240.0 reader skips route rows with a stderr line and rc 0 and returns the legacy rows (when the v1.240.0 tag is reachable the frozen copy is checked byte-equal to it), and the v1.240.0 _nfw_store_valid refuses them (known downgrade limit: only `forward migrate` / an approved upgrade migration STOPs). With FWD_REF_ROOT=<older tree> the route arms must FAIL there (negative control). In-memory, documentation addresses only, no nft, no traffic/firewall change."
 # meta:input="cli/lib/nftban/lib/nftban_forward.sh, cli/lib/nftban/lib/nftban_immutable_owned.sh, cli/lib/nftban/lib/validation.sh, cli/lib/nftban/cli/cmd_firewall.sh, install/nftables/nftables.conf.tpl"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,mktemp,grep,sed,awk,sort,paste,cmp,git"
@@ -133,17 +133,18 @@ route_suite() {
     rc=0; cli "$root" "$e" remove route --family 4 --in br-app0 --out wan0 --proto tcp --port 80,443 >/dev/null 2>&1 || rc=$?
     [[ $rc -eq 4 ]] && ok "K6 remove of an absent key -> rc 4" || no "K6" "rc=$rc"
 
-    # O — list and CLI text: stored only, never "apply with rebuild"
+    # O — list and CLI text. v1.241 S2: a forward row is applied at rebuild (S1 said "stored only").
     e=$(newetc "o$RANDOM"); printf '%s\n' "$LEGACY" > "$(store "$e")"
     out=$(cli "$root" "$e" allow route --family 4 --in br-app0 --from 198.51.100.0/24 --out wan0 --proto tcp --port 443 --action accept 2>&1)
     local lst; lst=$(cli "$root" "$e" list 2>&1)
-    if [[ "$out" == *"Stored only: this version does not apply route rows to the kernel"* && "$out" != *"Apply with"* \
-          && "$lst" == *"route #1  IPv4  br-app0 198.51.100.0/24 -> wan0 any  tcp 443  accept"* && "$lst" == *"Route rows are stored only"* ]]; then
-        ok "O allow prints 'Stored only' (no rebuild advice); list shows 'route #1 … accept' + the stored-only note"
+    if [[ "$out" == *"Apply with: nftban firewall rebuild --confirm"* && "$out" != *"Stored only"* \
+          && "$lst" == *"route #1  IPv4  br-app0 198.51.100.0/24 -> wan0 any  tcp 443  accept"* && "$lst" == *"Route rows are applied at rebuild"* ]]; then
+        ok "O allow prints the rebuild advice (S2 applies forward rows); list shows 'route #1 … accept' + the applied-at-rebuild note"
     else no "O text" "out=$out | list=$lst"; fi
 }
 
-# N — no projection: the render with route rows equals the render without them.
+# N — v1.241 S2: rows with out-interface host are still not projected (S4): the render with
+# them equals the render without them. Forward rows are projected (forward_route_render_v1241).
 render() {
     env -i PATH="/usr/bin:/bin" HOME="$SB" NFTBAN_CONFIG_DIR="$1" NFTBAN_LIB_DIR="$REPO/cli/lib/nftban" \
         bash -c 'source "$NFTBAN_LIB_DIR/cli/cmd_firewall.sh" >/dev/null 2>&1; _firewall_substitute_placeholders "$1" "$2"' _ "$REPO/install/nftables/nftables.conf.tpl" "$2"
@@ -153,9 +154,9 @@ echo "=== forward_route_store_v1241 (S1) ==="
 route_suite "$REPO"
 
 e1=$(newetc n1); printf '%s\n' "$LEGACY" > "$(store "$e1")"
-e2=$(newetc n2); { printf '%s\n' "$LEGACY"; printf '%s\n' 'route|4|br-app0|any|wan0|any|tcp|443|accept||' 'route|6|br-app0|any|wan0|any|any|any|drop||'; } > "$(store "$e2")"
+e2=$(newetc n2); { printf '%s\n' "$LEGACY"; printf '%s\n' 'route|4|br-app0|any|host|any|tcp|443|accept||' 'route|6|br-app0|any|host|any|any|any|drop||'; } > "$(store "$e2")"
 render "$e1" "$SB/n1.nft" 2>/dev/null; render "$e2" "$SB/n2.nft" 2>/dev/null
-if [[ -s "$SB/n1.nft" ]] && cmp -s "$SB/n1.nft" "$SB/n2.nft" && ! grep -q 'nftban:fwd:route' "$SB/n2.nft"; then ok "N no projection: rendered ruleset identical with and without route rows (S1 is store only)"
+if [[ -s "$SB/n1.nft" ]] && cmp -s "$SB/n1.nft" "$SB/n2.nft" && ! grep -q 'nftban:fwd:route' "$SB/n2.nft"; then ok "N host rows not projected: rendered ruleset identical with and without out-interface host rows (S4)"
 else no "N projection" "$(diff "$SB/n1.nft" "$SB/n2.nft" | sed -n '1,5p' | tr '\n' '|')"; fi
 
 # U — the package/migration store validator

@@ -271,6 +271,12 @@ __FWD_PUBLISH_TCP4_ELEMENTS__
 __FWD_PUBLISH_UDP4_ELEMENTS__
     }
 
+    set fwd_antispoof_ifaces {
+        type ifname
+        comment "v1.241 S2: anti-spoof interfaces (egress records + non-uplink route in-interfaces)"
+__FWD_ANTISPOOF4_ELEMENTS__
+    }
+
     # =========================================================================
     # BOUNDED RATE-LIMIT STATE (v1.228.6)
     # =========================================================================
@@ -575,7 +581,14 @@ __FWD_PUBLISH_UDP4_ELEMENTS__
         # addresses are dropped; a legitimate container source has its route via its bridge.
         # No `mark` in the lookup: a fwmark policy table would turn the reverse lookup away
         # from the bridge and drop legitimate traffic. Independent of rp_filter and covers IPv6.
-        iifname @fwd_egress_ifaces fib saddr . iif oif missing counter drop comment "nftban:fwd:antispoof"
+        # v1.241 S2: the check covers the egress interfaces and the in-interfaces of route rows
+        # (not the uplinks). Then the route rows: every DROP row before every ACCEPT row, and both
+        # before the legacy egress/publish accepts, so an explicit drop narrows a legacy allow for
+        # its tuple (owner N1). Established/related flows were accepted above: a new drop row
+        # affects new flows only.
+        iifname @fwd_antispoof_ifaces fib saddr . iif oif missing counter drop comment "nftban:fwd:antispoof"
+__FWD_ROUTE4_DROP_RULES__
+__FWD_ROUTE4_ACCEPT_RULES__
         iifname @fwd_egress_ifaces oifname @fwd_uplink_ifaces counter accept comment "nftban:fwd:egress"
         ct status dnat meta l4proto tcp ct original proto-dst . ip saddr @fwd_publish_tcp_ipv4 counter accept comment "nftban:fwd:publish-tcp"
         ct status dnat meta l4proto udp ct original proto-dst . ip saddr @fwd_publish_udp_ipv4 counter accept comment "nftban:fwd:publish-udp"
@@ -757,6 +770,12 @@ __FWD_PUBLISH_TCP6_ELEMENTS__
         flags interval
         comment "D4: admin-approved published UDP host port . source"
 __FWD_PUBLISH_UDP6_ELEMENTS__
+    }
+
+    set fwd_antispoof_ifaces {
+        type ifname
+        comment "v1.241 S2: anti-spoof interfaces (egress records + non-uplink route in-interfaces)"
+__FWD_ANTISPOOF6_ELEMENTS__
     }
 
     # =========================================================================
@@ -1077,7 +1096,14 @@ __FWD_PUBLISH_UDP6_ELEMENTS__
         # addresses are dropped; a legitimate container source has its route via its bridge.
         # No `mark` in the lookup: a fwmark policy table would turn the reverse lookup away
         # from the bridge and drop legitimate traffic. Independent of rp_filter and covers IPv6.
-        iifname @fwd_egress_ifaces fib saddr . iif oif missing counter drop comment "nftban:fwd:antispoof"
+        # v1.241 S2: the check covers the egress interfaces and the in-interfaces of route rows
+        # (not the uplinks). Then the route rows: every DROP row before every ACCEPT row, and both
+        # before the legacy egress/publish accepts, so an explicit drop narrows a legacy allow for
+        # its tuple (owner N1). Established/related flows were accepted above: a new drop row
+        # affects new flows only.
+        iifname @fwd_antispoof_ifaces fib saddr . iif oif missing counter drop comment "nftban:fwd:antispoof"
+__FWD_ROUTE6_DROP_RULES__
+__FWD_ROUTE6_ACCEPT_RULES__
         iifname @fwd_egress_ifaces oifname @fwd_uplink_ifaces counter accept comment "nftban:fwd:egress"
         ct status dnat meta l4proto tcp ct original proto-dst . ip6 saddr @fwd_publish_tcp_ipv6 counter accept comment "nftban:fwd:publish-tcp"
         ct status dnat meta l4proto udp ct original proto-dst . ip6 saddr @fwd_publish_udp_ipv6 counter accept comment "nftban:fwd:publish-udp"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
-# meta:name="nftban_forward" meta:type="lib" meta:version="1.235.0" meta:owner="Antonios Voulvoulis <contact@nftban.com>" meta:description="v1.235 forwarding policy store (owner D1-D5, 2026-10-06; bans Q1/Q2 2026-10-08). The single source of truth for NFTBan's forwarding allows is /etc/nftban/forward.d/forward.conf, written only by `nftban firewall forward allow|remove|migrate`. Every render projects it into the fwd_* sets of the nftban forward chain (same transaction as the rules, and the boot projection). Records: egress|<ifname>|<comment>|<date>, uplink|<ifname>|<comment>|<date>, publish|<tcp|udp>|<host port>|<4|6>|<addr|prefix|any>|<comment>|<date>, v1.241 S1: route|<4|6>|<in-if|any>|<src>|<out-if|host|any>|<dst>|<tcp|udp|icmp|any>|<ports|any>|<accept|drop>|<comment>|<date> (stored and listed; not projected into the kernel before S2). A bad line is reported and skipped, never guessed. Discovery never writes here."
+# meta:name="nftban_forward" meta:type="lib" meta:version="1.235.0" meta:owner="Antonios Voulvoulis <contact@nftban.com>" meta:description="v1.235 forwarding policy store (owner D1-D5, 2026-10-06; bans Q1/Q2 2026-10-08). The single source of truth for NFTBan's forwarding allows is /etc/nftban/forward.d/forward.conf, written only by `nftban firewall forward allow|remove|migrate`. Every render projects it into the fwd_* sets of the nftban forward chain (same transaction as the rules, and the boot projection). Records: egress|<ifname>|<comment>|<date>, uplink|<ifname>|<comment>|<date>, publish|<tcp|udp>|<host port>|<4|6>|<addr|prefix|any>|<comment>|<date>, v1.241 S1: route|<4|6>|<in-if|any>|<src>|<out-if|host|any>|<dst>|<tcp|udp|icmp|any>|<ports|any>|<accept|drop>|<comment>|<date> (v1.241 S2: rows with a forward out-interface are projected as one tagged rule each, drop rows before accept rows, before the legacy accepts; out-interface host rows are stored only). A bad line is reported and skipped, never guessed. Discovery never writes here."
 # meta:inventory.files="/etc/nftban/forward.d/forward.conf"
 # meta:inventory.binaries=""
 # meta:inventory.env_vars="NFTBAN_CONFIG_DIR"
@@ -157,15 +157,92 @@ _nftban_fwd_join() {
     printf '        elements = { %s }' "$out"
 }
 
+# _nftban_fwd_member <item> <list...> : rc 0 when the item is one of the list.
+_nftban_fwd_member() {
+    local x="$1" e; shift
+    for e in "$@"; do [[ "$e" == "$x" ]] && return 0; done
+    return 1
+}
+
+# _nftban_fwd_lines <line...> : the lines joined with newlines, or nothing when empty.
+_nftban_fwd_lines() {
+    [[ $# -gt 0 ]] || return 0
+    local IFS=$'\n'
+    printf '%s' "$*"
+}
+
+# _nftban_fwd_route_rule <n> <record> : the one nft rule (20_ FINAL §3.1 shape A) for a
+# forward route row. Every field that is not `any` becomes a match, so the rule is never
+# broader than the row. The row's comment is never copied into nft; the rule carries only
+# the tag nftban:fwd:route:<n> (n = the row number `forward list` shows).
+_nftban_fwd_route_rule() {
+    local n="$1" pf r=""
+    local -a f=()
+    IFS='|' read -r -a f <<<"$2"
+    local fam="${f[1]}" in="${f[2]}" src="${f[3]}" out="${f[4]}" dst="${f[5]}" proto="${f[6]}" ports="${f[7]}" action="${f[8]}"
+    pf=ip; [[ "$fam" == 6 ]] && pf=ip6
+    [[ "$in" == any ]]  || r+="iifname \"$in\" "
+    [[ "$src" == any ]] || r+="$pf saddr $src "
+    [[ "$out" == any ]] || r+="oifname \"$out\" "
+    [[ "$dst" == any ]] || r+="$pf daddr $dst "
+    case "$proto" in
+        tcp|udp)
+            if [[ "$ports" == any ]]; then r+="meta l4proto $proto "
+            elif [[ "$ports" == *,* ]]; then r+="$proto dport { ${ports//,/, } } "
+            else r+="$proto dport $ports "; fi ;;
+        icmp) if [[ "$fam" == 6 ]]; then r+="meta l4proto ipv6-icmp "; else r+="meta l4proto icmp "; fi ;;
+    esac
+    printf '        %scounter %s comment "nftban:fwd:route:%s"' "$r" "$action" "$n"
+}
+
+# _nftban_fwd_route_store_problem : prints why the route rows cannot be projected; rc 0 when
+# there is a problem, rc 1 when there is none. The reader skips an invalid line, and a skipped
+# DROP row would widen what is forwarded without anyone deciding it (owner N1: never silently
+# widen). So an invalid route line, or more rows than the cap, refuses the whole render.
+_nftban_fwd_route_store_problem() {
+    local store line t n=0 why c4=0 c6=0
+    local -a f=()
+    store="$(nftban_forward_store_path)"
+    [[ -r "$store" ]] || return 1
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        n=$((n + 1))
+        t="${line#"${line%%[![:space:]]*}"}"
+        [[ "$t" == route\|* ]] || continue
+        if ! why=$(nftban_forward_valid_record "$line"); then
+            echo "$store:$n: invalid route row ($why)"; return 0
+        fi
+        IFS='|' read -r -a f <<<"$line"
+        if [[ "${f[1]}" == 4 ]]; then c4=$((c4 + 1)); else c6=$((c6 + 1)); fi
+    done < "$store"
+    if (( c4 > NFTBAN_FWD_ROUTE_CAP || c6 > NFTBAN_FWD_ROUTE_CAP )); then
+        echo "more route rows than the limit of $NFTBAN_FWD_ROUTE_CAP per family (IPv4 $c4, IPv6 $c6)"; return 0
+    fi
+    return 1
+}
+
 # nftban_forward_render_elements : sets FWD_EL_EGRESS FWD_EL_UPLINK FWD_EL_PUB_TCP4
-# FWD_EL_PUB_UDP4 FWD_EL_PUB_TCP6 FWD_EL_PUB_UDP6 to an `elements = { ... }` line, or
-# to empty when there is no record. rc 2 = the store could not be read (caller refuses).
-# shellcheck disable=SC2034  # the FWD_EL_* assignments ARE the output (read by the caller's render)
+# FWD_EL_PUB_UDP4 FWD_EL_PUB_TCP6 FWD_EL_PUB_UDP6 FWD_EL_ANTISPOOF4 FWD_EL_ANTISPOOF6 to an
+# `elements = { ... }` line, or to empty when there is no record, and FWD_RT_DROP4
+# FWD_RT_ACCEPT4 FWD_RT_DROP6 FWD_RT_ACCEPT6 to the route rules (one per line, or empty).
+# rc 2 = the store could not be read; rc 3 = the route rows cannot be projected (reason on
+# stderr). The caller refuses the render in both cases.
+#   v1.241 S2 (20_ FINAL §3.2, owner N1 GO): a route row with a forward out-interface becomes
+#   one shape A rule. Drop rows come before accept rows, and both come before the legacy
+#   egress/publish accepts, so an explicit drop narrows a legacy allow for its tuple.
+#   Rows with out-interface `host` are the INPUT projection (S4) and are not rendered here.
+#   fwd_antispoof_ifaces = the egress interfaces (as before S2) plus the route in-interfaces
+#   of that family that are not declared uplinks: a reverse-path check on a WAN with
+#   asymmetric routing would drop legitimate traffic.
+# shellcheck disable=SC2034  # the FWD_EL_*/FWD_RT_* assignments ARE the output (read by the caller's render)
 nftban_forward_render_elements() {
-    local recs rc=0 kind a b c d src line
-    local -a eg=() up=() t4=() u4=() t6=() u6=() f=()
+    local recs rc=0 kind a b c d src line why rn=0 rule q
+    local -a eg=() up=() t4=() u4=() t6=() u6=() f=() rd4=() ra4=() rd6=() ra6=() rin4=() rin6=() as4=() as6=()
     recs=$(nftban_forward_records) || rc=$?
     [[ $rc -eq 2 ]] && return 2
+    if why=$(_nftban_fwd_route_store_problem); then
+        echo "nftban: forward store: $why: render refused, the running rules are kept (see: nftban firewall forward list)" >&2
+        return 3
+    fi
     while IFS= read -r line; do
         [[ -n "$line" ]] || continue
         IFS='|' read -r -a f <<<"$line"
@@ -177,11 +254,37 @@ nftban_forward_render_elements() {
                 a="${f[1]}"; b="${f[2]}"; c="${f[3]}"; d="${f[4]}"
                 if [[ "$c" == 4 ]]; then src="$d"; [[ "$d" == any ]] && src="0.0.0.0/0"; [[ "$a" == tcp ]] && t4+=("$b . $src") || u4+=("$b . $src")
                 else src="$d"; [[ "$d" == any ]] && src="::/0"; [[ "$a" == tcp ]] && t6+=("$b . $src") || u6+=("$b . $src"); fi ;;
+            route)
+                rn=$((rn + 1))
+                [[ "${f[4]}" == host ]] && continue
+                rule="$(_nftban_fwd_route_rule "$rn" "$line")"
+                q="\"${f[2]}\""; [[ "${f[2]}" == any ]] && q=""
+                if [[ "${f[1]}" == 4 ]]; then
+                    if [[ "${f[8]}" == drop ]]; then rd4+=("$rule"); else ra4+=("$rule"); fi
+                    [[ -z "$q" ]] || rin4+=("$q")
+                else
+                    if [[ "${f[8]}" == drop ]]; then rd6+=("$rule"); else ra6+=("$rule"); fi
+                    [[ -z "$q" ]] || rin6+=("$q")
+                fi ;;
         esac
     done <<<"$recs"
+    # Anti-spoof interfaces: the egress interfaces first, then each non-uplink route
+    # in-interface once, in store order.
+    # (Membership by an explicit loop: "${a[*]}" joins with the caller's IFS, which the CLI sets
+    # to newline+tab, so a space-joined pattern would not see the members.)
+    as4=("${eg[@]}"); as6=("${eg[@]}")
+    for q in "${rin4[@]}"; do
+        _nftban_fwd_member "$q" "${up[@]}" || _nftban_fwd_member "$q" "${as4[@]}" || as4+=("$q")
+    done
+    for q in "${rin6[@]}"; do
+        _nftban_fwd_member "$q" "${up[@]}" || _nftban_fwd_member "$q" "${as6[@]}" || as6+=("$q")
+    done
     FWD_EL_EGRESS="$(_nftban_fwd_join "${eg[@]}")"; FWD_EL_UPLINK="$(_nftban_fwd_join "${up[@]}")"
     FWD_EL_PUB_TCP4="$(_nftban_fwd_join "${t4[@]}")"; FWD_EL_PUB_UDP4="$(_nftban_fwd_join "${u4[@]}")"
     FWD_EL_PUB_TCP6="$(_nftban_fwd_join "${t6[@]}")"; FWD_EL_PUB_UDP6="$(_nftban_fwd_join "${u6[@]}")"
+    FWD_EL_ANTISPOOF4="$(_nftban_fwd_join "${as4[@]}")"; FWD_EL_ANTISPOOF6="$(_nftban_fwd_join "${as6[@]}")"
+    FWD_RT_DROP4="$(_nftban_fwd_lines "${rd4[@]}")"; FWD_RT_ACCEPT4="$(_nftban_fwd_lines "${ra4[@]}")"
+    FWD_RT_DROP6="$(_nftban_fwd_lines "${rd6[@]}")"; FWD_RT_ACCEPT6="$(_nftban_fwd_lines "${ra6[@]}")"
     return 0
 }
 
@@ -436,8 +539,11 @@ Usage: nftban firewall forward <command>
                                  list of up to 16. Refused: --in any with --out any; the same
                                  interface on both sides (inside one network); --from with --in any;
                                  --to with --out host; ports without tcp/udp; more than 256 rows
-                                 per family. Stored and listed only: this version does not apply
-                                 route rows to the kernel yet.
+                                 per family. A rebuild applies the rows: drop rows before accept
+                                 rows, both before the egress/publish allows (an explicit drop
+                                 narrows an egress allow). Established flows continue; a new drop
+                                 row affects new flows. Rows with --out host are stored only in
+                                 this version (not applied to the kernel).
   remove egress|uplink|publish ...          same keys as allow
   remove route --family … --in … [--from …] --out … [--to …] --proto … [--port …]
                                  the row's key (no --action: one key has one action)
@@ -463,7 +569,16 @@ nftban_forward_list() {
         $1=="publish" {printf "  publish  %s/%s from %s (IPv%s)  %s\n", $3, $2, $5, $4, $6}
         $1=="route"   {r++; printf "  route #%d  IPv%s  %s %s -> %s %s  %s %s  %s  %s\n", r, $2, $3, $4, $5, $6, $7, $8, $9, $10}'
     if [[ $'\n'"$recs" == *$'\n'route\|* ]]; then
-        echo "  Route rows are stored only: this version does not apply them to the kernel (they change nothing yet)."
+        echo "  Route rows are applied at rebuild: drop rows first, then accept rows, both before the egress/publish allows."
+        local _l _host=0
+        local -a _lf=()
+        while IFS= read -r _l; do
+            IFS='|' read -r -a _lf <<<"$_l"
+            [[ "${_lf[0]:-}" == route && "${_lf[4]:-}" == host ]] && { _host=1; break; }
+        done <<<"$recs"
+        if [[ $_host -eq 1 ]]; then
+            echo "  Route rows with out-interface host are stored only: this version does not apply them to the kernel."
+        fi
     fi
 }
 
@@ -545,8 +660,8 @@ nftban_forward_allow_remove() {
         nftban_forward_remove "$key"; rc=$?
         [[ $rc -eq 0 ]] && echo "Removed: $key"
     fi
-    if [[ $rc -eq 0 && "$kind" == route ]]; then
-        echo "Stored only: this version does not apply route rows to the kernel; a rebuild does not change forwarding for it."
+    if [[ $rc -eq 0 && "$kind" == route && "$key" == route\|*\|*\|*\|host\|* ]]; then
+        echo "Stored only: this version does not apply route rows with out-interface host to the kernel; a rebuild does not change anything for it."
     elif [[ $rc -eq 0 ]]; then
         echo "Not applied yet. Apply with: nftban firewall rebuild --confirm"
     fi
