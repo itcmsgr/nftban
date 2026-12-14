@@ -26,12 +26,25 @@ package main
 import (
 	"context"
 	"os"
+	"os/exec"
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/itcmsgr/nftban/internal/nftbackend"
 )
+
+// installTestTables adds the empty ip/ip6 nftban tables in the private netns. Since v1.241
+// the daemon never creates them (nftbackend.New only looks them up and creates the sets
+// inside), so the harness provides what the installed ruleset provides on a host.
+func installTestTables(t *testing.T) {
+	t.Helper()
+	for _, fam := range []string{"ip", "ip6"} {
+		if out, err := exec.Command("nft", "add", "table", fam, "nftban").CombinedOutput(); err != nil {
+			t.Fatalf("private netns: nft add table %s nftban: %v: %s", fam, err, out)
+		}
+	}
+}
 
 // manualUnbansIPv4 reads nftban_unbans_total{source="manual",family="ipv4"} from the default registry.
 func manualUnbansIPv4(t *testing.T) float64 {
@@ -74,6 +87,7 @@ func TestManualUnban_NotBanned_DoesNotCount_v1239(t *testing.T) {
 	d := newTestDaemon()
 	defer d.bus.Close()
 	d.ctx = context.Background()
+	installTestTables(t)
 	d.backend = nftbackend.New()
 
 	beforeMetric := manualUnbansIPv4(t)

@@ -91,8 +91,63 @@ type Backend struct {
 	// (guard not wired) → bans proceed unguarded (pre-existing rule-order behavior).
 	exempt *exemption.Resolver
 
+	// v1.241: the tables are never created by the daemon (setsync GetOrCreateTable is lookup
+	// only). absentLogged holds, per family, whether the current absence was already logged
+	// (one line per transition, not per retry); lastAbsentRetry bounds the re-lookup a
+	// ban/unban/check makes while a table is absent, so the backend picks the tables up
+	// after `nftban firewall rebuild` without a daemon restart.
+	absentLogged    map[string]bool
+	lastAbsentRetry time.Time
+
 	// Statistics
 	stats Stats
+}
+
+// absentRetryInterval bounds how often an operation re-looks-up an absent table.
+const absentRetryInterval = 5 * time.Second
+
+// logFamilyInit logs a family's table lookup result once per transition. An absent table
+// is ERROR while the daemon holds firewall authority (the ruleset should be there), INFO
+// when it does not (inert/disabled: absence is intended).
+func (b *Backend) logFamilyInit(family string, err error) {
+	if b.absentLogged == nil {
+		b.absentLogged = map[string]bool{}
+	}
+	if err == nil {
+		familyInitStatus.WithLabelValues(family).Set(0)
+		if b.absentLogged[family] {
+			log.Printf("INFO: %s nftban table found — %s bans resume", family, family)
+		}
+		b.absentLogged[family] = false
+		return
+	}
+	familyInitStatus.WithLabelValues(family).Set(1)
+	if b.absentLogged[family] {
+		return
+	}
+	b.absentLogged[family] = true
+	if errors.Is(err, nftsync.ErrTableAbsent) {
+		if nftsync.WriteGate != nil && nftsync.WriteGate() != nil {
+			log.Printf("INFO: %s nftban table absent and this daemon has no firewall authority (expected while NFTBan is not the active firewall); not created", family)
+			return
+		}
+		log.Printf("ERROR: %s nftban table absent — %s bans are NOT enforced until the ruleset is installed (nftban firewall rebuild); the daemon does not create it", family, family)
+		return
+	}
+	log.Printf("ERROR: %s table init failed: %v — %s bans will NOT work", family, err, family)
+}
+
+// refreshIfTablesAbsent re-runs the table/set lookup when a family's table was absent,
+// at most every absentRetryInterval. Caller holds b.mu.
+func (b *Backend) refreshIfTablesAbsent() {
+	if b.nft == nil || (b.tableIPv4 != nil && b.tableIPv6 != nil) {
+		return
+	}
+	if time.Since(b.lastAbsentRetry) < absentRetryInterval {
+		return
+	}
+	b.lastAbsentRetry = time.Now()
+	b.initCachedObjects()
 }
 
 // Stats tracks operation counts
@@ -168,9 +223,9 @@ func (b *Backend) initCachedObjects() {
 		if set, err := b.nft.GetOrCreateIntervalSet(table, "whitelist_ipv4", true); err == nil {
 			b.setWhitelistIPv4 = set
 		}
+		b.logFamilyInit("ipv4", nil)
 	} else {
-		log.Printf("ERROR: IPv4 table init failed: %v — IPv4 bans will NOT work", err)
-		familyInitStatus.WithLabelValues("ipv4").Set(1)
+		b.logFamilyInit("ipv4", err)
 	}
 
 	// Get/create IPv6 table and sets
@@ -185,9 +240,9 @@ func (b *Backend) initCachedObjects() {
 		if set, err := b.nft.GetOrCreateIntervalSet(table, "whitelist_ipv6", false); err == nil {
 			b.setWhitelistIPv6 = set
 		}
+		b.logFamilyInit("ipv6", nil)
 	} else {
-		log.Printf("ERROR: IPv6 table init failed: %v — IPv6 bans will NOT work", err)
-		familyInitStatus.WithLabelValues("ipv6").Set(1)
+		b.logFamilyInit("ipv6", err)
 	}
 
 	// Initialize port sets (v1.15.0 - directional architecture)
@@ -327,6 +382,7 @@ type BanResult struct {
 func (b *Backend) Ban(ctx context.Context, req BanRequest) (*BanResult, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.refreshIfTablesAbsent() // v1.241: pick up a table installed after start (bounded)
 
 	// Validate IP
 	ip := net.ParseIP(req.IP)
@@ -460,6 +516,7 @@ type UnbanResult struct {
 func (b *Backend) Unban(ctx context.Context, req UnbanRequest) (*UnbanResult, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.refreshIfTablesAbsent() // v1.241: pick up a table installed after start (bounded)
 
 	// Validate IP
 	ip := net.ParseIP(req.IP)

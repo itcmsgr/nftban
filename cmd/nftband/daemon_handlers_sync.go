@@ -126,6 +126,13 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 		}
 	}
 
+	// v1.241 (BOOT-RULESET-LOAD-FAILURE): a sync fills sets of an installed ruleset; it never
+	// creates the infrastructure. Checked after syncMutex, so a sync that waited behind a
+	// rebuild sees the rebuilt ruleset.
+	if refusal := refuseWithoutInfrastructure("sync"); refusal != nil {
+		return *refusal
+	}
+
 	// Components that did not commit what was requested (effect "partial").
 	var partialReasons []string
 
@@ -977,6 +984,9 @@ func (d *Daemon) loadCIDRsIntoSets(setType string, ipv4CIDRs, ipv6CIDRs []string
 	nft := d.backend.GetNFTManager()
 	if nft == nil {
 		return SocketResponse{Success: false, Error: "nftables backend not initialized"}
+	}
+	if refusal := refuseWithoutInfrastructure("load_cidrs"); refusal != nil {
+		return *refusal
 	}
 
 	// Determine set names
