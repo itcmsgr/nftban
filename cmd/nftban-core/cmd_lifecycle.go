@@ -176,6 +176,13 @@ func detectAuthority() lifecycle.AuthorityState {
 			auth.Health = lifecycle.HealthDegraded
 		case "down":
 			auth.Health = lifecycle.HealthDown
+		case "emergency":
+			// v1.241: the emergency ruleset contains, it does not protect. Not DOWN (rules are
+			// enforced), never PROTECTED: the lifecycle reads it as degraded.
+			auth.Health = lifecycle.HealthDegraded
+		case "unknown":
+			// v1.241 (U-1): not inspected. The lifecycle has no UNKNOWN; it stays not-OK.
+			auth.Health = lifecycle.HealthDown
 		default:
 			auth.Health = lifecycle.HealthDown
 		}
@@ -252,7 +259,7 @@ func getValidatorHealth() string {
 	// v1.232.0: "converging" MUST be listed. An unlisted status falls through to
 	// the `return "down"` below, so omitting it would report a routine
 	// convergence window as no-viable-protection.
-	for _, status := range []string{"protected", "idle", "converging", "degraded", "down"} {
+	for _, status := range []string{"protected", "idle", "converging", "degraded", "down", "emergency", "unknown"} {
 		if len(out) >= len(status) && out[:len(status)] == status {
 			return status
 		}
