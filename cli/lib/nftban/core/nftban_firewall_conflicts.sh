@@ -1697,6 +1697,46 @@ nftban_table_docker_managed() {
     [[ $docker -eq 1 && $input_rules -eq 0 ]]
 }
 
+# nftban_table_netavark_associated <family> <name> — rc 0 when the LIVE table is rootful Podman's
+# netavark nftables table, rc 1 otherwise (v1.241 F3, the Y1-e pattern; owner GO QP3 2026-12-14).
+# Recognition is by CONTENT only (no runtime-active check). Associated means ALL of:
+#   - the table is `inet netavark` and can be read (non-empty);
+#   - at least one chain named NETAVARK-*;
+#   - every chain is NETAVARK-*, nv_* or a built-in (INPUT FORWARD PREROUTING OUTPUT POSTROUTING);
+#   - no base chain with policy drop;
+#   - no set, map or flowtable;
+#   - every INPUT rule is netavark's DNS accept: `<ip|ip6> saddr <subnet> meta l4proto { tcp, udp }
+#     th dport 53 accept`. Any other INPUT rule is another authority and is NOT attributed.
+# A table that cannot be read is NOT attributed (rc 1). The legacy iptables backend
+# (NETAVARK_* chains inside ip filter / ip nat) is out of scope until lab verification.
+# Read-only. Attribution is for REPORTING (the health verdict) only; it never authorizes or
+# prevents a delete: removal stays gated by nftban_table_content_class alone.
+nftban_table_netavark_associated() {
+    local family="$1" name="$2" out line chain="" netavark=0
+    [[ "$family" == inet && "$name" == netavark ]] || return 1
+    out="$(nft list table "$family" "$name" 2>/dev/null)" || return 1
+    nftban_has_non_whitespace "$out" || return 1
+    local dns_re='^ip6? saddr [0-9A-Fa-f:./]+ meta l4proto \{ tcp, udp \} th dport 53 accept$'
+    while IFS= read -r line; do
+        line="${line#"${line%%[![:space:]]*}"}"
+        case "$line" in
+            "chain "*)
+                chain="${line#chain }"; chain="${chain%% *}"
+                case "$chain" in
+                    NETAVARK-*) netavark=1 ;;
+                    nv_*|PREROUTING|INPUT|FORWARD|OUTPUT|POSTROUTING) ;;
+                    *) return 1 ;;
+                esac
+                ;;
+            "set "*|"map "*|"flowtable "*) return 1 ;;
+            "type "*"policy drop"*) return 1 ;;
+            ""|"table "*|"type "*|"policy "*|"}"*|"#"*) ;;
+            *) if [[ "$chain" == INPUT && ! "$line" =~ $dns_re ]]; then return 1; fi ;;
+        esac
+    done <<<"$out"
+    [[ $netavark -eq 1 ]]
+}
+
 # shellcheck disable=SC2120  # Function accepts optional --uninstall flag
 nftban_remove_iptables() {
     # Disable the iptables service authority (never the rules other software writes)
@@ -2184,7 +2224,7 @@ export -f nftban_remove_ufw
 export -f nftban_remove_firewalld
 export -f nftban_remove_iptables
 export -f _nftban_iptables_units _nftban_iptables_services_active _nftban_container_runtime_active _nftban_podman_netavark_active
-export -f nftban_table_docker_managed
+export -f nftban_table_docker_managed nftban_table_netavark_associated
 export -f _nftban_conflict_units _nftban_conflict_paths _nftban_conflicts_backup
 export -f nftban_remove_csf
 export -f nftban_remove_conflicts
