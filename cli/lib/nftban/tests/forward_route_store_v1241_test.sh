@@ -1,0 +1,266 @@
+#!/usr/bin/env bash
+# =============================================================================
+# NFTBan - forwarding store: the generic route row (v1.241 S1)
+# =============================================================================
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
+# meta:name="forward_route_store_v1241_test"
+# meta:type="test"
+# meta:version="1.0.0"
+# meta:owner="Antonios Voulvoulis <contact@nftban.com>"
+# meta:created_date="2026-12-14"
+# meta:description="v1.241 unified forwarding S1 (owner GO 2026-12-14): the route row route|<4|6>|<in-if|any>|<src>|<out-if|host|any>|<dst>|<tcp|udp|icmp|any>|<ports|any>|<accept|drop>|<comment>|<date> in /etc/nftban/forward.d/forward.conf. Store only: no projection (S2). Sources the REAL lib/nftban_forward.sh + lib/validation.sh + lib/nftban_immutable_owned.sh in a child bash; the store lives in a temp dir; `id -u` is stubbed to 0. Arms: V valid shapes accepted; F field errors refused; R1-R5 each refusal rule with its reason and the store unchanged, R6 the 256-per-family cap (the other family still accepted); U0 the 5th egress field accepted by _nfw_store_valid; K1-K6 key/duplicate rules (same tuple+action = already present, other action = refused, canonical ports, comment not in the key, remove by key whatever the action, remove of an absent key rc 4); L legacy rows untouched by route add/remove; N no projection (render output identical with and without route rows); O list/CLI text says stored only; U _nfw_store_valid accepts route rows and refuses a malformed one; C v1.240.0 reader compatibility: a frozen copy of the v1.240.0 reader skips route rows with a stderr line and rc 0 and returns the legacy rows (when the v1.240.0 tag is reachable the frozen copy is checked byte-equal to it), and the v1.240.0 _nfw_store_valid refuses them (known downgrade limit: only `forward migrate` / an approved upgrade migration STOPs). With FWD_REF_ROOT=<older tree> the route arms must FAIL there (negative control). In-memory, documentation addresses only, no nft, no traffic/firewall change."
+# meta:input="cli/lib/nftban/lib/nftban_forward.sh, cli/lib/nftban/lib/nftban_immutable_owned.sh, cli/lib/nftban/lib/validation.sh, cli/lib/nftban/cli/cmd_firewall.sh, install/nftables/nftables.conf.tpl"
+# meta:output="Pass/fail assertions; exit 0 on all-pass"
+# meta:depends="bash,mktemp,grep,sed,awk,sort,paste,cmp,git"
+# meta:inventory.files="cli/lib/nftban/lib/nftban_forward.sh,cli/lib/nftban/lib/nftban_immutable_owned.sh,cli/lib/nftban/lib/validation.sh,cli/lib/nftban/cli/cmd_firewall.sh,install/nftables/nftables.conf.tpl"
+# meta:inventory.binaries="bash,mktemp,grep,sed,awk,sort,paste,cmp,git"
+# meta:inventory.env_vars="FWD_REF_ROOT"
+# meta:inventory.config_files="/etc/nftban/forward.d/forward.conf"
+# meta:inventory.systemd_units=""
+# meta:inventory.network=""
+# meta:inventory.privileges="none"
+# meta:ta.id="forward_route_store_v1241_test"
+# meta:ta.owner="firewall"
+# meta:ta.module="forward"
+# meta:ta.execution_class="CI_HERMETIC_SHELL"
+# meta:ta.gate="ci-bash"
+# meta:ta.hermetic="true"
+# meta:ta.requires_root="false"
+# meta:ta.requires_network="false"
+# meta:ta.requires_systemd="false"
+# meta:ta.requires_nftables="false"
+# meta:ta.requires_package="false"
+# =============================================================================
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "$HERE/../../../.." && pwd)"
+PASS=0; FAIL=0
+ok() { echo "  [PASS] $1"; PASS=$((PASS + 1)); }
+no() { echo "  [FAIL] $1${2:+ — $2}"; FAIL=$((FAIL + 1)); }
+
+SB="$(mktemp -d)"; trap 'rm -rf "$SB"' EXIT
+mkdir -p "$SB/bin"
+cat > "$SB/bin/id" <<'EOF'
+#!/bin/sh
+[ "$1" = "-u" ] && { echo 0; exit 0; }
+exec /usr/bin/id "$@"
+EOF
+chmod +x "$SB/bin/id"
+
+# lib <root> <etc dir> <shell code> : run code with the root's forward lib sourced.
+lib() {
+    local root="$1" etc="$2"; shift 2
+    env -i PATH="$SB/bin:/usr/bin:/bin" HOME="$SB" LANG=C NFTBAN_CONFIG_DIR="$etc" NFTBAN_LIB_DIR="$root/cli/lib/nftban" \
+        bash -c 'source "$NFTBAN_LIB_DIR/lib/nftban_forward.sh"; eval "$1"' _ "$*"
+}
+newetc() { local d="$SB/etc.$1"; mkdir -p "$d/forward.d"; printf '%s' "$d"; }
+store() { printf '%s/forward.d/forward.conf' "$1"; }
+
+LEGACY=$'# operator store\negress|docker0|legacy|2026-01-01T00:00:00Z\nuplink|eth0||2026-01-01T00:00:00Z\npublish|tcp|443|4|any|web|2026-01-01T00:00:00Z\negress|br-0123456789ab|pinned|2026-01-02T00:00:00Z|docker:p:n:n'
+
+# CLI: nftban firewall forward allow|remove route ... on a fresh store with the legacy rows.
+cli() { local root="$1" etc="$2"; shift 2; lib "$root" "$etc" "nftban_forward_cli $(printf '%q ' "$@")"; }
+
+route_suite() {
+    local root="$1" e out rc before
+    # V — valid shapes (store + CLI)
+    e=$(newetc "v$RANDOM"); printf '%s\n' "$LEGACY" > "$(store "$e")"
+    rc=0
+    cli "$root" "$e" allow route --family 4 --in br-app0 --from 198.51.100.0/24 --out wan0 --to 203.0.113.10 --proto tcp --port 443,80 --action accept >/dev/null 2>&1 || rc=1
+    cli "$root" "$e" allow route --family 6 --in br-app0 --from 2001:db8:a1::/64 --out wan0 --proto udp --port 53 --action accept >/dev/null 2>&1 || rc=1
+    cli "$root" "$e" allow route --family 4 --in wan0 --out br-app0 --to 198.51.100.2 --proto tcp --port 5432 --action drop >/dev/null 2>&1 || rc=1
+    cli "$root" "$e" allow route --family 4 --in br-app0 --from 198.51.100.0/24 --out host --proto udp --port 53 --action accept >/dev/null 2>&1 || rc=1
+    cli "$root" "$e" allow route --family 6 --in any --out br-app0 --proto icmp --action accept >/dev/null 2>&1 || rc=1
+    cli "$root" "$e" allow route --family 4 --in br-a --out br-b --proto tcp --port 8000-8100,9000 --action accept >/dev/null 2>&1 || rc=1
+    if [[ $rc -eq 0 && "$(grep -c '^route|' "$(store "$e")")" == 6 ]] \
+       && grep -q '^route|4|br-app0|198.51.100.0/24|wan0|203.0.113.10|tcp|80,443|accept||' "$(store "$e")"; then
+        ok "V six valid route rows stored (v4/v6, in any, out host, icmp, ranges); ports stored canonical (443,80 -> 80,443)"
+    else no "V valid rows" "rc=$rc store=$(tr '\n' '|' < "$(store "$e")")"; fi
+
+    # R — the refusal rules: reason text, rc 1, store unchanged
+    local -a cases=(
+        "R1 in any + out any|--family 4 --in any --out any --proto tcp --port 22 --action accept|open router"
+        "R2 same interface both sides|--family 4 --in br-app0 --out br-app0 --proto tcp --port 5432 --action accept|inside one network"
+        "R3 source with in any|--family 4 --in any --from 192.0.2.7 --out br-app0 --proto tcp --port 22 --action accept|needs a named in-interface"
+        "R4 out host with a destination|--family 4 --in br-app0 --out host --to 192.0.2.1 --proto udp --port 53 --action accept|destination must be any"
+        "R5 ports with icmp|--family 4 --in br-app0 --out wan0 --proto icmp --port 8 --action accept|ports need protocol tcp or udp"
+        "R5b ports with proto any|--family 4 --in br-app0 --out wan0 --proto any --port 443 --action accept|ports need protocol tcp or udp"
+    )
+    local c name args why
+    for c in "${cases[@]}"; do
+        IFS='|' read -r name args why <<<"$c"
+        e=$(newetc "r$RANDOM"); printf '%s\n' "$LEGACY" > "$(store "$e")"; before=$(cat "$(store "$e")")
+        rc=0; read -r -a av <<<"$args"; out=$(cli "$root" "$e" allow route "${av[@]}" 2>&1) || rc=$?
+        if [[ $rc -eq 1 && "$out" == *"$why"* && "$(cat "$(store "$e")")" == "$before" ]]; then ok "$name refused ($why), store unchanged"
+        else no "$name" "rc=$rc out=$out"; fi
+    done
+
+    # F — field errors (validator, direct)
+    local bad=0 r
+    for r in 'route|5|br-a|any|wan0|any|tcp|80|accept' 'route|4|bad name|any|wan0|any|tcp|80|accept' 'route|4|host|any|wan0|any|tcp|80|accept' \
+             'route|4|br-a|2001:db8::1|wan0|any|tcp|80|accept' 'route|6|br-a|any|wan0|192.0.2.1|tcp|80|accept' 'route|4|br-a|any|wan0|any|sctp|80|accept' \
+             'route|4|br-a|any|wan0|any|tcp|0|accept' 'route|4|br-a|any|wan0|any|tcp|65536|accept' 'route|4|br-a|any|wan0|any|tcp|90-80|accept' \
+             'route|4|br-a|any|wan0|any|tcp|080|accept' 'route|4|br-a|any|wan0|any|tcp|1,,2|accept' 'route|4|br-a|any|wan0|any|tcp|1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17|accept' \
+             'route|4|br-a|any|wan0|any|tcp|80|reject' 'route|4|br-a|any|wan0|any|tcp|80' 'route|4|br-a|192.0.2.0/33|wan0|any|tcp|80|accept'; do
+        lib "$root" "$SB" "nftban_forward_valid_record '$r'" >/dev/null 2>&1 && { bad=$((bad + 1)); echo "      accepted (wrong): $r"; }
+    done
+    [[ $bad -eq 0 ]] && ok "F 15 malformed route rows refused (family, ifname, in-if host, family/address mismatch, proto, ports 0/65536/reversed/leading zero/empty item/17 items, action, missing action, prefix)" || no "F field errors" "$bad accepted"
+
+    # R6 — cap 256 per family; the other family is still accepted
+    e=$(newetc "c$RANDOM")
+    { printf '%s\n' "$LEGACY"; for r in $(seq 1 256); do printf 'route|4|br-a|any|wan0|any|tcp|%s|accept||\n' "$((1000 + r))"; done; } > "$(store "$e")"
+    rc=0; out=$(cli "$root" "$e" allow route --family 4 --in br-a --out wan0 --proto tcp --port 9999 --action accept 2>&1) || rc=$?
+    local rc6=0; cli "$root" "$e" allow route --family 6 --in br-a --out wan0 --proto tcp --port 9999 --action accept >/dev/null 2>&1 || rc6=$?
+    if [[ $rc -eq 1 && "$out" == *"limit 256 per family"* && $rc6 -eq 0 ]]; then ok "R6 257th IPv4 row refused (limit 256 per family); an IPv6 row is still accepted"
+    else no "R6 cap" "rc=$rc rc6=$rc6 out=$out"; fi
+
+    # K — key and duplicate rules
+    e=$(newetc "k$RANDOM"); printf '%s\n' "$LEGACY" > "$(store "$e")"
+    cli "$root" "$e" allow route --family 4 --in br-app0 --out wan0 --proto tcp --port 443,80 --action accept --comment first >/dev/null 2>&1
+    before=$(cat "$(store "$e")")
+    rc=0; out=$(cli "$root" "$e" allow route --family 4 --in br-app0 --out wan0 --proto tcp --port 443,80 --action accept 2>&1) || rc=$?
+    [[ $rc -eq 3 && "$out" == *"already present"* && "$(cat "$(store "$e")")" == "$before" ]] && ok "K1 same tuple + same action -> already present (rc 3), store unchanged" || no "K1" "rc=$rc $out"
+    rc=0; out=$(cli "$root" "$e" allow route --family 4 --in br-app0 --out wan0 --proto tcp --port 80,443 --action drop 2>&1) || rc=$?
+    [[ $rc -eq 3 && "$out" == *"stored with action accept; remove it first"* && "$(cat "$(store "$e")")" == "$before" ]] && ok "K2 same tuple + other action -> refused (one tuple has one action)" || no "K2" "rc=$rc $out"
+    rc=0; out=$(cli "$root" "$e" allow route --family 4 --in br-app0 --out wan0 --proto tcp --port 80,443,80 --action accept --comment other 2>&1) || rc=$?
+    [[ $rc -eq 3 && "$(cat "$(store "$e")")" == "$before" ]] && ok "K3/K4 canonical ports (80,443,80 = 443,80) and a different comment -> the same key" || no "K3/K4" "rc=$rc $out"
+    rc=0; out=$(cli "$root" "$e" remove route --family 4 --in br-app0 --out wan0 --proto tcp --port 443,80 --action accept 2>&1) || rc=$?
+    [[ $rc -eq 1 && "$out" == *"no --action"* ]] && ok "K5a remove with --action refused (the key is the tuple)" || no "K5a" "rc=$rc $out"
+    rc=0; cli "$root" "$e" remove route --family 4 --in br-app0 --out wan0 --proto tcp --port 80,443 >/dev/null 2>&1 || rc=$?
+    if [[ $rc -eq 0 && "$(grep -c '^route|' "$(store "$e")")" == 0 && "$(grep -v '^route|' "$(store "$e")")" == "$LEGACY" ]]; then ok "K5 remove by key removes the row whatever its action; legacy rows byte-identical (L)"
+    else no "K5" "rc=$rc store=$(tr '\n' '|' < "$(store "$e")")"; fi
+    rc=0; cli "$root" "$e" remove route --family 4 --in br-app0 --out wan0 --proto tcp --port 80,443 >/dev/null 2>&1 || rc=$?
+    [[ $rc -eq 4 ]] && ok "K6 remove of an absent key -> rc 4" || no "K6" "rc=$rc"
+
+    # O — list and CLI text: stored only, never "apply with rebuild"
+    e=$(newetc "o$RANDOM"); printf '%s\n' "$LEGACY" > "$(store "$e")"
+    out=$(cli "$root" "$e" allow route --family 4 --in br-app0 --from 198.51.100.0/24 --out wan0 --proto tcp --port 443 --action accept 2>&1)
+    local lst; lst=$(cli "$root" "$e" list 2>&1)
+    if [[ "$out" == *"Stored only: this version does not apply route rows to the kernel"* && "$out" != *"Apply with"* \
+          && "$lst" == *"route #1  IPv4  br-app0 198.51.100.0/24 -> wan0 any  tcp 443  accept"* && "$lst" == *"Route rows are stored only"* ]]; then
+        ok "O allow prints 'Stored only' (no rebuild advice); list shows 'route #1 … accept' + the stored-only note"
+    else no "O text" "out=$out | list=$lst"; fi
+}
+
+# N — no projection: the render with route rows equals the render without them.
+render() {
+    env -i PATH="/usr/bin:/bin" HOME="$SB" NFTBAN_CONFIG_DIR="$1" NFTBAN_LIB_DIR="$REPO/cli/lib/nftban" \
+        bash -c 'source "$NFTBAN_LIB_DIR/cli/cmd_firewall.sh" >/dev/null 2>&1; _firewall_substitute_placeholders "$1" "$2"' _ "$REPO/install/nftables/nftables.conf.tpl" "$2"
+}
+
+echo "=== forward_route_store_v1241 (S1) ==="
+route_suite "$REPO"
+
+e1=$(newetc n1); printf '%s\n' "$LEGACY" > "$(store "$e1")"
+e2=$(newetc n2); { printf '%s\n' "$LEGACY"; printf '%s\n' 'route|4|br-app0|any|wan0|any|tcp|443|accept||' 'route|6|br-app0|any|wan0|any|any|any|drop||'; } > "$(store "$e2")"
+render "$e1" "$SB/n1.nft" 2>/dev/null; render "$e2" "$SB/n2.nft" 2>/dev/null
+if [[ -s "$SB/n1.nft" ]] && cmp -s "$SB/n1.nft" "$SB/n2.nft" && ! grep -q 'nftban:fwd:route' "$SB/n2.nft"; then ok "N no projection: rendered ruleset identical with and without route rows (S1 is store only)"
+else no "N projection" "$(diff "$SB/n1.nft" "$SB/n2.nft" | sed -n '1,5p' | tr '\n' '|')"; fi
+
+# U — the package/migration store validator
+e=$(newetc u0); printf '%s\n' "$LEGACY" > "$(store "$e")"
+u0=0; lib "$REPO" "$e" "source \"\$NFTBAN_LIB_DIR/lib/nftban_immutable_owned.sh\" >/dev/null 2>&1; _nfw_store_valid '$(store "$e")'" || u0=$?
+printf '%s\n' 'egress|br-x|c|d|e|f' >> "$(store "$e")"
+u0b=0; lib "$REPO" "$e" "source \"\$NFTBAN_LIB_DIR/lib/nftban_immutable_owned.sh\" >/dev/null 2>&1; _nfw_store_valid '$(store "$e")'" || u0b=$?
+[[ $u0 -eq 0 && $u0b -ne 0 ]] && ok "U0 _nfw_store_valid accepts the read-and-ignored 5th egress field (a migration no longer STOPs on it); a 6th field is still refused" \
+    || no "U0 5th egress field" "valid=$u0 six-field=$u0b"
+e=$(newetc u); { printf '%s\n' "$LEGACY"; printf '%s\n' 'route|4|br-app0|198.51.100.0/24|wan0|any|tcp|80,443|accept|web|2026-12-14T00:00:00Z' 'route|6|any|any|br-app0|any|icmp|any|accept||'; } > "$(store "$e")"
+u1=0; lib "$REPO" "$e" "source \"\$NFTBAN_LIB_DIR/lib/nftban_immutable_owned.sh\" >/dev/null 2>&1; _nfw_store_valid '$(store "$e")'" || u1=$?
+printf '%s\n' 'route|4|br-app0|any|wan0|any|tcp|80|maybe||' >> "$(store "$e")"
+u2=0; lib "$REPO" "$e" "source \"\$NFTBAN_LIB_DIR/lib/nftban_immutable_owned.sh\" >/dev/null 2>&1; _nfw_store_valid '$(store "$e")'" || u2=$?
+[[ $u1 -eq 0 && $u2 -ne 0 ]] && ok "U _nfw_store_valid accepts route rows, refuses a malformed one (action 'maybe')" || no "U store validator" "valid=$u1 malformed=$u2"
+
+# C — v1.240.0 compatibility (frozen copy of the v1.240.0 reader and store validator)
+cat > "$SB/v1240_reader.sh" <<'V1240'
+_nftban_fwd_valid_ifname() { [[ "$1" =~ ^[A-Za-z0-9_.:-]{1,15}$ ]]; }
+_nftban_fwd_valid_source() {
+    local fam="$1" src="$2" ip prefix
+    [[ "$src" == "any" ]] && return 0
+    _nftban_fwd_load_validation || return 1
+    if [[ "$src" == */* ]]; then
+        ip="${src%/*}"; prefix="${src##*/}"
+        [[ "$prefix" =~ ^[0-9]{1,3}$ ]] || return 1
+        if [[ "$fam" == 4 ]]; then nftban_validate_ipv4 "$ip" && (( prefix <= 32 )); else nftban_validate_ipv6 "$ip" && (( prefix <= 128 )); fi
+    else
+        if [[ "$fam" == 4 ]]; then nftban_validate_ipv4 "$src"; else nftban_validate_ipv6 "$src"; fi
+    fi
+}
+nftban_forward_valid_record() {
+    local line="$1" kind
+    local -a f=()
+    IFS='|' read -r -a f <<<"$line"
+    kind="${f[0]:-}"
+    case "$kind" in
+        egress|uplink)
+            [[ ${#f[@]} -ge 2 ]] || { echo "missing interface"; return 1; }
+            _nftban_fwd_valid_ifname "${f[1]}" || { echo "invalid interface name '${f[1]}'"; return 1; } ;;
+        publish)
+            [[ ${#f[@]} -ge 5 ]] || { echo "publish needs proto|port|family|source"; return 1; }
+            [[ "${f[1]}" == tcp || "${f[1]}" == udp ]] || { echo "protocol must be tcp or udp"; return 1; }
+            [[ "${f[2]}" =~ ^[1-9][0-9]{0,4}$ ]] && (( f[2] <= 65535 )) || { echo "invalid port '${f[2]}'"; return 1; }
+            [[ "${f[3]}" == 4 || "${f[3]}" == 6 ]] || { echo "family must be 4 or 6"; return 1; }
+            _nftban_fwd_valid_source "${f[3]}" "${f[4]}" || { echo "invalid IPv${f[3]} source '${f[4]}'"; return 1; } ;;
+        *) echo "unknown record type '${kind}'"; return 1 ;;
+    esac
+    return 0
+}
+nftban_forward_records() {
+    local store n=0 line why
+    store="$(nftban_forward_store_path)"
+    [[ -e "$store" ]] || return 0
+    [[ -r "$store" ]] || { echo "nftban: forward store unreadable: $store" >&2; return 2; }
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        n=$((n + 1))
+        [[ -z "${line//[[:space:]]/}" || "$line" == \#* ]] && continue
+        if why=$(nftban_forward_valid_record "$line"); then
+            printf '%s\n' "$line"
+        else
+            echo "nftban: $store:$n: invalid record skipped ($why): $line" >&2
+        fi
+    done < "$store"
+    return 0
+}
+V1240
+cat > "$SB/v1240_storevalid.sh" <<'V1240'
+_nfw_store_valid() {
+    [ -e "$1" ] || return 0
+    [ -r "$1" ] || return 1
+    # Whole-output capture (no early-exit reader): a non-empty remainder is an invalid line.
+    _nfs_bad=$(grep -vE '^[[:space:]]*(#.*)?$' "$1" \
+        | grep -vE '^(egress|uplink)\|[A-Za-z0-9_.:-]{1,15}(\|[^|]*){0,2}$' \
+        | grep -vE '^publish\|(tcp|udp)\|[1-9][0-9]{0,4}\|[46]\|[0-9a-fA-F.:/]+(\|[^|]*){0,2}$|^publish\|(tcp|udp)\|[1-9][0-9]{0,4}\|[46]\|any(\|[^|]*){0,2}$') || :
+    [ -z "$_nfs_bad" ]
+}
+V1240
+if git -C "$REPO" cat-file -e v1.240.0 2>/dev/null; then
+    t=$(git -C "$REPO" show v1.240.0:cli/lib/nftban/lib/nftban_forward.sh | sed -n '/^_nftban_fwd_valid_ifname()/p;/^_nftban_fwd_valid_source()/,/^}/p;/^nftban_forward_valid_record()/,/^}/p;/^nftban_forward_records()/,/^}/p')
+    u=$(git -C "$REPO" show v1.240.0:cli/lib/nftban/lib/nftban_immutable_owned.sh | sed -n '/^_nfw_store_valid()/,/^}/p')
+    [[ "$t" == "$(cat "$SB/v1240_reader.sh")" && "$u" == "$(cat "$SB/v1240_storevalid.sh")" ]] \
+        && ok "C0 the frozen v1.240.0 fixtures are byte-equal to the v1.240.0 tag" || no "C0 frozen fixture differs from the v1.240.0 tag"
+else
+    echo "  [INFO] C0 v1.240.0 tag not reachable here (shallow clone): fixture integrity not re-checked"
+fi
+e=$(newetc c); { printf '%s\n' "$LEGACY"; printf '%s\n' 'route|4|br-app0|any|wan0|any|tcp|443|accept||' 'route|6|br-app0|any|wan0|any|any|any|drop||'; } > "$(store "$e")"
+crc=0; cout=$(env -i PATH="/usr/bin:/bin" LANG=C NFTBAN_CONFIG_DIR="$e" NFTBAN_LIB_DIR="$REPO/cli/lib/nftban" \
+    bash -c 'nftban_forward_store_path() { printf "%s" "$NFTBAN_CONFIG_DIR/forward.d/forward.conf"; }
+             _nftban_fwd_load_validation() { declare -F nftban_validate_ipv4 >/dev/null 2>&1 || source "$NFTBAN_LIB_DIR/lib/validation.sh"; }
+             source "$1"; nftban_forward_records 2>"$2"' _ "$SB/v1240_reader.sh" "$SB/c.err") || crc=$?
+if [[ $crc -eq 0 && "$cout" == "$(printf '%s\n' "$LEGACY" | grep -v '^#')" && "$(grep -c "unknown record type 'route'" "$SB/c.err")" == 2 ]]; then
+    ok "C1 v1.240.0 reader: route rows skipped with a stderr line each, rc 0, every legacy row returned (a downgrade never fails the store; route paths fall to the drop policy)"
+else no "C1 v1.240.0 reader" "rc=$crc out=$(tr '\n' '|' <<<"$cout") err=$(tr '\n' '|' < "$SB/c.err")"; fi
+c2=0; bash -c 'source "$1"; _nfw_store_valid "$2"' _ "$SB/v1240_storevalid.sh" "$(store "$e")" || c2=$?
+[[ $c2 -ne 0 ]] && ok "C2 v1.240.0 _nfw_store_valid refuses route rows (known downgrade limit: forward migrate / an approved upgrade migration STOPs, nothing written)" \
+    || no "C2 v1.240.0 store validator accepted route rows (fixture wrong?)"
+
+if [[ -n "${FWD_REF_ROOT:-}" ]]; then
+    echo "--- negative control: reference tree $FWD_REF_ROOT (V, R*, K1, K2, O must FAIL there) ---"
+    p0=$PASS; f0=$FAIL
+    route_suite "$FWD_REF_ROOT" >/dev/null 2>&1
+    nf=$((FAIL - f0)); PASS=$p0; FAIL=$f0
+    if [[ $nf -ge 9 ]]; then ok "negative control: $nf route arms fail on the reference tree"
+    else no "negative control: only $nf route arms failed on the reference tree"; fi
+fi
+
+echo "Results: $PASS passed, $FAIL failed"
+[[ $FAIL -eq 0 ]]

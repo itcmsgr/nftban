@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
-# meta:name="nftban_forward" meta:type="lib" meta:version="1.235.0" meta:owner="Antonios Voulvoulis <contact@nftban.com>" meta:description="v1.235 forwarding policy store (owner D1-D5, 2026-10-06; bans Q1/Q2 2026-10-08). The single source of truth for NFTBan's forwarding allows is /etc/nftban/forward.d/forward.conf, written only by `nftban firewall forward allow|remove|migrate`. Every render projects it into the fwd_* sets of the nftban forward chain (same transaction as the rules, and the boot projection). Records: egress|<ifname>|<comment>|<date>, uplink|<ifname>|<comment>|<date>, publish|<tcp|udp>|<host port>|<4|6>|<addr|prefix|any>|<comment>|<date>. A bad line is reported and skipped, never guessed. Discovery never writes here."
+# meta:name="nftban_forward" meta:type="lib" meta:version="1.235.0" meta:owner="Antonios Voulvoulis <contact@nftban.com>" meta:description="v1.235 forwarding policy store (owner D1-D5, 2026-10-06; bans Q1/Q2 2026-10-08). The single source of truth for NFTBan's forwarding allows is /etc/nftban/forward.d/forward.conf, written only by `nftban firewall forward allow|remove|migrate`. Every render projects it into the fwd_* sets of the nftban forward chain (same transaction as the rules, and the boot projection). Records: egress|<ifname>|<comment>|<date>, uplink|<ifname>|<comment>|<date>, publish|<tcp|udp>|<host port>|<4|6>|<addr|prefix|any>|<comment>|<date>, v1.241 S1: route|<4|6>|<in-if|any>|<src>|<out-if|host|any>|<dst>|<tcp|udp|icmp|any>|<ports|any>|<accept|drop>|<comment>|<date> (stored and listed; not projected into the kernel before S2). A bad line is reported and skipped, never guessed. Discovery never writes here."
 # meta:inventory.files="/etc/nftban/forward.d/forward.conf"
 # meta:inventory.binaries=""
 # meta:inventory.env_vars="NFTBAN_CONFIG_DIR"
@@ -39,6 +39,75 @@ _nftban_fwd_valid_source() {
     fi
 }
 
+# _nftban_fwd_valid_ports <spec> : any | N | N-M (N < M) | a comma list of those, at most 16
+# items, every port 1-65535, no leading zero.
+_nftban_fwd_valid_ports() {
+    local spec="$1" item a b n=0
+    [[ "$spec" == any ]] && return 0
+    [[ "$spec" =~ ^[0-9,-]+$ && "$spec" != *,, && "$spec" != ,* && "$spec" != *, ]] || return 1
+    local -a items=()
+    IFS=',' read -r -a items <<<"$spec"
+    for item in "${items[@]}"; do
+        n=$((n + 1))
+        if [[ "$item" =~ ^([1-9][0-9]{0,4})-([1-9][0-9]{0,4})$ ]]; then
+            a="${BASH_REMATCH[1]}"; b="${BASH_REMATCH[2]}"
+            (( a <= 65535 && b <= 65535 && a < b )) || return 1
+        elif [[ "$item" =~ ^[1-9][0-9]{0,4}$ ]]; then
+            (( item <= 65535 )) || return 1
+        else
+            return 1
+        fi
+    done
+    (( n >= 1 && n <= 16 ))
+}
+
+# _nftban_fwd_route_check <fields...> : the v1.241 S1 route row (20_ FINAL §2.1). One family
+# per row; the tuple is SOURCE IF + SOURCE SUBNET -> DESTINATION -> PROTOCOL -> PORTS -> ACTION.
+# Interface names are checked for syntax only: no engine lookup, no bridge-shape rule.
+# Prints the refusal reason and returns 1 when the row is refused.
+_nftban_fwd_route_check() {
+    local -a f=("$@")
+    local fam="${f[1]:-}" in="${f[2]:-}" src="${f[3]:-}" out="${f[4]:-}" dst="${f[5]:-}" proto="${f[6]:-}" ports="${f[7]:-}" action="${f[8]:-}"
+    [[ ${#f[@]} -ge 9 ]] || { echo "route needs family|in-if|source|out-if|destination|protocol|ports|action"; return 1; }
+    [[ ${#f[@]} -le 11 ]] || { echo "route has too many fields"; return 1; }
+    [[ "$fam" == 4 || "$fam" == 6 ]] || { echo "family must be 4 or 6"; return 1; }
+    [[ "$in" == any ]] || { [[ "$in" != host ]] && _nftban_fwd_valid_ifname "$in"; } || { echo "invalid in-interface '$in' (an interface name or any)"; return 1; }
+    [[ "$out" == any || "$out" == host ]] || _nftban_fwd_valid_ifname "$out" || { echo "invalid out-interface '$out' (an interface name, host or any)"; return 1; }
+    _nftban_fwd_valid_source "$fam" "$src" || { echo "invalid IPv${fam} source '$src'"; return 1; }
+    _nftban_fwd_valid_source "$fam" "$dst" || { echo "invalid IPv${fam} destination '$dst'"; return 1; }
+    case "$proto" in tcp|udp|icmp|any) ;; *) echo "protocol must be tcp, udp, icmp or any"; return 1 ;; esac
+    _nftban_fwd_valid_ports "$ports" || { echo "invalid ports '$ports' (any, N, N-M or a list of up to 16, ports 1-65535)"; return 1; }
+    [[ "$action" == accept || "$action" == drop ]] || { echo "action must be accept or drop"; return 1; }
+    # Refusals (20_ FINAL §2.1), each with its reason.
+    if [[ "$in" == any && "$out" == any ]]; then
+        echo "refused: in-interface and out-interface are both any (that would make this host an open router; name at least one interface)"; return 1
+    fi
+    if [[ "$in" != any && "$in" == "$out" ]]; then
+        echo "refused: in-interface and out-interface are the same ($in): traffic inside one network is the application's own topology, NFTBan does not filter it"; return 1
+    fi
+    if [[ "$in" == any && "$src" != any ]]; then
+        echo "refused: a source address needs a named in-interface (a source is trusted only on an interface with the anti-spoof check)"; return 1
+    fi
+    if [[ "$out" == host && "$dst" != any ]]; then
+        echo "refused: with out-interface host the destination must be any (this host's addresses change; the interface selects the traffic)"; return 1
+    fi
+    if [[ "$ports" != any && "$proto" != tcp && "$proto" != udp ]]; then
+        echo "refused: ports need protocol tcp or udp"; return 1
+    fi
+    return 0
+}
+
+# nftban_forward_route_key <record> : the identity of a route row = route + the 7 tuple fields
+# (family .. ports). Action, comment and date are not part of it: one tuple has one action.
+nftban_forward_route_key() {
+    local -a f=()
+    IFS='|' read -r -a f <<<"$1"
+    printf 'route|%s|%s|%s|%s|%s|%s|%s' "${f[1]:-}" "${f[2]:-}" "${f[3]:-}" "${f[4]:-}" "${f[5]:-}" "${f[6]:-}" "${f[7]:-}"
+}
+
+# Route rows per family (20_ FINAL §3.1 cap).
+NFTBAN_FWD_ROUTE_CAP=256
+
 # nftban_forward_valid_record <line> : 0 valid, 1 invalid (reason on stdout)
 nftban_forward_valid_record() {
     local line="$1" kind
@@ -55,6 +124,7 @@ nftban_forward_valid_record() {
             [[ "${f[2]}" =~ ^[1-9][0-9]{0,4}$ ]] && (( f[2] <= 65535 )) || { echo "invalid port '${f[2]}'"; return 1; }
             [[ "${f[3]}" == 4 || "${f[3]}" == 6 ]] || { echo "family must be 4 or 6"; return 1; }
             _nftban_fwd_valid_source "${f[3]}" "${f[4]}" || { echo "invalid IPv${f[3]} source '${f[4]}'"; return 1; } ;;
+        route) _nftban_fwd_route_check "${f[@]}" || return 1 ;;
         *) echo "unknown record type '${kind}'"; return 1 ;;
     esac
     return 0
@@ -136,7 +206,27 @@ nftban_forward_add() {
     comment="${comment//|/ }"; comment="${comment//$'\n'/ }"; comment="${comment:0:120}"
     key="$rec"
     cur=$(nftban_forward_records) || return 2
-    if [[ $'\n'"$cur"$'\n' == *$'\n'"$key"[$'|\n']* ]]; then
+    if [[ "$rec" == route\|* ]]; then
+        # v1.241 S1: a route row is identified by its tuple; the action is not part of the key.
+        local line fam n=0
+        local -a rf=()
+        key=$(nftban_forward_route_key "$rec")
+        IFS='|' read -r -a rf <<<"$rec"; fam="${rf[1]}"
+        while IFS= read -r line; do
+            [[ "$line" == route\|* ]] || continue
+            if [[ "$(nftban_forward_route_key "$line")" == "$key" ]]; then
+                IFS='|' read -r -a rf <<<"$line"
+                if [[ "${rf[8]}" == "${rec##*|}" ]]; then echo "nftban: already present: $key|${rf[8]}" >&2
+                else echo "nftban: refused: $key is stored with action ${rf[8]}; remove it first (one tuple has one action)" >&2; fi
+                return 3
+            fi
+            IFS='|' read -r -a rf <<<"$line"
+            [[ "${rf[1]}" == "$fam" ]] && n=$((n + 1))
+        done <<<"$cur"
+        if (( n >= NFTBAN_FWD_ROUTE_CAP )); then
+            echo "nftban: refused: IPv${fam} already has ${n} route rows (limit ${NFTBAN_FWD_ROUTE_CAP} per family)" >&2; return 1
+        fi
+    elif [[ $'\n'"$cur"$'\n' == *$'\n'"$key"[$'|\n']* ]]; then
         echo "nftban: already present: $key" >&2; return 3
     fi
     tmp=$(mktemp) || return 2
@@ -339,7 +429,18 @@ Usage: nftban firewall forward <command>
   allow uplink <iface>   [--comment TEXT]   an interface container egress may leave by
   allow publish <port>/<tcp|udp> --from <addr|prefix|any> --family 4|6 [--comment TEXT]
                                  open one published host port to one source (per family)
+  allow route --family 4|6 --in IF|any [--from SRC|any] --out IF|host|any [--to DST|any]
+              --proto tcp|udp|icmp|any [--port PORTS|any] --action accept|drop [--comment TEXT]
+                                 v1.241: one generic row (in-interface + source -> out-interface +
+                                 destination -> protocol -> ports -> action). PORTS: N, N-M or a
+                                 list of up to 16. Refused: --in any with --out any; the same
+                                 interface on both sides (inside one network); --from with --in any;
+                                 --to with --out host; ports without tcp/udp; more than 256 rows
+                                 per family. Stored and listed only: this version does not apply
+                                 route rows to the kernel yet.
   remove egress|uplink|publish ...          same keys as allow
+  remove route --family … --in … [--from …] --out … [--to …] --proto … [--port …]
+                                 the row's key (no --action: one key has one action)
   migrate [--confirm <plan id>]  map UNMANAGED forward rules to stored allows (shows every
                                  behaviour difference; writes only with the plan's id)
 
@@ -359,28 +460,55 @@ nftban_forward_list() {
     printf '%s\n' "$recs" | awk -F'|' '
         $1=="egress"  {printf "  egress   %-16s %s\n", $2, $3}
         $1=="uplink"  {printf "  uplink   %-16s %s\n", $2, $3}
-        $1=="publish" {printf "  publish  %s/%s from %s (IPv%s)  %s\n", $3, $2, $5, $4, $6}'
+        $1=="publish" {printf "  publish  %s/%s from %s (IPv%s)  %s\n", $3, $2, $5, $4, $6}
+        $1=="route"   {r++; printf "  route #%d  IPv%s  %s %s -> %s %s  %s %s  %s  %s\n", r, $2, $3, $4, $5, $6, $7, $8, $9, $10}'
+    if [[ $'\n'"$recs" == *$'\n'route\|* ]]; then
+        echo "  Route rows are stored only: this version does not apply them to the kernel (they change nothing yet)."
+    fi
 }
 
 # _nftban_fwd_parse_key <allow|remove> <args...> : prints the record key, rc 1 on bad args.
 # Sets _FWD_COMMENT.
 _nftban_fwd_parse_key() {
     local verb="$1" kind="${2:-}"; shift 2 2>/dev/null || true
-    local from="" fam="" pp="" iface=""
+    local from="" fam="" pp="" iface="" in="" out="" to="" proto="" port="" action=""
     _FWD_COMMENT=""
     case "$kind" in
         egress|uplink) iface="${1:-}"; shift || true ;;
         publish) pp="${1:-}"; shift || true ;;
-        *) echo "nftban: forward $verb: expected egress|uplink|publish" >&2; return 1 ;;
+        route) ;;
+        *) echo "nftban: forward $verb: expected egress|uplink|publish|route" >&2; return 1 ;;
     esac
     while [[ $# -gt 0 ]]; do
-        case "$1" in
-            --from) from="${2:-}"; shift 2 ;;
-            --family) fam="${2:-}"; shift 2 ;;
-            --comment) _FWD_COMMENT="${2:-}"; shift 2 ;;
+        [[ "$1" == --* ]] || { echo "nftban: forward $verb: unknown argument '$1'" >&2; return 1; }
+        [[ $# -ge 2 ]] || { echo "nftban: forward $verb: $1 needs a value" >&2; return 1; }
+        case "$kind:$1" in
+            *:--from) from="$2" ;;
+            *:--family) fam="$2" ;;
+            *:--comment) _FWD_COMMENT="$2" ;;
+            route:--in) in="$2" ;;
+            route:--out) out="$2" ;;
+            route:--to) to="$2" ;;
+            route:--proto) proto="$2" ;;
+            route:--port) port="$2" ;;
+            route:--action) action="$2" ;;
             *) echo "nftban: forward $verb: unknown argument '$1'" >&2; return 1 ;;
         esac
+        shift 2
     done
+    if [[ "$kind" == route ]]; then
+        [[ -n "$fam" && -n "$in" && -n "$out" && -n "$proto" ]] || { echo "nftban: forward $verb route: --family, --in, --out and --proto are required" >&2; return 1; }
+        if [[ "$verb" == allow ]]; then
+            [[ -n "$action" ]] || { echo "nftban: forward allow route: --action accept|drop is required" >&2; return 1; }
+        else
+            [[ -z "$action" ]] || { echo "nftban: forward remove route: no --action (the key is the tuple; one key has one action)" >&2; return 1; }
+        fi
+        # Canonical ports: items sorted by first port, duplicates dropped (one text per tuple).
+        [[ -z "$port" || "$port" == any ]] || port=$(printf '%s\n' "${port//,/$'\n'}" | sort -t- -k1,1n -k2,2n -u | paste -sd, -)
+        printf 'route|%s|%s|%s|%s|%s|%s|%s' "$fam" "$in" "${from:-any}" "$out" "${to:-any}" "$proto" "${port:-any}"
+        [[ "$verb" == allow ]] && printf '|%s' "$action"
+        return 0
+    fi
     case "$kind" in
         egress|uplink) [[ -n "$iface" ]] || { echo "nftban: forward $verb $kind: interface required" >&2; return 1; }
                        printf '%s|%s' "$kind" "$iface" ;;
@@ -406,6 +534,10 @@ nftban_forward_allow_remove() {
         return 1
     fi
     if [[ "$verb" == allow ]]; then
+        if [[ "$kind" == route ]]; then
+            local why
+            why=$(nftban_forward_valid_record "$key") || { echo "nftban: $why" >&2; return 1; }
+        fi
         nftban_forward_add "$key" "$_FWD_COMMENT"; rc=$?
         [[ $rc -eq 0 ]] && echo "Recorded: $key"
         [[ $rc -eq 0 && "$kind" == publish ]] && _nftban_fwd_publish_path_note "$key"
@@ -413,7 +545,11 @@ nftban_forward_allow_remove() {
         nftban_forward_remove "$key"; rc=$?
         [[ $rc -eq 0 ]] && echo "Removed: $key"
     fi
-    [[ $rc -eq 0 ]] && echo "Not applied yet. Apply with: nftban firewall rebuild --confirm"
+    if [[ $rc -eq 0 && "$kind" == route ]]; then
+        echo "Stored only: this version does not apply route rows to the kernel; a rebuild does not change forwarding for it."
+    elif [[ $rc -eq 0 ]]; then
+        echo "Not applied yet. Apply with: nftban firewall rebuild --confirm"
+    fi
     return $rc
 }
 

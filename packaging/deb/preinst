@@ -448,13 +448,19 @@ nftban_forward_migration_plan() {
 nftban_forward_plan_id() { printf '%s\n' "$1" | sha256sum | cut -c1-12; }
 
 # _nfw_store_valid <store> : strict check of the existing store before it is rewritten.
+# v1.241 S1: route rows (route|<4|6>|<in>|<src>|<out>|<dst>|<proto>|<ports>|<action>[|comment|date])
+# are valid records here too; their field rules are checked by nftban_forward_valid_record.
+# v1.241: an egress row may carry the 5th field written by v1.241 development builds
+# (egress|<if>|<comment>|<date>|<5th>), which nftban_forward_valid_record reads and ignores;
+# before this, an approved migration on such a store STOPPED as "invalid record".
 _nfw_store_valid() {
     [ -e "$1" ] || return 0
     [ -r "$1" ] || return 1
     # Whole-output capture (no early-exit reader): a non-empty remainder is an invalid line.
     _nfs_bad=$(grep -vE '^[[:space:]]*(#.*)?$' "$1" \
-        | grep -vE '^(egress|uplink)\|[A-Za-z0-9_.:-]{1,15}(\|[^|]*){0,2}$' \
-        | grep -vE '^publish\|(tcp|udp)\|[1-9][0-9]{0,4}\|[46]\|[0-9a-fA-F.:/]+(\|[^|]*){0,2}$|^publish\|(tcp|udp)\|[1-9][0-9]{0,4}\|[46]\|any(\|[^|]*){0,2}$') || :
+        | grep -vE '^(egress|uplink)\|[A-Za-z0-9_.:-]{1,15}(\|[^|]*){0,2}$|^egress\|[A-Za-z0-9_.:-]{1,15}(\|[^|]*){3}$' \
+        | grep -vE '^publish\|(tcp|udp)\|[1-9][0-9]{0,4}\|[46]\|[0-9a-fA-F.:/]+(\|[^|]*){0,2}$|^publish\|(tcp|udp)\|[1-9][0-9]{0,4}\|[46]\|any(\|[^|]*){0,2}$' \
+        | grep -vE '^route\|[46]\|[A-Za-z0-9_.:-]{1,15}\|[0-9a-fA-Fny.:/]+\|[A-Za-z0-9_.:-]{1,15}\|[0-9a-fA-Fny.:/]+\|(tcp|udp|icmp|any)\|(any|[0-9,-]+)\|(accept|drop)(\|[^|]*){0,2}$') || :
     [ -z "$_nfs_bad" ]
 }
 
