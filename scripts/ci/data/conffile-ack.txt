@@ -1,0 +1,21 @@
+# =============================================================================
+# NFTBan - acknowledged shipped-conffile changes, per release
+# =============================================================================
+# SPDX-License-Identifier: MPL-2.0
+#
+# Consumed by scripts/ci/check-conffile-mutation.sh (release.yml preflight).
+# The gate reads THIS FILE FROM THE CANDIDATE REF.
+#
+# Format: 4 TAB-separated fields per line
+#   <repo path>  <release vX.Y.Z>  <reason>  <register handle>
+# Lines starting with `#` and blank lines are ignored. Any other malformed line
+# fails the gate.
+#
+# An entry applies ONLY when <release> equals the release being built (the v*
+# tag on the candidate commit, else v$(VERSION)). Entries for older releases stay
+# as history and acknowledge nothing in a later release.
+#
+# Add an entry only after the migration review: what happens on RPM
+# (%config(noreplace) -> .rpmnew), on DEB (`nftban update` uses
+# --force-confnew; plain apt prompts), and on the Go installer (.nftban-new).
+# =============================================================================
