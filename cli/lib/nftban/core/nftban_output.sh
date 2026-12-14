@@ -457,8 +457,8 @@ nftban_banner_unified() {
     fi
 
     case "$health_status" in
-        protected|idle)  health_icon="🟢" ;;
-        degraded)        health_icon="🟠" ;;
+        protected|idle|converging) health_icon="🟢" ;;  # v1.241 D3: converging = exit 0, like idle
+        degraded|emergency) health_icon="🟠" ;;  # v1.241 contract 26_: emergency = exit 1
         down)            health_icon="🔴" ;;
         unknown|*)       health_icon="⚪" ;;
     esac
@@ -1632,7 +1632,7 @@ nftban_render_operator_readiness() {
 
     local operational readiness action
     case "$status" in
-        protected|idle|degraded) operational="YES" ;;
+        protected|idle|converging|degraded) operational="YES" ;;  # v1.241 D3: converging = exit 0
         *)                       operational="NO" ;;
     esac
 
