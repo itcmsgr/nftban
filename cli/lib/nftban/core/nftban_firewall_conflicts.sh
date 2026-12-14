@@ -1621,6 +1621,41 @@ _nftban_container_runtime_active() {
     return 1
 }
 
+# nftban_table_docker_managed <family> <name> — rc 0 when the LIVE table content is Docker's
+# iptables-nft layout, rc 1 otherwise (v1.241 Y1-e,
+# BUG-HEALTH-CONFLICTS-FIX-EXIT-1-AFTER-SUCCESSFUL-FIX-DOCKER-TABLES-COUNT-AS-GHOST).
+# Docker-managed means ALL of:
+#   - at least one chain named DOCKER or DOCKER-*;
+#   - every chain is DOCKER/DOCKER-* or an iptables built-in chain
+#     (PREROUTING INPUT FORWARD OUTPUT POSTROUTING);
+#   - no rule in INPUT (Docker never filters host input; an INPUT rule is another authority);
+#   - no set or map (iptables-nft never creates one).
+# A table that cannot be read is NOT attributed (rc 1): unknown is never "Docker-managed".
+# Read-only. Attribution is for REPORTING (the health verdict) only; it never authorizes or
+# prevents a delete: removal stays gated by nftban_table_content_class alone.
+nftban_table_docker_managed() {
+    local family="$1" name="$2" out line chain="" docker=0 input_rules=0
+    out="$(nft list table "$family" "$name" 2>/dev/null)" || return 1
+    nftban_has_non_whitespace "$out" || return 1
+    while IFS= read -r line; do
+        line="${line#"${line%%[![:space:]]*}"}"
+        case "$line" in
+            "chain "*)
+                chain="${line#chain }"; chain="${chain%% *}"
+                case "$chain" in
+                    DOCKER|DOCKER-*) docker=1 ;;
+                    PREROUTING|INPUT|FORWARD|OUTPUT|POSTROUTING) ;;
+                    *) return 1 ;;
+                esac
+                ;;
+            "set "*|"map "*) return 1 ;;
+            ""|"table "*|"type "*|"policy "*|"}"*|"#"*) ;;
+            *) if [[ "$chain" == INPUT ]]; then input_rules=$((input_rules + 1)); fi ;;
+        esac
+    done <<<"$out"
+    [[ $docker -eq 1 && $input_rules -eq 0 ]]
+}
+
 # shellcheck disable=SC2120  # Function accepts optional --uninstall flag
 nftban_remove_iptables() {
     # Disable the iptables service authority (never the rules other software writes)
@@ -2015,6 +2050,10 @@ nftban_remove_conflicts() {
     echo ""
     echo "Validating hook authority..."
     nftban_validate_hook_authority || true
+    # v1.241 Y1-e: tells `health conflicts --fix` that the ghost/hook pass already ran,
+    # so it does not run a second time (the summary below stays the last pass output).
+    # shellcheck disable=SC2034  # read by nftban_health_cmd_conflicts (cli/cmd_health_analysis.sh)
+    NFTBAN_CONFLICTS_GHOST_PASS_DONE=1
 
     echo ""
     echo "=============================================="
@@ -2098,6 +2137,7 @@ export -f nftban_remove_ufw
 export -f nftban_remove_firewalld
 export -f nftban_remove_iptables
 export -f _nftban_iptables_units _nftban_iptables_services_active _nftban_container_runtime_active
+export -f nftban_table_docker_managed
 export -f _nftban_conflict_units _nftban_conflict_paths _nftban_conflicts_backup
 export -f nftban_remove_csf
 export -f nftban_remove_conflicts
