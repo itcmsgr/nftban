@@ -7,10 +7,10 @@
 #
 # meta:name="boot_emergency_e1_v1241_test"
 # meta:type="test"
-# meta:version="1.0.0"
+# meta:version="1.1.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-14"
-# meta:description="BOOT-RULESET-LOAD-FAILURE stage c. A: E1 is rendered from the rendered canonical schema (ssh_ports + whitelist set blocks copied verbatim, both families): marker rule, input/forward policy drop, output accept, ICMPv6 ND + DHCP client, no ban sets, no service ports; nft -c accepts it. B: a projection without a whitelist set renders no E1. C: publication writes E1 right after the projection (a failed projection publication changes neither; a failed E1 install keeps the previous E1 and returns 1); an inert publication writes no E1; an E1 that cannot be rendered publishes NOTHING (the previous projection survives). D (real kernel, root inside a private netns, NFTBAN_NETNS_TEST=1 and NFTBAN_TEST_VALIDATE=<nftban-validate>): boot-content with the real validator: nothing loaded / hookless / one family absent -> E1 loaded, whitelist element in the kernel, validator EMERGENCY, foreign table preserved, BOOT_LOAD_FAILED marker; E1 already loaded -> emergency-active; full projection -> contents loaded (READY); E1 with forward accept -> emergency-failed (never EMERGENCY). Documentation IPs, no traffic."
+# meta:description="BOOT-RULESET-LOAD-FAILURE stage c. A: E1 is rendered from the rendered canonical schema (ssh_ports + whitelist set blocks copied verbatim, both families): marker rule, input/forward policy drop, output accept, ICMPv6 ND + DHCP client, no ban sets, no service ports; nft -c accepts it. B: a projection without a whitelist set renders no E1. C: publication writes E1 right after the projection (a failed projection publication changes neither; a failed E1 install keeps the previous E1 and returns 1); an inert publication writes no E1; an E1 that cannot be rendered publishes NOTHING (the previous projection survives). D (real kernel, root inside a private netns, NFTBAN_NETNS_TEST=1 and NFTBAN_TEST_VALIDATE=<nftban-validate>): boot-content with the real validator: nothing loaded / hookless / one family absent -> E1 loaded, whitelist element in the kernel, validator EMERGENCY, foreign table preserved, BOOT_LOAD_FAILED marker; E1 already loaded -> emergency-active; full projection -> contents loaded (READY); E1 with forward accept -> emergency-failed (never EMERGENCY). Documentation IPs, no traffic. v1.241 crash consistency: (C8) the projection and E1 carry one equal generation line derived from the candidate (re-publication byte-identical); (C9) a failure between the two publications leaves generations that differ; (D13) boot-content does not load such a stale E1 (it may admit an obsolete SSH port): emergency-failed, UNPROTECTED, marker; (D14) control: matching generations load; (D15) projection absent: E1 loads."
 # meta:inventory.files="boot_emergency_e1_v1241_test.sh"
 # meta:inventory.binaries="bash,nft,unshare"
 # meta:inventory.env_vars="NFTBAN_NETNS_TEST,NFTBAN_TEST_VALIDATE"
@@ -63,7 +63,8 @@ fi
 nftc() { nft -c -f "$1" >/dev/null 2>&1 || unshare -rn nft -c -f "$1" >/dev/null 2>&1; }
 
 echo "=== A. E1 render ==="
-if nftban_boot_emergency_render "$SB/rendered.nft" "$SB/e1.nft" 2>"$SB/a.err"; then
+GEN="$(nftban_boot_generation "$SB/rendered.nft")"
+if nftban_boot_emergency_render "$SB/rendered.nft" "$SB/e1.nft" "$GEN" 2>"$SB/a.err"; then
     E1="$SB/e1.nft"
     [[ "$(grep -c 'comment "nftban:emergency"' "$E1")" == 2 ]] && ok "marker rule in both families" || bad "marker count $(grep -c 'nftban:emergency' "$E1")"
     [[ "$(grep -cE 'elements = \{ 2222 \}' "$E1")" == 2 ]] && ok "ssh_ports carries the rendered SSH port (both families)" || bad "ssh_ports elements: $(grep -n 'elements' "$E1")"
@@ -135,6 +136,29 @@ if [[ $CAN_CHECK == 1 ]]; then
     eval "$(declare -f _c7_saved__nftban_boot_emergency_install | sed '1s/_c7_saved_//')"
     if nftban_boot_projection_publish "$SB/port2223.nft" "$OUT" 2>"$SB/c7c.err" && grep -q 'elements = { 2223 }' "$E1OUT"; then ok "C7c next publication brings E1 level with the projection"
     else bad "C7c $(head -2 "$SB/c7c.err")"; fi
+    # C8 (v1.241 crash consistency) one generation line, the same in both files, derived from the
+    #    candidate: a re-publication of the same candidate is byte-identical.
+    g2223="$(nftban_boot_generation "$SB/port2223.nft")"
+    gp="$(grep -m1 -oE '^# NFTBAN-GENERATION: [0-9a-f]{16}$' "$OUT")"; ge="$(grep -m1 -oE '^# NFTBAN-GENERATION: [0-9a-f]{16}$' "$E1OUT")"
+    cp "$OUT" "$SB/c8.proj"; cp "$E1OUT" "$SB/c8.e1"
+    if [[ -n "$gp" && "$gp" == "$ge" && "${gp##* }" == "$g2223" && "$(grep -c '^# NFTBAN-GENERATION: ' "$OUT")" == 1 ]] \
+       && nftban_boot_projection_publish "$SB/port2223.nft" "$OUT" 2>/dev/null && cmp -s "$OUT" "$SB/c8.proj" && cmp -s "$E1OUT" "$SB/c8.e1"; then
+        ok "C8 projection and E1 carry one, equal generation line (${gp##* }); re-publication byte-identical"
+    else bad "C8 generation: projection '${gp}' E1 '${ge}' candidate ${g2223}"; fi
+    # C9 the crash window: a failure between the two publications leaves the projection of the
+    #    NEW candidate next to the E1 of the previous one, and their generations differ (this is
+    #    what boot-content checks, arm D13).
+    cp "$OUT" "$SB/c9.proj.prev"; cp "$E1OUT" "$SB/c9.e1.prev"
+    sed 's/elements = { 2222 }/elements = { 2224 }/' "$SB/rendered.nft" > "$SB/port2224.nft"
+    _nftban_boot_emergency_install() { return 1; }
+    nftban_boot_projection_publish "$SB/port2224.nft" "$OUT" 2>/dev/null
+    eval "$(declare -f _c7_saved__nftban_boot_emergency_install | sed '1s/_c7_saved_//')"
+    gp="$(grep -m1 -oE '^# NFTBAN-GENERATION: [0-9a-f]{16}$' "$OUT")"; ge="$(grep -m1 -oE '^# NFTBAN-GENERATION: [0-9a-f]{16}$' "$E1OUT")"
+    if grep -q 'elements = { 2224 }' "$OUT" && grep -q 'elements = { 2223 }' "$E1OUT" && [[ -n "$gp" && -n "$ge" && "$gp" != "$ge" ]]; then
+        ok "C9 failure between the publications: new projection (2224) + previous E1 (2223), generations differ"
+        cp "$OUT" "$SB/stale.proj"; cp "$E1OUT" "$SB/stale.e1"
+    else bad "C9 window: projection gen '$gp' E1 gen '$ge'"; fi
+    nftban_boot_projection_publish "$SB/rendered.nft" "$OUT" 2>/dev/null || bad "C9 restore publication failed"
     mkdir -p "$SB/inert"
     if nftban_boot_projection_publish_inert "$SB/inert/nftban-boot.nft" 2>"$SB/c3.err"; then
         [[ ! -e "$SB/inert/nftban-emergency.nft" ]] && ok "inert publication writes no E1" || bad "inert publication wrote E1"
@@ -160,7 +184,7 @@ echo "RULESET_CONTENT elements=3" >&2
 S
     chmod 755 "$D/bin/nftban-core"
     echo 'NFTBAN_ENABLED="true"' > "$D/services.conf"
-    printf '#!/usr/sbin/nft -f\ntable ip nftban { }\n' > "$D/proj.nft"
+    printf '#!/usr/sbin/nft -f\n# NFTBAN-GENERATION: %s\ntable ip nftban { }\n' "$GEN" > "$D/proj.nft"
     dc() { rm -f "$D/run/boot-content.state" "$D/marker.json"
            NFTBAN_BOOT_STATE_DIR="$D/run" NFTBAN_SERVICES_CONF="$D/services.conf" NFTBAN_CORE="$D/bin/nftban-core" \
            NFTBAN_DATA_DIR="$D/data" NFTBAN_WRITERS_DIR="$D/writers" NFTBAN_VALIDATE="$NFTBAN_TEST_VALIDATE" \
@@ -239,6 +263,23 @@ N
     [[ "$o" == emergency-failed ]] && grep -q 'whitelist could not be rendered' "$D/run/boot-content.state" && ! nft list table ip nftban >/dev/null 2>&1 \
         && ok "D12 whitelist not renderable -> E1 not loaded, UNPROTECTED" || bad "D12 outcome=$o"
     cp "$D/core.good" "$D/bin/nftban-core"
+
+    # D13 (v1.241 crash consistency) the projection of a newer candidate next to the previous
+    #     E1 (arm C9): E1 may admit an obsolete SSH port -> NOT loaded, UNPROTECTED, marker down.
+    if [[ -s "$SB/stale.proj" && -s "$SB/stale.e1" ]]; then
+        foreign; cp "$SB/stale.e1" "$D/e1.nft"; cp "$D/proj.nft" "$D/proj.keep"; cp "$SB/stale.proj" "$D/proj.nft"
+        o=$(dc)
+        [[ "$o" == emergency-failed ]] && grep -q 'from another publication' "$D/run/boot-content.state" && ! nft list table ip nftban >/dev/null 2>&1 \
+            && grep -q '"last_health_state":"down"' "$D/marker.json" && nft list table inet f2a2foreign >/dev/null 2>&1 \
+            && ok "D13 stale E1 (generation differs from the projection) -> not loaded, UNPROTECTED, marker" || bad "D13 outcome=$o $(cat "$D/run/boot-content.state" 2>/dev/null)"
+        # D14 control: the same files with matching generations -> E1 loads.
+        foreign; sed "s/^# NFTBAN-GENERATION: .*/$(grep -m1 '^# NFTBAN-GENERATION: ' "$SB/stale.proj")/" "$SB/stale.e1" > "$D/e1.nft"
+        o=$(dc); [[ "$o" == emergency-loaded ]] && e1_in_kernel && ok "D14 control: same generation -> E1 loaded" || bad "D14 outcome=$o"
+        # D15 projection absent: nothing to compare -> the last published E1 loads.
+        foreign; rm -f "$D/proj.nft"; cp "$SB/stale.e1" "$D/e1.nft"
+        o=$(dc); [[ "$o" == emergency-loaded ]] && e1_in_kernel && ok "D15 projection absent -> E1 loaded" || bad "D15 outcome=$o"
+        cp "$D/proj.keep" "$D/proj.nft"; cp "$SB/e1.nft" "$D/e1.nft"
+    else bad "D13 precondition: C9 did not produce the stale pair"; fi
 
     foreign; sed 's/hook forward priority 0; policy drop;/hook forward priority 0; policy accept;/' "$SB/e1.nft" > "$D/e1.nft"
     o=$(dc); [[ "$o" == emergency-failed ]] && grep -q 'NOT verified' "$D/run/boot-content.state" && [[ "$(vstat)" != emergency ]] \

@@ -9,7 +9,7 @@
 # meta:version="1.1.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-08-28"
-# meta:description="Single authority for the NFTBan BOOT PROJECTION: the generated, persistent, early-boot executable nftables artifact that nftables.service includes. Owns its path, its DO-NOT-EDIT header, its generation from the canonical schema, and its validation. It DOES NOT substitute placeholders itself — it requires _firewall_substitute_placeholders (cmd_firewall.sh) and FAILS CLOSED when that authority is absent, because a local fallback would be the second firewall authority P12-FPA exists to remove. PHASE 1: generation and validation only. NOTHING here repoints a live boot include. v1.241: also owns the emergency ruleset E1 (nftban-emergency.nft), rendered from the same rendered candidate (ssh_ports + whitelist set blocks copied verbatim; input/forward drop, output accept, lo, established, ICMPv6 ND, DHCP client), checked with its own nft -c and published right after the projection (never ahead of it): a candidate whose E1 cannot be rendered or validated publishes nothing, so the last good E1 stays."
+# meta:description="Single authority for the NFTBan BOOT PROJECTION: the generated, persistent, early-boot executable nftables artifact that nftables.service includes. Owns its path, its DO-NOT-EDIT header, its generation from the canonical schema, and its validation. It DOES NOT substitute placeholders itself — it requires _firewall_substitute_placeholders (cmd_firewall.sh) and FAILS CLOSED when that authority is absent, because a local fallback would be the second firewall authority P12-FPA exists to remove. PHASE 1: generation and validation only. NOTHING here repoints a live boot include. v1.241: also owns the emergency ruleset E1 (nftban-emergency.nft), rendered from the same rendered candidate (ssh_ports + whitelist set blocks copied verbatim; input/forward drop, output accept, lo, established, ICMPv6 ND, DHCP client), checked with its own nft -c and published right after the projection (never ahead of it): a candidate whose E1 cannot be rendered or validated publishes nothing, so the last good E1 stays. v1.241 crash consistency: the projection and E1 carry the same generation line (# NFTBAN-GENERATION: 16 hex of the candidate sha256); boot-content loads E1 only when the generations match."
 # meta:input="canonical schema (nftables.conf.tpl); _firewall_substitute_placeholders"
 # meta:output="validated boot projection at the requested path"
 # meta:depends="bash,nft,mktemp,mv"
@@ -230,6 +230,19 @@ nftban_boot_emergency_header() {
 HDR
 }
 
+# v1.241 E1 crash consistency: the projection and E1 rendered from one candidate carry the SAME
+# generation line. They are two files published one after the other; a crash or a failure
+# between the two renames leaves a new projection next to the previous E1 (which may admit an
+# obsolete SSH port). Boot-content loads E1 only when its generation equals the projection's.
+NFTBAN_BOOT_GENERATION_PREFIX='# NFTBAN-GENERATION: '
+# nftban_boot_generation <rendered>: 16 hex of the candidate's sha256 (deterministic: the same
+# candidate always gets the same id, so a byte-identical re-publication stays identical).
+nftban_boot_generation() {
+    local h
+    h="$(sha256sum < "$1")" || return 1   # sha256sum reads to EOF: no EPIPE
+    printf '%s' "${h:0:16}"
+}
+
 # _nftban_boot_extract_set <rendered> <family> <set>: prints the `set <set> { ... }` block of
 # `table <family> nftban` verbatim (rc=1 when absent). Braces are counted outside quoted
 # strings and comments.
@@ -253,11 +266,12 @@ _nftban_boot_extract_set() {
 
 # nftban_boot_emergency_render <rendered_projection> <output>: rc=1 (nothing usable written)
 # when either family lacks its ssh_ports or whitelist set.
-nftban_boot_emergency_render() {
-    local rendered="$1" out="$2" fam wl saddr ssh_blk wl_blk
+nftban_boot_emergency_render() {  # <rendered> <out> [generation]
+    local rendered="$1" out="$2" gen="${3:-}" fam wl saddr ssh_blk wl_blk
     {
         echo '#!/usr/sbin/nft -f'
         nftban_boot_emergency_header
+        [[ -n "$gen" ]] && printf '%s%s\n' "$NFTBAN_BOOT_GENERATION_PREFIX" "$gen"
         for fam in ip ip6; do
             if [[ "$fam" == ip ]]; then wl=whitelist_ipv4; saddr="ip saddr"; else wl=whitelist_ipv6; saddr="ip6 saddr"; fi
             ssh_blk="$(_nftban_boot_extract_set "$rendered" "$fam" ssh_ports)" || { echo "[NFTBan ERROR] emergency ruleset: no ssh_ports set in the $fam projection" >&2; return 1; }
@@ -340,10 +354,14 @@ nftban_boot_projection_publish() {
         return 1
     fi
 
-    # 3. header + rendered schema (the schema keeps its own #! line first)
+    # 3. header + rendered schema (the schema keeps its own #! line first), with the
+    #    generation shared with E1 (v1.241 crash consistency).
+    local gen
+    gen="$(nftban_boot_generation "$tmp_render")" || { echo "[NFTBan ERROR] boot projection: generation id could not be computed" >&2; return 1; }
     {
         head -1 "$tmp_render"
         nftban_boot_projection_header
+        printf '%s%s\n' "$NFTBAN_BOOT_GENERATION_PREFIX" "$gen"
         tail -n +2 "$tmp_render"
     } > "$tmp_out"
 
@@ -356,7 +374,7 @@ nftban_boot_projection_publish() {
         e1_tmp=$(mktemp "${e1_out}.tmp.XXXXXX") || return 1
         # shellcheck disable=SC2064  # expand the paths now, on purpose
         trap "rm -f '$tmp_out' '$e1_tmp'; trap - RETURN" RETURN
-        if ! nftban_boot_emergency_render "$tmp_render" "$e1_tmp"; then
+        if ! nftban_boot_emergency_render "$tmp_render" "$e1_tmp" "$gen"; then
             echo "[NFTBan ERROR] boot projection: emergency ruleset could not be rendered — nothing published" >&2
             return 1
         fi

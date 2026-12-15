@@ -9,7 +9,7 @@
 # meta:version="1.241.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-10-06"
-# meta:description="Runs in early boot, BEFORE the distro nftables.service loads the NFTBan boot projection (and once after it, as a declared backstop). Modes: bypass (kernel parameter nftban=disabled: make the projection inert for THIS boot only: bind mount, else rename-swap, else create), bypass-guard (after nftables.service: if NFTBan tables were loaded despite the bypass, delete ip/ip6 nftban only and record it as a DIVERGENCE), normal (no parameter: undo a previous bypass rename-swap; when the stored master switch is off, make sure the projection is inert, so a disabled NFTBan never loads at boot), content (after nftables.service: v1.241 asks nftban-validate --infrastructure; READY loads the durable set contents; MISSING (projection not loaded, absent/hookless) loads the emergency ruleset nftban-emergency.nft together with the whitelist in one nft transaction, verifies EMERGENCY and writes the BOOT_LOAD_FAILED recovery marker once per boot; E1 or its whitelist not loadable = nothing loaded, UNPROTECTED; UNINSPECTABLE loads nothing). Never touches nftables.service, the distro config, foreign tables or NFTBAN_ENABLED. Per-boot state goes to /run (tmpfs): /var may not be mounted yet, and nothing here may order nftables.service after /var."
+# meta:description="Runs in early boot, BEFORE the distro nftables.service loads the NFTBan boot projection (and once after it, as a declared backstop). Modes: bypass (kernel parameter nftban=disabled: make the projection inert for THIS boot only: bind mount, else rename-swap, else create), bypass-guard (after nftables.service: if NFTBan tables were loaded despite the bypass, delete ip/ip6 nftban only and record it as a DIVERGENCE), normal (no parameter: undo a previous bypass rename-swap; when the stored master switch is off, make sure the projection is inert, so a disabled NFTBan never loads at boot), content (after nftables.service: v1.241 asks nftban-validate --infrastructure; READY loads the durable set contents; MISSING (projection not loaded, absent/hookless) loads the emergency ruleset nftban-emergency.nft together with the whitelist in one nft transaction, verifies EMERGENCY and writes the BOOT_LOAD_FAILED recovery marker once per boot; E1 or its whitelist not loadable = nothing loaded, UNPROTECTED; UNINSPECTABLE loads nothing). Never touches nftables.service, the distro config, foreign tables or NFTBAN_ENABLED. Per-boot state goes to /run (tmpfs): /var may not be mounted yet, and nothing here may order nftables.service after /var. v1.241 crash consistency: E1 is loaded only when its generation line equals the projection's (a crash between the two publications leaves a stale E1 that may admit an obsolete SSH port: not loaded, UNPROTECTED, marker); projection absent = E1 loads."
 # meta:inventory.files="/etc/nftban/generated/nftban-boot.nft,/usr/lib/nftban/data/nftban-boot-inert.nft,/run/nftban/boot-bypass.state"
 # meta:inventory.binaries="mount,nft,install,mv,restorecon"
 # meta:inventory.privileges="root (early boot, systemd)"
@@ -256,6 +256,22 @@ content_emergency() {  # <why the projection is not in force> <validator>
         write_boot_marker down
         record emergency-failed "boot projection did not load ($cause); emergency ruleset missing ($e1): NFTBan rules NOT loaded, host has NO NFTBan filtering"
         return 0
+    fi
+    # v1.241 crash consistency: E1 and the projection are published one after the other with the
+    # SAME generation line. A projection newer than E1 (crash or failure between the two
+    # publications) means E1 may admit an obsolete SSH port: it is NOT loaded (UNPROTECTED, the
+    # recovery rebuild republishes both). Projection absent = nothing to compare: E1 is the last
+    # published pair's E1 and loads.
+    local pgen="" egen=""
+    if [[ -e "$PROJ" ]]; then
+        pgen="$(grep -m1 -oE '^# NFTBAN-GENERATION: [0-9a-f]+' -- "$PROJ" 2>/dev/null)" || pgen=""
+        egen="$(grep -m1 -oE '^# NFTBAN-GENERATION: [0-9a-f]+' -- "$e1" 2>/dev/null)" || egen=""
+        pgen="${pgen##* }"; egen="${egen##* }"
+        if [[ "$pgen" != "$egen" ]]; then
+            write_boot_marker down
+            record emergency-failed "boot projection did not load ($cause); emergency ruleset NOT loaded: it is from another publication (emergency ${egen:-none}, projection ${pgen:-none}) and may admit an obsolete SSH port: NFTBan rules NOT loaded, host has NO NFTBan filtering"
+            return 0
+        fi
     fi
     # Access contract (U-7): E1 is loaded only WITH the permanent + session whitelist, in ONE
     # nft transaction (E1 + the renderer's whitelist statements; E1 has no ban sets). If the
