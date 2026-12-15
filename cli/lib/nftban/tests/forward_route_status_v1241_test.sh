@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-15"
-# meta:description="v1.241 S3, the parts that do not depend on the rule tag (20_ FINAL §5/§6). Drives the REAL lib/nftban_forward.sh and core/nftban_health_checks_security.sh with stub ip / nft / docker and a fixture store. P1-P9 prefix containment (_nftban_fwd_within): IPv4 inside/outside/wider/unreadable, IPv6 exact to the bit on a non-nibble prefix (/62), compressed and upper-case forms, unreadable. S1-S7 status: a route row source inside its in-interface -> 'source inside'; a recreated subnet -> MISMATCH naming both; interface missing -> MISSING; ip -o addr fails -> UNKNOWN, never inside; IPv6 row with a link-scope address left out; rows with in any / src any / out host -> no section; a foreign forward chain with policy drop -> one fact line naming table and chain, policy accept -> none. T1-T6 Rule/Label | Policy | State (owner 2026-12-15): ACTIVE (tag in the kernel, interfaces present; id + label shown), STORED ONLY (host row), NOT APPLIED (rebuild pending), IN KERNEL ONLY (tagged rule without a stored row), INTERFACE MISSING (even with the rule loaded; a new bridge is never named or given the authorization), UNKNOWN when the chain cannot be read. L2 lines name the row by id (expected ids computed independently). H1-H6 health forward_route_subnet: OK / WARNING (MISMATCH, MISSING) / UNKNOWN (ip fails), read-only (store byte-identical), called by nftban_health_check_all, rendered with a label. C1 (C3 wording) no container/project/compose/service word in the route lines. Negative control: on a reference tree without S3 (FWD_REF_ROOT), S2 fails. In-memory/hermetic, documentation-range addresses only, no traffic/firewall change."
+# meta:description="v1.241 S3, the parts that do not depend on the rule tag (20_ FINAL §5/§6). Drives the REAL lib/nftban_forward.sh and core/nftban_health_checks_security.sh with stub ip / nft / docker and a fixture store. P1-P9 prefix containment (_nftban_fwd_within): IPv4 inside/outside/wider/unreadable, IPv6 exact to the bit on a non-nibble prefix (/62), compressed and upper-case forms, unreadable. S1-S7 status: a route row source inside its in-interface -> 'source inside'; a recreated subnet -> MISMATCH naming both; interface missing -> MISSING; ip -o addr fails -> UNKNOWN, never inside; IPv6 row with a link-scope address left out; rows with in any / src any / out host -> no section; a foreign forward chain with policy drop -> one fact line naming table and chain, policy accept -> none. T1-T6 Rule/Label | Policy | State (owner 2026-12-15): ACTIVE (tag in the kernel, interfaces present; id + label shown), STORED ONLY (host row), NOT APPLIED (rebuild pending), IN KERNEL ONLY (tagged rule without a stored row), INTERFACE MISSING (even with the rule loaded; a new bridge is never named or given the authorization), UNKNOWN when the chain cannot be read. K1-K4 per-row counters from nft -j keyed by the id: own counter shown, 0 shown as 0, nft -j failure and unparseable JSON -> counters UNKNOWN, never 0 (NOT_EXECUTED without jq). L2 lines name the row by id (expected ids computed independently). H1-H6 health forward_route_subnet: OK / WARNING (MISMATCH, MISSING) / UNKNOWN (ip fails), read-only (store byte-identical), called by nftban_health_check_all, rendered with a label. C1 (C3 wording) no container/project/compose/service word in the route lines. Negative control: on a reference tree without S3 (FWD_REF_ROOT), S2 fails. In-memory/hermetic, documentation-range addresses only, no traffic/firewall change."
 # meta:input="cli/lib/nftban/lib/nftban_forward.sh"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,mktemp,sha256sum,grep"
@@ -54,6 +54,10 @@ exit 1
 EOF
 cat > "$SB/bin/nft" <<'EOF'
 #!/usr/bin/env bash
+if [[ "$1 $2 $3" == "-j list chain" ]]; then
+    [[ -f "$FIX/json_$4" ]] && { cat "$FIX/json_$4"; exit 0; }
+    echo "Error: Operation not permitted" >&2; exit 1
+fi
 if [[ "$1 $2 $3" == "-a list chain" ]]; then
     [[ -f "$FIX/chain.fail" ]] && { echo "Error: Operation not permitted" >&2; exit 1; }
     [[ -f "$FIX/chain_$4" ]] && { cat "$FIX/chain_$4"; exit 0; }
@@ -227,6 +231,33 @@ d="$(mkfix t6 "$UPL"$'\n'"$RL" "$LINKS" "")"; : > "$d/chain.fail"
 r="$(states "$(status "$REPO" "$d")")"
 [[ "$r" == *"| UNKNOWN (the IPv4 forward chain could not be read)"* && "$r" != *ACTIVE* && "$r" != *"NOT APPLIED"* ]] \
     && ok "T6 forward chain unreadable -> UNKNOWN, never ACTIVE or NOT APPLIED" || no "T6" "$(tr '\n' '|' <<<"$r")"
+
+# --- K: per-row counters (nft -j, keyed by the rule id) ------------------------------------
+jrule(){ # <comment> <packets> <bytes>
+    printf '{"rule":{"family":"ip","table":"nftban","chain":"forward","handle":7,"expr":[{"match":{"op":"==","left":{"meta":{"key":"iifname"}},"right":"br-app0"}},{"counter":{"packets":%s,"bytes":%s}},{"accept":null}],"comment":"%s"}}' "$2" "$3" "$1"
+}
+if command -v jq >/dev/null 2>&1; then
+    RZ="route|4|br-app0|any|wan0|any|tcp|80|accept|lab|$D8"; IZ=$(rid 'route|4|br-app0|any|wan0|any|tcp|80')
+    d="$(mkfix k1 "$UPL"$'\n'"$RL"$'\n'"$RZ" "$LINKS" "$(addr4 198.51.100.1/24)")"
+    kchain "$d/chain_ip" "nftban:fwd:route:$I4:web" "nftban:fwd:route:$IZ"
+    printf '{"nftables":[{"metainfo":{"version":"1.0.9"}},{"chain":{"family":"ip","table":"nftban","name":"forward"}},%s,%s,%s]}\n' \
+        "$(jrule "nftban:fwd:route:$I4:web" 12 840)" "$(jrule "nftban:fwd:route:$IZ" 0 0)" "$(jrule "nftban:fwd:egress" 99 99)" > "$d/json_ip"
+    r="$(states "$(status "$REPO" "$d")")"
+    [[ "$r" == *"  $I4 (web) | IPv4 br-app0 198.51.100.0/24 -> wan0 any tcp 443 accept | ACTIVE | 12 packets, 840 bytes since the last rebuild"* ]] \
+        && ok "K1 ACTIVE row shows its own counter from nft -j, keyed by the id (12 packets, 840 bytes)" || no "K1" "$(tr '\n' '|' <<<"$r")"
+    [[ "$r" == *"  $IZ | IPv4 br-app0 any -> wan0 any tcp 80 accept | ACTIVE | 0 packets, 0 bytes since the last rebuild"* ]] \
+        && ok "K2 a counter of 0 is shown as 0 packets, not interpreted" || no "K2" "$(tr '\n' '|' <<<"$r")"
+    rm -f "$d/json_ip"
+    r="$(states "$(status "$REPO" "$d")")"
+    [[ "$r" == *"| ACTIVE | counters UNKNOWN (nft -j or jq not available, or not readable)"* && "$r" != *"0 packets"* ]] \
+        && ok "K3 nft -j fails -> counters UNKNOWN, never 0" || no "K3" "$(tr '\n' '|' <<<"$r")"
+    printf 'not json\n' > "$d/json_ip"
+    r="$(states "$(status "$REPO" "$d")")"
+    [[ "$r" == *"| ACTIVE | counters UNKNOWN"* && "$r" != *"packets"* ]] \
+        && ok "K4 unparseable JSON -> counters UNKNOWN, never 0" || no "K4" "$(tr '\n' '|' <<<"$r")"
+else
+    echo "  [NOT_EXECUTED] K1-K4 counters (jq not installed here)"
+fi
 
 # --- C3 wording: route lines name interface, subnet and ports only ------------------------
 d="$(mkfix c1 "$UPL"$'\n'"$R4"$'\n'"route|4|br-gone|192.0.2.0/24|wan0|any|tcp|80|drop|lab|$D8" "$LINKS" "$(addr4 203.0.113.1/24)")"

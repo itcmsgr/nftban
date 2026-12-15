@@ -670,7 +670,23 @@ _nftban_fwd_route_name() {
     printf '%s%s' "$id" "${f[11]:+ (${f[11]})}"
 }
 
-# _nftban_fwd_route_state <recs> <ip chain text|-> <ip6 chain text|-> : one line per route row,
+# _nftban_fwd_route_counters <ip|ip6> : "<id>\t<packets>\t<bytes>" for each tagged route rule of
+# that family's nftban forward chain. Read from `nft -j` only (never from text). rc 1 when it
+# cannot be read (no jq, nft failed, JSON not parseable): the caller says counters UNKNOWN, never 0.
+_nftban_fwd_route_counters() {
+    local js out
+    command -v jq >/dev/null 2>&1 || return 1
+    js=$(nft -j list chain "$1" nftban forward 2>/dev/null) || return 1
+    out=$(jq -r '.nftables[] | select(.rule) | .rule | select((.comment // "") | startswith("nftban:fwd:route:"))
+        | [(.comment | sub("^nftban:fwd:route:"; "") | split(":")[0]),
+           ([.expr[]? | select(.counter) | .counter.packets][0] // "?"),
+           ([.expr[]? | select(.counter) | .counter.bytes][0] // "?")] | @tsv' <<<"$js" 2>/dev/null) || return 1
+    [[ -z "$out" ]] || printf '%s\n' "$out"
+    return 0
+}
+
+# _nftban_fwd_route_state <recs> <ip chain text|-> <ip6 chain text|-> [<ip counters|-> <ip6 counters|->] :
+# one line per route row,
 # Rule/Label | Policy | State (owner 2026-12-15), then one line per tagged kernel rule that no
 # stored row has. Read-only. A chain given as "-" could not be read: its rows are UNKNOWN.
 #   ACTIVE             the rule with this id is in the kernel and its named interfaces exist
@@ -680,10 +696,20 @@ _nftban_fwd_route_name() {
 #   NOT APPLIED        stored, not in the kernel yet (rebuild pending)
 #   STORED ONLY        out-interface host: this version does not apply it
 #   UNKNOWN            the chain or the interface list could not be read
+# A row whose rule is in the kernel also shows its counter (packets, bytes since the last rebuild,
+# 0 shown as 0), keyed by the same id; "counters UNKNOWN" when they cannot be read.
 _nftban_fwd_route_state() {
-    local recs="$1" k4="$2" k6="$3" links lrc=0 line id k st pol miss ifn kt
+    local recs="$1" k4="$2" k6="$3" c4="${4:--}" c6="${5:--}" links lrc=0 line id k st pol miss ifn kt cid cp cb cn
     local -a f=() la=() rowids=()
+    local -A cnt=()
+    for k in "$c4" "$c6"; do
+        [[ "$k" == - ]] && continue
+        while IFS=$'\t' read -r cid cp cb; do
+            [[ -n "$cid" ]] && cnt[$cid]="$cp packets, $cb bytes since the last rebuild"
+        done <<<"$k"
+    done
     [[ $'\n'"$recs" == *$'\n'route\|* || "$recs" == route\|* ]] || return 0
+    _nftban_fwd_ids_prime "$recs" || true
     links=$(_nftban_fwd_links) || lrc=1
     mapfile -t la <<<"$links"
     while IFS= read -r line; do
@@ -704,7 +730,14 @@ _nftban_fwd_route_state() {
         elif [[ -n "$miss" ]]; then st="INTERFACE MISSING ($miss): matches nothing; not transferred to another interface"
         elif [[ "$k" == *"comment \"nftban:fwd:route:$id\""* || "$k" == *"comment \"nftban:fwd:route:$id:"* ]]; then st="ACTIVE"
         else st="NOT APPLIED (rebuild pending: nftban firewall rebuild --confirm)"; fi
-        printf '  %s | %s | %s\n' "$(_nftban_fwd_route_name "$line")" "$pol" "$st"
+        cn=""
+        if [[ "$st" == ACTIVE || ( "$st" == "INTERFACE MISSING"* && ( "$k" == *"comment \"nftban:fwd:route:$id\""* || "$k" == *"comment \"nftban:fwd:route:$id:"* ) ) ]]; then
+            if [[ "${f[1]}" == 4 ]]; then cn="$c4"; else cn="$c6"; fi
+            if [[ "$cn" == - ]]; then cn=" | counters UNKNOWN (nft -j or jq not available, or not readable)"
+            elif [[ -n "${cnt[$id]:-}" ]]; then cn=" | ${cnt[$id]}"
+            else cn=" | counters UNKNOWN (the rule is not in the JSON listing)"; fi
+        fi
+        printf '  %s | %s | %s%s\n' "$(_nftban_fwd_route_name "$line")" "$pol" "$st" "$cn"
     done <<<"$recs"
     for k in "$k4" "$k6"; do
         [[ "$k" == - ]] && continue
@@ -730,6 +763,7 @@ _nftban_fwd_route_subnet_check() {
     links=$(_nftban_fwd_links) || { echo "  UNKNOWN (cannot list interfaces: ip -o link failed)"; return 0; }
     addrs=$(ip -o addr show 2>/dev/null) || { echo "  UNKNOWN (cannot list addresses: ip -o addr failed)"; return 0; }
     mapfile -t la <<<"$links"
+    _nftban_fwd_ids_prime "$recs" || true
     while IFS= read -r line; do
         [[ "$line" == route\|* ]] || continue
         IFS='|' read -r -a f <<<"$line"
@@ -1059,10 +1093,15 @@ nftban_forward_status() {
     done
     # v1.241 rule identity (owner 2026-12-15): each route row, Rule/Label | Policy | State.
     recs=$(nftban_forward_records 2>/dev/null || true)
-    out=$(_nftban_fwd_route_state "$recs" "$_k4" "$_k6")
+    local _c4="-" _c6="-"
+    if [[ $'\n'"$recs" == *$'\n'route\|* ]]; then
+        [[ "$_k4" == - ]] || _c4=$(_nftban_fwd_route_counters ip) || _c4="-"
+        [[ "$_k6" == - ]] || _c6=$(_nftban_fwd_route_counters ip6) || _c6="-"
+    fi
+    out=$(_nftban_fwd_route_state "$recs" "$_k4" "$_k6" "$_c4" "$_c6")
     if [[ -n "$out" ]]; then
         echo ""
-        echo "Route rows (Rule/Label | Policy | State; read-only):"
+        echo "Route rows (Rule/Label | Policy | State | Counters; read-only):"
         printf '%s\n' "$out"
     fi
     echo ""
