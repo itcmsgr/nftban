@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-15"
-# meta:description="v1.241 S3, the parts that do not depend on the rule tag (20_ FINAL §5/§6). Drives the REAL lib/nftban_forward.sh and core/nftban_health_checks_security.sh with stub ip / nft / docker and a fixture store. P1-P9 prefix containment (_nftban_fwd_within): IPv4 inside/outside/wider/unreadable, IPv6 exact to the bit on a non-nibble prefix (/62), compressed and upper-case forms, unreadable. S1-S7 status: a route row source inside its in-interface -> 'source inside'; a recreated subnet -> MISMATCH naming both; interface missing -> MISSING; ip -o addr fails -> UNKNOWN, never inside; IPv6 row with a link-scope address left out; rows with in any / src any / out host -> no section; a foreign forward chain with policy drop -> one fact line naming table and chain, policy accept -> none. T1-T6 Rule/Label | Policy | State (owner 2026-12-15): ACTIVE (tag in the kernel, interfaces present; id + label shown), STORED ONLY (host accept row without a host zone), NOT APPLIED (rebuild pending), IN KERNEL ONLY (tagged rule without a stored row), INTERFACE MISSING (even with the rule loaded; a new bridge is never named or given the authorization), UNKNOWN when the chain cannot be read. T7/T8 (S4): a host row whose rule is in chain fwd_hostzone -> ACTIVE and the host zone is listed with the whitelist precedence; no fwd_hostzone chain (pre-S4 ruleset) -> NOT APPLIED, not UNKNOWN. K1-K4 per-row counters from nft -j keyed by the id: own counter shown, 0 shown as 0, nft -j failure and unparseable JSON -> counters UNKNOWN, never 0 (NOT_EXECUTED without jq). L2 lines name the row by id (expected ids computed independently). H1-H6 health forward_route_subnet: OK / WARNING (MISMATCH, MISSING) / UNKNOWN (ip fails), read-only (store byte-identical), called by nftban_health_check_all, rendered with a label. C1 (C3 wording) no container/project/compose/service word in the route lines. Negative control: on a reference tree without S3 (FWD_REF_ROOT), S2 fails. In-memory/hermetic, documentation-range addresses only, no traffic/firewall change."
+# meta:description="v1.241 S3, the parts that do not depend on the rule tag (20_ FINAL §5/§6). Drives the REAL lib/nftban_forward.sh and core/nftban_health_checks_security.sh with stub ip / nft / docker and a fixture store. P1-P9 prefix containment (_nftban_fwd_within): IPv4 inside/outside/wider/unreadable, IPv6 exact to the bit on a non-nibble prefix (/62), compressed and upper-case forms, unreadable. S1-S7 status: a route row source inside its in-interface -> 'source inside'; a recreated subnet -> MISMATCH naming both; interface missing -> MISSING; ip -o addr fails -> UNKNOWN, never inside; IPv6 row with a link-scope address left out; rows with in any / src any / out host -> no section; a foreign forward chain with policy drop -> one fact line naming table and chain, policy accept -> none. T1-T6 Rule/Label | Policy | State (owner 2026-12-15): ACTIVE (tag in the kernel, interfaces present; id + label shown), STORED ONLY (host accept row without a host zone), NOT APPLIED (rebuild pending), IN KERNEL ONLY (tagged rule without a stored row), INTERFACE MISSING (even with the rule loaded; a new bridge is never named or given the authorization), UNKNOWN when the chain cannot be read. T7/T8 (S4): a host row whose rule is in chain fwd_hostzone -> ACTIVE and the host zone is listed with the whitelist precedence; no fwd_hostzone chain (pre-S4 ruleset) -> NOT APPLIED, not UNKNOWN. K1-K4 per-row counters from nft -j keyed by the id: own counter shown, 0 shown as 0, nft -j failure and unparseable JSON -> counters UNKNOWN, never 0 (NOT_EXECUTED without jq). L2 lines name the row by id (expected ids computed independently). H1-H6 health forward_route_subnet: OK / WARNING (MISMATCH, MISSING) / UNKNOWN (ip fails), read-only (store byte-identical), called by nftban_health_check_all, rendered with a label. C1 (C3 wording) no container/project/compose/service word in the route lines. Negative control: on a reference tree without S3 (FWD_REF_ROOT), S2 fails. In-memory/hermetic, documentation-range addresses only, no traffic/firewall change. S4 C-2 (32_): W1-W9 host zone vs whitelist: a whitelisted address inside, or a prefix covering, a host-zone subnet (v4 and v6) is one health WARNING each and the same line in forward status and the hostzone preview; outside / no zone = OK; whitelist set or ip -o addr unreadable = UNKNOWN, never OK; the check is called by health_check_all and rendered."
 # meta:input="cli/lib/nftban/lib/nftban_forward.sh"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,mktemp,sha256sum,grep"
@@ -70,6 +70,12 @@ fi
 if [[ "$1 $2 $3" == "-a list chain" ]]; then
     [[ -f "$FIX/chain.fail" ]] && { echo "Error: Operation not permitted" >&2; exit 1; }
     [[ -f "$FIX/chain_$4" ]] && { cat "$FIX/chain_$4"; exit 0; }
+fi
+# v1.241 S4 C-2: whitelist sets are read from wl_<set>; wl.fail = unreadable; else an empty set.
+if [[ "$1 $2" == "list set" ]]; then
+    [[ -f "$FIX/wl.fail" ]] && { echo "Error: Operation not permitted" >&2; exit 1; }
+    [[ -f "$FIX/wl_$5" ]] && { printf 'table %s %s {\n\tset %s {\n\t\ttype ipv4_addr\n\t\tflags interval\n\t\telements = { %s }\n\t}\n}\n' "$3" "$4" "$5" "$(cat "$FIX/wl_$5")"; exit 0; }
+    printf 'table %s %s {\n\tset %s {\n\t\ttype ipv4_addr\n\t}\n}\n' "$3" "$4" "$5"; exit 0
 fi
 if [[ "$*" == "list ruleset" ]]; then [[ -f "$FIX/ruleset" ]] && { cat "$FIX/ruleset"; exit 0; }; exit 1; fi
 echo "Error: No such file or directory" >&2; exit 1
@@ -205,9 +211,63 @@ if grep -qE '^[[:space:]]+nftban_health_check_forward_route_subnet \|\| \{ \(\(w
     ok "H5 nftban_health_check_all calls nftban_health_check_forward_route_subnet"
 else no "H5 the check is not called by nftban_health_check_all"; fi
 if grep -qF '[forward_route_subnet]="Forward Route Subnets"' "$REPO/cli/lib/nftban/core/nftban_health_render.sh" \
-   && grep -qE '^[[:space:]]+for check in .* forward_route_subnet; do$' "$REPO/cli/lib/nftban/core/nftban_health_render.sh"; then
+   && grep -qE '^[[:space:]]+for check in .* forward_route_subnet[ ;]' "$REPO/cli/lib/nftban/core/nftban_health_render.sh"; then
     ok "H6 the terminal renderer has a label and lists forward_route_subnet"
 else no "H6 render label/list entry missing"; fi
+
+# --- W: host zone vs whitelist (S4 C-2: WARN, the whitelist order is kept) ----------------
+hz(){ # <root> <fixture> : the real health check
+    env -i PATH="$SB/bin:/usr/bin:/bin" FIX="$2" NFTBAN_CONFIG_DIR="$2/etc" NFTBAN_LIB_DIR="$1/cli/lib/nftban" ROOT="$1" bash -c '
+        set -uo pipefail
+        IFS=$'"'"'\n\t'"'"'
+        HEALTH_OK=0; HEALTH_WARNING=1; HEALTH_ERROR=2; HEALTH_CRITICAL=3; HEALTH_UNKNOWN=6
+        declare -A NFTBAN_HEALTH_RESULTS=() NFTBAN_HEALTH_ISSUES=()
+        declare -a NFTBAN_HEALTH_WARNINGS=() NFTBAN_HEALTH_ERRORS=()
+        # shellcheck source=/dev/null
+        source "$ROOT/cli/lib/nftban/core/nftban_health_checks_security.sh" >/dev/null 2>&1
+        rc=0; nftban_health_check_forward_hostzone_whitelist || rc=$?
+        echo "RC=$rc RES=${NFTBAN_HEALTH_RESULTS[forward_hostzone_whitelist]:-unset} NW=${#NFTBAN_HEALTH_WARNINGS[@]}"
+        printf "W: %s\n" "${NFTBAN_HEALTH_WARNINGS[@]+"${NFTBAN_HEALTH_WARNINGS[@]}"}"
+        echo "I: ${NFTBAN_HEALTH_ISSUES[forward_hostzone_whitelist]:-}"' 2>&1
+}
+ZW="hostzone|br-app0|lab|$D8"
+ZA="$(addr4 192.0.2.65/26)"$'\n'"$(addr6 2001:db8:17:1::1/64 global)"
+d="$(mkfix w1 "$UPL"$'\n'"$ZW" "$LINKS" "$ZA")"; printf '192.0.2.66, 203.0.113.5' > "$d/wl_whitelist_ipv4"
+r="$(hz "$REPO" "$d")"
+[[ "$r" == *"RC=1 RES=1 NW=1"* && "$r" == *"W: FWD-HOSTZONE-WHITELIST: host zone br-app0: whitelisted 192.0.2.66 is inside br-app0 (192.0.2.65/26): accepted before the zone. Review (not run): nftban firewall forward status"* && "$r" != *203.0.113.5* ]] \
+    && ok "W1 a whitelisted address inside a host-zone subnet -> one WARNING naming it; an address elsewhere is not named" || no "W1" "$(tr '\n' '|' <<<"$r")"
+r="$(status "$REPO" "$d")"
+[[ "$r" == *"Host zones ("*"  host zone br-app0: whitelisted 192.0.2.66 is inside br-app0 (192.0.2.65/26): accepted before the zone"* ]] \
+    && ok "W2 forward status prints the same overlap line under Host zones" || no "W2" "$(sed -n '/^Host zones/,/^$/p' <<<"$r" | tr '\n' '|')"
+d="$(mkfix w3 "$UPL"$'\n'"$ZW" "$LINKS" "$ZA")"; printf '192.0.2.0/24' > "$d/wl_whitelist_ipv4"; printf '2001:db8:17:1::9' > "$d/wl_whitelist_ipv6"
+r="$(hz "$REPO" "$d")"
+[[ "$r" == *"RC=1 RES=1 NW=2"* && "$r" == *"whitelisted 192.0.2.0/24 covers br-app0 (192.0.2.65/26): every source on br-app0 is accepted before the zone"* \
+   && "$r" == *"whitelisted 2001:db8:17:1::9 is inside br-app0 (2001:db8:17:1::1/64)"* ]] \
+    && ok "W3 a whitelisted prefix covering the subnet and an IPv6 address inside it -> two WARNINGs" || no "W3" "$(tr '\n' '|' <<<"$r")"
+d="$(mkfix w4 "$UPL"$'\n'"$ZW" "$LINKS" "$ZA")"; printf '203.0.113.5, 198.51.100.0/24' > "$d/wl_whitelist_ipv4"
+r="$(hz "$REPO" "$d")"
+[[ "$r" == *"RC=0 RES=0 NW=0"* ]] && ok "W4 (negative) whitelist outside the zone subnet -> OK, no warning" || no "W4" "$(tr '\n' '|' <<<"$r")"
+d="$(mkfix w5 "$UPL"$'\n'"$R4" "$LINKS" "$ZA")"; printf '192.0.2.66' > "$d/wl_whitelist_ipv4"
+r="$(hz "$REPO" "$d")"
+[[ "$r" == *"RC=0 RES=0 NW=0"* ]] && ok "W5 (negative) no host zone -> OK, nothing compared" || no "W5" "$(tr '\n' '|' <<<"$r")"
+d="$(mkfix w6 "$UPL"$'\n'"$ZW" "$LINKS" "$ZA")"; : > "$d/wl.fail"
+r="$(hz "$REPO" "$d")"
+[[ "$r" == *"RC=0 RES=6 NW=0"* && "$r" == *"I: UNKNOWN: interface addresses or the whitelist sets could not be read"* ]] \
+    && ok "W6 (negative) whitelist set unreadable -> UNKNOWN (6), never OK" || no "W6" "$(tr '\n' '|' <<<"$r")"
+d="$(mkfix w7 "$UPL"$'\n'"$ZW" "$LINKS" "")"; : > "$d/addr.fail"
+r="$(hz "$REPO" "$d")"
+[[ "$r" == *"RC=0 RES=6 NW=0"* ]] && ok "W7 (negative) ip -o addr fails -> UNKNOWN (6), never OK" || no "W7" "$(tr '\n' '|' <<<"$r")"
+d="$(mkfix w8 "$UPL" "$LINKS" "$ZA")"; printf '192.0.2.66' > "$d/wl_whitelist_ipv4"
+r="$(env -i PATH="$SB/bin:/usr/bin:/bin" FIX="$d" NFTBAN_CONFIG_DIR="$d/etc" NFTBAN_LIB_DIR="$REPO/cli/lib/nftban" LIB="$REPO/cli/lib/nftban/lib/nftban_forward.sh" bash -c '
+    IFS=$'"'"'\n\t'"'"'
+    source "$LIB"; _nftban_fwd_hostzone_preview br-app0 ""' 2>&1)"
+[[ "$r" == *"Preview: host zone on br-app0 (nothing written)."* && "$r" == *"  host zone br-app0: whitelisted 192.0.2.66 is inside br-app0 (192.0.2.65/26): accepted before the zone"* ]] \
+    && ok "W8 the hostzone preview names the same overlap before anything is written" || no "W8" "$(tr '\n' '|' <<<"$r")"
+if grep -qE '^[[:space:]]+nftban_health_check_forward_hostzone_whitelist \|\| \{ \(\(warnings\+\+\)\) \|\| true; \}$' "$REPO/cli/lib/nftban/core/nftban_health.sh" \
+   && grep -qF '[forward_hostzone_whitelist]="Forward Host Zones"' "$REPO/cli/lib/nftban/core/nftban_health_render.sh" \
+   && grep -qE '^[[:space:]]+for check in .* forward_hostzone_whitelist; do$' "$REPO/cli/lib/nftban/core/nftban_health_render.sh"; then
+    ok "W9 nftban_health_check_all calls the check; the renderer has its label and lists it"
+else no "W9 registration or render entry missing"; fi
 
 # --- T: Rule/Label | Policy | State (rule identity, owner 2026-12-15) -------------------
 states(){ sed -n '/^Route rows (Rule\/Label | Policy | State/,/^$/p' <<<"$1"; }

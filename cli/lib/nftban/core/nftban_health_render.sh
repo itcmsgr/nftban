@@ -101,6 +101,7 @@ nftban_health_render_terminal() {
         [firewall_transition]="FW Transition"
         [forward_egress]="Forward Egress"
         [forward_route_subnet]="Forward Route Subnets"
+        [forward_hostzone_whitelist]="Forward Host Zones"
     )
 
     # v1.24.1: Use exported scalar counts from check_all() (ground truth)
@@ -120,7 +121,7 @@ nftban_health_render_terminal() {
     echo "SYSTEM CHECKS"
     echo "───────────────────────────────────────────────────────────"
 
-    for check in binaries binary_integrity paths permissions auditor_acls services daemon timers modules config geoip geoban rbl databases nftables_security nft_schema conflicting_firewalls resources fhs nftban_bin queue_processor protection maintenance_lock login_monitor_ipc loginmon_mail_journal suricata suricata_capture registry cli_errors ssh_port boot_safety firewall_transition forward_egress forward_route_subnet; do
+    for check in binaries binary_integrity paths permissions auditor_acls services daemon timers modules config geoip geoban rbl databases nftables_security nft_schema conflicting_firewalls resources fhs nftban_bin queue_processor protection maintenance_lock login_monitor_ipc loginmon_mail_journal suricata suricata_capture registry cli_errors ssh_port boot_safety firewall_transition forward_egress forward_route_subnet forward_hostzone_whitelist; do
         if [[ -n "${NFTBAN_HEALTH_RESULTS[$check]:-}" ]]; then
             local status=${NFTBAN_HEALTH_RESULTS[$check]}
             local status_text

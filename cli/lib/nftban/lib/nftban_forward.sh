@@ -849,6 +849,58 @@ _nftban_fwd_route_subnet_check() {
     return 0
 }
 
+# _nftban_fwd_hostzone_wl_overlap <recs> : 32_ C-2, read-only. A whitelisted source is accepted
+# before the host zone (the whitelist is trusted everywhere; OPEN-S4-1 keeps that order). For each
+# host-zone interface, the kernel whitelist sets (read with the existing reader
+# _nftban_wl_read_kernel_set, lib/whitelist_members.sh) are compared with the interface's current
+# addresses (scope link left out). One line per whitelisted address or prefix that lies inside,
+# or covers, the interface's subnet. Host-owned addresses are not loaded into the whitelist sets
+# (v1.238.4), so the host's own bridge address does not show here. Never guesses: a set, the
+# address list or a comparison that cannot be read is an UNKNOWN line, never "no overlap".
+_nftban_fwd_hostzone_wl_overlap() {
+    local recs="$1" zones z addrs w4="-" w6="-" wl fam mem m ifn kind addr rest r1 r2
+    zones=$(printf '%s\n' "$recs" | awk -F'|' '$1 == "hostzone" && $2 != "" {print $2}' | LC_ALL=C sort -u)
+    [[ -n "$zones" ]] || return 0
+    if ! declare -F _nftban_wl_read_kernel_set >/dev/null 2>&1; then
+        # shellcheck source=/usr/lib/nftban/lib/whitelist_members.sh
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/whitelist_members.sh" 2>/dev/null || true
+    fi
+    if ! declare -F _nftban_wl_read_kernel_set >/dev/null 2>&1; then
+        echo "  UNKNOWN (the whitelist reader could not be loaded)"; return 0
+    fi
+    addrs=$(ip -o addr show 2>/dev/null) || { echo "  UNKNOWN (cannot list addresses: ip -o addr failed)"; return 0; }
+    # The reader splits "<family> <table>" on spaces; the CLI runs with IFS=$'\n\t'.
+    w4=$(IFS=$' \t\n' _nftban_wl_read_kernel_set "ip nftban" whitelist_ipv4) || w4="-"
+    w6=$(IFS=$' \t\n' _nftban_wl_read_kernel_set "ip6 nftban" whitelist_ipv6) || w6="-"
+    while IFS= read -r z; do
+        while IFS=$' \t' read -r _ ifn kind addr rest; do
+            [[ "${ifn%@*}" == "$z" && " $rest " != *" scope link "* ]] || continue
+            case "$kind" in
+                inet) fam=4 wl="$w4" ;;
+                inet6) fam=6 wl="$w6" ;;
+                *) continue ;;
+            esac
+            if [[ "$wl" == - ]]; then
+                echo "  host zone $z: UNKNOWN (the IPv$fam whitelist set could not be read)"; continue
+            fi
+            while IFS= read -r mem; do
+                [[ -n "$mem" ]] || continue
+                m="$mem"; [[ "$m" == */* ]] || m+="/$(( fam == 4 ? 32 : 128 ))"
+                r1=0; _nftban_fwd_within "$fam" "$addr" "$m" || r1=$?
+                r2=0; _nftban_fwd_within "$fam" "$m" "$addr" || r2=$?
+                if [[ $r1 -eq 0 ]]; then
+                    echo "  host zone $z: whitelisted $mem is inside $z ($addr): accepted before the zone"
+                elif [[ $r2 -eq 0 ]]; then
+                    echo "  host zone $z: whitelisted $mem covers $z ($addr): every source on $z is accepted before the zone"
+                elif [[ $r1 -eq 2 || $r2 -eq 2 ]]; then
+                    echo "  host zone $z: UNKNOWN (whitelisted $mem could not be compared with $addr)"
+                fi
+            done <<<"$wl"
+        done <<<"$addrs"
+    done <<<"$zones"
+    return 0
+}
+
 # _nftban_fwd_has_arg <flag> <args...> : rc 0 when the flag is one of the args.
 _nftban_fwd_has_arg() { local x="$1" a; shift; for a in "$@"; do [[ "$a" == "$x" ]] && return 0; done; return 1; }
 
@@ -910,6 +962,8 @@ _nftban_fwd_hostzone_preview() {
         done < <(sort -u <<<"$ls")
         [[ $n -gt 0 ]] || echo "    none (every listener is covered by a host accept row for $ifn)"
     fi
+    ls=$(_nftban_fwd_hostzone_wl_overlap "hostzone|$ifn")
+    [[ -z "$ls" ]] || printf '%s\n' "$ls"
     echo "  To write it: nftban firewall forward allow hostzone $ifn --confirm"
     echo "  Then apply:  nftban firewall rebuild --confirm"
 }
@@ -1278,6 +1332,8 @@ nftban_forward_status() {
         echo "Host zones (traffic from these interfaces to this host: host rows only, the rest dropped):"
         printf '%s\n' "$recs" | awk -F'|' '$1=="hostzone" {print "  " $2}'
         echo "  A whitelisted source is accepted before the zone (the whitelist is trusted everywhere)."
+        out=$(_nftban_fwd_hostzone_wl_overlap "$recs")
+        [[ -z "$out" ]] || printf '%s\n' "$out"
     fi
     echo ""
     echo "Forwarding sysctls (report only): ip_forward=$(cat /proc/sys/net/ipv4/ip_forward 2>/dev/null || echo UNKNOWN), ipv6 forwarding=$(cat /proc/sys/net/ipv6/conf/all/forwarding 2>/dev/null || echo UNKNOWN)"
