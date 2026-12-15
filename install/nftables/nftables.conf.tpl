@@ -277,6 +277,18 @@ __FWD_PUBLISH_UDP4_ELEMENTS__
 __FWD_ANTISPOOF4_ELEMENTS__
     }
 
+    set fwd_hostzone_ifaces {
+        type ifname
+        comment "v1.241 S4: host zones (hostzone records): traffic to this host from these interfaces = host rows only"
+__FWD_HOSTZONE4_ELEMENTS__
+    }
+
+    set fwd_hostrow_ifaces {
+        type ifname
+        comment "v1.241 S4: interfaces whose traffic to this host enters fwd_hostzone (a zone or a host drop row)"
+__FWD_HOSTROW4_ELEMENTS__
+    }
+
     # =========================================================================
     # BOUNDED RATE-LIMIT STATE (v1.228.6)
     # =========================================================================
@@ -491,6 +503,10 @@ __FWD_ANTISPOOF4_ELEMENTS__
         # 3a. HTTP campaign prefixes: HTTP/HTTPS only, before established (an open connection
         #     from a campaign prefix cannot outlive the ban) and before per-IP port access.
         tcp dport { 80, 443 } ip saddr @campaign_prefix_ipv4 counter name input_campaign_prefix_drop counter name total_input_drop drop comment "BotScan: HTTP campaign prefix"
+        # v1.241 S4 (32_ C-1): traffic to this host from a host-zone / host-row interface is decided
+        # in fwd_hostzone AFTER the bans (bans win) and BEFORE per-IP port access (which must not
+        # reopen what a zone closes). Established flows return from there unchanged.
+        iifname @fwd_hostrow_ifaces counter jump fwd_hostzone comment "nftban:fwd:hostzone-jump"
 
         # 3b. Per-IP port access (AFTER blacklist — bans always win)
         ip saddr . tcp dport @port_allow_tcp_ipv4 counter name input_port_allow_tcp_accept counter name total_input_accept accept comment "per-IP TCP access"
@@ -557,6 +573,23 @@ __FWD_ANTISPOOF4_ELEMENTS__
 
         # 9. Log drops (rate limited) — unmatched traffic hits policy drop
         counter name total_input_drop limit rate 10/minute log prefix "nftban: drop: "
+    }
+
+    # =========================================================================
+    # HOST ZONE (v1.241 S4, 32_): container -> this host, from fwd_hostrow_ifaces only
+    # =========================================================================
+    # Established/related return to the input chain (bans, DDoS and the echo-request order stay
+    # as they are). ICMP errors (and IPv6 neighbour/router discovery) before the anti-spoof check:
+    # the bridge is the containers' gateway, and DAD uses the unspecified source. Then drop rows,
+    # accept rows, and the final drop for host-zone interfaces. A host-drop-row interface without
+    # a zone returns to the input chain after its drop rows.
+    chain fwd_hostzone {
+        ct state established,related counter return comment "nftban:fwd:hostzone-ct"
+        icmp type { destination-unreachable, time-exceeded, parameter-problem } counter accept comment "nftban:fwd:hostzone-icmp"
+        iifname @fwd_antispoof_ifaces fib saddr . iif oif missing counter drop comment "nftban:fwd:hostzone-antispoof"
+__FWD_HOST4_DROP_RULES__
+__FWD_HOST4_ACCEPT_RULES__
+        iifname @fwd_hostzone_ifaces counter drop comment "nftban:fwd:hostzone-drop"
     }
 
     # =========================================================================
@@ -778,6 +811,18 @@ __FWD_PUBLISH_UDP6_ELEMENTS__
 __FWD_ANTISPOOF6_ELEMENTS__
     }
 
+    set fwd_hostzone_ifaces {
+        type ifname
+        comment "v1.241 S4: host zones (hostzone records): traffic to this host from these interfaces = host rows only"
+__FWD_HOSTZONE6_ELEMENTS__
+    }
+
+    set fwd_hostrow_ifaces {
+        type ifname
+        comment "v1.241 S4: interfaces whose traffic to this host enters fwd_hostzone (a zone or a host drop row)"
+__FWD_HOSTROW6_ELEMENTS__
+    }
+
     # =========================================================================
     # BOUNDED RATE-LIMIT STATE (v1.228.6) — see the ip-table block for the full
     # rationale. v4/v6 parity is mandatory: ddos_dns_udp6 measured at 70-71% on
@@ -983,6 +1028,10 @@ __FWD_ANTISPOOF6_ELEMENTS__
 
         ip6 saddr @blacklist_manual_ipv6 counter name input_blacklist_manual_drop counter name total_input_drop drop
         ip6 saddr @blacklist_ipv6 counter name input_blacklist_drop counter name total_input_drop drop
+        # v1.241 S4 (32_ C-1): traffic to this host from a host-zone / host-row interface is decided
+        # in fwd_hostzone AFTER the bans (bans win) and BEFORE per-IP port access (which must not
+        # reopen what a zone closes). Established flows return from there unchanged.
+        iifname @fwd_hostrow_ifaces counter jump fwd_hostzone comment "nftban:fwd:hostzone-jump"
 
         # 3b. Per-IP port access (AFTER blacklist — bans always win)
         ip6 saddr . tcp dport @port_allow_tcp_ipv6 counter name input_port_allow_tcp_accept counter name total_input_accept accept comment "per-IP TCP access"
@@ -1072,6 +1121,23 @@ __FWD_ANTISPOOF6_ELEMENTS__
 
         # 9. Log drops (rate limited) — unmatched traffic hits policy drop
         counter name total_input_drop limit rate 10/minute log prefix "nftban: drop: "
+    }
+
+    # =========================================================================
+    # HOST ZONE (v1.241 S4, 32_): container -> this host, from fwd_hostrow_ifaces only
+    # =========================================================================
+    # Established/related return to the input chain (bans, DDoS and the echo-request order stay
+    # as they are). ICMP errors (and IPv6 neighbour/router discovery) before the anti-spoof check:
+    # the bridge is the containers' gateway, and DAD uses the unspecified source. Then drop rows,
+    # accept rows, and the final drop for host-zone interfaces. A host-drop-row interface without
+    # a zone returns to the input chain after its drop rows.
+    chain fwd_hostzone {
+        ct state established,related counter return comment "nftban:fwd:hostzone-ct"
+        icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem, nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit } counter accept comment "nftban:fwd:hostzone-icmp"
+        iifname @fwd_antispoof_ifaces fib saddr . iif oif missing counter drop comment "nftban:fwd:hostzone-antispoof"
+__FWD_HOST6_DROP_RULES__
+__FWD_HOST6_ACCEPT_RULES__
+        iifname @fwd_hostzone_ifaces counter drop comment "nftban:fwd:hostzone-drop"
     }
 
     # =========================================================================
