@@ -43,7 +43,7 @@ func sessionHintPermanentlyListed(dir, ip string) bool {
 		if filepath.Base(f) == "00-session.conf" {
 			continue
 		}
-		fh, err := os.Open(f)
+		fh, err := os.Open(f) // #nosec G304 -- f comes from filepath.Glob over the fixed root-owned whitelist.d directory
 		if err != nil {
 			continue
 		}
