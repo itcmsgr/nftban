@@ -295,7 +295,14 @@ content_emergency() {  # <why the projection is not in force> <validator>
 
 mode_content() {
     local STATE="${STATE_DIR}/boot-content.state"
-    local validate="${NFTBAN_VALIDATE:-/usr/lib/nftban/bin/nftban-validate}" work rc=0 sum infra irc lerr
+    local validate="${NFTBAN_VALIDATE:-/usr/lib/nftban/bin/nftban-validate}" work rc=0 sum infra irc lerr w
+    # Kernel bypass: the unit is already held by ConditionKernelCommandLine=!nftban=disabled;
+    # checked here too, so no other start path can load the emergency ruleset under the bypass.
+    for w in $(cat "${NFTBAN_PROC_CMDLINE:-/proc/cmdline}" 2>/dev/null); do
+        if [[ "$w" == nftban=disabled ]]; then
+            record content-skipped "kernel parameter nftban=disabled (emergency bypass): nothing loaded, emergency ruleset NOT loaded"; return 0
+        fi
+    done
     if [[ "$(stored_switch_state)" != on ]]; then
         record content-skipped "NFTBan is not enabled (stored choice); nothing loaded"; return 0
     fi

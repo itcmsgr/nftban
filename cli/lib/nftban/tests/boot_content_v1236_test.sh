@@ -45,7 +45,8 @@ mkdir -p "$tmp/writers"
 export NFTBAN_BOOT_STATE_DIR="$tmp/run" NFTBAN_SERVICES_CONF="$tmp/services.conf" \
        NFTBAN_CORE="$tmp/bin/nftban-core" NFTBAN_DATA_DIR="$tmp/data" NFTBAN_WRITERS_DIR="$tmp/writers" STUB="$tmp" \
        NFTBAN_LIB_DIR="$REPO_ROOT/cli/lib/nftban" NFTBAN_VALIDATE="$tmp/bin/nftban-validate" \
-       NFTBAN_BOOT_PROJECTION="$tmp/proj.nft" NFTBAN_BOOT_EMERGENCY="$tmp/e1.nft" NFTBAN_RECOVERY_MARKER="$tmp/marker.json"
+       NFTBAN_BOOT_PROJECTION="$tmp/proj.nft" NFTBAN_BOOT_EMERGENCY="$tmp/e1.nft" NFTBAN_RECOVERY_MARKER="$tmp/marker.json" \
+       NFTBAN_PROC_CMDLINE="$tmp/cmdline.none"
 cat > "$tmp/bin/nft" <<'S'
 #!/usr/bin/env bash
 echo "$*" >> "$STUB/nft.calls"
@@ -159,6 +160,19 @@ mv "$tmp/bin/nftban-validate" "$tmp/bin/v.away"; run
 [[ "$(state)" == content-failed ]] && ! grep -q '^-f' "$tmp/nft.calls" && [[ ! -e "$tmp/marker.json" ]] || fail "no validator: outcome=$(state)"
 mv "$tmp/bin/v.away" "$tmp/bin/nftban-validate"
 pass "validator absent: content-failed, nothing loaded"
+
+# 3i. kernel bypass nftban=disabled -> skipped, NO emergency ruleset, no marker (even with the
+#     tables missing and a start path that ignored the unit condition)
+echo 10 > "$tmp/infra_rc"; rm -f "$tmp/marker.json"; echo "ro quiet nftban=disabled" > "$tmp/cmdline"
+NFTBAN_PROC_CMDLINE="$tmp/cmdline" run
+[[ "$(state)" == content-skipped ]] && grep -q 'emergency ruleset NOT loaded' "$tmp/run/boot-content.state" \
+    && ! grep -q '^-f' "$tmp/nft.calls" && [[ ! -e "$tmp/marker.json" ]] || fail "bypass: outcome=$(state)"
+# negative control: a different token is not the bypass
+echo "ro quiet nftban=disabledx" > "$tmp/cmdline"
+NFTBAN_PROC_CMDLINE="$tmp/cmdline" run
+[[ "$(state)" == emergency-loaded ]] || fail "bypass control: outcome=$(state)"
+echo 0 > "$tmp/infra_rc"; rm -f "$tmp/cmdline" "$tmp/marker.json"
+pass "kernel bypass: E1 never loaded (control token nftban=disabledx does load it)"
 
 # 3h. inert projection (switch on) -> skipped, nothing loaded
 cp "$tmp/proj.nft" "$tmp/proj.keep"; printf '#!/usr/sbin/nft -f\n# NFTBAN-PROJECTION-STATE: inert\n' > "$tmp/proj.nft"; echo 10 > "$tmp/infra_rc"; run
