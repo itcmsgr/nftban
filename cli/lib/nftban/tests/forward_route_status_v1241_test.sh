@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-15"
-# meta:description="v1.241 S3, the parts that do not depend on the rule tag (20_ FINAL §5/§6). Drives the REAL lib/nftban_forward.sh and core/nftban_health_checks_security.sh with stub ip / nft / docker and a fixture store. P1-P9 prefix containment (_nftban_fwd_within): IPv4 inside/outside/wider/unreadable, IPv6 exact to the bit on a non-nibble prefix (/62), compressed and upper-case forms, unreadable. S1-S7 status: a route row source inside its in-interface -> 'source inside'; a recreated subnet -> MISMATCH naming both; interface missing -> MISSING; ip -o addr fails -> UNKNOWN, never inside; IPv6 row with a link-scope address left out; rows with in any / src any / out host -> no section; a foreign forward chain with policy drop -> one fact line naming table and chain, policy accept -> none. H1-H6 health forward_route_subnet: OK / WARNING (MISMATCH, MISSING) / UNKNOWN (ip fails), read-only (store byte-identical), called by nftban_health_check_all, rendered with a label. C1 (C3 wording) no container/project/compose/service word in the route lines. Negative control: on a reference tree without S3 (FWD_REF_ROOT), S2 fails. In-memory/hermetic, documentation-range addresses only, no traffic/firewall change."
+# meta:description="v1.241 S3, the parts that do not depend on the rule tag (20_ FINAL §5/§6). Drives the REAL lib/nftban_forward.sh and core/nftban_health_checks_security.sh with stub ip / nft / docker and a fixture store. P1-P9 prefix containment (_nftban_fwd_within): IPv4 inside/outside/wider/unreadable, IPv6 exact to the bit on a non-nibble prefix (/62), compressed and upper-case forms, unreadable. S1-S7 status: a route row source inside its in-interface -> 'source inside'; a recreated subnet -> MISMATCH naming both; interface missing -> MISSING; ip -o addr fails -> UNKNOWN, never inside; IPv6 row with a link-scope address left out; rows with in any / src any / out host -> no section; a foreign forward chain with policy drop -> one fact line naming table and chain, policy accept -> none. T1-T6 Rule/Label | Policy | State (owner 2026-12-15): ACTIVE (tag in the kernel, interfaces present; id + label shown), STORED ONLY (host row), NOT APPLIED (rebuild pending), IN KERNEL ONLY (tagged rule without a stored row), INTERFACE MISSING (even with the rule loaded; a new bridge is never named or given the authorization), UNKNOWN when the chain cannot be read. L2 lines name the row by id (expected ids computed independently). H1-H6 health forward_route_subnet: OK / WARNING (MISMATCH, MISSING) / UNKNOWN (ip fails), read-only (store byte-identical), called by nftban_health_check_all, rendered with a label. C1 (C3 wording) no container/project/compose/service word in the route lines. Negative control: on a reference tree without S3 (FWD_REF_ROOT), S2 fails. In-memory/hermetic, documentation-range addresses only, no traffic/firewall change."
 # meta:input="cli/lib/nftban/lib/nftban_forward.sh"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,mktemp,sha256sum,grep"
@@ -54,6 +54,10 @@ exit 1
 EOF
 cat > "$SB/bin/nft" <<'EOF'
 #!/usr/bin/env bash
+if [[ "$1 $2 $3" == "-a list chain" ]]; then
+    [[ -f "$FIX/chain.fail" ]] && { echo "Error: Operation not permitted" >&2; exit 1; }
+    [[ -f "$FIX/chain_$4" ]] && { cat "$FIX/chain_$4"; exit 0; }
+fi
 if [[ "$*" == "list ruleset" ]]; then [[ -f "$FIX/ruleset" ]] && { cat "$FIX/ruleset"; exit 0; }; exit 1; fi
 echo "Error: No such file or directory" >&2; exit 1
 EOF
@@ -65,6 +69,9 @@ D8="2026-12-15T00:00:00Z"
 R4="route|4|br-app0|198.51.100.0/24|wan0|any|tcp|443|accept|lab|$D8"
 R6="route|6|br-app0|2001:db8:0:1::/64|wan0|any|tcp|443|accept|lab|$D8"
 UPL="uplink|wan0|lab|$D8"
+# rid <key> : the expected rule id, computed independently of the library (20_ FINAL §12).
+rid() { local h; h=$(printf '%s' "$1" | sha256sum); printf 'r-%s' "${h:0:12}"; }
+I4=$(rid 'route|4|br-app0|198.51.100.0/24|wan0|any|tcp|443'); IO=$(rid 'route|4|br-old0|192.0.2.0/24|wan0|any|tcp|80')
 addr4(){ printf '7: br-app0    inet %s brd 0.0.0.0 scope global br-app0\\       valid_lft forever preferred_lft forever\n' "$1"; }
 addr6(){ printf '7: br-app0    inet6 %s scope %s \\       valid_lft forever preferred_lft forever\n' "$1" "$2"; }
 mkfix(){ # <name> <store> <links> <addrs>
@@ -108,14 +115,14 @@ pc P9 2 6 2001:db8::1/64 2001:db8::1::/64 "IPv6 unreadable (two ::)"
 # --- S: status ---------------------------------------------------------------------------
 d="$(mkfix s1 "$UPL"$'\n'"$R4" "$LINKS" "$(addr4 198.51.100.1/24)")"
 r="$(section "$(status "$REPO" "$d")")"
-[[ "$r" == *"  route IPv4 br-app0 198.51.100.0/24 -> wan0 any tcp 443 accept: source inside br-app0 (198.51.100.1/24)"* && "$r" != *MISMATCH* ]] \
+[[ "$r" == *"  route $I4 IPv4 br-app0 198.51.100.0/24 -> wan0 any tcp 443 accept: source inside br-app0 (198.51.100.1/24)"* && "$r" != *MISMATCH* ]] \
     && ok "S1 source inside its interface subnet -> 'source inside'" || no "S1" "$(tr '\n' '|' <<<"$r")"
 
 s2(){
     local root="$1" d r
     d="$(mkfix s2 "$UPL"$'\n'"$R4" "$LINKS" "$(addr4 203.0.113.1/24)")"
     r="$(section "$(status "$root" "$d")")"
-    if [[ "$r" == *"  route IPv4 br-app0 198.51.100.0/24 -> wan0 any tcp 443 accept: MISMATCH: interface br-app0 now carries 203.0.113.1/24; this row expects source 198.51.100.0/24"* ]]; then
+    if [[ "$r" == *"  route $I4 IPv4 br-app0 198.51.100.0/24 -> wan0 any tcp 443 accept: MISMATCH: interface br-app0 now carries 203.0.113.1/24; this row expects source 198.51.100.0/24"* ]]; then
         ok "S2 subnet recreated under the same name -> MISMATCH naming interface and both subnets"
     else no "S2" "$(tr '\n' '|' <<<"$r")"; fi
 }
@@ -170,8 +177,8 @@ r="$(hc "$REPO" "$d")"
 d="$(mkfix h2 "$UPL"$'\n'"$R4"$'\n'"route|4|br-old0|192.0.2.0/24|wan0|any|tcp|80|accept|lab|$D8" "$LINKS" "$(addr4 203.0.113.1/24)")"
 s0=$(sha256sum < "$d/etc/forward.d/forward.conf")
 r="$(hc "$REPO" "$d")"
-[[ "$r" == *"RC=1 RES=1 NW=2"* && "$r" == *"W: FWD-ROUTE-SUBNET-MISMATCH: route IPv4 br-app0 198.51.100.0/24 -> wan0 any tcp 443 accept: MISMATCH: interface br-app0 now carries 203.0.113.1/24"* \
-      && "$r" == *"W: FWD-ROUTE-SUBNET-MISMATCH: route IPv4 br-old0 192.0.2.0/24 -> wan0 any tcp 80 accept: MISSING"* && "$r" == *"Review (not run): nftban firewall forward status"* ]] \
+[[ "$r" == *"RC=1 RES=1 NW=2"* && "$r" == *"W: FWD-ROUTE-SUBNET-MISMATCH: route $I4 IPv4 br-app0 198.51.100.0/24 -> wan0 any tcp 443 accept: MISMATCH: interface br-app0 now carries 203.0.113.1/24"* \
+      && "$r" == *"W: FWD-ROUTE-SUBNET-MISMATCH: route $IO IPv4 br-old0 192.0.2.0/24 -> wan0 any tcp 80 accept: MISSING"* && "$r" == *"Review (not run): nftban firewall forward status"* ]] \
     && ok "H2 MISMATCH and MISSING -> WARNING, one warning each, with the status command" || no "H2" "$(tr '\n' '|' <<<"$r")"
 [[ ! -e "$d/nftban.calls" && "$s0" == "$(sha256sum < "$d/etc/forward.d/forward.conf")" ]] \
     && ok "H3 read-only: store byte-identical, no command run" || no "H3"
@@ -189,10 +196,42 @@ if grep -qF '[forward_route_subnet]="Forward Route Subnets"' "$REPO/cli/lib/nftb
     ok "H6 the terminal renderer has a label and lists forward_route_subnet"
 else no "H6 render label/list entry missing"; fi
 
+# --- T: Rule/Label | Policy | State (rule identity, owner 2026-12-15) -------------------
+states(){ sed -n '/^Route rows (Rule\/Label | Policy | State/,/^$/p' <<<"$1"; }
+kchain(){ # <file> <tag...> : a forward chain listing carrying those rule tags
+    local f="$1" t; shift
+    { printf 'table ip nftban {\n\tchain forward { # handle 9\n\t\ttype filter hook forward priority filter; policy drop;\n'
+      for t in "$@"; do printf '\t\tiifname "br-app0" counter packets 0 bytes 0 accept comment "%s" # handle 1%s\n' "$t" "${#t}"; done
+      printf '\t}\n}\n'; } > "$f"
+}
+RL="route|4|br-app0|198.51.100.0/24|wan0|any|tcp|443|accept|lab|$D8|web"
+RH="route|4|br-app0|any|host|any|tcp|22|accept|lab|$D8"
+GONE=$(rid 'route|4|br-app0|any|wan0|any|tcp|25')
+d="$(mkfix t1 "$UPL"$'\n'"$RL"$'\n'"$RH"$'\n'"$R6" "$LINKS" "$(addr4 198.51.100.1/24)")"
+kchain "$d/chain_ip" "nftban:fwd:route:$I4:web" "nftban:fwd:route:$GONE:old.rule"
+r="$(states "$(status "$REPO" "$d")")"
+[[ "$r" == *"  $I4 (web) | IPv4 br-app0 198.51.100.0/24 -> wan0 any tcp 443 accept | ACTIVE"* ]] \
+    && ok "T1 a stored row whose tagged rule is in the kernel and whose interfaces exist -> ACTIVE (id + label shown)" || no "T1" "$(tr '\n' '|' <<<"$r")"
+[[ "$r" == *" | IPv4 br-app0 any -> host any tcp 22 accept | STORED ONLY (out-interface host is not applied by this version)"* ]] \
+    && ok "T2 out-interface host row -> STORED ONLY" || no "T2" "$(tr '\n' '|' <<<"$r")"
+[[ "$r" == *" | IPv6 br-app0 2001:db8:0:1::/64 -> wan0 any tcp 443 accept | NOT APPLIED (rebuild pending: nftban firewall rebuild --confirm)"* ]] \
+    && ok "T3 stored row with no kernel rule (no ip6 chain) -> NOT APPLIED + the rebuild command" || no "T3" "$(tr '\n' '|' <<<"$r")"
+[[ "$r" == *"  $GONE (old.rule) | (no stored row) | IN KERNEL ONLY (removed from the store; rebuild pending)"* ]] \
+    && ok "T4 a tagged kernel rule with no stored row -> IN KERNEL ONLY" || no "T4" "$(tr '\n' '|' <<<"$r")"
+d="$(mkfix t5 "$UPL"$'\n'"$RL" $'lo\nwan0\nbr-new1' "")"
+kchain "$d/chain_ip" "nftban:fwd:route:$I4:web"
+r="$(states "$(status "$REPO" "$d")")"
+[[ "$r" == *"  $I4 (web) | IPv4 br-app0 198.51.100.0/24 -> wan0 any tcp 443 accept | INTERFACE MISSING (br-app0): matches nothing; not transferred to another interface"* && "$r" != *ACTIVE* && "$r" != *br-new1* ]] \
+    && ok "T5 in-interface gone (a new bridge exists) -> INTERFACE MISSING even with the rule loaded; nothing names or moves to the new bridge" || no "T5" "$(tr '\n' '|' <<<"$r")"
+d="$(mkfix t6 "$UPL"$'\n'"$RL" "$LINKS" "")"; : > "$d/chain.fail"
+r="$(states "$(status "$REPO" "$d")")"
+[[ "$r" == *"| UNKNOWN (the IPv4 forward chain could not be read)"* && "$r" != *ACTIVE* && "$r" != *"NOT APPLIED"* ]] \
+    && ok "T6 forward chain unreadable -> UNKNOWN, never ACTIVE or NOT APPLIED" || no "T6" "$(tr '\n' '|' <<<"$r")"
+
 # --- C3 wording: route lines name interface, subnet and ports only ------------------------
 d="$(mkfix c1 "$UPL"$'\n'"$R4"$'\n'"route|4|br-gone|192.0.2.0/24|wan0|any|tcp|80|drop|lab|$D8" "$LINKS" "$(addr4 203.0.113.1/24)")"
 r="$(status "$REPO" "$d")"
-rl="$(grep -E '^  route ' <<<"$r"; section "$r"; hc "$REPO" "$d")"
+rl="$(grep -E '^  route ' <<<"$r"; section "$r"; states "$r"; hc "$REPO" "$d")"
 if [[ -n "$rl" ]] && ! grep -qiE 'container|project|compose|service|identity' <<<"$rl"; then
     ok "C1 route lines (list, L2 section, health warnings) carry no container/project/compose/service/identity word"
 else no "C1" "$(grep -iE 'container|project|compose|service|identity' <<<"$rl" | tr '\n' '|')"; fi

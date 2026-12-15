@@ -661,6 +661,63 @@ _nftban_fwd_within() {
     return 1
 }
 
+# _nftban_fwd_route_name <record> : "<id>" or "<id> (<label>)" for humans (rule identity).
+_nftban_fwd_route_name() {
+    local id
+    local -a f=()
+    id=$(nftban_forward_route_id "$1" 2>/dev/null) || id="r-UNKNOWN"
+    IFS='|' read -r -a f <<<"$1"
+    printf '%s%s' "$id" "${f[11]:+ (${f[11]})}"
+}
+
+# _nftban_fwd_route_state <recs> <ip chain text|-> <ip6 chain text|-> : one line per route row,
+# Rule/Label | Policy | State (owner 2026-12-15), then one line per tagged kernel rule that no
+# stored row has. Read-only. A chain given as "-" could not be read: its rows are UNKNOWN.
+#   ACTIVE             the rule with this id is in the kernel and its named interfaces exist
+#   INTERFACE MISSING  a named interface does not exist: the rule matches nothing. Its
+#                      authorization is never moved to another interface (no name matching,
+#                      no engine lookup); a new interface needs its own row
+#   NOT APPLIED        stored, not in the kernel yet (rebuild pending)
+#   STORED ONLY        out-interface host: this version does not apply it
+#   UNKNOWN            the chain or the interface list could not be read
+_nftban_fwd_route_state() {
+    local recs="$1" k4="$2" k6="$3" links lrc=0 line id k st pol miss ifn kt
+    local -a f=() la=() rowids=()
+    [[ $'\n'"$recs" == *$'\n'route\|* || "$recs" == route\|* ]] || return 0
+    links=$(_nftban_fwd_links) || lrc=1
+    mapfile -t la <<<"$links"
+    while IFS= read -r line; do
+        [[ "$line" == route\|* ]] || continue
+        IFS='|' read -r -a f <<<"$line"
+        id=$(nftban_forward_route_id "$line" 2>/dev/null) || id="r-UNKNOWN"
+        rowids+=("$id")
+        pol="IPv${f[1]} ${f[2]} ${f[3]} -> ${f[4]} ${f[5]} ${f[6]} ${f[7]} ${f[8]}"
+        if [[ "${f[1]}" == 4 ]]; then k="$k4"; else k="$k6"; fi
+        miss=""
+        for ifn in "${f[2]}" "${f[4]}"; do
+            [[ "$ifn" == any || "$ifn" == host ]] && continue
+            _nftban_fwd_member "$ifn" "${la[@]}" || miss+="${miss:+, }$ifn"
+        done
+        if [[ "${f[4]}" == host ]]; then st="STORED ONLY (out-interface host is not applied by this version)"
+        elif [[ "$k" == - ]]; then st="UNKNOWN (the IPv${f[1]} forward chain could not be read)"
+        elif [[ $lrc -ne 0 ]]; then st="UNKNOWN (interfaces could not be listed)"
+        elif [[ -n "$miss" ]]; then st="INTERFACE MISSING ($miss): matches nothing; not transferred to another interface"
+        elif [[ "$k" == *"comment \"nftban:fwd:route:$id\""* || "$k" == *"comment \"nftban:fwd:route:$id:"* ]]; then st="ACTIVE"
+        else st="NOT APPLIED (rebuild pending: nftban firewall rebuild --confirm)"; fi
+        printf '  %s | %s | %s\n' "$(_nftban_fwd_route_name "$line")" "$pol" "$st"
+    done <<<"$recs"
+    for k in "$k4" "$k6"; do
+        [[ "$k" == - ]] && continue
+        while IFS= read -r kt; do
+            [[ -n "$kt" ]] || continue
+            _nftban_fwd_member "${kt%%:*}" "${rowids[@]}" && continue
+            id="${kt%%:*}"; st="${kt#*:}"
+            printf '  %s%s | (no stored row) | IN KERNEL ONLY (removed from the store; rebuild pending)\n' "$id" "${st:+ ($st)}"
+        done < <(grep -oE 'comment "nftban:fwd:route:r-[0-9a-f]{12}(:[a-z0-9._-]{1,24})?"' <<<"$k" | sed -E 's/^comment "nftban:fwd:route:(r-[0-9a-f]{12})(:([a-z0-9._-]+))?"$/\1:\3/')
+    done
+    return 0
+}
+
 # _nftban_fwd_route_subnet_check <recs> : 20_ FINAL §6 L2, read-only. For each applied route
 # row whose source is an address or prefix on a named in-interface, the source is compared with
 # the interface's current addresses (scope link left out). One line per row, named by interface,
@@ -678,7 +735,7 @@ _nftban_fwd_route_subnet_check() {
         IFS='|' read -r -a f <<<"$line"
         fam="${f[1]:-}" in="${f[2]:-}" src="${f[3]:-}"
         [[ "$in" != any && "$src" != any && "${f[4]:-}" != host ]] || continue
-        tuple="route IPv$fam $in $src -> ${f[4]:-} ${f[5]:-} ${f[6]:-} ${f[7]:-} ${f[8]:-}"
+        tuple="route $(_nftban_fwd_route_name "$line") IPv$fam $in $src -> ${f[4]:-} ${f[5]:-} ${f[6]:-} ${f[7]:-} ${f[8]:-}"
         if ! _nftban_fwd_member "$in" "${la[@]}"; then
             echo "  $tuple: MISSING (no interface named $in: this row matches nothing)"
             continue
@@ -971,7 +1028,7 @@ _nftban_fwd_publish_path_note() {
 }
 
 nftban_forward_status() {
-    local fam out rc tag untag recs
+    local fam out rc tag untag recs _k4="-" _k6="-"
     echo "NFTBan forwarding (v1.235): forwarded traffic is dropped unless allowed below;"
     echo "  bans apply to forwarded traffic in both directions; whitelisted sources are exempt from bans."
     echo ""
@@ -980,9 +1037,14 @@ nftban_forward_status() {
     echo "Kernel (nftban forward chain):"
     for fam in ip ip6; do
         if ! out=$(nft -a list chain "$fam" nftban forward 2>&1); then
-            case "$out" in *"No such file or directory"*) echo "  $fam: no nftban forward chain";; *) echo "  $fam: UNKNOWN (read failed: ${out%%$'\n'*})";; esac
+            case "$out" in
+                *"No such file or directory"*) echo "  $fam: no nftban forward chain"
+                    if [[ "$fam" == ip ]]; then _k4=""; else _k6=""; fi ;;
+                *) echo "  $fam: UNKNOWN (read failed: ${out%%$'\n'*})";;
+            esac
             continue
         fi
+        if [[ "$fam" == ip ]]; then _k4="$out"; else _k6="$out"; fi
         rc=""; [[ "$out" =~ policy\ ([a-z]+) ]] && rc="${BASH_REMATCH[1]}"
         tag=$(printf '%s\n' "$out" | grep -cF 'comment "nftban:fwd:' || true)
         untag=$(printf '%s\n' "$out" | grep -E '# handle [0-9]+$' | grep -vE '^[[:space:]]*(table|chain)[[:space:]]' | grep -vF 'comment "nftban:fwd:' || true)
@@ -995,6 +1057,14 @@ nftban_forward_status() {
             printf '%s\n' "$untag" | sed 's/^[[:space:]]*/      /'
         fi
     done
+    # v1.241 rule identity (owner 2026-12-15): each route row, Rule/Label | Policy | State.
+    recs=$(nftban_forward_records 2>/dev/null || true)
+    out=$(_nftban_fwd_route_state "$recs" "$_k4" "$_k6")
+    if [[ -n "$out" ]]; then
+        echo ""
+        echo "Route rows (Rule/Label | Policy | State; read-only):"
+        printf '%s\n' "$out"
+    fi
     echo ""
     echo "Forwarding sysctls (report only): ip_forward=$(cat /proc/sys/net/ipv4/ip_forward 2>/dev/null || echo UNKNOWN), ipv6 forwarding=$(cat /proc/sys/net/ipv6/conf/all/forwarding 2>/dev/null || echo UNKNOWN)"
     local _rs
