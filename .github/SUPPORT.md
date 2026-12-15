@@ -38,21 +38,21 @@ Found a bug? The fastest way to get help:
 ```bash
 # Generate a support bundle (recommended)
 sudo nftban support
-# Attach /tmp/nftban-support-*.tar.gz to your issue
+# Keep the archive private: do not attach it to a public issue
 ```
 
 Then use our bug report template:
 
 1. Go to [Issues](https://github.com/itcmsgr/nftban/issues/new/choose)
 2. Select "🐛 Bug Report"
-3. Attach your support bundle OR fill in ALL required fields:
+3. Fill in ALL required fields (do not attach the support bundle; if a maintainer needs it, they will arrange a private transfer):
    - NFTBan version (`nftban version`)
    - OS and kernel (`uname -a`)
    - Output of `nftban health check`
    - Relevant logs from `/var/log/nftban/`
    - Steps to reproduce
 
-**Important:** The support bundle automatically redacts secrets, but always review before posting!
+**Important:** The support bundle redacts credential values but keeps IP addresses and host names by design. Never post it publicly.
 
 ## 💡 Feature Requests
 
@@ -174,11 +174,11 @@ nftban whitelist list
 The fastest way to collect all diagnostic information:
 
 ```bash
-# Generate support bundle (auto-collects everything, redacts secrets)
+# Generate support bundle (credential values are redacted)
 sudo nftban support
 
 # Output: /tmp/nftban-support-YYYYMMDD-HHMMSS.tar.gz
-# Attach this file to your GitHub issue
+# Share it privately only; never attach it to a public issue
 ```
 
 The support bundle includes:

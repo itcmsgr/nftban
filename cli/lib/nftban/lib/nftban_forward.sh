@@ -127,6 +127,9 @@ _nftban_fwd_write() {
 
 # nftban_forward_add <record-without-date> [comment] : appends one validated record.
 # rc 0 added, 1 invalid, 3 already present (same key), 2 store unreadable/unwritable.
+#   v1.241 (owner 2026-12-13): no 5th field is written. A 5th field written by a v1.241
+#   development build (docker:<project>:<compose network>:<network>) is still read and ignored:
+#   no migration, no rewrite of stored records.
 nftban_forward_add() {
     local rec="$1" comment="${2:-}" why key cur tmp
     why=$(nftban_forward_valid_record "$rec") || { echo "nftban: refused: $why" >&2; return 1; }
@@ -166,6 +169,163 @@ nftban_forward_remove() {
 # D3: egress only for RECOGNISED and TESTED bridge shapes. v1.235 = Docker CE bridge
 # driver (docker0, br-<12 hex>). No override: an unrecognised bridge is refused.
 nftban_forward_recognised_bridge() { [[ "$1" == docker0 || "$1" =~ ^br-[0-9a-f]{12}$ ]]; }
+
+# -----------------------------------------------------------------------------
+# v1.241 N-5 (FWD-BOUNDARY-BYPASS-PATHS-NOT-REPORTED, HOOK-AUTHORITY-CRITICAL-ON-DOCKER).
+# In nftables a DROP in any base chain is final and an ACCEPT only ends its own chain, so a
+# foreign table hooked at input/forward cannot override NFTBan's policy drop: its presence
+# is not a violation. What CAN take packets past the nftban forward chain is listed here,
+# from kernel facts only (ruleset text, /proc, /sys, ip), never from the Docker API.
+# Read-only.
+# -----------------------------------------------------------------------------
+
+# nftban_forward_bypass_scan <ruleset text> : one "LEVEL<TAB>text" line per finding in a
+# FOREIGN table (not ip/ip6 nftban, not the ip/ip6 raw tables NFTBan owns):
+#   CRITICAL  `fwd to` / `dup to`: packets are sent out without passing the IP forward hook
+#   WARN      a flowtable: flows offloaded to it skip the forward hook (a new ban does not
+#             cut an offloaded established flow)
+#   WARN      `saddr set`: a source address is rewritten before NFTBan's checks
+# Pure text function (no nft call); the callers pass what they already read.
+nftban_forward_bypass_scan() {
+    printf '%s\n' "$1" | awk '
+        function clean(s) { sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+# handle [0-9]+$/, "", s); return s }
+        /^table / { t = $2 " " $3; own = (t ~ / nftban$/ || t == "ip raw" || t == "ip6 raw"); next }
+        own { next }
+        /^[[:space:]]*flowtable [^[:space:]]+ \{/ {
+            print "WARN\t" t ": flowtable " $2 ": flows offloaded to it skip the forward hook (an established flow is not cut by a new ban)"; next }
+        /(^|[[:space:]])(fwd|dup) to / {
+            v = ($0 ~ /(^|[[:space:]])fwd to /) ? "fwd" : "dup"
+            print "CRITICAL\t" t ": `" v " to` sends packets out without the IP forward hook: " clean($0); next }
+        /(^|[[:space:]])ip6? saddr set / {
+            print "WARN\t" t ": rewrites source addresses before NFTBan checks them: " clean($0) }'
+}
+
+# nftban_forward_boundary_facts : one "LEVEL<TAB>text" line per kernel fact about traffic
+# the nftban forward chain does not see (LEVEL OUTSIDE | INFO | UNKNOWN):
+#   - br_netfilter loaded: bridged traffic also passes the ip/ip6 forward hook (INFO)
+#   - macvlan / ipvlan interfaces in other network namespaces: their traffic leaves by the
+#     parent NIC at layer 2 and never reaches the host's IP hooks (OUTSIDE)
+#   - container processes in the HOST network namespace (container cgroup, host netns):
+#     their traffic is host input/output, not forwarded (OUTSIDE)
+# Other namespaces can only be inspected as root: otherwise UNKNOWN, never "none".
+nftban_forward_boundary_facts() {
+    local v4 v6 host map ns pid links cg
+    if [[ -r /proc/sys/net/bridge/bridge-nf-call-iptables ]]; then
+        v4=$(cat /proc/sys/net/bridge/bridge-nf-call-iptables 2>/dev/null || echo "?")
+        v6=$(cat /proc/sys/net/bridge/bridge-nf-call-ip6tables 2>/dev/null || echo "?")
+        printf 'INFO\tbr_netfilter loaded (bridge-nf-call-iptables=%s, bridge-nf-call-ip6tables=%s): with 1, traffic between ports of the same bridge also passes the ip/ip6 forward hook\n' "$v4" "$v6"
+    fi
+    if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
+        printf 'UNKNOWN\tmacvlan/ipvlan interfaces and host-network containers were NOT checked (other network namespaces need root)\n'
+        return 0
+    fi
+    host=$(readlink /proc/1/ns/net 2>/dev/null) || host=""
+    map=$(find /proc -mindepth 3 -maxdepth 3 -path '/proc/[0-9]*/ns/net' -printf '%h %l\n' 2>/dev/null \
+          | awk '{sub(/^\/proc\//, "", $1); sub(/\/ns$/, "", $1); print $1, $2}') || map=""
+    if [[ -z "$host" || -z "$map" ]]; then
+        printf 'UNKNOWN\tnetwork namespaces could not be listed: macvlan/ipvlan interfaces and host-network containers were NOT checked\n'
+        return 0
+    fi
+    # macvlan / ipvlan in every other namespace (first pid per namespace, at most 512).
+    while read -r ns pid; do
+        links=$(timeout 3 nsenter -t "$pid" -n ip -d -o link show 2>/dev/null) || {
+            printf 'UNKNOWN\tnetwork namespace %s (pid %s) could not be inspected\n' "$ns" "$pid"; continue; }
+        # container id (12 hex) from the cgroup leaf, e.g. docker-<64 hex>.scope -> docker 2e1d52116fe9
+        cg=$(awk -F/ 'NR == 1 { l = $NF; r = (l ~ /libpod/) ? "podman" : (l ~ /containerd|crio/) ? "cri" : (l ~ /docker/) ? "docker" : ""
+                 gsub(/^.*(docker-|\/docker\/|libpod-|cri-containerd-|crio-)/, "", l)
+                 if (r != "" && l ~ /^[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]/) print r " container " substr(l, 1, 12) }' "/proc/$pid/cgroup" 2>/dev/null) || cg=""
+        printf '%s\n' "$links" | awk -v ns="$ns" -v pid="$pid" -v cg="$cg" '
+            / (macvlan|ipvlan) mode / {
+                n = $2; sub(/:$/, "", n); sub(/@.*/, "", n)
+                k = ($0 ~ / macvlan mode /) ? "macvlan" : "ipvlan"
+                print "OUTSIDE\t" k " " n " in network namespace " ns " (pid " pid (cg != "" ? ", " cg : "") "): leaves by its parent NIC at layer 2, never through the host forward chain" }'
+    done < <(printf '%s\n' "$map" | awk -v h="$host" '$2 != h && !seen[$2]++ && n++ < 512 {print $2, $1}')
+    # Container processes in the host network namespace.
+    local hostpids
+    hostpids=$(printf '%s\n' "$map" | awk -v h="$host" '$2 == h {print "/proc/" $1 "/cgroup"}')
+    [[ -n "$hostpids" ]] || return 0
+    printf '%s\n' "$hostpids" | xargs -r grep -sHoE '(docker-[0-9a-f]{12,}\.scope|/docker/[0-9a-f]{12,}|libpod-[0-9a-f]{12,}\.scope|cri-containerd-[0-9a-f]{12,}\.scope|crio-[0-9a-f]{12,}\.scope)' 2>/dev/null \
+        | awk -F: '{ id = $NF; gsub(/^.*(docker-|\/docker\/|libpod-|cri-containerd-|crio-)/, "", id); id = substr(id, 1, 12)
+                     rt = ($NF ~ /libpod/) ? "podman" : ($NF ~ /containerd|crio/) ? "cri" : "docker"
+                     if (!seen[rt id]++) { pid = $1; sub(/^\/proc\//, "", pid); sub(/\/cgroup$/, "", pid)
+                       print "OUTSIDE\thost-network container " rt " " id " (pid " pid "): uses the host input/output path, not the forward chain (inbound is filtered by the nftban input chain)" } }'
+    return 0
+}
+
+# -----------------------------------------------------------------------------
+# v1.241 Y1-a (BUG-FWD-EGRESS-BOUND-TO-BRIDGE-NAME-COMPOSE-DOWN-UP-LOSES-EGRESS).
+# Egress stays bound to an interface NAME (no subnet authorization, no project identity,
+# no automatic migration). Option A: status checks every egress record against the live
+# interfaces. Owner 2026-12-13: no Docker network identity is recorded, so a MISSING allow
+# names no replacement bridge: the operator reviews (Docker bridges not allowed are listed
+# under Bridges). A stored 5th field from a development build is ignored.
+# Reduced Option A: MISSING detection remains. Automatic replacement-bridge identification,
+# migration-command suggestions and OWNER CHANGED detection are not provided. The bridge
+# lifecycle requirement stays OPEN for the unified forwarding design.
+# -----------------------------------------------------------------------------
+
+# _nftban_fwd_docker_bridges : read-only. One line per Docker bridge network:
+#   <bridge ifname> TAB <network name> TAB <compose project|-> TAB <compose network|->
+# rc 1 when Docker cannot be queried (no map: never "no Docker network").
+_nftban_fwd_docker_bridges() {
+    local ids out
+    command -v docker >/dev/null 2>&1 || return 1
+    ids=$(timeout 10 docker network ls -q --filter driver=bridge 2>/dev/null) || return 1
+    [[ -n "$ids" ]] || return 0
+    local -a idv=()
+    IFS=$' \t\n' read -r -d '' -a idv <<<"$ids" || true
+    out=$(timeout 10 docker network inspect "${idv[@]}" --format '{{.Id}}{{"\t"}}{{.Name}}{{"\t"}}{{index .Options "com.docker.network.bridge.name"}}{{"\t"}}{{index .Labels "com.docker.compose.project"}}{{"\t"}}{{index .Labels "com.docker.compose.network"}}' 2>/dev/null) || return 1
+    printf '%s\n' "$out" | awk -F'\t' 'NF >= 2 {
+        br = $3; if (br == "" || br == "<no value>") br = "br-" substr($1, 1, 12)
+        p = $4; if (p == "" || p == "<no value>") p = "-"
+        n = $5; if (n == "" || n == "<no value>") n = "-"
+        print br "\t" $2 "\t" p "\t" n }'
+}
+
+# _nftban_fwd_ident_of <bridge> <docker map> : "docker:<project>:<compose network>:<network>"
+# of the Docker network that owns <bridge>, or nothing.
+_nftban_fwd_ident_of() {
+    printf '%s\n' "$2" | awk -F'\t' -v b="$1" '$1 == b && !seen {print "docker:" $3 ":" $4 ":" $2; seen = 1}'
+}
+
+# _nftban_fwd_links : live interface names, one per line.
+# rc 1 = `ip` failed (UNKNOWN, never "no interface").
+_nftban_fwd_links() {
+    local out
+    out=$(ip -o link show 2>/dev/null) || return 1
+    printf '%s\n' "$out" | awk -F': ' 'NF >= 2 {sub(/@.*/, "", $2); print $2}'
+}
+
+# _nftban_fwd_ident_text <ident> : "network N (compose project P)" for humans.
+_nftban_fwd_ident_text() {
+    local p c n rest="${1#docker:}"
+    p="${rest%%:*}"; rest="${rest#*:}"; c="${rest%%:*}"; n="${rest#*:}"
+    if [[ "$p" == "-" ]]; then printf 'network %s' "$n"; else printf 'network %s (compose project %s, network %s)' "$n" "$p" "$c"; fi
+}
+
+# _nftban_fwd_egress_check <recs> : Option A, read-only. One block per stored egress record:
+# OK (present) / MISSING + Review. Never names a replacement, never writes. Fields after the
+# 4th (a development-build Docker identity) are ignored.
+_nftban_fwd_egress_check() {
+    local recs="$1" map="" maprc=0 links line name cur
+    local -a f=()
+    links=$(_nftban_fwd_links) || { echo "  UNKNOWN (cannot list interfaces: ip -o link failed)"; return 0; }
+    map=$(_nftban_fwd_docker_bridges) || maprc=$?
+    while IFS= read -r line; do
+        [[ "$line" == egress\|* ]] || continue
+        IFS='|' read -r -a f <<<"$line"
+        name="${f[1]}"
+        if [[ $'\n'"$links"$'\n' == *$'\n'"$name"$'\n'* ]]; then
+            cur=""; [[ $maprc -eq 0 ]] && cur=$(_nftban_fwd_ident_of "$name" "$map")
+            if [[ -n "$cur" ]]; then echo "  egress $name: OK (present; $(_nftban_fwd_ident_text "$cur"))"
+            else echo "  egress $name: OK (present)"; fi
+            continue
+        fi
+        echo "  egress $name: MISSING (no interface named $name: this allow matches nothing; traffic from a new bridge is dropped)"
+        echo "      Review: if the Docker network was recreated, its new bridge is listed under Bridges; allow that bridge and remove this allow, then rebuild"
+    done <<<"$recs"
+    return 0
+}
 
 nftban_forward_usage() {
     cat <<'USAGE'
@@ -248,12 +408,113 @@ nftban_forward_allow_remove() {
     if [[ "$verb" == allow ]]; then
         nftban_forward_add "$key" "$_FWD_COMMENT"; rc=$?
         [[ $rc -eq 0 ]] && echo "Recorded: $key"
+        [[ $rc -eq 0 && "$kind" == publish ]] && _nftban_fwd_publish_path_note "$key"
     else
         nftban_forward_remove "$key"; rc=$?
         [[ $rc -eq 0 ]] && echo "Removed: $key"
     fi
     [[ $rc -eq 0 ]] && echo "Not applied yet. Apply with: nftban firewall rebuild --confirm"
     return $rc
+}
+
+# nftban_forward_published_dnat — THE reader of published ports (foreign DNAT rules), shared by
+# `nftban firewall forward status` and the port report (core/nftban_report_port.sh).
+# v1.241 Y1-b: Docker with the iptables backend (iptables-nft) writes its DNAT target as an
+# xtables-compat expression. `nft -j` shows it as {"xt":{"type":"target","name":"DNAT"}} with NO
+# destination (the text listing decodes it through libxtables; JSON does not). Measured on
+# nft 1.0.9 and 1.1.6, Docker 29: DOCKER chain rule = match(iifname != <bridge>),
+# match(<proto> dport <port>), counter, xt(target DNAT). The native form is {"dnat":{...}}.
+# Input (stdin): `nft -j list ruleset` JSON. Output: one TSV line per published port, unique:
+#   <family> <table> <proto|?> <port|?> <bridge|-> <target>
+#   port: one line per number of a numeric dport or anonymous set of numbers; "?" when the
+#         dport is absent, a range or a named set (not attributable);
+#   bridge: the `iifname != <name>` match (Docker's bridge), "-" when absent;
+#   target: <addr>[:<port>] (native dnat), "unknown (xt)" (xt target), "unknown" (native dnat
+#           whose address is not a literal).
+# rc 0: parsed (no output = no DNAT rule in a foreign table). rc 1: UNKNOWN (no jq, input not an
+# nft JSON ruleset, or a jq error): the caller prints UNKNOWN, never "none".
+nftban_forward_published_dnat() {
+    local js
+    command -v jq >/dev/null 2>&1 || return 1
+    js=$(cat) || return 1
+    # Empty input is not "no DNAT": jq exits 0 with no output on an empty stream.
+    [[ $js =~ [^[:space:]] ]] || return 1
+    jq -r '
+        def isdnat: type == "object" and (has("dnat")
+            or (has("xt") and (.xt | type) == "object" and .xt.type == "target"
+                and ((.xt.name // "") | ascii_upcase) == "DNAT"));
+        def target: if has("dnat") then
+                (.dnat | if type != "object" then "unknown" else
+                    ((.addr // null) as $a | (.port // null) as $p
+                    | if ($a | type) == "string" then
+                        ($a | if test(":") then "[" + . + "]" else . end)
+                        + (if ($p | type) == "number" then ":" + ($p | tostring) else "" end)
+                      else "unknown" end) end)
+            else "unknown (xt)" end;
+        if (.nftables | type) != "array" then error("not an nft JSON ruleset") else . end
+        | [ .nftables[] | select(type == "object" and has("rule")) | .rule
+            | select(.table != "nftban") | select((.expr | type) == "array")
+            | select(any(.expr[]; isdnat)) | . as $r
+            | ([.expr[] | select(isdnat)][0] | target) as $t
+            | ([.expr[] | select(type == "object" and has("match")) | .match
+                | select(.op == "!=" and (.left | type) == "object" and .left.meta.key? == "iifname")
+                | .right | select(type == "string")][0] // "-") as $br
+            | ([.expr[] | select(type == "object" and has("match")) | .match
+                | select((.left | type) == "object" and .left.payload.field? == "dport")][0]) as $m
+            | if $m == null then [$r.family, $r.table, "?", "?", $br, $t]
+              else ($m.left.payload.protocol // "?") as $p
+                | ($m.right | if type == "number" then tostring
+                    elif type == "object" and (.set | type) == "array" and all(.set[]; type == "number")
+                    then (.set[] | tostring) else "?" end) as $port
+                | [$r.family, $r.table, $p, $port, $br, $t] end
+          ] | unique | .[] | map(tostring) | @tsv' <<<"$js" 2>/dev/null
+}
+
+# v1.241 N-6 + Y1-b: the ONE read of published ports, parsed by the ONE reader above. Used by
+# `forward status` and by `forward allow publish`. stdout = the reader's TSV.
+# rc 0 = parsed; 2 = jq not available; 3 = JSON ruleset read failed; 4 = JSON could not be parsed.
+_nftban_fwd_read_published() {
+    local js
+    command -v jq >/dev/null 2>&1 || return 2
+    js=$(nft -j list ruleset 2>/dev/null) || return 3
+    nftban_forward_published_dnat <<<"$js" || return 4
+}
+_nftban_fwd_unknown_why() {
+    case "$1" in 2) echo "jq not available" ;; 3) echo "JSON ruleset read failed" ;; *) echo "ruleset JSON could not be parsed" ;; esac
+}
+
+# v1.241 N-6 (FWD-PUBLISH-FAMILY6-ACCEPTED-BUT-INEFFECTIVE): one line per stored publish allow
+# that has NO DNAT of its own family for its port: the forward allow then has no effect.
+#   <records> <reader TSV: family table proto port bridge target>
+_nftban_fwd_publish_without_dnat() {
+    awk -F'|' -v dn="$2" '
+        BEGIN { n = split(dn, L, "\n")
+                for (i = 1; i <= n; i++) { split(L[i], c, "\t")
+                    if (c[1] == "ip" || c[1] == "inet")  have["4|" c[3] "|" c[4]] = 1
+                    if (c[1] == "ip6" || c[1] == "inet") have["6|" c[3] "|" c[4]] = 1 } }
+        $1 == "publish" && !(($4 "|" $2 "|" $3) in have) {
+            if ($4 == "6") print $3 "/" $2 " IPv6 allow from " $5 " has NO EFFECT: there is no IPv6 DNAT for this port. Docker serves IPv6 clients of a network without IPv6 through docker-proxy on the host input path, which a forward allow does not open."
+            else print $3 "/" $2 " IPv4 allow from " $5 " has no effect now: there is no IPv4 DNAT for this port (no running container publishes it)." }' <<<"$1"
+}
+
+# After `allow publish`: say at once when the allow cannot take effect (never refuses: the
+# container may be started later).
+_nftban_fwd_publish_path_note() {
+    local key="$1" dn drc=0 msg port proto fam from
+    IFS='|' read -r _ proto port fam from <<<"$key"
+    dn=$(_nftban_fwd_read_published) || drc=$?
+    if [[ $drc -ne 0 ]]; then
+        echo "Note: whether an IPv${fam} DNAT exists for ${port}/${proto} is UNKNOWN ($(_nftban_fwd_unknown_why "$drc"))."
+        return 0
+    fi
+    msg=$(_nftban_fwd_publish_without_dnat "$key" "$dn")
+    [[ -n "$msg" ]] || return 0
+    echo "WARNING: $msg"
+    if [[ "$fam" == 6 ]]; then
+        echo "  To reach it over IPv6 through the forward policy: enable IPv6 on the Docker network (Docker then adds an IPv6 DNAT and this allow applies)."
+        if [[ "$from" == any ]]; then echo "  Or open the host input path for every source instead: nftban port add ${port} ${proto} in"
+        else echo "  Or open the host input path for this source instead: nftban port allow add ${port} from ${from} --proto ${proto}"; fi
+    fi
 }
 
 nftban_forward_status() {
@@ -273,6 +534,9 @@ nftban_forward_status() {
         tag=$(printf '%s\n' "$out" | grep -cF 'comment "nftban:fwd:' || true)
         untag=$(printf '%s\n' "$out" | grep -E '# handle [0-9]+$' | grep -vE '^[[:space:]]*(table|chain)[[:space:]]' | grep -vF 'comment "nftban:fwd:' || true)
         echo "  $fam: policy ${rc:-UNKNOWN}, ${tag} NFTBan rule(s)"
+        # v1.241 N-5: unverified is not protected; a policy other than drop is a violation.
+        if [[ -z "$rc" ]]; then echo "  $fam: forwarding protection UNKNOWN (policy not readable)"
+        elif [[ "$rc" != drop ]]; then echo "  $fam: NOT PROTECTED: forwarded traffic is accepted unless a rule drops it (policy $rc, expected drop). Fix: nftban firewall rebuild --confirm"; fi
         if [[ -n "$untag" ]]; then
             echo "  $fam: UNMANAGED rule(s) (not created by NFTBan; rebuild/reset/reload/restore/takeover, update and package upgrade STOP until they are migrated: nftban firewall forward migrate):"
             printf '%s\n' "$untag" | sed 's/^[[:space:]]*/      /'
@@ -283,20 +547,44 @@ nftban_forward_status() {
     local _rs
     if _rs=$(nft list ruleset 2>/dev/null); then
         out=$(printf '%s\n' "$_rs" | awk '/^table /{t=$2" "$3} /hook forward/ && t !~ / nftban$/ {print "  " t}' | sort -u)
-        echo "Foreign forward-hook chains: ${out:+$'\n'$out}${out:-none}"
+        # v1.241: `${out:+\n$out}${out:-none}` printed a non-empty list TWICE (`:-` expands to
+        # $out when it is set), e.g. "ip filter / ip6 filter  ip filter / ip6 filter".
+        if [[ -n "$out" ]]; then printf 'Foreign forward-hook chains:\n%s\n' "$out"
+        else echo "Foreign forward-hook chains: none"; fi
+        [[ -n "$out" ]] && echo "  (they coexist: NFTBan's drop is final; an accept in another table cannot override it)"
     else
+        _rs=""
         echo "Foreign forward-hook chains: UNKNOWN (ruleset read failed)"
     fi
     echo ""
+    # v1.241 N-5 (FWD-BOUNDARY-BYPASS-PATHS-NOT-REPORTED): what can take traffic past the
+    # nftban forward chain, from kernel facts. Read-only.
+    echo "Paths outside the nftban forward chain (kernel facts; read-only):"
+    local _bp
+    if [[ -n "$_rs" ]]; then _bp=$(nftban_forward_bypass_scan "$_rs")
+    else _bp=$'UNKNOWN\tforeign fwd/dup rules and flowtables were NOT checked (ruleset read failed)'; fi
+    _bp="${_bp:+$_bp$'\n'}$(nftban_forward_boundary_facts)"
+    if [[ -z "${_bp//[[:space:]]/}" ]]; then echo "  none found"
+    else printf '%s\n' "$_bp" | awk -F'\t' 'NF >= 2 {print "  " $1 ": " $2}'; fi
+    echo ""
     recs=$(nftban_forward_records 2>/dev/null || true)
+    # v1.241 Y1-a option A: each stored egress allow checked against the live interfaces.
+    if [[ $'\n'"$recs" == *$'\n'egress\|* || "$recs" == egress\|* ]]; then
+        echo "Egress allows checked against live interfaces (read-only; nothing is changed):"
+        _nftban_fwd_egress_check "$recs"
+        echo ""
+    fi
     echo "Bridges (discovery informs; nothing is written):"
+    local _bmap="" _bident
+    _bmap=$(_nftban_fwd_docker_bridges 2>/dev/null) || _bmap=""
     out=$(ip -o link show type bridge 2>/dev/null | awk -F': ' '{print $2}' | sed 's/@.*//' || true)
     if [[ -z "$out" ]]; then echo "  none"; else
         while IFS= read -r b; do
             [[ -n "$b" ]] || continue
+            _bident=$(_nftban_fwd_ident_of "$b" "$_bmap")
             if [[ $'\n'"$recs"$'\n' == *$'\n'"egress|${b}"[$'|\n']* ]]; then echo "  $b: egress ALLOWED (stored)"
-            elif nftban_forward_recognised_bridge "$b"; then echo "  $b: recognised (Docker bridge); not allowed. To allow: nftban firewall forward allow egress $b"
-            else echo "  $b: not a recognised and tested bridge (not supported in v1.235)"; fi
+            elif nftban_forward_recognised_bridge "$b"; then echo "  $b: recognised (Docker bridge${_bident:+; $(_nftban_fwd_ident_text "$_bident")}); not allowed. To allow: nftban firewall forward allow egress $b"
+            else echo "  $b: not a recognised and tested bridge (not supported)"; fi
         done <<<"$out"
     fi
     echo "Uplink candidates (default routes):"
@@ -310,24 +598,32 @@ nftban_forward_status() {
     fi
     echo ""
     echo "Published ports (DNAT in foreign tables) and NFTBan's stored verdict:"
-    if command -v jq >/dev/null 2>&1 && out=$(nft -j list ruleset 2>/dev/null); then
-        out=$(printf '%s' "$out" | jq -r '
-            .nftables[] | select(.rule) | .rule | select(.table != "nftban")
-            | select([.expr[]? | has("dnat")] | any)
-            | [ .family,
-                ([.expr[]? | .match? | select(.left.payload.field? == "dport") | .left.payload.protocol][0] // "?"),
-                ([.expr[]? | .match? | select(.left.payload.field? == "dport") | .right][0] // "?") ]
-            | @tsv' 2>/dev/null | sort -u || true)
-        if [[ -z "$out" ]]; then echo "  none"; else
-            while IFS=$'\t' read -r f p port; do
-                [[ "$port" =~ ^[0-9]+$ ]] || { echo "  $f $p/$port: UNKNOWN (port not a single number)"; continue; }
-                local srcs; srcs=$(printf '%s\n' "$recs" | awk -F'|' -v p="$p" -v n="$port" '$1=="publish" && $2==p && $3==n {print $5" (IPv"$4")"}' | paste -sd, - || true)
-                if [[ -n "$srcs" ]]; then echo "  $port/$p ($f DNAT): allowed for $srcs (stored; applied at the last rebuild)"
-                else echo "  $port/$p ($f DNAT): not allowed: blocked by the NFTBan forward policy"; fi
-            done <<<"$out"
-        fi
+    # v1.241 Y1-b: the shared reader understands native dnat AND Docker's iptables-nft xt DNAT
+    # target (the previous `has("dnat")` filter printed "none" on Docker hosts). A read or parse
+    # failure prints UNKNOWN, never "none".
+    local dnat drc=0
+    dnat=$(_nftban_fwd_read_published) || drc=$?
+    if [[ $drc -ne 0 ]]; then
+        echo "  UNKNOWN ($(_nftban_fwd_unknown_why "$drc"))"
     else
-        echo "  UNKNOWN (nft -j / jq not available)"
+        if [[ -z "$dnat" ]]; then
+            echo "  none"
+        else
+            local f t p port br tgt what srcs
+            while IFS=$'\t' read -r f t p port br tgt; do
+                [[ -n "$f" ]] || continue
+                what="$f $t DNAT"
+                [[ "$br" == "-" ]] || what+=", bridge $br"
+                what+=", target: $tgt"
+                [[ "$port" =~ ^[0-9]+$ ]] || { echo "  $port/$p ($what): UNKNOWN (port not a single number)"; continue; }
+                # v1.241 N-6: only allows of the DNAT's own family apply to it (inet = both).
+                srcs=$(printf '%s\n' "$recs" | awk -F'|' -v p="$p" -v n="$port" -v f="$f" '$1=="publish" && $2==p && $3==n && (f=="inet" || (f=="ip" && $4=="4") || (f=="ip6" && $4=="6")) {print $5" (IPv"$4")"}' | paste -sd, - || true)
+                if [[ -n "$srcs" ]]; then echo "  $port/$p ($what): allowed for $srcs (stored; applied at the last rebuild)"
+                else echo "  $port/$p ($what): not allowed: blocked by the NFTBan forward policy"; fi
+            done <<<"$dnat"
+        fi
+        # v1.241 N-6: a stored allow with no DNAT of its family has no effect.
+        _nftban_fwd_publish_without_dnat "$recs" "$dnat" | sed 's/^/  /'
     fi
     return 0
 }

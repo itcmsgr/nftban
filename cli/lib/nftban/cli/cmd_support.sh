@@ -71,6 +71,35 @@ _redact_unavailable() {
     echo '[SECURITY][ERROR] nftban_redact.sh unavailable — redaction skipped, content suppressed' >&2
 }
 
+# v1.241 P1 (BUG-PRIVACY-REDACTOR-FAIL-OPEN-CAT-PASSTHROUGH): the redactor is READY only
+# when all three hold IN THIS SHELL: _NFTBAN_REDACT_LOADED (never exported), the
+# function, and a non-empty pattern array. An inherited function (exported by a
+# parent, possibly a stale v1.240 `|| cat` body) never counts: the lib is
+# (re)sourced, which replaces it. Not ready after that -> rc 3.
+_support_redaction_ready() {
+    if [[ -n "${_NFTBAN_REDACT_LOADED:-}" && -n "${_NFTBAN_REDACT_SED_ARGS[0]+x}" ]] \
+       && declare -F nftban_redact_stream >/dev/null 2>&1; then
+        return 0
+    fi
+    # shellcheck source=/dev/null
+    [[ -f "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_redact.sh" ]] \
+        && source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_redact.sh" 2>/dev/null
+    [[ -n "${_NFTBAN_REDACT_LOADED:-}" && -n "${_NFTBAN_REDACT_SED_ARGS[0]+x}" ]] \
+        && declare -F nftban_redact_stream >/dev/null 2>&1 && return 0
+    return 3
+}
+
+# v1.241 P1: record a redaction failure in the bundle's private ledger
+# ($_SUPPORT_LEDGER = <staging>/.redaction-failures, OUTSIDE the bundle dir so it is
+# never archived). Path and cause only, never content. Any entry blocks publication
+# (_support_finalize). Outside a bundle run (no ledger) the lib's stderr line stands.
+_support_redaction_failed() {
+    local where="${1:-stream}" cause="${2:-redaction failed}"
+    [[ -n "${_SUPPORT_BUNDLE_DIR:-}" ]] && where="${where#"$_SUPPORT_BUNDLE_DIR"/}"
+    [[ -n "${_SUPPORT_LEDGER:-}" ]] && printf '%s\t%s\n' "$where" "$cause" >> "$_SUPPORT_LEDGER" 2>/dev/null
+    return 0
+}
+
 # =============================================================================
 # HELPER FUNCTIONS
 # =============================================================================
@@ -193,8 +222,9 @@ _support_write_manifest() {
         echo
         echo "# UNAVAILABLE / FAILED — sections that declared they could not collect."
         echo "# An absent file is ambiguous; these are the ones that SAID SO."
-        grep -rlE '^(UNAVAILABLE|# UNAVAILABLE)|=UNKNOWN|Command failed with exit code' "$root" 2>/dev/null \
+        grep -rlE '^(UNAVAILABLE|# UNAVAILABLE)|=UNKNOWN|Command failed with exit code|^\[REDACTION-(FAILED|UNAVAILABLE)' "$root" 2>/dev/null \
             | sed "s|^$root/||" | sort || true
+        _support_redaction_census "$root"
     } > "$tmp"
     # Concatenate AFTER the census is fully written, so the manifest's own recorded size is
     # the final one. Writing find output into the file being written made it report its own
@@ -207,6 +237,110 @@ _support_write_manifest() {
     printf '# MANIFEST.txt final size: %s bytes (its own entry above predates this line)\n' "$self" \
         >> "$root/MANIFEST.txt"
     _support_log OK "Bundle manifest (collected / empty / unavailable census)"
+}
+
+# _support_redaction_census <bundle_root>  (v1.241 P1, N-4)
+#
+# A redaction marker anywhere in the bundle is a redaction FAILURE, even when the
+# collector that wrote it did not record one: it is added to the ledger, so the
+# archive is not published (_support_finalize). A published bundle therefore always
+# reads redaction_status=OK. Names only, never content.
+_support_redaction_census() {
+    local root="$1" kind f n=0 lines=""
+    for kind in FAILED UNAVAILABLE; do
+        while IFS= read -r f; do
+            [[ -z "$f" || "$f" == "MANIFEST.txt" || "$f" == .manifest.* ]] && continue
+            lines+="REDACTION-${kind}"$'\t'"${f}"$'\n'
+            n=$((n + 1))
+            [[ -n "${_SUPPORT_LEDGER:-}" ]] && printf '%s\tmarker REDACTION-%s present\n' "$f" "$kind" >> "$_SUPPORT_LEDGER" 2>/dev/null
+        done < <(grep -rlE "^\[REDACTION-${kind}" "$root" 2>/dev/null | sed "s|^$root/||" | sort)
+    done
+    if [[ -n "${_SUPPORT_LEDGER:-}" && -s "${_SUPPORT_LEDGER}" ]]; then
+        n=$(grep -c . "$_SUPPORT_LEDGER" 2>/dev/null || echo 1)
+    fi
+    echo
+    echo "# === REDACTION (v1.241) ==="
+    if [[ $n -eq 0 ]]; then
+        echo "redaction_status=OK"
+        echo "redaction_failures=0"
+    else
+        echo "redaction_status=FAILED"
+        echo "redaction_failures=$n"
+        printf '%s' "$lines"
+    fi
+}
+
+# _support_redact_tree <bundle_dir>  (v1.241 P1 backstop sweep)
+#
+# Runs once, after every collector and before the MANIFEST census: every regular file
+# except MANIFEST.txt goes through the shared redactor in place (atomic). The redactor
+# is idempotent and keeps identifiers, so the sweep only ADDS coverage (surfaces nobody
+# routed, and collectors added later). A failure leaves only the marker in that file
+# and is recorded.
+_support_redact_tree() {
+    local root="$1" f rel frc rc=0
+    if ! _support_redaction_ready; then
+        _support_redaction_failed "(bundle)" "redactor unavailable for the sweep"
+        return 3
+    fi
+    while IFS= read -r -d '' f; do
+        rel="${f#"$root"/}"
+        [[ "$rel" == "MANIFEST.txt" ]] && continue
+        frc=0
+        nftban_redact_file "$f" "$f" || frc=$?
+        if [[ $frc -ne 0 ]]; then
+            _support_redaction_failed "$f" "sweep rc=$frc"
+            rc=3
+        fi
+    done < <(find "$root" -type f -print0 2>/dev/null)
+    return $rc
+}
+
+# _support_failed_block <reason> <t0>  — the owner's five-line block (stdout, no indent).
+_support_failed_block() {
+    local reason="$1" t0="${2:-}" now el
+    now="${EPOCHREALTIME:-$(date +%s.%N)}"
+    el=$(LC_ALL=C awk -v a="${t0/,/.}" -v b="${now/,/.}" 'BEGIN{ d=b-a; if (a=="" || d<0) d=0; printf "%.1f", d }' 2>/dev/null)
+    printf 'Support bundle: FAILED\nReason: %s\nArchive created: NO\nEmail sent: NO\nExecution time: %ss\n' \
+        "$reason" "${el:-0.0}"
+}
+
+# _support_finalize <staging> <bundle_name> <output_dir> <t0>  (v1.241 P1, owner Q2)
+#
+# Publication decision. Everything (bundle dir, ledger, lib temps, partial archive)
+# lives inside <staging>, a 0700 dir INSIDE the output dir, so the final rename is
+# atomic and every failure path removes it all.
+#   rc 3  redaction failed (ledger entry or a marker in the bundle): nothing published
+#   rc 1  the archive could not be written: nothing published
+#   rc 0  <output_dir>/<bundle_name>.tar.gz exists, mode 0600
+_support_finalize() {
+    local stage="$1" name="$2" outdir="$3" t0="${4:-}"
+    local bdir="$stage/$name" ledger="$stage/.redaction-failures" final="$outdir/$name.tar.gz"
+    local f p c
+    while IFS= read -r f; do
+        [[ -z "$f" || "$f" == "MANIFEST.txt" ]] && continue
+        printf '%s\tmarker present\n' "$f" >> "$ledger" 2>/dev/null || printf 'x\tledger unwritable\n' > "$ledger"
+    done < <(grep -rlE '^\[REDACTION-(FAILED|UNAVAILABLE)' "$bdir" 2>/dev/null | sed "s|^$bdir/||")
+    if [[ -s "$ledger" || ! -d "$bdir" ]]; then
+        [[ -d "$bdir" ]] || printf '(bundle)\tbundle directory missing\n' >> "$ledger" 2>/dev/null
+        while IFS=$'\t' read -r p c; do
+            printf '[SECURITY][ERROR] redaction failed: %s: %s\n' "$p" "${c:-unknown}" >&2
+        done < <(sort -u "$ledger" 2>/dev/null)
+        rm -rf -- "$stage"
+        _support_failed_block "Sensitive-data redaction failed" "$t0"
+        return 3
+    fi
+    if tar -czf "$stage/.archive.partial" -C "$stage" "$name" 2>/dev/null \
+       && gzip -t "$stage/.archive.partial" 2>/dev/null \
+       && chmod 0600 "$stage/.archive.partial" 2>/dev/null \
+       && [[ ! -e "$final" && ! -L "$final" ]] \
+       && mv -T -- "$stage/.archive.partial" "$final" 2>/dev/null; then
+        rm -rf -- "$stage"
+        return 0
+    fi
+    rm -rf -- "$stage"
+    _support_failed_block "Archive could not be written" "$t0"
+    return 1
 }
 
 # _support_correlation_header <label>
@@ -360,7 +494,8 @@ _support_collect_incident_evidence() {
             if [[ "$n" -eq 0 ]]; then
                 echo "# directory exists but holds no records — NOT the same as 'all modules succeeded'."
             else
-                # newest 3 only: bounded, and already redacted at write time
+                # newest 3 only: bounded. v1.241 P1: redacted AGAIN here (records written
+                # by a fail-open v1.240 redactor may hold raw text).
                 find "$mdir" -type f -name 'reapply-*.log' -printf '%T@ %p\n' 2>/dev/null \
                     | sort -rn | head -3 | awk '{print $2}' | while read -r rf; do
                     echo "## $(basename "$rf")"
@@ -369,7 +504,7 @@ _support_collect_incident_evidence() {
                 done
             fi
         fi
-    } > "$d/module_reapply.txt" 2>&1
+    } 2>&1 | _support_scrub_stream > "$d/module_reapply.txt"
 
     # ---- C: parser rejections, classified and counted ---------------------------
     {
@@ -447,21 +582,38 @@ _redact_secrets() {
     # SEC-P1-2 P2a/P-retire-2: delegate to the shared redaction authority (the ONLY secret-redaction
     # path). If it is unavailable, FAIL LOUD — return the marker in place of the content, never the
     # raw string and never a weak fallback.
-    if declare -F nftban_redact_string >/dev/null 2>&1; then
-        nftban_redact_string "${1:-}"
-        return 0
+    # v1.241 P1: a failure is no longer a success: rc 3, recorded (blocks the archive).
+    local rc=0
+    if _support_redaction_ready; then
+        nftban_redact_string "${1:-}" || rc=$?
+    else
+        _redact_unavailable; rc=3
     fi
-    _redact_unavailable
+    if [[ $rc -ne 0 ]]; then
+        _support_redaction_failed "$(readlink /proc/self/fd/1 2>/dev/null || echo stdout)" "redactor rc=$rc"
+        return 3
+    fi
     return 0
 }
 
+# v1.241 P1: atomic (lib temp + rename), no `$(cat)` (which dropped NULs and trailing
+# newlines). On failure dst holds ONLY the marker; rc 3; recorded.
 _redact_file() {
     local src="$1"
     local dst="$2"
+    local rc=0
 
-    if [[ -f "$src" ]]; then
-        _redact_secrets "$(cat "$src")" > "$dst"
+    [[ -f "$src" ]] || return 0
+    if _support_redaction_ready; then
+        nftban_redact_file "$src" "$dst" || rc=$?
+    else
+        _redact_unavailable > "$dst"; rc=3
     fi
+    if [[ $rc -ne 0 ]]; then
+        _support_redaction_failed "$dst" "redactor rc=$rc"
+        return 3
+    fi
+    return 0
 }
 
 _safe_cmd() {
@@ -702,17 +854,24 @@ _collect_configs() {
 
 # SEC-P1-2 P2b-1: scrub SECRET material (credentials/tokens/keys/Bearer/netrc/URL creds)
 # from a stream. Attacker IPs and usernames are deliberately NOT touched here — they are
-# forensic evidence (identifier-privacy is a separate opt-in mode, P2b-2). Degrades to `cat`
-# if the shared redactor lib is unavailable.
+# forensic evidence (identifier-privacy is a separate opt-in mode, P2b-2).
+# v1.241 P1: FAIL CLOSED with rc 3. The lib buffers, so the destination receives either
+# the complete redacted stream or ONLY the marker; the failure is recorded by the
+# destination's path (fd 1) and blocks publication of the archive.
 _support_scrub_stream() {
     # SEC-P1-2 P-retire-2: FAIL-CLOSED — never `cat` raw stdin through when the redactor is
     # unavailable (that was a silent full-leak of journal/log content). Drain+discard stdin and
     # emit the marker instead.
-    if declare -F nftban_redact_stream >/dev/null 2>&1; then
-        nftban_redact_stream
+    local rc=0
+    if _support_redaction_ready; then
+        nftban_redact_stream || rc=$?
     else
         cat >/dev/null 2>&1
-        _redact_unavailable
+        _redact_unavailable; rc=3
+    fi
+    if [[ $rc -ne 0 ]]; then
+        _support_redaction_failed "$(readlink /proc/self/fd/1 2>/dev/null || echo stdout)" "redactor rc=$rc"
+        return 3
     fi
     return 0
 }
@@ -805,17 +964,24 @@ _collect_status() {
 }
 
 # A2c: sanitized comms summary. `_redact_comms` now delegates wholesale to the shared redaction
-# authority (SMTP Auth User / *_PASS / SMTP_USER / Recipient local-part all covered), and fails
+# authority (SMTP Auth User / *_PASS / Recipient local-part covered), and fails
 # closed with [REDACTION-UNAVAILABLE] if the authority is missing (SEC-P1-2 P-retire-2).
 _redact_comms() {
-    # SEC-P1-2 P2a/P-retire-2: the shared registry covers SMTP Auth User / *_PASS / SMTP_USER and
-    # the Recipient: local-part, so delegate wholesale. If the authority is unavailable, FAIL LOUD —
+    # SEC-P1-2 P2a/P-retire-2: the shared registry covers SMTP Auth User / *_PASS and the
+    # Recipient: local-part, so delegate wholesale. If the authority is unavailable, FAIL LOUD —
     # never the original narrow sed fallback (which missed the broader field set).
-    if declare -F nftban_redact_string >/dev/null 2>&1; then
-        nftban_redact_string "${1:-}"
-        return 0
+    # (v1.241 P1: SMTP_USER is an identifier and is NOT redacted; the earlier comment said it was.)
+    # v1.241 P1: rc 3 on failure, recorded (blocks the archive).
+    local rc=0
+    if _support_redaction_ready; then
+        nftban_redact_string "${1:-}" || rc=$?
+    else
+        _redact_unavailable; rc=3
     fi
-    _redact_unavailable
+    if [[ $rc -ne 0 ]]; then
+        _support_redaction_failed "$(readlink /proc/self/fd/1 2>/dev/null || echo stdout)" "redactor rc=$rc"
+        return 3
+    fi
     return 0
 }
 
@@ -1244,7 +1410,7 @@ _collect_geoip() {
         fi
         echo ""
 
-        # GeoIP config
+        # GeoIP config (v1.241 P1: redacted — it can hold GEOIP_MAXMIND_KEY)
         echo "=== GeoIP Configuration ==="
         if [[ -f ${NFTBAN_CONFIG_DIR}/conf.d/geoip/main.conf ]]; then
             grep -v '^#' ${NFTBAN_CONFIG_DIR}/conf.d/geoip/main.conf | grep -v '^$' || echo "empty config"
@@ -1252,7 +1418,7 @@ _collect_geoip() {
             echo "Config not found"
         fi
 
-    } > "$geoip_dir/geoip-info.txt"
+    } | _support_scrub_stream > "$geoip_dir/geoip-info.txt"
     _support_log OK "GeoIP database info"
 }
 
@@ -1321,7 +1487,7 @@ _collect_recent_activity() {
             journalctl -u nftband -u nftban -p err --no-pager --since "24 hours ago" -n 10 2>&1 || echo "No errors"
         fi
 
-    } > "$activity_dir/recent-bans.txt"
+    } | _support_scrub_stream > "$activity_dir/recent-bans.txt"
     _support_log OK "Recent ban activity"
 
     # Feed status
@@ -1361,8 +1527,9 @@ _collect_mail_status() {
 
         echo "=== Mail Configuration ==="
         if [[ -f ${NFTBAN_CONFIG_DIR}/conf.d/mail.conf ]]; then
-            # Redact passwords but show config structure
-            grep -v -E '(PASS|SECRET|TOKEN)' ${NFTBAN_CONFIG_DIR}/conf.d/mail.conf 2>/dev/null || echo "Could not read"
+            # v1.241 P1: the whole section goes through the shared redactor (the former
+            # case-sensitive `grep -v (PASS|SECRET|TOKEN)` missed *_APIKEY and lower case).
+            grep -v -E '^[[:space:]]*(#|$)' ${NFTBAN_CONFIG_DIR}/conf.d/mail.conf 2>/dev/null || echo "Could not read"
         else
             echo "mail.conf not found"
         fi
@@ -1387,7 +1554,7 @@ _collect_mail_status() {
         echo "=== SMTP Ports ==="
         ss -tlnp 2>/dev/null | grep -E ':25|:465|:587' || echo "No SMTP ports listening locally"
 
-    } > "$mail_dir/mail-status.txt"
+    } | _support_scrub_stream > "$mail_dir/mail-status.txt"
     _support_log OK "Mail system status"
 }
 
@@ -1404,7 +1571,7 @@ _collect_module_status() {
             echo "# Collected: $(date -Iseconds)"
             echo ""
             nftban ddos status 2>&1 || echo "Command failed"
-        } > "$mod_dir/ddos.txt"
+        } | _support_scrub_stream > "$mod_dir/ddos.txt"
 
         # Portscan module
         {
@@ -1412,7 +1579,7 @@ _collect_module_status() {
             echo "# Collected: $(date -Iseconds)"
             echo ""
             nftban portscan status 2>&1 || echo "Command failed"
-        } > "$mod_dir/portscan.txt"
+        } | _support_scrub_stream > "$mod_dir/portscan.txt"
 
         # GeoBan module
         {
@@ -1420,7 +1587,7 @@ _collect_module_status() {
             echo "# Collected: $(date -Iseconds)"
             echo ""
             nftban geoban status 2>&1 || echo "Command failed"
-        } > "$mod_dir/geoban.txt"
+        } | _support_scrub_stream > "$mod_dir/geoban.txt"
 
         # Feeds module
         {
@@ -1428,7 +1595,7 @@ _collect_module_status() {
             echo "# Collected: $(date -Iseconds)"
             echo ""
             nftban feeds status 2>&1 || echo "Command failed"
-        } > "$mod_dir/feeds.txt"
+        } | _support_scrub_stream > "$mod_dir/feeds.txt"
 
         # RBL module
         {
@@ -1444,7 +1611,7 @@ _collect_module_status() {
                     [[ -f "$f" ]] && echo "$(basename "$f"): $(cat "$f" 2>/dev/null | head -5)" || true
                 done
             fi
-        } > "$mod_dir/rbl.txt"
+        } | _support_scrub_stream > "$mod_dir/rbl.txt"
 
         # Login monitor
         {
@@ -1452,11 +1619,12 @@ _collect_module_status() {
             echo "# Collected: $(date -Iseconds)"
             echo ""
             nftban login status 2>&1 || echo "Command failed"
-        } > "$mod_dir/login.txt"
+        } | _support_scrub_stream > "$mod_dir/login.txt"
 
         # HTTP Exploit Scanner (BotScan) — v1.219.0: BotScan can ban via blacklist_manual_*,
         # so its config/timer/runstate/pattern-inventory must be in the bundle for forensics.
-        # Read-only, cheap surfaces only (no access-log content scan). Redaction applies to configs below.
+        # Read-only, cheap surfaces only (no access-log content scan). v1.241 P1: the whole section
+        # (status, config, runstate.json, override.local) goes through the shared redactor.
         {
             echo "# HTTP Exploit Scanner (BotScan) Status"
             echo "# Collected: $(date -Iseconds)"
@@ -1491,7 +1659,7 @@ _collect_module_status() {
                 echo "    ${_spf##*/}"; _sn=$((_sn + 1))
             done
             [[ "$_sn" -gt 0 ]] || echo "    (none)"
-        } > "$mod_dir/botscan.txt"
+        } | _support_scrub_stream > "$mod_dir/botscan.txt"
 
         _support_log OK "Module status (7 modules incl. BotScan)"
     else
@@ -1573,7 +1741,7 @@ _collect_cron_jobs() {
         echo "=== Systemd Timers ==="
         systemctl list-timers 'nftban*' --no-pager 2>&1 || echo "No timers or systemctl not available"
 
-    } > "$bundle_dir/cron-jobs.txt"
+    } | _support_scrub_stream > "$bundle_dir/cron-jobs.txt"
     _support_log OK "Cron jobs and timers"
 }
 
@@ -1596,7 +1764,7 @@ _collect_recent_errors() {
             grep -h -i -E '(error|fail|critical|warn)' ${NFTBAN_LOG_DIR}/*.log 2>/dev/null | tail -50 || echo "No errors in log files"
         fi
 
-    } > "$bundle_dir/recent-errors.txt"
+    } | _support_scrub_stream > "$bundle_dir/recent-errors.txt"
     _support_log OK "Recent errors"
 }
 
@@ -2174,7 +2342,7 @@ _collect_suricata_status() {
         else
             echo "nftban not in PATH"
         fi
-    } > "$mod_dir/suricata.txt"
+    } | _support_scrub_stream > "$mod_dir/suricata.txt"
     _support_log OK "Suricata module status"
 }
 
@@ -2186,18 +2354,61 @@ _cmd_support_bundle() {
     local include_network="${1:-false}"
     local email_recipient="${2:-}"
 
+    # v1.241 P1 (owner Q2): private staging -> checked redaction -> atomic publication.
+    # No archive of any name is published when any redaction step fails.
+    local t0="${EPOCHREALTIME:-$(date +%s.%N)}"
+    local _old_umask _had_errexit=0 _old_tmpdir="${TMPDIR-}" _had_tmpdir="${TMPDIR+x}" _old_traps
+    _old_umask=$(umask)
+    [[ $- == *e* ]] && _had_errexit=1
+    _old_traps=$(trap -p INT TERM HUP)
+    umask 077
+    # Collectors keep going on an individual failure; the ledger, not errexit, decides.
+    set +e
+
     _support_banner
     echo ""
 
     # Check root (optional - collection works in user mode too)
     _check_root || true
 
-    # Create temporary bundle directory
     local timestamp
     timestamp=$(date '+%Y%m%d-%H%M%S')
     local bundle_name="nftban-support-$timestamp"
-    local bundle_dir
-    bundle_dir=$(mktemp -d "/tmp/${bundle_name}.XXXXXX")
+
+    _support_bundle_restore() {
+        umask "$_old_umask"
+        if [[ -n "$_had_tmpdir" ]]; then export TMPDIR="$_old_tmpdir"; else unset TMPDIR; fi
+        trap - INT TERM HUP
+        [[ -n "$_old_traps" ]] && eval "$_old_traps"
+        [[ $_had_errexit -eq 1 ]] && set -e
+        unset _SUPPORT_LEDGER _SUPPORT_BUNDLE_DIR _SUPPORT_STAGE
+        return 0
+    }
+
+    # The output dir must exist: the staging lives INSIDE it (same filesystem, so the
+    # final rename is atomic). Nothing is created when it is unusable.
+    if [[ ! -d "$SUPPORT_OUTPUT_DIR" || ! -w "$SUPPORT_OUTPUT_DIR" ]]; then
+        _support_failed_block "Output directory unusable" "$t0"
+        _support_bundle_restore
+        return 1
+    fi
+    _SUPPORT_STAGE=$(mktemp -d "$SUPPORT_OUTPUT_DIR/.${bundle_name}.XXXXXX" 2>/dev/null) || _SUPPORT_STAGE=""
+    if [[ -z "$_SUPPORT_STAGE" ]] || ! mkdir -m 0700 -- "$_SUPPORT_STAGE/$bundle_name" "$_SUPPORT_STAGE/.tmp" 2>/dev/null; then
+        [[ -n "$_SUPPORT_STAGE" ]] && rm -rf -- "$_SUPPORT_STAGE"
+        _support_failed_block "Output directory unusable" "$t0"
+        _support_bundle_restore
+        return 1
+    fi
+    # Removes exactly the staging dir (a variable, never a glob). SIGKILL cannot be
+    # trapped: the leftover is then a 0700 dot-dir under the output dir.
+    trap 'rm -rf -- "$_SUPPORT_STAGE"; exit 130' INT
+    trap 'rm -rf -- "$_SUPPORT_STAGE"; exit 143' TERM
+    trap 'rm -rf -- "$_SUPPORT_STAGE"; exit 129' HUP
+    local bundle_dir="$_SUPPORT_STAGE/$bundle_name"
+    _SUPPORT_LEDGER="$_SUPPORT_STAGE/.redaction-failures"
+    _SUPPORT_BUNDLE_DIR="$bundle_dir"
+    # Lib temp files and every child's mktemp land inside the private staging.
+    export TMPDIR="$_SUPPORT_STAGE/.tmp"
 
     echo "  Collecting diagnostic information..."
     echo ""
@@ -2264,126 +2475,123 @@ _cmd_support_bundle() {
             echo "  - ${f#$bundle_dir/}"
         done
         echo ""
-        echo "IMPORTANT: This bundle may contain sensitive information."
-        echo "Review contents before sharing publicly."
+        echo "IMPORTANT: Credential values are redacted. IP addresses and host names are kept by design."
+        echo "Share this bundle privately only; never attach it to a public issue."
     } > "$bundle_dir/MANIFEST.txt"
 
-    # Create tarball
     # v1.229.12: incident evidence + manifest, collected LAST so the manifest
     # reflects everything above it.
     _support_collect_incident_evidence "$bundle_dir"
         _support_write_lifecycle_timelines "$bundle_dir"
+    # v1.241 P1: backstop sweep over every collected file, then the census.
+    _support_redact_tree "$bundle_dir" || true   # a failure is recorded in the ledger
     _support_write_manifest "$bundle_dir"
 
     local output_file="$SUPPORT_OUTPUT_DIR/${bundle_name}.tar.gz"
-    if tar -czf "$output_file" -C "$(dirname "$bundle_dir")" "$(basename "$bundle_dir")" 2>/dev/null; then
-        # Cleanup temp directory
-        rm -rf "$bundle_dir"
+    local frc=0
+    _support_finalize "$_SUPPORT_STAGE" "$bundle_name" "$SUPPORT_OUTPUT_DIR" "$t0" || frc=$?
+    if [[ $frc -ne 0 ]]; then
+        # rc 3 = redaction failed, rc 1 = archive not written. Nothing was published and
+        # the --email branch is never entered.
+        _support_bundle_restore
+        return "$frc"
+    fi
 
-        local size
-        size=$(du -h "$output_file" | cut -f1)
+    local size
+    size=$(du -h "$output_file" | cut -f1)
 
-        echo ""
+    echo ""
+    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+    _support_log OK "Support bundle created"
+    echo ""
+    echo "  File: $output_file"
+    echo "  Size: $size"
+    echo ""
+
+    # Notification email if requested (v1.241 P1, owner Q1: the archive is NOT attached;
+    # nftban_mail_send has no attachment support).
+    if [[ -n "$email_recipient" ]]; then
         echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-        _support_log OK "Support bundle created"
-        echo ""
-        echo "  File: $output_file"
-        echo "  Size: $size"
+        echo "  Sending a notification email (the archive is NOT attached)..."
         echo ""
 
-        # Email support bundle if requested
-        if [[ -n "$email_recipient" ]]; then
-            echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-            echo "  Sending bundle via email..."
-            echo ""
+        # Load mail module if available
+        local mail_lib="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_mail.sh"
+        if [[ -f "$mail_lib" ]]; then
+            # shellcheck source=/dev/null
+            source "$mail_lib" 2>/dev/null || true
+        fi
 
-            # Load mail module if available
-            local mail_lib="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_mail.sh"
-            if [[ -f "$mail_lib" ]]; then
-                # shellcheck source=/dev/null
-                source "$mail_lib" 2>/dev/null || true
-            fi
-
-            # Prepare email body
-            local hostname_val
-            hostname_val="$(hostname -f 2>/dev/null || hostname)"
-            local email_body
-            email_body=$(cat <<EOF
+        # Prepare email body
+        local hostname_val
+        hostname_val="$(hostname -f 2>/dev/null || hostname)"
+        local email_body gen_ts
+        gen_ts="$(date -Iseconds)"
+        email_body=$(cat <<EOF
 NFTBan Support Bundle
 
 Server: $hostname_val
 Bundle: $bundle_name
 Size: $size
-Generated: $(date -Iseconds)
+Generated: $gen_ts
 
-This diagnostic bundle was generated by 'nftban support --email'.
+This notification was generated by 'nftban support --email'.
 
 Contents include:
 - System and version information
-- Configuration files (secrets redacted)
+- Configuration files (credential values redacted)
 - Health check results
 - Module status (DDoS, portscan, geoban, feeds, RBL, login)
 - Recent logs and errors
 - nftables ruleset
 - Service/timer status
 
-IMPORTANT: Review the attached bundle before forwarding.
-It may contain sensitive infrastructure information.
+The archive is NOT attached to this message.
+It stays on $hostname_val at: $output_file
+It contains IP addresses and host names by design. Share it privately only.
 
 ---
 NFTBan v${NFTBAN_VERSION:-unknown}
 https://nftban.com
 EOF
 )
-            # Try to send via nftban_mail_send with attachment
-            if declare -f nftban_mail_send &>/dev/null; then
-                # nftban_mail_send supports attachments
-                if nftban_mail_send "$email_body" "$email_recipient" "$output_file" 2>/dev/null; then
-                    _support_log OK "Bundle sent to: $email_recipient"
-                else
-                    _support_log WARN "Email failed - bundle saved locally"
-                    echo ""
-                    echo "  Transfer manually using:"
-                    echo "    scp $output_file user@remote:/path/"
-                    echo "    # or"
-                    echo "    cat $output_file | base64 > bundle.b64"
-                fi
+        # Notification only: nftban_mail_send has no attachment support (FEAT-SUPPORT-EMAIL-REAL-ATTACHMENT-DELIVERY).
+        if declare -f nftban_mail_send &>/dev/null; then
+            if nftban_mail_send "$email_body" "$email_recipient" 2>/dev/null; then
+                _support_log OK "Notification sent to $email_recipient. The archive is NOT attached; it stays on this server: $output_file"
             else
-                # A1 central-comms: no direct mutt/mail side channel. If the central mail
-                # authority is unavailable, the bundle is saved locally and the operator is
-                # shown a manual transfer path.
-                _support_log WARN "Central mail authority unavailable - bundle saved locally (no direct fallback)"
+                _support_log WARN "Notification email failed. Nothing was sent; the archive stays on this server: $output_file"
                 echo ""
-                echo "  Transfer manually using:"
-                echo "    scp $output_file user@remote:/path/"
+                echo "  Copy it privately, for example:"
+                echo "    scp $output_file you@your-workstation:"
             fi
+        else
+            # A1 central-comms: no direct mutt/mail side channel.
+            _support_log WARN "Central mail authority unavailable (no direct fallback). Nothing was sent; the archive stays on this server: $output_file"
             echo ""
+            echo "  Copy it privately, for example:"
+            echo "    scp $output_file you@your-workstation:"
         fi
-
-        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
         echo ""
-        echo "$(if [[ -z "${email_recipient:-}" ]]; then cat <<'NOMAIL'
-  Sending this to support:
-    This bundle was NOT emailed — no address was given, which is fine.
-      - to have NFTBan send it:  nftban support --email you@example.com
-      - to send it yourself:     attach the .tar.gz path printed above
-    If your server cannot send mail (no MTA, relay blocked, or policy), use the
-    second option. Nothing here requires the server to send anything.
-
-NOMAIL
-fi)
-  Next steps:"
-        echo "    1. Review the bundle for sensitive data"
-        echo "    2. Attach to your GitHub issue or support request"
-        echo "    3. Include: what you expected vs what happened"
-        echo ""
-
-        return 0
-    else
-        _support_log ERROR "Failed to create tarball"
-        rm -rf "$bundle_dir"
-        return 1
     fi
+
+    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+    echo ""
+    echo "  Sharing this archive:"
+    echo "    NFTBan does not upload or attach it. It stays on this server."
+    echo "    Copy it privately (for example scp to your own machine) and give it"
+    echo "    only to the person handling your support case, through a private channel."
+    echo "    Do not attach it to a public issue tracker, forum post or chat: it contains"
+    echo "    IP addresses, host names and log lines from this server by design."
+    echo ""
+    echo "  Next steps:"
+    echo "    1. Check the files you plan to share (MANIFEST.txt lists them)"
+    echo "    2. Share the archive privately, not as a public attachment (see above)"
+    echo "    3. Describe what you expected and what happened"
+    echo ""
+
+    _support_bundle_restore
+    return 0
 }
 
 _cmd_support_quick() {
@@ -2421,11 +2629,17 @@ _cmd_support_quick() {
     fi
     echo ""
 
+    # v1.241 P1 (N-11): the journal lines go through the shared redactor. On a redaction
+    # failure this section prints only the marker, the other sections still print, and
+    # the command returns 3.
+    local qrc=0
     echo "=== Recent Errors ==="
     if command -v journalctl &>/dev/null; then
-        journalctl -u nftban -p err --since "1 hour ago" --no-pager -n 10 2>/dev/null || echo "No recent errors"
+        { journalctl -u nftban -p err --since "1 hour ago" --no-pager -n 10 2>/dev/null || echo "No recent errors"; } \
+            | _support_scrub_stream || qrc=3
     fi
     echo ""
+    return "$qrc"
 }
 
 _cmd_support_help() {
@@ -2441,8 +2655,8 @@ OPTIONS:
   --quick        Quick diagnostics to terminal (no file)
   --network      Include network info (ip addr, routes, ports)
   --output DIR   Output directory (default: /tmp)
-  --email ADDR   Send bundle via email to specified address
-  --email        Send bundle to default NFTBAN_MAIL_RECIPIENT
+  --email ADDR   Send a notification email to ADDR (the archive is NOT attached)
+  --email        Same, to NFTBAN_MAIL_RECIPIENT
   --help         Show this help
 
 OUTPUT:
@@ -2485,29 +2699,37 @@ OUTPUT:
     - MANIFEST.txt        Bundle inventory
 
 SECURITY:
-  - Secrets (API keys, tokens, passwords) are automatically redacted
-  - Review bundle before sharing publicly
+  - Credential values (API keys, tokens, passwords, licence keys) are redacted;
+    if redaction fails, no archive is created (exit code 3)
+  - IP addresses and host names are kept: share the bundle privately only
   - Network info excluded by default (may reveal infrastructure)
+  - The archive is written with mode 0600
 
 EXAMPLES:
   nftban support                       # Create full support bundle
   nftban support --quick               # Quick terminal diagnostics
   nftban support --network             # Include network information
   nftban support --output /home        # Save to different directory
-  nftban support --email admin@x.com   # Create bundle and email it
-  nftban support --email               # Email to default recipient
+  nftban support --email admin@x.com   # Create bundle and send a notification (no attachment)
+  nftban support --email               # Same, to the default recipient
 
 WHEN REPORTING ISSUES:
   1. Run: nftban support
-  2. Review the bundle for sensitive data
-  3. Transfer/email the bundle:
-     - Use --email to send directly
-     - Or: scp /tmp/nftban-support-*.tar.gz user@remote:/path/
+  2. Check the files you plan to share (MANIFEST.txt lists them)
+  3. Share the bundle privately:
+     - scp /tmp/nftban-support-<timestamp>.tar.gz you@your-workstation:
+     - --email sends a notification only; it does not attach the archive
   4. Include with your report:
      - What you expected to happen
      - What actually happened
      - Exact commands run
      - Is the issue persistent or intermittent?
+
+EXIT CODES:
+  0   Bundle created (or --quick / --help completed)
+  1   Usage error, or the archive could not be written (nothing was written)
+  3   Sensitive-data redaction failed: no archive, no email (--quick: the
+      affected section shows a marker instead of content)
 
 EOF
 }

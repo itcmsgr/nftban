@@ -168,7 +168,7 @@ EXAMPLES:
   # List RBL providers
   nftban rbl list
 
-  # Enable daily checks
+  # Enable checks (nftban-rbl-check.timer: 02:00 and 14:00 daily)
   nftban rbl enable
 
   # Purge cache
