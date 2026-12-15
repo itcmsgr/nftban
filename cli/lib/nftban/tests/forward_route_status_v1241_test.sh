@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-15"
-# meta:description="v1.241 S3, the parts that do not depend on the rule tag (20_ FINAL §5/§6). Drives the REAL lib/nftban_forward.sh and core/nftban_health_checks_security.sh with stub ip / nft / docker and a fixture store. P1-P9 prefix containment (_nftban_fwd_within): IPv4 inside/outside/wider/unreadable, IPv6 exact to the bit on a non-nibble prefix (/62), compressed and upper-case forms, unreadable. S1-S7 status: a route row source inside its in-interface -> 'source inside'; a recreated subnet -> MISMATCH naming both; interface missing -> MISSING; ip -o addr fails -> UNKNOWN, never inside; IPv6 row with a link-scope address left out; rows with in any / src any / out host -> no section; a foreign forward chain with policy drop -> one fact line naming table and chain, policy accept -> none. T1-T6 Rule/Label | Policy | State (owner 2026-12-15): ACTIVE (tag in the kernel, interfaces present; id + label shown), STORED ONLY (host row), NOT APPLIED (rebuild pending), IN KERNEL ONLY (tagged rule without a stored row), INTERFACE MISSING (even with the rule loaded; a new bridge is never named or given the authorization), UNKNOWN when the chain cannot be read. K1-K4 per-row counters from nft -j keyed by the id: own counter shown, 0 shown as 0, nft -j failure and unparseable JSON -> counters UNKNOWN, never 0 (NOT_EXECUTED without jq). L2 lines name the row by id (expected ids computed independently). H1-H6 health forward_route_subnet: OK / WARNING (MISMATCH, MISSING) / UNKNOWN (ip fails), read-only (store byte-identical), called by nftban_health_check_all, rendered with a label. C1 (C3 wording) no container/project/compose/service word in the route lines. Negative control: on a reference tree without S3 (FWD_REF_ROOT), S2 fails. In-memory/hermetic, documentation-range addresses only, no traffic/firewall change."
+# meta:description="v1.241 S3, the parts that do not depend on the rule tag (20_ FINAL §5/§6). Drives the REAL lib/nftban_forward.sh and core/nftban_health_checks_security.sh with stub ip / nft / docker and a fixture store. P1-P9 prefix containment (_nftban_fwd_within): IPv4 inside/outside/wider/unreadable, IPv6 exact to the bit on a non-nibble prefix (/62), compressed and upper-case forms, unreadable. S1-S7 status: a route row source inside its in-interface -> 'source inside'; a recreated subnet -> MISMATCH naming both; interface missing -> MISSING; ip -o addr fails -> UNKNOWN, never inside; IPv6 row with a link-scope address left out; rows with in any / src any / out host -> no section; a foreign forward chain with policy drop -> one fact line naming table and chain, policy accept -> none. T1-T6 Rule/Label | Policy | State (owner 2026-12-15): ACTIVE (tag in the kernel, interfaces present; id + label shown), STORED ONLY (host accept row without a host zone), NOT APPLIED (rebuild pending), IN KERNEL ONLY (tagged rule without a stored row), INTERFACE MISSING (even with the rule loaded; a new bridge is never named or given the authorization), UNKNOWN when the chain cannot be read. T7/T8 (S4): a host row whose rule is in chain fwd_hostzone -> ACTIVE and the host zone is listed with the whitelist precedence; no fwd_hostzone chain (pre-S4 ruleset) -> NOT APPLIED, not UNKNOWN. K1-K4 per-row counters from nft -j keyed by the id: own counter shown, 0 shown as 0, nft -j failure and unparseable JSON -> counters UNKNOWN, never 0 (NOT_EXECUTED without jq). L2 lines name the row by id (expected ids computed independently). H1-H6 health forward_route_subnet: OK / WARNING (MISMATCH, MISSING) / UNKNOWN (ip fails), read-only (store byte-identical), called by nftban_health_check_all, rendered with a label. C1 (C3 wording) no container/project/compose/service word in the route lines. Negative control: on a reference tree without S3 (FWD_REF_ROOT), S2 fails. In-memory/hermetic, documentation-range addresses only, no traffic/firewall change."
 # meta:input="cli/lib/nftban/lib/nftban_forward.sh"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,mktemp,sha256sum,grep"
@@ -54,6 +54,15 @@ exit 1
 EOF
 cat > "$SB/bin/nft" <<'EOF'
 #!/usr/bin/env bash
+# v1.241 S4: chain fwd_hostzone is read from hz_<family> / hzjson_<family>; absent = no such chain.
+if [[ "$1 $2 $3 ${6:-}" == "-j list chain fwd_hostzone" ]]; then
+    [[ -f "$FIX/hzjson_$4" ]] && { cat "$FIX/hzjson_$4"; exit 0; }
+    echo "Error: No such file or directory" >&2; exit 1
+fi
+if [[ "$1 $2 $3 ${6:-}" == "-a list chain fwd_hostzone" ]]; then
+    [[ -f "$FIX/hz_$4" ]] && { cat "$FIX/hz_$4"; exit 0; }
+    echo "Error: No such file or directory" >&2; exit 1
+fi
 if [[ "$1 $2 $3" == "-j list chain" ]]; then
     [[ -f "$FIX/json_$4" ]] && { cat "$FIX/json_$4"; exit 0; }
     echo "Error: Operation not permitted" >&2; exit 1
@@ -216,8 +225,8 @@ kchain "$d/chain_ip" "nftban:fwd:route:$I4:web" "nftban:fwd:route:$GONE:old.rule
 r="$(states "$(status "$REPO" "$d")")"
 [[ "$r" == *"  $I4 (web) | IPv4 br-app0 198.51.100.0/24 -> wan0 any tcp 443 accept | ACTIVE"* ]] \
     && ok "T1 a stored row whose tagged rule is in the kernel and whose interfaces exist -> ACTIVE (id + label shown)" || no "T1" "$(tr '\n' '|' <<<"$r")"
-[[ "$r" == *" | IPv4 br-app0 any -> host any tcp 22 accept | STORED ONLY (out-interface host is not applied by this version)"* ]] \
-    && ok "T2 out-interface host row -> STORED ONLY" || no "T2" "$(tr '\n' '|' <<<"$r")"
+[[ "$r" == *" | IPv4 br-app0 any -> host any tcp 22 accept | STORED ONLY (no host zone on br-app0: nftban firewall forward allow hostzone br-app0 --confirm)"* ]] \
+    && ok "T2 host accept row on an interface without a host zone -> STORED ONLY + the zone command" || no "T2" "$(tr '\n' '|' <<<"$r")"
 [[ "$r" == *" | IPv6 br-app0 2001:db8:0:1::/64 -> wan0 any tcp 443 accept | NOT APPLIED (rebuild pending: nftban firewall rebuild --confirm)"* ]] \
     && ok "T3 stored row with no kernel rule (no ip6 chain) -> NOT APPLIED + the rebuild command" || no "T3" "$(tr '\n' '|' <<<"$r")"
 [[ "$r" == *"  $GONE (old.rule) | (no stored row) | IN KERNEL ONLY (removed from the store; rebuild pending)"* ]] \
@@ -229,8 +238,23 @@ r="$(states "$(status "$REPO" "$d")")"
     && ok "T5 in-interface gone (a new bridge exists) -> INTERFACE MISSING even with the rule loaded; nothing names or moves to the new bridge" || no "T5" "$(tr '\n' '|' <<<"$r")"
 d="$(mkfix t6 "$UPL"$'\n'"$RL" "$LINKS" "")"; : > "$d/chain.fail"
 r="$(states "$(status "$REPO" "$d")")"
-[[ "$r" == *"| UNKNOWN (the IPv4 forward chain could not be read)"* && "$r" != *ACTIVE* && "$r" != *"NOT APPLIED"* ]] \
+[[ "$r" == *"| UNKNOWN (the IPv4 nftban chains could not be read)"* && "$r" != *ACTIVE* && "$r" != *"NOT APPLIED"* ]] \
     && ok "T6 forward chain unreadable -> UNKNOWN, never ACTIVE or NOT APPLIED" || no "T6" "$(tr '\n' '|' <<<"$r")"
+
+# --- T7/T8 (S4): a host row in chain fwd_hostzone -> ACTIVE with its counter; zone listed -----
+ZH="hostzone|br-app0|lab|$D8"; RZH="route|4|br-app0|any|host|any|tcp|22|accept|lab|$D8"; IZH=$(rid 'route|4|br-app0|any|host|any|tcp|22')
+d="$(mkfix t7 "$UPL"$'\n'"$ZH"$'\n'"$RZH" "$LINKS" "")"
+kchain "$d/chain_ip"
+printf 'table ip nftban {\n\tchain fwd_hostzone { # handle 30\n\t\tiifname "br-app0" tcp dport 22 counter packets 3 bytes 180 accept comment "nftban:fwd:route:%s" # handle 31\n\t}\n}\n' "$IZH" > "$d/hz_ip"
+r="$(status "$REPO" "$d")"
+[[ "$(states "$r")" == *"  $IZH | IPv4 br-app0 any -> host any tcp 22 accept | ACTIVE"* && "$r" == *"Host zones (traffic from these interfaces to this host: host rows only, the rest dropped):"*"  br-app0"* \
+   && "$r" == *"whitelisted source is accepted before the zone"* ]] \
+    && ok "T7 host row whose rule is in fwd_hostzone -> ACTIVE; status lists the host zone and the whitelist precedence" || no "T7" "$(tr '\n' '|' <<<"$r")"
+d="$(mkfix t8 "$UPL"$'\n'"$ZH"$'\n'"$RZH" "$LINKS" "")"
+kchain "$d/chain_ip"
+r="$(states "$(status "$REPO" "$d")")"
+[[ "$r" == *"  $IZH | IPv4 br-app0 any -> host any tcp 22 accept | NOT APPLIED (rebuild pending: nftban firewall rebuild --confirm)"* ]] \
+    && ok "T8 zone stored, no fwd_hostzone chain in the kernel (pre-S4 ruleset) -> NOT APPLIED, not UNKNOWN" || no "T8" "$(tr '\n' '|' <<<"$r")"
 
 # --- K: per-row counters (nft -j, keyed by the rule id) ------------------------------------
 jrule(){ # <comment> <packets> <bytes>

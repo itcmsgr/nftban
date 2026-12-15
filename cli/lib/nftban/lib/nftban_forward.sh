@@ -92,6 +92,9 @@ _nftban_fwd_route_check() {
     if [[ "$out" == host && "$dst" != any ]]; then
         echo "refused: with out-interface host the destination must be any (this host's addresses change; the interface selects the traffic)"; return 1
     fi
+    if [[ "$out" == host && "$in" == any ]]; then
+        echo "refused: out-interface host needs a named in-interface (--in any would be a host-wide input rule; management access is not changed here)"; return 1
+    fi
     if [[ "$ports" != any && "$proto" != tcp && "$proto" != udp ]]; then
         echo "refused: ports need protocol tcp or udp"; return 1
     fi
@@ -190,6 +193,11 @@ nftban_forward_valid_record() {
             [[ "${f[3]}" == 4 || "${f[3]}" == 6 ]] || { echo "family must be 4 or 6"; return 1; }
             _nftban_fwd_valid_source "${f[3]}" "${f[4]}" || { echo "invalid IPv${f[3]} source '${f[4]}'"; return 1; } ;;
         route) _nftban_fwd_route_check "${f[@]}" || return 1 ;;
+        hostzone)
+            [[ ${#f[@]} -ge 2 ]] || { echo "missing interface"; return 1; }
+            [[ ${#f[@]} -le 4 ]] || { echo "hostzone has too many fields"; return 1; }
+            [[ "${f[1]}" != any && "${f[1]}" != host ]] && _nftban_fwd_valid_ifname "${f[1]}" \
+                || { echo "invalid interface name '${f[1]}'"; return 1; } ;;
         *) echo "unknown record type '${kind}'"; return 1 ;;
     esac
     return 0
@@ -248,7 +256,7 @@ _nftban_fwd_route_rule() {
     pf=ip; [[ "$fam" == 6 ]] && pf=ip6
     [[ "$in" == any ]]  || r+="iifname \"$in\" "
     [[ "$src" == any ]] || r+="$pf saddr $src "
-    [[ "$out" == any ]] || r+="oifname \"$out\" "
+    [[ "$out" == any || "$out" == host ]] || r+="oifname \"$out\" "
     [[ "$dst" == any ]] || r+="$pf daddr $dst "
     case "$proto" in
         tcp|udp)
@@ -264,19 +272,33 @@ _nftban_fwd_route_rule() {
 # there is a problem, rc 1 when there is none. The reader skips an invalid line, and a skipped
 # DROP row would widen what is forwarded without anyone deciding it (owner N1: never silently
 # widen). So an invalid route line, or more rows than the cap, refuses the whole render.
+#   v1.241 S4: an invalid hostzone line refuses too (a skipped zone would leave the host open to
+#   that interface), and so does a host row or a host zone on a declared uplink (a host-wide
+#   input change with lockout risk: refused, 32_ C-5).
 _nftban_fwd_route_store_problem() {
     local store line t n=0 why c4=0 c6=0
-    local -a f=()
+    local -a f=() ups=()
     store="$(nftban_forward_store_path)"
     [[ -r "$store" ]] || return 1
     while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ "$line" == uplink\|* ]] || continue
+        IFS='|' read -r -a f <<<"$line"; ups+=("${f[1]:-}")
+    done < "$store"
+    while IFS= read -r line || [[ -n "$line" ]]; do
         n=$((n + 1))
         t="${line#"${line%%[![:space:]]*}"}"
-        [[ "$t" == route\|* ]] || continue
+        [[ "$t" == route\|* || "$t" == hostzone\|* ]] || continue
         if ! why=$(nftban_forward_valid_record "$line"); then
-            echo "$store:$n: invalid route row ($why)"; return 0
+            echo "$store:$n: invalid ${t%%|*} row ($why)"; return 0
         fi
         IFS='|' read -r -a f <<<"$line"
+        if [[ "$t" == hostzone\|* ]]; then
+            _nftban_fwd_member "${f[1]}" "${ups[@]}" && { echo "$store:$n: host zone on the uplink ${f[1]} (refused: a host-wide input change)"; return 0; }
+            continue
+        fi
+        if [[ "${f[4]}" == host ]] && _nftban_fwd_member "${f[2]}" "${ups[@]}"; then
+            echo "$store:$n: host row on the uplink ${f[2]} (refused: a host-wide input change)"; return 0
+        fi
         if [[ "${f[1]}" == 4 ]]; then c4=$((c4 + 1)); else c6=$((c6 + 1)); fi
     done < "$store"
     if (( c4 > NFTBAN_FWD_ROUTE_CAP || c6 > NFTBAN_FWD_ROUTE_CAP )); then
@@ -294,15 +316,19 @@ _nftban_fwd_route_store_problem() {
 #   v1.241 S2 (20_ FINAL §3.2, owner N1 GO): a route row with a forward out-interface becomes
 #   one shape A rule. Drop rows come before accept rows, and both come before the legacy
 #   egress/publish accepts, so an explicit drop narrows a legacy allow for its tuple.
-#   Rows with out-interface `host` are the INPUT projection (S4) and are not rendered here.
+#   v1.241 S4: rows with out-interface `host` are the INPUT projection: FWD_HZ_DROP4/ACCEPT4/
+#   DROP6/ACCEPT6 go into chain fwd_hostzone; FWD_EL_HOSTZONE4/6 = the host-zone interfaces
+#   (final drop), FWD_EL_HOSTROW4/6 = the interfaces whose traffic to the host enters that chain
+#   (a zone, or a host drop row). Their interfaces are anti-spoof interfaces too.
 #   fwd_antispoof_ifaces = the egress interfaces (as before S2) plus the route in-interfaces
 #   of that family that are not declared uplinks: a reverse-path check on a WAN with
 #   asymmetric routing would drop legitimate traffic.
-# shellcheck disable=SC2034  # the FWD_EL_*/FWD_RT_* assignments ARE the output (read by the caller's render)
+# shellcheck disable=SC2034  # the FWD_EL_*/FWD_RT_*/FWD_HZ_* assignments ARE the output (read by the caller's render)
 nftban_forward_render_elements() {
     local recs rc=0 kind a b c d src line why rule q tag id key
     local -A seen=()
     local -a eg=() up=() t4=() u4=() t6=() u6=() f=() rd4=() ra4=() rd6=() ra6=() rin4=() rin6=() as4=() as6=()
+    local -a hz=() hj4=() hj6=() hd4=() ha4=() hd6=() ha6=()
     recs=$(nftban_forward_records) || rc=$?
     [[ $rc -eq 2 ]] && return 2
     if why=$(_nftban_fwd_route_store_problem); then
@@ -310,6 +336,12 @@ nftban_forward_render_elements() {
         return 3
     fi
     _nftban_fwd_ids_prime "$recs" || true
+    while IFS= read -r line; do
+        [[ "$line" == hostzone\|* ]] || continue
+        IFS='|' read -r -a f <<<"$line"
+        _nftban_fwd_member "\"${f[1]}\"" "${hz[@]}" || hz+=("\"${f[1]}\"")
+    done <<<"$recs"
+    hj4=("${hz[@]}"); hj6=("${hz[@]}")
     while IFS= read -r line; do
         [[ -n "$line" ]] || continue
         IFS='|' read -r -a f <<<"$line"
@@ -333,8 +365,22 @@ nftban_forward_render_elements() {
                     return 3
                 fi
                 seen[$id]="$key"
-                [[ "${f[4]}" == host ]] && continue
                 rule="$(_nftban_fwd_route_rule "$tag" "$line")"
+                if [[ "${f[4]}" == host ]]; then
+                    # v1.241 S4 (32_): the INPUT projection. A drop row always applies (it only
+                    # narrows); an accept row applies only on an interface with a host zone,
+                    # otherwise it is stored only (it would open nothing that is closed).
+                    q="\"${f[2]}\""
+                    if [[ "${f[8]}" == accept ]] && ! _nftban_fwd_member "$q" "${hz[@]}"; then continue; fi
+                    if [[ "${f[1]}" == 4 ]]; then
+                        if [[ "${f[8]}" == drop ]]; then hd4+=("$rule"); _nftban_fwd_member "$q" "${hj4[@]}" || hj4+=("$q"); else ha4+=("$rule"); fi
+                        rin4+=("$q")
+                    else
+                        if [[ "${f[8]}" == drop ]]; then hd6+=("$rule"); _nftban_fwd_member "$q" "${hj6[@]}" || hj6+=("$q"); else ha6+=("$rule"); fi
+                        rin6+=("$q")
+                    fi
+                    continue
+                fi
                 q="\"${f[2]}\""; [[ "${f[2]}" == any ]] && q=""
                 if [[ "${f[1]}" == 4 ]]; then
                     if [[ "${f[8]}" == drop ]]; then rd4+=("$rule"); else ra4+=("$rule"); fi
@@ -350,6 +396,7 @@ nftban_forward_render_elements() {
     # (Membership by an explicit loop: "${a[*]}" joins with the caller's IFS, which the CLI sets
     # to newline+tab, so a space-joined pattern would not see the members.)
     as4=("${eg[@]}"); as6=("${eg[@]}")
+    rin4+=("${hz[@]}"); rin6+=("${hz[@]}")
     for q in "${rin4[@]}"; do
         _nftban_fwd_member "$q" "${up[@]}" || _nftban_fwd_member "$q" "${as4[@]}" || as4+=("$q")
     done
@@ -362,6 +409,10 @@ nftban_forward_render_elements() {
     FWD_EL_ANTISPOOF4="$(_nftban_fwd_join "${as4[@]}")"; FWD_EL_ANTISPOOF6="$(_nftban_fwd_join "${as6[@]}")"
     FWD_RT_DROP4="$(_nftban_fwd_lines "${rd4[@]}")"; FWD_RT_ACCEPT4="$(_nftban_fwd_lines "${ra4[@]}")"
     FWD_RT_DROP6="$(_nftban_fwd_lines "${rd6[@]}")"; FWD_RT_ACCEPT6="$(_nftban_fwd_lines "${ra6[@]}")"
+    FWD_EL_HOSTZONE4="$(_nftban_fwd_join "${hz[@]}")"; FWD_EL_HOSTZONE6="$FWD_EL_HOSTZONE4"
+    FWD_EL_HOSTROW4="$(_nftban_fwd_join "${hj4[@]}")"; FWD_EL_HOSTROW6="$(_nftban_fwd_join "${hj6[@]}")"
+    FWD_HZ_DROP4="$(_nftban_fwd_lines "${hd4[@]}")"; FWD_HZ_ACCEPT4="$(_nftban_fwd_lines "${ha4[@]}")"
+    FWD_HZ_DROP6="$(_nftban_fwd_lines "${hd6[@]}")"; FWD_HZ_ACCEPT6="$(_nftban_fwd_lines "${ha6[@]}")"
     return 0
 }
 
@@ -673,15 +724,22 @@ _nftban_fwd_route_name() {
 # _nftban_fwd_route_counters <ip|ip6> : "<id>\t<packets>\t<bytes>" for each tagged route rule of
 # that family's nftban forward chain. Read from `nft -j` only (never from text). rc 1 when it
 # cannot be read (no jq, nft failed, JSON not parseable): the caller says counters UNKNOWN, never 0.
+#   v1.241 S4: host rows live in chain fwd_hostzone; it is read the same way. That chain absent
+#   (a ruleset from before S4) is not an error: it simply holds no host rows.
 _nftban_fwd_route_counters() {
-    local js out
+    local js out ch
     command -v jq >/dev/null 2>&1 || return 1
-    js=$(nft -j list chain "$1" nftban forward 2>/dev/null) || return 1
-    out=$(jq -r '.nftables[] | select(.rule) | .rule | select((.comment // "") | startswith("nftban:fwd:route:"))
-        | [(.comment | sub("^nftban:fwd:route:"; "") | split(":")[0]),
-           ([.expr[]? | select(.counter) | .counter.packets][0] // "?"),
-           ([.expr[]? | select(.counter) | .counter.bytes][0] // "?")] | @tsv' <<<"$js" 2>/dev/null) || return 1
-    [[ -z "$out" ]] || printf '%s\n' "$out"
+    for ch in forward fwd_hostzone; do
+        if ! js=$(nft -j list chain "$1" nftban "$ch" 2>&1); then
+            [[ "$ch" == fwd_hostzone && "$js" == *"No such file or directory"* ]] && continue
+            return 1
+        fi
+        out=$(jq -r '.nftables[] | select(.rule) | .rule | select((.comment // "") | startswith("nftban:fwd:route:"))
+            | [(.comment | sub("^nftban:fwd:route:"; "") | split(":")[0]),
+               ([.expr[]? | select(.counter) | .counter.packets][0] // "?"),
+               ([.expr[]? | select(.counter) | .counter.bytes][0] // "?")] | @tsv' <<<"$js" 2>/dev/null) || return 1
+        [[ -z "$out" ]] || printf '%s\n' "$out"
+    done
     return 0
 }
 
@@ -694,7 +752,7 @@ _nftban_fwd_route_counters() {
 #                      authorization is never moved to another interface (no name matching,
 #                      no engine lookup); a new interface needs its own row
 #   NOT APPLIED        stored, not in the kernel yet (rebuild pending)
-#   STORED ONLY        out-interface host: this version does not apply it
+#   STORED ONLY        a host accept row on an interface without a host zone (it opens nothing)
 #   UNKNOWN            the chain or the interface list could not be read
 # A row whose rule is in the kernel also shows its counter (packets, bytes since the last rebuild,
 # 0 shown as 0), keyed by the same id; "counters UNKNOWN" when they cannot be read.
@@ -724,8 +782,9 @@ _nftban_fwd_route_state() {
             [[ "$ifn" == any || "$ifn" == host ]] && continue
             _nftban_fwd_member "$ifn" "${la[@]}" || miss+="${miss:+, }$ifn"
         done
-        if [[ "${f[4]}" == host ]]; then st="STORED ONLY (out-interface host is not applied by this version)"
-        elif [[ "$k" == - ]]; then st="UNKNOWN (the IPv${f[1]} forward chain could not be read)"
+        if [[ "${f[4]}" == host && "${f[8]}" == accept && $'\n'"$recs"$'\n' != *$'\n'"hostzone|${f[2]}"[$'|\n']* ]]; then
+            st="STORED ONLY (no host zone on ${f[2]}: nftban firewall forward allow hostzone ${f[2]} --confirm)"
+        elif [[ "$k" == - ]]; then st="UNKNOWN (the IPv${f[1]} nftban chains could not be read)"
         elif [[ $lrc -ne 0 ]]; then st="UNKNOWN (interfaces could not be listed)"
         elif [[ -n "$miss" ]]; then st="INTERFACE MISSING ($miss): matches nothing; not transferred to another interface"
         elif [[ "$k" == *"comment \"nftban:fwd:route:$id\""* || "$k" == *"comment \"nftban:fwd:route:$id:"* ]]; then st="ACTIVE"
@@ -790,6 +849,71 @@ _nftban_fwd_route_subnet_check() {
     return 0
 }
 
+# _nftban_fwd_has_arg <flag> <args...> : rc 0 when the flag is one of the args.
+_nftban_fwd_has_arg() { local x="$1" a; shift; for a in "$@"; do [[ "$a" == "$x" ]] && return 0; done; return 1; }
+
+# _nftban_fwd_host_listeners : "<tcp|udp> <port> <local address>" per listening socket, read with
+# `ss -H -tuln` (no process names needed, so it works without root). rc 1 when ss cannot run:
+# the caller says UNKNOWN, never "nothing listens". Loopback-only listeners are left out
+# (they are not reachable from a bridge).
+_nftban_fwd_host_listeners() {
+    local out net la addr
+    out=$(ss -H -tuln 2>/dev/null) || return 1
+    while IFS=$' \t' read -r net _ _ _ la _; do
+        [[ -n "$la" && "$la" == *:* ]] || continue
+        addr="${la%:*}"; addr="${addr#[}"; addr="${addr%]}"; addr="${addr%%%*}"
+        [[ "$addr" == 127.* || "$addr" == ::1 ]] && continue
+        printf '%s %s %s\n' "${net%%[0-9]*}" "${la##*:}" "$addr"
+    done <<<"$out"
+    return 0
+}
+
+# _nftban_fwd_port_in <port> <ports> : rc 0 when the port is in a row's ports (any, N, N-M, list).
+_nftban_fwd_port_in() {
+    local p="$1" item
+    [[ "$2" == any ]] && return 0
+    local IFS=,
+    for item in $2; do
+        if [[ "$item" == *-* ]]; then (( p >= ${item%-*} && p <= ${item#*-} )) && return 0
+        elif [[ "$item" == "$p" ]]; then return 0; fi
+    done
+    return 1
+}
+
+# _nftban_fwd_hostzone_preview <if> <records> : 32_ §1 / 20_ §4 enable path. Lists the host's
+# listeners that would stop answering from <if> (no accept row for <if> covers them), then
+# says how to write the zone. Writes nothing.
+_nftban_fwd_hostzone_preview() {
+    local ifn="$1" recs="$2" ls line pr po ad cov n=0
+    local -a f=()
+    echo "Preview: host zone on $ifn (nothing written)."
+    echo "  With the zone ON, traffic from $ifn to this host's own addresses is accepted only by host"
+    echo "  rows for $ifn (--in $ifn --out host); everything else from $ifn to the host is dropped."
+    echo "  Established flows, ICMP errors and IPv6 neighbour discovery keep working; bans still apply;"
+    echo "  a whitelisted source is accepted before the zone (the whitelist is trusted everywhere)."
+    if ! ls=$(_nftban_fwd_host_listeners); then
+        echo "  Listeners: UNKNOWN (ss could not list sockets): check them before you confirm."
+    else
+        echo "  Host listeners that would STOP answering from $ifn:"
+        while read -r pr po ad; do
+            [[ -n "$po" ]] || continue
+            cov=0
+            while IFS= read -r line; do
+                [[ "$line" == route\|* ]] || continue
+                IFS='|' read -r -a f <<<"$line"
+                [[ "${f[2]}" == "$ifn" && "${f[4]}" == host && "${f[8]}" == accept ]] || continue
+                [[ "${f[6]}" == any || "${f[6]}" == "$pr" ]] || continue
+                _nftban_fwd_port_in "$po" "${f[7]}" && { cov=1; break; }
+            done <<<"$recs"
+            [[ $cov -eq 1 ]] && continue
+            printf '    %s %s (bound to %s)\n' "$pr" "$po" "$ad"; n=$((n + 1))
+        done < <(sort -u <<<"$ls")
+        [[ $n -gt 0 ]] || echo "    none (every listener is covered by a host accept row for $ifn)"
+    fi
+    echo "  To write it: nftban firewall forward allow hostzone $ifn --confirm"
+    echo "  Then apply:  nftban firewall rebuild --confirm"
+}
+
 nftban_forward_usage() {
     cat <<'USAGE'
 Usage: nftban firewall forward <command>
@@ -813,13 +937,20 @@ Usage: nftban firewall forward <command>
                                  per family. A rebuild applies the rows: drop rows before accept
                                  rows, both before the egress/publish allows (an explicit drop
                                  narrows an egress allow). Established flows continue; a new drop
-                                 row affects new flows. Rows with --out host are stored only in
-                                 this version (not applied to the kernel). Each row has an id
+                                 row affects new flows. Rows with --out host (v1.241 S4) govern
+                                 traffic from --in to this host itself: a drop row always applies;
+                                 an accept row applies once --in has a host zone. Refused with
+                                 --out host: --in any, and an uplink as --in. Each row has an id
                                  r-<12 hex> derived from its tuple (stable when other rows change);
                                  --label NAME (1-24 of a-z 0-9 . _ -) is shown next to it and in the
                                  nft rule tag nftban:fwd:route:<id>[:<label>]. To change a label:
                                  remove the row and allow it again (the id stays the same).
-  remove egress|uplink|publish ...          same keys as allow
+  allow hostzone <iface> [--confirm]
+                                 v1.241: traffic from <iface> to this host is accepted only by host
+                                 rows for <iface> (--out host); the rest is dropped. Without
+                                 --confirm: a preview of the host listeners that would stop
+                                 answering from <iface>; nothing is written. Refused on an uplink.
+  remove egress|uplink|publish|hostzone ...  same keys as allow
   remove route --family … --in … [--from …] --out … [--to …] --proto … [--port …]
                                  the row's key (no --action: one key has one action)
   migrate [--confirm <plan id>]  map UNMANAGED forward rules to stored allows (shows every
@@ -842,6 +973,7 @@ nftban_forward_list() {
         $1=="egress"  {printf "  egress   %-16s %s\n", $2, $3}
         $1=="uplink"  {printf "  uplink   %-16s %s\n", $2, $3}
         $1=="publish" {printf "  publish  %s/%s from %s (IPv%s)  %s\n", $3, $2, $5, $4, $6}
+        $1=="hostzone" {printf "  hostzone %-16s %s\n", $2, $3}
         '
     # v1.241 rule identity: each route row with its id (the nft rule tag) and label.
     local _rl _rt
@@ -863,7 +995,7 @@ nftban_forward_list() {
             [[ "${_lf[0]:-}" == route && "${_lf[4]:-}" == host ]] && { _host=1; break; }
         done <<<"$recs"
         if [[ $_host -eq 1 ]]; then
-            echo "  Route rows with out-interface host are stored only: this version does not apply them to the kernel."
+            echo "  Route rows with out-interface host apply to traffic to this host: drop rows always, accept rows only on an interface with a host zone."
         fi
     fi
 }
@@ -875,12 +1007,13 @@ _nftban_fwd_parse_key() {
     local from="" fam="" pp="" iface="" in="" out="" to="" proto="" port="" action=""
     _FWD_COMMENT=""
     case "$kind" in
-        egress|uplink) iface="${1:-}"; shift || true ;;
+        egress|uplink|hostzone) iface="${1:-}"; shift || true ;;
         publish) pp="${1:-}"; shift || true ;;
         route) ;;
-        *) echo "nftban: forward $verb: expected egress|uplink|publish|route" >&2; return 1 ;;
+        *) echo "nftban: forward $verb: expected egress|uplink|publish|route|hostzone" >&2; return 1 ;;
     esac
     while [[ $# -gt 0 ]]; do
+        if [[ "$kind:$verb:$1" == hostzone:allow:--confirm ]]; then shift; continue; fi
         [[ "$1" == --* ]] || { echo "nftban: forward $verb: unknown argument '$1'" >&2; return 1; }
         [[ $# -ge 2 ]] || { echo "nftban: forward $verb: $1 needs a value" >&2; return 1; }
         case "$kind:$1" in
@@ -912,7 +1045,7 @@ _nftban_fwd_parse_key() {
         return 0
     fi
     case "$kind" in
-        egress|uplink) [[ -n "$iface" ]] || { echo "nftban: forward $verb $kind: interface required" >&2; return 1; }
+        egress|uplink|hostzone) [[ -n "$iface" ]] || { echo "nftban: forward $verb $kind: interface required" >&2; return 1; }
                        printf '%s|%s' "$kind" "$iface" ;;
         publish) [[ "$pp" =~ ^([0-9]+)/(tcp|udp)$ ]] || { echo "nftban: forward $verb publish: expected <port>/<tcp|udp>" >&2; return 1; }
                  [[ -n "$from" && -n "$fam" ]] || { echo "nftban: forward $verb publish: --from and --family are required" >&2; return 1; }
@@ -944,6 +1077,30 @@ nftban_forward_allow_remove() {
             local why
             why=$(nftban_forward_valid_record "$key") || { echo "nftban: $why" >&2; return 1; }
         fi
+        # v1.241 S4 (32_ C-5): no host row or host zone on a declared uplink, and no uplink that
+        # already has one (either way a host-wide input change; the render refuses it too).
+        local _ups _l _hif="" _uf=() _clash=""
+        _ups=$(nftban_forward_records 2>/dev/null) || _ups=""
+        IFS='|' read -r -a _uf <<<"$key"
+        if [[ "$kind" == hostzone ]]; then _hif="${_uf[1]}"
+        elif [[ "$kind" == route && "${_uf[4]:-}" == host ]]; then _hif="${_uf[2]}"; fi
+        if [[ -n "$_hif" ]]; then
+            [[ $'\n'"$_ups"$'\n' == *$'\n'"uplink|$_hif"[$'|\n']* ]] && _clash="$_hif"
+        elif [[ "$kind" == uplink ]]; then
+            while IFS= read -r _l; do
+                IFS='|' read -r -a _uf <<<"$_l"
+                if [[ "${_uf[0]}" == hostzone && "${_uf[1]}" == "${key#uplink|}" ]] \
+                   || [[ "${_uf[0]}" == route && "${_uf[4]:-}" == host && "${_uf[2]}" == "${key#uplink|}" ]]; then _clash="${key#uplink|}"; break; fi
+            done <<<"$_ups"
+        fi
+        if [[ -n "$_clash" ]]; then
+            echo "nftban: refused: $_clash is an uplink and would carry a host zone or host row (a host-wide input change with lockout risk; not supported)" >&2
+            return 1
+        fi
+        if [[ "$kind" == hostzone ]] && ! _nftban_fwd_has_arg --confirm "$@"; then
+            _nftban_fwd_hostzone_preview "${key#hostzone|}" "$_ups"
+            return 0
+        fi
         nftban_forward_add "$key" "$_FWD_COMMENT" "$_FWD_LABEL"; rc=$?
         if [[ $rc -eq 0 && "$kind" == route ]]; then
             echo "Recorded: $key (rule $(nftban_forward_route_tag "$key|||$_FWD_LABEL"))"
@@ -953,8 +1110,11 @@ nftban_forward_allow_remove() {
         nftban_forward_remove "$key"; rc=$?
         [[ $rc -eq 0 ]] && echo "Removed: $key"
     fi
-    if [[ $rc -eq 0 && "$kind" == route && "$key" == route\|*\|*\|*\|host\|* ]]; then
-        echo "Stored only: this version does not apply route rows with out-interface host to the kernel; a rebuild does not change anything for it."
+    local _kf=()
+    IFS='|' read -r -a _kf <<<"$key"
+    if [[ $rc -eq 0 && "$verb" == allow && "$kind" == route && "${_kf[4]:-}" == host && "${_kf[8]:-}" == accept ]] \
+       && [[ $'\n'"$(nftban_forward_records 2>/dev/null || true)"$'\n' != *$'\n'"hostzone|${_kf[2]}"[$'|\n']* ]]; then
+        echo "Stored only until ${_kf[2]} has a host zone (nftban firewall forward allow hostzone ${_kf[2]} --confirm). Without a zone the host answers ${_kf[2]} like any other source; an accept row opens nothing."
     elif [[ $rc -eq 0 ]]; then
         echo "Not applied yet. Apply with: nftban firewall rebuild --confirm"
     fi
@@ -1079,6 +1239,15 @@ nftban_forward_status() {
             continue
         fi
         if [[ "$fam" == ip ]]; then _k4="$out"; else _k6="$out"; fi
+        # v1.241 S4: host rows are in chain fwd_hostzone; their state is read with the forward
+        # chain's (absent chain = no host rows; any other read failure = UNKNOWN).
+        local _hz _hzrc=0
+        _hz=$(nft -a list chain "$fam" nftban fwd_hostzone 2>&1) || _hzrc=$?
+        if [[ $_hzrc -eq 0 ]]; then
+            if [[ "$fam" == ip ]]; then _k4+=$'\n'"$_hz"; else _k6+=$'\n'"$_hz"; fi
+        elif [[ "$_hz" != *"No such file or directory"* ]]; then
+            if [[ "$fam" == ip ]]; then _k4="-"; else _k6="-"; fi
+        fi
         rc=""; [[ "$out" =~ policy\ ([a-z]+) ]] && rc="${BASH_REMATCH[1]}"
         tag=$(printf '%s\n' "$out" | grep -cF 'comment "nftban:fwd:' || true)
         untag=$(printf '%s\n' "$out" | grep -E '# handle [0-9]+$' | grep -vE '^[[:space:]]*(table|chain)[[:space:]]' | grep -vF 'comment "nftban:fwd:' || true)
@@ -1103,6 +1272,12 @@ nftban_forward_status() {
         echo ""
         echo "Route rows (Rule/Label | Policy | State | Counters; read-only):"
         printf '%s\n' "$out"
+    fi
+    if [[ $'\n'"$recs" == *$'\n'hostzone\|* ]]; then
+        echo ""
+        echo "Host zones (traffic from these interfaces to this host: host rows only, the rest dropped):"
+        printf '%s\n' "$recs" | awk -F'|' '$1=="hostzone" {print "  " $2}'
+        echo "  A whitelisted source is accepted before the zone (the whitelist is trusted everywhere)."
     fi
     echo ""
     echo "Forwarding sysctls (report only): ip_forward=$(cat /proc/sys/net/ipv4/ip_forward 2>/dev/null || echo UNKNOWN), ipv6 forwarding=$(cat /proc/sys/net/ipv6/conf/all/forwarding 2>/dev/null || echo UNKNOWN)"

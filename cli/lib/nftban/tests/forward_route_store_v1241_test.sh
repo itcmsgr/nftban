@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-14"
-# meta:description="v1.241 unified forwarding S1 (owner GO 2026-12-14): the route row route|<4|6>|<in-if|any>|<src>|<out-if|host|any>|<dst>|<tcp|udp|icmp|any>|<ports|any>|<accept|drop>|<comment>|<date> in /etc/nftban/forward.d/forward.conf. Store and CLI (S2 projects the forward rows: forward_route_render_v1241_test). Sources the REAL lib/nftban_forward.sh + lib/validation.sh + lib/nftban_immutable_owned.sh in a child bash; the store lives in a temp dir; `id -u` is stubbed to 0. Arms: V valid shapes accepted; F field errors refused; R1-R5 each refusal rule with its reason and the store unchanged, R6 the 256-per-family cap (the other family still accepted); U0 the 5th egress field accepted by _nfw_store_valid; K1-K6 key/duplicate rules (same tuple+action = already present, other action = refused, canonical ports, comment not in the key, remove by key whatever the action, remove of an absent key rc 4); L legacy rows untouched by route add/remove; N (v1.241 S2) out-interface host rows are not projected (render identical with and without them); O list/CLI text: a forward row is applied at rebuild; U _nfw_store_valid accepts route rows and refuses a malformed one; C v1.240.0 reader compatibility: a frozen copy of the v1.240.0 reader skips route rows with a stderr line and rc 0 and returns the legacy rows (when the v1.240.0 tag is reachable the frozen copy is checked byte-equal to it), and the v1.240.0 _nfw_store_valid refuses them (known downgrade limit: only `forward migrate` / an approved upgrade migration STOPs). With FWD_REF_ROOT=<older tree> the route arms must FAIL there (negative control). In-memory, documentation addresses only, no nft, no traffic/firewall change."
+# meta:description="v1.241 unified forwarding S1 (owner GO 2026-12-14): the route row route|<4|6>|<in-if|any>|<src>|<out-if|host|any>|<dst>|<tcp|udp|icmp|any>|<ports|any>|<accept|drop>|<comment>|<date> in /etc/nftban/forward.d/forward.conf. Store and CLI (S2 projects the forward rows: forward_route_render_v1241_test). Sources the REAL lib/nftban_forward.sh + lib/validation.sh + lib/nftban_immutable_owned.sh in a child bash; the store lives in a temp dir; `id -u` is stubbed to 0. Arms: V valid shapes accepted; F field errors refused (route and hostzone); R1-R5 each refusal rule with its reason and the store unchanged, R6 the 256-per-family cap (the other family still accepted); U0 the 5th egress field accepted by _nfw_store_valid; K1-K6 key/duplicate rules (same tuple+action = already present, other action = refused, canonical ports, comment not in the key, remove by key whatever the action, remove of an absent key rc 4); L legacy rows untouched by route add/remove; N (v1.241 S4) a host accept row without a host zone is not projected (render identical without it), a host drop row is; Z1-Z5 (S4 CLI) allow hostzone without --confirm previews the uncovered host listeners from a stub ss and writes nothing, ss failure -> listeners UNKNOWN, --confirm writes the record, refusals (zone or host row on an uplink, an uplink that has a zone, --in any --out host) leave the store unchanged, remove hostzone; O list/CLI text: a forward row is applied at rebuild; U _nfw_store_valid accepts route rows and refuses a malformed one; C v1.240.0 reader compatibility: a frozen copy of the v1.240.0 reader skips route rows with a stderr line and rc 0 and returns the legacy rows (when the v1.240.0 tag is reachable the frozen copy is checked byte-equal to it), and the v1.240.0 _nfw_store_valid refuses them (known downgrade limit: only `forward migrate` / an approved upgrade migration STOPs). With FWD_REF_ROOT=<older tree> the route arms must FAIL there (negative control). In-memory, documentation addresses only, no nft, no traffic/firewall change."
 # meta:input="cli/lib/nftban/lib/nftban_forward.sh, cli/lib/nftban/lib/nftban_immutable_owned.sh, cli/lib/nftban/lib/validation.sh, cli/lib/nftban/cli/cmd_firewall.sh, install/nftables/nftables.conf.tpl"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,mktemp,grep,sed,awk,sort,paste,cmp,git"
@@ -102,10 +102,11 @@ route_suite() {
              'route|4|br-a|2001:db8::1|wan0|any|tcp|80|accept' 'route|6|br-a|any|wan0|192.0.2.1|tcp|80|accept' 'route|4|br-a|any|wan0|any|sctp|80|accept' \
              'route|4|br-a|any|wan0|any|tcp|0|accept' 'route|4|br-a|any|wan0|any|tcp|65536|accept' 'route|4|br-a|any|wan0|any|tcp|90-80|accept' \
              'route|4|br-a|any|wan0|any|tcp|080|accept' 'route|4|br-a|any|wan0|any|tcp|1,,2|accept' 'route|4|br-a|any|wan0|any|tcp|1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17|accept' \
-             'route|4|br-a|any|wan0|any|tcp|80|reject' 'route|4|br-a|any|wan0|any|tcp|80' 'route|4|br-a|192.0.2.0/33|wan0|any|tcp|80|accept'; do
+             'route|4|br-a|any|wan0|any|tcp|80|reject' 'route|4|br-a|any|wan0|any|tcp|80' 'route|4|br-a|192.0.2.0/33|wan0|any|tcp|80|accept' \
+             'route|4|any|any|host|any|tcp|22|drop' 'hostzone' 'hostzone|any' 'hostzone|host' 'hostzone|bad name' 'hostzone|br-a|c|d|e'; do
         lib "$root" "$SB" "nftban_forward_valid_record '$r'" >/dev/null 2>&1 && { bad=$((bad + 1)); echo "      accepted (wrong): $r"; }
     done
-    [[ $bad -eq 0 ]] && ok "F 15 malformed route rows refused (family, ifname, in-if host, family/address mismatch, proto, ports 0/65536/reversed/leading zero/empty item/17 items, action, missing action, prefix)" || no "F field errors" "$bad accepted"
+    [[ $bad -eq 0 ]] && ok "F 21 malformed rows refused (route: family, ifname, in-if host, family/address mismatch, proto, ports 0/65536/reversed/leading zero/empty item/17 items, action, missing action, prefix, S4 in-if any to host; hostzone: no interface, any, host, bad name, too many fields)" || no "F field errors" "$bad accepted"
 
     # R6 — cap 256 per family; the other family is still accepted
     e=$(newetc "c$RANDOM")
@@ -143,8 +144,8 @@ route_suite() {
     else no "O text" "out=$out | list=$lst"; fi
 }
 
-# N — v1.241 S2: rows with out-interface host are still not projected (S4): the render with
-# them equals the render without them. Forward rows are projected (forward_route_render_v1241).
+# N — v1.241 S4: a host ACCEPT row on an interface without a host zone is not projected (it would
+# open nothing); a host DROP row is (fwd_hostzone). Full shapes: forward_route_render_v1241 R20.
 render() {
     env -i PATH="/usr/bin:/bin" HOME="$SB" NFTBAN_CONFIG_DIR="$1" NFTBAN_LIB_DIR="$REPO/cli/lib/nftban" \
         bash -c 'source "$NFTBAN_LIB_DIR/cli/cmd_firewall.sh" >/dev/null 2>&1; _firewall_substitute_placeholders "$1" "$2"' _ "$REPO/install/nftables/nftables.conf.tpl" "$2"
@@ -154,10 +155,42 @@ echo "=== forward_route_store_v1241 (S1) ==="
 route_suite "$REPO"
 
 e1=$(newetc n1); printf '%s\n' "$LEGACY" > "$(store "$e1")"
-e2=$(newetc n2); { printf '%s\n' "$LEGACY"; printf '%s\n' 'route|4|br-app0|any|host|any|tcp|443|accept||' 'route|6|br-app0|any|host|any|any|any|drop||'; } > "$(store "$e2")"
-render "$e1" "$SB/n1.nft" 2>/dev/null; render "$e2" "$SB/n2.nft" 2>/dev/null
-if [[ -s "$SB/n1.nft" ]] && cmp -s "$SB/n1.nft" "$SB/n2.nft" && ! grep -q 'nftban:fwd:route' "$SB/n2.nft"; then ok "N host rows not projected: rendered ruleset identical with and without out-interface host rows (S4)"
-else no "N projection" "$(diff "$SB/n1.nft" "$SB/n2.nft" | sed -n '1,5p' | tr '\n' '|')"; fi
+e2=$(newetc n2); { printf '%s\n' "$LEGACY"; printf '%s\n' 'route|4|br-app0|any|host|any|tcp|443|accept||'; } > "$(store "$e2")"
+e3=$(newetc n3); { printf '%s\n' "$LEGACY"; printf '%s\n' 'route|6|br-app0|any|host|any|any|any|drop||'; } > "$(store "$e3")"
+render "$e1" "$SB/n1.nft" 2>/dev/null; render "$e2" "$SB/n2.nft" 2>/dev/null; render "$e3" "$SB/n3.nft" 2>/dev/null
+if [[ -s "$SB/n1.nft" ]] && cmp -s "$SB/n1.nft" "$SB/n2.nft" && ! grep -q 'nftban:fwd:route' "$SB/n2.nft" \
+   && grep -q 'iifname "br-app0" counter drop comment "nftban:fwd:route:r-' "$SB/n3.nft"; then
+    ok "N host ACCEPT row without a host zone: render identical to the store without it; a host DROP row is projected (S4)"
+else no "N projection" "$(diff "$SB/n1.nft" "$SB/n2.nft" | sed -n '1,5p' | tr '\n' '|') n3=$(grep -c 'nftban:fwd:route' "$SB/n3.nft" 2>/dev/null)"; fi
+
+# Z — v1.241 S4 CLI: allow hostzone previews (writes nothing) unless --confirm; refusals on uplinks.
+e=$(newetc z1); printf '%s\n' "$LEGACY" 'route|4|br-app0|any|host|any|udp|53|accept||' > "$(store "$e")"
+before=$(cat "$(store "$e")")
+mkdir -p "$SB/zbin"; printf '#!/bin/sh\nprintf "%%s\\n" "udp UNCONN 0 0 0.0.0.0:53 0.0.0.0:*" "tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:*" "tcp LISTEN 0 128 127.0.0.1:631 0.0.0.0:*" "tcp LISTEN 0 128 [::]:8080 [::]:*"\n' > "$SB/zbin/ss"; chmod +x "$SB/zbin/ss"
+zcli() { local etc="$1"; shift; env -i PATH="$SB/zbin:$SB/bin:/usr/bin:/bin" HOME="$SB" NFTBAN_CONFIG_DIR="$etc" NFTBAN_LIB_DIR="$REPO/cli/lib/nftban" \
+    bash -c 'source "$NFTBAN_LIB_DIR/lib/nftban_forward.sh"; nftban_forward_cli "$@"' _ "$@"; }
+out=$(zcli "$e" allow hostzone br-app0 2>&1); rc=$?
+if [[ $rc -eq 0 && "$(cat "$(store "$e")")" == "$before" && "$out" == *"Preview: host zone on br-app0 (nothing written)"* \
+      && "$out" == *"tcp 22 (bound to 0.0.0.0)"* && "$out" == *"tcp 8080 (bound to ::)"* && "$out" != *" 53 "* && "$out" != *"631"* \
+      && "$out" == *"nftban firewall forward allow hostzone br-app0 --confirm"* ]]; then
+    ok "Z1 allow hostzone without --confirm: preview lists uncovered listeners (22, 8080), not the covered udp 53 nor loopback 631; store unchanged"
+else no "Z1 preview" "rc=$rc $(tr '\n' '|' <<<"$out")"; fi
+printf '#!/bin/sh\nexit 1\n' > "$SB/zbin/ss"
+out=$(zcli "$e" allow hostzone br-app0 2>&1)
+[[ "$out" == *"Listeners: UNKNOWN"* && "$(cat "$(store "$e")")" == "$before" ]] && ok "Z2 ss fails -> listeners UNKNOWN (never 'none'), store unchanged" || no "Z2" "$(tr '\n' '|' <<<"$out")"
+out=$(zcli "$e" allow hostzone br-app0 --confirm 2>&1); rc=$?
+[[ $rc -eq 0 ]] && grep -q '^hostzone|br-app0||' "$(store "$e")" && ok "Z3 allow hostzone --confirm writes hostzone|br-app0" || no "Z3" "rc=$rc $(tr '\n' '|' <<<"$out")"
+out=$(zcli "$e" allow hostzone eth0 --confirm 2>&1); rc=$?
+r1=$rc; o1="$out"
+out=$(zcli "$e" allow route --family 4 --in eth0 --out host --proto tcp --port 22 --action drop 2>&1); r2=$?; o2="$out"
+out=$(zcli "$e" allow uplink br-app0 2>&1); r3=$?; o3="$out"
+out=$(zcli "$e" allow route --family 4 --in any --out host --proto tcp --port 22 --action drop 2>&1); r4=$?; o4="$out"
+if [[ $r1 -eq 1 && $r2 -eq 1 && $r3 -eq 1 && $r4 -eq 1 && "$o1$o2$o3" == *"is an uplink"*"is an uplink"*"is an uplink"* && "$o4" == *"needs a named in-interface"* ]] \
+   && ! grep -qE '^hostzone\|eth0|^route\|4\|eth0\||^uplink\|br-app0' "$(store "$e")"; then
+    ok "Z4 refused: host zone on an uplink, host row on an uplink, an uplink that has a host zone, --in any --out host; store unchanged"
+else no "Z4" "$r1/$r2/$r3/$r4 $(tr '\n' '|' <<<"$o1$o2$o3$o4")"; fi
+out=$(zcli "$e" remove hostzone br-app0 2>&1); rc=$?
+[[ $rc -eq 0 ]] && ! grep -q '^hostzone|' "$(store "$e")" && ok "Z5 remove hostzone br-app0" || no "Z5" "rc=$rc $out"
 
 # U — the package/migration store validator
 e=$(newetc u0); printf '%s\n' "$LEGACY" > "$(store "$e")"
@@ -166,13 +199,13 @@ printf '%s\n' 'egress|br-x|c|d|e|f' >> "$(store "$e")"
 u0b=0; lib "$REPO" "$e" "source \"\$NFTBAN_LIB_DIR/lib/nftban_immutable_owned.sh\" >/dev/null 2>&1; _nfw_store_valid '$(store "$e")'" || u0b=$?
 [[ $u0 -eq 0 && $u0b -ne 0 ]] && ok "U0 _nfw_store_valid accepts the read-and-ignored 5th egress field (a migration no longer STOPs on it); a 6th field is still refused" \
     || no "U0 5th egress field" "valid=$u0 six-field=$u0b"
-e=$(newetc u); { printf '%s\n' "$LEGACY"; printf '%s\n' 'route|4|br-app0|198.51.100.0/24|wan0|any|tcp|80,443|accept|web|2026-12-14T00:00:00Z' 'route|6|any|any|br-app0|any|icmp|any|accept||' 'route|4|br-app0|any|wan0|any|tcp|25|drop|c|d|mail.block-1'; } > "$(store "$e")"
+e=$(newetc u); { printf '%s\n' "$LEGACY"; printf '%s\n' 'route|4|br-app0|198.51.100.0/24|wan0|any|tcp|80,443|accept|web|2026-12-14T00:00:00Z' 'route|6|any|any|br-app0|any|icmp|any|accept||' 'route|4|br-app0|any|wan0|any|tcp|25|drop|c|d|mail.block-1' 'hostzone|br-app0|zone|2026-12-15T00:00:00Z'; } > "$(store "$e")"
 u1=0; lib "$REPO" "$e" "source \"\$NFTBAN_LIB_DIR/lib/nftban_immutable_owned.sh\" >/dev/null 2>&1; _nfw_store_valid '$(store "$e")'" || u1=$?
 printf '%s\n' 'route|4|br-app0|any|wan0|any|tcp|80|maybe||' >> "$(store "$e")"
 u2=0; lib "$REPO" "$e" "source \"\$NFTBAN_LIB_DIR/lib/nftban_immutable_owned.sh\" >/dev/null 2>&1; _nfw_store_valid '$(store "$e")'" || u2=$?
 e=$(newetc u3); printf '%s\n' 'route|4|br-app0|any|wan0|any|tcp|25|drop|c|d|Bad Label' > "$(store "$e")"
 u3=0; lib "$REPO" "$e" "source \"\$NFTBAN_LIB_DIR/lib/nftban_immutable_owned.sh\" >/dev/null 2>&1; _nfw_store_valid '$(store "$e")'" || u3=$?
-[[ $u1 -eq 0 && $u2 -ne 0 && $u3 -ne 0 ]] && ok "U _nfw_store_valid accepts route rows (11 fields, and 12 with a label), refuses a malformed one (action 'maybe') and a bad label" || no "U store validator" "valid=$u1 malformed=$u2 badlabel=$u3"
+[[ $u1 -eq 0 && $u2 -ne 0 && $u3 -ne 0 ]] && ok "U _nfw_store_valid accepts route rows (11 fields, and 12 with a label) and a hostzone row, refuses a malformed one (action 'maybe') and a bad label" || no "U store validator" "valid=$u1 malformed=$u2 badlabel=$u3"
 
 # C — v1.240.0 compatibility (frozen copy of the v1.240.0 reader and store validator)
 cat > "$SB/v1240_reader.sh" <<'V1240'

@@ -297,6 +297,8 @@ _firewall_substitute_placeholders() {
     # Exported function-locals: the awk below reads them through ENVIRON (no -v escape processing).
     local -x FWD_EL_EGRESS="" FWD_EL_UPLINK="" FWD_EL_PUB_TCP4="" FWD_EL_PUB_UDP4="" FWD_EL_PUB_TCP6="" FWD_EL_PUB_UDP6=""
     local -x FWD_EL_ANTISPOOF4="" FWD_EL_ANTISPOOF6="" FWD_RT_DROP4="" FWD_RT_ACCEPT4="" FWD_RT_DROP6="" FWD_RT_ACCEPT6=""
+    local -x FWD_EL_HOSTZONE4="" FWD_EL_HOSTZONE6="" FWD_EL_HOSTROW4="" FWD_EL_HOSTROW6=""
+    local -x FWD_HZ_DROP4="" FWD_HZ_ACCEPT4="" FWD_HZ_DROP6="" FWD_HZ_ACCEPT6=""
     if declare -F nftban_forward_render_elements >/dev/null 2>&1 \
        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_forward.sh"; then
         local _fwd_rc=0
@@ -331,6 +333,14 @@ _firewall_substitute_placeholders() {
         /^__FWD_ROUTE4_ACCEPT_RULES__$/   { if (ENVIRON["FWD_RT_ACCEPT4"] != "") print ENVIRON["FWD_RT_ACCEPT4"]; next }
         /^__FWD_ROUTE6_DROP_RULES__$/     { if (ENVIRON["FWD_RT_DROP6"]   != "") print ENVIRON["FWD_RT_DROP6"];   next }
         /^__FWD_ROUTE6_ACCEPT_RULES__$/   { if (ENVIRON["FWD_RT_ACCEPT6"] != "") print ENVIRON["FWD_RT_ACCEPT6"]; next }
+        /^__FWD_HOSTZONE4_ELEMENTS__$/    { if (ENVIRON["FWD_EL_HOSTZONE4"] != "") print ENVIRON["FWD_EL_HOSTZONE4"]; next }
+        /^__FWD_HOSTZONE6_ELEMENTS__$/    { if (ENVIRON["FWD_EL_HOSTZONE6"] != "") print ENVIRON["FWD_EL_HOSTZONE6"]; next }
+        /^__FWD_HOSTROW4_ELEMENTS__$/     { if (ENVIRON["FWD_EL_HOSTROW4"] != "") print ENVIRON["FWD_EL_HOSTROW4"]; next }
+        /^__FWD_HOSTROW6_ELEMENTS__$/     { if (ENVIRON["FWD_EL_HOSTROW6"] != "") print ENVIRON["FWD_EL_HOSTROW6"]; next }
+        /^__FWD_HOST4_DROP_RULES__$/      { if (ENVIRON["FWD_HZ_DROP4"]   != "") print ENVIRON["FWD_HZ_DROP4"];   next }
+        /^__FWD_HOST4_ACCEPT_RULES__$/    { if (ENVIRON["FWD_HZ_ACCEPT4"] != "") print ENVIRON["FWD_HZ_ACCEPT4"]; next }
+        /^__FWD_HOST6_DROP_RULES__$/      { if (ENVIRON["FWD_HZ_DROP6"]   != "") print ENVIRON["FWD_HZ_DROP6"];   next }
+        /^__FWD_HOST6_ACCEPT_RULES__$/    { if (ENVIRON["FWD_HZ_ACCEPT6"] != "") print ENVIRON["FWD_HZ_ACCEPT6"]; next }
         { print }
       ' > "$output"
 }
