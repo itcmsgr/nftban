@@ -156,7 +156,7 @@ echo "== G: redaction fails CLOSED when the authority is unavailable (assertion-
 # Proves the NFTBAN_LIB_DIR harness fix did NOT weaken redaction: with the stream fn
 # undefined AND the lib path unreachable, _fx_redact must SUPPRESS content and emit the
 # fail-closed marker (never weak-redact, never raw passthrough).
-g_out=$( unset -f nftban_redact_stream 2>/dev/null; NFTBAN_LIB_DIR="$WORK/no-such-lib"; printf 'topsecretvalue' | _fx_redact )
+g_out=$( unset -f nftban_redact_stream 2>/dev/null; NFTBAN_LIB_DIR="$WORK/no-such-lib"; printf 'topsecretvalue' | _fx_redact ) || true   # v1.241 P1: rc 3 on failure (set -e)
 echo "$g_out" | grep -q 'REDACTION-UNAVAILABLE' && ok "G fail-closed marker emitted when redaction unavailable" || no "G no fail-closed marker" "$g_out"
 echo "$g_out" | grep -q 'topsecretvalue' && no "G raw content leaked under unavailable redaction" || ok "G raw content suppressed (no passthrough)"
 

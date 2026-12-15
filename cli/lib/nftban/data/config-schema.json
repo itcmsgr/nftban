@@ -3686,6 +3686,7 @@
     },
     "LOGIN_SERVICE_MODSECURITY_PATTERN_AUTH": {
       "type": "string",
+      "sensitive": false,
       "$ref": "#/definitions/string",
       "default": "Authentication|Login|Password",
       "description": "As of v1.238: no reader. Neither nftband loginmon nor the legacy shell login monitor reads this key; nftband ban thresholds are in conf.d/login/scorer.conf. Kept so edited copies of services.conf stay valid.",
@@ -12621,6 +12622,7 @@
     },
     "NFTBAN_COLLECT_LOG_SINGLE_PASS": {
       "type": "string",
+      "sensitive": false,
       "description": "Nftban collect log single pass",
       "introduced_in": "1.43.0",
       "module": "metrics",
@@ -12823,6 +12825,7 @@
     },
     "NFTBAN_CONNECTOR_ELASTICSEARCH_AUTH": {
       "type": "string",
+      "sensitive": false,
       "description": "Nftban connector elasticsearch auth",
       "introduced_in": "1.43.0",
       "module": "connectors"
@@ -13090,6 +13093,7 @@
     },
     "NFTBAN_CONNECTOR_WEBHOOK_AUTH": {
       "type": "string",
+      "sensitive": false,
       "description": "Nftban connector webhook auth",
       "introduced_in": "1.43.0",
       "module": "connectors",
@@ -13111,12 +13115,14 @@
     },
     "NFTBAN_CONNECTOR_WEBHOOK_PASS": {
       "type": "string",
+      "sensitive": true,
       "description": "Nftban connector webhook pass",
       "introduced_in": "1.43.0",
       "module": "connectors"
     },
     "NFTBAN_CONNECTOR_WEBHOOK_TOKEN": {
       "type": "string",
+      "sensitive": true,
       "description": "Nftban connector webhook token",
       "introduced_in": "1.43.0",
       "module": "connectors"

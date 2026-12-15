@@ -53,7 +53,10 @@ echo "=== SEC-INFRA Guard 7: support-bundle redaction ==="
 # test exercises the shipped code path, not a re-implementation.
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 FN="$WORK/scrub.sh"
-awk '/^_support_scrub_stream\(\) \{/{f=1} f{print} f&&/^\}/{exit}' "$SUPPORT" > "$FN"
+# v1.241 P1: the entrypoint now checks readiness and records failures via two helpers.
+for _f in _support_redaction_ready _support_redaction_failed _support_scrub_stream; do
+    awk -v n="$_f" '$0 ~ "^"n"\\(\\) \\{" {f=1} f{print} f&&/^\}/{exit}' "$SUPPORT"
+done > "$FN"
 grep -q 'nftban_redact_stream' "$FN" \
   && ok "extracted _support_scrub_stream delegates to shared redactor" \
   || no "could not extract _support_scrub_stream / no delegation"
@@ -105,7 +108,7 @@ echo "$OUT" | grep -q '/home/operator'    && ok "personal path survives (redacto
 echo "$OUT" | grep -q 'bypass=keepme'     && ok "benign key (bypass=) survives" || no "benign key over-redacted"
 
 # --- FAIL-CLOSED: with the redactor UNAVAILABLE, no raw cat-through -----------
-NOLIB="$(printf '%s' "$FIXTURE" | bash -c "_redact_unavailable() { echo '[REDACTED-UNAVAILABLE]'; }; source '$FN' >/dev/null 2>&1; _support_scrub_stream")"
+NOLIB="$(printf '%s' "$FIXTURE" | NFTBAN_LIB_DIR=/nonexistent-f2pr bash -c "_redact_unavailable() { echo '[REDACTED-UNAVAILABLE]'; }; source '$FN' >/dev/null 2>&1; _support_scrub_stream")" || true   # v1.241 P1: rc 3 on failure (set -e)
 if printf '%s' "$NOLIB" | grep -q "$M"; then
     no "FAIL-OPEN: secrets passed through when redactor unavailable"
 else

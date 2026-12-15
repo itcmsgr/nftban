@@ -103,7 +103,7 @@ grep -q 'part-keep' "$OUTF" 2>/dev/null && grep -q 'NFTBAN_RBL_ENABLED=YES' "$OU
 
 # --- cmd_support delegates to the shared authority ---
 grep -q 'source .*nftban_redact.sh' "$SUPPORT" && ok "cmd_support sources the shared redactor" || no "cmd_support does not source shared redactor"
-grep -q 'declare -F nftban_redact_string' "$SUPPORT" && ok "_redact_secrets/_redact_comms delegate to shared" || no "no delegation in cmd_support"
+grep -q 'nftban_redact_string' "$SUPPORT" && grep -q '_support_redaction_ready' "$SUPPORT" && ok "_redact_secrets/_redact_comms delegate to shared" || no "no delegation in cmd_support"
 
 # --- regressions ---
 ( cd "$REPO" && bash cli/lib/nftban/tests/comms_a2c_support_summary_test.sh >/dev/null 2>&1 ) && ok "A2c support test still passes" || no "A2c regressed"

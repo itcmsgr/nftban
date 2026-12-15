@@ -87,9 +87,12 @@ check_file "/usr/lib/nftban/cli/cmd_metrics.sh"           # NEW: Metrics command
 # output fails closed ([REDACTION-UNAVAILABLE]). Assert the file AND that its API is loadable.
 check_file "/usr/lib/nftban/lib/nftban_redact.sh"         # SEC-P1-2: shared redaction authority
 TOTAL=$((TOTAL + 1))
-if bash -c 'source /usr/lib/nftban/lib/nftban_redact.sh >/dev/null 2>&1 && declare -F nftban_redact_string >/dev/null 2>&1'; then
+# v1.241 P1: the probe is the readiness check itself (marker, function, non-empty pattern
+# array) plus a real redaction, not "a function of that name exists" (which an inherited,
+# possibly stale, function would also satisfy).
+if bash -c 'source /usr/lib/nftban/lib/nftban_redact.sh >/dev/null 2>&1 && nftban_redact_ensure && [[ "$(printf "X_TOKEN=probe\n" | nftban_redact_stream 2>/dev/null)" == "X_TOKEN=[REDACTED]" ]]'; then
     PRESENT=$((PRESENT + 1))
-    [[ "$VERBOSE" == true ]] && echo -e "  \033[0;32m✓\033[0m nftban_redact.sh usable (nftban_redact_string defined)"
+    [[ "$VERBOSE" == true ]] && echo -e "  \033[0;32m✓\033[0m nftban_redact.sh usable (nftban_redact_ensure ready, probe redacted)"
 else
     echo -e "  \033[0;31m✖\033[0m nftban_redact.sh NOT usable — redaction authority missing/broken; support/debug will fail closed"
 fi
