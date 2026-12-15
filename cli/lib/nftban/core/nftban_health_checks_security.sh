@@ -1780,6 +1780,70 @@ nftban_health_check_firewall_transition() {
     return "$status"
 }
 
+# v1.241 FWD-EGRESS-BRIDGE-MISSING (BUG-FWD-EGRESS-BOUND-TO-BRIDGE-NAME-COMPOSE-DOWN-UP-LOSES-EGRESS):
+# an egress allow is bound to an interface NAME; after `docker compose down/up` the network
+# gets a new br-<id> and the allow matches nothing (container egress silently dropped).
+# Read-only. Reuses the Option A checker of lib/nftban_forward.sh (_nftban_fwd_egress_check,
+# the same text `nftban firewall forward status` prints); no second parser of the store or
+# of `ip`. Fix commands are PRINTED, never run.
+#   no egress allow                   -> OK (nothing to check)
+#   every egress allow present        -> OK
+#   an allow's interface is missing   -> WARNING, with the checker's exact command if it
+#                                        names a replacement, else the status command
+#   store unreadable / `ip` failed    -> UNKNOWN (never OK; not counted as a warning)
+# shellcheck disable=SC2034  # NFTBAN_HEALTH_RESULTS/ISSUES are consumed by render functions externally
+nftban_health_check_forward_egress() {
+    local key="forward_egress" recs rc=0 out name="" hint="" line
+    local -a warn=()
+    if ! declare -F _nftban_fwd_egress_check >/dev/null 2>&1; then
+        # shellcheck source=/usr/lib/nftban/lib/nftban_forward.sh
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_forward.sh" 2>/dev/null || true
+    fi
+    if ! declare -F _nftban_fwd_egress_check >/dev/null 2>&1; then
+        NFTBAN_HEALTH_RESULTS[$key]=${HEALTH_UNKNOWN:-6}
+        NFTBAN_HEALTH_ISSUES[$key]="UNKNOWN: the forward library could not be loaded, so egress allows were NOT checked. Check: nftban firewall forward status"
+        return 0
+    fi
+    recs=$(nftban_forward_records 2>/dev/null) || rc=$?
+    if [[ $rc -ne 0 ]]; then
+        NFTBAN_HEALTH_RESULTS[$key]=${HEALTH_UNKNOWN:-6}
+        NFTBAN_HEALTH_ISSUES[$key]="UNKNOWN: the forwarding store could not be read (rc=$rc), so egress allows were NOT checked. Check: nftban firewall forward list"
+        return 0
+    fi
+    if [[ $'\n'"$recs" != *$'\n'egress\|* ]]; then
+        NFTBAN_HEALTH_RESULTS[$key]=$HEALTH_OK
+        return 0
+    fi
+    out=$(_nftban_fwd_egress_check "$recs")
+    if [[ "$out" == *"UNKNOWN (cannot list interfaces"* ]]; then
+        NFTBAN_HEALTH_RESULTS[$key]=${HEALTH_UNKNOWN:-6}
+        NFTBAN_HEALTH_ISSUES[$key]="UNKNOWN: the interfaces could not be listed (ip -o link failed), so egress allows were NOT checked. Check: nftban firewall forward status"
+        return 0
+    fi
+    # One block per egress allow; only MISSING blocks are findings. A block ends at the
+    # next "  egress " line or at the end of the checker output.
+    while IFS= read -r line; do
+        if [[ "$line" =~ ^\ \ egress\ ([^:]+):\  ]]; then
+            [[ -n "$name" ]] && warn+=("FWD-EGRESS-BRIDGE-MISSING: egress allow '$name' matches no interface; container egress from that network is dropped. $hint")
+            name=""
+            if [[ "$line" == *": MISSING "* ]]; then
+                name="${BASH_REMATCH[1]}"; hint="Review (not run): nftban firewall forward status"
+            fi
+        elif [[ -n "$name" && "$line" =~ ^\ +run:\ (.+)$ ]]; then
+            hint="Fix (printed, not run): ${BASH_REMATCH[1]}"
+        fi
+    done <<<"$out"
+    [[ -n "$name" ]] && warn+=("FWD-EGRESS-BRIDGE-MISSING: egress allow '$name' matches no interface; container egress from that network is dropped. $hint")
+    if [[ ${#warn[@]} -gt 0 ]]; then
+        NFTBAN_HEALTH_WARNINGS+=("${warn[@]}")
+        NFTBAN_HEALTH_ISSUES[$key]="${#warn[@]} egress allow(s) match no interface"
+        NFTBAN_HEALTH_RESULTS[$key]=$HEALTH_WARNING
+        return "$HEALTH_WARNING"
+    fi
+    NFTBAN_HEALTH_RESULTS[$key]=$HEALTH_OK
+    return 0
+}
+
 # Export functions
 export -f nftban_health_check_immutable_flags
 export -f nftban_health_check_ruleset_fingerprint
@@ -1790,6 +1854,6 @@ export -f nftban_health_check_ssh_port nftban_health_check_nft_schema
 export -f nftban_health_check_set_sizes nftban_health_check_boot_safety
 export -f nftban_health_check_portscan_placement nftban_health_check_module_jump_placement
 export -f nftban_health_check_anchor_integrity nftban_health_check_kernel_parity
-export -f nftban_health_check_firewall_transition
+export -f nftban_health_check_firewall_transition nftban_health_check_forward_egress
 export -f nftban_health_check_limiter_capacity
 export -f nftban_health_check_ddos_penalty_ladder
