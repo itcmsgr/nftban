@@ -7,7 +7,7 @@
 // meta:type="cmd"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-12-13"
-// meta:description="v1.241 UX-OPERATOR-IP-ONLY-SESSION-WHITELISTED-NO-PERMANENT-HINT (Go installer half): after a fresh install, tell the operator that the SSH address seeded into 00-session.conf is whitelisted only for the session TTL, and print the command that makes it permanent. Same wording and conditions as the shell hint in cmd_update.sh (_update_session_whitelist_hint). Read-only: writes nothing."
+// meta:description="v1.241 UX-OPERATOR-IP-ONLY-SESSION-WHITELISTED-NO-PERMANENT-HINT (Go installer half): after a fresh install, tell the operator that the SSH address seeded into 00-session.conf is whitelisted only for the session TTL, and print the command that makes it permanent. Same wording and conditions as the shell hint in cmd_update.sh (_update_session_whitelist_hint). Read-only: writes nothing. Reads only regular, non-symlink *.conf files (Lstat + O_NOFOLLOW + same-file check)."
 // meta:inventory.files=""
 // meta:inventory.binaries=""
 // meta:inventory.env_vars=""
@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/itcmsgr/nftban/internal/installer/logging"
@@ -32,7 +33,34 @@ import (
 
 // sessionHintWhitelistDir is the durable whitelist directory the hint consults.
 // A var only so hermetic tests can point it at a temp dir.
+//
+// Ownership (build/fhs-spec.yaml, path /etc/nftban/whitelist.d): directory root:nftban 0750,
+// files root:nftban 0640. Only root creates entries there; the installer runs as root. The
+// reader still trusts no name the glob returns: a *.conf that is a symlink or anything other
+// than a regular file is skipped (Lstat, then open with O_NOFOLLOW and compare the opened file
+// with the Lstat result), so a link can never make the installer read a file outside the
+// directory, and a FIFO or device can never block it.
 var sessionHintWhitelistDir = "/etc/nftban/whitelist.d"
+
+// sessionHintOpenRegular opens f read-only only if it is a regular file that is not a symlink,
+// and is still that same file when opened. Anything else returns nil.
+func sessionHintOpenRegular(f string) *os.File {
+	li, err := os.Lstat(f)
+	if err != nil || !li.Mode().IsRegular() {
+		return nil // symlink, directory, FIFO, device, socket, or gone
+	}
+	// O_NOFOLLOW: a symlink swapped in after the Lstat fails the open (ELOOP).
+	// O_NONBLOCK: a FIFO swapped in cannot block the open; it then fails the SameFile check.
+	fh, err := os.OpenFile(f, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 -- regular, non-symlink file in the root-owned whitelist.d, re-checked below
+	if err != nil {
+		return nil
+	}
+	if oi, err := fh.Stat(); err != nil || !oi.Mode().IsRegular() || !os.SameFile(li, oi) {
+		_ = fh.Close()
+		return nil
+	}
+	return fh
+}
 
 // sessionHintPermanentlyListed reports whether ip appears as the first field of a
 // line in any whitelist.d/*.conf other than 00-session.conf (the TTL-bounded file).
@@ -43,8 +71,8 @@ func sessionHintPermanentlyListed(dir, ip string) bool {
 		if filepath.Base(f) == "00-session.conf" {
 			continue
 		}
-		fh, err := os.Open(f) // #nosec G304 -- f comes from filepath.Glob over the fixed root-owned whitelist.d directory
-		if err != nil {
+		fh := sessionHintOpenRegular(f)
+		if fh == nil {
 			continue
 		}
 		sc := bufio.NewScanner(fh)

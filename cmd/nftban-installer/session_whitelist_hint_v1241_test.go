@@ -5,10 +5,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 // meta:name="session_whitelist_hint_v1241_test"
 // meta:type="test"
-// meta:version="1.0.0"
+// meta:version="1.1.0"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-12-13"
-// meta:description="v1.241 UX-OPERATOR-IP-ONLY-SESSION-WHITELISTED-NO-PERMANENT-HINT: the fresh-install summary prints the session-whitelist hint only when a session IP was seeded and has no permanent whitelist.d entry; silent on upgrade, no IP, permanent entry (comment/whitespace forms), and never matches a longer IP or 00-session.conf. Hermetic: temp dirs, documentation IPs, writes nothing outside t.TempDir()."
+// meta:description="v1.241 UX-OPERATOR-IP-ONLY-SESSION-WHITELISTED-NO-PERMANENT-HINT: the fresh-install summary prints the session-whitelist hint only when a session IP was seeded and has no permanent whitelist.d entry; silent on upgrade, no IP, permanent entry (comment/whitespace forms), and never matches a longer IP or 00-session.conf. Non-regular entries are never read: a symlinked *.conf (to a file outside the directory that lists the IP), a directory named *.conf and a FIFO named *.conf do not silence the hint and never block. Hermetic: temp dirs, documentation IPs, writes nothing outside t.TempDir()."
 // meta:input="sessionWhitelistHintLines / report() with temp whitelist.d"
 // meta:output="t.Error on mismatch"
 // meta:depends="testing"
@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -120,5 +121,42 @@ func TestSessionWhitelistHint_ReportWiring(t *testing.T) {
 				t.Errorf("mode=%s hint present=%v want %v\n%s", tc.mode, has, tc.want, b)
 			}
 		})
+	}
+}
+
+// #1704 review: a *.conf that is not a regular file is never read. The symlink points at a file
+// OUTSIDE whitelist.d that lists the IP; following it would silence the hint.
+func TestSessionWhitelistHint_NonRegularConfIgnored(t *testing.T) {
+	outside := t.TempDir()
+	writeWL(t, outside, "elsewhere.conf", hintIP+"\n")
+	dir := t.TempDir()
+	writeWL(t, dir, "00-session.conf", hintIP+"\n")
+	if err := os.Symlink(filepath.Join(outside, "elsewhere.conf"), filepath.Join(dir, "50-link.conf")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "60-dir.conf"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(dir, "70-fifo.conf"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan []string, 1)
+	go func() { done <- sessionWhitelistHintLines("install", hintIP, 30*time.Minute, dir) }()
+	select {
+	case got := <-done:
+		if len(got) != 2 {
+			t.Fatalf("a symlinked/non-regular *.conf silenced the hint: %q", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the reader blocked on a non-regular *.conf (FIFO)")
+	}
+	// Control: the same content as a regular file in the directory does silence it.
+	writeWL(t, dir, "80-real.conf", hintIP+"\n")
+	if got := sessionWhitelistHintLines("install", hintIP, 30*time.Minute, dir); got != nil {
+		t.Fatalf("control: a regular permanent entry must silence the hint, got %q", got)
+	}
+	if fh := sessionHintOpenRegular(filepath.Join(dir, "50-link.conf")); fh != nil {
+		_ = fh.Close()
+		t.Error("sessionHintOpenRegular opened a symlink")
 	}
 }
