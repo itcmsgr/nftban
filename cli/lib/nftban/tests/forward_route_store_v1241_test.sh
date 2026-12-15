@@ -138,8 +138,8 @@ route_suite() {
     out=$(cli "$root" "$e" allow route --family 4 --in br-app0 --from 198.51.100.0/24 --out wan0 --proto tcp --port 443 --action accept 2>&1)
     local lst; lst=$(cli "$root" "$e" list 2>&1)
     if [[ "$out" == *"Apply with: nftban firewall rebuild --confirm"* && "$out" != *"Stored only"* \
-          && "$lst" == *"route #1  IPv4  br-app0 198.51.100.0/24 -> wan0 any  tcp 443  accept"* && "$lst" == *"Route rows are applied at rebuild"* ]]; then
-        ok "O allow prints the rebuild advice (S2 applies forward rows); list shows 'route #1 … accept' + the applied-at-rebuild note"
+          && "$lst" =~ \ \ route\ r-[0-9a-f]{12}\ \ -\ \ IPv4\ \ br-app0\ 198\.51\.100\.0/24\ -\>\ wan0\ any\ \ tcp\ 443\ \ accept && "$lst" == *"Route rows are applied at rebuild"* ]]; then
+        ok "O allow prints the rebuild advice (S2 applies forward rows); list shows 'route r-<id>  -  … accept' + the applied-at-rebuild note"
     else no "O text" "out=$out | list=$lst"; fi
 }
 
@@ -166,11 +166,13 @@ printf '%s\n' 'egress|br-x|c|d|e|f' >> "$(store "$e")"
 u0b=0; lib "$REPO" "$e" "source \"\$NFTBAN_LIB_DIR/lib/nftban_immutable_owned.sh\" >/dev/null 2>&1; _nfw_store_valid '$(store "$e")'" || u0b=$?
 [[ $u0 -eq 0 && $u0b -ne 0 ]] && ok "U0 _nfw_store_valid accepts the read-and-ignored 5th egress field (a migration no longer STOPs on it); a 6th field is still refused" \
     || no "U0 5th egress field" "valid=$u0 six-field=$u0b"
-e=$(newetc u); { printf '%s\n' "$LEGACY"; printf '%s\n' 'route|4|br-app0|198.51.100.0/24|wan0|any|tcp|80,443|accept|web|2026-12-14T00:00:00Z' 'route|6|any|any|br-app0|any|icmp|any|accept||'; } > "$(store "$e")"
+e=$(newetc u); { printf '%s\n' "$LEGACY"; printf '%s\n' 'route|4|br-app0|198.51.100.0/24|wan0|any|tcp|80,443|accept|web|2026-12-14T00:00:00Z' 'route|6|any|any|br-app0|any|icmp|any|accept||' 'route|4|br-app0|any|wan0|any|tcp|25|drop|c|d|mail.block-1'; } > "$(store "$e")"
 u1=0; lib "$REPO" "$e" "source \"\$NFTBAN_LIB_DIR/lib/nftban_immutable_owned.sh\" >/dev/null 2>&1; _nfw_store_valid '$(store "$e")'" || u1=$?
 printf '%s\n' 'route|4|br-app0|any|wan0|any|tcp|80|maybe||' >> "$(store "$e")"
 u2=0; lib "$REPO" "$e" "source \"\$NFTBAN_LIB_DIR/lib/nftban_immutable_owned.sh\" >/dev/null 2>&1; _nfw_store_valid '$(store "$e")'" || u2=$?
-[[ $u1 -eq 0 && $u2 -ne 0 ]] && ok "U _nfw_store_valid accepts route rows, refuses a malformed one (action 'maybe')" || no "U store validator" "valid=$u1 malformed=$u2"
+e=$(newetc u3); printf '%s\n' 'route|4|br-app0|any|wan0|any|tcp|25|drop|c|d|Bad Label' > "$(store "$e")"
+u3=0; lib "$REPO" "$e" "source \"\$NFTBAN_LIB_DIR/lib/nftban_immutable_owned.sh\" >/dev/null 2>&1; _nfw_store_valid '$(store "$e")'" || u3=$?
+[[ $u1 -eq 0 && $u2 -ne 0 && $u3 -ne 0 ]] && ok "U _nfw_store_valid accepts route rows (11 fields, and 12 with a label), refuses a malformed one (action 'maybe') and a bad label" || no "U store validator" "valid=$u1 malformed=$u2 badlabel=$u3"
 
 # C — v1.240.0 compatibility (frozen copy of the v1.240.0 reader and store validator)
 cat > "$SB/v1240_reader.sh" <<'V1240'

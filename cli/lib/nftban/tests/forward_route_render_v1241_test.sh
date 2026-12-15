@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-14"
-# meta:description="v1.241 unified forwarding S2 (20_ FINAL §3, owner N1 GO 2026-12-14). Drives the REAL lib/nftban_forward.sh and the REAL _firewall_substitute_placeholders over the REAL template. R0 empty store: no route rule, empty anti-spoof set, no placeholder left. R1 legacy store (egress/uplink/publish only): no route rule, the anti-spoof set holds exactly the egress interfaces, the legacy rules are unchanged. R2 exact rule text per row shape (tcp port list, udp single port with a destination, icmp v4 and v6, proto any, in-interface any, out-interface any, a port range, an uplink as in-interface). R3 order in each family: antispoof, every DROP row, every ACCEPT row, then the legacy egress/publish accepts (owner N1: an explicit drop beats a legacy allow; deny before accept). R4 the rule tag number is the row number `forward list` shows. R5 anti-spoof set per family = egress interfaces + non-uplink route in-interfaces, each once. R6 out-interface host rows are not rendered (S4). R7 the row comment never reaches nft. R8 an invalid route line REFUSES the render (a skipped drop row would silently widen), while an invalid legacy line is still only skipped. R9 cap: 257 IPv4 rows refuse the render, 256 render 256 rules. R10 nft -c parses the R2 render (only where nft can validate; otherwise NOT_EXECUTED). R11 the boot projection, generated through the same render authority, carries the same route rules and anti-spoof elements (render-boot diff). R12 CLI wording: list and allow say a rebuild applies forward rows; host rows stay stored only. Set FWD_REF_ROOT=<tree> to run the arms against another tree (negative control: most arms fail on the S1 tree). Documentation addresses only; no traffic, no firewall change."
+# meta:description="v1.241 unified forwarding S2 (20_ FINAL §3, owner N1 GO 2026-12-14). Drives the REAL lib/nftban_forward.sh and the REAL _firewall_substitute_placeholders over the REAL template. R0 empty store: no route rule, empty anti-spoof set, no placeholder left. R1 legacy store (egress/uplink/publish only): no route rule, the anti-spoof set holds exactly the egress interfaces, the legacy rules are unchanged. R2 exact rule text per row shape (tcp port list, udp single port with a destination, icmp v4 and v6, proto any, in-interface any, out-interface any, a port range, an uplink as in-interface). R3 order in each family: antispoof, every DROP row, every ACCEPT row, then the legacy egress/publish accepts (owner N1: an explicit drop beats a legacy allow; deny before accept). R4 `forward list` shows each row's id and label (rule identity, owner GO 2026-12-15: tag nftban:fwd:route:<id>[:<label>], id = r- + 12 hex of the SHA-256 of the tuple key, computed independently by the test). R5 anti-spoof set per family = egress interfaces + non-uplink route in-interfaces, each once. R6 out-interface host rows are not rendered (S4). R7 the row comment never reaches nft. R8 an invalid route line REFUSES the render (a skipped drop row would silently widen), while an invalid legacy line is still only skipped. R9 cap: 257 IPv4 rows refuse the render, 256 render 256 rules. R10 nft -c parses the R2 render (only where nft can validate; otherwise NOT_EXECUTED). R11 the boot projection, generated through the same render authority, carries the same route rules and anti-spoof elements (render-boot diff). R12 CLI wording: list and allow say a rebuild applies forward rows; host rows stay stored only. R13 ids stay the same when another row is removed and the rest reordered. R14 --label is the 12th field after the date; allow prints the tag; remove and egress refuse --label. R15 the label does not change the id. R16 label charset (upper case, space, '|', 25 characters, control, non-ASCII refused; 24 accepted; a hand-edited bad label refuses the render). R17 the same tuple twice and a forced id collision (stub sha256sum) each refuse the render naming the rows. R18 the longest tag is 56 characters and parses (R10). Set FWD_REF_ROOT=<tree> to run the arms against another tree (negative control: most arms fail on the S1 tree). Documentation addresses only; no traffic, no firewall change."
 # meta:inventory.files="cli/lib/nftban/lib/nftban_forward.sh,cli/lib/nftban/cli/cmd_firewall.sh,cli/lib/nftban/lib/boot_projection.sh,install/nftables/nftables.conf.tpl"
 # meta:inventory.binaries="bash,awk,grep,sed,mktemp,nft"
 # meta:inventory.env_vars="FWD_REF_ROOT"
@@ -61,7 +61,10 @@ chain() { awk -v t="table $2 nftban {" '$0==t{p=1} p&&/^    chain forward \{/{c=
 # setblk <file> <ip|ip6> <set> : that set's block
 setblk() { awk -v t="table $2 nftban {" -v s="    set $3 {" '$0==t{p=1} p&&$0==s{c=1} c{print} c&&/^    \}/{exit}' "$1"; }
 # tags <chain text> : the nftban:fwd:<id> sequence of the rules
-tags() { grep -oE 'comment "nftban:fwd:[a-z0-9:-]+"' <<<"$1" | sed 's/.*fwd:\([a-z0-9:-]*\)"/\1/' | paste -sd' ' -; }
+# rid <key> : the expected rule id, computed here independently of the library: r- + the first
+# 12 hex digits of the SHA-256 of the row key (route|fam|in|src|out|dst|proto|ports).
+rid() { local h; h=$(printf '%s' "$1" | sha256sum); printf 'r-%s' "${h:0:12}"; }
+tags() { grep -oE 'comment "nftban:fwd:[a-z0-9:.-]+"' <<<"$1" | sed 's/.*fwd:\([a-z0-9:.-]*\)"/\1/' | paste -sd' ' -; }
 
 # --- R0 empty store ------------------------------------------------------------
 : > "$STORE"; rc=0; render "$SB/r0.nft" 2>"$SB/r0.err" || rc=$?
@@ -94,42 +97,49 @@ printf '%s\n' \
     'route|6|br-app1|any|wan0|any|icmp|any|drop|t|d' \
     'route|4|br-app1|any|host|any|tcp|22|accept|t|d' \
     'route|4|br-app0|any|wan0|any|tcp|1000-2000|drop|t|d' \
-    'route|4|wan0|any|br-app0|any|tcp|8080|accept|t|d' > "$STORE"
+    'route|4|wan0|any|br-app0|any|tcp|8080|accept|t|d' \
+    'route|4|br-app0|any|wan0|any|udp|123|accept|t|d|abcdefghijklmnopqrstuv.x' > "$STORE"
+T1=$(rid 'route|4|br-app0|198.51.100.0/24|wan0|any|tcp|80,443'); T2=$(rid 'route|6|br-app0|2001:db8:1::/64|wan0|2001:db8:ff::/48|udp|53')
+T3=$(rid 'route|4|br-app0|any|any|203.0.113.0/24|icmp|any'); T4=$(rid 'route|4|any|any|wan0|any|any|any')
+T5=$(rid 'route|6|br-app1|any|wan0|any|icmp|any'); T6=$(rid 'route|4|br-app1|any|host|any|tcp|22')
+T7=$(rid 'route|4|br-app0|any|wan0|any|tcp|1000-2000'); T8=$(rid 'route|4|wan0|any|br-app0|any|tcp|8080')
+T9=$(rid 'route|4|br-app0|any|wan0|any|udp|123'); L9="abcdefghijklmnopqrstuv.x"
 rc=0; render "$SB/r2.nft" 2>"$SB/r2.err" || rc=$?
 c4=$(chain "$SB/r2.nft" ip); c6=$(chain "$SB/r2.nft" ip6)
 declare -A WANT=(
-    [1]='        iifname "br-app0" ip saddr 198.51.100.0/24 oifname "wan0" tcp dport { 80, 443 } counter accept comment "nftban:fwd:route:1"'
-    [2]='        iifname "br-app0" ip6 saddr 2001:db8:1::/64 oifname "wan0" ip6 daddr 2001:db8:ff::/48 udp dport 53 counter accept comment "nftban:fwd:route:2"'
-    [3]='        iifname "br-app0" ip daddr 203.0.113.0/24 meta l4proto icmp counter drop comment "nftban:fwd:route:3"'
-    [4]='        oifname "wan0" counter accept comment "nftban:fwd:route:4"'
-    [5]='        iifname "br-app1" oifname "wan0" meta l4proto ipv6-icmp counter drop comment "nftban:fwd:route:5"'
-    [7]='        iifname "br-app0" oifname "wan0" tcp dport 1000-2000 counter drop comment "nftban:fwd:route:7"'
-    [8]='        iifname "wan0" oifname "br-app0" tcp dport 8080 counter accept comment "nftban:fwd:route:8"'
+    [1]="        iifname \"br-app0\" ip saddr 198.51.100.0/24 oifname \"wan0\" tcp dport { 80, 443 } counter accept comment \"nftban:fwd:route:$T1\""
+    [2]="        iifname \"br-app0\" ip6 saddr 2001:db8:1::/64 oifname \"wan0\" ip6 daddr 2001:db8:ff::/48 udp dport 53 counter accept comment \"nftban:fwd:route:$T2\""
+    [3]="        iifname \"br-app0\" ip daddr 203.0.113.0/24 meta l4proto icmp counter drop comment \"nftban:fwd:route:$T3\""
+    [4]="        oifname \"wan0\" counter accept comment \"nftban:fwd:route:$T4\""
+    [5]="        iifname \"br-app1\" oifname \"wan0\" meta l4proto ipv6-icmp counter drop comment \"nftban:fwd:route:$T5\""
+    [7]="        iifname \"br-app0\" oifname \"wan0\" tcp dport 1000-2000 counter drop comment \"nftban:fwd:route:$T7\""
+    [9]="        iifname \"br-app0\" oifname \"wan0\" udp dport 123 counter accept comment \"nftban:fwd:route:$T9:$L9\""
+    [8]="        iifname \"wan0\" oifname \"br-app0\" tcp dport 8080 counter accept comment \"nftban:fwd:route:$T8\""
 )
 r2ok=1
-for n in 1 3 4 7 8; do grep -qxF -- "${WANT[$n]}" <<<"$c4" || { r2ok=0; echo "      IPv4 rule #$n missing or different; got: $(grep -F "route:$n\"" <<<"$c4")"; }; done
-for n in 2 5; do grep -qxF -- "${WANT[$n]}" <<<"$c6" || { r2ok=0; echo "      IPv6 rule #$n missing or different; got: $(grep -F "route:$n\"" <<<"$c6")"; }; done
+for n in 1 3 4 7 8 9; do grep -qxF -- "${WANT[$n]}" <<<"$c4" || { r2ok=0; echo "      IPv4 rule #$n missing or different; want: ${WANT[$n]}"; }; done
+for n in 2 5; do grep -qxF -- "${WANT[$n]}" <<<"$c6" || { r2ok=0; echo "      IPv6 rule #$n missing or different; want: ${WANT[$n]}"; }; done
 [[ $rc -eq 0 && $r2ok -eq 1 ]] && ok "R2 exact rule text: port list, single port + destination, icmp v4/v6, proto any, in any, out any, port range, uplink as in-interface" \
     || no "R2 rule text" "rc=$rc $(sed -n 1p "$SB/r2.err")"
 
 t4=$(tags "$c4"); t6=$(tags "$c6")
-[[ "$t4" == "ban-manual ban ct invalid antispoof route:3 route:7 route:1 route:4 route:8 egress publish-tcp publish-udp" \
-   && "$t6" == "ban-manual ban ct invalid antispoof route:5 route:2 egress publish-tcp publish-udp" ]] \
+[[ "$t4" == "ban-manual ban ct invalid antispoof route:$T3 route:$T7 route:$T1 route:$T4 route:$T8 route:$T9:$L9 egress publish-tcp publish-udp" \
+   && "$t6" == "ban-manual ban ct invalid antispoof route:$T5 route:$T2 egress publish-tcp publish-udp" ]] \
     && ok "R3 order per family: antispoof, DROP rows, ACCEPT rows, then the legacy egress/publish accepts" \
     || no "R3 order" "ip: $t4 | ip6: $t6"
 
 lst=$(lib "nftban_forward_list" 2>&1)
-if grep -qF 'route #4  IPv4  any any -> wan0 any  any any  accept' <<<"$lst" && grep -qF 'route #8  IPv4  wan0 any -> br-app0 any  tcp 8080  accept' <<<"$lst" \
-   && grep -qF 'route #5  IPv6  br-app1 any -> wan0 any  icmp any  drop' <<<"$lst"; then
-    ok "R4 rule tag nftban:fwd:route:<n> = the row number forward list shows (#4, #5, #8)"
-else no "R4 numbering" "$(grep -F 'route #' <<<"$lst" | paste -sd'|' -)"; fi
+if grep -qF "route $T4  -  IPv4  any any -> wan0 any  any any  accept" <<<"$lst" && grep -qF "route $T8  -  IPv4  wan0 any -> br-app0 any  tcp 8080  accept" <<<"$lst" \
+   && grep -qF "route $T5  -  IPv6  br-app1 any -> wan0 any  icmp any  drop" <<<"$lst" && grep -qF "route $T9  $L9  IPv4  br-app0 any -> wan0 any  udp 123  accept" <<<"$lst"; then
+    ok "R4 forward list shows each row's id (the rule tag) and label ('-' when none)"
+else no "R4 list ids" "$(grep -F '  route ' <<<"$lst" | paste -sd'|' -)"; fi
 
 s4=$(setblk "$SB/r2.nft" ip fwd_antispoof_ifaces); s6=$(setblk "$SB/r2.nft" ip6 fwd_antispoof_ifaces)
 [[ "$s4" == *'elements = { "docker0", "br-app0" }'* && "$s6" == *'elements = { "docker0", "br-app0", "br-app1" }'* ]] \
     && ok "R5 anti-spoof set: egress + non-uplink route in-interfaces per family, once each (wan0 uplink and the host-only br-app1 row excluded from ip)" \
     || no "R5 anti-spoof set" "ip=[${s4//$'\n'/ }] ip6=[${s6//$'\n'/ }]"
 
-! grep -q 'nftban:fwd:route:6"' "$SB/r2.nft" && [[ $rc -eq 0 ]] && ok "R6 out-interface host row (#6) is not rendered (INPUT projection is S4)" || no "R6 host row rendered"
+! grep -q "nftban:fwd:route:$T6" "$SB/r2.nft" && [[ $rc -eq 0 ]] && ok "R6 out-interface host row (#6) is not rendered (INPUT projection is S4)" || no "R6 host row rendered"
 ! grep -q 'zz-comment-marker' "$SB/r2.nft" && [[ $rc -eq 0 ]] && ok "R7 the row comment never reaches nft" || no "R7 comment copied into nft"
 
 # --- R8 invalid lines --------------------------------------------------------------
@@ -138,7 +148,7 @@ rm -f "$SB/r8.nft"; rc=0; render "$SB/r8.nft" 2>"$SB/r8.err" || rc=$?
 r8a=0; [[ $rc -ne 0 ]] && grep -q 'invalid route row' "$SB/r8.err" && grep -q 'render refused' "$SB/r8.err" && [[ ! -s "$SB/r8.nft" ]] && r8a=1
 printf '%s\n' 'egress|docker0|t|d' 'nonsense|x' 'route|4|br-app0|any|wan0|any|tcp|80|drop|t|d' > "$STORE"
 rc2=0; render "$SB/r8b.nft" 2>"$SB/r8b.err" || rc2=$?
-r8b=0; [[ $rc2 -eq 0 ]] && grep -q 'invalid record skipped' "$SB/r8b.err" && grep -q 'nftban:fwd:route:1"' "$SB/r8b.nft" && r8b=1
+r8b=0; [[ $rc2 -eq 0 ]] && grep -q 'invalid record skipped' "$SB/r8b.err" && grep -qF "nftban:fwd:route:$(rid 'route|4|br-app0|any|wan0|any|tcp|80')\"" "$SB/r8b.nft" && r8b=1
 [[ $r8a -eq 1 && $r8b -eq 1 ]] && ok "R8 an invalid route line refuses the render (nothing written); an invalid legacy line is still only skipped" \
     || no "R8 invalid lines" "route: rc=$rc $(sed -n 1p "$SB/r8.err") | legacy: rc=$rc2"
 
@@ -214,6 +224,64 @@ if grep -qF 'Not applied yet. Apply with: nftban firewall rebuild --confirm' <<<
    && grep -qF 'Route rows with out-interface host are stored only' <<<"$lst"; then
     ok "R12 CLI: a forward row says rebuild applies it; a host row says stored only; list says both"
 else no "R12 CLI wording" "${o1//$'\n'/ | } || ${o2//$'\n'/ | }"; fi
+
+# --- R13-R18 rule identity (owner GO 2026-12-15, 20_ FINAL §12) ---------------------------
+KX='route|4|br-app0|any|wan0|any|tcp|25'; KY='route|4|br-app0|any|wan0|any|tcp|26'; KZ='route|6|br-app0|any|wan0|any|tcp|27'
+printf '%s\n' 'uplink|wan0|t|d' "$KX|drop|t|d" "$KY|accept|t|d" "$KZ|accept|t|d" > "$STORE"
+rc=0; render "$SB/r13a.nft" 2>/dev/null || rc=$?
+printf '%s\n' 'uplink|wan0|t|d' "$KZ|accept|t|d" "$KX|drop|t|d" > "$STORE"
+rcb=0; render "$SB/r13b.nft" 2>/dev/null || rcb=$?
+ta=$(grep -oE 'nftban:fwd:route:[a-z0-9:.-]+' "$SB/r13a.nft" | sort | paste -sd' ' -)
+tb=$(grep -oE 'nftban:fwd:route:[a-z0-9:.-]+' "$SB/r13b.nft" | sort | paste -sd' ' -)
+want_b=$(printf 'nftban:fwd:route:%s\n' "$(rid "$KX")" "$(rid "$KZ")" | sort | paste -sd' ' -)
+[[ $rc -eq 0 && $rcb -eq 0 && "$tb" == "$want_b" && "$ta" == *"$(rid "$KX")"* && "$ta" == *"$(rid "$KZ")"* ]] \
+    && ok "R13 ids are stable: removing a row and reordering the others leaves their tags unchanged" || no "R13 id stability" "a=[$ta] b=[$tb]"
+
+: > "$STORE"
+o1=$(lib "nftban_forward_cli allow route --family 4 --in br-app0 --out wan0 --proto tcp --port 25 --action drop --label mail.block-1 --comment c" 2>&1)
+line=$(grep -F "$KX|" "$STORE")
+IFS='|' read -r -a lf <<<"$line"
+o2=$(lib "nftban_forward_cli remove route --family 4 --in br-app0 --out wan0 --proto tcp --port 25 --label x" 2>&1); rr=$?
+o3=$(lib "nftban_forward_cli allow egress docker0 --label x" 2>&1); re=$?
+[[ "${#lf[@]}" -eq 12 && "${lf[8]}" == drop && "${lf[9]}" == c && "${lf[11]}" == mail.block-1 && "$o1" == *"(rule nftban:fwd:route:$(rid "$KX"):mail.block-1)"* \
+   && $rr -ne 0 && "$o2" == *"no --label"* && $re -ne 0 && "$(grep -c . "$STORE")" -eq 1 ]] \
+    && ok "R14 serialization: --label is the 12th field after the date; allow prints the tag; remove and egress refuse --label" \
+    || no "R14 serialization" "fields=${#lf[@]} line=$line | $o1 | rr=$rr $o2 | re=$re $o3"
+
+rc=0; render "$SB/r15a.nft" 2>/dev/null || rc=$?
+lib "nftban_forward_cli remove route --family 4 --in br-app0 --out wan0 --proto tcp --port 25" >/dev/null 2>&1
+lib "nftban_forward_cli allow route --family 4 --in br-app0 --out wan0 --proto tcp --port 25 --action drop" >/dev/null 2>&1
+rcb=0; render "$SB/r15b.nft" 2>/dev/null || rcb=$?
+[[ $rc -eq 0 && $rcb -eq 0 ]] && grep -qF "comment \"nftban:fwd:route:$(rid "$KX"):mail.block-1\"" "$SB/r15a.nft" \
+   && grep -qF "comment \"nftban:fwd:route:$(rid "$KX")\"" "$SB/r15b.nft" \
+    && ok "R15 the label is metadata: the same tuple keeps its id with and without the label" || no "R15 label vs id" "rc=$rc rcb=$rcb"
+
+: > "$STORE"; bad=0
+for l in 'Mail' 'a b' 'x|y' 'abcdefghijklmnopqrstuvwxy' 'tab'$'\t''x' 'é'; do
+    if lib "nftban_forward_cli allow route --family 4 --in br-app0 --out wan0 --proto tcp --port 25 --action drop --label '$l'" >/dev/null 2>&1; then bad=1; echo "      label accepted: [$l]"; fi
+done
+lib "nftban_forward_cli allow route --family 4 --in br-app0 --out wan0 --proto tcp --port 25 --action drop --label abcdefghijklmnopqrstuvwx" >/dev/null 2>&1 || { bad=1; echo "      24-char label refused"; }
+printf '%s\n' "$KX|drop|t|d|Bad_Label" > "$STORE"
+rc=0; rm -f "$SB/r16.nft"; render "$SB/r16.nft" 2>"$SB/r16.err" || rc=$?
+[[ $bad -eq 0 && $rc -ne 0 && ! -s "$SB/r16.nft" ]] && grep -q "invalid label 'Bad_Label'" "$SB/r16.err" \
+    && ok "R16 charset: upper case, space, '|', 25 characters, control and non-ASCII refused; 24 accepted; a hand-edited bad label refuses the render" \
+    || no "R16 charset" "rc=$rc $(sed -n 1p "$SB/r16.err")"
+
+printf '%s\n' "$KX|drop|t|d" "$KX|accept|t|d" > "$STORE"
+rc=0; rm -f "$SB/r17a.nft"; render "$SB/r17a.nft" 2>"$SB/r17a.err" || rc=$?
+mkdir -p "$SB/coll"; printf '#!/bin/sh\ncat >/dev/null\necho "0123456789abcdef  -"\n' > "$SB/coll/sha256sum"; chmod +x "$SB/coll/sha256sum"
+printf '%s\n' "$KX|drop|t|d" "$KY|accept|t|d" > "$STORE"
+rcb=0; rm -f "$SB/r17b.nft"
+env -i PATH="$SB/coll:/usr/bin:/bin" HOME="$SB" NFTBAN_CONFIG_DIR="$SB/etc" NFTBAN_LIB_DIR="$LIBDIR" \
+    bash -c 'source "$1/cli/cmd_firewall.sh" >/dev/null 2>&1; _firewall_substitute_placeholders "$2" "$3"' _ "$LIBDIR" "$TPL" "$SB/r17b.nft" 2>"$SB/r17b.err" || rcb=$?
+[[ $rc -ne 0 && ! -s "$SB/r17a.nft" && $rcb -ne 0 && ! -s "$SB/r17b.nft" ]] && grep -qF "two route rows have the id $(rid "$KX")" "$SB/r17a.err" \
+   && grep -qF "two route rows have the id r-0123456789ab ($KX and $KY)" "$SB/r17b.err" \
+    && ok "R17 duplicates: the same tuple twice, and two tuples with a forced id collision, each refuse the render naming the rows" \
+    || no "R17 duplicates" "rc=$rc $(sed -n 1p "$SB/r17a.err") | rcb=$rcb $(sed -n 1p "$SB/r17b.err")"
+
+t9="nftban:fwd:route:$T9:$L9"
+[[ ${#t9} -eq 56 ]] && grep -qF "\"$t9\"" "$SB/r2.nft" && ok "R18 the longest tag (24-character label) is 56 characters and is in the R2 render (R10 parses it)" \
+    || no "R18 tag length" "len=${#t9}"
 
 echo ""
 echo "RESULT: $([[ $FAIL -eq 0 ]] && echo PASS || echo FAIL) (pass=$PASS fail=$FAIL)"

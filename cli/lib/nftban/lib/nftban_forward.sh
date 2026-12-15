@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
-# meta:name="nftban_forward" meta:type="lib" meta:version="1.235.0" meta:owner="Antonios Voulvoulis <contact@nftban.com>" meta:description="v1.235 forwarding policy store (owner D1-D5, 2026-10-06; bans Q1/Q2 2026-10-08). The single source of truth for NFTBan's forwarding allows is /etc/nftban/forward.d/forward.conf, written only by `nftban firewall forward allow|remove|migrate`. Every render projects it into the fwd_* sets of the nftban forward chain (same transaction as the rules, and the boot projection). Records: egress|<ifname>|<comment>|<date>, uplink|<ifname>|<comment>|<date>, publish|<tcp|udp>|<host port>|<4|6>|<addr|prefix|any>|<comment>|<date>, v1.241 S1: route|<4|6>|<in-if|any>|<src>|<out-if|host|any>|<dst>|<tcp|udp|icmp|any>|<ports|any>|<accept|drop>|<comment>|<date> (v1.241 S2: rows with a forward out-interface are projected as one tagged rule each, drop rows before accept rows, before the legacy accepts; out-interface host rows are stored only). A bad line is reported and skipped, never guessed. Discovery never writes here."
+# meta:name="nftban_forward" meta:type="lib" meta:version="1.235.0" meta:owner="Antonios Voulvoulis <contact@nftban.com>" meta:description="v1.235 forwarding policy store (owner D1-D5, 2026-10-06; bans Q1/Q2 2026-10-08). The single source of truth for NFTBan's forwarding allows is /etc/nftban/forward.d/forward.conf, written only by `nftban firewall forward allow|remove|migrate`. Every render projects it into the fwd_* sets of the nftban forward chain (same transaction as the rules, and the boot projection). Records: egress|<ifname>|<comment>|<date>, uplink|<ifname>|<comment>|<date>, publish|<tcp|udp>|<host port>|<4|6>|<addr|prefix|any>|<comment>|<date>, v1.241 S1: route|<4|6>|<in-if|any>|<src>|<out-if|host|any>|<dst>|<tcp|udp|icmp|any>|<ports|any>|<accept|drop>|<comment>|<date>[|<label>] (v1.241 S2: rows with a forward out-interface are projected as one rule each, tagged nftban:fwd:route:<id>[:<label>] with id = r- + 12 hex of the SHA-256 of the tuple key, drop rows before accept rows, before the legacy accepts; out-interface host rows are stored only). A bad line is reported and skipped, never guessed. Discovery never writes here."
 # meta:inventory.files="/etc/nftban/forward.d/forward.conf"
 # meta:inventory.binaries=""
 # meta:inventory.env_vars="NFTBAN_CONFIG_DIR"
@@ -69,7 +69,7 @@ _nftban_fwd_route_check() {
     local -a f=("$@")
     local fam="${f[1]:-}" in="${f[2]:-}" src="${f[3]:-}" out="${f[4]:-}" dst="${f[5]:-}" proto="${f[6]:-}" ports="${f[7]:-}" action="${f[8]:-}"
     [[ ${#f[@]} -ge 9 ]] || { echo "route needs family|in-if|source|out-if|destination|protocol|ports|action"; return 1; }
-    [[ ${#f[@]} -le 11 ]] || { echo "route has too many fields"; return 1; }
+    [[ ${#f[@]} -le 12 ]] || { echo "route has too many fields"; return 1; }
     [[ "$fam" == 4 || "$fam" == 6 ]] || { echo "family must be 4 or 6"; return 1; }
     [[ "$in" == any ]] || { [[ "$in" != host ]] && _nftban_fwd_valid_ifname "$in"; } || { echo "invalid in-interface '$in' (an interface name or any)"; return 1; }
     [[ "$out" == any || "$out" == host ]] || _nftban_fwd_valid_ifname "$out" || { echo "invalid out-interface '$out' (an interface name, host or any)"; return 1; }
@@ -78,6 +78,7 @@ _nftban_fwd_route_check() {
     case "$proto" in tcp|udp|icmp|any) ;; *) echo "protocol must be tcp, udp, icmp or any"; return 1 ;; esac
     _nftban_fwd_valid_ports "$ports" || { echo "invalid ports '$ports' (any, N, N-M or a list of up to 16, ports 1-65535)"; return 1; }
     [[ "$action" == accept || "$action" == drop ]] || { echo "action must be accept or drop"; return 1; }
+    [[ -z "${f[11]:-}" ]] || _nftban_fwd_valid_label "${f[11]}" || { echo "invalid label '${f[11]}' (1-24 characters: a-z 0-9 . _ -)"; return 1; }
     # Refusals (20_ FINAL §2.1), each with its reason.
     if [[ "$in" == any && "$out" == any ]]; then
         echo "refused: in-interface and out-interface are both any (that would make this host an open router; name at least one interface)"; return 1
@@ -103,6 +104,33 @@ nftban_forward_route_key() {
     local -a f=()
     IFS='|' read -r -a f <<<"$1"
     printf 'route|%s|%s|%s|%s|%s|%s|%s' "${f[1]:-}" "${f[2]:-}" "${f[3]:-}" "${f[4]:-}" "${f[5]:-}" "${f[6]:-}" "${f[7]:-}"
+}
+
+# v1.241 rule identity (owner GO 2026-12-15, 20_ FINAL §12). The label is the optional 12th
+# field (after the date), so an 11-field S1 row reads as "no label". Metadata only: it is not
+# part of the key, the id or the match.
+_nftban_fwd_valid_label() { [[ "$1" =~ ^[a-z0-9._-]{1,24}$ ]]; }
+
+# nftban_forward_route_id <record> : r- + the first 12 hex digits of the SHA-256 of the row's key
+# (nftban_forward_route_key). Derived, never stored: the same tuple has the same id on every host
+# and after any reorder or removal of other rows; the action, label, comment and date do not
+# change it. Two rows with one id (the same tuple twice, or a collision) refuse the render.
+nftban_forward_route_id() {
+    local h
+    h=$(printf '%s' "$(nftban_forward_route_key "$1")" | sha256sum) || return 1
+    [[ "$h" =~ ^[0-9a-f]{12} ]] || return 1
+    printf 'r-%s' "${h:0:12}"
+}
+
+# nftban_forward_route_tag <record> : the nft rule comment, nftban:fwd:route:<id>[:<label>]
+# (at most 17 + 14 + 1 + 24 = 56 characters; nft allows 128).
+nftban_forward_route_tag() {
+    local id lab
+    local -a f=()
+    id=$(nftban_forward_route_id "$1") || return 1
+    IFS='|' read -r -a f <<<"$1"
+    lab="${f[11]:-}"
+    printf 'nftban:fwd:route:%s%s' "$id" "${lab:+:$lab}"
 }
 
 # Route rows per family (20_ FINAL §3.1 cap).
@@ -174,9 +202,9 @@ _nftban_fwd_lines() {
 # _nftban_fwd_route_rule <n> <record> : the one nft rule (20_ FINAL §3.1 shape A) for a
 # forward route row. Every field that is not `any` becomes a match, so the rule is never
 # broader than the row. The row's comment is never copied into nft; the rule carries only
-# the tag nftban:fwd:route:<n> (n = the row number `forward list` shows).
+# the tag nftban:fwd:route:<id>[:<label>] (nftban_forward_route_tag).
 _nftban_fwd_route_rule() {
-    local n="$1" pf r=""
+    local tag="$1" pf r=""
     local -a f=()
     IFS='|' read -r -a f <<<"$2"
     local fam="${f[1]}" in="${f[2]}" src="${f[3]}" out="${f[4]}" dst="${f[5]}" proto="${f[6]}" ports="${f[7]}" action="${f[8]}"
@@ -192,7 +220,7 @@ _nftban_fwd_route_rule() {
             else r+="$proto dport $ports "; fi ;;
         icmp) if [[ "$fam" == 6 ]]; then r+="meta l4proto ipv6-icmp "; else r+="meta l4proto icmp "; fi ;;
     esac
-    printf '        %scounter %s comment "nftban:fwd:route:%s"' "$r" "$action" "$n"
+    printf '        %scounter %s comment "%s"' "$r" "$action" "$tag"
 }
 
 # _nftban_fwd_route_store_problem : prints why the route rows cannot be projected; rc 0 when
@@ -235,7 +263,8 @@ _nftban_fwd_route_store_problem() {
 #   asymmetric routing would drop legitimate traffic.
 # shellcheck disable=SC2034  # the FWD_EL_*/FWD_RT_* assignments ARE the output (read by the caller's render)
 nftban_forward_render_elements() {
-    local recs rc=0 kind a b c d src line why rn=0 rule q
+    local recs rc=0 kind a b c d src line why rule q tag id
+    local -A seen=()
     local -a eg=() up=() t4=() u4=() t6=() u6=() f=() rd4=() ra4=() rd6=() ra6=() rin4=() rin6=() as4=() as6=()
     recs=$(nftban_forward_records) || rc=$?
     [[ $rc -eq 2 ]] && return 2
@@ -255,9 +284,17 @@ nftban_forward_render_elements() {
                 if [[ "$c" == 4 ]]; then src="$d"; [[ "$d" == any ]] && src="0.0.0.0/0"; [[ "$a" == tcp ]] && t4+=("$b . $src") || u4+=("$b . $src")
                 else src="$d"; [[ "$d" == any ]] && src="::/0"; [[ "$a" == tcp ]] && t6+=("$b . $src") || u6+=("$b . $src"); fi ;;
             route)
-                rn=$((rn + 1))
+                tag=$(nftban_forward_route_tag "$line") || {
+                    echo "nftban: forward store: cannot compute the id of a route row (sha256sum failed): render refused, the running rules are kept" >&2
+                    return 3; }
+                id="${tag#nftban:fwd:route:}"; id="${id%%:*}"
+                if [[ -n "${seen[$id]:-}" ]]; then
+                    echo "nftban: forward store: two route rows have the id $id (${seen[$id]} and $(nftban_forward_route_key "$line")): render refused, the running rules are kept (see: nftban firewall forward list)" >&2
+                    return 3
+                fi
+                seen[$id]="$(nftban_forward_route_key "$line")"
                 [[ "${f[4]}" == host ]] && continue
-                rule="$(_nftban_fwd_route_rule "$rn" "$line")"
+                rule="$(_nftban_fwd_route_rule "$tag" "$line")"
                 q="\"${f[2]}\""; [[ "${f[2]}" == any ]] && q=""
                 if [[ "${f[1]}" == 4 ]]; then
                     if [[ "${f[8]}" == drop ]]; then rd4+=("$rule"); else ra4+=("$rule"); fi
@@ -298,14 +335,19 @@ _nftban_fwd_write() {
         || { rm -f "$tmp"; return 1; }
 }
 
-# nftban_forward_add <record-without-date> [comment] : appends one validated record.
+# nftban_forward_add <record-without-date> [comment] [label] : appends one validated record
+# (the label, route rows only, is written as the 12th field after the date).
 # rc 0 added, 1 invalid, 3 already present (same key), 2 store unreadable/unwritable.
 #   v1.241 (owner 2026-12-13): no 5th field is written. A 5th field written by a v1.241
 #   development build (docker:<project>:<compose network>:<network>) is still read and ignored:
 #   no migration, no rewrite of stored records.
 nftban_forward_add() {
-    local rec="$1" comment="${2:-}" why key cur tmp
+    local rec="$1" comment="${2:-}" label="${3:-}" why key cur tmp
     why=$(nftban_forward_valid_record "$rec") || { echo "nftban: refused: $why" >&2; return 1; }
+    if [[ -n "$label" ]]; then
+        [[ "$rec" == route\|* ]] || { echo "nftban: refused: --label applies to route rows only" >&2; return 1; }
+        _nftban_fwd_valid_label "$label" || { echo "nftban: refused: invalid label '$label' (1-24 characters: a-z 0-9 . _ -)" >&2; return 1; }
+    fi
     comment="${comment//|/ }"; comment="${comment//$'\n'/ }"; comment="${comment:0:120}"
     key="$rec"
     cur=$(nftban_forward_records) || return 2
@@ -333,7 +375,7 @@ nftban_forward_add() {
         echo "nftban: already present: $key" >&2; return 3
     fi
     tmp=$(mktemp) || return 2
-    { [[ -e "$(nftban_forward_store_path)" ]] && cat "$(nftban_forward_store_path)"; printf '%s|%s|%s\n' "$rec" "$comment" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"; } > "$tmp"
+    { [[ -e "$(nftban_forward_store_path)" ]] && cat "$(nftban_forward_store_path)"; printf '%s|%s|%s%s\n' "$rec" "$comment" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${label:+|$label}"; } > "$tmp"
     _nftban_fwd_write "$tmp" || { rm -f "$tmp"; return 2; }
     rm -f "$tmp"
 }
@@ -533,7 +575,8 @@ Usage: nftban firewall forward <command>
   allow publish <port>/<tcp|udp> --from <addr|prefix|any> --family 4|6 [--comment TEXT]
                                  open one published host port to one source (per family)
   allow route --family 4|6 --in IF|any [--from SRC|any] --out IF|host|any [--to DST|any]
-              --proto tcp|udp|icmp|any [--port PORTS|any] --action accept|drop [--comment TEXT]
+              --proto tcp|udp|icmp|any [--port PORTS|any] --action accept|drop
+              [--label NAME] [--comment TEXT]
                                  v1.241: one generic row (in-interface + source -> out-interface +
                                  destination -> protocol -> ports -> action). PORTS: N, N-M or a
                                  list of up to 16. Refused: --in any with --out any; the same
@@ -543,7 +586,11 @@ Usage: nftban firewall forward <command>
                                  rows, both before the egress/publish allows (an explicit drop
                                  narrows an egress allow). Established flows continue; a new drop
                                  row affects new flows. Rows with --out host are stored only in
-                                 this version (not applied to the kernel).
+                                 this version (not applied to the kernel). Each row has an id
+                                 r-<12 hex> derived from its tuple (stable when other rows change);
+                                 --label NAME (1-24 of a-z 0-9 . _ -) is shown next to it and in the
+                                 nft rule tag nftban:fwd:route:<id>[:<label>]. To change a label:
+                                 remove the row and allow it again (the id stays the same).
   remove egress|uplink|publish ...          same keys as allow
   remove route --family … --in … [--from …] --out … [--to …] --proto … [--port …]
                                  the row's key (no --action: one key has one action)
@@ -567,7 +614,17 @@ nftban_forward_list() {
         $1=="egress"  {printf "  egress   %-16s %s\n", $2, $3}
         $1=="uplink"  {printf "  uplink   %-16s %s\n", $2, $3}
         $1=="publish" {printf "  publish  %s/%s from %s (IPv%s)  %s\n", $3, $2, $5, $4, $6}
-        $1=="route"   {r++; printf "  route #%d  IPv%s  %s %s -> %s %s  %s %s  %s  %s\n", r, $2, $3, $4, $5, $6, $7, $8, $9, $10}'
+        '
+    # v1.241 rule identity: each route row with its id (the nft rule tag) and label.
+    local _rl _rt
+    local -a _rf=()
+    while IFS= read -r _rl; do
+        [[ "$_rl" == route\|* ]] || continue
+        IFS='|' read -r -a _rf <<<"$_rl"
+        _rt=$(nftban_forward_route_id "$_rl" 2>/dev/null) || _rt="r-UNKNOWN"
+        printf '  route %s  %s  IPv%s  %s %s -> %s %s  %s %s  %s  %s\n' "$_rt" "${_rf[11]:--}" "${_rf[1]}" "${_rf[2]}" "${_rf[3]}" \
+            "${_rf[4]}" "${_rf[5]}" "${_rf[6]}" "${_rf[7]}" "${_rf[8]}" "${_rf[9]:-}"
+    done <<<"$recs"
     if [[ $'\n'"$recs" == *$'\n'route\|* ]]; then
         echo "  Route rows are applied at rebuild: drop rows first, then accept rows, both before the egress/publish allows."
         local _l _host=0
@@ -607,6 +664,7 @@ _nftban_fwd_parse_key() {
             route:--proto) proto="$2" ;;
             route:--port) port="$2" ;;
             route:--action) action="$2" ;;
+            route:--label) [[ "$verb" == allow ]] || { echo "nftban: forward remove route: no --label (the key is the tuple; the label is not part of it)" >&2; return 1; } ;;
             *) echo "nftban: forward $verb: unknown argument '$1'" >&2; return 1 ;;
         esac
         shift 2
@@ -641,8 +699,12 @@ nftban_forward_allow_remove() {
     # The parser runs in a command substitution, so its _FWD_COMMENT never reaches this shell
     # (v1.235 Docker lab: every `forward allow` without --comment died "_FWD_COMMENT: unbound
     # variable", and a given --comment was dropped). Read it here.
-    local _FWD_COMMENT="" _fa _fprev=""
-    for _fa in "$@"; do [[ "$_fprev" == --comment ]] && _FWD_COMMENT="$_fa"; _fprev="$_fa"; done
+    local _FWD_COMMENT="" _FWD_LABEL="" _fa _fprev=""
+    for _fa in "$@"; do
+        [[ "$_fprev" == --comment ]] && _FWD_COMMENT="$_fa"
+        [[ "$_fprev" == --label ]] && _FWD_LABEL="$_fa"
+        _fprev="$_fa"
+    done
     kind="${key%%|*}"
     if [[ "$verb" == allow && "$kind" == egress ]] && ! nftban_forward_recognised_bridge "${key#egress|}"; then
         echo "nftban: refused: '${key#egress|}' is not a recognised and tested bridge (v1.235 supports the Docker CE bridge driver: docker0, br-<12 hex>)" >&2
@@ -653,8 +715,10 @@ nftban_forward_allow_remove() {
             local why
             why=$(nftban_forward_valid_record "$key") || { echo "nftban: $why" >&2; return 1; }
         fi
-        nftban_forward_add "$key" "$_FWD_COMMENT"; rc=$?
-        [[ $rc -eq 0 ]] && echo "Recorded: $key"
+        nftban_forward_add "$key" "$_FWD_COMMENT" "$_FWD_LABEL"; rc=$?
+        if [[ $rc -eq 0 && "$kind" == route ]]; then
+            echo "Recorded: $key (rule $(nftban_forward_route_tag "$key|||$_FWD_LABEL"))"
+        elif [[ $rc -eq 0 ]]; then echo "Recorded: $key"; fi
         [[ $rc -eq 0 && "$kind" == publish ]] && _nftban_fwd_publish_path_note "$key"
     else
         nftban_forward_remove "$key"; rc=$?
