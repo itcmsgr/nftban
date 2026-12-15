@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-14"
-# meta:description="v1.241 unified forwarding S2 (20_ FINAL §3, owner N1 GO 2026-12-14). Drives the REAL lib/nftban_forward.sh and the REAL _firewall_substitute_placeholders over the REAL template. R0 empty store: no route rule, empty anti-spoof set, no placeholder left. R1 legacy store (egress/uplink/publish only): no route rule, the anti-spoof set holds exactly the egress interfaces, the legacy rules are unchanged. R2 exact rule text per row shape (tcp port list, udp single port with a destination, icmp v4 and v6, proto any, in-interface any, out-interface any, a port range, an uplink as in-interface). R3 order in each family: antispoof, every DROP row, every ACCEPT row, then the legacy egress/publish accepts (owner N1: an explicit drop beats a legacy allow; deny before accept). R4 `forward list` shows each row's id and label (rule identity, owner GO 2026-12-15: tag nftban:fwd:route:<id>[:<label>], id = r- + 12 hex of the SHA-256 of the tuple key, computed independently by the test). R5 anti-spoof set per family = egress interfaces + non-uplink route in-interfaces, each once. R6 out-interface host rows are not rendered (S4). R7 the row comment never reaches nft. R8 an invalid route line REFUSES the render (a skipped drop row would silently widen), while an invalid legacy line is still only skipped. R9 cap: 257 IPv4 rows refuse the render, 256 render 256 rules. R10 nft -c parses the R2 render (only where nft can validate; otherwise NOT_EXECUTED). R11 the boot projection, generated through the same render authority, carries the same route rules and anti-spoof elements (render-boot diff). R12 CLI wording: list and allow say a rebuild applies forward rows; host rows stay stored only. R13 ids stay the same when another row is removed and the rest reordered. R14 --label is the 12th field after the date; allow prints the tag; remove and egress refuse --label. R15 the label does not change the id. R16 label charset (upper case, space, '|', 25 characters, control, non-ASCII refused; 24 accepted; a hand-edited bad label refuses the render). R17 the same tuple twice and a forced id collision (stub sha256sum) each refuse the render naming the rows. R18 the longest tag is 56 characters and parses (R10). Set FWD_REF_ROOT=<tree> to run the arms against another tree (negative control: most arms fail on the S1 tree). Documentation addresses only; no traffic, no firewall change."
+# meta:description="v1.241 unified forwarding S2 (20_ FINAL §3, owner N1 GO 2026-12-14). Drives the REAL lib/nftban_forward.sh and the REAL _firewall_substitute_placeholders over the REAL template. R0 empty store: no route rule, empty anti-spoof set, no placeholder left. R1 legacy store (egress/uplink/publish only): no route rule, the anti-spoof set holds exactly the egress interfaces, the legacy rules are unchanged. R2 exact rule text per row shape (tcp port list, udp single port with a destination, icmp v4 and v6, proto any, in-interface any, out-interface any, a port range, an uplink as in-interface). R3 order in each family: antispoof, every DROP row, every ACCEPT row, then the legacy egress/publish accepts (owner N1: an explicit drop beats a legacy allow; deny before accept). R4 `forward list` shows each row's id and label (rule identity, owner GO 2026-12-15: tag nftban:fwd:route:<id>[:<label>], id = r- + 12 hex of the SHA-256 of the tuple key, computed independently by the test). R5 anti-spoof set per family = egress interfaces + non-uplink route in-interfaces, each once. R6 out-interface host rows are not rendered (S4). R7 the row comment never reaches nft. R8 an invalid route line REFUSES the render (a skipped drop row would silently widen), while an invalid legacy line is still only skipped. R9 cap: 257 IPv4 rows refuse the render, 256 render 256 rules. R10 nft -c parses the R2 render (only where nft can validate; otherwise NOT_EXECUTED). R11 the boot projection, generated through the same render authority, carries the same route rules and anti-spoof elements (render-boot diff). R12 CLI wording: list and allow say a rebuild applies forward rows; host rows stay stored only. R13 ids stay the same when another row is removed and the rest reordered. R14 --label is the 12th field after the date; allow prints the tag; remove and egress refuse --label. R15 the label does not change the id. R16 label charset (upper case, space, '|', 25 characters, control, non-ASCII refused; 24 accepted; a hand-edited bad label refuses the render). R17 the same tuple twice and a forced id collision (stub sha256sum) each refuse the render naming the rows. R18 the longest tag is 56 characters and parses (R10). R19 one sha256sum process hashes every row of a render (60 rows). Set FWD_REF_ROOT=<tree> to run the arms against another tree (negative control: most arms fail on the S1 tree). Documentation addresses only; no traffic, no firewall change."
 # meta:inventory.files="cli/lib/nftban/lib/nftban_forward.sh,cli/lib/nftban/cli/cmd_firewall.sh,cli/lib/nftban/lib/boot_projection.sh,install/nftables/nftables.conf.tpl"
 # meta:inventory.binaries="bash,awk,grep,sed,mktemp,nft"
 # meta:inventory.env_vars="FWD_REF_ROOT"
@@ -269,7 +269,15 @@ rc=0; rm -f "$SB/r16.nft"; render "$SB/r16.nft" 2>"$SB/r16.err" || rc=$?
 
 printf '%s\n' "$KX|drop|t|d" "$KX|accept|t|d" > "$STORE"
 rc=0; rm -f "$SB/r17a.nft"; render "$SB/r17a.nft" 2>"$SB/r17a.err" || rc=$?
-mkdir -p "$SB/coll"; printf '#!/bin/sh\ncat >/dev/null\necho "0123456789abcdef  -"\n' > "$SB/coll/sha256sum"; chmod +x "$SB/coll/sha256sum"
+# A sha256sum that answers one fixed digest for every input, in both modes (stdin, and the batch
+# form with one file per key), so two different tuples collide on the batch path too.
+mkdir -p "$SB/coll"; cat > "$SB/coll/sha256sum" <<'STUB'
+#!/bin/sh
+H=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+if [ "$#" -eq 0 ]; then cat >/dev/null; echo "$H  -"; exit 0; fi
+for a in "$@"; do [ "$a" = "--" ] && continue; echo "$H  $a"; done
+STUB
+chmod +x "$SB/coll/sha256sum"
 printf '%s\n' "$KX|drop|t|d" "$KY|accept|t|d" > "$STORE"
 rcb=0; rm -f "$SB/r17b.nft"
 env -i PATH="$SB/coll:/usr/bin:/bin" HOME="$SB" NFTBAN_CONFIG_DIR="$SB/etc" NFTBAN_LIB_DIR="$LIBDIR" \
@@ -278,6 +286,17 @@ env -i PATH="$SB/coll:/usr/bin:/bin" HOME="$SB" NFTBAN_CONFIG_DIR="$SB/etc" NFTB
    && grep -qF "two route rows have the id r-0123456789ab ($KX and $KY)" "$SB/r17b.err" \
     && ok "R17 duplicates: the same tuple twice, and two tuples with a forced id collision, each refuse the render naming the rows" \
     || no "R17 duplicates" "rc=$rc $(sed -n 1p "$SB/r17a.err") | rcb=$rcb $(sed -n 1p "$SB/r17b.err")"
+
+# R19 one hashing process for all rows: a logging sha256sum wrapper counts the processes of one
+# render of 60 route rows (batch = 1; one per row would be 60). Ids are R2/R13's subject.
+mkdir -p "$SB/cnt"; printf '#!/bin/sh\necho x >> "%s"\nexec /usr/bin/sha256sum "$@"\n' "$SB/cnt/calls" > "$SB/cnt/sha256sum"; chmod +x "$SB/cnt/sha256sum"
+{ echo 'uplink|wan0|t|d'; for p in $(seq 1 60); do echo "route|4|br-app0|any|wan0|any|tcp|$p|accept|t|d"; done; } > "$STORE"
+: > "$SB/cnt/calls"; rc=0
+env -i PATH="$SB/cnt:/usr/bin:/bin" HOME="$SB" NFTBAN_CONFIG_DIR="$SB/etc" NFTBAN_LIB_DIR="$LIBDIR" \
+    bash -c 'source "$1/cli/cmd_firewall.sh" >/dev/null 2>&1; _firewall_substitute_placeholders "$2" "$3"' _ "$LIBDIR" "$TPL" "$SB/r19.nft" 2>/dev/null || rc=$?
+n19=$(grep -c . "$SB/cnt/calls"); r19=$(grep -c 'nftban:fwd:route:r-' "$SB/r19.nft" 2>/dev/null || true)
+[[ $rc -eq 0 && "$n19" -eq 1 && "$r19" -eq 60 ]] && grep -qF "nftban:fwd:route:$(rid 'route|4|br-app0|any|wan0|any|tcp|37')\"" "$SB/r19.nft" \
+    && ok "R19 60 route rows: one sha256sum process for all ids (was one per row); ids unchanged" || no "R19 batch hashing" "rc=$rc processes=$n19 rules=$r19"
 
 t9="nftban:fwd:route:$T9:$L9"
 [[ ${#t9} -eq 56 ]] && grep -qF "\"$t9\"" "$SB/r2.nft" && ok "R18 the longest tag (24-character label) is 56 characters and is in the R2 render (R10 parses it)" \

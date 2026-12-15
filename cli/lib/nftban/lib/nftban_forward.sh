@@ -115,11 +115,48 @@ _nftban_fwd_valid_label() { [[ "$1" =~ ^[a-z0-9._-]{1,24}$ ]]; }
 # (nftban_forward_route_key). Derived, never stored: the same tuple has the same id on every host
 # and after any reorder or removal of other rows; the action, label, comment and date do not
 # change it. Two rows with one id (the same tuple twice, or a collision) refuse the render.
+#   _nftban_fwd_ids_prime computes every id of a store in ONE sha256sum process and caches them
+#   by key (content-addressed, so a cached id can never be stale); without it, one process per row.
 nftban_forward_route_id() {
-    local h
-    h=$(printf '%s' "$(nftban_forward_route_key "$1")" | sha256sum) || return 1
+    local h key
+    local -a f=()
+    IFS='|' read -r -a f <<<"$1"
+    key="route|${f[1]:-}|${f[2]:-}|${f[3]:-}|${f[4]:-}|${f[5]:-}|${f[6]:-}|${f[7]:-}"
+    if declare -p _NFTBAN_FWD_IDCACHE >/dev/null 2>&1 && [[ -n "${_NFTBAN_FWD_IDCACHE[$key]:-}" ]]; then
+        printf '%s' "${_NFTBAN_FWD_IDCACHE[$key]}"; return 0
+    fi
+    h=$(printf '%s' "$key" | sha256sum) || return 1
     [[ "$h" =~ ^[0-9a-f]{12} ]] || return 1
     printf 'r-%s' "${h:0:12}"
+}
+
+# _nftban_fwd_ids_prime <recs> : the ids of all route rows in one sha256sum process (one file per
+# key in a private temporary directory), cached in _NFTBAN_FWD_IDCACHE[key]. rc 1 when the batch
+# cannot run; nftban_forward_route_id then hashes one row at a time (same ids).
+_nftban_fwd_ids_prime() {
+    local recs="$1" d line key i=0 h p out
+    local -a f=() keys=()
+    declare -p _NFTBAN_FWD_IDCACHE >/dev/null 2>&1 || declare -gA _NFTBAN_FWD_IDCACHE=()
+    while IFS= read -r line; do
+        [[ "$line" == route\|* ]] || continue
+        IFS='|' read -r -a f <<<"$line"
+        key="route|${f[1]:-}|${f[2]:-}|${f[3]:-}|${f[4]:-}|${f[5]:-}|${f[6]:-}|${f[7]:-}"
+        [[ -n "${_NFTBAN_FWD_IDCACHE[$key]:-}" ]] || keys+=("$key")
+    done <<<"$recs"
+    [[ ${#keys[@]} -gt 0 ]] || return 0
+    d=$(mktemp -d 2>/dev/null) || return 1
+    for key in "${keys[@]}"; do
+        printf '%s' "$key" > "$d/$i" || { rm -rf "$d"; return 1; }
+        i=$((i + 1))
+    done
+    out=$(sha256sum -- "$d"/*) || { rm -rf "$d"; return 1; }
+    rm -rf "$d"
+    while IFS=$' \t' read -r h p; do  # explicit: the CLI runs with IFS=$'\n\t'
+        p="${p##*/}"
+        [[ "$h" =~ ^[0-9a-f]{64}$ && "$p" =~ ^[0-9]+$ && -n "${keys[$p]:-}" ]] || return 1
+        _NFTBAN_FWD_IDCACHE["${keys[$p]}"]="r-${h:0:12}"
+    done <<<"$out"
+    return 0
 }
 
 # nftban_forward_route_tag <record> : the nft rule comment, nftban:fwd:route:<id>[:<label>]
@@ -263,7 +300,7 @@ _nftban_fwd_route_store_problem() {
 #   asymmetric routing would drop legitimate traffic.
 # shellcheck disable=SC2034  # the FWD_EL_*/FWD_RT_* assignments ARE the output (read by the caller's render)
 nftban_forward_render_elements() {
-    local recs rc=0 kind a b c d src line why rule q tag id
+    local recs rc=0 kind a b c d src line why rule q tag id key
     local -A seen=()
     local -a eg=() up=() t4=() u4=() t6=() u6=() f=() rd4=() ra4=() rd6=() ra6=() rin4=() rin6=() as4=() as6=()
     recs=$(nftban_forward_records) || rc=$?
@@ -272,6 +309,7 @@ nftban_forward_render_elements() {
         echo "nftban: forward store: $why: render refused, the running rules are kept (see: nftban firewall forward list)" >&2
         return 3
     fi
+    _nftban_fwd_ids_prime "$recs" || true
     while IFS= read -r line; do
         [[ -n "$line" ]] || continue
         IFS='|' read -r -a f <<<"$line"
@@ -284,15 +322,17 @@ nftban_forward_render_elements() {
                 if [[ "$c" == 4 ]]; then src="$d"; [[ "$d" == any ]] && src="0.0.0.0/0"; [[ "$a" == tcp ]] && t4+=("$b . $src") || u4+=("$b . $src")
                 else src="$d"; [[ "$d" == any ]] && src="::/0"; [[ "$a" == tcp ]] && t6+=("$b . $src") || u6+=("$b . $src"); fi ;;
             route)
-                tag=$(nftban_forward_route_tag "$line") || {
+                key="route|${f[1]}|${f[2]}|${f[3]}|${f[4]}|${f[5]}|${f[6]}|${f[7]}"
+                id="${_NFTBAN_FWD_IDCACHE[$key]:-}"
+                [[ -n "$id" ]] || id=$(nftban_forward_route_id "$line") || {
                     echo "nftban: forward store: cannot compute the id of a route row (sha256sum failed): render refused, the running rules are kept" >&2
                     return 3; }
-                id="${tag#nftban:fwd:route:}"; id="${id%%:*}"
+                tag="nftban:fwd:route:$id${f[11]:+:${f[11]}}"
                 if [[ -n "${seen[$id]:-}" ]]; then
-                    echo "nftban: forward store: two route rows have the id $id (${seen[$id]} and $(nftban_forward_route_key "$line")): render refused, the running rules are kept (see: nftban firewall forward list)" >&2
+                    echo "nftban: forward store: two route rows have the id $id (${seen[$id]} and $key): render refused, the running rules are kept (see: nftban firewall forward list)" >&2
                     return 3
                 fi
-                seen[$id]="$(nftban_forward_route_key "$line")"
+                seen[$id]="$key"
                 [[ "${f[4]}" == host ]] && continue
                 rule="$(_nftban_fwd_route_rule "$tag" "$line")"
                 q="\"${f[2]}\""; [[ "${f[2]}" == any ]] && q=""
@@ -618,6 +658,7 @@ nftban_forward_list() {
     # v1.241 rule identity: each route row with its id (the nft rule tag) and label.
     local _rl _rt
     local -a _rf=()
+    _nftban_fwd_ids_prime "$recs" || true
     while IFS= read -r _rl; do
         [[ "$_rl" == route\|* ]] || continue
         IFS='|' read -r -a _rf <<<"$_rl"
