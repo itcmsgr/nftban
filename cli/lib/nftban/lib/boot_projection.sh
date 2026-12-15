@@ -9,7 +9,7 @@
 # meta:version="1.1.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-08-28"
-# meta:description="Single authority for the NFTBan BOOT PROJECTION: the generated, persistent, early-boot executable nftables artifact that nftables.service includes. Owns its path, its DO-NOT-EDIT header, its generation from the canonical schema, and its validation. It DOES NOT substitute placeholders itself — it requires _firewall_substitute_placeholders (cmd_firewall.sh) and FAILS CLOSED when that authority is absent, because a local fallback would be the second firewall authority P12-FPA exists to remove. PHASE 1: generation and validation only. NOTHING here repoints a live boot include. v1.241: also owns the emergency ruleset E1 (nftban-emergency.nft), rendered from the same rendered candidate (ssh_ports + whitelist set blocks copied verbatim; input/forward drop, output accept, lo, established, ICMPv6 ND, DHCP client), checked with its own nft -c and published in the same transaction: a candidate whose E1 cannot be rendered or validated publishes nothing, so the last good E1 stays."
+# meta:description="Single authority for the NFTBan BOOT PROJECTION: the generated, persistent, early-boot executable nftables artifact that nftables.service includes. Owns its path, its DO-NOT-EDIT header, its generation from the canonical schema, and its validation. It DOES NOT substitute placeholders itself — it requires _firewall_substitute_placeholders (cmd_firewall.sh) and FAILS CLOSED when that authority is absent, because a local fallback would be the second firewall authority P12-FPA exists to remove. PHASE 1: generation and validation only. NOTHING here repoints a live boot include. v1.241: also owns the emergency ruleset E1 (nftban-emergency.nft), rendered from the same rendered candidate (ssh_ports + whitelist set blocks copied verbatim; input/forward drop, output accept, lo, established, ICMPv6 ND, DHCP client), checked with its own nft -c and published right after the projection (never ahead of it): a candidate whose E1 cannot be rendered or validated publishes nothing, so the last good E1 stays."
 # meta:input="canonical schema (nftables.conf.tpl); _firewall_substitute_placeholders"
 # meta:output="validated boot projection at the requested path"
 # meta:depends="bash,nft,mktemp,mv"
@@ -433,12 +433,16 @@ nftban_boot_projection_publish() {
     # boot with a misleading "File not found", the FAILED_NO_FIREWALL class proven on
     # Rocky 9.7. _firewall_publish_conf() owns the mv + mode + ownership + restorecon
     # and verifies the resulting type is nftban_nftables_conf_t.
-    if [[ -n "$e1_tmp" ]]; then
-        _nftban_boot_emergency_install "$e1_tmp" "$e1_out" || { echo "[NFTBan ERROR] boot projection: not published (emergency ruleset publication failed)" >&2; return 1; }
-    fi
+    #
+    # Order: the projection first, then E1. E1 is never newer than the published
+    # projection: if the projection fails, nothing changes; if E1's install then fails,
+    # the previous E1 (from the previously published candidate) stays and this returns 1.
     if ! _firewall_publish_conf "$tmp_out" "$out"; then
-        echo "[NFTBan ERROR] boot projection: publication failed — existing projection preserved" >&2
+        echo "[NFTBan ERROR] boot projection: publication failed — existing projection and emergency ruleset preserved" >&2
         return 1
+    fi
+    if [[ -n "$e1_tmp" ]]; then
+        _nftban_boot_emergency_install "$e1_tmp" "$e1_out" || { echo "[NFTBan ERROR] boot projection: published, but the emergency ruleset publication failed — the previous emergency ruleset stays" >&2; return 1; }
     fi
     trap - RETURN
     return 0

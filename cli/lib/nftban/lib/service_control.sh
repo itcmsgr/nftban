@@ -794,6 +794,9 @@ nftban_enable_all() {
     # Daemon + socket: core units, restored per the unit record (D5).
     _nftban_restore_unit "nftband.socket" core
     _nftban_restore_unit "$svc_daemon" core
+    # v1.241 stage d (owner Option 2): the marker-triggered rebuild recovery, a core unit like
+    # the daemon (per the unit record; "core" = on when there is no record).
+    _nftban_restore_unit "nftban-rebuild-recovery.path" core
 
     # Sync whitelist into running daemon (must happen AFTER nftband starts)
     if command -v nftban &>/dev/null; then
@@ -836,7 +839,7 @@ nftban_enable_all() {
     for timer in nftban-botscan.timer nftban-botscan-collector.timer; do
         _nftban_restore_unit "$timer" "module:$_bs"; _done[$timer]=1
     done
-    _done[nftband.service]=1; _done[nftband.socket]=1; _done["$svc_daemon"]=1
+    _done[nftband.service]=1; _done[nftband.socket]=1; _done["$svc_daemon"]=1; _done[nftban-rebuild-recovery.path]=1
     if [[ -f "$NFTBAN_DISABLE_RECORD" ]]; then
         local _u _st _ac
         while IFS=$'\t' read -r _u _st _ac; do

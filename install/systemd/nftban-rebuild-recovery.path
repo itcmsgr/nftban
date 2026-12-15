@@ -1,0 +1,39 @@
+# =============================================================================
+# NFTBan - Rebuild Recovery Path (marker-triggered)
+# =============================================================================
+# SPDX-License-Identifier: MPL-2.0
+# meta:name="nftban-rebuild-recovery.path"
+# meta:type="systemd"
+# meta:owner="Antonios Voulvoulis <contact@nftban.com>"
+# meta:created_date="2026-12-15"
+# meta:description="v1.241 BOOT-RULESET-LOAD-FAILURE stage d (owner Option 2, 2026-12-15): PID 1 starts nftban-rebuild-recovery.service when the recovery marker is written, so a marker written after the one-shot boot timer (for example SYNC_INFRA_MISSING at the 60 s auto-sync) is acted on at once. No SELinux change: the daemon never starts a unit; this unit and the one-shot boot timer are the only triggers. PathChanged= sees writes, not a file already on disk, so a marker left from before this boot is handled by nftban-rebuild-recovery.timer. When both see the same marker the second run is a no-op: the oneshot joins a run in progress, the script holds a run lock, and a cleared or exhausted marker is never acted on again. Bounded by the service: one oneshot instance at a time (a trigger while it runs joins that run), the attempt counted in the marker before the rebuild, max_retries, exhausted markers left alone, and no start without firewall authority (ExecCondition)."
+# meta:input="/var/lib/nftban/state/rebuild_recovery.json"
+# meta:output="Systemd unit"
+# meta:depends="nftban-rebuild-recovery.service"
+# meta:inventory.files=""
+# meta:inventory.binaries=""
+# meta:inventory.env_vars=""
+# meta:inventory.config_files=""
+# meta:inventory.systemd_units="nftban-rebuild-recovery.path"
+# meta:inventory.network=""
+# meta:inventory.privileges="none"
+#
+# PathChanged= (never PathExists=): an exhausted marker stays on disk as evidence, and PathExists=
+# would start the service again every time it exits (a loop). PathChanged= fires on a write that is
+# closed or renamed into place; writes made by the running recovery itself join that run.
+# =============================================================================
+
+[Unit]
+# v1.235 R-DEC: kernel parameter nftban=disabled = per-boot emergency bypass of NFTBan.
+ConditionKernelCommandLine=!nftban=disabled
+# v1.235 D10: while a commit-confirm rollback has FAILED, nothing may apply another state.
+ConditionPathExists=!/var/lib/nftban/state/commit-confirm.rollback-failed
+Description=NFTBan Rebuild Recovery Path (marker written)
+Documentation=man:nftban(8)
+
+[Path]
+PathChanged=/var/lib/nftban/state/rebuild_recovery.json
+Unit=nftban-rebuild-recovery.service
+
+[Install]
+WantedBy=paths.target

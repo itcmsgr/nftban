@@ -793,9 +793,11 @@ func TestCSFMutate_4B3csf_HappyPath_NoOutOfTargetMutation(t *testing.T) {
 		{"systemctl", []string{"mask", nftbandUnit}},
 		{"systemctl", []string{"mask", nftbandSocketUnit}},
 		{"systemctl", []string{"mask", "nftban-maintenance.timer"}},
+		{"systemctl", []string{"mask", "nftban-rebuild-recovery.path"}},
 		{"systemctl", []string{"mask", "nftban-rebuild-recovery.timer"}},
 		{"systemctl", []string{"stop", nftbandSocketUnit}},
 		{"systemctl", []string{"stop", "nftban-maintenance.timer"}},
+		{"systemctl", []string{"stop", "nftban-rebuild-recovery.path"}},
 		{"systemctl", []string{"stop", "nftban-rebuild-recovery.timer"}},
 		// PR-26-code-B: typed Rename records as "rename" (not "mv").
 		{"rename", []string{csfBinaryDisabled, csfBinary}},

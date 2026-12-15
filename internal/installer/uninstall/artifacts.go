@@ -158,6 +158,8 @@ func RemoveArtifacts(exec executor.Executor, mode Mode, distro *detect.DistroInf
 	// individual unit names live in the source tree, not in the
 	// destination catalog. The match prefix is fixed by install
 	// convention (nftban*, nftband*); never operator-derived.
+	// v1.241: path units first (nftban-rebuild-recovery.path would start its service again).
+	disableUnitsAtDest(exec, log, "/usr/lib/systemd/system", "*.path", r)
 	disableUnitsAtDest(exec, log, "/usr/lib/systemd/system", "*.timer", r)
 	disableUnitsAtDest(exec, log, "/usr/lib/systemd/system", "*.service", r)
 
@@ -313,6 +315,7 @@ func RemoveArtifacts(exec executor.Executor, mode Mode, distro *detect.DistroInf
 	// prior uninstall passes. Bounded to nftban*/nftband* prefix; under
 	// ModeRemove these are still cleaned (the mask symlinks are
 	// installer-owned residue, not operator state).
+	removeUnitFilesAtDest(exec, log, "/etc/systemd/system", "*.path", r)
 	removeUnitFilesAtDest(exec, log, "/etc/systemd/system", "*.timer", r)
 	removeUnitFilesAtDest(exec, log, "/etc/systemd/system", "*.service", r)
 

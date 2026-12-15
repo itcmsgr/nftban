@@ -638,6 +638,14 @@ func emitPhase(phase LifecyclePhase, state string, pid int, component string, el
 		phase, state, pid, component, elapsedMs, totalMs, errStr)
 }
 
+// pushStatus sends one STATUS= line through the wired notifier (no-op when none).
+func (s *startupLifecycle) pushStatus(text string) {
+	s.mu.Lock()
+	notifier := s.notifier
+	s.mu.Unlock()
+	sendStatus(notifier, text)
+}
+
 // sendStatus pushes a bounded sd_notify STATUS= line. Best-effort and degradable:
 // failures are ignored (STATUS= is a convenience surface, not the ready contract).
 // The text is a fixed phrase plus a phase name — never a raw error, config value,

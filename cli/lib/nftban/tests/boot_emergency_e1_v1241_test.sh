@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-14"
-# meta:description="BOOT-RULESET-LOAD-FAILURE stage c. A: E1 is rendered from the rendered canonical schema (ssh_ports + whitelist set blocks copied verbatim, both families): marker rule, input/forward policy drop, output accept, ICMPv6 ND + DHCP client, no ban sets, no service ports; nft -c accepts it. B: a projection without a whitelist set renders no E1. C: publication writes E1 next to the projection in the same transaction; an inert publication writes no E1; an E1 that cannot be rendered publishes NOTHING (the previous projection survives). D (real kernel, root inside a private netns, NFTBAN_NETNS_TEST=1 and NFTBAN_TEST_VALIDATE=<nftban-validate>): boot-content with the real validator: nothing loaded / hookless / one family absent -> E1 loaded, whitelist element in the kernel, validator EMERGENCY, foreign table preserved, BOOT_LOAD_FAILED marker; E1 already loaded -> emergency-active; full projection -> contents loaded (READY); E1 with forward accept -> emergency-failed (never EMERGENCY). Documentation IPs, no traffic."
+# meta:description="BOOT-RULESET-LOAD-FAILURE stage c. A: E1 is rendered from the rendered canonical schema (ssh_ports + whitelist set blocks copied verbatim, both families): marker rule, input/forward policy drop, output accept, ICMPv6 ND + DHCP client, no ban sets, no service ports; nft -c accepts it. B: a projection without a whitelist set renders no E1. C: publication writes E1 right after the projection (a failed projection publication changes neither; a failed E1 install keeps the previous E1 and returns 1); an inert publication writes no E1; an E1 that cannot be rendered publishes NOTHING (the previous projection survives). D (real kernel, root inside a private netns, NFTBAN_NETNS_TEST=1 and NFTBAN_TEST_VALIDATE=<nftban-validate>): boot-content with the real validator: nothing loaded / hookless / one family absent -> E1 loaded, whitelist element in the kernel, validator EMERGENCY, foreign table preserved, BOOT_LOAD_FAILED marker; E1 already loaded -> emergency-active; full projection -> contents loaded (READY); E1 with forward accept -> emergency-failed (never EMERGENCY). Documentation IPs, no traffic."
 # meta:inventory.files="boot_emergency_e1_v1241_test.sh"
 # meta:inventory.binaries="bash,nft,unshare"
 # meta:inventory.env_vars="NFTBAN_NETNS_TEST,NFTBAN_TEST_VALIDATE"
@@ -119,6 +119,22 @@ if [[ $CAN_CHECK == 1 ]]; then
     sed 's/elements = { 2222 }/elements = { 2222, 70000 }/' "$SB/rendered.nft" > "$SB/bad-inside.nft"
     if nftban_boot_projection_publish "$SB/bad-inside.nft" "$OUT" 2>"$SB/c6.err"; then bad "C6 published a bad ssh_ports element"
     else cmp -s "$OUT" "$SB/proj.before" && cmp -s "$E1OUT" "$SB/e1.before" && ok "C6 bad element in a copied set: nothing published, last good E1 kept" || bad "C6 artifacts changed"; fi
+    # C7 order: the projection is published first, E1 after it. A projection publication
+    #    failure changes neither file; an E1 install failure after it leaves the previous E1.
+    sed 's/elements = { 2222 }/elements = { 2223 }/' "$SB/rendered.nft" > "$SB/port2223.nft"
+    cp "$OUT" "$SB/c7.proj"; cp "$E1OUT" "$SB/c7.e1"
+    _firewall_publish_conf() { return 1; }
+    if nftban_boot_projection_publish "$SB/port2223.nft" "$OUT" 2>"$SB/c7.err"; then bad "C7a publish reported success with a failing publication"
+    else cmp -s "$OUT" "$SB/c7.proj" && cmp -s "$E1OUT" "$SB/c7.e1" && ok "C7a projection publication fails: projection and E1 both unchanged (E1 never ahead)" || bad "C7a E1 or projection changed"; fi
+    _firewall_publish_conf() { mv -- "$1" "$2"; }
+    eval "_c7_saved_$(declare -f _nftban_boot_emergency_install)"
+    _nftban_boot_emergency_install() { return 1; }
+    if nftban_boot_projection_publish "$SB/port2223.nft" "$OUT" 2>"$SB/c7b.err"; then bad "C7b publish reported success with a failing E1 install"
+    else grep -q 'elements = { 2223 }' "$OUT" && cmp -s "$E1OUT" "$SB/c7.e1" && grep -q 'previous emergency ruleset stays' "$SB/c7b.err" \
+        && ok "C7b E1 install fails after the projection: rc 1, previous E1 kept, reported" || bad "C7b $(head -2 "$SB/c7b.err")"; fi
+    eval "$(declare -f _c7_saved__nftban_boot_emergency_install | sed '1s/_c7_saved_//')"
+    if nftban_boot_projection_publish "$SB/port2223.nft" "$OUT" 2>"$SB/c7c.err" && grep -q 'elements = { 2223 }' "$E1OUT"; then ok "C7c next publication brings E1 level with the projection"
+    else bad "C7c $(head -2 "$SB/c7c.err")"; fi
     mkdir -p "$SB/inert"
     if nftban_boot_projection_publish_inert "$SB/inert/nftban-boot.nft" 2>"$SB/c3.err"; then
         [[ ! -e "$SB/inert/nftban-emergency.nft" ]] && ok "inert publication writes no E1" || bad "inert publication wrote E1"

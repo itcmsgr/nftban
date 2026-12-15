@@ -2419,6 +2419,8 @@ fi
 /usr/lib/systemd/system/*.service
 /usr/lib/systemd/system/*.socket
 /usr/lib/systemd/system/*.timer
+# v1.241: nftban-rebuild-recovery.path (the marker-triggered recovery)
+/usr/lib/systemd/system/*.path
 # Polkit rules
 /etc/polkit-1/rules.d/10-nftban-systemd.rules
 /etc/polkit-1/rules.d/20-nftban-auditor.rules
