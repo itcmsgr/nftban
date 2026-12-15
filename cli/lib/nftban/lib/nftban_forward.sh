@@ -602,6 +602,103 @@ _nftban_fwd_egress_check() {
     return 0
 }
 
+# _nftban_fwd_int4 <a.b.c.d> : the address as an integer; rc 1 when it is not one.
+_nftban_fwd_int4() {
+    [[ "$1" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
+    local o v=0
+    for o in "${BASH_REMATCH[@]:1}"; do
+        (( 10#$o <= 255 )) || return 1
+        v=$(( (v << 8) + 10#$o ))
+    done
+    printf '%s' "$v"
+}
+
+# _nftban_fwd_hex6 <ipv6> : the address as 32 hex digits; rc 1 when it is not a plain IPv6
+# address (an embedded IPv4 tail is not read: the caller reports it UNKNOWN).
+_nftban_fwd_hex6() {
+    local a="${1,,}" g out="" i n=0
+    local -a lg=() rg=()
+    [[ "$a" =~ ^[0-9a-f:]+$ ]] || return 1
+    if [[ "$a" == *::* ]]; then
+        [[ "${a#*::}" != *::* ]] || return 1
+        [[ -n "${a%%::*}" ]] && IFS=: read -r -a lg <<<"${a%%::*}"
+        [[ -n "${a#*::}" ]] && IFS=: read -r -a rg <<<"${a#*::}"
+        n=$(( 8 - ${#lg[@]} - ${#rg[@]} ))
+        (( n >= 1 )) || return 1
+    else
+        IFS=: read -r -a lg <<<"$a"
+        (( ${#lg[@]} == 8 )) || return 1
+    fi
+    for g in "${lg[@]}"; do [[ "$g" =~ ^[0-9a-f]{1,4}$ ]] || return 1; out+=$(printf '%04x' "0x$g"); done
+    for (( i = 0; i < n; i++ )); do out+="0000"; done
+    for g in "${rg[@]}"; do [[ "$g" =~ ^[0-9a-f]{1,4}$ ]] || return 1; out+=$(printf '%04x' "0x$g"); done
+    printf '%s' "$out"
+}
+
+# _nftban_fwd_within <4|6> <addr/len> <addr[/len]> : rc 0 when the second prefix lies inside
+# the first, rc 1 when it does not, rc 2 when either cannot be read. Exact to the bit.
+_nftban_fwd_within() {
+    local fam="$1" net="${2%/*}" nl="${2##*/}" a="${3%/*}" al="${3##*/}" x y m full rem
+    [[ "$3" == */* ]] || al=$(( fam == 4 ? 32 : 128 ))
+    [[ "$2" == */* && "$nl" =~ ^[0-9]{1,3}$ && "$al" =~ ^[0-9]{1,3}$ ]] || return 2
+    if [[ "$fam" == 4 ]]; then
+        x=$(_nftban_fwd_int4 "$net") && y=$(_nftban_fwd_int4 "$a") || return 2
+        (( nl <= 32 && al <= 32 )) || return 2
+        (( al >= nl )) || return 1
+        (( nl > 0 )) || return 0
+        m=$(( (0xFFFFFFFF << (32 - nl)) & 0xFFFFFFFF ))
+        (( (x & m) == (y & m) )) && return 0
+        return 1
+    fi
+    x=$(_nftban_fwd_hex6 "$net") && y=$(_nftban_fwd_hex6 "$a") || return 2
+    (( nl <= 128 && al <= 128 )) || return 2
+    (( al >= nl )) || return 1
+    full=$(( nl / 4 )); rem=$(( nl % 4 ))
+    [[ "${x:0:full}" == "${y:0:full}" ]] || return 1
+    (( rem > 0 )) || return 0
+    m=$(( (0xF << (4 - rem)) & 0xF ))
+    (( (16#${x:full:1} & m) == (16#${y:full:1} & m) )) && return 0
+    return 1
+}
+
+# _nftban_fwd_route_subnet_check <recs> : 20_ FINAL §6 L2, read-only. For each applied route
+# row whose source is an address or prefix on a named in-interface, the source is compared with
+# the interface's current addresses (scope link left out). One line per row, named by interface,
+# subnet and ports only (C3): source inside / MISMATCH / MISSING / UNKNOWN. Never writes, never
+# guesses: an address or interface list that cannot be read is UNKNOWN, never consistent.
+_nftban_fwd_route_subnet_check() {
+    local recs="$1" links addrs line tuple fam in src cur rc hit unk ifn kind addr rest
+    local -a f=() la=()
+    [[ $'\n'"$recs" == *$'\n'route\|* || "$recs" == route\|* ]] || return 0
+    links=$(_nftban_fwd_links) || { echo "  UNKNOWN (cannot list interfaces: ip -o link failed)"; return 0; }
+    addrs=$(ip -o addr show 2>/dev/null) || { echo "  UNKNOWN (cannot list addresses: ip -o addr failed)"; return 0; }
+    mapfile -t la <<<"$links"
+    while IFS= read -r line; do
+        [[ "$line" == route\|* ]] || continue
+        IFS='|' read -r -a f <<<"$line"
+        fam="${f[1]:-}" in="${f[2]:-}" src="${f[3]:-}"
+        [[ "$in" != any && "$src" != any && "${f[4]:-}" != host ]] || continue
+        tuple="route IPv$fam $in $src -> ${f[4]:-} ${f[5]:-} ${f[6]:-} ${f[7]:-} ${f[8]:-}"
+        if ! _nftban_fwd_member "$in" "${la[@]}"; then
+            echo "  $tuple: MISSING (no interface named $in: this row matches nothing)"
+            continue
+        fi
+        cur="" hit=0 unk=""
+        while IFS=$' \t' read -r _ ifn kind addr rest; do
+            [[ "${ifn%@*}" == "$in" && " $rest " != *" scope link "* ]] || continue
+            [[ ( "$fam" == 4 && "$kind" == inet ) || ( "$fam" == 6 && "$kind" == inet6 ) ]] || continue
+            cur+="${cur:+, }$addr"
+            rc=0; _nftban_fwd_within "$fam" "$addr" "$src" || rc=$?
+            if [[ $rc -eq 0 ]]; then hit=1; elif [[ $rc -eq 2 ]]; then unk="$addr"; fi
+        done <<<"$addrs"
+        if [[ $hit -eq 1 ]]; then echo "  $tuple: source inside $in ($cur)"
+        elif [[ -n "$unk" ]]; then echo "  $tuple: UNKNOWN (address $unk on $in could not be compared)"
+        elif [[ -z "$cur" ]]; then echo "  $tuple: MISMATCH: interface $in carries no IPv$fam address now; this row expects source $src"
+        else echo "  $tuple: MISMATCH: interface $in now carries $cur; this row expects source $src"; fi
+    done <<<"$recs"
+    return 0
+}
+
 nftban_forward_usage() {
     cat <<'USAGE'
 Usage: nftban firewall forward <command>
@@ -908,6 +1005,14 @@ nftban_forward_status() {
         if [[ -n "$out" ]]; then printf 'Foreign forward-hook chains:\n%s\n' "$out"
         else echo "Foreign forward-hook chains: none"; fi
         [[ -n "$out" ]] && echo "  (they coexist: NFTBan's drop is final; an accept in another table cannot override it)"
+        # v1.241 S3 (20_ FINAL §5): the converse, stated as a table fact whoever created the
+        # table (Docker, netavark, an operator): a foreign forward chain with policy drop also
+        # decides, so what NFTBan accepts can still be dropped there. Read-only.
+        printf '%s\n' "$_rs" | awk '
+            /^table / { t = $2 " " $3 }
+            /^[[:space:]]*chain / { c = $2 }
+            /hook forward/ && /policy drop/ && t !~ / nftban$/ {
+                print "  " t " chain " c ": policy drop. Forwarded traffic that NFTBan accepts is still dropped there unless that chain accepts it (table fact; NFTBan does not change that table)." }'
     else
         _rs=""
         echo "Foreign forward-hook chains: UNKNOWN (ruleset read failed)"
@@ -928,6 +1033,13 @@ nftban_forward_status() {
     if [[ $'\n'"$recs" == *$'\n'egress\|* || "$recs" == egress\|* ]]; then
         echo "Egress allows checked against live interfaces (read-only; nothing is changed):"
         _nftban_fwd_egress_check "$recs"
+        echo ""
+    fi
+    # v1.241 S3 L2 (20_ FINAL §6): each route row's source checked against its in-interface.
+    out=$(_nftban_fwd_route_subnet_check "$recs")
+    if [[ -n "$out" ]]; then
+        echo "Route row sources checked against live interface addresses (read-only; nothing is changed):"
+        printf '%s\n' "$out"
         echo ""
     fi
     echo "Bridges (discovery informs; nothing is written):"

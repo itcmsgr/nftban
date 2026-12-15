@@ -237,6 +237,7 @@ forward_publish_coexist_netns_v1241_test	cli/lib/nftban/tests/forward_publish_co
 forward_publish_family_path_v1241_test	cli/lib/nftban/tests/forward_publish_family_path_v1241_test.sh	firewall	test	forward-policy	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 forward_route_netns_v1241_test	cli/lib/nftban/tests/forward_route_netns_v1241_test.sh	firewall	test	forward-policy	ROOT_LAB	lab-manual	false	true	false	false	true	false			
 forward_route_render_v1241_test	cli/lib/nftban/tests/forward_route_render_v1241_test.sh	firewall	test	forward-policy	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+forward_route_status_v1241_test	cli/lib/nftban/tests/forward_route_status_v1241_test.sh	firewall	test	forward	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 forward_route_store_v1241_test	cli/lib/nftban/tests/forward_route_store_v1241_test.sh	firewall	test	forward	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 forward_status_published_xt_v1241_test	cli/lib/nftban/tests/forward_status_published_xt_v1241_test.sh	firewall	test	forward	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 forward_store_render_v1235_test	cli/lib/nftban/tests/forward_store_render_v1235_test.sh	firewall	test	forward-policy	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
