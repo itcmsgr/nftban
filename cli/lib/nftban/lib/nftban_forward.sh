@@ -905,6 +905,8 @@ _nftban_fwd_hostzone_wl_overlap() {
 _nftban_fwd_has_arg() { local x="$1" a; shift; for a in "$@"; do [[ "$a" == "$x" ]] && return 0; done; return 1; }
 
 # _nftban_fwd_port_in <port> <ports> : rc 0 when the port is in a row's ports (any, N, N-M, list).
+# No shared equivalent exists (checked 2026-12-15: lib/ and core/ have no port-in-list matcher for
+# the route-row ports syntax), so this stays local to the forward library.
 _nftban_fwd_port_in() {
     local p="$1" item
     [[ "$2" == any ]] && return 0
