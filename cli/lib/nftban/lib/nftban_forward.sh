@@ -904,22 +904,6 @@ _nftban_fwd_hostzone_wl_overlap() {
 # _nftban_fwd_has_arg <flag> <args...> : rc 0 when the flag is one of the args.
 _nftban_fwd_has_arg() { local x="$1" a; shift; for a in "$@"; do [[ "$a" == "$x" ]] && return 0; done; return 1; }
 
-# _nftban_fwd_host_listeners : "<tcp|udp> <port> <local address>" per listening socket, read with
-# `ss -H -tuln` (no process names needed, so it works without root). rc 1 when ss cannot run:
-# the caller says UNKNOWN, never "nothing listens". Loopback-only listeners are left out
-# (they are not reachable from a bridge).
-_nftban_fwd_host_listeners() {
-    local out net la addr
-    out=$(ss -H -tuln 2>/dev/null) || return 1
-    while IFS=$' \t' read -r net _ _ _ la _; do
-        [[ -n "$la" && "$la" == *:* ]] || continue
-        addr="${la%:*}"; addr="${addr#[}"; addr="${addr%]}"; addr="${addr%%%*}"
-        [[ "$addr" == 127.* || "$addr" == ::1 ]] && continue
-        printf '%s %s %s\n' "${net%%[0-9]*}" "${la##*:}" "$addr"
-    done <<<"$out"
-    return 0
-}
-
 # _nftban_fwd_port_in <port> <ports> : rc 0 when the port is in a row's ports (any, N, N-M, list).
 _nftban_fwd_port_in() {
     local p="$1" item
@@ -936,15 +920,30 @@ _nftban_fwd_port_in() {
 # listeners that would stop answering from <if> (no accept row for <if> covers them), then
 # says how to write the zone. Writes nothing.
 _nftban_fwd_hostzone_preview() {
-    local ifn="$1" recs="$2" ls line pr po ad cov n=0
+    local ifn="$1" recs="$2" ls line pr po ad cov n=0 k t
     local -a f=()
     echo "Preview: host zone on $ifn (nothing written)."
     echo "  With the zone ON, traffic from $ifn to this host's own addresses is accepted only by host"
     echo "  rows for $ifn (--in $ifn --out host); everything else from $ifn to the host is dropped."
     echo "  Established flows, ICMP errors and IPv6 neighbour discovery keep working; bans still apply;"
     echo "  a whitelisted source is accepted before the zone (the whitelist is trusted everywhere)."
-    if ! ls=$(_nftban_fwd_host_listeners); then
-        echo "  Listeners: UNKNOWN (ss could not list sockets): check them before you confirm."
+    # Listeners come from the existing port-report reader (nftban_port_gather_listeners,
+    # core/nftban_report_port.sh), run in a subshell so its strict mode and globals stay there.
+    # Loopback-only listeners are left out (not reachable from a bridge). No reader, or no
+    # listener source that could run = UNKNOWN, never "nothing listens".
+    # shellcheck disable=SC1090,SC2030,SC2031
+    if ! ls=$(
+            source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_report_port.sh" >/dev/null 2>&1 || exit 1
+            declare -F nftban_port_gather_listeners >/dev/null 2>&1 || exit 1
+            nftban_port_gather_listeners >/dev/null 2>&1 || exit 1
+            [[ "${NFTBAN_PORT_LISTEN_STATE:-}" == read ]] || exit 1
+            for k in "${!NFTBAN_PORT_BIND_ADDR[@]}"; do
+                ad="${NFTBAN_PORT_BIND_ADDR[$k]}"
+                [[ "$ad" == 127.* || "$ad" == ::1 ]] && continue
+                t="${k#*_}"; printf '%s %s %s\n' "${k%%_*}" "${t%%_*}" "$ad"
+            done
+        ); then
+        echo "  Listeners: UNKNOWN (the listener reader could not run ss or a fallback): check them before you confirm."
     else
         echo "  Host listeners that would STOP answering from $ifn:"
         while read -r pr po ad; do
