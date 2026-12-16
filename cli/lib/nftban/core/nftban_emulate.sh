@@ -406,6 +406,20 @@ _check_port_allowed() {
 # MAIN EMULATION FUNCTION
 # =============================================================================
 
+# v1.241 row 1294 (owner option (i), 2026-12-16): the forward scope of a blacklist_* match. The
+# prediction holds for traffic entering from a WAN/untrusted interface; traffic entering from an
+# interface of fwd_antispoof_ifaces is governed by the forward policy. Unreadable = UNKNOWN, never
+# assumed external. Same text as the Go emulate (cmd/nftban-core/cmd_emulate.go).
+_nftban_emulate_forward_scope_note() {
+    local out ifs
+    if out=$(nft -j list set "$1" nftban fwd_antispoof_ifaces 2>/dev/null) &&
+        ifs=$(jq -er '[.nftables[] | select(.set) | .set.elem[]?] | join(", ")' <<<"$out" 2>/dev/null); then
+        printf 'Prediction for traffic entering from a WAN/untrusted interface: CIDR, feed and GeoBan bans do not apply to forwarded traffic entering from internal interfaces (%s); that traffic is governed by the forward policy (route rows).' "${ifs:-none classified}"
+    else
+        printf 'Scope UNKNOWN: the internal-interface classification (fwd_antispoof_ifaces) could not be read, so it is not known whether this ban applies to forwarded traffic from internal interfaces.'
+    fi
+}
+
 # Emulate packet and return JSON result
 # Usage: nftban_emulate_packet <ip> [proto] [port] [direction]
 nftban_emulate_packet() {
@@ -537,6 +551,8 @@ nftban_emulate_packet() {
             module="${mod_src%|*}"
             source="${mod_src#*|}"
             explanation="The address $ip is part of $matched_cidr, which is in the unified blacklist."
+            # v1.241 row 1294: forward scope of a feed / GeoBan / CIDR (blacklist_*) match.
+            [[ "$chain" == forward ]] && explanation="$explanation $(_nftban_emulate_forward_scope_note "$family")"
             eval_order="${eval_order},{\"set\":\"$blacklist_set\",\"matched\":true,\"entry\":\"$bl_match\"}"
         else
             eval_order="${eval_order},{\"set\":\"$blacklist_set\",\"matched\":false}"
@@ -752,7 +768,7 @@ nftban_emulate_quick() {
 }
 
 # Export functions
-export -f nftban_emulate_packet
+export -f nftban_emulate_packet _nftban_emulate_forward_scope_note
 export -f nftban_emulate_format_text
 export -f nftban_emulate_quick
 export -f _ip_to_int
