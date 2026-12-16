@@ -69,7 +69,7 @@ part1() {
     mkdir -p "$NFTBAN_WRITERS_DIR"; : > "$NFTBAN_WRITERS_DIR/nft_operations.lock"
     flock "$NFTBAN_WRITERS_DIR/nft_operations.lock" sleep 30 &
     local holder=$!
-    local i; for i in $(seq 1 50); do
+    for _ in $(seq 1 50); do
         flock -n "$NFTBAN_WRITERS_DIR/nft_operations.lock" true 2>/dev/null || break
         sleep 0.1
     done
