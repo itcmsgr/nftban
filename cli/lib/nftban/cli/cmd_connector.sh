@@ -686,15 +686,29 @@ _cmd_connector_show() {
     # SEC-P1-2 P2b-1: this printed the RAW connector config — including WEBHOOK_TOKEN/SECRET/
     # PASS/API_KEY. Route the display through the shared redactor so credentials are masked
     # (non-secret fields — URL/index/brokers/type — remain visible). Display-only; runtime
-    # unchanged. Falls back to the raw grep only if the shared redactor lib is unavailable.
-    if ! declare -F nftban_redact_stream >/dev/null 2>&1 && [[ -f "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_redact.sh" ]]; then
-        # shellcheck source=/dev/null
-        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_redact.sh" 2>/dev/null || true
+    # unchanged.
+    # v1.241 P1 (BUG-PRIVACY-REDACTOR-FAIL-OPEN-CAT-PASSTHROUGH): the raw fallback is REMOVED.
+    # Readiness = all three IN THIS SHELL (_NFTBAN_REDACT_LOADED, never exported; the function;
+    # a non-empty pattern array), so an inherited function is replaced by re-sourcing. Not
+    # ready, or the redaction fails -> marker + [SECURITY][ERROR], rc 3, no values.
+    if [[ -z "${_NFTBAN_REDACT_LOADED:-}" || -z "${_NFTBAN_REDACT_SED_ARGS[0]+x}" ]] \
+       || ! declare -F nftban_redact_stream >/dev/null 2>&1; then
+        if [[ -f "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_redact.sh" ]]; then
+            # shellcheck source=/dev/null
+            source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_redact.sh" 2>/dev/null || true
+        fi
     fi
-    if declare -F nftban_redact_stream >/dev/null 2>&1; then
-        grep -v "^#" "$config_file" | grep -v "^$" | nftban_redact_stream
-    else
-        grep -v "^#" "$config_file" | grep -v "^$"
+    if [[ -z "${_NFTBAN_REDACT_LOADED:-}" || -z "${_NFTBAN_REDACT_SED_ARGS[0]+x}" ]] \
+       || ! declare -F nftban_redact_stream >/dev/null 2>&1; then
+        printf '%s\n' '[REDACTION-UNAVAILABLE: do not share]'
+        echo '[SECURITY][ERROR] nftban_redact.sh unavailable — connector values withheld' >&2
+        return 3
+    fi
+    local rrc=0
+    { grep -v "^#" "$config_file" | grep -v "^$" || true; } | nftban_redact_stream || rrc=$?
+    if [[ $rrc -ne 0 ]]; then
+        echo '[SECURITY][ERROR] connector values withheld: redaction failed' >&2
+        return 3
     fi
     echo ""
 }
@@ -916,6 +930,11 @@ EXAMPLES:
     # List all connectors
     nftban connector list
     nftban connector list --json
+
+EXIT CODES:
+    0   Success
+    1   Usage error, or the connector does not exist
+    3   show: sensitive-data redaction failed; no values were printed
 
 EOF
 }

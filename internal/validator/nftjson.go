@@ -223,6 +223,11 @@ func (d *RulesetDocument) ChainExists(family, table, chain string) bool {
 	return ok
 }
 
+// GetChain returns the parsed chain (type, hook, priority, policy) or nil.
+func (d *RulesetDocument) GetChain(family, table, chain string) *NftChain {
+	return d.chains[family+":"+table+":"+chain]
+}
+
 // SetExists checks if a set exists.
 func (d *RulesetDocument) SetExists(family, table, set string) bool {
 	key := family + ":" + table + ":" + set

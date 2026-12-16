@@ -1376,30 +1376,28 @@ nftban_validate_hook_authority() {
     # Callers MUST NOT implement separate hook detection — use this function.
     #
     # Inspects LIVE kernel nftables state only. No file/package assumptions.
-    # Checks actual base chain hook registrations, not mere table presence.
     #
-    # Severity model (explicit, shared across all callers):
-    #   OK       (0): Only NFTBan owns input/forward hooks. Clean authority.
-    #   INFO     (0): Foreign tables exist but have NO base chains with hooks.
-    #                  Typical: empty ip filter from iptables-nft. Harmless.
-    #   WARN     (1): Foreign hooked chains exist outside core authority hooks
-    #                  (output-only), or partial/uncertain state needs inspection.
-    #   CRITICAL (2): Foreign base chains with hook input or hook forward.
-    #                  Active competing filtering authority. Must be resolved.
-    #
-    # NFTBan claims exclusive ownership of: hook input, hook forward.
-    # NFTBan does NOT claim exclusive output ownership — output-only foreign
-    # hooks are WARN (inspection recommended), not CRITICAL.
+    # v1.241 N-5 (owner rules; HOOK-AUTHORITY-CRITICAL-ON-DOCKER): in nftables a DROP in any
+    # base chain is final and an ACCEPT only ends its own chain, so a foreign table hooked at
+    # input/forward cannot override NFTBan's policy drop. Foreign hook PRESENCE is therefore
+    # not a violation (it was CRITICAL on every Docker host). What decides:
+    #   CRITICAL (2): NFTBan's OWN ip/ip6 input or forward chain is missing, not hooked at
+    #                  its hook, or not policy drop; or an actual bypass in a foreign table
+    #                  (`fwd to` / `dup to`: packets leave without the IP forward hook).
+    #   UNKNOWN  (1): something could not be read (unverified is not protected).
+    #   WARN     (1): a foreign flowtable (offloaded flows skip the forward hook) or a
+    #                  foreign source rewrite (`saddr set`) before NFTBan's checks.
+    #   INFO     (0): foreign tables/hooks that coexist; br_netfilter loaded.
+    #   OK       (0): only NFTBan tables.
+    # br_netfilter and flowtables are never CRITICAL by themselves.
     #
     # Args: [--quiet] [--json]
-    # Returns: 0=OK/INFO, 1=WARN, 2=CRITICAL
-    # Globals set: NFTBAN_HOOK_AUTHORITY_LEVEL (ok|info|warn|critical)
+    # Returns: 0=OK/INFO, 1=WARN/UNKNOWN, 2=CRITICAL
+    # Globals set: NFTBAN_HOOK_AUTHORITY_LEVEL (ok|info|warn|unknown|critical)
     #              NFTBAN_HOOK_AUTHORITY_DETAILS (array of detail strings)
     #
     # v1.48.0: Post-cleanup validation step (table-existence only).
     # v1.53.0: Hook-aware rewrite — inspects actual base chain hooks.
-    #          Empty tables without hooks → INFO, not false CRITICAL.
-    #          Forward hook coverage added. Output treated as WARN.
 
     local quiet=false json=false
     while [[ $# -gt 0 ]]; do
@@ -1412,26 +1410,61 @@ nftban_validate_hook_authority() {
 
     # Export globals for callers that need structured results
     # shellcheck disable=SC2034  # Consumed by postinst, health, config doctor
-    NFTBAN_HOOK_AUTHORITY_LEVEL="ok"
+    NFTBAN_HOOK_AUTHORITY_LEVEL="unknown"
     NFTBAN_HOOK_AUTHORITY_DETAILS=()
 
+    local critical=0 warn=0 info=0 unknown=0
+    local -a critical_details=() warn_details=() info_details=() unknown_details=()
+
     if ! command -v nft &>/dev/null; then
-        NFTBAN_HOOK_AUTHORITY_LEVEL="ok"
-        [[ "$json" == "true" ]] && echo '{"authority":"unknown","reason":"nft not found"}'
-        return 0
+        ((unknown++)) || true
+        unknown_details+=("UNKNOWN: nft not found: hook authority NOT verified")
     fi
 
-    local live_tables
-    live_tables=$(nft list tables 2>/dev/null) || return 0
+    # The shared bypass scanner (pure text) lives with the forward store reader.
+    if ! declare -F nftban_forward_bypass_scan >/dev/null 2>&1; then
+        # shellcheck source=/usr/lib/nftban/lib/nftban_forward.sh
+        source "${BASH_SOURCE[0]%/*}/../lib/nftban_forward.sh" 2>/dev/null || true
+    fi
 
-    local critical=0 warn=0 info=0
-    local -a critical_details=()
-    local -a warn_details=()
-    local -a info_details=()
+    local live_tables="" fam ch own_out own_err
+    if [[ $unknown -eq 0 ]]; then
+        # NFTBan's own input/forward chains: hooked at their hook and policy drop.
+        for fam in ip ip6; do
+            for ch in input forward; do
+                if ! own_out=$(nft list chain "$fam" nftban "$ch" 2>&1); then
+                    # Failure: only nft's error text was captured. Read its first line (bounded; G2).
+                    own_err=""; read -r own_err <<<"$own_out" || true
+                    case "$own_out" in
+                        *"No such file or directory"*)
+                            ((critical++)) || true
+                            critical_details+=("CRITICAL: NFTBan's own $fam $ch chain is missing. Fix: nftban firewall rebuild") ;;
+                        *)
+                            ((unknown++)) || true
+                            unknown_details+=("UNKNOWN: NFTBan's own $fam $ch chain could not be read: $own_err") ;;
+                    esac
+                    continue
+                fi
+                if [[ ! "$own_out" =~ hook[[:space:]]+${ch}[[:space:]] ]]; then
+                    ((critical++)) || true
+                    critical_details+=("CRITICAL: NFTBan's own $fam $ch chain is not hooked at $ch. Fix: nftban firewall rebuild")
+                elif [[ ! "$own_out" =~ policy[[:space:]]+drop\; ]]; then
+                    ((critical++)) || true
+                    critical_details+=("CRITICAL: NFTBan's own $fam $ch chain is not policy drop. Fix: nftban firewall rebuild")
+                fi
+            done
+        done
+        if ! live_tables=$(nft list tables 2>/dev/null); then
+            ((unknown++)) || true
+            unknown_details+=("UNKNOWN: listing the nftables tables failed: foreign tables NOT inspected")
+            live_tables=""
+        fi
+    fi
 
+    local table_line tspec table_content hooks bl lvl txt
     while IFS= read -r table_line; do
         [[ -z "$table_line" ]] && continue
-        local tspec="${table_line#table }"
+        tspec="${table_line#table }"
 
         # Skip NFTBan-owned tables (nftban + SYNPROXY raw tables)
         case "$tspec" in
@@ -1439,65 +1472,60 @@ nftban_validate_hook_authority() {
         esac
 
         # Foreign table found — inspect its actual base chains
-        local table_content
-        table_content=$(nft list table $tspec 2>/dev/null) || continue
+        # shellcheck disable=SC2086  # tspec is "<family> <name>": two words on purpose
+        if ! table_content=$(nft list table $tspec 2>/dev/null); then
+            ((unknown++)) || true
+            unknown_details+=("UNKNOWN: '${tspec}' could not be read: not inspected")
+            continue
+        fi
 
-        # Parse for base chains with hook registrations
-        local has_input=false has_forward=false has_output=false
-        # Match "type filter hook input" / "type nat hook input" etc.
-        #
-        # v1.231.0 (Lane H): NO PIPELINE. `echo "$var" | grep -q` short-circuits
-        # exactly like the external-producer form -- `echo` runs in a forked
-        # subshell, blocks once the 64 KiB pipe buffer is full and takes SIGPIPE
-        # when grep exits at the first match. Measured against THIS function
-        # with a stubbed `nft`: a foreign table whose content carries
-        # "hook input" on line 3 is reported CRITICAL 20/20 at 4 KB and 16 KB,
-        # only 9/20 at 64 KB, and 0/20 at 128 KB and 192 KB -- a competing
-        # filtering authority silently downgraded to "CLEAR (no hooks)".
-        #
-        # The earlier "unreachable at size" reading of this site does not hold.
-        # The skip above excludes NFTBan's OWN tables (ip/ip6 nftban, ip/ip6
-        # raw), so the 168-196 KB figure for NFTBan's ruleset never applies
-        # here; what reaches this parse is a FOREIGN table's content, and a
-        # large foreign firewall (iptables-nft/CSF `ip filter` carrying a deny
-        # list, firewalld with rich rules) is precisely the case this detector
-        # exists to catch. Bigger competing firewall => more certain the miss.
-        if [[ "$table_content" =~ hook[[:space:]]+input ]]; then has_input=true; fi
-        if [[ "$table_content" =~ hook[[:space:]]+forward ]]; then has_forward=true; fi
-        if [[ "$table_content" =~ hook[[:space:]]+output ]]; then has_output=true; fi
-
-        if [[ "$has_input" == "true" || "$has_forward" == "true" ]]; then
-            # CRITICAL: foreign table has input or forward hooks.
-            # This is a competing filtering authority regardless of priority,
-            # rule count, or policy. The hook registration itself is the conflict.
-            ((critical++)) || true
-            local hooks=""
-            [[ "$has_input" == "true" ]] && hooks+="input "
-            [[ "$has_forward" == "true" ]] && hooks+="forward "
-            [[ "$has_output" == "true" ]] && hooks+="output "
-            critical_details+=("CRITICAL: '${tspec}' owns hooks: ${hooks}(competing authority)")
-            NFTBAN_HOOK_AUTHORITY_DETAILS+=("CRITICAL: '${tspec}' owns hooks: ${hooks}")
-        elif [[ "$has_output" == "true" ]]; then
-            # WARN: output-only hook. NFTBan does not claim exclusive output
-            # ownership, but this warrants inspection — another system is
-            # influencing egress filtering.
-            ((warn++)) || true
-            warn_details+=("WARN: '${tspec}' has output hook (egress — review recommended)")
-            NFTBAN_HOOK_AUTHORITY_DETAILS+=("WARN: '${tspec}' has output hook")
+        # v1.231.0 (Lane H): NO PIPELINE. `echo "$var" | grep -q` short-circuits and takes
+        # SIGPIPE on a large foreign table (a competing firewall's hook was reported CLEAR
+        # 0/20 at 128 KB). Bash regex on the variable only.
+        hooks=""
+        [[ "$table_content" =~ hook[[:space:]]+input ]] && hooks+="input "
+        [[ "$table_content" =~ hook[[:space:]]+forward ]] && hooks+="forward "
+        [[ "$table_content" =~ hook[[:space:]]+output ]] && hooks+="output "
+        [[ "$table_content" =~ hook[[:space:]]+prerouting ]] && hooks+="prerouting "
+        [[ "$table_content" =~ hook[[:space:]]+postrouting ]] && hooks+="postrouting "
+        [[ "$table_content" =~ hook[[:space:]]+ingress ]] && hooks+="ingress "
+        if [[ -n "$hooks" ]]; then
+            ((info++)) || true
+            info_details+=("INFO: '${tspec}' hooks: ${hooks}(coexists: NFTBan's drop is final; an accept here cannot override it)")
         else
-            # INFO: table exists but has NO base chains with hooks.
-            # Typical: empty 'ip filter' created by iptables-nft on any
-            # iptables invocation. Zero filtering impact. Harmless.
             ((info++)) || true
             info_details+=("INFO: '${tspec}' exists, no hooks (harmless residue)")
-            NFTBAN_HOOK_AUTHORITY_DETAILS+=("INFO: '${tspec}' no hooks")
+        fi
+
+        # Actual bypass paths in this foreign table.
+        if declare -F nftban_forward_bypass_scan >/dev/null 2>&1; then
+            bl=$(nftban_forward_bypass_scan "$table_content")
+            while IFS=$'\t' read -r lvl txt; do
+                [[ -n "$lvl" ]] || continue
+                case "$lvl" in
+                    CRITICAL) ((critical++)) || true; critical_details+=("CRITICAL: bypass: $txt") ;;
+                    WARN)     ((warn++)) || true;     warn_details+=("WARN: $txt") ;;
+                esac
+            done <<< "$bl"
+        else
+            ((unknown++)) || true
+            unknown_details+=("UNKNOWN: bypass scan unavailable (lib/nftban_forward.sh): '${tspec}' fwd/dup/flowtable NOT checked")
         fi
     done <<< "$live_tables"
+
+    if [[ -r /proc/sys/net/bridge/bridge-nf-call-iptables ]]; then
+        ((info++)) || true
+        info_details+=("INFO: br_netfilter loaded (bridge-nf-call-iptables=$(cat /proc/sys/net/bridge/bridge-nf-call-iptables 2>/dev/null || echo '?')): bridged traffic can pass the ip forward hook")
+    fi
+
+    NFTBAN_HOOK_AUTHORITY_DETAILS=("${critical_details[@]}" "${unknown_details[@]}" "${warn_details[@]}" "${info_details[@]}")
 
     # Determine overall level
     local level="ok" retcode=0
     if [[ "$critical" -gt 0 ]]; then
         level="critical"; retcode=2
+    elif [[ "$unknown" -gt 0 ]]; then
+        level="unknown"; retcode=1
     elif [[ "$warn" -gt 0 ]]; then
         level="warn"; retcode=1
     elif [[ "$info" -gt 0 ]]; then
@@ -1508,13 +1536,14 @@ nftban_validate_hook_authority() {
 
     # JSON output
     if [[ "$json" == "true" ]]; then
-        echo -n "{\"authority\":\"${level}\",\"critical\":${critical},\"warn\":${warn},\"info\":${info}"
+        echo -n "{\"authority\":\"${level}\",\"critical\":${critical},\"unknown\":${unknown},\"warn\":${warn},\"info\":${info}"
         if [[ ${#NFTBAN_HOOK_AUTHORITY_DETAILS[@]} -gt 0 ]]; then
             echo -n ",\"details\":["
-            local first=true
+            local first=true d
             for d in "${NFTBAN_HOOK_AUTHORITY_DETAILS[@]}"; do
                 [[ "$first" == "true" ]] && first=false || echo -n ","
-                echo -n "\"$(echo "$d" | sed 's/"/\\"/g')\""
+                d="${d//\\/\\\\}"; d="${d//\"/\\\"}"
+                echo -n "\"$d\""
             done
             echo -n "]"
         fi
@@ -1524,24 +1553,14 @@ nftban_validate_hook_authority() {
 
     # Text output
     if [[ "$quiet" == "false" ]]; then
-        for d in "${critical_details[@]}"; do echo "  $d"; done
-        for d in "${warn_details[@]}"; do echo "  $d"; done
-        for d in "${info_details[@]}"; do echo "  $d"; done
-
+        local d
+        for d in "${NFTBAN_HOOK_AUTHORITY_DETAILS[@]}"; do echo "  $d"; done
         case "$level" in
-            critical)
-                echo "  Hook authority: VIOLATED ($critical foreign input/forward hook(s))"
-                echo "  Fix: nftban firewall repair-conflicts"
-                ;;
-            warn)
-                echo "  Hook authority: CLEAR with warnings ($warn foreign output hook(s))"
-                ;;
-            info)
-                echo "  Hook authority: CLEAR (foreign tables have no hooks)"
-                ;;
-            ok)
-                echo "  Hook authority: CLEAR (NFTBan is sole firewall)"
-                ;;
+            critical) echo "  Hook authority: VIOLATED ($critical finding(s); the fix is on each line above)" ;;
+            unknown)  echo "  Hook authority: UNKNOWN ($unknown item(s) not verified; not reported as protected)" ;;
+            warn)     echo "  Hook authority: CLEAR with warnings ($warn bypass-capable item(s))" ;;
+            info)     echo "  Hook authority: CLEAR (NFTBan input/forward chains are policy drop; foreign tables coexist)" ;;
+            ok)       echo "  Hook authority: CLEAR (NFTBan is sole firewall)" ;;
         esac
     fi
 
@@ -1619,6 +1638,41 @@ _nftban_container_runtime_active() {
         fi
     done
     return 1
+}
+
+# nftban_table_docker_managed <family> <name> — rc 0 when the LIVE table content is Docker's
+# iptables-nft layout, rc 1 otherwise (v1.241 Y1-e,
+# BUG-HEALTH-CONFLICTS-FIX-EXIT-1-AFTER-SUCCESSFUL-FIX-DOCKER-TABLES-COUNT-AS-GHOST).
+# Docker-managed means ALL of:
+#   - at least one chain named DOCKER or DOCKER-*;
+#   - every chain is DOCKER/DOCKER-* or an iptables built-in chain
+#     (PREROUTING INPUT FORWARD OUTPUT POSTROUTING);
+#   - no rule in INPUT (Docker never filters host input; an INPUT rule is another authority);
+#   - no set or map (iptables-nft never creates one).
+# A table that cannot be read is NOT attributed (rc 1): unknown is never "Docker-managed".
+# Read-only. Attribution is for REPORTING (the health verdict) only; it never authorizes or
+# prevents a delete: removal stays gated by nftban_table_content_class alone.
+nftban_table_docker_managed() {
+    local family="$1" name="$2" out line chain="" docker=0 input_rules=0
+    out="$(nft list table "$family" "$name" 2>/dev/null)" || return 1
+    nftban_has_non_whitespace "$out" || return 1
+    while IFS= read -r line; do
+        line="${line#"${line%%[![:space:]]*}"}"
+        case "$line" in
+            "chain "*)
+                chain="${line#chain }"; chain="${chain%% *}"
+                case "$chain" in
+                    DOCKER|DOCKER-*) docker=1 ;;
+                    PREROUTING|INPUT|FORWARD|OUTPUT|POSTROUTING) ;;
+                    *) return 1 ;;
+                esac
+                ;;
+            "set "*|"map "*) return 1 ;;
+            ""|"table "*|"type "*|"policy "*|"}"*|"#"*) ;;
+            *) if [[ "$chain" == INPUT ]]; then input_rules=$((input_rules + 1)); fi ;;
+        esac
+    done <<<"$out"
+    [[ $docker -eq 1 && $input_rules -eq 0 ]]
 }
 
 # shellcheck disable=SC2120  # Function accepts optional --uninstall flag
@@ -2015,6 +2069,10 @@ nftban_remove_conflicts() {
     echo ""
     echo "Validating hook authority..."
     nftban_validate_hook_authority || true
+    # v1.241 Y1-e: tells `health conflicts --fix` that the ghost/hook pass already ran,
+    # so it does not run a second time (the summary below stays the last pass output).
+    # shellcheck disable=SC2034  # read by nftban_health_cmd_conflicts (cli/cmd_health_analysis.sh)
+    NFTBAN_CONFLICTS_GHOST_PASS_DONE=1
 
     echo ""
     echo "=============================================="
@@ -2098,6 +2156,7 @@ export -f nftban_remove_ufw
 export -f nftban_remove_firewalld
 export -f nftban_remove_iptables
 export -f _nftban_iptables_units _nftban_iptables_services_active _nftban_container_runtime_active
+export -f nftban_table_docker_managed
 export -f _nftban_conflict_units _nftban_conflict_paths _nftban_conflicts_backup
 export -f nftban_remove_csf
 export -f nftban_remove_conflicts

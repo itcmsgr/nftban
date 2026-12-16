@@ -10,8 +10,8 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-10-07"
-# meta:description="PORT-REPORT-MISLABELS-DOCKER (v1.235, C19). A port published by a foreign DNAT rule (Docker and others) was reported 'BLOCKED - No firewall rule (default drop)': an input-chain verdict for traffic that takes the forward path. Drives the REAL core/nftban_report_port.sh (its own strict plane, IFS=$'\\n\\t') against a stub nft serving fixture rulesets (documentation address ranges only). Arms: P1 no DNAT -> existing 'No firewall rule (default drop)' kept; P2 foreign DNAT + nftban forward policy drop + 0 accept rules -> 'published by ip nat DNAT -> blocked by the NFTBan forward policy (drop; no accept rule in the nftban forward chain)'; P3 the same + 2 accept rules (one ct state established,related) -> 'NFTBan verdict UNKNOWN ... 2 accept rule(s) ... (not evaluated)'; P4 no nftban forward chain -> UNKNOWN; P5 nft -j unreadable -> a listening port with no input rule is UNKNOWN, never 'No firewall rule'; P6 text ruleset unreadable -> UNKNOWN; P7 a DNAT dport set {5432, 7700} -> both ports attributed; P8 the table view prints UNKNOWN (not NO-RULE) in the firewall column; P9-P11 (audit K13): NFTBan-managed accepts (comment nftban:fwd:) are not unknown, the fwd_publish_* set decides ALLOWED vs BLOCKED, only unmanaged accepts give UNKNOWN. Never 'reachable'. Regression only: confirmation is the RC smoke row on the packaged candidate. Set PRP_SUBJECT_ROOT to an older tree (e.g. origin/main before this change): P2-P8 FAIL there."
-# meta:inventory.files="cli/lib/nftban/core/nftban_report_port.sh"
+# meta:description="PORT-REPORT-MISLABELS-DOCKER (v1.235, C19). A port published by a foreign DNAT rule (Docker and others) was reported 'BLOCKED - No firewall rule (default drop)': an input-chain verdict for traffic that takes the forward path. Drives the REAL core/nftban_report_port.sh (its own strict plane, IFS=$'\\n\\t') against a stub nft serving fixture rulesets (documentation address ranges only). Arms: P1 no DNAT -> existing 'No firewall rule (default drop)' kept; P2 foreign DNAT + nftban forward policy drop + 0 accept rules -> 'published by ip nat DNAT -> blocked by the NFTBan forward policy (drop; no accept rule in the nftban forward chain)'; P3 the same + 2 accept rules (one ct state established,related) -> 'NFTBan verdict UNKNOWN ... 2 accept rule(s) ... (not evaluated)'; P4 no nftban forward chain -> UNKNOWN; P5 nft -j unreadable -> a listening port with no input rule is UNKNOWN, never 'No firewall rule'; P6 text ruleset unreadable -> UNKNOWN; P7 a DNAT dport set {5432, 7700} -> both ports attributed; P8 the table view prints UNKNOWN (not NO-RULE) in the firewall column; P9-P11 (audit K13): NFTBan-managed accepts (comment nftban:fwd:) are not unknown, the fwd_publish_* set decides ALLOWED vs BLOCKED, only unmanaged accepts give UNKNOWN. Never 'reachable'. P12-P14 (v1.241 Y1-b): Docker iptables-nft xt DNAT target (real shape: match iifname!=bridge, match tcp dport, counter, xt target DNAT; no destination in JSON) is attributed like native dnat; mixed xt+native both attributed; a reader (jq) failure gives UNKNOWN, never No firewall rule. Regression only: confirmation is the RC smoke row on the packaged candidate. Set PRP_SUBJECT_ROOT to an older tree (e.g. origin/main before this change): P2-P8 FAIL there."
+# meta:inventory.files="cli/lib/nftban/core/nftban_report_port.sh,cli/lib/nftban/lib/nftban_forward.sh"
 # meta:inventory.binaries="bash,grep,jq,mktemp"
 # meta:inventory.env_vars="PRP_SUBJECT_ROOT"
 # meta:inventory.config_files=""
@@ -162,6 +162,26 @@ t="$(env -i PATH="$SB/bin:/usr/bin:/bin" FIX="$d" MOD="$MOD" bash -c '
 row="$(grep -E '^5432 ' <<<"$t" || true)"
 [[ "$row" == *UNKNOWN* && "$row" != *NO-RULE* && "$row" == *"NFTBan verdict UNKNOWN"* ]] \
     && ok "P8 table view: firewall column UNKNOWN, detail carries the forward verdict" || no "P8 table row" "${row:-<no 5432 row>}"
+
+# P12-P14 (v1.241 Y1-b): Docker with iptables-nft writes the DNAT target as an xt expression.
+# Real shape (Docker 29, nft 1.0.9 and 1.1.6): match(iifname != bridge), match(tcp dport N),
+# counter, {"xt":{"type":"target","name":"DNAT"}}; no destination in the JSON.
+xt_rule(){ # <family> <table> <dport>
+    printf '{"rule":{"family":"%s","table":"%s","chain":"DOCKER","handle":8,"expr":[{"match":{"op":"!=","left":{"meta":{"key":"iifname"}},"right":"br-0123456789ab"}},{"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":"dport"}},"right":%s}},{"counter":{"packets":0,"bytes":0}},{"xt":{"type":"target","name":"DNAT"}}]}}' "$1" "$2" "$3"
+}
+d="$(mkfix p12 "$(fwd_chain drop),$(xt_rule ip nat 7700)")"
+r="$(exposure "$d" 7700 tcp)"
+[[ "$r" == "BLOCKED|BLOCKED|x|published by ip nat DNAT -> blocked by the NFTBan forward policy (drop; no accept rule for this port in the nftban forward chain)" ]] \
+    && ok "P12 iptables-nft xt DNAT (Docker) -> published port attributed, blocked by the NFTBan forward policy" || no "P12" "$r"
+d="$(mkfix p13 "$(fwd_chain drop),$(xt_rule ip nat 7700),$(dnat_rule ip nat 5432)")"
+r1="$(exposure "$d" 7700 tcp)"; r2="$(exposure "$d" 5432 tcp)"
+[[ "$r1" == *"published by ip nat DNAT"* && "$r2" == *"published by ip nat DNAT"* ]] \
+    && ok "P13 mixed xt + native DNAT -> both attributed" || no "P13" "$r1 / $r2"
+# P14 — the reader fails (an xt name that is not a string makes jq error): UNKNOWN, never NO-RULE.
+d="$(mkfix p14 "$(fwd_chain drop),$(xt_rule ip nat 7700 | sed 's/"name":"DNAT"/"name":7/')")"
+r="$(exposure "$d" 7700 tcp)"
+[[ "$r" == "UNKNOWN|UNKNOWN|?|UNKNOWN (nft -j ruleset unreadable: published-port check not done)" ]] \
+    && ok "P14 DNAT reader failure -> UNKNOWN, not 'No firewall rule'" || no "P14" "$r"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

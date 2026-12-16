@@ -705,20 +705,29 @@ _fx_jstr() { local s="${1-}"; s="${s//\\/\\\\}"; s="${s//\"/\\\"}"; s="${s//$'\n
 # secret redaction safety-net (the snapshot is allowlisted, but values pass this too)
 _fx_redact() {
     # SEC-P1-2 P2b-1/P-retire-2: delegate to the shared redaction authority (the ONLY secret path).
-    if ! declare -F nftban_redact_stream >/dev/null 2>&1 && [[ -f "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_redact.sh" ]]; then
-        # shellcheck source=/dev/null
-        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_redact.sh" 2>/dev/null || true
+    # v1.241 P1: readiness = all three IN THIS SHELL (_NFTBAN_REDACT_LOADED, never exported; the
+    # function; a non-empty pattern array), so an inherited (possibly stale v1.240 `|| cat`)
+    # function is replaced by re-sourcing. rc 3 + marker on any failure.
+    if [[ -z "${_NFTBAN_REDACT_LOADED:-}" || -z "${_NFTBAN_REDACT_SED_ARGS[0]+x}" ]] \
+       || ! declare -F nftban_redact_stream >/dev/null 2>&1; then
+        if [[ -f "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_redact.sh" ]]; then
+            # shellcheck source=/dev/null
+            source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_redact.sh" 2>/dev/null || true
+        fi
     fi
     # FAIL-CLOSED — the legacy weak sed (missed *_PASS) is RETIRED. If the authority is unavailable,
     # drain+discard stdin and emit the marker; never weak-redact, never raw passthrough.
-    if declare -F nftban_redact_stream >/dev/null 2>&1; then
-        nftban_redact_stream
-    else
-        cat >/dev/null 2>&1
-        printf '%s\n' '[REDACTION-UNAVAILABLE: do not share]'
-        echo '[SECURITY][ERROR] nftban_redact.sh unavailable — redaction skipped, content suppressed' >&2
+    if [[ -n "${_NFTBAN_REDACT_LOADED:-}" && -n "${_NFTBAN_REDACT_SED_ARGS[0]+x}" ]] \
+       && declare -F nftban_redact_stream >/dev/null 2>&1; then
+        local rc=0
+        nftban_redact_stream || rc=$?
+        [[ $rc -eq 0 ]] || return 3
+        return 0
     fi
-    return 0
+    cat >/dev/null 2>&1
+    printf '%s\n' '[REDACTION-UNAVAILABLE: do not share]'
+    echo '[SECURITY][ERROR] nftban_redact.sh unavailable — redaction skipped, content suppressed' >&2
+    return 3
 }
 
 # _forensic_begin <run_id> <mode> <from> <to>
@@ -755,7 +764,7 @@ _forensic_event() {
     [ -n "${FORENSIC_JSONL:-}" ] || return 0
     local id="$1" ev="$2"; shift 2 || true
     local ts; ts=$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || printf '')
-    local json kv k v
+    local json kv k v vrc redaction_failed=0
     json="{\"ts\":\"$(_fx_jstr "$ts")\",\"run_id\":\"$(_fx_jstr "$id")\",\"event\":\"$(_fx_jstr "$ev")\""
     for kv in "$@"; do
         k="${kv%%=*}"; v="${kv#*=}"
@@ -764,10 +773,18 @@ _forensic_event() {
         if printf '%s' "$k" | grep -qiE '^(pass(word)?|secret|token|api[_-]?key|bearer|authorization)$'; then
             v="<redacted>"
         else
-            v=$(printf '%s' "$v" | _fx_redact)
+            # v1.241 P1: a failed redaction leaves only the marker in the value and is
+            # RECORDED ("redaction":"failed"); the update outcome is unchanged.
+            vrc=0
+            v=$(printf '%s' "$v" | _fx_redact) || vrc=$?
+            if [[ $vrc -ne 0 ]]; then
+                v='[REDACTION-FAILED: content withheld - do not share]'
+                redaction_failed=1
+            fi
         fi
         json="$json,\"$(_fx_jstr "$k")\":\"$(_fx_jstr "$v")\""
     done
+    [[ $redaction_failed -eq 1 ]] && json="$json,\"redaction\":\"failed\""
     json="$json}"
     printf '%s\n' "$json" >> "$FORENSIC_JSONL" 2>/dev/null || true
 }

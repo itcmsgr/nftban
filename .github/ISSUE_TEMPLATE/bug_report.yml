@@ -12,7 +12,7 @@ body:
         Use this form to report bugs reproducible on Linux servers (Debian/Ubuntu/RHEL/Rocky/Alma/Fedora).
         Please include exact commands, outputs, and versions. Mask any sensitive data (real IPs, keys, domains).
 
-        **Quick option:** Run `sudo nftban support` to generate a support bundle with all diagnostic info automatically collected (secrets are redacted). Attach the generated `.tar.gz` file to this issue.
+        **Quick option:** Run `sudo nftban support` to generate a support bundle with all diagnostic info automatically collected (credential values are redacted). Do not attach the `.tar.gz` to this public issue; a maintainer will ask for it privately if needed.
 
         **Not for feature requests** — use "💡 Feature Request" instead.
 
@@ -226,8 +226,8 @@ body:
     attributes:
       value: |
         ---
-        **Tip:** For fastest resolution, attach a support bundle:
+        **Tip:** Generate a support bundle now and keep it ready:
         ```bash
         sudo nftban support
-        # Then attach /tmp/nftban-support-*.tar.gz to this issue
+        # Do not attach it here; a maintainer will ask for it privately if needed
         ```

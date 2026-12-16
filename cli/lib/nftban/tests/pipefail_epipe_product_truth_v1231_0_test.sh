@@ -133,6 +133,8 @@ make_nft_stub() {
         case "$mode" in
           ruleset)   printf 'if [ "$1" = "list" ] && [ "$2" = "ruleset" ]; then exec cat %q; fi\n' "$fx" ;;
           tableonly) printf 'if [ "$1" = "list" ] && [ "$2" = "tables" ]; then echo "table ip filter"; exit 0; fi\n'
+                     # v1.241 N-5: NFTBan's own input/forward chains, hooked and policy drop
+                     printf 'if [ "$1" = "list" ] && [ "$2" = "chain" ]; then printf "table %%s nftban {\\n\\tchain %%s {\\n\\t\\ttype filter hook %%s priority filter; policy drop;\\n\\t}\\n}\\n" "$3" "$5" "$5"; exit 0; fi\n'
                      printf 'if [ "$1" = "list" ] && [ "$2" = "table" ]; then exec cat %q; fi\n' "$fx" ;;
           set)       printf 'if [ "$1" = "list" ] && [ "$2" = "set" ]; then exec cat %q; fi\n' "$fx" ;;
         esac
@@ -191,7 +193,11 @@ source "$1"
 # NOT inside $( ): that is a subshell and NFTBAN_HOOK_AUTHORITY_LEVEL would not
 # propagate back -- a harness defect, never a verdict.
 rc=0; nftban_validate_hook_authority --quiet >/dev/null 2>&1 || rc=$?
-echo "${NFTBAN_HOOK_AUTHORITY_LEVEL:-unset}"
+# v1.241 N-5: foreign hook PRESENCE is INFO (NFTBan's drop is final); what must not be
+# lost at scale is that the hook was SEEN, and that a bypass (`fwd to`) is CRITICAL.
+seen=nohook
+[[ " ${NFTBAN_HOOK_AUTHORITY_DETAILS[*]-} " == *"'ip filter' hooks: input"* ]] && seen=hook-seen
+echo "${NFTBAN_HOOK_AUTHORITY_LEVEL:-unset}/$seen"
 CHILD_EOF
 chmod +x "$CHILD"
 
@@ -201,17 +207,28 @@ gen_padded "$BIG_BYTES" "$FIX/table_nohook.txt" '		comment "no base chain in thi
 if vacuity_gate "$FIX/table_hooked.txt" 'hook input' 1 "hook-authority POSITIVE"; then
     make_nft_stub "$SANDBOX/stub2" tableonly "$FIX/table_hooked.txt"
     out="$(PATH="$SANDBOX/stub2:$PATH" "$CHILD" "$CONFLICTS_LIB" 2>/dev/null)" || out="CHILD_RC_FAIL"
-    if [[ "$out" == "critical" ]]; then
-        ok "a FOREIGN table owning an input hook in ${BIG_BYTES}B of content is CRITICAL"
+    if [[ "$out" == "info/hook-seen" ]]; then
+        ok "a FOREIGN table owning an input hook in ${BIG_BYTES}B of content is SEEN (INFO: coexists; v1.241 N-5)"
     else
-        bad "foreign input hook in ${BIG_BYTES}B reported authority='$out' -- competing authority silently cleared"
+        bad "foreign input hook in ${BIG_BYTES}B reported '$out' -- the hook was not seen"
+    fi
+fi
+
+gen_padded "$BIG_BYTES" "$FIX/table_fwdto.txt" '		ip saddr 192.0.2.10 fwd to "eth1"'
+if vacuity_gate "$FIX/table_fwdto.txt" 'fwd to' 1 "hook-authority BYPASS"; then
+    make_nft_stub "$SANDBOX/stub2b" tableonly "$FIX/table_fwdto.txt"
+    out="$(PATH="$SANDBOX/stub2b:$PATH" "$CHILD" "$CONFLICTS_LIB" 2>/dev/null)" || out="CHILD_RC_FAIL"
+    if [[ "${out%%/*}" == "critical" ]]; then
+        ok "a FOREIGN \`fwd to\` bypass in ${BIG_BYTES}B of content is CRITICAL"
+    else
+        bad "foreign fwd-to bypass in ${BIG_BYTES}B reported '$out' -- an actual bypass silently cleared"
     fi
 fi
 
 if vacuity_gate "$FIX/table_nohook.txt" 'hook input' 0 "hook-authority NEGATIVE"; then
     make_nft_stub "$SANDBOX/stub2n" tableonly "$FIX/table_nohook.txt"
     out="$(PATH="$SANDBOX/stub2n:$PATH" "$CHILD" "$CONFLICTS_LIB" 2>/dev/null)" || out="CHILD_RC_FAIL"
-    if [[ "$out" == "info" || "$out" == "ok" ]]; then
+    if [[ "$out" == "info/nohook" ]]; then
         ok "a ${BIG_BYTES}B foreign table with genuinely NO hooks stays CLEAR (authority='$out')"
     else
         bad "genuine absence of hooks reported authority='$out' -- over-reporting is its own defect"

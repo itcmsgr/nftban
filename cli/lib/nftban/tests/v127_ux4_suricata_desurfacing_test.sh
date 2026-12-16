@@ -116,12 +116,16 @@ echo "$_dashboard_block" | grep -q 'V127 UX-4'
 ok=$?
 _t_assert "A5: dashboard render block carries V127 UX-4 scope anchor comment" "$ok"
 
-# A6: Dispatcher routing still references suricata as a known nftban-core command
-# (this is OUT of scope for de-surfacing and MUST remain so `nftban suricata`
-# subcommands continue to route)
-grep -qE 'init\|sync\|check\|.*\|suricata\|' "$_sbin_nftban"
-ok=$?
-_t_assert "A6: dispatcher case still routes 'suricata' to nftban-core (NOT touched)" "$ok"
+# A6: `nftban suricata` subcommands still route (OUT of scope for de-surfacing).
+# v1.241 RAT-001 removed 'suricata' from the dispatcher's nftban-core case list:
+# that arm was unreachable, because the module loader resolves cli/cmd_<cmd>.sh
+# first and cmd_suricata.sh exists. The route is therefore the loader + module.
+ok=1
+if grep -qF 'local cmd_file="${NFTBAN_LIB_DIR}/cli/cmd_${cmd}.sh"' "$_sbin_nftban" \
+   && [[ -s "${_repo_root}/cli/lib/nftban/cli/cmd_suricata.sh" ]]; then
+    ok=0
+fi
+_t_assert "A6: 'suricata' still routes: dispatcher module loader + cli/cmd_suricata.sh (NOT touched)" "$ok"
 
 # A7: Completion / suggestion infrastructure still mentions suricata
 # (out of scope for UX-4; must remain)

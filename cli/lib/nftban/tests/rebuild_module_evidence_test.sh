@@ -102,7 +102,7 @@ if grep -q 'topsecretvalue' "$T/ev"; then
 else
     ok "no raw capture when the redactor is unavailable"
 fi
-grep -q 'REDACTOR UNAVAILABLE' "$T/ev" && ok "withholding is STATED, not silent" || bad "withholding not stated"
+grep -qF '[REDACTION-UNAVAILABLE: do not share]' "$T/ev" && grep -q '_redaction=FAILED' "$T/ev" && ok "withholding is STATED (lib marker + redaction=FAILED, v1.241 P1)" || bad "withholding not stated"
 
 echo "=== UNAVAILABLE != empty ==="
 mk_nftban 0 "" ""
@@ -114,8 +114,10 @@ echo "=== SUPPORT BUNDLE: the collector must not render absence as zero ==="
 # The collector is an inline block, so it is EXTRACTED and driven verbatim rather
 # than asserted by grepping its source text.
 SUP="${LIB_DIR}/cli/cmd_support.sh"
-sed -n '/---- module re-apply evidence (v1.229.12 B-lane)/,/} > "\$d\/module_reapply.txt"/p' "$SUP" \
-  | sed 's|} > "\$d/module_reapply.txt" 2>&1|}|' > "$T/coll.sh"
+# v1.241 P1: the block now ends `} 2>&1 | _support_scrub_stream > "$d/module_reapply.txt"`;
+# redaction of this surface is pinned by privacy_support_bundle_surfaces_v1241 (S-rows).
+sed -n '/---- module re-apply evidence (v1.229.12 B-lane)/,/_support_scrub_stream > "\$d\/module_reapply.txt"/p' "$SUP" \
+  | sed 's#} 2>&1 | _support_scrub_stream > "\$d/module_reapply.txt"#}#' > "$T/coll.sh"
 if [[ ! -s "$T/coll.sh" ]]; then
     bad "could not extract the support collector block"
 else
