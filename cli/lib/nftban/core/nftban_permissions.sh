@@ -219,30 +219,47 @@ perms_enforce_lib_files() {
         # CRITICAL: Go binaries in bin/ need to be executable (755)
         # BUG FIX: Previously all non-.sh files got 644, breaking nftban-core/nftband
         if [[ -d "$PERMS_LIB/bin" ]]; then
-            perms_run find "$PERMS_LIB/bin" -type f ! -perm 0755 -exec chmod 0755 {} +
-            perms_run find "$PERMS_LIB/bin" -type f \( ! -user root -o ! -group root \) -exec chown root:root {} +
-            perms_say "  ✓ Binaries in $PERMS_LIB/bin set to 755 (executable)"
+            # v1.241 row 1286 (fhs-spec): nftban-core and nftband are root:nftban 0750; every
+            # other binary stays root:root 0755.
+            local _priv=(-name nftban-core -o -name nftband)
+            perms_run find "$PERMS_LIB/bin" -type f ! \( "${_priv[@]}" \) ! -perm 0755 -exec chmod 0755 {} +
+            perms_run find "$PERMS_LIB/bin" -type f ! \( "${_priv[@]}" \) \( ! -user root -o ! -group root \) -exec chown root:root {} +
+            # chown clears security.capability: ownership first, then the capability below.
+            perms_run find "$PERMS_LIB/bin" -maxdepth 1 -type f \( "${_priv[@]}" \) \( ! -user root -o ! -group nftban \) -exec chown root:nftban {} +
+            perms_run find "$PERMS_LIB/bin" -maxdepth 1 -type f \( "${_priv[@]}" \) ! -perm 0750 -exec chmod 0750 {} +
+            perms_say "  ✓ Binaries in $PERMS_LIB/bin set to 755; nftban-core and nftband root:nftban 750"
 
-            # CRITICAL: Restore CAP_NET_ADMIN for nftables operations
-            # Without this capability, nftban-core and nftband cannot modify firewall rules
-            # v1.240: set only when the file's capability set is not exactly cap_net_admin+ep
+            # CRITICAL: nftban-core needs CAP_NET_ADMIN (its privilege gate for nftban-group
+            # members). v1.240: set only when the capability set is not exactly cap_net_admin+ep
             # (setcap rewrites the security.capability xattr, which changes the ctime).
+            # v1.241 row 1286: nftband runs as root under nftband.service and carries NO file
+            # capability; one left by an older release is removed.
             if command -v setcap &>/dev/null; then
-                local _cap
+                local _cap _f
                 for binary in nftban-core nftband; do
-                    if [[ -f "$PERMS_LIB/bin/$binary" ]]; then
-                        # getcap prints "<path> cap_net_admin=ep" (libcap >= 2.4x) or
-                        # "<path> = cap_net_admin+ep" (older libcap).
-                        _cap="$(getcap "$PERMS_LIB/bin/$binary" 2>/dev/null || true)"
-                        _cap="${_cap#"$PERMS_LIB/bin/$binary"}"
-                        _cap="${_cap# }"
-                        if [[ "$_cap" == "cap_net_admin=ep" || "$_cap" == "= cap_net_admin+ep" ]]; then
-                            perms_say "  ✓ CAP_NET_ADMIN already set on $binary"
-                        elif setcap 'cap_net_admin+ep' "$PERMS_LIB/bin/$binary" 2>/dev/null; then
-                            perms_say "  ✓ CAP_NET_ADMIN set on $binary"
+                    _f="$PERMS_LIB/bin/$binary"
+                    [[ -f "$_f" ]] || continue
+                    # getcap prints "<path> cap_net_admin=ep" (libcap >= 2.4x) or
+                    # "<path> = cap_net_admin+ep" (older libcap); nothing when unset.
+                    _cap="$(getcap "$_f" 2>/dev/null || true)"
+                    _cap="${_cap#"$_f"}"
+                    _cap="${_cap# }"
+                    if [[ "$binary" == "nftband" ]]; then
+                        if [[ -z "$_cap" ]]; then
+                            perms_say "  ✓ nftband has no file capability"
+                        elif [[ "${PERMS_DRYRUN:-0}" == "1" ]]; then
+                            perms_say "DRYRUN: setcap -r $_f"
+                        elif setcap -r "$_f" 2>/dev/null; then
+                            perms_say "  ✓ Removed the file capability from nftband (runs as root under nftband.service)"
                         else
-                            perms_warn "  Failed to set CAP_NET_ADMIN on $binary"
+                            perms_warn "  Failed to remove the file capability from nftband"
                         fi
+                    elif [[ "$_cap" == "cap_net_admin=ep" || "$_cap" == "= cap_net_admin+ep" ]]; then
+                        perms_say "  ✓ CAP_NET_ADMIN already set on $binary"
+                    elif setcap 'cap_net_admin+ep' "$_f" 2>/dev/null; then
+                        perms_say "  ✓ CAP_NET_ADMIN set on $binary"
+                    else
+                        perms_warn "  Failed to set CAP_NET_ADMIN on $binary"
                     fi
                 done
             fi

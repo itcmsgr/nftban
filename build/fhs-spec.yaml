@@ -1591,14 +1591,36 @@ file_permissions:
     group: root
     recursive: true
 
-  # /usr/lib/nftban/bin - Go binaries with CAP_NET_ADMIN
+  # /usr/lib/nftban/bin - Go binaries and helpers (no capability)
   - path: /usr/lib/nftban/bin
     artifact_class: program
     pattern: "*"
     mode: "0755"
     owner: root
     group: root
-    capabilities: "cap_net_admin+ep:nftban-core,nftband"
+
+  # v1.241 row 1286 (owner GO 2026-12-16): the two privileged binaries are not executable by
+  # accounts outside the nftban group. These entries come AFTER the bin/* entry: chown clears
+  # security.capability, so the order is chown -> chmod -> setcap.
+  # nftban-core: CAP_NET_ADMIN is its privilege gate (privilege.go checkPrivilege) for members and
+  # the User=nftban units; no in-process netfilter write (lab strace 2026-12-16).
+  - path: /usr/lib/nftban/bin
+    artifact_class: program
+    pattern: "nftban-core"
+    mode: "0750"
+    owner: root
+    group: nftban
+    capabilities: "cap_net_admin+ep:nftban-core"
+
+  # nftband: runs only as root (nftband.service: User=root + AmbientCapabilities; ExecCondition=+).
+  # No file capability: unused at runtime (lab 2026-12-16: daemon CapEff 0x1002 without it, bans
+  # and sync unchanged). Group nftban keeps the status/health readers of the file working.
+  - path: /usr/lib/nftban/bin
+    artifact_class: program
+    pattern: "nftband"
+    mode: "0750"
+    owner: root
+    group: nftban
 
   # /usr/lib/nftban/sbin - helper binaries executable
   - path: /usr/lib/nftban/sbin

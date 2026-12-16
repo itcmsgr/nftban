@@ -25,7 +25,8 @@ package fhs
 //   /etc/nftban/*.conf          → root:nftban  0640
 //   /etc/nftban/*.local         → root:nftban  0640
 //   /usr/lib/nftban/*.sh        → root:root    0755
-//   /usr/lib/nftban/bin/*       → root:root    0755 (+ cap_net_admin on core/daemon)
+//   /usr/lib/nftban/bin/*       → root:root    0755; nftban-core + nftband root:nftban 0750
+//                                 (cap_net_admin+ep on nftban-core only; v1.241 row 1286)
 //   /usr/lib/nftban/sbin/*      → root:root    0755
 //   /usr/sbin/nftban*           → root:nftban  0750
 //   /var/lib/nftban/*           → nftban:nftban 0640

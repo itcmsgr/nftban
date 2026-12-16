@@ -547,8 +547,9 @@ done < %{_sourcedir}/nftban-files.inc
 # touches the network (so --offline is honoured). Installed from the source dir below.
 
 # Binaries
-install -D -m 0755 bin/nftban-core %{buildroot}/usr/lib/nftban/bin/nftban-core
-install -D -m 0755 bin/nftband %{buildroot}/usr/lib/nftban/bin/nftband
+# v1.241 row 1286: nftban-core and nftband ship 0750 (root:nftban via %attr below).
+install -D -m 0750 bin/nftban-core %{buildroot}/usr/lib/nftban/bin/nftban-core
+install -D -m 0750 bin/nftband %{buildroot}/usr/lib/nftban/bin/nftband
 install -D -m 0755 bin/nftban-botscan-matcher %{buildroot}/usr/lib/nftban/bin/nftban-botscan-matcher
 install -D -m 0755 bin/nftban-validate %{buildroot}/usr/lib/nftban/bin/nftban-validate
 install -D -m 0755 bin/nftban-detect-ssh-ports %{buildroot}/usr/lib/nftban/bin/nftban-detect-ssh-ports
@@ -2385,7 +2386,15 @@ fi
 # %dir-owned by the generator manifest (%include nftban-files.inc) so listing the
 # bare dir here too made strict rpm 4.16 (EL9/EL10) warn "File listed twice".
 # Dotfiles under these dirs are stripped earlier in the build so /* is complete.
-/usr/lib/nftban/bin/*
+# v1.241 row 1286: bin/ is listed per file (no glob) so the two privileged binaries carry
+# their fhs-spec owner/mode here too (a glob plus explicit lines would list them twice).
+%attr(0750,root,nftban) /usr/lib/nftban/bin/nftban-core
+%attr(0750,root,nftban) /usr/lib/nftban/bin/nftband
+/usr/lib/nftban/bin/nftban-botscan-matcher
+/usr/lib/nftban/bin/nftban-validate
+/usr/lib/nftban/bin/nftban-detect-ssh-ports
+/usr/lib/nftban/bin/nftban-installer
+/usr/lib/nftban/bin/yq
 /usr/lib/nftban/sbin/*
 /usr/lib/nftban/VERSION
 /usr/lib/nftban/VERSION_DATE
@@ -2824,8 +2833,10 @@ build_deb() {
     done < "$nftban_dirs"
 
     # Copy binaries
-    install -m 0755 "${PROJECT_ROOT}/bin/nftban-core" "${deb_root}/usr/lib/nftban/bin/"
-    install -m 0755 "${PROJECT_ROOT}/bin/nftband" "${deb_root}/usr/lib/nftban/bin/"
+    # v1.241 row 1286: 0750 in the payload (root:root); postinst converges the group to nftban
+    # (fhs-permissions.sh from fhs-spec), then setcap on nftban-core only.
+    install -m 0750 "${PROJECT_ROOT}/bin/nftban-core" "${deb_root}/usr/lib/nftban/bin/"
+    install -m 0750 "${PROJECT_ROOT}/bin/nftband" "${deb_root}/usr/lib/nftban/bin/"
     install -m 0755 "${PROJECT_ROOT}/bin/nftban-botscan-matcher" "${deb_root}/usr/lib/nftban/bin/"
     install -m 0755 "${PROJECT_ROOT}/bin/nftban-validate" "${deb_root}/usr/lib/nftban/bin/"
     install -m 0755 "${PROJECT_ROOT}/bin/nftban-detect-ssh-ports" "${deb_root}/usr/lib/nftban/bin/"
