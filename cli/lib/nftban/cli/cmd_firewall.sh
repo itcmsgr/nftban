@@ -3168,7 +3168,22 @@ _rebuild_snapshot_full() {
             local set_name="${set}_ipv${family#ip}"
             [[ "$family" == "ip" ]] && set_name="${set}_ipv4"
             [[ "$family" == "ip6" ]] && set_name="${set}_ipv6"
-            nft list set $family nftban "$set_name" 2>/dev/null | cat > "$snapshot_dir/sets/${set_name}.nft" || true   # pipe: see _rebuild_snapshot_full
+            # v1.241 row 1289 A1: a failed dump is 0 elements ONLY when the typed probe positively
+            # sees the table or the set ABSENT; otherwise it is marked .unread and the L2c "had
+            # bans before" count is UNKNOWN, never 0. Pipe: see _rebuild_snapshot_full.
+            nft list set $family nftban "$set_name" 2>/dev/null | cat > "$snapshot_dir/sets/${set_name}.nft" || {
+                declare -F nftban_nft_probe_table >/dev/null 2>&1 \
+                    || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_probe.sh" 2>/dev/null || true
+                if declare -F nftban_nft_probe_set >/dev/null 2>&1 \
+                   && nftban_nft_probe_table "$family" nftban rebuild-snapshot \
+                   && { [[ "$NFTBAN_NFT_PROBE_VERDICT" == "$NFTBAN_NFT_PROBE_ABSENT" ]] \
+                        || { nftban_nft_probe_set "$family" nftban "$set_name" rebuild-snapshot \
+                             && [[ "$NFTBAN_NFT_PROBE_VERDICT" == "$NFTBAN_NFT_PROBE_ABSENT" ]]; }; }; then
+                    : > "$snapshot_dir/sets/${set_name}.nft"
+                else
+                    : > "$snapshot_dir/sets/${set_name}.nft.unread"
+                fi
+            }
         done
     done
 
@@ -4829,7 +4844,7 @@ _firewall_rebuild_core() {
     # would RESURRECT an IP unbanned during the rebuild, so step 7 no longer restores: it
     # counts the same sets in the kernel after the load (the L2c detector below).
     [[ "$quiet" == "false" ]] && echo "  [7/12] Checking blacklist + manual bans after the atomic load..."
-    local _rs_total=0 _bl_before=0 _n _rs_unread=0
+    local _rs_total=0 _bl_before=0 _n _rs_unread=0 _bl_unknown=0 _bl_note=""
     local _set _fam _dump
     for _set in blacklist_ipv4 blacklist_ipv6 blacklist_manual_ipv4 blacklist_manual_ipv6; do
         case "$_set" in
@@ -4837,8 +4852,13 @@ _firewall_rebuild_core() {
             *_ipv6) _fam="ip6 nftban" ;;
         esac
         _dump="$snapshot_dir/sets/${_set}.nft"
-        # L2c: pre-rebuild element count (from the snapshot) = "had bans before"
-        _bl_before=$((_bl_before + $(_fw_count_dump_elems "$_dump")))
+        # L2c: pre-rebuild element count (from the snapshot) = "had bans before".
+        # A dump that could not be taken is UNKNOWN, never 0 (v1.241 row 1289 A1).
+        if [[ -e "$_dump.unread" ]]; then
+            _bl_unknown=$((_bl_unknown + 1))
+        else
+            _bl_before=$((_bl_before + $(_fw_count_dump_elems "$_dump")))
+        fi
         # A failed read is UNKNOWN, never "0 elements" (it must not raise the empty alarm).
         # shellcheck disable=SC2086  # $_fam is "<family> <table>"
         # v1.241 row 1281: nft writes a pipe; the shell writes the file (nft in iptables_t may not).
@@ -4852,21 +4872,28 @@ _firewall_rebuild_core() {
     if [[ "$_rs_unread" -gt 0 ]]; then
         echo "    WARNING: $_rs_unread blacklist set(s) could not be read after the load — count UNKNOWN" >&2
     fi
-    [[ "$quiet" == "false" ]] && echo "    Blacklist after load: $_rs_total elements in readable sets (had $_bl_before before)"
+    [[ "$quiet" == "false" ]] && echo "    Blacklist after load: $_rs_total elements in readable sets (had $_bl_before before$([[ $_bl_unknown -gt 0 ]] && echo ", $_bl_unknown set(s) UNKNOWN: snapshot dump failed"))"
 
     # L2c (TRANSITION-FAIL-OPEN-UNOBSERVED): if the blacklist held bans before the
     # rebuild but is completely empty after restore, a fail-open window persisted —
     # record it as a harm-keyed CRITICAL in the transition-health counter (the
     # function self-guards before>0). With L2a working this should never fire; it is
     # a regression detector for any future break of the snapshot-restore path.
+    # An UNKNOWN before-count with an empty blacklist after is not proof of "no harm": it is
+    # recorded as the same CRITICAL (v1.241 row 1289 A1), never suppressed.
     if [[ "$_rs_unread" -eq 0 && "$_bl_before" -gt 0 && "$_rs_total" -eq 0 ]]; then
+        _bl_note="$_bl_before"
+    elif [[ "$_rs_unread" -eq 0 && "$_bl_unknown" -gt 0 && "$_rs_total" -eq 0 ]]; then
+        _bl_note="unknown"
+    fi
+    if [[ -n "$_bl_note" ]]; then
         local _fth_helper="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_firewall_transition_health.sh"
         if [[ -f "$_fth_helper" ]]; then
             # shellcheck source=/dev/null
             source "$_fth_helper" 2>/dev/null || true
-            declare -f fth_note_blacklist_empty >/dev/null 2>&1 && fth_note_blacklist_empty "$_bl_before" || true
+            declare -f fth_note_blacklist_empty >/dev/null 2>&1 && fth_note_blacklist_empty "$_bl_note" || true
         fi
-        [[ "$quiet" == "false" ]] && echo "    WARNING: blacklist empty after rebuild (had $_bl_before before) — recorded transition-health CRITICAL"
+        [[ "$quiet" == "false" ]] && echo "    WARNING: blacklist empty after rebuild (had $_bl_note before) — recorded transition-health CRITICAL"
     fi
 
     # Step 8 (v1.50.1): Re-apply DDoS protection if enabled
