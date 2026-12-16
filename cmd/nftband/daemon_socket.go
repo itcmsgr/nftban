@@ -428,14 +428,19 @@ func (d *Daemon) handleSocketConnection(conn net.Conn) {
 		return
 	}
 
-	// v1.236: the nftban service account may call only read-only methods and sync
-	// (daemon_ipc_authz.go); root and the operators in the nftban group are unchanged.
-	if !methodPermitted(uid, req.Method) {
-		metrics.RecordIPCRejection("service_account_method")
-		log.Printf("IPC refused: method=%s is not permitted for the nftban service account (uid=%d)", req.Method, uid)
+	// v1.236 + v1.241 rows 1006/1007: every admitted peer has a role from SO_PEERCRED
+	// (daemon_ipc_authz.go): root = all; service account = read + sync; suricata = none;
+	// NFTBan user = read + the write methods a supported CLI command sends.
+	if role := peerRole(uid); !rolePermits(role, req.Method) {
+		reason := "role_method"
+		if role == roleService {
+			reason = "service_account_method"
+		}
+		metrics.RecordIPCRejection(reason)
+		log.Printf("IPC refused: method=%s is not permitted for role %s (uid=%d)", req.Method, role, uid)
 		d.writeSocketResponse(conn, SocketResponse{
 			Success: false,
-			Error:   "refused: method " + req.Method + " is not permitted for the nftban service account",
+			Error:   "refused: method " + req.Method + " is not permitted for role " + string(role),
 		})
 		return
 	}
