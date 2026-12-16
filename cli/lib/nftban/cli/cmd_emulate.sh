@@ -291,16 +291,9 @@ SEE ALSO:
 EOF
 }
 
-# Subcommand aliases (note: nftban_cmd_test removed - conflicts with cmd_test.sh)
-nftban_cmd_simulate() {
-    nftban_cmd_emulate "$@"
-}
-
-nftban_cmd_explain() {
-    nftban_cmd_emulate "$@"
-}
+# v1.241 RAT-002: the nftban_cmd_simulate / nftban_cmd_explain wrappers were removed.
+# They had no caller: the dispatcher routes `verify` and `explain` to this module's
+# nftban_cmd_emulate, and `simulate` was never a command.
 
 # Export functions
 export -f nftban_cmd_emulate
-export -f nftban_cmd_simulate
-export -f nftban_cmd_explain

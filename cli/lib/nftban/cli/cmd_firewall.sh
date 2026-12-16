@@ -160,6 +160,10 @@ _rebuild_run_module_reapply() {
     fi
     end=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
+    # v1.241 P1: a redaction failure is RECORDED in the artifact (<sect>_redaction=FAILED,
+    # the lib marker instead of the capture) and reported on stderr. The module rc and the
+    # rebuild outcome are unchanged by design: evidence never changes what it records.
+    local redact_failed=0
     if [[ -n "$ev" ]]; then
         {
             echo "step=${module}_reload"
@@ -172,24 +176,35 @@ _rebuild_run_module_reapply() {
             # (an empty stderr and a stderr we failed to capture are different facts).
             local sect
             for sect in stdout:"$out_f" stderr:"$err_f"; do
-                local name="${sect%%:*}" path="${sect#*:}"
+                local name="${sect%%:*}" path="${sect#*:}" src=0
                 if [[ -z "$path" || ! -r "$path" ]]; then
                     echo "${name}=UNAVAILABLE (capture file could not be created)"
                 elif [[ ! -s "$path" ]]; then
                     echo "${name}=<empty>"
                 else
                     echo "${name}_excerpt<<END"
-                    head -c 4096 "$path" | _rebuild_redact_stream
+                    head -c 4096 "$path" | _rebuild_redact_stream || src=$?
                     echo "END"
+                    if [[ $src -ne 0 ]]; then
+                        echo "${name}_redaction=FAILED"
+                        redact_failed=1
+                    fi
                 fi
             done
             echo
         } >> "$ev" 2>/dev/null
+        # the record block ran in this shell; carry its verdict to the operator
     fi
 
     # Always surface the failure reason to the operator, not just the fact of failure.
     if [[ $rc -ne 0 && "${quiet:-false}" == "false" && -n "$err_f" && -s "$err_f" ]]; then
-        echo "    $label reload failed (exit $rc): $(head -c 300 "$err_f" | _rebuild_redact_stream | tr '\n' ' ')" >&2
+        local line lrc=0
+        line=$(head -c 300 "$err_f" | _rebuild_redact_stream 2>/dev/null) || lrc=$?
+        [[ $lrc -eq 0 ]] || redact_failed=1
+        echo "    $label reload failed (exit $rc): $(printf '%s' "$line" | tr '\n' ' ')" >&2
+    fi
+    if [[ $redact_failed -eq 1 ]]; then
+        echo "[SECURITY][ERROR] $label re-apply capture could not be redacted; capture withheld" >&2
     fi
     rm -f -- "$out_f" "$err_f" 2>/dev/null
     return $rc
@@ -198,17 +213,25 @@ _rebuild_run_module_reapply() {
 # _rebuild_redact_stream — canonical redactor, FAIL CLOSED. If the redactor cannot be
 # loaded we emit a marker rather than raw text: an unredactable capture must never reach a
 # bundle that gets emailed.
+# v1.241 P1: readiness = all three IN THIS SHELL (_NFTBAN_REDACT_LOADED, never exported;
+# the function; a non-empty pattern array), so an inherited (possibly stale v1.240
+# `|| cat`) function is replaced by re-sourcing. rc 3 + the lib marker on any failure.
 _rebuild_redact_stream() {
-    if ! declare -F nftban_redact_stream >/dev/null 2>&1; then
+    if [[ -z "${_NFTBAN_REDACT_LOADED:-}" || -z "${_NFTBAN_REDACT_SED_ARGS[0]+x}" ]] \
+       || ! declare -F nftban_redact_stream >/dev/null 2>&1; then
         # shellcheck source=/dev/null
         source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_redact.sh" 2>/dev/null || true
     fi
-    if declare -F nftban_redact_stream >/dev/null 2>&1; then
-        nftban_redact_stream
-    else
-        cat >/dev/null 2>&1
-        echo "[REDACTOR UNAVAILABLE — capture withheld]"
+    if [[ -n "${_NFTBAN_REDACT_LOADED:-}" && -n "${_NFTBAN_REDACT_SED_ARGS[0]+x}" ]] \
+       && declare -F nftban_redact_stream >/dev/null 2>&1; then
+        local rc=0
+        nftban_redact_stream || rc=$?
+        [[ $rc -eq 0 ]] || return 3
+        return 0
     fi
+    cat >/dev/null 2>&1
+    echo "[REDACTION-UNAVAILABLE: do not share]"
+    return 3
 }
 
 _firewall_substitute_placeholders() {

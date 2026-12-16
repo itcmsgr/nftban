@@ -141,6 +141,7 @@ EXAMPLES:
 EXIT CODES:
   0   Success — command completed and (if applicable) data emitted
   1   Generic failure — module/config not found, parse error, missing arg
+  3   Sensitive-data redaction failed; no values were printed
 
 EOF
 }
@@ -148,6 +149,16 @@ EOF
 # =============================================================================
 # COMMAND HANDLERS
 # =============================================================================
+
+# v1.241 P1 (BUG-PRIVACY-CONFIG-CLI-PRINTS-CREDENTIAL-VALUES): get / defaults / overrides /
+# show / diff print credential values as [REDACTED], classified by the ONE shared registry
+# (core/nftban_config_schema.sh -> lib/nftban_redact.sh). Any classifier failure: nothing is
+# printed, a [SECURITY][ERROR] line goes to stderr, rc 3.
+_config_redaction_failed() {
+    echo "Config values withheld: sensitive-data redaction failed"
+    echo "[SECURITY][ERROR] config redaction unavailable" >&2
+    return 3
+}
 
 nftban_cmd_config_get() {
     # Get merged configuration (defaults + overrides)
@@ -159,15 +170,31 @@ nftban_cmd_config_get() {
         json_mode="--json"
     fi
 
-    nftban_config_get_merged "$module" "$json_mode"
+    local out rc=0 red
+    out=$(nftban_config_get_merged "$module" "$json_mode") || rc=$?
+    [[ $rc -eq 0 ]] || return "$rc"
+    if ! declare -F nftban_config_redact_json >/dev/null 2>&1; then
+        _config_redaction_failed; return 3
+    fi
+    if [[ "$json_mode" == "--json" ]]; then
+        red=$(nftban_config_redact_json "$out" .data.defaults .data.overrides .data.merged) || { _config_redaction_failed; return 3; }
+    else
+        red=$(nftban_config_redact_json "$out") || { _config_redaction_failed; return 3; }
+    fi
+    printf '%s\n' "$red"
 }
 
 nftban_cmd_config_defaults() {
     # Get default configuration only
     local module="$1"
 
-    local defaults
-    defaults=$(nftban_config_get_defaults "$module")
+    local defaults rc=0
+    defaults=$(nftban_config_get_defaults "$module") || rc=$?
+    [[ $rc -eq 0 ]] || return "$rc"
+    if ! declare -F nftban_config_redact_json >/dev/null 2>&1; then
+        _config_redaction_failed; return 3
+    fi
+    defaults=$(nftban_config_redact_json "$defaults") || { _config_redaction_failed; return 3; }
 
     if [[ "${2:-}" == "--json" ]]; then
         echo "{\"success\": true, \"data\": $defaults}"
@@ -184,6 +211,10 @@ nftban_cmd_config_overrides() {
 
     local overrides
     overrides=$(nftban_config_get_overrides "$module")
+    if ! declare -F nftban_config_redact_json >/dev/null 2>&1; then
+        _config_redaction_failed; return 3
+    fi
+    overrides=$(nftban_config_redact_json "$overrides") || { _config_redaction_failed; return 3; }
 
     if [[ "${2:-}" == "--json" ]]; then
         echo "{\"success\": true, \"data\": $overrides}"
@@ -298,13 +329,18 @@ nftban_cmd_config_show() {
     local effective
     effective=$(nftban_config_load_effective)
 
-    # v1.227 MAIL-F3: redact credential VALUES (schema "sensitive": true, plus a suffix
-    # fail-safe for schema-unknown keys). ONE classification drives both renders so text
-    # and --json never diverge. Non-sensitive keys — including in-schema *_SINGLE_PASS —
-    # render their real value.
-    local _sensitive_keys="[]"
-    if command -v nftban_config_sensitive_keys_json >/dev/null 2>&1; then
-        _sensitive_keys=$(nftban_config_sensitive_keys_json "$effective")
+    # v1.227 MAIL-F3: redact credential VALUES. ONE classification drives both renders so
+    # text and --json never diverge. Non-sensitive keys — including *_SINGLE_PASS (explicit
+    # schema exemption) — render their real value.
+    # v1.241 P1: the classifier is the shared registry (MaxMind keys, WEBHOOK_PASS/TOKEN
+    # included). Missing or failing classifier = FAIL CLOSED: no values, rc 3. Never "[]".
+    local _sensitive_keys="" _src=0
+    if ! command -v nftban_config_sensitive_keys_json >/dev/null 2>&1; then
+        _config_redaction_failed; return 3
+    fi
+    _sensitive_keys=$(nftban_config_sensitive_keys_json "$effective") || _src=$?
+    if [[ $_src -ne 0 || -z "$_sensitive_keys" ]]; then
+        _config_redaction_failed; return 3
     fi
 
     if [[ "$json_mode" == "--json" || "$json_mode" == "1" ]]; then
@@ -730,6 +766,15 @@ nftban_cmd_config_diff() {
                 default_val=$(echo "$defaults_json" | jq -r --arg k "$key" '.[$k] // "<not in defaults>"')
 
                 if [[ "$local_val" != "$default_val" ]]; then
+                    # v1.241 P1: credential values are never printed (shared classifier).
+                    local _ks=0
+                    nftban_config_key_is_sensitive "$key" || _ks=$?
+                    if [[ $_ks -eq 0 ]]; then
+                        [[ "$default_val" == "<not in defaults>" ]] || default_val="[REDACTED]"
+                        local_val="[REDACTED]"
+                    elif [[ $_ks -ne 1 ]]; then
+                        _config_redaction_failed; return 3
+                    fi
                     printf "  %-30s: %s -> %s\n" "$key" "$default_val" "$local_val"
                     has_diff=1
                 fi
@@ -763,6 +808,15 @@ nftban_cmd_config_diff() {
                 default_val=$(echo "$defaults_json" | jq -r --arg k "$key" '.[$k] // "<not in defaults>"')
 
                 if [[ "$local_val" != "$default_val" ]]; then
+                    # v1.241 P1: credential values are never printed (shared classifier).
+                    local _ks=0
+                    nftban_config_key_is_sensitive "$key" || _ks=$?
+                    if [[ $_ks -eq 0 ]]; then
+                        [[ "$default_val" == "<not in defaults>" ]] || default_val="[REDACTED]"
+                        local_val="[REDACTED]"
+                    elif [[ $_ks -ne 1 ]]; then
+                        _config_redaction_failed; return 3
+                    fi
                     printf "  %-30s: %s -> %s\n" "$key" "$default_val" "$local_val"
                     has_diff=1
                 fi

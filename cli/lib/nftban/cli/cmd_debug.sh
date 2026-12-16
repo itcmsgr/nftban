@@ -51,21 +51,31 @@ readonly CMD_DEBUG_LOADED=1
 # SEC-P1-2 (duplicate-redactor retirement, P-retire-1): scrub secrets from debug output through the
 # SHARED redaction authority, not a local sed. The previous raw sed matched PASSWORD but not PASS
 # (leaking NFTBAN_SMTP_PASS / connector *_PASS) and matched bare KEY (over-redacting KAFKA_PARTITION_KEY).
+# v1.241 P1: readiness = all three IN THIS SHELL (_NFTBAN_REDACT_LOADED is never exported,
+# the function, a non-empty pattern array). An inherited function — possibly a stale
+# v1.240 `|| cat` body exported by a parent — never counts: the lib is re-sourced, which
+# replaces it. A failure returns 3 (marker only); `nftban debug dump` returns 3.
 _debug_scrub_stream() {
-    if ! declare -F nftban_redact_stream >/dev/null 2>&1 && [[ -f "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_redact.sh" ]]; then
-        # shellcheck source=/dev/null
-        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_redact.sh" 2>/dev/null || true
+    if [[ -z "${_NFTBAN_REDACT_LOADED:-}" || -z "${_NFTBAN_REDACT_SED_ARGS[0]+x}" ]] \
+       || ! declare -F nftban_redact_stream >/dev/null 2>&1; then
+        if [[ -f "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_redact.sh" ]]; then
+            # shellcheck source=/dev/null
+            source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_redact.sh" 2>/dev/null || true
+        fi
     fi
     # SEC-P1-2 P-retire-2: FAIL-CLOSED — never `cat` raw config/env through when the redactor is
     # unavailable (that was a silent full-leak of debug output). Drain+discard stdin, emit marker.
-    if declare -F nftban_redact_stream >/dev/null 2>&1; then
-        nftban_redact_stream
-    else
-        cat >/dev/null 2>&1
-        printf '%s\n' '[REDACTION-UNAVAILABLE: do not share]'
-        echo '[SECURITY][ERROR] nftban_redact.sh unavailable — redaction skipped, content suppressed' >&2
+    if [[ -n "${_NFTBAN_REDACT_LOADED:-}" && -n "${_NFTBAN_REDACT_SED_ARGS[0]+x}" ]] \
+       && declare -F nftban_redact_stream >/dev/null 2>&1; then
+        local rc=0
+        nftban_redact_stream || rc=$?
+        [[ $rc -eq 0 ]] || return 3
+        return 0
     fi
-    return 0
+    cat >/dev/null 2>&1
+    printf '%s\n' '[REDACTION-UNAVAILABLE: do not share]'
+    echo '[SECURITY][ERROR] nftban_redact.sh unavailable — redaction skipped, content suppressed' >&2
+    return 3
 }
 
 # =============================================================================
@@ -483,16 +493,21 @@ nftban_debug_dump() {
             echo "=== Configuration ==="
             if [[ -f "${NFTBAN_CONFIG_DIR}/nftban.conf" ]]; then
                 # Filter secrets from debug output via the shared redaction authority (R42).
-                grep -v '^#' "${NFTBAN_CONFIG_DIR}/nftban.conf" | grep -v '^$' \
-                    | _debug_scrub_stream
+                # v1.241 P1: a redaction failure is rc 3, never a success.
+                local src=0
+                { grep -v '^#' "${NFTBAN_CONFIG_DIR}/nftban.conf" | grep -v '^$' || true; } \
+                    | _debug_scrub_stream || src=$?
+                [[ $src -eq 0 ]] || return 3
             fi
             ;;
 
         env)
             echo "=== Environment Variables ==="
             # Filter secret-like env vars from debug output via the shared redaction authority (R42).
-            env | grep -E '^NFTBAN_' | sort \
-                | _debug_scrub_stream
+            local erc=0
+            { env | grep -E '^NFTBAN_' | sort || true; } \
+                | _debug_scrub_stream || erc=$?
+            [[ $erc -eq 0 ]] || return 3
             ;;
 
         services)
@@ -506,13 +521,18 @@ nftban_debug_dump() {
             ;;
 
         all)
-            nftban_debug_dump config
+            # v1.241 P1 (N-18): the dispatcher runs modules in an `||` context (errexit off),
+            # so the section rc is aggregated explicitly: every section still prints, and the
+            # dump returns 3 if config or env could not be redacted.
+            local arc=0 r
+            r=0; nftban_debug_dump config || r=$?; [[ $r -eq 3 ]] && arc=3
             echo ""
-            nftban_debug_dump env
+            r=0; nftban_debug_dump env || r=$?; [[ $r -eq 3 ]] && arc=3
             echo ""
             nftban_debug_dump services
             echo ""
             nftban_debug_dump nft
+            return "$arc"
             ;;
 
         *)
@@ -588,6 +608,12 @@ Examples:
   nftban debug trace orphans       # Find stuck/crashed scripts
   nftban debug logs main 100       # Show last 100 main log entries
   nftban debug dump all            # Full debug dump
+
+Exit codes:
+  0   Success
+  1   Usage error (e.g. unknown dump type)
+  3   Sensitive-data redaction failed (dump config/env/all): a marker was
+      printed instead of the values
 
 Debug Trace:
   When enabled, each script logs START/END with unique trace ID.

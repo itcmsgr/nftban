@@ -63,6 +63,9 @@ readonly NFTBAN_TIMERS=(
     "nftban-report-daily.timer"
     "nftban-soak.timer"
     "nftban-tunnel.timer"
+    # v1.241 R2 (BUG-CMD-TIMERS-STATUS-OMITS-BOTSCAN-COLLECTOR-AND-GEOBAN-REFRESH): shipped but unlisted
+    "nftban-botscan-collector.timer"
+    "nftban-geoban-refresh.timer"
 )
 
 # Timer descriptions
@@ -87,6 +90,8 @@ declare -A TIMER_DESC=(
     ["nftban-report-daily.timer"]="Daily report generation"
     ["nftban-soak.timer"]="Soak validation run"
     ["nftban-tunnel.timer"]="Tunnel suspicion scan"
+    ["nftban-botscan-collector.timer"]="BotScan read-authority collector (every 5m)"
+    ["nftban-geoban-refresh.timer"]="GeoBan country CIDR refresh (weekly, Mon 03:30)"
 )
 
 # =============================================================================
@@ -471,6 +476,8 @@ TIMERS:
   nftban-report-daily.timer        Daily report generation
   nftban-soak.timer                Soak validation run
   nftban-tunnel.timer              Tunnel suspicion scan
+  nftban-botscan-collector.timer   BotScan read-authority collector (every 5m)
+  nftban-geoban-refresh.timer      GeoBan country CIDR refresh (weekly, Mon 03:30)
 
 EXAMPLES:
   nftban timers                         # Show status

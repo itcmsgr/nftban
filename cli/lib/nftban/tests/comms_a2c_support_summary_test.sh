@@ -66,6 +66,9 @@ printf '%s\n' '{"ts":"2026-07-07T00:00:00Z","transport":"emulate","recipient":"b
 FN="$WORK/fns.sh"
 {
   awk '/^_redact_unavailable\(\) \{/{f=1} f{print} f&&/^\}/{exit}' "$SUPPORT"
+  # v1.241 P1: the redactors check readiness and record failures through two helpers
+  awk '/^_support_redaction_ready\(\) \{/{f=1} f{print} f&&/^\}/{exit}' "$SUPPORT"
+  awk '/^_support_redaction_failed\(\) \{/{f=1} f{print} f&&/^\}/{exit}' "$SUPPORT"
   awk '/^_redact_secrets\(\) \{/{f=1} f{print} f&&/^\}/{exit}' "$SUPPORT"
   awk '/^_redact_comms\(\) \{/{f=1} f{print} f&&/^\}/{exit}' "$SUPPORT"
   awk '/^_collect_communications\(\) \{/{f=1} f{print} f&&/^\}/{exit}' "$SUPPORT"

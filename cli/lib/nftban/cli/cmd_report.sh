@@ -1654,8 +1654,8 @@ EXAMPLES:
     nftban report list
 
 CRON AUTOMATION:
-    Scheduled reports are stored in: /etc/cron.d/nftban-stats
-    Reports are saved to: /var/lib/nftban/reports/
+    Report schedules are stored in: /etc/cron.d/nftban-stats
+    Reports are saved to: /var/log/nftban/reports/ (STATS_REPORTS_DIR overrides it)
 
 CONFIGURATION:
     /etc/nftban/conf.d/stats.conf      Statistics configuration

@@ -109,14 +109,27 @@ _t_assert "C2: cmd_*.sh file inventory extracted (got: $cmd_files_count, expecte
 # =============================================================================
 # (3) Build dispatcher's known-nftban-core-command list (case at ~line 1342)
 # =============================================================================
-grep -E '^\s*init\|sync\|' "$_cli_sbin" | head -1 \
+# v1.241 RAT-001: the list is init|ports|analytics|profile-sync. sync, check, feeds,
+# trust, country, geoip and suricata were removed: each has a cli/cmd_<token>.sh
+# module that the loader always takes first (C3b proves they stay reachable).
+_dispatch_line="$(grep -E '^[[:space:]]*init\|ports\|' "$_cli_sbin")"
+_dispatch_line="${_dispatch_line%%$'\n'*}"
+printf '%s\n' "$_dispatch_line" \
     | sed -E 's/^[[:space:]]*//' \
     | sed -E 's/\)[[:space:]]*$//' \
     | tr '|' '\n' \
     | sort -u > "$_dispatched_tmp"
-dispatched_count=$(wc -l < "$_dispatched_tmp")
-_rc=0; [[ "$dispatched_count" -ge 5 ]] || _rc=1
-_t_assert "C3: dispatcher's nftban-core case list extracted (got: $dispatched_count, expected >=5)" "$_rc"
+dispatched_count=$(grep -c . "$_dispatched_tmp" || true)
+_rc=0; [[ "$dispatched_count" -ge 4 ]] && grep -qFx init "$_dispatched_tmp" && grep -qFx ports "$_dispatched_tmp" || _rc=1
+_t_assert "C3: dispatcher's nftban-core case list extracted (got: $dispatched_count, expected >=4 incl. init, ports)" "$_rc"
+
+# C3b: every token removed from that list by RAT-001 is still reachable through its module.
+_unrouted=()
+for _tok in sync check feeds trust country geoip suricata; do
+    [[ -s "${_repo_root}/cli/lib/nftban/cli/cmd_${_tok}.sh" ]] || _unrouted+=("$_tok")
+done
+_rc=0; [[ ${#_unrouted[@]} -eq 0 ]] || _rc=1
+_t_assert "C3b: tokens removed from the nftban-core case list keep a cli/cmd_<token>.sh module (missing: ${_unrouted[*]:-none})" "$_rc"
 
 # =============================================================================
 # (4) Every cmd_<X>.sh maps to a canonical command (no orphan files)
