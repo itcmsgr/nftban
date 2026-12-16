@@ -2388,7 +2388,8 @@ fi
 # Dotfiles under these dirs are stripped earlier in the build so /* is complete.
 # v1.241 row 1286: bin/ is listed per file (no glob) so the two privileged binaries carry
 # their fhs-spec owner/mode here too (a glob plus explicit lines would list them twice).
-%attr(0750,root,nftban) /usr/lib/nftban/bin/nftban-core
+# %caps: rpm sets the capability itself, so rpm -V no longer reports P on nftban-core.
+%attr(0750,root,nftban) %caps(cap_net_admin=ep) /usr/lib/nftban/bin/nftban-core
 %attr(0750,root,nftban) /usr/lib/nftban/bin/nftband
 /usr/lib/nftban/bin/nftban-botscan-matcher
 /usr/lib/nftban/bin/nftban-validate
