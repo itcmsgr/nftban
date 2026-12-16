@@ -800,9 +800,17 @@ nftban_ddos_suricata_status() {
     echo ""
     local table="${DDOS_NFT_TABLE_IPV4:-ip nftban}"
     local set="${DDOS_CLASSIC_BLOCK_SET:-ddos_blocked}"
-    local blocked_count
-    blocked_count=$(timeout 10s nft list set $table "$set" 2>/dev/null | grep -c "timeout" || true)
-    blocked_count=${blocked_count:-0}
+    # v1.241 RAT-046 part 3 (OPEN_NFT_TRUTH_AND_COUNT_SINGLE_AUTHORITY): canonical
+    # reader (nft -j). `grep -c "timeout"` counted text lines (the set's own
+    # "flags timeout" line included) and printed 0 for an unreadable set.
+    local blocked_count=UNKNOWN
+    if ! declare -f nftban_nft_count_set >/dev/null 2>&1; then
+        # shellcheck source=/usr/lib/nftban/lib/nft_schema.sh
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_schema.sh" 2>/dev/null || true
+    fi
+    if declare -f nftban_nft_count_set >/dev/null 2>&1; then
+        blocked_count=$(nftban_nft_count_set "${table%% *}" "${table##* }" "$set")
+    fi
     echo "Currently Blocked: $blocked_count IPs"
 
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"

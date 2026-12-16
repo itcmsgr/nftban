@@ -177,6 +177,7 @@ connlimit_claim_matches_keying_v1231_test	cli/lib/nftban/tests/connlimit_claim_m
 convergence_commit_transaction_v1229_11_test	cli/lib/nftban/tests/convergence_commit_transaction_v1229_11_test.sh	firewall	test	mode-authority	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	90		
 convergence_serialization_v1229_11_test	cli/lib/nftban/tests/convergence_serialization_v1229_11_test.sh	firewall	test	mode-authority	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	120		
 core_ownership_identity_v1228_9_test	cli/lib/nftban/tests/core_ownership_identity_v1228_9_test.sh	core	test	legal-identity	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	120		
+count_canonical_reader_p3_v1241_test	cli/lib/nftban/tests/count_canonical_reader_p3_v1241_test.sh	core	test	nft-counting	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	120		
 count_canonical_reader_v1241_test	cli/lib/nftban/tests/count_canonical_reader_v1241_test.sh	cli	test	counters	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 count_unknown_propagation_v1231_test	cli/lib/nftban/tests/count_unknown_propagation_v1231_test.sh	metrics	test	nft-counting-model	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 credentials_not_in_argv_v1238_test	cli/lib/nftban/tests/credentials_not_in_argv_v1238_test.sh	metrics	test	credentials	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
