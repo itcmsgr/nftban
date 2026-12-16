@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-10-08"
-# meta:description="v1.235 forwarding (owner D1-D4; bans Q1/Q2 2026-10-08), kernel arm. Three throwaway network namespaces: client (198.51.100.2/.3, 2001:db8:1::2/::3), router (uplink eth0 + bridge docker0) and container (172.17.0.2, fd00:17::2). The router loads the ruleset rendered by the REAL _firewall_substitute_placeholders from the REAL template with a store of egress|docker0, uplink|eth0, publish tcp 8080 v4+v6 any, plus a Docker-like DNAT 8080->80 and 8081->81. Per family: F1 published DNAT port reaches the container; F2 an unpublished DNAT port (8081) is dropped; F3 the container reaches the outside (egress); F4 the outside cannot reach the container address directly (no DNAT); F5 a banned client is refused on the published port; F6 (Q1) an established forwarded connection from a client that is then banned stops delivering data (control: same flow unbanned delivers); F7 (Q2) a container-initiated connection towards a banned address fails while an unbanned address still works; F8 whitelist is an exemption from the ban only, never an accept (banned+whitelisted reaches 8080, 8081 still dropped). Preconditions are asserted before the subject; a missed precondition is NOT_EXECUTED (exit 3). Namespaces only: H1 asserts the normalised host ruleset shape, H2 the host forwarding sysctls, H3 that every test namespace and process is gone. Root + nftables + python3 required; lab only. Supporting evidence; the Docker lab is the confirmation."
+# meta:description="v1.235 forwarding (owner D1-D4; bans Q1/Q2 2026-10-08), kernel arm. Three throwaway network namespaces: client (198.51.100.2/.3, 2001:db8:1::2/::3), router (uplink eth0 + bridge docker0) and container (172.17.0.2, fd00:17::2). The router loads the ruleset rendered by the REAL _firewall_substitute_placeholders from the REAL template with a store of egress|docker0, uplink|eth0, publish tcp 8080 v4+v6 any, plus a Docker-like DNAT 8080->80 and 8081->81. Per family: F1 published DNAT port reaches the container; F2 an unpublished DNAT port (8081) is dropped; F3 the container reaches the outside (egress); F4 the outside cannot reach the container address directly (no DNAT); F5 a banned client is refused on the published port; F6 (Q1) an established forwarded connection from a client that is then banned stops delivering data (control: same flow unbanned delivers); F7 (Q2) a container-initiated connection towards a banned address fails while an unbanned address still works; F8 whitelist is an exemption from the ban only, never an accept (banned+whitelisted reaches 8080, 8081 still dropped); v1.241 row 1294: F9 a feed CIDR covering the container subnet does not cut its egress or the published-port replies, F9c a WAN client in the feed is still dropped, F10 an admin single-IP ban of the container applies. Preconditions are asserted before the subject; a missed precondition is NOT_EXECUTED (exit 3). Namespaces only: H1 asserts the normalised host ruleset shape, H2 the host forwarding sysctls, H3 that every test namespace and process is gone. Root + nftables + python3 required; lab only. Supporting evidence; the Docker lab is the confirmation."
 # meta:inventory.files="cli/lib/nftban/cli/cmd_firewall.sh,cli/lib/nftban/lib/nftban_forward.sh,install/nftables/nftables.conf.tpl"
 # meta:inventory.binaries="bash,ip,nft,python3,mktemp,sleep"
 # meta:inventory.env_vars=""
@@ -231,6 +231,21 @@ for fam in 4 6; do
         unban "$F" "blacklist_$S" "$CL" 2>/dev/null || true
         [[ "$got" == "a" ]] && ok "F6 (Q1) v$fam established flow cut by the ban (control 'ab', after ban 'a')" || no "F6 (Q1) v$fam established flow after the ban delivered '$got' (want a)"
     fi
+    # v1.241 row 1294 (owner option (i), 2026-12-16): a feed / GeoBan / CIDR ban (blacklist_*)
+    # applies to forwarded traffic entering from WAN/untrusted interfaces; traffic entering from
+    # an internal interface (docker0, in fwd_antispoof_ifaces) is governed by the forward policy.
+    # An admin single-IP ban (blacklist_manual_*) stays unscoped.
+    if [[ $fam == 4 ]]; then CN=172.17.0.0/16; else CN=fd00:17::/64; fi
+    ban "$F" "blacklist_$S" "$CN"
+    probe k "$CL2" 9000 && ok "F9 v$fam container inside a feed CIDR still reaches the outside (internal ingress not feed-scoped)" || no "F9 v$fam a feed CIDR cut the container's egress"
+    probe c "$RT" 8080 "$CL2" && ok "F9b v$fam the published port still serves (replies from the container are not feed-scoped)" || no "F9b v$fam a feed CIDR cut the published port"
+    ban "$F" "blacklist_$S" "$CL"
+    probe c "$RT" 8080 "$CL" && no "F9c v$fam a WAN client in the feed reached the published port" || ok "F9c v$fam a WAN client in the feed is still dropped on the published port"
+    unban "$F" "blacklist_$S" "$CL"; unban "$F" "blacklist_$S" "$CN"
+    ban "$F" "blacklist_manual_$S" "$CT"
+    probe k "$CL2" 9000 && no "F10 v$fam an admin single-IP ban of the container did not apply" || ok "F10 v$fam an admin single-IP ban of the container applies to its forwarded traffic"
+    unban "$F" "blacklist_manual_$S" "$CT"
+    probe k "$CL2" 9000 && ok "F10b v$fam control: after the unban the container reaches the outside" || no "F10b v$fam control failed after the unban"
 done
 
 echo "--- host guard ---"
