@@ -68,18 +68,18 @@ gate(){
 
 echo "=== (G) role refusal at the IPC gate ==="
 out=$(gate '{"success":false,"error":"refused: method ping is not permitted for role suricata"}')
-head -1 <<<"$out" | grep -qx '2|1' && ok "role refusal: gate rc 2, flush caller rc 1" || bad "role refusal rc: $(head -1 <<<"$out")"
+[[ "${out%%$'\n'*}" == '2|1' ]] && ok "role refusal: gate rc 2, flush caller rc 1" || bad "role refusal rc: ${out%%$'\n'*}"
 [[ "$out" == *"refused by the nftband daemon (role): refused: method ping is not permitted for role suricata"* ]] \
     && ok "role refusal is named as a refusal with the daemon's reason" || bad "refusal wording missing: $out"
 [[ "$out" != *"not running"* ]] && ok "role refusal never says 'not running'" || bad "role refusal says 'not running'"
 [[ "$out" != *"emergency"* ]] && ok "role refusal does not offer the emergency path" || bad "role refusal offers the emergency path"
 
 out=$(gate '{"success":false,"error":"daemon socket not found"}')
-head -1 <<<"$out" | grep -qx '2|1' && [[ "$out" == *"not running"* ]] \
+[[ "${out%%$'\n'*}" == '2|1' ]] && [[ "$out" == *"not running"* ]] \
     && ok "a daemon that does not answer is still reported as not running" || bad "no-answer case: $out"
 
 out=$(gate '{"success":true,"data":"pong"}')
-head -1 <<<"$out" | grep -qx '0|0' && ok "daemon answers: gate rc 0" || bad "running case: $(head -1 <<<"$out")"
+[[ "${out%%$'\n'*}" == '0|0' ]] && ok "daemon answers: gate rc 0" || bad "running case: ${out%%$'\n'*}"
 
 echo "=== (W) whitelist remove by a non-root identity ==="
 run_as_nonroot() {

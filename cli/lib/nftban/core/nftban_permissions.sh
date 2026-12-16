@@ -458,12 +458,12 @@ perms_enforce_suricata_identity() {
     if ! command -v setfacl >/dev/null 2>&1; then
         perms_err "setfacl not found: suricata cannot traverse $PERMS_LOG (install the acl package)"
         rc=1
-    elif ! getfacl -cp "$PERMS_LOG" 2>/dev/null | grep -qx 'user:suricata:--x'; then
+    elif [[ $'\n'"$(getfacl -cp "$PERMS_LOG" 2>/dev/null)"$'\n' != *$'\nuser:suricata:--x\n'* ]]; then
         perms_say "Granting suricata traverse-only access to $PERMS_LOG (ACL u:suricata:x)"
         perms_run setfacl -m u:suricata:x "$PERMS_LOG" || rc=1
     fi
 
-    if [[ $rc -eq 0 ]] && id -nG suricata 2>/dev/null | tr ' ' '\n' | grep -qx nftban; then
+    if [[ $rc -eq 0 && " $(id -nG suricata 2>/dev/null) " == *" nftban "* ]]; then
         perms_say "Removing suricata from the nftban group"
         perms_run gpasswd -d suricata nftban >/dev/null || rc=1
     fi

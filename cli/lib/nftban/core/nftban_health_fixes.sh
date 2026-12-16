@@ -421,7 +421,7 @@ nftban_health_fix_permissions() {
             # perms_enforce_suricata_identity, also restarts a suricata that still holds the group).
             if [[ "$suri_user" == "suricata" ]] && command -v setfacl >/dev/null 2>&1 &&
                 setfacl -m u:suricata:x "${NFTBAN_LOG_DIR}" 2>/dev/null; then
-                if id -nG suricata 2>/dev/null | tr ' ' '\n' | grep -qx nftban; then
+                if [[ " $(id -nG suricata 2>/dev/null) " == *" nftban "* ]]; then
                     gpasswd -d suricata nftban >/dev/null 2>&1 && suricata_fixed=1
                 fi
             fi
