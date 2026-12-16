@@ -138,7 +138,8 @@ _p12_last(){  grep -nE "$2" "$1" 2>/dev/null | grep -vE '^[0-9]+:[[:space:]]*#' 
 
 # Per family, the accept must precede EVERY enforcement site, so compare against the
 # LAST enforcement line, not the first — a single early rule would mask a later one.
-for _p12_f in "$ROOT/install/nftables/nftables.conf"; do
+_p12_files=("$ROOT/install/nftables/nftables.conf")   # array: one subject since nftables-safe.conf was removed
+for _p12_f in "${_p12_files[@]}"; do
     [[ -r "$_p12_f" ]] || { bad "P12-A02 subject unreadable: $_p12_f"; continue; }
     _p12_b=$(basename "$_p12_f")
     for _p12_fam in ip ip6; do
