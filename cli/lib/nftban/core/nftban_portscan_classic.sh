@@ -1537,11 +1537,14 @@ _nftban_portscan_classic_known_open_ports() {
     # Only the elements block is port data: the header names the table, and
     # "table ip6 nftban" would otherwise contribute a bogus port 6. awk reads to
     # EOF (no early exit), so the nft producer never takes SIGPIPE under pipefail.
-    nft list set ${fam_table} tcp_ports_in 2>/dev/null \
-        | awk '/elements = \{/ { f = 1; sub(/.*elements = \{/, "") }
-               f { l = $0; if (l ~ /\}/) { sub(/\}.*/, "", l); f = 0 }
-                   gsub(/[^0-9]+/, " ", l); print l }' \
-        | tr ' ' '\n' | grep -E '^[0-9]+$' | sort -un | tr '\n' ' '
+    # v1.241 row 1289 A4: a failed read returns 1 (the known-open ports are UNKNOWN),
+    # never an empty list; a set that reads fine with no elements is still "".
+    local _out
+    _out=$(nft list set ${fam_table} tcp_ports_in 2>/dev/null) || return 1
+    awk '/elements = \{/ { f = 1; sub(/.*elements = \{/, "") }
+         f { l = $0; if (l ~ /\}/) { sub(/\}.*/, "", l); f = 0 }
+             gsub(/[^0-9]+/, " ", l); print l }' <<<"$_out" \
+        | tr ' ' '\n' | { grep -E '^[0-9]+$' || true; } | sort -un | tr '\n' ' '
 }
 
 # v1.204: obtain the TYPED Go verdict for one IP. Builds the per-IP request JSON
@@ -1558,7 +1561,13 @@ _nftban_portscan_classic_go_verdict() {
     local targets="${_PORTSCAN_CLASSIC_IP_TARGETS[$ip]:-}"
     local timestamps="${_PORTSCAN_CLASSIC_IP_TIMESTAMPS[$ip]:-}"
     local one_target; one_target=$(echo "$targets" | tr ' ' '\n' | grep -v '^$' | head -1)
-    local known_open; known_open=$(_nftban_portscan_classic_known_open_ports "$family")
+    # v1.241 row 1289 A4: unknown known-open ports would score real open services as scan
+    # evidence. No verdict from an unknown state: skip this IP for this cycle, and log it.
+    local known_open
+    if ! known_open=$(_nftban_portscan_classic_known_open_ports "$family"); then
+        _nftban_portscan_classic_log "WARN" "PORTSCAN_KNOWN_OPEN_UNREAD family=${family} src_ip=${ip}: tcp_ports_in unreadable, classification skipped this cycle"
+        echo ""; return 0
+    fi
 
     # Build events[] (pair each port with the IP's first target + a timestamp).
     local -a parr tarr
