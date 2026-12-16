@@ -387,7 +387,7 @@ jobs:
           git status --porcelain=v1 || true
 
       - name: Upload binaries
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: go-binaries
           path: bin/
@@ -526,7 +526,7 @@ jobs:
           rm -rf /tmp/rpm-check
 
       - name: Upload RPM packages (${{ matrix.distro }})
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rpm-${{ matrix.distro }}
           path: dist/packages/*.rpm
@@ -652,7 +652,7 @@ jobs:
           rm -rf /tmp/deb-check
 
       - name: Upload DEB packages (${{ matrix.distro }})
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: deb-${{ matrix.distro }}
           path: dist/packages/*.deb
@@ -1249,7 +1249,7 @@ jobs:
           scripts/ci/verify-release-assembly.sh --mode "$MODE" --dist-dir dist/packages --expect-commit "$EXPECT_COMMIT" --expect-source "$EXPECT_SOURCE"
 
       - name: Upload assembled release directory (artifact, for dry-run inspection)
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-dry-run-dist
           path: dist/packages/
