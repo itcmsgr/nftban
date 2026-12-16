@@ -1070,19 +1070,22 @@ func (b *Backend) CheckIP(ctx context.Context, ip string) (bool, string, error) 
 		}
 	}
 
+	names := make([]string, 0, len(setsToCheck))
 	for _, sc := range setsToCheck {
-		if sc.set == nil {
-			continue
+		if sc.set != nil {
+			names = append(names, sc.name)
 		}
-		elements, err := b.nft.GetSetElements(sc.set)
-		if err != nil {
-			continue
-		}
-		for _, elem := range elements {
-			if elem == normalizedIP || strings.HasPrefix(elem, normalizedIP+"/") {
-				return true, sc.name, nil
+	}
+	banned, set, rerr := matchBanSets(normalizedIP, names, func(name string) ([]string, error) {
+		for _, sc := range setsToCheck {
+			if sc.name == name {
+				return b.nft.GetSetElements(sc.set)
 			}
 		}
+		return nil, fmt.Errorf("unknown set %s", name)
+	})
+	if banned || rerr != nil {
+		return banned, set, rerr
 	}
 
 	// Fall back to CLI if netlink had issues
@@ -1091,6 +1094,29 @@ func (b *Backend) CheckIP(ctx context.Context, ip string) (bool, string, error) 
 	}
 
 	return false, "", nil
+}
+
+// matchBanSets reads the ban sets in order and reports the first that holds ip (exact element
+// or a "<ip>/..." element). v1.241 row 1292: a set that could not be read is an error unless a
+// later readable set holds ip; before, the unreadable set was skipped and the answer was "not
+// banned".
+func matchBanSets(ip string, names []string, read func(string) ([]string, error)) (bool, string, error) {
+	var readErr error
+	for _, name := range names {
+		elements, err := read(name)
+		if err != nil {
+			if readErr == nil {
+				readErr = fmt.Errorf("%s could not be read: %w", name, err)
+			}
+			continue
+		}
+		for _, elem := range elements {
+			if elem == ip || strings.HasPrefix(elem, ip+"/") {
+				return true, name, nil
+			}
+		}
+	}
+	return false, "", readErr
 }
 
 // CheckWhitelistIP reports whether ip is an element of whitelist_ipv4 / whitelist_ipv6 (read
