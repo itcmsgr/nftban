@@ -148,6 +148,13 @@ route_suite() {
     [[ "$out" == *"br_netfilter not loaded"*"not filtered by NFTBan"* ]] && ok "SB7 br_netfilter unloaded: reported as not passing NFTBan's hook (no enforcement claimed)" || no "SB7" "$out"
     printf '1\n' > "$SB/procbr/bridge-nf-call-iptables"; printf '0\n' > "$SB/procbr/bridge-nf-call-ip6tables"
 
+    # UE — `allow uplink` on an EMPTY store (fresh container host): the S4 clash loop read an
+    # empty line with set -u and died "_uf[0]: unbound variable" (Debian 13 VM, 2026-12-16).
+    e=$(newetc "ue$RANDOM"); : > "$(store "$e")"
+    rc=0; out=$(env -i PATH="$SB/bin:/usr/bin:/bin" HOME="$SB" LANG=C NFTBAN_CONFIG_DIR="$e" NFTBAN_LIB_DIR="$root/cli/lib/nftban" \
+        bash -uc 'source "$NFTBAN_LIB_DIR/lib/nftban_forward.sh"; nftban_forward_cli allow uplink enp1s0' 2>&1) || rc=$?
+    [[ $rc -eq 0 && "$(cat "$(store "$e")")" == "uplink|enp1s0|"* ]] && ok "UE allow uplink on an empty store (set -u) is recorded" || no "UE" "rc=$rc $out"
+
     # PV — v1.241 C5 preview: Docker's xt DNAT target decoded from the text listing (one
     # distinct target), UNKNOWN (empty) when two targets serve the same port.
     cat > "$SB/bin/nft" <<'NFT'

@@ -1201,8 +1201,9 @@ nftban_forward_allow_remove() {
         elif [[ "$kind" == uplink ]]; then
             while IFS= read -r _l; do
                 IFS='|' read -r -a _uf <<<"$_l"
-                if [[ "${_uf[0]}" == hostzone && "${_uf[1]}" == "${key#uplink|}" ]] \
-                   || [[ "${_uf[0]}" == route && "${_uf[4]:-}" == host && "${_uf[2]}" == "${key#uplink|}" ]]; then _clash="${key#uplink|}"; break; fi
+                # An empty store yields one empty line (no fields): read every field with a default.
+                if [[ "${_uf[0]:-}" == hostzone && "${_uf[1]:-}" == "${key#uplink|}" ]] \
+                   || [[ "${_uf[0]:-}" == route && "${_uf[4]:-}" == host && "${_uf[2]:-}" == "${key#uplink|}" ]]; then _clash="${key#uplink|}"; break; fi
             done <<<"$_ups"
         fi
         if [[ -n "$_clash" ]]; then
