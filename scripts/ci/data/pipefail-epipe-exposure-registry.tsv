@@ -141,7 +141,6 @@ product	cli/lib/nftban/cli/cmd_firewall.sh	cc04ece07d8a0203	1	grep-q	B	n/a	UNVER
 product	cli/lib/nftban/cli/cmd_firewall.sh	cd3ccc8e889d7f80	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_firewall.sh	e827954ca033fb6a	1	head	E	n/a	UNVERIFIED	fn=_check_nft_collisions; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_firewall.sh	fa0fc8a5f3c97c81	1	grep-q	B	n/a	UNVERIFIED	-
-product	cli/lib/nftban/cli/cmd_flush.sh	f65479a238321080	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_geoip.sh	0c6b281df674b83a	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_geoip.sh	333cfb4ed522639a	1	head	A	n/a	UNVERIFIED	fn=nftban_geoip_cmd_config; security_or_count_surface=statement; INFERRED ~65024; depends on endpoint payload
 product	cli/lib/nftban/cli/cmd_geoip.sh	4fde0edc096dba8e	1	head	A	n/a	UNVERIFIED	fn=nftban_geoip_cmd_config; security_or_count_surface=statement; INFERRED ~65024; depends on endpoint payload

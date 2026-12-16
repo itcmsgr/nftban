@@ -1131,15 +1131,21 @@ nftban_ddos_classic_status() {
     echo "Penalty Ladder:"
     local penalty_set="${DDOS_PENALTY_SET_LIMIT_10S:-ddos_limit_10s}"
     if nft list set $table_v4 "$penalty_set" &>/dev/null; then
-        local count_10s count_5m count_drop count_ban
-        count_10s=$(nft list set $table_v4 "${DDOS_PENALTY_SET_LIMIT_10S:-ddos_limit_10s}" 2>/dev/null | grep -c 'expires' || true)
-        count_10s=${count_10s:-0}
-        count_5m=$(nft list set $table_v4 "${DDOS_PENALTY_SET_LIMIT_5M:-ddos_limit_5m}" 2>/dev/null | grep -c 'expires' || true)
-        count_5m=${count_5m:-0}
-        count_drop=$(nft list set $table_v4 "${DDOS_PENALTY_SET_DROP_5M:-ddos_drop_5m}" 2>/dev/null | grep -c 'expires' || true)
-        count_drop=${count_drop:-0}
-        count_ban=$(nft list set $table_v4 "${DDOS_PENALTY_SET_BAN_1H:-ddos_ban_1h}" 2>/dev/null | grep -c 'expires' || true)
-        count_ban=${count_ban:-0}
+        # v1.241 RAT-046 part 3 (OPEN_NFT_TRUTH_AND_COUNT_SINGLE_AUTHORITY): tier
+        # entries from the canonical reader (nft -j). `grep -c 'expires'` counted
+        # text LINES, and an unreadable set printed 0; now UNKNOWN when unreadable.
+        local count_10s=UNKNOWN count_5m=UNKNOWN count_drop=UNKNOWN count_ban=UNKNOWN _pl_fam _pl_tbl
+        if ! declare -f nftban_nft_count_set >/dev/null 2>&1; then
+            # shellcheck source=/usr/lib/nftban/lib/nft_schema.sh
+            source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_schema.sh" 2>/dev/null || true
+        fi
+        _pl_fam="${table_v4%% *}"; _pl_tbl="${table_v4##* }"
+        if declare -f nftban_nft_count_set >/dev/null 2>&1; then
+            count_10s=$(nftban_nft_count_set "$_pl_fam" "$_pl_tbl" "${DDOS_PENALTY_SET_LIMIT_10S:-ddos_limit_10s}")
+            count_5m=$(nftban_nft_count_set "$_pl_fam" "$_pl_tbl" "${DDOS_PENALTY_SET_LIMIT_5M:-ddos_limit_5m}")
+            count_drop=$(nftban_nft_count_set "$_pl_fam" "$_pl_tbl" "${DDOS_PENALTY_SET_DROP_5M:-ddos_drop_5m}")
+            count_ban=$(nftban_nft_count_set "$_pl_fam" "$_pl_tbl" "${DDOS_PENALTY_SET_BAN_1H:-ddos_ban_1h}")
+        fi
         # v1.229.10 — "DEPLOYED" used to be printed on SET EXISTENCE ALONE
         # (the `nft list set` gate above). Existence of the penalty sets says
         # nothing about whether the ladder can operate: the sets are filled by

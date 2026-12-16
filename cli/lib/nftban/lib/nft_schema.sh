@@ -751,6 +751,36 @@ nftban_nft_count_set() {
     fi
 }
 
+# nftban_nft_ban_entries — ban SET ENTRIES of one family, one producer per meaning.
+# v1.241 R4/R7 (COUNT-MECH-INDEPENDENT-PARSERS-DISAGREE, OPEN_NFT_TRUTH_AND_COUNT_SINGLE_AUTHORITY):
+# blacklist count, sync status, snapshot, zabbix and the report email each had their
+# own text parser, read only the feed set, and `grep -c elements` gave 1 for any
+# non-empty set. The set list is the one `nftban status` sums for "Ban entries":
+#   feeds    = blacklist_ipv4 / blacklist_ipv6
+#   manual   = blacklist_manual_ipv4 / blacklist_manual_ipv6 (admin AND module bans)
+#   campaign = campaign_prefix_ipv4 (IPv4 only; counted when the set can be read,
+#              "-" when it is absent, as status does)
+# Usage:  IFS=' ' read -r feeds manual campaign total <<< "$(nftban_nft_ban_entries ipv4)"
+#         (IFS=' ' matters: lib/strict.sh sets IFS=$'\n\t' for the CLI.)
+# Prints four fields; each count is an integer or UNKNOWN (UNKNOWN is absorbing in
+# total). These are set entries: a prefix or range counts once.
+nftban_nft_ban_entries() {
+    local fam=ip sfx=ipv4 feeds manual campaign="-" total
+    if [[ "${1:-ipv4}" == "ipv6" ]]; then fam=ip6; sfx=ipv6; fi
+    feeds=$(nftban_nft_count_set "$fam" nftban "blacklist_${sfx}")
+    manual=$(nftban_nft_count_set "$fam" nftban "blacklist_manual_${sfx}")
+    if [[ "$sfx" == "ipv4" ]]; then
+        campaign=$(nftban_nft_count_set ip nftban campaign_prefix_ipv4)
+        nftban_count_is_known "$campaign" || campaign="-"
+    fi
+    if [[ "$campaign" == "-" ]]; then
+        total=$(nftban_count_sum "$feeds" "$manual")
+    else
+        total=$(nftban_count_sum "$feeds" "$manual" "$campaign")
+    fi
+    printf '%s %s %s %s\n' "$feeds" "$manual" "$campaign" "$total"
+}
+
 # =============================================================================
 # NFT JSON NORMALIZATION WRAPPER (v1.47.0 — cross-distro compatibility)
 # =============================================================================
@@ -1508,25 +1538,18 @@ nftban_nft_validate_full() {
     # Show element counts
     echo ""
     echo "8. Current Set Sizes:"
-    local ipv4_wl ipv4_bl ipv4_tcp ipv4_udp ipv6_wl ipv6_bl
-    ipv4_wl=$(nft list set ip nftban whitelist_ipv4 2>/dev/null | grep -c "elements = {" || true)
-    ipv4_wl=${ipv4_wl:-0}
-    ipv4_bl=$(nft list set ip nftban blacklist_ipv4 2>/dev/null | grep -oP '\d+(?= elements)' || echo "0")
-    [[ -z "$ipv4_bl" ]] && ipv4_bl=$(nft list set ip nftban blacklist_ipv4 2>/dev/null | grep -c "," || true)
-    ipv4_bl=${ipv4_bl:-0}
-    # shellcheck disable=SC2034  # Reserved for IPv6 stats
-    ipv6_bl=$(nft list set ip6 nftban blacklist_ipv6 2>/dev/null | grep -c "elements = {" || true)
-    ipv6_bl=${ipv6_bl:-0}
-    ipv4_tcp=$(nft list set ip nftban tcp_ports_in 2>/dev/null | { grep -oP 'elements = \{ [^}]+' || true; } | tr ',' '\n' | wc -l || echo 0)
-    ipv4_udp=$(nft list set ip nftban udp_ports_in 2>/dev/null | { grep -oP 'elements = \{ [^}]+' || true; } | tr ',' '\n' | wc -l || echo 0)
-    ipv6_wl=$(nft list set ip6 nftban whitelist_ipv6 2>/dev/null | grep -c "elements = {" || true)
-    ipv6_wl=${ipv6_wl:-0}
-    local ipv6_tcp ipv6_udp
-    ipv6_tcp=$(nft list set ip6 nftban tcp_ports_in 2>/dev/null | { grep -oP 'elements = \{ [^}]+' || true; } | tr ',' '\n' | wc -l || echo 0)
-    ipv6_udp=$(nft list set ip6 nftban udp_ports_in 2>/dev/null | { grep -oP 'elements = \{ [^}]+' || true; } | tr ',' '\n' | wc -l || echo 0)
-
-    echo "   IPv4: whitelist=${ipv4_wl:-0}, blacklist=active, tcp_ports_in=${ipv4_tcp:-0}, udp_ports_in=${ipv4_udp:-0}"
-    echo "   IPv6: whitelist=${ipv6_wl:-0}, blacklist=active, tcp_ports_in=${ipv6_tcp:-0}, udp_ports_in=${ipv6_udp:-0}"
+    # v1.241 R4/R7: every size from the canonical reader (set entries; UNKNOWN when the
+    # set cannot be read). `grep -c "elements = {"` gave 1 for any non-empty set.
+    local _fam _sfx _wl _bl _tcp _udp _bans
+    for _fam in ip ip6; do
+        _sfx=ipv4
+        if [[ "$_fam" == "ip6" ]]; then _sfx=ipv6; fi
+        _wl=$(nftban_nft_count_set "$_fam" nftban "whitelist_${_sfx}")
+        _bans=$(nftban_nft_ban_entries "$_sfx"); _bl=${_bans##* }
+        _tcp=$(nftban_nft_count_set "$_fam" nftban tcp_ports_in)
+        _udp=$(nftban_nft_count_set "$_fam" nftban udp_ports_in)
+        echo "   ${_sfx/ipv/IPv}: whitelist=${_wl}, ban entries=${_bl}, tcp_ports_in=${_tcp}, udp_ports_in=${_udp}"
+    done
 
     # Summary
     echo ""

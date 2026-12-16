@@ -95,6 +95,10 @@ type phaseData struct {
 	// phaseConfigure's AddSessionWhitelist call to bound the auto-seeded
 	// operator SSH peer entry.
 	sessionWhitelistTTL time.Duration
+	// v1.241 UX-OPERATOR-IP-ONLY-SESSION-WHITELISTED-NO-PERMANENT-HINT: the operator
+	// SSH address seeded into 00-session.conf in THIS run ("" when not seeded).
+	// Read only by report() for the fresh-install hint; never written anywhere.
+	sessionWhitelistedIP string
 	// v1.222.1 HEALTH-OOM Lane 2: the structured health-resource reconciliation
 	// verdict produced in phaseConfigure and consumed by the phaseValidate
 	// health_resource_policy_active assertion (single policy path).
@@ -981,6 +985,8 @@ func phaseConfigure(ctx context.Context, exec executor.Executor, sf *state.State
 		}
 		if err := safety.AddSessionWhitelist(exec, log, entry); err != nil {
 			log.Warn("session whitelist seed failed (non-fatal): %v", err)
+		} else {
+			pd.sessionWhitelistedIP = peerIP
 		}
 	} else {
 		log.Debug("session whitelist seed skipped: SSH_CLIENT empty (non-SSH invocation)")

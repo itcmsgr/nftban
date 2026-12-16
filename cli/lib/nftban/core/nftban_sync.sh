@@ -185,42 +185,28 @@ nftban_sync_status() {
     nftban_output "info" "  IPv4 table sets: $ipv4_sets"
     nftban_output "info" "  IPv6 table sets: $ipv6_sets"
 
-    # Count elements in key sets (v0.7.3: unified blacklist architecture)
+    # Count elements in key sets.
+    # v1.241 R4/R7 (COUNT-MECH-MISSING-SHOWN-AS-ZERO-OR-HEALTHY): the old single-line
+    # `grep -oE "elements = \{[^}]*\}"` never matched a set nft prints over several
+    # lines, so a 15,601-entry set showed "0 elements"; an unreadable set also became 0,
+    # and the local ban set was never listed. Canonical reader now; a set that cannot be
+    # read says so. campaign_prefix_ipv4 is listed only when it exists.
     echo ""
-    nftban_output "info" "Key sets (IPv4):"
-    local set_name
-    for set_name in whitelist_ipv4 blacklist_ipv4; do
-        local count=0
-        if timeout 10s nft list set ${NFTBAN_TABLE_IPV4} "$set_name" &>/dev/null; then
-            # Count elements properly - handle empty sets and multiline output
-            local elements_line
-            elements_line=$(timeout 10s nft list set ${NFTBAN_TABLE_IPV4} "$set_name" 2>/dev/null | grep -oE "elements = \{[^}]*\}" || true)
-            if [[ -n "$elements_line" && "$elements_line" != "elements = { }" ]]; then
-                count=$(echo "$elements_line" | tr ',' '\n' | grep -cE "[0-9]" || true)
-                count=${count:-0}
+    local _sfx set_name count
+    for _sfx in ipv4 ipv6; do
+        local _fam=ip
+        if [[ "$_sfx" == "ipv6" ]]; then _fam=ip6; fi
+        nftban_output "info" "Key sets (${_sfx/ipv/IPv}):"
+        for set_name in "whitelist_${_sfx}" "blacklist_${_sfx}" "blacklist_manual_${_sfx}" campaign_prefix_ipv4; do
+            if [[ "$set_name" == campaign_prefix_ipv4 && "$_sfx" == ipv6 ]]; then continue; fi
+            count=$(nftban_nft_count_set "$_fam" nftban "$set_name")
+            if nftban_count_is_known "$count"; then
+                printf "  %-24s %s set entries\n" "$set_name:" "$count"
+            elif [[ "$set_name" != campaign_prefix_ipv4 ]]; then
+                printf "  %-24s %s\n" "$set_name:" "unavailable (nft read failed)"
             fi
-        fi
-        # Ensure count is a valid integer
-        [[ ! "$count" =~ ^[0-9]+$ ]] && count=0
-        printf "  %-20s %d elements\n" "$set_name:" "$count"
-    done
-
-    echo ""
-    nftban_output "info" "Key sets (IPv6):"
-    for set_name in whitelist_ipv6 blacklist_ipv6; do
-        local count=0
-        if timeout 10s nft list set ${NFTBAN_TABLE_IPV6} "$set_name" &>/dev/null; then
-            # Count elements properly - handle empty sets and multiline output
-            local elements_line
-            elements_line=$(timeout 10s nft list set ${NFTBAN_TABLE_IPV6} "$set_name" 2>/dev/null | grep -oE "elements = \{[^}]*\}" || true)
-            if [[ -n "$elements_line" && "$elements_line" != "elements = { }" ]]; then
-                count=$(echo "$elements_line" | tr ',' '\n' | grep -cE "[0-9a-fA-F:]" || true)
-                count=${count:-0}
-            fi
-        fi
-        # Ensure count is a valid integer
-        [[ ! "$count" =~ ^[0-9]+$ ]] && count=0
-        printf "  %-20s %d elements\n" "$set_name:" "$count"
+        done
+        if [[ "$_sfx" == ipv4 ]]; then echo ""; fi
     done
 
     # Last snapshot

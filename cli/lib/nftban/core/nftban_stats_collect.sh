@@ -197,9 +197,14 @@ nftban_stats_count_active_bans() {
     # printing UNKNOWN — so this returned a number only by accident of bash
     # arithmetic upstream. Either way an unreadable kernel reported as
     # "no bans are active", which is the headline enforcement figure.
-    local counts total
-    counts=$(nftban_nft_count_blacklist 2>/dev/null) || { echo "UNKNOWN"; return 0; }
-    total="${counts##* }"
+    #
+    # v1.241 RAT-046 part 3: nftban_nft_ban_entries, the reader `nftban status`
+    # uses (feed + local ban sets + campaign /24 set); nftban_nft_count_blacklist
+    # left the campaign set out.
+    local e4 e6 total
+    e4=$(nftban_nft_ban_entries ipv4 2>/dev/null) || { echo "UNKNOWN"; return 0; }
+    e6=$(nftban_nft_ban_entries ipv6 2>/dev/null) || { echo "UNKNOWN"; return 0; }
+    total=$(nftban_count_sum "${e4##* }" "${e6##* }")
     nftban_count_is_known "$total" || { echo "UNKNOWN"; return 0; }
     echo "$total"
 }
