@@ -180,6 +180,11 @@ type DetectionResult struct {
 	// Unknown (v1.241 C2) is true when a table that could carry another authority's rules
 	// could not be read. Its rules are then still counted (no coexistence is assumed).
 	Unknown bool `json:"unknown,omitempty"`
+
+	// Tables is the content class of every iptables-nft table (ip/ip6 filter, nat, mangle) and
+	// `inet netavark` (v1.241 C2): "runtime:<name>", "empty", "foreign" or "unknown". The one
+	// per-table answer that health and enable read (nftban-installer --detect-external).
+	Tables []TableClass `json:"tables,omitempty"`
 }
 
 // Detect is the CANONICAL shared external-firewall detection function.
@@ -384,6 +389,29 @@ func Detect(exec executor.Executor, log *logging.Logger) *DetectionResult {
 	return res
 }
 
+// TableClass is the content class of one table (see classifyRuntimeTable).
+type TableClass struct {
+	Table string `json:"table"`
+	Class string `json:"class"`
+}
+
+// RulesConflict reports whether iptables RULES were counted as an iptables authority (live
+// rules not all attributed to a container runtime). Services and config files are not
+// included: their callers handle them on their own paths.
+func (r *DetectionResult) RulesConflict() bool {
+	for _, o := range r.Observations {
+		if o.Source == SourceIptablesRules {
+			return true
+		}
+	}
+	return false
+}
+
+// ClassifyTable is the exported reader of classifyRuntimeTable for one table.
+func ClassifyTable(exec executor.Executor, family, name string) string {
+	return classifyRuntimeTable(exec, family, name)
+}
+
 // nftbanOwnedTableNames lists the nft tables that belong to NFTBan and
 // must NOT be counted as ghost tables. Pinned here so the install-side
 // adapter and this unified detector share the same exclusion set.
@@ -544,7 +572,9 @@ func attributeRuntimeTables(exec executor.Executor, res *DetectionResult) (runti
 		if !iptNft && !(fam == "inet" && name == "netavark") {
 			continue
 		}
-		switch c := classifyRuntimeTable(exec, fam, name); {
+		c := classifyRuntimeTable(exec, fam, name)
+		res.Tables = append(res.Tables, TableClass{Table: t, Class: c})
+		switch {
 		case strings.HasPrefix(c, "runtime:"):
 			rt := strings.TrimPrefix(c, "runtime:")
 			res.Observations = append(res.Observations, Observation{

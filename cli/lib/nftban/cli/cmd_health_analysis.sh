@@ -50,9 +50,12 @@ declare -F nftban_has_non_whitespace >/dev/null 2>&1 || \
 #   _HC_HAS_CONFLICTS   true|false  a competing firewall service is active/enabled
 #   _HC_GHOST_FOUND     true|false  an unattributed foreign table exists
 #   _HC_GHOST_COUNT     n
-#   _HC_DOCKER_COUNT    n           foreign tables attributed to Docker (nftban_table_docker_managed)
-#   _HC_TABLES_READABLE true|false  false = the live table list could not be read (UNKNOWN)
+#   _HC_DOCKER_COUNT    n           foreign tables attributed to a container runtime (extfw.Detect,
+#                                   through nftban_table_docker_managed)
+#   _HC_TABLES_READABLE true|false  false = the live table list could not be read, or a table could
+#                                   not be classified (UNKNOWN)
 _nftban_health_conflicts_scan() {
+    _NFTBAN_DETECT_JSON=""   # v1.241 C2: classify the live state of THIS scan (--fix re-runs it)
     _HC_HAS_CONFLICTS=false
     _HC_GHOST_FOUND=false
     _HC_GHOST_COUNT=0
@@ -169,17 +172,30 @@ _nftban_health_conflicts_scan() {
             # v1.241 Y1-e: Docker's iptables-nft tables are Docker-managed, not an unresolved
             # ghost. They are reported, never counted in the verdict, and never touched here
             # (owner: Docker NAT rules are not an authority to remove).
-            if declare -F nftban_table_docker_managed >/dev/null 2>&1 \
-                && nftban_table_docker_managed "${tspec%% *}" "${tspec#* }"; then
-                printf "│  ● %-56s│\n" "$tspec: Docker-managed (preserved)"
+            # v1.241 C2: the class comes from extfw.Detect (the installer's classifier).
+            local _dm=1
+            if declare -F nftban_table_docker_managed >/dev/null 2>&1; then
+                nftban_table_docker_managed "${tspec%% *}" "${tspec#* }" && _dm=0 || _dm=$?
+            fi
+            if [[ $_dm -eq 0 ]]; then
+                printf "│  ● %-56s│\n" "$tspec: container-runtime-managed (preserved)"
                 ((docker_count++)) || true
+                continue
+            fi
+            if [[ $_dm -eq 2 ]]; then
+                printf "│  ? %-56s│\n" "$tspec: UNKNOWN (not classified)"
+                [[ -n "${_NFTBAN_DETECT_ERR:-}" ]] && printf "│    %-56s│\n" "${_NFTBAN_DETECT_ERR:0:56}"
+                tables_readable=false
+                _HC_TABLES_READABLE=false
                 continue
             fi
             printf "│  ✗ %-56s│\n" "$tspec"
             ghost_found=true
             ((ghost_count++)) || true
         done <<< "$live_tables"
-        if [[ "$tables_readable" != "true" ]]; then
+        if [[ "$tables_readable" != "true" ]] && nftban_has_non_whitespace "$live_tables"; then
+            printf "│  %-58s│\n" "? A table could not be classified — verdict UNKNOWN"
+        elif [[ "$tables_readable" != "true" ]]; then
             printf "│  %-58s│\n" "? Cannot read live nft tables — ghost tables NOT checked"
             printf "│  %-58s│\n" "  (this is not evidence of sole authority)"
         elif [[ "$ghost_found" == "false" && "$docker_count" -gt 0 ]]; then
@@ -225,7 +241,8 @@ _nftban_health_conflicts_verdict_box() {
         echo "  ┌──────────────────────────────────────────────────────────┐"
         echo "  │  CONFLICT CHECK INCOMPLETE                               │"
         echo "  │                                                          │"
-        echo "  │  Live nft tables could not be read: verdict UNKNOWN.     │"
+        echo "  │  Live nft tables could not be read or classified:        │"
+        echo "  │  verdict UNKNOWN.                                        │"
         echo "  └──────────────────────────────────────────────────────────┘"
     else
         echo "  ┌──────────────────────────────────────────────────────────┐"

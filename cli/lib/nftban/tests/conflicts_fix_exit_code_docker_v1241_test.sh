@@ -65,6 +65,23 @@ exit 1
 EOF
 chmod 0755 "$SB/bin/nft"
 
+# v1.241 C2: health reads the table classes from `nftban-installer --detect-external --json`
+# (extfw.Detect; the classification itself is covered by the Go tests). Stub: the classes are the
+# lines "<family> <name> <class>" of $FIX/classes; $FIX/installer.fail = the binary fails.
+cat > "$SB/bin/nftban-installer" <<'STUB'
+#!/usr/bin/env bash
+[[ "${1:-}" == "--detect-external" ]] || exit 2
+[[ -f "$FIX/installer.fail" ]] && exit 1
+printf '{"verdict":"coexistence","result":{"tables":['
+sep=""
+while read -r f n c; do
+    [[ -n "${f:-}" ]] || continue
+    printf '%s{"table":"%s %s","class":"%s"}' "$sep" "$f" "$n" "$c"; sep=","
+done < "$FIX/classes"
+printf ']}}\n'
+STUB
+chmod 0755 "$SB/bin/nftban-installer"
+
 # --- fixtures shaped from a real Docker 29.10 / iptables-nft host (addresses replaced) ---------
 BR="br-0123456789ab"
 NFTBAN_T=$'table ip nftban {\n\tchain input {\n\t\ttype filter hook input priority filter; policy drop;\n\t\ttcp dport 22 accept\n\t}\n}'
@@ -89,6 +106,7 @@ mkfix() {
     printf '%s\n' "$IP6_FILTER" > "$d/t.ip6.filter"
     printf '%s\n' "$IP_RAW" > "$d/t.ip.raw"
     printf '%s\n' "$2" > "$d/active"
+    printf '%s\n' "ip nat runtime:docker" "ip filter runtime:docker" "ip6 nat runtime:docker" "ip6 filter runtime:docker" > "$d/classes"
     : > "$d/rec"
     printf '%s' "$d"
 }
@@ -99,6 +117,7 @@ run() {
     # shellcheck disable=SC2016  # the child script is single-quoted on purpose
     env -i PATH="$SB/bin:/usr/bin:/bin" HOME="$SB" LANG=C.UTF-8 FIX="$fix" \
         NFTBAN_LIB_DIR="$root/cli/lib/nftban" NFTBAN_DATA_DIR="$fix/data" \
+        NFTBAN_INSTALLER_BIN="$(if [[ -f "$fix/installer.missing" ]]; then echo "$SB/absent/nftban-installer"; else echo "$SB/bin/nftban-installer"; fi)" \
         bash -c '
         set -Eeuo pipefail
         IFS=$'"'"'\n\t'"'"'
@@ -146,7 +165,7 @@ check_suite() {
     # D1 — Docker host, detect only.
     d="$(mkfix d1 "")"
     out="$(run "$root" "$d")"
-    if grep -qx "RC=0" <<<"$out" && [[ "$(count "Docker-managed (preserved)" "$out")" == 4 ]] \
+    if grep -qx "RC=0" <<<"$out" && [[ "$(count "container-runtime-managed (preserved)" "$out")" == 4 ]] \
        && ! grep -q "Run: nftban health conflicts --fix" <<<"$out" && grep -q "NO CONFLICTS DETECTED" <<<"$out"; then
         ok "D1 Docker host detect-only: rc 0, ip nat/ip filter/ip6 nat/ip6 filter reported Docker-managed, no --fix advice"
     else no "D1: $(tr '\n' '|' <<<"$out" | tail -c 900)"; fi
@@ -173,7 +192,7 @@ if grep -qx "RC=0" <<<"$out" && grep -q "DISABLE fail2ban" "$d/rec" && grep -q "
 else no "D3: rec=$(tr '\n' '|' < "$d/rec") out=$(tr '\n' '|' <<<"$out" | tail -c 900)"; fi
 
 # D4 — an empty ip mangle skeleton is still removed (removal set unchanged); Docker tables kept.
-d="$(mkfix d4 "")"; printf '%s\n' "$EMPTY_MANGLE" > "$d/t.ip.mangle"
+d="$(mkfix d4 "")"; printf '%s\n' "$EMPTY_MANGLE" > "$d/t.ip.mangle"; echo "ip mangle empty" >> "$d/classes"
 out="$(run "$REPO" "$d" --fix --yes)"
 if grep -qx "RC=0" <<<"$out" && grep -qx "WRITE delete table ip mangle" "$d/rec" \
    && [[ "$(grep -c '^WRITE' "$d/rec")" == 1 ]] && [[ -f "$d/t.ip.nat" && -f "$d/t.ip.filter" ]]; then
@@ -181,7 +200,7 @@ if grep -qx "RC=0" <<<"$out" && grep -qx "WRITE delete table ip mangle" "$d/rec"
 else no "D4: rec=$(tr '\n' '|' < "$d/rec") out=$(tr '\n' '|' <<<"$out" | tail -c 900)"; fi
 
 # D5 — a populated NON-Docker ip filter stays an unresolved ghost.
-d="$(mkfix d5 "")"; printf '%s\n' "$OPERATOR_FILTER" > "$d/t.ip.filter"
+d="$(mkfix d5 "")"; printf '%s\n' "$OPERATOR_FILTER" > "$d/t.ip.filter"; sed -i 's/^ip filter .*/ip filter foreign/' "$d/classes"
 out="$(run "$REPO" "$d")"
 out2="$(run "$REPO" "$d" --fix --yes)"
 if grep -qx "RC=1" <<<"$out" && grep -q "✗ ip filter" <<<"$out" && grep -qx "RC=1" <<<"$out2" \
@@ -190,18 +209,31 @@ if grep -qx "RC=1" <<<"$out" && grep -q "✗ ip filter" <<<"$out" && grep -qx "R
 else no "D5: $(tr '\n' '|' <<<"$out2" | tail -c 900)"; fi
 
 # D6 — Docker chains + an INPUT rule in the same table: not attributed.
-d="$(mkfix d6 "")"; printf '%s\n' "$MIXED_FILTER" > "$d/t.ip.filter"
+d="$(mkfix d6 "")"; printf '%s\n' "$MIXED_FILTER" > "$d/t.ip.filter"; sed -i 's/^ip filter .*/ip filter foreign/' "$d/classes"
 out="$(run "$REPO" "$d")"
-if grep -qx "RC=1" <<<"$out" && grep -q "✗ ip filter" <<<"$out" && [[ "$(count "Docker-managed (preserved)" "$out")" == 3 ]]; then
+if grep -qx "RC=1" <<<"$out" && grep -q "✗ ip filter" <<<"$out" && [[ "$(count "container-runtime-managed (preserved)" "$out")" == 3 ]]; then
     ok "D6 Docker chains + operator INPUT rule in one table -> not Docker-managed, rc 1"
 else no "D6: $(tr '\n' '|' <<<"$out" | tail -c 900)"; fi
 
-# D7 — a Docker table whose content cannot be read: unknown is never attributed.
-d="$(mkfix d7 "")"; : > "$d/unreadable.ip.nat"
+# D7 — a Docker table whose content cannot be read: unknown is never attributed (v1.241 C2:
+# Detect reports it "unknown"; health says UNKNOWN and the verdict is INCOMPLETE, never clean).
+d="$(mkfix d7 "")"; : > "$d/unreadable.ip.nat"; sed -i 's/^ip nat .*/ip nat unknown/' "$d/classes"
 out="$(run "$REPO" "$d")"
-if grep -qx "RC=1" <<<"$out" && grep -q "✗ ip nat" <<<"$out"; then
-    ok "D7 unreadable table content -> not attributed, counted, rc 1"
+if grep -qx "RC=1" <<<"$out" && grep -q "? ip nat: UNKNOWN" <<<"$out" && grep -q "CONFLICT CHECK INCOMPLETE" <<<"$out" \
+   && ! grep -q "System is clean" <<<"$out"; then
+    ok "D7 unreadable table content -> UNKNOWN, never attributed, INCOMPLETE, rc 1"
 else no "D7: $(tr '\n' '|' <<<"$out" | tail -c 900)"; fi
+
+# D10 — v1.241 C2: the classification cannot be obtained (installer binary missing, or it fails):
+# every candidate table is UNKNOWN, the verdict INCOMPLETE, rc 1; nothing is runtime-managed.
+for arm in missing fail; do
+    d="$(mkfix "d10$arm" "")"; : > "$d/installer.$arm"
+    out="$(run "$REPO" "$d")"
+    if grep -qx "RC=1" <<<"$out" && [[ "$(count ": UNKNOWN (not classified)" "$out")" == 4 ]] \
+       && [[ "$(count "container-runtime-managed (preserved)" "$out")" == 0 ]] && grep -q "CONFLICT CHECK INCOMPLETE" <<<"$out"; then
+        ok "D10 installer classification $arm -> 4 tables UNKNOWN, INCOMPLETE, rc 1"
+    else no "D10 $arm: $(tr '\n' '|' <<<"$out" | tail -c 900)"; fi
+done
 
 # D8 — the table list cannot be read: never a clean verdict.
 d="$(mkfix d8 "")"; : > "$d/tables.fail"

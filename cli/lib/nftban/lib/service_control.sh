@@ -448,7 +448,47 @@ nftban_resolve_firewall_conflicts() {
         return 1
     fi
 
-    echo "[✓] No firewall conflicts"
+    # v1.241 C2 (owner GO 2026-12-16): iptables RULES, classified by extfw.Detect (the installer's
+    # own classifier, read through `nftban-installer --detect-external`). A container runtime's
+    # own tables are coexistence; no rules or no iptables at all is empty; both proceed. Rules of
+    # another authority (CONFLICT) or a table that cannot be classified (UNKNOWN) refuse: nothing
+    # has been changed at this point.
+    if ! declare -F _nftban_detect_external_load >/dev/null 2>&1; then
+        # shellcheck source=/dev/null
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_firewall_conflicts.sh" 2>/dev/null || true
+    fi
+    local _dx_verdict="" _dx_tables=""
+    _NFTBAN_DETECT_JSON=""   # classify the state as it is now (the service flows above may have changed it)
+    if declare -F _nftban_detect_external_load >/dev/null 2>&1 && _nftban_detect_external_load; then
+        _dx_verdict="$(jq -r '.verdict' <<<"$_NFTBAN_DETECT_JSON" 2>/dev/null)" || _dx_verdict=""
+        _dx_tables="$(jq -r '(.conflict_tables // []) | join(", ")' <<<"$_NFTBAN_DETECT_JSON" 2>/dev/null)" || _dx_tables=""
+    fi
+    case "$_dx_verdict" in
+        empty|coexistence) ;;
+        conflict)
+            echo ""
+            echo "[!] CONFLICT: iptables rules of another firewall authority are loaded${_dx_tables:+: $_dx_tables}"
+            echo "    NFTBan is not activated beside them. Nothing was changed."
+            echo "    Review: nftban health conflicts   (then: nftban health conflicts --fix, or remove those rules deliberately)"
+            return 1
+            ;;
+        unknown)
+            echo ""
+            echo "[!] UNKNOWN: a firewall table could not be classified${_dx_tables:+: $_dx_tables}"
+            echo "    NFTBan is not activated while the existing firewall state is unknown. Nothing was changed."
+            echo "    Review: nftban health conflicts"
+            return 1
+            ;;
+        *)
+            echo ""
+            echo "[!] UNKNOWN: the firewall classification is unavailable (${_NFTBAN_DETECT_ERR:-no verdict})"
+            echo "    NFTBan is not activated while the existing firewall state is unknown. Nothing was changed."
+            echo "    Check the package: /usr/lib/nftban/bin/nftban-installer --detect-external --json"
+            return 1
+            ;;
+    esac
+
+    echo "[✓] No firewall conflicts${_dx_verdict:+ (iptables: $_dx_verdict)}"
     return 0
 }
 
