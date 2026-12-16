@@ -4577,7 +4577,13 @@ _firewall_rebuild_core() {
 
     if [[ -n "$source_file" ]]; then
         if grep -qE '__SSH_PORT__|__CT_LIMIT_' "$source_file" 2>/dev/null; then
-            _firewall_substitute_placeholders "$source_file" "$tmp_conf"
+            # v1.241 C4 (row 1287): a refused render (e.g. an invalid forward row, named on
+            # stderr above) stops here; it used to continue and fail at the dry-run naming a
+            # missing temp file instead of the cause. No kernel mutation.
+            if ! _firewall_substitute_placeholders "$source_file" "$tmp_conf"; then
+                echo "ERROR: schema render REFUSED (cause above) — existing firewall preserved" >&2
+                rm -f "$tmp_conf"; return 1
+            fi
             [[ "$quiet" == "false" ]] && echo "    Substituted placeholders (SSH port + CT limits)"
         else
             cp "$source_file" "$tmp_conf"
