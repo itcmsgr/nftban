@@ -477,6 +477,7 @@ selinux_loginmon_persistent_journal_v1238_2_test	cli/lib/nftban/tests/selinux_lo
 selinux_module_format_pinned_v1240_test	cli/lib/nftban/tests/selinux_module_format_pinned_v1240_test.sh	security	test	selinux-el10-module-portable	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 service_alert_mail_debug_footer_v1240_test	cli/lib/nftban/tests/service_alert_mail_debug_footer_v1240_test.sh	mail	test	mail	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 service_alerts_v138_test	cli/lib/nftban/tests/service_alerts_v138_test.sh	firewall	test	firewall-conflicts	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+services_nftband_operational_truth_v1241_test	cli/lib/nftban/tests/services_nftband_operational_truth_v1241_test.sh	cli	test	services	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 session_whitelist_flock_v173_test	cli/lib/nftban/tests/session_whitelist_flock_v173_test.sh	firewall	test	session-whitelist	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 set_apply_single_writer_v213_grep_guard_test	cli/lib/nftban/tests/set_apply_single_writer_v213_grep_guard_test.sh	firewall	test	set-apply-single-writer	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 set_apply_single_writer_v213_test	cli/lib/nftban/tests/set_apply_single_writer_v213_test.sh	firewall	test	set-apply-single-writer	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			

@@ -42,7 +42,7 @@ declare -g NFTBAN_SERVICE_OUTPUT_FORMAT="${NFTBAN_SERVICE_OUTPUT_FORMAT:-table}"
 # v1.28.0: Dynamic service/binary arrays based on enabled modules
 # Core services are always included; optional services only when their module is enabled
 # These must match the keys populated by nftban_services_scan()
-declare -g -a NFTBAN_SERVICE_SYSTEMD=("nftables")
+declare -g -a NFTBAN_SERVICE_SYSTEMD=("nftables" "nftband")
 declare -g -a NFTBAN_SERVICE_BINARIES=("curl")
 
 # Add suricata services only if suricata module is enabled or installed
@@ -95,6 +95,30 @@ fi
 # SERVICE SCANNING
 # =============================================================================
 
+# SERVICES UNIT STATE (v1.241, BUG-SERVICES-OMITS-NFTBAND-AND-SAYS-ALL-OPERATIONAL)
+# Prints RUNNING | ENABLED (enabled, not active) | STOPPED | NOT_FOUND | UNKNOWN for one unit.
+# UNKNOWN when systemctl is missing or answers with something that is not a unit state:
+# an unreadable state is never reported as stopped or running.
+_nftban_services_unit_state() {
+    local unit="$1" load active enabled
+    if ! command -v systemctl >/dev/null 2>&1; then echo "UNKNOWN"; return 0; fi
+    load=$(systemctl show -p LoadState --value "$unit" 2>/dev/null) || load=""
+    case "$load" in
+        not-found) echo "NOT_FOUND"; return 0 ;;
+        loaded|masked) ;;
+        *) echo "UNKNOWN"; return 0 ;;
+    esac
+    active=$(systemctl is-active "$unit" 2>/dev/null) || true
+    case "$active" in
+        active|reloading) echo "RUNNING"; return 0 ;;
+        inactive|failed|activating|deactivating) ;;
+        *) echo "UNKNOWN"; return 0 ;;
+    esac
+    enabled=$(systemctl is-enabled "$unit" 2>/dev/null) || true
+    if [[ "$enabled" == "enabled" ]]; then echo "ENABLED"; else echo "STOPPED"; fi
+    return 0
+}
+
 #
 # nftban_services_scan - Scan all required services
 #
@@ -108,6 +132,8 @@ fi
 #   - jq (binary)
 #
 nftban_services_scan() {
+    # v1.241 (BUG-SERVICES-OMITS-NFTBAND-AND-SAYS-ALL-OPERATIONAL): nftband is scanned; every
+    # unit state comes from _nftban_services_unit_state (unreadable = UNKNOWN, never STOPPED).
     # Clear previous scan
     NFTBAN_SERVICE_STATUS=()
 
@@ -116,43 +142,44 @@ nftban_services_scan() {
     # ==========================================================================
 
     # nftables
-    local nft_status="NOT_FOUND"
+    local nft_status
     local nft_version="n/a"
     local nft_notes=""
 
-    if command -v systemctl &>/dev/null && systemctl list-unit-files nftables.service &>/dev/null 2>&1; then
-        if systemctl is-active nftables.service &>/dev/null 2>&1; then
-            nft_status="RUNNING"
-        elif systemctl is-enabled nftables.service &>/dev/null 2>&1; then
-            nft_status="ENABLED"
-        else
-            nft_status="STOPPED"
-        fi
-
+    nft_status=$(_nftban_services_unit_state nftables.service)
+    if [[ "$nft_status" == "UNKNOWN" ]]; then
+        nft_notes="Service state could not be read"
+    elif [[ "$nft_status" != "NOT_FOUND" ]]; then
         if command -v nft &>/dev/null; then
             nft_version=$(nft --version 2>&1 | head -1 | awk '{print $2}' || echo "unknown")
         fi
         nft_notes="Netfilter tables firewall"
     else
-        nft_notes="Service not found or systemd not available"
+        nft_notes="Service not found"
     fi
 
     NFTBAN_SERVICE_STATUS["nftables"]="${nft_status}|${nft_version}|required|${nft_notes}"
 
+    # nftband (NFTBan daemon: IPC, bans, login monitor). v1.241: it was never listed, so
+    # `nftban services` could say "All services operational!" with the daemon stopped.
+    local nftband_status nftband_notes
+    nftband_status=$(_nftban_services_unit_state nftband.service)
+    case "$nftband_status" in
+        UNKNOWN)   nftband_notes="Service state could not be read" ;;
+        NOT_FOUND) nftband_notes="Service not found" ;;
+        *)         nftband_notes="NFTBan daemon (IPC, bans, login monitor)" ;;
+    esac
+    NFTBAN_SERVICE_STATUS["nftband"]="${nftband_status}|${NFTBAN_VERSION:-n/a}|required|${nftband_notes}"
+
     # suricata (IDS - replaces fail2ban in v1.0)
-    local suricata_status="NOT_FOUND"
+    local suricata_status
     local suricata_version="n/a"
     local suricata_notes=""
 
-    if command -v systemctl &>/dev/null && systemctl list-unit-files suricata.service &>/dev/null 2>&1; then
-        if systemctl is-active suricata.service &>/dev/null 2>&1; then
-            suricata_status="RUNNING"
-        elif systemctl is-enabled suricata.service &>/dev/null 2>&1; then
-            suricata_status="ENABLED"
-        else
-            suricata_status="STOPPED"
-        fi
-
+    suricata_status=$(_nftban_services_unit_state suricata.service)
+    if [[ "$suricata_status" == "UNKNOWN" ]]; then
+        suricata_notes="Service state could not be read"
+    elif [[ "$suricata_status" != "NOT_FOUND" ]]; then
         if command -v suricata &>/dev/null; then
             suricata_version=$(suricata --build-info 2>&1 | grep -oP 'This is Suricata version \K[0-9.]+' | head -1 || echo "unknown")
         fi
@@ -165,23 +192,17 @@ nftban_services_scan() {
     NFTBAN_SERVICE_STATUS["suricata"]="${suricata_status}|${suricata_version}|optional|${suricata_notes}"
 
     # nftban-suricata (NFTBan Suricata integration daemon)
-    local nft_suricata_status="NOT_FOUND"
+    local nft_suricata_status
     local nft_suricata_version="n/a"
     local nft_suricata_notes=""
 
     local nftban_suricata_svc="${NFTBAN_SERVICE_SURICATA:-nftban-suricata.service}"
-    if command -v systemctl &>/dev/null && systemctl list-unit-files "$nftban_suricata_svc" &>/dev/null 2>&1; then
-        if systemctl is-active "$nftban_suricata_svc" &>/dev/null 2>&1; then
-            nft_suricata_status="RUNNING"
-        elif systemctl is-enabled "$nftban_suricata_svc" &>/dev/null 2>&1; then
-            nft_suricata_status="ENABLED"
-        else
-            nft_suricata_status="STOPPED"
-        fi
-        nft_suricata_notes="NFTBan Suricata integration daemon"
-    else
-        nft_suricata_notes="Service not found"
-    fi
+    nft_suricata_status=$(_nftban_services_unit_state "$nftban_suricata_svc")
+    case "$nft_suricata_status" in
+        UNKNOWN)   nft_suricata_notes="Service state could not be read" ;;
+        NOT_FOUND) nft_suricata_notes="Service not found" ;;
+        *)         nft_suricata_notes="NFTBan Suricata integration daemon" ;;
+    esac
 
     # v1.25.0: NFTBan-suricata integration is optional (depends on suricata)
     NFTBAN_SERVICE_STATUS["nftban-suricata"]="${nft_suricata_status}|${nft_suricata_version}|optional|${nft_suricata_notes}"
@@ -340,19 +361,21 @@ nftban_services_report_table() {
     local installed_bins=0
     local missing_bins=0
 
-    # Sort services: systemd first, then binaries
-    local sorted_keys=()
+    local unknown_services=0
+    local required_not_running=0
+    local -a _req_down=()
 
-    # Add systemd services first
-    for key in "${!NFTBAN_SERVICE_STATUS[@]}"; do
-        if [[ "$key" == "nftables" || "$key" == "suricata" ]]; then
-            sorted_keys+=("$key")
-        fi
+    # Sort services: systemd first (the listed units, in NFTBAN_SERVICE_SYSTEMD order), then binaries.
+    # v1.241: was hard-coded to nftables + suricata, so nftband and nftban-suricata never showed.
+    local sorted_keys=()
+    local -A _is_unit=([nftables]=1 [nftband]=1 [suricata]=1 [nftban-suricata]=1)
+    for key in "${NFTBAN_SERVICE_SYSTEMD[@]}"; do
+        [[ -n "${NFTBAN_SERVICE_STATUS[$key]:-}" ]] && sorted_keys+=("$key")
     done
 
     # Add binaries
     for key in "${!NFTBAN_SERVICE_STATUS[@]}"; do
-        if [[ "$key" != "nftables" && "$key" != "suricata" && "$key" != "nftban-suricata" ]]; then
+        if [[ -z "${_is_unit[$key]:-}" ]]; then
             sorted_keys+=("$key")
         fi
     done
@@ -390,7 +413,7 @@ nftban_services_report_table() {
                 else
                     printf "%-20s ${C_RED}%-15s${C_RESET} %-12s\n" "$service_name" "✖ Missing" "$version"
                 fi
-                if [[ "$service_name" == "nftables" || "$service_name" == "suricata" || "$service_name" == "nftban-suricata" ]]; then
+                if [[ -n "${_is_unit[$service_name]:-}" ]]; then
                     missing_services=$((missing_services + 1))
                 else
                     missing_bins=$((missing_bins + 1))
@@ -398,19 +421,27 @@ nftban_services_report_table() {
                 ;;
             *)
                 printf "%-20s %-15s %-12s\n" "$service_name" "? Unknown" "$version"
+                unknown_services=$((unknown_services + 1))
                 ;;
         esac
+        if [[ -n "${_is_unit[$service_name]:-}" && "$required" == "required" && "$status" != "RUNNING" ]]; then
+            required_not_running=$((required_not_running + 1))
+            _req_down+=("$service_name")
+        fi
     done
 
     echo ""
 
     # Summary
     local total_services
-    total_services=$((running_services + stopped_services + missing_services))
+    total_services=$((running_services + stopped_services + missing_services + unknown_services))
     local total_bins
     total_bins=$((installed_bins + missing_bins))
 
     echo "Systemd Services: ${total_services} total | ${running_services} running | ${stopped_services} stopped | ${missing_services} missing"
+    if [[ $unknown_services -gt 0 ]]; then
+        echo "  (${unknown_services} unit state(s) could not be read: UNKNOWN)"
+    fi
     echo "Binary Tools: ${total_bins} total | ${installed_bins} installed | ${missing_bins} missing"
     echo ""
 
@@ -430,8 +461,11 @@ nftban_services_report_table() {
     done
 
     # Status message
-    if [[ $required_missing -gt 0 ]] || [[ $stopped_services -gt 0 ]]; then
-        echo "⚠ Some required services are not running. Run 'nftban services fix' to auto-start."
+    if [[ $required_not_running -gt 0 ]]; then
+        local _rd; printf -v _rd '%s, ' "${_req_down[@]}"
+        echo "⚠ Required service(s) not running: ${_rd%, } (start: systemctl start <name>.service)"
+    elif [[ $stopped_services -gt 0 ]]; then
+        echo "ℹ Some optional services are stopped."
     fi
     if [[ $optional_missing -gt 0 ]]; then
         echo "ℹ Some optional services are not installed. This is normal."
@@ -439,7 +473,12 @@ nftban_services_report_table() {
     if [[ $missing_bins -gt 0 ]]; then
         echo "⚠ Some optional tools are missing. Some features may be disabled."
     fi
-    if [[ $required_missing -eq 0 && $stopped_services -eq 0 && $optional_missing -eq 0 && $missing_bins -eq 0 ]]; then
+    if [[ $unknown_services -gt 0 ]]; then
+        echo "? Some service states could not be read; not reporting them as operational."
+    fi
+    # v1.241: "operational" only when every listed core (required) unit is RUNNING and no unit
+    # state is unknown; an optional unit that is stopped or not installed does not decide it.
+    if [[ $required_not_running -eq 0 && $unknown_services -eq 0 && $required_missing -eq 0 && $missing_bins -eq 0 ]]; then
         echo "✅ All services operational!"
     fi
     echo ""
@@ -520,6 +559,7 @@ nftban_services_report_summary() {
     local errors=0
 
     local required_stopped=0
+    local unknown_systemd=0
 
     # Count systemd services
     for svc in "${NFTBAN_SERVICE_SYSTEMD[@]}"; do
@@ -530,6 +570,8 @@ nftban_services_report_summary() {
         total_systemd=$((total_systemd + 1))
         if [[ "$status" == "RUNNING" ]]; then
             running_systemd=$((running_systemd + 1))
+        elif [[ "$status" == "UNKNOWN" ]]; then
+            unknown_systemd=$((unknown_systemd + 1))
         elif [[ "$status" =~ ERROR|MISSING ]]; then
             errors=$((errors + 1))
         else
@@ -553,7 +595,12 @@ nftban_services_report_summary() {
     done
 
     # Output summary
-    local stopped=$(($total_systemd - $running_systemd))
+    local stopped=$((total_systemd - running_systemd - unknown_systemd))
+    # v1.241: an unreadable unit state is UNKNOWN, not stopped, and never "all running".
+    if [[ $errors -eq 0 && $unknown_systemd -gt 0 ]]; then
+        echo "Services: $running_systemd/$total_systemd running ($unknown_systemd unknown, $stopped stopped), $installed_binaries/$total_binaries tools"
+        return 1
+    fi
     if [[ $errors -eq 0 && $running_systemd -eq $total_systemd ]]; then
         echo "Services: $running_systemd/$total_systemd running, $installed_binaries/$total_binaries tools"
         return 0
