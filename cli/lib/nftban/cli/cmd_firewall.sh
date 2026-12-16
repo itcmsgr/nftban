@@ -3099,13 +3099,18 @@ _rebuild_snapshot_full() {
 
     # Snapshot 1: Full nft ruleset (nft format for easy reload). AUTHORITATIVE
     # rollback artifact — its rc decides whether the rebuild may proceed at all.
+    # v1.241 row 1281 (EL10 Enforcing): nft started from a unit runs in iptables_t, which may not
+    # read or write NFTBan files (nftban_var_lib_t), not even through a descriptor this shell
+    # opened. nft therefore only ever reads/writes PIPES here; the shell owns every file.
     _rc=0
-    timeout 30s nft list ruleset > "$snapshot_dir/ruleset.nft" 2>"$snapshot_dir/ruleset.err" || _rc=$?
+    local _snap_err=""
+    _snap_err=$( { timeout 30s nft list ruleset | cat > "$snapshot_dir/ruleset.nft"; } 2>&1 ) || _rc=$?
+    printf '%s' "$_snap_err" > "$snapshot_dir/ruleset.err" 2>/dev/null || true
 
     # Snapshot 2: JSON format for inspection, and the corroborating read that
     # separates "kernel is genuinely empty" from "text capture was truncated".
     _json_rc=0
-    timeout 30s nft -j list ruleset > "$snapshot_dir/ruleset.json" 2>/dev/null || _json_rc=$?
+    { timeout 30s nft -j list ruleset 2>/dev/null | cat > "$snapshot_dir/ruleset.json"; } || _json_rc=$?
 
     if [[ $_rc -ne 0 ]]; then
         # These diagnostics deliberately do not spell the read verb: the
@@ -3163,7 +3168,7 @@ _rebuild_snapshot_full() {
             local set_name="${set}_ipv${family#ip}"
             [[ "$family" == "ip" ]] && set_name="${set}_ipv4"
             [[ "$family" == "ip6" ]] && set_name="${set}_ipv6"
-            nft list set $family nftban "$set_name" > "$snapshot_dir/sets/${set_name}.nft" 2>/dev/null || true
+            nft list set $family nftban "$set_name" 2>/dev/null | cat > "$snapshot_dir/sets/${set_name}.nft" || true   # pipe: see _rebuild_snapshot_full
         done
     done
 
@@ -3184,6 +3189,23 @@ _rebuild_snapshot_full() {
 # kernel positively unchanged) | 2 UNKNOWN (no positive readback either way) |
 # 3 REFUSED before mutation (content not rendered: oversized, memory, error).
 # There is no schema-only fallback: a refusal leaves the existing ruleset in place.
+# v1.241 row 1281 (EL10 Enforcing): nft started from a unit runs in iptables_t, which may not
+# open NFTBan files, not even through a descriptor this shell opened (the inherited fd is checked
+# against the file label). nft therefore reads stdin only. The file is read COMPLETELY first and
+# only then fed: a failed or short read never reaches nft (no partial or empty transaction), and
+# a check (-c) and a load of the same buffer see identical bytes. Size is bounded upstream
+# (nftban-core ruleset content refuses above NFTBAN_RULESET_MAX_ELEMENTS, default 300000).
+# Usage: _fw_nft_stdin <file> <nft-or-wrapper> <args...> (args end with "-f -").
+# Returns: 1 when the file cannot be read or is empty (nft NOT run); otherwise nft's own rc.
+_fw_nft_stdin() {
+    local _f="$1" _buf=""
+    shift
+    _buf="$(cat -- "$_f" && printf x)" || { echo "ERROR: cannot read $_f: nothing fed to nft" >&2; return 1; }
+    _buf="${_buf%x}"
+    [[ -n "$_buf" ]] || { echo "ERROR: $_f is empty: nothing fed to nft" >&2; return 1; }
+    printf '%s' "$_buf" | "$@"
+}
+
 _fw_atomic_load() {
     local schema="$1" quiet="${2:-true}"
     local core="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core"
@@ -3243,7 +3265,8 @@ _fw_atomic_load() {
     fi
     [[ "$quiet" == "false" ]] && echo "    $(grep -m1 '^RULESET_CONTENT' "$err" 2>/dev/null)" && grep '^RULESET_MODULES' "$err" 2>/dev/null | sed 's/^/    /'
 
-    nft -f "$out" 2>&1 || rc=$? # nftban:held
+    # v1.241 row 1281: fed on stdin by _fw_nft_stdin (read completely first; nothing fed on a failed read).
+    _fw_nft_stdin "$out" nft -f - 2>&1 || rc=$? # nftban:held
     rm -rf -- "$work"
 
     # v1.236.1: the generation is read by the shared reader (lib/nft_probe.sh): JSON, and the
@@ -3506,7 +3529,8 @@ delete table %s nftban
     done
 
     # --- pre-validate; a failure here must not mutate anything -----------------
-    if ! nft -c -f "$candidate" 2>&1; then
+    # v1.241 row 1281: nft is fed on stdin by _fw_nft_stdin (in iptables_t it may not open NFTBan files).
+    if ! _fw_nft_stdin "$candidate" nft -c -f - 2>&1; then
         echo "ERROR: rollback REFUSED — snapshot candidate failed validation (nft -c)" >&2
         echo "       The firewall was NOT modified; current enforcement is unchanged." >&2
         echo "       Rejected candidate kept for inspection: $candidate" >&2
@@ -3514,7 +3538,7 @@ delete table %s nftban
     fi
 
     # --- commit as ONE transaction --------------------------------------------
-    if nftban_nft_write -f "$candidate" 2>&1; then
+    if _fw_nft_stdin "$candidate" nftban_nft_write -f - 2>&1; then
         echo "Rollback successful from: $snapshot_dir (families: ${_fams[*]})"
         rm -f "$candidate"
         return 0
@@ -4590,7 +4614,7 @@ _firewall_rebuild_core() {
         # Validate rendered config BEFORE writing to live config
         [[ "$quiet" == "false" ]] && echo "  [3/12] Validating new schema (dry-run)..."
         local validate_output
-        if ! validate_output=$(cat -- "$tmp_conf" | nft -c -f - 2>&1); then   # pipe: v1.241 row 1281 (iptables_t)
+        if ! validate_output=$(_fw_nft_stdin "$tmp_conf" nft -c -f - 2>&1); then   # stdin only: v1.241 row 1281 (iptables_t)
             echo "ERROR: Schema validation FAILED — existing firewall preserved!" >&2
             echo "  Source: $source_file" >&2
             echo "  Error:  $validate_output" >&2
@@ -4618,7 +4642,7 @@ _firewall_rebuild_core() {
         # No template, no placeholders — validate live config directly
         [[ "$quiet" == "false" ]] && echo "  [3/12] Validating schema (dry-run)..."
         local validate_output
-        if ! validate_output=$(cat -- "$load_conf" | nft -c -f - 2>&1); then   # pipe: v1.241 row 1281 (iptables_t)
+        if ! validate_output=$(_fw_nft_stdin "$load_conf" nft -c -f - 2>&1); then   # stdin only: v1.241 row 1281 (iptables_t)
             echo "ERROR: Schema validation FAILED — existing firewall preserved!" >&2
             echo "  Config: $load_conf" >&2
             echo "  Error:  $validate_output" >&2
@@ -4817,7 +4841,8 @@ _firewall_rebuild_core() {
         _bl_before=$((_bl_before + $(_fw_count_dump_elems "$_dump")))
         # A failed read is UNKNOWN, never "0 elements" (it must not raise the empty alarm).
         # shellcheck disable=SC2086  # $_fam is "<family> <table>"
-        if nft list set $_fam "$_set" > "$snapshot_dir/sets/${_set}.after.nft" 2>/dev/null; then
+        # v1.241 row 1281: nft writes a pipe; the shell writes the file (nft in iptables_t may not).
+        if nft list set $_fam "$_set" 2>/dev/null | cat > "$snapshot_dir/sets/${_set}.after.nft"; then
             _n=$(_fw_count_dump_elems "$snapshot_dir/sets/${_set}.after.nft")
             _rs_total=$((_rs_total + _n))
         else

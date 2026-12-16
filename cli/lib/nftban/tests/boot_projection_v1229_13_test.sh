@@ -6,7 +6,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 # meta:name="boot_projection_v1229_13_test"
 # meta:type="test"
-# meta:version="1.1.0"
+# meta:version="1.2.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-08-28"
 # meta:description="Locks the P12-FPA Phase 1 boot-projection generator. T1 path/header authority. T2 FAIL-CLOSED when the render authority is absent (the generator must never substitute placeholders itself). T3 generation from the REAL canonical schema through the REAL _firewall_substitute_placeholders. T4 DETERMINISM — two generations from identical inputs are byte-identical, which is what makes drift detectable. T5 the generated projection parses under nft -c. T6 a candidate that fails validation must NOT replace an existing good projection, and must leave no temp file. T7 unrendered placeholders never reach disk. T8 atomicity — no .tmp residue. T2c/T10 (v1.234 R-11) the projection requires the effective service-port authority (no template fallback) and publish-from-rendered carries the rebuild-loaded ruleset verbatim without removing it (v1.241: after the header and the generation line shared with E1). Hermetic: TMPDIR sandbox, NFTBAN_LIB_DIR/NFTBAN_CONFIG_DIR redirected, no host or systemd state touched."
@@ -93,6 +93,8 @@ if [[ "$_can_validate" -eq 0 ]]; then
     nft() {
         local a prev="" f=""
         for a in "$@"; do [[ "$prev" == "-f" ]] && f="$a"; prev="$a"; done
+        # v1.241: the validator feeds the file on stdin (`-f -`); like real nft, read all of it.
+        if [[ "$f" == - ]]; then f="$SB/stub-stdin.nft"; cat > "$f"; fi
         case " $* " in
             *" -c "*) [[ -n "$f" && -f "$f" ]] || return 1
                       grep -qE 'NOT_NFT_SYNTAX|NOT_VALID|__[A-Z0-9_]+__' "$f" && return 1

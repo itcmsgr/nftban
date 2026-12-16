@@ -7,12 +7,12 @@
 #
 # meta:name="rebuild_unit_domain_v1241_test"
 # meta:type="test"
-# meta:version="1.0.0"
+# meta:version="1.2.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-16"
-# meta:description="Row 1281 (v1.241). A unit that runs /usr/sbin/nftban runs it in nftband_t (Rocky 9 Enforcing, ps label of the rebuild started by nftban-rebuild-recovery.service). Two denials there turned a good rebuild into REGRESSION + rollback: (a) mktemp of the post-validation evidence in /tmp (tmp_t create denied) -> empty evidence -> VALIDATOR_SCHEMA_UNUSABLE; (b) systemctl is-active nftband.service (systemd_unit_file_t service status denied) -> 'daemon down'. S1 the evidence file is created in the runtime dir (NFTBAN_RUN_DIR, /run/nftban, nftban_var_run_t) before TMPDIR; F1 functional: with an unwritable TMPDIR the same expression still yields a writable file in the runtime dir; P1 nftban.te grants nftband_t unit STATUS and unit-dir search; P2 nftban.te grants nftband_t no unit start/stop/reload/manage. Hermetic: static reads + a sandbox dir, no SELinux, no systemd."
+# meta:description="Row 1281 (v1.241). A unit that runs /usr/sbin/nftban runs it in nftband_t (Rocky 9 Enforcing, ps label of the rebuild started by nftban-rebuild-recovery.service). Two denials there turned a good rebuild into REGRESSION + rollback: (a) mktemp of the post-validation evidence in /tmp (tmp_t create denied) -> empty evidence -> VALIDATOR_SCHEMA_UNUSABLE; (b) systemctl is-active nftband.service (systemd_unit_file_t service status denied) -> 'daemon down'. S1 the evidence file is created in the runtime dir (NFTBAN_RUN_DIR, /run/nftban, nftban_var_run_t) before TMPDIR; F1 functional: with an unwritable TMPDIR the same expression still yields a writable file in the runtime dir; P1 nftban.te grants nftband_t unit STATUS and unit-dir search; P2 nftban.te grants nftband_t no unit start/stop/reload/manage; D1 (EL10: nft runs in iptables_t, which may not use NFTBan files even through an inherited descriptor) _rebuild_snapshot_full, _fw_atomic_load and _rebuild_rollback give nft no file operand and no file as stdout; D2 the after-rebuild set dump is written from a pipe; F2 _fw_nft_stdin: unreadable or empty file -> non-zero and nft never runs, a 400000-line file reaches nft byte-identical, nft failure returned (stub nft, reserved documentation IPs, no firewall change). Hermetic: static reads + a sandbox dir, no SELinux, no systemd."
 # meta:inventory.files="cli/lib/nftban/cli/cmd_firewall.sh,install/selinux/nftban.te"
-# meta:inventory.binaries="bash,mktemp,grep"
+# meta:inventory.binaries="bash,mktemp,grep,awk,sed,cat,cmp,wc"
 # meta:inventory.env_vars="NFTBAN_RUN_DIR,TMPDIR"
 # meta:inventory.config_files=""
 # meta:inventory.systemd_units=""
@@ -65,6 +65,40 @@ grep -qE '^\s*systemd_status_all_unit_files\(nftband_t\)' <<<"$code" && grep -qE
 if grep -qE 'systemd_(start|stop|reload|manage|exec|config)[a-z_]*\(nftband_t\)|nftband_t +systemd_unit_file_(t|type):service +\{?[^;]*(start|stop|reload|enable|disable)' <<<"$code"; then
     bad "P2 nftband_t has a unit start/stop/reload/manage grant"
 else ok "P2 nftband_t: no unit start/stop/reload/manage grant"; fi
+
+# D1/D2 (EL10 Enforcing): nft started from a unit runs in iptables_t and may not open, read or write
+# NFTBan files, even through a descriptor the shell opened. It may only use pipes.
+fbody() { awk -v f="$1" '$0 ~ "^"f"\\(\\) *\\{" {p=1} p { l=$0; sub(/^[[:space:]]*#.*/, "", l); print l } p && /^}/ {exit}' "$CMD"; }
+d1bad=""
+for fn in _rebuild_snapshot_full _fw_atomic_load _rebuild_rollback; do
+    body="$(fbody "$fn")"
+    [[ -n "$body" ]] || { d1bad+=" $fn:missing"; continue; }
+    # a file operand after -f (anything but '-'), or nft stdout redirected straight into a file
+    if grep -qE '(^|[^|] *)\bnft(ban_nft_write)?\b[^|#]*-f +[^- ]' <<<"$body"; then d1bad+=" $fn:-f-file"; fi
+    if grep -qE '\bnft\b [^|#]*list [^|#]*> *"' <<<"$body"; then d1bad+=" $fn:redirect"; fi
+done
+[[ -z "$d1bad" ]] && ok "D1 snapshot, atomic load and rollback: nft reads and writes pipes only" || bad "D1 file I/O by nft:$d1bad"
+after="$(grep -m1 -F 'sets/${_set}.after.nft' "$CMD")"
+[[ "$after" == *'2>/dev/null | cat > "$snapshot_dir/sets/${_set}.after.nft"'* ]] \
+    && ok "D2 after-rebuild set dump is written by the shell from a pipe" || bad "D2 after-sets: $after"
+
+# F2: _fw_nft_stdin (the only feeder of nft -f -): a failed or empty read never runs nft; a large
+# file reaches nft byte-identical; nft's failure is returned. Stub nft records what it received.
+fn="$(fbody _fw_nft_stdin)"
+[[ "$fn" == "_fw_nft_stdin() {"* ]] && ok "F2 _fw_nft_stdin present" || bad "F2 _fw_nft_stdin() not found in cmd_firewall.sh"
+F2="$SB/f2"; mkdir -p "$F2"
+nftstub() { printf 'called\n' >> "$F2/calls"; cat > "$F2/got"; return "${STUB_RC:-0}"; }
+run_feed() { ( eval "$fn"; _fw_nft_stdin "$1" nftstub -f - ) 2>/dev/null; }
+: > "$F2/calls"; run_feed "$F2/absent.nft"; rc=$?
+[[ $rc -ne 0 && ! -s "$F2/calls" ]] && ok "F2a unreadable file: rc=$rc, nft not run" || bad "F2a rc=$rc calls=$(wc -l < "$F2/calls")"
+: > "$F2/empty.nft"; : > "$F2/calls"; run_feed "$F2/empty.nft"; rc=$?
+[[ $rc -ne 0 && ! -s "$F2/calls" ]] && ok "F2b empty file: rc=$rc, nft not run" || bad "F2b rc=$rc"
+awk 'BEGIN{for(i=0;i<400000;i++) printf "add element ip nftban blacklist_ipv4 { 192.0.2.%d }\n", i%256; printf "\n\n"}' > "$F2/big.nft"
+: > "$F2/calls"; run_feed "$F2/big.nft"; rc=$?
+if [[ $rc -eq 0 ]] && cmp -s "$F2/big.nft" "$F2/got"; then ok "F2c $(wc -c < "$F2/big.nft")-byte file (400000 lines, trailing blank lines) reaches nft byte-identical"
+else bad "F2c rc=$rc sizes $(wc -c < "$F2/big.nft")/$(wc -c < "$F2/got" 2>/dev/null)"; fi
+STUB_RC=1 run_feed "$F2/big.nft"; rc=$?
+[[ $rc -eq 1 ]] && ok "F2d nft failure is returned (rc=1)" || bad "F2d rc=$rc"
 
 echo "=== rebuild_unit_domain: FAILS=$FAILS ==="
 [[ $FAILS -eq 0 ]]

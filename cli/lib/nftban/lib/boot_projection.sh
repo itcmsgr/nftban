@@ -74,10 +74,17 @@ nftban_boot_projection_validate() {
     [[ -f "$file" ]] || { echo "[NFTBan ERROR] $label: not found: $file" >&2; return 1; }
     command -v nft >/dev/null 2>&1 || { echo "[NFTBan WARN] $label: nft absent — NOT validated" >&2; return 2; }
 
-    if err=$(nft -c -f "$file" 2>&1); then return 0; fi
+    # v1.241 row 1281 (EL10 Enforcing): from a unit, nft runs in iptables_t and may not stat or
+    # open NFTBan files, so the file is read here completely and fed on stdin. An unreadable or
+    # empty file is INVALID; nft never sees a partial read.
+    local buf=""
+    buf="$(cat -- "$file" && printf x)" || { echo "[NFTBan ERROR] $label: cannot read $file" >&2; return 1; }
+    buf="${buf%x}"
+    [[ -n "$buf" ]] || { echo "[NFTBan ERROR] $label: empty: $file" >&2; return 1; }
+    if err=$(printf '%s' "$buf" | nft -c -f - 2>&1); then return 0; fi
     if grep -qiE 'permission|not permitted|netlink|Operation not' <<<"$err" \
        && command -v unshare >/dev/null 2>&1; then
-        if err=$(unshare -rn nft -c -f "$file" 2>&1); then return 0; fi
+        if err=$(printf '%s' "$buf" | unshare -rn nft -c -f - 2>&1); then return 0; fi
     fi
     if grep -qiE 'permission|not permitted|netlink|Operation not' <<<"$err"; then
         echo "[NFTBan WARN] $label: nft -c could not run (privileges) — NOT validated" >&2
