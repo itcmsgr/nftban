@@ -85,6 +85,7 @@ cleanup_reachability_v1229_3_test	cli/lib/nftban/tests/cleanup_reachability_v122
 cli_ban_timeout_no_mutation_test	cli/lib/nftban/tests/cli_ban_timeout_no_mutation_test.sh	cli	test	ban	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 cli_ban_timeout_validation_test	cli/lib/nftban/tests/cli_ban_timeout_validation_test.sh	cli	test	ban	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 cli_connector_no_edit_hint_v144_test	cli/lib/nftban/tests/cli_connector_no_edit_hint_v144_test.sh	cli	test	connector	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+cli_elapsed_time_tty_v1241_test	cli/lib/nftban/tests/cli_elapsed_time_tty_v1241_test.sh	cli	test	cli-dispatch	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 cli_empty_env_smoke_v156_test	cli/lib/nftban/tests/cli_empty_env_smoke_v156_test.sh	cli	test	dispatcher	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 cli_error_rc_contract_v1_139_2_test	cli/lib/nftban/tests/cli_error_rc_contract_v1_139_2_test.sh	cli	test	rc-contract	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 cli_error_with_hint_v144_test	cli/lib/nftban/tests/cli_error_with_hint_v144_test.sh	cli	test	error-hint	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
