@@ -290,7 +290,7 @@ var RequiredDirs = []DirSpec{
 	{DataDir + "/pro", 0750, "root:nftban"},
 	// /var/log/nftban/ — nftban:nftban (synced with install/systemd/tmpfiles.d/nftban.conf)
 	// Note: /var/log/nftban/suricata is feature_enable per fhs-spec.yaml
-	// (created by `nftban suricata enable` as suricata:nftban 0770) and
+	// (created by `nftban suricata enable` as suricata:nftban 2770) and
 	// intentionally NOT eagerly created here.
 	{LogDir, 0750, "nftban:nftban"},
 	{LogDir + "/reports", 0750, "nftban:nftban"},

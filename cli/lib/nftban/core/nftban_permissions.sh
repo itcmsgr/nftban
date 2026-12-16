@@ -427,11 +427,8 @@ perms_enforce_log_files() {
             perms_say "Skipping absent optional path: $PERMS_LOG/suricata (Suricata not provisioned)"
         elif [[ -d "$PERMS_LOG/suricata" ]]; then
             perms_say "Securing suricata log directory and files (suricata:nftban)"
-            # Add suricata to nftban group if not already (must come first)
-            if id suricata >/dev/null 2>&1 && ! id -nG suricata 2>/dev/null | grep -qw nftban; then
-                perms_run usermod -aG nftban suricata
-            fi
-            # Directory: suricata:nftban 770 (suricata writes, nftban reads)
+            # v1.241: suricata is NOT added to the nftban group (see perms_enforce_suricata_identity).
+            # Directory: suricata:nftban 2770 (suricata writes, nftban reads; setgid keeps new files in group nftban)
             # Only chown to suricata if user exists, otherwise use root
             if id suricata &>/dev/null; then
                 perms_run find "$PERMS_LOG/suricata" -maxdepth 0 \( ! -user suricata -o ! -group nftban \) -exec chown suricata:nftban {} +
@@ -440,11 +437,45 @@ perms_enforce_log_files() {
                 perms_run find "$PERMS_LOG/suricata" -maxdepth 0 \( ! -user root -o ! -group nftban \) -exec chown root:nftban {} +
                 perms_run find "$PERMS_LOG/suricata" -type f \( ! -user root -o ! -group nftban \) -exec chown root:nftban {} +
             fi
-            perms_run find "$PERMS_LOG/suricata" -maxdepth 0 ! -perm 0770 -exec chmod 0770 {} +
+            perms_run find "$PERMS_LOG/suricata" -maxdepth 0 ! -perm 2770 -exec chmod 2770 {} +
             # Files: 640
             perms_run find "$PERMS_LOG/suricata" -type f ! -perm 0640 -exec chmod 0640 {} +
         fi
     fi
+}
+
+perms_enforce_suricata_identity() {
+    # v1.241 (owner GO 2026-12-16, item c): the suricata account is not an nftban group member.
+    # Membership gave it nftban-socket access, read of /etc/nftban and exec of the nftban
+    # binaries; it needs only to reach $PERMS_LOG/suricata (2770 suricata:nftban) through
+    # $PERMS_LOG (0750 nftban:nftban). It gets traverse-only on $PERMS_LOG via the ACL u:suricata:x.
+    # Order: ACL first, then leave the group, then restart a running suricata whose process
+    # still carries the nftban group (supplementary groups are fixed at process start).
+    id suricata >/dev/null 2>&1 || return 0
+    [[ -d "$PERMS_LOG" ]] || return 0
+    local rc=0 gid pid
+
+    if ! command -v setfacl >/dev/null 2>&1; then
+        perms_err "setfacl not found: suricata cannot traverse $PERMS_LOG (install the acl package)"
+        rc=1
+    elif ! getfacl -cp "$PERMS_LOG" 2>/dev/null | grep -qx 'user:suricata:--x'; then
+        perms_say "Granting suricata traverse-only access to $PERMS_LOG (ACL u:suricata:x)"
+        perms_run setfacl -m u:suricata:x "$PERMS_LOG" || rc=1
+    fi
+
+    if [[ $rc -eq 0 ]] && id -nG suricata 2>/dev/null | tr ' ' '\n' | grep -qx nftban; then
+        perms_say "Removing suricata from the nftban group"
+        perms_run gpasswd -d suricata nftban >/dev/null || rc=1
+    fi
+
+    gid=$(getent group nftban | cut -d: -f3)
+    pid=$(systemctl show -p MainPID --value suricata.service 2>/dev/null)
+    if [[ $rc -eq 0 && -n "$gid" && "${pid:-0}" =~ ^[1-9][0-9]*$ ]] &&
+        awk -v g="$gid" '/^Groups:/ { for (i = 2; i <= NF; i++) if ($i == g) f = 1 } END { exit !f }' "${PERMS_PROCFS:-/proc}/$pid/status" 2>/dev/null; then
+        perms_say "Restarting suricata: its running process still holds the nftban group"
+        perms_run systemctl restart suricata.service || rc=1
+    fi
+    return $rc
 }
 
 # NOTE: perms_enforce_usrshare removed - now handled by perms_enforce_from_fhs_spec()
@@ -586,6 +617,9 @@ nftban_permissions_enforce_all() {
         perms_enforce_log_files || errors=$((errors + 1))
         perms_enforce_cache_files || errors=$((errors + 1))
     fi
+
+    # Step 3: suricata identity (both branches above; v1.241)
+    perms_enforce_suricata_identity || errors=$((errors + 1))
 
     perms_say ""
     if ((errors > 0)); then

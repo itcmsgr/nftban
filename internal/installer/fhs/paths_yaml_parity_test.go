@@ -269,7 +269,7 @@ func TestSuricataLogIsFeatureGated(t *testing.T) {
 		if dir.Path == suricataLog {
 			t.Errorf(`paths.go RequiredDirs eagerly creates %s.
 This conflicts with the feature_enable contract in build/fhs-spec.yaml
-(directory is created by 'nftban suricata enable' as suricata:nftban 0770).
+(directory is created by 'nftban suricata enable' as suricata:nftban 2770).
 Remove the entry from RequiredDirs.`, suricataLog)
 		}
 	}

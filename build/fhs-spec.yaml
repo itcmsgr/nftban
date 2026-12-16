@@ -1237,12 +1237,12 @@ directories:
     - path: /var/log/nftban/suricata
       artifact_class: log
       retention_owner: logrotate
-      mode: "0770"
+      mode: "2770"
       owner: suricata
       group: nftban
       description: "Suricata EVE logs (suricata writes, nftban reads)"
       created_by: feature_enable
-      note: "Created by 'nftban suricata enable' when Suricata is installed"
+      note: "Created by 'nftban suricata enable' when Suricata is installed. v1.241: setgid so files suricata creates get group nftban; suricata is not an nftban group member and reaches this dir through the ACL u:suricata:x on /var/log/nftban (nftban_permissions.sh perms_enforce_suricata_identity)"
 
   # ---------------------------------------------------------------------------
   # Cache and Runtime (nftban:nftban) - Temporary files
