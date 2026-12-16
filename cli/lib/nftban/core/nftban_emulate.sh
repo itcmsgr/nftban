@@ -406,18 +406,39 @@ _check_port_allowed() {
 # MAIN EMULATION FUNCTION
 # =============================================================================
 
-# v1.241 row 1294 (owner option (i), 2026-12-16): the forward scope of a blacklist_* match. The
-# prediction holds for traffic entering from a WAN/untrusted interface; traffic entering from an
-# interface of fwd_antispoof_ifaces is governed by the forward policy. Unreadable = UNKNOWN, never
-# assumed external. Same text as the Go emulate (cmd/nftban-core/cmd_emulate.go).
-_nftban_emulate_forward_scope_note() {
-    local out ifs
-    if out=$(nft -j list set "$1" nftban fwd_antispoof_ifaces 2>/dev/null) &&
-        ifs=$(jq -er '[.nftables[] | select(.set) | .set.elem[]?] | join(", ")' <<<"$out" 2>/dev/null); then
-        printf 'Prediction for traffic entering from a WAN/untrusted interface: CIDR, feed and GeoBan bans do not apply to forwarded traffic entering from internal interfaces (%s); that traffic is governed by the forward policy (route rows).' "${ifs:-none classified}"
-    else
-        printf 'Scope UNKNOWN: the internal-interface classification (fwd_antispoof_ifaces) could not be read, so it is not known whether this ban applies to forwarded traffic from internal interfaces.'
+# v1.241 row 1294 (owner FINAL 2026-12-16): internal networks get port/route ALLOW/DROP only;
+# every INPUT/FORWARD ban match skips traffic entering from an interface of fwd_antispoof_ifaces.
+# _nftban_emulate_scope <family> <ip> -> "internal|<if>" when the route to the address leaves by
+# an internal interface (the interface its traffic enters on: the same fib lookup as anti-spoof),
+# "external|<internal ifaces>" otherwise, "unknown|<why>" when the set or the route cannot be
+# read (never assumed external).
+_nftban_emulate_scope() {
+    local out ifs dev
+    if ! out=$(nft -j list set "$1" nftban fwd_antispoof_ifaces 2>/dev/null) ||
+        ! ifs=$(jq -er '[.nftables[] | select(.set) | .set.elem[]?] | join(", ")' <<<"$out" 2>/dev/null); then
+        echo "unknown|the internal-interface classification (fwd_antispoof_ifaces) could not be read"
+        return 0
     fi
+    dev=$(ip -o route get "$2" 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); exit}}')
+    if [[ -z "$dev" ]]; then
+        echo "unknown|the route to $2 could not be read"
+    elif [[ ", $ifs, " == *", $dev, "* ]]; then
+        echo "internal|$dev"
+    else
+        echo "external|${ifs:-none classified}"
+    fi
+}
+
+# _nftban_emulate_ban_scope <family> <ip> <set> <entry> : prints "<block|allow>|<explanation>"
+# for a ban-set match on the input/forward chain.
+_nftban_emulate_ban_scope() {
+    local sc kind what
+    sc=$(_nftban_emulate_scope "$1" "$2"); kind="${sc%%|*}"; what="${sc#*|}"
+    case "$kind" in
+        internal) printf 'allow|The address %s is in %s (%s), but its traffic enters on internal interface %s: bans do not apply to internal networks; port/route policy governs it (nftban firewall forward allow route … --action drop).' "$2" "$3" "$4" "$what" ;;
+        external) printf 'block|The address %s is part of %s, which is in %s. Bans apply to traffic entering from WAN/untrusted interfaces; they do not apply to internal interfaces (%s).' "$2" "$4" "$3" "$what" ;;
+        *) printf 'block|The address %s is part of %s, which is in %s. Scope UNKNOWN: %s, so it is not known whether this ban applies (it does not apply to traffic entering from internal interfaces).' "$2" "$4" "$3" "$what" ;;
+    esac
 }
 
 # Emulate packet and return JSON result
@@ -516,7 +537,14 @@ nftban_emulate_packet() {
         local manual_match
         manual_match=$(_check_ip_in_set "$family" "$manual_set" "$ip")
 
-        if [[ -n "$manual_match" ]]; then
+        local _bsc=""
+        if [[ -n "$manual_match" && "$chain" != output ]]; then
+            _bsc=$(_nftban_emulate_ban_scope "$family" "$ip" "$manual_set" "$manual_match")
+        fi
+        if [[ -n "$manual_match" && "${_bsc%%|*}" == allow ]]; then
+            explanation="${_bsc#*|}"
+            eval_order="${eval_order},{\"set\":\"$manual_set\",\"matched\":true,\"entry\":\"$manual_match\",\"scope\":\"internal\"}"
+        elif [[ -n "$manual_match" ]]; then
             decision="block"
             matched_set="$manual_set"
             matched_cidr="$manual_match"
@@ -527,6 +555,7 @@ nftban_emulate_packet() {
             module="${mod_src%|*}"
             source="${mod_src#*|}"
             explanation="The address $ip is part of $manual_match, which is in the manual blacklist (CLI/auto-detect bans)."
+            [[ -n "$_bsc" ]] && explanation="${_bsc#*|}"
             eval_order="${eval_order},{\"set\":\"$manual_set\",\"matched\":true,\"entry\":\"$manual_match\"}"
         else
             eval_order="${eval_order},{\"set\":\"$manual_set\",\"matched\":false}"
@@ -540,7 +569,14 @@ nftban_emulate_packet() {
         local bl_match
         bl_match=$(_check_ip_in_set "$family" "$blacklist_set" "$ip")
 
-        if [[ -n "$bl_match" ]]; then
+        _bsc=""
+        if [[ -n "$bl_match" && "$chain" != output ]]; then
+            _bsc=$(_nftban_emulate_ban_scope "$family" "$ip" "$blacklist_set" "$bl_match")
+        fi
+        if [[ -n "$bl_match" && "${_bsc%%|*}" == allow ]]; then
+            explanation="${_bsc#*|}"
+            eval_order="${eval_order},{\"set\":\"$blacklist_set\",\"matched\":true,\"entry\":\"$bl_match\",\"scope\":\"internal\"}"
+        elif [[ -n "$bl_match" ]]; then
             decision="block"
             matched_set="$blacklist_set"
             matched_cidr="$bl_match"
@@ -551,8 +587,7 @@ nftban_emulate_packet() {
             module="${mod_src%|*}"
             source="${mod_src#*|}"
             explanation="The address $ip is part of $matched_cidr, which is in the unified blacklist."
-            # v1.241 row 1294: forward scope of a feed / GeoBan / CIDR (blacklist_*) match.
-            [[ "$chain" == forward ]] && explanation="$explanation $(_nftban_emulate_forward_scope_note "$family")"
+            [[ -n "$_bsc" ]] && explanation="${_bsc#*|}"
             eval_order="${eval_order},{\"set\":\"$blacklist_set\",\"matched\":true,\"entry\":\"$bl_match\"}"
         else
             eval_order="${eval_order},{\"set\":\"$blacklist_set\",\"matched\":false}"
@@ -768,7 +803,7 @@ nftban_emulate_quick() {
 }
 
 # Export functions
-export -f nftban_emulate_packet _nftban_emulate_forward_scope_note
+export -f nftban_emulate_packet _nftban_emulate_scope _nftban_emulate_ban_scope
 export -f nftban_emulate_format_text
 export -f nftban_emulate_quick
 export -f _ip_to_int

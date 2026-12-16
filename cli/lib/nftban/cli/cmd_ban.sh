@@ -404,10 +404,9 @@ _nftban_cmd_ban_from_file() {
 # USAGE
 # =============================================================================
 
-# v1.241 row 1294 (owner option (i), 2026-12-16): feed / GeoBan / CIDR bans (blacklist_*) apply
-# to forwarded traffic entering from WAN/untrusted interfaces only; traffic entering from an
-# internal interface (the forward classification, set fwd_antispoof_ifaces) is governed by the
-# forward policy. Prints the one scope line for a CIDR ban. Unreadable set = UNKNOWN, never
+# v1.241 row 1294 (owner FINAL 2026-12-16): bans apply to traffic entering from WAN/untrusted
+# interfaces only; internal networks (the forward classification, set fwd_antispoof_ifaces) get
+# port/route ALLOW/DROP only. Prints the one scope line for a CIDR ban. Unreadable set = UNKNOWN, never
 # "no internal interface".
 _nftban_ban_cidr_scope_note() {
     local fam=ip famn=4 out ifs
@@ -418,7 +417,7 @@ _nftban_ban_cidr_scope_note() {
     else
         ifs="UNKNOWN: the internal-interface classification could not be read"
     fi
-    echo "Note: CIDR bans do not apply to forwarded traffic entering from internal interfaces ($ifs); for an internal subnet use: nftban firewall forward allow route --family $famn --in IF --from $1 --out any --proto any --action drop"
+    echo "Note: bans do not apply to traffic entering from internal interfaces ($ifs); internal networks are governed by port/route policy: nftban firewall forward allow route --family $famn --in IF --from $1 --out any --proto any --action drop"
 }
 
 nftban_cmd_ban_usage() {
@@ -458,8 +457,8 @@ Examples:
 
 Notes:
   - Whitelisted IPs cannot be banned
-  - A CIDR ban does not apply to forwarded traffic entering from internal
-    (container/route) interfaces; use a forward route drop row for those
+  - Bans do not apply to traffic entering from internal (container/route)
+    interfaces, and an address on one is refused; use a forward route drop row
   - Without --timeout, ban is permanent until manually removed
   - With --timeout, ban auto-expires after specified seconds
   - IP is added to ${NFTBAN_CONFIG_DIR}/blacklist.d/99-manual.conf
