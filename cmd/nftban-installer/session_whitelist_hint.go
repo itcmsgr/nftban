@@ -51,7 +51,7 @@ func sessionHintOpenRegular(f string) *os.File {
 	}
 	// O_NOFOLLOW: a symlink swapped in after the Lstat fails the open (ELOOP).
 	// O_NONBLOCK: a FIFO swapped in cannot block the open; it then fails the SameFile check.
-	fh, err := os.OpenFile(f, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 -- regular, non-symlink file in the root-owned whitelist.d, re-checked below
+	fh, err := os.OpenFile(filepath.Clean(f), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 -- regular, non-symlink file in the root-owned whitelist.d, re-checked below
 	if err != nil {
 		return nil
 	}
