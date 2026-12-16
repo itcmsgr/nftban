@@ -6,7 +6,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 # meta:name="rebuild_snapshot_hard_gate_v1228_10_test"
 # meta:type="test"
-# meta:version="1.1.0"
+# meta:version="1.2.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-08-09"
 # meta:description="Hermetic test for v1.228.10 PR-1 (audit finding A2). Extracts the REAL _rebuild_snapshot_full() from cmd_firewall.sh and proves it classifies snapshot acquisition into VALID / EMPTY_VERIFIED / FAILED instead of swallowing every failure with '|| true'. Asserts: (1) a good capture is VALID and returns 0; (2) a capture whose nft call fails is FAILED and returns 1; (3) a zero-byte text capture while JSON reports live tables is FAILED (truncation), not empty; (4) a genuinely empty kernel corroborated by JSON is EMPTY_VERIFIED and returns 0 so --repair on a bare host is NOT blocked; (5) an uncorroborated empty capture is FAILED; (6) the nftban-table identity field is recorded and falsifiable. Includes source guards proving the call site no longer swallows the failure and that FC_SNAPSHOT_FAILED has a real writer, each with an injection-based falsifiability proof. No host/nft/IPC/daemon."
@@ -203,6 +203,19 @@ d=$(s_case s_fail_tabsent 1 ABSENT PRESENT)
     && ok "S4 dump fails, table positively ABSENT: empty dump (0 is a known fact), not UNKNOWN" || no "S4 unread=$(unread_n "$d")"
 d=$(s_case s_fail_sabsent 1 PRESENT ABSENT)
 [[ "$(unread_n "$d")" == 0 ]] && ok "S5 dump fails, set positively ABSENT: not UNKNOWN" || no "S5 unread=$(unread_n "$d")"
+
+# --- case R (v1.241 row 1289 A5): a failed firewall_reset backup is said, never silent ---
+RST="$(awk '/^firewall_reset\(\) \{/{f=1} f{print} f&&/^\}/{exit}' "$SRC" | grep -v '^[[:space:]]*#')"
+grep -qE 'nft list ruleset > .*\|\| true' <<<"$RST" \
+    && no "R1 firewall_reset still swallows a failed ruleset backup (|| true)" \
+    || ok "R1 firewall_reset no longer swallows a failed ruleset backup"
+grep -qF 'ruleset backup FAILED; reset continues without a backup' <<<"$RST" \
+    && grep -qF 'rm -f -- "$_rs_backup"' <<<"$RST" \
+    && ok "R2 a failed backup prints the WARNING and removes the partial file (not listed as a backup)" \
+    || no "R2 failed-backup WARNING / partial-file removal missing"
+grep -qF 'echo "Backup saved to: $_rs_backup"' <<<"$RST" && ! grep -qF 'Backup saved to: $backup_dir' <<<"$RST" \
+    && ok "R3 'Backup saved to' is printed only for a backup that exists" \
+    || no "R3 'Backup saved to' still printed unconditionally"
 
 echo
 echo "PASS=$PASS FAIL=$FAIL"

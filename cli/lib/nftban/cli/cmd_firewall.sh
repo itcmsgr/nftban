@@ -5556,7 +5556,14 @@ firewall_reset() {
     local timestamp
     timestamp=$(date +%Y%m%d_%H%M%S)
     [[ "$quiet" == "false" ]] && echo "  [2/11] Backing up current ruleset..."
-    nft list ruleset > "$backup_dir/ruleset_$timestamp.nft" 2>/dev/null || true
+    # v1.241 row 1289 A5: a failed backup is said, never silent. The partial file is removed
+    # so it is not listed as a backup; the reset itself proceeds as before.
+    local _rs_backup="$backup_dir/ruleset_$timestamp.nft"
+    if ! nft list ruleset > "$_rs_backup" 2>/dev/null; then
+        rm -f -- "$_rs_backup"
+        _rs_backup=""
+        echo "WARNING: firewall reset: ruleset backup FAILED; reset continues without a backup" >&2
+    fi
 
     # Step 3 (v1.235): no separate delete. The schema replaces the NFTBan tables inside
     # the one transaction of step 4 (check-nft-atomicity.sh no longer exempts reset).
@@ -5576,7 +5583,11 @@ firewall_reset() {
         [[ "$_rs_timer_was" == "active" ]] && { systemctl start nftban-maintenance.timer 2>/dev/null || true; }
         [[ "$_rs_daemon_was" == "active" ]] && { systemctl start nftband 2>/dev/null || true; }
         echo "  Services returned to their previous state (nftband: ${_rs_daemon_was}, maintenance timer: ${_rs_timer_was})." >&2
-        echo "  The pre-reset ruleset dump is kept for inspection only (never loaded automatically): $backup_dir/ruleset_$timestamp.nft" >&2
+        if [[ -n "$_rs_backup" ]]; then
+            echo "  The pre-reset ruleset dump is kept for inspection only (never loaded automatically): $_rs_backup" >&2
+        else
+            echo "  No pre-reset ruleset dump exists: the backup FAILED at step 2." >&2
+        fi
         declare -f nftban_plan_txn_abort >/dev/null 2>&1 && nftban_plan_txn_abort || true
         return 1
     fi
@@ -5659,7 +5670,11 @@ firewall_reset() {
 
     [[ "$quiet" == "false" ]] && echo ""
     [[ "$quiet" == "false" ]] && echo "Firewall reset complete!"
-    [[ "$quiet" == "false" ]] && echo "Backup saved to: $backup_dir/ruleset_$timestamp.nft"
+    if [[ -n "$_rs_backup" ]]; then
+        [[ "$quiet" == "false" ]] && echo "Backup saved to: $_rs_backup"
+    else
+        echo "WARNING: no backup was saved: the ruleset backup FAILED at step 2" >&2
+    fi
 
     return 0
 }
