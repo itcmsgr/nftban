@@ -520,6 +520,7 @@ suricata_subcommand_authority_v1228_2_test	cli/lib/nftban/tests/suricata_subcomm
 suricata_usr2_guard_gateb_test	cli/lib/nftban/tests/suricata_usr2_guard_gateb_test.sh	suricata	test	suricata-logrotate	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 sweep_detector_integrity_v1231_test	cli/lib/nftban/tests/sweep_detector_integrity_v1231_test.sh	cross-cutting	test	shell-hygiene	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 sync_help_partial_exit_code_v1240_test	cli/lib/nftban/tests/sync_help_partial_exit_code_v1240_test.sh	firewall	test	sync	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
+sync_no_euid_gate_v1241_test	cli/lib/nftban/tests/sync_no_euid_gate_v1241_test.sh	cli	test	cli-dispatch	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	120		
 sysctl_risk_idle_age_v2161_test	cli/lib/nftban/tests/sysctl_risk_idle_age_v2161_test.sh	health	test	sysctl	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 sysctl_safe_default_v216_test	cli/lib/nftban/tests/sysctl_safe_default_v216_test.sh	health	test	sysctl	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 system_enable_disable_login_v1240_test	cli/lib/nftban/tests/system_enable_disable_login_v1240_test.sh	cli	test	system	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
