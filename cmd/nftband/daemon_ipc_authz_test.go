@@ -54,15 +54,15 @@ func dispatchMethods(t *testing.T) []string {
 
 func withAccounts(t *testing.T, svcUID int, names map[uint32]string) {
 	t.Helper()
-	savedUID, savedLookup := serviceAccountUID, peerUserName
-	t.Cleanup(func() { serviceAccountUID, peerUserName = savedUID, savedLookup })
-	serviceAccountUID = svcUID
-	peerUserName = func(uid uint32) string { return names[uid] }
+	savedUID, savedSuri, savedLookup := serviceAccountUID, suricataUID, peerUserName
+	t.Cleanup(func() { serviceAccountUID, suricataUID, peerUserName = savedUID, savedSuri, savedLookup })
+	serviceAccountUID, suricataUID = svcUID, -1
+	peerUserName = func(uid uint32) (string, bool) { n, ok := names[uid]; return n, ok }
 }
 
 func TestPeerRole(t *testing.T) {
 	withAccounts(t, 4242, map[uint32]string{4242: "nftban", 993: "suricata", 1000: "alice", 4343: "nftban"})
-	for uid, want := range map[uint32]ipcRole{0: roleRoot, 4242: roleService, 4343: roleService, 993: roleSuricata, 1000: roleUser, 5555: roleUser} {
+	for uid, want := range map[uint32]ipcRole{0: roleRoot, 4242: roleService, 4343: roleService, 993: roleSuricata, 1000: roleUser, 5555: roleUnknown} {
 		if got := peerRole(uid); got != want {
 			t.Errorf("peerRole(%d) = %s, want %s", uid, got, want)
 		}
@@ -72,13 +72,32 @@ func TestPeerRole(t *testing.T) {
 // The suricata account is resolved per connection: installed after the daemon started, it is
 // still not a human user.
 func TestPeerRole_SuricataInstalledLater(t *testing.T) {
-	withAccounts(t, -1, map[uint32]string{})
+	withAccounts(t, -1, map[uint32]string{993: "operator"})
 	if peerRole(993) != roleUser {
-		t.Fatal("precondition: an unknown uid is a user")
+		t.Fatal("precondition: a resolved non-machine name is a user")
 	}
-	peerUserName = func(uint32) string { return "suricata" }
+	peerUserName = func(uint32) (string, bool) { return "suricata", true }
 	if peerRole(993) != roleSuricata {
 		t.Fatal("suricata created after start was not recognised")
+	}
+}
+
+// Fail closed: when the name lookup fails (NSS error / no passwd entry) the peer is unknown and
+// refused every method, never a user. The uids resolved at start still match by uid.
+func TestPeerRole_LookupErrorIsRefused(t *testing.T) {
+	withAccounts(t, 4242, map[uint32]string{})
+	suricataUID = 993
+	peerUserName = func(uint32) (string, bool) { return "", false }
+	if got := peerRole(5555); got != roleUnknown {
+		t.Fatalf("lookup error: role %s, want %s", got, roleUnknown)
+	}
+	for _, m := range dispatchMethods(t) {
+		if rolePermits(peerRole(5555), m) {
+			t.Errorf("lookup error: method %s permitted", m)
+		}
+	}
+	if peerRole(4242) != roleService || peerRole(993) != roleSuricata {
+		t.Error("machine accounts resolved at start must match by uid even when the name lookup fails")
 	}
 }
 

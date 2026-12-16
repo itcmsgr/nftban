@@ -32,32 +32,47 @@ const (
 	roleService  ipcRole = "nftban-service-account"
 	roleSuricata ipcRole = "suricata"
 	roleUser     ipcRole = "nftban-user"
+	// roleUnknown: the peer's account could not be resolved (NSS error, no passwd entry). It is
+	// refused every method (fail closed): an unresolved machine account must never become a user.
+	roleUnknown ipcRole = "unknown"
 )
 
-// serviceAccountUID caches the uid of the nftban service account; -1 when it does not exist.
-var serviceAccountUID = -1
+// serviceAccountUID and suricataUID cache the machine-account uids resolved at start; -1 when the
+// account does not exist then. The uid match comes first; the per-connection name lookup in
+// peerRole still catches an account created after nftband started.
+var (
+	serviceAccountUID = -1
+	suricataUID       = -1
+)
 
-func init() {
-	if u, err := user.Lookup("nftban"); err == nil {
+func lookupUID(name string) int {
+	if u, err := user.Lookup(name); err == nil {
 		if id, err := strconv.Atoi(u.Uid); err == nil {
-			serviceAccountUID = id
+			return id
 		}
 	}
+	return -1
 }
 
-// peerUserName resolves a uid to its account name. It is looked up per connection, not cached
-// at start: the suricata package can be installed after nftband started, and a cached "no such
-// account" would hand that uid the human role. Replaceable in tests.
-var peerUserName = func(uid uint32) string {
+func init() {
+	serviceAccountUID = lookupUID("nftban")
+	suricataUID = lookupUID("suricata")
+}
+
+// peerUserName resolves a uid to its account name; ok is false when the lookup fails. It is
+// looked up per connection, not cached at start: the suricata package can be installed after
+// nftband started. Replaceable in tests.
+var peerUserName = func(uid uint32) (string, bool) {
 	u, err := user.LookupId(strconv.FormatUint(uint64(uid), 10))
-	if err != nil {
-		return ""
+	if err != nil || u.Username == "" {
+		return "", false
 	}
-	return u.Username
+	return u.Username, true
 }
 
 // peerRole classifies an ADMITTED peer (root or an nftban-group member). Machine identities are
-// recognised before the group rule, so their nftban-group membership never makes them a user.
+// recognised before the group rule (uid first, then name), so their nftban-group membership never
+// makes them a user. A peer whose name cannot be resolved is roleUnknown (refused).
 func peerRole(uid uint32) ipcRole {
 	if uid == 0 {
 		return roleRoot
@@ -65,7 +80,14 @@ func peerRole(uid uint32) ipcRole {
 	if serviceAccountUID >= 0 && int64(uid) == int64(serviceAccountUID) {
 		return roleService
 	}
-	switch peerUserName(uid) {
+	if suricataUID >= 0 && int64(uid) == int64(suricataUID) {
+		return roleSuricata
+	}
+	name, ok := peerUserName(uid)
+	if !ok {
+		return roleUnknown
+	}
+	switch name {
 	case "nftban":
 		return roleService
 	case "suricata":
