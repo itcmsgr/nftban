@@ -53,9 +53,22 @@ func getBanConfigDir(cfg *nftbanconf.Config) string {
 	return cfg.ConfigDir
 }
 
+// banIPC is the daemon surface cmdBan uses (a seam for tests).
+type banIPC interface {
+	banChecker
+	Ban(ip string, timeout int, reason, source string) (*ipc.Response, error)
+	PersistBan(ip, reason, source string) (*ipc.Response, error)
+}
+
+var (
+	newBanIPC         = func() banIPC { return ipc.NewClient() }
+	banPrivilegeCheck = checkPrivilege
+	banGeoLookup      = lookupCountryAndCity
+)
+
 func cmdBan(ipStr string, reason string, source string, timeoutSeconds int, cfg *nftbanconf.Config) error {
 	// Check for privilege (root OR CAP_NET_ADMIN capability)
-	if err := checkPrivilege(); err != nil {
+	if err := banPrivilegeCheck(); err != nil {
 		return err
 	}
 
@@ -143,6 +156,11 @@ func cmdBan(ipStr string, reason string, source string, timeoutSeconds int, cfg 
 
 	// Step 5: Add to appropriate location
 	fmt.Println("Step 5: Adding ban...")
+	// v1.241 (owner decision, A1 finding): the blacklist.d entry is written only AFTER nftband
+	// accepted the ban (Step 6). It was written first, so a ban the daemon refused (class gate,
+	// never-ban exempt, whitelist) left a persistent line that every sync re-read.
+	persistAfterBan := false
+	persistReason, persistSource := "", ""
 
 	if timeoutSeconds > 0 {
 		// Temporary ban - add directly to NFT with timeout (no config file)
@@ -192,22 +210,9 @@ func cmdBan(ipStr string, reason string, source string, timeoutSeconds int, cfg 
 				banSource = "persistent"
 			}
 
-			// Add to persistent blacklist via IPC
-			ipcClient := ipc.NewClient()
-			resp, err := ipcClient.PersistBan(normalizedIP, banReason, banSource)
-			if err != nil {
-				return fmt.Errorf("failed to persist ban via IPC: %w", err)
-			}
-			if !resp.Success {
-				return fmt.Errorf("failed to persist ban: %s", resp.Error)
-			}
-
-			// Extract filename from response
-			if data, ok := resp.Data.(map[string]any); ok {
-				if filename, ok := data["filename"].(string); ok {
-					fmt.Printf("  ✅ Added to %s/blacklist.d/%s\n", configDir, filename)
-				}
-			}
+			// Persisted via IPC after the daemon accepts the ban (Step 6).
+			persistAfterBan, persistReason, persistSource = true, banReason, banSource
+			fmt.Printf("  ⏳ Permanent ban: saved to %s/blacklist.d once nftband accepts it\n", configDir)
 			if banReason != "" {
 				fmt.Printf("  ✅ Reason: %s\n", banReason)
 			}
@@ -237,7 +242,7 @@ func cmdBan(ipStr string, reason string, source string, timeoutSeconds int, cfg 
 		}
 	}
 
-	ipcClient := ipc.NewClient()
+	ipcClient := newBanIPC()
 	startTime := time.Now()
 
 	// v1.33.0: Progress indicator for slow operations (P0-9)
@@ -298,9 +303,28 @@ waitLoop:
 		return fmt.Errorf("failed to ban via IPC: %w", banErr)
 	}
 	if !banResp.Success {
+		if persistAfterBan {
+			fmt.Printf("  ⚠️  Not saved to blacklist.d: nftband refused the ban\n")
+		}
 		return fmt.Errorf("failed to ban: %s", banResp.Error)
 	}
 	duration := time.Since(startTime)
+
+	// The daemon accepted the ban: now persist it (the existing writer, via IPC).
+	if persistAfterBan {
+		resp, err := ipcClient.PersistBan(normalizedIP, persistReason, persistSource)
+		if err != nil {
+			return fmt.Errorf("%s is in nftables but was not saved to blacklist.d (it will not survive a reload): failed to persist ban via IPC: %w", normalizedIP, err)
+		}
+		if !resp.Success {
+			return fmt.Errorf("%s is in nftables but was not saved to blacklist.d (it will not survive a reload): %s", normalizedIP, resp.Error)
+		}
+		if data, ok := resp.Data.(map[string]any); ok {
+			if filename, ok := data["filename"].(string); ok {
+				fmt.Printf("  ✅ Added to %s/blacklist.d/%s\n", configDir, filename)
+			}
+		}
+	}
 
 	// v1.33.0: Human-friendly timing with set type (P0-10)
 	durationStr := formatBanDuration(duration)
@@ -340,7 +364,7 @@ waitLoop:
 	// Step 7: Record analytics and central ban log
 	// ════════════════════════════════════════════════════════════
 	fmt.Println("Step 7: Recording analytics...")
-	country, city := lookupCountryAndCity(normalizedIP)
+	country, city := banGeoLookup(normalizedIP)
 
 	// Record to analytics (JSON files for dashboard)
 	if st := analytics.StateOrNil(); st != nil {
