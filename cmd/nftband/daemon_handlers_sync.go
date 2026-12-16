@@ -958,6 +958,14 @@ func (d *Daemon) handleLoadCIDRsRequest(params map[string]any) SocketResponse {
 
 	// Memory safety check for direct CIDRs
 	totalCIDRs := len(ipv4CIDRs) + len(ipv6CIDRs)
+	// v1.241 row 1006 (b): the feed limit applies to a caller-supplied blacklist list too
+	// (nftban-core feeds load sends one; before, only the daemon's own feed load was capped).
+	if setType != "whitelist" {
+		if lim := feeds.EffectiveFeedLimit(); totalCIDRs > lim.Limit {
+			return SocketResponse{Success: false, Error: strings.Join(feeds.RefusalLines(feeds.ReasonFeedsRefusedOversize, feeds.Thousands(totalCIDRs), lim, "", ""), "; "),
+				Data: map[string]any{ipc.KeyEffect: string(ipc.EffectRefused), "partial_reasons": []string{feeds.ReasonFeedsRefusedOversize}}}
+		}
+	}
 	estimatedBytes := int64(totalCIDRs) * bytesPerCIDREstimate
 	if !safety.CanAllocate(estimatedBytes) {
 		mem := safety.AvailableMem()

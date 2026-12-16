@@ -60,6 +60,11 @@ func (d *Daemon) handleAddElementRequest(params map[string]any) SocketResponse {
 			return SocketResponse{Success: false, Error: fmt.Sprintf("refused: never-ban exempt (%s) — %s not added to enforcement set %s", reason, element, set)}
 		}
 	}
+	// v1.241 row 1006 (b): the /0 whitelist refusal is enforced here, not only in the CLI.
+	if msg := guardAddElement(set, element); msg != "" {
+		log.Printf("[ADD_ELEMENT] REFUSED set=%s element=%s: %s", set, element, msg)
+		return SocketResponse{Success: false, Error: msg}
+	}
 
 	timeout := 0
 	if t, ok := params["timeout"].(float64); ok {
@@ -101,6 +106,11 @@ func (d *Daemon) handleDeleteElementRequest(params map[string]any) SocketRespons
 	if !validNFTBanSet(set) {
 		return SocketResponse{Success: false, Error: "invalid set: " + set}
 	}
+	// v1.241 row 1006 (b): SSH floor enforced by the daemon (was only cmd_port.sh).
+	if msg := guardDeleteElement(set, element); msg != "" {
+		log.Printf("[DELETE_ELEMENT] REFUSED set=%s element=%s: %s", set, element, msg)
+		return SocketResponse{Success: false, Error: msg}
+	}
 
 	err := d.backend.DeleteElement(d.ctx, nftbackend.DeleteElementRequest{
 		Table:   table,
@@ -135,6 +145,11 @@ func (d *Daemon) handleFlushSetRequest(params map[string]any) SocketResponse {
 	}
 	if !validNFTBanSet(set) {
 		return SocketResponse{Success: false, Error: "invalid set: " + set}
+	}
+	// v1.241 row 1006 (b): never flush a set that holds the SSH floor.
+	if msg := guardFlushSet(set); msg != "" {
+		log.Printf("[FLUSH_SET] REFUSED set=%s: %s", set, msg)
+		return SocketResponse{Success: false, Error: msg}
 	}
 
 	err := d.backend.FlushSet(d.ctx, nftbackend.FlushSetRequest{
