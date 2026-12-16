@@ -144,32 +144,17 @@ nftban_report_email_generate() {
     # GET REAL DATA FROM NFTABLES
     # ==========================================================================
 
-    # Count blocked IPs from nft blacklist sets (IPv4 + IPv6)
-    local blocked_ips=0 _blocked_v4=0 _blocked_v6=0
-    if timeout 10s nft list set ip nftban blacklist_ipv4 &>/dev/null; then
-        # pipefail-safe single-emit: wrap zero-match grep (rc=1) so wc emits one count,
-        # never the old "0\n0" double (grep-fail + trailing `|| echo 0`) that crashed `$(( ))`.
-        _blocked_v4=$(timeout 10s nft list set ip nftban blacklist_ipv4 2>/dev/null | { grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(/[0-9]+)?' || true; } | wc -l || true)
-        _blocked_v4=${_blocked_v4//[^0-9]/}; _blocked_v4=${_blocked_v4:-0}
-    fi
-    if timeout 10s nft list set ip6 nftban blacklist_ipv6 &>/dev/null; then
-        _blocked_v6=$(timeout 10s nft list set ip6 nftban blacklist_ipv6 2>/dev/null | grep -cE '[0-9a-f:]+/|[0-9a-f]{2,}:' || true)
-        _blocked_v6=${_blocked_v6:-0}
-    fi
-    blocked_ips=$(( _blocked_v4 + _blocked_v6 ))
-
-    # Count whitelist (IPv4 + IPv6)
-    local whitelist_count=0 _wl_v4=0 _wl_v6=0
-    if timeout 10s nft list set ip nftban whitelist_ipv4 &>/dev/null; then
-        # pipefail-safe single-emit (see blacklist_ipv4 note above).
-        _wl_v4=$(timeout 10s nft list set ip nftban whitelist_ipv4 2>/dev/null | { grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(/[0-9]+)?' || true; } | wc -l || true)
-        _wl_v4=${_wl_v4//[^0-9]/}; _wl_v4=${_wl_v4:-0}
-    fi
-    if timeout 10s nft list set ip6 nftban whitelist_ipv6 &>/dev/null; then
-        _wl_v6=$(timeout 10s nft list set ip6 nftban whitelist_ipv6 2>/dev/null | grep -cE '[0-9a-f:]+/|[0-9a-f]{2,}:' || true)
-        _wl_v6=${_wl_v6:-0}
-    fi
-    whitelist_count=$(( _wl_v4 + _wl_v6 ))
+    # v1.241 R4/R7 (COUNT-MECH-INDEPENDENT-PARSERS-DISAGREE): canonical reader, the
+    # set list `nftban status` uses. The old regex parser read the feed sets only
+    # (no blacklist_manual_*, no campaign /24), counted addresses inside an interval
+    # range twice, and made an unreadable set 0. These are set entries; a count that
+    # could not be read renders as "unavailable", never 0.
+    local blocked_ips whitelist_count _b4 _b6
+    _b4=$(nftban_nft_ban_entries ipv4); _b6=$(nftban_nft_ban_entries ipv6)
+    blocked_ips=$(nftban_count_sum "${_b4##* }" "${_b6##* }")
+    whitelist_count=$(nftban_count_sum "$(nftban_nft_count_set ip nftban whitelist_ipv4)" "$(nftban_nft_count_set ip6 nftban whitelist_ipv6)")
+    nftban_count_is_known "$blocked_ips" || blocked_ips="unavailable"
+    nftban_count_is_known "$whitelist_count" || whitelist_count="unavailable"
 
     # ==========================================================================
     # GET THREAT FEEDS STATUS
