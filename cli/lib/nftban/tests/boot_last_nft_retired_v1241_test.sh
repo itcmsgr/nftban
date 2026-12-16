@@ -19,7 +19,7 @@
 # meta:inventory.network=""
 # meta:inventory.privileges=""
 # meta:ta.id="boot_last_nft_retired_v1241_test"
-# meta:ta.owner="boot"
+# meta:ta.owner="firewall"
 # meta:ta.module="boot"
 # meta:ta.execution_class="CI_HERMETIC_SHELL"
 # meta:ta.gate="ci-bash"
