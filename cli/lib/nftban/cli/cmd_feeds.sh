@@ -1562,7 +1562,7 @@ nftban_feeds_stats() {
     echo ""
     echo "  Total Feeds:    $total_feeds"
     echo "  Enabled Feeds:  $enabled_count"
-    echo "  Total IPs:      $total_ips"
+    echo "  Total entries:  $total_ips (a prefix counts once)"
     echo ""
 }
 

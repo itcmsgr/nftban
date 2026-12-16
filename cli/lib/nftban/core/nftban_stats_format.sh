@@ -239,8 +239,9 @@ nftban_stats_generate_dashboard() {
     # ─────────────────────────────────────────────────────────────────────
     echo "FIREWALL (CURRENT)"
     echo "───────────────────────────────────────────────────────────"
-    printf "  %-20s %s\n" "Blocked IPs (live).." "$total_black"
-    printf "  %-20s %s\n" "Whitelisted........." "$whitelist_count"
+    # v1.241 CI-A008: the values are kernel set entries (a prefix or range counts once).
+    printf "  %-20s %s\n" "Ban entries (live).." "$total_black"
+    printf "  %-20s %s\n" "Whitelist entries..." "$whitelist_count"
     echo ""
 
     # ─────────────────────────────────────────────────────────────────────
@@ -351,7 +352,7 @@ nftban_stats_generate_dashboard() {
     local total_ipv6=$(( ${black_v6:-0} ))
     local grand_total=$((total_ipv4 + total_ipv6))
     echo "  ─────────────────────────────────────"
-    echo "  TOTAL (live kernel set elements; = Blocked IPs (live)):"
+    echo "  TOTAL (live kernel set elements; = Ban entries (live)):"
     printf "      %-16s %'d\n" "IPv4............" "$total_ipv4"
     printf "      %-16s %'d\n" "IPv6............" "$total_ipv6"
     printf "      %-16s %'d\n" "TOTAL..........." "$grand_total"
@@ -419,7 +420,7 @@ nftban_stats_generate_dashboard() {
             echo ""
             echo "  Summary: No new attacks detected this period."
             if [[ $total_black -gt 0 ]]; then
-                echo "           Protection active: $total_black IPs blocked in firewall."
+                echo "           Protection active: $total_black ban entries in the firewall."
             fi
         fi
     fi

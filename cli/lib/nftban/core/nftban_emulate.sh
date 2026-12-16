@@ -583,28 +583,37 @@ nftban_emulate_packet() {
         fi
     fi
 
-    # v1.39.0: GeoIP + geoban context lookup
-    local geo_country="unknown" geo_city="unknown" geo_banned="false"
-    if declare -f nftban_geoip_lookup_fast &>/dev/null; then
-        local geo_json
-        geo_json=$(nftban_geoip_lookup_fast "$ip" 2>/dev/null) || true
-        if [[ -n "$geo_json" ]] && command -v jq &>/dev/null; then
-            geo_country=$(echo "$geo_json" | jq -r '.country // "unknown"' 2>/dev/null) || geo_country="unknown"
-            geo_city=$(echo "$geo_json" | jq -r '.city // "unknown"' 2>/dev/null) || geo_city="unknown"
-        fi
-    elif command -v nftban-core &>/dev/null; then
-        local geo_result
-        geo_result=$(nftban-core geoip lookup "$ip" 2>/dev/null) || true
-        if [[ -n "$geo_result" ]]; then
-            geo_country="${geo_result%%/*}"
-            geo_city="${geo_result#*/}"
+    # v1.39.0: GeoIP + geoban context lookup.
+    # v1.241 P2 (BUG-EMULATE-GEO-ALWAYS-UNKNOWN-LOOKUP-NOT-LOADED-AND-FIELD-NAMES): the
+    # geo block always said "unknown (unknown)": nftban_geoip_lookup_fast is never
+    # loaded on this path, the fallback looked for `nftban-core` on PATH (it lives in
+    # ${NFTBAN_LIB_DIR}/bin), and the JSON fields read (.country/.city) are not the
+    # ones nftban-core returns (country_code/country_name; the country DB has no
+    # city). The geoban file check also used a lower-case code while the writer
+    # creates 50-ban-<CC>.conf in upper case. Now: the installed binary by absolute
+    # path, its real field names, and three distinct outcomes:
+    #   lookup=ok               country code + name from the database
+    #   lookup=not_in_database  the database answered "Unknown" (reserved, private
+    #                           or unlisted address): country "none"
+    #   lookup=unavailable      binary missing, timeout or unparseable answer:
+    #                           country "unknown" (the only UNKNOWN case)
+    local geo_country="unknown" geo_country_name="" geo_city="" geo_banned="false" geo_lookup="unavailable"
+    local _core="${NFTBAN_CORE_BIN:-${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core}"
+    if [[ -x "$_core" ]] && command -v jq &>/dev/null; then
+        local geo_json _cc _cn
+        geo_json=$(timeout 5 "$_core" geoip lookup "$ip" --json 2>/dev/null) || geo_json=""
+        _cc=$(jq -r '.country_code // empty' <<< "$geo_json" 2>/dev/null) || _cc=""
+        _cn=$(jq -r '.country_name // empty' <<< "$geo_json" 2>/dev/null) || _cn=""
+        if [[ "$_cc" =~ ^[A-Za-z]{2}$ ]]; then
+            geo_country="${_cc^^}"; geo_country_name="$_cn"; geo_lookup="ok"
+        elif [[ "$_cc" == "Unknown" ]]; then
+            geo_country="none"; geo_lookup="not_in_database"
         fi
     fi
 
-    # Check if country is geo-banned
+    # Check if country is geo-banned (writer: 50-ban-<CC>.conf, upper case)
     local geoban_dir="${NFTBAN_CONFIG_DIR:-/etc/nftban}/geoban.d"
-    local country_lower="${geo_country,,}"
-    if [[ -f "${geoban_dir}/50-ban-${country_lower}.conf" ]]; then
+    if [[ "$geo_lookup" == "ok" && -f "${geoban_dir}/50-ban-${geo_country}.conf" ]]; then
         geo_banned="true"
     fi
 
@@ -635,7 +644,9 @@ nftban_emulate_packet() {
     },
     "geo": {
       "country": "${geo_country}",
+      "country_name": "${geo_country_name}",
       "city": "${geo_city}",
+      "lookup": "${geo_lookup}",
       "geo_banned": ${geo_banned}
     },
     "explanation": "$explanation"
@@ -651,7 +662,7 @@ nftban_emulate_format_text() {
 
     # Parse JSON (using jq if available, or basic parsing)
     local ip decision module source list_type matching_cidr chain handle explanation
-    local geo_country="unknown" geo_city="unknown" geo_banned="false"
+    local geo_country="unknown" geo_city="" geo_banned="false" geo_country_name="" geo_lookup=""
 
     if command -v jq &>/dev/null; then
         ip=$(echo "$json" | jq -r '.query.ip')
@@ -664,7 +675,9 @@ nftban_emulate_format_text() {
         handle=$(echo "$json" | jq -r '.result.nftables.rule_handle')
         explanation=$(echo "$json" | jq -r '.result.explanation')
         geo_country=$(echo "$json" | jq -r '.result.geo.country // "unknown"')
-        geo_city=$(echo "$json" | jq -r '.result.geo.city // "unknown"')
+        geo_city=$(echo "$json" | jq -r '.result.geo.city // ""')
+        geo_country_name=$(echo "$json" | jq -r '.result.geo.country_name // ""')
+        geo_lookup=$(echo "$json" | jq -r '.result.geo.lookup // ""')
         geo_banned=$(echo "$json" | jq -r '.result.geo.geo_banned // false')
     else
         # Basic parsing without jq
@@ -701,6 +714,15 @@ nftban_emulate_format_text() {
         RED="" GREEN="" YELLOW="" CYAN="" NC="" BOLD=""
     fi
 
+    # v1.241 P2: say what the lookup established. UNKNOWN only when it could not run.
+    local geo_line
+    case "$geo_lookup" in
+        ok)              geo_line="${geo_country}${geo_country_name:+ (${geo_country_name})}" ;;
+        not_in_database) geo_line="none (address not in the GeoIP database: reserved, private or unlisted)" ;;
+        unavailable)     geo_line="UNKNOWN (GeoIP lookup unavailable: nftban geoip status)" ;;
+        *)               geo_line="${geo_country}${geo_city:+ (${geo_city})}" ;;
+    esac
+
     local result_icon result_text result_color
     if [[ "$decision" == "block" ]]; then
         result_icon="❌"
@@ -723,7 +745,7 @@ ${BOLD}RESULT:${NC}  ${result_color}${result_icon} ${result_text}${NC}
 
 ${BOLD}GEO${NC}
 ────────────────────────────────────────────────────────────
-  Country............ ${geo_country}${geo_city:+ (${geo_city})}
+  Country............ ${geo_line}
   Geo-banned......... $(if [[ "$geo_banned" == "true" ]]; then echo "${RED}YES${NC}"; else echo "${GREEN}no${NC}"; fi)
 
 ${BOLD}REASON${NC}

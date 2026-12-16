@@ -367,7 +367,8 @@ nftban_cmd_list() {
         fi
 
         echo "📊 Summary:"
-        echo "   Total IPs: ${#all_ips[*]}"
+        # v1.241 CI-A008: these are set entries; a prefix or range counts once.
+        echo "   Entries: ${#all_ips[*]} (a prefix or range counts once)"
         if [[ "$list_type" == "all" ]]; then
             echo "   ├── Banned:     $banned_count"
             echo "   └── Whitelisted: $whitelist_count"
