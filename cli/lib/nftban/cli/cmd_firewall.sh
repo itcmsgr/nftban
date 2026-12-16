@@ -4233,6 +4233,14 @@ _firewall_rebuild_serialized() {
     _REBUILD_SNAPSHOT_DIR=""
     _firewall_rebuild_core "$@"
     local _rebuild_rc=$?
+    # v1.241 row 1281: no attempt leaves its convergence transaction open. A failed attempt that
+    # returned without aborting made the next attempt in this shell (the immediate retry) refuse
+    # with "a transaction is already open" (exit 7). Abort = only the uncommitted target
+    # artifacts are removed; the committed generation is untouched.
+    if [[ -n "${NFTBAN_PLAN_TARGET_GENERATION:-}" ]] && declare -f nftban_plan_txn_abort >/dev/null 2>&1; then
+        echo "  rebuild: attempt ended (exit $_rebuild_rc) with convergence transaction ${NFTBAN_PLAN_TARGET_GENERATION} open: aborted" >&2
+        nftban_plan_txn_abort || true
+    fi
 
     # v1.229.3 0B — TERMINAL TRANSITION.
     #
@@ -5030,7 +5038,12 @@ _firewall_rebuild_core() {
     local post_state post_status post_chains
     # v1.229.12 P12-A01: capture the STRUCTURED observation from THE SAME validator call
     # that produces the legacy scalar. One observation, two representations.
-    local _post_vjson; _post_vjson=$(mktemp "${TMPDIR:-/tmp}/nftban-postval.XXXXXX" 2>/dev/null || echo "")
+    # v1.241 row 1281: the evidence file lives in the runtime dir first. A rebuild started by a
+    # unit runs in nftband_t, which may not create files in /tmp (Rocky 9 Enforcing: avc denied
+    # { create } comm="mktemp" name="nftban-postval.*" tcontext=tmp_t). The empty path made the
+    # verdict VALIDATOR_SCHEMA_UNUSABLE -> REGRESSION -> rollback of a good rebuild.
+    local _post_vjson; _post_vjson=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/nftban-postval.XXXXXX" 2>/dev/null \
+        || mktemp "${TMPDIR:-/tmp}/nftban-postval.XXXXXX" 2>/dev/null || echo "")
     _REBUILD_VALIDATOR_JSON_SINK="$_post_vjson"
     post_state=$(_rebuild_get_validator_state)
     _REBUILD_VALIDATOR_JSON_SINK=""
@@ -5142,6 +5155,9 @@ _firewall_rebuild_core() {
                     _rebuild_marker_write "$FC_POSTVALIDATION_REGRESSION" "$OR_FAILED_DEGRADED" "$snapshot_dir" "$_restored_status"
                 fi
             fi
+            # v1.241 row 1281: the staged generation is discarded (as on the DEFERRED branch);
+            # returning with the transaction open made the retry fail "already open" (exit 7).
+            declare -f nftban_plan_txn_abort >/dev/null 2>&1 && nftban_plan_txn_abort || true
             # FINAL RECORD — rollback ACTUALLY succeeded before this point.
             _rebuild_emit_result "$RD_REGRESSION" "$_disposition_reasons" "true" "false" "FAILURE_RECOVERY"
             return 2  # FAILED (rolled back)
@@ -5161,6 +5177,7 @@ _firewall_rebuild_core() {
             fi
             # ⛔ THE CLASSIFICATION WAS REGRESSION, BUT THE ROLLBACK FAILED — so the FINAL
             # disposition is FATAL. The record reports the resulting state, not the intent.
+            declare -f nftban_plan_txn_abort >/dev/null 2>&1 && nftban_plan_txn_abort || true   # v1.241 row 1281
             _rebuild_emit_result "$RD_FATAL" "ROLLBACK_FAILED" "true" "false" "NONE"
             return 3  # FATAL (rollback failed)
         fi

@@ -106,7 +106,7 @@ max_retries=$(jq -r '.max_retries // 3' "$MARKER_PATH" 2>/dev/null || echo "3")
 exhausted=$(jq -r '.exhausted // false' "$MARKER_PATH" 2>/dev/null || echo "false")
 deferred_pending=$(jq -r '.deferred_retry_pending // false' "$MARKER_PATH" 2>/dev/null || echo "false")
 
-log_info "Recovery marker found: class=$failure_class, retries=$retry_count/$max_retries, exhausted=$exhausted, deferred=$deferred_pending, trigger=${TRIGGER_UNIT:-manual}"
+log_info "Recovery marker found: class=$failure_class, retries=$retry_count/$max_retries, exhausted=$exhausted, deferred=$deferred_pending"
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Step 3: Check if we should proceed
@@ -124,16 +124,19 @@ if [[ "$deferred_pending" != "true" ]]; then
     exit 0
 fi
 
-# v1.241 (owner Option 2): the path unit is the default-on trigger for the two infrastructure
-# classes only. Every other class keeps its previous trigger: the opt-in boot timer or an
-# operator rebuild (systemd >= 247 names the triggering unit in TRIGGER_UNIT).
-if [[ "${TRIGGER_UNIT:-}" == "nftban-rebuild-recovery.path" ]]; then
-    case "$failure_class" in
-        BOOT_LOAD_FAILED|SYNC_INFRA_MISSING) : ;;
-        *) log_info "Marker class $failure_class is not acted on by the path trigger (opt-in boot timer or 'nftban firewall rebuild')"
-           exit 0 ;;
-    esac
-fi
+# v1.241 (owner Option 2): the default-on recovery (nftban-rebuild-recovery.path) acts on the two
+# infrastructure classes. Every other class keeps its previous policy: acted on only when the
+# operator opted in to the deferred-retry timer (it is not enabled by the installer). Decided by
+# the CLASS IN THE MARKER, never by which unit triggered the run: systemd 252 kept TRIGGER_UNIT
+# from an earlier path activation for a later manual start (EL9, 2026-12-15).
+case "$failure_class" in
+    BOOT_LOAD_FAILED|SYNC_INFRA_MISSING) : ;;
+    *)
+        if ! systemctl is-enabled --quiet nftban-rebuild-recovery.timer 2>/dev/null; then
+            log_info "Marker class $failure_class: deferred retry not opted in (nftban-rebuild-recovery.timer disabled) — left for 'nftban firewall rebuild'"
+            exit 0
+        fi ;;
+esac
 
 # Non-retryable failure classes (INV-RR-005)
 case "$failure_class" in
@@ -182,7 +185,7 @@ _rr_marker_set() {  # jq filter: atomic rewrite of the marker
 # down, emergency, unknown), or "unreadable".
 validator_status() {
     local out
-    out="$("$NFTBAN_VALIDATE" --json 2>/dev/null)" || true
+    out="$("$NFTBAN_VALIDATE" --json 2>/dev/null 8>&-)" || true
     out="$(jq -r '.status // empty' <<<"$out" 2>/dev/null)" || true
     printf '%s' "${out:-unreadable}"
 }
@@ -217,7 +220,9 @@ if [[ -x "$NFTBAN_CLI" ]]; then
     # log recorded only "failed (exit N)". Capture it and log a BOUNDED excerpt.
     # rebuild_exit semantics are unchanged.
     rebuild_output=""
-    rebuild_output="$("$NFTBAN_CLI" firewall rebuild --quiet 2>&1)" || rebuild_exit=$?
+    # 8>&-: the run lock stays with this process; children (nft runs as iptables_t) must not
+    # inherit it (Rocky 9 Enforcing: avc denied { append } comm="nft" path=".../rebuild-recovery.lock").
+    rebuild_output="$("$NFTBAN_CLI" firewall rebuild --quiet 2>&1 8>&-)" || rebuild_exit=$?
     if [[ $rebuild_exit -ne 0 && -n "$rebuild_output" ]]; then
         log_warn "Rebuild reported the following (last 5 line(s)):"
         while IFS= read -r _rr_line; do
