@@ -83,9 +83,11 @@ _nftban_fwd_route_check() {
     if [[ "$in" == any && "$out" == any ]]; then
         echo "refused: in-interface and out-interface are both any (that would make this host an open router; name at least one interface)"; return 1
     fi
-    if [[ "$in" != any && "$in" == "$out" ]]; then
-        echo "refused: in-interface and out-interface are the same ($in): traffic inside one network is the application's own topology, NFTBan does not filter it"; return 1
-    fi
+    # v1.241 row 1288 (owner Option A, 2026-12-16): in = out is a same-bridge row. With
+    # br_netfilter (Docker loads it) traffic between ports of one bridge passes the forward hook
+    # with iif = oif = the bridge, and the policy drop drops it unless a row allows it. Writing
+    # such a row needs a verified Linux bridge (_nftban_fwd_same_if_problem, at allow and render);
+    # the record itself is valid.
     if [[ "$in" == any && "$src" != any ]]; then
         echo "refused: a source address needs a named in-interface (a source is trusted only on an interface with the anti-spoof check)"; return 1
     fi
@@ -175,6 +177,18 @@ nftban_forward_route_tag() {
 
 # Route rows per family (20_ FINAL §3.1 cap).
 NFTBAN_FWD_ROUTE_CAP=256
+
+# _nftban_fwd_same_if_problem <if> <uplinks...> : a same-interface route row (in = out) is
+# only for a Linux bridge (row 1288). Prints the reason and rc 0 when the interface exists and
+# is not a bridge, or is a declared uplink; rc 1 when there is no problem. An absent interface
+# (Compose down) is no problem: the rule matches by name and matches nothing. The allow path
+# additionally requires the bridge to exist (verified when the admin writes the row).
+_nftban_fwd_same_if_problem() {
+    local ifn="$1" net="${NFTBAN_SYS_CLASS_NET:-/sys/class/net}"; shift
+    if _nftban_fwd_member "$ifn" "$@"; then echo "$ifn is a declared uplink (a same-interface row is only for a bridge)"; return 0; fi
+    if [[ -e "$net/$ifn" && ! -d "$net/$ifn/bridge" ]]; then echo "$ifn is not a Linux bridge (a same-interface row is only for a bridge)"; return 0; fi
+    return 1
+}
 
 # nftban_forward_valid_record <line> : 0 valid, 1 invalid (reason on stdout)
 nftban_forward_valid_record() {
@@ -298,6 +312,9 @@ _nftban_fwd_route_store_problem() {
         fi
         if [[ "${f[4]}" == host ]] && _nftban_fwd_member "${f[2]}" "${ups[@]}"; then
             echo "$store:$n: host row on the uplink ${f[2]} (refused: a host-wide input change)"; return 0
+        fi
+        if [[ "${f[2]}" == "${f[4]}" ]] && why=$(_nftban_fwd_same_if_problem "${f[2]}" "${ups[@]}"); then
+            echo "$store:$n: same-interface row refused: $why"; return 0
         fi
         if [[ "${f[1]}" == 4 ]]; then c4=$((c4 + 1)); else c6=$((c6 + 1)); fi
     done < "$store"
@@ -524,6 +541,35 @@ nftban_forward_bypass_scan() {
             print "CRITICAL\t" t ": `" v " to` sends packets out without the IP forward hook: " clean($0); next }
         /(^|[[:space:]])ip6? saddr set / {
             print "WARN\t" t ": rewrites source addresses before NFTBan checks them: " clean($0) }'
+}
+
+# _nftban_fwd_same_bridge_check <records> : row 1288. Read-only, one line per bridge with at
+# least two ports. With br_netfilter (bridge-nf-call-ip[6]tables=1) traffic between ports of
+# one bridge passes the forward hook and the policy drop drops it unless a same-bridge accept
+# row exists; without br_netfilter it never reaches NFTBan's hooks (no enforcement claimed).
+# Discovery never writes a row: the line names the command the admin may run.
+_nftban_fwd_same_bridge_check() {
+    local recs="$1" net="${NFTBAN_SYS_CLASS_NET:-/sys/class/net}" pb="${NFTBAN_PROC_BRIDGE:-/proc/sys/net/bridge}"
+    local d b n fam call v rows
+    for d in "$net"/*/bridge; do
+        [[ -d "$d" ]] || continue
+        b="${d%/bridge}"; b="${b##*/}"
+        n=$(find "$net/$b/brif" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l)
+        (( n >= 2 )) || continue
+        if [[ ! -r "$pb/bridge-nf-call-iptables" ]]; then
+            echo "  $b: $n ports; br_netfilter not loaded: traffic between them does not pass NFTBan's forward hook (not filtered by NFTBan)"
+            continue
+        fi
+        for fam in 4 6; do
+            call="$pb/bridge-nf-call-iptables"; [[ $fam == 6 ]] && call="$pb/bridge-nf-call-ip6tables"
+            v=$(cat "$call" 2>/dev/null || echo "?")
+            if [[ "$v" == 0 ]]; then echo "  $b IPv$fam: $n ports; bridge-nf-call=0: traffic between them does not pass NFTBan's forward hook"; continue; fi
+            if [[ "$v" != 1 ]]; then echo "  $b IPv$fam: $n ports; UNKNOWN (bridge-nf-call unreadable)"; continue; fi
+            rows=$(printf '%s\n' "$recs" | awk -F'|' -v f="$fam" -v b="$b" '$1=="route" && $2==f && $3==b && $5==b && $9=="accept"' | wc -l)
+            if (( rows > 0 )); then echo "  $b IPv$fam: $n ports; same-bridge accept rows: $rows (other traffic between them is dropped)"
+            else echo "  $b IPv$fam: $n ports; traffic between them is DROPPED by the forward policy (no same-bridge row). To allow: nftban firewall forward allow route --family $fam --in $b --out $b --proto any --action accept"; fi
+        done
+    done
 }
 
 # nftban_forward_boundary_facts : one "LEVEL<TAB>text" line per kernel fact about traffic
@@ -987,7 +1033,8 @@ Usage: nftban firewall forward <command>
                                  v1.241: one generic row (in-interface + source -> out-interface +
                                  destination -> protocol -> ports -> action). PORTS: N, N-M or a
                                  list of up to 16. Refused: --in any with --out any; the same
-                                 interface on both sides (inside one network); --from with --in any;
+                                 interface on both sides unless it is a Linux bridge (traffic between
+                                 containers of one network, row 1288); --from with --in any;
                                  --to with --out host; ports without tcp/udp; more than 256 rows
                                  per family. A rebuild applies the rows: drop rows before accept
                                  rows, both before the egress/publish allows (an explicit drop
@@ -1129,8 +1176,17 @@ nftban_forward_allow_remove() {
     fi
     if [[ "$verb" == allow ]]; then
         if [[ "$kind" == route ]]; then
-            local why
+            local why _rk=()
             why=$(nftban_forward_valid_record "$key") || { echo "nftban: $why" >&2; return 1; }
+            IFS='|' read -r -a _rk <<<"$key"
+            if [[ "${_rk[2]}" == "${_rk[4]}" ]]; then
+                local _sups=() _sl
+                while IFS= read -r _sl; do [[ "$_sl" == uplink\|* ]] && { _sl="${_sl#uplink|}"; _sups+=("${_sl%%|*}"); }; done \
+                    <<<"$(nftban_forward_records 2>/dev/null || true)"
+                if why=$(_nftban_fwd_same_if_problem "${_rk[2]}" "${_sups[@]}"); then echo "nftban: refused: $why" >&2; return 1; fi
+                [[ -d "${NFTBAN_SYS_CLASS_NET:-/sys/class/net}/${_rk[2]}/bridge" ]] || {
+                    echo "nftban: refused: ${_rk[2]} is not a Linux bridge on this host now (a same-interface row is written only for an existing bridge)" >&2; return 1; }
+            fi
         fi
         # v1.241 S4 (32_ C-5): no host row or host zone on a declared uplink, and no uplink that
         # already has one (either way a host-wide input change; the render refuses it too).
@@ -1380,6 +1436,12 @@ nftban_forward_status() {
     out=$(_nftban_fwd_route_subnet_check "$recs")
     if [[ -n "$out" ]]; then
         echo "Route row sources checked against live interface addresses (read-only; nothing is changed):"
+        printf '%s\n' "$out"
+        echo ""
+    fi
+    out=$(_nftban_fwd_same_bridge_check "$recs")
+    if [[ -n "$out" ]]; then
+        echo "Traffic between containers on one bridge (row 1288; read-only, nothing is written):"
         printf '%s\n' "$out"
         echo ""
     fi

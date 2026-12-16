@@ -143,7 +143,7 @@ s4=$(setblk "$SB/r2.nft" ip fwd_antispoof_ifaces); s6=$(setblk "$SB/r2.nft" ip6 
 ! grep -q 'zz-comment-marker' "$SB/r2.nft" && [[ $rc -eq 0 ]] && ok "R7 the row comment never reaches nft" || no "R7 comment copied into nft"
 
 # --- R8 invalid lines --------------------------------------------------------------
-printf '%s\n' 'egress|docker0|t|d' 'route|4|br-app0|any|wan0|any|tcp|80|drop|t|d' 'route|4|br-app0|any|br-app0|any|tcp|80|drop|t|d' > "$STORE"
+printf '%s\n' 'egress|docker0|t|d' 'route|4|br-app0|any|wan0|any|tcp|80|drop|t|d' 'route|4|br-app0|any|wan0|any|tcp|0|drop|t|d' > "$STORE"
 rm -f "$SB/r8.nft"; rc=0; render "$SB/r8.nft" 2>"$SB/r8.err" || rc=$?
 r8a=0; [[ $rc -ne 0 ]] && grep -q 'invalid route row' "$SB/r8.err" && grep -q 'render refused' "$SB/r8.err" && [[ ! -s "$SB/r8.nft" ]] && r8a=1
 printf '%s\n' 'egress|docker0|t|d' 'nonsense|x' 'route|4|br-app0|any|wan0|any|tcp|80|drop|t|d' > "$STORE"

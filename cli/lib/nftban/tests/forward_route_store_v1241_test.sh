@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-14"
-# meta:description="v1.241 unified forwarding S1 (owner GO 2026-12-14): the route row route|<4|6>|<in-if|any>|<src>|<out-if|host|any>|<dst>|<tcp|udp|icmp|any>|<ports|any>|<accept|drop>|<comment>|<date> in /etc/nftban/forward.d/forward.conf. Store and CLI (S2 projects the forward rows: forward_route_render_v1241_test). Sources the REAL lib/nftban_forward.sh + lib/validation.sh + lib/nftban_immutable_owned.sh in a child bash; the store lives in a temp dir; `id -u` is stubbed to 0. Arms: V valid shapes accepted; F field errors refused (route and hostzone); R1-R5 each refusal rule with its reason and the store unchanged, R6 the 256-per-family cap (the other family still accepted); U0 the 5th egress field accepted by _nfw_store_valid; K1-K6 key/duplicate rules (same tuple+action = already present, other action = refused, canonical ports, comment not in the key, remove by key whatever the action, remove of an absent key rc 4); L legacy rows untouched by route add/remove; N (v1.241 S4) a host accept row without a host zone is not projected (render identical without it), a host drop row is; Z1-Z5 (S4 CLI) allow hostzone without --confirm previews the uncovered host listeners from a stub ss and writes nothing, ss failure -> listeners UNKNOWN, Z6 the preview uses the shared reader nftban_port_gather_listeners (no ss of its own), Z7 that reader reports STATE=unreadable when no source runs and keeps sockets without process info, --confirm writes the record, refusals (zone or host row on an uplink, an uplink that has a zone, --in any --out host) leave the store unchanged, remove hostzone; O list/CLI text: a forward row is applied at rebuild; U _nfw_store_valid accepts route rows and refuses a malformed one; C v1.240.0 reader compatibility: a frozen copy of the v1.240.0 reader skips route rows with a stderr line and rc 0 and returns the legacy rows (when the v1.240.0 tag is reachable the frozen copy is checked byte-equal to it), and the v1.240.0 _nfw_store_valid refuses them (known downgrade limit: only `forward migrate` / an approved upgrade migration STOPs). With FWD_REF_ROOT=<older tree> the route arms must FAIL there (negative control). In-memory, documentation addresses only, no nft, no traffic/firewall change."
+# meta:description="v1.241 unified forwarding S1 (owner GO 2026-12-14): the route row route|<4|6>|<in-if|any>|<src>|<out-if|host|any>|<dst>|<tcp|udp|icmp|any>|<ports|any>|<accept|drop>|<comment>|<date> in /etc/nftban/forward.d/forward.conf. Store and CLI (S2 projects the forward rows: forward_route_render_v1241_test). Sources the REAL lib/nftban_forward.sh + lib/validation.sh + lib/nftban_immutable_owned.sh in a child bash; the store lives in a temp dir; `id -u` is stubbed to 0. Arms: V valid shapes accepted; F field errors refused (route and hostzone); R1-R5 each refusal rule with its reason and the store unchanged (R2/R2b/R2c, row 1288: in = out refused on a non-bridge, an absent interface and a declared uplink), SB1-SB7 (row 1288, owner Option A): same-bridge rows on a verified bridge (fake /sys/class/net) are stored with all route semantics, rendered iif = oif, a hand-edited one on a non-bridge or uplink refuses the render while an absent bridge does not, the read-only status names the DROPPED bridge and the command (IPv4 call=1), reports call=0 and an unloaded br_netfilter as not passing NFTBan hooks, and counts a stored row, R6 the 256-per-family cap (the other family still accepted); U0 the 5th egress field accepted by _nfw_store_valid; K1-K6 key/duplicate rules (same tuple+action = already present, other action = refused, canonical ports, comment not in the key, remove by key whatever the action, remove of an absent key rc 4); L legacy rows untouched by route add/remove; N (v1.241 S4) a host accept row without a host zone is not projected (render identical without it), a host drop row is; Z1-Z5 (S4 CLI) allow hostzone without --confirm previews the uncovered host listeners from a stub ss and writes nothing, ss failure -> listeners UNKNOWN, Z6 the preview uses the shared reader nftban_port_gather_listeners (no ss of its own), Z7 that reader reports STATE=unreadable when no source runs and keeps sockets without process info, --confirm writes the record, refusals (zone or host row on an uplink, an uplink that has a zone, --in any --out host) leave the store unchanged, remove hostzone; O list/CLI text: a forward row is applied at rebuild; U _nfw_store_valid accepts route rows and refuses a malformed one; C v1.240.0 reader compatibility: a frozen copy of the v1.240.0 reader skips route rows with a stderr line and rc 0 and returns the legacy rows (when the v1.240.0 tag is reachable the frozen copy is checked byte-equal to it), and the v1.240.0 _nfw_store_valid refuses them (known downgrade limit: only `forward migrate` / an approved upgrade migration STOPs). With FWD_REF_ROOT=<older tree> the route arms must FAIL there (negative control). In-memory, documentation addresses only, no nft, no traffic/firewall change."
 # meta:input="cli/lib/nftban/lib/nftban_forward.sh, cli/lib/nftban/lib/nftban_immutable_owned.sh, cli/lib/nftban/lib/validation.sh, cli/lib/nftban/cli/cmd_firewall.sh, install/nftables/nftables.conf.tpl"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,mktemp,grep,sed,awk,sort,paste,cmp,git"
@@ -47,11 +47,17 @@ cat > "$SB/bin/id" <<'EOF'
 exec /usr/bin/id "$@"
 EOF
 chmod +x "$SB/bin/id"
+# Fake /sys/class/net (row 1288): br-app0 is a bridge with 3 ports, br-one a bridge with 1 port,
+# eth9 a plain interface, eth0 (a declared uplink in LEGACY) shaped like a bridge.
+mkdir -p "$SB/sys/br-app0/bridge" "$SB/sys/br-app0/brif/veth1" "$SB/sys/br-app0/brif/veth2" "$SB/sys/br-app0/brif/veth3" \
+         "$SB/sys/br-one/bridge" "$SB/sys/br-one/brif/veth9" "$SB/sys/eth9" "$SB/sys/eth0/bridge" "$SB/procbr"
+printf '1\n' > "$SB/procbr/bridge-nf-call-iptables"; printf '0\n' > "$SB/procbr/bridge-nf-call-ip6tables"
 
 # lib <root> <etc dir> <shell code> : run code with the root's forward lib sourced.
 lib() {
     local root="$1" etc="$2"; shift 2
     env -i PATH="$SB/bin:/usr/bin:/bin" HOME="$SB" LANG=C NFTBAN_CONFIG_DIR="$etc" NFTBAN_LIB_DIR="$root/cli/lib/nftban" \
+        NFTBAN_SYS_CLASS_NET="$SB/sys" NFTBAN_PROC_BRIDGE="$SB/procbr" \
         bash -c 'source "$NFTBAN_LIB_DIR/lib/nftban_forward.sh"; eval "$1"' _ "$*"
 }
 newetc() { local d="$SB/etc.$1"; mkdir -p "$d/forward.d"; printf '%s' "$d"; }
@@ -81,7 +87,9 @@ route_suite() {
     # R — the refusal rules: reason text, rc 1, store unchanged
     local -a cases=(
         "R1 in any + out any|--family 4 --in any --out any --proto tcp --port 22 --action accept|open router"
-        "R2 same interface both sides|--family 4 --in br-app0 --out br-app0 --proto tcp --port 5432 --action accept|inside one network"
+        "R2 same interface, not a bridge|--family 4 --in eth9 --out eth9 --proto tcp --port 5432 --action accept|eth9 is not a Linux bridge"
+        "R2b same interface, absent now|--family 4 --in br-gone --out br-gone --proto tcp --port 5432 --action accept|not a Linux bridge on this host now"
+        "R2c same interface, declared uplink|--family 4 --in eth0 --out eth0 --proto any --action accept|declared uplink"
         "R3 source with in any|--family 4 --in any --from 192.0.2.7 --out br-app0 --proto tcp --port 22 --action accept|needs a named in-interface"
         "R4 out host with a destination|--family 4 --in br-app0 --out host --to 192.0.2.1 --proto udp --port 53 --action accept|destination must be any"
         "R5 ports with icmp|--family 4 --in br-app0 --out wan0 --proto icmp --port 8 --action accept|ports need protocol tcp or udp"
@@ -95,6 +103,44 @@ route_suite() {
         if [[ $rc -eq 1 && "$out" == *"$why"* && "$(cat "$(store "$e")")" == "$before" ]]; then ok "$name refused ($why), store unchanged"
         else no "$name" "rc=$rc out=$out"; fi
     done
+
+    # SB — row 1288 (owner Option A): a same-bridge row on a verified bridge is stored with all
+    # route semantics (scope, drop, family); the render projects iif = oif; a hand-edited
+    # same-interface row on a non-bridge or an uplink refuses the render; an absent bridge does not.
+    e=$(newetc "sb$RANDOM"); printf '%s\n' "$LEGACY" > "$(store "$e")"
+    rc=0
+    cli "$root" "$e" allow route --family 4 --in br-app0 --from 192.0.2.64/26 --out br-app0 --to 192.0.2.66 --proto tcp --port 5432 --action accept >/dev/null 2>&1 || rc=1
+    cli "$root" "$e" allow route --family 4 --in br-app0 --out br-app0 --proto tcp --port 6379 --action drop >/dev/null 2>&1 || rc=1
+    cli "$root" "$e" allow route --family 6 --in br-app0 --out br-app0 --proto any --action accept >/dev/null 2>&1 || rc=1
+    if [[ $rc -eq 0 && "$(grep -c '^route|[46]|br-app0|[^|]*|br-app0|' "$(store "$e")")" == 3 ]]; then ok "SB1 three same-bridge rows stored on a verified bridge (scoped accept, drop, IPv6 any)"
+    else no "SB1 same-bridge rows" "rc=$rc store=$(tr '\n' '|' < "$(store "$e")")"; fi
+    out=$(lib "$root" "$e" 'nftban_forward_render_elements >/dev/null 2>&1; printf "%s\n--\n%s\n--\n%s\n" "$FWD_RT_ACCEPT4" "$FWD_RT_DROP4" "$FWD_RT_ACCEPT6"' 2>&1)
+    if [[ "$out" == *'iifname "br-app0" ip saddr 192.0.2.64/26 oifname "br-app0" ip daddr 192.0.2.66 tcp dport 5432 counter accept'* \
+          && "$out" == *'iifname "br-app0" oifname "br-app0" tcp dport 6379 counter drop'* \
+          && "$out" == *'iifname "br-app0" oifname "br-app0" counter accept'* ]]; then ok "SB2 render: iif = oif rules for the scoped accept, the drop and the IPv6 row"
+    else no "SB2 render" "$out"; fi
+    local se
+    for se in 'eth9|not a Linux bridge' 'eth0|declared uplink'; do
+        e=$(newetc "sbr$RANDOM"); { printf '%s\n' "$LEGACY"; printf 'route|4|%s|any|%s|any|any|any|accept||\n' "${se%%|*}" "${se%%|*}"; } > "$(store "$e")"
+        out=$(lib "$root" "$e" '_nftban_fwd_route_store_problem' 2>&1); rc=$?
+        [[ $rc -eq 0 && "$out" == *"${se#*|}"* ]] && ok "SB3 hand-edited same-interface row on ${se%%|*} refuses the render (${se#*|})" || no "SB3 ${se%%|*}" "rc=$rc $out"
+    done
+    e=$(newetc "sba$RANDOM"); { printf '%s\n' "$LEGACY"; printf 'route|4|br-gone|any|br-gone|any|any|any|accept||\n'; } > "$(store "$e")"
+    rc=0; out=$(lib "$root" "$e" '_nftban_fwd_route_store_problem' 2>&1) || rc=$?
+    [[ $rc -eq 1 ]] && ok "SB4 a same-bridge row whose bridge is absent (Compose down) does not refuse the render" || no "SB4 absent bridge" "rc=$rc $out"
+    e=$(newetc "sbs$RANDOM"); printf '%s\n' "$LEGACY" > "$(store "$e")"
+    out=$(lib "$root" "$e" '_nftban_fwd_same_bridge_check "$(nftban_forward_records 2>/dev/null)"' 2>&1)
+    if [[ "$out" == *"br-app0 IPv4: 3 ports; traffic between them is DROPPED"*"--in br-app0 --out br-app0"* && "$out" == *"br-app0 IPv6: 3 ports; bridge-nf-call=0"* \
+          && "$out" != *br-one* && "$out" != *eth9* && "$(cat "$(store "$e")")" == "$(printf '%s\n' "$LEGACY")" ]]; then
+        ok "SB5 status: a 3-port bridge reports DROPPED + the command (IPv4, call=1), not filtered (IPv6, call=0); 1-port bridge and non-bridge silent; nothing written"
+    else no "SB5 status" "$out"; fi
+    printf 'route|4|br-app0|any|br-app0|any|any|any|accept||\n' >> "$(store "$e")"
+    out=$(lib "$root" "$e" '_nftban_fwd_same_bridge_check "$(nftban_forward_records 2>/dev/null)"' 2>&1)
+    [[ "$out" == *"br-app0 IPv4: 3 ports; same-bridge accept rows: 1"* ]] && ok "SB6 status counts the same-bridge accept row" || no "SB6" "$out"
+    rm -f "$SB/procbr/bridge-nf-call-iptables" "$SB/procbr/bridge-nf-call-ip6tables"
+    out=$(lib "$root" "$e" '_nftban_fwd_same_bridge_check ""' 2>&1)
+    [[ "$out" == *"br_netfilter not loaded"*"not filtered by NFTBan"* ]] && ok "SB7 br_netfilter unloaded: reported as not passing NFTBan's hook (no enforcement claimed)" || no "SB7" "$out"
+    printf '1\n' > "$SB/procbr/bridge-nf-call-iptables"; printf '0\n' > "$SB/procbr/bridge-nf-call-ip6tables"
 
     # F — field errors (validator, direct)
     local bad=0 r
