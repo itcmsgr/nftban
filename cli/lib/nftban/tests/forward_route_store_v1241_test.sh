@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-14"
-# meta:description="v1.241 unified forwarding S1 (owner GO 2026-12-14): the route row route|<4|6>|<in-if|any>|<src>|<out-if|host|any>|<dst>|<tcp|udp|icmp|any>|<ports|any>|<accept|drop>|<comment>|<date> in /etc/nftban/forward.d/forward.conf. Store and CLI (S2 projects the forward rows: forward_route_render_v1241_test). Sources the REAL lib/nftban_forward.sh + lib/validation.sh + lib/nftban_immutable_owned.sh in a child bash; the store lives in a temp dir; `id -u` is stubbed to 0. Arms: V valid shapes accepted; F field errors refused (route and hostzone); R1-R5 each refusal rule with its reason and the store unchanged (R2/R2b/R2c, row 1288: in = out refused on a non-bridge, an absent interface and a declared uplink), SB1-SB7 (row 1288, owner Option A): same-bridge rows on a verified bridge (fake /sys/class/net) are stored with all route semantics, rendered iif = oif, a hand-edited one on a non-bridge or uplink refuses the render while an absent bridge does not, the read-only status names the DROPPED bridge and the command (IPv4 call=1), reports call=0 and an unloaded br_netfilter as not passing NFTBan hooks, and counts a stored row, R6 the 256-per-family cap (the other family still accepted); U0 the 5th egress field accepted by _nfw_store_valid; K1-K6 key/duplicate rules (same tuple+action = already present, other action = refused, canonical ports, comment not in the key, remove by key whatever the action, remove of an absent key rc 4); L legacy rows untouched by route add/remove; N (v1.241 S4) a host accept row without a host zone is not projected (render identical without it), a host drop row is; Z1-Z5 (S4 CLI) allow hostzone without --confirm previews the uncovered host listeners from a stub ss and writes nothing, ss failure -> listeners UNKNOWN, Z6 the preview uses the shared reader nftban_port_gather_listeners (no ss of its own), Z7 that reader reports STATE=unreadable when no source runs and keeps sockets without process info, --confirm writes the record, refusals (zone or host row on an uplink, an uplink that has a zone, --in any --out host) leave the store unchanged, remove hostzone; O list/CLI text: a forward row is applied at rebuild; U _nfw_store_valid accepts route rows and refuses a malformed one; C v1.240.0 reader compatibility: a frozen copy of the v1.240.0 reader skips route rows with a stderr line and rc 0 and returns the legacy rows (when the v1.240.0 tag is reachable the frozen copy is checked byte-equal to it), and the v1.240.0 _nfw_store_valid refuses them (known downgrade limit: only `forward migrate` / an approved upgrade migration STOPs). With FWD_REF_ROOT=<older tree> the route arms must FAIL there (negative control). In-memory, documentation addresses only, no nft, no traffic/firewall change."
+# meta:description="v1.241 unified forwarding S1 (owner GO 2026-12-14): the route row route|<4|6>|<in-if|any>|<src>|<out-if|host|any>|<dst>|<tcp|udp|icmp|any>|<ports|any>|<accept|drop>|<comment>|<date> in /etc/nftban/forward.d/forward.conf. Store and CLI (S2 projects the forward rows: forward_route_render_v1241_test). Sources the REAL lib/nftban_forward.sh + lib/validation.sh + lib/nftban_immutable_owned.sh in a child bash; the store lives in a temp dir; `id -u` is stubbed to 0. Arms: V valid shapes accepted; F field errors refused (route and hostzone); R1-R5 each refusal rule with its reason and the store unchanged (R2/R2b/R2c, row 1288: in = out refused on a non-bridge, an absent interface and a declared uplink), SB1-SB7 (row 1288, owner Option A): same-bridge rows on a verified bridge (fake /sys/class/net) are stored with all route semantics, rendered iif = oif, a hand-edited one on a non-bridge or uplink refuses the render while an absent bridge does not, the read-only status names the DROPPED bridge and the command (IPv4 call=1), reports call=0 and an unloaded br_netfilter as not passing NFTBan hooks, and counts a stored row, R6 the 256-per-family cap (the other family still accepted); U0 the 5th egress field accepted by _nfw_store_valid; K1-K6 key/duplicate rules (same tuple+action = already present, other action = refused, canonical ports, comment not in the key, remove by key whatever the action, remove of an absent key rc 4); L legacy rows untouched by route add/remove; N (v1.241 S4) a host accept row without a host zone is not projected (render identical without it), a host drop row is; Z1-Z5 (S4 CLI) allow hostzone without --confirm previews the uncovered host listeners from a stub ss and writes nothing, ss failure -> listeners UNKNOWN, Z6 the preview uses the shared reader nftban_port_gather_listeners (no ss of its own), Z7 that reader reports STATE=unreadable when no source runs and keeps sockets without process info, --confirm writes the record, refusals (zone or host row on an uplink, an uplink that has a zone, --in any --out host) leave the store unchanged, remove hostzone; O list/CLI text: a forward row is applied at rebuild; U _nfw_store_valid accepts route rows and refuses a malformed one; C v1.240.0 reader compatibility: a frozen copy of the v1.240.0 reader skips route rows with a stderr line and rc 0 and returns the legacy rows (when the v1.240.0 tag is reachable the frozen copy is checked byte-equal to it), and the v1.240.0 _nfw_store_valid refuses them (known downgrade limit: only `forward migrate` / an approved upgrade migration STOPs). WR1-WR11 (row 1294, lead GO 2026-12-16; stubbed `ip route show default`): a route/hostzone in-interface carrying the default route is refused unless it is a declared uplink (accepted after `allow uplink`), a pre-existing row on it is a WARNING in forward status and health (none once declared), an unreadable default route refuses the CLI and is UNKNOWN in status and health. With FWD_REF_ROOT=<older tree> the route arms must FAIL there (negative control). In-memory, documentation addresses only, no nft, no traffic/firewall change."
 # meta:input="cli/lib/nftban/lib/nftban_forward.sh, cli/lib/nftban/lib/nftban_immutable_owned.sh, cli/lib/nftban/lib/validation.sh, cli/lib/nftban/cli/cmd_firewall.sh, install/nftables/nftables.conf.tpl"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,mktemp,grep,sed,awk,sort,paste,cmp,git"
@@ -47,6 +47,19 @@ cat > "$SB/bin/id" <<'EOF'
 exec /usr/bin/id "$@"
 EOF
 chmod +x "$SB/bin/id"
+# v1.241 row 1294: `ip route show default` stub. The default route leaves by the interface named
+# in $SB/defroute (wan9 unless changed); $SB/ip.fail makes the routing table unreadable.
+printf 'wan9\n' > "$SB/defroute"
+cat > "$SB/bin/ip" <<EOF
+#!/bin/sh
+[ -e "$SB/ip.fail" ] && { echo "RTNETLINK answers: Operation not permitted" >&2; exit 2; }
+case "\$*" in
+    "-o route show default") echo "default via 192.0.2.1 dev \$(cat "$SB/defroute") proto static" ;;
+    "-6 -o route show default") : ;;
+    *) exec /usr/bin/false ;;
+esac
+EOF
+chmod +x "$SB/bin/ip"
 # Fake /sys/class/net (row 1288): br-app0 is a bridge with 3 ports, br-one a bridge with 1 port,
 # eth9 a plain interface, eth0 (a declared uplink in LEGACY) shaped like a bridge.
 mkdir -p "$SB/sys/br-app0/bridge" "$SB/sys/br-app0/brif/veth1" "$SB/sys/br-app0/brif/veth2" "$SB/sys/br-app0/brif/veth3" \
@@ -389,6 +402,62 @@ if [[ -n "${FWD_REF_ROOT:-}" ]]; then
     if [[ $nf -ge 9 ]]; then ok "negative control: $nf route arms fail on the reference tree"
     else no "negative control: only $nf route arms failed on the reference tree"; fi
 fi
+
+# --- WR (v1.241 row 1294, lead GO 2026-12-16): a default-route (WAN) interface is never classified
+# internal silently. (a) allow route/hostzone with it as in-interface is refused unless it is a
+# declared uplink; (b) a pre-existing row is warned about in status and health; (c) an unreadable
+# default route is UNKNOWN: status says so and the CLI refuses.
+echo "--- WR default-route interface (row 1294) ---"
+e=$(newetc wr); printf '%s\n' "$LEGACY" > "$(store "$e")"; before=$(cat "$(store "$e")")
+rc=0; out=$(cli "$REPO" "$e" allow route --family 4 --in wan9 --out br-app0 --proto tcp --port 22 --action drop 2>&1) || rc=$?
+if [[ $rc -ne 0 && "$out" == *"wan9 carries the default route and is not a declared uplink"* && "$out" == *"nftban firewall forward allow uplink wan9"* && "$(cat "$(store "$e")")" == "$before" ]]; then
+    ok "WR1 (a) route --in <default-route interface> refused with the uplink command; store unchanged"
+else no "WR1 (a) route on the default-route interface" "rc=$rc out=${out:0:200}"; fi
+rc=0; out=$(cli "$REPO" "$e" allow hostzone wan9 --confirm 2>&1) || rc=$?
+[[ $rc -ne 0 && "$out" == *"wan9 carries the default route"* && "$(cat "$(store "$e")")" == "$before" ]] \
+    && ok "WR2 (a) hostzone on the default-route interface refused; store unchanged" || no "WR2 (a) hostzone on the default-route interface" "rc=$rc out=${out:0:200}"
+rc=0; cli "$REPO" "$e" allow uplink wan9 >/dev/null 2>&1 || rc=$?
+rc2=0; out=$(cli "$REPO" "$e" allow route --family 4 --in wan9 --out br-app0 --proto tcp --port 22 --action drop 2>&1) || rc2=$?
+[[ $rc -eq 0 && $rc2 -eq 0 ]] && grep -q '^route|4|wan9|any|br-app0|any|tcp|22|drop|' "$(store "$e")" \
+    && ok "WR3 (a) after 'allow uplink wan9' the same route row is accepted" || no "WR3 (a) accepted after the uplink declaration" "rc=$rc rc2=$rc2 out=${out:0:200}"
+rc=0; out=$(cli "$REPO" "$e" allow route --family 4 --in br-app0 --out wan9 --proto tcp --port 443 --action accept 2>&1) || rc=$?
+[[ $rc -eq 0 ]] && ok "WR3b a route whose in-interface is not the default-route interface is unaffected" || no "WR3b ordinary route refused" "rc=$rc out=${out:0:200}"
+# (b) a pre-existing (hand-written / pre-v1.241) row on the default-route interface, no uplink.
+e=$(newetc wrb); { printf '%s\n' 'egress|docker0|t|d'; printf '%s\n' 'route|4|wan9|any|br-app0|any|tcp|5432|accept||'; } > "$(store "$e")"
+out=$(lib "$REPO" "$e" '_nftban_fwd_default_route_internal; echo "rc=$?"')
+[[ "$out" == *"WARNING: default-route interface wan9 is classified internal: feed/CIDR bans do not apply to forwarded traffic from it; declare it an uplink: nftban firewall forward allow uplink wan9"* && "$out" == *"rc=0"* ]] \
+    && ok "WR4 (b) a pre-existing row on the default-route interface is reported (WARNING naming wan9)" || no "WR4 (b) warning" "${out:0:300}"
+out=$(lib "$REPO" "$e" 'nftban_forward_status' 2>&1)
+[[ "$out" == *"Ban scope"* && "$out" == *"default-route interface wan9 is classified internal"* ]] \
+    && ok "WR5 (b) forward status prints the warning under 'Ban scope'" || no "WR5 (b) status warning" "$(grep -n -A2 'Ban scope' <<<"$out" | head -3)"
+hout=$(env -i PATH="$SB/bin:/usr/bin:/bin" HOME="$SB" LANG=C NFTBAN_CONFIG_DIR="$e" NFTBAN_LIB_DIR="$REPO/cli/lib/nftban" \
+    bash -c 'declare -A NFTBAN_HEALTH_RESULTS NFTBAN_HEALTH_ISSUES; NFTBAN_HEALTH_WARNINGS=(); HEALTH_OK=0 HEALTH_WARNING=1 HEALTH_UNKNOWN=6
+             source "$NFTBAN_LIB_DIR/lib/nftban_forward.sh"; source "$NFTBAN_LIB_DIR/core/nftban_health_checks_security.sh" >/dev/null 2>&1
+             rc=0; nftban_health_check_forward_wan_internal || rc=$?
+             echo "rc=$rc res=${NFTBAN_HEALTH_RESULTS[forward_wan_internal]} warn=${NFTBAN_HEALTH_WARNINGS[*]}"' 2>&1)
+[[ "$hout" == *"rc=1 res=1 warn=FWD-WAN-CLASSIFIED-INTERNAL: default-route interface wan9 is classified internal"* ]] \
+    && ok "WR6 (b) health check forward_wan_internal = WARNING naming wan9" || no "WR6 (b) health warning" "${hout:0:300}"
+out=$(lib "$REPO" "$e" "printf 'uplink|wan9||d\n' >> \"\$NFTBAN_CONFIG_DIR/forward.d/forward.conf\"; _nftban_fwd_default_route_internal; echo \"rc=\$?\"")
+[[ "$out" == "rc=0" ]] && ok "WR7 (b) once wan9 is a declared uplink there is no warning" || no "WR7 no warning after uplink" "${out:0:200}"
+# (c) the default route cannot be read.
+: > "$SB/ip.fail"
+e=$(newetc wrc); printf '%s\n' "$LEGACY" > "$(store "$e")"; before=$(cat "$(store "$e")")
+rc=0; out=$(cli "$REPO" "$e" allow route --family 4 --in br-app0 --out wan9 --proto tcp --port 443 --action accept 2>&1) || rc=$?
+[[ $rc -ne 0 && "$out" == *"default route could not be read (UNKNOWN)"* && "$(cat "$(store "$e")")" == "$before" ]] \
+    && ok "WR8 (c) unreadable default route: allow route refused with the UNKNOWN reason; store unchanged" || no "WR8 (c) refusal" "rc=$rc out=${out:0:200}"
+rc=0; cli "$REPO" "$e" allow route --family 4 --in any --out wan9 --proto tcp --port 443 --action accept >/dev/null 2>&1 || rc=$?
+[[ $rc -eq 0 ]] && ok "WR8b --in any joins no classification: accepted with the route table unreadable" || no "WR8b --in any refused" "rc=$rc"
+out=$(lib "$REPO" "$e" '_nftban_fwd_default_route_internal; echo "rc=$?"')
+[[ "$out" == *"UNKNOWN (the default route could not be read"* && "$out" == *"rc=2"* ]] && ok "WR9 (c) the reader says UNKNOWN (rc 2), never 'no warning'" || no "WR9 (c) reader" "${out:0:200}"
+out=$(lib "$REPO" "$e" 'nftban_forward_status' 2>&1)
+[[ "$out" == *"Ban scope"* && "$out" == *"UNKNOWN (the default route could not be read"* ]] && ok "WR10 (c) forward status shows UNKNOWN under 'Ban scope'" || no "WR10 (c) status UNKNOWN" "$(grep -n -A2 'Ban scope' <<<"$out" | head -3)"
+hout=$(env -i PATH="$SB/bin:/usr/bin:/bin" HOME="$SB" LANG=C NFTBAN_CONFIG_DIR="$e" NFTBAN_LIB_DIR="$REPO/cli/lib/nftban" \
+    bash -c 'declare -A NFTBAN_HEALTH_RESULTS NFTBAN_HEALTH_ISSUES; NFTBAN_HEALTH_WARNINGS=(); HEALTH_OK=0 HEALTH_WARNING=1 HEALTH_UNKNOWN=6
+             source "$NFTBAN_LIB_DIR/lib/nftban_forward.sh"; source "$NFTBAN_LIB_DIR/core/nftban_health_checks_security.sh" >/dev/null 2>&1
+             rc=0; nftban_health_check_forward_wan_internal || rc=$?
+             echo "rc=$rc res=${NFTBAN_HEALTH_RESULTS[forward_wan_internal]} issue=${NFTBAN_HEALTH_ISSUES[forward_wan_internal]}"' 2>&1)
+[[ "$hout" == *"res=6 issue=UNKNOWN (the default route could not be read"* ]] && ok "WR11 (c) health forward_wan_internal = UNKNOWN, never OK" || no "WR11 (c) health UNKNOWN" "${hout:0:300}"
+rm -f "$SB/ip.fail"
 
 echo "Results: $PASS passed, $FAIL failed"
 [[ $FAIL -eq 0 ]]

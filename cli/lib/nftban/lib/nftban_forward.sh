@@ -324,6 +324,44 @@ _nftban_fwd_route_store_problem() {
     return 1
 }
 
+# v1.241 row 1294 (lead GO 2026-12-16): feed / GeoBan / CIDR bans skip forwarded traffic that
+# enters from an interface of fwd_antispoof_ifaces (egress bridges + non-uplink route / host-zone
+# in-interfaces). A default-route (WAN) interface in that set would silently lose them, so it is
+# refused at configuration time and warned about for existing rows; never classified silently.
+# _nftban_fwd_default_route_ifaces: the interfaces carrying a v4 or v6 default route, one per
+# line. rc 2 = the routing table could not be read (UNKNOWN).
+_nftban_fwd_default_route_ifaces() {
+    local o4 o6
+    # The same two reads as the "Uplink candidates" status lines, but a failure is UNKNOWN here.
+    o4=$(ip -o route show default 2>/dev/null) || return 2
+    o6=$(ip -6 -o route show default 2>/dev/null) || return 2
+    printf '%s\n%s\n' "$o4" "$o6" | awk '{for (i = 1; i < NF; i++) if ($i == "dev") print $(i + 1)}' | sort -u
+}
+
+# _nftban_fwd_default_route_internal : one line per default-route interface that the render puts
+# in fwd_antispoof_ifaces ("WARNING: ..."), or one "UNKNOWN (...)" line and rc 2.
+_nftban_fwd_default_route_internal() {
+    local dr rc=0 proj a4 a6 ifc
+    dr=$(_nftban_fwd_default_route_ifaces) || rc=$?
+    if [[ $rc -ne 0 ]]; then
+        echo "UNKNOWN (the default route could not be read, so it is not known whether a WAN interface is classified internal)"
+        return 2
+    fi
+    # The render's own projection, in a subshell (its FWD_EL_* globals stay there).
+    if ! proj=$(nftban_forward_render_elements >/dev/null 2>&1 && printf '%s\n%s' "$FWD_EL_ANTISPOOF4" "$FWD_EL_ANTISPOOF6"); then
+        echo "UNKNOWN (the forwarding store could not be projected, so the internal interfaces are not known)"
+        return 2
+    fi
+    a4="${proj%%$'\n'*}"; a6="${proj#*$'\n'}"
+    while IFS= read -r ifc; do
+        [[ -n "$ifc" ]] || continue
+        if [[ "$a4" == *"\"$ifc\""* || "$a6" == *"\"$ifc\""* ]]; then
+            echo "WARNING: default-route interface $ifc is classified internal: feed/CIDR bans do not apply to forwarded traffic from it; declare it an uplink: nftban firewall forward allow uplink $ifc"
+        fi
+    done <<<"$dr"
+    return 0
+}
+
 # nftban_forward_render_elements : sets FWD_EL_EGRESS FWD_EL_UPLINK FWD_EL_PUB_TCP4
 # FWD_EL_PUB_UDP4 FWD_EL_PUB_TCP6 FWD_EL_PUB_UDP6 FWD_EL_ANTISPOOF4 FWD_EL_ANTISPOOF6 to an
 # `elements = { ... }` line, or to empty when there is no record, and FWD_RT_DROP4
@@ -1195,6 +1233,26 @@ nftban_forward_allow_remove() {
         local _ups _l _hif="" _uf=() _clash=""
         _ups=$(nftban_forward_records 2>/dev/null) || _ups=""
         IFS='|' read -r -a _uf <<<"$key"
+        # v1.241 row 1294 (lead GO 2026-12-16): a route in-interface or host zone joins the internal
+        # classification unless it is a declared uplink; on the default-route (WAN) interface that
+        # would silently exempt WAN traffic from feed/CIDR bans. Refused; never classified silently.
+        local _ain="" _drs _drrc=0 _isup=0
+        if [[ "$kind" == hostzone ]]; then _ain="${_uf[1]:-}"
+        elif [[ "$kind" == route && "${_uf[2]:-}" != any ]]; then _ain="${_uf[2]:-}"; fi
+        if [[ -n "$_ain" ]]; then
+            while IFS= read -r _l; do [[ "$_l" == "uplink|$_ain|"* || "$_l" == "uplink|$_ain" ]] && _isup=1; done <<<"$_ups"
+            if [[ $_isup -eq 0 ]]; then
+                _drs=$(_nftban_fwd_default_route_ifaces) || _drrc=$?
+                if [[ $_drrc -ne 0 ]]; then
+                    echo "nftban: refused: the default route could not be read (UNKNOWN), so it is not known whether $_ain is the WAN interface; nothing was written" >&2
+                    return 1
+                fi
+                if grep -qxF -- "$_ain" <<<"$_drs"; then
+                    echo "nftban: refused: $_ain carries the default route and is not a declared uplink; as a route/host-zone in-interface it would be classified internal and feed/CIDR bans would not apply to forwarded traffic from it. Declare it first: nftban firewall forward allow uplink $_ain" >&2
+                    return 1
+                fi
+            fi
+        fi
         if [[ "$kind" == hostzone ]]; then _hif="${_uf[1]}"
         elif [[ "$kind" == route && "${_uf[4]:-}" == host ]]; then _hif="${_uf[2]}"; fi
         if [[ -n "$_hif" ]]; then
@@ -1431,6 +1489,13 @@ nftban_forward_status() {
         echo "  A whitelisted source is accepted before the zone (the whitelist is trusted everywhere)."
         out=$(_nftban_fwd_hostzone_wl_overlap "$recs")
         [[ -z "$out" ]] || printf '%s\n' "$out"
+    fi
+    # v1.241 row 1294: a default-route interface in the internal classification (or UNKNOWN).
+    out=$(_nftban_fwd_default_route_internal) || true   # rc 2 = UNKNOWN, printed below
+    if [[ -n "$out" ]]; then
+        echo ""
+        echo "Ban scope (feed/CIDR bans apply to forwarded traffic from WAN interfaces only):"
+        printf '  %s\n' "$out"
     fi
     echo ""
     echo "Forwarding sysctls (report only): ip_forward=$(cat /proc/sys/net/ipv4/ip_forward 2>/dev/null || echo UNKNOWN), ipv6 forwarding=$(cat /proc/sys/net/ipv6/conf/all/forwarding 2>/dev/null || echo UNKNOWN)"

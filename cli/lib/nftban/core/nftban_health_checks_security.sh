@@ -1894,6 +1894,45 @@ nftban_health_check_forward_route_subnet() {
     return 0
 }
 
+# v1.241 row 1294 (lead GO 2026-12-16): feed / GeoBan / CIDR bans skip forwarded traffic from the
+# interfaces of fwd_antispoof_ifaces. A default-route (WAN) interface there loses them silently.
+# Read-only; reuses _nftban_fwd_default_route_internal, the lines `nftban firewall forward status`
+# prints under "Ban scope".
+#   no default-route interface classified internal         -> OK
+#   one or more                                            -> WARNING (one per interface)
+#   default route or forwarding store unreadable           -> UNKNOWN (never OK)
+# shellcheck disable=SC2034  # NFTBAN_HEALTH_RESULTS/ISSUES are consumed by render functions externally
+nftban_health_check_forward_wan_internal() {
+    local key="forward_wan_internal" out line rc=0
+    local -a warn=()
+    if ! declare -F _nftban_fwd_default_route_internal >/dev/null 2>&1; then
+        # shellcheck source=/usr/lib/nftban/lib/nftban_forward.sh
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_forward.sh" 2>/dev/null || true
+    fi
+    if ! declare -F _nftban_fwd_default_route_internal >/dev/null 2>&1; then
+        NFTBAN_HEALTH_RESULTS[$key]=${HEALTH_UNKNOWN:-6}
+        NFTBAN_HEALTH_ISSUES[$key]="UNKNOWN: the forward library could not be loaded, so the ban scope of the default-route interface was NOT checked. Check: nftban firewall forward status"
+        return 0
+    fi
+    out=$(_nftban_fwd_default_route_internal) || rc=$?
+    if [[ $rc -ne 0 ]]; then
+        NFTBAN_HEALTH_RESULTS[$key]=${HEALTH_UNKNOWN:-6}
+        NFTBAN_HEALTH_ISSUES[$key]="${out:-UNKNOWN}. Check: nftban firewall forward status"
+        return 0
+    fi
+    while IFS= read -r line; do
+        [[ "$line" == WARNING:* ]] && warn+=("FWD-WAN-CLASSIFIED-INTERNAL: ${line#WARNING: }")
+    done <<<"$out"
+    if [[ ${#warn[@]} -gt 0 ]]; then
+        NFTBAN_HEALTH_WARNINGS+=("${warn[@]}")
+        NFTBAN_HEALTH_ISSUES[$key]="${#warn[@]} default-route interface(s) classified internal: feed/CIDR bans do not apply to forwarded traffic from them"
+        NFTBAN_HEALTH_RESULTS[$key]=$HEALTH_WARNING
+        return "$HEALTH_WARNING"
+    fi
+    NFTBAN_HEALTH_RESULTS[$key]=$HEALTH_OK
+    return 0
+}
+
 # v1.241 S4 C-2 (32_ S4 plan): a whitelisted address inside, or covering, a host-zone interface's
 # subnet is accepted before the zone (documented precedence: the whitelist is trusted everywhere;
 # OPEN-S4-1 keeps that order). Read-only; reuses _nftban_fwd_hostzone_wl_overlap, the same lines
@@ -1954,6 +1993,7 @@ export -f nftban_health_check_portscan_placement nftban_health_check_module_jump
 export -f nftban_health_check_anchor_integrity nftban_health_check_kernel_parity
 export -f nftban_health_check_firewall_transition nftban_health_check_forward_egress
 export -f nftban_health_check_forward_route_subnet
+export -f nftban_health_check_forward_wan_internal
 export -f nftban_health_check_forward_hostzone_whitelist
 export -f nftban_health_check_limiter_capacity
 export -f nftban_health_check_ddos_penalty_ladder
