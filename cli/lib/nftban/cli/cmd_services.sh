@@ -216,19 +216,19 @@ nftban_services_check_health() {
 
     local issues=0
 
-    # Check critical services (v1.18: only nftables required, fail2ban removed)
-    if [[ -n "${NFTBAN_SERVICE_STATUS[nftables]:-}" ]]; then
-        local info="${NFTBAN_SERVICE_STATUS[nftables]}"
-        local status="${info%%|*}"
-
-        if [[ "$status" != "RUNNING" ]]; then
-            echo "⚠ nftables is not running" >&2
-            issues=$((issues + 1))
-        fi
-    else
-        echo "❌ nftables not found" >&2
-        issues=$((issues + 1))
-    fi
+    # Check critical services. v1.241 (BUG-SERVICES-OMITS-NFTBAND-AND-SAYS-ALL-OPERATIONAL):
+    # nftband is checked too; an unreadable state is reported as UNKNOWN and is an issue.
+    local svc info status
+    for svc in nftables nftband; do
+        info="${NFTBAN_SERVICE_STATUS[$svc]:-}"
+        status="${info%%|*}"
+        case "$status" in
+            RUNNING) ;;
+            NOT_FOUND|"") echo "❌ $svc not found" >&2; issues=$((issues + 1)) ;;
+            UNKNOWN) echo "? $svc state could not be read (UNKNOWN)" >&2; issues=$((issues + 1)) ;;
+            *) echo "⚠ $svc is not running" >&2; issues=$((issues + 1)) ;;
+        esac
+    done
 
     if [[ $issues -eq 0 ]]; then
         echo "✅ All critical services are running"
@@ -265,7 +265,7 @@ nftban_services_show_help() {
     echo ""
     echo "SERVICES MONITORED:"
     echo "    • nftables         Netfilter firewall (required)"
-    echo "    • nftband          NFTBan daemon for IPC (recommended)"
+    echo "    • nftband          NFTBan daemon (required)"
     echo "    • golang           GeoIP features (optional)"
     echo "    • mailx            Email notifications (optional)"
     echo "    • curl             Feed downloads (required)"
