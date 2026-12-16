@@ -14,6 +14,7 @@ b2_badbot_aibot_v188_test	cli/lib/nftban/tests/b2_badbot_aibot_v188_test.sh	bots
 backup_ownership_sweep_v1240_test	cli/lib/nftban/tests/backup_ownership_sweep_v1240_test.sh	packaging	test	install-update-package	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 banlog_rotation_window_v1240_test	cli/lib/nftban/tests/banlog_rotation_window_v1240_test.sh	metrics	test	banlog-rotation	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 banner_nobanner_v153_test	cli/lib/nftban/tests/banner_nobanner_v153_test.sh	cli	test	banner	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+benchmark_readonly_not_measured_v1241_test	cli/lib/nftban/tests/benchmark_readonly_not_measured_v1241_test.sh	cli	test	benchmark	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 binary_metadata_gate_v1229_6_test	cli/lib/nftban/tests/binary_metadata_gate_v1229_6_test.sh	cross-cutting	test	core	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 binary_witness_v1229_4_test	cli/lib/nftban/tests/binary_witness_v1229_4_test.sh	cross-cutting	test	core	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 blacklist_flush_manual_truth_v218_10_test	cli/lib/nftban/tests/blacklist_flush_manual_truth_v218_10_test.sh	blacklist	test	blacklist-flush	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
