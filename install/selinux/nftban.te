@@ -326,9 +326,11 @@ init_read_utmp(nftband_t)
 domain_read_all_domains_state(nftband_t)
 init_status(nftband_t)
 
-# v1.241 row 1281 (read-only): `systemctl is-active <unit>` from this domain. Every unit that
-# runs /usr/sbin/nftban (rebuild recovery, health fix, watchdog, update apply) runs it here,
-# and the rebuild asks systemd whether nftband.service is active. Rocky 9 Enforcing:
+# v1.241 row 1281 (read-only): `systemctl is-active <unit>` from this domain. On EL9 every unit
+# that runs /usr/sbin/nftban (rebuild recovery, health fix, watchdog, update apply) runs it here;
+# on EL10 /usr/sbin/nftban is bin_t via the /usr/sbin -> /usr/bin equivalence, so units run it in
+# unconfined_service_t (row 1285). The rebuild asks systemd whether nftband.service is active.
+# Rocky 9 Enforcing:
 #     USER_AVC denied { status } path="/usr/lib/systemd/system/nftband.service"
 #              scontext=nftband_t tcontext=systemd_unit_file_t tclass=service
 #     avc denied { search } comm="systemctl" name="system" tcontext=systemd_unit_file_t tclass=dir
