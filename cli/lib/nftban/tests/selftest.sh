@@ -566,6 +566,36 @@ smoke_lifecycle() {
     TESTS_PASSED=$((TESTS_PASSED + 1))
 }
 
+# v1.241: a ban of a documentation address must be REFUSED by the address-class guard.
+# PASS only when all three hold: the ban exits non-zero, its output names the
+# non-bannable address (persistence: "refusing to persist non-public/non-bannable
+# address"; backend: "non-bannable address class"), and the kernel set does not hold it.
+# Usage: smoke_ban_refusal <family label> <ip> <nft_table> <nft_set>
+smoke_ban_refusal() {
+    local fam="$1" ip="$2" nft_table="$3" nft_set="$4"
+    local lifecycle_timeout="${CURRENT_TIMEOUT:-30}"
+    local out rc=0
+    log ""
+    log "─── Ban refusal: ${fam} documentation address ───"
+    TESTS_TOTAL=$((TESTS_TOTAL + 1))
+    out=$(timeout "$lifecycle_timeout" nftban ban "$ip" --reason selftest --yes 2>&1) || rc=$?
+    # shellcheck disable=SC2086  # Intentional word splitting of nft_table
+    if nft get element ${nft_table} "${nft_set}" "{ $ip }" &>/dev/null; then
+        log_fail "${fam} ban refusal — ${ip} ENTERED ${nft_set}: documentation addresses must never be banned"
+        TESTS_FAILED=$((TESTS_FAILED + 1))
+        timeout "$lifecycle_timeout" nftban unban "$ip" &>/dev/null || true
+    elif [[ $rc -eq 124 ]]; then
+        log_timeout "${fam} ban refusal — nftban ban exceeded ${lifecycle_timeout}s"
+        TESTS_TIMEOUT=$((TESTS_TIMEOUT + 1))
+    elif [[ $rc -ne 0 ]] && grep -q "non-bannable address" <<<"$out"; then
+        log_pass "${fam} ban refusal — ${ip} refused (non-bannable address class), absent from ${nft_set}"
+        TESTS_PASSED=$((TESTS_PASSED + 1))
+    else
+        log_fail "${fam} ban refusal — expected a non-bannable-class refusal, got exit=${rc}: $(awk 'NF{l=$0} END{print substr(l,1,120)}' <<<"$out")"
+        TESTS_FAILED=$((TESTS_FAILED + 1))
+    fi
+}
+
 # Run all ban lifecycle tests
 run_lifecycle_tests() {
     log ""
@@ -599,17 +629,20 @@ run_lifecycle_tests() {
     log_info "Using documentation-range IPs (RFC 5737 / RFC 3849)"
     log_info "Tables: v4=${table_v4}, v6=${table_v6}"
 
-    # IPv4 ban → unban (v1.38.0: BUG-007 — use blacklist_manual_* after set separation)
-    smoke_lifecycle "IPv4 ban/unban" \
-        "nftban ban ${test_ban_v4} --reason selftest --yes" \
-        "nftban unban ${test_ban_v4}" \
-        "${table_v4}" "blacklist_manual_ipv4" "${test_ban_v4}"
-
-    # IPv6 ban → unban
-    smoke_lifecycle "IPv6 ban/unban" \
-        "nftban ban ${test_ban_v6} --reason selftest --yes" \
-        "nftban unban ${test_ban_v6}" \
-        "${table_v6}" "blacklist_manual_ipv6" "${test_ban_v6}"
+    # v1.241 BUG-SELFTEST-STALE-EXPECTATIONS: the product REFUSES to ban documentation
+    # addresses by design (internal/netutil/ip.go EnforcementClassReject,
+    # "reserved-doc-or-cgnat"; every non-public class is refused). The old ban → unban
+    # lifecycle on these addresses could therefore never pass: it reported two false
+    # FAILs ("command failed: nftban ban …") on every correct host. What IS checkable
+    # with a documentation address is the refusal itself: the ban must fail, name the
+    # address class, and leave the manual blacklist set without the address. A real
+    # ban → unban lifecycle needs a public routable address; selftest uses documentation
+    # addresses only, so that lifecycle is reported NOT EXECUTED (skipped), never PASS.
+    smoke_ban_refusal "IPv4" "${test_ban_v4}" "${table_v4}" "blacklist_manual_ipv4"
+    smoke_ban_refusal "IPv6" "${test_ban_v6}" "${table_v6}" "blacklist_manual_ipv6"
+    TESTS_TOTAL=$((TESTS_TOTAL + 1))
+    TESTS_SKIPPED=$((TESTS_SKIPPED + 1))
+    log_warn "ban → unban lifecycle: NOT EXECUTED — it needs a public routable address; selftest uses documentation addresses only, which the product refuses to ban"
 
     # IPv4 whitelist add → remove
     smoke_lifecycle "IPv4 whitelist add/remove" \
@@ -630,26 +663,39 @@ run_lifecycle_tests() {
     log "─────────────────────────────────────────────────────────────────"
 
     # Test: Ban a whitelisted IP should fail gracefully
+    # v1.241: the whitelist add is a PRECONDITION and is checked in the kernel set; the
+    # ban must fail AND say "whitelisted" (cmd_ban.sh whitelist conflict guard). A
+    # refusal for another reason (e.g. the documentation-address class) is not this
+    # guard and does not count as a pass.
     local conflict_ip="198.51.100.77"
     TESTS_TOTAL=$((TESTS_TOTAL + 1))
     log ""
     log "TEST: Ban whitelisted IP should fail"
     # First add to whitelist
     nftban whitelist add "$conflict_ip" &>/dev/null || true
-    # Try to ban (should fail with warning)
-    local ban_output
-    ban_output=$(nftban ban "$conflict_ip" --reason selftest 2>&1) || true
-    if echo "$ban_output" | grep -qiE "whitelist|cannot ban|warning"; then
-        log_pass "Ban correctly rejected whitelisted IP with warning"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_fail "Ban did not warn about whitelisted IP"
+    # shellcheck disable=SC2086  # Intentional word splitting of table_v4
+    if ! nft get element ${table_v4} whitelist_ipv4 "{ $conflict_ip }" &>/dev/null; then
+        log_fail "Ban-whitelisted precondition — 'nftban whitelist add $conflict_ip' did not reach whitelist_ipv4"
         TESTS_FAILED=$((TESTS_FAILED + 1))
+    else
+        # Try to ban (should fail with warning)
+        local ban_output ban_rc=0
+        ban_output=$(nftban ban "$conflict_ip" --reason selftest 2>&1) || ban_rc=$?
+        if [[ $ban_rc -ne 0 ]] && grep -qi "whitelisted" <<<"$ban_output"; then
+            log_pass "Ban correctly rejected whitelisted IP with warning"
+            TESTS_PASSED=$((TESTS_PASSED + 1))
+        else
+            log_fail "Ban did not refuse the whitelisted IP (exit=${ban_rc}): $(awk 'NF{l=$0} END{print substr(l,1,120)}' <<<"$ban_output")"
+            TESTS_FAILED=$((TESTS_FAILED + 1))
+        fi
     fi
     # Cleanup
     nftban whitelist remove "$conflict_ip" &>/dev/null || true
 
     # Test: Whitelist a banned IP should remove from blacklist
+    # v1.241: the ban is a PRECONDITION. A documentation address is refused by design,
+    # so the precondition never holds here; the old code then reported PASS for an IP
+    # that had never been banned. Without the precondition the row is NOT EXECUTED.
     local conflict_ip2="198.51.100.78"
     TESTS_TOTAL=$((TESTS_TOTAL + 1))
     log ""
@@ -657,15 +703,22 @@ run_lifecycle_tests() {
     # First ban the IP
     nftban ban "$conflict_ip2" --reason selftest &>/dev/null || true
     sleep 1
-    # Then whitelist (should remove from blacklist)
-    nftban whitelist add "$conflict_ip2" &>/dev/null || true
-    # Verify it's no longer in blacklist
+    # shellcheck disable=SC2086  # Intentional word splitting of table_v4
     if ! nft get element ${table_v4} blacklist_manual_ipv4 "{ $conflict_ip2 }" &>/dev/null; then
-        log_pass "Whitelist correctly removed IP from blacklist"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
+        log_warn "Whitelist-removes-ban: NOT EXECUTED — precondition not met: $conflict_ip2 is not banned (documentation addresses are refused by design)"
+        TESTS_SKIPPED=$((TESTS_SKIPPED + 1))
     else
-        log_fail "IP still in blacklist after whitelisting"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
+        # Then whitelist (should remove from blacklist)
+        nftban whitelist add "$conflict_ip2" &>/dev/null || true
+        # Verify it's no longer in blacklist
+        # shellcheck disable=SC2086  # Intentional word splitting of table_v4
+        if ! nft get element ${table_v4} blacklist_manual_ipv4 "{ $conflict_ip2 }" &>/dev/null; then
+            log_pass "Whitelist correctly removed IP from blacklist"
+            TESTS_PASSED=$((TESTS_PASSED + 1))
+        else
+            log_fail "IP still in blacklist after whitelisting"
+            TESTS_FAILED=$((TESTS_FAILED + 1))
+        fi
     fi
     # Cleanup (v1.38.0: BUG-009 — also unban to remove from 99-manual.conf)
     nftban whitelist remove "$conflict_ip2" &>/dev/null || true
@@ -1167,23 +1220,38 @@ run_feeds_nft_validation() {
     log "FEEDS NFT VALIDATION"
     log "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
-    # Check if any feeds have IPs loaded (non-empty .txt files)
-    local feeds_dir="${NFTBAN_FEEDS_DIR:-/etc/nftban/feeds}"
-    local loaded_ips=0
-    local feed_file
-    for feed_file in "$feeds_dir"/*.txt; do
-        [[ -f "$feed_file" ]] || continue
-        local ip_count
-        ip_count=$(grep -cE '^[0-9]' "$feed_file" 2>/dev/null) || ip_count=0
-        loaded_ips=$((loaded_ips + ip_count))
-    done
-
-    if [[ "$loaded_ips" -eq 0 ]]; then
-        log_warn "No feed IPs loaded in ${feeds_dir} — skipping feeds validation"
+    # v1.241: the expectation comes from the feeds authority, not from a directory scan.
+    # The old scan read /etc/nftban/feeds (pre-FHS; feeds live in /var/lib/nftban/feeds)
+    # and so always reported "No feed IPs loaded". Downloaded files are not enforcement
+    # either: with the feeds switch off they stay on disk and nothing is loaded. The
+    # sets are checked only when `nftban-core feeds status --json` says the switch is on
+    # and at least one feed is selected.
+    local core="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core" fs="" master enabled
+    if ! command -v jq &>/dev/null; then
+        log_warn "jq not available — skipping feeds validation"
+        return 0
+    fi
+    [[ -x "$core" ]] && fs=$(timeout 30 "$core" feeds status --json 2>/dev/null) || fs=""
+    if [[ -z "$fs" ]] || ! jq -e . >/dev/null 2>&1 <<<"$fs"; then
+        log_warn "Feeds status could not be read (${core} feeds status --json) — skipping feeds validation"
+        return 0
+    fi
+    master=$(jq -r '.master | tostring' <<<"$fs" 2>/dev/null) || master=""
+    enabled=$(jq -r '[.feeds[]? | select(.enabled == true)] | length' <<<"$fs" 2>/dev/null) || enabled=""
+    if [[ "$master" == "false" ]]; then
+        log_info "Feeds are switched off (NFTBAN_FEEDS_ENABLED) — nothing is enforced, skipping feeds validation"
+        return 0
+    fi
+    if [[ "$enabled" == "0" ]]; then
+        log_info "Feeds are switched on but no feed is selected — skipping feeds validation"
+        return 0
+    fi
+    if ! [[ "$enabled" =~ ^[0-9]+$ ]]; then
+        log_warn "Feeds status did not report the selected feeds — skipping feeds validation"
         return 0
     fi
 
-    log_info "Found ${loaded_ips} IPs across feed files in ${feeds_dir}"
+    log_info "Feeds switched on, ${enabled} feed(s) selected"
 
     # Source config for table names
     source /etc/nftban/nftban.conf 2>/dev/null || true
@@ -1204,20 +1272,21 @@ run_geoban_nft_validation() {
     log "GEOBAN NFT VALIDATION"
     log "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
-    # Check if geoban is enabled (config file exists with countries)
-    local geoban_conf="${NFTBAN_GEOBAN_CONF:-/etc/nftban/geoban/geoban.conf}"
-
-    if [[ ! -f "$geoban_conf" ]]; then
-        log_warn "Geoban config not found: ${geoban_conf} — skipping geoban validation"
-        return 0
+    # v1.241: blocked countries are the <NN>-ban-<CC>.conf files in geoban.d, the files
+    # the daemon loads and `nftban geoban status` counts (cmd_geoban.sh). The old reader
+    # looked for /etc/nftban/geoban/geoban.conf, which no current writer produces, so
+    # geoban was never validated ("Geoban config not found").
+    local geoban_dir="${NFTBAN_CONFIG_DIR:-/etc/nftban}/geoban.d" f name countries=""
+    if [[ -d "$geoban_dir" ]]; then
+        for f in "$geoban_dir"/*.conf; do
+            [[ -f "$f" ]] || continue
+            name=$(basename "$f" .conf)
+            [[ "$name" =~ ^[0-9]+-ban-([A-Za-z]{2})$ ]] && countries+="${countries:+ }${BASH_REMATCH[1]}"
+        done
     fi
 
-    # Check if any countries are configured
-    local countries
-    countries=$(grep -E '^GEOBAN_COUNTRIES=' "$geoban_conf" 2>/dev/null | cut -d= -f2 | tr -d '"' | tr -d "'" || echo "")
-
     if [[ -z "$countries" ]]; then
-        log_warn "No countries configured in geoban — skipping geoban validation"
+        log_info "No blocked country in ${geoban_dir} — skipping geoban validation"
         return 0
     fi
 
@@ -1469,16 +1538,74 @@ _whitelist_contains() {
     local table_v4="${NFTBAN_TABLE_IPV4:-ip nftban}"
     local table_v6="${NFTBAN_TABLE_IPV6:-ip6 nftban}"
 
+    # v1.241: a KERNEL lookup (nft get element), not grep over the listing. The listing
+    # grep missed every address covered by an interval (127.0.0.1 inside 127.0.0.0/8
+    # reported "NOT in whitelist - CRITICAL" on lab2), matched substrings (1.2.3.4 in
+    # 11.2.3.45) and was exposed to SIGPIPE under pipefail (grep -q on a large set).
     if [[ "$ip" =~ : ]]; then
-        # IPv6
         # $table_v6 must word-split (e.g. "ip6 nftban")
         # shellcheck disable=SC2086
-        nft list set ${table_v6} whitelist_ipv6 2>/dev/null | grep -qF "$ip"
+        nft get element ${table_v6} whitelist_ipv6 "{ $ip }" &>/dev/null
     else
-        # IPv4
         # $table_v4 must word-split (e.g. "ip nftban")
         # shellcheck disable=SC2086
-        nft list set ${table_v4} whitelist_ipv4 2>/dev/null | grep -qF "$ip"
+        nft get element ${table_v4} whitelist_ipv4 "{ $ip }" &>/dev/null
+    fi
+}
+
+# v1.241: is <ip> on the daemon's published never-ban list? Since v1.238.4 (#1542)
+# host-owned addresses are deliberately KEPT OUT of whitelist_ipv4/6; the never-ban
+# exemption resolver protects them at the ban boundary (Backend.Ban refuses an exempt
+# IP) and nftband publishes its resolved list to botscan/exempt.list (one IP or CIDR
+# per line; cmd/nftband/main.go EnableExemptionGuard). Exact lines and IPv4 CIDRs are
+# matched; host-owned addresses are published as exact lines.
+# Returns 0 covered, 1 not covered, 2 list not readable (cannot verify).
+_never_ban_covers() {
+    local ip="$1" list="${NFTBAN_EXEMPT_LIST:-/var/lib/nftban/botscan/exempt.list}"
+    local line net bits a b c d n m ipn
+    [[ -r "$list" ]] || return 2
+    if grep -qxF -- "$ip" "$list"; then
+        return 0
+    fi
+    [[ "$ip" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || return 1
+    ipn=$(( (10#${BASH_REMATCH[1]} << 24) | (10#${BASH_REMATCH[2]} << 16) | (10#${BASH_REMATCH[3]} << 8) | 10#${BASH_REMATCH[4]} ))
+    while IFS= read -r line; do
+        [[ "$line" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)/([0-9]+)$ ]] || continue
+        a=${BASH_REMATCH[1]}; b=${BASH_REMATCH[2]}; c=${BASH_REMATCH[3]}; d=${BASH_REMATCH[4]}; bits=${BASH_REMATCH[5]}
+        (( 10#$bits <= 32 )) || continue
+        net=$(( (10#$a << 24) | (10#$b << 16) | (10#$c << 8) | 10#$d ))
+        n=$(( 10#$bits == 0 ? 0 : (0xFFFFFFFF << (32 - 10#$bits)) & 0xFFFFFFFF ))
+        m=$(( ipn & n ))
+        (( m == (net & n) )) && return 0
+    done < "$list"
+    return 1
+}
+
+# v1.241: one row for a host-owned address: whitelisted, or protected by the never-ban
+# guard, or a REAL lockout risk (FAIL). An unreadable list is "cannot verify" (skipped),
+# never a pass.
+# Usage: _host_ip_protection_row <label> <ip>
+_host_ip_protection_row() {
+    local label="$1" ip="$2" rc=0
+    TESTS_TOTAL=$((TESTS_TOTAL + 1))
+    if _whitelist_contains "$ip"; then
+        log_pass "${label} $ip is whitelisted"
+        TESTS_PASSED=$((TESTS_PASSED + 1))
+        passed_ips+=("$ip")
+        return 0
+    fi
+    _never_ban_covers "$ip" || rc=$?
+    if [[ $rc -eq 0 ]]; then
+        log_pass "${label} $ip is protected by the never-ban guard (host-owned addresses are kept out of the whitelist by design)"
+        TESTS_PASSED=$((TESTS_PASSED + 1))
+        passed_ips+=("$ip")
+    elif [[ $rc -eq 2 ]]; then
+        log_warn "${label} $ip — cannot verify: not whitelisted and the never-ban list (${NFTBAN_EXEMPT_LIST:-/var/lib/nftban/botscan/exempt.list}) is not readable (is nftband running? run as root)"
+        TESTS_SKIPPED=$((TESTS_SKIPPED + 1))
+    else
+        log_fail "${label} $ip is neither whitelisted nor on the never-ban list - RISK OF LOCKOUT"
+        TESTS_FAILED=$((TESTS_FAILED + 1))
+        failed_ips+=("$ip")
     fi
 }
 
@@ -1518,40 +1645,24 @@ run_whitelist_safety_tests() {
         failed_ips+=("::1")
     fi
 
-    # Test 3: All server IPv4 addresses must be whitelisted
+    # Test 3: every server IPv4 address must be protected from a ban
+    # v1.241: whitelisted OR on the daemon never-ban list (host-owned addresses are kept
+    # out of whitelist_ipv4/6 by design since v1.238.4 #1542); see _host_ip_protection_row.
     log ""
     log "─── Server Interface IPs ───"
     local server_ipv4
-    server_ipv4=$(ip -4 addr show 2>/dev/null | grep -oP 'inet \K[\d.]+' | grep -v '^127\.' | sort -u)
+    server_ipv4=$(ip -4 addr show 2>/dev/null | grep -oP 'inet \K[\d.]+' | grep -v '^127\.' | sort -u || true)
 
     for ip in $server_ipv4; do
-        TESTS_TOTAL=$((TESTS_TOTAL + 1))
-        if _whitelist_contains "$ip"; then
-            log_pass "Server IPv4 $ip is whitelisted"
-            TESTS_PASSED=$((TESTS_PASSED + 1))
-            passed_ips+=("$ip")
-        else
-            log_fail "Server IPv4 $ip NOT in whitelist - RISK OF LOCKOUT"
-            TESTS_FAILED=$((TESTS_FAILED + 1))
-            failed_ips+=("$ip")
-        fi
+        _host_ip_protection_row "Server IPv4" "$ip"
     done
 
-    # Test 4: All server IPv6 addresses (global scope) must be whitelisted
+    # Test 4: every server IPv6 address (global scope) must be protected from a ban
     local server_ipv6
-    server_ipv6=$(ip -6 addr show scope global 2>/dev/null | grep -oP 'inet6 \K[^/]+' | grep -v '^fe80' | grep -v '^::1' | sort -u)
+    server_ipv6=$(ip -6 addr show scope global 2>/dev/null | grep -oP 'inet6 \K[^/]+' | grep -v '^fe80' | grep -v '^::1' | sort -u || true)
 
     for ip in $server_ipv6; do
-        TESTS_TOTAL=$((TESTS_TOTAL + 1))
-        if _whitelist_contains "$ip"; then
-            log_pass "Server IPv6 $ip is whitelisted"
-            TESTS_PASSED=$((TESTS_PASSED + 1))
-            passed_ips+=("$ip")
-        else
-            log_fail "Server IPv6 $ip NOT in whitelist - RISK OF LOCKOUT"
-            TESTS_FAILED=$((TESTS_FAILED + 1))
-            failed_ips+=("$ip")
-        fi
+        _host_ip_protection_row "Server IPv6" "$ip"
     done
 
     # Test 5: Default gateway should be whitelisted (prevents routing issues)
@@ -1564,6 +1675,11 @@ run_whitelist_safety_tests() {
         TESTS_TOTAL=$((TESTS_TOTAL + 1))
         if _whitelist_contains "$gateway"; then
             log_pass "Default gateway $gateway is whitelisted"
+            TESTS_PASSED=$((TESTS_PASSED + 1))
+            passed_ips+=("$gateway")
+        elif _never_ban_covers "$gateway"; then
+            # v1.241: the never-ban resolver includes the gateway (DetectSystemIPs).
+            log_pass "Default gateway $gateway is protected by the never-ban guard"
             TESTS_PASSED=$((TESTS_PASSED + 1))
             passed_ips+=("$gateway")
         else
@@ -1609,7 +1725,7 @@ run_whitelist_safety_tests() {
     log "─── Whitelist Safety Summary ───"
     log "Protected IPs: ${#passed_ips[@]}"
     if [[ ${#failed_ips[@]} -gt 0 ]]; then
-        log_fail "UNPROTECTED IPs: ${#failed_ips[@]} - RUN: nftban whitelist-system sync"
+        log_fail "UNPROTECTED IPs: ${#failed_ips[@]} - a ban of these addresses would not be refused; preview the fix: nftban whitelist-system --dry-run"
         for ip in "${failed_ips[@]}"; do
             log "  - $ip"
         done
