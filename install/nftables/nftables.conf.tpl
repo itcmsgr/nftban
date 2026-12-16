@@ -498,11 +498,11 @@ __FWD_HOSTROW4_ELEMENTS__
         # ── Phase 2: BAN ──────────────────────────────────────────
         counter name anchor_ban comment "NFTBAN_ANCHOR:ANCHOR_BAN"
 
-        ip saddr @blacklist_manual_ipv4 counter name input_blacklist_manual_drop counter name total_input_drop drop
-        ip saddr @blacklist_ipv4 counter name input_blacklist_drop counter name total_input_drop drop
+        iifname != @fwd_antispoof_ifaces ip saddr @blacklist_manual_ipv4 counter name input_blacklist_manual_drop counter name total_input_drop drop
+        iifname != @fwd_antispoof_ifaces ip saddr @blacklist_ipv4 counter name input_blacklist_drop counter name total_input_drop drop
         # 3a. HTTP campaign prefixes: HTTP/HTTPS only, before established (an open connection
         #     from a campaign prefix cannot outlive the ban) and before per-IP port access.
-        tcp dport { 80, 443 } ip saddr @campaign_prefix_ipv4 counter name input_campaign_prefix_drop counter name total_input_drop drop comment "BotScan: HTTP campaign prefix"
+        iifname != @fwd_antispoof_ifaces tcp dport { 80, 443 } ip saddr @campaign_prefix_ipv4 counter name input_campaign_prefix_drop counter name total_input_drop drop comment "BotScan: HTTP campaign prefix"
         # v1.241 S4 (32_ C-1): traffic to this host from a host-zone / host-row interface is decided
         # in fwd_hostzone AFTER the bans (bans win) and BEFORE per-IP port access (which must not
         # reopen what a zone closes). Established flows return from there unchanged.
@@ -604,12 +604,13 @@ __FWD_HOST4_ACCEPT_RULES__
         # direction: it cuts existing and new flows from a banned client (Q1) and the replies of
         # a banned server to a container-initiated flow (Q2). Every rule is tagged
         # "nftban:fwd:<id>"; a rule in this chain WITHOUT that tag is unmanaged (C20 STOP).
-        ip saddr != @whitelist_ipv4 ip saddr @blacklist_manual_ipv4 counter drop comment "nftban:fwd:ban-manual"
+        iifname != @fwd_antispoof_ifaces ip saddr != @whitelist_ipv4 ip saddr @blacklist_manual_ipv4 counter drop comment "nftban:fwd:ban-manual"
         # v1.241 row 1294 (owner option (i), 2026-12-16): feed / GeoBan / CIDR bans (this set) apply
         # to forwarded traffic entering from WAN/untrusted interfaces; traffic entering from an
         # internal interface (fwd_antispoof_ifaces = egress bridges + route in-interfaces) is
-        # governed by the forward policy (route rows, explicit drop). Manual single-IP bans above
-        # stay unscoped. INPUT is not changed.
+        # governed by the forward policy (route rows, explicit drop). Owner FINAL 2026-12-16:
+        # internal networks get port/route ALLOW/DROP only, no IP/CIDR bans of any kind, so the
+        # manual-ban match above and the INPUT ban matches carry the same scope.
         iifname != @fwd_antispoof_ifaces ip saddr != @whitelist_ipv4 ip saddr @blacklist_ipv4 counter drop comment "nftban:fwd:ban"
         ct state established,related counter accept comment "nftban:fwd:ct"
         ct state invalid counter drop comment "nftban:fwd:invalid"
@@ -1031,8 +1032,8 @@ __FWD_HOSTROW6_ELEMENTS__
         # ── Phase 2: BAN ──────────────────────────────────────────
         counter name anchor_ban comment "NFTBAN_ANCHOR:ANCHOR_BAN"
 
-        ip6 saddr @blacklist_manual_ipv6 counter name input_blacklist_manual_drop counter name total_input_drop drop
-        ip6 saddr @blacklist_ipv6 counter name input_blacklist_drop counter name total_input_drop drop
+        iifname != @fwd_antispoof_ifaces ip6 saddr @blacklist_manual_ipv6 counter name input_blacklist_manual_drop counter name total_input_drop drop
+        iifname != @fwd_antispoof_ifaces ip6 saddr @blacklist_ipv6 counter name input_blacklist_drop counter name total_input_drop drop
         # v1.241 S4 (32_ C-1): traffic to this host from a host-zone / host-row interface is decided
         # in fwd_hostzone AFTER the bans (bans win) and BEFORE per-IP port access (which must not
         # reopen what a zone closes). Established flows return from there unchanged.
@@ -1157,12 +1158,13 @@ __FWD_HOST6_ACCEPT_RULES__
         # direction: it cuts existing and new flows from a banned client (Q1) and the replies of
         # a banned server to a container-initiated flow (Q2). Every rule is tagged
         # "nftban:fwd:<id>"; a rule in this chain WITHOUT that tag is unmanaged (C20 STOP).
-        ip6 saddr != @whitelist_ipv6 ip6 saddr @blacklist_manual_ipv6 counter drop comment "nftban:fwd:ban-manual"
+        iifname != @fwd_antispoof_ifaces ip6 saddr != @whitelist_ipv6 ip6 saddr @blacklist_manual_ipv6 counter drop comment "nftban:fwd:ban-manual"
         # v1.241 row 1294 (owner option (i), 2026-12-16): feed / GeoBan / CIDR bans (this set) apply
         # to forwarded traffic entering from WAN/untrusted interfaces; traffic entering from an
         # internal interface (fwd_antispoof_ifaces = egress bridges + route in-interfaces) is
-        # governed by the forward policy (route rows, explicit drop). Manual single-IP bans above
-        # stay unscoped. INPUT is not changed.
+        # governed by the forward policy (route rows, explicit drop). Owner FINAL 2026-12-16:
+        # internal networks get port/route ALLOW/DROP only, no IP/CIDR bans of any kind, so the
+        # manual-ban match above and the INPUT ban matches carry the same scope.
         iifname != @fwd_antispoof_ifaces ip6 saddr != @whitelist_ipv6 ip6 saddr @blacklist_ipv6 counter drop comment "nftban:fwd:ban"
         ct state established,related counter accept comment "nftban:fwd:ct"
         ct state invalid counter drop comment "nftban:fwd:invalid"
