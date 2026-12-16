@@ -2535,6 +2535,65 @@ _status_section_logs() {
     echo ""
 }
 
+# AUTO-REPORTS PRODUCER STATE (v1.241 R9, BUG-STATUS-AUTO-REPORTS-ENABLED-FROM-DIRECTORY-EXISTENCE)
+# Reports are produced by nftban-report-daily.timer (`nftban report run daily`) and by the
+# schedules `nftban report schedule` writes to /etc/cron.d/nftban-stats; they are written to
+# ${NFTBAN_LOG_DIR}/reports (cmd_report.sh NFTBAN_REPORTS_DIR). The old check said ENABLED
+# when ${NFTBAN_DATA_DIR}/reports existed, a directory no producer writes. A directory is
+# never evidence of a producer; a producer that cannot be read is UNKNOWN.
+# Prints: STATE|detail|reports_dir   (STATE = ENABLED | DISABLED | UNKNOWN)
+_status_auto_reports_state() {
+    local timer="nftban-report-daily.timer"
+    local cron_file="${NFTBAN_CRON_FILE:-/etc/cron.d/nftban-stats}"
+    local dir="${NFTBAN_REPORTS_DIR:-${STATS_REPORTS_DIR:-${NFTBAN_LOG_DIR:-/var/log/nftban}/reports}}"
+    local t_active="" t_enabled="" line freq
+    local -a src=() unknown=() off=()
+
+    if command -v systemctl >/dev/null 2>&1; then
+        t_active=$(systemctl is-active "$timer" 2>/dev/null) || true
+        t_enabled=$(systemctl is-enabled "$timer" 2>/dev/null) || true
+    fi
+    case "$t_active" in
+        active) src+=("daily timer") ;;
+        inactive|failed|activating|deactivating)
+            [[ "$t_enabled" == "enabled" ]] && off+=("daily timer enabled but ${t_active}") ;;
+        *) unknown+=("timer state unreadable") ;;
+    esac
+
+    if [[ -e "$cron_file" ]]; then
+        if [[ -r "$cron_file" ]]; then
+            for freq in daily weekly monthly; do
+                while IFS= read -r line; do
+                    [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+                    if [[ "$line" =~ nftban.*report.*run.*${freq} ]]; then
+                        src+=("cron ${freq}"); break
+                    fi
+                done < "$cron_file"
+            done
+        else
+            unknown+=("${cron_file} unreadable")
+        fi
+    fi
+
+    local count="" f
+    if [[ -d "$dir" && -r "$dir" && -x "$dir" ]]; then
+        count=0
+        for f in "$dir"/*.html "$dir"/*.json; do [[ -f "$f" ]] && count=$((count + 1)); done
+    fi
+    local cnt_txt="report count unknown"
+    [[ -n "$count" ]] && cnt_txt="${count} reports"
+    [[ "$count" == "0" ]] && cnt_txt="no reports yet"
+
+    local IFS=','
+    if (( ${#src[@]} > 0 )); then
+        printf 'ENABLED|%s; %s|%s\n' "${src[*]}" "$cnt_txt" "$dir"
+    elif (( ${#unknown[@]} > 0 )); then
+        printf 'UNKNOWN|%s|%s\n' "${unknown[*]}" "$dir"
+    else
+        printf 'DISABLED|%s|%s\n' "${off[*]:-no report timer or schedule}" "$dir"
+    fi
+}
+
 _status_section_requirements() {
     # ─────────────────────────────────────────────────────────────────────
     # SYSTEM REQUIREMENTS
@@ -2571,18 +2630,12 @@ _status_section_requirements() {
     printf "  %-20s %s\n" "Email..............." "$email_status"
 
     # Check Auto-Reports
-    local report_status="DISABLED"
-    if [[ -d "${NFTBAN_DATA_DIR}/reports" ]]; then
-        local report_count
-        report_count=$(find "${NFTBAN_DATA_DIR}/reports" -type f \( -name "*.html" -o -name "*.json" \) 2>/dev/null | wc -l)
-        if [[ $report_count -gt 0 ]]; then
-            report_status="ENABLED ($report_count reports)"
-        else
-            report_status="ENABLED (no reports yet)"
-        fi
-    fi
-    printf "  %-20s %s\n" "Auto-Reports........" "$report_status"
-    echo "      → ${NFTBAN_DATA_DIR}/reports/"
+    # v1.241 R9: the producer (timer / cron schedules), not the existence of a directory.
+    local _ar _ar_state _ar_detail _ar_dir
+    _ar=$(_status_auto_reports_state)
+    IFS='|' read -r _ar_state _ar_detail _ar_dir <<<"$_ar"
+    printf "  %-20s %s\n" "Auto-Reports........" "${_ar_state} (${_ar_detail//,/, })"
+    echo "      → ${_ar_dir}/"
     echo ""
 }
 
