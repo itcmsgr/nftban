@@ -93,6 +93,14 @@ else
     no "row 1308: init_t grant on nftban_var_lib_t missing or broader than file read"
 fi
 
+# Row 1310 (v1.241): nft in nftband_t must be able to autoload nft expression modules
+# (the recovery rebuild after an E1 boot), through the refpolicy interface.
+if grep -qE '^\s*kernel_request_load_module\(nftband_t\)\s*$' <<<"$te_code"; then
+    ok "row 1310: nftband_t may request kernel module loads (nft expression autoload)"
+else
+    no "row 1310: kernel_request_load_module(nftband_t) missing — the recovery rebuild after E1 cannot load the full ruleset"
+fi
+
 # ⛔ NON-VACUITY: the assertions above must be capable of failing. Prove the
 # matcher does not simply match anything.
 if rules | grep -qE '^/etc/nftban/generated/NOT-A-REAL-FILE\\\.nft\s'; then
