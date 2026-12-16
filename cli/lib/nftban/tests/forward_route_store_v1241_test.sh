@@ -129,7 +129,13 @@ route_suite() {
     rc=0; out=$(lib "$root" "$e" '_nftban_fwd_route_store_problem' 2>&1) || rc=$?
     [[ $rc -eq 1 ]] && ok "SB4 a same-bridge row whose bridge is absent (Compose down) does not refuse the render" || no "SB4 absent bridge" "rc=$rc $out"
     e=$(newetc "sbs$RANDOM"); printf '%s\n' "$LEGACY" > "$(store "$e")"
+    # Inactive (no nftban forward chain: the nft stub fails): the line speaks of activation (C5).
+    printf '#!/bin/sh\nexit 1\n' > "$SB/bin/nft"; chmod +x "$SB/bin/nft"
     out=$(lib "$root" "$e" '_nftban_fwd_same_bridge_check "$(nftban_forward_records 2>/dev/null)"' 2>&1)
+    [[ "$out" == *"br-app0 IPv4: 3 ports; traffic between them WOULD BE CUT at activation"* ]] && ok "SB5a inactive: same-bridge traffic reported as WOULD BE CUT at activation (preview)" || no "SB5a" "$out"
+    printf '#!/bin/sh\nexit 0\n' > "$SB/bin/nft"
+    out=$(lib "$root" "$e" '_nftban_fwd_same_bridge_check "$(nftban_forward_records 2>/dev/null)"' 2>&1)
+    rm -f "$SB/bin/nft"
     if [[ "$out" == *"br-app0 IPv4: 3 ports; traffic between them is DROPPED"*"--in br-app0 --out br-app0"* && "$out" == *"br-app0 IPv6: 3 ports; bridge-nf-call=0"* \
           && "$out" != *br-one* && "$out" != *eth9* && "$(cat "$(store "$e")")" == "$(printf '%s\n' "$LEGACY")" ]]; then
         ok "SB5 status: a 3-port bridge reports DROPPED + the command (IPv4, call=1), not filtered (IPv6, call=0); 1-port bridge and non-bridge silent; nothing written"
@@ -141,6 +147,21 @@ route_suite() {
     out=$(lib "$root" "$e" '_nftban_fwd_same_bridge_check ""' 2>&1)
     [[ "$out" == *"br_netfilter not loaded"*"not filtered by NFTBan"* ]] && ok "SB7 br_netfilter unloaded: reported as not passing NFTBan's hook (no enforcement claimed)" || no "SB7" "$out"
     printf '1\n' > "$SB/procbr/bridge-nf-call-iptables"; printf '0\n' > "$SB/procbr/bridge-nf-call-ip6tables"
+
+    # PV — v1.241 C5 preview: Docker's xt DNAT target decoded from the text listing (one
+    # distinct target), UNKNOWN (empty) when two targets serve the same port.
+    cat > "$SB/bin/nft" <<'NFT'
+#!/bin/sh
+case "$*" in
+  "list table ip nat") printf '%s\n' 'table ip nat {' '	chain DOCKER {' '		iifname != "br-app0" tcp dport 8181 counter packets 0 bytes 0 dnat to 192.0.2.66:80' '		tcp dport 81810 counter packets 0 bytes 0 dnat to 192.0.2.70:80' '		tcp dport 9000 dnat to 192.0.2.66:90' '		tcp dport 9000 dnat to 192.0.2.67:90' '	}' '}' ;;
+  *) exit 1 ;;
+esac
+NFT
+    chmod +x "$SB/bin/nft"
+    local t1 t2
+    t1=$(lib "$root" "$SB" '_nftban_fwd_xt_target ip nat tcp 8181' 2>&1); t2=$(lib "$root" "$SB" '_nftban_fwd_xt_target ip nat tcp 9000' 2>&1)
+    rm -f "$SB/bin/nft"
+    [[ "$t1" == "192.0.2.66:80" && -z "$t2" ]] && ok "PV xt DNAT target decoded (8181 -> 192.0.2.66:80, not the 81810 rule); two targets for one port -> UNKNOWN" || no "PV" "t1=$t1 t2=$t2"
 
     # F — field errors (validator, direct)
     local bad=0 r
