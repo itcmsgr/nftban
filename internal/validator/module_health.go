@@ -1231,58 +1231,14 @@ func collectEvidenceSetElementsState() (counts map[string]int, unknown map[strin
 	return counts, unknown
 }
 
-// countSetElements returns the number of elements in a kernel set.
-//
-// countSetElementsFunc is the default implementation for set element queries.
-// Tests override this via the function variable (same pattern as
-// defaultServiceChecker in validator.go:70).
-var countSetElementsFunc = countSetElementsReal
-
-// ⛔ countSetElements (the int-returning wrapper) was REMOVED in v1.229.11.
-// The failure-truth lane replaced its callers with the three-valued
-// countSetElementsState* family, because an int alone cannot distinguish
-// CONFIRMED-ABSENT from COULD-NOT-READ.
+// v1.241 (OPEN_NFT_PARSER_FAILURE_TRUTH_TAIL, the two TIER-2 waivers): the
+// int-returning countSetElementsReal and its seam countSetElementsFunc were
+// REMOVED. Their wrapper went in v1.229.11 and nothing read the seam since: the
+// function returned 0 for an exec error and for a decode error. Set counts in
+// this package come only from the three-valued countSetElementsState below.
 //   A FAILED READ IS NOT A COUNT OF ZERO.
-// countSetElementsFunc is retained: completeness_test.go swaps it to stub the
-// real nft query, so it is a live test seam rather than dead code.
 
-// countSetElementsReal queries the kernel for actual element count in a set.
-// v1.82 CF-4: replaces the v1.81 stub that always returned 0.
-//
-// Uses `nft -j list set <family> <table> <name>` which returns the full
-// set including an "elem" array when elements exist. The "elem" key is
-// absent when the set is empty (returns 0 in that case).
-//
-// This is called for enforcement-critical sets only (BotGuard ban/suspect,
-// manual blacklist). The cost is one nft command per set query.
-func countSetElementsReal(family, setName string) int {
-	table := "nftban"
-	out, err := procenv.Command("nft", "-j", "list", "set", family, table, setName).Output()
-	if err != nil {
-		return 0
-	}
-
-	// Parse JSON: {"nftables": [{"metainfo":...}, {"set": {..., "elem": [...]}}]}
-	var result struct {
-		Nftables []struct {
-			Set *struct {
-				Elem []interface{} `json:"elem"`
-			} `json:"set,omitempty"`
-		} `json:"nftables"`
-	}
-	if err := json.Unmarshal(out, &result); err != nil {
-		return 0
-	}
-
-	for _, obj := range result.Nftables {
-		if obj.Set != nil {
-			return len(obj.Set.Elem)
-		}
-	}
-	return 0
-}
-
-// countSetElementsState is the 3-valued sibling of countSetElements (v1.211
+// countSetElementsState is the 3-valued set counter (v1.211
 // HEALTH-FALSE-ZERO). It distinguishes a FAILED read (unknown — cannot prove
 // state) from a genuinely EMPTY set and from a CONFIRMED-ABSENT set, so a set
 // read failure on an enforcement-relevant set degrades the verdict instead of
@@ -1297,8 +1253,7 @@ func countSetElementsReal(family, setName string) int {
 //	count=0, exists=false, unknown=false → set confirmed absent (NEUTRAL — idle ok)
 //	count=0, exists=false, unknown=true  → read failed (enforcement state UNKNOWN)
 //
-// countSetElementsStateFunc is the test seam (same indirection pattern as
-// countSetElementsFunc above).
+// countSetElementsStateFunc is the test seam.
 var countSetElementsStateFunc = countSetElementsStateReal
 
 func countSetElementsState(family, setName string) (count int, exists bool, unknown bool) {
