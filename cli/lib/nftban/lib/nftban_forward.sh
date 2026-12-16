@@ -568,6 +568,7 @@ _nftban_fwd_same_bridge_check() {
             rows=$(printf '%s\n' "$recs" | awk -F'|' -v f="$fam" -v b="$b" '$1=="route" && $2==f && $3==b && $5==b && $9=="accept"' | wc -l)
             if (( rows > 0 )); then echo "  $b IPv$fam: $n ports; same-bridge accept rows: $rows (other traffic between them is dropped)"
             elif _nftban_fwd_enforcing; then echo "  $b IPv$fam: $n ports; traffic between them is DROPPED by the forward policy (no same-bridge row). To allow: nftban firewall forward allow route --family $fam --in $b --out $b --proto any --action accept"
+            elif [[ $? -eq 2 ]]; then echo "  $b IPv$fam: $n ports; no same-bridge row; UNKNOWN whether the NFTBan forward policy is active (the forward chain could not be read)"
             else echo "  $b IPv$fam: $n ports; traffic between them WOULD BE CUT at activation (no same-bridge row). To allow: nftban firewall forward allow route --family $fam --in $b --out $b --proto any --action accept"; fi
         done
     done
@@ -1290,7 +1291,14 @@ nftban_forward_published_dnat() {
 # _nftban_fwd_enforcing : rc 0 when the nftban forward chain is loaded (forwarding policy is
 # enforced now), rc 1 when it is not (inactive install, disabled, flushed). v1.241 C5: the
 # status then speaks of what activation WOULD do.
-_nftban_fwd_enforcing() { nft list chain ip nftban forward >/dev/null 2>&1; }
+_nftban_fwd_enforcing() {
+    local e
+    e=$(nft list chain ip nftban forward 2>&1 >/dev/null) && return 0
+    # rc 1 only for an ABSENT chain or table; any other read failure is UNKNOWN (rc 2), never
+    # "not active" (nft-parser contract: unknown never becomes known absent).
+    [[ "$e" == *"No such file or directory"* ]] && return 1
+    return 2
+}
 
 # _nftban_fwd_xt_target <family> <table> <proto> <port> : v1.241 C5. Docker's iptables-nft DNAT
 # is an xt target in JSON; the text listing decodes it ("dnat to 192.0.2.66:80"). Prints the
@@ -1478,7 +1486,7 @@ nftban_forward_status() {
         echo ""
     fi
     echo "Bridges (discovery informs; nothing is written):"
-    local _bmap="" _bident _brt
+    local _bmap="" _bident _brt _bfe=0
     _bmap=$(_nftban_fwd_docker_bridges 2>/dev/null) || _bmap=""
     out=$(ip -o link show type bridge 2>/dev/null | awk -F': ' '{print $2}' | sed 's/@.*//' || true)
     if [[ -z "$out" ]]; then echo "  none"; else
@@ -1488,7 +1496,8 @@ nftban_forward_status() {
             _brt=$(printf '%s\n' "$recs" | awk -F'|' -v b="$b" '$1=="route" && $3==b && $5!=b && $5!="host" && $9=="accept"' | wc -l)
             if [[ $'\n'"$recs"$'\n' == *$'\n'"egress|${b}"[$'|\n']* ]]; then echo "  $b: egress ALLOWED (stored)"
             elif (( _brt > 0 )); then echo "  $b: forwarding out of it allowed by $_brt route row(s) (stored)"
-            elif ! _nftban_fwd_enforcing; then echo "  $b: no egress or route allow: forwarding out of it WOULD BE CUT at activation. To allow: nftban firewall forward allow route --family 4 --in $b --out <uplink> --proto any --action accept"
+            elif _nftban_fwd_enforcing; _bfe=$?; (( _bfe == 2 )); then echo "  $b: no egress or route allow; UNKNOWN whether the NFTBan forward policy is active (the forward chain could not be read)"
+            elif (( _bfe == 1 )); then echo "  $b: no egress or route allow: forwarding out of it WOULD BE CUT at activation. To allow: nftban firewall forward allow route --family 4 --in $b --out <uplink> --proto any --action accept"
             elif nftban_forward_recognised_bridge "$b"; then echo "  $b: recognised (Docker bridge${_bident:+; $(_nftban_fwd_ident_text "$_bident")}); not allowed. To allow: nftban firewall forward allow egress $b"
             else echo "  $b: not a recognised and tested bridge (not supported)"; fi
         done <<<"$out"
@@ -1516,7 +1525,7 @@ nftban_forward_status() {
             echo "  none"
         else
             local f t p port br tgt what srcs _xt _sn _enf=0
-            _nftban_fwd_enforcing && _enf=1
+            _nftban_fwd_enforcing && _enf=1 || _enf=$(( $? == 2 ? 2 : 0 ))
             while IFS=$'\t' read -r f t p port br tgt; do
                 [[ -n "$f" ]] || continue
                 what="$f $t DNAT"
@@ -1535,7 +1544,8 @@ nftban_forward_status() {
                 [[ "$port" =~ ^[0-9]+$ ]] || { echo "  $port/$p ($what): UNKNOWN (port not a single number)"; continue; }
                 # v1.241 N-6: only allows of the DNAT's own family apply to it (inet = both).
                 srcs=$(printf '%s\n' "$recs" | awk -F'|' -v p="$p" -v n="$port" -v f="$f" '$1=="publish" && $2==p && $3==n && (f=="inet" || (f=="ip" && $4=="4") || (f=="ip6" && $4=="6")) {print $5" (IPv"$4")"}' | paste -sd, - || true)
-                if [[ -n "$srcs" && $_enf -eq 1 ]]; then echo "  $port/$p ($what): allowed for $srcs (stored; applied at the last rebuild)"
+                if [[ $_enf -eq 2 ]]; then echo "  $port/$p ($what): ${srcs:+stored allow for $srcs; }UNKNOWN whether the NFTBan forward policy is active (the forward chain could not be read)"
+                elif [[ -n "$srcs" && $_enf -eq 1 ]]; then echo "  $port/$p ($what): allowed for $srcs (stored; applied at the last rebuild)"
                 elif [[ -n "$srcs" ]]; then echo "  $port/$p ($what): allowed for $srcs at activation (stored; NFTBan forwarding policy not active now); every other source WOULD BE CUT"
                 elif [[ $_enf -eq 1 ]]; then echo "  $port/$p ($what): not allowed: blocked by the NFTBan forward policy"
                 else echo "  $port/$p ($what): WOULD BE CUT at activation (no publish allow). To allow: nftban firewall forward allow publish $port/$p --from <addr|prefix|any> --family $([[ $f == ip6 ]] && echo 6 || echo 4)"; fi

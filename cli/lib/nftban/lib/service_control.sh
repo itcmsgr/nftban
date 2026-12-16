@@ -539,9 +539,15 @@ nftban_enable_all() {
     # v1.241 C4 (row 1287): the state a failed activation must return to, recorded before
     # anything changes: whether NFTBan tables were loaded, and each core unit's enablement
     # and activity.
-    local _pre_tables=0 _pre_u _en_apply=""
+    local _pre_tables=0 _pre_u _en_apply="" _pre_list
     local -A _pre_en=() _pre_act=()
-    nft list tables 2>/dev/null | grep -qxE 'table (ip|ip6) nftban' && _pre_tables=1
+    # An unreadable table list is UNKNOWN, never "no NFTBan tables" (a failed activation would
+    # then delete tables that were there): refuse before anything changes.
+    if ! _pre_list=$(nft list tables 2>/dev/null); then
+        echo "REFUSED: nftban enable: the loaded nftables tables cannot be read (state UNKNOWN); nothing was changed." >&2
+        return 1
+    fi
+    grep -qxE 'table (ip|ip6) nftban' <<<"$_pre_list" && _pre_tables=1
     for _pre_u in nftband.socket nftband.service \
                   "${NFTBAN_TIMER_HEALTH:-nftban-health.timer}" \
                   "${NFTBAN_TIMER_MAINTENANCE:-nftban-maintenance.timer}" \
@@ -809,7 +815,10 @@ nftban_enable_all() {
                 if [[ $_pre_tables -eq 0 ]]; then
                     local _fam
                     for _fam in ip ip6; do nftban_nft_write delete table "$_fam" nftban 2>/dev/null || true; done
-                    if nft list tables 2>/dev/null | grep -qxE 'table (ip|ip6) nftban'; then
+                    local _post_list
+                    if ! _post_list=$(nft list tables 2>/dev/null); then
+                        echo "  ❌ the tables could not be read after the failed activation: removal NOT verified" >&2; _undo_rc=1
+                    elif grep -qxE 'table (ip|ip6) nftban' <<<"$_post_list"; then
                         echo "  ❌ NFTBan tables are STILL in the kernel after the failed activation" >&2; _undo_rc=1
                     fi
                 fi

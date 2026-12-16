@@ -129,10 +129,15 @@ route_suite() {
     rc=0; out=$(lib "$root" "$e" '_nftban_fwd_route_store_problem' 2>&1) || rc=$?
     [[ $rc -eq 1 ]] && ok "SB4 a same-bridge row whose bridge is absent (Compose down) does not refuse the render" || no "SB4 absent bridge" "rc=$rc $out"
     e=$(newetc "sbs$RANDOM"); printf '%s\n' "$LEGACY" > "$(store "$e")"
-    # Inactive (no nftban forward chain: the nft stub fails): the line speaks of activation (C5).
-    printf '#!/bin/sh\nexit 1\n' > "$SB/bin/nft"; chmod +x "$SB/bin/nft"
+    # Inactive (no nftban forward chain: the nft stub says it is absent): the line speaks of activation (C5).
+    printf '#!/bin/sh\necho "Error: No such file or directory" >&2\nexit 1\n' > "$SB/bin/nft"; chmod +x "$SB/bin/nft"
     out=$(lib "$root" "$e" '_nftban_fwd_same_bridge_check "$(nftban_forward_records 2>/dev/null)"' 2>&1)
     [[ "$out" == *"br-app0 IPv4: 3 ports; traffic between them WOULD BE CUT at activation"* ]] && ok "SB5a inactive: same-bridge traffic reported as WOULD BE CUT at activation (preview)" || no "SB5a" "$out"
+    # The forward chain cannot be read (any other nft failure): UNKNOWN, never "inactive" (parser contract).
+    printf '#!/bin/sh\necho "Error: Operation not permitted" >&2\nexit 1\n' > "$SB/bin/nft"
+    out=$(lib "$root" "$e" '_nftban_fwd_same_bridge_check "$(nftban_forward_records 2>/dev/null)"' 2>&1)
+    [[ "$out" == *"br-app0 IPv4: 3 ports; no same-bridge row; UNKNOWN whether the NFTBan forward policy is active"* && "$out" != *"WOULD BE CUT"* && "$out" != *DROPPED* ]] \
+        && ok "SB5u forward chain unreadable: UNKNOWN, neither WOULD BE CUT nor DROPPED" || no "SB5u" "$out"
     printf '#!/bin/sh\nexit 0\n' > "$SB/bin/nft"
     out=$(lib "$root" "$e" '_nftban_fwd_same_bridge_check "$(nftban_forward_records 2>/dev/null)"' 2>&1)
     rm -f "$SB/bin/nft"
