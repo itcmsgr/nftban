@@ -287,7 +287,11 @@ cc_apply_begin() {
             grep -qx "table $_fam nftban" <<<"$_t" || continue
             nft list table "$_fam" nftban >> "$CC_WORK/kernel-before.nft" 2>>"$CC_WORK/dump.err" || { _ok=1; break; }
         done
-        [[ -s "$CC_WORK/kernel-before.nft" ]] || _ok=1
+        # v1.241 C3 (33_ §0.5, owner GO 2026-12-16): NO NFTBan table before the change is a
+        # valid, recorded before-state (the first activation from the inert install, or an
+        # enable after `disable all --flush-rules`). The rollback transaction always deletes
+        # both NFTBan tables and then loads this file, so an empty file restores "no NFTBan
+        # table". Only an unreadable table list or a failed dump refuses.
     else
         _ok=1
     fi

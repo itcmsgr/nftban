@@ -496,6 +496,19 @@ nftban_enable_all() {
 
     # Track which firewall was disabled for rollback
     local _prev_firewall=""
+    # v1.241 C4 (row 1287): the state a failed activation must return to, recorded before
+    # anything changes: whether NFTBan tables were loaded, and each core unit's enablement
+    # and activity.
+    local _pre_tables=0 _pre_u _en_apply=""
+    local -A _pre_en=() _pre_act=()
+    nft list tables 2>/dev/null | grep -qxE 'table (ip|ip6) nftban' && _pre_tables=1
+    for _pre_u in nftband.socket nftband.service \
+                  "${NFTBAN_TIMER_HEALTH:-nftban-health.timer}" \
+                  "${NFTBAN_TIMER_MAINTENANCE:-nftban-maintenance.timer}" \
+                  "${NFTBAN_TIMER_WATCHDOG:-nftban-watchdog.timer}"; do
+        _pre_en[$_pre_u]=$(systemctl is-enabled "$_pre_u" 2>/dev/null) || true
+        systemctl is-active --quiet "$_pre_u" 2>/dev/null && _pre_act[$_pre_u]=1
+    done
 
     # Check and resolve firewall conflicts first
     # Detect BEFORE disabling (using runtime state, not binary presence)
@@ -678,14 +691,9 @@ nftban_enable_all() {
     # converge"), and its post-validation needs active NFTBan timers (VAL-TIMER-001). Restore
     # the daemon socket/service and the core timers first (per the unit record, as below); a
     # failed enable stops again only those this run started.
-    local _pre_tmr _pre_started=()
-    for _pre_tmr in nftband.socket nftband.service \
-                    "${NFTBAN_TIMER_HEALTH:-nftban-health.timer}" \
-                    "${NFTBAN_TIMER_MAINTENANCE:-nftban-maintenance.timer}" \
-                    "${NFTBAN_TIMER_WATCHDOG:-nftban-watchdog.timer}"; do
-        systemctl is-active --quiet "$_pre_tmr" 2>/dev/null && continue
-        _nftban_restore_unit "$_pre_tmr" core
-        systemctl is-active --quiet "$_pre_tmr" 2>/dev/null && _pre_started+=("$_pre_tmr")
+    for _pre_u in "${!_pre_en[@]}"; do
+        [[ -n "${_pre_act[$_pre_u]:-}" ]] && continue
+        _nftban_restore_unit "$_pre_u" core
     done
     echo "[4/10] Initializing firewall..."
     if true; then
@@ -695,10 +703,15 @@ nftban_enable_all() {
             # it left this branch — which rolls the previous firewall back and returns
             # 1 — with no evidence at all. Capture it; report a BOUNDED excerpt.
             # Pass/fail semantics and the rollback below are unchanged.
+            # v1.241 C3 (33_ §0.5): the activation is a commit-confirm apply. It is rolled
+            # back automatically (kernel, the changed configuration including the switch, at a
+            # reboot before confirm too) unless the admin confirms it.
             local _fw_rc=0 _fw_out="" _fw_line
-            _fw_out="$(nftban firewall rebuild 2>&1)" || _fw_rc=$?
+            _en_apply=""
+            _fw_out="$(nftban firewall rebuild --confirm 2>&1)" || _fw_rc=$?
+            _en_apply=$(printf '%s\n' "$_fw_out" | awk '!a { for (i = 1; i + 3 <= NF; i++) if ($i == "nftban" && $(i+1) == "firewall" && $(i+2) == "confirm") { a = $(i+3); break } } END { print a }') || _en_apply=""
             if [[ $_fw_rc -eq 0 ]]; then
-                echo "  ✅ Firewall initialized"
+                echo "  ✅ Firewall activated as a PENDING change${_en_apply:+ (apply $_en_apply)}"
             else
                 echo "  ❌ ERROR: Failed to initialize firewall (exit $_fw_rc)" >&2
                 if [[ -n "$_fw_out" ]]; then
@@ -706,7 +719,7 @@ nftban_enable_all() {
                         if [[ -n "$_fw_line" ]]; then
                             echo "     rebuild: $_fw_line" >&2
                         fi
-                    done <<< "$(printf '%s\n' "$_fw_out" | tail -n 5)"
+                    done <<< "$(printf '%s\n' "$_fw_out" | awk '/REFUSED|refused|invalid|ERROR/ && n < 5 { print; n++ }'; printf '%s\n' "$_fw_out" | tail -n 5)"
                 fi
                 # ROLLBACK: Restore previous firewall if we disabled one
                 if [[ -n "$_prev_firewall" ]]; then
@@ -726,12 +739,32 @@ nftban_enable_all() {
                     esac
                     echo "  ✅ Previous firewall restored: $_prev_firewall"
                 fi
-                echo "  ❌ Protection failed — rollback applied" >&2
                 # v1.235: a failed enable leaves NFTBan in its previous (disabled) state.
+                # v1.241 C4 (row 1287): exactly the recorded state: each core unit back to its
+                # enablement and activity before this run, and when no NFTBan table was loaded
+                # before, none is left (foreign tables are never touched).
                 _nftban_set_config "NFTBAN_ENABLED" "false"
-                for _pre_tmr in "${_pre_started[@]}"; do
-                    systemctl disable --now "$_pre_tmr" >/dev/null 2>&1 || true
+                local _undo_rc=0
+                for _pre_u in nftband.socket "${!_pre_en[@]}"; do
+                    [[ -n "${_pre_act[$_pre_u]:-}" ]] || systemctl stop "$_pre_u" >/dev/null 2>&1 || true
                 done
+                for _pre_u in "${!_pre_en[@]}"; do
+                    [[ "${_pre_en[$_pre_u]}" == enabled ]] && continue
+                    [[ "$(systemctl is-enabled "$_pre_u" 2>/dev/null)" == enabled ]] || continue
+                    systemctl disable "$_pre_u" >/dev/null 2>&1 || { echo "  ❌ could not disable $_pre_u again" >&2; _undo_rc=1; }
+                done
+                if [[ $_pre_tables -eq 0 ]]; then
+                    local _fam
+                    for _fam in ip ip6; do nftban_nft_write delete table "$_fam" nftban 2>/dev/null || true; done
+                    if nft list tables 2>/dev/null | grep -qxE 'table (ip|ip6) nftban'; then
+                        echo "  ❌ NFTBan tables are STILL in the kernel after the failed activation" >&2; _undo_rc=1
+                    fi
+                fi
+                if [[ $_undo_rc -eq 0 ]]; then
+                    echo "  ❌ Activation failed — previous state restored (switch off, units as before, no partial NFTBan tables)" >&2
+                else
+                    echo "  ❌ Activation failed — previous state NOT fully restored (see above)" >&2
+                fi
                 return 1
             fi
         fi
@@ -958,6 +991,14 @@ nftban_enable_all() {
     done
     if [[ $geoip_present -eq 0 && "${NFTBAN_GEOIP_ENABLED:-true}" == "true" ]]; then
         validation_failures+=("GeoIP database: missing (DEGRADED)")
+    fi
+
+    # v1.241 C3: the activation stays pending until the admin confirms it.
+    if [[ -n "$_en_apply" ]]; then
+        echo "⏳ PENDING CONFIRM (apply $_en_apply): test NEW connections now (SSH, published ports, container traffic)."
+        echo "   Keep it:  nftban firewall confirm $_en_apply"
+        echo "   Without a confirm it is rolled back automatically at the deadline shown above, or at a reboot."
+        echo ""
     fi
 
     # Final verdict
