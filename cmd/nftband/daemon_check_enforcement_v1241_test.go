@@ -16,6 +16,7 @@
 package main
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 
@@ -55,5 +56,23 @@ func TestCheckReply_Enforcement(t *testing.T) {
 	}
 	if calls != 0 {
 		t.Errorf("the ruleset was read %d times for replies that must not read it", calls)
+	}
+}
+
+func TestAddWhitelistReply_UnknownIsNotAbsent(t *testing.T) {
+	d := map[string]any{}
+	addWhitelistReply(d, true, "whitelist_ipv4", nil)
+	if d["whitelisted"] != true || d["whitelist_set"] != "whitelist_ipv4" || d["whitelist_error"] != nil {
+		t.Fatalf("present: %v", d)
+	}
+	d = map[string]any{}
+	addWhitelistReply(d, false, "whitelist_ipv6", nil)
+	if d["whitelisted"] != false {
+		t.Fatalf("absent: %v", d)
+	}
+	d = map[string]any{}
+	addWhitelistReply(d, false, "", errors.New("whitelist_ipv4 could not be read: set not initialised"))
+	if _, has := d["whitelisted"]; has || d["whitelist_error"] == nil {
+		t.Fatalf("read error must be whitelist_error, never whitelisted=false: %v", d)
 	}
 }

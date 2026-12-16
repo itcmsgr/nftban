@@ -1093,6 +1093,37 @@ func (b *Backend) CheckIP(ctx context.Context, ip string) (bool, string, error) 
 	return false, "", nil
 }
 
+// CheckWhitelistIP reports whether ip is an element of whitelist_ipv4 / whitelist_ipv6 (read
+// operation, same netlink reader and element match as CheckIP). v1.241 row 1006: the daemon's
+// `check` reply uses it so a non-root operator's `whitelist add` can be confirmed. Unlike CheckIP,
+// an unreadable set is an error (UNKNOWN), never "not whitelisted".
+func (b *Backend) CheckWhitelistIP(ip string) (bool, string, error) {
+	parsed := net.ParseIP(ip)
+	if parsed == nil {
+		return false, "", fmt.Errorf("invalid IP: %s", ip)
+	}
+	normalizedIP, set, name := parsed.String(), b.setWhitelistIPv6, "whitelist_ipv6"
+	if v4 := parsed.To4(); v4 != nil {
+		normalizedIP, set, name = v4.String(), b.setWhitelistIPv4, "whitelist_ipv4"
+	}
+	if err := b.ensureNetlink(); err != nil {
+		return false, "", fmt.Errorf("%s could not be read: %w", name, err)
+	}
+	if set == nil {
+		return false, "", fmt.Errorf("%s could not be read: set not initialised", name)
+	}
+	elements, err := b.nft.GetSetElements(set)
+	if err != nil {
+		return false, "", fmt.Errorf("%s could not be read: %w", name, err)
+	}
+	for _, elem := range elements {
+		if elem == normalizedIP || strings.HasPrefix(elem, normalizedIP+"/") {
+			return true, name, nil
+		}
+	}
+	return false, name, nil
+}
+
 // checkIPCLI is a fallback for CheckIP using CLI
 func (b *Backend) checkIPCLI(ctx context.Context, ip string, isIPv6 bool) (bool, string, error) {
 	var table, set string

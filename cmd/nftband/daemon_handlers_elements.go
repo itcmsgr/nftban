@@ -303,7 +303,25 @@ func (d *Daemon) handleCheckRequest(params map[string]any) SocketResponse {
 		return SocketResponse{Success: false, Error: err.Error()}
 	}
 
-	return SocketResponse{Success: true, Data: checkReply(ip, banned, set, params)}
+	data := checkReply(ip, banned, set, params)
+	// v1.241 row 1006: on request, the whitelist membership too, so a non-root operator's
+	// `whitelist add` is confirmed by the daemon (nft needs root). An unreadable set is reported
+	// as whitelist_error (UNKNOWN), never as not whitelisted.
+	if want, _ := params["whitelist"].(bool); want {
+		wl, wlSet, werr := d.backend.CheckWhitelistIP(ip)
+		addWhitelistReply(data, wl, wlSet, werr)
+	}
+	return SocketResponse{Success: true, Data: data}
+}
+
+// addWhitelistReply adds the whitelist fields of the `check` reply.
+func addWhitelistReply(data map[string]any, wl bool, set string, err error) {
+	if err != nil {
+		data["whitelist_error"] = err.Error()
+		return
+	}
+	data["whitelisted"] = wl
+	data["whitelist_set"] = set
 }
 
 // checkReply builds the `check` reply. v1.241 row 1006: on request ("enforcement": true), a

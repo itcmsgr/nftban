@@ -635,6 +635,24 @@ nft_ipc_check() {
     fi
 }
 
+# Whitelist membership through the daemon's read-only `check` method (v1.241 row 1006: a non-root
+# operator cannot run nft). Prints "present", "absent" or "unknown: <reason>"; UNKNOWN is never
+# ABSENT. Usage: state=$(nft_ipc_whitelist_state <ip>)
+nft_ipc_whitelist_state() {
+    local ip="$1" response reason
+    response=$(nft_ipc_request "check" "$(jq -nc --arg ip "$ip" '{ip: $ip, whitelist: true}')" 2>/dev/null)
+    if ! nft_ipc_success "$response"; then
+        reason=$(nft_ipc_error "$response" 2>/dev/null)
+        echo "unknown: ${reason:-no answer from nftband}"
+        return 0
+    fi
+    jq -r 'if (.data.whitelist_error // "") != "" then "unknown: " + .data.whitelist_error
+           elif .data.whitelisted == true then "present"
+           elif .data.whitelisted == false then "absent"
+           else "unknown: nftband did not report whitelist membership (a daemon older than v1.241?)" end' \
+        <<<"$response" 2>/dev/null || echo "unknown: unreadable reply"
+}
+
 # Get daemon status
 # Usage: status=$(nft_ipc_status)
 nft_ipc_status() {

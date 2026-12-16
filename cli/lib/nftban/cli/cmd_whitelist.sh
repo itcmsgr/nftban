@@ -250,14 +250,34 @@ nftban_whitelist_add_ip() {
     # v1.236 F3b: an interval set answers `get element` with the element that CONTAINS the
     # address. Only the address itself (or its /32, /128) is "its ban"; a covering network
     # stays banned (the whitelist exempts the address) and is reported as such.
-    local _bl_set _is_banned=false _got _cover="" _exact=true
-    for _bl_set in "$blacklist_manual_set" "$blacklist_set"; do
-        if _got=$(nft get element ${table} ${_bl_set} "{ $ip }" 2>/dev/null); then
-            _is_banned=true
-            [[ "$_got" =~ elements\ =\ \{\ ([^\ ,\}]+) ]] && _cover="${BASH_REMATCH[1]}"
-            break
+    local _bl_set _is_banned=false _got _cover="" _exact=true _ban_unknown=false
+    if [[ $EUID -eq 0 ]]; then
+        for _bl_set in "$blacklist_manual_set" "$blacklist_set"; do
+            if _got=$(nft get element ${table} ${_bl_set} "{ $ip }" 2>/dev/null); then
+                _is_banned=true
+                [[ "$_got" =~ elements\ =\ \{\ ([^\ ,\}]+) ]] && _cover="${BASH_REMATCH[1]}"
+                break
+            fi
+        done
+    else
+        # v1.241 row 1006: a non-root operator cannot run nft; the daemon's read-only `check`
+        # answers (exact address match). A failed query is UNKNOWN, never "not banned".
+        local _ck_rc=0
+        nft_ipc_check "$ip" 2>/dev/null || _ck_rc=$?
+        case $_ck_rc in
+            0) _is_banned=true ;;
+            1) ;;
+            *) _ban_unknown=true ;;
+        esac
+    fi
+    # _wl_present: the whitelist entry is in the live set (root: nft; non-root: the daemon).
+    _wl_present() {
+        if [[ $EUID -eq 0 ]]; then
+            nft get element ${table} ${set_name} "{ $ip }" &>/dev/null
+        else
+            [[ "$(nft_ipc_whitelist_state "$ip")" == "present" ]]
         fi
-    done
+    }
     if [[ -n "$_cover" && "$_cover" != "$ip" && "$_cover" != "$ip/32" && "$_cover" != "$ip/128" ]]; then
         _exact=false
     fi
@@ -268,8 +288,8 @@ nftban_whitelist_add_ip() {
     local _wl_state="failed"
     if [[ $ipc_mode -eq 0 ]]; then
         if nft_ipc_add_element "$table" "$set_name" "$ip" 2>/dev/null; then
-            if nft get element ${table} ${set_name} "{ $ip }" &>/dev/null; then _wl_state="confirmed"; else _wl_state="unconfirmed"; fi
-        elif nft get element ${table} ${set_name} "{ $ip }" &>/dev/null; then
+            if _wl_present; then _wl_state="confirmed"; else _wl_state="unconfirmed"; fi
+        elif _wl_present; then
             # v1.236 F3: the IPC client reports "outcome unknown" (rc 1) when the daemon's
             # answer is empty or late, although the add may have been applied. The kernel
             # decides: the entry is there, so it was applied.
@@ -289,6 +309,14 @@ nftban_whitelist_add_ip() {
         return 1
     fi
     echo "Added $ip to the $family RUNTIME whitelist (live set only; dropped on the next firewall rebuild/reload/restart)"
+    if [[ "$_wl_state" == "unconfirmed" ]]; then
+        local _why=""
+        [[ $EUID -ne 0 ]] && _why=" ($(nft_ipc_whitelist_state "$ip"))"
+        echo "  NOTE: nftband accepted the add, but the entry could not be confirmed in ${set_name}${_why}; check with 'nftban whitelist verify'." >&2
+    fi
+    if [[ "$_ban_unknown" == "true" ]]; then
+        echo "  NOTE: whether $ip is banned could not be checked (the nftband check query failed); if it is banned, that ban stays: run 'nftban unban $ip'." >&2
+    fi
     if [[ "$_is_banned" == "true" ]]; then
         if [[ "$_wl_state" != "confirmed" ]]; then
             echo "  Ban KEPT: the whitelist entry could not be confirmed in the kernel, so the existing ban was not removed." >&2
