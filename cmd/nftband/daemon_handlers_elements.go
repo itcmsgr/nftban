@@ -29,6 +29,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/itcmsgr/nftban/internal/banenforce"
 	"github.com/itcmsgr/nftban/internal/nftbackend"
 	"github.com/itcmsgr/nftban/internal/persistence"
 	"github.com/itcmsgr/nftban/internal/rulefp"
@@ -302,15 +303,30 @@ func (d *Daemon) handleCheckRequest(params map[string]any) SocketResponse {
 		return SocketResponse{Success: false, Error: err.Error()}
 	}
 
-	return SocketResponse{
-		Success: true,
-		Data: map[string]any{
-			"ip":     ip,
-			"banned": banned,
-			"set":    set,
-		},
-	}
+	return SocketResponse{Success: true, Data: checkReply(ip, banned, set, params)}
 }
+
+// checkReply builds the `check` reply. v1.241 row 1006: on request ("enforcement": true), a
+// banned address also carries the enforcement class of the set it was found in, decided by the
+// same shared function nftban-core uses as root (internal/banenforce). A non-root operator
+// cannot read the ruleset; the daemon can. Opt-in, so the other check callers (unban, the shell
+// nft_ipc_check) do not pay for a full ruleset read.
+func checkReply(ip string, banned bool, set string, params map[string]any) map[string]any {
+	data := map[string]any{
+		"ip":     ip,
+		"banned": banned,
+		"set":    set,
+	}
+	if want, _ := params["enforcement"].(bool); want && banned && set != "" {
+		class, detail := checkEnforcement(set, !strings.HasSuffix(set, "_ipv6"))
+		data["enforcement"] = string(class)
+		data["enforcement_detail"] = detail
+	}
+	return data
+}
+
+// checkEnforcement is the shared enforcement decision (replaceable in tests).
+var checkEnforcement = banenforce.Evaluate
 
 // handlePersistBanRequest adds an IP to persistent blacklist files
 func (d *Daemon) handlePersistBanRequest(params map[string]any) SocketResponse {
