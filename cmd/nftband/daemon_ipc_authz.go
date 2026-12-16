@@ -158,3 +158,28 @@ func rolePermits(role ipcRole, method string) bool {
 	}
 	return false // roleSuricata and anything unknown
 }
+
+// whitelistSets hold the lockout-critical allow entries (system, session and management
+// whitelists all load into them).
+var whitelistSets = map[string]bool{"whitelist_ipv4": true, "whitelist_ipv6": true}
+
+// roleRequestRefusal refuses, for the NFTBan user role, requests that remove whitelist entries:
+// flush_set / delete_element on a whitelist set, and load_cidrs with set_type whitelist (it
+// REPLACES the whitelist sets). Root is unchanged; there is no restore logic (lead decision
+// 2026-12-16, row 1006 RC1). Returns "" when the request may proceed.
+func roleRequestRefusal(role ipcRole, method string, params map[string]any) string {
+	if role != roleUser {
+		return ""
+	}
+	switch method {
+	case "flush_set", "delete_element":
+		if set, _ := params["set"].(string); whitelistSets[set] {
+			return "refused: " + method + " on " + set + " removes whitelist entries and needs root as of v1.241"
+		}
+	case "load_cidrs":
+		if st, _ := params["set_type"].(string); st == "whitelist" {
+			return "refused: load_cidrs replaces the whitelist sets and needs root as of v1.241"
+		}
+	}
+	return ""
+}

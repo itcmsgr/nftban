@@ -431,7 +431,8 @@ func (d *Daemon) handleSocketConnection(conn net.Conn) {
 	// v1.236 + v1.241 rows 1006/1007: every admitted peer has a role from SO_PEERCRED
 	// (daemon_ipc_authz.go): root = all; service account = read + sync; suricata = none;
 	// NFTBan user = read + the write methods a supported CLI command sends.
-	if role := peerRole(uid); !rolePermits(role, req.Method) {
+	role := peerRole(uid)
+	if !rolePermits(role, req.Method) {
 		reason := "role_method"
 		if role == roleService {
 			reason = "service_account_method"
@@ -442,6 +443,13 @@ func (d *Daemon) handleSocketConnection(conn net.Conn) {
 			Success: false,
 			Error:   "refused: method " + req.Method + " is not permitted for role " + string(role),
 		})
+		return
+	}
+	// v1.241 row 1006: the NFTBan user may not remove whitelist entries (root unchanged).
+	if msg := roleRequestRefusal(role, req.Method, req.Params); msg != "" {
+		metrics.RecordIPCRejection("role_method")
+		log.Printf("IPC refused: %s (role %s, uid=%d)", msg, role, uid)
+		d.writeSocketResponse(conn, SocketResponse{Success: false, Error: msg})
 		return
 	}
 

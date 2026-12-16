@@ -101,6 +101,34 @@ func TestPeerRole_LookupErrorIsRefused(t *testing.T) {
 	}
 }
 
+// Row 1006 RC1: the NFTBan user may not remove whitelist entries; root is unchanged.
+func TestRoleRequestRefusal_Whitelist(t *testing.T) {
+	cases := []struct {
+		method string
+		params map[string]any
+		user   bool // refused for roleUser
+	}{
+		{"flush_set", map[string]any{"table": "ip nftban", "set": "whitelist_ipv4"}, true},
+		{"flush_set", map[string]any{"table": "ip6 nftban", "set": "whitelist_ipv6"}, true},
+		{"delete_element", map[string]any{"table": "ip nftban", "set": "whitelist_ipv4", "element": "192.0.2.10"}, true},
+		{"load_cidrs", map[string]any{"set_type": "whitelist"}, true},
+		{"flush_set", map[string]any{"table": "ip nftban", "set": "blacklist_ipv4"}, false},
+		{"delete_element", map[string]any{"table": "ip nftban", "set": "blacklist_manual_ipv4", "element": "192.0.2.10"}, false},
+		{"add_element", map[string]any{"table": "ip nftban", "set": "whitelist_ipv4", "element": "192.0.2.10"}, false},
+		{"load_cidrs", map[string]any{"set_type": "blacklist"}, false},
+	}
+	for _, c := range cases {
+		if got := roleRequestRefusal(roleUser, c.method, c.params) != ""; got != c.user {
+			t.Errorf("user %s %v: refused=%v want %v", c.method, c.params, got, c.user)
+		}
+		for _, r := range []ipcRole{roleRoot, roleService} {
+			if msg := roleRequestRefusal(r, c.method, c.params); msg != "" {
+				t.Errorf("%s %s %v refused: %s", r, c.method, c.params, msg)
+			}
+		}
+	}
+}
+
 func TestRolePermits_EveryDispatchMethodIsClassified(t *testing.T) {
 	for _, m := range dispatchMethods(t) {
 		_, w := userWriteMethods[m]
