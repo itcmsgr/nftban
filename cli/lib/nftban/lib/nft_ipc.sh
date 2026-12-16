@@ -968,8 +968,20 @@ nftban_ipc_check_or_emergency() {
     local dir_st gate_st
 
     # 1. Check if daemon is running (preferred path)
+    # v1.241 row 1006: a daemon that ANSWERS with a role refusal is running; say that it refused
+    # this caller (never "not running"), and never fall back to the emergency path for it.
     if nft_ipc_is_daemon_running; then
         return 0
+    fi
+    local _ping=""
+    if [[ -S "${NFTBAN_DAEMON_SOCKET:-}" ]]; then
+        _ping=$(nft_ipc_request "ping" 2>/dev/null) || true
+        if [[ "$_ping" == *"is not permitted for role"* ]]; then
+            local _why="${_ping#*\"error\":\"}"
+            _why="${_why%%\"*}"
+            echo "ERROR: refused by the nftband daemon (role): ${_why}" >&2
+            return 2
+        fi
     fi
 
     if [[ -e "$legacy_gate" || -L "$legacy_gate" ]]; then

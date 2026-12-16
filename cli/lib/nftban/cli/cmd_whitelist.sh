@@ -240,8 +240,7 @@ nftban_whitelist_add_ip() {
     nftban_ipc_check_or_emergency
     ipc_mode=$?
     if [[ $ipc_mode -eq 2 ]]; then
-        echo "ERROR: nftband daemon is not running. Start with: systemctl start nftband" >&2
-        return 1
+        return 1   # the gate printed why (daemon down, or refused by the daemon's role check)
     fi
 
     # v1.18.7: First remove from blacklist if present (prevents whitelist/blacklist conflict)
@@ -336,6 +335,15 @@ nftban_whitelist_remove_ip() {
         family="IPv4"
     fi
 
+    # v1.241 row 1006: a non-root operator can neither read the whitelist set (nft needs root;
+    # the daemon's `check` reports ban sets only) nor remove from it (the daemon refuses
+    # whitelist removal for the NFTBan user). Say so; never "not in the whitelist" (UNKNOWN is not
+    # ABSENT).
+    if [[ $EUID -ne 0 ]]; then
+        echo "ERROR: removing a whitelist entry needs root as of v1.241; nothing was changed" >&2
+        return 1
+    fi
+
     # v1.39.0: Check if IP exists in whitelist before attempting removal
     if ! nft get element ${table} ${set_name} "{ $ip }" &>/dev/null; then
         echo "INFO: $ip is not in the $family whitelist (nothing to remove)"
@@ -347,8 +355,7 @@ nftban_whitelist_remove_ip() {
     nftban_ipc_check_or_emergency
     ipc_mode=$?
     if [[ $ipc_mode -eq 2 ]]; then
-        echo "ERROR: nftband daemon is not running. Start with: systemctl start nftband" >&2
-        return 1
+        return 1   # the gate printed why (daemon down, or refused by the daemon's role check)
     fi
 
     # Use IPC for delete operation (or emergency direct access)
