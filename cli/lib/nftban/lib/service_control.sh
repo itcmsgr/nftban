@@ -509,6 +509,19 @@ nftban_enable_all() {
         _pre_en[$_pre_u]=$(systemctl is-enabled "$_pre_u" 2>/dev/null) || true
         systemctl is-active --quiet "$_pre_u" 2>/dev/null && _pre_act[$_pre_u]=1
     done
+    # v1.241 C3: with no NFTBan table loaded, the running state is "no NFTBan rules" produced by
+    # the configuration as it is NOW (stored choice off). Record that as the applied baseline
+    # before this run changes anything, so the commit-confirm activation below can roll back to
+    # it (an older baseline from an earlier active period would restore a stale configuration).
+    if [[ $_pre_tables -eq 0 ]]; then
+        # shellcheck source=/dev/null
+        if ! { declare -F cc_record_applied_baseline >/dev/null 2>&1 \
+               || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/commit_confirm.sh" 2>/dev/null; } \
+           || ! cc_record_applied_baseline /dev/null; then
+            echo "REFUSED: nftban enable: the pre-activation state could not be recorded for commit-confirm; nothing was changed." >&2
+            return 1
+        fi
+    fi
 
     # Check and resolve firewall conflicts first
     # Detect BEFORE disabling (using runtime state, not binary presence)
