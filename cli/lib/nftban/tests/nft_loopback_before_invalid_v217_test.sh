@@ -8,12 +8,12 @@
 # meta:name="nft-loopback-before-invalid-v217-test"
 # meta:type="test"
 # meta:header="Loopback Before Invalid v1.217.0"
-# meta:version="1.216.4"
+# meta:version="1.241.0"
 # meta:owner="NFTBan Project / Antonios Voulvoulis"
 # meta:homepage="https://nftban.com"
 #
-# meta:description="Static regression for v1.217.0 LOOPBACK_BEFORE_INVALID: in every shipped nftables config (template nftables.conf.tpl, rendered nftables.conf, nftables-safe.conf) the loopback accept (iif lo) MUST precede the ct-state-invalid drop in BOTH the ipv4 and ipv6 input chains; output chains keep oif lo first (unchanged); no rule was dropped (loopback+invalid+whitelist+blacklist+established all still present); the header doc tables list loopback before invalid; and the validator nftban_nft_validate_rule_order carries the loopback<invalid CRITICAL assertion for ip+ip6."
-# meta:inventory.files="install/nftables/nftables.conf.tpl,install/nftables/nftables.conf,install/nftables/nftables-safe.conf,cli/lib/nftban/lib/nft_schema.sh"
+# meta:description="Static regression for v1.217.0 LOOPBACK_BEFORE_INVALID: in every shipped nftables config (template nftables.conf.tpl, rendered nftables.conf; nftables-safe.conf was removed in v1.241, U-6) the loopback accept (iif lo) MUST precede the ct-state-invalid drop in BOTH the ipv4 and ipv6 input chains; output chains keep oif lo first (unchanged); no rule was dropped (loopback+invalid+whitelist+blacklist+established all still present); the header doc tables list loopback before invalid; and the validator nftban_nft_validate_rule_order carries the loopback<invalid CRITICAL assertion for ip+ip6."
+# meta:inventory.files="install/nftables/nftables.conf.tpl,install/nftables/nftables.conf,cli/lib/nftban/lib/nft_schema.sh"
 # meta:inventory.binaries="bash,grep"
 # meta:inventory.env_vars=""
 # meta:inventory.config_files=""
@@ -39,7 +39,6 @@ SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT=$(cd "$SD/../../../.." && pwd)
 TPL="$ROOT/install/nftables/nftables.conf.tpl"
 CONF="$ROOT/install/nftables/nftables.conf"
-SAFE="$ROOT/install/nftables/nftables-safe.conf"
 SCHEMA="$ROOT/cli/lib/nftban/lib/nft_schema.sh"
 P=0; F=0
 ok(){ echo "PASS $1"; P=$((P+1)); }
@@ -75,15 +74,10 @@ check_order() {
 echo "== rendered/template rule order =="
 check_order "$TPL"  "template"
 check_order "$CONF" "rendered"
-check_order "$SAFE" "safe"
 
 echo "== output chains unchanged (main rendered conf keeps oif lo v4+v6; only input chains were touched) =="
 n=$(grep -cE 'oif "?lo"?[^,]*accept' "$CONF" || true)
 [[ "$n" -ge 2 ]] && ok "nftables.conf: output oif-lo accept present (${n})" || no "nftables.conf: output oif-lo accept missing" "$n"
-# The edit only reordered the two input-chain rules; assert the safe conf's output chains are byte-untouched
-# by confirming it still parses the same two output-chain markers we did not modify.
-so=$(grep -cE 'chain output' "$SAFE" || true)
-[[ "$so" -ge 2 ]] && ok "nftables-safe.conf: output chains intact (${so}, not modified)" || no "safe output chains changed" "$so"
 
 echo "== no rule dropped (all key rules still present in rendered conf, per family) =="
 for kw in 'iif "lo".*accept' 'ct state invalid.*drop' '@whitelist_ipv4.*accept' '@blacklist_ipv4.*drop' 'ct state.*established.*accept' '@whitelist_ipv6.*accept' '@blacklist_ipv6.*drop'; do
@@ -144,7 +138,7 @@ _p12_last(){  grep -nE "$2" "$1" 2>/dev/null | grep -vE '^[0-9]+:[[:space:]]*#' 
 
 # Per family, the accept must precede EVERY enforcement site, so compare against the
 # LAST enforcement line, not the first — a single early rule would mask a later one.
-for _p12_f in "$ROOT/install/nftables/nftables.conf" "$ROOT/install/nftables/nftables-safe.conf"; do
+for _p12_f in "$ROOT/install/nftables/nftables.conf"; do
     [[ -r "$_p12_f" ]] || { bad "P12-A02 subject unreadable: $_p12_f"; continue; }
     _p12_b=$(basename "$_p12_f")
     for _p12_fam in ip ip6; do

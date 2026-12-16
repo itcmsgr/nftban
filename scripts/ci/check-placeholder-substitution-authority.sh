@@ -52,11 +52,11 @@ else bad "SHELL_PLACEHOLDER_SUBSTITUTION=$SHELL_DEFS — want exactly one defini
 
 echo "== TEMPLATE_CT_PLACEHOLDER_OWNER_COUNT =="
 # The CT limits are what diverged (15/150/150 vs 15/200/30), so CT placeholders
-# are the ones that must have exactly ONE carrier. This mirrors the policy already
-# encoded in .github/workflows/ci-architecture.yml, which forbids __CT_LIMIT_*__ in
-# nftables-safe.conf. __SSH_PORT__ is deliberately NOT constrained here: the safe
-# and ipv4 artifacts carry it by existing policy, and inventing a stricter rule
-# than CI already enforces would be a guard asserting its author's preference.
+# are the ones that must have exactly ONE carrier (nftables.conf.tpl).
+# __SSH_PORT__ is deliberately NOT constrained here: the ipv4 artifact carries it by
+# existing policy, and inventing a stricter rule than CI already enforces would be a
+# guard asserting its author's preference. (nftables-safe.conf, the other carrier
+# this comment used to name, was removed in v1.241, U-6.)
 CT_CARRIERS=$(grep -rlE '__CT_LIMIT_[A-Z]+__' "$ROOT/install/nftables" 2>/dev/null | sed "s|$ROOT/||" | sort)
 CT_COUNT=$(printf '%s' "$CT_CARRIERS" | grep -c . || true)
 if [[ "$CT_COUNT" -eq 1 && "$CT_CARRIERS" == "install/nftables/nftables.conf.tpl" ]]; then

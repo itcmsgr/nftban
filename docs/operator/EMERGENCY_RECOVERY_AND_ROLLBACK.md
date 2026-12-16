@@ -189,15 +189,12 @@ hung one**. If a rebuild appears stuck, diagnose it from outside the installer �
 whether `nft` is running and whether the process is consuming CPU — rather than assuming a
 timeout will resolve it.
 
-### Safe fallback ruleset
+### Safe fallback ruleset (removed)
 
-`install/nftables/nftables-safe.conf` is a minimal standalone ruleset used as a recovery
-fallback. **In v1.229.11** it cannot load on a host that has **no** `nftban` tables — a bare
-`delete table` is a hard error and `nft` applies a file as one transaction, so it returns
-`rc=1` and installs no firewall at all. That is exactly the fresh-install, post-flush,
-post-uninstall, and recovery case the fallback exists for. **Current main / upcoming
-v1.229.12** corrects this: it declares the empty tables before deleting them, so it loads
-cold as well as warm.
+As of v1.241, the repository no longer carries `install/nftables/nftables-safe.conf`. It was never
+packaged (neither the RPM nor the DEB installed it) and no NFTBan code loaded it, so no host could
+use it as a fallback. To restore the NFTBan ruleset, run `nftban firewall rebuild` (atomic,
+validated).
 
 ## 3. Recover an unresponsive daemon
 

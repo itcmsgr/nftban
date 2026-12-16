@@ -8,12 +8,12 @@
 # meta:name="nft-ndp-rfc4861-source-scope-test"
 # meta:type="test"
 # meta:header="NDP RFC 4861 Source Scope"
-# meta:version="1.229.11"
+# meta:version="1.241.0"
 # meta:owner="NFTBan Project / Antonios Voulvoulis"
 # meta:homepage="https://nftban.com"
 #
-# meta:description="Static regression for NDP-SOURCE-SCOPE: in every shipped nftables config (template nftables.conf.tpl, rendered nftables.conf, nftables-safe.conf) Neighbor Solicitation / Neighbor Advertisement / Router Solicitation MUST be accepted regardless of source address scope, gated on 'ip6 hoplimit 255' (RFC 4861 6.1.1/6.1.2/7.1.1/7.1.2 - a receiver MUST discard ND with Hop Limit != 255); Router Advertisement MUST additionally keep the fe80::/10 source restriction (RFC 4861 4.2). NEGATIVE: no shipped config may reintroduce a single NDP rule that gates nd-neighbor-solicit/advert or nd-router-solicit on 'ip6 saddr fe80::/10', because that drops legitimate global-sourced NS/NA from same-subnet neighbours and every DAD solicitation (source ::), so an on-link IPv6 peer cannot resolve the host and TCP never establishes (measured: peer neighbour entry stuck INCOMPLETE, connect() OSError; after the fix REACHABLE + CONNECTED). Also asserts nd-redirect stays excluded. Hermetic: reads repo source files read-only; no nft, no host, no root."
-# meta:inventory.files="install/nftables/nftables.conf.tpl,install/nftables/nftables.conf,install/nftables/nftables-safe.conf"
+# meta:description="Static regression for NDP-SOURCE-SCOPE: in every shipped nftables config (template nftables.conf.tpl, rendered nftables.conf; nftables-safe.conf was removed in v1.241, U-6) Neighbor Solicitation / Neighbor Advertisement / Router Solicitation MUST be accepted regardless of source address scope, gated on 'ip6 hoplimit 255' (RFC 4861 6.1.1/6.1.2/7.1.1/7.1.2 - a receiver MUST discard ND with Hop Limit != 255); Router Advertisement MUST additionally keep the fe80::/10 source restriction (RFC 4861 4.2). NEGATIVE: no shipped config may reintroduce a single NDP rule that gates nd-neighbor-solicit/advert or nd-router-solicit on 'ip6 saddr fe80::/10', because that drops legitimate global-sourced NS/NA from same-subnet neighbours and every DAD solicitation (source ::), so an on-link IPv6 peer cannot resolve the host and TCP never establishes (measured: peer neighbour entry stuck INCOMPLETE, connect() OSError; after the fix REACHABLE + CONNECTED). Also asserts nd-redirect stays excluded. Hermetic: reads repo source files read-only; no nft, no host, no root."
+# meta:inventory.files="install/nftables/nftables.conf.tpl,install/nftables/nftables.conf"
 # meta:inventory.binaries="bash,grep"
 # meta:inventory.env_vars=""
 # meta:inventory.config_files=""
@@ -39,7 +39,6 @@ SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT=$(cd "$SD/../../../.." && pwd)
 TPL="$ROOT/install/nftables/nftables.conf.tpl"
 CONF="$ROOT/install/nftables/nftables.conf"
-SAFE="$ROOT/install/nftables/nftables-safe.conf"
 P=0; F=0
 ok(){ echo "PASS $1"; P=$((P+1)); }
 no(){ echo "FAIL $1 ${2:-}"; F=$((F+1)); }
@@ -66,7 +65,7 @@ logical_rule(){
 nd_rule_lines(){ grep -n "$2" "$1" | rules_only | grep -oE '^[0-9]+' || true; }
 
 echo "== NS/NA/RS accepted on hop-limit 255, NOT gated on source scope =="
-for spec in "TPL:$TPL" "CONF:$CONF" "SAFE:$SAFE"; do
+for spec in "TPL:$TPL" "CONF:$CONF"; do
     label="${spec%%:*}"; f="${spec#*:}"
     [[ -r "$f" ]] || { no "$label: unreadable ($f)"; continue; }
 
@@ -95,7 +94,7 @@ for spec in "TPL:$TPL" "CONF:$CONF" "SAFE:$SAFE"; do
 done
 
 echo "== DAD is reachable: no shipped config may exclude the unspecified source =="
-for spec in "TPL:$TPL" "CONF:$CONF" "SAFE:$SAFE"; do
+for spec in "TPL:$TPL" "CONF:$CONF"; do
     label="${spec%%:*}"; f="${spec#*:}"
     # Any rule line that mentions nd-neighbor-solicit AND fe80::/10 is the defect.
     bad=$( { grep -nE 'nd-neighbor-solicit' "$f" || true; } | { grep -vE '^[0-9]+:[[:space:]]*#' || true; } | { grep -c 'fe80::/10' || true; } )
@@ -105,7 +104,7 @@ for spec in "TPL:$TPL" "CONF:$CONF" "SAFE:$SAFE"; do
 done
 
 echo "== RA keeps the link-local source restriction (RFC 4861 4.2) =="
-for spec in "TPL:$TPL" "CONF:$CONF" "SAFE:$SAFE"; do
+for spec in "TPL:$TPL" "CONF:$CONF"; do
     label="${spec%%:*}"; f="${spec#*:}"
     ra=$(grep -nE 'nd-router-advert' "$f" | rules_only | head -1 || true)
     [[ -n "$ra" ]] || { no "$label: no RA rule found"; continue; }
@@ -117,7 +116,7 @@ for spec in "TPL:$TPL" "CONF:$CONF" "SAFE:$SAFE"; do
 done
 
 echo "== nd-redirect stays excluded (unchanged posture) =="
-for spec in "TPL:$TPL" "CONF:$CONF" "SAFE:$SAFE"; do
+for spec in "TPL:$TPL" "CONF:$CONF"; do
     label="${spec%%:*}"; f="${spec#*:}"
     r=$( { grep -nE 'nd-redirect' "$f" || true; } | { grep -vE '^[0-9]+:[[:space:]]*#' || true; } | wc -l )
     [[ "$r" -eq 0 ]] && ok "$label: nd-redirect not accepted" \

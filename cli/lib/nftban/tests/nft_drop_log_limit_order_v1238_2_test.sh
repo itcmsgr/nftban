@@ -6,14 +6,14 @@
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 # meta:name="nft_drop_log_limit_order_v1238_2_test"
 # meta:type="test"
-# meta:version="1.0.0"
+# meta:version="1.1.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-11-28"
-# meta:description="v1.238.2 L0 (owner 2026-11-28; BUG-FINAL-DROP-LOG-BEFORE-LIMIT-UNCAPPED). nft evaluates statements left to right: `counter … log prefix \"nftban: drop: \" limit rate 10/minute` logged EVERY dropped packet and only then evaluated the limit (fleet read-only check 9/9 hosts, ip + ip6; peaks 10,284 lines/min). Static, over every shipped ruleset file: each final-drop log rule is ordered [counter name total_input_drop] -> limit rate 10/minute -> log prefix (the counter stays FIRST so every matching packet is counted), no rule has log before limit, and the per-file instance counts are pinned (nftables.conf 2, nftables.conf.tpl 2, nftables-safe.conf 2, nftables-ipv4.conf.tmpl 1) so a file cannot silently leave the scope. Kernel behaviour (counts, burst, both families, recovery ruleset) is proven in the lab, not here."
+# meta:description="v1.238.2 L0 (owner 2026-11-28; BUG-FINAL-DROP-LOG-BEFORE-LIMIT-UNCAPPED). nft evaluates statements left to right: `counter … log prefix \"nftban: drop: \" limit rate 10/minute` logged EVERY dropped packet and only then evaluated the limit (fleet read-only check 9/9 hosts, ip + ip6; peaks 10,284 lines/min). Static, over every shipped ruleset file: each final-drop log rule is ordered [counter name total_input_drop] -> limit rate 10/minute -> log prefix (the counter stays FIRST so every matching packet is counted), no rule has log before limit, and the per-file instance counts are pinned (nftables.conf 2, nftables.conf.tpl 2, nftables-ipv4.conf.tmpl 1; nftables-safe.conf removed in v1.241, U-6) so a file cannot silently leave the scope. Kernel behaviour (counts, burst, both families, recovery ruleset) is proven in the lab, not here."
 # meta:input="install/nftables/*.conf, *.tpl, *.tmpl (repo, read-only)"
 # meta:output="Pass/fail assertions; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,grep"
-# meta:inventory.files="install/nftables/nftables.conf,install/nftables/nftables.conf.tpl,install/nftables/nftables-safe.conf,install/nftables/nftables-ipv4.conf.tmpl"
+# meta:inventory.files="install/nftables/nftables.conf,install/nftables/nftables.conf.tpl,install/nftables/nftables-ipv4.conf.tmpl"
 # meta:inventory.binaries="bash,grep"
 # meta:inventory.env_vars=""
 # meta:inventory.config_files=""
@@ -37,7 +37,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
 D="$ROOT/install/nftables"
 PASS=0; FAIL=0; ok(){ PASS=$((PASS+1)); echo "  ✓ $1"; }; no(){ FAIL=$((FAIL+1)); echo "  ✗ $1${2:+ — $2}"; }
 
-declare -A want=( [nftables.conf]=2 [nftables.conf.tpl]=2 [nftables-safe.conf]=2 [nftables-ipv4.conf.tmpl]=1 )
+declare -A want=( [nftables.conf]=2 [nftables.conf.tpl]=2 [nftables-ipv4.conf.tmpl]=1 )
 PREFIX='log prefix "nftban: drop: "'
 
 echo "=== every shipped ruleset file: final-drop log rules ==="
