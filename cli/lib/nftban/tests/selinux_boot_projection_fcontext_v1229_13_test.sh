@@ -84,6 +84,15 @@ else
     ok "row 1307: nftband_t relabel grant is exactly the two file rules, no setfiles_t transition"
 fi
 
+# Row 1308 (v1.241): systemd (init_t) must be able to add the PathChanged watch on the
+# recovery marker: exactly file read on nftban_var_lib_t, nothing broader.
+if grep -qE '^\s*allow\s+init_t\s+nftban_var_lib_t:file\s+read\s*;' <<<"$te_code" \
+   && [[ "$(grep -cE '^\s*allow\s+init_t\s+nftban_var_lib_t:' <<<"$te_code")" -eq 1 ]]; then
+    ok "row 1308: init_t has exactly file read on nftban_var_lib_t (PathChanged watch on the marker)"
+else
+    no "row 1308: init_t grant on nftban_var_lib_t missing or broader than file read"
+fi
+
 # ⛔ NON-VACUITY: the assertions above must be capable of failing. Prove the
 # matcher does not simply match anything.
 if rules | grep -qE '^/etc/nftban/generated/NOT-A-REAL-FILE\\\.nft\s'; then

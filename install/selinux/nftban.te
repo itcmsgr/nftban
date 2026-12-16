@@ -17,7 +17,7 @@
 # journalctl_exec_t / systemd_systemctl_exec_t which EL8 refpolicy 3.14.3 lacks;
 # wrap in optional_policy() if EL8 is ever in scope).
 
-policy_module(nftban, 1.2.14)
+policy_module(nftban, 1.2.15)
 
 ########################################
 # External type requires
@@ -195,6 +195,14 @@ allow iptables_t nftban_conf_t:dir search;
 # dontaudit only silences the revocation of a descriptor nft does not need. The lock
 # is held by the shell, unchanged.
 dontaudit iptables_t nftban_var_run_t:file append;
+
+# v1.241 row 1308 (EL9 Enforcing, measured): nftban-rebuild-recovery.path watches
+# /var/lib/nftban/state/rebuild_recovery.json with PathChanged=. systemd (init_t) adds an
+# inotify watch on the file, and the kernel checks read on it; denied, so with the marker
+# already present at boot the path never fired. The marker is written by temp + mv, so it
+# always carries the directory's nftban_var_lib_t. Measured minimum: file read only (no
+# watch, no dir AVC). No content access by any other domain.
+allow init_t nftban_var_lib_t:file read;
 
 # State (var/lib) read-write
 manage_files_pattern(nftband_t, nftban_var_lib_t, nftban_var_lib_t)
