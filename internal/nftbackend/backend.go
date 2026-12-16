@@ -374,12 +374,13 @@ func (b *Backend) Ban(ctx context.Context, req BanRequest) (*BanResult, error) {
 		}, nil
 	}
 
-	// v1.241 row 1294 (owner 2026-12-16): automatic bans apply to WAN/untrusted ingress; a
-	// DETECTOR ban of an address on an internal interface (the forward classification) is
-	// refused. Admin and bulk bans are not examined. Unreadable classification = admit + UNKNOWN.
+	// v1.241 row 1294 (owner FINAL 2026-12-16): internal networks get port/route ALLOW/DROP only,
+	// no automatic or manual IP/CIDR bans. A ban of any kind whose address (or whole prefix) is on
+	// an internal interface (the forward classification) is refused; an admin refusal names the
+	// route drop command. Unreadable classification = admit + UNKNOWN.
 	if reject, reason, unknown := b.detectorInternalRejection(req); reject {
 		b.stats.InternalIfaceSkips++
-		log.Printf("[BAN] REFUSED (%s) ip=%s source=%s — automatic bans apply to WAN/untrusted ingress; internal traffic is governed by the forward policy", reason, req.IP, req.Source)
+		log.Printf("[BAN] REFUSED (%s) ip=%s source=%s — bans apply to WAN/untrusted ingress; internal traffic is governed by the forward policy", reason, req.IP, req.Source)
 		return &BanResult{
 			Success: true,
 			IP:      req.IP,

@@ -7,7 +7,7 @@
 // meta:name="nftbackend/internal_iface_admission"
 // meta:type="core"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
-// meta:description="v1.241 row 1294 (owner 2026-12-16): automatic bans apply to WAN/untrusted ingress; internal container traffic is governed by the forward policy. A DETECTOR ban (bansource DetectorEphemeral) of an address on an interface classified internal by the existing forward classification (kernel set fwd_antispoof_ifaces = egress bridges + route-row in-interfaces) is refused and logged. Admin (ManualPersistent) and bulk (ReplaceManaged) bans are unchanged. Not a whitelist entry and not an exemption hole. When the classification cannot be read the ban is ADMITTED and the check is logged UNKNOWN (a ban is the conservative outcome)."
+// meta:description="v1.241 row 1294 (owner 2026-12-16): automatic bans apply to WAN/untrusted ingress; internal container traffic is governed by the forward policy. A ban of any kind (detector, admin, bulk) whose address or whole prefix lies on an interface classified internal by the existing forward classification (kernel set fwd_antispoof_ifaces = egress bridges + route-row in-interfaces) is refused and logged (owner FINAL 2026-12-16: internal networks get port/route policy only); an admin refusal names the route drop command. A wider prefix that only covers an internal subnet is admitted (the template scopes every ban match off internal ingress). Not a whitelist entry and not an exemption hole. When the classification cannot be read the ban is ADMITTED and the check is logged UNKNOWN (a ban is the conservative outcome)."
 // meta:inventory.files=""
 // meta:inventory.binaries="nft"
 // meta:inventory.env_vars=""
@@ -28,6 +28,7 @@ import (
 	"strings"
 
 	"github.com/itcmsgr/nftban/internal/bansource"
+	"github.com/itcmsgr/nftban/internal/netutil"
 )
 
 // internalIfaceSet is the existing forward classification of internal interfaces.
@@ -103,14 +104,17 @@ func readInternalPrefixes(v6 bool) (map[netip.Prefix]string, error) {
 	return res, nil
 }
 
-// detectorInternalRejection decides the admission of one ban request: reject=true when a
-// DETECTOR ban targets an address (or a prefix overlapping one) on an internal interface.
-// unknown=true when the classification could not be read: the ban is then admitted.
-// Any other kind of ban is never examined.
+// internalRouteHint is the supported path for an internal address (owner FINAL 2026-12-16).
+const internalRouteHint = "internal network: use port/route policy (nftban firewall forward allow route … --action drop)"
+
+// detectorInternalRejection decides the admission of one ban request (owner FINAL 2026-12-16:
+// internal networks get port/route ALLOW/DROP only, no automatic or manual IP/CIDR bans):
+// reject=true when the address, or the whole prefix, lies inside a prefix of an internal
+// interface, whatever the kind of ban. A prefix that only COVERS an internal subnet (a wider
+// WAN range) is admitted: refusing it would drop its WAN part, and the template already keeps
+// every ban match off internal ingress. unknown=true when the classification could not be
+// read: the ban is then admitted.
 func (b *Backend) detectorInternalRejection(req BanRequest) (reject bool, reason string, unknown bool) {
-	if bansource.Resolve(req.Source, req.Origin) != bansource.DetectorEphemeral {
-		return false, "", false
-	}
 	var target netip.Prefix
 	if strings.Contains(req.IP, "/") {
 		p, err := netip.ParsePrefix(strings.TrimSpace(req.IP))
@@ -135,9 +139,26 @@ func (b *Backend) detectorInternalRejection(req BanRequest) (reject bool, reason
 		return false, err.Error(), true
 	}
 	for p, ifname := range prefixes {
-		if p.Overlaps(target) {
-			return true, fmt.Sprintf("detector source on internal interface %s (%s)", ifname, p), false
+		if p.Bits() <= target.Bits() && p.Contains(target.Addr()) {
+			if bansource.Resolve(req.Source, req.Origin) == bansource.DetectorEphemeral {
+				return true, fmt.Sprintf("detector source on internal interface %s (%s)", ifname, p), false
+			}
+			return true, fmt.Sprintf("%s on internal interface %s (%s); %s", target, ifname, p, internalRouteHint), false
 		}
 	}
 	return false, "", false
+}
+
+// PersistRefusal applies, before an operator ban is written to blacklist.d, the two pre-write
+// gates Ban applies to the kernel (address class, internal interface), so a ban the kernel would
+// refuse is not persisted either (owner FINAL 2026-12-16: an admin ban of an internal address is
+// refused and nothing is persisted). The never-ban exemption stays in Ban. UNKNOWN = admit.
+func (b *Backend) PersistRefusal(ip, source string) (bool, string) {
+	if reject, reason := netutil.EnforcementClassReject(ip); reject {
+		return true, fmt.Sprintf("non-bannable address class (%s)", reason)
+	}
+	if reject, reason, _ := b.detectorInternalRejection(BanRequest{IP: ip, Source: source, Origin: bansource.OriginOperator}); reject {
+		return true, reason
+	}
+	return false, ""
 }
