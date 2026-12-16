@@ -23,6 +23,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -56,6 +57,15 @@ var (
 	unbanKernelHolds             = kernelBanSetHolds
 	unbanExec        unbanRunner = &executor.RealExecutor{}
 )
+
+// unbanIPCError names the real cause of a failed IPC call (v1.241 row 1299): "daemon
+// unavailable" only when the request never reached nftband; any other failure is the error itself.
+func unbanIPCError(what, ip string, err error) error {
+	if errors.Is(err, ipc.ErrNotDelivered) {
+		return fmt.Errorf("daemon unavailable — cannot unban %s (only nftband removes bans): %v; start nftband (systemctl start nftband) and run nftban unban again", ip, err)
+	}
+	return fmt.Errorf("%s: %w", what, err)
+}
 
 // unbanRunner is the one exec method kernelBanSetHolds needs (a seam for tests).
 type unbanRunner interface {
@@ -144,29 +154,36 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 	// "not banned": rc 0 "Nothing to do" while the element stayed in the kernel. A daemon
 	// that does not answer is now never a verdict: the kernel sets are read directly, and
 	// "not banned" is said only when that read succeeded and found nothing.
+	//
+	// v1.241 row 1299: `check` answers for ONE address and refuses a CIDR ("invalid IP"); that
+	// refusal was reported as "daemon unavailable" and no CIDR could be unbanned. A CIDR does
+	// not go through check: the unban itself decides (Steps 3-4, where a daemon that does not
+	// answer is still reported as unavailable). A daemon that ANSWERS the check with an error is
+	// running: its error is shown as such and the unban decides too (never "unavailable").
 	isCIDR := strings.Contains(normalizedIP, "/")
-	resp, err := ipcClient.Check(normalizedIP)
-	daemonErr := ""
-	switch {
-	case err != nil:
-		daemonErr = err.Error()
-	case !resp.Success:
-		daemonErr = resp.Error
-		if daemonErr == "" {
-			daemonErr = "check failed"
-		}
-	default:
-		if data, ok := resp.Data.(map[string]any); ok {
-			if banned, ok := data["banned"].(bool); ok && banned {
-				isBannedInNFT = true
+	daemonErr, checkUnknown := "", false
+	if !isCIDR {
+		resp, err := ipcClient.Check(normalizedIP)
+		switch {
+		case err != nil:
+			daemonErr = err.Error()
+		case !resp.Success:
+			checkUnknown = true
+			why := resp.Error
+			if why == "" {
+				why = "check failed"
+			}
+			fmt.Printf("  ⚠️  nftband answered the check with an error: %s (the unban below decides)\n", why)
+		default:
+			if data, ok := resp.Data.(map[string]any); ok {
+				if banned, ok := data["banned"].(bool); ok && banned {
+					isBannedInNFT = true
+				}
 			}
 		}
 	}
 	if daemonErr != "" {
 		fmt.Printf("  ⚠️  nftband did not answer the check: %s\n", daemonErr)
-		if isCIDR {
-			return fmt.Errorf("daemon unavailable — cannot verify or unban %s (only nftband removes bans): %s; start nftband (systemctl start nftband) and run nftban unban again", normalizedIP, daemonErr)
-		}
 		set, held, kerr := unbanKernelHolds(normalizedIP, isIPv4)
 		switch {
 		case kerr != nil:
@@ -187,7 +204,7 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 	// v1.236 F7: the daemon's check answers for a single address only, so a CIDR that exists
 	// only in the kernel (a timed LoginMon / detector ban) always read as "not banned" and
 	// was never removed. For a CIDR the unban itself decides (Step 4).
-	if !isBannedInFile && !isBannedInNFT && !isCIDR {
+	if !isBannedInFile && !isBannedInNFT && !isCIDR && !checkUnknown {
 		fmt.Printf("  ⚠️  IP %s is not currently banned\n", normalizedIP)
 		fmt.Println()
 		fmt.Println("Nothing to do - IP is already not banned.")
@@ -207,7 +224,7 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 	if isBannedInFile {
 		resp, err := ipcClient.UnpersistBan(normalizedIP)
 		if err != nil {
-			return fmt.Errorf("failed to unpersist ban via IPC: %w", err)
+			return unbanIPCError("failed to unpersist ban via IPC", normalizedIP, err)
 		}
 		if !resp.Success {
 			return fmt.Errorf("failed to unpersist ban: %s", resp.Error)
@@ -226,9 +243,9 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 	// Remove from nftables via IPC (daemon is the single nft writer)
 	fmt.Println("Step 4: Removing from nftables via IPC...")
 
-	resp, err = ipcClient.Unban(normalizedIP)
+	resp, err := ipcClient.Unban(normalizedIP)
 	if err != nil {
-		return fmt.Errorf("failed to unban via IPC: %w", err)
+		return unbanIPCError("failed to unban via IPC", normalizedIP, err)
 	}
 	// v1.236 F7: "removed" only when the daemon deleted an element. A success answer with
 	// status not_banned was printed as "Removed", and a failed delete still ended in
