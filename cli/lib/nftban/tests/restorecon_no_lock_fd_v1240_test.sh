@@ -56,6 +56,17 @@ for f in /proc/\$\$/fd/*; do readlink "\$f"; done > "$SB/restorecon.fds" 2>/dev/
 printf '%s\n' "\$*" > "$SB/restorecon.args"
 exit 0
 EOF
+# v1.241 row 1307: publish always checks the type when SELinux is enabled. Give the
+# sandbox a consistent labelled host (expected type == actual type).
+cat > "$SB/bin/matchpathcon" <<'EOF'
+#!/bin/sh
+echo "system_u:object_r:nftban_nftables_conf_t:s0"
+EOF
+cat > "$SB/bin/stat" <<'EOF'
+#!/bin/bash
+if [[ "$1" == "-c" && "$2" == "%C" ]]; then echo "system_u:object_r:nftban_nftables_conf_t:s0"; exit 0; fi
+exec /usr/bin/stat "$@"
+EOF
 chmod 755 "$SB/bin/"*
 export PATH="$SB/bin:$PATH"
 

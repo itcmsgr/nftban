@@ -365,10 +365,8 @@ _firewall_substitute_placeholders() {
 # a deliberately-set etc_t label returned to nftban_conf_t after a rebuild, so the
 # file-context declaration ALONE is not sufficient.
 #
-# Relabelling failure is FATAL only when SELinux is enabled AND our module is loaded,
-# i.e. when our file-context rule is actually authoritative for this path. Making it
-# unconditional would turn a host whose policy module failed to load into a total
-# render outage — trading one failure class for a worse one.
+# The published type is checked against the loaded file contexts (matchpathcon), so a
+# host whose policy module failed to load expects the distro type and still renders.
 _firewall_restorecon_nolock() {
     # v1.240 (BUG-RPM-POST-RESTORECON-INHERITS-NFT-OPERATIONS-LOCK-FD): the publish runs
     # under the rebuild's nft_operations.lock (fd 8, opened for append) and the plan /
@@ -390,43 +388,53 @@ _firewall_restorecon_nolock() {
 
 _firewall_publish_conf() {
     local _tmp="$1" _final="$2"
+    local _selinux=0 _prev="${2}.prev" _have_prev=0
+    if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled 2>/dev/null; then
+        _selinux=1
+    fi
+
+    # v1.241 row 1307: keep the previous file (hard link, same inode and label) until
+    # the new one is proven readable, so a wrong label cannot replace a good file.
+    if [[ $_selinux -eq 1 && -f "$_final" ]] && ln -f -- "$_final" "$_prev" 2>/dev/null; then
+        _have_prev=1
+    fi
+
     mv -- "$_tmp" "$_final" || {
         echo "ERROR: failed to publish rendered nftables configuration to $_final" >&2
+        [[ $_have_prev -eq 1 ]] && rm -f -- "$_prev"
         return 1
     }
     chmod 640 "$_final" 2>/dev/null || true
     chown root:nftban "$_final" 2>/dev/null || true
 
-    command -v selinuxenabled >/dev/null 2>&1 || return 0
-    selinuxenabled 2>/dev/null || return 0
-
-    local _authoritative=0
-    if command -v semodule >/dev/null 2>&1 && semodule -l 2>/dev/null | grep -qx 'nftban'; then
-        _authoritative=1
-    fi
+    [[ $_selinux -eq 1 ]] || return 0
 
     if command -v restorecon >/dev/null 2>&1; then
-        if ! _firewall_restorecon_nolock "$_final"; then
-            if [[ $_authoritative -eq 1 ]]; then
-                echo "ERROR: failed to restore the SELinux context on $_final" >&2
-                echo "  nftables.service runs nft in iptables_t and could not read it." >&2
-                return 1
-            fi
-            echo "Warning: could not restore the SELinux context on $_final" >&2
-            echo "  (NFTBan SELinux module is not loaded — type enforcement not asserted)" >&2
-        fi
+        _firewall_restorecon_nolock "$_final" \
+            || echo "Warning: restorecon failed on $_final; checking its SELinux type" >&2
     fi
 
-    if [[ $_authoritative -eq 1 ]]; then
-        local _t
-        _t=$(stat -c '%C' "$_final" 2>/dev/null | awk -F: '{print $3}')
-        if [[ -n "$_t" && "$_t" != "?" && "$_t" != "nftban_nftables_conf_t" ]]; then
-            echo "ERROR: $_final has SELinux type '$_t', expected 'nftban_nftables_conf_t'" >&2
-            echo "  The distro nftables.service (iptables_t) cannot read that type; starting" >&2
-            echo "  nftables would fail with a misleading 'File not found'." >&2
-            return 1
+    # v1.241 row 1307: ALWAYS verify when SELinux is enabled. The old gate
+    # (`semodule -l` lists nftban) could not read the module store from nftband_t, so
+    # a unit-started rebuild skipped this check and published nftban_conf_t (EL9
+    # v1.240.0 boot failure). The expected type comes from the loaded file contexts;
+    # when they cannot be read it is the type our policy assigns.
+    local _want _t
+    _want=$(matchpathcon -n -- "$_final" 2>/dev/null | awk -F: '{print $3}')
+    [[ -n "$_want" ]] || _want="nftban_nftables_conf_t"
+    _t=$(stat -c '%C' "$_final" 2>/dev/null | awk -F: '{print $3}')
+    if [[ "$_t" != "$_want" ]]; then
+        echo "ERROR: $_final has SELinux type '${_t:-unknown}', expected '$_want' — NOT published" >&2
+        echo "  The distro nftables.service (iptables_t) cannot read that type; the next" >&2
+        echo "  boot would fail to load the firewall with a misleading 'File not found'." >&2
+        if [[ $_have_prev -eq 1 ]] && mv -f -- "$_prev" "$_final"; then
+            echo "  The previous $_final was restored unchanged." >&2
+        else
+            echo "  No previous file could be restored; repair with: restorecon -v $_final" >&2
         fi
+        return 1
     fi
+    [[ $_have_prev -eq 1 ]] && rm -f -- "$_prev"
     return 0
 }
 
