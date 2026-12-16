@@ -61,10 +61,25 @@ ar "$OUT" "Upgrade readiness:[[:space:]]+PASS$"     "T1 protected -> readiness P
 ar "$OUT" "Action needed:[[:space:]]+NONE$"         "T1 protected -> action NONE"
 nf "$OUT" "Findings"                                "T1 no actionable findings block when NONE"
 
-# T2: idle + clean -> YES + IDLE explanation / PASS
+# T2: idle + clean -> YES + IDLE explanation / PASS.
+# v1.241 UX-2: the ban part of the explanation comes from the ban-set reader, not
+# from the status word. No reader -> no ban claim; 0 -> "no active bans"; N -> N.
 OUT=$(nftban_render_operator_readiness '{"status":"idle","findings":[]}' "" 0)
-af "$OUT" "YES (running, no active bans currently)" "T2 idle -> IDLE explanation"
+af "$OUT" "YES (running, idle: no recent attack traffic)" "T2 idle -> IDLE explanation"
+nf "$OUT" "no active bans"                          "T2 idle without a ban count makes no ban claim"
 ar "$OUT" "Upgrade readiness:[[:space:]]+PASS$"     "T2 idle -> readiness PASS"
+nftban_count_sum() { local t=0 v; for v in "$@"; do [[ $v =~ ^[0-9]+$ ]] || { echo UNKNOWN; return 0; }; t=$((t+v)); done; echo "$t"; }
+nftban_nft_ban_entries() { if [[ $1 == ipv4 ]]; then echo "0 303 0 303"; else echo "0 0 - 0"; fi; }
+OUT=$(nftban_render_operator_readiness '{"status":"idle","findings":[]}' "" 0)
+af "$OUT" "303 ban entries active"                  "T2b idle with 303 kernel ban entries says so"
+nf "$OUT" "no active bans"                          "T2b idle with ban entries never claims no bans"
+nftban_nft_ban_entries() { if [[ $1 == ipv4 ]]; then echo "0 0 - 0"; else echo "0 0 - 0"; fi; }
+OUT=$(nftban_render_operator_readiness '{"status":"idle","findings":[]}' "" 0)
+af "$OUT" "no active bans"                          "T2c idle with 0 ban entries says no active bans"
+nftban_nft_ban_entries() { if [[ $1 == ipv4 ]]; then echo "0 UNKNOWN - UNKNOWN"; else echo "0 0 - 0"; fi; }
+OUT=$(nftban_render_operator_readiness '{"status":"idle","findings":[]}' "" 0)
+nf "$OUT" "no active bans"                          "T2d unreadable ban set -> no ban claim"
+unset -f nftban_nft_ban_entries nftban_count_sum
 
 # T3: idle + WARN -> YES / PASS_WITH_WARN / WARN. v1.198.2 PR-C: the readiness
 # block is the VERDICT surface only — it no longer re-renders the per-finding

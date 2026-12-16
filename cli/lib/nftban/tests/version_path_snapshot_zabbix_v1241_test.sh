@@ -34,7 +34,7 @@ mkdir -p "$W/lib" "$W/data" "$W/bin"
 fn() { awk -v n="$2" '$0 ~ "^"n"\\(\\) \\{" {f=1} f{print} f&&/^}/{exit}' "$1"; }
 fn "$LIB_DIR/cli/cmd_snapshot.sh" nftban_snapshot_create > "$W/snap.sh"
 fn "$LIB_DIR/cli/cmd_zabbix.sh" _cmd_zabbix_push > "$W/zbx.sh"
-printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "$ZBX_ARGS"\n' > "$W/bin/zabbix_sender"; chmod +x "$W/bin/zabbix_sender"
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" >> "$ZBX_ARGS"\n' > "$W/bin/zabbix_sender"; chmod +x "$W/bin/zabbix_sender"
 
 stubs='
 nftban_nft_ban_entries() { echo "1 2 - 3"; }

@@ -827,13 +827,27 @@ _cmd_zabbix_push() {
             bans_total=$(nftban_count_sum "${_b4##* }" "${_b6##* }")
 
             echo "Sending basic metrics..."
-            local -a _zargs=(-k "nftban.version" -o "$version")
+            # v1.241 BUG-ZABBIX-BASIC-PUSH-MULTIPLE-KEYS-ONE-SENDER-CALL: zabbix_sender
+            # takes ONE -k/-o pair per call (the connectivity test above sends one);
+            # two pairs in one call did not send both. One call per key, and success
+            # is reported only when every call succeeded.
+            local -a _zkeys=("nftban.version" "$version")
             if nftban_count_is_known "$bans_total"; then
-                _zargs+=(-k "nftban.active.count" -o "$bans_total")
+                _zkeys+=("nftban.active.count" "$bans_total")
             else
                 _zabbix_print_warning "Ban count unavailable (nft read failed): nftban.active.count not sent"
             fi
-            zabbix_sender -z "$server" -p "$port" -s "$hostname" "${_zargs[@]}"
+            local _zi _zfail=0
+            for (( _zi = 0; _zi < ${#_zkeys[@]}; _zi += 2 )); do
+                if ! zabbix_sender -z "$server" -p "$port" -s "$hostname" \
+                        -k "${_zkeys[_zi]}" -o "${_zkeys[_zi+1]}"; then
+                    _zabbix_print_error "zabbix_sender failed for ${_zkeys[_zi]}"
+                    _zfail=1
+                fi
+            done
+            if (( _zfail )); then
+                return 1
+            fi
 
             _zabbix_print_success "Basic metrics pushed"
         else
