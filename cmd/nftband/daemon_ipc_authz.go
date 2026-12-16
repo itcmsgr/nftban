@@ -137,8 +137,10 @@ var userWriteMethods = map[string]string{
 	"reconcile":           "nftban blacklist (cmd_blacklist.sh)",
 	"reload":              "nftban config reload (nft_ipc_reload)",
 	"flush_source":        "nftban feeds disable (nftban_feeds.sh)",
-	"load_cidrs":          "nftban-core feeds load / trust (cmd_feeds.go, cmd_trust.go)",
 	"snapshot_profile":    "nftban watchdog snapshot (cmd_watchdog.sh)",
+	// load_cidrs is NOT listed (root-only): it REPLACES the whole feed blacklist (or whitelist)
+	// set, and a list whose entries are all filtered out empties it (row 1283). No user caller
+	// in the lab trace; its callers (nftban-core feeds load / trust) run as root.
 }
 
 // rolePermits reports whether role may call method. Root may call every method (an unknown
@@ -164,8 +166,8 @@ func rolePermits(role ipcRole, method string) bool {
 var whitelistSets = map[string]bool{"whitelist_ipv4": true, "whitelist_ipv6": true}
 
 // roleRequestRefusal refuses, for the NFTBan user role, requests that remove whitelist entries:
-// flush_set / delete_element on a whitelist set, and load_cidrs with set_type whitelist (it
-// REPLACES the whitelist sets). Root is unchanged; there is no restore logic (lead decision
+// flush_set / delete_element on a whitelist set (load_cidrs, which replaces the whitelist sets, is
+// root-only for every non-root role). Root is unchanged; there is no restore logic (lead decision
 // 2026-12-16, row 1006 RC1). Returns "" when the request may proceed.
 func roleRequestRefusal(role ipcRole, method string, params map[string]any) string {
 	if role != roleUser {
@@ -175,10 +177,6 @@ func roleRequestRefusal(role ipcRole, method string, params map[string]any) stri
 	case "flush_set", "delete_element":
 		if set, _ := params["set"].(string); whitelistSets[set] {
 			return "refused: " + method + " on " + set + " removes whitelist entries and needs root as of v1.241"
-		}
-	case "load_cidrs":
-		if st, _ := params["set_type"].(string); st == "whitelist" {
-			return "refused: load_cidrs replaces the whitelist sets and needs root as of v1.241"
 		}
 	}
 	return ""

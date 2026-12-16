@@ -30,9 +30,11 @@ import (
 //   - apply_ruleset: raw ruleset primitive (row 1046: needs a root-owned file); root callers are
 //     module enable/disable, profile apply, firewall reload, whitelist --static/--ttl, port
 //     allow-panel, firewall-logs, system enable.
+//   - load_cidrs: replaces the whole feed blacklist / whitelist set (row 1283); callers
+//     nftban-core feeds load / trust run as root; no user caller in the trace.
 var rootOnlyMethods = map[string]bool{
 	"replace_set": true, "evict_old_bans": true,
-	"load_ports": true, "apply_ruleset": true,
+	"load_ports": true, "apply_ruleset": true, "load_cidrs": true,
 }
 
 func dispatchMethods(t *testing.T) []string {
@@ -111,11 +113,13 @@ func TestRoleRequestRefusal_Whitelist(t *testing.T) {
 		{"flush_set", map[string]any{"table": "ip nftban", "set": "whitelist_ipv4"}, true},
 		{"flush_set", map[string]any{"table": "ip6 nftban", "set": "whitelist_ipv6"}, true},
 		{"delete_element", map[string]any{"table": "ip nftban", "set": "whitelist_ipv4", "element": "192.0.2.10"}, true},
-		{"load_cidrs", map[string]any{"set_type": "whitelist"}, true},
 		{"flush_set", map[string]any{"table": "ip nftban", "set": "blacklist_ipv4"}, false},
 		{"delete_element", map[string]any{"table": "ip nftban", "set": "blacklist_manual_ipv4", "element": "192.0.2.10"}, false},
 		{"add_element", map[string]any{"table": "ip nftban", "set": "whitelist_ipv4", "element": "192.0.2.10"}, false},
-		{"load_cidrs", map[string]any{"set_type": "blacklist"}, false},
+	}
+	// load_cidrs (either set type) is refused for the user role before this rule (row 1283).
+	if rolePermits(roleUser, "load_cidrs") {
+		t.Error("user may call load_cidrs: it replaces the whole blacklist/whitelist set")
 	}
 	for _, c := range cases {
 		if got := roleRequestRefusal(roleUser, c.method, c.params) != ""; got != c.user {
