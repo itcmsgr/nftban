@@ -4590,7 +4590,7 @@ _firewall_rebuild_core() {
         # Validate rendered config BEFORE writing to live config
         [[ "$quiet" == "false" ]] && echo "  [3/12] Validating new schema (dry-run)..."
         local validate_output
-        if ! validate_output=$(nft -c -f "$tmp_conf" 2>&1); then
+        if ! validate_output=$(cat -- "$tmp_conf" | nft -c -f - 2>&1); then   # pipe: v1.241 row 1281 (iptables_t)
             echo "ERROR: Schema validation FAILED — existing firewall preserved!" >&2
             echo "  Source: $source_file" >&2
             echo "  Error:  $validate_output" >&2
@@ -4618,7 +4618,7 @@ _firewall_rebuild_core() {
         # No template, no placeholders — validate live config directly
         [[ "$quiet" == "false" ]] && echo "  [3/12] Validating schema (dry-run)..."
         local validate_output
-        if ! validate_output=$(nft -c -f "$load_conf" 2>&1); then
+        if ! validate_output=$(cat -- "$load_conf" | nft -c -f - 2>&1); then   # pipe: v1.241 row 1281 (iptables_t)
             echo "ERROR: Schema validation FAILED — existing firewall preserved!" >&2
             echo "  Config: $load_conf" >&2
             echo "  Error:  $validate_output" >&2
