@@ -682,7 +682,7 @@ _nftban_portscan_remove_other_projection() {
 _NFTBAN_PORTSCAN_SHARED_SETS="portscan_blocked"
 
 _nftban_portscan_purge_projection() {
-    local mode="${1:-}" fam name kind residue=""
+    local mode="${1:-}" fam name kind residue="" unread=""
 
     # Suricata projects no portscan nft object, so there is nothing to remove
     # when entering classic. This is a no-op BY CONSTRUCTION, not an unwritten
@@ -699,6 +699,7 @@ _nftban_portscan_purge_projection() {
             # version of this function and was caught only by a population assertion.
             #   NO SUBJECTS PROCESSED != NOTHING TO DO
             [[ -z "$kind" || -z "$name" ]] && continue
+            [[ "$kind" == "?" ]] && continue   # unreadable table: nothing to delete; VERIFY fails below
             [[ " $_NFTBAN_PORTSCAN_SHARED_SETS " == *" $name "* ]] && continue
             # ⛔ The writer requirement is checked HERE, per object, not up front.
             # Hoisting it to the top of the function made an EMPTY census a hard
@@ -722,11 +723,19 @@ _nftban_portscan_purge_projection() {
     for fam in ip ip6; do
         while IFS=' ' read -r kind name; do
             [[ -z "$name" ]] && continue
+            [[ "$kind" == "?" ]] && { unread="$unread $fam"; continue; }
             [[ " $_NFTBAN_PORTSCAN_SHARED_SETS " == *" $name "* ]] && continue
             residue="$residue $fam/$kind/$name"
         done < <(_nftban_portscan_live_objects "$fam")
     done
 
+    # v1.241 row 1289: a table that could not be read proves nothing about residue.
+    if [[ -n "$unread" ]]; then
+        echo "  ERROR: cannot read table nftban (family:${unread}) after teardown;" >&2
+        echo "         refusing to claim mode-exclusive projection." >&2
+        _nftban_portscan_log "ERROR" "exclusivity unverified: table unreadable (family:${unread})"
+        return 1
+    fi
     if [[ -n "$residue" ]]; then
         echo "  ERROR: the ${mode} projection is still present after teardown:${residue}" >&2
         echo "         refusing to claim mode-exclusive projection." >&2
@@ -738,11 +747,25 @@ _nftban_portscan_purge_projection() {
 
 # Enumerate live higher-tier PortScan objects in one family: "<kind> <name>".
 _nftban_portscan_live_objects() {
-    local fam="${1:-ip}"
-    nft list table "$fam" nftban 2>/dev/null | awk '
-        /^[[:space:]]*chain[[:space:]]+portscan_/ { print "chain " $2 }
-        /^[[:space:]]*set[[:space:]]+portscan_/   { print "set "   $2 }
-    '
+    local fam="${1:-ip}" out
+    # v1.241 row 1289: a failed read is not "no objects". Only a table the typed probe
+    # (lib/nft_probe.sh) positively sees ABSENT has none; any other failure prints the
+    # marker "? unread", which the VERIFY pass turns into a failure.
+    if out=$(nft list table "$fam" nftban 2>/dev/null); then
+        awk '
+            /^[[:space:]]*chain[[:space:]]+portscan_/ { print "chain " $2 }
+            /^[[:space:]]*set[[:space:]]+portscan_/   { print "set "   $2 }
+        ' <<<"$out"
+        return 0
+    fi
+    declare -F nftban_nft_probe_table >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_probe.sh" 2>/dev/null || true
+    if declare -F nftban_nft_probe_table >/dev/null 2>&1 \
+       && nftban_nft_probe_table "$fam" nftban portscan \
+       && [[ "$NFTBAN_NFT_PROBE_VERDICT" == "$NFTBAN_NFT_PROBE_ABSENT" ]]; then
+        return 0
+    fi
+    echo "? unread"
 }
 
 nftban_portscan_apply() {
