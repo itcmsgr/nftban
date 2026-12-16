@@ -101,6 +101,70 @@ func EnforcementClassReject(ipStr string) (bool, string) {
 	return false, "" // public routable
 }
 
+// classPredicateRanges are the address ranges EnforcementClassReject's netip predicates match,
+// written as prefixes so a PREFIX can be tested for containing one (v1.241 row 1297). Not a
+// second authority: TestClassPredicateRangesMatchPredicates requires that each range's first
+// and last address get this exact reason from EnforcementClassReject.
+var classPredicateRanges = []struct {
+	p      netip.Prefix
+	reason string
+}{
+	{netip.MustParsePrefix("127.0.0.0/8"), "loopback"},
+	{netip.MustParsePrefix("::1/128"), "loopback"},
+	{netip.MustParsePrefix("0.0.0.0/32"), "unspecified"},
+	{netip.MustParsePrefix("::/128"), "unspecified"},
+	{netip.MustParsePrefix("224.0.0.0/4"), "multicast"},
+	{netip.MustParsePrefix("ff00::/8"), "multicast"},
+	{netip.MustParsePrefix("169.254.0.0/16"), "link-local"},
+	{netip.MustParsePrefix("fe80::/10"), "link-local"},
+	{netip.MustParsePrefix("10.0.0.0/8"), "private-or-ula"},
+	{netip.MustParsePrefix("172.16.0.0/12"), "private-or-ula"},
+	{netip.MustParsePrefix("192.168.0.0/16"), "private-or-ula"},
+	{netip.MustParsePrefix("fc00::/7"), "private-or-ula"},
+}
+
+// EnforcementClassRejectPrefix is EnforcementClassReject for a prefix (or a bare address): it is
+// rejected when its network address is in a non-public class (the check AdmitPrefix makes) OR
+// when it CONTAINS a non-public range (v1.241 row 1297: 8.0.0.0/5 holds 10.0.0.0/8, so deciding
+// by the network address alone would put the LAN in a drop set). Reason: the class, prefixed
+// "contains " for the second case. Not splitting: the whole prefix is refused. An unparseable
+// token returns (true, "unparseable").
+func EnforcementClassRejectPrefix(s string) (bool, string) {
+	s = strings.TrimSpace(s)
+	var p netip.Prefix
+	if strings.Contains(s, "/") {
+		q, err := netip.ParsePrefix(s)
+		if err != nil {
+			return true, "unparseable"
+		}
+		p = q
+	} else {
+		a, err := netip.ParseAddr(s)
+		if err != nil {
+			return true, "unparseable"
+		}
+		p = netip.PrefixFrom(a, a.BitLen())
+	}
+	if p.Addr().Is4In6() {
+		p = netip.PrefixFrom(p.Addr().Unmap(), max(p.Bits()-96, 0))
+	}
+	p = p.Masked()
+	if reject, why := EnforcementClassReject(p.Addr().String()); reject {
+		return true, why
+	}
+	for _, r := range classPredicateRanges {
+		if p.Overlaps(r.p) {
+			return true, "contains " + r.reason
+		}
+	}
+	for _, r := range enforcementRejectPrefixes {
+		if p.Overlaps(r) {
+			return true, "contains reserved-doc-or-cgnat"
+		}
+	}
+	return false, ""
+}
+
 // =============================================================================
 // IP Whitelist Checking
 // =============================================================================

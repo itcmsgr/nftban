@@ -458,7 +458,8 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 				}
 			}
 			if len(fd.Enforced) > 0 && !feedsRefusedOversize {
-				ipv4Set, ipv6Set, ipv4CIDRSet, ipv6CIDRSet, feedErr := feeds.LoadEnforcedFeeds(feedsDir, fd.Enforced)
+				// v1.241 row 1297: public address classes only, refusals counted and logged per feed.
+				ipv4Set, ipv6Set, ipv4CIDRSet, ipv6CIDRSet, feedErr := loadEnforcedFeedsPublic(feedsDir, fd.Enforced)
 				if feedErr != nil {
 					return SocketResponse{Success: false, Error: "enforced feed unreadable, sync refused (existing feed protection kept): " + feedErr.Error(),
 						Data: map[string]any{ipc.KeyEffect: string(ipc.EffectRefused)}}
@@ -577,6 +578,13 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 							geobanMemNeeded = estimatedGeoBytes
 							// Skip geoban but continue with sync - don't fail entirely
 						} else {
+							// v1.241 row 1297: public address classes only, refusals counted and logged.
+							geoRefused := classRefusals{}
+							geobanData.IPv4 = admitPublic(geobanData.IPv4, geoRefused)
+							geobanData.IPv6 = admitPublic(geobanData.IPv6, geoRefused)
+							if t := geoRefused.total(); t > 0 {
+								log.Printf("[SYNC] Geoban: %d entries refused, not a public address class (%s)", t, geoRefused)
+							}
 							// INC3: queue geoban CIDRs for the unified canonical replace (feeds +
 							// geoban + blacklist.d CIDRs in ONE flush-first replace — closes the
 							// pre-existing feed-vs-geoban clobber where the second replace wiped the
