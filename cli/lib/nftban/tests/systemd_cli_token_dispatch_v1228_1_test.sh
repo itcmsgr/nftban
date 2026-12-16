@@ -9,15 +9,15 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-07-28"
-# meta:description="v1.228.1 PR-1 consumer-safety test (T-E1). Until v1.228.1 the CLI router returned exit 0 for a command whose module could not be loaded, so a systemd unit could invoke a CLI token that does no work and the unit would still start green. Two shipped units do exactly that - nftban-suricata.service ExecStartPre and nftban-suricata-update.service ExecStart both run 'nftban suricata rules ...', and cmd_suricata.sh aborts at load because four sibling modules it declares as REQUIRED were deleted by ff1865b4. Neither unit sets SuccessExitStatus=, so once the router tells the truth those units fail to start. This test scans every Exec* directive in install/systemd and packaging/systemd, extracts each /usr/sbin/nftban token, and asserts the token is dispatchable: it must resolve to a router target (a cli/cmd_<token>.sh exposing an nftban_cmd_ entrypoint, or a router alias arm), and that module must not declare a sibling cmd_*.sh that is absent from the shipped tree - the general form of the Suricata defect. Tokens that are knowingly broken pending owner decisions D1/D2 are listed in a sanctioned set which is itself asserted to be still-broken, so the entry must be removed the moment PR-2 repairs it. Static analysis only - reads files, invokes nothing."
-# meta:input="install/systemd/*, packaging/systemd/*, cli/sbin/nftban, cli/lib/nftban/cli/cmd_*.sh"
+# meta:description="v1.228.1 PR-1 consumer-safety test (T-E1). Until v1.228.1 the CLI router returned exit 0 for a command whose module could not be loaded, so a systemd unit could invoke a CLI token that does no work and the unit would still start green. Two shipped units do exactly that - nftban-suricata.service ExecStartPre and nftban-suricata-update.service ExecStart both run 'nftban suricata rules ...', and cmd_suricata.sh aborts at load because four sibling modules it declares as REQUIRED were deleted by ff1865b4. Neither unit sets SuccessExitStatus=, so once the router tells the truth those units fail to start. This test scans every Exec* directive in install/systemd, extracts each /usr/sbin/nftban token, and asserts the token is dispatchable: it must resolve to a router target (a cli/cmd_<token>.sh exposing an nftban_cmd_ entrypoint, or a router alias arm), and that module must not declare a sibling cmd_*.sh that is absent from the shipped tree - the general form of the Suricata defect. Tokens that are knowingly broken pending owner decisions D1/D2 are listed in a sanctioned set which is itself asserted to be still-broken, so the entry must be removed the moment PR-2 repairs it. Static analysis only - reads files, invokes nothing."
+# meta:input="install/systemd/*, cli/sbin/nftban, cli/lib/nftban/cli/cmd_*.sh"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,grep,sed"
 # meta:inventory.files="install/systemd/nftban-suricata.service,install/systemd/nftban-suricata-update.service,cli/sbin/nftban"
 # meta:inventory.binaries="bash,grep,sed"
 # meta:inventory.env_vars=""
 # meta:inventory.config_files=""
-# meta:inventory.systemd_units="all shipped units under install/systemd and packaging/systemd"
+# meta:inventory.systemd_units="all shipped units under install/systemd"
 # meta:inventory.network=""
 # meta:inventory.privileges="none"
 # meta:ta.id="systemd_cli_token_dispatch_v1228_1_test"
@@ -40,7 +40,8 @@ REPO=$(cd "$SCRIPT_DIR/../../../.." && pwd)
 ROUTER="$REPO/cli/sbin/nftban"
 CLI_DIR="$REPO/cli/lib/nftban/cli"
 LIB_ROOT="$REPO/cli/lib/nftban"
-UNIT_DIRS=("$REPO/install/systemd" "$REPO/packaging/systemd")
+# v1.241 RAT-017: packaging/systemd held one stale, never-packaged copy; removed.
+UNIT_DIRS=("$REPO/install/systemd")
 
 [[ -f "$ROUTER" ]]  || { echo "FAIL: cannot find $ROUTER" >&2; exit 1; }
 [[ -d "$CLI_DIR" ]] || { echo "FAIL: cannot find $CLI_DIR" >&2; exit 1; }

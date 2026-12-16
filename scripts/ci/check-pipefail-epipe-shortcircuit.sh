@@ -325,7 +325,7 @@ execstart_sources() {
             *) continue ;;
         esac
         [[ -f "$cand" ]] && printf '%s\n' "$cand"
-    done < <({ grep -rhoE '^ExecStart[A-Za-z]*=[^ ]*' install/systemd packaging/systemd 2>/dev/null || true; } \
+    done < <({ grep -rhoE '^ExecStart[A-Za-z]*=[^ ]*' install/systemd 2>/dev/null || true; } \
              | sed -E 's/^ExecStart[A-Za-z]*=//; s/^[+!@-]+//' | sort -u)
     return 0
 }

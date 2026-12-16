@@ -188,7 +188,7 @@ cli/lib/nftban/tests/v127_ux3_stats_banlog_test.sh	1
 cli/lib/nftban/tests/v127_ux4_suricata_desurfacing_test.sh	9
 cli/lib/nftban/tests/v127_ux5_typo_discoverability_test.sh	9
 cli/lib/nftban/tests/v127_ux6_help_cleanup_test.sh	9
-cli/lib/nftban/tests/v128_help_code_correlation_test.sh	2
+cli/lib/nftban/tests/v128_help_code_correlation_test.sh	1
 cli/lib/nftban/tests/v128_polkit_aware_wording_sweep_test.sh	6
 cli/lib/nftban/tests/v129_pr_c_runtime_defect_fixes_test.sh	3
 cli/lib/nftban/tests/v130_polkit_validate_service_test.sh	3

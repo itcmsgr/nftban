@@ -186,21 +186,6 @@ nftban_is_enabled() {
     nftban_master_switch_on
 }
 
-# Check master switch and exit if disabled
-# Usage: nftban_check_enabled || exit 0
-nftban_check_enabled() {
-    local rc=0
-    nftban_is_enabled || rc=$?
-    if [[ $rc -eq 2 ]]; then
-        echo "NFTBan master switch is $(nftban_master_switch_invalid_text); nothing is changed until then" >&2
-        return 1
-    elif [[ $rc -ne 0 ]]; then
-        echo "NFTBan is disabled (NFTBAN_ENABLED=false or kernel parameter nftban=disabled)" >&2
-        return 1
-    fi
-    return 0
-}
-
 # =============================================================================
 # FIREWALL AUTHORITY (v1.235, owner 2026-10-10)
 # =============================================================================
@@ -356,25 +341,6 @@ nftban_service_is_enabled() {
         *)
             # Unknown service - assume enabled
             return 0
-            ;;
-    esac
-}
-
-# Check if auto-start is enabled for a service
-# Usage: nftban_service_auto_start "nftables"
-nftban_service_auto_start() {
-    local service="$1"
-    _nftban_load_services_config
-
-    case "$service" in
-        nftables)
-            [[ "${NFTABLES_AUTO_START:-false}" == "true" ]]
-            ;;
-        suricata)
-            [[ "${SURICATA_AUTO_START:-false}" == "true" ]]
-            ;;
-        *)
-            return 1
             ;;
     esac
 }
@@ -1300,38 +1266,6 @@ nftban_service_start() {
     esac
 }
 
-# Stop a specific service
-# Usage: nftban_service_stop "suricata"
-nftban_service_stop() {
-    local service="$1"
-
-    if [[ $EUID -ne 0 ]]; then
-        echo "ERROR: PolicyKit/polkit authorization failed or insufficient privileges (stop services)" >&2
-        return 1
-    fi
-
-    case "$service" in
-        nftables)
-            systemctl stop nftables.service
-            ;;
-        suricata)
-            systemctl stop suricata.service
-            ;;
-        login|login_monitor)
-            # v1.48.0: Login monitoring handled by nftband daemon; stopping daemon stops all modules
-            echo "Login monitoring is part of the nftband daemon"
-            echo "To stop login monitoring, disable it: nftban login disable"
-            ;;
-        nftban|nftband)
-            systemctl stop nftband.service
-            ;;
-        *)
-            echo "Unknown service: $service" >&2
-            return 1
-            ;;
-    esac
-}
-
 # =============================================================================
 # STATUS FUNCTIONS
 # =============================================================================
@@ -1466,16 +1400,13 @@ EOF
 # =============================================================================
 
 export -f nftban_is_enabled
-export -f nftban_check_enabled
 export -f nftban_service_is_enabled
-export -f nftban_service_auto_start
 export -f nftban_enable_all
 export -f nftban_disable_all
 export -f nftban_service_clear_failed
 export -f nftban_daemon_restart
 export -f nftban_daemon_start
 export -f nftban_service_start
-export -f nftban_service_stop
 export -f nftban_services_status
 
 # =============================================================================
