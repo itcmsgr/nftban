@@ -10,7 +10,7 @@
 # meta:version="1.1.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-14"
-# meta:description="BOOT-RULESET-LOAD-FAILURE stage c. A: E1 is rendered from the rendered canonical schema (ssh_ports + whitelist set blocks copied verbatim, both families): marker rule, input/forward policy drop, output accept, ICMPv6 ND + DHCP client, no ban sets, no service ports; nft -c accepts it. B: a projection without a whitelist set renders no E1. C: publication writes E1 right after the projection (a failed projection publication changes neither; a failed E1 install keeps the previous E1 and returns 1); an inert publication writes no E1; an E1 that cannot be rendered publishes NOTHING (the previous projection survives). D (real kernel, root inside a private netns, NFTBAN_NETNS_TEST=1 and NFTBAN_TEST_VALIDATE=<nftban-validate>): boot-content with the real validator: nothing loaded / hookless / one family absent -> E1 loaded, whitelist element in the kernel, validator EMERGENCY, foreign table preserved, BOOT_LOAD_FAILED marker; E1 already loaded -> emergency-active; full projection -> contents loaded (READY); E1 with forward accept -> emergency-failed (never EMERGENCY). Documentation IPs, no traffic. v1.241 crash consistency: (C8) the projection and E1 carry one equal generation line derived from the candidate (re-publication byte-identical); (C9) a failure between the two publications leaves generations that differ; (D13) boot-content does not load such a stale E1 (it may admit an obsolete SSH port): emergency-failed, UNPROTECTED, marker; (D14) control: matching generations load; (D15) projection absent: E1 loads."
+# meta:description="BOOT-RULESET-LOAD-FAILURE stage c. A: E1 is rendered from the rendered canonical schema (ssh_ports + whitelist set blocks copied verbatim, both families): marker rule, input/forward policy drop, output accept, ICMPv6 ND + DHCP client, no ban sets, no service ports; nft -c accepts it. B: a projection without a whitelist set renders no E1. C: publication writes E1 right after the projection (a failed projection publication changes neither; a failed E1 install keeps the previous E1 and returns 1); an inert publication writes no E1; an E1 that cannot be rendered publishes NOTHING (the previous projection survives). D (real kernel, root inside a private netns, NFTBAN_NETNS_TEST=1 and NFTBAN_TEST_VALIDATE=<nftban-validate>): boot-content with the real validator: nothing loaded / hookless / one family absent -> E1 loaded, whitelist element in the kernel, validator EMERGENCY, foreign table preserved, BOOT_LOAD_FAILED marker; E1 already loaded -> emergency-active; full projection -> contents loaded (READY); E1 with forward accept -> emergency-failed (never EMERGENCY). Documentation IPs, no traffic. v1.241 crash consistency: (C8) the projection and E1 carry one equal generation line derived from the candidate (re-publication byte-identical); (C9) a failure between the two publications leaves generations that differ; (D13) boot-content does not load such a stale E1 (it may admit an obsolete SSH port): emergency-failed, UNPROTECTED, marker; (D14) control: matching generations load; (D15) projection absent: E1 loads. Row 1309: (A) every E1 forward rule carries the nftban:fwd: owner tag; (D1b) the upgrade consent gate reader finds no unmanaged forward rule in a loaded E1."
 # meta:inventory.files="boot_emergency_e1_v1241_test.sh"
 # meta:inventory.binaries="bash,nft,unshare"
 # meta:inventory.env_vars="NFTBAN_NETNS_TEST,NFTBAN_TEST_VALIDATE"
@@ -71,6 +71,14 @@ if nftban_boot_emergency_render "$SB/rendered.nft" "$SB/e1.nft" "$GEN" 2>"$SB/a.
     [[ "$(grep -c 'set whitelist_ipv4 {' "$E1")" == 1 && "$(grep -c 'set whitelist_ipv6 {' "$E1")" == 1 ]] && ok "whitelist set definitions copied" || bad "whitelist sets missing"
     [[ "$(grep -cE 'type filter hook (input|forward) priority 0; policy drop;' "$E1")" == 4 ]] && ok "input/forward policy drop (both families)" || bad "drop policies"
     [[ "$(grep -c 'type filter hook output priority 0; policy accept;' "$E1")" == 2 ]] && ok "output policy accept" || bad "output policy"
+    # Row 1309: every rule E1 puts in a forward chain carries the owner tag the upgrade consent
+    # gate filters on (nftban_forward_unmanaged_rules: grep -vF 'comment "nftban:fwd:'); an
+    # untagged rule stopped the next upgrade as a hand-added forward rule.
+    fwd_rules="$(awk '/chain forward \{/{f=1;next} f&&/^[[:space:]]*\}/{f=0} f&&!/^[[:space:]]*type filter hook/' "$E1")"
+    fwd_untagged="$(grep -vF 'comment "nftban:fwd:' <<<"$fwd_rules")"
+    if [[ "$(grep -c . <<<"$fwd_rules")" == 2 && -z "$fwd_untagged" ]]; then
+        ok "row 1309: E1 forward rules (both families) carry the nftban:fwd: owner tag"
+    else bad "row 1309: untagged E1 forward rule(s): ${fwd_untagged//$'\n'/ | }"; fi
     grep -q 'nd-neighbor-solicit' "$E1" && grep -q 'udp dport 546 accept' "$E1" && grep -q 'udp dport 68 accept' "$E1" && ok "ICMPv6 ND + DHCPv4/v6 client admitted" || bad "ND/DHCP"
     grep -q 'ip saddr @whitelist_ipv4 accept' "$E1" && grep -q 'ip6 saddr @whitelist_ipv6 accept' "$E1" && [[ "$(grep -c 'tcp dport @ssh_ports accept' "$E1")" == 2 ]] && ok "whitelist + SSH ports admitted" || bad "access contract rules"
     ! grep -qE 'blacklist|tcp_ports_in|feed|geoban' "$E1" && ok "no ban sets, no service ports" || bad "E1 carries ban/service objects"
@@ -207,6 +215,10 @@ S
        && grep -q '"failure_class":"BOOT_LOAD_FAILED"' "$D/marker.json" && ! nft list set ip nftban blacklist_manual_ipv4 >/dev/null 2>&1; then
         ok "D1 nothing loaded -> E1 + whitelist in the kernel, validator EMERGENCY, foreign table kept, marker, no ban set"
     else bad "D1 outcome=$o vstat=$(vstat) $(cat "$D/run/boot-content.state" 2>/dev/null)"; fi
+    # Row 1309, real kernel: the upgrade consent gate's own reader finds no unmanaged forward rule
+    # in a loaded E1.
+    um=$( (source "$ROOT/cli/lib/nftban/lib/nftban_immutable_owned.sh" >/dev/null 2>&1; nftban_forward_unmanaged_rules) 2>&1 ); um_rc=$?
+    [[ $um_rc -eq 0 && -z "$um" ]] && ok "D1b row 1309: loaded E1 -> the consent gate sees no unmanaged forward rule" || bad "D1b gate rc=$um_rc saw: $um"
 
     o=$(dc); [[ "$o" == emergency-active ]] && ok "D2 E1 already loaded -> emergency-active" || bad "D2 outcome=$o"
 

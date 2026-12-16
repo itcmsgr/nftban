@@ -215,7 +215,7 @@ nftban_boot_projection_publish_inert() {
 #   input   hook input policy drop: lo, ICMPv6 ND (ip6), DHCP client, established/related,
 #           invalid drop, whitelist (permanent + session, loaded by boot-content), SSH ports,
 #           ICMP errors. Marker: rule comment "nftban:emergency" (the validator's E1 check).
-#   forward hook forward policy drop: established/related only (U-3).
+#   forward hook forward policy drop: established/related only (U-3), tagged "nftban:fwd:ct".
 #   output  hook output policy accept.
 # Not in E1: bans/feeds, public service ports (U-2), forwarding (U-3).
 #
@@ -297,7 +297,9 @@ nftban_boot_emergency_render() {  # <rendered> <out> [generation]
             printf '        %s @%s accept\n        tcp dport @ssh_ports accept\n' "$saddr" "$wl"
             [[ "$fam" == ip ]] && printf '        icmp type { destination-unreachable, time-exceeded } accept\n'
             printf '    }\n'
-            printf '    chain forward {\n        type filter hook forward priority 0; policy drop;\n        ct state established,related accept\n    }\n'
+            # Row 1309: the forward rule carries the template's owner tag, or the upgrade consent
+            # gate (nftban_forward_unmanaged_rules) reads it as a hand-added rule and stops.
+            printf '    chain forward {\n        type filter hook forward priority 0; policy drop;\n        ct state established,related accept comment "nftban:fwd:ct"\n    }\n'
             printf '    chain output {\n        type filter hook output priority 0; policy accept;\n    }\n}\n'
         done
     } > "$out"
