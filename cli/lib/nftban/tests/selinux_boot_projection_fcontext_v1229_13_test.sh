@@ -65,6 +65,25 @@ else
     no "no allow rule grants iptables_t read on nftban_nftables_conf_t — the label alone would not help"
 fi
 
+# Row 1307 (v1.241): the publisher in nftband_t must be able to restorecon its
+# temp (nftban_conf_t) to nftban_nftables_conf_t — and nothing broader.
+te_code="$(grep -vE '^\s*#' "$TE")"
+if grep -qE '^\s*allow\s+nftband_t\s+nftban_conf_t:file\s+relabelfrom\s*;' <<<"$te_code" \
+   && grep -qE '^\s*allow\s+nftband_t\s+nftban_nftables_conf_t:file\s+relabelto\s*;' <<<"$te_code" \
+   && grep -qE '^\s*seutil_read_file_contexts\(nftband_t\)' <<<"$te_code" \
+   && grep -qE '^\s*seutil_exec_setfiles\(nftband_t\)\s*$' <<<"$te_code"; then
+    ok "row 1307: nftband_t may relabel nftban_conf_t -> nftban_nftables_conf_t (files), read file_contexts, and exec restorecon"
+else
+    no "row 1307: nftband_t relabel/file_contexts grant missing — restorecon in the unit domain leaves nftban_conf_t"
+fi
+if [[ "$(grep -cE 'nftband_t.*relabel' <<<"$te_code")" -ne 2 ]] \
+   || grep -qE 'nftband_t[^;]*:(dir|lnk_file|sock_file)[^;]*relabel' <<<"$te_code" \
+   || grep -qE 'seutil_(domtrans|run)_setfiles\(nftband_t' <<<"$te_code"; then
+    no "row 1307: nftband_t relabel grant is broader than the two file rules (or transitions to setfiles_t)"
+else
+    ok "row 1307: nftband_t relabel grant is exactly the two file rules, no setfiles_t transition"
+fi
+
 # ⛔ NON-VACUITY: the assertions above must be capable of failing. Prove the
 # matcher does not simply match anything.
 if rules | grep -qE '^/etc/nftban/generated/NOT-A-REAL-FILE\\\.nft\s'; then

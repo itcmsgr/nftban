@@ -17,7 +17,7 @@
 # journalctl_exec_t / systemd_systemctl_exec_t which EL8 refpolicy 3.14.3 lacks;
 # wrap in optional_policy() if EL8 is ever in scope).
 
-policy_module(nftban, 1.2.13)
+policy_module(nftban, 1.2.14)
 
 ########################################
 # External type requires
@@ -133,6 +133,19 @@ allow nftband_t nftban_conf_t:file map;
 # rights on the dedicated type. Without this the renderer could not publish at all.
 manage_files_pattern(nftband_t, nftban_conf_t, nftban_nftables_conf_t)
 allow nftband_t nftban_nftables_conf_t:file map;
+# v1.241 row 1307: the publisher renders into a mktemp name in a nftban_conf_t
+# directory, then restorecon gives the final name nftban_nftables_conf_t. In
+# nftband_t (a unit running /usr/sbin/nftban on EL9) restorecon could neither read
+# file_contexts nor relabel, so the published file kept nftban_conf_t and the next
+# boot's nftables.service could not read it. A named type_transition cannot match
+# the random temp name, so the relabel itself is granted: files only, these two
+# types only. restorecon is executed WITHOUT a domain transition (no setfiles_t):
+# it runs in nftband_t, bounded by the two relabel rules. Without the exec grant
+# the call failed silently (getattr on setfiles_exec_t not audited, no AVC).
+allow nftband_t nftban_conf_t:file relabelfrom;
+allow nftband_t nftban_nftables_conf_t:file relabelto;
+seutil_read_file_contexts(nftband_t)
+seutil_exec_setfiles(nftband_t)
 
 # CONSUMER: the distro nftables.service, running nft in iptables_t, must READ the
 # rendered ruleset. Minimum demonstrated permissions ONLY.
