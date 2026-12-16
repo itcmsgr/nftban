@@ -316,16 +316,19 @@ waitLoop:
 	// address in the set"; it cannot answer "is the set applied to traffic". A
 	// failure here is now fatal rather than a warning printed above a success
 	// banner — see cmd_ban_enforcement.go for why.
-	if verifyErr := verifyBanInKernel(normalizedIP, targetSet, isIPv4); verifyErr != nil {
+	// v1.241 row 1006: a non-root operator cannot read the kernel with nft; membership is then
+	// verified through the daemon's read-only `check` IPC method (verifyBanMembership).
+	foundIn, verifyErr := verifyBanMembership(ipcClient, normalizedIP, targetSet, isIPv4)
+	if verifyErr != nil {
 		fmt.Println()
 		return reportBanNotEnforced(normalizedIP, targetSet, verifyErr.Error(), banVerificationFailed)
 	}
-	fmt.Printf("  ✓  Verified: %s is in %s\n", normalizedIP, targetSet)
+	fmt.Printf("  ✓  Verified: %s is in %s\n", normalizedIP, foundIn)
 
 	// v1.228.0 P0: prove the set is actually enforced before claiming the address
 	// is blocked. Requires a rule referencing this exact set, in a chain reachable
 	// from a base chain with an active hook, reaching an enforcing verdict.
-	enfClass, enfDetail := evaluateBanEnforcement(targetSet, isIPv4)
+	enfClass, enfDetail := evaluateBanEnforcementAs(targetSet, isIPv4)
 	if enfClass != banEnforced {
 		fmt.Println()
 		return reportBanNotEnforced(normalizedIP, targetSet, enfDetail, enfClass)

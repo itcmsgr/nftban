@@ -21,11 +21,58 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/itcmsgr/nftban/internal/nftenforce"
 	"github.com/itcmsgr/nftban/internal/procenv"
+	"github.com/itcmsgr/nftban/pkg/ipc"
 )
+
+// banVerifyEUID reports the caller's effective uid (replaceable in tests).
+var banVerifyEUID = os.Geteuid
+
+// banChecker is the read-only daemon query used to verify membership for a non-root operator.
+type banChecker interface {
+	Check(ip string) (*ipc.Response, error)
+}
+
+// verifyBanMembership confirms the address is in a blacklist set and returns the set it was found
+// in. Root reads the kernel directly (verifyBanInKernel). A non-root operator (v1.241 row 1006:
+// the NFTBan user bans through IPC) cannot run nft, so the daemon's read-only `check` method
+// answers instead; a failed or refused query is reported as NOT verified, never as absent.
+func verifyBanMembership(c banChecker, ip, setName string, isIPv4 bool) (string, error) {
+	if banVerifyEUID() == 0 {
+		return setName, verifyBanInKernel(ip, setName, isIPv4)
+	}
+	resp, err := c.Check(ip)
+	if err != nil {
+		return "", fmt.Errorf("membership could not be verified: the nftband check query failed: %v", err)
+	}
+	if resp == nil || !resp.Success {
+		msg := "no answer"
+		if resp != nil {
+			msg = resp.Error
+		}
+		return "", fmt.Errorf("membership could not be verified: nftband refused the check query: %s", msg)
+	}
+	data, _ := resp.Data.(map[string]any)
+	if banned, _ := data["banned"].(bool); !banned {
+		return "", fmt.Errorf("%s not found in any blacklist set (nftband check)", ip)
+	}
+	set, _ := data["set"].(string)
+	return set + " (verified by nftband)", nil
+}
+
+// evaluateBanEnforcementAs is evaluateBanEnforcement for the caller's identity. Reading the
+// ruleset needs root; for a non-root operator the result is VERIFICATION_FAILED with that reason
+// stated (fail closed: the v1.228.0 contract permits the success banner only for ENFORCED).
+func evaluateBanEnforcementAs(setName string, isIPv4 bool) (banResultClass, string) {
+	if banVerifyEUID() != 0 {
+		return banVerificationFailed, "the address is in the ban set (verified by nftband), but whether the firewall chain applies that set to traffic cannot be checked without root as of v1.241"
+	}
+	return evaluateBanEnforcement(setName, isIPv4)
+}
 
 // banResultClass is the outcome contract for `nftban ban`.
 //
