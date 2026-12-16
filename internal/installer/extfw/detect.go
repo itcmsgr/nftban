@@ -58,6 +58,7 @@
 package extfw
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/itcmsgr/nftban/internal/installer/executor"
@@ -97,6 +98,13 @@ const (
 	SourceGhostTable    Source = "ghost_nft_table" // nft-owned table that is not an nftban-owned table
 	SourceConfigFile    Source = "config_file"     // known config path is present
 	SourceIptablesRules Source = "iptables_rules"  // iptables-save reports live rules
+	// SourceContainerRuntime (v1.241 C2, owner GO 2026-12-16): an iptables-nft (or netavark)
+	// table whose content is entirely a container runtime's own layout. Compatible
+	// coexistence: recorded, never an authority, never a conflict.
+	SourceContainerRuntime Source = "container_runtime"
+	// SourceUnreadableTable (v1.241 C2): a table that could carry another authority's rules
+	// could not be read. UNKNOWN is never coexistence.
+	SourceUnreadableTable Source = "unreadable_table"
 )
 
 // Observation is one signal that a firewall was detected. A single
@@ -162,6 +170,16 @@ type DetectionResult struct {
 	// precedence winner; callers must handle ambiguity explicitly per
 	// the lifecycle-truth rule.
 	Ambiguous bool `json:"ambiguous"`
+
+	// Coexistence (v1.241 C2) lists the container runtimes (docker, podman, containerd)
+	// whose own tables were attributed by content. Their rules are COMPATIBLE COEXISTENCE:
+	// they do not make iptables an authority and are never a conflict. Discovery is not
+	// authorization: nothing is granted here; activation stays the admin's `nftban enable`.
+	Coexistence []string `json:"coexistence,omitempty"`
+
+	// Unknown (v1.241 C2) is true when a table that could carry another authority's rules
+	// could not be read. Its rules are then still counted (no coexistence is assumed).
+	Unknown bool `json:"unknown,omitempty"`
 }
 
 // Detect is the CANONICAL shared external-firewall detection function.
@@ -264,12 +282,27 @@ func Detect(exec executor.Executor, log *logging.Logger) *DetectionResult {
 	// Collect signal 3: iptables-save reports ≥3 non-comment rule lines.
 	// Preserved from the uninstall-side heuristic — nftban itself does
 	// not use legacy iptables, so live rules imply external authority.
+	//
+	// v1.241 C2 (33_ §0.5, owner GO 2026-12-16): unless every table that carries rules is a
+	// container runtime's own layout (content-attributed, attributeRuntimeTables). Then the
+	// rules are compatible coexistence, not an iptables authority. A foreign or unreadable
+	// table keeps the rules counted (a real conflict, or UNKNOWN: never coexistence).
+	runtimes, foreign, unknown := attributeRuntimeTables(exec, res)
+	res.Coexistence = runtimes
+	res.Unknown = unknown
 	if hasActiveIptablesRules(exec) {
-		res.Observations = append(res.Observations, Observation{
-			Name: NameIptables, Source: SourceIptablesRules,
-			Detail: "iptables-save: ≥3 non-comment rule lines present",
-		})
-		iptablesRules = true
+		if len(runtimes) > 0 && !foreign && !unknown {
+			res.Observations = append(res.Observations, Observation{
+				Name: NameIptables, Source: SourceContainerRuntime,
+				Detail: "iptables-save rules all belong to container runtime tables (" + strings.Join(runtimes, ",") + "): compatible coexistence, not an iptables authority",
+			})
+		} else {
+			res.Observations = append(res.Observations, Observation{
+				Name: NameIptables, Source: SourceIptablesRules,
+				Detail: "iptables-save: ≥3 non-comment rule lines present",
+			})
+			iptablesRules = true
+		}
 	}
 	// Apply the corroboration rule.
 	//
@@ -385,6 +418,155 @@ func listGhostNftTables(exec executor.Executor) []string {
 		out = append(out, tableName)
 	}
 	return out
+}
+
+// runtimeOfChain returns the container runtime that owns a chain by its name, or "".
+// Docker: DOCKER, DOCKER-*; Podman (netavark iptables driver): NETAVARK*; containerd and
+// other CNI users (nerdctl, the CNI portmap/firewall plugins): CNI-*.
+func runtimeOfChain(c string) string {
+	switch {
+	case c == "DOCKER" || strings.HasPrefix(c, "DOCKER-"):
+		return "docker"
+	case strings.HasPrefix(c, "NETAVARK"):
+		return "podman"
+	case strings.HasPrefix(c, "CNI-"):
+		return "containerd"
+	}
+	return ""
+}
+
+// classifyRuntimeTable reads one table and returns its class: "runtime:<name>", "empty"
+// (no rule), "foreign" or "unknown" (unreadable). The content rule is the one of
+// nftban_table_docker_managed (core/nftban_firewall_conflicts.sh, v1.241 Y1-e), extended to
+// the other runtimes: at least one runtime chain; every chain a runtime chain or an iptables
+// built-in; no set or map; an INPUT rule only as a bare jump to a runtime chain (netavark's
+// NETAVARK_INPUT; Docker has none); DOCKER-USER (the admin's own policy) holds only its
+// default return. `inet netavark` is netavark's own nftables-driver table.
+func classifyRuntimeTable(exec executor.Executor, family, name string) string {
+	r := exec.Run("nft", "list", "table", family, name)
+	if r.ExitCode != 0 {
+		return "unknown"
+	}
+	if family == "inet" && name == "netavark" {
+		return "runtime:podman"
+	}
+	var chain, rt string
+	rules, mixed := 0, false
+	for _, raw := range strings.Split(r.Stdout, "\n") {
+		line := strings.TrimSpace(raw)
+		switch {
+		case line == "" || strings.HasPrefix(line, "table ") || strings.HasPrefix(line, "type ") ||
+			strings.HasPrefix(line, "policy ") || strings.HasPrefix(line, "}") || strings.HasPrefix(line, "#"):
+			continue
+		case strings.HasPrefix(line, "set ") || strings.HasPrefix(line, "map "):
+			return "foreign"
+		case strings.HasPrefix(line, "chain "):
+			chain = strings.Fields(strings.TrimPrefix(line, "chain "))[0]
+			switch chain {
+			case "PREROUTING", "INPUT", "FORWARD", "OUTPUT", "POSTROUTING":
+			default:
+				o := runtimeOfChain(chain)
+				if o == "" {
+					return "foreign"
+				}
+				if rt != "" && rt != o {
+					mixed = true
+				}
+				rt = o
+			}
+			continue
+		}
+		rules++
+		if chain == "INPUT" && !bareRuntimeJump(line) {
+			return "foreign"
+		}
+		// DOCKER-USER is Docker's chain for the ADMIN's own iptables policy: anything but its
+		// default return is another authority's rules, not Docker's layout.
+		if chain == "DOCKER-USER" && !bareReturn(line) {
+			return "foreign"
+		}
+	}
+	if rules == 0 {
+		return "empty"
+	}
+	if rt == "" || mixed {
+		return "foreign"
+	}
+	return "runtime:" + rt
+}
+
+// bareRuntimeJump reports whether a rule line is only (counter +) a jump to a runtime chain.
+func bareRuntimeJump(line string) bool {
+	f := strings.Fields(line)
+	if len(f) < 2 || f[len(f)-2] != "jump" || runtimeOfChain(f[len(f)-1]) == "" {
+		return false
+	}
+	for i, w := range f[:len(f)-2] {
+		if w == "counter" || w == "packets" || w == "bytes" {
+			continue
+		}
+		if i > 0 && (f[i-1] == "packets" || f[i-1] == "bytes") {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// bareReturn reports whether a rule line is only (counter +) return.
+func bareReturn(line string) bool {
+	f := strings.Fields(line)
+	if len(f) == 0 || f[len(f)-1] != "return" {
+		return false
+	}
+	for i, w := range f[:len(f)-1] {
+		if w == "counter" || w == "packets" || w == "bytes" || (i > 0 && (f[i-1] == "packets" || f[i-1] == "bytes")) {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// attributeRuntimeTables classifies the iptables-nft tables (ip/ip6 filter, nat, mangle) and
+// netavark's `inet netavark`, records one observation per attributed or unreadable table,
+// and returns the runtimes found (sorted, unique), whether any rule-carrying table is
+// foreign, and whether any is unreadable. Read-only.
+func attributeRuntimeTables(exec executor.Executor, res *DetectionResult) (runtimes []string, foreign, unknown bool) {
+	seen := map[string]bool{}
+	for _, t := range listGhostNftTables(exec) {
+		f := strings.Fields(t)
+		if len(f) != 2 {
+			continue
+		}
+		fam, name := f[0], f[1]
+		iptNft := (fam == "ip" || fam == "ip6") && (name == "filter" || name == "nat" || name == "mangle")
+		if !iptNft && !(fam == "inet" && name == "netavark") {
+			continue
+		}
+		switch c := classifyRuntimeTable(exec, fam, name); {
+		case strings.HasPrefix(c, "runtime:"):
+			rt := strings.TrimPrefix(c, "runtime:")
+			res.Observations = append(res.Observations, Observation{
+				Name: NameIptables, Source: SourceContainerRuntime,
+				Detail: "table " + t + ": " + rt + "-managed content (compatible coexistence)",
+			})
+			if !seen[rt] {
+				seen[rt] = true
+				runtimes = append(runtimes, rt)
+			}
+		case c == "foreign":
+			foreign = true
+		case c == "unknown":
+			unknown = true
+			res.Observations = append(res.Observations, Observation{
+				Name: NameIptables, Source: SourceUnreadableTable,
+				Detail: "table " + t + ": could not be read (UNKNOWN; not treated as coexistence)",
+			})
+		}
+	}
+	sort.Strings(runtimes)
+	return runtimes, foreign, unknown
 }
 
 // hasActiveIptablesRules reports whether iptables-save shows live
