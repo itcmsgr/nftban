@@ -61,17 +61,30 @@ readonly OBSOLETE_FILES=(
     "50-nftban-v030.rules"
 )
 
+# Where installed unit files live (the existence authority for allowlisted units).
+# NFTBAN_POLKIT_UNIT_DIRS (colon-separated) overrides it for hermetic tests.
+IFS=':' read -r -a UNIT_FILE_DIRS <<< "${NFTBAN_POLKIT_UNIT_DIRS:-/usr/lib/systemd/system:/lib/systemd/system:/etc/systemd/system}"
+readonly UNIT_FILE_DIRS
+
 # Groups (two-tier model; panel group retired v1.137)
 readonly GROUP_OPERATOR="nftban"
 readonly GROUP_AUDITOR="nftban-auditor"
 
-# Operator: Allowed units (exact whitelist - matches 10-nftban-systemd.rules)
+# Operator: units that MUST be grantable (a missing one is a FAIL).
+# v1.241 R6 (BUG-POLKIT-VALIDATE-FALSE-CRITICAL-FAILS-ON-EXACT-ALLOWLIST-AND-COMMENTS):
+# this list is no longer the whole allowlist. Every other allowlisted NFTBan unit
+# is judged against the unit files actually installed on this host (one authority:
+# the package's units), so a newly shipped unit is not reported as "Extra unit",
+# and a grant for a unit that does not exist (RAT-020) is reported.
 readonly OPERATOR_UNITS=(
     "nftband.service"
     "nftban-core-feeds.service"
     "nftban-core-feeds.timer"
     "nftban-core-geoip.service"
     "nftban-core-geoip.timer"
+)
+# Third-party units granted on purpose (not shipped by NFTBan).
+readonly OPERATOR_THIRD_PARTY_UNITS=(
     # v1.228.2 (owner ruling D4): nftban-suricata.service,
     # nftban-suricata-update.service and nftban-suricata-update.timer were
     # REMOVED from 10-nftban-systemd.rules. The units are no longer shipped, so
@@ -84,7 +97,7 @@ readonly OPERATOR_UNITS=(
     # suricata-update.timer) are RETAINED: they name third-party units, not
     # NFTBan units, and D4 removes only grants that referred solely to the
     # retired NFTBan units.
-    "nftban-login-monitor.service"
+    # v1.241 RAT-020: nftban-login-monitor.service (removed v1.23.0) dropped.
     "suricata.service"
     "suricata-update.service"
     "suricata-update.timer"
@@ -213,15 +226,50 @@ in_array() {
     return 1
 }
 
-# Extract array from JavaScript rule file
+# v1.241 R6: print a rules file with // and /* */ comments removed. Line numbers
+# are kept (a removed block leaves empty lines), so a finding can still cite the
+# real line. Every pattern check reads this, not the raw file: the shipped rules
+# explain in comments WHY wildcards and pkexec are forbidden, and those words
+# were reported as live code. Limitation: a "//" or "/*" inside a JS string
+# would be taken as a comment; the NFTBan rules contain none.
+strip_js_comments() {
+    awk '{
+        line = $0; out = ""
+        while (length(line) > 0) {
+            if (inblk) {
+                p = index(line, "*/")
+                if (p == 0) { line = ""; break }
+                line = substr(line, p + 2); inblk = 0; continue
+            }
+            a = index(line, "/*"); b = index(line, "//")
+            if (b > 0 && (a == 0 || b < a)) { out = out substr(line, 1, b - 1); line = ""; break }
+            if (a > 0) { out = out substr(line, 1, a - 1); line = substr(line, a + 2); inblk = 1; continue }
+            out = out line; line = ""
+        }
+        print out
+    }' "$1"
+}
+
+# Extract array from JavaScript rule file (comments excluded: a quoted phrase in
+# a comment inside the array was parsed as a unit name before v1.241).
 extract_js_array() {
     local file="$1"
     local var_name="$2"
     # Extract content between var varname = [ and ];
-    sed -n "/var $var_name = \[/,/\];/p" "$file" | \
-        grep -oE '"[^"]+"' | \
+    strip_js_comments "$file" | \
+        sed -n "/var $var_name = \[/,/\];/p" | \
+        { grep -oE '"[^"]+"' || true; } | \
         tr -d '"' | \
         sort -u
+}
+
+# v1.241 R6: true if a unit file with this name is installed.
+unit_file_installed() {
+    local d
+    for d in "${UNIT_FILE_DIRS[@]}"; do
+        [[ -f "$d/$1" ]] && return 0
+    done
+    return 1
 }
 
 # =============================================================================
@@ -330,6 +378,21 @@ static_check_file_permissions() {
     return $failed
 }
 
+# True when EVERY indexOf call on the line is <literal-array>.indexOf(<identifier>).
+_indexof_is_exact_membership() {
+    local line="$1" arrays="$2" call recv arg
+    local calls
+    calls=$(grep -oE '[A-Za-z_][A-Za-z0-9_.]*[[:space:]]*\.indexOf[[:space:]]*\([^)]*\)' <<< "$line" || true)
+    [[ -n "$calls" ]] || return 1
+    while IFS= read -r call; do
+        recv=$(sed -E 's/[[:space:]]*\.indexOf.*//' <<< "$call")
+        arg=$(sed -E 's/.*\.indexOf[[:space:]]*\(([^)]*)\).*/\1/; s/^[[:space:]]+//; s/[[:space:]]+$//' <<< "$call")
+        grep -qxF -- "$recv" <<< "$arrays" || return 1
+        [[ "$arg" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || return 1
+    done <<< "$calls"
+    return 0
+}
+
 static_check_wildcards() {
     log_header "Static Check: Wildcard/Pattern Matching (CRITICAL)"
 
@@ -348,19 +411,30 @@ static_check_wildcards() {
         '\.substr\s*\('          # unit.substr(0,6)
     )
 
+    # v1.241 R6: checks read the code with comments removed (strip_js_comments),
+    # and every matching line is judged, not only the first. `<arr>.indexOf(<var>)`
+    # where <arr> is declared as a literal array (`var <arr> = [ ... ]`) and the
+    # argument is a bare variable is EXACT element membership, not substring
+    # matching, and passes. String methods on the unit/verb, or indexOf with a
+    # literal argument (`unit.indexOf("nftban")`), still FAIL.
     for path in "${FOUND_RULE_PATHS[@]}"; do
+        local code arrays
+        code=$(strip_js_comments "$path")
+        arrays=$(grep -oE 'var[[:space:]]+[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=[[:space:]]*\[' <<< "$code" \
+                 | sed -E 's/^var[[:space:]]+([A-Za-z_][A-Za-z0-9_]*).*/\1/' || true)
         for pattern in "${dangerous_patterns[@]}"; do
-            if grep -Eq "$pattern" "$path" 2>/dev/null; then
-                # Check if it's in a comment
-                local line
-                line=$(grep -En "$pattern" "$path" | head -1)
-                if [[ ! "$line" =~ ^[0-9]+:\s*// ]]; then
-                    log_fail "$path: Wildcard/pattern matching detected"
-                    log_risk HIGH "Pattern: $pattern"
-                    log_info "  Line: $line"
-                    failed=1
+            local hits hit
+            hits=$(grep -En "$pattern" <<< "$code" || true)
+            [[ -n "$hits" ]] || continue
+            while IFS= read -r hit; do
+                if [[ "$pattern" == 'indexOf\s*\(' ]] && _indexof_is_exact_membership "$hit" "$arrays"; then
+                    continue
                 fi
-            fi
+                log_fail "$path: Wildcard/pattern matching detected"
+                log_risk HIGH "Pattern: $pattern"
+                log_info "  Line: $hit"
+                failed=1
+            done <<< "$hits"
         done
     done
 
@@ -384,13 +458,18 @@ static_check_pkexec() {
         'polkit\.exec\.path'
     )
 
+    # v1.241 R6: comments removed first; the word pkexec in an explanatory
+    # comment is not a reference.
     for path in "${FOUND_RULE_PATHS[@]}"; do
+        local code
+        code=$(strip_js_comments "$path")
         for pattern in "${pkexec_patterns[@]}"; do
-            if grep -Eq "$pattern" "$path" 2>/dev/null; then
-                local line
-                line=$(grep -En "$pattern" "$path" | head -1)
+            if grep -Eq "$pattern" <<< "$code"; then
+                local line ctx
+                line=$(grep -En "$pattern" <<< "$code" | sed -n 1p)
+                ctx=$(grep -A2 -E "$pattern" <<< "$code")
                 # Check if it's a denial (Result.NO)
-                if grep -A2 "$pattern" "$path" | grep -q 'Result\.NO'; then
+                if grep -q 'Result\.NO' <<< "$ctx"; then
                     log_pass "$path: pkexec reference is a DENIAL (safe)"
                 else
                     log_fail "$path: pkexec/auth-helper reference detected (non-denial)"
@@ -477,14 +556,26 @@ static_check_unit_whitelist() {
             fi
         done
 
-        # Check for extra units (potential security issue)
+        # Every other granted unit: a deliberate third-party unit, or an NFTBan unit
+        # whose unit file is installed. Anything else is a grant without a subject
+        # (RAT-020) or a non-NFTBan unit nobody decided to grant.
+        local _extra=0
         while IFS= read -r found; do
             [[ -z "$found" ]] && continue
-            if ! in_array "$found" "${OPERATOR_UNITS[@]}"; then
-                log_warn "Extra unit in whitelist: $found"
+            in_array "$found" "${OPERATOR_UNITS[@]}" && continue
+            if in_array "$found" "${OPERATOR_THIRD_PARTY_UNITS[@]}"; then
+                log_pass "Third-party unit granted on purpose: $found"
+            elif [[ "$found" =~ ^nftban[a-z0-9@-]*\.(service|timer)$ ]] && unit_file_installed "$found"; then
+                _extra=$((_extra + 1))
+            elif [[ "$found" =~ ^nftban[a-z0-9@-]*\.(service|timer)$ ]]; then
+                log_warn "Granted unit is not installed: $found"
+                log_risk LOW "A grant for a unit that does not exist is standing authority with no subject; remove it from the rules"
+            else
+                log_warn "Granted unit is not an NFTBan unit: $found"
                 log_risk LOW "Verify this unit should be manageable by operators"
             fi
         done <<< "$found_units"
+        [[ $_extra -gt 0 ]] && log_pass "$_extra further granted NFTBan units are installed on this host"
     fi
 
     # Panel unit-whitelist checks removed (panel tier retired v1.137).
@@ -855,6 +946,11 @@ print_summary() {
     echo -e "  ${YELLOW}WARN:${NC} $WARN_COUNT"
     echo -e "  ${YELLOW}SKIP:${NC} $SKIP_COUNT"
     echo ""
+    # v1.241 R6: skipped checks did not run; the verdict covers executed checks only.
+    if [[ $SKIP_COUNT -gt 0 ]]; then
+        echo -e "  NOT EXECUTED: $SKIP_COUNT check(s) skipped (see [SKIP] lines); not part of the verdict."
+        echo ""
+    fi
 
     if [[ $FAIL_COUNT -gt 0 ]]; then
         echo -e "${RED}${BOLD}RESULT: FAILED${NC}"
@@ -927,7 +1023,10 @@ main() {
     # Header
     echo ""
     echo -e "${BOLD}=================================================================${NC}"
-    echo -e "${BOLD}NFTBan v1.0.24 - Polkit Authorization Validator${NC}"
+    # v1.241 R6: the version is the installed package's, not a hard-coded literal.
+    local _ver
+    _ver=$(cat "${NFTBAN_VERSION_FILE:-${NFTBAN_LIB_DIR:-/usr/lib/nftban}/VERSION}" 2>/dev/null || true)
+    echo -e "${BOLD}NFTBan ${_ver:+v${_ver} }- Polkit Authorization Validator${NC}"
     echo -e "${BOLD}=================================================================${NC}"
     echo ""
 
