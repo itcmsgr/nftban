@@ -257,6 +257,34 @@ _unit_is_active() {
     [[ "${_UNIT_STATE[$unit]:-inactive}" == "active" ]]
 }
 
+# EVE RULES_LOADED TAIL READ (v1.241, UX-STATUS-GREPS-WHOLE-SURICATA-EVE-FILE-26S)
+# Suricata writes "rules_loaded" in every stats event (stats.interval, default 8 s), so the
+# newest value is near the end of the EVE file. Reading the whole file took 26 s of a 29.7 s
+# `nftban status` on a 5 GB eve-alerts.json (lab2, 2026-12-13); only the last 4 MiB is read.
+# Args: EVE files in order. Prints the newest value from the first file whose window has one
+# > 0; "0" when only zero values were seen; NOTHING when no readable file had the key in its
+# window (unknown, never 0: the caller must not print BROKEN for it).
+_status_eve_rules_loaded() {
+    local ef hits last saw_zero=false
+    local win=4194304
+    for ef in "$@"; do
+        [[ -f "$ef" && -r "$ef" ]] || continue
+        # Process substitution, not a pipe: grep consumes the whole bounded window.
+        hits=$(grep -o '"rules_loaded":[0-9][0-9]*' < <(tail -c "$win" -- "$ef" 2>/dev/null) 2>/dev/null) || hits=""
+        [[ -n "$hits" ]] || continue
+        last="${hits##*$'\n'}"
+        last="${last##*:}"
+        [[ "$last" =~ ^[0-9]+$ ]] || continue
+        if (( 10#$last > 0 )); then
+            echo "$last"
+            return 0
+        fi
+        saw_zero=true
+    done
+    if [[ "$saw_zero" == "true" ]]; then echo 0; fi
+    return 0
+}
+
 # v1.240 plain status rows. Seconds since boot, read as the banner and the exporters read
 # it (/proc/uptime, integer part). NFTBAN_STATUS_PROC_UPTIME is a test seam only (fixture
 # file in the same format). Prints nothing when unreadable: the caller then makes no
@@ -1140,7 +1168,8 @@ _status_section_firewall() {
         whitelist_count=$(nftban_stats_count_whitelist 2>/dev/null) || whitelist_count=UNKNOWN
         [[ "$whitelist_count" =~ ^[0-9]+$ ]] || whitelist_count=UNKNOWN
     fi
-    printf "  %-20s %s\n" "Whitelisted IPs....." "$whitelist_count"
+    # v1.241 CI-A008: the count is whitelist set entries (a prefix counts once), not IPs.
+    printf "  %-20s %s\n" "Whitelist entries..." "$whitelist_count"
     # v1.235 (BUG-CLI-STATUS-UNBOUND-VARIABLE-UNKNOWN-WHEN-RULESET-UNREADABLE):
     # ban_count is "UNKNOWN" by design when the kernel cannot be read (see
     # _nftban_sum_or_unknown above), and `[[ $ban_count -gt 0 ]]` evaluates a
@@ -1382,21 +1411,23 @@ _status_section_protection() {
             if [[ "$eve_fresh" == "true" ]]; then
                 suricata_eve_ok=true
                 # Check rules_loaded from any EVE JSON file (main or threaded)
-                local rules_loaded=0
+                # v1.241: last 4 MiB per file only (was a whole-file grep: 26 s on 5 GB).
+                local rules_loaded _rules_txt
                 shopt -s nullglob
-                for ef in "$eve_file" "$eve_dir"/eve-alerts.*.json; do
-                    [[ -f "$ef" ]] || continue
-                    rules_loaded=$(grep -o '"rules_loaded":[0-9]*' "$ef" 2>/dev/null | tail -1 | cut -d: -f2 || echo "0")
-                    [[ "${rules_loaded:-0}" -gt 0 ]] && break || true
-                done
+                rules_loaded=$(_status_eve_rules_loaded "$eve_file" "$eve_dir"/eve-alerts.*.json)
                 shopt -u nullglob
 
-                if [[ "${rules_loaded:-0}" -eq 0 ]]; then
+                if [[ -z "$rules_loaded" ]]; then
+                    _rules_txt="rules count not in recent EVE data"
+                else
+                    _rules_txt="${rules_loaded} rules"
+                fi
+                if [[ "$rules_loaded" == "0" ]]; then
                     suricata_status="BROKEN (0 rules loaded!)"
                 elif _unit_is_active nftban-suricata.service; then
-                    suricata_status="ACTIVE (IDS + Banning, ${rules_loaded} rules)"
+                    suricata_status="ACTIVE (IDS + Banning, ${_rules_txt})"
                 else
-                    suricata_status="ACTIVE (IDS only, ${rules_loaded} rules)"
+                    suricata_status="ACTIVE (IDS only, ${_rules_txt})"
                 fi
             else
                 suricata_status="DEGRADED (running, EVE log stale)"
