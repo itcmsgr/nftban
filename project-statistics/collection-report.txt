@@ -1,7 +1,7 @@
-NFTBan statistics collection @ 2026-12-16T14:16:13Z
-releases_measured=518 assets=7055 package=12571 unclassified_legacy=2
+NFTBan statistics collection @ 2026-12-17T09:42:51Z
+releases_measured=518 assets=7055 package=12578 unclassified_legacy=2
 reconcile package==sum(platforms)==DEB+RPM: PASS
 traffic_auth: PASS
-ci_workflow_runs_14d=2500 clones_per_workflow_run=11.47
+ci_workflow_runs_14d=2500 clones_per_workflow_run=10.69
 clones are CI-CONTAMINATED and must not be read as third-party interest
-snapshot_date=2026-12-16 package_delta=12 traffic_daily_rows=170 dup_dates=0
+snapshot_date=2026-12-17 package_delta=7 traffic_daily_rows=171 dup_dates=0
