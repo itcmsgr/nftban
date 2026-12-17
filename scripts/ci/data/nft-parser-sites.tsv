@@ -32,7 +32,7 @@ cli/lib/nftban/core/nftban_ddos_classic.sh	12
 cli/lib/nftban/core/nftban_ddos_suricata.sh	2
 cli/lib/nftban/core/nftban_emulate.sh	3
 cli/lib/nftban/core/nftban_feeds.sh	2
-cli/lib/nftban/core/nftban_firewall_conflicts.sh	15
+cli/lib/nftban/core/nftban_firewall_conflicts.sh	16
 cli/lib/nftban/core/nftban_geoban.sh	5
 cli/lib/nftban/core/nftban_health_checks_modules.sh	3
 cli/lib/nftban/core/nftban_health_checks_security.sh	19
