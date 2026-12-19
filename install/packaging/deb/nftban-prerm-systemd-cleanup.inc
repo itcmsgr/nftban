@@ -112,6 +112,7 @@ for unit in \
     nftban-queue.timer \
     nftban-rbl-check.service \
     nftban-rbl-check.timer \
+    nftban-rebuild-recovery.path \
     nftban-rebuild-recovery.service \
     nftban-rebuild-recovery.timer \
     nftban-report-daily.service \

@@ -6,7 +6,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 # meta:name="rebuild_atomic_rollback_v1228_10_test"
 # meta:type="test"
-# meta:version="1.0.0"
+# meta:version="1.2.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-08-10"
 # meta:description="INV-P0-02: rollback must never create a standalone unfiltered interval, and must never mutate foreign tables. Extracts the REAL _rebuild_rollback() from cmd_firewall.sh and drives it with a recording nft shim. Proves rollback eligibility consumes the A2 snapshot_state contract exactly as merged (VALID eligible; EMPTY_VERIFIED and FAILED refused with ZERO mutation), that the commit is ONE nft -f over an NFTBan-scoped self-resetting candidate, that no global flush is ever issued, that foreign tables are never named, and that a commit failure leaves the prior ruleset active. Includes the ATOMIC_ROLLBACK_NOT_INERT positive control so refusing everything cannot masquerade as safety."
@@ -54,6 +54,9 @@ source "$(dirname "$SRC")/../lib/nft_writers.sh"
 
 FN="$WORK/fn.sh"
 awk '/^_rebuild_rollback\(\) \{/{f=1} f{print} f&&/^\}$/{exit}' "$SRC" > "$FN"
+# v1.241: the rollback feeds nft through the product's _fw_nft_stdin (real code, extracted too).
+awk '/^_fw_nft_stdin\(\) \{/{f=1} f{print} f&&/^\}$/{exit}' "$SRC" >> "$FN"
+grep -q '^_fw_nft_stdin()' "$FN" || { no "could not extract _fw_nft_stdin()"; echo "FAIL=$FAIL"; exit 1; }
 grep -q '_rebuild_rollback()' "$FN" && ok "extracted _rebuild_rollback() from cmd_firewall.sh" \
     || { no "could not extract _rebuild_rollback()"; echo "FAIL=$FAIL"; exit 1; }
 
@@ -101,6 +104,9 @@ run_rollback() { # $1=snapshot dir ; env NFT_FAIL=none|check|commit ; FN_OVERRID
         NFT_LOG="$d/nft.log"; export NFT_LOG
         nft() {
             printf '%s\n' "$*" >> "$NFT_LOG"
+            # v1.241: the product feeds the candidate on stdin (`nft -f -`); real nft reads its
+            # whole input, so the shim does too (a shim that ignored stdin would SIGPIPE the feeder).
+            [[ " $* " == *" -f - "* ]] && cat > /dev/null
             case "${NFT_FAIL:-none}" in
                 check)  [[ "$1" == "-c" ]] && return 1 ;;
                 commit) [[ "$1" == "-f" ]] && return 1 ;;

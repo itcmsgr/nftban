@@ -6,7 +6,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 # meta:name="fw_l2cd_transition_counter_botguard_chain_test"
 # meta:type="test"
-# meta:version="1.0.0"
+# meta:version="1.1.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-07-06"
 # meta:description="Guards the L2c+L2d shell fixes. L2c: the firewall rebuild wires the existing transition-health blacklist-empty fail-open counter (fth_note_blacklist_empty) — fires only when the blacklist held bans before the rebuild but is empty after restore; also unit-tests the _fw_count_dump_elems element counter (multiline-safe). L2d: the BotGuard rebuild check uses the real chain name (http_bot_guard / BOTGUARD_NFT_CHAIN), not the nonexistent botguard_filter. Hermetic: greps the shipped source + extracts one function; no host/nft/IPC/daemon."
@@ -54,13 +54,22 @@ grep -qE 'BOTGUARD_NFT_CHAIN:-http_bot_guard' "$FW" \
   || no "L2d: real BotGuard chain name not referenced in rebuild check"
 
 # ---- L2c: fail-open counter wiring ----
-grep -qE 'fth_note_blacklist_empty "\$_bl_before"' "$FW" \
+grep -qE 'fth_note_blacklist_empty "\$_bl_note"' "$FW" \
   && ok "L2c: fth_note_blacklist_empty wired into rebuild" \
   || no "L2c: fth_note_blacklist_empty not called from rebuild"
 # fires only on had-bans-before AND empty-after (not 'currently empty')
 grep -qE '\$_bl_before" -gt 0 && "\$_rs_total" -eq 0' "$FW" \
   && ok "L2c: guard is (before>0 && restored==0) — harm-keyed, not 'currently empty'" \
   || no "L2c: fail-open condition not (before>0 && restored==0)"
+
+# v1.241 row 1289 A1: a set whose snapshot dump failed (.unread) is UNKNOWN, never counted as 0,
+# and an UNKNOWN before-count with an empty blacklist after is recorded (not suppressed).
+grep -qF 'if [[ -e "$_dump.unread" ]]; then' "$FW" \
+  && ok "L2c: a failed snapshot dump is not counted as 0 (.unread -> UNKNOWN)" \
+  || no "L2c: snapshot dump failure still counted as 0 elements"
+grep -qE '"\$_bl_unknown" -gt 0 && "\$_rs_total" -eq 0' "$FW" && grep -qF '_bl_note="unknown"' "$FW" \
+  && ok "L2c: UNKNOWN before + empty after is recorded as CRITICAL" \
+  || no "L2c: UNKNOWN before-count still suppresses the empty-after CRITICAL"
 
 # ---- L2c: _fw_count_dump_elems correctness (extract + run) ----
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT

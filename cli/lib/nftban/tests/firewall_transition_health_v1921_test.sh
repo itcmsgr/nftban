@@ -6,7 +6,7 @@
 # =============================================================================
 # meta:name="firewall_transition_health_v1921_test"
 # meta:type="test"
-# meta:version="1.192.1"
+# meta:version="1.241.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:description="Harm-keyed transition health: pure diff/classify, healthy=zero counters, service-port/floor/table breaches, cadence no-alarm, v1.192.0 skeletal regression detected"
 # meta:inventory.files=""
@@ -134,6 +134,14 @@ rm -f "$FTH_STATE_FILE"; set_healthy; fth_record_transition rebuild 700   # seed
 fth_note_blacklist_empty 42
 [[ "$(_fth_json_get blacklist_empty_during_refresh_count)" -ge 1 ]] && ok "blacklist-empty counter incremented" || bad "bl counter not incremented"
 r=$(fth_eval_health); [[ "$(code_of "$r")" == "$HEALTH_CRITICAL" ]] && ok "eval=CRITICAL on blacklist-empty" || bad "bl eval not CRITICAL: $r"
+
+echo "=== T11 (v1.241 row 1289 A1): an UNKNOWN before-count is recorded, 0 is not ==="
+rm -f "$FTH_STATE_FILE"; set_healthy; fth_record_transition rebuild 700
+fth_note_blacklist_empty 0
+[[ "$(_fth_json_get blacklist_empty_during_refresh_count 0)" -eq 0 ]] && ok "before=0: nothing recorded (no harm proven)" || bad "before=0 recorded"
+fth_note_blacklist_empty unknown
+[[ "$(_fth_json_get blacklist_empty_during_refresh_count)" -ge 1 ]] && ok "before=unknown: counter incremented" || bad "unknown not recorded"
+r=$(fth_eval_health); [[ "$(code_of "$r")" == "$HEALTH_CRITICAL" ]] && ok "eval=CRITICAL after unknown-before + empty-after" || bad "unknown eval not CRITICAL: $r"
 
 echo ""
 echo "=== firewall_transition_health PR-B: PASS=$PASS FAIL=$FAIL ==="

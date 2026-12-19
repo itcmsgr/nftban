@@ -86,6 +86,12 @@ package inventory projection: `install/packaging/systemd/nftban-systemd-install.
 |--------|----------|---------|
 | `nftband.socket` | socket | Socket activation for `nftband.service` |
 
+## Paths (1)
+
+| Path | Category | Purpose |
+|------|----------|---------|
+| `nftban-rebuild-recovery.path` | path, `WantedBy=paths.target` | As of v1.241: starts `nftban-rebuild-recovery.service` when `/var/lib/nftban/state/rebuild_recovery.json` changes (`PathChanged=`); skipped with the kernel parameter `nftban=disabled` or after a failed commit-confirm rollback |
+
 ## RETIRED IN v1.228.2 — Suricata operational units
 
 Owner ruling D1-D4 (2026-07-28) retired Suricata from the active product

@@ -125,6 +125,7 @@ type StepResult struct {
 // a test in that package keeps the two lists equal.
 var TableWriterUnits = []string{
 	"nftband.socket",
+	"nftban-rebuild-recovery.path",
 	"nftban-rebuild-recovery.timer",
 	"nftban-maintenance.timer",
 }

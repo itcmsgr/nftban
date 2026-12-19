@@ -8,7 +8,7 @@
 // meta:version="1.0.0"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-12-13"
-// meta:description="STATUS-PROTECTED-IGNORES-FORWARD (v1.241 N-5): the validator only checked that the nftban input/forward chains EXIST, so a forward chain at policy accept (or a chain that is not hooked) left the status PROTECTED. Now each present input/forward chain must be a base chain at its own hook with policy drop; otherwise VAL-CHAIN-005 (error) and the family is DEGRADED (not DOWN). Arms: both drop -> PROTECTED, no VAL-CHAIN-005; forward policy accept -> DEGRADED + VAL-CHAIN-005 naming forward; input not hooked -> DEGRADED + VAL-CHAIN-005 naming input; output at policy accept stays allowed."
+// meta:description="STATUS-PROTECTED-IGNORES-FORWARD (v1.241 N-5): the validator only checked that the nftban input/forward chains EXIST, so a forward chain at policy accept (or a chain that is not hooked) left the status PROTECTED. Now each present input/forward chain must be a base chain at its own hook with policy drop; otherwise VAL-CHAIN-005. v1.241 BOOT-RULESET-LOAD-FAILURE (doc 21 §6, owner GO 2026-12-14) regraded it critical with the family DOWN (an unenforced input/forward chain is not partial protection). Arms: both drop -> PROTECTED, no VAL-CHAIN-005; forward policy accept -> DOWN + critical VAL-CHAIN-005 naming forward; input not hooked -> DOWN + critical VAL-CHAIN-005 naming input; output at policy accept stays allowed."
 // meta:input="helperChainObjects variants -> validateFamily"
 // meta:output="t.Errorf on a wrong status or finding"
 // meta:depends="testing"
@@ -52,8 +52,8 @@ func TestBaseChainMustBeHookedPolicyDrop(t *testing.T) {
 		wantIn     string // substring of the VAL-CHAIN-005 message; "" = no such finding
 	}{
 		{"input+forward policy drop -> PROTECTED", helperChainObjects(), StatusProtected, ""},
-		{"forward policy accept -> DEGRADED", withChainAttrs(helperChainObjects(), "forward", "forward", "accept"), StatusDegraded, "Chain forward does not protect: hook=forward policy=accept"},
-		{"input not hooked -> DEGRADED", withChainAttrs(helperChainObjects(), "input", "", ""), StatusDegraded, "Chain input does not protect: hook=unset policy=unset"},
+		{"forward policy accept -> DOWN", withChainAttrs(helperChainObjects(), "forward", "forward", "accept"), StatusDown, "Chain forward does not protect: hook=forward policy=accept"},
+		{"input not hooked -> DOWN", withChainAttrs(helperChainObjects(), "input", "", ""), StatusDown, "Chain input does not protect: hook=unset policy=unset"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -76,8 +76,8 @@ func TestBaseChainMustBeHookedPolicyDrop(t *testing.T) {
 				}
 				return
 			}
-			if len(got) != 1 || got[0].Severity != SeverityError || !strings.Contains(got[0].Message, tt.wantIn) {
-				t.Errorf("VAL-CHAIN-005 = %+v, want one error containing %q", got, tt.wantIn)
+			if len(got) != 1 || got[0].Severity != SeverityCritical || !strings.Contains(got[0].Message, tt.wantIn) {
+				t.Errorf("VAL-CHAIN-005 = %+v, want one critical containing %q", got, tt.wantIn)
 			}
 		})
 	}

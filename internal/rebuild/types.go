@@ -105,6 +105,14 @@ const (
 
 	// ClassRetryExhausted means max retry attempts reached. Stop.
 	ClassRetryExhausted FailureClass = "RETRY_EXHAUSTED"
+
+	// ClassBootLoadFailed (v1.241) means the boot-content load of the ruleset failed and
+	// the host runs on the emergency ruleset (or on nothing). One recovery attempt per boot.
+	ClassBootLoadFailed FailureClass = "BOOT_LOAD_FAILED"
+
+	// ClassSyncInfraMissing (v1.241) means a sync found no nftban table / no enforcing base
+	// chains and refused (it never creates them). One recovery attempt per daemon start.
+	ClassSyncInfraMissing FailureClass = "SYNC_INFRA_MISSING"
 )
 
 // ModuleRestoreResult represents the outcome of restoring a single module

@@ -6,7 +6,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 # meta:name="v145_ssh_port_template_set_driven_static_test"
 # meta:type="test"
-# meta:version="1.0.0"
+# meta:version="1.1.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-06-01"
 # meta:description="V1.145 PR-A static guard. Asserts the SSH brute-force ct-count rule is set-driven (tcp dport @ssh_ports ct count) in every shipped nftables template, that a `set ssh_ports` block exists, that the retired __SSH_PORTS_LIST__ placeholder is gone, that no literal `tcp dport __SSH_PORT__ ... ct count` rule survives, and that no operator-specific SSH port (e.g. 55000) is hardcoded in shipped templates/schema/renderer (allowed only in tests and comments). Closes Gap 2 from SSH_PORT_CHANGE_FLEET_AUDIT_AND_GAP_STACK.md."
@@ -42,7 +42,6 @@ cd "$REPO_ROOT"
 TPL_DIR="install/nftables"
 TEMPLATES=(
     "$TPL_DIR/nftables.conf.tpl"
-    "$TPL_DIR/nftables-safe.conf"
     "$TPL_DIR/nftables-ipv4.conf.tmpl"
 )
 RENDERER="internal/installer/render/nftables.go"
@@ -100,10 +99,10 @@ for f in "${TEMPLATES[@]}"; do
     # P12-A02 keying applies to the artifacts that actually REACH A HOST.
     # packaging/build_nftban.sh installs exactly two of these three, in both the
     # RPM (:580,:583) and DEB (:2559,:2562) paths: nftables.conf and
-    # nftables.conf.tpl. nftables-safe.conf and nftables-ipv4.conf.tmpl are
-    # repo-only today, so asserting keying on them would fail the gate over
-    # artifacts no host can receive. Their disposition is tracked separately —
-    # see A02-SAFE-CONF-UNCONVERTED / A02-IPV4-TMPL-DEAD-AUTHORITY.
+    # nftables.conf.tpl. nftables-ipv4.conf.tmpl is repo-only today, so
+    # asserting keying on it would fail the gate over an artifact no host can
+    # receive (A02-IPV4-TMPL-DEAD-AUTHORITY). nftables-safe.conf was removed in
+    # v1.241 (U-6; it was tracked here as A02-SAFE-CONF-UNCONVERTED).
     case "$(basename "$f")" in
         nftables.conf|nftables.conf.tpl)
             if grep -Eq 'tcp dport @ssh_ports .*ip6?[[:space:]]+saddr[[:space:]]+ct count over' "$f"; then

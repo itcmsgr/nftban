@@ -59,6 +59,10 @@ func (r *ValidationResult) StatusString() string {
 		return "DEGRADED"
 	case StatusDown:
 		return "DOWN"
+	case StatusEmergency:
+		return "EMERGENCY"
+	case StatusUnknown:
+		return "UNKNOWN"
 	default:
 		return string(r.Status)
 	}
@@ -77,9 +81,11 @@ func (r *ValidationResult) ExitCode() int {
 	switch r.Status {
 	case StatusProtected, StatusIdle, StatusConverging:
 		return 0
-	case StatusDegraded:
+	case StatusDegraded, StatusEmergency:
+		// v1.241: EMERGENCY exits like DEGRADED (doc 21 §6); the label carries the truth.
 		return 1
-	case StatusDown:
+	case StatusDown, StatusUnknown:
+		// v1.241: UNKNOWN keeps the "not OK" exit of DOWN; the label says it was not inspected.
 		return 2
 	default:
 		return 2
@@ -98,8 +104,13 @@ func (r *ValidationResult) PrintSummary() {
 	fmt.Printf("Families:\n")
 	for _, fr := range r.Families {
 		status := "OK"
-		if fr.Status == StatusDegraded {
+		switch fr.Status {
+		case StatusDegraded:
 			status = "DEGRADED"
+		case StatusDown:
+			status = "DOWN"
+		case StatusEmergency:
+			status = "EMERGENCY"
 		}
 		tableStr := "present"
 		if !fr.TablePresent {

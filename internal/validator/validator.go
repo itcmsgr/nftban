@@ -125,7 +125,9 @@ func ValidateKernel(ctx context.Context) (*ValidationResult, error) {
 	// Load ruleset from kernel
 	ruleset, err := LoadRulesetJSON(ctx)
 	if err != nil {
-		result.Status = StatusDown
+		// v1.241 (owner U-1): a ruleset that cannot be inspected is UNKNOWN, never DOWN.
+		// Inability to inspect is not confirmed absence; nothing may act on it as absence.
+		result.Status = StatusUnknown
 		errText := err.Error()
 		message := "Failed to load nftables ruleset: " + errText
 		remediation := "Check nft command availability and permissions"
@@ -168,9 +170,22 @@ func ValidateKernel(ctx context.Context) (*ValidationResult, error) {
 	// Parse into structured document
 	doc := ParseRuleset(ruleset)
 
-	// Validate each family
-	ipv4Result := validateFamily(doc, "ip", result)
-	ipv6Result := validateFamily(doc, "ip6", result)
+	// v1.241 (BOOT-RULESET-LOAD-FAILURE, owner U-5): the emergency ruleset E1 is graded on
+	// its own contract. EMERGENCY only when E1 is installed AND verified in both families;
+	// a marker without a verified E1 is a critical finding (DOWN). Normal families are not
+	// graded against the full schema while E1 is in place: E1 is a deliberate subset.
+	var ipv4Result, ipv6Result FamilyResult
+	emergencyActive, emergencyMarked := evaluateEmergency(doc, result)
+	if emergencyMarked {
+		ipv4Result = emergencyFamilyResult(doc, "ip", emergencyActive)
+		ipv6Result = emergencyFamilyResult(doc, "ip6", emergencyActive)
+		if emergencyActive {
+			result.Status = StatusEmergency
+		}
+	} else {
+		ipv4Result = validateFamily(doc, "ip", result)
+		ipv6Result = validateFamily(doc, "ip6", result)
+	}
 
 	result.Families = append(result.Families, ipv4Result, ipv6Result)
 
@@ -322,30 +337,19 @@ func validateFamily(doc *RulesetDocument, family string, result *ValidationResul
 	if !fr.BaseChains.AllFound {
 		fr.Status = StatusDegraded
 	}
-	// v1.241 N-5 (STATUS-PROTECTED-IGNORES-FORWARD): a present input/forward chain only
-	// protects when it is a base chain at its own hook with policy drop. A forward chain at
-	// policy accept used to leave the status PROTECTED. Error = DEGRADED, not DOWN: the other
-	// chain may still protect. A missing chain is VAL-CHAIN-001 above.
-	for _, name := range []string{"input", "forward"} {
-		c := doc.GetChain(family, "nftban", name)
-		if c == nil {
-			continue
-		}
-		if c.Hook != name || c.Policy != "drop" {
-			fr.Status = StatusDegraded
-			result.Findings = append(result.Findings, Finding{
-				Code:      CodeBaseChainNotDrop,
-				Severity:  SeverityError,
-				Component: "chain",
-				Family:    family,
-				Message:   "Chain " + name + " does not protect: hook=" + orUnset(c.Hook) + " policy=" + orUnset(c.Policy) + " (expected hook " + name + ", policy drop)",
-			})
-		}
+	// v1.241 N-5 + BOOT-RULESET-LOAD-FAILURE (doc 21 §6): a present input/forward chain only
+	// protects when it is a base chain at its own hook with policy drop. Missing, unhooked or
+	// not-drop input/forward = critical, family DOWN, stated explicitly (it used to reach DOWN
+	// only through the anchor check). A wrong type/priority is an error (DEGRADED).
+	if enforces, degraded := checkBaseChainIntegrity(doc, family, result); !enforces {
+		fr.Status = StatusDown
+	} else if degraded {
+		fr.Status = StatusDegraded
 	}
 
 	// Validate helper chains
 	fr.HelperChains = validateChains(doc, family, RequiredHelperChains, result)
-	if !fr.HelperChains.AllFound {
+	if !fr.HelperChains.AllFound && fr.Status != StatusDown {
 		fr.Status = StatusDegraded
 		for _, missing := range fr.HelperChains.Missing {
 			result.Findings = append(result.Findings, Finding{
@@ -398,13 +402,15 @@ func validateFamily(doc *RulesetDocument, family string, result *ValidationResul
 
 	// Validate anchors
 	fr.Anchors = validateAnchors(doc, family, result)
-	if !fr.Anchors.Ordered || fr.Anchors.FoundCount < fr.Anchors.RequiredCount {
+	if (!fr.Anchors.Ordered || fr.Anchors.FoundCount < fr.Anchors.RequiredCount) && fr.Status != StatusDown {
 		fr.Status = StatusDegraded
 	}
 
 	// FINAL GUARD: Check input chain ends with ANCHOR_FINAL
 	if !fr.Anchors.FinalPresent {
-		fr.Status = StatusDegraded
+		if fr.Status != StatusDown {
+			fr.Status = StatusDegraded
+		}
 		result.Findings = append(result.Findings, Finding{
 			Code:        CodeAnchorFinal,
 			Severity:    SeverityCritical,
@@ -423,10 +429,27 @@ func validateFamily(doc *RulesetDocument, family string, result *ValidationResul
 		requiredSets = RequiredSetsIPv6
 	}
 	fr.Sets = validateSets(doc, family, requiredSets, result)
-	if !fr.Sets.AllFound {
+	if !fr.Sets.AllFound && fr.Status != StatusDown {
+		fr.Status = StatusDegraded
+	}
+	// v1.241: every set a rule references must exist in the table.
+	if !checkSetReferences(doc, family, result) && fr.Status != StatusDown {
 		fr.Status = StatusDegraded
 	}
 
+	return fr
+}
+
+// emergencyFamilyResult is the family result while the emergency marker is present. The
+// verdict itself comes from evaluateEmergency (both families together).
+func emergencyFamilyResult(doc *RulesetDocument, family string, active bool) FamilyResult {
+	fr := FamilyResult{Family: family, Status: StatusDown}
+	fr.TablePresent = doc.TableExists(family, "nftban")
+	fr.ChainCount = doc.CountChains(family)
+	fr.SetCount = doc.CountSets(family)
+	if active {
+		fr.Status = StatusEmergency
+	}
 	return fr
 }
 
@@ -443,9 +466,14 @@ func validateChains(doc *RulesetDocument, family string, required []string, resu
 			check.Found = append(check.Found, name)
 		} else {
 			check.Missing = append(check.Missing, name)
+			// v1.241: a missing input/forward base chain leaves the family unenforced.
+			sev := SeverityError
+			if isProtectingBaseChain(name) && sameChainList(required, RequiredBaseChains) {
+				sev = SeverityCritical
+			}
 			result.Findings = append(result.Findings, Finding{
 				Code:      CodeChainMissing,
-				Severity:  SeverityError,
+				Severity:  sev,
 				Component: "chain",
 				Family:    family,
 				Message:   "Required chain missing: " + name,
@@ -455,6 +483,19 @@ func validateChains(doc *RulesetDocument, family string, required []string, resu
 
 	check.AllFound = len(check.Missing) == 0
 	return check
+}
+
+// sameChainList reports whether two chain lists are the same slice contents.
+func sameChainList(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // validateAnchors checks anchor presence and order.
@@ -593,6 +634,10 @@ func evaluateOverallStatus(result *ValidationResult) Status {
 	if result.Status == StatusDown {
 		return StatusDown
 	}
+	// v1.241 (U-1): uninspectable stays UNKNOWN.
+	if result.Status == StatusUnknown {
+		return StatusUnknown
+	}
 
 	// Check for critical findings
 	hasCritical := false
@@ -608,6 +653,12 @@ func evaluateOverallStatus(result *ValidationResult) Status {
 
 	if hasCritical {
 		return StatusDown
+	}
+
+	// v1.241 (U-5): E1 verified in both families and nothing critical. Its own finding is
+	// an error (exit 1), but the label is EMERGENCY, never DEGRADED or PROTECTED.
+	if result.Status == StatusEmergency {
+		return StatusEmergency
 	}
 
 	if hasError {

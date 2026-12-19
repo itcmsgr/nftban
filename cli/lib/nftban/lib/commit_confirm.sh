@@ -6,10 +6,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 # meta:name="commit_confirm"
 # meta:type="lib"
-# meta:version="1.235.0"
+# meta:version="1.241.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-10-06"
-# meta:description="Repairs the JunOS-style commit-confirm mechanism (origin v0.10.0; orphaned since v1.0.0-beta). Contract: NFTBAN_ROADMAP/CLI_AUDIT_V1235/ROW486_BEHAVIOUR_CONTRACT_V1235.md §4. Last-known-good is the APPLIED BASELINE recorded at every successful rule load (never a snapshot taken when the risky command starts). The rollback is armed BEFORE the change, with the exact grace, under an apply ID; the candidate boot projection is published only at confirm (atomic rename = commit point); every outcome is durable (no in-progress limbo): a crash after the commit point is completed, before it is rolled back. Rollback restores only the change set and never overwrites a file edited again after the apply. A failed rollback KEEPS the current kernel state and alarms (owner D10); NFTBan never removes protection on its own."
+# meta:description="Repairs the JunOS-style commit-confirm mechanism (origin v0.10.0; orphaned since v1.0.0-beta). Contract: NFTBAN_ROADMAP/CLI_AUDIT_V1235/ROW486_BEHAVIOUR_CONTRACT_V1235.md §4. Last-known-good is the APPLIED BASELINE recorded at every successful rule load (never a snapshot taken when the risky command starts). The rollback is armed BEFORE the change, with the exact grace, under an apply ID; the candidate boot projection is published only at confirm (atomic rename = commit point); every outcome is durable (no in-progress limbo): a crash after the commit point is completed, before it is rolled back. Rollback restores only the change set and never overwrites a file edited again after the apply. A failed rollback KEEPS the current kernel state and alarms (owner D10); NFTBan never removes protection on its own. v1.241 GAP-1 (owner 2026-12-15, admin authority): a stored choice that is not ON (disabled, or invalid/unknown) defers every rollback that would load or republish NFTBan rules (boot unit, deadline/retry timers, manual retry): nothing is changed, the record keeps its status and the change set, baseline and snapshots are kept; `nftban enable` decides the apply first (mode --enable: config change set only, no kernel transaction, no projection; enable renders and loads afterwards). The kernel bypass is refused before this point (unit condition + _fw_bypass_guard)."
 # meta:inventory.files="/var/lib/nftban/state/applied/,/var/lib/nftban/state/commit-confirm/,/var/lib/nftban/state/commit-confirm.state,/var/lib/nftban/state/commit-confirm.rollback-failed"
 # meta:inventory.binaries="nft,tar,sha256sum,flock,systemd-run,systemctl,find,sort"
 # meta:inventory.env_vars="NFTBAN_CONFIG_DIR,NFTBAN_DATA_DIR,NFTBAN_CONFIRM_GRACE_SECONDS,NFTBAN_REBOOT_GRACE_PERIOD,_NFTBAN_CC_ROLLBACK_ATTEMPT"
@@ -559,11 +559,25 @@ _cc_nftlock_drop() {
     exec {CC_NFTLOCK_FD}>&-; CC_NFTLOCK_FD=""; return 0
 }
 
-# nftban firewall rollback <apply_id> [--auto|--boot]
+# v1.241 GAP-1: the stored choice (NFTBAN_ENABLED, services.conf then .local, last wins) through the
+# ONE reader (lib/service_control.sh). on | off | invalid | unknown; a reader that cannot be loaded
+# is "unknown" (never read as on).
+_cc_switch() {
+    if ! declare -F nftban_master_switch_state >/dev/null 2>&1; then
+        # shellcheck source=/usr/lib/nftban/lib/service_control.sh
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/service_control.sh" 2>/dev/null || true
+    fi
+    declare -F nftban_master_switch_state >/dev/null 2>&1 || { printf 'unknown'; return 0; }
+    local s; s="$(nftban_master_switch_state 2>/dev/null)" || s=unknown
+    s="${s%%$'\t'*}"
+    case "$s" in on|off|invalid) printf '%s' "$s" ;; *) printf 'unknown' ;; esac
+}
+
+# nftban firewall rollback <apply_id> [--auto|--boot]   (--enable: called by `nftban enable` only)
 cc_rollback() {
     local id="${1:-}" mode="${2:-manual}" rc=0
     CC_RESTART_DAEMON=""
-    if [[ "$mode" != "--boot" && -z "${NFTBAN_NFTLOCK_HELD:-}" ]] && ! _cc_nftlock_take; then
+    if [[ "$mode" != "--boot" && "$mode" != "--enable" && -z "${NFTBAN_NFTLOCK_HELD:-}" ]] && ! _cc_nftlock_take; then
         if [[ "$mode" == "--auto" ]]; then
             _cc_rollback_lock_busy "$id" "nft operations lock busy (a rebuild or reconciliation is still running)" && return 0
             return 1
@@ -610,6 +624,24 @@ _cc_rollback_locked() {
     if [[ "$st" == "rollback-failed" && "$mode" == "--boot" ]]; then
         cc_unlock; return 0
     fi
+    # v1.241 GAP-1 (owner 2026-12-15): the administrator's stored choice overrides every automatic
+    # activation path. While it is not ON, no rollback/confirm decision is taken here, because each
+    # one would load (kernel transaction) or republish (boot projection) NFTBan rules: the record
+    # keeps its status, and the change set, baseline and snapshots stay as evidence. `nftban enable`
+    # decides the apply first (--enable), before it renders or loads anything.
+    if [[ "$mode" != "--enable" ]]; then
+        local sw; sw="$(_cc_switch)"
+        if [[ "$sw" != on ]]; then
+            cc_set deferred "NFTBan ${sw} (stored choice): decided by the next 'nftban enable'"
+            cc_set deferred_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            cc_unlock
+            local dmsg="NFTBan commit-confirm: apply $rec_id ($st) NOT decided: NFTBan is ${sw} (stored choice). Nothing was loaded or republished; the change and its evidence are kept. 'nftban enable' decides it first."
+            logger -t nftban -p auth.warning "$dmsg" 2>/dev/null || true
+            echo "$dmsg" >&2
+            [[ "$mode" == "manual" ]] && return 1
+            return 0
+        fi
+    fi
     # v1.237 state boundary: nothing recorded is applied by root unless it is under the root-owned
     # boundary. Untrusted inputs -> D10 hold + alarm, kernel and files unchanged.
     if ! cc_inputs_trusted record work base; then
@@ -636,7 +668,7 @@ _cc_rollback_locked() {
     conflicts="$(cc_restore_changeset)"
     # 2. Kernel (not at boot: the old projection is what loaded): ONE transaction,
     #    NFTBan tables only; foreign tables are never part of it.
-    if [[ "$mode" != "--boot" ]]; then
+    if [[ "$mode" != "--boot" && "$mode" != "--enable" ]]; then
         # v1.237: the transaction file lives in the root-owned state dir, not /tmp. The automatic
         # rollback runs as a transient unit whose ExecStart (/usr/sbin/nftban, nftband_exec_t)
         # transitions to nftband_t, which may not create files in /tmp on EL Enforcing (measured on
@@ -685,8 +717,9 @@ _cc_rollback_locked() {
         fi
         rm -f "$tx"
     fi
-    # 3. Projection: it was never published; make sure it is the baseline's.
-    if [[ -f "$CC_BASE/projection.nft" ]] && [[ "$(cc_sha "${CC_CONFIG}/generated/nftban-boot.nft")" != "$(cc_sha "$CC_BASE/projection.nft")" ]]; then
+    # 3. Projection: it was never published; make sure it is the baseline's. (--enable: not here;
+    #    enable publishes the projection of the restored configuration itself.)
+    if [[ "$mode" != "--enable" ]] && [[ -f "$CC_BASE/projection.nft" ]] && [[ "$(cc_sha "${CC_CONFIG}/generated/nftban-boot.nft")" != "$(cc_sha "$CC_BASE/projection.nft")" ]]; then
         # v1.235 audit K1: through the single publication authority (see cc_commit_projection).
         if declare -F _firewall_publish_conf >/dev/null 2>&1 \
            && cp -f "$CC_BASE/projection.nft" "${CC_CONFIG}/generated/nftban-boot.nft.rb.$$"; then
@@ -709,7 +742,7 @@ _cc_rollback_locked() {
         cc_set status rollback-failed
         cc_set error "${proj_fail}${conflicts:+; unresolved conflicts: ${conflicts//,/, }}"
         cc_set conflicts "$conflicts"
-        if [[ "$mode" == "--boot" ]]; then cc_set kernel "unchanged (boot mode: the projection loaded at boot is active)"
+        if [[ "$mode" == "--boot" || "$mode" == "--enable" ]]; then cc_set kernel "unchanged (${mode#--} mode: no kernel transaction)"
         else cc_set kernel "baseline restored (NFTBan tables of the applied baseline)"; fi
         cc_set at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
         : > "$CC_FAILED_MARK"
@@ -724,7 +757,8 @@ _cc_rollback_locked() {
         cc_set status rollback-failed
         cc_set error "unresolved conflicts: files edited after the apply: ${conflicts//,/, }"
         cc_set conflicts "$conflicts"
-        cc_set kernel "baseline restored (NFTBan tables of the applied baseline)"
+        if [[ "$mode" == "--enable" ]]; then cc_set kernel "unchanged (enable mode: no kernel transaction)"
+        else cc_set kernel "baseline restored (NFTBan tables of the applied baseline)"; fi
         cc_set at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
         : > "$CC_FAILED_MARK"
         cc_unlock
@@ -737,12 +771,13 @@ _cc_rollback_locked() {
     fi
     cc_set status rolled-back
     cc_set conflicts ""
+    [[ -n "$(cc_get deferred)" ]] && cc_set deferred "decided by ${mode#--} after the deferral"
     cc_set at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     rm -f "$CC_FAILED_MARK"
     cc_unlock
     # 4. The daemon re-reads the restored configuration (not at boot: it starts after us);
     #    restarted by cc_rollback once the nft operations lock is released.
-    [[ "$mode" != "--boot" ]] && CC_RESTART_DAEMON=1
+    [[ "$mode" != "--boot" && "$mode" != "--enable" ]] && CC_RESTART_DAEMON=1
     echo "↩️  Apply $rec_id ROLLED BACK to the applied baseline."
     return 0
 }

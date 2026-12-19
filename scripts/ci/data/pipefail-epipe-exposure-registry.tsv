@@ -127,7 +127,6 @@ product	cli/lib/nftban/cli/cmd_egress.sh	a8f77ad701903ce8	1	head	C	n/a	UNVERIFIE
 product	cli/lib/nftban/cli/cmd_egress.sh	ce2a00eb5fa436d9	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_firewall.sh	1ab5af41899c2304	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_firewall.sh	269e1116f7597023	1	head	C	n/a	UNVERIFIED	-
-product	cli/lib/nftban/cli/cmd_firewall.sh	2892d02a808d6c3d	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_firewall.sh	301db041d73c56f6	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_firewall.sh	3487be6b81718afc	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_firewall.sh	5bca3452b52ac509	2	head	B	n/a	UNVERIFIED	-

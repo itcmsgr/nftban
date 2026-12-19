@@ -13,7 +13,7 @@
 # meta:homepage="https://nftban.com"
 #
 # meta:description="Generate canonical systemd unit install list consumed by RPM and DEB build paths"
-# meta:inventory.files="install/systemd/*.{service,timer,socket}"
+# meta:inventory.files="install/systemd/*.{service,timer,socket,path}"
 # meta:inventory.binaries="find,sort,diff,mktemp"
 # meta:inventory.env_vars=""
 # meta:inventory.config_files=""
@@ -24,7 +24,7 @@
 # meta:created_date="2026-05-06"
 # meta:updated_date="2026-05-06"
 #
-# Source of truth: install/systemd/*.{service,timer,socket}
+# Source of truth: install/systemd/*.{service,timer,socket,path}
 # Output:          install/packaging/systemd/nftban-systemd-install.list
 #
 # Consumed at package-build time by both packagers
@@ -70,7 +70,7 @@ generate() {
 
     local units
     units=$(find "$SOURCE_DIR" -maxdepth 1 -type f \
-        \( -name '*.service' -o -name '*.timer' -o -name '*.socket' \) \
+        \( -name '*.service' -o -name '*.timer' -o -name '*.socket' -o -name '*.path' \) \
         -printf '%f\n' | LC_ALL=C sort -u)
 
     if [[ -z "$units" ]]; then
@@ -86,7 +86,7 @@ generate() {
 # =============================================================================
 # NFTBan systemd unit install list
 # =============================================================================
-# Generated from install/systemd/*.{service,timer,socket} - DO NOT EDIT
+# Generated from install/systemd/*.{service,timer,socket,path} - DO NOT EDIT
 # Generator: build/generate-systemd-install-list.sh
 #
 # Consumers:
