@@ -1,0 +1,30 @@
+
+
+═══════════════════════════════════════════════════════════════
+  IP Search Results: 198.51.100.40
+═══════════════════════════════════════════════════════════════
+
+✗ STATUS: BANNED
+
+Found in nftables sets:
+───────────────────────────────────────────────────────────────
+  ✓ BLACKLISTED in nftban (interval set — feeds/geoban)
+    → Covered by a range entry: no per-address ban time or expiry
+
+
+BotGuard decision-cache — CACHE ONLY — not currently enforced (not durable nft/kernel state; it never changes the kernel-set status above):
+───────────────────────────────────────────────────────────────
+  BotGuard temporary cache: unavailable
+  (cache failure does NOT imply this IP is safe or not banned;
+   durable nft/kernel state is the source of truth)
+
+═══════════════════════════════════════════════════════════════
+
+💡 Quick Actions:
+───────────────────────────────────────────────────────────────
+  Remove ban:
+    nftban unban 198.51.100.40
+
+  Move to whitelist (permanent protection):
+    nftban whitelist add 198.51.100.40
+
