@@ -2746,7 +2746,10 @@ output_terminal() {
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo "QUICK COMMANDS"
     echo "  nftban menu              Interactive TUI menu"
-    echo "  nftban health check      Full diagnostics"
+    # v1.241 U13 (UX-HEALTH-CHECK-ALIAS-LABELLED-FULL-DIAGNOSTICS): `health check` is the read-only
+    # protection verdict (cmd_health.sh check|""|truth|axes); the extended checks are `diagnostics`.
+    echo "  nftban health check      Protection verdict (read-only)"
+    echo "  nftban health diagnostics Full diagnostics"
     echo "  nftban stats dashboard   Detailed statistics"
     echo "  nftban firewall validate Firewall details"
     echo "  nftban help              Show all commands"
@@ -3604,7 +3607,8 @@ EXAMPLES:
   nftban status --quiet        Show status without tips
 
 SEE ALSO:
-  nftban health check         Full diagnostics
+  nftban health check         Protection verdict (read-only)
+  nftban health diagnostics   Full diagnostics
   nftban firewall validate    Detailed firewall info
   nftban stats dashboard      Detailed statistics
 EOF
