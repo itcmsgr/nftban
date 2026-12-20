@@ -620,7 +620,7 @@ _fx_journal_access() {
     local g
     g=" $(id -nG 2>/dev/null) "
     case "$g" in *" systemd-journal "*|*" adm "*|*" wheel "*) FX_JOURNAL_OK="yes"; return 0 ;; esac
-    FX_JOURNAL_WHY="permission: the system journal needs root or the systemd-journal group"
+    FX_JOURNAL_WHY="permission: the system journal is readable by the root account or the systemd-journal group"
 }
 
 # -----------------------------------------------------------------------------

@@ -98,8 +98,9 @@ Exit codes:
   4  REFUSED   window outside the bounds
 rc 0 means the command ran; read the report for the evidence.
 
-Run as a member of the nftban group, sources that need root (kernel sets, the system journal)
-are reported UNAVAILABLE; run as root for the full set of sources.
+For a member of the nftban group, a source this account cannot read is reported UNAVAILABLE
+with the reason: the kernel sets (read by the root account only) and the system journal
+(readable with the systemd-journal group). The root account reads every source.
 
 Examples:
   nftban forensic status
