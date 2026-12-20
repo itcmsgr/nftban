@@ -204,6 +204,7 @@ nftban_complete() {
         echo "ban"
         echo "unban"
         echo "search"
+        echo "forensic"
         echo "blacklist"
         echo "whitelist"
         echo "whitelist-system"
@@ -983,6 +984,7 @@ logs
 ban
 unban
 search
+forensic
 blacklist
 whitelist
 whitelist-system

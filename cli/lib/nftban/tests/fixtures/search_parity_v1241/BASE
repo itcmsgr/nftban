@@ -1,0 +1,4 @@
+dbdaf0d3e5d947369df7f86052e1e0c6f9b087a9 (v1.240.0)
+cmd_search.sh sha256 a19a7db4c014aa4abac1afec8c8b156b95080b730d7ef145b84e72bcef4bc3a7
+captured on lab2 (Ubuntu 24.04, bash 5.2.21(1)-release) 2026-12-13 by search_extraction_parity_v1241_test.sh --capture, as uid nobody
+cases 42
