@@ -35,8 +35,8 @@ for f in cmd_ban.sh cmd_list.sh cmd_search.sh; do [[ -f "$LIB_DIR/cli/$f" ]] || 
 [[ -f "$TPL" ]] || { echo "NOT_EXECUTED: template missing"; exit 1; }
 
 # The mechanism the wording relies on (template order).
-wl=$(grep -n 'ip saddr @whitelist_ipv4 .* accept' "$TPL" | head -1 | cut -d: -f1)
-bl=$(grep -n 'ip saddr @blacklist_ipv4 counter name input_blacklist_drop' "$TPL" | head -1 | cut -d: -f1)
+wl=$(awk '/ip saddr @whitelist_ipv4 .* accept/ {print NR; exit}' "$TPL")
+bl=$(awk '/ip saddr @blacklist_ipv4 counter name input_blacklist_drop/ {print NR; exit}' "$TPL")
 if [[ -n "$wl" && -n "$bl" && "$wl" -lt "$bl" ]] && grep -q 'ip saddr != @whitelist_ipv4 ip saddr @blacklist_ipv4 counter drop comment "nftban:fwd:ban"' "$TPL"; then
     ok "T0 template: input accepts the whitelist before the ban drop; forward only exempts it from the ban drop"
 else no "T0 template order" "wl=$wl bl=$bl"; fi
@@ -44,7 +44,7 @@ else no "T0 template order" "wl=$wl bl=$bl"; fi
 flat(){ tr -s ' \n' '  ' < "$LIB_DIR/cli/$1" | sed 's/" *echo "/ /g; s/" *echo *"/ /g' | tr -s ' '; }
 for f in cmd_ban.sh cmd_list.sh cmd_search.sh; do
     if grep -qiE 'NEVER be blocked|cannot be banned|bypass all ban rules' "$LIB_DIR/cli/$f"; then
-        no "W0 $f: absolute claim still present" "$(grep -niE 'NEVER be blocked|cannot be banned|bypass all ban rules' "$LIB_DIR/cli/$f" | head -2 | tr '\n' '|')"
+        no "W0 $f: absolute claim still present" "$(grep -m2 -niE 'NEVER be blocked|cannot be banned|bypass all ban rules' "$LIB_DIR/cli/$f" | tr '\n' '|')"
     else ok "W0 $f: no absolute 'never blocked' / 'cannot be banned' claim"; fi
 done
 t=$(flat cmd_ban.sh)
