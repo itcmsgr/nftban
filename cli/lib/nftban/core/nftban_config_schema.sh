@@ -796,6 +796,7 @@ nftban_configtest() {
 
     local errors=0
     local warnings=0
+    local notices=0
     local skipped=0
     local validated=0
     local messages=()
@@ -853,7 +854,12 @@ nftban_configtest() {
                 $props[$key] as $prop |
                 # v1.238: a property marked deprecated is reported, not counted OK
                 # (13 of 14 deprecated properties read OK before; doctor already flagged them).
-                if ($prop.deprecated // false) then
+                # v1.241 row 1127: deprecation_level "notice" (LOGIN_MODE) is reported but does
+                # not change the result or the exit code: a kept old config must not fail the
+                # `nftban update` preflight (PF6 treats any non-zero validate rc as FAIL).
+                if ($prop.deprecated // false) and ($prop.deprecation_level // "") == "notice" then
+                    {key: $key, status: "notice", msg: "DEPRECATED: \($key) - \($prop.deprecation_notice // $prop.description // "This option is deprecated") (notice only; does not change the result)"}
+                elif ($prop.deprecated // false) then
                     {key: $key, status: "warning", msg: "DEPRECATED: \($key) - \($prop.deprecation_notice // $prop.description // "This option is deprecated")"}
                 elif ($prop.enum // null) then
                     if ($prop.enum | index($value)) then
@@ -878,17 +884,19 @@ nftban_configtest() {
             end
         ] |
         {
-            validated: (map(select(.status == "ok" or .status == "error" or .status == "warning")) | length),
+            validated: (map(select(.status == "ok" or .status == "error" or .status == "warning" or .status == "notice")) | length),
             errors: (map(select(.status == "error")) | length),
             warnings: (map(select(.status == "warning" or .status == "unknown")) | length),
+            notices: (map(select(.status == "notice")) | length),
             messages: (map(select(.msg) | .msg))
         }
-    ' <<< "$effective_config" 2>/dev/null) || validation_result='{"validated":0,"errors":0,"warnings":0,"messages":[]}'
+    ' <<< "$effective_config" 2>/dev/null) || validation_result='{"validated":0,"errors":0,"warnings":0,"notices":0,"messages":[]}'
 
     # Parse batch results
     validated=$(echo "$validation_result" | jq -r '.validated // 0')
     errors=$(echo "$validation_result" | jq -r '.errors // 0')
     warnings=$(echo "$validation_result" | jq -r '.warnings // 0')
+    notices=$(echo "$validation_result" | jq -r '.notices // 0')
 
     # Collect messages
     while IFS= read -r msg; do
@@ -914,6 +922,7 @@ nftban_configtest() {
         jq -n \
             --argjson errors "$errors" \
             --argjson warnings "$warnings" \
+            --argjson notices "$notices" \
             --argjson validated "$validated" \
             --argjson skipped "$skipped" \
             --arg suricata "$suricata_status" \
@@ -927,7 +936,7 @@ nftban_configtest() {
                     suricata: $suricata,
                     modes: { portscan: $portscan_mode, ddos: $ddos_mode, login: $login_mode }
                 },
-                stats: { validated: $validated, skipped: $skipped, errors: $errors, warnings: $warnings },
+                stats: { validated: $validated, skipped: $skipped, errors: $errors, warnings: $warnings, notices: $notices },
                 messages: $messages
             }'
     else
@@ -980,6 +989,9 @@ nftban_configtest() {
         echo "  Keys skipped:   $skipped (inactive mode)"
         echo "  Errors:         $errors"
         echo "  Warnings:       $warnings"
+        if [[ $notices -gt 0 ]]; then
+            echo "  Notices:        $notices (deprecated keys that do not change the result)"
+        fi
         echo ""
 
         if [[ $errors -gt 0 ]]; then

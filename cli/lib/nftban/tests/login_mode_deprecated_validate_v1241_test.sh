@@ -9,11 +9,11 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-20"
-# meta:description="v1.241 row 1127 (owner 2026-12-20: LOGIN_MODE deprecated as an active daemon option; nftband runs the same LoginMon sources for every value). V1-V3: the REAL nftban_configtest (repo schema, sandbox config) reports LOGIN_MODE as DEPRECATED with the deprecation note and 0 errors for a legacy value (hybrid) and for an unrecognised one (turbo, analysis D4), and says nothing about it when unset. V4 (D1): with Suricata detected, login auto scopes as hybrid (LOGIN_CLASSIC_* and LOGIN_SURICATA_* both validated), as nftband and the legacy monitor resolve it; portscan auto still scopes as suricata. V5: both schema copies mark LOGIN_MODE deprecated and drop the old auto rule from login_classic. V6 (D3): services.conf no longer says LOGIN_MODE selects nftband's input; the shipped main.conf has no active LOGIN_MODE line. V7: `config set login LOGIN_MODE=...` prints the deprecation note, not a restart instruction. V8: login help states the deprecation, not Configured/Active Mode. V9: the real `nftban login help` marks `run` DEPRECATED (v1.241); its dispatch and nftban_login_cmd_run are kept. Sandbox only: temp NFTBAN_CONFIG_DIR, no daemon, no root, no traffic or firewall change."
+# meta:description="v1.241 row 1127 (owner 2026-12-20: LOGIN_MODE deprecated as an active daemon option; nftband runs the same LoginMon sources for every value). V1-V3: the REAL nftban_configtest (repo schema, sandbox config) reports LOGIN_MODE as DEPRECATED with the deprecation note and 0 errors for a legacy value (hybrid) and for an unrecognised one (turbo, analysis D4), and says nothing about it when unset. V4 (D1): with Suricata detected, login auto scopes as hybrid (LOGIN_CLASSIC_* and LOGIN_SURICATA_* both validated), as nftband and the legacy monitor resolve it; portscan auto still scopes as suricata. V5: both schema copies mark LOGIN_MODE deprecated and drop the old auto rule from login_classic. V6 (D3): services.conf no longer says LOGIN_MODE selects nftband's input; the shipped main.conf has no active LOGIN_MODE line. V7: `config set login LOGIN_MODE=...` prints the deprecation note, not a restart instruction. V8: login help states the deprecation, not Configured/Active Mode. V9: the real `nftban login help` marks `run` DEPRECATED (v1.241); its dispatch and nftban_login_cmd_run are kept. V10 (lead 2026-12-20, update preflight PF6): with only LOGIN_MODE=classic the real `nftban config validate` returns rc 0 and shows the deprecation as a notice (text and --json stats.notices), so PF6 (`nftban config validate --quiet`) passes; control: LOGIN_WHITELIST_FILE, an ordinary deprecated key, still returns rc 1. Sandbox only: temp NFTBAN_CONFIG_DIR, no daemon, no root, no traffic or firewall change."
 # meta:input="cli/lib/nftban (repo, read-only); etc/nftban/conf.d/login; install/config/schema; temp dirs"
 # meta:output="Pass/fail assertions; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,jq,grep,awk"
-# meta:inventory.files="cli/lib/nftban/core/nftban_config_schema.sh,cli/lib/nftban/data/config-schema.json,install/config/schema/config-schema.json,cli/lib/nftban/data/config-registry.json,cli/lib/nftban/cli/cmd_config.sh,cli/lib/nftban/cli/cmd_login.sh,etc/nftban/conf.d/login/main.conf,etc/nftban/conf.d/login/services.conf"
+# meta:inventory.files="cli/lib/nftban/core/nftban_config_schema.sh,cli/lib/nftban/data/config-schema.json,install/config/schema/config-schema.json,cli/lib/nftban/data/config-registry.json,cli/lib/nftban/cli/cmd_config.sh,cli/lib/nftban/cli/cmd_login.sh,cli/lib/nftban/cli/cmd_update.sh,etc/nftban/conf.d/login/main.conf,etc/nftban/conf.d/login/services.conf"
 # meta:inventory.binaries="bash,jq,grep,awk"
 # meta:inventory.env_vars="NFTBAN_LIB_DIR,NFTBAN_CONFIG_DIR"
 # meta:inventory.config_files=""
@@ -118,6 +118,28 @@ grep -qE '^ +run +DEPRECATED \(v1\.241\): run the legacy shell login monitor' <<
   && ok "nftban login help: run is marked DEPRECATED (v1.241)" || no "login help run line" "$(grep -m1 -E '^ +run ' <<<"$hl")"
 grep -qE '^ +run\)$' "$NFTBAN_LIB_DIR/cli/cmd_login.sh" && grep -q '^nftban_login_cmd_run()' "$NFTBAN_LIB_DIR/cli/cmd_login.sh" \
   && ok "login run dispatch and nftban_login_cmd_run kept (controlled retirement later)" || no "login run dispatch removed"
+
+echo "=== V10: the LOGIN_MODE deprecation is a NOTICE: validate rc 0, so the nftban update preflight PF6 passes ==="
+# PF6 (cmd_update.sh) runs exactly `nftban config validate --quiet` and treats any non-zero rc as FAIL.
+grep -qF 'if nftban config validate --quiet 2>/dev/null; then' "$NFTBAN_LIB_DIR/cli/cmd_update.sh" \
+  && ok "PF6 still runs 'nftban config validate --quiet' (the command checked below)" || no "PF6 command changed; re-bind V10"
+cli_validate(){ env -u LOGIN_MODE NFTBAN_LIB_DIR="$NFTBAN_LIB_DIR" NFTBAN_CONFIG_DIR="$NFTBAN_CONFIG_DIR" NFTBAN_LOG_DIR="$_tmp/log" \
+  NFTBAN_RUN_DIR="$_tmp/run" NFTBAN_CACHE_DIR="$_tmp/cache" NFTBAN_DATA_DIR="$_tmp/data" NFTBAN_NO_BANNER=1 \
+  timeout 120 bash "$SUBJ/cli/sbin/nftban" config validate "$@" 2>"$_tmp/validate.err"; }  # stderr apart: --json stays parseable
+pf6(){ cli_validate --quiet >/dev/null && echo PASS || echo FAIL; }
+only(){ rm -rf "$NFTBAN_CONFIG_DIR"; mkdir -p "$NFTBAN_CONFIG_DIR/conf.d/login"; printf '%s\n' "$1" > "$NFTBAN_CONFIG_DIR/conf.d/login/main.conf"; }
+only 'LOGIN_MODE="classic"'
+rc=0; t=$(cli_validate) || rc=$?
+j=$(cli_validate --json); n=$(jq -r '.stats.notices' <<<"$j" 2>/dev/null); w=$(jq -r '.stats.warnings' <<<"$j" 2>/dev/null)
+[[ $rc -eq 0 && "$t" == *"DEPRECATED: LOGIN_MODE - no effect on nftband"*"notice only"* && "$t" == *"Notices:        1"* ]] \
+  && ok "only LOGIN_MODE=classic: validate rc 0, text shows the deprecation notice" || no "text validate" "rc=$rc $(grep -m1 LOGIN_MODE <<<"$t")"
+[[ "$n" == 1 && "$w" == 0 && "$(jq -r '.status' <<<"$j")" == ok && -n "$(login_msgs "$j")" ]] \
+  && ok "--json: status ok, notices 1, warnings 0, the deprecation message listed" || no "--json" "notices=$n warnings=$w status=$(jq -r '.status' <<<"$j")"
+[[ "$(pf6)" == PASS ]] && ok "PF6 path (nftban config validate --quiet): PASS" || no "PF6 path FAILs on a kept LOGIN_MODE line"
+# Control: an ordinary deprecated key keeps its warning and rc 1 (the notice level is not a blanket change).
+only 'LOGIN_WHITELIST_FILE="/etc/nftban/whitelist.d/login-whitelist.conf"'
+rc=0; cli_validate --quiet >/dev/null || rc=$?
+[[ $rc -eq 1 ]] && ok "control: LOGIN_WHITELIST_FILE (deprecated, warning level) still rc 1" || no "control rc" "got $rc"
 
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"

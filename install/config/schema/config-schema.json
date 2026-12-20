@@ -2318,6 +2318,7 @@
       "default": "auto",
       "description": "DEPRECATED (v1.241) - nftband reads the same LoginMon sources for every value; read only by the legacy 'nftban login run'",
       "deprecated": true,
+      "deprecation_level": "notice",
       "deprecation_notice": "no effect on nftband (same LoginMon sources for every value; see nftban login status). Any value still loads; only the legacy 'nftban login run' reads it (auto, classic, suricata, hybrid)",
       "introduced_in": "1.0.0",
       "category": "modules",
