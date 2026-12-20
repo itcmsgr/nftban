@@ -1100,8 +1100,9 @@ Usage: nftban firewall forward <command>
 
 Writing commands only change the store. Apply with:
   nftban firewall rebuild --confirm      (pending change, rolled back unless confirmed)
-Policy (v1.235): forwarded traffic is dropped unless allowed here; bans apply to forwarded
-traffic in both directions; a whitelisted source is exempt from the ban, never accepted.
+Policy (v1.241): forwarded traffic is dropped unless allowed here. Bans (manual, CIDR, feed,
+GeoBan) apply to WAN ingress only; traffic entering from internal interfaces is governed by
+the port/route rows above. A whitelisted source is exempt from the ban, never accepted.
 USAGE
 }
 
@@ -1432,8 +1433,9 @@ _nftban_fwd_publish_path_note() {
 
 nftban_forward_status() {
     local fam out rc tag untag recs _k4="-" _k6="-"
-    echo "NFTBan forwarding (v1.235): forwarded traffic is dropped unless allowed below;"
-    echo "  bans apply to forwarded traffic in both directions; whitelisted sources are exempt from bans."
+    echo "NFTBan forwarding (v1.241): forwarded traffic is dropped unless allowed below;"
+    echo "  bans (manual, CIDR, feed, GeoBan) apply to WAN ingress only; traffic entering from internal"
+    echo "  interfaces is governed by the port/route rows; whitelisted sources are exempt from bans."
     echo ""
     nftban_forward_list || echo "  forward store: UNKNOWN (unreadable)"
     echo ""

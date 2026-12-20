@@ -514,5 +514,15 @@ out=$(wn "$emufn; _nftban_emulate_ban_scope ip 192.0.2.67 blacklist_manual_ipv4 
 rm -f "$SB/iproute.fail"
 rm -f "$SB/nft.fail"
 
+# Row 1317: help and status state the ban scope of the owner FINAL policy (bans apply to WAN
+# ingress only; internal networks are governed by port/route rows), never "both directions".
+e=$(newetc scope)
+for fn in nftban_forward_usage nftban_forward_status; do
+    out=$(lib "$REPO" "$e" "$fn" 2>&1 | tr -s ' \n' '  ')
+    [[ "$out" == *"Bans (manual, CIDR, feed, GeoBan) apply to WAN ingress only"* || "$out" == *"bans (manual, CIDR, feed, GeoBan) apply to WAN ingress only"* ]] \
+        && [[ "$out" == *"internal interfaces is governed by the port/route rows"* && "$out" != *"both directions"* ]] \
+        && ok "SC1 $fn states WAN-ingress ban scope, never 'both directions'" || no "SC1 $fn scope wording" "$(grep -o '.\{0,40\}both directions.\{0,20\}\|[Bb]ans[^;.]*' <<<"$out" | sed -n 1,2p)"
+done
+
 echo "Results: $PASS passed, $FAIL failed"
 [[ $FAIL -eq 0 ]]
