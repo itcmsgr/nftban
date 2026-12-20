@@ -1160,23 +1160,18 @@ firewall_whitelist_session() {
 
     # V120 §4 amendment: reject --json early at every entry point.
     # The loop below checks ALL remaining args for --json or -j and refuses.
+    # v1.241 HD-08: the refusal states the reason and the alternative, not internal
+    # decision documents (V120 schema decision; still text-only).
     local arg
     for arg in "$@"; do
         case "$arg" in
             --json|-j)
                 cat >&2 <<'JSON_REFUSE_EOF'
-ERROR: --json output for `nftban firewall whitelist-session` is NOT supported in v1.120.
+ERROR: --json is not supported by `nftban firewall whitelist-session` (text output only).
 
-Per V120_OPERATOR_TEMP_WHITELIST_SCHEMA_IMPACT_DECISION.md, JSON output for
-this new subcommand was deferred from v1.120 pending an operator decision
-on whether new top-level CLI subcommand JSON falls under the M81-6 Status
-JSON wire-format freeze envelope. v1.120 supports TEXT MODE only.
-
-If you need machine-readable output, parse the text-mode `list` output OR
-read /etc/nftban/whitelist.d/00-session.conf directly (one entry per line,
-inline `# EXPIRES_AT=<RFC3339>  REASON=<...>  ADDED_BY=<...>` markers).
-
-JSON support is planned for v1.121 if/when the schema decision is locked.
+For machine-readable data, read /etc/nftban/whitelist.d/00-session.conf
+(one entry per line, inline `# EXPIRES_AT=<RFC3339>  REASON=<...>  ADDED_BY=<...>`
+markers), or parse the text output of: nftban firewall whitelist-session list
 JSON_REFUSE_EOF
                 return 2
                 ;;
@@ -1203,7 +1198,7 @@ Actions:
 
   list
       Show all non-expired session entries: IP | TTL remaining | Reason | Added-By.
-      Text-mode only; --json deferred to v1.121 (see V120 schema decision).
+      Text output only (no --json).
 
   remove <ip-or-cidr>
       Delete the entry for the given IP from 00-session.conf and reload.
