@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+// SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 // meta:name="nftbackend/internal_iface_admission_v1241_test" meta:type="test" meta:version="1.0.0" meta:owner="Antonios Voulvoulis <contact@nftban.com>" meta:description="v1.241 row 1294 (owner FINAL 2026-12-16): a ban of ANY kind (detector, admin, bulk) of an address, or a prefix inside one, on an interface classified internal (fwd_antispoof_ifaces) is refused; the admin refusal names the route drop command; a wider prefix that only covers the bridge subnet and WAN addresses are admitted; PersistRefusal refuses internal and non-bannable addresses before blacklist.d is written and precedes PersistBan in the handler; an unreadable classification admits and counts UNKNOWN. Injected classification reader; no netlink, no root. Documentation addresses only (a public-class address would pass the class gate; the admission decision itself is address-class independent)."
 package nftbackend
 
