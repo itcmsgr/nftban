@@ -1,0 +1,5 @@
+{
+  "success": true,
+  "timestamp": "2026-12-13T10:00:00Z",
+  "data": {"ip":"192.0.2.30","found":false,"ban_status":"not_banned","ban_status_cause":null,"locations":[],"count":0,"geoip":{"country_code":"","country_name":"","country_banned":false},"ban_set":null,"banned_at":null,"expires_at":null,"expires_in_seconds":null,"timeout_seconds":null,"permanent":null,"source":null,"ban_note":null}
+}

@@ -1,0 +1,21 @@
+
+
+═══════════════════════════════════════════════════════════════
+  Port Search Results: 8081
+═══════════════════════════════════════════════════════════════
+
+X STATUS: NOT WHITELISTED (port is blocked by default)
+
+Absent from:
+-------------------------------------------------------------------
+  X nftables tcp_ports_in/tcp_ports_out sets
+  X nftables udp_ports_in/udp_ports_out sets
+  X nftables ssh_ports set (SSH brute-force rate-limit)
+  X @SB@/etc/ports.d/*.conf
+
+To whitelist this port, use:
+  nftban port add 8081 tcp     # For TCP
+  nftban port add 8081 udp     # For UDP
+  nftban port add 8081 both    # For both
+
+═══════════════════════════════════════════════════════════════
