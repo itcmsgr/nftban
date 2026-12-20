@@ -464,7 +464,7 @@ nftban_health_cmd_fix() {
             # If whitelist is not synced FIRST, the admin gets locked out.
             #
             # CORRECT ORDER:
-            # 1. Remove conflicting firewalls (v1.18.7)
+            # 1. Conflicting firewalls: report UFW, disable firewalld/fail2ban/CSF; no package removal (v1.241 row 1248)
             # 2. Fix directories (needed for whitelist sync)
             # 3. Fix permissions (needed for nftables access)
             # 4. Fix whitelist (MUST be BEFORE nftables creates DROP chains)
@@ -473,11 +473,21 @@ nftban_health_cmd_fix() {
             # 7. Fix everything else
             # =================================================================
 
-            # v1.48.0: Remove ALL conflicting firewalls automatically
-            echo "[1/9] Removing conflicting firewalls..."
+            # v1.48.0: conflicting firewalls. v1.241 row 1248: UFW is reported, never removed.
+            echo "[1/9] Conflicting firewalls (no package is removed)..."
             if command -v apt-get &>/dev/null; then
-                # Debian/Ubuntu
-                apt-get remove -y ufw 2>/dev/null && echo "  ✓ Removed UFW" || true
+                # Debian/Ubuntu. v1.241 row 1248 (owner 2026-12-20): health fix never removes
+                # UFW or any other package (it ran `apt-get remove -y ufw`). It reports the
+                # conflict and names the explicit takeover, which backs up and asks first.
+                if command -v ufw &>/dev/null; then
+                    if systemctl is-active --quiet ufw 2>/dev/null; then
+                        echo "  ⚠ UFW is active: its rules are applied in addition to NFTBan's (a packet dropped by either is dropped)"
+                        echo "    Not changed here. To hand the firewall over to NFTBan (backup first, asks before changes):"
+                        echo "    nftban health conflicts --fix"
+                    else
+                        echo "  ✓ UFW is installed but not active: no conflict (left as is)"
+                    fi
+                fi
             elif command -v dnf &>/dev/null; then
                 # RHEL/Fedora
                 systemctl disable --now firewalld 2>/dev/null && echo "  ✓ Disabled firewalld" || true
