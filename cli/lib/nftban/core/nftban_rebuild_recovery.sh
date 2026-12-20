@@ -6,10 +6,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 # meta:name="nftban_rebuild_recovery"
 # meta:type="script"
-# meta:version="1.96.0"
+# meta:version="1.241.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-04-17"
-# meta:description="Deferred rebuild recovery — reads marker, attempts one rebuild, updates state"
+# meta:description="Deferred rebuild recovery — reads marker, attempts one rebuild, updates state. v1.241 (BOOT-RULESET-LOAD-FAILURE stage d): for BOOT_LOAD_FAILED / SYNC_INFRA_MISSING the attempt is counted in the marker BEFORE the rebuild (a crash or a daemon restart mid-run cannot repeat it); after the rebuild nftban-validate must report the ruleset out of EMERGENCY/DOWN (protected, idle, converging or degraded) before the marker is cleared; otherwise, or when the rebuild fails, the marker keeps its class and is exhausted (no further attempt until a new boot writes a new marker or an operator rebuild clears it). The marker must be root-controlled (regular file, root-owned, no group/other write, in a root-owned closed directory) and one run holds a lock at a time."
 # meta:inventory.files="cli/lib/nftban/core/nftban_rebuild_recovery.sh"
 # meta:inventory.binaries="/usr/sbin/nftban"
 # meta:inventory.env_vars=""
@@ -18,7 +18,7 @@
 # meta:inventory.network=""
 # meta:inventory.privileges="root"
 # meta:called_by="nftban-rebuild-recovery.service (systemd oneshot)"
-# meta:triggered_by="nftban-rebuild-recovery.timer (60s after boot, once)"
+# meta:triggered_by="nftban-rebuild-recovery.timer (60s after boot, once); nftban-rebuild-recovery.path (v1.241: when the marker is written, PathChanged)"
 #
 # Contract: V196_REBUILD_RECOVERY_CONTRACT.md §10 PR-04
 # INV-RR-006: Retry is bounded — this script respects max retries
@@ -36,9 +36,14 @@
 
 set -Eeuo pipefail
 
-readonly MARKER_PATH="/var/lib/nftban/state/rebuild_recovery.json"
-readonly NFTBAN_CLI="/usr/sbin/nftban"
+readonly MARKER_PATH="${NFTBAN_RECOVERY_MARKER:-/var/lib/nftban/state/rebuild_recovery.json}"
+readonly NFTBAN_CLI="${NFTBAN_CLI_PATH:-/usr/sbin/nftban}"
+readonly NFTBAN_VALIDATE="${NFTBAN_VALIDATE:-/usr/lib/nftban/bin/nftban-validate}"
 readonly LOG_TAG="nftban-rebuild-recovery"
+# v1.241: one recovery run at a time (timer, path unit, manual start), test seams for the lock and
+# for the trusted owner of the marker (production: uid 0).
+readonly RECOVERY_LOCK="${NFTBAN_RECOVERY_LOCK:-/run/nftban/rebuild-recovery.lock}"
+readonly MARKER_TRUST_UID="${NFTBAN_RECOVERY_TRUST_UID:-0}"
 
 log_info()  { echo "[INFO]  $*"; logger -t "$LOG_TAG" -p daemon.info "$*" 2>/dev/null || true; }
 log_warn()  { echo "[WARN]  $*" >&2; logger -t "$LOG_TAG" -p daemon.warning "$*" 2>/dev/null || true; }
@@ -49,6 +54,28 @@ log_error() { echo "[ERROR] $*" >&2; logger -t "$LOG_TAG" -p daemon.err "$*" 2>/
 # ─────────────────────────────────────────────────────────────────────────────
 if [[ ! -f "$MARKER_PATH" ]]; then
     log_info "No recovery marker found — nothing to do"
+    exit 0
+fi
+
+# v1.241: the marker is root-controlled. It is acted on only when it is a regular file (not a
+# symlink) owned by root and closed to group/other writes, in a directory that is root-owned and
+# closed to group/other writes too: a marker planted or redirected by anyone else never starts a
+# rebuild. Refused = logged, nothing changed.
+_rr_owned_closed() {  # path: owner = trusted uid, no group/other write
+    local o m
+    o="$(stat -c %u -- "$1" 2>/dev/null)" || return 1
+    m="$(stat -c %a -- "$1" 2>/dev/null)" || return 1
+    [[ "$o" == "$MARKER_TRUST_UID" ]] && (( (8#$m & 8#022) == 0 ))
+}
+if [[ -L "$MARKER_PATH" ]] || ! _rr_owned_closed "$MARKER_PATH" || ! _rr_owned_closed "$(dirname -- "$MARKER_PATH")"; then
+    log_error "REFUSED: recovery marker $MARKER_PATH is not root-controlled (symlink, owner or group/other write on it or its directory); nothing done"
+    exit 1
+fi
+
+# v1.241: one run at a time. A second trigger while a run holds the lock changes nothing.
+mkdir -p -- "$(dirname -- "$RECOVERY_LOCK")" 2>/dev/null || true
+if ! exec 8>>"$RECOVERY_LOCK" || ! flock -n 8; then
+    log_info "Another recovery run holds $RECOVERY_LOCK — nothing done by this one"
     exit 0
 fi
 
@@ -97,6 +124,20 @@ if [[ "$deferred_pending" != "true" ]]; then
     exit 0
 fi
 
+# v1.241 (owner Option 2): the default-on recovery (nftban-rebuild-recovery.path) acts on the two
+# infrastructure classes. Every other class keeps its previous policy: acted on only when the
+# operator opted in to the deferred-retry timer (it is not enabled by the installer). Decided by
+# the CLASS IN THE MARKER, never by which unit triggered the run: systemd 252 kept TRIGGER_UNIT
+# from an earlier path activation for a later manual start (EL9, 2026-12-15).
+case "$failure_class" in
+    BOOT_LOAD_FAILED|SYNC_INFRA_MISSING) : ;;
+    *)
+        if ! systemctl is-enabled --quiet nftban-rebuild-recovery.timer 2>/dev/null; then
+            log_info "Marker class $failure_class: deferred retry not opted in (nftban-rebuild-recovery.timer disabled) — left for 'nftban firewall rebuild'"
+            exit 0
+        fi ;;
+esac
+
 # Non-retryable failure classes (INV-RR-005)
 case "$failure_class" in
     PREVALIDATION_FAILED|SNAPSHOT_FAILED|POSTVALIDATION_HARD_FAIL|ROLLBACK_FAILED|AUTHORITY_CONFLICT|BACKUP_MISSING|RETRY_EXHAUSTED)
@@ -132,6 +173,42 @@ if ! systemctl is-active --quiet nftband.service 2>/dev/null; then
 fi
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Step 4b (v1.241): the ruleset-missing classes count the attempt BEFORE the rebuild
+# ─────────────────────────────────────────────────────────────────────────────
+infra_class=false
+case "$failure_class" in BOOT_LOAD_FAILED|SYNC_INFRA_MISSING) infra_class=true ;; esac
+_rr_marker_set() {  # jq filter: atomic rewrite of the marker
+    local tmp="${MARKER_PATH}.tmp"
+    jq "$1" "$MARKER_PATH" > "$tmp" 2>/dev/null && mv -f "$tmp" "$MARKER_PATH" || { rm -f "$tmp"; return 1; }
+}
+# validator_status: the Go validator's status word (protected, idle, converging, degraded,
+# down, emergency, unknown), or "unreadable".
+validator_status() {
+    local out
+    out="$("$NFTBAN_VALIDATE" --json 2>/dev/null 8>&-)" || true
+    out="$(jq -r '.status // empty' <<<"$out" 2>/dev/null)" || true
+    printf '%s' "${out:-unreadable}"
+}
+infra_marker=""
+if [[ "$infra_class" == "true" ]]; then
+    _now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    if ! _rr_marker_set ".retry_count = $((retry_count + 1)) | .last_failure_at = \"$_now\""; then
+        log_error "could not record the attempt in the marker — no rebuild (an uncounted attempt could repeat)"
+        exit 1
+    fi
+    infra_marker="$(cat "$MARKER_PATH")"
+fi
+# exhaust_infra <cause> <health>: keep the class, stop further attempts.
+exhaust_infra() {
+    local tmp="${MARKER_PATH}.tmp"
+    if jq --arg c "$1" --arg h "$2" '.exhausted = true | .deferred_retry_pending = false | .recovery_result = $c | .last_health_state = $h' \
+            <<<"$infra_marker" > "$tmp" 2>/dev/null && mv -f "$tmp" "$MARKER_PATH"; then
+        return 0
+    fi
+    rm -f "$tmp"; log_error "could not write the exhausted marker"; return 1
+}
+
+# ─────────────────────────────────────────────────────────────────────────────
 # Step 5: Attempt rebuild recovery
 # ─────────────────────────────────────────────────────────────────────────────
 log_info "Attempting deferred rebuild recovery (attempt $((retry_count + 1))/$max_retries)..."
@@ -143,7 +220,9 @@ if [[ -x "$NFTBAN_CLI" ]]; then
     # log recorded only "failed (exit N)". Capture it and log a BOUNDED excerpt.
     # rebuild_exit semantics are unchanged.
     rebuild_output=""
-    rebuild_output="$("$NFTBAN_CLI" firewall rebuild --quiet 2>&1)" || rebuild_exit=$?
+    # 8>&-: the run lock stays with this process; children (nft runs as iptables_t) must not
+    # inherit it (Rocky 9 Enforcing: avc denied { append } comm="nft" path=".../rebuild-recovery.lock").
+    rebuild_output="$("$NFTBAN_CLI" firewall rebuild --quiet 2>&1 8>&-)" || rebuild_exit=$?
     if [[ $rebuild_exit -ne 0 && -n "$rebuild_output" ]]; then
         log_warn "Rebuild reported the following (last 5 line(s)):"
         while IFS= read -r _rr_line; do
@@ -160,10 +239,32 @@ fi
 # ─────────────────────────────────────────────────────────────────────────────
 # Step 6: Process result
 # ─────────────────────────────────────────────────────────────────────────────
+if [[ $rebuild_exit -eq 0 && "$infra_class" == "true" ]]; then
+    # T6/T7: the rebuild's exit status alone does not prove enforcement.
+    vstatus="$(validator_status)"
+    case "$vstatus" in
+        protected|idle|converging|degraded)
+            log_info "Deferred rebuild recovery SUCCEEDED ($failure_class; validator: $vstatus) — clearing marker"
+            rm -f "$MARKER_PATH" 2>/dev/null || true
+            exit 0 ;;
+    esac
+    exhaust_infra "rebuild returned 0 but the validator reports ${vstatus}" "$vstatus" || true
+    log_error "RECOVERY FAILED ($failure_class): rebuild returned 0 but the validator reports ${vstatus}; no further attempt this boot. Run: nftban firewall rebuild"
+    exit 1
+fi
 if [[ $rebuild_exit -eq 0 ]]; then
     log_info "Deferred rebuild recovery SUCCEEDED — clearing marker"
     rm -f "$MARKER_PATH" 2>/dev/null || true
     exit 0
+fi
+
+if [[ "$infra_class" == "true" ]]; then
+    # The rebuild may have written its own marker (its class, its own bounds): the
+    # ruleset-missing class and its bound of one attempt are kept instead.
+    vstatus="$(validator_status)"
+    exhaust_infra "rebuild failed (exit $rebuild_exit)" "$vstatus" || true
+    log_error "RECOVERY FAILED ($failure_class): rebuild failed (exit $rebuild_exit), validator: ${vstatus}; no further attempt this boot. Run: nftban firewall rebuild"
+    exit 1
 fi
 
 # Rebuild still failed

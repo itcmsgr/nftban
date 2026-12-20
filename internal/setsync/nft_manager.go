@@ -22,6 +22,7 @@ package setsync
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -184,54 +185,48 @@ func (m *NFTManager) Close() {
 	// Connection cleanup handled by Go GC
 }
 
-// GetOrCreateTable gets or creates the nftban table
-// Uses caching to avoid repeated ListTables() calls for performance
+// ErrTableAbsent is returned by GetOrCreateTable when the family's nftban table does not
+// exist. Test with errors.Is; the wrapped error names the family.
+var ErrTableAbsent = errors.New("nftban table absent: it is installed only by the ruleset load (nftban firewall rebuild), never created by the daemon")
+
+// GetOrCreateTable returns the family's EXISTING nftban table. Since v1.241 it never creates
+// one (BOOT-RULESET-LOAD-FAILURE, owner condition "no auto-sync creation of hookless
+// enforcement tables"): a bare table created here held sets but no base chains, the hookless
+// state that enforced nothing while status looked populated. Every daemon path (backend
+// init, opqueue, sync, load_cidrs, ports, access, health) reached that creation through this
+// one method, so it is closed here. The name is kept for those callers.
+//
+// Lookup only: no write gate (a daemon without write authority still resolves tables for
+// reads; its writes stay gated). A found table is cached; an absent one is not, so the next
+// call after `nftban firewall rebuild` finds the new table without a daemon restart.
 func (m *NFTManager) GetOrCreateTable(family nftables.TableFamily) (*nftables.Table, error) {
-	// R2: cachedTables was read here and written below with no synchronisation,
-	// while the daemon reaches this method from OpQueue workers, per-connection
-	// IPC handler goroutines and the backend concurrently. Proven by -race on
-	// this tree (write InvalidateTableCache vs read here).
+	// R2: cachedTables is reached from OpQueue workers, IPC handler goroutines and the
+	// backend concurrently; only getCachedTable/setCachedTable touch it.
 	if cached, ok := m.getCachedTable(family); ok {
 		return cached, nil
 	}
-
-	release, err := BeginWrite()
+	conn, err := m.readConn()
 	if err != nil {
 		return nil, err
 	}
-	defer release()
-
-	// INV-NFT-TX-01: private connection, owned for this transaction only.
-	conn, err := m.txConn()
-	if err != nil {
-		return nil, err
-	}
-
-	// Try to get existing table
 	tables, err := conn.ListTables()
 	if err != nil {
 		return nil, fmt.Errorf("failed to list tables: %w", err)
 	}
-
 	for _, table := range tables {
 		if table.Name == "nftban" && table.Family == family {
 			m.setCachedTable(family, table)
 			return table, nil
 		}
 	}
+	return nil, fmt.Errorf("%s %w", familyLabel(family), ErrTableAbsent)
+}
 
-	// Create new table
-	table := conn.AddTable(&nftables.Table{
-		Family: family,
-		Name:   "nftban",
-	})
-
-	if err := conn.Flush(); err != nil {
-		return nil, fmt.Errorf("failed to create table: %w", err)
+func familyLabel(family nftables.TableFamily) string {
+	if family == nftables.TableFamilyIPv6 {
+		return "ip6"
 	}
-
-	m.setCachedTable(family, table)
-	return table, nil
+	return "ip"
 }
 
 // getCachedTable / setCachedTable are the ONLY accessors to cachedTables.

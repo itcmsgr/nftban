@@ -95,6 +95,8 @@ const (
 // post-restore timer pass cannot re-apply nftban firewall state. This is the
 // table-touching subset only — NOT all ~21 nftban timers.
 var nftbanTableTouchingTimers = []string{
+	// v1.241: the path unit starts the rebuild recovery when the marker is written.
+	"nftban-rebuild-recovery.path",
 	"nftban-rebuild-recovery.timer",
 	"nftban-maintenance.timer",
 }
@@ -508,13 +510,14 @@ func mutateToCSFTarget(ctx context.Context, m *productionMutationDep) error {
 	//   - nftband.socket: re-activates the daemon.
 	//   - nftban-maintenance.timer: "Always Active", self-healed (re-enabled) by
 	//     the installer core-timer auto-fix; its reconcile recreates the tables.
-	//   - nftban-rebuild-recovery.timer: table-recreation timer.
+	//   - nftban-rebuild-recovery.path / .timer: start the table-recreating recovery (v1.241: path).
 	// MASK blocks start by ANY path (socket trigger, Requires=, manual, self-heal)
 	// and survives reboot. Restore-specific override of the intentional
 	// always-active/socket-activation design: SELECT_V148_RESTORE_MASK_DAEMON_UNITS
 	// + SELECT_V148_RESTORE_MASK_TABLE_TIMERS = yes. install/update/reinstall
 	// unmask + re-enable normally; cmd/nftband daemon code is untouched; only these
-	// four nftban units are masked (NOT all timers, NOT nftables.service).
+	// nftban units are masked (NOT all timers, NOT nftables.service). v1.241: five, with
+	// nftban-rebuild-recovery.path.
 	// =========================================================================
 	maskUnits := append([]string{nftbandUnit, nftbandSocketUnit}, nftbanTableTouchingTimers...)
 	for _, u := range maskUnits {

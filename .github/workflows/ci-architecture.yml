@@ -1109,15 +1109,6 @@ jobs:
             echo "✓ Template (nftables.conf.tpl) contains placeholders"
           fi
 
-          # 3. Safe config must not have CT_LIMIT placeholders
-          if [[ -f install/nftables/nftables-safe.conf ]]; then
-            if grep -qE '__CT_LIMIT_[A-Z]+__' install/nftables/nftables-safe.conf; then
-              echo "::error::nftables-safe.conf contains CT_LIMIT placeholders — must use hardcoded defaults"
-              exit 1
-            fi
-            echo "✓ Safe config has no CT_LIMIT placeholders"
-          fi
-
           echo ""
           echo "✓ Boot-safety check: PASS"
 

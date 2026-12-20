@@ -69,7 +69,8 @@ NFT_READ_PATTERN='nft[[:space:]]+(list|get)[[:space:]]'
 #   IPC:
 #     nft_ipc.sh                  — shell IPC client (+ gated emergency fallback)
 #   RENDER/REPAIR (root-only):
-#     health_fixes, maintenance, autoheal, nft_fragment, firewall-init-with-delay,
+#     health_fixes, maintenance, autoheal, nft_fragment,
+#     (firewall-init-with-delay removed v1.241: it no longer loads last.nft, so it writes nothing)
 #     cmd_firewall, cmd_flush, firewall_conflicts, health_checks_security,
 #     cmd_whitelist, cmd_zabbix, cmd_health_core, cmd_firewall_logs
 #   EMERGENCY-GATED:
@@ -142,7 +143,17 @@ NFT_READ_PATTERN='nft[[:space:]]+(list|get)[[:space:]]'
 #                                   anti-spoof rule for the falsifiability arms) run ONLY via `ip netns
 #                                   exec` in THROWAWAY namespaces deleted on exit; the host ruleset is
 #                                   never addressed. Same class as the netns tests above.
-ALLOWED_REGEX='^(cmd/nftband/|internal/nftbackend/|internal/setsync/|scripts/ci/|scripts/test_server_cleanup\.sh|cli/lib/nftban/tests/nft_writer_authority_v150_test\.sh|cli/lib/nftban/tests/blacklist_refresh_no_failopen_v192_test\.sh|cli/lib/nftban/tests/rebuild_atomic_rollback_v1228_10_test\.sh|cli/lib/nftban/tests/ghost_table_foreign_preservation_v1228_11_test\.sh|cli/lib/nftban/tests/legacy_restore_neutralized_v1229_test\.sh|cli/lib/nftban/tests/firewall_restore_scoped_v1235_test\.sh|cli/lib/nftban/tests/firewall_restore_foreign_tables_netns_v1235_test\.sh|cli/lib/nftban/tests/forward_policy_netns_v1235_test\.sh|cli/lib/nftban/tests/health_feeds_kernel_parity_cli_v1239_1_test\.sh|cli/lib/nftban/tests/icmp_echo_ddos_limiter_netns_v1240_test\.sh|cli/lib/nftban/tests/forward_antispoof_netns_v1241_test\.sh|internal/opqueue/family_resolution_netns_v1238_1_test\.go|cli/sbin/nftban-apply|cli/sbin/nftban-rollback|cli/lib/nftban/lib/nft_ipc\.sh|cli/lib/nftban/core/nftban_health_fixes\.sh|cli/lib/nftban/cron/maintenance\.sh|cli/lib/nftban/helpers/autoheal\.sh|cli/lib/nftban/lib/nft_fragment\.sh|install/helpers/firewall-init-with-delay\.sh|cli/lib/nftban/cli/cmd_firewall\.sh|cli/lib/nftban/cli/cmd_flush\.sh|cli/lib/nftban/core/nftban_ddos_classic\.sh|cli/lib/nftban/core/nftban_firewall_conflicts\.sh|cli/lib/nftban/core/nftban_health_checks_security\.sh|cli/lib/nftban/cli/cmd_whitelist\.sh|cli/lib/nftban/cli/cmd_zabbix\.sh|cli/lib/nftban/cli/cmd_health_core\.sh|cli/lib/nftban/cli/cmd_firewall_logs\.sh|cli/lib/nftban/lib/service_control\.sh|cli/lib/nftban/core/nftban_system_ip\.sh|cli/lib/nftban/lib/commit_confirm\.sh|install/helpers/nftban-boot-early\.sh|cli/lib/nftban/tests/commit_confirm_v1235_test\.sh|cli/lib/nftban/tests/row486_disable_bypass_v1235_test\.sh)'
+#     boot_emergency_e1_v1241_test.sh — v1.241 boot emergency-ruleset kernel arm (section D,
+#                                   ROOT_LAB). Its nft writes (flush, fixture tables, projection
+#                                   loads) run ONLY under `unshare -n` with NFTBAN_NETNS_TEST=1;
+#                                   the arm refuses the host netns (netns id == PID 1's) and skips
+#                                   without root. Sections A-C write nothing. Same class as above.
+#     internal/opqueue/table_absent_netns_v1241_test.go — v1.241 boot stage b kernel arm (ROOT_LAB).
+#                                   Its nft calls (flush ruleset, nft -f - fixtures) run ONLY inside a
+#                                   private network namespace (`unshare -n`, NFTBAN_NETNS_TEST=1); it
+#                                   refuses the host netns (netns id == PID 1's) and skips otherwise.
+#                                   Same class as family_resolution_netns_v1238_1_test.go.
+ALLOWED_REGEX='^(cmd/nftband/|internal/nftbackend/|internal/setsync/|scripts/ci/|scripts/test_server_cleanup\.sh|cli/lib/nftban/tests/nft_writer_authority_v150_test\.sh|cli/lib/nftban/tests/blacklist_refresh_no_failopen_v192_test\.sh|cli/lib/nftban/tests/rebuild_atomic_rollback_v1228_10_test\.sh|cli/lib/nftban/tests/ghost_table_foreign_preservation_v1228_11_test\.sh|cli/lib/nftban/tests/legacy_restore_neutralized_v1229_test\.sh|cli/lib/nftban/tests/firewall_restore_scoped_v1235_test\.sh|cli/lib/nftban/tests/firewall_restore_foreign_tables_netns_v1235_test\.sh|cli/lib/nftban/tests/forward_policy_netns_v1235_test\.sh|cli/lib/nftban/tests/health_feeds_kernel_parity_cli_v1239_1_test\.sh|cli/lib/nftban/tests/icmp_echo_ddos_limiter_netns_v1240_test\.sh|cli/lib/nftban/tests/forward_antispoof_netns_v1241_test\.sh|cli/lib/nftban/tests/boot_emergency_e1_v1241_test\.sh|internal/opqueue/family_resolution_netns_v1238_1_test\.go|internal/opqueue/table_absent_netns_v1241_test\.go|cli/sbin/nftban-apply|cli/sbin/nftban-rollback|cli/lib/nftban/lib/nft_ipc\.sh|cli/lib/nftban/core/nftban_health_fixes\.sh|cli/lib/nftban/cron/maintenance\.sh|cli/lib/nftban/helpers/autoheal\.sh|cli/lib/nftban/lib/nft_fragment\.sh|cli/lib/nftban/cli/cmd_firewall\.sh|cli/lib/nftban/cli/cmd_flush\.sh|cli/lib/nftban/core/nftban_ddos_classic\.sh|cli/lib/nftban/core/nftban_firewall_conflicts\.sh|cli/lib/nftban/core/nftban_health_checks_security\.sh|cli/lib/nftban/cli/cmd_whitelist\.sh|cli/lib/nftban/cli/cmd_zabbix\.sh|cli/lib/nftban/cli/cmd_health_core\.sh|cli/lib/nftban/cli/cmd_firewall_logs\.sh|cli/lib/nftban/lib/service_control\.sh|cli/lib/nftban/core/nftban_system_ip\.sh|cli/lib/nftban/lib/commit_confirm\.sh|install/helpers/nftban-boot-early\.sh|cli/lib/nftban/tests/commit_confirm_v1235_test\.sh|cli/lib/nftban/tests/row486_disable_bypass_v1235_test\.sh)'
 
 # =============================================================================
 # MAIN

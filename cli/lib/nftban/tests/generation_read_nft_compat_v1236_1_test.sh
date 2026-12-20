@@ -7,7 +7,7 @@
 #
 # meta:name="generation_read_nft_compat_v1236_1_test"
 # meta:type="test"
-# meta:version="1.0.0"
+# meta:version="1.1.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-11-09"
 # meta:description="Hermetic test of nftban_nft_generation_read (lib/nft_probe.sh) and of the real _fw_atomic_load (cmd_firewall.sh) with a stubbed nft. nftables 1.0.2/1.0.6 omit table comments from JSON (measured on Ubuntu 22.04 and Debian 12); the reader then reads the one-tab table comment from the text listing. Strict: failed reads, malformed JSON, wrong family, duplicate tables, a wrong text header, two table comments or a non-string comment are CANNOT_READ; a nested set/chain comment is never taken as the table's. The load is APPLIED only on an exact generation match (JSON and text flavours); a rejected load is REJECTED and a stale (old) generation or an unreadable readback is UNKNOWN — never APPLIED."
@@ -63,6 +63,8 @@ case "$*" in
     [[ -n "$gen" ]] && printf '\tcomment "%s"\n' "$gen"
     printf '\tset blacklist_manual_ipv4 {\n\t\ttype ipv4_addr\n\t\tcomment "nested set comment"\n\t}\n}\n' ;;
   "-f "*)
+    # v1.241: the product feeds the ruleset on stdin (`nft -f -`); like real nft, read all of it.
+    if [[ "$2" == - ]]; then cat > "$STUB/stdin.nft"; set -- "$1" "$STUB/stdin.nft"; fi
     [[ -f "$STUB/apply_rc" ]] && exit "$(cat "$STUB/apply_rc")"
     [[ -f "$STUB/apply_noop" ]] && exit 0          # nft says 0 but the commit did not land (stale generation)
     sed -n '/nftban-gen=/{s/^[[:space:]]*comment "\(nftban-gen=[^"]*\)".*/\1/p;q}' "$2" > "$STUB/gen"
@@ -118,6 +120,8 @@ pass "R10-R13 text read failure, wrong header, two table comments, empty listing
 
 # ---- the real _fw_atomic_load -----------------------------------------------------------------
 eval "$(awk '/^_fw_atomic_load\(\) \{/,/^\}/' "$LIB/cli/cmd_firewall.sh")"
+eval "$(awk '/^_fw_nft_stdin\(\) \{/,/^\}/' "$LIB/cli/cmd_firewall.sh")"   # v1.241: its stdin feeder
+declare -F _fw_nft_stdin >/dev/null || fail "could not extract _fw_nft_stdin"
 declare -F _fw_atomic_load >/dev/null || fail "could not extract _fw_atomic_load"
 nftban_writers_acquire() { return 0; }
 nftban_writers_release() { return 0; }

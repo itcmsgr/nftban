@@ -354,7 +354,9 @@ fth_record_transition() {
 # refresh path + completeness of the harm model.
 fth_note_blacklist_empty() {
     local before="${1:-0}"
-    [[ "$before" =~ ^[0-9]+$ && "$before" -gt 0 ]] || return 0
+    # v1.241 row 1289 A1: "unknown" = the pre-rebuild count could not be read (snapshot dump
+    # failed). An empty blacklist after an UNKNOWN before is recorded, not suppressed.
+    [[ "$before" == unknown || ( "$before" =~ ^[0-9]+$ && "$before" -gt 0 ) ]] || return 0
     local svc floor tbl bl na
     svc=$(_fth_json_get service_port_breach_count 0); floor=$(_fth_json_get floor_breach_count 0)
     tbl=$(_fth_json_get table_absent_while_committed_count 0); bl=$(_fth_json_get blacklist_empty_during_refresh_count 0)

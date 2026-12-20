@@ -176,6 +176,10 @@ func (d *Daemon) waitForShutdown() error {
 	// Start watchdog heartbeat goroutine (WatchdogSec=120s, notify every 15s)
 	go d.watchdogHeartbeat()
 
+	// v1.241 BOOT-RULESET-LOAD-FAILURE stage d: enforcement state to STATUS=, and the
+	// bounded recovery started at once when the ruleset is missing or E1 is active.
+	enforcementStatusAtStart(d.lifecycle.pushStatus)
+
 	d.lifecycle.enterRunning()
 	log.Println("Startup complete, waiting for shutdown signal...")
 
