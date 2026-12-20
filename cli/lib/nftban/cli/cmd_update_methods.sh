@@ -350,16 +350,22 @@ _update_via_deb() {
     export DEBIAN_FRONTEND=noninteractive
 
     # apt install ./file.deb automatically resolves dependencies
+    # v1.241 (BUG-UPDATE-DEB-FORCE-CONFNEW-REPLACES-OPERATOR-EDITED-CONFFILES, owner 2026-12-20
+    # "keep the user's file"): --force-confdef --force-confold, never --force-confnew. Measured on
+    # Debian 13 (v1.240.0 -> repack with two changed conffiles): confnew replaced an operator-edited
+    # conffile (the edit survived only in the archived .dpkg-old, never loaded); confdef+confold keeps
+    # the edited file, upgrades unedited ones, never prompts, ends ii; the new default (.dpkg-dist) is
+    # quarantined by postinst, as RPM %config(noreplace) does with .rpmnew.
     if [[ "$_NFTBAN_UPDATE_FORCE" -eq 1 ]]; then
         _update_log INFO "Force mode: using apt install with --allow-downgrades"
-        apt_result=$(apt-get install -y --allow-downgrades -o Dpkg::Options::="--force-confnew" "$tmp_file" 2>&1) && {
+        apt_result=$(apt-get install -y --allow-downgrades -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "$tmp_file" 2>&1) && {
             echo "$apt_result" | while IFS= read -r line; do echo "    $line"; done
             _update_log OK "DEB installed successfully"
             rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
             return 0
         }
     else
-        apt_result=$(apt-get install -y -o Dpkg::Options::="--force-confnew" "$tmp_file" 2>&1) && {
+        apt_result=$(apt-get install -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "$tmp_file" 2>&1) && {
             echo "$apt_result" | while IFS= read -r line; do echo "    $line"; done
             _update_log OK "DEB installed successfully"
             rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
@@ -373,7 +379,7 @@ _update_via_deb() {
     apt-get --fix-broken install -y 2>&1 | while IFS= read -r line; do echo "    $line"; done
 
     # Retry after fixing
-    if apt-get install -y -o Dpkg::Options::="--force-confnew" "$tmp_file" 2>&1; then
+    if apt-get install -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "$tmp_file" 2>&1; then
         _update_log OK "DEB installed successfully (after dependency fix)"
         rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
         return 0
