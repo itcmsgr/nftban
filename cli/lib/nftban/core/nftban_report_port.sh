@@ -1131,6 +1131,10 @@ nftban_port_render_section_exposure() {
         if [[ -n "$proc" ]]; then
             proc_display="${proc:0:14}"
             [[ ${#proc} -gt 14 ]] && proc_display="${proc:0:12}.."
+        else
+            # v1.241 UX-L1 U15: no listener, so the name is only the registry/IANA name for
+            # the port, not an installed service. PROCESS stays the authority.
+            if [[ "$svc" == "unknown" ]]; then svc="-"; else svc="(${svc:0:14})"; fi
         fi
 
         # Compute exposure

@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-20"
-# meta:description="v1.241 UX-L1 (ux_reconciliation_v1241.md). Drives the REAL core/nftban_report_port.sh (its own IFS=$'\\n\\t' plane) against a stub nft that joins its arguments like the real nft (documentation data only). U3: the configured out-port list has no TAB, is headed 'not enforced: policy accept' in learning mode, the advice names 'nftban egress audit' and no longer says to uncomment log lines, and an unreadable output chain is UNKNOWN, not Learning. U7: an EXPOSED row says 'local view; external reachability not tested', never 'Publicly reachable' / 'Effective Reachability'. Set PRP_SUBJECT_ROOT to an older tree: the U3 and U7 arms FAIL there."
+# meta:description="v1.241 UX-L1 (ux_reconciliation_v1241.md). Drives the REAL core/nftban_report_port.sh (its own IFS=$'\\n\\t' plane) against a stub nft that joins its arguments like the real nft (documentation data only). U3: the configured out-port list has no TAB, is headed 'not enforced: policy accept' in learning mode, the advice names 'nftban egress audit' and no longer says to uncomment log lines, and an unreadable output chain is UNKNOWN, not Learning. U7: an EXPOSED row says 'local view; external reachability not tested', never 'Publicly reachable' / 'Effective Reachability'. U15: a row with no listener shows the registered name in parentheses (PROCESS '-' stays the authority). Set PRP_SUBJECT_ROOT to an older tree: the U3, U7 and U15a arms FAIL there."
 # meta:inventory.files="cli/lib/nftban/core/nftban_report_port.sh"
 # meta:inventory.binaries="bash,mktemp"
 # meta:inventory.env_vars="PRP_SUBJECT_ROOT"
@@ -115,6 +115,18 @@ row="$(grep -E '^22 ' <<<"$t" || true)"
 [[ "$row" == *EXPOSED* && "$row" == *"external reachability not tested"* ]] && ok "U7a EXPOSED row: local view, external reachability not tested" || no "U7a row" "${row:-<no 22 row>}"
 [[ "$t" != *"Publicly reachable"* && "$t" != *"Effective Reachability"* ]] && ok "U7b no 'Publicly reachable' / 'Effective Reachability' anywhere" || no "U7b reachability wording still present"
 [[ "$t" == *"SERVICE EXPOSURE (local view)"* ]] && ok "U7c section 1 is titled 'local view'" || no "U7c title"
+
+echo "[U15] service name without a listener"
+# tcp 22 allowed, nothing listening: the name is the registered one, not an installed service.
+t="$(table "$RS" ":")"
+row="$(grep -E '^22 ' <<<"$t" || true)"
+IFS=' ' read -r -a f <<<"$row" || true
+[[ "${f[2]:-}" == "(SSH)" || "${f[2]:-}" == "(ssh)" ]] && ok "U15a no listener: SERVICE shows '(registered name)'" || no "U15a service column" "${row:-<no 22 row>}"
+[[ "${f[3]:-}" == "-" ]] && ok "U15b PROCESS stays '-'" || no "U15b process column" "${row:-<no 22 row>}"
+t="$(table "$RS" "$LISTEN22")"
+row="$(grep -E '^22 ' <<<"$t" || true)"
+IFS=' ' read -r -a f <<<"$row" || true
+[[ "${f[2]:-}" != \(* && "${f[3]:-}" == sshd ]] && ok "U15c with a listener: plain service name, PROCESS sshd" || no "U15c listener row" "$row"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
