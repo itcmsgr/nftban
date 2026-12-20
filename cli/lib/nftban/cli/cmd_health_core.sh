@@ -464,7 +464,7 @@ nftban_health_cmd_fix() {
             # If whitelist is not synced FIRST, the admin gets locked out.
             #
             # CORRECT ORDER:
-            # 1. Conflicting firewalls: report UFW, disable firewalld/fail2ban/CSF; no package removal (v1.241 row 1248)
+            # 1. Conflicting firewalls: disable firewalld/fail2ban; report UFW and CSF with the takeover command; no package removal (v1.241 row 1248)
             # 2. Fix directories (needed for whitelist sync)
             # 3. Fix permissions (needed for nftables access)
             # 4. Fix whitelist (MUST be BEFORE nftables creates DROP chains)
@@ -493,12 +493,36 @@ nftban_health_cmd_fix() {
                 systemctl disable --now firewalld 2>/dev/null && echo "  ✓ Disabled firewalld" || true
             fi
             systemctl disable --now fail2ban 2>/dev/null && echo "  ✓ Disabled fail2ban" || true
-            # v1.48.0: CSF removal was missing — caused ghost tables on DirectAdmin/cPanel
+            # v1.241 row 1248 (owner 2026-12-20): CSF/LFD is NOT disabled here any more. The old
+            # `csf -x` + systemctl stop/disable wrote no restore record, and on DirectAdmin
+            # custombuild can re-arm CSF. The existing reversible path is `nftban firewall takeover`
+            # (installer switchop: DirectAdmin `build set csf no`, csf -> csf.disabled, restore
+            # record). Report the state (no vendor binary is run) and print that command.
             if command -v csf &>/dev/null || [[ -f /etc/csf/csf.conf ]]; then
-                csf -x 2>/dev/null || true
-                systemctl stop lfd csf 2>/dev/null || true
-                systemctl disable lfd csf 2>/dev/null || true
-                echo "  ✓ Disabled CSF/LFD"
+                if ! declare -F _nftban_csf_activity >/dev/null 2>&1 || ! declare -F nftban_detect_panel >/dev/null 2>&1; then
+                    # shellcheck source=/dev/null
+                    source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_firewall_conflicts.sh" 2>/dev/null || true
+                fi
+                local _csf_state="cannot-verify" _csf_panel="none"
+                declare -F _nftban_csf_activity >/dev/null 2>&1 && _csf_state="$(_nftban_csf_activity)"
+                declare -F nftban_detect_panel >/dev/null 2>&1 && _csf_panel="$(nftban_detect_panel 2>/dev/null)"
+                case "$_csf_state" in
+                    not-active) echo "  ✓ CSF is installed but not active: no conflict (left as is)" ;;
+                    *)
+                        if [[ "$_csf_state" == active ]]; then
+                            echo "  ⚠ CSF is active (csf/lfd): its rules are applied in addition to NFTBan's"
+                        else
+                            echo "  ? CSF is installed; its state cannot be verified (systemd did not answer)"
+                        fi
+                        echo "    Not changed here. Reversible handover (CSF binary renamed, config kept, restore record;"
+                        echo "    undo: nftban firewall restore csf):"
+                        if [[ -n "$_csf_panel" && "$_csf_panel" != none ]]; then
+                            echo "    nftban firewall takeover --panel-auto-takeover   (control panel: $_csf_panel)"
+                        else
+                            echo "    nftban firewall takeover"
+                        fi
+                        ;;
+                esac
             fi
 
             echo ""

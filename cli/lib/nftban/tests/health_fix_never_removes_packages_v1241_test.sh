@@ -20,8 +20,8 @@
 # meta:ta.requires_systemd="false"
 # meta:ta.requires_nftables="false"
 # meta:ta.requires_package="false"
-# meta:description="UX-HEALTH-FIX-OUTPUT-REMOVED-COUNT-DOUBLE-PASS-PANEL-BANNER part (a), owner decision 2026-12-20: health fix must never uninstall UFW or any third-party package; it reports the conflict, states the impact and names the explicit takeover (nftban health conflicts --fix, which backs up first and asks). Up to v1.240 step [1/9] of `health fix all` ran `apt-get remove -y ufw` on every Debian/Ubuntu host. (1) Static: the health-fix files (cmd_health.sh, cmd_health_core.sh, core/nftban_health_fixes.sh) contain no package-removal command. (2) Behaviour: the REAL step [1/9] block is cut from cmd_health_core.sh and run with stub apt-get/ufw/systemctl/csf on PATH (they only log their arguments): active UFW -> no apt-get call, the warning and the takeover command are printed; inactive UFW -> 'not active: no conflict', no apt-get call. NFTBAN_TEST_SUBJECT can point at another copy of cmd_health_core.sh (BEFORE run). Hermetic: stubs only; nothing on the host is called."
-# meta:inventory.files="cli/lib/nftban/cli/cmd_health_core.sh,cli/lib/nftban/cli/cmd_health.sh,cli/lib/nftban/core/nftban_health_fixes.sh"
+# meta:description="UX-HEALTH-FIX-OUTPUT-REMOVED-COUNT-DOUBLE-PASS-PANEL-BANNER part (a), owner decision 2026-12-20: health fix must never uninstall UFW or any third-party package; it reports the conflict, states the impact and names the explicit takeover (nftban health conflicts --fix, which backs up first and asks). Up to v1.240 step [1/9] of `health fix all` ran `apt-get remove -y ufw` on every Debian/Ubuntu host. (1) Static: the health-fix files (cmd_health.sh, cmd_health_core.sh, core/nftban_health_fixes.sh) contain no package-removal command. (2) Behaviour: the REAL step [1/9] block is cut from cmd_health_core.sh and run with stub apt-get/ufw/systemctl/csf on PATH (they only log their arguments): active UFW -> no apt-get call, the warning and the takeover command are printed; inactive UFW -> 'not active: no conflict', no apt-get call. NFTBAN_TEST_SUBJECT can point at another copy of cmd_health_core.sh (BEFORE run). Hermetic: stubs only; nothing on the host is called. Also (owner 2026-12-20, row 1248 CSF): step [1/9] runs no CSF/LFD disable of its own; with a CSF marker it reports the state via _nftban_csf_activity and prints the existing reversible takeover (with --panel-auto-takeover when nftban_detect_panel names a panel); firewalld and fail2ban are still disabled as before."
+# meta:inventory.files="cli/lib/nftban/core/nftban_firewall_conflicts.sh,cli/lib/nftban/cli/cmd_health_core.sh,cli/lib/nftban/cli/cmd_health.sh,cli/lib/nftban/core/nftban_health_fixes.sh"
 # meta:inventory.privileges="none"
 # =============================================================================
 set -uo pipefail
@@ -58,11 +58,20 @@ case "\$*" in *is-active*ufw*) [ "\${UFW_ACTIVE:-0}" = 1 ] && exit 0; exit 3 ;; 
 exit 0
 EOF
 chmod +x "$W/bin/"*
-run_step1() {  # $1 = UFW_ACTIVE (0|1)
+# The block runs inside nftban_health_cmd_fix, so it is wrapped in a function (it uses `local`).
+# CSF_STATE / PANEL answer the two existing readers (_nftban_csf_activity, nftban_detect_panel).
+run_step1() {  # $1 = UFW_ACTIVE (0|1) [$2 = PATH, default: stub bin + system] [$3 CSF_STATE] [$4 PANEL]
     : > "$W/calls"
-    ( export PATH="$W/bin:/usr/bin:/bin" UFW_ACTIVE="$1"
-      # dnf must not be found, so the Debian branch runs
-      hash -r; source "$W/step1.sh" ) 2>&1
+    local body; body="$(cat "$W/step1.sh")"   # read before PATH is narrowed
+    ( export PATH="${2:-$W/bin:/usr/bin:/bin}" UFW_ACTIVE="$1"
+      _csf_s="${3:-active}" _csf_p="${4:-none}"
+      _nftban_csf_activity() { echo "$_csf_s"; }
+      nftban_detect_panel() { echo "$_csf_p"; }
+      # dnf must not be found, so the Debian branch runs (unless $2 provides it)
+      hash -r
+      eval "step1() { $body
+      }"
+      step1 ) 2>&1
 }
 out=$(run_step1 1)
 if grep -q '^apt-get ' "$W/calls"; then bad "B1 active UFW: apt-get was called ($(grep '^apt-get' "$W/calls"))"
@@ -74,6 +83,27 @@ if grep -q '^apt-get ' "$W/calls"; then bad "B3 inactive UFW: apt-get was called
 else ok "B3 inactive UFW: no apt-get call"; fi
 [[ "$out" == *"not active: no conflict"* ]] && ok "B4 inactive UFW: reported as no conflict" \
     || bad "B4 inactive UFW not reported: $out"
+
+# (3) v1.241 row 1248 CSF (owner 2026-12-20): no own CSF/LFD disable; report + existing takeover
+csf_untouched() { ! grep -qE '^csf ' "$W/calls" && ! grep -qE '^systemctl .*(csf|lfd)' "$W/calls"; }
+out=$(run_step1 0 "" active directadmin)
+csf_untouched && ok "C1 CSF active (DirectAdmin): no csf call, no systemctl stop/disable of csf/lfd" \
+    || bad "C1 CSF touched: $(grep -E '^csf |csf|lfd' "$W/calls" | tr '\n' ' ')"
+[[ "$out" == *"CSF is active"* && "$out" == *"nftban firewall takeover --panel-auto-takeover   (control panel: directadmin)"* \
+   && "$out" == *"nftban firewall restore csf"* ]] && ok "C2 panel host: CSF active reported, takeover --panel-auto-takeover and undo printed" \
+    || bad "C2 panel host output: $out"
+out=$(run_step1 0 "" active none)
+csf_untouched && grep -qE '^    nftban firewall takeover$' <<<"$out" \
+    && ok "C3 no panel: no CSF change, plain takeover printed" || bad "C3: $out"
+out=$(run_step1 0 "" not-active none)
+csf_untouched && [[ "$out" == *"CSF is installed but not active"* && "$out" != *"firewall takeover"* ]] \
+    && ok "C4 CSF installed, not active: no change, no takeover hint" || bad "C4: $out"
+# (4) firewalld (dnf hosts) and fail2ban are still disabled as before
+mkdir -p "$W/bin2"; cp "$W/bin/systemctl" "$W/bin/csf" "$W/bin2/"
+printf '#!/bin/sh\nexit 0\n' > "$W/bin2/dnf"; chmod +x "$W/bin2/dnf"
+out=$(run_step1 0 "$W/bin2" not-active none)
+grep -q '^systemctl disable --now firewalld$' "$W/calls" && grep -q '^systemctl disable --now fail2ban$' "$W/calls" \
+    && ok "F1 dnf host: firewalld and fail2ban still disabled (unchanged)" || bad "F1 calls: $(tr '\n' ' ' < "$W/calls")"
 
 echo "=== health_fix_never_removes_packages: PASS=$PASS FAIL=$FAIL ==="
 [[ $FAIL -eq 0 ]]
