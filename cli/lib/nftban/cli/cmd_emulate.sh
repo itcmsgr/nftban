@@ -188,7 +188,8 @@ nftban_cmd_emulate() {
     decision=$(echo "$result" | grep -o '"decision": *"[^"]*"' | cut -d'"' -f4)
     [[ "$decision" == "block" ]] && return 2
     [[ "$decision" == "not_simulated" ]] && return 3
-    return 0
+    [[ "$decision" == "allow" ]] && return 0
+    return 4
 }
 
 # Validate IP address format
@@ -224,13 +225,24 @@ USAGE:
     (aliases: nftban verify ..., nftban explain ...)
 
 DESCRIPTION:
-    Simulates what nftban would do with a packet from the specified IP.
-    Shows whether the packet would be ALLOWED or BLOCKED, and explains
-    which rule/set/module would make the decision.
+    Predicts what the loaded firewall does with a NEW inbound packet from
+    the specified IP. The engine (nftban-core) reads the live ruleset and
+    walks every chain the packet passes on the ingress, prerouting and
+    input hooks, including module chains jumped from the anchors, and the
+    sets they use. A prediction, not a proof: the kernel decides.
 
-    Without --proto/--port, only checks whitelist/blacklist membership.
-    With --proto and --port, also checks port-level filtering (allowed
-    ports sets: tcp_ports_in, udp_ports_in, etc.).
+    ALLOWED / BLOCKED only when every rule that could decide the packet
+    was evaluated; the deciding rule and set are named. Otherwise:
+      NOT SIMULATED  a rule on the path depends on something the engine
+                     does not model (rate meters, connection counts,
+                     arrival interface, NAT such as Docker published ports,
+                     the forward and output chains); the rule is named.
+      UNKNOWN        the data was unavailable (nftban-core missing, nft
+                     failed, a chain or set could not be read); the error
+                     is shown.
+
+    Without a protocol and port, only rules that do not depend on them can
+    decide (whitelist, bans); otherwise the answer is NOT SIMULATED.
 
 ARGUMENTS:
     <ip>                IP address to test (IPv4 or IPv6)
@@ -256,7 +268,7 @@ EXAMPLES:
     # Check with flags
     nftban emulate 8.8.8.8 --proto tcp --port 22
 
-    # Check outbound traffic
+    # Outbound and forwarded traffic are reported NOT SIMULATED
     nftban emulate 192.0.2.10 --direction out
 
     # JSON output for scripts/API
@@ -269,15 +281,15 @@ EXIT CODES:
     0    Packet would be ALLOWED
     1    Error (invalid input, etc.)
     2    Packet would be BLOCKED
-    3    NOT SIMULATED: the engine cannot predict this case (for example a
-         port check outside inbound tcp/udp); the reason is printed
+    3    NOT SIMULATED: a rule that can decide the packet is not modelled;
+         the rule and module are printed
+    4    UNKNOWN: the data needed was unavailable (engine missing, nft
+         failed, unreadable chain or set); the reason is printed
 
 EVALUATION ORDER:
-    1. Whitelist check (if match → ALLOW)
-    2. Blacklist check (if match → BLOCK)
-    3. GeoBan check (if match → BLOCK)
-    4. Port filter (if port not allowed → BLOCK)
-    5. Default policy (usually → ALLOW established, DROP new)
+    The order of the loaded ruleset (nft list chain ip nftban input):
+    rules are evaluated top to bottom, jumps are followed, the chain
+    policy applies when no rule decides.
 
 OUTPUT FIELDS:
     Module          Which nftban module made the decision
@@ -286,6 +298,8 @@ OUTPUT FIELDS:
     Matching entry  The actual CIDR or IP that matched
     Table/Chain     NFTables table and chain
     Rule handle     NFTables rule handle number
+    Rule            The deciding (or not modelled) rule
+    Detail          The specific reason, also in JSON (.result.reason.detail)
 
 SEE ALSO:
     nftban list          Show current bans

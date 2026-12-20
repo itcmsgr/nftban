@@ -20,7 +20,7 @@
 # meta:ta.requires_systemd="false"
 # meta:ta.requires_nftables="false"
 # meta:ta.requires_package="false"
-# meta:description="BUG-EMULATE-ALWAYS-SLOW-BASH-FALLBACK. Up to v1.240 nftban_emulate_packet looked for nftban-core with a bare 'command -v' (the binary lives in ${NFTBAN_LIB_DIR}/bin, not on PATH), so the Go engine was never used. Sources the REAL nftban_emulate.sh with NFTBAN_CORE_BIN pointing at a stub engine and nft stubbed on PATH (logs any call, i.e. the Bash path): engine answers -> its JSON is returned and nft is never called; engine without 'emulate' -> NOTE on stderr and the Bash path runs; engine error -> the error is reported with its rc and no Bash fallback; binary missing -> NOTE and the Bash path. NFTBAN_TEST_SUBJECT can point at another copy (BEFORE run). Hermetic, reserved documentation IP 192.0.2.10, no traffic."
+# meta:description="BUG-EMULATE-ALWAYS-SLOW-BASH-FALLBACK. Up to v1.240 nftban_emulate_packet looked for nftban-core with a bare 'command -v' (the binary lives in ${NFTBAN_LIB_DIR}/bin, not on PATH), so the Go engine was never used. Sources the REAL nftban_emulate.sh with NFTBAN_CORE_BIN pointing at a stub engine and nft stubbed on PATH (logs any call, i.e. the Bash path): engine answers -> its JSON is returned and nft is never called; v1.241 one engine: engine without 'emulate' -> UNKNOWN JSON naming the binary, the Bash path never runs; engine error -> UNKNOWN 'engine failed (exit N): <its error>', no Bash fallback; binary missing (or a directory) -> UNKNOWN 'engine unavailable: nftban-core not found at <path>', the Bash path never runs. NFTBAN_TEST_SUBJECT can point at another copy (BEFORE run). Hermetic, reserved documentation IP 192.0.2.10, no traffic."
 # meta:inventory.files="cli/lib/nftban/core/nftban_emulate.sh"
 # meta:inventory.privileges="none"
 # =============================================================================
@@ -55,13 +55,16 @@ mkcore ok; r=$(emu "$W/core/nftban-core")
 [[ "$r" == *'OUT={"engine":"go","ip":"192.0.2.10"}'* && "$r" == *"RC=0"* ]] && [[ ! -s "$W/calls" ]] \
     && ok "G1 engine present: its JSON is returned, the Bash path (nft) never runs" || bad "G1: $r / calls: $(tr '\n' ' ' < "$W/calls")"
 mkcore unknown; r=$(emu "$W/core/nftban-core")
-[[ "$r" == *"does not provide 'emulate'"* && -s "$W/calls" ]] && ok "U1 engine without emulate: NOTE + Bash path" || bad "U1: $r"
+[[ "$r" == *'"decision": "unknown"'* && "$r" == *"engine unavailable: $W/core/nftban-core does not provide 'emulate'"* && "$r" == *"RC=0"* ]] && [[ ! -s "$W/calls" ]] \
+    && ok "U1 engine without emulate: UNKNOWN with the reason, no Bash verdict" || bad "U1: $r / calls: $(tr '\n' ' ' < "$W/calls")"
 mkcore error; r=$(emu "$W/core/nftban-core")
-[[ "$r" == *"RC=1"* && "$r" == *"invalid IP address"* ]] && [[ ! -s "$W/calls" ]] \
-    && ok "E1 engine error: reported with rc 1, no Bash fallback" || bad "E1: $r / calls: $(tr '\n' ' ' < "$W/calls")"
+[[ "$r" == *'"decision": "unknown"'* && "$r" == *"engine failed (exit 1): Error: invalid IP address"* && "$r" == *"RC=0"* ]] && [[ ! -s "$W/calls" ]] \
+    && ok "E1 engine error: UNKNOWN with the engine's error, no Bash fallback" || bad "E1: $r / calls: $(tr '\n' ' ' < "$W/calls")"
 mkdir -p "$W/core/adir"; r=$(emu "$W/core/adir")
-[[ "$r" == *"nftban-core not found at"* && -s "$W/calls" ]] && ok "M2 path is a directory: treated as missing (NOTE + Bash path)" || bad "M2: $r"
+[[ "$r" == *'"decision": "unknown"'* && "$r" == *"engine unavailable: nftban-core not found at $W/core/adir"* ]] && [[ ! -s "$W/calls" ]] \
+    && ok "M2 path is a directory: UNKNOWN engine unavailable, no Bash verdict" || bad "M2: $r"
 r=$(emu "$W/core/absent")
-[[ "$r" == *"nftban-core not found at"* && -s "$W/calls" ]] && ok "M1 binary missing: NOTE + Bash path" || bad "M1: $r"
+[[ "$r" == *'"decision": "unknown"'* && "$r" == *"engine unavailable: nftban-core not found at $W/core/absent"* ]] && [[ ! -s "$W/calls" ]] \
+    && ok "M1 binary missing: UNKNOWN engine unavailable, no Bash verdict" || bad "M1: $r"
 echo "=== emulate_go_engine_used: PASS=$PASS FAIL=$FAIL ==="
 [[ $FAIL -eq 0 ]]

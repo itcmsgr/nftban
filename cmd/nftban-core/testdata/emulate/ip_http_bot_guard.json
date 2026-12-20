@@ -1,0 +1,453 @@
+{
+ "nftables": [
+  {
+   "chain": {
+    "family": "ip",
+    "table": "nftban",
+    "name": "http_bot_guard",
+    "handle": 1
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "nftban",
+    "chain": "http_bot_guard",
+    "handle": 142,
+    "comment": "BotGuard: verified crawler allow",
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "ip",
+         "field": "saddr"
+        }
+       },
+       "right": "@http_bot_allow"
+      }
+     },
+     {
+      "return": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "nftban",
+    "chain": "http_bot_guard",
+    "handle": 143,
+    "comment": "BotGuard: denied bot ban",
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "ip",
+         "field": "saddr"
+        }
+       },
+       "right": "@http_bot_ban"
+      }
+     },
+     {
+      "counter": "total_input_drop"
+     },
+     {
+      "counter": {
+       "packets": 0,
+       "bytes": 0
+      }
+     },
+     {
+      "drop": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "nftban",
+    "chain": "http_bot_guard",
+    "handle": 144,
+    "comment": "BotGuard: emergency drop",
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "ip",
+         "field": "saddr"
+        }
+       },
+       "right": "@http_bot_emergency"
+      }
+     },
+     {
+      "counter": "total_input_drop"
+     },
+     {
+      "counter": {
+       "packets": 0,
+       "bytes": 0
+      }
+     },
+     {
+      "drop": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "nftban",
+    "chain": "http_bot_guard",
+    "handle": 146,
+    "comment": "BotGuard: grey throttle OK",
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "ip",
+         "field": "saddr"
+        }
+       },
+       "right": "@http_bot_grey"
+      }
+     },
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "tcp",
+         "field": "dport"
+        }
+       },
+       "right": {
+        "set": [
+         80,
+         443
+        ]
+       }
+      }
+     },
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "ct": {
+         "key": "state"
+        }
+       },
+       "right": "new"
+      }
+     },
+     {
+      "set": {
+       "op": "update",
+       "elem": {
+        "payload": {
+         "protocol": "ip",
+         "field": "saddr"
+        }
+       },
+       "set": "@http_bot_grey_meter",
+       "stmt": [
+        {
+         "limit": {
+          "rate": 25,
+          "burst": 50,
+          "per": "second"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "return": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "nftban",
+    "chain": "http_bot_guard",
+    "handle": 148,
+    "comment": "BotGuard: grey throttle exceeded",
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "ip",
+         "field": "saddr"
+        }
+       },
+       "right": "@http_bot_grey"
+      }
+     },
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "tcp",
+         "field": "dport"
+        }
+       },
+       "right": {
+        "set": [
+         80,
+         443
+        ]
+       }
+      }
+     },
+     {
+      "counter": "total_input_drop"
+     },
+     {
+      "counter": {
+       "packets": 0,
+       "bytes": 0
+      }
+     },
+     {
+      "drop": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "nftban",
+    "chain": "http_bot_guard",
+    "handle": 150,
+    "comment": "BotGuard: pending throttle OK",
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "ip",
+         "field": "saddr"
+        }
+       },
+       "right": "@http_bot_pending"
+      }
+     },
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "tcp",
+         "field": "dport"
+        }
+       },
+       "right": {
+        "set": [
+         80,
+         443
+        ]
+       }
+      }
+     },
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "ct": {
+         "key": "state"
+        }
+       },
+       "right": "new"
+      }
+     },
+     {
+      "set": {
+       "op": "update",
+       "elem": {
+        "payload": {
+         "protocol": "ip",
+         "field": "saddr"
+        }
+       },
+       "set": "@http_bot_pending_meter",
+       "stmt": [
+        {
+         "limit": {
+          "rate": 50,
+          "burst": 100,
+          "per": "second"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "return": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "nftban",
+    "chain": "http_bot_guard",
+    "handle": 152,
+    "comment": "BotGuard: pending throttle exceeded",
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "ip",
+         "field": "saddr"
+        }
+       },
+       "right": "@http_bot_pending"
+      }
+     },
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "tcp",
+         "field": "dport"
+        }
+       },
+       "right": {
+        "set": [
+         80,
+         443
+        ]
+       }
+      }
+     },
+     {
+      "counter": "total_input_drop"
+     },
+     {
+      "counter": {
+       "packets": 0,
+       "bytes": 0
+      }
+     },
+     {
+      "drop": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "nftban",
+    "chain": "http_bot_guard",
+    "handle": 154,
+    "comment": "BotGuard: suspect marking",
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "tcp",
+         "field": "dport"
+        }
+       },
+       "right": {
+        "set": [
+         80,
+         443
+        ]
+       }
+      }
+     },
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "ct": {
+         "key": "state"
+        }
+       },
+       "right": "new"
+      }
+     },
+     {
+      "set": {
+       "op": "update",
+       "elem": {
+        "payload": {
+         "protocol": "ip",
+         "field": "saddr"
+        }
+       },
+       "set": "@http_bot_meter",
+       "stmt": [
+        {
+         "limit": {
+          "rate": 100,
+          "burst": 200,
+          "per": "second",
+          "inv": true
+         }
+        }
+       ]
+      }
+     },
+     {
+      "set": {
+       "op": "add",
+       "elem": {
+        "elem": {
+         "val": {
+          "payload": {
+           "protocol": "ip",
+           "field": "saddr"
+          }
+         },
+         "timeout": 300
+        }
+       },
+       "set": "@http_bot_suspect"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "nftban",
+    "chain": "http_bot_guard",
+    "handle": 155,
+    "expr": [
+     {
+      "return": null
+     }
+    ]
+   }
+  }
+ ]
+}
