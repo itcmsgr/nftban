@@ -226,7 +226,9 @@ nftban_polkit_groups() {
             echo "GROUP             ROLE              DESCRIPTION"
             echo "----------------  ----------------  --------------------------------"
             echo "nftban            Operator          Full CLI + service management"
-            echo "nftban-auditor    Auditor           Read-only access (status/logs)"
+            # v1.241 UX-L1 (row 1319): the auditor scope as the code grants it today.
+            echo "nftban-auditor    Auditor           systemctl status/show (polkit) + reports/auditors"
+            echo "                                    (the nftban CLI needs the nftban group)"
             echo ""
 
             for group in "nftban" "nftban-auditor"; do
@@ -395,7 +397,8 @@ nftban_polkit_test() {
     if echo "$groups" | grep -qw "nftban"; then
         echo "  [OPERATOR] Full CLI and service management access"
     elif echo "$groups" | grep -qw "nftban-auditor"; then
-        echo "  [AUDITOR] Read-only access (status, logs, reports)"
+        echo "  [AUDITOR] Read-only: systemctl status/show of units (polkit) and"
+        echo "            /var/lib/nftban/reports/auditors; the nftban CLI needs the nftban group"
     else
         echo "  [NONE] User is not in any NFTBan authorization group"
         echo ""
@@ -453,7 +456,8 @@ EXAMPLES:
 
 AUTHORIZATION GROUPS:
   nftban            Operators - Full CLI and service management
-  nftban-auditor    Auditors - Read-only access (status, logs)
+  nftban-auditor    Auditors - systemctl status/show (polkit) and
+                    /var/lib/nftban/reports/auditors; not the nftban CLI
 
 SECURITY MODEL:
   - Operators can start/stop/restart NFTBan services
