@@ -357,7 +357,9 @@ cc_apply_loaded() {  # loaded_ruleset
     [[ -n "${CC_APPLY_ID:-}" ]] || return 1
     # shellcheck source=/dev/null
     declare -F nftban_boot_projection_publish >/dev/null 2>&1 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/boot_projection.sh"
-    nftban_boot_projection_publish "$loaded" "$CC_WORK/candidate-projection.nft" >/dev/null 2>&1 || return 1
+    # Row 1316: staged as a state copy (the boot type is asserted at confirm); the cause of a
+    # failure reaches stderr (it was discarded, leaving only "could not be staged").
+    nftban_boot_projection_publish "$loaded" "$CC_WORK/candidate-projection.nft" --stage >/dev/null || return 1
     cp -f "$loaded" "$CC_WORK/candidate-ruleset.nft" || return 1
     cc_lock || return 1
     cc_set candidate_projection_sha "$(cc_sha "$CC_WORK/candidate-projection.nft")"

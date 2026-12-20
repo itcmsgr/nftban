@@ -206,8 +206,11 @@ nftban_boot_projection_publish_inert() {
 # the kernel was given — one render, two consumers, no second render path. It
 # never renders and never loads.
 # -----------------------------------------------------------------------------
-nftban_boot_projection_publish() {
-    local rendered="$1" out="$2"
+nftban_boot_projection_publish() {  # <rendered> <out> [--stage]
+    # --stage (v1.241 row 1316): <out> is the commit-confirm STAGING copy in the state
+    # directory, not the boot authority. It is rendered and validated exactly as below; only
+    # the final install differs (see step 5).
+    local rendered="$1" out="$2" stage="${3:-}"
     local out_dir tmp_out rc
 
     if [[ ! -s "$rendered" ]]; then
@@ -305,6 +308,17 @@ nftban_boot_projection_publish() {
     # boot with a misleading "File not found", the FAILED_NO_FIREWALL class proven on
     # Rocky 9.7. _firewall_publish_conf() owns the mv + mode + ownership + restorecon
     # and verifies the resulting type is nftban_nftables_conf_t.
+    #
+    # Row 1316: a STAGING copy is not the boot authority and lives in the state directory,
+    # whose type is not nftban_nftables_conf_t, so that verification refused EVERY staging on
+    # EL with the NFTBan SELinux module (the pending apply then printed no apply ID and could
+    # never be confirmed). The boot type is asserted where the boot path is written: confirm
+    # publishes the staged copy through _firewall_publish_conf (cc_commit_projection).
+    if [[ "$stage" == "--stage" ]]; then
+        mv -f -- "$tmp_out" "$out" || { echo "[NFTBan ERROR] boot projection: cannot stage the candidate at $out" >&2; return 1; }
+        trap - RETURN
+        return 0
+    fi
     if ! _firewall_publish_conf "$tmp_out" "$out"; then
         echo "[NFTBan ERROR] boot projection: publication failed — existing projection preserved" >&2
         return 1

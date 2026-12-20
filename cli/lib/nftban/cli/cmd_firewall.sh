@@ -4988,7 +4988,15 @@ _firewall_rebuild_core() {
     if [[ "$_cc_mode" == "true" ]]; then
         # Pending candidate: the boot projection is published only at confirm.
         _boot_proj_state="pending-confirm"
-        cc_apply_loaded "$load_conf" || echo "WARNING: candidate projection could not be staged; confirm will fail and the rollback will run" >&2
+        # Row 1316: a candidate that cannot be staged can never be confirmed. It is rolled back
+        # now and the rebuild fails (same handling as the failed SSH probe below), instead of a
+        # WARNING and a PENDING change without an apply ID that only the deadline rolls back.
+        if ! cc_apply_loaded "$load_conf"; then
+            echo "ERROR: the candidate boot projection could not be staged (cause above); apply ${CC_APPLY_ID} cannot be confirmed." >&2
+            echo "  Rolling back apply ${CC_APPLY_ID} immediately." >&2
+            cc_rollback "${CC_APPLY_ID}" --auto || true
+            return 3
+        fi
         # recovery.conf NFTBAN_SSH_TEST_BEFORE_APPLY (pre-v1.235 nftban-apply behaviour):
         # a failed local SSH probe rolls the pending change back at once.
         if ! cc_ssh_probe; then
