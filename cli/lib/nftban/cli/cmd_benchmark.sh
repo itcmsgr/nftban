@@ -88,15 +88,19 @@ nftban_cmd_benchmark() {
                 '{ipc: $ipc, nft: $nft, sets: $sets}' 2>/dev/null || echo '{}')
 
             if [[ "$json_mode" != "true" ]]; then
+                # v1.241: a value that was not measured is printed as NOT MEASURED with
+                # its reason, never as a number (the old "Ban latency: N/A ms" line was
+                # never measured at all, and an empty run printed "0 ms").
                 echo "$results" | jq -r '
+                    def ms(v; why): if v == null then "NOT MEASURED (\(why))" else "\(v) ms (avg)" end;
                     "IPC Benchmark:",
-                    "  Status latency:  \(.ipc.status_latency_ms // "N/A") ms (avg)",
-                    "  Ban latency:     \(.ipc.ban_latency_ms // "N/A") ms (avg)",
+                    "  Status latency:  \(ms(.ipc.status_latency_ms; "no successful daemon status call"))",
+                    "  Ban latency:     \(ms(.ipc.ban_latency_ms; "no isolated test set; live sets are never written"))",
                     "",
                     "NFT Benchmark:",
-                    "  List ruleset:    \(.nft.list_ruleset_ms // "N/A") ms (avg)",
-                    "  Add element:     \(.nft.add_element_ms // "N/A") ms (avg)",
-                    "  Delete element:  \(.nft.delete_element_ms // "N/A") ms (avg)",
+                    "  List ruleset:    \(ms(.nft.list_ruleset_ms; "listing the ruleset did not succeed"))",
+                    "  Add element:     \(ms(.nft.add_element_ms; "no isolated test set; live sets are never written"))",
+                    "  Delete element:  \(ms(.nft.delete_element_ms; "no isolated test set; live sets are never written"))",
                     "",
                     "Set Sizes:",
                     (.sets | to_entries[] | "  \(.key): \(.value) elements")
@@ -113,6 +117,11 @@ nftban_cmd_benchmark() {
 
     if [[ "$json_mode" == "true" ]]; then
         echo "$results"
+    else
+        # v1.241: a single target in text mode printed only the header: its report was
+        # captured into $results together with the JSON and never shown. Print the
+        # report lines, without the trailing JSON document (it starts at a line "{").
+        awk '/^\{/{j=1} !j{print}' <<<"$results"
     fi
 }
 
@@ -146,18 +155,26 @@ _bench_ipc() {
         fi
     done
 
-    local avg_ms=0
+    # v1.241: no successful call = not measured (null), not "0 ms".
+    local avg_ms=null
     [[ $success -gt 0 ]] && avg_ms=$((total_ms / success))
 
     if [[ "$json_mode" != "true" ]]; then
         echo "[IPC Benchmark]"
         echo "  Status calls:    $success/$iterations succeeded"
-        echo "  Avg latency:     ${avg_ms} ms"
+        if [[ "$avg_ms" == null ]]; then
+            echo "  Avg latency:     NOT MEASURED (no successful daemon status call)"
+        else
+            echo "  Avg latency:     ${avg_ms} ms"
+        fi
+        echo "  Ban latency:     NOT MEASURED (no isolated test set; live sets are never written)"
         echo ""
     fi
 
+    # ban_latency_ms is reported as null: there is no isolated set to ban into, and the
+    # benchmark never writes a live set.
     jq -n --argjson avg "$avg_ms" --argjson ok "$success" --argjson total "$iterations" \
-        '{status_latency_ms: $avg, success: $ok, iterations: $total}' 2>/dev/null || echo '{}'
+        '{status_latency_ms: $avg, ban_latency_ms: null, success: $ok, iterations: $total}' 2>/dev/null || echo '{}'
 }
 
 # =============================================================================
@@ -167,16 +184,13 @@ _bench_ipc() {
 _bench_nft() {
     local iterations="$1" json_mode="$2"
 
-    # Ensure IPC module is loaded (writes must go through daemon)
-    if ! declare -f nft_ipc_add_element >/dev/null 2>&1; then
-        if [[ -f "${NFTBAN_LIB_DIR}/lib/nft_ipc.sh" ]]; then
-            # shellcheck source=/dev/null
-            source "${NFTBAN_LIB_DIR}/lib/nft_ipc.sh" || true
-        fi
-    fi
-
-    local list_total=0 add_total=0 del_total=0
-    local list_ok=0 add_ok=0 del_ok=0
+    # v1.241 UX-BENCHMARK-BAN-LATENCY-NEVER-MEASURED-WRITES-LIVE-WHITELIST-NO-VERDICT:
+    # this benchmark is READ-ONLY. It used to time add/delete by writing 198.51.100.99
+    # into the LIVE `ip nftban whitelist_ipv4` set through the daemon, N times, on any
+    # host it ran on; an interrupt between the add and the delete left the entry in the
+    # live whitelist. Add/delete timing needs an isolated test set, which does not exist
+    # yet, so those values are reported as not measured (null) instead.
+    local list_total=0 list_ok=0
     local i
 
     # Benchmark: nft list ruleset
@@ -191,43 +205,23 @@ _bench_nft() {
         fi
     done
 
-    # Benchmark: IPC add/delete element (architecture policy: all writes via daemon)
-    local test_ip="198.51.100.99"  # RFC 5737 documentation range
-    for ((i=1; i<=iterations; i++)); do
-        local start_ns end_ns elapsed_ms
-        start_ns=$(date +%s%N 2>/dev/null || echo 0)
-        if nft_ipc_add_element "ip nftban" "whitelist_ipv4" "$test_ip" 2>/dev/null; then
-            end_ns=$(date +%s%N 2>/dev/null || echo 0)
-            elapsed_ms=$(( (end_ns - start_ns) / 1000000 ))
-            add_total=$((add_total + elapsed_ms))
-            ((add_ok++)) || true
-
-            # Delete it
-            start_ns=$(date +%s%N 2>/dev/null || echo 0)
-            if nft_ipc_delete_element "ip nftban" "whitelist_ipv4" "$test_ip" 2>/dev/null; then
-                end_ns=$(date +%s%N 2>/dev/null || echo 0)
-                elapsed_ms=$(( (end_ns - start_ns) / 1000000 ))
-                del_total=$((del_total + elapsed_ms))
-                ((del_ok++)) || true
-            fi
-        fi
-    done
-
-    local list_avg=0 add_avg=0 del_avg=0
+    local list_avg=null
     [[ $list_ok -gt 0 ]] && list_avg=$((list_total / list_ok))
-    [[ $add_ok -gt 0 ]] && add_avg=$((add_total / add_ok))
-    [[ $del_ok -gt 0 ]] && del_avg=$((del_total / del_ok))
 
     if [[ "$json_mode" != "true" ]]; then
         echo "[NFT Benchmark]"
-        echo "  List ruleset:    ${list_avg} ms avg ($list_ok/$iterations)"
-        echo "  Add element:     ${add_avg} ms avg ($add_ok/$iterations)"
-        echo "  Delete element:  ${del_avg} ms avg ($del_ok/$iterations)"
+        if [[ "$list_avg" == null ]]; then
+            echo "  List ruleset:    NOT MEASURED (listing the ruleset did not succeed; 0/$iterations)"
+        else
+            echo "  List ruleset:    ${list_avg} ms avg ($list_ok/$iterations)"
+        fi
+        echo "  Add element:     NOT MEASURED (no isolated test set; live sets are never written)"
+        echo "  Delete element:  NOT MEASURED (no isolated test set; live sets are never written)"
         echo ""
     fi
 
-    jq -n --argjson list "$list_avg" --argjson add "$add_avg" --argjson del "$del_avg" \
-        '{list_ruleset_ms: $list, add_element_ms: $add, delete_element_ms: $del}' 2>/dev/null || echo '{}'
+    jq -n --argjson list "$list_avg" \
+        '{list_ruleset_ms: $list, add_element_ms: null, delete_element_ms: null}' 2>/dev/null || echo '{}'
 }
 
 # =============================================================================
@@ -271,7 +265,8 @@ Run performance benchmarks on NFTBan components.
 TARGETS:
     all         Run all benchmarks (default)
     ipc         IPC socket latency (daemon status calls)
-    nft         nftables operation timing (list, add, delete)
+    nft         nftables read timing (list ruleset). Read-only: add/delete are
+                not measured, because live sets are never written
     sets        Show all nft set sizes
 
 OPTIONS:

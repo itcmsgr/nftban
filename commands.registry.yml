@@ -554,6 +554,34 @@ search:
     - "nftban search 192.0.2.10"
     - "nftban search 192.0.2.10 --json"
 
+# v1.241 F1 (FEAT-FORENSIC-INDEPENDENT-READ-ONLY-MODULE): read-only investigation of one address with an
+# evidence contract. Deliberately narrower than search (owner): cli only, no auditor/panel exposure.
+# Only status and ip are registered; further families are not placeholders.
+forensic:
+  category: intelligence_reporting
+  description: "Read-only investigation of one address: evidence per source, coverage of the window, exemption, enforcement (no threat verdict)"
+  risk: core
+  audience: [cli]
+  capability: report_read
+  mutates: false
+  supports_dry_run: false
+  requires_root: false
+  panel_expose: false
+  output_modes: [json, text]
+  has_json: true
+  examples:
+    - "nftban forensic status"
+    - "nftban forensic ip 192.0.2.10"
+    - "nftban forensic ip 192.0.2.10 --since 7d --json"
+  subcommands:
+    status:
+      mutates: false
+      description: "Evidence sources: reader, readable by this identity, oldest record, detector state"
+    ip:
+      mutates: false
+      description: "Report for one address in a window (default 24h, max 7d; 30d with --long-window)"
+      syntax: "nftban forensic ip <IP> [--since <Nm|Nh|Nd|ISO>] [--until <ISO>] [--long-window] [--json]"
+
 list:
   category: immediate_action
   description: "List banned/whitelisted IPs"
@@ -3616,7 +3644,7 @@ _metadata:
   # T1-4 in cli/lib/nftban/tests/cli_no_gui_doc_drift_v144_test.sh, which measures the
   # registry instead of pinning a literal. Bump this whenever a command key is added
   # or removed; the guard fails if it drifts.
-  total_commands: 74  # v1.238: +3 (enable, disable, restart registered)
+  total_commands: 75  # v1.241: +1 (forensic); v1.238: +3 (enable, disable, restart registered)
   commands_with_json: 46
   commands_without_json: 10  # v1.144.0 PR-A: -1 (gui retired)
   commands_with_full_options: 27

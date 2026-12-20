@@ -257,6 +257,62 @@ _unit_is_active() {
     [[ "${_UNIT_STATE[$unit]:-inactive}" == "active" ]]
 }
 
+# EVE RULES_LOADED TAIL READ (v1.241, UX-STATUS-GREPS-WHOLE-SURICATA-EVE-FILE-26S)
+# Suricata writes "rules_loaded" in every stats event (stats.interval, default 8 s), so the
+# newest value is near the end of the EVE file. Reading the whole file took 26 s of a 29.7 s
+# `nftban status` on a 5 GB eve-alerts.json (lab2, 2026-12-13); only the last 4 MiB is read.
+# Args: EVE files in order. Prints the newest value from the first file whose window has one
+# > 0; "0" when only zero values were seen; NOTHING when no readable file had the key in its
+# window (unknown, never 0: the caller must not print BROKEN for it).
+_status_eve_rules_loaded() {
+    local ef hits last saw_zero=false
+    local win=4194304
+    for ef in "$@"; do
+        [[ -f "$ef" && -r "$ef" ]] || continue
+        # Process substitution, not a pipe: grep consumes the whole bounded window.
+        hits=$(grep -o '"rules_loaded":[0-9][0-9]*' < <(tail -c "$win" -- "$ef" 2>/dev/null) 2>/dev/null) || hits=""
+        [[ -n "$hits" ]] || continue
+        last="${hits##*$'\n'}"
+        last="${last##*:}"
+        [[ "$last" =~ ^[0-9]+$ ]] || continue
+        if (( 10#$last > 0 )); then
+            echo "$last"
+            return 0
+        fi
+        saw_zero=true
+    done
+    if [[ "$saw_zero" == "true" ]]; then echo 0; fi
+    return 0
+}
+
+# THREAT FEEDS LINE (v1.241, BUG-STATUS-THREAT-FEEDS-ACTIVE-COUNTS-SELECTED-WHILE-SWITCH-OFF)
+# Arg: the `nftban-core feeds status --json` document (may be empty). Prints "TEXT|HINT".
+# Master switch off: OFF with the selected and enforced counts. On: enforced of selected, plus
+# feeds pending a sync or of unknown kernel presence. An empty, unparseable or incomplete
+# document (or no jq) is UNKNOWN: the selected feed files are never shown as active.
+_status_threat_feeds_line() {
+    local fj="$1" out=""
+    if [[ -n "$fj" ]] && command -v jq >/dev/null 2>&1; then
+        out=$(jq -r '
+            ([.feeds[]? | select(.enabled == true)]) as $sel
+            | ($sel | length) as $n
+            | ([.feeds[]? | select(.enforcement == "enforced")] | length) as $e
+            | ([.feeds[]? | select(.enforcement == "pending_sync")] | length) as $p
+            | ([.feeds[]? | select(.enforcement == "unknown")] | length) as $u
+            | ([.feeds[]? | select(.enforcement == "pending_removal")] | length) as $r
+            | (if $p > 0 then ", \($p) pending sync" else "" end) as $ps
+            | (if $u > 0 then ", \($u) unknown" else "" end) as $us
+            | (if $r > 0 then ", \($r) pending removal" else "" end) as $rs
+            | if (.feeds | type) != "array" then "UNKNOWN (feeds status incomplete)|(details: nftban feeds status)"
+              elif .master == false then "OFF (master switch off; \($n) selected, \($e) enforced\($ps)\($rs)\($us))|(turn on: nftban feeds enable | details: nftban feeds status)"
+              elif .master == true and $n == 0 then "ON, no feed selected|(list: nftban feeds list | enable: nftban feeds enable <FEED>)"
+              elif .master == true then "ON (\($e) of \($n) selected enforced\($ps)\($rs)\($us))|"
+              else "UNKNOWN (master switch not reported)|(details: nftban feeds status)" end' <<<"$fj" 2>/dev/null) || out=""
+    fi
+    [[ -n "$out" ]] || out="UNKNOWN (feeds status could not be read)|(details: nftban feeds status)"
+    printf '%s\n' "$out"
+}
+
 # v1.240 plain status rows. Seconds since boot, read as the banner and the exporters read
 # it (/proc/uptime, integer part). NFTBAN_STATUS_PROC_UPTIME is a test seam only (fixture
 # file in the same format). Prints nothing when unreadable: the caller then makes no
@@ -1146,7 +1202,8 @@ _status_section_firewall() {
         whitelist_count=$(nftban_stats_count_whitelist 2>/dev/null) || whitelist_count=UNKNOWN
         [[ "$whitelist_count" =~ ^[0-9]+$ ]] || whitelist_count=UNKNOWN
     fi
-    printf "  %-20s %s\n" "Whitelisted IPs....." "$whitelist_count"
+    # v1.241 CI-A008: the count is whitelist set entries (a prefix counts once), not IPs.
+    printf "  %-20s %s\n" "Whitelist entries..." "$whitelist_count"
     # v1.235 (BUG-CLI-STATUS-UNBOUND-VARIABLE-UNKNOWN-WHEN-RULESET-UNREADABLE):
     # ban_count is "UNKNOWN" by design when the kernel cannot be read (see
     # _nftban_sum_or_unknown above), and `[[ $ban_count -gt 0 ]]` evaluates a
@@ -1388,21 +1445,23 @@ _status_section_protection() {
             if [[ "$eve_fresh" == "true" ]]; then
                 suricata_eve_ok=true
                 # Check rules_loaded from any EVE JSON file (main or threaded)
-                local rules_loaded=0
+                # v1.241: last 4 MiB per file only (was a whole-file grep: 26 s on 5 GB).
+                local rules_loaded _rules_txt
                 shopt -s nullglob
-                for ef in "$eve_file" "$eve_dir"/eve-alerts.*.json; do
-                    [[ -f "$ef" ]] || continue
-                    rules_loaded=$(grep -o '"rules_loaded":[0-9]*' "$ef" 2>/dev/null | tail -1 | cut -d: -f2 || echo "0")
-                    [[ "${rules_loaded:-0}" -gt 0 ]] && break || true
-                done
+                rules_loaded=$(_status_eve_rules_loaded "$eve_file" "$eve_dir"/eve-alerts.*.json)
                 shopt -u nullglob
 
-                if [[ "${rules_loaded:-0}" -eq 0 ]]; then
+                if [[ -z "$rules_loaded" ]]; then
+                    _rules_txt="rules count not in recent EVE data"
+                else
+                    _rules_txt="${rules_loaded} rules"
+                fi
+                if [[ "$rules_loaded" == "0" ]]; then
                     suricata_status="BROKEN (0 rules loaded!)"
                 elif _unit_is_active nftban-suricata.service; then
-                    suricata_status="ACTIVE (IDS + Banning, ${rules_loaded} rules)"
+                    suricata_status="ACTIVE (IDS + Banning, ${_rules_txt})"
                 else
-                    suricata_status="ACTIVE (IDS only, ${rules_loaded} rules)"
+                    suricata_status="ACTIVE (IDS only, ${_rules_txt})"
                 fi
             else
                 suricata_status="DEGRADED (running, EVE log stale)"
@@ -1532,23 +1591,19 @@ _status_section_protection() {
         fi
     fi
 
-    # Feeds — v1.167 BUG-CtCount-feeds: route through the shared
-    # nftban_feed_file_count() helper (enabled-aware) instead of counting every
-    # on-disk *.txt (incl. disabled/orphans). Mirrors the status :2086 surface.
-    local feeds_enabled=0
-    if declare -f nftban_feed_file_count >/dev/null 2>&1; then
-        feeds_enabled=$(nftban_feed_file_count)
-    elif [[ -d "${NFTBAN_DATA_DIR}/feeds" ]]; then
-        feeds_enabled=$(find "${NFTBAN_DATA_DIR}/feeds" -name "*.txt" -type f 2>/dev/null | wc -l)
-    fi
-    feeds_enabled="${feeds_enabled:-0}"
-    printf "  %-20s %s Active\n" "Threat Feeds........" "$feeds_enabled"
-    [[ "$feeds_enabled" -eq 0 ]] && printf "      %-16s %s\n" "" "(list: nftban feeds list | enable: nftban feeds enable <FEED>)"
+    # Feeds — v1.241 (BUG-STATUS-THREAT-FEEDS-ACTIVE-COUNTS-SELECTED-WHILE-SWITCH-OFF): the line
+    # follows the master switch and the enforcement state of the one feeds reader
+    # (`nftban-core feeds status --json`, as the --json verdict does). It printed "N Active" from
+    # the selected feed files even with the master switch off. Unreadable = UNKNOWN.
+    local _fs_core="${NFTBAN_LIB_DIR}/bin/nftban-core" _fs_json="" _fs_line _fs_n=0 _fs_text _fs_hint
+    [[ -x "$_fs_core" ]] && { _fs_json=$("$_fs_core" feeds status --json 2>/dev/null) || _fs_json=""; }
+    IFS='|' read -r _fs_text _fs_hint <<<"$(_status_threat_feeds_line "$_fs_json")"
+    printf "  %-20s %s\n" "Threat Feeds........" "$_fs_text"
+    [[ -n "$_fs_hint" ]] && printf "      %-16s %s\n" "" "$_fs_hint"
     # v1.238 part B3: refresh state from the one reader (nftban-core feeds status): expired,
     # stale or missing snapshots, failed downloads, the API key and a failed full sync, each on
     # its own line. No thresholds here: this only prints the reader's attention list.
-    local _fs_core="${NFTBAN_LIB_DIR}/bin/nftban-core" _fs_json _fs_line _fs_n=0
-    if [[ -x "$_fs_core" ]] && _fs_json=$("$_fs_core" feeds status --json 2>/dev/null) && [[ -n "$_fs_json" ]]; then
+    if [[ -n "$_fs_json" ]]; then
         while IFS= read -r _fs_line; do
             [[ -n "$_fs_line" ]] || continue
             _fs_n=$((_fs_n + 1))
@@ -2541,6 +2596,65 @@ _status_section_logs() {
     echo ""
 }
 
+# AUTO-REPORTS PRODUCER STATE (v1.241 R9, BUG-STATUS-AUTO-REPORTS-ENABLED-FROM-DIRECTORY-EXISTENCE)
+# Reports are produced by nftban-report-daily.timer (`nftban report run daily`) and by the
+# schedules `nftban report schedule` writes to /etc/cron.d/nftban-stats; they are written to
+# ${NFTBAN_LOG_DIR}/reports (cmd_report.sh NFTBAN_REPORTS_DIR). The old check said ENABLED
+# when ${NFTBAN_DATA_DIR}/reports existed, a directory no producer writes. A directory is
+# never evidence of a producer; a producer that cannot be read is UNKNOWN.
+# Prints: STATE|detail|reports_dir   (STATE = ENABLED | DISABLED | UNKNOWN)
+_status_auto_reports_state() {
+    local timer="nftban-report-daily.timer"
+    local cron_file="${NFTBAN_CRON_FILE:-/etc/cron.d/nftban-stats}"
+    local dir="${NFTBAN_REPORTS_DIR:-${STATS_REPORTS_DIR:-${NFTBAN_LOG_DIR:-/var/log/nftban}/reports}}"
+    local t_active="" t_enabled="" line freq
+    local -a src=() unknown=() off=()
+
+    if command -v systemctl >/dev/null 2>&1; then
+        t_active=$(systemctl is-active "$timer" 2>/dev/null) || true
+        t_enabled=$(systemctl is-enabled "$timer" 2>/dev/null) || true
+    fi
+    case "$t_active" in
+        active) src+=("daily timer") ;;
+        inactive|failed|activating|deactivating)
+            [[ "$t_enabled" == "enabled" ]] && off+=("daily timer enabled but ${t_active}") ;;
+        *) unknown+=("timer state unreadable") ;;
+    esac
+
+    if [[ -e "$cron_file" ]]; then
+        if [[ -r "$cron_file" ]]; then
+            for freq in daily weekly monthly; do
+                while IFS= read -r line; do
+                    [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+                    if [[ "$line" =~ nftban.*report.*run.*${freq} ]]; then
+                        src+=("cron ${freq}"); break
+                    fi
+                done < "$cron_file"
+            done
+        else
+            unknown+=("${cron_file} unreadable")
+        fi
+    fi
+
+    local count="" f
+    if [[ -d "$dir" && -r "$dir" && -x "$dir" ]]; then
+        count=0
+        for f in "$dir"/*.html "$dir"/*.json; do [[ -f "$f" ]] && count=$((count + 1)); done
+    fi
+    local cnt_txt="report count unknown"
+    [[ -n "$count" ]] && cnt_txt="${count} reports"
+    [[ "$count" == "0" ]] && cnt_txt="no reports yet"
+
+    local IFS=','
+    if (( ${#src[@]} > 0 )); then
+        printf 'ENABLED|%s; %s|%s\n' "${src[*]}" "$cnt_txt" "$dir"
+    elif (( ${#unknown[@]} > 0 )); then
+        printf 'UNKNOWN|%s|%s\n' "${unknown[*]}" "$dir"
+    else
+        printf 'DISABLED|%s|%s\n' "${off[*]:-no report timer or schedule}" "$dir"
+    fi
+}
+
 _status_section_requirements() {
     # ─────────────────────────────────────────────────────────────────────
     # SYSTEM REQUIREMENTS
@@ -2577,18 +2691,12 @@ _status_section_requirements() {
     printf "  %-20s %s\n" "Email..............." "$email_status"
 
     # Check Auto-Reports
-    local report_status="DISABLED"
-    if [[ -d "${NFTBAN_DATA_DIR}/reports" ]]; then
-        local report_count
-        report_count=$(find "${NFTBAN_DATA_DIR}/reports" -type f \( -name "*.html" -o -name "*.json" \) 2>/dev/null | wc -l)
-        if [[ $report_count -gt 0 ]]; then
-            report_status="ENABLED ($report_count reports)"
-        else
-            report_status="ENABLED (no reports yet)"
-        fi
-    fi
-    printf "  %-20s %s\n" "Auto-Reports........" "$report_status"
-    echo "      → ${NFTBAN_DATA_DIR}/reports/"
+    # v1.241 R9: the producer (timer / cron schedules), not the existence of a directory.
+    local _ar _ar_state _ar_detail _ar_dir
+    _ar=$(_status_auto_reports_state)
+    IFS='|' read -r _ar_state _ar_detail _ar_dir <<<"$_ar"
+    printf "  %-20s %s\n" "Auto-Reports........" "${_ar_state} (${_ar_detail//,/, })"
+    echo "      → ${_ar_dir}/"
     echo ""
 }
 
@@ -2655,6 +2763,143 @@ output_terminal() {
     esac
 }
 
+# =============================================================================
+# SEVEN-STATE MODULE VERDICT (v1.241 UX-5, owner F4 2026-12-13) — JSON only, additive
+# =============================================================================
+# ACTIVE | DISABLED | NOT APPLICABLE | NOT CONFIGURED | DEGRADED | FAILED | UNKNOWN.
+# No new reader: the four-axis modules and GeoBan come from the Go validator document
+# already cached for this status run ($_NFTBAN_VALIDATOR_CACHE, the `nftban health --json`
+# authority); the feeds come from `nftban-core feeds status --json` (the one feeds reader,
+# also used by the text view). Evidence that cannot be read is UNKNOWN, never ACTIVE.
+# Output: one "module|STATE|reason|next" line per module (reason/next may be "-").
+
+# Args: VALIDATOR_JSON. Four-axis modules + GeoBan.
+_status_verdict_validator_lines() {
+    local v="$1" m code
+    command -v jq >/dev/null 2>&1 || v=""
+    for m in loginmon botguard ddos portscan; do
+        case "$m" in
+            loginmon) code="VAL-LOGINMON-" ;;
+            botguard) code="VAL-BOTGUARD-" ;;
+            *)        code="VAL-NONE-" ;;
+        esac
+        if [[ -z "$v" ]]; then
+            printf '%s|UNKNOWN|validator document unavailable|nftban health --json\n' "$m"; continue
+        fi
+        jq -r --arg m "$m" --arg code "$code" '
+            (.modules[$m] // null) as $x
+            | ([.findings[]? | select((.severity // "") | test("^(warn|error|critical)$"))
+                | select(((.code // "") | startswith($code))
+                         or (.code == "VAL-MODULE-001" and ((.message // "") | startswith($m + ":"))))
+                | (.message // "" | gsub("[|\n]"; " "))] | first // "") as $f
+            | if $x == null then "\($m)|UNKNOWN|module not in the validator document|nftban health --json"
+              elif $x.config == "disabled" then "\($m)|DISABLED|turned off in the configuration|-"
+              elif $x.config != "enabled" then "\($m)|UNKNOWN|config state \($x.config)|nftban health --json"
+              elif $x.structural == "missing" then "\($m)|FAILED|enabled but its kernel objects are missing|nftban health"
+              elif ($x.structural // "unknown") != "present" then "\($m)|UNKNOWN|kernel objects not established (\($x.structural // "not reported"))|nftban health --json"
+              elif $x.runtime == "stopped" then "\($m)|FAILED|enabled but the daemon is not running|systemctl start nftband"
+              elif ($x.effective // "") == "" then "\($m)|UNKNOWN|enforcement could not be read|nftban health"
+              elif $f != "" then "\($m)|DEGRADED|\($f)|nftban health"
+              else "\($m)|ACTIVE|\($x.effective)|-" end' <<<"$v" 2>/dev/null \
+            || printf '%s|UNKNOWN|validator document unreadable|nftban health --json\n' "$m"
+    done
+    if [[ -z "$v" ]]; then
+        printf 'geoban|UNKNOWN|validator document unavailable|nftban health --json\n'; return 0
+    fi
+    jq -r '
+        (.modules.blacklist.geoban.state // "") as $s
+        | ([.findings[]? | select((.severity // "") | test("^(warn|error|critical)$"))
+            | select((.code // "") | startswith("VAL-GEOBAN-")) | (.message // "" | gsub("[|\n]"; " "))] | first // "") as $f
+        | if $s == "" then "geoban|UNKNOWN|geoban state not reported|nftban health --json"
+          elif $s == "disabled" or $s == "idle" then "geoban|DISABLED|no country selected|-"
+          elif $f != "" then "geoban|DEGRADED|\($f)|nftban geoban list"
+          elif $s == "enforcing" or $s == "primed" then "geoban|ACTIVE|\($s)|-"
+          elif $s == "stale" or $s == "degraded" then "geoban|DEGRADED|country data \($s)|nftban geoban list"
+          else "geoban|UNKNOWN|geoban state \($s)|nftban health --json" end' <<<"$v" 2>/dev/null \
+        || printf 'geoban|UNKNOWN|validator document unreadable|nftban health --json\n'
+    return 0
+}
+
+# Args: VALIDATOR_JSON. Threat feeds: switch + per-feed refresh state from nftban-core,
+# kernel-side findings (VAL-FEEDS-*) from the validator.
+_status_verdict_feeds_line() {
+    local v="$1" core="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core" fj=""
+    command -v jq >/dev/null 2>&1 || { printf 'feeds|UNKNOWN|jq not available|nftban feeds status\n'; return 0; }
+    [[ -x "$core" ]] && fj=$("$core" feeds status --json 2>/dev/null) || fj=""
+    if [[ -z "$fj" ]] || ! jq -e . >/dev/null 2>&1 <<<"$fj"; then
+        printf 'feeds|UNKNOWN|feeds status could not be read|nftban feeds status\n'; return 0
+    fi
+    local kf=""
+    [[ -n "$v" ]] && kf=$(jq -r '[.findings[]? | select((.severity // "") | test("^(warn|error|critical)$"))
+        | select((.code // "") | startswith("VAL-FEEDS-")) | "\(.code)|\(.message // "" | gsub("[|\n]"; " "))"] | first // ""' <<<"$v" 2>/dev/null) || kf=""
+    jq -r --arg kf "$kf" '
+        ([.feeds[]? | select(.enabled == true)] | length) as $n
+        | ((.attention // []) | map((.text // "") | gsub("[|\n]"; " ")) | first // "") as $att
+        | if (.master | tostring) == "false" then "feeds|DISABLED|feeds switched off (NFTBAN_FEEDS_ENABLED)|-"
+          elif $n == 0 then "feeds|NOT CONFIGURED|feeds switched on but no feed selected|nftban feeds list"
+          elif ($kf | startswith("VAL-FEEDS-002")) then "feeds|UNKNOWN|\($kf | sub("^[^|]*[|]"; ""))|nftban feeds status"
+          elif ($kf | startswith("VAL-FEEDS-001")) then "feeds|FAILED|\($kf | sub("^[^|]*[|]"; ""))|nftban feeds status"
+          elif (.worst_state // "") == "fresh" and $att == "" then "feeds|ACTIVE|\($n) feed(s) fresh|-"
+          elif (.worst_state // "") == "fresh" then "feeds|DEGRADED|\($att)|nftban feeds status"
+          elif ((.worst_state // "") | test("^(stale|missing|expired)$")) then "feeds|DEGRADED|worst feed state \(.worst_state)\(if $att != "" then ": " + $att else "" end)|nftban feeds status"
+          else "feeds|UNKNOWN|feeds state \(.worst_state // "not reported")|nftban feeds status" end' <<<"$fj" 2>/dev/null \
+        || printf 'feeds|UNKNOWN|feeds status unreadable|nftban feeds status\n'
+    return 0
+}
+
+# BotScan has no Go four-axis entry yet; its verdict comes from the cheap facts reader that
+# `nftban health` renders (core/nftban_health_checks_modules.sh _nftban_health_botscan_facts:
+# enabled|mode|timer|health_state|last|bans|spool|handoff|stale). Read only.
+_status_verdict_botscan_line() {
+    local f="" en mode timer hs spool
+    if ! declare -F _nftban_health_botscan_facts >/dev/null 2>&1; then
+        # shellcheck source=/dev/null
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_health_checks_modules.sh" >/dev/null 2>&1 || true
+    fi
+    declare -F _nftban_health_botscan_facts >/dev/null 2>&1 && f=$(_nftban_health_botscan_facts 2>/dev/null) || f=""
+    if [[ -z "$f" ]]; then printf 'botscan|UNKNOWN|BotScan facts could not be read|nftban botscan status\n'; return 0; fi
+    IFS='|' read -r en mode timer hs _ _ spool _ <<<"$f"
+    local on=0
+    if declare -F nftban_bool_is_true >/dev/null 2>&1; then nftban_bool_is_true "$en" && on=1; else [[ "${en,,}" =~ ^(true|yes|1|on)$ ]] && on=1; fi
+    if (( on == 0 )); then
+        printf 'botscan|DISABLED|turned off in the configuration|-\n'; return 0
+    fi
+    case "$mode" in
+        invalid) printf 'botscan|FAILED|invalid BOTSCAN_ACTION_MODE: BotScan does not ban|nftban botscan status\n'; return 0 ;;
+        UNKNOWN) printf 'botscan|UNKNOWN|action mode could not be read|nftban botscan status\n'; return 0 ;;
+    esac
+    if [[ "$timer" != "active" ]]; then
+        printf 'botscan|FAILED|enabled but nftban-botscan.timer is not active|nftban timers\n'; return 0
+    fi
+    case "$hs" in
+        ERROR_*)    printf 'botscan|FAILED|last scan failed (%s)|nftban botscan status\n' "$hs" ;;
+        DEGRADED_*) printf 'botscan|DEGRADED|some log sources were not scanned (%s)|nftban botscan status\n' "$hs" ;;
+        OK_*)
+            if [[ "$spool" == *BACKPRESSURED* ]]; then
+                printf 'botscan|DEGRADED|collector spool backpressured|nftban botscan status\n'
+            else
+                printf 'botscan|ACTIVE|%s|-\n' "$hs"
+            fi ;;
+        DISABLED_BY_CONFIG) printf 'botscan|UNKNOWN|enabled now, last scan recorded it disabled|nftban botscan status\n' ;;
+        *)          printf 'botscan|UNKNOWN|scan state %s|nftban botscan status\n' "${hs:-not recorded}" ;;
+    esac
+    return 0
+}
+
+# Aggregate (proposal, 17_FIRST_DAY_UX): FAILED > UNKNOWN > DEGRADED > NOT CONFIGURED > ACTIVE;
+# DISABLED and NOT APPLICABLE never lower it. Reads "module|STATE|..." lines on stdin.
+_status_verdict_aggregate() {
+    local s best="" rank=0 r
+    while IFS='|' read -r _ s _; do
+        case "$s" in
+            FAILED) r=5 ;; UNKNOWN) r=4 ;; DEGRADED) r=3 ;; "NOT CONFIGURED") r=2 ;; ACTIVE) r=1 ;; *) r=0 ;;
+        esac
+        (( r > rank )) && { rank=$r; best="$s"; }
+    done
+    [[ -n "$best" ]] || best="DISABLED"
+    printf '%s' "$best"
+}
+
 output_json() {
     # Output JSON format
 
@@ -2666,6 +2911,24 @@ output_json() {
     local json_base_state="${json_state_raw%%:*}"
     local json_reason="${json_state_raw#*:}"
     [[ "$json_reason" == "$json_base_state" ]] && json_reason=""
+
+    # v1.241 UX-5: seven-state module verdicts (additive; every existing field is unchanged).
+    local _json_verdicts _json_verdict
+    _json_verdicts="$(_status_verdict_validator_lines "${_NFTBAN_VALIDATOR_CACHE:-}"; _status_verdict_feeds_line "${_NFTBAN_VALIDATOR_CACHE:-}"; _status_verdict_botscan_line)"
+    _json_verdict=$(_status_verdict_aggregate <<<"$_json_verdicts")
+    # Prints the JSON members for one module: "verdict", "verdict_reason", "next".
+    _json_verdict_members() {
+        local _l _s _r _n
+        _l=$(grep -m1 "^$1|" <<<"$_json_verdicts" || true)
+        IFS='|' read -r _ _s _r _n <<<"${_l:-$1|UNKNOWN|no verdict computed|nftban health --json}"
+        printf '"verdict": "%s", "verdict_reason": "%s", "next": %s' "$(json_escape "$_s")" "$(json_escape "$_r")" \
+            "$([[ "$_n" == "-" || -z "$_n" ]] && echo null || printf '"%s"' "$(json_escape "$_n")")"
+    }
+    # The BotGuard row is extracted and executed on its own by
+    # botguard_count_truth_v1231_test.sh (S5): it must stay valid JSON even when
+    # this helper is absent, so its members are precomputed and joined with ${:+}.
+    local _json_bg_verdict
+    _json_bg_verdict="$(_json_verdict_members botguard)"
 
     # v1.66.0: Config divergence detection
     local _json_divergence
@@ -2684,6 +2947,10 @@ output_json() {
     echo "{"
     echo "  \"version\": \"${NFTBAN_VERSION:-unknown}\","
     echo "  \"status\": \"$json_base_state\","
+    # v1.241 UX-5: the worst protection-module state (seven-state vocabulary). The host-level
+    # "status" above keeps its own meaning; this one never raises or lowers it.
+    echo "  \"verdict\": \"$(json_escape "$_json_verdict")\","
+    echo "  \"verdict_scope\": \"protection modules: loginmon, botguard, ddos, portscan, botscan, geoban, feeds (worst state; DISABLED does not lower it)\","
     # v1.86 B86-3: "state" backward-compat key removed (was scheduled for v1.83)
     if [[ -n "$json_reason" ]]; then
         echo "  \"degraded_reason\": \"$json_reason\","
@@ -3064,7 +3331,7 @@ output_json() {
     # LOGIN_ENABLED = enabled). The old test was a loginmon.pid file that nothing writes.
     local loginmon_enabled=false
     _status_loginmon_config_enabled && loginmon_enabled=true
-    echo "    \"login_monitor\": {\"enabled\": $loginmon_enabled},"
+    echo "    \"login_monitor\": {\"enabled\": $loginmon_enabled, $(_json_verdict_members loginmon)},"
 
     # GeoIP (database) - use nftban-core for accurate detection
     local geoip_installed=false
@@ -3088,7 +3355,7 @@ output_json() {
     geoban_countries=${geoban_countries//[^0-9]/}
     geoban_countries=${geoban_countries:-0}
     [[ "$geoban_countries" =~ ^[0-9]+$ ]] && [[ "$geoban_countries" -gt 0 ]] && geoban_enabled=true
-    echo "    \"geoban\": {\"enabled\": $geoban_enabled, \"blocked_countries\": $geoban_countries},"
+    echo "    \"geoban\": {\"enabled\": $geoban_enabled, \"blocked_countries\": $geoban_countries, $(_json_verdict_members geoban)},"
 
     # Bot Guard
     local json_botguard_enabled=false
@@ -3136,7 +3403,11 @@ output_json() {
             fi
         fi
     fi
-    echo "    \"botguard\": {\"enabled\": $json_botguard_enabled, \"ipv4_suspects\": $(nftban_count_json "$json_bg_v4"), \"ipv6_suspects\": $(nftban_count_json "$json_bg_v6")},"
+    echo "    \"botguard\": {\"enabled\": $json_botguard_enabled, \"ipv4_suspects\": $(nftban_count_json "$json_bg_v4"), \"ipv6_suspects\": $(nftban_count_json "$json_bg_v6")${_json_bg_verdict:+, $_json_bg_verdict}},"
+    # v1.241 UX-5: DDoS, PortScan and BotScan had no object here; verdict members only (additive).
+    echo "    \"ddos\": {$(_json_verdict_members ddos)},"
+    echo "    \"portscan\": {$(_json_verdict_members portscan)},"
+    echo "    \"botscan\": {$(_json_verdict_members botscan)},"
 
     # Tunnel Suspicion
     local json_tunnel_enabled=false
@@ -3174,7 +3445,7 @@ output_json() {
         feeds_count=$(find "${NFTBAN_DATA_DIR}/feeds" -name "*.txt" -type f 2>/dev/null | wc -l || true)
     fi
     feeds_count="${feeds_count:-0}"
-    echo "    \"feeds\": {\"count\": $feeds_count}"
+    echo "    \"feeds\": {\"count\": $feeds_count, $(_json_verdict_members feeds)}"
     echo "  },"
 
     # Timers

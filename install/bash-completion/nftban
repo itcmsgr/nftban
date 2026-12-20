@@ -24,7 +24,7 @@ _nftban() {
     # v1.228.1: 'service' (singular) is a legacy alias for 'services' (cli/sbin/nftban
     # dispatch); listed here and marked `aliases: ["service"]` in commands.registry.yml.
     # Both surfaces are required together — check-cli-surface-parity.sh fails a half-fix.
-    local commands="status health validate config sync version help enable disable restart firewall firewall-logs logs ban unban protect unprotect cleanup list check search blacklist whitelist whitelist-system profile panel permissions polkit ddos portscan botscan botguard login feeds trust country cloudflare geoban geoip metrics stats report queue fhs module services service timers mail rbl debug smoke selftest emulate setup menu nftables port system test wizard watchdog flush update support suricata pro connector modes snapshot zabbix preflight export tunnel benchmark rollback scale"
+    local commands="status health validate config sync version help enable disable restart firewall firewall-logs logs ban unban protect unprotect cleanup list check search forensic blacklist whitelist whitelist-system profile panel permissions polkit ddos portscan botscan botguard login feeds trust country cloudflare geoban geoip metrics stats report queue fhs module services service timers mail rbl debug smoke selftest emulate setup menu nftables port system test wizard watchdog flush update support suricata pro connector modes snapshot zabbix preflight export tunnel benchmark rollback scale"
 
     # ==========================================================================
     # SUBCOMMANDS FOR EACH MAIN COMMAND
@@ -45,6 +45,7 @@ _nftban() {
     local list_cmds="banned whitelist all --json help"
     local check_cmds="--json help"
     local search_cmds="--json help"
+    local forensic_cmds="status ip --since --until --long-window --json help"
     local blacklist_cmds="add remove list show files count flush --json help"
     local whitelist_cmds="add remove list show --json help"
     local whitelist_system_cmds="--dry-run --json help"
@@ -186,6 +187,9 @@ _nftban() {
                     ;;
                 search)
                     COMPREPLY=($(compgen -W "${search_cmds}" -- "${cur}"))
+                    ;;
+                forensic)
+                    COMPREPLY=($(compgen -W "${forensic_cmds}" -- "${cur}"))
                     ;;
                 blacklist)
                     COMPREPLY=($(compgen -W "${blacklist_cmds}" -- "${cur}"))

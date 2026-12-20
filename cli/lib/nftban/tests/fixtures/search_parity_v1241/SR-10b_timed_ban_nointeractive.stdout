@@ -1,0 +1,23 @@
+
+
+═══════════════════════════════════════════════════════════════
+  IP Search Results: 203.0.113.30
+═══════════════════════════════════════════════════════════════
+
+✗ STATUS: BANNED
+
+Found in nftables sets:
+───────────────────────────────────────────────────────────────
+  ✓ BLACKLISTED in nftban (hash set — manual/auto-detect)
+    → Type: Temporary ban (timeout 1h)
+    → Banned:  2026-12-13 09:30:00 UTC (source: login)
+    → Expires: 2026-12-13 10:30:00 UTC (in 30m)
+
+
+BotGuard decision-cache — CACHE ONLY — not currently enforced (not durable nft/kernel state; it never changes the kernel-set status above):
+───────────────────────────────────────────────────────────────
+  BotGuard temporary cache: unavailable
+  (cache failure does NOT imply this IP is safe or not banned;
+   durable nft/kernel state is the source of truth)
+
+═══════════════════════════════════════════════════════════════

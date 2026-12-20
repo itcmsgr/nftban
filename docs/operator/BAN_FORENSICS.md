@@ -110,6 +110,25 @@ jq .activity.total_bans /var/cache/nftban/metrics/stats.json
 
 See [Metrics truth](METRICS_TRUTH.md) for what the metrics layer does and does not guarantee.
 
+## 7. Evidence report for one address (`nftban forensic ip`)
+
+As of v1.241, `nftban forensic ip <IP>` collects the records above into one read-only report for a
+time window (default 24 h, at most 7 d, or 30 d with `--long-window`). `nftban forensic status`
+lists the sources and whether the current identity can read them. The command changes no firewall
+state, writes no files and takes no locks.
+
+Each source is reported with an evidence state: PRESENT, ABSENT, SUPPRESSION_POSSIBLE, UNAVAILABLE,
+NOT_COLLECTED or INDETERMINATE. ABSENT means no recorded event in a demonstrably covered window;
+it does not mean no activity, no threat or no exemption.
+
+BotScan, PortScan (classic) and the DDoS ladder do not record exempt sources. `nftban forensic ip`
+reports this as SUPPRESSION_POSSIBLE. Raw HTTP log analysis is not part of this version
+(NOT_COLLECTED, phase F2); the investigation of an exempt source is therefore incomplete.
+
+The predicted enforcement line is a prediction of the current policy (emulate), not evidence of
+the past. Exit code 0 means the command ran; read the report for the evidence (3 = partial,
+4 = window refused, 1 = usage error, 2 = failed).
+
 ## Failure modes and caveats
 
 - **The log is history; the kernel is state.** An entry in `bans.log` records that an event happened,
@@ -122,6 +141,7 @@ See [Metrics truth](METRICS_TRUTH.md) for what the metrics layer does and does n
 
 - Ban log writer and format: `internal/banlog/banlog.go`; shell mirror `core/nftban_login_alert.sh`
 - Query commands: `cli/lib/nftban/cli/cmd_search.sh`, `cmd_list.sh`, `cmd_blacklist.sh`, `cmd_status.sh`
+- Evidence report: `cli/lib/nftban/cli/cmd_forensic.sh`, `core/nftban_forensic.sh`
 - Set definitions: `install/nftables/nftables.conf.tpl`
 - Stats cache: `cli/lib/nftban/core/nftban_stats.sh`, `nftban_stats_collect.sh`
 - Related: [Emergency recovery](EMERGENCY_RECOVERY_AND_ROLLBACK.md), [Metrics truth](METRICS_TRUTH.md)

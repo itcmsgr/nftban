@@ -1,0 +1,32 @@
+
+
+═══════════════════════════════════════════════════════════════
+  IP Search Results: 203.0.113.31
+═══════════════════════════════════════════════════════════════
+
+✗ STATUS: BANNED
+
+Found in nftables sets:
+───────────────────────────────────────────────────────────────
+  ✓ BLACKLISTED in nftban (hash set — manual/auto-detect)
+    → Type: Permanent ban
+    → Banned:  2026-12-01 08:00:00 UTC (source: manual)
+    → Expires: never (permanent)
+
+
+BotGuard decision-cache — CACHE ONLY — not currently enforced (not durable nft/kernel state; it never changes the kernel-set status above):
+───────────────────────────────────────────────────────────────
+  BotGuard temporary cache: unavailable
+  (cache failure does NOT imply this IP is safe or not banned;
+   durable nft/kernel state is the source of truth)
+
+═══════════════════════════════════════════════════════════════
+
+💡 Quick Actions:
+───────────────────────────────────────────────────────────────
+  Remove ban:
+    nftban unban 203.0.113.31
+
+  Move to whitelist (permanent protection):
+    nftban whitelist add 203.0.113.31
+
