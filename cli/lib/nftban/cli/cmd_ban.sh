@@ -470,8 +470,8 @@ Notes:
 
 Exit Codes:
   0   Ban applied (or queued via --async)
-  1   General error (invalid IP, IPC failure, write failure)
-  2   IP is whitelisted; ban refused
+  1   General error (invalid IP, IPC failure, write failure), or the IP is
+      whitelisted (ban refused)
   3   File path missing or unreadable (with --file)
 
 See also:
