@@ -648,6 +648,7 @@ nftban_complete() {
                 echo "help"
                 ;;
             logs)
+                echo "status"
                 echo "retention"
                 echo "help"
                 ;;
@@ -1053,13 +1054,13 @@ EOF
 }
 
 # v1.238: is <topic> a command `nftban help <topic>` can open? The canonical list above
-# (every dispatchable top-level token) plus the two aliases it omits. Excluded: help and
+# (every dispatchable top-level token) plus the aliases it omits. Excluded: help and
 # hello (no per-command help) and analytics (nftban-core passthrough with no help guard).
 _nftban_help_topic_known() {
     local t="$1"
     case "$t" in
         ""|help|hello|analytics) return 1 ;;
-        service|support-bundle) return 0 ;;
+        service|support-bundle|log) return 0 ;;
     esac
     grep -qxF -- "$t" <<< "$(_nftban_canonical_commands)"
 }
@@ -1559,6 +1560,21 @@ main() {
                 return $?
             else
                 echo "ERROR: cmd_emulate.sh not found" >&2
+                exit 1
+            fi
+            ;;
+
+        log)
+            # v1.241 (UX-LOGS-COMMAND-ONLY-RETENTION-NO-STATUS-NO-BANNER): 'log' (singular) →
+            # 'logs'; `nftban log status` was "Unknown command 'log'" with a did-you-mean hint.
+            if [[ -f "${NFTBAN_LIB_DIR}/cli/cmd_logs.sh" ]]; then
+                # shellcheck source=/dev/null
+                source "${NFTBAN_LIB_DIR}/cli/cmd_logs.sh"
+                shift
+                _nftban_dispatch_module logs "$@"
+                return $?
+            else
+                echo "ERROR: cmd_logs.sh not found" >&2
                 exit 1
             fi
             ;;

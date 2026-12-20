@@ -1576,6 +1576,7 @@ geoban:
 
 logs:
   category: infrastructure
+  aliases: ["log"]
   description: "NFTBan log files (status, default) and the log-retention policy; read-only"
   risk: core
   audience: [cli, auditor]
