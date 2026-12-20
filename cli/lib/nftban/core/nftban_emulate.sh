@@ -419,7 +419,7 @@ _nftban_emulate_scope() {
         echo "unknown|the internal-interface classification (fwd_antispoof_ifaces) could not be read"
         return 0
     fi
-    dev=$(ip -o route get "$2" 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); exit}}')
+    dev=$(ip -o route get "$2" 2>/dev/null | awk '!d {for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); d = 1; break}}')
     if [[ -z "$dev" ]]; then
         echo "unknown|the route to $2 could not be read"
     elif [[ ", $ifs, " == *", $dev, "* ]]; then

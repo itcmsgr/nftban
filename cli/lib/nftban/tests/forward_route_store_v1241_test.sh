@@ -429,7 +429,7 @@ out=$(lib "$REPO" "$e" '_nftban_fwd_default_route_internal; echo "rc=$?"')
     && ok "WR4 (b) a pre-existing row on the default-route interface is reported (WARNING naming wan9)" || no "WR4 (b) warning" "${out:0:300}"
 out=$(lib "$REPO" "$e" 'nftban_forward_status' 2>&1)
 [[ "$out" == *"Ban scope"* && "$out" == *"default-route interface wan9 is classified internal"* ]] \
-    && ok "WR5 (b) forward status prints the warning under 'Ban scope'" || no "WR5 (b) status warning" "$(grep -n -A2 'Ban scope' <<<"$out" | head -3)"
+    && ok "WR5 (b) forward status prints the warning under 'Ban scope'" || no "WR5 (b) status warning" "$(grep -n -A2 'Ban scope' <<<"$out" | sed -n 1,3p)"
 hout=$(env -i PATH="$SB/bin:/usr/bin:/bin" HOME="$SB" LANG=C NFTBAN_CONFIG_DIR="$e" NFTBAN_LIB_DIR="$REPO/cli/lib/nftban" \
     bash -c 'declare -A NFTBAN_HEALTH_RESULTS NFTBAN_HEALTH_ISSUES; NFTBAN_HEALTH_WARNINGS=(); HEALTH_OK=0 HEALTH_WARNING=1 HEALTH_UNKNOWN=6
              source "$NFTBAN_LIB_DIR/lib/nftban_forward.sh"; source "$NFTBAN_LIB_DIR/core/nftban_health_checks_security.sh" >/dev/null 2>&1
@@ -450,7 +450,7 @@ rc=0; cli "$REPO" "$e" allow route --family 4 --in any --out wan9 --proto tcp --
 out=$(lib "$REPO" "$e" '_nftban_fwd_default_route_internal; echo "rc=$?"')
 [[ "$out" == *"UNKNOWN (the default route could not be read"* && "$out" == *"rc=2"* ]] && ok "WR9 (c) the reader says UNKNOWN (rc 2), never 'no warning'" || no "WR9 (c) reader" "${out:0:200}"
 out=$(lib "$REPO" "$e" 'nftban_forward_status' 2>&1)
-[[ "$out" == *"Ban scope"* && "$out" == *"UNKNOWN (the default route could not be read"* ]] && ok "WR10 (c) forward status shows UNKNOWN under 'Ban scope'" || no "WR10 (c) status UNKNOWN" "$(grep -n -A2 'Ban scope' <<<"$out" | head -3)"
+[[ "$out" == *"Ban scope"* && "$out" == *"UNKNOWN (the default route could not be read"* ]] && ok "WR10 (c) forward status shows UNKNOWN under 'Ban scope'" || no "WR10 (c) status UNKNOWN" "$(grep -n -A2 'Ban scope' <<<"$out" | sed -n 1,3p)"
 hout=$(env -i PATH="$SB/bin:/usr/bin:/bin" HOME="$SB" LANG=C NFTBAN_CONFIG_DIR="$e" NFTBAN_LIB_DIR="$REPO/cli/lib/nftban" \
     bash -c 'declare -A NFTBAN_HEALTH_RESULTS NFTBAN_HEALTH_ISSUES; NFTBAN_HEALTH_WARNINGS=(); HEALTH_OK=0 HEALTH_WARNING=1 HEALTH_UNKNOWN=6
              source "$NFTBAN_LIB_DIR/lib/nftban_forward.sh"; source "$NFTBAN_LIB_DIR/core/nftban_health_checks_security.sh" >/dev/null 2>&1

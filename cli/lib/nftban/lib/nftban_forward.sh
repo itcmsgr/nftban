@@ -1376,9 +1376,9 @@ _nftban_fwd_target_subnet() {
     a="${a#[}"; a="${a%]}"
     [[ "$a" == *:* ]] && fam=-6
     [[ "$1" == \[* ]] && { a="${1#[}"; a="${a%%]*}"; fam=-6; }
-    dev=$(ip "$fam" -o route get "$a" 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i+1); exit}}') || dev=""
+    dev=$(ip "$fam" -o route get "$a" 2>/dev/null | awk '!d {for (i = 1; i < NF; i++) if ($i == "dev") {print $(i+1); d = 1; break}}') || dev=""
     [[ -n "$dev" ]] || return 0
-    net=$(ip "$fam" -o route show dev "$dev" proto kernel 2>/dev/null | awk '$1 !~ /^fe80/ {print $1; exit}') || net=""
+    net=$(ip "$fam" -o route show dev "$dev" proto kernel 2>/dev/null | awk '!n && $1 !~ /^fe80/ {print $1; n = 1}') || net=""
     [[ -n "$net" ]] && printf '%s %s' "$dev" "$net"
     return 0
 }
