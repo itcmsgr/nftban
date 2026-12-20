@@ -99,8 +99,9 @@ func loadFHSPaths(t *testing.T) map[string]bool {
 }
 
 // TestRequiredDirsYamlParity asserts every RequiredDirs path is either:
-//  (a) declared in build/fhs-spec.yaml (via the JSON mirror), or
-//  (b) explicitly exempted in requiredDirsYamlExemptions with rationale.
+//
+//	(a) declared in build/fhs-spec.yaml (via the JSON mirror), or
+//	(b) explicitly exempted in requiredDirsYamlExemptions with rationale.
 //
 // On failure, the error message lists the missing paths and tells the
 // reader how to remediate (add to yaml or add to exemption map).
