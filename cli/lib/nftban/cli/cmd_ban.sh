@@ -456,7 +456,9 @@ Examples:
   nftban ban 2001:db8::1
 
 Notes:
-  - Whitelisted IPs cannot be banned
+  - A whitelisted IP is refused: the ban paths skip exempt entries. Host input:
+    NFTBan accepts a whitelisted source before any ban, rate limit or port rule.
+    Forwarded traffic: exempt from bans only; forward port/route rows still apply
   - Bans do not apply to traffic entering from internal (container/route)
     interfaces, and an address on one is refused; use a forward route drop row
   - Without --timeout, ban is permanent until manually removed
