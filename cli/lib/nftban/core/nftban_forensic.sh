@@ -115,10 +115,10 @@ _forensic_open_stream() {
     case "$op:$p" in
         all:*.gz) timeout "$tl" gzip -dc -- "$p" ;;
         all:*)    timeout "$tl" cat -- "$p" ;;
-        range:*)  timeout "$tl" tail -c "+$((off + 1))" -- "$p" | head -c "$cnt"
-                  local -a ps=("${PIPESTATUS[@]}")
-                  (( ps[0] == 141 )) && return 0      # tail stopped by head at the count: not an error
-                  return "${ps[0]}" ;;
+        # One process, no pipe: `tail | head -c` relied on SIGPIPE to stop tail. Where SIGPIPE is
+        # ignored (systemd services by default, CI runners) tail failed with EPIPE (rc 1) and a
+        # complete budgeted read was reported as a Read failure.
+        range:*)  timeout "$tl" dd if="$p" iflag=skip_bytes,count_bytes skip="$off" count="$cnt" bs=65536 status=none ;;
     esac
 }
 

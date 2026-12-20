@@ -405,6 +405,15 @@ ALL_OUTS+=("$SB/rt")
 chk "RL-09 human Reason line names bans.log and the budget" grep -qE '^Reason\.+ Resource limit reached \(read budget 2 MiB total; bans.log stopped at its share ' "$SB/rt.out"
 chk "RL-09 human bans.log row 'PARTIAL (resource limit: share)'" grep -qE '^  bans.log \+ rotated +PRESENT +PARTIAL \(resource limit: share\)' "$SB/rt.out"
 
+# --- RL-09p: the same budgeted read with SIGPIPE ignored (systemd services, CI runners) ----------
+# The range read was `tail | head -c`; with SIGPIPE ignored tail exited 1 (EPIPE) and a complete
+# budgeted read was reported as "Read failure" on top of "Resource limit reached".
+mk_base budgetp
+awk -v a=$((S + 10)) -v ip="$OTHER" 'BEGIN { for (i = 0; i < 60000; i++) { t = a + i; printf "%s|login|%s|ZZ|BANNED|ssh_invalid_user|%016d|900|temp\n", strftime("%Y-%m-%d|%H:%M:%S", t, 1), ip, i } }' > "$SB/log/bans.log"
+printf '%s|login|%s|ZZ|BANNED|ssh_root_attempt|b9|900|temp\n' "$(bl $((U - 60)))" "$SUBJ" >> "$SB/log/bans.log"
+( trap '' PIPE; MAXB=2097152 run "$SB/r" ip "$SUBJ" --until "$UISO" --json )
+chk "RL-09p SIGPIPE ignored: rc 3, only 'Resource limit reached', bans.log PRESENT, no read failure" bash -c "[[ \$(cat $SB/r.rc) == 3 ]] && jq -e '.execution_reason==\"Resource limit reached\" and (.sources[]|select(.id==\"banlog\")|.evidence_presence==\"PRESENT\")' $SB/r.out >/dev/null"
+
 # --- P2: EACCES through the stub reader ------------------------------------------------------
 mk_base p2
 rm -f "$SB/log/bans.log.1"
