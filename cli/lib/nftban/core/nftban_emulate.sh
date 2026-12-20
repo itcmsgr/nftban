@@ -426,13 +426,30 @@ nftban_emulate_packet() {
     #
     # Fallback: If nftban-core emulate is not available, use legacy Bash implementation below.
     # =============================================================================
-    if command -v nftban-core >/dev/null 2>&1; then
-        # Check if emulate command exists
-        if nftban-core help 2>/dev/null | grep -q "emulate"; then
-            # Use Go implementation (fast)
-            nftban-core emulate "$ip" "$proto" "$port" "$direction" 2>/dev/null && return 0
-            # Fall through to Bash on error
+    # v1.241 (BUG-EMULATE-ALWAYS-SLOW-BASH-FALLBACK): nftban-core lives in ${NFTBAN_LIB_DIR}/bin,
+    # not on PATH, so the bare `command -v nftban-core` never found it and every run used the
+    # Bash path. Same binary path as the other nftban-core callers. The Go result is used as is;
+    # Bash runs only when the binary is missing or does not know `emulate`, and says so.
+    local _emu_core="${NFTBAN_CORE_BIN:-${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core}"
+    local _emu_out _emu_err _emu_rc=0
+    if [[ -f "$_emu_core" && -x "$_emu_core" ]]; then
+        _emu_err="$(mktemp)" || _emu_err=/dev/null
+        _emu_out="$("$_emu_core" emulate "$ip" "$proto" "$port" "$direction" 2>"$_emu_err")" || _emu_rc=$?
+        if [[ $_emu_rc -eq 0 ]]; then
+            [[ "$_emu_err" != /dev/null ]] && rm -f -- "$_emu_err"
+            printf '%s\n' "$_emu_out"
+            return 0
         fi
+        if ! grep -qF "Unknown command: emulate" "$_emu_err" 2>/dev/null; then
+            # A real engine error (bad input, unreadable ruleset): report it, no second engine.
+            cat -- "$_emu_err" >&2
+            [[ "$_emu_err" != /dev/null ]] && rm -f -- "$_emu_err"
+            return "$_emu_rc"
+        fi
+        [[ "$_emu_err" != /dev/null ]] && rm -f -- "$_emu_err"
+        echo "NOTE: $_emu_core does not provide 'emulate'; using the slower shell emulation." >&2
+    else
+        echo "NOTE: nftban-core not found at $_emu_core; using the slower shell emulation." >&2
     fi
 
     # =============================================================================
