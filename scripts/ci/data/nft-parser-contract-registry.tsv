@@ -125,6 +125,9 @@ cli/lib/nftban/core/nftban_emulate.sh	if ! out=$(nft -j list set "$1" nftban fwd
 # C (10 operator status, KNOWN_GAP_FAILS_ZERO), D (7 display only, pinned, no row). False positive:
 # cli/lib/nftban/cli/cmd_benchmark.sh:274 is help text ("nft  nftables operation timing (list, ...)"),
 # not an nft read; it is counted in the pin only, no row.
+# v1.241 row 1226 (UX-L2): cmd_benchmark.sh also counts the jq message string
+# "NOT MEASURED (nft -j list sets did not succeed)" in _BENCH_JQ_SETS_SUMMARY: text, not a
+# read; pin 3 -> 4, no row. The real read (nft -j list sets) is unchanged.
 cli/lib/nftban/cli/cmd_firewall.sh	nft list set $family nftban "$set_name" 2>/dev/null | cat > "$snapshot_dir/sets/${set_name}.nft" || {	HEALTH_VERDICT	UNKNOWN_REQUIRED	-	-	-	-	row 1289 A1 FIXED: failed dump -> typed probe; not positively ABSENT -> .unread -> L2c before-count UNKNOWN, CRITICAL recorded
 cli/lib/nftban/core/nftban_ddos.sh	if out=$(nft list table "$fam" nftban 2>/dev/null); then	AUTHORITY_VERDICT	UNKNOWN_REQUIRED	-	-	-	-	row 1289 A2 FIXED: failed read -> typed probe; not positively ABSENT -> "? unread" -> purge VERIFY rc 1
 cli/lib/nftban/core/nftban_portscan.sh	if out=$(nft list table "$fam" nftban 2>/dev/null); then	AUTHORITY_VERDICT	UNKNOWN_REQUIRED	-	-	-	-	row 1289 A3 FIXED: failed read -> typed probe; not positively ABSENT -> "? unread" -> purge VERIFY rc 1

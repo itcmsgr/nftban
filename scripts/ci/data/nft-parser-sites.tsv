@@ -7,7 +7,7 @@
 # direction, which is what makes "new parser with unspecified failure policy"
 # impossible to merge (owner ruling 2026-08-08: NEW_FAILURE_TO_ZERO = FORBIDDEN).
 cli/lib/nftban/cli/cmd_ban.sh	3
-cli/lib/nftban/cli/cmd_benchmark.sh	3
+cli/lib/nftban/cli/cmd_benchmark.sh	4
 cli/lib/nftban/cli/cmd_blacklist.sh	4
 cli/lib/nftban/cli/cmd_botguard.sh	8
 cli/lib/nftban/cli/cmd_ddos.sh	1
