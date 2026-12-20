@@ -1480,7 +1480,8 @@ _cmd_update_repair() {
         fi
 
         # Run dpkg configure to finalize any pending configurations
-        if dpkg --configure -a 2>&1 | while read -r line; do echo "    $line"; done; then
+        # (v1.241: confdef+confold — an edited conffile is kept, no prompt)
+        if dpkg --force-confdef --force-confold --configure -a 2>&1 | while read -r line; do echo "    $line"; done; then
             _update_log OK "dpkg configure completed"
         else
             _update_log WARN "dpkg configure had issues"
@@ -1542,7 +1543,7 @@ _cmd_update_repair() {
                     _update_log OK "Backup restored: $backup_name"
                     # Final dpkg configure after restore
                     if command -v dpkg &>/dev/null; then
-                        dpkg --configure -a 2>&1 | while read -r line; do echo "    $line"; done || true
+                        dpkg --force-confdef --force-confold --configure -a 2>&1 | while read -r line; do echo "    $line"; done || true
                     fi
                     repair_status=0
                 else

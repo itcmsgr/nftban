@@ -165,7 +165,7 @@ _do_rollback() {
             pkg_status=$(dpkg -l nftban 2>/dev/null | tail -1 | awk '{print $1}') || true
             if [[ -n "$pkg_status" ]] && [[ "$pkg_status" != "ii" ]]; then
                 _update_log INFO "Repairing dpkg package database after rollback..."
-                dpkg --configure -a 2>&1 | while read -r line; do echo "    $line"; done || true
+                dpkg --force-confdef --force-confold --configure -a 2>&1 | while read -r line; do echo "    $line"; done || true
             fi
         fi
 

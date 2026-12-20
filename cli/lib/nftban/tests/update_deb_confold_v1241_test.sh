@@ -9,11 +9,11 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-20"
-# meta:description="BUG-UPDATE-DEB-FORCE-CONFNEW-REPLACES-OPERATOR-EDITED-CONFFILES (owner 2026-12-20: keep the user's file). Measured on Debian 13 (v1.240.0 -> repack with two changed conffiles): --force-confnew replaced an operator-edited conffile; --force-confdef --force-confold kept it, upgraded the unedited one, never prompted and ended ii. Static and hermetic: every apt-get install of the downloaded package in cli/lib/nftban/cli/cmd_update_methods.sh carries both --force-confdef and --force-confold, none carries --force-confnew, and there are exactly three such lines (force, normal, retry after the dependency fix); S1b: every apt-get install line in the file, including `apt-get --fix-broken install`, carries both (no line without confold); the conffile-ack header no longer says nftban update uses --force-confnew. Reads repo files only: no apt, no dpkg, no root."
+# meta:description="BUG-UPDATE-DEB-FORCE-CONFNEW-REPLACES-OPERATOR-EDITED-CONFFILES (owner 2026-12-20: keep the user's file). Measured on Debian 13 (v1.240.0 -> repack with two changed conffiles): --force-confnew replaced an operator-edited conffile; --force-confdef --force-confold kept it, upgraded the unedited one, never prompted and ended ii. Static and hermetic: every apt-get install of the downloaded package in cli/lib/nftban/cli/cmd_update_methods.sh carries both --force-confdef and --force-confold, none carries --force-confnew, and there are exactly three such lines (force, normal, retry after the dependency fix); S1b: every apt-get install line in the file, including `apt-get --fix-broken install`, carries both (no line without confold); S1c: the same holds for every executable `apt-get install` and `dpkg --configure` line in cli/lib/nftban/cli/cmd_update*.sh (cmd_update.sh, cmd_update_helpers.sh, cmd_update_backup.sh included); the conffile-ack header no longer says nftban update uses --force-confnew. Reads repo files only: no apt, no dpkg, no root."
 # meta:input="cli/lib/nftban/cli/cmd_update_methods.sh,scripts/ci/data/conffile-ack.txt"
 # meta:output="Pass/fail assertions; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,grep"
-# meta:inventory.files="cli/lib/nftban/cli/cmd_update_methods.sh,scripts/ci/data/conffile-ack.txt"
+# meta:inventory.files="cli/lib/nftban/cli/cmd_update_methods.sh,cli/lib/nftban/cli/cmd_update.sh,cli/lib/nftban/cli/cmd_update_helpers.sh,cli/lib/nftban/cli/cmd_update_backup.sh,scripts/ci/data/conffile-ack.txt"
 # meta:inventory.binaries="bash,grep"
 # meta:inventory.env_vars="UDC_SUBJECT_ROOT"
 # meta:inventory.config_files=""
@@ -71,6 +71,28 @@ while IFS= read -r line; do
 done < "$F"
 [[ $m -ge 4 ]] && ok "found $m apt-get install lines (3 package + --fix-broken)" || no "apt-get install lines" "found $m, want >= 4"
 [[ $mgood -eq $m && $m -gt 0 ]] && ok "no apt-get install line without --force-confdef --force-confold" || no "apt-get install line without confold" "$mbad"
+
+echo "=== S1c: every executable apt-get install / dpkg --configure in cli/cmd_update*.sh carries confdef+confold ==="
+k=0; kgood=0; kbad=""
+for uf in "$SUBJ"/cli/lib/nftban/cli/cmd_update*.sh; do
+  [[ -r "$uf" ]] || continue
+  while IFS= read -r line; do
+    t="${line#"${line%%[![:space:]]*}"}"
+    [[ "$t" == \#* ]] && continue
+    # executable position only: line start, after `if`/`then`/`(`/`$(`/`;`/`&&`/`||` — never inside a quoted message
+    if [[ "$t" =~ (^|if[[:space:]]+|then[[:space:]]+|\$\(|[\;\&\|][[:space:]]*)apt-get[[:space:]]([^|\;\"]*[[:space:]])?install([[:space:]]|$) ]] \
+       || [[ "$t" =~ (^|if[[:space:]]+|then[[:space:]]+|\$\(|[\;\&\|][[:space:]]*)dpkg[[:space:]]([^|\;\"]*[[:space:]])?--configure([[:space:]]|$) ]]; then
+      k=$((k+1))
+      if [[ "$t" == *'--force-confdef'* && "$t" == *'--force-confold'* && "$t" != *'--force-confnew'* ]]; then
+        kgood=$((kgood+1))
+      else
+        kbad="${kbad}${uf##*/}: ${t} | "
+      fi
+    fi
+  done < "$uf"
+done
+[[ $k -ge 8 ]] && ok "found $k executable apt-get install / dpkg --configure lines (4 apt-get + 4 dpkg)" || no "apt-get/dpkg lines" "found $k, want >= 8"
+[[ $kgood -eq $k && $k -gt 0 ]] && ok "none without --force-confdef --force-confold" || no "line without confold" "$kbad"
 
 echo "=== S2: no --force-confnew anywhere in the update methods ==="
 c=0
