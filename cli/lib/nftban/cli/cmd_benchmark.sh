@@ -43,11 +43,12 @@ readonly CMD_BENCHMARK_LOADED=1
 
 nftban_cmd_benchmark() {
     # Run performance benchmarks
-    # Usage: nftban benchmark [ipc|nft|sets|all] [--json] [--iterations N]
+    # Usage: nftban benchmark [ipc|nft|sets|all] [--json] [--iterations N] [--verbose]
 
     local what="${1:-all}"
     local json_mode=false
     local iterations=10
+    local verbose=false
 
     # Check for help first
     cmd_wants_help "$@" && { _benchmark_usage; return 0; }
@@ -58,6 +59,7 @@ nftban_cmd_benchmark() {
         case "$1" in
             --json|-j) json_mode=true; shift ;;
             --iterations|-n) iterations="$2"; shift 2 ;;
+            --verbose|-v) verbose=true; shift ;;
             help|-h|--help) _benchmark_usage; return 0 ;;
             *) shift ;;
         esac
@@ -75,7 +77,7 @@ nftban_cmd_benchmark() {
     case "$what" in
         ipc)    results=$(_bench_ipc "$iterations" "$json_mode") ;;
         nft)    results=$(_bench_nft "$iterations" "$json_mode") ;;
-        sets)   results=$(_bench_sets "$json_mode") ;;
+        sets)   results=$(_bench_sets "$json_mode" "$verbose") ;;
         all)
             local ipc_r nft_r sets_r
             ipc_r=$(_bench_ipc "$iterations" "true")
@@ -91,7 +93,7 @@ nftban_cmd_benchmark() {
                 # v1.241: a value that was not measured is printed as NOT MEASURED with
                 # its reason, never as a number (the old "Ban latency: N/A ms" line was
                 # never measured at all, and an empty run printed "0 ms").
-                echo "$results" | jq -r '
+                echo "$results" | jq -r --argjson verbose "$verbose" "$_BENCH_JQ_SETS_SUMMARY"'
                     def ms(v; why): if v == null then "NOT MEASURED (\(why))" else "\(v) ms (avg)" end;
                     "IPC Benchmark:",
                     "  Status latency:  \(ms(.ipc.status_latency_ms; "no successful daemon status call"))",
@@ -103,7 +105,7 @@ nftban_cmd_benchmark() {
                     "  Delete element:  \(ms(.nft.delete_element_ms; "no isolated test set; live sets are never written"))",
                     "",
                     "Set Sizes:",
-                    (.sets | to_entries[] | "  \(.key): \(.value) elements")
+                    sets_summary(.sets; $verbose)
                 ' 2>/dev/null || echo "$results"
                 return 0
             fi
@@ -228,8 +230,25 @@ _bench_nft() {
 # SET SIZES
 # =============================================================================
 
+# v1.241 (row 1226, remaining part): the text view summarises the sets (sets and elements
+# per family, the 5 largest sets); every set is listed only with --verbose. JSON is unchanged.
+# An empty result means the sets could not be read (nft -j list sets failed), not "no sets".
+_BENCH_JQ_SETS_SUMMARY='
+    def sets_summary(s; verbose):
+        if (s | length) == 0 then "  NOT MEASURED (nft -j list sets did not succeed)"
+        elif verbose then (s | to_entries[] | "  \(.key): \(.value) elements")
+        else
+            (s | to_entries | group_by(.key | split(" ")[0])[]
+               | "  \(.[0].key | split(" ")[0]): \(length) sets, \(map(.value) | add) elements"),
+            "  Largest:",
+            (s | to_entries | sort_by(-.value, .key) | .[:5][] | "    \(.key): \(.value) elements"),
+            "  (every set: nftban benchmark sets --verbose)"
+        end;
+'
+
 _bench_sets() {
     local json_mode="$1"
+    local verbose="${2:-false}"
 
     local result="{}"
     local sets_output
@@ -245,7 +264,8 @@ _bench_sets() {
 
     if [[ "$json_mode" != "true" ]]; then
         echo "[Set Sizes]"
-        echo "$result" | jq -r 'to_entries[] | "  \(.key): \(.value) elements"' 2>/dev/null || echo "  (unable to read sets)"
+        echo "$result" | jq -r --argjson verbose "$verbose" "$_BENCH_JQ_SETS_SUMMARY"'sets_summary(.; $verbose)' 2>/dev/null \
+            || echo "  (unable to read sets)"
         echo ""
     fi
 
@@ -272,6 +292,7 @@ TARGETS:
 OPTIONS:
     --iterations N, -n N    Number of iterations (default: 10)
     --json, -j              JSON output
+    --verbose, -v           List every set (default: totals per family and the 5 largest sets)
     --help, -h              Show this help
 
 Examples:

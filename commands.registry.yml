@@ -3230,6 +3230,7 @@ benchmark:
   options:
     --iterations: {type: int, shorthand: "-n", description: "Number of iterations", default: 10}
     --json: {type: bool, description: "Output in JSON format"}
+    --verbose: {type: bool, shorthand: "-v", description: "List every set (default: totals per family and the 5 largest sets)"}
   examples:
     - "nftban benchmark"
     - "nftban benchmark ipc --iterations 50"
