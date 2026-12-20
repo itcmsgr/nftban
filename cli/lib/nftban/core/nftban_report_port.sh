@@ -79,7 +79,6 @@ NFTBAN_PORT_TIMESTAMP="$(date --iso-8601=seconds)"
 NFTBAN_PORT_DETAILED="${NFTBAN_PORT_DETAILED:-0}"
 NFTBAN_PORT_OUTPUT_FORMAT="${NFTBAN_PORT_OUTPUT_FORMAT:-table}"
 NFTBAN_PORT_FILTER_PORTS="${NFTBAN_PORT_FILTER_PORTS:-}"
-NFTBAN_PORT_COLLAPSE_RANGES="${NFTBAN_PORT_COLLAPSE_RANGES:-1}"  # Collapse consecutive inactive ports into ranges
 NFTBAN_PORT_ACTIVE_ONLY="${NFTBAN_PORT_ACTIVE_ONLY:-0}"  # Only show ports with active services (hides passive FTP ranges)
 
 # Color symbols (use nftban_output.sh if available)
@@ -1078,7 +1077,7 @@ nftban_port_render_section_exposure() {
         "PORT" "PROTO" "SERVICE" "PROCESS" "FIREWALL" "EXPOSURE" "DETAIL"
     echo "──────────────────────────────────────────────────────────────────────────────────────"
 
-    local count_exposed=0 count_blocked=0 count_internal=0 count_misconfig=0 count_unused=0 count_total=0
+    local count_exposed=0 count_blocked=0 count_internal=0 count_misconfig=0 count_unused=0 count_total=0 count_hidden=0
 
     # Collect ALL ports — from both listeners AND firewall rules
     local -A all_ports=()
@@ -1128,6 +1127,13 @@ nftban_port_render_section_exposure() {
 
         # Process info
         local k4="${proto}_${port}_ipv4" k6="${proto}_${port}_ipv6"
+
+        # v1.241 UX-L1 U4: --active (NFTBAN_PORT_ACTIVE_ONLY) hides rows with no listener here
+        # too, as the JSON and md/csv renderers already did; the footer says how many.
+        if (( NFTBAN_PORT_ACTIVE_ONLY )) && [[ -z "${NFTBAN_PORT_LISTEN_MAP[$k4]+x}${NFTBAN_PORT_LISTEN_MAP[$k6]+x}" ]]; then
+            count_hidden=$((count_hidden + 1))
+            continue
+        fi
         local proc="${NFTBAN_PORT_LISTEN_MAP[$k4]:-${NFTBAN_PORT_LISTEN_MAP[$k6]:-}}"
         local proc_display="-"
         if [[ -n "$proc" ]]; then
@@ -1185,6 +1191,7 @@ nftban_port_render_section_exposure() {
     [[ $count_blocked -gt 0 ]] && printf "  |  BLOCKED: %d" "$count_blocked"
     [[ $count_misconfig -gt 0 ]] && printf "  |  ${C_RED:-}MISCONFIG: %d${C_RESET:-}" "$count_misconfig"
     [[ $count_unused -gt 0 ]] && printf "  |  UNUSED: %d" "$count_unused"
+    (( NFTBAN_PORT_ACTIVE_ONLY )) && printf "  |  Hidden: %d (no listener; --active)" "$count_hidden"
     echo ""
     echo ""
 
