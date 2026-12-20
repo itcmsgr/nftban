@@ -889,6 +889,12 @@ _status_overall_state() {
     local runtime="$1" pkg="$2"
     if [[ "${runtime%%:*}" == "PROTECTED" && "${pkg%%|*}" == "INCOMPLETE" ]]; then
         printf 'DEGRADED:D-PACKAGE'
+    elif [[ "${runtime%%:*}" == "PROTECTED" && -e "${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/commit-confirm.rollback-failed" ]]; then
+        # v1.241 (row 1313 follow-up): a failed or incomplete commit-confirm rollback (the D10
+        # hold marker of lib/commit_confirm.sh, CC_FAILED_MARK) is not a PROTECTED host: the
+        # writers are held and the restored state differs from the baseline. Same contract as
+        # D-PACKAGE: DEGRADED, exit 1 (text, --brief, --json).
+        printf 'DEGRADED:D-ROLLBACK-FAILED'
     else
         printf '%s' "$runtime"
     fi
