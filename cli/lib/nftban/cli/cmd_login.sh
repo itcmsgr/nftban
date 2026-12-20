@@ -204,6 +204,13 @@ nftban_login_cmd_status() {
         # Start), so this shows the input sources nftband reports (status extra.input_sources),
         # not a mode. No answer from nftband = UNKNOWN; the CLI never recomputes them.
         _nftban_login_input_sources_lines
+        # v1.241 (owner GO 2026-12-20): LOGIN_ACTION_MODE as nftband read it (extra.action_mode).
+        local _lm_act=""
+        [[ -n "$_lm_extra" ]] && command -v jq >/dev/null 2>&1 \
+            && { _lm_act=$(jq -r '.action_mode // empty' <<<"$_lm_extra" 2>/dev/null) || _lm_act=""; }
+        if [[ "$_lm_act" == alert ]]; then
+            echo "  ⚠️  LOGIN_ACTION_MODE=alert: nftband detects login failures and reports them (login_alert events) but does NOT ban."
+        fi
     fi
 
     echo ""
