@@ -586,9 +586,19 @@ nftban_module_analyze_dependencies() {
     # Show most common dependencies
     if [[ ${#dep_count[@]} -gt 0 ]]; then
         echo "Most Common Dependencies:"
-        for dep in "${!dep_count[@]}"; do
-            printf "  %-20s (used by %d modules)\n" "$dep" "${dep_count[$dep]}"
-        done | sort -t'(' -k2 -rn | head -10
+        # v1.241 (BUG-MODULE-DEPENDS-TOP-LIST-SORT-KEY-WRONG): sort on the count itself
+        # (count TAB name, highest first, name as tie-break). `sort -t'(' -k2 -rn` keyed on
+        # "used by ...", which is not a number, so the list came out in reverse name order.
+        # The top 10 are taken in bash, not with `| head` (no early-closed pipe).
+        local -a _top=()
+        local _i _n _d
+        mapfile -t _top < <(for dep in "${!dep_count[@]}"; do
+            printf '%d\t%s\n' "${dep_count[$dep]}" "$dep"
+        done | sort -t$'\t' -k1,1nr -k2,2)
+        for ((_i = 0; _i < ${#_top[@]} && _i < 10; _i++)); do
+            IFS=$'\t' read -r _n _d <<<"${_top[_i]}"
+            printf "  %-20s (used by %d modules)\n" "$_d" "$_n"
+        done
         echo
     fi
 
