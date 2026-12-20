@@ -6555,6 +6555,18 @@ Operations:
   takeover      Disarm conflicting external firewalls (CSF/iptables/firewalld); reversible
   forward       Forwarding allows for routed/container traffic
                 (status | list | allow egress|uplink|publish | remove | migrate)
+  whitelist-session  Time-bounded operator whitelist entries (add | list | remove | cleanup)
+  render-boot   Publish the boot projection without loading it (--inert: no NFTBan table)
+
+Safe change (automatic rollback):
+  rebuild --confirm[=SECONDS]
+                Apply as a PENDING change (default 300 s, at least 30); it rolls back
+                at the deadline unless you keep it
+  confirm [<apply_id>]
+                Keep the pending change (test a NEW connection first)
+  rollback [<apply_id>] [--abandon]
+                Roll the pending change back now; --abandon clears a FAILED rollback
+                after you recovered the ruleset by hand
 
 Firewall authority (v1.235):
   init, reload, rebuild, reset, restore and an active render-boot run only when NFTBan
