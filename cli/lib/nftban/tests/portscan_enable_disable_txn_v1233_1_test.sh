@@ -122,7 +122,17 @@ while (( ${#args[@]} )); do
                 echo "UNSUPPORTED flag ${args[0]} in: $*" >> "$FAKE_T/unsupported"
                 echo "fake nft: unsupported flag ${args[0]}" >&2; exit 99
             fi ;;
-        -j|-n|-s) echo "UNSUPPORTED flag ${args[0]} in: $*" >> "$FAKE_T/unsupported"
+        # -j: accepted ONLY as `-j list counters` (v1.241 S2: portscan status log
+        # coverage). Read-only; this fake models no named counters, so the answer
+        # is an empty list (status then shows UNKNOWN). Any other -j call stays
+        # unsupported (exit 99).
+        -j)
+            if [[ "${args[*]:1}" == "list counters" ]]; then
+                echo '{"nftables": []}'; exit 0
+            fi
+            echo "UNSUPPORTED flag ${args[0]} in: $*" >> "$FAKE_T/unsupported"
+            echo "fake nft: unsupported flag ${args[0]}" >&2; exit 99 ;;
+        -n|-s) echo "UNSUPPORTED flag ${args[0]} in: $*" >> "$FAKE_T/unsupported"
                      echo "fake nft: unsupported flag ${args[0]}" >&2; exit 99 ;;
         *) break ;;
     esac
