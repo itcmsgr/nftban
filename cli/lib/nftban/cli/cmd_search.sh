@@ -796,7 +796,7 @@ _display_results() {
             case "$set" in
                 whitelist)
                     echo "  ✓ WHITELISTED in $table"
-                    echo "    → Priority: HIGHEST (cannot be banned)"
+                    echo "    → Priority: HIGHEST (accepted before the ban sets in the nftban input chain)"
                     ;;
                 temp_ban)
                     echo "  ✓ TEMP BAN in $table"

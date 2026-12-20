@@ -335,8 +335,9 @@ nftban_cmd_list() {
                 echo "📋 NFTBan List - WHITELISTED IPs"
                 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
                 echo ""
-                echo "These IPs are TRUSTED and will NEVER be blocked."
-                echo "They bypass all ban rules and rate limits."
+                # v1.241 UX-L1 U11: state the mechanism (install/nftables/nftables.conf input chain order).
+                echo "These IPs are TRUSTED: the nftban input chain accepts them before the ban sets"
+                echo "and rate limits (only the loopback and invalid-state rules come first)."
                 ;;
             all)
                 echo "📋 NFTBan List - ALL IPs"

@@ -456,7 +456,8 @@ Examples:
   nftban ban 2001:db8::1
 
 Notes:
-  - Whitelisted IPs cannot be banned
+  - Whitelisted IPs are accepted before the ban sets in the nftban input
+    chain, so a ban does not block their traffic
   - Bans do not apply to traffic entering from internal (container/route)
     interfaces, and an address on one is refused; use a forward route drop row
   - Without --timeout, ban is permanent until manually removed
