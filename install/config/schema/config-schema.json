@@ -2016,7 +2016,12 @@
       "type": "string",
       "$ref": "#/definitions/string",
       "default": "both",
-      "description": "LoginMon action: alert = detect and report (login_alert event), never ban; ban or both = ban (nftband reads it since v1.241; an unknown value bans)",
+      "enum": [
+        "alert",
+        "ban",
+        "both"
+      ],
+      "description": "LoginMon action: alert = detect and report (login_alert event), never ban; ban or both = ban (nftband reads it since v1.241). Any other value is invalid: nftband logs it once at load and runs alert-only (reports, never bans)",
       "introduced_in": "1.0.0",
       "category": "modules",
       "config_file": "conf.d/login/main.conf",

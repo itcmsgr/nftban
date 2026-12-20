@@ -805,7 +805,8 @@ func (m *Module) loadConfig() error {
 		log.Printf("[LOGINMON] LOGIN_ACTION_MODE=alert: login failures are detected and reported (login_alert events); nftband does not ban")
 	case ActionModeBan, ActionModeBoth:
 	default:
-		log.Printf("[LOGINMON] LOGIN_ACTION_MODE=%q is not alert, ban or both; LoginMon bans (as both)", m.config.ActionMode)
+		// Owner 2026-12-20: an invalid value is information, never an implicit ban authorization.
+		log.Printf("[LOGINMON] LOGIN_ACTION_MODE=%q is invalid (valid: alert, ban, both); LoginMon runs alert-only: login failures are reported (login_alert events), nothing is banned", m.config.ActionMode)
 	}
 
 	// Rebuild scorer with loaded configuration
@@ -1974,9 +1975,10 @@ const (
 )
 
 // actionModeBans reports whether LoginMon publishes the ban for a LOGIN_ACTION_MODE value. Only
-// "alert" does not; an unknown value keeps banning (the behaviour before the key had a reader).
+// "ban" and "both" ban (unset = DefaultConfig's "both"). "alert" and any invalid value (empty, a
+// typo, another case) are alert-only (owner 2026-12-20: invalid = information, not a ban).
 func actionModeBans(mode string) bool {
-	return mode != ActionModeAlert
+	return mode == ActionModeBan || mode == ActionModeBoth
 }
 
 // triggerBan initiates a ban based on scorer decision.
@@ -2033,10 +2035,14 @@ func (m *Module) triggerBan(action *detector.BanAction) {
 	// SubscribeAll logger) and no EventBan is published, so nothing is banned, persisted,
 	// escalated or counted as a ban. Before v1.241 nftband never read the key and banned.
 	if !actionModeBans(m.config.ActionMode) {
+		why := "LOGIN_ACTION_MODE=alert"
+		if m.config.ActionMode != ActionModeAlert {
+			why = fmt.Sprintf("LOGIN_ACTION_MODE=%q is invalid, alert-only", m.config.ActionMode)
+		}
 		m.bus.Publish(eventbus.NewEvent(eventbus.EventLoginAlert, ModuleName).
 			WithIP(target).
 			WithSeverity(eventbus.SeverityWarning).
-			WithMessage(fmt.Sprintf("Would ban %s: score=%d reason=%s (LOGIN_ACTION_MODE=alert, not banned)", target, action.Score, action.Reason)).
+			WithMessage(fmt.Sprintf("Would ban %s: score=%d reason=%s (%s, not banned)", target, action.Score, action.Reason, why)).
 			WithData("service", action.Service).
 			WithData("reason", action.Reason).
 			WithData("score", action.Score).

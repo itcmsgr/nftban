@@ -208,9 +208,14 @@ nftban_login_cmd_status() {
         local _lm_act=""
         [[ -n "$_lm_extra" ]] && command -v jq >/dev/null 2>&1 \
             && { _lm_act=$(jq -r '.action_mode // empty' <<<"$_lm_extra" 2>/dev/null) || _lm_act=""; }
-        if [[ "$_lm_act" == alert ]]; then
-            echo "  ⚠️  LOGIN_ACTION_MODE=alert: nftband detects login failures and reports them (login_alert events) but does NOT ban."
-        fi
+        case "$_lm_act" in
+            alert)
+                echo "  ⚠️  LOGIN_ACTION_MODE=alert: nftband detects login failures and reports them (login_alert events) but does NOT ban." ;;
+            ""|ban|both) ;;
+            *)
+                # Owner 2026-12-20: an invalid value is information, never an implicit ban.
+                echo "  ⚠️  LOGIN_ACTION_MODE=\"$_lm_act\" is invalid (valid: alert, ban, both): nftband runs alert-only (reports, does NOT ban)." ;;
+        esac
     fi
 
     echo ""

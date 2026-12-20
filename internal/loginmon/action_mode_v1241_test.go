@@ -7,7 +7,7 @@
 // meta:type="test"
 // meta:version="1.241.0"
 // meta:owner="NFTBan Project / Antonios Voulvoulis"
-// meta:description="v1.241 (owner GO 2026-12-20). LOGIN_ACTION_MODE (alert | ban | both, conf.d/login/main.conf) was read only by the legacy shell monitor; nftband never read it, so alert (monitor-only) still banned. Per mode, through the daemon's own parsing (parseShellConfig over loginmonConfigFiles, central nftban.conf.local last) and the real triggerBan: alert -> one login_alert event naming the would-be ban, NO EventBan (nothing banned, persisted, escalated or counted); ban, both, unset (default both) and an unknown value -> EventBan exactly as before, no login_alert event. Status extra carries action_mode. Written against identifiers that exist before the change (string keys and values), so the base tree compiles and fails the alert arm. In-memory unit test, reserved documentation IPs, no traffic/firewall change."
+// meta:description="v1.241 (owner GO 2026-12-20). LOGIN_ACTION_MODE (alert | ban | both, conf.d/login/main.conf) was read only by the legacy shell monitor; nftband never read it, so alert (monitor-only) still banned. Per mode, through the daemon's own parsing (parseShellConfig over loginmonConfigFiles, central nftban.conf.local last) and the real triggerBan: alert -> one login_alert event naming the would-be ban, NO EventBan (nothing banned, persisted, escalated or counted); ban, both and unset (default both) -> EventBan exactly as before, no login_alert event; an invalid value (unknown, wrong case, also via the central file) -> alert-only, the login_alert message says invalid (owner 2026-12-20: invalid = information, never an implicit ban). Status extra carries action_mode. Written against identifiers that exist before the change (string keys and values), so the base tree compiles and fails the alert arm. In-memory unit test, reserved documentation IPs, no traffic/firewall change."
 // meta:inventory.files="internal/loginmon/module.go,internal/loginmon/types.go"
 // meta:inventory.binaries=""
 // meta:inventory.env_vars=""
@@ -69,7 +69,10 @@ func TestLoginActionMode_PerMode(t *testing.T) {
 		{"ban", "ban", "", true, "ban"},
 		{"both", "both", "", true, "both"},
 		{"unset (default both)", "", "", true, "both"},
-		{"unknown value keeps banning", "turbo", "", true, "turbo"},
+		// Owner 2026-12-20: an invalid value is information, not an implicit ban authorization.
+		{"unknown value is alert-only", "turbo", "", false, "turbo"},
+		{"wrong case is invalid, alert-only", "BAN", "", false, "BAN"},
+		{"invalid central value over main both is alert-only", "both", "banned", false, "banned"},
 		{"ban via central over main alert", "alert", "ban", true, "ban"},
 	}
 	for _, tc := range cases {
@@ -113,6 +116,9 @@ func TestLoginActionMode_PerMode(t *testing.T) {
 			}
 			if !tc.wantBan && !strings.Contains(got.Message, "not banned") {
 				t.Fatalf("login_alert message does not say not banned: %q", got.Message)
+			}
+			if !tc.wantBan && tc.wantExtra != "alert" && !strings.Contains(got.Message, "is invalid, alert-only") {
+				t.Fatalf("login_alert message for an invalid value does not say invalid: %q", got.Message)
 			}
 			if a, _ := m.Status().Extra["action_mode"].(string); a != tc.wantExtra {
 				t.Fatalf("status extra action_mode = %q, want %q", a, tc.wantExtra)
