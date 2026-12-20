@@ -557,9 +557,21 @@ nftban_module_txn() {
 
     # STEP 1 — the canonical lock. Direct call (never $(...)): a lock taken in
     # a subshell is released when the subshell exits.
-    if ! _nftban_plan_lock_acquire; then
+    # v1.241 row 1006: rc 2 = the lock file could not be opened. For a non-root operator that is
+    # the root-only writers directory, not a busy lock: say so instead of "held by another".
+    local _lock_rc=0
+    _nftban_plan_lock_acquire || _lock_rc=$?
+    if (( _lock_rc != 0 )); then
         _MT_REFUSE_RC=7
-        _nftban_mtxn_finish "REFUSED" "the convergence lock is held by another nft operation"
+        local _lock_reason="the convergence lock is held by another nft operation"
+        if (( _lock_rc == 2 )); then
+            if (( EUID != 0 )); then
+                _lock_reason="${_MT_NAME:-${mod}} ${op} needs root as of v1.241 (the nft operations lock is root-only)"
+            else
+                _lock_reason="the convergence lock file could not be opened"
+            fi
+        fi
+        _nftban_mtxn_finish "REFUSED" "$_lock_reason"
         return $?
     fi
     lockfd="${NFTBAN_PLAN_TXN_LOCKFD:-}"

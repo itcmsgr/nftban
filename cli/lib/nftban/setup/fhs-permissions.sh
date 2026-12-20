@@ -45,17 +45,16 @@ nftban_install_set_file_permissions() {
     # /usr/lib/nftban/bin - *
     chown root:root "/usr/lib/nftban/bin"/* 2>/dev/null || true
     chmod 0755 "/usr/lib/nftban/bin"/* 2>/dev/null || true
-    # Set capabilities: cap_net_admin+ep:nftban-core,nftband
+    # /usr/lib/nftban/bin - nftban-core
+    chown root:nftban "/usr/lib/nftban/bin"/nftban-core 2>/dev/null || true
+    chmod 0750 "/usr/lib/nftban/bin"/nftban-core 2>/dev/null || true
+    # Set capabilities: cap_net_admin+ep:nftban-core
     if command -v setcap &>/dev/null; then
         setcap "cap_net_admin+ep" "/usr/lib/nftban/bin/nftban-core" 2>/dev/null || true
     fi
-    # /usr/lib/nftban/bin - *
-    chown root:root "/usr/lib/nftban/bin"/* 2>/dev/null || true
-    chmod 0755 "/usr/lib/nftban/bin"/* 2>/dev/null || true
-    # Set capabilities: cap_net_admin+ep:nftban-core,nftband
-    if command -v setcap &>/dev/null; then
-        setcap "cap_net_admin+ep" "/usr/lib/nftban/bin/nftband" 2>/dev/null || true
-    fi
+    # /usr/lib/nftban/bin - nftband
+    chown root:nftban "/usr/lib/nftban/bin"/nftband 2>/dev/null || true
+    chmod 0750 "/usr/lib/nftban/bin"/nftband 2>/dev/null || true
     # /usr/lib/nftban/sbin - *
     chown root:root "/usr/lib/nftban/sbin"/* 2>/dev/null || true
     chmod 0755 "/usr/lib/nftban/sbin"/* 2>/dev/null || true

@@ -1152,19 +1152,22 @@ func (b *Backend) CheckIP(ctx context.Context, ip string) (bool, string, error) 
 		}
 	}
 
+	names := make([]string, 0, len(setsToCheck))
 	for _, sc := range setsToCheck {
-		if sc.set == nil {
-			continue
+		if sc.set != nil {
+			names = append(names, sc.name)
 		}
-		elements, err := b.nft.GetSetElements(sc.set)
-		if err != nil {
-			continue
-		}
-		for _, elem := range elements {
-			if elem == normalizedIP || strings.HasPrefix(elem, normalizedIP+"/") {
-				return true, sc.name, nil
+	}
+	banned, set, rerr := matchBanSets(normalizedIP, names, func(name string) ([]string, error) {
+		for _, sc := range setsToCheck {
+			if sc.name == name {
+				return b.nft.GetSetElements(sc.set)
 			}
 		}
+		return nil, fmt.Errorf("unknown set %s", name)
+	})
+	if banned || rerr != nil {
+		return banned, set, rerr
 	}
 
 	// Fall back to CLI if netlink had issues
@@ -1173,6 +1176,60 @@ func (b *Backend) CheckIP(ctx context.Context, ip string) (bool, string, error) 
 	}
 
 	return false, "", nil
+}
+
+// matchBanSets reads the ban sets in order and reports the first that holds ip (exact element
+// or a "<ip>/..." element). v1.241 row 1292: a set that could not be read is an error unless a
+// later readable set holds ip; before, the unreadable set was skipped and the answer was "not
+// banned".
+func matchBanSets(ip string, names []string, read func(string) ([]string, error)) (bool, string, error) {
+	var readErr error
+	for _, name := range names {
+		elements, err := read(name)
+		if err != nil {
+			if readErr == nil {
+				readErr = fmt.Errorf("%s could not be read: %w", name, err)
+			}
+			continue
+		}
+		for _, elem := range elements {
+			if elem == ip || strings.HasPrefix(elem, ip+"/") {
+				return true, name, nil
+			}
+		}
+	}
+	return false, "", readErr
+}
+
+// CheckWhitelistIP reports whether ip is an element of whitelist_ipv4 / whitelist_ipv6 (read
+// operation, same netlink reader and element match as CheckIP). v1.241 row 1006: the daemon's
+// `check` reply uses it so a non-root operator's `whitelist add` can be confirmed. Unlike CheckIP,
+// an unreadable set is an error (UNKNOWN), never "not whitelisted".
+func (b *Backend) CheckWhitelistIP(ip string) (bool, string, error) {
+	parsed := net.ParseIP(ip)
+	if parsed == nil {
+		return false, "", fmt.Errorf("invalid IP: %s", ip)
+	}
+	normalizedIP, set, name := parsed.String(), b.setWhitelistIPv6, "whitelist_ipv6"
+	if v4 := parsed.To4(); v4 != nil {
+		normalizedIP, set, name = v4.String(), b.setWhitelistIPv4, "whitelist_ipv4"
+	}
+	if err := b.ensureNetlink(); err != nil {
+		return false, "", fmt.Errorf("%s could not be read: %w", name, err)
+	}
+	if set == nil {
+		return false, "", fmt.Errorf("%s could not be read: set not initialised", name)
+	}
+	elements, err := b.nft.GetSetElements(set)
+	if err != nil {
+		return false, "", fmt.Errorf("%s could not be read: %w", name, err)
+	}
+	for _, elem := range elements {
+		if elem == normalizedIP || strings.HasPrefix(elem, normalizedIP+"/") {
+			return true, name, nil
+		}
+	}
+	return false, name, nil
 }
 
 // checkIPCLI is a fallback for CheckIP using CLI

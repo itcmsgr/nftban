@@ -644,3 +644,23 @@ LISTEN 0 128 [::]:50000 [::]:* users:(("sshd",pid=1,fd=4))
 		})
 	}
 }
+
+// v1.241 row 1006: the live set (daemon SSH floor) = listeners + sshd config, never the state
+// file or conf.local, which still name the old port while maintenance removes it.
+func TestLiveSSHPorts_ExcludesHistoricalSources(t *testing.T) {
+	mock := executor.NewMockExecutor()
+	mock.RunResults["ss:-tlnp"] = executor.Result{ExitCode: 0, Stdout: `State Recv-Q Send-Q Local:Port Peer Process
+LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=1,fd=3))
+`}
+	mock.RunResults["ls:/etc/ssh/sshd_config.d/"] = executor.Result{ExitCode: 1}
+	mock.Files["/etc/ssh/sshd_config"] = []byte("Port 22\nPort 50000\n")
+	mock.Files["/var/lib/nftban/state/ssh_port_active.state"] = []byte("2200\n")
+	mock.Files["/etc/nftban/nftban.conf.local"] = []byte("SSH_PORT=2201\n")
+
+	if got := LiveSSHPorts(mock); !equalInts(got, []int{22, 50000}) {
+		t.Errorf("LiveSSHPorts() = %v, want [22 50000]", got)
+	}
+	if got := DetectSSHPortsUnion(mock, newTestLogger()); !equalInts(got, []int{22, 2200, 2201, 50000}) {
+		t.Errorf("DetectSSHPortsUnion() = %v, want [22 2200 2201 50000] (control)", got)
+	}
+}

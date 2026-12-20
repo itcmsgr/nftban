@@ -1209,7 +1209,7 @@ _nftban_plan_lock_acquire() {
     # here could silently clobber either.
     if ! eval 'exec {fd}>>"$path"' 2>/dev/null; then
         echo "nftban_plan_txn_begin: cannot open $path — convergence NOT started." >&2
-        return 1
+        return 2   # v1.241: distinct from "held by another operation" (rc 1)
     fi
     local _got=0
     if [[ -n "$wait" ]]; then

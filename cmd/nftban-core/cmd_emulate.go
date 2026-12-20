@@ -178,25 +178,32 @@ func emulatePacket(ipStr, proto, port, direction string) (*EmulateResult, error)
 		return result, nil
 	}
 
-	// 2. Check blacklist
-	blacklistSet := "blacklist_ipv4"
+	// 2. Check the ban sets, in the kernel's rule order. v1.241 row 1298: only blacklist_* was
+	// read, so a single-IP ban (admin or detector) in blacklist_manual_*, which the input AND
+	// forward chains drop first, was reported as "allow".
+	v := "ipv4"
 	if family == "ip6" {
-		blacklistSet = "blacklist_ipv6"
+		v = "ipv6"
 	}
-
-	if match, matchedCIDR := checkIPInSet(family, "nftban", blacklistSet, ipStr); match {
-		result.Result.Decision = "block"
-		result.Result.Reason.Module = "blacklist"
-		result.Result.Reason.Source = "unified_blacklist"
-		result.Result.Reason.ListType = blacklistSet
-		result.Result.Reason.MatchingCIDR = matchedCIDR
-		result.Result.Nftables.SetName = blacklistSet
-		result.Result.Explanation = fmt.Sprintf("The address %s is part of %s, which is in the unified blacklist.", ipStr, matchedCIDR)
-		if chain == "forward" {
-			result.Result.ScopeNote = forwardBlacklistScopeNote(family)
-			result.Result.Explanation += " " + result.Result.ScopeNote
+	for _, bs := range []struct{ set, source, what string }{
+		{"blacklist_manual_" + v, "manual_blacklist", "the manual blacklist (CLI/auto-detect bans)"},
+		{"blacklist_" + v, "unified_blacklist", "the unified blacklist"},
+	} {
+		if match, matchedCIDR := checkIPInSet(family, "nftban", bs.set, ipStr); match {
+			result.Result.Decision = "block"
+			result.Result.Reason.Module = "blacklist"
+			result.Result.Reason.Source = bs.source
+			result.Result.Reason.ListType = bs.set
+			result.Result.Reason.MatchingCIDR = matchedCIDR
+			result.Result.Nftables.SetName = bs.set
+			result.Result.Explanation = fmt.Sprintf("The address %s is part of %s, which is in %s.", ipStr, matchedCIDR, bs.what)
+			// Both ban sets carry the forward ban scope (iifname != @fwd_antispoof_ifaces).
+			if chain == "forward" {
+				result.Result.ScopeNote = forwardBlacklistScopeNote(family)
+				result.Result.Explanation += " " + result.Result.ScopeNote
+			}
+			return result, nil
 		}
-		return result, nil
 	}
 
 	// 3. Default: allow
@@ -225,8 +232,8 @@ func forwardBlacklistScopeNote(family string) string {
 	return "Prediction for traffic entering from a WAN/untrusted interface: CIDR, feed and GeoBan bans do not apply to forwarded traffic entering from internal interfaces (" + list + "); that traffic is governed by the forward policy (route rows)."
 }
 
-// nftListSet runs nft list set and returns the output
-func nftListSet(family, table, setName string) (string, error) {
+// nftListSet runs nft list set and returns the output (a var: the test seam for row 1298).
+var nftListSet = func(family, table, setName string) (string, error) {
 	tableSpec := family + " " + table
 	cmd := exec.Command("nft", "list", "set", tableSpec, setName)
 	output, err := cmd.CombinedOutput()

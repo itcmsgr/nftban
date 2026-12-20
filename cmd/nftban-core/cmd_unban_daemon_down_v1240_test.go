@@ -8,6 +8,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -20,15 +21,27 @@ import (
 type fakeUnbanIPC struct {
 	checkResp  *ipc.Response
 	checkErr   error
+	checkCalls int
+	unbanErr   error // v1.241 row 1299: the daemon is also down for the unban itself
+	unbanResp  *ipc.Response
 	unbanCalls int
 }
 
-func (f *fakeUnbanIPC) Check(string) (*ipc.Response, error) { return f.checkResp, f.checkErr }
+func (f *fakeUnbanIPC) Check(string) (*ipc.Response, error) {
+	f.checkCalls++
+	return f.checkResp, f.checkErr
+}
 func (f *fakeUnbanIPC) UnpersistBan(string) (*ipc.Response, error) {
 	return &ipc.Response{Success: true}, nil
 }
 func (f *fakeUnbanIPC) Unban(string) (*ipc.Response, error) {
 	f.unbanCalls++
+	if f.unbanErr != nil {
+		return nil, f.unbanErr
+	}
+	if f.unbanResp != nil {
+		return f.unbanResp, nil
+	}
 	return &ipc.Response{Success: true, Data: map[string]any{"status": "unbanned"}}, nil
 }
 
@@ -64,8 +77,14 @@ func TestUnbanDaemonDown_KernelHolds_FailsNonZero(t *testing.T) {
 func TestUnbanDaemonErrorAnswer_IsNotAVerdict(t *testing.T) {
 	f := &fakeUnbanIPC{checkResp: &ipc.Response{Success: false, Error: "internal error"}}
 	cfg := withUnbanFakes(t, f, func(string, bool) (string, bool, error) { return "blacklist_manual_ipv4", true, nil })
-	if err := cmdUnban("192.0.2.12", cfg); err == nil {
-		t.Fatal("a daemon error answer was read as 'not banned' (returned nil while the kernel holds the element)")
+	// v1.241 row 1299: an error ANSWER means nftband is running; it is not a verdict and not
+	// "daemon unavailable": the unban itself decides.
+	err := cmdUnban("192.0.2.12", cfg)
+	if f.unbanCalls != 1 {
+		t.Fatalf("a daemon error answer was read as a verdict: Unban calls = %d, want 1 (err %v)", f.unbanCalls, err)
+	}
+	if err != nil {
+		t.Fatalf("error answer + successful unban: %v", err)
 	}
 }
 
@@ -92,7 +111,9 @@ func TestUnbanDaemonDown_KernelAbsent_IsNotBanned(t *testing.T) {
 }
 
 func TestUnbanDaemonDown_CIDR_FailsNonZero(t *testing.T) {
-	f := &fakeUnbanIPC{checkErr: errDaemonDown}
+	// v1.241 row 1299: a CIDR no longer goes through check; the unban itself meets the down daemon.
+	down := fmt.Errorf("ipc: %w", ipc.ErrNotDelivered)
+	f := &fakeUnbanIPC{checkErr: down, unbanErr: down}
 	cfg := withUnbanFakes(t, f, func(string, bool) (string, bool, error) { return "", false, nil })
 	if err := cmdUnban("198.51.100.0/24", cfg); err == nil || !strings.Contains(err.Error(), "daemon unavailable") {
 		t.Fatalf("daemon down + CIDR: want 'daemon unavailable' error, got %v", err)

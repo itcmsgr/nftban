@@ -99,7 +99,9 @@ _nftban_profile_show() {
     _profile_get() {
         local key="$1"
         if [[ -f "$NFTBAN_CONFIG_LOCAL" ]]; then
-            grep "^${key}=" "$NFTBAN_CONFIG_LOCAL" 2>/dev/null | cut -d'"' -f2
+            # A key that is not set is an empty value, not a failure (strict mode would stop
+            # the listing at the first missing key; v1.241 row 1284).
+            grep "^${key}=" "$NFTBAN_CONFIG_LOCAL" 2>/dev/null | cut -d'"' -f2 || true
         fi
     }
 
@@ -245,7 +247,7 @@ OPTIONS:
 DEPRECATED (use wizard instead):
     select              → Use: nftban wizard
     apply <name>        → Use: nftban wizard
-    list                → Static profiles removed
+    list                → Same as show (read-only; static profiles removed)
 
 MIGRATION TO WIZARD:
 
@@ -330,7 +332,13 @@ nftban_cmd_profile() {
             _nftban_profile_show
             ;;
 
-        select|apply|list)
+        list)
+            # v1.241 row 1284: list is a read. It shows the current configuration (the profile
+            # reader above) and never starts the install wizard (static profiles are gone).
+            _nftban_profile_show
+            ;;
+
+        select|apply)
             # Redirect deprecated commands to wizard
             _nftban_profile_redirect_to_wizard
             ;;
