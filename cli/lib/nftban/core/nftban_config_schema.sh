@@ -864,6 +864,11 @@ nftban_configtest() {
                 elif ($prop.enum // null) then
                     if ($prop.enum | index($value)) then
                         {key: $key, status: "ok", value: $value}
+                    # v1.241 (owner 2026-12-20): invalid_level "notice" (LOGIN_ACTION_MODE) reports an
+                    # out-of-enum value without changing the result or rc (PF6 stays PASS); the
+                    # runtime has a safe fallback for it, named in invalid_notice.
+                    elif ($prop.invalid_level // "") == "notice" then
+                        {key: $key, status: "notice", msg: "NOTICE: \($key)=\($value) is invalid (must be one of: \($prop.enum | join(", "))) - \($prop.invalid_notice // "the default applies") (notice only; does not change the result)"}
                     else
                         {key: $key, status: "error", msg: "INVALID: \($key)=\($value) (must be one of: \($prop.enum | join(", ")))"}
                     end

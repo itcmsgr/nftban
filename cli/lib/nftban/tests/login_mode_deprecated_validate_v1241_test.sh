@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-20"
-# meta:description="v1.241 row 1127 (owner 2026-12-20: LOGIN_MODE deprecated as an active daemon option; nftband runs the same LoginMon sources for every value). V1-V3: the REAL nftban_configtest (repo schema, sandbox config) reports LOGIN_MODE as DEPRECATED with the deprecation note and 0 errors for a legacy value (hybrid) and for an unrecognised one (turbo, analysis D4), and says nothing about it when unset. V4 (D1): with Suricata detected, login auto scopes as hybrid (LOGIN_CLASSIC_* and LOGIN_SURICATA_* both validated), as nftband and the legacy monitor resolve it; portscan auto still scopes as suricata. V5: both schema copies mark LOGIN_MODE deprecated and drop the old auto rule from login_classic. V6: shipped conffiles are left as in v1.240 (no conffile migration); the shipped main.conf LOGIN_MODE line validates as a notice only. V7: `config set login LOGIN_MODE=...` prints the deprecation note, not a restart instruction. V8: login help states the deprecation, not Configured/Active Mode. V9: the real `nftban login help` marks `run` DEPRECATED (v1.241); its dispatch and nftban_login_cmd_run are kept. V10 (lead 2026-12-20, update preflight PF6): with only LOGIN_MODE=classic the real `nftban config validate` returns rc 0 and shows the deprecation as a notice (text and --json stats.notices), so PF6 (`nftban config validate --quiet`) passes; control: LOGIN_WHITELIST_FILE, an ordinary deprecated key, still returns rc 1. Sandbox only: temp NFTBAN_CONFIG_DIR, no daemon, no root, no traffic or firewall change."
+# meta:description="v1.241 row 1127 (owner 2026-12-20: LOGIN_MODE deprecated as an active daemon option; nftband runs the same LoginMon sources for every value). V1-V3: the REAL nftban_configtest (repo schema, sandbox config) reports LOGIN_MODE as DEPRECATED with the deprecation note and 0 errors for a legacy value (hybrid) and for an unrecognised one (turbo, analysis D4), and says nothing about it when unset. V4 (D1): with Suricata detected, login auto scopes as hybrid (LOGIN_CLASSIC_* and LOGIN_SURICATA_* both validated), as nftband and the legacy monitor resolve it; portscan auto still scopes as suricata. V5: both schema copies mark LOGIN_MODE deprecated and drop the old auto rule from login_classic. V6: shipped conffiles are left as in v1.240 (no conffile migration); the shipped main.conf LOGIN_MODE line validates as a notice only. V7: `config set login LOGIN_MODE=...` prints the deprecation note, not a restart instruction. V8: login help states the deprecation, not Configured/Active Mode. V9: the real `nftban login help` marks `run` DEPRECATED (v1.241); its dispatch and nftban_login_cmd_run are kept. V10 (lead 2026-12-20, update preflight PF6): with only LOGIN_MODE=classic the real `nftban config validate` returns rc 0 and shows the deprecation as a notice (text and --json stats.notices), so PF6 (`nftban config validate --quiet`) passes; control: LOGIN_WHITELIST_FILE, an ordinary deprecated key, still returns rc 1. V11 (owner 2026-12-20): with only LOGIN_ACTION_MODE=turbo validate returns rc 0 with a NOTICE naming the valid values and the alert-only fallback (text and --json), PF6 passes; control: a valid value gives no message. Sandbox only: temp NFTBAN_CONFIG_DIR, no daemon, no root, no traffic or firewall change."
 # meta:input="cli/lib/nftban (repo, read-only); etc/nftban/conf.d/login; install/config/schema; temp dirs"
 # meta:output="Pass/fail assertions; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,jq,grep,awk"
@@ -148,6 +148,21 @@ j=$(cli_validate --json); n=$(jq -r '.stats.notices' <<<"$j" 2>/dev/null); w=$(j
 only 'LOGIN_WHITELIST_FILE="/etc/nftban/whitelist.d/login-whitelist.conf"'
 rc=0; cli_validate --quiet >/dev/null || rc=$?
 [[ $rc -eq 1 ]] && ok "control: LOGIN_WHITELIST_FILE (deprecated, warning level) still rc 1" || no "control rc" "got $rc"
+
+echo "=== V11: an invalid LOGIN_ACTION_MODE is a NOTICE (owner 2026-12-20): validate rc 0, PF6 passes; runtime alert-only ==="
+# The runtime half (invalid -> alert-only, no ban) is internal/loginmon action_mode_v1241_test.
+only 'LOGIN_ACTION_MODE="turbo"'
+rc=0; t=$(cli_validate) || rc=$?
+j=$(cli_validate --json); am=$(jq -r '.messages[] | select(test("LOGIN_ACTION_MODE"))' <<<"$j" 2>/dev/null)
+[[ $rc -eq 0 && "$t" == *'NOTICE: LOGIN_ACTION_MODE=turbo is invalid (must be one of: alert, ban, both) - nftband runs LoginMon alert-only'*"notice only"* ]] \
+  && ok "only LOGIN_ACTION_MODE=turbo: validate rc 0, text shows the invalid-value notice (alert-only)" || no "invalid action mode text" "rc=$rc $(grep -m1 LOGIN_ACTION_MODE <<<"$t")"
+[[ "$(jq -r '.status' <<<"$j")" == ok && "$(jq -r '.stats.errors' <<<"$j")" == 0 && "$(jq -r '.stats.notices' <<<"$j")" == 1 && "$am" == NOTICE:* ]] \
+  && ok "--json: status ok, errors 0, notices 1, the notice listed" || no "invalid action mode --json" "$(jq -c '[.status,.stats]' <<<"$j" 2>/dev/null)"
+[[ "$(pf6)" == PASS ]] && ok "PF6 path with an invalid LOGIN_ACTION_MODE: PASS" || no "PF6 FAILs on an invalid LOGIN_ACTION_MODE"
+only 'LOGIN_ACTION_MODE="ban"'
+j=$(cli_validate --json)
+[[ -z "$(jq -r '.messages[] | select(test("LOGIN_ACTION_MODE"))' <<<"$j" 2>/dev/null)" && "$(jq -r '.stats.notices' <<<"$j")" == 0 ]] \
+  && ok "control: LOGIN_ACTION_MODE=ban (valid) gives no message" || no "valid action mode" "$(jq -c '.messages' <<<"$j")"
 
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"
