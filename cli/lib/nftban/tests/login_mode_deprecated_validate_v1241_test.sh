@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-20"
-# meta:description="v1.241 row 1127 (owner 2026-12-20: LOGIN_MODE deprecated as an active daemon option; nftband runs the same LoginMon sources for every value). V1-V3: the REAL nftban_configtest (repo schema, sandbox config) reports LOGIN_MODE as DEPRECATED with the deprecation note and 0 errors for a legacy value (hybrid) and for an unrecognised one (turbo, analysis D4), and says nothing about it when unset. V4 (D1): with Suricata detected, login auto scopes as hybrid (LOGIN_CLASSIC_* and LOGIN_SURICATA_* both validated), as nftband and the legacy monitor resolve it; portscan auto still scopes as suricata. V5: both schema copies mark LOGIN_MODE deprecated and drop the old auto rule from login_classic. V6 (D3): services.conf no longer says LOGIN_MODE selects nftband's input; the shipped main.conf has no active LOGIN_MODE line. V7: `config set login LOGIN_MODE=...` prints the deprecation note, not a restart instruction. V8: login help states the deprecation, not Configured/Active Mode. Sandbox only: temp NFTBAN_CONFIG_DIR, no daemon, no root, no traffic or firewall change."
+# meta:description="v1.241 row 1127 (owner 2026-12-20: LOGIN_MODE deprecated as an active daemon option; nftband runs the same LoginMon sources for every value). V1-V3: the REAL nftban_configtest (repo schema, sandbox config) reports LOGIN_MODE as DEPRECATED with the deprecation note and 0 errors for a legacy value (hybrid) and for an unrecognised one (turbo, analysis D4), and says nothing about it when unset. V4 (D1): with Suricata detected, login auto scopes as hybrid (LOGIN_CLASSIC_* and LOGIN_SURICATA_* both validated), as nftband and the legacy monitor resolve it; portscan auto still scopes as suricata. V5: both schema copies mark LOGIN_MODE deprecated and drop the old auto rule from login_classic. V6 (D3): services.conf no longer says LOGIN_MODE selects nftband's input; the shipped main.conf has no active LOGIN_MODE line. V7: `config set login LOGIN_MODE=...` prints the deprecation note, not a restart instruction. V8: login help states the deprecation, not Configured/Active Mode. V9: the real `nftban login help` marks `run` DEPRECATED (v1.241); its dispatch and nftban_login_cmd_run are kept. Sandbox only: temp NFTBAN_CONFIG_DIR, no daemon, no root, no traffic or firewall change."
 # meta:input="cli/lib/nftban (repo, read-only); etc/nftban/conf.d/login; install/config/schema; temp dirs"
 # meta:output="Pass/fail assertions; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,jq,grep,awk"
@@ -108,6 +108,16 @@ h=$(_config_login_mode_apply_hint LOGIN_MODE 2>&1)
 echo "=== V8: login help ==="
 grep -q 'LOGIN_MODE is deprecated (v1.241)' "$NFTBAN_LIB_DIR/cli/cmd_login.sh" && ! grep -q 'Configured Mode comes from' "$NFTBAN_LIB_DIR/cli/cmd_login.sh" \
   && ok "login help states the deprecation" || no "login help"
+
+echo "=== V9: legacy 'nftban login run' kept, marked deprecated in its help ==="
+mkdir -p "$_tmp/log" "$_tmp/run" "$_tmp/cache" "$_tmp/data"
+hl=$(env -u LOGIN_MODE NFTBAN_LIB_DIR="$NFTBAN_LIB_DIR" NFTBAN_CONFIG_DIR="$NFTBAN_CONFIG_DIR" NFTBAN_LOG_DIR="$_tmp/log" \
+     NFTBAN_RUN_DIR="$_tmp/run" NFTBAN_CACHE_DIR="$_tmp/cache" NFTBAN_DATA_DIR="$_tmp/data" NFTBAN_NO_BANNER=1 \
+     timeout 60 bash "$SUBJ/cli/sbin/nftban" login help 2>&1)
+grep -qE '^ +run +DEPRECATED \(v1\.241\): run the legacy shell login monitor' <<<"$hl" \
+  && ok "nftban login help: run is marked DEPRECATED (v1.241)" || no "login help run line" "$(grep -m1 -E '^ +run ' <<<"$hl")"
+grep -qE '^ +run\)$' "$NFTBAN_LIB_DIR/cli/cmd_login.sh" && grep -q '^nftban_login_cmd_run()' "$NFTBAN_LIB_DIR/cli/cmd_login.sh" \
+  && ok "login run dispatch and nftban_login_cmd_run kept (controlled retirement later)" || no "login run dispatch removed"
 
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"
