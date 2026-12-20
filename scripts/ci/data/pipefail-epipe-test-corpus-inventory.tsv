@@ -156,6 +156,7 @@ cli/lib/nftban/tests/rebuild_snapshot_hard_gate_v1228_10_test.sh	1
 cli/lib/nftban/tests/rebuild_terminal_discriminator_v1229_3_test.sh	3
 cli/lib/nftban/tests/report_generator_content_truth_v1229_15_test.sh	1
 cli/lib/nftban/tests/report_html_json_script_safe_v1227_test.sh	1
+cli/lib/nftban/tests/router_log_alias_v1241_test.sh	1
 cli/lib/nftban/tests/rpm_files_no_double_dir_listing_v165_test.sh	1
 cli/lib/nftban/tests/rpm_files_templates_dedup_v166_test.sh	1
 cli/lib/nftban/tests/rpm_spec_no_section_macro_in_comment_v165_test.sh	2
