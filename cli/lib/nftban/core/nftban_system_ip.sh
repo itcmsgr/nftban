@@ -536,7 +536,10 @@ nftban_whitelistme() {
 
     # Ask for confirmation
     echo "⚠️  This will add your IP to the system whitelist"
-    echo "   (You will NEVER be banned from this server)"
+    # v1.241 (UX-WHITELIST-ABSOLUTE-NEVER-BLOCKED-CLAIM): state the mechanism, not an absolute.
+    # The template's input chains accept @whitelist_ipv4/6 before the ban sets and rate limits
+    # (install/nftables/nftables.conf.tpl, Phase 1 TRUSTED); other firewalls are not covered.
+    echo "   (NFTBan's input chain accepts it before any NFTBan ban or rate limit)"
     echo ""
     read -p "Type 'YES' to confirm: " confirm
 
