@@ -523,6 +523,11 @@ for fn in nftban_forward_usage nftban_forward_status; do
         && [[ "$out" == *"internal interfaces is governed by the port/route rows"* && "$out" != *"both directions"* ]] \
         && ok "SC1 $fn states WAN-ingress ban scope, never 'both directions'" || no "SC1 $fn scope wording" "$(grep -o '.\{0,40\}both directions.\{0,20\}\|[Bb]ans[^;.]*' <<<"$out" | sed -n 1,2p)"
 done
+# HD-05 (external validation review): help says rows are keyed by interface name and how to keep
+# a Docker compose bridge stable (the new br-<id> does not inherit the rows).
+out=$(lib "$REPO" "$e" nftban_forward_usage 2>&1 | tr -s ' \n' '  ')
+[[ "$out" == *"Rows are keyed by interface name. Docker recreates br-<id> on compose down/up; pin the name (driver_opts com.docker.network.bridge.name) or re-add the rows"* ]] \
+    && ok "SC2 help: rows keyed by interface name; pin the Docker bridge name or re-add the rows" || no "SC2 help dynamic bridge" "$(grep -o 'Rows are[^.]*' <<<"$out")"
 
 echo "Results: $PASS passed, $FAIL failed"
 [[ $FAIL -eq 0 ]]

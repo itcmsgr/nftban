@@ -1103,6 +1103,8 @@ Writing commands only change the store. Apply with:
 Policy (v1.241): forwarded traffic is dropped unless allowed here. Bans (manual, CIDR, feed,
 GeoBan) apply to WAN ingress only; traffic entering from internal interfaces is governed by
 the port/route rows above. A whitelisted source is exempt from the ban, never accepted.
+Rows are keyed by interface name. Docker recreates br-<id> on compose down/up; pin the name
+(driver_opts com.docker.network.bridge.name) or re-add the rows for the new bridge.
 USAGE
 }
 
