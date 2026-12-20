@@ -73,6 +73,7 @@ func TestEvictionUnban_NotInSet_DoesNotCount_v1239(t *testing.T) {
 	d := newTestDaemon()
 	defer d.bus.Close()
 	d.ctx = context.Background()
+	installTestTables(t)
 	d.backend = nftbackend.New()
 
 	// Precondition: the backend reply for this IP is the Removed=false success.

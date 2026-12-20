@@ -495,6 +495,8 @@ func buildEntries(distro *detect.DistroInfo) []entry {
 		{category: "systemd", srcRel: "install/systemd", srcGlob: "*.service", dstGlob: "/usr/lib/systemd/system", mode: 0644, policy: policyAlways, isDir: true},
 		{category: "systemd", srcRel: "install/systemd", srcGlob: "*.timer", dstGlob: "/usr/lib/systemd/system", mode: 0644, policy: policyAlways, isDir: true},
 		{category: "systemd", srcRel: "install/systemd", srcGlob: "*.socket", dstGlob: "/usr/lib/systemd/system", mode: 0644, policy: policyAlways, isDir: true},
+		// v1.241: nftban-rebuild-recovery.path (PID 1 starts the recovery when the marker is written).
+		{category: "systemd", srcRel: "install/systemd", srcGlob: "*.path", dstGlob: "/usr/lib/systemd/system", mode: 0644, policy: policyAlways, isDir: true},
 		{category: "systemd", srcRel: "install/systemd/tmpfiles.d/nftban.conf", dstGlob: "/usr/lib/tmpfiles.d/nftban.conf", mode: 0644, policy: policyAlways},
 
 		// -----------------------------------------------------------------

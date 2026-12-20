@@ -6,7 +6,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 # meta:name="fpa_render_boot_v1229_13_test"
 # meta:type="test"
-# meta:version="1.0.0"
+# meta:version="1.1.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-08-28"
 # meta:description="Locks `nftban firewall render-boot`, the P12-FPA Phase 2 render-only entry point. D positive control: renders the canonical schema and publishes the boot projection. E render authority missing -> refuses. F render failure -> refuses, previous projection preserved. G nft -c failure -> refuses, previous projection preserved. I unresolved placeholder never reaches disk. K the historical /etc/nftban/nftables.conf is byte-identical before and after. R11 (v1.234) the projection carries the effective service ports, and refuses without the port authority (no template fallback). Also asserts the entry point NEVER loads a ruleset (no nft -f), which is its entire reason for existing. Hermetic: TMPDIR sandbox with a fake NFTBAN_LIB_DIR; no host, kernel or systemd state touched."
@@ -100,6 +100,8 @@ if [[ "$_can_validate" -eq 0 ]]; then
     nft() {
         local a prev="" f=""
         for a in "$@"; do [[ "$prev" == "-f" ]] && f="$a"; prev="$a"; done
+        # v1.241: the validator feeds the file on stdin (`-f -`); like real nft, read all of it.
+        if [[ "$f" == - ]]; then f="$SB/stub-stdin.nft"; cat > "$f"; fi
         case " $* " in
             *" -c "*) [[ -n "$f" && -f "$f" ]] || return 1
                       grep -qE 'NOT_NFT_SYNTAX|NOT_VALID|__[A-Z0-9_]+__' "$f" && return 1

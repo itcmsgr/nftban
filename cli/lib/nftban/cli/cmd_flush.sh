@@ -53,6 +53,11 @@ cmd_init
 # shellcheck source=/dev/null
 source "${NFTBAN_LIB_DIR}/lib/nft_ipc.sh" 2>/dev/null || true
 
+# v1.241 RAT-046 part 3: canonical set counter (nftban_nft_count_set, nftban_count_sum).
+# cmd_init does not load it; without it every preview count would read UNKNOWN.
+# shellcheck source=/usr/lib/nftban/lib/nft_schema.sh
+source "${NFTBAN_LIB_DIR}/lib/nft_schema.sh" 2>/dev/null || true
+
 # =============================================================================
 # CONFIGURATION
 # =============================================================================
@@ -158,21 +163,6 @@ HELP
 # =============================================================================
 # HELPER FUNCTIONS
 # =============================================================================
-
-# Count IPs in a set
-_count_set_elements() {
-    local table="$1"
-    local set="$2"
-
-    # V131 PR-A.2: removed a stray `grep -c "elements = {" || true` line here.
-    # It echoed a first-pass count that the "More accurate count" below
-    # immediately supersedes — emitting TWO numeric lines, so the caller's
-    # `$(_count_set_elements ...)` captured a multiline value (the same
-    # 0\n0-into-arithmetic bug class). The accurate count is the sole answer.
-    local count
-    count=$(timeout 10s nft list set $table "$set" 2>/dev/null | grep -oP '(?<=elements = \{ ).*(?= \})' | tr ',' '\n' | wc -l)
-    if [[ $count -gt 0 ]]; then echo "$count"; else echo "0"; fi
-}
 
 # Count IPs in files
 _count_file_ips() {
@@ -308,8 +298,8 @@ _confirm_flush() {
 
     echo ""
     echo "This will remove:"
-    echo "  - $count_v4 IPv4 addresses from $target"
-    echo "  - $count_v6 IPv6 addresses from $target"
+    echo "  - $count_v4 IPv4 entries from $target"
+    echo "  - $count_v6 IPv6 entries from $target"
     echo ""
     read -r -p "Proceed? [y/N] " response
 
@@ -372,14 +362,18 @@ _apply_file_via_ipc() {
 # =============================================================================
 
 # Flush entire blacklist sets
-# Count kernel elements in one set (grep 'N elements' header, fallback to comma-split).
+# Count kernel elements in one set.
+# _flush_setcount "<family> <table>" <set>: entries in one kernel set, or UNKNOWN.
+# v1.241 RAT-046 part 3 (OPEN_NFT_TRUTH_AND_COUNT_SINGLE_AUTHORITY): canonical reader
+# (lib/nft_schema.sh nftban_nft_count_set, nft -j). The text parse it replaces read an
+# unreadable set as 0 ("${c:-0}"), so a flush preview could say 0 for a full set.
 _flush_setcount() {
-    local table="$1" set="$2" c
-    c=$(timeout 10s nft list set "$table" "$set" 2>/dev/null | grep -oP '\d+(?= elements)' | head -1 || echo "")
-    if [[ -z "$c" ]]; then
-        c=$(timeout 10s nft list set "$table" "$set" 2>/dev/null | tr ',' '\n' | grep -cE '^[[:space:]]*[0-9a-fA-F]' || true)
+    local -a t=()
+    IFS=' ' read -r -a t <<< "$1"
+    if [[ ${#t[@]} -ne 2 ]] || ! declare -f nftban_nft_count_set >/dev/null 2>&1; then
+        echo UNKNOWN; return 0
     fi
-    echo "${c:-0}"
+    nftban_nft_count_set "${t[0]}" "${t[1]}" "$2"
 }
 
 # v1.218.10 BLACKLIST_FLUSH_TRUTH: bare `flush blacklist` clears ALL 4 real blacklist
@@ -404,8 +398,9 @@ _flush_blacklist() {
     fc6=$(_flush_setcount "$NFTBAN_TABLE_IPV6" blacklist_ipv6)
     mc4=$(_flush_setcount "$NFTBAN_TABLE_IPV4" blacklist_manual_ipv4)
     mc6=$(_flush_setcount "$NFTBAN_TABLE_IPV6" blacklist_manual_ipv6)
-    local feed_total=$((fc4 + fc6)) manual_total=$((mc4 + mc6))
-    local grand=$((feed_total + manual_total)) removed=0
+    local feed_total manual_total grand removed=0
+    feed_total=$(nftban_count_sum "$fc4" "$fc6"); manual_total=$(nftban_count_sum "$mc4" "$mc6")
+    grand=$(nftban_count_sum "$feed_total" "$manual_total")
 
     echo "Flush target: blacklist (scope: $scope)"
     echo ""
@@ -481,10 +476,8 @@ _flush_whitelist() {
 
     # Count current elements
     local count_v4 count_v6
-    count_v4=$(timeout 10s nft list set "$NFTBAN_TABLE_IPV4" whitelist_ipv4 2>/dev/null | tr ',' '\n' | grep -cE '^[0-9]' || true)
-    count_v4=${count_v4:-0}
-    count_v6=$(timeout 10s nft list set "$NFTBAN_TABLE_IPV6" whitelist_ipv6 2>/dev/null | tr ',' '\n' | grep -cE '^[0-9a-f]' || true)
-    count_v6=${count_v6:-0}
+    count_v4=$(_flush_setcount "$NFTBAN_TABLE_IPV4" whitelist_ipv4)
+    count_v6=$(_flush_setcount "$NFTBAN_TABLE_IPV6" whitelist_ipv6)
 
     echo "Current whitelist:"
     echo "  IPv4: ~$count_v4 entries"
@@ -806,11 +799,9 @@ _flush_ddos() {
 
     # Count entries (IPv4 + IPv6)
     local count_v4=0 count_v6=0 count
-    [[ "$_v4_exists" == "true" ]] && count_v4=$(timeout 10s nft list set "$NFTBAN_TABLE_IPV4" ddos_blocked 2>/dev/null | tr ',' '\n' | grep -cE '^[0-9]' || true)
-    count_v4=${count_v4:-0}
-    [[ "$_v6_exists" == "true" ]] && count_v6=$(timeout 10s nft list set "$NFTBAN_TABLE_IPV6" ddos_blocked 2>/dev/null | tr ',' '\n' | grep -cE '^[0-9a-f]' || true)
-    count_v6=${count_v6:-0}
-    count=$(( count_v4 + count_v6 ))
+    if [[ "$_v4_exists" == "true" ]]; then count_v4=$(_flush_setcount "$NFTBAN_TABLE_IPV4" ddos_blocked); fi
+    if [[ "$_v6_exists" == "true" ]]; then count_v6=$(_flush_setcount "$NFTBAN_TABLE_IPV6" ddos_blocked); fi
+    count=$(nftban_count_sum "$count_v4" "$count_v6")
 
     echo "DDoS blocked IPs: ~$count entries (IPv4: $count_v4, IPv6: $count_v6)"
     echo ""
@@ -823,7 +814,7 @@ _flush_ddos() {
     fi
 
     # Confirm
-    _confirm_flush "ddos_blocked" "$count" "0" "$skip_confirm" || return 1
+    _confirm_flush "ddos_blocked" "$count_v4" "$count_v6" "$skip_confirm" || return 1
 
     # v1.19.0: Check daemon or emergency gate (R20)
     _flush_check_daemon || return 1

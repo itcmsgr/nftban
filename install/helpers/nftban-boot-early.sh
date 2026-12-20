@@ -6,10 +6,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 # meta:name="nftban-boot-early"
 # meta:type="helper"
-# meta:version="1.235.0"
+# meta:version="1.241.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-10-06"
-# meta:description="Runs in early boot, BEFORE the distro nftables.service loads the NFTBan boot projection (and once after it, as a declared backstop). Modes: bypass (kernel parameter nftban=disabled: make the projection inert for THIS boot only: bind mount, else rename-swap, else create), bypass-guard (after nftables.service: if NFTBan tables were loaded despite the bypass, delete ip/ip6 nftban only and record it as a DIVERGENCE), normal (no parameter: undo a previous bypass rename-swap; when the stored master switch is off, make sure the projection is inert, so a disabled NFTBan never loads at boot). Never touches nftables.service, the distro config, foreign tables or NFTBAN_ENABLED. Per-boot state goes to /run (tmpfs): /var may not be mounted yet, and nothing here may order nftables.service after /var."
+# meta:description="Runs in early boot, BEFORE the distro nftables.service loads the NFTBan boot projection (and once after it, as a declared backstop). Modes: bypass (kernel parameter nftban=disabled: make the projection inert for THIS boot only: bind mount, else rename-swap, else create), bypass-guard (after nftables.service: if NFTBan tables were loaded despite the bypass, delete ip/ip6 nftban only and record it as a DIVERGENCE), normal (no parameter: undo a previous bypass rename-swap; when the stored master switch is off, make sure the projection is inert, so a disabled NFTBan never loads at boot), content (after nftables.service: v1.241 asks nftban-validate --infrastructure; READY loads the durable set contents; MISSING (projection not loaded, absent/hookless) loads the emergency ruleset nftban-emergency.nft together with the whitelist in one nft transaction, verifies EMERGENCY and writes the BOOT_LOAD_FAILED recovery marker once per boot; E1 or its whitelist not loadable = nothing loaded, UNPROTECTED; UNINSPECTABLE loads nothing). Never touches nftables.service, the distro config, foreign tables or NFTBAN_ENABLED. Per-boot state goes to /run (tmpfs): /var may not be mounted yet, and nothing here may order nftables.service after /var. v1.241 crash consistency: E1 is loaded only when its generation line equals the projection's (a crash between the two publications leaves a stale E1 that may admit an obsolete SSH port: not loaded, UNPROTECTED, marker); projection absent = E1 loads."
 # meta:inventory.files="/etc/nftban/generated/nftban-boot.nft,/usr/lib/nftban/data/nftban-boot-inert.nft,/run/nftban/boot-bypass.state"
 # meta:inventory.binaries="mount,nft,install,mv,restorecon"
 # meta:inventory.privileges="root (early boot, systemd)"
@@ -194,31 +194,150 @@ mode_normal() {
 # reachable (lab2: ~62 s). This loads the durable contents into the sets the projection just
 # created, with the SAME renderer as reload/rebuild (nftban-core ruleset content: whitelist.d,
 # blacklist.d, feeds, never-ban check). Durable state is read now, so an unban or flush made before
-# the reboot is already reflected; timed bans are not durable and are not restored. Any failure
-# leaves the previous behaviour (empty until the daemon's sync) and is recorded, never fatal.
+# the reboot is already reflected; timed bans are not durable and are not restored.
+#
+# v1.241 BOOT-RULESET-LOAD-FAILURE (doc 21 §2, owner U-1/U-5, 2026-12-14). Switch on, no bypass
+# (unit condition), projection not inert: the state of the NFTBan base infrastructure is decided
+# by the ONE validator (nftban-validate --infrastructure), both families:
+#   READY        -> contents loaded as before (T1)
+#   MISSING      -> the projection did not load (absent, hookless, one family): load the
+#                   emergency ruleset E1 together with its whitelist contents (ONE nft
+#                   transaction, NFTBan tables only), verify it with the validator (status
+#                   EMERGENCY), and write the recovery marker BOOT_LOAD_FAILED (max_retries=1)
+#                   (T2-T4). If E1 or its whitelist cannot be loaded: nothing, UNPROTECTED (T8).
+#   EMERGENCY    -> E1 already loaded: nothing replaced
+#   UNINSPECTABLE-> nothing loaded, E1 NOT loaded: unknown is not absent (T5)
+# Nothing here exits non-zero: network-pre must not wait on it, and every outcome is recorded.
+RECOVERY_MARKER="${NFTBAN_RECOVERY_MARKER:-/var/lib/nftban/state/rebuild_recovery.json}"
+
+# write_boot_marker <last_health_state>: BOOT_LOAD_FAILED, one recovery attempt. Bounded to one
+# per boot: a marker already written in THIS boot (mtime >= kernel boot time) is kept as is.
+write_boot_marker() {
+    local health="$1" now btime mtime tmp
+    btime="$(awk '/^btime/ {print $2}' /proc/stat 2>/dev/null)"
+    if [[ -e "$RECOVERY_MARKER" && -n "$btime" ]]; then
+        mtime="$(stat -c %Y -- "$RECOVERY_MARKER" 2>/dev/null || echo 0)"
+        if [[ "$mtime" -ge "$btime" ]]; then log "recovery marker already written in this boot: kept"; return 0; fi
+    fi
+    now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    mkdir -p "$(dirname "$RECOVERY_MARKER")" 2>/dev/null || true
+    tmp="${RECOVERY_MARKER}.tmp.$$"
+    if ( umask 027; printf '{"failure_class":"BOOT_LOAD_FAILED","operation_result":"FAILED_DEGRADED","retry_count":0,"max_retries":1,"deferred_retry_pending":true,"first_failure_at":"%s","last_failure_at":"%s","rollback_attempted":false,"rollback_result":"not_attempted","backup_path":"","last_health_state":"%s","exhausted":false,"daemon_related":false}\n' "$now" "$now" "$health" > "$tmp" ) 2>/dev/null \
+        && mv -f -- "$tmp" "$RECOVERY_MARKER" 2>/dev/null; then
+        log "recovery marker written: BOOT_LOAD_FAILED (max_retries=1)"
+    else
+        rm -f -- "$tmp" 2>/dev/null
+        log "WARNING: recovery marker could NOT be written ($RECOVERY_MARKER)"
+    fi
+}
+
+# render_content <workdir>: nftban-core ruleset content -> <workdir>/content.nft; rc of the renderer.
+render_content() {
+    local core="${NFTBAN_CORE:-/usr/lib/nftban/bin/nftban-core}" rc=0
+    "$core" ruleset content > "$1/content.nft" 2> "$1/content.err" || rc=$?
+    return "$rc"
+}
+
+# nft_load <file>: stream to `nft -f -` under the writer lock. SELinux (EL): started by systemd,
+# nft runs as iptables_t, which may not open files under /var/lib/nftban (el9-clean Enforcing:
+# "Could not open file ... Permission denied", no AVC logged), so this shell reads the file and
+# nft's messages come back here. Prints nft's last message on failure.
+nft_load() {
+    local lerr
+    if lerr="$(cat -- "$1" | flock -o -w 60 "${NFTBAN_WRITERS_DIR:-/run/nftban-writers}"/nft_writers.lock nft -f - 2>&1)"; then return 0; fi
+    printf '%s' "${lerr##*$'\n'}"
+    return 1
+}
+
+content_emergency() {  # <why the projection is not in force> <validator>
+    local cause="$1" validate="$2"
+    local e1="${NFTBAN_BOOT_EMERGENCY:-$(dirname "$PROJ")/nftban-emergency.nft}" lerr work vstatus
+    if [[ ! -s "$e1" ]]; then
+        write_boot_marker down
+        record emergency-failed "boot projection did not load ($cause); emergency ruleset missing ($e1): NFTBan rules NOT loaded, host has NO NFTBan filtering"
+        return 0
+    fi
+    # v1.241 crash consistency: E1 and the projection are published one after the other with the
+    # SAME generation line. A projection newer than E1 (crash or failure between the two
+    # publications) means E1 may admit an obsolete SSH port: it is NOT loaded (UNPROTECTED, the
+    # recovery rebuild republishes both). Projection absent = nothing to compare: E1 is the last
+    # published pair's E1 and loads.
+    local pgen="" egen=""
+    if [[ -e "$PROJ" ]]; then
+        pgen="$(grep -m1 -oE '^# NFTBAN-GENERATION: [0-9a-f]+' -- "$PROJ" 2>/dev/null)" || pgen=""
+        egen="$(grep -m1 -oE '^# NFTBAN-GENERATION: [0-9a-f]+' -- "$e1" 2>/dev/null)" || egen=""
+        pgen="${pgen##* }"; egen="${egen##* }"
+        if [[ "$pgen" != "$egen" ]]; then
+            write_boot_marker down
+            record emergency-failed "boot projection did not load ($cause); emergency ruleset NOT loaded: it is from another publication (emergency ${egen:-none}, projection ${pgen:-none}) and may admit an obsolete SSH port: NFTBan rules NOT loaded, host has NO NFTBan filtering"
+            return 0
+        fi
+    fi
+    # Access contract (U-7): E1 is loaded only WITH the permanent + session whitelist, in ONE
+    # nft transaction (E1 + the renderer's whitelist statements; E1 has no ban sets). If the
+    # whitelist cannot be rendered or the kernel refuses any part, NOTHING is loaded: the
+    # access contract is never narrowed or broadened silently; the outcome is UNPROTECTED.
+    if ! work="$(mktemp -d "${NFTBAN_DATA_DIR:-/var/lib/nftban}/.boot-content.XXXXXX" 2>/dev/null)"; then
+        write_boot_marker down
+        record emergency-failed "boot projection did not load ($cause); emergency ruleset NOT loaded (no work directory for its whitelist): NFTBan rules NOT loaded, host has NO NFTBan filtering"
+        return 0
+    fi
+    if ! render_content "$work"; then
+        write_boot_marker down
+        record emergency-failed "boot projection did not load ($cause); emergency ruleset NOT loaded: its whitelist could not be rendered ($(tail -n 1 "$work/content.err" 2>/dev/null)): NFTBan rules NOT loaded, host has NO NFTBan filtering"
+        rm -rf -- "$work"; return 0
+    fi
+    { cat -- "$e1"; grep -E '^add element (ip nftban whitelist_ipv4|ip6 nftban whitelist_ipv6) ' "$work/content.nft"; } > "$work/emergency.nft" 2>/dev/null
+    if ! lerr="$(nft_load "$work/emergency.nft")"; then
+        write_boot_marker down
+        record emergency-failed "boot projection did not load ($cause); emergency ruleset refused by nft (with its whitelist, one transaction): ${lerr}: NFTBan rules NOT loaded, host has NO NFTBan filtering"
+        rm -rf -- "$work"; return 0
+    fi
+    rm -rf -- "$work"
+    # U-5: EMERGENCY only when the validator verifies E1 in both families.
+    # No pipe into an early-exiting reader (pipefail/EPIPE): capture, then parse the first match.
+    vstatus="$("$validate" --json 2>/dev/null)"
+    vstatus="$(grep -oE '"status"[[:space:]]*:[[:space:]]*"[a-z]+"' <<<"$vstatus")"
+    vstatus="${vstatus%%$'\n'*}"; vstatus="${vstatus%\"}"; vstatus="${vstatus##*\"}"
+    if [[ "$vstatus" == emergency ]]; then
+        write_boot_marker emergency
+        record emergency-loaded "boot projection did not load ($cause); emergency ruleset loaded with its whitelist and verified (SSH + whitelist admitted, forward dropped, no public services); recovery: one nftban firewall rebuild via nftban-rebuild-recovery"
+    else
+        write_boot_marker down
+        record emergency-failed "boot projection did not load ($cause); emergency ruleset loaded but NOT verified by the validator (status ${vstatus:-unreadable}); host is NOT protected"
+    fi
+    return 0
+}
+
 mode_content() {
     local STATE="${STATE_DIR}/boot-content.state"
-    local core="${NFTBAN_CORE:-/usr/lib/nftban/bin/nftban-core}" work rc=0 sum
+    local validate="${NFTBAN_VALIDATE:-/usr/lib/nftban/bin/nftban-validate}" work rc=0 sum infra irc lerr w
+    # Kernel bypass: the unit is already held by ConditionKernelCommandLine=!nftban=disabled;
+    # checked here too, so no other start path can load the emergency ruleset under the bypass.
+    for w in $(cat "${NFTBAN_PROC_CMDLINE:-/proc/cmdline}" 2>/dev/null); do
+        if [[ "$w" == nftban=disabled ]]; then
+            record content-skipped "kernel parameter nftban=disabled (emergency bypass): nothing loaded, emergency ruleset NOT loaded"; return 0
+        fi
+    done
     if [[ "$(stored_switch_state)" != on ]]; then
         record content-skipped "NFTBan is not enabled (stored choice); nothing loaded"; return 0
     fi
     command -v nft >/dev/null 2>&1 || { record content-skipped "nft not available"; return 0; }
-    # Typed probe (v1.228.4): only a verified ABSENT means "inert or bypassed"; an unreadable
-    # ruleset is not absence and loads nothing either, with its error class recorded.
-    # shellcheck source=/usr/lib/nftban/lib/nft_probe.sh
-    source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_probe.sh" 2>/dev/null \
-        || { record content-failed "typed nft probe (lib/nft_probe.sh) not available; nothing loaded"; return 0; }
-    nftban_nft_probe_table ip nftban boot-content || true
-    case "${NFTBAN_NFT_PROBE_VERDICT:-}" in
-        "$NFTBAN_NFT_PROBE_PRESENT") ;;
-        "$NFTBAN_NFT_PROBE_ABSENT")
-            record content-skipped "no ip nftban table (inert or bypassed projection); nothing loaded"; return 0 ;;
-        *)
-            record content-failed "ip nftban table not readable (${NFTBAN_NFT_PROBE_CLASS:-unknown}); nothing loaded"; return 0 ;;
+    if [[ -e "$PROJ" ]] && grep -qxF -- "$MARKER" "$PROJ" 2>/dev/null; then
+        record content-skipped "boot projection is inert; nothing loaded"; return 0
+    fi
+    [[ -x "$validate" ]] || { record content-failed "validator ($validate) not available: NFTBan ruleset state unknown; nothing loaded, emergency ruleset NOT loaded"; return 0; }
+    infra="$("$validate" --infrastructure 2>&1)"; irc=$?
+    infra="${infra//$'\t'/: }"
+    case "$irc" in
+        0)  ;;
+        10) content_emergency "${infra}" "$validate"; return 0 ;;
+        11) record emergency-active "emergency ruleset already loaded; nothing replaced"; return 0 ;;
+        *)  record content-failed "NFTBan ruleset could not be inspected (rc=$irc: ${infra:-no output}); nothing loaded, emergency ruleset NOT loaded (unknown is not absent)"; return 0 ;;
     esac
     work="$(mktemp -d "${NFTBAN_DATA_DIR:-/var/lib/nftban}/.boot-content.XXXXXX" 2>/dev/null)" \
         || { record content-failed "private work directory not created; sets stay empty until the daemon's sync"; return 0; }
-    "$core" ruleset content > "$work/content.nft" 2> "$work/content.err" || rc=$?
+    render_content "$work" || rc=$?
     if [[ $rc -ne 0 ]]; then
         record content-refused "renderer rc=$rc: $(tail -n 1 "$work/content.err" 2>/dev/null); sets stay empty until the daemon's sync"
         rm -rf -- "$work"; return 0
@@ -226,15 +345,10 @@ mode_content() {
     sum="$(grep -m1 '^RULESET_CONTENT' "$work/content.err" 2>/dev/null)"
     # The write boundary is taken (inline lock: this helper does not load the library);
     # /run/nftban-writers comes from tmpfiles (the unit orders after systemd-tmpfiles-setup.service).
-    # SELinux (EL): started by systemd, nft runs as iptables_t, which may not open files under
-    # /var/lib/nftban — el9-clean Enforcing: "Could not open file ... Permission denied", with no
-    # AVC logged (dontaudit), and the message itself was lost in a file there. So this shell reads
-    # the contents and streams them to `nft -f -`, and nft's messages come back to this shell.
-    local lerr
-    if lerr="$(cat -- "$work/content.nft" | flock -o -w 60 "${NFTBAN_WRITERS_DIR:-/run/nftban-writers}"/nft_writers.lock nft -f - 2>&1)"; then
+    if lerr="$(nft_load "$work/content.nft")"; then
         record content-loaded "${sum:-RULESET_CONTENT (no summary)}"
     else
-        record content-failed "nft -f refused the contents: ${lerr##*$'\n'}; sets stay empty until the daemon's sync"
+        record content-failed "nft -f refused the contents: ${lerr}; sets stay empty until the daemon's sync"
     fi
     rm -rf -- "$work"
     return 0

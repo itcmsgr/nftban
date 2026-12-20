@@ -89,7 +89,7 @@ func TestApplyQuiesceInactiveUnitsMaskedNotStopped(t *testing.T) {
 
 func TestTableWriterUnitsNamesSocketAndTimers(t *testing.T) {
 	got := strings.Join(TableWriterUnits, ",")
-	for _, want := range []string{"nftband.socket", "nftban-rebuild-recovery.timer", "nftban-maintenance.timer"} {
+	for _, want := range []string{"nftband.socket", "nftban-rebuild-recovery.path", "nftban-rebuild-recovery.timer", "nftban-maintenance.timer"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("TableWriterUnits lacks %s: %s", want, got)
 		}

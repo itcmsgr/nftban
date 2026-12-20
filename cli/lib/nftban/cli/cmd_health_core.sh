@@ -641,10 +641,18 @@ nftban_health_cmd_nagios() {
     [[ $ok_count -lt 0 ]] && ok_count=0
 
     # Get ban count for perfdata
-    local ban_count=0
+    # v1.241 RAT-046 part 3: the stats library is not loaded on this path, so
+    # bans= was always the initial 0. Read the ban sets with the reader `nftban
+    # status` uses; a count that could not be read is "U" (Nagios perfdata for
+    # unknown), not the word UNKNOWN and not 0.
+    local ban_count=U _e4 _e6
     if declare -f nftban_stats_count_active_bans >/dev/null 2>&1; then
-        ban_count=$(nftban_stats_count_active_bans 2>/dev/null || echo 0)
+        ban_count=$(nftban_stats_count_active_bans 2>/dev/null || echo U)
+    elif declare -f nftban_nft_ban_entries >/dev/null 2>&1; then
+        _e4=$(nftban_nft_ban_entries ipv4); _e6=$(nftban_nft_ban_entries ipv6)
+        ban_count=$(nftban_count_sum "${_e4##* }" "${_e6##* }")
     fi
+    [[ "$ban_count" =~ ^[0-9]+$ ]] || ban_count=U
 
     # Perfdata format: label=value[;warn;crit;min;max]
     local perfdata="checks=${total_checks} ok=${ok_count} warnings=${warning_count} errors=${error_count} bans=${ban_count}"

@@ -168,6 +168,19 @@ func NewMarker(class FailureClass, result OperationResult) *RecoveryMarker {
 	}
 }
 
+// MaxInfraRecoveryAttempts bounds the recovery of a missing ruleset (doc 21 §5.3): one
+// attempt, then the marker is exhausted until an operator rebuild clears it.
+const MaxInfraRecoveryAttempts = 1
+
+// NewInfraMarker creates the marker for BOOT_LOAD_FAILED / SYNC_INFRA_MISSING: one
+// recovery attempt pending, max_retries=1.
+func NewInfraMarker(class FailureClass) *RecoveryMarker {
+	m := NewMarker(class, ResultFailedDegraded)
+	m.MaxRetries = MaxInfraRecoveryAttempts
+	m.DeferredRetryPending = true
+	return m
+}
+
 // IncrementRetry updates the marker for a retry attempt.
 func (m *RecoveryMarker) IncrementRetry() {
 	m.RetryCount++

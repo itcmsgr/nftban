@@ -29,7 +29,10 @@
 # v1.240 (ddos-ladder) LOWERED 87 -> 86: nftban_ddos_penalty_scan no longer
 # gates on an untyped `nft list set … &>/dev/null`; its read is three-valued
 # (read / absent / cannot read) through _nftban_ddos_penalty_read_set.
-UNTYPED_PROBE_COUNT=86
+# v1.241 (R4/R7 count readers) LOWERED 86 -> 80: element counts that were read
+# with untyped `nft list set` calls now go through the canonical count reader,
+# which removes six untyped probes. Tightened in the same change, per the rule above.
+UNTYPED_PROBE_COUNT=80
 
 # -----------------------------------------------------------------------------
 # G-2a ALLOWLIST — failure-to-mutation sites that PRE-DATE PR-3

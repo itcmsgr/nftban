@@ -18,6 +18,7 @@
 package setsync
 
 import (
+	"errors"
 	"sync"
 	"testing"
 
@@ -28,6 +29,9 @@ import (
 // nftMsgNewTable is NFT_MSG_NEWTABLE as it appears in a batch's netlink header
 // type field. Batches are wrapped in BATCH_BEGIN(16) / BATCH_END(17).
 const nftMsgNewTable = 2560
+
+// nftMsgNewSet is NFT_MSG_NEWSET (9) in the nftables subsystem.
+const nftMsgNewSet = 2569
 
 // txRecorder records one entry per transmitted batch so a test can attribute
 // which operations rode in which transaction.
@@ -61,6 +65,40 @@ func (r *txRecorder) dial(req []netlink.Message) ([]netlink.Message, error) {
 	// Echo the batch, as google/nftables' own tests do, so Flush takes its
 	// acknowledgement path.
 	return req, nil
+}
+
+// messagesOfType counts operations of one message type across every transmitted batch.
+func (r *txRecorder) messagesOfType(typ netlink.HeaderType) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for _, b := range r.sends {
+		for _, m := range b {
+			if m.Header.Type == typ {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// maxOfTypeInOneBatch: how many operations of one type rode inside a SINGLE transaction.
+func (r *txRecorder) maxOfTypeInOneBatch(typ netlink.HeaderType) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	worst := 0
+	for _, b := range r.sends {
+		n := 0
+		for _, m := range b {
+			if m.Header.Type == typ {
+				n++
+			}
+		}
+		if n > worst {
+			worst = n
+		}
+	}
+	return worst
 }
 
 // newTableMessages counts NEWTABLE operations across every transmitted batch.
@@ -125,20 +163,54 @@ func TestINVNFTTX01_OneMethodOneTransaction(t *testing.T) {
 		},
 	}
 
-	// Two independent mutating transactions through real entry points.
-	if _, err := m.GetOrCreateTable(nftables.TableFamilyIPv4); err != nil {
-		t.Fatalf("GetOrCreateTable v4: %v", err)
+	// Two independent mutating transactions through real entry points. v1.241: the table
+	// path no longer creates anything (GetOrCreateTable is lookup only, see
+	// TestGetOrCreateTableNeverCreatesATable), so the two writers are set creations.
+	t4 := &nftables.Table{Family: nftables.TableFamilyIPv4, Name: "nftban"}
+	t6 := &nftables.Table{Family: nftables.TableFamilyIPv6, Name: "nftban"}
+	if _, err := m.GetOrCreateSet(t4, "tx_probe_ipv4", true); err != nil {
+		t.Fatalf("GetOrCreateSet v4: %v", err)
 	}
-	if _, err := m.GetOrCreateTable(nftables.TableFamilyIPv6); err != nil {
-		t.Fatalf("GetOrCreateTable v6: %v", err)
+	if _, err := m.GetOrCreateSet(t6, "tx_probe_ipv6", false); err != nil {
+		t.Fatalf("GetOrCreateSet v6: %v", err)
 	}
 
-	if got := rec.maxNewTablesInOneBatch(); got != 1 {
-		t.Fatalf("INV-NFT-TX-01 VIOLATED: a single transaction carried %d NEWTABLE operations; "+
+	if got := rec.maxOfTypeInOneBatch(nftMsgNewSet); got != 1 {
+		t.Fatalf("INV-NFT-TX-01 VIOLATED: a single transaction carried %d NEWSET operations; "+
 			"each method invocation must own its own transaction", got)
 	}
-	if got := rec.newTableMessages(); got != 2 {
-		t.Fatalf("expected each transaction to transmit its own NEWTABLE exactly once, got %d", got)
+	if got := rec.messagesOfType(nftMsgNewSet); got != 2 {
+		t.Fatalf("expected each transaction to transmit its own NEWSET exactly once, got %d", got)
+	}
+}
+
+// TestGetOrCreateTableNeverCreatesATable (v1.241, BOOT-RULESET-LOAD-FAILURE): with no nftban
+// table in the kernel, the lookup returns ErrTableAbsent and transmits NO transaction (before,
+// it committed a NEWTABLE: the hookless table). A present table is found and cached.
+func TestGetOrCreateTableNeverCreatesATable(t *testing.T) {
+	rec := &txRecorder{}
+	m := &NFTManager{
+		cachedTables: make(map[nftables.TableFamily]*nftables.Table),
+		newConn: func() (*nftables.Conn, error) {
+			return nftables.New(nftables.WithTestDial(rec.dial))
+		},
+	}
+	for _, fam := range []nftables.TableFamily{nftables.TableFamilyIPv4, nftables.TableFamilyIPv6} {
+		tbl, err := m.GetOrCreateTable(fam)
+		if tbl != nil || !errors.Is(err, ErrTableAbsent) {
+			t.Fatalf("family %v: table=%v err=%v, want nil + ErrTableAbsent", fam, tbl, err)
+		}
+	}
+	if n := len(rec.sends); n != 0 {
+		t.Fatalf("lookup transmitted %d transaction(s); it must never write", n)
+	}
+	if got := rec.messagesOfType(nftMsgNewTable); got != 0 {
+		t.Fatalf("NEWTABLE transmitted %d times", got)
+	}
+	// Negative arm: a cached (present) table is returned without error.
+	m.setCachedTable(nftables.TableFamilyIPv4, &nftables.Table{Name: "nftban", Family: nftables.TableFamilyIPv4})
+	if tbl, err := m.GetOrCreateTable(nftables.TableFamilyIPv4); err != nil || tbl == nil {
+		t.Fatalf("present table: table=%v err=%v", tbl, err)
 	}
 }
 

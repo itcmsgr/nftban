@@ -219,9 +219,9 @@ func TestIPv6Parity_BotGuard(t *testing.T) {
 		"conf.d/botguard/main.conf": `HTTP_BOTGUARD_ENABLED="true"`,
 	})
 	defer cleanup()
-	old := countSetElementsFunc
-	countSetElementsFunc = func(_, _ string) int { return 0 }
-	defer func() { countSetElementsFunc = old }()
+	old := countSetElementsStateFunc
+	countSetElementsStateFunc = func(_, _ string) (int, bool, bool) { return 0, true, false }
+	defer func() { countSetElementsStateFunc = old }()
 	SetJournalReader(mockJournalReader{lines: []string{"module_start: botguard"}})
 	defer SetJournalReader(SystemdJournalReader{})
 

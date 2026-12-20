@@ -20,6 +20,12 @@ set -Eeuo pipefail
 [[ -n "${_NFTBAN_PANEL_DIRECTADMIN_LOADED:-}" ]] && return 0
 readonly _NFTBAN_PANEL_DIRECTADMIN_LOADED=1
 
+# v1.241 R4/R7: canonical set counter (nftban_nft_count_set / nftban_nft_ban_entries).
+# shellcheck source=/usr/lib/nftban/lib/nft_schema.sh
+if [[ -f "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_schema.sh" ]]; then
+    source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_schema.sh" || return 1
+fi
+
 # =============================================================================
 # HELP
 # =============================================================================
@@ -602,10 +608,10 @@ nftban_panel_directadmin_report() {
 
         # Count IPs
         local ipv4_count ipv6_count
-        ipv4_count=$(nft list set ${NFTBAN_TABLE_IPV4} cloudflare_ipv4 2>/dev/null | grep -c 'elements' || true)
-        ipv4_count=${ipv4_count:-0}
-        ipv6_count=$(nft list set ${NFTBAN_TABLE_IPV6} cloudflare_ipv6 2>/dev/null | grep -c 'elements' || true)
-        ipv6_count=${ipv6_count:-0}
+        # v1.241 R4/R7: `grep -c 'elements'` printed 1 for any non-empty set. Canonical
+        # reader; UNKNOWN when the set cannot be read.
+        ipv4_count=$(nftban_nft_count_set ip nftban cloudflare_ipv4)
+        ipv6_count=$(nftban_nft_count_set ip6 nftban cloudflare_ipv6)
 
         echo "   IPv4 ranges: $ipv4_count"
         echo "   IPv6 ranges: $ipv6_count"

@@ -810,15 +810,44 @@ _cmd_zabbix_push() {
             port=$(_zabbix_config_get "NFTBAN_ZABBIX_PORT" "10051")
 
             # Collect basic metrics
-            local version bans_total
-            version=$(cat /etc/nftban/VERSION 2>/dev/null || echo "unknown")
-            bans_total=$(timeout 10s nft list set "${NFTBAN_TABLE_IPV4}" blacklist_ipv4 2>/dev/null | grep -c "elements" || true)
-            bans_total=${bans_total:-0}
+            local version bans_total _b4 _b6
+            # v1.241 BUG-SNAPSHOT-ZABBIX-READ-NONEXISTENT-VERSION-FILE: /etc/nftban/VERSION
+            # does not exist (always "unknown"); the packaged file is <lib dir>/VERSION.
+            version=$(tr -d '[:space:]' < "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/VERSION" 2>/dev/null) || version=""
+            version="${version:-unknown}"
+            # v1.241 R4/R7 (OPEN_NFT_TRUTH_AND_COUNT_SINGLE_AUTHORITY): `grep -c "elements"`
+            # sent 1 for any non-empty set (feed set only). Canonical reader: IPv4 + IPv6
+            # ban set entries, as `nftban status`. An unreadable count is NOT sent as 0.
+            # Loaded here, not at file top: the heredoc-safety allowlist pins line numbers.
+            if ! declare -f nftban_nft_ban_entries >/dev/null 2>&1; then
+                # shellcheck source=/usr/lib/nftban/lib/nft_schema.sh
+                source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_schema.sh" || return 1
+            fi
+            _b4=$(nftban_nft_ban_entries ipv4); _b6=$(nftban_nft_ban_entries ipv6)
+            bans_total=$(nftban_count_sum "${_b4##* }" "${_b6##* }")
 
             echo "Sending basic metrics..."
-            zabbix_sender -z "$server" -p "$port" -s "$hostname" \
-                -k "nftban.version" -o "$version" \
-                -k "nftban.active.count" -o "$bans_total"
+            # v1.241 BUG-ZABBIX-BASIC-PUSH-MULTIPLE-KEYS-ONE-SENDER-CALL: zabbix_sender
+            # takes ONE -k/-o pair per call (the connectivity test above sends one);
+            # two pairs in one call did not send both. One call per key, and success
+            # is reported only when every call succeeded.
+            local -a _zkeys=("nftban.version" "$version")
+            if nftban_count_is_known "$bans_total"; then
+                _zkeys+=("nftban.active.count" "$bans_total")
+            else
+                _zabbix_print_warning "Ban count unavailable (nft read failed): nftban.active.count not sent"
+            fi
+            local _zi _zfail=0
+            for (( _zi = 0; _zi < ${#_zkeys[@]}; _zi += 2 )); do
+                if ! zabbix_sender -z "$server" -p "$port" -s "$hostname" \
+                        -k "${_zkeys[_zi]}" -o "${_zkeys[_zi+1]}"; then
+                    _zabbix_print_error "zabbix_sender failed for ${_zkeys[_zi]}"
+                    _zfail=1
+                fi
+            done
+            if (( _zfail )); then
+                return 1
+            fi
 
             _zabbix_print_success "Basic metrics pushed"
         else

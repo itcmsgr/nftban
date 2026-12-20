@@ -6,10 +6,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 # meta:name="boot_projection_v1229_13_test"
 # meta:type="test"
-# meta:version="1.0.0"
+# meta:version="1.2.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-08-28"
-# meta:description="Locks the P12-FPA Phase 1 boot-projection generator. T1 path/header authority. T2 FAIL-CLOSED when the render authority is absent (the generator must never substitute placeholders itself). T3 generation from the REAL canonical schema through the REAL _firewall_substitute_placeholders. T4 DETERMINISM — two generations from identical inputs are byte-identical, which is what makes drift detectable. T5 the generated projection parses under nft -c. T6 a candidate that fails validation must NOT replace an existing good projection, and must leave no temp file. T7 unrendered placeholders never reach disk. T8 atomicity — no .tmp residue. T2c/T10 (v1.234 R-11) the projection requires the effective service-port authority (no template fallback) and publish-from-rendered carries the rebuild-loaded ruleset verbatim without removing it. Hermetic: TMPDIR sandbox, NFTBAN_LIB_DIR/NFTBAN_CONFIG_DIR redirected, no host or systemd state touched."
+# meta:description="Locks the P12-FPA Phase 1 boot-projection generator. T1 path/header authority. T2 FAIL-CLOSED when the render authority is absent (the generator must never substitute placeholders itself). T3 generation from the REAL canonical schema through the REAL _firewall_substitute_placeholders. T4 DETERMINISM — two generations from identical inputs are byte-identical, which is what makes drift detectable. T5 the generated projection parses under nft -c. T6 a candidate that fails validation must NOT replace an existing good projection, and must leave no temp file. T7 unrendered placeholders never reach disk. T8 atomicity — no .tmp residue. T2c/T10 (v1.234 R-11) the projection requires the effective service-port authority (no template fallback) and publish-from-rendered carries the rebuild-loaded ruleset verbatim without removing it (v1.241: after the header and the generation line shared with E1). Hermetic: TMPDIR sandbox, NFTBAN_LIB_DIR/NFTBAN_CONFIG_DIR redirected, no host or systemd state touched."
 # meta:input="cli/lib/nftban/lib/boot_projection.sh, cli/lib/nftban/cli/cmd_firewall.sh, install/nftables/nftables.conf.tpl"
 # meta:output="PASS/FAIL per assertion; exit 1 on any failure"
 # meta:depends="bash,nft,mktemp,grep,diff"
@@ -93,6 +93,8 @@ if [[ "$_can_validate" -eq 0 ]]; then
     nft() {
         local a prev="" f=""
         for a in "$@"; do [[ "$prev" == "-f" ]] && f="$a"; prev="$a"; done
+        # v1.241: the validator feeds the file on stdin (`-f -`); like real nft, read all of it.
+        if [[ "$f" == - ]]; then f="$SB/stub-stdin.nft"; cat > "$f"; fi
         case " $* " in
             *" -c "*) [[ -n "$f" && -f "$f" ]] || return 1
                       grep -qE 'NOT_NFT_SYNTAX|NOT_VALID|__[A-Z0-9_]+__' "$f" && return 1
@@ -319,9 +321,10 @@ _firewall_complete_service_ports "$R" 2>/dev/null || _rrc=$?
 RO="$SB/conf/generated/t10.nft"
 HDR_N=$(nftban_boot_projection_header | wc -l)
 if [[ "$_rrc" -eq 0 ]] && nftban_boot_projection_publish "$R" "$RO" 2>"$SB/t10.err" && [[ -s "$R" ]] \
-   && diff -q <(tail -n +2 "$R") <(tail -n +$((HDR_N + 2)) "$RO") >/dev/null \
+   && diff -q <(tail -n +2 "$R") <(tail -n +$((HDR_N + 3)) "$RO") >/dev/null \
+   && [[ "$(sed -n "$((HDR_N + 2))p" "$RO")" == "# NFTBAN-GENERATION: $(nftban_boot_generation "$R")" ]] \
    && grep -qE 'elements = \{ 22, 80, 443, 8443 \}' "$RO"; then
-    ok "T10 publish carries the rendered ruleset verbatim (complete ports), caller's file kept"
+    ok "T10 publish carries the rendered ruleset verbatim (complete ports) after the header and its generation line, caller's file kept"
 else
     bad "T10 publish-from-rendered did not carry the rendered ruleset verbatim (render rc=$_rrc)"
     sed -n '1,5s/^/         /p' "$SB/t10.err" 2>/dev/null

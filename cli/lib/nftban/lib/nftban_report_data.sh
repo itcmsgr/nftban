@@ -92,13 +92,26 @@ nftban_report_collect_all() {
         _data[BANS_PERM]=$(echo "$counts_json" | jq -r '.permanent.total // "UNKNOWN"')
         _data[WHITELIST_COUNT]=$(echo "$counts_json" | jq -r '.whitelist.total // "UNKNOWN"')
     else
-        # Fallback without jq
-        _data[BANS_IPV4]=0
-        _data[BANS_IPV6]=0
-        _data[ACTIVE_BANS]=0
-        _data[BANS_TEMP]=0
-        _data[BANS_PERM]=0
-        _data[WHITELIST_COUNT]=0
+        # v1.241 (RAT-046 / CI-A008 follow-up): without jq nothing was read, so
+        # every count is UNKNOWN. These were hard-coded 0 ("nothing banned,
+        # nothing whitelisted") for a host that was never measured.
+        _data[BANS_IPV4]=UNKNOWN
+        _data[BANS_IPV6]=UNKNOWN
+        _data[ACTIVE_BANS]=UNKNOWN
+        _data[BANS_TEMP]=UNKNOWN
+        _data[BANS_PERM]=UNKNOWN
+        _data[WHITELIST_COUNT]=UNKNOWN
+    fi
+
+    # v1.241 RAT-046: ban figures from the reader `nftban status` uses (feed +
+    # local ban set + campaign /24 set per family). .blacklist.* above is the
+    # feed set only, so a host whose bans are all local reported 0 active bans.
+    if declare -f nftban_nft_ban_entries >/dev/null 2>&1; then
+        local _e4 _e6
+        _e4=$(nftban_nft_ban_entries ipv4); _e6=$(nftban_nft_ban_entries ipv6)
+        _data[BANS_IPV4]="${_e4##* }"
+        _data[BANS_IPV6]="${_e6##* }"
+        _data[ACTIVE_BANS]=$(nftban_count_sum "${_e4##* }" "${_e6##* }")
     fi
 
     # Basic system info

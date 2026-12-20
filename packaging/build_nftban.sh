@@ -1828,8 +1828,16 @@ if [ -x "\$NFTBAN_INSTALLER" ]; then
     elif [ "\$INSTALL_MODE" = "upgrade" ] && { [ "\${INSTALLER_EXIT:-0}" -le 1 ] || [ "\${INSTALLER_EXIT:-0}" -eq 14 ]; } && [ -x /usr/sbin/nftban ]; then
         # v1.237 (UX-UPDATE-OUTPUT-SHOWS-LEGACY-V1145-MIGRATION-LINES): the reload itself is unchanged.
         # The v1.145 progress/success lines printed on every upgrade are dropped; a failure still warns.
-        if ! /usr/sbin/nftban firewall reload --quiet >/dev/null 2>&1; then
-            echo "[NFTBan] WARN: firewall reload after upgrade did not complete; previous ruleset retained — upgrade continues."
+        # v1.241 BUG-UPGRADE-POST-RELOAD-FAILS-SILENTLY-OUTPUT-DISCARDED (diagnosability only):
+        # same call, same outcome; stdout still discarded, stderr + rc go to the installer log.
+        _nftban_rl_rc=0
+        _nftban_rl_err=\$(/usr/sbin/nftban firewall reload --quiet 2>&1 >/dev/null) || _nftban_rl_rc=\$?
+        {
+            echo "[\$(date -u -Iseconds 2>/dev/null)] post-upgrade: nftban firewall reload --quiet rc=\${_nftban_rl_rc}"
+            [ -n "\$_nftban_rl_err" ] && printf '%%s\\n' "\$_nftban_rl_err"
+        } 2>/dev/null >> /var/log/nftban/installer.log || true
+        if [ "\$_nftban_rl_rc" -ne 0 ]; then
+            echo "[NFTBan] WARN: firewall reload after upgrade did not complete (rc=\${_nftban_rl_rc}); previous ruleset retained — upgrade continues. Details: /var/log/nftban/installer.log"
             echo "[NFTBan] WARN: to apply it manually, run: nftban firewall reload"
         fi
     fi
@@ -2419,6 +2427,8 @@ fi
 /usr/lib/systemd/system/*.service
 /usr/lib/systemd/system/*.socket
 /usr/lib/systemd/system/*.timer
+# v1.241: nftban-rebuild-recovery.path (the marker-triggered recovery)
+/usr/lib/systemd/system/*.path
 # Polkit rules
 /etc/polkit-1/rules.d/10-nftban-systemd.rules
 /etc/polkit-1/rules.d/20-nftban-auditor.rules

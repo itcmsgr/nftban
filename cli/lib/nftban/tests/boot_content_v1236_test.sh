@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-11-04"
-# meta:description="Hermetic test of nftban-boot-early.sh content (nftban-boot-content.service): loads the renderer's durable set contents with nft -f only when NFTBan is enabled and the ip nftban table is present; a disabled switch, an absent table, a refused render or a refused load loads nothing, is recorded in boot-content.state and exits 0; the private work directory is removed; the bypass state file is untouched. The unit orders after nftables.service and before network-pre.target and carries the bypass and failed-rollback conditions. nft and nftban-core are stubs."
+# meta:description="Hermetic test of nftban-boot-early.sh content (nftban-boot-content.service): loads the renderer's durable set contents with nft -f only when NFTBan is enabled and the validator reports the base infrastructure READY; a disabled switch, an inert projection, a refused render or a refused load loads nothing, is recorded in boot-content.state and exits 0. v1.241 BOOT-RULESET-LOAD-FAILURE: infrastructure MISSING (absent/hookless) loads the emergency ruleset E1 + only the whitelist statements, records emergency-loaded when the validator verifies EMERGENCY (else emergency-failed) and writes the BOOT_LOAD_FAILED marker (max_retries=1, once per boot, a previous boot's marker replaced); E1 missing = emergency-failed 'NO NFTBan filtering'; E1 already loaded = emergency-active; UNINSPECTABLE or no validator = content-failed, nothing loaded, no E1, no marker. The private work directory is removed; the bypass state file is untouched. The unit orders after nftables.service and before network-pre.target and carries the bypass and failed-rollback conditions. nft, nftban-core and nftban-validate are stubs."
 #
 # meta:inventory.files="boot_content_v1236_test.sh"
 # meta:inventory.binaries="bash"
@@ -44,14 +44,16 @@ mkdir -p "$tmp/bin" "$tmp/run" "$tmp/data"
 mkdir -p "$tmp/writers"
 export NFTBAN_BOOT_STATE_DIR="$tmp/run" NFTBAN_SERVICES_CONF="$tmp/services.conf" \
        NFTBAN_CORE="$tmp/bin/nftban-core" NFTBAN_DATA_DIR="$tmp/data" NFTBAN_WRITERS_DIR="$tmp/writers" STUB="$tmp" \
-       NFTBAN_LIB_DIR="$REPO_ROOT/cli/lib/nftban"
+       NFTBAN_LIB_DIR="$REPO_ROOT/cli/lib/nftban" NFTBAN_VALIDATE="$tmp/bin/nftban-validate" \
+       NFTBAN_BOOT_PROJECTION="$tmp/proj.nft" NFTBAN_BOOT_EMERGENCY="$tmp/e1.nft" NFTBAN_RECOVERY_MARKER="$tmp/marker.json" \
+       NFTBAN_PROC_CMDLINE="$tmp/cmdline.none"
 cat > "$tmp/bin/nft" <<'S'
 #!/usr/bin/env bash
 echo "$*" >> "$STUB/nft.calls"
 case "$1 $2" in
     "list tables") [[ -f "$STUB/unreadable" ]] && { echo "Error: Operation not permitted" >&2; exit 1; }
                    echo "table inet filter"; [[ -f "$STUB/table_present" ]] && printf 'table ip nftban\ntable ip6 nftban\n'; exit 0 ;;
-    "-f -")        cat > "$STUB/loaded.nft"; [[ -f "$STUB/load_fails" ]] && { echo "Error: Could not process rule: No such file or directory" >&2; exit 1; }; exit 0 ;;
+    "-f -")        cat >> "$STUB/loaded.nft"; [[ -f "$STUB/load_fails" ]] && { echo "Error: Could not process rule: No such file or directory" >&2; exit 1; }; exit 0 ;;
     "-f "*)        echo "Error: Could not open file \"$2\": Permission denied" >&2; exit 1 ;;  # a path is never passed (SELinux, EL)
 esac
 exit 0
@@ -62,9 +64,25 @@ cat > "$tmp/bin/nftban-core" <<'S'
 rc=$(cat "$STUB/render_rc" 2>/dev/null || echo 0)
 if [[ "$rc" != 0 ]]; then echo "refused before any change: oversized" >&2; exit "$rc"; fi
 echo 'add element ip nftban blacklist_manual_ipv4 { 192.0.2.10 }'
+echo 'add element ip nftban whitelist_ipv4 { 198.51.100.7 }'
+echo 'add element ip6 nftban whitelist_ipv6 { 2001:db8::7 }'
 echo "RULESET_CONTENT elements=1 carried=0 expired=0 exempt=0 omitted=0 sets=[blacklist_manual_ipv4=1]" >&2
 S
-chmod 755 "$tmp/bin/nft" "$tmp/bin/nftban-core"
+# nftban-validate stub: --infrastructure exits $STUB/infra_rc (0 READY, 10 MISSING, 11 EMERGENCY,
+# 12 UNINSPECTABLE); --json prints the status in $STUB/vstatus.
+cat > "$tmp/bin/nftban-validate" <<'S'
+#!/usr/bin/env bash
+case "${1:-}" in
+    --infrastructure) rc=$(cat "$STUB/infra_rc" 2>/dev/null || echo 0)
+                      case "$rc" in 0) echo READY;; 10) printf 'INFRASTRUCTURE_MISSING\tip nftban table absent\n';; 11) echo EMERGENCY_RULESET_ACTIVE;; *) printf 'INFRASTRUCTURE_UNINSPECTABLE\tnft: Operation not permitted\n';; esac
+                      exit "$rc" ;;
+    --json)           printf '{\n  "status": "%s",\n  "findings": []\n}\n' "$(cat "$STUB/vstatus" 2>/dev/null || echo down)"; exit 1 ;;
+esac
+exit 3
+S
+printf '#!/usr/sbin/nft -f\n# E1 BODY\ntable ip nftban { }\n' > "$tmp/e1.nft"
+printf '#!/usr/sbin/nft -f\ntable ip nftban { }\n' > "$tmp/proj.nft"
+chmod 755 "$tmp/bin/nft" "$tmp/bin/nftban-core" "$tmp/bin/nftban-validate"
 export PATH="$tmp/bin:$PATH"
 echo 'NFTBAN_ENABLED="true"' > "$tmp/services.conf"
 echo "outcome=primary" > "$tmp/run/boot-bypass.state"
@@ -86,18 +104,81 @@ echo 'NFTBAN_ENABLED="false"' > "$tmp/services.conf"; run || fail "disabled exit
 echo 'NFTBAN_ENABLED="true"' > "$tmp/services.conf"
 pass "disabled: skipped, nothing loaded"
 
-# 3. table absent (inert or bypassed projection) -> nothing loaded
-rm -f "$tmp/table_present"; run || fail "no-table exit $?"
-[[ "$(state)" == content-skipped ]] && ! grep -q '^-f' "$tmp/nft.calls" || fail "no table: outcome=$(state)"
-touch "$tmp/table_present"
-pass "no ip nftban table: skipped, nothing loaded"
+# 3. v1.241: infrastructure MISSING (absent / hookless) -> E1 + whitelist only, verified, marker
+echo 10 > "$tmp/infra_rc"; echo emergency > "$tmp/vstatus"; rm -f "$tmp/marker.json"
+run || fail "missing exit $?"
+[[ "$(state)" == emergency-loaded ]] || fail "missing: outcome=$(state) $(cat "$tmp/run/boot-content.state")"
+grep -q '^# E1 BODY' "$tmp/loaded.nft" || fail "missing: E1 not loaded"
+grep -q 'whitelist_ipv4 { 198.51.100.7 }' "$tmp/loaded.nft" && grep -q 'whitelist_ipv6 { 2001:db8::7 }' "$tmp/loaded.nft" || fail "missing: whitelist not loaded into E1"
+! grep -q blacklist_manual_ipv4 "$tmp/loaded.nft" || fail "missing: ban statements loaded into E1"
+grep -q 'ip nftban table absent' "$tmp/run/boot-content.state" || fail "missing: cause not recorded"
+grep -q '"failure_class":"BOOT_LOAD_FAILED"' "$tmp/marker.json" && grep -q '"max_retries":1' "$tmp/marker.json" \
+    && grep -q '"deferred_retry_pending":true' "$tmp/marker.json" && grep -q '"last_health_state":"emergency"' "$tmp/marker.json" || fail "missing: marker $(cat "$tmp/marker.json" 2>/dev/null)"
+[[ -z "$(ls -A "$tmp/data")" ]] || fail "missing: work directory left behind"
+pass "infrastructure missing: E1 + whitelist loaded (no bans), verified EMERGENCY, marker BOOT_LOAD_FAILED max_retries=1"
 
-# 3b. ruleset unreadable (typed probe CANNOT_READ) -> not treated as absent, nothing loaded, recorded
-touch "$tmp/unreadable"; run || fail "unreadable exit $?"
-[[ "$(state)" == content-failed ]] && ! grep -q '^-f' "$tmp/nft.calls" || fail "unreadable: outcome=$(state)"
-grep -q 'not readable' "$tmp/run/boot-content.state" || fail "unreadable: reason not recorded"
-rm -f "$tmp/unreadable"
-pass "ruleset unreadable: CANNOT_READ recorded, nothing loaded"
+# 3a. once per boot: a marker written in this boot is kept (no reset of its bounds)
+sed -i 's/"retry_count":0/"retry_count":1/' "$tmp/marker.json"
+run; grep -q '"retry_count":1' "$tmp/marker.json" || fail "same boot: marker rewritten"
+# a marker from a PREVIOUS boot is replaced (one attempt per boot)
+btime=$(awk '/^btime/ {print $2}' /proc/stat); touch -d "@$((btime - 100))" "$tmp/marker.json"
+run; grep -q '"retry_count":0' "$tmp/marker.json" || fail "previous boot: marker not replaced"
+pass "marker: kept within the boot, replaced across boots"
+
+# 3b. E1 loaded but the validator does not verify it -> emergency-failed, never EMERGENCY
+echo down > "$tmp/vstatus"; run
+[[ "$(state)" == emergency-failed ]] && grep -q 'NOT verified' "$tmp/run/boot-content.state" || fail "unverified: outcome=$(state)"
+echo emergency > "$tmp/vstatus"
+pass "E1 not verified: emergency-failed"
+
+# 3c. E1 missing -> emergency-failed, NO NFTBan filtering, nothing loaded
+mv "$tmp/e1.nft" "$tmp/e1.away"; rm -f "$tmp/marker.json"; run
+[[ "$(state)" == emergency-failed ]] && grep -q 'NO NFTBan filtering' "$tmp/run/boot-content.state" && ! grep -q '^-f' "$tmp/nft.calls" || fail "E1 missing: outcome=$(state)"
+grep -q '"last_health_state":"down"' "$tmp/marker.json" || fail "E1 missing: marker $(cat "$tmp/marker.json" 2>/dev/null)"
+mv "$tmp/e1.away" "$tmp/e1.nft"
+pass "E1 missing: emergency-failed (no NFTBan filtering), marker written"
+
+# 3d. E1 refused by nft -> emergency-failed with nft's message
+touch "$tmp/load_fails"; run
+[[ "$(state)" == emergency-failed ]] && grep -q 'Could not process rule' "$tmp/run/boot-content.state" || fail "E1 refused: outcome=$(state)"
+rm -f "$tmp/load_fails"
+pass "E1 refused: emergency-failed, nft's message recorded"
+
+# 3e. E1 already loaded -> nothing replaced
+echo 11 > "$tmp/infra_rc"; run
+[[ "$(state)" == emergency-active ]] && ! grep -q '^-f' "$tmp/nft.calls" || fail "emergency active: outcome=$(state)"
+pass "E1 already loaded: emergency-active, nothing loaded"
+
+# 3f. UNINSPECTABLE -> nothing loaded, E1 NOT loaded, no marker (unknown is not absent)
+echo 12 > "$tmp/infra_rc"; rm -f "$tmp/marker.json"; run
+[[ "$(state)" == content-failed ]] && ! grep -q '^-f' "$tmp/nft.calls" && [[ ! -e "$tmp/marker.json" ]] || fail "uninspectable: outcome=$(state)"
+grep -q 'could not be inspected' "$tmp/run/boot-content.state" || fail "uninspectable: reason not recorded"
+pass "ruleset uninspectable: content-failed, no E1, no marker"
+
+# 3g. validator not installed -> content-failed, nothing loaded
+mv "$tmp/bin/nftban-validate" "$tmp/bin/v.away"; run
+[[ "$(state)" == content-failed ]] && ! grep -q '^-f' "$tmp/nft.calls" && [[ ! -e "$tmp/marker.json" ]] || fail "no validator: outcome=$(state)"
+mv "$tmp/bin/v.away" "$tmp/bin/nftban-validate"
+pass "validator absent: content-failed, nothing loaded"
+
+# 3i. kernel bypass nftban=disabled -> skipped, NO emergency ruleset, no marker (even with the
+#     tables missing and a start path that ignored the unit condition)
+echo 10 > "$tmp/infra_rc"; rm -f "$tmp/marker.json"; echo "ro quiet nftban=disabled" > "$tmp/cmdline"
+NFTBAN_PROC_CMDLINE="$tmp/cmdline" run
+[[ "$(state)" == content-skipped ]] && grep -q 'emergency ruleset NOT loaded' "$tmp/run/boot-content.state" \
+    && ! grep -q '^-f' "$tmp/nft.calls" && [[ ! -e "$tmp/marker.json" ]] || fail "bypass: outcome=$(state)"
+# negative control: a different token is not the bypass
+echo "ro quiet nftban=disabledx" > "$tmp/cmdline"
+NFTBAN_PROC_CMDLINE="$tmp/cmdline" run
+[[ "$(state)" == emergency-loaded ]] || fail "bypass control: outcome=$(state)"
+echo 0 > "$tmp/infra_rc"; rm -f "$tmp/cmdline" "$tmp/marker.json"
+pass "kernel bypass: E1 never loaded (control token nftban=disabledx does load it)"
+
+# 3h. inert projection (switch on) -> skipped, nothing loaded
+cp "$tmp/proj.nft" "$tmp/proj.keep"; printf '#!/usr/sbin/nft -f\n# NFTBAN-PROJECTION-STATE: inert\n' > "$tmp/proj.nft"; echo 10 > "$tmp/infra_rc"; run
+[[ "$(state)" == content-skipped ]] && ! grep -q '^-f' "$tmp/nft.calls" || fail "inert: outcome=$(state)"
+mv "$tmp/proj.keep" "$tmp/proj.nft"; echo 0 > "$tmp/infra_rc"
+pass "inert projection: skipped, nothing loaded"
 
 # 4. renderer refused -> nothing loaded, recorded, exit 0
 echo 3 > "$tmp/render_rc"; run || fail "refused exit $?"

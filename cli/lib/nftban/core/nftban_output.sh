@@ -1589,7 +1589,8 @@ export -f nftban_render_install_transaction_truth 2>/dev/null || true
 #                              established (and nothing above forced FAIL);
 #                       PASS_WITH_WARN if max-severity==warn;  else PASS.
 #   Action needed    : FAIL / VERIFY / WARN / NONE mirroring readiness.
-#   IDLE is explained inline ("running, no active bans currently").
+#   IDLE is explained inline; the ban claim comes from the kernel ban sets
+#   (v1.241, see the op_line block below), never from the status word alone.
 #
 # v1.230.0 P0-D1 (RELEASE BLOCKER). Argument 2 used to be tested with a SINGLE
 # exact literal — [[ "$_install_state" == "DEGRADED" ]] — against an open-ended
@@ -1733,7 +1734,23 @@ nftban_render_operator_readiness() {
     esac
 
     local op_line="$operational"
-    [[ "$status" == "idle" ]] && op_line="YES (running, no active bans currently)"
+    # v1.241 UX-2 (BUG-HEALTH-IDLE-SAYS-NO-ACTIVE-BANS-WHILE-BAN-ENTRIES-EXIST): the
+    # validator's IDLE means "all axes pass, no relevant traffic observed"; it says
+    # nothing about bans. The text claimed "no active bans" on hosts holding ban
+    # entries. The ban count now comes from the canonical reader (same set list as
+    # `nftban status`); without a readable count no ban claim is made.
+    if [[ "$status" == "idle" ]]; then
+        local _idle_bans="UNKNOWN" _ib4 _ib6
+        if declare -f nftban_nft_ban_entries >/dev/null 2>&1; then
+            _ib4=$(nftban_nft_ban_entries ipv4); _ib6=$(nftban_nft_ban_entries ipv6)
+            _idle_bans=$(nftban_count_sum "${_ib4##* }" "${_ib6##* }")
+        fi
+        case "$_idle_bans" in
+            0)            op_line="YES (running, idle: no recent attack traffic; no active bans)" ;;
+            ''|*[!0-9]*)  op_line="YES (running, idle: no recent attack traffic)" ;;
+            *)            op_line="YES (running, idle: no recent attack traffic; ${_idle_bans} ban entries active)" ;;
+        esac
+    fi
     # PR-B: qualify Operational so a transition alarm is visible on the verdict line.
     [[ "$_fth_alarm" -eq 1 ]] && op_line="${op_line} — unresolved firewall-transition alarm"
 

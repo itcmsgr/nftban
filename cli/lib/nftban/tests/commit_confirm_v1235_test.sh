@@ -6,10 +6,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 # meta:name="commit_confirm_v1235_test"
 # meta:type="test"
-# meta:version="1.0.0"
+# meta:version="1.1.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-10-06"
-# meta:description="BEHAVIORAL regression for the repaired commit-confirm engine (contract NFTBAN_ROADMAP/CLI_AUDIT_V1235/ROW486_BEHAVIOUR_CONTRACT_V1235.md section 4; the pre-v1.235 mechanism was orphaned and restored by merging). Drives the REAL lib/commit_confirm.sh in a sandbox with stubbed nft, systemd-run and systemctl. Asserts: last-known-good is the APPLIED BASELINE recorded at a successful load; apply refuses without a baseline, while an apply is pending and while a rollback has failed; the rollback is ARMED (systemd-run) BEFORE any nft -f, and a failed arm leaves no record; the change set lists modified, added and removed config files; confirm commits the candidate projection by rename while the rollback is armed and only then records confirmed; a wrong apply ID and a passed deadline are refused; a failed publication keeps the apply pending; a crash after the commit point is completed only with a recorded confirm for that apply ID (an identical projection is not proof); rollback restores only the change set, leaves a file edited after the apply untouched and lists it as a conflict, and an unresolved conflict holds the writers (D10 hold, no daemon restart) until the file is resolved and the rollback retried or abandoned; never writes files outside the change set, and its single kernel transaction deletes only ip/ip6 nftban; a failed transaction KEEPS the kernel state, records rollback-failed with the verbatim error and the kernel fact, sets the marker and keeps all artifacts (owner D10); boot mode makes no nft call; a boot after a failed rollback raises the alarm again and changes nothing, also through the command the boot unit runs (D30, audit H2); abandon clears the marker; a plain rebuild during a pending apply keeps the applied baseline (D29, audit H1); v1.241 row 1313: a restore that differs from the baseline in mode/owner/group (or ACL/SELinux type) or whose copy failed is a rollback-failed D10 hold with the exact difference and repair (record key restore_diff, not conflicts), a retry without the repair still fails, repair + retry completes (D33-D33c); the rollback units and the boot unit carry the nftban group (D34); v1.241 row 1316: the candidate projection is staged under the EL type check and the confirm command is printed (D35), a staging failure rolls back at once and fails the rebuild (D35b)."
+# meta:description="BEHAVIORAL regression for the repaired commit-confirm engine (contract NFTBAN_ROADMAP/CLI_AUDIT_V1235/ROW486_BEHAVIOUR_CONTRACT_V1235.md section 4; the pre-v1.235 mechanism was orphaned and restored by merging). Drives the REAL lib/commit_confirm.sh in a sandbox with stubbed nft, systemd-run and systemctl. Asserts: last-known-good is the APPLIED BASELINE recorded at a successful load; apply refuses without a baseline, while an apply is pending and while a rollback has failed; the rollback is ARMED (systemd-run) BEFORE any nft -f, and a failed arm leaves no record; the change set lists modified, added and removed config files; confirm commits the candidate projection by rename while the rollback is armed and only then records confirmed; a wrong apply ID and a passed deadline are refused; a failed publication keeps the apply pending; a crash after the commit point is completed only with a recorded confirm for that apply ID (an identical projection is not proof); rollback restores only the change set, leaves a file edited after the apply untouched and lists it as a conflict, and an unresolved conflict holds the writers (D10 hold, no daemon restart) until the file is resolved and the rollback retried or abandoned; never writes files outside the change set, and its single kernel transaction deletes only ip/ip6 nftban; a failed transaction KEEPS the kernel state, records rollback-failed with the verbatim error and the kernel fact, sets the marker and keeps all artifacts (owner D10); boot mode makes no nft call; a boot after a failed rollback raises the alarm again and changes nothing, also through the command the boot unit runs (D30, audit H2); abandon clears the marker; a plain rebuild during a pending apply keeps the applied baseline (D29, audit H1). v1.241 GAP-1 (D40-D49): with the stored choice OFF or INVALID, the boot unit command, the deadline timer and a manual retry change nothing (no nft call, no projection published, change set still applied, status pending, evidence kept, deferral recorded); --enable decides the apply (change set only); the real nftban enable entry decides it before any other step, refuses when the decision fails, and never touches an apply while enabled (root only); switch ON keeps the boot decision; kernel bypass held by the unit condition and the CLI guard; v1.241 row 1313: a restore that differs from the baseline in mode/owner/group (or ACL/SELinux type) or whose copy failed is a rollback-failed D10 hold with the exact difference and repair (record key restore_diff, not conflicts), a retry without the repair still fails, repair + retry completes (D33-D33c); the rollback units and the boot unit carry the nftban group (D34); v1.241 row 1316: the candidate projection is staged under the EL type check and the confirm command is printed (D35), a staging failure rolls back at once and fails the rebuild (D35b)."
 # meta:input="None (self-contained sandbox; stubbed system tools)"
 # meta:output="Pass/fail assertions on stdout; exit 0 on all-pass"
 # meta:depends="bash,awk,grep,sed,tar,sha256sum,flock,join,mktemp"
@@ -470,6 +470,128 @@ rc=0; fwbase "$SB/plain.nft" || rc=$?
 if [[ $rc -eq 0 && "$(cat "$SB/data/state/applied/ruleset.nft" 2>/dev/null)" == "plain-rebuild-ruleset" ]]; then
     ok "D29b control: with nothing pending, a plain rebuild records its ruleset as the applied baseline"
 else ko "D29b baseline without pending (rc=$rc baseline=$(cat "$SB/data/state/applied/ruleset.nft" 2>/dev/null))"; fi
+
+# ---- v1.241 GAP-1 (owner 2026-12-15): the stored choice overrides every automatic decision.
+# A pending apply while NFTBan is DISABLED (or the choice is invalid): the boot unit, the deadline
+# timer and a manual retry change NOTHING (no nft call, no projection published, config as applied,
+# status pending, evidence kept) and record the deferral; `nftban enable` decides it first.
+switch(){ mkdir -p "$SB/etc/conf.d"; printf 'NFTBAN_ENABLED=%s\n' "$1" > "$SB/etc/conf.d/services.conf"; }
+unchanged(){  # nothing loaded, nothing published, the change set still applied, evidence kept
+    [[ "$(get status)" == "pending" ]] && ! has "$SB/calls.log" "nft -f" && ! has "$SB/calls.log" "publish " \
+        && has_line "$SB/etc/conf.d/a.conf" "A=2" && [[ -f "$SB/etc/conf.d/new.conf" ]] \
+        && has_line "$SB/etc/generated/nftban-boot.nft" "inert-projection" \
+        && [[ -d "$SB/data/state/applied" && -f "$SB/data/state/commit-confirm/changeset" ]] \
+        && [[ ! -e "$SB/data/state/commit-confirm.rollback-failed" ]]
+}
+fresh; stage_pending 120; ID=$(get apply_id); switch '"false"'
+echo 'inert-projection' > "$SB/etc/generated/nftban-boot.nft"; : > "$SB/calls.log"; rc=0
+env -i PATH="$STUB:/usr/bin:/bin" SBX="$SB" HOME="$SB" \
+    NFTBAN_CONFIG_DIR="$SB/etc" NFTBAN_DATA_DIR="$SB/data" NFTBAN_RUN_DIR="$SB/run" NFTBAN_WRITERS_DIR="$SB/run" NFTBAN_LIB_DIR="$LIBDIR" \
+    CC_TRUST_UID="$(id -u)" CC_TRUST_TOP="$SB" \
+    bash -c 'source "$1/cli/cmd_firewall.sh" >/dev/null 2>&1; nftban_cmd_firewall rollback --boot' _ "$LIBDIR" > "$SB/cc.out" 2>&1 || rc=$?
+if [[ $rc -eq 0 ]] && unchanged && [[ "$(get deferred)" == *"NFTBan off"* && -n "$(get deferred_at)" ]] \
+   && has "$SB/calls.log" "auth.warning" && has "$SB/cc.out" "NOT decided"; then
+    ok "D40 boot unit command, NFTBan DISABLED, apply pending: nothing loaded/published/restored, pending + evidence kept, deferral recorded"
+else ko "D40 boot while disabled (rc=$rc status=$(get status) deferred=$(get deferred) nft=$(has "$SB/calls.log" "nft -f" && echo y || echo n) publish=$(has "$SB/calls.log" "publish " && echo y || echo n))"; fi
+
+fresh; stage_pending 120; ID=$(get apply_id); switch '"false"'
+echo 'inert-projection' > "$SB/etc/generated/nftban-boot.nft"; : > "$SB/calls.log"
+rc=0; cc "cc_rollback $ID --auto" || rc=$?
+if [[ $rc -eq 0 ]] && unchanged && ! has "$SB/calls.log" "restart nftband"; then
+    ok "D41 deadline timer (--auto) while DISABLED: no kernel transaction, no projection, no daemon restart, rc 0"
+else ko "D41 auto while disabled (rc=$rc status=$(get status))"; fi
+rc=0; cc "cc_rollback $ID" || rc=$?
+if [[ $rc -ne 0 ]] && unchanged && has "$SB/cc.out" "'nftban enable' decides it first"; then
+    ok "D42 manual rollback while DISABLED: refused (rc != 0), nothing changed, the next step named"
+else ko "D42 manual while disabled (rc=$rc status=$(get status))"; fi
+
+fresh; stage_pending 120; ID=$(get apply_id); switch 'maybe'
+echo 'inert-projection' > "$SB/etc/generated/nftban-boot.nft"; : > "$SB/calls.log"
+rc=0; cc 'cc_boot' || rc=$?
+if [[ $rc -eq 0 ]] && unchanged && [[ "$(get deferred)" == *"NFTBan invalid"* ]]; then
+    ok "D43 INVALID stored choice is never read as on: boot decision deferred, nothing changed"
+else ko "D43 invalid switch (rc=$rc status=$(get status) deferred=$(get deferred))"; fi
+
+# Enable decides it: --enable = configuration change set only (enable renders/loads afterwards).
+rc=0; cc "cc_rollback $ID --enable" || rc=$?
+if [[ $rc -eq 0 && "$(get status)" == "rolled-back" ]] && has_line "$SB/etc/conf.d/a.conf" "A=1" && [[ ! -f "$SB/etc/conf.d/new.conf" ]] \
+   && ! has "$SB/calls.log" "nft -f" && ! has "$SB/calls.log" "publish " && ! has "$SB/calls.log" "restart nftband" \
+   && [[ "$(get deferred)" == *"decided by enable"* ]]; then
+    ok "D44 --enable decides the deferred apply: change set rolled back, no kernel transaction, no projection, no daemon restart"
+else ko "D44 enable decision (rc=$rc status=$(get status) deferred=$(get deferred))"; fi
+
+# The real enable entry (lib/service_control.sh nftban_enable_all) decides it BEFORE anything else:
+# the step after the decision (conflict resolution) is replaced by a marker that stops enable there.
+en(){  # run nftban_enable_all up to the firewall-conflict step
+    local rc=0
+    env -i PATH="$STUB:/usr/bin:/bin" SBX="$SB" HOME="$SB" \
+        NFTBAN_CONFIG_DIR="$SB/etc" NFTBAN_DATA_DIR="$SB/data" NFTBAN_RUN_DIR="$SB/run" NFTBAN_WRITERS_DIR="$SB/run" NFTBAN_LIB_DIR="$LIBDIR" \
+        CC_TRUST_UID="$(id -u)" CC_TRUST_TOP="$SB" \
+        bash -c 'source "$1/lib/service_control.sh" >/dev/null 2>&1; set +e
+            _firewall_publish_conf(){ echo "publish $2" >> "$SBX/calls.log"; mv -f "$1" "$2"; }
+            nftban_resolve_firewall_conflicts(){ echo "REACHED-NEXT-STEP"; return 1; }
+            nftban_enable_all' _ "$LIBDIR" > "$SB/en.out" 2>&1 || rc=$?
+    return "$rc"
+}
+if [[ $(id -u) -eq 0 ]] && ! grep -qw 'nftban=disabled' /proc/cmdline 2>/dev/null; then
+    fresh; stage_pending 120; ID=$(get apply_id); switch '"false"'; : > "$SB/calls.log"
+    en || true
+    if [[ "$(get status)" == "rolled-back" ]] && has_line "$SB/etc/conf.d/a.conf" "A=1" && has "$SB/en.out" "left pending while NFTBan was disabled" \
+       && has "$SB/en.out" "REACHED-NEXT-STEP" && ! has "$SB/calls.log" "nft -f"; then
+        ok "D45 nftban enable (stored choice off): the pending apply is decided FIRST, then enable continues"
+    else ko "D45 enable reconciliation (status=$(get status)): $(tr '\n' ' ' < "$SB/en.out" | cut -c1-300)"; fi
+    fresh; stage_pending 120; ID=$(get apply_id); switch '"false"'
+    echo 'NEW=edited-after-apply' > "$SB/etc/conf.d/new.conf"; : > "$SB/calls.log"
+    rc=0; en || rc=$?
+    if [[ $rc -ne 0 && "$(get status)" == "rollback-failed" ]] && has "$SB/en.out" "could not be decided; nothing was enabled" \
+       && ! has "$SB/en.out" "REACHED-NEXT-STEP"; then
+        ok "D46 enable whose decision fails (conflict): REFUSED before any other step, D10 hold"
+    else ko "D46 enable with a failing decision (rc=$rc status=$(get status)): $(tr '\n' ' ' < "$SB/en.out" | cut -c1-300)"; fi
+    fresh; stage_pending 120; ID=$(get apply_id); switch '"true"'; : > "$SB/calls.log"
+    en || true
+    if [[ "$(get status)" == "pending" ]] && has_line "$SB/etc/conf.d/a.conf" "A=2" && has "$SB/en.out" "REACHED-NEXT-STEP" \
+       && ! has "$SB/en.out" "left pending while NFTBan was disabled"; then
+        ok "D47 control: enable re-run while ENABLED never touches an apply inside its grace window"
+    else ko "D47 enable while enabled (status=$(get status))"; fi
+else
+    echo "  [NOT_EXECUTED] D45-D47 nftban enable entry (needs root and no kernel bypass; run as root on a lab host)"
+fi
+
+# Control: switch ON, the boot decision is unchanged (D24 behaviour).
+fresh; stage_pending 120; switch '"true"'; : > "$SB/calls.log"
+rc=0; cc 'cc_boot' || rc=$?
+if [[ "$(get status)" == "rolled-back" && -z "$(get deferred)" ]] && ! has "$SB/calls.log" "nft -f"; then
+    ok "D48 control: stored choice ON -> the boot decision runs as before (rolled back, nothing deferred)"
+else ko "D48 boot with switch on (status=$(get status) deferred=$(get deferred))"; fi
+# Kernel bypass: the boot unit never starts under nftban=disabled, and the CLI refuses it again.
+_rb_arm="$(grep -A6 '^        rollback)' "$LIBDIR/cli/cmd_firewall.sh" || true)"   # no pipe into grep -q (EPIPE gate)
+if grep -qxF 'ConditionKernelCommandLine=!nftban=disabled' "$UNIT" \
+   && grep -qF '_fw_bypass_guard "firewall rollback"' <<<"$_rb_arm"; then
+    ok "D49 kernel bypass: boot unit held by ConditionKernelCommandLine, and 'firewall rollback' refuses under the bypass"
+else ko "D49 bypass guards"; fi
+
+# D50 (lead 2026-12-15, GAP-1 documented behaviour): an operator `firewall confirm` while DISABLED is a
+# manual action and is not deferred: it publishes the candidate projection. The NEXT BOOT while
+# disabled still loads nothing: the early-boot helper (normal mode, before nftables.service) makes the
+# projection inert, and boot-content skips. Real helper, sandbox paths, no nft call.
+fresh; stage_pending 120; ID=$(get apply_id); switch '"false"'; : > "$SB/calls.log"
+rc=0; cc "cc_confirm $ID" || rc=$?
+_d50_pub="$(cat "$SB/etc/generated/nftban-boot.nft" 2>/dev/null)"
+HELPER="$REPO_ROOT/install/helpers/nftban-boot-early.sh"
+for _m in normal content; do
+    env -i PATH="$STUB:/usr/bin:/bin" SBX="$SB" HOME="$SB" \
+        NFTBAN_BOOT_PROJECTION="$SB/etc/generated/nftban-boot.nft" NFTBAN_BOOT_STATE_DIR="$SB/run" \
+        NFTBAN_SERVICES_CONF="$SB/etc/conf.d/services.conf" NFTBAN_BOOT_INERT="$LIBDIR/data/nftban-boot-inert.nft" \
+        NFTBAN_DATA_DIR="$SB/data" NFTBAN_WRITERS_DIR="$SB/run" NFTBAN_LIB_DIR="$LIBDIR" NFTBAN_PROC_CMDLINE="$SB/cmdline.none" \
+        NFTBAN_VALIDATE="$SB/no-validator" NFTBAN_RECOVERY_MARKER="$SB/data/state/rebuild_recovery.json" \
+        bash "$HELPER" "$_m" > "$SB/boot.$_m.out" 2>&1 || true
+done
+if [[ $rc -eq 0 && "$(get status)" == "confirmed" && "$_d50_pub" == "candidate-projection" ]] \
+   && grep -qxF '# NFTBAN-PROJECTION-STATE: inert' "$SB/etc/generated/nftban-boot.nft" \
+   && grep -q '^outcome=content-skipped' "$SB/run/boot-content.state" 2>/dev/null \
+   && ! has "$SB/calls.log" "nft -f" && [[ ! -e "$SB/data/state/rebuild_recovery.json" ]]; then
+    ok "D50 confirm while DISABLED publishes the candidate (manual action), and the next boot loads nothing: projection made inert, content skipped"
+else ko "D50 confirm while disabled (rc=$rc status=$(get status) published=${_d50_pub:0:30} proj=$(head -c 60 "$SB/etc/generated/nftban-boot.nft" | tr '\n' ' ') content=$(grep '^outcome=' "$SB/run/boot-content.state" 2>/dev/null))"; fi
 
 echo ""
 echo "TOTAL: pass=$pass fail=$fail"

@@ -1171,6 +1171,7 @@ _update_finalize_verdict() {
             echo "  Log: $UPDATE_LOG_FILE"
             echo "  History: nftban update history"
             echo ""
+            _update_session_whitelist_hint
             _update_final_summary "COMMITTED" "$current_version" "$new_version" "$_update_duration" "$_summary_warnings" "$([[ "${health_status:-0}" -eq 0 ]] && echo "PASS" || echo "PASS_WITH_WARN")"
             return 0
             ;;
@@ -3048,6 +3049,25 @@ To rollback:
 
     _update_log WARN "Central mail authority unavailable — update notification not sent (no direct fallback)"
     return 1
+}
+
+# v1.241 UX-4 (UX-OPERATOR-IP-ONLY-SESSION-WHITELISTED-NO-PERMANENT-HINT): information
+# only. The installer whitelists the operator's SSH address in 00-session.conf for
+# 30 minutes (DefaultSessionWhitelistTTL); after that a detector can ban it. Say so
+# once, with the permanent command. Never adds anything itself (owner: no automatic
+# permanent admin whitelist). Silent when there is no SSH session address or the
+# address already has a non-session whitelist entry.
+_update_session_whitelist_hint() {
+    local ip="${NFTBAN_OPERATOR_SESSION_IP:-}" d="${NFTBAN_CONFIG_DIR:-/etc/nftban}/whitelist.d" f
+    [[ -n "$ip" ]] || return 0
+    for f in "$d"/*.conf; do
+        [[ -f "$f" && "${f##*/}" != "00-session.conf" ]] || continue
+        if grep -qE "^[[:space:]]*${ip//./\\.}([[:space:]]|#|$)" "$f" 2>/dev/null; then return 0; fi
+    done
+    echo "  ℹ️  Your SSH address ${ip} is whitelisted for 30 minutes only (update safety)."
+    echo "      To keep it whitelisted: nftban whitelist add --static ${ip}"
+    echo ""
+    return 0
 }
 
 # =============================================================================

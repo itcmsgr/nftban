@@ -151,4 +151,17 @@ func StartDaemon(exec executor.Executor, log *logging.Logger) {
 	if err := exec.ServiceEnable("nftban-core.service"); err != nil {
 		log.Debug("enable nftban-core.service: %v (may not exist)", err)
 	}
+
+	// v1.241 BOOT-RULESET-LOAD-FAILURE stage d (owner Option 2): the recovery trigger. PID 1
+	// starts nftban-rebuild-recovery.service when the recovery marker is written; the daemon
+	// never starts a unit. Started now so a marker written before the next reboot is seen.
+	// Non-fatal: without it a marker waits for an operator rebuild.
+	if err := exec.ServiceEnable(RecoveryPathUnit); err != nil {
+		log.Warn("enable %s: %v (non-fatal: a recovery marker then waits for an operator rebuild)", RecoveryPathUnit, err)
+	} else if err := exec.ServiceStart(RecoveryPathUnit); err != nil {
+		log.Warn("start %s: %v (non-fatal; active from the next boot)", RecoveryPathUnit, err)
+	}
 }
+
+// RecoveryPathUnit is the marker-triggered rebuild recovery (v1.241, owner Option 2).
+const RecoveryPathUnit = "nftban-rebuild-recovery.path"

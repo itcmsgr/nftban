@@ -47,6 +47,16 @@ const (
 	StatusDegraded Status = "degraded"
 	// StatusDown means no viable nftban protection detected.
 	StatusDown Status = "down"
+	// StatusEmergency (v1.241, BOOT-RULESET-LOAD-FAILURE, owner U-5): the emergency ruleset
+	// (E1) is installed in BOTH families AND verified here: input/forward hooked at policy
+	// drop, the SSH port and whitelist sets present and referenced, every set reference
+	// resolved. Containment, not protection: no bans, no public services. Exit 1, like
+	// DEGRADED. A marker without a verified E1 is DOWN, never EMERGENCY.
+	StatusEmergency Status = "emergency"
+	// StatusUnknown (v1.241, owner U-1): the ruleset could not be inspected (nft failed or
+	// was not permitted). Inability to inspect is not absence: it is never DOWN and never
+	// overwritten by a recovery. Exit 2, like DOWN, so the machine contract keeps "not OK".
+	StatusUnknown Status = "unknown"
 )
 
 // Severity for findings.
@@ -393,6 +403,9 @@ const (
 	// v1.241 N-5 (STATUS-PROTECTED-IGNORES-FORWARD): input/forward exists but is not a base
 	// chain at its hook with policy drop, so it does not protect.
 	CodeBaseChainNotDrop = "VAL-CHAIN-005"
+	// v1.241 (BOOT-RULESET-LOAD-FAILURE): a base chain at its hook with the right policy
+	// but not a filter chain at priority 0, the priority the canonical schema renders.
+	CodeBaseChainPriority = "VAL-CHAIN-006"
 
 	// Anchor findings
 	CodeAnchorMissing  = "VAL-ANCHOR-001"
@@ -402,6 +415,12 @@ const (
 
 	// Set findings
 	CodeSetMissing = "VAL-SET-001"
+	// v1.241: a rule references a set (@name) that does not exist in the table.
+	CodeSetRefMissing = "VAL-SET-002"
+
+	// Emergency ruleset findings (v1.241, BOOT-RULESET-LOAD-FAILURE)
+	CodeEmergencyActive  = "VAL-EMERGENCY-001" // E1 installed and verified in both families
+	CodeEmergencyInvalid = "VAL-EMERGENCY-002" // E1 marker present, but E1 not verified
 
 	// Module findings
 	CodeModuleDegraded = "VAL-MODULE-001"

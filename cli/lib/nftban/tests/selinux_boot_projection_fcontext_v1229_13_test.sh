@@ -65,6 +65,42 @@ else
     no "no allow rule grants iptables_t read on nftban_nftables_conf_t — the label alone would not help"
 fi
 
+# Row 1307 (v1.241): the publisher in nftband_t must be able to restorecon its
+# temp (nftban_conf_t) to nftban_nftables_conf_t — and nothing broader.
+te_code="$(grep -vE '^\s*#' "$TE")"
+if grep -qE '^\s*allow\s+nftband_t\s+nftban_conf_t:file\s+relabelfrom\s*;' <<<"$te_code" \
+   && grep -qE '^\s*allow\s+nftband_t\s+nftban_nftables_conf_t:file\s+relabelto\s*;' <<<"$te_code" \
+   && grep -qE '^\s*seutil_read_file_contexts\(nftband_t\)' <<<"$te_code" \
+   && grep -qE '^\s*seutil_exec_setfiles\(nftband_t\)\s*$' <<<"$te_code"; then
+    ok "row 1307: nftband_t may relabel nftban_conf_t -> nftban_nftables_conf_t (files), read file_contexts, and exec restorecon"
+else
+    no "row 1307: nftband_t relabel/file_contexts grant missing — restorecon in the unit domain leaves nftban_conf_t"
+fi
+if [[ "$(grep -cE 'nftband_t.*relabel' <<<"$te_code")" -ne 2 ]] \
+   || grep -qE 'nftband_t[^;]*:(dir|lnk_file|sock_file)[^;]*relabel' <<<"$te_code" \
+   || grep -qE 'seutil_(domtrans|run)_setfiles\(nftband_t' <<<"$te_code"; then
+    no "row 1307: nftband_t relabel grant is broader than the two file rules (or transitions to setfiles_t)"
+else
+    ok "row 1307: nftband_t relabel grant is exactly the two file rules, no setfiles_t transition"
+fi
+
+# Row 1308 (v1.241): systemd (init_t) must be able to add the PathChanged watch on the
+# recovery marker: exactly file read on nftban_var_lib_t, nothing broader.
+if grep -qE '^\s*allow\s+init_t\s+nftban_var_lib_t:file\s+read\s*;' <<<"$te_code" \
+   && [[ "$(grep -cE '^\s*allow\s+init_t\s+nftban_var_lib_t:' <<<"$te_code")" -eq 1 ]]; then
+    ok "row 1308: init_t has exactly file read on nftban_var_lib_t (PathChanged watch on the marker)"
+else
+    no "row 1308: init_t grant on nftban_var_lib_t missing or broader than file read"
+fi
+
+# Row 1310 (v1.241): nft in nftband_t must be able to autoload nft expression modules
+# (the recovery rebuild after an E1 boot), through the refpolicy interface.
+if grep -qE '^\s*kernel_request_load_module\(nftband_t\)\s*$' <<<"$te_code"; then
+    ok "row 1310: nftband_t may request kernel module loads (nft expression autoload)"
+else
+    no "row 1310: kernel_request_load_module(nftband_t) missing — the recovery rebuild after E1 cannot load the full ruleset"
+fi
+
 # ⛔ NON-VACUITY: the assertions above must be capable of failing. Prove the
 # matcher does not simply match anything.
 if rules | grep -qE '^/etc/nftban/generated/NOT-A-REAL-FILE\\\.nft\s'; then

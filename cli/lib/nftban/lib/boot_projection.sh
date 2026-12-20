@@ -6,10 +6,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 # meta:name="boot_projection"
 # meta:type="library"
-# meta:version="1.0.0"
+# meta:version="1.1.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-08-28"
-# meta:description="Single authority for the NFTBan BOOT PROJECTION: the generated, persistent, early-boot executable nftables artifact that nftables.service includes. Owns its path, its DO-NOT-EDIT header, its generation from the canonical schema, and its validation. It DOES NOT substitute placeholders itself — it requires _firewall_substitute_placeholders (cmd_firewall.sh) and FAILS CLOSED when that authority is absent, because a local fallback would be the second firewall authority P12-FPA exists to remove. PHASE 1: generation and validation only. NOTHING here repoints a live boot include."
+# meta:description="Single authority for the NFTBan BOOT PROJECTION: the generated, persistent, early-boot executable nftables artifact that nftables.service includes. Owns its path, its DO-NOT-EDIT header, its generation from the canonical schema, and its validation. It DOES NOT substitute placeholders itself — it requires _firewall_substitute_placeholders (cmd_firewall.sh) and FAILS CLOSED when that authority is absent, because a local fallback would be the second firewall authority P12-FPA exists to remove. PHASE 1: generation and validation only. NOTHING here repoints a live boot include. v1.241: also owns the emergency ruleset E1 (nftban-emergency.nft), rendered from the same rendered candidate (ssh_ports + whitelist set blocks copied verbatim; input/forward drop, output accept, lo, established, ICMPv6 ND, DHCP client), checked with its own nft -c and published right after the projection (never ahead of it): a candidate whose E1 cannot be rendered or validated publishes nothing, so the last good E1 stays. v1.241 crash consistency: the projection and E1 carry the same generation line (# NFTBAN-GENERATION: 16 hex of the candidate sha256); boot-content loads E1 only when the generations match."
 # meta:input="canonical schema (nftables.conf.tpl); _firewall_substitute_placeholders"
 # meta:output="validated boot projection at the requested path"
 # meta:depends="bash,nft,mktemp,mv"
@@ -74,10 +74,17 @@ nftban_boot_projection_validate() {
     [[ -f "$file" ]] || { echo "[NFTBan ERROR] $label: not found: $file" >&2; return 1; }
     command -v nft >/dev/null 2>&1 || { echo "[NFTBan WARN] $label: nft absent — NOT validated" >&2; return 2; }
 
-    if err=$(nft -c -f "$file" 2>&1); then return 0; fi
+    # v1.241 row 1281 (EL10 Enforcing): from a unit, nft runs in iptables_t and may not stat or
+    # open NFTBan files, so the file is read here completely and fed on stdin. An unreadable or
+    # empty file is INVALID; nft never sees a partial read.
+    local buf=""
+    buf="$(cat -- "$file" && printf x)" || { echo "[NFTBan ERROR] $label: cannot read $file" >&2; return 1; }
+    buf="${buf%x}"
+    [[ -n "$buf" ]] || { echo "[NFTBan ERROR] $label: empty: $file" >&2; return 1; }
+    if err=$(printf '%s' "$buf" | nft -c -f - 2>&1); then return 0; fi
     if grep -qiE 'permission|not permitted|netlink|Operation not' <<<"$err" \
        && command -v unshare >/dev/null 2>&1; then
-        if err=$(unshare -rn nft -c -f "$file" 2>&1); then return 0; fi
+        if err=$(printf '%s' "$buf" | unshare -rn nft -c -f - 2>&1); then return 0; fi
     fi
     if grep -qiE 'permission|not permitted|netlink|Operation not' <<<"$err"; then
         echo "[NFTBan WARN] $label: nft -c could not run (privileges) — NOT validated" >&2
@@ -195,6 +202,120 @@ nftban_boot_projection_publish_inert() {
 }
 
 # -----------------------------------------------------------------------------
+# v1.241 BOOT-RULESET-LOAD-FAILURE (doc 21 §3, owner U-2/U-3/U-5/U-7, 2026-12-14):
+# the EMERGENCY RULESET E1, nftban-emergency.nft next to the boot projection.
+#
+# It is NOT a second firewall authority: it is derived from the SAME rendered projection
+# in the SAME publication transaction (render -> nft -c -> atomic install), and copies its
+# ssh_ports and whitelist set definitions verbatim (the detected SSH-port union and the
+# canonical whitelist set type), so it is exactly as current as the projection.
+# nftban-boot-content loads it only when the projection did not install the NFTBan base
+# chains (switch on, no bypass). Contents (per family, ip and ip6 tables, one nft -f
+# transaction that replaces only the NFTBan tables; foreign tables are untouched):
+#   input   hook input policy drop: lo, ICMPv6 ND (ip6), DHCP client, established/related,
+#           invalid drop, whitelist (permanent + session, loaded by boot-content), SSH ports,
+#           ICMP errors. Marker: rule comment "nftban:emergency" (the validator's E1 check).
+#   forward hook forward policy drop: established/related only (U-3), tagged "nftban:fwd:ct".
+#   output  hook output policy accept.
+# Not in E1: bans/feeds, public service ports (U-2), forwarding (U-3).
+#
+# SELinux: E1 is never read by nftables.service (only streamed by the boot-content shell
+# to `nft -f -`), so it keeps the directory's nftban_conf_t; the narrow
+# nftban_nftables_conf_t rule for nftban-boot.nft is unchanged.
+# -----------------------------------------------------------------------------
+NFTBAN_BOOT_EMERGENCY_MARKER='nftban:emergency'
+
+nftban_boot_emergency_path() { printf '%s/nftban-emergency.nft' "$(nftban_boot_projection_dir)"; }
+
+nftban_boot_emergency_header() {
+    cat <<'HDR'
+# NFTBAN GENERATED EMERGENCY RULESET (E1)
+# Owner: NFTBan
+# Lifecycle: loaded only by nftban-boot-content when the boot projection did not load
+# Source: the boot projection published with it (same render, same transaction)
+# DO NOT EDIT
+HDR
+}
+
+# v1.241 E1 crash consistency: the projection and E1 rendered from one candidate carry the SAME
+# generation line. They are two files published one after the other; a crash or a failure
+# between the two renames leaves a new projection next to the previous E1 (which may admit an
+# obsolete SSH port). Boot-content loads E1 only when its generation equals the projection's.
+NFTBAN_BOOT_GENERATION_PREFIX='# NFTBAN-GENERATION: '
+# nftban_boot_generation <rendered>: 16 hex of the candidate's sha256 (deterministic: the same
+# candidate always gets the same id, so a byte-identical re-publication stays identical).
+nftban_boot_generation() {
+    local h
+    h="$(sha256sum < "$1")" || return 1   # sha256sum reads to EOF: no EPIPE
+    printf '%s' "${h:0:16}"
+}
+
+# _nftban_boot_extract_set <rendered> <family> <set>: prints the `set <set> { ... }` block of
+# `table <family> nftban` verbatim (rc=1 when absent). Braces are counted outside quoted
+# strings and comments.
+_nftban_boot_extract_set() {
+    awk -v fam="$2" -v name="$3" '
+        function clean(s) { gsub(/"[^"]*"/, "", s); sub(/#.*/, "", s); return s }
+        function delta(s,   o, c) { o = gsub(/\{/, "{", s); c = gsub(/\}/, "}", s); return o - c }
+        { c = clean($0) }
+        !intable && c ~ ("^[[:space:]]*table[[:space:]]+" fam "[[:space:]]+nftban[[:space:]]*[{]") {
+            d = delta(c); if (d > 0) { intable = 1; depth = d }; next
+        }
+        intable {
+            if (!inset && depth == 1 && c ~ ("^[[:space:]]*set[[:space:]]+" name "[[:space:]]*[{]")) { inset = 1 }
+            if (inset) print
+            depth += delta(c)
+            if (inset && depth == 1) { found = 1; exit }
+            if (depth <= 0) intable = 0
+        }
+        END { exit (found ? 0 : 1) }' "$1"
+}
+
+# nftban_boot_emergency_render <rendered_projection> <output>: rc=1 (nothing usable written)
+# when either family lacks its ssh_ports or whitelist set.
+nftban_boot_emergency_render() {  # <rendered> <out> [generation]
+    local rendered="$1" out="$2" gen="${3:-}" fam wl saddr ssh_blk wl_blk
+    {
+        echo '#!/usr/sbin/nft -f'
+        nftban_boot_emergency_header
+        [[ -n "$gen" ]] && printf '%s%s\n' "$NFTBAN_BOOT_GENERATION_PREFIX" "$gen"
+        for fam in ip ip6; do
+            if [[ "$fam" == ip ]]; then wl=whitelist_ipv4; saddr="ip saddr"; else wl=whitelist_ipv6; saddr="ip6 saddr"; fi
+            ssh_blk="$(_nftban_boot_extract_set "$rendered" "$fam" ssh_ports)" || { echo "[NFTBan ERROR] emergency ruleset: no ssh_ports set in the $fam projection" >&2; return 1; }
+            wl_blk="$(_nftban_boot_extract_set "$rendered" "$fam" "$wl")" || { echo "[NFTBan ERROR] emergency ruleset: no $wl set in the $fam projection" >&2; return 1; }
+            printf 'table %s nftban { }\ndelete table %s nftban\n' "$fam" "$fam"
+            printf 'table %s nftban {\n%s\n%s\n' "$fam" "$ssh_blk" "$wl_blk"
+            printf '    chain input {\n        type filter hook input priority 0; policy drop;\n'
+            printf '        iif "lo" accept comment "%s"\n' "$NFTBAN_BOOT_EMERGENCY_MARKER"
+            if [[ "$fam" == ip6 ]]; then
+                printf '        icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit, nd-router-advert, packet-too-big, destination-unreachable, time-exceeded, parameter-problem } accept\n'
+                printf '        udp sport 547 udp dport 546 accept comment "DHCPv6 client"\n'
+            else
+                printf '        udp sport 67 udp dport 68 accept comment "DHCPv4 client"\n'
+            fi
+            printf '        ct state established,related accept\n        ct state invalid drop\n'
+            printf '        %s @%s accept\n        tcp dport @ssh_ports accept\n' "$saddr" "$wl"
+            [[ "$fam" == ip ]] && printf '        icmp type { destination-unreachable, time-exceeded } accept\n'
+            printf '    }\n'
+            # Row 1309: the forward rule carries the template's owner tag, or the upgrade consent
+            # gate (nftban_forward_unmanaged_rules) reads it as a hand-added rule and stops.
+            printf '    chain forward {\n        type filter hook forward priority 0; policy drop;\n        ct state established,related accept comment "nftban:fwd:ct"\n    }\n'
+            printf '    chain output {\n        type filter hook output priority 0; policy accept;\n    }\n}\n'
+        done
+    } > "$out"
+}
+
+# _nftban_boot_emergency_install <tmp> <out>: atomic rename in the same directory, mode 0640
+# root:nftban like the projection, default SELinux context of the path.
+_nftban_boot_emergency_install() {
+    chmod 640 "$1" 2>/dev/null || true
+    chown root:nftban "$1" 2>/dev/null || true
+    mv -f -- "$1" "$2" || { echo "[NFTBan ERROR] emergency ruleset: publication to $2 failed" >&2; return 1; }
+    command -v restorecon >/dev/null 2>&1 && restorecon -F "$2" 2>/dev/null
+    return 0
+}
+
+# -----------------------------------------------------------------------------
 # nftban_boot_projection_publish <rendered_ruleset> <output_path>
 #
 # Steps 2-5 of the frozen transaction order, for a ruleset that is ALREADY fully
@@ -245,12 +366,43 @@ nftban_boot_projection_publish() {  # <rendered> <out> [--stage]
         return 1
     fi
 
-    # 3. header + rendered schema (the schema keeps its own #! line first)
+    # 3. header + rendered schema (the schema keeps its own #! line first), with the
+    #    generation shared with E1 (v1.241 crash consistency).
+    local gen
+    gen="$(nftban_boot_generation "$tmp_render")" || { echo "[NFTBan ERROR] boot projection: generation id could not be computed" >&2; return 1; }
     {
         head -1 "$tmp_render"
         nftban_boot_projection_header
+        printf '%s%s\n' "$NFTBAN_BOOT_GENERATION_PREFIX" "$gen"
         tail -n +2 "$tmp_render"
     } > "$tmp_out"
+
+    # 3b. v1.241: the emergency ruleset E1 from the same rendered candidate (not for an inert
+    #     projection). Rendered and validated BEFORE anything is published; published together
+    #     with the projection, E1 first. If E1 cannot be produced, NOTHING is published.
+    local e1_out="" e1_tmp="" e1rc=0
+    if ! grep -qxF -- "$NFTBAN_BOOT_PROJECTION_INERT_MARKER" "$tmp_render" 2>/dev/null; then
+        e1_out="${out_dir}/nftban-emergency.nft"
+        e1_tmp=$(mktemp "${e1_out}.tmp.XXXXXX") || return 1
+        # shellcheck disable=SC2064  # expand the paths now, on purpose
+        trap "rm -f '$tmp_out' '$e1_tmp'; trap - RETURN" RETURN
+        if ! nftban_boot_emergency_render "$tmp_render" "$e1_tmp" "$gen"; then
+            echo "[NFTBan ERROR] boot projection: emergency ruleset could not be rendered — nothing published" >&2
+            return 1
+        fi
+        nftban_boot_projection_validate "$e1_tmp" "candidate emergency ruleset"; e1rc=$?
+        case "$e1rc" in
+            0) : ;;
+            2)  # same contract as the projection: UNKNOWN may only preserve an identical artifact
+                if [[ -s "$e1_out" ]] && cmp -s "$e1_tmp" "$e1_out"; then
+                    rm -f "$e1_tmp"; e1_tmp=""
+                else
+                    echo "[NFTBan ERROR] boot projection: emergency ruleset validity could NOT be established — REFUSING to publish" >&2
+                    return 1
+                fi ;;
+            *) echo "[NFTBan ERROR] boot projection: emergency ruleset REJECTED — nothing published" >&2; return 1 ;;
+        esac
+    fi
 
     # 4. validate BEFORE install
     nftban_boot_projection_validate "$tmp_out" "candidate boot projection"; rc=$?
@@ -295,6 +447,9 @@ nftban_boot_projection_publish() {  # <rendered> <out> [--stage]
                 return 1
             fi
             echo "[NFTBan WARN] boot projection: validity could NOT be established, but the candidate is BYTE-IDENTICAL to the existing projection — nothing to publish" >&2
+            if [[ -n "$e1_tmp" && "$stage" != "--stage" ]]; then
+                _nftban_boot_emergency_install "$e1_tmp" "$e1_out" || return 1
+            fi
             trap - RETURN; rm -f "$tmp_out"; return 0
             ;;
         *) echo "[NFTBan ERROR] boot projection: candidate REJECTED — existing projection preserved" >&2; return 1 ;;
@@ -314,14 +469,23 @@ nftban_boot_projection_publish() {  # <rendered> <out> [--stage]
     # EL with the NFTBan SELinux module (the pending apply then printed no apply ID and could
     # never be confirmed). The boot type is asserted where the boot path is written: confirm
     # publishes the staged copy through _firewall_publish_conf (cc_commit_projection).
+    # E1 was rendered and validated above (nothing is staged if it cannot be produced); a
+    # staging never installs it.
     if [[ "$stage" == "--stage" ]]; then
         mv -f -- "$tmp_out" "$out" || { echo "[NFTBan ERROR] boot projection: cannot stage the candidate at $out" >&2; return 1; }
+        [[ -n "$e1_tmp" ]] && rm -f "$e1_tmp"
         trap - RETURN
         return 0
     fi
+    # Order: the projection first, then E1. E1 is never newer than the published
+    # projection: if the projection fails, nothing changes; if E1's install then fails,
+    # the previous E1 (from the previously published candidate) stays and this returns 1.
     if ! _firewall_publish_conf "$tmp_out" "$out"; then
-        echo "[NFTBan ERROR] boot projection: publication failed — existing projection preserved" >&2
+        echo "[NFTBan ERROR] boot projection: publication failed — existing projection and emergency ruleset preserved" >&2
         return 1
+    fi
+    if [[ -n "$e1_tmp" ]]; then
+        _nftban_boot_emergency_install "$e1_tmp" "$e1_out" || { echo "[NFTBan ERROR] boot projection: published, but the emergency ruleset publication failed — the previous emergency ruleset stays" >&2; return 1; }
     fi
     trap - RETURN
     return 0

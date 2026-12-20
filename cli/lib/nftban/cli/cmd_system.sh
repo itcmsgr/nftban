@@ -676,6 +676,15 @@ nftban_cmd_system() {
         help|--help|-h)
             _nftban_system_help
             ;;
+        "")
+            # v1.241 UX-4 (UX-SYSTEM-COMMAND-SHOWS-OTHER-COMMANDS-HELP-NO-OWN-ACTION): bare
+            # `nftban system` answers "what is running?" (read-only, same as
+            # `nftban services status`) and names the next command, instead of
+            # printing the help of other verbs. Full help: nftban system --help.
+            nftban_system_status || return $?
+            echo ""
+            echo "Next: nftban system --help   (enable, disable, restart, kernel emergency bypass)"
+            ;;
         *)
             _nftban_system_help
             return 1
@@ -745,7 +754,7 @@ KERNEL EMERGENCY BYPASS (v1.235):
     2. Add 'nftban=disabled' to kernel line
     3. Press Ctrl+X to boot
 
-See also: nftban login help
+See also: nftban services status
 EOF
 }
 
