@@ -125,7 +125,7 @@ var classPredicateRanges = []struct {
 
 // EnforcementClassRejectPrefix is EnforcementClassReject for a prefix (or a bare address): it is
 // rejected when its network address is in a non-public class (the check AdmitPrefix makes) OR
-// when it CONTAINS a non-public range (v1.241 row 1297: 8.0.0.0/5 holds 10.0.0.0/8, so deciding
+// when it CONTAINS a non-public range (v1.241 row 1297: a public /5 can hold 10.0.0.0/8, so deciding
 // by the network address alone would put the LAN in a drop set). Reason: the class, prefixed
 // "contains " for the second case. Not splitting: the whole prefix is refused. An unparseable
 // token returns (true, "unparseable").
