@@ -772,6 +772,10 @@ _fx_read_file() {
         elif [[ "$p" == *.gz ]]; then
             _fx_run_awk "$r" "$id" "$fmt" "$contre" "$tau" "$ptlo" 0 0 _fx_stream_head "$p" "$rem"
             consumed=$FX_LAST_BYTES
+            # gzip is stopped by head at the cap. Where SIGPIPE is ignored (systemd services, CI
+            # runners) it exits with EPIPE instead of 141; the reader got its full count, so that
+            # status is the same budget stop, not a read failure. Timeout and EACCES keep theirs.
+            if (( FX_RC_OPEN != 0 && FX_RC_OPEN != 124 && FX_RC_OPEN != 13 && consumed >= rem )); then FX_RC_OPEN=141; fi
             if (( FX_RC_OPEN == 141 || (FX_RC_OPEN == 0 && consumed >= rem && isz > rem) )); then
                 cut=1; R_CUTKIND[$r]="gz"; R_CUTTAKEN[$r]=$consumed
             fi

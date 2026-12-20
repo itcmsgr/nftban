@@ -414,6 +414,19 @@ printf '%s|login|%s|ZZ|BANNED|ssh_root_attempt|b9|900|temp\n' "$(bl $((U - 60)))
 ( trap '' PIPE; MAXB=2097152 run "$SB/r" ip "$SUBJ" --until "$UISO" --json )
 chk "RL-09p SIGPIPE ignored: rc 3, only 'Resource limit reached', bans.log PRESENT, no read failure" bash -c "[[ \$(cat $SB/r.rc) == 3 ]] && jq -e '.execution_reason==\"Resource limit reached\" and (.sources[]|select(.id==\"banlog\")|.evidence_presence==\"PRESENT\")' $SB/r.out >/dev/null"
 
+# --- RL-09g: a gz rotated member larger than the share, SIGPIPE normal and ignored ---------------
+# `gzip -dc | head -c` stops gzip with SIGPIPE; where SIGPIPE is ignored gzip exits with EPIPE.
+for pm in normal ignored; do
+    mk_base "budgetgz_$pm"
+    rm -f "$SB/log/bans.log.1"
+    awk -v a=$((S + 10)) -v ip="$OTHER" 'BEGIN { for (i = 0; i < 60000; i++) { t = a + i; printf "%s|login|%s|ZZ|BANNED|ssh_invalid_user|%016d|900|temp\n", strftime("%Y-%m-%d|%H:%M:%S", t, 1), ip, i } }' | gzip -c > "$SB/log/bans.log.1.gz"
+    chmod a+r "$SB/log/bans.log.1.gz"
+    printf '%s|login|%s|ZZ|BANNED|ssh_root_attempt|b9|900|temp\n' "$(bl $((U - 60)))" "$SUBJ" > "$SB/log/bans.log"
+    if [[ $pm == ignored ]]; then ( trap '' PIPE; MAXB=2097152 run "$SB/r" ip "$SUBJ" --until "$UISO" --json )
+    else MAXB=2097152 run "$SB/r" ip "$SUBJ" --until "$UISO" --json; fi
+    chk "RL-09g gz member over the share, SIGPIPE $pm: rc 3, only 'Resource limit reached', banlog stop share, PRESENT, no read failure" bash -c "[[ \$(cat $SB/r.rc) == 3 ]] && jq -e '.execution_reason==\"Resource limit reached\" and (.limits.caps_hit|map(.reader))==[\"banlog\"] and .limits.caps_hit[0].stop==\"share\" and (.sources[]|select(.id==\"banlog\")|.evidence_presence==\"PRESENT\")' $SB/r.out >/dev/null"
+done
+
 # --- P2: EACCES through the stub reader ------------------------------------------------------
 mk_base p2
 rm -f "$SB/log/bans.log.1"
