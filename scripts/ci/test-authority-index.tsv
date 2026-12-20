@@ -175,6 +175,7 @@ config_schema_read_keys_v1240_test	cli/lib/nftban/tests/config_schema_read_keys_
 config_show_secret_redaction_v1227_test	cli/lib/nftban/tests/config_show_secret_redaction_v1227_test.sh	mail	test	config-secret-redaction	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 config_validator_truth_v1238_test	cli/lib/nftban/tests/config_validator_truth_v1238_test.sh	core	test	config	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 configtest_scope_unchecked_files_v1241_test	cli/lib/nftban/tests/configtest_scope_unchecked_files_v1241_test.sh	cli	test	config-validate	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	120		
+conflicts_csf_panel_takeover_only_v1241_test	cli/lib/nftban/tests/conflicts_csf_panel_takeover_only_v1241_test.sh	cli	test	health	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 conflicts_fix_exit_code_docker_v1241_test	cli/lib/nftban/tests/conflicts_fix_exit_code_docker_v1241_test.sh	firewall	test	firewall-conflicts	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 conflicts_fix_ghost_table_classifier_load_v1240_test	cli/lib/nftban/tests/conflicts_fix_ghost_table_classifier_load_v1240_test.sh	firewall	test	firewall-conflicts	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 conflicts_fix_ifs_split_v1240_test	cli/lib/nftban/tests/conflicts_fix_ifs_split_v1240_test.sh	firewall	test	firewall-conflicts	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
@@ -392,6 +393,7 @@ no_reintroduced_orphan_modules_v167_test	cli/lib/nftban/tests/no_reintroduced_or
 obs_lane_truth_v1240_test	cli/lib/nftban/tests/obs_lane_truth_v1240_test.sh	core	test	reporting	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 operator_config_not_package_owned_v1229_test	cli/lib/nftban/tests/operator_config_not_package_owned_v1229_test.sh	packaging	test	uninstall-lifecycle	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 osv_observability_v1229_4_test	cli/lib/nftban/tests/osv_observability_v1229_4_test.sh	cross-cutting	test	core	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+panel_csf_advice_takeover_v1241_test	cli/lib/nftban/tests/panel_csf_advice_takeover_v1241_test.sh	cli	test	health	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 panel_group_retirement_v137_test	cli/lib/nftban/tests/panel_group_retirement_v137_test.sh	security	test	panel-group-retirement	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 parser_tier1_unknown_truth_v1228_9_test	cli/lib/nftban/tests/parser_tier1_unknown_truth_v1228_9_test.sh	health	test	nft-parser-contract	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	180		
 permissions_audit_rotated_siblings_v1229_3_test	cli/lib/nftban/tests/permissions_audit_rotated_siblings_v1229_3_test.sh	packaging	test	packaging	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
