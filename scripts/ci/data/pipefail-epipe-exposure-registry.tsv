@@ -90,7 +90,6 @@ gate	scripts/ci/check-nft-bounded-limiters.sh	309f5cb7f893eff0	1	head	UNCLASSIFI
 gate	scripts/ci/check-nft-bounded-limiters.sh	4747ea58e03e7b19	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
 gate	scripts/ci/check-nft-probe-authority.sh	59456e564f94bf10	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
 gate	scripts/ci/check-nft-probe-authority.sh	6959691883466a33	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
-gate	scripts/ci/check-nft-writes.sh	bffc9ed3b9e8f82c	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
 gate	scripts/ci/check-predicate-loader-authority.sh	2c1ea3a7a5800778	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
 gate	scripts/ci/check-repo-authority.sh	2d7f40ae2a520310	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
 gate	scripts/ci/check-repo-authority.sh	4776d71ded583315	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-

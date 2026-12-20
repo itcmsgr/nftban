@@ -520,7 +520,7 @@ _nftban_ddos_remove_other_projection() {
 _NFTBAN_DDOS_SHARED_SETS="ddos_blocked"
 
 _nftban_ddos_purge_projection() {
-    local mode="${1:-}" fam name kind residue=""
+    local mode="${1:-}" fam name kind residue="" unread=""
 
     # ⛔ THE EXCLUSIVITY IS ONE-DIRECTIONAL, BECAUSE THE SUBSTRATE IS ASYMMETRIC.
     # Suricata mode's entire nft footprint is the SHARED ban set, so there is no
@@ -547,6 +547,7 @@ _nftban_ddos_purge_projection() {
         #   INHERITED IFS IS PART OF THE CALLER'S STATE, NOT A CONSTANT.
         while IFS=' ' read -r kind name; do
             [[ -z "$kind" || -z "$name" ]] && continue
+            [[ "$kind" == "?" ]] && continue   # unreadable table: nothing to delete; VERIFY fails below
             # Everything ddos_* EXCEPT the shared ban set is classic-owned.
             [[ " $_NFTBAN_DDOS_SHARED_SETS " == *" $name "* ]] && continue
             # ⛔ WRITES GO THROUGH THE SANCTIONED WRITER, NOT FROM HERE.
@@ -572,11 +573,19 @@ _nftban_ddos_purge_projection() {
     for fam in ip ip6; do
         while IFS=' ' read -r kind name; do   # IFS pinned: see note above
             [[ -z "$name" ]] && continue
+            [[ "$kind" == "?" ]] && { unread="$unread $fam"; continue; }
             [[ " $_NFTBAN_DDOS_SHARED_SETS " == *" $name "* ]] && continue
             residue="$residue $fam/$kind/$name"
         done < <(_nftban_ddos_live_objects "$fam")
     done
 
+    # v1.241 row 1289: a table that could not be read proves nothing about residue.
+    if [[ -n "$unread" ]]; then
+        echo "  ERROR: cannot read table nftban (family:${unread}) after teardown;" >&2
+        echo "         refusing to claim mode-exclusive projection." >&2
+        _nftban_ddos_log "ERROR" "exclusivity unverified: table unreadable (family:${unread})"
+        return 1
+    fi
     if [[ -n "$residue" ]]; then
         echo "  ERROR: the ${mode} projection is still present after teardown:${residue}" >&2
         echo "         refusing to claim mode-exclusive projection." >&2
@@ -588,16 +597,29 @@ _nftban_ddos_purge_projection() {
 
 # Enumerate live higher-tier DDoS objects in one family: "<kind> <name>" lines.
 # Text output of `nft list table` is used deliberately: it needs no JSON parser
-# in this layer, and an unreadable/absent table yields NOTHING, which the callers
-# treat as "nothing to remove" -- never as a silent success for objects that do
-# exist. ABSENT_QUERY != RESOURCE_ABSENT is handled by the verify pass above,
-# which re-reads the same way and would still see any object that survived.
+# in this layer. An ABSENT table yields nothing; an unreadable one yields "? unread",
+# which the verify pass above turns into a failure (v1.241 row 1289: until then an
+# unreadable table also yielded nothing and the verify pass reported success).
 _nftban_ddos_live_objects() {
-    local fam="${1:-ip}"
-    nft list table "$fam" nftban 2>/dev/null | awk '
-        /^[[:space:]]*chain[[:space:]]+ddos_/ { print "chain " $2 }
-        /^[[:space:]]*set[[:space:]]+ddos_/   { print "set "   $2 }
-    '
+    local fam="${1:-ip}" out
+    # v1.241 row 1289: a failed read is not "no objects". Only a table the typed probe
+    # (lib/nft_probe.sh) positively sees ABSENT has none; any other failure prints the
+    # marker "? unread", which the VERIFY pass turns into a failure.
+    if out=$(nft list table "$fam" nftban 2>/dev/null); then
+        awk '
+            /^[[:space:]]*chain[[:space:]]+ddos_/ { print "chain " $2 }
+            /^[[:space:]]*set[[:space:]]+ddos_/   { print "set "   $2 }
+        ' <<<"$out"
+        return 0
+    fi
+    declare -F nftban_nft_probe_table >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_probe.sh" 2>/dev/null || true
+    if declare -F nftban_nft_probe_table >/dev/null 2>&1 \
+       && nftban_nft_probe_table "$fam" nftban ddos \
+       && [[ "$NFTBAN_NFT_PROBE_VERDICT" == "$NFTBAN_NFT_PROBE_ABSENT" ]]; then
+        return 0
+    fi
+    echo "? unread"
 }
 
 nftban_ddos_apply() {

@@ -6,7 +6,7 @@
 # =============================================================================
 # meta:name="check-nft-writes"
 # meta:type="script"
-# meta:version="1.0.0"
+# meta:version="1.0.1"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:description="Enforce single-writer architecture for nftables operations"
 # meta:inventory.files=""
@@ -282,9 +282,14 @@ if [[ "$READ_COUNT" -gt 0 ]]; then
     echo "READ OPERATIONS: $READ_COUNT (info only, not enforced)"
     echo "----------------------------------------"
     echo "Files with direct nft reads:"
-    cut -d: -f1 "$READ_FILE" | sort | uniq -c | sort -rn | head -10 | while read -r count file; do
+    # v1.241 row 1291: no `| head` here. head exits after 10 lines; under pipefail the
+    # upstream sort then dies of SIGPIPE and the gate intermittently exits 141.
+    _read_top="$(cut -d: -f1 "$READ_FILE" | sort | uniq -c | sort -rn)"
+    _read_n=0
+    while read -r count file; do
+        _read_n=$((_read_n + 1)); [[ $_read_n -le 10 ]] || break
         echo "  $file ($count)"
-    done
+    done <<<"$_read_top"
     echo "  (showing top 10, $READ_COUNT total)"
 else
     echo "READ OPERATIONS: 0"

@@ -109,7 +109,10 @@ discover_sites() {
         find "$root/cli/sbin" -maxdepth 1 -type f -print0 2>/dev/null
     } | while IFS= read -r -d '' f; do
         local c
-        c=$(grep -cE '^[[:space:]]*[^#[:space:]].*\bnft\b[^#]*\b(list|get element)\b' "$f" 2>/dev/null || true)
+        # v1.241 row 1289: the read may START the line (`nft list set ...`). The old form
+        # required one non-comment character BEFORE nft, so a line beginning with nft was
+        # never counted. Comment-only lines stay excluded: the optional prefix cannot start with #.
+        c=$(grep -cE '^[[:space:]]*([^#[:space:]].*)?\bnft\b[^#]*\b(list|get element)\b' "$f" 2>/dev/null || true)
         if [[ "${c:-0}" -gt 0 ]]; then printf "%s\t%s\n" "${f#"$root"/}" "$c"; fi
     done
     find "$root/internal" -name '*.go' -not -name '*_test.go' -print0 2>/dev/null |
@@ -307,6 +310,14 @@ EOF
     emit_pins "$T" > "$pin"
     check "re-pinned after classification -> passes" 0
     sed -i '/nft list meters ip/d' "$T/cli/lib/nftban/core/mod.sh"; emit_pins "$T" > "$pin"
+
+    # R1 (row 1289) — a read that STARTS the line is a read site too
+    echo 'nft list set ip nftban s > /dev/null' >> "$T/cli/lib/nftban/core/mod.sh"
+    check "NEW read site at line start -> BLOCKING (R1, row 1289)" 1
+    echo '    # nft list set ip nftban s  (comment)' >> "$T/cli/lib/nftban/core/mod.sh"
+    sed -i '/^nft list set ip nftban s > \/dev\/null$/d' "$T/cli/lib/nftban/core/mod.sh"
+    check "comment-only line mentioning a read at line start -> not a site" 0
+    sed -i '/(comment)$/d' "$T/cli/lib/nftban/core/mod.sh"; emit_pins "$T" > "$pin"
 
     # R2 — phantom anchor
     sed -i 's|count=$(nft -j list sets ip | parse)|count=$(nft -j list sets GONE)|' "$reg" 2>/dev/null || true

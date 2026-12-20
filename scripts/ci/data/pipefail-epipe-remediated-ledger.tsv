@@ -51,6 +51,7 @@
 #
 # plane	file	fingerprint	occurrences	consumers	last_class	last_mode	last_reproduction_status	note
 gate	scripts/ci/check-license-metadata.sh	873a10539a70138e	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
+gate	scripts/ci/check-nft-writes.sh	bffc9ed3b9e8f82c	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_botguard.sh	1b69ca02fba0e12c	1	grep-q	A	n/a	UNVERIFIED	fn=_botguard_kernel_set_count; security_or_count_surface=YES; MEASURED 65024 (~1600 set elements); 20/20 fail at 205291B
 product	cli/lib/nftban/cli/cmd_botguard.sh	90bfd4fa961bd515	1	grep-q	A	n/a	UNVERIFIED	fn=_nftban_botguard_test; security_or_count_surface=YES; MEASURED 65024 (~1600 set elements); 20/20 fail at 205291B
 product	cli/lib/nftban/cli/cmd_firewall.sh	2892d02a808d6c3d	1	grep-q	B	n/a	UNVERIFIED	-
