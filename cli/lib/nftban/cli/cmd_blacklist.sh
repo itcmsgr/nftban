@@ -381,7 +381,9 @@ COMMANDS:
   files               Show persistent blacklist config files
   count [--json]      Quick count of blacklisted IPs
   flush [--yes]       Flush all blacklist sets (alias for 'nftban flush blacklist')
-  reconcile           Trigger manual reconciliation (verify kernel matches daemon state)
+  reconcile           Re-read the kernel ban sets into the daemon's counters and source
+                      index, and prune expired source-index entries (changes daemon
+                      state only; no firewall rule or set is changed)
 
 ALIASES:
   add, ban            → nftban ban <IP>
