@@ -1102,7 +1102,10 @@ Writing commands only change the store. Apply with:
   nftban firewall rebuild --confirm      (pending change, rolled back unless confirmed)
 Policy (v1.241): forwarded traffic is dropped unless allowed here. Bans (manual, CIDR, feed,
 GeoBan) apply to WAN ingress only; traffic entering from internal interfaces is governed by
-the port/route rows above. A whitelisted source is exempt from the ban, never accepted.
+the port/route rows above.
+Whitelist scope: on host input a whitelisted source is accepted before any ban, rate limit or
+port rule. On forwarded traffic it is only exempt from the bans: it is never accepted here,
+and a port/route row that denies it still denies it.
 Rows are keyed by interface name. Docker recreates br-<id> on compose down/up; pin the name
 (driver_opts com.docker.network.bridge.name) or re-add the rows for the new bridge.
 USAGE
