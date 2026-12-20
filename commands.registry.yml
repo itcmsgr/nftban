@@ -1576,7 +1576,7 @@ geoban:
 
 logs:
   category: infrastructure
-  description: "Log-retention visibility: effective policy, budget, and per-family retention"
+  description: "NFTBan log files (status, default) and the log-retention policy; read-only"
   risk: core
   audience: [cli, auditor]
   capability: logs_read
@@ -1587,9 +1587,13 @@ logs:
   output_modes: [json, text]
   has_json: true
   examples:
+    - "nftban logs status"
     - "nftban logs retention status"
     - "nftban logs retention status --json"
   subcommands:
+    status:
+      mutates: false
+      description: "NFTBan log files under /var/log/nftban: path, size, last write, rotated copies (default)"
     retention:
       mutates: false
       description: "Show the effective log-retention policy (status [--json]); read-only"
