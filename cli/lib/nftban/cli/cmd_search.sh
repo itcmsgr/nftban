@@ -82,7 +82,6 @@ fi
 # Returns: "CC|Country Name" or empty if lookup fails
 _geoip_lookup() {
     local ip="$1"
-    local result=""
 
     # Use nftban-core geoip lookup command (JSON format for parsing)
     local nftban_core_bin="${NFTBAN_CORE_BIN:-${NFTBAN_LIB_DIR}/bin/nftban-core}"
