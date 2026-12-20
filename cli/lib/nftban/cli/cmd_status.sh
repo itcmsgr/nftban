@@ -303,13 +303,13 @@ _status_threat_feeds_line() {
             | (if $p > 0 then ", \($p) pending sync" else "" end) as $ps
             | (if $u > 0 then ", \($u) unknown" else "" end) as $us
             | (if $r > 0 then ", \($r) pending removal" else "" end) as $rs
-            | if (.feeds | type) != "array" then "UNKNOWN (feeds status incomplete)|(details: nftban feeds status)"
-              elif .master == false then "OFF (master switch off; \($n) selected, \($e) enforced\($ps)\($rs)\($us))|(turn on: nftban feeds enable | details: nftban feeds status)"
-              elif .master == true and $n == 0 then "ON, no feed selected|(list: nftban feeds list | enable: nftban feeds enable <FEED>)"
-              elif .master == true then "ON (\($e) of \($n) selected enforced\($ps)\($rs)\($us))|"
-              else "UNKNOWN (master switch not reported)|(details: nftban feeds status)" end' <<<"$fj" 2>/dev/null) || out=""
+            | if (.feeds | type) != "array" then "feeds status incomplete|(details: nftban feeds status)"
+              elif .master == false then "master switch off; \($n) selected, \($e) enforced\($ps)\($rs)\($us)|(turn on: nftban feeds enable | details: nftban feeds status)"
+              elif .master == true and $n == 0 then "master switch on, no feed selected|(list: nftban feeds list | enable: nftban feeds enable <FEED>)"
+              elif .master == true then "master switch on; \($e) of \($n) selected enforced\($ps)\($rs)\($us)|"
+              else "master switch not reported|(details: nftban feeds status)" end' <<<"$fj" 2>/dev/null) || out=""
     fi
-    [[ -n "$out" ]] || out="UNKNOWN (feeds status could not be read)|(details: nftban feeds status)"
+    [[ -n "$out" ]] || out="feeds status could not be read|(details: nftban feeds status)"
     printf '%s\n' "$out"
 }
 
@@ -1386,6 +1386,27 @@ _status_http_api_state() {
     fi
 }
 
+# v1.241 U16 (UX-STATE-VOCABULARY-NOT-SHARED): the text rows of the seven protection modules
+# (DDoS, Port Scan, Threat Feeds, Login Monitor, GeoBan, BotGuard, BotScan) lead with the
+# state that `status --json` reports as "verdict", read from the SAME lines (_status_verdict_*,
+# the B3 reader). No state is computed here. ACTIVE | DISABLED | NOT APPLICABLE |
+# NOT CONFIGURED | DEGRADED | FAILED | UNKNOWN; UNKNOWN is information, not a failure.
+# Args: VERDICT_LINES MODULE -> "STATE|reason|next" (the module's line without its name).
+_status_verdict_pick() {
+    local l
+    while IFS= read -r l; do
+        [[ "${l%%|*}" == "$2" ]] && { printf '%s\n' "${l#*|}"; return 0; }
+    done <<<"$1"
+    printf 'UNKNOWN|no verdict for this module|nftban status --json\n'
+}
+
+# Args: STATE NEXT. The next command, for every state that asks the operator to act.
+_status_verdict_next_row() {
+    case "$1" in ACTIVE|DISABLED|"NOT APPLICABLE") return 0 ;; esac
+    [[ -n "$2" && "$2" != "-" ]] && printf "      %-16s %s\n" "" "(next: $2)"
+    return 0
+}
+
 _status_section_protection() {
     # ─────────────────────────────────────────────────────────────────────
     # PROTECTION MODULES
@@ -1394,6 +1415,10 @@ _status_section_protection() {
 
     echo "PROTECTION MODULES"
     echo "───────────────────────────────────────────────────────────────"
+
+    # v1.241 U16: one verdict read for the whole section, the same call status --json makes.
+    local _vd _v_st _v_why _v_next
+    _vd="$(_status_verdict_validator_lines "${_NFTBAN_VALIDATOR_CACHE:-}"; _status_verdict_feeds_line "${_NFTBAN_VALIDATOR_CACHE:-}"; _status_verdict_botscan_line)"
 
     # Suricata IDS (check binary + service + EVE freshness for consistent reporting)
     # Matches the same 3-tier check used by portscan and ddos modules
@@ -1473,23 +1498,19 @@ _status_section_protection() {
     nftban_kv "Suricata IDS" "$suricata_status"
 
     # DDoS Protection — v1.83 DUP-3: read from validator JSON, not config+kernel
-    local ddos_status="DISABLED"
-    local _ddos_config _ddos_structural
+    # v1.241 U16: the row word is the verdict (ENABLED / NOT INSTALLED / PRESENT were file and
+    # config words). _ddos_config stays: the explanation block below reads it.
+    local _ddos_config
     if [[ -n "${_NFTBAN_VALIDATOR_CACHE:-}" ]] && command -v jq >/dev/null 2>&1; then
         _ddos_config=$(echo "$_NFTBAN_VALIDATOR_CACHE" | jq -r '.modules.ddos.config // "disabled"' 2>/dev/null)
-        _ddos_structural=$(echo "$_NFTBAN_VALIDATOR_CACHE" | jq -r '.modules.ddos.structural // "-"' 2>/dev/null)
-        if [[ "$_ddos_config" == "enabled" && "$_ddos_structural" == "present" ]]; then
-            ddos_status="ENABLED"
-        elif [[ "$_ddos_config" == "enabled" && "$_ddos_structural" != "present" ]]; then
-            ddos_status="NOT INSTALLED"
-        elif [[ "$_ddos_config" == "disabled" && "$_ddos_structural" == "present" ]]; then
-            ddos_status="PRESENT (disabled in config)"
-        fi
     fi
-    printf "  %-20s %s\n" "DDoS................" "$ddos_status"
+    IFS='|' read -r _v_st _v_why _v_next <<<"$(_status_verdict_pick "$_vd" ddos)"
+    printf "  %-20s %s\n" "DDoS................" "${_v_st} — ${_v_why}"
+    _status_verdict_next_row "$_v_st" "$_v_next"
 
     # Port-scan Detection — v1.83 DUP-3: read from validator JSON
-    local portscan_status="DISABLED"
+    # v1.241 U16: the row word is the verdict; the detection mode stays as detail.
+    local portscan_mode=""
     local portscan_enabled="false"
     if [[ -n "${_NFTBAN_VALIDATOR_CACHE:-}" ]] && command -v jq >/dev/null 2>&1; then
         local _ps_config
@@ -1497,17 +1518,19 @@ _status_section_protection() {
         if [[ "$_ps_config" == "enabled" ]]; then
             portscan_enabled="true"
             if [[ "$suricata_eve_ok" == "true" ]]; then
-                portscan_status="ENABLED (Suricata mode)"
+                portscan_mode=" · Suricata mode"
             elif _unit_is_active suricata.service; then
-                portscan_status="ENABLED (Classic — Suricata EVE stale)"
+                portscan_mode=" · Classic mode (Suricata EVE stale)"
             else
-                portscan_status="ENABLED (Classic mode)"
+                portscan_mode=" · Classic mode"
             fi
         elif [[ "$suricata_eve_ok" == "true" ]]; then
-            portscan_status="AVAILABLE (not enabled)"
+            portscan_mode=" · Suricata EVE available"
         fi
     fi
-    printf "  %-20s %s\n" "Port Scan..........." "$portscan_status"
+    IFS='|' read -r _v_st _v_why _v_next <<<"$(_status_verdict_pick "$_vd" portscan)"
+    printf "  %-20s %s\n" "Port Scan..........." "${_v_st} — ${_v_why}${portscan_mode}"
+    _status_verdict_next_row "$_v_st" "$_v_next"
 
     # Protection module explanation (if not quiet mode)
     local ddos_enabled="false"
@@ -1598,8 +1621,11 @@ _status_section_protection() {
     local _fs_core="${NFTBAN_LIB_DIR}/bin/nftban-core" _fs_json="" _fs_line _fs_n=0 _fs_text _fs_hint
     [[ -x "$_fs_core" ]] && { _fs_json=$("$_fs_core" feeds status --json 2>/dev/null) || _fs_json=""; }
     IFS='|' read -r _fs_text _fs_hint <<<"$(_status_threat_feeds_line "$_fs_json")"
-    printf "  %-20s %s\n" "Threat Feeds........" "$_fs_text"
-    [[ -n "$_fs_hint" ]] && printf "      %-16s %s\n" "" "$_fs_hint"
+    # v1.241 U16: the row word is the feeds verdict; the helper text is the detail.
+    IFS='|' read -r _v_st _v_why _v_next <<<"$(_status_verdict_pick "$_vd" feeds)"
+    printf "  %-20s %s\n" "Threat Feeds........" "${_v_st} — ${_fs_text}"
+    case "$_v_st" in FAILED|UNKNOWN) [[ "$_v_why" != "$_fs_text" ]] && printf "      %-16s %s\n" "" "$_v_why" ;; esac
+    if [[ -n "$_fs_hint" ]]; then printf "      %-16s %s\n" "" "$_fs_hint"; else _status_verdict_next_row "$_v_st" "$_v_next"; fi
     # v1.238 part B3: refresh state from the one reader (nftban-core feeds status): expired,
     # stale or missing snapshots, failed downloads, the API key and a failed full sync, each on
     # its own line. No thresholds here: this only prints the reader's attention list.
@@ -1620,16 +1646,12 @@ _status_section_protection() {
     # v1.240 (srv4 review F5): ONE reader, the one nftband uses (_status_loginmon_config_enabled:
     # absent LOGIN_ENABLED = enabled). The text and --json now agree; the old reader treated an
     # absent key as disabled and fell back to the shell login_alert key nftband never reads.
-    local login_mon_status="DISABLED"
-    if _status_loginmon_config_enabled; then
-        if _unit_is_active nftband.service; then
-            login_mon_status="ACTIVE (nftband loginmon)"
-        else
-            login_mon_status="ENABLED — not running: nftband is not active (fix: systemctl start nftband)"
-        fi
-    fi
-    printf "  %-20s %s\n" "Login Monitor......." "$login_mon_status"
-    [[ "$login_mon_status" == "DISABLED" ]] && printf "      %-16s %s\n" "" "(enable: nftban login enable)"
+    # v1.241 U16: the row is the loginmon verdict (validator config/structural/runtime axes, the
+    # reader status --json uses); the old ACTIVE/ENABLED strings were computed here.
+    IFS='|' read -r _v_st _v_why _v_next <<<"$(_status_verdict_pick "$_vd" loginmon)"
+    printf "  %-20s %s\n" "Login Monitor......." "${_v_st} — ${_v_why}"
+    _status_verdict_next_row "$_v_st" "$_v_next"
+    [[ "$_v_st" == "DISABLED" ]] && printf "      %-16s %s\n" "" "(enable: nftban login enable)"
 
     # GeoIP (database module) - use nftban-core directly for accurate detection
     local geoip_status="NOT INSTALLED"
@@ -1668,8 +1690,14 @@ _status_section_protection() {
     if [[ "$banned_countries" =~ ^[0-9]+$ ]] && [[ "$banned_countries" -gt 0 ]]; then
         geoban_status="ACTIVE ($banned_countries countries blocked)"
     fi
-    printf "  %-20s %s\n" "GeoBan.............." "$geoban_status"
-    [[ "$geoban_status" == "DISABLED" ]] && printf "      %-16s %s\n" "" "(enable: nftban geoban add <CC>)"
+    # v1.241 U16: the row word is the geoban verdict (validator geoban state); the configured
+    # country count above is detail only, it is not evidence of enforcement.
+    IFS='|' read -r _v_st _v_why _v_next <<<"$(_status_verdict_pick "$_vd" geoban)"
+    local _gb_cc=""
+    [[ "$geoban_status" != "DISABLED" ]] && _gb_cc=" · ${banned_countries} countries configured"
+    printf "  %-20s %s\n" "GeoBan.............." "${_v_st} — ${_v_why}${_gb_cc}"
+    _status_verdict_next_row "$_v_st" "$_v_next"
+    [[ "$_v_st" == "DISABLED" && "$geoban_status" == "DISABLED" ]] && printf "      %-16s %s\n" "" "(enable: nftban geoban add <CC>)"
 
     # RBL Monitoring
     local rbl_status="DISABLED"
@@ -1824,13 +1852,18 @@ _status_section_protection() {
     # Label kept at exactly 20 chars so column alignment is unchanged.
     # v1.240 (owner 2026-12-06): plain words. The label is the name the operator types; the
     # value says ON/OFF and what the module does. botguard_status keeps the measured state.
+    # v1.241 U16: the row word is the botguard verdict (ON/OFF were switch words); the measured
+    # suspect counts stay as detail when the sets were read.
     local _bg_plain
-    case "$botguard_status" in
-        DISABLED) _bg_plain="OFF — live HTTP request protection is disabled" ;;
-        ACTIVE*)  _bg_plain="ON — live HTTP request protection · ${v4_suspects} IPv4 + ${v6_suspects} IPv6 addresses currently marked suspect" ;;
-        *)        _bg_plain="ON — but its suspect lists could not be read (fix: systemctl restart nftband)" ;;
-    esac
+    IFS='|' read -r _v_st _v_why _v_next <<<"$(_status_verdict_pick "$_vd" botguard)"
+    if [[ "$_v_st" != DISABLED && "$botguard_status" == ACTIVE* ]]; then
+        _bg_plain="${_v_st} — live HTTP request protection · ${v4_suspects} IPv4 + ${v6_suspects} IPv6 addresses currently marked suspect"
+    else
+        _bg_plain="${_v_st} — live HTTP request protection · ${_v_why}"
+    fi
     printf "  %-20s %s\n" "BotGuard............" "$_bg_plain"
+    [[ "$_v_st" != ACTIVE && "$botguard_status" == ACTIVE* ]] && printf "      %-16s %s\n" "" "$_v_why"
+    _status_verdict_next_row "$_v_st" "$_v_next"
 
     # HTTP Exploit Scanner (BotScan) — periodic access-log exploit scanner (v1.218.11 operator-truth).
     # INDEPENDENT of BotGuard: BotScan can enforce bans via blacklist_manual_* even when BotGuard is OFF.
@@ -1878,7 +1911,9 @@ _status_section_protection() {
     # every recorded scan (core/nftban_botscan_adaptive.sh nftban_botscan_record_runstate), so
     # "bans N" was neither "bans" nor recent. --json and `nftban health` keep the raw states.
     if [[ "$botscan_enabled" != "true" ]]; then
-        printf "  %-20s %s\n" "BotScan............." "OFF — periodic web access-log scanning is disabled"
+        IFS='|' read -r _v_st _v_why _v_next <<<"$(_status_verdict_pick "$_vd" botscan)"
+        printf "  %-20s %s\n" "BotScan............." "${_v_st} — periodic web access-log scanning · ${_v_why}"
+        _status_verdict_next_row "$_v_st" "$_v_next"
     else
         local botscan_timer="stopped" _bs_tw="Timer stopped"
         if systemctl is-active nftban-botscan.timer &>/dev/null; then
@@ -1902,7 +1937,10 @@ _status_section_protection() {
                 _bs_aw="Action unknown"
                 _bs_al="UNKNOWN — the action mode could not be read (lib/module_authority.sh not loadable)" ;;
         esac
-        printf "  %-20s %s\n" "BotScan............." "ON · ${_bs_aw} · ${_bs_tw}"
+        # v1.241 U16: the header word is the botscan verdict (was ON).
+        IFS='|' read -r _v_st _v_why _v_next <<<"$(_status_verdict_pick "$_vd" botscan)"
+        printf "  %-20s %s\n" "BotScan............." "${_v_st} · ${_bs_aw} · ${_bs_tw}"
+        _status_verdict_next_row "$_v_st" "$_v_next"
         printf "  %-20s %s\n" "  Action............" "$_bs_al"
 
         local _bs_rs="${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/runstate.json"
