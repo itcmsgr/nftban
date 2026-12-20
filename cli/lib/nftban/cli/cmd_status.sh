@@ -1727,8 +1727,9 @@ _status_section_protection() {
             else
                 rbl_last_check="$((diff / 86400)) days ago"
             fi
-            # Same STALE limit as `nftban health rbl` (48 h).
-            [[ $diff -gt 172800 ]] && rbl_last_check+=", STALE — result Unavailable"
+            # Same STALE limit as `nftban health rbl` (48 h). v1.241 U18: only an ENABLED check is
+            # expected to run; a disabled RBL keeps its last-run age without the STALE verdict.
+            [[ $diff -gt 172800 && "$rbl_status" == "ENABLED" ]] && rbl_last_check+=", STALE — result Unavailable"
         fi
     fi
     # v1.240 (lane rbl3): enabled with no completed check = no valid measurement.
