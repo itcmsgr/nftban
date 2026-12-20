@@ -3176,19 +3176,21 @@ selftest:
 
 snapshot:
   category: developer_sysadmin
-  description: "Create configuration and statistics snapshots"
+  description: "Create (default) or list configuration and statistics snapshots"
   risk: core
   audience: [cli]
   capability: status_read
-  mutates: false
+  # v1.241 (BUG-HELP-REGISTRY-MUTATES-FALSE-FOR-MUTATING-DEFAULTS): the default verb is
+  # create (cmd_snapshot.sh: subcmd defaults to create), which writes a snapshot.
+  mutates: conditional
   supports_dry_run: false
   requires_root: false
   panel_expose: false
   output_modes: [text]
   has_json: false
   subcommands:
-    create: {description: "Create a new snapshot"}
-    list: {description: "List available snapshots"}
+    create: {mutates: true, description: "Create a new snapshot"}
+    list: {mutates: false, description: "List available snapshots"}
   examples:
     - "nftban snapshot create"
     - "nftban snapshot list"
@@ -3581,11 +3583,13 @@ rollback:
 
 support:
   category: developer_sysadmin
-  description: "Collect diagnostic information (support bundle)"
+  description: "Write a support archive (default); --quick prints diagnostics only"
   risk: core
   audience: [cli, auditor]
   capability: logs_read
-  mutates: false
+  # v1.241 (BUG-HELP-REGISTRY-MUTATES-FALSE-FOR-MUTATING-DEFAULTS): the default writes a
+  # .tar.gz archive (cmd_support.sh _support_finalize); --quick writes no file.
+  mutates: conditional
   supports_dry_run: false
   requires_root: true
   panel_expose: false
@@ -3602,11 +3606,11 @@ support:
       mutates: false
       description: "Quick terminal diagnostics"
     --network:
-      mutates: false
-      description: "Include network info"
+      mutates: true
+      description: "Include network info (in the archive)"
     --output:
-      mutates: false
-      description: "Output directory"
+      mutates: true
+      description: "Output directory for the archive"
   output_file: "/tmp/nftban-support-YYYYMMDD-HHMMSS.tar.gz"
   collects:
     - version.txt: "NFTBan version, git commit, VERSION file"
