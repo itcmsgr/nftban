@@ -65,6 +65,22 @@ exit 1
 EOF
 chmod 0755 "$SB/bin/nft"
 
+# v1.241 C2 (merged with F3): tables other than `inet netavark` are classified by
+# `nftban-installer --detect-external --json` (extfw.Detect). Stub as in the Y1-e test: the classes
+# are the lines "<family> <name> <class>" of $FIX/classes.
+cat > "$SB/bin/nftban-installer" <<'STUB'
+#!/usr/bin/env bash
+[[ "${1:-}" == "--detect-external" ]] || exit 2
+printf '{"verdict":"coexistence","result":{"tables":['
+sep=""
+while read -r f n c; do
+    [[ -n "${f:-}" ]] || continue
+    printf '%s{"table":"%s %s","class":"%s"}' "$sep" "$f" "$n" "$c"; sep=","
+done < "$FIX/classes"
+printf ']}}\n'
+STUB
+chmod 0755 "$SB/bin/nftban-installer"
+
 # --- fixture: `nft list table inet netavark` from a real Podman 5.7.0 / netavark 1.16.1 host ----
 # (network 198.51.100.0/24 + 2001:db8:a1::/64, one container publishing 8090 -> 80)
 read -r -d '' NETAVARK <<'NV' || true
@@ -160,7 +176,7 @@ mkfix() {
     printf '%s\n' "$NFTBAN_T" > "$d/t.ip.nftban"
     printf '%s\n' "$NFTBAN_T" | sed 's/table ip nftban/table ip6 nftban/' > "$d/t.ip6.nftban"
     printf '%s\n' "$2" | sed "s/^table inet netavark/table $fam netavark/" > "$d/t.$fam.netavark"
-    : > "$d/active"; : > "$d/rec"
+    : > "$d/active"; : > "$d/rec"; : > "$d/classes"
     printf '%s' "$d"
 }
 # run <lib root> <fixture dir> <args...> -> combined output + "RC=<n>"
@@ -168,7 +184,7 @@ run() {
     local root="$1" fix="$2"; shift 2
     # shellcheck disable=SC2016  # the child script is single-quoted on purpose
     env -i PATH="$SB/bin:/usr/bin:/bin" HOME="$SB" LANG=C.UTF-8 FIX="$fix" \
-        NFTBAN_LIB_DIR="$root/cli/lib/nftban" NFTBAN_DATA_DIR="$fix/data" \
+        NFTBAN_LIB_DIR="$root/cli/lib/nftban" NFTBAN_DATA_DIR="$fix/data" NFTBAN_INSTALLER_BIN="$SB/bin/nftban-installer" \
         bash -c '
         set -Eeuo pipefail
         IFS=$'"'"'\n\t'"'"'
@@ -268,9 +284,9 @@ p_not P8 "INPUT base chain with policy drop" "$(mkfix p8 "$NV_POLICY_DROP")" ine
 p_not P9 "same content as ip netavark (family)" "$(mkfix p9 "$NETAVARK" ip)" ip
 
 # P10 — Docker and Podman tables together: both preserved.
-d="$(mkfix p10 "$NETAVARK")"; printf '%s\n' "$IP_NAT" > "$d/t.ip.nat"
+d="$(mkfix p10 "$NETAVARK")"; printf '%s\n' "$IP_NAT" > "$d/t.ip.nat"; echo "ip nat runtime:docker" > "$d/classes"
 out="$(run "$REPO" "$d")"
-if grep -qx "RC=0" <<<"$out" && [[ "$(count "$ASSOC" "$out")" == 1 ]] && [[ "$(count "Docker-managed (preserved)" "$out")" == 1 ]] \
+if grep -qx "RC=0" <<<"$out" && [[ "$(count "$ASSOC" "$out")" == 1 ]] && [[ "$(count "container-runtime-managed (preserved)" "$out")" == 1 ]] \
    && grep -q "Docker/Podman tables: not a conflict" <<<"$out"; then
     ok "P10 Docker ip nat + inet netavark -> both preserved, rc 0"
 else no "P10: $(tr '\n' '|' <<<"$out" | tail -c 900)"; fi
