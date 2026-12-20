@@ -148,8 +148,6 @@ product	cli/lib/nftban/cli/cmd_health_analysis.sh	ddca6bc1532e0abb	1	head	E	n/a	
 product	cli/lib/nftban/cli/cmd_login.sh	cd075aad3fd5abe7	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_nftables.sh	2690e5b116944228	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_polkit.sh	047be958fe587031	1	head	B	n/a	UNVERIFIED	-
-product	cli/lib/nftban/cli/cmd_polkit.sh	3906228bc80810fe	1	grep-q	B	n/a	UNVERIFIED	-
-product	cli/lib/nftban/cli/cmd_polkit.sh	4f308ba39ff830bb	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_port.sh	2073964b8c992375	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_port.sh	46ca237af4d6fdd0	1	grep-q	E	n/a	UNVERIFIED	fn=nftban_cmd_port; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_port.sh	5bb7bd967c1e58fc	1	head	B	n/a	UNVERIFIED	-

@@ -394,9 +394,11 @@ nftban_polkit_test() {
 
     # Check nftban group membership
     echo "NFTBan Role:"
-    if echo "$groups" | grep -qw "nftban"; then
+    # v1.241 row 1319: exact group-name match. `grep -qw nftban` also matched "nftban-auditor"
+    # ('-' is a word boundary), so an auditor-only user was shown as [OPERATOR].
+    if [[ " $groups " == *" nftban "* ]]; then
         echo "  [OPERATOR] Full CLI and service management access"
-    elif echo "$groups" | grep -qw "nftban-auditor"; then
+    elif [[ " $groups " == *" nftban-auditor "* ]]; then
         echo "  [AUDITOR] Read-only: systemctl status/show of units (polkit) and"
         echo "            /var/lib/nftban/reports/auditors; the nftban CLI needs the nftban group"
     else
