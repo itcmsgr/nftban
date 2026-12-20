@@ -1636,6 +1636,59 @@ firewall:
       requires_root: true
       capability: enforcement
       description: "Atomically rebuild the live nftables ruleset from rendered config (single nft -f transaction)"
+      options:
+        --confirm:
+          type: string
+          description: "--confirm[=SECONDS]: apply as a PENDING change that is rolled back automatically unless kept with 'nftban firewall confirm' (grace >= 30 s)"
+    # v1.241 (HD-07): firewall subcommands that the dispatcher (cmd_firewall.sh) runs but the
+    # registry did not list, so help --all, per-verb help and completion could not show them.
+    confirm:
+      mutates: true
+      requires_root: true
+      description: "Keep the pending change made with 'firewall rebuild --confirm' (otherwise it is rolled back at its deadline)"
+      arguments:
+        id:
+          type: string
+          required: false
+          description: "Pending apply ID (default: the pending apply)"
+      examples:
+        - "nftban firewall confirm"
+    rollback:
+      mutates: true
+      requires_root: true
+      description: "Roll back the pending 'rebuild --confirm' change now; --abandon clears a FAILED rollback after manual recovery"
+      arguments:
+        id:
+          type: string
+          required: false
+          description: "Pending apply ID (default: the pending apply)"
+      options:
+        --abandon:
+          type: bool
+          description: "Clear a FAILED rollback after you recovered the ruleset by hand"
+      examples:
+        - "nftban firewall rollback"
+    render-boot:
+      mutates: true
+      requires_root: true
+      description: "Render and publish the boot projection (/etc/nftban/generated/nftban-boot.nft) without loading it"
+      options:
+        --inert:
+          type: bool
+          description: "Publish the INERT projection (no NFTBan table at the next boot)"
+        --quiet:
+          type: bool
+          description: "Less output"
+    forward:
+      mutates: conditional
+      requires_root: conditional
+      description: "Forwarding policy: status and list are read-only; allow, remove and migrate change the forward store"
+      subcommands:
+        status: {mutates: false, description: "Read-only: policy, stored allows, managed and unmanaged forward rules"}
+        list: {mutates: false, description: "Print the stored allows (/etc/nftban/forward.d/forward.conf)"}
+        allow: {mutates: true, requires_root: true, description: "Add a stored allow (egress, uplink or publish); apply with firewall rebuild --confirm"}
+        remove: {mutates: true, requires_root: true, description: "Remove a stored allow (same keys as allow)"}
+        migrate: {mutates: conditional, requires_root: true, description: "Map unmanaged forward rules to stored allows; writes only with --confirm <plan id>"}
     reset:
       mutates: true
       requires_root: true
