@@ -73,18 +73,15 @@ _nftban_profile_banner() {
 _nftban_profile_deprecated_notice() {
     echo ""
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    echo "  📢 NOTICE: Static profiles replaced by Interactive Wizard"
+    echo "  📢 NOTICE: static profiles are not used"
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo ""
-    echo "  In NFTBan v1.0, static profiles have been replaced with an"
-    echo "  interactive wizard that:"
-    echo ""
-    echo "    • Auto-detects your environment (CPU, RAM, ports)"
-    echo "    • Asks only 3 simple questions"
-    echo "    • Configures optimal settings for your server"
-    echo ""
-    echo "  Run the wizard:"
+    # v1.241 UX-L1 U6: say what the code does today (no static profile; resources are detected).
+    echo "  Module settings come from ${NFTBAN_CONFIG_LOCAL}, written by:"
     echo "    nftban wizard"
+    echo "  Detected CPU/RAM, the resource tier and the limits derived from them:"
+    echo "    nftban profile show   (summary)"
+    echo "    nftban health resources   (full detail)"
     echo ""
 }
 
@@ -92,8 +89,27 @@ _nftban_profile_deprecated_notice() {
 # SHOW CURRENT CONFIGURATION
 # =============================================================================
 
+# v1.241 UX-L1 U6: host resources from the EXISTING reader, `nftban-core resources --json`
+# (internal/safety; the same source as `nftban health resources`). No calculation here.
+# Sets _PROFILE_RES = the JSON, or "" when the reader is unavailable (_PROFILE_RES_WHY says why).
+_nftban_profile_resources() {
+    local core="${NFTBAN_CORE:-${NFTBAN_LIB_DIR}/bin/nftban-core}" out=""
+    _PROFILE_RES=""; _PROFILE_RES_WHY=""
+    if [[ ! -x "$core" ]]; then _PROFILE_RES_WHY="nftban-core not found"; return 0; fi
+    if ! command -v jq >/dev/null 2>&1; then _PROFILE_RES_WHY="jq not installed"; return 0; fi
+    # rc 1/2 are verdicts about the health-service limits; the JSON is printed either way.
+    out="$("$core" resources --json 2>/dev/null)" || true
+    if jq -e '.host.cpu_cores and .host.effective_memory_bytes' <<<"$out" >/dev/null 2>&1; then
+        _PROFILE_RES="$out"
+    else
+        _PROFILE_RES_WHY="nftban-core resources gave no host facts"
+    fi
+    return 0
+}
+
 _nftban_profile_show() {
     local json_mode="${NFTBAN_JSON:-false}"
+    _nftban_profile_resources
 
     # Helper to extract a config value
     _profile_get() {
@@ -128,7 +144,9 @@ _nftban_profile_show() {
             --arg suricata "$(_profile_get SURICATA_ENABLED)" \
             --arg metrics "$(_profile_get METRICS_EXPORTER_ENABLED)" \
             --arg web_ui "$(_profile_get UI_ENABLED)" \
+            --argjson resources "$(if [[ -n "$_PROFILE_RES" ]]; then jq -c '{source: "nftban-core resources (internal/safety)", cpu_cores: .host.cpu_cores, effective_memory_bytes: .host.effective_memory_bytes, resource_tier: .host.resource_tier, tier_reason: .host.tier_reason}' <<<"$_PROFILE_RES"; else echo null; fi)" \
             '{
+                resources: $resources,
                 config_file: $config_file,
                 config_exists: $config_exists,
                 configured_by: $configured_by,
@@ -214,6 +232,23 @@ _nftban_profile_show() {
         echo ""
         echo "Run the wizard to configure NFTBan:"
         echo "  nftban wizard"
+    fi
+
+    echo ""
+    echo ""
+    echo "Host resources (source: nftban-core resources, as nftban health resources):"
+    if [[ -n "$_PROFILE_RES" ]]; then
+        local _cpu _mem _tier _why
+        _cpu="$(jq -r '.host.cpu_cores' <<<"$_PROFILE_RES")"
+        _mem="$(jq -r '.host.effective_memory_bytes / 1048576 | floor' <<<"$_PROFILE_RES")"
+        _tier="$(jq -r '.host.resource_tier // "unknown"' <<<"$_PROFILE_RES")"
+        _why="$(jq -r '.host.tier_reason // ""' <<<"$_PROFILE_RES")"
+        echo "  CPU cores:      $_cpu"
+        echo "  Effective RAM:  ${_mem} MiB"
+        echo "  Resource tier:  ${_tier}${_why:+ ($_why)}"
+        echo "  Limits derived from it: nftban health resources"
+    else
+        echo "  UNKNOWN (${_PROFILE_RES_WHY})"
     fi
 
     echo ""
