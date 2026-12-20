@@ -434,13 +434,18 @@ else ko "D34 rollback units group ($(grep -c 'SupplementaryGroups=nftban' "$SB/c
 # boot_projection.sh renders and validates (nft -c stubbed).
 fresh; stage_pending 120
 rm -f "$SB/data/state/commit-confirm/candidate-projection.nft"
-printf '#!/usr/sbin/nft -f\ntable ip nftban {\n}\n' > "$SB/cand.nft"
+# A minimal candidate the emergency ruleset (E1, v1.241) can be rendered from: both families with
+# ssh_ports and the whitelist set.
+printf '%s\n' '#!/usr/sbin/nft -f' \
+    'table ip nftban {' '    set ssh_ports {' '        type inet_service' '    }' '    set whitelist_ipv4 {' '        type ipv4_addr' '        flags interval' '    }' '}' \
+    'table ip6 nftban {' '    set ssh_ports {' '        type inet_service' '    }' '    set whitelist_ipv6 {' '        type ipv6_addr' '        flags interval' '    }' '}' > "$SB/cand.nft"
 rc=0; cc '_firewall_publish_conf(){ case "$2" in */generated/nftban-boot.nft) mv -f "$1" "$2" ;; *) echo "ERROR: $2 has SELinux type nftban_var_lib_t, expected nftban_nftables_conf_t" >&2; return 1 ;; esac; }
     CC_APPLY_ID="'"$(get apply_id)"'"; cc_apply_loaded "'"$SB"'/cand.nft"' || rc=$?
 _stg="$SB/data/state/commit-confirm/candidate-projection.nft"
 if [[ $rc -eq 0 ]] && has "$_stg" "table ip nftban" && [[ "$(get candidate_projection_sha)" == "$(sha256sum "$_stg" 2>/dev/null | awk '{print $1}')" ]] \
-   && has "$SB/cc.out" "nftban firewall confirm $(get apply_id)" && [[ "$(cat "$SB/etc/generated/nftban-boot.nft")" == old-projection ]]; then
-    ok "D35 the candidate is staged under EL's type check (the boot type is asserted at confirm), the apply ID and confirm command are printed, the boot projection is untouched"
+   && has "$SB/cc.out" "nftban firewall confirm $(get apply_id)" && [[ "$(cat "$SB/etc/generated/nftban-boot.nft")" == old-projection ]] \
+   && [[ ! -e "$SB/etc/generated/nftban-emergency.nft" ]] && ! compgen -G "$SB/data/state/commit-confirm/nftban-emergency.nft*" >/dev/null; then
+    ok "D35 the candidate is staged under EL's type check (the boot type is asserted at confirm), the apply ID and confirm command are printed, the boot projection and E1 are untouched (no E1 staged)"
 else ko "D35 staging under the EL publication authority (rc=$rc; $(tail -2 "$SB/cc.out" | tr '\n' '|'))"; fi
 FW="$LIBDIR/cli/cmd_firewall.sh"
 _blk=$(grep -n -A6 'if ! cc_apply_loaded "\$load_conf"; then' "$FW" || true)

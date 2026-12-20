@@ -1600,7 +1600,8 @@ nftban_forward_status() {
                 # v1.241 C5: decode Docker's xt DNAT target from the text listing; UNKNOWN when
                 # it cannot be decoded to exactly one address. Then the target's bridge subnet.
                 if [[ "$tgt" == "unknown (xt)" && "$port" =~ ^[0-9]+$ ]]; then
-                    _xt=$(_nftban_fwd_xt_target "$f" "$t" "$p" "$port")
+                    # An unreadable text listing is UNKNOWN below; it must not end the status (set -e).
+                    _xt=$(_nftban_fwd_xt_target "$f" "$t" "$p" "$port") || _xt=""
                     [[ -n "$_xt" ]] && tgt="$_xt" || tgt="UNKNOWN (xt target not decoded)"
                 fi
                 what+=", target: $tgt"
