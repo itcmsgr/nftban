@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-20"
-# meta:description="v1.241 UX-L1 (ux_reconciliation_v1241.md). Drives the REAL core/nftban_report_port.sh (its own IFS=$'\\n\\t' plane) against a stub nft that joins its arguments like the real nft (documentation data only). U3: the configured out-port list has no TAB, is headed 'not enforced: policy accept' in learning mode, the advice names 'nftban egress audit' and no longer says to uncomment log lines, and an unreadable output chain is UNKNOWN, not Learning. Set PRP_SUBJECT_ROOT to an older tree: the U3 arms FAIL there."
+# meta:description="v1.241 UX-L1 (ux_reconciliation_v1241.md). Drives the REAL core/nftban_report_port.sh (its own IFS=$'\\n\\t' plane) against a stub nft that joins its arguments like the real nft (documentation data only). U3: the configured out-port list has no TAB, is headed 'not enforced: policy accept' in learning mode, the advice names 'nftban egress audit' and no longer says to uncomment log lines, and an unreadable output chain is UNKNOWN, not Learning. U7: an EXPOSED row says 'local view; external reachability not tested', never 'Publicly reachable' / 'Effective Reachability'. Set PRP_SUBJECT_ROOT to an older tree: the U3 and U7 arms FAIL there."
 # meta:inventory.files="cli/lib/nftban/core/nftban_report_port.sh"
 # meta:inventory.binaries="bash,mktemp"
 # meta:inventory.env_vars="PRP_SUBJECT_ROOT"
@@ -51,6 +51,8 @@ mkdir -p "$SB/bin"
 # "ip nftban" passed as one argument works.
 cat > "$SB/bin/nft" <<'EOF'
 #!/usr/bin/env bash
+if [[ "$1" == "-j" ]]; then [[ -f "$FIX/json" ]] && { cat "$FIX/json"; exit 0; }; exit 1; fi
+if [[ "$1 $2" == "list ruleset" ]]; then [[ -f "$FIX/text" ]] && { cat "$FIX/text"; exit 0; }; exit 1; fi
 IFS=' ' read -r -a a <<<"$*"; set -- "${a[@]}"
 [[ "$1" == list && ( "$2" == chain || "$2" == set ) && "$4" == nftban && $# -eq 5 ]] || exit 1
 f="$FIX/$3.$5"; [[ -f "$f" ]] || exit 1
@@ -91,6 +93,28 @@ o="$(egress "$d")"
 d="$(mk u3-unread)"
 o="$(egress "$d")"
 [[ "$o" == *"UNKNOWN (output chain unreadable)"* && "$o" != *"Learning"* ]] && ok "U3g unreadable output chain: UNKNOWN, not Learning" || no "U3g unreadable" "$o"
+
+echo "[U7] exposure is a local view"
+# Input chain allows tcp 22; the nftban forward chain exists with policy drop (no DNAT).
+RS="$(mk ruleset)"
+printf 'table ip nftban {\n\tchain input {\n\t\ttype filter hook input priority filter; policy drop;\n\t\ttcp dport 22 accept\n\t}\n}\n' > "$RS/text"
+printf '{"nftables":[{"metainfo":{"json_schema_version":1}},{"chain":{"family":"ip","table":"nftban","name":"forward","handle":3,"type":"filter","hook":"forward","prio":0,"policy":"drop"}}]}\n' > "$RS/json"
+# table <fixture dir> <listener setup>: the full table view with the given listeners.
+table(){
+    env -i PATH="$SB/bin:/usr/bin:/bin" FIX="$1" MOD="$MOD" SETUP="$2" NFTBAN_TABLE_IPV4="ip nftban" NFTBAN_TABLE_IPV6="ip6 nftban" bash -c '
+        # shellcheck source=/dev/null
+        source "$MOD"
+        nftban_port_gather_nft_rules
+        eval "$SETUP"
+        nftban_port_render_table
+    ' 2>&1 || echo "RC=$?"
+}
+LISTEN22='NFTBAN_PORT_LISTEN_MAP["tcp_22_ipv4"]="sshd"; NFTBAN_PORT_BIND_ADDR["tcp_22_ipv4"]="0.0.0.0"'
+t="$(table "$RS" "$LISTEN22")"
+row="$(grep -E '^22 ' <<<"$t" || true)"
+[[ "$row" == *EXPOSED* && "$row" == *"external reachability not tested"* ]] && ok "U7a EXPOSED row: local view, external reachability not tested" || no "U7a row" "${row:-<no 22 row>}"
+[[ "$t" != *"Publicly reachable"* && "$t" != *"Effective Reachability"* ]] && ok "U7b no 'Publicly reachable' / 'Effective Reachability' anywhere" || no "U7b reachability wording still present"
+[[ "$t" == *"SERVICE EXPOSURE (local view)"* ]] && ok "U7c section 1 is titled 'local view'" || no "U7c title"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

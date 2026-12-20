@@ -308,10 +308,10 @@ nftban_port_compute_exposure() {
             icon="~"
             detail="Bound to localhost only"
         elif [[ "$fw_status" == "ALLOWED" ]]; then
-            # Listening + allowed + not loopback = EXPOSED
+            # Listening + allowed + not loopback = EXPOSED (a local inference: v1.241 U7)
             exposure="EXPOSED"
             icon="!"
-            detail="Publicly reachable"
+            detail="Listening on a non-loopback address, allowed by NFTBan (local view; external reachability not tested)"
         elif [[ "$fw_status" == "BLOCKED" ]]; then
             # Listening but firewall blocks — MISCONFIG or intentional
             exposure="MISCONFIG"
@@ -1062,13 +1062,14 @@ NFTBAN_PORT_SECTION="${NFTBAN_PORT_SECTION:-all}"  # all, exposure, outbound
 
 nftban_port_render_section_exposure() {
     # Section 1: SERVICE EXPOSURE (v1.50.1)
-    # Correlates kernel nft state + runtime ss state → real reachability
+    # Correlates kernel nft state + runtime ss state → a LOCAL exposure view
+    # (v1.241 UX-L1 U7: nothing here tests reachability from outside the host).
     # Sources of truth: nft -j list ruleset (firewall), ss -tulpen (listeners)
 
     echo ""
     echo "┌──────────────────────────────────────────────────────────────────────────────────┐"
-    echo "│  SECTION 1: SERVICE EXPOSURE (Effective Reachability)                             │"
-    echo "│  Kernel state (nft) + Runtime (ss) = actual security posture                    │"
+    echo "│  SECTION 1: SERVICE EXPOSURE (local view)                                        │"
+    echo "│  Kernel rules (nft) + listening sockets (ss); external reachability not tested   │"
     echo "└──────────────────────────────────────────────────────────────────────────────────┘"
     echo ""
     printf "%-7s %-5s %-16s %-14s %-10s %-12s %s\n" \
@@ -1520,7 +1521,8 @@ nftban_port_render_table() {
 
         # Legend
         echo "Legend:"
-        echo -e "  ! EXPOSED   = Listening + firewall allows + bound to network"
+        echo -e "  ! EXPOSED   = Listening on a non-loopback address + allowed by NFTBan"
+        echo -e "                (local view; external reachability not tested)"
         echo -e "  x BLOCKED   = Not reachable (firewall drops or no rule)"
         echo -e "  ~ INTERNAL  = Bound to localhost only (never reachable externally)"
         echo -e "  ? MISCONFIG = Listening but firewall blocks (check config)"
