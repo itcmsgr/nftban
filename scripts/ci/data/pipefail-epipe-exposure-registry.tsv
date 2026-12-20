@@ -407,7 +407,6 @@ product	cli/lib/nftban/core/nftban_report_email.sh	4d30a8c0705d44d3	1	head	C	n/a
 product	cli/lib/nftban/core/nftban_report_email.sh	811d0a7a81ec81b8	1	head	E	n/a	UNVERIFIED	fn=nftban_report_email_generate; needs a producer-size probe on a representative host
 product	cli/lib/nftban/core/nftban_report_email.sh	e4a3ca8e0fe959c6	1	head	E	n/a	UNVERIFIED	fn=nftban_report_email_generate; needs a producer-size probe on a representative host
 product	cli/lib/nftban/core/nftban_report_module.sh	243fa10c3a16b317	1	head	C	n/a	UNVERIFIED	-
-product	cli/lib/nftban/core/nftban_report_module.sh	73d2d8953f948a02	1	head	E	n/a	UNVERIFIED	fn=nftban_module_trim; needs a producer-size probe on a representative host
 product	cli/lib/nftban/core/nftban_report_module.sh	bc2e0db94d74b148	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_report_services.sh	11fe944df36cf010	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_report_services.sh	76f9c30c81358d84	1	head	B	n/a	UNVERIFIED	-

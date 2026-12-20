@@ -177,6 +177,7 @@ cli/lib/nftban/tests/suricata_subcommand_authority_v1228_2_test.sh	4
 cli/lib/nftban/tests/suricata_usr2_guard_gateb_test.sh	2
 cli/lib/nftban/tests/sysctl_risk_idle_age_v2161_test.sh	1
 cli/lib/nftban/tests/systemd_cli_token_dispatch_v1228_1_test.sh	1
+cli/lib/nftban/tests/system_ip_whitelist_claim_scope_v1241_test.sh	1
 cli/lib/nftban/tests/trusted_gate_publication_truth_v1229_4_test.sh	5
 cli/lib/nftban/tests/trust_load_missing_whitelist_test.sh	6
 cli/lib/nftban/tests/typed_nft_probe_v1228_4_test.sh	1
