@@ -1627,8 +1627,26 @@ _nftban_iptables_services_active() {
     return 0
 }
 
+# _nftban_podman_netavark_active — rootful Podman has no daemon (podman.service and
+# podman.socket are inactive while its containers run), so a unit check misses it.
+# netavark keeps one entry per network whose firewall rules are in the kernel under
+# /run/containers/networks/firewall/networks (tmpfs; emptied when the network's last container
+# stops). rc 0 = an active netavark network, OR the state cannot be read (a runtime may be
+# present: never flush); rc 1 = no state directory, or an empty one.
+# NFTBAN_NETAVARK_STATE_DIR overrides the path for hermetic tests only.
+_nftban_podman_netavark_active() {
+    local d="${NFTBAN_NETAVARK_STATE_DIR:-/run/containers/networks/firewall/networks}" e
+    [[ -e "$d" ]] || return 1
+    [[ -d "$d" && -r "$d" && -x "$d" ]] || return 0
+    for e in "$d"/* "$d"/.[!.]*; do
+        [[ -e "$e" || -L "$e" ]] && return 0
+    done
+    return 1
+}
+
 # _nftban_container_runtime_active — print the first active container runtime (docker,
 # containerd, podman), rc 1 when none. Their NAT/filter chains live in the same kernel tables.
+# v1.241: rootful Podman is detected by netavark state, not by a unit (it has no daemon).
 _nftban_container_runtime_active() {
     local r
     for r in docker containerd podman; do
@@ -1637,6 +1655,10 @@ _nftban_container_runtime_active() {
             return 0
         fi
     done
+    if _nftban_podman_netavark_active; then
+        echo "podman"
+        return 0
+    fi
     return 1
 }
 
@@ -1707,8 +1729,14 @@ nftban_remove_iptables() {
         echo "    'systemctl stop iptables' flushes ALL tables, including Docker NAT."
         echo "    The rules the service loaded stay in the kernel until you finish with ONE of:"
         echo "      - reboot"
-        echo "      - systemctl stop ${_active:-iptables}; systemctl restart ${_runtime}"
-        echo "        (the restart makes ${_runtime} recreate its NAT rules)"
+        if [[ "$_runtime" == podman ]]; then
+            # Rootful Podman has no daemon to restart: netavark re-creates its rules on reload.
+            echo "      - systemctl stop ${_active:-iptables}; podman network reload --all"
+            echo "        (the reload makes netavark recreate its firewall rules)"
+        else
+            echo "      - systemctl stop ${_active:-iptables}; systemctl restart ${_runtime}"
+            echo "        (the restart makes ${_runtime} recreate its NAT rules)"
+        fi
     else
         while IFS= read -r _u; do
             systemctl stop "$_u" 2>/dev/null || true
@@ -2155,7 +2183,7 @@ export -f nftban_remove_fail2ban
 export -f nftban_remove_ufw
 export -f nftban_remove_firewalld
 export -f nftban_remove_iptables
-export -f _nftban_iptables_units _nftban_iptables_services_active _nftban_container_runtime_active
+export -f _nftban_iptables_units _nftban_iptables_services_active _nftban_container_runtime_active _nftban_podman_netavark_active
 export -f nftban_table_docker_managed
 export -f _nftban_conflict_units _nftban_conflict_paths _nftban_conflicts_backup
 export -f nftban_remove_csf
