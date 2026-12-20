@@ -320,10 +320,13 @@ _fx_collect_kernel() {
     if ! command -v jq >/dev/null 2>&1; then
         FX_PRES[kernel]="UNAVAILABLE"; FX_PRES_REASON[kernel]="jq missing"; FX_KERNEL_STATE="UNAVAILABLE(jq missing)"; return 0
     fi
-    # stdout+stderr together: on failure the text is the error, on success it is the JSON.
-    out=$(timeout "$FX_NFT_TIMEOUT" nft -j list sets "$fam" 2>&1) || rc=$?
+    # stdout is the JSON payload (unbounded: every element); stderr is captured apart so the
+    # error line is read from it, never cut out of the payload (G2 rule B).
+    local errf; errf=$(mktemp) || errf=/dev/null
+    out=$(timeout "$FX_NFT_TIMEOUT" nft -j list sets "$fam" 2>"$errf") || rc=$?
+    err=""; [[ "$errf" != /dev/null ]] && { IFS= read -r err < "$errf" || true; rm -f -- "$errf"; }
     if (( rc != 0 )); then
-        err="${out%%$'\n'*}"; err="${err#Error: }"
+        err="${err#Error: }"
         [[ $rc -eq 124 ]] && err="timed out after ${FX_NFT_TIMEOUT} s"
         FX_PRES[kernel]="UNAVAILABLE"; FX_PRES_REASON[kernel]="${err:-nft exit $rc}"
         FX_KERNEL_STATE="UNAVAILABLE(${err:-nft exit $rc})"; return 0
