@@ -740,6 +740,8 @@ nftban_health_cmd_truth() {
             case "$state" in
                 loaded) state="available"; entries="a recent snapshot is on disk (< 7 days); kernel loading not checked here (nftban feeds status)" ;;
                 stale)  entries="no enabled feed has a snapshot newer than 7 days (nftban feeds status)" ;;
+                # v1.241: the master switch is off (the feed authority's "master") or no feed is selected
+                disabled) entries="feeds disabled: master switch off or no feed selected (nftban feeds status)" ;;
                 # v1.240: the daemon's last full-sync record for the feed sets
                 refused) entries="last sync refused: over the feed limit (total 500,000 or the resource-profile cap); previous IPv4+IPv6 lists still active (nftban feeds status)" ;;
                 partial) entries="last sync did not apply the feed sets in full; previous lists still active (nftban feeds status)" ;;
