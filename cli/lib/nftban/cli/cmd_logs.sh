@@ -98,7 +98,7 @@ _nftban_logs_status() {
     local listing
     if ! listing=$(find "$dir" -maxdepth 2 -type f -printf '%P\t%s\t%TY-%Tm-%Td %TH:%TM\n' 2>/dev/null) \
        || [[ ! -r "$dir" || ! -x "$dir" ]]; then
-        echo "  UNKNOWN: $dir cannot be read by this user (run as root or as a member of the nftban group)"
+        echo "  UNKNOWN: $dir cannot be read by this user (readable by the root account and the nftban group)"
         echo ""
         echo "Retention policy: nftban logs retention status"
         return 1
