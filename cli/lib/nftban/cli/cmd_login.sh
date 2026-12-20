@@ -1642,10 +1642,12 @@ BAN THRESHOLDS:
     /etc/nftban/conf.d/login/services.conf are NOT read by nftband. Some
     are read only by the legacy shell monitor ('nftban login run', run in
     the foreground; its systemd service was retired in v1.23.0).
-    All LOGIN_MODE values use the same authentication sources. SSH is read
-    from the systemd journal. LoginMon does not consume Suricata EVE alerts.
-    In login status, Configured Mode comes from configuration files and
-    Active Mode comes from nftband. Unavailable means nftband did not answer.
+    LOGIN_MODE is deprecated (v1.241): nftband reads the same authentication
+    sources for every value (SSH from the systemd journal, plus the log files
+    it discovers) and does not consume Suricata EVE alerts. An existing
+    LOGIN_MODE line still loads; only 'nftban login run' reads it.
+    Login status lists the input sources nftband reports; UNKNOWN means
+    nftband did not answer.
 
 TARGETS:
     ssh                 SSH login monitoring

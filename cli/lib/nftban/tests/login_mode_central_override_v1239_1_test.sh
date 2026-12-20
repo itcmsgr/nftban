@@ -104,8 +104,9 @@ pre=$(nft_cli modes --json); pre_cfg=$(sed -n '/^{/,$p' <<<"$pre" | jq -r '.modu
 out=$(nft_cli config set login LOGIN_MODE=hybrid); rc=$?
 grep -q 'LOGIN_MODE="hybrid"' "$SB/etc/nftban.conf.local" 2>/dev/null && [[ $rc -eq 0 ]] \
     && ok "config set login LOGIN_MODE=hybrid rc 0 -> nftban.conf.local (old automation keeps working)" || no "config set rc=$rc" "$out"
-grep -q 'systemctl restart nftband' <<<"$out" && ok "config set says nftband must restart to apply" \
-    || no "config set: no restart hint" "$(tail -2 <<<"$out" | tr '\n' '|')"
+grep -q 'LOGIN_MODE is deprecated' <<<"$out" && ! grep -q 'systemctl restart nftband' <<<"$out" \
+    && ok "config set prints the deprecation note (nothing to apply), no restart instruction" \
+    || no "config set: deprecation note" "$(tail -3 <<<"$out" | tr '\n' '|')"
 [[ "$(resolve)" == hybrid ]] && ok "shared reader (legacy login run) resolves the central override: hybrid" || no "shared reader" "got '$(resolve)'"
 j=$(nft_cli modes --json); lj=$(sed -n '/^{/,$p' <<<"$j" | jq -c '.modules.login | [.config, .effective, .input_sources]' 2>/dev/null)
 [[ "$lj" == '["deprecated","none",null]' ]] && ok "modes --json login: deprecated, none, input_sources null (no nftband)" || no "modes --json login" "got '$lj'"

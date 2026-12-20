@@ -160,6 +160,10 @@ nftban_get_effective_mode() {
     # If auto, detect based on suricata availability
     if [[ "$mode" == "auto" ]]; then
         if nftban_detect_suricata; then
+            # v1.241 row 1127 (D1): login auto + Suricata is hybrid, as nftband (detectMode) and
+            # the legacy monitor (core/nftban_login.sh nftban_login_detect_mode) resolve it; it
+            # said suricata and skipped the LOGIN_CLASSIC_* keys that monitor still reads.
+            [[ "$module" == login ]] && { echo "hybrid"; return 0; }
             echo "suricata"
         else
             echo "classic"
@@ -941,7 +945,8 @@ nftban_configtest() {
         echo "[MODULE STATUS]"
         echo "  portscan: MODE=$portscan_mode"
         echo "  ddos:     MODE=$ddos_mode"
-        echo "  login:    MODE=$login_mode"
+        # v1.241 row 1127: LOGIN_MODE is deprecated; it scopes only keys of the legacy monitor.
+        echo "  login:    MODE=$login_mode (LOGIN_MODE deprecated: scopes the legacy 'nftban login run' keys only)"
         echo ""
 
         # Messages
