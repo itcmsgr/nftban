@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-20"
-# meta:description="BUG-UPDATE-DEB-FORCE-CONFNEW-REPLACES-OPERATOR-EDITED-CONFFILES (owner 2026-12-20: keep the user's file). Measured on Debian 13 (v1.240.0 -> repack with two changed conffiles): --force-confnew replaced an operator-edited conffile; --force-confdef --force-confold kept it, upgraded the unedited one, never prompted and ended ii. Static and hermetic: every apt-get install of the downloaded package in cli/lib/nftban/cli/cmd_update_methods.sh carries both --force-confdef and --force-confold, none carries --force-confnew, and there are exactly three such lines (force, normal, retry after the dependency fix); the conffile-ack header no longer says nftban update uses --force-confnew. Reads repo files only: no apt, no dpkg, no root."
+# meta:description="BUG-UPDATE-DEB-FORCE-CONFNEW-REPLACES-OPERATOR-EDITED-CONFFILES (owner 2026-12-20: keep the user's file). Measured on Debian 13 (v1.240.0 -> repack with two changed conffiles): --force-confnew replaced an operator-edited conffile; --force-confdef --force-confold kept it, upgraded the unedited one, never prompted and ended ii. Static and hermetic: every apt-get install of the downloaded package in cli/lib/nftban/cli/cmd_update_methods.sh carries both --force-confdef and --force-confold, none carries --force-confnew, and there are exactly three such lines (force, normal, retry after the dependency fix); S1b: every apt-get install line in the file, including `apt-get --fix-broken install`, carries both (no line without confold); the conffile-ack header no longer says nftban update uses --force-confnew. Reads repo files only: no apt, no dpkg, no root."
 # meta:input="cli/lib/nftban/cli/cmd_update_methods.sh,scripts/ci/data/conffile-ack.txt"
 # meta:output="Pass/fail assertions; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,grep"
@@ -55,6 +55,22 @@ while IFS= read -r line; do
 done < "$F"
 [[ $n -eq 3 ]] && ok "three apt-get installs of the package (force, normal, retry)" || no "package install lines" "found $n, want 3"
 [[ $good -eq $n && $n -gt 0 ]] && ok "each carries --force-confdef and --force-confold, none --force-confnew" || no "install options" "$bad"
+
+echo "=== S1b: EVERY apt-get install in the file (incl. --fix-broken) carries confdef+confold ==="
+m=0; mgood=0; mbad=""
+while IFS= read -r line; do
+  t="${line#"${line%%[![:space:]]*}"}"
+  [[ "$t" == \#* ]] && continue
+  [[ "$t" =~ apt-get[[:space:]]([^|\;]*[[:space:]])?install ]] || continue
+  m=$((m+1))
+  if [[ "$t" == *'--force-confdef'* && "$t" == *'--force-confold'* && "$t" != *'--force-confnew'* ]]; then
+    mgood=$((mgood+1))
+  else
+    mbad="${mbad}${t} | "
+  fi
+done < "$F"
+[[ $m -ge 4 ]] && ok "found $m apt-get install lines (3 package + --fix-broken)" || no "apt-get install lines" "found $m, want >= 4"
+[[ $mgood -eq $m && $m -gt 0 ]] && ok "no apt-get install line without --force-confdef --force-confold" || no "apt-get install line without confold" "$mbad"
 
 echo "=== S2: no --force-confnew anywhere in the update methods ==="
 c=0

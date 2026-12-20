@@ -376,7 +376,9 @@ _update_via_deb() {
     # Installation failed - try to fix broken packages
     echo "$apt_result" | while IFS= read -r line; do echo "    $line"; done
     _update_log WARN "apt install failed, attempting to fix dependencies..."
-    apt-get --fix-broken install -y 2>&1 | while IFS= read -r line; do echo "    $line"; done
+    # v1.241: the dependency fix can configure a pending nftban-core too, so it answers a conffile
+    # question the same way (keep the edited file), never hanging on a prompt.
+    apt-get --fix-broken install -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" 2>&1 | while IFS= read -r line; do echo "    $line"; done
 
     # Retry after fixing
     if apt-get install -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "$tmp_file" 2>&1; then
