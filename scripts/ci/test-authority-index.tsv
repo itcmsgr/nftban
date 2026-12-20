@@ -551,6 +551,7 @@ status_installation_consistency_v1234_test	cli/lib/nftban/tests/status_installat
 status_plain_words_v1240_test	cli/lib/nftban/tests/status_plain_words_v1240_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 status_rbl_stale_only_enabled_v1241_test	cli/lib/nftban/tests/status_rbl_stale_only_enabled_v1241_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 status_rc_contract_v152_test	cli/lib/nftban/tests/status_rc_contract_v152_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+status_text_verdict_agreement_v1241_test	cli/lib/nftban/tests/status_text_verdict_agreement_v1241_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 status_threat_feeds_switch_v1241_test	cli/lib/nftban/tests/status_threat_feeds_switch_v1241_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 status_value_truth_v1240_test	cli/lib/nftban/tests/status_value_truth_v1240_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 status_verdict_seven_state_v1241_test	cli/lib/nftban/tests/status_verdict_seven_state_v1241_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
