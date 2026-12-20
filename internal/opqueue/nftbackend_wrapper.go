@@ -21,6 +21,7 @@ package opqueue
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"strings"
@@ -34,9 +35,9 @@ import (
 type NFTBackendWrapper struct {
 	nft *nftsync.NFTManager
 
-	// Cached tables
-	tableIPv4 *nftables.Table
-	tableIPv6 *nftables.Table
+	// v1.241: no table fields. Tables are resolved through the NFTManager (lookup only, it
+	// caches what it finds), so a wrapper made while the ruleset was absent works as soon
+	// as `nftban firewall rebuild` installs it, without a daemon restart.
 
 	// Cached sets (keyed by set name)
 	sets map[string]*nftables.Set
@@ -53,7 +54,9 @@ func NewNFTBackendWrapper(nft *nftsync.NFTManager) (*NFTBackendWrapper, error) {
 		sets: make(map[string]*nftables.Set),
 	}
 
-	// Initialize tables
+	// Probe the tables. An ABSENT table is not an error here (v1.241): the wrapper is made
+	// at daemon start, possibly before the ruleset is installed; operations on the absent
+	// table fail with ErrTableAbsent until it exists. Any other error still fails.
 	if err := wrapper.initTables(); err != nil {
 		return nil, fmt.Errorf("failed to init tables: %w", err)
 	}
@@ -61,29 +64,14 @@ func NewNFTBackendWrapper(nft *nftsync.NFTManager) (*NFTBackendWrapper, error) {
 	return wrapper, nil
 }
 
-// initTables finds or creates the nftban tables
+// initTables looks the nftban tables up (it never creates them). Absence is tolerated.
 func (w *NFTBackendWrapper) initTables() error {
-	var err error
-
-	w.tableIPv4, err = w.nft.GetOrCreateTable(nftables.TableFamilyIPv4)
-	if err != nil {
-		return fmt.Errorf("failed to get IPv4 table: %w", err)
+	for _, fam := range []nftables.TableFamily{nftables.TableFamilyIPv4, nftables.TableFamilyIPv6} {
+		if _, err := w.nft.GetOrCreateTable(fam); err != nil && !errors.Is(err, nftsync.ErrTableAbsent) {
+			return fmt.Errorf("failed to look up the %s table: %w", familyName(fam), err)
+		}
 	}
-
-	w.tableIPv6, err = w.nft.GetOrCreateTable(nftables.TableFamilyIPv6)
-	if err != nil {
-		return fmt.Errorf("failed to get IPv6 table: %w", err)
-	}
-
 	return nil
-}
-
-// getTable returns the appropriate table for a set name
-func (w *NFTBackendWrapper) getTable(setName string) *nftables.Table {
-	if strings.HasSuffix(setName, "_ipv6") {
-		return w.tableIPv6
-	}
-	return w.tableIPv4
 }
 
 // v1.238.1 F2 (BUG-OPQUEUE-IPV6-SETS-RESOLVED-BY-NAME-SUFFIX): the write path no longer picks
@@ -119,10 +107,11 @@ func keyTypeMatches(set *nftables.Set, fam nftables.TableFamily) bool {
 }
 
 func (w *NFTBackendWrapper) tableFor(fam nftables.TableFamily) *nftables.Table {
-	if fam == nftables.TableFamilyIPv6 {
-		return w.tableIPv6
+	t, err := w.nft.GetOrCreateTable(fam)
+	if err != nil {
+		return nil
 	}
-	return w.tableIPv4
+	return t
 }
 
 func familyName(fam nftables.TableFamily) string {
@@ -145,6 +134,9 @@ func (w *NFTBackendWrapper) setInFamily(setName string, fam nftables.TableFamily
 		return nil, err
 	}
 	if set == nil {
+		if w.tableFor(fam) == nil {
+			return nil, fmt.Errorf("set %s: %s %w", setName, familyName(fam), nftsync.ErrTableAbsent)
+		}
 		return nil, fmt.Errorf("set %s not found in %s nftban table", setName, familyName(fam))
 	}
 	if !keyTypeMatches(set, fam) {
@@ -324,9 +316,10 @@ func (w *NFTBackendWrapper) GetSetElements(tableName, setName string) ([]string,
 // the name's table first (tcp_ports_in etc. exist in both families), then the other one,
 // with FindSetInTable (as setInFamily/setByName do); a missing set is an error, never created.
 func (w *NFTBackendWrapper) GetSetCount(tableName, setName string) (int, error) {
-	first, second := w.getTable(setName), w.tableIPv6
-	if first == w.tableIPv6 {
-		second = w.tableIPv4
+	v4, v6 := w.tableFor(nftables.TableFamilyIPv4), w.tableFor(nftables.TableFamilyIPv6)
+	first, second := v4, v6
+	if strings.HasSuffix(setName, "_ipv6") {
+		first, second = v6, v4
 	}
 	for _, tbl := range []*nftables.Table{first, second} {
 		set, err := w.nft.FindSetInTable(tbl, setName)

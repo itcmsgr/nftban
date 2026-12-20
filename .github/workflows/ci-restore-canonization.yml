@@ -445,13 +445,15 @@ jobs:
               || { echo "::error::G4-RESTORE-EXEC-NO-OUT-OF-TARGET: nftbandUnit must equal \"nftband.service\" (Amendment 4 §70)."; fail=1; }
             echo "$stripped" | grep -qE 'nftbandSocketUnit[[:space:]]+=[[:space:]]+"nftband\.socket"' \
               || { echo "::error::G4-RESTORE-EXEC-NO-OUT-OF-TARGET: nftbandSocketUnit must equal \"nftband.socket\" (Amendment 4 §70)."; fail=1; }
-            # The timer slice must contain EXACTLY the two authorized timers
-            # and no other unit literal — bounds the slice membership.
+            # The slice must contain EXACTLY the three authorized units and no
+            # other unit literal — bounds the slice membership. Amendment 5
+            # (v1.241): nftban-rebuild-recovery.path, the marker trigger of the
+            # same recovery the .timer starts.
             timer_block=$(echo "$stripped" | awk '/nftbanTableTouchingTimers = \[\]string\{/{f=1} f{print} /\}/{if(f)exit}')
-            authz_timers=$(echo "$timer_block" | grep -cE '"nftban-(rebuild-recovery|maintenance)\.timer"' || true)
+            authz_timers=$(echo "$timer_block" | grep -cE '"nftban-(rebuild-recovery|maintenance)\.timer"|"nftban-rebuild-recovery\.path"' || true)
             all_units=$(echo "$timer_block" | grep -oE '"[^"]+\.(timer|service|socket|target|path)"' | wc -l)
-            if [[ "$authz_timers" -ne 2 || "$all_units" -ne 2 ]]; then
-              echo "::error::G4-RESTORE-EXEC-NO-OUT-OF-TARGET: nftbanTableTouchingTimers must declare EXACTLY the two authorized timers (Amendment 4 §70); found authorized=$authz_timers total-unit-literals=$all_units."
+            if [[ "$authz_timers" -ne 3 || "$all_units" -ne 3 ]]; then
+              echo "::error::G4-RESTORE-EXEC-NO-OUT-OF-TARGET: nftbanTableTouchingTimers must declare EXACTLY the three authorized units (Amendment 4 §70 + Amendment 5 §72); found authorized=$authz_timers total-unit-literals=$all_units."
               fail=1
             fi
           fi

@@ -17,7 +17,7 @@
 # journalctl_exec_t / systemd_systemctl_exec_t which EL8 refpolicy 3.14.3 lacks;
 # wrap in optional_policy() if EL8 is ever in scope).
 
-policy_module(nftban, 1.2.11)
+policy_module(nftban, 1.2.16)
 
 ########################################
 # External type requires
@@ -133,6 +133,19 @@ allow nftband_t nftban_conf_t:file map;
 # rights on the dedicated type. Without this the renderer could not publish at all.
 manage_files_pattern(nftband_t, nftban_conf_t, nftban_nftables_conf_t)
 allow nftband_t nftban_nftables_conf_t:file map;
+# v1.241 row 1307: the publisher renders into a mktemp name in a nftban_conf_t
+# directory, then restorecon gives the final name nftban_nftables_conf_t. In
+# nftband_t (a unit running /usr/sbin/nftban on EL9) restorecon could neither read
+# file_contexts nor relabel, so the published file kept nftban_conf_t and the next
+# boot's nftables.service could not read it. A named type_transition cannot match
+# the random temp name, so the relabel itself is granted: files only, these two
+# types only. restorecon is executed WITHOUT a domain transition (no setfiles_t):
+# it runs in nftband_t, bounded by the two relabel rules. Without the exec grant
+# the call failed silently (getattr on setfiles_exec_t not audited, no AVC).
+allow nftband_t nftban_conf_t:file relabelfrom;
+allow nftband_t nftban_nftables_conf_t:file relabelto;
+seutil_read_file_contexts(nftband_t)
+seutil_exec_setfiles(nftband_t)
 
 # CONSUMER: the distro nftables.service, running nft in iptables_t, must READ the
 # rendered ruleset. Minimum demonstrated permissions ONLY.
@@ -174,6 +187,22 @@ allowxperm iptables_t nftban_nftables_conf_t:file ioctl { 0x5401 };
 # under any design that keeps the artifact inside /etc/nftban, and it is stated here
 # rather than claimed away.
 allow iptables_t nftban_conf_t:dir search;
+
+# v1.241 row 1281 (EL10 Enforcing, measured): a rebuild holds its writer locks
+# (/run/nftban-writers/nft_operations.lock, nft_writers.lock) on shell descriptors that
+# every nft child inherits. nft never uses them; SELinux revokes the inherited
+# descriptor and logs `append` per exec (105 per rebuild). No access is granted:
+# dontaudit only silences the revocation of a descriptor nft does not need. The lock
+# is held by the shell, unchanged.
+dontaudit iptables_t nftban_var_run_t:file append;
+
+# v1.241 row 1308 (EL9 Enforcing, measured): nftban-rebuild-recovery.path watches
+# /var/lib/nftban/state/rebuild_recovery.json with PathChanged=. systemd (init_t) adds an
+# inotify watch on the file, and the kernel checks read on it; denied, so with the marker
+# already present at boot the path never fired. The marker is written by temp + mv, so it
+# always carries the directory's nftban_var_lib_t. Measured minimum: file read only (no
+# watch, no dir AVC). No content access by any other domain.
+allow init_t nftban_var_lib_t:file read;
 
 # State (var/lib) read-write
 manage_files_pattern(nftband_t, nftban_var_lib_t, nftban_var_lib_t)
@@ -290,6 +319,11 @@ allow nftband_t self:process { signal_perms setcap setpgid execmem };
 ########################################
 # System reads (broad — daemon inspects host state)
 ########################################
+# v1.241 row 1310 (EL9 Enforcing, measured): after an E1 boot the nft expression modules
+# (counter, limit, fib, objref, nft-obj) are not loaded yet; nft in nftband_t could not
+# autoload them (182 module_request denials), so the recovery rebuild failed and the host
+# stayed on E1. This grant alone made the recovery rebuild succeed.
+kernel_request_load_module(nftband_t)
 kernel_read_system_state(nftband_t)
 kernel_read_network_state(nftband_t)
 sysnet_read_config(nftband_t)
@@ -317,6 +351,20 @@ init_read_utmp(nftband_t)
 # ~12 min) and pgrep could not see Suricata. Read-only process state.
 domain_read_all_domains_state(nftband_t)
 init_status(nftband_t)
+
+# v1.241 row 1281 (read-only): `systemctl is-active <unit>` from this domain. On EL9 every unit
+# that runs /usr/sbin/nftban (rebuild recovery, health fix, watchdog, update apply) runs it here;
+# on EL10 /usr/sbin/nftban is bin_t via the /usr/sbin -> /usr/bin equivalence, so units run it in
+# unconfined_service_t (row 1285). The rebuild asks systemd whether nftband.service is active.
+# Rocky 9 Enforcing:
+#     USER_AVC denied { status } path="/usr/lib/systemd/system/nftband.service"
+#              scontext=nftband_t tcontext=systemd_unit_file_t tclass=service
+#     avc denied { search } comm="systemctl" name="system" tcontext=systemd_unit_file_t tclass=dir
+# The rebuild read the denial as "daemon down", tried to start it (also denied) and its
+# verdict became a retry. STATUS ONLY: no start/stop/reload grant; nothing here lets this
+# domain change a unit.
+systemd_status_all_unit_files(nftband_t)
+systemd_search_unit_dirs(nftband_t)
 
 # v1.234 BUG-SELINUX-NFTBAND-DENIED-SEARCH-SYSCTL-NET (read-only grants).
 # Proven on enforcing EL9 + EL10 (volatile journal): before = WATCHER_DOWN, 0 detections,

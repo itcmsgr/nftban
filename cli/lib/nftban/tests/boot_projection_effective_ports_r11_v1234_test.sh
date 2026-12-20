@@ -6,7 +6,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 # meta:name="boot_projection_effective_ports_r11_v1234_test"
 # meta:type="test"
-# meta:version="1.234.0"
+# meta:version="1.241.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-09-29"
 # meta:description="R-11 BUG-BOOT-PROJECTION-CARRIES-ONLY-TEMPLATE-PORTS. Scenario: SSH on 55000, port 22 absent everywhere, 80/443 removed by the administrator (NFTBAN_BASELINE_TCP_IN=none, emulated by the effective-port stand-in; the Go resolution is covered by internal/ports). B1 `firewall render-boot` publishes the effective ports (55000 + ports.d 18765) and NONE of 22/80/443, in both families. B2 the rebuild's refresh step republishes the projection from the exact ruleset the rebuild loaded (new configured port 9090 appears); B2b it never creates a projection the installer did not; B2c a publication failure is reported as failed and the previous projection survives. B3 the SSH-access safeguard is intact: ssh_ports = {55000}, tcp_ports_in carries 55000, the set-driven SSH rule is present, and the render refuses without an SSH-port authority. B4 wiring: the rebuild calls the refresh after the atomic load and cannot report success when it failed. B5 owner ruling (unset / explicit 8443 / explicit empty) x {rebuild render, render-boot, rebuild refresh}: tcp_ports_in is EXACTLY what render-effective emits in both families (nothing appended, no 22); B5-NC a render that re-adds 80/443 fails the explicit-empty predicate; B6 no shell surface interprets NFTBAN_BASELINE_TCP_IN (the Go loader is the single interpreter). On v1.233.1 the projection held the template ports {SSH, 80, 443} and the rebuild never refreshed it, so B1, B2 and B4 fail there."
@@ -92,6 +92,8 @@ if [[ "$_can" -eq 0 ]]; then
     nft() {
         local a prev="" f=""
         for a in "$@"; do [[ "$prev" == "-f" ]] && f="$a"; prev="$a"; done
+        # v1.241: the validator feeds the file on stdin (`-f -`); like real nft, read all of it.
+        if [[ "$f" == - ]]; then f="$SB/stub-stdin.nft"; cat > "$f"; fi
         case " $* " in *" -c "*) [[ -n "$f" && -f "$f" ]] || return 1
             grep -qE 'NOT_NFT_SYNTAX|__[A-Z0-9_]+__' "$f" && return 1; return 0 ;; esac
         return 0

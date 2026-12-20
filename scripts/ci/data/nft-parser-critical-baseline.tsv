@@ -9,9 +9,15 @@ cli/lib/nftban/cli/cmd_firewall.sh	ruleset=$(nft -a list ruleset 2>/dev/null) ||
 cli/lib/nftban/cli/cmd_health_analysis.sh	live_tables=$(nft list tables 2>/dev/null) || tables_readable=false	AUTHORITY_VERDICT	-
 cli/lib/nftban/cli/cmd_support.sh	nft_raw=$(nft list set ip nftban blacklist_ipv4 2>/dev/null) || nft_readable=false	HEALTH_VERDICT	-
 cli/lib/nftban/cli/cmd_status.sh	raw=$(nft -a list table ${NFTBAN_TABLE_IPV4} 2>/dev/null) || { echo "UNKNOWN"; return 0; }	OPERATOR_STATUS	-
+cli/lib/nftban/cli/cmd_list.sh	js=$(timeout 10s nft -j list set "$table" "$set" 2>/dev/null) || return 0	OPERATOR_STATUS	-
+cli/lib/nftban/cli/cmd_search.sh	elem=$(timeout 10s nft -j list set "$family" nftban "$set" 2>/dev/null | jq -r --arg ip "$ip" '	OPERATOR_STATUS	-
+cli/lib/nftban/cli/cmd_search.sh	if err=$(timeout 10 nft -t list set "${table_family}" nftban "$set" 2>&1 >/dev/null); then	SECURITY_VERDICT	-
+cli/lib/nftban/core/nftban_report_port.sh	if command -v jq >/dev/null 2>&1 && rs_json="$(nft -j list ruleset 2>/dev/null)" \	OPERATOR_STATUS	-
 cli/lib/nftban/core/nftban_health_checks_security.sh	if _raw=$(nft list set "$family" nftban "$set_name" 2>/dev/null) && nftban_has_non_whitespace "$_raw"; then	HEALTH_VERDICT	-
+cli/lib/nftban/core/nftban_health_checks_security.sh	_err=$(nft -j list set "$family" nftban "ddos_syn_offenders${sfx}" 2>&1 >/dev/null) || _rc=$?	HEALTH_VERDICT	-
+cli/lib/nftban/core/nftban_health_checks_security.sh	_n=$(nft -j list set "${_s%% *}" nftban "${_s##* }" 2>/dev/null \	HEALTH_VERDICT	-
 cli/lib/nftban/core/nftban_health_checks_security.sh	nft_tcp_ports=$(timeout 10s nft list set ${NFTBAN_TABLE_IPV4} tcp_ports_in 2>/dev/null) || {	SECURITY_VERDICT	-
-cli/lib/nftban/core/nftban_health_checks_security.sh	rule_count=$(nft list chain ip nftban "${chain_name}" 2>/dev/null \	HEALTH_VERDICT	TIER-2
+cli/lib/nftban/core/nftban_health_checks_security.sh	if _chain_out="$(nft list chain ip nftban "${chain_name}" 2>/dev/null)"; then	HEALTH_VERDICT	-
 cli/lib/nftban/core/nftban_health_checks_security.sh	_filter_raw=$(nft list table inet filter 2>/dev/null) || _filter_readable=false	SECURITY_VERDICT	-
 cli/lib/nftban/lib/nft_schema.sh	_json=$(nft -j list set "$family" "$table" "$set" 2>/dev/null) || { echo "UNKNOWN"; return 0; }	HEALTH_VERDICT	-
 cli/lib/nftban/lib/nft_schema.sh	json_output=$(nft -j list set "$family" "$table" "$set_name" 2>/dev/null) || { echo "UNKNOWN"; return; }	HEALTH_VERDICT	-
@@ -19,16 +25,84 @@ cli/lib/nftban/lib/service_control.sh	if _ruleset_raw=$(nft list ruleset 2>/dev/
 cli/lib/nftban/core/nftban_ddos_classic.sh	_out=$(nft -j list set $_tbl "$_set" 2>&1) || _rc=$?	SECURITY_VERDICT	-
 cli/lib/nftban/core/nftban_portscan_classic.sh	ruleset=$(nft list ruleset 2>/dev/null) || {	HEALTH_VERDICT	-
 cli/lib/nftban/core/nftban_firewall_conflicts.sh	_prio_raw=$(nft -j list chain ip nftban input 2>/dev/null) || _prio_raw=""	AUTHORITY_VERDICT	-
+cli/lib/nftban/core/nftban_firewall_conflicts.sh	if ! own_out=$(nft list chain "$fam" nftban "$ch" 2>&1); then	AUTHORITY_VERDICT	-
+cli/lib/nftban/core/nftban_firewall_conflicts.sh	out="$(nft list table "$family" "$name" 2>/dev/null)" || return 1	AUTHORITY_VERDICT	-
 cli/lib/nftban/core/nftban_config_doctor.sh	_DOCTOR_NFT_JSON=$(nft -j list ruleset 2>/dev/null) || _DOCTOR_NFT_READABLE=false	HEALTH_VERDICT	-
-internal/validator/module_health.go	return 0	HEALTH_VERDICT	TIER-2
-internal/validator/module_health.go	return 0	HEALTH_VERDICT	TIER-2
-internal/metrics/evidence_sets.go	if err := json.Unmarshal(data, &result); err != nil {	HEALTH_VERDICT	TIER-2
+internal/metrics/evidence_sets.go	if err := json.Unmarshal(data, &result); err != nil {	HEALTH_VERDICT	-
 cli/lib/nftban/lib/nft_probe.sh	NFTBAN_NFT_PROBE_ARGV="$_nft list tables"	SECURITY_VERDICT	-
 cli/lib/nftban/core/nftban_ip_and_stats.sh	output=$(nft -j list ruleset 2>&1)	OPERATOR_STATUS	-
 cli/lib/nftban/lib/whitelist_members.sh	raw=$(timeout 10s nft list set ${table} ${set_name} 2>/dev/null) || return 1	SECURITY_VERDICT	-
 internal/nftenforce/enforce.go	func Evaluate(rulesetJSON []byte, family, table, setName string) Result {	SECURITY_VERDICT	-
 internal/metrics/collector.go	if err != nil {	METRIC_ONLY	-
-cli/lib/nftban/exporters/nftban_exporter_json_compat.sh	nft_rules=$(nft list table ${NFTBAN_TABLE_IPV4:-ip\ nftban} 2>/dev/null | grep -cE "^\s+(accept|drop|reject|return|jump|	METRIC_ONLY	-
-cli/lib/nftban/core/nftban_report_email.sh	_blocked_v4=$(timeout 10s nft list set ip nftban blacklist_ipv4 2>/dev/null | { grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+	DISPLAY_ONLY	-
-cli/lib/nftban/core/nftban_stats_format.sh	ipv4_pkt_count=$(nft list table "${NFTBAN_TABLE_IPV4}" 2>/dev/null | grep 'blacklist_ipv4.*counter' | grep -oP 'packets 	DISPLAY_ONLY	-
+cli/lib/nftban/exporters/nftban_unified_exporter_helpers.sh	out=$(nft -j -t list ruleset 2>/dev/null) || return 1	METRIC_ONLY	-
+cli/lib/nftban/core/nftban_stats_format.sh	_ctr_out=$(nft list counter "${NFTBAN_TABLE_IPV4}" input_blacklist_drop 2>/dev/null) || _ctr_out=""	DISPLAY_ONLY	-
 cli/lib/nftban/lib/derived_state_reconcile.sh	out=$(nft -j list set "$1" nftban "$2" 2>/dev/null) || { echo UNKNOWN; return 1; }	HEALTH_VERDICT	-
+cli/lib/nftban/lib/derived_state_reconcile.sh	live=$(nft -j list set "$famtab" nftban "$set" 2>/dev/null) || { echo UNKNOWN; return 1; }	HEALTH_VERDICT	-
+cli/lib/nftban/cli/cmd_firewall.sh	_snap_err=$( { timeout 30s nft list ruleset | cat > "$snapshot_dir/ruleset.nft"; } 2>&1 ) || _rc=$?	DESTRUCTIVE_DECISION	-
+cli/lib/nftban/cli/cmd_firewall.sh	{ timeout 30s nft -j list ruleset 2>/dev/null | cat > "$snapshot_dir/ruleset.json"; } || _json_rc=$?	DESTRUCTIVE_DECISION	-
+cli/lib/nftban/core/nftban_table_classify.sh	out="$(nft list table "$family" "$name" 2>/dev/null)" || rc=$?	DESTRUCTIVE_DECISION	-
+internal/installer/switchop/classify.go	res := exec.Run("nft", "list", "table", family, table)	DESTRUCTIVE_DECISION	-
+cli/lib/nftban/core/nftban_table_classify.sh	if nft list tables 2>/dev/null | grep -qx "table ${family} ${name}"; then	DESTRUCTIVE_DECISION	-
+cli/lib/nftban/cli/cmd_support.sh	out=$(nft list table "$fam" nftban 2>&1); rc=$?	OPERATOR_STATUS	-
+cli/lib/nftban/cli/cmd_support.sh	_safe_cmd "$d/nft_ruleset.json" "nft ruleset (structured)" nft -j list ruleset	DISPLAY_ONLY	-
+cli/lib/nftban/cli/cmd_support.sh	_safe_cmd "$d/nft_sets.json"    "nft sets (structured)"    nft -j list sets	DISPLAY_ONLY	-
+cli/lib/nftban/cli/cmd_support.sh	echo "nft_version=$(nft --version 2>/dev/null | awk '{print $2}' || echo UNAVAILABLE)"	DISPLAY_ONLY	-
+cli/lib/nftban/cli/cmd_botguard.sh	output=$(nft list set "${_tbl[@]+"${_tbl[@]}"}" "$set_name" 2>/dev/null) || { echo "UNKNOWN"; return 0; }	OPERATOR_STATUS	-
+cli/lib/nftban/cli/cmd_status.sh	if _bg_out_v4=$(nft list set ip nftban http_bot_suspect 2>/dev/null); then	OPERATOR_STATUS	-
+cli/lib/nftban/cli/cmd_status.sh	if _json_bg_out_v4=$(nft list set ip nftban http_bot_suspect 2>/dev/null); then	OPERATOR_STATUS	-
+cli/lib/nftban/cli/cmd_status.sh	raw=$(nft -j list set "$fam" nftban "$set" 2>/dev/null) || raw=""	OPERATOR_STATUS	-
+internal/installer/structure/fingerprint.go	var rulesetCommand = []string{"nft", "-a", "list", "ruleset"}	AUTHORITY_VERDICT	-
+internal/installer/reconcile/reconcile.go	rs := in.Exec.Run("nft", "-a", "list", "ruleset")	SECURITY_VERDICT	-
+cli/lib/nftban/lib/nft_fragment.sh	_nftban_capture3 out ef rc nft list chains "$fam" || {	AUTHORITY_VERDICT	-
+cli/lib/nftban/lib/nft_fragment.sh	_nftban_capture3 out ef rc nft list chain "$fam" "$tbl" "$chain" || {	AUTHORITY_VERDICT	-
+cli/lib/nftban/lib/nft_fragment.sh	_nftban_capture3 out ef rc nft list chain "$fam" "$tbl" input || {	AUTHORITY_VERDICT	-
+cli/lib/nftban/lib/nft_fragment.sh	_nftban_capture3 out ef rc nft list set "$fam" "$tbl" "$set" || {	AUTHORITY_VERDICT	-
+cli/lib/nftban/core/nftban_ddos_classic.sh	_listing=$(nft -t list table $_table 2>/dev/null) || _rc=$?	DESTRUCTIVE_DECISION	-
+cli/lib/nftban/cli/cmd_ddos.sh	out=$(nft -j list chain "$fam" nftban "$chain" 2>&1) || rc=$?	OPERATOR_STATUS	-
+cli/lib/nftban/core/nftban_ddos_classic.sh	if command -v jq >/dev/null 2>&1 && json="$(nft -j list chain $table "$chain" 2>/dev/null)"; then	OPERATOR_STATUS	-
+internal/installer/uninstall/apply.go	res := exec.Run("nft", "list", "tables")	DESTRUCTIVE_DECISION	-
+internal/installer/uninstall/apply.go	lr := exec.Run("nft", "-a", "list", "table", fam, "raw")	DESTRUCTIVE_DECISION	-
+internal/installer/uninstall/apply.go	vr := exec.Run("nft", "-a", "list", "table", fam, "raw")	OPERATOR_STATUS	-
+internal/installer/switchop/sshguard.go	res := exec.Run("nft", "get", "element", fam, "nftban", "tcp_ports_in", fmt.Sprintf("{ %d }", p))	DESTRUCTIVE_DECISION	-
+internal/installer/switchop/sshguard.go	chain := exec.Run("nft", "list", "chain", fam, "nftban", "input")	DESTRUCTIVE_DECISION	-
+cli/lib/nftban/lib/commit_confirm.sh	if _t=$(nft list tables 2>"$CC_WORK/dump.err"); then	DESTRUCTIVE_DECISION	-
+cli/lib/nftban/lib/commit_confirm.sh	if tables=$(nft list tables 2>&1); then	OPERATOR_STATUS	-
+cli/lib/nftban/lib/service_control.sh	if tables=$(nft list tables 2>&1); then	OPERATOR_STATUS	-
+cli/lib/nftban/cli/cmd_firewall.sh	if _rs_tables=$(nft list tables 2>&1); then	OPERATOR_STATUS	-
+cli/lib/nftban/lib/lifecycle_facts.sh	if command -v nft >/dev/null 2>&1 && tl="$(nft list tables 2>/dev/null)"; then	OPERATOR_STATUS	-
+cli/lib/nftban/lib/nftban_immutable_owned.sh	if ! _nfu_out=$(nft -a list chain "$_nfu_fam" nftban forward 2>&1); then	DESTRUCTIVE_DECISION	-
+cli/lib/nftban/lib/nftban_forward.sh	if ! out=$(nft -a list chain "$fam" nftban forward 2>&1); then	OPERATOR_STATUS	-
+cli/lib/nftban/lib/nftban_forward.sh	if _rs=$(nft list ruleset 2>/dev/null); then	OPERATOR_STATUS	-
+cli/lib/nftban/lib/nftban_forward.sh	js=$(nft -j list ruleset 2>/dev/null) || return 3	OPERATOR_STATUS	-
+cli/lib/nftban/cli/cmd_firewall.sh	if nft list set $_fam "$_set" 2>/dev/null | cat > "$snapshot_dir/sets/${_set}.after.nft"; then	HEALTH_VERDICT	-
+internal/ruleset/modules.go	cmd := exec.Command("nft", "list", "table", fam, "nftban")	DESTRUCTIVE_DECISION	-
+internal/ruleset/kernel.go	cmd := exec.CommandContext(ctx, "nft", "-j", "list", "set", family, "nftban", set) // #nosec G204 -- fixed table, constant set names	DESTRUCTIVE_DECISION	-
+cli/lib/nftban/core/nftban_ddos_suricata.sh	_nftban_capture3 listing nerr nrc timeout 10s nft -a list chain $table input || {	DESTRUCTIVE_DECISION	-
+cli/lib/nftban/lib/nft_fragment.sh	if ! _bg_rules=$(nft -a list chain ${table_fam} input 2>/dev/null); then	DESTRUCTIVE_DECISION	-
+cli/lib/nftban/lib/nft_fragment.sh	bg_def=$(nft -t list set $bg_m 2>/dev/null) || continue # absent: the fragment adds it (-t: no elements)	DESTRUCTIVE_DECISION	-
+internal/ruleset/kernel.go	cmd := exec.CommandContext(ctx, "nft", "-j", "list", "chain", family, "nftban", chain) // #nosec G204 -- fixed table, constant chain/set names	AUTHORITY_VERDICT	-
+cli/lib/nftban/cli/cmd_whitelist.sh	elif nft get element ${table} ${set_name} "{ $ip }" &>/dev/null; then	AUTHORITY_VERDICT	-
+cli/lib/nftban/lib/module_authority.sh	nerr=$(nft list chain ip nftban "$chain" 2>&1 >/dev/null) || nrc=$?	OPERATOR_STATUS	-
+cli/lib/nftban/exporters/nftban_unified_exporter_collect.sh	raw=$(nft -j list set "$f" nftban "${st}_${lab}" 2>/dev/null) || { ok=0; break; }	METRIC_ONLY	-
+cli/lib/nftban/cli/cmd_firewall.sh	nft list set $family nftban "$set_name" 2>/dev/null | cat > "$snapshot_dir/sets/${set_name}.nft" || {	HEALTH_VERDICT	-
+cli/lib/nftban/core/nftban_ddos.sh	if out=$(nft list table "$fam" nftban 2>/dev/null); then	AUTHORITY_VERDICT	-
+cli/lib/nftban/core/nftban_portscan.sh	if out=$(nft list table "$fam" nftban 2>/dev/null); then	AUTHORITY_VERDICT	-
+cli/lib/nftban/core/nftban_portscan_classic.sh	_out=$(nft list set ${fam_table} tcp_ports_in 2>/dev/null) || return 1	SECURITY_VERDICT	-
+cli/lib/nftban/cli/cmd_firewall.sh	if ! nft list ruleset > "$_rs_backup" 2>/dev/null; then	OPERATOR_STATUS	-
+cli/lib/nftban/lib/ssh_port_detect.sh	nft list set $_tbl tcp_ports_in 2>/dev/null | grep -qw "$_port" || return 1	SECURITY_VERDICT	-
+cli/lib/nftban/lib/ssh_port_detect.sh	nft list set $_tbl ssh_ports 2>/dev/null | grep -qw "$_port" || return 1	SECURITY_VERDICT	-
+cli/lib/nftban/cli/cmd_update.sh	nft list set ${_tbl_v4} tcp_ports_in 2>/dev/null | grep >/dev/null 2>&1 "\\b${_ssh_port}\\b" && _ssh_kernel=1	HEALTH_VERDICT	-
+cli/lib/nftban/cli/cmd_update.sh	nft list set ${_tbl_v6} tcp_ports_in 2>/dev/null | grep >/dev/null 2>&1 "\\b${_ssh_port}\\b" && _ssh_kernel=1	HEALTH_VERDICT	-
+cli/lib/nftban/core/nftban_login_alert.sh	nft get element ip6 nftban blacklist_ipv6 "{ $ip }" &>/dev/null	DESTRUCTIVE_DECISION	-
+cli/lib/nftban/core/nftban_login_alert.sh	nft get element ip nftban blacklist_ipv4 "{ $ip }" &>/dev/null	DESTRUCTIVE_DECISION	-
+cli/lib/nftban/core/nftban_system_ip.sh	nft get element ip6 nftban whitelist_ipv6 "{ $ip }" &>/dev/null	AUTHORITY_VERDICT	-
+cli/lib/nftban/core/nftban_system_ip.sh	nft get element ip nftban whitelist_ipv4 "{ $ip }" &>/dev/null	AUTHORITY_VERDICT	-
+cli/lib/nftban/lib/nft_fragment.sh	nft -a list chain "$family" raw prerouting 2>/dev/null | \	DESTRUCTIVE_DECISION	-
+cli/lib/nftban/lib/commit_confirm.sh	nft list table "$_fam" nftban >> "$CC_WORK/kernel-before.nft" 2>>"$CC_WORK/dump.err" || { _ok=1; break; }	DESTRUCTIVE_DECISION	-
+cli/lib/nftban/cli/cmd_firewall.sh	nft list table $ipv4_table &>/dev/null 2>&1 && v4_ok=true	OPERATOR_STATUS	-
+cli/lib/nftban/cli/cmd_firewall.sh	nft list table $ipv6_table &>/dev/null 2>&1 && v6_ok=true	OPERATOR_STATUS	-
+cli/lib/nftban/core/nftban_ddos_classic.sh	nft list chain $table "$chain" &>/dev/null	OPERATOR_STATUS	-
+cli/lib/nftban/core/nftban_ddos_classic.sh	nft list chain $table input 2>/dev/null | grep "jump $chain" >/dev/null 2>&1	OPERATOR_STATUS	-
+cli/lib/nftban/lib/ssh_admin_port_guard.sh	nft list set "${NFTBAN_TABLE_IPV4:-ip nftban}" ssh_ports 2>/dev/null \	OPERATOR_STATUS	-
+cli/lib/nftban/core/nftban_emulate.sh	nft -a list chain "$family" nftban "$chain" 2>/dev/null | \	OPERATOR_STATUS	-
+cli/lib/nftban/cli/cmd_botguard.sh	nft list set "${_tbl[@]+"${_tbl[@]}"}" "$set_name" &>/dev/null	OPERATOR_STATUS	-

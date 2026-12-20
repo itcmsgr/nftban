@@ -493,6 +493,29 @@ nftban_enable_all() {
         fi
         echo "  Clearing the failed commit-confirm rollback state (NFTBan was disabled for recovery)."
     fi
+    # v1.241 GAP-1 (owner 2026-12-15): an apply left PENDING while NFTBan was disabled (the boot unit,
+    # the rollback timers and a manual retry defer while the stored choice is not ON) is decided HERE,
+    # before enable renders or loads anything: past its commit point it is confirmed, otherwise its
+    # configuration change set is rolled back to the applied baseline (no kernel transaction; enable
+    # loads the result). If that decision fails, nothing is enabled (D10 hold + alarm, as any rollback).
+    # Only when the stored choice is not ON: an enable re-run while enabled never touches an apply that
+    # is still inside its grace window.
+    if ! nftban_master_switch_on \
+       && [[ -r "${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/commit-confirm.state" ]]; then
+        # shellcheck source=/dev/null
+        if ! source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/commit_confirm.sh" 2>/dev/null; then
+            echo "REFUSED: nftban enable: a commit-confirm record exists but the engine could not be loaded; nothing was changed." >&2
+            return 1
+        fi
+        if [[ "$(cc_status)" == "pending" ]]; then
+            echo "  Deciding apply $(cc_get apply_id), left pending while NFTBan was disabled..."
+            if ! cc_rollback "$(cc_get apply_id)" --enable; then
+                echo "REFUSED: nftban enable: the pending apply $(cc_get apply_id) could not be decided; nothing was enabled." >&2
+                echo "  See: nftban firewall rollback (retry) or nftban firewall rollback --abandon." >&2
+                return 1
+            fi
+        fi
+    fi
 
     # Track which firewall was disabled for rollback
     local _prev_firewall=""
@@ -771,6 +794,9 @@ nftban_enable_all() {
     # Daemon + socket: core units, restored per the unit record (D5).
     _nftban_restore_unit "nftband.socket" core
     _nftban_restore_unit "$svc_daemon" core
+    # v1.241 stage d (owner Option 2): the marker-triggered rebuild recovery, a core unit like
+    # the daemon (per the unit record; "core" = on when there is no record).
+    _nftban_restore_unit "nftban-rebuild-recovery.path" core
 
     # Sync whitelist into running daemon (must happen AFTER nftband starts)
     if command -v nftban &>/dev/null; then
@@ -813,7 +839,7 @@ nftban_enable_all() {
     for timer in nftban-botscan.timer nftban-botscan-collector.timer; do
         _nftban_restore_unit "$timer" "module:$_bs"; _done[$timer]=1
     done
-    _done[nftband.service]=1; _done[nftband.socket]=1; _done["$svc_daemon"]=1
+    _done[nftband.service]=1; _done[nftband.socket]=1; _done["$svc_daemon"]=1; _done[nftban-rebuild-recovery.path]=1
     if [[ -f "$NFTBAN_DISABLE_RECORD" ]]; then
         local _u _st _ac
         while IFS=$'\t' read -r _u _st _ac; do

@@ -25,6 +25,9 @@
 #   - NOT recurring — fires only once per boot cycle
 #   - Service checks marker and exits immediately if nothing to do
 #   - No boot loop risk: service is oneshot, timer is non-repeating
+#   - v1.241: for a marker left from before the boot. A marker written while the system runs is
+#     acted on by nftban-rebuild-recovery.path; when both see the same marker the second run
+#     finds it cleared or exhausted (or the run lock held) and does nothing.
 # =============================================================================
 
 [Unit]

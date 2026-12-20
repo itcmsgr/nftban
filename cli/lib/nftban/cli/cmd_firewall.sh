@@ -365,10 +365,8 @@ _firewall_substitute_placeholders() {
 # a deliberately-set etc_t label returned to nftban_conf_t after a rebuild, so the
 # file-context declaration ALONE is not sufficient.
 #
-# Relabelling failure is FATAL only when SELinux is enabled AND our module is loaded,
-# i.e. when our file-context rule is actually authoritative for this path. Making it
-# unconditional would turn a host whose policy module failed to load into a total
-# render outage — trading one failure class for a worse one.
+# The published type is checked against the loaded file contexts (matchpathcon), so a
+# host whose policy module failed to load expects the distro type and still renders.
 _firewall_restorecon_nolock() {
     # v1.240 (BUG-RPM-POST-RESTORECON-INHERITS-NFT-OPERATIONS-LOCK-FD): the publish runs
     # under the rebuild's nft_operations.lock (fd 8, opened for append) and the plan /
@@ -390,43 +388,53 @@ _firewall_restorecon_nolock() {
 
 _firewall_publish_conf() {
     local _tmp="$1" _final="$2"
+    local _selinux=0 _prev="${2}.prev" _have_prev=0
+    if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled 2>/dev/null; then
+        _selinux=1
+    fi
+
+    # v1.241 row 1307: keep the previous file (hard link, same inode and label) until
+    # the new one is proven readable, so a wrong label cannot replace a good file.
+    if [[ $_selinux -eq 1 && -f "$_final" ]] && ln -f -- "$_final" "$_prev" 2>/dev/null; then
+        _have_prev=1
+    fi
+
     mv -- "$_tmp" "$_final" || {
         echo "ERROR: failed to publish rendered nftables configuration to $_final" >&2
+        [[ $_have_prev -eq 1 ]] && rm -f -- "$_prev"
         return 1
     }
     chmod 640 "$_final" 2>/dev/null || true
     chown root:nftban "$_final" 2>/dev/null || true
 
-    command -v selinuxenabled >/dev/null 2>&1 || return 0
-    selinuxenabled 2>/dev/null || return 0
-
-    local _authoritative=0
-    if command -v semodule >/dev/null 2>&1 && semodule -l 2>/dev/null | grep -qx 'nftban'; then
-        _authoritative=1
-    fi
+    [[ $_selinux -eq 1 ]] || return 0
 
     if command -v restorecon >/dev/null 2>&1; then
-        if ! _firewall_restorecon_nolock "$_final"; then
-            if [[ $_authoritative -eq 1 ]]; then
-                echo "ERROR: failed to restore the SELinux context on $_final" >&2
-                echo "  nftables.service runs nft in iptables_t and could not read it." >&2
-                return 1
-            fi
-            echo "Warning: could not restore the SELinux context on $_final" >&2
-            echo "  (NFTBan SELinux module is not loaded — type enforcement not asserted)" >&2
-        fi
+        _firewall_restorecon_nolock "$_final" \
+            || echo "Warning: restorecon failed on $_final; checking its SELinux type" >&2
     fi
 
-    if [[ $_authoritative -eq 1 ]]; then
-        local _t
-        _t=$(stat -c '%C' "$_final" 2>/dev/null | awk -F: '{print $3}')
-        if [[ -n "$_t" && "$_t" != "?" && "$_t" != "nftban_nftables_conf_t" ]]; then
-            echo "ERROR: $_final has SELinux type '$_t', expected 'nftban_nftables_conf_t'" >&2
-            echo "  The distro nftables.service (iptables_t) cannot read that type; starting" >&2
-            echo "  nftables would fail with a misleading 'File not found'." >&2
-            return 1
+    # v1.241 row 1307: ALWAYS verify when SELinux is enabled. The old gate
+    # (`semodule -l` lists nftban) could not read the module store from nftband_t, so
+    # a unit-started rebuild skipped this check and published nftban_conf_t (EL9
+    # v1.240.0 boot failure). The expected type comes from the loaded file contexts;
+    # when they cannot be read it is the type our policy assigns.
+    local _want _t
+    _want=$(matchpathcon -n -- "$_final" 2>/dev/null | awk -F: '{print $3}')
+    [[ -n "$_want" ]] || _want="nftban_nftables_conf_t"
+    _t=$(stat -c '%C' "$_final" 2>/dev/null | awk -F: '{print $3}')
+    if [[ "$_t" != "$_want" ]]; then
+        echo "ERROR: $_final has SELinux type '${_t:-unknown}', expected '$_want' — NOT published" >&2
+        echo "  The distro nftables.service (iptables_t) cannot read that type; the next" >&2
+        echo "  boot would fail to load the firewall with a misleading 'File not found'." >&2
+        if [[ $_have_prev -eq 1 ]] && mv -f -- "$_prev" "$_final"; then
+            echo "  The previous $_final was restored unchanged." >&2
+        else
+            echo "  No previous file could be restored; repair with: restorecon -v $_final" >&2
         fi
+        return 1
     fi
+    [[ $_have_prev -eq 1 ]] && rm -f -- "$_prev"
     return 0
 }
 
@@ -3099,13 +3107,18 @@ _rebuild_snapshot_full() {
 
     # Snapshot 1: Full nft ruleset (nft format for easy reload). AUTHORITATIVE
     # rollback artifact — its rc decides whether the rebuild may proceed at all.
+    # v1.241 row 1281 (EL10 Enforcing): nft started from a unit runs in iptables_t, which may not
+    # read or write NFTBan files (nftban_var_lib_t), not even through a descriptor this shell
+    # opened. nft therefore only ever reads/writes PIPES here; the shell owns every file.
     _rc=0
-    timeout 30s nft list ruleset > "$snapshot_dir/ruleset.nft" 2>"$snapshot_dir/ruleset.err" || _rc=$?
+    local _snap_err=""
+    _snap_err=$( { timeout 30s nft list ruleset | cat > "$snapshot_dir/ruleset.nft"; } 2>&1 ) || _rc=$?
+    printf '%s' "$_snap_err" > "$snapshot_dir/ruleset.err" 2>/dev/null || true
 
     # Snapshot 2: JSON format for inspection, and the corroborating read that
     # separates "kernel is genuinely empty" from "text capture was truncated".
     _json_rc=0
-    timeout 30s nft -j list ruleset > "$snapshot_dir/ruleset.json" 2>/dev/null || _json_rc=$?
+    { timeout 30s nft -j list ruleset 2>/dev/null | cat > "$snapshot_dir/ruleset.json"; } || _json_rc=$?
 
     if [[ $_rc -ne 0 ]]; then
         # These diagnostics deliberately do not spell the read verb: the
@@ -3163,7 +3176,22 @@ _rebuild_snapshot_full() {
             local set_name="${set}_ipv${family#ip}"
             [[ "$family" == "ip" ]] && set_name="${set}_ipv4"
             [[ "$family" == "ip6" ]] && set_name="${set}_ipv6"
-            nft list set $family nftban "$set_name" > "$snapshot_dir/sets/${set_name}.nft" 2>/dev/null || true
+            # v1.241 row 1289 A1: a failed dump is 0 elements ONLY when the typed probe positively
+            # sees the table or the set ABSENT; otherwise it is marked .unread and the L2c "had
+            # bans before" count is UNKNOWN, never 0. Pipe: see _rebuild_snapshot_full.
+            nft list set $family nftban "$set_name" 2>/dev/null | cat > "$snapshot_dir/sets/${set_name}.nft" || {
+                declare -F nftban_nft_probe_table >/dev/null 2>&1 \
+                    || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_probe.sh" 2>/dev/null || true
+                if declare -F nftban_nft_probe_set >/dev/null 2>&1 \
+                   && nftban_nft_probe_table "$family" nftban rebuild-snapshot \
+                   && { [[ "$NFTBAN_NFT_PROBE_VERDICT" == "$NFTBAN_NFT_PROBE_ABSENT" ]] \
+                        || { nftban_nft_probe_set "$family" nftban "$set_name" rebuild-snapshot \
+                             && [[ "$NFTBAN_NFT_PROBE_VERDICT" == "$NFTBAN_NFT_PROBE_ABSENT" ]]; }; }; then
+                    : > "$snapshot_dir/sets/${set_name}.nft"
+                else
+                    : > "$snapshot_dir/sets/${set_name}.nft.unread"
+                fi
+            }
         done
     done
 
@@ -3184,6 +3212,23 @@ _rebuild_snapshot_full() {
 # kernel positively unchanged) | 2 UNKNOWN (no positive readback either way) |
 # 3 REFUSED before mutation (content not rendered: oversized, memory, error).
 # There is no schema-only fallback: a refusal leaves the existing ruleset in place.
+# v1.241 row 1281 (EL10 Enforcing): nft started from a unit runs in iptables_t, which may not
+# open NFTBan files, not even through a descriptor this shell opened (the inherited fd is checked
+# against the file label). nft therefore reads stdin only. The file is read COMPLETELY first and
+# only then fed: a failed or short read never reaches nft (no partial or empty transaction), and
+# a check (-c) and a load of the same buffer see identical bytes. Size is bounded upstream
+# (nftban-core ruleset content refuses above NFTBAN_RULESET_MAX_ELEMENTS, default 300000).
+# Usage: _fw_nft_stdin <file> <nft-or-wrapper> <args...> (args end with "-f -").
+# Returns: 1 when the file cannot be read or is empty (nft NOT run); otherwise nft's own rc.
+_fw_nft_stdin() {
+    local _f="$1" _buf=""
+    shift
+    _buf="$(cat -- "$_f" && printf x)" || { echo "ERROR: cannot read $_f: nothing fed to nft" >&2; return 1; }
+    _buf="${_buf%x}"
+    [[ -n "$_buf" ]] || { echo "ERROR: $_f is empty: nothing fed to nft" >&2; return 1; }
+    printf '%s' "$_buf" | "$@"
+}
+
 _fw_atomic_load() {
     local schema="$1" quiet="${2:-true}"
     local core="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core"
@@ -3243,7 +3288,8 @@ _fw_atomic_load() {
     fi
     [[ "$quiet" == "false" ]] && echo "    $(grep -m1 '^RULESET_CONTENT' "$err" 2>/dev/null)" && grep '^RULESET_MODULES' "$err" 2>/dev/null | sed 's/^/    /'
 
-    nft -f "$out" 2>&1 || rc=$? # nftban:held
+    # v1.241 row 1281: fed on stdin by _fw_nft_stdin (read completely first; nothing fed on a failed read).
+    _fw_nft_stdin "$out" nft -f - 2>&1 || rc=$? # nftban:held
     rm -rf -- "$work"
 
     # v1.236.1: the generation is read by the shared reader (lib/nft_probe.sh): JSON, and the
@@ -3506,7 +3552,8 @@ delete table %s nftban
     done
 
     # --- pre-validate; a failure here must not mutate anything -----------------
-    if ! nft -c -f "$candidate" 2>&1; then
+    # v1.241 row 1281: nft is fed on stdin by _fw_nft_stdin (in iptables_t it may not open NFTBan files).
+    if ! _fw_nft_stdin "$candidate" nft -c -f - 2>&1; then
         echo "ERROR: rollback REFUSED — snapshot candidate failed validation (nft -c)" >&2
         echo "       The firewall was NOT modified; current enforcement is unchanged." >&2
         echo "       Rejected candidate kept for inspection: $candidate" >&2
@@ -3514,7 +3561,7 @@ delete table %s nftban
     fi
 
     # --- commit as ONE transaction --------------------------------------------
-    if nftban_nft_write -f "$candidate" 2>&1; then
+    if _fw_nft_stdin "$candidate" nftban_nft_write -f - 2>&1; then
         echo "Rollback successful from: $snapshot_dir (families: ${_fams[*]})"
         rm -f "$candidate"
         return 0
@@ -4233,6 +4280,14 @@ _firewall_rebuild_serialized() {
     _REBUILD_SNAPSHOT_DIR=""
     _firewall_rebuild_core "$@"
     local _rebuild_rc=$?
+    # v1.241 row 1281: no attempt leaves its convergence transaction open. A failed attempt that
+    # returned without aborting made the next attempt in this shell (the immediate retry) refuse
+    # with "a transaction is already open" (exit 7). Abort = only the uncommitted target
+    # artifacts are removed; the committed generation is untouched.
+    if [[ -n "${NFTBAN_PLAN_TARGET_GENERATION:-}" ]] && declare -f nftban_plan_txn_abort >/dev/null 2>&1; then
+        echo "  rebuild: attempt ended (exit $_rebuild_rc) with convergence transaction ${NFTBAN_PLAN_TARGET_GENERATION} open: aborted" >&2
+        nftban_plan_txn_abort || true
+    fi
 
     # v1.229.3 0B — TERMINAL TRANSITION.
     #
@@ -4582,7 +4637,7 @@ _firewall_rebuild_core() {
         # Validate rendered config BEFORE writing to live config
         [[ "$quiet" == "false" ]] && echo "  [3/12] Validating new schema (dry-run)..."
         local validate_output
-        if ! validate_output=$(nft -c -f "$tmp_conf" 2>&1); then
+        if ! validate_output=$(_fw_nft_stdin "$tmp_conf" nft -c -f - 2>&1); then   # stdin only: v1.241 row 1281 (iptables_t)
             echo "ERROR: Schema validation FAILED — existing firewall preserved!" >&2
             echo "  Source: $source_file" >&2
             echo "  Error:  $validate_output" >&2
@@ -4610,7 +4665,7 @@ _firewall_rebuild_core() {
         # No template, no placeholders — validate live config directly
         [[ "$quiet" == "false" ]] && echo "  [3/12] Validating schema (dry-run)..."
         local validate_output
-        if ! validate_output=$(nft -c -f "$load_conf" 2>&1); then
+        if ! validate_output=$(_fw_nft_stdin "$load_conf" nft -c -f - 2>&1); then   # stdin only: v1.241 row 1281 (iptables_t)
             echo "ERROR: Schema validation FAILED — existing firewall preserved!" >&2
             echo "  Config: $load_conf" >&2
             echo "  Error:  $validate_output" >&2
@@ -4797,7 +4852,7 @@ _firewall_rebuild_core() {
     # would RESURRECT an IP unbanned during the rebuild, so step 7 no longer restores: it
     # counts the same sets in the kernel after the load (the L2c detector below).
     [[ "$quiet" == "false" ]] && echo "  [7/12] Checking blacklist + manual bans after the atomic load..."
-    local _rs_total=0 _bl_before=0 _n _rs_unread=0
+    local _rs_total=0 _bl_before=0 _n _rs_unread=0 _bl_unknown=0 _bl_note=""
     local _set _fam _dump
     for _set in blacklist_ipv4 blacklist_ipv6 blacklist_manual_ipv4 blacklist_manual_ipv6; do
         case "$_set" in
@@ -4805,11 +4860,17 @@ _firewall_rebuild_core() {
             *_ipv6) _fam="ip6 nftban" ;;
         esac
         _dump="$snapshot_dir/sets/${_set}.nft"
-        # L2c: pre-rebuild element count (from the snapshot) = "had bans before"
-        _bl_before=$((_bl_before + $(_fw_count_dump_elems "$_dump")))
+        # L2c: pre-rebuild element count (from the snapshot) = "had bans before".
+        # A dump that could not be taken is UNKNOWN, never 0 (v1.241 row 1289 A1).
+        if [[ -e "$_dump.unread" ]]; then
+            _bl_unknown=$((_bl_unknown + 1))
+        else
+            _bl_before=$((_bl_before + $(_fw_count_dump_elems "$_dump")))
+        fi
         # A failed read is UNKNOWN, never "0 elements" (it must not raise the empty alarm).
         # shellcheck disable=SC2086  # $_fam is "<family> <table>"
-        if nft list set $_fam "$_set" > "$snapshot_dir/sets/${_set}.after.nft" 2>/dev/null; then
+        # v1.241 row 1281: nft writes a pipe; the shell writes the file (nft in iptables_t may not).
+        if nft list set $_fam "$_set" 2>/dev/null | cat > "$snapshot_dir/sets/${_set}.after.nft"; then
             _n=$(_fw_count_dump_elems "$snapshot_dir/sets/${_set}.after.nft")
             _rs_total=$((_rs_total + _n))
         else
@@ -4819,21 +4880,28 @@ _firewall_rebuild_core() {
     if [[ "$_rs_unread" -gt 0 ]]; then
         echo "    WARNING: $_rs_unread blacklist set(s) could not be read after the load — count UNKNOWN" >&2
     fi
-    [[ "$quiet" == "false" ]] && echo "    Blacklist after load: $_rs_total elements in readable sets (had $_bl_before before)"
+    [[ "$quiet" == "false" ]] && echo "    Blacklist after load: $_rs_total elements in readable sets (had $_bl_before before$([[ $_bl_unknown -gt 0 ]] && echo ", $_bl_unknown set(s) UNKNOWN: snapshot dump failed"))"
 
     # L2c (TRANSITION-FAIL-OPEN-UNOBSERVED): if the blacklist held bans before the
     # rebuild but is completely empty after restore, a fail-open window persisted —
     # record it as a harm-keyed CRITICAL in the transition-health counter (the
     # function self-guards before>0). With L2a working this should never fire; it is
     # a regression detector for any future break of the snapshot-restore path.
+    # An UNKNOWN before-count with an empty blacklist after is not proof of "no harm": it is
+    # recorded as the same CRITICAL (v1.241 row 1289 A1), never suppressed.
     if [[ "$_rs_unread" -eq 0 && "$_bl_before" -gt 0 && "$_rs_total" -eq 0 ]]; then
+        _bl_note="$_bl_before"
+    elif [[ "$_rs_unread" -eq 0 && "$_bl_unknown" -gt 0 && "$_rs_total" -eq 0 ]]; then
+        _bl_note="unknown"
+    fi
+    if [[ -n "$_bl_note" ]]; then
         local _fth_helper="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_firewall_transition_health.sh"
         if [[ -f "$_fth_helper" ]]; then
             # shellcheck source=/dev/null
             source "$_fth_helper" 2>/dev/null || true
-            declare -f fth_note_blacklist_empty >/dev/null 2>&1 && fth_note_blacklist_empty "$_bl_before" || true
+            declare -f fth_note_blacklist_empty >/dev/null 2>&1 && fth_note_blacklist_empty "$_bl_note" || true
         fi
-        [[ "$quiet" == "false" ]] && echo "    WARNING: blacklist empty after rebuild (had $_bl_before before) — recorded transition-health CRITICAL"
+        [[ "$quiet" == "false" ]] && echo "    WARNING: blacklist empty after rebuild (had $_bl_note before) — recorded transition-health CRITICAL"
     fi
 
     # Step 8 (v1.50.1): Re-apply DDoS protection if enabled
@@ -5030,7 +5098,12 @@ _firewall_rebuild_core() {
     local post_state post_status post_chains
     # v1.229.12 P12-A01: capture the STRUCTURED observation from THE SAME validator call
     # that produces the legacy scalar. One observation, two representations.
-    local _post_vjson; _post_vjson=$(mktemp "${TMPDIR:-/tmp}/nftban-postval.XXXXXX" 2>/dev/null || echo "")
+    # v1.241 row 1281: the evidence file lives in the runtime dir first. A rebuild started by a
+    # unit runs in nftband_t, which may not create files in /tmp (Rocky 9 Enforcing: avc denied
+    # { create } comm="mktemp" name="nftban-postval.*" tcontext=tmp_t). The empty path made the
+    # verdict VALIDATOR_SCHEMA_UNUSABLE -> REGRESSION -> rollback of a good rebuild.
+    local _post_vjson; _post_vjson=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/nftban-postval.XXXXXX" 2>/dev/null \
+        || mktemp "${TMPDIR:-/tmp}/nftban-postval.XXXXXX" 2>/dev/null || echo "")
     _REBUILD_VALIDATOR_JSON_SINK="$_post_vjson"
     post_state=$(_rebuild_get_validator_state)
     _REBUILD_VALIDATOR_JSON_SINK=""
@@ -5142,6 +5215,9 @@ _firewall_rebuild_core() {
                     _rebuild_marker_write "$FC_POSTVALIDATION_REGRESSION" "$OR_FAILED_DEGRADED" "$snapshot_dir" "$_restored_status"
                 fi
             fi
+            # v1.241 row 1281: the staged generation is discarded (as on the DEFERRED branch);
+            # returning with the transaction open made the retry fail "already open" (exit 7).
+            declare -f nftban_plan_txn_abort >/dev/null 2>&1 && nftban_plan_txn_abort || true
             # FINAL RECORD — rollback ACTUALLY succeeded before this point.
             _rebuild_emit_result "$RD_REGRESSION" "$_disposition_reasons" "true" "false" "FAILURE_RECOVERY"
             return 2  # FAILED (rolled back)
@@ -5161,6 +5237,7 @@ _firewall_rebuild_core() {
             fi
             # ⛔ THE CLASSIFICATION WAS REGRESSION, BUT THE ROLLBACK FAILED — so the FINAL
             # disposition is FATAL. The record reports the resulting state, not the intent.
+            declare -f nftban_plan_txn_abort >/dev/null 2>&1 && nftban_plan_txn_abort || true   # v1.241 row 1281
             _rebuild_emit_result "$RD_FATAL" "ROLLBACK_FAILED" "true" "false" "NONE"
             return 3  # FATAL (rollback failed)
         fi
@@ -5479,7 +5556,14 @@ firewall_reset() {
     local timestamp
     timestamp=$(date +%Y%m%d_%H%M%S)
     [[ "$quiet" == "false" ]] && echo "  [2/11] Backing up current ruleset..."
-    nft list ruleset > "$backup_dir/ruleset_$timestamp.nft" 2>/dev/null || true
+    # v1.241 row 1289 A5: a failed backup is said, never silent. The partial file is removed
+    # so it is not listed as a backup; the reset itself proceeds as before.
+    local _rs_backup="$backup_dir/ruleset_$timestamp.nft"
+    if ! nft list ruleset > "$_rs_backup" 2>/dev/null; then
+        rm -f -- "$_rs_backup"
+        _rs_backup=""
+        echo "WARNING: firewall reset: ruleset backup FAILED; reset continues without a backup" >&2
+    fi
 
     # Step 3 (v1.235): no separate delete. The schema replaces the NFTBan tables inside
     # the one transaction of step 4 (check-nft-atomicity.sh no longer exempts reset).
@@ -5499,7 +5583,11 @@ firewall_reset() {
         [[ "$_rs_timer_was" == "active" ]] && { systemctl start nftban-maintenance.timer 2>/dev/null || true; }
         [[ "$_rs_daemon_was" == "active" ]] && { systemctl start nftband 2>/dev/null || true; }
         echo "  Services returned to their previous state (nftband: ${_rs_daemon_was}, maintenance timer: ${_rs_timer_was})." >&2
-        echo "  The pre-reset ruleset dump is kept for inspection only (never loaded automatically): $backup_dir/ruleset_$timestamp.nft" >&2
+        if [[ -n "$_rs_backup" ]]; then
+            echo "  The pre-reset ruleset dump is kept for inspection only (never loaded automatically): $_rs_backup" >&2
+        else
+            echo "  No pre-reset ruleset dump exists: the backup FAILED at step 2." >&2
+        fi
         declare -f nftban_plan_txn_abort >/dev/null 2>&1 && nftban_plan_txn_abort || true
         return 1
     fi
@@ -5582,7 +5670,11 @@ firewall_reset() {
 
     [[ "$quiet" == "false" ]] && echo ""
     [[ "$quiet" == "false" ]] && echo "Firewall reset complete!"
-    [[ "$quiet" == "false" ]] && echo "Backup saved to: $backup_dir/ruleset_$timestamp.nft"
+    if [[ -n "$_rs_backup" ]]; then
+        [[ "$quiet" == "false" ]] && echo "Backup saved to: $_rs_backup"
+    else
+        echo "WARNING: no backup was saved: the ruleset backup FAILED at step 2" >&2
+    fi
 
     return 0
 }
