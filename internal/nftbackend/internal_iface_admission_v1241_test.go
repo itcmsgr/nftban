@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
-// meta:name="nftbackend/internal_iface_admission_v1241_test" meta:type="test" meta:version="1.0.0" meta:owner="Antonios Voulvoulis <contact@nftban.com>" meta:description="v1.241 row 1294 (owner FINAL 2026-12-16): a ban of ANY kind (detector, admin, bulk) of an address, or a prefix inside one, on an interface classified internal (fwd_antispoof_ifaces) is refused; the admin refusal names the route drop command; a wider prefix that only covers the bridge subnet and WAN addresses are admitted; PersistRefusal refuses internal and non-bannable addresses before blacklist.d is written and precedes PersistBan in the handler; an unreadable classification admits and counts UNKNOWN. Injected classification reader; no netlink, no root. Documentation addresses only (a public-class address would pass the class gate; the admission decision itself is address-class independent)."
+// meta:name="nftbackend/internal_iface_admission_v1241_test" meta:type="test" meta:version="1.0.0" meta:owner="Antonios Voulvoulis <contact@nftban.com>" meta:description="v1.241 row 1294 (owner FINAL 2026-12-16): a ban of ANY kind (detector, admin, bulk) of an address, or a prefix inside one, on an interface classified internal (fwd_antispoof_ifaces) is refused; the admin refusal names the route drop command; a wider prefix that only covers the bridge subnet and WAN addresses are admitted; the blacklist.d sync filter (row 1305 sync limb) makes the same decision, reads the classification once per family and counts skips/UNKNOWN in Ban's stats (refused admin bans are not persisted by nftban-core: cmd_ban.go persists only after nftband accepts, row 1305); an unreadable classification admits and counts UNKNOWN. Injected classification reader; no netlink, no root. Documentation addresses only (a public-class address would pass the class gate; the admission decision itself is address-class independent)."
 package nftbackend
 
 import (
@@ -59,32 +59,57 @@ func TestInternalIfaceAdmission_Decision(t *testing.T) {
 	}
 }
 
-// PersistRefusal: the CLI persists a permanent ban before the kernel ban; an internal or
-// non-bannable address must be refused there too, so nothing is written to blacklist.d.
-func TestInternalIfaceAdmission_PersistRefusal(t *testing.T) {
-	// Test addresses stay in documentation/private ranges, which the class gate refuses first;
-	// the internal-interface decision itself is TestInternalIfaceAdmission_Decision. Here: the
-	// persist gate refuses what Ban refuses, and the handler asks it before writing.
-	b := &Backend{internalPrefixes: internalReader}
-	for _, ip := range []string{"10.1.2.3", "192.0.2.67", "2001:db8:17:1::3"} {
-		if r, why := b.PersistRefusal(ip, "manual"); !r || why == "" {
-			t.Errorf("PersistRefusal(%s): refused=%v why=%q; want refused with a reason", ip, r, why)
+// v1.241 row 1305 (sync limb): the blacklist.d -> manual set sync applies the SAME decision as
+// Ban (an entry is an operator entry), reads the classification once per family, counts a skip /
+// an UNKNOWN in Ban's stats, and admits on UNKNOWN.
+func TestInternalIfaceSyncFilter_SameDecisionAsBan(t *testing.T) {
+	reads := 0
+	b := &Backend{internalPrefixes: func(v6 bool) (map[netip.Prefix]string, error) { reads++; return internalReader(v6) }}
+	f4, f6 := b.InternalIfaceSyncFilter(false), b.InternalIfaceSyncFilter(true)
+	for _, c := range []struct {
+		ip     string
+		f      func(string) (bool, string, bool)
+		reject bool
+	}{
+		{"192.0.2.67", f4, true},        // container address (internal bridge)
+		{"192.0.2.64/27", f4, true},     // CIDR inside the bridge subnet
+		{"2001:db8:17:1::3", f6, true},  // container IPv6
+		{"198.51.100.7", f4, false},     // WAN
+		{"192.0.2.0/24", f4, false},     // wider prefix that only covers the bridge
+		{"2001:db8:5::7", f6, false},    // WAN IPv6
+	} {
+		reject, reason, unknown := c.f(c.ip)
+		if reject != c.reject || unknown {
+			t.Errorf("sync filter %s: reject=%v unknown=%v reason=%q; want reject=%v", c.ip, reject, unknown, reason, c.reject)
+		}
+		want, _, _ := b.detectorInternalRejection(BanRequest{IP: c.ip, Source: "manual", Origin: bansource.OriginOperator})
+		if reject != want {
+			t.Errorf("sync filter %s: reject=%v, Ban's decision=%v; must be the same", c.ip, reject, want)
+		}
+		if reject && !strings.Contains(reason, "internal interface br-app0") {
+			t.Errorf("sync filter %s: reason %q must name the interface", c.ip, reason)
 		}
 	}
-	src, err := os.ReadFile("internal_iface_admission.go")
-	if err != nil {
-		t.Fatalf("read: %v", err)
+	if reads != 2+6 { // 2 filters (one read each) + 6 detectorInternalRejection comparisons above
+		t.Errorf("classification reads = %d, want 8 (one per filter, not one per entry)", reads)
 	}
-	if !strings.Contains(string(src), "b.detectorInternalRejection(BanRequest{IP: ip, Source: source, Origin: bansource.OriginOperator})") {
-		t.Error("PersistRefusal must apply the same internal-interface decision as Ban, as an operator ban")
+	if b.stats.InternalIfaceSkips != 3 || b.stats.InternalIfaceUnknown != 0 {
+		t.Errorf("stats skips=%d unknown=%d; want 3 / 0", b.stats.InternalIfaceSkips, b.stats.InternalIfaceUnknown)
 	}
-	h, err := os.ReadFile("../../cmd/nftband/daemon_handlers_elements.go")
-	if err != nil {
-		t.Fatalf("read the persist handler: %v", err)
+}
+
+func TestInternalIfaceSyncFilter_UnreadableAdmitsAndCountsUnknown(t *testing.T) {
+	b := &Backend{internalPrefixes: func(bool) (map[netip.Prefix]string, error) {
+		return nil, errors.New("nft list set ip nftban fwd_antispoof_ifaces: exit status 1")
+	}}
+	f := b.InternalIfaceSyncFilter(false)
+	for _, ip := range []string{"192.0.2.67", "198.51.100.7"} {
+		if reject, reason, unknown := f(ip); reject || !unknown || reason == "" {
+			t.Errorf("unreadable classification %s: reject=%v unknown=%v reason=%q; want admit + UNKNOWN", ip, reject, unknown, reason)
+		}
 	}
-	gate, write := strings.Index(string(h), "d.backend.PersistRefusal(ip, source)"), strings.Index(string(h), "persistence.PersistBan(configDir, ip, reason, source)")
-	if gate < 0 || write < 0 || gate > write {
-		t.Fatalf("handlePersistBanRequest: PersistRefusal at %d must precede PersistBan at %d", gate, write)
+	if b.stats.InternalIfaceUnknown != 2 || b.stats.InternalIfaceSkips != 0 {
+		t.Errorf("stats unknown=%d skips=%d; want 2 / 0", b.stats.InternalIfaceUnknown, b.stats.InternalIfaceSkips)
 	}
 }
 

@@ -306,20 +306,16 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 	// (setsync.UpsertPermanentElements: additive, one read, one atomic transaction per plan, the
 	// same per-element semantics as AddIPWithTimeout(ip, 0) incl. the H11 timed->permanent replace)
 	// instead of 2-3 netlink transactions per IP, which made a ~3200-ban sync take 15-30 s.
+	//
+	// v1.241 row 1305 (sync limb, owner FINAL 2026-12-16): after the exemption, the internal-
+	// interface decision Backend.Ban applies (the same function, classification read once per
+	// family), so an entry for an internal address written before that decision or hand-edited
+	// does not re-apply at reload/boot. The entry stays in the file; UNKNOWN admits, as in Ban.
 	bannable := func(family string, ips []string) []string {
-		out := make([]string, 0, len(ips))
-		for _, ip := range ips {
-			if reject, reason := netutil.EnforcementClassReject(ip); reject {
-				log.Printf("[SYNC] SKIP blacklist.d %s %s -> manual set: non-bannable class (%s)", family, ip, reason)
-				continue
-			}
-			if ok, reason := d.backend.IsExempt(ip); ok {
-				log.Printf("[SYNC] SKIP blacklist.d %s %s -> manual set: never-ban exempt (%s)", family, ip, reason)
-				continue
-			}
-			out = append(out, ip)
+		if len(ips) == 0 {
+			return nil
 		}
-		return out
+		return manualBannable(family, ips, netutil.EnforcementClassReject, d.backend.IsExempt, d.backend.InternalIfaceSyncFilter(family == "IPv6"))
 	}
 	var manualAdded, manualReplaced int
 	applyPermanent := func(family string, set *nftables.Set, ips []string) {
@@ -1420,4 +1416,37 @@ func insideDurable(key string, covered map[netip.Prefix]bool) bool {
 		}
 	}
 	return false
+}
+
+// manualBannable filters the blacklist.d single IPs of one family before the manual hash set
+// (v1.220.2 F1 class + exemption guards; v1.241 row 1305: then the internal-interface decision
+// of Backend.Ban, so an exempt entry keeps its exemption log line). Nothing is written to
+// the file: a skipped entry stays on disk. An UNKNOWN classification admits and is logged once.
+func manualBannable(family string, ips []string,
+	classReject func(string) (bool, string),
+	exempt func(string) (bool, string),
+	internal func(string) (bool, string, bool)) []string {
+	out := make([]string, 0, len(ips))
+	unknown, unknownWhy := 0, ""
+	for _, ip := range ips {
+		if reject, reason := classReject(ip); reject {
+			log.Printf("[SYNC] SKIP blacklist.d %s %s -> manual set: non-bannable class (%s)", family, ip, reason)
+			continue
+		}
+		if ok, reason := exempt(ip); ok {
+			log.Printf("[SYNC] SKIP blacklist.d %s %s -> manual set: never-ban exempt (%s)", family, ip, reason)
+			continue
+		}
+		if reject, reason, unk := internal(ip); reject {
+			log.Printf("[SYNC] SKIP blacklist.d %s %s -> manual set: internal interface (%s)", family, ip, reason)
+			continue
+		} else if unk {
+			unknown, unknownWhy = unknown+1, reason
+		}
+		out = append(out, ip)
+	}
+	if unknown > 0 {
+		log.Printf("[SYNC] blacklist.d %s: internal-interface check UNKNOWN (%s): %d entries admitted", family, unknownWhy, unknown)
+	}
+	return out
 }
