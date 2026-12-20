@@ -26,7 +26,9 @@ func TestManualBannable_UnknownAdmits(t *testing.T) {
 	got := manualBannable("IPv4", []string{"192.0.2.67", "198.51.100.7"},
 		func(string) (bool, string) { return false, "" },
 		func(string) (bool, string) { return false, "" },
-		func(string) (bool, string, bool) { return false, "nft list set ip nftban fwd_antispoof_ifaces: exit status 1", true })
+		func(string) (bool, string, bool) {
+			return false, "nft list set ip nftban fwd_antispoof_ifaces: exit status 1", true
+		})
 	if len(got) != 2 {
 		t.Fatalf("UNKNOWN classification: manualBannable = %v; want both admitted", got)
 	}
