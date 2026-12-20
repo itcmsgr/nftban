@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-20"
-# meta:description="v1.241 UX-L1, HANDLES row 1319 (an nftban-auditor member cannot run the nftban CLI; measured). G1-G3 ground truth in the shipped files: the dispatcher admits only root or the nftban group; 20-nftban-auditor.rules allows only read verbs (status/show/is-*/list-*); the FHS spec gives /var/lib/nftban/reports/auditors to group nftban-auditor. T1-T3: the three cmd_polkit.sh auditor descriptions (groups list, test, help) no longer say 'Read-only access (status/logs)' and name polkit status/show + reports/auditors and that the CLI needs the nftban group. Static read. Set PRP_SUBJECT_ROOT to an older tree: T1-T3 FAIL there."
+# meta:description="v1.241 UX-L1, HANDLES row 1319 (an nftban-auditor member cannot run the nftban CLI; measured). G1-G3 ground truth in the shipped files: the dispatcher admits only root or the nftban group; 20-nftban-auditor.rules allows only read verbs (status/show/is-*/list-*); the FHS spec gives /var/lib/nftban/reports/auditors to group nftban-auditor. T1-T3: the three cmd_polkit.sh auditor descriptions (groups list, test, help) no longer say 'Read-only access (status/logs)' and name polkit status/show + reports/auditors and that the CLI needs the nftban group. T4-T5: the dispatcher permission-denied hint (cli/sbin/nftban) and the `polkit test` [NONE] grant hint no longer offer nftban-auditor as CLI access and state its real scope. Static read. Set PRP_SUBJECT_ROOT to an older tree: T1-T5 FAIL there."
 # meta:inventory.files="cli/sbin/nftban,packaging/polkit-1/rules.d/20-nftban-auditor.rules,cli/lib/nftban/core/nftban_fhs_spec.sh,cli/lib/nftban/cli/cmd_polkit.sh"
 # meta:inventory.binaries="bash"
 # meta:inventory.env_vars="PRP_SUBJECT_ROOT"
@@ -57,6 +57,10 @@ allowed="${RULES#*var allowedVerbs = [}"; allowed="${allowed%%];*}"
     && ok "T2 polkit test role line" || no "T2 role line"
 [[ "$POL" != *"Auditors - Read-only access (status, logs)"* && "$POL" == *"/var/lib/nftban/reports/auditors; not the nftban CLI"* ]] \
     && ok "T3 polkit help groups" || no "T3 help text"
+[[ "$DISP" != *"For read-only auditor access:"* && "$DISP" == *"The nftban-auditor group does not run nftban. It grants read-only"* ]] \
+    && ok "T4 dispatcher permission-denied hint: auditor does not run nftban; real scope" || no "T4 dispatcher hint"
+[[ "$POL" != *'$user  # Auditor access"'* && "$POL" == *'# Auditor: systemctl status/show (polkit)"'* ]] \
+    && ok "T5 polkit test [NONE] hint: auditor scope, not 'Auditor access'" || no "T5 polkit grant hint"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

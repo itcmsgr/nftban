@@ -406,7 +406,8 @@ nftban_polkit_test() {
         echo ""
         echo "To grant access:"
         echo "  sudo usermod -aG nftban $user          # Operator access"
-        echo "  sudo usermod -aG nftban-auditor $user  # Auditor access"
+        echo "  sudo usermod -aG nftban-auditor $user  # Auditor: systemctl status/show (polkit)"
+        echo "                                          # + reports/auditors; not the nftban CLI"
     fi
     echo ""
 

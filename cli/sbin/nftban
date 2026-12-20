@@ -90,7 +90,8 @@ Current groups: $(id -Gn)
 To grant operator access, your administrator can run:
   sudo usermod -aG nftban $(whoami)
 
-For read-only auditor access:
+The nftban-auditor group does not run nftban. It grants read-only
+systemctl status/show (polkit) and /var/lib/nftban/reports/auditors:
   sudo usermod -aG nftban-auditor $(whoami)
 
 Then log out and log back in for the group to take effect.
