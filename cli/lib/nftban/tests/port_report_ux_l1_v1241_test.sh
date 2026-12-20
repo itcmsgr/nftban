@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# =============================================================================
+# NFTBan v1.241 UX-L1 - port report says what the code knows (U3 U4 U5 U7 U15)
+# =============================================================================
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
+#
+# meta:name="port_report_ux_l1_v1241_test"
+# meta:type="test"
+# meta:version="1.0.0"
+# meta:owner="Antonios Voulvoulis <contact@nftban.com>"
+# meta:created_date="2026-12-20"
+# meta:description="v1.241 UX-L1 (ux_reconciliation_v1241.md). Drives the REAL core/nftban_report_port.sh (its own IFS=$'\\n\\t' plane) against a stub nft that joins its arguments like the real nft (documentation data only). U3: the configured out-port list has no TAB, is headed 'not enforced: policy accept' in learning mode, the advice names 'nftban egress audit' and no longer says to uncomment log lines, and an unreadable output chain is UNKNOWN, not Learning. Set PRP_SUBJECT_ROOT to an older tree: the U3 arms FAIL there."
+# meta:inventory.files="cli/lib/nftban/core/nftban_report_port.sh"
+# meta:inventory.binaries="bash,mktemp"
+# meta:inventory.env_vars="PRP_SUBJECT_ROOT"
+# meta:inventory.config_files=""
+# meta:inventory.systemd_units=""
+# meta:inventory.network=""
+# meta:inventory.privileges=""
+# meta:ta.id="port_report_ux_l1_v1241_test"
+# meta:ta.owner="firewall"
+# meta:ta.module="port-report"
+# meta:ta.execution_class="CI_HERMETIC_SHELL"
+# meta:ta.gate="ci-bash"
+# meta:ta.hermetic="true"
+# meta:ta.requires_root="false"
+# meta:ta.requires_network="false"
+# meta:ta.requires_systemd="false"
+# meta:ta.requires_nftables="false"
+# meta:ta.requires_package="false"
+# =============================================================================
+set -Eeuo pipefail
+IFS=$'\n\t'
+TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "$TEST_DIR/../../../.." && pwd)"
+ROOT="${PRP_SUBJECT_ROOT:-$REPO}"
+MOD="$ROOT/cli/lib/nftban/core/nftban_report_port.sh"
+PASS=0; FAIL=0
+ok(){ PASS=$((PASS+1)); echo "  ✓ $1"; }
+no(){ FAIL=$((FAIL+1)); echo "  ✗ $1${2:+ — $2}"; }
+
+echo "=== v1.241 UX-L1: port report wording and scope ==="
+[[ -f "$MOD" ]] || { echo "  NOT_EXECUTED: $MOD missing"; echo "RESULT: NOT_EXECUTED"; exit 3; }
+
+SB="$(mktemp -d)"
+trap 'rm -rf "$SB"' EXIT
+mkdir -p "$SB/bin"
+# Stub nft: answers "list chain|set <family> nftban <name>" from $FIX/<family>.<name>. Like the
+# real nft (measured, nftables 1.0.9), it joins its arguments with spaces before parsing, so
+# "ip nftban" passed as one argument works.
+cat > "$SB/bin/nft" <<'EOF'
+#!/usr/bin/env bash
+IFS=' ' read -r -a a <<<"$*"; set -- "${a[@]}"
+[[ "$1" == list && ( "$2" == chain || "$2" == set ) && "$4" == nftban && $# -eq 5 ]] || exit 1
+f="$FIX/$3.$5"; [[ -f "$f" ]] || exit 1
+cat "$f"
+EOF
+chmod 0755 "$SB/bin/nft"
+
+# egress <fixture dir>: the OUTBOUND ENFORCEMENT section, as the port report prints it.
+egress(){
+    env -i PATH="$SB/bin:/usr/bin:/bin" FIX="$1" MOD="$MOD" NFTBAN_TABLE_IPV4="ip nftban" NFTBAN_TABLE_IPV6="ip6 nftban" bash -c '
+        # shellcheck source=/dev/null
+        source "$MOD"
+        nftban_port_render_egress_status
+    ' 2>&1 || echo "RC=$?"
+}
+mk(){ local d="$SB/$1"; mkdir -p "$d"; printf '%s' "$d"; }
+chain(){ printf 'table %s nftban {\n\tchain output {\n\t\ttype filter hook output priority filter; policy %s;\n\t\tmeta l4proto tcp tcp dport @tcp_ports_out ct state new counter accept\n\t}\n}\n' "$1" "$2"; }
+
+echo "[U3] outbound enforcement"
+d="$(mk u3-learn)"
+chain ip accept > "$d/ip.output"; chain ip6 accept > "$d/ip6.output"
+# nft prints set elements wrapped and TAB-indented.
+printf 'table ip nftban {\n\tset tcp_ports_out {\n\t\ttype inet_service\n\t\telements = { 22, 25, 53,\n\t\t\t     80, 443 }\n\t}\n}\n' > "$d/ip.tcp_ports_out"
+printf 'table ip nftban {\n\tset udp_ports_out {\n\t\ttype inet_service\n\t\telements = { 53,\n\t\t\t     123 }\n\t}\n}\n' > "$d/ip.udp_ports_out"
+o="$(egress "$d")"
+[[ "$o" == *"IPv4 Policy: accept"* && "$o" == *"IPv6 Policy: accept"* ]] && ok "U3a output chains read (policy accept, not unknown)" || no "U3a policies not read" "$o"
+[[ "$o" == *"Configured TCP Out (not enforced: policy accept): 22,25,53,80,443"* ]] && ok "U3b TCP list: no TAB, headed 'not enforced: policy accept'" || no "U3b TCP list" "$o"
+[[ "$o" == *"Configured UDP Out (not enforced: policy accept): 53,123"* ]] && ok "U3c UDP list: no TAB, headed" || no "U3c UDP list" "$o"
+[[ "$o" != *"uncomment"* && "$o" == *"To audit: nftban egress audit"* ]] && ok "U3d advice = nftban egress audit, no 'uncomment log lines'" || no "U3d advice" "$o"
+[[ "$o" != *$'\t'* ]] && ok "U3e no TAB anywhere in the section" || no "U3e TAB in output"
+
+d="$(mk u3-enf)"
+chain ip drop > "$d/ip.output"; chain ip6 drop > "$d/ip6.output"
+printf 'table ip nftban {\n\tset tcp_ports_out {\n\t\ttype inet_service\n\t\telements = { 22, 443 }\n\t}\n}\n' > "$d/ip.tcp_ports_out"
+o="$(egress "$d")"
+[[ "$o" == *"Enforced"* && "$o" == *"Configured TCP Out: 22,443"* && "$o" != *"not enforced"* ]] && ok "U3f drop policy: Enforced, list without the 'not enforced' head" || no "U3f enforced" "$o"
+
+d="$(mk u3-unread)"
+o="$(egress "$d")"
+[[ "$o" == *"UNKNOWN (output chain unreadable)"* && "$o" != *"Learning"* ]] && ok "U3g unreadable output chain: UNKNOWN, not Learning" || no "U3g unreadable" "$o"
+
+echo ""
+echo "Results: $PASS passed, $FAIL failed"
+if (( FAIL > 0 )); then echo "RESULT: FAIL"; exit 1; fi
+echo "RESULT: PASS"
+exit 0

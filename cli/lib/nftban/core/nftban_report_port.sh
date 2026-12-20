@@ -833,6 +833,10 @@ nftban_port_render_egress_status() {
     elif [[ "$ipv4_policy" == "drop" ]] || [[ "$ipv6_policy" == "drop" ]]; then
         mode="Partial"
         mode_icon="⚠️"
+    elif [[ "$ipv4_policy" == "unknown" || "$ipv6_policy" == "unknown" ]]; then
+        # An unread output chain is not "Learning" (unknown never becomes a known state).
+        mode="UNKNOWN (output chain unreadable)"
+        mode_icon="?"
     fi
 
     # Get configured outbound ports from sets
@@ -842,12 +846,12 @@ nftban_port_render_egress_status() {
     tcp_out_ports=$(timeout 5s nft list set ${NFTBAN_TABLE_IPV4} tcp_ports_out 2>/dev/null | \
         tr '\n' ' ' | \
         sed -n 's/.*elements[[:space:]]*=[[:space:]]*{[[:space:]]*\([^}]*\).*/\1/p' | \
-        tr -d ' ' || true)
+        tr -d '[:space:]' || true)
 
     udp_out_ports=$(timeout 5s nft list set ${NFTBAN_TABLE_IPV4} udp_ports_out 2>/dev/null | \
         tr '\n' ' ' | \
         sed -n 's/.*elements[[:space:]]*=[[:space:]]*{[[:space:]]*\([^}]*\).*/\1/p' | \
-        tr -d ' ' || true)
+        tr -d '[:space:]' || true)
 
     # Display status
     printf "  Mode:        %s %s\n" "$mode_icon" "$mode"
@@ -855,19 +859,24 @@ nftban_port_render_egress_status() {
     printf "  IPv6 Policy: %s\n" "$ipv6_policy"
     printf "  Rules Active: %s\n" "$rules_active"
     echo ""
-    printf "  Configured TCP Out: %s\n" "${tcp_out_ports:-none}"
-    printf "  Configured UDP Out: %s\n" "${udp_out_ports:-none}"
+    # v1.241 UX-L1 U3: with an accept policy the out sets are a list, not a policy; say so.
+    local _cfg_note=""
+    [[ "$mode" == "Learning" ]] && _cfg_note=" (not enforced: policy accept)"
+    printf "  Configured TCP Out%s: %s\n" "$_cfg_note" "${tcp_out_ports:-none}"
+    printf "  Configured UDP Out%s: %s\n" "$_cfg_note" "${udp_out_ports:-none}"
     echo ""
 
     # Phase indicator
     if [[ "$mode" == "Learning" ]]; then
         echo "  ℹ️  Phase 1: Infrastructure ready. Rules reference sets but policy=accept."
         echo "     Traffic is allowed but counters track set-matched egress."
-        echo "     To audit: uncomment log lines in output chain or run 'nftban egress audit'"
+        echo "     To audit: nftban egress audit (new outbound connections to ports outside the sets are logged, rate-limited, as NFTBAN_EGRESS_AUDIT)"
     elif [[ "$mode" == "Enforced" ]]; then
         echo "  🔒 Phase 3: Full enforcement active. Only set-matched egress allowed."
-    else
+    elif [[ "$mode" == "Partial" ]]; then
         echo "  ⚠️  Mixed state: IPv4 and IPv6 have different policies."
+    else
+        echo "  ?  The nftban output chain could not be read: no outbound verdict is given."
     fi
     echo ""
 }
