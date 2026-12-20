@@ -15,7 +15,7 @@
 # meta:depends="bash,mktemp,grep,cp"
 # meta:inventory.files="cli/lib/nftban/core/nftban_firewall_conflicts.sh"
 # meta:inventory.binaries="bash,mktemp,grep,cp"
-# meta:inventory.env_vars="NFTBAN_LIB_DIR,NFTBAN_DATA_DIR"
+# meta:inventory.env_vars="NFTBAN_LIB_DIR,NFTBAN_DATA_DIR,NFTBAN_NETAVARK_STATE_DIR"
 # meta:inventory.config_files=""
 # meta:inventory.systemd_units=""
 # meta:inventory.network=""
@@ -55,7 +55,8 @@ printf '<zone/>\n' > "$W/etc/firewalld/zones/public.xml"
 run(){
     : > "$W/calls"; rm -rf "$W/data"; mkdir -p "$W/data"
     [[ "${3:-yes}" == yes ]] && mkdir -p "$W/data/backup"
-    PANEL="$1" ACTIVE="$2" NFTBAN_LIB_DIR="$LIBDIR" NFTBAN_DATA_DIR="$W/data" bash -c '
+    # v1.241: the netavark state path comes from the sandbox (absent = no rootful Podman), never the host /run.
+    PANEL="$1" ACTIVE="$2" NFTBAN_LIB_DIR="$LIBDIR" NFTBAN_DATA_DIR="$W/data" NFTBAN_NETAVARK_STATE_DIR="$W/no-netavark" bash -c '
         set -Eeuo pipefail
         IFS=$'"'"'\n\t'"'"'
         # shellcheck source=/dev/null
