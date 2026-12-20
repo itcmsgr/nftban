@@ -8,6 +8,7 @@ package main
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -48,6 +49,23 @@ func TestEmulate_ManualSingleIPBans_Block(t *testing.T) {
 	}
 	if r, _ := emulatePacket("198.51.100.9", "", "", "forward"); r.Result.Decision != "block" || r.Result.Nftables.SetName != "blacklist_ipv4" {
 		t.Errorf("unified blacklist CIDR: got %s via %q", r.Result.Decision, r.Result.Nftables.SetName)
+	}
+}
+
+// The forward scope note names every ban kind the template scopes off internal ingress (both
+// ban sets carry iifname != @fwd_antispoof_ifaces), on a manual and on a unified match.
+func TestEmulate_ForwardScopeNote_NamesEveryBanKind(t *testing.T) {
+	withFakeSets(t, map[string]string{
+		"ip blacklist_manual_ipv4": "192.0.2.41",
+		"ip blacklist_ipv4":        "198.51.100.0/24",
+		"ip fwd_antispoof_ifaces":  `"br-app0"`,
+	})
+	for _, ip := range []string{"192.0.2.41", "198.51.100.9"} {
+		r, _ := emulatePacket(ip, "", "", "forward")
+		want := "bans (manual, CIDR, feed, GeoBan) apply to WAN ingress only; they do not apply to forwarded traffic entering from internal interfaces (br-app0)"
+		if r.Result.Decision != "block" || !strings.Contains(r.Result.ScopeNote, want) {
+			t.Errorf("%s forward: decision=%s note=%q; want block with %q", ip, r.Result.Decision, r.Result.ScopeNote, want)
+		}
 	}
 }
 

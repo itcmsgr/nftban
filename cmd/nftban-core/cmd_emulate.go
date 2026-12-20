@@ -229,7 +229,7 @@ func forwardBlacklistScopeNote(family string) string {
 	if len(ifs) > 0 {
 		list = strings.Join(ifs, ", ")
 	}
-	return "Prediction for traffic entering from a WAN/untrusted interface: CIDR, feed and GeoBan bans do not apply to forwarded traffic entering from internal interfaces (" + list + "); that traffic is governed by the forward policy (route rows)."
+	return "Prediction for traffic entering from a WAN/untrusted interface: bans (manual, CIDR, feed, GeoBan) apply to WAN ingress only; they do not apply to forwarded traffic entering from internal interfaces (" + list + "); that traffic is governed by the forward policy (route rows)."
 }
 
 // nftListSet runs nft list set and returns the output (a var: the test seam for row 1298).
