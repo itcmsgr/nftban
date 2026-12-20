@@ -948,7 +948,16 @@ EOF
                         for conflict in "${NFTBAN_FIREWALL_CONFLICTS[@]}"; do
                             case "$conflict" in
                                 *CSF*|*LFD*)
-                                    declare -f nftban_remove_csf >/dev/null 2>&1 && nftban_remove_csf 2>/dev/null || true
+                                    # v1.241 row 1248 (owner 2026-12-20): never on a control-panel
+                                    # host (or when the panel cannot be read): CSF goes only through
+                                    # the reversible, panel-aware `nftban firewall takeover`.
+                                    local _drift_panel="unknown"
+                                    declare -f nftban_detect_panel >/dev/null 2>&1 && _drift_panel="$(nftban_detect_panel 2>/dev/null)"
+                                    if [[ "$_drift_panel" == none ]]; then
+                                        declare -f nftban_remove_csf >/dev/null 2>&1 && nftban_remove_csf 2>/dev/null || true
+                                    else
+                                        log "WARN" "CSF not auto-disabled (control panel: ${_drift_panel:-unknown}). Run: nftban firewall takeover --panel-auto-takeover"
+                                    fi
                                     ;;
                                 *UFW*)
                                     declare -f nftban_remove_ufw >/dev/null 2>&1 && nftban_remove_ufw 2>/dev/null || true
