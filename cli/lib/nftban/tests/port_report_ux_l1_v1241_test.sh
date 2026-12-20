@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-20"
-# meta:description="v1.241 UX-L1 (ux_reconciliation_v1241.md). Drives the REAL core/nftban_report_port.sh (its own IFS=$'\\n\\t' plane) against a stub nft that joins its arguments like the real nft (documentation data only). U3: the configured out-port list has no TAB, is headed 'not enforced: policy accept' in learning mode, the advice names 'nftban egress audit' and no longer says to uncomment log lines, and an unreadable output chain is UNKNOWN, not Learning. U7: an EXPOSED row says 'local view; external reachability not tested', never 'Publicly reachable' / 'Effective Reachability'. U15: a row with no listener shows the registered name in parentheses (PROCESS '-' stays the authority). Set PRP_SUBJECT_ROOT to an older tree: the U3, U7 and U15a arms FAIL there."
+# meta:description="v1.241 UX-L1 (ux_reconciliation_v1241.md). Drives the REAL core/nftban_report_port.sh (its own IFS=$'\\n\\t' plane) against a stub nft that joins its arguments like the real nft (documentation data only). U3: the configured out-port list has no TAB, is headed 'not enforced: policy accept' in learning mode, the advice names 'nftban egress audit' and no longer says to uncomment log lines, and an unreadable output chain is UNKNOWN, not Learning. U7: an EXPOSED row says 'local view; external reachability not tested', never 'Publicly reachable' / 'Effective Reachability'. U15: a row with no listener shows the registered name in parentheses (PROCESS '-' stays the authority). U5: sections are numbered in the order shown (1,2,3 by default; outbound alone = 1) and counts say port/protocol entries, not rules. Set PRP_SUBJECT_ROOT to an older tree: the U3, U7, U15a and U5a-c arms FAIL there."
 # meta:inventory.files="cli/lib/nftban/core/nftban_report_port.sh"
 # meta:inventory.binaries="bash,mktemp"
 # meta:inventory.env_vars="PRP_SUBJECT_ROOT"
@@ -101,7 +101,7 @@ printf 'table ip nftban {\n\tchain input {\n\t\ttype filter hook input priority 
 printf '{"nftables":[{"metainfo":{"json_schema_version":1}},{"chain":{"family":"ip","table":"nftban","name":"forward","handle":3,"type":"filter","hook":"forward","prio":0,"policy":"drop"}}]}\n' > "$RS/json"
 # table <fixture dir> <listener setup>: the full table view with the given listeners.
 table(){
-    env -i PATH="$SB/bin:/usr/bin:/bin" FIX="$1" MOD="$MOD" SETUP="$2" NFTBAN_TABLE_IPV4="ip nftban" NFTBAN_TABLE_IPV6="ip6 nftban" bash -c '
+    env -i PATH="$SB/bin:/usr/bin:/bin" FIX="$1" MOD="$MOD" SETUP="$2" NFTBAN_CONFIG_DIR="$SB/etc" NFTBAN_TABLE_IPV4="ip nftban" NFTBAN_TABLE_IPV6="ip6 nftban" bash -c '
         # shellcheck source=/dev/null
         source "$MOD"
         nftban_port_gather_nft_rules
@@ -127,6 +127,21 @@ t="$(table "$RS" "$LISTEN22")"
 row="$(grep -E '^22 ' <<<"$t" || true)"
 IFS=' ' read -r -a f <<<"$row" || true
 [[ "${f[2]:-}" != \(* && "${f[3]:-}" == sshd ]] && ok "U15c with a listener: plain service name, PROCESS sshd" || no "U15c listener row" "$row"
+
+echo "[U5] section numbers follow what is shown; entries, not rules"
+t="$(table "$RS" ":")"
+s="$(grep -oE 'SECTION [0-9]+: [A-Z -]+' <<<"$t" | sed 's/ *$//' | tr '\n' ';' || true)"
+[[ "$s" == "SECTION 1: SERVICE EXPOSURE;SECTION 2: OUTBOUND FIREWALL POLICY;SECTION 3: PER-IP ACCESS RULES;" ]] \
+    && ok "U5a default view numbered 1,2,3 (no gap for the hidden inbound section)" || no "U5a numbering" "$s"
+[[ "$t" == *"1 port/protocol entries are allowed by NFTBan with no running service"* && "$t" != *"firewall rule(s) allow ports"* ]] \
+    && ok "U5b UNUSED note counts port/protocol entries, not rules" || no "U5b note" "$(grep -E 'NOTE' <<<"$t" || true)"
+t="$(table "$RS" "NFTBAN_PORT_SECTION=outbound")"
+[[ "$t" == *"SECTION 1: OUTBOUND FIREWALL POLICY"* && "$t" == *"Total outbound port/protocol entries allowed: 0"* ]] \
+    && ok "U5c outbound-only view: SECTION 1, total counts entries" || no "U5c outbound view" "$(grep -E 'SECTION|Total' <<<"$t" || true)"
+box="$(grep -E '^│  SECTION' <<<"$t" || true)"
+top="$(grep -m1 -E '^┌' <<<"$t" || true)"
+w="$(LC_ALL=C.UTF-8 bash -c 'printf "%s/%s" "${#1}" "${#2}"' _ "$box" "$top")"
+[[ "${w%/*}" == "${w#*/}" && -n "$box" ]] && ok "U5d header box line as wide as its border ($w chars)" || no "U5d box width $w" "$box"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

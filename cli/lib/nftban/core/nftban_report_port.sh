@@ -1059,6 +1059,7 @@ nftban_port_render_json() {
 
 # Global config for section filtering
 NFTBAN_PORT_SECTION="${NFTBAN_PORT_SECTION:-all}"  # all, exposure, outbound
+NFTBAN_PORT_SECTION_NO=0  # v1.241 U5: running section number, reset by nftban_port_render_table
 
 nftban_port_render_section_exposure() {
     # Section 1: SERVICE EXPOSURE (v1.50.1)
@@ -1068,7 +1069,8 @@ nftban_port_render_section_exposure() {
 
     echo ""
     echo "┌──────────────────────────────────────────────────────────────────────────────────┐"
-    echo "│  SECTION 1: SERVICE EXPOSURE (local view)                                        │"
+    NFTBAN_PORT_SECTION_NO=$((${NFTBAN_PORT_SECTION_NO:-0} + 1))
+    printf '│  %-80s│\n' "SECTION ${NFTBAN_PORT_SECTION_NO}: SERVICE EXPOSURE (local view)"
     echo "│  Kernel rules (nft) + listening sockets (ss); external reachability not tested   │"
     echo "└──────────────────────────────────────────────────────────────────────────────────┘"
     echo ""
@@ -1193,7 +1195,7 @@ nftban_port_render_section_exposure() {
         echo ""
     fi
     if [[ $count_unused -gt 0 ]]; then
-        echo -e "  ${C_YELLOW:-}NOTE:${C_RESET:-} $count_unused firewall rule(s) allow ports with no running service."
+        echo -e "  ${C_YELLOW:-}NOTE:${C_RESET:-} $count_unused port/protocol entries are allowed by NFTBan with no running service."
         echo ""
     fi
 }
@@ -1204,7 +1206,8 @@ nftban_port_render_section_inbound() {
 
     echo ""
     echo "┌──────────────────────────────────────────────────────────────────────────────────┐"
-    echo "│  SECTION 2: INBOUND FIREWALL POLICY                                              │"
+    NFTBAN_PORT_SECTION_NO=$((${NFTBAN_PORT_SECTION_NO:-0} + 1))
+    printf '│  %-80s│\n' "SECTION ${NFTBAN_PORT_SECTION_NO}: INBOUND FIREWALL POLICY"
     echo "│  What ports are allowed for incoming connections (regardless of listeners)       │"
     echo "└──────────────────────────────────────────────────────────────────────────────────┘"
     echo ""
@@ -1321,7 +1324,7 @@ nftban_port_render_section_inbound() {
         echo "  (No inbound ports allowed in firewall)"
     fi
     echo ""
-    echo "Total inbound allowed: $count"
+    echo "Total inbound port/protocol entries allowed: $count"
     echo ""
 }
 
@@ -1331,7 +1334,8 @@ nftban_port_render_section_outbound() {
 
     echo ""
     echo "┌──────────────────────────────────────────────────────────────────────────────────┐"
-    echo "│  SECTION 3: OUTBOUND FIREWALL POLICY                                             │"
+    NFTBAN_PORT_SECTION_NO=$((${NFTBAN_PORT_SECTION_NO:-0} + 1))
+    printf '│  %-80s│\n' "SECTION ${NFTBAN_PORT_SECTION_NO}: OUTBOUND FIREWALL POLICY"
     echo "│  What ports are allowed for outgoing connections (egress dependencies)           │"
     echo "└──────────────────────────────────────────────────────────────────────────────────┘"
     echo ""
@@ -1424,7 +1428,7 @@ nftban_port_render_section_outbound() {
         echo "  (No outbound ports explicitly allowed - default policy applies)"
     fi
     echo ""
-    echo "Total outbound allowed: $count"
+    echo "Total outbound port/protocol entries allowed: $count"
     echo ""
 }
 
@@ -1436,7 +1440,8 @@ nftban_port_render_section_per_ip_access() {
 
     echo ""
     echo "┌──────────────────────────────────────────────────────────────────────────────────┐"
-    echo "│  SECTION 4: PER-IP ACCESS RULES                                                  │"
+    NFTBAN_PORT_SECTION_NO=$((${NFTBAN_PORT_SECTION_NO:-0} + 1))
+    printf '│  %-80s│\n' "SECTION ${NFTBAN_PORT_SECTION_NO}: PER-IP ACCESS RULES"
     echo "│  Per-IP port access grants (nftban port allow)                                   │"
     echo "└──────────────────────────────────────────────────────────────────────────────────┘"
     echo ""
@@ -1505,7 +1510,9 @@ nftban_port_render_table() {
         printf "║  Port Status                    %-12s                                      ║\n" "$short_ts"
         echo "╚══════════════════════════════════════════════════════════════════════════════════╝"
 
-        # Render requested sections
+        # Render requested sections. v1.241 UX-L1 U5: sections are numbered in the order they
+        # are shown (the inbound section is not shown by default; outbound alone is SECTION 1).
+        NFTBAN_PORT_SECTION_NO=0
         case "$section" in
             listening|inbound|exposure)
                 nftban_port_render_section_exposure
