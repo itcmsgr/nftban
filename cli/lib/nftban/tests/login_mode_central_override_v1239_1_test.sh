@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-04"
-# meta:description="BUG-LOGIN-MODE-CLI-READERS-IGNORE-CENTRAL-OVERRIDE (v1.239.0 RC §3d(d), EL9+EL10): `nftban config set login LOGIN_MODE=suricata` writes LOGIN_MODE into /etc/nftban/nftban.conf.local, which nftband's LoginMon applies (internal/loginmon/module.go loadConfig, central override last), while `nftban modes` (cmd_modes.sh _modes_read_config conf.d/login/main.conf) and `nftban login status` (core/nftban_login.sh nftban_login_load_config, sources main.conf + main.conf.local) kept showing the old mode. Part 1 replays the shared fixture table internal/loginmon/testdata/login_mode_precedence.tsv (the daemon side runs it in login_mode_precedence_v1239_1_test.go) through lib/module_authority.sh nftban_login_mode_resolve and through core/nftban_config_schema.sh nftban_get_effective_mode login. Part 2 drives the REAL dispatcher cli/sbin/nftban (its own set -Eeuo pipefail + IFS) on a sandbox config tree: config set login LOGIN_MODE=hybrid -> `modes --json` login.config == hybrid and `login status` 'Configured Mode: hybrid' (v1.239.2: the active mode is nftband's answer, Unavailable without a daemon), plus the restart hint; config set LOGIN_MODE=suricata -> modes --json login.config == suricata. Non-vacuity: LMC_SUBJECT_ROOT=<origin/main tree> must FAIL part 2 (the resolver is absent there, part 1 reports NOT_EXECUTED rows). Sandbox only (temp NFTBAN_CONFIG_DIR); the host /etc/nftban is never read or written; no daemon, no traffic, no firewall change."
+# meta:description="BUG-LOGIN-MODE-CLI-READERS-IGNORE-CENTRAL-OVERRIDE (v1.239.0 RC §3d(d), EL9+EL10): `nftban config set login LOGIN_MODE=suricata` writes LOGIN_MODE into /etc/nftban/nftban.conf.local, which nftband's LoginMon applies (internal/loginmon/module.go loadConfig, central override last), while `nftban modes` (cmd_modes.sh _modes_read_config conf.d/login/main.conf) and `nftban login status` (core/nftban_login.sh nftban_login_load_config, sources main.conf + main.conf.local) kept showing the old mode. Part 1 replays the shared fixture table internal/loginmon/testdata/login_mode_precedence.tsv (the daemon side runs it in login_mode_precedence_v1239_1_test.go) through lib/module_authority.sh nftban_login_mode_resolve and through core/nftban_config_schema.sh nftban_get_effective_mode login. Part 2 drives the REAL dispatcher cli/sbin/nftban (its own set -Eeuo pipefail + IFS) on a sandbox config tree. v1.241 row 1127 (owner 2026-12-20, LOGIN_MODE deprecated): config set login LOGIN_MODE=hybrid still writes nftban.conf.local rc 0 and the shared reader resolves hybrid (its remaining consumer: legacy `nftban login run`), while `modes --json` login is [deprecated, none, input_sources null], the modes table Login row says no mode / Sources UNKNOWN and `login status` shows no Configured/Active Mode line (UNKNOWN sources without a daemon); config set LOGIN_MODE=suricata -> shared reader suricata. Non-vacuity: LMC_SUBJECT_ROOT=<origin/main tree> must FAIL part 2 (the resolver is absent there, part 1 reports NOT_EXECUTED rows). Sandbox only (temp NFTBAN_CONFIG_DIR); the host /etc/nftban is never read or written; no daemon, no traffic, no firewall change."
 # meta:input="cli/sbin/nftban, cli/lib/nftban (repo, read-only); internal/loginmon/testdata/login_mode_precedence.tsv; temp dirs"
 # meta:output="Pass/fail assertions; exit 0 on all-pass, 1 on any failure, 2 NOT_EXECUTED"
 # meta:depends="bash,mktemp,grep,jq,timeout"
@@ -93,28 +93,34 @@ nft_cli(){
         NFTBAN_DATA_DIR="$SB/data" NFTBAN_CACHE_DIR="$SB/cache" NFTBAN_RUN_DIR="$SB/run" NFTBAN_NO_BANNER=1 \
         PATH="$W/bin:$PATH" timeout 120 bash "$REPO/cli/sbin/nftban" "$@" 2>&1
 }
+# v1.241 row 1127 (owner 2026-12-20, LOGIN_MODE deprecated): `modes` and `login status` show no
+# configured or active mode (nftband's input sources instead; UNKNOWN without a daemon). The
+# shared reader still resolves the central override, for its remaining consumer, the legacy
+# `nftban login run` (core/nftban_login.sh nftban_login_load_config).
+resolve(){ env -u LOGIN_MODE NFTBAN_CONFIG_DIR="$SB/etc" bash -c "source '$LIB/lib/module_authority.sh' >/dev/null 2>&1; nftban_login_mode_resolve" 2>&1 | cut -f1; }
 pre=$(nft_cli modes --json); pre_cfg=$(sed -n '/^{/,$p' <<<"$pre" | jq -r '.modules.login.config' 2>/dev/null)
-[[ "$pre_cfg" == auto ]] && ok "before: modes --json login.config auto (shipped main.conf)" || no "before: modes --json login.config" "got '$pre_cfg'"
+[[ "$pre_cfg" == deprecated ]] && ok "before: modes --json login.config 'deprecated' (no configured mode shown)" || no "before: modes --json login.config" "got '$pre_cfg'"
 
 out=$(nft_cli config set login LOGIN_MODE=hybrid); rc=$?
 grep -q 'LOGIN_MODE="hybrid"' "$SB/etc/nftban.conf.local" 2>/dev/null && [[ $rc -eq 0 ]] \
-    && ok "config set login LOGIN_MODE=hybrid rc 0 -> nftban.conf.local" || no "config set rc=$rc" "$out"
+    && ok "config set login LOGIN_MODE=hybrid rc 0 -> nftban.conf.local (old automation keeps working)" || no "config set rc=$rc" "$out"
 grep -q 'systemctl restart nftband' <<<"$out" && ok "config set says nftband must restart to apply" \
     || no "config set: no restart hint" "$(tail -2 <<<"$out" | tr '\n' '|')"
-j=$(nft_cli modes --json); cfg=$(sed -n '/^{/,$p' <<<"$j" | jq -r '.modules.login.config' 2>/dev/null)
-[[ "$cfg" == hybrid ]] && ok "modes --json login.config hybrid" || no "modes --json login.config" "got '$cfg'"
-# v1.239.2: Effective / Active Mode is nftband's own answer; no daemon in this sandbox → Unavailable.
-t=$(nft_cli modes); grep -qE '^Login +hybrid +Unavailable' <<<"$t" && ok "modes table: Login config hybrid, effective Unavailable (no nftband)" \
+[[ "$(resolve)" == hybrid ]] && ok "shared reader (legacy login run) resolves the central override: hybrid" || no "shared reader" "got '$(resolve)'"
+j=$(nft_cli modes --json); lj=$(sed -n '/^{/,$p' <<<"$j" | jq -c '.modules.login | [.config, .effective, .input_sources]' 2>/dev/null)
+[[ "$lj" == '["deprecated","none",null]' ]] && ok "modes --json login: deprecated, none, input_sources null (no nftband)" || no "modes --json login" "got '$lj'"
+t=$(nft_cli modes); grep -qE '^Login +- +no mode +Sources: UNKNOWN \(nftband did not answer\)' <<<"$t" && ok "modes table: Login - no mode, Sources UNKNOWN (no nftband)" \
     || no "modes table" "$(grep -m1 '^Login' <<<"$t")"
-ls=$(nft_cli login status); grep -q '^Configured Mode: hybrid$' <<<"$ls" && ok "login status: Configured Mode: hybrid" \
-    || no "login status Configured Mode" "$(grep -m1 'Mode:' <<<"$ls")"
-grep -q '^Active Mode: Unavailable' <<<"$ls" && ok "login status: Active Mode: Unavailable (no nftband)" \
-    || no "login status Active Mode" "$(grep -m1 'Active Mode' <<<"$ls")"
+ls=$(nft_cli login status)
+if grep -qE '^(Configured|Active) Mode' <<<"$ls" || ! grep -q '^  UNKNOWN (nftband did not answer)$' <<<"$ls"; then
+    no "login status: a mode line is shown or the sources are not UNKNOWN" "$(grep -m2 -E 'Mode:|UNKNOWN' <<<"$ls" | tr '\n' '|')"
+else
+    ok "login status: no Configured/Active Mode line; input sources UNKNOWN (no nftband)"
+fi
 
 out=$(nft_cli config set login LOGIN_MODE=suricata); rc=$?
-j=$(nft_cli modes --json); cfg=$(sed -n '/^{/,$p' <<<"$j" | jq -r '.modules.login.config' 2>/dev/null)
-[[ $rc -eq 0 && "$cfg" == suricata ]] && ok "config set suricata -> modes --json login.config suricata (the RC §3d(d) command)" \
-    || no "config set suricata -> modes --json" "rc=$rc got '$cfg'"
+[[ $rc -eq 0 && "$(resolve)" == suricata ]] && ok "config set suricata rc 0 -> shared reader suricata (the RC §3d(d) command)" \
+    || no "config set suricata" "rc=$rc got '$(resolve)'"
 
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"

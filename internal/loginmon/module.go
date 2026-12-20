@@ -771,8 +771,9 @@ func (m *Module) Status() module.Status {
 
 // loginmonConfigFiles is the ordered list of files LoginMon parses; the last definition of a key
 // wins. v1.239.1 §3d(d): the shell reader of LOGIN_MODE (cli/lib/nftban/lib/module_authority.sh
-// nftban_login_mode_resolve, used by `nftban modes`, `nftban login status` and the config schema)
-// reads the SAME list in the SAME order; TestLoginModePrecedence_SharedFixtures and
+// nftban_login_mode_resolve; since v1.241 row 1127, LOGIN_MODE deprecated, used only by the legacy
+// `nftban login run` and the config validate key scope, no longer by `nftban modes` or
+// `nftban login status`) reads the SAME list in the SAME order; TestLoginModePrecedence_SharedFixtures and
 // tests/login_mode_central_override_v1239_1_test.sh replay one fixture table through both.
 func loginmonConfigFiles(loginConfigDir, centralConfigDir string) []string {
 	return []string{
