@@ -3644,7 +3644,7 @@ _metadata:
   # T1-4 in cli/lib/nftban/tests/cli_no_gui_doc_drift_v144_test.sh, which measures the
   # registry instead of pinning a literal. Bump this whenever a command key is added
   # or removed; the guard fails if it drifts.
-  total_commands: 74  # v1.238: +3 (enable, disable, restart registered)
+  total_commands: 75  # v1.241: +1 (forensic); v1.238: +3 (enable, disable, restart registered)
   commands_with_json: 46
   commands_without_json: 10  # v1.144.0 PR-A: -1 (gui retired)
   commands_with_full_options: 27
