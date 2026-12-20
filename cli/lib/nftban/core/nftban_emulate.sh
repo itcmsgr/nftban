@@ -745,6 +745,11 @@ nftban_emulate_format_text() {
         result_icon="❌"
         result_text="BLOCKED"
         result_color="$RED"
+    elif [[ "$decision" == "not_simulated" ]]; then
+        # v1.241: the Go engine reports a case it cannot model; never shown as allowed.
+        result_icon="⚠"
+        result_text="NOT SIMULATED"
+        result_color="$YELLOW"
     else
         result_icon="✅"
         result_text="ALLOWED"

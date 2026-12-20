@@ -304,7 +304,6 @@ product	cli/lib/nftban/core/nftban_ddos_suricata.sh	71d18f50877b7b46	1	grep-q	E	
 product	cli/lib/nftban/core/nftban_ddos_suricata.sh	828339df8651bc72	1	grep-q	E	suricata	UNVERIFIED	fn=_nftban_ddos_suricata_calculate_score; needs a producer-size probe on a representative host
 product	cli/lib/nftban/core/nftban_ddos_suricata.sh	98c29940d18e85bd	1	grep-q	E	suricata	UNVERIFIED	fn=_nftban_ddos_suricata_calculate_score; needs a producer-size probe on a representative host
 product	cli/lib/nftban/core/nftban_ddos_suricata.sh	9b201d02c882cd13	1	head	B	suricata	UNVERIFIED	-
-product	cli/lib/nftban/core/nftban_emulate.sh	4fafaf30863f9b01	1	grep-q	E	n/a	UNVERIFIED	fn=_hex_to_bin; needs a producer-size probe on a representative host
 product	cli/lib/nftban/core/nftban_emulate.sh	892f6b748064278a	1	grep-q	E	n/a	UNVERIFIED	fn=_hex_to_bin; needs a producer-size probe on a representative host
 product	cli/lib/nftban/core/nftban_emulate.sh	c67a148f2330fd83	1	head	E	n/a	UNVERIFIED	fn=_hex_to_bin; needs a producer-size probe on a representative host
 product	cli/lib/nftban/core/nftban_emulate.sh	f48d2a0c6948d511	1	head	E	n/a	UNVERIFIED	fn=_hex_to_bin; needs a producer-size probe on a representative host

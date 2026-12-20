@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"net"
 	"os/exec"
+	"strconv"
 	"strings"
 
 	"github.com/itcmsgr/nftban/internal/nftbanconf"
@@ -176,25 +177,198 @@ func emulatePacket(ipStr, proto, port, direction string) (*EmulateResult, error)
 		return result, nil
 	}
 
-	// 2. Check blacklist
-	blacklistSet := "blacklist_ipv4"
+	// 2. Check the ban sets, in the input chain's order: manual bans (hash set), then the
+	// unified blacklist (feeds, GeoBan, CIDR).
+	fam := "ipv4"
 	if family == "ip6" {
-		blacklistSet = "blacklist_ipv6"
+		fam = "ipv6"
+	}
+	for _, b := range []struct{ set, source, what string }{
+		{"blacklist_manual_" + fam, "manual_blacklist", "the manual blacklist (CLI/auto-detect bans)"},
+		{"blacklist_" + fam, "unified_blacklist", "the unified blacklist"},
+	} {
+		if match, matchedCIDR := checkIPInSet(family, "nftban", b.set, ipStr); match {
+			result.Result.Decision = "block"
+			result.Result.Reason.Module = "blacklist"
+			result.Result.Reason.Source = b.source
+			result.Result.Reason.ListType = b.set
+			result.Result.Reason.MatchingCIDR = matchedCIDR
+			result.Result.Nftables.SetName = b.set
+			result.Result.Explanation = fmt.Sprintf("The address %s is part of %s, which is in %s.", ipStr, matchedCIDR, b.what)
+			return result, nil
+		}
 	}
 
-	if match, matchedCIDR := checkIPInSet(family, "nftban", blacklistSet, ipStr); match {
-		result.Result.Decision = "block"
-		result.Result.Reason.Module = "blacklist"
-		result.Result.Reason.Source = "unified_blacklist"
-		result.Result.Reason.ListType = blacklistSet
-		result.Result.Reason.MatchingCIDR = matchedCIDR
-		result.Result.Nftables.SetName = blacklistSet
-		result.Result.Explanation = fmt.Sprintf("The address %s is part of %s, which is in the unified blacklist.", ipStr, matchedCIDR)
+	// 3. No protocol/port: membership check only (unchanged).
+	if proto == "" || port == "" {
 		return result, nil
 	}
 
-	// 3. Default: allow
+	// v1.241 BUG-EMULATE-GO-ENGINE-ALLOWS-CLOSED-PORT-DEFAULT-POLICY: a new inbound connection
+	// is decided by the rendered input chain, whose policy is DROP. A port check that cannot
+	// be modelled is reported NOT SIMULATED, never allow.
+	emulatePortDecision(result, family, fam, ipStr, proto, port, chain)
 	return result, nil
+}
+
+// notSimulated marks a result the engine cannot predict.
+func notSimulated(r *EmulateResult, why string) {
+	r.Result.Decision = "not_simulated"
+	r.Result.Reason.Module = "not_simulated"
+	r.Result.Reason.Source = "unsupported"
+	r.Result.Reason.ListType = "none"
+	r.Result.Explanation = "NOT SIMULATED: " + why
+}
+
+// emulatePortDecision applies the service-port part of the rendered input chain
+// (install/nftables/nftables.conf.tpl, input chain, per family) to a NEW connection:
+//
+//	campaign prefix drop (tcp 80/443) -> per-IP port access accept (port_allow_<proto>_<fam>)
+//	-> tcp: SYN to a port outside tcp_ports_in dropped ("SYN rate exceeded" rule), else accept
+//	-> udp: udp_ports_in accept -> policy drop.
+//
+// Rate and concurrency limits depend on live traffic and are not simulated.
+func emulatePortDecision(r *EmulateResult, family, fam, ipStr, proto, port, chain string) {
+	if chain != "input" {
+		notSimulated(r, fmt.Sprintf("port checks are modelled for inbound traffic only (direction %s)", chain))
+		return
+	}
+	if proto != "tcp" && proto != "udp" {
+		notSimulated(r, fmt.Sprintf("protocol %s with a port is not modelled (tcp and udp only)", proto))
+		return
+	}
+	pn, err := strconv.Atoi(port)
+	if err != nil || pn < 1 || pn > 65535 {
+		notSimulated(r, fmt.Sprintf("port %q is not a number in 1-65535", port))
+		return
+	}
+	if proto == "tcp" && (pn == 80 || pn == 443) {
+		if match, cidr := checkIPInSet(family, "nftban", "campaign_prefix_"+fam, ipStr); match {
+			r.Result.Decision = "block"
+			r.Result.Reason = EmulateReason{Module: "botscan", Source: "campaign_prefix", ListType: "campaign_prefix_" + fam, MatchingCIDR: cidr}
+			r.Result.Nftables.SetName = "campaign_prefix_" + fam
+			r.Result.Explanation = fmt.Sprintf("The address %s is part of %s, an HTTP campaign prefix (BotScan); tcp 80/443 from it is dropped.", ipStr, cidr)
+			return
+		}
+	}
+	paSet := "port_allow_" + proto + "_" + fam
+	out, err := emulateListSet(family, "nftban", paSet)
+	if err != nil {
+		notSimulated(r, fmt.Sprintf("the per-IP port access set %s could not be read", paSet))
+		return
+	}
+	switch m, ok := matchAddrPort(parseSetElements(out), ipStr, pn); {
+	case !ok:
+		notSimulated(r, fmt.Sprintf("the per-IP port access set %s holds an element the engine cannot model", paSet))
+		return
+	case m != "":
+		r.Result.Decision = "allow"
+		r.Result.Reason = EmulateReason{Module: "port_filter", Source: "per_ip_port_access", ListType: paSet, MatchingCIDR: m}
+		r.Result.Nftables.SetName = paSet
+		r.Result.Explanation = fmt.Sprintf("%s has per-IP access to %s/%d (%s).", ipStr, proto, pn, paSet)
+		return
+	}
+	svc := proto + "_ports_in"
+	out, err = emulateListSet(family, "nftban", svc)
+	if err != nil {
+		notSimulated(r, fmt.Sprintf("the service port set %s could not be read", svc))
+		return
+	}
+	in, ok := portInSet(parseSetElements(out), pn)
+	if !ok {
+		notSimulated(r, fmt.Sprintf("the service port set %s holds an element the engine cannot model", svc))
+		return
+	}
+	r.Result.Nftables.SetName = svc
+	if in {
+		r.Result.Decision = "allow"
+		r.Result.Reason = EmulateReason{Module: "port_filter", Source: "in_allowed_ports", ListType: svc}
+		r.Result.Explanation = fmt.Sprintf("Port %d/%s is in the allowed inbound ports set (%s). Rate and concurrency limits are not simulated.", pn, proto, svc)
+		return
+	}
+	r.Result.Decision = "block"
+	r.Result.Reason = EmulateReason{Module: "port_filter", Source: "not_in_allowed_ports", ListType: svc}
+	r.Result.Explanation = fmt.Sprintf("Port %d/%s is not in the allowed inbound ports set (%s). Chain policy is drop.", pn, proto, svc)
+}
+
+// portInSet reports whether port is an element (or inside a range a-b) of an inet_service
+// set. ok=false when an element is neither.
+func portInSet(elems []string, port int) (in, ok bool) {
+	for _, e := range elems {
+		e = cleanElement(e)
+		if e == "" {
+			continue
+		}
+		lo, hi, good := portRange(e)
+		if !good {
+			return false, false
+		}
+		if port >= lo && port <= hi {
+			in = true
+		}
+	}
+	return in, true
+}
+
+func portRange(e string) (int, int, bool) {
+	a, b, isRange := strings.Cut(e, "-")
+	lo, err := strconv.Atoi(a)
+	if err != nil {
+		return 0, 0, false
+	}
+	if !isRange {
+		return lo, lo, true
+	}
+	hi, err := strconv.Atoi(b)
+	if err != nil || hi < lo {
+		return 0, 0, false
+	}
+	return lo, hi, true
+}
+
+// matchAddrPort finds ip . port in an "addr . inet_service" set. ok=false when an element
+// cannot be modelled.
+func matchAddrPort(elems []string, ipStr string, port int) (match string, ok bool) {
+	q := net.ParseIP(ipStr)
+	for _, raw := range elems {
+		raw = strings.TrimSpace(raw)
+		if i := strings.Index(raw, " timeout"); i != -1 {
+			raw = raw[:i]
+		}
+		if i := strings.Index(raw, " expires"); i != -1 {
+			raw = raw[:i]
+		}
+		if raw == "" {
+			continue
+		}
+		a, p, found := strings.Cut(raw, " . ")
+		if !found {
+			return "", false
+		}
+		lo, hi, good := portRange(strings.TrimSpace(p))
+		if !good {
+			return "", false
+		}
+		a = strings.TrimSpace(a)
+		var hit bool
+		if strings.Contains(a, "/") {
+			_, n, err := net.ParseCIDR(a)
+			if err != nil {
+				return "", false
+			}
+			hit = n.Contains(q)
+		} else {
+			ip := net.ParseIP(a)
+			if ip == nil {
+				return "", false
+			}
+			hit = ip.Equal(q)
+		}
+		if hit && port >= lo && port <= hi && match == "" {
+			match = raw
+		}
+	}
+	return match, true
 }
 
 // nftListSet runs nft list set and returns the output
@@ -208,11 +382,14 @@ func nftListSet(family, table, setName string) (string, error) {
 	return string(output), nil
 }
 
+// emulateListSet is the set reader the engine uses (nftListSet; a test fake in unit tests).
+var emulateListSet = nftListSet
+
 // checkIPInSet checks if an IP is in a specific nft set
 // Returns (match bool, matching_cidr string)
 func checkIPInSet(family, table, setName, ipStr string) (bool, string) {
 	// Query nftables set (READ operation via nft CLI)
-	output, err := nftListSet(family, table, setName)
+	output, err := emulateListSet(family, table, setName)
 	if err != nil {
 		// Set doesn't exist or error querying
 		return false, ""

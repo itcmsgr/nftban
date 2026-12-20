@@ -187,6 +187,7 @@ nftban_cmd_emulate() {
     local decision
     decision=$(echo "$result" | grep -o '"decision": *"[^"]*"' | cut -d'"' -f4)
     [[ "$decision" == "block" ]] && return 2
+    [[ "$decision" == "not_simulated" ]] && return 3
     return 0
 }
 
@@ -268,6 +269,8 @@ EXIT CODES:
     0    Packet would be ALLOWED
     1    Error (invalid input, etc.)
     2    Packet would be BLOCKED
+    3    NOT SIMULATED: the engine cannot predict this case (for example a
+         port check outside inbound tcp/udp); the reason is printed
 
 EVALUATION ORDER:
     1. Whitelist check (if match → ALLOW)
