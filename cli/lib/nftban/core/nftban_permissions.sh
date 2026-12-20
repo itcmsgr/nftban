@@ -669,9 +669,19 @@ nftban_permissions_check() {
         # Normalize expected mode (strip leading 0)
         local exp_mode_norm="${exp_mode#0}"
 
+        # v1.241 UX-L1 U17: expect what enforce sets. When the spec owner is an optional-module
+        # account that does not exist (e.g. suricata on a host without Suricata), enforce
+        # (perms_enforce_from_fhs_spec) falls back to root; checking against the absent account
+        # reported a "wrong ownership" that enforce can never change.
+        local _eff_owner="$exp_owner"
+        if [[ "$exp_owner" != "root" ]] && ! id -u "$exp_owner" >/dev/null 2>&1; then
+            _eff_owner="root"
+            perms_say "INFO: $path: owner account '$exp_owner' does not exist (module dormant); expecting root:$exp_group"
+        fi
+
         # Check ownership
-        if [[ "$act_owner" != "$exp_owner" || "$act_group" != "$exp_group" ]]; then
-            perms_warn "$path has wrong ownership: $act_owner:$act_group (expected: $exp_owner:$exp_group)"
+        if [[ "$act_owner" != "$_eff_owner" || "$act_group" != "$exp_group" ]]; then
+            perms_warn "$path has wrong ownership: $act_owner:$act_group (expected: $_eff_owner:$exp_group)"
             # v1.19.20 FIX
             ((issues++)) || true
         fi
