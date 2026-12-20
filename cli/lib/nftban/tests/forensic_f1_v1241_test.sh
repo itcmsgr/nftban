@@ -188,7 +188,10 @@ mk_base() { # <name> -> sandbox path in $SB
     printf '[%s] [INFO] Login monitor initialized successfully\n' "$(lt $((S - 4 * 86400)))" > "$SB/log/login-monitor.log"
     printf '[%s] [INFO] Starting journal monitor for ssh\n' "$(lt $((S + 7200)))" >> "$SB/log/login-monitor.log"
     printf '{}\n' > "$SB/lib/state/permanent_bans.json"
-    chmod -R a+rX "$SB"
+    # Explicit paths (no recursive chmod): the fixture dirs created above and their files.
+    # nojq holds only symlinks to system binaries; chmod follows symlinks, so they are skipped.
+    local _p; for _p in "$SB" "$SB"/* "$SB"/{etc,lib,log}/* "$SB"/{etc,lib,log}/*/* "$SB"/{j,st,bin}/*; do
+        [[ -e "$_p" && ! -L "$_p" ]] && chmod a+rX "$_p"; done
 }
 
 # run <outfile-base> [args...]: JSON run (stdout), stderr and rc kept
