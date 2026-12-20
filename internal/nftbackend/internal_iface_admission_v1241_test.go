@@ -71,12 +71,14 @@ func TestInternalIfaceSyncFilter_SameDecisionAsBan(t *testing.T) {
 		f      func(string) (bool, string, bool)
 		reject bool
 	}{
-		{"192.0.2.67", f4, true},        // container address (internal bridge)
-		{"192.0.2.64/27", f4, true},     // CIDR inside the bridge subnet
-		{"2001:db8:17:1::3", f6, true},  // container IPv6
-		{"198.51.100.7", f4, false},     // WAN
-		{"192.0.2.0/24", f4, false},     // wider prefix that only covers the bridge
-		{"2001:db8:5::7", f6, false},    // WAN IPv6
+		{"192.0.2.67", f4, true},       // container address (internal bridge)
+		{"192.0.2.64/27", f4, true},    // CIDR inside the bridge subnet
+		{"2001:db8:17:1::3", f6, true}, // container IPv6
+		{"198.51.100.7", f4, false},    // WAN
+		{"192.0.2.0/24", f4, false},    // wider prefix that only covers the bridge
+		{"2001:db8:5::7", f6, false},   // WAN IPv6
+		{"2001:db8:17:1::/80", f6, true},
+		{"198.51.100.0/24", f4, false},
 	} {
 		reject, reason, unknown := c.f(c.ip)
 		if reject != c.reject || unknown {
@@ -90,11 +92,12 @@ func TestInternalIfaceSyncFilter_SameDecisionAsBan(t *testing.T) {
 			t.Errorf("sync filter %s: reason %q must name the interface", c.ip, reason)
 		}
 	}
-	if reads != 2+6 { // 2 filters (one read each) + 6 detectorInternalRejection comparisons above
-		t.Errorf("classification reads = %d, want 8 (one per filter, not one per entry)", reads)
+	// The last two rows are blacklist.d CIDR entries (IPv6 inside the bridge subnet, WAN IPv4).
+	if reads != 2+8 { // 2 filters (one read each) + 8 detectorInternalRejection comparisons above
+		t.Errorf("classification reads = %d, want 10 (one per filter, not one per entry)", reads)
 	}
-	if b.stats.InternalIfaceSkips != 3 || b.stats.InternalIfaceUnknown != 0 {
-		t.Errorf("stats skips=%d unknown=%d; want 3 / 0", b.stats.InternalIfaceSkips, b.stats.InternalIfaceUnknown)
+	if b.stats.InternalIfaceSkips != 4 || b.stats.InternalIfaceUnknown != 0 {
+		t.Errorf("stats skips=%d unknown=%d; want 4 / 0", b.stats.InternalIfaceSkips, b.stats.InternalIfaceUnknown)
 	}
 }
 

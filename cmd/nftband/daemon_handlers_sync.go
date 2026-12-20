@@ -369,8 +369,16 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 	//     end state, not an enforced invariant in this release.
 	_ = blacklistIPv4 // single IPs handled above; CIDRs flow through the unified replace
 	_ = blacklistIPv6
-	unifiedBlacklistV4 := append([]string(nil), blacklistIPv4CIDR...)
-	unifiedBlacklistV6 := append([]string(nil), blacklistIPv6CIDR...)
+	// v1.241 row 1305 (sync limb, CIDR): the same internal-interface decision as Ban for a
+	// blacklist.d prefix (refused when wholly inside an internal subnet, a wider covering prefix
+	// admitted). Skipped entries stay in the file; UNKNOWN admits.
+	unifiedBlacklistV4, unifiedBlacklistV6 := []string(nil), []string(nil)
+	if len(blacklistIPv4CIDR) > 0 {
+		unifiedBlacklistV4 = blacklistCIDRAdmitted("IPv4", blacklistIPv4CIDR, d.backend.InternalIfaceSyncFilter(false))
+	}
+	if len(blacklistIPv6CIDR) > 0 {
+		unifiedBlacklistV6 = blacklistCIDRAdmitted("IPv6", blacklistIPv6CIDR, d.backend.InternalIfaceSyncFilter(true))
+	}
 
 	// Perform full sync — WHITELIST ONLY here. The interval blacklist sets are owned by
 	// the unified CIDR replace below; the manual hash sets by AddIPWithTimeout above.
@@ -1447,6 +1455,27 @@ func manualBannable(family string, ips []string,
 	}
 	if unknown > 0 {
 		log.Printf("[SYNC] blacklist.d %s: internal-interface check UNKNOWN (%s): %d entries admitted", family, unknownWhy, unknown)
+	}
+	return out
+}
+
+// blacklistCIDRAdmitted filters the blacklist.d CIDR entries of one family before the unified
+// replace with the internal-interface decision of Backend.Ban (v1.241 row 1305). Nothing is
+// written to the file; an UNKNOWN classification admits and is logged once.
+func blacklistCIDRAdmitted(family string, cidrs []string, internal func(string) (bool, string, bool)) []string {
+	out := make([]string, 0, len(cidrs))
+	unknown, unknownWhy := 0, ""
+	for _, c := range cidrs {
+		if reject, reason, unk := internal(c); reject {
+			log.Printf("[SYNC] SKIP blacklist.d %s %s -> unified set: internal interface (%s)", family, c, reason)
+			continue
+		} else if unk {
+			unknown, unknownWhy = unknown+1, reason
+		}
+		out = append(out, c)
+	}
+	if unknown > 0 {
+		log.Printf("[SYNC] blacklist.d %s CIDR: internal-interface check UNKNOWN (%s): %d entries admitted", family, unknownWhy, unknown)
 	}
 	return out
 }
