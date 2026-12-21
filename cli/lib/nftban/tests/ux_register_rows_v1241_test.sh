@@ -10,12 +10,12 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-21"
-# meta:description="v1.241 small UX register rows. T: every timer `nftban timers` lists is a shipped unit in install/systemd (row 510: the retired nftban-suricata-update.timer always read NOT INSTALLED and was counted as missing). R: the system-IP blacklist cleanup reports an address as removed only when it was in a blacklist file (row 1248(b): 'Removed N IP(s)' counted the addresses checked). Each row is checked against the source tree (R runs the real function over documentation-range fixtures in a temp dir); in-memory test, no traffic, no firewall change."
+# meta:description="v1.241 small UX register rows. T: every timer `nftban timers` lists is a shipped unit in install/systemd (row 510: the retired nftban-suricata-update.timer always read NOT INSTALLED and was counted as missing). R: the system-IP blacklist cleanup reports an address as removed only when it was in a blacklist file (row 1248(b): 'Removed N IP(s)' counted the addresses checked). Each row is checked against the source tree P: health fix step [8/9] takes the panel from nftban_detect_panel; `nftban panel detect` is not a verb and printed the banner plus an error as the panel name (row 1248(d)). Each row is checked against the source tree (R runs the real function over documentation-range fixtures in a temp dir); in-memory test, no traffic, no firewall change."
 #
 # meta:input="the repository source tree"
 # meta:output="ok/FAIL lines; exit 0 on all-pass"
 # meta:depends="bash,grep,sed"
-# meta:inventory.files="cli/lib/nftban/cli/cmd_timers.sh,cli/lib/nftban/core/nftban_system_ip.sh"
+# meta:inventory.files="cli/lib/nftban/cli/cmd_timers.sh,cli/lib/nftban/core/nftban_system_ip.sh,cli/lib/nftban/cli/cmd_health_core.sh"
 # meta:inventory.binaries="bash,grep,sed"
 # meta:inventory.env_vars=""
 # meta:inventory.config_files=""
@@ -59,6 +59,13 @@ rr(){ bash -c 'source "$1"; nftban_remove_from_blacklists "$2" >/dev/null' _ "$W
 [[ "$(rr 192.0.2.44)" != 0 ]] && ok "R1 an address in no blacklist file is not counted as removed (rc != 0)" || no "R1 absent address reported as removed (rc 0)"
 [[ "$(rr 198.51.100.7)" == 0 ]] && ok "R2 an address in a blacklist file is removed and reported (rc 0)" || no "R2 present address not reported as removed"
 grep -q '198.51.100.7' "$W/bl/50-test.conf" && no "R3 the address is still in the file" || ok "R3 the address left the file; 203.0.113.5 kept: $(grep -c 203.0.113.5 "$W/bl/50-test.conf")"
+
+echo "=== P row 1248(d): health fix reads the panel from the detector, not a missing verb ==="
+HC="$LIB/cli/cmd_health_core.sh"
+grep -qE '^[^#]*nftban panel detect' "$HC" && no "P1 health fix still runs \`nftban panel detect\` (not a verb)" || ok "P1 health fix does not run \`nftban panel detect\`"
+grep -qE '^[^#]*nftban panel "\$detected_panel" enable' "$HC" && no "P2 health fix still enables a panel from that text" || ok "P2 health fix does not pass detector text to \`nftban panel ... enable\`"
+grep -q 'detected_panel="$(nftban_detect_panel' "$HC" && ok "P3 step [8/9] uses nftban_detect_panel (the step 1 detector)" || no "P3 step [8/9] detector"
+grep -qE '^\s+detect\)' "$LIB/cli/cmd_panel.sh" && no "P4 cmd_panel.sh gained a detect verb: re-check P1" || ok "P4 cmd_panel.sh has no detect verb (P1 premise holds)"
 
 echo
 echo "RESULT: PASS=$PASS FAIL=$FAIL"

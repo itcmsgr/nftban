@@ -611,13 +611,23 @@ nftban_health_cmd_fix() {
             # v1.18.7: Auto-detect and enable services/panels
             echo ""
             echo "[8/9] Auto-detecting services and panels..."
+            # v1.241 row 1248(d): `nftban panel detect` is not a panel verb (cmd_panel.sh takes
+            # <panel> <action>): it printed the banner and "Unknown panel: detect", and that text
+            # became the "panel" passed to `nftban panel <text> enable`, which always failed. The
+            # panel comes from the conflicts module's detector (as in step 1). Nothing is enabled
+            # here that was not enabled before; the panel integration command is printed.
+            local detected_panel="none"
+            if ! declare -F nftban_detect_panel >/dev/null 2>&1; then
+                # shellcheck source=/dev/null
+                source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_firewall_conflicts.sh" 2>/dev/null || true
+            fi
+            declare -F nftban_detect_panel >/dev/null 2>&1 && detected_panel="$(nftban_detect_panel 2>/dev/null)"
+            if [[ -n "$detected_panel" && "$detected_panel" != "none" ]]; then
+                echo "  Detected panel: $detected_panel (integration: nftban panel $detected_panel status)"
+            else
+                echo "  Detected panel: none"
+            fi
             if command -v nftban &>/dev/null; then
-                local detected_panel
-                detected_panel=$(nftban panel detect 2>/dev/null || echo "none")
-                if [[ "$detected_panel" != "none" && -n "$detected_panel" ]]; then
-                    echo "  Detected panel: $detected_panel"
-                    nftban panel "$detected_panel" enable 2>/dev/null || true
-                fi
                 nftban login enable 2>/dev/null && echo "  ✓ Login monitor enabled" || true
             fi
 
