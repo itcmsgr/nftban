@@ -1,7 +1,8 @@
 # NFTBan Threat Model
 
-**Version:** 1.0
-**Last Updated:** 2026-02-16
+**Version:** 1.1
+**Last Updated:** 2026-12-21
+**Scope:** As of the v1.241 development tree. Sections not listed in the document history were written against v1.15.x and are under review.
 **Authors:** NFTBan Security Team
 
 ---
@@ -12,11 +13,11 @@ NFTBan is an open-source Linux Intrusion Prevention System (IPS) and firewall ma
 
 - **Login monitoring** - Detects brute-force attacks against SSH, mail, FTP, and web services
 - **Portscan detection** - Identifies network reconnaissance activity
-- **Host-level DoS mitigation** - Per-source-IP SYN/ICMP/UDP rate limiting (keyed nftables meters) and syncookies, plus host-wide concurrent-connection caps (`ct count`, shared across all sources, drop-only), enforced at the nftables layer (host-local); not volumetric DDoS scrubbing or upstream/provider-scale absorption, which require network-capacity mitigation
+- **Host-level DoS mitigation** - Per-source-IP SYN/ICMP/UDP rate limiting (keyed nftables meters) and syncookies, plus per-source concurrent-connection caps (`ct count` keyed by source address, for SSH, HTTP/HTTPS and mail ports, drop-only), enforced at the nftables layer (host-local); not volumetric DDoS scrubbing or upstream/provider-scale absorption, which require network-capacity mitigation
 - **Threat feed integration** - Blocks known malicious IPs from community and commercial feeds
 - **Geographic blocking** - Country-based access control via GeoIP
 
-The system follows a **single-writer architecture** where all nftables operations flow through a central daemon (`nftband`), which provides serialization, validation, and audit logging.
+Ban and unban operations go through a central daemon (`nftband`), which serializes, validates and logs them. Not every ruleset change goes through the daemon: the ruleset rebuild, the boot path and some root-run CLI paths load or change nftables directly. Closing that gap is an open item in the project register.
 
 ---
 
@@ -580,8 +581,8 @@ NFTBan does **NOT** protect against:
 
 | Control | Implementation |
 |---------|----------------|
-| Single root daemon | Only `nftband` runs as root |
-| Capability dropping | Only `CAP_NET_ADMIN` and `CAP_DAC_OVERRIDE` |
+| Root services | `nftband` runs as root. Other units also run as root (boot, commit-confirm, rebuild recovery, maintenance, feeds, GeoIP, update apply and others); as of v1.241 10 of the 31 shipped service units in `install/systemd/` run as the unprivileged `nftban` user |
+| Capability bounding | `nftband`: `CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_OVERRIDE` (`install/systemd/nftband.service`) |
 | Filesystem restrictions | `ProtectSystem=strict`, explicit `ReadWritePaths` |
 | No privilege escalation | `NoNewPrivileges=true` |
 
@@ -658,3 +659,4 @@ NFTBan does **NOT** protect against:
 | Version | Date | Changes |
 |---------|------|---------|
 | 1.0 | 2026-02-16 | Initial threat model based on v1.15.x codebase |
+| 1.1 | 2026-12-21 | Scope line added. Section 1: connection caps are per source, not host-wide; ban operations, not all nftables operations, go through `nftband`. Section 9.3: root services and capability bounding stated per unit. |
