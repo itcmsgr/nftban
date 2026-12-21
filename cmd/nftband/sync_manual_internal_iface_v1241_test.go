@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+// SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 // meta:name="nftband/sync_manual_internal_iface_v1241_test" meta:type="test" meta:version="1.0.0" meta:owner="Antonios Voulvoulis <contact@nftban.com>" meta:description="v1.241 row 1305 (sync limb, owner FINAL 2026-12-16): the blacklist.d -> manual set sync skips an entry on an internal interface (the decision Backend.Ban applies), still applies a WAN entry, admits on an UNKNOWN classification, keeps the class and exemption guards first, and the full-sync handler wires the backend filter after the exemption; blacklist.d CIDR entries get the same decision before the unified replace (a prefix wholly inside an internal subnet skipped, a WAN or wider covering prefix applied, UNKNOWN admitted). In-memory unit test, reserved documentation IPs, no traffic/firewall change; the class gate is injected (documentation addresses would be refused by the real one first)."
 package main
 
