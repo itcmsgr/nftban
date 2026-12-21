@@ -35,7 +35,11 @@ func cliTimerClasses(t *testing.T) map[string]string {
 		t.Fatalf("read %s: %v", src, err)
 	}
 	text := string(data)
-	start := strings.Index(text, "declare -A TIMER_CLASS=(")
+	loc := regexp.MustCompile(`(?m)^declare -g?A TIMER_CLASS=\(`).FindStringIndex(text)
+	start := -1
+	if loc != nil {
+		start = loc[0]
+	}
 	if start < 0 {
 		t.Fatal("TIMER_CLASS block not found in cmd_timers.sh")
 	}

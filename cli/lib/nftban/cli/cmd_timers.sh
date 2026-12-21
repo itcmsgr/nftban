@@ -69,7 +69,7 @@ readonly NFTBAN_TIMERS=(
 )
 
 # Timer descriptions
-declare -A TIMER_DESC=(
+declare -gA TIMER_DESC=(
     ["nftban-health.timer"]="System health checks and auto-heal"
     ["nftban-maintenance.timer"]="SSH/IP monitoring, trend data (every 15m)"
     ["nftban-unified-exporter.timer"]="Unified metrics collection and export"
@@ -101,7 +101,9 @@ declare -A TIMER_DESC=(
 #   opt-in  = never enabled by the installer; on only by the operator's choice
 #   other   = shipped, enabled by its own module or by the operator
 # Parity with the Go lists: internal/installer/services/timers_class_parity_v1241_test.go.
-declare -A TIMER_CLASS=(
+# -g: this file is also sourced on demand from inside functions (cmd_status, cmd_system);
+# a plain `declare -A` there would make the map local to the caller.
+declare -gA TIMER_CLASS=(
     ["nftban-maintenance.timer"]="core"
     ["nftban-health.timer"]="core"
     ["nftban-unified-exporter.timer"]="core"

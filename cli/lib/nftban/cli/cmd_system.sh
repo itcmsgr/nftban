@@ -124,8 +124,11 @@ nftban_system_enable() {
             nftban_login_cmd_enable "service" || return $?
             ;;
         timers)
-            echo "Enabling all NFTBan timers..."
-            _nftban_timers_control "enable"
+            # v1.241 (row 511, owner): timers are enabled one at a time. This looped over every
+            # timer, opt-in ones included (update-apply, update-check, community stats, PRO).
+            _nftban_system_load_timers || return 1
+            cmd_timers_enable
+            return $?
             ;;
         help|--help|-h)
             echo "Usage: nftban enable [TARGET]"
@@ -135,7 +138,7 @@ nftban_system_enable() {
             echo "  nftables  - Enable nftables firewall management"
             echo "  suricata  - Enable Suricata IDS"
             echo "  login     - Enable login monitoring"
-            echo "  timers    - Enable all maintenance timers"
+            echo "  timers    - List timers by class (enable one: nftban timers enable <timer>)"
             return 0
             ;;
         *)
@@ -148,7 +151,7 @@ nftban_system_enable() {
             echo "  nftables  - Enable nftables firewall management" >&2
             echo "  suricata  - Enable Suricata IDS" >&2
             echo "  login     - Enable login monitoring" >&2
-            echo "  timers    - Enable all maintenance timers" >&2
+            echo "  timers    - List timers by class (enable one: nftban timers enable <timer>)" >&2
             return 1
             ;;
     esac
@@ -261,7 +264,7 @@ nftban_system_disable() {
         echo "  nftables  - Disable nftables management only"
         echo "  suricata  - Disable Suricata management only"
         echo "  login     - Disable login monitoring only"
-        echo "  timers    - Disable all maintenance timers"
+        echo "  timers    - List timers by class (disable one: nftban timers disable <timer>)"
         echo ""
         echo "Options:"
         echo "  --flush-rules  Also flush nft firewall rules from kernel (with 'all' only)"
@@ -327,8 +330,10 @@ nftban_system_disable() {
             nftban_login_cmd_disable "service" || return $?
             ;;
         timers)
-            echo "Disabling all NFTBan timers..."
-            _nftban_timers_control "disable"
+            # v1.241 (row 511, owner): timers are disabled one at a time.
+            _nftban_system_load_timers || return 1
+            cmd_timers_disable
+            return $?
             ;;
         help|--help|-h)
             echo "Usage: nftban disable [TARGET]"
@@ -338,7 +343,7 @@ nftban_system_disable() {
             echo "  nftables  - Disable nftables firewall management"
             echo "  suricata  - Disable Suricata IDS"
             echo "  login     - Disable login monitoring"
-            echo "  timers    - Disable all maintenance timers"
+            echo "  timers    - List timers by class (disable one: nftban timers disable <timer>)"
             return 0
             ;;
         *)
@@ -412,7 +417,7 @@ nftban_system_restart() {
             systemctl restart nftband.service 2>/dev/null || echo "  Failed — run: systemctl restart nftband"
             ;;
         timers)
-            echo "Restarting all NFTBan timers..."
+            echo "Restarting the enabled NFTBan timers..."
             _nftban_timers_control "restart"
             ;;
         help|--help|-h)
@@ -423,7 +428,7 @@ nftban_system_restart() {
             echo "  nftables  - Rebuild the NFTBan ruleset atomically (state preserved)"
             echo "  suricata  - Restart Suricata IDS"
             echo "  login     - Restart login monitoring"
-            echo "  timers    - Restart all maintenance timers"
+            echo "  timers    - Restart the timers that are enabled (never starts a disabled one)"
             return 0
             ;;
         *)
@@ -558,6 +563,20 @@ EOF
 # TIMER CONTROL HELPER
 # =============================================================================
 
+# Loads cli/cmd_timers.sh on demand (the per-timer enable/disable owner).
+_nftban_system_load_timers() {
+    if ! declare -F cmd_timers_enable >/dev/null 2>&1; then
+        # shellcheck source=/dev/null
+        source "${NFTBAN_LIB_DIR}/cli/cmd_timers.sh" || true
+    fi
+    declare -F cmd_timers_enable >/dev/null 2>&1 && return 0
+    echo "ERROR: the timers module could not be loaded (${NFTBAN_LIB_DIR}/cli/cmd_timers.sh); nothing was changed" >&2
+    return 1
+}
+
+# v1.241 (row 511, owner): restart only. Enable/disable go through `nftban timers` one timer at a
+# time; a restart never starts a disabled timer (a disabled opt-in timer such as update-apply or
+# PRO would otherwise run until the next reboot).
 _nftban_timers_control() {
     local action="$1"
 
@@ -581,14 +600,12 @@ _nftban_timers_control() {
     for timer in "${timers[@]}"; do
         if systemctl list-unit-files "$timer" &>/dev/null 2>&1; then
             case "$action" in
-                enable)
-                    systemctl enable "$timer" 2>/dev/null && systemctl start "$timer" 2>/dev/null && echo "  Enabled: $timer"
-                    ;;
-                disable)
-                    systemctl stop "$timer" 2>/dev/null && systemctl disable "$timer" 2>/dev/null && echo "  Disabled: $timer"
-                    ;;
                 restart)
-                    systemctl restart "$timer" 2>/dev/null && echo "  Restarted: $timer"
+                    if systemctl is-enabled --quiet "$timer" 2>/dev/null; then
+                        systemctl restart "$timer" 2>/dev/null && echo "  Restarted: $timer"
+                    else
+                        echo "  Not enabled (left as is): $timer"
+                    fi
                     ;;
             esac
         fi
@@ -710,7 +727,7 @@ TARGETS:
     nftables  - nftables firewall management
     suricata  - Suricata IDS
     login     - Login monitoring
-    timers    - Maintenance timers
+    timers    - Maintenance timers (enable/disable: one at a time, see nftban timers)
 
 EXAMPLES:
     # Enable everything
