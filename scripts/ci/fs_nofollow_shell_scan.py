@@ -400,6 +400,9 @@ def param(body,ctx,stack,depth):
             if unset or (op.startswith(":") and s==""):
                 out+=expand(arg,ctx,stack,depth+1); continue
             out.append((s,r,vv)); continue
+        if op=="//" and SLASHFREE_SUBST.match(arg or ""):
+            # ${x//[^SET]/R}: every char outside SET (which has no "/") becomes R (no "/").
+            out.append(("<slashfree:subst>",r,vv)); continue
         if op in ("##","#") and arg=="*/" and (unset or "$" in s or "<" in s):
             out.append(("<slashfree:basename>",r,vv)); continue
         if unset:
@@ -467,10 +470,12 @@ def value(name,ctx,stack,depth):
         return out
     return [(None,{"unset in repo"},[])]
 # ---------------------------------------------------------------- slash-free components
-# Values that cannot contain "/": $RANDOM, $$ (<pid>), ${x##*/} (<slashfree:basename>) and
+# Values that cannot contain "/": $RANDOM, $$ (<pid>), ${x##*/} (<slashfree:basename>),
+# ${x//[^SET]/R} with no "/" in SET or R (<slashfree:subst>), and
 # $(date +FMT) with a format of slash-free conversions only. A last path component made of
 # such values next to a non-dot literal cannot leave its directory (no "/", not "." or "..").
 DATESAFE=re.compile(r"""^date(?:\s+-u)?\s+['"]?\+[%YmdHMSsFTjuVGgz_.:-]+['"]?$""")
+SLASHFREE_SUBST=re.compile(r'^\[\^[^\]/]+\]/[^/]*$')
 SLASHFREE=re.compile(r'\$RANDOM|\$\{RANDOM\}|<pid>|<slashfree:[a-z]+>')
 def dir_literal(r):
     d,b=os.path.dirname(r),os.path.basename(r)
