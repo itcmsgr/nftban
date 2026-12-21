@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
-// meta:name="emulate_ruleset_v1241_test" meta:type="test" meta:version="1.0.0" meta:owner="Antonios Voulvoulis <contact@nftban.com>" meta:description="In-memory unit test, reserved documentation IPs, no traffic/firewall change. v1.241 emulate 'never a hypothetical ALLOW': the Go engine walks the live ruleset (nft -j, faked here with a recorded rendered input chain + http_bot_guard chain for ip and ip6) for a NEW inbound packet. allow/block only when every rule with a verdict on the path was evaluated, with the deciding rule and set named; a rule that depends on live state (rate meters, ct count), NAT, an unmodelled statement or a module chain inserted at an anchor gives not_simulated naming the rule and module; an unreadable set, an nft failure or a missing nftban table gives unknown with the nft error. Directions out/fwd and protocols other than tcp/udp are not_simulated."
+// meta:name="emulate_ruleset_v1241_test" meta:type="test" meta:version="1.0.0" meta:owner="Antonios Voulvoulis <contact@nftban.com>" meta:description="In-memory unit test, reserved documentation IPs, no traffic/firewall change. v1.241 emulate 'never a hypothetical ALLOW': the Go engine walks the live ruleset (nft -j, faked here with a recorded rendered input chain + http_bot_guard chain for ip and ip6) for a NEW inbound packet. allow/block only when every rule with a verdict on the path was evaluated, with the deciding rule and set named; a rule that depends on live state (rate meters, ct count), NAT, an unmodelled statement or a module chain inserted at an anchor gives not_simulated naming the rule and module; an unreadable set, an nft failure or a missing nftban table gives unknown with the nft error. Directions out/fwd and protocols other than tcp/udp are not_simulated. Row 1294 (TestEmulateBanScopeV1241, owner decision table): `iifname != @fwd_antispoof_ifaces` ban rules are exact when the set is empty; with a non-empty set the route to the source counts only where the loaded anti-spoof drop (fwd_hostzone) covers every internal interface (block), otherwise not_simulated naming the gap; a source routed via an internal interface is not_simulated with the scope note; an unreadable set or route is unknown."
 // meta:inventory.files="cmd/nftban-core/testdata/emulate/*.json"
 // meta:inventory.binaries=""
 // meta:inventory.env_vars=""
@@ -44,9 +44,10 @@ func newFake(t *testing.T) *fakeRuleset {
 		f.sets[fam+" nftban udp_ports_in"] = []any{53.0}
 		f.sets[fam+" nftban ssh_ports"] = []any{22.0}
 	}
-	old := emulateNftJSON
+	old, oldRoute := emulateNftJSON, emulateRouteDev
 	emulateNftJSON = f.nft
-	t.Cleanup(func() { emulateNftJSON = old })
+	emulateRouteDev = func(string) (string, error) { return "", errors.New("route lookup not stubbed") }
+	t.Cleanup(func() { emulateNftJSON, emulateRouteDev = old, oldRoute })
 	return f
 }
 
@@ -318,6 +319,166 @@ func TestEmulateLimitWithoutVerdictV1241(t *testing.T) {
 			ld := run(t, tc.src, "udp", "53", "in")
 			expect(t, "limit with drop", ld, "not_simulated", "handle 921", "limit rate over 1/second burst 2")
 			traceHas(t, "limit with drop", ld, "rate limit: "+in+`921 "test limited drop": limit rate over 1/second burst 2 (live traffic state) -> drop`)
+		})
+	}
+}
+
+// guardBans renders the v1.241 row 1294 ban rules into the recorded input chain, as the
+// template does: `iifname != @fwd_antispoof_ifaces` before each ban rule, then (hostzone)
+// `iifname @fwd_hostrow_ifaces jump fwd_hostzone` right after them and the fwd_hostzone chain
+// with its anti-spoof drop `iifname @fwd_antispoof_ifaces fib saddr . iif oif missing drop`.
+func (f *fakeRuleset) guardBans(t *testing.T, fam string, hostzone bool) {
+	t.Helper()
+	var doc struct {
+		Nftables []map[string]any `json:"nftables"`
+	}
+	if err := json.Unmarshal([]byte(f.chains[fam+" nftban input"]), &doc); err != nil {
+		t.Fatal(err)
+	}
+	iif := func(op, set string) any {
+		return map[string]any{"match": map[string]any{"op": op, "left": map[string]any{"meta": map[string]any{"key": "iifname"}}, "right": "@" + set}}
+	}
+	var out []map[string]any
+	n := 0
+	for _, o := range doc.Nftables {
+		out = append(out, o)
+		r, ok := o["rule"].(map[string]any)
+		if !ok {
+			continue
+		}
+		ex, _ := r["expr"].([]any)
+		if len(ex) == 0 {
+			continue
+		}
+		m, _ := ex[0].(map[string]any)["match"].(map[string]any)
+		if rv := asStr(m["right"]); strings.HasPrefix(rv, "@blacklist_") {
+			r["expr"] = append([]any{iif("!=", "fwd_antispoof_ifaces")}, ex...)
+			n++
+			if n == 2 && hostzone {
+				out = append(out, map[string]any{"rule": map[string]any{"family": fam, "table": "nftban", "chain": "input", "handle": 930.0,
+					"comment": "nftban:fwd:hostzone-jump", "expr": []any{iif("==", "fwd_hostrow_ifaces"),
+						map[string]any{"counter": nil}, map[string]any{"jump": map[string]any{"target": "fwd_hostzone"}}}}})
+			}
+		}
+	}
+	if n != 2 {
+		t.Fatalf("%s: %d ban rules guarded, want 2", fam, n)
+	}
+	b, _ := json.Marshal(map[string]any{"nftables": out})
+	f.chains[fam+" nftban input"] = string(b)
+	if hostzone {
+		hz, _ := json.Marshal(map[string]any{"nftables": []any{
+			map[string]any{"chain": map[string]any{"family": fam, "table": "nftban", "name": "fwd_hostzone"}},
+			map[string]any{"rule": map[string]any{"family": fam, "table": "nftban", "chain": "fwd_hostzone", "handle": 931.0,
+				"comment": "nftban:fwd:hostzone-antispoof", "expr": []any{iif("==", "fwd_antispoof_ifaces"),
+					map[string]any{"match": map[string]any{"op": "==", "left": map[string]any{"fib": map[string]any{"result": "oif", "flags": []any{"saddr", "iif"}}}, "right": false}},
+					map[string]any{"counter": nil}, map[string]any{"drop": nil}}}},
+		}})
+		f.chains[fam+" nftban fwd_hostzone"] = string(hz)
+	}
+}
+
+// TestEmulateBanScopeV1241 (row 1294, owner decision table; ex WN3/WN3a/WN5/WN6 of
+// forward_route_store_v1241): the ban rules skip traffic arriving on an fwd_antispoof_ifaces
+// interface. The route to the source counts only where the loaded anti-spoof rule enforces it.
+func TestEmulateBanScopeV1241(t *testing.T) {
+	for _, tc := range []struct {
+		fam, sfx, wan, wanNet, ctr, other string
+	}{
+		{"ip", "ipv4", "198.51.100.7", "198.51.100.0/24", "192.0.2.67", "203.0.113.9"},
+		{"ip6", "ipv6", "2001:db8:ff::7", "2001:db8:ff::/48", "2001:db8:64::67", "2001:db8:aa::9"},
+	} {
+		t.Run(tc.fam, func(t *testing.T) {
+			setup := func(antispoof, hostrow []any, hostzone bool) (*fakeRuleset, *int) {
+				f := newFake(t)
+				f.guardBans(t, tc.fam, hostzone)
+				addr, l, _ := strings.Cut(tc.wanNet, "/")
+				ln := 24
+				if l == "48" {
+					ln = 48
+				}
+				f.sets[tc.fam+" nftban blacklist_"+tc.sfx] = []any{prefix(addr, ln)}
+				f.sets[tc.fam+" nftban blacklist_manual_"+tc.sfx] = []any{tc.ctr}
+				f.sets[tc.fam+" nftban fwd_antispoof_ifaces"] = antispoof
+				f.sets[tc.fam+" nftban fwd_hostrow_ifaces"] = hostrow
+				calls := 0
+				emulateRouteDev = func(a string) (string, error) {
+					calls++
+					if a == tc.ctr {
+						return "br-app0", nil
+					}
+					return "wan9", nil
+				}
+				return f, &calls
+			}
+			internal := []any{"br-app0", "docker0"}
+			bl := "@blacklist_" + tc.sfx
+
+			// 1. set empty: exact, no route lookup, no note -> BLOCKED
+			_, calls := setup(nil, nil, true)
+			r := run(t, tc.wan, "udp", "53", "in")
+			expect(t, "1 empty set", r, "block", bl)
+			if *calls != 0 || r.ScopeNote != "" {
+				t.Errorf("1 empty set: %d route lookups, scope_note %q; want 0 and none", *calls, r.ScopeNote)
+			}
+
+			// 2. (WN3) WAN-routed source, every internal interface in fwd_hostrow_ifaces and the
+			// anti-spoof drop loaded -> BLOCKED, the reason says anti-spoof covers them
+			setup(internal, internal, true)
+			r = run(t, tc.wan, "udp", "53", "in")
+			want := "The route to " + tc.wan + " leaves by wan9 (not internal); a packet from " + tc.wan +
+				" arriving on an internal interface (br-app0, docker0) is dropped by the anti-spoof rule (fib saddr . iif oif missing)"
+			expect(t, "2 WAN ban, anti-spoof enforced", r, "block", bl, want)
+			if !strings.HasPrefix(r.ScopeNote, want) {
+				t.Errorf("2 scope_note %q, want prefix %q", r.ScopeNote, want)
+			}
+
+			// 3. WAN-routed source, docker0 not in fwd_hostrow_ifaces -> NOT SIMULATED naming it
+			setup(internal, []any{"br-app0"}, true)
+			expect(t, "3 anti-spoof gap", run(t, tc.wan, "udp", "53", "in"), "not_simulated",
+				"internal interface(s) docker0 skips this rule", "not in @fwd_hostrow_ifaces")
+			// ... and with no fwd_hostzone jump loaded (the next rule with a verdict accepts)
+			setup(internal, internal, false)
+			expect(t, "3 no hostzone jump", run(t, tc.wan, "udp", "53", "in"), "not_simulated",
+				"a rule accepts the packet before the fwd_hostzone jump")
+
+			// 4. (WN3a, was allow-with-note in the bash path) source routed via an internal
+			// interface -> NOT SIMULATED with the scope note; never allow
+			setup(internal, internal, true)
+			r = run(t, tc.ctr, "udp", "53", "in")
+			want = "Bans apply on WAN ingress only; " + tc.ctr + " is reached via internal interface br-app0 (@fwd_antispoof_ifaces)"
+			expect(t, "4 internal-routed ban", r, "not_simulated", "bans apply on WAN ingress only", want)
+			if !strings.HasPrefix(r.ScopeNote, want) {
+				t.Errorf("4 scope_note %q, want prefix %q", r.ScopeNote, want)
+			}
+
+			// not banned, host zones configured: whether fwd_hostzone runs depends on the arrival
+			// interface (`iifname @fwd_hostrow_ifaces`) -> NOT SIMULATED naming its drop, never allow
+			setup(internal, internal, true)
+			expect(t, "not banned, host zones", run(t, tc.other, "udp", "53", "in"), "not_simulated",
+				"nftban:fwd:hostzone-antispoof", "arrival interface match (@fwd_antispoof_ifaces: br-app0, docker0)")
+
+			// not banned, no host zone: the route is never needed (a failing lookup changes nothing)
+			_, calls = setup(internal, nil, true)
+			emulateRouteDev = func(string) (string, error) {
+				*calls++
+				return "", errors.New("RTNETLINK answers: Network is unreachable")
+			}
+			r = run(t, tc.other, "udp", "53", "in")
+			expect(t, "not banned, route failing", r, "allow", "@udp_ports_in")
+			if *calls != 0 || r.ScopeNote != "" {
+				t.Errorf("not banned: %d route lookups, scope_note %q; want 0 and none", *calls, r.ScopeNote)
+			}
+
+			// 5. (WN6) banned, route unreadable -> UNKNOWN with the reason
+			expect(t, "5 route unreadable", run(t, tc.ctr, "udp", "53", "in"), "unknown",
+				"the route to "+tc.ctr+" could not be read", "RTNETLINK answers: Network is unreachable")
+
+			// 5. (WN5) banned, interface set unreadable -> UNKNOWN with the nft error
+			f, _ := setup(internal, internal, true)
+			f.errs["list set "+tc.fam+" nftban fwd_antispoof_ifaces"] = "Error: Could not process rule: Operation not permitted"
+			expect(t, "5 set unreadable", run(t, tc.wan, "udp", "53", "in"), "unknown",
+				"set fwd_antispoof_ifaces unreadable", "Operation not permitted")
 		})
 	}
 }

@@ -84,7 +84,10 @@ type EmulateDecision struct {
 	Reason      EmulateReason   `json:"reason"`
 	Nftables    EmulateNftables `json:"nftables"`
 	Explanation string          `json:"explanation"`
-	Trace       []string        `json:"trace,omitempty"`
+	// v1.241 row 1294: the arrival-interface assumption a decision depends on, and the
+	// internal-network scope of a ban match (see evalIfaceSet).
+	ScopeNote string   `json:"scope_note,omitempty"`
+	Trace     []string `json:"trace,omitempty"`
 }
 
 // cmdEmulate implements the emulate command
@@ -146,6 +149,26 @@ var emulateNftJSON = func(args ...string) ([]byte, error) {
 		return nil, errors.New(msg)
 	}
 	return out, nil
+}
+
+// emulateRouteDev returns the interface of the route to addr (`ip -o route get`, the lookup
+// the row 1294 scope used): the interface a packet from addr arrives on when the reverse path
+// holds, which the anti-spoof rule enforces (fib saddr . iif oif missing drop). A variable so
+// unit tests can serve a route.
+var emulateRouteDev = func(addr string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "ip", "-o", "route", "get", addr).Output()
+	if err != nil {
+		return "", err
+	}
+	f := strings.Fields(string(out))
+	for i := 0; i+1 < len(f); i++ {
+		if f[i] == "dev" {
+			return f[i+1], nil
+		}
+	}
+	return "", errors.New("no interface in the route")
 }
 
 // emulatePacket decides a NEW inbound packet from the live ruleset.
@@ -346,6 +369,217 @@ type emuEngine struct {
 
 	// per rule, while evaluating it
 	cur *emuRuleRef
+
+	// arrival interface from the route to the source (looked up once, only when a rule's
+	// outcome depends on a non-empty interface set), and the scope notes it produced
+	routeDone  bool
+	routeDev   string
+	routeErr   error
+	scopeNotes []string
+}
+
+// arrival returns the interface the packet is assumed to arrive on: the route to its source.
+func (e *emuEngine) arrival() (string, error) {
+	if !e.routeDone {
+		e.routeDone = true
+		e.routeDev, e.routeErr = emulateRouteDev(e.ip.String())
+	}
+	return e.routeDev, e.routeErr
+}
+
+// ifaceSetMatch reports whether a match expression is `iifname|iif [!=|==] @set`.
+func ifaceSetMatch(v any) (set, op string, ok bool) {
+	m, _ := v.(map[string]any)
+	l, _ := m["left"].(map[string]any)
+	mm, _ := l["meta"].(map[string]any)
+	k := asStr(mm["key"])
+	r := asStr(m["right"])
+	if (k != "iifname" && k != "iif") || !strings.HasPrefix(r, "@") {
+		return "", "", false
+	}
+	return r[1:], asStr(m["op"]), true
+}
+
+// evalIfaceSet decides `iifname [!=|==] @set` for a rule whose other matches can apply
+// (v1.241 row 1294, owner decision table). The arrival interface is not known; the route to
+// the source counts only where the loaded anti-spoof rule enforces it:
+//
+//	set empty                               exact (!= true, == false), no lookup
+//	`== @set`, set not empty                not modelled (arrival interface)
+//	`!= @set ... drop`, source routed via an interface NOT in the set:
+//	  every set interface is in @fwd_hostrow_ifaces and the input chain sends it, with no
+//	  accept in between, to fwd_hostzone whose `iifname @set fib ... missing drop` drops a
+//	  source that is not routed there  -> exact: the packet is dropped on every interface
+//	  otherwise                             not modelled, naming the uncovered interfaces
+//	`!= @set ... drop`, source routed via an interface in the set -> not modelled, scope note
+//	set or route unreadable                 unknown with the reason
+func (e *emuEngine) evalIfaceSet(fam, table, name, op, verdict string) (tri, string) {
+	e.cur.sets = appendUniq(e.cur.sets, name)
+	elems, err := e.set(fam, table, name)
+	if err != nil {
+		e.unknown = fmt.Sprintf("set %s unreadable: %v", name, err)
+		return triF, ""
+	}
+	if len(elems) == 0 {
+		if op == "!=" {
+			return triT, ""
+		}
+		return triF, ""
+	}
+	ifs := emuIfaces(elems)
+	if op != "!=" || verdict != "drop" {
+		return triU, fmt.Sprintf("arrival interface match (@%s: %s)", name, strings.Join(ifs, ", "))
+	}
+	dev, err := e.arrival()
+	if err != nil {
+		e.unknown = fmt.Sprintf("the route to %s could not be read, so it is not known whether %s applies (it skips @%s: %s): %v",
+			e.ip, e.cur.desc(), name, strings.Join(ifs, ", "), err)
+		return triF, ""
+	}
+	src := e.ip.String()
+	for _, i := range ifs {
+		if i == dev {
+			note := fmt.Sprintf("Bans apply on WAN ingress only; %s is reached via internal interface %s (@%s), so whether %s applies depends on the interface the packet arrives on, which the engine does not model.",
+				src, dev, name, e.cur.desc())
+			e.scopeNotes = appendUniq(e.scopeNotes, note)
+			return triU, fmt.Sprintf("arrival interface: %s is reached via internal interface %s; bans apply on WAN ingress only", src, dev)
+		}
+	}
+	uncovered, why, err := e.antispoofGaps(fam, table, name, ifs)
+	if err != nil {
+		e.unknown = err.Error()
+		return triF, ""
+	}
+	if why != "" || len(uncovered) > 0 {
+		if why == "" {
+			why = "not in @fwd_hostrow_ifaces, so the anti-spoof rule does not run for them"
+		}
+		gap := strings.Join(uncovered, ", ")
+		if gap == "" {
+			gap = strings.Join(ifs, ", ")
+		}
+		note := fmt.Sprintf("The route to %s leaves by %s; a packet from %s arriving on internal interface(s) %s skips %s and is not dropped by anti-spoof (%s).",
+			src, dev, src, gap, e.cur.desc(), why)
+		e.scopeNotes = appendUniq(e.scopeNotes, note)
+		return triU, fmt.Sprintf("arrival on internal interface(s) %s skips this rule; anti-spoof does not cover them (%s)", gap, why)
+	}
+	e.scopeNotes = appendUniq(e.scopeNotes, fmt.Sprintf(
+		"The route to %s leaves by %s (not internal); a packet from %s arriving on an internal interface (%s) is dropped by the anti-spoof rule (fib saddr . iif oif missing), on any other interface by %s.",
+		src, dev, src, strings.Join(ifs, ", "), e.cur.desc()))
+	return triT, ""
+}
+
+func emuIfaces(elems []any) []string {
+	var ifs []string
+	for _, el := range elems {
+		ifs = append(ifs, strings.Trim(elemString(el), `"`))
+	}
+	return ifs
+}
+
+// antispoofGaps checks, in the LOADED ruleset, that a packet skipping the current rule because
+// it arrives on an interface of @set reaches the anti-spoof drop: after the current rule the
+// chain jumps to fwd_hostzone for `iifname @fwd_hostrow_ifaces` with no accept in between, and
+// fwd_hostzone has `iifname @set fib ... drop`. It returns the set interfaces not in
+// @fwd_hostrow_ifaces, or why the rule chain does not enforce it.
+func (e *emuEngine) antispoofGaps(fam, table, set string, ifs []string) ([]string, string, error) {
+	c, err := e.chain(fam, table, e.cur.chain)
+	if err != nil {
+		return nil, "", fmt.Errorf("chain %s %s %s unreadable: %v", fam, table, e.cur.chain, err)
+	}
+	after, jump := false, false
+	for _, r := range c.rules {
+		if asInt(r["handle"]) == e.cur.handle {
+			after = true
+			continue
+		}
+		if !after {
+			continue
+		}
+		hasAccept, toHostzone := false, false
+		for _, x := range asList(r["expr"]) {
+			m, _ := x.(map[string]any)
+			if _, ok := m["accept"]; ok {
+				hasAccept = true
+			}
+			if j, ok := m["jump"].(map[string]any); ok && asStr(j["target"]) == "fwd_hostzone" {
+				if s, op, ok := ifaceSetMatch(asFirstMatch(r)); ok && s == "fwd_hostrow_ifaces" && op == "==" {
+					toHostzone = true
+				}
+			}
+		}
+		if toHostzone {
+			jump = true
+			break
+		}
+		if hasAccept {
+			return nil, "a rule accepts the packet before the fwd_hostzone jump", nil
+		}
+	}
+	if !jump {
+		return nil, "no fwd_hostzone jump after this rule in the loaded ruleset", nil
+	}
+	hz, err := e.chain(fam, table, "fwd_hostzone")
+	if err != nil {
+		return nil, "", fmt.Errorf("chain %s %s fwd_hostzone unreadable: %v", fam, table, err)
+	}
+	spoof := false
+	for _, r := range hz.rules {
+		var hasFib, hasDrop, onSet bool
+		for _, x := range asList(r["expr"]) {
+			m, _ := x.(map[string]any)
+			if _, ok := m["drop"]; ok {
+				hasDrop = true
+			}
+			if mt, ok := m["match"]; ok {
+				if s, op, ok := ifaceSetMatch(mt); ok && s == set && op == "==" {
+					onSet = true
+				}
+				if l, _ := mt.(map[string]any)["left"].(map[string]any); l != nil {
+					if _, ok := l["fib"]; ok {
+						hasFib = true
+					}
+				}
+			}
+		}
+		if hasFib && hasDrop && onSet {
+			spoof = true
+			break
+		}
+	}
+	if !spoof {
+		return nil, "no anti-spoof drop (iifname @" + set + " fib ... drop) in fwd_hostzone", nil
+	}
+	rowElems, err := e.set(fam, table, "fwd_hostrow_ifaces")
+	if err != nil {
+		return nil, "", fmt.Errorf("set fwd_hostrow_ifaces unreadable: %v", err)
+	}
+	have := map[string]bool{}
+	for _, i := range emuIfaces(rowElems) {
+		have[i] = true
+	}
+	var gaps []string
+	for _, i := range ifs {
+		if !have[i] {
+			gaps = append(gaps, i)
+		}
+	}
+	return gaps, "", nil
+}
+
+func asList(v any) []any {
+	l, _ := v.([]any)
+	return l
+}
+
+// asFirstMatch returns the first match expression of a rule.
+func asFirstMatch(r map[string]any) any {
+	for _, x := range asList(r["expr"]) {
+		if m, ok := x.(map[string]any)["match"]; ok {
+			return m
+		}
+	}
+	return nil
 }
 
 func (e *emuEngine) list(args ...string) ([]map[string]any, error) {
@@ -572,6 +806,11 @@ func (e *emuEngine) decide(r *EmulateDecision) {
 			r.Explanation = "BLOCK: " + br.detail
 		}
 	}
+	if len(e.scopeNotes) > 0 {
+		r.ScopeNote = strings.Join(e.scopeNotes, " ")
+		r.Reason.Detail += " " + r.ScopeNote
+		r.Explanation += " " + r.ScopeNote
+	}
 }
 
 func emuJoin(items []string) string {
@@ -666,6 +905,7 @@ func (e *emuEngine) evalRule(fam, table string, rule map[string]any) (tri, strin
 	st := triT
 	verdict, target := "", ""
 	ref := e.cur
+	var ifaceSets [][2]string // `iifname [!=|==] @set`, decided after the other matches
 	for _, x := range exprs {
 		m, ok := x.(map[string]any)
 		if !ok {
@@ -674,6 +914,10 @@ func (e *emuEngine) evalRule(fam, table string, rule map[string]any) (tri, strin
 		for k, v := range m {
 			switch k {
 			case "match":
+				if set, op, ok := ifaceSetMatch(v); ok && (op == "==" || op == "!=") {
+					ifaceSets = append(ifaceSets, [2]string{set, op})
+					continue
+				}
 				mt, why := e.evalMatch(fam, table, v)
 				if e.unknown != "" {
 					return triF, "", ""
@@ -733,6 +977,23 @@ func (e *emuEngine) evalRule(fam, table string, rule map[string]any) (tri, strin
 					ref.conds = append(ref.conds, k+" not modelled")
 				}
 			}
+		}
+	}
+	// Interface-set matches last: the route lookup they may need runs only when the rest of
+	// the rule can match, so it never decides (or fails) a rule that does not apply.
+	for _, is := range ifaceSets {
+		if st == triF || verdict == "" || verdict == "continue" {
+			break
+		}
+		switch mt, why := e.evalIfaceSet(fam, table, is[0], is[1], verdict); mt {
+		case triF:
+			if e.unknown != "" {
+				return triF, "", ""
+			}
+			st = triF
+		case triU:
+			st = triU
+			ref.conds = append(ref.conds, why)
 		}
 	}
 	return st, verdict, target

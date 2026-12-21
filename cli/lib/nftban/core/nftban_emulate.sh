@@ -832,7 +832,7 @@ nftban_emulate_format_text() {
                 (if ($nm | length) > 0 then "  Not modelled.......", ($nm[] | "    - " + .) else empty end),
                 "  Final verdict...... @@FINAL@@",
                 (if .result.decision == "not_simulated" and ($rlx | length) > 0
-                 then "  Reason............. rate limits may drop this connection; not evaluated"
+                 then "  Reason............. rate limits may drop this connection; not evaluated\(if (.result.scope_note // "") != "" then ". " + .result.scope_note else "" end)"
                  else "  Reason............. \(.result.reason.detail // "")" end)
               end
         ' <<< "$json" 2>/dev/null) || eval_lines=""
