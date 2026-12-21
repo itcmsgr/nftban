@@ -331,7 +331,11 @@ nftban_remove_from_blacklists() {
         fi
     done
 
-    return $removed
+    # v1.241 row 1248: rc 0 = the address was removed from at least one file, rc 1 = it was in
+    # none. Every caller counts on `if nftban_remove_from_blacklists`; the old `return $removed`
+    # gave rc 0 when NOTHING was removed, so "Removed N IP(s) from blacklists" counted the
+    # addresses checked.
+    (( removed > 0 ))
 }
 
 # =============================================================================

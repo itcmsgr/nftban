@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# NFTBan v1.241 - small UX register rows (510, 1248, 1219, 1226)
+# NFTBan v1.241 - small UX register rows (510, 1248)
 # =============================================================================
 # SPDX-License-Identifier: MPL-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
@@ -10,12 +10,12 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-21"
-# meta:description="v1.241 small UX register rows. T: every timer `nftban timers` lists is a shipped unit in install/systemd (row 510: the retired nftban-suricata-update.timer always read NOT INSTALLED and was counted as missing). Each row is checked against the source tree; in-memory test, no traffic, no firewall change."
+# meta:description="v1.241 small UX register rows. T: every timer `nftban timers` lists is a shipped unit in install/systemd (row 510: the retired nftban-suricata-update.timer always read NOT INSTALLED and was counted as missing). R: the system-IP blacklist cleanup reports an address as removed only when it was in a blacklist file (row 1248(b): 'Removed N IP(s)' counted the addresses checked). Each row is checked against the source tree (R runs the real function over documentation-range fixtures in a temp dir); in-memory test, no traffic, no firewall change."
 #
 # meta:input="the repository source tree"
 # meta:output="ok/FAIL lines; exit 0 on all-pass"
 # meta:depends="bash,grep,sed"
-# meta:inventory.files="cli/lib/nftban/cli/cmd_timers.sh"
+# meta:inventory.files="cli/lib/nftban/cli/cmd_timers.sh,cli/lib/nftban/core/nftban_system_ip.sh"
 # meta:inventory.binaries="bash,grep,sed"
 # meta:inventory.env_vars=""
 # meta:inventory.config_files=""
@@ -48,6 +48,17 @@ miss=""
 for t in "${TL[@]}"; do [[ -f "$REPO/install/systemd/$t" ]] || miss+="$t "; done
 [[ -z "$miss" ]] && ok "T1 every listed timer is shipped in install/systemd" || no "T1 listed but not shipped" "$miss"
 printf '%s\n' "${TL[@]}" | grep -qx 'nftban-suricata-update.timer' && no "T2 the retired Suricata update timer is listed" || ok "T2 the retired Suricata update timer is not listed"
+
+echo "=== R row 1248(b): the blacklist cleanup counts removals, not checks ==="
+W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
+mkdir -p "$W/bl"
+sed -n '/^nftban_remove_from_blacklists() {/,/^}/p' "$LIB/core/nftban_system_ip.sh" | sed "s#/etc/nftban/blacklist.d#$W/bl#" > "$W/f.sh"
+grep -q '^nftban_remove_from_blacklists' "$W/f.sh" || no "R0 function not found"
+printf '203.0.113.5\n198.51.100.7 # comment\n' > "$W/bl/50-test.conf"
+rr(){ bash -c 'source "$1"; nftban_remove_from_blacklists "$2" >/dev/null' _ "$W/f.sh" "$1"; echo $?; }
+[[ "$(rr 192.0.2.44)" != 0 ]] && ok "R1 an address in no blacklist file is not counted as removed (rc != 0)" || no "R1 absent address reported as removed (rc 0)"
+[[ "$(rr 198.51.100.7)" == 0 ]] && ok "R2 an address in a blacklist file is removed and reported (rc 0)" || no "R2 present address not reported as removed"
+grep -q '198.51.100.7' "$W/bl/50-test.conf" && no "R3 the address is still in the file" || ok "R3 the address left the file; 203.0.113.5 kept: $(grep -c 203.0.113.5 "$W/bl/50-test.conf")"
 
 echo
 echo "RESULT: PASS=$PASS FAIL=$FAIL"
