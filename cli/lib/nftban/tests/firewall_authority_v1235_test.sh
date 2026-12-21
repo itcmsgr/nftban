@@ -194,10 +194,11 @@ echo "=== S2. units carry the ExecCondition ==="
 U="$REPO_ROOT/install/systemd"; s2bad=""
 grep -qx 'ExecCondition=/usr/lib/nftban/bin/nftband --authority-check' "$U/nftband.service" || s2bad+=" nftband"
 for u in maintenance health health-fix watchdog queue core-feeds geoban-refresh botscan botscan-collector \
-         rbl-check rebuild-recovery firewall-init tunnel; do
+         rbl-check rebuild-recovery firewall-init tunnel soak; do
     grep -qx 'ExecCondition=+/usr/lib/nftban/bin/nftband --authority-check' "$U/nftban-$u.service" || s2bad+=" $u"
 done
-[[ -z "$s2bad" ]] && ok "S2 nftband + 13 automatic units are skipped without authority" || ko "S2 missing:$s2bad"
+# v1.241 row 1302: soak added (it failed on a host with the master switch off).
+[[ -z "$s2bad" ]] && ok "S2 nftband + 14 automatic units are skipped without authority" || ko "S2 missing:$s2bad"
 
 echo "=== S3. automatic repair paths consult the decision ==="
 s3bad=""

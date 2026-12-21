@@ -381,8 +381,10 @@ func buildEntries(distro *detect.DistroInfo) []entry {
 		// -----------------------------------------------------------------
 		// G-14-B: Go binaries + CLI sbin entries
 		// -----------------------------------------------------------------
-		{category: "binaries", srcRel: "bin/nftban-core", dstGlob: "/usr/lib/nftban/bin/nftban-core", mode: 0755, policy: policyAlways},
-		{category: "binaries", srcRel: "bin/nftband", dstGlob: "/usr/lib/nftban/bin/nftband", mode: 0755, policy: policyAlways},
+		// v1.241 row 1286: 0750; the group (nftban) and nftban-core's capability come from
+		// the FHS permissions step that follows (fhs-spec authority).
+		{category: "binaries", srcRel: "bin/nftban-core", dstGlob: "/usr/lib/nftban/bin/nftban-core", mode: 0750, policy: policyAlways},
+		{category: "binaries", srcRel: "bin/nftband", dstGlob: "/usr/lib/nftban/bin/nftband", mode: 0750, policy: policyAlways},
 		{category: "binaries", srcRel: "bin/nftban-validate", dstGlob: "/usr/lib/nftban/bin/nftban-validate", mode: 0755, policy: policyAlways},
 		{category: "binaries", srcRel: "bin/nftban-installer", dstGlob: "/usr/lib/nftban/bin/nftban-installer", mode: 0755, policy: policyAlways},
 

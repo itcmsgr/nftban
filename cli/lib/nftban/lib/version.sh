@@ -138,6 +138,127 @@ nftban_build_date() {
     fi
 }
 
+# v1.241 row 1318 (UX-VERSION-NO-BUILD-COMMIT-LATEST-NOT-CHECKED): the build commit, the
+# component consistency and the Latest verdict come from what is already there, resolved only
+# when shown (nftban version), never at source time:
+#   - commit/source: the provenance every Go binary embeds and prints with --version,
+#     "<component> v<ver> (git <40-hex>, build <date>, source <src>)" (pkg/version Line; the
+#     format packaging/lib/provenance.sh reads). No stamp file.
+#   - Latest: the cache `nftban update check --cache` writes ({"timestamp","latest","reason",
+#     "available",...}). The reader used to look for "latest_version", a key that writer never
+#     wrote, so Latest said "not checked yet" next to a real Last-checked time.
+# An unreadable or uninjected value is named as such, never an empty field.
+
+# Prints the --version line of one NFTBan binary; empty when it is absent or does not answer.
+_nftban_bin_version_line() {
+    local bin="$1" out=""
+    [[ -x "$bin" ]] || return 0
+    out=$(timeout 5 "$bin" --version 2>/dev/null) || out=""
+    printf '%s' "${out%%$'\n'*}"
+}
+
+# Sets NFTBAN_PROV_* for the binaries (nftban-core = commit anchor, nftband) and the CLI.
+#   NFTBAN_PROV_COMMIT        full 40-hex commit of nftban-core, or "unknown"
+#   NFTBAN_PROV_COMMIT_SHOWN  "<12 hex> (source <src>)" or "unknown (<why>)"
+#   NFTBAN_PROV_SOURCE        build source kind, or "unknown"
+#   NFTBAN_PROV_CORE_VER / NFTBAN_PROV_DAEMON_VER   version each binary reports, or "unreadable"
+#   NFTBAN_PROV_CONSISTENCY   consistent | MISMATCH | UNKNOWN
+#   NFTBAN_PROV_CONSISTENCY_DETAIL  the reason for MISMATCH/UNKNOWN (empty when consistent)
+nftban_version_provenance() {
+    local bindir="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin"
+    local core_bin="${NFTBAN_CORE_BIN:-$bindir/nftban-core}" daemon_bin="${NFTBAN_DAEMON_BIN:-$bindir/nftband}"
+    local core_line daemon_line re_ver='^[^ ]+ v([^ ]+) \(git ([^,]*), build [^,]*, source ([^)]*)\)'
+    local d_commit=""
+    core_line=$(_nftban_bin_version_line "$core_bin")
+    daemon_line=$(_nftban_bin_version_line "$daemon_bin")
+
+    NFTBAN_PROV_COMMIT="unknown"; NFTBAN_PROV_SOURCE="unknown"
+    NFTBAN_PROV_CORE_VER="unreadable"; NFTBAN_PROV_DAEMON_VER="unreadable"
+    local -a m=()
+    if [[ "$core_line" =~ $re_ver ]]; then
+        m=("${BASH_REMATCH[@]}")   # the next =~ replaces BASH_REMATCH
+        NFTBAN_PROV_CORE_VER="${m[1]}"
+        if [[ "${m[2]}" =~ ^[0-9a-f]{40}$ ]]; then
+            NFTBAN_PROV_COMMIT="${m[2]}"
+            NFTBAN_PROV_SOURCE="${m[3]}"
+            NFTBAN_PROV_COMMIT_SHOWN="${NFTBAN_PROV_COMMIT:0:12} (source ${NFTBAN_PROV_SOURCE})"
+        else
+            NFTBAN_PROV_COMMIT_SHOWN="unknown (uninjected build)"
+        fi
+    elif [[ -z "$core_line" ]]; then
+        NFTBAN_PROV_COMMIT_SHOWN="unknown (nftban-core did not answer --version: $core_bin)"
+    else
+        NFTBAN_PROV_COMMIT_SHOWN="unknown (unrecognised nftban-core --version output)"
+    fi
+    if [[ "$daemon_line" =~ $re_ver ]]; then
+        NFTBAN_PROV_DAEMON_VER="${BASH_REMATCH[1]}"
+        d_commit="${BASH_REMATCH[2]}"
+    fi
+
+    local -a diff=() unk=()
+    [[ "$NFTBAN_PROV_CORE_VER" == "unreadable" ]] && unk+=("nftban-core version unreadable")
+    [[ "$NFTBAN_PROV_DAEMON_VER" == "unreadable" ]] && unk+=("nftband version unreadable")
+    [[ "$NFTBAN_PROV_CORE_VER" != "unreadable" && "$NFTBAN_PROV_CORE_VER" != "$NFTBAN_VERSION" ]] \
+        && diff+=("nftban-core ${NFTBAN_PROV_CORE_VER}")
+    [[ "$NFTBAN_PROV_DAEMON_VER" != "unreadable" && "$NFTBAN_PROV_DAEMON_VER" != "$NFTBAN_VERSION" ]] \
+        && diff+=("nftband ${NFTBAN_PROV_DAEMON_VER}")
+    # The two binaries come from one build: a different embedded commit is a mixed install.
+    [[ "$NFTBAN_PROV_COMMIT" != "unknown" && "$d_commit" =~ ^[0-9a-f]{40}$ && "$d_commit" != "$NFTBAN_PROV_COMMIT" ]] \
+        && diff+=("nftband commit ${d_commit:0:12} != nftban-core ${NFTBAN_PROV_COMMIT:0:12}")
+    local x
+    if (( ${#diff[@]} > 0 )); then
+        NFTBAN_PROV_CONSISTENCY="MISMATCH"
+        NFTBAN_PROV_CONSISTENCY_DETAIL="CLI ${NFTBAN_VERSION}"
+        for x in "${diff[@]}" "${unk[@]}"; do NFTBAN_PROV_CONSISTENCY_DETAIL+="; $x"; done
+    elif (( ${#unk[@]} > 0 )); then
+        NFTBAN_PROV_CONSISTENCY="UNKNOWN"
+        NFTBAN_PROV_CONSISTENCY_DETAIL="${unk[0]}"
+        for x in "${unk[@]:1}"; do NFTBAN_PROV_CONSISTENCY_DETAIL+="; $x"; done
+    else
+        NFTBAN_PROV_CONSISTENCY="consistent"
+        NFTBAN_PROV_CONSISTENCY_DETAIL=""
+    fi
+    return 0
+}
+
+# Sets NFTBAN_UPD_LATEST ("v<ver>" or the fallback text), NFTBAN_UPD_VERDICT and
+# NFTBAN_UPD_CHECKED from the update-check cache.
+nftban_version_update_verdict() {
+    local cache="${NFTBAN_CACHE_DIR:-/var/cache/nftban}/update_available.json" c="" latest="" ts="" reason="" avail=""
+    NFTBAN_UPD_LATEST="not checked yet"
+    NFTBAN_UPD_VERDICT="not checked yet"
+    NFTBAN_UPD_CHECKED="never (run: nftban update check)"
+    [[ -f "$cache" ]] || return 0
+    c=$(cat -- "$cache" 2>/dev/null) || c=""
+    [[ "$c" =~ \"latest\":[[:space:]]*\"([^\"]*)\" ]] && latest="${BASH_REMATCH[1]}"
+    # Legacy key, kept readable: caches written by older tooling or fixtures.
+    [[ -z "$latest" && "$c" =~ \"latest_version\":[[:space:]]*\"([^\"]*)\" ]] && latest="${BASH_REMATCH[1]}"
+    [[ "$c" =~ \"timestamp\":[[:space:]]*\"([^\"]*)\" ]] && ts="${BASH_REMATCH[1]}"
+    [[ "$c" =~ \"reason\":[[:space:]]*\"([^\"]*)\" ]] && reason="${BASH_REMATCH[1]}"
+    [[ "$c" =~ \"(available|update_available)\":[[:space:]]*(true|false) ]] && avail="${BASH_REMATCH[2]}"
+    if [[ -z "$ts" ]]; then
+        local m
+        m=$(stat -c %Y "$cache" 2>/dev/null || echo 0)
+        [[ "$m" =~ ^[0-9]+$ && "$m" -gt 0 ]] && ts=$(date -u -d "@${m}" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo "")
+    fi
+    NFTBAN_UPD_CHECKED="${ts:-unknown}"
+    latest="${latest#v}"
+    if [[ -z "$latest" || "$latest" == "unknown" ]]; then
+        NFTBAN_UPD_LATEST="unknown"
+        NFTBAN_UPD_VERDICT="check failed${reason:+: ${reason}}"
+    elif [[ "$latest" == "${NFTBAN_VERSION#v}" ]]; then
+        NFTBAN_UPD_LATEST="v${latest}"
+        NFTBAN_UPD_VERDICT="up to date"
+    elif [[ "$avail" == "true" ]]; then
+        NFTBAN_UPD_LATEST="v${latest}"
+        NFTBAN_UPD_VERDICT="update available${reason:+: ${reason}}"
+    else
+        NFTBAN_UPD_LATEST="v${latest}"
+        NFTBAN_UPD_VERDICT="differs from installed${reason:+: ${reason}}"
+    fi
+    return 0
+}
+
 # Component versions (kept in sync with main version)
 # V127 UX-1 item 1.3: GUI/API component slots are NOT shipped in v1.127+ —
 # they were advertised in prior output but never resolved to real binaries.
@@ -202,29 +323,12 @@ nftban_version_info() {
     # gets upgrade-eligibility status without running `nftban update check` separately.
     # (Scope: AUDIT_190_LIFECYCLE/V127_FULL_UX_CORRECTION_UMBRELLA_SCOPE.md UX-1 items 1.3 + 1.4)
 
-    # Read update-check cache (populated by `nftban update check`).
-    # Defaults if cache absent: Latest = "not checked yet", Last checked = "never".
-    local _cache_file="${NFTBAN_CACHE_DIR:-/var/cache/nftban}/update_available.json"
-    local _latest="not checked yet"
-    local _last_checked="never (run: nftban update check)"
-    if [[ -f "$_cache_file" ]]; then
-        # Prefer jq; fall back to grep if jq absent
-        if command -v jq &>/dev/null; then
-            local _v
-            _v=$(jq -r '.latest_version // empty' "$_cache_file" 2>/dev/null)
-            [[ -n "$_v" && "$_v" != "null" ]] && _latest="v${_v}"
-        else
-            local _v
-            _v=$(grep -oP '"latest_version":\s*"\K[^"]+' "$_cache_file" 2>/dev/null | head -1)
-            [[ -n "$_v" ]] && _latest="v${_v}"
-        fi
-        # Last-checked = cache file mtime (more reliable than parsing JSON timestamp)
-        local _mtime
-        _mtime=$(stat -c %Y "$_cache_file" 2>/dev/null || echo "0")
-        if [[ "$_mtime" -gt 0 ]]; then
-            _last_checked=$(date -d "@${_mtime}" '+%Y-%m-%d %H:%M:%S %Z' 2>/dev/null || date -r "$_cache_file" '+%Y-%m-%d %H:%M:%S %Z' 2>/dev/null || echo "unknown")
-        fi
-    fi
+    # Update-check cache (written by `nftban update check --cache`) and the binaries' embedded
+    # provenance (v1.241 row 1318). Without a cache: Latest "not checked yet", Last checked "never".
+    nftban_version_update_verdict
+    nftban_version_provenance
+    local _latest="$NFTBAN_UPD_LATEST" _last_checked="$NFTBAN_UPD_CHECKED"
+    [[ "$NFTBAN_UPD_LATEST" != "not checked yet" ]] && _latest="${NFTBAN_UPD_LATEST} (${NFTBAN_UPD_VERDICT}, checked ${NFTBAN_UPD_CHECKED})"
 
     # v1.141 PR-B (E-NO-BANNER): split decorative ━━━ frame + heading from
     # data lines so `nftban version 2>/dev/null | grep ^Version` works when
@@ -245,11 +349,13 @@ EOF
     local _build_date
     _build_date=$(nftban_build_date)
     [[ -n "${_build_date}" ]] && printf 'Build Date:     %s\n' "${_build_date}"
+    printf 'Build commit:   %s\n' "${NFTBAN_PROV_COMMIT_SHOWN}"
     cat <<EOF
 
-Components:
+Components:     ${NFTBAN_PROV_CONSISTENCY}${NFTBAN_PROV_CONSISTENCY_DETAIL:+ (${NFTBAN_PROV_CONSISTENCY_DETAIL})}
   CLI:          ${NFTBAN_CLI_VERSION}
-  Core:         ${NFTBAN_CORE_VERSION}
+  nftban-core:  ${NFTBAN_PROV_CORE_VER}
+  nftband:      ${NFTBAN_PROV_DAEMON_VER}
 
 Update Status:
   Installed:    v${NFTBAN_VERSION}
@@ -308,6 +414,7 @@ export -f nftban_version_short
 export -f nftban_version_numeric
 export -f nftban_version_check
 export -f nftban_version_info
+export -f _nftban_bin_version_line nftban_version_provenance nftban_version_update_verdict
 export -f nftban_version_check_requirements
 
 # =============================================================================

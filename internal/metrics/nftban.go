@@ -397,7 +397,7 @@ var (
 		Subsystem: "ipc",
 		Name:      "connections_rejected_total",
 		Help:      "Total IPC connections rejected by reason",
-	}, []string{"reason"}) // reason: at_capacity, auth_failed, read_error
+	}, []string{"reason"}) // reason: at_capacity, auth_failed, read_error, service_account_method, role_method
 
 	ipcConnectionWaitSeconds = promauto.NewHistogram(prometheus.HistogramOpts{
 		Namespace: "nftban",
@@ -846,7 +846,7 @@ func SetIPCConnectionsActive(count int) {
 }
 
 // RecordIPCRejection records an IPC connection rejection with reason
-// Reasons: "at_capacity", "auth_failed", "read_error", "timeout"
+// Reasons: "at_capacity", "auth_failed", "read_error", "timeout", "service_account_method", "role_method"
 func RecordIPCRejection(reason string) {
 	ipcConnectionsRejectedTotal.WithLabelValues(reason).Inc()
 }

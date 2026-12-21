@@ -93,6 +93,7 @@ build_tree(){   # $1 = tree root
     for p in "${_rw[@]}"; do mkdir -p "$T$p"; done
     mkdir -p "$T/usr/lib/nftban/bin"
     cp /usr/bin/true "$T/usr/lib/nftban/bin/nftban-core"; cp /usr/bin/true "$T/usr/lib/nftban/bin/nftband"
+    cp /usr/bin/true "$T/usr/lib/nftban/bin/nftban-validate"
     cat >"$T/etc/nftban/nftban.conf" <<EOF
 NFTBAN_CONFIG_DIR="$T/etc/nftban"
 NFTBAN_DATA_DIR="$T/var/lib/nftban"
@@ -121,6 +122,9 @@ EOF
     chown root:nftban "$T/var/lib/nftban/feeds/f.txt" "$T/var/lib/nftban/state/install_state"
     chmod 0640 "$T/var/lib/nftban/feeds/f.txt" "$T/var/lib/nftban/state/install_state"
     chmod 0644 "$T/usr/lib/nftban/lib/strict.sh"; chmod 0700 "$T/usr/lib/nftban/bin/nftband"
+    chmod 0700 "$T/usr/lib/nftban/bin/nftban-validate"
+    # v1.241 row 1286: an older release left cap_net_admin on nftband (the repair removes it).
+    setcap cap_net_admin+ep "$T/usr/lib/nftban/bin/nftband" 2>/dev/null || true
     chmod 0600 "$T/usr/share/nftban/templates/mail/t.html"
 
     # Recording fakes. Nothing here reaches the host's systemd or kernel ruleset.
@@ -216,7 +220,12 @@ for arm in unit manual; do
     [[ "$(mode_of "$T/var/lib/nftban/reports/auditors/r.txt")" == "660 root:nftban-auditor" ]] && ok "$arm: auditors 660 root:nftban-auditor" || no "$arm: auditors" "$(mode_of "$T/var/lib/nftban/reports/auditors/r.txt")"
     if [[ "$arm" == manual ]]; then
         [[ "$(mode_of "$L/lib/strict.sh")" == "755 root:root" ]] && ok "$arm: lib *.sh 755" || no "$arm: lib sh" "$(mode_of "$L/lib/strict.sh")"
-        [[ "$(mode_of "$L/bin/nftband")" == "755 root:root" ]] && ok "$arm: bin 755 root:root" || no "$arm: bin" "$(mode_of "$L/bin/nftband")"
+        [[ "$(mode_of "$L/bin/nftban-validate")" == "755 root:root" ]] && ok "$arm: bin 755 root:root" || no "$arm: bin" "$(mode_of "$L/bin/nftban-validate")"
+        # v1.241 row 1286: the privileged binaries are root:nftban 750; only nftban-core keeps a capability.
+        [[ "$(mode_of "$L/bin/nftban-core")" == "750 root:nftban" && "$(getcap "$L/bin/nftban-core" 2>/dev/null)" == *cap_net_admin* ]] \
+            && ok "$arm: nftban-core 750 root:nftban + cap_net_admin" || no "$arm: nftban-core" "$(mode_of "$L/bin/nftban-core") $(getcap "$L/bin/nftban-core" 2>/dev/null)"
+        [[ "$(mode_of "$L/bin/nftband")" == "750 root:nftban" && -z "$(getcap "$L/bin/nftband" 2>/dev/null)" ]] \
+            && ok "$arm: nftband 750 root:nftban, no file capability" || no "$arm: nftband" "$(mode_of "$L/bin/nftband") $(getcap "$L/bin/nftband" 2>/dev/null)"
         [[ "$(mode_of "$T/usr/sbin/nftban")" == "750 root:nftban" ]] && ok "$arm: sbin/nftban 750 root:nftban" || no "$arm: sbin" "$(mode_of "$T/usr/sbin/nftban")"
         [[ "$(mode_of "$T/usr/share/nftban/templates/mail/t.html")" == "644 root:root" ]] && ok "$arm: templates 644" || no "$arm: templates" "$(mode_of "$T/usr/share/nftban/templates/mail/t.html")"
     fi

@@ -238,6 +238,14 @@ func (c *Client) Check(ip string) (*Response, error) {
 	return c.Call("check", map[string]any{"ip": ip})
 }
 
+// CheckEnforcement is Check plus, when the address is banned, the daemon's enforcement class
+// for the set it was found in ("enforcement": enforced | recorded_not_enforced |
+// verification_failed, and "enforcement_detail"). v1.241; an older daemon ignores the flag
+// and the reply carries no class, which the caller treats as not verified.
+func (c *Client) CheckEnforcement(ip string) (*Response, error) {
+	return c.Call("check", map[string]any{"ip": ip, "enforcement": true})
+}
+
 // Status gets daemon status
 func (c *Client) Status() (*Response, error) {
 	return c.Call("status", nil)

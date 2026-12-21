@@ -29,6 +29,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/itcmsgr/nftban/internal/banenforce"
 	"github.com/itcmsgr/nftban/internal/nftbackend"
 	"github.com/itcmsgr/nftban/internal/persistence"
 	"github.com/itcmsgr/nftban/internal/rulefp"
@@ -59,6 +60,11 @@ func (d *Daemon) handleAddElementRequest(params map[string]any) SocketResponse {
 			log.Printf("[ADD_ELEMENT] REFUSED (never-ban exempt: %s) set=%s ip=%s — protected IP NOT added to enforcement set", reason, set, element)
 			return SocketResponse{Success: false, Error: fmt.Sprintf("refused: never-ban exempt (%s) — %s not added to enforcement set %s", reason, element, set)}
 		}
+	}
+	// v1.241 row 1006 (b): the /0 whitelist refusal is enforced here, not only in the CLI.
+	if msg := guardAddElement(set, element); msg != "" {
+		log.Printf("[ADD_ELEMENT] REFUSED set=%s element=%s: %s", set, element, msg)
+		return SocketResponse{Success: false, Error: msg}
 	}
 
 	timeout := 0
@@ -101,6 +107,11 @@ func (d *Daemon) handleDeleteElementRequest(params map[string]any) SocketRespons
 	if !validNFTBanSet(set) {
 		return SocketResponse{Success: false, Error: "invalid set: " + set}
 	}
+	// v1.241 row 1006 (b): SSH floor enforced by the daemon (was only cmd_port.sh).
+	if msg := guardDeleteElement(set, element); msg != "" {
+		log.Printf("[DELETE_ELEMENT] REFUSED set=%s element=%s: %s", set, element, msg)
+		return SocketResponse{Success: false, Error: msg}
+	}
 
 	err := d.backend.DeleteElement(d.ctx, nftbackend.DeleteElementRequest{
 		Table:   table,
@@ -135,6 +146,11 @@ func (d *Daemon) handleFlushSetRequest(params map[string]any) SocketResponse {
 	}
 	if !validNFTBanSet(set) {
 		return SocketResponse{Success: false, Error: "invalid set: " + set}
+	}
+	// v1.241 row 1006 (b): never flush a set that holds the SSH floor.
+	if msg := guardFlushSet(set); msg != "" {
+		log.Printf("[FLUSH_SET] REFUSED set=%s: %s", set, msg)
+		return SocketResponse{Success: false, Error: msg}
 	}
 
 	err := d.backend.FlushSet(d.ctx, nftbackend.FlushSetRequest{
@@ -287,15 +303,48 @@ func (d *Daemon) handleCheckRequest(params map[string]any) SocketResponse {
 		return SocketResponse{Success: false, Error: err.Error()}
 	}
 
-	return SocketResponse{
-		Success: true,
-		Data: map[string]any{
-			"ip":     ip,
-			"banned": banned,
-			"set":    set,
-		},
+	data := checkReply(ip, banned, set, params)
+	// v1.241 row 1006: on request, the whitelist membership too, so a non-root operator's
+	// `whitelist add` is confirmed by the daemon (nft needs root). An unreadable set is reported
+	// as whitelist_error (UNKNOWN), never as not whitelisted.
+	if want, _ := params["whitelist"].(bool); want {
+		wl, wlSet, werr := d.backend.CheckWhitelistIP(ip)
+		addWhitelistReply(data, wl, wlSet, werr)
 	}
+	return SocketResponse{Success: true, Data: data}
 }
+
+// addWhitelistReply adds the whitelist fields of the `check` reply.
+func addWhitelistReply(data map[string]any, wl bool, set string, err error) {
+	if err != nil {
+		data["whitelist_error"] = err.Error()
+		return
+	}
+	data["whitelisted"] = wl
+	data["whitelist_set"] = set
+}
+
+// checkReply builds the `check` reply. v1.241 row 1006: on request ("enforcement": true), a
+// banned address also carries the enforcement class of the set it was found in, decided by the
+// same shared function nftban-core uses as root (internal/banenforce). A non-root operator
+// cannot read the ruleset; the daemon can. Opt-in, so the other check callers (unban, the shell
+// nft_ipc_check) do not pay for a full ruleset read.
+func checkReply(ip string, banned bool, set string, params map[string]any) map[string]any {
+	data := map[string]any{
+		"ip":     ip,
+		"banned": banned,
+		"set":    set,
+	}
+	if want, _ := params["enforcement"].(bool); want && banned && set != "" {
+		class, detail := checkEnforcement(set, !strings.HasSuffix(set, "_ipv6"))
+		data["enforcement"] = string(class)
+		data["enforcement_detail"] = detail
+	}
+	return data
+}
+
+// checkEnforcement is the shared enforcement decision (replaceable in tests).
+var checkEnforcement = banenforce.Evaluate
 
 // handlePersistBanRequest adds an IP to persistent blacklist files
 func (d *Daemon) handlePersistBanRequest(params map[string]any) SocketResponse {
@@ -312,16 +361,6 @@ func (d *Daemon) handlePersistBanRequest(params map[string]any) SocketResponse {
 
 	// Get config directory
 	_, configDir, _, _ := getDaemonPaths()
-
-	// v1.241 row 1294 (owner FINAL 2026-12-16): a ban the kernel path would refuse (address
-	// class, internal interface) is not persisted either; the CLI persisted before the kernel
-	// refusal, leaving a blacklist.d entry that never applied.
-	if d.backend != nil {
-		if refused, why := d.backend.PersistRefusal(ip, source); refused {
-			log.Printf("[PERSIST] REFUSED ip=%s source=%s: %s — nothing written", ip, source, why)
-			return SocketResponse{Success: false, Error: "refused: not banned: " + why}
-		}
-	}
 
 	// Persist the ban
 	result, filename, err := persistence.PersistBan(configDir, ip, reason, source)

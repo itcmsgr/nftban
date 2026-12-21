@@ -79,7 +79,6 @@ NFTBAN_PORT_TIMESTAMP="$(date --iso-8601=seconds)"
 NFTBAN_PORT_DETAILED="${NFTBAN_PORT_DETAILED:-0}"
 NFTBAN_PORT_OUTPUT_FORMAT="${NFTBAN_PORT_OUTPUT_FORMAT:-table}"
 NFTBAN_PORT_FILTER_PORTS="${NFTBAN_PORT_FILTER_PORTS:-}"
-NFTBAN_PORT_COLLAPSE_RANGES="${NFTBAN_PORT_COLLAPSE_RANGES:-1}"  # Collapse consecutive inactive ports into ranges
 NFTBAN_PORT_ACTIVE_ONLY="${NFTBAN_PORT_ACTIVE_ONLY:-0}"  # Only show ports with active services (hides passive FTP ranges)
 
 # Color symbols (use nftban_output.sh if available)
@@ -308,10 +307,10 @@ nftban_port_compute_exposure() {
             icon="~"
             detail="Bound to localhost only"
         elif [[ "$fw_status" == "ALLOWED" ]]; then
-            # Listening + allowed + not loopback = EXPOSED
+            # Listening + allowed + not loopback = EXPOSED (a local inference: v1.241 U7)
             exposure="EXPOSED"
             icon="!"
-            detail="Publicly reachable"
+            detail="Listening on a non-loopback address, allowed by NFTBan (local view; external reachability not tested)"
         elif [[ "$fw_status" == "BLOCKED" ]]; then
             # Listening but firewall blocks — MISCONFIG or intentional
             exposure="MISCONFIG"
@@ -833,6 +832,10 @@ nftban_port_render_egress_status() {
     elif [[ "$ipv4_policy" == "drop" ]] || [[ "$ipv6_policy" == "drop" ]]; then
         mode="Partial"
         mode_icon="⚠️"
+    elif [[ "$ipv4_policy" == "unknown" || "$ipv6_policy" == "unknown" ]]; then
+        # An unread output chain is not "Learning" (unknown never becomes a known state).
+        mode="UNKNOWN (output chain unreadable)"
+        mode_icon="?"
     fi
 
     # Get configured outbound ports from sets
@@ -842,12 +845,12 @@ nftban_port_render_egress_status() {
     tcp_out_ports=$(timeout 5s nft list set ${NFTBAN_TABLE_IPV4} tcp_ports_out 2>/dev/null | \
         tr '\n' ' ' | \
         sed -n 's/.*elements[[:space:]]*=[[:space:]]*{[[:space:]]*\([^}]*\).*/\1/p' | \
-        tr -d ' ' || true)
+        tr -d '[:space:]' || true)
 
     udp_out_ports=$(timeout 5s nft list set ${NFTBAN_TABLE_IPV4} udp_ports_out 2>/dev/null | \
         tr '\n' ' ' | \
         sed -n 's/.*elements[[:space:]]*=[[:space:]]*{[[:space:]]*\([^}]*\).*/\1/p' | \
-        tr -d ' ' || true)
+        tr -d '[:space:]' || true)
 
     # Display status
     printf "  Mode:        %s %s\n" "$mode_icon" "$mode"
@@ -855,19 +858,24 @@ nftban_port_render_egress_status() {
     printf "  IPv6 Policy: %s\n" "$ipv6_policy"
     printf "  Rules Active: %s\n" "$rules_active"
     echo ""
-    printf "  Configured TCP Out: %s\n" "${tcp_out_ports:-none}"
-    printf "  Configured UDP Out: %s\n" "${udp_out_ports:-none}"
+    # v1.241 UX-L1 U3: with an accept policy the out sets are a list, not a policy; say so.
+    local _cfg_note=""
+    [[ "$mode" == "Learning" ]] && _cfg_note=" (not enforced: policy accept)"
+    printf "  Configured TCP Out%s: %s\n" "$_cfg_note" "${tcp_out_ports:-none}"
+    printf "  Configured UDP Out%s: %s\n" "$_cfg_note" "${udp_out_ports:-none}"
     echo ""
 
     # Phase indicator
     if [[ "$mode" == "Learning" ]]; then
         echo "  ℹ️  Phase 1: Infrastructure ready. Rules reference sets but policy=accept."
         echo "     Traffic is allowed but counters track set-matched egress."
-        echo "     To audit: uncomment log lines in output chain or run 'nftban egress audit'"
+        echo "     To audit: nftban egress audit (new outbound connections to ports outside the sets are logged, rate-limited, as NFTBAN_EGRESS_AUDIT)"
     elif [[ "$mode" == "Enforced" ]]; then
         echo "  🔒 Phase 3: Full enforcement active. Only set-matched egress allowed."
-    else
+    elif [[ "$mode" == "Partial" ]]; then
         echo "  ⚠️  Mixed state: IPv4 and IPv6 have different policies."
+    else
+        echo "  ?  The nftban output chain could not be read: no outbound verdict is given."
     fi
     echo ""
 }
@@ -1050,23 +1058,26 @@ nftban_port_render_json() {
 
 # Global config for section filtering
 NFTBAN_PORT_SECTION="${NFTBAN_PORT_SECTION:-all}"  # all, exposure, outbound
+NFTBAN_PORT_SECTION_NO=0  # v1.241 U5: running section number, reset by nftban_port_render_table
 
 nftban_port_render_section_exposure() {
     # Section 1: SERVICE EXPOSURE (v1.50.1)
-    # Correlates kernel nft state + runtime ss state → real reachability
+    # Correlates kernel nft state + runtime ss state → a LOCAL exposure view
+    # (v1.241 UX-L1 U7: nothing here tests reachability from outside the host).
     # Sources of truth: nft -j list ruleset (firewall), ss -tulpen (listeners)
 
     echo ""
     echo "┌──────────────────────────────────────────────────────────────────────────────────┐"
-    echo "│  SECTION 1: SERVICE EXPOSURE (Effective Reachability)                             │"
-    echo "│  Kernel state (nft) + Runtime (ss) = actual security posture                    │"
+    NFTBAN_PORT_SECTION_NO=$((${NFTBAN_PORT_SECTION_NO:-0} + 1))
+    printf '│  %-80s│\n' "SECTION ${NFTBAN_PORT_SECTION_NO}: SERVICE EXPOSURE (local view)"
+    echo "│  Kernel rules (nft) + listening sockets (ss); external reachability not tested   │"
     echo "└──────────────────────────────────────────────────────────────────────────────────┘"
     echo ""
     printf "%-7s %-5s %-16s %-14s %-10s %-12s %s\n" \
         "PORT" "PROTO" "SERVICE" "PROCESS" "FIREWALL" "EXPOSURE" "DETAIL"
     echo "──────────────────────────────────────────────────────────────────────────────────────"
 
-    local count_exposed=0 count_blocked=0 count_internal=0 count_misconfig=0 count_unused=0 count_total=0
+    local count_exposed=0 count_blocked=0 count_internal=0 count_misconfig=0 count_unused=0 count_total=0 count_hidden=0
 
     # Collect ALL ports — from both listeners AND firewall rules
     local -A all_ports=()
@@ -1116,11 +1127,22 @@ nftban_port_render_section_exposure() {
 
         # Process info
         local k4="${proto}_${port}_ipv4" k6="${proto}_${port}_ipv6"
+
+        # v1.241 UX-L1 U4: --active (NFTBAN_PORT_ACTIVE_ONLY) hides rows with no listener here
+        # too, as the JSON and md/csv renderers already did; the footer says how many.
+        if (( NFTBAN_PORT_ACTIVE_ONLY )) && [[ -z "${NFTBAN_PORT_LISTEN_MAP[$k4]+x}${NFTBAN_PORT_LISTEN_MAP[$k6]+x}" ]]; then
+            count_hidden=$((count_hidden + 1))
+            continue
+        fi
         local proc="${NFTBAN_PORT_LISTEN_MAP[$k4]:-${NFTBAN_PORT_LISTEN_MAP[$k6]:-}}"
         local proc_display="-"
         if [[ -n "$proc" ]]; then
             proc_display="${proc:0:14}"
             [[ ${#proc} -gt 14 ]] && proc_display="${proc:0:12}.."
+        else
+            # v1.241 UX-L1 U15: no listener, so the name is only the registry/IANA name for
+            # the port, not an installed service. PROCESS stays the authority.
+            if [[ "$svc" == "unknown" ]]; then svc="-"; else svc="(${svc:0:14})"; fi
         fi
 
         # Compute exposure
@@ -1169,6 +1191,7 @@ nftban_port_render_section_exposure() {
     [[ $count_blocked -gt 0 ]] && printf "  |  BLOCKED: %d" "$count_blocked"
     [[ $count_misconfig -gt 0 ]] && printf "  |  ${C_RED:-}MISCONFIG: %d${C_RESET:-}" "$count_misconfig"
     [[ $count_unused -gt 0 ]] && printf "  |  UNUSED: %d" "$count_unused"
+    (( NFTBAN_PORT_ACTIVE_ONLY )) && printf "  |  Hidden: %d (no listener; --active)" "$count_hidden"
     echo ""
     echo ""
 
@@ -1179,7 +1202,7 @@ nftban_port_render_section_exposure() {
         echo ""
     fi
     if [[ $count_unused -gt 0 ]]; then
-        echo -e "  ${C_YELLOW:-}NOTE:${C_RESET:-} $count_unused firewall rule(s) allow ports with no running service."
+        echo -e "  ${C_YELLOW:-}NOTE:${C_RESET:-} $count_unused port/protocol entries are allowed by NFTBan with no running service."
         echo ""
     fi
 }
@@ -1190,7 +1213,8 @@ nftban_port_render_section_inbound() {
 
     echo ""
     echo "┌──────────────────────────────────────────────────────────────────────────────────┐"
-    echo "│  SECTION 2: INBOUND FIREWALL POLICY                                              │"
+    NFTBAN_PORT_SECTION_NO=$((${NFTBAN_PORT_SECTION_NO:-0} + 1))
+    printf '│  %-80s│\n' "SECTION ${NFTBAN_PORT_SECTION_NO}: INBOUND FIREWALL POLICY"
     echo "│  What ports are allowed for incoming connections (regardless of listeners)       │"
     echo "└──────────────────────────────────────────────────────────────────────────────────┘"
     echo ""
@@ -1307,7 +1331,7 @@ nftban_port_render_section_inbound() {
         echo "  (No inbound ports allowed in firewall)"
     fi
     echo ""
-    echo "Total inbound allowed: $count"
+    echo "Total inbound port/protocol entries allowed: $count"
     echo ""
 }
 
@@ -1317,7 +1341,8 @@ nftban_port_render_section_outbound() {
 
     echo ""
     echo "┌──────────────────────────────────────────────────────────────────────────────────┐"
-    echo "│  SECTION 3: OUTBOUND FIREWALL POLICY                                             │"
+    NFTBAN_PORT_SECTION_NO=$((${NFTBAN_PORT_SECTION_NO:-0} + 1))
+    printf '│  %-80s│\n' "SECTION ${NFTBAN_PORT_SECTION_NO}: OUTBOUND FIREWALL POLICY"
     echo "│  What ports are allowed for outgoing connections (egress dependencies)           │"
     echo "└──────────────────────────────────────────────────────────────────────────────────┘"
     echo ""
@@ -1410,7 +1435,7 @@ nftban_port_render_section_outbound() {
         echo "  (No outbound ports explicitly allowed - default policy applies)"
     fi
     echo ""
-    echo "Total outbound allowed: $count"
+    echo "Total outbound port/protocol entries allowed: $count"
     echo ""
 }
 
@@ -1422,7 +1447,8 @@ nftban_port_render_section_per_ip_access() {
 
     echo ""
     echo "┌──────────────────────────────────────────────────────────────────────────────────┐"
-    echo "│  SECTION 4: PER-IP ACCESS RULES                                                  │"
+    NFTBAN_PORT_SECTION_NO=$((${NFTBAN_PORT_SECTION_NO:-0} + 1))
+    printf '│  %-80s│\n' "SECTION ${NFTBAN_PORT_SECTION_NO}: PER-IP ACCESS RULES"
     echo "│  Per-IP port access grants (nftban port allow)                                   │"
     echo "└──────────────────────────────────────────────────────────────────────────────────┘"
     echo ""
@@ -1491,7 +1517,9 @@ nftban_port_render_table() {
         printf "║  Port Status                    %-12s                                      ║\n" "$short_ts"
         echo "╚══════════════════════════════════════════════════════════════════════════════════╝"
 
-        # Render requested sections
+        # Render requested sections. v1.241 UX-L1 U5: sections are numbered in the order they
+        # are shown (the inbound section is not shown by default; outbound alone is SECTION 1).
+        NFTBAN_PORT_SECTION_NO=0
         case "$section" in
             listening|inbound|exposure)
                 nftban_port_render_section_exposure
@@ -1511,7 +1539,8 @@ nftban_port_render_table() {
 
         # Legend
         echo "Legend:"
-        echo -e "  ! EXPOSED   = Listening + firewall allows + bound to network"
+        echo -e "  ! EXPOSED   = Listening on a non-loopback address + allowed by NFTBan"
+        echo -e "                (local view; external reachability not tested)"
         echo -e "  x BLOCKED   = Not reachable (firewall drops or no rule)"
         echo -e "  ~ INTERNAL  = Bound to localhost only (never reachable externally)"
         echo -e "  ? MISCONFIG = Listening but firewall blocks (check config)"

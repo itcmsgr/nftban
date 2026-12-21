@@ -219,30 +219,47 @@ perms_enforce_lib_files() {
         # CRITICAL: Go binaries in bin/ need to be executable (755)
         # BUG FIX: Previously all non-.sh files got 644, breaking nftban-core/nftband
         if [[ -d "$PERMS_LIB/bin" ]]; then
-            perms_run find "$PERMS_LIB/bin" -type f ! -perm 0755 -exec chmod 0755 {} +
-            perms_run find "$PERMS_LIB/bin" -type f \( ! -user root -o ! -group root \) -exec chown root:root {} +
-            perms_say "  ✓ Binaries in $PERMS_LIB/bin set to 755 (executable)"
+            # v1.241 row 1286 (fhs-spec): nftban-core and nftband are root:nftban 0750; every
+            # other binary stays root:root 0755.
+            local _priv=(-name nftban-core -o -name nftband)
+            perms_run find "$PERMS_LIB/bin" -type f ! \( "${_priv[@]}" \) ! -perm 0755 -exec chmod 0755 {} +
+            perms_run find "$PERMS_LIB/bin" -type f ! \( "${_priv[@]}" \) \( ! -user root -o ! -group root \) -exec chown root:root {} +
+            # chown clears security.capability: ownership first, then the capability below.
+            perms_run find "$PERMS_LIB/bin" -maxdepth 1 -type f \( "${_priv[@]}" \) \( ! -user root -o ! -group nftban \) -exec chown root:nftban {} +
+            perms_run find "$PERMS_LIB/bin" -maxdepth 1 -type f \( "${_priv[@]}" \) ! -perm 0750 -exec chmod 0750 {} +
+            perms_say "  ✓ Binaries in $PERMS_LIB/bin set to 755; nftban-core and nftband root:nftban 750"
 
-            # CRITICAL: Restore CAP_NET_ADMIN for nftables operations
-            # Without this capability, nftban-core and nftband cannot modify firewall rules
-            # v1.240: set only when the file's capability set is not exactly cap_net_admin+ep
+            # CRITICAL: nftban-core needs CAP_NET_ADMIN (its privilege gate for nftban-group
+            # members). v1.240: set only when the capability set is not exactly cap_net_admin+ep
             # (setcap rewrites the security.capability xattr, which changes the ctime).
+            # v1.241 row 1286: nftband runs as root under nftband.service and carries NO file
+            # capability; one left by an older release is removed.
             if command -v setcap &>/dev/null; then
-                local _cap
+                local _cap _f
                 for binary in nftban-core nftband; do
-                    if [[ -f "$PERMS_LIB/bin/$binary" ]]; then
-                        # getcap prints "<path> cap_net_admin=ep" (libcap >= 2.4x) or
-                        # "<path> = cap_net_admin+ep" (older libcap).
-                        _cap="$(getcap "$PERMS_LIB/bin/$binary" 2>/dev/null || true)"
-                        _cap="${_cap#"$PERMS_LIB/bin/$binary"}"
-                        _cap="${_cap# }"
-                        if [[ "$_cap" == "cap_net_admin=ep" || "$_cap" == "= cap_net_admin+ep" ]]; then
-                            perms_say "  ✓ CAP_NET_ADMIN already set on $binary"
-                        elif setcap 'cap_net_admin+ep' "$PERMS_LIB/bin/$binary" 2>/dev/null; then
-                            perms_say "  ✓ CAP_NET_ADMIN set on $binary"
+                    _f="$PERMS_LIB/bin/$binary"
+                    [[ -f "$_f" ]] || continue
+                    # getcap prints "<path> cap_net_admin=ep" (libcap >= 2.4x) or
+                    # "<path> = cap_net_admin+ep" (older libcap); nothing when unset.
+                    _cap="$(getcap "$_f" 2>/dev/null || true)"
+                    _cap="${_cap#"$_f"}"
+                    _cap="${_cap# }"
+                    if [[ "$binary" == "nftband" ]]; then
+                        if [[ -z "$_cap" ]]; then
+                            perms_say "  ✓ nftband has no file capability"
+                        elif [[ "${PERMS_DRYRUN:-0}" == "1" ]]; then
+                            perms_say "DRYRUN: setcap -r $_f"
+                        elif setcap -r "$_f" 2>/dev/null; then
+                            perms_say "  ✓ Removed the file capability from nftband (runs as root under nftband.service)"
                         else
-                            perms_warn "  Failed to set CAP_NET_ADMIN on $binary"
+                            perms_warn "  Failed to remove the file capability from nftband"
                         fi
+                    elif [[ "$_cap" == "cap_net_admin=ep" || "$_cap" == "= cap_net_admin+ep" ]]; then
+                        perms_say "  ✓ CAP_NET_ADMIN already set on $binary"
+                    elif setcap 'cap_net_admin+ep' "$_f" 2>/dev/null; then
+                        perms_say "  ✓ CAP_NET_ADMIN set on $binary"
+                    else
+                        perms_warn "  Failed to set CAP_NET_ADMIN on $binary"
                     fi
                 done
             fi
@@ -410,11 +427,8 @@ perms_enforce_log_files() {
             perms_say "Skipping absent optional path: $PERMS_LOG/suricata (Suricata not provisioned)"
         elif [[ -d "$PERMS_LOG/suricata" ]]; then
             perms_say "Securing suricata log directory and files (suricata:nftban)"
-            # Add suricata to nftban group if not already (must come first)
-            if id suricata >/dev/null 2>&1 && ! id -nG suricata 2>/dev/null | grep -qw nftban; then
-                perms_run usermod -aG nftban suricata
-            fi
-            # Directory: suricata:nftban 770 (suricata writes, nftban reads)
+            # v1.241: suricata is NOT added to the nftban group (see perms_enforce_suricata_identity).
+            # Directory: suricata:nftban 2770 (suricata writes, nftban reads; setgid keeps new files in group nftban)
             # Only chown to suricata if user exists, otherwise use root
             if id suricata &>/dev/null; then
                 perms_run find "$PERMS_LOG/suricata" -maxdepth 0 \( ! -user suricata -o ! -group nftban \) -exec chown suricata:nftban {} +
@@ -423,11 +437,45 @@ perms_enforce_log_files() {
                 perms_run find "$PERMS_LOG/suricata" -maxdepth 0 \( ! -user root -o ! -group nftban \) -exec chown root:nftban {} +
                 perms_run find "$PERMS_LOG/suricata" -type f \( ! -user root -o ! -group nftban \) -exec chown root:nftban {} +
             fi
-            perms_run find "$PERMS_LOG/suricata" -maxdepth 0 ! -perm 0770 -exec chmod 0770 {} +
+            perms_run find "$PERMS_LOG/suricata" -maxdepth 0 ! -perm 2770 -exec chmod 2770 {} +
             # Files: 640
             perms_run find "$PERMS_LOG/suricata" -type f ! -perm 0640 -exec chmod 0640 {} +
         fi
     fi
+}
+
+perms_enforce_suricata_identity() {
+    # v1.241 (owner GO 2026-12-16, item c): the suricata account is not an nftban group member.
+    # Membership gave it nftban-socket access, read of /etc/nftban and exec of the nftban
+    # binaries; it needs only to reach $PERMS_LOG/suricata (2770 suricata:nftban) through
+    # $PERMS_LOG (0750 nftban:nftban). It gets traverse-only on $PERMS_LOG via the ACL u:suricata:x.
+    # Order: ACL first, then leave the group, then restart a running suricata whose process
+    # still carries the nftban group (supplementary groups are fixed at process start).
+    id suricata >/dev/null 2>&1 || return 0
+    [[ -d "$PERMS_LOG" ]] || return 0
+    local rc=0 gid pid
+
+    if ! command -v setfacl >/dev/null 2>&1; then
+        perms_err "setfacl not found: suricata cannot traverse $PERMS_LOG (install the acl package)"
+        rc=1
+    elif [[ $'\n'"$(getfacl -cp "$PERMS_LOG" 2>/dev/null)"$'\n' != *$'\nuser:suricata:--x\n'* ]]; then
+        perms_say "Granting suricata traverse-only access to $PERMS_LOG (ACL u:suricata:x)"
+        perms_run setfacl -m u:suricata:x "$PERMS_LOG" || rc=1
+    fi
+
+    if [[ $rc -eq 0 && " $(id -nG suricata 2>/dev/null) " == *" nftban "* ]]; then
+        perms_say "Removing suricata from the nftban group"
+        perms_run gpasswd -d suricata nftban >/dev/null || rc=1
+    fi
+
+    gid=$(getent group nftban | cut -d: -f3)
+    pid=$(systemctl show -p MainPID --value suricata.service 2>/dev/null)
+    if [[ $rc -eq 0 && -n "$gid" && "${pid:-0}" =~ ^[1-9][0-9]*$ ]] &&
+        awk -v g="$gid" '/^Groups:/ { for (i = 2; i <= NF; i++) if ($i == g) f = 1 } END { exit !f }' "${PERMS_PROCFS:-/proc}/$pid/status" 2>/dev/null; then
+        perms_say "Restarting suricata: its running process still holds the nftban group"
+        perms_run systemctl restart suricata.service || rc=1
+    fi
+    return $rc
 }
 
 # NOTE: perms_enforce_usrshare removed - now handled by perms_enforce_from_fhs_spec()
@@ -570,6 +618,9 @@ nftban_permissions_enforce_all() {
         perms_enforce_cache_files || errors=$((errors + 1))
     fi
 
+    # Step 3: suricata identity (both branches above; v1.241)
+    perms_enforce_suricata_identity || errors=$((errors + 1))
+
     perms_say ""
     if ((errors > 0)); then
         perms_err "Permission enforcement completed with $errors error(s)"
@@ -618,9 +669,19 @@ nftban_permissions_check() {
         # Normalize expected mode (strip leading 0)
         local exp_mode_norm="${exp_mode#0}"
 
+        # v1.241 UX-L1 U17: expect what enforce sets. When the spec owner is an optional-module
+        # account that does not exist (e.g. suricata on a host without Suricata), enforce
+        # (perms_enforce_from_fhs_spec) falls back to root; checking against the absent account
+        # reported a "wrong ownership" that enforce can never change.
+        local _eff_owner="$exp_owner"
+        if [[ "$exp_owner" != "root" ]] && ! id -u "$exp_owner" >/dev/null 2>&1; then
+            _eff_owner="root"
+            perms_say "INFO: $path: owner account '$exp_owner' does not exist (module dormant); expecting root:$exp_group"
+        fi
+
         # Check ownership
-        if [[ "$act_owner" != "$exp_owner" || "$act_group" != "$exp_group" ]]; then
-            perms_warn "$path has wrong ownership: $act_owner:$act_group (expected: $exp_owner:$exp_group)"
+        if [[ "$act_owner" != "$_eff_owner" || "$act_group" != "$exp_group" ]]; then
+            perms_warn "$path has wrong ownership: $act_owner:$act_group (expected: $_eff_owner:$exp_group)"
             # v1.19.20 FIX
             ((issues++)) || true
         fi

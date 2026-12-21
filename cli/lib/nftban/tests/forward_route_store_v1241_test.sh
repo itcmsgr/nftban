@@ -492,7 +492,7 @@ out=$(wn "$banfn; _nftban_ban_cidr_scope_note 198.51.100.0/24")
 out=$(wn "$banfn; _nftban_ban_cidr_scope_note 2001:db8::/48")
 [[ "$out" == *"(none classified)"*"--family 6"* ]] && ok "WN2 empty IPv6 set = 'none classified', family 6" || no "WN2" "$out"
 out=$(wn "$emufn; _nftban_emulate_ban_scope ip 198.51.100.7 blacklist_ipv4 198.51.100.0/24")
-[[ "$out" == "block|The address 198.51.100.7 is part of 198.51.100.0/24, which is in blacklist_ipv4. Bans apply to traffic entering from WAN/untrusted interfaces; they do not apply to internal interfaces (br-app0, docker0)." ]] \
+[[ "$out" == "block|The address 198.51.100.7 is part of 198.51.100.0/24, which is in blacklist_ipv4. Bans (manual, CIDR, feed, GeoBan) apply to WAN ingress only; they do not apply to traffic entering from internal interfaces (br-app0, docker0)." ]] \
     && ok "WN3 emulate: a WAN address in a ban set = block, with the scope note naming the internal interfaces" || no "WN3" "$out"
 out=$(wn "$emufn; _nftban_emulate_ban_scope ip 192.0.2.67 blacklist_manual_ipv4 192.0.2.67")
 [[ "$out" == "allow|The address 192.0.2.67 is in blacklist_manual_ipv4 (192.0.2.67), but its traffic enters on internal interface br-app0: bans do not apply to internal networks; port/route policy governs it"* ]] \

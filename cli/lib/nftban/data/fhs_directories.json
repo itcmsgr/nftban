@@ -957,7 +957,7 @@
       },
       {
         "path": "/var/log/nftban/suricata",
-        "mode": "0770",
+        "mode": "2770",
         "owner": "suricata",
         "group": "nftban",
         "description": "Suricata EVE logs (suricata writes, nftban reads)",

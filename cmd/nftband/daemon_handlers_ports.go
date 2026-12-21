@@ -262,6 +262,12 @@ func (d *Daemon) handleDeletePortElementRequest(params map[string]any) SocketRes
 		setNames = []string{"tcp_ports_in"}
 	}
 
+	// v1.241 row 1006 (b): SSH floor enforced by the daemon (was only cmd_port.sh:671-682).
+	if msg := guardDeletePortElements(setNames, portsList); msg != "" {
+		log.Printf("[delete_port_element] REFUSED ports=%v sets=%v: %s", portsList, setNames, msg)
+		return SocketResponse{Success: false, Error: msg}
+	}
+
 	deleted := 0
 	for _, setName := range setNames {
 		// IPv4 - use GetPortSet (not GetOrCreatePortSet) to avoid creating empty sets

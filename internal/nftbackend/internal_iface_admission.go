@@ -28,7 +28,6 @@ import (
 	"strings"
 
 	"github.com/itcmsgr/nftban/internal/bansource"
-	"github.com/itcmsgr/nftban/internal/netutil"
 )
 
 // internalIfaceSet is the existing forward classification of internal interfaces.
@@ -115,6 +114,16 @@ const internalRouteHint = "internal network: use port/route policy (nftban firew
 // every ban match off internal ingress. unknown=true when the classification could not be
 // read: the ban is then admitted.
 func (b *Backend) detectorInternalRejection(req BanRequest) (reject bool, reason string, unknown bool) {
+	read := b.internalPrefixes
+	if read == nil {
+		read = readInternalPrefixes
+	}
+	return internalRejectionWith(read, req)
+}
+
+// internalRejectionWith is the decision of detectorInternalRejection with the classification
+// reader passed in, so a batch caller (the blacklist.d sync) reads it once per family.
+func internalRejectionWith(read internalPrefixesFunc, req BanRequest) (reject bool, reason string, unknown bool) {
 	var target netip.Prefix
 	if strings.Contains(req.IP, "/") {
 		p, err := netip.ParsePrefix(strings.TrimSpace(req.IP))
@@ -129,10 +138,6 @@ func (b *Backend) detectorInternalRejection(req BanRequest) (reject bool, reason
 		}
 		a = a.Unmap()
 		target = netip.PrefixFrom(a, a.BitLen())
-	}
-	read := b.internalPrefixes
-	if read == nil {
-		read = readInternalPrefixes
 	}
 	prefixes, err := read(target.Addr().Is6())
 	if err != nil {
@@ -149,16 +154,30 @@ func (b *Backend) detectorInternalRejection(req BanRequest) (reject bool, reason
 	return false, "", false
 }
 
-// PersistRefusal applies, before an operator ban is written to blacklist.d, the two pre-write
-// gates Ban applies to the kernel (address class, internal interface), so a ban the kernel would
-// refuse is not persisted either (owner FINAL 2026-12-16: an admin ban of an internal address is
-// refused and nothing is persisted). The never-ban exemption stays in Ban. UNKNOWN = admit.
-func (b *Backend) PersistRefusal(ip, source string) (bool, string) {
-	if reject, reason := netutil.EnforcementClassReject(ip); reject {
-		return true, fmt.Sprintf("non-bannable address class (%s)", reason)
+// InternalIfaceSyncFilter returns, for one family, the internal-interface decision Ban applies
+// (the same internalRejectionWith, as an operator entry), for the blacklist.d -> manual set sync
+// (v1.241 row 1305, sync limb): an entry written before the owner FINAL 2026-12-16 decision, or
+// hand-edited, must not re-apply at reload/boot. The classification is read ONCE per call (a
+// sync can carry thousands of entries). reject and UNKNOWN are counted in the same stats as Ban;
+// UNKNOWN admits, as in Ban. The file is never edited: the entry stays on disk.
+func (b *Backend) InternalIfaceSyncFilter(v6 bool) func(ip string) (reject bool, reason string, unknown bool) {
+	read := b.internalPrefixes
+	if read == nil {
+		read = readInternalPrefixes
 	}
-	if reject, reason, _ := b.detectorInternalRejection(BanRequest{IP: ip, Source: source, Origin: bansource.OriginOperator}); reject {
-		return true, reason
+	prefixes, err := read(v6)
+	cached := func(bool) (map[netip.Prefix]string, error) { return prefixes, err }
+	return func(ip string) (bool, string, bool) {
+		reject, reason, unknown := internalRejectionWith(cached, BanRequest{IP: ip, Source: "manual", Origin: bansource.OriginOperator})
+		if reject || unknown {
+			b.mu.Lock()
+			if reject {
+				b.stats.InternalIfaceSkips++
+			} else {
+				b.stats.InternalIfaceUnknown++
+			}
+			b.mu.Unlock()
+		}
+		return reject, reason, unknown
 	}
-	return false, ""
 }

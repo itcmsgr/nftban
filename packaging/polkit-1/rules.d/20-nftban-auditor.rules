@@ -59,14 +59,18 @@
 //   ✓ Principle of least privilege
 //   ✓ Defense in depth
 //
-// Note: Auditors also use file system permissions for log access
-//       See /var/log/nftban/ (group: nftban-auditor, mode: 750)
-//       See /var/lib/nftban/reports/ (group: nftban-auditor, mode: 750)
+// Note (v1.241, row 1319): besides these systemd reads, the group has
+//       /var/lib/nftban/reports/auditors (0770 root:nftban-auditor, FHS spec).
+//       It does NOT run the nftban CLI (the dispatcher admits root or the
+//       nftban group only) and has no group access to /var/log/nftban
+//       (0750 nftban:nftban); `nftban health fix` may add read ACLs on some
+//       log files (nftban_health_fix_auditor_acls).
 //
 // Version History:
 //   v1.0.19: Created from 50-nftban-v030.rules (which was a placeholder)
 //            Replaces "use file permissions only" model with actual Polkit rules
-//            Enables registry-driven CLI commands for auditors
+//   v1.241:  Comments corrected to the access actually granted (row 1319);
+//            the rule itself is unchanged
 // =============================================================================
 
 polkit.addRule(function (action, subject) {
@@ -138,16 +142,17 @@ polkit.addRule(function (action, subject) {
 // - Cannot see nftables directly (still requires nftban-core)
 // - File system access controlled separately via Unix permissions
 //
-// Registry Integration:
-// - commands.registry.yml defines which CLI commands auditors can run
-// - Commands with audience=["auditor"] are exposed to this group
-// - Examples: status, health, search, list, report, stats
-// - Non-auditor commands (ban, unban, sync) blocked at CLI level
+// CLI (v1.241, row 1319, measured):
+// - nftban-auditor members cannot run the nftban CLI: the dispatcher admits
+//   root or the nftban group only. Audience tags in commands.registry.yml
+//   do not grant execution.
 //
-// File System Permissions:
-// - /var/log/nftban/: nftban:nftban-auditor 750
-// - /var/lib/nftban/reports/: nftban:nftban-auditor 750
-// - /etc/nftban/: nftban:nftban 750 (auditors use --config-view flag)
+// File System Permissions (FHS spec, nftban_fhs_spec.sh):
+// - /var/lib/nftban/reports/auditors: root:nftban-auditor 0770
+// - /var/log/nftban/: nftban:nftban 0750 (optional read ACLs on some log
+//   files via `nftban health fix`)
+// - /etc/nftban/: root:nftban 0750 (optional read ACL on nftban.conf via
+//   `nftban health fix`)
 //
 // Comparison to nftban Group (two-tier model; nftban-panel tier retired v1.137):
 // - nftban: Full access (start/stop/restart + daemon-reload)

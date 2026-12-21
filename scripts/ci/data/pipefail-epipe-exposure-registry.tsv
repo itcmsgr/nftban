@@ -148,8 +148,6 @@ product	cli/lib/nftban/cli/cmd_health_analysis.sh	ddca6bc1532e0abb	1	head	E	n/a	
 product	cli/lib/nftban/cli/cmd_login.sh	cd075aad3fd5abe7	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_nftables.sh	2690e5b116944228	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_polkit.sh	047be958fe587031	1	head	B	n/a	UNVERIFIED	-
-product	cli/lib/nftban/cli/cmd_polkit.sh	3906228bc80810fe	1	grep-q	B	n/a	UNVERIFIED	-
-product	cli/lib/nftban/cli/cmd_polkit.sh	4f308ba39ff830bb	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_port.sh	2073964b8c992375	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_port.sh	46ca237af4d6fdd0	1	grep-q	E	n/a	UNVERIFIED	fn=nftban_cmd_port; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_port.sh	5bb7bd967c1e58fc	1	head	B	n/a	UNVERIFIED	-
@@ -365,7 +363,6 @@ product	cli/lib/nftban/core/nftban_health_checks_services.sh	ee27cbe30bfebed8	1	
 product	cli/lib/nftban/core/nftban_health_fixes.sh	2fc534e10083ed54	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_health_fixes.sh	5f113954e0d871fb	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_health_fixes.sh	620d81e3e200f876	1	grep-q	B	n/a	UNVERIFIED	-
-product	cli/lib/nftban/core/nftban_health_fixes.sh	722152c232e9a84d	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_health_fixes.sh	7bc980c600d52abf	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_health_render.sh	0aec2e06ba49a4cd	1	head	E	n/a	UNVERIFIED	fn=nftban_health_render_terminal; needs a producer-size probe on a representative host
 product	cli/lib/nftban/core/nftban_ip_and_stats.sh	006f52df561bcd15	1	grep-q	A	n/a	UNVERIFIED	fn=get_live_ruleset; security_or_count_surface=YES; MEASURED 65024 on the shape; prod ruleset 168-196KB (fleet record)
@@ -384,7 +381,6 @@ product	cli/lib/nftban/core/nftban_output.sh	11086ed96c71ac78	1	grep-q	B	n/a	UNV
 product	cli/lib/nftban/core/nftban_output.sh	4630080e876945a3	1	head	E	n/a	UNVERIFIED	fn=nftban_center_text; needs a producer-size probe on a representative host
 product	cli/lib/nftban/core/nftban_output.sh	5712880c1aaee1c4	1	grep-q	A	n/a	UNVERIFIED	fn=nftban_center_text; security_or_count_surface=YES; MEASURED 65024 on the shape; prod ruleset 168-196KB (fleet record)
 product	cli/lib/nftban/core/nftban_output.sh	654a6e71c6fc7c0d	1	head	C	n/a	UNVERIFIED	-
-product	cli/lib/nftban/core/nftban_permissions.sh	0804cadcab911cb7	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_portscan.sh	4422ac319de7ba69	1	head	C	shared	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_portscan.sh	b8a47983351c6530	1	head	C	shared	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_portscan.sh	c04c895e470c4802	1	head	C	shared	UNVERIFIED	-
@@ -546,7 +542,6 @@ product	cli/lib/nftban/lib/ssh_admin_port_guard.sh	92bdc8193f523676	1	grep-q	E	n
 product	cli/lib/nftban/lib/ssh_port_detect.sh	1147d72da7fa6b7a	1	grep-q	A	n/a	UNVERIFIED	fn=nftban_ssh_port_in_both_sets; security_or_count_surface=YES; MEASURED 65024 (~1600 set elements); 20/20 fail at 205291B
 product	cli/lib/nftban/lib/ssh_port_detect.sh	316e04626f7d2a45	1	grep-q	A	n/a	UNVERIFIED	fn=nftban_ssh_port_in_both_sets; security_or_count_surface=YES; MEASURED 65024 (~1600 set elements); 20/20 fail at 205291B
 product	cli/lib/nftban/lib/ssh_port_detect.sh	5baec49a2e55b485	1	head	C	n/a	UNVERIFIED	-
-product	cli/lib/nftban/lib/version.sh	aafe95f932c72f68	1	head	E	n/a	UNVERIFIED	fn=nftban_version_info; needs a producer-size probe on a representative host
 product	cli/lib/nftban/lib/version.sh	d88b468c11c668ca	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/lib/whitelist_members.sh	1d19e3cd085c360a	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/setup/configure_grafana_datasource.sh	39988473a0f66596	1	head	D	n/a	UNVERIFIED	-

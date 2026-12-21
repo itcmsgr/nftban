@@ -8,7 +8,7 @@
 # meta:created_date="2026-04-18"
 # meta:description="Soak validation: read-only checks + one bounded rebuild"
 # meta:input="None"
-# meta:output="JSON log at /var/log/nftban/soak/"
+# meta:output="JSON log at /var/log/nftban/soak/; script output in the journal (nftban-soak)"
 # meta:depends="nftban-soak-check.sh"
 # meta:inventory.files="/usr/local/sbin/nftban-soak-check.sh,/var/log/nftban/soak/"
 # meta:inventory.binaries="/usr/sbin/nftban,/usr/sbin/nft"
@@ -32,6 +32,10 @@ Wants=nftband.service
 
 [Service]
 Type=oneshot
+# v1.241 row 1302: skipped (not failed) without firewall authority (master switch off,
+# refused install), like the other automatic units: the soak runs a rebuild and judges a
+# firewall that is not meant to be there.
+ExecCondition=+/usr/lib/nftban/bin/nftband --authority-check
 ExecStart=/usr/lib/nftban/scripts/nftban-soak-check.sh
 User=root
 Group=root
@@ -47,9 +51,12 @@ IOSchedulingPriority=7
 # slowest observed run with >2x margin, still bounded.
 TimeoutStartSec=600
 
-# Logging
-StandardOutput=append:/var/log/nftban/soak/cron.log
-StandardError=append:/var/log/nftban/soak/cron.log
+# Logging. v1.241 row 1302: the journal (`journalctl -t nftban-soak`), like the other units.
+# `append:/var/log/nftban/soak/cron.log` could not be opened by systemd under SELinux
+# Enforcing on EL10 (209/STDOUT before the script ran, every host). The per-run JSON the
+# script writes in /var/log/nftban/soak/ is unchanged.
+StandardOutput=journal
+StandardError=journal
 SyslogIdentifier=nftban-soak
 
 # =============================================================================

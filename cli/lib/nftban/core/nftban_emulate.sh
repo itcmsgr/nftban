@@ -436,8 +436,8 @@ _nftban_emulate_ban_scope() {
     sc=$(_nftban_emulate_scope "$1" "$2"); kind="${sc%%|*}"; what="${sc#*|}"
     case "$kind" in
         internal) printf 'allow|The address %s is in %s (%s), but its traffic enters on internal interface %s: bans do not apply to internal networks; port/route policy governs it (nftban firewall forward allow route … --action drop).' "$2" "$3" "$4" "$what" ;;
-        external) printf 'block|The address %s is part of %s, which is in %s. Bans apply to traffic entering from WAN/untrusted interfaces; they do not apply to internal interfaces (%s).' "$2" "$4" "$3" "$what" ;;
-        *) printf 'block|The address %s is part of %s, which is in %s. Scope UNKNOWN: %s, so it is not known whether this ban applies (it does not apply to traffic entering from internal interfaces).' "$2" "$4" "$3" "$what" ;;
+        external) printf 'block|The address %s is part of %s, which is in %s. Bans (manual, CIDR, feed, GeoBan) apply to WAN ingress only; they do not apply to traffic entering from internal interfaces (%s).' "$2" "$4" "$3" "$what" ;;
+        *) printf 'block|The address %s is part of %s, which is in %s. Scope UNKNOWN: %s, so it is not known whether this ban applies (bans (manual, CIDR, feed, GeoBan) apply to WAN ingress only, never to traffic entering from internal interfaces).' "$2" "$4" "$3" "$what" ;;
     esac
 }
 

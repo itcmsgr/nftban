@@ -21,11 +21,63 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
-	"github.com/itcmsgr/nftban/internal/nftenforce"
-	"github.com/itcmsgr/nftban/internal/procenv"
+	"github.com/itcmsgr/nftban/internal/banenforce"
+	"github.com/itcmsgr/nftban/pkg/ipc"
 )
+
+// banVerifyEUID reports the caller's effective uid (replaceable in tests).
+var banVerifyEUID = os.Geteuid
+
+// banChecker is the read-only daemon query used to verify a non-root operator's ban.
+type banChecker interface {
+	CheckEnforcement(ip string) (*ipc.Response, error)
+}
+
+// verifyBan confirms the address is in a blacklist set (membership, an error when not) and
+// then classifies whether that set is in force (the v1.228.0 contract).
+//
+// Root reads the kernel directly: verifyBanInKernel, then evaluateBanEnforcement. A non-root
+// operator (v1.241 row 1006: the NFTBan user bans through IPC) cannot run nft, so the daemon's
+// read-only `check` method answers both, with the enforcement class computed in the daemon by
+// the same shared decision (internal/banenforce). A failed or refused query is reported as NOT
+// verified, never as absent; a reply without a class (a daemon older than v1.241) is
+// VERIFICATION_FAILED, never enforced.
+func verifyBan(c banChecker, ip, setName string, isIPv4 bool) (foundIn string, class banResultClass, detail string, err error) {
+	if banVerifyEUID() == 0 {
+		if err := verifyBanInKernel(ip, setName, isIPv4); err != nil {
+			return "", banVerificationFailed, "", err
+		}
+		class, detail := evaluateBanEnforcement(setName, isIPv4)
+		return setName, class, detail, nil
+	}
+	resp, qerr := c.CheckEnforcement(ip)
+	if qerr != nil {
+		return "", banVerificationFailed, "", fmt.Errorf("membership could not be verified: the nftband check query failed: %v", qerr)
+	}
+	if resp == nil || !resp.Success {
+		msg := "no answer"
+		if resp != nil {
+			msg = resp.Error
+		}
+		return "", banVerificationFailed, "", fmt.Errorf("membership could not be verified: nftband refused the check query: %s", msg)
+	}
+	data, _ := resp.Data.(map[string]any)
+	if banned, _ := data["banned"].(bool); !banned {
+		return "", banVerificationFailed, "", fmt.Errorf("%s not found in any blacklist set (nftband check)", ip)
+	}
+	set, _ := data["set"].(string)
+	enf, _ := data["enforcement"].(string)
+	det, _ := data["enforcement_detail"].(string)
+	if enf == "" {
+		class, detail = banVerificationFailed, "the address is in "+set+" (verified by nftband), but nftband did not report whether that set is in force (a daemon older than v1.241?)"
+	} else {
+		class, detail = fromSharedClass(banenforce.Class(enf), det)
+	}
+	return set + " (verified by nftband)", class, detail, nil
+}
 
 // banResultClass is the outcome contract for `nftban ban`.
 //
@@ -46,34 +98,33 @@ const (
 	banVerificationFailed
 )
 
-// nftbanTable is the product table name in both the ip and ip6 families.
-const nftbanTable = "nftban"
-
 // evaluateBanEnforcement answers whether the ban is actually in force.
 //
 // It deliberately fails closed: any error reading or interpreting the ruleset
 // yields banVerificationFailed, never an enforcement claim. Telling an operator
 // "could not verify" is always safer than telling them "protected" and being
 // wrong.
+//
+// v1.241: the decision lives in internal/banenforce, shared with nftband (the `check` reply
+// for a non-root operator); this maps its class onto the local outcome type.
 func evaluateBanEnforcement(setName string, isIPv4 bool) (banResultClass, string) {
-	family := "ip"
-	if !isIPv4 {
-		family = "ip6"
-	}
+	return fromSharedClass(banenforce.Evaluate(setName, isIPv4))
+}
 
-	out, err := procenv.Command("nft", "-j", "list", "ruleset").Output() // #nosec G204 -- fixed args
-	if err != nil {
-		return banVerificationFailed, fmt.Sprintf("cannot read the nftables ruleset: %v", err)
-	}
-
-	res := nftenforce.Evaluate(out, family, nftbanTable, setName)
-	switch res.Outcome {
-	case nftenforce.ReachableEnforcingPath:
-		return banEnforced, res.Detail
-	case nftenforce.NoSetReference, nftenforce.SetReferenceUnreachable, nftenforce.ReachableNonEnforcingPath:
-		return banRecordedNotEnforced, res.Detail
-	default: // AmbiguousRuleset, ParserFailure, and anything added later
-		return banVerificationFailed, res.Detail
+// fromSharedClass maps the shared class (also the daemon's wire value) onto banResultClass.
+// Anything else, including an empty value from a daemon that does not report enforcement,
+// is VERIFICATION_FAILED (fail closed).
+func fromSharedClass(c banenforce.Class, detail string) (banResultClass, string) {
+	switch c {
+	case banenforce.Enforced:
+		return banEnforced, detail
+	case banenforce.RecordedNotEnforced:
+		return banRecordedNotEnforced, detail
+	default:
+		if detail == "" {
+			detail = fmt.Sprintf("enforcement class %q could not be interpreted", string(c))
+		}
+		return banVerificationFailed, detail
 	}
 }
 
