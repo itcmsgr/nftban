@@ -712,7 +712,47 @@ nftban_community_disable() {
     # Disable timer
     systemctl disable --now nftban-community-stats.timer 2>/dev/null || true
 
-    echo "Community stats DISABLED. No data will be sent."
+    # v1.241 (row 516): the claim below is made only after reading back what can send:
+    # the opt-in value (submit and send-test refuse unless it is "yes"), the timer, and a
+    # submission already running. Before, both steps above could fail and the claim was
+    # still printed with rc 0.
+    local -a _still=()
+    if [[ -f "$NFTBAN_COMMUNITY_CONF" ]]; then
+        local _v
+        # shellcheck source=/dev/null
+        _v="$(set +u; source "$NFTBAN_COMMUNITY_CONF" >/dev/null 2>&1; printf '%s' "${COMMUNITY_STATS_ENABLED:-no}")" || true
+        [[ "$_v" == "yes" ]] && _still+=("config: COMMUNITY_STATS_ENABLED=yes in ${NFTBAN_COMMUNITY_CONF}")
+    fi
+    if command -v systemctl >/dev/null 2>&1; then
+        local _t="nftban-community-stats.timer" _en _act _svc _luf
+        _en="$(systemctl is-enabled "$_t" 2>/dev/null || true)"
+        _act="$(systemctl is-active "$_t" 2>/dev/null || true)"
+        _svc="$(systemctl is-active nftban-community-stats.service 2>/dev/null || true)"
+        case "$_en" in
+            disabled|masked|masked-runtime|not-found) ;;
+            "")
+                _luf="$(systemctl list-unit-files --no-legend "$_t" 2>/dev/null || true)"
+                [[ -z "$_luf" ]] || _still+=("timer: ${_t} state could not be read")
+                ;;
+            *) _still+=("timer: ${_t} is ${_en}") ;;
+        esac
+        case "$_act" in
+            active|activating|reloading) _still+=("timer: ${_t} is ${_act}") ;;
+        esac
+        case "$_svc" in
+            active|activating|reloading) _still+=("a submission is running now: nftban-community-stats.service is ${_svc}") ;;
+        esac
+    fi
+
+    if (( ${#_still[@]} == 0 )); then
+        echo "Community stats DISABLED. No data will be sent."
+        return 0
+    fi
+    echo "[X] Community stats NOT fully disabled. Still on:"
+    local _s
+    for _s in "${_still[@]}"; do echo "    - ${_s}"; done
+    echo "    Check: nftban pro community status"
+    return 1
 }
 
 nftban_community_show() {
