@@ -94,6 +94,60 @@ declare -A TIMER_DESC=(
     ["nftban-geoban-refresh.timer"]="GeoBan country CIDR refresh (weekly, Mon 03:30)"
 )
 
+# v1.241 (row 511): timer class. Source: the installer's classification,
+# internal/installer/services/timers.go:
+#   core    = coreTimers     (the installer enables them; one that is off is a problem)
+#   panel   = optionalTimers (BotScan; enabled by the installer when installed)
+#   opt-in  = never enabled by the installer; on only by the operator's choice
+#   other   = shipped, enabled by its own module or by the operator
+# Parity with the Go lists: internal/installer/services/timers_class_parity_v1241_test.go.
+declare -A TIMER_CLASS=(
+    ["nftban-maintenance.timer"]="core"
+    ["nftban-health.timer"]="core"
+    ["nftban-unified-exporter.timer"]="core"
+    ["nftban-core-geoip.timer"]="core"
+    ["nftban-core-feeds.timer"]="core"
+    ["nftban-watchdog.timer"]="core"
+    ["nftban-queue.timer"]="core"
+    ["nftban-geoban-refresh.timer"]="core"
+    ["nftban-botscan.timer"]="panel"
+    ["nftban-botscan-collector.timer"]="panel"
+    ["nftban-update-check.timer"]="opt-in"
+    ["nftban-update-apply.timer"]="opt-in"
+    ["nftban-community-stats.timer"]="opt-in"
+    ["nftban-pro-inventory.timer"]="opt-in"
+    ["nftban-pro-license.timer"]="opt-in"
+    ["nftban-soak.timer"]="opt-in"
+    ["nftban-rbl-check.timer"]="other"
+    ["nftban-rebuild-recovery.timer"]="other"
+    ["nftban-report-daily.timer"]="other"
+    ["nftban-snapshot.timer"]="other"
+    ["nftban-tunnel.timer"]="other"
+)
+
+# nftban_timer_class <timer>: core | panel | opt-in | other
+nftban_timer_class() {
+    printf '%s' "${TIMER_CLASS[$1]:-other}"
+}
+
+# The timer list grouped by class, for `timers enable|disable` without a timer.
+_timers_list_by_class() {
+    local cls label t
+    for cls in core panel opt-in other; do
+        case "$cls" in
+            core)   label="Core (enabled by the installer)" ;;
+            panel)  label="Panel-dependent (BotScan)" ;;
+            opt-in) label="Opt-in (off unless you enable it)" ;;
+            other)  label="Other" ;;
+        esac
+        echo "  ${label}:"
+        for t in "${NFTBAN_TIMERS[@]}"; do
+            [[ "$(nftban_timer_class "$t")" == "$cls" ]] || continue
+            printf '    %-32s %s\n' "$t" "${TIMER_DESC[$t]:-}"
+        done
+    done
+}
+
 # =============================================================================
 # HELPER FUNCTIONS
 # =============================================================================
@@ -193,9 +247,12 @@ cmd_timers_status() {
     local enabled=0
     local active=0
     local missing=0
+    local -a core_off=()
 
     for timer in "${NFTBAN_TIMERS[@]}"; do
         total=$((total + 1))
+        local cls
+        cls="$(nftban_timer_class "$timer")"
 
         if ! timer_exists "$timer"; then
             echo "  ❌ $timer"
@@ -218,9 +275,14 @@ cmd_timers_status() {
                 active=$((active + 1))
                 status_text="Enabled & Active"
             fi
+        elif [[ "$cls" == "opt-in" ]]; then
+            # v1.241 (row 511): an opt-in timer that is off is the default, not a problem.
+            status_icon="⚪"
+            status_text="off (opt-in)"
         else
             status_icon="⚠️"
             status_text="Disabled"
+            [[ "$cls" == "core" ]] && core_off+=("$timer")
         fi
 
         echo "  $status_icon $timer"
@@ -247,9 +309,14 @@ cmd_timers_status() {
     [[ $missing -gt 0 ]] && echo "  Missing:        $missing/$total"
     echo ""
 
-    if [[ $enabled -lt $total ]]; then
-        echo "💡 To enable all timers:"
-        echo "   nftban timers enable"
+    # v1.241 (row 511): name the core timers that are off; never "enable all" (that would turn
+    # on opt-in timers such as update-apply, community stats and PRO).
+    if [[ ${#core_off[@]} -gt 0 ]]; then
+        echo "💡 Core timer(s) off:"
+        local t
+        for t in "${core_off[@]}"; do
+            echo "   nftban timers enable $t"
+        done
         echo ""
     fi
 
@@ -297,43 +364,13 @@ cmd_timers_enable() {
         return 0
     fi
 
-    # Enable all timers
-    local success=0
-    local failed=0
-    local skipped=0
-
-    for timer in "${NFTBAN_TIMERS[@]}"; do
-        if ! timer_exists "$timer"; then
-            echo "⚪ $timer - Not installed (skipping)"
-            skipped=$((skipped + 1))
-            continue
-        fi
-
-        if _timer_is_enabled "$timer"; then
-            echo "✅ $timer - Already enabled"
-            success=$((success + 1))
-            continue
-        fi
-
-        echo "🔧 Enabling $timer..."
-        if systemctl enable --now "$timer" 2>/dev/null; then
-            echo "   ✅ Success"
-            success=$((success + 1))
-        else
-            echo "   ❌ Failed"
-            failed=$((failed + 1))
-        fi
-    done
-
+    # v1.241 (row 511): no timer named = no action. "Enable all" also turned on opt-in timers
+    # (update-apply, community stats, PRO, soak).
+    echo "Name the timer to enable:  nftban timers enable <timer>"
     echo ""
-    echo "────────────────────────────────────────────────────────────────"
-    echo "Summary:"
-    echo "  Enabled:  $success"
-    [[ $failed -gt 0 ]] && echo "  Failed:   $failed"
-    [[ $skipped -gt 0 ]] && echo "  Skipped:  $skipped"
+    _timers_list_by_class
     echo ""
-
-    [[ $failed -eq 0 ]]
+    return 1
 }
 
 # =============================================================================
@@ -383,51 +420,12 @@ cmd_timers_disable() {
         return 0
     fi
 
-    # Disable all timers
-    echo "⚠️  WARNING: This will disable ALL automated tasks:"
-    for timer in "${NFTBAN_TIMERS[@]}"; do
-        echo "   - ${TIMER_DESC[$timer]}"
-    done
+    # v1.241 (row 511): no timer named = no action (no "disable all").
+    echo "Name the timer to disable:  nftban timers disable <timer>"
     echo ""
-    read -p "Are you sure? [y/N] " -n 1 -r
-    echo
-
-    if [[ ! $REPLY =~ ^[Yy]$ ]]; then
-        echo "Cancelled"
-        return 0
-    fi
-
-    local success=0
-    local failed=0
-
-    for timer in "${NFTBAN_TIMERS[@]}"; do
-        if ! timer_exists "$timer"; then
-            continue
-        fi
-
-        if ! _timer_is_enabled "$timer"; then
-            echo "⚪ $timer - Already disabled"
-            continue
-        fi
-
-        echo "🔧 Disabling $timer..."
-        if systemctl disable --now "$timer" 2>/dev/null; then
-            echo "   ✅ Success"
-            success=$((success + 1))
-        else
-            echo "   ❌ Failed"
-            failed=$((failed + 1))
-        fi
-    done
-
+    _timers_list_by_class
     echo ""
-    echo "────────────────────────────────────────────────────────────────"
-    echo "Summary:"
-    echo "  Disabled: $success"
-    [[ $failed -gt 0 ]] && echo "  Failed:   $failed"
-    echo ""
-
-    [[ $failed -eq 0 ]]
+    return 1
 }
 
 # =============================================================================
@@ -456,12 +454,17 @@ Manage systemd timers for automated NFTBan tasks.
 
 SUBCOMMANDS:
   status [--json]     Show status of all timers (default)
-  enable [TIMER]      Enable timer(s) - all if no timer specified
-  disable [TIMER]     Disable timer(s) - all if no timer specified
+  enable TIMER        Enable one timer (without TIMER: list timers by class)
+  disable TIMER       Disable one timer (without TIMER: list timers by class)
   help                Show this help message
 
 OPTIONS:
   --json, -j          Output in JSON format (for status command)
+
+Timer classes: core (enabled by the installer), panel-dependent (BotScan),
+opt-in (off unless you enable it: update-check, update-apply, community-stats,
+pro-inventory, pro-license, soak), other. `nftban timers status` shows an
+opt-in timer that is off as "off (opt-in)".
 
 TIMERS:
   nftban-health.timer              System health checks and auto-heal
@@ -490,7 +493,7 @@ TIMERS:
 EXAMPLES:
   nftban timers                         # Show status
   nftban timers status                  # Show status (explicit)
-  nftban timers enable                  # Enable all timers
+  nftban timers enable                  # List timers by class (changes nothing)
   nftban timers enable nftban-health.timer    # Enable specific timer
   nftban timers disable nftban-queue.timer    # Disable specific timer
 
