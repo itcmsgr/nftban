@@ -190,7 +190,7 @@ jobs:
       # Uploads only a SARIF that actually represents a scan. Without this guard
       # the uploader failed on a missing path and MASKED the real cause.
       - name: Upload SARIF to GitHub Security
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: always() && steps.sarif.outputs.sarif_ready == 'true'
         with:
           sarif_file: osv-results.sarif
