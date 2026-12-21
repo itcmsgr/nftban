@@ -19,7 +19,7 @@
 # meta:inventory.network=""
 # meta:inventory.privileges=""
 # meta:ta.id="permissions_check_dormant_owner_v1241_test"
-# meta:ta.owner="fhs"
+# meta:ta.owner="packaging"
 # meta:ta.module="permissions"
 # meta:ta.execution_class="CI_HERMETIC_SHELL"
 # meta:ta.gate="ci-bash"
