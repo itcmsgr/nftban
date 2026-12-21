@@ -23,8 +23,8 @@
     },
     "go_collector": {
       "file": "internal/metrics/collector.go",
-      "description": "Textfile writer run by `nftban-core metrics export` (no scheduled caller as of v1.240)",
-      "output": "/var/lib/node_exporter/textfile_collector/nftban.prom"
+      "description": "One-off writer run by `nftban-core metrics export -o <file>` (no scheduled caller); as of v1.241 it refuses nftban.prom, which only the shell unified exporter writes",
+      "output": "the file named by --output (never nftban.prom)"
     },
     "shell_unified_exporter": {
       "file": "cli/lib/nftban/exporters/nftban_unified_exporter.sh",
