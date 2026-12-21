@@ -238,13 +238,15 @@ nftban_cmd_config_set() {
     _config_login_mode_apply_hint "${key_value%%=*}"
 }
 
-# v1.239.1 §3d(d): nftband's LoginMon reads LOGIN_MODE when it starts (internal/loginmon/module.go
-# Init -> loadConfig; there is no reload path), so a saved value is not running until a restart.
-# `nftban modes` / `nftban login status` show the saved value at once (nftban_login_mode_resolve).
+# v1.241 row 1127 (owner 2026-12-20): LOGIN_MODE is deprecated. The write is still accepted (old
+# automation keeps working), but nftband's LoginMon reads the same sources for every value
+# (internal/loginmon/module.go Start), so there is nothing to apply; only the legacy
+# `nftban login run` reads it.
 _config_login_mode_apply_hint() {
     [[ "${1:-}" == LOGIN_MODE ]] || return 0
-    echo "  LoginMon reads LOGIN_MODE when nftband starts. Apply it with:"
-    echo "    systemctl restart nftband    # nftban group members are polkit-authorized"
+    echo "  NOTE: LOGIN_MODE is deprecated (v1.241). nftband reads the same sources for every"
+    echo "  value, so this changes nothing it detects or bans; no restart is needed. Only the"
+    echo "  legacy foreground monitor 'nftban login run' reads it. See: nftban login status"
     return 0
 }
 

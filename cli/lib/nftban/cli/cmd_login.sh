@@ -199,29 +199,23 @@ nftban_login_cmd_status() {
         _nftban_login_sendmail_line "$_lm_extra"
         _nftban_login_web_lines "$_lm_extra"
         echo ""
-        # v1.239.2 (v1.239.1 RC O3): the configured value and the mode nftband runs, shown
-        # separately. The active mode is the daemon's own answer (existing modules IPC), never
-        # this CLI's recomputation of auto (as root it said hybrid; the confined daemon ran classic).
-        local _lm_cfg="" _lm_active=""
-        declare -F nftban_login_daemon_mode >/dev/null 2>&1 \
-            || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" >/dev/null 2>&1 || true
-        if declare -F nftban_login_mode_resolve >/dev/null 2>&1; then
-            _lm_cfg="$(nftban_login_mode_resolve 2>/dev/null)" || _lm_cfg=""
-            _lm_cfg="${_lm_cfg%%$'\t'*}"
-        fi
-        if declare -F nftban_login_daemon_mode >/dev/null 2>&1; then
-            _lm_active="$(nftban_login_daemon_mode 2>/dev/null)" || _lm_active=""
-        fi
-        echo "Configured Mode: ${_lm_cfg:-unknown}"
-        if [[ -n "$_lm_active" ]]; then
-            echo "Active Mode: $_lm_active (reported by nftband)"
-        else
-            echo "Active Mode: Unavailable (nftband did not answer)"
-        fi
-        # v1.239.2 (owner 2026-12-05): internal/loginmon/module.go Start runs the same journal
-        # watcher and file watchers for every LOGIN_MODE; the mode is a label only.
-        echo "  Every mode reads the same sources (SSH from the systemd journal); the mode does not change what is detected or banned."
-        _nftban_login_mode_sources_lines "$_lm_active"
+        # v1.241 row 1127 (owner 2026-12-20, LOGIN_MODE deprecated): nftband runs the same
+        # journal watcher and file watchers for every LOGIN_MODE (internal/loginmon/module.go
+        # Start), so this shows the input sources nftband reports (status extra.input_sources),
+        # not a mode. No answer from nftband = UNKNOWN; the CLI never recomputes them.
+        _nftban_login_input_sources_lines
+        # v1.241 (owner GO 2026-12-20): LOGIN_ACTION_MODE as nftband read it (extra.action_mode).
+        local _lm_act=""
+        [[ -n "$_lm_extra" ]] && command -v jq >/dev/null 2>&1 \
+            && { _lm_act=$(jq -r '.action_mode // empty' <<<"$_lm_extra" 2>/dev/null) || _lm_act=""; }
+        case "$_lm_act" in
+            alert)
+                echo "  ⚠️  LOGIN_ACTION_MODE=alert: nftband detects login failures and reports them (login_alert events) but does NOT ban." ;;
+            ""|ban|both) ;;
+            *)
+                # Owner 2026-12-20: an invalid value is information, never an implicit ban.
+                echo "  ⚠️  LOGIN_ACTION_MODE=\"$_lm_act\" is invalid (valid: alert, ban, both): nftband runs alert-only (reports, does NOT ban)." ;;
+        esac
     fi
 
     echo ""
@@ -431,22 +425,31 @@ _nftban_login_web_lines() {
     return 0
 }
 
-# v1.239.1 D2 (owner 2026-12-02 decision 2): in suricata and hybrid mode, say where SSH is
-# read from and that Suricata EVE feeds no LoginMon detection. Since #1597/#1599 every mode
-# runs the SSH journal watcher and no LoginMon detector reads EVE; an operator who chose
-# LOGIN_MODE=suricata must see that.
-# $1 = the mode nftband reports (nftban_login_daemon_mode); empty when nftband gave no answer.
-# v1.239.2: no CLI fallback mode; without the daemon's answer the lines are not printed.
-_nftban_login_mode_sources_lines() {
-    local mode="${1:-}"
-    # One mode per line: check-mode-authority reads a line naming two modes as a mode list.
-    local show=false
-    [[ "$mode" == suricata ]] && show=true
-    [[ "$mode" == hybrid ]] && show=true
-    if [[ "$show" == true ]]; then
-        echo "  SSH logins: read from the systemd journal (also in $mode mode)"
-        echo "  Suricata EVE alerts: not read by LoginMon (no login detection uses them)"
+# v1.241 row 1127: the LoginMon input sources nftband reports (lib/module_authority.sh
+# nftban_login_daemon_sources, existing modules IPC). Replaces the Configured / Active Mode
+# lines: LOGIN_MODE is deprecated and changes no source. Suricata EVE feeds no LoginMon
+# detection (no EVE watcher since v1.239, #1597/#1599).
+_nftban_login_input_sources_lines() {
+    local lines="" rc=0 s st
+    declare -F nftban_login_daemon_sources >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" >/dev/null 2>&1 || true
+    echo "LoginMon input sources (reported by nftband):"
+    if declare -F nftban_login_daemon_sources >/dev/null 2>&1; then
+        lines="$(nftban_login_daemon_sources 2>/dev/null)" || rc=$?
+    else
+        rc=1
     fi
+    if [[ $rc -ne 0 ]]; then
+        echo "  UNKNOWN (nftband did not answer)"
+    elif [[ -z "$lines" ]]; then
+        echo "  none reported yet"
+    else
+        while IFS=$'\t' read -r s st; do
+            [[ -n "$s" ]] && echo "  $s: $st"
+        done <<<"$lines"
+    fi
+    echo "  Suricata EVE alerts: not read by LoginMon (no login detection uses them)."
+    echo "  LOGIN_MODE is deprecated (v1.241): nftband reads the same sources for every value."
     return 0
 }
 
@@ -974,12 +977,13 @@ nftban_login_cmd_stats() {
 
     if [[ -n "$module_extra" ]] && command -v jq >/dev/null 2>&1; then
         # Tier 1 — module status header
-        local mode suricata tracked
-        mode=$(printf '%s' "$module_extra" | jq -r '.mode // "unknown"' 2>/dev/null || echo "unknown")
+        local sources suricata tracked
+        # v1.241 row 1127: the input sources nftband reports, not the deprecated LOGIN_MODE label.
+        sources=$(printf '%s' "$module_extra" | jq -r '(.input_sources // {}) | to_entries | sort_by(.key) | map("\(.key) \(.value)") | join(", ") | if . == "" then "none reported yet" else . end' 2>/dev/null || echo "unknown")
         suricata=$(printf '%s' "$module_extra" | jq -r '.suricata_available // false' 2>/dev/null || echo "false")
         tracked=$(printf '%s' "$module_extra" | jq -r '.tracked_ips // 0' 2>/dev/null || echo "0")
         echo "Module Status (from daemon):"
-        printf "  %-20s %s\n" "Mode:" "$mode"
+        printf "  %-20s %s\n" "Input sources:" "$sources"
         if [[ "$suricata" == "true" ]]; then
             printf "  %-20s %s\n" "Suricata:" "available"
         else
@@ -1574,7 +1578,7 @@ USAGE:
     nftban login <command> [options]
 
 COMMANDS:
-    status [--json]     Show daemon status, log sources, active mode and configured ban rule
+    status [--json]     Show daemon status, input sources nftband reads and configured ban rule
     stats [--json]      Show login statistics (for Prometheus/metrics)
     enable [TARGET]     Enable monitoring (ssh|su|sudo|console|all)
     disable [TARGET]    Disable monitoring (ssh|su|sudo|console|all)
@@ -1582,8 +1586,10 @@ COMMANDS:
     logs [N]            Show last N lines of logs (default: 50)
     test                Send a test alert email
                         (legacy shell monitor — not started by any service)
-    run                 Run the legacy shell login monitor in the foreground
-                        (legacy shell monitor — not started by any service)
+    run                 DEPRECATED (v1.241): run the legacy shell login monitor in
+                        the foreground (not started by any service, unit, timer
+                        or cron job; still works; the only reader of LOGIN_MODE).
+                        nftband's LoginMon does the detection and bans.
     alert-mode [MODE]   Show email delivery mode or set realtime, digest or both
                         (legacy shell monitor — not started by any service)
     mode [MODE]         Old name of alert-mode (email delivery only).
@@ -1650,10 +1656,12 @@ BAN THRESHOLDS:
     /etc/nftban/conf.d/login/services.conf are NOT read by nftband. Some
     are read only by the legacy shell monitor ('nftban login run', run in
     the foreground; its systemd service was retired in v1.23.0).
-    All LOGIN_MODE values use the same authentication sources. SSH is read
-    from the systemd journal. LoginMon does not consume Suricata EVE alerts.
-    In login status, Configured Mode comes from configuration files and
-    Active Mode comes from nftband. Unavailable means nftband did not answer.
+    LOGIN_MODE is deprecated (v1.241): nftband reads the same authentication
+    sources for every value (SSH from the systemd journal, plus the log files
+    it discovers) and does not consume Suricata EVE alerts. An existing
+    LOGIN_MODE line still loads; only 'nftban login run' reads it.
+    Login status lists the input sources nftband reports; UNKNOWN means
+    nftband did not answer.
 
 TARGETS:
     ssh                 SSH login monitoring

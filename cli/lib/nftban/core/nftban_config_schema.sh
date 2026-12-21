@@ -160,6 +160,10 @@ nftban_get_effective_mode() {
     # If auto, detect based on suricata availability
     if [[ "$mode" == "auto" ]]; then
         if nftban_detect_suricata; then
+            # v1.241 row 1127 (D1): login auto + Suricata is hybrid, as nftband (detectMode) and
+            # the legacy monitor (core/nftban_login.sh nftban_login_detect_mode) resolve it; it
+            # said suricata and skipped the LOGIN_CLASSIC_* keys that monitor still reads.
+            [[ "$module" == login ]] && { echo "hybrid"; return 0; }
             echo "suricata"
         else
             echo "classic"
@@ -792,6 +796,7 @@ nftban_configtest() {
 
     local errors=0
     local warnings=0
+    local notices=0
     local skipped=0
     local validated=0
     local messages=()
@@ -849,11 +854,21 @@ nftban_configtest() {
                 $props[$key] as $prop |
                 # v1.238: a property marked deprecated is reported, not counted OK
                 # (13 of 14 deprecated properties read OK before; doctor already flagged them).
-                if ($prop.deprecated // false) then
+                # v1.241 row 1127: deprecation_level "notice" (LOGIN_MODE) is reported but does
+                # not change the result or the exit code: a kept old config must not fail the
+                # `nftban update` preflight (PF6 treats any non-zero validate rc as FAIL).
+                if ($prop.deprecated // false) and ($prop.deprecation_level // "") == "notice" then
+                    {key: $key, status: "notice", msg: "DEPRECATED: \($key) - \($prop.deprecation_notice // $prop.description // "This option is deprecated") (notice only; does not change the result)"}
+                elif ($prop.deprecated // false) then
                     {key: $key, status: "warning", msg: "DEPRECATED: \($key) - \($prop.deprecation_notice // $prop.description // "This option is deprecated")"}
                 elif ($prop.enum // null) then
                     if ($prop.enum | index($value)) then
                         {key: $key, status: "ok", value: $value}
+                    # v1.241 (owner 2026-12-20): invalid_level "notice" (LOGIN_ACTION_MODE) reports an
+                    # out-of-enum value without changing the result or rc (PF6 stays PASS); the
+                    # runtime has a safe fallback for it, named in invalid_notice.
+                    elif ($prop.invalid_level // "") == "notice" then
+                        {key: $key, status: "notice", msg: "NOTICE: \($key)=\($value) is invalid (must be one of: \($prop.enum | join(", "))) - \($prop.invalid_notice // "the default applies") (notice only; does not change the result)"}
                     else
                         {key: $key, status: "error", msg: "INVALID: \($key)=\($value) (must be one of: \($prop.enum | join(", ")))"}
                     end
@@ -874,17 +889,19 @@ nftban_configtest() {
             end
         ] |
         {
-            validated: (map(select(.status == "ok" or .status == "error" or .status == "warning")) | length),
+            validated: (map(select(.status == "ok" or .status == "error" or .status == "warning" or .status == "notice")) | length),
             errors: (map(select(.status == "error")) | length),
             warnings: (map(select(.status == "warning" or .status == "unknown")) | length),
+            notices: (map(select(.status == "notice")) | length),
             messages: (map(select(.msg) | .msg))
         }
-    ' <<< "$effective_config" 2>/dev/null) || validation_result='{"validated":0,"errors":0,"warnings":0,"messages":[]}'
+    ' <<< "$effective_config" 2>/dev/null) || validation_result='{"validated":0,"errors":0,"warnings":0,"notices":0,"messages":[]}'
 
     # Parse batch results
     validated=$(echo "$validation_result" | jq -r '.validated // 0')
     errors=$(echo "$validation_result" | jq -r '.errors // 0')
     warnings=$(echo "$validation_result" | jq -r '.warnings // 0')
+    notices=$(echo "$validation_result" | jq -r '.notices // 0')
 
     # Collect messages
     while IFS= read -r msg; do
@@ -910,6 +927,7 @@ nftban_configtest() {
         jq -n \
             --argjson errors "$errors" \
             --argjson warnings "$warnings" \
+            --argjson notices "$notices" \
             --argjson validated "$validated" \
             --argjson skipped "$skipped" \
             --arg suricata "$suricata_status" \
@@ -923,7 +941,7 @@ nftban_configtest() {
                     suricata: $suricata,
                     modes: { portscan: $portscan_mode, ddos: $ddos_mode, login: $login_mode }
                 },
-                stats: { validated: $validated, skipped: $skipped, errors: $errors, warnings: $warnings },
+                stats: { validated: $validated, skipped: $skipped, errors: $errors, warnings: $warnings, notices: $notices },
                 messages: $messages
             }'
     else
@@ -941,7 +959,8 @@ nftban_configtest() {
         echo "[MODULE STATUS]"
         echo "  portscan: MODE=$portscan_mode"
         echo "  ddos:     MODE=$ddos_mode"
-        echo "  login:    MODE=$login_mode"
+        # v1.241 row 1127: LOGIN_MODE is deprecated; it scopes only keys of the legacy monitor.
+        echo "  login:    MODE=$login_mode (LOGIN_MODE deprecated: scopes the legacy 'nftban login run' keys only)"
         echo ""
 
         # Messages
@@ -975,6 +994,9 @@ nftban_configtest() {
         echo "  Keys skipped:   $skipped (inactive mode)"
         echo "  Errors:         $errors"
         echo "  Warnings:       $warnings"
+        if [[ $notices -gt 0 ]]; then
+            echo "  Notices:        $notices (deprecated keys that do not change the result)"
+        fi
         echo ""
 
         if [[ $errors -gt 0 ]]; then
