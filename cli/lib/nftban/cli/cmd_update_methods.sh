@@ -424,7 +424,7 @@ _update_via_deb() {
             _reinstall=1
             _probe_before=$(_update_probe_inode)
             _reinstall_opt=(--reinstall)
-            _update_log INFO "Force mode: same version installed; reinstalling the package (apt-get install --reinstall)"
+            _update_log INFO "Force mode: same version installed; reinstalling the package"
         else
             _update_log INFO "Force mode: using apt install with --allow-downgrades"
         fi
