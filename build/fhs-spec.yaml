@@ -1459,27 +1459,6 @@ conditional:
         created_by: feature_enable
         note: "External service - only create if node_exporter installed"
 
-    # v1.241 row 1327 (G3): ONE symlink in the distro node exporter's textfile directory.
-    # Debian/Ubuntu prometheus-node-exporter reads its built-in textfile directory
-    # /var/lib/prometheus/node-exporter (root:root 0755, distro-owned, also holds apt.prom /
-    # nvme.prom). NFTBan never changes that directory's owner, mode or ACL and never writes
-    # another file there; the unified exporter keeps writing the REAL file atomically
-    # (mktemp+mv) in /var/lib/node_exporter/textfile_collector, never through the link.
-    # Writer/remover: lib/nftban_metrics.sh _nftban_metrics_link_distro_textfile /
-    # _nftban_metrics_unlink_distro_textfile, reached only from `nftban metrics enable` /
-    # `nftban metrics disable`.
-    symlinks:
-      - path: /var/lib/prometheus/node-exporter/nftban.prom
-        artifact_class: external
-        type: symlink
-        target: /var/lib/node_exporter/textfile_collector/nftban.prom
-        owner: root
-        group: root
-        condition: "Debian/Ubuntu only: the prometheus-node-exporter unit is installed and its textfile directory (process --collector.textfile.directory, else the binary default) exists and is not NFTBan's own directory. The path above is the Debian default; the link is placed in the directory the unit actually reads"
-        created_by: feature_enable
-        removed_by: feature_disable
-        note: "enable creates it only if absent or already our link (readlink == target); any other nftban.prom there is refused and left untouched. disable removes it only when readlink == target. EL binary installs read NFTBan's directory directly: no link."
-
   # GUI feature was retired in v1.139.2 (PR #722) and the feature-directory
   # entry was removed in v1.144.0 PR-A (FHS-SPEC-GUI-MENTION). There is no
   # cmd_gui.sh and no `nftban gui enable` command. The /etc/nftban/gui
