@@ -592,6 +592,17 @@ directories:
       description: "Banned IP state files"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: []  # none resolved by the v1.241 inventory
+        readers: [root, nftban]
+        data_class: unknown
+        write_mechanism: any
+        trust_boundary: no-writer-found
+        exceptions: []
 
     - path: /var/lib/nftban/whitelist
       artifact_class: state
@@ -602,6 +613,17 @@ directories:
       description: "Whitelist state files"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: []  # none resolved by the v1.241 inventory
+        readers: [root, nftban]
+        data_class: unknown
+        write_mechanism: any
+        trust_boundary: no-writer-found
+        exceptions: []
 
     - path: /var/lib/nftban/feeds
       artifact_class: state
@@ -660,6 +682,17 @@ directories:
       description: "Generated reports"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [nftban, root]
+        readers: [nftban, root]
+        data_class: cache
+        write_mechanism: safe-helper
+        trust_boundary: mixed
+        exceptions: []
 
     - path: /var/lib/nftban/reports/baseline
       artifact_class: state
@@ -670,6 +703,17 @@ directories:
       description: "Baseline reports"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: []  # none resolved by the v1.241 inventory
+        readers: [root, nftban]
+        data_class: unknown
+        write_mechanism: any
+        trust_boundary: no-writer-found
+        exceptions: []
 
     - path: /var/lib/nftban/reports/watchdog
       artifact_class: state
@@ -680,6 +724,17 @@ directories:
       description: "Watchdog system reports"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: []  # none resolved by the v1.241 inventory
+        readers: [root, nftban]
+        data_class: unknown
+        write_mechanism: any
+        trust_boundary: no-writer-found
+        exceptions: []
 
     - path: /var/lib/nftban/reports/auditors
       artifact_class: state
@@ -715,6 +770,17 @@ directories:
         is `nftban:nftban` (line 515 above), so this leaf `0770 root:nftban-auditor`
         is the precise minimum-privilege exception that lets the auditor process
         write without joining the daemon group.
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: []  # none resolved by the v1.241 inventory
+        readers: [root, nftban]
+        data_class: unknown
+        write_mechanism: any
+        trust_boundary: no-writer-found
+        exceptions: []
 
     - path: /var/lib/nftban/metrics
       artifact_class: state
@@ -725,6 +791,17 @@ directories:
       description: "Metrics database"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [nftban, root]
+        readers: [nftban, root]
+        data_class: mixed  # authoritative, cache, temp
+        write_mechanism: safe-helper
+        trust_boundary: mixed
+        exceptions: []
 
     - path: /var/lib/nftban/snapshots
       artifact_class: state
@@ -737,6 +814,17 @@ directories:
       description: "Hourly stats snapshots"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [nftban, root]
+        readers: [nftban, root]
+        data_class: authoritative
+        write_mechanism: safe-helper
+        trust_boundary: mixed
+        exceptions: []
 
     - path: /var/lib/nftban/exports
       artifact_class: state
@@ -747,6 +835,17 @@ directories:
       description: "User data exports (JSON, CSV)"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [nftban, root]
+        readers: [nftban, root]
+        data_class: cache
+        write_mechanism: safe-helper
+        trust_boundary: mixed
+        exceptions: []
 
     - path: /var/lib/nftban/geoip
       artifact_class: state
@@ -757,6 +856,17 @@ directories:
       description: "GeoIP database"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [root]
+        readers: [nftban, root]
+        data_class: authoritative
+        write_mechanism: safe-helper
+        trust_boundary: root-into-nftban
+        exceptions: []
 
     - path: /var/lib/nftban/stats
       artifact_class: state
@@ -767,6 +877,17 @@ directories:
       description: "Runtime statistics"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [nftban, root]
+        readers: [nftban, root]
+        data_class: mixed  # cache, temp
+        write_mechanism: safe-helper
+        trust_boundary: mixed
+        exceptions: []
 
     - path: /var/lib/nftban/stats/history
       artifact_class: state
@@ -779,6 +900,17 @@ directories:
       description: "Stats history"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: []  # none resolved by the v1.241 inventory
+        readers: [root, nftban]
+        data_class: unknown
+        write_mechanism: any
+        trust_boundary: no-writer-found
+        exceptions: []
 
     - path: /var/lib/nftban/stats/profiles
       artifact_class: state
@@ -791,6 +923,17 @@ directories:
       description: "Stats profiles"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: []  # none resolved by the v1.241 inventory
+        readers: [root, nftban]
+        data_class: unknown
+        write_mechanism: any
+        trust_boundary: no-writer-found
+        exceptions: []
 
     - path: /var/lib/nftban/queue
       artifact_class: state
@@ -801,6 +944,17 @@ directories:
       description: "Task queue root"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [nftban, root]
+        readers: [nftban, root]
+        data_class: authoritative
+        write_mechanism: safe-helper
+        trust_boundary: mixed
+        exceptions: []
 
     - path: /var/lib/nftban/queue/pending
       artifact_class: state
@@ -811,6 +965,17 @@ directories:
       description: "Pending tasks"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [nftban, root]
+        readers: [root, nftban]
+        data_class: authoritative
+        write_mechanism: safe-helper
+        trust_boundary: mixed
+        exceptions: []
 
     - path: /var/lib/nftban/queue/work
       artifact_class: state
@@ -821,6 +986,17 @@ directories:
       description: "In-progress tasks"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: []  # none resolved by the v1.241 inventory
+        readers: [root, nftban]
+        data_class: unknown
+        write_mechanism: any
+        trust_boundary: no-writer-found
+        exceptions: []
 
     - path: /var/lib/nftban/queue/dlq
       artifact_class: state
@@ -831,6 +1007,17 @@ directories:
       description: "Dead letter queue"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [nftban, root]
+        readers: [root, nftban]
+        data_class: authoritative
+        write_mechanism: safe-helper
+        trust_boundary: mixed
+        exceptions: []
 
     - path: /var/lib/nftban/mailspool
       artifact_class: state
@@ -841,6 +1028,17 @@ directories:
       description: "Failed mail retry queue"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [nftban, root]
+        readers: [nftban, root]
+        data_class: authoritative
+        write_mechanism: safe-helper
+        trust_boundary: mixed
+        exceptions: []
 
     - path: /var/lib/nftban/botguard
       artifact_class: state
@@ -851,6 +1049,17 @@ directories:
       description: "HTTP Bot Guard state (batch signals, decisions)"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [nftban, root]
+        readers: [nftban, root]
+        data_class: authoritative
+        write_mechanism: safe-helper
+        trust_boundary: mixed
+        exceptions: []
 
     - path: /var/lib/nftban/tunnel
       artifact_class: state
@@ -861,6 +1070,17 @@ directories:
       description: "DNS tunnel suspicion state (scores, history)"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [root]
+        readers: [root]
+        data_class: mixed  # authoritative, temp
+        write_mechanism: safe-helper
+        trust_boundary: root-into-nftban
+        exceptions: []
 
     - path: /var/lib/nftban/community
       artifact_class: state
@@ -870,6 +1090,17 @@ directories:
       group: nftban
       description: "Community stats data (install ID, submission cache)"
       created_by: package
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: []  # none resolved by the v1.241 inventory
+        readers: [root, nftban]
+        data_class: unknown
+        write_mechanism: any
+        trust_boundary: no-writer-found
+        exceptions: []
 
     - path: /var/lib/nftban/analytics
       artifact_class: state
@@ -880,6 +1111,17 @@ directories:
       description: "Analytics state data"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: []  # none resolved by the v1.241 inventory
+        readers: [root, nftban]
+        data_class: unknown
+        write_mechanism: any
+        trust_boundary: no-writer-found
+        exceptions: []
 
     - path: /var/lib/nftban/backup
       artifact_class: state
@@ -900,6 +1142,17 @@ directories:
       description: "Runtime configuration state"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [root]
+        readers: [nftban, root]
+        data_class: authoritative
+        write_mechanism: safe-helper
+        trust_boundary: root-into-nftban
+        exceptions: []
 
     - path: /var/lib/nftban/login
       artifact_class: state
@@ -910,6 +1163,17 @@ directories:
       description: "Login monitor state data"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: []  # none resolved by the v1.241 inventory
+        readers: [root, nftban]
+        data_class: unknown
+        write_mechanism: any
+        trust_boundary: no-writer-found
+        exceptions: []
 
     - path: /var/lib/nftban/panels
       artifact_class: state
@@ -920,6 +1184,17 @@ directories:
       description: "Panel integration state"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [nftban, root]
+        readers: [nftban, root]
+        data_class: authoritative
+        write_mechanism: safe-helper
+        trust_boundary: mixed
+        exceptions: []
 
     - path: /var/lib/nftban/portscan
       artifact_class: state
@@ -930,6 +1205,17 @@ directories:
       description: "Port scan detection state"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: []  # none resolved by the v1.241 inventory
+        readers: [root, nftban]
+        data_class: unknown
+        write_mechanism: any
+        trust_boundary: no-writer-found
+        exceptions: []
 
     - path: /var/lib/nftban/portscan/log-cursors
       artifact_class: state
@@ -940,6 +1226,17 @@ directories:
       description: "PortScan read cursors (v1.229.x): per-source position state so a cycle consumes only records it has not already processed. File sources store inode:offset via the canonical incremental reader; the journald source stores its last COMMITTED journal cursor, written only after a batch has been processed."
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [nftban, root]
+        readers: [nftban, root]
+        data_class: mixed  # authoritative, temp
+        write_mechanism: safe-helper
+        trust_boundary: mixed
+        exceptions: []
 
     - path: /var/lib/nftban/recorder
       artifact_class: state
@@ -950,6 +1247,17 @@ directories:
       description: "Flight recorder events and snapshots"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: []  # none resolved by the v1.241 inventory
+        readers: [root, nftban]
+        data_class: unknown
+        write_mechanism: any
+        trust_boundary: no-writer-found
+        exceptions: []
 
     - path: /var/lib/nftban/staging
       artifact_class: state
@@ -960,6 +1268,17 @@ directories:
       description: "Feed staging area (temporary download/validation)"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: []  # none resolved by the v1.241 inventory
+        readers: [root, nftban]
+        data_class: unknown
+        write_mechanism: any
+        trust_boundary: no-writer-found
+        exceptions: []
 
     - path: /var/lib/nftban/state
       artifact_class: state
@@ -999,6 +1318,17 @@ directories:
       description: "Suricata integration state"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: []  # none resolved by the v1.241 inventory
+        readers: [root, nftban]
+        data_class: unknown
+        write_mechanism: any
+        trust_boundary: no-writer-found
+        exceptions: []
 
     - path: /var/lib/nftban/suricata/cache
       artifact_class: state
@@ -1015,6 +1345,17 @@ directories:
         /etc, which FHS reserves for config). nftban-owned because the daemon (User=nftban)
         rewrites it on every auto-save tick via safety.SafeWriteFile (atomic since v1.171).
         cache.go migrates the old /etc copy on first startup. See internal/suricata/stats/cache.go.
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [root]
+        readers: [nftban, root]
+        data_class: cache
+        write_mechanism: safe-helper
+        trust_boundary: root-into-nftban
+        exceptions: []
 
     - path: /var/lib/nftban/alerts
       artifact_class: state
@@ -1032,6 +1373,17 @@ directories:
         never persisted (v1.174 only made those writes non-fatal). Relocating throttle to
         /var/lib/nftban/alerts/throttle_<svc> and diagnostics to /var/lib/nftban/alerts/<svc>_<ts>.txt
         (both nftban:nftban) lets throttling actually persist. See cli/sbin/nftban-service-alert.
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: []  # none resolved by the v1.241 inventory
+        readers: [root, nftban]
+        data_class: unknown
+        write_mechanism: any
+        trust_boundary: no-writer-found
+        exceptions: []
 
     - path: /var/lib/nftban/update-backups
       artifact_class: state
@@ -1052,6 +1404,17 @@ directories:
       description: "Watchdog reports and state"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [nftban, root]
+        readers: [nftban, root]
+        data_class: mixed  # cache, temp
+        write_mechanism: safe-helper
+        trust_boundary: mixed
+        exceptions: []
 
     - path: /var/lib/nftban/reports/archive
       artifact_class: state
@@ -1062,6 +1425,17 @@ directories:
       description: "Archived reports"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: []  # none resolved by the v1.241 inventory
+        readers: [root, nftban]
+        data_class: unknown
+        write_mechanism: any
+        trust_boundary: no-writer-found
+        exceptions: []
 
     - path: /var/lib/nftban/pro
       artifact_class: state
@@ -1082,6 +1456,17 @@ directories:
       description: "BotScan scanner persistent state (v1.185.1): scan-rotate rotation cursor written by the unprivileged nftban-botscan.service processor (User=nftban). Must be tmpfiles/package-created — the processor runs as nftban and cannot reliably create a subdir under /var/lib/nftban (root:nftban 0750), so the in-script mkdir fails silently and the rotation cursor never persists."
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [nftban, root]
+        readers: [nftban, root]
+        data_class: mixed  # authoritative, temp
+        write_mechanism: safe-helper
+        trust_boundary: mixed
+        exceptions: []
     - path: /var/lib/nftban/botscan/spool
       artifact_class: state
       retention_mode: unclassified
@@ -1091,6 +1476,17 @@ directories:
       description: "BotScan disk-backed read-authority spool (v1.209.3): moved off /run tmpfs so spool pages are reclaimable page-cache rather than unevictable tmpfs pages charged to the collector's 256M cgroup (fixes collector OOM on heavy hosts). nftban:nftban access-log lines written by nftban-botscan-collector.service and read+reaped by the unprivileged nftban-botscan.service scanner; bounded by a total-dir cap + backpressure."
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: []  # none resolved by the v1.241 inventory
+        readers: [root, nftban]
+        data_class: unknown
+        write_mechanism: any
+        trust_boundary: no-writer-found
+        exceptions: []
     - path: /var/lib/nftban/botscan/proc-offsets
       artifact_class: state
       retention_mode: unclassified
@@ -1100,6 +1496,17 @@ directories:
       description: "BotScan scanner forward-cursor offsets (v1.209.3 made explicit): per-spool-file inode:offset state the scanner advances while draining the disk-backed spool. Reaping a fully-consumed spool file removes its cursor here too, keeping cursor and spool in sync."
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: []  # none resolved by the v1.241 inventory
+        readers: [root, nftban]
+        data_class: unknown
+        write_mechanism: any
+        trust_boundary: no-writer-found
+        exceptions: []
     - path: /var/lib/nftban/botscan-collector
       artifact_class: state
       retention_mode: unclassified
@@ -1109,6 +1516,17 @@ directories:
       description: "BotScan read-collector per-source incremental offset state (v1.178-A). Separate from the scanner's spool offsets so privileged reads only emit new bytes per cycle."
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: []  # none resolved by the v1.241 inventory
+        readers: [root, nftban]
+        data_class: unknown
+        write_mechanism: any
+        trust_boundary: no-writer-found
+        exceptions: []
 
   # ---------------------------------------------------------------------------
   # Logs (nftban:nftban, 750) - Daemon writes, group reads
@@ -1123,6 +1541,17 @@ directories:
       description: "Log files"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [nftban, root]
+        readers: [nftban, root]
+        data_class: mixed  # log, temp
+        write_mechanism: safe-helper
+        trust_boundary: mixed
+        exceptions: []
 
     - path: /var/log/nftban/watchdog
       artifact_class: log
@@ -1133,6 +1562,17 @@ directories:
       description: "Watchdog logs"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [nftban, root]
+        readers: [nftban, root]
+        data_class: mixed  # log, temp
+        write_mechanism: safe-helper
+        trust_boundary: mixed
+        exceptions: []
 
     - path: /var/log/nftban/reports
       artifact_class: log
@@ -1143,6 +1583,17 @@ directories:
       description: "Report logs"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [nftban, root]
+        readers: [nftban, root]
+        data_class: log
+        write_mechanism: safe-helper
+        trust_boundary: mixed
+        exceptions: []
 
     - path: /var/log/nftban/reports/daily
       artifact_class: log
@@ -1153,6 +1604,17 @@ directories:
       description: "Daily operational reports (v1.228.5: moved from /var/lib — logrotate-managed)"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: []  # none resolved by the v1.241 inventory
+        readers: [root, nftban]
+        data_class: unknown
+        write_mechanism: any
+        trust_boundary: no-writer-found
+        exceptions: []
 
     - path: /var/log/nftban/reports/weekly
       artifact_class: log
@@ -1163,6 +1625,17 @@ directories:
       description: "Weekly operational reports (v1.228.5: declared so ownership does not depend on which code path creates the directory first)"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: []  # none resolved by the v1.241 inventory
+        readers: [root, nftban]
+        data_class: unknown
+        write_mechanism: any
+        trust_boundary: no-writer-found
+        exceptions: []
 
     - path: /var/log/nftban/reports/monthly
       artifact_class: log
@@ -1173,6 +1646,17 @@ directories:
       description: "Monthly operational reports (v1.228.5: declared alongside daily/weekly for a complete report topology)"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: []  # none resolved by the v1.241 inventory
+        readers: [root, nftban]
+        data_class: unknown
+        write_mechanism: any
+        trust_boundary: no-writer-found
+        exceptions: []
 
     - path: /var/log/nftban/reports/archive
       artifact_class: log
@@ -1183,6 +1667,17 @@ directories:
       description: "logrotate olddir for rotated reports (v1.228.5: moved from /var/lib)"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [root]
+        readers: [root, nftban]
+        data_class: log
+        write_mechanism: safe-helper
+        trust_boundary: root-into-nftban
+        exceptions: []
 
     - path: /var/log/nftban/rbl
       artifact_class: log
@@ -1193,6 +1688,17 @@ directories:
       description: "RBL check cache"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: []  # none resolved by the v1.241 inventory
+        readers: [root, nftban]
+        data_class: unknown
+        write_mechanism: any
+        trust_boundary: no-writer-found
+        exceptions: []
 
     - path: /var/log/nftban/botguard
       artifact_class: log
@@ -1203,6 +1709,17 @@ directories:
       description: "HTTP Bot Guard logs"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: []  # none resolved by the v1.241 inventory
+        readers: [root, nftban]
+        data_class: unknown
+        write_mechanism: any
+        trust_boundary: no-writer-found
+        exceptions: []
 
     - path: /var/log/nftban/metrics
       artifact_class: log
@@ -1213,6 +1730,17 @@ directories:
       description: "Metrics export logs"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: []  # none resolved by the v1.241 inventory
+        readers: [root, nftban]
+        data_class: unknown
+        write_mechanism: any
+        trust_boundary: no-writer-found
+        exceptions: []
 
     - path: /var/log/nftban/soak
       artifact_class: log
@@ -1223,6 +1751,17 @@ directories:
       description: "Soak validation per-run JSON + cron.log (v1.98.1)"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [root]
+        readers: [nftban, root]
+        data_class: log
+        write_mechanism: safe-helper
+        trust_boundary: root-into-nftban
+        exceptions: []
 
     - path: /var/log/nftban/update-runs
       artifact_class: log
@@ -1233,6 +1772,17 @@ directories:
       description: "Per-run install/update lifecycle forensic records - JSONL + snapshot, bounded retention (v1.199)"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [nftban, root]
+        readers: [root, nftban]
+        data_class: mixed  # log, temp
+        write_mechanism: safe-helper
+        trust_boundary: mixed
+        exceptions: []
 
     - path: /var/log/nftban/suricata
       artifact_class: log
@@ -1243,6 +1793,17 @@ directories:
       description: "Suricata EVE logs (suricata writes, nftban reads)"
       created_by: feature_enable
       note: "Created by 'nftban suricata enable' when Suricata is installed. v1.241: setgid so files suricata creates get group nftban; suricata is not an nftban group member and reaches this dir through the ACL u:suricata:x on /var/log/nftban (nftban_permissions.sh perms_enforce_suricata_identity)"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [root]
+        readers: [nftban, root]
+        data_class: log
+        write_mechanism: safe-helper
+        trust_boundary: root-into-nftban
+        exceptions: []
 
   # ---------------------------------------------------------------------------
   # Cache and Runtime (nftban:nftban) - Temporary files
@@ -1258,6 +1819,17 @@ directories:
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
       note: "0755 intentional: public-cache traversal — non-sensitive cache contents (timestamps, last-check status) readable by unprivileged tooling. Sensitive subdirs (e.g. /health) are tightened to 0750 individually."
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [nftban, root]
+        readers: [nftban, root]
+        data_class: mixed  # authoritative, cache, temp
+        write_mechanism: safe-helper
+        trust_boundary: mixed
+        exceptions: []
 
     - path: /var/cache/nftban/health
       artifact_class: cache
@@ -1268,6 +1840,17 @@ directories:
       description: "Health check status cache"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [nftban, root]
+        readers: [nftban, root]
+        data_class: mixed  # cache, temp
+        write_mechanism: safe-helper
+        trust_boundary: mixed
+        exceptions: []
 
     - path: /run/nftban
       artifact_class: runtime
@@ -1278,6 +1861,17 @@ directories:
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
       note: "Managed by tmpfiles only - do not use RuntimeDirectory= in units to avoid conflict. 0755 intentional: socket-discovery — non-nftban-group processes (panel adapters, monitoring tools) must stat() the daemon socket; the socket file itself uses unit-level SocketMode=0660 + group ownership for access control. Tightening the parent dir would break socket-discovery for anything outside the nftban group."
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: [nftban, root]
+        readers: [nftban, root]
+        data_class: mixed  # authoritative, cache, temp
+        write_mechanism: safe-helper
+        trust_boundary: mixed
+        exceptions: []
 
     - path: /run/nftban/botscan
       artifact_class: runtime
@@ -1287,6 +1881,17 @@ directories:
       description: "BotScan read-authority spool (v1.178-A): nftban:nftban access-log lines written by nftban-botscan-collector.service (CAP_DAC_READ_SEARCH) and read by the unprivileged nftban-botscan.service scanner. tmpfs/ephemeral."
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
+      # root can change this directory, so a root writer must use a safe helper
+      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
+      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
+      fs_contract:
+        writers: []  # none resolved by the v1.241 inventory
+        readers: [root, nftban]
+        data_class: unknown
+        write_mechanism: any
+        trust_boundary: no-writer-found
+        exceptions: []
 
     - path: /run/nftban-firewall-validate
       artifact_class: runtime
