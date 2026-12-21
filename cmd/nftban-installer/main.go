@@ -895,6 +895,19 @@ func report(sf *state.StateFile, log *logging.Logger) int {
 		log.Result("")
 		log.Result("Otherwise NFTBan will then disable or clean up the conflicting firewall setup")
 		log.Result("(after a verified backup) and activate its own nftables firewall.")
+		// v1.241 (row 501): what the takeover changes and how SSH stays reachable, from
+		// switchop.DisableConflicts (stop + disable + mask) and phaseSwitch steps 1 and 9
+		// (InjectEmergencySSH before any service is stopped; HandOffEmergencySSH removes the
+		// table only after switchop.SSHHandoffProven, otherwise it is kept).
+		log.Result("Each conflicting service (for UFW: ufw.service) is stopped, disabled and masked.")
+		sshPort := "the detected SSH port"
+		if sf.SSHPort > 0 {
+			sshPort = fmt.Sprintf("the detected SSH port (%d)", sf.SSHPort)
+		}
+		log.Result("SSH stays reachable: before any service is stopped, NFTBan loads a temporary")
+		log.Result("nftables table (inet nftban_install_emergency) that accepts %s.", sshPort)
+		log.Result("It is removed only after the kernel shows that port allowed by NFTBan's own")
+		log.Result("rules; if that cannot be shown, the table is kept.")
 		log.Result("")
 		log.Result("The same command works on Debian/Ubuntu AND on RHEL/CentOS/AlmaLinux/Rocky —")
 		log.Result("the installer binary is the same on every supported distribution.")
