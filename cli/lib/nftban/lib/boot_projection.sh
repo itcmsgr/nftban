@@ -490,3 +490,44 @@ nftban_boot_projection_publish() {  # <rendered> <out> [--stage]
     trap - RETURN
     return 0
 }
+
+# -----------------------------------------------------------------------------
+# nftban_boot_content_state_repair [quiet]
+# v1.241 BUG-HEALTH-FIX-CHOWNS-ROOT-BOOT-CONTENT-STATE. /run/nftban/boot-content.state is written
+# by root at boot (install/helpers/nftban-boot-early.sh record()); the validator trusts it only as
+# a root-owned regular file (internal/validator/boot_content.go readBootContentState), otherwise
+# VAL-BOOT-002 and every rebuild ends FAILED until a reboot. `health fix` before v1.241 re-owned
+# it to the service account. A chown back would launder content that account could have changed,
+# and removing it would read as "no outcome recorded" and could hide a real content-failed. So the
+# untrusted record is REPLACED by a root-written one that claims nothing: outcome=content-failed,
+# which makes the validator require positive kernel evidence (every durable ban element present)
+# before it passes. Only the validator reads this file.
+# Nothing happens when the file is absent or already a regular file owned by the trusted uid.
+# Write safety in the service-account-owned directory: the new record is created with O_EXCL
+# (noclobber) and written through that same open, then renamed over the old entry. A name swapped
+# in between ends as a non-root file or a symlink there, which the validator refuses: fail closed.
+# Tests: NFTBAN_BOOT_STATE_DIR (same override as the boot helper), NFTBAN_BOOT_STATE_TRUST_UID.
+# Returns 0 when nothing was needed or the record was replaced, 1 when the replace failed.
+# -----------------------------------------------------------------------------
+nftban_boot_content_state_repair() {
+    local quiet="${1:-}" dir="${NFTBAN_BOOT_STATE_DIR:-/run/nftban}" trust="${NFTBAN_BOOT_STATE_TRUST_UID:-0}" f u tmp
+    f="$dir/boot-content.state"
+    [[ -e "$f" || -L "$f" ]] || return 0
+    if [[ -f "$f" && ! -L "$f" ]]; then
+        u=$(stat -c '%u' -- "$f" 2>/dev/null) || u=""
+        [[ "$u" == "$trust" ]] && return 0
+    fi
+    tmp="$dir/.boot-content.state.repair.$$.${RANDOM}${RANDOM}"
+    if ! ( set -C; umask 022
+           { echo "outcome=content-failed"
+             echo "at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+             echo "monotonic_us=$(awk '{printf "%d", $1*1000000}' /proc/uptime 2>/dev/null)"
+             echo "detail=recorded outcome not trusted: the file was not a root-owned regular file (re-owned by health fix before v1.241); restoration is re-verified against the kernel"
+           } > "$tmp" ) 2>/dev/null || ! mv -f -- "$tmp" "$f" 2>/dev/null; then
+        rm -f -- "$tmp" 2>/dev/null
+        echo "  ⚠ $f is not a root-owned regular file and could not be replaced: the validator reports VAL-BOOT-002 until a reboot" >&2
+        return 1
+    fi
+    [[ "$quiet" == quiet ]] || echo "  ✓ $f was not root-owned: replaced by a root record; restoration is re-verified against the kernel"
+    return 0
+}

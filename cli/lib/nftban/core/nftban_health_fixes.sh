@@ -161,12 +161,34 @@ nftban_health_fix_permissions() {
         # Critical for services running as User=nftban (unified-exporter, etc.)
         echo "  Enforcing ownership on FHS runtime directories..."
 
-        # /run/nftban - exporter creates lock files here
+        # /run/nftban - runtime directory of the nftban service account
         if [[ -d /run/nftban ]]; then
             chown nftban:nftban /run/nftban 2>/dev/null || true
             chmod 755 /run/nftban 2>/dev/null || true
-            # Fix files inside (except socket which is root:nftban)
-            find /run/nftban -maxdepth 1 -type f ! -name "nftband.sock" -exec chown nftban:nftban {} \; 2>/dev/null || true
+            # v1.241 BUG-HEALTH-FIX-CHOWNS-ROOT-BOOT-CONTENT-STATE: re-own ONLY the files a User=nftban
+            # service writes IN PLACE and root may have created first. A blanket re-own of every file
+            # here handed root-authority records to the service account: boot-content.state (the
+            # validator trusts only a root-owned copy, VAL-BOOT-002 -> FAILED_REBUILD until reboot),
+            # boot-bypass.state, nftband.pid (health fix signals that PID), set_counts.json, the root
+            # locks. Each name below, with its nftban writer:
+            #   queue.lock                  nftban-queue-processor (helpers/nftban_task_queue.sh)
+            #   botscan-processor.lock      nftban-botscan-collector / nftban-botscan-processor
+            #   suricata_fallback_requested nftban watchdog run (core/nftban_watchdog_checks.sh)
+            #   .sync_last .sync_last.pending  nft_ipc_sync, also called by the queue processor
+            # A file written by tmp+mv in this nftban-owned directory needs no re-own. chown -h on a
+            # regular file only: a symlink planted here is never followed.
+            local _rf
+            for _rf in queue.lock botscan-processor.lock suricata_fallback_requested .sync_last .sync_last.pending; do
+                if [[ -f "/run/nftban/$_rf" && ! -L "/run/nftban/$_rf" ]]; then
+                    chown -h nftban:nftban "/run/nftban/$_rf" 2>/dev/null || true
+                fi
+            done
+            # Hosts where a pre-v1.241 health fix already re-owned boot-content.state: replace the
+            # untrusted record fail-closed (lib/boot_projection.sh nftban_boot_content_state_repair).
+            if declare -F nftban_boot_content_state_repair >/dev/null 2>&1 \
+               || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/boot_projection.sh" 2>/dev/null; then
+                nftban_boot_content_state_repair || true
+            fi
             # Fix socket ownership explicitly (root:nftban for daemon IPC)
             if [[ -S /run/nftban/nftband.sock ]]; then
                 chown root:nftban /run/nftban/nftband.sock 2>/dev/null || true
