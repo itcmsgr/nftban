@@ -186,6 +186,7 @@ cli/lib/nftban/tests/uninstall_sh_critical_safety_v1229_test.sh	2
 cli/lib/nftban/tests/update_degraded_render_truth_v225_test.sh	14
 cli/lib/nftban/tests/update_history_capacity_v1229_3_test.sh	3
 cli/lib/nftban/tests/update_msg_recovered_v174_test.sh	1
+cli/lib/nftban/tests/ux_register_rows_v1241_test.sh	1
 cli/lib/nftban/tests/v127_ux1_p0_test.sh	1
 cli/lib/nftban/tests/v127_ux2_well_known_test.sh	1
 cli/lib/nftban/tests/v127_ux3_stats_banlog_test.sh	1

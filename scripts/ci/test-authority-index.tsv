@@ -608,6 +608,7 @@ update_warnings_actionable_v1229_10_test	cli/lib/nftban/tests/update_warnings_ac
 upgrade_forward_stop_v1235_test	cli/lib/nftban/tests/upgrade_forward_stop_v1235_test.sh	packaging	test	upgrade-forward-stop	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 upgrade_reload_failure_logged_v1241_test	cli/lib/nftban/tests/upgrade_reload_failure_logged_v1241_test.sh	packaging	test	scriptlets	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 ux4_system_and_session_hint_v1241_test	cli/lib/nftban/tests/ux4_system_and_session_hint_v1241_test.sh	cli	test	cli-ux	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
+ux_register_rows_v1241_test	cli/lib/nftban/tests/ux_register_rows_v1241_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 v127_ux1_p0_test	cli/lib/nftban/tests/v127_ux1_p0_test.sh	cli	test	ux-lifecycle	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 v127_ux2_well_known_test	cli/lib/nftban/tests/v127_ux2_well_known_test.sh	cli	test	well-known-guard	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 v127_ux3_stats_banlog_test	cli/lib/nftban/tests/v127_ux3_stats_banlog_test.sh	cli	test	stats-banlog	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
