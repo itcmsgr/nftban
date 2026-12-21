@@ -270,7 +270,6 @@ type emuRuleRef struct {
 	elem              string // matching element of the first matched set
 	elemSet           string
 	conds             []string // conditions the engine could not evaluate
-	verdict           string
 }
 
 func (r emuRuleRef) desc() string {
