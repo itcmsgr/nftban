@@ -566,7 +566,7 @@ nftban_module_txn() {
         local _lock_reason="the convergence lock is held by another nft operation"
         if (( _lock_rc == 2 )); then
             if (( EUID != 0 )); then
-                _lock_reason="${_MT_NAME:-${mod}} ${op} needs root as of v1.241 (the nft operations lock is root-only)"
+                _lock_reason="${_MT_NAME:-${mod}} ${op} is not permitted for the nftban operator role as of v1.241 (this account cannot open the nft operations lock)"
             else
                 _lock_reason="the convergence lock file could not be opened"
             fi

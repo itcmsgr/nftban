@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-16"
-# meta:description="v1.241 row 1006 RC1: a non-root operator's `nftban ddos enable` was REFUSED with 'the convergence lock is held by another nft operation' when the real cause was that the root-only writers lock could not be opened. Part 1 drives the REAL _nftban_plan_lock_acquire: an unopenable lock path returns 2, a lock held by another process returns 1. Part 2 drives the REAL nftban_module_txn with the lock primitive stubbed to each rc: rc 1 keeps the busy wording; rc 2 says 'needs root as of v1.241' for a non-root caller (the root branch says the lock file could not be opened) and never says 'held by another'. Both refusals keep rc 7. Sandbox paths only; no kernel, daemon or unit is touched."
+# meta:description="v1.241 row 1006 RC1: a non-root operator's `nftban ddos enable` was REFUSED with 'the convergence lock is held by another nft operation' when the real cause was that the root-only writers lock could not be opened. Part 1 drives the REAL _nftban_plan_lock_acquire: an unopenable lock path returns 2, a lock held by another process returns 1. Part 2 drives the REAL nftban_module_txn with the lock primitive stubbed to each rc: rc 1 keeps the busy wording; rc 2 says 'not permitted for the nftban operator role as of v1.241' for a non-root caller (the root branch says the lock file could not be opened) and never says 'held by another'. Both refusals keep rc 7. Sandbox paths only; no kernel, daemon or unit is touched."
 # meta:ta.id="module_txn_lock_reason_v1241_test"
 # meta:ta.owner="firewall"
 # meta:ta.module="daemon-runtime-authority"
@@ -112,7 +112,8 @@ out=""; rc=0; out="$(part2 2 2>&1)" || rc=$?
 if [[ "$out" == *"held by another"* ]]; then
     fail "P2b unopenable lock still says 'held by another': $(tail -1 <<<"$out")"
 elif (( EUID != 0 )); then
-    [[ "$rc" == "7" && "$out" == *"needs root as of v1.241"* ]] && ok "P2b non-root unopenable lock -> 'needs root as of v1.241', rc 7" \
+    [[ "$rc" == "7" && "$out" == *"not permitted for the nftban operator role as of v1.241"* && "$out" != *"needs root"* ]] \
+        && ok "P2b non-root unopenable lock -> 'not permitted for the nftban operator role as of v1.241', rc 7" \
         || fail "P2b non-root: rc=$rc out=$(tail -1 <<<"$out")"
 else
     [[ "$rc" == "7" && "$out" == *"could not be opened"* ]] && ok "P2b root unopenable lock -> 'could not be opened', rc 7" \

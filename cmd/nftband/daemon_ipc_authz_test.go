@@ -31,7 +31,8 @@ import (
 //     module enable/disable, profile apply, firewall reload, whitelist --static/--ttl, port
 //     allow-panel, firewall-logs, system enable.
 //   - load_cidrs: replaces the whole feed blacklist / whitelist set (row 1283); callers
-//     nftban-core feeds load / trust run as root; no user caller in the trace.
+//     nftban-core feeds load / trust run with uid 0 from their own units; no operator-role
+//     caller in the trace.
 var rootOnlyMethods = map[string]bool{
 	"replace_set": true, "evict_old_bans": true,
 	"load_ports": true, "apply_ruleset": true, "load_cidrs": true,

@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-16"
-# meta:description="v1.241 row 1006. (G) nftban_ipc_check_or_emergency: when the daemon socket answers ping with a role refusal ('is not permitted for role'), the gate returns 2 and says 'refused by the nftband daemon (role)', never 'daemon is not running', and the flush caller adds no 'not running' line; a daemon that does not answer still reports 'not running'. (W) nftban_whitelist_remove_ip run by a NON-ROOT identity says 'needs root as of v1.241' (rc 1) and never 'not in the whitelist' (a failed read is UNKNOWN, not ABSENT). The REAL functions are extracted from nft_ipc.sh, cmd_flush.sh and cmd_whitelist.sh; the IPC request, nft and validators are stubs. Sandbox socket only; no daemon or kernel is touched."
+# meta:description="v1.241 row 1006. (G) nftban_ipc_check_or_emergency: when the daemon socket answers ping with a role refusal ('is not permitted for role'), the gate returns 2 and says 'refused by the nftband daemon (role)', never 'daemon is not running', and the flush caller adds no 'not running' line; a daemon that does not answer still reports 'not running'. (W) nftban_whitelist_remove_ip run by a NON-ROOT identity says 'not permitted for the nftban operator role as of v1.241' with no root/sudo hint (rc 1) and never 'not in the whitelist' (a failed read is UNKNOWN, not ABSENT). The REAL functions are extracted from nft_ipc.sh, cmd_flush.sh and cmd_whitelist.sh; the IPC request, nft and validators are stubs. Sandbox socket only; no daemon or kernel is touched."
 # meta:ta.id="ipc_role_refusal_wording_v1241_test"
 # meta:ta.owner="cli"
 # meta:ta.module="cli-dispatch"
@@ -94,7 +94,8 @@ rc=0; out=$(run_as_nonroot bash -c '
     nft() { return 1; }                       # an unreadable set looks like "absent" to nft get
     nftban_ipc_check_or_emergency() { echo "UNEXPECTED: reached the IPC gate"; return 2; }
     source "$1"; nftban_whitelist_remove_ip 192.0.2.10' _ "$W/wl_fn.sh" 2>&1) || rc=$?
-[[ "$rc" == "1" && "$out" == *"needs root as of v1.241"* ]] && ok "non-root remove: 'needs root as of v1.241', rc 1" \
+[[ "$rc" == "1" && "$out" == *"not permitted for the nftban operator role as of v1.241"* && "$out" != *"needs root"* && "$out" != *sudo* ]] \
+    && ok "non-root remove: 'not permitted for the nftban operator role as of v1.241' (no root/sudo hint), rc 1" \
     || bad "non-root remove: rc=$rc out=$out"
 [[ "$out" != *"not in the"* ]] && ok "non-root remove never claims the entry is absent" || bad "non-root remove claims absence: $out"
 

@@ -368,7 +368,7 @@ nftban_whitelist_remove_ip() {
     # whitelist removal for the NFTBan user). Say so; never "not in the whitelist" (UNKNOWN is not
     # ABSENT).
     if [[ $EUID -ne 0 ]]; then
-        echo "ERROR: removing a whitelist entry needs root as of v1.241; nothing was changed" >&2
+        echo "ERROR: removing a whitelist entry is not permitted for the nftban operator role as of v1.241 (nftband refuses it); nothing was changed" >&2
         return 1
     fi
 

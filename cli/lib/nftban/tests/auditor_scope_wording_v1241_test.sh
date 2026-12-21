@@ -19,7 +19,7 @@
 # meta:inventory.network=""
 # meta:inventory.privileges=""
 # meta:ta.id="auditor_scope_wording_v1241_test"
-# meta:ta.owner="polkit"
+# meta:ta.owner="security"
 # meta:ta.module="polkit"
 # meta:ta.execution_class="CI_HERMETIC_SHELL"
 # meta:ta.gate="ci-bash"

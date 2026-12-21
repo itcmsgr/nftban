@@ -140,7 +140,8 @@ var userWriteMethods = map[string]string{
 	"snapshot_profile":    "nftban watchdog snapshot (cmd_watchdog.sh)",
 	// load_cidrs is NOT listed (root-only): it REPLACES the whole feed blacklist (or whitelist)
 	// set, and a list whose entries are all filtered out empties it (row 1283). No user caller
-	// in the lab trace; its callers (nftban-core feeds load / trust) run as root.
+	// in the lab trace; its callers (nftban-core feeds load / trust) run with uid 0 from their own
+	// units, never in the nftban operator role.
 }
 
 // rolePermits reports whether role may call method. Root may call every method (an unknown
@@ -176,7 +177,7 @@ func roleRequestRefusal(role ipcRole, method string, params map[string]any) stri
 	switch method {
 	case "flush_set", "delete_element":
 		if set, _ := params["set"].(string); whitelistSets[set] {
-			return "refused: " + method + " on " + set + " removes whitelist entries and needs root as of v1.241"
+			return "refused: " + method + " on " + set + " removes whitelist entries; not permitted for the nftban operator role as of v1.241"
 		}
 	}
 	return ""

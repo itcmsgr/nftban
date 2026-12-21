@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-20"
-# meta:description="v1.241 UX-L1 U11 (UX-WHITELIST-ABSOLUTE-NEVER-BLOCKED-CLAIM). M1-M2: the claim's ground truth in install/nftables/nftables.conf: in the ip and the ip6 nftban input chain the whitelist accept comes before the ban-set drops, and only the loopback accept and the invalid-state drop come before it. W1-W4: cmd_list.sh, cmd_search.sh, cmd_ban.sh and nftban_system_ip.sh no longer say NEVER blocked / cannot be banned / NEVER banned, and say 'before the ban sets' instead. Static read of the shipped files. Set PRP_SUBJECT_ROOT to an older tree: W1-W4 FAIL there."
+# meta:description="v1.241 UX-L1 U11 (UX-WHITELIST-ABSOLUTE-NEVER-BLOCKED-CLAIM). M1-M2: the claim's ground truth in install/nftables/nftables.conf: in the ip and the ip6 nftban input chain the whitelist accept comes before the ban-set drops, and only the loopback accept and the invalid-state drop come before it. W1-W4: cmd_list.sh, cmd_search.sh, cmd_ban.sh and nftban_system_ip.sh no longer say NEVER blocked / cannot be banned / NEVER banned; W1-W3 carry the exempt wording main uses (the ban paths skip exempt entries), W4 says host input is accepted before any ban, rate limit or port rule. Static read of the shipped files. Set PRP_SUBJECT_ROOT to an older tree: W1-W4 FAIL there."
 # meta:inventory.files="install/nftables/nftables.conf,cli/lib/nftban/cli/cmd_list.sh,cli/lib/nftban/cli/cmd_search.sh,cli/lib/nftban/cli/cmd_ban.sh,cli/lib/nftban/core/nftban_system_ip.sh"
 # meta:inventory.binaries="bash"
 # meta:inventory.env_vars="PRP_SUBJECT_ROOT"
@@ -70,17 +70,18 @@ for fam in ip ip6; do
     [[ "$o" == "LO INVALID WL BAN " ]] && ok "M ${fam} nftban input: loopback, invalid, WHITELIST accept, then ban sets" || no "M ${fam} order" "$o"
 done
 
-# The four strings (ux_reconciliation_v1241.md U11).
+# The four strings (ux_reconciliation_v1241.md U11). W1-W3 carry the shared exempt wording that main
+# took for cmd_ban/list/search (exempt_wording_mechanism_v1241_test.sh); W4 uses the same terms.
 chk(){ # <label> <file> <old phrase> <new phrase>
     local f="$ROOT/$2" body
     [[ -f "$f" ]] || { no "$1 file missing" "$2"; return; }
     body="$(<"$f")"
     [[ "$body" != *"$3"* && "$body" == *"$4"* ]] && ok "$1 $2: no '$3'; says '$4'" || no "$1 $2" "old present or mechanism absent"
 }
-chk W1 cli/lib/nftban/cli/cmd_list.sh "will NEVER be blocked" "accepts them before the ban sets"
-chk W2 cli/lib/nftban/cli/cmd_search.sh "(cannot be banned)" "accepted before the ban sets"
-chk W3 cli/lib/nftban/cli/cmd_ban.sh "Whitelisted IPs cannot be banned" "accepted before the ban sets"
-chk W4 cli/lib/nftban/core/nftban_system_ip.sh "You will NEVER be banned" "accepts it before the ban sets"
+chk W1 cli/lib/nftban/cli/cmd_list.sh "will NEVER be blocked" "Exempt entries: the ban paths skip them"
+chk W2 cli/lib/nftban/cli/cmd_search.sh "(cannot be banned)" "Exempt: the ban paths skip it"
+chk W3 cli/lib/nftban/cli/cmd_ban.sh "Whitelisted IPs cannot be banned" "A whitelisted IP is refused: the ban paths skip exempt entries"
+chk W4 cli/lib/nftban/core/nftban_system_ip.sh "You will NEVER be banned" "host input: NFTBan accepts it before any ban, rate limit or port rule"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
