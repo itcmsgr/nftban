@@ -66,6 +66,8 @@ nftban_cmd_benchmark() {
     done
 
     if [[ "$json_mode" != "true" ]]; then
+        # v1.241 row 1226: the same banner as the other commands (text only; --json unchanged).
+        declare -F nftban_banner >/dev/null 2>&1 && nftban_banner
         echo "NFTBan Performance Benchmark"
         echo "============================"
         echo "Iterations: $iterations"

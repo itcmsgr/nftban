@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# NFTBan v1.241 - small UX register rows (510, 1248)
+# NFTBan v1.241 - small UX register rows (510, 1248, 1219, 1226)
 # =============================================================================
 # SPDX-License-Identifier: MPL-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
@@ -10,12 +10,12 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-21"
-# meta:description="v1.241 small UX register rows. T: every timer `nftban timers` lists is a shipped unit in install/systemd (row 510: the retired nftban-suricata-update.timer always read NOT INSTALLED and was counted as missing). R: the system-IP blacklist cleanup reports an address as removed only when it was in a blacklist file (row 1248(b): 'Removed N IP(s)' counted the addresses checked). Each row is checked against the source tree P: health fix step [8/9] takes the panel from nftban_detect_panel; `nftban panel detect` is not a verb and printed the banner plus an error as the panel name (row 1248(d)). Each row is checked against the source tree (R runs the real function over documentation-range fixtures in a temp dir); in-memory test, no traffic, no firewall change."
+# meta:description="v1.241 small UX register rows. T: every timer `nftban timers` lists is a shipped unit in install/systemd (row 510: the retired nftban-suricata-update.timer always read NOT INSTALLED and was counted as missing). R: the system-IP blacklist cleanup reports an address as removed only when it was in a blacklist file (row 1248(b): 'Removed N IP(s)' counted the addresses checked). Each row is checked against the source tree P: health fix step [8/9] takes the panel from nftban_detect_panel; `nftban panel detect` is not a verb and printed the banner plus an error as the panel name (row 1248(d)). B: `nftban logs status` and the text `nftban benchmark` print the common banner, --json does not (rows 1219, 1226). Each row is checked against the source tree (R and B run the real functions over documentation-range fixtures in a temp dir); in-memory test, no traffic, no firewall change."
 #
 # meta:input="the repository source tree"
 # meta:output="ok/FAIL lines; exit 0 on all-pass"
 # meta:depends="bash,grep,sed"
-# meta:inventory.files="cli/lib/nftban/cli/cmd_timers.sh,cli/lib/nftban/core/nftban_system_ip.sh,cli/lib/nftban/cli/cmd_health_core.sh"
+# meta:inventory.files="cli/lib/nftban/cli/cmd_timers.sh,cli/lib/nftban/core/nftban_system_ip.sh,cli/lib/nftban/cli/cmd_health_core.sh,cli/lib/nftban/cli/cmd_logs.sh,cli/lib/nftban/cli/cmd_benchmark.sh"
 # meta:inventory.binaries="bash,grep,sed"
 # meta:inventory.env_vars=""
 # meta:inventory.config_files=""
@@ -66,6 +66,19 @@ grep -qE '^[^#]*nftban panel detect' "$HC" && no "P1 health fix still runs \`nft
 grep -qE '^[^#]*nftban panel "\$detected_panel" enable' "$HC" && no "P2 health fix still enables a panel from that text" || ok "P2 health fix does not pass detector text to \`nftban panel ... enable\`"
 grep -q 'detected_panel="$(nftban_detect_panel' "$HC" && ok "P3 step [8/9] uses nftban_detect_panel (the step 1 detector)" || no "P3 step [8/9] detector"
 grep -qE '^\s+detect\)' "$LIB/cli/cmd_panel.sh" && no "P4 cmd_panel.sh gained a detect verb: re-check P1" || ok "P4 cmd_panel.sh has no detect verb (P1 premise holds)"
+
+echo "=== B rows 1219/1226: logs status and benchmark print the common banner (text only) ==="
+bn(){ # bn <cmd file> <function> <args...>: banner lines printed by the REAL function, with a stub banner
+    local f="$1"; shift
+    NFTBAN_LIB_DIR="$LIB" NFTBAN_LOG_DIR="$W/log" bash -c '
+        f="$1"; shift; source "$f" >/dev/null 2>&1; nftban_banner(){ echo "@@BANNER@@"; }
+        nft(){ return 1; }; nft_ipc_status(){ return 1; }
+        "$@" 2>/dev/null' _ "$f" "$@" | grep -c "@@BANNER@@"
+}
+mkdir -p "$W/log"; : > "$W/log/bans.log"
+[[ "$(bn "$LIB/cli/cmd_logs.sh" _nftban_logs_status)" == 1 ]] && ok "B1 nftban logs status prints the banner once" || no "B1 logs status banner"
+[[ "$(bn "$LIB/cli/cmd_benchmark.sh" nftban_cmd_benchmark sets)" == 1 ]] && ok "B2 nftban benchmark (text) prints the banner once" || no "B2 benchmark banner"
+[[ "$(bn "$LIB/cli/cmd_benchmark.sh" nftban_cmd_benchmark sets --json)" == 0 ]] && ok "B3 nftban benchmark --json prints no banner" || no "B3 benchmark --json banner"
 
 echo
 echo "RESULT: PASS=$PASS FAIL=$FAIL"

@@ -88,6 +88,9 @@ _nftban_logs_status() {
         help|--help|-h) echo "Usage: nftban logs status   (read-only: NFTBan log files, size, last write)"; return 0 ;;
     esac
     local dir="${NFTBAN_LOG_DIR:-/var/log/nftban}"
+    # v1.241 row 1219: the same banner as the other commands (suppressed by NFTBAN_NO_BANNER /
+    # NFTBAN_QUIET, as everywhere).
+    declare -F nftban_banner >/dev/null 2>&1 && nftban_banner
     echo "NFTBan log files ($dir)"
     if [[ ! -d "$dir" ]]; then
         echo "  UNKNOWN: $dir does not exist"
