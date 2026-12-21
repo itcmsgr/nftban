@@ -74,18 +74,28 @@ readonly NFTBAN_FEEDS_CACHE_DIR="${NFTBAN_FEEDS_CACHE_DIR:-${NFTBAN_CACHE_DIR:-/
 readonly NFTBAN_FEEDS_LOG="${NFTBAN_FEEDS_LOG:-${NFTBAN_LOG_DIR:-/var/log/nftban}/feeds.log}"
 # Use central config for Go binary path (with fallbacks)
 readonly NFTBAN_FEEDS_BINARY="${NFTBAN_CORE_BIN:-${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core}"
-readonly NFTBAN_FEEDS_LOCKFILE="${NFTBAN_RUN_DIR:-/run/nftban}/feeds-update.lock"
+# v1.241 FS-RUN-ROOT: in the root-only /run/nftban-writers (2710 root:nftban, tmpfiles), not in
+# /run/nftban, which the nftban service account owns (`exec 9>` follows a planted symlink and
+# truncates its target as root). Created 0600: a lock another account can open, it can hold.
+readonly NFTBAN_FEEDS_LOCKFILE="${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/feeds-update.lock"
 
 # =============================================================================
 # LOCKING - Prevent concurrent updates
 # =============================================================================
 
-# Ensure lock directory exists
-mkdir -p "$(dirname "$NFTBAN_FEEDS_LOCKFILE")" 2>/dev/null || true
+# Ensure lock directory exists (tmpfiles creates it; 0700 only when absent, e.g. a test sandbox)
+[[ -d "${NFTBAN_FEEDS_LOCKFILE%/*}" ]] || mkdir -m 0700 -- "${NFTBAN_FEEDS_LOCKFILE%/*}" 2>/dev/null || true
+
+# _feeds_open_lock — open fd 9 on the lock file, creating it 0600.
+_feeds_open_lock() {
+    local _um; _um=$(umask); umask 077
+    exec 9>"$NFTBAN_FEEDS_LOCKFILE" || { umask "$_um"; return 1; }
+    umask "$_um"
+}
 
 # Acquire lock (30 second timeout)
 _feeds_lock() {
-    exec 9>"$NFTBAN_FEEDS_LOCKFILE"
+    _feeds_open_lock || return 1
     if ! flock -w 30 9; then
         return 1
     fi
@@ -116,7 +126,7 @@ _feeds_is_locked() {
         fi
 
         # Try to acquire lock (non-blocking check)
-        if exec 9>"$NFTBAN_FEEDS_LOCKFILE" && flock -n 9 2>/dev/null; then
+        if _feeds_open_lock && flock -n 9 2>/dev/null; then
             flock -u 9
             return 1  # Not locked
         fi

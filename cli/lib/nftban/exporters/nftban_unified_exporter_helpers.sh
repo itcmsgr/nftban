@@ -291,7 +291,7 @@ should_collect_component() {
             ;;
         eventbus)
             # EventBus: daemon running (check PID file)
-            [[ -f "${NFTBAN_RUN_DIR}/nftband.pid" ]] && return 0
+            [[ -f "${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/nftband.pid" ]] && return 0  # v1.241: root-only dir
             ;;
         kernel)
             # Kernel metrics: always available on Linux

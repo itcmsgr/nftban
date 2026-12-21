@@ -133,9 +133,76 @@ var durable = map[string][]string{
 	"ip/whitelist_ipv4":         {"192.0.2.10"}, // not a ban set: never required
 }
 
-func TestBootContent_NoStateNoClaim(t *testing.T) {
-	if f := (bootFixture{expected: durable}).run(t); f != nil {
-		t.Fatalf("no state file must not produce a finding, got %+v", f)
+// v1.241 (FS-RUN-ROOT, owner 2026-12-22): absence is never read as protected. With no record
+// in this boot the kernel comparison decides: elements missing -> VAL-BOOT-001; all present ->
+// no finding; zero expected bans -> no finding.
+func TestBootContent_NoStateRunsKernelComparison(t *testing.T) {
+	f := (bootFixture{expected: durable}).run(t)
+	if f == nil || f.Code != CodeBootContentNotRestored || !strings.Contains(f.Message, "not recorded") {
+		t.Fatalf("absent record with an empty kernel must be VAL-BOOT-001, got %+v", f)
+	}
+	full := map[string][]string{
+		"ip/blacklist_manual_ipv4":  {"23.129.97.211", "5.188.0.1"},
+		"ip6/blacklist_manual_ipv6": {"2001:db8::1"},
+		"ip/blacklist_ipv4":         {"198.51.100.0/24", "203.0.113.7"},
+	}
+	if f := (bootFixture{expected: durable, kernel: full}).run(t); f != nil {
+		t.Fatalf("absent record with every durable element in the kernel must clear, got %+v", f)
+	}
+	if f := (bootFixture{expected: map[string][]string{}}).run(t); f != nil {
+		t.Fatalf("absent record with zero expected bans must clear, got %+v", f)
+	}
+	if f := (bootFixture{expected: durable, kerErr: os.ErrPermission}).run(t); f == nil || f.Code != CodeBootContentUnverifiable {
+		t.Fatalf("absent record with an unreadable kernel set must be VAL-BOOT-002, got %+v", f)
+	}
+}
+
+// v1.241: an untrusted record (planted symlink / hardlink to a file not owned by root) is not
+// read as "content-loaded": the kernel comparison decides, and the link target is never written.
+func TestBootContent_PlantedLinkRunsKernelComparison(t *testing.T) {
+	dir := t.TempDir()
+	victim := filepath.Join(dir, "victim")
+	if err := os.WriteFile(victim, []byte("outcome=content-loaded\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "boot-content.state")
+	if err := os.Symlink(victim, link); err != nil {
+		t.Fatal(err)
+	}
+	saved := []any{bootContentStatePath, bootStateOwnerOK, bootTimeFn, bootExpectFn, bootKernelFn}
+	t.Cleanup(func() {
+		bootContentStatePath = saved[0].(string)
+		bootStateOwnerOK = saved[1].(func(uint32) bool)
+		bootTimeFn = saved[2].(func() (time.Time, bool))
+		bootExpectFn = saved[3].(func() (map[string][]string, error))
+		bootKernelFn = saved[4].(func(string, string) ([]string, error))
+	})
+	bootTimeFn = func() (time.Time, bool) { return time.Date(2026, 11, 10, 16, 0, 0, 0, time.UTC), true }
+	bootExpectFn = func() (map[string][]string, error) { return durable, nil }
+	bootKernelFn = func(string, string) ([]string, error) { return nil, nil }
+	bootStateOwnerOK = func(uint32) bool { return true }
+
+	bootContentStatePath = link // symlink
+	if f := bootContentFinding(); f == nil || f.Code != CodeBootContentNotRestored || !strings.Contains(f.Message, "not trusted") {
+		t.Fatalf("symlinked record must fall back to the kernel comparison (VAL-BOOT-001), got %+v", f)
+	}
+	hard := filepath.Join(dir, "hard.state")
+	if err := os.Link(victim, hard); err != nil {
+		t.Fatal(err)
+	}
+	bootContentStatePath = hard
+	bootStateOwnerOK = func(uint32) bool { return false } // the hardlinked file is not root's
+	if f := bootContentFinding(); f == nil || f.Code != CodeBootContentNotRestored || !strings.Contains(f.Message, "not owned by root") {
+		t.Fatalf("hardlinked non-root record must fall back to the kernel comparison, got %+v", f)
+	}
+	if b, _ := os.ReadFile(victim); string(b) != "outcome=content-loaded\n" {
+		t.Fatalf("link target modified: %q", b)
+	}
+}
+
+func TestBootContent_StatePathIsRootOnlyDir(t *testing.T) {
+	if bootContentStatePath != "/run/nftban-writers/boot-content.state" {
+		t.Fatalf("validator must read only the root-only path, got %q", bootContentStatePath)
 	}
 }
 
@@ -211,9 +278,15 @@ func TestBootContent_UnverifiableIsNotRestored(t *testing.T) {
 	if f == nil || f.Code != CodeBootContentUnverifiable {
 		t.Fatalf("kernel read failure must be VAL-BOOT-002, got %+v", f)
 	}
+	// v1.241 FS-RUN-ROOT (design v2.2): an unparseable record is untrusted and goes to the
+	// kernel comparison like an absent one: elements missing -> VAL-BOOT-001 (never "no claim").
 	f = (bootFixture{state: "garbage without outcome\n", expected: durable}).run(t)
+	if f == nil || f.Code != CodeBootContentNotRestored || f.Severity != SeverityError || !strings.Contains(f.Message, "not trusted") {
+		t.Fatalf("unparseable state with an empty kernel must be VAL-BOOT-001, got %+v", f)
+	}
+	f = (bootFixture{state: "garbage without outcome\n", expected: durable, kerErr: errors.New("nft: no such file")}).run(t)
 	if f == nil || f.Code != CodeBootContentUnverifiable {
-		t.Fatalf("unparseable state must be VAL-BOOT-002, got %+v", f)
+		t.Fatalf("unparseable state + kernel read failure must be VAL-BOOT-002, got %+v", f)
 	}
 }
 

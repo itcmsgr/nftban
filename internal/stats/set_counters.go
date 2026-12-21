@@ -38,8 +38,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/itcmsgr/nftban/internal/safety"
 )
 
 // Scale levels for set size classification
@@ -337,7 +335,11 @@ func (sc *SetCounters) WriteCacheFile() error {
 	// fsync + atomic rename (was os.WriteFile(tmp)+Rename with NO Sync → a crash
 	// between rename and writeback could leave a torn/zero-length set_counts.json).
 	// 0640: root-rw, group-r — shell scripts read this via nftban group.
-	if err := safety.SafeWriteFile(cacheFile, data, 0640); err != nil {
+	// v1.241 FS-RUN-ROOT (e): /run/nftban belongs to the nftban service account, which can
+	// swap a temp name there; safety.SafeWriteFile chmods the temp BY NAME after Close, which
+	// would follow such a swap as root. Until that helper is fixed (A2), this cache is written
+	// with every step on the descriptor (writeCacheNoFollow).
+	if err := writeCacheNoFollow(cacheFile, data, 0640); err != nil {
 		return fmt.Errorf("write %s: %w", cacheFile, err)
 	}
 

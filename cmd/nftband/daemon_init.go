@@ -490,7 +490,8 @@ func removeOwnPidFile(pidFile string, pid int) bool {
 
 // writePidFile writes the daemon PID
 func (d *Daemon) writePidFile() error {
-	return os.WriteFile(getPidFile(), []byte(fmt.Sprintf("%d\n", os.Getpid())), 0644)
+	// v1.241: O_EXCL temp + rename (never opens the destination name), in the root-only directory.
+	return safety.SafeWriteFile(getPidFile(), []byte(fmt.Sprintf("%d\n", os.Getpid())), 0644)
 }
 
 // registerModules registers all nftban modules

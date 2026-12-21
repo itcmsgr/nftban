@@ -51,7 +51,8 @@ export NFTBAN_LIB_DIR
 
 SANDBOX=$(mktemp -d)
 export NFTBAN_RUN_DIR="$SANDBOX/run"
-mkdir -p "$NFTBAN_RUN_DIR"
+export NFTBAN_WRITERS_DIR="$SANDBOX/writers"   # v1.241: the lock lives in the root-only dir
+mkdir -p "$NFTBAN_RUN_DIR" "$NFTBAN_WRITERS_DIR"
 trap 'rm -rf "$SANDBOX"' EXIT
 
 PASS=0
@@ -118,13 +119,21 @@ result=$(
 )
 assert_eq "$result" $'OK\nABSENT' "behav_3_release_idempotent_when_absent"
 
-# CASE 4: UPDATE_LOCK_FILE honors NFTBAN_RUN_DIR.
+# CASE 4: UPDATE_LOCK_FILE is in the root-only writers dir (v1.241; NFTBAN_WRITERS_DIR in tests),
+# never in the service-account-owned run dir.
 result=$(
     # shellcheck source=/dev/null
     source "$CMD_UPDATE"
     echo "$UPDATE_LOCK_FILE"
 )
-assert_eq "$result" "${NFTBAN_RUN_DIR}/update.lock" "behav_4_lock_path_honors_run_dir"
+assert_eq "$result" "${NFTBAN_WRITERS_DIR}/update.lock" "behav_4_lock_path_in_writers_dir"
+result=$(
+    unset NFTBAN_WRITERS_DIR
+    # shellcheck source=/dev/null
+    source "$CMD_UPDATE"
+    echo "$UPDATE_LOCK_FILE"
+)
+assert_eq "$result" "/run/nftban-writers/update.lock" "behav_4b_default_lock_path_is_root_only_dir"
 
 # CASE 5: while the lock is HELD, a second non-blocking flock fails (contention
 # is real — proves the wrapper's "another update in progress" branch can trip).

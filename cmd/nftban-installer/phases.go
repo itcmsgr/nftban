@@ -815,6 +815,14 @@ func phaseSwitch(ctx context.Context, exec executor.Executor, sf *state.StateFil
 
 	generationBefore := switchop.ReadConvergenceGeneration(exec)
 	log.Info("effective convergence generation before rebuild: %d (-1 = not observable)", generationBefore)
+	// v1.241 FS-RUN-ROOT upgrade window (DECISION-PENDING, owner): feeds-update.lock moved to
+	// /run/nftban-writers, so a feed refresh started by the pre-upgrade version (old lock only)
+	// is not excluded by the new lock. Wait for it, bounded; on timeout refuse the switch as
+	// REBUILD_REFUSED_BUSY (nothing changed yet: before the daemon quiesce and the rebuild).
+	if !services.QuiesceFeedRefresh(ctx, exec, log) {
+		return sf.Transition(state.StateRebuildRefusedBusy, state.PhaseSwitch,
+			"a feed refresh ("+services.FeedsRefreshUnit+") was still running; the switch was not started")
+	}
 	// v1.236 upgrade handover: a pre-upgrade daemon cannot take the write boundary.
 	services.QuiesceReplacedDaemon(exec, log)
 	// v1.236 feed authority (design §7): a fresh install records CONSISTENT before the first

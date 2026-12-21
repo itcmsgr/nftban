@@ -166,7 +166,7 @@ func GetPIDFiles() *PIDFiles {
 
 	return &PIDFiles{
 		Main:   runDir + "/nftban.pid",
-		Daemon: runDir + "/nftband.pid",
+		Daemon: "/run/nftban-writers/nftband.pid", // v1.241: root-only directory (cmd/nftband daemonPidFile)
 	}
 }
 

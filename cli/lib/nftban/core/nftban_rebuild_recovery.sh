@@ -42,7 +42,10 @@ readonly NFTBAN_VALIDATE="${NFTBAN_VALIDATE:-/usr/lib/nftban/bin/nftban-validate
 readonly LOG_TAG="nftban-rebuild-recovery"
 # v1.241: one recovery run at a time (timer, path unit, manual start), test seams for the lock and
 # for the trusted owner of the marker (production: uid 0).
-readonly RECOVERY_LOCK="${NFTBAN_RECOVERY_LOCK:-/run/nftban/rebuild-recovery.lock}"
+# v1.241 FS-RUN-ROOT: in the root-only /run/nftban-writers (tmpfiles `f` 0600 root:root), not in
+# /run/nftban, which the nftban service account owns (it could plant a symlink there, or hold a
+# readable lock and block every recovery run).
+readonly RECOVERY_LOCK="${NFTBAN_RECOVERY_LOCK:-/run/nftban-writers/rebuild-recovery.lock}"
 readonly MARKER_TRUST_UID="${NFTBAN_RECOVERY_TRUST_UID:-0}"
 
 log_info()  { echo "[INFO]  $*"; logger -t "$LOG_TAG" -p daemon.info "$*" 2>/dev/null || true; }
@@ -73,11 +76,14 @@ if [[ -L "$MARKER_PATH" ]] || ! _rr_owned_closed "$MARKER_PATH" || ! _rr_owned_c
 fi
 
 # v1.241: one run at a time. A second trigger while a run holds the lock changes nothing.
-mkdir -p -- "$(dirname -- "$RECOVERY_LOCK")" 2>/dev/null || true
+[[ -d "$(dirname -- "$RECOVERY_LOCK")" ]] || mkdir -m 0700 -- "$(dirname -- "$RECOVERY_LOCK")" 2>/dev/null || true
+_rr_um="$(umask)"; umask 077
 if ! exec 8>>"$RECOVERY_LOCK" || ! flock -n 8; then
+    umask "$_rr_um"
     log_info "Another recovery run holds $RECOVERY_LOCK — nothing done by this one"
     exit 0
 fi
+umask "$_rr_um"
 
 # v1.235 (owner 2026-10-10): recovery starts the daemon and rebuilds; it never grants itself
 # authority. The marker is kept for the run after authority is restored. Fail closed.

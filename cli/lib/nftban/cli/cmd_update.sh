@@ -52,11 +52,35 @@ NFTBAN_GIT_REPO="${NFTBAN_GIT_REPO:-/opt/nftban}"
 NFTBAN_GIT_BRANCH="${NFTBAN_GIT_BRANCH:-main}"
 NFTBAN_UPDATE_BACKUP_COUNT="${NFTBAN_UPDATE_BACKUP_COUNT:-3}"
 
-# Lock file for preventing concurrent updates. Derives from NFTBAN_RUN_DIR
-# (the codebase-wide runtime-dir convention) so it resolves to the real
-# /run/nftban/update.lock in production but can be redirected to a sandbox
-# in tests.
-readonly UPDATE_LOCK_FILE="${NFTBAN_RUN_DIR:-/run/nftban}/update.lock"
+# Lock file for preventing concurrent updates. v1.241 FS-RUN-ROOT: in the root-only
+# /run/nftban-writers (2710 root:nftban, tmpfiles), not in /run/nftban, which the nftban service
+# account owns (it could replace the name with a symlink that `exec 9>` follows and truncates, or
+# hold a flock on a readable copy). NFTBAN_WRITERS_DIR redirects it to a sandbox in tests.
+readonly UPDATE_LOCK_FILE="${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/update.lock"
+# The pre-v1.241 path. Never opened, created, flocked or removed by this code: only used to
+# recognise a still-running pre-v1.241 updater during the upgrade window (_update_legacy_holder).
+readonly UPDATE_LEGACY_LOCK_FILE="${NFTBAN_RUN_DIR:-/run/nftban}/update.lock"
+
+# _update_legacy_holder — print the PID of a live ROOT process (other than this one) that holds
+# the pre-v1.241 update lock open, i.e. a pre-v1.241 `nftban update` still running during the
+# upgrade window, which locks only the old path. Evidence about a process, not trust in the
+# path: the service account can create or replace the old name, but it cannot make a root
+# process hold it open. DECISION-PENDING (owner): this refusal is the proposed upgrade-window
+# rule (design v2.3 (b)). Test seam: NFTBAN_PROC_DIR.
+_update_legacy_holder() {
+    local proc="${NFTBAN_PROC_DIR:-/proc}" p pid fd
+    for p in "$proc"/[0-9]*; do
+        pid="${p##*/}"
+        [[ "$pid" == "$$" || "$pid" == "${BASHPID:-$$}" ]] && continue
+        [[ "$(stat -c '%u' -- "$p" 2>/dev/null)" == "${NFTBAN_UPDATE_HOLDER_UID:-0}" ]] || continue
+        for fd in "$p"/fd/*; do
+            if [[ "$(readlink -- "$fd" 2>/dev/null)" == "$UPDATE_LEGACY_LOCK_FILE" ]]; then
+                printf '%s\n' "$pid"; return 0
+            fi
+        done
+    done
+    return 1
+}
 
 # Internal flags (exported for submodules)
 export _NFTBAN_UPDATE_FORCE=0
@@ -391,8 +415,12 @@ _cmd_update_main() {
 
     # Acquire exclusive lock to prevent concurrent updates
     _update_log INFO "Acquiring update lock..."
-    mkdir -p "${NFTBAN_RUN_DIR:-/run/nftban}" 2>/dev/null || true
+    # tmpfiles creates the directory; 0700 only when absent (e.g. a test sandbox). The lock file
+    # is created 0600: a lock any other account can open can be held by it.
+    [[ -d "${UPDATE_LOCK_FILE%/*}" ]] || mkdir -m 0700 -- "${UPDATE_LOCK_FILE%/*}" 2>/dev/null || true
+    local _um; _um=$(umask); umask 077
     exec 9>"$UPDATE_LOCK_FILE"
+    umask "$_um"
     if ! flock -n 9; then
         _update_log ERROR "Another update is already in progress — not starting a second one."
         # Best-effort: name the running updater so the user knows what holds the lock.
@@ -412,6 +440,15 @@ _cmd_update_main() {
         # We did NOT acquire the lock — a live updater holds it. Close our fd
         # but DO NOT remove the file: it belongs to the running updater.
         exec 9>&- 2>/dev/null || true
+        return 1
+    fi
+    # v1.241 upgrade window (DECISION-PENDING): a pre-v1.241 updater locks only the old path, so
+    # it is not excluded by the lock above. Refuse while one is still running; release our lock.
+    local _legacy=""
+    if _legacy=$(_update_legacy_holder); then
+        _update_log ERROR "Another update is already in progress (a pre-v1.241 updater, PID ${_legacy}) — not starting a second one."
+        _update_log INFO "Watch it finish:  tail -f ${UPDATE_LOG_FILE}"
+        _release_update_lock
         return 1
     fi
     _update_log INFO "Lock acquired"

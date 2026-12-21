@@ -109,3 +109,11 @@ func TestParseDaemonArgs(t *testing.T) {
 		}
 	}
 }
+
+// v1.241 FS-RUN-ROOT: the PID file lives in the root-only /run/nftban-writers, never in the
+// service-account-owned /run/nftban (the daemon writes it as root).
+func TestPidFileIsInRootOnlyDir(t *testing.T) {
+	if p := getPidFile(); p != "/run/nftban-writers/nftband.pid" {
+		t.Fatalf("PID file must be in the root-only directory, got %q", p)
+	}
+}

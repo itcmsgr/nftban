@@ -10,7 +10,7 @@
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-10-06"
 # meta:description="Runs in early boot, BEFORE the distro nftables.service loads the NFTBan boot projection (and once after it, as a declared backstop). Modes: bypass (kernel parameter nftban=disabled: make the projection inert for THIS boot only: bind mount, else rename-swap, else create), bypass-guard (after nftables.service: if NFTBan tables were loaded despite the bypass, delete ip/ip6 nftban only and record it as a DIVERGENCE), normal (no parameter: undo a previous bypass rename-swap; when the stored master switch is off, make sure the projection is inert, so a disabled NFTBan never loads at boot), content (after nftables.service: v1.241 asks nftban-validate --infrastructure; READY loads the durable set contents; MISSING (projection not loaded, absent/hookless) loads the emergency ruleset nftban-emergency.nft together with the whitelist in one nft transaction, verifies EMERGENCY and writes the BOOT_LOAD_FAILED recovery marker once per boot; E1 or its whitelist not loadable = nothing loaded, UNPROTECTED; UNINSPECTABLE loads nothing). Never touches nftables.service, the distro config, foreign tables or NFTBAN_ENABLED. Per-boot state goes to /run (tmpfs): /var may not be mounted yet, and nothing here may order nftables.service after /var. v1.241 crash consistency: E1 is loaded only when its generation line equals the projection's (a crash between the two publications leaves a stale E1 that may admit an obsolete SSH port: not loaded, UNPROTECTED, marker); projection absent = E1 loads."
-# meta:inventory.files="/etc/nftban/generated/nftban-boot.nft,/usr/lib/nftban/data/nftban-boot-inert.nft,/run/nftban/boot-bypass.state"
+# meta:inventory.files="/etc/nftban/generated/nftban-boot.nft,/usr/lib/nftban/data/nftban-boot-inert.nft,/run/nftban-writers/boot-bypass.state,/run/nftban-writers/boot-content.state"
 # meta:inventory.binaries="mount,nft,install,mv,restorecon"
 # meta:inventory.privileges="root (early boot, systemd)"
 # =============================================================================
@@ -19,7 +19,9 @@ set -u
 PROJ="${NFTBAN_BOOT_PROJECTION:-/etc/nftban/generated/nftban-boot.nft}"
 INERT="${NFTBAN_BOOT_INERT:-/usr/lib/nftban/data/nftban-boot-inert.nft}"
 SAVED="${PROJ}.bypassed"
-STATE_DIR="${NFTBAN_BOOT_STATE_DIR:-/run/nftban}"
+# v1.241 FS-RUN-ROOT: per-boot records live in the root-only /run/nftban-writers (2710
+# root:nftban, tmpfiles), not in /run/nftban, which the nftban service account owns.
+STATE_DIR="${NFTBAN_BOOT_STATE_DIR:-/run/nftban-writers}"
 STATE="${STATE_DIR}/boot-bypass.state"
 MARKER='# NFTBAN-PROJECTION-STATE: inert'
 SERVICES_CONF="${NFTBAN_SERVICES_CONF:-/etc/nftban/conf.d/services.conf}"   # same file + .local as lib/service_control.sh
@@ -27,13 +29,22 @@ SERVICES_CONF="${NFTBAN_SERVICES_CONF:-/etc/nftban/conf.d/services.conf}"   # sa
 log() { echo "nftban-boot-early: $*"; }
 
 record() {  # outcome detail
-    mkdir -p "$STATE_DIR" 2>/dev/null || true
-    {
+    # Before sysinit the directory may not exist yet (tmpfiles runs later): created root-only
+    # (0710); tmpfiles `d`/`z` then sets 2710 root:nftban. 0640 + group nftban: the operator
+    # reads the detail; the auditor (not in nftban) gets the UNKNOWN fallback.
+    # Defence in depth: a random temp created with O_EXCL (noclobber), renamed over the entry.
+    [[ -d "$STATE_DIR" ]] || { mkdir -p -- "${STATE_DIR%/*}" && mkdir -m 0710 -- "$STATE_DIR"; } 2>/dev/null || true
+    local tmp="${STATE}.tmp.$$.${RANDOM}${RANDOM}"
+    if ( set -C; umask 027
+      {
         echo "outcome=$1"
         echo "at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
         echo "monotonic_us=$(awk '{printf "%d", $1*1000000}' /proc/uptime 2>/dev/null)"
         echo "detail=$2"
-    } > "${STATE}.tmp" 2>/dev/null && mv -f "${STATE}.tmp" "$STATE" 2>/dev/null
+      } > "$tmp" ) 2>/dev/null; then
+        chgrp nftban "$tmp" 2>/dev/null
+        mv -f -- "$tmp" "$STATE" 2>/dev/null || rm -f -- "$tmp" 2>/dev/null
+    fi
     log "$1: $2"
 }
 
