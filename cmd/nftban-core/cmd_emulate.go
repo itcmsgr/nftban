@@ -69,6 +69,8 @@ type EmulateDecision struct {
 	Reason      EmulateReason   `json:"reason"`
 	Nftables    EmulateNftables `json:"nftables"`
 	Explanation string          `json:"explanation"`
+	// v1.241 row 1294: forward scope of a feed / GeoBan / CIDR (blacklist_*) match.
+	ScopeNote string `json:"scope_note,omitempty"`
 }
 
 // cmdEmulate implements the emulate command
@@ -190,11 +192,37 @@ func emulatePacket(ipStr, proto, port, direction string) (*EmulateResult, error)
 		result.Result.Reason.MatchingCIDR = matchedCIDR
 		result.Result.Nftables.SetName = blacklistSet
 		result.Result.Explanation = fmt.Sprintf("The address %s is part of %s, which is in the unified blacklist.", ipStr, matchedCIDR)
+		if chain == "forward" {
+			result.Result.ScopeNote = forwardBlacklistScopeNote(family)
+			result.Result.Explanation += " " + result.Result.ScopeNote
+		}
 		return result, nil
 	}
 
 	// 3. Default: allow
 	return result, nil
+}
+
+// forwardBlacklistScopeNote states the forward scope of the blacklist_* match (v1.241 row 1294,
+// owner option (i)): the prediction holds for traffic entering from a WAN/untrusted interface;
+// traffic entering from an interface of fwd_antispoof_ifaces is governed by the forward policy.
+// An unreadable classification is reported UNKNOWN, never assumed external.
+func forwardBlacklistScopeNote(family string) string {
+	out, err := nftListSet(family, "nftban", "fwd_antispoof_ifaces")
+	if err != nil {
+		return "Scope UNKNOWN: the internal-interface classification (fwd_antispoof_ifaces) could not be read, so it is not known whether this ban applies to forwarded traffic from internal interfaces."
+	}
+	var ifs []string
+	for _, e := range parseSetElements(out) {
+		if e = strings.Trim(e, `"`); e != "" {
+			ifs = append(ifs, e)
+		}
+	}
+	list := "none classified"
+	if len(ifs) > 0 {
+		list = strings.Join(ifs, ", ")
+	}
+	return "Prediction for traffic entering from a WAN/untrusted interface: CIDR, feed and GeoBan bans do not apply to forwarded traffic entering from internal interfaces (" + list + "); that traffic is governed by the forward policy (route rows)."
 }
 
 // nftListSet runs nft list set and returns the output

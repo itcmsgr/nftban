@@ -118,6 +118,12 @@ BAN SETTINGS (classic mode, conf.d/portscan/classic.conf):
     PORTSCAN_CLASSIC_BAN_BLOCK="7200"    # Ban duration for a block scan (seconds)
     PORTSCAN_CLASSIC_BAN_DEFAULT="1800"  # Ban duration for other scan types
 
+    Repeat scans (PORTSCAN_CLASSIC_PROGRESSIVE_BAN="true"): the scan type's duration x
+    PORTSCAN_CLASSIC_PROGRESSIVE_MULTIPLIER x earlier bans, capped at
+    PORTSCAN_CLASSIC_PROGRESSIVE_MAX. A scanner is detected again once its
+    ban expires or is removed (nftban unban); while the ban is in force the
+    address is not banned twice.
+
     Monitoring mode (detect, no bans):
       PORTSCAN_CLASSIC_ACTION="alert"    # or "log"
 

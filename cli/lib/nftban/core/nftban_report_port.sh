@@ -62,6 +62,9 @@ declare -g -A NFTBAN_PORT_FWD=()           # key: ip|ip6 -> "policy accepts" of 
 declare -g -A NFTBAN_PORT_FWD_PUB=()       # key: ip|ip6 -> " tcp 5432 udp 53 " NFTBan publish allows (fwd_publish_* sets)
 declare -g NFTBAN_PORT_RULESET_STATE="unread"   # read | unreadable (text ruleset)
 declare -g NFTBAN_PORT_DNAT_STATE="unread"      # read | unreadable (JSON ruleset)
+# v1.241 S4: read once ss (or a fallback) ran; unreadable = no listener source could run, so a
+# caller says UNKNOWN, never "nothing listens".
+declare -g NFTBAN_PORT_LISTEN_STATE="unread"    # read | unreadable (ss / netstat / lsof)
 declare -g -A NFTBAN_PORT_SEEN=()          # key: port_proto -> 1
 declare -g -A NFTBAN_PORT_SERVICE_NAME=()  # key: port_proto -> service name
 # v1.229.15: this array had eight writes and zero reads. Its only reader sat inside
@@ -355,10 +358,14 @@ nftban_port_gather_listeners() {
     # Gather listening ports using ss (preferred) or lsof (fallback)
     # Populates: NFTBAN_PORT_LISTEN_MAP, NFTBAN_PORT_BIND_ADDR, NFTBAN_PORT_SEEN
 
-    # Prefer ss
+    # Prefer ss. v1.241 S4: a socket without process info (another user's process when not
+    # root, a kernel socket) is still a listener: it is kept, with an empty process. An ss that
+    # cannot run leaves NFTBAN_PORT_LISTEN_STATE=unreadable unless a fallback runs.
+    local _ss_out=""
+    NFTBAN_PORT_LISTEN_STATE="unreadable"
+    if _ss_out=$(ss -tunlp -H 2>/dev/null); then NFTBAN_PORT_LISTEN_STATE="read"; else _ss_out=""; fi
     while IFS= read -r line; do
-        # Skip non-listener lines or lines without process info
-        [[ "$line" =~ users: ]] || continue
+        [[ -n "$line" ]] || continue
 
         local proto local_ap port addr family users cmd pid proto_norm key
 
@@ -387,10 +394,12 @@ nftban_port_gather_listeners() {
         NFTBAN_PORT_LISTEN_MAP["$key"]="${cmd:+$cmd:}${pid}"
         NFTBAN_PORT_BIND_ADDR["$key"]="$addr"
         NFTBAN_PORT_SEEN["${port}_${proto_norm}"]=1
-    done < <(ss -tunlp -H 2>/dev/null || true)
+    done <<<"$_ss_out"
 
     # Fallback 1: netstat (if ss found nothing)
     if (( ${#NFTBAN_PORT_LISTEN_MAP[@]} == 0 )) && command -v netstat >/dev/null 2>&1; then
+        local _ns_out=""
+        if _ns_out=$(netstat -tulnp 2>/dev/null); then NFTBAN_PORT_LISTEN_STATE="read"; else _ns_out=""; fi
         while IFS= read -r line; do
             # Parse netstat output: tcp/tcp6/udp/udp6  0  0  0.0.0.0:22  0.0.0.0:*  LISTEN  1234/sshd
             [[ "$line" =~ ^(tcp|tcp6|udp|udp6)[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+([^\ :]+):([0-9]+)[[:space:]]+[^\ ]+[[:space:]]+(LISTEN)?[[:space:]]*([0-9]+)/([^\ ]+) ]] || continue
@@ -420,7 +429,7 @@ nftban_port_gather_listeners() {
             NFTBAN_PORT_LISTEN_MAP["$key"]="${cmd:+$cmd:}${pid}"
             NFTBAN_PORT_BIND_ADDR["$key"]="$addr"
             NFTBAN_PORT_SEEN["${port}_${proto_norm}"]=1
-        done < <(netstat -tulnp 2>/dev/null || true)
+        done <<<"$_ns_out"
     fi
 
     # Fallback 2: lsof (only if ss and netstat found nothing)

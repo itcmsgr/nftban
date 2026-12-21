@@ -376,7 +376,8 @@ _display_results() {
             case "$set" in
                 whitelist)
                     echo "  ✓ WHITELISTED in $table"
-                    echo "    → Priority: HIGHEST (cannot be banned)"
+                    echo "    → Exempt: the ban paths skip it; host input is accepted before any ban,"
+                    echo "      rate limit or port rule; forwarded traffic: exempt from bans only"
                     ;;
                 temp_ban)
                     echo "  ✓ TEMP BAN in $table"
