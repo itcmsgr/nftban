@@ -20,6 +20,8 @@
 //
 // Usage: go run ./scripts/ci/gokernelwriter [-root DIR] [-allowlist FILE] [-v]
 //
+//	go run ./scripts/ci/gokernelwriter -fs [-root DIR]   (FS-NOFOLLOW-001 scan, fswriter.go)
+//
 // Exit status: 0 = no write outside the allowlist; 1 = at least one violation;
 // 2 = the gate itself could not run (unreadable/malformed allowlist, unparseable
 // Go file, unreadable tree). A Go file that does not parse is a failure, never a skip.
@@ -511,7 +513,11 @@ func main() {
 	root := flag.String("root", ".", "repository root to scan")
 	allow := flag.String("allowlist", "", "allowlist TSV (default <root>/scripts/ci/data/go-kernel-writers-allowlist.tsv)")
 	verbose := flag.Bool("v", false, "print every allowlisted write site")
+	fsScan := flag.Bool("fs", false, "FS-NOFOLLOW-001: print by-name filesystem write calls as TSV (see fswriter.go) instead of the kernel-writer gate")
 	flag.Parse()
+	if *fsScan {
+		os.Exit(runFS(*root, os.Stdout))
+	}
 	if *allow == "" {
 		*allow = filepath.Join(*root, "scripts", "ci", "data", "go-kernel-writers-allowlist.tsv")
 	}

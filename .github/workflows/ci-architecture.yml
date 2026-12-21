@@ -650,6 +650,25 @@ jobs:
             exit "$rc"
           fi
 
+      # v1.241 FS-NOFOLLOW-001: by-name writes by root into a directory another account can
+      # change (fhs-spec fs_contract). REPORT mode: prints every finding and passes. It flips
+      # to BLOCKING (FS_NOFOLLOW_MODE=blocking) in the same change as the last writer
+      # conversion, so its first blocking run is green. rc=2 (an engine could not run, empty
+      # scan, degenerate spec parse) fails the job in either mode. Zero allowlist.
+      - name: Check FS-NOFOLLOW-001 writers (v1.241, REPORT)
+        env:
+          FS_NOFOLLOW_MODE: report
+        run: |
+          set +e
+          output="$(./scripts/ci/check-artifact-class-authority.sh --fs-nofollow 2>&1)"
+          rc=$?
+          set -e
+          printf '%s\n' "$output"
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::FS-NOFOLLOW-001 gate failed (rc=$rc)"
+            exit "$rc"
+          fi
+
       - name: Check nft consumer execution authority (v1.228.4 PR-1, BLOCKING)
         run: |
           set +e
