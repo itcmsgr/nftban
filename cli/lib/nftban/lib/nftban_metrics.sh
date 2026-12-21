@@ -382,13 +382,27 @@ nftban_metrics_install_from_binaries() {
     [[ "$verbose" == "true" ]] && echo "     Node Exporter: v${node_ver}"
     [[ "$verbose" == "true" ]] && echo ""
 
+    # v1.241: the download called wget only; a host without wget (Rocky 9 cloud image) failed
+    # with "wget: command not found". wget as before when present, else curl; neither = a
+    # clear message (no package is installed for this).
+    local -a fetch=()
+    if command -v wget >/dev/null 2>&1; then
+        fetch=(wget -q)
+    elif command -v curl >/dev/null 2>&1; then
+        fetch=(curl -fsSLO)
+    else
+        [[ "$verbose" == "true" ]] && echo "  ❌ Cannot download Prometheus/Node Exporter: neither wget nor curl is installed (install one, then re-run: nftban metrics enable)"
+        rm -rf "$tmp_dir"
+        return 1
+    fi
+
     # Create temp directory
     mkdir -p "$tmp_dir" || return 1
     cd "$tmp_dir" || return 1
 
     # Download Prometheus
     [[ "$verbose" == "true" ]] && echo "  ⬇️  Downloading Prometheus..."
-    if ! wget -q "https://github.com/prometheus/prometheus/releases/download/v${prom_ver}/prometheus-${prom_ver}.linux-amd64.tar.gz"; then
+    if ! "${fetch[@]}" "https://github.com/prometheus/prometheus/releases/download/v${prom_ver}/prometheus-${prom_ver}.linux-amd64.tar.gz"; then
         [[ "$verbose" == "true" ]] && echo "  ❌ Failed to download Prometheus"
         rm -rf "$tmp_dir"
         return 1
@@ -396,7 +410,7 @@ nftban_metrics_install_from_binaries() {
 
     # Download Node Exporter
     [[ "$verbose" == "true" ]] && echo "  ⬇️  Downloading Node Exporter..."
-    if ! wget -q "https://github.com/prometheus/node_exporter/releases/download/v${node_ver}/node_exporter-${node_ver}.linux-amd64.tar.gz"; then
+    if ! "${fetch[@]}" "https://github.com/prometheus/node_exporter/releases/download/v${node_ver}/node_exporter-${node_ver}.linux-amd64.tar.gz"; then
         [[ "$verbose" == "true" ]] && echo "  ❌ Failed to download Node Exporter"
         rm -rf "$tmp_dir"
         return 1
