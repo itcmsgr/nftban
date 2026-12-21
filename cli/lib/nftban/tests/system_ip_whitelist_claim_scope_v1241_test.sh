@@ -55,8 +55,8 @@ forward_ok() {
 }
 claim_ok() {
     ! grep -qE 'echo .*NEVER be (banned|blocked)' "$1" \
-      && grep -q 'Traffic from it to this host is accepted before NFTBan bans and port rules;' "$1" \
-      && grep -q 'traffic from it forwarded through this host is only exempt from NFTBan bans)' "$1"
+      && grep -q 'Host input: NFTBan accepts it before any ban, rate limit or port rule;' "$1" \
+      && grep -q 'forwarded traffic: exempt from bans only)' "$1"
 }
 
 echo "=== system whitelist claim states its scope ==="
