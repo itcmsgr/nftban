@@ -48,7 +48,9 @@ readonly NFTBAN_TIMERS=(
     "nftban-core-geoip.timer"
     "nftban-core-feeds.timer"
     "nftban-queue.timer"
-    "nftban-suricata-update.timer"
+    # v1.241 row 510: nftban-suricata-update.timer is not listed. It was retired in v1.228.2
+    # (build/deprecated-units.yaml, stop_disable_remove) and is not shipped, so it always read
+    # "NOT INSTALLED" and was counted as missing.
     "nftban-snapshot.timer"
     "nftban-update-check.timer"
     "nftban-update-apply.timer"
@@ -76,7 +78,6 @@ declare -A TIMER_DESC=(
     ["nftban-core-geoip.timer"]="GeoIP database updates"
     ["nftban-core-feeds.timer"]="Threat feed synchronization"
     ["nftban-queue.timer"]="Ban queue processing (every 5m)"
-    ["nftban-suricata-update.timer"]="Suricata IDS rules update"
     ["nftban-snapshot.timer"]="Config/state snapshot creation"
     ["nftban-update-check.timer"]="Daily update check (03:30 AM)"
     ["nftban-update-apply.timer"]="Weekly auto-update apply (Sunday 4:00 AM)"
@@ -462,7 +463,6 @@ TIMERS:
   nftban-core-geoip.timer          GeoIP database updates
   nftban-core-feeds.timer          Threat feed synchronization
   nftban-queue.timer               Ban queue processing
-  nftban-suricata-update.timer     Suricata IDS rules update
   nftban-snapshot.timer            Config/state snapshot creation
   nftban-update-check.timer        Daily update check (03:30 AM)
   nftban-update-apply.timer        Weekly auto-update apply (Sunday 4:00 AM)
