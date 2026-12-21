@@ -40,6 +40,7 @@ func newFake(t *testing.T) *fakeRuleset {
 	for _, fam := range []string{"ip", "ip6"} {
 		f.chains[fam+" nftban input"] = loadFixture(t, fam+"_input.json")
 		f.chains[fam+" nftban http_bot_guard"] = loadFixture(t, fam+"_http_bot_guard.json")
+		f.chains[fam+" nftban forward"] = loadFixture(t, fam+"_forward.json")
 		f.sets[fam+" nftban tcp_ports_in"] = []any{22.0, 80.0, 443.0, map[string]any{"range": []any{8000.0, 8100.0}}}
 		f.sets[fam+" nftban udp_ports_in"] = []any{53.0}
 		f.sets[fam+" nftban ssh_ports"] = []any{22.0}
@@ -61,8 +62,8 @@ func (f *fakeRuleset) nft(args ...string) ([]byte, error) {
 		var objs []map[string]any
 		for k := range f.chains {
 			p := strings.Fields(k)
-			if p[2] == "input" {
-				objs = append(objs, map[string]any{"chain": map[string]any{"family": p[0], "table": p[1], "name": "input", "hook": "input", "prio": 0.0, "policy": "drop"}})
+			if p[2] == "input" || p[2] == "forward" {
+				objs = append(objs, map[string]any{"chain": map[string]any{"family": p[0], "table": p[1], "name": p[2], "hook": p[2], "prio": 0.0, "policy": "drop"}})
 			}
 		}
 		objs = append(objs, f.extra...)
@@ -175,7 +176,10 @@ func TestEmulateRulesetV1241(t *testing.T) {
 			expect(t, "ip only, whitelisted", run(t, tc.white, "", "", "in"), "allow", "whitelist")
 			expect(t, "ip only, banned", run(t, tc.banned, "", "", "in"), "block", "blacklist_manual")
 			expect(t, "ip only, unlisted", run(t, tc.unlisted, "", "", "in"), "not_simulated", "not given", "module=protocol/port not given")
-			expect(t, "forward", run(t, tc.white, "tcp", "22", "fwd"), "not_simulated", "forward chain is not modelled")
+			// forward (rows 1298/1305): whitelisted = exempt from the forward bans only; with no
+			// forward rows the forward policy drop decides
+			expect(t, "forward, whitelisted", run(t, tc.white, "tcp", "22", "fwd"), "block", "nftban forward chain policy drop")
+			expect(t, "forward, banned", run(t, tc.banned, "tcp", "22", "fwd"), "block", "blacklist_manual_"+tc.sfx, `"nftban:fwd:ban-manual"`)
 			expect(t, "output", run(t, tc.unlisted, "tcp", "22", "out"), "not_simulated", "output chain is not modelled")
 			expect(t, "icmp", run(t, tc.unlisted, "icmp", "", "in"), "not_simulated", "protocol icmp")
 
@@ -426,8 +430,8 @@ func TestEmulateBanScopeV1241(t *testing.T) {
 			// anti-spoof drop loaded -> BLOCKED, the reason says anti-spoof covers them
 			setup(internal, internal, true)
 			r = run(t, tc.wan, "udp", "53", "in")
-			want := "The route to " + tc.wan + " leaves by wan9 (not internal); a packet from " + tc.wan +
-				" arriving on an internal interface (br-app0, docker0) is dropped by the anti-spoof rule (fib saddr . iif oif missing)"
+			want := "The route to " + tc.wan + " leaves by wan9 (not internal); bans (manual, CIDR, feed, GeoBan) apply to WAN ingress only; they do not apply to traffic entering from internal interfaces (br-app0, docker0). A packet from " + tc.wan +
+				" arriving on an internal interface is dropped by the anti-spoof rule " + tc.fam + ` nftban fwd_hostzone handle 931 "nftban:fwd:hostzone-antispoof" (fib saddr . iif oif missing)`
 			expect(t, "2 WAN ban, anti-spoof enforced", r, "block", bl, want)
 			if !strings.HasPrefix(r.ScopeNote, want) {
 				t.Errorf("2 scope_note %q, want prefix %q", r.ScopeNote, want)
@@ -440,14 +444,14 @@ func TestEmulateBanScopeV1241(t *testing.T) {
 			// ... and with no fwd_hostzone jump loaded (the next rule with a verdict accepts)
 			setup(internal, internal, false)
 			expect(t, "3 no hostzone jump", run(t, tc.wan, "udp", "53", "in"), "not_simulated",
-				"a rule accepts the packet before the fwd_hostzone jump")
+				"a rule that can accept the packet comes first: "+tc.fam+" nftban input handle")
 
 			// 4. (WN3a, was allow-with-note in the bash path) source routed via an internal
 			// interface -> NOT SIMULATED with the scope note; never allow
 			setup(internal, internal, true)
 			r = run(t, tc.ctr, "udp", "53", "in")
-			want = "Bans apply on WAN ingress only; " + tc.ctr + " is reached via internal interface br-app0 (@fwd_antispoof_ifaces)"
-			expect(t, "4 internal-routed ban", r, "not_simulated", "bans apply on WAN ingress only", want)
+			want = tc.ctr + " is reached via internal interface br-app0: bans (manual, CIDR, feed, GeoBan) apply to WAN ingress only; they do not apply to traffic entering from internal interfaces (br-app0, docker0)."
+			expect(t, "4 internal-routed ban", r, "not_simulated", "arrival interface: "+tc.ctr+" is reached via internal interface br-app0", want)
 			if !strings.HasPrefix(r.ScopeNote, want) {
 				t.Errorf("4 scope_note %q, want prefix %q", r.ScopeNote, want)
 			}
