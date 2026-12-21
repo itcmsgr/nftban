@@ -375,9 +375,17 @@ func (d *Daemon) handleBanRequest(params map[string]any) SocketResponse {
 	// "exempt" (pkg/ipc/operation.go). Same shape as the whitelist refusal above.
 	if result != nil && result.Exempt {
 		log.Printf("[BAN] Exempt (not banned) %s (source=%s): %s", ip, source, result.Message)
+		// v1.241 DEF-02: Backend.Ban's message names the refusal class itself (never-ban
+		// exempt, non-bannable class, prefix not admitted, or internal interface with the
+		// port/route hint). It was prefixed "never-ban exempt" for every class, so an
+		// internal-network refusal was reported as a never-ban exemption.
+		why := strings.TrimPrefix(result.Message, "not banned: ")
+		if why == "" {
+			why = "exempt"
+		}
 		return SocketResponse{
 			Success: false,
-			Error:   "refused: never-ban exempt: " + result.Message,
+			Error:   "refused: " + why,
 			Data: map[string]any{
 				"ip":             ip,
 				"status":         "exempt",

@@ -85,7 +85,8 @@ nftban_system_enable() {
     case "$target" in
         all)
             # Single source of truth: nftban_enable_all (v1.22.0)
-            nftban_enable_all
+            # v1.241 C4 (row 1287): its exit status is the command's (a failed enable exited 0).
+            nftban_enable_all || return $?
             ;;
         nftables)
             echo "Enabling nftables management..."
@@ -300,7 +301,7 @@ nftban_system_disable() {
             fi
 
             # Single source of truth: nftban_disable_all (v1.22.0)
-            nftban_disable_all "${extra_flags[@]}"
+            nftban_disable_all "${extra_flags[@]}" || return $?
             ;;
         nftables)
             echo "Disabling nftables management..."

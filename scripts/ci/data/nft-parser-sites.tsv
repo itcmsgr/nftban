@@ -6,7 +6,7 @@
 # --emit-pins > this file`. The gate (R1) fails on ANY drift in either
 # direction, which is what makes "new parser with unspecified failure policy"
 # impossible to merge (owner ruling 2026-08-08: NEW_FAILURE_TO_ZERO = FORBIDDEN).
-cli/lib/nftban/cli/cmd_ban.sh	2
+cli/lib/nftban/cli/cmd_ban.sh	3
 cli/lib/nftban/cli/cmd_benchmark.sh	3
 cli/lib/nftban/cli/cmd_blacklist.sh	4
 cli/lib/nftban/cli/cmd_botguard.sh	8
@@ -33,9 +33,9 @@ cli/lib/nftban/core/nftban_config_doctor.sh	3
 cli/lib/nftban/core/nftban_ddos_classic.sh	17
 cli/lib/nftban/core/nftban_ddos.sh	1
 cli/lib/nftban/core/nftban_ddos_suricata.sh	2
-cli/lib/nftban/core/nftban_emulate.sh	4
+cli/lib/nftban/core/nftban_emulate.sh	5
 cli/lib/nftban/core/nftban_feeds.sh	2
-cli/lib/nftban/core/nftban_firewall_conflicts.sh	16
+cli/lib/nftban/core/nftban_firewall_conflicts.sh	15
 cli/lib/nftban/core/nftban_forensic.sh	4
 cli/lib/nftban/core/nftban_geoban.sh	5
 cli/lib/nftban/core/nftban_health_checks_modules.sh	3
@@ -65,21 +65,21 @@ cli/lib/nftban/lib/commit_confirm.sh	3
 cli/lib/nftban/lib/derived_state_reconcile.sh	2
 cli/lib/nftban/lib/lifecycle_facts.sh	1
 cli/lib/nftban/lib/module_authority.sh	1
-cli/lib/nftban/lib/nftban_forward.sh	3
+cli/lib/nftban/lib/nftban_forward.sh	7
 cli/lib/nftban/lib/nftban_immutable_owned.sh	1
 cli/lib/nftban/lib/nftban_ip_evidence.sh	3
 cli/lib/nftban/lib/nftban_panel_common.sh	1
 cli/lib/nftban/lib/nftban_pro.sh	1
 cli/lib/nftban/lib/nft_fragment.sh	25
 cli/lib/nftban/lib/nft_schema.sh	23
-cli/lib/nftban/lib/service_control.sh	3
+cli/lib/nftban/lib/service_control.sh	5
 cli/lib/nftban/lib/ssh_admin_port_guard.sh	1
 cli/lib/nftban/lib/ssh_port_detect.sh	2
 cli/lib/nftban/lib/whitelist_members.sh	1
 internal/installer/authority/classify.go	1
 internal/installer/detect/cve_inet_filter.go	1
 internal/installer/executor/real.go	2
-internal/installer/extfw/detect.go	1
+internal/installer/extfw/detect.go	2
 internal/installer/reconcile/reconcile.go	1
 internal/installer/structure/fingerprint.go	1
 internal/installer/switchop/classify.go	2
@@ -91,6 +91,7 @@ internal/metrics/evidence_chains.go	2
 internal/metrics/evidence_sets.go	2
 internal/metrics/rule_counters.go	3
 internal/nftbackend/backend.go	2
+internal/nftbackend/internal_iface_admission.go	1
 internal/rulefp/baseline.go	2
 internal/ruleset/kernel.go	2
 internal/ruleset/modules.go	1

@@ -78,7 +78,9 @@ printf '%s\n' 'egress|docker0|t|d' 'egress|br-938df9175c79|t|d' 'uplink|eth0|t|d
               'publish|udp|5353|6|2001:db8::/32|t|d' 'publish|tcp|18080|6|any|t|d' > "$STORE"
 render "$SB/r1.nft" 2>"$SB/r1.err" || true
 eg=$(grep -c 'elements = { "docker0", "br-938df9175c79" }' "$SB/r1.nft" || true); up=$(grep -c 'elements = { "eth0" }' "$SB/r1.nft" || true)
-if [[ $eg -eq 2 && $up -eq 2 ]] && grep -q 'elements = { 15432 . 192.0.2.0/24, 18080 . 0.0.0.0/0 }' "$SB/r1.nft" \
+# v1.241 S2: 4 egress lines = fwd_egress_ifaces + fwd_antispoof_ifaces in both families (with
+# no route rows the anti-spoof set holds exactly the egress interfaces).
+if [[ $eg -eq 4 && $up -eq 2 ]] && grep -q 'elements = { 15432 . 192.0.2.0/24, 18080 . 0.0.0.0/0 }' "$SB/r1.nft" \
    && grep -q 'elements = { 18080 . ::/0 }' "$SB/r1.nft" && grep -q 'elements = { 5353 . 2001:db8::/32 }' "$SB/r1.nft" && ! grep -q '__[A-Z0-9_]*__' "$SB/r1.nft"; then
     ok "S3 records -> egress/uplink in both families; publish per proto and family; any = 0.0.0.0/0 and ::/0"
 else no "S3 render" "egress lines=$eg uplink lines=$up"; fi

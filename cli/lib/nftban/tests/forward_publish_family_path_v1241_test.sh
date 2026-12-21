@@ -95,8 +95,8 @@ r="$(run "$REPO" "$d" 'nftban_forward_allow_remove allow publish 8082/tcp --from
 d="$(mkfix s1)"
 printf 'publish|tcp|8081|6|2001:db8:f2a1:50::2|t|2026-12-13T00:00:00Z\npublish|tcp|8082|6|2001:db8:f2a1:50::2|t|2026-12-13T00:00:00Z\n' > "$d/etc/forward.d/forward.conf"
 r="$(run "$REPO" "$d" 'nftban_forward_status' | sed -n '/^Published ports/,$p')"
-[[ "$r" == *"  8081/tcp (ip6 nat DNAT, bridge br-0123456789ab, target: unknown (xt)): allowed for 2001:db8:f2a1:50::2 (IPv6)"* && "$r" == *"  8082/tcp (ip nat DNAT, bridge br-0123456789ab, target: unknown (xt)): not allowed: blocked by the NFTBan forward policy"* \
-   && "$r" == *"  8081/tcp (ip nat DNAT, bridge br-0123456789ab, target: unknown (xt)): not allowed"* && "$r" == *"  8082/tcp IPv6 allow from 2001:db8:f2a1:50::2 has NO EFFECT"* && "$r" != *"8081/tcp IPv6 allow"* ]] \
+[[ "$r" == *"  8081/tcp (ip6 nat DNAT, bridge br-0123456789ab, target: UNKNOWN (xt target not decoded)): allowed for 2001:db8:f2a1:50::2 (IPv6)"* && "$r" == *"  8082/tcp (ip nat DNAT, bridge br-0123456789ab, target: UNKNOWN (xt target not decoded)): not allowed: blocked by the NFTBan forward policy"* \
+   && "$r" == *"  8081/tcp (ip nat DNAT, bridge br-0123456789ab, target: UNKNOWN (xt target not decoded)): not allowed"* && "$r" == *"  8082/tcp IPv6 allow from 2001:db8:f2a1:50::2 has NO EFFECT"* && "$r" != *"8081/tcp IPv6 allow"* ]] \
     && ok "S1 status: allows listed under their own family's DNAT only; the IPv6 allow without IPv6 DNAT says NO EFFECT" || no "S1" "$(tr '\n' '|' <<<"$r")"
 
 d="$(mkfix s2)"; : > "$d/fail"

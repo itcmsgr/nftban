@@ -134,6 +134,10 @@ func main() {
 	if cfg.verifyInstallState {
 		os.Exit(runInstallStateVerification(cfg))
 	}
+	// v1.241 C2: read-only classification for enable and health; same placement rule as above.
+	if cfg.detectExternal {
+		os.Exit(runDetectExternal(&executor.RealExecutor{}, os.Stdout))
+	}
 
 	if cfg.showVersion {
 		fmt.Println(version.Line("nftban-installer"))

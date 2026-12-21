@@ -118,7 +118,7 @@ nftban_lifecycle_collect() {
 
     # --- commit-confirm (contract §4/§6) --------------------------------------------------
     local cs="${NFTBAN_STATE_DIR:-/var/lib/nftban/state}/commit-confirm.state" c_id="" c_dl="" c_st="" c_at="" now rem
-    LF_CC_STATUS=""; LF_CC_CONFLICTS=""; LF_CC_KERNEL=""
+    LF_CC_STATUS=""; LF_CC_CONFLICTS=""; LF_CC_KERNEL=""; LF_CC_RESTORE_DIFF=""
     # Applied baseline: rebuild --confirm needs a recorded last-known-good.
     local am="${NFTBAN_STATE_DIR:-/var/lib/nftban/state}/applied/meta" a_at=""
     if [[ ! -e "$am" ]]; then
@@ -142,6 +142,10 @@ nftban_lifecycle_collect() {
         local c_cf=""
         c_cf="$(grep -m1 -E '^conflicts=' "$cs" 2>/dev/null || true)"; c_cf="${c_cf#conflicts=}"
         LF_CC_CONFLICTS="$c_cf"
+        # v1.241 row 1313: files restored with metadata other than the baseline (separate from conflicts).
+        local c_rd=""
+        c_rd="$(grep -m1 -E '^restore_diff=' "$cs" 2>/dev/null || true)"; c_rd="${c_rd#restore_diff=}"
+        LF_CC_RESTORE_DIFF="$c_rd"
         local c_k=""
         c_k="$(grep -m1 -E '^kernel=' "$cs" 2>/dev/null || true)"; c_k="${c_k#kernel=}"
         LF_CC_KERNEL="$c_k"
@@ -223,6 +227,7 @@ nftban_lifecycle_collect() {
     # "rules removed". Unrestored conflicts mean the rollback is INCOMPLETE: a divergence.
     [[ "$LF_CC_STATUS" == rollback-failed ]] && LF_NOTES+=("DIVERGENCE: ROLLBACK FAILED (D10 hold): NFTBan writers are held until the operator retries the rollback or abandons it; kernel: ${LF_CC_KERNEL:-UNKNOWN (not recorded)}")
     [[ -n "$LF_CC_CONFLICTS" ]] && LF_NOTES+=("DIVERGENCE: rollback INCOMPLETE: file(s) edited again after the apply were NOT restored, left untouched: ${LF_CC_CONFLICTS}")
+    [[ -n "$LF_CC_RESTORE_DIFF" ]] && LF_NOTES+=("DIVERGENCE: rollback INCOMPLETE: restored file(s) differ from the baseline (mode/owner/group/ACL/SELinux): ${LF_CC_RESTORE_DIFF}; repair as the rollback printed, then retry it")
     [[ "$LF_CC" == UNKNOWN* ]] && LF_NOTES+=("UNKNOWN: commit-confirm record not read")
     if [[ "$LF_BYPASS" == DEGRADED* ]]; then
         LF_NOTES+=("DIVERGENCE: emergency bypass DEGRADED: ${LF_BYPASS#DEGRADED (}")

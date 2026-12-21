@@ -30,6 +30,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -74,17 +75,31 @@ var ownershipComments = []string{
 	"Server IPv6 (auto-detected)",
 }
 
+// seedInterfaceComment is the exact comment the source-install seed writes into 99-manual.conf
+// for an interface address (internal/installer/safety/whitelist.go: "%s   # %s" with
+// "Interface <if> IP (auto-detected)"). v1.241 (owner GO 2026-12-20, IPv6 spoof RC1 blocker):
+// such a line was written only because the host owns the address; as a trusted entry a
+// WAN-side packet spoofing it (the host's IPv6 or a Docker bridge's IPv6 gateway; the kernel
+// drops a local IPv4 source itself) was accepted on INPUT before every ban, limit and port rule.
+// Only this exact comment: any other 99-manual.conf line (operator, none, edited) stays trusted.
+var seedInterfaceComment = regexp.MustCompile(`^#[ \t]*Interface [^\s#]{1,15} IP \(auto-detected\)[ \t]*$`)
+
 // ownershipOnlyLine reports whether a whitelist line was written by NFTBan only because the host owns
 // the address. base is the file name, prev the line before it.
 //   - 00-system-ip.conf holds only the default-route source address (_nftban_auto_whitelist_system_ip);
 //   - 00-system.conf: an ownership comment, or a bare line right after maintenance's
 //     "# Auto-added by maintenance:" / "# Auto-added IPv6 by maintenance:" (public address changed);
+//   - 99-manual.conf: only a line whose comment is exactly the source-install seed's
+//     "# Interface <if> IP (auto-detected)" (v1.241); every operator line stays trusted;
 //   - everything else is trusted, including a bare 00-system.conf line of unknown origin: nothing is
 //     taken away on a guess.
 func ownershipOnlyLine(base, line, prev string) bool {
 	switch base {
 	case "00-system-ip.conf":
 		return true
+	case "99-manual.conf":
+		i := strings.Index(line, "#")
+		return i >= 0 && seedInterfaceComment.MatchString(strings.TrimRight(line[i:], "\r"))
 	case "00-system.conf":
 	default:
 		return false

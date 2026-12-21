@@ -287,7 +287,11 @@ cc_apply_begin() {
             grep -qx "table $_fam nftban" <<<"$_t" || continue
             nft list table "$_fam" nftban >> "$CC_WORK/kernel-before.nft" 2>>"$CC_WORK/dump.err" || { _ok=1; break; }
         done
-        [[ -s "$CC_WORK/kernel-before.nft" ]] || _ok=1
+        # v1.241 C3 (33_ §0.5, owner GO 2026-12-16): NO NFTBan table before the change is a
+        # valid, recorded before-state (the first activation from the inert install, or an
+        # enable after `disable all --flush-rules`). The rollback transaction always deletes
+        # both NFTBan tables and then loads this file, so an empty file restores "no NFTBan
+        # table". Only an unreadable table list or a failed dump refuses.
     else
         _ok=1
     fi
@@ -326,7 +330,8 @@ cc_apply_begin() {
     # _cc_arm_retry). A failure to arm any of them aborts with nothing changed.
     # v1.239.1: systemd-run's own error is kept (it used to go to /dev/null).
     local _arm_err _k
-    if ! _arm_err=$(systemd-run --quiet --unit="nftban-commit-rollback-${id}" --on-active="${grace}s" \
+    # v1.241 row 1313: the rollback units run with the nftban group (CC_ROLLBACK_GROUP), see cc_restore_changeset.
+    if ! _arm_err=$(systemd-run --quiet --property="$CC_ROLLBACK_GROUP" --unit="nftban-commit-rollback-${id}" --on-active="${grace}s" \
             --timer-property=AccuracySec=1s --description="NFTBan commit-confirm rollback for apply ${id}" \
             "$CC_NFTBAN_BIN" firewall rollback "$id" --auto 2>&1 >/dev/null); then
         echo "REFUSED: the automatic rollback could not be armed (systemd-run failed: $(_cc_oneline "$_arm_err")); nothing was changed." >&2
@@ -352,7 +357,9 @@ cc_apply_loaded() {  # loaded_ruleset
     [[ -n "${CC_APPLY_ID:-}" ]] || return 1
     # shellcheck source=/dev/null
     declare -F nftban_boot_projection_publish >/dev/null 2>&1 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/boot_projection.sh"
-    nftban_boot_projection_publish "$loaded" "$CC_WORK/candidate-projection.nft" >/dev/null 2>&1 || return 1
+    # Row 1316: staged as a state copy (the boot type is asserted at confirm); the cause of a
+    # failure reaches stderr (it was discarded, leaving only "could not be staged").
+    nftban_boot_projection_publish "$loaded" "$CC_WORK/candidate-projection.nft" --stage >/dev/null || return 1
     cp -f "$loaded" "$CC_WORK/candidate-ruleset.nft" || return 1
     cc_lock || return 1
     cc_set candidate_projection_sha "$(cc_sha "$CC_WORK/candidate-projection.nft")"
@@ -441,23 +448,66 @@ cc_confirm() {
     echo "✅ Apply $id CONFIRMED: rules kept and made persistent (boot projection updated)."
 }
 
+# v1.241 row 1313 (owner 2026-12-20): a restore is correct only when content AND mode, owner,
+# group, SELinux type and ACL equal the baseline. _cc_restore_meta_diff <live> <baseline copy>
+# prints "<difference>\t<repair>" (nothing when equal). The SELinux type is compared with the
+# file-context default (matchpathcon), the baseline copy itself living under the state dir; a
+# context that cannot be looked up on an SELinux host is a difference (never assumed equal).
+_cc_restore_meta_diff() {
+    local live="$1" ref="$2" a b d="" r=""
+    a=$(stat -c '%a %U:%G' "$live" 2>/dev/null) || a="unreadable"
+    b=$(stat -c '%a %U:%G' "$ref" 2>/dev/null) || b="unreadable"
+    if [[ "$a" != "$b" ]]; then
+        d="mode/owner ${a} (baseline ${b})"
+        r="chown ${b#* } '${live}' && chmod ${b%% *} '${live}'"
+    fi
+    if command -v getfacl >/dev/null 2>&1; then
+        a=$(getfacl -cp "$live" 2>/dev/null) || a="unreadable"; b=$(getfacl -cp "$ref" 2>/dev/null) || b="unreadable"
+        if [[ "$a" != "$b" ]]; then
+            d="${d:+$d; }ACL differs from the baseline"
+            r="${r:+$r && }setfacl --set-file=<(getfacl -cp '${ref}') '${live}'"
+        fi
+    fi
+    if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
+        a=$(stat -c %C "$live" 2>/dev/null) || a=""; b=$(matchpathcon -n "$live" 2>/dev/null) || b=""
+        if [[ -z "$a" || -z "$b" ]]; then
+            d="${d:+$d; }SELinux context unverified (${a:-unreadable}; default ${b:-lookup failed})"
+            r="${r:+$r && }restorecon -v '${live}'"
+        elif [[ "$(cut -d: -f3 <<<"$a")" != "$(cut -d: -f3 <<<"$b")" ]]; then
+            d="${d:+$d; }SELinux type $(cut -d: -f3 <<<"$a") (expected $(cut -d: -f3 <<<"$b"))"
+            r="${r:+$r && }restorecon -v '${live}'"
+        fi
+    fi
+    [[ -n "$d" ]] && printf '%s\t%s\n' "$d" "$r"
+    return 0
+}
+
 # Restore the change set from the applied baseline, never overwriting a file edited
-# again after the apply. Prints conflicts (comma-separated) on stdout.
+# again after the apply. Prints conflicts (comma-separated) on stdout. v1.241 row 1313: every
+# file in the change set that should exist is verified after the restore (also one that is
+# already at the baseline content, so a retry after a repair re-checks it); a failed copy or a
+# metadata difference is written to $CC_WORK/restore-meta as "<path>\t<difference>\t<repair>".
 cc_restore_changeset() {
-    local path base cand cur conflicts=""
+    local path base cand cur conflicts="" err md
+    : > "$CC_WORK/restore-meta"
     while IFS=$'\t' read -r path base cand; do
         [[ -n "$path" ]] || continue
-        local live="${CC_CONFIG}/${path#./}"
+        local live="${CC_CONFIG}/${path#./}" ref="$CC_BASE/config/${path#./}"
         cur=MISSING; [[ -f "$live" ]] && cur="$(cc_sha "$live")"
-        [[ "$cur" == "$base" ]] && continue          # already the baseline (e.g. resolved by the operator)
-        if [[ "$cur" != "$cand" ]]; then
-            conflicts="${conflicts:+$conflicts,}${path#./}"; continue
+        if [[ "$cur" != "$base" ]]; then
+            if [[ "$cur" != "$cand" ]]; then
+                conflicts="${conflicts:+$conflicts,}${path#./}"; continue
+            fi
+            if [[ "$base" == "MISSING" ]]; then
+                rm -f "$live"; continue
+            fi
+            if ! err=$(mkdir -p "$(dirname "$live")" 2>&1 && cp -pf "$ref" "$live" 2>&1); then
+                printf '%s\tcopy reported: %s\t%s\n' "${path#./}" "$(_cc_oneline "$err")" "cp -p '${ref}' '${live}'" >> "$CC_WORK/restore-meta"
+            fi
         fi
-        if [[ "$base" == "MISSING" ]]; then
-            rm -f "$live"
-        else
-            mkdir -p "$(dirname "$live")" && cp -pf "$CC_BASE/config/${path#./}" "$live"
-        fi
+        [[ "$base" == "MISSING" ]] && continue
+        md=$(_cc_restore_meta_diff "$live" "$ref")
+        [[ -n "$md" ]] && printf '%s\t%s\n' "${path#./}" "$md" >> "$CC_WORK/restore-meta"
     done < "$CC_WORK/changeset"
     printf '%s' "$conflicts"
 }
@@ -469,6 +519,12 @@ cc_restore_changeset() {
 # retries are armed with the apply, see _cc_arm_retry). Internal constants, not configuration. Each attempt also waits up to 60 s for the lock (cc_lock), so the whole window
 # is about CC_RETRY_MAX x (CC_RETRY_INTERVAL + 60) s after the deadline.
 CC_RETRY_MAX=5
+# v1.241 row 1313 (owner 2026-12-20): a rollback unit runs confined (nftband_t on EL9) without
+# CAP_CHOWN, so `cp -p` could not give a re-created file its group: measured 640 root:nftban ->
+# 600 root:root, operator read denied, rollback reported clean. A member of the group sets it
+# without CAP_CHOWN, so the units carry the group; no SELinux grant. Same line in
+# nftban-commit-confirm-boot.service.
+CC_ROLLBACK_GROUP="SupplementaryGroups=nftban"
 CC_RETRY_INTERVAL=60
 
 # v1.239.1 (S1-retry, lab 2026-12-04): the v1.239.0 retry was armed by the FAILED attempt itself,
@@ -485,7 +541,7 @@ CC_RETRY_INTERVAL=60
 # stdout/stderr are systemd-run's own.
 _cc_arm_retry() {  # apply_id k grace
     local id="$1" k="$2" grace="$3"
-    systemd-run --quiet --unit="nftban-commit-rollback-${id}-retry${k}" \
+    systemd-run --quiet --property="$CC_ROLLBACK_GROUP" --unit="nftban-commit-rollback-${id}-retry${k}" \
         --on-active="$(( grace + k * (CC_RETRY_INTERVAL + 60) ))s" \
         --timer-property=AccuracySec=1s --setenv="_NFTBAN_CC_ROLLBACK_ATTEMPT=${k}" \
         --description="NFTBan commit-confirm rollback for apply ${id} (retry ${k}/${CC_RETRY_MAX})" \
@@ -753,9 +809,36 @@ _cc_rollback_locked() {
         echo "   Resolve: retry 'nftban firewall rollback $rec_id' (republishes the baseline projection), or accept the current state: 'nftban firewall rollback --abandon'." >&2
         return 1
     fi
-    if [[ -n "$conflicts" ]]; then
+    # v1.241 row 1313 (owner 2026-12-20): a file restored with other metadata than the baseline
+    # (mode, owner, group, SELinux type, ACL) or whose copy failed is NOT a successful rollback:
+    # same D10 hold as a conflict, with the exact difference and the repair per file. After the
+    # repair, retrying the rollback re-verifies the files (a file at the baseline content is still
+    # checked) and completes.
+    local _meta="" _mp _md _mr _rep=""
+    if [[ -s "$CC_WORK/restore-meta" ]]; then
+        while IFS=$'\t' read -r _mp _md _mr; do
+            [[ -n "$_mp" ]] || continue
+            _meta="${_meta:+$_meta | }${_mp}: ${_md}"; _rep="${_rep}      ${_mr}"$'\n'
+        done < "$CC_WORK/restore-meta"
+    fi
+    if [[ -n "$_meta" && -z "$conflicts" ]]; then
         cc_set status rollback-failed
-        cc_set error "unresolved conflicts: files edited after the apply: ${conflicts//,/, }"
+        cc_set error "restored with a difference from the baseline: ${_meta}"
+        cc_set restore_diff "$(cut -f1 "$CC_WORK/restore-meta" | sort -u | paste -sd, -)"
+        cc_set kernel "baseline restored (NFTBan tables of the applied baseline)"
+        cc_set at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        : > "$CC_FAILED_MARK"
+        cc_unlock
+        local mmsg="NFTBan commit-confirm rollback of apply $rec_id INCOMPLETE: kernel restored to the baseline, but restored files differ from the baseline: ${_meta}. NFTBan writers are held."
+        logger -t nftban -p auth.crit "$mmsg" 2>/dev/null || true
+        echo "⚠️  $mmsg" >&2
+        printf '   Repair, as root:\n%s   then: nftban firewall rollback %s   (re-verifies; or accept as is: nftban firewall rollback --abandon)\n' "$_rep" "$rec_id" >&2
+        return 1
+    fi
+    if [[ -n "$conflicts" ]]; then
+        [[ -n "$_meta" ]] && echo "   Also restored with a difference from the baseline: ${_meta}" >&2
+        cc_set status rollback-failed
+        cc_set error "unresolved conflicts: files edited after the apply: ${conflicts//,/, }${_meta:+; restored with a difference: ${_meta}}"
         cc_set conflicts "$conflicts"
         if [[ "$mode" == "--enable" ]]; then cc_set kernel "unchanged (enable mode: no kernel transaction)"
         else cc_set kernel "baseline restored (NFTBan tables of the applied baseline)"; fi
@@ -771,6 +854,8 @@ _cc_rollback_locked() {
     fi
     cc_set status rolled-back
     cc_set conflicts ""
+    cc_set restore_diff ""
+    cc_set error ""
     [[ -n "$(cc_get deferred)" ]] && cc_set deferred "decided by ${mode#--} after the deferral"
     cc_set at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     rm -f "$CC_FAILED_MARK"
