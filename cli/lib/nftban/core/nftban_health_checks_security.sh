@@ -1844,6 +1844,143 @@ nftban_health_check_forward_egress() {
     return 0
 }
 
+# v1.241 S3 L2 FWD-ROUTE-SUBNET-MISMATCH (20_ FINAL §6): a route row's source prefix is checked
+# against the current addresses of its in-interface. When a network is recreated under the
+# same bridge name with another subnet, the row's source no longer matches (its traffic falls
+# to the default drop; nothing is widened). Read-only; reuses _nftban_fwd_route_subnet_check,
+# the same text `nftban firewall forward status` prints. Names interface + subnet only (C3).
+#   no route row with a named in-interface and a source  -> OK (nothing to check)
+#   every source inside its interface's addresses         -> OK
+#   MISMATCH or interface MISSING                         -> WARNING
+#   store unreadable / `ip` failed / address unreadable   -> UNKNOWN (never OK)
+# shellcheck disable=SC2034  # NFTBAN_HEALTH_RESULTS/ISSUES are consumed by render functions externally
+nftban_health_check_forward_route_subnet() {
+    local key="forward_route_subnet" recs rc=0 out line unk=0
+    local -a warn=()
+    if ! declare -F _nftban_fwd_route_subnet_check >/dev/null 2>&1; then
+        # shellcheck source=/usr/lib/nftban/lib/nftban_forward.sh
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_forward.sh" 2>/dev/null || true
+    fi
+    if ! declare -F _nftban_fwd_route_subnet_check >/dev/null 2>&1; then
+        NFTBAN_HEALTH_RESULTS[$key]=${HEALTH_UNKNOWN:-6}
+        NFTBAN_HEALTH_ISSUES[$key]="UNKNOWN: the forward library could not be loaded, so route row sources were NOT checked. Check: nftban firewall forward status"
+        return 0
+    fi
+    recs=$(nftban_forward_records 2>/dev/null) || rc=$?
+    if [[ $rc -ne 0 ]]; then
+        NFTBAN_HEALTH_RESULTS[$key]=${HEALTH_UNKNOWN:-6}
+        NFTBAN_HEALTH_ISSUES[$key]="UNKNOWN: the forwarding store could not be read (rc=$rc), so route row sources were NOT checked. Check: nftban firewall forward list"
+        return 0
+    fi
+    out=$(_nftban_fwd_route_subnet_check "$recs")
+    while IFS= read -r line; do
+        case "$line" in
+            *": MISMATCH: "*|*": MISSING ("*) warn+=("FWD-ROUTE-SUBNET-MISMATCH: ${line#  }. Review (not run): nftban firewall forward status") ;;
+            *"UNKNOWN ("*) unk=1 ;;
+        esac
+    done <<<"$out"
+    if [[ ${#warn[@]} -gt 0 ]]; then
+        NFTBAN_HEALTH_WARNINGS+=("${warn[@]}")
+        NFTBAN_HEALTH_ISSUES[$key]="${#warn[@]} route row source(s) do not match their interface"
+        NFTBAN_HEALTH_RESULTS[$key]=$HEALTH_WARNING
+        return "$HEALTH_WARNING"
+    fi
+    if [[ $unk -eq 1 ]]; then
+        NFTBAN_HEALTH_RESULTS[$key]=${HEALTH_UNKNOWN:-6}
+        NFTBAN_HEALTH_ISSUES[$key]="UNKNOWN: interface addresses could not be read or compared, so route row sources were NOT checked. Check: nftban firewall forward status"
+        return 0
+    fi
+    NFTBAN_HEALTH_RESULTS[$key]=$HEALTH_OK
+    return 0
+}
+
+# v1.241 row 1294 (lead GO 2026-12-16): feed / GeoBan / CIDR bans skip forwarded traffic from the
+# interfaces of fwd_antispoof_ifaces. A default-route (WAN) interface there loses them silently.
+# Read-only; reuses _nftban_fwd_default_route_internal, the lines `nftban firewall forward status`
+# prints under "Ban scope".
+#   no default-route interface classified internal         -> OK
+#   one or more                                            -> WARNING (one per interface)
+#   default route or forwarding store unreadable           -> UNKNOWN (never OK)
+# shellcheck disable=SC2034  # NFTBAN_HEALTH_RESULTS/ISSUES are consumed by render functions externally
+nftban_health_check_forward_wan_internal() {
+    local key="forward_wan_internal" out line rc=0
+    local -a warn=()
+    if ! declare -F _nftban_fwd_default_route_internal >/dev/null 2>&1; then
+        # shellcheck source=/usr/lib/nftban/lib/nftban_forward.sh
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_forward.sh" 2>/dev/null || true
+    fi
+    if ! declare -F _nftban_fwd_default_route_internal >/dev/null 2>&1; then
+        NFTBAN_HEALTH_RESULTS[$key]=${HEALTH_UNKNOWN:-6}
+        NFTBAN_HEALTH_ISSUES[$key]="UNKNOWN: the forward library could not be loaded, so the ban scope of the default-route interface was NOT checked. Check: nftban firewall forward status"
+        return 0
+    fi
+    out=$(_nftban_fwd_default_route_internal) || rc=$?
+    if [[ $rc -ne 0 ]]; then
+        NFTBAN_HEALTH_RESULTS[$key]=${HEALTH_UNKNOWN:-6}
+        NFTBAN_HEALTH_ISSUES[$key]="${out:-UNKNOWN}. Check: nftban firewall forward status"
+        return 0
+    fi
+    while IFS= read -r line; do
+        [[ "$line" == WARNING:* ]] && warn+=("FWD-WAN-CLASSIFIED-INTERNAL: ${line#WARNING: }")
+    done <<<"$out"
+    if [[ ${#warn[@]} -gt 0 ]]; then
+        NFTBAN_HEALTH_WARNINGS+=("${warn[@]}")
+        NFTBAN_HEALTH_ISSUES[$key]="${#warn[@]} default-route interface(s) classified internal: feed/CIDR bans do not apply to forwarded traffic from them"
+        NFTBAN_HEALTH_RESULTS[$key]=$HEALTH_WARNING
+        return "$HEALTH_WARNING"
+    fi
+    NFTBAN_HEALTH_RESULTS[$key]=$HEALTH_OK
+    return 0
+}
+
+# v1.241 S4 C-2 (32_ S4 plan): a whitelisted address inside, or covering, a host-zone interface's
+# subnet is accepted before the zone (documented precedence: the whitelist is trusted everywhere;
+# OPEN-S4-1 keeps that order). Read-only; reuses _nftban_fwd_hostzone_wl_overlap, the same lines
+# `nftban firewall forward status` prints under "Host zones".
+#   no host zone, or no overlap                           -> OK
+#   a whitelisted address/prefix inside or covering a zone -> WARNING (one per overlap)
+#   store, address list or whitelist set unreadable       -> UNKNOWN (never OK)
+# shellcheck disable=SC2034  # NFTBAN_HEALTH_RESULTS/ISSUES are consumed by render functions externally
+nftban_health_check_forward_hostzone_whitelist() {
+    local key="forward_hostzone_whitelist" recs rc=0 out line unk=0
+    local -a warn=()
+    if ! declare -F _nftban_fwd_hostzone_wl_overlap >/dev/null 2>&1; then
+        # shellcheck source=/usr/lib/nftban/lib/nftban_forward.sh
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_forward.sh" 2>/dev/null || true
+    fi
+    if ! declare -F _nftban_fwd_hostzone_wl_overlap >/dev/null 2>&1; then
+        NFTBAN_HEALTH_RESULTS[$key]=${HEALTH_UNKNOWN:-6}
+        NFTBAN_HEALTH_ISSUES[$key]="UNKNOWN: the forward library could not be loaded, so host zones were NOT checked against the whitelist. Check: nftban firewall forward status"
+        return 0
+    fi
+    recs=$(nftban_forward_records 2>/dev/null) || rc=$?
+    if [[ $rc -ne 0 ]]; then
+        NFTBAN_HEALTH_RESULTS[$key]=${HEALTH_UNKNOWN:-6}
+        NFTBAN_HEALTH_ISSUES[$key]="UNKNOWN: the forwarding store could not be read (rc=$rc), so host zones were NOT checked against the whitelist. Check: nftban firewall forward list"
+        return 0
+    fi
+    out=$(_nftban_fwd_hostzone_wl_overlap "$recs")
+    while IFS= read -r line; do
+        case "$line" in
+            *"UNKNOWN ("*) unk=1 ;;
+            *": whitelisted "*) warn+=("FWD-HOSTZONE-WHITELIST: ${line#  }. Review (not run): nftban firewall forward status") ;;
+        esac
+    done <<<"$out"
+    if [[ ${#warn[@]} -gt 0 ]]; then
+        NFTBAN_HEALTH_WARNINGS+=("${warn[@]}")
+        NFTBAN_HEALTH_ISSUES[$key]="${#warn[@]} whitelisted address(es) bypass a host zone"
+        NFTBAN_HEALTH_RESULTS[$key]=$HEALTH_WARNING
+        return "$HEALTH_WARNING"
+    fi
+    if [[ $unk -eq 1 ]]; then
+        NFTBAN_HEALTH_RESULTS[$key]=${HEALTH_UNKNOWN:-6}
+        NFTBAN_HEALTH_ISSUES[$key]="UNKNOWN: interface addresses or the whitelist sets could not be read, so host zones were NOT checked against the whitelist. Check: nftban firewall forward status"
+        return 0
+    fi
+    NFTBAN_HEALTH_RESULTS[$key]=$HEALTH_OK
+    return 0
+}
+
 # Export functions
 export -f nftban_health_check_immutable_flags
 export -f nftban_health_check_ruleset_fingerprint
@@ -1855,5 +1992,8 @@ export -f nftban_health_check_set_sizes nftban_health_check_boot_safety
 export -f nftban_health_check_portscan_placement nftban_health_check_module_jump_placement
 export -f nftban_health_check_anchor_integrity nftban_health_check_kernel_parity
 export -f nftban_health_check_firewall_transition nftban_health_check_forward_egress
+export -f nftban_health_check_forward_route_subnet
+export -f nftban_health_check_forward_wan_internal
+export -f nftban_health_check_forward_hostzone_whitelist
 export -f nftban_health_check_limiter_capacity
 export -f nftban_health_check_ddos_penalty_ladder

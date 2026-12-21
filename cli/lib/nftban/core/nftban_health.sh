@@ -695,6 +695,9 @@ nftban_health_check_all() {
     nftban_health_check_kernel_parity || { ((errors++)) || true; }
     nftban_health_check_firewall_transition || { ((errors++)) || true; }
     nftban_health_check_forward_egress || { ((warnings++)) || true; }
+    nftban_health_check_forward_route_subnet || { ((warnings++)) || true; }
+    nftban_health_check_forward_wan_internal || { ((warnings++)) || true; }
+    nftban_health_check_forward_hostzone_whitelist || { ((warnings++)) || true; }
 
     # Run service checks
     nftban_health_check_services || { ((warnings++)) || true; }

@@ -76,7 +76,7 @@ probe() {  # MODE FILES_VERSION INSTALL_STATE INSTALL_VERSION -> runs the real p
     rm -f "$W/lib/VERSION" "$W/state/install_state"
     [[ -n "$fver" ]] && printf '%s' "$fver" > "$W/lib/VERSION"
     [[ -n "$st" ]] && printf 'INSTALL_STATE=%s\nINSTALL_VERSION=%s\n' "$st" "$sver" > "$W/state/install_state"
-    env -i PATH="$W/bin:/usr/bin:/bin" PKGMODE="$mode" NFTBAN_LIB_DIR="$REPO/cli/lib/nftban" \
+    env -i PATH="$W/bin:/usr/bin:/bin" PKGMODE="$mode" NFTBAN_LIB_DIR="$REPO/cli/lib/nftban" NFTBAN_DATA_DIR="$W/data" \
         NFTBAN_VERSION_FILE="$W/lib/VERSION" NFTBAN_STATE_DIR="$W/state" NFTBAN_CONFIG_DIR="$W/none" \
         NFTBAN_NO_BANNER=1 NFTBAN_VERSION=1.234.0 bash -c '
         set +e
@@ -134,6 +134,15 @@ out=$(probe none 1.234.0 COMMITTED 1.234.0)
 if grep -q '^PKG=UNMEASURED|' <<< "$out" && grep -q '^OVERALL=PROTECTED$' <<< "$out"; then
     ok "S8 no package record (source install): UNMEASURED, overall unchanged"
 else no "S8 source install" "$(grep -E '^(PKG|OVERALL)=' <<< "$out" | tr '\n' ';')"; fi
+# v1.241 (row 1313 follow-up): a failed commit-confirm rollback (D10 hold marker) lowers the
+# overall verdict through the same contract: DEGRADED (D-ROLLBACK-FAILED), brief exit 1.
+mkdir -p "$W/data/state"; : > "$W/data/state/commit-confirm.rollback-failed"
+out=$(probe deb-ok 1.234.0 COMMITTED 1.234.0)
+rm -f "$W/data/state/commit-confirm.rollback-failed"
+if grep -q '^OVERALL=DEGRADED:D-ROLLBACK-FAILED$' <<< "$out" && grep -qE '^BRIEF=DEGRADED:D-ROLLBACK-FAILED .* RC=1$' <<< "$out" \
+   && grep -q '^OVERALL_DOWN=DOWN$' <<< "$out"; then
+    ok "S9 rollback-failed marker: overall DEGRADED:D-ROLLBACK-FAILED, brief rc 1 (DOWN stays DOWN)"
+else no "S9 rollback-failed marker" "$(grep -E '^(OVERALL|OVERALL_DOWN|BRIEF)=' <<< "$out" | tr '\n' ';')"; fi
 
 echo "----------------------------------------------------------"
 echo "RESULT: PASS=$PASS FAIL=$FAIL"

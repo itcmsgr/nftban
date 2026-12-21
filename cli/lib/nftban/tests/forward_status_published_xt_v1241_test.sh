@@ -96,10 +96,12 @@ suite(){ # the arms that must FAIL on the pre-fix tree run first, for the negati
     local root="$1" d r
     d="$(mkfix x2 "$(xt_rule ip tcp 5432),$(xt_rule ip tcp 7700),$(xt_rule ip tcp 8080),$OTHER_XT")"
     r="$(published "$root" "$d")"
-    if [[ "$r" == "  5432/tcp (ip nat DNAT, bridge $BR, target: unknown (xt)): not allowed: blocked by the NFTBan forward policy
-  7700/tcp (ip nat DNAT, bridge $BR, target: unknown (xt)): not allowed: blocked by the NFTBan forward policy
-  8080/tcp (ip nat DNAT, bridge $BR, target: unknown (xt)): not allowed: blocked by the NFTBan forward policy" ]]; then
-        ok "X2 Docker xt DNAT x3 -> 5432/7700/8080 listed, bridge shown, target unknown (xt), blocked"
+    # v1.241 C5 (lane integration): an xt target with no readable text listing is UNKNOWN (not
+    # decoded); with the NFTBan forward chain not loaded, status previews what activation cuts.
+    if [[ "$r" == "  5432/tcp (ip nat DNAT, bridge $BR, target: UNKNOWN (xt target not decoded)): WOULD BE CUT at activation (no publish allow). To allow: nftban firewall forward allow publish 5432/tcp --from <addr|prefix|any> --family 4
+  7700/tcp (ip nat DNAT, bridge $BR, target: UNKNOWN (xt target not decoded)): WOULD BE CUT at activation (no publish allow). To allow: nftban firewall forward allow publish 7700/tcp --from <addr|prefix|any> --family 4
+  8080/tcp (ip nat DNAT, bridge $BR, target: UNKNOWN (xt target not decoded)): WOULD BE CUT at activation (no publish allow). To allow: nftban firewall forward allow publish 8080/tcp --from <addr|prefix|any> --family 4" ]]; then
+        ok "X2 Docker xt DNAT x3 -> 5432/7700/8080 listed, bridge shown, target UNKNOWN (not decoded), cut at activation"
     else no "X2 xt DNAT" "$(tr '\n' '|' <<<"$r")"; fi
 }
 
@@ -107,12 +109,12 @@ suite "$REPO"
 
 d="$(mkfix x1 "$(native_rule ip 8080 192.0.2.5 80)")"
 r="$(published "$REPO" "$d")"
-[[ "$r" == "  8080/tcp (ip nat DNAT, bridge $BR, target: 192.0.2.5:80): not allowed: blocked by the NFTBan forward policy" ]] \
+[[ "$r" == "  8080/tcp (ip nat DNAT, bridge $BR, target: 192.0.2.5:80 (subnet UNKNOWN)): WOULD BE CUT at activation (no publish allow). To allow: nftban firewall forward allow publish 8080/tcp --from <addr|prefix|any> --family 4" ]] \
     && ok "X1 native dnat -> port, bridge, target 192.0.2.5:80" || no "X1" "$(tr '\n' '|' <<<"$r")"
 
 d="$(mkfix x3 "$(xt_rule ip tcp 7700),$(native_rule ip 8080 192.0.2.5 80)")"
 r="$(published "$REPO" "$d")"
-[[ "$r" == *"7700/tcp (ip nat DNAT, bridge $BR, target: unknown (xt))"* && "$r" == *"8080/tcp (ip nat DNAT, bridge $BR, target: 192.0.2.5:80)"* ]] \
+[[ "$r" == *"7700/tcp (ip nat DNAT, bridge $BR, target: UNKNOWN (xt target not decoded))"* && "$r" == *"8080/tcp (ip nat DNAT, bridge $BR, target: 192.0.2.5:80 (subnet UNKNOWN))"* ]] \
     && ok "X3 mixed xt + native -> both listed" || no "X3" "$(tr '\n' '|' <<<"$r")"
 
 d="$(mkfix x4 "$OTHER_XT")"
@@ -133,17 +135,17 @@ r="$(published "$REPO" "$d")"
 
 d="$(mkfix x8 "$(native_rule ip6 8080 2001:db8::5 80)")"
 r="$(published "$REPO" "$d")"
-[[ "$r" == "  8080/tcp (ip6 nat DNAT, bridge $BR, target: [2001:db8::5]:80): not allowed: blocked by the NFTBan forward policy" ]] \
+[[ "$r" == "  8080/tcp (ip6 nat DNAT, bridge $BR, target: [2001:db8::5]:80 (subnet UNKNOWN)): WOULD BE CUT at activation (no publish allow). To allow: nftban firewall forward allow publish 8080/tcp --from <addr|prefix|any> --family 6" ]] \
     && ok "X8 ip6 native dnat -> target [2001:db8::5]:80" || no "X8" "$(tr '\n' '|' <<<"$r")"
 
 d="$(mkfix x9 "$(xt_rule ip tcp 8080)" "publish|tcp|8080|4|198.51.100.0/24|test|2026-12-13")"
 r="$(published "$REPO" "$d")"
-[[ "$r" == "  8080/tcp (ip nat DNAT, bridge $BR, target: unknown (xt)): allowed for 198.51.100.0/24 (IPv4) (stored; applied at the last rebuild)" ]] \
+[[ "$r" == "  8080/tcp (ip nat DNAT, bridge $BR, target: UNKNOWN (xt target not decoded)): allowed for 198.51.100.0/24 (IPv4) at activation (stored; NFTBan forwarding policy not active now); every other source WOULD BE CUT" ]] \
     && ok "X9 stored publish record -> allowed for its source" || no "X9" "$(tr '\n' '|' <<<"$r")"
 
 d="$(mkfix x10 "$(native_rule ip '{"range":[8000,8010]}' 192.0.2.5 80)")"
 r="$(published "$REPO" "$d")"
-[[ "$r" == "  ?/tcp (ip nat DNAT, bridge $BR, target: 192.0.2.5:80): UNKNOWN (port not a single number)" ]] \
+[[ "$r" == "  ?/tcp (ip nat DNAT, bridge $BR, target: 192.0.2.5:80 (subnet UNKNOWN)): UNKNOWN (port not a single number)" ]] \
     && ok "X10 dport range -> UNKNOWN (port not a single number)" || no "X10" "$(tr '\n' '|' <<<"$r")"
 
 # X11 — the reader's machine output (consumed by the port report) for the xt case.
@@ -161,7 +163,8 @@ r="$(env -i PATH="$SB/bin:/usr/bin:/bin" FIX="$d" NFTBAN_CONFIG_DIR="$d/etc" NFT
     # shellcheck source=/dev/null
     source "$LIB"; nftban_forward_status' 2>/dev/null | sed -n '/^Foreign forward-hook chains/,/^$/p')"
 # v1.241 N-5 (integration): the list is followed by one coexist note line; the list itself is printed once.
-[[ "$r" == "Foreign forward-hook chains:"$'\n'"  ip filter"$'\n'"  ip6 filter"$'\n'"  (they coexist: NFTBan's drop is final; an accept in another table cannot override it)" ]] \
+# v1.241 S3: then one fact line per foreign forward chain with policy drop (ip filter here; ip6 filter is accept).
+[[ "$r" == "Foreign forward-hook chains:"$'\n'"  ip filter"$'\n'"  ip6 filter"$'\n'"  (they coexist: NFTBan's drop is final; an accept in another table cannot override it)"$'\n'"  ip filter chain FORWARD: policy drop. Forwarded traffic that NFTBan accepts is still dropped there unless that chain accepts it (table fact; NFTBan does not change that table)." ]] \
     && ok "X12 foreign forward-hook chains listed once" || no "X12" "$(tr '\n' '|' <<<"$r")"
 
 if [[ -n "${FWD_REF_ROOT:-}" ]]; then

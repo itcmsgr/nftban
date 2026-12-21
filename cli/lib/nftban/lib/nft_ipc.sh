@@ -1011,13 +1011,24 @@ export -f nftban_ipc_check_or_emergency
 # whitelist accept. Returns 0 for a line NFTBan wrote only because the host owns the address:
 #   - 00-system-ip.conf (default-route source address, bare lines);
 #   - 00-system.conf with an ownership comment, or a bare line right after maintenance's
-#     "# Auto-added by maintenance:" / "# Auto-added IPv6 by maintenance:".
+#     "# Auto-added by maintenance:" / "# Auto-added IPv6 by maintenance:";
+#   - 99-manual.conf: only the source-install seed's exact "# Interface <if> IP (auto-detected)" (v1.241).
 # Anything else (operator, session, localhost, whitelistme, unknown origin) returns 1.
 # The Go twin is ownershipOnlyLine (internal/whitelist/loader.go); both MUST classify the same lines.
 nftban_whitelist_line_is_ownership_only() {
     local base="${1:-}" line="${2:-}" prev="${3:-}"
     case "$base" in
         00-system-ip.conf) return 0 ;;
+        99-manual.conf)
+            # v1.241 (owner GO 2026-12-20): only the source-install seed's exact comment
+            # "# Interface <if> IP (auto-detected)" (Go twin: seedInterfaceComment). Operator lines
+            # stay trusted. A trusted seed line let a WAN packet spoofing the host's IPv6 (or a
+            # Docker bridge IPv6 gateway) through INPUT before every ban, limit and port rule.
+            [[ "$line" == *"#"* ]] || return 1
+            local _c="#${line#*#}" _re='^#[ 	]*Interface [^[:space:]#]{1,15} IP \(auto-detected\)[ 	]*$'
+            _c="${_c%$'\r'}"
+            [[ "$_c" =~ $_re ]]
+            return ;;
         00-system.conf) ;;
         *) return 1 ;;
     esac

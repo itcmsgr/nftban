@@ -271,6 +271,24 @@ __FWD_PUBLISH_TCP4_ELEMENTS__
 __FWD_PUBLISH_UDP4_ELEMENTS__
     }
 
+    set fwd_antispoof_ifaces {
+        type ifname
+        comment "v1.241 S2: anti-spoof interfaces (egress records + non-uplink route in-interfaces)"
+__FWD_ANTISPOOF4_ELEMENTS__
+    }
+
+    set fwd_hostzone_ifaces {
+        type ifname
+        comment "v1.241 S4: host zones (hostzone records): traffic to this host from these interfaces = host rows only"
+__FWD_HOSTZONE4_ELEMENTS__
+    }
+
+    set fwd_hostrow_ifaces {
+        type ifname
+        comment "v1.241 S4: interfaces whose traffic to this host enters fwd_hostzone (a zone or a host drop row)"
+__FWD_HOSTROW4_ELEMENTS__
+    }
+
     # =========================================================================
     # BOUNDED RATE-LIMIT STATE (v1.228.6)
     # =========================================================================
@@ -480,11 +498,15 @@ __FWD_PUBLISH_UDP4_ELEMENTS__
         # ── Phase 2: BAN ──────────────────────────────────────────
         counter name anchor_ban comment "NFTBAN_ANCHOR:ANCHOR_BAN"
 
-        ip saddr @blacklist_manual_ipv4 counter name input_blacklist_manual_drop counter name total_input_drop drop
-        ip saddr @blacklist_ipv4 counter name input_blacklist_drop counter name total_input_drop drop
+        iifname != @fwd_antispoof_ifaces ip saddr @blacklist_manual_ipv4 counter name input_blacklist_manual_drop counter name total_input_drop drop
+        iifname != @fwd_antispoof_ifaces ip saddr @blacklist_ipv4 counter name input_blacklist_drop counter name total_input_drop drop
         # 3a. HTTP campaign prefixes: HTTP/HTTPS only, before established (an open connection
         #     from a campaign prefix cannot outlive the ban) and before per-IP port access.
-        tcp dport { 80, 443 } ip saddr @campaign_prefix_ipv4 counter name input_campaign_prefix_drop counter name total_input_drop drop comment "BotScan: HTTP campaign prefix"
+        iifname != @fwd_antispoof_ifaces tcp dport { 80, 443 } ip saddr @campaign_prefix_ipv4 counter name input_campaign_prefix_drop counter name total_input_drop drop comment "BotScan: HTTP campaign prefix"
+        # v1.241 S4 (32_ C-1): traffic to this host from a host-zone / host-row interface is decided
+        # in fwd_hostzone AFTER the bans (bans win) and BEFORE per-IP port access (which must not
+        # reopen what a zone closes). Established flows return from there unchanged.
+        iifname @fwd_hostrow_ifaces counter jump fwd_hostzone comment "nftban:fwd:hostzone-jump"
 
         # 3b. Per-IP port access (AFTER blacklist — bans always win)
         ip saddr . tcp dport @port_allow_tcp_ipv4 counter name input_port_allow_tcp_accept counter name total_input_accept accept comment "per-IP TCP access"
@@ -554,6 +576,23 @@ __FWD_PUBLISH_UDP4_ELEMENTS__
     }
 
     # =========================================================================
+    # HOST ZONE (v1.241 S4, 32_): container -> this host, from fwd_hostrow_ifaces only
+    # =========================================================================
+    # Established/related return to the input chain (bans, DDoS and the echo-request order stay
+    # as they are). ICMP errors (and IPv6 neighbour/router discovery) before the anti-spoof check:
+    # the bridge is the containers' gateway, and DAD uses the unspecified source. Then drop rows,
+    # accept rows, and the final drop for host-zone interfaces. A host-drop-row interface without
+    # a zone returns to the input chain after its drop rows.
+    chain fwd_hostzone {
+        ct state established,related counter return comment "nftban:fwd:hostzone-ct"
+        icmp type { destination-unreachable, time-exceeded, parameter-problem } counter accept comment "nftban:fwd:hostzone-icmp"
+        iifname @fwd_antispoof_ifaces fib saddr . iif oif missing counter drop comment "nftban:fwd:hostzone-antispoof"
+__FWD_HOST4_DROP_RULES__
+__FWD_HOST4_ACCEPT_RULES__
+        iifname @fwd_hostzone_ifaces counter drop comment "nftban:fwd:hostzone-drop"
+    }
+
+    # =========================================================================
     # FORWARD CHAIN
     # =========================================================================
 
@@ -565,8 +604,14 @@ __FWD_PUBLISH_UDP4_ELEMENTS__
         # direction: it cuts existing and new flows from a banned client (Q1) and the replies of
         # a banned server to a container-initiated flow (Q2). Every rule is tagged
         # "nftban:fwd:<id>"; a rule in this chain WITHOUT that tag is unmanaged (C20 STOP).
-        ip saddr != @whitelist_ipv4 ip saddr @blacklist_manual_ipv4 counter drop comment "nftban:fwd:ban-manual"
-        ip saddr != @whitelist_ipv4 ip saddr @blacklist_ipv4 counter drop comment "nftban:fwd:ban"
+        iifname != @fwd_antispoof_ifaces ip saddr != @whitelist_ipv4 ip saddr @blacklist_manual_ipv4 counter drop comment "nftban:fwd:ban-manual"
+        # v1.241 row 1294 (owner option (i), 2026-12-16): feed / GeoBan / CIDR bans (this set) apply
+        # to forwarded traffic entering from WAN/untrusted interfaces; traffic entering from an
+        # internal interface (fwd_antispoof_ifaces = egress bridges + route in-interfaces) is
+        # governed by the forward policy (route rows, explicit drop). Owner FINAL 2026-12-16:
+        # internal networks get port/route ALLOW/DROP only, no IP/CIDR bans of any kind, so the
+        # manual-ban match above and the INPUT ban matches carry the same scope.
+        iifname != @fwd_antispoof_ifaces ip saddr != @whitelist_ipv4 ip saddr @blacklist_ipv4 counter drop comment "nftban:fwd:ban"
         ct state established,related counter accept comment "nftban:fwd:ct"
         ct state invalid counter drop comment "nftban:fwd:invalid"
         # v1.241 (BUG-FORWARD-CONTAINER-EGRESS-SOURCE-SPOOFING): a packet entering from an allowed
@@ -575,7 +620,14 @@ __FWD_PUBLISH_UDP4_ELEMENTS__
         # addresses are dropped; a legitimate container source has its route via its bridge.
         # No `mark` in the lookup: a fwmark policy table would turn the reverse lookup away
         # from the bridge and drop legitimate traffic. Independent of rp_filter and covers IPv6.
-        iifname @fwd_egress_ifaces fib saddr . iif oif missing counter drop comment "nftban:fwd:antispoof"
+        # v1.241 S2: the check covers the egress interfaces and the in-interfaces of route rows
+        # (not the uplinks). Then the route rows: every DROP row before every ACCEPT row, and both
+        # before the legacy egress/publish accepts, so an explicit drop narrows a legacy allow for
+        # its tuple (owner N1). Established/related flows were accepted above: a new drop row
+        # affects new flows only.
+        iifname @fwd_antispoof_ifaces fib saddr . iif oif missing counter drop comment "nftban:fwd:antispoof"
+__FWD_ROUTE4_DROP_RULES__
+__FWD_ROUTE4_ACCEPT_RULES__
         iifname @fwd_egress_ifaces oifname @fwd_uplink_ifaces counter accept comment "nftban:fwd:egress"
         ct status dnat meta l4proto tcp ct original proto-dst . ip saddr @fwd_publish_tcp_ipv4 counter accept comment "nftban:fwd:publish-tcp"
         ct status dnat meta l4proto udp ct original proto-dst . ip saddr @fwd_publish_udp_ipv4 counter accept comment "nftban:fwd:publish-udp"
@@ -757,6 +809,24 @@ __FWD_PUBLISH_TCP6_ELEMENTS__
         flags interval
         comment "D4: admin-approved published UDP host port . source"
 __FWD_PUBLISH_UDP6_ELEMENTS__
+    }
+
+    set fwd_antispoof_ifaces {
+        type ifname
+        comment "v1.241 S2: anti-spoof interfaces (egress records + non-uplink route in-interfaces)"
+__FWD_ANTISPOOF6_ELEMENTS__
+    }
+
+    set fwd_hostzone_ifaces {
+        type ifname
+        comment "v1.241 S4: host zones (hostzone records): traffic to this host from these interfaces = host rows only"
+__FWD_HOSTZONE6_ELEMENTS__
+    }
+
+    set fwd_hostrow_ifaces {
+        type ifname
+        comment "v1.241 S4: interfaces whose traffic to this host enters fwd_hostzone (a zone or a host drop row)"
+__FWD_HOSTROW6_ELEMENTS__
     }
 
     # =========================================================================
@@ -962,8 +1032,12 @@ __FWD_PUBLISH_UDP6_ELEMENTS__
         # ── Phase 2: BAN ──────────────────────────────────────────
         counter name anchor_ban comment "NFTBAN_ANCHOR:ANCHOR_BAN"
 
-        ip6 saddr @blacklist_manual_ipv6 counter name input_blacklist_manual_drop counter name total_input_drop drop
-        ip6 saddr @blacklist_ipv6 counter name input_blacklist_drop counter name total_input_drop drop
+        iifname != @fwd_antispoof_ifaces ip6 saddr @blacklist_manual_ipv6 counter name input_blacklist_manual_drop counter name total_input_drop drop
+        iifname != @fwd_antispoof_ifaces ip6 saddr @blacklist_ipv6 counter name input_blacklist_drop counter name total_input_drop drop
+        # v1.241 S4 (32_ C-1): traffic to this host from a host-zone / host-row interface is decided
+        # in fwd_hostzone AFTER the bans (bans win) and BEFORE per-IP port access (which must not
+        # reopen what a zone closes). Established flows return from there unchanged.
+        iifname @fwd_hostrow_ifaces counter jump fwd_hostzone comment "nftban:fwd:hostzone-jump"
 
         # 3b. Per-IP port access (AFTER blacklist — bans always win)
         ip6 saddr . tcp dport @port_allow_tcp_ipv6 counter name input_port_allow_tcp_accept counter name total_input_accept accept comment "per-IP TCP access"
@@ -1056,6 +1130,23 @@ __FWD_PUBLISH_UDP6_ELEMENTS__
     }
 
     # =========================================================================
+    # HOST ZONE (v1.241 S4, 32_): container -> this host, from fwd_hostrow_ifaces only
+    # =========================================================================
+    # Established/related return to the input chain (bans, DDoS and the echo-request order stay
+    # as they are). ICMP errors (and IPv6 neighbour/router discovery) before the anti-spoof check:
+    # the bridge is the containers' gateway, and DAD uses the unspecified source. Then drop rows,
+    # accept rows, and the final drop for host-zone interfaces. A host-drop-row interface without
+    # a zone returns to the input chain after its drop rows.
+    chain fwd_hostzone {
+        ct state established,related counter return comment "nftban:fwd:hostzone-ct"
+        icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem, nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit } counter accept comment "nftban:fwd:hostzone-icmp"
+        iifname @fwd_antispoof_ifaces fib saddr . iif oif missing counter drop comment "nftban:fwd:hostzone-antispoof"
+__FWD_HOST6_DROP_RULES__
+__FWD_HOST6_ACCEPT_RULES__
+        iifname @fwd_hostzone_ifaces counter drop comment "nftban:fwd:hostzone-drop"
+    }
+
+    # =========================================================================
     # FORWARD CHAIN
     # =========================================================================
 
@@ -1067,8 +1158,14 @@ __FWD_PUBLISH_UDP6_ELEMENTS__
         # direction: it cuts existing and new flows from a banned client (Q1) and the replies of
         # a banned server to a container-initiated flow (Q2). Every rule is tagged
         # "nftban:fwd:<id>"; a rule in this chain WITHOUT that tag is unmanaged (C20 STOP).
-        ip6 saddr != @whitelist_ipv6 ip6 saddr @blacklist_manual_ipv6 counter drop comment "nftban:fwd:ban-manual"
-        ip6 saddr != @whitelist_ipv6 ip6 saddr @blacklist_ipv6 counter drop comment "nftban:fwd:ban"
+        iifname != @fwd_antispoof_ifaces ip6 saddr != @whitelist_ipv6 ip6 saddr @blacklist_manual_ipv6 counter drop comment "nftban:fwd:ban-manual"
+        # v1.241 row 1294 (owner option (i), 2026-12-16): feed / GeoBan / CIDR bans (this set) apply
+        # to forwarded traffic entering from WAN/untrusted interfaces; traffic entering from an
+        # internal interface (fwd_antispoof_ifaces = egress bridges + route in-interfaces) is
+        # governed by the forward policy (route rows, explicit drop). Owner FINAL 2026-12-16:
+        # internal networks get port/route ALLOW/DROP only, no IP/CIDR bans of any kind, so the
+        # manual-ban match above and the INPUT ban matches carry the same scope.
+        iifname != @fwd_antispoof_ifaces ip6 saddr != @whitelist_ipv6 ip6 saddr @blacklist_ipv6 counter drop comment "nftban:fwd:ban"
         ct state established,related counter accept comment "nftban:fwd:ct"
         ct state invalid counter drop comment "nftban:fwd:invalid"
         # v1.241 (BUG-FORWARD-CONTAINER-EGRESS-SOURCE-SPOOFING): a packet entering from an allowed
@@ -1077,7 +1174,14 @@ __FWD_PUBLISH_UDP6_ELEMENTS__
         # addresses are dropped; a legitimate container source has its route via its bridge.
         # No `mark` in the lookup: a fwmark policy table would turn the reverse lookup away
         # from the bridge and drop legitimate traffic. Independent of rp_filter and covers IPv6.
-        iifname @fwd_egress_ifaces fib saddr . iif oif missing counter drop comment "nftban:fwd:antispoof"
+        # v1.241 S2: the check covers the egress interfaces and the in-interfaces of route rows
+        # (not the uplinks). Then the route rows: every DROP row before every ACCEPT row, and both
+        # before the legacy egress/publish accepts, so an explicit drop narrows a legacy allow for
+        # its tuple (owner N1). Established/related flows were accepted above: a new drop row
+        # affects new flows only.
+        iifname @fwd_antispoof_ifaces fib saddr . iif oif missing counter drop comment "nftban:fwd:antispoof"
+__FWD_ROUTE6_DROP_RULES__
+__FWD_ROUTE6_ACCEPT_RULES__
         iifname @fwd_egress_ifaces oifname @fwd_uplink_ifaces counter accept comment "nftban:fwd:egress"
         ct status dnat meta l4proto tcp ct original proto-dst . ip6 saddr @fwd_publish_tcp_ipv6 counter accept comment "nftban:fwd:publish-tcp"
         ct status dnat meta l4proto udp ct original proto-dst . ip6 saddr @fwd_publish_udp_ipv6 counter accept comment "nftban:fwd:publish-udp"
