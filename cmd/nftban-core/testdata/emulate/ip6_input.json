@@ -1,0 +1,1210 @@
+{
+ "nftables": [
+  {
+   "chain": {
+    "family": "ip6",
+    "table": "nftban",
+    "name": "input",
+    "handle": 2,
+    "type": "filter",
+    "hook": "input",
+    "prio": 0,
+    "policy": "drop"
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 78,
+    "comment": "NFTBAN_ANCHOR:ANCHOR_HYGIENE",
+    "expr": [
+     {
+      "counter": "anchor_hygiene"
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 79,
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "meta": {
+         "key": "iif"
+        }
+       },
+       "right": "lo"
+      }
+     },
+     {
+      "counter": "input_loopback_accept"
+     },
+     {
+      "counter": "total_input_accept"
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 80,
+    "comment": "invalid state",
+    "expr": [
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "ct": {
+         "key": "state"
+        }
+       },
+       "right": "invalid"
+      }
+     },
+     {
+      "counter": "input_invalid_drop"
+     },
+     {
+      "counter": "total_input_drop"
+     },
+     {
+      "drop": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 81,
+    "comment": "NFTBAN_ANCHOR:ANCHOR_TRUSTED",
+    "expr": [
+     {
+      "counter": "anchor_trusted"
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 82,
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "ip6",
+         "field": "saddr"
+        }
+       },
+       "right": "@whitelist_ipv6"
+      }
+     },
+     {
+      "counter": "input_whitelist_accept"
+     },
+     {
+      "counter": "total_input_accept"
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 83,
+    "comment": "NFTBAN_ANCHOR:ANCHOR_BAN",
+    "expr": [
+     {
+      "counter": "anchor_ban"
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 84,
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "ip6",
+         "field": "saddr"
+        }
+       },
+       "right": "@blacklist_manual_ipv6"
+      }
+     },
+     {
+      "counter": "input_blacklist_manual_drop"
+     },
+     {
+      "counter": "total_input_drop"
+     },
+     {
+      "drop": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 85,
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "ip6",
+         "field": "saddr"
+        }
+       },
+       "right": "@blacklist_ipv6"
+      }
+     },
+     {
+      "counter": "input_blacklist_drop"
+     },
+     {
+      "counter": "total_input_drop"
+     },
+     {
+      "drop": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 86,
+    "comment": "per-IP TCP access",
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "concat": [
+         {
+          "payload": {
+           "protocol": "ip6",
+           "field": "saddr"
+          }
+         },
+         {
+          "payload": {
+           "protocol": "tcp",
+           "field": "dport"
+          }
+         }
+        ]
+       },
+       "right": "@port_allow_tcp_ipv6"
+      }
+     },
+     {
+      "counter": "input_port_allow_tcp_accept"
+     },
+     {
+      "counter": "total_input_accept"
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 87,
+    "comment": "per-IP UDP access",
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "concat": [
+         {
+          "payload": {
+           "protocol": "ip6",
+           "field": "saddr"
+          }
+         },
+         {
+          "payload": {
+           "protocol": "udp",
+           "field": "dport"
+          }
+         }
+        ]
+       },
+       "right": "@port_allow_udp_ipv6"
+      }
+     },
+     {
+      "counter": "input_port_allow_udp_accept"
+     },
+     {
+      "counter": "total_input_accept"
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 88,
+    "comment": "NFTBAN_ANCHOR:ANCHOR_ESTABLISHED",
+    "expr": [
+     {
+      "counter": "anchor_established"
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 89,
+    "expr": [
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "ct": {
+         "key": "state"
+        }
+       },
+       "right": [
+        "established",
+        "related"
+       ]
+      }
+     },
+     {
+      "match": {
+       "op": "!=",
+       "left": {
+        "meta": {
+         "key": "l4proto"
+        }
+       },
+       "right": "ipv6-icmp"
+      }
+     },
+     {
+      "counter": "input_established_accept"
+     },
+     {
+      "counter": "total_input_accept"
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 90,
+    "expr": [
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "ct": {
+         "key": "state"
+        }
+       },
+       "right": [
+        "established",
+        "related"
+       ]
+      }
+     },
+     {
+      "match": {
+       "op": "!=",
+       "left": {
+        "payload": {
+         "protocol": "icmpv6",
+         "field": "type"
+        }
+       },
+       "right": "echo-request"
+      }
+     },
+     {
+      "counter": "input_established_accept"
+     },
+     {
+      "counter": "total_input_accept"
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 92,
+    "comment": "ICMPv6 error+echo",
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "icmpv6",
+         "field": "type"
+        }
+       },
+       "right": {
+        "set": [
+         "destination-unreachable",
+         "packet-too-big",
+         "time-exceeded",
+         "parameter-problem",
+         "echo-reply"
+        ]
+       }
+      }
+     },
+     {
+      "counter": "input_icmp_accept"
+     },
+     {
+      "counter": "total_input_accept"
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 94,
+    "comment": "NDP NS/NA/RS \u2014 any source, hop-limit 255 (RFC 4861)",
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "ip6",
+         "field": "hoplimit"
+        }
+       },
+       "right": 255
+      }
+     },
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "icmpv6",
+         "field": "type"
+        }
+       },
+       "right": {
+        "set": [
+         "nd-router-solicit",
+         "nd-neighbor-solicit",
+         "nd-neighbor-advert"
+        ]
+       }
+      }
+     },
+     {
+      "counter": "input_icmp_accept"
+     },
+     {
+      "counter": "total_input_accept"
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 95,
+    "comment": "NDP RA \u2014 link-local source only (RFC 4861 4.2)",
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "ip6",
+         "field": "hoplimit"
+        }
+       },
+       "right": 255
+      }
+     },
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "ip6",
+         "field": "saddr"
+        }
+       },
+       "right": {
+        "prefix": {
+         "addr": "fe80::",
+         "len": 10
+        }
+       }
+      }
+     },
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "icmpv6",
+         "field": "type"
+        }
+       },
+       "right": "nd-router-advert"
+      }
+     },
+     {
+      "counter": "input_icmp_accept"
+     },
+     {
+      "counter": "total_input_accept"
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 97,
+    "comment": "HTTP Bot Guard",
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "tcp",
+         "field": "dport"
+        }
+       },
+       "right": {
+        "set": [
+         80,
+         443
+        ]
+       }
+      }
+     },
+     {
+      "jump": {
+       "target": "http_bot_guard"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 98,
+    "comment": "NFTBAN_ANCHOR:ANCHOR_DETECT",
+    "expr": [
+     {
+      "counter": "anchor_detect"
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 99,
+    "comment": "SSH: max 15 concurrent PER SOURCE",
+    "expr": [
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "ct": {
+         "key": "state"
+        }
+       },
+       "right": "new"
+      }
+     },
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "tcp",
+         "field": "dport"
+        }
+       },
+       "right": "@ssh_ports"
+      }
+     },
+     {
+      "set": {
+       "op": "add",
+       "elem": {
+        "payload": {
+         "protocol": "ip6",
+         "field": "saddr"
+        }
+       },
+       "set": "@connlimit_ssh_v6",
+       "stmt": [
+        {
+         "ct count": {
+          "val": 15,
+          "inv": true
+         }
+        }
+       ]
+      }
+     },
+     {
+      "counter": "input_ct_ssh_drop"
+     },
+     {
+      "counter": "total_input_drop"
+     },
+     {
+      "drop": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 101,
+    "comment": "HTTP: max 200 concurrent PER SOURCE",
+    "expr": [
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "ct": {
+         "key": "state"
+        }
+       },
+       "right": "new"
+      }
+     },
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "tcp",
+         "field": "dport"
+        }
+       },
+       "right": {
+        "set": [
+         80,
+         443
+        ]
+       }
+      }
+     },
+     {
+      "set": {
+       "op": "add",
+       "elem": {
+        "payload": {
+         "protocol": "ip6",
+         "field": "saddr"
+        }
+       },
+       "set": "@connlimit_http_v6",
+       "stmt": [
+        {
+         "ct count": {
+          "val": 200,
+          "inv": true
+         }
+        }
+       ]
+      }
+     },
+     {
+      "counter": "input_ct_http_drop"
+     },
+     {
+      "counter": "total_input_drop"
+     },
+     {
+      "drop": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 103,
+    "comment": "MAIL: max 30 concurrent PER SOURCE",
+    "expr": [
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "ct": {
+         "key": "state"
+        }
+       },
+       "right": "new"
+      }
+     },
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "tcp",
+         "field": "dport"
+        }
+       },
+       "right": {
+        "set": [
+         25,
+         465,
+         587
+        ]
+       }
+      }
+     },
+     {
+      "set": {
+       "op": "add",
+       "elem": {
+        "payload": {
+         "protocol": "ip6",
+         "field": "saddr"
+        }
+       },
+       "set": "@connlimit_mail_v6",
+       "stmt": [
+        {
+         "ct count": {
+          "val": 30,
+          "inv": true
+         }
+        }
+       ]
+      }
+     },
+     {
+      "counter": "input_ct_mail_drop"
+     },
+     {
+      "counter": "total_input_drop"
+     },
+     {
+      "drop": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 104,
+    "comment": "/64 prefix SYN rate exceeded",
+    "expr": [
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "payload": {
+         "protocol": "tcp",
+         "field": "flags"
+        }
+       },
+       "right": "syn"
+      }
+     },
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "ct": {
+         "key": "state"
+        }
+       },
+       "right": "new"
+      }
+     },
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "tcp",
+         "field": "dport"
+        }
+       },
+       "right": "@tcp_ports_in"
+      }
+     },
+     {
+      "set": {
+       "op": "update",
+       "elem": {
+        "&": [
+         {
+          "payload": {
+           "protocol": "ip6",
+           "field": "saddr"
+          }
+         },
+         "ffff:ffff:ffff:ffff::"
+        ]
+       },
+       "set": "@syn_prefix_meter_v6",
+       "stmt": [
+        {
+         "limit": {
+          "rate": 100,
+          "burst": 200,
+          "per": "second",
+          "inv": true
+         }
+        }
+       ]
+      }
+     },
+     {
+      "counter": "input_syn_prefix_drop"
+     },
+     {
+      "counter": "total_input_drop"
+     },
+     {
+      "drop": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 105,
+    "comment": "SYN rate OK \u2014 service ports only",
+    "expr": [
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "payload": {
+         "protocol": "tcp",
+         "field": "flags"
+        }
+       },
+       "right": "syn"
+      }
+     },
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "ct": {
+         "key": "state"
+        }
+       },
+       "right": "new"
+      }
+     },
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "tcp",
+         "field": "dport"
+        }
+       },
+       "right": "@tcp_ports_in"
+      }
+     },
+     {
+      "set": {
+       "op": "update",
+       "elem": {
+        "payload": {
+         "protocol": "ip6",
+         "field": "saddr"
+        }
+       },
+       "set": "@syn_meter_v6",
+       "stmt": [
+        {
+         "limit": {
+          "rate": 25,
+          "burst": 50,
+          "per": "second"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "counter": "total_input_accept"
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 106,
+    "comment": "SYN exceeded log (rate-limited)",
+    "expr": [
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "payload": {
+         "protocol": "tcp",
+         "field": "flags"
+        }
+       },
+       "right": "syn"
+      }
+     },
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "ct": {
+         "key": "state"
+        }
+       },
+       "right": "new"
+      }
+     },
+     {
+      "limit": {
+       "rate": 10,
+       "burst": 20,
+       "per": "second"
+      }
+     },
+     {
+      "log": {
+       "prefix": "NFTBAN_PORTSCAN: "
+      }
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 107,
+    "comment": "SYN rate exceeded",
+    "expr": [
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "payload": {
+         "protocol": "tcp",
+         "field": "flags"
+        }
+       },
+       "right": "syn"
+      }
+     },
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "ct": {
+         "key": "state"
+        }
+       },
+       "right": "new"
+      }
+     },
+     {
+      "counter": "input_syn_rate_exceeded"
+     },
+     {
+      "counter": "total_input_drop"
+     },
+     {
+      "drop": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 108,
+    "comment": "NFTBAN_ANCHOR:ANCHOR_SERVICE",
+    "expr": [
+     {
+      "counter": "anchor_service"
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 109,
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "tcp",
+         "field": "dport"
+        }
+       },
+       "right": "@tcp_ports_in"
+      }
+     },
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "ct": {
+         "key": "state"
+        }
+       },
+       "right": "new"
+      }
+     },
+     {
+      "counter": "input_service_tcp_accept"
+     },
+     {
+      "counter": "total_input_accept"
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 110,
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "udp",
+         "field": "dport"
+        }
+       },
+       "right": "@udp_ports_in"
+      }
+     },
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "ct": {
+         "key": "state"
+        }
+       },
+       "right": "new"
+      }
+     },
+     {
+      "counter": "input_service_udp_accept"
+     },
+     {
+      "counter": "total_input_accept"
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 111,
+    "comment": "ICMPv6 echo-request after the DDoS jump",
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "icmpv6",
+         "field": "type"
+        }
+       },
+       "right": "echo-request"
+      }
+     },
+     {
+      "counter": "input_icmp_accept"
+     },
+     {
+      "counter": "total_input_accept"
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 112,
+    "comment": "NFTBAN_ANCHOR:ANCHOR_FINAL",
+    "expr": [
+     {
+      "counter": "anchor_final"
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "nftban",
+    "chain": "input",
+    "handle": 113,
+    "expr": [
+     {
+      "counter": "total_input_drop"
+     },
+     {
+      "limit": {
+       "rate": 10,
+       "burst": 5,
+       "per": "minute"
+      }
+     },
+     {
+      "log": {
+       "prefix": "nftban: drop: "
+      }
+     }
+    ]
+   }
+  }
+ ]
+}
