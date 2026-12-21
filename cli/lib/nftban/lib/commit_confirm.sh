@@ -556,6 +556,18 @@ _cc_stop_rollback_timers() {  # apply_id
     for (( k = 1; k <= CC_RETRY_MAX; k++ )); do u+=("nftban-commit-rollback-${id}-retry${k}.timer"); done
     systemctl stop "${u[@]}" >/dev/null 2>&1 || true
 }
+# v1.241 (RC1 pre-staging O2): once an apply is RESOLVED (rolled back by a later attempt, or abandoned),
+# the failed state of its earlier rollback units is stale; `systemctl --failed` kept reporting it until a
+# manual reset-failed. Cleared here, best effort, per unit (an unloaded name must not stop the others).
+# Never called while the apply is held: the failed unit stays visible during a D10 hold.
+_cc_reset_failed_units() {  # apply_id
+    local id="$1" k
+    [[ -n "$id" ]] || return 0
+    systemctl reset-failed "nftban-commit-rollback-${id}.service" >/dev/null 2>&1 || true
+    for (( k = 1; k <= CC_RETRY_MAX; k++ )); do
+        systemctl reset-failed "nftban-commit-rollback-${id}-retry${k}.service" >/dev/null 2>&1 || true
+    done
+}
 
 # Lock busy in --auto mode (lock NOT held). Owner acceptance rule 2026-11-30: a retry belongs to the
 # apply ID it was armed for; when that apply is no longer the pending change (confirmed, rolled back,
@@ -863,6 +875,7 @@ _cc_rollback_locked() {
     # 4. The daemon re-reads the restored configuration (not at boot: it starts after us);
     #    restarted by cc_rollback once the nft operations lock is released.
     [[ "$mode" != "--boot" && "$mode" != "--enable" ]] && CC_RESTART_DAEMON=1
+    _cc_reset_failed_units "$rec_id"
     echo "↩️  Apply $rec_id ROLLED BACK to the applied baseline."
     return 0
 }
@@ -896,6 +909,7 @@ cc_abandon() {
     # was interrupted before its record writes: the change is live and unreverted, so the hold stays.
     if [[ -e "$CC_FAILED_MARK" && ( "$st" == "confirmed" || "$st" == "rolled-back" || "$st" == "abandoned" ) ]]; then
         rm -f "$CC_FAILED_MARK"; cc_unlock
+        _cc_stop_rollback_timers "$(cc_get apply_id)"; _cc_reset_failed_units "$(cc_get apply_id)"
         smsg="Cleared a stale rollback-failed hold for apply $(cc_get apply_id): the record shows ${st:-no status}; normal operation may resume."
         logger -t nftban -p auth.warning "$smsg" 2>/dev/null || true
         echo "$smsg"
@@ -906,5 +920,8 @@ cc_abandon() {
     fi
     cc_set status abandoned; cc_set at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     rm -f "$CC_FAILED_MARK"; cc_unlock
+    # v1.241 (RC1 pre-staging O4): an abandoned apply is resolved: its remaining retry timers are stopped
+    # (they used to stay armed and fire as no-ops) and the failed state of its rollback units cleared.
+    _cc_stop_rollback_timers "$(cc_get apply_id)"; _cc_reset_failed_units "$(cc_get apply_id)"
     echo "Failed rollback of apply $(cc_get apply_id) abandoned by the operator; normal operation may resume."
 }
