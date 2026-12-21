@@ -294,6 +294,32 @@ nftban_pro_inventory_changed() {
 }
 
 # =============================================================================
+# OPERATOR CONSENT (v1.241 row 516)
+# =============================================================================
+# `nftban pro disable` writes ${NFTBAN_PRO_DATA_DIR}/status.json with
+# "reason": "user_disabled" and keeps the token. Nothing read that file, so every
+# PRO sender (gated on the token only) still sent on a manual service start, and a
+# license check on a valid license re-enabled the remote path. This is the one reader;
+# every sender and nftban_pro_enable_remote check it first. Only explicit re-consent
+# (`nftban pro enroll`, `nftban metrics enable --pro`) clears it.
+nftban_pro_operator_disabled() {
+    local f="${NFTBAN_PRO_DATA_DIR}/status.json"
+    [[ -f "$f" ]] || return 1
+    grep -Eq '"reason"[[:space:]]*:[[:space:]]*"user_disabled"' "$f" 2>/dev/null
+}
+
+# Clear the operator-disabled mark (explicit re-consent only). rc 1 if it stays.
+nftban_pro_clear_operator_disabled() {
+    nftban_pro_operator_disabled || return 0
+    rm -f "${NFTBAN_PRO_DATA_DIR}/status.json" 2>/dev/null || true
+    if nftban_pro_operator_disabled; then
+        echo "ERROR: could not clear the PRO operator-disabled mark (${NFTBAN_PRO_DATA_DIR}/status.json): PolicyKit/polkit authorization failed or insufficient privileges" >&2
+        return 1
+    fi
+    return 0
+}
+
+# =============================================================================
 # INVENTORY SUBMISSION
 # =============================================================================
 
@@ -308,6 +334,12 @@ nftban_pro_submit_inventory() {
     #   4 = Pro endpoint not available
 
     local force="${1:-false}"
+
+    # v1.241 (row 516): operator consent first.
+    if nftban_pro_operator_disabled; then
+        echo "PRO disabled by the operator; nothing sent"
+        return 0
+    fi
 
     # Check token exists
     if [[ ! -f "$NFTBAN_PRO_TOKEN_FILE" ]]; then
@@ -427,6 +459,13 @@ nftban_pro_check_license() {
     #   2 = Token missing
     #   3 = Could not reach endpoint
 
+    # v1.241 (row 516): operator consent first. rc 1, not 0: 0 means "license valid" to
+    # every caller (is_enabled -> enable_remote, `pro token check` -> "Validity: OK").
+    if nftban_pro_operator_disabled; then
+        echo "PRO disabled by the operator; nothing sent" >&2
+        return 1
+    fi
+
     # Check token exists
     if [[ ! -f "$NFTBAN_PRO_TOKEN_FILE" ]]; then
         return 2
@@ -498,6 +537,9 @@ nftban_pro_is_enabled() {
     #
     # Returns: 0 if enabled and valid, 1 otherwise
 
+    # v1.241 (row 516): disabled by the operator = not enabled, whatever the license cache says.
+    nftban_pro_operator_disabled && return 1
+
     # Check if token exists
     if [[ ! -f "$NFTBAN_PRO_TOKEN_FILE" ]]; then
         return 1
@@ -540,6 +582,10 @@ nftban_pro_disable_remote() {
         fi
     fi
 
+    # v1.241 (row 516): keep the operator's mark; overwriting it with subscription_invalid
+    # would let a later valid license re-enable PRO.
+    nftban_pro_operator_disabled && return 0
+
     # Mark Pro as disabled (polkit-aware refusal instead of a raw write leak)
     mkdir -p "$NFTBAN_PRO_DATA_DIR" 2>/dev/null || true
     if [[ $EUID -ne 0 && ! -w "$NFTBAN_PRO_DATA_DIR" ]]; then
@@ -552,6 +598,12 @@ nftban_pro_disable_remote() {
 
 nftban_pro_enable_remote() {
     # Enable Pro remote submission (when subscription valid)
+
+    # v1.241 (row 516): no caller re-enables past the operator's `pro disable`.
+    if nftban_pro_operator_disabled; then
+        echo "PRO disabled by the operator; nothing sent"
+        return 0
+    fi
 
     # Start vmagent if configured for Pro
     if [[ -f /etc/victoriametrics/vmagent.yml ]]; then
@@ -581,6 +633,12 @@ nftban_pro_license_check_timer() {
     # This is the main entry point for the license timer service
 
     echo "$(date '+%Y-%m-%d %H:%M:%S') Checking Pro license..."
+
+    # v1.241 (row 516): operator consent first (no license query, no state change).
+    if nftban_pro_operator_disabled; then
+        echo "PRO disabled by the operator; nothing sent"
+        return 0
+    fi
 
     if nftban_pro_is_enabled; then
         echo "License valid - Pro features enabled"
@@ -1357,6 +1415,8 @@ export -f nftban_pro_get_server_id
 export -f nftban_pro_collect_inventory
 export -f nftban_pro_save_inventory
 export -f nftban_pro_inventory_changed
+export -f nftban_pro_operator_disabled
+export -f nftban_pro_clear_operator_disabled
 export -f nftban_pro_submit_inventory
 export -f nftban_pro_check_license
 export -f nftban_pro_is_enabled
