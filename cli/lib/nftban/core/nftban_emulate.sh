@@ -809,6 +809,42 @@ nftban_emulate_format_text() {
         result_color="$GREEN"
     fi
 
+    # v1.241 (owner 2026-12-21): which rule groups were evaluated. Read from the engine's trace
+    # lines with a fixed prefix (port policy:, ban evaluation:, rate limit:, not modelled:), which
+    # name the live rules and their values. No such lines (UNKNOWN, early NOT SIMULATED) -> no section.
+    local eval_section="" eval_lines=""
+    if command -v jq &>/dev/null; then
+        eval_lines=$(jq -r '
+            def grp($p): [.result.trace[]? | select(startswith($p)) | ltrimstr($p)];
+            (.query.protocol // "") as $pr | (.query.port // "") as $po
+            | grp("port policy: ") as $pp | grp("ban evaluation: ") as $be
+            | grp("rate limit: ") as $rl | grp("not modelled: ") as $nm
+            | ($rl | map(select(. != "none on the path"))) as $rlx
+            | if ($pp | length) == 0 then empty else
+                "  Protocol / port.... \(if $pr == "" then "not given" else $pr end) / \(if $po == "" then "not given" else $po end)",
+                "  Port policy........ \(if ($pp[0] | startswith("accept")) then "ALLOW" else "DROP" end) (\($pp[0] | sub("^(accept|drop) by "; "")))",
+                (if ($be | length) == 0 then empty
+                 elif $be[0] == "pass" then "  Ban evaluation..... PASS"
+                 elif ($be[0] | startswith("whitelisted")) then "  Ban evaluation..... WHITELISTED (\($be[0] | sub("^whitelisted by "; "")))"
+                 else "  Ban evaluation..... MATCH \($be[0] | sub("^match "; ""))" end),
+                (if ($rlx | length) > 0 then "  Rate limits........ NOT SIMULATED", ($rlx[] | "    - " + .)
+                 else "  Rate limits........ none on the path" end),
+                (if ($nm | length) > 0 then "  Not modelled.......", ($nm[] | "    - " + .) else empty end),
+                "  Final verdict...... @@FINAL@@",
+                (if .result.decision == "not_simulated" and ($rlx | length) > 0
+                 then "  Reason............. rate limits may drop this connection; not evaluated"
+                 else "  Reason............. \(.result.reason.detail // "")" end)
+              end
+        ' <<< "$json" 2>/dev/null) || eval_lines=""
+    fi
+    if [[ -n "$eval_lines" ]]; then
+        eval_section="
+${BOLD}EVALUATION${NC}
+────────────────────────────────────────────────────────────
+${eval_lines//@@FINAL@@/${result_text}}
+"
+    fi
+
     cat <<EOF
 
 ${BOLD}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -817,7 +853,7 @@ NFTBan Packet Emulation
 
 ${BOLD}INPUT:${NC}   ${CYAN}${ip}${NC}
 ${BOLD}RESULT:${NC}  ${result_color}${result_icon} ${result_text}${NC}
-
+${eval_section}
 ${BOLD}GEO${NC}
 ────────────────────────────────────────────────────────────
   Country............ ${geo_line}

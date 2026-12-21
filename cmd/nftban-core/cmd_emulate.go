@@ -495,6 +495,9 @@ func (e *emuEngine) decide(r *EmulateDecision) {
 				}
 				o = emuOutcome{kind: pol, rule: emuRuleRef{fam: b.fam, table: b.table, chain: b.name, policy: pol}}
 			}
+			if b.table == "nftban" && b.hook == "input" && b.fam == e.fam {
+				e.trace = append(e.trace, emuSummary(o, e.possible)...)
+			}
 			var all []string
 			nAcc, nDrop := 0, 0
 			for _, p := range e.possible {
@@ -685,12 +688,22 @@ func (e *emuEngine) evalRule(fam, table string, rule map[string]any) (tri, strin
 				}
 				if stm, ok := sm["stmt"].([]any); ok && len(stm) > 0 && st != triF {
 					st = triU
-					ref.conds = append(ref.conds, fmt.Sprintf("rate/count meter %s (live traffic state)", asStr(sm["set"])))
+					var lim []string
+					for _, s := range stm {
+						if sx, ok := s.(map[string]any); ok {
+							for sk, sv := range sx {
+								lim = append(lim, emuLimitDesc(sk, sv))
+							}
+						}
+					}
+					ref.conds = append(ref.conds, fmt.Sprintf("per-source meter %s: %s (live traffic state)", asStr(sm["set"]), strings.Join(lim, ", ")))
 				}
 			case "limit", "quota", "ct count":
+				// Live state. It changes the outcome only of a rule that has a verdict: walk skips
+				// a rule without one (a limited log rule), so this never reaches the decision.
 				if st != triF {
 					st = triU
-					ref.conds = append(ref.conds, k+" (live traffic state)")
+					ref.conds = append(ref.conds, emuLimitDesc(k, v)+" (live traffic state)")
 				}
 			case "accept", "drop", "return", "continue":
 				verdict = k
@@ -718,6 +731,77 @@ func (e *emuEngine) evalRule(fam, table string, rule map[string]any) (tri, strin
 		}
 	}
 	return st, verdict, target
+}
+
+// emuLimitDesc renders a live-state statement with the values of the loaded rule:
+// limit {rate, per, burst, inv} -> "limit rate [over ]25/second burst 50"; ct count {val, inv}
+// -> "ct count [over ]15"; anything else -> its name.
+func emuLimitDesc(k string, v any) string {
+	m, _ := v.(map[string]any)
+	over := ""
+	if inv, _ := m["inv"].(bool); inv {
+		over = "over "
+	}
+	switch k {
+	case "limit":
+		s := fmt.Sprintf("limit rate %s%v/%s", over, m["rate"], asStr(m["per"]))
+		if u := asStr(m["rate_unit"]); u != "" && u != "packets" {
+			s = fmt.Sprintf("limit rate %s%v %s/%s", over, m["rate"], u, asStr(m["per"]))
+		}
+		if b, ok := m["burst"]; ok && asInt(b) > 0 {
+			s += fmt.Sprintf(" burst %v", b)
+		}
+		return s
+	case "ct count":
+		return fmt.Sprintf("ct count %s%v", over, m["val"])
+	}
+	return k
+}
+
+// emuBanModules: modules whose match is a ban (used for the "ban evaluation" line).
+var emuBanModules = map[string]bool{"manual ban": true, "blacklist (feeds, GeoBan, bans)": true, "GeoBan": true,
+	"BotScan campaign prefix": true, "BotGuard": true}
+
+// emuSummary returns the per-group lines `nftban emulate` prints, as trace lines with a fixed
+// prefix (port policy:, ban evaluation:, rate limit:, not modelled:). o is the outcome of the
+// NFTBan input chain walk, possible the verdict rules whose match depends on state not modelled.
+func emuSummary(o emuOutcome, possible []emuPossible) []string {
+	// The port policy is the outcome when every live-state rule lets the packet through: the
+	// first such rule that accepts it, else the walk's own outcome.
+	pass := o
+	for _, p := range possible {
+		if p.what == "accept" {
+			pass = emuOutcome{kind: "accept", rule: p.rule}
+			break
+		}
+	}
+	out := []string{fmt.Sprintf("port policy: %s by %s%s", pass.kind, pass.rule.desc(), elemNote(pass.rule))}
+	m := pass.rule.module()
+	switch {
+	case pass.kind == "drop" && emuBanModules[m]:
+		out = append(out, fmt.Sprintf("ban evaluation: match (%s) by %s%s", m, pass.rule.desc(), elemNote(pass.rule)))
+	case pass.kind == "accept" && m == "whitelist":
+		out = append(out, fmt.Sprintf("ban evaluation: whitelisted by %s%s", pass.rule.desc(), elemNote(pass.rule)))
+	default:
+		out = append(out, "ban evaluation: pass")
+	}
+	if len(possible) == 0 {
+		out = append(out, "rate limit: none on the path")
+	}
+	for _, p := range possible {
+		group := "not modelled"
+		for _, c := range p.rule.conds {
+			if strings.Contains(c, "live traffic state") {
+				group = "rate limit"
+			}
+		}
+		then := "drop"
+		if p.what == "accept" {
+			then = fmt.Sprintf("accept; when exceeded the packet continues to %s (%s)", o.rule.desc(), o.kind)
+		}
+		out = append(out, fmt.Sprintf("%s: %s: %s -> %s", group, p.rule.desc(), strings.Join(p.rule.conds, "; "), then))
+	}
+	return out
 }
 
 func appendUniq(s []string, v string) []string {

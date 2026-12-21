@@ -233,3 +233,91 @@ func TestEmulateModulesAndOtherTablesV1241(t *testing.T) {
 	expect(t, "table not loaded", run(t, "2001:db8::10", "tcp", "9", "in"), "unknown", "not loaded")
 	expect(t, "other family still decided", run(t, "192.0.2.10", "tcp", "9", "in"), "block", "SYN rate exceeded")
 }
+
+func traceHas(t *testing.T, name string, got EmulateDecision, want ...string) {
+	t.Helper()
+	all := strings.Join(got.Trace, "\n")
+	for _, w := range want {
+		if !strings.Contains(all, w) {
+			t.Errorf("%s: trace lacks %q:\n%s", name, w, all)
+		}
+	}
+}
+
+func traceLacks(t *testing.T, name string, got EmulateDecision, bad ...string) {
+	t.Helper()
+	all := strings.Join(got.Trace, "\n") + "\n" + got.Reason.Detail
+	for _, b := range bad {
+		if strings.Contains(all, b) {
+			t.Errorf("%s: trace/detail names %q (a rule without a verdict must not decide):\n%s", name, b, all)
+		}
+	}
+}
+
+// v1.241 (owner 2026-12-21): a rule with limit/log but NO verdict (the input chain's
+// "SYN exceeded log (rate-limited)" and the final drop log, handle 113, in the recorded
+// fixtures) never makes a packet not_simulated; only verdict rules with live state do (SYN
+// per-source meter accept, connlimit ct count drop, the IPv6 /64 prefix meter drop, module
+// chains). The per-group trace lines name the live rules with the values of the loaded ruleset.
+// IPv4 and IPv6 have the same semantics.
+func TestEmulateLimitWithoutVerdictV1241(t *testing.T) {
+	for _, tc := range []struct{ fam, v, sfx, src, white, banned string }{
+		{"ip", "v4", "ipv4", "192.0.2.10", "203.0.113.5", "192.0.2.66"},
+		{"ip6", "v6", "ipv6", "2001:db8::10", "2001:db8:113::5", "2001:db8::66"},
+	} {
+		t.Run(tc.fam, func(t *testing.T) {
+			newFake(t)
+			noVerdict := []string{"SYN exceeded log", "handle 113", "NFTBAN_PORTSCAN"}
+			in := tc.fam + " nftban input handle "
+
+			closed := run(t, tc.src, "tcp", "9", "in")
+			expect(t, "closed tcp port", closed, "block", "SYN rate exceeded")
+			traceLacks(t, "closed tcp port", closed, noVerdict...)
+			traceHas(t, "closed tcp port", closed, "port policy: drop by "+in, `"SYN rate exceeded"`, "ban evaluation: pass", "rate limit: none on the path")
+
+			ssh := run(t, tc.src, "tcp", "22", "in")
+			expect(t, "open tcp port", ssh, "not_simulated", "connlimit_ssh_"+tc.v, "syn_meter_"+tc.v)
+			traceLacks(t, "open tcp port", ssh, noVerdict...)
+			traceHas(t, "open tcp port", ssh,
+				"port policy: accept by "+in,
+				`"SYN rate OK — service ports only" [@tcp_ports_in @syn_meter_`+tc.v+`]`,
+				"ban evaluation: pass",
+				`"SSH: max 15 concurrent PER SOURCE" [@ssh_ports @connlimit_ssh_`+tc.v+`]: per-source meter @connlimit_ssh_`+tc.v+`: ct count over 15 (live traffic state) -> drop`,
+				`per-source meter @syn_meter_`+tc.v+`: limit rate 25/second burst 50 (live traffic state) -> accept; when exceeded the packet continues to `+in,
+				`"SYN rate exceeded" (drop)`)
+			if tc.fam == "ip6" {
+				traceHas(t, "open tcp port, /64 meter", ssh, `"/64 prefix SYN rate exceeded" [@tcp_ports_in @syn_prefix_meter_v6]: per-source meter @syn_prefix_meter_v6: limit rate over 100/second burst 200 (live traffic state) -> drop`)
+			}
+
+			udp := run(t, tc.src, "udp", "53", "in")
+			expect(t, "open udp port", udp, "allow", "@udp_ports_in")
+			traceLacks(t, "open udp port", udp, noVerdict...)
+			traceHas(t, "open udp port", udp, "port policy: accept by "+in, "@udp_ports_in", "ban evaluation: pass", "rate limit: none on the path")
+
+			wl := newFake(t)
+			wl.sets[tc.fam+" nftban whitelist_"+tc.sfx] = []any{tc.white}
+			traceHas(t, "whitelisted", run(t, tc.white, "tcp", "22", "in"), "ban evaluation: whitelisted by", "@whitelist_"+tc.sfx)
+			wl.sets[tc.fam+" nftban blacklist_manual_"+tc.sfx] = []any{tc.banned}
+			traceHas(t, "banned", run(t, tc.banned, "tcp", "22", "in"), "ban evaluation: match (manual ban)", "@blacklist_manual_"+tc.sfx)
+
+			// Isolated: one limited rule before the udp accept. Without a verdict -> still allow;
+			// the same limit with drop -> not_simulated naming it (non-vacuity).
+			g := newFake(t)
+			g.insertAfterAnchor(t, tc.fam, "ANCHOR_SERVICE", map[string]any{"family": tc.fam, "table": "nftban", "chain": "input", "handle": 920.0,
+				"comment": "test limited log", "expr": []any{
+					map[string]any{"limit": map[string]any{"rate": 1.0, "per": "second", "burst": 2.0}},
+					map[string]any{"log": map[string]any{"prefix": "TEST "}}}})
+			lim := run(t, tc.src, "udp", "53", "in")
+			expect(t, "limit+log without verdict", lim, "allow", "@udp_ports_in")
+			traceLacks(t, "limit+log without verdict", lim, "handle 920")
+			h := newFake(t)
+			h.insertAfterAnchor(t, tc.fam, "ANCHOR_SERVICE", map[string]any{"family": tc.fam, "table": "nftban", "chain": "input", "handle": 921.0,
+				"comment": "test limited drop", "expr": []any{
+					map[string]any{"limit": map[string]any{"rate": 1.0, "per": "second", "burst": 2.0, "inv": true}},
+					map[string]any{"drop": nil}}})
+			ld := run(t, tc.src, "udp", "53", "in")
+			expect(t, "limit with drop", ld, "not_simulated", "handle 921", "limit rate over 1/second burst 2")
+			traceHas(t, "limit with drop", ld, "rate limit: "+in+`921 "test limited drop": limit rate over 1/second burst 2 (live traffic state) -> drop`)
+		})
+	}
+}
