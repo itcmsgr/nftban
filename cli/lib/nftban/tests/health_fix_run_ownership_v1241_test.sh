@@ -160,7 +160,8 @@ _nftban_health_fix_stale_pid_file" 2>&1; }
     [[ $rc -eq 1 && -d "$P/nftband.pid" && "$out" == *"not a regular file"* ]] && ok "P5 a directory at the path: refused, unchanged" || no "P5 rc=$rc out=$out"
     rmdir "$P/nftband.pid"
 fi
-grep -v '^[[:space:]]*#' "$FIX" | grep -qE '>[[:space:]]*"\$pid_file"' \
+fixcode=$(grep -v '^[[:space:]]*#' "$FIX")
+grep -qE '>[[:space:]]*"\$pid_file"' <<<"$fixcode" \
     && no "P6 a direct redirect into \$pid_file remains in $FIX" || ok "P6 no direct redirect into \$pid_file remains"
 
 # --- rebuild path (separate commit: owner decision) ------------------------------
