@@ -24,6 +24,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/itcmsgr/nftban/internal/safety"
 )
 
 // writeCacheNoFollow writes data to path atomically without ever resolving a name the
@@ -31,7 +33,8 @@ import (
 //   - the parent is checked with Lstat: it must be a directory, not a symlink;
 //   - the temp is created with O_EXCL (os.CreateTemp) — a planted name is never opened;
 //   - mode, content and fsync go through that descriptor (no chmod by name);
-//   - rename(2) replaces the destination entry; it never follows a symlink there.
+//   - rename(2) replaces the destination entry; it never follows a symlink there
+//     (safety.DurableRenameResult: rename + directory fsync).
 //
 // A swap of the temp name after Close can only make the rename move the attacker's own entry
 // into place: a cache value, never a write or chmod through a link.
@@ -68,9 +71,10 @@ func writeCacheNoFollow(path string, data []byte, perm os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		return err
+	// Rename + directory fsync through the shared durable helper (v1.176 FSYNC class).
+	outcome, err := safety.DurableRenameResult(tmpPath, path)
+	if outcome != safety.RenameFailed {
+		ok = true // the temp is now the destination entry: nothing to remove
 	}
-	ok = true
-	return nil
+	return err
 }
