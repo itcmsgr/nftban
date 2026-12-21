@@ -1587,8 +1587,9 @@ COMMANDS:
     test                Send a test alert email
                         (legacy shell monitor — not started by any service)
     run                 DEPRECATED (v1.241): run the legacy shell login monitor in
-                        the foreground (not started by any service, unit, timer
-                        or cron job; still works; the only reader of LOGIN_MODE).
+                        the foreground; no unit, timer or cron job starts it;
+                        still works; the only reader of LOGIN_MODE.
+                        (legacy shell monitor — not started by any service)
                         nftband's LoginMon does the detection and bans.
     alert-mode [MODE]   Show email delivery mode or set realtime, digest or both
                         (legacy shell monitor — not started by any service)
