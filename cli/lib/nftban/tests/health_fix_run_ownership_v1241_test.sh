@@ -124,5 +124,13 @@ else
     ok "R6 skipped as root (a read-only directory does not stop root)"
 fi
 
+# --- rebuild path (separate commit: owner decision) ------------------------------
+CF="$LIB/cli/cmd_firewall.sh"
+core=$(awk '/^_firewall_rebuild_core\(\) \{/{f=1} f{print} f&&/pre_state=\$\(_rebuild_get_validator_state\)/{exit}' "$CF" | grep -v '^[[:space:]]*#')
+if grep -qE '^[[:space:]]*nftban_boot_content_state_repair( quiet)? \|\| true$' <<<"$core" \
+   && [[ "$(grep -n 'nftban_boot_content_state_repair' <<<"$core" | tail -1 | cut -d: -f1)" -lt "$(grep -n 'pre_state=\$(_rebuild_get_validator_state)' <<<"$core" | cut -d: -f1)" ]]; then
+    ok "B1 rebuild replaces an untrusted boot-content.state before its PRE validation"
+else no "B1 rebuild hook missing or after PRE validation"; fi
+
 echo "RESULT: PASS=$PASS FAIL=$FAIL"
 [[ $FAIL -eq 0 ]]
