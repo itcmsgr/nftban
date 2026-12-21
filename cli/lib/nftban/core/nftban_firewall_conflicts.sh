@@ -1627,8 +1627,26 @@ _nftban_iptables_services_active() {
     return 0
 }
 
+# _nftban_podman_netavark_active — rootful Podman has no daemon (podman.service and
+# podman.socket are inactive while its containers run), so a unit check misses it.
+# netavark keeps one entry per network whose firewall rules are in the kernel under
+# /run/containers/networks/firewall/networks (tmpfs; emptied when the network's last container
+# stops). rc 0 = an active netavark network, OR the state cannot be read (a runtime may be
+# present: never flush); rc 1 = no state directory, or an empty one.
+# NFTBAN_NETAVARK_STATE_DIR overrides the path for hermetic tests only.
+_nftban_podman_netavark_active() {
+    local d="${NFTBAN_NETAVARK_STATE_DIR:-/run/containers/networks/firewall/networks}" e
+    [[ -e "$d" ]] || return 1
+    [[ -d "$d" && -r "$d" && -x "$d" ]] || return 0
+    for e in "$d"/* "$d"/.[!.]*; do
+        [[ -e "$e" || -L "$e" ]] && return 0
+    done
+    return 1
+}
+
 # _nftban_container_runtime_active — print the first active container runtime (docker,
 # containerd, podman), rc 1 when none. Their NAT/filter chains live in the same kernel tables.
+# v1.241: rootful Podman is detected by netavark state, not by a unit (it has no daemon).
 _nftban_container_runtime_active() {
     local r
     for r in docker containerd podman; do
@@ -1637,42 +1655,89 @@ _nftban_container_runtime_active() {
             return 0
         fi
     done
+    if _nftban_podman_netavark_active; then
+        echo "podman"
+        return 0
+    fi
     return 1
 }
 
-# nftban_table_docker_managed <family> <name> — rc 0 when the LIVE table content is Docker's
-# iptables-nft layout, rc 1 otherwise (v1.241 Y1-e,
-# BUG-HEALTH-CONFLICTS-FIX-EXIT-1-AFTER-SUCCESSFUL-FIX-DOCKER-TABLES-COUNT-AS-GHOST).
-# Docker-managed means ALL of:
-#   - at least one chain named DOCKER or DOCKER-*;
-#   - every chain is DOCKER/DOCKER-* or an iptables built-in chain
-#     (PREROUTING INPUT FORWARD OUTPUT POSTROUTING);
-#   - no rule in INPUT (Docker never filters host input; an INPUT rule is another authority);
-#   - no set or map (iptables-nft never creates one).
-# A table that cannot be read is NOT attributed (rc 1): unknown is never "Docker-managed".
+# _nftban_detect_external_load — v1.241 C2: load the installer's external-firewall classification
+# (extfw.Detect, the ONE classifier: `nftban-installer --detect-external --json`, read-only) into
+# _NFTBAN_DETECT_JSON once per process. rc 1 when it cannot be obtained: the binary is missing,
+# it fails, or its output is not the expected document. Callers then report UNKNOWN; nothing
+# is ever classified here.
+_nftban_detect_external_load() {
+    [[ -n "${_NFTBAN_DETECT_JSON:-}" ]] && return 0
+    local bin="${NFTBAN_INSTALLER_BIN:-/usr/lib/nftban/bin/nftban-installer}" out
+    _NFTBAN_DETECT_ERR=""
+    if [[ ! -x "$bin" ]]; then _NFTBAN_DETECT_ERR="$bin not found"; return 1; fi
+    if ! out="$("$bin" --detect-external --json 2>/dev/null)"; then
+        _NFTBAN_DETECT_ERR="$bin --detect-external failed"; return 1
+    fi
+    if ! jq -e '.verdict | strings' >/dev/null 2>&1 <<<"$out"; then
+        _NFTBAN_DETECT_ERR="$bin --detect-external: unexpected output"; return 1
+    fi
+    _NFTBAN_DETECT_JSON="$out"
+}
+
+# nftban_table_docker_managed <family> <name> — whether a live table is a container runtime's own
+# (Docker, Podman, containerd), as classified by extfw.Detect (v1.241 C2: a thin reader; until
+# v1.241 this was a second, shell content parser). rc 0 = runtime-managed; rc 1 = not (foreign,
+# empty, or not a runtime-candidate table); rc 2 = UNKNOWN (the classification is unavailable or
+# the table could not be read): unknown is never "Docker-managed".
 # Read-only. Attribution is for REPORTING (the health verdict) only; it never authorizes or
 # prevents a delete: removal stays gated by nftban_table_content_class alone.
 nftban_table_docker_managed() {
-    local family="$1" name="$2" out line chain="" docker=0 input_rules=0
+    local family="$1" name="$2" class
+    _nftban_detect_external_load || return 2
+    class="$(jq -r --arg t "$family $name" '[.result.tables[]? | select(.table == $t) | .class][0] // ""' \
+        <<<"$_NFTBAN_DETECT_JSON" 2>/dev/null)" || return 2
+    case "$class" in
+        runtime:*) return 0 ;;
+        unknown)   return 2 ;;
+    esac
+    return 1
+}
+
+# nftban_table_netavark_associated <family> <name> — rc 0 when the LIVE table is rootful Podman's
+# netavark nftables table, rc 1 otherwise (v1.241 F3, the Y1-e pattern; owner GO QP3 2026-12-14).
+# Recognition is by CONTENT only (no runtime-active check). Associated means ALL of:
+#   - the table is `inet netavark` and can be read (non-empty);
+#   - at least one chain named NETAVARK-*;
+#   - every chain is NETAVARK-*, nv_* or a built-in (INPUT FORWARD PREROUTING OUTPUT POSTROUTING);
+#   - no base chain with policy drop;
+#   - no set, map or flowtable;
+#   - every INPUT rule is netavark's DNS accept: `<ip|ip6> saddr <subnet> meta l4proto { tcp, udp }
+#     th dport 53 accept`. Any other INPUT rule is another authority and is NOT attributed.
+# A table that cannot be read is NOT attributed (rc 1). The legacy iptables backend
+# (NETAVARK_* chains inside ip filter / ip nat) is out of scope until lab verification.
+# Read-only. Attribution is for REPORTING (the health verdict) only; it never authorizes or
+# prevents a delete: removal stays gated by nftban_table_content_class alone.
+nftban_table_netavark_associated() {
+    local family="$1" name="$2" out line chain="" netavark=0
+    [[ "$family" == inet && "$name" == netavark ]] || return 1
     out="$(nft list table "$family" "$name" 2>/dev/null)" || return 1
     nftban_has_non_whitespace "$out" || return 1
+    local dns_re='^ip6? saddr [0-9A-Fa-f:./]+ meta l4proto \{ tcp, udp \} th dport 53 accept$'
     while IFS= read -r line; do
         line="${line#"${line%%[![:space:]]*}"}"
         case "$line" in
             "chain "*)
                 chain="${line#chain }"; chain="${chain%% *}"
                 case "$chain" in
-                    DOCKER|DOCKER-*) docker=1 ;;
-                    PREROUTING|INPUT|FORWARD|OUTPUT|POSTROUTING) ;;
+                    NETAVARK-*) netavark=1 ;;
+                    nv_*|PREROUTING|INPUT|FORWARD|OUTPUT|POSTROUTING) ;;
                     *) return 1 ;;
                 esac
                 ;;
-            "set "*|"map "*) return 1 ;;
+            "set "*|"map "*|"flowtable "*) return 1 ;;
+            "type "*"policy drop"*) return 1 ;;
             ""|"table "*|"type "*|"policy "*|"}"*|"#"*) ;;
-            *) if [[ "$chain" == INPUT ]]; then input_rules=$((input_rules + 1)); fi ;;
+            *) if [[ "$chain" == INPUT && ! "$line" =~ $dns_re ]]; then return 1; fi ;;
         esac
     done <<<"$out"
-    [[ $docker -eq 1 && $input_rules -eq 0 ]]
+    [[ $netavark -eq 1 ]]
 }
 
 # shellcheck disable=SC2120  # Function accepts optional --uninstall flag
@@ -1707,8 +1772,14 @@ nftban_remove_iptables() {
         echo "    'systemctl stop iptables' flushes ALL tables, including Docker NAT."
         echo "    The rules the service loaded stay in the kernel until you finish with ONE of:"
         echo "      - reboot"
-        echo "      - systemctl stop ${_active:-iptables}; systemctl restart ${_runtime}"
-        echo "        (the restart makes ${_runtime} recreate its NAT rules)"
+        if [[ "$_runtime" == podman ]]; then
+            # Rootful Podman has no daemon to restart: netavark re-creates its rules on reload.
+            echo "      - systemctl stop ${_active:-iptables}; podman network reload --all"
+            echo "        (the reload makes netavark recreate its firewall rules)"
+        else
+            echo "      - systemctl stop ${_active:-iptables}; systemctl restart ${_runtime}"
+            echo "        (the restart makes ${_runtime} recreate its NAT rules)"
+        fi
     else
         while IFS= read -r _u; do
             systemctl stop "$_u" 2>/dev/null || true
@@ -2155,8 +2226,8 @@ export -f nftban_remove_fail2ban
 export -f nftban_remove_ufw
 export -f nftban_remove_firewalld
 export -f nftban_remove_iptables
-export -f _nftban_iptables_units _nftban_iptables_services_active _nftban_container_runtime_active
-export -f nftban_table_docker_managed
+export -f _nftban_iptables_units _nftban_iptables_services_active _nftban_container_runtime_active _nftban_podman_netavark_active
+export -f nftban_table_docker_managed nftban_table_netavark_associated _nftban_detect_external_load
 export -f _nftban_conflict_units _nftban_conflict_paths _nftban_conflicts_backup
 export -f nftban_remove_csf
 export -f nftban_remove_conflicts

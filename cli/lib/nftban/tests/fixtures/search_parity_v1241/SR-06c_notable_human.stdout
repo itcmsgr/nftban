@@ -1,0 +1,18 @@
+
+
+═══════════════════════════════════════════════════════════════
+  IP Search Results: 192.0.2.30
+═══════════════════════════════════════════════════════════════
+
+? Current ban status: unavailable — could not read kernel set ip nftban whitelist_ipv4: Error: No such file or directory
+  No ban verdict is given: the kernel sets were not read.
+  The sections below (feeds, cache) are not the ban status.
+
+
+BotGuard decision-cache — CACHE ONLY — not currently enforced (not durable nft/kernel state; it never changes the kernel-set status above):
+───────────────────────────────────────────────────────────────
+  BotGuard temporary cache: unavailable
+  (cache failure does NOT imply this IP is safe or not banned;
+   durable nft/kernel state is the source of truth)
+
+═══════════════════════════════════════════════════════════════

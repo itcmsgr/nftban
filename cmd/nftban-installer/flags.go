@@ -34,6 +34,7 @@ import (
 type config struct {
 	// v1.228.0 Item 2 — read-only post-install verification (terminal mode).
 	verifyInstallState bool
+	detectExternal     bool
 	expectedVersion    string
 	notBefore          string
 
@@ -126,6 +127,7 @@ func parseFlags() *config {
 	// v1.228.0 Item 2: read-only post-install verification. Terminal mode —
 	// runs before logging, lock acquisition and every mutation path.
 	flag.BoolVar(&cfg.verifyInstallState, "verify-install-state", false, "Read-only: verify the persisted install_state belongs to the CURRENT package transaction. Requires --expected-version and --not-before. Acquires no lock, writes nothing.")
+	flag.BoolVar(&cfg.detectExternal, "detect-external", false, "Read-only: print the external-firewall classification (the installer's own) as JSON for `nftban enable` and `nftban health`. Acquires no lock, writes nothing.")
 	flag.StringVar(&cfg.expectedVersion, "expected-version", "", "Version the package manager just installed (with --verify-install-state)")
 	flag.StringVar(&cfg.notBefore, "not-before", "", "RFC3339Nano UTC timestamp captured immediately before invoking the installer (with --verify-install-state)")
 	flag.BoolVar(&cfg.revalidate, "revalidate", false, "Recompute install_state from LIVE post-install assertions only (no install, no daemon restart). Transitions a stale DEGRADED → COMMITTED only when every live assertion passes (version match, validate clean, 0 failed nftban units, ip/ip6 tables, daemon active); otherwise leaves DEGRADED with the current live reason. Does not mask real failures.")
@@ -202,6 +204,11 @@ func parseFlags() *config {
 	// dummy --mode would blur exactly that independence.
 	if cfg.verifyInstallState {
 		validateVerifyInvocation(cfg)
+		return cfg
+	}
+	// v1.241 C2: the same reachability exemption for the read-only classification mode.
+	if cfg.detectExternal {
+		validateDetectInvocation()
 		return cfg
 	}
 

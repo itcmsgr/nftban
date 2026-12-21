@@ -335,8 +335,9 @@ nftban_cmd_list() {
                 echo "📋 NFTBan List - WHITELISTED IPs"
                 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
                 echo ""
-                echo "These IPs are TRUSTED and will NEVER be blocked."
-                echo "They bypass all ban rules and rate limits."
+                echo "Exempt entries: the ban paths skip them. Host input: NFTBan accepts them"
+                echo "before any ban, rate limit or port rule. Forwarded traffic: exempt from bans"
+                echo "only; forward port/route rows still apply."
                 ;;
             all)
                 echo "📋 NFTBan List - ALL IPs"

@@ -64,6 +64,14 @@ type Conflict struct {
 // res.Observations for transparency but excluded from the Conflict
 // list because they do not classify external authority.
 func DetectConflicts(exec executor.Executor, log *logging.Logger) []Conflict {
+	c, _ := DetectConflictsAndCoexistence(exec, log)
+	return c
+}
+
+// DetectConflictsAndCoexistence is DetectConflicts plus extfw's Coexistence list (v1.241
+// C1/C2): the container runtimes whose own rules were attributed as compatible coexistence,
+// from the SAME Detect call (one classifier, one read).
+func DetectConflictsAndCoexistence(exec executor.Executor, log *logging.Logger) ([]Conflict, []string) {
 	res := extfw.Detect(exec, log)
 
 	// Build the set of Names that extfw classified as active.
@@ -114,7 +122,7 @@ func DetectConflicts(exec executor.Executor, log *logging.Logger) []Conflict {
 		}
 	}
 
-	return conflicts
+	return conflicts, res.Coexistence
 }
 
 // ConflictNames returns a deduplicated list of conflict names,

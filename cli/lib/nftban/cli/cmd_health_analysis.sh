@@ -50,13 +50,19 @@ declare -F nftban_has_non_whitespace >/dev/null 2>&1 || \
 #   _HC_HAS_CONFLICTS   true|false  a competing firewall service is active/enabled
 #   _HC_GHOST_FOUND     true|false  an unattributed foreign table exists
 #   _HC_GHOST_COUNT     n
-#   _HC_DOCKER_COUNT    n           foreign tables attributed to Docker (nftban_table_docker_managed)
-#   _HC_TABLES_READABLE true|false  false = the live table list could not be read (UNKNOWN)
+#   _HC_DOCKER_COUNT    n           foreign tables attributed to a container runtime (extfw.Detect,
+#                                   through nftban_table_docker_managed)
+#   _HC_NETAVARK_COUNT  n           foreign tables attributed to Podman/netavark (v1.241 F3,
+#                                   nftban_table_netavark_associated)
+#   _HC_TABLES_READABLE true|false  false = the live table list could not be read, or a table could
+#                                   not be classified (UNKNOWN)
 _nftban_health_conflicts_scan() {
+    _NFTBAN_DETECT_JSON=""   # v1.241 C2: classify the live state of THIS scan (--fix re-runs it)
     _HC_HAS_CONFLICTS=false
     _HC_GHOST_FOUND=false
     _HC_GHOST_COUNT=0
     _HC_DOCKER_COUNT=0
+    _HC_NETAVARK_COUNT=0
     _HC_TABLES_READABLE=true
 
     # Show DETECTED CONFLICTS (what's ACTUALLY active)
@@ -143,7 +149,7 @@ _nftban_health_conflicts_scan() {
     echo ""
 
     # v1.48.0: Ghost table detection (live nft state)
-    local ghost_found=false docker_count=0
+    local ghost_found=false docker_count=0 netavark_count=0
     if command -v nft &>/dev/null; then
         # `|| true` swallowed the read failure and left live_tables empty, and
         # an empty list walks straight into the "sole authority" branch below.
@@ -166,24 +172,53 @@ _nftban_health_conflicts_scan() {
             case "$tspec" in
                 "ip nftban"|"ip6 nftban"|"ip raw"|"ip6 raw") continue ;;
             esac
+            # v1.241 F3: rootful Podman's `inet netavark` table, recognised by content (the Y1-e
+            # pattern). Reported, never counted in the verdict, never touched here. A netavark-named
+            # table with any other INPUT rule, chain, set or map stays unattributed below.
+            # Checked before the extfw class, which names `inet netavark` runtime:podman by name.
+            if declare -F nftban_table_netavark_associated >/dev/null 2>&1 \
+                && nftban_table_netavark_associated "${tspec%% *}" "${tspec#* }"; then
+                printf "│  ● %-56s│\n" "$tspec"
+                printf "│    %-56s│\n" "Podman/Netavark-associated table (preserved)"
+                ((netavark_count++)) || true
+                continue
+            fi
             # v1.241 Y1-e: Docker's iptables-nft tables are Docker-managed, not an unresolved
             # ghost. They are reported, never counted in the verdict, and never touched here
             # (owner: Docker NAT rules are not an authority to remove).
-            if declare -F nftban_table_docker_managed >/dev/null 2>&1 \
-                && nftban_table_docker_managed "${tspec%% *}" "${tspec#* }"; then
-                printf "│  ● %-56s│\n" "$tspec: Docker-managed (preserved)"
+            # v1.241 C2: the class comes from extfw.Detect (the installer's classifier).
+            # `inet netavark` is attributed by content above only (F3), never by name here.
+            local _dm=1
+            if [[ "$tspec" != "inet netavark" ]] && declare -F nftban_table_docker_managed >/dev/null 2>&1; then
+                nftban_table_docker_managed "${tspec%% *}" "${tspec#* }" && _dm=0 || _dm=$?
+            fi
+            if [[ $_dm -eq 0 ]]; then
+                printf "│  ● %-56s│\n" "$tspec: container-runtime-managed (preserved)"
                 ((docker_count++)) || true
+                continue
+            fi
+            if [[ $_dm -eq 2 ]]; then
+                printf "│  ? %-56s│\n" "$tspec: UNKNOWN (not classified)"
+                [[ -n "${_NFTBAN_DETECT_ERR:-}" ]] && printf "│    %-56s│\n" "${_NFTBAN_DETECT_ERR:0:56}"
+                tables_readable=false
+                _HC_TABLES_READABLE=false
                 continue
             fi
             printf "│  ✗ %-56s│\n" "$tspec"
             ghost_found=true
             ((ghost_count++)) || true
         done <<< "$live_tables"
-        if [[ "$tables_readable" != "true" ]]; then
+        if [[ "$tables_readable" != "true" ]] && nftban_has_non_whitespace "$live_tables"; then
+            printf "│  %-58s│\n" "? A table could not be classified — verdict UNKNOWN"
+        elif [[ "$tables_readable" != "true" ]]; then
             printf "│  %-58s│\n" "? Cannot read live nft tables — ghost tables NOT checked"
             printf "│  %-58s│\n" "  (this is not evidence of sole authority)"
+        elif [[ "$ghost_found" == "false" && "$docker_count" -gt 0 && "$netavark_count" -gt 0 ]]; then
+            printf "│  ✓ %-56s│\n" "No ghost tables (Docker/Podman tables: not a conflict)"
         elif [[ "$ghost_found" == "false" && "$docker_count" -gt 0 ]]; then
-            printf "│  %-58s│\n" "✓ No ghost tables (Docker tables are not a conflict)"
+            printf "│  ✓ %-56s│\n" "No ghost tables (Docker tables are not a conflict)"
+        elif [[ "$ghost_found" == "false" && "$netavark_count" -gt 0 ]]; then
+            printf "│  ✓ %-56s│\n" "No ghost tables (Podman tables are not a conflict)"
         elif [[ "$ghost_found" == "false" ]]; then
             echo "│  ✓ No ghost tables — NFTBan has sole authority             │"
         fi
@@ -194,6 +229,7 @@ _nftban_health_conflicts_scan() {
     _HC_HAS_CONFLICTS="$has_conflicts"
     _HC_GHOST_FOUND="$ghost_found"
     _HC_DOCKER_COUNT="$docker_count"
+    _HC_NETAVARK_COUNT="$netavark_count"
     return 0
 }
 
@@ -217,7 +253,7 @@ _nftban_health_conflicts_verdict_box() {
             echo "  │  Conflicting firewalls may interfere with NFTBan.        │"
         fi
         if [[ "$_HC_GHOST_FOUND" == true ]]; then
-            echo "  │  Ghost nft tables found (left by disabled firewalls).    │"
+            echo "  │  Unattributed foreign nft tables found.                  │"
         fi
         echo "  │  Run: nftban health conflicts --fix                      │"
         echo "  └──────────────────────────────────────────────────────────┘"
@@ -225,7 +261,8 @@ _nftban_health_conflicts_verdict_box() {
         echo "  ┌──────────────────────────────────────────────────────────┐"
         echo "  │  CONFLICT CHECK INCOMPLETE                               │"
         echo "  │                                                          │"
-        echo "  │  Live nft tables could not be read: verdict UNKNOWN.     │"
+        echo "  │  Live nft tables could not be read or classified:        │"
+        echo "  │  verdict UNKNOWN.                                        │"
         echo "  └──────────────────────────────────────────────────────────┘"
     else
         echo "  ┌──────────────────────────────────────────────────────────┐"
@@ -234,6 +271,9 @@ _nftban_health_conflicts_verdict_box() {
         echo "  │  System is clean. NFTBan can operate without conflicts.  │"
         if [[ "$_HC_DOCKER_COUNT" -gt 0 ]]; then
             printf "  │  %-56s│\n" "Docker-managed tables: ${_HC_DOCKER_COUNT} (preserved, not a conflict)"
+        fi
+        if [[ "$_HC_NETAVARK_COUNT" -gt 0 ]]; then
+            printf "  │  %-56s│\n" "Podman/Netavark-associated tables: ${_HC_NETAVARK_COUNT} (preserved)"
         fi
         echo "  └──────────────────────────────────────────────────────────┘"
     fi
@@ -353,6 +393,9 @@ nftban_health_cmd_conflicts() {
     fi
     if [[ "$_HC_DOCKER_COUNT" -gt 0 ]]; then
         echo "  Docker-managed tables: ${_HC_DOCKER_COUNT} (Docker's own NAT/filter rules; preserved, not a conflict)"
+    fi
+    if [[ "$_HC_NETAVARK_COUNT" -gt 0 ]]; then
+        echo "  Podman/Netavark-associated tables: ${_HC_NETAVARK_COUNT} (netavark's own NAT/filter rules; preserved, not a conflict)"
     fi
     if [[ $fix_rc -eq 2 ]]; then
         echo "  Result: FIX FAILED (see the reason above); exit 2"
