@@ -11,6 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased] - v1.241
+
+### Upgrade notes
+
+- **`nftban update` on Debian and Ubuntu keeps a configuration file you edited.** Up to v1.240, `nftban update` installed the DEB with `--force-confnew`. When an upgrade changed a shipped configuration file (a DEB conffile under `/etc/nftban`) that you had edited, the new shipped file replaced yours. Your version survived only as `.dpkg-old`, which the installer moved to `/var/lib/nftban/backups/displaced/<UTC>/` and never loaded again. From v1.241, `nftban update` uses `--force-confdef --force-confold`:
+  - a file you edited is kept;
+  - the new shipped version is left as `.dpkg-dist`, and the installer moves it to `/var/lib/nftban/state/rpmnew-archive/<UTC>/`, as it does with `.rpmnew` on EL;
+  - a file you did not edit is upgraded;
+  - the install never stops at a prompt.
+  
+  Measured on Debian 13 with the published v1.240.0 package and a test build that changes two conffiles. The v1.228.6 note that recommended `--force-confnew` no longer applies: `/etc/nftban/nftables.conf` stopped being a conffile in v1.229.12. A plain `apt` upgrade still asks about an edited file, and without a terminal it stops with the package unconfigured. To keep your file there, pass `-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold`.
+
+---
+
 ## [v1.240.0] - 2026-12-09 — Maintenance release: DDoS penalty ladder and ICMP limiter take effect, feeds catalogue and size limit, EL10 SELinux module loads, plain-words status
 
 v1.240.0 is a maintenance and bug-fix release. It contains the v1.239.3 installer fix (the same fix landed on main as #1636 and #1639). Upgrade from v1.239.2 or v1.239.3, or from v1.238.4. As of v1.240.0, the behaviour below applies. No configuration key is added. Timed bans stay timed and permanent bans stay permanent.

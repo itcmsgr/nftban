@@ -417,13 +417,14 @@ _fix_broken_dpkg() {
     fi
 
     if [[ "$needs_configure" -eq 1 ]]; then
-        _update_log INFO "Running dpkg --configure -a to fix broken state..."
-        if dpkg --configure -a 2>&1 | while read -r line; do echo "    $line"; done; then
+        _update_log INFO "Running dpkg --configure -a to fix broken state (edited config files are kept)..."
+        # v1.241: a pending configure can raise a conffile question; keep the edited file, never prompt.
+        if dpkg --force-confdef --force-confold --configure -a 2>&1 | while read -r line; do echo "    $line"; done; then
             _update_log OK "dpkg state repaired"
             return 0
         else
             _update_log ERROR "dpkg --configure -a failed"
-            _update_log INFO "Manual intervention may be needed: sudo dpkg --configure -a"
+            _update_log INFO "Manual intervention may be needed (as root): dpkg --force-confdef --force-confold --configure -a"
             return 1
         fi
     fi
