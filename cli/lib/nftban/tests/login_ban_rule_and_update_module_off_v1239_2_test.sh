@@ -77,8 +77,9 @@ grep -qF "Email alert threshold (legacy shell monitor 'nftban login run' only; n
   && grep -qF '  10 attempts in 300 seconds' <<<"$out" \
   && ok "A6 legacy keys labelled as the legacy shell monitor's email alert threshold" || no "A6 legacy label" "$(grep -A2 -m1 'Email alert' <<<"$out")"
 grep -q '^Failed Attempts:' <<<"$out" && no "A7 old unlabelled 'Failed Attempts' block still printed" || ok "A7 old unlabelled block gone"
-grep -qF 'Every mode reads the same sources (SSH from the systemd journal); the mode does not change what is detected or banned.' <<<"$out" \
-  && ok "A8 status says every mode reads the same sources" || no "A8 same-sources sentence missing"
+# v1.241 row 1127: the sentence moved to the input-sources block (LOGIN_MODE deprecated).
+grep -qF 'LOGIN_MODE is deprecated (v1.241): nftband reads the same sources for every value.' <<<"$out" \
+  && ok "A8 status says nftband reads the same sources for every LOGIN_MODE value" || no "A8 same-sources sentence missing"
 
 echo "--- C. email delivery: alert-mode and the old name mode ---"
 cli() { env -i PATH="$W/bin:/usr/bin:/bin" HOME="$W" NFTBAN_LIB_DIR="$ROOT/cli/lib/nftban" NFTBAN_CONFIG_DIR="$W/etc" \

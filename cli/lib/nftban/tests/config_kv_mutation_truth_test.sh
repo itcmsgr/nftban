@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 # meta:name="config-kv-mutation-truth"
 # meta:type="test"
-# meta:description="v1.230.0 PR-5c-A. Locks CONFIG-MUTATION-SILENT-DROP-WHEN-KEY-ABSENT. `sed -i \"s|^KEY=.*|KEY=v|\"` substitutes ONLY when the key already exists; against an absent key it changes nothing and still exits 0, so the caller reports success for a request that was never written. Asserts both branches of nftban_config_kv_set (replace-exactly-once / append-exactly-once), the exactly-one cardinality invariant that stops a naive append converting silent-drop into duplicate-key ambiguity, fail-closed refusal on ambiguous or malformed input, and post-write verification. Negative control reproduces the OLD sed idiom and proves it silently drops — so a regression to that idiom fails here. SCOPE of the PR-5c-A sections: REQUESTED == PERSISTED. They do NOT assert REQUESTED == EFFECTIVE; that is PR-5c-B (CONFIG-SHELL-CENTRAL-OVERRIDE-OVERWRITTEN-BY-LATE-BASE). The B3 section locks the OTHER disposition available to a mutation entry point: FAIL_CLOSED_SPLIT_AUTHORITY. watchdog and login are each served by TWO runtime planes (shell and Go) whose config chains disagree, so no write can be proven to reach every owner; the mutation must be refused BEFORE any state change, leave the target byte-identical (asserted on sha256, never on rc alone), name both conflicting authorities, and exit non-zero. Negative controls re-run the SAME command functions with the guard call removed by declared inversion and prove the pre-B3 behaviour: rc=0 plus a real mutation. It does NOT choose a plane, synchronise owners or redirect writes — CONFIG-WATCHDOG-DUAL-RUNTIME-AUTHORITY-SPLIT stays BLOCKED_BY = OWNER_DECISION."
+# meta:description="v1.230.0 PR-5c-A. Locks CONFIG-MUTATION-SILENT-DROP-WHEN-KEY-ABSENT. `sed -i \"s|^KEY=.*|KEY=v|\"` substitutes ONLY when the key already exists; against an absent key it changes nothing and still exits 0, so the caller reports success for a request that was never written. Asserts both branches of nftban_config_kv_set (replace-exactly-once / append-exactly-once), the exactly-one cardinality invariant that stops a naive append converting silent-drop into duplicate-key ambiguity, fail-closed refusal on ambiguous or malformed input, and post-write verification. Negative control reproduces the OLD sed idiom and proves it silently drops — so a regression to that idiom fails here. SCOPE of the PR-5c-A sections: REQUESTED == PERSISTED. They do NOT assert REQUESTED == EFFECTIVE; that is PR-5c-B (CONFIG-SHELL-CENTRAL-OVERRIDE-OVERWRITTEN-BY-LATE-BASE). The B3 section locks the OTHER disposition available to a mutation entry point: FAIL_CLOSED_SPLIT_AUTHORITY. watchdog and login are each served by TWO runtime planes (shell and Go) whose config chains disagree, so no write can be proven to reach every owner; the mutation must be refused BEFORE any state change, leave the target byte-identical (asserted on sha256, never on rc alone), name both conflicting authorities, and exit non-zero. Negative controls re-run the SAME command functions with the guard call removed by declared inversion and prove the pre-B3 behaviour: rc=0 plus a real mutation. It does NOT choose a plane, synchronise owners or redirect writes — CONFIG-WATCHDOG-DUAL-RUNTIME-AUTHORITY-SPLIT (owner 2026-12-20: both watchdogs kept). v1.241 B3-03b/c: the watchdog refusal text matches the measured runtime (the shell host watchdog reads conf.d/watchdog.conf and would observe the key, 1 of 2 owners; nftband's self-watchdog uses NFTBAN_DYNAMIC_WATCHDOG_ENABLED) and names each key in conf.d/watchdog.conf.local with the timer / nftband restart."
 # meta:ta.id="config_kv_mutation_truth_test"
 # meta:ta.owner="core"
 # meta:ta.module="config-mutation-safety"
@@ -140,11 +140,13 @@ echo "=== B3 (v1.230.0): SPLIT RUNTIME AUTHORITY must fail closed BEFORE mutatio
 # CONFIG-WATCHDOG-DUAL-RUNTIME-AUTHORITY-SPLIT (BLOCKED_BY = OWNER_DECISION).
 # Two subjects are served by TWO runtime planes whose config chains disagree:
 #   watchdog  conf.d/watchdog.conf / NFTBAN_WATCHDOG_ENABLED
-#             shell owner  core/nftban_watchdog.sh:81,:590 consumes the key but loads only
-#                          conf.d/watchdog/main.conf[.local]  (:71-77) — never the subject
+#             shell owner  core/nftban_watchdog.sh:81,:590 consumes the key; the CLI entry
+#                          (cli/sbin/nftban:116-144) has already loaded conf.d/watchdog.conf,
+#                          its .local and nftban.conf.local — it DOES observe the write
+#                          (v1.241 correction, measured on the published v1.240.0 package)
 #             go owner     internal/watchdog/config_loader.go:36-62 reads the subject but
 #                          consumes NFTBAN_DYNAMIC_WATCHDOG_ENABLED (:106) — never the key
-#             => 0 of 2 owners observe the write: STRUCTURAL split
+#             => 1 of 2 owners observe the write: STRUCTURAL split (refusal unchanged)
 #   login     conf.d/login/main.conf.local / LOGIN_ENABLED
 #             shell owner  core/nftban_login.sh:113-121,:433,:504 — nftban.conf.local is
 #                          applied BEFORE the module base (:68) and never re-applied
@@ -183,6 +185,21 @@ if [[ -r "$GUARD" ]]; then
     && grep -q 'NFTBAN_DYNAMIC_WATCHDOG_ENABLED' <<<"$_b3_d"; } \
       && ok "B3-03 watchdog diagnostic NAMES both conflicting runtime authorities" \
       || bad "B3-03 watchdog diagnostic does not name both authorities"
+  # v1.241 (owner 2026-12-20): the text matches the measured runtime and gives the real switches.
+  { grep -qF 'reads conf.d/watchdog.conf, then watchdog.conf.local, then nftban.conf.local' <<<"$_b3_d" \
+    && grep -qF '=> it WOULD observe this key.' <<<"$_b3_d" \
+    && grep -qF '1 of 2 runtime owners would observe' <<<"$_b3_d" \
+    && ! grep -qF 'loads only conf.d/watchdog/main.conf' <<<"$_b3_d" \
+    && ! grep -qF '0 of 2 runtime owners' <<<"$_b3_d"; } \
+      && ok "B3-03b watchdog diagnostic: the host watchdog reads conf.d/watchdog.conf (1 of 2), no false 'loads only main.conf'" \
+      || bad "B3-03b watchdog diagnostic still states the pre-v1.241 premise" "$(grep -m2 -E 'loads only|of 2' <<<"$_b3_d")"
+  { grep -qF "$_b3_empty/conf.d/watchdog.conf.local" <<<"$_b3_d" \
+    && grep -qF 'NFTBAN_WATCHDOG_ENABLED="true" or "false"' <<<"$_b3_d" \
+    && grep -qF 'systemctl enable --now nftban-watchdog.timer' <<<"$_b3_d" \
+    && grep -qF 'NFTBAN_DYNAMIC_WATCHDOG_ENABLED="true" or "false"' <<<"$_b3_d" \
+    && grep -qF 'systemctl restart nftband' <<<"$_b3_d"; } \
+      && ok "B3-03c watchdog diagnostic gives the real way: each key in watchdog.conf.local + timer / nftband restart" \
+      || bad "B3-03c watchdog diagnostic lacks the operator's real switches"
 
   # login is STATE-dependent: no central declaration -> no split -> the guard must NOT refuse.
   # (A guard that refuses unconditionally would pass a refusal test while breaking the command.)

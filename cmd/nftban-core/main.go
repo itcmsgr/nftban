@@ -336,7 +336,7 @@ func printUsage() {
 	fmt.Println("  nftban-core geoip [update|status|lookup] Manage GeoIP database and lookups")
 	fmt.Println("  nftban-core suricata [status|filters|enable|disable] Manage Suricata IDS integration (v1.0)")
 	fmt.Println("  nftban-core analytics [summary|countries|top|ip] Show ban analytics (use --json for GUI)")
-	fmt.Println("  nftban-core metrics export       Export Prometheus metrics (high-performance Go exporter)")
+	fmt.Println("  nftban-core metrics export -o <file> Write a one-off Prometheus text file (never nftban.prom: the unified exporter publishes that)")
 	fmt.Println("  nftban-core emulate <IP> [proto] [port] [dir] Emulate packet evaluation (fast IP/CIDR matching)")
 	fmt.Println("  nftban-core profile-sync         Run sync operations with profiling enabled (pprof on :6060)")
 	fmt.Println("  nftban-core version              Show version information")

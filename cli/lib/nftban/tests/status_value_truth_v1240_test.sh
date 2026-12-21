@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-06"
-# meta:description="Owner read-only CLI review on a production host (2026-12-06, findings F2-F6). Sources the REAL cmd_status.sh (with core/nftban_stats.sh, as the dispatcher loads it) and the REAL health renderer in a sandbox: stubbed nft JSON (reserved documentation addresses), set counts, bans.log, config and cache dir. F2: status --json enforcement_events_24h and the text Bans (24h) count only records of the last 24 hours (date AND time), not the whole bans.log (an epoch used to be compared with a date string), and nothing is written to the stats cache. F3: --json feed_ips is the number of addresses in the feed sets (prefixes and ranges expanded), not a hard-coded 0, and the text row says entries and addresses. F4: the headline says set entries, and campaign_prefix_ipv4 (own drop rule) is part of the total. F5: --json login_monitor.enabled and the text row agree, read the way nftband reads LOGIN_ENABLED (absent = enabled; last file wins). F6: health shows no ban counter next to alert mode; in ban mode the cumulative counter is labelled lifetime. FAILS on the plain-status head before this change, PASSES after. No traffic, no firewall change."
+# meta:description="Owner read-only CLI review on a production host (2026-12-06, findings F2-F6). Sources the REAL cmd_status.sh (with core/nftban_stats.sh, as the dispatcher loads it) and the REAL health renderer in a sandbox: stubbed nft JSON (reserved documentation addresses), set counts, bans.log, config and cache dir. F2: status --json enforcement_events_24h and the text Bans (24h) count only records of the last 24 hours (date AND time), not the whole bans.log (an epoch used to be compared with a date string), and nothing is written to the stats cache. F3: --json feed_ips is the number of addresses in the feed sets (prefixes and ranges expanded), not a hard-coded 0, and the text row says entries and addresses. F4: the headline says set entries, and campaign_prefix_ipv4 (own drop rule) is part of the total. F5: --json login_monitor.enabled is read the way nftband reads LOGIN_ENABLED (absent = enabled; last file wins), and the text row word is the --json login_monitor.verdict (v1.241 U16, one reader). F6: health shows no ban counter next to alert mode; in ban mode the cumulative counter is labelled lifetime. FAILS on the plain-status head before this change, PASSES after. No traffic, no firewall change."
 # meta:input="cli/lib/nftban/cli/cmd_status.sh, cli/lib/nftban/core/nftban_stats.sh, cli/lib/nftban/core/nftban_health_checks_modules.sh (repo, read-only); temp dirs"
 # meta:output="Pass/fail assertions; exit 0 on all-pass, 1 on any failure, 2 NOT_EXECUTED"
 # meta:depends="bash,mktemp,grep,jq,date,timeout"
@@ -126,13 +126,16 @@ echo "=== F5: LoginMon enabled — text and --json agree, nftband's rule ==="
 lj=$(jq -r '.protection.login_monitor.enabled' <<<"$DOC" 2>/dev/null)
 PR=$(run "_status_section_protection 1")
 [[ "$lj" == "true" ]] && ok "F5 absent LOGIN_ENABLED -> json enabled=true" || no "F5 json login_monitor.enabled (key absent)" "got '$lj'"
-has "$PR" "Login Monitor....... ACTIVE" && ok "F5 absent LOGIN_ENABLED -> text ACTIVE" || no "F5 text row (key absent)" "$(grep 'Login Monitor' <<<"$PR")"
+# v1.241 U16: the text row word is the status --json verdict (same reader), not a second Bash rule.
+lv=$(jq -r '.protection.login_monitor.verdict' <<<"$DOC" 2>/dev/null)
+[[ -n "$lv" && "$lv" != null ]] && has "$PR" "Login Monitor....... $lv — " && ok "F5 text row word = json verdict ($lv)" || no "F5 text row (key absent)" "json verdict '$lv', $(grep 'Login Monitor' <<<"$PR")"
 printf 'LOGIN_ENABLED="true"\n' > "$SB/etc/conf.d/login/main.conf.local"
 printf 'LOGIN_ENABLED="false"\n' > "$SB/etc/nftban.conf.local"     # central file is read last: wins
-lj=$(run "output_json" | jq -r '.protection.login_monitor.enabled' 2>/dev/null)
+DOC2=$(run "output_json"); lj=$(jq -r '.protection.login_monitor.enabled' <<<"$DOC2" 2>/dev/null)
+lv=$(jq -r '.protection.login_monitor.verdict' <<<"$DOC2" 2>/dev/null)
 PR=$(run "_status_section_protection 1")
 [[ "$lj" == "false" ]] && ok "F5 central LOGIN_ENABLED=false wins -> json false" || no "F5 json (central false)" "got '$lj'"
-has "$PR" "Login Monitor....... DISABLED" && ok "F5 central false -> text DISABLED" || no "F5 text (central false)" "$(grep 'Login Monitor' <<<"$PR")"
+[[ -n "$lv" && "$lv" != null && "$lv" != ACTIVE ]] && has "$PR" "Login Monitor....... $lv — " && ok "F5 central false -> text row word = json verdict ($lv), never ACTIVE" || no "F5 text (central false)" "json verdict '$lv', $(grep 'Login Monitor' <<<"$PR")"
 rm -f "$SB/etc/nftban.conf.local" "$SB/etc/conf.d/login/main.conf.local"
 
 echo "=== F6: health BotScan block — no ban counter next to alert mode ==="

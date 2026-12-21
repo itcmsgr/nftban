@@ -9,7 +9,7 @@
     "portscan_suricata": "PORTSCAN_MODE in [suricata, hybrid] OR (PORTSCAN_MODE=auto AND suricata_detected)",
     "ddos_classic": "DDOS_MODE in [classic, hybrid] OR (DDOS_MODE=auto AND !suricata_detected)",
     "ddos_suricata": "DDOS_MODE in [suricata, hybrid] OR (DDOS_MODE=auto AND suricata_detected)",
-    "login_classic": "LOGIN_MODE in [classic, hybrid] OR (LOGIN_MODE=auto AND !suricata_detected)",
+    "login_classic": "LOGIN_MODE in [classic, hybrid] OR LOGIN_MODE=auto (auto + suricata_detected = hybrid, as nftband and the legacy 'nftban login run' resolve it; LOGIN_MODE deprecated v1.241)",
     "login_suricata": "LOGIN_MODE in [suricata, hybrid] OR (LOGIN_MODE=auto AND suricata_detected)",
     "panel_detected": "Panel auto-detected or explicitly configured"
   },

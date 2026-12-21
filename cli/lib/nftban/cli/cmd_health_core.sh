@@ -464,7 +464,7 @@ nftban_health_cmd_fix() {
             # If whitelist is not synced FIRST, the admin gets locked out.
             #
             # CORRECT ORDER:
-            # 1. Remove conflicting firewalls (v1.18.7)
+            # 1. Conflicting firewalls: disable firewalld/fail2ban; report UFW and CSF with the takeover command; no package removal (v1.241 row 1248)
             # 2. Fix directories (needed for whitelist sync)
             # 3. Fix permissions (needed for nftables access)
             # 4. Fix whitelist (MUST be BEFORE nftables creates DROP chains)
@@ -473,22 +473,56 @@ nftban_health_cmd_fix() {
             # 7. Fix everything else
             # =================================================================
 
-            # v1.48.0: Remove ALL conflicting firewalls automatically
-            echo "[1/9] Removing conflicting firewalls..."
+            # v1.48.0: conflicting firewalls. v1.241 row 1248: UFW is reported, never removed.
+            echo "[1/9] Conflicting firewalls (no package is removed)..."
             if command -v apt-get &>/dev/null; then
-                # Debian/Ubuntu
-                apt-get remove -y ufw 2>/dev/null && echo "  ✓ Removed UFW" || true
+                # Debian/Ubuntu. v1.241 row 1248 (owner 2026-12-20): health fix never removes
+                # UFW or any other package (it ran `apt-get remove -y ufw`). It reports the
+                # conflict and names the explicit takeover, which backs up and asks first.
+                if command -v ufw &>/dev/null; then
+                    if systemctl is-active --quiet ufw 2>/dev/null; then
+                        echo "  ⚠ UFW is active: its rules are applied in addition to NFTBan's (a packet dropped by either is dropped)"
+                        echo "    Not changed here. To hand the firewall over to NFTBan (backup first, asks before changes):"
+                        echo "    nftban health conflicts --fix"
+                    else
+                        echo "  ✓ UFW is installed but not active: no conflict (left as is)"
+                    fi
+                fi
             elif command -v dnf &>/dev/null; then
                 # RHEL/Fedora
                 systemctl disable --now firewalld 2>/dev/null && echo "  ✓ Disabled firewalld" || true
             fi
             systemctl disable --now fail2ban 2>/dev/null && echo "  ✓ Disabled fail2ban" || true
-            # v1.48.0: CSF removal was missing — caused ghost tables on DirectAdmin/cPanel
+            # v1.241 row 1248 (owner 2026-12-20): CSF/LFD is NOT disabled here any more. The old
+            # `csf -x` + systemctl stop/disable wrote no restore record, and on DirectAdmin
+            # custombuild can re-arm CSF. The existing reversible path is `nftban firewall takeover`
+            # (installer switchop: DirectAdmin `build set csf no`, csf -> csf.disabled, restore
+            # record). Report the state (no vendor binary is run) and print that command.
             if command -v csf &>/dev/null || [[ -f /etc/csf/csf.conf ]]; then
-                csf -x 2>/dev/null || true
-                systemctl stop lfd csf 2>/dev/null || true
-                systemctl disable lfd csf 2>/dev/null || true
-                echo "  ✓ Disabled CSF/LFD"
+                if ! declare -F _nftban_csf_activity >/dev/null 2>&1 || ! declare -F nftban_detect_panel >/dev/null 2>&1; then
+                    # shellcheck source=/dev/null
+                    source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_firewall_conflicts.sh" 2>/dev/null || true
+                fi
+                local _csf_state="cannot-verify" _csf_panel="none"
+                declare -F _nftban_csf_activity >/dev/null 2>&1 && _csf_state="$(_nftban_csf_activity)"
+                declare -F nftban_detect_panel >/dev/null 2>&1 && _csf_panel="$(nftban_detect_panel 2>/dev/null)"
+                case "$_csf_state" in
+                    not-active) echo "  ✓ CSF is installed but not active: no conflict (left as is)" ;;
+                    *)
+                        if [[ "$_csf_state" == active ]]; then
+                            echo "  ⚠ CSF is active (csf/lfd): its rules are applied in addition to NFTBan's"
+                        else
+                            echo "  ? CSF is installed; its state cannot be verified (systemd did not answer)"
+                        fi
+                        echo "    Not changed here. Reversible handover (CSF binary renamed, config kept, restore record;"
+                        echo "    undo: nftban firewall restore csf):"
+                        if [[ -n "$_csf_panel" && "$_csf_panel" != none ]]; then
+                            echo "    nftban firewall takeover --panel-auto-takeover   (control panel: $_csf_panel)"
+                        else
+                            echo "    nftban firewall takeover"
+                        fi
+                        ;;
+                esac
             fi
 
             echo ""
@@ -577,13 +611,23 @@ nftban_health_cmd_fix() {
             # v1.18.7: Auto-detect and enable services/panels
             echo ""
             echo "[8/9] Auto-detecting services and panels..."
+            # v1.241 row 1248(d): `nftban panel detect` is not a panel verb (cmd_panel.sh takes
+            # <panel> <action>): it printed the banner and "Unknown panel: detect", and that text
+            # became the "panel" passed to `nftban panel <text> enable`, which always failed. The
+            # panel comes from the conflicts module's detector (as in step 1). Nothing is enabled
+            # here that was not enabled before; the panel integration command is printed.
+            local detected_panel="none"
+            if ! declare -F nftban_detect_panel >/dev/null 2>&1; then
+                # shellcheck source=/dev/null
+                source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_firewall_conflicts.sh" 2>/dev/null || true
+            fi
+            declare -F nftban_detect_panel >/dev/null 2>&1 && detected_panel="$(nftban_detect_panel 2>/dev/null)"
+            if [[ -n "$detected_panel" && "$detected_panel" != "none" ]]; then
+                echo "  Detected panel: $detected_panel (integration: nftban panel $detected_panel status)"
+            else
+                echo "  Detected panel: none"
+            fi
             if command -v nftban &>/dev/null; then
-                local detected_panel
-                detected_panel=$(nftban panel detect 2>/dev/null || echo "none")
-                if [[ "$detected_panel" != "none" && -n "$detected_panel" ]]; then
-                    echo "  Detected panel: $detected_panel"
-                    nftban panel "$detected_panel" enable 2>/dev/null || true
-                fi
                 nftban login enable 2>/dev/null && echo "  ✓ Login monitor enabled" || true
             fi
 

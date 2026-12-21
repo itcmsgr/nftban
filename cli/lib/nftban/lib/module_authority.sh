@@ -219,8 +219,10 @@ nftban_botscan_action_mode_resolve() {
 
 # nftban_login_mode_resolve -> "<mode>\t<raw value>\t<source file>\t<valid|invalid|unset|unreadable>"
 # v1.239.1 §3d(d) (BUG-LOGIN-MODE-CLI-READERS-IGNORE-CENTRAL-OVERRIDE): THE shell reader of
-# LOGIN_MODE for `nftban modes`, `nftban login status` (core/nftban_login.sh) and the config schema
-# (core/nftban_config_schema.sh). It reads the files nftband's LoginMon reads, in the daemon's
+# LOGIN_MODE. v1.241 row 1127 (LOGIN_MODE deprecated): its consumers are the legacy
+# `nftban login run` (core/nftban_login.sh) and the config validate key scope
+# (core/nftban_config_schema.sh) only; `nftban modes` and `nftban login status` show nftband's
+# input sources (nftban_login_daemon_sources) and no mode. It reads the files nftband's LoginMon reads, in the daemon's
 # order (internal/loginmon/module.go loginmonConfigFiles; the last definition wins):
 #   conf.d/login/main.conf < scorer.conf < main.conf.local < scorer.conf.local < nftban.conf.local
 # (the BotScan / enable-switch rule main.conf < main.conf.local < nftban.conf.local, with the two
@@ -292,26 +294,45 @@ nftban_login_key_resolve() {
     printf '%s\n' "$val"
 }
 
-# nftban_login_daemon_mode -> the mode nftband's LoginMon is running (classic|suricata|hybrid),
-# read from the EXISTING `modules` IPC answer (loginmon extra.mode; no new IPC method; same call
-# as nftban_module_enable_state below). rc 1 and no output when nftband gives no such answer (not
-# running, no socket, no socat/jq, LoginMon absent, no recognised mode): callers print
-# "Unavailable", never a guess.
-# v1.239.2 (v1.239.1 RC O3, Rocky 9.9 / 10.3 Enforcing): `nftban modes` and `login status`
-# recomputed auto as root and showed hybrid while the confined daemon resolved classic. The
-# daemon's answer is the only authority for the active mode; the CLI shows the configured mode
-# (nftban_login_mode_resolve) beside it and does not resolve auto itself.
-nftban_login_daemon_mode() {
-    local sock="${NFTBAN_RUN_DIR:-/run/nftban}/nftband.sock" resp="" m=""
+# nftban_login_daemon_sources -> one "<source>\t<state>" line per LoginMon input source, sorted,
+# from the EXISTING `modules` IPC answer (loginmon extra.input_sources, internal/loginmon/module.go
+# recordInputState: journal, webauth, roundcube, ftpauth; state OK / WARN_NO_LOGS / NO_LOGS /
+# WATCHER_DEGRADED ...). No new IPC method; same call as nftban_module_enable_state below.
+# rc 0 and no output: LoginMon answered but has reported no source yet. rc 1 and no output:
+# nftband gave no LoginMon answer (not running, no socket, no socat/jq, LoginMon absent); callers
+# print UNKNOWN, never a guess and never a CLI recomputation.
+# v1.241 row 1127 (owner 2026-12-20): LOGIN_MODE is deprecated. nftband runs the same journal
+# watcher and file watchers for every value (module.go Start), so `nftban login status` and
+# `nftban modes` show these sources instead of the mode label. The configured LOGIN_MODE
+# (nftban_login_mode_resolve) feeds only the legacy `nftban login run` and config validate.
+nftban_login_daemon_sources() {
+    local sock="${NFTBAN_RUN_DIR:-/run/nftban}/nftband.sock" resp="" out=""
     [[ -S "$sock" ]] || return 1
     command -v socat >/dev/null 2>&1 || return 1
     command -v jq >/dev/null 2>&1 || return 1
     resp=$(echo '{"method":"modules","params":{}}' | timeout 5 socat -t 5 - "UNIX-CONNECT:$sock" 2>/dev/null) || return 1
-    m=$(jq -r '[.data[]? | select(.name=="loginmon") | .extra.mode // empty][0] // empty' <<<"$resp" 2>/dev/null) || m=""
-    case "$m" in
-        classic|suricata|hybrid) printf '%s\n' "$m"; return 0 ;;
-    esac
-    return 1
+    out=$(jq -r '[.data[]? | select(.name=="loginmon")] | if length == 0 then "ABSENT" else
+        (.[0].extra.input_sources // {}) | to_entries | sort_by(.key) | .[] | "\(.key)\t\(.value)" end' \
+        <<<"$resp" 2>/dev/null) || return 1
+    [[ "$out" == ABSENT ]] && return 1
+    [[ -n "$out" ]] && printf '%s\n' "$out"
+    return 0
+}
+
+# nftban_login_daemon_sources_text -> the sources on one line ("journal OK, webauth NO_LOGS"),
+# "none reported yet" when LoginMon answered without sources, or "UNKNOWN (nftband did not
+# answer)". For the `nftban modes` Login row and `nftban login status`.
+nftban_login_daemon_sources_text() {
+    local lines="" s st txt=""
+    if ! lines="$(nftban_login_daemon_sources)"; then
+        printf '%s\n' "UNKNOWN (nftband did not answer)"
+        return 0
+    fi
+    while IFS=$'\t' read -r s st; do
+        [[ -n "$s" ]] || continue
+        txt+="${txt:+, }$s $st"
+    done <<<"$lines"
+    printf '%s\n' "${txt:-none reported yet}"
 }
 
 # nftban_module_enable_state <module> [--json] — v1.238 D1/D2 status, option A (owner 2026-11-23): what

@@ -66,7 +66,7 @@ status() {  # $1 = loginmon extra JSON
       NFTBAN_RUN_DIR="$W/run" NFTBAN_CACHE_DIR="$W/cache" NFTBAN_DATA_DIR="$W/data" \
       bash "$CLI" login status 2>&1
 }
-block() { sed -n '/^Mail Services/,/^Active Mode/p' <<<"$1"; }
+block() { sed -n '/^Mail Services/,/^LoginMon input sources/p' <<<"$1"; }
 has() { grep -qF -- "$1" <<<"$2"; }
 
 # R1 journal / R2 dedicated file / R7 stopped / R8 unknown

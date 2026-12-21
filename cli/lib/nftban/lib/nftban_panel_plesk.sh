@@ -167,7 +167,8 @@ EOF
         fi
         echo "CSF manages its own iptables/nftables rules that conflict with NFTBan."
         echo ""
-        echo "To disable: csf -x && systemctl disable csf lfd"
+        # v1.241 row 1248: reversible, panel-aware takeover only (restore record).
+        echo "To hand CSF over (reversible; undo: nftban firewall restore csf): nftban firewall takeover --panel-auto-takeover"
         echo ""
     fi
 
@@ -456,7 +457,7 @@ nftban_panel_plesk_status() {
     if [[ -f /etc/csf/csf.conf ]] || command -v csf &>/dev/null; then
         if systemctl is-active csf.service &>/dev/null || systemctl is-active lfd.service &>/dev/null; then
             echo "  Status: ⚠️  RUNNING (conflicts with NFTBan)"
-            echo "  Action: csf -x && systemctl disable csf lfd"
+            echo "  Action: nftban firewall takeover --panel-auto-takeover   (reversible)"
         else
             echo "  Status: ⚠️  INSTALLED but stopped"
             echo "  Tip:    Remove CSF if not needed: csf -u"
@@ -575,7 +576,7 @@ nftban_panel_plesk_report() {
     # Check CSF
     if [[ -f /etc/csf/csf.conf ]] || command -v csf &>/dev/null; then
         if systemctl is-active csf.service &>/dev/null || systemctl is-active lfd.service &>/dev/null; then
-            recommendations+=("Disable CSF: csf -x && systemctl disable csf lfd")
+            recommendations+=("Hand CSF over (reversible): nftban firewall takeover --panel-auto-takeover")
         fi
     fi
 

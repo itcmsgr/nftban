@@ -6,7 +6,7 @@
 # meta:type="lib"
 # meta:version="1.230.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
-# meta:description="v1.230.0 PR-5c-B3. Fail-closed preflight for configuration subjects whose feature name is served by MORE THAN ONE runtime plane (shell vs Go) with contradictory config chains. It REFUSES the mutation BEFORE any state change, leaves every file byte-identical, names the conflicting authorities, and returns non-zero. SCOPE: refusal only. It does NOT choose a plane, synchronise owners, redirect writes, or resolve the architecture — that stays with CONFIG-WATCHDOG-DUAL-RUNTIME-AUTHORITY-SPLIT (BLOCKED_BY = OWNER_DECISION)."
+# meta:description="v1.230.0 PR-5c-B3. Fail-closed preflight for configuration subjects whose feature name is served by MORE THAN ONE runtime plane (shell vs Go) with contradictory config chains. It REFUSES the mutation BEFORE any state change, leaves every file byte-identical, names the conflicting authorities, and returns non-zero. SCOPE: refusal only. It does NOT choose a plane, synchronise owners, redirect writes, or resolve the architecture — that stays with CONFIG-WATCHDOG-DUAL-RUNTIME-AUTHORITY-SPLIT (owner 2026-12-20: both watchdogs kept; v1.241 corrects the watchdog refusal text: the shell plane reads conf.d/watchdog.conf, the Go plane uses NFTBAN_DYNAMIC_WATCHDOG_ENABLED)."
 # meta:inventory.files=""
 # meta:inventory.binaries="grep"
 # meta:inventory.env_vars="NFTBAN_CONFIG_DIR"
@@ -40,25 +40,30 @@ _NFTBAN_CONFIG_SPLIT_AUTHORITY_LOADED=1
 # subject : ${NFTBAN_CONFIG_DIR}/conf.d/watchdog.conf   key NFTBAN_WATCHDOG_ENABLED
 # mutator : cli/lib/nftban/cli/cmd_watchdog.sh:591 (enable) and :635 (disable)
 #
-# owner A — SHELL, scheduled by install/systemd/nftban-watchdog.service
-#           (ExecStart=/usr/sbin/nftban watchdog run)
+# owner A — SHELL host watchdog, scheduled by install/systemd/nftban-watchdog.service
+#           (ExecStart=/usr/sbin/nftban watchdog run, every 120 s from the timer)
+#             reads     conf.d/watchdog.conf, then conf.d/watchdog.conf.local, then
+#                       nftban.conf.local: the CLI entry sources every conf.d/*.conf and
+#                       its .local, then the central override (cli/sbin/nftban:116-144)
 #             consumes  NFTBAN_WATCHDOG_ENABLED   core/nftban_watchdog.sh:81, :590
-#             loads     conf.d/watchdog/main.conf and .local ONLY
-#                                                  core/nftban_watchdog.sh:71-77
-#           -> the subject file is NOT on this owner's load path, so the write is
-#              NOT OBSERVED. (No shell site sources conf.d/watchdog.conf: the only
-#              other references are the meta/comment lines at
-#              core/nftban_watchdog.sh:24,54 and cmd_watchdog.sh:157.)
+#           -> the write IS OBSERVED.
+#           v1.241 correction: until v1.240 this block said the shell owner loaded only
+#           conf.d/watchdog/main.conf[.local] (core/nftban_watchdog.sh:71-77). That path
+#           does not exist on a packaged host; the entry has already loaded
+#           conf.d/watchdog.conf. Measured on the published v1.240.0 package:
+#           NFTBAN_WATCHDOG_ENABLED="false" in conf.d/watchdog.conf.local makes
+#           `nftban watchdog run` print "Watchdog is disabled."
 #
-# owner B — GO, inside nftband
+# owner B — GO self-watchdog inside nftband (watches nftband's own CPU and memory;
+#           internal/watchdog/collector_process.go, collector_runtime.go)
 #             reads     conf.d/watchdog.conf, .local, nftban.conf.local
 #                                                  internal/watchdog/config_loader.go:36-62
-#             consumes  NFTBAN_DYNAMIC_WATCHDOG_ENABLED
+#             consumes  NFTBAN_DYNAMIC_WATCHDOG_ENABLED (a different key)
 #                                                  internal/watchdog/config_loader.go:106
-#           -> reads the subject but never the requested key, so the write is
-#              NOT OBSERVED.
+#           -> reads the file but never the requested key, so the write is NOT OBSERVED.
 #
-# observed_by = {}   owners = {shell, go}   -> STRUCTURAL SPLIT, always refuse.
+# observed_by = {shell}   owners = {shell, go}   -> SPLIT, always refuse (unchanged).
+# Each plane has its own switch; the refusal names both.
 #
 # =============================================================================
 # REGISTERED SUBJECT 2 — login
@@ -128,24 +133,25 @@ _nftban_config_split_watchdog() {
     cat >&2 <<EOF
 nftban: REFUSING the watchdog configuration mutation — SPLIT RUNTIME AUTHORITY.
   subject      ${cfgdir}/conf.d/watchdog.conf   key NFTBAN_WATCHDOG_ENABLED
-  authority 1  SHELL  (nftban-watchdog.service -> nftban watchdog run)
+  There are two watchdogs, each with its own switch:
+  authority 1  SHELL host watchdog (nftban-watchdog.timer -> nftban watchdog run, every 120 s)
+               reads conf.d/watchdog.conf, then watchdog.conf.local, then nftban.conf.local
                consumes NFTBAN_WATCHDOG_ENABLED  core/nftban_watchdog.sh:81,:590
-               but loads only conf.d/watchdog/main.conf[.local]
-                                                 core/nftban_watchdog.sh:71-77
-               => it never reads the subject; the write would NOT be observed.
-  authority 2  GO     (watchdog inside nftband)
-               reads the subject                 internal/watchdog/config_loader.go:36-62
-               but consumes NFTBAN_DYNAMIC_WATCHDOG_ENABLED
+               => it WOULD observe this key.
+  authority 2  GO self-watchdog inside nftband (watches nftband's own CPU and memory)
+               reads the same files              internal/watchdog/config_loader.go:36-62
+               but consumes NFTBAN_DYNAMIC_WATCHDOG_ENABLED, not this key
                                                  internal/watchdog/config_loader.go:106
-               => it never reads the key; the write would NOT be observed.
-  verdict      0 of 2 runtime owners would observe the requested value.
+               => it would NOT observe this key.
+  verdict      1 of 2 runtime owners would observe the requested value, so nothing is changed.
   effect       NOTHING was changed — no file written, no unit enabled or disabled.
-  handle       CONFIG-WATCHDOG-DUAL-RUNTIME-AUTHORITY-SPLIT (BLOCKED_BY = OWNER_DECISION).
-               Until that authority is chosen, each plane must be controlled explicitly
-               and separately by the operator:
-                 shell plane  systemctl {enable|disable} --now nftban-watchdog.timer
-                 go plane     NFTBAN_DYNAMIC_WATCHDOG_ENABLED in
-                              ${cfgdir}/conf.d/watchdog.conf.local
+  handle       CONFIG-WATCHDOG-DUAL-RUNTIME-AUTHORITY-SPLIT (owner 2026-12-20: both watchdogs kept).
+  To change them, set the key in ${cfgdir}/conf.d/watchdog.conf.local
+  (kept on upgrade; ${cfgdir}/nftban.conf.local wins if it sets the same key):
+    host watchdog   NFTBAN_WATCHDOG_ENABLED="true" or "false", and the timer:
+                    systemctl enable --now nftban-watchdog.timer   (or: disable --now)
+    nftband's own   NFTBAN_DYNAMIC_WATCHDOG_ENABLED="true" or "false", then:
+                    systemctl restart nftband
 EOF
     return "$NFTBAN_SPLIT_REFUSED"
 }

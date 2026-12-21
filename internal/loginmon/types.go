@@ -129,6 +129,11 @@ type Config struct {
 	// Module control
 	Enabled bool // Whether the module is enabled (default: true)
 
+	// ActionMode is LOGIN_ACTION_MODE (v1.241, owner GO 2026-12-20): "alert" = detect and
+	// publish a login_alert event, never ban; "ban" and "both" = ban (default "both"). Any other
+	// value bans, as before this key had a Go reader, and is logged once at load.
+	ActionMode string
+
 	// v1.80 Phase B: Go pipeline feature flag.
 	// When true, the Go pipeline runs DirectAdmin parser IN ADDITION to the
 	// legacy tail -F watcher. Both paths produce events; dedup prevents
@@ -245,7 +250,8 @@ func NewLoginState() *LoginState {
 // DefaultConfig returns default configuration
 func DefaultConfig() *Config {
 	return &Config{
-		Enabled: true,
+		Enabled:    true,
+		ActionMode: ActionModeBoth,
 
 		// Scorer thresholds
 		ThresholdTempBan:    45,

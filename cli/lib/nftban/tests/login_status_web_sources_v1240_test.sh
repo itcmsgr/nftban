@@ -66,7 +66,7 @@ status() {  # $1 = loginmon extra JSON
       NFTBAN_RUN_DIR="$W/run" NFTBAN_CACHE_DIR="$W/cache" NFTBAN_DATA_DIR="$W/data" \
       bash "$CLI" login status 2>&1
 }
-block() { sed -n '/^Web logins/,/^Configured Mode/p' <<<"$1"; }
+block() { sed -n '/^Web logins/,/^LoginMon input sources/p' <<<"$1"; }
 has() { grep -qF -- "$1" <<<"$2"; }
 
 # W1 SELinux case measured on Rocky 9: the directory cannot be searched, nothing read

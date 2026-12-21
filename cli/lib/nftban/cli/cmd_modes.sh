@@ -134,19 +134,35 @@ _modes_read_config() {
     echo "${value:-auto}"
 }
 
-# _modes_login_config — configured LOGIN_MODE through THE shared reader (v1.239.1 §3d(d)):
-# lib/module_authority.sh nftban_login_mode_resolve reads the files nftband's LoginMon reads, in
-# its order, central nftban.conf.local last. Before v1.239.1 this surface read
-# conf.d/login/main.conf(.local) only and kept showing the old mode after
-# `nftban config set login LOGIN_MODE=…` (which writes nftban.conf.local).
-_modes_login_config() {
-    local r mode=""
-    if declare -F nftban_login_mode_resolve >/dev/null 2>&1 \
-       || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" >/dev/null 2>&1; then
-        r="$(nftban_login_mode_resolve)" || r=""
-        mode="${r%%$'\t'*}"
+# v1.241 row 1127 (owner 2026-12-20): LOGIN_MODE is deprecated. nftband's LoginMon runs the
+# same journal watcher and file watchers for every value (internal/loginmon/module.go Start),
+# so the Login row has no mode: it shows the input sources nftband reports
+# (lib/module_authority.sh nftban_login_daemon_sources_text, existing modules IPC). The
+# configured LOGIN_MODE (nftban_login_mode_resolve) no longer feeds this surface.
+# Always called inside $(...): sourcing the lib stays in the subshell.
+_modes_login_sources() {
+    declare -F nftban_login_daemon_sources_text >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" >/dev/null 2>&1 || true
+    if declare -F nftban_login_daemon_sources_text >/dev/null 2>&1; then
+        nftban_login_daemon_sources_text
+    else
+        echo "UNKNOWN (nftband did not answer)"
     fi
-    echo "${mode:-unknown}"
+}
+
+# _modes_login_sources_json — {"journal":"OK",...} from nftband, {} when LoginMon reported no
+# source yet, null when nftband did not answer.
+_modes_login_sources_json() {
+    declare -F nftban_login_daemon_sources >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" >/dev/null 2>&1 || true
+    local lines=""
+    if ! declare -F nftban_login_daemon_sources >/dev/null 2>&1 \
+       || ! lines="$(nftban_login_daemon_sources 2>/dev/null)" || ! command -v jq >/dev/null 2>&1; then
+        printf 'null'
+        return 0
+    fi
+    jq -cRn '[inputs | select(length > 0) | split("\t") | {(.[0]): (.[1] // "")}] | add // {}' <<<"$lines" 2>/dev/null \
+        || printf 'null'
 }
 
 # Resolve effective mode based on config and Suricata availability
@@ -157,8 +173,8 @@ _modes_login_config() {
 # `nftban modes` report an effective mode the system never decided, and disagree
 # with `nftban health` about whether a configured state is valid at all.
 #   READ / REPORT MUST CONSUME THE EXISTING PLAN, NEVER RESOLVE.
-# ⛔ SCOPE: ddos + portscan only. The Login row keeps the legacy path -- its mode
-# provenance is unevaluated and imposing .7 semantics would change its behaviour.
+# ⛔ SCOPE: ddos + portscan only. The Login row has no mode since v1.241 (row 1127):
+# it shows nftband's input sources (_modes_login_sources).
 _modes_effective_for() {   # <module> <configured> <suricata_running>
     local mod="$1"
     case "$mod" in
@@ -173,38 +189,6 @@ _modes_effective_for() {   # <module> <configured> <suricata_running>
             printf 'unknown'; return 0 ;;
     esac
     _modes_resolve_effective "$2" "$3"
-}
-
-# _modes_login_effective <configured> — the mode nftband's LoginMon is RUNNING, from the daemon's
-# own answer (lib/module_authority.sh nftban_login_daemon_mode, existing `modules` IPC); never the
-# .7 module plan and never a CLI recomputation. "unavailable" when nftband gives no answer.
-# v1.239.2 (v1.239.1 RC O3): the row recomputed auto as root (nftban_login_detect_mode) and said
-# hybrid on Rocky 9.9 / 10.3 Enforcing while the confined daemon resolved classic. The configured
-# value (<configured>, unused here) is shown in its own column.
-# Always called inside $(...): sourcing the lib stays in the subshell.
-_modes_login_effective() {
-    declare -F nftban_login_daemon_mode >/dev/null 2>&1 \
-        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" >/dev/null 2>&1 || true
-    local dm=""
-    if declare -F nftban_login_daemon_mode >/dev/null 2>&1; then
-        dm="$(nftban_login_daemon_mode 2>/dev/null)" || dm=""
-    fi
-    printf '%s' "${dm:-unavailable}"
-}
-
-# _modes_login_reason <configured> <effective> — where the Login row's effective mode comes from.
-_modes_login_reason() {
-    if [[ "$2" == unavailable ]]; then
-        echo "nftband did not answer"
-    elif [[ "$1" == unknown ]]; then
-        echo "Config not readable; reported by nftband"
-    elif [[ "$1" == auto ]]; then
-        echo "Auto, resolved by nftband"
-    elif [[ "$1" == "$2" ]]; then
-        echo "Manually configured"
-    else
-        echo "nftband runs a different mode"
-    fi
 }
 
 _modes_resolve_effective() {
@@ -223,7 +207,7 @@ _modes_resolve_effective() {
             echo "$config_mode"
             ;;
         unknown)
-            # v1.239.1: the configured mode could not be read (see _modes_login_config).
+            # v1.239.1: the configured mode could not be read.
             echo "unknown"
             ;;
         *)
@@ -311,23 +295,21 @@ _modes_overview() {
     # (Scope: AUDIT_190_LIFECYCLE/V127_FULL_UX_CORRECTION_UMBRELLA_SCOPE.md UX-4)
 
     # Read module configurations
-    local portscan_config ddos_config login_config
+    local portscan_config ddos_config login_sources
     portscan_config=$(_modes_read_config "PORTSCAN_MODE" "${NFTBAN_CONFIG_DIR}/conf.d/portscan/main.conf")
     ddos_config=$(_modes_read_config "DDOS_MODE" "${NFTBAN_CONFIG_DIR}/conf.d/ddos/main.conf")
-    login_config=$(_modes_login_config)
-    
+    login_sources=$(_modes_login_sources)
+
     # Calculate effective modes
-    local portscan_effective ddos_effective login_effective
+    local portscan_effective ddos_effective
     portscan_effective=$(_modes_effective_for portscan "$portscan_config" "$suricata_running")
     ddos_effective=$(_modes_effective_for ddos "$ddos_config" "$suricata_running")
-    login_effective=$(_modes_login_effective "$login_config")
-    
+
     # Get reasons
-    local portscan_reason ddos_reason login_reason
+    local portscan_reason ddos_reason
     portscan_reason=$(_modes_get_reason "$portscan_config" "$portscan_effective" "$suricata_running")
     ddos_reason=$(_modes_get_reason "$ddos_config" "$ddos_effective" "$suricata_running")
-    login_reason=$(_modes_login_reason "$login_config" "$login_effective")
-    
+
     # Print formatted output
     echo ""
     echo "NFTBan Detection Modes Overview"
@@ -336,10 +318,10 @@ _modes_overview() {
     echo "──────────  ────────  ──────────  ────────────────────"
     printf "%-11s  %-8s  %-10s  %-20s\n" "Portscan" "$portscan_config" "$portscan_effective" "$portscan_reason"
     printf "%-11s  %-8s  %-10s  %-20s\n" "DDoS" "$ddos_config" "$ddos_effective" "$ddos_reason"
-    local login_effective_text="$login_effective"
-    [[ "$login_effective" == unavailable ]] && login_effective_text="Unavailable"
-    printf "%-11s  %-8s  %-10s  %-20s\n" "Login" "$login_config" "$login_effective_text" "$login_reason"
+    # v1.241 row 1127: Login has no mode (LOGIN_MODE deprecated); its sources, from nftband.
+    printf "%-11s  %-8s  %-10s  %-20s\n" "Login" "-" "no mode" "Sources: $login_sources"
     echo ""
+    echo "Login: LOGIN_MODE is deprecated (v1.241); nftband reads the same sources for every value."
     echo "To change modes:"
     echo "  nftban portscan mode set <auto|classic|suricata|hybrid>"
     echo "  nftban ddos mode set <auto|classic|suricata|hybrid>"
@@ -375,23 +357,22 @@ _modes_json() {
     fi
     
     # Read module configurations
-    local portscan_config ddos_config login_config
+    local portscan_config ddos_config login_sources_json
     portscan_config=$(_modes_read_config "PORTSCAN_MODE" "${NFTBAN_CONFIG_DIR}/conf.d/portscan/main.conf")
     ddos_config=$(_modes_read_config "DDOS_MODE" "${NFTBAN_CONFIG_DIR}/conf.d/ddos/main.conf")
-    login_config=$(_modes_login_config)
-    
+    login_sources_json=$(_modes_login_sources_json)
+
     # Calculate effective modes
-    local portscan_effective ddos_effective login_effective
+    local portscan_effective ddos_effective
     portscan_effective=$(_modes_effective_for portscan "$portscan_config" "$suricata_running")
     ddos_effective=$(_modes_effective_for ddos "$ddos_config" "$suricata_running")
-    login_effective=$(_modes_login_effective "$login_config")
-    
+
     # Get reasons
-    local portscan_reason ddos_reason login_reason
+    local portscan_reason ddos_reason login_reason="nftband did not answer"
     portscan_reason=$(_modes_get_reason "$portscan_config" "$portscan_effective" "$suricata_running")
     ddos_reason=$(_modes_get_reason "$ddos_config" "$ddos_effective" "$suricata_running")
-    login_reason=$(_modes_login_reason "$login_config" "$login_effective")
-    
+    [[ "$login_sources_json" != null ]] && login_reason="Sources reported by nftband"
+
     # Output JSON
     printf '{\n'
     printf '  "modules": {\n'
@@ -405,9 +386,12 @@ _modes_json() {
     printf '      "effective": "%s",\n' "$ddos_effective"
     printf '      "reason": "%s"\n' "$ddos_reason"
     printf '    },\n'
+    # v1.241 row 1127: LOGIN_MODE is deprecated; config/effective say so, the sources are
+    # nftband's (null when it did not answer).
     printf '    "login": {\n'
-    printf '      "config": "%s",\n' "$login_config"
-    printf '      "effective": "%s",\n' "$login_effective"
+    printf '      "config": "deprecated",\n'
+    printf '      "effective": "none",\n'
+    printf '      "input_sources": %s,\n' "$login_sources_json"
     printf '      "reason": "%s"\n' "$login_reason"
     printf '    }\n'
     printf '  },\n'
@@ -461,8 +445,9 @@ _modes_help() {
     echo "    Config      Configured mode (from conf.d/<module>/main.conf)"
     echo "    Effective   Actual mode in use after auto-detection"
     echo "    Reason      Why this effective mode was chosen"
-    echo "    Login: Effective is the mode nftband reports it is running;"
-    echo "    Unavailable when nftband does not answer."
+    echo "    Login has no mode: LOGIN_MODE is deprecated (v1.241) and nftband reads"
+    echo "    the same sources for every value. The row lists the LoginMon input"
+    echo "    sources nftband reports; UNKNOWN when nftband does not answer."
     echo ""
     echo "EXAMPLES:"
     echo "    nftban modes              # Show detection modes overview"

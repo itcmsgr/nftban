@@ -156,6 +156,7 @@ cli/lib/nftban/tests/rebuild_snapshot_hard_gate_v1228_10_test.sh	1
 cli/lib/nftban/tests/rebuild_terminal_discriminator_v1229_3_test.sh	3
 cli/lib/nftban/tests/report_generator_content_truth_v1229_15_test.sh	1
 cli/lib/nftban/tests/report_html_json_script_safe_v1227_test.sh	1
+cli/lib/nftban/tests/router_log_alias_v1241_test.sh	1
 cli/lib/nftban/tests/rpm_files_no_double_dir_listing_v165_test.sh	1
 cli/lib/nftban/tests/rpm_files_templates_dedup_v166_test.sh	1
 cli/lib/nftban/tests/rpm_spec_no_section_macro_in_comment_v165_test.sh	2
@@ -177,6 +178,7 @@ cli/lib/nftban/tests/suricata_subcommand_authority_v1228_2_test.sh	4
 cli/lib/nftban/tests/suricata_usr2_guard_gateb_test.sh	2
 cli/lib/nftban/tests/sysctl_risk_idle_age_v2161_test.sh	1
 cli/lib/nftban/tests/systemd_cli_token_dispatch_v1228_1_test.sh	1
+cli/lib/nftban/tests/system_ip_whitelist_claim_scope_v1241_test.sh	1
 cli/lib/nftban/tests/trusted_gate_publication_truth_v1229_4_test.sh	5
 cli/lib/nftban/tests/trust_load_missing_whitelist_test.sh	6
 cli/lib/nftban/tests/typed_nft_probe_v1228_4_test.sh	1
@@ -184,6 +186,7 @@ cli/lib/nftban/tests/uninstall_sh_critical_safety_v1229_test.sh	2
 cli/lib/nftban/tests/update_degraded_render_truth_v225_test.sh	14
 cli/lib/nftban/tests/update_history_capacity_v1229_3_test.sh	3
 cli/lib/nftban/tests/update_msg_recovered_v174_test.sh	1
+cli/lib/nftban/tests/ux_register_rows_v1241_test.sh	1
 cli/lib/nftban/tests/v127_ux1_p0_test.sh	1
 cli/lib/nftban/tests/v127_ux2_well_known_test.sh	1
 cli/lib/nftban/tests/v127_ux3_stats_banlog_test.sh	1

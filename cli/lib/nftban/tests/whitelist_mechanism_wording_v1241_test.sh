@@ -81,7 +81,7 @@ chk(){ # <label> <file> <old phrase> <new phrase>
 chk W1 cli/lib/nftban/cli/cmd_list.sh "will NEVER be blocked" "Exempt entries: the ban paths skip them"
 chk W2 cli/lib/nftban/cli/cmd_search.sh "(cannot be banned)" "Exempt: the ban paths skip it"
 chk W3 cli/lib/nftban/cli/cmd_ban.sh "Whitelisted IPs cannot be banned" "A whitelisted IP is refused: the ban paths skip exempt entries"
-chk W4 cli/lib/nftban/core/nftban_system_ip.sh "You will NEVER be banned" "host input: NFTBan accepts it before any ban, rate limit or port rule"
+chk W4 cli/lib/nftban/core/nftban_system_ip.sh "You will NEVER be banned" "Host input: NFTBan accepts it before any ban, rate limit or port rule"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

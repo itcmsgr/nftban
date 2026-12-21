@@ -160,6 +160,10 @@ nftban_get_effective_mode() {
     # If auto, detect based on suricata availability
     if [[ "$mode" == "auto" ]]; then
         if nftban_detect_suricata; then
+            # v1.241 row 1127 (D1): login auto + Suricata is hybrid, as nftband (detectMode) and
+            # the legacy monitor (core/nftban_login.sh nftban_login_detect_mode) resolve it; it
+            # said suricata and skipped the LOGIN_CLASSIC_* keys that monitor still reads.
+            [[ "$module" == login ]] && { echo "hybrid"; return 0; }
             echo "suricata"
         else
             echo "classic"
@@ -558,31 +562,32 @@ nftban_config_load_merged() {
     fi
 }
 
+# The files the effective config is built from, in load order (later overrides earlier):
+# nftban.conf, nftban.conf.local, then each conf.d/*.conf and conf.d/*/*.conf followed by
+# its .conf.local. One list for the loader and for configtest's scope line (v1.241).
+_nftban_config_effective_files() {
+    local config_dir="${NFTBAN_CONFIG_DIR:-/etc/nftban}"
+    [[ -f "$config_dir/nftban.conf" ]] && printf '%s\n' "$config_dir/nftban.conf"
+    [[ -f "$config_dir/nftban.conf.local" ]] && printf '%s\n' "$config_dir/nftban.conf.local"
+    local conf_file
+    for conf_file in "$config_dir"/conf.d/*.conf "$config_dir"/conf.d/*/*.conf; do
+        [[ -f "$conf_file" ]] || continue
+        printf '%s\n' "$conf_file"
+        [[ -f "${conf_file%.conf}.conf.local" ]] && printf '%s\n' "${conf_file%.conf}.conf.local"
+    done
+    return 0
+}
+
 # Load effective config from all sources
 # Returns: merged JSON with full config
 # OPTIMIZED: Collect all JSON then merge once (instead of per-file merge)
 nftban_config_load_effective() {
-    local config_dir="${NFTBAN_CONFIG_DIR:-/etc/nftban}"
     local all_json=()
-
-    # 1. Load main config
-    if [[ -f "$config_dir/nftban.conf" ]]; then
-        all_json+=("$(nftban_config_parse_to_json "$config_dir/nftban.conf")")
-    fi
-    if [[ -f "$config_dir/nftban.conf.local" ]]; then
-        all_json+=("$(nftban_config_parse_to_json "$config_dir/nftban.conf.local")")
-    fi
-
-    # 2. Load conf.d configs (in sorted order)
     local conf_file
-    for conf_file in "$config_dir"/conf.d/*.conf "$config_dir"/conf.d/*/*.conf; do
-        [[ -f "$conf_file" ]] || continue
+
+    while IFS= read -r conf_file; do
         all_json+=("$(nftban_config_parse_to_json "$conf_file")")
-        local local_file="${conf_file%.conf}.conf.local"
-        if [[ -f "$local_file" ]]; then
-            all_json+=("$(nftban_config_parse_to_json "$local_file")")
-        fi
-    done
+    done < <(_nftban_config_effective_files)
 
     # Single jq merge of all collected JSON (instead of N individual merges)
     if [[ ${#all_json[@]} -eq 0 ]]; then
@@ -792,6 +797,7 @@ nftban_configtest() {
 
     local errors=0
     local warnings=0
+    local notices=0
     local skipped=0
     local validated=0
     local messages=()
@@ -827,6 +833,17 @@ nftban_configtest() {
         return $CONFIG_CRITICAL
     fi
 
+    # v1.241 (UX-VALIDATE-PASS-WITHOUT-SCOPE-DISCLOSURE): a file that is not a KEY=VALUE
+    # subject is refused by the parser (UNSUPPORTED_FORMAT) and contributes no keys, so its
+    # content is not checked. Count those files so the summary and RESULT state the scope.
+    local -a unchecked_files=()
+    local _cf
+    while IFS= read -r _cf; do
+        [[ -r "$_cf" ]] || continue
+        _nftban_config_is_simple_assignment_subject "$_cf" || unchecked_files+=("$_cf")
+    done < <(_nftban_config_effective_files)
+    local unchecked=${#unchecked_files[@]}
+
     # OPTIMIZED: Single jq call for batch validation
     # Was: ~1000 keys × 5 jq calls = ~5000 jq spawns causing 30+ second timeout
     # Now: 1 jq call completing in <1 second
@@ -849,11 +866,21 @@ nftban_configtest() {
                 $props[$key] as $prop |
                 # v1.238: a property marked deprecated is reported, not counted OK
                 # (13 of 14 deprecated properties read OK before; doctor already flagged them).
-                if ($prop.deprecated // false) then
+                # v1.241 row 1127: deprecation_level "notice" (LOGIN_MODE) is reported but does
+                # not change the result or the exit code: a kept old config must not fail the
+                # `nftban update` preflight (PF6 treats any non-zero validate rc as FAIL).
+                if ($prop.deprecated // false) and ($prop.deprecation_level // "") == "notice" then
+                    {key: $key, status: "notice", msg: "DEPRECATED: \($key) - \($prop.deprecation_notice // $prop.description // "This option is deprecated") (notice only; does not change the result)"}
+                elif ($prop.deprecated // false) then
                     {key: $key, status: "warning", msg: "DEPRECATED: \($key) - \($prop.deprecation_notice // $prop.description // "This option is deprecated")"}
                 elif ($prop.enum // null) then
                     if ($prop.enum | index($value)) then
                         {key: $key, status: "ok", value: $value}
+                    # v1.241 (owner 2026-12-20): invalid_level "notice" (LOGIN_ACTION_MODE) reports an
+                    # out-of-enum value without changing the result or rc (PF6 stays PASS); the
+                    # runtime has a safe fallback for it, named in invalid_notice.
+                    elif ($prop.invalid_level // "") == "notice" then
+                        {key: $key, status: "notice", msg: "NOTICE: \($key)=\($value) is invalid (must be one of: \($prop.enum | join(", "))) - \($prop.invalid_notice // "the default applies") (notice only; does not change the result)"}
                     else
                         {key: $key, status: "error", msg: "INVALID: \($key)=\($value) (must be one of: \($prop.enum | join(", ")))"}
                     end
@@ -874,17 +901,19 @@ nftban_configtest() {
             end
         ] |
         {
-            validated: (map(select(.status == "ok" or .status == "error" or .status == "warning")) | length),
+            validated: (map(select(.status == "ok" or .status == "error" or .status == "warning" or .status == "notice")) | length),
             errors: (map(select(.status == "error")) | length),
             warnings: (map(select(.status == "warning" or .status == "unknown")) | length),
+            notices: (map(select(.status == "notice")) | length),
             messages: (map(select(.msg) | .msg))
         }
-    ' <<< "$effective_config" 2>/dev/null) || validation_result='{"validated":0,"errors":0,"warnings":0,"messages":[]}'
+    ' <<< "$effective_config" 2>/dev/null) || validation_result='{"validated":0,"errors":0,"warnings":0,"notices":0,"messages":[]}'
 
     # Parse batch results
     validated=$(echo "$validation_result" | jq -r '.validated // 0')
     errors=$(echo "$validation_result" | jq -r '.errors // 0')
     warnings=$(echo "$validation_result" | jq -r '.warnings // 0')
+    notices=$(echo "$validation_result" | jq -r '.notices // 0')
 
     # Collect messages
     while IFS= read -r msg; do
@@ -910,8 +939,10 @@ nftban_configtest() {
         jq -n \
             --argjson errors "$errors" \
             --argjson warnings "$warnings" \
+            --argjson notices "$notices" \
             --argjson validated "$validated" \
             --argjson skipped "$skipped" \
+            --argjson unchecked "$(printf '%s\n' "${unchecked_files[@]}" | jq -R -s 'split("\n") | map(select(. != ""))')" \
             --arg suricata "$suricata_status" \
             --arg portscan_mode "$portscan_mode" \
             --arg ddos_mode "$ddos_mode" \
@@ -923,7 +954,9 @@ nftban_configtest() {
                     suricata: $suricata,
                     modes: { portscan: $portscan_mode, ddos: $ddos_mode, login: $login_mode }
                 },
-                stats: { validated: $validated, skipped: $skipped, errors: $errors, warnings: $warnings },
+                stats: { validated: $validated, skipped: $skipped, errors: $errors, warnings: $warnings, notices: $notices,
+                         files_not_checked: ($unchecked | length) },
+                files_not_checked: $unchecked,
                 messages: $messages
             }'
     else
@@ -941,7 +974,8 @@ nftban_configtest() {
         echo "[MODULE STATUS]"
         echo "  portscan: MODE=$portscan_mode"
         echo "  ddos:     MODE=$ddos_mode"
-        echo "  login:    MODE=$login_mode"
+        # v1.241 row 1127: LOGIN_MODE is deprecated; it scopes only keys of the legacy monitor.
+        echo "  login:    MODE=$login_mode (LOGIN_MODE deprecated: scopes the legacy 'nftban login run' keys only)"
         echo ""
 
         # Messages
@@ -975,14 +1009,25 @@ nftban_configtest() {
         echo "  Keys skipped:   $skipped (inactive mode)"
         echo "  Errors:         $errors"
         echo "  Warnings:       $warnings"
+        if [[ $notices -gt 0 ]]; then
+            echo "  Notices:        $notices (deprecated keys that do not change the result)"
+        fi
+        echo "  Files not checked: $unchecked (not KEY=VALUE format)"
+        local _uf
+        for _uf in "${unchecked_files[@]}"; do
+            echo "    - $_uf"
+        done
         echo ""
 
+        # Scope: RESULT covers the KEY=VALUE files only; name the unchecked count.
+        local _scope=""
+        [[ $unchecked -gt 0 ]] && _scope=" (scope: KEY=VALUE files; $unchecked file(s) not checked)"
         if [[ $errors -gt 0 ]]; then
-            echo -e "\033[0;31mRESULT: FAIL ($errors errors)\033[0m"
+            echo -e "\033[0;31mRESULT: FAIL ($errors errors)${_scope}\033[0m"
         elif [[ $warnings -gt 0 ]]; then
-            echo -e "\033[0;33mRESULT: PASS with $warnings warnings\033[0m"
+            echo -e "\033[0;33mRESULT: PASS with $warnings warnings${_scope}\033[0m"
         else
-            echo -e "\033[0;32mRESULT: PASS\033[0m"
+            echo -e "\033[0;32mRESULT: PASS${_scope}\033[0m"
         fi
     fi
 

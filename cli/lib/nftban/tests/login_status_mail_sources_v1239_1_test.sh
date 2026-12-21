@@ -74,7 +74,7 @@ EXTRA='{"mode":"classic","mail_sources":{
   "postfix":{"source":"file","file":"/var/log/postfix.log","state":"ACTIVE"},
   "exim":{"source":"","state":"MISSING"}}}'
 out=$(status "$EXTRA")
-blk=$(sed -n '/^Mail Services/,/^Active Mode/p' <<<"$out")
+blk=$(sed -n '/^Mail Services/,/^LoginMon input sources/p' <<<"$out")
 # v1.240: the payload carries no running field here → "running state unknown" per service.
 if [[ "$blk" == *"Dovecot: running state unknown (systemctl did not answer)."* ]]; then ok "S0 subject executed: login status listed the reported mail services"
 else no "S0 login status did not reach the mail block" "$(head -c 400 <<<"$out")"; fi
@@ -85,12 +85,12 @@ grep -qF 'nftband reads nothing: no exim log file was found.' <<<"$blk" && ok "S
 grep -qiE 'warn|⚠' <<<"$blk" && no "S4 a warning appeared in the mail block" "$blk" || ok "S4 no warning in the mail block (facts only)"
 
 out=$(status "")
-blk=$(sed -n '/^Mail Services/,/^Active Mode/p' <<<"$out")
+blk=$(sed -n '/^Mail Services/,/^LoginMon input sources/p' <<<"$out")
 [[ $(grep -c 'LoginMon source: unknown (nftband did not answer)' <<<"$blk") -eq 3 ]] \
   && ok "S5 daemon gives no answer → 'unknown' for each service, never a guess" || no "S5 no-answer case" "$blk"
 
 out=$(status '{"mode":"classic","mail_sources":{"dovecot":{"source":"journal","state":"ACTIVE"}}}')
-blk=$(sed -n '/^Mail Services/,/^Active Mode/p' <<<"$out")
+blk=$(sed -n '/^Mail Services/,/^LoginMon input sources/p' <<<"$out")
 dov=$(grep -A1 -F 'Dovecot: running state unknown' <<<"$blk")   # captured first: no grep -q downstream of a pipe (EPIPE gate)
 grep -qF 'nftband has not reported postfix yet (it re-checks mail services every minute).' <<<"$blk" \
   && grep -qF 'nftband reads its login failures from the system journal.' <<<"$dov" \

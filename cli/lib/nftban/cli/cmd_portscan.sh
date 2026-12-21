@@ -83,7 +83,8 @@ USAGE:
 COMMANDS:
     enable              Enable port scan detection
     disable             Disable port scan detection
-    status              Show detection status and configuration
+    status              Show detection status and configuration, with the
+                        SYN log coverage (kernel counters; --json: log_coverage)
     check               Run manual port scan check (parse logs)
     history             Show detected scans (last 24 hours)
     test                Test port scan detection rules

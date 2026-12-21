@@ -187,7 +187,8 @@ FIXTURE_DAEMON_UP_SUBNET_NONZERO=$(cat <<'EOF'
         "bans_by_reason": {"brute_force_auth_fail": 219, "rate_limit_exceeded": 71, "exim_smtp_auth_fail": 22},
         "subnet_pressure_count": 18,
         "subnet_bans_total": 3,
-        "subnet_watch_active": 2
+        "subnet_watch_active": 2,
+        "input_sources": {"webauth": "NO_LOGS", "journal": "OK"}
       }
     }
   ]
@@ -255,8 +256,10 @@ echo "[T1] daemon-up text mode core fields"
 create_socket_marker
 install_socat_stub "$FIXTURE_A_PATH"
 T1_OUT=$(nftban_login_cmd_stats 2>&1)
-assert_contains "$T1_OUT" "Mode:"                                "T1.1 Mode label present"
-assert_contains "$T1_OUT" "observe"                              "T1.2 Mode value 'observe'"
+# v1.241 row 1127 (LOGIN_MODE deprecated): the header shows nftband's input sources, not the mode label.
+assert_contains "$T1_OUT" "Input sources:"                       "T1.1 Input sources label present"
+assert_contains "$T1_OUT" "journal OK, webauth NO_LOGS"          "T1.2 input_sources from the daemon, sorted"
+assert_not_contains "$T1_OUT" "Mode:"                            "T1.2b no Mode label"
 assert_contains "$T1_OUT" "Tracked IPs:"                         "T1.3 Tracked IPs label"
 assert_contains "$T1_OUT" "Detections:"                          "T1.4 Detections label"
 assert_contains "$T1_OUT" "1284"                                 "T1.5 Detections total"
@@ -276,8 +279,8 @@ echo
 echo "[T3] daemon-up text mode with subnet all-zero"
 install_socat_stub "$FIXTURE_B_PATH"
 T3_OUT=$(nftban_login_cmd_stats 2>&1)
-assert_contains "$T3_OUT" "Mode:"                                "T3.1 Module status still present"
-assert_contains "$T3_OUT" "enforce"                              "T3.2 Mode 'enforce' shown"
+assert_contains "$T3_OUT" "Input sources:"                       "T3.1 Module status still present"
+assert_contains "$T3_OUT" "none reported yet"                    "T3.2 no input_sources in the answer -> none reported yet"
 assert_not_contains "$T3_OUT" "Subnet Aggregation"               "T3.3 Subnet section omitted (all-zero)"
 
 # --- Test 4: daemon-down text mode falls back to file-log-only ---

@@ -52,9 +52,16 @@ has(){ [[ "$1" == *"$2"* ]]; }
 awk '/# HTTP Exploit Scanner \(BotScan\)/{c=1} c{print} /BotGuard disabled != BotScan disabled/{exit}' "$STATUS" > "$SANDBOX/block.sh"
 [[ -s "$SANDBOX/block.sh" ]] && ok "status BotScan render block present" || no "status BotScan render block MISSING"
 
+# v1.241 U16: the header word is the status --json verdict, read by _status_verdict_pick from
+# the section's verdict lines ($_vd). The REAL helpers come from cmd_status.sh; the verdict
+# line is a fixture (render's 4th argument), as _status_section_protection would pass it.
+sed -n '/^_status_verdict_pick() {/,/^}/p; /^_status_verdict_next_row() {/,/^}/p' "$STATUS" > "$SANDBOX/helpers.sh"
+grep -q '^_status_verdict_pick' "$SANDBOX/helpers.sh" && ok "status verdict helpers present" || no "status verdict helpers MISSING"
+
 # Render harness: wrap the block in a function with config + systemctl stubs.
-render() {  # render <enabled> <action_mode> <timer-active:1|0>
+render() {  # render <enabled> <action_mode> <timer-active:1|0> <verdict line>
   local en="$1" mode="$2" tmr="$3"
+  printf '%s\n' "$4" > "$SANDBOX/verdict"
   mkdir -p "$SANDBOX/conf.d/botscan"
   printf 'BOTSCAN_ENABLED="%s"\nBOTSCAN_ACTION_MODE="%s"\n' "$en" "$mode" > "$SANDBOX/conf.d/botscan/main.conf"
   STIMER="$tmr" bash -c '
@@ -63,6 +70,7 @@ render() {  # render <enabled> <action_mode> <timer-active:1|0>
     # v1.239: the block resolves the action mode through lib/module_authority.sh — the subject tree, not /usr/lib.
     NFTBAN_LIB_DIR="'"$REPO/cli/lib/nftban"'"
     _source_local(){ source "$1"; }
+    source "'"$SANDBOX/helpers.sh"'"; _vd=$(cat "'"$SANDBOX/verdict"'")
     systemctl(){ [ "${STIMER:-0}" = 1 ] && return 0 || return 1; }
     render(){
       '"$(cat "$SANDBOX/block.sh")"'
@@ -73,19 +81,20 @@ render() {  # render <enabled> <action_mode> <timer-active:1|0>
 
 echo "=== v1.218.11 BotScan operator-truth ==="
 
-# v1.240 (owner 2026-12-06): plain-words rows — "BotScan.... ON · <action> · Timer <state>",
-# "OFF — periodic web access-log scanning is disabled"; the raw mode stays as (action=<mode>).
-out=$(render true ban 1)
+# v1.240 (owner 2026-12-06) plain-words rows; v1.241 U16: the leading word is the verdict —
+# "BotScan.... ACTIVE · <action> · Timer <state>", "DISABLED — periodic web access-log scanning · <reason>";
+# the raw mode stays as (action=<mode>).
+out=$(render true ban 1 "botscan|ACTIVE|OK_SCANNED_NO_BOTS|-")
 has "$out" "BotScan....."      && ok "enabled: BotScan row rendered"            || no "enabled: row"
-has "$out" "ON · Bans"         && ok "enabled: shows ON + what it does"         || no "enabled: ON"
+has "$out" "ACTIVE · Bans"     && ok "enabled: shows the verdict (ACTIVE) + what it does" || no "enabled: ACTIVE · Bans"
 has "$out" "action=ban"        && ok "enabled: shows action mode"              || no "enabled: action mode"
 has "$out" "Timer active"      && ok "enabled: shows timer active"             || no "enabled: timer state"
 
-out=$(render true ban 0)
-has "$out" "Timer stopped" && ok "enabled+timer-off: shows timer stopped" || no "timer stopped"
+out=$(render true ban 0 "botscan|FAILED|enabled but nftban-botscan.timer is not active|nftban timers")
+has "$out" "FAILED · Bans · Timer stopped" && has "$out" "(next: nftban timers)" && ok "enabled+timer-off: FAILED, timer stopped, next command" || no "timer stopped"
 
-out=$(render false both 0)
-has "$out" "BotScan....." && has "$out" "OFF — periodic web access-log scanning is disabled" && ok "disabled: row shows OFF" || no "disabled: row"
+out=$(render false both 0 "botscan|DISABLED|turned off in the configuration|-")
+has "$out" "BotScan....." && has "$out" "DISABLED — periodic web access-log scanning · turned off in the configuration" && ok "disabled: row shows DISABLED" || no "disabled: row"
 
 # BotGuard row says what it is (live HTTP request protection) — independent of BotScan
 grep -q 'live HTTP request protection' "$STATUS" && ok "status: BotGuard described as live HTTP request protection" || no "status: BotGuard description"

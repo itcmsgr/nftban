@@ -586,6 +586,7 @@ func (m *Module) Stop() error {
 // type-safety without an API change.
 type LoginMonStatusExtra struct {
 	Mode                string           `json:"mode"`
+	ActionMode          string           `json:"action_mode,omitempty"` // v1.241: LOGIN_ACTION_MODE as read (alert = no bans)
 	SuricataAvailable   bool             `json:"suricata_available"`
 	Services            string           `json:"services"`
 	Detectors           []string         `json:"detectors"`
@@ -698,6 +699,9 @@ func (e LoginMonStatusExtra) ToExtraInfo() module.ExtraInfo {
 	if len(e.MailSources) > 0 {
 		out["mail_sources"] = e.MailSources
 	}
+	if e.ActionMode != "" {
+		out["action_mode"] = e.ActionMode
+	}
 	if e.WebSources != nil && (len(e.WebSources.Read) > 0 || len(e.WebSources.NotRead) > 0) {
 		out["web_sources"] = e.WebSources
 	}
@@ -713,6 +717,7 @@ func (m *Module) Status() module.Status {
 	stats := m.scorer.GetStats()
 	extra := LoginMonStatusExtra{
 		Mode:                string(m.mode),
+		ActionMode:          m.config.ActionMode,
 		SuricataAvailable:   m.suricataAvail,
 		Services:            m.getServiceList(),
 		Detectors:           m.registry.Detectors(),
@@ -771,8 +776,9 @@ func (m *Module) Status() module.Status {
 
 // loginmonConfigFiles is the ordered list of files LoginMon parses; the last definition of a key
 // wins. v1.239.1 §3d(d): the shell reader of LOGIN_MODE (cli/lib/nftban/lib/module_authority.sh
-// nftban_login_mode_resolve, used by `nftban modes`, `nftban login status` and the config schema)
-// reads the SAME list in the SAME order; TestLoginModePrecedence_SharedFixtures and
+// nftban_login_mode_resolve; since v1.241 row 1127, LOGIN_MODE deprecated, used only by the legacy
+// `nftban login run` and the config validate key scope, no longer by `nftban modes` or
+// `nftban login status`) reads the SAME list in the SAME order; TestLoginModePrecedence_SharedFixtures and
 // tests/login_mode_central_override_v1239_1_test.sh replay one fixture table through both.
 func loginmonConfigFiles(loginConfigDir, centralConfigDir string) []string {
 	return []string{
@@ -793,6 +799,14 @@ func (m *Module) loadConfig() error {
 		if data, err := os.ReadFile(filepath.Clean(f)); err == nil { // #nosec G304 -- fixed config files from loginmonConfigFiles (login + central config dirs)
 			m.parseShellConfig(string(data))
 		}
+	}
+	switch m.config.ActionMode {
+	case ActionModeAlert:
+		log.Printf("[LOGINMON] LOGIN_ACTION_MODE=alert: login failures are detected and reported (login_alert events); nftband does not ban")
+	case ActionModeBan, ActionModeBoth:
+	default:
+		// Owner 2026-12-20: an invalid value is information, never an implicit ban authorization.
+		log.Printf("[LOGINMON] LOGIN_ACTION_MODE=%q is invalid (valid: alert, ban, both); LoginMon runs alert-only: login failures are reported (login_alert events), nothing is banned", m.config.ActionMode)
 	}
 
 	// Rebuild scorer with loaded configuration
@@ -826,6 +840,8 @@ func (m *Module) parseShellConfig(content string) {
 			m.config.PipelineEnabled = value == "true"
 		case "LOGIN_MODE":
 			m.mode = Mode(value)
+		case "LOGIN_ACTION_MODE":
+			m.config.ActionMode = value
 		case "LOGIN_MAX_FAILED_ATTEMPTS":
 			fmt.Sscanf(value, "%d", &m.config.MaxFailedAttempts)
 		case "LOGIN_DEFAULT_BAN_DURATION":
@@ -1951,6 +1967,20 @@ func (m *Module) handleResult(res detector.Result, startTime time.Time) {
 	}
 }
 
+// LOGIN_ACTION_MODE values (conf.d/login/main.conf; read through loginmonConfigFiles).
+const (
+	ActionModeAlert = "alert" // detect and report; never ban
+	ActionModeBan   = "ban"   // ban
+	ActionModeBoth  = "both"  // ban (default); same as ban in nftband, which delivers no login alert itself
+)
+
+// actionModeBans reports whether LoginMon publishes the ban for a LOGIN_ACTION_MODE value. Only
+// "ban" and "both" ban (unset = DefaultConfig's "both"). "alert" and any invalid value (empty, a
+// typo, another case) are alert-only (owner 2026-12-20: invalid = information, not a ban).
+func actionModeBans(mode string) bool {
+	return mode == ActionModeBan || mode == ActionModeBoth
+}
+
 // triggerBan initiates a ban based on scorer decision.
 //
 // v1.113: when action.IsSubnet is true, the ban target is action.Prefix
@@ -1998,6 +2028,26 @@ func (m *Module) triggerBan(action *detector.BanAction) {
 	target := action.IP.String()
 	if action.IsSubnet {
 		target = action.Prefix.String()
+	}
+
+	// v1.241 (owner GO 2026-12-20): LOGIN_ACTION_MODE=alert is monitor-only. The ban decision
+	// is reported as a login_alert event (journal "[EVENT] login_alert" through the daemon's
+	// SubscribeAll logger) and no EventBan is published, so nothing is banned, persisted,
+	// escalated or counted as a ban. Before v1.241 nftband never read the key and banned.
+	if !actionModeBans(m.config.ActionMode) {
+		why := "LOGIN_ACTION_MODE=alert"
+		if m.config.ActionMode != ActionModeAlert {
+			why = fmt.Sprintf("LOGIN_ACTION_MODE=%q is invalid, alert-only", m.config.ActionMode)
+		}
+		m.bus.Publish(eventbus.NewEvent(eventbus.EventLoginAlert, ModuleName).
+			WithIP(target).
+			WithSeverity(eventbus.SeverityWarning).
+			WithMessage(fmt.Sprintf("Would ban %s: score=%d reason=%s (%s, not banned)", target, action.Score, action.Reason, why)).
+			WithData("service", action.Service).
+			WithData("reason", action.Reason).
+			WithData("score", action.Score).
+			WithData("action_mode", ActionModeAlert))
+		return
 	}
 
 	// Record ban metrics

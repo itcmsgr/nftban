@@ -331,7 +331,11 @@ nftban_remove_from_blacklists() {
         fi
     done
 
-    return $removed
+    # v1.241 row 1248: rc 0 = the address was removed from at least one file, rc 1 = it was in
+    # none. Every caller counts on `if nftban_remove_from_blacklists`; the old `return $removed`
+    # gave rc 0 when NOTHING was removed, so "Removed N IP(s) from blacklists" counted the
+    # addresses checked.
+    (( removed > 0 ))
 }
 
 # =============================================================================
@@ -536,7 +540,13 @@ nftban_whitelistme() {
 
     # Ask for confirmation
     echo "⚠️  This will add your IP to the system whitelist"
-    echo "   (host input: NFTBan accepts it before any ban, rate limit or port rule)"
+    # v1.241 (UX-WHITELIST-ABSOLUTE-NEVER-BLOCKED-CLAIM): state the mechanism per path, not an
+    # absolute. install/nftables/nftables.conf.tpl: the input chains ACCEPT @whitelist_ipv4/6
+    # (Phase 1 TRUSTED) before the ban sets, rate limits and the port rules; the forward chains only exempt
+    # it from the ban drops (ip saddr != @whitelist_*) and accept nothing for it. Other
+    # firewalls are not covered.
+    echo "   (Host input: NFTBan accepts it before any ban, rate limit or port rule;"
+    echo "    forwarded traffic: exempt from bans only)"
     echo ""
     read -p "Type 'YES' to confirm: " confirm
 
