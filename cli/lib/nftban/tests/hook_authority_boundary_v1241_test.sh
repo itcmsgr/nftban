@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-13"
-# meta:description="HOOK-AUTHORITY-CRITICAL-ON-DOCKER, FWD-BOUNDARY-BYPASS-PATHS-NOT-REPORTED, STATUS-PROTECTED-IGNORES-FORWARD (v1.241 N-5, owner rules). nftban_validate_hook_authority used to call ANY foreign table hooked at input/forward CRITICAL (every Docker host). In nftables a drop in any base chain is final and an accept only ends its own chain, so presence is not a violation. Now: CRITICAL = NFTBan's own ip/ip6 input or forward chain missing, not hooked, or not policy drop, or a foreign `fwd to`/`dup to` (actual bypass); UNKNOWN (never OK) = something unreadable; WARN = foreign flowtable or `saddr set`; INFO = foreign hooks that coexist, br_netfilter. Drives the REAL lib with a fixture-driven stub nft. Arms: C1 Docker-like foreign ip filter (input+forward) and ip nat hooks with own chains at drop -> info, rc 0, 'coexists'; C2 own ip forward policy accept -> critical + rebuild fix; C3 own ip6 input missing -> critical; C4 foreign netdev `fwd to` -> critical bypass; C5 foreign flowtable -> warn, not critical; C6 nft list tables fails -> unknown rc 1; C7 own chain unreadable -> unknown; C8 nft absent -> unknown; C9 --json carries authority + counts; S1-S4 nftban_forward_bypass_scan: fwd/dup CRITICAL, flowtable WARN, saddr set WARN, NFTBan's own tables ignored, clean table -> nothing; F1 forward status prints NOT PROTECTED for a forward policy accept; F2 forward status prints the boundary section (non-root: namespaces UNKNOWN, never none); F3 a foreign forward-hook table is listed once (the list was printed twice). Negative control: on the reference tree C1 is CRITICAL. In-memory/hermetic, no traffic/firewall change."
+# meta:description="HOOK-AUTHORITY-CRITICAL-ON-DOCKER, FWD-BOUNDARY-BYPASS-PATHS-NOT-REPORTED, STATUS-PROTECTED-IGNORES-FORWARD (v1.241 N-5, owner rules). nftban_validate_hook_authority used to call ANY foreign table hooked at input/forward CRITICAL (every Docker host). In nftables a drop in any base chain is final and an accept only ends its own chain, so presence is not a violation. Now: CRITICAL = NFTBan's own ip/ip6 input or forward chain missing, not hooked, or not policy drop, or a foreign `fwd to`/`dup to` (actual bypass); UNKNOWN (never OK) = something unreadable; WARN = foreign flowtable or `saddr set`; INFO = foreign hooks that coexist, br_netfilter. Drives the REAL lib with a fixture-driven stub nft. Arms: C1 Docker-like foreign ip filter (input+forward) and ip nat hooks with own chains at drop -> info, rc 0, 'coexists'; C2 own ip forward policy accept -> critical + rebuild fix; C3 own ip6 input missing -> critical; C4 foreign netdev `fwd to` -> critical bypass; C5 foreign flowtable -> warn, not critical; C6 nft list tables fails -> unknown rc 1; C7 own chain unreadable -> unknown; C8 nft absent -> unknown; C9 --json carries authority + counts; S1-S4 nftban_forward_bypass_scan: fwd/dup CRITICAL, flowtable WARN, saddr set WARN, NFTBan's own tables ignored, clean table -> nothing; F1 forward status prints NOT PROTECTED for a forward policy accept; F2 forward status prints the boundary section (non-root: namespaces UNKNOWN, never none); F3 a foreign forward-hook table is listed once (the list was printed twice); F4 (root only, stubbed find/readlink/timeout/nsenter) other network namespaces are inspected with their pid under the CLI newline-tab IFS (was '(pid ) could not be inspected' for every namespace); F5 (root only) find exiting 1 because a process ended during the /proc walk keeps the namespace list under pipefail (was 'could not be listed'). Negative control: on the reference tree C1 is CRITICAL. In-memory/hermetic, no traffic/firewall change."
 # meta:input="cli/lib/nftban/core/nftban_firewall_conflicts.sh,cli/lib/nftban/lib/nftban_forward.sh"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,mktemp,grep,awk"
@@ -166,6 +166,28 @@ if [[ $(id -u) -ne 0 ]]; then
     [[ "$r" == *"Paths outside the nftban forward chain (kernel facts; read-only):"* && "$r" == *"  UNKNOWN: macvlan/ipvlan interfaces and host-network containers were NOT checked"* && "$r" == *"(they coexist: NFTBan's drop is final"* ]] \
         && ok "F2 forward status: boundary section; non-root -> namespaces UNKNOWN (never none); foreign hooks coexist" || no "F2" "$(sed -n '/^Paths outside/,/^$/p' <<<"$r" | tr '\n' '|')"
 else echo "  [NOT_EXECUTED] F2 non-root UNKNOWN arm (running as root)"; fi
+
+# F4: other network namespaces under the CLI's IFS=$'\n\t' (strict mode). The "ns pid" pairs
+# were read with the default-IFS `read`, so pid stayed empty: "(pid ) could not be inspected"
+# for every namespace. Stubbed find/readlink/timeout/nsenter (no namespace is entered);
+# the root check is real, so this arm runs as root only.
+if [[ $(id -u) -eq 0 ]]; then
+    mkdir -p "$SB/ns/bin"
+    printf '#!/bin/sh\necho "net:[4026531840]"\n' > "$SB/ns/bin/readlink"
+    printf '#!/bin/sh\nprintf "%%s\\n" "/proc/4000001/ns net:[4026532001]" "/proc/4000002/ns net:[4026531840]"\n' > "$SB/ns/bin/find"
+    printf '#!/bin/sh\nshift; exec "$@"\n' > "$SB/ns/bin/timeout"
+    printf '#!/bin/sh\n[ -n "$2" ] || exit 1\necho "2: mv0@if2: <BROADCAST,MULTICAST,UP> mtu 1500 qdisc noqueue state UP \\\\    macvlan mode bridge"\n' > "$SB/ns/bin/nsenter"
+    chmod +x "$SB/ns/bin/"*
+    r="$(env -i PATH="$SB/ns/bin:/usr/bin:/bin" LIB="$REPO/cli/lib/nftban/lib/nftban_forward.sh" bash -c 'IFS=$'"'"'\n\t'"'"'; source "$LIB"; nftban_forward_boundary_facts' 2>&1)"
+    [[ "$r" == *$'OUTSIDE\tmacvlan mv0 in network namespace net:[4026532001] (pid 4000001): leaves by its parent NIC'* && "$r" != *"(pid )"* && "$r" != *"could not be inspected"* ]] \
+        && ok "F4 namespaces are inspected with their pid under IFS=\$'\\n\\t' (was '(pid ) could not be inspected')" || no "F4" "$(tr '\n' '|' <<<"$r")"
+    # F5: find exits 1 when a process ends during the /proc walk; under the CLI's pipefail
+    # the whole list was discarded ("could not be listed").
+    printf '#!/bin/sh\nprintf "%%s\\n" "/proc/4000001/ns net:[4026532001]" "/proc/4000002/ns net:[4026531840]"\necho "find: /proc/4000003: No such file or directory" >&2\nexit 1\n' > "$SB/ns/bin/find"
+    r="$(env -i PATH="$SB/ns/bin:/usr/bin:/bin" LIB="$REPO/cli/lib/nftban/lib/nftban_forward.sh" bash -c 'set -o pipefail; IFS=$'"'"'\n\t'"'"'; source "$LIB"; nftban_forward_boundary_facts' 2>&1)"
+    [[ "$r" == *$'OUTSIDE\tmacvlan mv0 in network namespace net:[4026532001] (pid 4000001)'* && "$r" != *"could not be listed"* ]] \
+        && ok "F5 a process ending during the /proc walk (find rc 1) keeps the namespace list under pipefail (was 'could not be listed')" || no "F5" "$(tr '\n' '|' <<<"$r")"
+else echo "  [NOT_EXECUTED] F4/F5 namespace arms (need root for the real EUID check)"; fi
 
 if [[ -n "${FWD_REF_ROOT:-}" ]]; then
     echo "--- negative control: reference tree $FWD_REF_ROOT (C1 must FAIL) ---"
