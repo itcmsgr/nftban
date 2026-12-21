@@ -86,6 +86,21 @@ nftban_stats_manual_provenance() {
     printf '%s %s %s' "$op" "$per" "$adopted"
 }
 
+# STATS FEEDS MASTER (v1.241, UX-STATS-FEEDS-LOADED-WORDING-WHILE-FEEDS-OFF)
+# Prints on | off | unknown: the feeds master switch NFTBAN_FEEDS_ENABLED as the one feeds
+# reader reports it (`nftban-core feeds status --json` .master, as `nftban status` uses).
+# The feed counts below are source-list sizes; with the switch off nothing is loaded.
+_nftban_stats_feeds_master() {
+    local core="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core" fj="" m=""
+    if [[ -x "$core" ]] && command -v jq >/dev/null 2>&1; then
+        fj=$("$core" feeds status --json 2>/dev/null) || fj=""
+        if [[ -n "$fj" ]]; then
+            m=$(jq -r '.master | if . == true then "on" elif . == false then "off" else "unknown" end' <<<"$fj" 2>/dev/null) || m=""
+        fi
+    fi
+    printf '%s\n' "${m:-unknown}"
+}
+
 nftban_stats_generate_dashboard() {
     # Generate comprehensive terminal dashboard - Clean v1.0 layout
     # Usage: nftban_stats_generate_dashboard [since] [until]
@@ -268,6 +283,9 @@ nftban_stats_generate_dashboard() {
     fi
 
     # Count feeds (SINGLE SOURCE OF TRUTH from unified cache)
+    # v1.241: the feed lines follow the master switch (one read for the whole dashboard).
+    local _feeds_master
+    _feeds_master=$(_nftban_stats_feeds_master)
     local feeds_ipv4_total=0 feeds_ipv6_total=0
     if [[ "$use_unified_cache" == "true" ]]; then
         # Read from unified cache
@@ -311,7 +329,11 @@ nftban_stats_generate_dashboard() {
     # loaded is ALREADY inside the Direct Bans figures above. The two are neither
     # additive nor equal: whitelisted/bogon entries are skipped at load and
     # adjacent entries merge into one range element.
-    echo "  Threat Feeds (source-list entries; loaded into blacklist_ipv4/_ipv6, already counted above):"
+    case "$_feeds_master" in
+        on)  echo "  Threat Feeds (source-list entries; loaded into blacklist_ipv4/_ipv6, already counted above):" ;;
+        off) echo "  Threat Feeds (source-list entries on disk; master switch OFF: not loaded into the firewall):" ;;
+        *)   echo "  Threat Feeds (source-list entries; loaded state unknown, see: nftban feeds status):" ;;
+    esac
     printf "      %-16s %'d\n" "IPv4............" "$feeds_ipv4_total"
     printf "      %-16s %'d\n" "IPv6............" "$feeds_ipv6_total"
 
@@ -436,7 +458,11 @@ nftban_stats_generate_dashboard() {
     fi
 
     if type -t nftban_feeds_discover_all >/dev/null 2>&1 && type -t nftban_feeds_get_property >/dev/null 2>&1; then
-        echo "THREAT FEEDS"
+        case "$_feeds_master" in
+            off) echo "THREAT FEEDS (master switch OFF: lists on disk, not enforced)" ;;
+            on)  echo "THREAT FEEDS" ;;
+            *)   echo "THREAT FEEDS (enforcement unknown, see: nftban feeds status)" ;;
+        esac
         echo "───────────────────────────────────────────────────────────"
 
         local all_feeds
@@ -617,7 +643,11 @@ nftban_stats_generate_dashboard() {
     fi
 
     # Display counts
-    printf "  %-18s %'d IPs\n" "FEEDS" "$feeds_total"
+    if [[ "$_feeds_master" == "off" ]]; then
+        printf "  %-18s %'d IPs (source lists; master switch OFF, not enforced)\n" "FEEDS" "$feeds_total"
+    else
+        printf "  %-18s %'d IPs\n" "FEEDS" "$feeds_total"
+    fi
     printf "  %-18s %'d IPs\n" "LOGIN" "$login_count"
     printf "  %-18s %'d IPs\n" "PORTSCAN" "$portscan_count"
     printf "  %-18s %'d IPs\n" "DDOS" "$ddos_count"

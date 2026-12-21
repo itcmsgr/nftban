@@ -1,0 +1,68 @@
+
+USAGE:
+    nftban search <ip|port> [--no-interactive]
+
+DESCRIPTION:
+    Search for an IP address or port number across all NFTBan components:
+
+    IP Search:
+    - GeoIP country lookup (shows country code and name)
+    - GeoBan status (shows if country is banned)
+    - nftables sets (whitelist, temp_ban, user_blacklist, system_blacklist, feeds)
+    - Threat intelligence feeds (exact IP match)
+    - CIDR containment (checks if IP falls within any CIDR range in feeds)
+
+    Port Search:
+    - nftables port sets (tcp_ports_in/out, udp_ports_in/out, ssh_ports)
+    - Port configuration files (@SB@/etc/ports.d/*.conf)
+
+    If IP/port is found, shows location and details.
+    If the address is not banned, suggests the ban/whitelist commands.
+    If the kernel sets cannot be read, the ban status is "unavailable" (exit 3).
+
+OPTIONS:
+    --no-interactive    Show results only, no suggested commands
+    --json              Output in JSON format (includes GeoIP data)
+    -h, --help          Show this help
+
+EXAMPLES:
+    # Search for IP (shows country + ban status)
+    nftban search 192.0.2.100
+
+    # Search IPv6
+    nftban search 2001:db8::1
+
+    # Search CIDR (checks if any IP in range is banned)
+    nftban search 192.0.2.0/24
+
+    # Search for port
+    nftban search 8080
+
+    # Non-interactive (scripts)
+    nftban search 192.0.2.100 --no-interactive
+
+    # JSON output (includes GeoIP data)
+    nftban search 192.0.2.100 --json
+
+OUTPUT:
+    IP: 203.0.113.1
+    Country: DE (Germany)
+    Status: FOUND IN FEEDS
+    Feeds: tor-exit-nodes, firehol_level1
+
+NOTES:
+    - GeoIP lookup shows country code and name for single IPs
+    - GeoBan check shows if the IP's country is banned
+    - Searches all nftables sets (whitelist, blacklist)
+    - Searches downloaded threat feeds for exact IP matches
+    - Performs CIDR containment check (e.g., 0.0.0.0 found in 0.0.0.0/8)
+    - Searches port whitelist sets and config files
+    - Shows ban priority and type
+    - Shows when a banned IP was banned (and by which source) and when
+      the ban ends: a date for a timed ban, "never" for a permanent one
+      (--json: banned_at, expires_at, permanent, source; ban_note for a
+      permanent ban escalated from temporary bans; ban_status:
+      banned | whitelisted | not_banned | unavailable)
+    - GeoIP requires nftban-core binary and GeoIP database
+    - CIDR containment: IPv4 is native bash; IPv6 requires python3
+

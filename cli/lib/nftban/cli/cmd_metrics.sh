@@ -516,22 +516,29 @@ nftban_metrics_status() {
     # the timer ran, also with NFTBAN_EXPORT_PROMETHEUS=false (file stale or absent). Read the
     # switch the way the exporter does (nftban_unified_exporter.sh: metrics.conf <
     # metrics.conf.local < nftban.conf.local; unset = on only if the node_exporter dir exists).
-    local prom_on prom_file
-    prom_on=$(
+    local prom_on prom_file zbx_on zbx_server _cfg
+    _cfg=$(
         source "${NFTBAN_CONFIG_DIR}/conf.d/metrics.conf" 2>/dev/null || true
         source "${NFTBAN_LIB_DIR}/lib/env.sh" 2>/dev/null || true
         declare -F _source_local >/dev/null 2>&1 && _source_local "${NFTBAN_CONFIG_DIR}/conf.d/metrics.conf.local"
+        # v1.241 UX-METRICS-STATUS-VERDICT-IGNORES-ZABBIX-PATH: the Zabbix switch was read from
+        # the caller's environment only, where it is never set, so "Remote" always said None.
+        # Load it the way the exporter does (nftban_unified_exporter.sh: zabbix.conf <
+        # zabbix.conf.local < nftban.conf.local).
+        source "${NFTBAN_CONFIG_DIR}/conf.d/zabbix.conf" 2>/dev/null || true
+        declare -F _source_local >/dev/null 2>&1 && _source_local "${NFTBAN_CONFIG_DIR}/conf.d/zabbix.conf.local"
         declare -F nftban_config_apply_final_operator_overlay >/dev/null 2>&1 \
             && nftban_config_apply_final_operator_overlay
         if [[ -z "${NFTBAN_EXPORT_PROMETHEUS:-}" ]]; then
             [[ -d /var/lib/node_exporter/textfile_collector ]] && NFTBAN_EXPORT_PROMETHEUS=true || NFTBAN_EXPORT_PROMETHEUS=false
         fi
-        printf '%s\t%s/%s\n' "$NFTBAN_EXPORT_PROMETHEUS" \
+        local z=false
+        [[ "${NFTBAN_ZABBIX_ENABLED:-false}" =~ ^([Yy][Ee][Ss]|[Tt][Rr][Uu][Ee]|1|[Oo][Nn])$ ]] && z=true
+        printf '%s\t%s/%s\t%s\t%s\n' "$NFTBAN_EXPORT_PROMETHEUS" \
             "${NFTBAN_PROMETHEUS_TEXTFILE_DIR:-/var/lib/node_exporter/textfile_collector}" \
-            "${NFTBAN_PROMETHEUS_OUTPUT_FILE:-nftban.prom}"
+            "${NFTBAN_PROMETHEUS_OUTPUT_FILE:-nftban.prom}" "$z" "${NFTBAN_ZABBIX_SERVER:-}"
     )
-    prom_file="${prom_on#*$'\t'}"
-    prom_on="${prom_on%%$'\t'*}"
+    IFS=$'\t' read -r prom_on prom_file zbx_on zbx_server <<<"$_cfg" || true
 
     # Show export configuration
     # v1.240 BUG-METRICS-PROM-TEXTFILE-CLAIMS-OPENMETRICS-COMPLIANCE: the file is Prometheus text
@@ -540,8 +547,8 @@ nftban_metrics_status() {
     [[ "$prom_on" == "true" ]] && local_export="Prometheus text format (node_exporter textfile): $prom_file"
     local remote_export="None"
 
-    if [[ "${NFTBAN_ZABBIX_ENABLED:-false}" == "true" ]]; then
-        remote_export="Zabbix trapper (${NFTBAN_ZABBIX_SERVER:-not configured})"
+    if [[ "$zbx_on" == "true" ]]; then
+        remote_export="Zabbix trapper (${zbx_server:-not configured})"
     fi
 
     echo "Local:  $local_export"
@@ -551,19 +558,28 @@ nftban_metrics_status() {
     # ============================================================================
     # STATUS DISPLAY
     # ============================================================================
-    local all_running=true
+    # v1.241: the verdict counts the export PATHS this host uses (Prometheus textfile,
+    # Zabbix trapper) and their producer, the NFTBan exporter timer. Prometheus and
+    # node_exporter are consumers of the textfile path: when that path is off they are
+    # "not used on this host", and a stopped optional consumer is not a stopped subsystem.
+    local exporter_running=false vmagent_active=false
+    local -a path_ok=() path_problem=()
+    local next_cmd=""
+    systemctl is-active nftban-unified-exporter.timer &>/dev/null && exporter_running=true
+    systemctl is-active vmagent &>/dev/null && vmagent_active=true
 
     echo "Service Status:"
 
-    # Check Prometheus
+    # Check Prometheus (optional local consumer of the textfile path)
     local prometheus_service
     prometheus_service=$(nftban_distro_get_service prometheus 2>/dev/null || echo "prometheus")
     if systemctl is-active "$prometheus_service" &>/dev/null; then
         echo "  Prometheus:        Running"
         echo "   URL:               http://${NFTBAN_METRICS_PROMETHEUS_ADDR}/"
+    elif [[ "$prom_on" == "true" ]]; then
+        echo "  Prometheus:        Stopped (optional: a remote Prometheus can scrape this host)"
     else
-        echo "  Prometheus:        Stopped"
-        all_running=false
+        echo "  Prometheus:        Not used on this host (Prometheus textfile export is off)"
     fi
 
     echo ""
@@ -580,15 +596,16 @@ nftban_metrics_status() {
     if [[ "$node_exporter_running" == "true" ]]; then
         echo "  Node Exporter:     Running"
         echo "   URL:               http://${NFTBAN_METRICS_NODE_EXPORTER_ADDR}/metrics"
+    elif [[ "$prom_on" == "true" ]]; then
+        echo "  Node Exporter:     Stopped (it serves the textfile to scrapers)"
     else
-        echo "  Node Exporter:     Stopped"
-        all_running=false
+        echo "  Node Exporter:     Not used on this host (Prometheus textfile export is off)"
     fi
 
     echo ""
 
-    # Check NFTBan metrics exporter
-    if systemctl is-active nftban-unified-exporter.timer &>/dev/null; then
+    # Check NFTBan metrics exporter (the producer of every path)
+    if [[ "$exporter_running" == "true" ]]; then
         echo "  NFTBan Exporter:   Running"
         # v1.240 BUG-METRICS-STATUS-LAST-RUN-AND-JSON: "Last run" was the timer's LastTriggerUSec
         # (when the timer fired), not when the exporter service last finished, and not whether
@@ -618,24 +635,71 @@ nftban_metrics_status() {
         fi
     else
         echo "  NFTBan Exporter:   Stopped"
-        all_running=false
     fi
 
     echo ""
 
-    if [[ "$all_running" == true ]]; then
-        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-        echo "All metrics services running"
-        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    else
-        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-        echo "Some services stopped"
+    # Per-path verdict. The textfile path is working when the producer runs and the file
+    # was rewritten within 5 minutes (the timer runs every 60 s). A remote shipper (vmagent)
+    # scrapes node_exporter, so on such a host node_exporter is part of the path.
+    if [[ "$prom_on" == "true" ]]; then
+        local _age=""
+        [[ -f "$prom_file" ]] && _age=$(( $(date +%s) - $(stat -c %Y "$prom_file" 2>/dev/null || echo 0) ))
+        if [[ -z "$_age" ]]; then
+            path_problem+=("Prometheus textfile: $prom_file has not been written")
+            next_cmd="${next_cmd:-nftban metrics pipeline}"
+        elif (( _age > 300 )); then
+            path_problem+=("Prometheus textfile: $prom_file not updated for ${_age}s")
+            next_cmd="${next_cmd:-nftban metrics pipeline}"
+        elif [[ "$vmagent_active" == "true" && "$node_exporter_running" != "true" ]]; then
+            path_problem+=("Prometheus textfile: the remote shipper (vmagent) scrapes node_exporter, which is not running")
+            next_cmd="${next_cmd:-nftban metrics enable}"
+        else
+            path_ok+=("Prometheus textfile (updated ${_age}s ago)")
+        fi
+    fi
+    # The Zabbix path: the exporter does not record the result of its sends, so this
+    # status can show the path is configured and its producer runs, not that sends succeed.
+    if [[ "$zbx_on" == "true" ]]; then
+        if [[ -z "$zbx_server" ]]; then
+            path_problem+=("Zabbix trapper: enabled but no server is configured (NFTBAN_ZABBIX_SERVER)")
+            next_cmd="${next_cmd:-nftban zabbix status}"
+        else
+            path_ok+=("Zabbix trapper to ${zbx_server} (send results: nftban zabbix status)")
+        fi
+    fi
+
+    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+    if [[ "$prom_on" != "true" && "$zbx_on" != "true" ]]; then
+        echo "No metrics export path is configured"
         echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
         echo ""
         echo "To enable metrics collection:"
         echo ""
         echo "  nftban metrics enable"
         echo ""
+    elif [[ "$exporter_running" != "true" ]]; then
+        echo "NFTBan exporter stopped: no metrics are produced"
+        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+        echo ""
+        echo "Start it:"
+        echo ""
+        echo "  systemctl enable --now nftban-unified-exporter.timer"
+        echo ""
+    elif (( ${#path_problem[@]} > 0 )); then
+        echo "Metrics export problem"
+        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+        local _p
+        for _p in "${path_problem[@]}"; do echo "  - $_p"; done
+        for _p in "${path_ok[@]}"; do echo "  OK: $_p"; done
+        echo ""
+        echo "Next: $next_cmd"
+        echo ""
+    else
+        echo "Metrics export running"
+        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+        local _p
+        for _p in "${path_ok[@]}"; do echo "  OK: $_p"; done
     fi
 
     echo ""

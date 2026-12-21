@@ -456,8 +456,9 @@ Examples:
   nftban ban 2001:db8::1
 
 Notes:
-  - Whitelisted IPs are accepted before the ban sets in the nftban input
-    chain, so a ban does not block their traffic
+  - A whitelisted IP is refused: the ban paths skip exempt entries. Host input:
+    NFTBan accepts a whitelisted source before any ban, rate limit or port rule.
+    Forwarded traffic: exempt from bans only; forward port/route rows still apply
   - Bans do not apply to traffic entering from internal (container/route)
     interfaces, and an address on one is refused; use a forward route drop row
   - Without --timeout, ban is permanent until manually removed
@@ -471,8 +472,8 @@ Notes:
 
 Exit Codes:
   0   Ban applied (or queued via --async)
-  1   General error (invalid IP, IPC failure, write failure)
-  2   IP is whitelisted; ban refused
+  1   General error (invalid IP, IPC failure, write failure), or the IP is
+      whitelisted (ban refused)
   3   File path missing or unreadable (with --file)
 
 See also:

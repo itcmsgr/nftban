@@ -245,7 +245,7 @@ _nftban_portscan_verify_prefix() {
 declare -gA _PORTSCAN_CLASSIC_IP_PORTS=()       # IP -> ports seen (space-separated)
 declare -gA _PORTSCAN_CLASSIC_IP_TIMESTAMPS=()  # IP -> timestamps (space-separated)
 declare -gA _PORTSCAN_CLASSIC_IP_TARGETS=()     # IP -> target IPs (space-separated)
-declare -gA _PORTSCAN_CLASSIC_IP_BLOCKED=()     # IP -> block timestamp
+declare -gA _PORTSCAN_CLASSIC_IP_BLOCKED=()     # IP -> "block_ts:duration" (legacy: block_ts)
 declare -gA _PORTSCAN_CLASSIC_IP_BAN_COUNT=()   # IP -> number of times banned
 # v1.233.1 EVENT-TIME: per-connection evidence, one "ts,port,target" token per
 # recorded connection (space-separated), ts = the log line's OWN event time.
@@ -350,6 +350,11 @@ nftban_portscan_classic_load_state() {
                 ;;
         esac
     done < "$state_file"
+    # v1.241: entries whose ban has expired are dropped (not saved again).
+    local _blk
+    for _blk in "${!_PORTSCAN_CLASSIC_IP_BLOCKED[@]}"; do
+        _nftban_portscan_classic_block_active "$_blk" time || true
+    done
 
     return 0
 }
@@ -1487,6 +1492,34 @@ nftban_portscan_classic_cleanup_old_entries() {
     return 0
 }
 
+# v1.241 (BUG-PORTSCAN-CLASSIC-BLOCKED-STATE-NEVER-EXPIRES): a BLOCKED entry suppresses
+# re-detection only while the ban it records can still be in force. The entry is
+# "block_ts:duration"; a legacy entry (block_ts only, written before v1.241) uses
+# PORTSCAN_CLASSIC_BAN_DEFAULT. An expired or malformed entry is dropped, so a repeat
+# scanner is detected and banned again, and progressive banning (BAN_COUNT) applies.
+# A ban removed before its expiry (manual unban) is found with the daemon's existing
+# check request (nft_ipc_check: 1 = not in any ban set); the entry is dropped too. An
+# unanswered check (rc 2, daemon down) keeps the entry: no duplicate ban on doubt.
+# Second argument "time": the expiry test only, no daemon request (used at load).
+# Returns 0 while the entry is active, 1 otherwise.
+_nftban_portscan_classic_block_active() {
+    local ip="$1" mode="${2:-}" v ts dur now rc
+    v="${_PORTSCAN_CLASSIC_IP_BLOCKED[$ip]:-}"
+    [[ -n "$v" ]] || return 1
+    ts="${v%%:*}"; dur="${PORTSCAN_CLASSIC_BAN_DEFAULT:-1800}"
+    [[ "$v" == *:* ]] && dur="${v#*:}"
+    if declare -f nftban_timestamp_unix &>/dev/null; then now=$(nftban_timestamp_unix); else now=$(date +%s); fi
+    if [[ "$ts" =~ ^[0-9]+$ && "$dur" =~ ^[0-9]+$ && "$now" =~ ^[0-9]+$ ]] && (( now < ts + dur )); then
+        [[ "$mode" == time ]] && return 0
+        type -t nft_ipc_check &>/dev/null || return 0
+        rc=0; nft_ipc_check "$ip" 2>/dev/null || rc=$?
+        (( rc == 1 )) || return 0
+        _nftban_portscan_classic_log "INFO" "PORTSCAN_BLOCKED_CLEARED ip=${ip}: no longer in a ban set before its expiry (unbanned); detection resumes"
+    fi
+    unset '_PORTSCAN_CLASSIC_IP_BLOCKED[$ip]'
+    return 1
+}
+
 # =============================================================================
 # SCAN DETECTION
 # =============================================================================
@@ -1496,8 +1529,8 @@ nftban_portscan_classic_analyze_all() {
     local min_ports="${PORTSCAN_CLASSIC_MIN_PORTS}"
 
     for ip in "${!_PORTSCAN_CLASSIC_IP_PORTS[@]}"; do
-        # Skip already blocked IPs
-        [[ -n "${_PORTSCAN_CLASSIC_IP_BLOCKED[$ip]:-}" ]] && continue
+        # Skip an address only while the ban recorded for it can still be in force
+        _nftban_portscan_classic_block_active "$ip" && continue
 
         local scan_type
         # detect_scan_type returns 1 if no scan detected - that's normal behavior
@@ -1948,11 +1981,12 @@ nftban_portscan_classic_block_ip() {
         _PORTSCAN_CLASSIC_IP_BAN_COUNT["$ip"]=$((ban_count + 1))
     fi
 
-    # Record block - use timestamp library if available
+    # Record block - use timestamp library if available. v1.241: the applied duration is
+    # stored with it, so the entry stops suppressing detection when the ban expires.
     if declare -f nftban_timestamp_unix &>/dev/null; then
-        _PORTSCAN_CLASSIC_IP_BLOCKED["$ip"]=$(nftban_timestamp_unix)
+        _PORTSCAN_CLASSIC_IP_BLOCKED["$ip"]="$(nftban_timestamp_unix):${duration}"
     else
-        _PORTSCAN_CLASSIC_IP_BLOCKED["$ip"]=$(date +%s)
+        _PORTSCAN_CLASSIC_IP_BLOCKED["$ip"]="$(date +%s):${duration}"
     fi
     # v1.239 (BUG-PORTSCAN-CLASSIC-OFFSET-COMMITTED-BEFORE-PROCESSING): persist the ban
     # NOW, not only at the end of the cycle. The read position is committed after the
