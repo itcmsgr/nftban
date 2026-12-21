@@ -41,12 +41,12 @@ import (
 	"github.com/itcmsgr/nftban/pkg/version"
 )
 
-// The timers a completed install enables: 9 core + botscan + botscan-collector
+// The timers a completed install enables: 8 core + botscan + botscan-collector
 // (optional, enabled when the unit file exists — both ship). m1 RESULT.md.
 var lcCoreTimers = []string{
 	"nftban-maintenance.timer", "nftban-health.timer", "nftban-unified-exporter.timer",
 	"nftban-core-geoip.timer", "nftban-core-feeds.timer", "nftban-watchdog.timer",
-	"nftban-queue.timer", "nftban-update-check.timer", "nftban-geoban-refresh.timer",
+	"nftban-queue.timer", "nftban-geoban-refresh.timer",
 	"nftban-botscan.timer", "nftban-botscan-collector.timer",
 }
 
@@ -56,6 +56,8 @@ var lcOptInTimers = []string{
 	"nftban-pro-inventory.timer", "nftban-soak.timer", "nftban-tunnel.timer",
 	"nftban-rbl-check.timer", "nftban-snapshot.timer", "nftban-report-daily.timer",
 	"nftban-rebuild-recovery.timer",
+	// v1.241 (owner policy): the automatic update check is opt-in.
+	"nftban-update-check.timer",
 }
 
 const lcEmergencyKey = "inet:nftban_install_emergency"

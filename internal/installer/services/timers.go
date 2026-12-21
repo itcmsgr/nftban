@@ -12,7 +12,7 @@
 // meta:inventory.binaries=""
 // meta:inventory.env_vars=""
 // meta:inventory.config_files="/etc/nftban/nftban.conf"
-// meta:inventory.systemd_units="nftban-maintenance.timer, nftban-health.timer, nftban-unified-exporter.timer, nftban-core-geoip.timer, nftban-core-feeds.timer, nftban-watchdog.timer, nftban-queue.timer, nftban-update-check.timer, nftban-geoban-refresh.timer"
+// meta:inventory.systemd_units="nftban-maintenance.timer, nftban-health.timer, nftban-unified-exporter.timer, nftban-core-geoip.timer, nftban-core-feeds.timer, nftban-watchdog.timer, nftban-queue.timer, nftban-geoban-refresh.timer"
 // meta:inventory.network=""
 // meta:inventory.privileges="root"
 // =============================================================================
@@ -26,6 +26,12 @@ import (
 )
 
 // coreTimers are the timers enabled by default when NFTBAN_RECONCILE_CORE_TIMERS="true".
+//
+// v1.241 (owner policy, update-check): nftban-update-check.timer is NOT core. A fresh install
+// leaves the automatic update check off (opt-in: `nftban update auto enable` or
+// `nftban timers enable nftban-update-check.timer`); `nftban update check` stays available. On
+// upgrade the reconcile below never touches a timer outside these lists, so an operator's
+// enabled or disabled update-check is kept exactly.
 var coreTimers = []string{
 	"nftban-maintenance.timer",
 	"nftban-health.timer",
@@ -34,7 +40,6 @@ var coreTimers = []string{
 	"nftban-core-feeds.timer",
 	"nftban-watchdog.timer",
 	"nftban-queue.timer",
-	"nftban-update-check.timer",
 	"nftban-geoban-refresh.timer",
 }
 
