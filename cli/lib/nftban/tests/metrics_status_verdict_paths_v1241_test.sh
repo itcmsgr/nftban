@@ -7,10 +7,10 @@
 #
 # meta:name="metrics_status_verdict_paths_v1241_test"
 # meta:type="test"
-# meta:version="1.0.0"
+# meta:version="1.1.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-13"
-# meta:description="v1.241 UX-METRICS-STATUS-VERDICT-IGNORES-ZABBIX-PATH-SAYS-SOME-SERVICES-STOPPED. Sources the REAL cli/cmd_metrics.sh and runs nftban_metrics_status over fixture conf.d files (metrics.conf, zabbix.conf, zabbix.conf.local), a fixture textfile directory and a systemctl stub. Asserts: the Zabbix switch is read from conf.d like the exporter reads it (it was read from the caller's environment, so 'Remote' always said None); a Zabbix-only host with Prometheus and node_exporter stopped is 'Metrics export running', not 'Some services stopped', and is not told to run 'nftban metrics enable'; Prometheus/node_exporter are 'Not used on this host' when the textfile path is off; a host with no export path says so. Planted failures still fail: exporter timer stopped, textfile never written or older than 5 minutes, remote shipper (vmagent) without node_exporter, Zabbix enabled without a server. G3 (row 1327): node_exporter running while :9100 serves 0 nftban_ lines (the Debian distro unit reads its own textfile directory) is 'Running, NOT EXPORTING NFTBan series' naming the directory it reads, the verdict is a problem with next 'nftban metrics enable'; no answer on :9100 is NOT EXPORTING too; served lines are counted (curl stub). In-memory/hermetic: documentation IPs only, stubs only, no traffic, no firewall change."
+# meta:description="v1.241 UX-METRICS-STATUS-VERDICT-IGNORES-ZABBIX-PATH-SAYS-SOME-SERVICES-STOPPED. Sources the REAL cli/cmd_metrics.sh and runs nftban_metrics_status over fixture conf.d files (metrics.conf, zabbix.conf, zabbix.conf.local), a fixture textfile directory and a systemctl stub. Asserts: the Zabbix switch is read from conf.d like the exporter reads it (it was read from the caller's environment, so 'Remote' always said None); a Zabbix-only host with Prometheus and node_exporter stopped is 'Metrics export running', not 'Some services stopped', and is not told to run 'nftban metrics enable'; Prometheus/node_exporter are 'Not used on this host' when the textfile path is off; a host with no export path says so. Planted failures still fail: exporter timer stopped, textfile never written or older than 5 minutes, remote shipper (vmagent) without node_exporter, Zabbix enabled without a server. G3 (row 1327): node_exporter running while :9100 serves 0 nftban_ lines (the Debian distro unit reads its own textfile directory) is 'Running, NOT EXPORTING NFTBan series' naming the directory it reads, the verdict is a problem and 'nftban metrics enable' is not offered as its fix (v1.241 symlink revoked, print-only); no answer on :9100 is NOT EXPORTING too; served lines are counted (curl stub). In-memory/hermetic: documentation IPs only, stubs only, no traffic, no firewall change."
 #
 # meta:input="conf.d fixtures, a textfile fixture and a systemctl stub in a mktemp sandbox"
 # meta:output="PASS/FAIL lines; exit 0 on all-pass"
@@ -139,7 +139,9 @@ touch "$T/tf/nftban.prom"
 printf 'node_textfile_mtime_seconds{file="/var/lib/prometheus/node-exporter/apt.prom"} 1\nnode_textfile_mtime_seconds{file="/var/lib/prometheus/node-exporter/nvme.prom"} 1\nnode_textfile_scrape_error 0\n' > "$T/scrape"
 out=$(run)
 has "$out" "Node Exporter:     Running, NOT EXPORTING NFTBan series (it reads /var/lib/prometheus/node-exporter, not $T/tf" && ok "5a 0 nftban_ lines: NOT EXPORTING + the directory it reads" || bad "5a: $(grep 'Node Exporter:' <<<"$out")"
-has "$out" "Metrics export problem" && has "$out" "Next: nftban metrics enable" && ok "5b verdict: problem, next = metrics enable" || bad "5b: $(tail -6 <<<"$out")"
+# v1.241 (owner 2026-12-22, symlink revoked): enable no longer changes what the exporter reads, so
+# it is not offered as the fix; the probe line says what the operator can do (print only).
+has "$out" "Metrics export problem" && ! has "$out" "Next: nftban metrics enable" && ok "5b verdict: problem, not told that 'nftban metrics enable' fixes it" || bad "5b: $(tail -6 <<<"$out")"
 has "$out" "Metrics export running" && bad "5c still says running" || ok "5c not 'Metrics export running'"
 rm -f "$T/scrape"
 out=$(run)

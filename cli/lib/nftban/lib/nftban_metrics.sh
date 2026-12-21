@@ -29,13 +29,14 @@ if ! command -v nftban_distro_get_service &>/dev/null; then
 fi
 
 # ==============================================================================
-# v1.241 G3 (row 1327): the Debian/Ubuntu prometheus-node-exporter reads its own textfile
-# directory (built-in default /var/lib/prometheus/node-exporter, ARGS="" in
-# /etc/default/prometheus-node-exporter), not NFTBan's, so :9100 served 0 nftban_ series.
-# The unified exporter stays the ONE writer of <NFTBan textfile dir>/nftban.prom; this adds
-# one root-owned symlink <distro dir>/nftban.prom -> that file (the writer's mktemp+mv
-# replaces the target; the link keeps pointing at it). No drop-in, no ACL, no change to the
-# distro unit or to its directory's other files.
+# v1.241 (row 1327, owner 2026-12-22): NFTBan publishes ONE file, <NFTBan textfile dir>/nftban.prom
+# (unified exporter, the only writer). A node exporter that does not read that directory does not
+# serve NFTBan series (Debian/Ubuntu/EPEL prometheus-node-exporter read /var/lib/prometheus/
+# node-exporter). The batch-5 symlink into that directory is REVOKED: NFTBan never writes into
+# another package's directory or configuration. Instead the INSTALLED exporter is probed
+# (read-only) and, only when every fact is known and consistent, the exact ARGS line is PRINTED
+# for the operator. Decisions follow from measured capability, never from a distro/version table;
+# anything unknown or contradictory = UNKNOWN = status only.
 # ==============================================================================
 
 # _nftban_metrics_prom_target : the file the unified exporter publishes (same defaults).
@@ -44,66 +45,174 @@ _nftban_metrics_prom_target() {
         "${NFTBAN_PROMETHEUS_OUTPUT_FILE:-nftban.prom}"
 }
 
-# _nftban_metrics_distro_textfile_dir <service> : the textfile directory the distro node
-# exporter reads (its --collector.textfile.directory, else the binary's built-in default).
-# Prints nothing unless <service> is prometheus-node-exporter and the directory exists and
-# is not NFTBan's own.
-_nftban_metrics_distro_textfile_dir() {
-    local svc="$1" pid="" dir="" bin="" own
-    [[ "$svc" == "prometheus-node-exporter" ]] || return 0
+_nftban_metrics_kv() { printf '%s\n' "$@"; }
+# _nftban_metrics_read_cmdline <pid> : the NUL-separated argv of a process (fails if unreadable).
+_nftban_metrics_read_cmdline() { [[ -r "/proc/$1/cmdline" ]] && cat -- "/proc/$1/cmdline"; }
+
+# _nftban_metrics_exporter_probe [unit] : D1-D7, read-only (no write, no restart). Prints
+# key=value lines: state= NO_EXPORTER|UNKNOWN|TEXTFILE_OFF|INTEGRATED|MULTI|SINGLE, unit=,
+# dir= (one line per directory the running exporter reads), printable=0|1, envfile=,
+# newargs= (MULTI+printable only), reason= (UNKNOWN only).
+_nftban_metrics_exporter_probe() {
+    local unit="${1:-}" u pid exe own help="" hb="" cap="" a i ext
+    local IFS=$' \t\n'   # the CLI may run with another IFS; word splitting of ARGS is systemd's
+    local -a argv=() dirs=() cand=()
     own=$(_nftban_metrics_prom_target); own="${own%/*}"
-    pid=$(systemctl show -p MainPID --value "$svc" 2>/dev/null) || pid=""
-    if [[ "$pid" =~ ^[1-9][0-9]*$ && -r "/proc/$pid/cmdline" ]]; then
-        dir=$(tr '\0' '\n' < "/proc/$pid/cmdline" | awk '
-            p { print; exit }
-            /^--collector\.textfile\.directory=/ { sub(/^[^=]*=/, ""); print; exit }
-            /^--collector\.textfile\.directory$/ { p = 1 }')
-        bin=$(readlink "/proc/$pid/exe" 2>/dev/null) || bin=""
+    # D1 the active exporter unit (existing name list of nftban_metrics_start_stack)
+    if [[ -z "$unit" ]]; then
+        u=$(nftban_distro_get_service node_exporter 2>/dev/null) || u=""
+        [[ -n "$u" ]] && cand+=("$u")
+        cand+=(prometheus-node-exporter node_exporter node-exporter)
+        for u in "${cand[@]}"; do
+            systemctl is-active --quiet "$u" 2>/dev/null && { unit="$u"; break; }
+        done
+        [[ -n "$unit" ]] || { _nftban_metrics_kv "state=NO_EXPORTER"; return 0; }
     fi
-    if [[ -z "$dir" ]]; then
-        [[ -n "$bin" && -x "$bin" ]] || bin=/usr/bin/prometheus-node-exporter
-        [[ -x "$bin" ]] || return 0
-        dir=$("$bin" --help 2>&1 | awk '{
-            for (i = 1; i <= NF; i++) if ($i ~ /^--collector\.textfile\.directory=/) {
-                v = $i; sub(/^[^=]*=/, "", v); gsub(/"/, "", v); print v; exit } }')
+    _nftban_metrics_kv "unit=$unit"
+    # D2 what RUNS: the main process' argv; the executable is argv[0] as systemd started it (the
+    # INSTALLED path, readable by an operator too), else /proc/<pid>/exe (root only)
+    pid=$(systemctl show -p MainPID --value "$unit" 2>/dev/null) || pid=""
+    if [[ ! "$pid" =~ ^[1-9][0-9]*$ ]] || ! mapfile -d '' -t argv < <(_nftban_metrics_read_cmdline "$pid") \
+       || [[ ${#argv[@]} -eq 0 ]]; then
+        _nftban_metrics_kv "state=UNKNOWN" "reason=main process of $unit not readable"; return 0
     fi
-    [[ -n "$dir" && -d "$dir" && "$dir" != "$own" ]] || return 0
-    printf '%s\n' "$dir"
+    exe="${argv[0]}"
+    [[ "$exe" == /* && -x "$exe" ]] || exe=$(readlink "/proc/$pid/exe" 2>/dev/null) || exe=""
+    if [[ -z "$exe" || ! -x "$exe" ]]; then
+        _nftban_metrics_kv "state=UNKNOWN" "reason=executable of $unit not readable"; return 0
+    fi
+    # D3 textfile collector on?
+    ext=0
+    for a in "${argv[@]:1}"; do
+        [[ "$a" == --no-collector.textfile ]] && { _nftban_metrics_kv "state=TEXTFILE_OFF"; return 0; }
+        [[ "$a" == --collector.textfile ]] && ext=1
+    done
+    for a in "${argv[@]:1}"; do
+        [[ "$a" == --collector.disable-defaults && $ext -eq 0 ]] && { _nftban_metrics_kv "state=TEXTFILE_OFF"; return 0; }
+    done
+    # D4 the directories it reads: argv, else the default its own --help prints
+    for (( i = 1; i < ${#argv[@]}; i++ )); do
+        a="${argv[i]}"
+        if [[ "$a" == --collector.textfile.directory=* ]]; then dirs+=("${a#*=}")
+        elif [[ "$a" == --collector.textfile.directory ]]; then (( i + 1 < ${#argv[@]} )) && dirs+=("${argv[i+1]}"); i=$(( i + 1 ))
+        fi
+    done
+    help=$(timeout 5 "$exe" --help 2>&1) || true
+    # the flag's help block: its line plus the description lines up to the next flag
+    hb=$(awk '/^[[:space:]]*--collector\.textfile\.directory[=[:space:]]/ { p = 1; print; next }
+              p && /^[[:space:]]*--/ { exit } p { print }' <<<"$help")
+    if [[ ${#dirs[@]} -eq 0 ]]; then
+        a=$(awk 'NR == 1 { sub(/^[[:space:]]*--collector\.textfile\.directory=?/, ""); sub(/[[:space:]].*$/, ""); gsub(/"/, ""); print }' <<<"$hb")
+        [[ -n "$a" ]] || { _nftban_metrics_kv "state=UNKNOWN" "reason=the textfile directory of $unit could not be determined"; return 0; }
+        dirs=("$a")
+    fi
+    for a in "${dirs[@]}"; do _nftban_metrics_kv "dir=$a"; done
+    # D5 already reads NFTBan's directory
+    for a in "${dirs[@]}"; do
+        [[ "${a%/}" == "${own%/}" ]] && { _nftban_metrics_kv "state=INTEGRATED"; return 0; }
+    done
+    # D6 capability, as the installed binary states it
+    if [[ -z "$hb" ]]; then
+        _nftban_metrics_kv "state=UNKNOWN" "reason=$exe --help does not describe --collector.textfile.directory"; return 0
+    elif grep -q '(repeatable)' <<<"$hb"; then cap=MULTI
+    else
+        _nftban_metrics_kv "state=SINGLE"; return 0
+    fi
+    _nftban_metrics_kv "state=$cap"
+    # D7 printable: ExecStart = "<path> $ARGS", ONE EnvironmentFile, no drop-in, no ARGS in
+    # Environment=, and the file's ARGS = the running arguments (else: edited, not restarted)
+    local es envf dropin envv line val
+    local -a tok=() keep=()
+    es=$(systemctl show -p ExecStart --value "$unit" 2>/dev/null) || es=""
+    envf=$(systemctl show -p EnvironmentFiles --value "$unit" 2>/dev/null) || envf=""
+    dropin=$(systemctl show -p DropInPaths --value "$unit" 2>/dev/null) || dropin=""
+    envv=$(systemctl show -p Environment --value "$unit" 2>/dev/null) || envv=""
+    if [[ $(grep -c 'argv\[\]=' <<<"$es") -ne 1 || ! "$es" =~ argv\[\]=[^[:space:]]+[[:space:]]+\$\{?ARGS\}?[[:space:]]*\; ]] \
+       || [[ $(grep -c . <<<"$envf") -ne 1 || -n "$dropin" || "$envv" == *ARGS=* ]]; then
+        _nftban_metrics_kv "printable=0"; return 0
+    fi
+    envf="${envf%% (*}"; envf="${envf#-}"
+    line=$(grep -E '^[[:space:]]*ARGS=' "$envf" 2>/dev/null | tail -n 1) || line=""
+    val="${line#*ARGS=}"
+    if [[ "$val" =~ ^\"([^\"]*)\"[[:space:]]*$ || "$val" =~ ^\'([^\']*)\'[[:space:]]*$ ]]; then val="${BASH_REMATCH[1]}"
+    elif [[ "$val" =~ [\"\'] ]]; then _nftban_metrics_kv "printable=0"; return 0
+    fi
+    if [[ -z "$line" || "$val" == *[\$\`\\]* || "$(grep -cE '^[[:space:]]*ARGS=' "$envf")" -ne 1 ]]; then
+        _nftban_metrics_kv "printable=0"; return 0
+    fi
+    read -r -a tok <<<"$val" || true
+    if [[ "${tok[*]-}" != "${argv[*]:1}" ]]; then
+        _nftban_metrics_kv "printable=0"; return 0
+    fi
+    for (( i = 0; i < ${#tok[@]}; i++ )); do
+        a="${tok[i]}"
+        [[ "$a" == --collector.textfile.directory=* ]] && continue
+        [[ "$a" == --collector.textfile.directory ]] && { i=$(( i + 1 )); continue; }
+        keep+=("$a")
+    done
+    for a in "${dirs[@]}" "$own"; do keep+=("--collector.textfile.directory=$a"); done
+    _nftban_metrics_kv "printable=1" "envfile=$envf" "newargs=${keep[*]}"
 }
 
-# _nftban_metrics_link_distro_textfile <service> <verbose> : add the symlink (root context).
-_nftban_metrics_link_distro_textfile() {
-    local svc="$1" verbose="${2:-true}" dir link target
-    target=$(_nftban_metrics_prom_target)
-    dir=$(_nftban_metrics_distro_textfile_dir "$svc") || dir=""
-    [[ -n "$dir" ]] || return 0
-    link="$dir/${target##*/}"
-    if [[ -L "$link" && "$(readlink "$link")" == "$target" ]]; then
-        [[ "$verbose" == "true" ]] && echo "  ✓ $svc reads $dir ($link -> $target)"
-        return 0
-    fi
-    if [[ -e "$link" || -L "$link" ]]; then
-        [[ "$verbose" == "true" ]] && echo "  ⚠️  $svc reads $dir; $link exists and is not NFTBan's link, left unchanged: NFTBan series are NOT served by $svc"
-        return 1
-    fi
-    if ln -s "$target" "$link" 2>/dev/null; then
-        [[ "$verbose" == "true" ]] && echo "  ✓ $svc reads $dir: linked $link -> $target"
-        return 0
-    fi
-    [[ "$verbose" == "true" ]] && echo "  ⚠️  could not create $link: NFTBan series are NOT served by $svc"
-    return 1
+# _nftban_metrics_exporter_report <probe output> : the operator text (no write, no restart).
+_nftban_metrics_exporter_report() {
+    local probe="$1" st unit own dirs
+    own=$(_nftban_metrics_prom_target); own="${own%/*}"
+    st=$(sed -n 's/^state=//p' <<<"$probe"); unit=$(sed -n 's/^unit=//p' <<<"$probe")
+    dirs=$(sed -n 's/^dir=//p' <<<"$probe" | paste -sd, - | sed 's/,/, /g')
+    case "$st" in
+        INTEGRATED) echo "  ✓ $unit reads $own" ;;
+        MULTI)
+            if [[ "$(sed -n 's/^printable=//p' <<<"$probe")" == 1 ]]; then
+                echo "  ℹ️  NFTBan metrics are not scraped by $unit (it reads ${dirs}). Nothing was changed."
+                echo "     To add NFTBan's directory, as root, set in $(sed -n 's/^envfile=//p' <<<"$probe"):"
+                echo "       ARGS=\"$(sed -n 's/^newargs=//p' <<<"$probe")\""
+                echo "     then: systemctl restart $unit"
+            else
+                echo "  ℹ️  NFTBan metrics are not scraped by $unit (it reads ${dirs}). Nothing was changed."
+                echo "     Its start command is customised: add --collector.textfile.directory=$own where you set its arguments, then restart it."
+            fi ;;
+        SINGLE) echo "  ℹ️  NFTBan metrics produced; integration with this node_exporter not completed; other applications' metrics unaffected" ;;
+        TEXTFILE_OFF) echo "  ℹ️  $unit has its textfile collector off: NFTBan metrics are not scraped by it. Nothing was changed." ;;
+        UNKNOWN) echo "  ℹ️  Integration with ${unit:-the node exporter} could not be determined ($(sed -n 's/^reason=//p' <<<"$probe")); nothing was changed." ;;
+        *) : ;;
+    esac
 }
 
-# _nftban_metrics_unlink_distro_textfile <verbose> : remove the symlink only when it is ours.
-_nftban_metrics_unlink_distro_textfile() {
-    local verbose="${1:-true}" dir link target
-    target=$(_nftban_metrics_prom_target)
-    dir=$(_nftban_metrics_distro_textfile_dir prometheus-node-exporter) || dir=""
-    [[ -n "$dir" ]] || return 0
-    link="$dir/${target##*/}"
-    if [[ -L "$link" && "$(readlink "$link")" == "$target" ]]; then
-        rm -f -- "$link" && [[ "$verbose" == "true" ]] && echo "  ✓ Removed $link"
-    fi
+# _nftban_metrics_exporter_oneline <probe output> : the same facts as ONE status line; prints
+# nothing for INTEGRATED/NO_EXPORTER. The SINGLE text is the owner's wording (2026-12-22).
+_nftban_metrics_exporter_oneline() {
+    local probe="$1" own unit
+    own=$(_nftban_metrics_prom_target); own="${own%/*}"; unit=$(sed -n 's/^unit=//p' <<<"$probe")
+    case "$(sed -n 's/^state=//p' <<<"$probe")" in
+        MULTI)
+            if [[ "$(sed -n 's/^printable=//p' <<<"$probe")" == 1 ]]; then
+                printf 'nftban metrics not scraped by the distro exporter: set in %s: ARGS="%s", then: systemctl restart %s\n' \
+                    "$(sed -n 's/^envfile=//p' <<<"$probe")" "$(sed -n 's/^newargs=//p' <<<"$probe")" "$unit"
+            else
+                printf 'nftban metrics not scraped by the distro exporter: add --collector.textfile.directory=%s to the arguments of %s, then restart it\n' "$own" "$unit"
+            fi ;;
+        SINGLE) echo "NFTBan metrics produced; integration with this node_exporter not completed; other applications' metrics unaffected" ;;
+        TEXTFILE_OFF) echo "$unit has its textfile collector off" ;;
+        UNKNOWN) echo "integration with ${unit:-the node exporter} could not be determined ($(sed -n 's/^reason=//p' <<<"$probe"))" ;;
+        *) : ;;
+    esac
+}
+
+# _nftban_metrics_remove_old_link <probe output> <verbose> : remove the symlink the batch-5 build
+# created (<distro dir>/nftban.prom -> NFTBan's file). Only in a directory the running exporter
+# confirmed (probe dir=), only a symlink whose target is byte-equal to NFTBan's file, never a
+# regular file or another link, never followed (find -type l -lname ... -delete acts on the
+# entry itself). Idempotent: nothing to remove = no output, rc 0.
+_nftban_metrics_remove_old_link() {
+    local probe="$1" verbose="${2:-true}" target own d gone
+    target=$(_nftban_metrics_prom_target); own="${target%/*}"
+    [[ "$target" == /* && "$target" != *[\*\?\[\\]* ]] || return 0
+    while IFS= read -r d; do
+        [[ "$d" == /* && "${d%/}" != "${own%/}" && -d "$d" && ! -L "$d" && "$d" != *[\*\?\[]* ]] || continue
+        gone=$(find "$d" -mindepth 1 -maxdepth 1 -name "${target##*/}" -type l -lname "$target" -print -delete 2>/dev/null) || gone=""
+        [[ -n "$gone" && "$verbose" == "true" ]] && echo "  ✓ Removed the old NFTBan link $gone"
+    done < <(sed -n 's/^dir=//p' <<<"$probe")
     return 0
 }
 
@@ -149,7 +258,10 @@ nftban_metrics_start_stack() {
 
     if [[ "$node_exporter_started" == "true" ]]; then
         [[ "$verbose" == "true" ]] && echo "  ✓ Node Exporter running ($node_exporter_service)"
-        _nftban_metrics_link_distro_textfile "$node_exporter_service" "$verbose" || true
+        # v1.241: read-only probe; remove only NFTBan's own old link; print, never edit
+        local _probe; _probe=$(_nftban_metrics_exporter_probe "$node_exporter_service") || _probe=""
+        _nftban_metrics_remove_old_link "$_probe" "$verbose"
+        [[ "$verbose" == "true" ]] && _nftban_metrics_exporter_report "$_probe"
     else
         [[ "$verbose" == "true" ]] && echo "  ❌ Node Exporter service not found"
         return 1
@@ -216,8 +328,8 @@ nftban_metrics_stop_stack() {
         [[ "$verbose" == "true" ]] && echo "  ✓ NFTBan metrics exporter stopped"
     fi
 
-    # v1.241 G3: remove the distro textfile link, only if it is NFTBan's
-    _nftban_metrics_unlink_distro_textfile "$verbose"
+    # v1.241: remove the batch-5 link, only NFTBan's own and only while the exporter still runs (its directory is confirmed)
+    _nftban_metrics_remove_old_link "$(_nftban_metrics_exporter_probe || true)" "$verbose"
 
     # Stop Prometheus
     local prometheus_service
@@ -595,7 +707,10 @@ nftban_metrics_start_stack_victoriametrics() {
 
     if [[ "$node_exporter_started" == "true" ]]; then
         [[ "$verbose" == "true" ]] && echo "  ✓ Node Exporter running ($node_exporter_service)"
-        _nftban_metrics_link_distro_textfile "$node_exporter_service" "$verbose" || true
+        # v1.241: read-only probe; remove only NFTBan's own old link; print, never edit
+        local _probe; _probe=$(_nftban_metrics_exporter_probe "$node_exporter_service") || _probe=""
+        _nftban_metrics_remove_old_link "$_probe" "$verbose"
+        [[ "$verbose" == "true" ]] && _nftban_metrics_exporter_report "$_probe"
     else
         [[ "$verbose" == "true" ]] && echo "  ❌ Node Exporter service not found"
         return 1
@@ -657,8 +772,8 @@ nftban_metrics_stop_stack_victoriametrics() {
         [[ "$verbose" == "true" ]] && echo "  ✓ NFTBan metrics exporter stopped"
     fi
 
-    # v1.241 G3: remove the distro textfile link, only if it is NFTBan's
-    _nftban_metrics_unlink_distro_textfile "$verbose"
+    # v1.241: remove the batch-5 link, only NFTBan's own and only while the exporter still runs (its directory is confirmed)
+    _nftban_metrics_remove_old_link "$(_nftban_metrics_exporter_probe || true)" "$verbose"
 
     # Stop VictoriaMetrics
     if systemctl list-unit-files "victoriametrics.service" &>/dev/null; then
@@ -750,9 +865,12 @@ nftban_metrics_check_victoriametrics_health() {
 
 # Export all functions
 export -f _nftban_metrics_prom_target
-export -f _nftban_metrics_distro_textfile_dir
-export -f _nftban_metrics_link_distro_textfile
-export -f _nftban_metrics_unlink_distro_textfile
+export -f _nftban_metrics_kv
+export -f _nftban_metrics_read_cmdline
+export -f _nftban_metrics_exporter_probe
+export -f _nftban_metrics_exporter_report
+export -f _nftban_metrics_exporter_oneline
+export -f _nftban_metrics_remove_old_link
 export -f nftban_metrics_start_stack
 export -f nftban_metrics_stop_stack
 export -f nftban_metrics_is_running

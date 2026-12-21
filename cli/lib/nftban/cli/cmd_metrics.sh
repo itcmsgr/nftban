@@ -387,10 +387,10 @@ nftban_metrics_enable() {
        systemctl is-active prometheus &>/dev/null && \
        systemctl is-active nftban-unified-exporter.timer &>/dev/null; then
         echo "Prometheus metrics already enabled"
-        # v1.241 G3: a host enabled before v1.241 has no distro textfile link yet
-        if systemctl is-active prometheus-node-exporter &>/dev/null; then
-            _nftban_metrics_link_distro_textfile prometheus-node-exporter true || true
-        fi
+        # v1.241: remove only NFTBan's own batch-5 link; say what the exporter reads (print only)
+        local _probe; _probe=$(_nftban_metrics_exporter_probe) || _probe=""
+        _nftban_metrics_remove_old_link "$_probe" true
+        _nftban_metrics_exporter_report "$_probe"
         echo ""
         echo "Prometheus:  http://${NFTBAN_METRICS_PROMETHEUS_ADDR}/"
         echo "Metrics:     http://${NFTBAN_METRICS_NODE_EXPORTER_ADDR}/metrics"
@@ -602,10 +602,12 @@ nftban_metrics_status() {
         node_exporter_running=true
     fi
 
-    # v1.241 G3 (row 1327): a running node_exporter is not proof that it serves NFTBan's file.
-    # The Debian/Ubuntu unit reads its own textfile directory, and status said Running while
-    # :9100 served 0 nftban_ series. Count them; name the directories it does read.
-    local ne_series="" ne_reason=""
+    # v1.241 (row 1327): a running node_exporter is not proof that it serves NFTBan's file.
+    # The Debian/Ubuntu/EPEL unit reads its own textfile directory, and status said Running while
+    # :9100 served 0 nftban_ series. Count them; then say, from the read-only probe of the running
+    # exporter, what the operator can do (print only: NFTBan never edits the exporter's config).
+    # A single-directory exporter is the owner's accepted state (2026-12-22), not a problem.
+    local ne_series="" ne_reason="" ne_single=""
     if [[ "$node_exporter_running" == "true" && "$prom_on" == "true" ]]; then
         local _body=""
         if ! command -v curl >/dev/null 2>&1; then
@@ -617,13 +619,23 @@ nftban_metrics_status() {
             if [[ "$ne_series" == "0" ]]; then
                 local _dirs
                 _dirs=$(awk -F'"' '/^node_textfile_mtime_seconds\{file="/ { d = $2; sub(/\/[^\/]*$/, "", d); if (!s[d]++) printf "%s%s", (n++ ? ", " : ""), d }' <<<"$_body")
-                ne_reason="it reads ${_dirs:-no textfile directory}, not ${prom_file%/*} (fix: nftban metrics enable)"
+                local _probe _line
+                _probe=$(_nftban_metrics_exporter_probe 2>/dev/null) || _probe=""
+                _line=$(_nftban_metrics_exporter_oneline "$_probe" 2>/dev/null) || _line=""
+                if [[ "$(sed -n 's/^state=//p' <<<"$_probe")" == SINGLE ]]; then
+                    ne_single="$_line"
+                else
+                    ne_reason="it reads ${_dirs:-no textfile directory}, not ${prom_file%/*}${_line:+; $_line}"
+                fi
             fi
         fi
     fi
 
     if [[ "$node_exporter_running" == "true" && -n "$ne_reason" ]]; then
         echo "  Node Exporter:     Running, NOT EXPORTING NFTBan series ($ne_reason)"
+        echo "   URL:               http://${NFTBAN_METRICS_NODE_EXPORTER_ADDR}/metrics"
+    elif [[ "$node_exporter_running" == "true" && -n "$ne_single" ]]; then
+        echo "  Node Exporter:     Running ($ne_single)"
         echo "   URL:               http://${NFTBAN_METRICS_NODE_EXPORTER_ADDR}/metrics"
     elif [[ "$node_exporter_running" == "true" ]]; then
         echo "  Node Exporter:     Running${ne_series:+ ($ne_series nftban_ lines served)}"
@@ -688,7 +700,8 @@ nftban_metrics_status() {
             next_cmd="${next_cmd:-nftban metrics enable}"
         elif [[ -n "$ne_reason" ]]; then
             path_problem+=("Prometheus textfile: node_exporter is NOT EXPORTING NFTBan series ($ne_reason)")
-            next_cmd="${next_cmd:-nftban metrics enable}"
+        elif [[ -n "$ne_single" ]]; then
+            path_ok+=("Prometheus textfile (updated ${_age}s ago; $ne_single)")
         else
             path_ok+=("Prometheus textfile (updated ${_age}s ago)")
         fi
