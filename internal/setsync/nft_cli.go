@@ -209,7 +209,16 @@ func nftDeleteElementExact(family, table, setName, element string) error {
 // on Rocky 10 Enforcing every unified set replace failed ("open /tmp/nftban-setrepl-*.nft:
 // permission denied", no AVC logged) and the sync still reported OK. nftband_t manages files
 // in /run/nftban (nftban_var_run_t). A variable so hermetic tests can point it elsewhere.
-var scriptTempDir = "/run/nftban"
+//
+// v1.241 (firewall integrity, RC1; design FS_SECURITY_RUN_ROOT_FILES §2.4a): NOT /run/nftban
+// either. That directory is owned by the nftban service account, which can unlink and rename
+// entries in it, so between Close and nft's open-by-name the script's NAME could be pointed at a
+// file of its own and root's nft would load any nft syntax (flush ruleset, accept rules) from it.
+// /run/nftban-writers is root-written (fhs-spec.yaml: 2710 root:nftban, tmpfiles), so only root
+// can create, unlink or rename entries there; it has the same SELinux type (nftban_var_run_t,
+// nftban.fc), so nftband_t and the nft it executes in nftband_t (no transition) keep their access.
+// Gate: scripts/ci/check-nft-script-root-dir.sh.
+var scriptTempDir = "/run/nftban-writers"
 
 func replaceSetElementsViaFile(family, table, setName string, elements []string) error {
 	tmpfile, err := os.CreateTemp(scriptTempDir, "nftban-setrepl-*.nft")
