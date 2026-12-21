@@ -663,9 +663,13 @@ _trust_clear_whitelist() {
 # Same pattern as feeds (nft_ipc_apply_ruleset) and geoban modules.
 # No firewall reload needed — elements are added directly to live sets.
 
+# v1.241 (row 514): on failure _TRUST_APPLY_FAIL names the real cause, for the caller to
+# print. Before, every caller printed "IPC unavailable" whatever had failed.
+_TRUST_APPLY_FAIL=""
 _trust_apply_to_nft() {
     local provider="${1^^}"
     local ipv4_cache ipv6_cache
+    _TRUST_APPLY_FAIL=""
     ipv4_cache=$(_trust_get_cache_file "$provider" "ipv4")
     ipv6_cache=$(_trust_get_cache_file "$provider" "ipv6")
 
@@ -680,14 +684,17 @@ _trust_apply_to_nft() {
 
     # Guard: IPC must be available
     if ! type -t nft_ipc_apply_ruleset >/dev/null 2>&1; then
-        _trust_log "WARNING" "IPC unavailable — run 'nftban sync' to apply trust IPs"
-        echo "[!] IPC unavailable — run 'nftban sync' to apply trust IPs"
+        _TRUST_APPLY_FAIL="IPC library not loaded (${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_ipc.sh)"
+        _trust_log "WARNING" "${_TRUST_APPLY_FAIL} — run 'nftban sync' to apply trust IPs"
         return 1
     fi
 
     # Build atomic nft fragment from cache files
     local nft_fragment
-    nft_fragment=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/nftban_trust_frag_XXXXXX.nft") || return 1
+    nft_fragment=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/nftban_trust_frag_XXXXXX.nft") || {
+        _TRUST_APPLY_FAIL="cannot create a temporary file in ${NFTBAN_RUN_DIR:-/run/nftban}"
+        return 1
+    }
 
     local ipv4_count=0 ipv6_count=0
 
@@ -730,11 +737,13 @@ _trust_apply_to_nft() {
     # IPC-failure fallback (mixed-version rollout safety). Ordering is
     # write-durable-source-THEN-sync.
     if [[ -s "$nft_fragment" ]]; then
-        if nft_ipc_sync_or_apply "trust" "$nft_fragment" 2>/dev/null; then
+        # v1.241 (row 514): the helper's stderr is the failure reason; it was discarded.
+        if nft_ipc_sync_or_apply "trust" "$nft_fragment"; then
             _trust_log "INFO" "Applied ${ipv4_count} IPv4 + ${ipv6_count} IPv6 CIDRs to whitelist sets"
             rm -f "$nft_fragment"
             return 0
         else
+            _TRUST_APPLY_FAIL="the daemon sync and the direct set update both failed (see the messages above)"
             _trust_log "ERROR" "Failed to apply trust CIDRs via IPC"
             rm -f "$nft_fragment"
             return 1
@@ -942,7 +951,14 @@ nftban_trust_enable() {
     if _trust_apply_to_nft "$provider"; then
         echo "[OK] Firewall updated"
     else
-        echo "[!] IPC unavailable — run 'nftban sync' to apply"
+        # v1.241 (row 514): no [OK] box and rc 1. The TRUST_<P>_ENABLED write and the
+        # whitelist.d file are KEPT, as geoban keeps its durable source: the next full sync
+        # applies them.
+        echo "[X] NOT applied to the firewall: ${_TRUST_APPLY_FAIL:-apply failed}"
+        echo "    Configured, not applied: ${var_name}=\"true\" and $(_trust_get_whitelist_file "$provider") are saved."
+        echo "    Apply them with: nftban sync"
+        _trust_log "ERROR" "$name configured but NOT applied: ${_TRUST_APPLY_FAIL:-apply failed}"
+        return 1
     fi
 
     echo ""
@@ -1045,7 +1061,11 @@ nftban_trust_update() {
     if _trust_apply_to_nft "$provider"; then
         echo "[OK] Firewall updated"
     else
-        echo "[!] IPC unavailable — run 'nftban sync' to apply"
+        # v1.241 (row 514): the updated whitelist file is saved but not enforced yet.
+        echo "[X] NOT applied to the firewall: ${_TRUST_APPLY_FAIL:-apply failed}"
+        echo "    The updated $(_trust_get_whitelist_file "$provider") is saved. Apply it with: nftban sync"
+        _trust_log "ERROR" "$name IP ranges updated but NOT applied: ${_TRUST_APPLY_FAIL:-apply failed}"
+        return 1
     fi
 
     _trust_log "INFO" "$name IP ranges updated"
@@ -1086,16 +1106,17 @@ nftban_trust_update_all() {
         local apply_ok=true
         for provider in "${TRUST_PROVIDER_LIST[@]}"; do
             if _trust_is_enabled "$provider"; then
-                _trust_apply_to_nft "$provider" || apply_ok=false
+                _trust_apply_to_nft "$provider" || { apply_ok=false; echo "[X] $provider not applied: ${_TRUST_APPLY_FAIL:-apply failed}"; }
             fi
         done
-        $apply_ok && echo "[OK] Firewall updated" || echo "[!] Some providers failed — run 'nftban sync'"
+        $apply_ok && echo "[OK] Firewall updated" || echo "[!] Not applied to the firewall — saved; apply with: nftban sync"
     fi
 
     _trust_log "INFO" "Trust update complete: $updated updated, $failed failed"
     # v1.240 (trust audit D7): report a failed provider to the caller (callers chain
     # `trust enable X && trust update`); before, this always returned 0.
-    (( failed == 0 ))
+    # v1.241 (row 514): an apply failure is a failure too.
+    (( failed == 0 )) && [[ "${apply_ok:-true}" == true ]]
 }
 
 nftban_trust_load() {
@@ -1121,7 +1142,7 @@ nftban_trust_load() {
                     echo "   Loaded: $provider"
                     ((loaded++)) || true
                 else
-                    echo "   Failed: $provider"
+                    echo "   Failed: $provider (${_TRUST_APPLY_FAIL:-apply failed})"
                 fi
             else
                 # v1.126.1: provider configured-enabled but whitelist file missing.

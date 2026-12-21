@@ -482,13 +482,59 @@ _cc_restore_meta_diff() {
     return 0
 }
 
+# v1.241 BUG-COMMIT-CONFIRM-ROLLBACK-FAILED-DOCKER-HOST-SYSTEM-WHITELIST-SYNC-CONFLICT: the
+# rebuild's own `nftban whitelist sync` (step [6/12], after the arm) appends each new host interface
+# address to the system whitelist (a container start on a Docker host). Those lines are OWNERSHIP-ONLY
+# (self-ban protection, no kernel accept), so they are not an operator edit.
+# _cc_syswl_ownership_additions <live> <candidate copy>: succeeds only when the live file is the
+# candidate with lines ADDED (no line removed or changed) and every added line is ownership-only per
+# nftban_whitelist_line_is_ownership_only (nft_ipc.sh; the previous live line is passed for a bare
+# line). It then prints EVERY ownership-only line of the live file, in order: the caller appends those
+# whose address the baseline lacks, so a host address kept by an earlier rollback (in the candidate,
+# not in the baseline) is not lost either (owner 2026-12-21: no loss, no duplicate). Anything else, or
+# the classifier unavailable, fails: the caller keeps it a conflict. A trust line (admin session,
+# whitelistme, localhost, a bare line of unknown origin) is never ownership-only, never appended.
+_cc_syswl_ownership_additions() {
+    local live="$1" cand="$2" n line prev
+    declare -F nftban_whitelist_line_is_ownership_only >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_ipc.sh" >/dev/null 2>&1 || true
+    declare -F nftban_whitelist_line_is_ownership_only >/dev/null 2>&1 || return 1
+    [[ -f "$live" ]] || return 1
+    [[ -f "$cand" ]] || cand=/dev/null
+    local -a cur_lines=(); mapfile -t cur_lines < "$live"
+    # Every candidate line (counted) must still be in the live file: nothing removed or changed.
+    awk -v c="$cand" 'BEGIN { while ((getline l < c) > 0) want[l]++ }
+        { if (want[$0] > 0) want[$0]-- } END { for (k in want) if (want[k] > 0) exit 1 }' "$live" || return 1
+    local added
+    added=$(awk -v c="$cand" 'BEGIN { while ((getline l < c) > 0) have[l]++ }
+        { if (have[$0] > 0) have[$0]--; else print FNR }' "$live") || return 1
+    [[ -n "$added" ]] || return 1
+    while IFS= read -r n; do
+        line="${cur_lines[n-1]}"; prev=""; (( n > 1 )) && prev="${cur_lines[n-2]}"
+        nftban_whitelist_line_is_ownership_only "00-system.conf" "$line" "$prev" || return 1
+    done <<< "$added"
+    local out=""
+    for (( n = 0; n < ${#cur_lines[@]}; n++ )); do
+        line="${cur_lines[n]}"; prev=""; (( n > 0 )) && prev="${cur_lines[n-1]}"
+        # A bare ownership line is ownership-only only right after its maintenance header: emit the
+        # header with it, so the appended copy is never read as a trust line of unknown origin.
+        if nftban_whitelist_line_is_ownership_only "00-system.conf" "$line" "$prev"; then
+            [[ "$line" == *"#"* ]] || out+="${prev}"$'\n'
+            out+="${line}"$'\n'
+        fi
+    done
+    printf '%s' "$out"
+}
+
 # Restore the change set from the applied baseline, never overwriting a file edited
 # again after the apply. Prints conflicts (comma-separated) on stdout. v1.241 row 1313: every
 # file in the change set that should exist is verified after the restore (also one that is
 # already at the baseline content, so a retry after a repair re-checks it); a failed copy or a
 # metadata difference is written to $CC_WORK/restore-meta as "<path>\t<difference>\t<repair>".
 cc_restore_changeset() {
-    local path base cand cur conflicts="" err md
+    local path base cand cur conflicts="" err md _keep
+    local _syswl="${NFTBAN_WHITELIST_SYSTEM:-$CC_CONFIG/whitelist.d/00-system.conf}"
+    _syswl="./${_syswl#"$CC_CONFIG"/}"
     : > "$CC_WORK/restore-meta"
     while IFS=$'\t' read -r path base cand; do
         [[ -n "$path" ]] || continue
@@ -496,6 +542,28 @@ cc_restore_changeset() {
         cur=MISSING; [[ -f "$live" ]] && cur="$(cc_sha "$live")"
         if [[ "$cur" != "$base" ]]; then
             if [[ "$cur" != "$cand" ]]; then
+                # System whitelist with only ownership-only lines added after the apply: restore the
+                # baseline content plus the ownership-only lines whose address the baseline lacks (in
+                # order, each address once), same copy and metadata check.
+                if [[ "$path" == "$_syswl" && "$base" != "MISSING" ]] \
+                   && _keep=$(_cc_syswl_ownership_additions "$live" "$CC_WORK/candidate-config/${path#./}"); then
+                    # Each address once: an added line whose address is already in the baseline (or
+                    # earlier in the added lines) is not appended again (no loss, no duplicate).
+                    if ! err=$(cp -pf "$ref" "$live" 2>&1 \
+                        && printf '%s\n' "$_keep" | awk -v r="$ref" '
+                               function addr(l) { sub(/#.*/, "", l); gsub(/[ \t\r]/, "", l); return l }
+                               BEGIN { while ((getline l < r) > 0) if ((a = addr(l)) != "") s[a] = 1 }
+                               { a = addr($0) }
+                               a == "" { hdr = $0; next }
+                               !s[a]++ { if ($0 !~ /#/ && last != hdr) print hdr; print; last = $0 }' >> "$live" 2>&1); then
+                        printf '%s\tcopy reported: %s\t%s\n' "${path#./}" "$(_cc_oneline "$err")" "cp -p '${ref}' '${live}'" >> "$CC_WORK/restore-meta"
+                    else
+                        echo "  ${path#./}: kept $(tail -n +"$(( $(wc -l < "$ref") + 1 ))" "$live" | grep -cv '^[[:space:]]*#') ownership-only address line(s) the baseline lacks (whitelist sync)" >&2
+                    fi
+                    md=$(_cc_restore_meta_diff "$live" "$ref")
+                    [[ -n "$md" ]] && printf '%s\t%s\n' "${path#./}" "$md" >> "$CC_WORK/restore-meta"
+                    continue
+                fi
                 conflicts="${conflicts:+$conflicts,}${path#./}"; continue
             fi
             if [[ "$base" == "MISSING" ]]; then
@@ -555,6 +623,18 @@ _cc_stop_rollback_timers() {  # apply_id
     u+=("nftban-commit-rollback-${id}.timer")
     for (( k = 1; k <= CC_RETRY_MAX; k++ )); do u+=("nftban-commit-rollback-${id}-retry${k}.timer"); done
     systemctl stop "${u[@]}" >/dev/null 2>&1 || true
+}
+# v1.241 (RC1 pre-staging O2): once an apply is RESOLVED (rolled back by a later attempt, or abandoned),
+# the failed state of its earlier rollback units is stale; `systemctl --failed` kept reporting it until a
+# manual reset-failed. Cleared here, best effort, per unit (an unloaded name must not stop the others).
+# Never called while the apply is held: the failed unit stays visible during a D10 hold.
+_cc_reset_failed_units() {  # apply_id
+    local id="$1" k
+    [[ -n "$id" ]] || return 0
+    systemctl reset-failed "nftban-commit-rollback-${id}.service" >/dev/null 2>&1 || true
+    for (( k = 1; k <= CC_RETRY_MAX; k++ )); do
+        systemctl reset-failed "nftban-commit-rollback-${id}-retry${k}.service" >/dev/null 2>&1 || true
+    done
 }
 
 # Lock busy in --auto mode (lock NOT held). Owner acceptance rule 2026-11-30: a retry belongs to the
@@ -863,6 +943,7 @@ _cc_rollback_locked() {
     # 4. The daemon re-reads the restored configuration (not at boot: it starts after us);
     #    restarted by cc_rollback once the nft operations lock is released.
     [[ "$mode" != "--boot" && "$mode" != "--enable" ]] && CC_RESTART_DAEMON=1
+    _cc_reset_failed_units "$rec_id"
     echo "↩️  Apply $rec_id ROLLED BACK to the applied baseline."
     return 0
 }
@@ -896,6 +977,7 @@ cc_abandon() {
     # was interrupted before its record writes: the change is live and unreverted, so the hold stays.
     if [[ -e "$CC_FAILED_MARK" && ( "$st" == "confirmed" || "$st" == "rolled-back" || "$st" == "abandoned" ) ]]; then
         rm -f "$CC_FAILED_MARK"; cc_unlock
+        _cc_stop_rollback_timers "$(cc_get apply_id)"; _cc_reset_failed_units "$(cc_get apply_id)"
         smsg="Cleared a stale rollback-failed hold for apply $(cc_get apply_id): the record shows ${st:-no status}; normal operation may resume."
         logger -t nftban -p auth.warning "$smsg" 2>/dev/null || true
         echo "$smsg"
@@ -906,5 +988,8 @@ cc_abandon() {
     fi
     cc_set status abandoned; cc_set at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     rm -f "$CC_FAILED_MARK"; cc_unlock
+    # v1.241 (RC1 pre-staging O4): an abandoned apply is resolved: its remaining retry timers are stopped
+    # (they used to stay armed and fire as no-ops) and the failed state of its rollback units cleared.
+    _cc_stop_rollback_timers "$(cc_get apply_id)"; _cc_reset_failed_units "$(cc_get apply_id)"
     echo "Failed rollback of apply $(cc_get apply_id) abandoned by the operator; normal operation may resume."
 }

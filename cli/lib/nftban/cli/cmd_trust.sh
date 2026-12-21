@@ -141,8 +141,9 @@ Usage:
 Run `nftban trust list` to see available providers on this host.
 
 Exit codes:
-    0    Provider enabled (or already enabled)
-    1    Unknown provider or enablement failed
+    0    Provider enabled and applied to the firewall
+    1    Unknown provider, enablement failed, or saved but NOT applied
+         to the firewall (the output names the reason; apply: nftban sync)
 TRUST_ENABLE_HELP
                 return 0
                 ;;
@@ -197,8 +198,9 @@ Usage:
 Run `nftban trust list` to see currently enabled providers.
 
 Exit codes:
-    0    Refresh completed
-    1    Unknown provider or provider not enabled
+    0    Refresh completed and applied to the firewall
+    1    Unknown provider, provider not enabled, a refresh failed, or the
+         refreshed ranges are saved but NOT applied (apply: nftban sync)
 TRUST_UPDATE_HELP
                 return 0
                 ;;

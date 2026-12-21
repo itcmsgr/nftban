@@ -211,6 +211,11 @@ _metrics_enable_pro() {
     echo "  Destination:   ${NFTBAN_PRO_REMOTE_WRITE_URL:-https://pro.nftban.com/api/v1/write}"
     echo ""
 
+    # v1.241 (row 516): the documented re-enable after `pro disable` is explicit re-consent.
+    if declare -F nftban_pro_clear_operator_disabled >/dev/null 2>&1; then
+        nftban_pro_clear_operator_disabled || return 1
+    fi
+
     echo "Step 1/4: Installing the metrics shipper..."
     _metrics_run_vmagent "$script" install || return 1
 

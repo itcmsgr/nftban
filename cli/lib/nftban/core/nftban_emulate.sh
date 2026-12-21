@@ -406,39 +406,39 @@ _check_port_allowed() {
 # MAIN EMULATION FUNCTION
 # =============================================================================
 
-# v1.241 row 1294 (owner FINAL 2026-12-16): internal networks get port/route ALLOW/DROP only;
-# every INPUT/FORWARD ban match skips traffic entering from an interface of fwd_antispoof_ifaces.
-# _nftban_emulate_scope <family> <ip> -> "internal|<if>" when the route to the address leaves by
-# an internal interface (the interface its traffic enters on: the same fib lookup as anti-spoof),
-# "external|<internal ifaces>" otherwise, "unknown|<why>" when the set or the route cannot be
-# read (never assumed external).
-_nftban_emulate_scope() {
-    local out ifs dev
-    if ! out=$(nft -j list set "$1" nftban fwd_antispoof_ifaces 2>/dev/null) ||
-        ! ifs=$(jq -er '[.nftables[] | select(.set) | .set.elem[]?] | join(", ")' <<<"$out" 2>/dev/null); then
-        echo "unknown|the internal-interface classification (fwd_antispoof_ifaces) could not be read"
-        return 0
-    fi
-    dev=$(ip -o route get "$2" 2>/dev/null | awk '!d {for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); d = 1; break}}')
-    if [[ -z "$dev" ]]; then
-        echo "unknown|the route to $2 could not be read"
-    elif [[ ", $ifs, " == *", $dev, "* ]]; then
-        echo "internal|$dev"
-    else
-        echo "external|${ifs:-none classified}"
-    fi
+# v1.241 (owner: one engine, never a hypothetical ALLOW): the verdict comes from the Go
+# engine only. When it cannot run, the answer is UNKNOWN with the reason, never a Bash
+# verdict. The JSON has the same shape as the engine's.
+_nftban_emulate_unknown_json() {
+    local ip="$1" proto="$2" port="$3" direction="$4" detail="$5" fam="ipv4" nfam="ip"
+    [[ "$ip" == *:* ]] && fam="ipv6" nfam="ip6"
+    detail="${detail//\\/\\\\}"; detail="${detail//\"/\\\"}"
+    cat <<EOF
+{
+  "query": {
+    "ip": "$ip",
+    "protocol": "$proto",
+    "port": "$port",
+    "direction": "$direction",
+    "family": "$fam"
+  },
+  "result": {
+    "decision": "unknown",
+    "reason": {
+      "module": "unknown",
+      "source": "engine_unavailable",
+      "list_type": "none",
+      "detail": "$detail"
+    },
+    "nftables": {
+      "family": "$nfam",
+      "table": "nftban",
+      "chain": "input"
+    },
+    "explanation": "UNKNOWN: $detail"
+  }
 }
-
-# _nftban_emulate_ban_scope <family> <ip> <set> <entry> : prints "<block|allow>|<explanation>"
-# for a ban-set match on the input/forward chain.
-_nftban_emulate_ban_scope() {
-    local sc kind what
-    sc=$(_nftban_emulate_scope "$1" "$2"); kind="${sc%%|*}"; what="${sc#*|}"
-    case "$kind" in
-        internal) printf 'allow|The address %s is in %s (%s), but its traffic enters on internal interface %s: bans do not apply to internal networks; port/route policy governs it (nftban firewall forward allow route … --action drop).' "$2" "$3" "$4" "$what" ;;
-        external) printf 'block|The address %s is part of %s, which is in %s. Bans (manual, CIDR, feed, GeoBan) apply to WAN ingress only; they do not apply to traffic entering from internal interfaces (%s).' "$2" "$4" "$3" "$what" ;;
-        *) printf 'block|The address %s is part of %s, which is in %s. Scope UNKNOWN: %s, so it is not known whether this ban applies (bans (manual, CIDR, feed, GeoBan) apply to WAN ingress only, never to traffic entering from internal interfaces).' "$2" "$4" "$3" "$what" ;;
-    esac
+EOF
 }
 
 # Emulate packet and return JSON result
@@ -449,26 +449,48 @@ nftban_emulate_packet() {
     local port="${3:-}"
     local direction="${4:-in}"
 
-    # =============================================================================
-    # PERFORMANCE OPTIMIZATION: Delegate to Go implementation if available
-    # =============================================================================
-    # The Go implementation uses efficient data structures (O(log n) CIDR matching)
-    # instead of pure Bash loops (O(n²) for large threat feeds).
-    #
-    # Performance comparison:
-    #   - Bash: ~30 seconds for 100K IPs (unusable)
-    #   - Go:   ~0.1 seconds for 100K IPs (1000x faster)
-    #
-    # Fallback: If nftban-core emulate is not available, use legacy Bash implementation below.
-    # =============================================================================
-    if command -v nftban-core >/dev/null 2>&1; then
-        # Check if emulate command exists
-        if nftban-core help 2>/dev/null | grep -q "emulate"; then
-            # Use Go implementation (fast)
-            nftban-core emulate "$ip" "$proto" "$port" "$direction" 2>/dev/null && return 0
-            # Fall through to Bash on error
-        fi
+    # v1.241 (BUG-EMULATE-ALWAYS-SLOW-BASH-FALLBACK): nftban-core lives in ${NFTBAN_LIB_DIR}/bin,
+    # not on PATH. Same binary path as the other nftban-core callers.
+    local _emu_core="${NFTBAN_CORE_BIN:-${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core}"
+    local _emu_out _emu_err _emu_rc=0
+    if [[ ! -f "$_emu_core" || ! -x "$_emu_core" ]]; then
+        _nftban_emulate_unknown_json "$ip" "$proto" "$port" "$direction" \
+            "engine unavailable: nftban-core not found at $_emu_core"
+        return 0
     fi
+    _emu_err="$(mktemp)" || _emu_err=/dev/null
+    _emu_out="$("$_emu_core" emulate "$ip" "$proto" "$port" "$direction" 2>"$_emu_err")" || _emu_rc=$?
+    if [[ $_emu_rc -eq 0 ]]; then
+        [[ "$_emu_err" != /dev/null ]] && rm -f -- "$_emu_err"
+        printf '%s\n' "$_emu_out"
+        return 0
+    fi
+    if grep -qF "Unknown command: emulate" "$_emu_err" 2>/dev/null; then
+        [[ "$_emu_err" != /dev/null ]] && rm -f -- "$_emu_err"
+        _nftban_emulate_unknown_json "$ip" "$proto" "$port" "$direction" \
+            "engine unavailable: $_emu_core does not provide 'emulate'"
+        return 0
+    fi
+    # The engine ran but gave no answer (for example it could not load its config as this
+    # user): UNKNOWN with its error, never a verdict. The CLI validates the input first.
+    local _emu_msg=""
+    [[ -s "$_emu_err" ]] && _emu_msg="$(tr '\n' ' ' < "$_emu_err")"
+    [[ "$_emu_err" != /dev/null ]] && rm -f -- "$_emu_err"
+    _emu_msg="${_emu_msg% }"
+    _nftban_emulate_unknown_json "$ip" "$proto" "$port" "$direction" \
+        "engine failed (exit ${_emu_rc}): ${_emu_msg:-no error text}"
+    return 0
+}
+
+# v1.241: the former Bash emulation. Kept for v1.241 only and NOT CALLED: it never gives
+# a verdict (it modelled whitelist/blacklist/ports only and could answer a hypothetical
+# allow). Removal is a GA cleanup. emulate_geo_truth_v1241_test.sh still reads its GeoIP
+# block between the markers.
+_nftban_emulate_packet_legacy_bash() {
+    local ip="$1"
+    local proto="${2:-}"
+    local port="${3:-}"
+    local direction="${4:-in}"
 
     # =============================================================================
     # LEGACY BASH IMPLEMENTATION (SLOW - O(n²) for large sets)
@@ -537,14 +559,7 @@ nftban_emulate_packet() {
         local manual_match
         manual_match=$(_check_ip_in_set "$family" "$manual_set" "$ip")
 
-        local _bsc=""
-        if [[ -n "$manual_match" && "$chain" != output ]]; then
-            _bsc=$(_nftban_emulate_ban_scope "$family" "$ip" "$manual_set" "$manual_match")
-        fi
-        if [[ -n "$manual_match" && "${_bsc%%|*}" == allow ]]; then
-            explanation="${_bsc#*|}"
-            eval_order="${eval_order},{\"set\":\"$manual_set\",\"matched\":true,\"entry\":\"$manual_match\",\"scope\":\"internal\"}"
-        elif [[ -n "$manual_match" ]]; then
+        if [[ -n "$manual_match" ]]; then
             decision="block"
             matched_set="$manual_set"
             matched_cidr="$manual_match"
@@ -555,7 +570,6 @@ nftban_emulate_packet() {
             module="${mod_src%|*}"
             source="${mod_src#*|}"
             explanation="The address $ip is part of $manual_match, which is in the manual blacklist (CLI/auto-detect bans)."
-            [[ -n "$_bsc" ]] && explanation="${_bsc#*|}"
             eval_order="${eval_order},{\"set\":\"$manual_set\",\"matched\":true,\"entry\":\"$manual_match\"}"
         else
             eval_order="${eval_order},{\"set\":\"$manual_set\",\"matched\":false}"
@@ -569,14 +583,7 @@ nftban_emulate_packet() {
         local bl_match
         bl_match=$(_check_ip_in_set "$family" "$blacklist_set" "$ip")
 
-        _bsc=""
-        if [[ -n "$bl_match" && "$chain" != output ]]; then
-            _bsc=$(_nftban_emulate_ban_scope "$family" "$ip" "$blacklist_set" "$bl_match")
-        fi
-        if [[ -n "$bl_match" && "${_bsc%%|*}" == allow ]]; then
-            explanation="${_bsc#*|}"
-            eval_order="${eval_order},{\"set\":\"$blacklist_set\",\"matched\":true,\"entry\":\"$bl_match\",\"scope\":\"internal\"}"
-        elif [[ -n "$bl_match" ]]; then
+        if [[ -n "$bl_match" ]]; then
             decision="block"
             matched_set="$blacklist_set"
             matched_cidr="$bl_match"
@@ -587,7 +594,6 @@ nftban_emulate_packet() {
             module="${mod_src%|*}"
             source="${mod_src#*|}"
             explanation="The address $ip is part of $matched_cidr, which is in the unified blacklist."
-            [[ -n "$_bsc" ]] && explanation="${_bsc#*|}"
             eval_order="${eval_order},{\"set\":\"$blacklist_set\",\"matched\":true,\"entry\":\"$bl_match\"}"
         else
             eval_order="${eval_order},{\"set\":\"$blacklist_set\",\"matched\":false}"
@@ -712,7 +718,7 @@ nftban_emulate_format_text() {
     local json="$1"
 
     # Parse JSON (using jq if available, or basic parsing)
-    local ip decision module source list_type matching_cidr chain handle explanation
+    local ip decision module source list_type matching_cidr chain handle explanation detail="" rule=""
     local geo_country="unknown" geo_city="" geo_banned="false" geo_country_name="" geo_lookup=""
 
     if command -v jq &>/dev/null; then
@@ -725,6 +731,8 @@ nftban_emulate_format_text() {
         chain=$(echo "$json" | jq -r '.result.nftables.chain')
         handle=$(echo "$json" | jq -r '.result.nftables.rule_handle')
         explanation=$(echo "$json" | jq -r '.result.explanation')
+        detail=$(echo "$json" | jq -r '.result.reason.detail // ""')
+        rule=$(echo "$json" | jq -r '.result.nftables.rule // ""')
         geo_country=$(echo "$json" | jq -r '.result.geo.country // "unknown"')
         geo_city=$(echo "$json" | jq -r '.result.geo.city // ""')
         geo_country_name=$(echo "$json" | jq -r '.result.geo.country_name // ""')
@@ -741,6 +749,8 @@ nftban_emulate_format_text() {
         chain=$(echo "$json" | grep -o '"chain": *"[^"]*"' | cut -d'"' -f4)
         handle=$(echo "$json" | grep -o '"rule_handle": *[0-9]*' | grep -o '[0-9]*')
         explanation=$(echo "$json" | grep -o '"explanation": *"[^"]*"' | cut -d'"' -f4)
+        detail=$(echo "$json" | grep -o '"detail": *"[^"]*"' | cut -d'"' -f4)
+        rule=$(echo "$json" | grep -o '"rule": *"[^"]*"' | cut -d'"' -f4)
         geo_country=$(echo "$json" | grep -o '"country": *"[^"]*"' | head -1 | cut -d'"' -f4)
         geo_city=$(echo "$json" | grep -o '"city": *"[^"]*"' | cut -d'"' -f4)
         geo_banned=$(echo "$json" | grep -o '"geo_banned": *[a-z]*' | grep -o '[a-z]*$')
@@ -779,10 +789,60 @@ nftban_emulate_format_text() {
         result_icon="❌"
         result_text="BLOCKED"
         result_color="$RED"
+    elif [[ "$decision" == "not_simulated" ]]; then
+        # v1.241: the Go engine reports a case it cannot model; never shown as allowed.
+        result_icon="⚠"
+        result_text="NOT SIMULATED"
+        result_color="$YELLOW"
+    elif [[ "$decision" == "unknown" ]]; then
+        # v1.241: data unavailable (engine missing, nft failed, unreadable chain or set).
+        result_icon="?"
+        result_text="UNKNOWN"
+        result_color="$YELLOW"
+    elif [[ "$decision" != "allow" ]]; then
+        result_icon="?"
+        result_text="UNKNOWN (unexpected decision '${decision}')"
+        result_color="$YELLOW"
     else
         result_icon="✅"
         result_text="ALLOWED"
         result_color="$GREEN"
+    fi
+
+    # v1.241 (owner 2026-12-21): which rule groups were evaluated. Read from the engine's trace
+    # lines with a fixed prefix (port policy:, ban evaluation:, rate limit:, not modelled:), which
+    # name the live rules and their values. No such lines (UNKNOWN, early NOT SIMULATED) -> no section.
+    local eval_section="" eval_lines=""
+    if command -v jq &>/dev/null; then
+        eval_lines=$(jq -r '
+            def grp($p): [.result.trace[]? | select(startswith($p)) | ltrimstr($p)];
+            (.query.protocol // "") as $pr | (.query.port // "") as $po
+            | grp("port policy: ") as $pp | grp("ban evaluation: ") as $be
+            | grp("rate limit: ") as $rl | grp("not modelled: ") as $nm
+            | ($rl | map(select(. != "none on the path"))) as $rlx
+            | if ($pp | length) == 0 then empty else
+                "  Protocol / port.... \(if $pr == "" then "not given" else $pr end) / \(if $po == "" then "not given" else $po end)",
+                "  Port policy........ \(if ($pp[0] | startswith("accept")) then "ALLOW" else "DROP" end) (\($pp[0] | sub("^(accept|drop) by "; "")))",
+                (if ($be | length) == 0 then empty
+                 elif $be[0] == "pass" then "  Ban evaluation..... PASS"
+                 elif ($be[0] | startswith("whitelisted")) then "  Ban evaluation..... WHITELISTED (\($be[0] | sub("^whitelisted by "; "")))"
+                 else "  Ban evaluation..... MATCH \($be[0] | sub("^match "; ""))" end),
+                (if ($rlx | length) > 0 then "  Rate limits........ NOT SIMULATED", ($rlx[] | "    - " + .)
+                 else "  Rate limits........ none on the path" end),
+                (if ($nm | length) > 0 then "  Not modelled.......", ($nm[] | "    - " + .) else empty end),
+                "  Final verdict...... @@FINAL@@",
+                (if .result.decision == "not_simulated" and ($rlx | length) > 0
+                 then "  Reason............. rate limits may drop this connection; not evaluated\(if (.result.scope_note // "") != "" then ". " + .result.scope_note else "" end)"
+                 else "  Reason............. \(.result.reason.detail // "")" end)
+              end
+        ' <<< "$json" 2>/dev/null) || eval_lines=""
+    fi
+    if [[ -n "$eval_lines" ]]; then
+        eval_section="
+${BOLD}EVALUATION${NC}
+────────────────────────────────────────────────────────────
+${eval_lines//@@FINAL@@/${result_text}}
+"
     fi
 
     cat <<EOF
@@ -793,7 +853,7 @@ NFTBan Packet Emulation
 
 ${BOLD}INPUT:${NC}   ${CYAN}${ip}${NC}
 ${BOLD}RESULT:${NC}  ${result_color}${result_icon} ${result_text}${NC}
-
+${eval_section}
 ${BOLD}GEO${NC}
 ────────────────────────────────────────────────────────────
   Country............ ${geo_line}
@@ -807,6 +867,8 @@ ${BOLD}REASON${NC}
   Matching entry..... ${matching_cidr:-N/A}
   Table/Chain........ ip nftban → ${chain}
   Rule handle........ ${handle:-N/A}
+  Rule............... ${rule:-N/A}
+  Detail............. ${detail:-N/A}
 
 ${BOLD}EXPLANATION${NC}
 ────────────────────────────────────────────────────────────
@@ -825,7 +887,8 @@ nftban_emulate_quick() {
 }
 
 # Export functions
-export -f nftban_emulate_packet _nftban_emulate_scope _nftban_emulate_ban_scope
+export -f nftban_emulate_packet
+export -f _nftban_emulate_unknown_json
 export -f nftban_emulate_format_text
 export -f nftban_emulate_quick
 export -f _ip_to_int

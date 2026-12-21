@@ -27,7 +27,7 @@ func TestTimerLiveness_DetailNamesEveryInactiveReconciledTimer(t *testing.T) {
 		t.Errorf("VAL-TIMER-001 text must be kept for parsers, got %q", r.Detail)
 	}
 	want := services.ReconciledTimers()
-	if len(want) != 11 {
+	if len(want) != 10 {
 		t.Fatalf("reconciled timer set changed (%d); update this test with the new count", len(want))
 	}
 	for _, timer := range want {

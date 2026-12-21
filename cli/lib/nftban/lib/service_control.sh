@@ -801,7 +801,10 @@ nftban_enable_all() {
                         if [[ -n "$_fw_line" ]]; then
                             echo "     rebuild: $_fw_line" >&2
                         fi
-                    done <<< "$(printf '%s\n' "$_fw_out" | awk '/REFUSED|refused|invalid|ERROR/ && n < 5 { print; n++ }'; printf '%s\n' "$_fw_out" | tail -n 5)"
+                    # v1.241: one pass. The first 5 cause lines, or the last 5 lines when none
+                    # matches; was both, so a short output printed the same lines twice.
+                    done <<< "$(printf '%s\n' "$_fw_out" | awk '/REFUSED|refused|invalid|ERROR/ && m < 5 { c[++m] = $0 } { t[NR % 5] = $0 }
+                        END { if (m) { for (i = 1; i <= m; i++) print c[i] } else { for (i = (NR > 5 ? NR - 4 : 1); i <= NR; i++) print t[i % 5] } }')"
                 fi
                 # ROLLBACK: Restore previous firewall if we disabled one
                 if [[ -n "$_prev_firewall" ]]; then

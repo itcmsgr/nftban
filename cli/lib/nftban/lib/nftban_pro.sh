@@ -294,6 +294,32 @@ nftban_pro_inventory_changed() {
 }
 
 # =============================================================================
+# OPERATOR CONSENT (v1.241 row 516)
+# =============================================================================
+# `nftban pro disable` writes ${NFTBAN_PRO_DATA_DIR}/status.json with
+# "reason": "user_disabled" and keeps the token. Nothing read that file, so every
+# PRO sender (gated on the token only) still sent on a manual service start, and a
+# license check on a valid license re-enabled the remote path. This is the one reader;
+# every sender and nftban_pro_enable_remote check it first. Only explicit re-consent
+# (`nftban pro enroll`, `nftban metrics enable --pro`) clears it.
+nftban_pro_operator_disabled() {
+    local f="${NFTBAN_PRO_DATA_DIR}/status.json"
+    [[ -f "$f" ]] || return 1
+    grep -Eq '"reason"[[:space:]]*:[[:space:]]*"user_disabled"' "$f" 2>/dev/null
+}
+
+# Clear the operator-disabled mark (explicit re-consent only). rc 1 if it stays.
+nftban_pro_clear_operator_disabled() {
+    nftban_pro_operator_disabled || return 0
+    rm -f "${NFTBAN_PRO_DATA_DIR}/status.json" 2>/dev/null || true
+    if nftban_pro_operator_disabled; then
+        echo "ERROR: could not clear the PRO operator-disabled mark (${NFTBAN_PRO_DATA_DIR}/status.json): PolicyKit/polkit authorization failed or insufficient privileges" >&2
+        return 1
+    fi
+    return 0
+}
+
+# =============================================================================
 # INVENTORY SUBMISSION
 # =============================================================================
 
@@ -308,6 +334,12 @@ nftban_pro_submit_inventory() {
     #   4 = Pro endpoint not available
 
     local force="${1:-false}"
+
+    # v1.241 (row 516): operator consent first.
+    if nftban_pro_operator_disabled; then
+        echo "PRO disabled by the operator; nothing sent"
+        return 0
+    fi
 
     # Check token exists
     if [[ ! -f "$NFTBAN_PRO_TOKEN_FILE" ]]; then
@@ -427,6 +459,13 @@ nftban_pro_check_license() {
     #   2 = Token missing
     #   3 = Could not reach endpoint
 
+    # v1.241 (row 516): operator consent first. rc 1, not 0: 0 means "license valid" to
+    # every caller (is_enabled -> enable_remote, `pro token check` -> "Validity: OK").
+    if nftban_pro_operator_disabled; then
+        echo "PRO disabled by the operator; nothing sent" >&2
+        return 1
+    fi
+
     # Check token exists
     if [[ ! -f "$NFTBAN_PRO_TOKEN_FILE" ]]; then
         return 2
@@ -498,6 +537,9 @@ nftban_pro_is_enabled() {
     #
     # Returns: 0 if enabled and valid, 1 otherwise
 
+    # v1.241 (row 516): disabled by the operator = not enabled, whatever the license cache says.
+    nftban_pro_operator_disabled && return 1
+
     # Check if token exists
     if [[ ! -f "$NFTBAN_PRO_TOKEN_FILE" ]]; then
         return 1
@@ -540,6 +582,10 @@ nftban_pro_disable_remote() {
         fi
     fi
 
+    # v1.241 (row 516): keep the operator's mark; overwriting it with subscription_invalid
+    # would let a later valid license re-enable PRO.
+    nftban_pro_operator_disabled && return 0
+
     # Mark Pro as disabled (polkit-aware refusal instead of a raw write leak)
     mkdir -p "$NFTBAN_PRO_DATA_DIR" 2>/dev/null || true
     if [[ $EUID -ne 0 && ! -w "$NFTBAN_PRO_DATA_DIR" ]]; then
@@ -552,6 +598,12 @@ nftban_pro_disable_remote() {
 
 nftban_pro_enable_remote() {
     # Enable Pro remote submission (when subscription valid)
+
+    # v1.241 (row 516): no caller re-enables past the operator's `pro disable`.
+    if nftban_pro_operator_disabled; then
+        echo "PRO disabled by the operator; nothing sent"
+        return 0
+    fi
 
     # Start vmagent if configured for Pro
     if [[ -f /etc/victoriametrics/vmagent.yml ]]; then
@@ -581,6 +633,12 @@ nftban_pro_license_check_timer() {
     # This is the main entry point for the license timer service
 
     echo "$(date '+%Y-%m-%d %H:%M:%S') Checking Pro license..."
+
+    # v1.241 (row 516): operator consent first (no license query, no state change).
+    if nftban_pro_operator_disabled; then
+        echo "PRO disabled by the operator; nothing sent"
+        return 0
+    fi
 
     if nftban_pro_is_enabled; then
         echo "License valid - Pro features enabled"
@@ -712,7 +770,47 @@ nftban_community_disable() {
     # Disable timer
     systemctl disable --now nftban-community-stats.timer 2>/dev/null || true
 
-    echo "Community stats DISABLED. No data will be sent."
+    # v1.241 (row 516): the claim below is made only after reading back what can send:
+    # the opt-in value (submit and send-test refuse unless it is "yes"), the timer, and a
+    # submission already running. Before, both steps above could fail and the claim was
+    # still printed with rc 0.
+    local -a _still=()
+    if [[ -f "$NFTBAN_COMMUNITY_CONF" ]]; then
+        local _v
+        # shellcheck source=/dev/null
+        _v="$(set +u; source "$NFTBAN_COMMUNITY_CONF" >/dev/null 2>&1; printf '%s' "${COMMUNITY_STATS_ENABLED:-no}")" || true
+        [[ "$_v" == "yes" ]] && _still+=("config: COMMUNITY_STATS_ENABLED=yes in ${NFTBAN_COMMUNITY_CONF}")
+    fi
+    if command -v systemctl >/dev/null 2>&1; then
+        local _t="nftban-community-stats.timer" _en _act _svc _luf
+        _en="$(systemctl is-enabled "$_t" 2>/dev/null || true)"
+        _act="$(systemctl is-active "$_t" 2>/dev/null || true)"
+        _svc="$(systemctl is-active nftban-community-stats.service 2>/dev/null || true)"
+        case "$_en" in
+            disabled|masked|masked-runtime|not-found) ;;
+            "")
+                _luf="$(systemctl list-unit-files --no-legend "$_t" 2>/dev/null || true)"
+                [[ -z "$_luf" ]] || _still+=("timer: ${_t} state could not be read")
+                ;;
+            *) _still+=("timer: ${_t} is ${_en}") ;;
+        esac
+        case "$_act" in
+            active|activating|reloading) _still+=("timer: ${_t} is ${_act}") ;;
+        esac
+        case "$_svc" in
+            active|activating|reloading) _still+=("a submission is running now: nftban-community-stats.service is ${_svc}") ;;
+        esac
+    fi
+
+    if (( ${#_still[@]} == 0 )); then
+        echo "Community stats DISABLED. No data will be sent."
+        return 0
+    fi
+    echo "[X] Community stats NOT fully disabled. Still on:"
+    local _s
+    for _s in "${_still[@]}"; do echo "    - ${_s}"; done
+    echo "    Check: nftban pro community status"
+    return 1
 }
 
 nftban_community_show() {
@@ -1317,6 +1415,8 @@ export -f nftban_pro_get_server_id
 export -f nftban_pro_collect_inventory
 export -f nftban_pro_save_inventory
 export -f nftban_pro_inventory_changed
+export -f nftban_pro_operator_disabled
+export -f nftban_pro_clear_operator_disabled
 export -f nftban_pro_submit_inventory
 export -f nftban_pro_check_license
 export -f nftban_pro_is_enabled

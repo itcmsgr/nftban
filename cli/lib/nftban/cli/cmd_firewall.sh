@@ -4481,6 +4481,20 @@ _firewall_rebuild_core() {
         _rebuild_classify_reset
     fi
 
+    # v1.241 BUG-HEALTH-FIX-CHOWNS-ROOT-BOOT-CONTENT-STATE: a host where a pre-v1.241 health fix
+    # re-owned /run/nftban/boot-content.state fails every rebuild (and so every upgrade) on
+    # VAL-BOOT-002 until a reboot. Replace that untrusted record fail-closed BEFORE the PRE/POST
+    # validation: the validator then passes only on kernel evidence (lib/boot_projection.sh).
+    # No-op when the file is absent or root-owned.
+    if declare -F nftban_boot_content_state_repair >/dev/null 2>&1 \
+       || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/boot_projection.sh" 2>/dev/null; then
+        if [[ "$quiet" == "false" ]]; then
+            nftban_boot_content_state_repair || true
+        else
+            nftban_boot_content_state_repair quiet || true
+        fi
+    fi
+
     # v1.78.0: PRE-REBUILD VALIDATION — Capture state before changes
     local pre_state pre_status pre_chains
     [[ "$quiet" == "false" ]] && echo "  [PRE] Capturing pre-rebuild state..."

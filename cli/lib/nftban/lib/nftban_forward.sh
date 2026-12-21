@@ -632,14 +632,21 @@ nftban_forward_boundary_facts() {
         return 0
     fi
     host=$(readlink /proc/1/ns/net 2>/dev/null) || host=""
-    map=$(find /proc -mindepth 3 -maxdepth 3 -path '/proc/[0-9]*/ns/net' -printf '%h %l\n' 2>/dev/null \
+    # v1.241: find exits 1 whenever a process ends during the walk ("No such file or directory"
+    # on /proc/<pid>), measured 25/30 runs on a quiet host; under the CLI's pipefail that
+    # discarded the whole list ("could not be listed"). The listed pids are kept; an empty
+    # list is still UNKNOWN below.
+    map=$( { find /proc -mindepth 3 -maxdepth 3 -path '/proc/[0-9]*/ns/net' -printf '%h %l\n' 2>/dev/null || true; } \
           | awk '{sub(/^\/proc\//, "", $1); sub(/\/ns$/, "", $1); print $1, $2}') || map=""
     if [[ -z "$host" || -z "$map" ]]; then
         printf 'UNKNOWN\tnetwork namespaces could not be listed: macvlan/ipvlan interfaces and host-network containers were NOT checked\n'
         return 0
     fi
     # macvlan / ipvlan in every other namespace (first pid per namespace, at most 512).
-    while read -r ns pid; do
+    # v1.241: IFS=' ' — the CLI runs with IFS=$'\n\t' (strict mode), under which the
+    # space-separated "ns pid" line landed whole in $ns and $pid stayed empty, so every
+    # namespace was reported "(pid ) could not be inspected" and none was checked.
+    while IFS=' ' read -r ns pid; do
         links=$(timeout 3 nsenter -t "$pid" -n ip -d -o link show 2>/dev/null) || {
             printf 'UNKNOWN\tnetwork namespace %s (pid %s) could not be inspected\n' "$ns" "$pid"; continue; }
         # container id (12 hex) from the cgroup leaf, e.g. docker-<64 hex>.scope -> docker 2e1d52116fe9

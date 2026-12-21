@@ -6,15 +6,15 @@
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 # meta:name="commit_confirm_v1235_test"
 # meta:type="test"
-# meta:version="1.1.0"
+# meta:version="1.2.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-10-06"
-# meta:description="BEHAVIORAL regression for the repaired commit-confirm engine (contract NFTBAN_ROADMAP/CLI_AUDIT_V1235/ROW486_BEHAVIOUR_CONTRACT_V1235.md section 4; the pre-v1.235 mechanism was orphaned and restored by merging). Drives the REAL lib/commit_confirm.sh in a sandbox with stubbed nft, systemd-run and systemctl. Asserts: last-known-good is the APPLIED BASELINE recorded at a successful load; apply refuses without a baseline, while an apply is pending and while a rollback has failed; the rollback is ARMED (systemd-run) BEFORE any nft -f, and a failed arm leaves no record; the change set lists modified, added and removed config files; confirm commits the candidate projection by rename while the rollback is armed and only then records confirmed; a wrong apply ID and a passed deadline are refused; a failed publication keeps the apply pending; a crash after the commit point is completed only with a recorded confirm for that apply ID (an identical projection is not proof); rollback restores only the change set, leaves a file edited after the apply untouched and lists it as a conflict, and an unresolved conflict holds the writers (D10 hold, no daemon restart) until the file is resolved and the rollback retried or abandoned; never writes files outside the change set, and its single kernel transaction deletes only ip/ip6 nftban; a failed transaction KEEPS the kernel state, records rollback-failed with the verbatim error and the kernel fact, sets the marker and keeps all artifacts (owner D10); boot mode makes no nft call; a boot after a failed rollback raises the alarm again and changes nothing, also through the command the boot unit runs (D30, audit H2); abandon clears the marker; a plain rebuild during a pending apply keeps the applied baseline (D29, audit H1). v1.241 GAP-1 (D40-D49): with the stored choice OFF or INVALID, the boot unit command, the deadline timer and a manual retry change nothing (no nft call, no projection published, change set still applied, status pending, evidence kept, deferral recorded); --enable decides the apply (change set only); the real nftban enable entry decides it before any other step, refuses when the decision fails, and never touches an apply while enabled (root only); switch ON keeps the boot decision; kernel bypass held by the unit condition and the CLI guard; v1.241 row 1313: a restore that differs from the baseline in mode/owner/group (or ACL/SELinux type) or whose copy failed is a rollback-failed D10 hold with the exact difference and repair (record key restore_diff, not conflicts), a retry without the repair still fails, repair + retry completes (D33-D33c); the rollback units and the boot unit carry the nftban group (D34); v1.241 row 1316: the candidate projection is staged under the EL type check and the confirm command is printed (D35), a staging failure rolls back at once and fails the rebuild (D35b)."
+# meta:description="BEHAVIORAL regression for the repaired commit-confirm engine (contract NFTBAN_ROADMAP/CLI_AUDIT_V1235/ROW486_BEHAVIOUR_CONTRACT_V1235.md section 4; the pre-v1.235 mechanism was orphaned and restored by merging). Drives the REAL lib/commit_confirm.sh in a sandbox with stubbed nft, systemd-run and systemctl. Asserts: last-known-good is the APPLIED BASELINE recorded at a successful load; apply refuses without a baseline, while an apply is pending and while a rollback has failed; the rollback is ARMED (systemd-run) BEFORE any nft -f, and a failed arm leaves no record; the change set lists modified, added and removed config files; confirm commits the candidate projection by rename while the rollback is armed and only then records confirmed; a wrong apply ID and a passed deadline are refused; a failed publication keeps the apply pending; a crash after the commit point is completed only with a recorded confirm for that apply ID (an identical projection is not proof); rollback restores only the change set, leaves a file edited after the apply untouched and lists it as a conflict, and an unresolved conflict holds the writers (D10 hold, no daemon restart) until the file is resolved and the rollback retried or abandoned; never writes files outside the change set, and its single kernel transaction deletes only ip/ip6 nftban; a failed transaction KEEPS the kernel state, records rollback-failed with the verbatim error and the kernel fact, sets the marker and keeps all artifacts (owner D10); boot mode makes no nft call; a boot after a failed rollback raises the alarm again and changes nothing, also through the command the boot unit runs (D30, audit H2); abandon clears the marker, stops the apply's remaining retry timers and clears its failed rollback units (D23b, v1.241 O4/O2); a plain rebuild during a pending apply keeps the applied baseline (D29, audit H1). v1.241 GAP-1 (D40-D49): with the stored choice OFF or INVALID, the boot unit command, the deadline timer and a manual retry change nothing (no nft call, no projection published, change set still applied, status pending, evidence kept, deferral recorded); --enable decides the apply (change set only); the real nftban enable entry decides it before any other step, refuses when the decision fails, and never touches an apply while enabled (root only); switch ON keeps the boot decision; kernel bypass held by the unit condition and the CLI guard; v1.241 row 1313: a restore that differs from the baseline in mode/owner/group (or ACL/SELinux type) or whose copy failed is a rollback-failed D10 hold with the exact difference and repair (record key restore_diff, not conflicts), a retry without the repair still fails and keeps the failed units visible, repair + retry completes and clears them (D33-D33c); the rollback units and the boot unit carry the nftban group (D34); v1.241 row 1316: the candidate projection is staged under the EL type check and the confirm command is printed (D35), a staging failure rolls back at once and fails the rebuild (D35b). v1.241 system whitelist (owner criteria 1-5, real classifier nftban_whitelist_line_is_ownership_only): ownership-only lines appended to whitelist.d/00-system.conf after the arm leave the rollback rolled-back with the file = baseline + those lines (D5c); 99-manual.conf edited after the arm is a conflict (D5d); both name only 99-manual.conf (D5e); a whitelistme, admin-session or bare line added is a conflict (D5f); a removed line is a conflict (D5g); a baseline address re-added (verbatim or re-timestamped) and a repeated new line leave each address once, no baseline address lost (D5h); a second rollback keeps what the first kept and a bare maintenance line keeps its header (D5i)."
 # meta:input="None (self-contained sandbox; stubbed system tools)"
 # meta:output="Pass/fail assertions on stdout; exit 0 on all-pass"
-# meta:depends="bash,awk,grep,sed,tar,sha256sum,flock,join,mktemp"
+# meta:depends="bash,awk,grep,sed,tar,sha256sum,flock,join,mktemp,cmp"
 # meta:inventory.files=""
-# meta:inventory.binaries="bash,awk,grep,sed,tar,sha256sum,flock,join,mktemp"
+# meta:inventory.binaries="bash,awk,grep,sed,tar,sha256sum,flock,join,mktemp,cmp"
 # meta:inventory.env_vars="NFTBAN_CONFIG_DIR,NFTBAN_DATA_DIR,NFTBAN_LIB_DIR,CC_TRUST_UID,CC_TRUST_TOP"
 # meta:inventory.config_files=""
 # meta:inventory.systemd_units=""
@@ -178,6 +178,118 @@ if ! has "$CS" "rules.d/15-rendered.nft" && has "$CS" "./rules.d/50-custom.nft";
     ok "D5b rendered rules.d fragment not in the change set; a hand-written rules.d file is"
 else ko "D5b rendered fragment filter: $(cut -f1 "$CS" 2>/dev/null | tr '\n' ' ')"; fi
 
+# v1.241 BUG-COMMIT-CONFIRM-ROLLBACK-FAILED-DOCKER-HOST-SYSTEM-WHITELIST-SYNC-CONFLICT (owner criteria
+# 1-5): the rebuild's whitelist sync appends OWNERSHIP-ONLY host-address lines to whitelist.d/00-system.conf
+# after the arm (a container start on a Docker host). Only that difference is not a conflict: the rollback
+# restores the baseline plus every ownership-only line whose address the baseline lacks (also one kept by an
+# earlier rollback or synced before the arm: no loss), each address once (no duplicate). A trust line (admin session, whitelistme), a removed line, or an
+# operator file (99-manual.conf) stays a conflict (D10 hold). The real classifier (nft_ipc.sh) decides.
+# In-memory unit test, reserved documentation addresses, no traffic, no firewall change.
+SYSWL="$SB/etc/whitelist.d/00-system.conf"; MANWL="$SB/etc/whitelist.d/99-manual.conf"
+OWN1='2001:db8:5::11  # Server interface (auto-detected) (added: 2026-12-21 17:47:39 UTC)'
+OWN2='192.0.2.77  # Server interface (auto-detected) (added: 2026-12-21 17:47:39 UTC)'
+PRE='2001:db8:5::10  # Server interface (auto-detected) (added: 2026-12-21 17:40:00 UTC)'
+wl_pending(){  # both files changed before the arm (so both are in the change set), then the apply is pending
+    fresh; mkdir -p "$SB/etc/whitelist.d"
+    printf '%s\n' '# NFTBan system whitelist' '127.0.0.1  # Localhost (critical)' \
+        '203.0.113.9  # Admin session (--protect-session) (added: 2026-12-20 10:00:00 UTC)' \
+        '192.0.2.10  # Server interface (auto-detected) (added: 2026-12-20 10:00:00 UTC)' > "$SYSWL"
+    echo '198.51.100.20  # admin' > "$MANWL"
+    cc 'cc_record_applied_baseline "'"$SB"'/loaded.nft"' || return 1
+    cp "$SYSWL" "$SB/sys.base"
+    echo 'A=2' > "$SB/etc/conf.d/a.conf"
+    echo "$PRE" >> "$SYSWL"
+    echo '198.51.100.21  # admin 2' >> "$MANWL"
+    arm
+}
+arm(){  # a pending apply as the engine leaves it after `rebuild --confirm` loaded
+    cc 'cc_apply_begin 120' || return 1
+    echo 'candidate-projection' > "$SB/data/state/commit-confirm/candidate-projection.nft"
+    echo 'candidate-ruleset' > "$SB/data/state/commit-confirm/candidate-ruleset.nft"
+    sed -i "s/^candidate_projection_sha=.*/candidate_projection_sha=$(sha256sum "$SB/data/state/commit-confirm/candidate-projection.nft" | awk '{print $1}')/" "$REC"
+    ID=$(get apply_id)
+}
+held(){ [[ -e "$SB/data/state/commit-confirm.rollback-failed" ]]; }
+
+# (1) ownership-only lines appended after the arm -> rolled-back; file = baseline + the ownership-only lines
+# the baseline lacks (the one synced before the arm and the two after it), in order
+wl_pending; printf '%s\n' "$OWN1" "$OWN2" >> "$SYSWL"
+rc=0; cc "cc_rollback $ID --auto" || rc=$?
+{ cat "$SB/sys.base"; printf '%s\n' "$PRE" "$OWN1" "$OWN2"; } > "$SB/sys.want"
+if [[ $rc -eq 0 && "$(get status)" == "rolled-back" && -z "$(get conflicts)" ]] && ! held \
+   && cmp -s "$SB/sys.want" "$SYSWL" && has_line "$SB/etc/conf.d/a.conf" "A=1" && has_line "$MANWL" "198.51.100.20  # admin" \
+   && ! has "$MANWL" "admin 2" && has "$SB/cc.out" "kept 3 ownership-only address line(s)"; then
+    ok "D5c (1) ownership-only lines added to 00-system.conf after the arm: rolled-back, file = baseline + every ownership-only line it lacks, rest restored"
+else ko "D5c (1) ownership-only additions (rc=$rc status=$(get status) conflicts=$(get conflicts) diff=$(diff "$SB/sys.want" "$SYSWL" | tr '\n' ' ' | cut -c1-200))"; fi
+
+# (2) operator file 99-manual.conf edited after the arm -> conflict
+wl_pending; echo '198.51.100.22  # admin 3' >> "$MANWL"
+rc=0; cc "cc_rollback $ID --auto" || rc=$?
+if [[ $rc -ne 0 && "$(get status)" == "rollback-failed" && "$(get conflicts)" == "whitelist.d/99-manual.conf" ]] && held \
+   && has "$MANWL" "admin 3"; then
+    ok "D5d (2) 99-manual.conf edited after the arm: conflict (D10 hold, file untouched)"
+else ko "D5d (2) operator whitelist (rc=$rc status=$(get status) conflicts=$(get conflicts))"; fi
+
+# (3) both -> conflict naming 99-manual.conf (00-system.conf restored with the ownership lines)
+wl_pending; printf '%s\n' "$OWN1" >> "$SYSWL"; echo '198.51.100.22  # admin 3' >> "$MANWL"
+rc=0; cc "cc_rollback $ID --auto" || rc=$?
+{ cat "$SB/sys.base"; printf '%s\n' "$PRE" "$OWN1"; } > "$SB/sys.want"
+if [[ $rc -ne 0 && "$(get status)" == "rollback-failed" && "$(get conflicts)" == "whitelist.d/99-manual.conf" ]] && held \
+   && cmp -s "$SB/sys.want" "$SYSWL"; then
+    ok "D5e (3) ownership lines in 00-system.conf AND 99-manual.conf edited: conflict names only 99-manual.conf"
+else ko "D5e (3) both (rc=$rc status=$(get status) conflicts=$(get conflicts))"; fi
+
+# (owner 2026-12-21) no loss, no duplicate: a baseline line re-added verbatim after the arm, and the same
+# baseline address re-added with another timestamp, are not appended again; every baseline address stays.
+wl_pending
+printf '%s\n' '192.0.2.10  # Server interface (auto-detected) (added: 2026-12-20 10:00:00 UTC)' \
+    '192.0.2.10  # Server interface (auto-detected) (added: 2026-12-21 18:00:00 UTC)' "$OWN1" "$OWN1" >> "$SYSWL"
+rc=0; cc "cc_rollback $ID --auto" || rc=$?
+{ cat "$SB/sys.base"; printf '%s\n' "$PRE" "$OWN1"; } > "$SB/sys.want"
+_dups=$(sed 's/#.*//; s/[[:space:]]//g; /^$/d' "$SYSWL" | sort | uniq -d | tr '\n' ' ')
+if [[ $rc -eq 0 && "$(get status)" == "rolled-back" && -z "$(get conflicts)" ]] && ! held \
+   && cmp -s "$SB/sys.want" "$SYSWL" && [[ -z "$_dups" ]] && has "$SB/cc.out" "kept 2 ownership-only address line(s)"; then
+    ok "D5h re-added baseline address (verbatim and re-timestamped) and a repeated new line: each address once, no baseline address lost"
+else ko "D5h dedupe (rc=$rc status=$(get status) dups=[$_dups] diff=$(diff "$SB/sys.want" "$SYSWL" | tr '\n' ' ' | cut -c1-200))"; fi
+
+# D5i no loss ACROSS rollbacks (VM finding 2026-12-21: the second rollback dropped the lines the first one
+# kept, which are in the candidate but not in the baseline), and a bare maintenance line keeps its header so
+# the appended copy stays ownership-only (never a trust line of unknown origin).
+OWN3='2001:db8:5::12  # Server interface (auto-detected) (added: 2026-12-21 18:30:00 UTC)'
+wl_pending; printf '%s\n' "$OWN1" >> "$SYSWL"
+rc1=0; cc "cc_rollback $ID --auto" || rc1=$?
+printf '%s\n' '# Auto-added by maintenance: 2026-12-21' '192.0.2.99' >> "$SYSWL"   # maintenance, before the next arm
+echo 'A=3' > "$SB/etc/conf.d/a.conf"; arm || true   # refused on the old engine (held): the arm below reports it
+printf '%s\n' "$OWN3" >> "$SYSWL"
+rc=0; cc "cc_rollback $ID --auto" || rc=$?
+{ cat "$SB/sys.base"; printf '%s\n' "$PRE" "$OWN1" '# Auto-added by maintenance: 2026-12-21' '192.0.2.99' "$OWN3"; } > "$SB/sys.want"
+_dups=$(sed 's/#.*//; s/[[:space:]]//g; /^$/d' "$SYSWL" | sort | uniq -d | tr '\n' ' ')
+if [[ $rc1 -eq 0 && $rc -eq 0 && "$(get status)" == "rolled-back" && -z "$(get conflicts)" ]] && ! held \
+   && cmp -s "$SB/sys.want" "$SYSWL" && [[ -z "$_dups" ]] && has_line "$SB/etc/conf.d/a.conf" "A=1"; then
+    ok "D5i second rollback keeps the lines the first kept (no loss across rollbacks); a bare maintenance line is appended right after its header"
+else ko "D5i across rollbacks (rc1=$rc1 rc=$rc status=$(get status) conflicts=$(get conflicts) dups=[$_dups] diff=$(diff "$SB/sys.want" "$SYSWL" | tr '\n' ' ' | cut -c1-200))"; fi
+
+# (4) a trust line (whitelistme / admin session) added to 00-system.conf after the arm -> conflict
+for _t in '203.0.113.50  # Current user (whitelistme on 2026-12-21)' \
+          '203.0.113.51  # Admin session (enable lockout prevention) (added: 2026-12-21 18:00:00 UTC)' \
+          '203.0.113.52'; do
+    wl_pending; printf '%s\n' "$OWN1" "$_t" >> "$SYSWL"; cp "$SYSWL" "$SB/sys.cur"
+    rc=0; cc "cc_rollback $ID --auto" || rc=$?
+    if [[ $rc -ne 0 && "$(get status)" == "rollback-failed" ]] && has "$REC" "conflicts=whitelist.d/00-system.conf" && held \
+       && cmp -s "$SB/sys.cur" "$SYSWL"; then
+        ok "D5f (4) trust line added to 00-system.conf after the arm is a conflict, file untouched: [${_t}]"
+    else ko "D5f (4) trust line [$_t] (rc=$rc status=$(get status) conflicts=$(get conflicts))"; fi
+done
+
+# (5) a line removed from 00-system.conf after the arm (even with ownership lines added) -> conflict
+wl_pending; grep -v 'Admin session' "$SYSWL" > "$SB/sys.tmp"; printf '%s\n' "$OWN1" >> "$SB/sys.tmp"; cat "$SB/sys.tmp" > "$SYSWL"
+cp "$SYSWL" "$SB/sys.cur"
+rc=0; cc "cc_rollback $ID --auto" || rc=$?
+if [[ $rc -ne 0 && "$(get status)" == "rollback-failed" && "$(get conflicts)" == "whitelist.d/00-system.conf" ]] && held \
+   && cmp -s "$SB/sys.cur" "$SYSWL"; then
+    ok "D5g (5) a line removed from 00-system.conf after the arm: conflict, file untouched"
+else ko "D5g (5) removed line (rc=$rc status=$(get status) conflicts=$(get conflicts))"; fi
+
 fresh; cc 'cc_record_applied_baseline "'"$SB"'/loaded.nft"' || true; echo 1 > "$SB/sdrun_rc"; : > "$SB/calls.log"
 rc=0; cc 'cc_apply_begin 120' || rc=$?
 if [[ $rc -ne 0 && ! -e "$REC" ]] && has "$SB/cc.out" "could not be armed" && ! has "$SB/calls.log" "nft -f"; then
@@ -309,9 +421,17 @@ if [[ "$(get kernel)" == *"candidate still active"* ]]; then ok "D21 kernel stat
 else ko "D21 kernel fact: $(get kernel)"; fi
 if [[ $(grep -c '^nft delete' "$SB/calls.log") -eq 0 ]]; then ok "D22 no NFTBan table deleted outside the (failed) transaction"
 else ko "D22 extra delete issued"; fi
+: > "$SB/calls.log"
 rc=0; cc "cc_abandon $ID" || rc=$?
 if [[ $rc -eq 0 && ! -e "$SB/data/state/commit-confirm.rollback-failed" && "$(get status)" == "abandoned" ]]; then ok "D23 abandon clears the marker"
 else ko "D23 abandon (rc=$rc)"; fi
+# v1.241 (RC1 pre-staging O4/O2): an abandoned apply is resolved: its retry timers are stopped and the
+# failed state of its rollback units cleared (both used to stay until a manual systemctl call).
+if has "$SB/calls.log" "systemctl stop nftban-commit-rollback-${ID}.timer" && has "$SB/calls.log" "nftban-commit-rollback-${ID}-retry5.timer" \
+   && has "$SB/calls.log" "systemctl reset-failed nftban-commit-rollback-${ID}.service" \
+   && has "$SB/calls.log" "systemctl reset-failed nftban-commit-rollback-${ID}-retry5.service"; then
+    ok "D23b abandon stops the apply's remaining retry timers and clears its failed rollback units"
+else ko "D23b abandon timers/units: $(grep -c '^systemctl' "$SB/calls.log") systemctl calls"; fi
 
 # ---- boot mode
 fresh; stage_pending 120; : > "$SB/calls.log"
@@ -413,14 +533,14 @@ if [[ $rc -ne 0 && "$(get status)" == "rollback-failed" && -e "$SB/data/state/co
     ok "D33 restore with a metadata difference -> rollback INCOMPLETE (D10 hold, alarm), exact difference + repair command"
 else ko "D33 metadata difference (rc=$rc status=$(get status) error=$(get error))"; fi
 rc=0; cc "cc_rollback $ID" || rc=$?
-if [[ $rc -ne 0 && "$(get status)" == "rollback-failed" && "$(get error)" == *"mode/owner 666"* ]]; then
+if [[ $rc -ne 0 && "$(get status)" == "rollback-failed" && "$(get error)" == *"mode/owner 666"* ]] && ! has "$SB/calls.log" "reset-failed"; then
     ok "D33b retry WITHOUT the repair still fails: a file at the baseline content is re-verified (never silently clean)"
 else ko "D33b retry without repair (rc=$rc status=$(get status) error=$(get error))"; fi
 chmod 0600 "$SB/etc/ports.d/00-ssh.conf"; chmod 0640 "$SB/etc/conf.d/a.conf"; : > "$SB/calls.log"
 rc=0; cc "cc_rollback $ID" || rc=$?
 if [[ $rc -eq 0 && "$(get status)" == "rolled-back" && ! -e "$SB/data/state/commit-confirm.rollback-failed" ]] && has "$SB/calls.log" "restart nftband" \
-   && [[ -z "$(get error)" && -z "$(get restore_diff)" ]]; then
-    ok "D33c the repair + retry -> rolled back, hold released, no stale error or difference left in the record"
+   && [[ -z "$(get error)" && -z "$(get restore_diff)" ]] && has "$SB/calls.log" "systemctl reset-failed nftban-commit-rollback-${ID}.service"; then
+    ok "D33c the repair + retry -> rolled back, hold released, no stale error or difference left in the record, failed rollback units cleared"
 else ko "D33c repair + retry (rc=$rc status=$(get status) error=$(get error))"; fi
 fresh; stage_pending 120
 if [[ $(grep -c '^systemd-run --quiet --property=SupplementaryGroups=nftban --unit=nftban-commit-rollback-' "$SB/calls.log") -eq 6 ]] \
