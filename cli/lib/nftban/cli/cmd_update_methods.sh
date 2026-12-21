@@ -156,6 +156,48 @@ _download_package() {
 }
 
 # =============================================================================
+# FORCED SAME-VERSION REINSTALL (v1.241 row 502)
+# =============================================================================
+# `nftban update --force` on the installed version ran `apt-get install` / `dnf install`. For the
+# same version both do nothing and return 0, so "installed successfully" was printed and the
+# package transaction (files, maintainer scripts, installer) never ran. In force mode with the
+# same version the package manager is now asked to REINSTALL, and success is claimed only when
+# a shipped file was really replaced (a reinstall writes a new inode; same content, same mtime).
+
+# _update_same_version_installed <pkg-file> <deb|rpm>: rc 0 when the file's package is installed
+# at exactly the file's version.
+_update_same_version_installed() {
+    local f="$1" kind="$2" name want have
+    if [[ "$kind" == deb ]]; then
+        name=$(dpkg-deb -f "$f" Package 2>/dev/null) || return 1
+        want=$(dpkg-deb -f "$f" Version 2>/dev/null) || return 1
+        have=$(dpkg-query -W -f '${Version}' "$name" 2>/dev/null) || return 1
+    else
+        name=$(rpm -qp --qf '%{NAME}' "$f" 2>/dev/null) || return 1
+        want=$(rpm -qp --qf '%{VERSION}-%{RELEASE}' "$f" 2>/dev/null) || return 1
+        have=$(rpm -q --qf '%{VERSION}-%{RELEASE}' "$name" 2>/dev/null) || return 1
+    fi
+    [[ -n "$want" && "$want" == "$have" ]]
+}
+
+# Inode of a file every package ships; changes only when the package files are written again.
+_UPDATE_REINSTALL_PROBE="${_UPDATE_REINSTALL_PROBE:-/usr/sbin/nftban}"
+_update_probe_inode() {
+    stat -c '%i' "$_UPDATE_REINSTALL_PROBE" 2>/dev/null || echo "none"
+}
+
+# _update_reinstall_happened <inode-before>: rc 0 when the probe file was replaced.
+_update_reinstall_happened() {
+    local after
+    after=$(_update_probe_inode)
+    if [[ "$after" == "none" || "$after" == "$1" ]]; then
+        _update_log ERROR "The package manager returned success but did NOT reinstall the package (${_UPDATE_REINSTALL_PROBE} was not replaced); nothing was reinstalled"
+        return 1
+    fi
+    return 0
+}
+
+# =============================================================================
 # UPDATE METHODS
 # =============================================================================
 
@@ -233,12 +275,26 @@ _update_via_rpm() {
         pkg_manager="yum"
     fi
 
+    # v1.241 (row 502): force on the installed version = reinstall, proven by a replaced file.
+    local _reinstall=0 _probe_before=""
+    if [[ "${_NFTBAN_UPDATE_FORCE:-0}" -eq 1 ]] && _update_same_version_installed "$tmp_file" rpm; then
+        _reinstall=1
+        _probe_before=$(_update_probe_inode)
+        _update_log INFO "Force mode: same version installed; reinstalling the package"
+    fi
+
     if [[ -n "$pkg_manager" ]]; then
         # Use dnf/yum for automatic dependency resolution
         # Note: Use PIPESTATUS[0] to capture the actual package manager exit code
         # instead of relying on pipeline exit status (fixes Fedora false-negative)
-        $pkg_manager install -y "$tmp_file" 2>&1 | while read -r line; do echo "    $line"; done
+        local _pm_verb="install"
+        [[ "$_reinstall" -eq 1 ]] && _pm_verb="reinstall"
+        $pkg_manager "$_pm_verb" -y "$tmp_file" 2>&1 | while read -r line; do echo "    $line"; done
         local pkg_exit="${PIPESTATUS[0]}"
+        if [[ "$pkg_exit" -eq 0 && "$_reinstall" -eq 1 ]] && ! _update_reinstall_happened "$_probe_before"; then
+            rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
+            return 1
+        fi
         if [[ "$pkg_exit" -eq 0 ]]; then
             _update_log OK "RPM installed successfully"
             rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
@@ -253,6 +309,10 @@ _update_via_rpm() {
         _update_log WARN "dnf/yum not found, using rpm (dependencies may need manual install)"
         rpm -Uvh --force "$tmp_file" 2>&1 | while read -r line; do echo "    $line"; done
         local rpm_exit="${PIPESTATUS[0]}"
+        if [[ "$rpm_exit" -eq 0 && "$_reinstall" -eq 1 ]] && ! _update_reinstall_happened "$_probe_before"; then
+            rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
+            return 1
+        fi
         if [[ "$rpm_exit" -eq 0 ]]; then
             _update_log OK "RPM installed successfully"
             rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
@@ -351,9 +411,23 @@ _update_via_deb() {
 
     # apt install ./file.deb automatically resolves dependencies
     if [[ "$_NFTBAN_UPDATE_FORCE" -eq 1 ]]; then
-        _update_log INFO "Force mode: using apt install with --allow-downgrades"
-        apt_result=$(apt-get install -y --allow-downgrades -o Dpkg::Options::="--force-confnew" "$tmp_file" 2>&1) && {
+        # v1.241 (row 502): on the installed version apt-get install is a no-op ("already the
+        # newest version", rc 0); --reinstall re-runs the package transaction.
+        local _reinstall=0 _probe_before="" _reinstall_opt=()
+        if _update_same_version_installed "$tmp_file" deb; then
+            _reinstall=1
+            _probe_before=$(_update_probe_inode)
+            _reinstall_opt=(--reinstall)
+            _update_log INFO "Force mode: same version installed; reinstalling the package (apt-get install --reinstall)"
+        else
+            _update_log INFO "Force mode: using apt install with --allow-downgrades"
+        fi
+        apt_result=$(apt-get install -y "${_reinstall_opt[@]}" --allow-downgrades -o Dpkg::Options::="--force-confnew" "$tmp_file" 2>&1) && {
             echo "$apt_result" | while IFS= read -r line; do echo "    $line"; done
+            if [[ "$_reinstall" -eq 1 ]] && ! _update_reinstall_happened "$_probe_before"; then
+                rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
+                return 1
+            fi
             _update_log OK "DEB installed successfully"
             rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
             return 0
