@@ -287,7 +287,7 @@ EXIT CODES:
          failed, unreadable chain or set); the reason is printed
 
 EVALUATION ORDER:
-    The order of the loaded ruleset (nft list chain ip nftban input):
+    The order of the loaded ruleset (the ip nftban input chain as loaded):
     rules are evaluated top to bottom, jumps are followed, the chain
     policy applies when no rule decides.
 

@@ -124,12 +124,17 @@ func cmdEmulate(args []string, cfg *nftbanconf.Config) error {
 	return nil
 }
 
-// emulateNftJSON runs `nft -j <args>` and returns stdout; on failure the error carries
-// nft's own message. A variable so unit tests can serve a recorded ruleset.
+// emulateNftJSON runs `nft -j list <args...>` and returns stdout; on failure the error
+// carries nft's own message. Read only: the verb is fixed to "list". A variable so unit
+// tests can serve a recorded ruleset.
 var emulateNftJSON = func(args ...string) ([]byte, error) {
+	if len(args) == 0 || args[0] != "list" {
+		return nil, fmt.Errorf("emulate reads the ruleset only (nft list), got %q", args)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "nft", append([]string{"-j"}, args...)...)
+	cmd := exec.CommandContext(ctx, "nft", "-j", "list")
+	cmd.Args = append(cmd.Args, args[1:]...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
