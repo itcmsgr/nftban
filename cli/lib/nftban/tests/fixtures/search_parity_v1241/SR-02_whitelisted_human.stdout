@@ -9,7 +9,8 @@
 Found in nftables sets:
 ───────────────────────────────────────────────────────────────
   ✓ WHITELISTED in nftban
-    → Priority: HIGHEST (cannot be banned)
+    → Exempt: the ban paths skip it; host input is accepted before any ban,
+      rate limit or port rule; forwarded traffic: exempt from bans only
 
 
 BotGuard decision-cache — CACHE ONLY — not currently enforced (not durable nft/kernel state; it never changes the kernel-set status above):

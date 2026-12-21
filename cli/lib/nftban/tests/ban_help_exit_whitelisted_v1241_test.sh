@@ -32,7 +32,9 @@ ok(){ echo "  [PASS] $1"; PASS=$((PASS+1)); }
 no(){ echo "  [FAIL] $1${2:+ — $2}"; FAIL=$((FAIL+1)); }
 [[ -f "$F" ]] || { echo "NOT_EXECUTED: $F missing"; exit 1; }
 
-help=$(env -i PATH=/usr/bin:/bin NFTBAN_CONFIG_DIR=/etc/nftban bash -c 'source "$1" >/dev/null 2>&1; nftban_cmd_ban_usage' _ "$F" 2>/dev/null | tr -s ' \n' '  ')
+# NFTBAN_LIB_DIR = this tree: cmd_ban.sh sources lib/cmd_common.sh from it (default
+# /usr/lib/nftban, absent on CI runners, so the usage function was never defined there).
+help=$(env -i PATH=/usr/bin:/bin NFTBAN_LIB_DIR="$LIB_DIR" NFTBAN_CONFIG_DIR=/etc/nftban bash -c 'source "$1" >/dev/null 2>&1; nftban_cmd_ban_usage' _ "$F" 2>/dev/null | tr -s ' \n' '  ')
 [[ -n "$help" ]] || { echo "NOT_EXECUTED: usage produced no text"; exit 1; }
 # code: the return statements of the whitelist-conflict branch
 rets=$(awk '/# Check whitelist conflict/{p=1} p && /return [0-9]+/{match($0, /return [0-9]+/); print substr($0, RSTART+7, RLENGTH-7)} p && /^    fi$/{exit}' "$F" | sort -u | tr '\n' ' ')
