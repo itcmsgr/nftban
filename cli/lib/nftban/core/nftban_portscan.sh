@@ -1108,6 +1108,76 @@ _nftban_portscan_txn_status_lines() {
     return 0
 }
 
+# v1.241 S2 (owner GO 2026-12-21; BUG-PORTSCAN-CLASSIC-GLOBAL-SYN-LOG-LIMIT-SPENT-BY-WEB-VISITORS):
+# PortScan log coverage from the kernel's named counters: one `nft -j list counters`, filtered to
+# table nftban per family (the same filter as internal/metrics/rule_counters.go). These counters are
+# not exported to Prometheus in this release; the CLI is the only reader.
+#   portscan_syn_eligible   every new TCP SYN that reaches the module log limiter. The chain
+#                           portscan_detection is jumped at ANCHOR_DETECT: after the whitelist, ban
+#                           and established rules, BEFORE the service-port accept, so SYNs to open
+#                           and closed ports alike (nft_fragment.sh nft_fragment_render_portscan_classic).
+#   portscan_syn_logged     the part the shared limiter (one per family, not per source) admitted.
+#   input_syn_rate_exceeded new SYNs the service-port meter did not accept (closed ports, or a source
+#                           over the per-source SYN rate). They reach the base "SYN exceeded" log rule,
+#                           which has its OWN limiter (nftables.conf.tpl). Reported separately, never
+#                           added to the module numbers.
+# Prints one JSON object. A counter that cannot be read is null (never 0); eligible 0 -> coverage null.
+_nftban_portscan_log_coverage_json() {
+    local raw
+    raw=$(nft -j list counters 2>/dev/null) || raw=""
+    printf '%s' "$raw" | jq -R -s -c '
+        (try fromjson catch null) as $j
+        | def val($f; $n):
+            if $j == null then null
+            else [ $j.nftables[]? | .counter? | select(. != null and .table == "nftban" and .family == $f and .name == $n) | .packets ]
+                 | if length > 0 then .[-1] else null end
+            end;
+          def cov: . + { coverage_pct: (if .eligible == null or .logged == null or .eligible == 0 then null
+                                        else ((.logged * 1000 / .eligible) | round) / 10 end) };
+          def add2($a; $b): if $a == null or $b == null then null else $a + $b end;
+          def fam($f): { eligible: val($f; "portscan_syn_eligible"),
+                         logged: val($f; "portscan_syn_logged"),
+                         closed_port_rate_exceeded: val($f; "input_syn_rate_exceeded") } | cov;
+        fam("ip") as $v4 | fam("ip6") as $v6
+        | { total: ({ eligible: add2($v4.eligible; $v6.eligible),
+                      logged: add2($v4.logged; $v6.logged),
+                      closed_port_rate_exceeded: add2($v4.closed_port_rate_exceeded; $v6.closed_port_rate_exceeded) } | cov),
+            ipv4: $v4, ipv6: $v6,
+            scope: "kernel logging coverage (module path), not detection effectiveness",
+            since: "counters count since the last ruleset build or boot" }'
+}
+
+# _nftban_portscan_log_coverage_text: the "PortScan — Log Coverage" block of `nftban portscan status`.
+_nftban_portscan_log_coverage_text() {
+    local j
+    j=$(_nftban_portscan_log_coverage_json 2>/dev/null) || j=""
+    [[ -n "$j" ]] || j='{}'
+    echo "PortScan — Log Coverage"
+    echo "───────────────────────────────────────────────────────────"
+    # n: a count or UNKNOWN; c: a coverage %, N/A when nothing was eligible, else UNKNOWN.
+    jq -r '
+        def n($v): if $v == null then "UNKNOWN" else ($v | tostring) end;
+        def c($o): if $o.coverage_pct != null then "\($o.coverage_pct)%"
+                   elif $o.eligible == 0 then "N/A" else "UNKNOWN" end;
+        def p($s): ($s + "                ")[0:16];
+        (.total // {}) as $t | (.ipv4 // {}) as $a | (.ipv6 // {}) as $b
+        | "  Eligible SYN packets:           \(n($t.eligible))",
+          "  Logged SYN packets:             \(n($t.logged))",
+          "  Kernel logging coverage:        \(c($t))",
+          "  Closed-port SYN rate exceeded:  \(n($t.closed_port_rate_exceeded))  (separate log path, not added above)",
+          "",
+          "                              IPv4            IPv6",
+          "  Eligible                    \(p(n($a.eligible)))\(n($b.eligible))",
+          "  Logged                      \(p(n($a.logged)))\(n($b.logged))",
+          "  Coverage                    \(p(c($a)))\(c($b))",
+          "  Closed-port rate exceeded   \(p(n($a.closed_port_rate_exceeded)))\(n($b.closed_port_rate_exceeded))"
+    ' <<< "$j" 2>/dev/null || echo "  UNKNOWN (counters could not be read)"
+    echo ""
+    echo "  Kernel logging coverage (module path), not detection effectiveness."
+    echo "  Counters count since the last ruleset build or boot. Not exported to Prometheus in this release."
+    echo ""
+}
+
 # v1.141 PR-B (J-PORT) — JSON renderer for `nftban portscan status --json`.
 # Built with jq -n (no string concatenation) so output is valid JSON. Fields
 # mirror the text-mode status section labels.
@@ -1149,6 +1219,7 @@ _nftban_portscan_status_json() {
             --arg det_mode   "$detected_mode" \
             --arg act_mode   "$active_mode" \
             --argjson suri   "$suricata_available" \
+            --argjson logcov "$(_nftban_portscan_log_coverage_json)" \
             '{
                 module: "portscan",
                 enabled: ($enabled == "true" or $enabled == "1"),
@@ -1156,7 +1227,8 @@ _nftban_portscan_status_json() {
                 configured_mode: $cfg_mode,
                 detected_mode: $det_mode,
                 active_mode: $act_mode,
-                suricata: { available: $suri }
+                suricata: { available: $suri },
+                log_coverage: $logcov
             }'
         return $?
     fi
@@ -1352,6 +1424,9 @@ nftban_portscan_status() {
             ;;
     esac
     echo ""
+
+    # v1.241 S2: kernel logging coverage of the module SYN log (named counters).
+    _nftban_portscan_log_coverage_text
 
     # ==========================================================================
     # SURICATA STATUS (if relevant)
