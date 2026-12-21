@@ -372,6 +372,7 @@ def expand(w,ctx,stack,depth):
                 inner=val[2:-1].strip()
                 if re.search(r'BASH_SOURCE|\$0\b|^cd\b|pwd',inner): sub=[("<scriptdir>",set(),[])]
                 elif inner.startswith(("dirname","mktemp","basename")): sub=expand(val,ctx,stack,depth+1)
+                elif DATESAFE.match(inner): sub=[("<slashfree:date>",set(),[])]
                 else: sub=[("<dyn:%s>"%(inner.split()[0] if inner.split() else ""),set(),[])]
             else:
                 sub=expand(val,ctx,stack,depth+1)
@@ -399,6 +400,8 @@ def param(body,ctx,stack,depth):
             if unset or (op.startswith(":") and s==""):
                 out+=expand(arg,ctx,stack,depth+1); continue
             out.append((s,r,vv)); continue
+        if op in ("##","#") and arg=="*/" and (unset or "$" in s or "<" in s):
+            out.append(("<slashfree:basename>",r,vv)); continue
         if unset:
             out.append(("$"+name,r,vv)); continue
         if op in ("%","%%") and arg in ("/*",):
@@ -463,6 +466,18 @@ def value(name,ctx,stack,depth):
             out+=expand(w,(p,None,10**9),st,depth+1)
         return out
     return [(None,{"unset in repo"},[])]
+# ---------------------------------------------------------------- slash-free components
+# Values that cannot contain "/": $RANDOM, $$ (<pid>), ${x##*/} (<slashfree:basename>) and
+# $(date +FMT) with a format of slash-free conversions only. A last path component made of
+# such values next to a non-dot literal cannot leave its directory (no "/", not "." or "..").
+DATESAFE=re.compile(r"""^date(?:\s+-u)?\s+['"]?\+[%YmdHMSsFTjuVGgz_.:-]+['"]?$""")
+SLASHFREE=re.compile(r'\$RANDOM|\$\{RANDOM\}|<pid>|<slashfree:[a-z]+>')
+def dir_literal(r):
+    d,b=os.path.dirname(r),os.path.basename(r)
+    if not d.startswith("/") or "$" in d or "<" in d or "*" in d: return False
+    rest=SLASHFREE.sub("",b)
+    if rest==b or "$" in rest or "<" in rest or "`" in rest: return False
+    return rest.strip(".")!=""
 # ---------------------------------------------------------------- main
 for p,lines in sorted(files.items()):
     live=LIVE[p]
@@ -481,6 +496,12 @@ for p,lines in sorted(files.items()):
                     print("\t".join(["O",p,str(i),kind,r,"scriptdir"])); continue
                 if r.startswith("/") and "$" not in r:
                     if r.startswith(("/dev/","/proc/","/sys/")): continue
+                    d,cls=dclass(r)
+                    if cls=="NFTBAN": print("\t".join(["R",p,str(i),kind,r,d,vias,l.strip()[:170]]))
+                    else: print("\t".join(["O",p,str(i),kind,r,str(d)]))
+                elif dir_literal(r):
+                    # Directory proven; only the last component varies, and every varying part
+                    # of it is slash-free next to a literal, so the write stays in that directory.
                     d,cls=dclass(r)
                     if cls=="NFTBAN": print("\t".join(["R",p,str(i),kind,r,d,vias,l.strip()[:170]]))
                     else: print("\t".join(["O",p,str(i),kind,r,str(d)]))
