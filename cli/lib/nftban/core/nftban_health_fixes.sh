@@ -410,23 +410,25 @@ nftban_health_fix_permissions() {
         if [[ ! -d "$suricata_dir" ]]; then
             mkdir -p "$suricata_dir" 2>/dev/null || return 1
             chown "${suri_user}:nftban" "$suricata_dir" 2>/dev/null
-            chmod 770 "$suricata_dir" 2>/dev/null
-            echo "  ✓ Created ${suricata_dir} (${suri_user}:nftban, 770)"
+            chmod 2770 "$suricata_dir" 2>/dev/null
+            echo "  ✓ Created ${suricata_dir} (${suri_user}:nftban, 2770)"
             suricata_fixed=1
         fi
 
         if [[ -d "$suricata_dir" ]]; then
-            # Add suricata user to nftban group (if suricata user exists)
-            # This allows suricata to traverse ${NFTBAN_LOG_DIR}/ (owned by nftban:nftban)
-            if [[ "$suri_user" == "suricata" ]]; then
-                if ! id -nG suricata 2>/dev/null | grep -qw nftban; then
-                    usermod -aG nftban suricata 2>/dev/null && suricata_fixed=1
+            # v1.241: suricata traverses ${NFTBAN_LOG_DIR}/ (nftban:nftban 0750) through the
+            # ACL u:suricata:x, not through nftban group membership (the primary path,
+            # perms_enforce_suricata_identity, also restarts a suricata that still holds the group).
+            if [[ "$suri_user" == "suricata" ]] && command -v setfacl >/dev/null 2>&1 &&
+                setfacl -m u:suricata:x "${NFTBAN_LOG_DIR}" 2>/dev/null; then
+                if [[ " $(id -nG suricata 2>/dev/null) " == *" nftban "* ]]; then
+                    gpasswd -d suricata nftban >/dev/null 2>&1 && suricata_fixed=1
                 fi
             fi
 
-            # Fix directory: suri_user:nftban with 770 (suricata writes, nftban reads)
+            # Fix directory: suri_user:nftban with 2770 (suricata writes, nftban reads, setgid)
             chown "${suri_user}:nftban" "$suricata_dir" 2>/dev/null
-            chmod 770 "$suricata_dir" 2>/dev/null
+            chmod 2770 "$suricata_dir" 2>/dev/null
 
             # CRITICAL: Create eve-alerts.json if missing
             # Suricata 7.x with threaded:yes only creates file on first event
@@ -451,7 +453,7 @@ nftban_health_fix_permissions() {
             fi
 
             if [[ $suricata_fixed -eq 1 ]]; then
-                echo "  ✓ Fixed ${suricata_dir} permissions (${suri_user}:nftban, 770)"
+                echo "  ✓ Fixed ${suricata_dir} permissions (${suri_user}:nftban, 2770)"
                 : $((fixed_count++))
             fi
         fi

@@ -97,11 +97,9 @@ nftban_sync_full() {
         return 1
     fi
 
-    # Check root
-    if [[ $EUID -ne 0 ]]; then
-        nftban_output "error" "PolicyKit/polkit authorization failed or insufficient privileges"
-        return 1
-    fi
+    # v1.241 row 1006 stage (d): no EUID gate. `nftban-core sync` is pure IPC (one sync request),
+    # and the daemon authorizes it by peer role: root, the NFTBan user and the service account
+    # may sync; suricata and non-members are refused by the daemon.
 
     nftban_output "header" "NFTBan Sync - durable sources to the NFTBan sets"
     echo ""

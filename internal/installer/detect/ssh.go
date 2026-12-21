@@ -437,6 +437,25 @@ func DetectSSHPortsUnion(exec executor.Executor, log *logging.Logger) []int {
 	return union
 }
 
+// LiveSSHPorts returns the sorted, de-duplicated ports sshd listens on or is configured to listen
+// on (ss listeners + sshd_config/drop-in Port and ListenAddress). Unlike DetectSSHPortsUnion it
+// leaves out the install state file and conf.local: those can still name the PREVIOUS SSH port
+// while maintenance removes it after an SSH port change (maintenance.sh advances the state file
+// only after the new port is applied). v1.241 row 1006: the daemon's SSH floor uses this set, so
+// it refuses removing a port sshd still serves but not the stale old port.
+func LiveSSHPorts(exec executor.Executor) []int {
+	seen := make(map[int]bool)
+	var live []int
+	for _, p := range append(sshAllListeners(exec), sshConfigAllPorts(exec)...) {
+		if p > 0 && !seen[p] {
+			seen[p] = true
+			live = append(live, p)
+		}
+	}
+	sort.Ints(live)
+	return live
+}
+
 // sshFromStateFile reads /var/lib/nftban/state/ssh_port_active.state.
 func sshFromStateFile(exec executor.Executor) int {
 	data, err := exec.ReadFile("/var/lib/nftban/state/ssh_port_active.state")

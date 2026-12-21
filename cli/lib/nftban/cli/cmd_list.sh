@@ -188,6 +188,43 @@ _list_expiry_json() {
     return 0
 }
 
+# v1.241 UX-L1 U1: the whitelist.d file a live whitelist element comes from. Fills the
+# caller's wl_src (element -> file stem: 00-system, 00-session, 30-trust-*, 99-manual,
+# 99-management, ...; the first file in load order wins) and sets _LIST_WL_DIR_STATE =
+# read | absent | unreadable. Exact match only (a host /32 or /128 is written bare, as nft
+# prints it): an element that matches no line is a runtime-only add or entries nft merged
+# into one range, and is shown as "unmatched", never as a file.
+_list_wl_sources() {
+    local d="${NFTBAN_CONFIG_DIR:-/etc/nftban}/whitelist.d" f line ip stem
+    _LIST_WL_DIR_STATE="read"
+    if [[ ! -e "$d" && ! -L "$d" ]]; then _LIST_WL_DIR_STATE="absent"; return 0; fi
+    if [[ ! -d "$d" || ! -r "$d" || ! -x "$d" ]]; then _LIST_WL_DIR_STATE="unreadable"; return 0; fi
+    for f in "$d"/*.conf; do
+        [[ -e "$f" ]] || continue
+        if [[ ! -r "$f" ]]; then _LIST_WL_DIR_STATE="unreadable"; continue; fi
+        stem="${f##*/}"; stem="${stem%.conf}"
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            line="${line%%#*}"
+            ip="${line#"${line%%[![:space:]]*}"}"; ip="${ip%%[[:space:]]*}"
+            [[ -n "$ip" ]] || continue
+            ip="${ip,,}"
+            if [[ "$ip" == *:* ]]; then ip="${ip%/128}"; else ip="${ip%/32}"; fi
+            [[ -n "${wl_src[$ip]+x}" ]] || wl_src["$ip"]="$stem"
+        done < "$f"
+    done
+    return 0
+}
+
+# _list_wl_source <element> -> _LIST_SRC = file stem | "unmatched" | "unknown" (whitelist.d
+# could not be read).
+_list_wl_source() {
+    _LIST_SRC="${wl_src[${1,,}]:-}"
+    if [[ -z "$_LIST_SRC" ]]; then
+        if [[ "$_LIST_WL_DIR_STATE" == unreadable ]]; then _LIST_SRC="unknown"; else _LIST_SRC="unmatched"; fi
+    fi
+    return 0
+}
+
 # =============================================================================
 # COMMAND HANDLER
 # =============================================================================
@@ -268,7 +305,12 @@ nftban_cmd_list() {
         fi
     fi
 
+    # v1.241 U1: whitelist element -> whitelist.d file (see _list_wl_sources)
+    declare -A wl_src=()
+    _LIST_WL_DIR_STATE="read"
+    local wl_unmatched=0
     if [[ "$list_type" == "whitelist" || "$list_type" == "all" ]]; then
+        _list_wl_sources
         # v0.7.3: Get whitelist_ipv4
         if timeout 10s nft list set "${NFTBAN_TABLE_IPV4}" whitelist_ipv4 &>/dev/null; then
             while IFS= read -r ip; do
@@ -313,7 +355,10 @@ nftban_cmd_list() {
 
                 # v1.24.0: Output structured IP field (ip only, no embedded metadata)
                 _list_expiry_json "$win"
-                echo -n "    {\"ip\": \"$ip\", \"set\": \"$set_name\", \"version\": \"$ip_version\", $_LIST_EXPJ}"
+                # v1.241 U1 (additive): whitelist.d source of a whitelist entry, null otherwise
+                local srcj="null"
+                if [[ "$set_name" == "whitelist" ]]; then _list_wl_source "$ip"; srcj="\"$_LIST_SRC\""; fi
+                echo -n "    {\"ip\": \"$ip\", \"set\": \"$set_name\", \"version\": \"$ip_version\", $_LIST_EXPJ, \"source\": $srcj}"
             done
         fi
 
@@ -377,7 +422,7 @@ nftban_cmd_list() {
         echo "   IPv4: $ipv4_count | IPv6: $ipv6_count"
         echo ""
         echo "────────────────────────────────────────────────────────────────────"
-        printf "  %-42s %-12s %-8s %s\n" "IP Address" "Type" "Version" "Expires"
+        printf "  %-42s %-12s %-8s %-16s %s\n" "IP Address" "Type" "Version" "Source" "Expires"
         echo "────────────────────────────────────────────────────────────────────"
 
         # Safe array iteration compatible with set -u
@@ -394,6 +439,7 @@ nftban_cmd_list() {
             # human view ONLY — the --json path above emits the full, unclamped
             # IP value. Width 40 matches the "%-40s" column header above.
             local _ipcol_w=40
+            wl_unmatched=0
             for ip in "${sorted_keys[@]}"; do
                 local meta="${all_ips[$ip]}"
                 local set_name="${meta%:*}"
@@ -413,7 +459,12 @@ nftban_cmd_list() {
                 local win=""
                 [[ "$set_name" == "blacklist" ]] && win="${ban_win[$ip]:-}"
                 _list_expiry_text "$win" "$now"
-                printf "  %s %-40s %-12s %-8s %s\n" "$icon" "$ip_disp" "$set_name" "$ip_version" "$_LIST_EXP"
+                local src="-"
+                if [[ "$set_name" == "whitelist" ]]; then
+                    _list_wl_source "$ip"; src="$_LIST_SRC"
+                    [[ "$src" == unmatched ]] && wl_unmatched=$((wl_unmatched + 1))
+                fi
+                printf "  %s %-40s %-12s %-8s %-16s %s\n" "$icon" "$ip_disp" "$set_name" "$ip_version" "${src:0:16}" "$_LIST_EXP"
             done
         else
             echo ""
@@ -421,6 +472,20 @@ nftban_cmd_list() {
         fi
 
         echo "────────────────────────────────────────────────────────────────────"
+
+        # v1.241 U1: what the Source column can and cannot say
+        if [[ "$list_type" != "banned" ]]; then
+            echo "Source = the whitelist.d file holding this exact entry (00-system, 00-session,"
+            echo "         30-trust-*, 99-manual, 99-management)."
+            if (( wl_unmatched > 0 )); then
+                echo "         unmatched ($wl_unmatched): no whitelist.d line has this exact entry: a runtime-only"
+                echo "         add (not persistent: the next firewall rebuild drops it) or entries nft merged"
+                echo "         into one range. Check: nftban whitelist verify"
+            fi
+            if [[ "$_LIST_WL_DIR_STATE" == unreadable ]]; then
+                echo "         unknown: whitelist.d (or a file in it) could not be read."
+            fi
+        fi
 
         # Check if there are ranges (entries with '-') and explain
         local has_ranges=false

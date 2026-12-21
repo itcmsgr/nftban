@@ -25,7 +25,8 @@ package fhs
 //   /etc/nftban/*.conf          → root:nftban  0640
 //   /etc/nftban/*.local         → root:nftban  0640
 //   /usr/lib/nftban/*.sh        → root:root    0755
-//   /usr/lib/nftban/bin/*       → root:root    0755 (+ cap_net_admin on core/daemon)
+//   /usr/lib/nftban/bin/*       → root:root    0755; nftban-core + nftband root:nftban 0750
+//                                 (cap_net_admin+ep on nftban-core only; v1.241 row 1286)
 //   /usr/lib/nftban/sbin/*      → root:root    0755
 //   /usr/sbin/nftban*           → root:nftban  0750
 //   /var/lib/nftban/*           → nftban:nftban 0640
@@ -289,7 +290,7 @@ var RequiredDirs = []DirSpec{
 	{DataDir + "/pro", 0750, "root:nftban"},
 	// /var/log/nftban/ — nftban:nftban (synced with install/systemd/tmpfiles.d/nftban.conf)
 	// Note: /var/log/nftban/suricata is feature_enable per fhs-spec.yaml
-	// (created by `nftban suricata enable` as suricata:nftban 0770) and
+	// (created by `nftban suricata enable` as suricata:nftban 2770) and
 	// intentionally NOT eagerly created here.
 	{LogDir, 0750, "nftban:nftban"},
 	{LogDir + "/reports", 0750, "nftban:nftban"},

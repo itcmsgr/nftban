@@ -226,7 +226,9 @@ nftban_polkit_groups() {
             echo "GROUP             ROLE              DESCRIPTION"
             echo "----------------  ----------------  --------------------------------"
             echo "nftban            Operator          Full CLI + service management"
-            echo "nftban-auditor    Auditor           Read-only access (status/logs)"
+            # v1.241 UX-L1 (row 1319): the auditor scope as the code grants it today.
+            echo "nftban-auditor    Auditor           systemctl status/show (polkit) + reports/auditors"
+            echo "                                    (the nftban CLI needs the nftban group)"
             echo ""
 
             for group in "nftban" "nftban-auditor"; do
@@ -392,16 +394,20 @@ nftban_polkit_test() {
 
     # Check nftban group membership
     echo "NFTBan Role:"
-    if echo "$groups" | grep -qw "nftban"; then
+    # v1.241 row 1319: exact group-name match. `grep -qw nftban` also matched "nftban-auditor"
+    # ('-' is a word boundary), so an auditor-only user was shown as [OPERATOR].
+    if [[ " $groups " == *" nftban "* ]]; then
         echo "  [OPERATOR] Full CLI and service management access"
-    elif echo "$groups" | grep -qw "nftban-auditor"; then
-        echo "  [AUDITOR] Read-only access (status, logs, reports)"
+    elif [[ " $groups " == *" nftban-auditor "* ]]; then
+        echo "  [AUDITOR] Read-only: systemctl status/show of units (polkit) and"
+        echo "            /var/lib/nftban/reports/auditors; the nftban CLI needs the nftban group"
     else
         echo "  [NONE] User is not in any NFTBan authorization group"
         echo ""
         echo "To grant access:"
         echo "  sudo usermod -aG nftban $user          # Operator access"
-        echo "  sudo usermod -aG nftban-auditor $user  # Auditor access"
+        echo "  sudo usermod -aG nftban-auditor $user  # Auditor: systemctl status/show (polkit)"
+        echo "                                          # + reports/auditors; not the nftban CLI"
     fi
     echo ""
 
@@ -453,7 +459,8 @@ EXAMPLES:
 
 AUTHORIZATION GROUPS:
   nftban            Operators - Full CLI and service management
-  nftban-auditor    Auditors - Read-only access (status, logs)
+  nftban-auditor    Auditors - systemctl status/show (polkit) and
+                    /var/lib/nftban/reports/auditors; not the nftban CLI
 
 SECURITY MODEL:
   - Operators can start/stop/restart NFTBan services

@@ -324,8 +324,7 @@ _flush_check_daemon() {
     nftban_ipc_check_or_emergency
     _FLUSH_IPC_MODE=$?
     if [[ $_FLUSH_IPC_MODE -eq 2 ]]; then
-        echo "ERROR: nftband daemon is not running. Start with: systemctl start nftband" >&2
-        return 1
+        return 1   # the gate printed why (daemon down, or refused by the daemon's role check)
     fi
     return 0
 }

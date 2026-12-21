@@ -7,7 +7,7 @@
 // meta:type="polkit"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2025-10-26"
-// meta:description="Polkit rules granting nftban group systemd unit management"
+// meta:description="Polkit rules granting nftban group systemd unit management (not to the nftban and suricata machine accounts, v1.241 row 1007)"
 // meta:inventory.files=""
 // meta:inventory.binaries=""
 // meta:inventory.env_vars=""
@@ -59,6 +59,14 @@
 polkit.addRule(function (action, subject) {
     // Only trust local users in the nftban operator group
     if (!subject.isInGroup("nftban")) {
+        return polkit.Result.NOT_HANDLED;
+    }
+
+    // v1.241 row 1007: the two MACHINE accounts are in the nftban group for file access only
+    // (the nftban service account owns the data and log directories; suricata writes its EVE
+    // log into the suricata subdirectory of the NFTBan log directory). They are not operators
+    // and get no unit management here.
+    if (subject.user == "nftban" || subject.user == "suricata") {
         return polkit.Result.NOT_HANDLED;
     }
 

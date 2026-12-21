@@ -306,20 +306,16 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 	// (setsync.UpsertPermanentElements: additive, one read, one atomic transaction per plan, the
 	// same per-element semantics as AddIPWithTimeout(ip, 0) incl. the H11 timed->permanent replace)
 	// instead of 2-3 netlink transactions per IP, which made a ~3200-ban sync take 15-30 s.
+	//
+	// v1.241 row 1305 (sync limb, owner FINAL 2026-12-16): after the exemption, the internal-
+	// interface decision Backend.Ban applies (the same function, classification read once per
+	// family), so an entry for an internal address written before that decision or hand-edited
+	// does not re-apply at reload/boot. The entry stays in the file; UNKNOWN admits, as in Ban.
 	bannable := func(family string, ips []string) []string {
-		out := make([]string, 0, len(ips))
-		for _, ip := range ips {
-			if reject, reason := netutil.EnforcementClassReject(ip); reject {
-				log.Printf("[SYNC] SKIP blacklist.d %s %s -> manual set: non-bannable class (%s)", family, ip, reason)
-				continue
-			}
-			if ok, reason := d.backend.IsExempt(ip); ok {
-				log.Printf("[SYNC] SKIP blacklist.d %s %s -> manual set: never-ban exempt (%s)", family, ip, reason)
-				continue
-			}
-			out = append(out, ip)
+		if len(ips) == 0 {
+			return nil
 		}
-		return out
+		return manualBannable(family, ips, netutil.EnforcementClassReject, d.backend.IsExempt, d.backend.InternalIfaceSyncFilter(family == "IPv6"))
 	}
 	var manualAdded, manualReplaced int
 	applyPermanent := func(family string, set *nftables.Set, ips []string) {
@@ -373,8 +369,16 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 	//     end state, not an enforced invariant in this release.
 	_ = blacklistIPv4 // single IPs handled above; CIDRs flow through the unified replace
 	_ = blacklistIPv6
-	unifiedBlacklistV4 := append([]string(nil), blacklistIPv4CIDR...)
-	unifiedBlacklistV6 := append([]string(nil), blacklistIPv6CIDR...)
+	// v1.241 row 1305 (sync limb, CIDR): the same internal-interface decision as Ban for a
+	// blacklist.d prefix (refused when wholly inside an internal subnet, a wider covering prefix
+	// admitted). Skipped entries stay in the file; UNKNOWN admits.
+	unifiedBlacklistV4, unifiedBlacklistV6 := []string(nil), []string(nil)
+	if len(blacklistIPv4CIDR) > 0 {
+		unifiedBlacklistV4 = blacklistCIDRAdmitted("IPv4", blacklistIPv4CIDR, d.backend.InternalIfaceSyncFilter(false))
+	}
+	if len(blacklistIPv6CIDR) > 0 {
+		unifiedBlacklistV6 = blacklistCIDRAdmitted("IPv6", blacklistIPv6CIDR, d.backend.InternalIfaceSyncFilter(true))
+	}
 
 	// Perform full sync — WHITELIST ONLY here. The interval blacklist sets are owned by
 	// the unified CIDR replace below; the manual hash sets by AddIPWithTimeout above.
@@ -465,7 +469,8 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 				}
 			}
 			if len(fd.Enforced) > 0 && !feedsRefusedOversize {
-				ipv4Set, ipv6Set, ipv4CIDRSet, ipv6CIDRSet, feedErr := feeds.LoadEnforcedFeeds(feedsDir, fd.Enforced)
+				// v1.241 row 1297: public address classes only, refusals counted and logged per feed.
+				ipv4Set, ipv6Set, ipv4CIDRSet, ipv6CIDRSet, feedErr := loadEnforcedFeedsPublic(feedsDir, fd.Enforced)
 				if feedErr != nil {
 					return SocketResponse{Success: false, Error: "enforced feed unreadable, sync refused (existing feed protection kept): " + feedErr.Error(),
 						Data: map[string]any{ipc.KeyEffect: string(ipc.EffectRefused)}}
@@ -584,6 +589,13 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 							geobanMemNeeded = estimatedGeoBytes
 							// Skip geoban but continue with sync - don't fail entirely
 						} else {
+							// v1.241 row 1297: public address classes only, refusals counted and logged.
+							geoRefused := classRefusals{}
+							geobanData.IPv4 = admitPublic(geobanData.IPv4, geoRefused)
+							geobanData.IPv6 = admitPublic(geobanData.IPv6, geoRefused)
+							if t := geoRefused.total(); t > 0 {
+								log.Printf("[SYNC] Geoban: %d entries refused, not a public address class (%s)", t, geoRefused)
+							}
 							// INC3: queue geoban CIDRs for the unified canonical replace (feeds +
 							// geoban + blacklist.d CIDRs in ONE flush-first replace — closes the
 							// pre-existing feed-vs-geoban clobber where the second replace wiped the
@@ -829,6 +841,17 @@ func (d *Daemon) handleLoadCIDRsRequest(params map[string]any) SocketResponse {
 
 	// Get CIDRs from params
 	cidrsRaw, ok := params["cidrs"].([]any)
+
+	// v1.241 row 1283: emptying the set is its own explicit request, never the result of an
+	// empty or filtered list (an empty list still means "load from the feed/trust directory").
+	if empty, _ := params["replace_empty"].(bool); empty {
+		if len(cidrsRaw) > 0 {
+			return SocketResponse{Success: false, Error: "replace_empty with a non-empty cidrs list: send one or the other; nothing loaded",
+				Data: map[string]any{ipc.KeyEffect: string(ipc.EffectRefused)}}
+		}
+		return d.loadCIDRsIntoSets(setType, nil, nil, true)
+	}
+
 	if !ok || len(cidrsRaw) == 0 {
 		// Try to load from feeds/trust directory
 		_, _, dataDir, _ := getDaemonPaths()
@@ -945,7 +968,7 @@ func (d *Daemon) handleLoadCIDRsRequest(params map[string]any) SocketResponse {
 		}
 
 		// Load into nftables
-		return d.loadCIDRsIntoSets(setType, ipv4CIDRs, ipv6CIDRs)
+		return d.loadCIDRsIntoSets(setType, ipv4CIDRs, ipv6CIDRs, false)
 	}
 
 	// Parse CIDRs from params - pre-allocate to avoid repeated reallocations
@@ -954,7 +977,7 @@ func (d *Daemon) handleLoadCIDRsRequest(params map[string]any) SocketResponse {
 	for _, cidrRaw := range cidrsRaw {
 		cidr, ok := cidrRaw.(string)
 		if !ok {
-			continue
+			cidr = fmt.Sprint(cidrRaw) // counted as an input; fails CIDR parsing (row 1283)
 		}
 		if strings.Contains(cidr, ":") {
 			ipv6CIDRs = append(ipv6CIDRs, cidr)
@@ -965,6 +988,14 @@ func (d *Daemon) handleLoadCIDRsRequest(params map[string]any) SocketResponse {
 
 	// Memory safety check for direct CIDRs
 	totalCIDRs := len(ipv4CIDRs) + len(ipv6CIDRs)
+	// v1.241 row 1006 (b): the feed limit applies to a caller-supplied blacklist list too
+	// (nftban-core feeds load sends one; before, only the daemon's own feed load was capped).
+	if setType != "whitelist" {
+		if lim := feeds.EffectiveFeedLimit(); totalCIDRs > lim.Limit {
+			return SocketResponse{Success: false, Error: strings.Join(feeds.RefusalLines(feeds.ReasonFeedsRefusedOversize, feeds.Thousands(totalCIDRs), lim, "", ""), "; "),
+				Data: map[string]any{ipc.KeyEffect: string(ipc.EffectRefused), "partial_reasons": []string{feeds.ReasonFeedsRefusedOversize}}}
+		}
+	}
 	estimatedBytes := int64(totalCIDRs) * bytesPerCIDREstimate
 	if !safety.CanAllocate(estimatedBytes) {
 		mem := safety.AvailableMem()
@@ -975,19 +1006,13 @@ func (d *Daemon) handleLoadCIDRsRequest(params map[string]any) SocketResponse {
 		}
 	}
 
-	return d.loadCIDRsIntoSets(setType, ipv4CIDRs, ipv6CIDRs)
+	return d.loadCIDRsIntoSets(setType, ipv4CIDRs, ipv6CIDRs, false)
 }
 
 // loadCIDRsIntoSets loads CIDRs into the appropriate nftables sets
-func (d *Daemon) loadCIDRsIntoSets(setType string, ipv4CIDRs, ipv6CIDRs []string) SocketResponse {
-	// Use backend's shared nftables manager
-	nft := d.backend.GetNFTManager()
-	if nft == nil {
-		return SocketResponse{Success: false, Error: "nftables backend not initialized"}
-	}
-	if refusal := refuseWithoutInfrastructure("load_cidrs"); refusal != nil {
-		return *refusal
-	}
+// explicitEmpty (the replace_empty request, v1.241 row 1283) replaces both sets with nothing.
+func (d *Daemon) loadCIDRsIntoSets(setType string, ipv4CIDRs, ipv6CIDRs []string, explicitEmpty bool) SocketResponse {
+	in4, in6 := len(ipv4CIDRs), len(ipv6CIDRs)
 
 	// Determine set names
 	var setNameV4, setNameV6 string
@@ -1022,10 +1047,47 @@ func (d *Daemon) loadCIDRsIntoSets(setType string, ipv4CIDRs, ipv6CIDRs []string
 		}
 	}
 
+	// v1.241 row 1283: canonicalize both families BEFORE any write, then decide. A family whose
+	// input was not empty but leaves nothing to load (every entry invalid, bogon/oversized or
+	// never-ban exempt) refuses the whole request and both sets stay as they are: a replace
+	// with nothing would have emptied the set (the blacklist fails open; the whitelist loses
+	// the admin addresses). Emptying a set on purpose is the explicit replace_empty request.
+	var canon4, canon6 []string
 	var ipv4Stats, ipv6Stats *nftsync.MergeStats
+	if !explicitEmpty {
+		var err error
+		if len(ipv4CIDRs) > 0 {
+			if canon4, ipv4Stats, err = nftsync.CanonicalCIDRElements(ipv4CIDRs); err != nil {
+				return SocketResponse{Success: false, Error: "failed to prepare IPv4 CIDRs, nothing loaded: " + err.Error()}
+			}
+		}
+		if len(ipv6CIDRs) > 0 {
+			if canon6, ipv6Stats, err = nftsync.CanonicalCIDRElements(ipv6CIDRs); err != nil {
+				return SocketResponse{Success: false, Error: "failed to prepare IPv6 CIDRs, nothing loaded: " + err.Error()}
+			}
+		}
+		if why := cidrLoadRefusal(in4, canon4, setNameV4) + cidrLoadRefusal(in6, canon6, setNameV6); why != "" {
+			return SocketResponse{Success: false, Error: strings.TrimSuffix(why, "; ") + "; nothing loaded, both sets kept unchanged",
+				Data: map[string]any{ipc.KeyEffect: string(ipc.EffectRefused), "reason": "load_cidrs_nothing_valid"}}
+		}
+	}
 
-	// Load IPv4 CIDRs
-	if len(ipv4CIDRs) > 0 {
+	// Use backend's shared nftables manager
+	var nft *nftsync.NFTManager
+	if d.backend != nil {
+		nft = d.backend.GetNFTManager()
+	}
+	if nft == nil {
+		return SocketResponse{Success: false, Error: "nftables backend not initialized"}
+	}
+	// A1 (BOOT-RULESET-LOAD-FAILURE): load_cidrs fills sets of an installed ruleset; it never
+	// creates the infrastructure. Checked before the first write (the steps above only read).
+	if refusal := refuseWithoutInfrastructure("load_cidrs"); refusal != nil {
+		return *refusal
+	}
+
+	// Load IPv4 CIDRs (one flush+add transaction per set)
+	if len(canon4) > 0 || explicitEmpty {
 		tableIPv4, err := nft.GetOrCreateTable(nftables.TableFamilyIPv4)
 		if err != nil {
 			return SocketResponse{Success: false, Error: "failed to get IPv4 table: " + err.Error()}
@@ -1036,19 +1098,17 @@ func (d *Daemon) loadCIDRsIntoSets(setType string, ipv4CIDRs, ipv6CIDRs []string
 			return SocketResponse{Success: false, Error: "failed to get " + setNameV4 + " set: " + err.Error()}
 		}
 
-		stats, err := nft.AddCIDRElementsWithStats(setIPv4, ipv4CIDRs)
-		if err != nil {
+		if err := nft.ReplaceCIDRUnion(setIPv4, canon4); err != nil {
 			// Check for overlap errors (not fatal)
 			// Note: nftables kernel returns this as a string - no typed error available
 			if !strings.Contains(err.Error(), "conflicting intervals") {
 				return SocketResponse{Success: false, Error: "failed to load IPv4 CIDRs: " + err.Error()}
 			}
 		}
-		ipv4Stats = stats
 	}
 
 	// Load IPv6 CIDRs
-	if len(ipv6CIDRs) > 0 {
+	if len(canon6) > 0 || explicitEmpty {
 		tableIPv6, err := nft.GetOrCreateTable(nftables.TableFamilyIPv6)
 		if err != nil {
 			return SocketResponse{Success: false, Error: "failed to get IPv6 table: " + err.Error()}
@@ -1059,11 +1119,9 @@ func (d *Daemon) loadCIDRsIntoSets(setType string, ipv4CIDRs, ipv6CIDRs []string
 			return SocketResponse{Success: false, Error: "failed to get " + setNameV6 + " set: " + err.Error()}
 		}
 
-		stats, err := nft.AddCIDRElementsWithStats(setIPv6, ipv6CIDRs)
-		if err != nil {
+		if err := nft.ReplaceCIDRUnion(setIPv6, canon6); err != nil {
 			return SocketResponse{Success: false, Error: "failed to load IPv6 CIDRs: " + err.Error()}
 		}
-		ipv6Stats = stats
 	}
 
 	// Build response data
@@ -1097,11 +1155,24 @@ func (d *Daemon) loadCIDRsIntoSets(setType string, ipv4CIDRs, ipv6CIDRs []string
 		data["ipv6_output_ranges"] = ipv6Stats.OutputRanges
 		data["ipv6_reduction_pct"] = ipv6Stats.ReductionPct
 	}
+	if explicitEmpty {
+		data["emptied"] = true // v1.241 row 1283: the requested empty replace, not a filtered one
+	}
 
 	return SocketResponse{
 		Success: true,
 		Data:    data,
 	}
+}
+
+// cidrLoadRefusal (v1.241 row 1283) is the reason a load_cidrs family must not be written:
+// inputs arrived but nothing valid is left to load. No inputs at all is not a refusal (that
+// family is simply not touched). Empty string means load.
+func cidrLoadRefusal(inputs int, canonical []string, setName string) string {
+	if inputs > 0 && len(canonical) == 0 {
+		return fmt.Sprintf("all %d entries for %s were invalid, filtered (bogon/oversized) or never-ban exempt; ", inputs, setName)
+	}
+	return ""
 }
 
 // partitionCIDRTokens splits blacklist tokens into single IPs (no "/") and CIDRs
@@ -1353,4 +1424,58 @@ func insideDurable(key string, covered map[netip.Prefix]bool) bool {
 		}
 	}
 	return false
+}
+
+// manualBannable filters the blacklist.d single IPs of one family before the manual hash set
+// (v1.220.2 F1 class + exemption guards; v1.241 row 1305: then the internal-interface decision
+// of Backend.Ban, so an exempt entry keeps its exemption log line). Nothing is written to
+// the file: a skipped entry stays on disk. An UNKNOWN classification admits and is logged once.
+func manualBannable(family string, ips []string,
+	classReject func(string) (bool, string),
+	exempt func(string) (bool, string),
+	internal func(string) (bool, string, bool)) []string {
+	out := make([]string, 0, len(ips))
+	unknown, unknownWhy := 0, ""
+	for _, ip := range ips {
+		if reject, reason := classReject(ip); reject {
+			log.Printf("[SYNC] SKIP blacklist.d %s %s -> manual set: non-bannable class (%s)", family, ip, reason)
+			continue
+		}
+		if ok, reason := exempt(ip); ok {
+			log.Printf("[SYNC] SKIP blacklist.d %s %s -> manual set: never-ban exempt (%s)", family, ip, reason)
+			continue
+		}
+		if reject, reason, unk := internal(ip); reject {
+			log.Printf("[SYNC] SKIP blacklist.d %s %s -> manual set: internal interface (%s)", family, ip, reason)
+			continue
+		} else if unk {
+			unknown, unknownWhy = unknown+1, reason
+		}
+		out = append(out, ip)
+	}
+	if unknown > 0 {
+		log.Printf("[SYNC] blacklist.d %s: internal-interface check UNKNOWN (%s): %d entries admitted", family, unknownWhy, unknown)
+	}
+	return out
+}
+
+// blacklistCIDRAdmitted filters the blacklist.d CIDR entries of one family before the unified
+// replace with the internal-interface decision of Backend.Ban (v1.241 row 1305). Nothing is
+// written to the file; an UNKNOWN classification admits and is logged once.
+func blacklistCIDRAdmitted(family string, cidrs []string, internal func(string) (bool, string, bool)) []string {
+	out := make([]string, 0, len(cidrs))
+	unknown, unknownWhy := 0, ""
+	for _, c := range cidrs {
+		if reject, reason, unk := internal(c); reject {
+			log.Printf("[SYNC] SKIP blacklist.d %s %s -> unified set: internal interface (%s)", family, c, reason)
+			continue
+		} else if unk {
+			unknown, unknownWhy = unknown+1, reason
+		}
+		out = append(out, c)
+	}
+	if unknown > 0 {
+		log.Printf("[SYNC] blacklist.d %s CIDR: internal-interface check UNKNOWN (%s): %d entries admitted", family, unknownWhy, unknown)
+	}
+	return out
 }

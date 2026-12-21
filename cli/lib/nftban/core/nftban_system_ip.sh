@@ -536,7 +536,7 @@ nftban_whitelistme() {
 
     # Ask for confirmation
     echo "⚠️  This will add your IP to the system whitelist"
-    echo "   (You will NEVER be banned from this server)"
+    echo "   (host input: NFTBan accepts it before any ban, rate limit or port rule)"
     echo ""
     read -p "Type 'YES' to confirm: " confirm
 

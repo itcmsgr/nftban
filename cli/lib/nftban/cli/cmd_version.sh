@@ -217,15 +217,33 @@ nftban_cmd_version() {
         if [[ -z "$_build_date" ]] && declare -F nftban_build_date >/dev/null 2>&1; then
             _build_date=$(nftban_build_date)
         fi
+        # v1.241 row 1318: the same build commit, consistency and Latest verdict as the text view.
+        nftban_version_provenance
+        nftban_version_update_verdict
+        _vj() { local s="${1//\\/\\\\}"; printf '%s' "${s//\"/\\\"}"; }
         cat <<EOF
 {
   "version": "${NFTBAN_VERSION}",
   "version_name": "${NFTBAN_VERSION_NAME}",
   "version_date": "${NFTBAN_VERSION_DATE}",
   "build_date": "${_build_date}",
+  "build": {
+    "commit": "$(_vj "$NFTBAN_PROV_COMMIT")",
+    "commit_display": "$(_vj "$NFTBAN_PROV_COMMIT_SHOWN")",
+    "source": "$(_vj "$NFTBAN_PROV_SOURCE")"
+  },
   "components": {
     "cli": "${NFTBAN_CLI_VERSION}",
-    "core": "${NFTBAN_CORE_VERSION}"
+    "core": "$(_vj "$NFTBAN_PROV_CORE_VER")",
+    "daemon": "$(_vj "$NFTBAN_PROV_DAEMON_VER")",
+    "consistency": "${NFTBAN_PROV_CONSISTENCY}",
+    "consistency_detail": "$(_vj "$NFTBAN_PROV_CONSISTENCY_DETAIL")"
+  },
+  "update": {
+    "installed": "${NFTBAN_VERSION}",
+    "latest": "$(_vj "$NFTBAN_UPD_LATEST")",
+    "verdict": "$(_vj "$NFTBAN_UPD_VERDICT")",
+    "checked": "$(_vj "$NFTBAN_UPD_CHECKED")"
   },
   "requirements": {
     "bash_min": "${NFTBAN_MIN_BASH_VERSION}",
