@@ -821,6 +821,7 @@ export -f nftban_health_should_alert
 export -f nftban_health_fix_permissions
 export -f nftban_health_fix_directories
 export -f nftban_health_fix_services
+export -f _nftban_health_fix_stale_pid_file
 export -f nftban_health_fix_geoip
 export -f nftban_health_fix_whitelist
 export -f nftban_health_fix_metrics

@@ -600,6 +600,34 @@ nftban_health_fix_directories() {
     return 0
 }
 
+# _nftban_health_fix_stale_pid_file: rewrite nftband.pid when it does not name the running daemon.
+# Returns 0 when it rewrote the file, 1 otherwise.
+# v1.241 (owner check, same class as BUG-HEALTH-FIX-CHOWNS-ROOT-BOOT-CONTENT-STATE): this runs as
+# root in /run/nftban, a directory the nftban service account owns, so that account can replace
+# nftband.pid with a symlink. The former `echo "$actual_pid" > "$pid_file"` followed it and root
+# truncated and wrote the link's target. Now: anything but an absent path or a regular non-symlink
+# file is left alone with a warning, and the new content is created with O_EXCL (noclobber) through
+# one open and renamed over the entry (rename replaces a link, never follows it).
+_nftban_health_fix_stale_pid_file() {
+    local pid_file="${NFTBAN_RUN_DIR:-/run/nftban}/nftband.pid" stored_pid actual_pid tmp
+    systemctl is-active nftband.service &>/dev/null || return 1
+    actual_pid=$(pgrep -f "/usr/lib/nftban/bin/nftband" | head -1)
+    [[ -n "$actual_pid" ]] || return 1
+    if [[ -L "$pid_file" ]] || { [[ -e "$pid_file" ]] && [[ ! -f "$pid_file" ]]; }; then
+        echo "  ⚠ $pid_file is not a regular file (symlink or other type): not rewritten" >&2
+        return 1
+    fi
+    stored_pid=$(awk '{print $1; exit}' "$pid_file" 2>/dev/null)
+    [[ -n "$stored_pid" && "$stored_pid" == "$actual_pid" ]] && return 1
+    tmp="${pid_file%/*}/.nftband.pid.$$.${RANDOM}${RANDOM}"
+    if ( set -C; umask 022; echo "$actual_pid" > "$tmp" ) 2>/dev/null && mv -f -- "$tmp" "$pid_file" 2>/dev/null; then
+        echo "  ✓ Fixed stale PID file: $actual_pid"
+        return 0
+    fi
+    rm -f -- "$tmp" 2>/dev/null
+    return 1
+}
+
 nftban_health_fix_services() {
     # Restart failed services AND timers
     # Auto-heals enabled but stopped services/timers
@@ -678,20 +706,8 @@ nftban_health_fix_services() {
 
     # Fix stale PID file (case study: lab1 missing metrics due to PID mismatch)
     # When nftband restarts but PID file isn't updated, metrics exporter can't read runtime stats
-    local pid_file="${NFTBAN_RUN_DIR:-/run/nftban}/nftband.pid"
-    if systemctl is-active nftband.service &>/dev/null; then
-        local stored_pid actual_pid
-        stored_pid=$(cat "$pid_file" 2>/dev/null | awk '{print $1}')
-        actual_pid=$(pgrep -f "/usr/lib/nftban/bin/nftband" | head -1)
-
-        if [[ -n "$actual_pid" ]]; then
-            if [[ -z "$stored_pid" ]] || [[ "$stored_pid" != "$actual_pid" ]]; then
-                if echo "$actual_pid" > "$pid_file" 2>/dev/null; then
-                    echo "  ✓ Fixed stale PID file: $actual_pid"
-                    fixed_count=$((fixed_count + 1))
-                fi
-            fi
-        fi
+    if _nftban_health_fix_stale_pid_file; then
+        fixed_count=$((fixed_count + 1))
     fi
 
     if [[ $fixed_count -eq 0 ]]; then
