@@ -313,6 +313,16 @@ func (d *Daemon) handlePersistBanRequest(params map[string]any) SocketResponse {
 	// Get config directory
 	_, configDir, _, _ := getDaemonPaths()
 
+	// v1.241 row 1294 (owner FINAL 2026-12-16): a ban the kernel path would refuse (address
+	// class, internal interface) is not persisted either; the CLI persisted before the kernel
+	// refusal, leaving a blacklist.d entry that never applied.
+	if d.backend != nil {
+		if refused, why := d.backend.PersistRefusal(ip, source); refused {
+			log.Printf("[PERSIST] REFUSED ip=%s source=%s: %s — nothing written", ip, source, why)
+			return SocketResponse{Success: false, Error: "refused: not banned: " + why}
+		}
+	}
+
 	// Persist the ban
 	result, filename, err := persistence.PersistBan(configDir, ip, reason, source)
 	if err != nil {

@@ -327,8 +327,11 @@ _nftban_boot_emergency_install() {
 # the kernel was given — one render, two consumers, no second render path. It
 # never renders and never loads.
 # -----------------------------------------------------------------------------
-nftban_boot_projection_publish() {
-    local rendered="$1" out="$2"
+nftban_boot_projection_publish() {  # <rendered> <out> [--stage]
+    # --stage (v1.241 row 1316): <out> is the commit-confirm STAGING copy in the state
+    # directory, not the boot authority. It is rendered and validated exactly as below; only
+    # the final install differs (see step 5).
+    local rendered="$1" out="$2" stage="${3:-}"
     local out_dir tmp_out rc
 
     if [[ ! -s "$rendered" ]]; then
@@ -444,7 +447,7 @@ nftban_boot_projection_publish() {
                 return 1
             fi
             echo "[NFTBan WARN] boot projection: validity could NOT be established, but the candidate is BYTE-IDENTICAL to the existing projection — nothing to publish" >&2
-            if [[ -n "$e1_tmp" ]]; then
+            if [[ -n "$e1_tmp" && "$stage" != "--stage" ]]; then
                 _nftban_boot_emergency_install "$e1_tmp" "$e1_out" || return 1
             fi
             trap - RETURN; rm -f "$tmp_out"; return 0
@@ -461,6 +464,19 @@ nftban_boot_projection_publish() {
     # Rocky 9.7. _firewall_publish_conf() owns the mv + mode + ownership + restorecon
     # and verifies the resulting type is nftban_nftables_conf_t.
     #
+    # Row 1316: a STAGING copy is not the boot authority and lives in the state directory,
+    # whose type is not nftban_nftables_conf_t, so that verification refused EVERY staging on
+    # EL with the NFTBan SELinux module (the pending apply then printed no apply ID and could
+    # never be confirmed). The boot type is asserted where the boot path is written: confirm
+    # publishes the staged copy through _firewall_publish_conf (cc_commit_projection).
+    # E1 was rendered and validated above (nothing is staged if it cannot be produced); a
+    # staging never installs it.
+    if [[ "$stage" == "--stage" ]]; then
+        mv -f -- "$tmp_out" "$out" || { echo "[NFTBan ERROR] boot projection: cannot stage the candidate at $out" >&2; return 1; }
+        [[ -n "$e1_tmp" ]] && rm -f "$e1_tmp"
+        trap - RETURN
+        return 0
+    fi
     # Order: the projection first, then E1. E1 is never newer than the published
     # projection: if the projection fails, nothing changes; if E1's install then fails,
     # the previous E1 (from the previously published candidate) stays and this returns 1.

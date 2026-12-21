@@ -205,9 +205,9 @@ for f in 4 6; do
     [[ "$(spoof $f $S1 S1-$X)" -eq 0 ]] && ok "S4b v$f spoofing still dropped under fwmark policy routing" || no "S4b v$f spoof got out under fwmark policy routing"
     if [[ "${FAS_DESIGN_EVIDENCE:-0}" == 1 && $HAS_AS -eq 1 ]]; then
         h=$(r nft -a list chain $F nftban forward | grep 'nftban:fwd:antispoof' | grep -oE 'handle [0-9]+$' | awk '{print $2}')
-        r nft replace rule $F nftban forward handle "$h" iifname @fwd_egress_ifaces fib saddr . mark . iif oif missing counter drop comment '"nftban:fwd:antispoof"'
+        r nft replace rule $F nftban forward handle "$h" iifname @fwd_antispoof_ifaces fib saddr . mark . iif oif missing counter drop comment '"nftban:fwd:antispoof"'
         pg k1 $f $C1 $D && echo "  [design] M1 v$f mark variant: legitimate L7 traffic PASSES" || echo "  [design] M1 v$f mark variant: legitimate L7 traffic DROPPED (why the rule does not use mark)"
-        r nft replace rule $F nftban forward handle "$h" iifname @fwd_egress_ifaces fib saddr . iif oif missing counter drop comment '"nftban:fwd:antispoof"'
+        r nft replace rule $F nftban forward handle "$h" iifname @fwd_antispoof_ifaces fib saddr . iif oif missing counter drop comment '"nftban:fwd:antispoof"'
     fi
     pol_reset
     if [[ $f == 4 ]]; then r ip route add default via 198.51.100.130 dev eth1 table 51820
@@ -233,7 +233,7 @@ if [[ "${FAS_DESIGN_EVIDENCE:-0}" == 1 && $HAS_AS -eq 1 ]]; then
     pg k1 4 192.0.2.2 $T4 && echo "  [design] D1 saddr list, rendered subnet: legitimate PASSES" || echo "  [design] D1 saddr list, rendered subnet: legitimate DROPPED"
     r ip addr add 192.0.2.129/27 dev docker0; k1 ip addr add 192.0.2.130/27 dev eth0
     pg k1 4 192.0.2.130 $T4 && echo "  [design] D1 saddr list, subnet changed (no rebuild): legitimate PASSES" || echo "  [design] D1 saddr list, subnet changed (no rebuild): legitimate DROPPED"
-    r nft replace rule ip nftban forward handle "$h" iifname @fwd_egress_ifaces fib saddr . iif oif missing counter drop comment '"nftban:fwd:antispoof"'
+    r nft replace rule ip nftban forward handle "$h" iifname @fwd_antispoof_ifaces fib saddr . iif oif missing counter drop comment '"nftban:fwd:antispoof"'
     pg k1 4 192.0.2.130 $T4 && echo "  [design] D1 FIB rule, subnet changed (no rebuild): legitimate PASSES" || echo "  [design] D1 FIB rule, subnet changed (no rebuild): legitimate DROPPED"
 fi
 

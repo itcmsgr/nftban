@@ -24,6 +24,9 @@ RequiresMountsFor=/var/lib/nftban /etc/nftban
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/sbin/nftban firewall rollback --boot
+# v1.241 row 1313: the restore gives a re-created config file its group (root:nftban) without
+# CAP_CHOWN, as a member of the group; same as the deadline rollback units (CC_ROLLBACK_GROUP).
+SupplementaryGroups=nftban
 
 [Install]
 WantedBy=sysinit.target

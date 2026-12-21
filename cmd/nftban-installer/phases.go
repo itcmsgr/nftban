@@ -130,6 +130,12 @@ type phaseData struct {
 	// the run ends FAILED, never COMMITTED or DEGRADED ("completed with warnings").
 	switchInvalid     bool
 	switchInvalidWhat string
+	// v1.241 C1 (owner GO 2026-12-16, option A): container runtimes Detect attributed as
+	// compatible coexistence, and whether this run installed INACTIVE because of them
+	// (no NFTBan forward chain loaded: discovery is not authorization; activation is the
+	// admin's `nftban enable` under commit-confirm).
+	coexistence       []string
+	containerPrepared bool
 
 	// v1.240 (BUG-INSTALL-ABORTS-ON-INSTALLED-BUT-INACTIVE-UFW): installed-but-inactive ufw /
 	// firewalld (not conflicts: they enforce nothing) and what phaseSwitch did with them.
@@ -140,6 +146,20 @@ type phaseData struct {
 	// (printed in the FAILED_AUTHORITY_ABORT block) and the confirmed plan id.
 	takeoverReport []string
 	takeoverPlanID string
+}
+
+// nftbanLibDir is the installed library tree (the staged copy phaseSwitch runs after).
+const nftbanLibDir = "/usr/lib/nftban"
+
+// recordContainerPrepared writes NFTBAN_ENABLED=false through the ONE existing writer of the
+// stored choice (_nftban_set_config: conf.d/services.conf.local; `nftban enable` sets it back
+// to true). v1.241 C1 option A: no new state.
+func recordContainerPrepared(exec executor.Executor) error {
+	r := exec.Run("bash", "-c", `source "$1/lib/service_control.sh" && _nftban_set_config NFTBAN_ENABLED false`, "_", nftbanLibDir)
+	if r.ExitCode != 0 {
+		return fmt.Errorf("container runtime detected but the inactive install could not be recorded (NFTBAN_ENABLED=false): %s", strings.TrimSpace(r.Stderr))
+	}
+	return nil
 }
 
 // enforcementSkipped reports whether this run must not touch the firewall or
@@ -156,6 +176,8 @@ func (pd *phaseData) skipReason() string {
 		return "EMERGENCY BYPASS ACTIVE (kernel nftban=disabled): files updated, no rules loaded, no units started; reboot without the parameter"
 	case pd.switchInvalid:
 		return "NFTBan master switch is " + pd.switchInvalidWhat + ": nothing switch-dependent was changed (no rules loaded or removed, no units changed, boot projection not published)"
+	case pd.containerPrepared:
+		return "container runtime detected (" + strings.Join(pd.coexistence, ", ") + "): NFTBan installed INACTIVE (stored choice NFTBAN_ENABLED=false). Review: nftban firewall forward status — then activate: nftban enable (commit-confirm; rolled back unless confirmed)"
 	case pd.nftbanDisabled:
 		return "NFTBan is disabled (stored choice): files updated; firewall not applied — run 'nftban enable'"
 	}
@@ -316,7 +338,10 @@ func phaseDetect(ctx context.Context, exec executor.Executor, sf *state.StateFil
 	}
 
 	// 4. Detect conflicts
-	pd.conflicts = detect.DetectConflicts(exec, log)
+	pd.conflicts, pd.coexistence = detect.DetectConflictsAndCoexistence(exec, log)
+	if len(pd.coexistence) > 0 {
+		log.Detect("coexistence", "container_runtimes", strings.Join(pd.coexistence, ","))
+	}
 	if len(pd.conflicts) > 0 {
 		names := detect.ConflictNames(pd.conflicts)
 		sf.Conflicts = strings.Join(names, ",")
@@ -386,6 +411,21 @@ func phaseDetect(ctx context.Context, exec executor.Executor, sf *state.StateFil
 	if pd.decision == authority.Abort && !pd.enforcementSkipped() {
 		return sf.Transition(state.StateFailedAbort, state.PhaseDetect,
 			"conflicts detected, takeover not approved: "+sf.Conflicts)
+	}
+
+	// v1.241 C1 (owner GO 2026-12-16, option A): a container host where NFTBan does not
+	// enforce yet installs INACTIVE. Trigger: Detect reports coexistence AND no NFTBan
+	// forward chain is loaded now (fresh, or a previously inert/aborted install). A host
+	// where NFTBan already enforces next to the runtime is unchanged; UNKNOWN and a genuine
+	// conflict never reach here (Abort above). The stored choice goes through the existing
+	// writer (_nftban_set_config, conf.d/services.conf.local), the same key `nftban enable`
+	// sets back to true (recordContainerPrepared).
+	if len(pd.coexistence) > 0 && pd.decision != authority.Abort && !pd.enforcementSkipped() &&
+		exec.Run("nft", "list", "chain", "ip", "nftban", "forward").ExitCode != 0 {
+		// The stored choice is written at the start of phaseSwitch, once the files are staged.
+		pd.nftbanDisabled = true
+		pd.containerPrepared = true
+		log.Info("%s", pd.skipReason())
 	}
 
 	// v1.240 (FEAT-TAKEOVER-EXPLICIT-CHOICE-AND-ACCESS-PREVIEW, owner 2026-12-07): before anything
@@ -641,6 +681,14 @@ func phaseSwitch(ctx context.Context, exec executor.Executor, sf *state.StateFil
 	if err := ctx.Err(); err != nil {
 		log.Error("phaseSwitch: context cancelled before start: %v", err)
 		return sf.Transition(state.StateFailedRebuild, state.PhaseSwitch, "context cancelled: "+err.Error())
+	}
+
+	// v1.241 C1 option A: record the inactive container-host install in the stored choice.
+	if pd.containerPrepared {
+		if err := recordContainerPrepared(exec); err != nil {
+			log.Error("%v", err)
+			return sf.Transition(state.StateFailedAbort, state.PhaseSwitch, err.Error())
+		}
 	}
 
 	// v1.235 row 486 (owner U1 / R-DEC / D4): disabled or bypassed = NO kernel or

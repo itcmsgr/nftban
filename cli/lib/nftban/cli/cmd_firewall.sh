@@ -314,11 +314,22 @@ _firewall_substitute_placeholders() {
     # the fwd_* set placeholders, in the SAME render (one transaction with the rules, and the
     # boot projection). A store that exists but cannot be read REFUSES the render: loading
     # empty allows would silently cut every approved forwarded flow.
+    # v1.241 S2: the route rows are projected here too (rule placeholders + the anti-spoof set).
+    # A route row that cannot be projected (invalid line, over the cap) also REFUSES the render:
+    # a skipped drop row would silently widen what is forwarded (owner N1).
     # Exported function-locals: the awk below reads them through ENVIRON (no -v escape processing).
     local -x FWD_EL_EGRESS="" FWD_EL_UPLINK="" FWD_EL_PUB_TCP4="" FWD_EL_PUB_UDP4="" FWD_EL_PUB_TCP6="" FWD_EL_PUB_UDP6=""
+    local -x FWD_EL_ANTISPOOF4="" FWD_EL_ANTISPOOF6="" FWD_RT_DROP4="" FWD_RT_ACCEPT4="" FWD_RT_DROP6="" FWD_RT_ACCEPT6=""
+    local -x FWD_EL_HOSTZONE4="" FWD_EL_HOSTZONE6="" FWD_EL_HOSTROW4="" FWD_EL_HOSTROW6=""
+    local -x FWD_HZ_DROP4="" FWD_HZ_ACCEPT4="" FWD_HZ_DROP6="" FWD_HZ_ACCEPT6=""
     if declare -F nftban_forward_render_elements >/dev/null 2>&1 \
        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_forward.sh"; then
-        if ! nftban_forward_render_elements; then
+        local _fwd_rc=0
+        nftban_forward_render_elements || _fwd_rc=$?
+        if [[ $_fwd_rc -eq 3 ]]; then
+            echo "[NFTBan ERROR] forwarding route rows cannot be applied: render refused (the running rules are kept)" >&2
+            return 1
+        elif [[ $_fwd_rc -ne 0 ]]; then
             echo "[NFTBan ERROR] forwarding store unreadable: render refused (the running rules are kept)" >&2
             return 1
         fi
@@ -339,6 +350,20 @@ _firewall_substitute_placeholders() {
         /^__FWD_PUBLISH_UDP4_ELEMENTS__$/ { if (ENVIRON["FWD_EL_PUB_UDP4"] != "") print ENVIRON["FWD_EL_PUB_UDP4"]; next }
         /^__FWD_PUBLISH_TCP6_ELEMENTS__$/ { if (ENVIRON["FWD_EL_PUB_TCP6"] != "") print ENVIRON["FWD_EL_PUB_TCP6"]; next }
         /^__FWD_PUBLISH_UDP6_ELEMENTS__$/ { if (ENVIRON["FWD_EL_PUB_UDP6"] != "") print ENVIRON["FWD_EL_PUB_UDP6"]; next }
+        /^__FWD_ANTISPOOF4_ELEMENTS__$/   { if (ENVIRON["FWD_EL_ANTISPOOF4"] != "") print ENVIRON["FWD_EL_ANTISPOOF4"]; next }
+        /^__FWD_ANTISPOOF6_ELEMENTS__$/   { if (ENVIRON["FWD_EL_ANTISPOOF6"] != "") print ENVIRON["FWD_EL_ANTISPOOF6"]; next }
+        /^__FWD_ROUTE4_DROP_RULES__$/     { if (ENVIRON["FWD_RT_DROP4"]   != "") print ENVIRON["FWD_RT_DROP4"];   next }
+        /^__FWD_ROUTE4_ACCEPT_RULES__$/   { if (ENVIRON["FWD_RT_ACCEPT4"] != "") print ENVIRON["FWD_RT_ACCEPT4"]; next }
+        /^__FWD_ROUTE6_DROP_RULES__$/     { if (ENVIRON["FWD_RT_DROP6"]   != "") print ENVIRON["FWD_RT_DROP6"];   next }
+        /^__FWD_ROUTE6_ACCEPT_RULES__$/   { if (ENVIRON["FWD_RT_ACCEPT6"] != "") print ENVIRON["FWD_RT_ACCEPT6"]; next }
+        /^__FWD_HOSTZONE4_ELEMENTS__$/    { if (ENVIRON["FWD_EL_HOSTZONE4"] != "") print ENVIRON["FWD_EL_HOSTZONE4"]; next }
+        /^__FWD_HOSTZONE6_ELEMENTS__$/    { if (ENVIRON["FWD_EL_HOSTZONE6"] != "") print ENVIRON["FWD_EL_HOSTZONE6"]; next }
+        /^__FWD_HOSTROW4_ELEMENTS__$/     { if (ENVIRON["FWD_EL_HOSTROW4"] != "") print ENVIRON["FWD_EL_HOSTROW4"]; next }
+        /^__FWD_HOSTROW6_ELEMENTS__$/     { if (ENVIRON["FWD_EL_HOSTROW6"] != "") print ENVIRON["FWD_EL_HOSTROW6"]; next }
+        /^__FWD_HOST4_DROP_RULES__$/      { if (ENVIRON["FWD_HZ_DROP4"]   != "") print ENVIRON["FWD_HZ_DROP4"];   next }
+        /^__FWD_HOST4_ACCEPT_RULES__$/    { if (ENVIRON["FWD_HZ_ACCEPT4"] != "") print ENVIRON["FWD_HZ_ACCEPT4"]; next }
+        /^__FWD_HOST6_DROP_RULES__$/      { if (ENVIRON["FWD_HZ_DROP6"]   != "") print ENVIRON["FWD_HZ_DROP6"];   next }
+        /^__FWD_HOST6_ACCEPT_RULES__$/    { if (ENVIRON["FWD_HZ_ACCEPT6"] != "") print ENVIRON["FWD_HZ_ACCEPT6"]; next }
         { print }
       ' > "$output"
 }
@@ -4607,7 +4632,13 @@ _firewall_rebuild_core() {
 
     if [[ -n "$source_file" ]]; then
         if grep -qE '__SSH_PORT__|__CT_LIMIT_' "$source_file" 2>/dev/null; then
-            _firewall_substitute_placeholders "$source_file" "$tmp_conf"
+            # v1.241 C4 (row 1287): a refused render (e.g. an invalid forward row, named on
+            # stderr above) stops here; it used to continue and fail at the dry-run naming a
+            # missing temp file instead of the cause. No kernel mutation.
+            if ! _firewall_substitute_placeholders "$source_file" "$tmp_conf"; then
+                echo "ERROR: schema render REFUSED (cause above) — existing firewall preserved" >&2
+                rm -f "$tmp_conf"; return 1
+            fi
             [[ "$quiet" == "false" ]] && echo "    Substituted placeholders (SSH port + CT limits)"
         else
             cp "$source_file" "$tmp_conf"
@@ -5025,7 +5056,15 @@ _firewall_rebuild_core() {
     if [[ "$_cc_mode" == "true" ]]; then
         # Pending candidate: the boot projection is published only at confirm.
         _boot_proj_state="pending-confirm"
-        cc_apply_loaded "$load_conf" || echo "WARNING: candidate projection could not be staged; confirm will fail and the rollback will run" >&2
+        # Row 1316: a candidate that cannot be staged can never be confirmed. It is rolled back
+        # now and the rebuild fails (same handling as the failed SSH probe below), instead of a
+        # WARNING and a PENDING change without an apply ID that only the deadline rolls back.
+        if ! cc_apply_loaded "$load_conf"; then
+            echo "ERROR: the candidate boot projection could not be staged (cause above); apply ${CC_APPLY_ID} cannot be confirmed." >&2
+            echo "  Rolling back apply ${CC_APPLY_ID} immediately." >&2
+            cc_rollback "${CC_APPLY_ID}" --auto || true
+            return 3
+        fi
         # recovery.conf NFTBAN_SSH_TEST_BEFORE_APPLY (pre-v1.235 nftban-apply behaviour):
         # a failed local SSH probe rolls the pending change back at once.
         if ! cc_ssh_probe; then

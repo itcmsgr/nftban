@@ -66,6 +66,14 @@ trust|00-system.conf|198.51.100.22  # Current user (whitelistme on 2026-11-28)$A
 trust|00-system.conf|198.51.100.24  # Admin session (enable lockout prevention)$A|
 trust|00-system.conf|198.51.100.23|2001:db8::13
 trust|99-manual.conf|192.0.2.50  # Server interface (auto-detected)|
+own|99-manual.conf|192.0.2.60   # Interface eth0 IP (auto-detected)|
+own|99-manual.conf|2001:db8:17::1   # Interface docker0 IP (auto-detected)|
+trust|99-manual.conf|192.0.2.61   # Interface eth0 IP (auto-detected) keep: office|
+trust|99-manual.conf|2001:db8::62   # interface eth0 IP (auto-detected)|
+trust|99-manual.conf|198.51.100.30   # SSH installer client IP (auto-detected)|
+trust|99-manual.conf|2001:db8:ff::88   # ops|
+trust|99-manual.conf|2001:db8:ff::89|
+trust|50-panel.conf|192.0.2.63   # Interface eth0 IP (auto-detected)|
 EOF
 
 echo "=== (2) nftban_add_system_ip: record for self-ban protection, no kernel add ==="
