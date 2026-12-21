@@ -99,7 +99,7 @@ if [[ $rc -eq 0 ]]; then pass "T3 default scan rc=0"; else
 fi
 for want in 'cli/lib/nftban/lib/nft_fragment.sh:' 'cli/lib/nftban/cron/maintenance.sh:' \
             'cli/sbin/nftban:75|EOF|unquoted|UNESCAPED_CMD_SUBST_IN_UNQUOTED_HEREDOC|PASS_ALLOWLISTED' \
-            'cli/lib/nftban/core/nftban_health_fixes.sh:836|EOF|unquoted|CMD_SUBST_IN_HEREDOC_COMMENT_LINE|PASS_ALLOWLISTED' \
+            'cli/lib/nftban/core/nftban_health_fixes.sh:858|EOF|unquoted|CMD_SUBST_IN_HEREDOC_COMMENT_LINE|PASS_ALLOWLISTED' \
             'packaging/build_nftban.sh:'; do
     if [[ "$out" == *"$want"* ]]; then pass "T3 record present: $want"; else fail "T3 record missing: $want"; fi
 done
