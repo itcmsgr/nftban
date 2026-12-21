@@ -50,6 +50,25 @@ echo "rpm-files lib-dir dedup guard (v1.165 PR-B):"
 
 # --- (a) each lib dir is <dir>/* and NOT a bare dir line -----------------------
 for d in "${LIB_DIRS[@]}"; do
+    if [[ "$d" == bin ]]; then
+        # v1.241 row 1286: bin/ is listed PER FILE so nftban-core/nftband carry %attr/%caps.
+        # Same dedup rule: no bare dir line, no glob (glob + explicit lines = listed twice),
+        # and every binary %install puts in bin/ has exactly ONE %files line.
+        has_glob=$(grep -cE "^/usr/lib/nftban/bin/\*[[:space:]]*\$" "$BS" || true)
+        has_bare=$(grep -cE "^/usr/lib/nftban/bin[[:space:]]*\$" "$BS" || true)
+        bad=""; n=0
+        while IFS= read -r b; do
+            n=$((n+1))
+            c=$(grep -cE "^(%[a-z]+\([^)]*\)[[:space:]]+)*/usr/lib/nftban/bin/${b}[[:space:]]*\$" "$BS" || true)
+            [[ "$c" -eq 1 ]] || bad="$bad ${b}=${c}"
+        done < <(grep -oE '%\{buildroot\}/usr/lib/nftban/bin/[A-Za-z0-9._-]+' "$BS" | sed 's#.*/bin/##' | sort -u)
+        if [[ "$has_glob" -eq 0 && "$has_bare" -eq 0 && "$n" -ge 1 && -z "$bad" ]]; then
+            ok "lib dir 'bin' is listed per file ($n binaries, each exactly once; no glob, no bare dir line)"
+        else
+            no "lib dir 'bin' dedup wrong (glob=$has_glob bare=$has_bare binaries=$n; per-file counts !=1:${bad:- none})"
+        fi
+        continue
+    fi
     has_glob=$(grep -cE "^/usr/lib/nftban/${d}/\*[[:space:]]*\$" "$BS" || true)
     has_bare=$(grep -cE "^/usr/lib/nftban/${d}[[:space:]]*\$" "$BS" || true)
     if [[ "$has_glob" -ge 1 && "$has_bare" -eq 0 ]]; then
