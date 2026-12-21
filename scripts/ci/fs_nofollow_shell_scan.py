@@ -402,7 +402,9 @@ def param(body,ctx,stack,depth):
             out.append((s,r,vv)); continue
         if op=="//" and SLASHFREE_SUBST.match(arg or ""):
             # ${x//[^SET]/R}: every char outside SET (which has no "/") becomes R (no "/").
-            out.append(("<slashfree:subst>",r,vv)); continue
+            # Without "." in SET and R the value cannot be "." or ".." either (nodot).
+            nodot = "." not in arg
+            out.append(("<slashfree:nodot>" if nodot else "<slashfree:subst>",r,vv)); continue
         if op in ("##","#") and arg=="*/" and (unset or "$" in s or "<" in s):
             out.append(("<slashfree:basename>",r,vv)); continue
         if unset:
@@ -478,11 +480,19 @@ DATESAFE=re.compile(r"""^date(?:\s+-u)?\s+['"]?\+[%YmdHMSsFTjuVGgz_.:-]+['"]?$""
 SLASHFREE_SUBST=re.compile(r'^\[\^[^\]/]+\]/[^/]*$')
 SLASHFREE=re.compile(r'\$RANDOM|\$\{RANDOM\}|<pid>|<slashfree:[a-z]+>')
 def dir_literal(r):
-    d,b=os.path.dirname(r),os.path.basename(r)
-    if not d.startswith("/") or "$" in d or "<" in d or "*" in d: return False
-    rest=SLASHFREE.sub("",b)
-    if rest==b or "$" in rest or "<" in rest or "`" in rest: return False
-    return rest.strip(".")!=""
+    """Every path component is literal, or slash-free values next to a non-dot literal, or a
+    single nodot value; at least one component varies (otherwise the row is already resolved)."""
+    if not r.startswith("/") or "*" in r: return False
+    varied=False
+    for c in r.split("/")[1:]:
+        rest=SLASHFREE.sub("",c)
+        if rest==c:
+            if "$" in c or "<" in c or "`" in c: return False
+            continue
+        varied=True
+        if "$" in rest or "<" in rest or "`" in rest: return False
+        if rest.strip(".")=="" and "<slashfree:nodot>" not in c: return False
+    return varied
 # ---------------------------------------------------------------- main
 for p,lines in sorted(files.items()):
     live=LIVE[p]
