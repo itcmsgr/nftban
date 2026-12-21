@@ -244,6 +244,7 @@ feeds_status_truth_v1238_test	cli/lib/nftban/tests/feeds_status_truth_v1238_test
 feeds_update_all_rc_truth_v1240_test	cli/lib/nftban/tests/feeds_update_all_rc_truth_v1240_test.sh	feeds	test	feeds	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 fetch_verified_v157_test	cli/lib/nftban/tests/fetch_verified_v157_test.sh	packaging	test	build-fetch	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 fhs_lane_v175_test	cli/lib/nftban/tests/fhs_lane_v175_test.sh	packaging	test	fhs	PACKAGE_BUILD	policy-gates	true	false	false	false	false	false			
+file_ops_nofollow_v1241_test	cli/lib/nftban/tests/file_ops_nofollow_v1241_test.sh	security	test	fs-nofollow	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 firewall_authority_v1235_test	cli/lib/nftban/tests/firewall_authority_v1235_test.sh	firewall	test	lifecycle	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 firewall_help_lists_recovery_verbs_v1241_test	cli/lib/nftban/tests/firewall_help_lists_recovery_verbs_v1241_test.sh	cli	test	cli-help	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 firewall_restore_foreign_tables_netns_v1235_test	cli/lib/nftban/tests/firewall_restore_foreign_tables_netns_v1235_test.sh	firewall	test	firewall-restore	ROOT_LAB	lab-manual	false	true	false	false	true	false			
