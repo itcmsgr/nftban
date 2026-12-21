@@ -91,6 +91,9 @@ type Backend struct {
 	// (guard not wired) → bans proceed unguarded (pre-existing rule-order behavior).
 	exempt *exemption.Resolver
 
+	// v1.241 row 1294: reader of the internal-interface classification for the detector
+	// admission check (internal_iface_admission.go). nil = the kernel reader.
+	internalPrefixes internalPrefixesFunc
 	// v1.241: the tables are never created by the daemon (setsync GetOrCreateTable is lookup
 	// only). absentLogged holds, per family, whether the current absence was already logged
 	// (one line per transition, not per retry); lastAbsentRetry bounds the re-lookup a
@@ -157,6 +160,10 @@ type Stats struct {
 	Syncs       int64
 	Errors      int64
 	ExemptSkips int64 // bans refused because the IP is never-ban exempt (F2 guard)
+	// v1.241 row 1294: DETECTOR bans refused because the source is on an internal interface,
+	// and detector bans admitted while that classification was UNKNOWN (unreadable).
+	InternalIfaceSkips   int64
+	InternalIfaceUnknown int64
 	// L3a: add_element requests refused because a single exempt IP targeted an
 	// enforcement set (never-ban invariant enforced on the generic add path too).
 	AddElementExemptSkips int64
@@ -420,6 +427,24 @@ func (b *Backend) Ban(ctx context.Context, req BanRequest) (*BanResult, error) {
 			Exempt:  true,
 			Message: fmt.Sprintf("not banned: non-bannable address class (%s)", reason),
 		}, nil
+	}
+
+	// v1.241 row 1294 (owner FINAL 2026-12-16): internal networks get port/route ALLOW/DROP only,
+	// no automatic or manual IP/CIDR bans. A ban of any kind whose address (or whole prefix) is on
+	// an internal interface (the forward classification) is refused; an admin refusal names the
+	// route drop command. Unreadable classification = admit + UNKNOWN.
+	if reject, reason, unknown := b.detectorInternalRejection(req); reject {
+		b.stats.InternalIfaceSkips++
+		log.Printf("[BAN] REFUSED (%s) ip=%s source=%s — bans apply to WAN/untrusted ingress; internal traffic is governed by the forward policy", reason, req.IP, req.Source)
+		return &BanResult{
+			Success: true,
+			IP:      req.IP,
+			Exempt:  true,
+			Message: "not banned: " + reason,
+		}, nil
+	} else if unknown {
+		b.stats.InternalIfaceUnknown++
+		log.Printf("[BAN] internal-interface check UNKNOWN (%s) ip=%s source=%s — ban admitted", reason, req.IP, req.Source)
 	}
 
 	if b.exempt != nil {

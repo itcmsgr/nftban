@@ -70,7 +70,16 @@ func TestWhitelistOwnershipOnly_v1238_2(t *testing.T) {
 	writeWL(t, wd, "99-manual.conf",
 		"192.0.2.30  # ops EXPIRES_AT="+future.Format(time.RFC3339)+"\n"+
 			"2001:db8::10  # ops\n"+
-			"192.0.2.50  # Server interface (auto-detected)\n")
+			"192.0.2.50  # Server interface (auto-detected)\n"+
+			// v1.241: the source-install seed's exact line (whitelist.go "%s   # %s") is host-owned;
+			// anything else in 99-manual.conf, an edited seed comment included, stays trusted.
+			"192.0.2.60   # Interface eth0 IP (auto-detected)\n"+
+			"2001:db8:17::1   # Interface docker0 IP (auto-detected)\n"+
+			"192.0.2.61   # Interface eth0 IP (auto-detected) keep: office\n"+
+			"2001:db8::62   # interface eth0 IP (auto-detected)\n"+
+			"198.51.100.30   # SSH installer client IP (auto-detected)\n"+
+			"2001:db8:ff::88   # ops\n")
+	writeWL(t, wd, "50-panel.conf", "192.0.2.63   # Interface eth0 IP (auto-detected)\n")
 
 	v4, v6, err := LoadAllWhitelistsTyped(cfg)
 	if err != nil {
@@ -82,6 +91,9 @@ func TestWhitelistOwnershipOnly_v1238_2(t *testing.T) {
 		"127.0.0.1": false, "198.51.100.20": false, "198.51.100.21": false, "198.51.100.22": false,
 		"198.51.100.23": false, "198.51.100.24": false,
 		"192.0.2.30": false, "192.0.2.31": false, "192.0.2.50": false, "2001:db8::10": false,
+		"192.0.2.60": true, "2001:db8:17::1": true,
+		"192.0.2.61": false, "2001:db8::62": false, "198.51.100.30": false, "2001:db8:ff::88": false,
+		"192.0.2.63": false,
 	}
 	for ip, own := range want {
 		m := v4

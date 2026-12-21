@@ -77,6 +77,13 @@ exit 0
 EOF
 # nft: list tables from $SBX/nft_tables; delete table removes the line; list ruleset
 # prints a minimal ruleset; -c always ok; -f logs and returns $SBX/nft_f_rc.
+# v1.241 C2: enable asks the installer's classifier (extfw.Detect) before activating; the sandbox
+# host is classified empty (no iptables rules), so the enable arms exercise the enable flow itself.
+cat > "$STUB/nftban-installer" <<'EOF'
+#!/usr/bin/env bash
+[[ "$*" == "--detect-external --json" ]] && { echo '{"verdict":"empty","conflict_tables":null,"tables":[]}'; exit 0; }
+exit 2
+EOF
 cat > "$STUB/nft" <<'EOF'
 #!/usr/bin/env bash
 echo "nft $*" >> "$SBX/calls.log"
@@ -295,7 +302,7 @@ svc(){  # snippet; runs the REAL library in a fresh shell under strict mode
     local rc=0
     env -i PATH="$STUB:/usr/bin:/bin" SBX="$SB" HOME="$SB" \
         NFTBAN_CONFIG_DIR="$SB/etc" NFTBAN_DATA_DIR="$SB/data" NFTBAN_LIB_DIR="$LIBDIR" NFTBAN_RUN_DIR="$SB/run" NFTBAN_WRITERS_DIR="$SB/run" \
-        EUID_OVERRIDE=0 \
+        NFTBAN_INSTALLER_BIN="$STUB/nftban-installer" EUID_OVERRIDE=0 \
         bash -c 'set -Eeuo pipefail; source "$1"; shift; eval "$1"' _ "$SVC" "$1" > "$SB/svc.out" 2>&1 || rc=$?
     return "$rc"
 }
