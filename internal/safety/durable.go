@@ -27,6 +27,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // FsyncDir flushes a directory's own metadata (its entries) to stable storage so
@@ -55,59 +57,49 @@ func FsyncDir(dir string) error {
 	return closeErr
 }
 
-// WriteFileDurable writes data to path atomically AND durably: it inherits every
-// guarantee of SafeWriteFile (symlink/traversal validation, temp-in-dir, file
-// fsync, chmod, atomic rename, cleanup on failure) and ADDS a fsync of the
-// target's parent directory after the rename, so the replacement survives a power
-// loss. This is the primitive every atomic state writer should use; SafeWriteFile
-// delegates to it so the whole repo gets the directory-fsync fix.
+// WriteFileDurable writes data to path atomically AND durably (v1.222 F2) and safely
+// (v1.241 FS-NOFOLLOW-001): the parent is opened by descriptor under the
+// ValidateDirectory rules; a temp is created O_EXCL|O_NOFOLLOW relative to that
+// descriptor; data, mode (fchmod) and fsync are applied on the temp's descriptor; it
+// is renamed into place relative to the same descriptor and the directory is fsync'd.
+// A symlink at the final name is refused (never followed, never replaced). On any
+// failure the previous content is untouched and the temp is removed.
 func WriteFileDurable(path string, data []byte, perm os.FileMode) error {
-	if err := ValidatePath(path); err != nil {
+	return WriteFileDurableOwned(path, data, perm, -1, -1)
+}
+
+// WriteFileDurableOwned is WriteFileDurable with an owner applied on the temp's
+// descriptor (fchown) before the rename; uid or gid < 0 leaves that id unchanged.
+func WriteFileDurableOwned(path string, data []byte, perm os.FileMode, uid, gid int) error {
+	if err := checkTraversal(path); err != nil {
 		return err
 	}
-
-	dir := filepath.Dir(path)
-	if err := ValidateDirectory(dir); err != nil {
+	dir, base := filepath.Dir(path), filepath.Base(path)
+	if err := checkName(base); err != nil {
 		return err
 	}
-
-	tmpFile, err := os.CreateTemp(dir, ".nftban-safe-*") // #nosec G304 -- temp created inside the caller-validated destination directory
+	d, err := openTrustedDir(dir)
 	if err != nil {
-		return fmt.Errorf("failed to create temp file: %w", err)
+		return err
 	}
-	tmpPath := tmpFile.Name()
-
-	success := false
-	defer func() {
-		if !success {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	if _, err := tmpFile.Write(data); err != nil {
-		_ = tmpFile.Close()
-		return fmt.Errorf("failed to write data: %w", err)
+	defer d.Close()
+	dirfd := int(d.Fd())
+	if err := refuseSymlinkAt(dirfd, d.Name(), base); err != nil {
+		return err
 	}
-	if err := tmpFile.Sync(); err != nil {
-		_ = tmpFile.Close()
-		return fmt.Errorf("failed to sync: %w", err)
+	tmp, err := createTempAt(d, ".nftban-safe-*", data, perm, uid, gid)
+	if err != nil {
+		return err
 	}
-	if err := tmpFile.Close(); err != nil {
-		return fmt.Errorf("failed to close: %w", err)
-	}
-	if err := os.Chmod(tmpPath, perm); err != nil {
-		return fmt.Errorf("failed to chmod: %w", err)
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		return fmt.Errorf("failed to rename: %w", err)
+	if err := unix.Renameat(dirfd, tmp, dirfd, base); err != nil {
+		_ = unix.Unlinkat(dirfd, tmp, 0)
+		return fmt.Errorf("failed to rename: %w", &os.LinkError{Op: "rename", Old: filepath.Join(dir, tmp), New: path, Err: err})
 	}
 	// Durability: the rename created a new directory entry; flush the directory so
 	// that entry survives a crash. Best-effort on filesystems without dir fsync.
-	if err := FsyncDir(dir); err != nil {
+	if err := syncDirFile(d); err != nil {
 		return fmt.Errorf("failed to fsync dir after rename: %w", err)
 	}
-
-	success = true
 	return nil
 }
 
@@ -134,12 +126,33 @@ const (
 // inspect the outcome — on RenameLandedNotDurable the file is already at dst, so
 // recovering src means moving dst back; the error alone does NOT mean "nothing
 // moved". Both paths must be on the same filesystem (rename is atomic only within
-// a filesystem).
+// a filesystem). v1.241: both parents are opened by descriptor under the
+// ValidateDirectory rules and the rename is made relative to them; a symlink at dst
+// is refused.
 func DurableRenameResult(src, dst string) (RenameOutcome, error) {
-	if err := os.Rename(src, dst); err != nil {
+	sd, err := openTrustedDir(filepath.Dir(src))
+	if err != nil {
 		return RenameFailed, fmt.Errorf("durable rename %s -> %s: %w", src, dst, err)
 	}
-	if err := FsyncDir(filepath.Dir(dst)); err != nil {
+	defer sd.Close()
+	dd, err := openTrustedDir(filepath.Dir(dst))
+	if err != nil {
+		return RenameFailed, fmt.Errorf("durable rename %s -> %s: %w", src, dst, err)
+	}
+	defer dd.Close()
+	if err := checkName(filepath.Base(src)); err != nil {
+		return RenameFailed, err
+	}
+	if err := checkName(filepath.Base(dst)); err != nil {
+		return RenameFailed, err
+	}
+	if err := refuseSymlinkAt(int(dd.Fd()), dd.Name(), filepath.Base(dst)); err != nil {
+		return RenameFailed, fmt.Errorf("durable rename %s -> %s: %w", src, dst, err)
+	}
+	if err := unix.Renameat(int(sd.Fd()), filepath.Base(src), int(dd.Fd()), filepath.Base(dst)); err != nil {
+		return RenameFailed, fmt.Errorf("durable rename %s -> %s: %w", src, dst, &os.LinkError{Op: "rename", Old: src, New: dst, Err: err})
+	}
+	if err := syncDirFile(dd); err != nil {
 		return RenameLandedNotDurable, fmt.Errorf("durable rename: fsync dest dir %s: %w", filepath.Dir(dst), err)
 	}
 	return RenameDurable, nil
@@ -163,39 +176,24 @@ func DurableRename(src, dst string) error {
 // staging directory itself is fsync'd, so the staged file's directory entry is
 // durable before it is later activated by a rename. It never touches or activates
 // any final target. pattern follows os.CreateTemp semantics (a trailing '*' is
-// replaced by a random string).
+// replaced by a random string). v1.241: dir is opened by descriptor under the
+// ValidateDirectory rules; the candidate is created O_EXCL|O_NOFOLLOW and its mode
+// is set on the descriptor.
 func StageFile(dir, pattern string, data []byte, perm os.FileMode) (string, error) {
-	if err := ValidateDirectory(dir); err != nil {
+	d, err := openTrustedDir(dir)
+	if err != nil {
 		return "", err
 	}
-	f, err := os.CreateTemp(dir, pattern) // #nosec G304 -- staged file created inside the caller-validated staging directory
+	defer d.Close()
+	name, err := createTempAt(d, pattern, data, perm, -1, -1)
 	if err != nil {
 		return "", fmt.Errorf("stage file in %s: %w", dir, err)
 	}
-	name := f.Name()
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		_ = os.Remove(name)
-		return "", fmt.Errorf("stage file write: %w", err)
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(name)
-		return "", fmt.Errorf("stage file sync: %w", err)
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(name)
-		return "", fmt.Errorf("stage file close: %w", err)
-	}
-	if err := os.Chmod(name, perm); err != nil {
-		_ = os.Remove(name)
-		return "", fmt.Errorf("stage file chmod: %w", err)
-	}
 	// Make the staged file's directory entry durable before it becomes an
 	// activation source.
-	if err := FsyncDir(dir); err != nil {
-		_ = os.Remove(name)
+	if err := syncDirFile(d); err != nil {
+		_ = unix.Unlinkat(int(d.Fd()), name, 0)
 		return "", fmt.Errorf("stage file fsync dir: %w", err)
 	}
-	return name, nil
+	return filepath.Join(dir, name), nil
 }
