@@ -44,9 +44,10 @@ _nftban_logs_core_bin() {
 
 _nftban_logs_help() {
     cat <<'EOF'
-Usage: nftban logs <subcommand>
+Usage: nftban logs [subcommand]
 
 Subcommands:
+  status                      NFTBan log files: path, size, last write (default; read-only).
   retention status [--json]   Show the effective log-retention policy (read-only).
 
 The effective policy is derived from the /var/log filesystem capacity and host
@@ -77,6 +78,54 @@ _nftban_logs_retention() {
     esac
 }
 
+# v1.241 (UX-LOGS-COMMAND-ONLY-RETENTION-NO-STATUS-NO-BANNER): `nftban logs status` answers
+# "where are the NFTBan logs, how big, which are written now". Read-only: it lists the
+# regular files under the NFTBan log directory (two levels) with size and last write, counts
+# rotated copies, and names the retention command. No new state; rotation policy stays with
+# the existing reader (`nftban logs retention status`).
+_nftban_logs_status() {
+    case "${1:-}" in
+        help|--help|-h) echo "Usage: nftban logs status   (read-only: NFTBan log files, size, last write)"; return 0 ;;
+    esac
+    local dir="${NFTBAN_LOG_DIR:-/var/log/nftban}"
+    # v1.241 row 1219: the same banner as the other commands (suppressed by NFTBAN_NO_BANNER /
+    # NFTBAN_QUIET, as everywhere).
+    declare -F nftban_banner >/dev/null 2>&1 && nftban_banner
+    echo "NFTBan log files ($dir)"
+    if [[ ! -d "$dir" ]]; then
+        echo "  UNKNOWN: $dir does not exist"
+        echo ""
+        echo "Retention policy: nftban logs retention status"
+        return 1
+    fi
+    local listing
+    if ! listing=$(find "$dir" -maxdepth 2 -type f -printf '%P\t%s\t%TY-%Tm-%Td %TH:%TM\n' 2>/dev/null) \
+       || [[ ! -r "$dir" || ! -x "$dir" ]]; then
+        echo "  UNKNOWN: $dir cannot be read by this user (readable by the root account and the nftban group)"
+        echo ""
+        echo "Retention policy: nftban logs retention status"
+        return 1
+    fi
+    if [[ -z "$listing" ]]; then
+        echo "  (no log files)"
+    else
+        # Active logs first, then rotated copies (name.1, name-YYYYMMDD, .gz) counted per file.
+        LC_ALL=C sort <<<"$listing" | awk -F'\t' '
+            function hs(b) { if (b >= 1048576) return sprintf("%.1f MiB", b / 1048576)
+                             if (b >= 1024) return sprintf("%.1f KiB", b / 1024); return b " B" }
+            $1 ~ /(\.gz|\.[0-9]+|-[0-9]{8})$/ { rot++; rotb += $2; next }
+            { printf "  %-44s %10s  last write %s\n", $1, hs($2), $3; n++; tb += $2 }
+            END {
+                printf "  %d active file(s), %s", n, hs(tb + 0)
+                if (rot) printf "; %d rotated/compressed cop%s, %s", rot, (rot == 1 ? "y" : "ies"), hs(rotb)
+                printf "\n"
+            }'
+    fi
+    echo ""
+    echo "Retention policy: nftban logs retention status"
+    return 0
+}
+
 # v1.234 help routing (cli/sbin/nftban _nftban_verb_help_requested): these
 # verbs print their OWN help for `<verb> --help|-h|help` before acting, so the
 # router passes the help token through to them. Every other verb of this module
@@ -84,15 +133,19 @@ _nftban_logs_retention() {
 # cli_help_inertness_universal_test.sh (Part B); list a verb here only if its
 # handler checks for help before any mutation.
 # shellcheck disable=SC2034  # read by cli/sbin/nftban via indirect expansion
-_NFTBAN_HELP_OWNED_VERBS_logs="retention"
+_NFTBAN_HELP_OWNED_VERBS_logs="retention status"
 
 nftban_cmd_logs() {
-    local sub="${1:-help}"; shift || true
+    # v1.241: bare `nftban logs` runs the read-only status (it printed the usage only).
+    local sub="${1:-status}"; shift || true
     case "$sub" in
+        status)
+            _nftban_logs_status "$@"
+            ;;
         retention)
             _nftban_logs_retention "$@"
             ;;
-        help|--help|-h|"")
+        help|--help|-h)
             _nftban_logs_help
             ;;
         *)

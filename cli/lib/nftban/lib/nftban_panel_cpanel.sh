@@ -172,9 +172,10 @@ _nftban_cpanel_check_csf() {
         echo "CSF manages its own iptables/nftables rules that conflict with NFTBan."
         echo "Running both causes ghost tables, rule conflicts, and lockout risk."
         echo ""
-        echo "To disable CSF:"
-        echo "  csf -x                    # Disable CSF firewall"
-        echo "  systemctl disable csf lfd # Prevent restart on reboot"
+        # v1.241 row 1248 (owner 2026-12-20): on a panel host CSF goes only through the
+        # reversible, panel-aware takeover (restore record), never a bare csf -x.
+        echo "To hand CSF over to NFTBan (reversible; undo: nftban firewall restore csf):"
+        echo "  nftban firewall takeover --panel-auto-takeover"
         echo ""
     fi
 }
@@ -506,7 +507,7 @@ nftban_panel_cpanel_status() {
     if [[ -f /etc/csf/csf.conf ]] || command -v csf &>/dev/null; then
         if systemctl is-active csf.service &>/dev/null || systemctl is-active lfd.service &>/dev/null; then
             echo "  Status: ⚠️  RUNNING (conflicts with NFTBan)"
-            echo "  Action: csf -x && systemctl disable csf lfd"
+            echo "  Action: nftban firewall takeover --panel-auto-takeover   (reversible)"
         else
             echo "  Status: ⚠️  INSTALLED but stopped"
             echo "  Tip:    Remove CSF if not needed: csf -u"

@@ -161,19 +161,22 @@ nftban_module_scan() {
 }
 
 nftban_module_check_enabled() {
-    # Check if a module is enabled
+    # Is this module FILE present in a loaded path?
     # Args: $1 = file path
-    # Output: "ENABLED" or "DISABLED"
+    # Output: "PRESENT" or "NOT LOADED"
+    # v1.241 U16 (UX-STATE-VOCABULARY-NOT-SHARED): this reads the file path and exec bit only.
+    # It said ENABLED / DISABLED, which are configuration words: a present file is not an
+    # enabled module, and an enabled module is not ACTIVE. Module state: nftban status.
 
     local file="$1"
 
-    # If file is executable, consider it enabled
+    # An executable file is present
     if [[ -x "$file" ]]; then
-        echo "ENABLED"
+        echo "PRESENT"
         return 0
     fi
 
-    # All modules in recognized directories are considered enabled (sourced/active)
+    # Files in the directories NFTBan sources are present in a loaded path
     # - core/     : Core functionality modules
     # - cli/      : Command-line interface handlers
     # - lib/      : Shared libraries
@@ -184,18 +187,18 @@ nftban_module_check_enabled() {
     if [[ "$file" =~ /core/ ]] || [[ "$file" =~ /cli/ ]] || [[ "$file" =~ /lib/ ]] || \
        [[ "$file" =~ /helpers/ ]] || [[ "$file" =~ /cron/ ]] || [[ "$file" =~ /setup/ ]] || \
        [[ "$file" =~ /exporters/ ]]; then
-        echo "ENABLED"
+        echo "PRESENT"
         return 0
     fi
 
     # nftban_help.sh is also sourced (not executed)
     if [[ "$file" =~ nftban_help\.sh$ ]]; then
-        echo "ENABLED"
+        echo "PRESENT"
         return 0
     fi
 
-    # Otherwise disabled
-    echo "DISABLED"
+    # Otherwise: in the inventory but not in a path NFTBan loads
+    echo "NOT LOADED"
 }
 
 # =============================================================================
@@ -586,9 +589,19 @@ nftban_module_analyze_dependencies() {
     # Show most common dependencies
     if [[ ${#dep_count[@]} -gt 0 ]]; then
         echo "Most Common Dependencies:"
-        for dep in "${!dep_count[@]}"; do
-            printf "  %-20s (used by %d modules)\n" "$dep" "${dep_count[$dep]}"
-        done | sort -t'(' -k2 -rn | head -10
+        # v1.241 (BUG-MODULE-DEPENDS-TOP-LIST-SORT-KEY-WRONG): sort on the count itself
+        # (count TAB name, highest first, name as tie-break). `sort -t'(' -k2 -rn` keyed on
+        # "used by ...", which is not a number, so the list came out in reverse name order.
+        # The top 10 are taken in bash, not with `| head` (no early-closed pipe).
+        local -a _top=()
+        local _i _n _d
+        mapfile -t _top < <(for dep in "${!dep_count[@]}"; do
+            printf '%d\t%s\n' "${dep_count[$dep]}" "$dep"
+        done | sort -t$'\t' -k1,1nr -k2,2)
+        for ((_i = 0; _i < ${#_top[@]} && _i < 10; _i++)); do
+            IFS=$'\t' read -r _n _d <<<"${_top[_i]}"
+            printf "  %-20s (used by %d modules)\n" "$_d" "$_n"
+        done
         echo
     fi
 
@@ -672,10 +685,10 @@ nftban_module_render_table() {
         if [[ "$NFTBAN_MODULE_OUTPUT_FORMAT" == "table" ]]; then
             # Status badge
             local status_badge
-            if [[ "$status" == "ENABLED" ]]; then
-                status_badge="${C_GREEN:-}${NFTBAN_MODULE_SYM_OK}${C_RESET:-} ENABLED"
+            if [[ "$status" == "PRESENT" ]]; then
+                status_badge="${C_GREEN:-}${NFTBAN_MODULE_SYM_OK}${C_RESET:-} PRESENT"
             else
-                status_badge="${C_YELLOW:-}${NFTBAN_MODULE_SYM_KO}${C_RESET:-} DISABLED"
+                status_badge="${C_YELLOW:-}${NFTBAN_MODULE_SYM_KO}${C_RESET:-} NOT LOADED"
             fi
 
             printf "%-25s %-10s %-8s %-10s %s\n" \
@@ -700,12 +713,12 @@ nftban_module_render_table() {
         local total="${#NFTBAN_MODULE_INVENTORY[@]}"
         local enabled=0
         for file in "${!NFTBAN_MODULE_INVENTORY[@]}"; do
-            if [[ "$(nftban_module_check_enabled "$file")" == "ENABLED" ]]; then
+            if [[ "$(nftban_module_check_enabled "$file")" == "PRESENT" ]]; then
                 # v1.19.20 FIX
                 (( enabled++ )) || true
             fi
         done
-        echo "Total modules: $total | Enabled: $enabled | Disabled: $((total - enabled))"
+        echo "Total module files: $total | Present in a loaded path: $enabled | Not loaded: $((total - enabled))"
         echo
 
         # Module Type Legend
@@ -719,9 +732,10 @@ nftban_module_render_table() {
         echo "  exporter - Prometheus/metrics exporters"
         echo "  cron     - Scheduled task modules (timers)"
         echo ""
-        echo "STATUS:"
-        echo "  ✔ ENABLED  - Module is active and available"
-        echo "  ✖ DISABLED - Module exists but not in active path"
+        echo "PRESENT:"
+        echo "  ✔ PRESENT    - The module file is installed in a path NFTBan loads"
+        echo "  ✖ NOT LOADED - The module file exists but not in a loaded path"
+        echo "  (A present file is not an enabled or working module. Module state: nftban status)"
         echo ""
     fi
 }
@@ -763,7 +777,7 @@ nftban_module_render_detailed() {
         echo "Module: ${C_BOLD:-}$name${C_RESET:-}"
         echo "  Version:     $version"
         echo "  Type:        $module_type"
-        echo "  Status:      $status"
+        echo "  File:        $status"
         echo "  Created:     $created"
         [[ -n "$license" ]] && echo "  License:     $license"
         echo "  Path:        $file"

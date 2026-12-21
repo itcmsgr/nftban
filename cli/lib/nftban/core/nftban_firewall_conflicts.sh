@@ -2036,6 +2036,7 @@ nftban_remove_conflicts() {
 
     # Check what's actually installed and active
     local to_remove=()
+    local _csf_via_takeover=0
 
     # v1.240 (OPEN_IFS_WORD_SPLIT_ENFORCEMENT_HOTFIX): the registry value is SPACE-separated,
     # but callers run under strict.sh IFS=$'\n\t', where `for fw in $conflicts` gave ONE word
@@ -2069,7 +2070,15 @@ nftban_remove_conflicts() {
                 # CSF in any mode (production, testing, disabled) leaves ghost
                 # iptables-nft tables that conflict with NFTBan.
                 if [[ -f /etc/csf/csf.conf ]] || command -v csf &>/dev/null; then
-                    to_remove+=("csf")
+                    # v1.241 row 1248 (owner 2026-12-20): on a control-panel host CSF goes only
+                    # through the reversible, panel-aware takeover (installer switchop: DirectAdmin
+                    # `build set csf no`, csf -> csf.disabled, restore record). Disabling it here
+                    # writes no restore record and the panel can re-arm it.
+                    if [[ -n "$panel" && "$panel" != none ]]; then
+                        _csf_via_takeover=1
+                    else
+                        to_remove+=("csf")
+                    fi
                 fi
                 ;;
             iptables)
@@ -2083,8 +2092,19 @@ nftban_remove_conflicts() {
         esac
     done
 
+    if [[ $_csf_via_takeover -eq 1 ]]; then
+        echo "CSF on this $panel host is NOT disabled here (the panel can re-arm it; this path keeps"
+        echo "no restore record). Use the reversible, panel-aware takeover (undo: nftban firewall restore csf):"
+        echo "  nftban firewall takeover --panel-auto-takeover"
+        echo ""
+    fi
+
     if [[ ${#to_remove[@]} -eq 0 ]]; then
-        echo "No active conflicting firewalls found."
+        if [[ $_csf_via_takeover -eq 1 ]]; then
+            echo "No other active conflicting firewalls found."
+        else
+            echo "No active conflicting firewalls found."
+        fi
         return 1
     fi
 

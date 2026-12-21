@@ -1576,7 +1576,8 @@ geoban:
 
 logs:
   category: infrastructure
-  description: "Log-retention visibility: effective policy, budget, and per-family retention"
+  aliases: ["log"]
+  description: "NFTBan log files (status, default) and the log-retention policy; read-only"
   risk: core
   audience: [cli, auditor]
   capability: logs_read
@@ -1587,9 +1588,13 @@ logs:
   output_modes: [json, text]
   has_json: true
   examples:
+    - "nftban logs status"
     - "nftban logs retention status"
     - "nftban logs retention status --json"
   subcommands:
+    status:
+      mutates: false
+      description: "NFTBan log files under /var/log/nftban: path, size, last write, rotated copies (default)"
     retention:
       mutates: false
       description: "Show the effective log-retention policy (status [--json]); read-only"
@@ -1636,6 +1641,59 @@ firewall:
       requires_root: true
       capability: enforcement
       description: "Atomically rebuild the live nftables ruleset from rendered config (single nft -f transaction)"
+      options:
+        --confirm:
+          type: string
+          description: "--confirm[=SECONDS]: apply as a PENDING change that is rolled back automatically unless kept with 'nftban firewall confirm' (grace >= 30 s)"
+    # v1.241 (HD-07): firewall subcommands that the dispatcher (cmd_firewall.sh) runs but the
+    # registry did not list, so help --all, per-verb help and completion could not show them.
+    confirm:
+      mutates: true
+      requires_root: true
+      description: "Keep the pending change made with 'firewall rebuild --confirm' (otherwise it is rolled back at its deadline)"
+      arguments:
+        id:
+          type: string
+          required: false
+          description: "Pending apply ID (default: the pending apply)"
+      examples:
+        - "nftban firewall confirm"
+    rollback:
+      mutates: true
+      requires_root: true
+      description: "Roll back the pending 'rebuild --confirm' change now; --abandon clears a FAILED rollback after manual recovery"
+      arguments:
+        id:
+          type: string
+          required: false
+          description: "Pending apply ID (default: the pending apply)"
+      options:
+        --abandon:
+          type: bool
+          description: "Clear a FAILED rollback after you recovered the ruleset by hand"
+      examples:
+        - "nftban firewall rollback"
+    render-boot:
+      mutates: true
+      requires_root: true
+      description: "Render and publish the boot projection (/etc/nftban/generated/nftban-boot.nft) without loading it"
+      options:
+        --inert:
+          type: bool
+          description: "Publish the INERT projection (no NFTBan table at the next boot)"
+        --quiet:
+          type: bool
+          description: "Less output"
+    forward:
+      mutates: conditional
+      requires_root: conditional
+      description: "Forwarding policy: status and list are read-only; allow, remove and migrate change the forward store"
+      subcommands:
+        status: {mutates: false, description: "Read-only: policy, stored allows, managed and unmanaged forward rules"}
+        list: {mutates: false, description: "Print the stored allows (/etc/nftban/forward.d/forward.conf)"}
+        allow: {mutates: true, requires_root: true, description: "Add a stored allow (egress, uplink or publish); apply with firewall rebuild --confirm"}
+        remove: {mutates: true, requires_root: true, description: "Remove a stored allow (same keys as allow)"}
+        migrate: {mutates: conditional, requires_root: true, description: "Map unmanaged forward rules to stored allows; writes only with --confirm <plan id>"}
     reset:
       mutates: true
       requires_root: true
@@ -3176,19 +3234,21 @@ selftest:
 
 snapshot:
   category: developer_sysadmin
-  description: "Create configuration and statistics snapshots"
+  description: "Create (default) or list configuration and statistics snapshots"
   risk: core
   audience: [cli]
   capability: status_read
-  mutates: false
+  # v1.241 (BUG-HELP-REGISTRY-MUTATES-FALSE-FOR-MUTATING-DEFAULTS): the default verb is
+  # create (cmd_snapshot.sh: subcmd defaults to create), which writes a snapshot.
+  mutates: conditional
   supports_dry_run: false
   requires_root: false
   panel_expose: false
   output_modes: [text]
   has_json: false
   subcommands:
-    create: {description: "Create a new snapshot"}
-    list: {description: "List available snapshots"}
+    create: {mutates: true, description: "Create a new snapshot"}
+    list: {mutates: false, description: "List available snapshots"}
   examples:
     - "nftban snapshot create"
     - "nftban snapshot list"
@@ -3230,6 +3290,7 @@ benchmark:
   options:
     --iterations: {type: int, shorthand: "-n", description: "Number of iterations", default: 10}
     --json: {type: bool, description: "Output in JSON format"}
+    --verbose: {type: bool, shorthand: "-v", description: "List every set (default: totals per family and the 5 largest sets)"}
   examples:
     - "nftban benchmark"
     - "nftban benchmark ipc --iterations 50"
@@ -3580,11 +3641,13 @@ rollback:
 
 support:
   category: developer_sysadmin
-  description: "Collect diagnostic information (support bundle)"
+  description: "Write a support archive (default); --quick prints diagnostics only"
   risk: core
   audience: [cli, auditor]
   capability: logs_read
-  mutates: false
+  # v1.241 (BUG-HELP-REGISTRY-MUTATES-FALSE-FOR-MUTATING-DEFAULTS): the default writes a
+  # .tar.gz archive (cmd_support.sh _support_finalize); --quick writes no file.
+  mutates: conditional
   supports_dry_run: false
   requires_root: true
   panel_expose: false
@@ -3601,11 +3664,11 @@ support:
       mutates: false
       description: "Quick terminal diagnostics"
     --network:
-      mutates: false
-      description: "Include network info"
+      mutates: true
+      description: "Include network info (in the archive)"
     --output:
-      mutates: false
-      description: "Output directory"
+      mutates: true
+      description: "Output directory for the archive"
   output_file: "/tmp/nftban-support-YYYYMMDD-HHMMSS.tar.gz"
   collects:
     - version.txt: "NFTBan version, git commit, VERSION file"

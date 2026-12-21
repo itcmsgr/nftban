@@ -172,7 +172,7 @@ assert_contains "$T1_OUT" "list"                                     "T1.3 list 
 assert_contains "$T1_OUT" "remove"                                   "T1.4 remove subcommand mentioned"
 assert_contains "$T1_OUT" "cleanup"                                  "T1.5 cleanup subcommand mentioned"
 assert_contains "$T1_OUT" "EXPIRES_AT"                               "T1.6 EXPIRES_AT mentioned in help"
-assert_contains "$T1_OUT" "v1.121"                                   "T1.7 v1.121 --json deferral noted"
+assert_contains "$T1_OUT" "Text output only (no --json)"             "T1.7 text-only (no --json) stated"
 
 # ---------------------------------------------------------------------------
 # T2: --json is REJECTED at dispatcher with operator-actionable error
@@ -181,13 +181,16 @@ echo
 echo "[T2] --json is REJECTED at dispatcher (v1.120 text-mode only)"
 reset_session_file
 T2_OUT=$(call_firewall_whitelist_session list --json 2>&1 || true)
-assert_contains "$T2_OUT" "--json output for"                        "T2.1 explicit rejection text"
-assert_contains "$T2_OUT" "NOT supported in v1.120"                  "T2.2 version-explicit"
-assert_contains "$T2_OUT" "v1.121"                                   "T2.3 deferral target named"
+assert_contains "$T2_OUT" "--json is not supported by"               "T2.1 explicit rejection text"
+assert_contains "$T2_OUT" "00-session.conf"                          "T2.2 machine-readable alternative named"
+assert_contains "$T2_OUT" "whitelist-session list"                   "T2.3 text alternative named"
 T2B_OUT=$(call_firewall_whitelist_session add 10.0.0.1 --ttl 30m --json 2>&1 || true)
-assert_contains "$T2B_OUT" "NOT supported in v1.120"                 "T2.4 --json refused on add too"
+assert_contains "$T2B_OUT" "--json is not supported by"              "T2.4 --json refused on add too"
 T2C_OUT=$(call_firewall_whitelist_session list -j 2>&1 || true)
-assert_contains "$T2C_OUT" "NOT supported in v1.120"                 "T2.5 -j short form also refused"
+assert_contains "$T2C_OUT" "--json is not supported by"              "T2.5 -j short form also refused"
+# v1.241 HD-08: the refusal names no internal decision document or release plan.
+assert_not_contains "$T2_OUT" "V120_"                                "T2.6 no internal decision document cited"
+assert_not_contains "$T2_OUT" "v1.121"                               "T2.7 no release promise"
 
 # ---------------------------------------------------------------------------
 # T3: add creates file with header + entry on first call

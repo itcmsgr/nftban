@@ -90,7 +90,7 @@ row(){ sed -n "/^ *$2\.\.\./p" <<<"$1"; }   # row <output> <label prefix>
 echo "=== A (owner acceptance): uptime 4 min, last scan 12m52s ago (before boot), action=alert ==="
 sb=$(fixture A true alert DEGRADED_BACKLOG_GROWING 772 240 12 19 no); out=$(render "$sb" active)
 has "$(row "$out" Firewall)" "PROTECTED — rules loaded, nftband active" && ok "A firewall works (plain words)" || no "A firewall row" "$(row "$out" Firewall)"
-has "$(row "$out" BotScan)" "ON · Alerts only · Timer active" && ok "A BotScan: ON · Alerts only · Timer active" || no "A BotScan header" "$(row "$out" BotScan)"
+has "$(row "$out" BotScan)" "DEGRADED · Alerts only · Timer active" && ok "A BotScan: DEGRADED (status --json verdict, v1.241 U16) · Alerts only · Timer active" || no "A BotScan header" "$(row "$out" BotScan)"
 has "$(row "$out" Action)" "Alerts only — BotScan records detections and is not set to ban" && ok "A action explained" || no "A action row" "$(row "$out" Action)"
 has "$(row "$out" 'Current boot')" "Awaiting first recorded scan" && ok "A first result of this boot is pending" || no "A Current boot row" "$(row "$out" 'Current boot')"
 lr=$(sed -n '/^    Last recorded scan/p' <<<"$out")
@@ -113,7 +113,7 @@ has "$(row "$out" 'Scan coverage')" "Full — read 31 of 31 log file(s); nothing
 
 echo "=== C: action=ban with confirmed bans ==="
 sb=$(fixture C true ban OK_SCANNED_BOTS_FOUND 120 86400 5 0 yes); out=$(render "$sb" active)
-has "$(row "$out" BotScan)" "ON · Bans · Timer active" && ok "C BotScan: ON · Bans" || no "C header" "$(row "$out" BotScan)"
+has "$(row "$out" BotScan)" "ACTIVE · Bans · Timer active" && ok "C BotScan: ACTIVE · Bans" || no "C header" "$(row "$out" BotScan)"
 has "$(row "$out" Action)" "(action=ban)" && ok "C raw mode kept (action=ban)" || no "C action row" "$(row "$out" Action)"
 has "$(row "$out" 'Bans recorded')" "Yes — BotScan bans are on record" && ok "C bans confirmed" || no "C bans row" "$(row "$out" 'Bans recorded')"
 
@@ -123,11 +123,12 @@ has "$(row "$out" 'Bans recorded')" "None recorded — normal when no attack has
 
 echo "=== D: BotScan disabled ==="
 sb=$(fixture D false - - - 86400 0 0 no); out=$(render "$sb" stopped)
-has "$(row "$out" BotScan)" "OFF — periodic web access-log scanning is disabled" && ok "D BotScan OFF in words" || no "D header" "$(row "$out" BotScan)"
+has "$(row "$out" BotScan)" "DISABLED — periodic web access-log scanning · turned off in the configuration" && ok "D BotScan DISABLED in words" || no "D header" "$(row "$out" BotScan)"
 has "$out" "Last recorded scan" && no "D scan rows shown while disabled" || ok "D no scan rows while disabled"
 
 echo "=== E/F/G: BotGuard, Local ban set, install rows (from arm D's render) ==="
-has "$(row "$out" BotGuard)" "OFF — live HTTP request protection is disabled" && ok "E BotGuard OFF in words" || no "E BotGuard" "$(row "$out" BotGuard)"
+# v1.241 U16: the sandbox has no validator document, so the status --json verdict is UNKNOWN (never ACTIVE/ON).
+has "$(row "$out" BotGuard)" "UNKNOWN — live HTTP request protection · validator document unavailable" && ok "E BotGuard UNKNOWN without its evidence, in words" || no "E BotGuard" "$(row "$out" BotGuard)"
 has "$(row "$out" 'Local ban set')" "3374 entries — admin and module bans" && ok "F Local ban set: admin and module bans" || no "F local ban set" "$(row "$out" 'Local ban set')"
 has "$out" "Manual (admin)" && no "F the set is still attributed to the admin alone" || ok "F no 'Manual (admin)' label"
 has "$(sed -n '/^  Last install\/upgrade/p' <<<"$out")" "Completed successfully · 2026-12-05 11:24 UTC" && ok "G last install/upgrade in words, minute precision UTC" || no "G install row" "$(sed -n '/^  Last install/p' <<<"$out")"

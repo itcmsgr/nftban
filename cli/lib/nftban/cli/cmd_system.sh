@@ -728,8 +728,11 @@ EXAMPLES:
     # Check status (JSON for scripts/automation)
     nftban services status --json
 
-    # EMERGENCY: Disable all NFTBan
+    # EMERGENCY: Disable all NFTBan (asks for 'yes'; the rules stay loaded, unmanaged)
     nftban disable all
+
+    # EMERGENCY: also remove the NFTBan rules from the kernel now
+    nftban disable all --flush-rules
 
 CONFIGURATION:
     ${NFTBAN_CONFIG_DIR}/conf.d/services.conf        - Service settings
