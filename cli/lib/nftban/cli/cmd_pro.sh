@@ -291,6 +291,10 @@ nftban_pro_cmd_enroll() {
             mkdir -p "$NFTBAN_PRO_DATA_DIR" || return 1
             echo "$response" > "$NFTBAN_PRO_DATA_DIR/license.json"
             chmod 640 "$NFTBAN_PRO_DATA_DIR/license.json"
+            # v1.241 (row 516): enrolment is explicit re-consent; clear a `pro disable` mark.
+            if declare -F nftban_pro_clear_operator_disabled >/dev/null 2>&1; then
+                nftban_pro_clear_operator_disabled || return 1
+            fi
 
             echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
             echo "  Enrollment Successful"
@@ -893,6 +897,12 @@ nftban_pro_cmd_license_check() {
     # Check license and enforce Pro gating (called by timer)
 
     echo "$(date '+%Y-%m-%d %H:%M:%S') Checking Pro license..."
+
+    # v1.241 (row 516): operator consent first (no license query, no state change).
+    if nftban_pro_operator_disabled; then
+        echo "  PRO disabled by the operator; nothing sent"
+        return 0
+    fi
 
     if nftban_pro_is_enabled; then
         echo "  License valid - Pro features enabled"

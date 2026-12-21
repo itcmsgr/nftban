@@ -2236,7 +2236,10 @@ AUTO-UPDATE:
       nftban-update-check.timer   Daily 03:30 — unprivileged, writes cache only
       nftban-update-apply.timer   Weekly Sun 04:00 — privileged, gated by preflight+verify
 
-    The check timer is enabled by default (read-only, harmless).
+    The check timer is off on a fresh install (opt-in); an upgrade keeps its
+    state. Enable only the check: nftban timers enable nftban-update-check.timer
+    (it never enables the apply timer). The manual check, nftban update check,
+    works either way.
     The apply timer must be enabled explicitly with notification email:
       nftban update auto enable --email admin@example.com
 

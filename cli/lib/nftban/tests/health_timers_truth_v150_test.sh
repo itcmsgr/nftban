@@ -241,7 +241,7 @@ done
 # v1.241 R2: EVERY shipped install/systemd/*.timer is listed (array, description, help).
 # Derived from the shipped units, so a new timer that is not listed fails here.
 echo; echo "[R2] every shipped timer is in NFTBAN_TIMERS, TIMER_DESC and the help list"
-desc_block=$(awk '/^declare -A TIMER_DESC=\(/{c=1} c{print} c&&/^\)/{exit}' "$TIMERS_SRC")
+desc_block=$(awk '/^declare -g?A TIMER_DESC=\(/{c=1} c{print} c&&/^\)/{exit}' "$TIMERS_SRC")
 eval "$desc_block"
 _r2_units=$(cd "$REPO_ROOT/install/systemd" && ls -1 -- nftban-*.timer)
 [[ -n "$_r2_units" ]] && assert_contains "x" "x" "R2.0 shipped timer population is non-empty" || assert_contains "" "x" "R2.0 shipped timer population is non-empty"

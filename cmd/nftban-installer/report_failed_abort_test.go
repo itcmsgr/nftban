@@ -90,6 +90,7 @@ func TestReportFailedAbortV126_2HotfixMessage(t *testing.T) {
 	sf.Conflicts = "UFW,iptables-nft,iptables,CSF"
 	sf.Panel = "directadmin"
 	sf.FailureReason = "conflicts detected, takeover not approved: UFW,iptables-nft,iptables,CSF"
+	sf.SSHPort = 2222
 
 	// Run report() — this emits the V126.2 friendly block to stdout.
 	// (Discard the returned exit code; the test asserts on output content.)
@@ -118,6 +119,10 @@ func TestReportFailedAbortV126_2HotfixMessage(t *testing.T) {
 	mustInclude := []string{
 		// Header
 		"NFTBan Installation Paused",
+		// v1.241 row 501: what the takeover changes and how SSH stays reachable
+		"Each conflicting service (for UFW: ufw.service) is stopped, disabled and masked.",
+		"nftables table (inet nftban_install_emergency) that accepts the detected SSH port (2222).",
+		"rules; if that cannot be shown, the table is kept.",
 		"Existing Firewalls Detected",
 		// OPTION 1 block
 		"OPTION 1: Let NFTBan Take Control",
@@ -291,5 +296,9 @@ func TestReportFailedAbortV126_2_EmptyConflicts(t *testing.T) {
 	// Should still emit the main friendly block.
 	if !strings.Contains(output, "OPTION 1: Let NFTBan Take Control") {
 		t.Errorf("V126.2 report() FAILED_AUTHORITY_ABORT with empty Conflicts: friendly block missing OPTION 1 header")
+	}
+	// v1.241 row 501: no SSH port recorded -> the sentence names no number.
+	if !strings.Contains(output, "that accepts the detected SSH port.") {
+		t.Errorf("v1.241 row 501: SSH sentence without a recorded port missing, got:\n%s", output)
 	}
 }

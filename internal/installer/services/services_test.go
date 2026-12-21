@@ -187,6 +187,34 @@ func TestGeobanRefreshTimerInCoreTimers(t *testing.T) {
 	}
 }
 
+// TestReconcileTimers_UpdateCheckOptIn — v1.241 owner policy. The reconcile (fresh install AND
+// upgrade) issues no systemctl command at all for nftban-update-check.timer: a fresh install
+// leaves it off, and an upgrade keeps the operator's enabled or disabled state. It never
+// disables any timer either.
+func TestReconcileTimers_UpdateCheckOptIn(t *testing.T) {
+	mock := executor.NewMockExecutor()
+	ReconcileTimers(mock, newTestLogger())
+	for _, cmd := range mock.Commands {
+		if cmd.Name != "systemctl" || len(cmd.Args) < 2 {
+			continue
+		}
+		for _, a := range cmd.Args {
+			if a == "nftban-update-check.timer" {
+				t.Errorf("reconcile touched the opt-in update-check timer: %v", cmd.Args)
+			}
+		}
+		switch cmd.Args[0] {
+		case "disable", "stop", "mask":
+			t.Errorf("reconcile must never disable/stop/mask a timer: %v", cmd.Args)
+		}
+	}
+	for _, n := range ReconciledTimers() {
+		if n == "nftban-update-check.timer" {
+			t.Error("nftban-update-check.timer must not be in the reconciled set (opt-in)")
+		}
+	}
+}
+
 func TestReconcileTimers_Disabled(t *testing.T) {
 	mock := executor.NewMockExecutor()
 	mock.Files["/etc/nftban/nftban.conf"] = []byte("NFTBAN_RECONCILE_CORE_TIMERS=\"false\"\n")

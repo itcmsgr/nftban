@@ -2502,6 +2502,13 @@ _status_section_timers() {
     local core_installed=0 core_active=0
     local optional_installed=0 optional_disabled=0
     local timer_failed=0
+    # v1.241 (row 511): the timer class (opt-in label) comes from cmd_timers.sh, the CLI copy of
+    # the installer's classification; failed core timers are named in the hint.
+    local -a core_failed_names=()
+    if ! declare -F nftban_timer_class >/dev/null 2>&1; then
+        # shellcheck source=/dev/null
+        source "${NFTBAN_LIB_DIR}/cli/cmd_timers.sh" >/dev/null 2>&1 || true
+    fi
 
     for timer in "${!timer_desc[@]}"; do
         if systemctl list-unit-files "$timer" --no-legend 2>/dev/null | grep -q "$timer"; then
@@ -2562,8 +2569,13 @@ _status_section_timers() {
                 # a failure for a core timer that should always run.
                 if [[ $_is_core -eq 1 ]]; then
                     timer_failed=$((timer_failed + 1))
+                    core_failed_names+=("$timer")
                 else
                     optional_disabled=$((optional_disabled + 1))
+                    if declare -F nftban_timer_class >/dev/null 2>&1 \
+                        && [[ "$(nftban_timer_class "$timer")" == "opt-in" ]]; then
+                        status_text="off (opt-in)"
+                    fi
                 fi
             fi
 
@@ -2596,10 +2608,12 @@ _status_section_timers() {
         echo "    OK              - Running automatically"
         echo "    ENABLED (stopped) - Will start at boot (or run: systemctl start <timer>)"
         echo "    INACTIVE        - Disabled (optional feature)"
+        echo "    off (opt-in)    - Off until you enable it (not a problem)"
         echo ""
-        if [[ $timer_active -lt $timer_count ]]; then
-            echo "  To enable all timers: nftban timers enable"
-        fi
+        local _t
+        for _t in "${core_failed_names[@]}"; do
+            echo "  To enable: nftban timers enable $_t"
+        done
     fi
     echo ""
 }
