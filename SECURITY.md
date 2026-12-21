@@ -5,12 +5,11 @@
 NFTBan enforces security through a kernel-first validation model and automated
 CI/CD pipelines.
 
-→ **Full audit surface:** [Integrity & Build Status (STATUS.md)](STATUS.md)
+→ **Where to find build and verification status:** [STATUS.md](STATUS.md)
 
-This includes:
+That page points to:
 - CI pipeline results (build, security, compliance)
-- Contract gate enforcement
-- Supply chain verification (SLSA provenance for the standalone nftban-core binary)
+- Supply chain provenance (SLSA provenance for the standalone nftban-core binary)
 - Runtime verification commands
 
 This page describes vulnerability reporting and security policy.
