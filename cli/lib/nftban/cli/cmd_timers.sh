@@ -104,10 +104,18 @@ timer_exists() {
     systemctl list-unit-files "$timer" --no-legend 2>/dev/null | grep -q "^$timer"
 }
 
+# v1.241: a timer's systemd enablement. nftban_service_is_enabled is the MODULE switch
+# reader: for any name it does not know (every timer) it returns 0, so `timers status`
+# reported every timer as enabled and `timers enable <timer>` answered "already enabled"
+# without enabling it (seen on an installed v1.240.0: soak/update-apply disabled in systemd,
+# "enabled": true in `timers status --json`).
+_timer_is_enabled() {
+    systemctl is-enabled --quiet "$1" 2>/dev/null
+}
+
 # Note: Timer status functions are provided by nftban_service_control.sh:
 #   - nftban_timer_is_active(timer) - check if timer is active
 #   - nftban_timer_next_run(timer) - get next scheduled run
-#   - nftban_service_is_enabled(timer) - check if timer is enabled
 
 # Get timer last trigger time.
 # v1.237 (BUG-CMD-TIMERS-LAST-RUN-SHOWS-NEXT-RUN): this used fields 3-4 of `systemctl list-timers`,
@@ -145,7 +153,7 @@ cmd_timers_status_json() {
 
         if timer_exists "$timer"; then
             exists="true"
-            nftban_service_is_enabled "$timer" && enabled="true"
+            _timer_is_enabled "$timer" && enabled="true"
             nftban_timer_is_active "$timer" && active="true"
             next_run=$(nftban_timer_next_run "$timer" 2>/dev/null || echo "")
         fi
@@ -201,7 +209,7 @@ cmd_timers_status() {
         local status_icon="⚪"
         local status_text="Inactive"
 
-        if nftban_service_is_enabled "$timer"; then
+        if _timer_is_enabled "$timer"; then
             enabled=$((enabled + 1))
             status_icon="✅"
             status_text="Enabled"
@@ -273,7 +281,7 @@ cmd_timers_enable() {
             return 1
         fi
 
-        if nftban_service_is_enabled "$timer_name"; then
+        if _timer_is_enabled "$timer_name"; then
             echo "✅ $timer_name is already enabled"
             return 0
         fi
@@ -301,7 +309,7 @@ cmd_timers_enable() {
             continue
         fi
 
-        if nftban_service_is_enabled "$timer"; then
+        if _timer_is_enabled "$timer"; then
             echo "✅ $timer - Already enabled"
             success=$((success + 1))
             continue
@@ -348,7 +356,7 @@ cmd_timers_disable() {
             return 1
         fi
 
-        if ! nftban_service_is_enabled "$timer_name"; then
+        if ! _timer_is_enabled "$timer_name"; then
             echo "✅ $timer_name is already disabled"
             return 0
         fi
@@ -397,7 +405,7 @@ cmd_timers_disable() {
             continue
         fi
 
-        if ! nftban_service_is_enabled "$timer"; then
+        if ! _timer_is_enabled "$timer"; then
             echo "⚪ $timer - Already disabled"
             continue
         fi
