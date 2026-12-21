@@ -34,22 +34,14 @@ groups:
           description: "Node Exporter cannot scrape NFTBan metrics for {{ $labels.instance }}. Last successful scrape was {{ $value | humanizeDuration }} ago."
           action: "Check systemctl status nftban-unified-exporter.service and journalctl -u nftban-unified-exporter.service"
 
-      # Alert if metrics collection is slow
-      - alert: NFTBanMetricsCollectionSlow
-        expr: nftban_exporter_duration_seconds > 5
-        for: 5m
-        labels:
-          severity: warning
-          component: metrics
-          service: nftban-exporter
-        annotations:
-          summary: "NFTBan metrics collection is slow"
-          description: "Metrics collection taking {{ $value | humanizeDuration }} (threshold: 5s). Performance issue suspected on {{ $labels.instance }}."
-          action: "Check system load, disk I/O, and NFTBan service status"
-
-      # Alert if metrics are stale
+      # Alert if metrics are stale.
+      # v1.241 G5: nftban_exporter_last_success_timestamp came only from `nftban-core metrics
+      # export`, which no longer writes nftban.prom, so this alert could not fire. node_exporter
+      # reports the published file's age itself (node_textfile_mtime_seconds).
+      # NFTBanMetricsCollectionSlow was removed in v1.241: nftban_exporter_duration_seconds has
+      # no producer (the unified exporter's last run and result: `nftban metrics status`).
       - alert: NFTBanMetricsStale
-        expr: (time() - nftban_exporter_last_success_timestamp) > 300
+        expr: (time() - node_textfile_mtime_seconds{file=~".*/nftban\\.prom"}) > 300
         for: 5m
         labels:
           severity: warning
@@ -60,48 +52,11 @@ groups:
           description: "Last metrics update was {{ $value | humanizeDuration }} ago on {{ $labels.instance }}. Exporter may be failing."
           action: "Check systemctl status nftban-unified-exporter.timer and nftban-unified-exporter.service"
 
-  # NFTBan Firewall Health
-  - name: nftban_firewall
-    interval: 60s
-    rules:
-      # Alert if any component is in critical state
-      - alert: NFTBanComponentCritical
-        expr: nftban_health_status >= 3
-        for: 2m
-        labels:
-          severity: critical
-          component: firewall
-          service: nftban
-        annotations:
-          summary: "NFTBan component in critical state"
-          description: "Component {{ $labels.component }} has critical health status ({{ $value }}) on {{ $labels.instance }}. Immediate attention required."
-          action: "Run 'nftban health' to diagnose, check journalctl -u nftban"
-
-      # Alert if any component is in error state
-      - alert: NFTBanComponentError
-        expr: nftban_health_status == 2
-        for: 5m
-        labels:
-          severity: error
-          component: firewall
-          service: nftban
-        annotations:
-          summary: "NFTBan component in error state"
-          description: "Component {{ $labels.component }} has error status ({{ $value }}) on {{ $labels.instance }}."
-          action: "Run 'nftban health' to diagnose"
-
-      # Alert if any component is in warning state
-      - alert: NFTBanComponentWarning
-        expr: nftban_health_status == 1
-        for: 15m
-        labels:
-          severity: warning
-          component: firewall
-          service: nftban
-        annotations:
-          summary: "NFTBan component in warning state"
-          description: "Component {{ $labels.component }} has warning status ({{ $value }}) on {{ $labels.instance }}."
-          action: "Review component status with 'nftban health'"
+  # v1.241 G5: the nftban_firewall group (NFTBanComponentCritical/Error/Warning on
+  # nftban_health_status) was removed. nftban_health_status came only from `nftban-core
+  # metrics export`, which no longer writes nftban.prom, and the published file carries no
+  # per-component health series, so these alerts could never fire. Component health:
+  # `nftban health`.
 
   # NFTBan Block Statistics
   - name: nftban_blocks
@@ -164,22 +119,8 @@ groups:
           action: "Review and optimize nftables rules, consider cleanup"
 
 
-  # Geographic Anomalies
-  - name: nftban_geographic
-    interval: 60s
-    rules:
-      # Alert if blocks from single country exceed threshold
-      - alert: NFTBanHighCountryBlocks
-        expr: nftban_bans_by_country_total > 1000
-        for: 30m
-        labels:
-          severity: info
-          component: firewall
-          service: nftban
-        annotations:
-          summary: "High block count from single country"
-          description: "{{ $value }} IPs blocked from {{ $labels.country }} on {{ $labels.instance }}."
-          action: "Review geographic block patterns, consider country-level blocking"
+  # v1.241 G5: the nftban_geographic group (NFTBanHighCountryBlocks on
+  # nftban_bans_by_country_total) was removed: no NFTBan component produces that series.
 
 # =============================================================================
 # Alert Severity Levels
