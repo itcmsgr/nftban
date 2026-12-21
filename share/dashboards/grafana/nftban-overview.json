@@ -118,7 +118,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "nftban_status{instance=~\"$instance\"}",
+          "expr": "nftban_daemon_up{instance=~\"$instance\"}",
           "refId": "A"
         }
       ],
@@ -175,7 +175,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "nftban_uptime{instance=~\"$instance\"}",
+          "expr": "nftban_uptime_seconds{instance=~\"$instance\"}",
           "refId": "A"
         }
       ],
@@ -303,7 +303,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "nftban_bans_24h{instance=~\"$instance\"}",
+          "expr": "nftban_bans_last_24h{instance=~\"$instance\"}",
           "refId": "A"
         }
       ],
@@ -368,7 +368,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "nftban_memory_rss{instance=~\"$instance\"}",
+          "expr": "nftban_proc_rss_bytes{instance=~\"$instance\"}",
           "refId": "A"
         }
       ],
@@ -639,7 +639,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "nftban_bans_1h{instance=~\"$instance\"}",
+          "expr": "nftban_bans_last_1h{instance=~\"$instance\"}",
           "legendFormat": "Bans (1h)",
           "refId": "A"
         },
@@ -843,7 +843,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "nftban_memory_rss{instance=~\"$instance\"}",
+          "expr": "nftban_proc_rss_bytes{instance=~\"$instance\"}",
           "legendFormat": "RSS Memory",
           "refId": "A"
         }
@@ -1309,7 +1309,7 @@
           "type": "prometheus",
           "uid": "${datasource}"
         },
-        "definition": "label_values(nftban_status, instance)",
+        "definition": "label_values(nftban_daemon_up, instance)",
         "hide": 0,
         "includeAll": true,
         "label": "Instance",
@@ -1317,7 +1317,7 @@
         "name": "instance",
         "options": [],
         "query": {
-          "query": "label_values(nftban_status, instance)",
+          "query": "label_values(nftban_daemon_up, instance)",
           "refId": "PrometheusVariableQueryEditor-VariableQuery"
         },
         "refresh": 2,
