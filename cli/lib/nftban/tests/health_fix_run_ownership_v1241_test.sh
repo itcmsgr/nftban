@@ -124,6 +124,45 @@ else
     ok "R6 skipped as root (a read-only directory does not stop root)"
 fi
 
+# R7 idempotent: once replaced (and owned by the trusted uid, as root owns it on a host), repeated
+# runs leave the record byte-identical.
+rm -f "$S"; rec
+NFTBAN_BOOT_STATE_TRUST_UID=$other nftban_boot_content_state_repair quiet >/dev/null 2>&1
+r1=$(sha256sum < "$S")
+NFTBAN_BOOT_STATE_TRUST_UID=$me nftban_boot_content_state_repair >/dev/null 2>&1
+NFTBAN_BOOT_STATE_TRUST_UID=$me nftban_boot_content_state_repair >/dev/null 2>&1
+[[ "$(sha256sum < "$S")" == "$r1" ]] && ok "R7 idempotent: repeated runs on the repaired record change nothing" || no "R7 record changed on re-run"
+
+# --- nftband.pid (owner check: root write into the service-account directory) ---
+pidfn=$(awk '/^_nftban_health_fix_stale_pid_file\(\) \{/{f=1} f{print} f&&/^\}/{exit}' "$FIX")
+if [[ -z "$pidfn" ]]; then
+    no "P0 _nftban_health_fix_stale_pid_file not found in $FIX"
+else
+    P="$SB/pid"; mkdir -p "$P"
+    # pidrun: the real function with systemctl/pgrep stubbed (daemon active, running PID 4242)
+    pidrun() { NFTBAN_RUN_DIR="$P" bash -c "systemctl(){ return 0; }; pgrep(){ echo 4242; }; $pidfn
+_nftban_health_fix_stale_pid_file" 2>&1; }
+    printf 'precious\n' > "$SB/victim"; ln -s "$SB/victim" "$P/nftband.pid"
+    out=$(pidrun); rc=$?
+    [[ $rc -eq 1 && "$(cat "$SB/victim")" == precious && -L "$P/nftband.pid" && "$out" == *"not a regular file"* ]] \
+        && ok "P1 symlinked nftband.pid: target untouched, link left, warning, rc 1" || no "P1 rc=$rc victim=$(cat "$SB/victim") out=$out"
+    rm -f "$P/nftband.pid"; printf '111\n' > "$P/nftband.pid"
+    out=$(pidrun); rc=$?
+    [[ $rc -eq 0 && -f "$P/nftband.pid" && ! -L "$P/nftband.pid" && "$(cat "$P/nftband.pid")" == 4242 && "$out" == *"Fixed stale PID file: 4242"* \
+       && $(find "$P" -maxdepth 1 -name '.nftband.pid.*' | wc -l) -eq 0 ]] \
+        && ok "P2 stale regular file: rewritten to the running PID, no temp left, rc 0" || no "P2 rc=$rc out=$out"
+    before=$(sha256sum < "$P/nftband.pid"); out=$(pidrun); rc=$?
+    [[ $rc -eq 1 && "$(sha256sum < "$P/nftband.pid")" == "$before" && -z "$out" ]] \
+        && ok "P3 current PID: untouched (idempotent), rc 1" || no "P3 rc=$rc out=$out"
+    rm -f "$P/nftband.pid"; out=$(pidrun); rc=$?
+    [[ $rc -eq 0 && "$(cat "$P/nftband.pid" 2>/dev/null)" == 4242 ]] && ok "P4 absent: created with the running PID" || no "P4 rc=$rc out=$out"
+    rm -f "$P/nftband.pid"; mkdir "$P/nftband.pid"; out=$(pidrun); rc=$?
+    [[ $rc -eq 1 && -d "$P/nftband.pid" && "$out" == *"not a regular file"* ]] && ok "P5 a directory at the path: refused, unchanged" || no "P5 rc=$rc out=$out"
+    rmdir "$P/nftband.pid"
+fi
+grep -v '^[[:space:]]*#' "$FIX" | grep -qE '>[[:space:]]*"\$pid_file"' \
+    && no "P6 a direct redirect into \$pid_file remains in $FIX" || ok "P6 no direct redirect into \$pid_file remains"
+
 # --- rebuild path (separate commit: owner decision) ------------------------------
 CF="$LIB/cli/cmd_firewall.sh"
 core=$(awk '/^_firewall_rebuild_core\(\) \{/{f=1} f{print} f&&/pre_state=\$\(_rebuild_get_validator_state\)/{exit}' "$CF" | grep -v '^[[:space:]]*#')
