@@ -295,6 +295,18 @@ nftban_pro_vmagent_paused_notice() {
     return 0
 }
 
+# The existing atomic writer, loaded in a subshell: core/nftban_file_ops.sh sets umask 027,
+# strict mode and IFS when sourced. In the caller's shell that made `metrics enable --pro`
+# create /etc/victoriametrics 0750 root:root, which the vmagent account cannot enter.
+_nftban_pro_atomic_write() (
+    if ! declare -F nftban_atomic_write >/dev/null 2>&1; then
+        # shellcheck source=../core/nftban_file_ops.sh
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_file_ops.sh" 2>/dev/null || true
+    fi
+    declare -F nftban_atomic_write >/dev/null 2>&1 || { cat >/dev/null; echo "ERROR: the atomic writer is not available" >&2; exit 1; }
+    nftban_atomic_write "$1"
+)
+
 # v1.241 D23: /var/lib/nftban/pro is root's (class B): inventory.json, inventory.sha256 and
 # last_submit.json are written only by root, through the existing atomic writer
 # (core/nftban_file_ops.sh: temp in the same directory, rename). The directory must be
@@ -311,15 +323,10 @@ _nftban_pro_root_write() {
     if [[ -L "$d" || "${st%% *}" != 0 ]] || (( 8#${st##* } & 8#022 )); then
         cat >/dev/null; echo "ERROR: $d is not a root-only directory; nothing written (fix with: nftban permissions enforce)" >&2; return 1
     fi
-    if ! declare -F nftban_atomic_write >/dev/null 2>&1; then
-        # shellcheck source=../core/nftban_file_ops.sh
-        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_file_ops.sh" 2>/dev/null || true
-    fi
-    declare -F nftban_atomic_write >/dev/null 2>&1 || { cat >/dev/null; echo "ERROR: the atomic writer is not available" >&2; return 1; }
     if [[ -L "$target" ]] || { [[ -e "$target" ]] && [[ "$(stat -c '%u' -- "$target" 2>/dev/null)" != 0 ]]; }; then
         rm -f -- "$target"
     fi
-    nftban_atomic_write "$target"
+    _nftban_pro_atomic_write "$target"
 }
 
 nftban_pro_save_inventory() {
@@ -475,19 +482,11 @@ nftban_pro_record_consent() {
         echo "ERROR: recording PRO consent requires root (run: sudo nftban ...)" >&2
         return 1
     fi
-    if ! declare -F nftban_atomic_write >/dev/null 2>&1; then
-        # shellcheck source=../core/nftban_file_ops.sh
-        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_file_ops.sh" 2>/dev/null || true
-    fi
-    if ! declare -F nftban_atomic_write >/dev/null 2>&1; then
-        echo "ERROR: the atomic writer is not available; PRO consent not recorded" >&2
-        return 1
-    fi
     case "$(nftban_pro_consent_state)" in
         unsafe:*) echo "ERROR: $(nftban_pro_consent_state | sed 's/^unsafe://'); PRO consent not recorded (fix with: nftban permissions enforce)" >&2; return 1 ;;
     esac
     printf 'consent=%s\nrecorded_at=%s\nrecorded_by=%s\n' "$value" \
-        "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$by" | nftban_atomic_write "$NFTBAN_PRO_CONSENT_FILE" || {
+        "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$by" | _nftban_pro_atomic_write "$NFTBAN_PRO_CONSENT_FILE" || {
         echo "ERROR: could not write $NFTBAN_PRO_CONSENT_FILE" >&2
         return 1
     }
@@ -1607,6 +1606,7 @@ export -f nftban_pro_ensure_server_id
 export -f nftban_pro_get_server_id
 export -f nftban_pro_collect_inventory
 export -f _nftban_pro_root_write
+export -f _nftban_pro_atomic_write
 export -f nftban_pro_vmagent_config_is_pro
 export -f nftban_pro_upgrade_pause_vmagent
 export -f nftban_pro_vmagent_paused_notice

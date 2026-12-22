@@ -79,6 +79,12 @@ if [[ $ROOT == true ]]; then
     r=$(start "$PRO_CFG"); [[ "$r" == "rc=0 started" ]] && ok "S PRO config, consent=on: started" || no "S PRO/on: $r"
     printf 'consent=off\n' > "$W/etc/pro.consent"
     r=$(start "$PRO_CFG"); [[ "$r" == "rc=1 not-started" ]] && ok "S PRO config, consent=off: refused" || no "S PRO/off: $r"
+    # recording consent must not change the caller's umask: the vmagent config directory is
+    # created right after it and the vmagent account has to be able to enter it
+    r=$(umask 022; NFTBAN_LIB_DIR="$LIBDIR" NFTBAN_CONFIG_DIR="$W/etc" NFTBAN_PRO_CONSENT_FILE="$W/etc/pro.consent" NFTBAN_PRO_DATA_DIR="$W/pro" \
+        bash -c 'source "$NFTBAN_LIB_DIR/lib/nftban_pro.sh" >/dev/null 2>&1; set +e; umask 022
+            nftban_pro_record_consent on test >/dev/null 2>&1; echo "rc=$? umask=$(umask) $(grep -m1 ^consent= "$NFTBAN_PRO_CONSENT_FILE")"')
+    [[ "$r" == "rc=0 umask=0022 consent=on" ]] && ok "S recording consent leaves the caller's umask unchanged" || no "S umask: $r"
 else
     sk "S consent=on/off need a root-owned record"
 fi
