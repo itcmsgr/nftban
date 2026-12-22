@@ -591,7 +591,7 @@ nftban_health_check_timers() {
 
     if [[ $missing -gt 0 ]]; then
         timer_issues+=("⚠ $missing/$total timers not installed")
-        timer_issues+=("FIX: Run install script - sudo ./install.sh systemd")
+        timer_issues+=("FIX: reinstall the nftban package from a root shell (it ships the timers)")
     fi
 
     # Store results
