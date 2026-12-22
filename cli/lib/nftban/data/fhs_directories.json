@@ -826,6 +826,14 @@
         "created_by": "tmpfiles"
       },
       {
+        "path": "/var/lib/nftban/pro/license",
+        "mode": "0750",
+        "owner": "nftban",
+        "group": "nftban",
+        "description": "Pro licence cache (nftban licence unit, untrusted for root)",
+        "created_by": "tmpfiles"
+      },
+      {
         "path": "/var/lib/nftban/botscan",
         "mode": "0750",
         "owner": "nftban",
