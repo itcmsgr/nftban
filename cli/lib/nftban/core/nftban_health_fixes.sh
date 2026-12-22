@@ -340,11 +340,18 @@ nftban_health_fix_permissions() {
             echo "  Using enhanced permission enforcement module"
             # v1.241 (owner D4 + D24): --no-usr = everything except the package files under
             # /usr, which are only reported (below). `nftban permissions enforce` is unchanged.
-            nftban_permissions_enforce_all --no-usr || true  # Continue even if permissions fail
+            # v1.241: the result is kept and returned (it was discarded, so a refused repair ended
+            # as "Fix complete!"). The remaining steps still run.
+            local _hf_rc=0
+            # A runtime file that nobody else can write, and this process may not correct: warning (rc 3).
+            # shellcheck disable=SC2034  # read by perms_sweep (core/nftban_permissions.sh)
+            local PERMS_HARMLESS_AS_WARNING=1 _PERMS_RUN_LEFT=0
+            nftban_permissions_enforce_all --no-usr || _hf_rc=1
+            [[ $_hf_rc -eq 0 && $_PERMS_RUN_LEFT -gt 0 ]] && _hf_rc=3
             # Also fix auditor ACLs (not handled by permissions module)
             nftban_health_fix_auditor_acls
-            _nftban_hf_usr_check || true
-            return 0
+            _nftban_hf_usr_check || _hf_rc=1
+            return "$_hf_rc"
         fi
     fi
 
@@ -527,7 +534,8 @@ nftban_health_fix_permissions() {
         nftban_health_fix_auditor_acls
     fi
 
-    return 0
+    # v1.241: rc 1 = something above is still not repaired
+    [[ $need_root_count -eq 0 && $usr_drift -eq 0 ]]
 }
 
 nftban_health_fix_directories() {
@@ -555,12 +563,14 @@ nftban_health_fix_directories() {
 
     local fixed_count=0
     local need_root_count=0
+    local usr_missing=0   # v1.241: package directories, reported and not created
     declare -a need_root_dirs=()
 
     for dir in "${!NFTBAN_FHS_DIRECTORIES[@]}"; do
         if [[ ! -d "$dir" && "$dir" == /usr/* ]]; then
             # v1.241 (owner D24): a package directory; reported, never created.
             _nftban_hf_usr_drift "$dir" "missing"
+            usr_missing=$((usr_missing + 1))
             continue
         fi
         if [[ ! -d "$dir" ]]; then
@@ -612,7 +622,7 @@ nftban_health_fix_directories() {
         fi
     done
 
-    if [[ $fixed_count -eq 0 ]] && [[ $need_root_count -eq 0 ]]; then
+    if [[ $fixed_count -eq 0 ]] && [[ $need_root_count -eq 0 ]] && [[ $usr_missing -eq 0 ]]; then
         echo "  ✓ All directories already exist"
     fi
 
@@ -627,7 +637,8 @@ nftban_health_fix_directories() {
         echo "  💡 Run with elevated privileges to fix (members of the nftban group are authorized via PolicyKit/polkit):"
         echo "     nftban health fix directories"
     fi
-    return 0
+    # v1.241: rc 1 = a directory is still missing
+    [[ $need_root_count -eq 0 && $usr_missing -eq 0 ]]
 }
 
 # _nftban_health_fix_stale_pid_file: rewrite nftband.pid when it does not name the running daemon.
@@ -683,15 +694,20 @@ nftban_health_fix_services() {
     )
 
     local fixed_count=0
+    local failed_count=0   # v1.241: a unit that did not start is not reported as restarted
 
     # Fix services
     for service in "${services[@]}"; do
         if systemctl list-unit-files "$service" &>/dev/null; then
             if systemctl is-enabled "$service" &>/dev/null; then
                 if ! systemctl is-active "$service" &>/dev/null; then
-                    systemctl restart "$service" 2>/dev/null || true
-                    echo "  ✓ Restarted $service"
-                    fixed_count=$((fixed_count + 1))
+                    if systemctl restart "$service" 2>/dev/null; then
+                        echo "  ✓ Restarted $service"
+                        fixed_count=$((fixed_count + 1))
+                    else
+                        echo "  ✖ $service did not start (details: journalctl -u $service -n 20)"
+                        failed_count=$((failed_count + 1))
+                    fi
                 fi
             fi
         fi
@@ -702,9 +718,13 @@ nftban_health_fix_services() {
         if systemctl list-unit-files "$timer" &>/dev/null; then
             if systemctl is-enabled "$timer" &>/dev/null; then
                 if ! systemctl is-active "$timer" &>/dev/null; then
-                    systemctl start "$timer" 2>/dev/null || true
-                    echo "  ✓ Started $timer"
-                    fixed_count=$((fixed_count + 1))
+                    if systemctl start "$timer" 2>/dev/null; then
+                        echo "  ✓ Started $timer"
+                        fixed_count=$((fixed_count + 1))
+                    else
+                        echo "  ✖ $timer did not start (details: systemctl status $timer)"
+                        failed_count=$((failed_count + 1))
+                    fi
                 fi
             fi
         fi
@@ -723,6 +743,7 @@ nftban_health_fix_services() {
             if [[ "$exit_status" == "203" ]]; then
                 # v1.241 (owner D24): the scripts are package files; reported, not chmodded.
                 echo "  → $svc failed with 203/EXEC (a script it runs is not executable)"
+                failed_count=$((failed_count + 1))
                 local _nx
                 while IFS= read -r _nx; do
                     _nftban_hf_usr_drift "$_nx" "mode $(stat -c '%a' "$_nx" 2>/dev/null), expected 755"
@@ -730,9 +751,13 @@ nftban_health_fix_services() {
             else
                 # Generic failed service — try restart
                 systemctl reset-failed "$svc" 2>/dev/null || true
-                systemctl restart "$svc" 2>/dev/null || true
-                echo "  ✓ Reset and restarted failed $svc (exit status: ${exit_status:-unknown})"
-                fixed_count=$((fixed_count + 1))
+                if systemctl restart "$svc" 2>/dev/null; then
+                    echo "  ✓ Reset and restarted failed $svc (exit status: ${exit_status:-unknown})"
+                    fixed_count=$((fixed_count + 1))
+                else
+                    echo "  ✖ $svc failed again (previous exit status: ${exit_status:-unknown})"
+                    failed_count=$((failed_count + 1))
+                fi
             fi
         fi
     done
@@ -743,7 +768,10 @@ nftban_health_fix_services() {
         fixed_count=$((fixed_count + 1))
     fi
 
-    if [[ $fixed_count -eq 0 ]]; then
+    if [[ $failed_count -gt 0 ]]; then
+        echo "  ✖ $failed_count service(s)/timer(s) not repaired, $fixed_count repaired"
+        return 1
+    elif [[ $fixed_count -eq 0 ]]; then
         echo "  ✓ All enabled services/timers are running"
     else
         echo "  ✓ Fixed $fixed_count service(s)/timer(s)"
@@ -907,8 +935,9 @@ nftban_health_fix_system_config() {
     fi
 
     # Create/update if needed
+    local not_done=0   # v1.241: a write that failed is returned, not reported as updated
     if [[ $needs_update -eq 1 ]]; then
-        cat > "$system_conf" <<EOF
+        if cat > "$system_conf" <<EOF
 # =============================================================================
 # NFTBan System Configuration (AUTO-GENERATED - DO NOT EDIT)
 # =============================================================================
@@ -936,13 +965,17 @@ NFTBAN_GID=${nftban_gid}
 NFTBAN_AUDITORS_GROUP="nftban-auditor"
 NFTBAN_AUDITORS_GID=${nftban_auditors_gid}
 EOF
-
-        chown root:root "$system_conf"
-        chmod 0644 "$system_conf"
-        echo "  ✓ Updated $system_conf"
-        echo "    nftban UID=$nftban_uid GID=$nftban_gid"
-        if [[ "$nftban_auditors_gid" != "MISSING" ]]; then
-            echo "    nftban-auditor GID=$nftban_auditors_gid"
+        then
+            chown root:root "$system_conf"
+            chmod 0644 "$system_conf"
+            echo "  ✓ Updated $system_conf"
+            echo "    nftban UID=$nftban_uid GID=$nftban_gid"
+            if [[ "$nftban_auditors_gid" != "MISSING" ]]; then
+                echo "    nftban-auditor GID=$nftban_auditors_gid"
+            fi
+        else
+            echo "  ✖ Cannot write $system_conf" >&2
+            not_done=1
         fi
     else
         echo "  ✓ System config is up to date"
@@ -962,6 +995,7 @@ EOF
                 echo "  ✓ Installed logrotate config from $logrotate_src"
             } || {
                 echo "  ⚠️  Cannot copy logrotate config (need root)" >&2
+                not_done=1
             }
         else
             # v1.137 (B-01): the canonical packaged template is the SINGLE source
@@ -973,12 +1007,13 @@ EOF
             echo "  ⚠️  Canonical logrotate template not found at $logrotate_src" >&2
             echo "      Package payload incomplete — reinstall/repair the nftban package" >&2
             echo "      to restore /etc/logrotate.d/nftban (not auto-generating a divergent policy)." >&2
+            not_done=1
         fi
     else
         echo "  ✓ Logrotate already configured"
     fi
 
-    return 0
+    return "$not_done"
 }
 
 nftban_health_fix_registry() {
@@ -1307,7 +1342,7 @@ nftban_health_fix_nftables() {
         fi
     fi
 
-    local fixed=0
+    local fixed=0 failed=0
     local existing_tables
     existing_tables=$(nft list tables 2>/dev/null)
 
@@ -1349,6 +1384,7 @@ nftban_health_fix_nftables() {
                 fixed=$((fixed + 1))
             else
                 echo "  ✖ Failed to create set $set_name"
+                failed=$((failed + 1))
             fi
         fi
     done
@@ -1385,6 +1421,7 @@ nftban_health_fix_nftables() {
                 fixed=$((fixed + 1))
             else
                 echo "  ✖ Failed to create chain $chain_name"
+                failed=$((failed + 1))
             fi
         fi
     done
@@ -1414,7 +1451,10 @@ nftban_health_fix_nftables() {
         fi
     done
 
-    if [[ $fixed -eq 0 ]]; then
+    if [[ $failed -gt 0 ]]; then
+        echo "  ✖ $failed nftables set(s)/chain(s) could not be created, $fixed created (nftban firewall rebuild)"
+        return 1
+    elif [[ $fixed -eq 0 ]]; then
         echo "  ✓ All nftables structure correct"
     else
         echo "  ✓ Fixed $fixed nftables structure issues"

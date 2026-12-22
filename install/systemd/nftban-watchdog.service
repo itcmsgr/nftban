@@ -36,6 +36,8 @@ Type=oneshot
 # Run as unprivileged nftban user
 User=nftban
 Group=nftban
+# Files are 0640 (fhs-spec); without this they are created 0644 and reported as drift (v1.241).
+UMask=0027
 
 # Run watchdog checks and export metrics
 # Uses the core watchdog module which:

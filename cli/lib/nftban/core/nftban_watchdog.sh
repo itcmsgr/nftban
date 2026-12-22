@@ -519,7 +519,7 @@ nftban_watchdog_metrics_export() {
 
     # Set permissions
     chown nftban:nftban "$NFTBAN_WATCHDOG_METRICS_FILE" 2>/dev/null || true
-    chmod 644 "$NFTBAN_WATCHDOG_METRICS_FILE"
+    chmod 640 "$NFTBAN_WATCHDOG_METRICS_FILE"
 
     return 0
 }

@@ -846,7 +846,10 @@ _nftban_login_set_config() {
 
     # Write with quotes for consistency with base config
     if grep -q "^${key}=" "$file" 2>/dev/null; then
-        sed -i "s|^${key}=.*|${key}=\"${value}\"|" "$file"
+        # Written in place: sed -i replaces the file and leaves it root:root (v1.241).
+        local _new
+        _new=$(sed "s|^${key}=.*|${key}=\"${value}\"|" "$file") || return 1
+        printf '%s\n' "$_new" > "$file"
     else
         echo "${key}=\"${value}\"" >> "$file"
     fi
