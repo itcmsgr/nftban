@@ -122,7 +122,7 @@ _list_fmt_duration() {
 #   known). An unreadable set adds nothing (as before).
 _list_add_ban_set() {
     local table="$1" set="$2" ver="$3" now="$4" js rows ip tmo exp iso
-    js=$(timeout 10s nft -j list set "$table" "$set" 2>/dev/null) || return 0
+    js=$(timeout 10s nft -j list set "$table" "$set" 2>/dev/null) || { unread="${unread:-} $set"; return 0; }
     if command -v jq >/dev/null 2>&1 && rows=$(jq -r --argjson now "$now" '
             .nftables[]? | (.set? // empty) | .elem[]?
             | if type == "string" then {v: ., t: "", e: ""}
@@ -279,6 +279,7 @@ nftban_cmd_list() {
 
     # Collect IPs from sets
     declare -A all_ips=()
+    local unread=""   # v1.241: sets nft could not read; "0 entries" is said only for a set that was read
     # v1.239: ban window per address of the per-IP ban sets (see _list_add_ban_set)
     declare -A ban_win=()
     # shellcheck disable=SC2034  # Reserved for pagination
@@ -297,11 +298,15 @@ nftban_cmd_list() {
             while IFS= read -r ip; do
                 [[ -n "$ip" && -z "${all_ips[$ip]+x}" ]] && all_ips["$ip"]="blacklist:ipv4"
             done < <(parse_nft_set "$(timeout 10s nft list set "${NFTBAN_TABLE_IPV4}" blacklist_ipv4 2>/dev/null)" "blacklist_ipv4")
+        else
+            unread+=" blacklist_ipv4"
         fi
         if timeout 10s nft list set "${NFTBAN_TABLE_IPV6}" blacklist_ipv6 &>/dev/null; then
             while IFS= read -r ip; do
                 [[ -n "$ip" && -z "${all_ips[$ip]+x}" ]] && all_ips["$ip"]="blacklist:ipv6"
             done < <(parse_nft_set "$(timeout 10s nft list set "${NFTBAN_TABLE_IPV6}" blacklist_ipv6 2>/dev/null)" "blacklist_ipv6")
+        else
+            unread+=" blacklist_ipv6"
         fi
     fi
 
@@ -316,6 +321,8 @@ nftban_cmd_list() {
             while IFS= read -r ip; do
                 [[ -n "$ip" ]] && all_ips["$ip"]="whitelist:ipv4"
             done < <(parse_nft_set "$(timeout 10s nft list set "${NFTBAN_TABLE_IPV4}" whitelist_ipv4 2>/dev/null)" "whitelist_ipv4")
+        else
+            unread+=" whitelist_ipv4"
         fi
 
         # Get whitelist_ipv6
@@ -323,6 +330,8 @@ nftban_cmd_list() {
             while IFS= read -r ip; do
                 [[ -n "$ip" ]] && all_ips["$ip"]="whitelist:ipv6"
             done < <(parse_nft_set "$(timeout 10s nft list set "${NFTBAN_TABLE_IPV6}" whitelist_ipv6 2>/dev/null)" "whitelist_ipv6")
+        else
+            unread+=" whitelist_ipv6"
         fi
     fi
 
@@ -414,7 +423,14 @@ nftban_cmd_list() {
 
         echo "📊 Summary:"
         # v1.241 CI-A008: these are set entries; a prefix or range counts once.
-        echo "   Entries: ${#all_ips[*]} (a prefix or range counts once)"
+        if [[ -n "$unread" ]]; then
+            echo "   Entries: UNKNOWN. Not readable:$unread"
+            if [[ $EUID -ne 0 ]]; then echo "   These sets can be read only from a root shell. One address: nftban search <IP>"
+            else echo "   Is the firewall loaded? Check: nftban status"; fi
+            echo "   Read so far: ${#all_ips[*]}"
+        else
+            echo "   Entries: ${#all_ips[*]} (a prefix or range counts once)"
+        fi
         if [[ "$list_type" == "all" ]]; then
             echo "   ├── Banned:     $banned_count"
             echo "   └── Whitelisted: $whitelist_count"
@@ -468,7 +484,7 @@ nftban_cmd_list() {
             done
         else
             echo ""
-            echo "  (No IPs found)"
+            if [[ -n "$unread" ]]; then echo "  (UNKNOWN: the sets could not be read)"; else echo "  (No IPs found)"; fi
         fi
 
         echo "────────────────────────────────────────────────────────────────────"
@@ -479,7 +495,7 @@ nftban_cmd_list() {
             echo "         30-trust-*, 99-manual, 99-management)."
             if (( wl_unmatched > 0 )); then
                 echo "         unmatched ($wl_unmatched): no whitelist.d line has this exact entry: a runtime-only"
-                echo "         add (not persistent: the next firewall rebuild drops it) or entries nft merged"
+                echo "         add (not persistent: the next sync or rebuild drops it) or entries nft merged"
                 echo "         into one range. Check: nftban whitelist verify"
             fi
             if [[ "$_LIST_WL_DIR_STATE" == unreadable ]]; then
@@ -513,8 +529,9 @@ nftban_cmd_list() {
                 echo "   nftban unban <IP>        - Remove IP from blacklist"
                 ;;
             whitelist)
-                echo "   nftban whitelist add <IP> - Add IP to whitelist"
-                echo "   nftban whitelist remove <IP> - Remove IP from whitelist"
+                echo "   nftban whitelist add --static <IP> - Add permanently (root shell)"
+                echo "   nftban whitelist add <IP>          - Add until the next sync or rebuild"
+                echo "   nftban whitelist remove <IP>       - Remove from the live whitelist"
                 ;;
             all)
                 echo "   nftban list banned       - Show only banned IPs"
@@ -559,11 +576,11 @@ EXAMPLES:
 
 WHITELIST COMMANDS COMPARISON:
   nftban list whitelist          # Shows IPs loaded in nftables (active now)
-  nftban whitelist list          # Shows IPs from config files (persistent)
+  nftban whitelist list          # Shows the live whitelist and the server's own addresses
   nftban whitelist-system show   # Shows only system auto-detected IPs
 
 TIP: Use 'nftban list whitelist' to see what's currently in the whitelist.
-     Use 'nftban whitelist list' to see what's saved in configuration.
+     The Source column names the whitelist.d file that stores an entry.
 
 EOF
 }

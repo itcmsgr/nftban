@@ -14,8 +14,8 @@ Absent from:
   X @SB@/etc/ports.d/*.conf
 
 To whitelist this port, use:
-  nftban port add 8081 tcp     # For TCP
-  nftban port add 8081 udp     # For UDP
-  nftban port add 8081 both    # For both
+  nftban port add 8081 tcp in   # incoming TCP
+  nftban port add 8081 udp in   # incoming UDP
+  nftban port add 8081 both in  # both
 
 ═══════════════════════════════════════════════════════════════

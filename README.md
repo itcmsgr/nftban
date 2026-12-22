@@ -228,7 +228,8 @@ nftban validate                                # validator verdict
 
 # 2. SAFETY FIRST — whitelist your management/SSH IP before enabling enforcement,
 #    so a detection rule can never lock you out of your own host:
-nftban whitelist add YOUR.MANAGEMENT.IP        # your admin/SSH source IP
+#    (from a root shell; --static keeps it after a rebuild or reboot)
+nftban whitelist add --static YOUR.MANAGEMENT.IP   # your admin/SSH source IP, IPv4 and IPv6 separately
 nftban check YOUR.MANAGEMENT.IP                # confirm it is whitelisted, not banned
 
 # 3. Enable only the modules appropriate for this host
@@ -253,6 +254,20 @@ nftban status
 nftban health                                  # 4-axis truth table
 nftban support                                 # collect a diagnostic bundle
 ```
+
+### How long a whitelist entry lasts
+
+| Command | Stored in | Survives sync, rebuild, reload and reboot | Who can run it |
+|---|---|---|---|
+| `nftban whitelist add <IP>` | kernel set only | no | root or the `nftban` group |
+| `nftban whitelist add --ttl 30m <IP>` (`--session` = 1 hour) | `00-session.conf` | yes, until its end time | root |
+| `nftban whitelist add --static <IP>` | `99-manual.conf` | yes | root |
+| `nftban whitelist management add <IP>` | `99-management.conf` | yes, never pruned | root |
+| install or upgrade over SSH from a root shell | `00-session.conf` | yes, for 30 minutes | written by the installer |
+| `nftban whitelist sync` | `00-system.conf` | the server's own addresses, recorded so that they are never banned; not in the kernel set | root |
+
+The address that an install or upgrade keeps for 30 minutes is not made permanent, and an
+install through `sudo` does not write it. Add your own address with `--static`.
 
 `nftban support` writes `/tmp/nftban-support-<timestamp>.tar.gz`; `nftban support --output DIR`
 writes it to `DIR` (v1.229.12 and later). Move or copy the bundle somewhere durable before

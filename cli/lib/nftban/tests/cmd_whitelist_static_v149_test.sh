@@ -196,6 +196,7 @@ nftban_whitelist_remove_ip()      { echo "ROUTE_REMOVE_RUNTIME $1"; return 0; }
 nftban_whitelist_remove_static_ip(){ echo "ROUTE_REMOVE_STATIC $1"; return 0; }
 nftban_whitelist_usage()          { echo "ROUTE_USAGE"; return 0; }
 nftban_whitelist_list()           { echo "ROUTE_LIST"; return 0; }
+_nftban_wl_warn_still_stored()    { echo "STORED_CHECK $1"; }
 DSTUBS
     awk '/^nftban_cmd_whitelist\(\)/{c=1} c{print} /^}/{if(c){c=0}}' "$WL_SRC"
 }
@@ -214,6 +215,74 @@ T8E=$(call_dispatch add --static --ttl 30m 1.2.3.4 2>&1 || true)
 assert_contains "$T8E" "mutually exclusive"                       "T8.6 --static + --ttl rejected"
 T8F=$(call_dispatch add 2>&1 || true)
 assert_contains "$T8F" "Usage: nftban whitelist add"             "T8.7 add with no IP shows usage"
+
+assert_contains "$T8C" "STORED_CHECK 1.2.3.4"                     "T8.8 remove --static checks the other files"
+assert_contains "$T8D" "STORED_CHECK 1.2.3.4"                     "T8.9 default remove checks the stored files"
+
+# ---------------------------------------------------------------------------
+# T9 (v1.241): after a removal, an entry still stored in whitelist.d is named with the command that
+# removes it; "Removed" alone was false assurance, because the next sync restored the address.
+# ---------------------------------------------------------------------------
+echo; echo "[T9] an entry still stored in a file is named"
+stored() { ( set +e; eval "$(static_env)"; eval "$(awk '/^_nftban_wl_warn_still_stored\(\)/{c=1} c{print} c&&/^}/{exit}' "$WL_SRC")"; _nftban_wl_warn_still_stored "$1"; echo "RC=$?" ) 2>&1; }
+in_file() { rm -f "$SANDBOX"/*.conf; printf '%b' "$2" > "$SANDBOX/$1"; }
+in_file 99-manual.conf '192.0.2.21  # ADDED_BY=x\n'
+T9A=$(stored 192.0.2.21)
+assert_contains "$T9A" "192.0.2.21 is still stored in $SANDBOX/99-manual.conf" "T9.1 static entry named"
+assert_contains "$T9A" "nftban whitelist remove --static 192.0.2.21"           "T9.2 its command"
+assert_contains "$T9A" "RC=0"                                                  "T9.3 exit code unchanged"
+in_file 99-management.conf '2001:DB8::21\n'
+assert_contains "$(stored 2001:db8::21)" "nftban whitelist management remove 2001:db8::21" "T9.4 management entry, IPv6, other letter case"
+in_file 00-session.conf '192.0.2.0/28  # EXPIRES_AT=2999-01-01T00:00:00Z  REASON=x\n'
+assert_contains "$(stored 192.0.2.0/28)" "nftban firewall whitelist-session remove 192.0.2.0/28" "T9.5 live session entry, CIDR"
+in_file 00-session.conf '192.0.2.21  # EXPIRES_AT=2001-01-01T00:00:00Z  REASON=x\n'
+assert_eq "$(stored 192.0.2.21)" "RC=0"                                        "T9.6 expired session entry is not reported"
+in_file 50-site.conf '192.0.2.21\n'
+assert_contains "$(stored 192.0.2.21)" "delete the line in that file"          "T9.7 another file"
+in_file 99-manual.conf '# 192.0.2.21\n192.0.2.210\n198.51.100.1 # was 192.0.2.21\n'
+assert_eq "$(stored 192.0.2.21)" "RC=0"                                        "T9.8 comments and longer addresses do not match"
+rm -f "$SANDBOX"/*.conf
+
+echo; echo "[T11] the live lists: every element, and UNKNOWN instead of empty"
+mkdir -p "$SANDBOX/bin"
+cat > "$SANDBOX/bin/nft" <<'NFT'
+#!/bin/sh
+[ "$NFT_MODE" = fail ] && exit 1
+case "$*" in
+    *whitelist_ipv4*) printf 'table ip nftban {\n\tset whitelist_ipv4 {\n\t\telements = { 192.0.2.1, 192.0.2.2 timeout 30m expires 29m,\n\t\t\t     192.0.2.3 }\n\t}\n}\n' ;;
+    *) printf 'table ip6 nftban {\n\tset x {\n\t\ttype ipv6_addr\n\t}\n}\n' ;;
+esac
+NFT
+printf '#!/bin/sh\nexit 0\n' > "$SANDBOX/bin/ip"; chmod 755 "$SANDBOX/bin/nft" "$SANDBOX/bin/ip"
+wl_list() { NFT_MODE="$1" PATH="$SANDBOX/bin:$PATH" bash -c 'set -Eeuo pipefail; trap "echo ERR_TRAP" ERR
+    source "$NFTBAN_LIB_DIR/cli/cmd_whitelist.sh" >/dev/null 2>&1; nftban_whitelist_list "${@:2}"' _ "$@" 2>&1; }
+T11=$(wl_list ok || true)
+for a in 192.0.2.1 192.0.2.2 192.0.2.3; do assert_contains "$T11" "$a" "T11.1 $a listed (nft wraps the list)"; done
+assert_contains "$T11" "(empty)"                       "T11.2 a set that was read and has no entry: empty"
+assert_not_contains "$T11" "ERR_TRAP"                  "T11.3 no script error on a host without a global address"
+assert_not_contains "$T11" "Script failed"             "T11.3b no error banner"
+T11F=$(wl_list fail || true)
+assert_contains "$T11F" "UNKNOWN"                      "T11.4 unreadable set: UNKNOWN"
+assert_not_contains "$T11F" "(empty"                   "T11.5 unreadable set is never called empty"
+assert_contains "$(wl_list ok --json || true)" '"192.0.2.3"' "T11.6 --json has every element"
+nft_list() { NFT_MODE="$1" PATH="$SANDBOX/bin:$PATH" bash -c 'source "$NFTBAN_LIB_DIR/cli/cmd_list.sh" >/dev/null 2>&1; nftban_cmd_list "$2"' _ "$@" 2>&1; }
+for k in whitelist banned; do
+    o=$(nft_list fail "$k" || true)
+    assert_contains "$o" "Entries: UNKNOWN"            "T11.7 list $k, unreadable: UNKNOWN"
+    assert_not_contains "$o" "No IPs found"            "T11.8 list $k, unreadable: never 'No IPs found'"
+done
+assert_contains "$(nft_list ok whitelist || true)" "Entries: 3 (" "T11.9 list whitelist, readable: counted"
+
+echo; echo "[T10] advice that promises permanence uses --static"
+for f in cli/cmd_search.sh cli/cmd_list.sh core/nftban_system_ip.sh; do
+    assert_eq "$(grep -qF "nftban whitelist add --static" "$NFTBAN_LIB_DIR/$f" && echo yes || echo no)" "yes" "T10 $f names the permanent form"
+    assert_not_contains "$(grep -A1 -F 'permanent protection' "$NFTBAN_LIB_DIR/$f" || true)" "nftban whitelist add" "T10 $f does not call the runtime form permanent"
+done
+assert_not_contains "$(grep -A1 -F 'durable protection' "$REPO_ROOT/docs/operator/FALSE_POSITIVE_AND_RECOVERY_DRILL.md" || true)" "protection" "T10 recovery drill"
+assert_eq "$(grep -qF "nftban whitelist add --static YOUR.MANAGEMENT.IP" "$REPO_ROOT/README.md" && echo yes || echo no)" "yes" "T10 README first step"
+for f in cli/cmd_search.sh cli/cmd_setup.sh; do
+    assert_eq "$(grep -cE 'nftban port add [^ ]+ (tcp|udp|both)( *#| *\(|"|$)' "$NFTBAN_LIB_DIR/$f" || true)" "0" "T10 $f: port add advice has a direction"
+done
 
 # ---------------------------------------------------------------------------
 # Summary

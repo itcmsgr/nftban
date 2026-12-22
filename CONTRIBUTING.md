@@ -91,6 +91,19 @@ Please read our [Code of Conduct](.github/CODE_OF_CONDUCT.md) before contributin
 5. Commit with clear messages
 6. Push and create a PR
 
+#### When a change affects what an operator sees
+
+A command, an option, an output or an exit code is described in several places. They must agree in
+the same pull request:
+
+- command help, `commands.registry.yml` and bash completion
+- text output, `--json` output and exit code
+- README, `docs/`, CHANGELOG and installer messages
+
+Report success only when the result was checked. If it could not be checked, say so: "unknown" is
+not "empty" and not "0". An unsupported argument is refused; it never widens what a command changes.
+The wiki describes released behaviour and is updated separately.
+
 ## Development Setup
 
 ### Prerequisites

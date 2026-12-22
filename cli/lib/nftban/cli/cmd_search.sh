@@ -522,7 +522,9 @@ _suggest_actions() {
         echo "  Remove ban:"
         echo "    nftban unban $ip"
         echo ""
-        echo "  Move to whitelist (permanent protection):"
+        echo "  Move to whitelist (permanent, from a root shell):"
+        echo "    nftban whitelist add --static $ip"
+        echo "  Only until the next sync or rebuild:"
         echo "    nftban whitelist add $ip"
     else
         echo "  Ban temporarily (1 hour):"
@@ -531,7 +533,9 @@ _suggest_actions() {
         echo "  Ban permanently:"
         echo "    nftban ban $ip"
         echo ""
-        echo "  Add to whitelist (permanent protection):"
+        echo "  Add to whitelist (permanent, from a root shell):"
+        echo "    nftban whitelist add --static $ip"
+        echo "  Only until the next sync or rebuild:"
         echo "    nftban whitelist add $ip"
     fi
 
@@ -713,9 +717,9 @@ nftban_cmd_search() {
             echo "  X ${NFTBAN_CONFIG_DIR}/ports.d/*.conf"
             echo ""
             echo "To whitelist this port, use:"
-            echo "  nftban port add $query tcp     # For TCP"
-            echo "  nftban port add $query udp     # For UDP"
-            echo "  nftban port add $query both    # For both"
+            echo "  nftban port add $query tcp in   # incoming TCP"
+            echo "  nftban port add $query udp in   # incoming UDP"
+            echo "  nftban port add $query both in  # both"
             echo ""
             echo "═══════════════════════════════════════════════════════════════"
         fi

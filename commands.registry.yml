@@ -615,7 +615,7 @@ whitelist:
   audience: [cli]
   capability: policy_change
   mutates: true
-  supports_dry_run: true
+  supports_dry_run: false
   requires_root: true
   panel_expose: false
   output_modes: [json, text]
@@ -623,21 +623,34 @@ whitelist:
   subcommands:
     add:
       mutates: true
-      description: "Add IP to whitelist"
+      description: "Add IP to the live whitelist (lost at the next sync or rebuild); --static or --ttl store it"
       arguments:
         ip:
           type: string
           required: true
           description: "IP address to whitelist"
+      options:
+        --static: {type: bool, description: "Permanent: 99-manual.conf, survives rebuild and reboot (root)"}
+        --ttl: {type: string, description: "Timed: 00-session.conf, for example 30m or 1h (root)"}
+        --session: {type: bool, description: "Timed with a one hour default (root)"}
     remove:
       mutates: true
-      description: "Remove IP from whitelist"
+      description: "Remove IP from the live whitelist; names a stored entry that would restore it"
       aliases: [rm, del, delete]
       arguments:
         ip:
           type: string
           required: true
           description: "IP address to remove"
+      options:
+        --static: {type: bool, description: "Also remove it from 99-manual.conf (root)"}
+    management:
+      mutates: conditional
+      description: "Permanent management addresses, never pruned (add, remove, list, status; root)"
+      aliases: [mgmt]
+    verify:
+      mutates: false
+      description: "Compare the live sets with the stored whitelist"
     list:
       mutates: false
       description: "Show all whitelisted IPs"
@@ -648,8 +661,9 @@ whitelist:
       mutates: true
       description: "Auto-detect and whitelist system IPs"
   examples:
-    - "nftban whitelist add 192.0.2.10"
-    - "nftban whitelist remove 192.0.2.10"
+    - "nftban whitelist add --static 192.0.2.10"
+    - "nftban whitelist add --ttl 30m 192.0.2.10"
+    - "nftban whitelist remove --static 192.0.2.10"
     - "nftban whitelist list"
     - "nftban whitelist show --json"
 
