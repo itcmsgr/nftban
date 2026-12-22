@@ -263,7 +263,7 @@ print(f"    STATE_LIFECYCLE: managed={len(mgd)} none={len([e for e in state if e
 print(f"    INV-C2 declaration completeness: {'COMPLETE' if not unc else f'OPEN — {len(unc)} UNCLASSIFIED state classes'}")
 
 # ---------------------------------------------------------------------------
-# R-6 NO_SOURCE_NONROOT_PATH (v1.241, rule in build/fhs-spec.yaml "directories:"
+# R-7 NO_SOURCE_NONROOT_PATH (v1.241, rule in build/fhs-spec.yaml "directories:"
 # header). Root never runs, as shell, a file that another account can change:
 # `source X` / `. X` in shipped shell must resolve X under a root-owned path.
 # A file in a directory the spec gives to another account (or a file a
@@ -275,7 +275,7 @@ print(f"    INV-C2 declaration completeness: {'COMPLETE' if not unc else f'OPEN 
 # ---------------------------------------------------------------------------
 print()
 NO_SOURCE_MODE = "blocking"   # v1.241: every in-class site is converted; zero allowlist
-print(f"=== R-6: NO_SOURCE_NONROOT_PATH ({NO_SOURCE_MODE}) - no source/. of a path another account can change ===")
+print(f"=== R-7: NO_SOURCE_NONROOT_PATH ({NO_SOURCE_MODE}) - no source/. of a path another account can change ===")
 
 def _r6_controlled(path):
     """Return the spec entry that lets another account change `path` (a file), or None."""
@@ -310,7 +310,7 @@ for base in R6_SCAN:
             if f.endswith(".sh") or re.match(rb"#!\s*/(usr/)?bin/(env\s+)?(ba)?sh\b", head):
                 r6_files.append(p)
 if not r6_files:
-    no("R-6 scanned ZERO shell files - extraction is degenerate")
+    no("R-7 scanned ZERO shell files - extraction is degenerate")
 
 R6_SRC = re.compile(r'(?:^\s*|(?:&&|\|\||;|\(|!|`|\{)\s*|\b(?:then|do|else|if|elif|while|until)\s+|\$\(\s*)(source|\.)\s+("[^"]*"|\'[^\']*\'|[^\s;&|)]+)')
 R6_WORD = r'(?:"[^"]*"|\'[^\']*\'|[^\s"\'\\])+'
@@ -494,7 +494,7 @@ for p in r6_files:
             if bad: r6_bad.append(f"{rel}:{i+1} {m.group(1)} {tgt}: {bad[0]}")
             elif unr or not res: r6_unres.append(f"{rel}:{i+1} {m.group(1)} {tgt}: {unr[0] if unr else 'no value'}")
 if r6_n == 0:
-    no("R-6 found ZERO source statements - extraction is degenerate")
+    no("R-7 found ZERO source statements - extraction is degenerate")
 tag = "[FAIL]" if NO_SOURCE_MODE == "blocking" else "[REPORT]"
 print(f"    scanned {len(r6_files)} shell files, {r6_n} source statements")
 print(f"--- source of a path another account can change: {len(r6_bad)}")

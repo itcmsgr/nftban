@@ -353,7 +353,7 @@ nftban_health_check_suricata_capture() {
 
     # Load interface configuration
     # Every shipped etc/nftban/distros/*.conf names this same path; it is sourced, so it
-    # is spelled as a root-owned path (fhs-spec NO_SOURCE_NONROOT_PATH, gate R-6).
+    # is spelled as a root-owned path (fhs-spec NO_SOURCE_NONROOT_PATH, gate R-7).
     local iface_config="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d/suricata/interfaces.conf"
     local configured_ifaces=""
     local iface_mode="auto"

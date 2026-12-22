@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-22"
-# meta:description="v1.241 NO_SOURCE_NONROOT_PATH (SEC-QUEUE-DLQ-RETRY-SOURCES-SERVICE-ACCOUNT-FILE-AS-ROOT). Plants queue task files, mail spool meta.sh and system.conf whose content is shell ($(touch marker), a ';' command tail, a bare command line, an arithmetic subscript) in an isolated fixture tree and drives the real readers: queue dlq list/retry/purge, auto-purge, process_next, eligible-task scan, nftban queue list/dlq show, mail spool status, health config check, health fix system config. Every reader must leave the marker directory empty, refuse the malformed file or keep the value as literal data, and never delete a payload path outside the mail spool. Also runs check-artifact-class-authority.sh R-6 on a planted fixture tree: a source of a service-account path and an unresolvable source are findings, a lib-dir source is not. Fails on the pre-v1.241 code. Hermetic, runs as any user, no host state, no network."
+# meta:description="v1.241 NO_SOURCE_NONROOT_PATH (SEC-QUEUE-DLQ-RETRY-SOURCES-SERVICE-ACCOUNT-FILE-AS-ROOT). Plants queue task files, mail spool meta.sh and system.conf whose content is shell ($(touch marker), a ';' command tail, a bare command line, an arithmetic subscript) in an isolated fixture tree and drives the real readers: queue dlq list/retry/purge, auto-purge, process_next, eligible-task scan, nftban queue list/dlq show, mail spool status, health config check, health fix system config. Every reader must leave the marker directory empty, refuse the malformed file or keep the value as literal data, and never delete a payload path outside the mail spool. Also runs check-artifact-class-authority.sh R-7 on a planted fixture tree: a source of a service-account path and an unresolvable source are findings, a lib-dir source is not. Fails on the pre-v1.241 code. Hermetic, runs as any user, no host state, no network."
 #
 # meta:inventory.files="no_source_nonroot_path_v1241_test.sh"
 # meta:inventory.binaries="bash,python3,stat,touch"
@@ -177,7 +177,7 @@ grep -q "r1=0 A=x B=y" <<< "$r" && ok "R1 reader parses KEY=\"v\" and KEY=v" || 
 grep -q "r2=2 A= B=" <<< "$r" && ok "R1 unknown key refuses the file and sets nothing" || bad "R1 unknown key: $r"
 grep -q "r3=3" <<< "$r" && ok "R1 symlink is refused" || bad "R1 symlink: $r"
 
-# --- G1: gate R-6 on a planted fixture tree ------------------------------------------
+# --- G1: gate R-7 on a planted fixture tree ------------------------------------------
 G="$TOP/g"
 mkdir -p "$G/scripts/ci" "$G/build" "$G/internal/logretention" "$G/cli/lib/nftban/lib"
 cp "$REPO/scripts/ci/check-artifact-class-authority.sh" "$G/scripts/ci/"
@@ -193,10 +193,10 @@ _planted() {
 }
 EOF
 gout=$(bash "$G/scripts/ci/check-artifact-class-authority.sh" 2>&1); grc=$?
-sed -n '/R-6/,/RESULT/p' <<< "$gout" > "$TOP/g.out"
-grep -q 'planted.sh:5 source "\$f": .*queue' "$TOP/g.out" && ok "G1 R-6 flags a source of a service-account path" || bad "G1 R-6 missed the queue source: $(cat "$TOP/g.out")"
-grep -q 'planted.sh:6 \. ' "$TOP/g.out" && ok "G1 R-6 flags an unresolvable source target" || bad "G1 R-6 missed the unresolved source"
-grep -q 'planted.sh:2 ' "$TOP/g.out" && bad "G1 R-6 flagged a lib-dir source" || ok "G1 R-6 accepts a lib-dir source"
+sed -n '/R-7/,/RESULT/p' <<< "$gout" > "$TOP/g.out"
+grep -q 'planted.sh:5 source "\$f": .*queue' "$TOP/g.out" && ok "G1 R-7 flags a source of a service-account path" || bad "G1 R-7 missed the queue source: $(cat "$TOP/g.out")"
+grep -q 'planted.sh:6 \. ' "$TOP/g.out" && ok "G1 R-7 flags an unresolvable source target" || bad "G1 R-7 missed the unresolved source"
+grep -q 'planted.sh:2 ' "$TOP/g.out" && bad "G1 R-7 flagged a lib-dir source" || ok "G1 R-7 accepts a lib-dir source"
 if grep -q '^NO_SOURCE_MODE = "blocking"' "$REPO/scripts/ci/check-artifact-class-authority.sh"; then
     [[ $grc -ne 0 ]] && ok "G1 blocking mode fails the gate on findings" || bad "G1 blocking mode exited 0 with findings"
 fi

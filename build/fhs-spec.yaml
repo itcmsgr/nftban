@@ -81,7 +81,7 @@ binaries:
 # used value validated), never sourced or evaluated. This covers queue task files,
 # mail spool metadata, state and cursor files, caches, and anything under
 # /var/lib/nftban, /var/cache/nftban, /var/log/nftban and /run/nftban.
-# Enforced by scripts/ci/check-artifact-class-authority.sh rule R-6 (blocking,
+# Enforced by scripts/ci/check-artifact-class-authority.sh rule R-7 (blocking,
 # zero allowlist): a source target that cannot be resolved is a finding too.
 directories:
   # ---------------------------------------------------------------------------
