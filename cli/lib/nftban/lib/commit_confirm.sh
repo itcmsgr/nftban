@@ -377,7 +377,8 @@ cc_apply_loaded() {  # loaded_ruleset
         cut -f1 "$CC_WORK/changeset" | sed -n -e 's|^\./|      |' -e '1,20p'
         local _n; _n=$(wc -l < "$CC_WORK/changeset"); (( _n > 20 )) && echo "      ... and $((_n - 20)) more"
     fi
-    echo "  Bans, unbans, whitelist entries and ports already in force, or changed from now on, are kept."
+    echo "  Bans, unbans, stored whitelist entries and ports already in force, or changed from now on, are kept."
+    echo "  A plain 'nftban whitelist add' (not stored) is lost at the rollback; use --static or --ttl."
 }
 
 # The candidate failed to load (nft -f is atomic: nothing changed). Disarm and forget.
@@ -1103,7 +1104,7 @@ _cc_rollback_locked() {
     [[ "$mode" != "--boot" && "$mode" != "--enable" ]] && CC_RESTART_DAEMON=1
     _cc_reset_failed_units "$rec_id"
     echo "↩️  Apply $rec_id ROLLED BACK to the applied baseline."
-    echo "   Bans, unbans, whitelist entries and ports set before this apply or during it are kept."
+    echo "   Bans, unbans, stored whitelist entries and ports set before this apply or during it are kept."
     _cc_list_report
     [[ -n "$lists_note" ]] && echo "⚠️  $lists_note" >&2
     [[ -s "$CC_WORK/list-delta" ]] && logger -t nftban -p auth.warning "NFTBan commit-confirm rollback of apply $rec_id: list entries undone: $(_cc_oneline "$(_cc_list_report)")" 2>/dev/null

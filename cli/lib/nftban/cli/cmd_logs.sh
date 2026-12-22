@@ -98,9 +98,13 @@ _nftban_logs_status() {
         echo "Retention policy: nftban logs retention status"
         return 1
     fi
-    local listing
-    if ! listing=$(find "$dir" -maxdepth 2 -type f -printf '%P\t%s\t%TY-%Tm-%Td %TH:%TM\n' 2>/dev/null) \
-       || [[ ! -r "$dir" || ! -x "$dir" ]]; then
+    local listing hidden="" d
+    # v1.241: one closed subdirectory is named; it no longer makes the whole listing UNKNOWN.
+    for d in "$dir"/*/; do
+        [[ -d "$d" && ( ! -r "$d" || ! -x "$d" ) ]] && { d="${d%/}"; hidden="${hidden:+$hidden, }${d##*/}"; }
+    done
+    listing=$(find "$dir" -maxdepth 2 -type f -printf '%P\t%s\t%TY-%Tm-%Td %TH:%TM\n' 2>/dev/null) || [[ -n "$hidden" ]] || listing=UNREADABLE
+    if [[ "$listing" == UNREADABLE || ! -r "$dir" || ! -x "$dir" ]]; then
         echo "  UNKNOWN: $dir cannot be read by this user (readable by the root account and the nftban group)"
         echo ""
         echo "Retention policy: nftban logs retention status"
@@ -121,6 +125,7 @@ _nftban_logs_status() {
                 printf "\n"
             }'
     fi
+    [[ -n "$hidden" ]] && echo "  Not shown, this user cannot read: $hidden"
     echo ""
     echo "Retention policy: nftban logs retention status"
     return 0

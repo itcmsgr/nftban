@@ -869,7 +869,9 @@ nftban_whitelist_fmt_element() {
             printf '  %-18s TIMED\n' "$_bare"
         fi
     else
-        printf '  %-18s DURABLE\n' "$_bare"
+        # v1.241: the kernel does not know whether an entry is stored. "DURABLE" was wrong for a
+        # plain 'whitelist add', which the next sync or rebuild drops.
+        printf '  %-18s NO END TIME\n' "$_bare"
     fi
 }
 

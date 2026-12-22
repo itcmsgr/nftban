@@ -201,6 +201,7 @@ confirms them. The rollback undoes that one change. It does not go back in time.
 | Entry that this change dropped while it was still in force | put back, and named in the output |
 | Ban, unban, whitelist entry or port from before the change that was already in force | kept |
 | Ban, unban, whitelist entry or port made during the confirmation window | kept, in the file and in the kernel |
+| Plain `nftban whitelist add` (kernel only, not stored) | may be lost, as at any rebuild; use `--static` or `--ttl` |
 | Tables of other software | not touched |
 
 The command prints the files that would return before you confirm. A settings file that somebody edits
