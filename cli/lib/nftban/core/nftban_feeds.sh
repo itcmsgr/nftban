@@ -83,11 +83,11 @@ readonly NFTBAN_FEEDS_LOCKFILE="${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/feeds
 # LOCKING - Prevent concurrent updates
 # =============================================================================
 
-# Ensure lock directory exists (tmpfiles creates it; 0700 only when absent, e.g. a test sandbox)
-[[ -d "${NFTBAN_FEEDS_LOCKFILE%/*}" ]] || mkdir -m 0700 -- "${NFTBAN_FEEDS_LOCKFILE%/*}" 2>/dev/null || true
-
-# _feeds_open_lock — open fd 9 on the lock file, creating it 0600.
+# _feeds_open_lock — open fd 9 on the lock file, creating it 0600. The directory comes from
+# tmpfiles; it is created (0700) only here, when a lock is actually taken and it is absent
+# (e.g. a test sandbox), never when the library is merely sourced (`--help` stays inert).
 _feeds_open_lock() {
+    [[ -d "${NFTBAN_FEEDS_LOCKFILE%/*}" ]] || mkdir -m 0700 -- "${NFTBAN_FEEDS_LOCKFILE%/*}" 2>/dev/null || true
     local _um; _um=$(umask); umask 077
     exec 9>"$NFTBAN_FEEDS_LOCKFILE" || { umask "$_um"; return 1; }
     umask "$_um"
