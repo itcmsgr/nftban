@@ -44,6 +44,10 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
+# v1.241 (FS-RUN-ROOT, unit hardening): ProtectSystem=strict leaves /run writable (measured v1.237,
+# see nftban-firewall-validate.service). The GeoIP download writes no /run path, so all of /run is
+# read-only here (incl. /run/systemd/system, /run/nftban, /run/nftban-writers).
+ReadOnlyPaths=/run
 ReadWritePaths=/var/lib/nftban
 ProtectKernelTunables=true
 ProtectKernelModules=true
