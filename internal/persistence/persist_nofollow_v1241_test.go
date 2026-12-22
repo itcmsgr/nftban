@@ -120,7 +120,9 @@ func TestPersistNoFollow_RegularUnbanWorks(t *testing.T) {
 	if n, err = UnpersistBan(configDir, "192.0.2.10"); err != nil || n != 0 {
 		t.Fatalf("second UnpersistBan = %d, %v", n, err)
 	}
-	if fi, _ := os.Stat(conf); fi.Mode().Perm() != 0o600 {
-		t.Fatalf("mode %o, want 600", fi.Mode().Perm())
+	// BUG-UNBAN-REWRITES-99-MANUAL-CONF-0600: the rewrite keeps the spec mode 0640 (was 0600).
+	fi, err := os.Stat(conf)
+	if err != nil || fi.Mode().Perm() != 0o640 {
+		t.Fatalf("mode %v (%v), want 640", fi.Mode().Perm(), err)
 	}
 }

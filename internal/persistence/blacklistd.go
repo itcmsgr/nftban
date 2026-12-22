@@ -177,7 +177,7 @@ func PersistBan(configDir, ip, reason, source string) (Result, string, error) {
 	}
 
 	// Publish atomically and durably: temp created O_EXCL|O_NOFOLLOW in the trusted
-	// directory, fsync, rename, directory fsync (safety.WriteFileDurable). Mode 0600 as before.
+	// directory, fsync, rename, directory fsync (publishReasonFile: spec mode 0640).
 	var buf strings.Builder
 	if len(lines) == 0 {
 		buf.WriteString(mapping.header)
@@ -187,11 +187,23 @@ func PersistBan(configDir, ip, reason, source string) (Result, string, error) {
 		}
 	}
 	buf.WriteString(entry + "\n")
-	if err := safety.WriteFileDurable(targetFile, []byte(buf.String()), 0600); err != nil {
+	if err := publishReasonFile(targetFile, buf.String()); err != nil {
 		return "", "", fmt.Errorf("failed to write %s: %w", targetFile, err)
 	}
 
 	return Created, mapping.filename, nil
+}
+
+// reasonFileMode is the fhs-spec file_permissions mode of /etc/nftban *.conf (0640).
+// The owner is the writer's: nftband runs as root WITHOUT CAP_CHOWN and without the nftban
+// group (nftband.service: CapabilityBoundingSet=cap_dac_override cap_net_admin), so it cannot
+// give the file the spec group nftban; an fchown here fails EPERM and would lose the ban.
+// The group is an open owner decision (BUG-UNBAN-REWRITES-99-MANUAL-CONF-0600).
+const reasonFileMode = 0o640
+
+// publishReasonFile publishes a reason file through safety.WriteFileDurable with the spec mode.
+func publishReasonFile(path, content string) error {
+	return safety.WriteFileDurable(path, []byte(content), reasonFileMode)
 }
 
 // UnpersistBan removes an IP from all blacklist files.
@@ -345,7 +357,7 @@ func removeIPFromFileLocked(filePath, ip string) (bool, error) {
 	for _, line := range lines {
 		buf.WriteString(line + "\n")
 	}
-	if err := safety.WriteFileDurable(filePath, []byte(buf.String()), 0600); err != nil {
+	if err := publishReasonFile(filePath, buf.String()); err != nil {
 		return false, fmt.Errorf("failed to write %s: %w", filePath, err)
 	}
 
