@@ -3587,6 +3587,9 @@ delete table %s nftban
 
     # --- commit as ONE transaction --------------------------------------------
     if _fw_nft_stdin "$candidate" nftban_nft_write -f - 2>&1; then
+        local _wl_why
+        _wl_why="$(nftban_whitelist_exact_stored)" \
+            || echo "WARNING: whitelist not written exactly after the rollback ($_wl_why); the loaded entries stay, the next 'nftban sync' corrects them" >&2
         echo "Rollback successful from: $snapshot_dir (families: ${_fams[*]})"
         rm -f "$candidate"
         return 0
@@ -5961,6 +5964,10 @@ _restore_from_file() {
         # One atomic transaction: on failure the kernel keeps the pre-restore ruleset.
         echo "ERROR: restore transaction failed to load — the previous ruleset is still active" >&2
         _rc=1
+    else
+        local _wl_why
+        _wl_why="$(nftban_whitelist_exact_stored)" \
+            || echo "WARNING: whitelist not written exactly after the restore ($_wl_why); the loaded entries stay, the next 'nftban sync' corrects them" >&2
     fi
     rm -rf "$_txn_dir"
 

@@ -48,6 +48,10 @@ export NFTBAN_RUN_DIR="$WORK/run" NFTBAN_WRITERS_DIR="$WORK/run"
 # shellcheck source=/dev/null
 source "$(dirname "$FW")/../lib/nft_writers.sh"
 
+# v1.241: a recording nftban-core in the sandbox, never the installed one.
+export NFTBAN_LIB_DIR="$WORK/lib" NFTBAN_CONFIG_DIR="$WORK/etc" CORE_LOG="$WORK/core.log"; mkdir -p "$WORK/lib/bin"; : > "$CORE_LOG"
+printf '#!/bin/bash\necho "$*" >> "$CORE_LOG"; [[ -z "${CORE_FAIL:-}" ]] || { echo "no netlink"; exit 1; }\n' > "$WORK/lib/bin/nftban-core"; chmod +x "$WORK/lib/bin/nftban-core"
+
 # ---- extract the REAL functions (whole bodies, by brace-free top-level markers) ----
 FNS="$WORK/fns.sh"
 : > "$FNS"
@@ -137,6 +141,9 @@ if [[ "$r1_rc" -eq 0 && "$n_check" -eq 1 && "$n_load" -eq 1 && "$n_flush" -eq 0 
 else
     no "R1 restore did not run exactly validate+load without flush" "rc=$r1_rc check=$n_check load=$n_load flush=$n_flush"
 fi
+# v1.241: the stored whitelist is written exactly, once, after the load.
+if [[ "$(cat "$CORE_LOG")" == "ruleset whitelist-exact --stored $WORK/etc" ]]; then ok "R1 exact whitelist write after the restore, once"
+else no "R1 exact whitelist write" "$(cat "$CORE_LOG")"; fi
 chk_file=$(grep -m1 '^nft -c -f ' "$LOG" | sed 's/^nft -c -f //' || true)
 load_file=$(grep -m1 '^nft -f ' "$LOG" | sed 's/^nft -f //' || true)
 if [[ -n "$chk_file" && "$chk_file" == "$load_file" && "$load_file" != "$B" ]]; then
