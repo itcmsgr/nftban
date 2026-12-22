@@ -8,7 +8,7 @@
 # meta:type="core"
 # meta:version="1.241.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
-# meta:description="Atomic file write operations to prevent race conditions and corruption. v1.241 FS-NOFOLLOW-001: refuses a directory another account can change (symlink, foreign owner, group/world-writable, ACL, unsafe ancestor) and an existing target that is not a single-link regular file owned by the caller; never copies the owner of an existing target; publishes with mv -T; leaves the sourcing shell unchanged (no set -e, IFS, umask or traps)."
+# meta:description="Atomic file write operations to prevent race conditions and corruption. v1.241 FS-NOFOLLOW-001: refuses a directory another account can change (symlink, foreign owner, group/world-writable also through an ACL, unsafe ancestor) and an existing target that is not a single-link regular file owned by the caller; never copies the owner of an existing target; publishes with mv -T; leaves the sourcing shell unchanged (no set -e, IFS, umask or traps)."
 # meta:inventory.files=""
 # meta:inventory.binaries="mktemp,mv,stat,ls,chown,chmod,sync,restorecon"
 # meta:inventory.env_vars=""
@@ -24,7 +24,8 @@
 #
 # Contract of both writers (refuse, never repair; the reason goes to stderr, rc 1):
 #   - the directory written into is not a symlink, is owned by root (a non-root caller:
-#     root or itself), is neither group- nor world-writable and has no POSIX ACL;
+#     root or itself), is neither group- nor world-writable (with a POSIX
+#     ACL the group bits are its mask: no named user or group has more);
 #     every ancestor is owned the same way, is not a symlink, and is not
 #     world-writable unless sticky. Under that rule no other account can change any
 #     entry on the path, so the by-name steps below cannot be redirected.
@@ -67,10 +68,6 @@ _nftban_fo_dir_ok() {
     if (( i == n - 1 )); then
       if (( perms & 8#002 )); then _nftban_fo_refuse "$p is world-writable (mode $mode)"; return 1; fi
       if (( perms & 8#020 )); then _nftban_fo_refuse "$p is group-writable (mode $mode)"; return 1; fi
-      # GNU ls marks an ACL with a trailing '+' on the mode string.
-      local lsm
-      lsm="$(LC_ALL=C ls -ld -- "$p" 2>/dev/null)"; lsm="${lsm%% *}"
-      if [[ "$lsm" == *+ ]]; then _nftban_fo_refuse "$p has a POSIX ACL"; return 1; fi
     elif (( (perms & 8#002) && !(perms & 8#1000) )); then
       _nftban_fo_refuse "ancestor $p is world-writable without the sticky bit (mode $mode)"; return 1
     fi

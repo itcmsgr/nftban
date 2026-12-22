@@ -8,7 +8,7 @@
 // meta:version="1.0.0"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-12-22"
-// meta:description="Descriptor-based directory walk and target open used by every internal/safety writer (v1.241 FS-NOFOLLOW-001, owner Phase 0 B). The parent directory is reached one component at a time with O_NOFOLLOW, so no symlink is ever traversed, and the checks are made on the descriptors that the write then uses (no check-then-use by path). Rules: every ancestor is owned by root (or, for a non-root writer, by root or the writer itself) and is not world-writable unless sticky; the directory written into is owned by root (or by the non-root writer), is neither group- nor world-writable, carries no POSIX access ACL, and is not a symlink. A target is opened relative to that descriptor with O_NOFOLLOW|O_NONBLOCK and refused unless it is a regular file with one link, owned by the writer (or root), and not world-writable; O_TRUNC is applied only after those checks. Anything else is REFUSED with a specific reason; nothing is repaired."
+// meta:description="Descriptor-based directory walk and target open used by every internal/safety writer (v1.241 FS-NOFOLLOW-001, owner Phase 0 B). The parent directory is reached one component at a time with O_NOFOLLOW, so no symlink is ever traversed, and the checks are made on the descriptors that the write then uses (no check-then-use by path). Rules: every ancestor is owned by root (or, for a non-root writer, by root or the writer itself) and is not world-writable unless sticky; the directory written into is owned by root (or by the non-root writer), is neither group- nor world-writable (with a POSIX ACL the group bits are the mask, the most any named entry can have), and is not a symlink. A target is opened relative to that descriptor with O_NOFOLLOW|O_NONBLOCK and refused unless it is a regular file with one link, owned by the writer (or root), and not world-writable; O_TRUNC is applied only after those checks. Anything else is REFUSED with a specific reason; nothing is repaired."
 // meta:depends="golang.org/x/sys/unix"
 // meta:inventory.files=""
 // meta:inventory.binaries=""
@@ -74,7 +74,7 @@ func walkDir(dir string, leafRule bool) (*os.File, error) {
 		comps = strings.Split(strings.TrimPrefix(abs, "/"), "/")
 	}
 	// Ancestors are opened O_PATH (search permission is enough, as for path lookup);
-	// the leaf is opened O_RDONLY so it can be fsync'd and its ACL read.
+	// the leaf is opened O_RDONLY so it can be fsync'd.
 	dirFlags := func(leaf bool) int {
 		if leaf && leafRule {
 			return unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
@@ -114,13 +114,12 @@ func walkDir(dir string, leafRule bool) (*os.File, error) {
 				unix.Close(fd)
 				return nil, fmt.Errorf("%w: %s is world-writable (mode %04o)", ErrInsecureDirectory, cur, mode)
 			}
+			// With a POSIX ACL these bits are the mask: no named user or group has more, so an
+			// ACL that lets another account write is refused here, and a read-only one (the
+			// auditor access that health fix sets on /etc/nftban) is not.
 			if mode&0o020 != 0 {
 				unix.Close(fd)
 				return nil, fmt.Errorf("%w: %s is group-writable (mode %04o)", ErrInsecureDirectory, cur, mode)
-			}
-			if n, aerr := unix.Fgetxattr(fd, "system.posix_acl_access", nil); aerr == nil && n > 0 {
-				unix.Close(fd)
-				return nil, fmt.Errorf("%w: %s has a POSIX ACL", ErrInsecureDirectory, cur)
 			}
 			return os.NewFile(uintptr(fd), abs), nil
 		}

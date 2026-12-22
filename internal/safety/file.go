@@ -37,8 +37,8 @@ var ErrSymlinkDetected = errors.New("symlink detected in path (TOCTOU protection
 var ErrPathTraversal = errors.New("path traversal detected")
 
 // ErrInsecureDirectory is returned when a directory on the write path is not safe for
-// the writer: a symlink, owned by another account, group- or world-writable, or
-// carrying a POSIX ACL (v1.241 FS-NOFOLLOW-001). The wrapped message names the reason.
+// the writer: a symlink, owned by another account, or group- or world-writable,
+// also through a POSIX ACL (v1.241 FS-NOFOLLOW-001). The wrapped message names the reason.
 var ErrInsecureDirectory = errors.New("target directory is not safe for this writer")
 
 // SafeFileFlags returns the flags SafeCreate uses (O_NOFOLLOW refuses a symlink at the
@@ -111,8 +111,8 @@ func checkTraversal(path string) error {
 // ValidateDirectory checks that dir is safe to write into (v1.241 FS-NOFOLLOW-001):
 // reached without traversing a symlink; every ancestor owned by root (or, for a
 // non-root process, by root or the process itself) and not world-writable unless
-// sticky; dir itself owned the same way, neither group- nor world-writable, and
-// without a POSIX ACL. The error wraps ErrInsecureDirectory and names the reason.
+// sticky; dir itself owned the same way and neither group- nor world-writable (with a
+// POSIX ACL the group bits are its mask). The error wraps ErrInsecureDirectory and names the reason.
 func ValidateDirectory(dir string) error {
 	d, err := openTrustedDir(dir)
 	if err != nil {
