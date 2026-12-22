@@ -42,6 +42,9 @@ set -Eeuo pipefail
 # Prevent double-loading
 [[ -n "${_NFTBAN_HOSTADDR_LOADED:-}" ]] && return 0
 readonly _NFTBAN_HOSTADDR_LOADED=1
+# nftban_exec_stdio_only (the ip children must not inherit the nft lock descriptors)
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh"
 
 # =============================================================================
 # CLASSIFICATION (pure; address string in, scope word out)
@@ -103,7 +106,7 @@ _nftban_hostaddr_scan() {
     while IFS= read -r _l; do
         _n="${_l#*: }"; _n="${_n%%:*}"; _n="${_n%%@*}"
         [[ -n "$_n" ]] && up_ifaces+="$_n "
-    done < <(ip -o link show up 2>/dev/null)
+    done < <(nftban_exec_stdio_only ip -o link show up 2>/dev/null)
 
     while IFS= read -r _l; do
         [[ -z "$_l" ]] && continue
@@ -137,7 +140,7 @@ _nftban_hostaddr_scan() {
         [[ "$up_ifaces" == *" $iface "* ]] && up=yes
         printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
             "$address" "$family" "$scope" "$iface" "$state" "interface" "$up"
-    done < <(ip -o addr show 2>/dev/null)
+    done < <(nftban_exec_stdio_only ip -o addr show 2>/dev/null)
 }
 
 # =============================================================================
