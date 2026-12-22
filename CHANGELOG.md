@@ -96,6 +96,7 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 ### Fixed
 
 - A rebuild or recovery started by a systemd unit works with SELinux Enforcing on EL9 and EL10 (#1733).
+- **The automatic recovery also starts when the firewall rules do not load at boot.** The unit that watches the recovery marker started after the marker was written, so the host stayed on the emergency rules until someone ran a rebuild. As of v1.241 it starts before the boot load.
 - On systemd 257 (EL10, Debian 13), units that change to the `nftban` account can do so (#1775).
 - A failed nft read is shown as UNKNOWN, never as zero or "none" (#1734).
 - PortScan: a BLOCKED entry expires with its ban, and an unban resumes detection (#1737).
