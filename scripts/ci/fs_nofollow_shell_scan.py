@@ -275,6 +275,8 @@ def defs_for(p,func,name,line):
     if top: return [top[0][2]]
     if d: return list(dict.fromkeys(x[2] for x in d))[:4]
     return None
+HELPER_IMPL="cli/lib/nftban/core/nftban_file_ops.sh"
+SAFE_WRITER_FNS=("nftban_atomic_write","nftban_atomic_append")
 CALLS={}
 def callsites(func):
     if func in CALLS: return CALLS[func]
@@ -431,6 +433,13 @@ def value(name,ctx,stack,depth):
         if name.isdigit(): idx,dflt=int(name),None
         else: idx,dflt=FPOS[func][name]
         if not func: return [("$"+name,{"script argument $%s"%name},[])]
+        # The named safe writers' own positional arguments are not re-resolved per caller:
+        # each caller's call is its own row, classified as the helper kind, and following the
+        # argument into the body reported the helper's internal mv -T as an unresolved write
+        # into the caller's directory. Only the functions listed in SAFE_WRITER_FNS (each
+        # with its own refusal tests in file_ops_nofollow_v1241_test.sh) stop here; any other
+        # function, in that file or elsewhere, is resolved from its call sites as before.
+        if p==HELPER_IMPL and func in SAFE_WRITER_FNS: return [("$"+name,{"safe-writer argument $%s (classified at the caller's %s call)"%(name,func)},[])]
         calls=callsites(func)
         if not calls:
             if dflt: return [(a,r|{"default only (no call site)"},v) for a,r,v in expand(dflt,ctx,st,depth+1)]
