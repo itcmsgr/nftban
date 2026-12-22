@@ -18,6 +18,10 @@
 # meta:inventory.network=""
 # meta:inventory.privileges="none"
 # =============================================================================
+# v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
+# lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/nft_writers.sh" || true
 
 set -Eeuo pipefail
 
@@ -124,7 +128,7 @@ nftban_redact_stream() {
         _nftban_redact_fail "pattern registry not loaded"; return 3
     fi
     local tmp rc=0
-    tmp=$(mktemp "${TMPDIR:-/tmp}/nftban-redact.XXXXXX" 2>/dev/null) \
+    tmp=$(nftban_mktemp nftban-redact 2>/dev/null) \
         || { _nftban_redact_fail "cannot create a private temp file"; return 3; }
     LC_ALL=C sed -E "${_NFTBAN_REDACT_SED_ARGS[@]}" > "$tmp" 2>/dev/null || rc=$?
     if [[ $rc -ne 0 ]]; then

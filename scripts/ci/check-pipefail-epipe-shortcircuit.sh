@@ -967,4 +967,145 @@ fi
 [[ $corpus_fail -eq 0 ]] && echo "  [OK] executed-test corpus matches the recorded inventory (no new timing-dependent assertions)"
 printf 'PIPEFAIL_EPIPE_TEST_CORPUS_DEVIATIONS = %d\n' "$corpus_fail"
 
-exit $(( (fail + corpus_fail) > 0 ? 1 : 0 ))
+# =============================================================================
+# ARM 4 — unit-context /tmp class (nftband_t), v1.241
+# =============================================================================
+#
+# BUG-UNIT-RUN-CLI-IN-NFTBAND-T-TMP-AND-CAPS-CLASS (measured on EL9 Enforcing, 2026-12-22):
+# a systemd unit that execs /usr/sbin/nftban (nftband_exec_t) runs the CLI in nftband_t,
+# which has NO create permission on tmp_t. install/selinux/nftban.te moved the temporaries out
+# of /tmp on purpose. Two shapes still needed /tmp and failed ONLY from a unit; a root shell
+# (unconfined_t) never shows it, so neither a lab run as root nor a hermetic test sees it:
+#   - `mktemp` with no directory: denied { create } comm="mktemp" tcontext=tmp_t
+#     (report-daily's stats export became invalid JSON);
+#   - a here-string fed a large value: bash spills a here-string or heredoc that exceeds the
+#     pipe buffer (64 KiB) to /tmp/sh-thd.*: denied { create } comm="bash" tcontext=tmp_t
+#     (rebuild-recovery read its own generation marker as "unreadable").
+# POPULATION: the product plane above (packaging + ExecStart closure). /usr/sbin/nftban
+# dispatches to the whole CLI library, so every shipped CLI file is reachable from the units
+# that exec it.
+# RULES (zero allowlist, no exemption marker):
+#   UNIT_TMP_BARE_MKTEMP       mktemp with no -p/--tmpdir and no template carrying a
+#                              directory, or one aimed at /tmp or ${TMPDIR:-/tmp}.
+#   UNIT_TMP_LARGE_HERESTRING  `<<<` (or a heredoc body) expanding a variable that this file
+#                              filled from a size-unbounded producer (nft listings,
+#                              journalctl, log/archive reads, ss/conntrack), or a `<<<` of
+#                              such a command substitution directly.
+#   UNIT_TMP_RUN_DIR           mktemp aimed at ${NFTBAN_RUN_DIR:-/run/nftban} directly. The
+#                              nftban service account owns that directory, so a root
+#                              temporary there is the CWE-59 class; nftban_mktemp picks
+#                              /run/nftban-writers for root and /run/nftban only for its owner.
+#                              REPORT mode until #1758 (A1, firewall integrity) lands its own
+#                              conversion of cmd_flush.sh, nftban_geoban.sh and nftban_trust.sh
+#                              (fragments the daemon's apply_ruleset loads; #1758 also extends
+#                              the daemon's allowed directories); then blocking (last commit).
+# Fix shapes: a pipe or process substitution (`< <(printf '%s\n' "$v" 2>/dev/null)`), or no
+# temporary at all; a temporary that is really needed goes into the destination directory.
+
+# The producer test runs on the assignment's text. `nft` must be the word, not `nftban`.
+_ut_big_producer() {
+    local s="$1"
+    [[ "$s" =~ (wc[[:space:]]+-l|--version|nft_count|_count_) ]] && return 1
+    [[ "$s" =~ (^|[^A-Za-z0-9_])(nft|journalctl|zgrep|zcat|conntrack)([^A-Za-z0-9_]|$) ]] && return 0
+    [[ "$s" =~ (NFTBAN_NFT_BIN|\$\{?_nft[\}\"[:space:]]|nftban_nft_(list|json|ruleset|table|set)) ]] && return 0
+    [[ "$s" =~ (^|[^A-Za-z0-9_])ss[[:space:]]+-[A-Za-z]*[tuanp] ]] && return 0
+    [[ "$s" =~ (^|[^A-Za-z0-9_])(cat|tail|grep)[[:space:]][^\)\|]*(\.log|_LOG|LOGFILE|log_file|bans\.log) ]] && return 0
+    return 1
+}
+
+# detect_unit_tmp — "<line>\t<rule>\t<detail>" per finding in $1. Pure bash: no pipeline of
+# its own (this file bans the short-circuit shape it would otherwise carry).
+detect_unit_tmp() {
+    local f="$1" i line stripped name rest delim j body
+    local -a L=()
+    local -A BIG=()
+    mapfile -t L < "$f" 2>/dev/null || return 0
+    for ((i = 0; i < ${#L[@]}; i++)); do
+        line="${L[$i]}"
+        stripped="${line#"${line%%[![:space:]]*}"}"
+        case "$stripped" in \#*) continue ;; esac
+        # (a) variables filled from a size-unbounded producer, first line of the substitution
+        if [[ "$line" =~ (^|[^A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)=\"?\$\((.*)$ ]]; then
+            name="${BASH_REMATCH[2]}"; rest="${BASH_REMATCH[3]}"
+            if _ut_big_producer "$rest"; then BIG["$name"]=$((i + 1)); fi
+        fi
+        # (b) bare mktemp
+        # Command position only (after `$(`, `=`, `;`, `|`, `&` or at the start), so a message
+        # such as "mktemp failed" or "(mktemp failed)" is not a site. A template that carries a directory
+        # (`"${dest}.XXXXXX"`, `"$(dir)/x.XXXXXX"`, `/var/lib/...`) is directed: it lands
+        # next to its destination. /tmp, ${TMPDIR:-/tmp}, -t and no template are not.
+        if [[ "$line" =~ (^|\$\(|[\;\|\&=])[[:space:]]*mktemp([^A-Za-z0-9_.-].*)?$ ]]; then
+            rest="${BASH_REMATCH[2]}"
+            # `mktemp() { ...; }` defines a function (a test or no-file stub); it creates nothing.
+            [[ "$rest" =~ ^[[:space:]]*\(\) ]] && continue
+            # `$(mktemp)`: the substitution closes right after the command — no template.
+            [[ "$rest" == ")"* ]] && rest=""
+            rest="${rest%%[;|&]*}"
+            # Redirections are not a directory: `$(mktemp 2>/dev/null || ...)` is bare (v1.241,
+            # lib/nft_ipc.sh was missed because of the `/` in `2>/dev/null`).
+            while [[ "$rest" =~ ^(.*)[0-9]*[\<\>]+\&?[[:space:]]*[^[:space:]\)]+(.*)$ ]]; do
+                rest="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
+            done
+            # The substitution's closing parenthesis ends the arguments.
+            rest="${rest%%)*}"
+            if [[ "$rest" =~ (NFTBAN_RUN_DIR([^A-Za-z0-9_]|$)|/run/nftban([^A-Za-z0-9_-]|$)) ]]; then
+                printf '%d\tUNIT_TMP_RUN_DIR\t%s\n' "$((i + 1))" "scratch in the service account's /run/nftban (root: CWE-59); use nftban_mktemp"
+            elif [[ "$rest" =~ (/tmp([/\"\'[:space:]]|$)|\$\{?TMPDIR) ]]; then
+                printf '%d\tUNIT_TMP_BARE_MKTEMP\t%s\n' "$((i + 1))" "directory is /tmp or \$TMPDIR"
+            elif [[ "$rest" =~ (^|[[:space:]])(-p|--tmpdir)([[:space:]=]|$) || "$rest" =~ [\$/] ]]; then
+                :
+            else
+                printf '%d\tUNIT_TMP_BARE_MKTEMP\t%s\n' "$((i + 1))" "no directory (defaults to /tmp)"
+            fi
+        fi
+        # (c) here-string of a large variable or of a large command substitution
+        if [[ "$line" == *"<<<"* ]]; then
+            rest="${line#*<<<}"
+            rest="${rest#"${rest%%[![:space:]]*}"}"; rest="${rest#\"}"
+            if [[ "$rest" =~ ^\$\{?([A-Za-z_][A-Za-z0-9_]*) ]] && [[ -n "${BIG[${BASH_REMATCH[1]}]:-}" ]]; then
+                printf '%d\tUNIT_TMP_LARGE_HERESTRING\t$%s (filled at line %s)\n' "$((i + 1))" "${BASH_REMATCH[1]}" "${BIG[${BASH_REMATCH[1]}]}"
+            elif [[ "$rest" == '$('* ]] && _ut_big_producer "$rest"; then
+                printf '%d\tUNIT_TMP_LARGE_HERESTRING\t%s\n' "$((i + 1))" "command substitution of a large producer"
+            fi
+        # (d) unquoted heredoc whose body expands a large variable
+        elif [[ "$line" =~ \<\<-?[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)([[:space:]]|$) ]]; then
+            delim="${BASH_REMATCH[1]}"
+            for ((j = i + 1; j < ${#L[@]}; j++)); do
+                body="${L[$j]}"; body="${body#"${body%%[![:space:]]*}"}"
+                [[ "$body" == "$delim" ]] && break
+                for name in "${!BIG[@]}"; do
+                    if [[ "$body" =~ \$\{?${name}([^A-Za-z0-9_]|$) ]]; then
+                        printf '%d\tUNIT_TMP_LARGE_HERESTRING\theredoc body expands $%s (filled at line %s)\n' "$((i + 1))" "$name" "${BIG[$name]}"
+                        j=${#L[@]}; break
+                    fi
+                done
+            done
+        fi
+    done
+    return 0
+}
+
+echo "== unit-context /tmp class (nftband_t) =="
+unit_tmp=0
+unit_run_dir=0
+while IFS= read -r f; do
+    [[ -f "$f" ]] || continue
+    while IFS=$'\t' read -r _ln _rule _detail; do
+        [[ -n "$_ln" ]] || continue
+        if [[ "$_rule" == UNIT_TMP_RUN_DIR ]]; then
+            printf 'REPORT [%s] %s:%s — %s\n' "$_rule" "$f" "$_ln" "$_detail"
+            unit_run_dir=$((unit_run_dir + 1))
+            continue
+        fi
+        printf 'FAIL [%s] %s:%s — %s\n' "$_rule" "$f" "$_ln" "$_detail"
+        unit_tmp=$((unit_tmp + 1))
+    done < <(detect_unit_tmp "$f")
+done < <(product_population)
+[[ $unit_tmp -eq 0 ]] && echo "  [OK] no /tmp-dependent shape in the product plane"
+printf 'UNIT_TMP_CLASS_SITES = %d\n' "$unit_tmp"
+# REPORT mode (see UNIT_TMP_RUN_DIR above): counted, not yet part of the exit status.
+printf 'UNIT_TMP_RUN_DIR_SITES = %d\n' "$unit_run_dir"
+# BLOCKING (v1.241): every site in the product plane was converted in the same series; a new
+# one fails the gate. No allowlist and no exemption marker: the fix is the shape, not a waiver.
+
+exit $(( (fail + corpus_fail + unit_tmp) > 0 ? 1 : 0 ))

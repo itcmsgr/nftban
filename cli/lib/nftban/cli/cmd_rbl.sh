@@ -1040,7 +1040,7 @@ nftban_cmd_rbl_list() {
     done
 
     local errf mode mode_note="" eff invalid
-    errf=$(mktemp 2>/dev/null) || { echo "ERROR: cannot create a temporary file" >&2; return 1; }
+    errf=$(nftban_mktemp nftban-rbl-err 2>/dev/null) || { echo "ERROR: cannot create a temporary file" >&2; return 1; }
     # Mode: the same source selection the check uses (REGISTRY, or LEGACY with its reason).
     mode=$(nftban_rbl_projection_source 2>"$errf") || true
     if [[ "$mode" == "LEGACY" ]]; then

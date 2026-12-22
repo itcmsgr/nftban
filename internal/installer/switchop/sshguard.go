@@ -52,16 +52,12 @@ func InjectEmergencySSH(exec executor.Executor, sshPort int, log *logging.Logger
     }
 }`, emergencyTable, sshPort)
 
-	// Write rules to temp file and load with nft -f
-	tmpPath := "/tmp/.nftban-emergency-ssh.nft"
-	if err := exec.WriteFileAtomic(tmpPath, []byte(nftRules+"\n"), 0600); err != nil {
-		return fmt.Errorf("write emergency SSH rules: %w", err)
-	}
-	defer func() { _ = exec.Remove(tmpPath) }()
-
-	res := exec.Run("nft", "-f", tmpPath)
-	if res.ExitCode != 0 {
-		return fmt.Errorf("inject emergency SSH table: %s", strings.TrimSpace(res.Stderr))
+	// v1.241 (D21, same class as #1758): the rules go to nft on stdin from memory. They
+	// were written to the fixed name /tmp/.nftban-emergency-ssh.nft and loaded by name as
+	// root; in world-writable /tmp any local user could pre-create that name (a directory
+	// made the write fail, so the safety net could not be installed).
+	if err := exec.NftLoad(nftRules + "\n"); err != nil {
+		return fmt.Errorf("inject emergency SSH table: %w", err)
 	}
 
 	log.Info("injected emergency SSH table (port %d, priority -1)", sshPort)

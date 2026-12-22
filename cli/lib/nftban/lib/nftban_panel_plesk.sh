@@ -9,6 +9,10 @@
 # meta:inventory.systemd_units=""
 # meta:inventory.network=""
 # meta:inventory.privileges="root"
+# v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
+# lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/nft_writers.sh" || true
 
 set -Eeuo pipefail
 
@@ -256,7 +260,7 @@ EOF
 
     # Update state file - preserve other panels
     local temp_file
-    temp_file=$(mktemp)
+    temp_file=$(nftban_mktemp)
     {
         echo "# NFTBan Panel State Configuration"
         echo "# Format: panelname=enabled|disabled"
@@ -339,7 +343,7 @@ nftban_panel_plesk_disable() {
 
     # Update state file - preserve other panels
     local temp_file
-    temp_file=$(mktemp)
+    temp_file=$(nftban_mktemp)
     {
         echo "# NFTBan Panel State Configuration"
         echo "# Format: panelname=enabled|disabled"

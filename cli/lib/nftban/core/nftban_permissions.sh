@@ -117,6 +117,9 @@ perms_run() {
         "$@" || {
             perms_err "Command failed: $*"
             perms_log_audit "FAILED: $*"
+            # v1.241 (BUG-PERMS-ENFORCE-SWALLOWS-MIDSTEP-FAILURES): counted here, because the legacy
+            # sweeps call perms_run as plain statements and only their last status reached the caller.
+            _PERMS_RUN_FAILS=$(( ${_PERMS_RUN_FAILS:-0} + 1 ))
             return 1
         }
 
@@ -490,6 +493,10 @@ perms_enforce_from_fhs_spec() {
     # Enforce permissions using the canonical FHS spec
     # This is the CORRECT way - using the single source of truth!
 
+    # v1.241 (owner D24): --no-usr skips the package directories under /usr (health fix).
+    local no_usr=0
+    [[ "${1:-}" == "--no-usr" ]] && no_usr=1
+
     perms_say "Enforcing permissions from FHS specification..."
 
     # Ensure FHS spec is loaded
@@ -502,6 +509,7 @@ perms_enforce_from_fhs_spec() {
 
     # Iterate through ALL paths defined in FHS spec
     for path in "${!NFTBAN_FHS_DIRECTORIES[@]}"; do
+        [[ $no_usr -eq 1 && "$path" == /usr/* ]] && continue
         local spec="${NFTBAN_FHS_DIRECTORIES[$path]}"
 
         # Parse spec: mode|owner|group|description
@@ -589,8 +597,12 @@ perms_enforce_from_fhs_spec() {
 
 nftban_permissions_enforce_all() {
     # Enforce all permission rules using FHS spec (SINGLE SOURCE OF TRUTH)
-    # Args: none
+    # Args: [--no-usr]  (v1.241 owner D24, used by health fix: leave the nftban-core
+    #        package files under /usr alone; `nftban permissions enforce` passes nothing)
     # Returns: 0 on success, 1 on error
+
+    local no_usr=""
+    [[ "${1:-}" == "--no-usr" ]] && no_usr="--no-usr"
 
     perms_say "Starting permission enforcement (dry-run: ${PERMS_DRYRUN:-0})"
     perms_say ""
@@ -598,7 +610,7 @@ nftban_permissions_enforce_all() {
     local errors=0
 
     # Step 1: Directory permissions from FHS spec
-    if ! perms_enforce_from_fhs_spec; then
+    if ! perms_enforce_from_fhs_spec ${no_usr:+"$no_usr"}; then
         errors=$((errors + 1))
     fi
 
@@ -612,12 +624,25 @@ nftban_permissions_enforce_all() {
     else
         # Fallback to legacy functions if FHS file rules not available
         perms_say "  Using legacy file permission functions"
-        perms_enforce_etc_files || errors=$((errors + 1))
-        perms_enforce_lib_files || errors=$((errors + 1))
-        perms_enforce_sbin || errors=$((errors + 1))
-        perms_enforce_var_files || errors=$((errors + 1))
-        perms_enforce_log_files || errors=$((errors + 1))
-        perms_enforce_cache_files || errors=$((errors + 1))
+        # v1.241 (BUG-PERMS-ENFORCE-SWALLOWS-MIDSTEP-FAILURES): every failed perms_run in a sweep
+        # counts, not only the sweep's last statement (EL9, measured: conf.d/banner.conf 0666+i ->
+        # "Command failed: find", mode kept, enforce exit 0). What the sweeps repair is unchanged.
+        local _sweep _f0 _rc _n
+        for _sweep in perms_enforce_etc_files perms_enforce_lib_files perms_enforce_sbin \
+            perms_enforce_var_files perms_enforce_log_files perms_enforce_cache_files; do
+            # --no-usr (D24, health fix): leave the package files under /usr alone.
+            if [[ -n "$no_usr" && ( "$_sweep" == perms_enforce_lib_files || "$_sweep" == perms_enforce_sbin ) ]]; then
+                continue
+            fi
+            _f0=${_PERMS_RUN_FAILS:-0} _rc=0
+            "$_sweep" || _rc=$?
+            _n=$(( ${_PERMS_RUN_FAILS:-0} - _f0 ))
+            if [[ $_n -eq 0 && $_rc -ne 0 ]]; then _n=1; fi
+            if [[ $_n -gt 0 ]]; then
+                perms_err "$_sweep: $_n command(s) failed"
+                errors=$((errors + _n))
+            fi
+        done
     fi
 
     # Step 3: suricata identity (both branches above; v1.241)

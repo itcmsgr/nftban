@@ -756,8 +756,8 @@ EOF
             # v1.19.0: Use .netrc file to avoid credential exposure in process args (R23)
             local netrc_file=""
             if [[ -n "${CONNECTOR_ES_USER:-}" ]]; then
-                netrc_file=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/nftban-es-netrc.XXXXXX")
-                chmod 600 "$netrc_file"
+                # 0600 from mktemp; no chmod afterwards (fsetid in the setgid boundary dir).
+                netrc_file=$(nftban_mktemp nftban-es-netrc)
                 # Extract hostname from URL for netrc format
                 local es_host
                 es_host=$(echo "$url" | sed -E 's|https?://([^/:]+).*|\1|')

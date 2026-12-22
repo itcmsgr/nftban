@@ -80,7 +80,8 @@ mkdir -p "$W/pro"; printf '%s\n' "$SENT" > "$W/pro.token"; echo "srv-test" > "$W
 pro_fns="$(fn "$PRO" nftban_pro_get_server_id; fn "$PRO" nftban_pro_check_license)"
 clean; PATH="$W/bin:$PATH" NFTBAN_PRO_TOKEN_FILE="$W/pro.token" NFTBAN_PRO_SERVER_ID_FILE="$W/server_id" \
   NFTBAN_PRO_DATA_DIR="$W/pro" NFTBAN_PRO_LICENSE_FILE="$W/pro/license.json" NFTBAN_PRO_TIMEOUT=1 \
-  NFTBAN_PRO_STATUS_URL="https://pro.example.invalid/status" bash -c 'eval "$1"; nftban_pro_check_license' _ "$pro_fns" >/dev/null 2>&1 || true
+  NFTBAN_PRO_STATUS_URL="https://pro.example.invalid/status" bash -c 'source "$2"; eval "$1"; nftban_pro_check_license' _ "$pro_fns" "$LIB/lib/nft_writers.sh" >/dev/null 2>&1 || true
+# (v1.241: the extracted functions get nftban_mktemp from lib/nft_writers.sh, as nftban_pro.sh does.)
 if [[ -s "$W/argv" ]] && ! grep -q "$SENT" "$W/argv" && grep -qx "Authorization: Bearer $SENT" "$W/hdr"; then
     ok "pro licence: token only in the header file, not argv"; else no "pro licence: token in argv or not sent"; fi
 

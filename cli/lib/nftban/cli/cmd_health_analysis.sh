@@ -207,7 +207,7 @@ _nftban_health_conflicts_scan() {
             printf "│  ✗ %-56s│\n" "$tspec"
             ghost_found=true
             ((ghost_count++)) || true
-        done <<< "$live_tables"
+        done < <(printf '%s\n' "$live_tables" 2>/dev/null)
         if [[ "$tables_readable" != "true" ]] && nftban_has_non_whitespace "$live_tables"; then
             printf "│  %-58s│\n" "? A table could not be classified — verdict UNKNOWN"
         elif [[ "$tables_readable" != "true" ]]; then

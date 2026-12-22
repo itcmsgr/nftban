@@ -129,7 +129,7 @@ _list_add_ban_set() {
               elif (.elem.val? | type) == "string" then {v: .elem.val, t: (.elem.timeout // ""), e: (.elem.expires // "")}
               else empty end
             | [.v, (.t | tostring), (.e | tostring), (if (.e | type) == "number" then ($now + .e | todate) else "" end)]
-            | @tsv' <<< "$js" 2>/dev/null); then
+            | @tsv' < <(printf '%s\n' "$js" 2>/dev/null) 2>/dev/null); then
         while IFS=$'\t' read -r ip tmo exp iso; do
             [[ -n "$ip" ]] || continue
             all_ips["$ip"]="blacklist:$ver"

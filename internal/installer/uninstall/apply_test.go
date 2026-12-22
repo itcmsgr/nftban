@@ -52,7 +52,7 @@ func seedAuthoritativeHost(m *executor.MockExecutor) {
 }
 
 // hookEmergencySSHInject registers a mock callback that mirrors what
-// `nft -f <rules>` does on a real host during switchop.InjectEmergencySSH:
+// `nft -f -` (the rules on stdin) does on a real host during switchop.InjectEmergencySSH:
 // it creates the inet nftban_install_emergency table in the kernel.
 // Without this hook, Run("nft", "-f", ...) returns exit 0 but the mock's
 // NftTables map is never touched, so step-9 validation correctly reports
@@ -64,7 +64,7 @@ func seedAuthoritativeHost(m *executor.MockExecutor) {
 func hookEmergencySSHInject(m *executor.MockExecutor) {
 	m.OnCommand(func() {
 		m.NftTables["inet:nftban_install_emergency"] = true
-	}, "nft", "-f", "/tmp/.nftban-emergency-ssh.nft")
+	}, "nft", "-f", "-")
 }
 
 // TestApply_HappyPath_KernelAndServiceReleased is the end-to-end
@@ -126,7 +126,7 @@ func TestApply_EmergencyInjectFail_NoMutation(t *testing.T) {
 	m := executor.NewMockExecutor()
 	seedAuthoritativeHost(m)
 	// Force InjectEmergencySSH's `nft -f` load to fail.
-	m.RunResults["nft:-f:/tmp/.nftban-emergency-ssh.nft"] = executor.Result{
+	m.RunResults["nft:-f:-"] = executor.Result{
 		ExitCode: 1,
 		Stderr:   "simulated emergency SSH inject failure",
 	}

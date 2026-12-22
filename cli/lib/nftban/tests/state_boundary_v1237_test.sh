@@ -71,7 +71,8 @@ grep -qF 'setup/fhs-state-policy.sh' <<<"$fn" && grep -qF 'nftban_fhs_enforce_ex
 # v1.240 (PERF-AUTOHEAL-...-EVERY-PASS): autoheal no longer repeats that sweep; it runs
 # `nftban permissions enforce` (perms_enforce_var_files above: state/ pruned, the policy called).
 grep -qF -- 'find "${NFTBAN_DATA_DIR}"' "$HEAL" && no "autoheal sweeps /var/lib/nftban itself (second authority)" || ok "autoheal has no /var/lib/nftban sweep of its own"
-grep -qE '^"\$NFTBAN_CMD" permissions enforce' "$HEAL" && ok "autoheal delegates to permissions enforce (state/ pruned, policy called)" || no "autoheal does not call permissions enforce"
+# v1.241: the call's output is captured so a failure is reported (BUG-AUTOHEAL-PERMISSIONS-ENFORCE-SILENT-FAIL-REPORTS-OK).
+grep -qE '^(_ah_perm_out="\$\()?"\$NFTBAN_CMD" permissions enforce' "$HEAL" && ok "autoheal delegates to permissions enforce (state/ pruned, policy called)" || no "autoheal does not call permissions enforce"
 
 # every enforced exact spec entry appears in the policy with the same triple, nothing else does
 spec_rows=$(awk '

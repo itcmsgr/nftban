@@ -353,7 +353,7 @@ nftban_report_cmd_email() {
 
     # Generate reports
     local temp_dir
-    temp_dir=$(mktemp -d)
+    temp_dir=$(nftban_mktemp_dir)
     local report_json="${temp_dir}/report.json"
     local report_csv="${temp_dir}/report.csv"
     # shellcheck disable=SC2034  # Reserved for HTML reports
@@ -893,7 +893,7 @@ nftban_report_schedule_remove() {
 
         # Create temp file without the matching entries
         local temp_file
-        temp_file=$(mktemp)
+        temp_file=$(nftban_mktemp)
         # Ensure cleanup on exit/error
         trap 'rm -f "$temp_file" 2>/dev/null' EXIT
 
