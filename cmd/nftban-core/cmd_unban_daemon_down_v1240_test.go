@@ -32,7 +32,7 @@ func (f *fakeUnbanIPC) CheckCoverage(string) (*ipc.Response, error) {
 	return f.checkResp, f.checkErr
 }
 func (f *fakeUnbanIPC) UnpersistBan(string) (*ipc.Response, error) {
-	return &ipc.Response{Success: true}, nil
+	return &ipc.Response{Success: true, Data: map[string]any{"files_modified": float64(1)}}, nil
 }
 func (f *fakeUnbanIPC) Unban(string) (*ipc.Response, error) {
 	f.unbanCalls++

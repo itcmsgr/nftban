@@ -98,8 +98,9 @@ func TestUnban_NamesWhatStillCovers(t *testing.T) {
 				t.Fatal(err)
 			}
 			out := unbanStdout(t, func() {
-				if err := cmdUnban(c.ip, cfg); err != nil {
-					t.Errorf("unexpected error: %v", err)
+				// Still banned after the removal is a failure; every other case here is not.
+				if err := cmdUnban(c.ip, cfg); (err != nil) != (c.name == "banned again at once") {
+					t.Errorf("unexpected result: %v", err)
 				}
 			})
 			if f.unbanCalls != c.unbans {
