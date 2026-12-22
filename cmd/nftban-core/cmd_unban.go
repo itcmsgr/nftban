@@ -25,6 +25,8 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -158,7 +160,7 @@ func (c unbanCoverage) print(ip string) {
 	}
 	if len(c.fileRanges) == 0 && !c.inFeeds {
 		for _, r := range c.kernel {
-			fmt.Printf("   - kernel range %s; it is not in the blacklist or feed files (country bans are one possible source)\n", r)
+			fmt.Printf("   - kernel range %s; no matching entry in the blacklist and feed files that this user can read (country bans are one possible source)\n", r)
 		}
 	}
 	for _, r := range c.campaign {
@@ -174,6 +176,34 @@ func (c unbanCoverage) print(ip string) {
 var unbanInFeeds = func(ip string, isIPv4 bool, cfg *nftbanconf.Config) bool {
 	single, inRange, _ := checkIPInFeeds(ip, isIPv4, cfg.DataDir+"/feeds")
 	return single || inRange
+}
+
+// unreadableBlacklistFile returns the first blacklist file this user cannot open, or "". The loader
+// only warns about such a file, so "no entry found" is not known then.
+func unreadableBlacklistFile(configDir string) string {
+	files, _ := filepath.Glob(filepath.Join(configDir, "blacklist.d", "*.conf"))
+	for _, name := range files {
+		f, err := os.Open(filepath.Clean(name))
+		if err != nil {
+			return name
+		}
+		_ = f.Close()
+	}
+	return ""
+}
+
+// unpersistStored asks nftband to remove the stored entry for ip and returns how many files changed.
+func unpersistStored(c unbanIPC, ip string) (int, error) {
+	resp, err := c.UnpersistBan(ip)
+	if err != nil {
+		return 0, unbanIPCError("failed to unpersist ban via IPC", ip, err)
+	}
+	if !resp.Success {
+		return 0, fmt.Errorf("failed to unpersist ban: %s", resp.Error)
+	}
+	data, _ := resp.Data.(map[string]any)
+	n, _ := data["files_modified"].(float64)
+	return int(n), nil
 }
 
 func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
@@ -218,6 +248,7 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 	cover := unbanCoverage{stored: stored}
 	isBannedInFile, fileRanges := blacklist.BansFor(normalizedIP, stored)
 	cover.fileRanges = fileRanges
+	unread := unreadableBlacklistFile(configDir)
 
 	// Also check nftables via IPC (handles orphan entries not in files)
 	ipcClient := newUnbanIPC()
@@ -285,6 +316,19 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 	// v1.236 F7: the daemon's check answers for a single address only, so a CIDR that exists
 	// only in the kernel (a timed LoginMon / detector ban) always read as "not banned" and
 	// was never removed. For a CIDR the unban itself decides (Step 4).
+	// v1.241: nftband rewrites a blacklist file as root:root, so an operator (nftban group) may not
+	// be able to read it. The entry was then taken for "not in the files": the kernel element was
+	// removed, the stored ban stayed and came back at the next rebuild. nftband owns the files and
+	// removes the entry if there is one, so it is asked instead of assumed.
+	unpersisted := false
+	if unread != "" && !isBannedInFile {
+		n, err := unpersistStored(ipcClient, normalizedIP)
+		if err != nil {
+			return err
+		}
+		isBannedInFile, unpersisted = n > 0, true
+	}
+
 	if !isCIDR && (len(cover.kernel) > 0 || strings.HasPrefix(nftSet, "blacklist_ipv")) {
 		cover.inFeeds = unbanInFeeds(normalizedIP, isIPv4, cfg)
 	}
@@ -321,21 +365,20 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 
 	// Remove from blacklist files via IPC (daemon owns all writes)
 	fmt.Println("Step 3: Removing from blacklist via IPC...")
-	if isBannedInFile {
-		resp, err := ipcClient.UnpersistBan(normalizedIP)
+	switch {
+	case unpersisted && isBannedInFile:
+		fmt.Println("  ✅ Removed from the blacklist files by nftband")
+	case unpersisted:
+		fmt.Println("  ⚠️  nftband found no stored entry for it")
+	case isBannedInFile:
+		n, err := unpersistStored(ipcClient, normalizedIP)
 		if err != nil {
-			return unbanIPCError("failed to unpersist ban via IPC", normalizedIP, err)
+			return err
 		}
-		if !resp.Success {
-			return fmt.Errorf("failed to unpersist ban: %s", resp.Error)
+		if n > 0 {
+			fmt.Printf("  ✅ Removed from %d blacklist file(s)\n", n)
 		}
-		// Extract files modified count from response
-		if data, ok := resp.Data.(map[string]any); ok {
-			if filesModified, ok := data["files_modified"].(float64); ok && filesModified > 0 {
-				fmt.Printf("  ✅ Removed from %d blacklist file(s)\n", int(filesModified))
-			}
-		}
-	} else {
+	default:
 		fmt.Printf("  ⚠️  IP not in blacklist files (orphan in nftables)\n")
 	}
 	fmt.Println()
@@ -411,8 +454,13 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 			cover.unknown = "nftband sent no result"
 		}
 	}
-	if len(cover.kernel) == 0 {
-		cover.kernel = before.kernel
+	if len(cover.kernel) == 0 && len(before.kernel) > 0 {
+		if unread == "" {
+			cover.kernel = before.kernel
+		} else if cover.unknown == "" {
+			// Merged single bans or a banned range: only the files tell, and this user cannot read them.
+			cover.unknown = "it was inside the kernel range " + strings.Join(before.kernel, ", ") + " and this user cannot read " + unread
+		}
 	}
 	removed := "was removed"
 	if !removedNFT && !isBannedInFile {

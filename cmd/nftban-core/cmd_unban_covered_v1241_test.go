@@ -119,6 +119,68 @@ func TestUnban_NamesWhatStillCovers(t *testing.T) {
 	}
 }
 
+// storedUnbanIPC counts the requests to remove the stored entry.
+type storedUnbanIPC struct {
+	seqUnbanIPC
+	stored, asked int
+}
+
+func (f *storedUnbanIPC) UnpersistBan(string) (*ipc.Response, error) {
+	f.asked++
+	return &ipc.Response{Success: true, Data: map[string]any{"files_modified": float64(f.stored)}}, nil
+}
+
+// An operator who cannot read the blacklist file: the stored ban stayed and returned at the next
+// rebuild, while the command said UNBANNED.
+func TestUnban_UnreadableFile_AsksNftband(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	const cover = "blacklist_ipv4 192.0.2.8-192.0.2.15"
+	cases := []struct {
+		name          string
+		before, after map[string]any
+		stored        int
+		unbans        int
+		want, never   string
+	}{
+		{"stored and in the kernel", reply(true, "blacklist_manual_ipv4"), reply(false, ""), 1, 1, "has been UNBANNED!", "orphan"},
+		{"stored only", reply(false, ""), reply(false, ""), 1, 1, "has been UNBANNED!", "not currently banned"},
+		{"kernel only", reply(true, "blacklist_manual_ipv4"), reply(false, ""), 0, 1, "has been UNBANNED!", "Removed from the blacklist files"},
+		{"no ban", reply(false, ""), nil, 0, 0, "not currently banned", "UNBANNED!"},
+		{"range only", reply(false, "", cover), nil, 0, 0, "Nothing was removed", "UNBANNED!"},
+		{"stored, inside a kernel range of unknown origin", reply(true, "blacklist_ipv4", cover), reply(false, ""), 1, 1, "Could not verify", "UNBANNED!"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := &storedUnbanIPC{seqUnbanIPC: seqUnbanIPC{before: c.before, after: c.after}, stored: c.stored}
+			cfg := withUnbanFakes(t, &f.fakeUnbanIPC, noKernel(t))
+			newUnbanIPC = func() unbanIPC { return f }
+			old := unbanInFeeds
+			unbanInFeeds = func(string, bool, *nftbanconf.Config) bool { return false }
+			t.Cleanup(func() { unbanInFeeds = old })
+			dir := filepath.Join(cfg.ConfigDir, "blacklist.d")
+			if err := os.MkdirAll(dir, 0o750); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "99-manual.conf"), []byte("192.0.2.10\n"), 0o000); err != nil {
+				t.Fatal(err)
+			}
+			out := unbanStdout(t, func() {
+				if err := cmdUnban("192.0.2.10", cfg); err != nil {
+					t.Errorf("unexpected error: %v", err)
+				}
+			})
+			if f.asked != 1 || f.unbanCalls != c.unbans {
+				t.Errorf("stored-entry requests = %d (want 1), Unban calls = %d (want %d)", f.asked, f.unbanCalls, c.unbans)
+			}
+			if !strings.Contains(out, c.want) || strings.Contains(out, c.never) {
+				t.Errorf("want %q, never %q, in:\n%s", c.want, c.never, out)
+			}
+		})
+	}
+}
+
 func unbanStdout(t *testing.T, fn func()) string {
 	t.Helper()
 	r, w, err := os.Pipe()
