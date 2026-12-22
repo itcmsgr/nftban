@@ -462,6 +462,18 @@ func phaseDetect(ctx context.Context, exec executor.Executor, sf *state.StateFil
 	return sf.Transition(state.StateDetectComplete, state.PhaseDetect, "")
 }
 
+// relabelStagedPayload gives the staged files their SELinux types. A new file gets the type of its
+// directory (lib_t), so nftband would run as init_t and could not read install_state. Same paths
+// as the RPM scriptlet, which does this for package installs.
+func relabelStagedPayload(exec executor.Executor, log *logging.Logger) {
+	if exec.Run("selinuxenabled").ExitCode != 0 {
+		return
+	}
+	r := exec.Run("restorecon", "-R", "/usr/sbin/nftban", "/usr/lib/nftban/bin", "/etc/nftban", "/var/lib/nftban",
+		"/var/log/nftban", "/run/nftban", "/run/nftban-writers", "/var/cache/nftban")
+	log.Info("payload: SELinux labels restored on the staged files (restorecon exit %d)", r.ExitCode)
+}
+
 // phasePrepare runs dep install, stale cleanup, FHS setup, template rendering, config persistence.
 //
 // V125 R-3: honors ctx cancellation before the three heaviest operations:
@@ -545,6 +557,7 @@ func phasePrepare(ctx context.Context, exec executor.Executor, sf *state.StateFi
 			return sf.Transition(state.StateFailedRender, state.PhasePrepare,
 				"source payload staging failed: "+err.Error())
 		}
+		relabelStagedPayload(exec, log)
 	}
 
 	// 3. Set FHS permissions
