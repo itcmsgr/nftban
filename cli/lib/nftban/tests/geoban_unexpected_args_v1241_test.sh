@@ -180,6 +180,10 @@ if [[ $RC -eq 0 && ! -s "$REC" ]]; then ok "no country listed: nothing to apply"
 seed on; printf 'OTHER="keep"\nGEOBAN_ENABLED="true"\n' > "$CONF/nftban.conf.local"; run geoban disable
 if [[ $RC -eq 0 ]] && grep -qx 'GEOBAN_ENABLED="false"' "$CONF/nftban.conf.local" && grep -qx 'OTHER="keep"' "$CONF/nftban.conf.local"; then ok "nftban.conf.local sets the key: it is changed there, where it wins"; else no "central rc=$RC"; fi
 
+# status shows the switch, not only the lookup database.
+seed on;  run geoban status; if [[ $RC -eq 0 && "$OUT" == *"GeoBan: ON, 1 countries listed"* && "$(cat "$REC")" == status ]]; then ok "status: switch on"; else no "status on rc=$RC $OUT"; fi
+seed off; run geoban status; if [[ $RC -eq 0 && "$OUT" == *"GeoBan: OFF, no country is blocked; 1 countries listed"* ]]; then ok "status: switch off"; else no "status off rc=$RC $OUT"; fi
+
 # update = refresh: it used to go to 'geoip update', which does not touch the blocked countries.
 seed on; run geoban update
 if [[ $RC -eq 0 && "$(cat "$REC")" == refresh ]]; then ok "geoban update downloads the country lists (refresh)"; else no "geoban update rc=$RC handler=$(cat "$REC")"; fi

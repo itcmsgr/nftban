@@ -1551,7 +1551,7 @@ geoban:
         --json: {type: bool, description: "Output in JSON format"}
     status:
       mutates: false
-      description: "Show GeoBan status"
+      description: "Show whether GeoBan is on or off, the number of listed countries and the lookup database"
       options:
         --json: {type: bool, description: "Output in JSON format"}
     update:

@@ -185,7 +185,11 @@ nftban_cmd_geoban() {
             shift
             nftban_cmd_geoip refresh "$@"
             ;;
-        ban|unban|whitelist|unwhitelist|list|status|refresh)
+        status)
+            shift
+            _nftban_geoban_status_view "$@"
+            ;;
+        ban|unban|whitelist|unwhitelist|list|refresh)
             # Pass directly to geoip handler
             nftban_cmd_geoip "$@"
             ;;
@@ -214,6 +218,32 @@ _geoban_save_local() {
         chown root:nftban "$1" 2>/dev/null || true
     fi
     return 0
+}
+
+# _nftban_geoban_status_view: v1.241 the switch and the country count first, then the lookup database.
+# 'geoban status' showed only the database, so a switched-off GeoBan was not visible there.
+_nftban_geoban_status_view() {
+    local n sw=on arg json=0 doc
+    for arg in "$@"; do [[ "$arg" == "--json" ]] && json=1; done
+    n=$(find "${NFTBAN_CONFIG_DIR}/geoban.d" -maxdepth 1 -name '50-ban-*.conf' -type f 2>/dev/null | wc -l) || n=0
+    declare -F nftban_geoban_switched_off >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR}/lib/module_authority.sh" >/dev/null 2>&1 || true
+    if ! declare -F nftban_geoban_switched_off >/dev/null 2>&1; then sw=unknown
+    elif nftban_geoban_switched_off; then sw=off; fi
+    if [[ $json -eq 1 ]]; then
+        doc="$(nftban_cmd_geoip status "$@")" || return 1
+        jq --arg sw "$sw" --argjson n "$n" '. + {geoban: {switch: $sw, countries_listed: $n}}' <<<"$doc" 2>/dev/null \
+            || printf '%s\n' "$doc"
+        return 0
+    fi
+    case "$sw" in
+        on)  if [[ "$n" -gt 0 ]]; then echo "GeoBan: ON, $n countries listed (list: nftban geoban list; in force: nftban health)"
+             else echo "GeoBan: ON, no country listed, no country is blocked (block one: nftban geoban ban <CC>)"; fi ;;
+        off) echo "GeoBan: OFF, no country is blocked; $n countries listed (switch on: nftban geoban enable)" ;;
+        *)   echo "GeoBan: UNKNOWN, the switch could not be read" ;;
+    esac
+    echo ""
+    nftban_cmd_geoip status "$@"
 }
 
 # _geoban_switch_file: the file that decides GEOBAN_ENABLED. When nftban.conf.local sets the key it
@@ -690,7 +720,7 @@ Usage:
   nftban geoban whitelist <CC> [CC...]     # GeoBan exception: never GeoBan-block this country
   nftban geoban unwhitelist <CC> [CC...]   # Remove a GeoBan exception
   nftban geoban list                       # List active country blocks
-  nftban geoban status                     # Show GeoBan status
+  nftban geoban status                     # Show the switch, the number of countries and the lookup database
   nftban geoban refresh                    # Download the address lists of all active countries again
   nftban geoban update                     # Same as refresh (lookup database: nftban geoip update)
   nftban geoban config                     # Show GeoBan configuration

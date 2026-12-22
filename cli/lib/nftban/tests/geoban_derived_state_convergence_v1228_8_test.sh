@@ -94,9 +94,9 @@ else
     bad "'feeds sync' still present — reports success without restoring after a rebuild"
 fi
 # `sync` really is absent from the geoban dispatch — proves C1 is not cosmetic.
-if ! grep -qE '^\s+ban\|unban\|whitelist\|unwhitelist\|list\|status\|refresh\)' "$LIB/cli/cmd_geoban.sh"; then
+if ! grep -qE '^\s+ban\|unban\|whitelist\|unwhitelist\|list\|refresh\)' "$LIB/cli/cmd_geoban.sh"; then
     bad "geoban dispatch line not found — cannot verify the verb set"
-elif [[ "$(grep -E '^\s+ban\|unban\|whitelist\|unwhitelist\|list\|status\|refresh\)' "$LIB/cli/cmd_geoban.sh" | grep -c 'sync' || true)" -gt 0 ]]; then
+elif [[ "$(grep -E '^\s+ban\|unban\|whitelist\|unwhitelist\|list\|refresh\)' "$LIB/cli/cmd_geoban.sh" | grep -c 'sync' || true)" -gt 0 ]]; then
     bad "'sync' IS a geoban verb — the premise of this fix is wrong"
 else
     ok "confirmed: 'sync' is absent from the geoban dispatch verb set"
