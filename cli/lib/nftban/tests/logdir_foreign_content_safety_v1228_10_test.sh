@@ -85,6 +85,8 @@ run_authority() { # $1=sandbox -> writes $sb/mutations.txt
     awk '/^[[:space:]]*perms_say "Enforcing file permissions in: \$PERMS_LOG"/{f=1}
          f{print}
          f&&/^\}$/{exit}' "$PERMS" > "$sb/auth_body.sh"
+    # find refuses `-group nftban` where that group does not exist: use one that does
+    getent group nftban >/dev/null 2>&1 || sed -i 's/-group nftban/-group daemon/g' "$sb/auth_body.sh"
     {
         echo "PERMS_LOG=\"$sb/var/log/nftban\""
         echo 'perms_say() { :; }'
