@@ -71,6 +71,8 @@ nftban_fhs_enforce_exact_entries() {
     _nftban_fhs_exact dir root:root 0700 "/var/lib/nftban/backups/displaced"
     _nftban_fhs_exact file root:root 0600 "/etc/nftban/abuseipdb.key"
     _nftban_fhs_exact file root:root 0600 "/var/lib/nftban/state/legacy-backup-migration.state"
+    _nftban_fhs_exact file root:root 0644 "/var/lib/nftban/generated/logrotate/nftban-effective.state.json"
+    _nftban_fhs_exact file root:root 0644 "/var/lib/nftban/generated/logrotate/.nftban-logrotate.gen.lock"
     _nftban_fhs_exact file root:root 0600 "/var/lib/nftban/state/installer.lock"
     _nftban_fhs_exact file root:root 0600 "/var/lib/nftban/state/commit-confirm.lock"
     _nftban_fhs_exact file root:nftban 0640 "/var/lib/nftban/state/commit-confirm.state"

@@ -274,6 +274,7 @@ fw_count_dump_elems_bounded_v1240_test	cli/lib/nftban/tests/fw_count_dump_elems_
 fw_l2cd_transition_counter_botguard_chain_test	cli/lib/nftban/tests/fw_l2cd_transition_counter_botguard_chain_test.sh	firewall	test	firewall-transition-counter	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 fw_rebuild_preserve_timed_bans_l2a_test	cli/lib/nftban/tests/fw_rebuild_preserve_timed_bans_l2a_test.sh	firewall	test	firewall-rebuild	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 fw_transition_health_truth_v1982_test	cli/lib/nftban/tests/fw_transition_health_truth_v1982_test.sh	firewall	test	firewall-transition-health	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+generated_logrotate_sweep_v1241_test	cli/lib/nftban/tests/generated_logrotate_sweep_v1241_test.sh	packaging	test	install-update-package	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 generation_read_nft_compat_v1236_1_test	cli/lib/nftban/tests/generation_read_nft_compat_v1236_1_test.sh	firewall	test	atomic-load	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 geoban_country_exception_v1238_test	cli/lib/nftban/tests/geoban_country_exception_v1238_test.sh	core	test	geoban	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 geoban_derived_state_convergence_v1228_8_test	cli/lib/nftban/tests/geoban_derived_state_convergence_v1228_8_test.sh	geoban	test	derived-state-convergence	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	120		
