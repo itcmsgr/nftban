@@ -74,6 +74,25 @@ echo "=== B2. succeeding enforce (rc=0) ==="
 out=$(run_block 0)
 [[ "$out" == "LATCH=0" ]] && ok "silent, nothing latched" || no "success path" "[$out]"
 
+echo "=== B3/B4. rows a unit may not change: a warning with the command, never OK; mixed with a real error: FAILED ==="
+run_out() { # run_out <enforce output>
+    printf '%s\n' "$1" > "$W/enforce.txt"
+    printf '#!/usr/bin/env bash\ncat "%s"\nexit 1\n' "$W/enforce.txt" > "$W/nftban"; chmod 755 "$W/nftban"
+    NFTBAN_CMD="$W/nftban" bash -c '
+        set -Eeuo pipefail
+        log_error() { echo "ERR $*"; }; log_warn() { echo "WRN $*"; }; log_info() { echo "INF $*"; }
+        eval "$1"
+        echo "LATCH=${_ah_perm_failed:-0} REFUSED=${_ah_perm_refused:-0}"' _ "$blk" 2>&1
+}
+na='[PERMS ERROR] not applied: 2 entry(ies) need 0640, first: /var/lib/nftban/x (this process may not change owner or switch account). Run: nftban permissions enforce   (as root, from a shell)'
+out=$(run_out "$na"$'\n''[PERMS ERROR] perms_enforce_var_files: 1 command(s) failed'$'\n''[PERMS ERROR] Permission enforcement completed with 1 error(s)')
+[[ "$out" == *"LATCH=0 REFUSED=1"* && "$out" != *"ERR "* && "$out" == *"WRN "*"not applied: 2 entry(ies) need 0640, first: /var/lib/nftban/x"*"nftban permissions enforce"* ]] && ok "B3 refused rows: warned with row and command" || no "B3 refused rows" "[$out]"
+out=$(run_out "$na"$'\n''[PERMS ERROR] Command failed: chmod'$'\n''[PERMS ERROR] Permission enforcement completed with 2 error(s)')
+[[ "$out" == *"LATCH=1 REFUSED=0"* && "$out" == *"ERR Permission enforcement FAILED"* ]] && ok "B4 a real failure beside a refused row: FAILED" || no "B4 mixed" "[$out]"
+f=$(awk '/^if \[ "\$\{HEALTH_STATUS:-OK\}" = "ERROR" \]; then$/{f=1} f{print} f&&/^exit 0$/{exit}' <<<"$code")
+rc=0; out=$(HEALTH_STATUS=NOT_APPLIED AH_HEALTH_RC=0 bash -c 'log_warn() { echo "WRN $*"; }; log_info() { echo "INF $*"; }; eval "$1"' _ "$f" 2>&1) || rc=$?
+[[ $rc -ne 0 && "$out" != *"OK"* && "$out" == *"nftban permissions enforce"* ]] && ok "B5 the pass does not end with OK" || no "B5 final line" "rc=$rc [$out]"
+
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"
 (( FAIL == 0 ))

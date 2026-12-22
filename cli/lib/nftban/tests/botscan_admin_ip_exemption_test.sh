@@ -70,7 +70,7 @@ for l in "$WORK/absent.list" "$EXEMPT"; do
     ( export NFTBAN_LIB_DIR="$REPO/cli/lib/nftban" NFTBAN_DATA_DIR="$WORK/data" BOTSCAN_EXEMPT_FILE="$l" BOTSCAN_LOG_FILE="$WORK/botscan.log"
       mkdir -p "$WORK/data/botscan"; : > "$WORK/access.log"
       source "$CORE" >/dev/null 2>&1
-      BOTSCAN_ENABLED=true BOTSCAN_CAMPAIGN_ENABLED=false nftban_botscan_process_logs "$WORK/access.log" ) > "$WORK/out.${l##*/}" 2>&1
+      BOTSCAN_ENABLED=true BOTSCAN_CAMPAIGN_ENABLED=false nftban_botscan_process_logs "$WORK/access.log" ) > "$WORK/out.${l##*/}" 2>&1 || true
 done
 grep -q 'never-ban list .*absent.list is not available' "$WORK/out.absent.list" && ok "T6 missing list: reported as not available" || no "T6 missing list not reported" "$(head -c 300 "$WORK/out.absent.list")"
 grep -q 'is not available' "$WORK/out.exempt.list" && no "T6 a present list is reported missing" || ok "T6 present list: no warning"

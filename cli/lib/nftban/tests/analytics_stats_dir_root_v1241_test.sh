@@ -74,7 +74,7 @@ for d in "${DIRS[@]}"; do
 done
 mkdir -p "$W/bin"
 for c in chown chmod; do
-    printf '#!/bin/bash\nop="$1"; shift\n[[ "$op" == -h ]] && { op="$1"; shift; }\nfor f in "$@"; do echo "%s $op $f" >> "%s/log"; done\n' "$c" "$W" > "$W/bin/$c"
+    printf '#!/bin/bash\nop="$1"; shift\n[[ "$op" == -h ]] && { op="$1"; shift; }\nfor f in "$@"; do [[ "$f" == ./* ]] && f="$PWD/${f#./}"; echo "%s $op $f" >> "%s/log"; done\n' "$c" "$W" > "$W/bin/$c"
     chmod +x "$W/bin/$c"
 done
 check_log() { # check_log <label> [account]
@@ -113,6 +113,7 @@ mk_tree; rm -f "$W/log"
 PATH="$W/bin:$PATH" PERMS_VAR="$V" PERMS_LIB="$W/nolib" ACCT="$ACCT" bash -c '
     perms_say(){ :; }; perms_warn(){ :; }; perms_log_audit(){ :; }
     perms_run(){ "$@"; }
+    perms_sweep(){ shift; local a=() x; for x in "$@"; do [[ "$x" == -- ]] || a+=("$x"); done; "${a[@]}"; }; perms_not_applied(){ :; }
     fn=$(awk "/^perms_enforce_var_files\\(\\)/{f=1} f{print} f&&/^\\}/{exit}" "$1")
     if [[ "$ACCT" != nftban ]]; then
         fn=${fn//nftban:nftban/$ACCT:$ACCT}; fn=${fn//-user nftban/-user $ACCT}; fn=${fn//-group nftban/-group $ACCT}

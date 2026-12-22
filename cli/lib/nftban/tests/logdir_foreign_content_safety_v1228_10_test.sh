@@ -97,6 +97,8 @@ run_authority() { # $1=sandbox  $2=which  -> writes $sb/mutations.txt
             echo "PERMS_LOG=\"$sb/var/log/nftban\""
             echo 'perms_say() { :; }'
             echo 'perms_run() { "$@"; }'
+            echo 'perms_warn() { :; }; perms_not_applied() { :; }'
+            echo 'perms_sweep() { shift; local a=() x; for x in "$@"; do [[ "$x" == -- ]] || a+=("$x"); done; "${a[@]}"; }'
             cat "$sb/auth_body.sh"
         } > "$sb/auth.sh"
     fi
@@ -107,7 +109,9 @@ run_authority() { # $1=sandbox  $2=which  -> writes $sb/mutations.txt
     for v in chown chmod setcap; do
         {
             echo '#!/usr/bin/env bash'
-            echo "printf '$v %s\\n' \"\$*\" >> \"$sb/mutations.txt\""
+            # -execdir passes ./name from inside the directory: record the full path
+            echo 'a=(); for x in "$@"; do [[ "$x" == ./* ]] && x="$PWD/${x#./}"; a+=("$x"); done'
+            echo "printf '$v %s\\n' \"\${a[*]}\" >> \"$sb/mutations.txt\""
             echo 'exit 0'
         } > "$sb/bin/$v"
         chmod +x "$sb/bin/$v"

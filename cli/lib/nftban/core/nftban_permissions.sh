@@ -92,16 +92,14 @@ perms_log_audit() {
     timestamp=$(date '+%Y-%m-%d %H:%M:%S')
     local user="${SUDO_USER:-${USER:-root}}"
 
-    # Create audit log if it doesn't exist (with correct ownership)
-    if [[ ! -f "$PERMS_AUDIT_LOG" ]]; then
-        mkdir -p "$(dirname "$PERMS_AUDIT_LOG")" || return 1
-        touch "$PERMS_AUDIT_LOG"
-        chown nftban:nftban "$PERMS_AUDIT_LOG" 2>/dev/null || true
-        chmod 640 "$PERMS_AUDIT_LOG"
-    fi
-
-    # Write audit entry
-    echo "[$timestamp] [$user] $*" >> "$PERMS_AUDIT_LOG"
+    # Write audit entry. v1.241 FS-NOFOLLOW: the log directory belongs to the service account, so
+    # the file is opened O_NOFOLLOW (dd) and its owner is set on the name itself (chown -h).
+    local new=0
+    [[ -e "$PERMS_AUDIT_LOG" ]] || new=1
+    mkdir -p "$(dirname "$PERMS_AUDIT_LOG")" || return 1
+    echo "[$timestamp] [$user] $*" \
+        | (umask 027; dd of="$PERMS_AUDIT_LOG" oflag=append,nofollow,nonblock conv=notrunc status=none 2>/dev/null) || true
+    if [[ $new -eq 1 ]]; then chown -h nftban:nftban "$PERMS_AUDIT_LOG" 2>/dev/null || true; fi
 }
 
 perms_run() {
@@ -125,6 +123,61 @@ perms_run() {
 
         perms_log_audit "SUCCESS: $*"
     fi
+}
+
+# v1.241 FS-NOFOLLOW: repair entries in directories the service account can change.
+# perms_sweep ACCOUNT find PATH SELECT... -- ACTION...
+# Runs the find as ACCOUNT, then selects again: what is still selected was not applied, and counts
+# once in the same counter as perms_run. The two actions used:
+#   root     -links 1 -execdir chown -h O:G {} +   works inside the opened directory; never
+#                                                  through a link; a hard-linked file is reported
+#   <owner>  -exec chmod MODE {} +                 chmod follows a link, so it runs as the owner
+#                                                  account, which can only change its own files
+# There is no fallback to root. A unit that may not chown or switch account (EL9 nftband_t) gets
+# "not applied" with the command for a root shell; without drift nothing is run or reported.
+perms_sweep() {
+    local acct="$1" i left first err=""
+    shift
+    for (( i = 1; i <= $#; i++ )); do [[ "${!i}" == "--" ]] && break; done
+    local -a sel=("${@:1:i-1}") act=("${@:i+1}")
+    if ! left="$("${sel[@]}" -printf .)" && [[ -z "$left" ]]; then
+        perms_run "${sel[@]}" -quit   # the selection itself fails (e.g. no such account)
+        return 1
+    fi
+    [[ -n "$left" ]] || return 0
+    if [[ "${PERMS_DRYRUN:-0}" == "1" ]]; then
+        perms_say "DRYRUN (as $acct): ${sel[*]} ${act[*]}"
+        return 0
+    fi
+    perms_log_audit "EXEC (as $acct): ${sel[*]} ${act[*]}"
+    if [[ "$acct" == root ]]; then
+        err="$("${sel[@]}" "${act[@]}" 2>&1)" || true
+    else
+        err="$(runuser -u "$acct" -- "${sel[@]}" "${act[@]}" 2>&1)" || true
+    fi
+    left="$("${sel[@]}" -printf . 2>/dev/null)" || true
+    if [[ -z "$left" ]]; then
+        perms_log_audit "SUCCESS (as $acct): ${sel[*]}"
+        return 0
+    fi
+    first="$("${sel[@]}" -print -quit 2>/dev/null)" || true
+    if ! runuser -u nftban -- true >/dev/null 2>&1; then
+        perms_not_applied "${#left}" "$first" "${act[-3]}" "this process may not change owner or switch account" \
+            "nftban permissions enforce   (as root, from a shell)"
+    else
+        perms_not_applied "${#left}" "$first" "${act[-3]}" "${err%%$'\n'*}" ""
+    fi
+    return 1
+}
+
+# perms_not_applied COUNT FIRST WANTED REASON NEXT: one reported and counted row
+perms_not_applied() {
+    local msg="$1 entry(ies) need $3, first: $2"
+    [[ -z "$4" ]] || msg+=" ($4)"
+    # "refused": nothing this process can repair, the next step is named. Otherwise a plain failure.
+    if [[ -n "$5" ]]; then perms_err "not applied: $msg. Run: $5"; else perms_err "Command failed: $msg"; fi
+    perms_log_audit "NOT APPLIED: $msg"
+    _PERMS_RUN_FAILS=$(( ${_PERMS_RUN_FAILS:-0} + 1 ))
 }
 
 # =============================================================================
@@ -325,10 +378,10 @@ perms_enforce_var_files() {
         # v1.241 D22: generated/ too (log-retention state record and lock are root:root 0644, fhs-spec).
         # v1.241 D22: trust/ too (provider lists root:root 0644, caches root:nftban 0640, fhs-spec globs).
         # v1.241 FS-NOFOLLOW (D13 B): geoip/, analytics/, stats/, recorder/, suricata/, panels/ and exports/ too (root:nftban 0640, fhs-spec globs).
-        perms_run find "$PERMS_VAR" \( -path "$PERMS_VAR/reports/auditors" -o -path "$PERMS_VAR/state" \) -prune -o -path "$PERMS_VAR/backups" -prune -o -path "$PERMS_VAR/backup" -prune -o -path "$PERMS_VAR/update-backups" -prune -o -path "$PERMS_VAR/feeds" -prune -o -path "$PERMS_VAR/generated" -prune -o -path "$PERMS_VAR/trust" -prune -o -path "$PERMS_VAR/geoip" -prune -o -path "$PERMS_VAR/analytics" -prune -o -path "$PERMS_VAR/stats" -prune -o -path "$PERMS_VAR/recorder" -prune -o -path "$PERMS_VAR/suricata" -prune -o -path "$PERMS_VAR/panels" -prune -o -path "$PERMS_VAR/exports" -prune -o -type f \( -not -user nftban -o -not -group nftban \) -exec chown nftban:nftban {} +
+        perms_sweep root find "$PERMS_VAR" \( -path "$PERMS_VAR/reports/auditors" -o -path "$PERMS_VAR/state" \) -prune -o -path "$PERMS_VAR/backups" -prune -o -path "$PERMS_VAR/backup" -prune -o -path "$PERMS_VAR/update-backups" -prune -o -path "$PERMS_VAR/feeds" -prune -o -path "$PERMS_VAR/generated" -prune -o -path "$PERMS_VAR/trust" -prune -o -path "$PERMS_VAR/geoip" -prune -o -path "$PERMS_VAR/analytics" -prune -o -path "$PERMS_VAR/stats" -prune -o -path "$PERMS_VAR/recorder" -prune -o -path "$PERMS_VAR/suricata" -prune -o -path "$PERMS_VAR/panels" -prune -o -path "$PERMS_VAR/exports" -prune -o -type f \( -not -user nftban -o -not -group nftban \) -- -links 1 -execdir chown -h nftban:nftban {} +
 
         # Files 640 (only owner read/write, group read)
-        perms_run find "$PERMS_VAR" \( -path "$PERMS_VAR/reports/auditors" -o -path "$PERMS_VAR/state" \) -prune -o -path "$PERMS_VAR/backups" -prune -o -path "$PERMS_VAR/backup" -prune -o -path "$PERMS_VAR/update-backups" -prune -o -path "$PERMS_VAR/feeds" -prune -o -path "$PERMS_VAR/generated" -prune -o -path "$PERMS_VAR/trust" -prune -o -path "$PERMS_VAR/geoip" -prune -o -path "$PERMS_VAR/analytics" -prune -o -path "$PERMS_VAR/stats" -prune -o -path "$PERMS_VAR/recorder" -prune -o -path "$PERMS_VAR/suricata" -prune -o -path "$PERMS_VAR/panels" -prune -o -path "$PERMS_VAR/exports" -prune -o -type f -not -perm 0640 -exec chmod 0640 {} +
+        perms_sweep nftban find "$PERMS_VAR" \( -path "$PERMS_VAR/reports/auditors" -o -path "$PERMS_VAR/state" \) -prune -o -path "$PERMS_VAR/backups" -prune -o -path "$PERMS_VAR/backup" -prune -o -path "$PERMS_VAR/update-backups" -prune -o -path "$PERMS_VAR/feeds" -prune -o -path "$PERMS_VAR/generated" -prune -o -path "$PERMS_VAR/trust" -prune -o -path "$PERMS_VAR/geoip" -prune -o -path "$PERMS_VAR/analytics" -prune -o -path "$PERMS_VAR/stats" -prune -o -path "$PERMS_VAR/recorder" -prune -o -path "$PERMS_VAR/suricata" -prune -o -path "$PERMS_VAR/panels" -prune -o -path "$PERMS_VAR/exports" -prune -o -type f -not -perm 0640 -- -exec chmod 0640 {} +
 
         # v1.240 (owner 2026-12-07): a backup whose provenance cannot be verified (written before
         # v1.240, when the sweep made its files nftban-owned, or changed since) is marked in its
@@ -366,8 +419,15 @@ perms_enforce_var_files() {
 
         # Files in auditors directory need group write with nftban-auditor group
         if [[ -d "$PERMS_VAR/reports/auditors" ]]; then
-            perms_run find "$PERMS_VAR/reports/auditors" -type f \( ! -user root -o ! -group nftban-auditor \) -exec chown root:nftban-auditor {} +
-            perms_run find "$PERMS_VAR/reports/auditors" -type f ! -perm 0660 -exec chmod 0660 {} +
+            perms_sweep root find "$PERMS_VAR/reports/auditors" -type f \( ! -user root -o ! -group nftban-auditor \) -- -links 1 -execdir chown -h root:nftban-auditor {} +
+            # The mode is only checked: the files are root's in a directory the auditor group can
+            # write, so chmod by name could be led elsewhere. The installer sets it on descriptors.
+            local _am _af
+            _am="$(find "$PERMS_VAR/reports/auditors" -type f ! -perm 0660 -printf . 2>/dev/null)" || true
+            if [[ -n "$_am" ]]; then
+                _af="$(find "$PERMS_VAR/reports/auditors" -type f ! -perm 0660 -print -quit 2>/dev/null)" || true
+                perms_not_applied "${#_am}" "$_af" 0660 "" "${NFTBAN_INSTALL_REPAIR_CMD:-/usr/lib/nftban/bin/nftban-installer --repair}   (as root)"
+            fi
         fi
     fi
 }
@@ -383,13 +443,13 @@ perms_enforce_cache_files() {
 
     if [[ -d "$PERMS_CACHE" ]]; then
         # Fix ownership: nftban:nftban for all files (exporter runs as nftban)
-        perms_run find "$PERMS_CACHE" -type f \( -not -user nftban -o -not -group nftban \) -exec chown nftban:nftban {} +
+        perms_sweep root find "$PERMS_CACHE" -type f \( -not -user nftban -o -not -group nftban \) -- -links 1 -execdir chown -h nftban:nftban {} +
 
         # Fix directory ownership recursively
-        perms_run find "$PERMS_CACHE" -type d \( -not -user nftban -o -not -group nftban \) -exec chown nftban:nftban {} +
+        perms_sweep root find "$PERMS_CACHE" -type d \( -not -user nftban -o -not -group nftban \) -- -execdir chown -h nftban:nftban {} +
 
         # Files 0640 (owner read/write, group read)
-        perms_run find "$PERMS_CACHE" -type f -not -perm 0640 -exec chmod 0640 {} +
+        perms_sweep nftban find "$PERMS_CACHE" -type f -not -perm 0640 -- -exec chmod 0640 {} +
     fi
 }
 
@@ -436,16 +496,24 @@ perms_enforce_log_files() {
             # v1.241: suricata is NOT added to the nftban group (see perms_enforce_suricata_identity).
             # Directory: suricata:nftban 2770 (suricata writes, nftban reads; setgid keeps new files in group nftban)
             # Only chown to suricata if user exists, otherwise use root
-            if id suricata &>/dev/null; then
-                perms_run find "$PERMS_LOG/suricata" -maxdepth 0 \( ! -user suricata -o ! -group nftban \) -exec chown suricata:nftban {} +
-                perms_run find "$PERMS_LOG/suricata" -type f \( ! -user suricata -o ! -group nftban \) -exec chown suricata:nftban {} +
-            else
-                perms_run find "$PERMS_LOG/suricata" -maxdepth 0 \( ! -user root -o ! -group nftban \) -exec chown root:nftban {} +
-                perms_run find "$PERMS_LOG/suricata" -type f \( ! -user root -o ! -group nftban \) -exec chown root:nftban {} +
+            local _so=root
+            if id suricata &>/dev/null; then _so=suricata; fi
+            perms_sweep root find "$PERMS_LOG/suricata" -maxdepth 0 -type d \( ! -user "$_so" -o ! -group nftban \) -- -execdir chown -h "$_so:nftban" {} +
+            perms_sweep root find "$PERMS_LOG/suricata" -type f \( ! -user "$_so" -o ! -group nftban \) -- -links 1 -execdir chown -h "$_so:nftban" {} +
+            # Directory mode: suricata itself would lose the setgid bit (it is not in group nftban), so
+            # root changes the directory it has entered, only when that is this path and not a link.
+            if [[ -n "$(find "$PERMS_LOG/suricata" -maxdepth 0 -type d ! -perm 2770 -print 2>/dev/null)" ]]; then
+                perms_run bash -c 'cd -P -- "$1/suricata" && [[ "$(pwd -P)" == "$(cd -P -- "$1" && pwd -P)/suricata" ]] && chmod 2770 .' _ "$PERMS_LOG"
             fi
-            perms_run find "$PERMS_LOG/suricata" -maxdepth 0 ! -perm 2770 -exec chmod 2770 {} +
-            # Files: 640
-            perms_run find "$PERMS_LOG/suricata" -type f ! -perm 0640 -exec chmod 0640 {} +
+            # Files: 640, set by their owner. Without the suricata account they are root's in a
+            # directory the nftban group can write: reported, not changed by name.
+            if [[ "$_so" == suricata ]]; then
+                perms_sweep suricata find "$PERMS_LOG/suricata" -type f ! -perm 0640 -- -exec chmod 0640 {} +
+            else
+                local _sf
+                _sf="$(find "$PERMS_LOG/suricata" -type f ! -perm 0640 -print -quit 2>/dev/null)" || true
+                [[ -z "$_sf" ]] || perms_warn "$_sf is not 0640; left as it is (no suricata account on this host)"
+            fi
         fi
     fi
 }
