@@ -117,7 +117,7 @@ _nftban() {
     # commands.registry.yml suricata.subcommands block; the equality is enforced
     # by cli/lib/nftban/tests/suricata_subcommand_authority_v1228_2_test.sh.
     local suricata_cmds="status help"
-    local update_cmds="check status github git local force repair rollback list history auto preflight verify auto-apply help"
+    local update_cmds="check status github git local force repair recommit rollback list history auto preflight verify auto-apply help"
 
     # Memory/Ban Management (NEW)
     local protect_cmds="--json help"

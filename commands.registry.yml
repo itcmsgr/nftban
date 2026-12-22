@@ -676,7 +676,7 @@ whitelist-system:
       mutates: true
       description: "Detect the addresses of this server and whitelist them"
       options:
-        --quick: {type: bool, description: "Faster detection"}
+        --quick: {type: bool, description: "Skip public IP detection"}
         --protect-session: {type: bool, description: "Also whitelist the address of the current SSH session"}
     show: {mutates: false, description: "Show the detected system addresses"}
     whitelistme: {mutates: true, description: "Whitelist the address of the current SSH session"}

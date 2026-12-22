@@ -123,8 +123,9 @@ cd nftban
 # Build Go binaries
 ./build.sh
 
-# Install for testing
-sudo ./install.sh
+# Install for testing, from a root shell. On EL with SELinux Enforcing it needs
+# selinux-policy-devel and make (as of v1.241); without them it stops before any change.
+./install.sh
 ```
 
 ### Project Structure
