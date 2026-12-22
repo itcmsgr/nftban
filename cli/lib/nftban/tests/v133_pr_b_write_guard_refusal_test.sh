@@ -110,6 +110,9 @@ _behavioral_refuse() { # $1=file $2=envvar $3=func $4=human-id
         # shellcheck disable=SC1090
         source "$f" >/dev/null 2>&1
         if ! declare -f "$3" >/dev/null 2>&1; then echo "__NOFUNC__"; exit 0; fi
+        # v1.241 D23: the PRO write is reached only with recorded consent; stand in for it here
+        # (without consent the function returns before any write: pro_consent_gate_v1241_test).
+        nftban_pro_consent_given() { return 0; }
         "$3" 2>&1
     ) || rc=$?
     chmod 700 "$td" 2>/dev/null || true; rm -rf "$td"
