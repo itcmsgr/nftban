@@ -218,7 +218,7 @@ nftban_is_ip_whitelisted() {
 nftban_add_system_ip() {
     local ip="$1"
     local comment="$2"
-    local _file_added="false"
+    local _file_added="false" _new="false"   # _new: this run stored the address or put it in the set
     local _nft_added="false"
 
     # v1.79.0 BUG-1 FIX: Use split helpers for truth-domain separation
@@ -254,14 +254,15 @@ HEADER
             echo "[FAIL] Not whitelisted: $ip ($comment): $NFTBAN_WHITELIST_SYSTEM could not be written" >&2
             return 1
         fi
-        _file_added="true"
+        _file_added="true"; _new="true"
     fi
 
     # v1.238.2: an address recorded only because the host owns it keeps self-ban protection (the
     # file above; every guard reads the files) but is NOT added to the kernel accept set.
     if declare -F nftban_whitelist_line_is_ownership_only >/dev/null 2>&1 \
        && nftban_whitelist_line_is_ownership_only "${NFTBAN_WHITELIST_SYSTEM##*/}" "$ip  # $comment"; then
-        echo "[ADD] Recorded: $ip ($comment) [self-ban protection; no INPUT accept]"
+        if [[ "$_new" == "true" ]]; then echo "[ADD] Recorded: $ip ($comment) [self-ban protection; no INPUT accept]"
+        else echo "[SKIP] Already recorded: $ip ($comment) [self-ban protection; no INPUT accept]"; fi
         return 0
     fi
 
@@ -290,14 +291,19 @@ HEADER
         fi
         # v1.59.1 BUG-6: Log warning when both IPC and direct nft paths fail
         if [[ "$_nft_added" == "false" ]]; then
-            echo "[WARN] Failed to add $ip to nft set (config updated, nft pending next reload)" >&2
+            echo "[WARN] Failed to add $ip to nft set (stored in the file, nft pending next reload)" >&2
+        else
+            _new="true"
         fi
     fi
 
     # Report result
     if [[ "$_file_added" == "true" ]] && nftban_is_ip_in_whitelist_file "$ip"; then
-        if nftban_is_ip_in_whitelist_set "$ip"; then
-            echo "[SKIP] Already whitelisted: $ip"
+        if [[ "$_new" == "false" ]]; then   # v1.241: "[ADD]" only for what this run changed
+            if [[ "$_nft_added" == "true" ]]; then echo "[SKIP] Already whitelisted: $ip"
+            else echo "[SKIP] Already stored: $ip ($comment) [file only, nft pending]"; fi
+        elif nftban_is_ip_in_whitelist_set "$ip"; then
+            echo "[ADD] Whitelisted: $ip ($comment)"
         else
             echo "[ADD] Whitelisted: $ip ($comment) [file only, nft pending]"
         fi
@@ -378,6 +384,15 @@ nftban_whitelist_system_sync() {
                 ;;
         esac
     done
+
+    # v1.241: an operator cannot write the file or the live set. It printed "[ADD]" and "Protected: N"
+    # for addresses that were already in the file, exit 0.
+    local _wl_target="$NFTBAN_WHITELIST_SYSTEM"
+    [[ -e "$_wl_target" ]] || _wl_target="$(dirname "$_wl_target")"
+    if [[ $EUID -ne 0 && ! -w "$_wl_target" ]]; then
+        echo "ERROR: nothing was changed: $NFTBAN_WHITELIST_SYSTEM can be written only from a root shell." >&2
+        return 1
+    fi
 
     echo "═══════════════════════════════════════════════════════"
     echo "NFTBan System IP Auto-Detection"

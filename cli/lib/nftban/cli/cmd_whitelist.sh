@@ -495,15 +495,17 @@ MANUAL_HEADER_EOF
 # Add a permanent (no-expiry) entry to 99-manual.conf + apply live. Idempotent
 # (refresh: a prior line for the same IP is dropped before re-append).
 # Read-back: is `$1` (IP/CIDR) actually covered by the LIVE kernel whitelist set
-# (either family), range-aware via the oracle? rc: 0=live, 1=not-live, 2=cannot-determine.
+# (either family), range-aware via the oracle? rc: 0=live, 1=not-live, 2=cannot-determine,
+# 4=the live set of this family could not be read (v1.241: that was reported as not-live).
 _nftban_wl_static_is_live() {
     local ip="$1" core_bin="${NFTBAN_CORE_BIN:-/usr/lib/nftban/bin/nftban-core}"
-    local k4 k6 t; local -a ktoks=()
-    k4="$(_nftban_wl_read_kernel_set "ip nftban" "whitelist_ipv4" 2>/dev/null)" || true
-    k6="$(_nftban_wl_read_kernel_set "ip6 nftban" "whitelist_ipv6" 2>/dev/null)" || true
+    local k4 k6 t unread=0; local -a ktoks=()
+    k4="$(_nftban_wl_read_kernel_set "ip nftban" "whitelist_ipv4" 2>/dev/null)" || { [[ "$ip" == *:* ]] || unread=1; }
+    k6="$(_nftban_wl_read_kernel_set "ip6 nftban" "whitelist_ipv6" 2>/dev/null)" || { [[ "$ip" != *:* ]] || unread=1; }
     while IFS= read -r t; do [[ -n "$t" ]] && ktoks+=("$t"); done <<< "$k4"
     while IFS= read -r t; do [[ -n "$t" ]] && ktoks+=("$t"); done <<< "$k6"
     if [[ -x "$core_bin" ]]; then
+        [[ $unread -eq 0 ]] || return 4
         local req out nmiss
         req="{\"baseline\":$(_nftban_wl_json_arr "$ip"),\"kernel\":$(_nftban_wl_json_arr "${ktoks[@]}"),\"sessions\":[]}"
         out="$(printf '%s' "$req" | "$core_bin" whitelist-coverage 2>/dev/null)"
@@ -801,7 +803,8 @@ nftban_whitelist_mgmt_list() {
 }
 
 # Drift report: is each configured management entry LIVE in the kernel whitelist?
-# Surfaces the Scenario-A risk (configured-but-not-effective). rc 1 if any MISSING.
+# Surfaces the Scenario-A risk (configured-but-not-effective). rc 1 if any MISSING, rc 2 if any
+# entry could not be checked (UNKNOWN is not MISSING).
 nftban_whitelist_mgmt_status() {
     if [[ ! -f "$_NFTBAN_MGMT_WHITELIST_PATH" ]]; then
         echo "Management whitelist: NOT CONFIGURED ($_NFTBAN_MGMT_WHITELIST_PATH absent)."
@@ -810,7 +813,8 @@ nftban_whitelist_mgmt_status() {
         return 0
     fi
     echo "Management whitelist drift ($_NFTBAN_MGMT_WHITELIST_PATH):"
-    local any="false" missing=0 undet=0 line t tok
+    local any="false" missing=0 undet=0 line t tok why="run from a root shell"
+    [[ $EUID -ne 0 ]] || why="is it loaded? nftban status"
     while IFS= read -r line; do
         t="${line#"${line%%[![:space:]]*}"}"
         [[ -z "$t" || "${t:0:1}" == "#" ]] && continue
@@ -821,6 +825,7 @@ nftban_whitelist_mgmt_status() {
         case $? in
             0) echo "  PRESENT  $tok" ;;
             2) echo "  UNKNOWN  $tok (coverage oracle unavailable)"; undet=$((undet+1)) ;;
+            4) echo "  UNKNOWN  $tok (could not read the firewall; $why)"; undet=$((undet+1)) ;;
             *) echo "  MISSING  $tok  <-- configured but NOT live: lockout risk"; missing=$((missing+1)) ;;
         esac
     done < "$_NFTBAN_MGMT_WHITELIST_PATH"
@@ -828,6 +833,10 @@ nftban_whitelist_mgmt_status() {
     if [[ "$missing" -gt 0 ]]; then
         echo "DRIFT: $missing management entry(ies) configured but not live — run 'nftban sync' or 'nftban firewall reload'." >&2
         return 1
+    fi
+    if [[ "$undet" -gt 0 ]]; then
+        echo "UNKNOWN: $undet management entry(ies) could not be checked in the live whitelist." >&2
+        return 2
     fi
     echo "OK: all management entries are live in the kernel whitelist."
     return 0
@@ -840,7 +849,8 @@ Usage: nftban whitelist management <add|remove|list|status> [IP|CIDR]
   add <ip|cidr>      Add a PERMANENT, never-expiring, never-pruned management IP
   remove <ip|cidr>   Remove a management entry (file + live set)
   list               List configured management entries
-  status             Drift report — which entries are live vs missing
+  status             Drift report — which entries are live vs missing (exit 1: missing,
+                     exit 2: the live set could not be read)
 
 Permanent management IPs live in /etc/nftban/whitelist.d/99-management.conf and are
 exempt from banning at the durable apply boundary. Use for the fixed addresses you
@@ -965,8 +975,10 @@ nftban_whitelist_list() {
             [[ "$_first" == "true" ]] && _first=false || _json+=","
             _json+="\"$(nftban_whitelist_bare_ip "$_ip")\""
         done < <(printf '%s\n' "$_wl_v6" 2>/dev/null)
-        _json+=']}}'
+        # v1.241: "unreadable" is said here; the lists above are empty in that case too.
+        _json+=']},"whitelist_state":{"ipv4":"'"$_wl_s4"'","ipv6":"'"$_wl_s6"'"}}'
         echo "$_json"
+        [[ "$_wl_s4$_wl_s6" == okok ]] || return 2
         return 0
     fi
 
@@ -1189,7 +1201,8 @@ COMMANDS:
                          still stored in a file is named, because the next sync restores it
   remove --static <IP>   Remove IP from the permanent whitelist (99-manual.conf) + live set
   management <sub> [IP]  Durable MANAGEMENT tier (add|remove|list|status) — lockout-critical, never-pruned (99-management.conf)
-  list                   Show all whitelisted IPs
+  list [--json]          Show all whitelisted IPs. --json: whitelist_state is "unreadable" and the
+                         exit code is 2 when the live set could not be read
   verify                 Read-only: compare live kernel sets vs durable whitelist.d baseline (reports anomalies)
   sync                   Auto-detect and whitelist system IPs
   whitelistme            Whitelist your current IP (interactive)

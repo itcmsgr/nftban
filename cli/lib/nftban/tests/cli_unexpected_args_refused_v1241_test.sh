@@ -65,7 +65,7 @@ snap() { find "$CONF" -printf '%P %m\n' | sort; find "$CONF" -type f -exec sha25
 run() {   # run <flush|port|sync> args...
     : > "$REC"
     OUT="$(cd "$T" && PATH="$T/bin:$PATH" NFTBAN_LIB_DIR="$T/lib" NFTBAN_CONFIG_DIR="$CONF" NFTBAN_ETC_DIR="$CONF" \
-        NFTBAN_DATA_DIR="$T/data" NFTBAN_STATE_DIR="$T/state" NFTBAN_LOG_DIR="$T/log" NFTBAN_NO_BANNER=1 REC="$REC" timeout 60 \
+        NFTBAN_DATA_DIR="$T/data" NFTBAN_STATE_DIR="$T/state" NFTBAN_LOG_DIR="$T/log" NFTBAN_NO_BANNER=1 REC="$REC" NFTBAN_WHITELIST_SYSTEM="$CONF/00-system.conf" timeout 60 \
         bash -c '
             what="$1"; shift
             case "$what" in

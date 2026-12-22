@@ -273,6 +273,35 @@ for k in whitelist banned; do
 done
 assert_contains "$(nft_list ok whitelist || true)" "Entries: 3 (" "T11.9 list whitelist, readable: counted"
 
+echo; echo "[T12] a live set that cannot be read is reported as such, with a non-zero exit"
+rc=0; T12=$(wl_list fail --json) || rc=$?
+assert_eq "$rc" "2"                                    "T12.1 --json, unreadable: exit 2"
+assert_eq "$(jq -c '.whitelist_state' <<< "$T12")" '{"ipv4":"unreadable","ipv6":"unreadable"}' "T12.2 --json says unreadable"
+assert_eq "$(jq -c '[has("implicit"), .whitelist]' <<< "$T12")" '[true,{"ipv4":[],"ipv6":[]}]' "T12.3 the existing keys are kept"
+rc=0; T12=$(wl_list ok --json) || rc=$?
+assert_eq "$rc $(jq -c '.whitelist_state' <<< "$T12")" '0 {"ipv4":"ok","ipv6":"ok"}' "T12.4 --json, readable: exit 0, ok"
+# A stand-in for the coverage check: expected minus kernel.
+cat > "$SANDBOX/bin/core" <<'CORE'
+#!/bin/bash
+jq -c '{missing_from_kernel: (.baseline - .kernel)}'
+CORE
+chmod 755 "$SANDBOX/bin/core"
+mg_status() { NFT_MODE="$1" PATH="$SANDBOX/bin:$PATH" NFTBAN_CORE_BIN="$SANDBOX/bin/core" bash -c '
+    source "$NFTBAN_LIB_DIR/cli/cmd_whitelist.sh" >/dev/null 2>&1; _NFTBAN_MGMT_WHITELIST_PATH="$1"
+    rc=0; nftban_whitelist_mgmt_status || rc=$?; echo "RC=$rc"' _ "$SANDBOX/mgmt.conf" 2>&1; }
+printf '192.0.2.1\n2001:db8::31\n' > "$SANDBOX/mgmt.conf"
+T12=$(mg_status fail || true)
+assert_contains "$T12" "UNKNOWN  192.0.2.1 (could not read the firewall"    "T12.5 management status, IPv4, unreadable: UNKNOWN"
+assert_contains "$T12" "UNKNOWN  2001:db8::31 (could not read the firewall" "T12.6 management status, IPv6, unreadable: UNKNOWN"
+assert_not_contains "$T12" "MISSING"                   "T12.7 never MISSING"
+assert_not_contains "$T12" "lockout risk"              "T12.8 no lockout warning"
+assert_contains "$T12" "RC=2"                          "T12.9 exit 2"
+[[ $EUID -eq 0 ]] || assert_contains "$T12" "run from a root shell" "T12.10 an operator is told how to read it"
+T12=$(mg_status ok || true)
+assert_contains "$T12" "PRESENT  192.0.2.1"            "T12.11 readable: a live entry is PRESENT"
+assert_contains "$T12" "MISSING  2001:db8::31"         "T12.12 readable: a missing entry is still MISSING"
+assert_contains "$T12" "RC=1"                          "T12.13 exit 1 as before"
+
 echo; echo "[T10] advice that promises permanence uses --static"
 for f in cli/cmd_search.sh cli/cmd_list.sh core/nftban_system_ip.sh; do
     assert_eq "$(grep -qF "nftban whitelist add --static" "$NFTBAN_LIB_DIR/$f" && echo yes || echo no)" "yes" "T10 $f names the permanent form"

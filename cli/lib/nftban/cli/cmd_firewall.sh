@@ -1452,6 +1452,10 @@ _whitelist_session_list() {
         echo "(no session whitelist entries — file absent)"
         return 0
     fi
+    if [[ ! -r "$_NFTBAN_SESSION_WHITELIST_PATH" ]]; then
+        echo "UNKNOWN: $_NFTBAN_SESSION_WHITELIST_PATH cannot be read; run from a root shell." >&2
+        return 2
+    fi
 
     local now_unix
     now_unix=$(date -u +%s)
@@ -1571,6 +1575,7 @@ _whitelist_session_remove() {
 
     mv "$tmp" "$_NFTBAN_SESSION_WHITELIST_PATH"
     chmod 0640 "$_NFTBAN_SESSION_WHITELIST_PATH" 2>/dev/null || true
+    chown root:nftban "$_NFTBAN_SESSION_WHITELIST_PATH" 2>/dev/null || true
 
     # Re-count removed by diffing against the original (simpler & reliable)
     # We approximate count by re-checking presence of the IP.
@@ -1659,6 +1664,7 @@ _whitelist_session_cleanup() {
 
         mv "$tmp" "$_NFTBAN_SESSION_WHITELIST_PATH"
         chmod 0640 "$_NFTBAN_SESSION_WHITELIST_PATH" 2>/dev/null || true
+        chown root:nftban "$_NFTBAN_SESSION_WHITELIST_PATH" 2>/dev/null || true
         echo "$_rm"
     ) || return 1
     removed=${removed//[^0-9]/}; removed=${removed:-0}
