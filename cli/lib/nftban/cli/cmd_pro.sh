@@ -287,13 +287,12 @@ nftban_pro_cmd_enroll() {
             status=$(echo "$response" | jq -r '.status // "unknown"' 2>/dev/null || echo "unknown")
             expires_at=$(echo "$response" | jq -r '.expires_at // "unknown"' 2>/dev/null || echo "unknown")
 
-            # Save license info
-            mkdir -p "$NFTBAN_PRO_DATA_DIR" || return 1
-            echo "$response" > "$NFTBAN_PRO_DATA_DIR/license.json"
-            chmod 640 "$NFTBAN_PRO_DATA_DIR/license.json"
+            # v1.241 D23: root does not write the licence cache (the nftban licence unit's
+            # directory). The unit refreshes it now; the answer above is shown as-is.
             # v1.241 D23: enrolment is the operator's explicit consent; record it (root-owned
             # /etc/nftban/pro.consent). This also clears a legacy `pro disable` mark.
             nftban_pro_record_consent on "pro enroll" || return 1
+            systemctl start --no-block nftban-pro-license.service 2>/dev/null || true
 
             echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
             echo "  Enrollment Successful"
@@ -420,19 +419,19 @@ nftban_pro_cmd_status() {
     fi
 
     # Check cached license
-    if [[ -f "$NFTBAN_PRO_DATA_DIR/license.json" ]]; then
-        license_status=$(jq -r '.status // "unknown"' "$NFTBAN_PRO_DATA_DIR/license.json" 2>/dev/null || echo "unknown")
-        license_plan=$(jq -r '.plan // "unknown"' "$NFTBAN_PRO_DATA_DIR/license.json" 2>/dev/null || echo "unknown")
-        license_expires=$(jq -r '.expires_at // "unknown"' "$NFTBAN_PRO_DATA_DIR/license.json" 2>/dev/null || echo "unknown")
+    if [[ -f "$NFTBAN_PRO_LICENSE_FILE" ]]; then
+        license_status=$(nftban_pro_license_field status unknown)
+        license_plan=$(nftban_pro_license_field plan unknown)
+        license_expires=$(nftban_pro_license_field expires_at unknown)
     fi
 
     # Refresh from API if requested
     if [[ "$refresh" == "true" ]] && [[ "$token_exists" == "true" ]]; then
         nftban_pro_check_license >/dev/null 2>&1
-        if [[ -f "$NFTBAN_PRO_DATA_DIR/license.json" ]]; then
-            license_status=$(jq -r '.status // "unknown"' "$NFTBAN_PRO_DATA_DIR/license.json" 2>/dev/null || echo "unknown")
-            license_plan=$(jq -r '.plan // "unknown"' "$NFTBAN_PRO_DATA_DIR/license.json" 2>/dev/null || echo "unknown")
-            license_expires=$(jq -r '.expires_at // "unknown"' "$NFTBAN_PRO_DATA_DIR/license.json" 2>/dev/null || echo "unknown")
+        if [[ -f "$NFTBAN_PRO_LICENSE_FILE" ]]; then
+            license_status=$(nftban_pro_license_field status unknown)
+            license_plan=$(nftban_pro_license_field plan unknown)
+            license_expires=$(nftban_pro_license_field expires_at unknown)
         fi
     fi
 
@@ -692,7 +691,8 @@ nftban_pro_cmd_token_revoke() {
     echo "    Done"
 
     # Remove license cache
-    rm -f "$NFTBAN_PRO_DATA_DIR/license.json"
+    # (by name: unlinking never follows a link; v1.241 D23 also drops the pre-split copy)
+    rm -f "$NFTBAN_PRO_LICENSE_FILE" "$NFTBAN_PRO_DATA_DIR/license.json"
 
     echo ""
     echo "  Token revoked locally."

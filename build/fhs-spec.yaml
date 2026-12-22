@@ -1073,6 +1073,20 @@ directories:
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
 
+    # v1.241 D23: the PRO licence cache (license.json) and the subscription state (status.json),
+    # written ONLY by nftban-pro-license.service (User=nftban, ReadWritePaths limited to this
+    # directory) through temp + rename, 0640. Root never writes here and reads license.json as
+    # untrusted input (nftban_pro_license_field); it never decides consent (/etc/nftban/pro.consent).
+    - path: /var/lib/nftban/pro/license
+      artifact_class: state
+      retention_mode: unclassified
+      mode: "0750"
+      owner: nftban
+      group: nftban
+      description: "Pro licence cache (nftban licence unit, untrusted for root)"
+      created_by: tmpfiles
+      tmpfiles_reconcile: "z"
+
     - path: /var/lib/nftban/botscan
       artifact_class: state
       retention_mode: unclassified
