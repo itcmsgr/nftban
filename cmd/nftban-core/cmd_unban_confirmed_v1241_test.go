@@ -45,19 +45,26 @@ func TestUnban_UnbannedOnlyWhenBothRemovalsAreConfirmed(t *testing.T) {
 			name    string
 			f       confirmIPC
 			unbanR  *ipc.Response
+			kernel  func(string, bool) (string, bool, error)
 			unbans  int
-			wantErr string // "" = UNBANNED, no error
+			wantErr string // "" = no error
+			want    string // printed; "UNBANNED!" only when confirmed
 		}{
-			{"both removed", confirmIPC{storedUnbanIPC: storedUnbanIPC{stored: 1}}, nil, 1, ""},
-			{"nftband removed no stored entry", confirmIPC{}, nil, 0, "still in"},
-			{"nftband refuses the file removal", confirmIPC{refuse: "read-only file system"}, nil, 0, "read-only file system"},
-			{"nftband refuses the kernel removal", confirmIPC{storedUnbanIPC: storedUnbanIPC{stored: 1}}, refused, 1, "stored entry was removed, the kernel entry may remain"},
-			{"the kernel cannot be read again", confirmIPC{storedUnbanIPC: storedUnbanIPC{stored: 1}, recheckEr: errors.New("connection refused")}, nil, 1, "could not be read again"},
+			{"both removed", confirmIPC{storedUnbanIPC: storedUnbanIPC{stored: 1}}, nil, noKernel(t), 1, "", "has been UNBANNED!"},
+			{"nftband removed no stored entry", confirmIPC{}, nil, noKernel(t), 0, "still in", ""},
+			{"nftband refuses the file removal", confirmIPC{refuse: "read-only file system"}, nil, noKernel(t), 0, "read-only file system", ""},
+			{"nftband refuses the kernel removal", confirmIPC{storedUnbanIPC: storedUnbanIPC{stored: 1}}, refused, noKernel(t), 1, "stored entry was removed, the kernel entry may remain", ""},
+			{"no second answer, kernel unreadable", confirmIPC{storedUnbanIPC: storedUnbanIPC{stored: 1}, recheckEr: errDaemonDown}, nil,
+				func(string, bool) (string, bool, error) { return "", false, errors.New("not permitted") }, 1, "could not verify", ""},
+			{"no second answer, still in the kernel", confirmIPC{storedUnbanIPC: storedUnbanIPC{stored: 1}, recheckEr: errDaemonDown}, nil,
+				func(string, bool) (string, bool, error) { return fam.set, true, nil }, 1, "still in a kernel ban set", ""},
+			{"no second answer, gone from the kernel", confirmIPC{storedUnbanIPC: storedUnbanIPC{stored: 1}, recheckEr: errDaemonDown}, nil,
+				func(string, bool) (string, bool, error) { return "", false, nil }, 1, "", "Could not verify whether another ban still covers it"},
 		} {
 			t.Run(fam.ip+" "+c.name, func(t *testing.T) {
 				f := c.f
 				f.before, f.after, f.unbanResp = reply(true, fam.set), reply(false, ""), c.unbanR
-				cfg := withUnbanFakes(t, &f.fakeUnbanIPC, noKernel(t))
+				cfg := withUnbanFakes(t, &f.fakeUnbanIPC, c.kernel)
 				newUnbanIPC = func() unbanIPC { return &f }
 				dir := filepath.Join(cfg.ConfigDir, "blacklist.d")
 				if err := os.MkdirAll(dir, 0o750); err != nil {
@@ -71,8 +78,8 @@ func TestUnban_UnbannedOnlyWhenBothRemovalsAreConfirmed(t *testing.T) {
 				if (err == nil) != (c.wantErr == "") || (err != nil && !strings.Contains(err.Error(), c.wantErr)) {
 					t.Errorf("error = %v, want %q", err, c.wantErr)
 				}
-				if strings.Contains(out, "UNBANNED!") != (c.wantErr == "") {
-					t.Errorf("want UNBANNED = %v in:\n%s", c.wantErr == "", out)
+				if !strings.Contains(out, c.want) || strings.Contains(out, "UNBANNED!") != strings.Contains(c.want, "UNBANNED!") {
+					t.Errorf("want %q in:\n%s", c.want, out)
 				}
 				if f.unbanCalls != c.unbans {
 					t.Errorf("kernel removals = %d, want %d", f.unbanCalls, c.unbans)

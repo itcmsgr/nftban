@@ -447,7 +447,7 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 	// v1.241: read the ban sets again before anything is called free. The ranges found before the
 	// removal count too: deleting one address cuts a hole in a merged kernel range, and the next
 	// sync closes it.
-	before, stillBanned, kernelRead := cover, false, false
+	before, stillBanned := cover, false
 	resp, err = ipcClient.CheckCoverage(normalizedIP)
 	switch {
 	case err != nil:
@@ -456,11 +456,19 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 		cover.unknown = "nftband: " + resp.Error
 	default:
 		if data, ok := resp.Data.(map[string]any); ok {
-			stillBanned, kernelRead = data["banned"].(bool)
+			stillBanned, _ = data["banned"].(bool)
 			cover.readCoverage(data)
 		} else {
 			cover.unknown = "nftband sent no result"
 		}
+	}
+	// No answer from nftband about the address itself: the kernel is read directly, as in Step 2.
+	if err != nil || !resp.Success || resp.Data == nil {
+		_, held, kerr := unbanKernelHolds(normalizedIP, isIPv4)
+		if kerr != nil {
+			return fmt.Errorf("could not verify that the ban on %s is gone from the kernel (%s; %v): run nftban search %s", normalizedIP, cover.unknown, kerr, normalizedIP)
+		}
+		stillBanned = held
 	}
 	if len(cover.kernel) == 0 && len(before.kernel) > 0 {
 		if unread == "" {
@@ -484,8 +492,6 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 		fmt.Printf("See what bans it:  nftban search %s\n", normalizedIP)
 		fmt.Println()
 		return fmt.Errorf("%s is still in a kernel ban set", normalizedIP)
-	case !kernelRead:
-		return fmt.Errorf("the ban on %s %s, but the kernel ban sets could not be read again (%s): run nftban search %s", normalizedIP, removed, cover.unknown, normalizedIP)
 	case cover.unknown != "":
 		fmt.Printf("⚠️  The ban on %s %s. Could not verify whether another ban still covers it: %s\n", normalizedIP, removed, cover.unknown)
 		fmt.Println()
