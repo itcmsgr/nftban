@@ -25,8 +25,9 @@ import (
 )
 
 func TestDaemonDomainFinding(t *testing.T) {
-	oldE, oldP := selinuxEnforcePath, procRoot
-	defer func() { selinuxEnforcePath, procRoot = oldE, oldP }()
+	oldE, oldP, oldPID := selinuxEnforcePath, procRoot, daemonMainPID
+	defer func() { selinuxEnforcePath, procRoot, daemonMainPID = oldE, oldP, oldPID }()
+	daemonMainPID = func() string { return "20" }
 	for _, c := range []struct {
 		name, enforce, label, rebuild string
 		want                          Severity // "" = no finding
@@ -53,8 +54,6 @@ func TestDaemonDomainFinding(t *testing.T) {
 		if c.enforce != "" {
 			put(selinuxEnforcePath, c.enforce)
 		}
-		put(filepath.Join(procRoot, "10", "comm"), "sshd\n")
-		put(filepath.Join(procRoot, "20", "comm"), "nftband\n")
 		if c.label != "" {
 			put(filepath.Join(procRoot, "20", "attr", "current"), c.label)
 		}
@@ -68,6 +67,15 @@ func TestDaemonDomainFinding(t *testing.T) {
 		if got != c.want {
 			t.Errorf("%s: severity %q, want %q", c.name, got, c.want)
 		}
+	}
+	enforcing := filepath.Join(t.TempDir(), "enforce")
+	if err := os.WriteFile(enforcing, []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	selinuxEnforcePath, daemonMainPID = enforcing, func() string { return "0" }
+	t.Setenv("NFTBAN_VALIDATE_IN_REBUILD", "")
+	if f := daemonDomainFinding(); f == nil || f.Severity != SeverityError {
+		t.Errorf("no main PID: %v, want an error finding", f)
 	}
 	// An error finding never ends as protected or idle.
 	r := &ValidationResult{Findings: []Finding{{Code: CodeServiceDomain, Severity: SeverityError}}}

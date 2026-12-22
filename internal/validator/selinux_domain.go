@@ -9,7 +9,7 @@
 // meta:created_date="2026-12-22"
 // meta:description="Read-only check: on an SELinux Enforcing host nftband must run in nftband_t, otherwise it cannot apply bans"
 // meta:inventory.files="internal/validator/selinux_domain.go"
-// meta:inventory.binaries=""
+// meta:inventory.binaries="systemctl"
 // meta:inventory.env_vars="NFTBAN_VALIDATE_IN_REBUILD"
 // meta:inventory.config_files=""
 // meta:inventory.systemd_units=""
@@ -23,12 +23,18 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/itcmsgr/nftban/internal/procenv"
 )
 
 // Seams (tests replace them).
 var (
 	selinuxEnforcePath = "/sys/fs/selinux/enforce"
 	procRoot           = "/proc"
+	daemonMainPID      = func() string {
+		out, _ := procenv.Command("systemctl", "show", "-p", "MainPID", "--value", "nftband").Output()
+		return strings.TrimSpace(string(out))
+	}
 )
 
 // daemonDomainFinding reports an nftband that is active but not in nftband_t on an SELinux
@@ -64,23 +70,15 @@ func daemonDomainFinding() *Finding {
 	}
 }
 
-// daemonLabel returns the label of the running nftband. /proc is used because a confined caller
-// may not ask systemd for the PID.
+// daemonLabel returns the label of the main process of nftband.service.
 func daemonLabel() (string, error) {
-	comms, err := filepath.Glob(filepath.Join(procRoot, "[0-9]*", "comm"))
+	pid := daemonMainPID()
+	if pid == "" || pid == "0" {
+		return "", errors.New("systemd gives no main PID for nftband")
+	}
+	l, err := os.ReadFile(filepath.Join(procRoot, filepath.Base(pid), "attr", "current")) // #nosec G304 -- /proc/<main PID>
 	if err != nil {
-		return "", err
+		return "", errors.New("its label is not readable")
 	}
-	for _, c := range comms {
-		name, err := os.ReadFile(c) // #nosec G304 -- fixed /proc pattern (test: temp dir)
-		if err != nil || strings.TrimSpace(string(name)) != "nftband" {
-			continue
-		}
-		l, err := os.ReadFile(filepath.Join(filepath.Dir(c), "attr", "current")) // #nosec G304 -- as above
-		if err != nil {
-			return "", errors.New("permission or read error on its label")
-		}
-		return strings.TrimRight(string(l), "\x00\n"), nil
-	}
-	return "", errors.New("no nftband process found")
+	return strings.TrimRight(string(l), "\x00\n"), nil
 }
