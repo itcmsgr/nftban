@@ -130,6 +130,14 @@ jobs:
       - name: Check immutable unlock authority (v1.234, BLOCKING)
         run: ./scripts/ci/check-immutable-unlock-authority.sh
 
+      # v1.241 (firewall integrity, RC1): every nft script/fragment root loads is produced in
+      # the root-only /run/nftban-writers, and apply_ruleset applies the content it verified
+      # (never a name the service account could re-point). --selftest plants each violation.
+      - name: Check nft script integrity (v1.241, BLOCKING)
+        run: |
+          ./scripts/ci/check-nft-script-root-dir.sh
+          ./scripts/ci/check-nft-script-root-dir.sh --selftest
+
       # v1.234 (#1439) the DEB maintainer scripts carry a GENERATED copy of the
       # ownership library's code body. A stale copy, or one that carries the
       # library's SPDX/copyright/meta header, fails.
