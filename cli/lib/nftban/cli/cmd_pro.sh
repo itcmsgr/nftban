@@ -113,8 +113,9 @@ _pro_write_token_secure() {
     # Create directory if missing (atomic, avoids TOCTOU race)
     local token_dir
     token_dir=$(dirname "$token_file")
+    # v1.241 D23: never widen it (the package owns /etc/nftban root:nftban 0750; this chmod 755
+    # opened it to every local account on each enroll).
     mkdir -p "$token_dir" 2>/dev/null || true
-    chmod 755 "$token_dir" 2>/dev/null || true
 
     # Write token atomically with secure permissions
     local tmp_file="${token_file}.tmp.$$"
@@ -203,6 +204,13 @@ nftban_pro_cmd_enroll() {
         # From environment variable
         token="$NFTBAN_PRO_TOKEN"
         echo "  Using token from NFTBAN_PRO_TOKEN environment variable"
+    elif [[ -f "$NFTBAN_PRO_TOKEN_FILE" && ! -L "$NFTBAN_PRO_TOKEN_FILE" ]] \
+         && _pro_check_token_permissions "$NFTBAN_PRO_TOKEN_FILE" >/dev/null 2>&1; then
+        # v1.241 D23: re-enrolling an enrolled host (e.g. to record consent after the upgrade)
+        # reuses the stored token and server_id: no prompt, no new identity, the token file is
+        # not rewritten. A different token is given with --token-file or NFTBAN_PRO_TOKEN.
+        token=$(tr -d '\n\r' < "$NFTBAN_PRO_TOKEN_FILE")
+        echo "  Using the stored token at $NFTBAN_PRO_TOKEN_FILE (re-enrolment)"
     else
         # Interactive prompt (hidden input)
         echo "  Enter your Pro token (hidden input):"
@@ -239,6 +247,11 @@ nftban_pro_cmd_enroll() {
     local had_token=false
     [[ -f "$NFTBAN_PRO_TOKEN_FILE" ]] && had_token=true
     _pro_enroll_save_token() {
+        # v1.241 D23: the same token is not rewritten (re-enrolment is idempotent).
+        if [[ "$had_token" == true ]] && [[ "$(tr -d '\n\r' < "$NFTBAN_PRO_TOKEN_FILE" 2>/dev/null)" == "$token" ]]; then
+            echo "  Token unchanged: $NFTBAN_PRO_TOKEN_FILE"
+            return 0
+        fi
         echo "  Writing token..."
         if ! _pro_write_token_secure "$token"; then
             echo "  ERROR: Failed to write token"
@@ -287,14 +300,12 @@ nftban_pro_cmd_enroll() {
             status=$(echo "$response" | jq -r '.status // "unknown"' 2>/dev/null || echo "unknown")
             expires_at=$(echo "$response" | jq -r '.expires_at // "unknown"' 2>/dev/null || echo "unknown")
 
-            # Save license info
-            mkdir -p "$NFTBAN_PRO_DATA_DIR" || return 1
-            echo "$response" > "$NFTBAN_PRO_DATA_DIR/license.json"
-            chmod 640 "$NFTBAN_PRO_DATA_DIR/license.json"
-            # v1.241 (row 516): enrolment is explicit re-consent; clear a `pro disable` mark.
-            if declare -F nftban_pro_clear_operator_disabled >/dev/null 2>&1; then
-                nftban_pro_clear_operator_disabled || return 1
-            fi
+            # v1.241 D23: root does not write the licence cache (the nftban licence unit's
+            # directory). The unit refreshes it now; the answer above is shown as-is.
+            # v1.241 D23: enrolment is the operator's explicit consent; record it (root-owned
+            # /etc/nftban/pro.consent). This also clears a legacy `pro disable` mark.
+            nftban_pro_record_consent on "pro enroll" || return 1
+            systemctl start --no-block nftban-pro-license.service 2>/dev/null || true
 
             echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
             echo "  Enrollment Successful"
@@ -421,19 +432,19 @@ nftban_pro_cmd_status() {
     fi
 
     # Check cached license
-    if [[ -f "$NFTBAN_PRO_DATA_DIR/license.json" ]]; then
-        license_status=$(jq -r '.status // "unknown"' "$NFTBAN_PRO_DATA_DIR/license.json" 2>/dev/null || echo "unknown")
-        license_plan=$(jq -r '.plan // "unknown"' "$NFTBAN_PRO_DATA_DIR/license.json" 2>/dev/null || echo "unknown")
-        license_expires=$(jq -r '.expires_at // "unknown"' "$NFTBAN_PRO_DATA_DIR/license.json" 2>/dev/null || echo "unknown")
+    if [[ -f "$NFTBAN_PRO_LICENSE_FILE" ]]; then
+        license_status=$(nftban_pro_license_field status unknown)
+        license_plan=$(nftban_pro_license_field plan unknown)
+        license_expires=$(nftban_pro_license_field expires_at unknown)
     fi
 
     # Refresh from API if requested
     if [[ "$refresh" == "true" ]] && [[ "$token_exists" == "true" ]]; then
         nftban_pro_check_license >/dev/null 2>&1
-        if [[ -f "$NFTBAN_PRO_DATA_DIR/license.json" ]]; then
-            license_status=$(jq -r '.status // "unknown"' "$NFTBAN_PRO_DATA_DIR/license.json" 2>/dev/null || echo "unknown")
-            license_plan=$(jq -r '.plan // "unknown"' "$NFTBAN_PRO_DATA_DIR/license.json" 2>/dev/null || echo "unknown")
-            license_expires=$(jq -r '.expires_at // "unknown"' "$NFTBAN_PRO_DATA_DIR/license.json" 2>/dev/null || echo "unknown")
+        if [[ -f "$NFTBAN_PRO_LICENSE_FILE" ]]; then
+            license_status=$(nftban_pro_license_field status unknown)
+            license_plan=$(nftban_pro_license_field plan unknown)
+            license_expires=$(nftban_pro_license_field expires_at unknown)
         fi
     fi
 
@@ -447,8 +458,13 @@ nftban_pro_cmd_status() {
         inventory_last=$(jq -r '.submitted_at // "never"' "$NFTBAN_PRO_DATA_DIR/last_submit.json" 2>/dev/null || echo "never")
     fi
 
+    # v1.241 D23: consent decides whether anything is sent; a licence never does.
+    local consent vm_paused
+    consent=$(nftban_pro_consent_effective)
+    vm_paused=$(nftban_pro_vmagent_paused_notice)
+
     # Determine overall Pro status
-    if [[ "$token_exists" == "true" ]] && [[ "$license_status" == "active" ]]; then
+    if [[ "$token_exists" == "true" ]] && [[ "$license_status" == "active" ]] && [[ "$consent" == on ]]; then
         pro_enabled=true
     fi
 
@@ -456,6 +472,8 @@ nftban_pro_cmd_status() {
         cat << EOF
 {
   "pro_enabled": $pro_enabled,
+  "consent": "${consent%%:*}",
+  "vmagent_pro_paused": $([[ -n "$vm_paused" ]] && echo true || echo false),
   "token": {
     "exists": $token_exists,
     "valid_permissions": $token_valid,
@@ -484,6 +502,9 @@ EOF
     # Overall status
     if [[ "$pro_enabled" == "true" ]]; then
         echo "  Status: ACTIVE"
+    elif [[ "$token_exists" == "true" && "$consent" != on ]]; then
+        echo "  Status: $(nftban_pro_consent_message "$consent")"
+        [[ -n "$vm_paused" ]] && echo "          $vm_paused"
     elif [[ "$token_exists" == "true" ]]; then
         echo "  Status: CONFIGURED (subscription ${license_status})"
     else
@@ -566,13 +587,19 @@ nftban_pro_cmd_disable() {
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo ""
 
-    # Stop vmagent if configured for Pro
-    if [[ -f /etc/victoriametrics/vmagent.yml ]]; then
-        if grep -q "pro.nftban.com" /etc/victoriametrics/vmagent.yml 2>/dev/null; then
-            echo "  Stopping vmagent (Pro remote_write)..."
-            systemctl stop vmagent 2>/dev/null || true
-            systemctl disable vmagent 2>/dev/null || true
-            echo "    Done"
+    # Stop vmagent if configured for Pro. v1.241 D23: and move its PRO config aside, so no
+    # restart (Restart=always, boot, a manual start) resumes sending to the portal.
+    local vm_cfg="$NFTBAN_PRO_VMAGENT_CONFIG"
+    if nftban_pro_vmagent_config_is_pro "$vm_cfg"; then
+        echo "  Stopping vmagent (Pro remote_write)..."
+        systemctl stop vmagent 2>/dev/null || true
+        systemctl disable vmagent 2>/dev/null || true
+        local vm_aside
+        vm_aside="${vm_cfg}.pro-disabled.$(date +%Y%m%d_%H%M%S)"
+        if mv -f -- "$vm_cfg" "$vm_aside"; then
+            echo "    Done; the PRO vmagent config was moved aside: $vm_aside"
+        else
+            echo "  ERROR: could not move $vm_cfg aside; vmagent is stopped and disabled" >&2
         fi
     fi
 
@@ -584,15 +611,9 @@ nftban_pro_cmd_disable() {
     systemctl disable nftban-pro-inventory.timer 2>/dev/null || true
     echo "    Done"
 
-    # Update status
-    mkdir -p "$NFTBAN_PRO_DATA_DIR" || return 1
-    cat > "$NFTBAN_PRO_DATA_DIR/status.json" << EOF
-{
-  "enabled": false,
-  "reason": "user_disabled",
-  "disabled_at": "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-}
-EOF
+    # v1.241 D23: record the opt-out in the root-owned consent record. Every PRO sender
+    # checks it first; no licence refresh, update, repair or reboot changes it.
+    nftban_pro_record_consent off "pro disable" || return 1
 
     echo ""
     echo "  Pro features disabled."
@@ -699,7 +720,8 @@ nftban_pro_cmd_token_revoke() {
     echo "    Done"
 
     # Remove license cache
-    rm -f "$NFTBAN_PRO_DATA_DIR/license.json"
+    # (by name: unlinking never follows a link; v1.241 D23 also drops the pre-split copy)
+    rm -f "$NFTBAN_PRO_LICENSE_FILE" "$NFTBAN_PRO_DATA_DIR/license.json"
 
     echo ""
     echo "  Token revoked locally."
@@ -816,20 +838,24 @@ nftban_pro_cmd_inventory_run() {
 
     [[ "$verbose" == "true" ]] && echo "$(date '+%Y-%m-%d %H:%M:%S') Starting inventory collection..."
 
+    # v1.241 D23: no recorded consent = no collection and no submission (the reason is printed).
+    if ! nftban_pro_consent_given; then
+        return 0
+    fi
+
     # Step 1: Ensure server_id exists
     local server_id
     server_id=$(nftban_pro_ensure_server_id)
     [[ "$verbose" == "true" ]] && echo "  Server ID: $server_id"
 
-    # Step 2: Collect inventory to temp file
-    local tmp_file="${NFTBAN_PRO_DATA_DIR}/inventory.json.tmp"
-    mkdir -p "$NFTBAN_PRO_DATA_DIR" || return 1
-
-    nftban_pro_collect_inventory > "$tmp_file"
+    # Step 2: Collect inventory (v1.241 D23: in memory; the files are written by root through
+    # the atomic writer into the root-only /var/lib/nftban/pro, no fixed temp name)
+    local inventory
+    inventory=$(nftban_pro_collect_inventory)
 
     # Step 3: Compute hash
     local new_hash
-    new_hash=$(sha256sum "$tmp_file" | awk '{print $1}')
+    new_hash=$(printf '%s\n' "$inventory" | sha256sum | awk '{print $1}')
     [[ "$verbose" == "true" ]] && echo "  New hash: ${new_hash:0:16}..."
 
     # Step 4: Compare with existing hash
@@ -840,16 +866,14 @@ nftban_pro_cmd_inventory_run() {
 
     if [[ "$new_hash" == "$old_hash" ]]; then
         [[ "$verbose" == "true" ]] && echo "  Inventory unchanged, skipping submission"
-        rm -f "$tmp_file"
         return 0
     fi
 
     [[ "$verbose" == "true" ]] && echo "  Inventory changed, updating..."
 
     # Step 5: Update inventory files
-    mv "$tmp_file" "$NFTBAN_PRO_DATA_DIR/inventory.json"
-    echo "$new_hash" > "$NFTBAN_PRO_DATA_DIR/inventory.sha256"
-    chmod 640 "$NFTBAN_PRO_DATA_DIR/inventory.json" "$NFTBAN_PRO_DATA_DIR/inventory.sha256"
+    printf '%s\n' "$inventory" | _nftban_pro_root_write "$NFTBAN_PRO_DATA_DIR/inventory.json" || return 1
+    printf '%s\n' "$new_hash" | _nftban_pro_root_write "$NFTBAN_PRO_DATA_DIR/inventory.sha256" || return 1
 
     # Step 6: Check Pro entitlement
     if ! nftban_pro_is_enabled; then
@@ -898,9 +922,8 @@ nftban_pro_cmd_license_check() {
 
     echo "$(date '+%Y-%m-%d %H:%M:%S') Checking Pro license..."
 
-    # v1.241 (row 516): operator consent first (no license query, no state change).
-    if nftban_pro_operator_disabled; then
-        echo "  PRO disabled by the operator; nothing sent"
+    # v1.241 D23: recorded consent first (no licence query, no state change).
+    if ! nftban_pro_consent_given; then
         return 0
     fi
 

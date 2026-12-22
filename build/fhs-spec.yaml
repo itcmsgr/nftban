@@ -1109,6 +1109,20 @@ directories:
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
 
+    # v1.241 D23: the PRO licence cache (license.json) and the subscription state (status.json),
+    # written ONLY by nftban-pro-license.service (User=nftban, ReadWritePaths limited to this
+    # directory) through temp + rename, 0640. Root never writes here and reads license.json as
+    # untrusted input (nftban_pro_license_field); it never decides consent (/etc/nftban/pro.consent).
+    - path: /var/lib/nftban/pro/license
+      artifact_class: state
+      retention_mode: unclassified
+      mode: "0750"
+      owner: nftban
+      group: nftban
+      description: "Pro licence cache (nftban licence unit, untrusted for root)"
+      created_by: tmpfiles
+      tmpfiles_reconcile: "z"
+
     - path: /var/lib/nftban/botscan
       artifact_class: state
       retention_mode: unclassified
@@ -1703,6 +1717,9 @@ file_permissions:
       # owned by uid nftban. Both are root's (recursive entries below), never swept.
       - "/var/lib/nftban/backup"
       - "/var/lib/nftban/update-backups"
+      # v1.241 D23: PRO state is root's (exact entries below); the licence unit writes only
+      # pro/license (nftban:nftban 0750, its own files 0640). Never swept to nftban:nftban.
+      - "/var/lib/nftban/pro"
       # v1.241 D22 (BUG-GENERATED-LOGROTATE-FILES-CHOWNED-NFTBAN-AFTER-UPGRADE-UNKNOWN-WRITER):
       # generated/ holds the log-retention generator's state record and lock. Root writes and reads
       # them (nftban-core logretention generate in %post and the root maintenance unit; status reads
@@ -1716,6 +1733,44 @@ file_permissions:
       # and the BotGuard shared-edge list. Swept to nftban:nftban, the service account owned the
       # trusted-provider lists root turns into whitelist state. Glob entries below.
       - "/var/lib/nftban/trust"
+
+  # v1.241 D23 (owner GO 2026-12-22): PRO state that root writes and then sends or relies on.
+  # Root writes these through the atomic writer into the root-only /var/lib/nftban/pro
+  # (root:nftban 0750, no runtime chown). Copies left nftban:nftban 0640 by the former recursive
+  # sweep are restored to root:root in place by the generated exact-entry policy. status.json is
+  # the pre-v1.241 opt-out mark: read only to keep an operator's opt-out (opt-out wins).
+  - path: /var/lib/nftban/pro
+    artifact_class: state
+    pattern: "inventory.json"
+    mode: "0644"
+    owner: root
+    group: root
+    exact: true
+    type: file
+  - path: /var/lib/nftban/pro
+    artifact_class: state
+    pattern: "inventory.sha256"
+    mode: "0644"
+    owner: root
+    group: root
+    exact: true
+    type: file
+  - path: /var/lib/nftban/pro
+    artifact_class: state
+    pattern: "last_submit.json"
+    mode: "0644"
+    owner: root
+    group: root
+    exact: true
+    type: file
+  - path: /var/lib/nftban/pro
+    artifact_class: state
+    pattern: "status.json"
+    mode: "0644"
+    owner: root
+    group: root
+    exact: true
+    type: file
 
   # v1.238 (SEC-FEED-STAGING-SNAPSHOTS-OWNED-BY-NFTBAN-ACCOUNT, owner 2026-11-20): enforced feed
   # snapshots. Root downloads them (nftban-core feeds update) and four root consumers turn them into
@@ -1782,6 +1837,20 @@ file_permissions:
     mode: "0600"
     owner: root
     group: root
+    exact: true
+    type: file
+
+  # v1.241 D23: the PRO token. Written only by root (`nftban pro enroll`, _pro_write_token_secure,
+  # temp + rename); read by root and by the nftban licence unit and vmagent (bearer_token_file),
+  # hence the group. Restored in place if left wider. pro.consent (root:root 0644, written only by
+  # nftban_pro_record_consent) is deliberately NOT an exact entry: restoring its owner would make a
+  # record root did not write trusted; the reader refuses any record that is not root's instead.
+  - path: /etc/nftban
+    artifact_class: config
+    pattern: "pro.token"
+    mode: "0640"
+    owner: root
+    group: nftban
     exact: true
     type: file
 

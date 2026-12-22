@@ -1646,6 +1646,15 @@ _nftban_migrate_reports_to_log() {
             unset _nftban_dsp_out _nftban_dsp_line
         fi
 
+        # v1.241 D23 (owner decision B): a vmagent sending to PRO without a recorded consent is
+        # paused (config moved aside, then stopped + disabled); any other vmagent is left alone.
+        # Resume: nftban metrics enable --pro. Twin of the RPM %post block. Never fails configure.
+        if [ -r /usr/lib/nftban/lib/nftban_pro.sh ]; then
+            _nftban_vmp_out=$(NFTBAN_LIB_DIR=/usr/lib/nftban bash -c '. /usr/lib/nftban/lib/nftban_pro.sh >/dev/null 2>&1 && nftban_pro_upgrade_pause_vmagent' 2>&1) || true
+            [ -n "$_nftban_vmp_out" ] && log_warn "$_nftban_vmp_out"
+            unset _nftban_vmp_out
+        fi
+
         # v1.234: if the installer did not re-apply NFTBan's own +i (e.g. it stopped
         # before its Validate phase), put back exactly the flags this script removed,
         # where the record proves nothing changed the file since.

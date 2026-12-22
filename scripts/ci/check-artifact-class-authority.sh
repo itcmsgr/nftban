@@ -21,6 +21,9 @@
 # meta:inventory.network=""
 # meta:inventory.privileges="none"
 # =============================================================================
+# R-6 (v1.241 D22): a root-owned declared directory under a recursive file rule owned by another
+# account must be excluded from it. Not covered on purpose: service-account-owned directories where
+# root is a co-writer (D13 class, decided separately).
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -610,6 +613,58 @@ if r6_bad or r6_unres:
     if NO_SOURCE_MODE == "blocking": fail = 1
 else:
     ok("every source/. target resolves under a root-owned path")
+
+print()
+print("=== R-6: no root-owned directory under a recursive service-account file rule (v1.241 D22) ===")
+# A recursive file rule owned by another account than root (file_permissions, recursive: true)
+# re-owns every file below its path on install, upgrade and `permissions enforce`. A declared
+# directory owned by root holds files root writes or consumes, so it must be excluded from such
+# a rule (exclude: the path or an ancestor below the rule). Zero allowlist.
+# Scope on purpose: directories OWNED by the service account where root is a co-writer are the D13
+# class (root writes into nftban-owned dirs) and are not judged here.
+sec, rules, rcur, inex, dirs6, dcur = None, [], None, False, {}, None
+for ln in open(spec, encoding="utf-8"):
+    ln = ln.rstrip("\n")
+    m = re.match(r'^([a-z_]+):', ln)
+    if m: sec = m.group(1); rcur = dcur = None; inex = False; continue
+    if sec == "file_permissions":
+        m = re.match(r'^  - path:\s*(\S+)', ln)
+        if m: rcur = {"path": m.group(1), "ex": []}; rules.append(rcur); inex = False; continue
+        if rcur is None: continue
+        m = re.match(r'^    (owner|recursive):\s*"?([^"\s]+)"?', ln)
+        if m: rcur[m.group(1)] = m.group(2); inex = False; continue
+        m = re.match(r'^    exclude:\s*"?([^"\s]*)"?\s*$', ln)
+        if m:
+            inex = not m.group(1)
+            if m.group(1): rcur["ex"].append(m.group(1))
+            continue
+        m = re.match(r'^      - "?([^"\s]+)"?', ln)
+        if inex and m: rcur["ex"].append(m.group(1)); continue
+        if re.match(r'^    \S', ln) and not ln.strip().startswith("#"): inex = False
+    elif sec == "directories":
+        m = re.match(r'^    - path:\s*(\S+)', ln)
+        if m: dcur = dirs6.setdefault(m.group(1), {}); continue
+        m = re.match(r'^      owner:\s*"?([^"\s]+)"?', ln)
+        if dcur is not None and m: dcur["owner"] = m.group(1)
+rec6 = [r for r in rules if r.get("recursive") == "true" and r.get("owner", "root") != "root"]
+if not rec6 or not dirs6:
+    no(f"PARSE_INCOMPLETE: {len(rec6)} recursive service-account rules, {len(dirs6)} directories parsed")
+else:
+    bad6 = []
+    for r in rec6:
+        for d, a in sorted(dirs6.items()):
+            if a.get("owner") != "root" or not d.startswith(r["path"] + "/"): continue
+            if any(d == e or d.startswith(e.rstrip("/") + "/") for e in r["ex"]): continue
+            bad6.append((d, r["path"], r["owner"]))
+    if bad6:
+        no(f"{len(bad6)} root-owned directories sit under a recursive service-account file rule without an exclusion:")
+        for d, rp, ow in bad6:
+            print(f"        {d}  <- swept by file_permissions {rp} (owner {ow}, recursive)")
+        print("        -> add the directory to that rule's exclude: list (and declare its files),")
+        print("           or the service account owns what root writes there.")
+    else:
+        ok(f"no root-owned directory under the {len(rec6)} recursive service-account file rule(s) "
+           f"without an exclusion ({len(dirs6)} directories checked)")
 
 print()
 print("=== RESULT: artifact class authority " + ("PASS" if not fail else "FAIL") + " ===")

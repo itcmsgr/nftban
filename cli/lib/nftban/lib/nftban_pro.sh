@@ -41,7 +41,12 @@ fi
 : "${NFTBAN_PRO_DATA_DIR:=/var/lib/nftban/pro}"
 : "${NFTBAN_PRO_INVENTORY_FILE:=${NFTBAN_PRO_DATA_DIR}/inventory.json}"
 : "${NFTBAN_PRO_INVENTORY_HASH_FILE:=${NFTBAN_PRO_DATA_DIR}/inventory.sha256}"
-: "${NFTBAN_PRO_LICENSE_FILE:=${NFTBAN_PRO_DATA_DIR}/license.json}"
+# v1.241 D23: the licence cache and the subscription state are written by the nftban
+# licence unit only, in their own nftban-owned directory. Root never writes there and
+# treats what it reads there as untrusted input (nftban_pro_license_field).
+: "${NFTBAN_PRO_LICENSE_DIR:=${NFTBAN_PRO_DATA_DIR}/license}"
+: "${NFTBAN_PRO_LICENSE_FILE:=${NFTBAN_PRO_LICENSE_DIR}/license.json}"
+: "${NFTBAN_PRO_SUBSCRIPTION_FILE:=${NFTBAN_PRO_LICENSE_DIR}/status.json}"
 : "${NFTBAN_PRO_LAST_SUBMIT_FILE:=${NFTBAN_PRO_DATA_DIR}/last_submit.json}"
 
 # Timeouts
@@ -245,6 +250,89 @@ nftban_pro_collect_inventory() {
 EOF
 }
 
+# v1.241 D23: is this vmagent config the PRO one (it sends to the PRO portal)?
+# The generated header (setup/install_vmagent.sh create_vmagent_config_pro) or the PRO URL.
+nftban_pro_vmagent_config_is_pro() {
+    local f="$1"
+    [[ -f "$f" ]] || return 1
+    grep -qE '^# vmagent Configuration - NFTBan Pro|pro\.nftban\.com' "$f" 2>/dev/null && return 0
+    [[ -n "${NFTBAN_PRO_REMOTE_WRITE_URL:-}" ]] && grep -qF -- "$NFTBAN_PRO_REMOTE_WRITE_URL" "$f" 2>/dev/null
+}
+
+# v1.241 D23 (owner 2026-12-22, decision B): on install/upgrade (DEB postinst and RPM %post,
+# twins), a vmagent that sends to PRO without a recorded consent is paused: its config is moved
+# aside FIRST (so no restart, reboot or interrupted run can send with it), then vmagent is
+# stopped and disabled. Acts only on a config matching nftban_pro_vmagent_config_is_pro; any
+# other vmagent config, or none, is left alone. Idempotent: once moved, a re-run does nothing.
+# Resume: `nftban metrics enable --pro` (records consent=on, writes a new config, starts vmagent).
+NFTBAN_PRO_VMAGENT_PAUSED_LINE="PRO metrics paused after upgrade: consent not recorded — run: nftban metrics enable --pro"
+nftban_pro_upgrade_pause_vmagent() {
+    local cfg="$NFTBAN_PRO_VMAGENT_CONFIG" st aside
+    [[ $EUID -eq 0 ]] || return 0
+    nftban_pro_vmagent_config_is_pro "$cfg" || return 0
+    st=$(nftban_pro_consent_effective)
+    [[ "$st" == on ]] && return 0
+    aside="${cfg}.pro-paused-upgrade.$(date +%Y%m%d_%H%M%S)"
+    if ! mv -f -- "$cfg" "$aside"; then
+        echo "WARNING: could not move the PRO vmagent config aside ($cfg); stopping vmagent"
+    fi
+    systemctl stop vmagent >/dev/null 2>&1 || true
+    systemctl disable vmagent >/dev/null 2>&1 || true
+    if [[ "$st" == off ]]; then
+        echo "PRO metrics stopped: PRO disabled by the operator; the vmagent config was moved to $aside"
+    else
+        echo "$NFTBAN_PRO_VMAGENT_PAUSED_LINE (vmagent config moved to $aside)"
+    fi
+    return 0
+}
+
+# nftban_pro_vmagent_paused_notice: prints the paused line while the upgrade pause above is in
+# effect (a moved-aside PRO config, no live PRO config, consent not recorded); nothing otherwise.
+# After an opt-out nothing is waiting for consent, so it does not invite re-enabling.
+nftban_pro_vmagent_paused_notice() {
+    local cfg="$NFTBAN_PRO_VMAGENT_CONFIG" p
+    case "$(nftban_pro_consent_effective)" in on|off) return 0 ;; esac
+    nftban_pro_vmagent_config_is_pro "$cfg" && return 0
+    for p in "$cfg".pro-paused-upgrade.*; do
+        [[ -f "$p" ]] && { echo "$NFTBAN_PRO_VMAGENT_PAUSED_LINE"; return 0; }
+    done
+    return 0
+}
+
+# The existing atomic writer, loaded in a subshell: core/nftban_file_ops.sh sets umask 027,
+# strict mode and IFS when sourced. In the caller's shell that made `metrics enable --pro`
+# create /etc/victoriametrics 0750 root:root, which the vmagent account cannot enter.
+_nftban_pro_atomic_write() (
+    if ! declare -F nftban_atomic_write >/dev/null 2>&1; then
+        # shellcheck source=../core/nftban_file_ops.sh
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_file_ops.sh" 2>/dev/null || true
+    fi
+    declare -F nftban_atomic_write >/dev/null 2>&1 || { cat >/dev/null; echo "ERROR: the atomic writer is not available" >&2; exit 1; }
+    nftban_atomic_write "$1"
+)
+
+# v1.241 D23: /var/lib/nftban/pro is root's (class B): inventory.json, inventory.sha256 and
+# last_submit.json are written only by root, through the existing atomic writer
+# (core/nftban_file_ops.sh: temp in the same directory, rename). The directory must be
+# root-owned and closed to group/other writes, or nothing is written. A target that is a
+# symlink or is owned by another account (left by the pre-v1.241 recursive sweep) is
+# unlinked first, so the new file is root:root 0644 (the writer's default; no chmod/chown).
+_nftban_pro_root_write() {
+    local target="$1" d st
+    d=$(dirname -- "$target")
+    if [[ $EUID -ne 0 ]]; then
+        cat >/dev/null; echo "ERROR: writing $target requires root" >&2; return 1
+    fi
+    st=$(stat -c '%u %a' -- "$d" 2>/dev/null) || { cat >/dev/null; echo "ERROR: $d is missing" >&2; return 1; }
+    if [[ -L "$d" || "${st%% *}" != 0 ]] || (( 8#${st##* } & 8#022 )); then
+        cat >/dev/null; echo "ERROR: $d is not a root-only directory; nothing written (fix with: nftban permissions enforce)" >&2; return 1
+    fi
+    if [[ -L "$target" ]] || { [[ -e "$target" ]] && [[ "$(stat -c '%u' -- "$target" 2>/dev/null)" != 0 ]]; }; then
+        rm -f -- "$target"
+    fi
+    _nftban_pro_atomic_write "$target"
+}
+
 nftban_pro_save_inventory() {
     # Collect and save inventory to disk with SHA256 hash
     #
@@ -252,22 +340,17 @@ nftban_pro_save_inventory() {
     #   - /var/lib/nftban/pro/inventory.json
     #   - /var/lib/nftban/pro/inventory.sha256
 
-    mkdir -p "$NFTBAN_PRO_DATA_DIR" || return 1
-    chown nftban:nftban "$NFTBAN_PRO_DATA_DIR" 2>/dev/null || true
-
     # Collect inventory
     local inventory
     inventory=$(nftban_pro_collect_inventory)
 
-    # Save inventory
-    echo "$inventory" > "$NFTBAN_PRO_INVENTORY_FILE"
-    chmod 640 "$NFTBAN_PRO_INVENTORY_FILE"
+    # Save inventory (v1.241 D23: root-only directory, atomic writer; no chown of the directory)
+    printf '%s\n' "$inventory" | _nftban_pro_root_write "$NFTBAN_PRO_INVENTORY_FILE" || return 1
 
     # Calculate and save hash
     local hash
-    hash=$(echo "$inventory" | sha256sum | awk '{print $1}')
-    echo "$hash" > "$NFTBAN_PRO_INVENTORY_HASH_FILE"
-    chmod 640 "$NFTBAN_PRO_INVENTORY_HASH_FILE"
+    hash=$(printf '%s\n' "$inventory" | sha256sum | awk '{print $1}')
+    printf '%s\n' "$hash" | _nftban_pro_root_write "$NFTBAN_PRO_INVENTORY_HASH_FILE" || return 1
 
     echo "$hash"
 }
@@ -312,7 +395,7 @@ nftban_pro_operator_disabled() {
     grep -Eq '"reason"[[:space:]]*:[[:space:]]*"user_disabled"' "$f" 2>/dev/null
 }
 
-# Clear the operator-disabled mark (explicit re-consent only). rc 1 if it stays.
+# Clear the legacy operator-disabled mark (explicit re-consent only). rc 1 if it stays.
 nftban_pro_clear_operator_disabled() {
     nftban_pro_operator_disabled || return 0
     rm -f "${NFTBAN_PRO_DATA_DIR}/status.json" 2>/dev/null || true
@@ -321,6 +404,103 @@ nftban_pro_clear_operator_disabled() {
         return 1
     fi
     return 0
+}
+
+# v1.241 D23: operator consent is a root-owned record, separate from the licence, the token
+# and the timers (a licence is not consent; an active timer is not consent). It is
+# /etc/nftban/pro.consent, one line "consent=on" or "consent=off" (plus informational
+# recorded_at/recorded_by lines), written only by root through the CLI: `pro enroll` and
+# `metrics enable --pro` record on, `pro disable` (and `pro token revoke`) record off.
+# Missing, unsafe or unreadable consent means NOTHING is sent; a legacy `user_disabled`
+# mark in status.json also means nothing is sent (opt-out wins). No update, repair, reboot
+# or licence refresh writes this file.
+: "${NFTBAN_PRO_CONSENT_FILE:=/etc/nftban/pro.consent}"
+: "${NFTBAN_PRO_VMAGENT_CONFIG:=/etc/victoriametrics/vmagent.yml}"
+
+# nftban_pro_consent_state: prints on | off | missing | unsafe:<reason>. rc 0 always.
+# Safe = a regular file (not a symlink) owned by root, not group/world-writable, in a
+# directory (not a symlink) owned by root and not group/world-writable.
+nftban_pro_consent_state() {
+    local f="$NFTBAN_PRO_CONSENT_FILE" d st
+    d=$(dirname -- "$f")
+    if [[ -L "$d" ]]; then echo "unsafe:directory is a symlink ($d)"; return 0; fi
+    if [[ ! -d "$d" ]]; then echo "missing"; return 0; fi
+    st=$(stat -c '%u %a' -- "$d" 2>/dev/null) || { echo "unsafe:cannot stat $d"; return 0; }
+    if [[ "${st%% *}" != 0 ]]; then echo "unsafe:directory not owned by root ($d)"; return 0; fi
+    if (( 8#${st##* } & 8#022 )); then echo "unsafe:directory is group/world-writable ($d)"; return 0; fi
+    if [[ -L "$f" ]]; then echo "unsafe:consent file is a symlink ($f)"; return 0; fi
+    # An account that cannot enter the directory (e.g. nftban-auditor) cannot tell missing from present.
+    if [[ ! -x "$d" ]]; then echo "unreadable"; return 0; fi
+    if [[ ! -e "$f" ]]; then echo "missing"; return 0; fi
+    if [[ ! -f "$f" ]]; then echo "unsafe:consent file is not a regular file ($f)"; return 0; fi
+    st=$(stat -c '%u %a' -- "$f" 2>/dev/null) || { echo "unsafe:cannot stat $f"; return 0; }
+    if [[ "${st%% *}" != 0 ]]; then echo "unsafe:consent file not owned by root ($f)"; return 0; fi
+    if (( 8#${st##* } & 8#022 )); then echo "unsafe:consent file is group/world-writable ($f)"; return 0; fi
+    local lines
+    lines=$(head -c 512 -- "$f" 2>/dev/null | grep -E '^consent=' || true)
+    case "$lines" in
+        consent=on)  echo "on" ;;
+        consent=off) echo "off" ;;
+        *)           echo "unsafe:consent file content not recognised ($f)" ;;
+    esac
+}
+
+# nftban_pro_consent_given: rc 0 only when consent is recorded "on" and no legacy opt-out
+# mark exists. Otherwise prints the reason (stderr) and returns 1. The ONE gate for every
+# PRO sender (inventory submit, licence check, remote write enable).
+nftban_pro_consent_given() {
+    local st
+    st=$(nftban_pro_consent_effective)
+    [[ "$st" == on ]] && return 0
+    nftban_pro_consent_message "$st" >&2
+    return 1
+}
+
+# nftban_pro_consent_effective: the consent state with the legacy opt-out mark applied
+# (opt-out wins): on | off | missing | unreadable | unsafe:<reason>.
+nftban_pro_consent_effective() {
+    if nftban_pro_operator_disabled; then echo off; return 0; fi
+    nftban_pro_consent_state
+}
+
+# nftban_pro_consent_message <state>: the one wording for a consent state, shared by the
+# senders' gate, `nftban pro status` and `nftban health`.
+nftban_pro_consent_message() {
+    case "$1" in
+        on) echo "PRO consent recorded" ;;
+        off) echo "PRO disabled by the operator; nothing sent" ;;
+        missing) echo "PRO paused: consent not recorded after upgrade — run: nftban pro enroll (or nftban metrics enable --pro)" ;;
+        unreadable) echo "PRO consent cannot be read by this account (run as root or as a member of the nftban group)" ;;
+        *) echo "PRO paused: consent record is not trusted (${1#unsafe:}); nothing sent — run as root: nftban pro enroll (or nftban metrics enable --pro)" ;;
+    esac
+}
+
+# nftban_pro_record_consent on|off <command>: root only. Writes the record through the
+# existing atomic writer (core/nftban_file_ops.sh: temp in the same root-owned directory,
+# rename); a new record is root:root 0644 (the writer's default), so no chmod/chown.
+# "on" also clears a legacy `user_disabled` mark.
+nftban_pro_record_consent() {
+    local value="$1" by="${2:-nftban}"
+    case "$value" in on|off) ;; *) echo "ERROR: consent must be on or off" >&2; return 1 ;; esac
+    if [[ $EUID -ne 0 ]]; then
+        echo "ERROR: recording PRO consent requires root (run: sudo nftban ...)" >&2
+        return 1
+    fi
+    case "$(nftban_pro_consent_state)" in
+        unsafe:*) echo "ERROR: $(nftban_pro_consent_state | sed 's/^unsafe://'); PRO consent not recorded (fix with: nftban permissions enforce)" >&2; return 1 ;;
+    esac
+    printf 'consent=%s\nrecorded_at=%s\nrecorded_by=%s\n' "$value" \
+        "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$by" | _nftban_pro_atomic_write "$NFTBAN_PRO_CONSENT_FILE" || {
+        echo "ERROR: could not write $NFTBAN_PRO_CONSENT_FILE" >&2
+        return 1
+    }
+    if [[ "$value" == on ]]; then
+        nftban_pro_clear_operator_disabled || return 1
+    fi
+    [[ "$(nftban_pro_consent_state)" == "$value" ]] || {
+        echo "ERROR: PRO consent record did not read back as $value" >&2
+        return 1
+    }
 }
 
 # =============================================================================
@@ -339,9 +519,8 @@ nftban_pro_submit_inventory() {
 
     local force="${1:-false}"
 
-    # v1.241 (row 516): operator consent first.
-    if nftban_pro_operator_disabled; then
-        echo "PRO disabled by the operator; nothing sent"
+    # v1.241 D23: recorded operator consent first (missing/unsafe/off = nothing sent).
+    if ! nftban_pro_consent_given; then
         return 0
     fi
 
@@ -419,15 +598,9 @@ EOF
 
     case "$http_code" in
         200|201|202)
-            # Success - save submission record
-            cat > "$NFTBAN_PRO_LAST_SUBMIT_FILE" << EOF
-{
-  "submitted_at": "$timestamp",
-  "checksum": "$hash",
-  "http_code": $http_code,
-  "success": true
-}
-EOF
+            # Success - save submission record (v1.241 D23: root-only directory, atomic writer)
+            printf '{\n  "submitted_at": "%s",\n  "checksum": "%s",\n  "http_code": %s,\n  "success": true\n}\n' \
+                "$timestamp" "$hash" "$http_code" | _nftban_pro_root_write "$NFTBAN_PRO_LAST_SUBMIT_FILE" || true
             echo "OK: Inventory submitted successfully"
             return 0
             ;;
@@ -454,6 +627,36 @@ EOF
 # LICENSE MANAGEMENT
 # =============================================================================
 
+# v1.241 D23: the licence cache is untrusted input (the nftban service account writes it).
+# nftban_pro_license_field <field> <default>: prints the field only from a regular file
+# (not a symlink) of at most 64 KiB that parses as a JSON object; the default otherwise.
+# It never decides consent; callers use it only after nftban_pro_consent_given.
+nftban_pro_license_field() {
+    local f="$NFTBAN_PRO_LICENSE_FILE" field="$1" def="$2" sz v
+    if [[ -L "$f" || ! -f "$f" ]]; then echo "$def"; return 0; fi
+    sz=$(stat -c '%s' -- "$f" 2>/dev/null || echo 0)
+    if (( sz <= 0 || sz > 65536 )); then echo "$def"; return 0; fi
+    v=$(jq -er --arg k "$field" 'if type == "object" then (.[$k] // empty | tostring) else empty end' -- "$f" 2>/dev/null) || v=""
+    [[ -n "$v" && ${#v} -le 128 ]] && echo "$v" || echo "$def"
+}
+
+# _nftban_pro_license_dir_write <file>: stdin -> <file> in the licence directory, ONLY as
+# the nftban licence unit (never as root: root does not write into the service account's
+# directory). Temp in the same directory, then rename. rc 0 when skipped.
+_nftban_pro_license_dir_write() {
+    local target="$1" tmp
+    if [[ $EUID -eq 0 || ! -d "$NFTBAN_PRO_LICENSE_DIR" || ! -w "$NFTBAN_PRO_LICENSE_DIR" ]]; then
+        cat >/dev/null
+        return 0
+    fi
+    tmp=$(mktemp "${NFTBAN_PRO_LICENSE_DIR}/.$(basename -- "$target").XXXXXX") || return 1
+    if cat > "$tmp" && chmod 0640 "$tmp" && mv -f -- "$tmp" "$target"; then
+        return 0
+    fi
+    rm -f -- "$tmp"
+    return 1
+}
+
 nftban_pro_check_license() {
     # Check Pro license/subscription status
     #
@@ -465,8 +668,8 @@ nftban_pro_check_license() {
 
     # v1.241 (row 516): operator consent first. rc 1, not 0: 0 means "license valid" to
     # every caller (is_enabled -> enable_remote, `pro token check` -> "Validity: OK").
-    if nftban_pro_operator_disabled; then
-        echo "PRO disabled by the operator; nothing sent" >&2
+    # v1.241 D23: the licence check also contacts the portal (token, server id): consent first.
+    if ! nftban_pro_consent_given; then
         return 1
     fi
 
@@ -510,9 +713,8 @@ nftban_pro_check_license() {
 
     case "$http_code" in
         200)
-            # Save license info
-            echo "$response" > "$NFTBAN_PRO_LICENSE_FILE"
-            chmod 640 "$NFTBAN_PRO_LICENSE_FILE"
+            # Save license info (the nftban licence unit only; skipped for root callers)
+            printf '%s\n' "$response" | _nftban_pro_license_dir_write "$NFTBAN_PRO_LICENSE_FILE" || true
 
             # Check if subscription is active
             local status
@@ -541,21 +743,22 @@ nftban_pro_is_enabled() {
     #
     # Returns: 0 if enabled and valid, 1 otherwise
 
-    # v1.241 (row 516): disabled by the operator = not enabled, whatever the license cache says.
-    nftban_pro_operator_disabled && return 1
+    # v1.241 D23: no recorded consent = not enabled, whatever the licence cache says.
+    nftban_pro_consent_given 2>/dev/null || return 1
 
     # Check if token exists
     if [[ ! -f "$NFTBAN_PRO_TOKEN_FILE" ]]; then
         return 1
     fi
 
-    # Check cached license (avoid hitting endpoint every time)
+    # Check cached license (avoid hitting endpoint every time). v1.241 D23: untrusted input,
+    # read through nftban_pro_license_field (regular file, bounded, JSON object).
     if [[ -f "$NFTBAN_PRO_LICENSE_FILE" ]]; then
         local cached_status
-        cached_status=$(jq -r '.status // "unknown"' "$NFTBAN_PRO_LICENSE_FILE" 2>/dev/null || echo "unknown")
+        cached_status=$(nftban_pro_license_field status unknown)
 
         local cached_expires
-        cached_expires=$(jq -r '.expires_at // "1970-01-01"' "$NFTBAN_PRO_LICENSE_FILE" 2>/dev/null || echo "1970-01-01")
+        cached_expires=$(nftban_pro_license_field expires_at 1970-01-01)
 
         # Check if cached license is still valid (not expired)
         local now_epoch
@@ -590,22 +793,22 @@ nftban_pro_disable_remote() {
     # would let a later valid license re-enable PRO.
     nftban_pro_operator_disabled && return 0
 
-    # Mark Pro as disabled (polkit-aware refusal instead of a raw write leak)
-    mkdir -p "$NFTBAN_PRO_DATA_DIR" 2>/dev/null || true
-    if [[ $EUID -ne 0 && ! -w "$NFTBAN_PRO_DATA_DIR" ]]; then
+    # Mark the subscription state (v1.241 D23: the licence directory, nftban licence unit only;
+    # it is display state, never consent).
+    # polkit-aware refusal instead of a silent skip for a non-root caller
+    if [[ $EUID -ne 0 && ! -w "$NFTBAN_PRO_LICENSE_DIR" ]]; then
         echo "ERROR: PolicyKit/polkit authorization failed or insufficient privileges (update Pro status)" >&2
         return 1
     fi
     printf '{"enabled": false, "reason": "subscription_invalid", "disabled_at": "%s"}\n' \
-        "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" > "$NFTBAN_PRO_DATA_DIR/status.json"
+        "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" | _nftban_pro_license_dir_write "$NFTBAN_PRO_SUBSCRIPTION_FILE"
 }
 
 nftban_pro_enable_remote() {
     # Enable Pro remote submission (when subscription valid)
 
-    # v1.241 (row 516): no caller re-enables past the operator's `pro disable`.
-    if nftban_pro_operator_disabled; then
-        echo "PRO disabled by the operator; nothing sent"
+    # v1.241 D23: no caller enables the remote path without recorded consent.
+    if ! nftban_pro_consent_given; then
         return 0
     fi
 
@@ -618,14 +821,14 @@ nftban_pro_enable_remote() {
         fi
     fi
 
-    # Mark Pro as enabled (polkit-aware refusal instead of a raw write leak)
-    mkdir -p "$NFTBAN_PRO_DATA_DIR" 2>/dev/null || true
-    if [[ $EUID -ne 0 && ! -w "$NFTBAN_PRO_DATA_DIR" ]]; then
+    # Mark the subscription state (v1.241 D23: the licence directory, nftban licence unit only).
+    # polkit-aware refusal instead of a silent skip for a non-root caller
+    if [[ $EUID -ne 0 && ! -w "$NFTBAN_PRO_LICENSE_DIR" ]]; then
         echo "ERROR: PolicyKit/polkit authorization failed or insufficient privileges (update Pro status)" >&2
         return 1
     fi
     printf '{"enabled": true, "enabled_at": "%s"}\n' \
-        "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" > "$NFTBAN_PRO_DATA_DIR/status.json"
+        "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" | _nftban_pro_license_dir_write "$NFTBAN_PRO_SUBSCRIPTION_FILE"
 }
 
 # =============================================================================
@@ -638,9 +841,8 @@ nftban_pro_license_check_timer() {
 
     echo "$(date '+%Y-%m-%d %H:%M:%S') Checking Pro license..."
 
-    # v1.241 (row 516): operator consent first (no license query, no state change).
-    if nftban_pro_operator_disabled; then
-        echo "PRO disabled by the operator; nothing sent"
+    # v1.241 D23: recorded consent first (no licence query, no state change).
+    if ! nftban_pro_consent_given; then
         return 0
     fi
 
@@ -1417,12 +1619,24 @@ export -f nftban_community_submit
 export -f nftban_pro_ensure_server_id
 export -f nftban_pro_get_server_id
 export -f nftban_pro_collect_inventory
+export -f _nftban_pro_root_write
+export -f _nftban_pro_atomic_write
+export -f nftban_pro_vmagent_config_is_pro
+export -f nftban_pro_upgrade_pause_vmagent
+export -f nftban_pro_vmagent_paused_notice
+export -f nftban_pro_consent_effective
+export -f nftban_pro_consent_message
 export -f nftban_pro_save_inventory
 export -f nftban_pro_inventory_changed
 export -f nftban_pro_operator_disabled
 export -f nftban_pro_clear_operator_disabled
+export -f nftban_pro_consent_state
+export -f nftban_pro_consent_given
+export -f nftban_pro_record_consent
 export -f nftban_pro_submit_inventory
 export -f nftban_pro_check_license
+export -f nftban_pro_license_field
+export -f _nftban_pro_license_dir_write
 export -f nftban_pro_is_enabled
 export -f nftban_pro_disable_remote
 export -f nftban_pro_enable_remote

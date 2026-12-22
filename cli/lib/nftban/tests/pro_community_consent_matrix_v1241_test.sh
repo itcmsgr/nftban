@@ -9,13 +9,13 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-21"
-# meta:description="Row 516, PRO side: `nftban pro disable` keeps the token and writes status.json reason=user_disabled, but nothing read it, so the PRO senders (token-gated only) still sent on a manual service start, and a license check on a valid license called nftban_pro_enable_remote and rewrote status.json to enabled. Runs the REAL nftban_pro.sh senders with a recording curl and a recording systemctl on PATH. Matrix over the four consent combinations (community off/on x PRO off/on; PRO off = token kept + the `pro disable` status.json): community submit and send-test send only when community is on; PRO inventory submit and license check send only when PRO is on; each consent is read by its own senders only. Plus: a license-check run with a valid cached license after `pro disable` sends nothing, starts nothing and leaves status.json user_disabled; nftban_pro_enable_remote refuses past the mark; nftban_pro_clear_operator_disabled (explicit re-consent) removes it. Synthetic token/id values; in-memory sandbox, no network, no real systemd."
+# meta:description="Row 516, PRO side: `nftban pro disable` keeps the token and writes status.json reason=user_disabled, but nothing read it, so the PRO senders (token-gated only) still sent on a manual service start, and a license check on a valid license called nftban_pro_enable_remote and rewrote status.json to enabled. Runs the REAL nftban_pro.sh senders with a recording curl and a recording systemctl on PATH. Matrix over the four consent combinations (community off/on x PRO off/on; PRO off = token kept + the `pro disable` status.json): community submit and send-test send only when community is on; PRO inventory submit and license check send only when PRO is on; each consent is read by its own senders only. Plus: a license-check run with a valid cached license after `pro disable` sends nothing, starts nothing and leaves status.json user_disabled; nftban_pro_enable_remote refuses past the mark; nftban_pro_clear_operator_disabled (explicit re-consent) removes it. v1.241 D23: PRO on = a recorded consent record (the harness stands in for a trusted root-owned pro.consent by overriding nftban_pro_consent_state; the ownership checks are covered by pro_consent_gate_v1241_test); PRO off = no consent record plus the legacy mark. R1: clearing the legacy mark sends only with consent recorded. Synthetic token/id values; in-memory sandbox, no network, no real systemd."
 # meta:input="cli/lib/nftban/lib/nftban_pro.sh"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,mktemp,mkdir,cat,chmod,grep,find,wc,rm,jq"
 # meta:inventory.files="cli/lib/nftban/lib/nftban_pro.sh"
 # meta:inventory.binaries="bash,mktemp,mkdir,cat,chmod,grep,find,wc,rm,jq"
-# meta:inventory.env_vars="NFTBAN_CONFIG_DIR,NFTBAN_PRO_DATA_DIR,NFTBAN_PRO_TOKEN_FILE,NFTBAN_PRO_SERVER_ID_FILE,NFTBAN_RUN_DIR"
+# meta:inventory.env_vars="NFTBAN_CONFIG_DIR,NFTBAN_PRO_CONSENT_FILE,NFTBAN_PRO_DATA_DIR,NFTBAN_PRO_TOKEN_FILE,NFTBAN_PRO_SERVER_ID_FILE,NFTBAN_RUN_DIR"
 # meta:inventory.config_files=""
 # meta:inventory.systemd_units=""
 # meta:inventory.network=""
@@ -82,7 +82,10 @@ run() { # run <case> <community on|off> <pro on|off> <snippet>
     env -i PATH="$W/bin:/usr/bin:/bin" HOME="$d" REC="$d/rec" NFTBAN_CONFIG_DIR="$d/etc" \
         NFTBAN_PRO_DATA_DIR="$d/pro" NFTBAN_PRO_TOKEN_FILE="$d/etc/pro.token" \
         NFTBAN_PRO_SERVER_ID_FILE="$d/etc/server_id" NFTBAN_RUN_DIR="$d/run" SNIP="$4" \
+        NFTBAN_PRO_CONSENT_FILE="$d/etc/pro.consent" PRO_ON="$3" \
         bash -c 'source "$1" >/dev/null 2>&1
+                 # v1.241 D23: PRO on = consent recorded (stands in for a root-owned record).
+                 [[ "$PRO_ON" == on ]] && nftban_pro_consent_state() { echo on; }
                  NFTBAN_COMMUNITY_CONF="$NFTBAN_CONFIG_DIR/conf.d/community_stats.conf"
                  set +e +o pipefail
                  eval "$SNIP"' _ "$LIB" 2>&1
@@ -136,9 +139,9 @@ grep -q '"reason": "user_disabled"' "$W/l3/pro/status.json" && ok "L3 disable_re
     || no "L3 status.json: $(tr '\n' ' ' < "$W/l3/pro/status.json")"
 
 # R1: explicit re-consent clears the mark; PRO then sends again
-out="$(run r1 off off 'nftban_pro_clear_operator_disabled; echo "rc=$?"; nftban_pro_submit_inventory true >/dev/null 2>&1; true')"
+out="$(run r1 off off 'nftban_pro_clear_operator_disabled; echo "rc=$?"; nftban_pro_consent_state() { echo on; }; nftban_pro_submit_inventory true >/dev/null 2>&1; true')"
 [[ ! -f "$W/r1/pro/status.json" ]] && grep -qx "rc=0" <<<"$out" && [[ "$(sent r1 pro.nftban.com)" == 1 ]] \
-    && ok "R1 re-consent clears the mark and PRO sends again" || no "R1: ${out//$'\n'/|} sent=$(sent r1 pro.nftban.com)"
+    && ok "R1 re-consent (mark cleared + consent recorded) sends again" || no "R1: ${out//$'\n'/|} sent=$(sent r1 pro.nftban.com)"
 
 echo "Results: $PASS passed, $FAIL failed"
 [[ $FAIL -eq 0 ]]
