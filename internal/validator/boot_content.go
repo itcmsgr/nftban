@@ -8,14 +8,14 @@
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-11-10"
 // meta:description="Read-only check for BUG-STATUS-PROTECTED-DURING-BOOT-SET-LOAD-WINDOW: when THIS boot's nftban-boot-content load failed or was refused, the verdict stays DEGRADED until every durable ban element is present in the kernel (positive evidence). A daemon start or a sync attempt alone is not evidence."
-// meta:inventory.files="/run/nftban/boot-content.state,/proc/stat"
+// meta:inventory.files="/run/nftban-writers/boot-content.state,/proc/stat"
 // meta:inventory.binaries="nft"
 // meta:inventory.privileges="CAP_NET_ADMIN (kernel set read via the registered verifier; only after a failed load)"
 // =============================================================================
 //
 // Since v1.236 nftban-boot-content.service loads the durable contents (whitelist.d,
 // blacklist.d, feeds) before network-pre.target and records its outcome in
-// /run/nftban/boot-content.state. When that load fails, the ban sets stay empty until the
+// /run/nftban-writers/boot-content.state (v1.241; /run/nftban before). When that load fails, the ban sets stay empty until the
 // daemon's first sync — and the verdict used to read PROTECTED during that window.
 //
 // Owner decisions 2026-11-10 (v1.237 rev 4 item 1.4):
@@ -70,9 +70,10 @@ var errNoBootVerifier = errors.New("no boot-content verifier registered in this 
 
 // Seams (tests replace them).
 var (
-	bootContentStatePath = "/run/nftban/boot-content.state"
-	// The state file lives in /run/nftban, which the nftban service account owns: only a
-	// root-owned regular file is trusted (tests run unprivileged and replace this).
+	// v1.241: the root-only /run/nftban-writers (2710 root:nftban). The pre-v1.241 path
+	// /run/nftban/boot-content.state (a directory the nftban service account owns) is never read.
+	bootContentStatePath = "/run/nftban-writers/boot-content.state"
+	// Only a root-owned regular file is trusted (tests run unprivileged and replace this).
 	bootStateOwnerOK = func(uid uint32) bool { return uid == 0 }
 	bootTimeFn       = readBootTime
 	bootExpectFn     = func() (map[string][]string, error) {
@@ -111,28 +112,31 @@ type bootContentState struct {
 // bootContentFinding returns nil when there is nothing to report.
 func bootContentFinding() *Finding {
 	st, present, err := readBootContentState(bootContentStatePath)
-	if !present {
-		// No outcome recorded in this boot (/run is per boot): the unit did not run, e.g. a
-		// host upgraded to v1.236+ and not rebooted since. No claim either way.
-		return nil
-	}
-	if err != nil {
-		return &Finding{Code: CodeBootContentUnverifiable, Severity: SeverityError, Component: "boot",
-			Message:     "boot-content state unreadable (" + err.Error() + "); restoration of the durable ban sets cannot be established",
-			Remediation: "Check " + bootContentStatePath + " and `journalctl -b -u nftban-boot-content`."}
-	}
-	if st.Outcome != "content-failed" && st.Outcome != "content-refused" {
-		return nil // content-loaded, or skipped (disabled / inert): nothing owed
-	}
-	// Current boot only. /run is tmpfs, so this is defence in depth against a copied file.
-	if bt, ok := bootTimeFn(); ok && st.HasAt && st.At.Before(bt.Add(-2*time.Second)) {
-		return nil
+	// v1.241 (FS-RUN-ROOT, owner 2026-12-22): absence is never read as protection. With no
+	// record in this boot (the unit did not run: e.g. upgraded without a reboot, so the record
+	// exists only at the pre-v1.241 path, which is never read) or a record that is not a
+	// root-owned regular file, restoration is established the same way as after a failed load:
+	// every durable ban element must be in the kernel (positive evidence), else VAL-BOOT-001/002.
+	outcome, detail := st.Outcome, st.Detail
+	switch {
+	case !present:
+		outcome, detail = "not recorded", "no boot-content record in this boot (upgraded without a reboot, or the unit did not run)"
+	case err != nil:
+		outcome, detail = "not trusted", "boot-content record not trusted: "+err.Error()
+	default:
+		if st.Outcome != "content-failed" && st.Outcome != "content-refused" {
+			return nil // content-loaded, or skipped (disabled / inert): nothing owed
+		}
+		// Current boot only. /run is tmpfs, so this is defence in depth against a copied file.
+		if bt, ok := bootTimeFn(); ok && st.HasAt && st.At.Before(bt.Add(-2*time.Second)) {
+			return nil
+		}
 	}
 
 	expected, err := bootExpectFn()
 	if err != nil {
 		return &Finding{Code: CodeBootContentUnverifiable, Severity: SeverityError, Component: "boot",
-			Message:     "boot content load " + st.Outcome + " (" + st.Detail + "); the durable ban content could not be rendered to verify restoration: " + err.Error(),
+			Message:     "boot content load " + outcome + " (" + detail + "); the durable ban content could not be rendered to verify restoration: " + err.Error(),
 			Remediation: "Run: nftban firewall reload (loads the durable content in one transaction), then re-check status."}
 	}
 
@@ -147,7 +151,7 @@ func bootContentFinding() *Finding {
 		have, err := bootKernelFn(s.fam, s.set)
 		if err != nil {
 			return &Finding{Code: CodeBootContentUnverifiable, Severity: SeverityError, Component: "boot",
-				Message:     "boot content load " + st.Outcome + "; kernel set " + s.fam + "/" + s.set + " unreadable: " + err.Error(),
+				Message:     "boot content load " + outcome + "; kernel set " + s.fam + "/" + s.set + " unreadable: " + err.Error(),
 				Remediation: "Check nft access; restoration cannot be established."}
 		}
 		n := countMissing(want, have, s.exact)
@@ -165,7 +169,7 @@ func bootContentFinding() *Finding {
 	}
 	return &Finding{Code: CodeBootContentNotRestored, Severity: SeverityError, Component: "boot",
 		Message: fmt.Sprintf("boot content load %s%s (%s); %d of %d durable ban elements are not in the kernel yet (%s)",
-			st.Outcome, at, st.Detail, miss, total, strings.Join(missing, ", ")),
+			outcome, at, detail, miss, total, strings.Join(missing, ", ")),
 		Remediation: "Wait for the daemon's sync to complete, or run: nftban firewall reload. Cause: journalctl -b -u nftban-boot-content"}
 }
 
@@ -174,12 +178,11 @@ const bootStateMaxBytes = 64 << 10
 
 // readBootContentState parses the key=value state file. present=false when it does not exist.
 //
-// Trust: /run/nftban is owned by the nftban service account, so the entry can be replaced by
-// that account. The file is opened without following a symlink and without blocking (a FIFO),
-// and is used only if it is a root-owned regular file of bounded size; anything else is
-// returned as an error, which the caller reports (VAL-BOOT-002) instead of trusting.
-// Residual: that account can delete the entry, which reads as "no outcome recorded" — the
-// same as before this check existed.
+// Trust: since v1.241 the record lives in the root-only /run/nftban-writers. Defence in depth:
+// the file is opened without following a symlink and without blocking (a FIFO), and is used
+// only if it is a root-owned regular file of bounded size; anything else is returned as an
+// error. The caller never reads an absent or untrusted record as protection: it falls back to
+// the kernel comparison (VAL-BOOT-001/002).
 func readBootContentState(path string) (bootContentState, bool, error) {
 	var st bootContentState
 	f, err := os.OpenFile(filepath.Clean(path), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)

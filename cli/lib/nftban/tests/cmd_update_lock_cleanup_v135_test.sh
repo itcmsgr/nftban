@@ -51,7 +51,8 @@ export NFTBAN_LIB_DIR
 
 SANDBOX=$(mktemp -d)
 export NFTBAN_RUN_DIR="$SANDBOX/run"
-mkdir -p "$NFTBAN_RUN_DIR"
+export NFTBAN_WRITERS_DIR="$SANDBOX/writers"   # v1.241: the lock lives in the root-only dir
+mkdir -p "$NFTBAN_RUN_DIR" "$NFTBAN_WRITERS_DIR"
 trap 'rm -rf "$SANDBOX"' EXIT
 
 PASS=0
@@ -118,13 +119,21 @@ result=$(
 )
 assert_eq "$result" $'OK\nABSENT' "behav_3_release_idempotent_when_absent"
 
-# CASE 4: UPDATE_LOCK_FILE honors NFTBAN_RUN_DIR.
+# CASE 4: UPDATE_LOCK_FILE is in the root-only writers dir (v1.241; NFTBAN_WRITERS_DIR in tests),
+# never in the service-account-owned run dir.
 result=$(
     # shellcheck source=/dev/null
     source "$CMD_UPDATE"
     echo "$UPDATE_LOCK_FILE"
 )
-assert_eq "$result" "${NFTBAN_RUN_DIR}/update.lock" "behav_4_lock_path_honors_run_dir"
+assert_eq "$result" "${NFTBAN_WRITERS_DIR}/update.lock" "behav_4_lock_path_in_writers_dir"
+result=$(
+    unset NFTBAN_WRITERS_DIR
+    # shellcheck source=/dev/null
+    source "$CMD_UPDATE"
+    echo "$UPDATE_LOCK_FILE"
+)
+assert_eq "$result" "/run/nftban-writers/update.lock" "behav_4b_default_lock_path_is_root_only_dir"
 
 # CASE 5: while the lock is HELD, a second non-blocking flock fails (contention
 # is real — proves the wrapper's "another update in progress" branch can trip).
@@ -141,6 +150,21 @@ result=$(
     _release_update_lock
 )
 assert_eq "$result" "SECOND_BLOCKED" "behav_5_held_lock_blocks_second_acquire"
+
+# CASE 6 (v1.241): `nftban update --force` never removes a lock a live updater holds, also where
+# fuser cannot run (the former check read "no fuser" as "no holder" and two updaters ran together).
+result=$(
+    # shellcheck source=/dev/null
+    source "$CMD_UPDATE"
+    fuser() { return 127; }
+    _cmd_update_main() { :; }
+    exec 9>"$UPDATE_LOCK_FILE"; flock -n 9 || { echo "ACQUIRE_FAILED"; exit 0; }
+    before=$(stat -c %i "$UPDATE_LOCK_FILE")
+    nftban_cmd_update --force >/dev/null 2>&1
+    after=$(stat -c %i "$UPDATE_LOCK_FILE" 2>/dev/null || echo gone)
+    if [[ "$before" == "$after" ]]; then echo "KEPT"; else echo "REMOVED"; fi
+)
+assert_eq "$result" "KEPT" "behav_6_force_keeps_a_held_lock_without_fuser"
 
 # ---------------------------------------------------------------------------
 # STATIC — wiring guards on the production source (cheap, durable regressions).
@@ -184,6 +208,10 @@ if [[ -n "$rm_line" && -n "$close_line" && "$rm_line" -lt "$close_line" ]]; then
 else
     assert_eq "unordered" "ordered" "static_s4_release_rm_before_close"
 fi
+
+# s5 (v1.241): only the lock holder removes the file. force and repair removed it after a fuser
+#     check, which deletes a LIVE lock on a host where fuser cannot run.
+assert_eq "$(grep -c 'rm -f "$UPDATE_LOCK_FILE"' "$CMD_UPDATE")" "1" "static_s5_only_the_holder_removes_the_lock_file"
 
 echo
 echo "=========================================================="

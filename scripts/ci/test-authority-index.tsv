@@ -278,6 +278,7 @@ forward_status_published_xt_v1241_test	cli/lib/nftban/tests/forward_status_publi
 forward_store_render_v1235_test	cli/lib/nftban/tests/forward_store_render_v1235_test.sh	firewall	test	forward-policy	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 fpa_render_boot_v1229_13_test	cli/lib/nftban/tests/fpa_render_boot_v1229_13_test.sh	firewall	test	boot-projection	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 fs_nofollow_helper_boundary_v1241_test	cli/lib/nftban/tests/fs_nofollow_helper_boundary_v1241_test.sh	security	test	fs-nofollow	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+fs_run_root_v1241_test	cli/lib/nftban/tests/fs_run_root_v1241_test.sh	core	test	core	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 fsync_residual_guard_v176_test	cli/lib/nftban/tests/fsync_residual_guard_v176_test.sh	cross-cutting	test	durability-fsync	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 fullruleset_predicate_v1229_13_test	cli/lib/nftban/tests/fullruleset_predicate_v1229_13_test.sh	cross-cutting	test	shell-predicates	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 fw_count_dump_elems_bounded_v1240_test	cli/lib/nftban/tests/fw_count_dump_elems_bounded_v1240_test.sh	firewall	test	firewall-rebuild	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			

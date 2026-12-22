@@ -638,6 +638,8 @@ nftban_health_fix_directories() {
 # truncated and wrote the link's target. Now: anything but an absent path or a regular non-symlink
 # file is left alone with a warning, and the new content is created with O_EXCL (noclobber) through
 # one open and renamed over the entry (rename replaces a link, never follows it).
+# v1.241 FS-RUN-ROOT: the PID file moved to the root-only /run/nftban-writers (the checks above
+# stay as defence in depth).
 _nftban_health_fix_stale_pid_file() {
     local pid_file="${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/nftband.pid" stored_pid actual_pid tmp
     systemctl is-active nftband.service &>/dev/null || return 1

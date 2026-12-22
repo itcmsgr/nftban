@@ -2167,6 +2167,61 @@ file_permissions:
     group: root
     install_enforce: false
     created_by: tmpfiles
+  # v1.241 FS-RUN-ROOT (owner GO 2026-12-22): root job locks and root-authority records moved
+  # here from /run/nftban (owned by the nftban service account: it could replace an entry with a
+  # symlink that root then follows, or plant a record a root decision trusts). The pre-v1.241
+  # copies in /run/nftban are never read, written or removed by new code; they go at reboot.
+  # Job locks: 0600 root:root. update.lock and feeds-update.lock are created 0600 by their
+  # holder (umask 077) and NOT by tmpfiles: update.lock is removed at the end of each update
+  # (v1.135 D-UPDATE-LOCK-LEFT-BEHIND), and a permanent file would read as a "stale lock" in the
+  # update preflight and the feeds stale-age check. rebuild-recovery.lock is permanent (`>>`):
+  # tmpfiles `f`.
+  - path: /run/nftban-writers
+    artifact_class: runtime
+    pattern: "update.lock"
+    mode: "0600"
+    owner: root
+    group: root
+    install_enforce: false
+  - path: /run/nftban-writers
+    artifact_class: runtime
+    pattern: "feeds-update.lock"
+    mode: "0600"
+    owner: root
+    group: root
+    install_enforce: false
+  - path: /run/nftban-writers
+    artifact_class: runtime
+    pattern: "rebuild-recovery.lock"
+    mode: "0600"
+    owner: root
+    group: root
+    install_enforce: false
+    created_by: tmpfiles
+  # Per-boot records (install/helpers/nftban-boot-early.sh record(), root, 0640, group nftban
+  # set by the helper: the operator reads them; the auditor gets "guarantee UNKNOWN") and the
+  # daemon PID file (nftband, root, 0644). Writer-owned (install_enforce:false).
+  - path: /run/nftban-writers
+    artifact_class: runtime
+    pattern: "boot-bypass.state"
+    mode: "0640"
+    owner: root
+    group: nftban
+    install_enforce: false
+  - path: /run/nftban-writers
+    artifact_class: runtime
+    pattern: "boot-content.state"
+    mode: "0640"
+    owner: root
+    group: nftban
+    install_enforce: false
+  - path: /run/nftban-writers
+    artifact_class: runtime
+    pattern: "nftband.pid"
+    mode: "0644"
+    owner: root
+    group: nftban
+    install_enforce: false
   # The files nftban-health.service reads (by name). Writer-owned (install_enforce:false): the
   # convergence transaction (lib/module_authority.sh nftban_plan_txn_begin/commit) and the DDoS /
   # PortScan publishers write them 0640; the setgid directory gives them group nftban at creation.

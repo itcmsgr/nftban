@@ -404,7 +404,7 @@ declare -a _CONFIG_TIMER_SERVICES=(
 )
 
 # Config tracking directory
-readonly _CONFIG_TRACK_DIR="/run/nftban/config-loaded"
+readonly _CONFIG_TRACK_DIR="${NFTBAN_CONFIG_TRACK_DIR:-/run/nftban/config-loaded}"  # test seam: NFTBAN_CONFIG_TRACK_DIR
 
 # Check if daemon supports IPC reload (returns config_hash in status)
 # Returns: 0 if supports reload, 1 if not
@@ -457,27 +457,58 @@ _config_get_checksum() {
     if [[ -f "$file" ]]; then sha256sum "$file" 2>/dev/null | cut -d' ' -f1; else echo "missing"; fi
 }
 
+# _config_track_put <name> <value> — write one cache entry in _CONFIG_TRACK_DIR.
+# v1.241 FS-RUN-ROOT (e): the directory is under /run/nftban, which the nftban service account
+# owns, and this runs as root. The former fixed `<name>.tmp` was opened by name (`>` follows a
+# planted symlink and truncates its target). Now: a random temp created with O_EXCL (noclobber)
+# and written through that one open, then renamed over the entry (rename never follows a link).
+# Same pattern as the #1754 PID-file fix (_nftban_health_fix_stale_pid_file).
+# Names are relative: _config_save_loaded calls this from inside the verified directory, so a
+# later swap of the directory's NAME does not redirect the writes.
+_config_track_put() {
+    local tmp=".${1}.$$.${RANDOM}${RANDOM}"
+    if ( set -C; umask 022; printf '%s\n' "$2" > "./$tmp" ) 2>/dev/null && mv -f -- "./$tmp" "./$1" 2>/dev/null; then
+        return 0
+    fi
+    rm -f -- "./$tmp" 2>/dev/null
+    return 1
+}
+
 _config_save_loaded() {
     # Save checksums of currently loaded config (called after reload)
+    # v1.241: the cache directory must be a real directory: a symlink (or another type) planted
+    # at its name is refused, never written through.
+    if [[ -L "$_CONFIG_TRACK_DIR" ]] || { [[ -e "$_CONFIG_TRACK_DIR" ]] && [[ ! -d "$_CONFIG_TRACK_DIR" ]]; }; then
+        echo "  ⚠ $_CONFIG_TRACK_DIR is not a directory (symlink or other type): reload cache not written" >&2
+        return 1
+    fi
     mkdir -p "$_CONFIG_TRACK_DIR" || return 1
-    local config_dir="${NFTBAN_CONFIG_DIR:-/etc/nftban}"
+    local config_dir="${NFTBAN_CONFIG_DIR:-/etc/nftban}" id
+    config_dir="$(cd -P -- "$config_dir" 2>/dev/null && pwd -P)" || config_dir="${NFTBAN_CONFIG_DIR:-/etc/nftban}"
+    id="$(stat -c '%d:%i' -- "$_CONFIG_TRACK_DIR" 2>/dev/null)" || return 1
+    [[ -L "$_CONFIG_TRACK_DIR" ]] && return 1
+    # Work inside the directory: verify that the directory entered is the one checked (same
+    # device:inode), so a swap of the name between the check and the cd is refused.
+    (
+        cd -P -- "$_CONFIG_TRACK_DIR" 2>/dev/null || exit 1
+        [[ "$(stat -c '%d:%i' . 2>/dev/null)" == "$id" ]] || { echo "  ⚠ $_CONFIG_TRACK_DIR changed while being opened: reload cache not written" >&2; exit 1; }
 
-    # Main config
-    _config_get_checksum "$config_dir/nftban.conf" > "$_CONFIG_TRACK_DIR/nftban.conf.sha256.tmp" && mv -f "$_CONFIG_TRACK_DIR/nftban.conf.sha256.tmp" "$_CONFIG_TRACK_DIR/nftban.conf.sha256"
-    [[ -f "$config_dir/nftban.conf.local" ]] && \
-        { _config_get_checksum "$config_dir/nftban.conf.local" > "$_CONFIG_TRACK_DIR/nftban.conf.local.sha256.tmp" && mv -f "$_CONFIG_TRACK_DIR/nftban.conf.local.sha256.tmp" "$_CONFIG_TRACK_DIR/nftban.conf.local.sha256"; }
+        # Main config
+        _config_track_put nftban.conf.sha256 "$(_config_get_checksum "$config_dir/nftban.conf")"
+        [[ -f "$config_dir/nftban.conf.local" ]] && \
+            _config_track_put nftban.conf.local.sha256 "$(_config_get_checksum "$config_dir/nftban.conf.local")"
 
-    # Module configs
-    for conf in "$config_dir"/conf.d/*/*.conf "$config_dir"/conf.d/*.conf; do
-        [[ -f "$conf" ]] || continue
-        local name
-        name=$(basename "$conf")
-        _config_get_checksum "$conf" > "$_CONFIG_TRACK_DIR/${name}.sha256.tmp" && mv -f "$_CONFIG_TRACK_DIR/${name}.sha256.tmp" "$_CONFIG_TRACK_DIR/${name}.sha256"
-        [[ -f "${conf}.local" ]] && \
-            { _config_get_checksum "${conf}.local" > "$_CONFIG_TRACK_DIR/${name}.local.sha256.tmp" && mv -f "$_CONFIG_TRACK_DIR/${name}.local.sha256.tmp" "$_CONFIG_TRACK_DIR/${name}.local.sha256"; }
-    done
+        # Module configs
+        for conf in "$config_dir"/conf.d/*/*.conf "$config_dir"/conf.d/*.conf; do
+            [[ -f "$conf" ]] || continue
+            name=$(basename "$conf")
+            _config_track_put "${name}.sha256" "$(_config_get_checksum "$conf")"
+            [[ -f "${conf}.local" ]] && \
+                _config_track_put "${name}.local.sha256" "$(_config_get_checksum "${conf}.local")"
+        done
 
-    date +%s > "$_CONFIG_TRACK_DIR/.timestamp.tmp" && mv -f "$_CONFIG_TRACK_DIR/.timestamp.tmp" "$_CONFIG_TRACK_DIR/.timestamp"
+        _config_track_put .timestamp "$(date +%s)"
+    )
 }
 
 _config_check_changes() {

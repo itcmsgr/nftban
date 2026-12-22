@@ -43,7 +43,7 @@ no(){ FAIL=$((FAIL+1)); echo "  ✗ $1${2:+ — $2}"; }
 echo "=== v1.235: lifecycle facts in status/health (row 486, D8) ==="
 command -v jq >/dev/null || { echo "  NOT_EXECUTED: jq missing"; echo "RESULT: NOT_EXECUTED"; exit 3; }
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
-mkdir -p "$W/bin" "$W/state" "$W/run"
+mkdir -p "$W/bin" "$W/state" "$W/run" "$W/wr"
 
 if [[ ! -r "$LIBF" ]]; then
     no "lib/lifecycle_facts.sh absent in the subject: status/health show none of the four facts"
@@ -78,6 +78,7 @@ run_lf(){
     # NFTBAN_LIB_DIR -> an empty dir: the on-demand authority load must find nothing,
     # never the libraries installed on the host running the test.
     env PATH="$W/bin:/usr/bin:/bin" NFTBAN_LIB_DIR="$W/nolib" NFTBAN_STATE_DIR="$W/state" NFTBAN_RUN_DIR="$W/run" NFTBAN_LF_DISTRO_CONFS="$W/distro.conf" \
+        NFTBAN_WRITERS_DIR="$W/wr" NFTBAN_BOOT_STATE_TRUST_UID="${TRUST_UID:-$(id -u)}" \
         AUTH="$auth" LIBF="$LIBF" bash -c '
         set -Eeuo pipefail
         if [[ "$AUTH" == yes ]]; then
@@ -143,26 +144,48 @@ else _j="$(js a2)"; no "A9 JSON" "${_j:0:200}"; fi
 BYPASSUNIT=disabled STORED=0 PROJ=active run_lf b1
 [[ "$(txt b1)" == *"DIVERGENCE: the bypass unit is disabled: the emergency bypass would not act before the first load"* ]] \
     && ok "B1 bypass unit not enabled -> DIVERGENCE" || no "B1 bypass unit state not flagged" "$(grep -m1 'Emergency' <<<"$(txt b1)" || true)"
-printf 'outcome=backstop-removed\nat=2026-10-06T11:00:05Z\nmonotonic_us=7400000\n' > "$W/run/boot-bypass.state"
+printf 'outcome=backstop-removed\nat=2026-10-06T11:00:05Z\nmonotonic_us=7400000\n' > "$W/wr/boot-bypass.state"
 BYPASS=0 STORED=0 PROJ=inert run_lf b2
 t="$(txt b2)"
 if [[ "$t" == *"DIVERGENCE: emergency bypass DEGRADED: not a successful bypass: NFTBan rules WERE loaded during this bypass boot and removed (at 2026-10-06T11:00:05Z, T+7s)"* && "$t" != *"EXPECTED: EMERGENCY BYPASS ACTIVE"* ]]; then
     ok "B2 backstop-removed -> DIVERGENCE 'rules WERE loaded … removed (at …, T+7s)', never shown as a successful bypass"
 else no "B2 backstop outcome misreported" "$(grep -E 'Emergency|bypass' <<<"$t" | tr '\n' '|')"; fi
-printf 'outcome=primary\nat=2026-10-06T11:00:00Z\n' > "$W/run/boot-bypass.state"
+printf 'outcome=primary\nat=2026-10-06T11:00:00Z\n' > "$W/wr/boot-bypass.state"
 BYPASS=0 STORED=1 PROJ=inert run_lf b3
-rm -f "$W/run/boot-bypass.state"
+rm -f "$W/wr/boot-bypass.state"
 [[ "$(txt b3)" == *"ACTIVE (guarantee met: outcome=primary at 2026-10-06T11:00:00Z)"* && "$(txt b3)" == *"EXPECTED: EMERGENCY BYPASS ACTIVE"* ]] \
     && ok "B3 outcome primary -> ACTIVE, guarantee met" || no "B3 guarantee-met outcome" "$(grep -m1 Emergency <<<"$(txt b3)" || true)"
 
 for oc in "backstop-failed|delete FAILED: NFTBan rules may still be active" "backstop-unknown|the backstop outcome is UNKNOWN" "failed|the primary bypass FAILED: unit timeout"; do
-    printf 'outcome=%s\nat=2026-10-06T11:00:05Z\ndetail=unit timeout\n' "${oc%%|*}" > "$W/run/boot-bypass.state"
+    printf 'outcome=%s\nat=2026-10-06T11:00:05Z\ndetail=unit timeout\n' "${oc%%|*}" > "$W/wr/boot-bypass.state"
     BYPASS=0 STORED=0 PROJ=inert run_lf b4
     if [[ "$(txt b4)" == *"DIVERGENCE: emergency bypass DEGRADED"*"${oc#*|}"* && "$(txt b4)" != *"EXPECTED: EMERGENCY BYPASS ACTIVE"* ]]; then
         ok "B4 outcome ${oc%%|*} -> DIVERGENCE, never a successful bypass"
     else no "B4 outcome ${oc%%|*} misreported" "$(grep -m1 Emergency <<<"$(txt b4)" || true)"; fi
 done
+rm -f "$W/wr/boot-bypass.state"
+
+# v1.241 FS-RUN-ROOT: the record is read only from the root-only directory and only as a
+# root-owned regular file; anything else is the existing "guarantee UNKNOWN" branch.
+printf 'outcome=primary\nat=2026-10-06T11:00:00Z\n' > "$W/run/boot-bypass.state"   # the pre-v1.241 path
+BYPASS=0 STORED=1 PROJ=inert run_lf b5
 rm -f "$W/run/boot-bypass.state"
+[[ "$(txt b5)" == *"ACTIVE (outcome record absent: guarantee UNKNOWN)"* && "$(txt b5)" != *"guarantee met"* ]] \
+    && ok "B5 a record at the old /run/nftban path is never read -> guarantee UNKNOWN" || no "B5 old-path record read" "$(grep -m1 Emergency <<<"$(txt b5)" || true)"
+printf 'outcome=primary\nat=2026-10-06T11:00:00Z\n' > "$W/victim.state"
+ln -s "$W/victim.state" "$W/wr/boot-bypass.state"
+BYPASS=0 STORED=1 PROJ=inert run_lf b6
+rm -f "$W/wr/boot-bypass.state"
+[[ "$(txt b6)" == *"guarantee UNKNOWN"* && "$(txt b6)" != *"guarantee met"* ]] \
+    && ok "B6 planted symlink -> not followed, guarantee UNKNOWN" || no "B6 symlinked record followed" "$(grep -m1 Emergency <<<"$(txt b6)" || true)"
+ln "$W/victim.state" "$W/wr/boot-bypass.state"
+TRUST_UID=0 BYPASS=0 STORED=1 PROJ=inert run_lf b7
+rm -f "$W/wr/boot-bypass.state" "$W/victim.state"
+if [[ "$(id -u)" == 0 ]]; then
+    ok "B7 skipped (runs as root: the planted hardlink is root-owned here)"
+elif [[ "$(txt b7)" == *"guarantee UNKNOWN"* && "$(txt b7)" != *"guarantee met"* ]]; then
+    ok "B7 planted hardlink to a non-root file -> guarantee UNKNOWN"
+else no "B7 non-root record trusted" "$(grep -m1 Emergency <<<"$(txt b7)" || true)"; fi
 
 # ---- C: commit-confirm (contract §4/§6) --------------------------------------------
 dl=$(( $(date +%s) + 90 ))
