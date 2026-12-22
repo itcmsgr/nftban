@@ -129,7 +129,7 @@ func PersistBan(configDir, ip, reason, source string) (Result, string, error) {
 	lockPath := targetFile + ".lock"
 	// 0600 + filepath.Clean: the gosec gate runs with -nosec (inline #nosec is
 	// ignored), so the G302/G304 findings must be eliminated in code, not suppressed.
-	lockF, err := safety.SafeOpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0600)
+	lockF, err := safety.SafeOpenFile(lockPath, os.O_RDONLY|os.O_CREATE, 0600) // flock only: read-only, so a lock owned by another account still works
 	if err != nil {
 		return "", "", fmt.Errorf("failed to open lock %s: %w", lockPath, err)
 	}
@@ -289,7 +289,7 @@ func flockExclusiveBounded(f *os.File, lockPath string) error {
 // file's own fd does not exclude a concurrent writer). Returns the unlock function.
 func lockSibling(filePath string) (func(), error) {
 	lockPath := filePath + ".lock"
-	lockF, err := safety.SafeOpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0600)
+	lockF, err := safety.SafeOpenFile(lockPath, os.O_RDONLY|os.O_CREATE, 0600) // flock only: read-only, so a lock owned by another account still works
 	if err != nil {
 		return nil, fmt.Errorf("failed to open lock %s: %w", lockPath, err)
 	}

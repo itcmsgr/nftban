@@ -126,3 +126,25 @@ func TestPersistNoFollow_RegularUnbanWorks(t *testing.T) {
 		t.Fatalf("mode %v (%v), want 640", fi.Mode().Perm(), err)
 	}
 }
+
+// The per-reason lock carries no data (flock only): an existing lock owned by another
+// account (as root: uid 65534) must not stop an unban. Same class as the logretention lock.
+func TestPersistNoFollow_ForeignOwnedLockStillWorks(t *testing.T) {
+	configDir, bl := fixtureConfigDir(t)
+	conf := filepath.Join(bl, "99-manual.conf")
+	if err := os.WriteFile(conf, []byte("# header\n192.0.2.10\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lock := conf + ".lock"
+	if err := os.WriteFile(lock, nil, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if os.Geteuid() == 0 {
+		if err := os.Chown(lock, 65534, 65534); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := UnpersistBan(configDir, "192.0.2.10"); err != nil || n != 1 {
+		t.Fatalf("UnpersistBan with a foreign-owned lock = %d, %v", n, err)
+	}
+}
