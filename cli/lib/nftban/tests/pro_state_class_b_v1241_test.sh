@@ -50,7 +50,7 @@ mk_tree() {
 }
 mkdir -p "$W/bin"
 for c in chown chmod; do
-    printf '#!/bin/bash\nop="$1"; shift\n[[ "$op" == -h ]] && { op="$1"; shift; }\nfor f in "$@"; do echo "%s $op $f" >> "%s/log"; done\n' "$c" "$W" > "$W/bin/$c"
+    printf '#!/bin/bash\nop="$1"; shift\n[[ "$op" == -h ]] && { op="$1"; shift; }\nfor f in "$@"; do [[ "$f" == ./* ]] && f="$PWD/${f#./}"; echo "%s $op $f" >> "%s/log"; done\n' "$c" "$W" > "$W/bin/$c"
     chmod +x "$W/bin/$c"
 done
 check_log() { # check_log <label> [account]
