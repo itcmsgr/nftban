@@ -2399,7 +2399,7 @@ _status_section_health() {
     fi
 
     # Show hints if not OK (only in non-quiet mode)
-    if [[ $quiet_mode -eq 0 ]] && { [[ "$health_status" != "PROTECTED" && "$health_status" != "OK" ]] || [[ "$combined_posture" != "PROTECTED" ]]; }; then
+    if [[ $quiet_mode -eq 0 ]] && { [[ "$health_status" != "PROTECTED" ]] || [[ "$combined_posture" != "PROTECTED" ]]; }; then
         echo "      → Details: nftban health check"
     fi
     echo ""

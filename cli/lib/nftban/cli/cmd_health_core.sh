@@ -343,7 +343,7 @@ nftban_health_cmd_fix() {
             -*)
                 # v1.241: an unknown option was ignored, so a mistyped --dry-run repaired for real.
                 echo "ERROR: Unknown option for 'health fix': $arg" >&2
-                echo "No changes were made. For the available options, run: nftban health fix --help" >&2
+                echo "No changes were made. Valid targets: permissions, directories, services, config, polkit, nftables, whitelist, daemon, displaced, all" >&2
                 return 1
                 ;;
             *) args+=("$arg") ;;
@@ -360,7 +360,7 @@ nftban_health_cmd_fix() {
             echo "ERROR: Dry-run is not supported for target '${args[*]}'." >&2
             echo "No changes were made." >&2
             echo "Supported dry-run target: displaced" >&2
-            echo "For the available options, run: nftban health fix --help" >&2
+            echo "Valid targets without a dry run: permissions, directories, services, config, polkit, nftables, whitelist, daemon, all" >&2
             return 1
         fi
         echo "NFTBan Health Fix"
