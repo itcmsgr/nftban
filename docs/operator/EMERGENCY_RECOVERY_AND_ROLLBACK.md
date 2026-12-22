@@ -89,15 +89,13 @@ fails, the update aborts unless you pass `--force`.
   `usr/sbin/nftban`, and `etc/nftban` exist.
 - **Where it is written:** `/var/lib/nftban/update-backups/`, as
   `nftban-<version>-<YYYYMMDD-HHMMSS>.tar.gz`.
-  (Note: the `nftban rollback --help` text prints an older path, `/var/lib/nftban/update/backups/`.
-  That string is stale — the real directory is `/var/lib/nftban/update-backups/`.)
 - **Retention:** the newest `NFTBAN_UPDATE_BACKUP_COUNT` archives are kept (default 3); older ones are
   pruned.
 
 Inspect backups without changing anything:
 
 ```bash
-nftban update list        # list available backups
+nftban rollback list      # list available backups (as of v1.241; up to v1.240 use: nftban update list)
 nftban update history     # update history
 ```
 
@@ -106,6 +104,9 @@ Roll back to the most recent backup:
 ```bash
 nftban update rollback    # alias: nftban rollback
 ```
+
+As of v1.241 any other argument is refused and nothing changes. Up to v1.240.0 every argument except
+help was ignored: `nftban rollback --list` restored the latest backup.
 
 Rollback selects the newest `nftban-*.tar.gz`, repairs broken package state if needed, clears any
 immutable flags, and extracts the archive over `/`. On a `.deb` system it re-runs

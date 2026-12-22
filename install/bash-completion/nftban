@@ -130,7 +130,7 @@ _nftban() {
     local snapshot_cmds="create list --json help"
     local zabbix_cmds="setup status test push reload template discover targets config --json help"
     local preflight_cmds="--strict --json help"
-    local rollback_cmds="--list --version --dry-run --json help"
+    local rollback_cmds="list help"
     local scale_cmds="status --json help"
 
     # Global options available for most commands

@@ -674,6 +674,7 @@ _cc_rollback_lists_tx() {
     while IFS= read -r path; do
         path="./${path#"$CC_CONFIG"/}"
         while IFS=$'\t' read -r el fam set _ line; do
+            [[ "${1:-}" == no-whitelist && "$set" == whitelist_* ]] && continue
             if [[ "$line" == *EXPIRES_AT=* ]]; then
                 left="${line#*EXPIRES_AT=}"; left=$(date -u -d "${left%%[[:space:]]*}" +%s 2>/dev/null) || continue
                 left=$((left - $(cc_now))); (( left > 0 )) || continue
@@ -860,6 +861,19 @@ _cc_switch() {
     case "$s" in on|off|invalid) printf '%s' "$s" ;; *) printf 'unknown' ;; esac
 }
 
+# _cc_whitelist_exact <conflicts>: after an accepted rollback transaction. nft joined neighbouring
+# whitelist entries into one range with one lifetime, so a stored entry could leave the kernel with a
+# timed one before the daemon's next sync. The stored whitelist (already restored) is written once more,
+# exactly. Not while a whitelist.d file is in conflict: the kernel stays at the baseline then. A failure
+# is logged and does not change the rollback result: the sync is the second chance. rc 1 = not written.
+_cc_whitelist_exact() {
+    local core="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core" out
+    [[ ",$1" == *",whitelist.d/"* ]] && return 1
+    out="$(nftban_writers_run timeout 60 "$core" ruleset whitelist-exact --stored "$CC_CONFIG" 2>&1)" && return 0
+    logger -t nftban -p daemon.warning "commit-confirm rollback: whitelist not written exactly ($(_cc_oneline "$out" | cut -c1-300)); the loaded entries stay, the next sync corrects them" 2>/dev/null || true
+    return 1
+}
+
 # nftban firewall rollback <apply_id> [--auto|--boot]   (--enable: called by `nftban enable` only)
 cc_rollback() {
     local id="${1:-}" mode="${2:-manual}" rc=0
@@ -883,7 +897,7 @@ cc_rollback() {
 }
 
 _cc_rollback_locked() {
-    local id="${1:-}" mode="${2:-manual}" rec_id st conflicts tx err tables proj_fail="" lists_note="" tx_failed=""
+    local id="${1:-}" mode="${2:-manual}" rec_id st conflicts tx err tables proj_fail="" lists_note="" tx_failed="" wl_left=""
     if ! cc_lock; then
         if [[ "$mode" == "--auto" ]]; then
             _cc_rollback_lock_busy "$id" && return 0
@@ -978,7 +992,11 @@ _cc_rollback_locked() {
         cat "$tx.head" "$CC_WORK/kernel-before.nft" > "$tx"
         # v1.241: bans, unbans, whitelist entries and ports changed during the confirmation window stay.
         # If the kernel refuses that addition, the pre-apply tables alone are loaded, as before v1.241.
-        if ! { { cat "$tx.head"; _cc_rollback_lists_tx; } > "$tx.lists" && nftban_nft_write -f "$tx.lists" >"$tx.err" 2>&1; }; then
+        # nft can refuse a stored and a timed neighbour added in one file ("File exists", 1.0.9): the
+        # whitelist additions alone are then left to the exact write below, so the bans stay.
+        if { { cat "$tx.head"; _cc_rollback_lists_tx; } > "$tx.lists" && nftban_nft_write -f "$tx.lists" >"$tx.err" 2>&1; }; then :
+        elif { { cat "$tx.head"; _cc_rollback_lists_tx no-whitelist; } > "$tx.lists" && nftban_nft_write -f "$tx.lists" >/dev/null 2>&1; }; then wl_left=1
+        else
             lists_note="Bans and unbans made during the confirmation window could not be kept in the kernel; entries stored in files return with the next sync. Check: nftban list banned. Reason: $(_cc_oneline "$(head -c 300 "$tx.err" 2>/dev/null)")"
             err=$(nftban_nft_write -f "$tx" 2>&1) || tx_failed=1
         fi
@@ -1011,6 +1029,8 @@ _cc_rollback_locked() {
             return 1
         fi
         rm -f "$tx"
+        _cc_whitelist_exact "$conflicts" || [[ -z "$wl_left" ]] \
+            || lists_note="Whitelist entries added during the confirmation window could not be kept in the kernel; the stored ones return with the next sync. Check: nftban whitelist verify."
     fi
     # 3. Projection: it was never published; make sure it is the baseline's. (--enable: not here;
     #    enable publishes the projection of the restored configuration itself.)

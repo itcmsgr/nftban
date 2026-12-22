@@ -404,9 +404,8 @@ nftban_cmd_queue() {
                     ;;
 
                 purge)
-                    local days="${1:-7}"
-                    echo "Purging DLQ tasks older than $days days..."
-                    nftban_queue_dlq_purge "$days"
+                    # The number is checked there, before anything is deleted.
+                    nftban_queue_dlq_purge "$@"
                     ;;
 
                 show)
