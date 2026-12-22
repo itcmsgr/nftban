@@ -37,6 +37,10 @@ Group=root
 # v1.235: skipped (not failed) without firewall authority.
 ExecCondition=+/usr/lib/nftban/bin/nftband --authority-check
 ExecStart=/usr/sbin/nftban tunnel scan --quiet
+# v1.241: `nftban tunnel scan` now exits 1 when the DNS log cannot be read or there is no
+# local resolver. That result is in tunnel.log and `nftban tunnel status`; the advisory
+# scan does not leave a failed unit behind, as before.
+SuccessExitStatus=1
 
 # Logging
 StandardOutput=journal

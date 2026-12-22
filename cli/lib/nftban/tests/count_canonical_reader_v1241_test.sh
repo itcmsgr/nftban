@@ -38,6 +38,7 @@ mkdir -p "$W/bin" "$W/fx"
 cat > "$W/bin/nft" <<'STUB'
 #!/usr/bin/env bash
 json=0; [[ "${1:-}" == "-j" ]] && { json=1; shift; }
+[[ "$*" == "list tables" ]] && { printf 'table ip nftban\ntable ip6 nftban\n'; exit 0; }
 # `list table` answers for the table-presence checks of sync status
 [[ "${1:-} ${2:-}" == "list table" ]] && { echo "table $3 nftban {"; echo "}"; exit 0; }
 [[ "${1:-} ${2:-}" == "list set" ]] || exit 1

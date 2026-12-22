@@ -94,9 +94,9 @@ nftban_cmd_tunnel() {
             return 1
             ;;
     esac
-
-    echo "# NFTBAN_CMD_EXIT: tunnel"
-    return 0
+    # v1.241 (BUG-TUNNEL-SUBCOMMANDS-ALWAYS-RC0-AND-STDOUT-MARKER): the exit code of the
+    # subcommand is the exit code of the command. It used to be 0 always, followed by a
+    # test marker on stdout, which also broke `--json` readers.
 }
 
 # =============================================================================
@@ -277,7 +277,7 @@ _tunnel_cmd_enable() {
         echo "$content" | nftban_atomic_write "$local_conf"
     else
         echo "$content" > "$local_conf"
-    fi
+    fi || { echo "ERROR: could not write $local_conf; tunnel monitoring was not enabled" >&2; return 1; }
 
     # Create state directory
     local state_dir
@@ -287,9 +287,12 @@ _tunnel_cmd_enable() {
     chmod 750 "$state_dir" 2>/dev/null || true
 
     # Enable and start timer
-    systemctl daemon-reload
-    systemctl enable nftban-tunnel.timer
-    systemctl start nftban-tunnel.timer
+    systemctl daemon-reload || true
+    if ! systemctl enable nftban-tunnel.timer || ! systemctl start nftban-tunnel.timer; then
+        echo "ERROR: the setting was saved, but nftban-tunnel.timer could not be enabled and started" >&2
+        echo "Check: systemctl status nftban-tunnel.timer" >&2
+        return 1
+    fi
 
     echo "Tunnel suspicion monitoring enabled (advisory-only)"
     echo ""
@@ -333,11 +336,18 @@ _tunnel_cmd_disable() {
         echo "$content" | nftban_atomic_write "$local_conf"
     else
         echo "$content" > "$local_conf"
-    fi
+    fi || { echo "ERROR: could not write $local_conf; tunnel monitoring was not disabled" >&2; return 1; }
 
-    # Stop and disable timer
+    # Stop and disable timer. A timer that is not installed is not an error; one that is
+    # still active or enabled afterwards is.
     systemctl stop nftban-tunnel.timer 2>/dev/null || true
     systemctl disable nftban-tunnel.timer 2>/dev/null || true
+    if systemctl is-active --quiet nftban-tunnel.timer 2>/dev/null \
+       || systemctl is-enabled --quiet nftban-tunnel.timer 2>/dev/null; then
+        echo "ERROR: the setting was saved, but nftban-tunnel.timer is still active or enabled" >&2
+        echo "Check: systemctl status nftban-tunnel.timer" >&2
+        return 1
+    fi
 
     echo "Tunnel suspicion monitoring disabled"
 }
