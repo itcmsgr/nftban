@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-06-15"
-# meta:description="B1 CLI/text-UX lane (v1.187.2) guards: (1) UX-BANNER-TEXT — the unified banner tagline is the Firewall-first wording 'Open-source Linux Firewall & IPS for nftables' and the old IPS-first 'Open-source Linux IPS & nftables FW' is gone; NFTBAN_VERSION_NAME is 'Linux Firewall & IPS for nftables'. (2) UX-UPDATE-LOCK — the lock-contention message points the user to 'tail -f .../update.log', explains 'nftban update force' clears only a STALE lock, and best-effort names the in-progress PID; the old terse 'Another update is in progress / clear stale lock' wording is gone. Hermetic: behavioral banner render + source-content guards; no host/nft/IPC."
+# meta:description="B1 CLI/text-UX lane (v1.187.2) guards: (1) UX-BANNER-TEXT — the unified banner tagline is the Firewall-first wording 'Open-source Linux Firewall & IPS for nftables' and the old IPS-first 'Open-source Linux IPS & nftables FW' is gone; NFTBAN_VERSION_NAME is 'Linux Firewall & IPS for nftables'. (2) UX-UPDATE-LOCK — the lock-contention message points the user to 'tail -f .../update.log', says that the lock ends with its process (v1.241: update force no longer removes the file), and best-effort names the in-progress PID; the old terse 'Another update is in progress / clear stale lock' wording is gone. Hermetic: behavioral banner render + source-content guards; no host/nft/IPC."
 #
 # meta:inventory.files="b1_text_ux_v1872_test.sh"
 # meta:inventory.binaries="bash,grep"
@@ -70,7 +70,7 @@ echo "PASS 1c: nftban_output.sh tagline source is Firewall-first"
 upd="$NFTBAN_LIB_DIR/cli/cmd_update.sh"
 # the contention block must point to the log tail + explain STALE-only force
 grep -qF -- "tail -f \${UPDATE_LOG_FILE}" "$upd" || fail "update-lock message missing 'tail -f \${UPDATE_LOG_FILE}' hint"
-grep -qiF -- "clears a STALE lock" "$upd" || fail "update-lock message missing STALE-only clarification"
+grep -qF -- "The lock ends with that process" "$upd" || fail "update-lock message does not say that the lock ends with its process"
 grep -qF -- "In-progress update: PID" "$upd" || fail "update-lock message missing best-effort PID line"
 # old terse wording gone
 grep -qF -- "If no update is running, use 'nftban update force' to clear stale lock" "$upd" \

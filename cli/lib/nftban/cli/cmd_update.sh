@@ -436,7 +436,7 @@ _cmd_update_main() {
             _update_log INFO "In-progress update: PID ${_holder}${_hstart:+ (started ${_hstart})}"
         fi
         _update_log INFO "Watch it finish:  tail -f ${UPDATE_LOG_FILE}"
-        _update_log INFO "Only if you are sure none is running (e.g. after a crash or reboot), 'nftban update force' clears a STALE lock."
+        _update_log INFO "The lock ends with that process, also after a crash or reboot; no file has to be removed."
         # We did NOT acquire the lock — a live updater holds it. Close our fd
         # but DO NOT remove the file: it belongs to the running updater.
         exec 9>&- 2>/dev/null || true
@@ -1544,13 +1544,8 @@ _cmd_update_repair() {
             fi
         fi
 
-        # Clean stale nftban update lock if exists and no process holds it
-        if [[ -f "$UPDATE_LOCK_FILE" ]]; then
-            if ! fuser "$UPDATE_LOCK_FILE" &>/dev/null 2>&1; then
-                rm -f "$UPDATE_LOCK_FILE" 2>/dev/null || true
-                _update_log INFO "Removed stale nftban update lock"
-            fi
-        fi
+        # v1.241: the nftban update lock file is not removed here (see the force branch in
+        # nftban_cmd_update): a leftover file does not block, and without fuser this removed a LIVE lock.
 
         # Run dpkg configure to finalize any pending configurations
         # (v1.241: confdef+confold — an edited conffile is kept, no prompt)
@@ -1587,13 +1582,6 @@ _cmd_update_repair() {
         fi
     else
         _update_log INFO "Not a dpkg-based system, skipping dpkg configure"
-        # Still clean stale nftban update lock on non-dpkg systems
-        if [[ -f "$UPDATE_LOCK_FILE" ]]; then
-            if ! fuser "$UPDATE_LOCK_FILE" &>/dev/null 2>&1; then
-                rm -f "$UPDATE_LOCK_FILE" 2>/dev/null || true
-                _update_log INFO "Removed stale nftban update lock"
-            fi
-        fi
     fi
 
     # Step 4: Offer backup restore if repair couldn't fully fix things

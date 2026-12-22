@@ -209,6 +209,10 @@ else
     assert_eq "unordered" "ordered" "static_s4_release_rm_before_close"
 fi
 
+# s5 (v1.241): only the lock holder removes the file. force and repair removed it after a fuser
+#     check, which deletes a LIVE lock on a host where fuser cannot run.
+assert_eq "$(grep -c 'rm -f "$UPDATE_LOCK_FILE"' "$CMD_UPDATE")" "1" "static_s5_only_the_holder_removes_the_lock_file"
+
 echo
 echo "=========================================================="
 echo "Results: $PASS passed, $FAIL failed"
