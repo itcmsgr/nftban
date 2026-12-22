@@ -1301,7 +1301,8 @@ _nftban_report_enter() {
         [[ -n "$part" && "$part" != "." ]] || continue
         [[ "$part" != ".." ]] || return 1
         [[ -e "./$part" || -L "./$part" ]] || mkdir -- "./$part" || return 1
-        id=$(stat -c '%F %d:%i' -- "./$part") || return 1
+        # LC_ALL=C: %F is translated
+        id=$(LC_ALL=C stat -c '%F %d:%i' -- "./$part") || return 1
         if [[ "$id" == "symbolic link "* ]]; then
             own=$(stat -c '%u' .) || return 1
             mode=$(stat -c '%a' .) || return 1
@@ -1311,7 +1312,7 @@ _nftban_report_enter() {
             continue
         fi
         cd -P -- "./$part" || return 1
-        [[ "$(stat -c '%F %d:%i' .)" == "$id" ]] || return 1
+        [[ "$(LC_ALL=C stat -c '%F %d:%i' .)" == "$id" ]] || return 1
     done
 }
 
@@ -1325,7 +1326,7 @@ _nftban_report_open_tmp() {
     { exec {_NFTBAN_RT_FD}>"$_NFTBAN_RT_NAME"; } 2>/dev/null || rc=1
     set +o noclobber
     (( rc == 0 )) || return 1
-    [[ "$(stat -c '%F %d:%i' -- "$_NFTBAN_RT_NAME" 2>/dev/null)" == "regular empty file $(stat -L -c '%d:%i' "/proc/self/fd/$_NFTBAN_RT_FD")" ]]
+    [[ "$(LC_ALL=C stat -c '%F %d:%i' -- "$_NFTBAN_RT_NAME" 2>/dev/null)" == "regular empty file $(stat -L -c '%d:%i' "/proc/self/fd/$_NFTBAN_RT_FD")" ]]
 }
 
 # Publish one report (v1.241 D18). (nftban_report_fhs/module/port.sh define their own
