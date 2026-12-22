@@ -7,7 +7,7 @@
 // meta:type="lib"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-12-22"
-// meta:description="Checks a source install before anything is written: the SELinux policy module of the source tree must load"
+// meta:description="Checks a source install before anything is written: the binaries must match the source tree and its SELinux policy module must load"
 // meta:inventory.files="cmd/nftban-installer/source_preflight.go"
 // meta:inventory.binaries="semodule,make"
 // meta:inventory.env_vars=""
@@ -27,9 +27,11 @@ import (
 
 	"github.com/itcmsgr/nftban/internal/installer/executor"
 	"github.com/itcmsgr/nftban/internal/installer/logging"
+	"github.com/itcmsgr/nftban/pkg/version"
 )
 
 const (
+	installedBinDir      = "/usr/lib/nftban/bin"
 	selinuxDevelMakefile = "/usr/share/selinux/devel/Makefile"
 )
 
@@ -37,7 +39,43 @@ const (
 // state recorded over a working install would make nftband refuse to start. An error means the
 // existing install (or the empty host) is as it was.
 func sourcePreflight(exec executor.Executor, srcDir string, log *logging.Logger) error {
+	if err := checkSourceBinaries(exec, srcDir); err != nil {
+		return err
+	}
 	return loadSourceSELinuxModule(exec, srcDir, log)
+}
+
+// checkSourceBinaries: the binaries that will run after the install must be the version of the
+// source tree. A plain git clone carries none (bin/ is not in git); without this check the new
+// scripts were installed next to the old binaries. Binaries already in installedBinDir with the
+// right version are accepted (install/download-binaries.sh puts them there).
+func checkSourceBinaries(exec executor.Executor, srcDir string) error {
+	b, err := exec.ReadFile(filepath.Join(srcDir, "VERSION"))
+	want := strings.TrimSpace(string(b))
+	if err != nil || want == "" {
+		return fmt.Errorf("no VERSION file in %s", srcDir)
+	}
+	hint := "Build them with ./build.sh in " + srcDir + ", or update from a package: nftban update"
+	if version.Version != want {
+		return fmt.Errorf("the source tree is %s but the installer that runs is %s: bin/ is missing or was built from another version. %s", want, version.Version, hint)
+	}
+	for _, name := range []string{"nftban-core", "nftband", "nftban-validate", "nftban-installer"} {
+		p := filepath.Join(srcDir, "bin", name)
+		if !exec.FileExists(p) {
+			p = filepath.Join(installedBinDir, name)
+		}
+		if !exec.FileExists(p) {
+			return fmt.Errorf("%s is not built for %s. %s", name, want, hint)
+		}
+		// Only these two print their version.
+		if name != "nftban-core" && name != "nftband" {
+			continue
+		}
+		if f := strings.Fields(exec.Run(p, "--version").Stdout); len(f) < 2 || f[1] != "v"+want {
+			return fmt.Errorf("%s is not version %s. %s", p, want, hint)
+		}
+	}
+	return nil
 }
 
 // loadSourceSELinuxModule builds and loads the policy module of the source tree, as the RPM

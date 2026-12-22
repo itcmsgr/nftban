@@ -508,11 +508,11 @@ _update_via_git() {
     # v1.234: refuse on restrictions NFTBan does not own; unlock only owned +i.
     _remove_immutable_flags || return 3    # refused before any change
 
-    # Run install.sh with --yes for non-interactive update
+    # install.sh is non-interactive; it takes only nftban-installer flags
     local install_script="${NFTBAN_GIT_REPO}/install.sh"
     if [[ -f "$install_script" ]]; then
         _update_log INFO "Running installer..."
-        if bash "$install_script" --yes 2>&1 | while read -r line; do echo "    $line"; done; then
+        if bash "$install_script" 2>&1 | while read -r line; do echo "    $line"; done; then
             _update_log OK "Installation successful"
             return 0
         else
@@ -557,8 +557,8 @@ _update_via_local() {
 
     _update_log INFO "Running installer..."
 
-    # Use --yes for non-interactive update mode
-    if bash "$install_script" --yes 2>&1 | while read -r line; do echo "    $line"; done; then
+    # install.sh is non-interactive; it takes only nftban-installer flags
+    if bash "$install_script" 2>&1 | while read -r line; do echo "    $line"; done; then
         _update_log OK "Installation successful"
         return 0
     else
