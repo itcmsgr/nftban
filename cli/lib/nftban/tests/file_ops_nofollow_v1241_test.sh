@@ -223,7 +223,7 @@ PASS=0; FAIL=0; SKIP=0
 CASES="regular symlink hardlink dir_target fifo_target parent_gw parent_ww parent_sticky parent_linkdir parent_linkanc parent_acl_user_w parent_acl_group_w acl_group_rx acl_user_rx acl_masked_rwx health_fix_acl parent_foreign parent_foreignanc target_ww target_foreign owner_not_copied quote_dir"
 ROOT="$(mktemp -d)" || exit 1
 chmod 0700 "$ROOT"
-cleanup() { chmod -R u+rwx "$ROOT" 2>/dev/null; chown -R "$EUID" "$ROOT" 2>/dev/null; rm -rf -- "$ROOT"; }
+cleanup() { find "$ROOT" -type d -exec chmod u+rwx {} \; 2>/dev/null; rm -rf -- "$ROOT"; }
 trap cleanup EXIT
 run() {
   local name="$1" w="$2" fx out rc

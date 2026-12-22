@@ -68,7 +68,7 @@ chmod 755 "$W/bin/curl" "$W/bin/systemctl"
 
 fixture() {
     local d="$W/$1"; rm -rf "$d"; mkdir -p "$d/etc" "$d/pro/license" "$d/run" "$d/rec"
-    chmod -R 755 "$d"; chmod 777 "$d/rec" "$d/run"
+    chmod 755 "$d" "$d/etc" "$d/pro" "$d/pro/license"; chmod 777 "$d/rec" "$d/run"
     printf 'F2-SENTINEL-PRO-TOKEN-NOT-A-SECRET-0000\n' > "$d/etc/pro.token"; chmod 644 "$d/etc/pro.token"
     printf 'f2f2f2f2f2f2f2f2-5e5e5e5e\n' > "$d/etc/server_id"
 }
