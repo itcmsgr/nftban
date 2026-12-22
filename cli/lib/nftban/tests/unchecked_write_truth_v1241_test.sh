@@ -70,6 +70,30 @@ wls() { # <append rc>
 wls 1; if [[ $RC -eq 1 ]] && has "Not whitelisted: 192.0.2.10" && ! has "ADD\] Whitelisted"; then ok "system whitelist refused: exit 1"; else no "system whitelist refused rc=$RC"; fi
 wls 0; if [[ $RC -eq 0 ]] && ! has "FAIL"; then ok "system whitelist written: exit 0"; else no "system whitelist written rc=$RC"; fi
 
+# --- whitelist-system sync: the addresses are already in the file. Root changes nothing: no "[ADD]".
+# An operator cannot write: an error, exit 1, no "Protected: N".
+wsync() { # <EUID> <file> <set: 0 readable and holds it, 1 not>
+    E="$1" F="$2" INSET="$3" bash -c '
+        eval "$(sed -n "/^nftban_is_ip_in_whitelist_file()/,/^}/p;/^nftban_add_system_ip()/,/^}/p;/^nftban_whitelist_system_sync()/,/^}/p" "$1" | sed "s/\$EUID/\$E/g")"
+        NFTBAN_WHITELIST_SYSTEM="$F"
+        nftban_atomic_append() { cat >> "$1"; }
+        nftban_is_ip_in_whitelist_set() { return "$INSET"; }
+        nftban_whitelist_line_is_ownership_only() { [[ "$2" == *"Server interface"* ]]; }
+        nftban_get_interface_ips() { echo 192.0.2.10; }
+        nftban_remove_from_blacklists() { return 1; }
+        nft() { return 1; }; systemctl() { return 1; }
+        nftban_whitelist_system_sync --quick' _ "$LIB/core/nftban_system_ip.sh" > "$T/out" 2>&1; RC=$?
+}
+rm -rf "$T/wl"; mkdir -p "$T/wl"; printf '127.0.0.1\n::1\n192.0.2.10\n' > "$T/wl/00-system.conf"
+wsync 0 "$T/wl/00-system.conf" 0
+if [[ $RC -eq 0 ]] && ! has "\[ADD\]" && has "Already recorded: 192.0.2.10" && has "Already whitelisted: 127.0.0.1"; then ok "whitelist sync, all stored: no [ADD], exit 0"; else no "whitelist sync, all stored rc=$RC"; fi
+wsync 0 "$T/wl/00-system.conf" 1
+if [[ $RC -eq 0 ]] && ! has "\[ADD\]" && has "Already stored: 127.0.0.1"; then ok "whitelist sync, stored but not live: no [ADD]"; else no "whitelist sync, stored but not live rc=$RC"; fi
+printf '127.0.0.1\n' > "$T/wl/00-system.conf"; wsync 0 "$T/wl/00-system.conf" 0
+if [[ $RC -eq 0 ]] && has "\[ADD\] Whitelisted: ::1" && has "\[ADD\] Recorded: 192.0.2.10" && ! has "\[ADD\].*127.0.0.1"; then ok "whitelist sync: [ADD] only for the new addresses"; else no "whitelist sync, new addresses rc=$RC"; fi
+wsync 1000 "$T/none/00-system.conf" 1
+if [[ $RC -eq 1 ]] && has "nothing was changed" && ! has "\[ADD\]|Protected:"; then ok "whitelist sync as an operator: exit 1, nothing claimed"; else no "whitelist sync as an operator rc=$RC"; fi
+
 # --- flush: the daemon or the kernel refuses, or the temporary file cannot be made
 flush() { # <ipc rc> <writers dir> <function> args...
     local irc="$1" wd="$2"; shift 2
