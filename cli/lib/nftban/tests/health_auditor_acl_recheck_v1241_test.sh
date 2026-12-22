@@ -44,6 +44,7 @@ printf '#!/bin/bash\n[ ! -e "${!#}/.acl" ] || echo "group:nftban-auditor:--x"\n'
 printf '#!/bin/bash\necho nftban-auditor:x:990:\n' > "$W/bin/getent"; chmod +x "$W/bin/"*
 check() { # <body of the fix function>
     rm -f "$W"/{etc,lib,log}/.acl
+    # shellcheck disable=SC2097,SC2098  # W is set above; the prefix only exports the same value
     PATH="$W/bin:$PATH" NFTBAN_LOG_DIR="$W/log" W="$W" bash -uo pipefail -c '
         HEALTH_OK=0; HEALTH_WARNING=1; declare -A NFTBAN_HEALTH_RESULTS NFTBAN_HEALTH_ISSUES; NFTBAN_HEALTH_WARNINGS=()
         . "$W/fn.sh"; [[ -z "$1" ]] || eval "nftban_health_fix_auditor_acls() { $1; }"

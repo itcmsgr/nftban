@@ -119,6 +119,7 @@ run_authority() { # $1=sandbox -> writes $sb/mutations.txt
 
 targeted() { grep -qF "$2" "$1/mutations.txt" 2>/dev/null; }
 
+# shellcheck disable=SC2043  # one authority is left; the loop keeps the per-authority arms
 for AUTH in permissions_module; do
     echo "--- authority: $AUTH ---"
     SB="$(mktemp -d "$WORK/sb.XXXXXX")"; sandbox "$SB"

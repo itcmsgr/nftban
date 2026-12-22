@@ -86,7 +86,7 @@ type fsSite struct {
 }
 
 func readModule(root string) string {
-	f, err := os.Open(filepath.Join(root, "go.mod")) // #nosec G304 -- CI gate reads the repo's own go.mod
+	f, err := os.Open(filepath.Clean(filepath.Join(root, "go.mod"))) // #nosec G304 -- CI gate reads the repo's own go.mod
 	if err != nil {
 		return ""
 	}

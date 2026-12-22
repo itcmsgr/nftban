@@ -69,6 +69,7 @@ grep -q T5ok "$WORK/out" && ok "T5 substring does NOT match (exact-line only)" |
 for l in "$WORK/absent.list" "$EXEMPT"; do
     ( export NFTBAN_LIB_DIR="$REPO/cli/lib/nftban" NFTBAN_DATA_DIR="$WORK/data" BOTSCAN_EXEMPT_FILE="$l" BOTSCAN_LOG_FILE="$WORK/botscan.log"
       mkdir -p "$WORK/data/botscan"; : > "$WORK/access.log"
+      # shellcheck source=/dev/null
       source "$CORE" >/dev/null 2>&1
       BOTSCAN_ENABLED=true BOTSCAN_CAMPAIGN_ENABLED=false nftban_botscan_process_logs "$WORK/access.log" ) > "$WORK/out.${l##*/}" 2>&1 || true
 done

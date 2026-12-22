@@ -89,36 +89,36 @@ func walkDir(dir string, leafRule bool) (*os.File, error) {
 	for i := 0; ; i++ {
 		var st unix.Stat_t
 		if err := unix.Fstat(fd, &st); err != nil {
-			unix.Close(fd)
+			_ = unix.Close(fd)
 			return nil, &os.PathError{Op: "fstat", Path: cur, Err: err}
 		}
 		last := i == len(comps)
 		if last && !leafRule {
 			if !dirOwnerOK(st.Uid, euid) {
-				unix.Close(fd)
+				_ = unix.Close(fd)
 				return nil, fmt.Errorf("%w: %s is not owned by %s (uid %d)", ErrInsecureDirectory, cur, ownerRule(euid), st.Uid)
 			}
 			if m := st.Mode & 0o7777; m&0o002 != 0 && m&unix.S_ISVTX == 0 {
-				unix.Close(fd)
+				_ = unix.Close(fd)
 				return nil, fmt.Errorf("%w: ancestor %s is world-writable without the sticky bit (mode %04o)", ErrInsecureDirectory, cur, m)
 			}
 			return os.NewFile(uintptr(fd), abs), nil
 		}
 		if !dirOwnerOK(st.Uid, euid) {
-			unix.Close(fd)
+			_ = unix.Close(fd)
 			return nil, fmt.Errorf("%w: %s is not owned by %s (uid %d)", ErrInsecureDirectory, cur, ownerRule(euid), st.Uid)
 		}
 		mode := st.Mode & 0o7777
 		if last {
 			if mode&0o002 != 0 {
-				unix.Close(fd)
+				_ = unix.Close(fd)
 				return nil, fmt.Errorf("%w: %s is world-writable (mode %04o)", ErrInsecureDirectory, cur, mode)
 			}
 			// With a POSIX ACL these bits are the mask: no named user or group has more, so an
 			// ACL that lets another account write is refused here, and a read-only one (the
 			// auditor access that health fix sets on /etc/nftban) is not.
 			if mode&0o020 != 0 {
-				unix.Close(fd)
+				_ = unix.Close(fd)
 				return nil, fmt.Errorf("%w: %s is group-writable (mode %04o)", ErrInsecureDirectory, cur, mode)
 			}
 			return os.NewFile(uintptr(fd), abs), nil
@@ -126,7 +126,7 @@ func walkDir(dir string, leafRule bool) (*os.File, error) {
 		// An ancestor another account can rename entries in (o+w without the sticky
 		// bit) can swap the rest of the path.
 		if mode&0o002 != 0 && mode&unix.S_ISVTX == 0 {
-			unix.Close(fd)
+			_ = unix.Close(fd)
 			return nil, fmt.Errorf("%w: ancestor %s is world-writable without the sticky bit (mode %04o)", ErrInsecureDirectory, cur, mode)
 		}
 		c := comps[i]
@@ -135,7 +135,7 @@ func walkDir(dir string, leafRule bool) (*os.File, error) {
 		if oerr != nil {
 			var lst unix.Stat_t
 			serr := unix.Fstatat(fd, c, &lst, unix.AT_SYMLINK_NOFOLLOW)
-			unix.Close(fd)
+			_ = unix.Close(fd)
 			if serr == nil && lst.Mode&unix.S_IFMT == unix.S_IFLNK {
 				return nil, fmt.Errorf("%w: %w: %s is a symlink", ErrInsecureDirectory, ErrSymlinkDetected, next)
 			}
@@ -144,7 +144,7 @@ func walkDir(dir string, leafRule bool) (*os.File, error) {
 			}
 			return nil, &os.PathError{Op: "open", Path: next, Err: oerr}
 		}
-		unix.Close(fd)
+		_ = unix.Close(fd)
 		fd = nfd
 		cur = next
 	}
@@ -190,25 +190,25 @@ func openTargetAt(dir *os.File, name string, flag int, perm os.FileMode) (*os.Fi
 	}
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
-		unix.Close(fd)
+		_ = unix.Close(fd)
 		return nil, &os.PathError{Op: "fstat", Path: full, Err: err}
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFREG {
-		unix.Close(fd)
+		_ = unix.Close(fd)
 		return nil, fmt.Errorf("%w: %s is not a regular file", ErrUnsafeTarget, full)
 	}
 	if flag&(os.O_WRONLY|os.O_RDWR) != 0 {
 		euid := os.Geteuid()
 		if st.Nlink > 1 {
-			unix.Close(fd)
+			_ = unix.Close(fd)
 			return nil, fmt.Errorf("%w: %s has %d hard links", ErrUnsafeTarget, full, st.Nlink)
 		}
 		if !dirOwnerOK(st.Uid, euid) {
-			unix.Close(fd)
+			_ = unix.Close(fd)
 			return nil, fmt.Errorf("%w: %s is owned by uid %d, not by %s", ErrUnsafeTarget, full, st.Uid, ownerRule(euid))
 		}
 		if st.Mode&0o002 != 0 {
-			unix.Close(fd)
+			_ = unix.Close(fd)
 			return nil, fmt.Errorf("%w: %s is world-writable (mode %04o)", ErrUnsafeTarget, full, st.Mode&0o7777)
 		}
 	}
@@ -217,7 +217,7 @@ func openTargetAt(dir *os.File, name string, flag int, perm os.FileMode) (*os.Fi
 	}
 	if trunc {
 		if err := unix.Ftruncate(fd, 0); err != nil {
-			unix.Close(fd)
+			_ = unix.Close(fd)
 			return nil, &os.PathError{Op: "truncate", Path: full, Err: err}
 		}
 	}

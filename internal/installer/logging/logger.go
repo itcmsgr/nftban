@@ -89,7 +89,7 @@ func New(logPath string, verbose bool) *Logger {
 	// v1.241 FS-NOFOLLOW (D13 A; trust boundary: fhs-spec /var/log/nftban note): the service account
 	// owns the log directory, so a link at the name is refused and a FIFO never blocks the installer;
 	// either way logging continues to the console only, as for any other open failure.
-	f, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0640)
+	f, err := os.OpenFile(filepath.Clean(logPath), os.O_APPEND|os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0640)
 	if err == nil {
 		if fi, serr := f.Stat(); serr == nil && fi.Mode().IsRegular() {
 			l.logFile = f
