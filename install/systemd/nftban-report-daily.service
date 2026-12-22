@@ -59,6 +59,11 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 
 # Filesystem access
+# v1.241 (FS-RUN-ROOT, unit hardening, owner GO D): ProtectSystem=strict; the only write dirs are the
+# two report dirs below. ReadOnlyPaths=/run: strict leaves /run writable (measured v1.237, see
+# nftban-firewall-validate.service); this unit writes no /run path.
+ProtectSystem=strict
+ReadOnlyPaths=/run
 ReadOnlyPaths=/etc/nftban /var/lib/nftban /var/log/nftban
 # v1.228.5: reports moved to /var/log/nftban/reports. The unit marked /var/log/nftban
 # ReadOnly, so repointing the writer without this grant would fail EROFS — the sandbox
