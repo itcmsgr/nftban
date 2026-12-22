@@ -315,24 +315,20 @@ nftban_health_check_auditor_acls() {
     if [[ ${#acl_issues[@]} -gt 0 ]]; then
         if [[ $auto_heal -eq 1 ]] || [[ "${NFTBAN_HEALTH_AUTO_HEAL:-false}" == "true" ]]; then
             if [[ $EUID -eq 0 ]]; then
-                # Try to source and call the install ACL function
-                local lib_dir="${NFTBAN_LIB_DIR:-/usr/lib/nftban}"
-                if [[ -f "${lib_dir}/setup/fhs-permissions.sh" ]]; then
-                    # shellcheck source=/dev/null
-                    source "${lib_dir}/setup/fhs-permissions.sh" 2>/dev/null || true
-                    if declare -f nftban_install_set_auditor_acls &>/dev/null; then
-                        nftban_install_set_auditor_acls 2>/dev/null && {
-                            acl_issues+=("AUTO-FIXED: Auditor ACLs configured")
-                            status=$HEALTH_OK
-                        }
-                    fi
+                if declare -f nftban_health_fix_auditor_acls &>/dev/null; then
+                    nftban_health_fix_auditor_acls 2>/dev/null || true
                 fi
-                # Fallback: Use health fix function if available
-                if [[ $status -ne $HEALTH_OK ]] && declare -f nftban_health_fix_auditor_acls &>/dev/null; then
-                    nftban_health_fix_auditor_acls 2>/dev/null && {
-                        acl_issues+=("AUTO-FIXED: Auditor ACLs configured (via health fix)")
-                        status=$HEALTH_OK
-                    }
+                # The fix returns 0 even when an ACL could not be set: look again.
+                local still=()
+                for dir in "${acl_dirs[@]}"; do
+                    [[ -d "$dir" ]] || continue
+                    getfacl -p "$dir" 2>/dev/null | grep -q "^group:nftban-auditor:" || still+=("$dir")
+                done
+                if [[ ${#still[@]} -eq 0 ]]; then
+                    acl_issues+=("AUTO-FIXED: Auditor ACLs configured")
+                    status=$HEALTH_OK
+                else
+                    acl_issues+=("NOT FIXED: auditor ACL still missing on ${still[*]}")
                 fi
             else
                 acl_issues+=("NEEDS ELEVATED PRIVILEGES: Run 'nftban health fix permissions' to set ACLs")

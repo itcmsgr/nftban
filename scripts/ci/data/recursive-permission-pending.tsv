@@ -10,7 +10,7 @@
 # 2026-08-30 — LIST IS NOW EMPTY. OPEN_DEBT GO FALLBACK PARITY is CLOSED.
 #
 # LogDir (:89) was retired 2026-08-09. The remaining five were retired 2026-08-30:
-# internal/installer/fhs/permissions.go::applyPermissions no longer maintains its own
+# internal/installer/fhs/permissions.go::SetPermissions no longer maintains its own
 # recursive ownership logic. Every tree now derives from RequiredDirs — the same canonical
 # authority EnsureDirectories uses and that build/fhs-spec.yaml generates — via
 # applyCanonicalTree(), which is bounded by that declaration and never recursive.

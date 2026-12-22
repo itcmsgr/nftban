@@ -1497,19 +1497,20 @@ _nftban_migrate_reports_to_log() {
     # by ZERO stanzas so it grows unbounded with no rotation authority.
     _oa=/var/lib/nftban/permissions_audit.log
     _na=/var/log/nftban/permissions_audit.log
-    if [ -f "\$_oa" ]; then
+    if [ -f "\$_oa" ] && [ ! -L "\$_oa" ]; then
+        # Owner and mode are set at the source: /var/lib/nftban is root's, and a rename keeps
+        # both. mv -T replaces the destination name itself and never enters a directory there.
+        chown -h nftban:nftban "\$_oa" 2>/dev/null || true
+        chmod 0640 "\$_oa" 2>/dev/null || true
         mkdir -p /var/log/nftban 2>/dev/null || true
         if [ -f "\$_na" ]; then
             # BOTH exist: never overwrite, and never concatenate — the old entries PREDATE
             # the new ones, so appending would corrupt chronological order in an audit
             # trail. Preserve the predecessor beside it under a discoverable name.
-            mv -f "\$_oa" "\$_na.pre-v1.228.5" 2>/dev/null || true
+            mv -fT "\$_oa" "\$_na.pre-v1.228.5" 2>/dev/null || true
         else
-            mv -f "\$_oa" "\$_na" 2>/dev/null || true
+            mv -fT "\$_oa" "\$_na" 2>/dev/null || true
         fi
-        chown nftban:nftban "\$_na" 2>/dev/null || true
-        chmod 0640 "\$_na" 2>/dev/null || true
-        [ -f "\$_na.pre-v1.228.5" ] && { chown nftban:nftban "\$_na.pre-v1.228.5" 2>/dev/null || true; chmod 0640 "\$_na.pre-v1.228.5" 2>/dev/null || true; }
         # Relabel the audit log HERE, not at the end of the function. MEASURED defect:
         # the end-of-function restorecon sits AFTER \`[ -d \$_old ] || return 0\`, so on a
         # host with an audit log but NO /var/lib/nftban/reports the file was moved and
@@ -1554,9 +1555,10 @@ _nftban_migrate_reports_to_log() {
         # never overwrite and never concatenate — same rule as the head file.
         if [ -e "\$_sdst" ]; then _sdst="\$_sdst.pre-v1.228.5"; fi
         [ -e "\$_sdst" ] && continue
-        mv -f "\$_sib" "\$_sdst" 2>/dev/null || continue
-        chown nftban:nftban "\$_sdst" 2>/dev/null || true
-        chmod 0640 "\$_sdst" 2>/dev/null || true
+        # owner and mode at the source, as for the head file
+        chown -h nftban:nftban "\$_sib" 2>/dev/null || true
+        chmod 0640 "\$_sib" 2>/dev/null || true
+        mv -fT "\$_sib" "\$_sdst" 2>/dev/null || continue
         # relabel what was moved, at the move site — same MEASURED lesson as above.
         if command -v restorecon >/dev/null 2>&1; then
             restorecon -F "\$_sdst" >/dev/null 2>&1 || true
@@ -1564,39 +1566,30 @@ _nftban_migrate_reports_to_log() {
     done
 
     [ -d "\$_old" ] || return 0
-    # v1.228.10 INV-PKG-OWN-01/02: ownership and mode are applied to the EXACT artifacts
-    # this migration creates or moves — never recursively over the destination tree. The
-    # loop already knows every path it is authoritative for; a recursive ownership/mode sweep
-    # over "\$_new" also re-owned descendants the package never created. systemd-tmpfiles
-    # declares the reports directories but archive/pre-v1.228.5 is not declared there, so
-    # directories THIS function creates are set here, explicitly and idempotently.
-    # DRIFT-CHECKED TWIN of packaging/deb/postinst — keep both families identical.
-    _own_file() { chown nftban:nftban -- "\$1" 2>/dev/null || true; chmod 0640 -- "\$1" 2>/dev/null || true; }
-    _own_dir()  { chown nftban:nftban -- "\$1" 2>/dev/null || true; chmod 0750 -- "\$1" 2>/dev/null || true; }
-    mkdir -p "\$_new/daily" 2>/dev/null || true
-    _own_dir "\$_new"; _own_dir "\$_new/daily"
-    for _sub in "" /daily; do
-        _o="\$_old\$_sub"; _n="\$_new\$_sub"
-        [ -d "\$_o" ] || continue
-        mkdir -p "\$_n" 2>/dev/null || true
-        _own_dir "\$_n"
-        for _f in "\$_o"/*.html "\$_o"/*.txt "\$_o"/*.json; do
-            [ -e "\$_f" ] || continue
-            _b=\$(basename "\$_f")
-            if [ -e "\$_n/\$_b" ]; then
+    # v1.228.10 INV-PKG-OWN-01/02: only the exact report files this migration moves are claimed,
+    # never the destination tree. DRIFT-CHECKED TWIN (packaging/deb/postinst and
+    # packaging/build_nftban.sh): keep both families identical.
+    # v1.241: both report directories belong to nftban. Root sets the owner of the report files
+    # from inside their directory (-execdir, chown -h); the nftban account then creates the
+    # directories, moves the files and sets their mode. There is no fallback to root.
+    PATH=/usr/sbin:/usr/bin:/sbin:/bin find "\$_old" -mindepth 1 -maxdepth 2 \\( -path "\$_old/daily/*" -o ! -path "\$_old/*/*" \\) \\
+        -type f -links 1 \\( -name '*.html' -o -name '*.txt' -o -name '*.json' \\) \\
+        -execdir chown -h nftban:nftban -- {} + 2>/dev/null || true
+    runuser -u nftban -- sh -c '
+        umask 027; _rc=0
+        for _sub in "" /daily; do
+            _o="\$1\$_sub"; _n="\$2\$_sub"
+            [ -d "\$_o" ] || continue
+            for _f in "\$_o"/*.html "\$_o"/*.txt "\$_o"/*.json; do
+                if [ ! -f "\$_f" ] || [ -L "\$_f" ]; then continue; fi
+                _b="\${_f##*/}"; _d="\$_n"
                 # BOTH exist: never overwrite. Archive the old copy deterministically.
-                mkdir -p "\$_new/archive/pre-v1.228.5" 2>/dev/null || true
-                _own_dir "\$_new/archive"; _own_dir "\$_new/archive/pre-v1.228.5"
-                if mv -f "\$_f" "\$_new/archive/pre-v1.228.5/\$_b" 2>/dev/null; then
-                    _own_file "\$_new/archive/pre-v1.228.5/\$_b"
-                fi
-            else
-                if mv -f "\$_f" "\$_n/\$_b" 2>/dev/null; then
-                    _own_file "\$_n/\$_b"
-                fi
-            fi
+                if [ -e "\$_n/\$_b" ]; then _d="\$2/archive/pre-v1.228.5"; fi
+                if mkdir -p "\$_d" && mv -fT "\$_f" "\$_d/\$_b"; then chmod 0640 "\$_d/\$_b" || _rc=1; else _rc=1; fi
+            done
         done
-    done
+        exit "\$_rc"' sh "\$_old" "\$_new" 2>/dev/null \\
+        || echo "[NFTBan] WARNING: not all reports were moved from \$_old to \$_new; the rest stay in \$_old."
     # v1.228.5 CRITICAL: \`mv\` PRESERVES the SELinux context. A file moved from /var/lib
     # arrives at /var/log still labelled nftban_var_lib_t — precisely the label logrotate_t
     # cannot read, so the migration would RELOCATE the defect instead of fixing it.
@@ -1895,8 +1888,8 @@ else
 fi
 
 # Final cache ownership fix (must be after installer runs)
-find /var/cache/nftban -type f -exec chown nftban:nftban {} \; 2>/dev/null || true
-find /var/cache/nftban -type d -exec chown nftban:nftban {} \; 2>/dev/null || true
+PATH=/usr/sbin:/usr/bin:/sbin:/bin find /var/cache/nftban -type f -links 1 -execdir chown -h nftban:nftban -- {} + 2>/dev/null || true
+PATH=/usr/sbin:/usr/bin:/sbin:/bin find /var/cache/nftban -type d -execdir chown -h nftban:nftban -- {} + 2>/dev/null || true
 
 # v1.122 B-10a: quarantine RPM-generated config sidecars.
 # RPM writes /etc/nftban/<path>.rpmnew when an operator-edited file marked
@@ -2837,7 +2830,7 @@ build_deb() {
 
     # Copy binaries
     # v1.241 row 1286: 0750 in the payload (root:root); postinst converges the group to nftban
-    # (fhs-permissions.sh from fhs-spec), then setcap on nftban-core only.
+    # (nftban-installer, fhs.SetPermissions), then setcap on nftban-core only.
     install -m 0750 "${PROJECT_ROOT}/bin/nftban-core" "${deb_root}/usr/lib/nftban/bin/"
     install -m 0750 "${PROJECT_ROOT}/bin/nftband" "${deb_root}/usr/lib/nftban/bin/"
     install -m 0755 "${PROJECT_ROOT}/bin/nftban-botscan-matcher" "${deb_root}/usr/lib/nftban/bin/"

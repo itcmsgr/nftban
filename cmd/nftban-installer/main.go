@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/itcmsgr/nftban/internal/installer/executor"
+	"github.com/itcmsgr/nftban/internal/installer/fhs"
 	"github.com/itcmsgr/nftban/internal/installer/history"
 	"github.com/itcmsgr/nftban/internal/installer/lock"
 	"github.com/itcmsgr/nftban/internal/installer/logging"
@@ -624,6 +625,10 @@ func runRepair(ctx context.Context, exec executor.Executor, sf *state.StateFile,
 	globalPhaseData.inject = cfg.inject
 	log.Info("repair mode: current state is %s", sf.State)
 	log.Debug("previous failure: %s (phase=%s)", sf.FailureReason, sf.PhaseReached)
+
+	// Repair skips Prepare for most states, so this runs here for every state. It logs a
+	// failure and changes neither the state nor the exit code.
+	fhs.EnsureAuditorReports(exec, log)
 
 	if sf.State == state.StateCommitted {
 		log.Info("system already COMMITTED, nothing to repair")

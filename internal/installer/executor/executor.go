@@ -110,6 +110,18 @@ type Executor interface {
 	// MkdirAll creates a directory tree (like os.MkdirAll).
 	MkdirAll(path string, perm os.FileMode) error
 
+	// SetDir sets owner ("user:group") and mode of a directory through its descriptor,
+	// creating it when create is true; links in the path are refused (setdir_v1241.go).
+	SetDir(path, owner string, mode uint32, create bool) error
+
+	// SetDirFiles sets owner and mode of the regular files directly in a directory, each
+	// through its descriptor; links are left as they are (setdir_v1241.go).
+	SetDirFiles(path, owner string, mode uint32) error
+
+	// SetFile sets owner and mode of one regular file through its descriptor, only where they
+	// differ (setdir_v1241.go).
+	SetFile(path, owner string, mode uint32) error
+
 	// Chown changes file ownership.
 	Chown(path string, uid, gid int) error
 
