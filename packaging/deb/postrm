@@ -236,19 +236,26 @@ nftban_fs_preflight() {
     awk -F'\t' '$1=="dir" {print $2}' "$_pf_tmp/targets" > "$_pf_tmp/dirs"
     while IFS= read -r _pf_d; do
         grep -qxF -- "$_pf_d" "$_pf_tmp/dir_reported" 2>/dev/null && continue
+        _pf_mnt=unmeasured
         if command -v findmnt >/dev/null 2>&1; then
             _pf_tgt=""; _pf_opts=""
-            read -r _pf_tgt _pf_opts <<EOF_FINDMNT
+            # v1.241 (BUG-UPDATE-WRITE-DENIED-MESSAGE-SAYS-NOT-READONLY-MOUNT): findmnt separates
+            # its columns with SPACES. Under the CLI's IFS=$'\n\t' a plain `read` put the whole
+            # line in _pf_tgt and left _pf_opts empty, so a read-only mount (systemd
+            # ProtectSystem=strict in nftban-update-apply.service) was never seen and every
+            # directory was reported as "WRITE-DENIED ... not a read-only mount". IFS is set here.
+            IFS=' 	' read -r _pf_tgt _pf_opts <<EOF_FINDMNT
 $(findmnt -no TARGET,OPTIONS -T "$_pf_d" 2>/dev/null)
 EOF_FINDMNT
-            if [ -z "$_pf_tgt" ]; then
+            if [ -z "$_pf_tgt" ] || [ -z "$_pf_opts" ]; then
                 printf 'UNMEASURED mount options for %s\n' "$_pf_d"
             else
+                _pf_mnt=measured
                 case ",$_pf_opts," in
                     *,ro,*)
                         if ! grep -qxF -- "$_pf_tgt" "$_pf_tmp/ro_seen"; then
                             printf '%s\n' "$_pf_tgt" >> "$_pf_tmp/ro_seen"
-                            printf 'BLOCKED READ-ONLY dir %s (mount %s: %s)\n' "$_pf_d" "$_pf_tgt" "$_pf_opts"
+                            printf 'BLOCKED READ-ONLY dir %s (read-only mount %s: %s; systemd ProtectSystem=/ReadOnlyPaths= in the calling unit, or a filesystem mounted read-only)\n' "$_pf_d" "$_pf_tgt" "$_pf_opts"
                             _pf_rc=1
                         fi
                         continue ;;
@@ -258,7 +265,11 @@ EOF_FINDMNT
             printf 'UNMEASURED mount options for %s (findmnt not available)\n' "$_pf_d"
         fi
         if [ ! -w "$_pf_d" ]; then
-            printf 'BLOCKED WRITE-DENIED dir %s (no immutable flag and not a read-only mount: permission, ACL or SELinux/AppArmor policy; check the audit log)\n' "$_pf_d"
+            if [ "$_pf_mnt" = measured ]; then
+                printf 'BLOCKED WRITE-DENIED dir %s (no immutable flag and not a read-only mount: permission, ACL or SELinux/AppArmor policy; check the audit log)\n' "$_pf_d"
+            else
+                printf 'BLOCKED WRITE-DENIED dir %s (no immutable flag; mount options not measured, so a read-only mount is not ruled out: permission, ACL, SELinux/AppArmor policy or a read-only mount)\n' "$_pf_d"
+            fi
             _pf_rc=1
         fi
     done < "$_pf_tmp/dirs"
@@ -277,7 +288,9 @@ nftban_fs_preflight_report() {
         printf 'nftban:   followed by this operation and by re-applying the protection. It is not a repair step.\n'
         printf 'nftban:   An earlier NFTBan version may have set +i on nftban.conf / nft_schema.sh; if installer.log no longer\n'
         printf 'nftban:   proves it, decide yourself whether that flag is NFTBan'\''s before removing it.\n'
-        printf 'nftban: READ-ONLY: retry while the filesystem is writable. WRITE-DENIED: check permissions/ACLs and the audit log.\n'
+        printf 'nftban: READ-ONLY: a read-only mount. If it comes from the calling unit (systemd ProtectSystem=/ReadOnlyPaths=,\n'
+        printf 'nftban:   e.g. nftban-update-apply.service), run the update outside that unit; otherwise retry while the filesystem is writable.\n'
+        printf 'nftban: WRITE-DENIED: check permissions/ACLs and the audit log.\n'
         printf 'nftban: Inspect: lsattr -d <path>   findmnt -T <path>   ausearch -m AVC -ts recent\n'
     } >&2
 }
