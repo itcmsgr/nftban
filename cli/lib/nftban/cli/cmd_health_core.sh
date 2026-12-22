@@ -326,7 +326,7 @@ nftban_health_fix_displaced() {
 nftban_health_cmd_fix() {
     # Auto-fix common issues
     # Args: $1 = what to fix (optional: permissions|directories|services|all)
-    # Flags: --dry-run, --skip-downloads, --yes
+    # Flags: --dry-run (displaced only), --skip-downloads, --yes
 
     local what="${1:-all}"
     local dry_run=0
@@ -340,10 +340,42 @@ nftban_health_cmd_fix() {
             --dry-run) dry_run=1 ;;
             --skip-downloads) skip_downloads=1 ;;
             --yes|-y) auto_yes=1 ;;
+            -*)
+                # v1.241: an unknown option was ignored, so a mistyped --dry-run repaired for real.
+                echo "ERROR: Unknown option for 'health fix': $arg" >&2
+                echo "No changes were made. For the available options, run: nftban health fix --help" >&2
+                return 1
+                ;;
             *) args+=("$arg") ;;
         esac
     done
     [[ ${#args[@]} -gt 0 ]] && what="${args[0]}"
+
+    # v1.241: only 'displaced' has a dry run. Every other target ignored the flag and repaired for
+    # real after printing "no changes will be made". The whole request is checked here, before any
+    # module is loaded, and a dry run never reaches the repair code below.
+    if [[ $dry_run -eq 1 ]]; then
+        if [[ ${#args[@]} -ne 1 || "$what" != "displaced" ]]; then
+            [[ ${#args[@]} -gt 0 ]] || args=(all)
+            echo "ERROR: Dry-run is not supported for target '${args[*]}'." >&2
+            echo "No changes were made." >&2
+            echo "Supported dry-run target: displaced" >&2
+            echo "For the available options, run: nftban health fix --help" >&2
+            return 1
+        fi
+        echo "NFTBan Health Fix"
+        echo "================="
+        echo ""
+        echo "MODE: DRY-RUN (no changes will be made)"
+        echo ""
+        echo "=== DISPLACED PACKAGE-MANAGER CONFIG ==="
+        # rc 1 = findings to report, or the check could not be loaded (told apart below)
+        NFTBAN_FIX_DRY_RUN=1 nftban_health_fix_displaced || true
+        declare -F nftban_displaced_config_check >/dev/null 2>&1 || return 1
+        echo ""
+        echo "Dry run finished. No changes were made."
+        return 0
+    fi
 
     # Export flags for sub-functions
     export NFTBAN_FIX_DRY_RUN="$dry_run"
@@ -362,11 +394,6 @@ nftban_health_cmd_fix() {
     echo "================="
     echo ""
 
-    if [[ $dry_run -eq 1 ]]; then
-        echo "MODE: DRY-RUN (no changes will be made)"
-        echo ""
-    fi
-
     if [[ $skip_downloads -eq 1 ]]; then
         echo "NOTE: Downloads will be skipped (--skip-downloads)"
         echo ""
@@ -383,25 +410,23 @@ nftban_health_cmd_fix() {
     # v1.235 (owner 2026-10-10): the firewall-layer fixes (remove conflicting firewalls, build
     # nftables, start the daemon, sync the whitelist into the kernel) need firewall authority;
     # a repair never grants it to itself. File-level fixes (permissions, directories, config,
-    # polkit) and --dry-run stay available.
+    # polkit) stay available.
     case "$what" in
         services|nftables|daemon|memory|whitelist|displaced|all)
-            if [[ $dry_run -eq 0 ]]; then
-                if ! declare -F nftban_refuse_without_authority >/dev/null 2>&1; then
-                    # shellcheck source=/dev/null
-                    source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/service_control.sh" 2>/dev/null || true
-                fi
-                if ! declare -F nftban_refuse_without_authority >/dev/null 2>&1; then
-                    echo "REFUSED: health fix $what — the firewall-authority check could not be loaded (lib/service_control.sh)" >&2
-                    return 1
-                fi
-                nftban_refuse_without_authority "health fix $what" || return 1
+            if ! declare -F nftban_refuse_without_authority >/dev/null 2>&1; then
+                # shellcheck source=/dev/null
+                source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/service_control.sh" 2>/dev/null || true
             fi
+            if ! declare -F nftban_refuse_without_authority >/dev/null 2>&1; then
+                echo "REFUSED: health fix $what — the firewall-authority check could not be loaded (lib/service_control.sh)" >&2
+                return 1
+            fi
+            nftban_refuse_without_authority "health fix $what" || return 1
             ;;
     esac
 
-    # Confirmation prompt (unless --yes or --dry-run)
-    if [[ "$what" == "all" && $auto_yes -eq 0 && $dry_run -eq 0 && -t 0 ]]; then
+    # Confirmation prompt (unless --yes)
+    if [[ "$what" == "all" && $auto_yes -eq 0 && -t 0 ]]; then
         printf "This will attempt to fix all detected issues. Continue? [y/N] "
         local reply
         read -r reply

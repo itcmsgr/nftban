@@ -380,6 +380,8 @@ DIAGNOSTICS:
     fix, enforce [target]   Auto-fix common issues (requires elevated privileges)
                             Targets: permissions, directories, services, displaced, all
                             displaced: restore blacklist entries / archive .rpmsave, .rpmorig, .dpkg-old copies
+                            --dry-run: with 'displaced' only: report, change nothing.
+                            Any other target with --dry-run is refused (exit 1, no changes)
 
     binaries                Check required binaries
     geoip                   Check GeoIP system status
