@@ -60,6 +60,7 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 
 ### Behaviour changes operators must know
 
+- **A stored whitelist entry keeps its place and its lifetime in the kernel.** `nft` merges neighbouring addresses into one range with one lifetime. `nftban sync` could therefore remove a stored entry together with a runtime neighbour, and a timed neighbour gave its end time to a stored entry. `nftband` now writes the whitelist sets itself, in one transaction, and a sync that leaves a stored or timed entry out reports an error. Releases up to v1.240.0 are affected.
 - **`LOGIN_ACTION_MODE` is applied** (#1740). `alert` reports login failures and bans nothing; `ban` and `both` ban. An invalid value means alert only. `LOGIN_MODE` is deprecated; its old values still load.
 - **`nftban health fix` never writes under `/usr`** (#1769). When a packaged file differs, it prints the reinstall command.
 - **`nftban update --force` on the installed version reinstalls the package** (#1752). It reports success only when files were replaced.
