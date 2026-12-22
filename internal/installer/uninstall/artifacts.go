@@ -315,9 +315,7 @@ func RemoveArtifacts(exec executor.Executor, mode Mode, distro *detect.DistroInf
 	// prior uninstall passes. Bounded to nftban*/nftband* prefix; under
 	// ModeRemove these are still cleaned (the mask symlinks are
 	// installer-owned residue, not operator state).
-	removeUnitFilesAtDest(exec, log, "/etc/systemd/system", "*.path", r)
-	removeUnitFilesAtDest(exec, log, "/etc/systemd/system", "*.timer", r)
-	removeUnitFilesAtDest(exec, log, "/etc/systemd/system", "*.service", r)
+	removeMaskSymlinksAtDest(exec, log, "/etc/systemd/system", r)
 
 	// Phase e.4: polkit fallback. Third-audit item B: if distro
 	// detection failed (distro==nil), payload.Destinations() chose
@@ -398,6 +396,21 @@ func removePolkitFallback(exec executor.Executor, log *logging.Logger, r *Remova
 		"/usr/share/polkit-1/rules.d",
 	} {
 		removeUnitFilesAtDest(exec, log, dir, "*.rules", r)
+	}
+}
+
+// maskSweepGlobs are the unit types whose /etc/systemd/system mask symlinks Phase e.3 removes. It
+// must cover every unit type the uninstall masks: step 2b masks TableWriterUnits, which include
+// nftband.socket. v1.241 BUG-NFTBAND-SOCKET-MASK: "*.socket" was missing, so the socket mask
+// survived the uninstall, the next install's `nftban enable` reported it as "left masked (operator
+// choice)", nftband could not start and the install ended FAILED_REBUILD. A test keeps this list
+// covering every unit the uninstall masks.
+var maskSweepGlobs = []string{"*.path", "*.timer", "*.service", "*.socket"}
+
+// removeMaskSymlinksAtDest runs removeUnitFilesAtDest for every maskSweepGlobs entry.
+func removeMaskSymlinksAtDest(exec executor.Executor, log *logging.Logger, dir string, r *RemovalResult) {
+	for _, g := range maskSweepGlobs {
+		removeUnitFilesAtDest(exec, log, dir, g, r)
 	}
 }
 

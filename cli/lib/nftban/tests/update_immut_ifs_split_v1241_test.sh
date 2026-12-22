@@ -57,6 +57,13 @@ echo "=== D. default candidate list under IFS=\$'\\n\\t' ==="
 r=$(CANDS="" strict 'n=0; for f in $(_nftban_immut_candidates); do n=$((n+1)); echo "$f"; done; echo "n=$n"')
 [[ "$r" == "/etc/nftban/nftban.conf"$'\n'"/usr/lib/nftban/lib/nft_schema.sh"$'\n'"n=2" ]] && ok "two default candidates" || no "default list" "[$(tr '\n' '|' <<<"$r")]"
 
+echo "=== G. a candidate is never glob-expanded and no IFS is assigned ==="
+: > "$W/g1.x"; : > "$W/g2.x"
+r=$(CANDS="$W/*.x $W/a.conf" strict '_nftban_immut_candidates | while IFS= read -r f; do echo "$f"; done' | grep -c -- '\.x$')
+[[ "$r" == "1" ]] && ok "'$W/*.x' stays one literal candidate" || no "glob expanded" "count=$r"
+r=$(sed -n '/^_nftban_immut_candidates()/,/^}/p' "$LIB" | sed 's/#.*//' | grep -c 'IFS=')
+[[ "$r" == "0" ]] && ok "candidates assigns no IFS" || no "candidates assigns IFS" "lines=$r"
+
 echo "=== P. POSIX sh (maintainer scripts), default IFS ==="
 r=$(LIB="$LIB" sh -c '. "$LIB" >/dev/null 2>&1; n=0; for f in $(_nftban_immut_candidates); do n=$((n+1)); done; echo "n=$n"' 2>&1)
 [[ "$r" == "n=2" ]] && ok "sh: two default candidates" || no "sh list" "[$r]"

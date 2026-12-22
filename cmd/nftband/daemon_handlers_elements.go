@@ -22,6 +22,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"io"
 	"log"
@@ -196,27 +197,47 @@ func (d *Daemon) handleApplyRulesetRequest(params map[string]any) SocketResponse
 	if strings.Contains(absPath, "..") {
 		return SocketResponse{Success: false, Error: "path traversal not allowed"}
 	}
-	runDir, configDir, dataDir, _ := getDaemonPaths()
-	if !strings.HasPrefix(absPath, dataDir+"/") &&
-		!strings.HasPrefix(absPath, configDir+"/") &&
-		!strings.HasPrefix(absPath, runDir+"/") {
-		return SocketResponse{Success: false, Error: "file path must be within " + dataDir + "/, " + configDir + "/, or " + runDir + "/"}
+	_, configDir, dataDir, _ := getDaemonPaths()
+	return d.applyRulesetFile(absPath, filePath, check, []string{configDir, dataDir, applyRulesetWritersDir})
+}
+
+// applyRulesetWritersDir is the root-only run directory (fhs-spec.yaml: /run/nftban-writers,
+// 2710 root:nftban) where root producers write apply_ruleset fragments (v1.241). A variable so
+// hermetic tests can point it at a sandbox.
+var applyRulesetWritersDir = "/run/nftban-writers"
+
+// applyRulesetAfterVerify is called between the file check and the apply. Nil in the daemon;
+// tests use it to replace the file's name in that window and prove the kernel still receives
+// the verified content.
+var applyRulesetAfterVerify func(absPath string)
+
+// applyRulesetFile checks absPath against the allowed roots, then scans and applies the content
+// read from the verified descriptor. v1.241 (firewall integrity, RC1): /run/nftban is no longer
+// an allowed root (the service account owns it and could re-point a checked name), and nothing
+// re-opens the file by name after the check: the enforcement scan and `nft -f -` both get the
+// verified bytes.
+func (d *Daemon) applyRulesetFile(absPath, filePath string, check bool, roots []string) SocketResponse {
+	allowedRoot := ""
+	for _, r := range roots {
+		if r != "" && strings.HasPrefix(absPath, filepath.Clean(r)+"/") {
+			allowedRoot = filepath.Clean(r)
+			break
+		}
+	}
+	if allowedRoot == "" {
+		return SocketResponse{Success: false, Error: "file path must be within " + strings.Join(roots, "/, ") + "/"}
 	}
 
 	// v1.239: the path check alone let a non-root user who can write a file under these
 	// directories have it loaded as root. Require a root-owned file and parent chain that no
 	// group/other can write, without following symlinks (daemon_apply_ruleset_owner.go).
-	allowedRoot, runRoot := configDir, false
-	switch {
-	case strings.HasPrefix(absPath, configDir+"/"):
-	case strings.HasPrefix(absPath, dataDir+"/"):
-		allowedRoot = dataDir
-	default:
-		allowedRoot, runRoot = runDir, true
-	}
-	if verr := verifyApplyRulesetFile(absPath, allowedRoot, runRoot); verr != nil {
+	content, verr := verifyApplyRulesetFile(absPath, allowedRoot)
+	if verr != nil {
 		log.Printf("[APPLY_RULESET] REFUSED: %v", verr)
 		return SocketResponse{Success: false, Error: "refused: ruleset file is not root-controlled: " + verr.Error()}
+	}
+	if applyRulesetAfterVerify != nil {
+		applyRulesetAfterVerify(absPath)
 	}
 
 	// P1S-A — RETIRE THE ENFORCEMENT-SET ELEMENT-ADD FALLBACK (v1.231.0).
@@ -249,7 +270,7 @@ func (d *Daemon) handleApplyRulesetRequest(params map[string]any) SocketResponse
 	// (cmd_flush) removes enforcement and can never lock anyone out, whitelist and
 	// port element adds are untouched, and chain/rule/set-definition fragments
 	// (cmd_port, cmd_nftables, ddos-suricata) contain no element adds at all.
-	if set, found, scanErr := applyRulesetEnforcementElementAdd(absPath); scanErr != nil {
+	if set, found, scanErr := applyRulesetEnforcementElementAddFrom(bytes.NewReader(content)); scanErr != nil {
 		// Unreadable input is not clearance to apply it unexamined.
 		return SocketResponse{Success: false, Error: "cannot inspect ruleset file: " + scanErr.Error()}
 	} else if found {
@@ -257,8 +278,9 @@ func (d *Daemon) handleApplyRulesetRequest(params map[string]any) SocketResponse
 		return SocketResponse{Success: false, Error: "refused: ruleset adds elements to enforcement set " + set + " (legacy additive element-add path retired; use a full sync)"}
 	}
 
-	err = d.backend.ApplyRuleset(d.ctx, nftbackend.ApplyRulesetRequest{
-		FilePath: absPath,
+	err := d.backend.ApplyRuleset(d.ctx, nftbackend.ApplyRulesetRequest{
+		FilePath: absPath, // label only: the content below is what nft reads (stdin)
+		Content:  content,
 		Check:    check,
 	})
 	if err != nil {
@@ -431,14 +453,18 @@ const applyRulesetElementHeadLimit = 512
 // that begin with "add element" — no chain, rule or set-definition fragment can be
 // caught by it, and "delete element" is explicitly not matched.
 func applyRulesetEnforcementElementAdd(path string) (string, bool, error) {
-	// path was restricted to dataDir/configDir/runDir by the caller (handleApplyRulesetRequest).
 	f, err := os.Open(filepath.Clean(path))
 	if err != nil {
 		return "", false, err
 	}
 	defer func() { _ = f.Close() }()
+	return applyRulesetEnforcementElementAddFrom(f)
+}
 
-	br := bufio.NewReaderSize(f, 64*1024)
+// applyRulesetEnforcementElementAddFrom is the same scan over a reader. The daemon passes the
+// content read from the verified descriptor (v1.241), never a re-opened name.
+func applyRulesetEnforcementElementAddFrom(r io.Reader) (string, bool, error) {
+	br := bufio.NewReaderSize(r, 64*1024)
 	for {
 		head, err := readStatementHead(br, applyRulesetElementHeadLimit)
 		if len(head) > 0 {

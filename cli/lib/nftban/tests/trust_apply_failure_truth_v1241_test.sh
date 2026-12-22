@@ -15,7 +15,7 @@
 # meta:depends="bash,mktemp,cp,mkdir,grep,rm"
 # meta:inventory.files="cli/lib/nftban/core/nftban_trust.sh,cli/lib/nftban/lib/validation.sh"
 # meta:inventory.binaries="bash,mktemp,cp,mkdir,grep,rm"
-# meta:inventory.env_vars="NFTBAN_LIB_DIR,NFTBAN_CONFIG_DIR,NFTBAN_RUN_DIR"
+# meta:inventory.env_vars="NFTBAN_LIB_DIR,NFTBAN_CONFIG_DIR,NFTBAN_RUN_DIR,NFTBAN_WRITERS_DIR"
 # meta:inventory.config_files=""
 # meta:inventory.systemd_units=""
 # meta:inventory.network=""
@@ -72,7 +72,7 @@ run() { # run <tree> <bash snippet> ; module sourced first; fresh config per cal
     local tree="$1" snip="$2"
     rm -rf "${SB:?}/etc" "${SB:?}/cache" "${SB:?}/data" "${SB:?}/run"; mkdir -p "$SB/etc" "$SB/run"
     NFTBAN_LIB_DIR="$SB/$tree" TRUST_CACHE_DIR="$SB/cache" TRUST_DATA_DIR="$SB/data" TRUST_LOG_FILE="$SB/trust.log" \
-    NFTBAN_CONFIG_DIR="$SB/etc" NFTBAN_LOG_DIR="$SB/log" NFTBAN_RUN_DIR="$SB/run" SNIP="$STUBS$snip" bash -c '
+    NFTBAN_CONFIG_DIR="$SB/etc" NFTBAN_LOG_DIR="$SB/log" NFTBAN_RUN_DIR="$SB/run" NFTBAN_WRITERS_DIR="$SB/run" SNIP="$STUBS$snip" bash -c '
         set -Eeuo pipefail
         IFS=$'"'"'\n\t'"'"'
         source "$NFTBAN_LIB_DIR/core/nftban_trust.sh"
