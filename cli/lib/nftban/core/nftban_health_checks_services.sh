@@ -153,7 +153,7 @@ nftban_health_check_daemon() {
 
         # Check for stale PID file (case study: lab1 missing metrics due to stale PID)
         # Detection only — fix is in nftban_health_fixes.sh (called by `nftban health fix`)
-        local pid_file="${NFTBAN_RUN_DIR:-/run/nftban}/nftband.pid"
+        local pid_file="${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/nftband.pid"
         if [[ -f "$pid_file" ]] && _health_service_active "nftband.service"; then
             local stored_pid actual_pid
             stored_pid=$(cat "$pid_file" 2>/dev/null | awk '{print $1}')

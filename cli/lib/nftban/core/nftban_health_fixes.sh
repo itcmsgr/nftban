@@ -601,7 +601,7 @@ nftban_health_fix_directories() {
 }
 
 # _nftban_health_fix_stale_pid_file: rewrite nftband.pid when it does not name the running daemon.
-# Returns 0 when it rewrote the file, 1 otherwise.
+# Returns 0 when it rewrote the file, 1 otherwise. v1.241 D13 B: in root-owned /run/nftban-writers, 0640.
 # v1.241 (owner check, same class as BUG-HEALTH-FIX-CHOWNS-ROOT-BOOT-CONTENT-STATE): this runs as
 # root in /run/nftban, a directory the nftban service account owns, so that account can replace
 # nftband.pid with a symlink. The former `echo "$actual_pid" > "$pid_file"` followed it and root
@@ -609,7 +609,7 @@ nftban_health_fix_directories() {
 # file is left alone with a warning, and the new content is created with O_EXCL (noclobber) through
 # one open and renamed over the entry (rename replaces a link, never follows it).
 _nftban_health_fix_stale_pid_file() {
-    local pid_file="${NFTBAN_RUN_DIR:-/run/nftban}/nftband.pid" stored_pid actual_pid tmp
+    local pid_file="${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/nftband.pid" stored_pid actual_pid tmp
     systemctl is-active nftband.service &>/dev/null || return 1
     actual_pid=$(pgrep -f "/usr/lib/nftban/bin/nftband" | head -1)
     [[ -n "$actual_pid" ]] || return 1
@@ -620,7 +620,7 @@ _nftban_health_fix_stale_pid_file() {
     stored_pid=$(awk '{print $1; exit}' "$pid_file" 2>/dev/null)
     [[ -n "$stored_pid" && "$stored_pid" == "$actual_pid" ]] && return 1
     tmp="${pid_file%/*}/.nftband.pid.$$.${RANDOM}${RANDOM}"
-    if ( set -C; umask 022; echo "$actual_pid" > "$tmp" ) 2>/dev/null && mv -f -- "$tmp" "$pid_file" 2>/dev/null; then
+    if ( set -C; umask 027; echo "$actual_pid" > "$tmp" ) 2>/dev/null && mv -f -- "$tmp" "$pid_file" 2>/dev/null; then
         echo "  ✓ Fixed stale PID file: $actual_pid"
         return 0
     fi
@@ -1517,7 +1517,7 @@ nftban_health_fix_daemon_memory() {
     local critical_growth_rate=50    # MB per hour
 
     # Get daemon PID
-    pid=$(cat "${NFTBAN_RUN_DIR:-/run/nftban}/nftband.pid" 2>/dev/null || echo "")
+    pid=$(cat "${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/nftband.pid" 2>/dev/null || echo "")
     if [[ -z "$pid" ]] || [[ ! -d "/proc/$pid" ]]; then
         echo "  ⚠ nftband not running, skipping memory check"
         return 0
@@ -1601,7 +1601,7 @@ nftban_health_fix_daemon_memory() {
         if systemctl restart nftband 2>/dev/null; then
             sleep 2
             local new_pid new_rss
-            new_pid=$(cat "${NFTBAN_RUN_DIR:-/run/nftban}/nftband.pid" 2>/dev/null || echo "")
+            new_pid=$(cat "${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/nftband.pid" 2>/dev/null || echo "")
             if [[ -n "$new_pid" ]] && [[ -d "/proc/$new_pid" ]]; then
                 new_rss=$(awk '/VmRSS/ {print int($2/1024)}' "/proc/$new_pid/status" 2>/dev/null || echo "?")
                 echo "  ✓ Daemon restarted. New PID: $new_pid, RSS: ${new_rss}MB"

@@ -205,10 +205,17 @@ const runtimeReconfigurationState = "not_performed"
 // configReloadMode is the capability reported by status.
 const configReloadMode = "singleton_only"
 
-// getPidFile returns PID file path from central config
+// daemonPidFile is the daemon's PID file.
+// v1.241 FS-NOFOLLOW (D13 B, owner GO 2026-12-22): root writes it and root acts on it
+// (health fix, memory restart, watchdog), so it lives in the root-owned /run/nftban-writers
+// (2710 root:nftban, tmpfiles; build/fhs-spec.yaml), not in /run/nftban, which the nftban
+// service account owns and where that account could replace it. The nftban group reads it
+// by name (0640, group nftban from the setgid directory).
+const daemonPidFile = "/run/nftban-writers/nftband.pid"
+
+// getPidFile returns the daemon PID file path.
 func getPidFile() string {
-	runDir, _, _, _ := getDaemonPaths()
-	return runDir + "/nftband.pid"
+	return daemonPidFile
 }
 
 // getIPCSocketTimeout returns IPC socket timeout from NFTBAN_TIMEOUT_IPC_SOCKET

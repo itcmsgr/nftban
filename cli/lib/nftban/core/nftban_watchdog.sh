@@ -1022,7 +1022,7 @@ nftban_watchdog_collect_module_resources() {
 
     # Check if nftband is running
     local daemon_pid daemon_cpu=0 daemon_mem_bytes=0
-    daemon_pid=$(cat "${NFTBAN_RUN_DIR:-/run/nftban}/nftband.pid" 2>/dev/null || echo "")
+    daemon_pid=$(cat "${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/nftband.pid" 2>/dev/null || echo "")
 
     if [[ -n "$daemon_pid" && -d "/proc/$daemon_pid" ]]; then
         # Get daemon CPU% from /proc/stat (cumulative ticks)

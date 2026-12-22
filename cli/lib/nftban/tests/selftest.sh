@@ -353,7 +353,7 @@ run_daemon_memory_test() {
     TESTS_TOTAL=$((TESTS_TOTAL + 1))
 
     local pid rss_kb uptime_sec
-    pid=$(cat /run/nftban/nftband.pid 2>/dev/null || echo "")
+    pid=$(cat /run/nftban-writers/nftband.pid 2>/dev/null || echo "")
 
     if [[ -z "$pid" ]] || [[ ! -d "/proc/$pid" ]]; then
         log_warn "daemon memory — nftband not running, skipping"

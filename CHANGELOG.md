@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Upgrade notes
 
+- **The daemon PID file moved to `/run/nftban-writers/nftband.pid`.** Up to v1.240 nftband wrote `/run/nftban/nftband.pid`, in a directory the `nftban` service account owns, and root acted on the PID it read back. As of v1.241 the file is in the root-owned `/run/nftban-writers` (mode 0640, group `nftban`); the health check, `nftban health fix`, the watchdog and the exporter read the new path. External monitoring that reads the old path must change to the new one; the `nftban` group can read it by name. systemd tracks the daemon's main PID itself (`systemctl show -p MainPID nftband`).
 - **`nftban update` on Debian and Ubuntu keeps a configuration file you edited.** Up to v1.240, `nftban update` installed the DEB with `--force-confnew`. When an upgrade changed a shipped configuration file (a DEB conffile under `/etc/nftban`) that you had edited, the new shipped file replaced yours. Your version survived only as `.dpkg-old`, which the installer moved to `/var/lib/nftban/backups/displaced/<UTC>/` and never loaded again. From v1.241, `nftban update` uses `--force-confdef --force-confold`:
   - a file you edited is kept;
   - the new shipped version is left as `.dpkg-dist`, and the installer moves it to `/var/lib/nftban/state/rpmnew-archive/<UTC>/`, as it does with `.rpmnew` on EL;
