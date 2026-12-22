@@ -43,7 +43,7 @@ has() { grep -qiE -- "$1" "$T/out"; }
 
 # --- geoban: the shared writer refuses, as it does for an operator without root
 geo() { # <write rc> <action>
-    rm -rf "$T/etc"; mkdir -p "$T/etc/conf.d/geoban"; printf 'GEOBAN_ENABLED="true"\n' > "$T/etc/conf.d/geoban/main.conf.local"
+    rm -rf "${T:?}/etc"; mkdir -p "$T/etc/conf.d/geoban"; printf 'GEOBAN_ENABLED="true"\n' > "$T/etc/conf.d/geoban/main.conf.local"
     NFTBAN_LIB_DIR="$LIB" NFTBAN_CONFIG_DIR="$T/etc" NFTBAN_NO_BANNER=1 WRC="$1" ACT="$2" bash -c '
         source "$NFTBAN_LIB_DIR/cli/cmd_geoban.sh" || exit 99
         nftban_prereq_check_geoban() { :; }; nftban_prereq_satisfied() { return 0; }
