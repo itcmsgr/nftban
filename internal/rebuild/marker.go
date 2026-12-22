@@ -123,7 +123,7 @@ func (m *RecoveryMarker) WriteTo(path string) error {
 	}
 
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0750); err != nil {
+	if err := safety.SafeMkdirAll(dir, 0750); err != nil { // v1.241 FS-NOFOLLOW-001
 		return fmt.Errorf("create marker directory: %w", err)
 	}
 
