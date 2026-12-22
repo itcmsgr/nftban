@@ -712,14 +712,15 @@ log_info "Running automated fixes..."
 NFTBAN_CMD="${NFTBAN_BIN:-/usr/sbin/nftban}"
 
 # v1.241 (BUG-AUTOHEAL-PERMISSIONS-ENFORCE-SILENT-FAIL-REPORTS-OK): a failing enforce is REPORTED.
-# It used to run as `>/dev/null 2>&1 || true`. Measured on EL9 Enforcing: from the maintenance
-# unit the CLI runs in nftband_t, enforce exits 1 (EPERM on chown/chmod of nftban-owned files) and
-# the pass still ended "Auto-heal: OK". What enforce repairs is unchanged here (D27); only the
+# It used to run as `>/dev/null 2>&1 || true`. On EL9 Enforcing, a pass that runs in
+# nftband_t cannot chown nftban-owned files and enforce exits 1; the pass still ended OK.
+# nftban-maintenance.service starts through flock, runs in unconfined_service_t and repairs normally
+# (measured on EL9). What enforce repairs is unchanged here (D27); only the
 # verdict is honest: the failure is logged with the command to run, and the pass exits non-zero
 # through the same HEALTH_STATUS=ERROR path as the tmpfiles override.
 _ah_perm_rc=0
 _ah_perm_out="$("$NFTBAN_CMD" permissions enforce 2>&1)" || _ah_perm_rc=$?
-# v1.241: rows this unit may not change (EL9 nftband_t: no chown, no account switch) are "not
+# v1.241: rows this process may not change (EL9 nftband_t: no chown, no account switch) are "not
 # applied" lines. When every counted error is one, the pass warns with the rows and the command for
 # a root shell instead of reporting an error each time; it never says OK. No drift, no line.
 _ah_perm_na=$(grep -c 'not applied: ' <<< "$_ah_perm_out" || true)
