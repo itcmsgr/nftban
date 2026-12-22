@@ -199,9 +199,21 @@ func cmdRuleset(cfg *nftbanconf.Config) error {
 // writes its whitelist part exactly. --rendered-at is the time just before that content was
 // rendered (Unix seconds); the lifetimes in it count from there. The caller holds the write
 // boundary (nft_writers.lock), as for the nft load itself.
+// With --stored it writes the stored whitelist of CONFIG_DIR instead (commit-confirm rollback).
 func cmdRulesetWhitelistExact(args []string) error {
+	if len(args) == 2 && args[0] == "--stored" {
+		if err := checkPrivilege(); err != nil {
+			return err
+		}
+		summary, err := ruleset.WriteStoredWhitelistExact(args[1])
+		if err != nil {
+			return err
+		}
+		fmt.Printf("WHITELIST_EXACT %s\n", summary)
+		return nil
+	}
 	if len(args) != 2 || args[0] != "--rendered-at" {
-		return fmt.Errorf("usage: nftban-core ruleset whitelist-exact --rendered-at UNIX_SECONDS < loaded content")
+		return fmt.Errorf("usage: nftban-core ruleset whitelist-exact --rendered-at UNIX_SECONDS < loaded content | --stored CONFIG_DIR")
 	}
 	at, err := strconv.ParseInt(args[1], 10, 64)
 	if err != nil || at <= 0 {

@@ -80,6 +80,15 @@ nft add element ip nftban blacklist_manual_ipv4 '{ 198.51.100.4 timeout 1h }'; n
 sed -i '/other/d' "$BL"; nft delete element ip nftban blacklist_manual_ipv4 '{ 198.51.100.9 }'
 echo '203.0.113.5 # D' >> "$WL"; nft add element ip nftban whitelist_ipv4 '{ 203.0.113.5 }'; echo '9443/T/I' > "$E/ports.d/95-late.conf"
 echo "203.0.113.60 # Session EXPIRES_AT=$(date -u -d '+20 min' +%Y-%m-%dT%H:%M:%SZ)" >> "$E/whitelist.d/00-session.conf"; echo '192.0.2.0/25 # range' >> "$BL"
+# A stored entry with a timed neighbour (nft joins them into one range). NFTBAN_TEST_CORE: a built
+# nftban-core; without it that arm and its fixture are skipped and the rollback runs without the binary.
+WC=""; if [[ -x "${NFTBAN_TEST_CORE:-}" ]]; then WC=1
+    mkdir -p "$SB/lib"; for x in "$LIB"/*; do ln -s "$x" "$SB/lib/"; done; rm -f "$SB/lib/bin"; mkdir "$SB/lib/bin"; cp "$NFTBAN_TEST_CORE" "$SB/lib/bin/nftban-core"; LIB="$SB/lib"; fi
+if [[ -n "$WC" ]]; then
+END=$(( $(date +%s) + 25 )); T=$(date -u -d "@$END" +%Y-%m-%dT%H:%M:%SZ)
+printf '%s\n' '203.0.113.81 # stored' '2001:db8:e::81 # stored' >> "$WL"; printf '%s\n' "203.0.113.80 # Session EXPIRES_AT=$T" "2001:db8:e::80 # Session EXPIRES_AT=$T" >> "$E/whitelist.d/00-session.conf"
+nft add element ip nftban whitelist_ipv4 '{ 203.0.113.81 }'; nft add element ip6 nftban whitelist_ipv6 '{ 2001:db8:e::81 }'
+fi
 id=$(sed -n 's/^apply_id=//p' "$SB/data/state/commit-confirm.state")
 cc "cc_rollback $id --auto" > "$SB/rb.out" 2>&1; echo "ROLLBACK_RC=$?"; cat "$SB/rb.out"
 t "A stays removed v4" '! in4 blacklist_manual_ipv4 198.51.100.1'; t "A stays removed v6" '! in6 blacklist_manual_ipv6 2001:db8:bad::1'
@@ -93,5 +102,11 @@ t "apply-only port undone" '! in4 tcp_ports_in 8443 && [ ! -e "$E/ports.d/90-cus
 t "setting undone" 'grep -qx A=1 "$E/conf.d/a.conf"'; t "status" 'grep -qx status=rolled-back "$SB/data/state/commit-confirm.state"'
 t "session kept, timed" 'nft list set ip nftban whitelist_ipv4 | tr "," "\n" | grep 203.0.113.60 | grep expires >/dev/null'; t "range ban kept" 'in4 blacklist_ipv4 192.0.2.5'
 t "no fallback" "! grep -q 'could not be kept' "$SB/rb.out""
+if [[ -n "$WC" ]]; then
+    t "stored and timed neighbour present" 'in4 whitelist_ipv4 203.0.113.81 && in6 whitelist_ipv6 2001:db8:e::81 && in4 whitelist_ipv4 203.0.113.80 && in6 whitelist_ipv6 2001:db8:e::80'
+    while (( $(date +%s) < END + 2 )); do sleep 1; done
+    t "stored entry outlives its timed neighbour v4" 'in4 whitelist_ipv4 203.0.113.81 && ! in4 whitelist_ipv4 203.0.113.80'
+    t "stored entry outlives its timed neighbour v6" 'in6 whitelist_ipv6 2001:db8:e::81 && ! in6 whitelist_ipv6 2001:db8:e::80'
+else echo "NOT_EXECUTED: exact whitelist after the rollback (needs NFTBAN_TEST_CORE)"; fi
 echo "TOTAL pass=$P fail=$F"
 [[ $F -eq 0 ]]
