@@ -603,18 +603,18 @@
       },
       {
         "path": "/var/lib/nftban/stats",
-        "mode": "0750",
-        "owner": "nftban",
+        "mode": "2750",
+        "owner": "root",
         "group": "nftban",
-        "description": "Runtime statistics",
+        "description": "Runtime statistics: written by root (nftband), read by the nftban group",
         "created_by": "tmpfiles"
       },
       {
         "path": "/var/lib/nftban/stats/history",
-        "mode": "0750",
-        "owner": "nftban",
+        "mode": "2750",
+        "owner": "root",
         "group": "nftban",
-        "description": "Stats history",
+        "description": "Stats history: written by root (nftband), read by the nftban group",
         "created_by": "tmpfiles"
       },
       {
@@ -691,10 +691,10 @@
       },
       {
         "path": "/var/lib/nftban/analytics",
-        "mode": "0750",
-        "owner": "nftban",
+        "mode": "2750",
+        "owner": "root",
         "group": "nftban",
-        "description": "Analytics state data",
+        "description": "Analytics state data: written by root, read by the nftban group",
         "created_by": "tmpfiles"
       },
       {
