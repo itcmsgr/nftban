@@ -500,6 +500,7 @@ profile_show_resources_v1241_test	cli/lib/nftban/tests/profile_show_resources_v1
 projection_purge_unread_table_v1241_test	cli/lib/nftban/tests/projection_purge_unread_table_v1241_test.sh	ddos	test	ddos	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 protection_claim_matrix_v194_test	cli/lib/nftban/tests/protection_claim_matrix_v194_test.sh	cross-cutting	test	protection-claim-matrix	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 publish_conf_selinux_verify_v1241_test	cli/lib/nftban/tests/publish_conf_selinux_verify_v1241_test.sh	firewall	test	firewall	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+queue_dlq_purge_args_v1241_test	cli/lib/nftban/tests/queue_dlq_purge_args_v1241_test.sh	core	test	queue	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 queue_dlq_task_id_v1241_test	cli/lib/nftban/tests/queue_dlq_task_id_v1241_test.sh	cli	test	queue	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 queue_feeds_sync_via_daemon_v1239_test	cli/lib/nftban/tests/queue_feeds_sync_via_daemon_v1239_test.sh	firewall	test	task-queue	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 rbl_check_truth_v1240_test	cli/lib/nftban/tests/rbl_check_truth_v1240_test.sh	rbl	test	rbl-check-truth	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
@@ -550,6 +551,7 @@ report_writer_truth_v1228_5_test	cli/lib/nftban/tests/report_writer_truth_v1228_
 restorecon_no_lock_fd_v1240_test	cli/lib/nftban/tests/restorecon_no_lock_fd_v1240_test.sh	core	test	firewall	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 rhel_distro_config_v1239_test	cli/lib/nftban/tests/rhel_distro_config_v1239_test.sh	core	test	distro-config	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 rollback_help_guard_v1_139_2_test	cli/lib/nftban/tests/rollback_help_guard_v1_139_2_test.sh	update	test	rollback	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
+rollback_unexpected_args_v1241_test	cli/lib/nftban/tests/rollback_unexpected_args_v1241_test.sh	update	test	rollback	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 router_log_alias_v1241_test	cli/lib/nftban/tests/router_log_alias_v1241_test.sh	cli	test	cli-help	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 row486_disable_bypass_v1235_test	cli/lib/nftban/tests/row486_disable_bypass_v1235_test.sh	firewall	test	lifecycle	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	600		
 rpm_files_no_double_dir_listing_v165_test	cli/lib/nftban/tests/rpm_files_no_double_dir_listing_v165_test.sh	packaging	test	rpm-files	PACKAGE_BUILD	policy-gates	true	false	false	false	false	false			
