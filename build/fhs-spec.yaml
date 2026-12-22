@@ -1044,8 +1044,8 @@ directories:
       tmpfiles_reconcile: "z"
 
     # v1.241 D22: the log-retention generator's root-only working tree. nftban-core logretention
-    # generate (root: %post, nftban-maintenance.service User=root) creates both levels 0755 by
-    # descriptor (internal/logretention/generate.go acquireLock/writeStateAtomic, safety.SafeMkdirAll)
+    # generate (root: %post, nftban-maintenance.service User=root) creates both levels 0755
+    # (internal/logretention/generate.go acquireLock/writeStateAtomic, os.MkdirAll)
     # and writes the state record and the lock there; root reads the record (logretention status /
     # readiness). Excluded from the recursive /var/lib/nftban nftban:nftban sweep (file_permissions).
     - path: /var/lib/nftban/generated
@@ -1853,7 +1853,7 @@ file_permissions:
     type: file
 
   # v1.241 D22: the log-retention generator's state record (safety.WriteFileDurable 0644,
-  # internal/logretention/generate.go writeStateAtomic) and its flock-only lock (O_RDONLY|O_CREATE
+  # internal/logretention/generate.go writeStateAtomic) and its flock-only lock (O_RDWR|O_CREATE
   # 0644, acquireLock). Root writes and reads both. A copy left nftban:nftban 0640 by the former
   # recursive sweep is restored to root:root in place by the generated exact-entry policy.
   - path: /var/lib/nftban/generated/logrotate
