@@ -37,7 +37,7 @@ Type=oneshot
 
 # Runs as root because fixing permissions/directories requires it
 # This is intentional - fixes need privileged access
-User=root
+# User= is absent on purpose (root is the default): with NoNewPrivileges=, User=root drops CAP_SETUID on systemd 257 and the switch to the nftban account fails.
 
 # Fix all detected issues
 # v1.235: skipped (not failed) without firewall authority — a repair never grants itself authority.

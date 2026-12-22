@@ -37,7 +37,7 @@ Type=oneshot
 # firewall that is not meant to be there.
 ExecCondition=+/usr/lib/nftban/bin/nftband --authority-check
 ExecStart=/usr/lib/nftban/scripts/nftban-soak-check.sh
-User=root
+# User= is absent on purpose (root is the default): with NoNewPrivileges=, User=root drops CAP_SETUID on systemd 257 and the switch to the nftban account fails.
 Group=root
 Environment=PATH=/sbin:/bin:/usr/sbin:/usr/bin
 
