@@ -60,6 +60,7 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 
 ### Behaviour changes operators must know
 
+- **An automatic rollback undoes only the unconfirmed change.** Up to v1.240.0 the rollback of `nftban firewall rebuild --confirm` restored the whole whitelist, blacklist and port files: a ban removed earlier came back, and bans and whitelist entries made since the last rebuild were lost. As of v1.241 these files are handled per entry, in the file and in the kernel. See `docs/operator/EMERGENCY_RECOVERY_AND_ROLLBACK.md`.
 - **`LOGIN_ACTION_MODE` is applied** (#1740). `alert` reports login failures and bans nothing; `ban` and `both` ban. An invalid value means alert only. `LOGIN_MODE` is deprecated; its old values still load.
 - **`nftban health fix` never writes under `/usr`** (#1769). When a packaged file differs, it prints the reinstall command.
 - **`nftban update --force` on the installed version reinstalls the package** (#1752). It reports success only when files were replaced.
