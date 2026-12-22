@@ -2598,6 +2598,8 @@ EOF
     echo "  Schedule:          Weekly, Sunday 4:00 AM (with 30min jitter)"
     echo "  Notification:      $resolved_email"
     echo "  Config:            $config_local"
+    echo "  Known limitation:  in v1.241 the automatic installation does not complete;"
+    echo "                     install a new version with: nftban update"
 
     # Show next run time if apply timer is active
     local next_run=""
