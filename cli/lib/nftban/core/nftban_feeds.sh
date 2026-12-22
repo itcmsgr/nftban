@@ -1228,14 +1228,14 @@ nftban_feeds_sync_to_nftables_bash() {
 
     if [[ -s "$ipv4_list" ]]; then
         sort -u "$ipv4_list" -o "$ipv4_list"
-        _feeds_merge_cidrs "$ipv4_list" "$ipv4_merged" 4
+        _feeds_merge_cidrs "$ipv4_list" "$ipv4_merged" 4 || { nftban_feeds_log ERROR "IPv4 CIDR merge failed: no IPv4 feed entries in this fallback file (the daemon full sync still loads them from the stored feed files)"; : > "$ipv4_merged"; }
         mv "$ipv4_merged" "$ipv4_list"
         ipv4_count=$(wc -l < "$ipv4_list")
     fi
 
     if [[ -s "$ipv6_list" ]]; then
         sort -u "$ipv6_list" -o "$ipv6_list"
-        _feeds_merge_cidrs "$ipv6_list" "$ipv6_merged" 6
+        _feeds_merge_cidrs "$ipv6_list" "$ipv6_merged" 6 || { nftban_feeds_log ERROR "IPv6 CIDR merge failed: no IPv6 feed entries in this fallback file (the daemon full sync still loads them from the stored feed files)"; : > "$ipv6_merged"; }
         mv "$ipv6_merged" "$ipv6_list"
         ipv6_count=$(wc -l < "$ipv6_list")
     fi

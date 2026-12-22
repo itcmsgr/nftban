@@ -602,7 +602,10 @@ nftban_login_status() {
     echo ""
 
     echo "=== Detected Services ==="
-    for service in $(nftban_login_get_detected_services); do
+    # IFS-independent split of the space-joined list: the CLI runs under IFS=$'\n\t' (v1.186.1 class)
+    local -a _det_svcs=()
+    IFS=' ' read -ra _det_svcs <<< "$(nftban_login_get_detected_services)"
+    for service in "${_det_svcs[@]}"; do
         local enabled_var="LOGIN_SERVICE_${service^^}_ENABLED"
         local enabled="${!enabled_var:-true}"
         local status="enabled"
@@ -749,7 +752,10 @@ nftban_login_main() {
         services)
             nftban_login_init
             echo "Detected services:"
-            for service in $(nftban_login_get_detected_services); do
+            # IFS-independent split of the space-joined list: the CLI runs under IFS=$'\n\t' (v1.186.1 class)
+            local -a _det_svcs=()
+            IFS=' ' read -ra _det_svcs <<< "$(nftban_login_get_detected_services)"
+            for service in "${_det_svcs[@]}"; do
                 echo "  - $service"
             done
             ;;
@@ -820,7 +826,10 @@ nftban_login_test() {
     echo ""
 
     echo "Detected Services:"
-    for service in $(nftban_login_get_detected_services); do
+    # IFS-independent split of the space-joined list: the CLI runs under IFS=$'\n\t' (v1.186.1 class)
+    local -a _det_svcs=()
+    IFS=' ' read -ra _det_svcs <<< "$(nftban_login_get_detected_services)"
+    for service in "${_det_svcs[@]}"; do
         echo "  ✓ $service"
     done
     echo ""

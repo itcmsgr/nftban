@@ -2358,15 +2358,6 @@
       "labels": {},
       "added_version": "1.10.0"
     },
-    "nftban_watchdog_capability": {
-      "type": "gauge",
-      "unit": "flags",
-      "category": "watchdog",
-      "source": "shell_watchdog_file",
-      "description": "Watchdog capability: 0 local, 1 perf_degraded, 2 perf_full (lib/nftban_pipeline_validation.sh)",
-      "labels": {},
-      "added_version": "1.10.0"
-    },
     "nftban_server_memory_total": {
       "type": "gauge",
       "unit": "bytes",

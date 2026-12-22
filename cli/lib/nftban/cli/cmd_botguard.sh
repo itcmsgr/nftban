@@ -706,10 +706,14 @@ _nftban_botguard_list() {
             ;;
     esac
 
+    # IFS-independent split: the CLI runs under IFS=$'\n\t' (v1.186.1 class)
+    local -a _sets=()
+    IFS=' ' read -ra _sets <<< "$sets"
+
     if [[ "$json_mode" == "true" ]]; then
         printf '{"sets":['
         local first="true"
-        for set_name in $sets; do
+        for set_name in "${_sets[@]}"; do
             local ipv4_output ipv6_output
             ipv4_output=$(nft list set ip nftban "$set_name" 2>/dev/null || true)
             ipv6_output=$(nft list set ip6 nftban "${set_name}6" 2>/dev/null || true)
@@ -721,7 +725,7 @@ _nftban_botguard_list() {
         done
         printf ']}\n'
     else
-        for set_name in $sets; do
+        for set_name in "${_sets[@]}"; do
             echo "=== $set_name (IPv4) ==="
             if nft list set ip nftban "$set_name" 2>/dev/null; then
                 true

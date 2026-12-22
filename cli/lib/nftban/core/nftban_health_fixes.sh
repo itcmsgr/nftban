@@ -1432,6 +1432,7 @@ nftban_health_fix_polkit() {
     local source_dir="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/packaging/polkit-1/rules.d"
     local fixed=0
     local failed=0
+    local no_source=0
 
     # Canonical rule files (v1.0.19+ naming; nftban-panel tier retired v1.137).
     # Two-tier model: nftban operator (10-) + nftban-auditor read-only (20-).
@@ -1485,8 +1486,11 @@ nftban_health_fix_polkit() {
                     failed=$((failed + 1))
                 fi
             else
-                echo "  ✖ Source not found: ${source}"
-                failed=$((failed + 1))
+                # v1.241 (BUG-HEALTH-FIX-POLKIT-DEB-SAYS-ELEVATED-PRIVILEGES-WHEN-SOURCE-MISSING):
+                # no copy source on this host (the DEB does not ship packaging/); this is
+                # not a privilege problem, so it is counted and reported on its own.
+                echo "  ✖ Cannot restore ${rule_file}: its copy source is not installed on this host (${source})"
+                no_source=$((no_source + 1))
             fi
         else
             # Verify permissions
@@ -1537,8 +1541,23 @@ nftban_health_fix_polkit() {
         echo "  ✓ Restarted polkit service"
     fi
 
+    if [[ $no_source -gt 0 ]]; then
+        local pm_type="" reinstall_cmd
+        if declare -F nftban_distro_get_pkgmgr_cmd >/dev/null 2>&1; then
+            pm_type=$(nftban_distro_get_pkgmgr_cmd type)
+        fi
+        case "$pm_type" in
+            apt)     reinstall_cmd="apt-get install --reinstall nftban-core" ;;
+            dnf|yum) reinstall_cmd="dnf reinstall nftban-core" ;;
+            *)       reinstall_cmd="reinstall the nftban-core package with your package manager" ;;
+        esac
+        echo "  ⚠ $no_source polkit rule file(s) missing and no source copy on this host to restore them from"
+        echo "    The package installs them; restore with: ${reinstall_cmd}"
+    fi
     if [[ $failed -gt 0 ]]; then
         echo "  ⚠ $failed polkit issues could not be fixed (requires elevated privileges)"
+    fi
+    if [[ $failed -gt 0 || $no_source -gt 0 ]]; then
         return 1
     elif [[ $fixed -eq 0 ]]; then
         echo "  ✓ All polkit rules correct"
