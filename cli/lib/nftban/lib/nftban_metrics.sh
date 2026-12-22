@@ -9,6 +9,10 @@
 # meta:inventory.systemd_units="prometheus.service,node_exporter.service,nftban-unified-exporter.timer"
 # meta:inventory.network="localhost:9090,localhost:9100,localhost:8428"
 # meta:inventory.privileges="root"
+# v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
+# lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/nft_writers.sh" || true
 
 set -Eeuo pipefail
 
@@ -374,7 +378,7 @@ nftban_metrics_install_from_binaries() {
     local node_ver="1.8.2"
     # R17: Use mktemp for secure temp dirs (v1.19.12)
     local tmp_dir
-    tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/nftban-metrics-install.XXXXXXXXXX")
+    tmp_dir=$(nftban_mktemp_dir nftban-metrics-install)
 
     [[ "$verbose" == "true" ]] && echo ""
     [[ "$verbose" == "true" ]] && echo "  📦 Binary Installation Details:"

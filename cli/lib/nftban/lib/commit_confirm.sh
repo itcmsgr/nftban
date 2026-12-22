@@ -284,7 +284,7 @@ cc_apply_begin() {
     if _t=$(nft list tables 2>"$CC_WORK/dump.err"); then
         : > "$CC_WORK/kernel-before.nft"
         for _fam in ip ip6; do
-            grep -qx "table $_fam nftban" <<<"$_t" || continue
+            grep -qx "table $_fam nftban" < <(printf '%s\n' "$_t" 2>/dev/null) || continue
             nft list table "$_fam" nftban >> "$CC_WORK/kernel-before.nft" 2>>"$CC_WORK/dump.err" || { _ok=1; break; }
         done
         # v1.241 C3 (33_ §0.5, owner GO 2026-12-16): NO NFTBan table before the change is a
@@ -832,7 +832,7 @@ _cc_rollback_locked() {
             cc_set conflicts "$conflicts"
             cc_set at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             if tables=$(nft list tables 2>&1); then
-                if grep -qxE 'table (ip|ip6) nftban' <<<"$tables"; then
+                if grep -qxE 'table (ip|ip6) nftban' < <(printf '%s\n' "$tables" 2>/dev/null); then
                     cc_set kernel "candidate still active (rollback transaction rejected; kernel unchanged)"
                 else
                     cc_set kernel "no NFTBan table present"

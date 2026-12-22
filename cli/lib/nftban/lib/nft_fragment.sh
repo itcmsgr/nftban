@@ -2341,15 +2341,15 @@ _nft_fragment_render_http_botguard_jump_held() {
             echo "ERROR: cannot read ${table_fam} input — BotGuard jump not changed" >&2
             continue
         fi
-        _bg_j=$(grep -n "jump ${chain}" <<<"$_bg_rules" | head -1 | cut -d: -f1 || true)
-        _bg_a=$(grep -n 'NFTBAN_ANCHOR:ANCHOR_DETECT' <<<"$_bg_rules" | head -1 | cut -d: -f1 || true)
+        _bg_j=$(grep -n "jump ${chain}" < <(printf '%s\n' "$_bg_rules" 2>/dev/null) | head -1 | cut -d: -f1 || true)
+        _bg_a=$(grep -n 'NFTBAN_ANCHOR:ANCHOR_DETECT' < <(printf '%s\n' "$_bg_rules" 2>/dev/null) | head -1 | cut -d: -f1 || true)
         if [[ -n "$_bg_j" ]]; then
             if [[ -n "$_bg_a" && "$_bg_j" -lt "$_bg_a" ]]; then
                 continue
             fi
             while IFS= read -r _bg_h; do
                 [[ -n "$_bg_h" ]] && nft delete rule ${table_fam} input handle "$_bg_h" 2>/dev/null
-            done < <(grep "jump ${chain}" <<<"$_bg_rules" | grep -oP 'handle \K\d+' || true)
+            done < <(grep "jump ${chain}" < <(printf '%s\n' "$_bg_rules" 2>/dev/null) | grep -oP 'handle \K\d+' || true)
         fi
 
         # v1.62.1: Primary anchor — NFTBAN_ANCHOR comment marker

@@ -1173,7 +1173,7 @@ nftban_community_build_payload_v3() {
     if command -v nft >/dev/null 2>&1; then
         local _nt
         if _nt=$(nft list tables 2>/dev/null); then
-            grep -qE '^table [a-z0-9]+ nftban$' <<< "$_nt" && nft_present=true || nft_present=false
+            grep -qE '^table [a-z0-9]+ nftban$' < <(printf '%s\n' "$_nt" 2>/dev/null) && nft_present=true || nft_present=false
         fi
     fi
     failed_units=$(systemctl --failed --no-legend 2>/dev/null | grep -c nftban 2>/dev/null); failed_units=${failed_units//[^0-9]/}; failed_units=${failed_units:-0}

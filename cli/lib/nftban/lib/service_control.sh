@@ -570,7 +570,7 @@ nftban_enable_all() {
         echo "REFUSED: nftban enable: the loaded nftables tables cannot be read (state UNKNOWN); nothing was changed." >&2
         return 1
     fi
-    grep -qxE 'table (ip|ip6) nftban' <<<"$_pre_list" && _pre_tables=1
+    grep -qxE 'table (ip|ip6) nftban' < <(printf '%s\n' "$_pre_list" 2>/dev/null) && _pre_tables=1
     for _pre_u in nftband.socket nftband.service \
                   "${NFTBAN_TIMER_HEALTH:-nftban-health.timer}" \
                   "${NFTBAN_TIMER_MAINTENANCE:-nftban-maintenance.timer}" \
@@ -844,7 +844,7 @@ nftban_enable_all() {
                     local _post_list
                     if ! _post_list=$(nft list tables 2>/dev/null); then
                         echo "  ❌ the tables could not be read after the failed activation: removal NOT verified" >&2; _undo_rc=1
-                    elif grep -qxE 'table (ip|ip6) nftban' <<<"$_post_list"; then
+                    elif grep -qxE 'table (ip|ip6) nftban' < <(printf '%s\n' "$_post_list" 2>/dev/null); then
                         echo "  ❌ NFTBan tables are STILL in the kernel after the failed activation" >&2; _undo_rc=1
                     fi
                 fi
@@ -1299,9 +1299,9 @@ nftban_disable_all() {
             fi
             local tables
             if tables=$(nft list tables 2>&1); then
-                if grep -qxE 'table (ip|ip6) nftban' <<<"$tables"; then
+                if grep -qxE 'table (ip|ip6) nftban' < <(printf '%s\n' "$tables" 2>/dev/null); then
                     echo "  ERROR: NFTBan tables are STILL present in the kernel:" >&2
-                    grep -xE 'table (ip|ip6) nftban' <<<"$tables" | sed 's/^/    /' >&2
+                    grep -xE 'table (ip|ip6) nftban' < <(printf '%s\n' "$tables" 2>/dev/null) | sed 's/^/    /' >&2
                     rc=1
                 else
                     echo "  Verified: no NFTBan table in the kernel (foreign tables untouched)."

@@ -35,6 +35,10 @@
 #   3. Pure bash fallback (removes contained CIDRs)
 #
 # =============================================================================
+# v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
+# lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/nft_writers.sh" || true
 
 set -Eeuo pipefail
 
@@ -204,8 +208,8 @@ _nftban_cidr_try_netmask() {
     # `5.6.7.8/32` — so trimming plus a prefix-requiring shape filter is exact and
     # drops no coverage.
     local err raw rc=0
-    err=$(mktemp "${TMPDIR:-/tmp}/nftban_nm_err_XXXXXX") || return 1
-    raw=$(mktemp "${TMPDIR:-/tmp}/nftban_nm_raw_XXXXXX") || { rm -f "$err"; return 1; }
+    err=$(nftban_mktemp nftban_nm_err) || return 1
+    raw=$(nftban_mktemp nftban_nm_raw) || { rm -f "$err"; return 1; }
 
     netmask -c -n -f "$in" > "$raw" 2>"$err" || rc=1
 
