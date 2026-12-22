@@ -97,7 +97,7 @@ spool_append_batch() {
 # Test-only allowlist override (hermetic CI fixtures). Space-separated roots.
 # Never set in production; the hardcoded ALLOW_ROOTS above is the real boundary.
 if [[ -n "${NFTBAN_BOTSCAN_COLLECTOR_ALLOW_ROOTS:-}" ]]; then
-    read -ra ALLOW_ROOTS <<< "${NFTBAN_BOTSCAN_COLLECTOR_ALLOW_ROOTS}"
+    IFS=$' \t\n' read -ra ALLOW_ROOTS <<< "${NFTBAN_BOTSCAN_COLLECTOR_ALLOW_ROOTS}"   # IFS scoped to this read only
 fi
 
 # Canonicalize the allow roots once (handles symlink chains like cPanel domlogs).
