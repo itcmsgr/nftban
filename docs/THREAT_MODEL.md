@@ -636,7 +636,7 @@ NFTBan does **NOT** protect against:
 /run/nftban/
 └── nftband.sock             # IPC socket (root:nftban 0660)
 
-/run/nftban-writers/         # root only (0700)
+/run/nftban-writers/         # root:nftban 2710
 └── nftband.pid              # Daemon PID
 
 /var/log/nftban/
