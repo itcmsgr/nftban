@@ -39,10 +39,10 @@ W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
 V="$W/var/lib/nftban"
 G="$V/generated/logrotate"
 mk_tree() {
-    rm -rf "$V"; mkdir -p "$G" "$V/geoip"
+    rm -rf "$V"; mkdir -p "$G" "$V/ordinary"
     echo '{"policy":"x"}' > "$G/nftban-effective.state.json"
     : > "$G/.nftban-logrotate.gen.lock"
-    echo "state" > "$V/geoip/country.txt"
+    echo "state" > "$V/ordinary/country.txt"
 }
 mkdir -p "$W/bin"
 for c in chown chmod; do
@@ -50,7 +50,7 @@ for c in chown chmod; do
     chmod +x "$W/bin/$c"
 done
 check_log() { # check_log <label> [account]
-    local L="$W/log" own="${2:-nftban}" bad cf="$V/geoip/country.txt"
+    local L="$W/log" own="${2:-nftban}" bad cf="$V/ordinary/country.txt"
     bad=$(grep -E " ($own:$own|0640) .*/generated/" "$L" 2>/dev/null)
     [[ -z "$bad" ]] && ok "$1: nothing under generated/ swept to $own:$own / 0640" || no "$1: generated/ files swept" "$(head -n 3 <<<"$bad")"
     if grep -qF "chown $own:$own $cf" "$L" && { grep -qF "chmod 0640 $cf" "$L" || [[ "$(stat -c '%a' "$cf")" == 640 ]]; }; then

@@ -1084,12 +1084,12 @@ nftban_health_fix_geoip() {
         # Ensure directory exists using FHS spec (single source of truth)
         if [[ ! -d "$geoip_dir" ]]; then
             local geoip_spec
-            geoip_spec=$(nftban_fhs_get_spec "$geoip_dir" 2>/dev/null || echo "0750|nftban|nftban|GeoIP database")
+            geoip_spec=$(nftban_fhs_get_spec "$geoip_dir" 2>/dev/null || echo "2750|root|nftban|GeoIP database")
             IFS='|' read -r fhs_perms fhs_owner fhs_group _ <<< "$geoip_spec"
-            install -d -o "${fhs_owner:-nftban}" -g "${fhs_group:-nftban}" -m "${fhs_perms:-0750}" "$geoip_dir" 2>/dev/null || {
+            install -d -o "${fhs_owner:-root}" -g "${fhs_group:-nftban}" -m "${fhs_perms:-2750}" "$geoip_dir" 2>/dev/null || {
                 mkdir -p "$geoip_dir" 2>/dev/null || return 1
-                chown "${fhs_owner:-nftban}:${fhs_group:-nftban}" "$geoip_dir" 2>/dev/null || true
-                chmod "${fhs_perms:-750}" "$geoip_dir" 2>/dev/null || true
+                chown "${fhs_owner:-root}:${fhs_group:-nftban}" "$geoip_dir" 2>/dev/null || true
+                chmod "${fhs_perms:-2750}" "$geoip_dir" 2>/dev/null || true
             }
         fi
 
@@ -1118,8 +1118,8 @@ nftban_health_fix_geoip() {
             if curl -fsSL -o "$tmp_file" "$db_url" --max-time 120 2>/dev/null; then
                 if gunzip -c "$tmp_file" > "$db_file" 2>/dev/null; then
                     rm -f "$tmp_file"
-                    chmod 644 "$db_file"
-                    chown nftban:nftban "$db_file" 2>/dev/null || true
+                    chmod 640 "$db_file"
+                    chown root:nftban "$db_file" 2>/dev/null || true
                     echo "  ✓ GeoIP database downloaded (DB-IP Lite)"
                     return 0
                 else

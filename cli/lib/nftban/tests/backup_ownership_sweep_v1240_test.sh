@@ -38,12 +38,12 @@ PASS=0; FAIL=0; ok(){ PASS=$((PASS+1)); echo "  ✓ $1"; }; no(){ FAIL=$((FAIL+1
 W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
 V="$W/var/lib/nftban"
 mk_tree() {
-    rm -rf "$V"; mkdir -p "$V/backup/conflicts_fix_20261207_195028_takeover/files/etc/ufw" "$V/update-backups" "$V/state" "$V/feeds" "$V/geoip"
+    rm -rf "$V"; mkdir -p "$V/backup/conflicts_fix_20261207_195028_takeover/files/etc/ufw" "$V/update-backups" "$V/state" "$V/feeds" "$V/ordinary"
     echo "ENABLED=yes" > "$V/backup/conflicts_fix_20261207_195028_takeover/files/etc/ufw/ufw.conf"
     echo "systemctl unmask ufw.service" > "$V/backup/conflicts_fix_20261207_195028_takeover/RESTORE"
     echo "rules" > "$V/backup/ruleset_manual_20261207.nft"
     echo "tar" > "$V/update-backups/nftban-1.239.2.tar.gz"
-    echo "state" > "$V/geoip/country.txt"
+    echo "state" > "$V/ordinary/country.txt"
 }
 # recording stubs: one line per file per call ("<cmd> <arg> <file>")
 mkdir -p "$W/bin"
@@ -65,7 +65,7 @@ check_log() { # check_log <label>
     [[ -z "$miss" ]] && ok "$1: every backup/update-backups file -> root:root 0600" || no "$1: not restored to root:root 0600:" "$miss"
     # the ordinary file is created by this test (owned by the test user, never by $own), so the
     # sweep must chown it; chmod: logged, or not needed (already 0640 under a 027 umask)
-    local cf="$V/geoip/country.txt"
+    local cf="$V/ordinary/country.txt"
     if grep -qF "chown $own:$own $cf" "$L" \
        && { grep -qF "chmod 0640 $cf" "$L" || [[ "$(stat -c '%a' "$cf")" == 640 ]]; }; then
         ok "$1: an ordinary state file is still swept to $own:$own 0640"

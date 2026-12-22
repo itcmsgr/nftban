@@ -824,8 +824,8 @@ download_geoip_database() {
     local geoip_dir="/var/lib/nftban/geoip"
 
     mkdir -p "$geoip_dir"
-    chown nftban:nftban "$geoip_dir" 2>/dev/null || true
-    chmod 750 "$geoip_dir"
+    chown root:nftban "$geoip_dir" 2>/dev/null || true
+    chmod 2750 "$geoip_dir"
 
     # Check if recent database exists
     local existing_db=""

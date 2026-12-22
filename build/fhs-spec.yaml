@@ -850,23 +850,21 @@ directories:
     - path: /var/lib/nftban/geoip
       artifact_class: state
       retention_mode: unclassified
-      mode: "0750"
-      owner: nftban
+      mode: "2750"
+      owner: root
       group: nftban
-      description: "GeoIP database"
+      description: "GeoIP database: written by root, read by the nftban group"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
-      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
-      # root can change this directory, so a root writer must use a safe helper
-      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
-      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
-      fs_contract:
-        writers: [root]
-        readers: [nftban, root]
-        data_class: authoritative
-        write_mechanism: safe-helper
-        trust_boundary: root-into-nftban
-        exceptions: []
+      note: |
+        v1.241 FS-NOFOLLOW (D13 B, owner GO 2026-12-22). Every writer is root: nftban-core geoip
+        update (nftban-core-geoip.service User=root; internal/safety), the shell MaxMind download
+        (core/nftban_geoip_download.sh) and the health fix fallback download. Readers: nftband
+        (root, geoban), the CLI, and by group read the health service and the unified exporter
+        (User=nftban). Declared nftban:nftban 0750, the service account could replace the database
+        root loads. Now root:nftban 2750 (setgid: new files get group nftban); the files are
+        root:nftban 0640 (glob entries below), excluded from the /var/lib/nftban nftban:nftban
+        sweep. Removed from the installer's PendingD13Dirs.
 
     - path: /var/lib/nftban/stats
       artifact_class: state
@@ -2321,6 +2319,9 @@ file_permissions:
       # and the BotGuard shared-edge list. Swept to nftban:nftban, the service account owned the
       # trusted-provider lists root turns into whitelist state. Glob entries below.
       - "/var/lib/nftban/trust"
+      # v1.241 FS-NOFOLLOW (D13 B): geoip/ is root's (directories: /var/lib/nftban/geoip note).
+      # Glob entries below.
+      - "/var/lib/nftban/geoip"
 
   # v1.238 (SEC-FEED-STAGING-SNAPSHOTS-OWNED-BY-NFTBAN-ACCOUNT, owner 2026-11-20): enforced feed
   # snapshots. Root downloads them (nftban-core feeds update) and four root consumers turn them into
@@ -2335,6 +2336,26 @@ file_permissions:
   - path: /var/lib/nftban/feeds
     artifact_class: state
     pattern: "*.txt"
+    mode: "0640"
+    owner: root
+    group: nftban
+    glob: true
+    type: file
+
+  # v1.241 FS-NOFOLLOW (D13 B): GeoIP databases and their update backups. Root writes them
+  # (root:nftban 0640, group from the setgid directory); a copy left nftban:nftban by the former
+  # sweep or the former writers is restored in place by the generated policy.
+  - path: /var/lib/nftban/geoip
+    artifact_class: state
+    pattern: "*.mmdb"
+    mode: "0640"
+    owner: root
+    group: nftban
+    glob: true
+    type: file
+  - path: /var/lib/nftban/geoip
+    artifact_class: state
+    pattern: "*.mmdb.backup"
     mode: "0640"
     owner: root
     group: nftban

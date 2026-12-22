@@ -257,7 +257,7 @@ var RequiredDirs = []DirSpec{
 	{PanelsDir, 0750, "nftban:nftban"},
 	{DataDir + "/banned", 0750, "nftban:nftban"},
 	{DataDir + "/whitelist", 0750, "nftban:nftban"},
-	{DataDir + "/geoip", 0750, "nftban:nftban"},
+	{DataDir + "/geoip", 02750, "root:nftban"}, // v1.241 FS-NOFOLLOW D13 B (fhs-spec geoip note): root writes, nftban group reads; setgid
 	{DataDir + "/reports", 0750, "nftban:nftban"},
 	{DataDir + "/reports/baseline", 0750, "nftban:nftban"},
 	{DataDir + "/reports/auditors", 0770, "root:nftban-auditor"},

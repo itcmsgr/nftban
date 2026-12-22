@@ -39,11 +39,11 @@ W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
 V="$W/var/lib/nftban"
 T="$V/trust"
 mk_tree() {
-    rm -rf "$V"; mkdir -p "$T/cache" "$V/geoip"
+    rm -rf "$V"; mkdir -p "$T/cache" "$V/ordinary"
     echo "192.0.2.0/24" > "$T/cloudflare.txt"
     echo "192.0.2.0/24" > "$T/cache/cloudflare-ipv4.txt"
     echo "2001:db8::/32" > "$T/cache/cloudflare-ipv6.txt"
-    echo "state" > "$V/geoip/country.txt"
+    echo "state" > "$V/ordinary/country.txt"
 }
 mkdir -p "$W/bin"
 for c in chown chmod; do
@@ -51,7 +51,7 @@ for c in chown chmod; do
     chmod +x "$W/bin/$c"
 done
 check_log() { # check_log <label> [account]
-    local L="$W/log" own="${2:-nftban}" bad cf="$V/geoip/country.txt"
+    local L="$W/log" own="${2:-nftban}" bad cf="$V/ordinary/country.txt"
     bad=$(grep -E " ($own:$own|0640) .*/trust/" "$L" 2>/dev/null)
     [[ -z "$bad" ]] && ok "$1: nothing under trust/ swept to $own:$own / 0640" || no "$1: trust/ files swept" "$(head -n 3 <<<"$bad")"
     if grep -qF "chown $own:$own $cf" "$L" && { grep -qF "chmod 0640 $cf" "$L" || [[ "$(stat -c '%a' "$cf")" == 640 ]]; }; then

@@ -149,7 +149,6 @@ var PendingD13Dirs = []string{
 	"/var/lib/nftban/panels",
 	"/var/lib/nftban/banned",
 	"/var/lib/nftban/whitelist",
-	"/var/lib/nftban/geoip",
 	"/var/lib/nftban/reports",
 	"/var/lib/nftban/reports/baseline",
 	"/var/lib/nftban/reports/auditors",
