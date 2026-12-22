@@ -1214,6 +1214,74 @@ func matchBanSets(ip string, names []string, read func(string) ([]string, error)
 	return false, "", readErr
 }
 
+// CoveringBan is a ban on a RANGE that contains one address.
+type CoveringBan struct {
+	Set   string
+	Range string // "first-last" as the kernel holds it (adjacent entries are merged there)
+}
+
+// CoveringBans lists the banned ranges in the kernel that contain ip (read-only). CheckIP answers
+// for the exact element only, so an address blocked by a range read as "not banned" and
+// `nftban unban` said "Nothing to do" (v1.241). The BotScan campaign set (HTTP/HTTPS only) is read
+// too. A set that cannot be read is an error, never "not covered".
+func (b *Backend) CoveringBans(ip string) ([]CoveringBan, error) {
+	parsed := net.ParseIP(ip)
+	if parsed == nil {
+		return nil, fmt.Errorf("invalid IP: %s", ip)
+	}
+	if err := b.ensureNetlink(); err != nil {
+		return nil, err
+	}
+	type namedSet struct {
+		name string
+		set  *nftables.Set
+	}
+	sets := []namedSet{{"blacklist_ipv6", b.setBlacklistIPv6}}
+	if parsed.To4() != nil {
+		sets = []namedSet{{"blacklist_ipv4", b.setBlacklistIPv4}}
+		if b.tableIPv4 != nil {
+			s, err := b.nft.FindSetInTable(b.tableIPv4, "campaign_prefix_ipv4")
+			if err != nil {
+				return nil, fmt.Errorf("campaign_prefix_ipv4 could not be read: %w", err)
+			}
+			if s != nil { // absent on an older ruleset: no campaign ban to report
+				sets = append(sets, namedSet{"campaign_prefix_ipv4", s})
+			}
+		}
+	}
+	var out []CoveringBan
+	for _, s := range sets {
+		if s.set == nil {
+			return nil, fmt.Errorf("%s could not be read: set not initialised", s.name)
+		}
+		tokens, err := b.nft.GetSetElementsRanges(s.set)
+		if err != nil {
+			return nil, fmt.Errorf("%s could not be read: %w", s.name, err)
+		}
+		if r := coveringRange(parsed, tokens); r != "" {
+			out = append(out, CoveringBan{Set: s.name, Range: r})
+		}
+	}
+	return out, nil
+}
+
+// coveringRange returns the "first-last" token that contains ip, or "". Single addresses are not
+// ranges and never match.
+func coveringRange(ip net.IP, tokens []string) string {
+	want := ip.To16()
+	for _, tok := range tokens {
+		first, last, isRange := strings.Cut(tok, "-")
+		if !isRange {
+			continue
+		}
+		lo, hi := net.ParseIP(first).To16(), net.ParseIP(last).To16()
+		if want != nil && lo != nil && hi != nil && bytes.Compare(lo, want) <= 0 && bytes.Compare(want, hi) <= 0 {
+			return tok
+		}
+	}
+	return ""
+}
+
 // CheckWhitelistIP reports whether ip is an element of whitelist_ipv4 / whitelist_ipv6 (read
 // operation, same netlink reader and element match as CheckIP). v1.241 row 1006: the daemon's
 // `check` reply uses it so a non-root operator's `whitelist add` can be confirmed. Unlike CheckIP,

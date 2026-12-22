@@ -43,7 +43,7 @@ func getUnbanConfigDir(cfg *nftbanconf.Config) string {
 
 // unbanIPC is the daemon surface cmdUnban uses (a seam for tests).
 type unbanIPC interface {
-	Check(ip string) (*ipc.Response, error)
+	CheckCoverage(ip string) (*ipc.Response, error)
 	UnpersistBan(ip string) (*ipc.Response, error)
 	Unban(ip string) (*ipc.Response, error)
 }
@@ -103,6 +103,79 @@ func kernelBanSetHolds(ip string, isIPv4 bool) (string, bool, error) {
 	return "", false, nil
 }
 
+// unbanCoverage is what the kernel and the stored files say about the ranges around one address.
+type unbanCoverage struct {
+	fileRanges []string // CIDR entries in blacklist.d that contain the address
+	kernel     []string // "first-last (set)" from the ban sets
+	campaign   []string // the same from the HTTP campaign set
+	inFeeds    bool     // the downloaded feed files list the address or a range around it
+	unknown    string   // why the kernel ranges are not known ("" = read)
+
+	stored map[string]blacklist.BlacklistEntry // the blacklist files, to recognise merged neighbours
+}
+
+func (c unbanCoverage) any() bool {
+	return len(c.fileRanges) > 0 || len(c.kernel) > 0 || len(c.campaign) > 0 || c.inFeeds
+}
+
+// readCoverage takes the ranges out of a `check` reply. A reply without them (a daemon older than
+// v1.241) is unknown, never "not covered".
+func (c *unbanCoverage) readCoverage(data map[string]any) {
+	c.kernel, c.campaign, c.unknown = nil, nil, ""
+	if msg, _ := data["coverage_error"].(string); msg != "" {
+		c.unknown = msg
+		return
+	}
+	list, ok := data["covered_by"].([]any)
+	if !ok {
+		c.unknown = "nftband did not report banned ranges"
+		return
+	}
+	for _, item := range list {
+		m, _ := item.(map[string]any)
+		set, _ := m["set"].(string)
+		rng, _ := m["range"].(string)
+		first, last, _ := strings.Cut(rng, "-")
+		switch {
+		case strings.HasPrefix(set, "campaign_"):
+			c.campaign = append(c.campaign, rng)
+		case len(c.fileRanges) == 0 && blacklist.RangeIsStoredEntries(first, last, c.stored):
+			// neighbouring single bans that the kernel merged: no ban on a range
+		default:
+			c.kernel = append(c.kernel, rng+" ("+set+")")
+		}
+	}
+}
+
+// print names every ban that still covers ip and what the operator can do about each.
+func (c unbanCoverage) print(ip string) {
+	for _, r := range c.fileRanges {
+		fmt.Printf("   - range %s in the blacklist files\n", r)
+		fmt.Printf("     Lift it for every address in the range:  nftban unban %s\n", r)
+	}
+	if c.inFeeds {
+		fmt.Println("   - a threat feed lists it; the next feed update loads it again")
+	}
+	if len(c.fileRanges) == 0 && !c.inFeeds {
+		for _, r := range c.kernel {
+			fmt.Printf("   - kernel range %s; it is not in the blacklist or feed files (country bans are one possible source)\n", r)
+		}
+	}
+	for _, r := range c.campaign {
+		fmt.Printf("   - HTTP campaign range %s (web ports only, it expires by itself)\n", r)
+	}
+	fmt.Println()
+	fmt.Println("To let only this address in and keep the other bans, from a root shell:")
+	fmt.Printf("   nftban whitelist add --static %s\n", ip)
+	fmt.Println()
+}
+
+// unbanInFeeds is the feed lookup `nftban-core check` uses (a seam for tests).
+var unbanInFeeds = func(ip string, isIPv4 bool, cfg *nftbanconf.Config) bool {
+	single, inRange, _ := checkIPInFeeds(ip, isIPv4, cfg.DataDir+"/feeds")
+	return single || inRange
+}
+
 func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 	// Check for privilege (root OR CAP_NET_ADMIN capability)
 	if err := unbanPrivilegeCheck(); err != nil {
@@ -127,11 +200,10 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 	fmt.Println()
 
 	// Check if currently banned (in files OR in nftables)
-	// V119: CIDR-aware via IsIPInBlacklistFile — an IP inside a file CIDR
-	// (e.g. "1.2.3.5" against stored "1.2.3.0/27") is recognised as banned;
-	// per V116 §7 Test 6, single-IP-inside-CIDR file rewrite is NOT performed
-	// (file is authoritative for what the operator wrote); kernel-side removal
-	// is delegated to backend.Unban via the IPC handler below.
+	// v1.241: a ban on the address itself and a ban on a range around it are told apart. Up to
+	// v1.240 an address inside a stored CIDR was reported "UNBANNED ... no longer blocked" while
+	// the range kept blocking it. The range is never rewritten here (V116 §7 Test 6: the file is
+	// authoritative for what the operator wrote).
 	fmt.Println("Step 2: Checking if IP is banned...")
 	configDir := getUnbanConfigDir(cfg)
 	blacklistIPv4, blacklistIPv6, err := blacklist.LoadAllBlacklistsTyped(configDir)
@@ -139,16 +211,18 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 		return fmt.Errorf("failed to load blacklists: %w", err)
 	}
 
-	isBannedInFile := false
+	stored := blacklistIPv6
 	if isIPv4 {
-		isBannedInFile = blacklist.IsIPInBlacklistFile(normalizedIP, blacklistIPv4)
-	} else {
-		isBannedInFile = blacklist.IsIPInBlacklistFile(normalizedIP, blacklistIPv6)
+		stored = blacklistIPv4
 	}
+	cover := unbanCoverage{stored: stored}
+	isBannedInFile, fileRanges := blacklist.BansFor(normalizedIP, stored)
+	cover.fileRanges = fileRanges
 
 	// Also check nftables via IPC (handles orphan entries not in files)
 	ipcClient := newUnbanIPC()
 	isBannedInNFT := false
+	nftSet := ""
 
 	// v1.240 (lab phase E2, srv4 CLI review): with nftband stopped a failed Check was read as
 	// "not banned": rc 0 "Nothing to do" while the element stayed in the kernel. A daemon
@@ -163,7 +237,7 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 	isCIDR := strings.Contains(normalizedIP, "/")
 	daemonErr, checkUnknown := "", false
 	if !isCIDR {
-		resp, err := ipcClient.Check(normalizedIP)
+		resp, err := ipcClient.CheckCoverage(normalizedIP)
 		switch {
 		case err != nil:
 			daemonErr = err.Error()
@@ -178,7 +252,14 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 			if data, ok := resp.Data.(map[string]any); ok {
 				if banned, ok := data["banned"].(bool); ok && banned {
 					isBannedInNFT = true
+					nftSet, _ = data["set"].(string)
 				}
+				cover.readCoverage(data)
+			}
+			// The first address of a range is also the key of the range element: with no entry of
+			// its own it is covered, not banned directly.
+			if isBannedInNFT && !isBannedInFile && len(cover.kernel) > 0 && !strings.HasPrefix(nftSet, "blacklist_manual_") {
+				isBannedInNFT = false
 			}
 		}
 	}
@@ -191,7 +272,7 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 		case held:
 			fmt.Printf("  ❌ %s IS in kernel set %s (read from the kernel)\n", normalizedIP, set)
 			return fmt.Errorf("daemon unavailable — %s is still banned (kernel set %s); only nftband removes bans: start nftband (systemctl start nftband) and run nftban unban %s again", normalizedIP, set, normalizedIP)
-		case isBannedInFile:
+		case isBannedInFile || len(cover.fileRanges) > 0:
 			return fmt.Errorf("daemon unavailable — cannot remove %s from the blacklist files (only nftband writes them): %s; start nftband and run nftban unban again", normalizedIP, daemonErr)
 		default:
 			fmt.Printf("  ✅ %s is in no ban set (read from the kernel; nftband did not answer)\n", normalizedIP)
@@ -204,7 +285,26 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 	// v1.236 F7: the daemon's check answers for a single address only, so a CIDR that exists
 	// only in the kernel (a timed LoginMon / detector ban) always read as "not banned" and
 	// was never removed. For a CIDR the unban itself decides (Step 4).
+	if !isCIDR && (len(cover.kernel) > 0 || strings.HasPrefix(nftSet, "blacklist_ipv")) {
+		cover.inFeeds = unbanInFeeds(normalizedIP, isIPv4, cfg)
+	}
 	if !isBannedInFile && !isBannedInNFT && !isCIDR && !checkUnknown {
+		if cover.any() {
+			// Nothing to remove for this address alone. The unban is not sent: it would only cut
+			// a temporary hole in the kernel range until the next sync.
+			fmt.Printf("  ⚠️  %s has no ban of its own, but another ban covers it\n", normalizedIP)
+			fmt.Println()
+			fmt.Println(strings.Repeat("=", 70))
+			fmt.Printf("⚠️  Nothing was removed: %s is still covered by:\n", normalizedIP)
+			cover.print(normalizedIP)
+			return nil
+		}
+		if cover.unknown != "" {
+			fmt.Printf("  ⚠️  IP %s has no ban of its own\n", normalizedIP)
+			fmt.Println()
+			fmt.Printf("⚠️  Nothing was removed. Could not verify whether a banned range covers it: %s\n", cover.unknown)
+			return nil
+		}
 		fmt.Printf("  ⚠️  IP %s is not currently banned\n", normalizedIP)
 		fmt.Println()
 		fmt.Println("Nothing to do - IP is already not banned.")
@@ -269,7 +369,7 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 		}
 	}
 	fmt.Println()
-	if !removedNFT && !isBannedInFile {
+	if !removedNFT && !isBannedInFile && !cover.any() {
 		fmt.Printf("Nothing to do - %s is not banned.\n", normalizedIP)
 		return nil
 	}
@@ -284,12 +384,58 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 	}
 	fmt.Println()
 
-	// Success!
 	fmt.Println(strings.Repeat("=", 70))
-	fmt.Printf("✅ IP %s has been UNBANNED!\n", normalizedIP)
-	fmt.Println()
-	fmt.Println("The IP is no longer blocked by the firewall.")
-	fmt.Println()
+	if isCIDR {
+		fmt.Printf("✅ The ban on %s was removed\n", normalizedIP)
+		fmt.Println()
+		fmt.Println("Other bans inside or around this range were not checked: nftban search <ip>")
+		fmt.Println()
+		return nil
+	}
+
+	// v1.241: read the ban sets again before anything is called free. The ranges found before the
+	// removal count too: deleting one address cuts a hole in a merged kernel range, and the next
+	// sync closes it.
+	before, stillBanned := cover, false
+	resp, err = ipcClient.CheckCoverage(normalizedIP)
+	switch {
+	case err != nil:
+		cover.unknown = err.Error()
+	case !resp.Success:
+		cover.unknown = "nftband: " + resp.Error
+	default:
+		if data, ok := resp.Data.(map[string]any); ok {
+			stillBanned, _ = data["banned"].(bool)
+			cover.readCoverage(data)
+		} else {
+			cover.unknown = "nftband sent no result"
+		}
+	}
+	if len(cover.kernel) == 0 {
+		cover.kernel = before.kernel
+	}
+	removed := "was removed"
+	if !removedNFT && !isBannedInFile {
+		removed = "was not found"
+	}
+	switch {
+	case cover.any():
+		fmt.Printf("⚠️  The ban on %s itself %s, but it is still covered by:\n", normalizedIP, removed)
+		cover.print(normalizedIP)
+	case stillBanned:
+		fmt.Printf("⚠️  The ban on %s %s, but the address is in a ban set again\n", normalizedIP, removed)
+		fmt.Println()
+		fmt.Printf("See what bans it:  nftban search %s\n", normalizedIP)
+		fmt.Println()
+	case cover.unknown != "":
+		fmt.Printf("⚠️  The ban on %s %s. Could not verify whether another ban still covers it: %s\n", normalizedIP, removed, cover.unknown)
+		fmt.Println()
+	default:
+		fmt.Printf("✅ IP %s has been UNBANNED!\n", normalizedIP)
+		fmt.Println()
+		fmt.Println("The ban sets were read again: no ban on this address or on a range around it.")
+		fmt.Println()
+	}
 
 	return nil
 }

@@ -333,7 +333,27 @@ func (d *Daemon) handleCheckRequest(params map[string]any) SocketResponse {
 		wl, wlSet, werr := d.backend.CheckWhitelistIP(ip)
 		addWhitelistReply(data, wl, wlSet, werr)
 	}
+	// v1.241: on request, the banned ranges that contain the address ("banned" is the exact element
+	// only). `nftban unban` asks, so it never calls an address free while a range still covers it.
+	if want, _ := params["coverage"].(bool); want {
+		covers, cerr := d.backend.CoveringBans(ip)
+		addCoverageReply(data, covers, cerr)
+	}
 	return SocketResponse{Success: true, Data: data}
+}
+
+// addCoverageReply adds the covering ranges to the `check` reply; "covered_by" is present (possibly
+// empty) only when every set was read.
+func addCoverageReply(data map[string]any, covers []nftbackend.CoveringBan, err error) {
+	if err != nil {
+		data["coverage_error"] = err.Error()
+		return
+	}
+	list := make([]any, 0, len(covers))
+	for _, c := range covers {
+		list = append(list, map[string]any{"set": c.Set, "range": c.Range})
+	}
+	data["covered_by"] = list
 }
 
 // addWhitelistReply adds the whitelist fields of the `check` reply.

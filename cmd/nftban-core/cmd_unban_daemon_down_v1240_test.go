@@ -27,7 +27,7 @@ type fakeUnbanIPC struct {
 	unbanCalls int
 }
 
-func (f *fakeUnbanIPC) Check(string) (*ipc.Response, error) {
+func (f *fakeUnbanIPC) CheckCoverage(string) (*ipc.Response, error) {
 	f.checkCalls++
 	return f.checkResp, f.checkErr
 }

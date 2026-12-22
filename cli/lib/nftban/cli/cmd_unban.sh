@@ -119,7 +119,7 @@ nftban_cmd_unban() {
     elif [[ "$compact_mode" == "true" ]]; then
         # v1.39.0 P3-34: Show only essential lines
         if [[ $exit_code -eq 0 ]]; then
-            echo "$output" | grep -E "^✅|UNBANNED|removed|not found|not banned" || echo "Unbanned: $ip"
+            echo "$output" | grep -E "^✅|^⚠️|^   - |UNBANNED|removed|not found|not banned" || echo "Unbanned: $ip"
         else
             echo "$output" | grep -E "^Error|^failed|invalid" || echo "Failed: $ip"
         fi
@@ -138,7 +138,7 @@ nftban_cmd_unban_usage() {
     cat <<EOF
 Usage: nftban unban <ip>
 
-Remove an IP address ban.
+Remove the ban on an IP address.
 
 Arguments:
   <ip>                IP address to unban (IPv4 or IPv6)
@@ -155,6 +155,8 @@ Notes:
   - IP is removed from ${NFTBAN_CONFIG_DIR}/blacklist.d/*.conf
   - Changes are synced to nftables immediately
   - If IP is not banned, nothing happens (not an error)
+  - Only the ban on the address itself is removed. A banned range, a threat feed or a
+    country ban can still cover it; the result then names what still applies
 
 See also:
   nftban ban <ip>      Ban an IP address

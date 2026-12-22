@@ -61,6 +61,10 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 ### Behaviour changes operators must know
 
 - **`LOGIN_ACTION_MODE` is applied** (#1740). `alert` reports login failures and bans nothing; `ban` and `both` ban. An invalid value means alert only. `LOGIN_MODE` is deprecated; its old values still load.
+- **`nftban unban` no longer calls an address free while another ban covers it.** Up to v1.240 it printed `has been UNBANNED! The IP is no longer blocked` for an address inside a banned range, and `not currently banned` for one inside a feed range; both stayed blocked.
+  - It now removes the ban on the address itself, reads the ban sets again and names what still applies: the banned range with the command that lifts it, a threat feed, a kernel range of another source, or an HTTP campaign range.
+  - With no ban on the address itself it removes nothing and says so. If the ranges cannot be read it says that, not that the address is free.
+  - What is blocked, the exit codes and the `--json` fields are unchanged.
 - **`nftban health fix` never writes under `/usr`** (#1769). When a packaged file differs, it prints the reinstall command.
 - **`nftban update --force` on the installed version reinstalls the package** (#1752). It reports success only when files were replaced.
 - **`nftban timers enable` and `disable` without a timer name change nothing** (#1752). They list the timers and exit 1.
