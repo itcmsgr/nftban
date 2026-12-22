@@ -31,6 +31,10 @@ set -Eeuo pipefail
 [[ -n "${_NFTBAN_CLI_UPDATE_METHODS_LOADED:-}" ]] && return 0
 _NFTBAN_CLI_UPDATE_METHODS_LOADED=1
 
+# v1.241: nftban_mktemp_dir (see cmd_update_helpers.sh). A no-op when it is already loaded.
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+
 # =============================================================================
 # GITHUB RELEASES
 # =============================================================================

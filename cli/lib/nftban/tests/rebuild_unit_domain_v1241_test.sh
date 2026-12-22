@@ -10,7 +10,7 @@
 # meta:version="1.2.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-16"
-# meta:description="Row 1281 (v1.241). A unit that runs /usr/sbin/nftban runs it in nftband_t (Rocky 9 Enforcing, ps label of the rebuild started by nftban-rebuild-recovery.service). Two denials there turned a good rebuild into REGRESSION + rollback: (a) mktemp of the post-validation evidence in /tmp (tmp_t create denied) -> empty evidence -> VALIDATOR_SCHEMA_UNUSABLE; (b) systemctl is-active nftband.service (systemd_unit_file_t service status denied) -> 'daemon down'. S1 the evidence file is created in the runtime dir (NFTBAN_RUN_DIR, /run/nftban, nftban_var_run_t) before TMPDIR; F1 functional: with an unwritable TMPDIR the same expression still yields a writable file in the runtime dir; P1 nftban.te grants nftband_t unit STATUS and unit-dir search; P2 nftban.te grants nftband_t no unit start/stop/reload/manage; D1 (EL10: nft runs in iptables_t, which may not use NFTBan files even through an inherited descriptor) _rebuild_snapshot_full, _fw_atomic_load and _rebuild_rollback give nft no file operand and no file as stdout; D2 the after-rebuild set dump is written from a pipe; F2 _fw_nft_stdin: unreadable or empty file -> non-zero and nft never runs, a 400000-line file reaches nft byte-identical, nft failure returned (stub nft, reserved documentation IPs, no firewall change). Hermetic: static reads + a sandbox dir, no SELinux, no systemd."
+# meta:description="Row 1281 (v1.241). A unit that runs /usr/sbin/nftban runs it in nftband_t (Rocky 9 Enforcing, ps label of the rebuild started by nftban-rebuild-recovery.service). Two denials there turned a good rebuild into REGRESSION + rollback: (a) mktemp of the post-validation evidence in /tmp (tmp_t create denied) -> empty evidence -> VALIDATOR_SCHEMA_UNUSABLE; (b) systemctl is-active nftband.service (systemd_unit_file_t service status denied) -> 'daemon down'. S1 the evidence file is created by nftban_mktemp (root: /run/nftban-writers, nftban_var_run_t), never in /tmp; F1 functional: with an unwritable TMPDIR the same expression still yields a writable file in the runtime dir; P1 nftban.te grants nftband_t unit STATUS and unit-dir search; P2 nftban.te grants nftband_t no unit start/stop/reload/manage; D1 (EL10: nft runs in iptables_t, which may not use NFTBan files even through an inherited descriptor) _rebuild_snapshot_full, _fw_atomic_load and _rebuild_rollback give nft no file operand and no file as stdout; D2 the after-rebuild set dump is written from a pipe; F2 _fw_nft_stdin: unreadable or empty file -> non-zero and nft never runs, a 400000-line file reaches nft byte-identical, nft failure returned (stub nft, reserved documentation IPs, no firewall change). Hermetic: static reads + a sandbox dir, no SELinux, no systemd."
 # meta:inventory.files="cli/lib/nftban/cli/cmd_firewall.sh,install/selinux/nftban.te"
 # meta:inventory.binaries="bash,mktemp,grep,awk,sed,cat,cmp,wc"
 # meta:inventory.env_vars="NFTBAN_RUN_DIR,TMPDIR"
@@ -41,19 +41,16 @@ echo "=== rebuild in nftband_t: evidence file + unit status (row 1281) ==="
 
 # S1: the assignment of _post_vjson (it may span a continuation line)
 assign="$(awk '/local _post_vjson; _post_vjson=/{f=1} f{print} f&&!/\\$/{exit}' "$CMD")"
-# offsets by string ops (no pipe): the prefix before the first match; no match -> unset
-run_pos=""; tmp_pos=""
-pre="${assign%%NFTBAN_RUN_DIR:-/run/nftban\}/nftban-postval*}"; [[ "$pre" != "$assign" ]] && run_pos=${#pre}
-pre="${assign%%TMPDIR:-/tmp\}/nftban-postval*}"; [[ "$pre" != "$assign" ]] && tmp_pos=${#pre}
-if [[ -n "$run_pos" && ( -z "$tmp_pos" || "$run_pos" -lt "$tmp_pos" ) ]]; then
-    ok "S1 post-validation evidence is created in the runtime dir before TMPDIR"
-else bad "S1 evidence file not in the runtime dir first: $assign"; fi
+if [[ "$assign" == *'$(nftban_mktemp nftban-postval'* && "$assign" != *'/tmp'* && "$assign" != *'$(mktemp'* ]]; then
+    ok "S1 post-validation evidence comes from nftban_mktemp, not from /tmp"
+else bad "S1 evidence file not from nftban_mktemp: $assign"; fi
 
-# F1: evaluate the same expression with an unwritable TMPDIR
+# F1: evaluate the same expression with an unwritable TMPDIR. nftban_mktemp gives root
+# NFTBAN_WRITERS_DIR and the owner of the run dir NFTBAN_RUN_DIR: both point at the sandbox.
 SB=$(mktemp -d) || exit 1; trap 'chmod -R u+w "$SB" 2>/dev/null; rm -rf "$SB"' EXIT
-mkdir -p "$SB/run" "$SB/tmp"; chmod 0555 "$SB/tmp"
+mkdir -p "$SB/run" "$SB/tmp"; chmod 0755 "$SB/run"; chmod 0555 "$SB/tmp"
 expr="${assign#*_post_vjson=}"
-got="$(NFTBAN_RUN_DIR="$SB/run" TMPDIR="$SB/tmp" bash -c "x=$expr; printf '%s' \"\$x\"" 2>/dev/null)"
+got="$(NFTBAN_WRITERS_DIR="$SB/run" NFTBAN_RUN_DIR="$SB/run" TMPDIR="$SB/tmp" bash -c "source \"\$1\"; x=$expr; printf '%s' \"\$x\"" _ "${CMD%/*}/../lib/nft_writers.sh" 2>/dev/null)"
 if [[ -n "$got" && "$got" == "$SB/run/"* && -w "$got" ]]; then
     ok "F1 TMPDIR unwritable -> evidence file in the runtime dir ($got)"
 else bad "F1 got='$got'"; fi
