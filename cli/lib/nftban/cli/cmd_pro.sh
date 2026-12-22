@@ -291,10 +291,9 @@ nftban_pro_cmd_enroll() {
             mkdir -p "$NFTBAN_PRO_DATA_DIR" || return 1
             echo "$response" > "$NFTBAN_PRO_DATA_DIR/license.json"
             chmod 640 "$NFTBAN_PRO_DATA_DIR/license.json"
-            # v1.241 (row 516): enrolment is explicit re-consent; clear a `pro disable` mark.
-            if declare -F nftban_pro_clear_operator_disabled >/dev/null 2>&1; then
-                nftban_pro_clear_operator_disabled || return 1
-            fi
+            # v1.241 D23: enrolment is the operator's explicit consent; record it (root-owned
+            # /etc/nftban/pro.consent). This also clears a legacy `pro disable` mark.
+            nftban_pro_record_consent on "pro enroll" || return 1
 
             echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
             echo "  Enrollment Successful"
@@ -584,15 +583,9 @@ nftban_pro_cmd_disable() {
     systemctl disable nftban-pro-inventory.timer 2>/dev/null || true
     echo "    Done"
 
-    # Update status
-    mkdir -p "$NFTBAN_PRO_DATA_DIR" || return 1
-    cat > "$NFTBAN_PRO_DATA_DIR/status.json" << EOF
-{
-  "enabled": false,
-  "reason": "user_disabled",
-  "disabled_at": "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-}
-EOF
+    # v1.241 D23: record the opt-out in the root-owned consent record. Every PRO sender
+    # checks it first; no licence refresh, update, repair or reboot changes it.
+    nftban_pro_record_consent off "pro disable" || return 1
 
     echo ""
     echo "  Pro features disabled."
@@ -816,6 +809,11 @@ nftban_pro_cmd_inventory_run() {
 
     [[ "$verbose" == "true" ]] && echo "$(date '+%Y-%m-%d %H:%M:%S') Starting inventory collection..."
 
+    # v1.241 D23: no recorded consent = no collection and no submission (the reason is printed).
+    if ! nftban_pro_consent_given; then
+        return 0
+    fi
+
     # Step 1: Ensure server_id exists
     local server_id
     server_id=$(nftban_pro_ensure_server_id)
@@ -898,9 +896,8 @@ nftban_pro_cmd_license_check() {
 
     echo "$(date '+%Y-%m-%d %H:%M:%S') Checking Pro license..."
 
-    # v1.241 (row 516): operator consent first (no license query, no state change).
-    if nftban_pro_operator_disabled; then
-        echo "  PRO disabled by the operator; nothing sent"
+    # v1.241 D23: recorded consent first (no licence query, no state change).
+    if ! nftban_pro_consent_given; then
         return 0
     fi
 

@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-11-30"
-# meta:description="BUG-PRO-CLI-TOKEN-BILLING-TEXTS-POINT-TO-NONEXISTENT-SELF-SERVICE (F), BUG-PRO-ENROLL-HTTP-CODE-CAPTURE-CURL-F-APPENDS-000, BUG-PRO-ENROLL-WRITES-TOKEN-BEFORE-VALIDATION, BUG-PRO-ENROLL-TOKEN-ON-ARGV-ACCEPTED (E1 core review 2026-11-28, lead-verified). Drives the REAL nftban_pro_cmd_enroll + _pro_write_token_secure from cli/cmd_pro.sh with a fake curl on PATH that behaves like curl (-f: exit 22 after printing the code on >=400; no HTTP answer: prints 000, exit 7). Cases: --token VALUE refused (rc 2, nothing written); 401 reaches the 401 branch and leaves an existing token unchanged; 200 writes the new token; network error keeps an existing token and saves a new one only when none is stored; an unexpected code writes nothing. Non-vacuity: v1.238.4 fails (401 read as 401000; token written before validation; --token accepted). Sandbox only; fake tokens; no network, no firewall change."
+# meta:description="BUG-PRO-CLI-TOKEN-BILLING-TEXTS-POINT-TO-NONEXISTENT-SELF-SERVICE (F), BUG-PRO-ENROLL-HTTP-CODE-CAPTURE-CURL-F-APPENDS-000, BUG-PRO-ENROLL-WRITES-TOKEN-BEFORE-VALIDATION, BUG-PRO-ENROLL-TOKEN-ON-ARGV-ACCEPTED (E1 core review 2026-11-28, lead-verified). Drives the REAL nftban_pro_cmd_enroll + _pro_write_token_secure from cli/cmd_pro.sh with a fake curl on PATH that behaves like curl (-f: exit 22 after printing the code on >=400; no HTTP answer: prints 000, exit 7). Cases: --token VALUE refused (rc 2, nothing written); 401 reaches the 401 branch and leaves an existing token unchanged; 200 writes the new token; network error keeps an existing token and saves a new one only when none is stored; an unexpected code writes nothing. v1.241 D23: 200 records consent=on through nftban_pro_record_consent (stubbed here); 401 records none. Non-vacuity: v1.238.4 fails (401 read as 401000; token written before validation; --token accepted). Sandbox only; fake tokens; no network, no firewall change."
 # meta:input="cli/lib/nftban/cli/cmd_pro.sh (repo, read-only); temp dirs"
 # meta:output="Pass/fail assertions; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,awk,mktemp,jq"
@@ -62,7 +62,7 @@ run(){ local label="$1" code="$2" existing="$3"; shift 3
     env -i PATH="$W/bin:/usr/bin:/bin" HOME="$W" FAKE_CODE="$code" NFTBAN_PRO_TOKEN="$NEW" \
         NFTBAN_PRO_TOKEN_FILE="$W/etc/pro.token" NFTBAN_PRO_DATA_DIR="$W/data" NFTBAN_RUN_DIR="$W/run" \
         NFTBAN_PRO_STATUS_URL="https://pro.example.invalid/api/v1/enroll/status" NFTBAN_PRO_TIMEOUT=2 \
-        FUNCS="$FUNCS" bash -c 'source "$FUNCS"; nftban_pro_ensure_server_id(){ echo "srv-0000000000000000-00000000"; }; nftban_pro_cmd_enroll "$@"' _ "$@" \
+        FUNCS="$FUNCS" LABEL="$label" bash -c 'source "$FUNCS"; nftban_pro_ensure_server_id(){ echo "srv-0000000000000000-00000000"; }; nftban_pro_record_consent(){ echo "$1" > "$HOME/$LABEL.consent"; }; nftban_pro_cmd_enroll "$@"' _ "$@" \
         > "$W/$label.out" 2>&1; echo $? > "$W/$label.rc"; }
 tok(){ [[ -f "$W/etc/pro.token" ]] && cat "$W/etc/pro.token" || echo ABSENT; }
 
@@ -85,6 +85,9 @@ echo "=== C. 200 writes the new token ==="
 run C 200 yes
 [[ "$(cat "$W/C.rc")" == 0 ]] && ok "rc 0" || no "rc $(cat "$W/C.rc")"
 [[ "$(tok)" == "$NEW" ]] && ok "new token stored" || no "token is: $(tok)"
+# v1.241 D23: a successful enrolment records the operator's consent; other codes record nothing.
+[[ "$(cat "$W/C.consent" 2>/dev/null)" == on ]] && ok "200 records consent=on" || no "200 consent record: $(cat "$W/C.consent" 2>/dev/null || echo none)"
+[[ ! -e "$W/B.consent" ]] && ok "401 records no consent" || no "401 recorded consent"
 
 echo "=== D. network error: an existing token is kept; a first token is saved ==="
 run D 000 yes

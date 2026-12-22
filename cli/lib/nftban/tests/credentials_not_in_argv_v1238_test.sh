@@ -76,11 +76,12 @@ clean; out=$(NFTBAN_PORTAL_ENABLED=true NFTBAN_PORTAL_API_KEY="$SENT" NFTBAN_POR
 grep -q "$SENT" <<<"$out" && no "portal: sentinel key printed" || ok "portal: sentinel key not printed"
 
 echo "=== Pro licence check (real nftban_pro_check_license) ==="
+# v1.241 D23: the licence check runs only with recorded consent; the harness stands in for it.
 mkdir -p "$W/pro"; printf '%s\n' "$SENT" > "$W/pro.token"; echo "srv-test" > "$W/server_id"
 pro_fns="$(fn "$PRO" nftban_pro_get_server_id; fn "$PRO" nftban_pro_check_license)"
 clean; PATH="$W/bin:$PATH" NFTBAN_PRO_TOKEN_FILE="$W/pro.token" NFTBAN_PRO_SERVER_ID_FILE="$W/server_id" \
   NFTBAN_PRO_DATA_DIR="$W/pro" NFTBAN_PRO_LICENSE_FILE="$W/pro/license.json" NFTBAN_PRO_TIMEOUT=1 \
-  NFTBAN_PRO_STATUS_URL="https://pro.example.invalid/status" bash -c 'eval "$1"; nftban_pro_check_license' _ "$pro_fns" >/dev/null 2>&1 || true
+  NFTBAN_PRO_STATUS_URL="https://pro.example.invalid/status" bash -c 'eval "$1"; nftban_pro_consent_given() { return 0; }; nftban_pro_check_license' _ "$pro_fns" >/dev/null 2>&1 || true
 if [[ -s "$W/argv" ]] && ! grep -q "$SENT" "$W/argv" && grep -qx "Authorization: Bearer $SENT" "$W/hdr"; then
     ok "pro licence: token only in the header file, not argv"; else no "pro licence: token in argv or not sent"; fi
 
