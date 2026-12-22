@@ -66,6 +66,9 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 - **`nftban timers enable` and `disable` without a timer name change nothing** (#1752). They list the timers and exit 1.
 - **`nftban trust enable` and `update` exit 1 when the firewall apply fails** (#1752). The configuration is kept; `nftban sync` applies it.
 - **`nftban emulate` uses one engine on the live ruleset** (#1745). A case that it does not model is reported as NOT SIMULATED (exit 3).
+- **`nftban health fix --dry-run` is refused for every target except `displaced`.** Up to v1.240 the other targets printed "no changes will be made" and then repaired for real; `all` also disabled fail2ban, and firewalld on EL. As of v1.241 the request is refused before anything runs: exit 1, no changes. `nftban health fix displaced --dry-run` reports and changes nothing. An unknown option is refused too; before, it was ignored.
+- **`nftban status` and `nftban status --brief` show the recorded health result, not a guess.** Without a health result they said "protected" while the firewall was PROTECTED; as of v1.241 they say unknown. A health error is shown as an error also while the firewall is PROTECTED. The first field and the exit codes of `--brief` do not change.
+- **Corrected advice.** A stale nftband PID file no longer suggests `nftban health fix` without a target. The update notice names `nftban update`, GeoBan names `nftban geoban ban <CC>`, and missing timers name the package instead of `install.sh`.
 
 ### Fixed
 
