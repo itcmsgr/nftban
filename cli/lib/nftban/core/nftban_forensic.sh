@@ -1705,8 +1705,10 @@ nftban_forensic_status() {
     _fx_journal_access
     local mods
     # shellcheck disable=SC2016  # the script text expands in the child shell
-    mods=$(timeout 10 env NFTBAN_CONFIG_DIR="$C" bash -c '
-        source "$1/lib/module_authority.sh" >/dev/null 2>&1 || exit 0
+    # The library path travels as NFTBAN_LIB_DIR (not $1), so the source target is a
+    # provable root-owned path (fhs-spec NO_SOURCE_NONROOT_PATH, artifact-class gate R-7).
+    mods=$(timeout 10 env NFTBAN_CONFIG_DIR="$C" NFTBAN_LIB_DIR="${NFTBAN_LIB_DIR:-/usr/lib/nftban}" bash -c '
+        source "${NFTBAN_LIB_DIR}/lib/module_authority.sh" >/dev/null 2>&1 || exit 0
         for m in portscan ddos; do r=$(nftban_module_enable_resolve "$m" 2>/dev/null) || r=""; printf "%s\t%s\n" "$m" "${r%%$'"'"'\t'"'"'*}"; done
         for p in "botscan BOTSCAN_ENABLED" "login LOGIN_ENABLED"; do
             set -- $p; v=""
@@ -1716,7 +1718,7 @@ nftban_forensic_status() {
             printf "%s\t%s\n" "$1" "$v"
         done
         r=$(nftban_botscan_action_mode_resolve 2>/dev/null) || r=""; printf "botscan_mode\t%s\n" "${r%%$'"'"'\t'"'"'*}"
-    ' _ "${NFTBAN_LIB_DIR:-/usr/lib/nftban}" 2>/dev/null) || mods=""
+    ' _ 2>/dev/null) || mods=""
     declare -A en=()
     local k v
     while IFS=$'\t' read -r k v; do [[ -n "$k" ]] && en[$k]="${v:-unset}"; done <<< "$mods"

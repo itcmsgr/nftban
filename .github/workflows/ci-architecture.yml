@@ -429,6 +429,12 @@ jobs:
       - name: Check artifact class authority (v1.228.5, BLOCKING)
         run: ./scripts/ci/check-artifact-class-authority.sh
 
+      # v1.241 BLOCKING. R-7 (NO_SOURCE_NONROOT_PATH) must discriminate: every execution
+      # form it covers is planted in a fixture and must be reported, controls must not be,
+      # and empty coverage or an unparsable spec must FAIL (a gate that did not run is not a PASS).
+      - name: Check artifact class authority R-7 is falsifiable (v1.241, BLOCKING)
+        run: ./scripts/ci/check-artifact-class-authority-falsifiability.sh
+
       # v1.229.4 VAF-0 Stage 2. THE single authority for GO_TOOLCHAIN_PIN_PARITY.
       # PR-C moved 20 live Go declarations across 19 files with no guard whatsoever, and
       # the SOFT-COUPLED pins (jobs without GOTOOLCHAIN=local) would have drifted SILENTLY:

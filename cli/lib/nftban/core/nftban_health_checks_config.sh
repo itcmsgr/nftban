@@ -165,15 +165,20 @@ nftban_health_check_config() {
         config_issues+=("System config missing: $system_conf (will auto-create)")
         [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
     else
-        # Verify system.conf is readable and has valid syntax
-        # shellcheck disable=SC1090  # Dynamic source for config validation
-        if ! (source "$system_conf") 2>/dev/null; then
-            config_issues+=("System config has syntax errors: $system_conf")
+        # /var/lib/nftban/config belongs to the service account: system.conf is parsed as
+        # data, never sourced (v1.241 NO_SOURCE_NONROOT_PATH).
+        local NFTBAN_USER NFTBAN_UID NFTBAN_GROUP NFTBAN_GID NFTBAN_AUDITORS_GROUP NFTBAN_AUDITORS_GID
+        if ! declare -F nftban_config_kv_read >/dev/null 2>&1; then
+            # shellcheck source=../lib/nftban_config_kv.sh
+            source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_config_kv.sh" 2>/dev/null || true
+        fi
+        if ! declare -F nftban_config_kv_read >/dev/null 2>&1 \
+            || ! nftban_config_kv_read "$system_conf" NFTBAN_USER NFTBAN_UID NFTBAN_GROUP NFTBAN_GID \
+                NFTBAN_AUDITORS_GROUP NFTBAN_AUDITORS_GID 2>/dev/null; then
+            config_issues+=("System config is not a valid KEY=value file: $system_conf")
             status=$HEALTH_ERROR
         else
             # Verify UID/GID values match actual system
-            # shellcheck disable=SC1090  # Dynamic source for config validation
-            source "$system_conf" 2>/dev/null || true
             # NFTBan v1.0 simplified 2-group model: nftban + nftban-auditor
             local actual_uid actual_gid actual_auditors_gid
             actual_uid=$(id -u nftban 2>/dev/null || echo "MISSING")

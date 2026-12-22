@@ -876,9 +876,18 @@ nftban_health_fix_system_config() {
         needs_update=1
         echo "  → System config missing, will create"
     else
-        # Source existing config and check for mismatches
+        # Parse existing config as data (v1.241 NO_SOURCE_NONROOT_PATH: the directory
+        # belongs to the service account) and check for mismatches
         local existing_uid existing_gid existing_auditors_gid
-        if source "$system_conf" 2>/dev/null; then
+        # shellcheck disable=SC2034  # every key is set by nftban_config_kv_read; not all are used
+        local NFTBAN_USER NFTBAN_UID NFTBAN_GROUP NFTBAN_GID NFTBAN_AUDITORS_GROUP NFTBAN_AUDITORS_GID
+        if ! declare -F nftban_config_kv_read >/dev/null 2>&1; then
+            # shellcheck source=../lib/nftban_config_kv.sh
+            source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_config_kv.sh" 2>/dev/null || true
+        fi
+        if declare -F nftban_config_kv_read >/dev/null 2>&1 \
+            && nftban_config_kv_read "$system_conf" NFTBAN_USER NFTBAN_UID NFTBAN_GROUP NFTBAN_GID \
+                NFTBAN_AUDITORS_GROUP NFTBAN_AUDITORS_GID 2>/dev/null; then
             existing_uid="${NFTBAN_UID:-}"
             existing_gid="${NFTBAN_GID:-}"
             existing_auditors_gid="${NFTBAN_AUDITORS_GID:-}"
