@@ -263,6 +263,9 @@ T8_OUT=$(call_firewall_whitelist_session remove 192.0.2.122 2>&1)
 assert_contains "$T8_OUT" "Removed: 192.0.2.122"                   "T8.1 stdout confirms remove"
 T8_CONTENT=$(cat "$SESSION_FILE" 2>/dev/null || true)
 assert_not_contains "$T8_CONTENT" "^192\.0\.2\.122"                "T8.2 entry gone from file"
+T8_OUT=$(call_firewall_whitelist_session remove 192.0.2.122 2>&1)
+assert_contains "$T8_OUT" "nothing removed: 192.0.2.122"           "T8.3 a second remove says that nothing was there"
+assert_not_contains "$T8_OUT" "Removed:"                           "T8.4 and does not claim a removal"
 
 # ---------------------------------------------------------------------------
 # T9: cleanup drops expired but keeps active
