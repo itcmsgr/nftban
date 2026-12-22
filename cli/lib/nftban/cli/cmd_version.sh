@@ -135,8 +135,8 @@ nftban_check_for_updates() {
             echo "  📦 UPDATE AVAILABLE!"
             echo ""
             echo "  To update, run one of:"
-            echo "    • curl -fsSL https://get.nftban.com | sudo bash"
-            echo "    • Visit: https://github.com/${repo}/releases/latest"
+            echo "    • nftban update   (from a root shell)"
+            echo "    • the package from https://github.com/${repo}/releases/latest"
             return 2
             ;;
         2)

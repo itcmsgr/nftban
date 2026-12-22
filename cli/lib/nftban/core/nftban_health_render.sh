@@ -266,7 +266,7 @@ nftban_health_render_terminal() {
     # QUICK COMMANDS section
     echo "QUICK COMMANDS"
     echo "───────────────────────────────────────────────────────────"
-    echo "  nftban health fix        Auto-fix common issues"
+    echo "  nftban health fix <target>  Repair one area (targets: nftban health --help)"
     echo "  nftban health summary    One-line status"
     echo "  nftban health --json     JSON output for scripts"
     echo ""

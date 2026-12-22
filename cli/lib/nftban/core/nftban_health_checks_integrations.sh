@@ -188,7 +188,7 @@ nftban_health_check_metrics() {
         [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
     else
         metrics_issues+=("Unified exporter timer not installed")
-        metrics_issues+=("FIX: sudo ./install.sh systemd")
+        metrics_issues+=("FIX: reinstall the nftban package from a root shell (it ships nftban-unified-exporter.timer)")
         [[ $status -lt $HEALTH_ERROR ]] && status=$HEALTH_ERROR
     fi
 
@@ -456,7 +456,7 @@ nftban_health_check_zabbix() {
         [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
     else
         zabbix_issues+=("⚠ Unified exporter timer not installed")
-        zabbix_issues+=("FIX: Run install.sh to install systemd timers")
+        zabbix_issues+=("FIX: reinstall the nftban package from a root shell (it ships nftban-unified-exporter.timer)")
         [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
     fi
 

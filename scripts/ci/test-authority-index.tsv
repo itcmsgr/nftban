@@ -308,6 +308,7 @@ health_failed_unit_remediation_v1222_1_test	cli/lib/nftban/tests/health_failed_u
 health_feed_kernel_parity_v1239_test	cli/lib/nftban/tests/health_feed_kernel_parity_v1239_test.sh	core	test	health	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 health_feeds_kernel_parity_cli_v1239_1_test	cli/lib/nftban/tests/health_feeds_kernel_parity_cli_v1239_1_test.sh	health	test	feeds-kernel-parity	ROOT_LAB	lab-manual	false	true	false	false	true	false			
 health_fingerprint_advice_v1241_test	cli/lib/nftban/tests/health_fingerprint_advice_v1241_test.sh	firewall	test	health	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+health_fix_dry_run_refused_v1241_test	cli/lib/nftban/tests/health_fix_dry_run_refused_v1241_test.sh	health	test	health-fix	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 health_fix_never_removes_packages_v1241_test	cli/lib/nftban/tests/health_fix_never_removes_packages_v1241_test.sh	health	test	health-fix	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 health_fix_polkit_source_missing_v1241_test	cli/lib/nftban/tests/health_fix_polkit_source_missing_v1241_test.sh	health	test	health	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 health_fix_run_ownership_v1241_test	cli/lib/nftban/tests/health_fix_run_ownership_v1241_test.sh	health	test	health	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
@@ -427,6 +428,7 @@ nftband_t_no_tmp_v1241_test	cli/lib/nftban/tests/nftband_t_no_tmp_v1241_test.sh	
 no_reintroduced_orphan_modules_v167_test	cli/lib/nftban/tests/no_reintroduced_orphan_modules_v167_test.sh	architecture	test	orphan-modules	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 no_source_nonroot_path_v1241_test	cli/lib/nftban/tests/no_source_nonroot_path_v1241_test.sh	cli	test	queue	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 obs_lane_truth_v1240_test	cli/lib/nftban/tests/obs_lane_truth_v1240_test.sh	core	test	reporting	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
+operator_advice_truth_v1241_test	cli/lib/nftban/tests/operator_advice_truth_v1241_test.sh	cli	test	health	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 operator_config_not_package_owned_v1229_test	cli/lib/nftban/tests/operator_config_not_package_owned_v1229_test.sh	packaging	test	uninstall-lifecycle	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 osv_observability_v1229_4_test	cli/lib/nftban/tests/osv_observability_v1229_4_test.sh	cross-cutting	test	core	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 panel_csf_advice_takeover_v1241_test	cli/lib/nftban/tests/panel_csf_advice_takeover_v1241_test.sh	cli	test	health	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
@@ -607,6 +609,7 @@ status_consistency_v153_test	cli/lib/nftban/tests/status_consistency_v153_test.s
 status_converging_protected_v1241_test	cli/lib/nftban/tests/status_converging_protected_v1241_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 status_eve_rules_tail_v1241_test	cli/lib/nftban/tests/status_eve_rules_tail_v1241_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 status_health_check_label_v1241_test	cli/lib/nftban/tests/status_health_check_label_v1241_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
+status_health_enforcement_split_v1241_test	cli/lib/nftban/tests/status_health_enforcement_split_v1241_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 status_installation_consistency_v1234_test	cli/lib/nftban/tests/status_installation_consistency_v1234_test.sh	cli	test	status	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 status_plain_words_v1240_test	cli/lib/nftban/tests/status_plain_words_v1240_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 status_rbl_stale_only_enabled_v1241_test	cli/lib/nftban/tests/status_rbl_stale_only_enabled_v1241_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		

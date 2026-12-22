@@ -163,11 +163,11 @@ nftban_health_check_daemon() {
                 if [[ "$stored_pid" != "$actual_pid" ]]; then
                     daemon_issues+=("⚠ Stale PID file: stored=$stored_pid, actual=$actual_pid (metrics affected)")
                     [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
-                    daemon_issues+=("FIX: nftban health fix")
+                    daemon_issues+=("FIX: nftban health fix services (rewrites the PID file; also starts enabled NFTBan units that are stopped)")
                 elif [[ ! -d "/proc/$stored_pid" ]]; then
                     daemon_issues+=("⚠ PID file points to non-existent process: $stored_pid")
                     [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
-                    daemon_issues+=("FIX: nftban health fix")
+                    daemon_issues+=("FIX: nftban health fix services (rewrites the PID file; also starts enabled NFTBan units that are stopped)")
                 else
                     daemon_issues+=("✓ PID file valid: $stored_pid")
                 fi
@@ -591,7 +591,7 @@ nftban_health_check_timers() {
 
     if [[ $missing -gt 0 ]]; then
         timer_issues+=("⚠ $missing/$total timers not installed")
-        timer_issues+=("FIX: Run install script - sudo ./install.sh systemd")
+        timer_issues+=("FIX: reinstall the nftban package from a root shell (it ships the timers)")
     fi
 
     # Store results
@@ -991,7 +991,7 @@ nftban_health_check_hung_processes() {
             for issue in "${hung_issues[@]}"; do
                 NFTBAN_HEALTH_WARNINGS+=("$issue")
             done
-            NFTBAN_HEALTH_WARNINGS+=("FIX: nftban health fix  OR  kill <PIDs>")
+            NFTBAN_HEALTH_WARNINGS+=("FIX: kill <PIDs above> (TERM first; 'nftban health fix' does not handle hung processes)")
         fi
     fi
 
