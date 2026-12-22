@@ -74,6 +74,7 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
   - `nftban port allow add` with an unknown option such as `--ttl 1h`, or with `--timeout` without a value, gave access with no expiry.
   - `nftban port allow flush <port>` removed the per-address rules of every port.
   - `nftban whitelist-system sync --dry-run` wrote the whitelist. There is no dry run.
+- **A refused write is no longer reported as done.** `nftban geoban enable` and `disable`, `nftban whitelist-system sync` and `nftban flush` ended with a success line and exit 0 when the file or the ban set could not be changed, for example for an operator without root. As of v1.241 they name what was not changed and exit 1. `flush feeds` and `flush geoban` are refused as a whole when one entry is no longer in the set; they said that the entries were removed.
 - **`nftban unban` no longer calls an address free while another ban covers it.** Up to v1.240 it printed `has been UNBANNED! The IP is no longer blocked` for an address inside a banned range, and `not currently banned` for one inside a feed range; both stayed blocked.
   - It now removes the ban on the address itself, reads the ban sets again and names what still applies: the banned range with the command that lifts it, a threat feed, a kernel range of another source, or an HTTP campaign range.
   - With no ban on the address itself it removes nothing and says so. If the ranges cannot be read it says that, not that the address is free.
@@ -108,6 +109,7 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 - `nftban update` accepts a COMMITTED record only when this update wrote it (#1757).
 - EL9 and EL10: a source install, new or over an existing NFTBan, loads the policy module and sets the SELinux labels, so nftband runs in its own domain. It also generates the log-retention policy, as the packages do.
 - `nftban update local` and `nftban update git` run the installer again; both always failed before.
+- `nftban geoban update` downloads the address lists of the active countries, as its help says. Up to v1.240.0 it updated only the GeoIP lookup database. For that database use `nftban geoip update`.
 
 ### Added
 

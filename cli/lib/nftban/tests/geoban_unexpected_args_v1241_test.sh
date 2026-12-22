@@ -157,6 +157,10 @@ if [[ "$n" == 0 ]]; then ok "registry examples are supported commands"; else no 
 n=$(cat "$ROOT/cmd/nftban-core/cmd_country.go" "$ROOT/cmd/nftban-core/usage.go" | grep -cE 'nftban country (enable|disable|mode|apply|status)|Countries (un)?blocked: ') || true
 if [[ "$n" == 0 ]]; then ok "nftban-core advises geoban ban/unban and claims no block it did not apply"; else no "nftban-core: $n wrong lines"; fi
 
+# update = refresh: it used to go to 'geoip update', which does not touch the blocked countries.
+seed on; run geoban update
+if [[ $RC -eq 0 && "$(cat "$REC")" == refresh ]]; then ok "geoban update downloads the country lists (refresh)"; else no "geoban update rc=$RC handler=$(cat "$REC")"; fi
+
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"
 [[ $FAIL -eq 0 ]]

@@ -285,6 +285,15 @@ _restore_system_whitelist() {
     return 0
 }
 
+# _flush_incomplete <target> <what...>: v1.241, one closing message for a flush that did not remove
+# everything. It used to say "complete" with the full count and exit 0.
+_flush_incomplete() {
+    local target="$1"; shift
+    echo ""
+    echo "ERROR: ${target} flush INCOMPLETE. Not removed: $*. These entries may still be in force." >&2
+    echo "Check: nftban status. Run the command from a root shell." >&2
+}
+
 # Prompt user for confirmation
 _confirm_flush() {
     local target="$1"
@@ -454,14 +463,20 @@ _flush_blacklist() {
     echo ""
     echo "Flushing blacklist sets (scope: $scope)..."
     local s tbl name
+    local -a unflushed=()
     for s in "${sets[@]}"; do
         tbl="${s%%|*}"; name="${s##*|}"
         if _flush_set_via_ipc "$tbl" "$name"; then
             echo "  [OK] Flushed $name"
         else
-            echo "  [WARN] Failed to flush $name"
+            echo "  [FAIL] Failed to flush $name"
+            unflushed+=("$name")
         fi
     done
+    if (( ${#unflushed[@]} > 0 )); then
+        _flush_incomplete blacklist "$(printf '%s ' "${unflushed[@]}")"
+        return 1
+    fi
 
     echo ""
     echo "Blacklist flush complete (scope: $scope):"
@@ -509,22 +524,31 @@ _flush_whitelist() {
     echo ""
     echo "Flushing whitelist sets..."
 
+    local failed=""
     if _flush_set_via_ipc "$NFTBAN_TABLE_IPV4" "whitelist_ipv4"; then
         echo "  [OK] Flushed whitelist_ipv4"
     else
-        echo "  [WARN] Failed to flush whitelist_ipv4"
+        echo "  [FAIL] Failed to flush whitelist_ipv4"
+        failed+=" whitelist_ipv4"
     fi
 
     if _flush_set_via_ipc "$NFTBAN_TABLE_IPV6" "whitelist_ipv6"; then
         echo "  [OK] Flushed whitelist_ipv6"
     else
-        echo "  [WARN] Failed to flush whitelist_ipv6"
+        echo "  [FAIL] Failed to flush whitelist_ipv6"
+        failed+=" whitelist_ipv6"
     fi
 
     # Restore system whitelist (anti-lockout)
     echo ""
     local _restore_rc=0
     _restore_system_whitelist false || _restore_rc=$?
+
+    if [[ -n "$failed" ]]; then
+        _flush_incomplete whitelist "${failed# }"
+        (( _restore_rc == 0 )) || echo "System whitelist: NOT fully restored. Run: nftban firewall rebuild" >&2
+        return 1
+    fi
 
     echo ""
     echo "Whitelist flush complete:"
@@ -604,6 +628,7 @@ _flush_feeds() {
     # Execute deletion via IPC (not flush - selective delete)
     echo ""
     echo "Removing feed IPs from blacklist..."
+    local failed=""
 
     # IPv4 deletion
     # v1.240 (PERF-CMD-FLUSH-CIDR-LIST-JOIN-QUADRATIC): the list was built as
@@ -620,13 +645,18 @@ _flush_feeds() {
 
         # v1.19.0: Use mktemp instead of PID-based temp files (R16)
         local tmp_file
-        tmp_file=$(mktemp "${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/nftban_flush_feeds_v4.XXXXXX.nft")
+        tmp_file=$(mktemp "${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/nftban_flush_feeds_v4.XXXXXX.nft") || {
+            _flush_incomplete feeds "${failed:+${failed# }, }$count_v4 IPv4 feed entries (no temporary file)"
+            return 1
+        }
         echo "delete element $NFTBAN_TABLE_IPV4 blacklist_ipv4 { $cidr_list }" > "$tmp_file"
 
         if _apply_file_via_ipc "$tmp_file"; then
             echo "  [OK] Removed $count_v4 IPv4 feed entries"
         else
-            echo "  [WARN] Some IPv4 entries may not exist in set"
+            # One delete with one unknown entry is refused as a whole: nothing was removed.
+            echo "  [FAIL] IPv4 feed entries were not removed"
+            failed+=" $count_v4 IPv4 feed entries"
         fi
         rm -f "$tmp_file"
     fi
@@ -639,17 +669,26 @@ _flush_feeds() {
 
         # v1.19.0: Use mktemp instead of PID-based temp files (R16)
         local tmp_file
-        tmp_file=$(mktemp "${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/nftban_flush_feeds_v6.XXXXXX.nft")
+        tmp_file=$(mktemp "${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/nftban_flush_feeds_v6.XXXXXX.nft") || {
+            _flush_incomplete feeds "${failed:+${failed# }, }$count_v6 IPv6 feed entries (no temporary file)"
+            return 1
+        }
         echo "delete element $NFTBAN_TABLE_IPV6 blacklist_ipv6 { $cidr_list }" > "$tmp_file"
 
         if _apply_file_via_ipc "$tmp_file"; then
             echo "  [OK] Removed $count_v6 IPv6 feed entries"
         else
-            echo "  [WARN] Some IPv6 entries may not exist in set"
+            # One delete with one unknown entry is refused as a whole: nothing was removed.
+            echo "  [FAIL] IPv6 feed entries were not removed"
+            failed+=" $count_v6 IPv6 feed entries"
         fi
         rm -f "$tmp_file"
     fi
 
+    if [[ -n "$failed" ]]; then
+        _flush_incomplete feeds "${failed# }"
+        return 1
+    fi
     echo ""
     echo "Feed flush complete:"
     echo "  - Removed $count_v4 IPv4 feed entries"
@@ -732,12 +771,16 @@ _flush_geoban() {
     # Execute deletion via IPC
     echo ""
     echo "Removing geoban IPs from blacklist..."
+    local failed=""
 
     # IPv4 deletion (batch to avoid command line limit)
     if [[ ${#cidrs_v4[@]} -gt 0 ]]; then
         # v1.19.0: Use mktemp instead of PID-based temp files (R16)
         local tmp_file
-        tmp_file=$(mktemp "${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/nftban_flush_geoban_v4.XXXXXX.nft")
+        tmp_file=$(mktemp "${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/nftban_flush_geoban_v4.XXXXXX.nft") || {
+            _flush_incomplete geoban "${failed:+${failed# }, }$count_v4 IPv4 geoban entries (no temporary file)"
+            return 1
+        }
         echo -n "delete element $NFTBAN_TABLE_IPV4 blacklist_ipv4 { " > "$tmp_file"
         local first=true
         for cidr in "${cidrs_v4[@]}"; do
@@ -749,7 +792,9 @@ _flush_geoban() {
         if _apply_file_via_ipc "$tmp_file"; then
             echo "  [OK] Removed $count_v4 IPv4 geoban entries"
         else
-            echo "  [WARN] Some IPv4 entries may not exist in set"
+            # One delete with one unknown entry is refused as a whole: nothing was removed.
+            echo "  [FAIL] IPv4 geoban entries were not removed"
+            failed+=" $count_v4 IPv4 geoban entries"
         fi
         rm -f "$tmp_file"
     fi
@@ -758,7 +803,10 @@ _flush_geoban() {
     if [[ ${#cidrs_v6[@]} -gt 0 ]]; then
         # v1.19.0: Use mktemp instead of PID-based temp files (R16)
         local tmp_file
-        tmp_file=$(mktemp "${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/nftban_flush_geoban_v6.XXXXXX.nft")
+        tmp_file=$(mktemp "${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/nftban_flush_geoban_v6.XXXXXX.nft") || {
+            _flush_incomplete geoban "${failed:+${failed# }, }$count_v6 IPv6 geoban entries (no temporary file)"
+            return 1
+        }
         echo -n "delete element $NFTBAN_TABLE_IPV6 blacklist_ipv6 { " > "$tmp_file"
         local first=true
         for cidr in "${cidrs_v6[@]}"; do
@@ -770,11 +818,17 @@ _flush_geoban() {
         if _apply_file_via_ipc "$tmp_file"; then
             echo "  [OK] Removed $count_v6 IPv6 geoban entries"
         else
-            echo "  [WARN] Some IPv6 entries may not exist in set"
+            # One delete with one unknown entry is refused as a whole: nothing was removed.
+            echo "  [FAIL] IPv6 geoban entries were not removed"
+            failed+=" $count_v6 IPv6 geoban entries"
         fi
         rm -f "$tmp_file"
     fi
 
+    if [[ -n "$failed" ]]; then
+        _flush_incomplete geoban "${failed# }"
+        return 1
+    fi
     echo ""
     echo "GeoBan flush complete:"
     echo "  - Removed $count_v4 IPv4 country entries"
@@ -825,9 +879,28 @@ _flush_ddos() {
 
     # Execute flush via IPC (IPv4 + IPv6)
     echo ""
-    [[ "$_v4_exists" == "true" ]] && { _flush_set_via_ipc "$NFTBAN_TABLE_IPV4" "ddos_blocked" && echo "[OK] Flushed ddos_blocked (IPv4)" || echo "[WARN] Failed to flush ddos_blocked (IPv4)"; }
-    [[ "$_v6_exists" == "true" ]] && { _flush_set_via_ipc "$NFTBAN_TABLE_IPV6" "ddos_blocked" && echo "[OK] Flushed ddos_blocked (IPv6)" || echo "[WARN] Failed to flush ddos_blocked (IPv6)"; }
+    local failed=""
+    if [[ "$_v4_exists" == "true" ]]; then
+        if _flush_set_via_ipc "$NFTBAN_TABLE_IPV4" "ddos_blocked"; then
+            echo "[OK] Flushed ddos_blocked (IPv4)"
+        else
+            echo "[FAIL] Failed to flush ddos_blocked (IPv4)"
+            failed+=" ddos_blocked (IPv4)"
+        fi
+    fi
+    if [[ "$_v6_exists" == "true" ]]; then
+        if _flush_set_via_ipc "$NFTBAN_TABLE_IPV6" "ddos_blocked"; then
+            echo "[OK] Flushed ddos_blocked (IPv6)"
+        else
+            echo "[FAIL] Failed to flush ddos_blocked (IPv6)"
+            failed+=" ddos_blocked (IPv6)"
+        fi
+    fi
 
+    if [[ -n "$failed" ]]; then
+        _flush_incomplete ddos "${failed# }"
+        return 1
+    fi
     echo ""
     echo "DDoS flush complete:"
     echo "  - Removed ~$count blocked IPs (IPv4: $count_v4, IPv6: $count_v6)"
@@ -874,29 +947,41 @@ _flush_all() {
     echo "Executing emergency flush..."
 
     # v1.19.0: Flush all sets via IPC (batched sequential requests)
-    _flush_set_via_ipc "$NFTBAN_TABLE_IPV4" "blacklist_ipv4" && echo "[OK] Flushed blacklist_ipv4"
-    _flush_set_via_ipc "$NFTBAN_TABLE_IPV6" "blacklist_ipv6" && echo "[OK] Flushed blacklist_ipv6"
+    # v1.241: a set that was not flushed is named, and the command then exits 1.
+    local failed=""
+    _flush_all_one() {
+        if _flush_set_via_ipc "$1" "$2"; then echo "[OK] Flushed $2$3"
+        elif [[ -n "${4:-}" ]]; then echo "[NOTE] $2$3 not flushed (this set exists only while its module is on)"
+        else echo "[FAIL] Failed to flush $2$3"; failed+=" $2"; fi
+    }
+    _flush_all_one "$NFTBAN_TABLE_IPV4" "blacklist_ipv4" ""
+    _flush_all_one "$NFTBAN_TABLE_IPV6" "blacklist_ipv6" ""
 
     # v1.218.10: manual/botscan bans live here — MUST be flushed by "all" too.
-    _flush_set_via_ipc "$NFTBAN_TABLE_IPV4" "blacklist_manual_ipv4" && echo "[OK] Flushed blacklist_manual_ipv4"
-    _flush_set_via_ipc "$NFTBAN_TABLE_IPV6" "blacklist_manual_ipv6" && echo "[OK] Flushed blacklist_manual_ipv6"
+    _flush_all_one "$NFTBAN_TABLE_IPV4" "blacklist_manual_ipv4" ""
+    _flush_all_one "$NFTBAN_TABLE_IPV6" "blacklist_manual_ipv6" ""
 
     # Flush whitelist
-    _flush_set_via_ipc "$NFTBAN_TABLE_IPV4" "whitelist_ipv4" && echo "[OK] Flushed whitelist_ipv4"
-    _flush_set_via_ipc "$NFTBAN_TABLE_IPV6" "whitelist_ipv6" && echo "[OK] Flushed whitelist_ipv6"
+    _flush_all_one "$NFTBAN_TABLE_IPV4" "whitelist_ipv4" ""
+    _flush_all_one "$NFTBAN_TABLE_IPV6" "whitelist_ipv6" ""
 
-    # Flush DDoS (IPv4 + IPv6)
-    _flush_set_via_ipc "$NFTBAN_TABLE_IPV4" "ddos_blocked" && echo "[OK] Flushed ddos_blocked (IPv4)"
-    _flush_set_via_ipc "$NFTBAN_TABLE_IPV6" "ddos_blocked" && echo "[OK] Flushed ddos_blocked (IPv6)"
-
-    # Flush portscan (IPv4 + IPv6)
-    _flush_set_via_ipc "$NFTBAN_TABLE_IPV4" "portscan_blocked" && echo "[OK] Flushed portscan_blocked (IPv4)"
-    _flush_set_via_ipc "$NFTBAN_TABLE_IPV6" "portscan_blocked" && echo "[OK] Flushed portscan_blocked (IPv6)"
+    # Flush DDoS and portscan (IPv4 + IPv6)
+    _flush_all_one "$NFTBAN_TABLE_IPV4" "ddos_blocked" " (IPv4)" optional
+    _flush_all_one "$NFTBAN_TABLE_IPV6" "ddos_blocked" " (IPv6)" optional
+    _flush_all_one "$NFTBAN_TABLE_IPV4" "portscan_blocked" " (IPv4)" optional
+    _flush_all_one "$NFTBAN_TABLE_IPV6" "portscan_blocked" " (IPv6)" optional
+    unset -f _flush_all_one
 
     # CRITICAL: Restore system whitelist immediately
     echo ""
     local _restore_rc=0
     _restore_system_whitelist false || _restore_rc=$?
+
+    if [[ -n "$failed" ]]; then
+        _flush_incomplete all "${failed# }"
+        (( _restore_rc == 0 )) || echo "System whitelist: NOT fully restored. Run: nftban firewall rebuild" >&2
+        return 1
+    fi
 
     echo ""
     echo "=========================================="
