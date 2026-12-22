@@ -374,7 +374,7 @@ cc_apply_loaded() {  # loaded_ruleset
     # v1.241: what a rollback would change is said before it happens.
     if [[ -s "$CC_WORK/changeset" ]]; then
         echo "  Without a confirm these files return to the last applied configuration:"
-        cut -f1 "$CC_WORK/changeset" | sed 's|^\./|      |' | head -n 20
+        cut -f1 "$CC_WORK/changeset" | sed -n -e 's|^\./|      |' -e '1,20p'
         local _n; _n=$(wc -l < "$CC_WORK/changeset"); (( _n > 20 )) && echo "      ... and $((_n - 20)) more"
     fi
     echo "  Bans, unbans, whitelist entries and ports already in force, or changed from now on, are kept."
@@ -617,7 +617,7 @@ _cc_restore_list() {
             { t = $0; gsub(/\t/, " ", t) } !(t in drop)' "$live" > "$tmp"
         while IFS=$'\t' read -r el line; do
             [[ -n "$el" ]] || continue
-            _cc_list_entries "$path" "$tmp" | awk -F'\t' -v e="$el" '$1 == e { f = 1 } END { exit !f }' || printf '%s\n' "$line" >> "$tmp"
+            awk -F'\t' -v e="$el" '$1 == e { f = 1 } END { exit !f }' < <(_cc_list_entries "$path" "$tmp") || printf '%s\n' "$line" >> "$tmp"
         done < "$tmp.del"
     fi
     if ! cmp -s "$tmp" "$live"; then
@@ -651,9 +651,9 @@ _cc_rollback_lists_tx() {
         awk -v t="table $fam nftban" -v s="$set" 'index($0, "table ") == 1 { in_t = (index($0, t) == 1) } in_t && $1 == "set" && $2 == s { f = 1 } END { exit !f }' \
             "$CC_WORK/kernel-before.nft" || continue
         now_f=$(nft list set "$fam" nftban "$set" 2>/dev/null) || continue
-        els=$(printf '%s\n' "$now_f" | tr '\n\t' '  ' | sed -n 's/.*elements = {\([^}]*\)}.*/\1/p')
+        els=$(printf '%s\n' "$now_f" | tr '\n\t' '  ' | sed -n 's/.*elements = {\([^}]*[^ }][^}]*\)}.*/\1/p')
         skip+="$set "
-        [[ -n "${els// /}" ]] && adds+="add element $fam nftban $set {$els}"$'\n'
+        [[ -n "$els" ]] && adds+="add element $fam nftban $set {$els}"$'\n'
         # Bans that only this apply put in force.
         while IFS=$'\t' read -r op path el _ eset line; do
             [[ "$op" == add && "$eset" == "$set" ]] || continue

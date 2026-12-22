@@ -34,6 +34,10 @@ if [[ $(id -u) -ne 0 ]] || ! command -v nft >/dev/null 2>&1 || ! command -v unsh
     echo "NOT_EXECUTED: needs root, nft and unshare"; exit 0
 fi
 if [[ -z "${NFTBAN_CCL_NS:-}" ]]; then NFTBAN_CCL_NS=1 exec unshare -n bash "$0"; fi
+# Never on the host ruleset: the variable alone is not trusted.
+if [[ "$(readlink /proc/self/ns/net)" == "$(readlink /proc/1/ns/net)" ]]; then
+    echo "NOT_EXECUTED: this is the network namespace of the host"; exit 0
+fi
 LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SB=$(mktemp -d); trap 'rm -rf "$SB"' EXIT; umask 022
 mkdir -p "$SB/bin" "$SB/etc/conf.d" "$SB/etc/ports.d" "$SB/etc/generated" "$SB/etc/blacklist.d" "$SB/etc/whitelist.d" "$SB/data/state" "$SB/run"
