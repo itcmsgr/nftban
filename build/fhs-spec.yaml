@@ -1043,6 +1043,31 @@ directories:
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
 
+    # v1.241 D22: the log-retention generator's root-only working tree. nftban-core logretention
+    # generate (root: %post, nftban-maintenance.service User=root) creates both levels 0755 by
+    # descriptor (internal/logretention/generate.go acquireLock/writeStateAtomic, safety.SafeMkdirAll)
+    # and writes the state record and the lock there; root reads the record (logretention status /
+    # readiness). Excluded from the recursive /var/lib/nftban nftban:nftban sweep (file_permissions).
+    - path: /var/lib/nftban/generated
+      artifact_class: state
+      retention_mode: unclassified
+      mode: "0755"
+      owner: root
+      group: root
+      description: "Generated-policy working tree (root-written, root-read)"
+      created_by: tmpfiles
+      tmpfiles_reconcile: "z"
+
+    - path: /var/lib/nftban/generated/logrotate
+      artifact_class: state
+      retention_mode: unclassified
+      mode: "0755"
+      owner: root
+      group: root
+      description: "Log-retention generator state record and lock (root-written, root-read)"
+      created_by: tmpfiles
+      tmpfiles_reconcile: "z"
+
     - path: /var/lib/nftban/watchdog
       artifact_class: state
       retention_mode: unclassified
@@ -1667,6 +1692,12 @@ file_permissions:
       # owned by uid nftban. Both are root's (recursive entries below), never swept.
       - "/var/lib/nftban/backup"
       - "/var/lib/nftban/update-backups"
+      # v1.241 D22 (BUG-GENERATED-LOGROTATE-FILES-CHOWNED-NFTBAN-AFTER-UPGRADE-UNKNOWN-WRITER):
+      # generated/ holds the log-retention generator's state record and lock. Root writes and reads
+      # them (nftban-core logretention generate in %post and the root maintenance unit; status reads
+      # the record). Swept to nftban:nftban, the service account owned what root reports from.
+      # Root's (directories + exact entries below), never swept.
+      - "/var/lib/nftban/generated"
 
   # v1.238 (SEC-FEED-STAGING-SNAPSHOTS-OWNED-BY-NFTBAN-ACCOUNT, owner 2026-11-20): enforced feed
   # snapshots. Root downloads them (nftban-core feeds update) and four root consumers turn them into
@@ -1788,6 +1819,27 @@ file_permissions:
     artifact_class: state
     pattern: "legacy-backup-migration.state"
     mode: "0600"
+    owner: root
+    group: root
+    exact: true
+    type: file
+
+  # v1.241 D22: the log-retention generator's state record (safety.WriteFileDurable 0644,
+  # internal/logretention/generate.go writeStateAtomic) and its flock-only lock (O_RDONLY|O_CREATE
+  # 0644, acquireLock). Root writes and reads both. A copy left nftban:nftban 0640 by the former
+  # recursive sweep is restored to root:root in place by the generated exact-entry policy.
+  - path: /var/lib/nftban/generated/logrotate
+    artifact_class: state
+    pattern: "nftban-effective.state.json"
+    mode: "0644"
+    owner: root
+    group: root
+    exact: true
+    type: file
+  - path: /var/lib/nftban/generated/logrotate
+    artifact_class: state
+    pattern: ".nftban-logrotate.gen.lock"
+    mode: "0644"
     owner: root
     group: root
     exact: true
