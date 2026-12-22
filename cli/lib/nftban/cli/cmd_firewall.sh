@@ -3068,7 +3068,8 @@ _rebuild_get_validator_state() {
         return
     fi
 
-    json_output=$("$_REBUILD_VALIDATOR_BIN" --json 2>/dev/null) || true
+    # v1.241: a rebuild cannot change the SELinux domain of nftband, so here VAL-SERVICE-002 is a warning.
+    json_output=$(NFTBAN_VALIDATE_IN_REBUILD=1 "$_REBUILD_VALIDATOR_BIN" --json 2>/dev/null) || true
 
     # Publish the raw observation BEFORE deriving the legacy scalar, so the sink always
     # reflects exactly what this call saw -- including the empty case below.

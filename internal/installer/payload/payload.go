@@ -513,6 +513,8 @@ func buildEntries(distro *detect.DistroInfo) []entry {
 		// LOG_ROTATION_DOCS_CODE_ALIGNMENT.md).
 		// -----------------------------------------------------------------
 		{category: "logrotate", srcRel: "install/config/nftban.logrotate", dstGlob: "/etc/logrotate.d/nftban", mode: 0644, policy: policyAlways},
+		// v1.241: also the template, as in the packages: the log-retention generator reads it here.
+		{category: "logrotate", srcRel: "install/config/nftban.logrotate", dstGlob: "/etc/nftban/templates/nftban.logrotate", mode: 0644, policy: policyAlways},
 		{category: "logrotate", srcRel: "install/config/nftban-suricata.logrotate", dstGlob: "/etc/nftban/templates/nftban-suricata.logrotate", mode: 0644, policy: policyAlways, optional: true},
 
 		// -----------------------------------------------------------------

@@ -37,6 +37,7 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
   Measured on Debian 13 with the published v1.240.0 package and a test build that changes two conffiles. The v1.228.6 note that recommended `--force-confnew` no longer applies: `/etc/nftban/nftables.conf` stopped being a conffile in v1.229.12. A plain `apt` upgrade still asks about an edited file, and without a terminal it stops with the package unconfigured. To keep your file there, pass `-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold`.
 - **PRO hosts: consent must be recorded once after the upgrade.** PRO data is sent only with a recorded consent. Up to v1.240 a token was enough. After the upgrade, PRO sending is paused until you run `nftban pro enroll` or `nftban metrics enable --pro`. A vmagent that was configured for PRO is stopped and its configuration is moved aside to `vmagent.yml.pro-paused-upgrade.<time>`. An opt-out (`nftban pro disable`) always wins. `nftban pro status` shows the consent state.
 - **The daily update check is opt-in on a fresh install** (#1752). An upgrade keeps the state of the timer. Enable it with `nftban timers enable nftban-update-check.timer`; `nftban update check` works either way.
+- **Source install on SELinux Enforcing hosts needs `selinux-policy-devel` and `make`.** As of v1.241, `install.sh`, `nftban update local` and `nftban update git` build the NFTBan policy module from the source tree and load it before they write any NFTBan file. If the module cannot be built or loaded, or if the binaries are not the version of the tree, `install.sh` stops with exit code 5, prints the reason, and the installed NFTBan keeps running. The RPM carries a built module and does not need these packages.
 
 ### Security
 
@@ -93,6 +94,7 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 - **`nftban health fix --dry-run` is refused for every target except `displaced`.** Up to v1.240 the other targets printed "no changes will be made" and then repaired for real; `all` also disabled fail2ban, and firewalld on EL. As of v1.241 the request is refused before anything runs: exit 1, no changes. `nftban health fix displaced --dry-run` reports and changes nothing. An unknown option is refused too; before, it was ignored.
 - **`nftban status` and `nftban status --brief` show the recorded health result, not a guess.** Without a health result they said "protected" while the firewall was PROTECTED; as of v1.241 they say unknown. A health error is shown as an error also while the firewall is PROTECTED. The first field and the exit codes of `--brief` do not change.
 - **Corrected advice.** A stale nftband PID file no longer suggests `nftban health fix` without a target. The update notice names `nftban update`, GeoBan names `nftban geoban ban <CC>`, and missing timers name the package instead of `install.sh`.
+- **The status is DEGRADED when nftband does not run in its SELinux domain.** On an Enforcing host the validator now checks the domain of nftband (`VAL-SERVICE-002`). Up to v1.240 such a host was shown as PROTECTED. An account that cannot see the daemon process gets the warning that the domain was not checked.
 
 ### Fixed
 
@@ -104,6 +106,8 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 - Counters, feeds, timers, services, reports and status read their real sources (#1731, #1732, #1735, #1748, #1775).
 - commit-confirm: a resolved apply leaves no armed retry timer and no failed rollback unit (#1753).
 - `nftban update` accepts a COMMITTED record only when this update wrote it (#1757).
+- EL9 and EL10: a source install, new or over an existing NFTBan, loads the policy module and sets the SELinux labels, so nftband runs in its own domain. It also generates the log-retention policy, as the packages do.
+- `nftban update local` and `nftban update git` run the installer again; both always failed before.
 
 ### Added
 
@@ -121,11 +125,7 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 - EL10: units run the `nftban` command without the NFTBan SELinux domain. nftband itself is confined.
 - A rebuild can print a failure for very large feeds although the feeds are loaded.
 - The maintenance pass (every 15 minutes) takes longer than in v1.240.0, because each directory path is checked step by step. Measured on one Debian 13 VM with 4 vCPU: about 44 s instead of 26 s. nftband and enforcement do not wait for it.
-- **EL9 and EL10 with SELinux Enforcing: upgrade with the RPM, not with `install.sh`.** When `install.sh` replaces an existing nftband, the new files get a wrong SELinux label. The install ends with exit code 2 and FAILED_REBUILD, and nftband stays stopped, also after a reboot (same in v1.240.0). The firewall tables and existing bans stay active; new bans and login detection stop. To recover, run these commands from a root shell, in this order:
-  1. `systemctl reset-failed nftband.service nftband.socket`
-  2. `rpm -U --force <nftban-core RPM>`
-- EL9: a first install from source runs nftband without the NFTBan SELinux domain and ends DEGRADED. Use the RPM.
-- `nftban update local` and `nftban update git` fail and install nothing (same code in v1.240.0). Use `nftban update`.
+- `nftban update git` does not build. A git clone has no binaries, so a new version is refused until you run `./build.sh` in the clone and repeat the command. A build of the same version from an older commit is not detected.
 
 ---
 

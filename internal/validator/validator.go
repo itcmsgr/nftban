@@ -237,6 +237,8 @@ func ValidateKernel(ctx context.Context) (*ValidationResult, error) {
 			Message:     "nftband daemon is not running (state: " + string(result.ServiceState.Nftband) + ", detail: " + result.ServiceState.NftbandDetail + ")",
 			Remediation: "Run: systemctl start nftband",
 		})
+	} else if f := daemonDomainFinding(); f != nil {
+		result.Findings = append(result.Findings, *f)
 	}
 
 	// v1.83: Check timer liveness — a system with zero active nftban timers
