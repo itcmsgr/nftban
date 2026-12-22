@@ -190,11 +190,13 @@ _queue_list_pending() {
     for task_file in "$QUEUE_PENDING_DIR"/*.task; do
         [[ ! -f "$task_file" ]] && continue
 
-        # task file path from queue directory enumeration
-        # shellcheck disable=SC1090
-        source "$task_file" || true
         # v1.19.20 FIX
         ((count++)) || true
+        # Task files are data in a service-account directory (v1.241 NO_SOURCE_NONROOT_PATH)
+        if ! _queue_task_load "$task_file"; then
+            printf "%d. %s\n   INVALID task file (refused, not parsed)\n\n" "$count" "$(basename "$task_file" .task)"
+            continue
+        fi
 
         local created_date next_date
         created_date=$(date -d "@$TASK_CREATED_EPOCH" '+%Y-%m-%d %H:%M' 2>/dev/null || echo "unknown")
@@ -258,9 +260,11 @@ _queue_dlq_show() {
         return 1
     fi
 
-    # task file path from queue directory
-    # shellcheck disable=SC1090
-    source "$task_file" || true
+    # Task files are data in a service-account directory (v1.241 NO_SOURCE_NONROOT_PATH)
+    if ! _queue_task_load "$task_file"; then
+        echo "Refusing to show $task_id: not a valid task file" >&2
+        return 1
+    fi
 
     local created_date dlq_date
     created_date=$(date -d "@$TASK_CREATED_EPOCH" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo "unknown")

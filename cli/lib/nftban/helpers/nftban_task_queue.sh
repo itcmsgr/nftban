@@ -84,6 +84,57 @@ source "${NFTBAN_LIB_DIR}/core/nftban_geoban.sh" 2>/dev/null || true
 # feeds_sync / geoban_apply ask the daemon for its full sync (nft_ipc_sync); see _queue_execute_task.
 # shellcheck source=/dev/null
 source "${NFTBAN_LIB_DIR}/lib/nft_ipc.sh" 2>/dev/null || true
+# Task and payload files are DATA (v1.241 NO_SOURCE_NONROOT_PATH): read with nftban_config_kv_read.
+# shellcheck source=../lib/nftban_config_kv.sh
+source "${NFTBAN_LIB_DIR}/lib/nftban_config_kv.sh" || return 1
+
+# =============================================================================
+# TASK FILES ARE DATA (v1.241 NO_SOURCE_NONROOT_PATH)
+# =============================================================================
+# queue/{pending,work,dlq} and mailspool/ belong to the nftban service account
+# (fhs-spec). Root reads these files too (admin `nftban queue ...`, a processor run
+# by hand), so they were never sourced again: a planted line would have run as root.
+# They are parsed with a closed key list and every value used is validated here.
+
+readonly _QUEUE_TASK_KEYS="TASK_ID TASK_TYPE TASK_DESCRIPTION TASK_CREATED_EPOCH TASK_RETRIES TASK_NEXT_ATTEMPT_EPOCH TASK_LAST_ERROR TASK_PAYLOAD_FILE TASK_DLQ_EPOCH TASK_DLQ_REASON"
+
+# Loads TASK_* from a task file. Returns 1, with every TASK_* empty, for anything
+# that is not a well-formed task file.
+_queue_task_load() {
+    local f="$1" v n ok=1
+    local -a keys
+    IFS=' ' read -r -a keys <<< "$_QUEUE_TASK_KEYS"
+    if nftban_config_kv_read "$f" "${keys[@]}" 2>/dev/null; then
+        ok=0
+        [[ "$TASK_ID" =~ ^[A-Za-z0-9_-]+$ ]] || ok=1
+        [[ "$TASK_TYPE" =~ ^[a-z][a-z0-9_]*$ ]] || ok=1
+        # Numbers reach arithmetic contexts; only digits are numbers.
+        for n in TASK_CREATED_EPOCH TASK_RETRIES TASK_NEXT_ATTEMPT_EPOCH TASK_DLQ_EPOCH; do
+            v="${!n}"
+            [[ -z "$v" || "$v" =~ ^[0-9]{1,12}$ ]] || ok=1
+        done
+        if [[ -n "$TASK_PAYLOAD_FILE" ]] && ! _queue_payload_path_ok "$TASK_PAYLOAD_FILE"; then
+            ok=1
+        fi
+    fi
+    if [[ "$ok" -ne 0 ]]; then
+        for n in "${keys[@]}"; do printf -v "$n" '%s' ''; done
+        return 1
+    fi
+    return 0
+}
+
+# A payload is <mailspool>/mail-<id>/meta.sh, the only payload nftban_queue_add callers
+# write (nftban_mail.sh). Anything else would let a task file name a path root then
+# reads, prints or deletes.
+_queue_payload_path_ok() {
+    local p="$1"
+    local spool="${NFTBAN_MAIL_SPOOL_DIR:-${NFTBAN_DATA_DIR}/mailspool}"
+    [[ "$p" == "$spool"/mail-*/meta.sh ]] || return 1
+    local id="${p#"$spool"/}"
+    id="${id%/meta.sh}"
+    [[ "$id" =~ ^mail-[A-Za-z0-9:_-]+$ ]]
+}
 
 # =============================================================================
 # INITIALIZATION
@@ -392,6 +443,8 @@ _queue_get_next_eligible_task() {
         local next_attempt
         next_attempt=$(grep "^TASK_NEXT_ATTEMPT_EPOCH=" "$task_file" 2>/dev/null | cut -d'"' -f2)
         next_attempt="${next_attempt:-0}"
+        # Data, not arithmetic: a non-number is eligible now and is refused at load.
+        [[ "$next_attempt" =~ ^[0-9]{1,12}$ ]] || next_attempt=0
 
         if [[ $next_attempt -le $now ]]; then
             echo "$task_file"
@@ -436,11 +489,16 @@ _queue_execute_task() {
         mail_send)
             _queue_log "INFO" "Executing: mail send"
             if [[ -n "$task_payload_file" ]] && [[ -f "$task_payload_file" ]]; then
-                # Load mail payload (expects: MAIL_BODY_FILE, MAIL_TO, MAIL_SUBJECT)
-                # shellcheck source=/dev/null
-                source "$task_payload_file" || true
-                # Validate required payload vars
-                if [[ -z "${MAIL_BODY_FILE:-}" ]]; then
+                # Load mail payload (MAIL_BODY_FILE, MAIL_TO, MAIL_SUBJECT) as data.
+                # shellcheck disable=SC2034  # every key is set by nftban_config_kv_read; not all are used
+                local MAIL_TO MAIL_SUBJECT MAIL_BODY_FILE MAIL_CREATED_EPOCH
+                local _mail_dir="${task_payload_file%/meta.sh}"
+                if ! _queue_payload_path_ok "$task_payload_file" \
+                    || ! nftban_config_kv_read "$task_payload_file" MAIL_TO MAIL_SUBJECT MAIL_BODY_FILE MAIL_CREATED_EPOCH 2>/dev/null; then
+                    error_output="Mail payload is not a valid payload file"
+                elif [[ "$MAIL_BODY_FILE" != "$_mail_dir/body.html" && "$MAIL_BODY_FILE" != "$_mail_dir/body.txt" ]]; then
+                    error_output="Mail payload body is outside its spool entry"
+                elif [[ -z "${MAIL_BODY_FILE:-}" ]]; then
                     error_output="Mail payload missing MAIL_BODY_FILE"
                 elif [[ ! -f "$MAIL_BODY_FILE" ]]; then
                     error_output="Mail body file not found: $MAIL_BODY_FILE"
@@ -476,11 +534,16 @@ _queue_handle_failure() {
     local error_msg="$2"
     local task_id task_type retries next_attempt backoff now
 
-    # Read current values
-    # shellcheck source=/dev/null
-    source "$task_file" || true
+    # Read current values (data, never sourced)
+    if ! _queue_task_load "$task_file"; then
+        _queue_log "ERROR" "Refused invalid task file, moved to DLQ unparsed: $(basename "$task_file")"
+        _queue_counter_inc "failed_total"
+        mv "$task_file" "$QUEUE_DLQ_DIR/" 2>/dev/null || true
+        _queue_counter_inc "dlq_total"
+        return 1
+    fi
 
-    retries=$((TASK_RETRIES + 1))
+    retries=$(( ${TASK_RETRIES:-0} + 1 ))
     now=$(date +%s)
 
     _queue_counter_inc "failed_total"
@@ -575,9 +638,16 @@ nftban_queue_process_next() {
         return 1
     fi
 
-    # Load task
-    # shellcheck source=/dev/null
-    source "$work_file" || true
+    # Load task (data, never sourced)
+    if ! _queue_task_load "$work_file"; then
+        _queue_log "ERROR" "Refused invalid task file, moved to DLQ unparsed: $task_basename"
+        _queue_counter_inc "failed_total"
+        mv "$work_file" "$QUEUE_DLQ_DIR/" 2>/dev/null || true
+        _queue_counter_inc "dlq_total"
+        _queue_release_lock
+        _queue_write_metrics
+        return 3
+    fi
 
     _queue_log "INFO" "Processing task: $TASK_ID ($TASK_TYPE: $TASK_DESCRIPTION)"
 
@@ -655,8 +725,10 @@ nftban_queue_dlq_list() {
     for task_file in "$QUEUE_DLQ_DIR"/*.task; do
         [[ ! -f "$task_file" ]] && continue
 
-        # shellcheck source=/dev/null
-        source "$task_file" || true
+        if ! _queue_task_load "$task_file"; then
+            printf "%s | INVALID task file (refused, not parsed)\n" "$(basename "$task_file" .task)"
+            continue
+        fi
 
         local created_date dlq_date
         created_date=$(date -d "@$TASK_CREATED_EPOCH" '+%Y-%m-%d %H:%M' 2>/dev/null || echo "unknown")
@@ -684,9 +756,11 @@ nftban_queue_dlq_retry() {
         return 1
     fi
 
-    # Reset retry counter and move to pending
-    # shellcheck source=/dev/null
-    source "$dlq_file" || true
+    # Reset retry counter and move to pending (data, never sourced)
+    if ! _queue_task_load "$dlq_file"; then
+        echo "Refusing to retry $task_id: not a valid task file (left in the DLQ)" >&2
+        return 1
+    fi
 
     cat > "$dlq_file" <<EOF
 TASK_ID="$TASK_ID"
@@ -716,11 +790,17 @@ nftban_queue_dlq_purge() {
     for task_file in "$QUEUE_DLQ_DIR"/*.task; do
         [[ ! -f "$task_file" ]] && continue
 
-        # shellcheck source=/dev/null
-        source "$task_file" || true
-
-        if [[ ${TASK_DLQ_EPOCH:-0} -lt $cutoff ]]; then
+        # Retention age: the task's DLQ epoch, or the file time for a refused file
+        # (so it still ages out; CWE-400). A refused file leaves TASK_* empty.
+        local dlq_epoch
+        if _queue_task_load "$task_file"; then
+            dlq_epoch="${TASK_DLQ_EPOCH:-0}"
+        else
+            dlq_epoch=$(stat -c %Y -- "$task_file" 2>/dev/null || echo 0)
+        fi
+        if [[ $dlq_epoch -lt $cutoff ]]; then
             rm -f "$task_file"
+            # TASK_PAYLOAD_FILE is set only for a valid task file (validated path).
             [[ -n "$TASK_PAYLOAD_FILE" ]] && [[ -f "$TASK_PAYLOAD_FILE" ]] && rm -f "$TASK_PAYLOAD_FILE"
             # v1.19.20 FIX
             ((count++)) || true
@@ -748,11 +828,17 @@ _queue_auto_purge_dlq() {
     for task_file in "$QUEUE_DLQ_DIR"/*.task; do
         [[ ! -f "$task_file" ]] && continue
 
-        # shellcheck source=/dev/null
-        source "$task_file" || true
-
-        if [[ ${TASK_DLQ_EPOCH:-0} -lt $cutoff ]]; then
+        # Retention age: the task's DLQ epoch, or the file time for a refused file
+        # (so it still ages out; CWE-400). A refused file leaves TASK_* empty.
+        local dlq_epoch
+        if _queue_task_load "$task_file"; then
+            dlq_epoch="${TASK_DLQ_EPOCH:-0}"
+        else
+            dlq_epoch=$(stat -c %Y -- "$task_file" 2>/dev/null || echo 0)
+        fi
+        if [[ $dlq_epoch -lt $cutoff ]]; then
             rm -f "$task_file"
+            # TASK_PAYLOAD_FILE is set only for a valid task file (validated path).
             [[ -n "$TASK_PAYLOAD_FILE" ]] && [[ -f "$TASK_PAYLOAD_FILE" ]] && rm -f "$TASK_PAYLOAD_FILE"
             # v1.19.20 FIX
             ((count++)) || true
