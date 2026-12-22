@@ -97,7 +97,7 @@ run_authority() { # $1=sandbox  $2=which  -> writes $sb/mutations.txt
             echo "PERMS_LOG=\"$sb/var/log/nftban\""
             echo 'perms_say() { :; }'
             echo 'perms_run() { "$@"; }'
-            echo 'perms_warn() { :; }; perms_not_applied() { :; }'
+            echo 'perms_warn() { :; }; perms_not_applied() { :; }; perms_fix_dir() { chown -h "$2" "$1"; chmod "$3" "$1"; }'
             echo 'perms_sweep() { shift; local a=() x; for x in "$@"; do [[ "$x" == -- ]] || a+=("$x"); done; "${a[@]}"; }'
             cat "$sb/auth_body.sh"
         } > "$sb/auth.sh"

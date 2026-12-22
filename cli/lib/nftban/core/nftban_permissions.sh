@@ -99,7 +99,9 @@ perms_log_audit() {
     mkdir -p "$(dirname "$PERMS_AUDIT_LOG")" || return 1
     echo "[$timestamp] [$user] $*" \
         | (umask 027; dd of="$PERMS_AUDIT_LOG" oflag=append,nofollow,nonblock conv=notrunc status=none 2>/dev/null) || true
-    if [[ $new -eq 1 ]]; then chown -h nftban:nftban "$PERMS_AUDIT_LOG" 2>/dev/null || true; fi
+    if [[ $new -eq 1 ]]; then
+        find "$PERMS_AUDIT_LOG" -maxdepth 0 -type f -links 1 -execdir chown -h nftban:nftban {} + 2>/dev/null || true
+    fi
 }
 
 perms_run() {
@@ -182,26 +184,87 @@ perms_not_applied() {
 }
 
 # =============================================================================
-# DIRECTORY CREATION WITH SAFE PERMISSIONS
+# DIRECTORY CREATION AND CORRECTION
 # =============================================================================
 
-perms_mkd() {
-    # Create directory with safe permissions
-    # Args: path, mode, owner, group
+# v1.241 FS-NOFOLLOW: _perms_fix_dir PATH OWNER:GROUP MODE  (runs in a subshell)
+# Creates or corrects one directory without trusting its path twice. Every component is entered from
+# / with chdir: its device and inode are read with lstat before the step and compared with "." after
+# it, so a name that another account replaced in between is noticed. chown and chmod then act on ".",
+# which is the directory that was entered, whatever happens to its name.
+# A link is refused at the last component and everywhere below the first nftban* directory. Above it
+# (for example /var on another disk) a link is followed only in a directory that root alone can write.
+# Prints what was changed or why not. Status: 0 nothing to do, 10 changed, 1 failed, 2 refused.
+_perms_fix_dir() (
+    path="$1" og="$2" mode="$3" at="" below=0 made="" cur=""
+    export LC_ALL=C   # stat %F is translated
+    [[ "$path" == /* ]] || { echo "not an absolute path"; exit 2; }
+    path="/$(tr -s / <<< "${path#/}")"; path="${path%/}"
+    IFS=/ read -r -a parts <<< "${path#/}"
+    cd -P / || exit 1
+    for part in "${parts[@]}"; do
+        [[ "$part" != . && "$part" != .. ]] || { echo "path contains $part"; exit 2; }
+        at+="/$part"
+        if [[ ! -e "./$part" && ! -L "./$part" ]]; then
+            [[ "${PERMS_DRYRUN:-0}" != 1 ]] || { echo "DRYRUN: create $path ($og $mode)"; exit 10; }
+            mkdir -- "./$part" 2>/dev/null || { echo "cannot create $at"; exit 1; }
+            made="created"
+        fi
+        id="$(stat -c '%F %d:%i' -- "./$part" 2>/dev/null)" || { echo "cannot read $at"; exit 1; }
+        case "$id" in
+            "directory "*)
+                cd -P -- "./$part" 2>/dev/null || { echo "cannot enter $at"; exit 1; }
+                [[ "$(stat -c '%F %d:%i' .)" == "$id" ]] || { echo "$at changed while it was opened"; exit 2; } ;;
+            "symbolic link "*)
+                [[ $below -eq 0 && "$at" != "$path" && "$(stat -c %u .)" == 0 && $(( 8#$(stat -c %a .) & 8#022 )) -eq 0 ]] \
+                    || { echo "$at is a link"; exit 2; }
+                cd -P -- "./$part" 2>/dev/null || { echo "cannot enter $at"; exit 1; } ;;
+            *) echo "$at is not a directory"; exit 2 ;;
+        esac
+        [[ "$part" != nftban* ]] || below=1
+    done
+    cur="$(stat -c '%U:%G %a' .)" || exit 1
+    [[ "$cur" != "$og ${mode#0}" ]] || { [[ -n "$made" ]] || exit 0; echo "$made"; exit 10; }
+    [[ "${PERMS_DRYRUN:-0}" != 1 ]] || { echo "DRYRUN: $cur → $og ${mode#0}"; exit 10; }
+    err=""
+    [[ "${cur% *}" == "$og" ]] || err="$(chown -h -- "$og" . 2>&1)" || true
+    # five digits: with four, GNU chmod keeps a setgid bit that the spec does not have
+    [[ "$(stat -c %a .)" == "${mode#0}" ]] || err+="$(chmod -- "0$mode" . 2>&1)" || true
+    now="$(stat -c '%U:%G %a' .)" || exit 1
+    [[ "$now" == "$og ${mode#0}" ]] || { echo "is $now; ${err%%$'\n'*}"; exit 1; }
+    echo "${made:-$cur → $now}"
+    exit 10
+)
 
-    local path="$1"
-    local mode="$2"
-    local owner="${3:-root}"
-    local group="${4:-root}"
+# perms_fix_dir PATH OWNER:GROUP MODE: one spec directory. A refusal or failure is named and counted
+# in the perms_run counter. Status: 0 nothing to do, 10 changed, 1 not applied.
+perms_fix_dir() {
+    local out rc=0
+    out="$(_perms_fix_dir "$1" "$2" "$3")" || rc=$?
+    case $rc in
+        0) return 0 ;;
+        10) if [[ "${PERMS_DRYRUN:-0}" == 1 ]]; then perms_say "Would fix directory: $1 ($out)"; else perms_say "Fixed directory: $1 ($out)"; fi
+            [[ "${PERMS_DRYRUN:-0}" == 1 ]] || perms_log_audit "FIXED directory: $1 ($out)"
+            return 10 ;;
+        2) perms_not_applied 1 "$1" "$2 $3" "refused: $out" \
+               "ls -ld $1   (a real directory is required; correct it, then: nftban permissions enforce)" ;;
+        *) if ! runuser -u nftban -- true >/dev/null 2>&1; then
+               perms_not_applied 1 "$1" "$2 $3" "$out" "nftban permissions enforce   (as root, from a shell)"
+           else
+               perms_not_applied 1 "$1" "$2 $3" "$out" ""
+           fi ;;
+    esac
+    return 1
+}
 
-    if [[ ! -d "$path" ]]; then
-        perms_say "Creating directory: $path ($owner:$group $mode)"
-        perms_run install -d -o "$owner" -g "$group" -m "$mode" "$path"
-    else
-        # Directory exists, fix ownership and permissions
-        perms_run chown "$owner:$group" "$path"
-        perms_run chmod "$mode" "$path"
-    fi
+# perms_link_in PATH: prints the first link at PATH or between it and its nftban* directory
+perms_link_in() {
+    local p="$1"
+    while [[ "$p" == */nftban* ]]; do
+        if [[ -L "$p" && ( "$p" == "$1" || "${p%/*}" == */nftban* ) ]]; then echo "$p"; return 0; fi
+        p="${p%/*}"
+    done
+    return 1
 }
 
 # =============================================================================
@@ -499,13 +562,8 @@ perms_enforce_log_files() {
             # Only chown to suricata if user exists, otherwise use root
             local _so=root
             if id suricata &>/dev/null; then _so=suricata; fi
-            perms_sweep root find "$PERMS_LOG/suricata" -maxdepth 0 -type d \( ! -user "$_so" -o ! -group nftban \) -- -execdir chown -h "$_so:nftban" {} +
+            perms_fix_dir "$PERMS_LOG/suricata" "$_so:nftban" 2770 || true   # reported and counted there
             perms_sweep root find "$PERMS_LOG/suricata" -type f \( ! -user "$_so" -o ! -group nftban \) -- -links 1 -execdir chown -h "$_so:nftban" {} +
-            # Directory mode: suricata itself would lose the setgid bit (it is not in group nftban), so
-            # root changes the directory it has entered, only when that is this path and not a link.
-            if [[ -n "$(find "$PERMS_LOG/suricata" -maxdepth 0 -type d ! -perm 2770 -print 2>/dev/null)" ]]; then
-                perms_run bash -c 'cd -P -- "$1/suricata" && [[ "$(pwd -P)" == "$(cd -P -- "$1" && pwd -P)/suricata" ]] && chmod 2770 .' _ "$PERMS_LOG"
-            fi
             # Files: 640, set by their owner. Without the suricata account they are root's in a
             # directory the nftban group can write: reported, not changed by name.
             if [[ "$_so" == suricata ]]; then
@@ -599,59 +657,14 @@ perms_enforce_from_fhs_spec() {
             _eff_owner="root"
         fi
 
-        # Check if directory exists
-        if [[ ! -d "$path" ]]; then
-            perms_say "Creating missing directory: $path"
-            if ! perms_run install -d -o "$_eff_owner" -g "$exp_group" -m "$exp_mode" "$path"; then
-                perms_err "Failed to create: $path"
-                # v1.19.20 FIX
-                ((errors++)) || true
-            else
-                # v1.19.20 FIX
-                ((fixed++)) || true
-            fi
-            continue
-        fi
-
-        # Get actual values
-        local act_mode act_owner act_group
-        act_mode=$(stat -c "%a" "$path" 2>/dev/null || echo "000")
-        act_owner=$(stat -c "%U" "$path" 2>/dev/null || echo "nobody")
-        act_group=$(stat -c "%G" "$path" 2>/dev/null || echo "nogroup")
-
-        # Normalize expected mode (strip leading 0)
-        local exp_mode_norm="${exp_mode#0}"
-
-        # Check and fix ownership
-        # v1.27.0: If expected owner doesn't exist as system user, fall back to root
-        # (e.g., suricata user only exists when suricata is installed)
-        # v1.160: _eff_owner is now resolved once at the top of the loop body and
-        # reused here (and in the create branch above) so an absent optional-module
-        # owner never causes an enforcement error.
-        if [[ "$act_owner" != "$_eff_owner" || "$act_group" != "$exp_group" ]]; then
-            perms_say "Fixing ownership: $path ($act_owner:$act_group → $_eff_owner:$exp_group)"
-            if ! perms_run chown "$_eff_owner:$exp_group" "$path"; then
-                perms_err "Failed to fix ownership: $path"
-                # v1.19.20 FIX
-                ((errors++)) || true
-            else
-                # v1.19.20 FIX
-                ((fixed++)) || true
-            fi
-        fi
-
-        # Check and fix permissions
-        if [[ "$act_mode" != "$exp_mode_norm" ]]; then
-            perms_say "Fixing permissions: $path ($act_mode → $exp_mode_norm)"
-            if ! perms_run chmod "$exp_mode" "$path"; then
-                perms_err "Failed to fix permissions: $path"
-                # v1.19.20 FIX
-                ((errors++)) || true
-            else
-                # v1.19.20 FIX
-                ((fixed++)) || true
-            fi
-        fi
+        # v1.241 FS-NOFOLLOW: created or corrected through the entered directory, never by name
+        local _drc=0
+        perms_fix_dir "$path" "$_eff_owner:$exp_group" "$exp_mode" || _drc=$?
+        case $_drc in
+            0) ;;
+            10) ((fixed++)) || true ;;
+            *) ((errors++)) || true ;;
+        esac
     done
 
     perms_say ""
@@ -680,8 +693,10 @@ nftban_permissions_enforce_all() {
     local errors=0
 
     # Step 1: Directory permissions from FHS spec
+    # v1.241: every directory that was not applied counts (the counter the sweeps below use)
+    local _d0=${_PERMS_RUN_FAILS:-0}
     if ! perms_enforce_from_fhs_spec ${no_usr:+"$no_usr"}; then
-        errors=$((errors + 1))
+        if (( ${_PERMS_RUN_FAILS:-0} > _d0 )); then errors=$(( _PERMS_RUN_FAILS - _d0 )); else errors=1; fi
     fi
 
     # Step 2: File permissions from FHS spec (UNIFIED - replaces 5 legacy functions)
@@ -753,6 +768,14 @@ nftban_permissions_check() {
 
         # Parse spec: mode|owner|group|description
         IFS='|' read -r exp_mode exp_owner exp_group _description <<< "$spec"
+
+        # v1.241: a link is not the directory of the spec, whatever it points to (enforce refuses it)
+        local _lnk
+        if _lnk="$(perms_link_in "$path")"; then
+            perms_warn "$path: $_lnk is a link, a real directory is required"
+            ((issues++)) || true
+            continue
+        fi
 
         # Skip if directory doesn't exist
         [[ ! -d "$path" ]] && continue

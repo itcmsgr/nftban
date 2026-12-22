@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-22"
-# meta:description="v1.241 FS-NOFOLLOW-001. The REAL nftban_permissions.sh sweeps of /var/lib/nftban, /var/cache/nftban and the Suricata log directory, sourced in a sandbox with recording chown, chmod and runuser on PATH. C: chown runs with -h on ./name inside the directory, never on a full path. M: chmod runs only as the owning account (through runuser). R: when the account switch is refused, nothing is changed as root, the row is reported as not applied with the command for a root shell and counted. Q: without drift a refused switch reports nothing and returns 0. H: a hard-linked file is reported, not re-owned. A: the auditor report mode is checked, not changed, and the installer repair is named. L: the audit log line is not written through a link. Sandbox only; no firewall change."
+# meta:description="v1.241 FS-NOFOLLOW-001. The REAL nftban_permissions.sh sweeps of /var/lib/nftban, /var/cache/nftban and the Suricata log directory, sourced in a sandbox with recording chown, chmod and runuser on PATH. C: chown runs with -h on ./name inside the directory, never on a full path. M: chmod runs only as the owning account (through runuser). R: when the account switch is refused, nothing is changed as root, the row is reported as not applied with the command for a root shell and counted. Q: without drift a refused switch reports nothing and returns 0. H: a hard-linked file is reported, not re-owned. D: spec directories: a link as last component, a link as parent, a dangling link and a name swapped during the walk are refused, named and counted, nothing changes behind them; real directories are created and corrected, only on the directory that was entered. A: the auditor report mode is checked, not changed, and the installer repair is named. L: the audit log line is not written through a link. Sandbox only; no firewall change."
 # meta:input="cli/lib/nftban/core/nftban_permissions.sh (repo, read-only); temp dirs"
 # meta:output="Pass/fail assertions on stdout; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,mktemp,find,grep,sed,stat,dd"
@@ -117,6 +117,47 @@ echo "=== A. auditor reports: mode checked, not changed ==="
 reset; /bin/chmod 0640 "$V/banned/list.txt"; echo r > "$V/reports/auditors/r.txt"; /bin/chmod 0600 "$V/reports/auditors/r.txt"; run "$ME:$GR" perms_enforce_var_files
 [[ "$(stat -c %a "$V/reports/auditors/r.txt")" == 600 ]] && ! grep -q '^chmod' "$W/calls" && ok "A1 not changed by name" || no "A1 changed" "$(grep chmod "$W/calls" | head -n 1)"
 grep -q "not applied: 1 entry(ies) need 0660, first: $V/reports/auditors/r.txt. Run: /usr/lib/nftban/bin/nftban-installer --repair" "$W/out" && grep -q 'FAILS=1 ' "$W/out" && ok "A2 reported with the installer repair, counted" || no "A2" "$(tail -n 2 "$W/out")"
+
+echo "=== D. directories of the spec ==="
+# dirs <path mode>...: perms_enforce_from_fhs_spec with these rows only, owner = this account
+dirs() {
+    PATH="$W/bin:$PATH" PERMS_DRYRUN="${DRY:-0}" NFTBAN_LIB_DIR="$LIBDIR" NFTBAN_VAR_DIR="$V" NFTBAN_DATA_DIR="$V" NFTBAN_LOG_DIR="$L" OG="$ME|$GR" bash -c '
+        source "$1" >/dev/null 2>&1 || true; shift
+        NFTBAN_FHS_DIRECTORIES=()
+        while [[ $# -gt 0 ]]; do NFTBAN_FHS_DIRECTORIES["$1"]="$2|$OG|x"; shift 2; done
+        rc=0; perms_enforce_from_fhs_spec || rc=$?
+        echo "RC=$rc"; rc=0; nftban_permissions_check >/dev/null 2>&1 || rc=$?; echo "CHECK=$rc"' _ "$LIBDIR/core/nftban_permissions.sh" "$@" > "$W/out" 2>&1
+}
+R="$W/tree/var/log/nftban"; DEST="$W/rootonly"
+tree() { rm -rf "$W/tree" "$DEST"; mkdir -p "$R" "$DEST/daily"; /bin/chmod 0700 "$DEST" "$DEST/daily"; : > "$W/calls"; }
+same() { [[ "$(stat -c %a "$DEST")" == 700 && "$(stat -c %a "$DEST/daily")" == 700 && "$(ls "$DEST")" == daily ]]; }
+tree; ln -s "$DEST" "$R/reports"; dirs "$R/reports" 0770
+same && ok "D1 link as last component: destination unchanged" || no "D1 destination changed" "$(stat -c %a "$DEST")"
+grep -q "not applied: .*first: $R/reports (refused: $R/reports is a link)" "$W/out" && grep -q '^RC=1' "$W/out" && ok "D1b named, not OK" || no "D1b not reported" "$(tail -n 3 "$W/out")"
+grep -q '^CHECK=1' "$W/out" && ok "D1c permissions check reports the link" || no "D1c check says OK"
+tree; ln -s "$DEST" "$R/reports"; dirs "$R/reports/daily" 0750 "$R/reports/weekly" 0750
+same && ok "D2 link as parent: nothing changed or created behind it" || no "D2 changed behind the link" "daily=$(stat -c %a "$DEST/daily") $(ls "$DEST")"
+[[ "$(grep -c "not applied: .*$R/reports is a link" "$W/out")" == 2 ]] && ok "D2b both rows named" || no "D2b" "$(tail -n 3 "$W/out")"
+tree; ln -s "$W/absent" "$R/reports"; dirs "$R/reports" 0750
+[[ ! -e "$W/absent" && -L "$R/reports" ]] && grep -q "is a link" "$W/out" && ok "D3 dangling link: nothing created, refused" || no "D3 dangling link" "$(ls -d "$W/absent" 2>&1) $(tail -n 2 "$W/out")"
+tree; mkdir -m 0700 "$R/reports"; dirs "$R/reports" 0750 "$R/a b/new" 2750
+[[ "$(stat -c %a "$R/reports")" == 750 && "$(stat -c %a "$R/a b/new")" == 2750 ]] && grep -q '^RC=0' "$W/out" && ok "D4 real directories corrected and created (parent of this account)" || no "D4" "$(stat -c '%a %n' "$R"/* "$R/a b/new" 2>&1) $(tail -n 3 "$W/out")"
+grep -qE '^(chmod|chown) .*/' <(sed 's/ cwd=.*//' "$W/calls" | grep -v permissions_audit) && no "D5 a path name reached chown/chmod" "$(grep -E '^ch' "$W/calls" | head -n 1)" || ok "D5 chown and chmod act on . only"
+tree; mkdir -m 2750 "$R/reports"; /bin/chmod 2750 "$R/reports"; dirs "$R/reports" 0750
+[[ "$(stat -c %a "$R/reports")" == 750 ]] && ok "D6 a setgid bit the spec does not have is removed" || no "D6 setgid kept" "$(stat -c %a "$R/reports")"
+: > "$W/calls"; dirs "$R/reports" 0750; [[ ! -s "$W/calls" ]] && grep -q '^RC=0' "$W/out" && ok "D7 nothing to do: no chown, no chmod" || no "D7" "$(head -n 2 "$W/calls")"
+tree; echo f > "$R/reports"; dirs "$R/reports" 0750; grep -q "is not a directory" "$W/out" && [[ -f "$R/reports" ]] && ok "D8 a file at the name is refused" || no "D8" "$(tail -n 2 "$W/out")"
+tree; DRY=1 dirs "$R/reports" 0750; [[ ! -e "$R/reports" ]] && grep -q "DRYRUN: create" "$W/out" && ok "D9 dry run creates nothing" || no "D9" "$(tail -n 2 "$W/out")"
+# D10 the name is swapped for a link between lstat and chdir (a stat on PATH does it at that moment)
+tree; mkdir -m 0700 "$R/reports"
+cat > "$W/bin/stat" <<EOF
+#!/bin/bash
+o="\$($(command -v stat) "\$@")"; rc=\$?
+[[ "\${@: -1}" == ./reports && ! -L "$R/reports" ]] && { mv "$R/reports" "$R/old"; ln -s "$DEST" "$R/reports"; }
+printf '%s\n' "\$o"; exit \$rc
+EOF
+/bin/chmod 755 "$W/bin/stat"; dirs "$R/reports" 0770; rm -f "$W/bin/stat"
+same && [[ -L "$R/reports" ]] && grep -q "changed while it was opened" "$W/out" && ok "D10 swapped during the walk: refused, destination unchanged" || no "D10 swap" "$(stat -c %a "$DEST") $(tail -n 3 "$W/out")"
 
 echo "=== L. audit log ==="
 reset; echo keep > "$W/victim"; ln -s "$W/victim" "$L/permissions_audit.log"; run "$ME:$GR" perms_enforce_var_files

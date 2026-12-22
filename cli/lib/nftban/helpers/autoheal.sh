@@ -726,7 +726,7 @@ _ah_perm_na=$(grep -c 'not applied: ' <<< "$_ah_perm_out" || true)
 if [ "$_ah_perm_rc" -ne 0 ] && [ "$_ah_perm_na" -gt 0 ] \
     && grep -q "completed with $_ah_perm_na error(s)" <<< "$_ah_perm_out"; then
     _ah_perm_refused=1
-    log_warn "Permissions NOT fully applied: $_ah_perm_na row(s) this unit may not change"
+    log_warn "Permissions NOT fully applied: $_ah_perm_na row(s) not applied"
     while IFS= read -r _ah_perm_line; do
         case "$_ah_perm_line" in *"not applied: "*) log_warn "  $_ah_perm_line" ;; esac
     done < <(printf '%s\n' "$_ah_perm_out")
