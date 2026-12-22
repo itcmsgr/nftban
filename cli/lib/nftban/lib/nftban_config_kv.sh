@@ -128,12 +128,31 @@ nftban_config_kv_read() {
     done
     [[ -n "$file" && -f "$file" && ! -L "$file" ]] || return "$NFTBAN_KV_NO_TARGET"
 
+    # One open; every byte is read through that descriptor and bounded there: at most 64
+    # lines of at most 4096 characters each, refused before more is held in memory.
+    local _kv_fd
+    { exec {_kv_fd}< "$file"; } 2>/dev/null || return "$NFTBAN_KV_IO_ERROR"   # braces: the 2> is not made permanent
+    local _kv_rc
+    _nftban_config_kv_parse "$file" "$_kv_fd"
+    _kv_rc=$?
+    exec {_kv_fd}<&-
+    return "$_kv_rc"
+}
+
+# Parser body of nftban_config_kv_read (reads the caller's descriptor $2; the caller's
+# _kv_allowed and key variables are in scope).
+_nftban_config_kv_parse() {
+    local file="$1" fd="$2"
     local line n=0 _kv_k _kv_v
     local -a _kv_keys=() _kv_vals=()
-    while IFS= read -r line || [[ -n "$line" ]]; do
+    while IFS= read -r -n 4097 -u "$fd" line || [[ -n "$line" ]]; do
         n=$((n + 1))
         if [[ "$n" -gt 64 ]]; then
             printf 'nftban: config-kv: refusing %s: more than 64 lines\n' "$file" >&2
+            return "$NFTBAN_KV_CANDIDATE_INVALID"
+        fi
+        if [[ "${#line}" -gt 4096 ]]; then
+            printf 'nftban: config-kv: refusing %s: line %d is longer than 4096 characters\n' "$file" "$n" >&2
             return "$NFTBAN_KV_CANDIDATE_INVALID"
         fi
         [[ -z "${line//[[:space:]]/}" || "$line" =~ ^[[:space:]]*# ]] && continue
@@ -151,7 +170,7 @@ nftban_config_kv_read() {
         fi
         _kv_keys+=("$_kv_k")
         _kv_vals+=("$_kv_v")
-    done < "$file" || return "$NFTBAN_KV_IO_ERROR"
+    done
 
     # Publish only after the whole file parsed: a refused file sets nothing.
     local i
