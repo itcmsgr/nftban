@@ -278,6 +278,18 @@ func main() {
 	// production → default behavior byte-identical). Consumed by phaseValidate.
 	globalPhaseData.inject = cfg.inject
 
+	// v1.241: a source install is checked before anything is written (install_state and
+	// update-history.json included), so a refusal leaves a working install working.
+	if cfg.source && !cfg.dryRun && !cfg.repair && (cfg.mode == "install" || cfg.mode == "upgrade") {
+		if err := sourcePreflight(exec, cfg.sourceDir, log); err != nil {
+			log.Error("source install refused, no NFTBan file or service was changed: %v", err)
+			if relErr := installerLock.Release(); relErr != nil {
+				log.Warn("installer-lock release: %v", relErr)
+			}
+			os.Exit(state.ExitRefused)
+		}
+	}
+
 	exitCode := run(ctx, exec, sf, cfg, log)
 
 	// Write JSON update history (compatible with nftban update history --json).
