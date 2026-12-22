@@ -3248,7 +3248,7 @@ _fw_nft_stdin() {
 _fw_atomic_load() {
     local schema="$1" quiet="${2:-true}"
     local core="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core"
-    local work out err nonce crc=0 rc=0 marker readable
+    local work out err nonce crc=0 rc=0 marker readable t0 wl_exact
 
     # The rendered ruleset is written, then loaded by root, from a PRIVATE directory (root, 0700) inside the
     # root-owned data dir (fhs-spec: /var/lib/nftban 0750 root:nftban). Never under /run/nftban: that directory
@@ -3288,6 +3288,7 @@ _fw_atomic_load() {
         return 3
     fi
 
+    t0="$(date +%s)"   # before the render: the lifetimes in it count from here
     if [[ -x "$core" ]]; then
         # One render: schema + marker + carried module objects (+ jumps at their anchors) +
         # set contents, read from the kernel under the boundary.
@@ -3306,7 +3307,6 @@ _fw_atomic_load() {
 
     # v1.241 row 1281: fed on stdin by _fw_nft_stdin (read completely first; nothing fed on a failed read).
     _fw_nft_stdin "$out" nft -f - 2>&1 || rc=$? # nftban:held
-    rm -rf -- "$work"
 
     # v1.236.1: the generation is read by the shared reader (lib/nft_probe.sh): JSON, and the
     # text listing where this nftables omits table comments from JSON (1.0.2 / 1.0.6). Only an
@@ -3319,6 +3319,15 @@ _fw_atomic_load() {
     if declare -F nftban_nft_generation_read >/dev/null 2>&1 && nftban_nft_generation_read ip nftban; then
         readable=1; marker="$NFTBAN_NFT_GEN_VALUE"
     fi
+    # v1.241: nft joined neighbouring whitelist entries into one range with one lifetime. The
+    # whitelist part of the same content is written once more, exactly, still inside the boundary,
+    # so a stored entry does not depend on the sync that follows. A failure keeps the loaded
+    # content and does not change the outcome: the sync is the second chance.
+    if [[ "$marker" == "nftban-gen=$nonce" ]]; then
+        wl_exact="$(_fw_nft_stdin "$out" "$core" ruleset whitelist-exact --rendered-at "$t0" 2>&1)" \
+            || echo "WARNING: whitelist not written exactly after the load (${wl_exact##*$'\n'}); the loaded entries stay, the next 'nftban sync' corrects them" >&2
+    fi
+    rm -rf -- "$work"
     # Boundary ends here: queued daemon writes now apply onto the new ruleset.
     nftban_writers_release
     if [[ "$marker" == "nftban-gen=$nonce" ]]; then

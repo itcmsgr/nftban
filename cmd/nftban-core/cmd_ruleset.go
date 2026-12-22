@@ -63,6 +63,9 @@ func rulesetExitCode(err error) int {
 
 func cmdRuleset(cfg *nftbanconf.Config) error {
 	args := os.Args[2:]
+	if len(args) > 0 && args[0] == "whitelist-exact" {
+		return cmdRulesetWhitelistExact(args[1:])
+	}
 	if len(args) == 0 || args[0] != "content" {
 		return fmt.Errorf("usage: nftban-core ruleset content [--max-elements N] [--commit-margin SECONDS]")
 	}
@@ -189,6 +192,29 @@ func cmdRuleset(cfg *nftbanconf.Config) error {
 	}
 	fmt.Fprintf(os.Stderr, "RULESET_CONTENT elements=%d carried=%d expired=%d exempt=%d omitted=%d sets=[%s]\n",
 		res.Elements, res.Carried, res.Expired, res.Exempt, len(res.Omitted), strings.Join(parts, " "))
+	return nil
+}
+
+// cmdRulesetWhitelistExact (v1.241) reads the content that was just loaded with nft on stdin and
+// writes its whitelist part exactly. --rendered-at is the time just before that content was
+// rendered (Unix seconds); the lifetimes in it count from there. The caller holds the write
+// boundary (nft_writers.lock), as for the nft load itself.
+func cmdRulesetWhitelistExact(args []string) error {
+	if len(args) != 2 || args[0] != "--rendered-at" {
+		return fmt.Errorf("usage: nftban-core ruleset whitelist-exact --rendered-at UNIX_SECONDS < loaded content")
+	}
+	at, err := strconv.ParseInt(args[1], 10, 64)
+	if err != nil || at <= 0 {
+		return fmt.Errorf("--rendered-at requires Unix seconds")
+	}
+	if err := checkPrivilege(); err != nil {
+		return err
+	}
+	summary, err := ruleset.WriteWhitelistExact(os.Stdin, time.Unix(at, 0))
+	if err != nil {
+		return err
+	}
+	fmt.Printf("WHITELIST_EXACT %s\n", summary)
 	return nil
 }
 
