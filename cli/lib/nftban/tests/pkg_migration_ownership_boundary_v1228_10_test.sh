@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-08-09"
-# meta:description="Behavioural proof for OPEN_PACKAGE_MIGRATION_RECURSIVE_OWNERSHIP_BOUNDARY. Extracts the REAL _nftban_migrate_reports_to_log() from packaging/deb/postinst and runs it against a sandbox with recording chown/chmod shims, so the assertion is WHICH PATHS the privileged maintainer script claims ownership of. Proves INV-PKG-OWN-01..06: only artifacts the migration created or moved are chowned; a foreign file already in the destination keeps its ownership; a symlink is never a chown target; a host without the legacy source performs no ownership mutation; repeated execution is idempotent. Also asserts DEB/RPM parity by comparing the emitted RPM scriptlet body in packaging/build_nftban.sh. Unprivileged and hermetic — real ownership change needs package-native lab validation."
+# meta:description="Behavioural proof for OPEN_PACKAGE_MIGRATION_RECURSIVE_OWNERSHIP_BOUNDARY. Extracts the REAL _nftban_migrate_reports_to_log() from packaging/deb/postinst and runs it against a sandbox with a recording chown and a runuser stand-in, so the assertion is WHICH PATHS the privileged maintainer script claims ownership of. Proves INV-PKG-OWN-01..06: only artifacts the migration created or moved are chowned; a foreign file already in the destination keeps its ownership; a symlink is never a chown target; a host without the legacy source performs no ownership mutation; repeated execution is idempotent. Also asserts DEB/RPM parity by comparing the emitted RPM scriptlet body in packaging/build_nftban.sh. Unprivileged and hermetic — real ownership change needs package-native lab validation."
 # meta:input="None (sandbox fixtures)"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,awk,grep,mktemp"
@@ -64,43 +64,33 @@ fi
 # never touches real system directories.
 run_migration() { # $1 = sandbox root
     local sb="$1"
+    # PATH shims: find -execdir and runuser start the BINARY, so a shell function would never run.
+    # chown is recorded with the full path (-execdir passes ./name); real chown needs root.
+    # runuser runs the command as the test user, or fails like a refused switch.
+    mkdir -p "$sb/bin"
+    cat > "$sb/bin/chown" <<'SHIM'
+#!/bin/bash
+for a in "$@"; do case "$a" in -*|*:*) echo "$a" ;; ./*) echo "$PWD/${a#./}" ;; *) echo "$a" ;; esac; done >> "$CHOWN_LOG"
+SHIM
+    cat > "$sb/bin/runuser" <<'SHIM'
+#!/bin/bash
+[ "$1 $2 $3" = "-u nftban --" ] || exit 99
+[ -z "${SWITCH_FAILS:-}" ] || exit 125
+shift 3; exec "$@"
+SHIM
+    printf '#!/bin/bash\nexit 0\n' > "$sb/bin/restorecon"
+    chmod +x "$sb/bin/"*
     sed -e "s#/var/lib/nftban#$sb/var/lib/nftban#g" \
-        -e "s#/var/log/nftban#$sb/var/log/nftban#g" "$FN" > "$sb/fn.sh"
+        -e "s#/var/log/nftban#$sb/var/log/nftban#g" \
+        -e "s#PATH=/usr/sbin:#PATH=$sb/bin:/usr/sbin:#" "$FN" > "$sb/fn.sh"
     (
         cd "$sb" || exit 1
-        export CHOWN_LOG="$sb/chown.log" CHMOD_LOG="$sb/chmod.log"
-        : > "$CHOWN_LOG"; : > "$CHMOD_LOG"
-        # Recording shims: real chown needs root, and the property under test is
-        # WHICH PATHS ownership is claimed on — not the kernel's uid bookkeeping.
-        #
-        # A recursive invocation must be EXPANDED here. `chown -R DIR` names only DIR
-        # on its command line while the real binary walks every descendant, so a shim
-        # that logged the literal arguments would let the pre-fix implementation pass
-        # the foreign-file and symlink assertions vacuously. Expansion is what makes
-        # this test discriminate. Symlinks are recorded as targets but NOT followed,
-        # matching chown's documented default (-P), so the test never claims that a
-        # referent outside the tree was mutated.
-        chown() {
-            printf '%s\n' "$*" >> "$CHOWN_LOG"
-            local a recursive=0 t
-            for a in "$@"; do
-                case "$a" in -R|--recursive|-*R*) recursive=1 ;; esac
-            done
-            if [ "$recursive" -eq 1 ]; then
-                for t in "$@"; do
-                    [ -e "$t" ] || continue
-                    case "$t" in -*|*:*) continue ;; esac
-                    command find "$t" -print 2>/dev/null >> "$CHOWN_LOG"
-                done
-            fi
-            return 0
-        }
-        chmod() { printf '%s\n' "$*" >> "$CHMOD_LOG"; command chmod "$@" 2>/dev/null; return 0; }
-        restorecon() { return 0; }
+        export CHOWN_LOG="$sb/chown.log" PATH="$sb/bin:$PATH"
+        : > "$CHOWN_LOG"
         # shellcheck source=/dev/null
         . "$sb/fn.sh"
         _nftban_migrate_reports_to_log
-    ) >/dev/null 2>&1
+    ) > "$sb/out.log" 2>&1
 }
 
 mk_sandbox() { # -> echoes sandbox root; legacy report present by default
@@ -115,8 +105,8 @@ chowned() { grep -qF -- "$2" "$1/chown.log"; }
 # ---------------------------------------------------------------------------
 echo "=== A. the migrated artifact IS claimed ==="
 SB="$(mk_sandbox)"; run_migration "$SB"
-if chowned "$SB" "$SB/var/log/nftban/reports/report.json"; then
-    ok "migrated file is chowned at its exact destination path"
+if chowned "$SB" "$SB/var/lib/nftban/reports/report.json"; then
+    ok "migrated file is chowned at its exact source path, before the move"
 else
     bad "migrated file was never chowned — migration output would keep the wrong owner"
 fi
@@ -202,16 +192,36 @@ done
 # ---------------------------------------------------------------------------
 echo "=== G. DEB/RPM parity — the emitted RPM scriptlet carries the same model ==="
 if [[ -f "$BUILDER" ]]; then
-    for tok in '_own_file()' '_own_dir()' '_own_dir "\$_new"' '_own_file "\$_n/\$_b"'; do
-        if grep -qF -- "$tok" "$BUILDER"; then
-            ok "RPM generator emits: $tok"
-        else
-            bad "RPM generator missing: $tok — package families would diverge"
-        fi
-    done
+    # Same text once the spec heredoc's escapes are removed.
+    twin() { sed -n '/# v1.241: both report directories belong/,/the rest stay in/p' "$1" | sed "$2"; }
+    d="$(twin "$POSTINST" '')"; r="$(twin "$BUILDER" 's/\\\([\\$`]\)/\1/g')"
+    if [[ -n "$d" && "$d" == "$r" ]]; then
+        ok "RPM and DEB move the reports with the same commands"
+    else
+        bad "RPM and DEB report migration differ"
+    fi
 else
     bad "packaging/build_nftban.sh not found — cannot assert parity"
 fi
+
+# ---------------------------------------------------------------------------
+echo "=== H. links in the report directories and in the destination ==="
+SB="$(mk_sandbox)"; mkdir "$SB/other"; printf 'x\n' > "$SB/other/file"
+ln -s "$SB/other/file" "$SB/var/lib/nftban/reports/linked.json"
+ln -s "$SB/other" "$SB/var/log/nftban/reports/report.json"
+printf 'audit\n' > "$SB/var/lib/nftban/permissions_audit.log"
+ln -s "$SB/other" "$SB/var/log/nftban/permissions_audit.log"
+run_migration "$SB"
+chowned "$SB" "$SB/other" && bad "a path behind a link was claimed" || ok "nothing behind a link is claimed"
+chowned "$SB" "$SB/var/lib/nftban/reports/linked.json" && bad "a link was claimed" || ok "a link in the source is not claimed"
+[[ "$(ls "$SB/other")" == file ]] && ok "no file was moved through a link" || bad "moved through a link: $(ls "$SB/other" | tr '\n' ' ')"
+[[ -f "$SB/var/log/nftban/permissions_audit.log" && ! -L "$SB/var/log/nftban/permissions_audit.log" ]] \
+    && ok "the audit log replaces a link at its destination" || bad "audit log destination is still a link"
+
+echo "=== I. the account switch is refused: nothing moves, and it is reported ==="
+SB="$(mk_sandbox)"; SWITCH_FAILS=1 run_migration "$SB"
+[[ -f "$SB/var/lib/nftban/reports/report.json" ]] && ok "the report stays at its source" || bad "report lost or moved"
+grep -q 'WARNING: not all reports were moved' "$SB/out.log" && ok "the failure is reported" || bad "silent failure: $(cat "$SB/out.log")"
 
 echo
 echo "=== pkg_migration_ownership_boundary_v1228_10: PASS=$PASS FAIL=$FAIL ==="

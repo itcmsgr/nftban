@@ -25,7 +25,6 @@ package testutil
 
 import (
 	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -81,19 +80,6 @@ func AssertFalse(t *testing.T, condition bool, msg string) {
 func TempDir(t *testing.T) string {
 	t.Helper()
 	return t.TempDir()
-}
-
-// WriteTestFile creates a file in the given directory with the specified content.
-func WriteTestFile(t *testing.T, dir, name, content string) string {
-	t.Helper()
-	path := filepath.Join(dir, name)
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		t.Fatalf("failed to create directory for %s: %v", path, err)
-	}
-	if err := os.WriteFile(path, []byte(content), 0o640); err != nil {
-		t.Fatalf("failed to write test file %s: %v", path, err)
-	}
-	return path
 }
 
 // ReadTestFile reads the content of a file as a string, failing the test on error.

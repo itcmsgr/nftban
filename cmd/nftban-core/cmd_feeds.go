@@ -39,6 +39,7 @@ import (
 
 	"github.com/itcmsgr/nftban/internal/feeds"
 	"github.com/itcmsgr/nftban/internal/nftbanconf"
+	"github.com/itcmsgr/nftban/internal/safety"
 	"github.com/itcmsgr/nftban/pkg/ipc"
 	"github.com/itcmsgr/nftban/pkg/version"
 )
@@ -574,7 +575,7 @@ func cmdFeedsLoad(feedsDir string, cfg *nftbanconf.Config) error {
 		fmt.Println("   ❌ nft list ruleset          (VERY slow - 60-90 seconds!)")
 		fmt.Println()
 		fmt.Println("   To check specific IPs:")
-		fmt.Println("   nft get element ip nftban blacklist_ipv4 { 1.2.3.4 }")
+		fmt.Println("   nft get element ip nftban blacklist_ipv4 { 192.0.2.10 }")
 		fmt.Println()
 		fmt.Println("   Documentation: docs/FEEDS_PERFORMANCE.md")
 		fmt.Println(strings.Repeat("=", 70))
@@ -662,7 +663,7 @@ func cmdFeedsEnable(configPath, feedName string, enable bool) error {
 	}
 
 	// Write to nftban.conf.local (central override — survives package upgrades)
-	if err := os.WriteFile(localConf, []byte(localContent), 0640); err != nil {
+	if err := writeFileKeepOwner(localConf, []byte(localContent), 0640); err != nil {
 		return fmt.Errorf("failed to write %s: %w", localConf, err)
 	}
 
@@ -745,7 +746,7 @@ func cmdFeedsSync(feedsDir, configPath string, cfg *nftbanconf.Config) error {
 	}
 
 	// Save new mod time
-	err = os.WriteFile(stateFile, []byte(fmt.Sprintf("%d", latestModTime)), 0644)
+	err = writeFileKeepOwner(stateFile, []byte(fmt.Sprintf("%d", latestModTime)), 0644)
 	if err != nil {
 		// Non-fatal, just warn
 		fmt.Printf("⚠️  Warning: failed to update state file: %v\n", err)
@@ -826,7 +827,7 @@ func cmdFeedsUpdate(feedsDir, configPath, feedName string, cfg *nftbanconf.Confi
 
 	// Step 2: Ensure feeds directory exists
 	fmt.Println("Step 2: Preparing feeds directory...")
-	if err := os.MkdirAll(feedsDir, 0755); err != nil {
+	if err := safety.SafeMkdirAll(feedsDir, 0755); err != nil {
 		return fmt.Errorf("failed to create feeds directory: %w", err)
 	}
 	fmt.Printf("  ✅ Directory ready: %s\n", feedsDir)

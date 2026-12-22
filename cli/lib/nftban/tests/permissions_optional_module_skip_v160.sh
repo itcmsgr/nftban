@@ -97,14 +97,24 @@ SHIM
 
 cat > "$SB/bin/chown" <<SHIM
 #!/usr/bin/env bash
-echo "chown \$*" >> "$SB/calls.log"
+echo "chown \$* cwd=\$PWD" >> "$SB/calls.log"
+# v1.241: enforcement acts on "." and checks the result, so the requested owner is remembered for the
+# stat mock below.
+[ "\${*: -1}" = . ] && echo "\${*: -2:1}" > "$SB/owner.\$(/usr/bin/stat -c %i .)"
 # Never actually chown to a possibly-nonexistent user on the test host.
 exit 0
 SHIM
 
+cat > "$SB/bin/stat" <<SHIM
+#!/usr/bin/env bash
+f="$SB/owner.\$(/usr/bin/stat -c %i . 2>/dev/null)"
+if [ "\$*" = "-c %U:%G %a ." ] && [ -f "\$f" ]; then echo "\$(cat "\$f") \$(/usr/bin/stat -c %a .)"; exit 0; fi
+exec /usr/bin/stat "\$@"
+SHIM
+
 cat > "$SB/bin/chmod" <<SHIM
 #!/usr/bin/env bash
-echo "chmod \$*" >> "$SB/calls.log"
+echo "chmod \$* cwd=\$PWD" >> "$SB/calls.log"
 /usr/bin/chmod "\$@" 2>/dev/null || true
 exit 0
 SHIM
@@ -149,15 +159,15 @@ rc=0
 MOCK_SURICATA_USER=0 perms_enforce_from_fhs_spec >/dev/null 2>&1 || rc=$?
 [ "$rc" -eq 0 ] && ok "rc=0 with absent suricata user + absent dir" || no "expected rc=0, got $rc"
 # The suricata dir create must have requested owner=root (fallback), not owner=suricata.
-if grep -q "install owner=root .*$SB/log/suricata" "$SB/calls.log"; then
+if [ -d "$SB/log/suricata" ] && grep -qF "chown -h -- root:nftban . cwd=$SB/log/suricata" "$SB/calls.log"; then
     ok "absent suricata owner -> create requested as root (v1.160 fallback)"
 else
     no "expected root-fallback create for suricata dir" "calls=[$(cat "$SB/calls.log")]"
 fi
-if grep -q "install owner=suricata" "$SB/calls.log"; then
+if grep -q "suricata:" "$SB/calls.log"; then
     no "must NOT request owner=suricata when user absent"
 else
-    ok "no install requested owner=suricata when user absent"
+    ok "owner suricata never requested when the user is absent"
 fi
 
 echo "=== (b) suricata user PRESENT + dir PRESENT => still enforces (rc=0, chown suricata attempted) ==="
@@ -168,10 +178,10 @@ rc=0
 MOCK_SURICATA_USER=1 perms_enforce_from_fhs_spec >/dev/null 2>&1 || rc=$?
 [ "$rc" -eq 0 ] && ok "rc=0 with present suricata user + present dir" || no "expected rc=0, got $rc"
 # With user present and mode mismatched, a chmod fix on the suricata dir should occur.
-if grep -q "chmod 0770 $SB/log/suricata" "$SB/calls.log"; then
-    ok "present suricata: mode fix enforced (chmod 0770)"
+if grep -qF "chmod -- 00770 . cwd=$SB/log/suricata" "$SB/calls.log" && grep -qF "chown -h -- suricata:nftban . cwd=$SB/log/suricata" "$SB/calls.log"; then
+    ok "present suricata: owner and mode fix enforced (suricata:nftban 0770)"
 else
-    ok "present suricata: enforcement ran without error (no fix needed is also valid)"
+    no "present suricata: no owner/mode fix" "calls=[$(cat "$SB/calls.log")]"
 fi
 
 echo ""

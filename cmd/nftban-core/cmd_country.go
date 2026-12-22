@@ -31,6 +31,7 @@ import (
 	"strings"
 
 	"github.com/itcmsgr/nftban/internal/nftbanconf"
+	"github.com/itcmsgr/nftban/internal/safety"
 	"github.com/itcmsgr/nftban/pkg/version"
 )
 
@@ -521,7 +522,7 @@ func writeCountryConfig(configPath string, config CountryConfig) error {
 	localConf := filepath.Join(configDir, "nftban.conf.local")
 
 	// Ensure config directory exists
-	if err := os.MkdirAll(configDir, 0750); err != nil {
+	if err := safety.SafeMkdirAll(configDir, 0750); err != nil {
 		return err
 	}
 
@@ -569,7 +570,7 @@ func writeCountryConfig(configPath string, config CountryConfig) error {
 		}
 	}
 
-	return os.WriteFile(localConf, []byte(localContent), 0640)
+	return writeFileKeepOwner(localConf, []byte(localContent), 0640)
 }
 
 func contains(slice []string, item string) bool {

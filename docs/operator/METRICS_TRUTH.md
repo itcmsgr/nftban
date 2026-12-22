@@ -39,13 +39,14 @@ jq .nftables.apply_latency_ms       /var/cache/nftban/metrics/stats.json
 These are different tools — do not confuse them:
 
 - **`nftban export`** is an alias for **`nftban stats export`**. It emits the stats in **`json`
-  (default) or `csv`**, optionally to `--output FILE`. There is no Prometheus format on this path.
+  (default) or `csv`**, in `/var/lib/nftban/exports`. As of v1.241, `--output` takes a file name for
+  that directory; a path elsewhere, a wrong extension or an existing name is rejected. There is no Prometheus format on this path.
 - **`nftban metrics`** manages the **Prometheus metrics collection integration** (Prometheus /
   node_exporter). It enables or disables that integration; it is not the exporter itself.
 
 ```bash
 nftban stats export --format json                 # or: --format csv
-nftban stats export --format json --output /tmp/stats.json
+nftban stats export --format json --output stats.json
 ```
 
 ## 3. Prometheus output

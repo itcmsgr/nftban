@@ -400,6 +400,14 @@ _nftban_protection_state_validator() {
         idle)
             echo "PROTECTED"
             ;;
+        converging)
+            # v1.241 (owner D3, contract 26_): the validator returns converging only
+            # after every DOWN / critical / error / family check passed
+            # (internal/validator/validator.go evaluateOverallStatus) and gives it
+            # exit 0 (types.go StatusConverging). It is PROTECTED with the reason
+            # "converging", never DOWN (was the `*)` fall-through: exit 2).
+            echo "PROTECTED:converging"
+            ;;
         degraded)
             # Reason display: the first finding that CAUSED the degraded verdict (error/critical),
             # else the first finding. v1.237: a non-error finding listed first used to mask the
@@ -2010,7 +2018,7 @@ _status_section_protection() {
         # Absent = none recorded; v1.229.10: absence of evidence is not evidence of absence, so
         # the row says "none recorded", never "not enforcing".
         if [[ "$_bs_bans" -eq 1 ]]; then
-            local _bs_ev="${NFTBAN_DATA_DIR:-/var/lib/nftban}/botguard/botscan_ban_evidence.jsonl"
+            local _bs_ev="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/botscan_ban_evidence.jsonl"
             if [[ -s "$_bs_ev" ]]; then
                 printf "  %-20s %s\n" "  Bans recorded....." "Yes — BotScan bans are on record"
             else

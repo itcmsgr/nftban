@@ -37,7 +37,7 @@ func TestBotscanConsumerStatus_SurfacesBrokenHandoff(t *testing.T) {
 
 	m.writeBotscanConsumerStatus()
 
-	b, err := os.ReadFile(filepath.Join(bdir, "botscan_consumer_status.json"))
+	b, err := os.ReadFile(filepath.Join(m.botscanTruthDir(), "botscan_consumer_status.json"))
 	if err != nil {
 		t.Fatalf("consumer status not written: %v", err)
 	}
@@ -63,12 +63,14 @@ func TestBotscanConsumerStatus_ReadableByHealthServiceAccount(t *testing.T) {
 	}
 	m := &Module{config: &Config{BatchSignalFile: filepath.Join(bdir, "batch_signals.jsonl")}}
 	m.writeBotscanConsumerStatus()
-	fi, err := os.Stat(filepath.Join(bdir, "botscan_consumer_status.json"))
+	fi, err := os.Stat(filepath.Join(m.botscanTruthDir(), "botscan_consumer_status.json"))
 	if err != nil {
 		t.Fatalf("consumer status not written: %v", err)
 	}
-	if got := fi.Mode().Perm(); got&0o004 == 0 || got&0o022 != 0 {
-		t.Fatalf("consumer status mode = %o, want other-readable and not group/other-writable (0644)", got)
+	// v1.241: state/ is root:nftban 2750, so the setgid directory makes the health account the
+	// group reader; group read is what it needs.
+	if got := fi.Mode().Perm(); got&0o040 == 0 || got&0o022 != 0 {
+		t.Fatalf("consumer status mode = %o, want group-readable and not group/other-writable (0640)", got)
 	}
 }
 
@@ -97,7 +99,7 @@ func TestBotscanEvidence_SurvivesConsume(t *testing.T) {
 	}
 
 	// evidence must still be there, carrying the WHY
-	ev := filepath.Join(bdir, "botscan_ban_evidence.jsonl")
+	ev := filepath.Join(m.botscanTruthDir(), "botscan_ban_evidence.jsonl")
 	b, err := os.ReadFile(ev)
 	if err != nil {
 		t.Fatalf("ban evidence gone after consume: %v", err)
@@ -115,7 +117,10 @@ func TestBotscanEvidence_Bounded(t *testing.T) {
 	bdir := filepath.Join(dir, "botguard")
 	_ = os.MkdirAll(bdir, 0o755)
 	m := &Module{config: &Config{BatchSignalFile: filepath.Join(bdir, "batch_signals.jsonl")}}
-	ev := filepath.Join(bdir, botscanBanEvidenceName)
+	ev := filepath.Join(m.botscanTruthDir(), botscanBanEvidenceName)
+	if err := os.MkdirAll(filepath.Dir(ev), 0o750); err != nil {
+		t.Fatal(err)
+	}
 	// Pre-seed the evidence log past the soft cap, then append — it must trim (bounded growth).
 	big := strings.Repeat(`{"ts":0,"ip":"1.2.3.4"}`+"\n", (botscanEvidenceMaxBytes/24)+100)
 	if err := os.WriteFile(ev, []byte(big), 0o640); err != nil {

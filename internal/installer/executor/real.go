@@ -30,6 +30,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/itcmsgr/nftban/internal/safety"
 )
 
 // defaultTimeout for commands without an explicit timeout.
@@ -87,7 +89,40 @@ func (r *RealExecutor) ReadFile(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
+// v1.241 FS-NOFOLLOW-001: the mutating primitives split by TARGET CLASS (inventory v4).
+//
+//   R  root-owned target directory (not group/world-writable): through internal/safety
+//      (descriptor walk, O_NOFOLLOW, O_EXCL temp, fsync; a planted link or an unsafe
+//      directory is refused with the path and the reason, never repaired).
+//   N  nftban-owned (or group-writable) directory: unchanged code, pending owner decision D13.
+//   T  third-party or world-writable directory: unchanged code, pending its own decision.
+//
+// N and T are listed by exact path below, so nothing new joins the unchanged code
+// silently: any other target takes the R path and is refused if it is not root-owned.
+
+// polkitRulesDir is class T: on EL9 the polkit package owns it as polkitd:root 0700, so the
+// R path would refuse the two rule files a source install places there. Trust boundary: the
+// polkitd account, which already controls every rule in this directory.
+const polkitRulesDir = "/etc/polkit-1/rules.d"
+
+// WriteFileAtomic writes path through safety.WriteFileDurable, except the exact
+// N/T targets below, which keep the unchanged temp+rename (writeFileByName).
 func (r *RealExecutor) WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
+	switch filepath.Clean(path) {
+	case "/run/nftban/install_failed": // N: fhs.InstallFailedMarker (/run/nftban nftban:nftban), D13
+		return writeFileByName("/run/nftban/install_failed", data, perm)
+	case "/usr/local/directadmin/data/admin/services.status": // T: DirectAdmin-owned directory
+		return writeFileByName("/usr/local/directadmin/data/admin/services.status", data, perm)
+	case polkitRulesDir + "/10-nftban-systemd.rules": // T
+		return writeFileByName(polkitRulesDir+"/10-nftban-systemd.rules", data, perm)
+	case polkitRulesDir + "/20-nftban-auditor.rules": // T
+		return writeFileByName(polkitRulesDir+"/20-nftban-auditor.rules", data, perm)
+	}
+	return safety.WriteFileDurable(path, data, perm)
+}
+
+// writeFileByName is the pre-v1.241 WriteFileAtomic body, kept only for the N/T targets.
+func writeFileByName(path string, data []byte, perm os.FileMode) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".nftban-installer-*.tmp")
 	if err != nil {
@@ -105,10 +140,6 @@ func (r *RealExecutor) WriteFileAtomic(path string, data []byte, perm os.FileMod
 		os.Remove(tmpName)
 		return fmt.Errorf("chmod temp for %s: %w", path, err)
 	}
-	// fsync the temp file before rename so a crash right after the rename
-	// cannot leave a renamed-but-empty/partial file on the target path.
-	// Directory fsync is intentionally omitted (an old-but-complete version
-	// after a crash is acceptable here; see the F-3 DIR-FSYNC decision note).
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(tmpName)
@@ -126,29 +157,103 @@ func (r *RealExecutor) FileExists(path string) bool {
 	return err == nil
 }
 
+// PendingD13Dirs are the fhs.RequiredDirs entries that are nftban-owned or group-writable
+// (class N): fhs.EnsureDirectories creates them by name until D13 decides how root writes
+// there (installer owner/mode calls: lane/v1241-fhs-dirs-nofollow). A parity test keeps this list equal to that subset of fhs.RequiredDirs.
+var PendingD13Dirs = []string{
+	"/var/lib/nftban/banned",
+	"/var/lib/nftban/whitelist",
+	"/var/lib/nftban/reports",
+	"/var/lib/nftban/reports/baseline",
+	"/var/lib/nftban/reports/auditors",
+	"/var/lib/nftban/reports/watchdog",
+	"/var/lib/nftban/reports/archive",
+	"/var/lib/nftban/community",
+	"/var/lib/nftban/config",
+	"/var/lib/nftban/metrics",
+	"/var/lib/nftban/snapshots",
+	"/var/lib/nftban/queue",
+	"/var/lib/nftban/queue/pending",
+	"/var/lib/nftban/queue/work",
+	"/var/lib/nftban/queue/dlq",
+	"/var/lib/nftban/mailspool",
+	"/var/lib/nftban/botguard",
+	"/var/lib/nftban/tunnel",
+	"/var/lib/nftban/login",
+	"/var/lib/nftban/portscan",
+	"/var/lib/nftban/staging",
+	"/var/lib/nftban/watchdog",
+	"/var/log/nftban",
+	"/var/log/nftban/reports",
+	"/var/log/nftban/watchdog",
+	"/var/log/nftban/rbl",
+	"/var/log/nftban/botguard",
+	"/var/log/nftban/metrics",
+	"/var/log/nftban/soak",
+	"/var/cache/nftban",
+	"/var/cache/nftban/health",
+	"/run/nftban",
+	"/var/lib/node_exporter/textfile_collector",
+}
+
+// MkdirAll creates path through safety.SafeMkdirAll (by descriptor, never through a
+// symlink; the result must be root-owned and not group/world-writable), except the
+// exact class-N directories and polkitRulesDir, which keep os.MkdirAll (D13).
 func (r *RealExecutor) MkdirAll(path string, perm os.FileMode) error {
-	return os.MkdirAll(path, perm)
+	clean := filepath.Clean(path)
+	for _, d := range PendingD13Dirs {
+		if clean == d {
+			return os.MkdirAll(clean, perm)
+		}
+	}
+	if clean == polkitRulesDir {
+		return os.MkdirAll(polkitRulesDir, perm)
+	}
+	return safety.SafeMkdirAll(path, perm)
 }
 
+// openNoFollow opens path for a metadata change: the parent must pass
+// safety.ValidateDirectory (root-owned chain, no symlink, not group/world-writable) and
+// the last component is opened O_NOFOLLOW, so the change lands on that inode only.
+func openNoFollow(path string) (*os.File, error) {
+	if err := safety.ValidateDirectory(filepath.Dir(path)); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Clean(path), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0) // #nosec G304 -- parent validated; read-only open for fchown/fchmod
+	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return nil, fmt.Errorf("%w: %s is a symlink", safety.ErrSymlinkDetected, path)
+		}
+		return nil, err
+	}
+	return f, nil
+}
+
+// Chown changes the owner of path by descriptor (fchown) after openNoFollow.
 func (r *RealExecutor) Chown(path string, uid, gid int) error {
-	return os.Chown(path, uid, gid)
+	f, err := openNoFollow(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Chown(uid, gid)
 }
 
+// Chmod changes the mode of path by descriptor (fchmod) after openNoFollow.
 func (r *RealExecutor) Chmod(path string, perm os.FileMode) error {
-	return os.Chmod(path, perm)
+	f, err := openNoFollow(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Chmod(perm)
 }
 
 func (r *RealExecutor) Remove(path string) error {
 	return os.Remove(path)
 }
 
-func (r *RealExecutor) Symlink(oldname, newname string) error {
-	// Remove existing symlink first (idempotent)
-	os.Remove(newname)
-	return os.Symlink(oldname, newname)
-}
-
-// Rename atomically renames oldpath to newpath via os.Rename. Same-
+// Rename atomically renames oldpath to newpath via safety.DurableRename (v1.241; was os.Rename). Same-
 // filesystem semantics; cross-filesystem renames will return an error
 // per the os.Rename contract (the caller must ensure same-FS).
 //
@@ -157,7 +262,9 @@ func (r *RealExecutor) Symlink(oldname, newname string) error {
 // os.Rename (rather than shelling to mv) avoids a process spawn and
 // gives a typed error path consistent with WriteFileAtomic.
 func (r *RealExecutor) Rename(oldpath, newpath string) error {
-	return os.Rename(oldpath, newpath)
+	// v1.241: both parents opened by descriptor under the ValidateDirectory rules; a
+	// symlink at newpath is refused; the destination directory is fsync'd.
+	return safety.DurableRename(oldpath, newpath)
 }
 
 // Stat returns FileMeta (mode/uid/gid/size) via os.Stat +

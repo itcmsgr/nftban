@@ -6,25 +6,130 @@
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 # meta:name="check-artifact-class-authority"
 # meta:type="ci-guard"
-# meta:version="1.0.0"
+# meta:version="1.1.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-08-06"
-# meta:description="v1.228.5 RECURRENCE guard for the FHS/log-authority class defect. The prior guards could not have caught that defect because they verified CONSISTENCY (does the writer match the test?) rather than CORRECTNESS (is the expectation itself right?) - logs_truth_v150_test.sh affirmatively asserted /var/lib/nftban/permissions_audit.log, so CI defended the misplacement. This guard derives correctness from a DECLARED artifact_class in the canonical build/fhs-spec.yaml instead of pinning path strings, so a newly added artifact cannot pass by merely being self-consistent. Rules: every declared directory carries an artifact_class; class determines the legal FHS root (log->/var/log, state->/var/lib, cache->/var/cache, runtime->/run, config->/etc); only class=log may be a logrotate target and every logrotate target must be class=log; class=state may never be rotated; each artifact declares exactly one retention_owner. Reads the GENERATOR (internal/logretention/inventory.go) as the rotation authority because /etc/logrotate.d/nftban is a %ghost regenerated at postinstall - a template-only fix is reverted on install. Static analysis only - reads files, invokes nothing, contacts no host."
+# meta:description="v1.228.5 RECURRENCE guard for the FHS/log-authority class defect. The prior guards could not have caught that defect because they verified CONSISTENCY (does the writer match the test?) rather than CORRECTNESS (is the expectation itself right?) - logs_truth_v150_test.sh affirmatively asserted /var/lib/nftban/permissions_audit.log, so CI defended the misplacement. This guard derives correctness from a DECLARED artifact_class in the canonical build/fhs-spec.yaml instead of pinning path strings, so a newly added artifact cannot pass by merely being self-consistent. Rules: every declared directory carries an artifact_class; class determines the legal FHS root (log->/var/log, state->/var/lib, cache->/var/cache, runtime->/run, config->/etc); only class=log may be a logrotate target and every logrotate target must be class=log; class=state may never be rotated; each artifact declares exactly one retention_owner. Reads the GENERATOR (internal/logretention/inventory.go) as the rotation authority because /etc/logrotate.d/nftban is a %ghost regenerated at postinstall - a template-only fix is reverted on install. Static analysis only - reads files, invokes nothing, contacts no host. v1.241 --fs-nofollow (gate FS-NOFOLLOW-001): reads the fs_contract block of every directory another account than root can change, runs the shell engine (scripts/ci/fs_nofollow_shell_scan.py, cross-file resolver) and the Go engine (go run ./scripts/ci/gokernelwriter -fs, go/ast), and reports every by-name write into such a directory whose declared writers include root and that does not go through the safe helpers (nftban_atomic_write/append, internal/safety), every in-scope site the engines cannot resolve, and every contract that is missing a field or declares an exception (zero allowlist). FS_NOFOLLOW_MODE=report (default until the last writer conversion) prints and exits 0; blocking exits 1 on any finding."
 # meta:input="build/fhs-spec.yaml, internal/logretention/inventory.go"
 # meta:output="PASS/FAIL per rule; exit 0 on all-pass, 1 on any violation"
 # meta:depends="bash,python3"
 # meta:inventory.files=""
-# meta:inventory.binaries="bash,python3"
-# meta:inventory.env_vars=""
+# meta:inventory.binaries="bash,python3,go"
+# meta:inventory.env_vars="FS_NOFOLLOW_MODE"
 # meta:inventory.config_files=""
 # meta:inventory.systemd_units=""
 # meta:inventory.network=""
 # meta:inventory.privileges="none"
 # =============================================================================
+# R-6 (v1.241 D22): a root-owned declared directory under a recursive file rule owned by another
+# account must be excluded from it. Not covered on purpose: service-account-owned directories where
+# root is a co-writer (D13 class, decided separately).
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT" || exit 1
+
+if [[ "${1:-}" == --fs-nofollow ]]; then
+    # ---------------------------------------------------------------------
+    # FS-NOFOLLOW-001 (v1.241). Report mode until the last writer conversion,
+    # which flips FS_NOFOLLOW_MODE to blocking in the same change.
+    # ---------------------------------------------------------------------
+    mode="${FS_NOFOLLOW_MODE:-report}"
+    case "$mode" in report|blocking) ;; *) echo "  [FAIL] FS_NOFOLLOW_MODE must be report or blocking, not '$mode'"; exit 2 ;; esac
+    work="$(mktemp -d)" || exit 2
+    trap 'rm -rf -- "$work"' EXIT
+    if ! python3 scripts/ci/fs_nofollow_shell_scan.py "$ROOT" > "$work/sh.tsv" 2> "$work/sh.err"; then
+        echo "  [FAIL] shell engine could not run: $(tail -3 "$work/sh.err")"; exit 2
+    fi
+    if ! go run ./scripts/ci/gokernelwriter -fs -root "$ROOT" > "$work/go.tsv" 2> "$work/go.err"; then
+        echo "  [FAIL] Go engine could not run: $(tail -3 "$work/go.err")"; exit 2
+    fi
+    python3 - "$ROOT" "$work/sh.tsv" "$work/go.tsv" "$mode" <<'FSPY'
+import re, sys, os
+root, sh_tsv, go_tsv, mode = sys.argv[1:5]
+spec = os.path.join(root, "build/fhs-spec.yaml")
+KEYS = ("writers", "readers", "data_class", "write_mechanism", "trust_boundary", "exceptions")
+HELPERS = ("nftban_atomic_write", "nftban_atomic_append")
+findings = {"contract": [], "write": [], "unresolved": []}
+
+# ---- fs_contract per directory (narrow line parser, same as the class guard) ----
+dirs, cur, insec, incon = {}, None, False, False
+for ln in open(spec, encoding="utf-8"):
+    if ln.startswith("directories:"): insec = True; continue
+    if insec and re.match(r'^[a-z_]+:', ln): break
+    if not insec: continue
+    m = re.match(r'^    - path:\s*(\S+)', ln)
+    if m: cur = dirs.setdefault(m.group(1), {"contract": {}}); incon = False; continue
+    if cur is None: continue
+    m = re.match(r'^      (owner|mode):\s*"?([^"\s]+)"?', ln)
+    if m: cur[m.group(1)] = m.group(2); incon = False; continue
+    if re.match(r'^      fs_contract:\s*$', ln): incon = True; continue
+    if re.match(r'^      \S', ln) and not ln.strip().startswith("#"): incon = False; continue
+    m = re.match(r'^        ([a-z_]+):\s*(.*?)\s*(?:#.*)?$', ln)
+    if incon and m: cur["contract"][m.group(1)] = m.group(2)
+def controlled(d):
+    return d.get("owner", "root") != "root" or bool(int(d.get("mode", "0755"), 8) & 0o022)
+ctl = {p: d for p, d in dirs.items() if controlled(d)}
+if not ctl:
+    print("  [FAIL] parsed ZERO controlled directories - extraction is degenerate"); sys.exit(2)
+def listval(v):
+    v = v.strip()
+    return [x.strip() for x in v[1:-1].split(",") if x.strip()] if v.startswith("[") and v.endswith("]") else None
+for p, d in sorted(ctl.items()):
+    c = d["contract"]
+    miss = [k for k in KEYS if k not in c]
+    if miss: findings["contract"].append(f"{p}: fs_contract missing {', '.join(miss)}"); continue
+    if listval(c["exceptions"]) != []:
+        findings["contract"].append(f"{p}: fs_contract.exceptions must be [] (zero allowlist), found {c['exceptions']}")
+    if "root" in (listval(c["writers"]) or []) and c["write_mechanism"] != "safe-helper":
+        findings["contract"].append(f"{p}: root is a writer, write_mechanism must be safe-helper, found {c['write_mechanism']}")
+def owning(path):
+    best = None
+    for p in ctl:
+        dn = os.path.dirname(path.split("*")[0].rstrip("/"))
+        if dn == p or dn.startswith(p + "/"):
+            if best is None or len(p) > len(best): best = p
+    return best
+def needs_helper(p):
+    return "root" in (listval(ctl[p]["contract"].get("writers", "[]")) or [])
+
+# ---- shell rows ----
+n_sh = 0
+for ln in open(sh_tsv, encoding="utf-8"):
+    f = ln.rstrip("\n").split("\t"); n_sh += 1
+    if f[0] == "R":
+        _, path, line, kind, target = f[:5]
+        d = owning(target)
+        if d and needs_helper(d) and kind not in HELPERS:
+            findings["write"].append(f"{path}:{line} {kind} -> {target} (dir {d}, writers include root)")
+    elif f[0] == "U" and len(f) > 6 and f[6].startswith("IN-SCOPE-PREFIX"):
+        if f[3] not in HELPERS:
+            findings["unresolved"].append(f"{f[1]}:{f[2]} {f[3]} -> {f[4]} ({f[5]}; {f[6]})")
+# ---- Go rows ----
+n_go = 0
+for ln in open(go_tsv, encoding="utf-8"):
+    f = ln.rstrip("\n").split("\t"); n_go += 1
+    _, path, line, call, target, res = f[:6]
+    if res == "1":
+        d = owning(target)
+        if d and needs_helper(d):
+            findings["write"].append(f"{path}:{line} {call} -> {target} (dir {d}, writers include root)")
+    else:
+        findings["unresolved"].append(f"{path}:{line} {call} -> {target} (Go path not a constant expression)")
+if n_sh == 0 or n_go == 0:
+    print(f"  [FAIL] an engine produced no rows (shell {n_sh}, Go {n_go}) - the scan is degenerate"); sys.exit(2)
+
+tag = "[FAIL]" if mode == "blocking" else "[REPORT]"
+print(f"=== FS-NOFOLLOW-001 ({mode}) - {len(ctl)} directories another account can change; scanned shell {n_sh} rows, Go {n_go} rows ===")
+for k, title in (("contract", "fs_contract declarations"), ("write", "by-name writes into a root-written controlled directory, not via a safe helper"), ("unresolved", "write sites whose target cannot be proven outside such a directory")):
+    print(f"--- {title}: {len(findings[k])}")
+    for x in findings[k]: print(f"  {tag} {x}")
+total = sum(len(v) for v in findings.values())
+print(f"=== RESULT: FS-NOFOLLOW-001 {mode}: {total} finding(s) ===")
+sys.exit(1 if (mode == "blocking" and total) else 0)
+FSPY
+    exit $?
+fi
 
 exec python3 - "$ROOT" <<'PY'
 import re, sys, os, posixpath
@@ -610,6 +715,58 @@ if r6_bad or r6_unres:
     if NO_SOURCE_MODE == "blocking": fail = 1
 else:
     ok("every source/. target resolves under a root-owned path")
+
+print()
+print("=== R-6: no root-owned directory under a recursive service-account file rule (v1.241 D22) ===")
+# A recursive file rule owned by another account than root (file_permissions, recursive: true)
+# re-owns every file below its path on install, upgrade and `permissions enforce`. A declared
+# directory owned by root holds files root writes or consumes, so it must be excluded from such
+# a rule (exclude: the path or an ancestor below the rule). Zero allowlist.
+# Scope on purpose: directories OWNED by the service account where root is a co-writer are the D13
+# class (root writes into nftban-owned dirs) and are not judged here.
+sec, rules, rcur, inex, dirs6, dcur = None, [], None, False, {}, None
+for ln in open(spec, encoding="utf-8"):
+    ln = ln.rstrip("\n")
+    m = re.match(r'^([a-z_]+):', ln)
+    if m: sec = m.group(1); rcur = dcur = None; inex = False; continue
+    if sec == "file_permissions":
+        m = re.match(r'^  - path:\s*(\S+)', ln)
+        if m: rcur = {"path": m.group(1), "ex": []}; rules.append(rcur); inex = False; continue
+        if rcur is None: continue
+        m = re.match(r'^    (owner|recursive):\s*"?([^"\s]+)"?', ln)
+        if m: rcur[m.group(1)] = m.group(2); inex = False; continue
+        m = re.match(r'^    exclude:\s*"?([^"\s]*)"?\s*$', ln)
+        if m:
+            inex = not m.group(1)
+            if m.group(1): rcur["ex"].append(m.group(1))
+            continue
+        m = re.match(r'^      - "?([^"\s]+)"?', ln)
+        if inex and m: rcur["ex"].append(m.group(1)); continue
+        if re.match(r'^    \S', ln) and not ln.strip().startswith("#"): inex = False
+    elif sec == "directories":
+        m = re.match(r'^    - path:\s*(\S+)', ln)
+        if m: dcur = dirs6.setdefault(m.group(1), {}); continue
+        m = re.match(r'^      owner:\s*"?([^"\s]+)"?', ln)
+        if dcur is not None and m: dcur["owner"] = m.group(1)
+rec6 = [r for r in rules if r.get("recursive") == "true" and r.get("owner", "root") != "root"]
+if not rec6 or not dirs6:
+    no(f"PARSE_INCOMPLETE: {len(rec6)} recursive service-account rules, {len(dirs6)} directories parsed")
+else:
+    bad6 = []
+    for r in rec6:
+        for d, a in sorted(dirs6.items()):
+            if a.get("owner") != "root" or not d.startswith(r["path"] + "/"): continue
+            if any(d == e or d.startswith(e.rstrip("/") + "/") for e in r["ex"]): continue
+            bad6.append((d, r["path"], r["owner"]))
+    if bad6:
+        no(f"{len(bad6)} root-owned directories sit under a recursive service-account file rule without an exclusion:")
+        for d, rp, ow in bad6:
+            print(f"        {d}  <- swept by file_permissions {rp} (owner {ow}, recursive)")
+        print("        -> add the directory to that rule's exclude: list (and declare its files),")
+        print("           or the service account owns what root writes there.")
+    else:
+        ok(f"no root-owned directory under the {len(rec6)} recursive service-account file rule(s) "
+           f"without an exclusion ({len(dirs6)} directories checked)")
 
 print()
 print("=== RESULT: artifact class authority " + ("PASS" if not fail else "FAIL") + " ===")

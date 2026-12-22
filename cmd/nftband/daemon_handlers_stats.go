@@ -27,8 +27,10 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"runtime/pprof"
+	"syscall"
 	"time"
 
+	"github.com/itcmsgr/nftban/internal/safety"
 	"github.com/itcmsgr/nftban/internal/stats"
 	"github.com/itcmsgr/nftban/pkg/version"
 )
@@ -205,7 +207,7 @@ func (d *Daemon) handleSnapshotProfileRequest(params map[string]any) SocketRespo
 
 // captureHeapProfile writes a heap profile to file
 func (d *Daemon) captureHeapProfile(path string) error {
-	f, err := os.Create(path)
+	f, err := safety.SafeCreate(path, 0640) // v1.241 FS-NOFOLLOW (D13 B): stats/profiles is root:nftban
 	if err != nil {
 		return err
 	}
@@ -217,7 +219,7 @@ func (d *Daemon) captureHeapProfile(path string) error {
 
 // captureGoroutineProfile writes a goroutine profile to file
 func (d *Daemon) captureGoroutineProfile(path string) error {
-	f, err := os.Create(path)
+	f, err := safety.SafeCreate(path, 0640) // v1.241 FS-NOFOLLOW (D13 B): stats/profiles is root:nftban
 	if err != nil {
 		return err
 	}
@@ -228,7 +230,7 @@ func (d *Daemon) captureGoroutineProfile(path string) error {
 
 // captureCPUProfile captures CPU profile for specified duration
 func (d *Daemon) captureCPUProfile(path string, seconds int) error {
-	f, err := os.Create(path)
+	f, err := safety.SafeCreate(path, 0640) // v1.241 FS-NOFOLLOW (D13 B): stats/profiles is root:nftban
 	if err != nil {
 		return err
 	}
@@ -250,18 +252,32 @@ func (d *Daemon) captureCPUProfile(path string, seconds int) error {
 
 // logProfileCapture logs profile capture to profiles.log
 func (d *Daemon) logProfileCapture(logPath, profileType, filename string) {
-	// Ensure directory exists
-	if err := os.MkdirAll(filepath.Dir(logPath), 0750); err != nil {
+	// v1.241 FS-NOFOLLOW (D13 A; trust boundary: fhs-spec /var/log/nftban note). watchdog/ belongs
+	// to the service account, so the file is opened below an os.Root on the log directory: no
+	// link, at the file or at watchdog/, can lead the write outside it. O_NONBLOCK and the type
+	// check keep a FIFO from blocking the daemon.
+	dir := filepath.Dir(logPath)
+	root, err := os.OpenRoot(filepath.Dir(dir))
+	if err != nil {
+		log.Printf("stats: failed to open profile log directory: %v", err)
+		return
+	}
+	defer root.Close()
+	if err := root.Mkdir(filepath.Base(dir), 0750); err != nil && !os.IsExist(err) {
 		log.Printf("stats: failed to create profile log directory: %v", err)
 		return
 	}
-
-	f, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0640)
+	f, err := root.OpenFile(filepath.Join(filepath.Base(dir), filepath.Base(logPath)),
+		os.O_APPEND|os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0640)
 	if err != nil {
 		log.Printf("stats: failed to open profile log: %v", err)
 		return
 	}
 	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		log.Printf("stats: profile log is not a regular file, nothing written: %s", logPath)
+		return
+	}
 
 	line := fmt.Sprintf("%s captured %s profile: %s\n",
 		time.Now().Format(time.RFC3339),

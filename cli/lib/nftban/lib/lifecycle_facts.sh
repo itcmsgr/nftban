@@ -10,9 +10,9 @@
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-10-06"
 # meta:description="Collects and renders the four separate lifecycle facts that status and health must show (CLI_AUDIT_V1235/ROW486_BEHAVIOUR_CONTRACT_V1235.md, 'Status / health must show four separate facts'): STORED choice, APPLIED now, ON REBOOT, RECOVERY; plus the per-boot emergency bypass and the disable unit record. A mismatch is a named EXPECTED or DIVERGENCE line; an unread fact is UNKNOWN, never OK/DISABLED/0. Reads only; never changes state."
-# meta:inventory.files="/var/lib/nftban/state/applied/meta,/run/nftban/boot-bypass.state,/var/lib/nftban/state/commit-confirm.state,/etc/nftban/conf.d/services.conf,/etc/nftban/generated/nftban-boot.nft,/var/lib/nftban/state/disable-units.state,/etc/sysconfig/nftables.conf,/etc/nftables.conf"
+# meta:inventory.files="/var/lib/nftban/state/applied/meta,/run/nftban-writers/boot-bypass.state,/var/lib/nftban/state/commit-confirm.state,/etc/nftban/conf.d/services.conf,/etc/nftban/generated/nftban-boot.nft,/var/lib/nftban/state/disable-units.state,/etc/sysconfig/nftables.conf,/etc/nftables.conf"
 # meta:inventory.binaries="nft,systemctl,grep"
-# meta:inventory.env_vars="NFTBAN_STATE_DIR,NFTBAN_RUN_DIR,NFTBAN_LIB_DIR"
+# meta:inventory.env_vars="NFTBAN_STATE_DIR,NFTBAN_RUN_DIR,NFTBAN_LIB_DIR,NFTBAN_WRITERS_DIR,NFTBAN_BOOT_STATE_TRUST_UID"
 # meta:inventory.config_files="/etc/nftban/conf.d/services.conf"
 # meta:inventory.systemd_units="nftables.service,nftband.service,nftban-*.timer"
 # meta:inventory.network=""
@@ -77,12 +77,17 @@ nftban_lifecycle_collect() {
     # --- per-boot emergency bypass (contract §3/§6) ---------------------------------------
     # ACTIVE / DEGRADED (the backstop removed loaded NFTBan rules) / not present /
     # unit not enabled (would not act before the first load). The outcome comes from
-    # /run/nftban/boot-bypass.state (per boot, tmpfs: written in early boot, before /var
-    # may be mounted). Keys: outcome= primary|fallback-rename|created-inert|failed|
+    # /run/nftban-writers/boot-bypass.state (v1.241; per boot, tmpfs: written in early boot,
+    # before /var may be mounted). Keys: outcome= primary|fallback-rename|created-inert|failed|
     # backstop-removed|backstop-failed|backstop-unknown, at=<UTC>, monotonic_us=, detail=.
+    # v1.241 FS-RUN-ROOT: read only from the root-only directory, and only a root-owned regular
+    # file (not a symlink). Unreadable (the auditor is not in the nftban group) or untrusted =
+    # no outcome = the existing "guarantee UNKNOWN" branch below. The old /run/nftban record is
+    # never read.
     LF_BYPASS=UNKNOWN; LF_BYPASS_UNIT=UNKNOWN
-    local bs="${NFTBAN_RUN_DIR:-/run/nftban}/boot-bypass.state" b_out="" b_at="" b_mono="" b_det=""
-    if [[ -r "$bs" ]]; then
+    local bs="${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/boot-bypass.state" b_out="" b_at="" b_mono="" b_det=""
+    if [[ -f "$bs" && ! -L "$bs" && -r "$bs" ]] \
+       && [[ "$(stat -c '%u' -- "$bs" 2>/dev/null)" == "${NFTBAN_BOOT_STATE_TRUST_UID:-0}" ]]; then
         b_out="$(grep -m1 -E '^outcome=' "$bs" 2>/dev/null || true)"; b_out="${b_out#outcome=}"
         b_at="$(grep -m1 -E '^at=' "$bs" 2>/dev/null || true)"; b_at="${b_at#at=}"
         b_mono="$(grep -m1 -E '^monotonic_us=' "$bs" 2>/dev/null || true)"; b_mono="${b_mono#monotonic_us=}"

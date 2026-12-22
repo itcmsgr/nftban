@@ -157,14 +157,14 @@ hs_record(){ # <label> <rc>
 # ---------------------------------------------------------------------------
 fixture(){
   local enabled="$1" hs="$2" age="$3" ho="$4" stale="$5"
-  rm -rf "$SB/fx"; mkdir -p "$SB/fx/conf.d/botscan" "$SB/fx/data/botscan" "$SB/fx/data/botguard"
+  rm -rf "$SB/fx"; mkdir -p "$SB/fx/conf.d/botscan" "$SB/fx/data/botscan" "$SB/fx/data/state"
   printf 'BOTSCAN_ENABLED="%s"\nBOTSCAN_ACTION_MODE="both"\n' "$enabled" > "$SB/fx/conf.d/botscan/main.conf"
   if [[ "$hs" != "NORUNSTATE" ]]; then
     printf '{"health_state":"%s","last_run_ts":%s,"bans_emitted_total":0,"lines_scanned_total":100}\n' \
       "$hs" "$(( $(date +%s) - age ))" > "$SB/fx/data/botscan/runstate.json"
   fi
   [[ "$ho" == "MISSING" ]] || printf '{"batch_handoff_errors":%s,"batch_consumer_stale_backlog":%s}\n' \
-      "$ho" "$stale" > "$SB/fx/data/botguard/botscan_consumer_status.json"
+      "$ho" "$stale" > "$SB/fx/data/state/botscan_consumer_status.json"
 }
 
 reader_check(){   # timer ACTIVE — isolates the health axis

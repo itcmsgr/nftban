@@ -251,7 +251,7 @@ func Generate(opts GenerateOptions) (GeneratedState, error) {
 	// error, no crash-poisoning), while staying on the SAME filesystem as the
 	// targets so the activation renames are atomic.
 	stagingDir := stagingDirFor(opts.MainPath)
-	if err := os.MkdirAll(stagingDir, 0o700); err != nil {
+	if err := safety.SafeMkdirAll(stagingDir, 0o700); err != nil { // v1.241: by descriptor, refuses a planted link
 		return GeneratedState{}, fmt.Errorf("logretention: staging dir: %w", err)
 	}
 	journalPath := journalPathIn(stagingDir)
@@ -538,7 +538,7 @@ func writeActivationJournal(path, createdAt string, targets []genTarget, candida
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) // #nosec G304 -- staging path is generator-owned under the fixed staging dir
+	f, err := safety.SafeOpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) // v1.241: O_NOFOLLOW in the validated staging dir
 	if err != nil {
 		return fmt.Errorf("logretention: activation journal: %w", err)
 	}
@@ -569,10 +569,13 @@ func removeDirContents(dir string) error {
 // means another generation is in progress and the call fails (rather than
 // racing). The returned func releases the lock.
 func acquireLock(lockPath string) (func(), error) {
-	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
+	if err := safety.SafeMkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
 		return nil, fmt.Errorf("logretention: lock dir: %w", err)
 	}
-	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o644) // #nosec G304 -- generator-owned lock path derived from MainPath dir
+	// v1.241: O_NOFOLLOW in a validated root-owned dir. The lock carries no data (flock only),
+	// so it is opened read-only: an existing lock file owned by another account (seen on an
+	// EL10 lab host: nftban:nftban 0640) is still usable, while a planted link is refused.
+	f, err := safety.SafeOpenFile(lockPath, os.O_CREATE|os.O_RDONLY, 0o644)
 	if err != nil {
 		return nil, fmt.Errorf("logretention: open lock: %w", err)
 	}
@@ -626,7 +629,7 @@ func writeStateAtomic(path string, state GeneratedState) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := safety.SafeMkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("logretention: state dir %s: %w", filepath.Dir(path), err)
 	}
 	if err := safety.WriteFileDurable(path, []byte(string(data)+"\n"), 0o644); err != nil {

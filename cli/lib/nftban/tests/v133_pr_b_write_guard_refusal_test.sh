@@ -110,6 +110,9 @@ _behavioral_refuse() { # $1=file $2=envvar $3=func $4=human-id
         # shellcheck disable=SC1090
         source "$f" >/dev/null 2>&1
         if ! declare -f "$3" >/dev/null 2>&1; then echo "__NOFUNC__"; exit 0; fi
+        # v1.241 D23: the PRO write is reached only with recorded consent; stand in for it here
+        # (without consent the function returns before any write: pro_consent_gate_v1241_test).
+        nftban_pro_consent_given() { return 0; }
         "$3" 2>&1
     ) || rc=$?
     chmod 700 "$td" 2>/dev/null || true; rm -rf "$td"
@@ -125,7 +128,32 @@ _behavioral_refuse() { # $1=file $2=envvar $3=func $4=human-id
     fi
 }
 _behavioral_refuse "lib/nftban_pro.sh"   "NFTBAN_PRO_DATA_DIR" "nftban_pro_enable_remote" "A12 (pro enable)"
+_behavioral_refuse "lib/nftban_pro.sh"   "NFTBAN_PRO_DATA_DIR" "nftban_pro_disable_remote" "A12 (pro disable)"
 _behavioral_refuse "cli/cmd_snapshot.sh" "NFTBAN_DATA_DIR"     "nftban_snapshot_create"   "A13 (snapshot create)"
+
+# A12 positive (v1.241 D23): non-root, writable licence directory, recorded consent -> rc 0 and
+# the subscription state is written.
+_behavioral_write() { # $1=func $2=expected .enabled $3=human-id
+    if [[ $EUID -eq 0 ]]; then _t_skip "$3: writes status.json (running as root — root never writes there)"; return; fi
+    local td out rc=0
+    td=$(mktemp -d); mkdir -p "$td/license"
+    out=$(
+        set +eu
+        export NFTBAN_LIB_DIR="$_lib" NFTBAN_PRO_DATA_DIR="$td" NFTBAN_PRO_LICENSE_DIR="$td/license"
+        # shellcheck disable=SC1091
+        source "$_lib/lib/nftban_pro.sh" >/dev/null 2>&1
+        nftban_pro_consent_given() { return 0; }
+        "$1" 2>&1
+    ) || rc=$?
+    if [[ "$rc" -eq 0 ]] && grep -q "\"enabled\": $2" "$td/license/status.json" 2>/dev/null; then
+        _t_assert "$3: non-root, writable directory → rc 0 + status.json written" 0
+    else
+        _t_assert "$3: non-root, writable directory → rc 0 + status.json written" 1 "rc=$rc out=$out"
+    fi
+    rm -rf "$td"
+}
+_behavioral_write nftban_pro_enable_remote  true  "A12 (pro enable)"
+_behavioral_write nftban_pro_disable_remote false "A12 (pro disable)"
 
 echo "==============================================================================="
 echo "Results: $_pass passed, $_fail failed, $_skip skipped"

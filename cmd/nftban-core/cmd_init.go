@@ -114,10 +114,9 @@ func cmdInit(cfg *nftbanconf.Config) error {
 	fmt.Println("Step 3: Creating emergency whitelist...")
 	emergencyFile := configloader.GetFHSPath("config") + "/emergency_whitelist.conf"
 
-	f, err := os.OpenFile(emergencyFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644) // #nosec G302 -- non-sensitive config file, world-readable by design
-	if err != nil {
-		return fmt.Errorf("failed to create emergency whitelist: %w", err)
-	}
+	// v1.241: the content is built in memory and appended through internal/safety
+	// (O_NOFOLLOW in a validated root-owned directory); was os.OpenFile by name.
+	f := &strings.Builder{}
 
 	fmt.Fprintf(f, "# NFTBan Emergency Whitelist\n")
 	fmt.Fprintf(f, "# Auto-generated: %s\n", time.Now().Format(time.RFC3339))
@@ -147,8 +146,8 @@ func cmdInit(cfg *nftbanconf.Config) error {
 		}
 	}
 
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("failed to close emergency whitelist: %w", err)
+	if err := safety.SafeAppendFile(emergencyFile, []byte(f.String()), 0644); err != nil {
+		return fmt.Errorf("failed to create emergency whitelist: %w", err)
 	}
 	fmt.Printf("  ✅ Created: %s\n", emergencyFile)
 	fmt.Println()
@@ -159,7 +158,7 @@ func cmdInit(cfg *nftbanconf.Config) error {
 	whitelistFile := whitelistDir + "/01-nftban-init.conf"
 
 	// Ensure whitelist.d directory exists
-	if err := os.MkdirAll(whitelistDir, 0750); err != nil {
+	if err := safety.SafeMkdirAll(whitelistDir, 0750); err != nil {
 		return fmt.Errorf("failed to create whitelist.d: %w", err)
 	}
 
@@ -209,11 +208,8 @@ func cmdInit(cfg *nftbanconf.Config) error {
 
 	if len(newIPs) > 0 {
 		// Create/append to 01-nftban-init.conf
-		f, err = os.OpenFile(whitelistFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0640)
-		if err != nil {
-			return fmt.Errorf("failed to open whitelist: %w", err)
-		}
-		defer f.Close()
+		// v1.241: built in memory, published through internal/safety (was os.OpenFile O_TRUNC).
+		f := &strings.Builder{}
 
 		fmt.Fprintf(f, "# NFTBan Init Auto-Whitelist\n")
 		fmt.Fprintf(f, "# Auto-generated: %s\n", time.Now().Format(time.RFC3339))
@@ -292,6 +288,9 @@ func cmdInit(cfg *nftbanconf.Config) error {
 			}
 		}
 
+		if err := writeFileKeepOwner(whitelistFile, []byte(f.String()), 0640); err != nil {
+			return fmt.Errorf("failed to write whitelist: %w", err)
+		}
 		fmt.Printf("  ✅ Added %d new IPs to whitelist\n", len(newIPs))
 		fmt.Printf("  ✅ Updated: %s\n", whitelistFile)
 	} else {
@@ -316,7 +315,7 @@ func cmdInit(cfg *nftbanconf.Config) error {
 	fmt.Println("You can now safely run:")
 	fmt.Println("  nftban feeds update")
 	fmt.Println("  nftban geoban CN --ban")
-	fmt.Println("  nftban ban 1.2.3.4")
+	fmt.Println("  nftban ban 192.0.2.10")
 	fmt.Println()
 	fmt.Println("⚠️  IMPORTANT: Keep emergency_whitelist.conf safe!")
 	fmt.Printf("   Location: %s\n", emergencyFile)

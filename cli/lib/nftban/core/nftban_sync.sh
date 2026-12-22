@@ -154,6 +154,23 @@ nftban_sync_status() {
     echo ""
 
     # Check if tables exist (v0.7.3 dual-table architecture)
+    # v1.241 (BUG-SYNC-STATUS-OPERATOR-EPERM-REPORTED-AS-TABLE-MISSING): "not found" only when
+    # the kernel was read. An account without nft access used to be told that the tables are
+    # missing. The typed probe (lib/nft_probe.sh) separates ABSENT from CANNOT_READ.
+    declare -F nftban_nft_probe_table >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_probe.sh" >/dev/null 2>&1 || true
+    NFTBAN_NFT_PROBE_VERDICT=""; NFTBAN_NFT_PROBE_CLASS=""
+    if declare -F nftban_nft_probe_table >/dev/null 2>&1; then
+        nftban_nft_probe_table ip nftban sync-status >/dev/null 2>&1 || true
+    fi
+    # An empty table list read by root stays "not found" below, as before.
+    if [[ "${NFTBAN_NFT_PROBE_VERDICT:-}" != PRESENT && "${NFTBAN_NFT_PROBE_VERDICT:-}" != ABSENT \
+          && "${NFTBAN_NFT_PROBE_CLASS:-}" != EMPTY_OUTPUT_NO_ABSENCE_PROOF ]]; then
+        nftban_output "error" "UNKNOWN: the kernel firewall cannot be read by this account; the tables may be present"
+        nftban_output "info" "Protection state: nftban status"
+        return 1
+    fi
+
     local tables_ok=true
     if nft list table ${NFTBAN_TABLE_IPV4} &>/dev/null; then
         nftban_output "success" "Table '${NFTBAN_TABLE_IPV4}' exists"

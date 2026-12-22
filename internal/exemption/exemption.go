@@ -546,14 +546,11 @@ func (r *Resolver) writeScannerFile(exact map[string]struct{}, prefixes []netip.
 		b.WriteByte('\n')
 	}
 	// safety.SafeWriteFile is the project durability idiom (atomic temp+fsync+rename;
-	// also satisfies the FSYNC-RESIDUAL guard). perm 0644 so the unprivileged BotScan
-	// scanner (User=nftban) can read this as "other": the daemon runs as root WITHOUT
-	// CAP_CHOWN (CapabilityBoundingSet = CAP_NET_ADMIN,CAP_DAC_OVERRIDE) so it cannot
-	// chown to nftban. The parent dir /var/lib/nftban/botscan is 0750 nftban:nftban,
-	// which already gates access to nftban+root only — no other local user can traverse
-	// in — so 0644 here does NOT expose the (non-secret, whitelist/admin) IP list
-	// further. Best-effort; the daemon guard is the authority regardless.
-	_ = safety.SafeWriteFile(r.scannerFile, []byte(b.String()), 0o644)
+	// also satisfies the FSYNC-RESIDUAL guard). v1.241 FS-NOFOLLOW (D13 B): the file is in
+	// /var/lib/nftban/state (root:nftban 2750). The setgid directory gives it group nftban at
+	// creation, so the unprivileged BotScan scanner (User=nftban) reads it at 0640; the daemon
+	// has no CAP_CHOWN. Best-effort; the daemon guard is the authority regardless.
+	_ = safety.SafeWriteFile(r.scannerFile, []byte(b.String()), 0o640)
 }
 
 // Sources of detectActiveSSHPeers; variables so tests can point them at fixtures.

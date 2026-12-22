@@ -135,11 +135,11 @@ grep -qE '^d /var/lib/nftban/alerts 0750 nftban nftban -' "$TMPFILES" \
     && ok "T4b alerts dir in tmpfiles (0750 nftban nftban)" || no "T4b alerts in tmpfiles" "missing"
 
 # -----------------------------------------------------------------------------
-# T5: FHS-SMELL-SIDSTATS — /var/lib/nftban/suricata/cache declared nftban:nftban.
+# T5: FHS-SMELL-SIDSTATS — /var/lib/nftban/suricata/cache declared; root:nftban 2750 since v1.241 (D13 B).
 # -----------------------------------------------------------------------------
 SC=$(yq -r '.directories.data[] | select(.path == "/var/lib/nftban/suricata/cache") | "\(.owner):\(.group):\(.created_by)"' "$SPEC")
-[[ "$SC" == "nftban:nftban:tmpfiles" ]] && ok "T5 /var/lib/nftban/suricata/cache is nftban:nftban tmpfiles" || no "T5 suricata/cache dir spec" "got $SC"
-grep -qE '^d /var/lib/nftban/suricata/cache 0750 nftban nftban -' "$TMPFILES" \
+[[ "$SC" == "root:nftban:tmpfiles" ]] && ok "T5 /var/lib/nftban/suricata/cache is root:nftban tmpfiles" || no "T5 suricata/cache dir spec" "got $SC"
+grep -qE '^d /var/lib/nftban/suricata/cache 2750 root nftban -' "$TMPFILES" \
     && ok "T5b suricata/cache dir in tmpfiles" || no "T5b suricata/cache in tmpfiles" "missing"
 
 # -----------------------------------------------------------------------------

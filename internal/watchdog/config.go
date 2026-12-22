@@ -167,7 +167,7 @@ func DefaultConfig() *Config {
 
 		// Profiling
 		ProfileAutoEnabled:       true,
-		ProfileDir:               "/var/lib/nftban/profiles",
+		ProfileDir:               "/var/lib/nftban/stats/profiles", // v1.241: the declared directory (fhs-spec) and the shipped watchdog.conf value; was an undeclared path
 		ProfileCPUCooldown:       constants.WatchdogProfileCPUCooldown,
 		ProfileHeapCooldown:      constants.WatchdogProfileHeapCooldown,
 		ProfileGoroutineCooldown: constants.WatchdogProfileGoroutineCooldown,

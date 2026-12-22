@@ -490,6 +490,43 @@ EOF
 # layer only — it MUST NOT compute health states independently.
 # =============================================================================
 
+# v1.241 (GAP-HEALTH-DOES-NOT-REPORT-BLACKLISTD-UNSAFE-PERMS): the ban-persistence writers
+# (internal/persistence, through internal/safety) REFUSE a blacklist.d/whitelist.d/geoban.d whose
+# mode or owner is not the spec's; the ban then lands in the kernel but not on disk. Until now only
+# `nftban fhs check` showed it. This reuses the EXISTING fhs check (nftban_report_fhs.sh:
+# nftban_fhs_define_directories + nftban_fhs_check_directory); no new check logic. Read-only:
+# health never repairs (owner rule B); the operator runs the printed fix command.
+# Runs in a subshell: the fhs library sets -Eeuo pipefail and umask 027 when sourced.
+# Output: one "FAIL ..." block per bad directory. Return: 1 when any directory fails, else 0.
+_nftban_health_ban_persistence_dirs() {
+    local _fhs_lib="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_report_fhs.sh"
+    [[ -r "$_fhs_lib" ]] || return 0
+    (
+        # shellcheck source=/dev/null
+        source "$_fhs_lib" >/dev/null 2>&1 || exit 0
+        set +eu
+        nftban_fhs_define_directories >/dev/null 2>&1 || exit 0
+        _rc=0
+        _cfg="${NFTBAN_CONFIG_DIR:-/etc/nftban}"
+        for _d in "$_cfg/blacklist.d" "$_cfg/whitelist.d" "$_cfg/geoban.d"; do
+            [[ -n "${NFTBAN_FHS_DIRECTORIES[$_d]:-}" ]] || continue
+            nftban_fhs_check_directory "$_d" >/dev/null 2>&1
+            _st="${NFTBAN_FHS_STATUS[$_d]:-}"
+            # MISSING is not a refusal: the writer creates the directory with the spec mode.
+            case "$_st" in OK|MISSING|"") continue ;; esac
+            IFS='|' read -r _ep _eo _eg _ <<< "${NFTBAN_FHS_DIRECTORIES[$_d]}"
+            IFS='|' read -r _ap _ao _ag <<< "${NFTBAN_FHS_ACTUAL[$_d]:-}"
+            echo "    [FAIL] ${_d}: ${_st#ERROR:} (is ${_ap:-?} ${_ao:-?}:${_ag:-?}, expected ${_ep} ${_eo}:${_eg})"
+            echo "           bans are enforced but NOT saved to disk (the writer refuses this directory)"
+            _rc=1
+        done
+        if (( _rc )); then
+            echo "           FIX: nftban permissions enforce   (details: nftban fhs check)"
+        fi
+        exit "$_rc"
+    )
+}
+
 nftban_health_cmd_truth() {
     # V127 UX-1 item 1.2: 2nd arg is verbose_mode (default false). When false (default),
     # INFO-severity findings are filtered from the rendered text output to avoid the
@@ -671,7 +708,20 @@ nftban_health_cmd_truth() {
     if declare -F nftban_install_state_classify >/dev/null 2>&1; then
         _istate_class=$(nftban_install_state_classify "$_istate_file")
     fi
-    nftban_render_operator_readiness "$output" "$_istate_class" "$validator_rc" "$_fth_code" "$_comms_code"
+    # v1.241 (GAP-HEALTH-DOES-NOT-REPORT-BLACKLISTD-UNSAFE-PERMS): a ban-persistence directory that
+    # the writer refuses is a FAIL: readiness gets rc 2 (forces FAIL), the exit code is at least 1.
+    local _bp_out="" _bp_fail=0 _ready_rc="$validator_rc"
+    _bp_out=$(_nftban_health_ban_persistence_dirs) || _bp_fail=1
+    if (( _bp_fail )); then
+        [[ "$_ready_rc" =~ ^[0-9]+$ ]] && (( _ready_rc < 2 )) && _ready_rc=2
+        [[ "$validator_rc" =~ ^[0-9]+$ ]] && (( validator_rc < 1 )) && validator_rc=1
+    fi
+    nftban_render_operator_readiness "$output" "$_istate_class" "$_ready_rc" "$_fth_code" "$_comms_code"
+    if [[ -n "$_bp_out" ]]; then
+        echo ""
+        echo "  Ban persistence directories (FAIL):"
+        printf '%s\n' "$_bp_out"
+    fi
 
     # v1.230.0 P0-D4: when the transaction is not committed, the verdict lines
     # above are followed by the state, when it was recorded, ENFORCEMENT truth
@@ -818,6 +868,7 @@ nftban_health_cmd_truth() {
     return "$validator_rc"
 }
 
+export -f _nftban_health_ban_persistence_dirs
 export -f nftban_health_cmd_truth
 export -f nftban_cmd_health
 

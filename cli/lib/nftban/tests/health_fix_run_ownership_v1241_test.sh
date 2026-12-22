@@ -140,7 +140,7 @@ if [[ -z "$pidfn" ]]; then
 else
     P="$SB/pid"; mkdir -p "$P"
     # pidrun: the real function with systemctl/pgrep stubbed (daemon active, running PID 4242)
-    pidrun() { NFTBAN_RUN_DIR="$P" bash -c "systemctl(){ return 0; }; pgrep(){ echo 4242; }; $pidfn
+    pidrun() { NFTBAN_WRITERS_DIR="$P" bash -c "systemctl(){ return 0; }; pgrep(){ echo 4242; }; $pidfn
 _nftban_health_fix_stale_pid_file" 2>&1; }
     printf 'precious\n' > "$SB/victim"; ln -s "$SB/victim" "$P/nftband.pid"
     out=$(pidrun); rc=$?

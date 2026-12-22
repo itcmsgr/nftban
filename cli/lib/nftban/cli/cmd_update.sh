@@ -52,11 +52,35 @@ NFTBAN_GIT_REPO="${NFTBAN_GIT_REPO:-/opt/nftban}"
 NFTBAN_GIT_BRANCH="${NFTBAN_GIT_BRANCH:-main}"
 NFTBAN_UPDATE_BACKUP_COUNT="${NFTBAN_UPDATE_BACKUP_COUNT:-3}"
 
-# Lock file for preventing concurrent updates. Derives from NFTBAN_RUN_DIR
-# (the codebase-wide runtime-dir convention) so it resolves to the real
-# /run/nftban/update.lock in production but can be redirected to a sandbox
-# in tests.
-readonly UPDATE_LOCK_FILE="${NFTBAN_RUN_DIR:-/run/nftban}/update.lock"
+# Lock file for preventing concurrent updates. v1.241 FS-RUN-ROOT: in the root-only
+# /run/nftban-writers (2710 root:nftban, tmpfiles), not in /run/nftban, which the nftban service
+# account owns (it could replace the name with a symlink that `exec 9>` follows and truncates, or
+# hold a flock on a readable copy). NFTBAN_WRITERS_DIR redirects it to a sandbox in tests.
+readonly UPDATE_LOCK_FILE="${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/update.lock"
+# The pre-v1.241 path. Never opened, created, flocked or removed by this code: only used to
+# recognise a still-running pre-v1.241 updater during the upgrade window (_update_legacy_holder).
+readonly UPDATE_LEGACY_LOCK_FILE="${NFTBAN_RUN_DIR:-/run/nftban}/update.lock"
+
+# _update_legacy_holder — print the PID of a live ROOT process (other than this one) that holds
+# the pre-v1.241 update lock open, i.e. a pre-v1.241 `nftban update` still running during the
+# upgrade window, which locks only the old path. Evidence about a process, not trust in the
+# path: the service account can create or replace the old name, but it cannot make a root
+# process hold it open. DECISION-PENDING (owner): this refusal is the proposed upgrade-window
+# rule (design v2.3 (b)). Test seam: NFTBAN_PROC_DIR.
+_update_legacy_holder() {
+    local proc="${NFTBAN_PROC_DIR:-/proc}" p pid fd
+    for p in "$proc"/[0-9]*; do
+        pid="${p##*/}"
+        [[ "$pid" == "$$" || "$pid" == "${BASHPID:-$$}" ]] && continue
+        [[ "$(stat -c '%u' -- "$p" 2>/dev/null)" == "${NFTBAN_UPDATE_HOLDER_UID:-0}" ]] || continue
+        for fd in "$p"/fd/*; do
+            if [[ "$(readlink -- "$fd" 2>/dev/null)" == "$UPDATE_LEGACY_LOCK_FILE" ]]; then
+                printf '%s\n' "$pid"; return 0
+            fi
+        done
+    done
+    return 1
+}
 
 # Internal flags (exported for submodules)
 export _NFTBAN_UPDATE_FORCE=0
@@ -391,8 +415,12 @@ _cmd_update_main() {
 
     # Acquire exclusive lock to prevent concurrent updates
     _update_log INFO "Acquiring update lock..."
-    mkdir -p "${NFTBAN_RUN_DIR:-/run/nftban}" 2>/dev/null || true
+    # tmpfiles creates the directory; 0700 only when absent (e.g. a test sandbox). The lock file
+    # is created 0600: a lock any other account can open can be held by it.
+    [[ -d "${UPDATE_LOCK_FILE%/*}" ]] || mkdir -m 0700 -- "${UPDATE_LOCK_FILE%/*}" 2>/dev/null || true
+    local _um; _um=$(umask); umask 077
     exec 9>"$UPDATE_LOCK_FILE"
+    umask "$_um"
     if ! flock -n 9; then
         _update_log ERROR "Another update is already in progress — not starting a second one."
         # Best-effort: name the running updater so the user knows what holds the lock.
@@ -408,10 +436,19 @@ _cmd_update_main() {
             _update_log INFO "In-progress update: PID ${_holder}${_hstart:+ (started ${_hstart})}"
         fi
         _update_log INFO "Watch it finish:  tail -f ${UPDATE_LOG_FILE}"
-        _update_log INFO "Only if you are sure none is running (e.g. after a crash or reboot), 'nftban update force' clears a STALE lock."
+        _update_log INFO "The lock ends with that process, also after a crash or reboot; no file has to be removed."
         # We did NOT acquire the lock — a live updater holds it. Close our fd
         # but DO NOT remove the file: it belongs to the running updater.
         exec 9>&- 2>/dev/null || true
+        return 1
+    fi
+    # v1.241 upgrade window (DECISION-PENDING): a pre-v1.241 updater locks only the old path, so
+    # it is not excluded by the lock above. Refuse while one is still running; release our lock.
+    local _legacy=""
+    if _legacy=$(_update_legacy_holder); then
+        _update_log ERROR "Another update is already in progress (a pre-v1.241 updater, PID ${_legacy}) — not starting a second one."
+        _update_log INFO "Watch it finish:  tail -f ${UPDATE_LOG_FILE}"
+        _release_update_lock
         return 1
     fi
     _update_log INFO "Lock acquired"
@@ -634,6 +671,10 @@ _cmd_update_main_locked() {
     _update_log INFO "Package installation can take several minutes on systems with large nftables rulesets."
     _update_log INFO "Progress will be shown while the installation runs."
     local _install_started=$SECONDS
+    # v1.241 (D12-B): UTC start of THIS install. _update_record_is_current requires the installer's
+    # COMMITTED record to be newer, so a record from an earlier run cannot pass for this one.
+    local _update_started_utc
+    _update_started_utc=$(date -u +'%Y-%m-%dT%H:%M:%S.%NZ')
     _update_heartbeat_start "package install"
     local result=0
     # v1.198.3 PR-A (BUG-WATCHDOG-TIMER-UPDATE-SWAP-EXEC203-RACE): inhibit the
@@ -1063,6 +1104,33 @@ _cmd_update_main_locked() {
 # mapping in nftban_render_operator_readiness (core/nftban_output.sh).
 # Pinned by cli/lib/nftban/tests/update_degraded_render_truth_v225_test.sh.
 # -----------------------------------------------------------------------------
+# _update_record_is_current: rc 0 when the COMMITTED record in install_state was written by THIS
+# update. Before v1.241 only INSTALL_STATE was read; an installer that never started (lock held,
+# exit 75) or was killed early leaves the previous COMMITTED record, and it was reported as success.
+# The decision is the installer's own read-only check, the one the package scripts run
+# (nftban-installer --verify-install-state). Any failure to run it is "not current".
+#   package, version changed or --force : record newer than this install AND of the new version
+#   package, same version, not forced   : record of the installed version (the package manager may
+#                                         correctly do nothing, so no newer record can exist)
+#   git / local                         : record newer than this install; the installer of the source
+#                                         tree always runs, and its build stamp may differ from VERSION
+# Reads (dynamic scoping): source current_version new_version _update_started_utc _install_state_file
+_update_record_is_current() {
+    local _inst="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-installer"
+    local _since="${_update_started_utc:-}" _want="${new_version:-}"
+    case "${source:-}" in
+        git|local)
+            _want=$(nftban_install_state_field "$_install_state_file" "INSTALL_VERSION") || _want="" ;;
+        *)
+            if [[ "${current_version:-}" == "$_want" && "${_NFTBAN_UPDATE_FORCE:-0}" -ne 1 ]]; then
+                _since="1970-01-01T00:00:00Z"
+            fi ;;
+    esac
+    [[ -x "$_inst" && -n "$_since" && -n "$_want" ]] || return 1
+    "$_inst" --verify-install-state --expected-version "$_want" --not-before "$_since" \
+        --state-dir "${_install_state_file%/*}" >/dev/null 2>&1
+}
+
 _update_finalize_verdict() {
     # Adjudicate ONCE, from the single shared authority in
     # core/nftban_output.sh. If that authority is somehow not loaded we fail
@@ -1088,8 +1156,12 @@ _update_finalize_verdict() {
     # from the writer — internal/installer/state/file.go applyTerminalHygiene).
     # (if/elif, not a second `case`: there must be exactly ONE consolidated verdict
     #  case in this file — the dispatch below — and a structural guard counts it.)
+    local _indet_why="no readable INSTALL_STATE at ${_install_state_file}"
     if [[ "$_verdict_class" == "COMMITTED" ]]; then
-        :
+        if ! _update_record_is_current; then
+            _verdict_class="INDETERMINATE"
+            _indet_why="the COMMITTED record in ${_install_state_file} could not be confirmed as written by this update; the installer may not have run"
+        fi
     elif [[ "$_verdict_class" == "CONTRADICTORY" ]]; then
         _verdict_class="NOT_COMMITTED"
         _verdict_unknown_note=" (CONTRADICTORY — COMMITTED recorded beside a FAILURE_REASON)"
@@ -1346,7 +1418,7 @@ _update_finalize_verdict() {
             # "success" and does NOT delete state/update_failed; the pre-v1.230.0
             # code reached the legacy green arm here (an absent file defaulted to
             # COMMITTED) and did both.
-            _update_log WARN "=== Update outcome INDETERMINATE: v${current_version} → v${new_version} (${_update_duration}s); no readable INSTALL_STATE at ${_install_state_file} ==="
+            _update_log WARN "=== Update outcome INDETERMINATE: v${current_version} → v${new_version} (${_update_duration}s); ${_indet_why} ==="
             _update_write_history "$current_version" "$new_version" "indeterminate" "$install_type" "$_update_duration"
 
             echo ""
@@ -1358,6 +1430,7 @@ _update_finalize_verdict() {
                     "unchanged by this verdict — check it with 'nftban health'; an active firewall is NOT evidence this upgrade completed" || true
             fi
             echo ""
+            echo "  Reason: ${_indet_why}"
             echo "  This run cannot claim the upgrade succeeded and does not claim it failed."
             echo "  Re-establish the transaction record before treating the host as upgraded:"
             echo "      /usr/lib/nftban/bin/nftban-installer --repair   # re-runs post-install validation and rewrites install_state"
@@ -1471,13 +1544,8 @@ _cmd_update_repair() {
             fi
         fi
 
-        # Clean stale nftban update lock if exists and no process holds it
-        if [[ -f "$UPDATE_LOCK_FILE" ]]; then
-            if ! fuser "$UPDATE_LOCK_FILE" &>/dev/null 2>&1; then
-                rm -f "$UPDATE_LOCK_FILE" 2>/dev/null || true
-                _update_log INFO "Removed stale nftban update lock"
-            fi
-        fi
+        # v1.241: the nftban update lock file is not removed here (see the force branch in
+        # nftban_cmd_update): a leftover file does not block, and without fuser this removed a LIVE lock.
 
         # Run dpkg configure to finalize any pending configurations
         # (v1.241: confdef+confold — an edited conffile is kept, no prompt)
@@ -1514,13 +1582,6 @@ _cmd_update_repair() {
         fi
     else
         _update_log INFO "Not a dpkg-based system, skipping dpkg configure"
-        # Still clean stale nftban update lock on non-dpkg systems
-        if [[ -f "$UPDATE_LOCK_FILE" ]]; then
-            if ! fuser "$UPDATE_LOCK_FILE" &>/dev/null 2>&1; then
-                rm -f "$UPDATE_LOCK_FILE" 2>/dev/null || true
-                _update_log INFO "Removed stale nftban update lock"
-            fi
-        fi
     fi
 
     # Step 4: Offer backup restore if repair couldn't fully fix things
@@ -1996,7 +2057,19 @@ _cmd_update_verify() {
     if [[ -f "$_vf_state_file" ]]; then
         local _vf_istate
         _vf_istate=$(grep -m1 '^INSTALL_STATE=' "$_vf_state_file" 2>/dev/null | cut -d= -f2- || true)
+        # v1.241 (D12-B): a COMMITTED record of another version is not a verdict on the installed
+        # one. Package installs only (a source build stamp may differ from VERSION). The age of a
+        # same-version record cannot be judged here: this command has no update start time.
+        local _vf_iver="" _vf_itype=""
+        _vf_iver=$(grep -m1 '^INSTALL_VERSION=' "$_vf_state_file" 2>/dev/null | cut -d= -f2- || true)
+        _vf_itype=$(_detect_install_type)
+        if [[ "$_vf_istate" == "COMMITTED" && -n "$_vf_iver" && "$_vf_iver" != "$_cur_ver" \
+              && ( "$_vf_itype" == "rpm" || "$_vf_itype" == "deb" ) ]]; then
+            _vf_istate="STALE_RECORD"
+        fi
         case "$_vf_istate" in
+            STALE_RECORD)
+                _vf_check "installer verdict: the record is for v${_vf_iver}, installed is v${_cur_ver} — the installer did not record a commit of the installed version. Recover with: nftban update force" "FAIL" ;;
             COMMITTED|"")
                 _vf_check "installer verdict: ${_vf_istate:-none recorded} (no terminal failure)" "PASS" ;;
             *)
@@ -3231,13 +3304,9 @@ nftban_cmd_update() {
             ;;
         force|--force|reinstall)
             _NFTBAN_UPDATE_FORCE=1
-            # Clean stale lock file if exists and no process holds it
-            if [[ -f "$UPDATE_LOCK_FILE" ]]; then
-                if ! fuser "$UPDATE_LOCK_FILE" &>/dev/null 2>&1; then
-                    rm -f "$UPDATE_LOCK_FILE" 2>/dev/null || true
-                    _update_log INFO "Force mode: cleaned stale lock"
-                fi
-            fi
+            # v1.241: the lock file is never removed here. A leftover file does not block (the kernel
+            # drops the flock with its holder); the former fuser check removed a LIVE lock where
+            # fuser cannot run, and two updaters then ran together.
             _cmd_update_main "auto" ""
             ;;
         repair|--repair|fix)

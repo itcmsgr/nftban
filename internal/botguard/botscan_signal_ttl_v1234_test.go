@@ -138,7 +138,10 @@ func TestBotscanSignalTTL_EffectiveAndRequestedRecorded(t *testing.T) {
 	m.InitEnforcer(q)
 	m.config.Enabled = false
 	dir := t.TempDir()
-	m.config.BatchSignalFile = filepath.Join(dir, "batch_signals.jsonl")
+	m.config.BatchSignalFile = filepath.Join(dir, "botguard", "batch_signals.jsonl") // truth files: dir/state (v1.241)
+	if err := os.Mkdir(filepath.Join(dir, "botguard"), 0o750); err != nil {
+		t.Fatal(err)
+	}
 
 	cases := []struct {
 		ip, action string
@@ -174,7 +177,7 @@ func TestBotscanSignalTTL_EffectiveAndRequestedRecorded(t *testing.T) {
 		}
 	}
 
-	f, err := os.Open(filepath.Join(dir, botscanBanEvidenceName))
+	f, err := os.Open(filepath.Join(m.botscanTruthDir(), botscanBanEvidenceName))
 	if err != nil {
 		t.Fatalf("evidence record not written: %v", err)
 	}

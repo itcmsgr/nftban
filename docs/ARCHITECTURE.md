@@ -105,19 +105,19 @@ Key Principle: Single Writer Architecture
 
   User/Automation                CLI                     Daemon              nftables
        |                          |                         |                    |
-       |  nftban ban 1.2.3.4      |                         |                    |
+       |  nftban ban 192.0.2.10   |                         |                    |
        |------------------------->|                         |                    |
        |                          |                         |                    |
        |                          |  IPC: {"method":"ban",  |                    |
        |                          |        "params":{       |                    |
-       |                          |          "ip":"1.2.3.4" |                    |
+       |                          |       "ip":"192.0.2.10" |                    |
        |                          |        }}               |                    |
        |                          |------------------------>|                    |
        |                          |                         |                    |
        |                          |                         |  nft add element   |
        |                          |                         |  ip nftban         |
        |                          |                         |  blacklist_ipv4    |
-       |                          |                         |  { 1.2.3.4 }       |
+       |                          |                         |  { 192.0.2.10 }    |
        |                          |                         |------------------->|
        |                          |                         |                    |
        |                          |                         |<--- OK ------------|
@@ -125,7 +125,7 @@ Key Principle: Single Writer Architecture
        |                          |  IPC: {"success":true}  |                    |
        |                          |<------------------------|                    |
        |                          |                         |                    |
-       |  "1.2.3.4 banned"        |                         |                    |
+       |  "192.0.2.10 banned"     |                         |                    |
        |<-------------------------|                         |                    |
        |                          |                         |                    |
 ```
@@ -140,7 +140,7 @@ Key Principle: Single Writer Architecture
   Log Source           Detection Module          Event Bus           nftband
        |                      |                      |                   |
        |  Failed SSH login    |                      |                   |
-       |  from 5.6.7.8        |                      |                   |
+       |  from 198.51.100.8   |                      |                   |
        |--------------------->|                      |                   |
        |                      |                      |                   |
        |                      |  Threshold exceeded  |                   |
@@ -148,7 +148,7 @@ Key Principle: Single Writer Architecture
        |                      |--------------------->|                   |
        |                      |                      |                   |
        |                      |                      |  BanEvent{        |
-       |                      |                      |    IP: 5.6.7.8    |
+       |                      |                      | IP: 198.51.100.8  |
        |                      |                      |    Reason: login  |
        |                      |                      |    Duration: 1h   |
        |                      |                      |  }                |
@@ -390,7 +390,7 @@ The daemon communicates via a JSON-based protocol over Unix socket:
 {
   "method": "ban",
   "params": {
-    "ip": "1.2.3.4",
+    "ip": "192.0.2.10",
     "duration": "1h",
     "reason": "port scan"
   }
@@ -402,7 +402,7 @@ The daemon communicates via a JSON-based protocol over Unix socket:
 {
   "success": true,
   "data": {
-    "ip": "1.2.3.4",
+    "ip": "192.0.2.10",
     "banned_at": "2025-02-16T12:00:00Z",
     "expires_at": "2025-02-16T13:00:00Z"
   }

@@ -19,46 +19,94 @@
 package fhs
 
 import (
-	"fmt"
-	"os"
+	"errors"
+	"io/fs"
 	"strings"
 
 	"github.com/itcmsgr/nftban/internal/installer/executor"
 	"github.com/itcmsgr/nftban/internal/installer/logging"
 )
 
-// EnsureDirectories creates all required FHS directories with correct ownership.
+// EnsureDirectories creates all required FHS directories and sets their owner and mode.
 func EnsureDirectories(exec executor.Executor, log *logging.Logger) {
+	failed := 0
 	for _, d := range RequiredDirs {
-		if err := exec.MkdirAll(d.Path, os.FileMode(d.Mode)); err != nil {
-			log.Warn("mkdir %s: %v", d.Path, err)
-			continue
+		if !setDir(exec, log, d, true) {
+			failed++
 		}
-		if d.Owner != "" {
-			res := exec.Run("chown", d.Owner, d.Path)
-			if res.ExitCode != 0 {
-				log.Warn("chown %s %s: %s", d.Owner, d.Path, res.Stderr)
-			}
-		}
+	}
+	EnsureAuditorReports(exec, log)
+	if failed > 0 {
+		log.Warn("FHS directories: %d of %d not set, named above", failed, len(RequiredDirs))
+		return
 	}
 	log.Debug("FHS directories verified (%d paths)", len(RequiredDirs))
 }
 
-// SetPermissions runs the FHS permission script if available,
-// otherwise applies permissions directly.
-func SetPermissions(exec executor.Executor, log *logging.Logger) {
-	// Prefer the generated script (single source of truth)
-	if exec.FileExists(FHSPermissionsScript) {
-		res := exec.Run("bash", FHSPermissionsScript)
-		if res.ExitCode == 0 {
-			log.Debug("FHS permissions set via %s", FHSPermissionsScript)
-			return
-		}
-		log.Warn("fhs-permissions.sh failed (exit %d), applying manual fallback", res.ExitCode)
+// EnsureAuditorReports sets owner and mode of the files in reports/auditors (fhs-spec
+// file_permissions: root:nftban-auditor 0660) through descriptors. The installer is the one place
+// that sets this mode; it runs on install, upgrade and repair. A failure is logged only.
+func EnsureAuditorReports(exec executor.Executor, log *logging.Logger) {
+	dir := DataDir + "/reports/auditors"
+	if err := exec.SetDirFiles(dir, "root:nftban-auditor", 0660); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		log.Warn("files in %s (root:nftban-auditor 0660) not set: %v", dir, err)
 	}
+}
 
-	// Manual fallback: set key permissions directly
-	applyPermissions(exec, log)
+// setDir applies one DirSpec through the directory's descriptor (executor.SetDir). A path that
+// contains a link or is not a directory is refused, logged and left as it is. Without create a
+// missing directory is not a failure.
+func setDir(exec executor.Executor, log *logging.Logger, d DirSpec, create bool) bool {
+	owner := d.Owner
+	if owner == "" {
+		owner = "root:root"
+	}
+	err := exec.SetDir(d.Path, owner, d.Mode, create)
+	if err == nil || (!create && errors.Is(err, fs.ErrNotExist)) {
+		return true
+	}
+	log.Warn("directory %s (%s %04o) not set: %v", d.Path, owner, d.Mode, err)
+	return false
+}
+
+// SetPermissions sets owner and mode of the canonical directories and of the NFTBan binaries,
+// only where they differ, and reports what it did. Owner and mode of the files below /etc/nftban
+// and /var/lib/nftban come from their writers and from `nftban permissions enforce`, which the
+// installer runs in Validate. Changing the owner of nftban-core removes its file capability, so
+// SetCapabilities must run after this.
+//
+// Every tree derives from RequiredDirs, the same canonical authority EnsureDirectories uses and
+// the projection build/fhs-spec.yaml generates.
+func SetPermissions(exec executor.Executor, log *logging.Logger) {
+	failed := 0
+	for _, root := range []string{EtcDir, DataDir, CacheDir, RunDir} {
+		failed += applyCanonicalTree(exec, log, root)
+	}
+	dirs := []DirSpec{
+		{BinDir, 0755, "root:root"},
+		{NodeExporterDir, 0755, "nftban:nftban"}, // optional
+	}
+	// /var/log/nftban — canonical skeleton only (INV-LOG-OWN-01, v1.228.10).
+	for _, dir := range CanonicalLogDirs {
+		dirs = append(dirs, DirSpec{dir, 0750, "nftban:nftban"})
+	}
+	for _, d := range dirs {
+		if !setDir(exec, log, d, false) {
+			failed++
+		}
+	}
+	// v1.241 row 1286 (fhs-spec): the CLI, nftban-core and nftband are root:nftban 0750.
+	for _, bin := range []string{NftbanCLI, NftbanCoreBin, NftbandBin} {
+		if err := exec.SetFile(bin, "root:nftban", 0750); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			log.Warn("%s (root:nftban 0750) not set: %v", bin, err)
+			failed++
+		}
+	}
+	if failed > 0 {
+		log.Warn("FHS permissions: %d path(s) not set, named above", failed)
+		return
+	}
+	log.Debug("FHS permissions verified (canonical directories and binaries)")
 }
 
 // SetCapabilities sets Linux capabilities on binaries.
@@ -108,66 +156,14 @@ func SetCapabilities(exec executor.Executor, log *logging.Logger) {
 // Ownership is established on the canonical directory skeleton only. Files take their
 // ownership from the writer that creates them, which is where path authority exists —
 // the same rule the log tree adopted in v1.228.10.
-func applyCanonicalTree(exec executor.Executor, root string) {
+func applyCanonicalTree(exec executor.Executor, log *logging.Logger, root string) (failed int) {
 	for _, d := range RequiredDirs {
 		if d.Path != root && !strings.HasPrefix(d.Path, root+"/") {
 			continue
 		}
-		if !exec.FileExists(d.Path) {
-			continue
-		}
-		owner := d.Owner
-		if owner == "" {
-			owner = "root:root"
-		}
-		exec.Run("chown", owner, d.Path)
-		exec.Run("chmod", fmt.Sprintf("%04o", d.Mode), d.Path)
-	}
-}
-
-// applyPermissions sets ownership and mode on key directories/files.
-func applyPermissions(exec executor.Executor, log *logging.Logger) {
-	// Every tree below derives from RequiredDirs, the same canonical authority
-	// EnsureDirectories uses and the projection build/fhs-spec.yaml generates.
-	applyCanonicalTree(exec, EtcDir)   // /etc/nftban
-	applyCanonicalTree(exec, DataDir)  // /var/lib/nftban — preserves the auditor boundary
-	applyCanonicalTree(exec, CacheDir) // /var/cache/nftban
-	applyCanonicalTree(exec, RunDir)   // /run/nftban — preserves firewall-validate 2750
-
-	// /usr/lib/nftban/bin — root:root 0755. Not declared in RequiredDirs; package-owned
-	// content already ships root:root, so the directory alone is asserted here.
-	if exec.FileExists(BinDir) {
-		exec.Run("chown", "root:root", BinDir)
-		exec.Run("chmod", "0755", BinDir)
-	}
-
-	// /var/log/nftban — canonical skeleton only (INV-LOG-OWN-01, v1.228.10).
-	for _, dir := range CanonicalLogDirs {
-		if !exec.FileExists(dir) {
-			continue
-		}
-		exec.Run("chown", "nftban:nftban", dir)
-		exec.Run("chmod", "0750", dir)
-	}
-
-	// /var/lib/node_exporter/textfile_collector — nftban:nftban 0755 (optional)
-	if exec.FileExists(NodeExporterDir) {
-		exec.Run("chown", "nftban:nftban", NodeExporterDir)
-		exec.Run("chmod", "0755", NodeExporterDir)
-	}
-
-	// /usr/sbin/nftban* — root:nftban 0750
-	exec.Run("chown", "root:nftban", NftbanCLI)
-	exec.Run("chmod", "0750", NftbanCLI)
-
-	// v1.241 row 1286 (fhs-spec): nftban-core and nftband root:nftban 0750. chown clears the
-	// file capability; SetCapabilities runs after this step.
-	for _, bin := range []string{NftbanCoreBin, NftbandBin} {
-		if exec.FileExists(bin) {
-			exec.Run("chown", "root:nftban", bin)
-			exec.Run("chmod", "0750", bin)
+		if !setDir(exec, log, d, false) {
+			failed++
 		}
 	}
-
-	log.Debug("FHS permissions applied (manual fallback)")
+	return failed
 }

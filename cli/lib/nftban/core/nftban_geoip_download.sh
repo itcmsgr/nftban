@@ -157,8 +157,8 @@ _download_geoip() {
     # Create directory if it doesn't exist (atomic: mkdir + set perms without following symlinks)
     if [[ ! -d "${db_dir}" ]]; then
         mkdir -p "${db_dir}" || return 1
-        chown -h nftban:nftban "${db_dir}"
-        chmod 750 "${db_dir}"
+        chown -h root:nftban "${db_dir}"
+        chmod 2750 "${db_dir}"
     fi
 
     # Extract database
@@ -204,7 +204,7 @@ _download_geoip() {
     fi
 
     # Set ownership on extracted file BEFORE moving to final path (avoids chown-after-mv TOCTOU)
-    chown nftban:nftban "${mmdb_file}" 2>/dev/null || true
+    chown root:nftban "${mmdb_file}" 2>/dev/null || true
     chmod 640 "${mmdb_file}"
     mv -f "${mmdb_file}" "${db_file}"
 

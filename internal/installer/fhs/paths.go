@@ -18,10 +18,10 @@
 // =============================================================================
 package fhs
 
-// All paths match the FHS spec in build/fhs-spec.yaml and are enforced
-// by cli/lib/nftban/setup/fhs-permissions.sh at install time.
+// All paths match the FHS spec in build/fhs-spec.yaml. The installer sets the directories and
+// the binaries (permissions.go); `nftban permissions enforce` sets the files.
 //
-// Ownership/permission contract (from fhs-permissions.sh):
+// Ownership/permission contract (build/fhs-spec.yaml):
 //   /etc/nftban/*.conf          → root:nftban  0640
 //   /etc/nftban/*.local         → root:nftban  0640
 //   /usr/lib/nftban/*.sh        → root:root    0755
@@ -192,9 +192,6 @@ const (
 	// NftablesConf is the system nftables configuration file.
 	NftablesConf = "/etc/nftables.conf"
 
-	// FHSPermissionsScript is the generated FHS permissions script.
-	FHSPermissionsScript = "/usr/lib/nftban/setup/fhs-permissions.sh"
-
 	// TmpfilesConf is the systemd-tmpfiles configuration file.
 	TmpfilesConf = "/usr/lib/tmpfiles.d/nftban.conf"
 )
@@ -252,12 +249,12 @@ var RequiredDirs = []DirSpec{
 	// Top dir + integrity-sensitive subdirs are root:nftban (security boundary).
 	// Writable subdirs are nftban:nftban.
 	{DataDir, 0750, "root:nftban"},
-	{StateDir, 02750, "root:nftban"}, // v1.237 C1 (fhs-spec state note): root writes, nftban group reads; setgid: new entries get group nftban
-	{FeedsDir, 02750, "root:nftban"}, // v1.238 D-2: setgid, so nftband (no CAP_CHOWN) writes records with group nftban
-	{PanelsDir, 0750, "nftban:nftban"},
+	{StateDir, 02750, "root:nftban"},  // v1.237 C1 (fhs-spec state note): root writes, nftban group reads; setgid: new entries get group nftban
+	{FeedsDir, 02750, "root:nftban"},  // v1.238 D-2: setgid, so nftband (no CAP_CHOWN) writes records with group nftban
+	{PanelsDir, 02750, "root:nftban"}, // v1.241 FS-NOFOLLOW D13 B (fhs-spec panels note)
 	{DataDir + "/banned", 0750, "nftban:nftban"},
 	{DataDir + "/whitelist", 0750, "nftban:nftban"},
-	{DataDir + "/geoip", 0750, "nftban:nftban"},
+	{DataDir + "/geoip", 02750, "root:nftban"}, // v1.241 FS-NOFOLLOW D13 B (fhs-spec geoip note): root writes, nftban group reads; setgid
 	{DataDir + "/reports", 0750, "nftban:nftban"},
 	{DataDir + "/reports/baseline", 0750, "nftban:nftban"},
 	{DataDir + "/reports/auditors", 0770, "root:nftban-auditor"},
@@ -267,10 +264,10 @@ var RequiredDirs = []DirSpec{
 	{DataDir + "/config", 0750, "nftban:nftban"},
 	{DataDir + "/metrics", 0750, "nftban:nftban"},
 	{DataDir + "/snapshots", 0750, "nftban:nftban"},
-	{DataDir + "/exports", 0750, "nftban:nftban"},
-	{DataDir + "/stats", 0750, "nftban:nftban"},
-	{DataDir + "/stats/history", 0750, "nftban:nftban"},
-	{DataDir + "/stats/profiles", 0750, "nftban:nftban"},
+	{DataDir + "/exports", 02750, "root:nftban"}, // v1.241 D18, D13 B
+	{DataDir + "/stats", 02750, "root:nftban"},          // v1.241 FS-NOFOLLOW D13 B (fhs-spec stats note)
+	{DataDir + "/stats/history", 02750, "root:nftban"},  // v1.241 FS-NOFOLLOW D13 B
+	{DataDir + "/stats/profiles", 02750, "root:nftban"}, // v1.241 FS-NOFOLLOW D13 B
 	{DataDir + "/queue", 0750, "nftban:nftban"},
 	{DataDir + "/queue/pending", 0750, "nftban:nftban"},
 	{DataDir + "/queue/work", 0750, "nftban:nftban"},
@@ -278,13 +275,13 @@ var RequiredDirs = []DirSpec{
 	{DataDir + "/mailspool", 0750, "nftban:nftban"},
 	{DataDir + "/botguard", 0750, "nftban:nftban"},
 	{DataDir + "/tunnel", 0750, "nftban:nftban"},
-	{DataDir + "/analytics", 0750, "nftban:nftban"},
+	{DataDir + "/analytics", 02750, "root:nftban"}, // v1.241 FS-NOFOLLOW D13 B (fhs-spec analytics note)
 	{DataDir + "/backup", 0750, "root:nftban"},
 	{DataDir + "/login", 0750, "nftban:nftban"},
 	{DataDir + "/portscan", 0750, "nftban:nftban"},
-	{DataDir + "/recorder", 0750, "nftban:nftban"},
+	{DataDir + "/recorder", 02750, "root:nftban"}, // v1.241 FS-NOFOLLOW D13 B (fhs-spec recorder note)
 	{DataDir + "/staging", 0750, "nftban:nftban"},
-	{DataDir + "/suricata", 0750, "nftban:nftban"},
+	{DataDir + "/suricata", 02750, "root:nftban"}, // v1.241 FS-NOFOLLOW D13 B (fhs-spec suricata note)
 	{DataDir + "/update-backups", 0750, "root:nftban"},
 	{DataDir + "/watchdog", 0750, "nftban:nftban"},
 	{DataDir + "/pro", 0750, "root:nftban"},

@@ -40,6 +40,7 @@ import (
 
 	"github.com/itcmsgr/nftban/internal/nftbanconf"
 	"github.com/itcmsgr/nftban/internal/safeconv"
+	"github.com/itcmsgr/nftban/internal/safety"
 	"github.com/itcmsgr/nftban/pkg/version"
 	"github.com/oschwald/maxminddb-golang"
 )
@@ -239,7 +240,9 @@ func cmdGeoipUpdate(cfg *nftbanconf.Config) error {
 
 	// Step 1: Ensure directory exists
 	fmt.Println("Step 1: Preparing database directory...")
-	if err := os.MkdirAll(dbDir, 0755); err != nil {
+	// v1.241 FS-NOFOLLOW (D13 B): the directory is root:nftban 2750 (fhs-spec); every write
+	// below goes through internal/safety (no link followed, trusted parent required).
+	if err := safety.SafeMkdirAll(dbDir, 0750); err != nil {
 		return fmt.Errorf("failed to create directory %s: %w", dbDir, err)
 	}
 	fmt.Printf("  ✅ Directory ready: %s\n", dbDir)
@@ -286,7 +289,7 @@ func cmdGeoipUpdate(cfg *nftbanconf.Config) error {
 		// Restore backup if exists
 		if _, statErr := os.Stat(dbBackup); statErr == nil {
 			fmt.Println("  ❌ Download failed, restoring backup...")
-			os.Rename(dbBackup, dbFile)
+			_ = safety.DurableRename(dbBackup, dbFile)
 		}
 		// A provider that has not published the file yet is not a failure while a valid database
 		// is in place: keep it and report its age. With no valid database it stays a failure.
@@ -307,7 +310,7 @@ func cmdGeoipUpdate(cfg *nftbanconf.Config) error {
 		// Restore backup if exists
 		if _, statErr := os.Stat(dbBackup); statErr == nil {
 			fmt.Println("  ❌ Verification failed, restoring backup...")
-			os.Rename(dbBackup, dbFile)
+			_ = safety.DurableRename(dbBackup, dbFile)
 		}
 		return fmt.Errorf("database verification failed: %w", err)
 	}
@@ -648,7 +651,7 @@ func copyFile(src, dst string) error {
 	}
 	defer sourceFile.Close()
 
-	destFile, err := os.Create(dst)
+	destFile, err := safety.SafeCreate(dst, 0640)
 	if err != nil {
 		return err
 	}
@@ -701,7 +704,7 @@ func downloadAndDecompressGzip(url, destPath string) error {
 	defer gzReader.Close()
 
 	// Write decompressed data to temp file
-	out, err := os.Create(tmpFile)
+	out, err := safety.SafeCreate(tmpFile, 0640)
 	if err != nil {
 		return err
 	}
@@ -714,7 +717,7 @@ func downloadAndDecompressGzip(url, destPath string) error {
 	}
 
 	// Move temp file to final location
-	if err := os.Rename(tmpFile, destPath); err != nil {
+	if err := safety.DurableRename(tmpFile, destPath); err != nil {
 		os.Remove(tmpFile)
 		return err
 	}
@@ -823,7 +826,7 @@ func downloadMaxMindTarGz(url, destPath, licenseKey string) error {
 		// Look for .mmdb file
 		if strings.HasSuffix(header.Name, ".mmdb") {
 			// Write to temp file
-			out, err := os.Create(tmpFile)
+			out, err := safety.SafeCreate(tmpFile, 0640)
 			if err != nil {
 				return err
 			}
@@ -836,7 +839,7 @@ func downloadMaxMindTarGz(url, destPath, licenseKey string) error {
 			}
 
 			// Move temp file to final location
-			if err := os.Rename(tmpFile, destPath); err != nil {
+			if err := safety.DurableRename(tmpFile, destPath); err != nil {
 				os.Remove(tmpFile)
 				return err
 			}

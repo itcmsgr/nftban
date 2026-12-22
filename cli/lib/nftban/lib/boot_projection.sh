@@ -514,11 +514,15 @@ nftban_boot_projection_publish() {  # <rendered> <out> [--stage]
 # Write safety in the service-account-owned directory: the new record is created with O_EXCL
 # (noclobber) and written through that same open, then renamed over the old entry. A name swapped
 # in between ends as a non-root file or a symlink there, which the validator refuses: fail closed.
+# v1.241 FS-RUN-ROOT: the record moved to the root-only /run/nftban-writers (same dir as the boot
+# helper). The validator no longer reads the old /run/nftban record, and an absent or untrusted
+# record already falls back to the kernel comparison, so this repair is defence in depth only; the
+# old /run/nftban file is never touched (no chown, no delete, no replace).
 # Tests: NFTBAN_BOOT_STATE_DIR (same override as the boot helper), NFTBAN_BOOT_STATE_TRUST_UID.
 # Returns 0 when nothing was needed or the record was replaced, 1 when the replace failed.
 # -----------------------------------------------------------------------------
 nftban_boot_content_state_repair() {
-    local quiet="${1:-}" dir="${NFTBAN_BOOT_STATE_DIR:-/run/nftban}" trust="${NFTBAN_BOOT_STATE_TRUST_UID:-0}" f u tmp
+    local quiet="${1:-}" dir="${NFTBAN_BOOT_STATE_DIR:-/run/nftban-writers}" trust="${NFTBAN_BOOT_STATE_TRUST_UID:-0}" f u tmp
     f="$dir/boot-content.state"
     [[ -e "$f" || -L "$f" ]] || return 0
     if [[ -f "$f" && ! -L "$f" ]]; then

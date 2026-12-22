@@ -60,7 +60,7 @@ RestrictSUIDSGID=true
 LockPersonality=true
 
 # Filesystem access
-ReadWritePaths=/var/lib/nftban/pro
+ReadWritePaths=/var/lib/nftban/pro/license
 ReadOnlyPaths=/etc/nftban
 
 # Network for Pro API calls

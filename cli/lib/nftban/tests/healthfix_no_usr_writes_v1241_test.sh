@@ -130,10 +130,10 @@ pe() { # pe <args> : the real module, PERMS_DRYRUN=1 (prints, writes nothing), a
 o=$(pe --no-usr)
 grep -qF 'Starting permission enforcement (dry-run: 1)' <<<"$o" && ok "the permissions module loaded and ran in dry-run" || no "the permissions module did not run" "[$o]"
 grep -q '/usr/share/nftban-f2a3c-absent' <<<"$o" && no "--no-usr still acts on a /usr spec dir" "[$o]" || ok "--no-usr: the /usr spec dir is skipped"
-grep -qF "Fixing permissions: $E/d (777 → 750)" <<<"$o" && ok "--no-usr: a non-/usr spec dir is still enforced" || no "non-/usr dir not enforced" "[$o]"
+grep -qE "Would fix directory: $E/d \(DRYRUN: .* 777 → .* 750\)" <<<"$o" && ok "--no-usr: a non-/usr spec dir is still enforced" || no "non-/usr dir not enforced" "[$o]"
 grep -qE 'CALLED_LIB_FILES|CALLED_SBIN' <<<"$o" && no "--no-usr ran the /usr lib/sbin sweeps" || ok "--no-usr: perms_enforce_lib_files / perms_enforce_sbin not run"
 o=$(pe)
-grep -qF 'Creating missing directory: /usr/share/nftban-f2a3c-absent' <<<"$o" && grep -q CALLED_LIB_FILES <<<"$o" && grep -q CALLED_SBIN <<<"$o" \
+grep -qF 'Would fix directory: /usr/share/nftban-f2a3c-absent (DRYRUN: create ' <<<"$o" && grep -q CALLED_LIB_FILES <<<"$o" && grep -q CALLED_SBIN <<<"$o" \
     && ok "no argument (nftban permissions enforce): /usr dirs + lib/sbin sweeps as before" || no "default enforce changed" "[$o]"
 [[ "$(stat -c %a "$E/d")" == "777" ]] && ok "dry-run wrote nothing" || no "dry-run wrote"
 

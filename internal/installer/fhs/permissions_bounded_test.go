@@ -6,7 +6,7 @@
 // meta:name="installer-fhs-permissions-bounded-test"
 // meta:type="test"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
-// meta:description="Regression guard for the FHS fallback permission path. applyPermissions is the installer's FALLBACK, reached when the generated primary script is missing or fails. It previously carried five `chown -R` calls that were strictly WEAKER than the primary path they stand in for: `chown -R nftban:nftban /var/lib/nftban` flattened reports/auditors (root:nftban-auditor 0770/0660 audit-evidence boundary) plus backup/, update-backups/ and pro/ (root:nftban), and `chown -R nftban:nftban /run/nftban` flattened firewall-validate (root:nftban 2750) — while the primary generated script explicitly EXCLUDES the auditor tree and re-applies it separately. Asserts: (a) no ownership/mode command ever carries a recursive flag; (b) the heterogeneous canonical boundaries are applied with their DECLARED owner, not the tree default; (c) every emitted chown target is a path RequiredDirs declares, so the fallback cannot mutate anything outside the canonical skeleton."
+// meta:description="Regression guard for the FHS fallback permission path. SetPermissions (until v1.241 the fallback applyPermissions, which never ran because the generated script always exited 0) previously carried five `chown -R` calls that were strictly WEAKER than the primary path they stand in for: `chown -R nftban:nftban /var/lib/nftban` flattened reports/auditors (root:nftban-auditor 0770/0660 audit-evidence boundary) plus backup/, update-backups/ and pro/ (root:nftban), and `chown -R nftban:nftban /run/nftban` flattened firewall-validate (root:nftban 2750) — while the FHS spec excludes the auditor tree. Asserts: (a) no ownership/mode command ever carries a recursive flag; (b) the heterogeneous canonical boundaries are applied with their DECLARED owner, not the tree default; (c) every emitted chown target is a path RequiredDirs declares, so the fallback cannot mutate anything outside the canonical skeleton."
 // meta:inventory.files="internal/installer/fhs/permissions.go,internal/installer/fhs/paths.go"
 // meta:inventory.privileges="none"
 // =============================================================================
@@ -19,7 +19,7 @@ import (
 	"github.com/itcmsgr/nftban/internal/installer/logging"
 )
 
-// runFallback drives applyPermissions with every canonical directory present, so
+// runFallback drives SetPermissions with every canonical directory present, so
 // the bounded loop actually emits a command for each one.
 func runFallback(t *testing.T) []executor.RecordedCommand {
 	t.Helper()
@@ -31,7 +31,7 @@ func runFallback(t *testing.T) []executor.RecordedCommand {
 		m.Dirs[d] = true
 	}
 	m.Dirs[BinDir] = true
-	applyPermissions(m, logging.New(t.TempDir()+"/fallback.log", false))
+	SetPermissions(m, logging.New(t.TempDir()+"/fallback.log", false))
 	if len(m.Commands) == 0 {
 		t.Fatal("no commands recorded — the fallback did nothing, so this test proves nothing")
 	}
@@ -47,10 +47,8 @@ func TestFallbackPermissionsAreNeverRecursive(t *testing.T) {
 		}
 		for _, a := range c.Args {
 			if a == "-R" || a == "--recursive" {
-				t.Errorf("recursive ownership/mode mutation in the FALLBACK path: %s %v\n"+
-					"  RECOVERY/FALLBACK MUST NOT BE WEAKER THAN PRIMARY.\n"+
-					"  The primary generated script uses bounded `find` with explicit exclusions;\n"+
-					"  a recursive fallback flattens the canonical matrix it stands in for.", c.Name, c.Args)
+				t.Errorf("recursive ownership/mode mutation: %s %v\n"+
+					"  a recursive change flattens the canonical matrix of the FHS spec.", c.Name, c.Args)
 			}
 		}
 	}

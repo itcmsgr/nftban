@@ -25,7 +25,10 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+
+	"github.com/itcmsgr/nftban/internal/safety"
 )
 
 // DefaultLogPath is the standard installer log location.
@@ -80,10 +83,18 @@ func New(logPath string, verbose bool) *Logger {
 	}
 
 	// Ensure parent directory exists
-	if err := os.MkdirAll(filepath.Dir(logPath), 0750); err == nil {
-		f, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0640)
-		if err == nil {
+	if _, err := os.Stat(filepath.Dir(logPath)); os.IsNotExist(err) {
+		_ = safety.SafeMkdirAll(filepath.Dir(logPath), 0750) // a failure shows as the open failing below
+	}
+	// v1.241 FS-NOFOLLOW (D13 A; trust boundary: fhs-spec /var/log/nftban note): the service account
+	// owns the log directory, so a link at the name is refused and a FIFO never blocks the installer;
+	// either way logging continues to the console only, as for any other open failure.
+	f, err := os.OpenFile(filepath.Clean(logPath), os.O_APPEND|os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0640)
+	if err == nil {
+		if fi, serr := f.Stat(); serr == nil && fi.Mode().IsRegular() {
 			l.logFile = f
+		} else {
+			_ = f.Close()
 		}
 	}
 

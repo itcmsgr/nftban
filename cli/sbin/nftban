@@ -1652,6 +1652,7 @@ main() {
 
             case "$_prot_state" in
                 PROTECTED)   echo "  Protection:  PROTECTED" ;;
+                PROTECTED:converging) echo "  Protection:  PROTECTED (converging)" ;;  # v1.241 D3
                 MONITORING)  echo "  Protection:  MONITORING (no detection modules enabled)" ;;
                 DEGRADED*)   echo "  Protection:  ${_prot_state}" ;;
                 DISABLED)    echo "  Protection:  DISABLED" ;;

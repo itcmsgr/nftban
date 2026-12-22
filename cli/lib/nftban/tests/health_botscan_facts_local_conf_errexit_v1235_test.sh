@@ -54,7 +54,7 @@ printf '#!/bin/sh\nexit 3\n' > "$SB/bin/systemctl"; chmod 0755 "$SB/bin/systemct
 # One sandbox per arm. main.conf mirrors the shipped default shape: enabled, mode both.
 mk_case(){ # <name> -> prints the case dir
     local d="$SB/$1"
-    mkdir -p "$d/etc/conf.d/botscan" "$d/var/botscan" "$d/var/botguard" "$d/log"
+    mkdir -p "$d/etc/conf.d/botscan" "$d/var/botscan" "$d/var/state" "$d/log"
     printf 'BOTSCAN_ENABLED="true"\nBOTSCAN_ACTION_MODE="both"\nBOTSCAN_404_TRACKING=true\n' \
         > "$d/etc/conf.d/botscan/main.conf"
     printf '%s' "$d"
@@ -195,7 +195,7 @@ if [[ "$HAVE_JQ" -eq 1 ]]; then
     printf '{"health_state":"OK","last_run_ts":' > "$d/var/botscan/runstate.json"
     check_case J1 "$d" true both UNKNOWN UNKNOWN UNKNOWN
     d="$(mk_case j2)"
-    printf '{"batch_handoff_errors":' > "$d/var/botguard/botscan_consumer_status.json"
+    printf '{"batch_handoff_errors":' > "$d/var/state/botscan_consumer_status.json"
     check_case J2 "$d" true both UNKNOWN UNKNOWN UNKNOWN
 else
     echo "  - J1/J2 not run: jq missing (the facts layer skips both JSON reads without jq)"
