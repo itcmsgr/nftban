@@ -459,8 +459,9 @@ nftban_pro_cmd_status() {
     fi
 
     # v1.241 D23: consent decides whether anything is sent; a licence never does.
-    local consent
+    local consent vm_paused
     consent=$(nftban_pro_consent_effective)
+    vm_paused=$(nftban_pro_vmagent_paused_notice)
 
     # Determine overall Pro status
     if [[ "$token_exists" == "true" ]] && [[ "$license_status" == "active" ]] && [[ "$consent" == on ]]; then
@@ -472,6 +473,7 @@ nftban_pro_cmd_status() {
 {
   "pro_enabled": $pro_enabled,
   "consent": "${consent%%:*}",
+  "vmagent_pro_paused": $([[ -n "$vm_paused" ]] && echo true || echo false),
   "token": {
     "exists": $token_exists,
     "valid_permissions": $token_valid,
@@ -502,6 +504,7 @@ EOF
         echo "  Status: ACTIVE"
     elif [[ "$token_exists" == "true" && "$consent" != on ]]; then
         echo "  Status: $(nftban_pro_consent_message "$consent")"
+        [[ -n "$vm_paused" ]] && echo "          $vm_paused"
     elif [[ "$token_exists" == "true" ]]; then
         echo "  Status: CONFIGURED (subscription ${license_status})"
     else
@@ -586,7 +589,7 @@ nftban_pro_cmd_disable() {
 
     # Stop vmagent if configured for Pro. v1.241 D23: and move its PRO config aside, so no
     # restart (Restart=always, boot, a manual start) resumes sending to the portal.
-    local vm_cfg=/etc/victoriametrics/vmagent.yml
+    local vm_cfg="$NFTBAN_PRO_VMAGENT_CONFIG"
     if nftban_pro_vmagent_config_is_pro "$vm_cfg"; then
         echo "  Stopping vmagent (Pro remote_write)..."
         systemctl stop vmagent 2>/dev/null || true

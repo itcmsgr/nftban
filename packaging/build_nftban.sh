@@ -1976,6 +1976,15 @@ if [ -f /usr/lib/nftban/core/nftban_botscan.sh ]; then
     NFTBAN_LIB_DIR=/usr/lib/nftban bash -c 'source /usr/lib/nftban/core/nftban_botscan.sh >/dev/null 2>&1 && nftban_botscan_migrate_legacy_patterns' 2>/dev/null || true
 fi
 
+# v1.241 D23 (owner decision B): a vmagent sending to PRO without a recorded consent is paused
+# (config moved aside, then stopped + disabled); any other vmagent is left alone. Resume:
+# nftban metrics enable --pro. Twin of the DEB postinst block. Idempotent. Never fails.
+if [ -r /usr/lib/nftban/lib/nftban_pro.sh ]; then
+    _nftban_vmp_out=\$(NFTBAN_LIB_DIR=/usr/lib/nftban bash -c '. /usr/lib/nftban/lib/nftban_pro.sh >/dev/null 2>&1 && nftban_pro_upgrade_pause_vmagent' 2>&1) || true
+    [ -n "\$_nftban_vmp_out" ] && echo "[NFTBan WARN] \$_nftban_vmp_out"
+    unset _nftban_vmp_out
+fi
+
 # v1.240 (P12-E01, owner 2026-12-06): displaced package-manager config (twin of the DEB
 # postinst block). Blacklist entries missing from the active blacklist are re-banned through
 # \`nftban ban\` (refusals logged, never forced); other copies are archived to

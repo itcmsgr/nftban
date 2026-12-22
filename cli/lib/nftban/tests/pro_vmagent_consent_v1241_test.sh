@@ -86,7 +86,7 @@ fi
 echo "=== D. pro disable moves the PRO config aside ==="
 disable() { # disable <config text>
     rm -rf "$W/d"; mkdir -p "$W/d"; printf '%s\n' "$1" > "$W/d/vmagent.yml"; : > "$W/systemctl.log"
-    PATH="$W/bin:/usr/bin:/bin" NFTBAN_LIB_DIR="$LIBDIR" NFTBAN_PRO_DATA_DIR="$W/pro" D="$W/d" bash -c '
+    PATH="$W/bin:/usr/bin:/bin" NFTBAN_LIB_DIR="$LIBDIR" NFTBAN_PRO_DATA_DIR="$W/pro" NFTBAN_PRO_VMAGENT_CONFIG="$W/d/vmagent.yml" D="$W/d" bash -c '
         source "$NFTBAN_LIB_DIR/lib/nftban_pro.sh" >/dev/null 2>&1; set +e
         fn=$(awk "/^nftban_pro_cmd_disable\\(\\)/{f=1} f{print} f&&/^\\}/{exit}" "$NFTBAN_LIB_DIR/cli/cmd_pro.sh")
         eval "${fn//\/etc\/victoriametrics/$D}"

@@ -693,6 +693,9 @@ nftban_health_check_pro() {
         consent=$(nftban_pro_consent_effective)
         if [[ "$consent" != on ]]; then
             NFTBAN_HEALTH_ISSUES["pro"]="$(nftban_pro_consent_message "$consent")"
+            local vm_paused
+            vm_paused=$(nftban_pro_vmagent_paused_notice)
+            [[ -n "$vm_paused" ]] && NFTBAN_HEALTH_ISSUES["pro"]+=$'\n'"     $vm_paused"
             if [[ "$consent" == off ]]; then
                 NFTBAN_HEALTH_RESULTS["pro"]=$HEALTH_NOT_INSTALLED
                 return $HEALTH_NOT_INSTALLED

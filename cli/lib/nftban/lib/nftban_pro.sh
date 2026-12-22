@@ -255,6 +255,45 @@ nftban_pro_vmagent_config_is_pro() {
     [[ -n "${NFTBAN_PRO_REMOTE_WRITE_URL:-}" ]] && grep -qF -- "$NFTBAN_PRO_REMOTE_WRITE_URL" "$f" 2>/dev/null
 }
 
+# v1.241 D23 (owner 2026-12-22, decision B): on install/upgrade (DEB postinst and RPM %post,
+# twins), a vmagent that sends to PRO without a recorded consent is paused: its config is moved
+# aside FIRST (so no restart, reboot or interrupted run can send with it), then vmagent is
+# stopped and disabled. Acts only on a config matching nftban_pro_vmagent_config_is_pro; any
+# other vmagent config, or none, is left alone. Idempotent: once moved, a re-run does nothing.
+# Resume: `nftban metrics enable --pro` (records consent=on, writes a new config, starts vmagent).
+NFTBAN_PRO_VMAGENT_PAUSED_LINE="PRO metrics paused after upgrade: consent not recorded — run: nftban metrics enable --pro"
+nftban_pro_upgrade_pause_vmagent() {
+    local cfg="$NFTBAN_PRO_VMAGENT_CONFIG" st aside
+    [[ $EUID -eq 0 ]] || return 0
+    nftban_pro_vmagent_config_is_pro "$cfg" || return 0
+    st=$(nftban_pro_consent_effective)
+    [[ "$st" == on ]] && return 0
+    aside="${cfg}.pro-paused-upgrade.$(date +%Y%m%d_%H%M%S)"
+    if ! mv -f -- "$cfg" "$aside"; then
+        echo "WARNING: could not move the PRO vmagent config aside ($cfg); stopping vmagent"
+    fi
+    systemctl stop vmagent >/dev/null 2>&1 || true
+    systemctl disable vmagent >/dev/null 2>&1 || true
+    if [[ "$st" == off ]]; then
+        echo "PRO metrics stopped: PRO disabled by the operator; the vmagent config was moved to $aside"
+    else
+        echo "$NFTBAN_PRO_VMAGENT_PAUSED_LINE (vmagent config moved to $aside)"
+    fi
+    return 0
+}
+
+# nftban_pro_vmagent_paused_notice: prints the paused line while the upgrade pause above is in
+# effect (a moved-aside PRO config, no live PRO config, consent not on); nothing otherwise.
+nftban_pro_vmagent_paused_notice() {
+    local cfg="$NFTBAN_PRO_VMAGENT_CONFIG" p
+    [[ "$(nftban_pro_consent_effective)" == on ]] && return 0
+    nftban_pro_vmagent_config_is_pro "$cfg" && return 0
+    for p in "$cfg".pro-paused-upgrade.*; do
+        [[ -f "$p" ]] && { echo "$NFTBAN_PRO_VMAGENT_PAUSED_LINE"; return 0; }
+    done
+    return 0
+}
+
 # v1.241 D23: /var/lib/nftban/pro is root's (class B): inventory.json, inventory.sha256 and
 # last_submit.json are written only by root, through the existing atomic writer
 # (core/nftban_file_ops.sh: temp in the same directory, rename). The directory must be
@@ -364,6 +403,7 @@ nftban_pro_clear_operator_disabled() {
 # mark in status.json also means nothing is sent (opt-out wins). No update, repair, reboot
 # or licence refresh writes this file.
 : "${NFTBAN_PRO_CONSENT_FILE:=/etc/nftban/pro.consent}"
+: "${NFTBAN_PRO_VMAGENT_CONFIG:=/etc/victoriametrics/vmagent.yml}"
 
 # nftban_pro_consent_state: prints on | off | missing | unsafe:<reason>. rc 0 always.
 # Safe = a regular file (not a symlink) owned by root, not group/world-writable, in a
@@ -1567,6 +1607,8 @@ export -f nftban_pro_get_server_id
 export -f nftban_pro_collect_inventory
 export -f _nftban_pro_root_write
 export -f nftban_pro_vmagent_config_is_pro
+export -f nftban_pro_upgrade_pause_vmagent
+export -f nftban_pro_vmagent_paused_notice
 export -f nftban_pro_consent_effective
 export -f nftban_pro_consent_message
 export -f nftban_pro_save_inventory
