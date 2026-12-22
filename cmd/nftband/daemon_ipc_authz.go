@@ -20,6 +20,7 @@
 package main
 
 import (
+	"fmt"
 	"os/user"
 	"strconv"
 )
@@ -160,6 +161,30 @@ func rolePermits(role ipcRole, method string) bool {
 		return ok
 	}
 	return false // roleSuricata and anything unknown
+}
+
+// operatorAuditLine is the journal line for a state-changing request of an NFTBan operator (v1.241):
+// uid and name come from SO_PEERCRED, not from the request. "" for reads and for other roles. Values
+// from the request are quoted and cut, so they cannot forge a second line.
+func operatorAuditLine(role ipcRole, uid uint32, req SocketRequest, ok bool) string {
+	if _, write := userWriteMethods[req.Method]; role != roleUser || !write {
+		return ""
+	}
+	name, found := peerUserName(uid)
+	if !found {
+		name = "unknown"
+	}
+	line := fmt.Sprintf("[OPERATOR] uid=%d user=%q method=%s success=%v", uid, name, req.Method, ok)
+	for _, key := range []string{"ip", "set", "element", "port", "source"} {
+		if v, present := req.Params[key]; present {
+			s := fmt.Sprint(v)
+			if len(s) > 64 {
+				s = s[:64]
+			}
+			line += fmt.Sprintf(" %s=%q", key, s)
+		}
+	}
+	return line
 }
 
 // whitelistSets hold the lockout-critical allow entries (system, session and management
