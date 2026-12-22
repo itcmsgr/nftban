@@ -480,7 +480,7 @@ export_connectors() {
                         any_failed=1
                         continue
                     fi
-                    netrc_file=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/nftban-es-netrc.XXXXXX") || {
+                    netrc_file=$(nftban_mktemp nftban-es-netrc) || {
                         record_export_result "elasticsearch" "false" "mktemp_failed"; any_failed=1; continue; }
                     es_host=$(echo "$url" | sed -E 's|https?://([^/:]+).*|\1|')
                     printf 'machine %s login %s password %s\n' "$es_host" "$CONNECTOR_ES_USER" "$CONNECTOR_ES_PASS" > "$netrc_file"
@@ -699,7 +699,7 @@ export_portal() {
         return 1
     fi
     local response http_code hdr_file
-    hdr_file=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/portal_hdr.XXXXXX") || {
+    hdr_file=$(nftban_mktemp portal_hdr) || {
         record_export_result "portal" "false" "mktemp_failed"
         return 1
     }
