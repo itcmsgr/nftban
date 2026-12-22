@@ -236,7 +236,9 @@ _cmd_connector_list() {
                 elasticsearch) target="${CONNECTOR_ES_URL:-not set}" ;;
                 kafka)         target="${CONNECTOR_KAFKA_BROKERS:-not set}" ;;
                 syslog)        target="${CONNECTOR_SYSLOG_HOST:-not set}:${CONNECTOR_SYSLOG_PORT:-514}" ;;
-                webhook)       target="${CONNECTOR_WEBHOOK_URL:-not set}" ;;
+                webhook)       # the path can hold the secret of the service: server only (v1.241)
+                               target="${CONNECTOR_WEBHOOK_URL:-not set}"
+                               [[ "$target" =~ ^([A-Za-z]+://)([^/?#]*@)?([^/?#]+)[/?#] ]] && target="${BASH_REMATCH[1]}${BASH_REMATCH[3]}/..." ;;
                 file)          target="${CONNECTOR_FILE_PATH:-not set}" ;;
                 *)             target="unknown" ;;
             esac
@@ -617,7 +619,7 @@ _cmd_connector_test() {
 
         webhook)
             local url="${CONNECTOR_WEBHOOK_URL:-}"
-            [[ "$verbose" == "true" ]] && echo "[1/2] Checking URL: $url"
+            [[ "$verbose" == "true" ]] && echo "[1/2] Checking the webhook URL"
 
             if ! curl -sf "$url" -o /dev/null --connect-timeout "${NFTBAN_TIMEOUT_FAST:-5}" -X HEAD 2>/dev/null; then
                 # Try GET if HEAD fails

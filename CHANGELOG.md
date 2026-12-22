@@ -44,7 +44,7 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 - **Root does not follow links in directories that another account controls**, for the writers converted in this release (#1757, #1774, #1775). This is not a statement about every writer. A policy gate checks new code.
 - **nft scripts that root loads come from a root-only directory**, and nftband applies the content it verified (#1758). The installer passes the emergency SSH rule and the syntax check to nft on standard input (#1762).
 - **nftband checks each request against the role of the caller** (#1743). The daemon enforces the anti-lockout guards. The `nftban` account cannot remove whitelist entries or replace address lists.
-- **The support bundle and the configuration output redact credentials, and stop when redaction fails** (#1693).
+- **The support bundle and the configuration output redact credentials, and stop when redaction fails** (#1693). Webhook URLs and webhook headers count as credentials, because many services put the secret in the URL path. `nftban connector list` shows only the server of a webhook. A configuration file that the account cannot read is listed as not collected and does not stop the bundle.
 - **Interface addresses in the system whitelist of a source install no longer accept inbound traffic by source address** (#1741).
 - Go 1.26.12 and golang.org/x/net 0.64.0 (#1696).
 - SELinux module `nftban` 1.2.16 (EL only).

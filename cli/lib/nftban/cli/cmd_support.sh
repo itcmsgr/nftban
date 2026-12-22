@@ -604,6 +604,12 @@ _redact_file() {
     local rc=0
 
     [[ -f "$src" ]] || return 0
+    # v1.241: a file this account may not read is a gap in the bundle, not a redaction failure.
+    # Nothing of it was read, so nothing can leak; the bundle names it. rc 4.
+    if [[ ! -r "$src" ]]; then
+        printf '# Not collected: %s cannot be read by %s\n' "$src" "$(id -un 2>/dev/null || echo "uid $EUID")" > "$dst"
+        return 4
+    fi
     if _support_redaction_ready; then
         nftban_redact_file "$src" "$dst" || rc=$?
     else
@@ -832,11 +838,13 @@ _collect_configs() {
     fi
 
     # Collect all .conf files with secret redaction
-    local count=0
+    local count=0 unread="" rrc
     while IFS= read -r -d '' conf_file; do
         local basename
         basename=$(basename "$conf_file")
-        _redact_file "$conf_file" "$conf_dir/$basename"
+        rrc=0
+        _redact_file "$conf_file" "$conf_dir/$basename" || rrc=$?
+        if [[ $rrc -eq 4 ]]; then unread="$unread $basename"; continue; fi
         count=$((count + 1))
     done < <(find "$NFTBAN_CONFIG_DIR" -maxdepth 2 -name "*.conf" -type f -print0 2>/dev/null)
 
@@ -845,6 +853,7 @@ _collect_configs() {
     else
         _support_log SKIP "Config files (none found)"
     fi
+    [[ -z "$unread" ]] || _support_log SKIP "Config files not readable by this account:$unread"
 
     # Collect conf.d directory listing
     if [[ -d "$NFTBAN_CONFIG_DIR/conf.d" ]]; then
