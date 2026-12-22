@@ -527,7 +527,8 @@ nftban_whitelistme() {
         echo "  • Connection info not available"
         echo ""
         echo "To manually whitelist your IP:"
-        echo "  nftban whitelist add <YOUR_IP>"
+        echo "  nftban whitelist add --static <YOUR_IP>   (permanent, from a root shell)"
+        echo "  nftban whitelist add <YOUR_IP>            (until the next sync or rebuild)"
         echo ""
         return 1
     fi

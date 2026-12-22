@@ -61,6 +61,10 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 ### Behaviour changes operators must know
 
 - **`LOGIN_ACTION_MODE` is applied** (#1740). `alert` reports login failures and bans nothing; `ban` and `both` ban. An invalid value means alert only. `LOGIN_MODE` is deprecated; its old values still load.
+- **`nftban whitelist remove` names an entry that is still stored.** It removed the address from the live set and said `Removed`, while an entry in `99-manual.conf`, `99-management.conf` or `00-session.conf` restored it at the next sync. It now prints the file and the command that removes the entry there. What is removed and the exit codes are unchanged.
+  - `nftban search`, `nftban list`, the README and the recovery drill called the runtime `whitelist add` permanent. They now give `whitelist add --static`, and say which forms are lost at a sync, rebuild or restart.
+  - `nftban whitelist list`, `list whitelist` and `list banned` say UNKNOWN when the live set cannot be read, for example for an operator without root. They said empty, or 0 entries. `whitelist list` also shows every entry of a longer list, and no longer prints a script error on a host without a global IPv6 address.
+  - `nftban whitelist --help` lists all six kinds of entry and who can write them.
 - **`nftban health fix` never writes under `/usr`** (#1769). When a packaged file differs, it prints the reinstall command.
 - **`nftban update --force` on the installed version reinstalls the package** (#1752). It reports success only when files were replaced.
 - **`nftban timers enable` and `disable` without a timer name change nothing** (#1752). They list the timers and exit 1.

@@ -64,6 +64,7 @@
 - [ ] Any dependent changes have been merged and published
 - [ ] I have signed off my commits (DCO) with `git commit -s`
 - [ ] I have updated CHANGELOG.md (if applicable)
+- [ ] Help, registry, completion, text and `--json` output, exit codes and docs describe the same behaviour (see [CONTRIBUTING](../CONTRIBUTING.md#when-a-change-affects-what-an-operator-sees))
 
 ### Security Considerations
 

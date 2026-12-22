@@ -31,9 +31,10 @@ nftban stats                            # BotScan bans_emitted / signals
 ## 3. Recover the specific IP (targeted, evidence-based — NOT a bulk flush)
 
 ```
-nftban whitelist add <ip>     # durable protection so it cannot be re-banned
-nftban unban <ip>             # remove the current ban
+nftban whitelist add --static <ip>   # from a root shell; stored, survives rebuild and reboot
+nftban unban <ip>                    # remove the current ban
 ```
+Without `--static` the entry lives only in the kernel set and is lost at the next `nftban sync`, rebuild, reload or restart; the address can then be banned again.
 Prefer per-IP recovery with evidence. **Do not** bulk-flush `blacklist_manual_*` to clear one false positive — that drops real bans too.
 
 ## 4. Fix the pattern (root cause), not just the symptom
