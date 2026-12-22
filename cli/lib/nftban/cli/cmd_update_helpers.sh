@@ -156,7 +156,7 @@ _update_heartbeat_start() {
     command -v date >/dev/null 2>&1 || return 0
     [[ -z "$_NFTBAN_UPDATE_HEARTBEAT_PID" ]] || return 0
 
-    _NFTBAN_UPDATE_OUTPUT_STAMP=$(mktemp "${TMPDIR:-/tmp}/nftban_update_hb_XXXXXX" 2>/dev/null) || {
+    _NFTBAN_UPDATE_OUTPUT_STAMP=$(nftban_mktemp nftban_update_hb 2>/dev/null) || {
         _NFTBAN_UPDATE_OUTPUT_STAMP=""; return 0; }
     date +%s > "$_NFTBAN_UPDATE_OUTPUT_STAMP" 2>/dev/null || true
 
@@ -494,7 +494,7 @@ _update_fs_restriction_preflight() {
         _update_log WARN "Filesystem restriction preflight UNMEASURED (library missing: $_NFTBAN_IMMUT_LIB)"
         return 0
     fi
-    conff=$(mktemp) || { _update_log WARN "Filesystem restriction preflight UNMEASURED (mktemp failed)"; return 0; }
+    conff=$(nftban_mktemp) || { _update_log WARN "Filesystem restriction preflight UNMEASURED (mktemp failed)"; return 0; }
     _update_installed_conffiles > "$conff"
     out=$(_update_payload_paths "$src" | nftban_fs_preflight "$conff") || rc=$?
     rm -f "$conff"

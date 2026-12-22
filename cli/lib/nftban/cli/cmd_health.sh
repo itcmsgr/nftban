@@ -524,7 +524,7 @@ nftban_health_cmd_truth() {
     local output=""
     local validator_rc=0
     local validator_err_file
-    validator_err_file="$(mktemp)"
+    validator_err_file="$(nftban_mktemp)"
     output="$("$validator_bin" --json 2>"$validator_err_file")" || validator_rc=$?
     local validator_err=""
     [[ -s "$validator_err_file" ]] && validator_err="$(cat "$validator_err_file")"

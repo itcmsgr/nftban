@@ -150,8 +150,8 @@ _rebuild_run_module_reapply() {
     local module="$1" label="$2"
     local ev; ev="${_REBUILD_MODULE_EVIDENCE:-}"
     local out_f err_f rc start end
-    out_f=$(mktemp "${TMPDIR:-/tmp}/nftban-mre-out.XXXXXX" 2>/dev/null) || out_f=""
-    err_f=$(mktemp "${TMPDIR:-/tmp}/nftban-mre-err.XXXXXX" 2>/dev/null) || err_f=""
+    out_f=$(nftban_mktemp nftban-mre-out 2>/dev/null) || out_f=""
+    err_f=$(nftban_mktemp nftban-mre-err 2>/dev/null) || err_f=""
     start=$(date -u +%Y-%m-%dT%H:%M:%SZ)
     if [[ -n "$out_f" && -n "$err_f" ]]; then
         nftban "$module" reload >"$out_f" 2>"$err_f"; rc=$?
@@ -2862,7 +2862,7 @@ FIREWALL_RELOAD_HELP
         if grep -qE '__SSH_PORT__|__CT_LIMIT_' "$nftban_conf" 2>/dev/null; then
             # Legacy: live config has placeholders, no template — render in place
             local _tmp_conf
-            _tmp_conf=$(mktemp) || { echo "ERROR: mktemp failed" >&2; return 1; }
+            _tmp_conf=$(nftban_mktemp) || { echo "ERROR: mktemp failed" >&2; return 1; }
             _firewall_substitute_placeholders "$nftban_conf" "$_tmp_conf"
             # v1.192.1 inc4: complete service-port sets (fail-closed — no skeletal apply).
             if ! _firewall_complete_service_ports "$_tmp_conf"; then
@@ -4784,7 +4784,7 @@ _firewall_rebuild_core() {
                 echo "WARNING: table classifier unavailable; preserving: $TABLE_SPEC" >&2
                 ;;
         esac
-    done <<< "$ALL_TABLES"
+    done < <(printf '%s\n' "$ALL_TABLES" 2>/dev/null)
 
     # Step 5: Atomic load (safe — we validated above).
     # V-NFT-REBUILD-ATOMICITY: the rendered $load_conf self-resets within a
@@ -5146,12 +5146,13 @@ _firewall_rebuild_core() {
     local post_state post_status post_chains
     # v1.229.12 P12-A01: capture the STRUCTURED observation from THE SAME validator call
     # that produces the legacy scalar. One observation, two representations.
-    # v1.241 row 1281: the evidence file lives in the runtime dir first. A rebuild started by a
-    # unit runs in nftband_t, which may not create files in /tmp (Rocky 9 Enforcing: avc denied
-    # { create } comm="mktemp" name="nftban-postval.*" tcontext=tmp_t). The empty path made the
-    # verdict VALIDATOR_SCHEMA_UNUSABLE -> REGRESSION -> rollback of a good rebuild.
-    local _post_vjson; _post_vjson=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/nftban-postval.XXXXXX" 2>/dev/null \
-        || mktemp "${TMPDIR:-/tmp}/nftban-postval.XXXXXX" 2>/dev/null || echo "")
+    # v1.241 row 1281: a rebuild started by a unit runs in nftband_t, which may not create files
+    # in /tmp (Rocky 9 Enforcing: avc denied { create } comm="mktemp" name="nftban-postval.*"
+    # tcontext=tmp_t). The empty path made the verdict VALIDATOR_SCHEMA_UNUSABLE -> REGRESSION
+    # -> rollback of a good rebuild. The scratch file comes from nftban_mktemp (root:
+    # /run/nftban-writers). It no longer goes to /run/nftban first: the nftban service account
+    # owns that directory, and a root temporary there is the CWE-59 class.
+    local _post_vjson; _post_vjson=$(nftban_mktemp nftban-postval 2>/dev/null || echo "")
     _REBUILD_VALIDATOR_JSON_SINK="$_post_vjson"
     post_state=$(_rebuild_get_validator_state)
     _REBUILD_VALIDATOR_JSON_SINK=""
@@ -5624,7 +5625,7 @@ firewall_reset() {
         echo "  the previous NFTBan tables are unchanged and no table was deleted." >&2
         local _rs_tables
         if _rs_tables=$(nft list tables 2>&1); then
-            echo "  Kernel now: ip nftban $(grep -qx 'table ip nftban' <<<"$_rs_tables" && echo present || echo ABSENT), ip6 nftban $(grep -qx 'table ip6 nftban' <<<"$_rs_tables" && echo present || echo ABSENT)" >&2
+            echo "  Kernel now: ip nftban $(grep -qx 'table ip nftban' < <(printf '%s\n' "$_rs_tables" 2>/dev/null) && echo present || echo ABSENT), ip6 nftban $(grep -qx 'table ip6 nftban' < <(printf '%s\n' "$_rs_tables" 2>/dev/null) && echo present || echo ABSENT)" >&2
         else
             echo "  Kernel now: UNKNOWN (the kernel table listing failed)" >&2
         fi
@@ -5927,8 +5928,8 @@ _restore_from_file() {
     # loaded atomically. Foreign tables (Docker, ip raw, operator, panel) are left as
     # they are live: there is no `flush ruleset` on this path any more.
     local _txn_dir _txn
-    _txn_dir=$(mktemp -d) || { echo "ERROR: cannot create a private work directory" >&2; return 1; }
-    chmod 0700 "$_txn_dir" 2>/dev/null || true
+    # mktemp -d creates it 0700; no chmod afterwards (no fsetid in nftband_t).
+    _txn_dir=$(nftban_mktemp_dir nftban-restore) || { echo "ERROR: cannot create a private work directory" >&2; return 1; }
     _txn="$_txn_dir/restore-nftban.nft"
 
     echo "[1/4] Extracting the nftban tables from the backup..."
@@ -6440,7 +6441,7 @@ _firewall_record_diff() {
 
     # Record current state to temp file
     local current_file
-    current_file=$(mktemp /tmp/nftban_schema_current_XXXXXX.json) || return 1
+    current_file=$(nftban_mktemp nftban_schema_current .json) || return 1
 
     # Capture current schema to stdout
     firewall_record --json > "$current_file" 2>/dev/null || {

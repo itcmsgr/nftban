@@ -234,7 +234,7 @@ _update_via_rpm() {
     local pkg_name tmp_dir tmp_file
     pkg_name=$(_get_distro_package_name)
     # H13 fix: Use mktemp directory instead of predictable /tmp path (symlink attack prevention)
-    tmp_dir=$(mktemp -d /tmp/nftban-update.XXXXXX)
+    tmp_dir=$(nftban_mktemp_dir nftban-update)
     tmp_file="${tmp_dir}/${pkg_name}"
 
     # Download
@@ -358,7 +358,7 @@ _update_via_deb() {
     local pkg_name tmp_dir tmp_file
     pkg_name=$(_get_distro_package_name)
     # H13 fix: Use mktemp directory instead of predictable /tmp path (symlink attack prevention)
-    tmp_dir=$(mktemp -d /tmp/nftban-update.XXXXXX)
+    tmp_dir=$(nftban_mktemp_dir nftban-update)
     tmp_file="${tmp_dir}/${pkg_name}"
 
     # Download

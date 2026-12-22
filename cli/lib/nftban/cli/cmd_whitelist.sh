@@ -890,14 +890,14 @@ nftban_whitelist_list() {
             [[ -z "$_ip" ]] && continue
             [[ "$_first" == "true" ]] && _first=false || _json+=","
             _json+="\"$(nftban_whitelist_bare_ip "$_ip")\""
-        done <<< "$_wl_v4"
+        done < <(printf '%s\n' "$_wl_v4" 2>/dev/null)
         _json+='],"ipv6":['
         _first=true
         while IFS= read -r _ip; do
             [[ -z "$_ip" ]] && continue
             [[ "$_first" == "true" ]] && _first=false || _json+=","
             _json+="\"$(nftban_whitelist_bare_ip "$_ip")\""
-        done <<< "$_wl_v6"
+        done < <(printf '%s\n' "$_wl_v6" 2>/dev/null)
         _json+=']}}'
         echo "$_json"
         return 0
@@ -923,7 +923,7 @@ nftban_whitelist_list() {
     if [[ -n "$_wl_v4" ]]; then
         while IFS= read -r _ip; do
             [[ -n "$_ip" ]] && nftban_whitelist_fmt_element "$_ip"
-        done <<< "$_wl_v4"
+        done < <(printf '%s\n' "$_wl_v4" 2>/dev/null)
     else
         echo "  (empty or not available)"
     fi
@@ -933,7 +933,7 @@ nftban_whitelist_list() {
     if [[ -n "$_wl_v6" ]]; then
         while IFS= read -r _ip; do
             [[ -n "$_ip" ]] && nftban_whitelist_fmt_element "$_ip"
-        done <<< "$_wl_v6"
+        done < <(printf '%s\n' "$_wl_v6" 2>/dev/null)
     else
         echo "  (empty or not available)"
     fi
