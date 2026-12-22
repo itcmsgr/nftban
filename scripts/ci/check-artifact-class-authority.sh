@@ -274,7 +274,7 @@ print(f"    INV-C2 declaration completeness: {'COMPLETE' if not unc else f'OPEN 
 # call sites). A target that cannot be resolved is a finding too. Zero allowlist.
 # ---------------------------------------------------------------------------
 print()
-NO_SOURCE_MODE = "report"   # flipped to "blocking" by the last commit of the conversion
+NO_SOURCE_MODE = "blocking"   # v1.241: every in-class site is converted; zero allowlist
 print(f"=== R-6: NO_SOURCE_NONROOT_PATH ({NO_SOURCE_MODE}) - no source/. of a path another account can change ===")
 
 def _r6_controlled(path):
