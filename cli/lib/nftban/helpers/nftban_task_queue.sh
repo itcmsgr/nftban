@@ -311,7 +311,7 @@ nftban_queue_last_run_timestamp $(date +%s)
 EOF
 
     mv "${QUEUE_METRICS_FILE}.tmp" "$QUEUE_METRICS_FILE" 2>/dev/null || true
-    chmod 644 "$QUEUE_METRICS_FILE" 2>/dev/null || true
+    chmod 640 "$QUEUE_METRICS_FILE" 2>/dev/null || true
 }
 
 # =============================================================================

@@ -460,7 +460,7 @@ EXIT CODES (check / default call):
     2  down (or the truth could not be collected)
 
 EXIT CODES (fix):
-    0  no repair step reported a failure
+    0  no repair step reported a failure (a harmless difference left as it is prints a warning)
     1  refused, or at least one repair step did not finish (named in the last lines)
 
 AUTO-FIX CAPABILITIES:

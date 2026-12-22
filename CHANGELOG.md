@@ -62,7 +62,9 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 
 - **`LOGIN_ACTION_MODE` is applied** (#1740). `alert` reports login failures and bans nothing; `ban` and `both` ban. An invalid value means alert only. `LOGIN_MODE` is deprecated; its old values still load.
 - **`nftban health fix` never writes under `/usr`** (#1769). When a packaged file differs, it prints the reinstall command.
-- **`nftban health fix` reports what it could not repair.** Up to v1.240 it printed "Fix complete!" and exited 0 in every case. As of v1.241 the last lines say `Fix finished`, `Fix INCOMPLETE` or `Fix FAILED` and name the repair steps that did not finish; the exit code is 1 when a step did not finish. The other steps still run. `nftban-health-fix.service` then ends as failed in systemd.
+- **`nftban health fix` reports what it could not repair.** Up to v1.240 it printed "Fix complete!" and exited 0 in every case. As of v1.241 the last lines say `Fix finished`, `Fix INCOMPLETE` or `Fix FAILED` and name the repair steps that did not finish; the exit code is 1 when a step did not finish. The other steps still run. `nftban-health-fix.service` then ends as failed in systemd. A runtime file whose owner or mode differs, but which no other account can write, is a warning (`Not changed: …`) when the unit may not correct it.
+- **`nftban health fix all` keeps what the administrator switched off.** Up to v1.240 it ran `nftban login enable` every time. As of v1.241 it starts login monitoring only when it is switched on and not running, and it skips the GeoIP download when GeoIP is off. When the state cannot be read, it changes nothing and says so.
+- **Runtime files are created with mode 0640**, as the permission policy expects. `queue.prom`, `watchdog.prom` and the statistics cache were 0644, so each permission pass found them again. `nftban.prom` in the node_exporter directory stays 0644.
 - **`nftban update --force` on the installed version reinstalls the package** (#1752). It reports success only when files were replaced.
 - **`nftban timers enable` and `disable` without a timer name change nothing** (#1752). They list the timers and exit 1.
 - **`nftban trust enable` and `update` exit 1 when the firewall apply fails** (#1752). The configuration is kept; `nftban sync` applies it.
@@ -89,7 +91,7 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 - **Automatic installation of updates does not complete.** `nftban update auto enable` turns the timer on, but the unit cannot write the package database. The installed version does not change. Use `nftban update`. The update check works. Planned for v1.242.
 - The update record check above protects updates that are started from v1.241 or later, not the upgrade from v1.240.0 itself.
 - `nftban-installer --repair` does not load missing firewall tables again (same in v1.240.0). Use `nftban firewall rebuild`.
-- EL9 and EL10: `nftban-health-fix.service` cannot repair file modes under SELinux. As of v1.241 it reports this and ends as failed. The maintenance unit, which runs every 15 minutes, repairs them.
+- EL9 and EL10: `nftban-health-fix.service` cannot repair file modes under SELinux. As of v1.241 it reports this: as a warning for runtime files that no other account can write, as a failure for everything else. The maintenance unit, which runs every 15 minutes, repairs them.
 - EL9: the RBL check timer, when enabled, ends with exit code 3, and a report email started by a unit is not delivered.
 - EL10: units run the `nftban` command without the NFTBan SELinux domain. nftband itself is confined.
 - A rebuild can print a failure for very large feeds although the feeds are loaded.

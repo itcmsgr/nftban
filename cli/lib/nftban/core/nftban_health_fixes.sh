@@ -343,7 +343,11 @@ nftban_health_fix_permissions() {
             # v1.241: the result is kept and returned (it was discarded, so a refused repair ended
             # as "Fix complete!"). The remaining steps still run.
             local _hf_rc=0
+            # Runtime files whose owner or mode differs, but which nobody else can write, are a
+            # warning (rc 3) when this process may not correct them. Everything else is a failure.
+            local PERMS_HARMLESS_AS_WARNING=1 _PERMS_RUN_LEFT=0
             nftban_permissions_enforce_all --no-usr || _hf_rc=1
+            [[ $_hf_rc -eq 0 && $_PERMS_RUN_LEFT -gt 0 ]] && _hf_rc=3
             # Also fix auditor ACLs (not handled by permissions module)
             nftban_health_fix_auditor_acls
             _nftban_hf_usr_check || _hf_rc=1

@@ -324,13 +324,40 @@ nftban_health_fix_displaced() {
 }
 
 # v1.241: one repair step of health fix. Counts it and keeps the name of a step that reports it
-# did not finish (rc != 0); returns that rc, so the caller decides whether to continue.
+# did not finish; returns its rc, so the caller decides whether to continue.
+# rc 0 = done or nothing to do; 3 = something harmless was left as it is (a warning); other = failed.
 _nftban_hf_step() {  # label command [args]
     local label="$1" rc=0; shift
     _HF_STEPS=$((_HF_STEPS + 1))
     "$@" || rc=$?
-    [[ $rc -eq 0 ]] || _HF_NOT_DONE+=("$label")
+    case $rc in
+        0) ;;
+        3) _HF_WARNED+=("$label"); rc=0 ;;
+        *) _HF_NOT_DONE+=("$label") ;;
+    esac
     return "$rc"
+}
+
+# v1.241 (owner 2026-12-22): the administrator's choice decides. Login monitoring that is switched off
+# stays off; switched on and running is left alone; switched on and stopped is repaired; a state that
+# cannot be read changes nothing. It used to run 'nftban login enable' on every health fix.
+_nftban_hf_login_monitor() {
+    local out="" want="" state=""
+    out=$( { source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/cli/cmd_login.sh" && _nftban_login_effective_enabled; } >/dev/null 2>&1 \
+           && printf '%s|%s' "${_NFTBAN_LOGIN_EFFECTIVE_VAL,,}" "$(_nftban_loginmon_module_state 2>/dev/null)" ) || out=""
+    want="${out%%|*}"; state="${out#*|}"
+    case "$want" in
+        false|no|0|off) echo "  Login monitor: switched off in the configuration, left off"; return 0 ;;
+        true|yes|1|on) ;;
+        *) echo "  Login monitor: the configured state could not be read, nothing changed"; return 3 ;;
+    esac
+    case "$state" in
+        active) echo "  Login monitor: running" ;;
+        disabled|not_running)
+            echo "  Login monitor: switched on, but not running. Starting it..."
+            nftban login enable || return 1 ;;
+        *) echo "  Login monitor: nftband did not report its state, nothing changed"; return 3 ;;
+    esac
 }
 
 nftban_health_cmd_fix() {
@@ -426,7 +453,7 @@ nftban_health_cmd_fix() {
     fi
 
     local _HF_STEPS=0
-    local -a _HF_NOT_DONE=()
+    local -a _HF_NOT_DONE=() _HF_WARNED=()
 
     case "$what" in
         permissions)
@@ -619,7 +646,9 @@ nftban_health_cmd_fix() {
             # v1.18.7: Download GeoIP database if missing
             echo ""
             echo "[7/9] Updating GeoIP database..."
-            if command -v nftban &>/dev/null; then
+            if [[ "${NFTBAN_GEOIP_ENABLED:-true}" == "false" ]]; then
+                echo "  GeoIP: switched off in the configuration, left off"
+            elif command -v nftban &>/dev/null; then
                 nftban geoip update 2>/dev/null || echo "  ⚠ GeoIP update failed (non-critical)"
             fi
 
@@ -642,9 +671,7 @@ nftban_health_cmd_fix() {
             else
                 echo "  Detected panel: none"
             fi
-            if command -v nftban &>/dev/null; then
-                nftban login enable 2>/dev/null && echo "  ✓ Login monitor enabled" || true
-            fi
+            _nftban_hf_step "login monitor" _nftban_hf_login_monitor || true
 
             echo ""
             echo "[9/9] Fixing remaining components..."
@@ -667,6 +694,10 @@ nftban_health_cmd_fix() {
     # v1.241: the last lines state what the steps returned (they said "Fix complete!" in every case).
     local _hf_final=0 _hf_names
     echo ""
+    if [[ ${#_HF_WARNED[@]} -gt 0 ]]; then
+        printf -v _hf_names '%s, ' "${_HF_WARNED[@]}"
+        echo "⚠ Not changed: ${_hf_names%, } (the reason is in the lines of that step, above)"
+    fi
     if [[ ${#_HF_NOT_DONE[@]} -eq 0 ]]; then
         echo "✓ Fix finished: no repair step reported a failure"
     else
@@ -751,6 +782,6 @@ export -f nftban_health_cmd_brief
 export -f nftban_health_cmd_summary
 export -f nftban_health_cmd_json
 # v1.83: export removed — function deleted (DEAD-1)
-export -f _nftban_hf_step
+export -f _nftban_hf_step _nftban_hf_login_monitor
 export -f nftban_health_cmd_fix
 export -f nftban_health_cmd_nagios

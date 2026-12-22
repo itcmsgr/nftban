@@ -44,7 +44,7 @@ cut_fn() { awk -v n="$1" 'index($0, n "() {")==1 {p=1} p {print} p && /^}/ {exit
 T=$(mktemp -d) || exit 1
 trap 'rm -rf "${T:?}"' EXIT
 mkdir -p "$T/bin" "$T/lib/core"
-{ cut_fn _nftban_hf_step "$SUBJ/cli/cmd_health_core.sh"; cut_fn nftban_health_cmd_fix "$SUBJ/cli/cmd_health_core.sh"; } > "$T/cmd.sh"
+{ cut_fn _nftban_hf_step "$SUBJ/cli/cmd_health_core.sh"; cut_fn _nftban_hf_login_monitor "$SUBJ/cli/cmd_health_core.sh"; cut_fn nftban_health_cmd_fix "$SUBJ/cli/cmd_health_core.sh"; } > "$T/cmd.sh"
 cut_fn nftban_health_fix_permissions "$SUBJ/core/nftban_health_fixes.sh" > "$T/perms.sh"
 cut_fn nftban_health_fix_services "$SUBJ/core/nftban_health_fixes.sh" > "$T/services.sh"
 cut_fn nftban_health_fix_system_config "$SUBJ/core/nftban_health_fixes.sh" > "$T/sysconf.sh"
@@ -61,17 +61,24 @@ case "$1" in
 esac
 exit 1
 EOF
-printf '#!/bin/sh\nexit 0\n' > "$T/bin/nftban"
+printf '#!/bin/sh\necho "$*" >> "${NFTBAN_LOG:-/dev/null}"\nexit 0\n' > "$T/bin/nftban"
+# Login monitor: the configured value and nftband's answer come from the environment.
+mkdir -p "$T/lib/cli"
+cat > "$T/lib/cli/cmd_login.sh" <<'EOF'
+_nftban_login_effective_enabled() { _NFTBAN_LOGIN_EFFECTIVE_VAL="${LOGIN_WANT-true}"; }
+_nftban_loginmon_module_state() { echo "${LOGIN_STATE-active}"; }
+EOF
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/logger"
 chmod +x "$T/bin/systemctl" "$T/bin/nftban" "$T/bin/logger"
 
 # run_fix <failing step or none> <target>: the real command function, every repair step a stub that
 # records its name; the named step returns 1.
 run_fix() {
-    PATH="$T/bin:$PATH" FAILING="$1" CALLS="$T/calls" bash -c '
+    : > "$T/nftban.log"
+    PATH="$T/bin:$PATH" FAILING="$1" CALLS="$T/calls" NFTBAN_LOG="$T/nftban.log" NFTBAN_LIB_DIR="$T/lib" RC="${STEP_RC:-1}" bash -c '
         : > "$CALLS"
         for s in permissions directories services system_config polkit nftables daemon_memory whitelist displaced; do
-            eval "nftban_health_fix_$s() { echo $s >> \"\$CALLS\"; [ \"\$FAILING\" != $s ]; }"
+            eval "nftban_health_fix_$s() { echo $s >> \"\$CALLS\"; [ \"\$FAILING\" != $s ] || return \$RC; }"
         done
         nftban_refuse_without_authority() { return 0; }
         nftban_detect_panel() { echo none; }
@@ -99,6 +106,38 @@ else no "O3 $(tail -n 5 <<<"$o")"; fi
 
 o=$(run_fix none all)
 if grep -qx 'RC=0' <<<"$o" && grep -q 'Fix finished' <<<"$o" && ! grep -qE 'INCOMPLETE|FAILED' <<<"$o"; then ok "O4 all, every step ok: rc 0"; else no "O4 $(tail -n 5 <<<"$o")"; fi
+
+# The administrator's choice (owner 2026-12-22): only "switched on and stopped" is repaired.
+login_arm() { # name want state enable-expected(0|1) text rc
+    o=$(LOGIN_WANT="$2" LOGIN_STATE="$3" run_fix none all)
+    local n; n=$(grep -c '^login enable' "$T/nftban.log" || true)
+    if [[ "$n" == "$4" ]] && grep -qF "$5" <<<"$o" && grep -qx "RC=0" <<<"$o"; then ok "$1"; else no "$1 enable-calls=$n $(grep -i login <<<"$o")"; fi
+}
+login_arm "L1 switched off: stays off"                     false disabled 0 "left off"
+login_arm "L2 switched on and running: no change"          true  active   0 "Login monitor: running"
+login_arm "L3 switched on and stopped: started"            true  disabled 1 "not running. Starting it"
+login_arm "L4 configured state unreadable: nothing changed" ""   disabled 0 "could not be read, nothing changed"
+login_arm "L5 no answer from nftband: nothing changed"     true  unknown  0 "did not report its state, nothing changed"
+
+o=$(STEP_RC=3 run_fix permissions all)
+if grep -qx 'RC=0' <<<"$o" && grep -q 'Not changed: permissions' <<<"$o" && ! grep -qE 'INCOMPLETE|FAILED' <<<"$o"; then
+    ok "W1 harmless difference: rc 0 and a warning that names the step"
+else no "W1 $(tail -n 6 <<<"$o")"; fi
+
+# The real perms_sweep where owner and account cannot be changed (runuser fails), as in the EL unit.
+{ cut_fn perms_sweep "$SUBJ/core/nftban_permissions.sh"; cut_fn perms_not_applied "$SUBJ/core/nftban_permissions.sh"; } > "$T/sweep.sh"
+sweep() { # file-mode harmless-flag
+    rm -rf "$T/v"; mkdir "$T/v"; echo x > "$T/v/f"; chmod "$1" "$T/v/f"
+    PERMS_HARMLESS_AS_WARNING="$2" bash -c '
+        perms_say() { :; }; perms_log_audit() { :; }; perms_warn() { echo "WARN $*"; }; perms_err() { echo "ERR $*"; }
+        runuser() { return 1; }
+        eval "$(sed -e "s#== /var/\*#== /*#" -e "s#! -user root ! -user nftban#! -user $(id -un)#" "$1")"
+        perms_sweep nftban find "$2" -type f -not -perm 0640 -- -exec chmod 0640 {} +
+        echo "RC=$? LEFT=${_PERMS_RUN_LEFT:-0} FAILS=${_PERMS_RUN_FAILS:-0}"' _ "$T/sweep.sh" "$T/v" 2>&1
+}
+o=$(sweep 0644 1); if grep -qx 'RC=0 LEFT=1 FAILS=0' <<<"$o" && grep -q '^WARN left as is: 1' <<<"$o"; then ok "D1 readable runtime file that cannot be corrected: warning"; else no "D1 $o"; fi
+o=$(sweep 0666 1); if grep -qx 'RC=1 LEFT=0 FAILS=1' <<<"$o"; then ok "D2 a file others can write is a failure"; else no "D2 $o"; fi
+o=$(sweep 0644 0); if grep -qx 'RC=1 LEFT=0 FAILS=1' <<<"$o"; then ok "D3 nftban permissions enforce still reports it as not applied"; else no "D3 $o"; fi
 
 # The real permissions step with a stub enforcement module (the runtime directory block needs root).
 run_perms() {
@@ -137,6 +176,12 @@ o=$(NFTBAN_LIB_DIR="$T/lib" NFTBAN_DATA_DIR="$T/data" bash -c '
 if grep -qx 'RC=1' <<<"$o" && grep -q 'Cannot write' <<<"$o" && ! grep -q 'Updated' <<<"$o"; then
     ok "C1 system.conf cannot be written: named, not printed as updated, rc 1"
 else no "C1 $(tail -n 4 <<<"$o")"; fi
+
+# A value changed by 'nftban login' keeps the file (same inode, so owner and mode stay).
+cut_fn _nftban_login_set_config "$SUBJ/cli/cmd_login.sh" > "$T/setcfg.sh"
+printf 'A="1"\nLOGIN_ENABLED="true"\n' > "$T/l.local"; i0=$(stat -c %i "$T/l.local")
+bash -c 'source "$1"; _nftban_login_set_config LOGIN_ENABLED false "$2"' _ "$T/setcfg.sh" "$T/l.local"
+if [[ "$(stat -c %i "$T/l.local")" == "$i0" && "$(cat "$T/l.local")" == $'A="1"\nLOGIN_ENABLED="false"' ]]; then ok "F1 login setting is written in place"; else no "F1 $(cat "$T/l.local")"; fi
 
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"

@@ -2113,7 +2113,7 @@ EOF
 
     # Atomic write
     mv "${json_cache}.tmp" "$json_cache"
-    chmod 644 "$json_cache"
+    chmod 640 "$json_cache"
 
     log_debug "Collected $(echo -e "$metrics" | wc -l) metrics → $json_cache"
 }

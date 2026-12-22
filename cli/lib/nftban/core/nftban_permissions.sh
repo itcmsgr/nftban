@@ -168,6 +168,15 @@ perms_sweep() {
     done
     first="$("${sel[@]}" -print -quit 2>/dev/null)" || true
     if ! runuser -u nftban -- true >/dev/null 2>&1; then
+        # v1.241, health fix only: under /var, a file that no other account owns and that neither its
+        # group nor others can write is a difference, not a security problem.
+        if [[ "${PERMS_HARMLESS_AS_WARNING:-0}" == 1 && "${sel[1]}" == /var/* ]] \
+           && [[ -z "$("${sel[@]}" \( -perm /022 -o ! -user root ! -user nftban -o -links +1 -type f \) -printf . -quit 2>&1)" ]]; then
+            perms_warn "left as is: ${#left} runtime file(s) need ${act[-3]}, first: $first. Correct them from a root shell: nftban permissions enforce"
+            perms_log_audit "LEFT AS IS: ${#left} need ${act[-3]}, first: $first"
+            _PERMS_RUN_LEFT=$(( ${_PERMS_RUN_LEFT:-0} + ${#left} ))
+            return 0
+        fi
         perms_not_applied "${#left}" "$first" "${act[-3]}" "this process may not change owner or switch account" \
             "nftban permissions enforce   (as root, from a shell)"
     else
