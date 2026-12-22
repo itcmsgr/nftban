@@ -1177,11 +1177,21 @@ _expand_ipv6() {
 
 # Bash feed sync (fallback, v0.6.0) - ATOMIC RELOAD
 nftban_feeds_sync_to_nftables_bash() {
+    # v1.241 (firewall integrity, RC1): the lists and the nft file are built in a private
+    # directory under the root-only /run/nftban-writers (fhs-spec.yaml 2710 root:nftban), not in
+    # /var/cache/nftban/feeds, which the nftban service account owns: there it could pre-create or
+    # swap these fixed names (a link turns root's `: >` into a truncation of any file; a swapped
+    # feeds.nft is what apply_ruleset would load). Gate: scripts/ci/check-nft-script-root-dir.sh.
+    local work
+    work=$(mktemp -d "${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/nftban_feeds.XXXXXX") || {
+        nftban_feeds_log ERROR "Cannot create a private work directory in ${NFTBAN_WRITERS_DIR:-/run/nftban-writers} (root only)"
+        return 1
+    }
     # Collect all IPs from enabled feeds
-    local ipv4_list="${NFTBAN_FEEDS_CACHE_DIR}/feeds_ipv4.tmp"
-    local ipv6_list="${NFTBAN_FEEDS_CACHE_DIR}/feeds_ipv6.tmp"
-    local ipv4_merged="${NFTBAN_FEEDS_CACHE_DIR}/feeds_ipv4_merged.tmp"
-    local ipv6_merged="${NFTBAN_FEEDS_CACHE_DIR}/feeds_ipv6_merged.tmp"
+    local ipv4_list="${work}/feeds_ipv4.tmp"
+    local ipv6_list="${work}/feeds_ipv6.tmp"
+    local ipv4_merged="${work}/feeds_ipv4_merged.tmp"
+    local ipv6_merged="${work}/feeds_ipv6_merged.tmp"
 
     : > "$ipv4_list"
     : > "$ipv6_list"
@@ -1231,10 +1241,12 @@ nftban_feeds_sync_to_nftables_bash() {
     fi
 
     # Build nftables file for atomic reload (v1.18.0 architecture - dedicated feed sets)
-    local nft_file="${NFTBAN_FEEDS_CACHE_DIR}/feeds.nft"
+    local nft_file="${work}/feeds.nft" generated_at
+    # Taken before the heredoc: no command substitution runs inside its body (heredoc-safety gate).
+    generated_at=$(date)
     cat > "$nft_file" << EOF
 #!/usr/sbin/nft -f
-# NFTBan Feed Sync - Generated $(date)
+# NFTBan Feed Sync - Generated ${generated_at}
 # IPv4: $ipv4_count | IPv6: $ipv6_count
 # Architecture: v2.1 (feeds go to main blacklist sets)
 
@@ -1265,18 +1277,11 @@ EOF
         nftban_feeds_log INFO "Sync complete: $ipv4_count IPv4, $ipv6_count IPv6 (CIDRs merged)"
     else
         nftban_feeds_log ERROR "Atomic reload failed"
-        # Cleanup (including any leftover merge temp files)
-        rm -f "$ipv4_list" "$ipv6_list" "$ipv4_merged" "$ipv6_merged" "$nft_file"
-        rm -f "${ipv4_list}.sorted" "${ipv4_list}.filtered"
-        rm -f "${ipv6_list}.sorted" "${ipv6_list}.filtered"
+        rm -rf -- "$work"
         return 1
     fi
 
-    # Cleanup (including any leftover merge temp files)
-    rm -f "$ipv4_list" "$ipv6_list" "$ipv4_merged" "$ipv6_merged" "$nft_file"
-    rm -f "${ipv4_list}.sorted" "${ipv4_list}.filtered"
-    rm -f "${ipv6_list}.sorted" "${ipv6_list}.filtered"
-
+    rm -rf -- "$work"
     return 0
 }
 

@@ -691,8 +691,8 @@ _trust_apply_to_nft() {
 
     # Build atomic nft fragment from cache files
     local nft_fragment
-    nft_fragment=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/nftban_trust_frag_XXXXXX.nft") || {
-        _TRUST_APPLY_FAIL="cannot create a temporary file in ${NFTBAN_RUN_DIR:-/run/nftban}"
+    nft_fragment=$(mktemp "${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/nftban_trust_frag_XXXXXX.nft") || {
+        _TRUST_APPLY_FAIL="cannot create a temporary file in ${NFTBAN_WRITERS_DIR:-/run/nftban-writers} (root only)"
         return 1
     }
 
@@ -783,7 +783,7 @@ _trust_remove_from_nft() {
     # that an earlier release admitted. Filtering this fragment would make that
     # element permanently undeletable by the module that installed it.
     local nft_fragment
-    nft_fragment=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/nftban_trust_frag_XXXXXX.nft") || return 1
+    nft_fragment=$(mktemp "${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/nftban_trust_frag_XXXXXX.nft") || return 1
 
     # IPv4 CIDRs
     if [[ -f "$ipv4_cache" ]] && [[ -s "$ipv4_cache" ]]; then

@@ -345,6 +345,11 @@ _flush_set_via_ipc() {
 
 # v1.19.0: Apply ruleset file through IPC or emergency direct access
 # Usage: _apply_file_via_ipc <file_path>
+# v1.241 (firewall integrity, RC1): the fragments are written in the root-only
+# /run/nftban-writers (not /run/nftban, which the service account owns and where it could swap
+# the name before the load). The daemon reads the file once from the descriptor it verified.
+# The emergency path pipes the content (the shell reads it; nft started from a shell runs in
+# iptables_t on EL and is not allowed to open files in nftban_var_run_t by name).
 _apply_file_via_ipc() {
     local file_path="$1"
 
@@ -352,7 +357,7 @@ _apply_file_via_ipc() {
         nft_ipc_apply_ruleset "$file_path" 2>/dev/null
     else
         # Emergency direct nft access
-        nftban_nft_write -f "$file_path" 2>/dev/null
+        cat -- "$file_path" | nftban_nft_write -f - 2>/dev/null
     fi
 }
 
@@ -615,7 +620,7 @@ _flush_feeds() {
 
         # v1.19.0: Use mktemp instead of PID-based temp files (R16)
         local tmp_file
-        tmp_file=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/nftban_flush_feeds_v4.XXXXXX.nft")
+        tmp_file=$(mktemp "${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/nftban_flush_feeds_v4.XXXXXX.nft")
         echo "delete element $NFTBAN_TABLE_IPV4 blacklist_ipv4 { $cidr_list }" > "$tmp_file"
 
         if _apply_file_via_ipc "$tmp_file"; then
@@ -634,7 +639,7 @@ _flush_feeds() {
 
         # v1.19.0: Use mktemp instead of PID-based temp files (R16)
         local tmp_file
-        tmp_file=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/nftban_flush_feeds_v6.XXXXXX.nft")
+        tmp_file=$(mktemp "${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/nftban_flush_feeds_v6.XXXXXX.nft")
         echo "delete element $NFTBAN_TABLE_IPV6 blacklist_ipv6 { $cidr_list }" > "$tmp_file"
 
         if _apply_file_via_ipc "$tmp_file"; then
@@ -732,7 +737,7 @@ _flush_geoban() {
     if [[ ${#cidrs_v4[@]} -gt 0 ]]; then
         # v1.19.0: Use mktemp instead of PID-based temp files (R16)
         local tmp_file
-        tmp_file=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/nftban_flush_geoban_v4.XXXXXX.nft")
+        tmp_file=$(mktemp "${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/nftban_flush_geoban_v4.XXXXXX.nft")
         echo -n "delete element $NFTBAN_TABLE_IPV4 blacklist_ipv4 { " > "$tmp_file"
         local first=true
         for cidr in "${cidrs_v4[@]}"; do
@@ -753,7 +758,7 @@ _flush_geoban() {
     if [[ ${#cidrs_v6[@]} -gt 0 ]]; then
         # v1.19.0: Use mktemp instead of PID-based temp files (R16)
         local tmp_file
-        tmp_file=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/nftban_flush_geoban_v6.XXXXXX.nft")
+        tmp_file=$(mktemp "${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/nftban_flush_geoban_v6.XXXXXX.nft")
         echo -n "delete element $NFTBAN_TABLE_IPV6 blacklist_ipv6 { " > "$tmp_file"
         local first=true
         for cidr in "${cidrs_v6[@]}"; do
