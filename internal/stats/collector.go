@@ -33,6 +33,7 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -335,19 +336,32 @@ func (c *Collector) checkThresholds(snapshot *Snapshot) {
 
 // logAlert writes an alert to the alerts log
 func (c *Collector) logAlert(alert Alert) {
-	// Ensure log directory exists
-	logDir := filepath.Dir(c.config.AlertsLog)
-	if err := os.MkdirAll(logDir, 0750); err != nil {
-		log.Printf("stats: failed to create log directory %s: %v", logDir, err)
+	// v1.241 FS-NOFOLLOW (D13 A; trust boundary: fhs-spec /var/log/nftban note). watchdog/ belongs
+	// to the service account, so the file is opened below an os.Root on the log directory: no
+	// link, at the file or at watchdog/, can lead the write outside it. O_NONBLOCK and the type
+	// check keep a FIFO from blocking the daemon.
+	dir := filepath.Dir(c.config.AlertsLog)
+	root, err := os.OpenRoot(filepath.Dir(dir))
+	if err != nil {
+		log.Printf("stats: failed to open alerts log directory: %v", err)
 		return
 	}
-
-	f, err := os.OpenFile(c.config.AlertsLog, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0640)
+	defer root.Close()
+	if err := root.Mkdir(filepath.Base(dir), 0750); err != nil && !os.IsExist(err) {
+		log.Printf("stats: failed to create alerts log directory: %v", err)
+		return
+	}
+	f, err := root.OpenFile(filepath.Join(filepath.Base(dir), filepath.Base(c.config.AlertsLog)),
+		os.O_APPEND|os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0640)
 	if err != nil {
 		log.Printf("stats: failed to open alerts log: %v", err)
 		return
 	}
 	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		log.Printf("stats: alerts log is not a regular file, nothing written: %s", c.config.AlertsLog)
+		return
+	}
 
 	line := fmt.Sprintf("%s [%s] %s: %s (value=%.2f threshold=%.2f)\n",
 		alert.Timestamp.Format(time.RFC3339),

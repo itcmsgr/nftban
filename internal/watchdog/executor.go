@@ -21,7 +21,6 @@ package watchdog
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
@@ -30,6 +29,7 @@ import (
 	"time"
 
 	"github.com/itcmsgr/nftban/internal/logx"
+	"github.com/itcmsgr/nftban/internal/safety"
 )
 
 // ActionExecutor handles action execution with cooldowns
@@ -179,12 +179,13 @@ func (e *ActionExecutor) CaptureCPUProfile(reason string, snapshot *Snapshot) (s
 		sanitizeReason(reason))
 	path := filepath.Join(e.config.ProfileDir, filename)
 
-	// Ensure directory exists
-	if err := os.MkdirAll(e.config.ProfileDir, 0750); err != nil {
+	// Ensure directory exists. v1.241 FS-NOFOLLOW (D13 B): stats/profiles is root:nftban 2750
+	// (fhs-spec); profiles and sidecars are created through internal/safety.
+	if err := safety.SafeMkdirAll(e.config.ProfileDir, 0750); err != nil {
 		return "", err
 	}
 
-	f, err := os.Create(path)
+	f, err := safety.SafeCreate(path, 0640)
 	if err != nil {
 		return "", err
 	}
@@ -235,11 +236,11 @@ func (e *ActionExecutor) CaptureHeapProfile(reason string, snapshot *Snapshot) (
 		sanitizeReason(reason))
 	path := filepath.Join(e.config.ProfileDir, filename)
 
-	if err := os.MkdirAll(e.config.ProfileDir, 0750); err != nil {
+	if err := safety.SafeMkdirAll(e.config.ProfileDir, 0750); err != nil {
 		return "", err
 	}
 
-	f, err := os.Create(path)
+	f, err := safety.SafeCreate(path, 0640)
 	if err != nil {
 		return "", err
 	}
@@ -283,11 +284,11 @@ func (e *ActionExecutor) CaptureGoroutineProfile(reason string, snapshot *Snapsh
 		sanitizeReason(reason))
 	path := filepath.Join(e.config.ProfileDir, filename)
 
-	if err := os.MkdirAll(e.config.ProfileDir, 0750); err != nil {
+	if err := safety.SafeMkdirAll(e.config.ProfileDir, 0750); err != nil {
 		return "", err
 	}
 
-	f, err := os.Create(path)
+	f, err := safety.SafeCreate(path, 0640)
 	if err != nil {
 		return "", err
 	}
@@ -416,7 +417,7 @@ func (e *ActionExecutor) writeProfileSidecar(profilePath, profileType, reason st
 	}
 
 	// Write JSON
-	f, err := os.Create(sidecarPath)
+	f, err := safety.SafeCreate(sidecarPath, 0640)
 	if err != nil {
 		return
 	}

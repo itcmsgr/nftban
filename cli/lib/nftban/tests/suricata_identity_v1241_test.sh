@@ -133,7 +133,7 @@ st groups "suricata"   # not a member: the v1.240 branch added it here
 : > "$CALLS"
 perms_enforce_log_files >/dev/null 2>&1
 grep -q '^usermod' "$CALLS" && no "legacy branch calls usermod" "$(cat "$CALLS")" || ok "legacy branch: no usermod"
-has "chmod 2770 $SB/log/suricata" && ok "legacy branch: chmod 2770" || no "no chmod 2770" "$(cat "$CALLS")"
+grep -qx "chmod -- 02770 \." "$CALLS" && ok "legacy branch: chmod 2770" || no "no chmod 2770" "$(cat "$CALLS")"
 
 echo "=== (6) FHS spec: /var/log/nftban/suricata is 2770 ==="
 spec=$(grep -F 'NFTBAN_FHS_DIRECTORIES["/var/log/nftban/suricata"]' "$CORE_DIR/nftban_fhs_spec.sh")

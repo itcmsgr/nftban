@@ -490,7 +490,14 @@ func removeOwnPidFile(pidFile string, pid int) bool {
 
 // writePidFile writes the daemon PID
 func (d *Daemon) writePidFile() error {
-	return os.WriteFile(getPidFile(), []byte(fmt.Sprintf("%d\n", os.Getpid())), 0644)
+	return writePidFileAt(getPidFile(), os.Getpid())
+}
+
+// writePidFileAt writes pid to path through the safe writer (internal/safety): temp file
+// in the same root-owned directory, renamed over the name; a link at the name is refused,
+// never followed. 0640: the nftban group reads it by name.
+func writePidFileAt(path string, pid int) error {
+	return safety.SafeWriteFile(path, []byte(fmt.Sprintf("%d\n", pid)), 0640)
 }
 
 // registerModules registers all nftban modules

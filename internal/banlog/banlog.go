@@ -24,7 +24,9 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/itcmsgr/nftban/internal/nftbanconf"
@@ -161,16 +163,24 @@ func writeEntryFull(ip, source, country, status, reason, banID string, timeoutSe
 
 	// Ensure log directory exists (use LogDir from central config)
 	cfg := nftbanconf.MustLoad()
-	if err := safety.SafeMkdirAll(cfg.LogDir, 0755); err != nil {
-		return fmt.Errorf("failed to create log directory: %w", err)
+	if _, err := os.Stat(cfg.LogDir); os.IsNotExist(err) {
+		if err := safety.SafeMkdirAll(cfg.LogDir, 0755); err != nil {
+			return fmt.Errorf("failed to create log directory: %w", err)
+		}
 	}
 
-	// Open file for append (TOCTOU-safe with O_NOFOLLOW)
-	f, err := safety.SafeOpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	// Open file for append. v1.241 FS-NOFOLLOW (D13 A; trust boundary: fhs-spec /var/log/nftban
+	// note): the service account owns the log directory and writes this file too, so the strict
+	// safety.SafeOpenFile would refuse it and every ban would go unlogged. A link at the name is
+	// refused and a FIFO never blocks the daemon.
+	f, err := os.OpenFile(filepath.Clean(logPath), os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0644) // #nosec G304 -- configured bans.log path
 	if err != nil {
 		return fmt.Errorf("failed to open ban log: %w", err)
 	}
 	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return fmt.Errorf("ban log %s is not a regular file", logPath)
+	}
 
 	// Format: DATE|TIME|SOURCE|IP|COUNTRY|STATUS|REASON|BAN_ID
 	now := time.Now()

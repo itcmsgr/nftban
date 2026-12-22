@@ -39,18 +39,18 @@ W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
 V="$W/var/lib/nftban"
 G="$V/generated/logrotate"
 mk_tree() {
-    rm -rf "$V"; mkdir -p "$G" "$V/geoip"
+    rm -rf "$V"; mkdir -p "$G" "$V/ordinary"
     echo '{"policy":"x"}' > "$G/nftban-effective.state.json"
     : > "$G/.nftban-logrotate.gen.lock"
-    echo "state" > "$V/geoip/country.txt"
+    echo "state" > "$V/ordinary/country.txt"
 }
 mkdir -p "$W/bin"
 for c in chown chmod; do
-    printf '#!/bin/bash\nop="$1"; shift\n[[ "$op" == -h ]] && { op="$1"; shift; }\nfor f in "$@"; do echo "%s $op $f" >> "%s/log"; done\n' "$c" "$W" > "$W/bin/$c"
+    printf '#!/bin/bash\nop="$1"; shift\n[[ "$op" == -h ]] && { op="$1"; shift; }\nfor f in "$@"; do [[ "$f" == ./* ]] && f="$PWD/${f#./}"; echo "%s $op $f" >> "%s/log"; done\n' "$c" "$W" > "$W/bin/$c"
     chmod +x "$W/bin/$c"
 done
 check_log() { # check_log <label> [account]
-    local L="$W/log" own="${2:-nftban}" bad cf="$V/geoip/country.txt"
+    local L="$W/log" own="${2:-nftban}" bad cf="$V/ordinary/country.txt"
     bad=$(grep -E " ($own:$own|0640) .*/generated/" "$L" 2>/dev/null)
     [[ -z "$bad" ]] && ok "$1: nothing under generated/ swept to $own:$own / 0640" || no "$1: generated/ files swept" "$(head -n 3 <<<"$bad")"
     if grep -qF "chown $own:$own $cf" "$L" && { grep -qF "chmod 0640 $cf" "$L" || [[ "$(stat -c '%a' "$cf")" == 640 ]]; }; then
@@ -75,6 +75,7 @@ mk_tree; rm -f "$W/log"
 PATH="$W/bin:$PATH" PERMS_VAR="$V" PERMS_LIB="$W/nolib" ACCT="$ACCT" bash -c '
     perms_say(){ :; }; perms_warn(){ :; }; perms_log_audit(){ :; }
     perms_run(){ "$@"; }
+    perms_sweep(){ shift; local a=() x; for x in "$@"; do [[ "$x" == -- ]] || a+=("$x"); done; "${a[@]}"; }; perms_not_applied(){ :; }
     fn=$(awk "/^perms_enforce_var_files\\(\\)/{f=1} f{print} f&&/^\\}/{exit}" "$1")
     if [[ "$ACCT" != nftban ]]; then
         fn=${fn//nftban:nftban/$ACCT:$ACCT}; fn=${fn//-user nftban/-user $ACCT}; fn=${fn//-group nftban/-group $ACCT}

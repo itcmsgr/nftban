@@ -212,7 +212,7 @@ func appendFilterToLocal(localPath string, filter *suricata.FilterConfig) error 
 
 	// Write back to file
 	content := strings.Join(newLines, "\n")
-	if err := os.WriteFile(localPath, []byte(content), 0644); err != nil {
+	if err := writeFileKeepOwner(localPath, []byte(content), 0644); err != nil {
 		return fmt.Errorf("failed to write file: %w", err)
 	}
 

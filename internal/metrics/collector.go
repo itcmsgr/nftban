@@ -58,13 +58,20 @@ func NewCollector(outputFile, stateDir, logDir string) *Collector {
 func (c *Collector) Collect() error {
 	startTime := time.Now()
 
-	// Create temp file for atomic write (TOCTOU-safe)
+	// Create temp file for atomic write (TOCTOU-safe). v1.241 D18: the target directory is
+	// /var/lib/nftban/exports (root:nftban 2750), so the file is 0640 with group nftban.
 	tempFile := c.outputFile + ".tmp"
-	f, err := safety.SafeCreate(tempFile, 0644)
+	f, err := safety.SafeCreate(tempFile, 0640)
 	if err != nil {
 		return fmt.Errorf("create temp file: %w", err)
 	}
-	defer f.Close()
+	published := false
+	defer func() {
+		_ = f.Close()
+		if !published {
+			_ = os.Remove(tempFile)
+		}
+	}()
 
 	// Write metrics
 	if err := c.writeBlockMetrics(f); err != nil {
@@ -92,14 +99,13 @@ func (c *Collector) Collect() error {
 	}
 
 	// Atomic rename
-	if err := os.Rename(tempFile, c.outputFile); err != nil {
+	if err := f.Sync(); err != nil {
+		return fmt.Errorf("sync: %w", err)
+	}
+	if err := safety.DurableRename(tempFile, c.outputFile); err != nil {
 		return fmt.Errorf("atomic rename: %w", err)
 	}
-
-	// Set permissions for node_exporter
-	if err := os.Chmod(c.outputFile, 0644); err != nil {
-		return fmt.Errorf("chmod: %w", err)
-	}
+	published = true
 
 	return nil
 }

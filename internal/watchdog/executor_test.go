@@ -24,6 +24,7 @@
 package watchdog
 
 import (
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -302,7 +303,7 @@ func TestCaptureGoroutineProfile_DisabledConfig(t *testing.T) {
 func TestCaptureCPUProfile_CooldownBlocks(t *testing.T) {
 	cfg := testConfig()
 	cfg.ProfileAutoEnabled = true
-	cfg.ProfileDir = t.TempDir()
+	cfg.ProfileDir = filepath.Join(t.TempDir(), "profiles") // created 0750 by the code: a umask 002 TempDir is group-writable
 	cfg.ProfileCPUCooldown = time.Hour
 	controls := NewRuntimeControls()
 	exec := NewActionExecutor(cfg, controls)

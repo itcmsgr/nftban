@@ -164,9 +164,11 @@ func GetPIDFiles() *PIDFiles {
 		runDir = "/run/nftban"
 	}
 
+	// v1.241 FS-NOFOLLOW (D13 B): the daemon PID file is in the root-owned run directory
+	// (cmd/nftband daemonPidFile).
 	return &PIDFiles{
 		Main:   runDir + "/nftban.pid",
-		Daemon: runDir + "/nftband.pid",
+		Daemon: "/run/nftban-writers/nftband.pid",
 	}
 }
 

@@ -293,7 +293,7 @@ collect_all_metrics() {
 
         if systemctl is-active nftband.service &>/dev/null; then
             status=1
-            pid=$(cat "${NFTBAN_RUN_DIR}/nftband.pid" 2>/dev/null || echo "0")
+            pid=$(cat "${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/nftband.pid" 2>/dev/null || echo "0")
             # v1.143.1 EXPORTER-PHASE-3 (Site B): bound the systemd dbus
             # query with `timeout 2s`. Pre-v1.143.1 the bare
             # `systemctl show … --value 2>/dev/null || echo ""` could not

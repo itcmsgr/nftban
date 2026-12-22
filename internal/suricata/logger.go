@@ -27,9 +27,11 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/itcmsgr/nftban/internal/nftbanconf"
+	"github.com/itcmsgr/nftban/internal/safety"
 	"github.com/itcmsgr/nftban/internal/timeutil"
 )
 
@@ -48,14 +50,22 @@ func NewEventLogger(logPath string) (*EventLogger, error) {
 	logDir := cfg.LogDir
 
 	// Ensure log directory exists
-	if err := os.MkdirAll(logDir, 0755); err != nil {
-		return nil, fmt.Errorf("failed to create log directory: %w", err)
+	if _, err := os.Stat(logDir); os.IsNotExist(err) {
+		if err := safety.SafeMkdirAll(logDir, 0755); err != nil {
+			return nil, fmt.Errorf("failed to create log directory: %w", err)
+		}
 	}
 
 	// Open log file (create if not exists, append mode)
-	file, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	// v1.241 FS-NOFOLLOW (D13 A; trust boundary: fhs-spec /var/log/nftban note): the service account
+	// owns the log directory, so a link at the name is refused and a FIFO never blocks the writer.
+	file, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0644)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open log file: %w", err)
+	}
+	if fi, err := file.Stat(); err != nil || !fi.Mode().IsRegular() {
+		_ = file.Close()
+		return nil, fmt.Errorf("log file %s is not a regular file", logPath)
 	}
 
 	return &EventLogger{

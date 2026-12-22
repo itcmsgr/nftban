@@ -89,6 +89,8 @@ run_authority() { # $1=sandbox -> writes $sb/mutations.txt
         echo "PERMS_LOG=\"$sb/var/log/nftban\""
         echo 'perms_say() { :; }'
         echo 'perms_run() { "$@"; }'
+        echo 'perms_warn() { :; }; perms_not_applied() { :; }; perms_fix_dir() { chown -h "$2" "$1"; chmod "$3" "$1"; }'
+        echo 'perms_sweep() { shift; local a=() x; for x in "$@"; do [[ "$x" == -- ]] || a+=("$x"); done; "${a[@]}"; }'
         cat "$sb/auth_body.sh"
     } > "$sb/auth.sh"
     # PATH shims, NOT shell functions. `find -exec chown …` executes the BINARY, so a
@@ -98,7 +100,9 @@ run_authority() { # $1=sandbox -> writes $sb/mutations.txt
     for v in chown chmod setcap; do
         {
             echo '#!/usr/bin/env bash'
-            echo "printf '$v %s\\n' \"\$*\" >> \"$sb/mutations.txt\""
+            # -execdir passes ./name from inside the directory: record the full path
+            echo 'a=(); for x in "$@"; do [[ "$x" == ./* ]] && x="$PWD/${x#./}"; a+=("$x"); done'
+            echo "printf '$v %s\\n' \"\${a[*]}\" >> \"$sb/mutations.txt\""
             echo 'exit 0'
         } > "$sb/bin/$v"
         chmod +x "$sb/bin/$v"

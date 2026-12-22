@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
-// meta:name="botguard/never_ban_exempt_l3b_test" meta:type="test" meta:version="1.0.0" meta:owner="Antonios Voulvoulis <contact@nftban.com>" meta:description="L3b caller-side never-ban pre-check: a BotGuard ban signal for an exempt IP must NOT enter any drop/enforcement set (the enforcer/batch-signal path skips before EnqueueBan). Control: a non-exempt IP with the same signal IS banned, proving the skip is specific to the exempt IP and the path is otherwise live. Uses the package recBackend harness; no netlink/root."
+// meta:name="botguard/never_ban_exempt_l3b_test" meta:type="test" meta:version="1.0.0" meta:owner="Antonios Voulvoulis <contact@nftban.com>" meta:description="L3b caller-side never-ban pre-check: a BotGuard ban signal for an exempt IP must NOT enter any drop/enforcement set (the enforcer/batch-signal path skips before EnqueueBan). Control: a non-exempt IP with the same signal IS banned, proving the skip is specific to the exempt IP and the path is otherwise live. v1.241: the same with the REAL resolver, a whitelist.d entry and no scanner list published yet (first use after a start). Uses the package recBackend harness; no netlink/root."
 // meta:inventory.files=""
 // meta:inventory.binaries=""
 // meta:inventory.env_vars=""
@@ -13,10 +13,13 @@ package botguard
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/itcmsgr/nftban/internal/eventbus"
+	"github.com/itcmsgr/nftban/internal/exemption"
 	"github.com/itcmsgr/nftban/internal/opqueue"
 )
 
@@ -79,5 +82,49 @@ func TestBATCH_SIGNAL_EXEMPT_IP_NOT_BANNED_L3b(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if set, ok := bannedAnywhere(b, exemptIP); ok {
 		t.Fatalf("never-ban violation: exempt IP %s was banned into %s", exemptIP, set)
+	}
+}
+
+// After an upgrade the scanner may run before nftband has published state/exempt.list and so send
+// a signal for a whitelisted address. The daemon's own resolver, loaded on first use, refuses it.
+func TestBATCH_SIGNAL_EXEMPT_IP_NOT_BANNED_WITHOUT_SCANNER_LIST_V1241(t *testing.T) {
+	const exemptIP, normalIP = "198.51.100.88", "198.51.100.99"
+	conf := t.TempDir()
+	if err := os.Mkdir(filepath.Join(conf, "whitelist.d"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(conf, "whitelist.d", "99-manual.conf"), []byte(exemptIP+"\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	r := exemption.NewResolver(conf, "") // no list is published, no Refresh has run
+
+	b := &recBackend{adds: make(map[string][]string)}
+	qcfg := opqueue.DefaultQueueConfig()
+	qcfg.FlushThreshold = 1
+	qcfg.FlushInterval = 5 * time.Millisecond
+	q := opqueue.NewOpQueue(b, qcfg)
+	q.SetExemptResolver(func(_, ip string) (bool, string) { return r.IsExempt(ip) })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	q.Start(ctx)
+	m := New()
+	m.bus = eventbus.New()
+	m.InitEnforcer(q)
+
+	m.applyBatchSignal(mkSig(exemptIP, "scanner", "ban", "scanner pattern: webshell"))
+	m.applyBatchSignal(mkSig(normalIP, "scanner", "ban", "scanner pattern: webshell"))
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if _, ok := bannedAnywhere(b, normalIP); ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("control address was not banned: the path is not live")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if set, ok := bannedAnywhere(b, exemptIP); ok {
+		t.Fatalf("whitelisted %s was banned into %s without a scanner list", exemptIP, set)
 	}
 }

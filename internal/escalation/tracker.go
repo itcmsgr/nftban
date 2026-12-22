@@ -25,11 +25,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/itcmsgr/nftban/internal/banlog"
 	"github.com/itcmsgr/nftban/internal/persistence"
-	"github.com/itcmsgr/nftban/internal/safety"
 )
 
 // BanEntry represents a ban logged in bans.log (v1.0: removed fail2ban prefix)
@@ -259,12 +259,17 @@ func AddToPersistentOffenders(confPath, ip, reason string) (created bool, err er
 
 // LogPersistentOffender logs to persistent-offenders.log
 func LogPersistentOffender(logPath, ip, jail string, banCount int) error {
-	// TOCTOU-safe file open
-	f, err := safety.SafeOpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	// v1.241 FS-NOFOLLOW (D13 A; trust boundary: fhs-spec /var/log/nftban note): the service account
+	// owns the log directory, so the strict safety.SafeOpenFile would refuse it. A link at the name
+	// is refused and a FIFO never blocks the daemon. No NFTBan code reads this file.
+	f, err := os.OpenFile(filepath.Clean(logPath), os.O_APPEND|os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0644) // #nosec G304 -- configured path (cfg.OffendersLog)
 	if err != nil {
 		return fmt.Errorf("failed to open offenders log: %w", err)
 	}
 	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return fmt.Errorf("offenders log %s is not a regular file", logPath)
+	}
 
 	timestamp := time.Now().Format(time.RFC3339)
 	logLine := fmt.Sprintf("%s %s %s %d bans - escalated to permanent\n",

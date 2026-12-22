@@ -16,6 +16,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/itcmsgr/nftban/internal/safety"
 )
 
 // FileForSource returns the blacklist.d file name of a known source, and whether the source is known.
@@ -92,7 +94,7 @@ func readIPs(path string) ([]string, error) {
 // another descriptor of the same lockfile would block on itself).
 func LockAllReasons(configDir string) (func(), error) {
 	dir := filepath.Join(configDir, "blacklist.d")
-	if err := os.MkdirAll(dir, 0750); err != nil {
+	if err := safety.SafeMkdirAll(dir, 0750); err != nil { // v1.241 FS-NOFOLLOW-001: refuse, never repair
 		return nil, fmt.Errorf("failed to create blacklist.d: %w", err)
 	}
 	var unlocks []func()
