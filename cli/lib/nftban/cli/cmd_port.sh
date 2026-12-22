@@ -1155,11 +1155,15 @@ nftban_port_allow_remove() {
         case "$1" in
             from) shift; ip="${1:-}"; shift || true ;;
             --proto) shift; proto="${1:-tcp}"; shift || true ;;
+            --yes|-y) shift ;;
             *)
-                if [[ -z "$port" ]]; then
+                if [[ "$1" != -* && -z "$port" ]]; then
                     port="$1"
-                elif [[ -z "$ip" ]]; then
+                elif [[ "$1" != -* && -z "$ip" ]]; then
                     ip="$1"
+                else
+                    # v1.241: dropped before, and the access was removed ('... --dry-run').
+                    _nftban_port_refuse_extra "allow remove" "Usage: nftban port allow remove <port> from <ip> [--proto tcp|udp]. There is no dry run; to look first: nftban port allow list" "$1" || return 1
                 fi
                 shift
                 ;;

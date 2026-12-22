@@ -698,6 +698,10 @@ nftban_cmd_portscan() {
             local mode_subcmd="${1:-show}"
             shift || true
             local mode_arg="${1:-}"
+            shift || true
+            # v1.241: words after the mode were dropped and the mode was changed.
+            [[ "$mode_subcmd" != "set" ]] || (( $# == 0 )) || nftban_refuse_extra_args "portscan mode set" \
+                "Usage: nftban portscan mode set <mode>. Show the modes: nftban portscan mode. There is no dry run." "$@" || return 1
             _nftban_portscan_mode "$mode_subcmd" "$json_mode" "$mode_arg"
             ;;
 

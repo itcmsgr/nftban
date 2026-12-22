@@ -586,6 +586,13 @@ nftban_cmd_nftables() {
 
     shift || true
 
+    # v1.241: these act on the whole service and take no argument ('stop --dry-run' stopped it).
+    case "$action" in
+        start|stop|restart|reload|enable|disable)
+            (( $# == 0 )) || nftban_refuse_extra_args "nftables ${action}" \
+                "Usage: nftban nftables ${action}. It has no options and no dry run." "$@" || return 1 ;;
+    esac
+
     case "$action" in
         start)
             if [[ $EUID -ne 0 ]]; then

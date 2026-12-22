@@ -305,6 +305,12 @@ nftban_health_cmd_conflicts() {
                 echo "Panel-aware: Uses correct conflicts per panel+distro"
                 return 0
                 ;;
+            --verbose|-v) ;;   # accepted, no effect here ('nftban health' strips it)
+            *)
+                # v1.241: '--fix --dry-run' dropped the --dry-run and removed the conflicts.
+                nftban_refuse_extra_args "health conflicts" \
+                    "Without --fix nothing is changed: nftban health conflicts. To remove the conflicts: nftban health conflicts --fix [--yes]" "$arg" || return 1
+                ;;
         esac
     done
 

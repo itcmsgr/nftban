@@ -997,6 +997,11 @@ nftban_cmd_botguard() {
     done
 
     case "$action" in
+        enable|disable)
+            # v1.241: extra words were dropped and the module was switched.
+            (( $# == 0 )) || nftban_refuse_extra_args "botguard ${action}" \
+                "Usage: nftban botguard ${action} [--json]. There is no dry run." "$@" || return 1
+            ;;&
         enable)
             _nftban_botguard_enable "$json_mode"
             ;;

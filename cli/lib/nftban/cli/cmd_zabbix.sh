@@ -229,6 +229,30 @@ _cmd_zabbix_setup() {
     local ipv4="true"
     local ipv6="false"
 
+    # Parse arguments. v1.241: before the prerequisites, which write the metrics setting and start the
+    # exporter: an unknown option was dropped and the whole setup ran.
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --server)   server="$2"; shift 2 ;;
+            --server=*) server="${1#*=}"; shift ;;
+            --port)     port="$2"; shift 2 ;;
+            --port=*)   port="${1#*=}"; shift ;;
+            --hostname) hostname="$2"; shift 2 ;;
+            --hostname=*) hostname="${1#*=}"; shift ;;
+            --ipv4)     ipv4="true"; shift ;;
+            --ipv6)     ipv6="true"; shift ;;
+            --no-ipv4)  ipv4="false"; shift ;;
+            --no-ipv6)  ipv6="false"; shift ;;
+            --tls)      tls="true"; shift ;;
+            --psk)      psk="true"; shift ;;
+            --non-interactive) interactive="false"; shift ;;
+            *)
+                nftban_refuse_extra_args "zabbix setup" \
+                    "Usage: nftban zabbix setup [--server HOST] [--port PORT] [--hostname NAME] [--ipv4|--no-ipv4] [--ipv6|--no-ipv6] [--non-interactive]" "$1" || return 1
+                shift ;;
+        esac
+    done
+
     # =========================================================================
     # PREREQUISITE CHECKS
     # =========================================================================
@@ -311,26 +335,6 @@ _cmd_zabbix_setup() {
         echo -e "$prereq_warnings"
         echo ""
     fi
-
-    # Parse arguments
-    while [[ $# -gt 0 ]]; do
-        case "$1" in
-            --server)   server="$2"; shift 2 ;;
-            --server=*) server="${1#*=}"; shift ;;
-            --port)     port="$2"; shift 2 ;;
-            --port=*)   port="${1#*=}"; shift ;;
-            --hostname) hostname="$2"; shift 2 ;;
-            --hostname=*) hostname="${1#*=}"; shift ;;
-            --ipv4)     ipv4="true"; shift ;;
-            --ipv6)     ipv6="true"; shift ;;
-            --no-ipv4)  ipv4="false"; shift ;;
-            --no-ipv6)  ipv6="false"; shift ;;
-            --tls)      tls="true"; shift ;;
-            --psk)      psk="true"; shift ;;
-            --non-interactive) interactive="false"; shift ;;
-            *)          shift ;;
-        esac
-    done
 
     if [[ "$interactive" == "true" && -z "$server" ]]; then
         _zabbix_print_header "NFTBan Zabbix Setup Wizard"
@@ -1266,6 +1270,11 @@ _cmd_zabbix_config() {
             _zabbix_config_set "$key" "$value"
             _zabbix_print_success "Set $key = $value"
             ;;
+        enable|disable)
+            # v1.241: extra words were dropped and the integration was switched.
+            (( $# == 0 )) || nftban_refuse_extra_args "zabbix ${action}" \
+                "Usage: nftban zabbix ${action}. It has no options and no dry run." "$@" || return 1
+            ;;&
         enable)
             _zabbix_config_set "NFTBAN_ZABBIX_ENABLED" "true"
             _zabbix_print_success "Zabbix integration enabled"

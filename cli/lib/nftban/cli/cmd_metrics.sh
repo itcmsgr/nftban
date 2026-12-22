@@ -350,6 +350,9 @@ nftban_metrics_enable() {
                 shift
                 ;;
             *)
+                # v1.241: an unknown option was dropped and local Prometheus was set up instead.
+                nftban_refuse_extra_args "metrics enable" \
+                    "Usage: nftban metrics enable [--force] | --pro | --remote --url URL [--token FILE] [--labels KEY=VAL,...]" "$1" || return 1
                 shift
                 ;;
         esac
@@ -745,6 +748,8 @@ nftban_cmd_metrics() {
             nftban_metrics_enable "$@"
             ;;
         disable)
+            (( $# == 0 )) || nftban_refuse_extra_args "metrics disable" \
+                "Usage: nftban metrics disable. It stops and disables the metrics services." "$@" || return 1
             nftban_metrics_disable
             ;;
         status)
