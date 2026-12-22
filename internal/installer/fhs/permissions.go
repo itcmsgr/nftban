@@ -70,8 +70,9 @@ func setDir(exec executor.Executor, log *logging.Logger, d DirSpec, create bool)
 }
 
 // SetPermissions sets owner and mode of the canonical directories and of the NFTBan binaries,
-// only where they differ, and reports what it did. Owner and mode of the files below /etc/nftban
-// and /var/lib/nftban come from their writers and from `nftban permissions enforce`, which the
+// only where they differ, and reports what it did. The files below /etc/nftban have owner and mode
+// from the package, or in a source install from payload staging (root:nftban for each file it
+// writes); those below /var/lib/nftban from their writers and from `nftban permissions enforce`, which the
 // installer runs in Validate. Changing the owner of nftban-core removes its file capability, so
 // SetCapabilities must run after this.
 //
