@@ -1112,7 +1112,7 @@ nftban_health_fix_geoip() {
             # R17: Use mktemp for secure temp files (v1.19.12)
             local tmp_file
             # v1.39.0: Use RUN_DIR instead of /tmp (VULN-14)
-            tmp_file=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/dbip-geoip.XXXXXXXXXX.mmdb.gz")
+            tmp_file=$(nftban_mktemp dbip-geoip .mmdb.gz)
 
             echo "  → Downloading DB-IP Lite database..."
             if curl -fsSL -o "$tmp_file" "$db_url" --max-time 120 2>/dev/null; then

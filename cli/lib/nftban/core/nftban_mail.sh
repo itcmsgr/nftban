@@ -845,9 +845,12 @@ EOF
                 # umask 077 so it is created 0600 even before chmod, and a signal-safe trap so
                 # the credential file is removed on EXIT/INT/TERM/HUP/QUIT, not only after curl.
                 local _old_umask; _old_umask=$(umask); umask 077
-                _smtp_netrc=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/nftban-smtp-netrc.XXXXXX")
+                # v1.241: the netrc holds the SMTP credential. It was created in /run/nftban, which
+                # the nftban service account owns (it could read or swap the file); for root it is
+                # now in /run/nftban-writers (root-owned). 0600 from mktemp; no chmod afterwards
+                # (fsetid in the setgid boundary dir).
+                _smtp_netrc=$(nftban_mktemp nftban-smtp-netrc)
                 umask "$_old_umask"
-                chmod 600 "$_smtp_netrc"
                 # shellcheck disable=SC2064  # expand path now so the trap cleans this exact file
                 trap "rm -f '$_smtp_netrc' 2>/dev/null || true" EXIT INT TERM HUP QUIT
                 local _smtp_host
