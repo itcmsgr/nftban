@@ -203,6 +203,13 @@ nftban_pro_cmd_enroll() {
         # From environment variable
         token="$NFTBAN_PRO_TOKEN"
         echo "  Using token from NFTBAN_PRO_TOKEN environment variable"
+    elif [[ -f "$NFTBAN_PRO_TOKEN_FILE" && ! -L "$NFTBAN_PRO_TOKEN_FILE" ]] \
+         && _pro_check_token_permissions "$NFTBAN_PRO_TOKEN_FILE" >/dev/null 2>&1; then
+        # v1.241 D23: re-enrolling an enrolled host (e.g. to record consent after the upgrade)
+        # reuses the stored token and server_id: no prompt, no new identity, the token file is
+        # not rewritten. A different token is given with --token-file or NFTBAN_PRO_TOKEN.
+        token=$(tr -d '\n\r' < "$NFTBAN_PRO_TOKEN_FILE")
+        echo "  Using the stored token at $NFTBAN_PRO_TOKEN_FILE (re-enrolment)"
     else
         # Interactive prompt (hidden input)
         echo "  Enter your Pro token (hidden input):"
@@ -239,6 +246,11 @@ nftban_pro_cmd_enroll() {
     local had_token=false
     [[ -f "$NFTBAN_PRO_TOKEN_FILE" ]] && had_token=true
     _pro_enroll_save_token() {
+        # v1.241 D23: the same token is not rewritten (re-enrolment is idempotent).
+        if [[ "$had_token" == true ]] && [[ "$(tr -d '\n\r' < "$NFTBAN_PRO_TOKEN_FILE" 2>/dev/null)" == "$token" ]]; then
+            echo "  Token unchanged: $NFTBAN_PRO_TOKEN_FILE"
+            return 0
+        fi
         echo "  Writing token..."
         if ! _pro_write_token_secure "$token"; then
             echo "  ERROR: Failed to write token"
