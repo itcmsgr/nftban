@@ -354,8 +354,6 @@ func (m *MockExecutor) Remove(path string) error {
 	return nil
 }
 
-func (m *MockExecutor) Symlink(_, _ string) error { return nil }
-
 // Stat returns FileMeta from FileStats if explicitly set; otherwise
 // synthesizes a default-mode (0644 root:root) entry with Size derived
 // from the in-memory content. Returns os.ErrNotExist if neither
