@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [v1.241.0] - 2026-12-23 — Security boundaries, forwarding for Docker hosts and accurate status
 
-v1.241.0 is a stabilization and security release. It also adds forwarding rules for Docker hosts that use the iptables-nft backend. As of v1.241.0, the behaviour below applies. No shipped configuration file under `/etc/nftban` differs from v1.240.0.
+v1.241.0 is a stabilization and security release. It also adds forwarding rules for Docker hosts that use the iptables-nft backend. As of v1.241.0, the behaviour below applies. One shipped configuration file under `/etc/nftban` differs from v1.240.0: `conf.d/banner.conf` no longer sets `NFTBAN_REPO`.
 
 ### Upgrade notes
 
@@ -60,6 +60,7 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 
 ### Behaviour changes operators must know
 
+- **`nftban version --update` asks the official repository and says when it could not check.** Up to v1.240.0 it read the repository name from `conf.d/banner.conf` and ended with a script error. As of v1.241 the repository is fixed, `NFTBAN_REPO` has no effect, only published releases count, and a failed check prints `UNKNOWN` with the reason (exit 1). Exit 2 means that a newer release exists.
 - **`LOGIN_ACTION_MODE` is applied** (#1740). `alert` reports login failures and bans nothing; `ban` and `both` ban. An invalid value means alert only. `LOGIN_MODE` is deprecated; its old values still load.
 - **`nftban health fix` never writes under `/usr`** (#1769). When a packaged file differs, it prints the reinstall command.
 - **`nftban update --force` on the installed version reinstalls the package** (#1752). It reports success only when files were replaced.

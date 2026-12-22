@@ -317,7 +317,7 @@ nftban_update_notice_cached() {
     [[ -n "$latest" ]] || return 0
     current="$(nftban_get_version)"
     [[ "$latest" != "$current" ]] || return 0
-    nftban_version_compare "$current" "$latest"; cmp=$?
+    cmp=0; nftban_version_compare "$current" "$latest" || cmp=$?
     [[ "$cmp" -eq 1 ]] || return 0   # only when current < latest
     printf '↑ v%s available — nftban update' "$latest"
     return 0
@@ -1036,7 +1036,7 @@ export -f nftban_progress_bar
 nftban_check_updates_banner() {
     local cache_file="${NFTBAN_CACHE_DIR}/update_check"
     local cache_ttl="${NFTBAN_UPDATE_TTL:-86400}" # 24 hours default
-    local repo="${NFTBAN_REPO:-itcmsgr/nftban}"
+    local repo="itcmsgr/nftban"   # fixed (v1.241): see nftban_check_for_updates in cmd_version.sh
     local current_version latest_version=""
 
     # Get current version
@@ -1056,8 +1056,9 @@ nftban_check_updates_banner() {
     # Fetch latest version if no valid cache
     if [[ -z "$latest_version" ]]; then
         # Quick check with timeout (3 seconds)
-        latest_version=$(curl -sf --max-time 3 "https://api.github.com/repos/${repo}/releases/latest" 2>/dev/null | \
-            grep -oP '"tag_name":\s*"v?\K[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+        local api_response=""
+        api_response=$(curl -sf --max-time 3 "https://api.github.com/repos/${repo}/releases/latest" 2>/dev/null) || api_response=""
+        if [[ "$api_response" =~ \"tag_name\":[[:space:]]*\"v?([0-9]+\.[0-9]+\.[0-9]+)\" ]]; then latest_version="${BASH_REMATCH[1]}"; fi
 
         # Cache the result (create dir if needed)
         if [[ -n "$latest_version" ]]; then
@@ -1071,8 +1072,8 @@ nftban_check_updates_banner() {
 
     # Compare versions and show notification if update available
     if [[ -n "$latest_version" ]] && [[ "$latest_version" != "$current_version" ]]; then
-        nftban_version_compare "$current_version" "$latest_version"
-        local cmp=$?
+        local cmp=0
+        nftban_version_compare "$current_version" "$latest_version" || cmp=$?
 
         # 0 = equal, 1 = current < latest (update available), 2 = current > latest
         if [[ $cmp -eq 1 ]]; then
@@ -1080,7 +1081,7 @@ nftban_check_updates_banner() {
             echo -e "${NFTBAN_COLOR_YELLOW}╭────────────────────────────────────────────────────────────╮${NFTBAN_COLOR_RESET}"
             echo -e "${NFTBAN_COLOR_YELLOW}│  📦 Update Available: v${latest_version}$(printf ' %.0s' {1..28})│${NFTBAN_COLOR_RESET}"
             echo -e "${NFTBAN_COLOR_YELLOW}│  Current: v${current_version}                                      │${NFTBAN_COLOR_RESET}"
-            echo -e "${NFTBAN_COLOR_YELLOW}│  Download: github.com/${repo}/releases   │${NFTBAN_COLOR_RESET}"
+            echo -e "${NFTBAN_COLOR_YELLOW}│  Update:  nftban update                                    │${NFTBAN_COLOR_RESET}"
             echo -e "${NFTBAN_COLOR_YELLOW}╰────────────────────────────────────────────────────────────╯${NFTBAN_COLOR_RESET}"
         fi
     fi
