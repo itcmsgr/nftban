@@ -1467,16 +1467,15 @@ country:
   audience: [cli]
   capability: policy_change
   mutates: conditional
-  supports_dry_run: true
+  supports_dry_run: false
   requires_root: true
   panel_expose: false
   output_modes: [text]
   has_json: false
   examples:
     - "nftban country list"
-    - "nftban country enable CN"
-    - "nftban country disable RU"
-    - "nftban country mode blacklist"
+    - "nftban country ban CN"
+    - "nftban country unban RU"
 
 geoban:
   category: active_protection
@@ -1485,7 +1484,7 @@ geoban:
   audience: [cli]
   capability: policy_change
   mutates: conditional
-  supports_dry_run: true
+  supports_dry_run: false
   requires_root: true
   panel_expose: false
   output_modes: [json, text]
@@ -1493,10 +1492,10 @@ geoban:
   subcommands:
     enable:
       mutates: true
-      description: "Enable GeoBan module"
+      description: "Enable the entire GeoBan module (takes no country code)"
     disable:
       mutates: true
-      description: "Disable GeoBan module"
+      description: "Disable the entire GeoBan module (takes no country code)"
     ban:
       mutates: true
       description: "Ban traffic from country"
@@ -1515,7 +1514,7 @@ geoban:
           description: "ISO country codes"
     whitelist:
       mutates: true
-      description: "Whitelist country (allow only from these)"
+      description: "GeoBan exception: never GeoBan-block this country (not allow-only)"
       arguments:
         countries:
           type: string
@@ -1523,7 +1522,7 @@ geoban:
           description: "ISO country codes"
     unwhitelist:
       mutates: true
-      description: "Remove country from whitelist"
+      description: "Remove a GeoBan exception"
       arguments:
         countries:
           type: string

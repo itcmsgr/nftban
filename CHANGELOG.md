@@ -61,6 +61,7 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 ### Behaviour changes operators must know
 
 - **`LOGIN_ACTION_MODE` is applied** (#1740). `alert` reports login failures and bans nothing; `ban` and `both` ban. An invalid value means alert only. `LOGIN_MODE` is deprecated; its old values still load.
+- **`nftban geoban enable` and `disable` refuse any argument.** They act on the entire GeoBan module. Up to v1.240, `nftban country disable RU` and `nftban geoban disable RU` ignored the country and switched the whole module off; `enable CN` switched it on without blocking the country. As of v1.241 an unexpected argument exits 1 and changes nothing. A script that passes a country there now gets an error: use `nftban geoban ban <CC>` or `nftban geoban unban <CC>`. Tab completion, the command registry and the `nftban-core country` messages no longer suggest the old form, and `nftban-core country` says that it saves configuration only.
 - **`nftban health fix` never writes under `/usr`** (#1769). When a packaged file differs, it prints the reinstall command.
 - **`nftban update --force` on the installed version reinstalls the package** (#1752). It reports success only when files were replaced.
 - **`nftban timers enable` and `disable` without a timer name change nothing** (#1752). They list the timers and exit 1.
