@@ -58,6 +58,11 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 
 # Filesystem access
+# v1.241 (FS-RUN-ROOT, unit hardening, owner GO D): ProtectSystem=strict; the only write dir is
+# /var/lib/nftban/pro. ReadOnlyPaths=/run: strict leaves /run writable (measured v1.237, see
+# nftban-firewall-validate.service); this unit writes no /run path.
+ProtectSystem=strict
+ReadOnlyPaths=/run
 # Read system info from /proc, /sys
 ReadOnlyPaths=/proc /sys /etc/os-release
 # Write inventory to Pro data dir
