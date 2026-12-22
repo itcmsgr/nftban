@@ -9,6 +9,10 @@
 # meta:inventory.systemd_units="prometheus.service,node_exporter.service,nftban-unified-exporter.timer"
 # meta:inventory.network="localhost:9090,localhost:9100,localhost:8428"
 # meta:inventory.privileges="root"
+# v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
+# lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/nft_writers.sh" || true
 
 set -Eeuo pipefail
 
@@ -27,85 +31,6 @@ if ! command -v nftban_distro_get_service &>/dev/null; then
         source "${NFTBAN_LIB_DIR}/lib/nftban_distro.sh" || return 1
     fi
 fi
-
-# ==============================================================================
-# v1.241 G3 (row 1327): the Debian/Ubuntu prometheus-node-exporter reads its own textfile
-# directory (built-in default /var/lib/prometheus/node-exporter, ARGS="" in
-# /etc/default/prometheus-node-exporter), not NFTBan's, so :9100 served 0 nftban_ series.
-# The unified exporter stays the ONE writer of <NFTBan textfile dir>/nftban.prom; this adds
-# one root-owned symlink <distro dir>/nftban.prom -> that file (the writer's mktemp+mv
-# replaces the target; the link keeps pointing at it). No drop-in, no ACL, no change to the
-# distro unit or to its directory's other files.
-# ==============================================================================
-
-# _nftban_metrics_prom_target : the file the unified exporter publishes (same defaults).
-_nftban_metrics_prom_target() {
-    printf '%s/%s\n' "${NFTBAN_PROMETHEUS_TEXTFILE_DIR:-/var/lib/node_exporter/textfile_collector}" \
-        "${NFTBAN_PROMETHEUS_OUTPUT_FILE:-nftban.prom}"
-}
-
-# _nftban_metrics_distro_textfile_dir <service> : the textfile directory the distro node
-# exporter reads (its --collector.textfile.directory, else the binary's built-in default).
-# Prints nothing unless <service> is prometheus-node-exporter and the directory exists and
-# is not NFTBan's own.
-_nftban_metrics_distro_textfile_dir() {
-    local svc="$1" pid="" dir="" bin="" own
-    [[ "$svc" == "prometheus-node-exporter" ]] || return 0
-    own=$(_nftban_metrics_prom_target); own="${own%/*}"
-    pid=$(systemctl show -p MainPID --value "$svc" 2>/dev/null) || pid=""
-    if [[ "$pid" =~ ^[1-9][0-9]*$ && -r "/proc/$pid/cmdline" ]]; then
-        dir=$(tr '\0' '\n' < "/proc/$pid/cmdline" | awk '
-            p { print; exit }
-            /^--collector\.textfile\.directory=/ { sub(/^[^=]*=/, ""); print; exit }
-            /^--collector\.textfile\.directory$/ { p = 1 }')
-        bin=$(readlink "/proc/$pid/exe" 2>/dev/null) || bin=""
-    fi
-    if [[ -z "$dir" ]]; then
-        [[ -n "$bin" && -x "$bin" ]] || bin=/usr/bin/prometheus-node-exporter
-        [[ -x "$bin" ]] || return 0
-        dir=$("$bin" --help 2>&1 | awk '{
-            for (i = 1; i <= NF; i++) if ($i ~ /^--collector\.textfile\.directory=/) {
-                v = $i; sub(/^[^=]*=/, "", v); gsub(/"/, "", v); print v; exit } }')
-    fi
-    [[ -n "$dir" && -d "$dir" && "$dir" != "$own" ]] || return 0
-    printf '%s\n' "$dir"
-}
-
-# _nftban_metrics_link_distro_textfile <service> <verbose> : add the symlink (root context).
-_nftban_metrics_link_distro_textfile() {
-    local svc="$1" verbose="${2:-true}" dir link target
-    target=$(_nftban_metrics_prom_target)
-    dir=$(_nftban_metrics_distro_textfile_dir "$svc") || dir=""
-    [[ -n "$dir" ]] || return 0
-    link="$dir/${target##*/}"
-    if [[ -L "$link" && "$(readlink "$link")" == "$target" ]]; then
-        [[ "$verbose" == "true" ]] && echo "  ✓ $svc reads $dir ($link -> $target)"
-        return 0
-    fi
-    if [[ -e "$link" || -L "$link" ]]; then
-        [[ "$verbose" == "true" ]] && echo "  ⚠️  $svc reads $dir; $link exists and is not NFTBan's link, left unchanged: NFTBan series are NOT served by $svc"
-        return 1
-    fi
-    if ln -s "$target" "$link" 2>/dev/null; then
-        [[ "$verbose" == "true" ]] && echo "  ✓ $svc reads $dir: linked $link -> $target"
-        return 0
-    fi
-    [[ "$verbose" == "true" ]] && echo "  ⚠️  could not create $link: NFTBan series are NOT served by $svc"
-    return 1
-}
-
-# _nftban_metrics_unlink_distro_textfile <verbose> : remove the symlink only when it is ours.
-_nftban_metrics_unlink_distro_textfile() {
-    local verbose="${1:-true}" dir link target
-    target=$(_nftban_metrics_prom_target)
-    dir=$(_nftban_metrics_distro_textfile_dir prometheus-node-exporter) || dir=""
-    [[ -n "$dir" ]] || return 0
-    link="$dir/${target##*/}"
-    if [[ -L "$link" && "$(readlink "$link")" == "$target" ]]; then
-        rm -f -- "$link" && [[ "$verbose" == "true" ]] && echo "  ✓ Removed $link"
-    fi
-    return 0
-}
 
 # ==============================================================================
 # Shared: Start Prometheus Stack (used by both gui and metrics commands)
@@ -149,7 +74,6 @@ nftban_metrics_start_stack() {
 
     if [[ "$node_exporter_started" == "true" ]]; then
         [[ "$verbose" == "true" ]] && echo "  ✓ Node Exporter running ($node_exporter_service)"
-        _nftban_metrics_link_distro_textfile "$node_exporter_service" "$verbose" || true
     else
         [[ "$verbose" == "true" ]] && echo "  ❌ Node Exporter service not found"
         return 1
@@ -215,9 +139,6 @@ nftban_metrics_stop_stack() {
         systemctl disable "$metrics_timer" &>/dev/null || true
         [[ "$verbose" == "true" ]] && echo "  ✓ NFTBan metrics exporter stopped"
     fi
-
-    # v1.241 G3: remove the distro textfile link, only if it is NFTBan's
-    _nftban_metrics_unlink_distro_textfile "$verbose"
 
     # Stop Prometheus
     local prometheus_service
@@ -374,7 +295,7 @@ nftban_metrics_install_from_binaries() {
     local node_ver="1.8.2"
     # R17: Use mktemp for secure temp dirs (v1.19.12)
     local tmp_dir
-    tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/nftban-metrics-install.XXXXXXXXXX")
+    tmp_dir=$(nftban_mktemp_dir nftban-metrics-install)
 
     [[ "$verbose" == "true" ]] && echo ""
     [[ "$verbose" == "true" ]] && echo "  📦 Binary Installation Details:"
@@ -595,7 +516,6 @@ nftban_metrics_start_stack_victoriametrics() {
 
     if [[ "$node_exporter_started" == "true" ]]; then
         [[ "$verbose" == "true" ]] && echo "  ✓ Node Exporter running ($node_exporter_service)"
-        _nftban_metrics_link_distro_textfile "$node_exporter_service" "$verbose" || true
     else
         [[ "$verbose" == "true" ]] && echo "  ❌ Node Exporter service not found"
         return 1
@@ -656,9 +576,6 @@ nftban_metrics_stop_stack_victoriametrics() {
         systemctl disable "$metrics_timer" &>/dev/null || true
         [[ "$verbose" == "true" ]] && echo "  ✓ NFTBan metrics exporter stopped"
     fi
-
-    # v1.241 G3: remove the distro textfile link, only if it is NFTBan's
-    _nftban_metrics_unlink_distro_textfile "$verbose"
 
     # Stop VictoriaMetrics
     if systemctl list-unit-files "victoriametrics.service" &>/dev/null; then
@@ -749,10 +666,6 @@ nftban_metrics_check_victoriametrics_health() {
 }
 
 # Export all functions
-export -f _nftban_metrics_prom_target
-export -f _nftban_metrics_distro_textfile_dir
-export -f _nftban_metrics_link_distro_textfile
-export -f _nftban_metrics_unlink_distro_textfile
 export -f nftban_metrics_start_stack
 export -f nftban_metrics_stop_stack
 export -f nftban_metrics_is_running

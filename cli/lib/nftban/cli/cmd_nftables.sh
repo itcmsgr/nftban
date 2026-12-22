@@ -252,7 +252,7 @@ _nftban_nftables_json() {
     command -v jq >/dev/null 2>&1 || return 1
     out=$(nft -j "$@" 2>/dev/null) || return 1
     nftban_has_non_whitespace "$out" || return 1
-    jq -e 'type == "object" and has("nftables")' >/dev/null 2>&1 <<<"$out" || return 1
+    jq -e 'type == "object" and has("nftables")' >/dev/null 2>&1 < <(printf '%s\n' "$out" 2>/dev/null) || return 1
     printf '%s' "$out"
 }
 

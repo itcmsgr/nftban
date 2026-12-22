@@ -161,8 +161,8 @@ mode_bypass_guard() {
     if ! tables=$(nft list tables 2>&1); then
         record backstop-unknown "nft list tables failed: $tables"; return 0
     fi
-    grep -qx 'table ip nftban' <<<"$tables" && found="ip"
-    grep -qx 'table ip6 nftban' <<<"$tables" && found="${found:+$found }ip6"
+    grep -qx 'table ip nftban' < <(printf '%s\n' "$tables" 2>/dev/null) && found="ip"
+    grep -qx 'table ip6 nftban' < <(printf '%s\n' "$tables" 2>/dev/null) && found="${found:+$found }ip6"
     [[ -n "$found" ]] || return 0      # guarantee held; primary record stands
     local fam failed=""
     # Runs in early boot, before nftband and before any firewall lane, so no write can overlap

@@ -223,7 +223,7 @@ nftban_egress_audit() {
                 [[ -n "$dst" ]] && udp_dests["$dport"]="$dst" || true
             fi
         fi
-    done <<< "$audit_entries"
+    done < <(printf '%s\n' "$audit_entries" 2>/dev/null)
 
     echo "Unknown Outbound TCP Ports:"
     echo "──────────────────────────────────────────────────────────────────"

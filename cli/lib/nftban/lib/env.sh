@@ -106,6 +106,9 @@ nftban_config_apply_final_operator_overlay() {
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
 source "${BASH_SOURCE[0]%/*}/nft_writers.sh"
 
+# v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries) live in nft_writers.sh, which
+# this file sources; scripts that may not source env.sh source nft_writers.sh directly.
+
 # =============================================================================
 # LOAD CONFIG (if not already loaded by main CLI)
 # =============================================================================

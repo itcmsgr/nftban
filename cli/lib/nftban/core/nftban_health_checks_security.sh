@@ -1602,7 +1602,7 @@ nftban_health_check_kernel_parity() {
             if _chain_out="$(nft list chain ip nftban "${chain_name}" 2>/dev/null)"; then
                 # grep -c PRINTS a count and EXITS 1 when that count is zero, so its
                 # exit status must be ignored while its stdout is kept.
-                rule_count="$(grep -cE '^[[:space:]]+(meta|ip|tcp|udp|ct |counter|drop|accept|jump|reject|log|return|limit|meter)' <<<"$_chain_out" || true)"
+                rule_count="$(grep -cE '^[[:space:]]+(meta|ip|tcp|udp|ct |counter|drop|accept|jump|reject|log|return|limit|meter)' < <(printf '%s\n' "$_chain_out" 2>/dev/null) || true)"
                 rule_count="${rule_count//[^0-9]/}"; rule_count="${rule_count:-0}"
                 rule_count_known=true
             fi
@@ -1667,7 +1667,7 @@ nftban_health_check_ruleset_fingerprint() {
             fi
             ;;
         2)
-            NFTBAN_HEALTH_WARNINGS+=("SECURITY: nftban ruleset fingerprint MISMATCH — the live ruleset differs from the trusted baseline (possible rule injection or chain-policy flip). Inspect with 'nftban-core verify-rules'; re-baseline a trusted ruleset with 'nftban firewall rebuild'")
+            NFTBAN_HEALTH_WARNINGS+=("SECURITY: nftban ruleset fingerprint MISMATCH — the live ruleset differs from the trusted baseline (possible rule injection or chain-policy flip). Inspect first with 'nftban-core verify-rules'. 'nftban firewall rebuild' re-baselines by replacing the nftban tables: rules NFTBan did not create are removed; hand-added forward rules stop the rebuild until migrated ('nftban firewall forward status', then 'nftban firewall forward migrate')")
             status=$HEALTH_WARNING
             ;;
         *)

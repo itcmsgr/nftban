@@ -165,15 +165,20 @@ nftban_health_check_config() {
         config_issues+=("System config missing: $system_conf (will auto-create)")
         [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
     else
-        # Verify system.conf is readable and has valid syntax
-        # shellcheck disable=SC1090  # Dynamic source for config validation
-        if ! (source "$system_conf") 2>/dev/null; then
-            config_issues+=("System config has syntax errors: $system_conf")
+        # /var/lib/nftban/config belongs to the service account: system.conf is parsed as
+        # data, never sourced (v1.241 NO_SOURCE_NONROOT_PATH).
+        local NFTBAN_USER NFTBAN_UID NFTBAN_GROUP NFTBAN_GID NFTBAN_AUDITORS_GROUP NFTBAN_AUDITORS_GID
+        if ! declare -F nftban_config_kv_read >/dev/null 2>&1; then
+            # shellcheck source=../lib/nftban_config_kv.sh
+            source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_config_kv.sh" 2>/dev/null || true
+        fi
+        if ! declare -F nftban_config_kv_read >/dev/null 2>&1 \
+            || ! nftban_config_kv_read "$system_conf" NFTBAN_USER NFTBAN_UID NFTBAN_GROUP NFTBAN_GID \
+                NFTBAN_AUDITORS_GROUP NFTBAN_AUDITORS_GID 2>/dev/null; then
+            config_issues+=("System config is not a valid KEY=value file: $system_conf")
             status=$HEALTH_ERROR
         else
             # Verify UID/GID values match actual system
-            # shellcheck disable=SC1090  # Dynamic source for config validation
-            source "$system_conf" 2>/dev/null || true
             # NFTBan v1.0 simplified 2-group model: nftban + nftban-auditor
             local actual_uid actual_gid actual_auditors_gid
             actual_uid=$(id -u nftban 2>/dev/null || echo "MISSING")
@@ -413,44 +418,11 @@ nftban_health_check_bash_completion() {
         # Check if NFTBAN completion file is installed
         local nftban_completion="/usr/share/bash-completion/completions/nftban"
         if [[ ! -f "$nftban_completion" ]]; then
-            # Try to auto-install if auto-heal enabled
-            if [[ "${NFTBAN_HEALTH_AUTO_HEAL:-false}" == "true" ]]; then
-                # Try to find source file. /usr/share/nftban/src is the
-                # canonical install-time source location; NFTBAN_DEV_SRC_DIR
-                # is an opt-in env var for maintainers running out of a
-                # repo clone.
-                local completion_src=""
-                local _search_dirs=("/usr/share/nftban/src" "/usr/src/nftban" "/opt/nftban")
-                [[ -n "${NFTBAN_DEV_SRC_DIR:-}" ]] && _search_dirs=("${NFTBAN_DEV_SRC_DIR}" "${_search_dirs[@]}")
-                for dir in "${_search_dirs[@]}"; do
-                    if [[ -f "$dir/install/bash-completion/nftban" ]]; then
-                        completion_src="$dir/install/bash-completion/nftban"
-                        break
-                    fi
-                done
-
-                if [[ -n "$completion_src" && -f "$completion_src" ]]; then
-                    mkdir -p "$(dirname "$nftban_completion")" || return 1
-                    if cp "$completion_src" "$nftban_completion"; then
-                        chmod 644 "$nftban_completion"
-                        completion_issues+=("Bash completion was missing - AUTO-HEALED: installed")
-                        status=$HEALTH_WARNING
-                    else
-                        completion_issues+=("NFTBAN bash completion file missing at $nftban_completion")
-                        completion_issues+=("AUTO-HEAL FAILED: Could not copy file")
-                        status=$HEALTH_WARNING
-                    fi
-                else
-                    completion_issues+=("NFTBAN bash completion file missing at $nftban_completion")
-                    completion_issues+=("AUTO-HEAL FAILED: Source file not found")
-                    completion_issues+=("FIX: sudo cp install/bash-completion/nftban /usr/share/bash-completion/completions/nftban")
-                    status=$HEALTH_WARNING
-                fi
-            else
-                completion_issues+=("NFTBAN bash completion file missing at $nftban_completion")
-                completion_issues+=("FIX: sudo cp install/bash-completion/nftban /usr/share/bash-completion/completions/nftban")
-                status=$HEALTH_WARNING
-            fi
+            # v1.241 (owner D24): an nftban-core package file; reported, never copied into /usr.
+            local _reinst="reinstall the nftban-core package"
+            declare -F _nftban_hf_reinstall_cmd >/dev/null 2>&1 && _reinst="$(_nftban_hf_reinstall_cmd)"
+            completion_issues+=("package file modified: $nftban_completion (missing) — run: $_reinst")
+            status=$HEALTH_WARNING
         else
             # Verify file is readable
             if [[ ! -r "$nftban_completion" ]]; then

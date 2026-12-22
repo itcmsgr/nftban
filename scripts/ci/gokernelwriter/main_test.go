@@ -15,8 +15,12 @@
 package main
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -87,7 +91,7 @@ import (
 	"example.invalid/procenv"
 )
 
-type inst interface{ NftAddElement(f, t, s, e string) error }
+type inst interface{ NftAddElement(f, t, s, e string) error; NftLoad(content string) error }
 
 func write(ctx context.Context, conn *nftables.Conn, t *nftables.Table, s *nftables.Set, x inst, dyn []string) {
 	conn.AddRule(&nftables.Rule{Table: t})
@@ -98,6 +102,7 @@ func write(ctx context.Context, conn *nftables.Conn, t *nftables.Table, s *nftab
 	_ = exec.Command("nft", dyn...).Run()
 	_ = exec.Command("bash", "-c", "nft flush set ip nftban x").Run()
 	_ = x.NftAddElement("ip", "nftban", "x", "192.0.2.1")
+	_ = x.NftLoad("flush ruleset")
 }
 `
 
@@ -130,6 +135,7 @@ func TestInjectedWritesFail(t *testing.T) {
 		"inject.go:20 EXEC-NFT-DYNAMIC",
 		"inject.go:21 SHELL-NFT-WRITE",
 		"inject.go:22 WRAPPER-WRITE NftAddElement",
+		"inject.go:23 WRAPPER-WRITE NftLoad",
 	} {
 		if !strings.Contains(out, "[FAIL] G-2 internal/metrics/"+want) {
 			t.Errorf("missing FAIL for %q", want)
@@ -164,6 +170,28 @@ func TestAllowlistedWritesPassAndStaleEntriesWarn(t *testing.T) {
 	if !strings.Contains(out, "[ALLOW] internal/setsync/w.go:15 NETLINK-WRITE") {
 		t.Fatalf("verbose output must list allowlisted sites\n%s", out)
 	}
+}
+
+// The allowlist entry for the installer's MockExecutor rests on one fact: it cannot run a
+// command. This fails if mock.go gains an import or a call that could.
+func TestMockExecutorCannotExecute(t *testing.T) {
+	const p = "../../../internal/installer/executor/mock.go"
+	f, err := parser.ParseFile(token.NewFileSet(), p, nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed := map[string]bool{"context": true, "fmt": true, "os": true, "strings": true, "sync": true, "time": true}
+	for _, im := range f.Imports {
+		if v, _ := strconv.Unquote(im.Path.Value); !allowed[v] {
+			t.Errorf("mock.go imports %q: review whether it can execute a command, then the allowlist entry", v)
+		}
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && (id.Name == "StartProcess" || id.Name == "RealExecutor") {
+			t.Errorf("mock.go refers to %s", id.Name)
+		}
+		return true
+	})
 }
 
 func TestFailClosed(t *testing.T) {

@@ -633,7 +633,8 @@ nftban_health_cmd_fix() {
 
             echo ""
             echo "[9/9] Fixing remaining components..."
-            nftban_health_fix_polkit
+            # v1.241 (D4): rc 1 = a reported package drift; the remaining fixes still run.
+            nftban_health_fix_polkit || true
             nftban_health_fix_daemon_memory
             nftban_health_fix_displaced || true
             # Run inline auto-heal checks (from log analysis bugs)

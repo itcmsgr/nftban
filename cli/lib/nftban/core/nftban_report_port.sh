@@ -393,7 +393,7 @@ nftban_port_gather_listeners() {
         NFTBAN_PORT_LISTEN_MAP["$key"]="${cmd:+$cmd:}${pid}"
         NFTBAN_PORT_BIND_ADDR["$key"]="$addr"
         NFTBAN_PORT_SEEN["${port}_${proto_norm}"]=1
-    done <<<"$_ss_out"
+    done < <(printf '%s\n' "$_ss_out" 2>/dev/null)
 
     # Fallback 1: netstat (if ss found nothing)
     if (( ${#NFTBAN_PORT_LISTEN_MAP[@]} == 0 )) && command -v netstat >/dev/null 2>&1; then
@@ -462,13 +462,13 @@ nftban_port_gather_nft_rules() {
     local rs_json="" dl fam tbl pr pt
     NFTBAN_PORT_DNAT_STATE="unreadable"
     if command -v jq >/dev/null 2>&1 && rs_json="$(nft -j list ruleset 2>/dev/null)" \
-        && jq -e '.nftables | type == "array"' <<<"$rs_json" >/dev/null 2>&1; then
+        && jq -e '.nftables | type == "array"' < <(printf '%s\n' "$rs_json" 2>/dev/null) >/dev/null 2>&1; then
         NFTBAN_PORT_DNAT_STATE="read"
         # v1.241 Y1-b: the shared reader (native dnat + iptables-nft xt DNAT). Its failure, or
         # its absence, makes the published-port check UNKNOWN (never "no DNAT").
         local dnat_lines="" _br _tgt
         if declare -F nftban_forward_published_dnat >/dev/null 2>&1 \
-            && dnat_lines="$(nftban_forward_published_dnat <<<"$rs_json")"; then
+            && dnat_lines="$(nftban_forward_published_dnat < <(printf '%s\n' "$rs_json" 2>/dev/null))"; then
             while IFS=$'\t' read -r fam tbl pr pt _br _tgt; do
                 [[ "$pt" =~ ^[0-9]+$ ]] || continue
                 NFTBAN_PORT_DNAT["${pt}_${pr}"]+="${fam} ${tbl}"$'\n'
@@ -485,7 +485,7 @@ nftban_port_gather_nft_rules() {
                 | ([.nftables[] | select(.rule) | .rule | select(.family == $f and .table == "nftban" and .chain == "forward")
                     | select(any(.expr[]?; type == "object" and has("accept")))
                     | select(((.comment // "") | startswith("nftban:fwd:")) | not)] | length) as $acc
-                | "\($pol) \($acc)"' <<<"$rs_json" 2>/dev/null)" || dl=""
+                | "\($pol) \($acc)"' < <(printf '%s\n' "$rs_json" 2>/dev/null) 2>/dev/null)" || dl=""
             NFTBAN_PORT_FWD["$fam"]="${dl:-UNREADABLE}"
             NFTBAN_PORT_FWD_PUB["$fam"]=" $(jq -r --arg f "$fam" '
                 [.nftables[] | select(.set) | .set
@@ -494,7 +494,7 @@ nftban_port_gather_nft_rules() {
                   | (.elem // [])[]
                   | (if type == "object" and has("concat") then .concat[0]
                      elif type == "object" and has("elem") then (.elem.val.concat[0]? // empty) else empty end)
-                  | select(type == "number") | "\($p) \(.)"] | join(" ")' <<<"$rs_json" 2>/dev/null) "
+                  | select(type == "number") | "\($p) \(.)"] | join(" ")' < <(printf '%s\n' "$rs_json" 2>/dev/null) 2>/dev/null) "
         done
     fi
 

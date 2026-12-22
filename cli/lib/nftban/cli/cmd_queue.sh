@@ -190,11 +190,13 @@ _queue_list_pending() {
     for task_file in "$QUEUE_PENDING_DIR"/*.task; do
         [[ ! -f "$task_file" ]] && continue
 
-        # task file path from queue directory enumeration
-        # shellcheck disable=SC1090
-        source "$task_file" || true
         # v1.19.20 FIX
         ((count++)) || true
+        # Task files are data in a service-account directory (v1.241 NO_SOURCE_NONROOT_PATH)
+        if ! _queue_task_load "$task_file"; then
+            printf "%d. %s\n   INVALID task file (refused, not parsed)\n\n" "$count" "$(basename "$task_file" .task)"
+            continue
+        fi
 
         local created_date next_date
         created_date=$(date -d "@$TASK_CREATED_EPOCH" '+%Y-%m-%d %H:%M' 2>/dev/null || echo "unknown")
@@ -266,9 +268,11 @@ _queue_dlq_show() {
         return 1
     fi
 
-    # task file path from queue directory
-    # shellcheck disable=SC1090
-    source "$task_file" || true
+    # Task files are data in a service-account directory (v1.241 NO_SOURCE_NONROOT_PATH)
+    if ! _queue_task_load "$task_file"; then
+        echo "Refusing to show $task_id: not a valid task file" >&2
+        return 1
+    fi
 
     local created_date dlq_date
     created_date=$(date -d "@$TASK_CREATED_EPOCH" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo "unknown")
@@ -292,7 +296,8 @@ _queue_dlq_show() {
         echo ""
         echo "Payload Contents:"
         echo "-----------------"
-        cat "$TASK_PAYLOAD_FILE"
+        # Printed to a terminal: no control bytes except newline and tab.
+        LC_ALL=C tr -d '\000-\010\013-\037\177' < "$TASK_PAYLOAD_FILE"
     fi
 }
 
@@ -328,6 +333,17 @@ _queue_dlq_retry_all() {
 nftban_cmd_queue() {
     local subcmd="${1:-help}"
     shift || true
+
+    # Queue and spool belong to the nftban account: as root, every subcommand runs as
+    # nftban (helpers/nftban_task_queue.sh, ROOT NEVER OPERATES ON THE QUEUE).
+    case "$subcmd" in
+        help|--help|-h) ;;
+        *)
+            if _queue_is_root; then
+                _queue_as_service_account --cli nftban_cmd_queue "$subcmd" "$@" && return 0 || return $?
+            fi
+            ;;
+    esac
 
     # Check for JSON mode
     local json_mode="false"

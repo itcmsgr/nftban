@@ -489,7 +489,7 @@ _doctor_core_integrity() {
             "ip nftban"|"ip6 nftban"|"ip raw"|"ip6 raw") continue ;;
         esac
         foreign_tables+=("$tspec")
-    done <<< "$_DOCTOR_NFT_TABLES"
+    done < <(printf '%s\n' "$_DOCTOR_NFT_TABLES" 2>/dev/null)
 
     if [[ ${#foreign_tables[@]} -eq 0 ]]; then
         _doctor_finding "$_SEV_OK" "hook_authority" "NFTBan has sole firewall authority" "nft"
@@ -983,7 +983,7 @@ _doctor_security_gaps() {
                     sshd_on_config=true
                     break
                 fi
-            done <<< "$_DOCTOR_SS_OUTPUT"
+            done < <(printf '%s\n' "$_DOCTOR_SS_OUTPUT" 2>/dev/null)
 
             if [[ "$sshd_on_config" == "false" ]]; then
                 # Check if SSH is on a different port

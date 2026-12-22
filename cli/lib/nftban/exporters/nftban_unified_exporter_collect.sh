@@ -113,7 +113,7 @@ _nftban_exporter_active_bans_by_source() {
                    elif type == "object" and has("prefix") then "\(.prefix.addr)/\(.prefix.len)"
                    elif type == "object" and has("range") then "\(.range[0])-\(.range[1])"
                    else tostring end)
-                | "E \($l) \($k) \(.)"' <<<"$raw" 2>/dev/null) || { ok=0; break; }
+                | "E \($l) \($k) \(.)"' < <(printf '%s\n' "$raw" 2>/dev/null) 2>/dev/null) || { ok=0; break; }
             part+=$'\n'
         done
         (( ok )) || continue
@@ -199,7 +199,7 @@ _nftban_exporter_feeds_status() {
                elif ([$e[] | select(.enforcement == "enforced")] | length) > 0 then "1"
                elif ([$e[] | select((.consecutive_failures // 0) > 0 or .state == "expired" or .state == "missing")] | length) > 0 then "-1"
                else "0" end
-           end' <<<"$raw" 2>/dev/null || echo ""
+           end' < <(printf '%s\n' "$raw" 2>/dev/null) 2>/dev/null || echo ""
 }
 
 collect_all_metrics() {

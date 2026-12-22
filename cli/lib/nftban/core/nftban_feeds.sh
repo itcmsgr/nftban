@@ -24,6 +24,10 @@
 # meta:created_date="2025-11-05"
 # meta:updated_date="2025-11-24"
 # =============================================================================
+# v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
+# lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 
 set -Eeuo pipefail
 
@@ -638,7 +642,7 @@ nftban_feeds_update_single() {
     # v1.238: never write as root into /var/cache/nftban/feeds (owned by the nftban service
     # account, which could plant a symlink at the name): a private mktemp directory (0700, root).
     local _dl_dir
-    _dl_dir=$(mktemp -d "${TMPDIR:-/tmp}/nftban-feed.XXXXXXXX") || return 1
+    _dl_dir=$(nftban_mktemp_dir nftban-feed) || return 1
     local temp_file="${_dl_dir}/${feed_name}.tmp"
     nftban_feeds_log DEBUG "Downloading: $feed_url (timeout: ${feed_timeout}s)"
 

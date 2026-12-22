@@ -200,7 +200,9 @@ nft_ipc_request() {
     # reported failed; a 16 s full sync was always reported failed and retried). -t gives
     # the answer the same budget as the overall timeout.
     local serr
-    serr="$(mktemp 2>/dev/null || echo /dev/null)"
+    # v1.241: through the scratch helper. A bare mktemp is denied in nftband_t (a unit), which
+    # fell back to /dev/null and lost the "not reachable" vs "outcome unknown" distinction below.
+    serr="$(nftban_mktemp nftban-ipc-err 2>/dev/null || echo /dev/null)"
     response=$(echo "$request" | timeout "$NFTBAN_IPC_TIMEOUT" socat -t "$NFTBAN_IPC_TIMEOUT" - "UNIX-CONNECT:$NFTBAN_DAEMON_SOCKET" 2>"$serr")
 
     if [[ -z "$response" ]]; then
