@@ -74,7 +74,7 @@ type FileMeta struct {
 //   - Chown / Chmod / Remove / Symlink
 //
 // nftables queries:
-//   - NftTableExists / NftListSet / NftAddElement / NftDeleteTable / NftCheck
+//   - NftTableExists / NftListSet / NftAddElement / NftDeleteTable / NftCheck / NftLoad
 //
 // systemd:
 //   - ServiceActive / ServiceEnable / ServiceStart / ServiceStop
@@ -161,6 +161,11 @@ type Executor interface {
 	// NftCheck runs nft -c -f on the given config content (syntax validation).
 	// Returns nil if valid, error with details if invalid.
 	NftCheck(configContent string) error
+
+	// NftLoad loads the given ruleset text into the kernel (`nft -f -`, the text on
+	// stdin). v1.241 (D21, same class as #1758): no file is written, so no name in a
+	// shared directory can be pre-planted or re-pointed before nft reads it as root.
+	NftLoad(content string) error
 
 	// ServiceActive returns true if the systemd unit is active.
 	ServiceActive(unit string) bool

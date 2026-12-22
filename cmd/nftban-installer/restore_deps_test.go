@@ -553,31 +553,26 @@ func TestSafetyNetDep_4B2_Insert_HappyPath_EmitsOnlyExpectedCommands(t *testing.
 		t.Fatalf("InsertEmergencySSH returned: %v", err)
 	}
 
-	// Exactly one Run call: nft -f <tmpPath>.
+	// Exactly one Run call: nft -f - (the rule on stdin; v1.241 D21).
 	if len(mock.Commands) != 1 {
-		t.Fatalf("Insert recorded %d Run commands; want exactly 1 (nft -f). Got: %+v",
+		t.Fatalf("Insert recorded %d Run commands; want exactly 1 (nft -f -). Got: %+v",
 			len(mock.Commands), mock.Commands)
 	}
 	cmd := mock.Commands[0]
 	if cmd.Name != "nft" {
 		t.Errorf("first command name = %q; want %q", cmd.Name, "nft")
 	}
-	if len(cmd.Args) != 2 || cmd.Args[0] != "-f" {
-		t.Errorf("first command args = %v; want [-f <tmpPath>]", cmd.Args)
-	}
-	tmpPath := cmd.Args[1]
-	// Tmp path must be the documented switchop value.
-	if tmpPath != "/tmp/.nftban-emergency-ssh.nft" {
-		t.Errorf("nft -f path = %q; want /tmp/.nftban-emergency-ssh.nft", tmpPath)
+	if len(cmd.Args) != 2 || cmd.Args[0] != "-f" || cmd.Args[1] != "-" {
+		t.Errorf("first command args = %v; want [-f -]", cmd.Args)
 	}
 
-	// One file written: the same tmp path.
-	if _, ok := mock.WrittenFiles[tmpPath]; !ok {
-		t.Errorf("WrittenFiles missing %q; got %v", tmpPath, keysOf(mock.WrittenFiles))
+	// No file written (the rule is never on disk).
+	if len(mock.WrittenFiles) != 0 {
+		t.Errorf("Insert wrote files %v; want none", keysOf(mock.WrittenFiles))
 	}
 
-	// File content must contain the SSH port and the emergency table name.
-	content := string(mock.WrittenFiles[tmpPath])
+	// The loaded text must contain the SSH port and the emergency table name.
+	content := loadedRuleset(t, mock)
 	if !strings.Contains(content, "tcp dport 22 accept") {
 		t.Errorf("nft config does not contain expected port-22 rule:\n%s", content)
 	}
@@ -638,7 +633,7 @@ func TestSafetyNetDep_4B2_Insert_SSHPortFromConfigSource(t *testing.T) {
 			if err := s.InsertEmergencySSH(context.Background()); err != nil {
 				t.Fatalf("Insert returned: %v", err)
 			}
-			content := string(mock.WrittenFiles["/tmp/.nftban-emergency-ssh.nft"])
+			content := loadedRuleset(t, mock)
 			want := fmt.Sprintf("tcp dport %d accept", port)
 			if !strings.Contains(content, want) {
 				t.Errorf("nft config missing %q:\n%s", want, content)
@@ -739,22 +734,20 @@ func TestSafetyNetDep_4B2_Insert_NoForbiddenSurfaces(t *testing.T) {
 	s := &productionSafetyNetDep{exec: mock, sshPortFn: fakeSSHPortFn(22), log: pf4B2TestLogger(t)}
 	_ = s.InsertEmergencySSH(context.Background())
 
-	// Run commands — only "nft -f <tmppath>" allowed.
+	// Run commands — only "nft -f -" (stdin) allowed.
 	for _, cmd := range mock.Commands {
 		if cmd.Name == "systemctl" {
 			t.Errorf("Insert ran systemctl: %+v", cmd)
 		}
 		if cmd.Name == "nft" {
-			if len(cmd.Args) != 2 || cmd.Args[0] != "-f" {
-				t.Errorf("Insert ran nft with non-load args: %+v", cmd)
+			if len(cmd.Args) != 2 || cmd.Args[0] != "-f" || cmd.Args[1] != "-" {
+				t.Errorf("Insert ran nft with non-stdin-load args: %+v", cmd)
 			}
 		}
 	}
-	// WriteFileAtomic — only the documented tmp path.
+	// WriteFileAtomic — none (v1.241 D21: the rule is never written to a file).
 	for path := range mock.WrittenFiles {
-		if path != "/tmp/.nftban-emergency-ssh.nft" {
-			t.Errorf("Insert wrote unexpected file %q", path)
-		}
+		t.Errorf("Insert wrote unexpected file %q", path)
 	}
 	// nft set mutations — none.
 	if len(mock.NftSets) != 0 {
@@ -854,7 +847,7 @@ func TestSafetyNetDep_4B2_DualStackExplicit(t *testing.T) {
 	if err := s.InsertEmergencySSH(context.Background()); err != nil {
 		t.Fatalf("Insert: %v", err)
 	}
-	content := string(mock.WrittenFiles["/tmp/.nftban-emergency-ssh.nft"])
+	content := loadedRuleset(t, mock)
 	// Must declare `table inet ...` — the inet family covers IPv4 + IPv6.
 	if !strings.Contains(content, "table inet ") {
 		t.Errorf("safety net does not use inet family (dual-stack):\n%s", content)
@@ -887,7 +880,7 @@ func TestSafetyNetDep_4B2_TableNameMatchesSwitchop(t *testing.T) {
 	// emergencySafetyNetTable. If the const drifts from switchop's
 	// internal one, the file content from switchop wouldn't contain
 	// our local literal.
-	content := string(mock.WrittenFiles["/tmp/.nftban-emergency-ssh.nft"])
+	content := loadedRuleset(t, mock)
 	if !strings.Contains(content, emergencySafetyNetTable) {
 		t.Errorf("switchop wrote a config that does not reference %q; the local mirror constant has drifted from switchop.emergencyTable",
 			emergencySafetyNetTable)
@@ -897,6 +890,16 @@ func TestSafetyNetDep_4B2_TableNameMatchesSwitchop(t *testing.T) {
 // =============================================================================
 // helpers
 // =============================================================================
+
+// loadedRuleset returns the text of the single NftLoad call (v1.241 D21: the
+// emergency rule reaches nft on stdin, not through a file).
+func loadedRuleset(t *testing.T, mock *executor.MockExecutor) string {
+	t.Helper()
+	if len(mock.NftLoaded) != 1 {
+		t.Fatalf("NftLoad called %d times; want 1", len(mock.NftLoaded))
+	}
+	return mock.NftLoaded[0]
+}
 
 func keysOf(m map[string][]byte) []string {
 	out := make([]string, 0, len(m))
