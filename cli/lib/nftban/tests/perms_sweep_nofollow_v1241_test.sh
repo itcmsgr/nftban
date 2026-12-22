@@ -108,6 +108,19 @@ echo "=== Q. no drift: a refused switch is not an alarm ==="
 reset; /bin/chmod 0640 "$V/banned/list.txt"; REFUSE=1 run "$ME:$GR" perms_enforce_var_files
 grep -q 'FAILS=0 ' "$W/out" && ! grep -q 'not applied' "$W/out" && ok "Q nothing reported, nothing counted" || no "Q" "$(tail -n 2 "$W/out")"
 
+echo "=== N. a file that appears while the sweep runs ==="
+# chmod creates one more 0644 file after its first call, as an exporter does with its temporary file
+reset; cp "$W/bin/chmod" "$W/chmod.keep"
+cat > "$W/bin/chmod" <<EOF
+#!/bin/bash
+echo "chmod \$* cwd=\$PWD as=\${AS:-root}" >> "$W/calls"
+$(command -v chmod) "\$@"; rc=\$?
+[[ -e "$V/banned/new.tmp" ]] || { echo n > "$V/banned/new.tmp"; $(command -v chmod) 0644 "$V/banned/new.tmp"; }
+exit \$rc
+EOF
+run "$ME:$GR" perms_enforce_var_files; mv "$W/chmod.keep" "$W/bin/chmod"
+[[ "$(stat -c %a "$V/banned/new.tmp" 2>/dev/null)" == 640 ]] && grep -q 'FAILS=0 ' "$W/out" && ok "N repaired in the same run, not counted as a failure" || no "N late file" "mode=$(stat -c %a "$V/banned/new.tmp" 2>&1) $(tail -n 1 "$W/out")"
+
 echo "=== H. hard link ==="
 reset; ln "$V/banned/list.txt" "$W/second-name"; run daemon:daemon perms_enforce_var_files
 ! grep -q '^chown .*list.txt' "$W/calls" && grep -q "need daemon:daemon, first: $V/banned/list.txt" "$W/out" && ok "H not re-owned, reported" || no "H hard link" "$(grep chown "$W/calls" | head -n 1)"

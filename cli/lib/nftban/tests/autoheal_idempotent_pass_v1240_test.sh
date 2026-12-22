@@ -72,6 +72,7 @@ command -v systemd-run >/dev/null 2>&1 || ne "requires systemd-run"
 ROOTDIR="${NFTBAN_AH_TEST_ROOT:-/root}"
 NFILES="${NFTBAN_AH_TEST_FILES:-300}"
 WORK="$(mktemp -d "$ROOTDIR/ah_v1240.XXXXXX")"
+chmod 0755 "$WORK"   # v1.241: the pass changes modes as the nftban account, which must reach the tree
 cleanup(){ [[ -n "${WORK:-}" && -d "$WORK" && "$WORK" == "$ROOTDIR"/ah_v1240.* ]] && rm -rf -- "$WORK"; }
 trap cleanup EXIT
 
@@ -121,6 +122,7 @@ EOF
     chmod 0600 "$T"/var/lib/nftban/banned/*.txt "$T"/var/log/nftban/*.log
     chown root:nftban "$T/var/lib/nftban/feeds/f.txt" "$T/var/lib/nftban/state/install_state"
     chmod 0640 "$T/var/lib/nftban/feeds/f.txt" "$T/var/lib/nftban/state/install_state"
+    chmod 0660 "$T/var/lib/nftban/reports/auditors/r.txt"   # v1.241: the pass repairs its owner only; the installer sets the mode
     chmod 0644 "$T/usr/lib/nftban/lib/strict.sh"; chmod 0700 "$T/usr/lib/nftban/bin/nftband"
     chmod 0700 "$T/usr/lib/nftban/bin/nftban-validate"
     # v1.241 row 1286: an older release left cap_net_admin on nftband (the repair removes it).

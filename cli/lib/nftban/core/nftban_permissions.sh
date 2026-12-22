@@ -152,17 +152,20 @@ perms_sweep() {
         return 0
     fi
     perms_log_audit "EXEC (as $acct): ${sel[*]} ${act[*]}"
-    if [[ "$acct" == root ]]; then
-        err="$("${sel[@]}" "${act[@]}" 2>&1)" || true
-    else
-        # from /: find -exec fails in a directory the account cannot enter (/root)
-        err="$(cd / && runuser -u "$acct" -- "${sel[@]}" "${act[@]}" 2>&1)" || true
-    fi
-    left="$("${sel[@]}" -printf . 2>/dev/null)" || true
-    if [[ -z "$left" ]]; then
-        perms_log_audit "SUCCESS (as $acct): ${sel[*]}"
-        return 0
-    fi
+    # Twice at most: a running exporter can create a file between the change and the check.
+    for i in 1 2; do
+        if [[ "$acct" == root ]]; then
+            err="$("${sel[@]}" "${act[@]}" 2>&1)" || true
+        else
+            # from /: find -exec fails in a directory the account cannot enter (/root)
+            err="$(cd / && runuser -u "$acct" -- "${sel[@]}" "${act[@]}" 2>&1)" || true
+        fi
+        left="$("${sel[@]}" -printf . 2>/dev/null)" || true
+        if [[ -z "$left" ]]; then
+            perms_log_audit "SUCCESS (as $acct): ${sel[*]}"
+            return 0
+        fi
+    done
     first="$("${sel[@]}" -print -quit 2>/dev/null)" || true
     if ! runuser -u nftban -- true >/dev/null 2>&1; then
         perms_not_applied "${#left}" "$first" "${act[-3]}" "this process may not change owner or switch account" \
