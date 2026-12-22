@@ -118,7 +118,9 @@ grep -q 'nftban_permissions_enforce_all --no-usr' "$HF" && ok "health fix calls 
 echo "=== H5. nftban_permissions_enforce_all --no-usr: /usr skipped; without it (permissions enforce) unchanged ==="
 E="$W/etree"; mkdir -p "$E/d"; chmod 0777 "$E/d"
 pe() { # pe <args> : the real module, PERMS_DRYRUN=1 (prints, writes nothing), a 2-entry spec, legacy steps stubbed
-    bash -c 'source "$1/core/nftban_permissions.sh" >/dev/null 2>&1 || exit 97; set +e
+    # NFTBAN_LIB_DIR: the module sources its FHS spec from there; unset, it reads the INSTALLED
+    # /usr/lib/nftban, which a CI runner does not have (the module then refuses to load).
+    NFTBAN_LIB_DIR="$LIBDIR" bash -c 'source "$1/core/nftban_permissions.sh" >/dev/null 2>&1 || exit 97; set +e
         NFTBAN_FHS_DIRECTORIES=(); NFTBAN_FHS_DIRECTORIES["/usr/share/nftban-f2a3c-absent"]="0755|root|root|t"
         NFTBAN_FHS_DIRECTORIES["$2/d"]="0750|'"$(id -un)"'|'"$(id -gn)"'|t"
         for f in etc_files var_files log_files cache_files suricata_identity; do eval "perms_enforce_$f() { :; }"; done
@@ -126,6 +128,7 @@ pe() { # pe <args> : the real module, PERMS_DRYRUN=1 (prints, writes nothing), a
         PERMS_DRYRUN=1 nftban_permissions_enforce_all $3' _ "$LIBDIR" "$E" "${1:-}" 2>&1
 }
 o=$(pe --no-usr)
+grep -qF 'Starting permission enforcement (dry-run: 1)' <<<"$o" && ok "the permissions module loaded and ran in dry-run" || no "the permissions module did not run" "[$o]"
 grep -q '/usr/share/nftban-f2a3c-absent' <<<"$o" && no "--no-usr still acts on a /usr spec dir" "[$o]" || ok "--no-usr: the /usr spec dir is skipped"
 grep -qF "Fixing permissions: $E/d (777 → 750)" <<<"$o" && ok "--no-usr: a non-/usr spec dir is still enforced" || no "non-/usr dir not enforced" "[$o]"
 grep -qE 'CALLED_LIB_FILES|CALLED_SBIN' <<<"$o" && no "--no-usr ran the /usr lib/sbin sweeps" || ok "--no-usr: perms_enforce_lib_files / perms_enforce_sbin not run"
