@@ -723,27 +723,16 @@ output_brief() {
         _hs=$(cat "$health_cache" 2>/dev/null) || _hs=""
     fi
 
-    # v1.80.0: UNKNOWN is forbidden - derive from protection state if cache unavailable
-    if [[ -z "$_hs" || "$_hs" == "UNKNOWN" ]]; then
-        case "$base_state" in
-            PROTECTED) _hs="PROTECTED" ;;
-            DEGRADED)  _hs="WARNING" ;;
-            DOWN|*)    _hs="ERROR" ;;
-        esac
-    fi
-
+    # v1.241 (SB1/SB2, owner): the last word is the recorded HEALTH result only; enforcement is
+    # the first field and the exit code. No recorded result, UNKNOWN or an unrecognised value is
+    # "unknown": it was derived from the enforcement state, or defaulted to "protected".
     # M81-5: "healthy" is a banned term. Use "protected" per vocabulary.
     case "$_hs" in
-        OK) health_word="protected" ;;
+        PROTECTED|OK) health_word="protected" ;;
         WARNING*) health_word="info" ;;
         ERROR*|CRITICAL*) health_word="errors" ;;
-        *) health_word="protected" ;; # Default to protected if still unknown
+        *) health_word="unknown" ;;
     esac
-
-    # When PROTECTED, health issues are informational not errors
-    if [[ "$base_state" == "PROTECTED" && "$health_word" == "errors" ]]; then
-        health_word="info"
-    fi
 
     # v1.66.0: Include reason code for DEGRADED
     local display_state="$base_state"
@@ -2175,23 +2164,15 @@ _status_section_health() {
     # Read from health cache (written by nftban-health.timer)
     local health_cache="${NFTBAN_CACHE_DIR:-/var/cache/nftban}/health/health_status.cache"
     local health_status=""
-    local _health_base_state="${protection_state%%:*}"
 
     if [[ -r "$health_cache" ]]; then
         health_status=$(cat "$health_cache" 2>/dev/null) || health_status=""
     fi
 
-    # v1.80.0: UNKNOWN is forbidden - derive from protection state if cache unavailable
-    # Deterministic mapping: protection_state → health_status
-    if [[ -z "$health_status" || "$health_status" == "UNKNOWN" ]]; then
-        case "$_health_base_state" in
-            PROTECTED) health_status="PROTECTED" ;;
-            DEGRADED)  health_status="WARNING" ;;
-            DOWN|*)    health_status="ERROR" ;;
-        esac
-    fi
-
-    # v1.66.0: If firewall is PROTECTED, don't show misleading ERROR from optional checks
+    # v1.241 (SB1/SB2, owner): this line reports the recorded health result only. No result is
+    # UNKNOWN, never derived from the enforcement state, and an ERROR stays ERROR while the
+    # firewall is PROTECTED (enforcement is the State line).
+    [[ -n "$health_status" ]] || health_status="UNKNOWN"
     # v1.153 UX-A6: this is the HEALTH section's own roll-up, not a second
     # authoritative posture verdict. Label it "Health" so the authoritative
     # firewall posture is stated once (in the State line), and the health
@@ -2208,12 +2189,8 @@ _status_section_health() {
         _qb=$(sed -n 's/.*"blacklist_empty_during_refresh_count"[: ]*\([0-9]*\).*/\1/p' "$_fthf" | head -1)
         (( ${_qf:-0} > 0 || ${_qt:-0} > 0 || ${_qb:-0} > 0 )) && _fth_crit=1
     fi
-    local _health_render
-    if [[ "$_health_base_state" == "PROTECTED" ]] && [[ "$health_status" == *"ERROR"* || "$health_status" == *"CRITICAL"* ]]; then
-        _health_render="OK (info notices)"
-    else
-        _health_render="$health_status"
-    fi
+    local _health_render="$health_status"
+    [[ "$health_status" == "UNKNOWN" ]] && _health_render="UNKNOWN (no health check result recorded)"
     (( _fth_crit == 1 )) && _health_render="${_health_render} — ⚠ firewall-transition alarm (see FW Transition)"
     nftban_kv "Health" "$_health_render"
 
@@ -2422,7 +2399,7 @@ _status_section_health() {
     fi
 
     # Show hints if not OK (only in non-quiet mode)
-    if [[ $quiet_mode -eq 0 ]] && { [[ "$health_status" != "PROTECTED" ]] || [[ "$combined_posture" != "PROTECTED" ]]; }; then
+    if [[ $quiet_mode -eq 0 ]] && { [[ "$health_status" != "PROTECTED" && "$health_status" != "OK" ]] || [[ "$combined_posture" != "PROTECTED" ]]; }; then
         echo "      → Details: nftban health check"
     fi
     echo ""
