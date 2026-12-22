@@ -307,7 +307,10 @@ nftban_login_is_whitelisted() {
 
     # Fallback to config whitelist (exact match — covers both IPv4 and IPv6 literals)
     local w
-    for w in $NFTBAN_LOGIN_WHITELIST; do
+    # IFS-independent split of the space-separated key: the CLI runs under IFS=$'\n\t' (v1.186.1 class)
+    local -a _wl=()
+    IFS=' ' read -ra _wl <<< "${NFTBAN_LOGIN_WHITELIST:-}"
+    for w in "${_wl[@]}"; do
         [[ "$ip" == "$w" ]] && return 0
     done
 
