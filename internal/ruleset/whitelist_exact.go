@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/google/nftables"
+	"github.com/itcmsgr/nftban/internal/runtime"
 	nftsync "github.com/itcmsgr/nftban/internal/setsync"
 )
 
@@ -85,6 +86,23 @@ func WriteWhitelistExact(r io.Reader, renderedAt time.Time) (summary string, err
 	if err != nil {
 		return "", err
 	}
+	return writeWhitelistExact(entries, expiry)
+}
+
+// WriteStoredWhitelistExact writes the stored whitelist (whitelist.d) exactly: the entries and
+// lifetimes the daemon's sync writes. For the commit-confirm rollback, whose nft text comes from a
+// kernel dump: a render after that load would read the joined ranges back from the kernel, each
+// with one lifetime.
+func WriteStoredWhitelistExact(configDir string) (summary string, err error) {
+	state := runtime.NewRuntimeState(configDir)
+	if err := state.LoadWhitelists(); err != nil {
+		return "", fmt.Errorf("load whitelists: %w", err)
+	}
+	v4, v6, expiry := state.GetWhitelistSnapshotWithExpiry()
+	return writeWhitelistExact(map[string][]string{"ip": v4, "ip6": v6}, expiry)
+}
+
+func writeWhitelistExact(entries map[string][]string, expiry map[string]time.Time) (summary string, err error) {
 	nft, err := nftsync.NewNFTManager()
 	if err != nil {
 		return "", err
@@ -94,7 +112,7 @@ func WriteWhitelistExact(r io.Reader, renderedAt time.Time) (summary string, err
 	var errs []error
 	for _, f := range families {
 		if len(entries[f.name]) == 0 {
-			continue // nothing was loaded into this set
+			continue // nothing to write for this family
 		}
 		tf := nftables.TableFamilyIPv4
 		if !f.v4 {

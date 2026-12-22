@@ -408,6 +408,27 @@ rc=0; cc "cc_rollback $ID --auto" || rc=$?
 if [[ $rc -eq 0 && "$(get status)" == "rolled-back" && ! -e "$SB/data/state/commit-confirm.rollback-failed" ]] && has "$SB/calls.log" "restart nftband"; then
     ok "D14b no conflict -> rolled back, daemon restarted"
 else ko "D14b plain rollback (rc=$rc status=$(get status))"; fi
+# v1.241: the stored whitelist is written exactly once, after the accepted transaction and before the daemon
+# restarts; a failure is logged only. Not at --boot, and not while a whitelist.d file is in conflict.
+printf '#!/usr/bin/env bash\necho "timeout $*" >> "$SBX/calls.log"; echo "no netlink"; exit 1\n' > "$STUB/timeout"; chmod +x "$STUB/timeout"
+WX='ruleset whitelist-exact --stored'
+fresh; stage_pending 120; ID=$(get apply_id); : > "$SB/calls.log"
+rc=0; cc "cc_rollback $ID --auto" || rc=$?
+if [[ $rc -eq 0 && "$(get status)" == "rolled-back" && $(grep -c -- "^timeout .*$WX" "$SB/calls.log") -eq 1 ]] \
+   && awk '/^nft -f /{f=NR} /^timeout .*whitelist-exact/{w=NR} /restart nftband/{r=NR} END{exit !(f<w && w<r)}' "$SB/calls.log" \
+   && has "$SB/calls.log" "whitelist not written exactly (no netlink)" && ! has "$SB/cc.out" "whitelist not written"; then
+    ok "D14x exact whitelist write: once, after the transaction, before the daemon; its failure is logged only"
+else ko "D14x exact whitelist write (rc=$rc status=$(get status)): $(tr '\n' ' ' < "$SB/calls.log" | cut -c1-400)"; fi
+fresh; stage_pending 120; ID=$(get apply_id); echo 1 > "$SB/nft_f_rc"; : > "$SB/calls.log"
+cc "cc_rollback $ID --auto" || true; a=$(grep -c -- "$WX" "$SB/calls.log" || true)
+fresh; stage_pending 120; ID=$(get apply_id); : > "$SB/calls.log"
+cc "cc_rollback $ID --boot" || true; b=$(grep -c -- "$WX" "$SB/calls.log" || true)
+cc '_cc_whitelist_exact "conf.d/a.conf,whitelist.d/99-manual.conf"' || true; c=$(grep -c -- "$WX" "$SB/calls.log" || true)
+cc '_cc_whitelist_exact "conf.d/a.conf"' || true; d=$(grep -c -- "$WX" "$SB/calls.log" || true)
+if [[ "$a $b $c $d" == "0 0 0 1" ]]; then ok "D14y no exact write after a refused transaction, at --boot, or with a whitelist.d conflict"
+else ko "D14y exact write calls: refused=$a boot=$b conflict=$c control=$d (want 0 0 0 1)"; fi
+rm -f "$STUB/timeout"
+fresh; stage_pending 120; ID=$(get apply_id); : > "$SB/calls.log"; rc=0; cc "cc_rollback $ID --auto" || rc=$?
 # Faithful restore = content AND metadata (owner 2026-10-07)
 m_a=$(stat -c %a "$SB/etc/conf.d/a.conf" 2>/dev/null); m_p=$(stat -c %a "$SB/etc/ports.d/00-ssh.conf" 2>/dev/null)
 if [[ "$m_a" == 640 && "$m_p" == 600 ]]; then ok "D14m restored files keep their original mode (modified 0640, removed-then-restored 0600)"

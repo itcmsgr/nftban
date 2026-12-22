@@ -142,6 +142,35 @@ func TestWriteWhitelistExact_Kernel(t *testing.T) {
 		}
 	}
 
+	// Rollback: the same load, then the stored whitelist from whitelist.d.
+	dir := t.TempDir()
+	if err := os.MkdirAll(dir+"/whitelist.d", 0o750); err != nil {
+		t.Fatal(err)
+	}
+	load(4 * time.Second)
+	end := time.Now().Add(4 * time.Second).UTC().Format(time.RFC3339)
+	body := ""
+	for _, f := range fams {
+		body += f.stored + " # stored\n" + f.carried + " # stored\n" + f.timed + " # Session EXPIRES_AT=" + end + "\n"
+	}
+	if err := os.WriteFile(dir+"/whitelist.d/99-manual.conf", []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WriteStoredWhitelistExact(dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range fams {
+		if !has(f, f.timed) {
+			t.Fatalf("%s: stored write left the timed entry out", f.name)
+		}
+	}
+	time.Sleep(6 * time.Second)
+	for _, f := range fams {
+		if !has(f, f.stored) || !has(f, f.carried) || has(f, f.timed) {
+			t.Fatalf("%s: stored write: stored=%v carried=%v timed=%v, want true true false", f.name, has(f, f.stored), has(f, f.carried), has(f, f.timed))
+		}
+	}
+
 	// A lifetime is counted from the render, not from this write.
 	content, _ = load(time.Hour)
 	if _, err := WriteWhitelistExact(strings.NewReader(content), time.Now().Add(-59*time.Minute-55*time.Second)); err != nil {
