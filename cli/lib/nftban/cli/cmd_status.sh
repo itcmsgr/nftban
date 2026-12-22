@@ -1694,7 +1694,7 @@ _status_section_protection() {
     [[ "$geoban_status" != "DISABLED" ]] && _gb_cc=" · ${banned_countries} countries configured"
     printf "  %-20s %s\n" "GeoBan.............." "${_v_st} — ${_v_why}${_gb_cc}"
     _status_verdict_next_row "$_v_st" "$_v_next"
-    [[ "$_v_st" == "DISABLED" && "$geoban_status" == "DISABLED" ]] && printf "      %-16s %s\n" "" "(enable: nftban geoban add <CC>)"
+    [[ "$_v_st" == "DISABLED" && "$geoban_status" == "DISABLED" ]] && printf "      %-16s %s\n" "" "(block a country: nftban geoban ban <CC>)"
 
     # RBL Monitoring
     local rbl_status="DISABLED"
