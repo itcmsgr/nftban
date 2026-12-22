@@ -97,7 +97,7 @@ _show_conflict_warning() {
     echo "    sudo systemctl disable $other_service"
     echo ""
     echo "    # Then enable $requested_backend"
-    echo "    nftban metrics enable --backend $requested_backend"
+    echo "    nftban metrics enable"
     echo ""
     echo "  Or use 'nftban metrics disable' to stop all metrics first."
     echo ""

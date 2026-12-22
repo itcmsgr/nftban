@@ -2,9 +2,8 @@
 
 **Verified against main @ `4cf715a0`** (`cli/lib/nftban/cli/cmd_support.sh`).
 
-> **Current development status.** This page describes behavior merged to main for the
-> upcoming **v1.229.12**, which **has not been published**. The latest published release is
-> **v1.229.11**. Differences from v1.229.11 are identified explicitly below.
+> The incident evidence below exists as of v1.229.12. The redaction and exit code rules are
+> as of v1.241.0.
 
 `nftban support` collects a diagnostic bundle from the host. This page is the operator
 contract for what it produces, how to read it, and how to interpret evidence the
@@ -16,27 +15,22 @@ failed state is evidence, and collection must not destroy it.
 ## Invocation
 
 ```bash
-nftban support                        # create the bundle  (works on every release)
-nftban support --email admin@example.com   # create it AND email it
-nftban support --email                # create it AND email the default recipient
+nftban support                        # create the bundle
+nftban support --email admin@example.com   # create it and send a notification (no attachment)
+nftban support --email                # same, to the default recipient
 nftban support --quick                # terminal diagnostics only, no file
 nftban support --network              # additionally include ip addr / routes / ports
-
-# current main / upcoming v1.229.12 ONLY — NOT yet published.
-# On v1.229.11 this exits 1 and produces NO bundle.
 nftban support --output DIR           # write it to DIR instead of /tmp
 ```
 
 `nftban support-bundle` is an accepted alias for the same command.
 
 - **Default output:** `/tmp/nftban-support-YYYYMMDD-HHMMSS.tar.gz`.
-- **`--output DIR` writes the bundle to `DIR` — on main only.** On **v1.229.11, the current
-  published release, this flag exits 1 and produces no bundle at all**
-  (`SUPPORT_OUTPUT_DIR: readonly variable`). On that release use plain `nftban support` and
-  move the tarball from `/tmp` afterwards.
-- **`--email` is transport, not authority.** The bundle is generated first and written to
-  disk regardless of whether mail delivery succeeds. A mail failure does not mean you have
-  no bundle — look in the output directory.
+- **`--output DIR` writes the bundle to `DIR`.**
+- **`--email` sends a notification only.** The archive is not attached. Copy it from the host
+  over a private channel.
+- **Exit codes:** `0` the bundle was created, `1` usage error or the archive could not be
+  written, `3` the redaction failed: no archive and no email.
 - **`--network` is opt-in** because network topology may reveal infrastructure.
 
 ## Reading the bundle: the four truth rules
@@ -182,10 +176,9 @@ unconditionally:
 > start/end pairs before attributing blame.
 
 The installer's global wall-clock budget is **300 seconds**
-(`cmd/nftban-installer/main.go:51`). That constant is present in v1.229.11 as well —
-but **v1.229.11 does not log it**, so on a currently released host the budget is real yet
-unobservable and a bundle reports it as `UNKNOWN`. Emitting it as structured evidence
-(`installer global budget=300s deadline=...`) is unreleased v1.229.12 behavior.
+(`cmd/nftban-installer/main.go:51`). As of v1.229.12 it is written to the log
+(`installer global budget=300s deadline=...`). An older version does not log it, and the
+bundle reports it as `UNKNOWN`.
 
 A firewall rebuild is exempt from that budget by policy. If the budget is exhausted and a
 policy-exempt operation has **already returned successfully**, the run continues under one
@@ -209,9 +202,10 @@ empty", and "collection failed". The census resolves it: these are the sections 
   canonical redaction authority. Derived diagnostic evidence — log excerpts, timelines,
   phase markers — is scrubbed through the same authority as the source logs, because
   derived evidence carries the same confidentiality requirements as its source.
-- Redaction is **fail-closed**. If the redactor is unavailable, the affected stream is
-  discarded and a marker is emitted; raw content is never passed through
-  (`_support_scrub_stream`, `cmd_support.sh`).
+- Redaction is **fail-closed**. If it fails, no archive is created (exit code 3). With
+  `--quick` the affected section shows a marker instead of the content.
+- A configuration file that the account cannot read is listed as not collected. It does not
+  stop the bundle.
 - **Review the bundle before sharing it outside your organization.** Diagnostic data may
   still contain identifying or environment-specific information, and no pattern-based
   redactor can guarantee that arbitrary sensitive material is absent. Prefer a private

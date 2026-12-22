@@ -239,7 +239,7 @@ main() {
     echo ""
     print_info "Next steps:"
     echo "  1. Ensure node_exporter is running: systemctl start prometheus-node-exporter"
-    echo "  2. Enable NFTBan metrics: nftban metrics enable --backend victoriametrics"
+    echo "  2. Send NFTBan metrics to it: nftban metrics enable --remote --url http://127.0.0.1:8428/api/v1/write"
     echo "  3. Access UI: http://127.0.0.1:8428/vmui"
     echo ""
 }

@@ -91,6 +91,7 @@ cmd_mail_help() {
     echo "  port-status              Check mail ports in firewall"
     echo "  test [email]             Send test email"
     echo "  spool                    Mail spool management"
+    echo "  {content} {email}        Send a text (in quotes) or a file to an email address"
     echo "  help                     Show this help"
     echo ""
     echo "Setup Options:"
@@ -102,6 +103,7 @@ cmd_mail_help() {
     echo "Examples:"
     echo "  nftban mail setup admin@example.com --all --test"
     echo "  nftban mail setup --show"
+    echo "  nftban mail 'Server restarted' admin@example.com"
     echo "  nftban mail test"
     echo "  nftban mail test --dry-run   # validate mail config (recipient + transport) without sending"
 }

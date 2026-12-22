@@ -1,8 +1,7 @@
 # Emergency recovery and rollback
 
 **Last verified: v1.218.5**, except sections 0 and 2 (evidence collection, rebuild
-duration, safe fallback), which were **verified against current main for the upcoming
-v1.229.12 (not yet published)**. The latest published release is **v1.229.11**. The
+duration, safe fallback), which were verified against v1.229.12. The
 remaining sections have not been re-verified since v1.218.5 and carry that stamp
 deliberately rather than a bumped one.
 
@@ -39,12 +38,9 @@ work in this order where it is operationally safe to do so:
    This is read-only and does not mutate the host. It writes
    `/tmp/nftban-support-<timestamp>.tar.gz`.
 
-   > On **current main / upcoming v1.229.12 (not yet published)** you may instead use
-   > `nftban support --output /root` to write it directly to a chosen directory. On
-   > **v1.229.11**, the current published release, that flag exits 1 and produces **no
-   > bundle** — use the plain form above.
+   To write it to another directory: `nftban support --output /root`.
 3. **Preserve the bundle off-host.** Move it out of `/tmp` and copy it away
-   (`cp /tmp/nftban-support-*.tar.gz /root/` then `scp`, or `nftban support --email`).
+   (`cp /tmp/nftban-support-*.tar.gz /root/` then `scp`).
    A later repair may destroy the evidence it was collected from, and `/tmp` may be
    cleared on reboot.
 4. **Read the installer/rebuild state** — `incident/timeline_installer_run.txt` and
@@ -173,11 +169,11 @@ itself, evidence of a fault.
 **That exemption does not cover every caller.** Whether a long rebuild survives depends on
 the path that invoked it and on the release:
 
-- **In v1.229.11** (the current published release) a successful long rebuild **can still** be
+- **Before v1.229.12** a successful long rebuild **can still** be
   recorded as `FAILED_REBUILD`, `nftban update` imposes a separate 30-second timeout on the
   rebuild subprocess, and the budget is not written to the log — so a support bundle from such
   a host reports it as `UNKNOWN`.
-- **On current main / upcoming v1.229.12**, a successful long rebuild is no longer converted
+- **As of v1.229.12**, a successful long rebuild is no longer converted
   into a `FAILED_REBUILD` verdict, the separate 30-second `update` door is closed, and the
   global budget is written to `installer.log` as
   `installer global budget=300s deadline=...`, so a bundle can show what the budget was.

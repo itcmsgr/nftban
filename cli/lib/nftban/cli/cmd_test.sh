@@ -142,7 +142,7 @@ nftban_cmd_test() {
                 # renders the full show_usage block (explicit help).
                 _v144_error_with_hint \
                     "Unknown option: $1" \
-                    "Valid options: --quick, --full, --module=<name>" \
+                    "Valid options: --verbose" \
                     "nftban test --help"
                 return $?
                 ;;

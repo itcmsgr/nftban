@@ -52,7 +52,7 @@ run() {
 echo "=== conflicts --fix: CSF on a panel host goes through the takeover ==="
 out=$(run directadmin "csf firewalld")
 ! grep -qE '^(remove csf|csf )' "$W/calls" && ok "P1 DirectAdmin: CSF not removed by conflicts --fix" || bad "P1 calls: $(tr '\n' ' ' < "$W/calls")"
-[[ "$out" == *"nftban firewall takeover --panel-auto-takeover"* && "$out" == *"nftban firewall restore csf"* ]] \
+[[ "$out" == *"nftban firewall takeover --panel-auto-takeover"* && "$out" == *"undo by hand, see the RESTORE file"* && "$out" != *"firewall restore csf"* ]] \
     && ok "P2 DirectAdmin: takeover --panel-auto-takeover and undo printed" || bad "P2: $out"
 grep -q '^remove firewalld' "$W/calls" && ! grep -q 'backup .*csf' "$W/calls" \
     && ok "P3 other conflicts still handled (firewalld), CSF not in the backup/remove list" || bad "P3 calls: $(tr '\n' ' ' < "$W/calls")"

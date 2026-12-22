@@ -580,8 +580,8 @@ nftban_health_cmd_fix() {
                         else
                             echo "  ? CSF is installed; its state cannot be verified (systemd did not answer)"
                         fi
-                        echo "    Not changed here. Reversible handover (CSF binary renamed, config kept, restore record;"
-                        echo "    undo: nftban firewall restore csf):"
+                        echo "    Not changed here. To hand it over (backup first, CSF binary renamed, config kept;"
+                        echo "    undo by hand, see the RESTORE file in the backup that the takeover prints):"
                         if [[ -n "$_csf_panel" && "$_csf_panel" != none ]]; then
                             echo "    nftban firewall takeover --panel-auto-takeover   (control panel: $_csf_panel)"
                         else

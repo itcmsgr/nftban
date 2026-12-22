@@ -30,7 +30,7 @@ package inventory projection: `install/packaging/systemd/nftban-systemd-install.
 | `nftban-pro-license.timer` | Every 6h + boot+5m | License validation |
 | `nftban-core-geoip.timer` | Weekly Sun 2:30 + boot+30m | GeoIP database update |
 | `nftban-geoban-refresh.timer` | Weekly Mon 3:30 + persistent | GeoBan country-CIDR refresh |
-| `nftban-update-check.timer` | Daily 3:30 | Update availability check |
+| `nftban-update-check.timer` | Daily 3:30, off on a new installation (opt-in) | Update availability check |
 | `nftban-update-apply.timer` | Weekly Sun 4:00 | Auto-update apply (gated) |
 | `nftban-botscan.timer` | 5min boot, then every 10min | Bot scanner cycle (Clock 3) |
 | `nftban-botscan-collector.timer` | 2min boot, then every 5min | BotScan read-authority collector (feeds spool ahead of scan) |

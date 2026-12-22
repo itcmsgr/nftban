@@ -2094,7 +2094,7 @@ nftban_remove_conflicts() {
 
     if [[ $_csf_via_takeover -eq 1 ]]; then
         echo "CSF on this $panel host is NOT disabled here (the panel can re-arm it; this path keeps"
-        echo "no restore record). Use the reversible, panel-aware takeover (undo: nftban firewall restore csf):"
+        echo "no restore record). Use the panel-aware takeover (backup first; undo by hand, see the RESTORE file in the backup that the takeover prints):"
         echo "  nftban firewall takeover --panel-auto-takeover"
         echo ""
     fi

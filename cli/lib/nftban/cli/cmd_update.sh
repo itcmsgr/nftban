@@ -2344,6 +2344,8 @@ AUTO-UPDATE:
     works either way.
     The apply timer must be enabled explicitly with notification email:
       nftban update auto enable --email admin@example.com
+    Known limitation (v1.241): the automatic installation does not complete.
+    The update check works; install with 'nftban update'.
 
     Email is resolved in order:
       1. --email argument (explicit)
@@ -3445,7 +3447,7 @@ nftban_cmd_update() {
                 # in this same release.
                 _v144_error_with_hint \
                     "Unknown command: $cmd" \
-                    "Valid: list, latest, channel, check, rollback, history, debug, auto (default); also accepts a version string like 1.144.0" \
+                    "Valid: check, status, github [VERSION], git, local, force, repair, recommit, rollback, list, history, auto, preflight, verify, auto-apply" \
                     "nftban update help"
                 return $?
             fi

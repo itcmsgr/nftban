@@ -74,9 +74,9 @@ body:
       description: "Commands run, scenarios covered, and expected outcomes"
       placeholder: |
         Example:
-        - sudo nftban ddos enable
-        - sudo nftban portscan enable
-        - sudo nftban smoketest run
+        - nftban ddos enable
+        - nftban portscan enable
+        - nftban smoke
         - Migrated from v0.8.5 using fresh install method
     validations:
       required: true

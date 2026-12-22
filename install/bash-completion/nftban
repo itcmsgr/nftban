@@ -32,76 +32,76 @@ _nftban() {
 
     # Core commands
     local status_cmds="--json help"
-    local health_cmds="check summary json fix enforce binaries geoip pro registries install verify conflicts config resources posture security --auto-heal --json help"
+    local health_cmds="check truth summary brief nagios json diagnostics fix enforce binaries geoip pro registries install verify conflicts config resources rbl botscan botguard fhs posture security --auto-heal --json help"
     local validate_cmds="--json help"
-    local config_cmds="validate audit doctor diff show get defaults overrides set reset reset-all apply status help"
-    local sync_cmds="full validate status --dry-run help"
+    local config_cmds="validate audit doctor local diff show get defaults overrides set reset reset-all apply status help"
+    local sync_cmds="full validate status --quick --wait help"
 
     # Firewall & Security commands
     local firewall_cmds="status stats validate conflicts check logs record init reload rebuild reset restore transition-health takeover ssh-audit forward confirm rollback render-boot --json help"
     local firewall_logs_cmds="enable disable status show help"
-    local ban_cmds="--timeout --reason --source --json help"
-    local unban_cmds="--json help"
+    local ban_cmds="--timeout --reason --source --dry-run --yes --json help"
+    local unban_cmds="--yes --json help"
     local list_cmds="banned whitelist all --json help"
     local check_cmds="--json help"
     local search_cmds="--json help"
     local forensic_cmds="status ip --since --until --long-window --json help"
-    local blacklist_cmds="add remove list show files count flush --json help"
-    local whitelist_cmds="add remove list show --json help"
+    local blacklist_cmds="add remove list show files count flush reconcile --json help"
+    local whitelist_cmds="add remove list show verify management sync --json help"
     local whitelist_system_cmds="sync show whitelistme help"
-    local profile_cmds="list apply help"
-    local panel_cmds="directadmin help"
-    local permissions_cmds="fix --json help"
+    local profile_cmds="show help"
+    local panel_cmds="directadmin cpanel plesk cwp cyberpanel interworx vesta help"
+    local permissions_cmds="check enforce fix help"
 
     # Protection Modules
-    local ddos_cmds="status enable disable test --json help"
-    local portscan_cmds="status enable disable check history test --json help"
-    local login_cmds="status stats enable disable restart logs test run mode digest --json help"
+    local ddos_cmds="status stats enable disable reload mode test --json help"
+    local portscan_cmds="status stats config enable disable reload mode check history sync test --json help"
+    local login_cmds="status stats config enable disable restart logs test alert-mode digest --json help"
     local login_targets="ssh su sudo console service all"
-    local feeds_cmds="select list enable disable enable-cat update status --json help"
-    local trust_cmds="list enable disable update load status --json help"
-    local trust_providers="CLOUDFLARE QUICCLOUD AWS GOOGLE AZURE FASTLY DIGITALOCEAN LINODE VULTR OVH HETZNER ALL"
+    local feeds_cmds="select list enable disable enable-cat update status config stats test abuseipdb --json help"
+    local trust_cmds="list enable disable update load status config stats test --json help"
+    local trust_providers="CLOUDFLARE QUICCLOUD AWS GOOGLE AZURE FASTLY DIGITALOCEAN"
     local country_codes="CN RU KP IR SY BY CU VE MM AF IQ LY SD YE US GB DE FR NL"
     # 'country' is an alias of 'geoban': same subcommands.
     local geoban_cmds="enable disable ban unban whitelist unwhitelist list status update refresh config stats test --json help"
-    local geoip_cmds="status update lookup config --json help"
+    local geoip_cmds="status lookup bulk update config test --json help"
 
     # Monitoring & Reporting
-    local metrics_cmds="status enable disable help"
-    local stats_cmds="summary dashboard top export monitor cleanup trend comms --json help"
+    local metrics_cmds="status enable disable pipeline evidence help"
+    local stats_cmds="dashboard summary top ip recent export monitor snapshot cleanup clear-cache check-alerts trend comms --json help"
     local report_cmds="generate run schedule email email-setup list status --json help"
-    local fhs_cmds="check status --json help"
-    local module_cmds="list status --json help"
-    local services_cmds="status --json help"
+    local fhs_cmds="status summary json --json help"
+    local module_cmds="list status summary json validate license author depends duplicates help"
+    local services_cmds="status summary json check fix --json help"
     local timers_cmds="status enable disable --json help"
-    local mail_cmds="status port-status test help"
+    local mail_cmds="setup status port-status test spool help"
 
     # Debug & Testing
     local debug_cmds="status enable disable trace logs dump botguard --json help"
-    local smoke_cmds="--json --group --module --deep help"
+    local smoke_cmds="--json --deep --group= --module= help"
     local selftest_cmds="run quick all lifecycle verify config check stats trace help"
     local emulate_cmds="--proto --port --direction --json help"
-    local setup_cmds="help"
+    local setup_cmds="--auto help"
     local menu_cmds="help"
-    local test_cmds="--verbose --json help"
-    local wizard_cmds="help"
+    local test_cmds="--verbose help"
+    local wizard_cmds="install env help"
 
     # System & Infrastructure
-    local nftables_cmds="status reload --json help"
-    local port_cmds="allow list status --json help"
+    local nftables_cmds="status start stop restart reload enable disable check list --json help"
+    local port_cmds="status detailed add remove block unblock allow allow-panel egress --json help"
     local port_protocols="tcp udp both"
     local port_directions="in out inout"
-    local system_cmds="status enable disable --json help"
+    local system_cmds="status enable disable restart --json help"
 
     # Watchdog (System Resource Monitoring)
-    local watchdog_cmds="status check run report trend trends history enable disable --json help"
+    local watchdog_cmds="status check run report trend trends history stats stats-history snapshot profiles enable disable --json help"
 
     # Emergency/Recovery
     local flush_cmds="blacklist whitelist feeds geoban ddos all --yes --dry-run help"
 
     # New commands (added for completion)
-    local botscan_cmds="status enable disable --json help"
-    local botguard_cmds="status enable disable test --json help"
+    local botscan_cmds="status stats config enable disable check patterns history logs test bots blockbot allowbot --json help"
+    local botguard_cmds="status stats config enable disable apply list verify test --json help"
     local export_cmds="--format --output --since --until --last help"
     local tunnel_cmds="status enable disable scan top explain config --json help"
     local benchmark_cmds="all ipc nft sets --iterations --json help"
@@ -109,7 +109,7 @@ _nftban() {
     local pro_cmds="status enroll disable token inventory license-check community help"
     local queue_cmds="status list process dlq metrics help"
     local rbl_cmds="check server status list enable disable cache alert critical watchlist config stats test providers help"
-    local support_cmds="--network help"
+    local support_cmds="--quick --network --output help"
     # v1.228.2: Suricata is a DORMANT placeholder — the dispatcher accepts only
     # `status` and `help` (cli/lib/nftban/cli/cmd_suricata.sh). Offering the old
     # install/enable/disable/rules/profile/... tokens completed operators into a
@@ -128,8 +128,8 @@ _nftban() {
     local connector_cmds="list add remove enable disable test show push --json help"
     local modes_cmds="--json help"
     local snapshot_cmds="create list --json help"
-    local zabbix_cmds="setup status test push reload template discover targets config --json help"
-    local preflight_cmds="--strict --json help"
+    local zabbix_cmds="setup status enable disable test push reload template discover targets config --json help"
+    local preflight_cmds="--quiet --json help"
     local rollback_cmds="list help"
     local scale_cmds="status --json help"
 
@@ -253,7 +253,13 @@ _nftban() {
                 module)
                     COMPREPLY=($(compgen -W "${module_cmds}" -- "${cur}"))
                     ;;
-                services)
+                logs)
+                    COMPREPLY=($(compgen -W "status retention help" -- "${cur}"))
+                    ;;
+                enable|disable|restart)
+                    COMPREPLY=($(compgen -W "all nftables suricata login timers help" -- "${cur}"))
+                    ;;
+                services|service)
                     COMPREPLY=($(compgen -W "${services_cmds}" -- "${cur}"))
                     ;;
                 timers)
@@ -416,16 +422,29 @@ _nftban() {
                             ;;
                     esac
                     ;;
-                profile)
+                mail)
                     case "${sub_cmd}" in
-                        apply)
-                            COMPREPLY=($(compgen -W "basic standard advanced" -- "${cur}"))
-                            ;;
+                        spool) COMPREPLY=($(compgen -W "status list help" -- "${cur}")) ;;
                     esac
                     ;;
-                trust)
+                logs)
                     case "${sub_cmd}" in
-                        enable|disable)
+                        retention) COMPREPLY=($(compgen -W "help" -- "${cur}")) ;;
+                    esac
+                    ;;
+                queue)
+                    case "${sub_cmd}" in
+                        dlq) COMPREPLY=($(compgen -W "list retry retry-all purge show" -- "${cur}")) ;;
+                    esac
+                    ;;
+                ddos|portscan)
+                    case "${sub_cmd}" in
+                        mode) COMPREPLY=($(compgen -W "set" -- "${cur}")) ;;
+                    esac
+                    ;;
+                trust|cloudflare)
+                    case "${sub_cmd}" in
+                        enable|disable|update)
                             # Trust providers
                             COMPREPLY=($(compgen -W "${trust_providers}" -- "${cur}"))
                             ;;
@@ -451,7 +470,7 @@ _nftban() {
                             COMPREPLY=($(compgen -W "tcp udp icmp" -- "${cur}"))
                             ;;
                         --direction)
-                            COMPREPLY=($(compgen -W "in out" -- "${cur}"))
+                            COMPREPLY=($(compgen -W "in out fwd" -- "${cur}"))
                             ;;
                         *)
                             COMPREPLY=($(compgen -W "--proto --port --direction --json" -- "${cur}"))
@@ -478,7 +497,7 @@ _nftban() {
                             # stops, disables and removes it on upgrade. Completing an
                             # operator into `nftban timers enable` for a unit the
                             # package just deleted is a guaranteed failure.
-                            COMPREPLY=($(compgen -W "nftban-health.timer nftban-unified-exporter.timer nftban-core-geoip.timer nftban-core-feeds.timer nftban-queue.timer nftban-snapshot.timer" -- "${cur}"))
+                            COMPREPLY=($(compgen -W "nftban-health.timer nftban-maintenance.timer nftban-unified-exporter.timer nftban-core-geoip.timer nftban-core-feeds.timer nftban-queue.timer nftban-snapshot.timer nftban-update-check.timer nftban-update-apply.timer nftban-watchdog.timer nftban-rbl-check.timer nftban-botscan.timer nftban-botscan-collector.timer nftban-tunnel.timer nftban-geoban-refresh.timer nftban-report-daily.timer nftban-community-stats.timer" -- "${cur}"))
                             ;;
                     esac
                     ;;
@@ -525,7 +544,7 @@ _nftban() {
             esac
             ;;
         4)
-            # Complete fourth-level arguments (e.g., nftban ban IP --timeout 1h)
+            # Complete fourth-level arguments (e.g., nftban ban IP --timeout 3600)
             local main_cmd="${words[1]}"
             local option="${words[3]}"
 
@@ -534,10 +553,10 @@ _nftban() {
                     case "${option}" in
                         --timeout)
                             # Suggest common timeout values
-                            COMPREPLY=($(compgen -W "1h 2h 6h 12h 24h 48h 7d 30d" -- "${cur}"))
+                            COMPREPLY=($(compgen -W "3600 7200 21600 43200 86400 604800 2592000" -- "${cur}"))   # whole seconds only
                             ;;
                         --source)
-                            COMPREPLY=($(compgen -W "manual suricata login portscan ddos" -- "${cur}"))
+                            COMPREPLY=($(compgen -W "manual login portscan ddos" -- "${cur}"))
                             ;;
                     esac
                     ;;
@@ -547,7 +566,7 @@ _nftban() {
                             COMPREPLY=($(compgen -W "tcp udp icmp" -- "${cur}"))
                             ;;
                         --direction)
-                            COMPREPLY=($(compgen -W "in out" -- "${cur}"))
+                            COMPREPLY=($(compgen -W "in out fwd" -- "${cur}"))
                             ;;
                         --port)
                             # Common port numbers

@@ -1677,6 +1677,9 @@ BAN THRESHOLDS:
     /etc/nftban/conf.d/login/services.conf are NOT read by nftband. Some
     are read only by the legacy shell monitor ('nftban login run', run in
     the foreground; its systemd service was retired in v1.23.0).
+    LOGIN_ACTION_MODE in /etc/nftban/conf.d/login/main.conf decides what
+    nftband does with a failure (applied as of v1.241): alert reports and never
+    bans; ban and both ban. An invalid value means alert only.
     LOGIN_MODE is deprecated (v1.241): nftband reads the same authentication
     sources for every value (SSH from the systemd journal, plus the log files
     it discovers) and does not consume Suricata EVE alerts. An existing

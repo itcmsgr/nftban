@@ -250,7 +250,7 @@ EOF
         echo "CSF manages its own iptables/nftables rules that conflict with NFTBan."
         echo ""
         # v1.241 row 1248: reversible, panel-aware takeover only (DirectAdmin CustomBuild re-arms a bare csf -x).
-        echo "To hand CSF over (reversible; undo: nftban firewall restore csf): nftban firewall takeover --panel-auto-takeover"
+        echo "To hand CSF over (backup first; undo by hand, see the RESTORE file in the backup that the takeover prints): nftban firewall takeover --panel-auto-takeover"
         echo ""
     fi
 
@@ -483,7 +483,7 @@ nftban_panel_directadmin_status() {
     if [[ -f /etc/csf/csf.conf ]] || command -v csf &>/dev/null; then
         if systemctl is-active csf.service &>/dev/null || systemctl is-active lfd.service &>/dev/null; then
             echo "  Status: ⚠️  RUNNING (conflicts with NFTBan)"
-            echo "  Action: nftban firewall takeover --panel-auto-takeover   (reversible)"
+            echo "  Action: nftban firewall takeover --panel-auto-takeover   (backup first)"
         else
             echo "  Status: ⚠️  INSTALLED but stopped"
             echo "  Tip:    Remove CSF if not needed: csf -u"
