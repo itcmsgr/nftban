@@ -21,7 +21,7 @@
 # meta:inventory.network=""
 # meta:inventory.privileges="none"
 # meta:ta.id="fs_nofollow_helper_boundary_v1241_test"
-# meta:ta.owner="ci"
+# meta:ta.owner="security"
 # meta:ta.module="fs-nofollow"
 # meta:ta.execution_class="CI_HERMETIC_SHELL"
 # meta:ta.gate="ci-bash"
