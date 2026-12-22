@@ -123,6 +123,15 @@ reset
 html "$R/weekly/r.html"; rc=$?
 [[ $rc -eq 0 && -s "$R/weekly/r.html" && "$(stat -c %a "$R/weekly/r.html")" == 640 && "$(stat -c %a "$R/weekly")" == 750 ]] && ok "L5 a missing subdirectory is created 0750, the report 0640" || no "L5 new subdirectory" "rc=$rc $(tail -n 1 "$W/out")"
 
+reset
+if NFTBAN_LIB_DIR="$LIBDIR" NFTBAN_DATA_DIR="$D" NFTBAN_LOG_DIR="$L" NFTBAN_RUN_DIR="$W/run" NFTBAN_STATE_DIR="$W/state" bash -c '
+    source "$NFTBAN_LIB_DIR/cli/cmd_report.sh" >/dev/null 2>&1 || true
+    for m in fhs module port; do source "$NFTBAN_LIB_DIR/core/nftban_report_$m.sh" >/dev/null 2>&1 || true; done
+    declare -F _nftban_report_publish >/dev/null || exit 3
+    nftban_stats_export_json() { echo "{}" > "$1"; }
+    nftban_report_cmd_generate --format json --output after.json' > "$W/out" 2>&1 && [[ -s "$R/after.json" ]]
+then ok "L6 the writer still works with the fhs/module/port report libraries loaded after it"; else no "L6 writer replaced by another report library" "$(tail -n 1 "$W/out")"; fi
+
 echo "=== A. the audit line ==="
 reset; run stats --format json --output 'bad name.json'
 grep -q 'DENIED' "$L/security-audit.log" 2>/dev/null && ok "A1 a rejection is recorded" || no "A1 no audit line"

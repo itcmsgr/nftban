@@ -242,7 +242,7 @@ nftban_report_cmd_generate() {
         json|csv)
             local safe_output
             safe_output=$(nftban_path_get_safe_output "$output" "${NFTBAN_REPORTS_DIR}" ".$format") || return 1
-            _nftban_report_publish "$safe_output" "_nftban_report_build_$format" "$since" "$until" || return 1
+            _nftban_cmd_report_publish "$safe_output" "_nftban_report_build_$format" "$since" "$until" || return 1
             echo "[SUCCESS] Report: $safe_output"
             echo "$safe_output"
             ;;
@@ -1328,15 +1328,16 @@ _nftban_report_open_tmp() {
     [[ "$(stat -c '%F %d:%i' -- "$_NFTBAN_RT_NAME" 2>/dev/null)" == "regular empty file $(stat -L -c '%d:%i' "/proc/self/fd/$_NFTBAN_RT_FD")" ]]
 }
 
-# Publish one report (v1.241 D18). /var/log/nftban belongs to the service account, so nothing here
+# Publish one report (v1.241 D18). (nftban_report_fhs/module/port.sh define their own
+# _nftban_report_publish with other arguments, hence this name.) /var/log/nftban belongs to the service account, so nothing here
 # trusts a path twice: the reports directory is entered once and every name below is relative to
 # it; the content goes to the open descriptor (/proc/self/fd/N); publication is a rename in the
 # same directory, so a reader sees the previous report or the complete new one, and a failure
 # leaves the previous report intact. The temporary has no .html/.json/.csv suffix, so neither
 # `report list` nor logrotate adopts it. No /tmp: the unit has PrivateTmp, and rename(2) is atomic
 # only within one filesystem. Mode 0640 comes from the umask.
-_nftban_report_publish() {
-    # Usage: _nftban_report_publish OUTPUT BUILDER [ARGS...]; BUILDER writes to its first argument
+_nftban_cmd_report_publish() {
+    # Usage: _nftban_cmd_report_publish OUTPUT BUILDER [ARGS...]; BUILDER writes to its first argument
     local output="$1" builder="$2"
     shift 2
     (
@@ -1383,7 +1384,7 @@ _nftban_report_build_html() {
         return 1
     fi
 
-    # Runs in the reports directory (_nftban_report_publish); $output is the open temporary. The
+    # Runs in the reports directory (_nftban_cmd_report_publish); $output is the open temporary. The
     # JSON temporary is unlinked at once and used through its descriptor.
     local temp_json temp_html="$output"
     if ! _nftban_report_open_tmp json; then
@@ -1577,7 +1578,7 @@ _nftban_report_build_html() {
 nftban_report_generate_html() {
     # Usage: nftban_report_generate_html OUTPUT SINCE UNTIL [THEME]
     local output="$1"
-    _nftban_report_publish "$output" _nftban_report_build_html "${@:2}" || return 1
+    _nftban_cmd_report_publish "$output" _nftban_report_build_html "${@:2}" || return 1
 
     if type -t nftban_print_status >/dev/null 2>&1; then
         nftban_print_status "success" "HTML report generated: $output"
