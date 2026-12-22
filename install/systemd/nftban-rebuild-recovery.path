@@ -30,6 +30,14 @@ ConditionKernelCommandLine=!nftban=disabled
 ConditionPathExists=!/var/lib/nftban/state/commit-confirm.rollback-failed
 Description=NFTBan Rebuild Recovery Path (marker written)
 Documentation=man:nftban(8)
+# v1.241: watching before nftban-boot-content.service, which writes the marker when the boot
+# rules do not load. With the default dependencies this unit started after that write and
+# PathChanged= never saw it. The recovery service keeps its default dependencies, so it still
+# waits for the network and nftband.
+DefaultDependencies=no
+After=local-fs.target nftban-commit-confirm-boot.service
+Before=nftban-boot-content.service paths.target shutdown.target
+Conflicts=shutdown.target
 
 [Path]
 PathChanged=/var/lib/nftban/state/rebuild_recovery.json

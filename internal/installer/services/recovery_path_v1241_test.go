@@ -23,6 +23,8 @@
 package services
 
 import (
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/itcmsgr/nftban/internal/installer/executor"
@@ -51,5 +53,39 @@ func TestStartDaemonArmsRecoveryPathOnly(t *testing.T) {
 		if idx("enable", u) >= 0 || idx("start", u) >= 0 {
 			t.Errorf("StartDaemon enabled or started %s: the path unit is the only trigger it arms", u)
 		}
+	}
+}
+
+// The boot rules writer (nftban-boot-content.service) runs before the network and writes the marker
+// when the rules do not load. PathChanged= sees only later writes, so the watcher must start first.
+func TestRecoveryPathWatchesBeforeTheBootRules(t *testing.T) {
+	b, err := os.ReadFile("../../../install/systemd/" + RecoveryPathUnit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	has := func(key, val string) bool {
+		for _, l := range strings.Split(string(b), "\n") {
+			if v, ok := strings.CutPrefix(l, key+"="); ok {
+				for _, w := range strings.Fields(v) {
+					if w == val {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+	for _, c := range [][2]string{
+		{"DefaultDependencies", "no"},
+		{"Before", "nftban-boot-content.service"},
+		{"Conflicts", "shutdown.target"},
+		{"PathChanged", "/var/lib/nftban/state/rebuild_recovery.json"},
+	} {
+		if !has(c[0], c[1]) {
+			t.Errorf("%s: no %s=%s", RecoveryPathUnit, c[0], c[1])
+		}
+	}
+	if has("PathExists", "/var/lib/nftban/state/rebuild_recovery.json") {
+		t.Error("PathExists= would start the recovery again every time it ends")
 	}
 }
