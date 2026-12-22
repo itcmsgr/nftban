@@ -347,10 +347,8 @@ nftban_watchdog_check_disk() {
 }
 
 nftban_watchdog_check_fd() {
-    # Check file descriptor usage from /proc/sys/fs/file-nr
+    # Check file descriptor usage from /proc/sys/fs/file-nr (unreadable, e.g. in the SELinux domain of the unit: not checked, no WARNING)
     local allocated free max
-    # v1.241: a value that cannot be read says nothing about the host. On SELinux
-    # hosts the watchdog unit may not read it, and every cycle was a WARNING.
     if ! IFS=$' \t' read -r allocated free max 2>/dev/null < /proc/sys/fs/file-nr; then
         WATCHDOG_RESULTS[fd_status]="NOT_CHECKED"
         return $WATCHDOG_OK
