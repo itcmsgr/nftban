@@ -8,6 +8,7 @@ alert_logger_devlog_sandbox_v1981_test	cli/lib/nftban/tests/alert_logger_devlog_
 applied_unverified_truth_v1232_test	cli/lib/nftban/tests/applied_unverified_truth_v1232_test.sh	installer	test	install-state-truth	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 audit_rotate_retired_gateb_test	cli/lib/nftban/tests/audit_rotate_retired_gateb_test.sh	core	test	audit	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 auditor_scope_wording_v1241_test	cli/lib/nftban/tests/auditor_scope_wording_v1241_test.sh	security	test	polkit	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+autoheal_enforce_verdict_v1241_test	cli/lib/nftban/tests/autoheal_enforce_verdict_v1241_test.sh	health	test	autoheal	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 autoheal_idempotent_pass_v1240_test	cli/lib/nftban/tests/autoheal_idempotent_pass_v1240_test.sh	core	test	autoheal	ROOT_LAB	lab-manual	false	true	false	true	false	false			
 b1_text_ux_v1872_test	cli/lib/nftban/tests/b1_text_ux_v1872_test.sh	cli	test	banner	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 b1b_banner_compact_v1873_test	cli/lib/nftban/tests/b1b_banner_compact_v1873_test.sh	cli	test	banner	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
@@ -619,6 +620,7 @@ uninstall_firewall_ownership_message_v225_test	cli/lib/nftban/tests/uninstall_fi
 uninstall_release_tables_lock_v1238_test	cli/lib/nftban/tests/uninstall_release_tables_lock_v1238_test.sh	core	test	packaging	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 uninstall_sh_critical_safety_v1229_test	cli/lib/nftban/tests/uninstall_sh_critical_safety_v1229_test.sh	packaging	test	uninstall-lifecycle	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 uninstall_synproxy_raw_cleanup_v1233_1_test	cli/lib/nftban/tests/uninstall_synproxy_raw_cleanup_v1233_1_test.sh	packaging	test	uninstall-lifecycle	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	120		
+unit_tmp_class_gate_v1241_test	cli/lib/nftban/tests/unit_tmp_class_gate_v1241_test.sh	test-infra	test	epipe-guard	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_auto_apply_no_downgrade_v1240_test	cli/lib/nftban/tests/update_auto_apply_no_downgrade_v1240_test.sh	update	test	update	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_deb_confold_v1241_test	cli/lib/nftban/tests/update_deb_confold_v1241_test.sh	core	test	update	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 update_degraded_render_truth_v225_test	cli/lib/nftban/tests/update_degraded_render_truth_v225_test.sh	update	test	update	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			

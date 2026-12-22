@@ -884,13 +884,13 @@ while IFS= read -r f; do
     [[ -f "$f" ]] || continue
     while IFS=$'\t' read -r _ln _rule _detail; do
         [[ -n "$_ln" ]] || continue
-        printf 'REPORT [%s] %s:%s — %s\n' "$_rule" "$f" "$_ln" "$_detail"
+        printf 'FAIL [%s] %s:%s — %s\n' "$_rule" "$f" "$_ln" "$_detail"
         unit_tmp=$((unit_tmp + 1))
     done < <(detect_unit_tmp "$f")
 done < <(product_population)
 [[ $unit_tmp -eq 0 ]] && echo "  [OK] no /tmp-dependent shape in the product plane"
 printf 'UNIT_TMP_CLASS_SITES = %d\n' "$unit_tmp"
-# REPORT MODE (v1.241, first commit of the lane): findings are listed and counted but do not
-# fail the gate. The last commit of the lane converts every site and makes this blocking.
+# BLOCKING (v1.241): every site in the product plane was converted in the same series; a new
+# one fails the gate. No allowlist and no exemption marker: the fix is the shape, not a waiver.
 
-exit $(( (fail + corpus_fail) > 0 ? 1 : 0 ))
+exit $(( (fail + corpus_fail + unit_tmp) > 0 ? 1 : 0 ))
