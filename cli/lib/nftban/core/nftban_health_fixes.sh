@@ -338,9 +338,12 @@ nftban_health_fix_permissions() {
             fi
 
             echo "  Using enhanced permission enforcement module"
-            nftban_permissions_enforce_all || true  # Continue even if permissions fail
+            # v1.241 (owner D4 + D24): --no-usr = everything except the package files under
+            # /usr, which are only reported (below). `nftban permissions enforce` is unchanged.
+            nftban_permissions_enforce_all --no-usr || true  # Continue even if permissions fail
             # Also fix auditor ACLs (not handled by permissions module)
             nftban_health_fix_auditor_acls
+            _nftban_hf_usr_check || true
             return 0
         fi
     fi
@@ -366,6 +369,7 @@ nftban_health_fix_permissions() {
     declare -a need_root_fixes=()
 
     for dir in "${!NFTBAN_FHS_DIRECTORIES[@]}"; do
+        [[ "$dir" == /usr/* ]] && continue  # v1.241 D24: package dirs, reported by _nftban_hf_usr_check
         if [[ -d "$dir" ]]; then
             IFS='|' read -r expected_perms expected_owner expected_group _purpose <<< "${NFTBAN_FHS_DIRECTORIES[$dir]}"
 
@@ -554,6 +558,11 @@ nftban_health_fix_directories() {
     declare -a need_root_dirs=()
 
     for dir in "${!NFTBAN_FHS_DIRECTORIES[@]}"; do
+        if [[ ! -d "$dir" && "$dir" == /usr/* ]]; then
+            # v1.241 (owner D24): a package directory; reported, never created.
+            _nftban_hf_usr_drift "$dir" "missing"
+            continue
+        fi
         if [[ ! -d "$dir" ]]; then
             IFS='|' read -r perms owner group _purpose <<< "${NFTBAN_FHS_DIRECTORIES[$dir]}"
 
