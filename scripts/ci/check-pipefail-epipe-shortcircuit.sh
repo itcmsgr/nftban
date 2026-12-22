@@ -803,6 +803,14 @@ printf 'PIPEFAIL_EPIPE_TEST_CORPUS_DEVIATIONS = %d\n' "$corpus_fail"
 #                              filled from a size-unbounded producer (nft listings,
 #                              journalctl, log/archive reads, ss/conntrack), or a `<<<` of
 #                              such a command substitution directly.
+#   UNIT_TMP_RUN_DIR           mktemp aimed at ${NFTBAN_RUN_DIR:-/run/nftban} directly. The
+#                              nftban service account owns that directory, so a root
+#                              temporary there is the CWE-59 class; nftban_mktemp picks
+#                              /run/nftban-writers for root and /run/nftban only for its owner.
+#                              REPORT mode until #1758 (A1, firewall integrity) lands its own
+#                              conversion of cmd_flush.sh, nftban_geoban.sh and nftban_trust.sh
+#                              (fragments the daemon's apply_ruleset loads; #1758 also extends
+#                              the daemon's allowed directories); then blocking (last commit).
 # Fix shapes: a pipe or process substitution (`< <(printf '%s\n' "$v" 2>/dev/null)`), or no
 # temporary at all; a temporary that is really needed goes into the destination directory.
 
@@ -840,10 +848,21 @@ detect_unit_tmp() {
         # next to its destination. /tmp, ${TMPDIR:-/tmp}, -t and no template are not.
         if [[ "$line" =~ (^|\$\(|[\;\|\&=])[[:space:]]*mktemp([^A-Za-z0-9_.-].*)?$ ]]; then
             rest="${BASH_REMATCH[2]}"
+            # `mktemp() { ...; }` defines a function (a test or no-file stub); it creates nothing.
+            [[ "$rest" =~ ^[[:space:]]*\(\) ]] && continue
             # `$(mktemp)`: the substitution closes right after the command — no template.
             [[ "$rest" == ")"* ]] && rest=""
             rest="${rest%%[;|&]*}"
-            if [[ "$rest" =~ (/tmp([/\"\'[:space:]]|$)|\$\{?TMPDIR) ]]; then
+            # Redirections are not a directory: `$(mktemp 2>/dev/null || ...)` is bare (v1.241,
+            # lib/nft_ipc.sh was missed because of the `/` in `2>/dev/null`).
+            while [[ "$rest" =~ ^(.*)[0-9]*[\<\>]+\&?[[:space:]]*[^[:space:]\)]+(.*)$ ]]; do
+                rest="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
+            done
+            # The substitution's closing parenthesis ends the arguments.
+            rest="${rest%%)*}"
+            if [[ "$rest" =~ (NFTBAN_RUN_DIR([^A-Za-z0-9_]|$)|/run/nftban([^A-Za-z0-9_-]|$)) ]]; then
+                printf '%d\tUNIT_TMP_RUN_DIR\t%s\n' "$((i + 1))" "scratch in the service account's /run/nftban (root: CWE-59); use nftban_mktemp"
+            elif [[ "$rest" =~ (/tmp([/\"\'[:space:]]|$)|\$\{?TMPDIR) ]]; then
                 printf '%d\tUNIT_TMP_BARE_MKTEMP\t%s\n' "$((i + 1))" "directory is /tmp or \$TMPDIR"
             elif [[ "$rest" =~ (^|[[:space:]])(-p|--tmpdir)([[:space:]=]|$) || "$rest" =~ [\$/] ]]; then
                 :
@@ -880,16 +899,24 @@ detect_unit_tmp() {
 
 echo "== unit-context /tmp class (nftband_t) =="
 unit_tmp=0
+unit_run_dir=0
 while IFS= read -r f; do
     [[ -f "$f" ]] || continue
     while IFS=$'\t' read -r _ln _rule _detail; do
         [[ -n "$_ln" ]] || continue
+        if [[ "$_rule" == UNIT_TMP_RUN_DIR ]]; then
+            printf 'REPORT [%s] %s:%s — %s\n' "$_rule" "$f" "$_ln" "$_detail"
+            unit_run_dir=$((unit_run_dir + 1))
+            continue
+        fi
         printf 'FAIL [%s] %s:%s — %s\n' "$_rule" "$f" "$_ln" "$_detail"
         unit_tmp=$((unit_tmp + 1))
     done < <(detect_unit_tmp "$f")
 done < <(product_population)
 [[ $unit_tmp -eq 0 ]] && echo "  [OK] no /tmp-dependent shape in the product plane"
 printf 'UNIT_TMP_CLASS_SITES = %d\n' "$unit_tmp"
+# REPORT mode (see UNIT_TMP_RUN_DIR above): counted, not yet part of the exit status.
+printf 'UNIT_TMP_RUN_DIR_SITES = %d\n' "$unit_run_dir"
 # BLOCKING (v1.241): every site in the product plane was converted in the same series; a new
 # one fails the gate. No allowlist and no exemption marker: the fix is the shape, not a waiver.
 

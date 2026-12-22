@@ -480,9 +480,10 @@ _fx_collect_botguard() {
         fi
         set +eEu +o pipefail
         # HLD §9.2.1 "Temp files: none in F1" (RO-L1 a/b): nft_ipc_request keeps socat's stderr in
-        # a mktemp file (lib/nft_ipc.sh). In this child shell only, mktemp answers /dev/null (the
-        # fallback nft_ipc_request already has), so no file is created; the answer is unchanged.
-        mktemp() { echo /dev/null; }
+        # a scratch file (lib/nft_ipc.sh, nftban_mktemp since v1.241). In this child shell only,
+        # the helper answers /dev/null (the fallback nft_ipc_request already has), so no file is
+        # created; the answer is unchanged.
+        nftban_mktemp() { echo /dev/null; }
         nftban_botguard_explain_json "$ip" 2>/dev/null
     ) || data=""
     if [[ -z "$data" ]]; then

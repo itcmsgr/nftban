@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-22"
-# meta:description="BUG-UNIT-RUN-CLI-IN-NFTBAND-T-TMP-AND-CAPS-CLASS. Runs the REAL detector of the ARM 4 arm of scripts/ci/check-pipefail-epipe-shortcircuit.sh (detect_unit_tmp, _ut_big_producer) on fixtures. P1-P9 must be flagged: bare mktemp, mktemp -d, mktemp -t, ${TMPDIR:-/tmp} and /tmp templates, -p /tmp, a here-string of a variable filled from nft / journalctl / a log, a here-string of such a command substitution, a heredoc body expanding such a variable. N1-N8 must not: directed templates, the nftban_mktemp helper, a process substitution, a here-string of a small variable, a message mentioning mktemp, a commented site, a quoted heredoc. S1 the arm is BLOCKING (its count is part of the exit status). S2-S8 the helper's directory decision (_nftban_scratch_pick, euid as an argument, no root needed): root + root-owned boundary dir -> /run/nftban-writers; root never uses the run dir; the owner of the run dir (service account), real dir, not group/other-writable -> the run dir; a symlink, a group- or other-writable run dir, or another account -> TMPDIR; real mktemp keeps the suffix, 0600 files, 0700 dirs."
+# meta:description="BUG-UNIT-RUN-CLI-IN-NFTBAND-T-TMP-AND-CAPS-CLASS. Runs the REAL detector of the ARM 4 arm of scripts/ci/check-pipefail-epipe-shortcircuit.sh (detect_unit_tmp, _ut_big_producer) on fixtures. P1-P9 must be flagged: bare mktemp, mktemp -d, mktemp -t, ${TMPDIR:-/tmp} and /tmp templates, -p /tmp, a here-string of a variable filled from nft / journalctl / a log, a here-string of such a command substitution, a heredoc body expanding such a variable. N1-N8 must not: directed templates, the nftban_mktemp helper, a process substitution, a here-string of a small variable, a message mentioning mktemp, a commented site, a quoted heredoc. S1 the arm is BLOCKING (its count is part of the exit status). S2-S8 the helper's directory decision (_nftban_scratch_pick, euid as an argument, no root needed): root + root-owned boundary dir -> /run/nftban-writers; root never uses the run dir; the owner of the run dir (service account), real dir, not group/other-writable -> the run dir; a symlink, a group- or other-writable run dir, or another account -> TMPDIR; real mktemp keeps the suffix, 0600 files, 0700 dirs. P11-P12 a bare mktemp behind a redirection; N9-N11 a directed template with a redirection, the boundary dir, a mktemp() stub. R1-R3 mktemp into the service account's /run/nftban is UNIT_TMP_RUN_DIR; R4 that rule is REPORT mode until #1758 lands."
 #
 # meta:inventory.files="unit_tmp_class_gate_v1241_test.sh,scripts/ci/check-pipefail-epipe-shortcircuit.sh,cli/lib/nftban/lib/nft_writers.sh"
 # meta:inventory.binaries="bash,awk,grep"
@@ -62,6 +62,8 @@ check P "P7 here-string of an nft listing" $'js=$(nft -j list ruleset 2>/dev/nul
 check P "P8 here-string of journalctl"  $'out="$(journalctl -u nftband --since -1h)"\nwhile read -r l; do :; done <<< "$out"'
 check P "P9 here-string of a substitution" 'grep -c x <<< "$(nft list ruleset)"'
 check P "P10 heredoc body of a log read" $'lines=$(tail -n 5000 "$NFTBAN_BAN_LOG")\ncat <<EOF\n$lines\nEOF'
+check P "P11 bare mktemp behind a redirection" 'serr="$(mktemp 2>/dev/null || echo /dev/null)"'
+check P "P12 bare mktemp, stderr redirected"  'f=$(mktemp 2> /dev/null) || return 1'
 
 echo "=== N. must be clean ==="
 check N "N1 template next to its destination" 'tmp=$(mktemp "${dest}.XXXXXX") || return 1'
@@ -72,6 +74,26 @@ check N "N5 here-string of a small variable"  $'n=$(wc -l < f)\nread -r a <<< "$
 check N "N6 message mentioning mktemp"        'echo "ERROR: (mktemp failed)" >&2'
 check N "N7 commented site"                   '    # f=$(mktemp)'
 check N "N8 quoted heredoc"                   $'lines=$(journalctl -b)\ncat <<\'EOF\'\n$lines\nEOF'
+check N "N9 directed template plus a redirection" 'f=$(mktemp "${dest}.XXXXXX" 2>/dev/null) || return 1'
+check N "N10 the boundary dir is not the run dir" 'f=$(mktemp -p /run/nftban-writers x.XXXXXX)'
+check N "N11 a mktemp() stub definition"      '        mktemp() { echo /dev/null; }'
+
+echo "=== R. UNIT_TMP_RUN_DIR (root scratch in the service account's /run/nftban) ==="
+rcheck() { # rcheck <label> <fixture>: the finding must be UNIT_TMP_RUN_DIR
+    printf '%s\n' "$2" > "$W/f.sh"
+    local out
+    out=$(bash -c 'eval "$1"; detect_unit_tmp "$2"' _ "$fns" "$W/f.sh" 2>&1)
+    [[ "$out" == *$'\tUNIT_TMP_RUN_DIR\t'* ]] && ok "run dir: $1" || no "run dir NOT flagged: $1" "[$out]"
+}
+rcheck "R1 \${NFTBAN_RUN_DIR:-/run/nftban} template" 'f=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/nftban_x_XXXXXX")'
+rcheck "R2 mktemp -d into the run dir"            'd=$(mktemp -d "${NFTBAN_RUN_DIR}/x.XXXXXX")'
+rcheck "R3 literal /run/nftban with -p"           'f=$(mktemp -p /run/nftban x.XXXXXX)'
+blk2=$(awk '/^# ARM 4/{f=1} f' "$CHK")
+if grep -qE '^printf .UNIT_TMP_RUN_DIR_SITES' <<<"$blk2" && ! grep -qE '^exit .*unit_run_dir' <<<"$blk2"; then
+    ok "R4 UNIT_TMP_RUN_DIR is counted in REPORT mode (not in the exit status until #1758 lands)"
+else
+    no "R4 UNIT_TMP_RUN_DIR mode"
+fi
 
 echo "=== S. gate wiring and helper ==="
 blk=$(awk '/^# ARM 4/{f=1} f' "$CHK")

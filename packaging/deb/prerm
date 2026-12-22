@@ -173,7 +173,12 @@ _nftban_immut_fixed_dirs() {
 #   package manager leaves an unchanged conffile in place).
 nftban_fs_preflight() {
     _pf_conff=${1:-/dev/null}
-    _pf_tmp=$(mktemp -d 2>/dev/null) || { printf 'UNMEASURED preflight: cannot create a temporary directory\n'; return 0; }
+    # v1.241: scratch directory. From the CLI (update-apply, firewall forward check) the helper
+    # (lib/nft_writers.sh) is loaded and picks a directory a unit may write; the inlined copy in
+    # a maintainer script runs under the package manager, not in nftband_t, and keeps TMPDIR.
+    _pf_d=${TMPDIR:-/tmp}
+    if command -v _nftban_scratch_dir >/dev/null 2>&1; then _pf_d=$(_nftban_scratch_dir); fi
+    _pf_tmp=$(mktemp -d -p "$_pf_d" nftban-preflight.XXXXXXXXXX 2>/dev/null) || { printf 'UNMEASURED preflight: cannot create a temporary directory\n'; return 0; }
     _pf_rc=0
     while IFS= read -r _pf_p; do
         case "$_pf_p" in /?*) ;; *) continue ;; esac
@@ -286,7 +291,10 @@ nftban_fs_preflight_report() {
 # nftban_immut_pkg_preflight deb|rpm -> preflight over the INSTALLED manifest (upgrade)
 # plus the fixed destination directories (fresh install). rc 1 = refuse.
 nftban_immut_pkg_preflight() {
-    _pp_tmp=$(mktemp 2>/dev/null) || return 0
+    # v1.241: scratch file; directory choice as in nftban_fs_preflight.
+    _pp_d=${TMPDIR:-/tmp}
+    if command -v _nftban_scratch_dir >/dev/null 2>&1; then _pp_d=$(_nftban_scratch_dir); fi
+    _pp_tmp=$(mktemp -p "$_pp_d" nftban-pkgpre.XXXXXXXXXX 2>/dev/null) || return 0
     case "$1" in
         deb) dpkg-query -W -f='${Conffiles}\n' nftban-core 2>/dev/null | awk 'NF {print $1}' > "$_pp_tmp" || true ;;
         rpm) rpm -qc nftban-core 2>/dev/null > "$_pp_tmp" || true ;;

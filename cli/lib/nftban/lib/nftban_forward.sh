@@ -153,7 +153,7 @@ _nftban_fwd_ids_prime() {
         [[ -n "${_NFTBAN_FWD_IDCACHE[$key]:-}" ]] || keys+=("$key")
     done <<<"$recs"
     [[ ${#keys[@]} -gt 0 ]] || return 0
-    d=$(mktemp -d 2>/dev/null) || return 1
+    d=$(nftban_mktemp_dir nftban-fwd-id 2>/dev/null) || return 1
     for key in "${keys[@]}"; do
         printf '%s' "$key" > "$d/$i" || { rm -rf "$d"; return 1; }
         i=$((i + 1))

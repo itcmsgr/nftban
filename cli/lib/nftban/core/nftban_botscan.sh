@@ -2948,7 +2948,7 @@ nftban_botscan_process_logs() {
     # v1.187 Lane A — build the C-speed candidate prefilter once for this cycle.
     local _pf=""
     if [[ "${BOTSCAN_SCAN_PREFILTER:-true}" == "true" ]]; then
-        _pf="$(mktemp 2>/dev/null)" || _pf=""
+        _pf="$(nftban_mktemp nftban-botscan-prefilter 2>/dev/null)" || _pf=""
         [[ -n "$_pf" ]] && { nftban_botscan_build_prefilter "$_pf" || { rm -f "$_pf"; _pf=""; }; }
     fi
     # v1.209.1 — resolve the prefilter ENGINE once. The legacy `grep -E -f "$_pf"` is rejected
