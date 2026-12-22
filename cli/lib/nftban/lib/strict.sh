@@ -247,29 +247,9 @@ nftban_require_var() {
 # TEMP FILE MANAGEMENT
 # =============================================================================
 
-# Create a temporary file and register it for cleanup
-# Usage: temp_file=$(nftban_mktemp)
-nftban_mktemp() {
-    local temp_file
-    temp_file=$(mktemp "${TMPDIR:-/tmp}/nftban.XXXXXXXXXX")
-
-    # Add to cleanup array
-    NFTBAN_TEMP_FILES+=("${temp_file}")
-
-    echo "${temp_file}"
-}
-
-# Create a temporary directory and register it for cleanup
-# Usage: temp_dir=$(nftban_mktemp_dir)
-nftban_mktemp_dir() {
-    local temp_dir
-    temp_dir=$(mktemp -d "${TMPDIR:-/tmp}/nftban.XXXXXXXXXX")
-
-    # Add to cleanup array
-    NFTBAN_TEMP_DIRS+=("${temp_dir}")
-
-    echo "${temp_dir}"
-}
+# v1.241: nftban_mktemp / nftban_mktemp_dir moved to lib/nft_writers.sh (sourced by env.sh),
+# with the directory choice the unit context needs. Their registration into the arrays below
+# never worked (it ran inside the caller's $(...) subshell); callers remove their own.
 
 # Initialize temp file/dir arrays
 declare -a NFTBAN_TEMP_FILES=()
@@ -287,8 +267,6 @@ export -f nftban_try
 export -f nftban_require_root
 export -f nftban_require_command
 export -f nftban_require_var
-export -f nftban_mktemp
-export -f nftban_mktemp_dir
 
 # =============================================================================
 # MARK AS LOADED

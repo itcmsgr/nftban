@@ -130,3 +130,25 @@ nftban_nft_write() {
 # _nftban_plan_lock_acquire / _nftban_plan_lock_release, so they must reach the same child shells
 # (see the export note in module_authority.sh). Guarded by exported_function_closure_v1238_2_test.
 export -f nftban_root_lock_path nftban_root_lock_dir_ready
+
+# v1.241 (BUG-UNIT-RUN-CLI-IN-NFTBAND-T-TMP-AND-CAPS-CLASS): scratch temporaries.
+# Moved from lib/strict.sh, where they were unused; here because this file is sourced by env.sh
+# and is safe to source from any script (no new env.sh source site is needed for standalone
+# helpers). From a unit the CLI runs in nftband_t, which may not create files in /tmp (EL9:
+# denied { create } tcontext=tmp_t). A root caller gets its scratch in this boundary directory
+# (/run/nftban-writers, root:nftban 2710, nftban_var_run_t, fhs-spec), and only when it is a
+# real, root-owned directory. Never /run/nftban: the nftban service account owns it, and a root
+# temporary in a directory another account owns is the CWE-59 class. A non-root operator keeps
+# ${TMPDIR:-/tmp}. mktemp creates 0600 with O_EXCL; callers must not chmod/chown the result
+# afterwards (no fsetid/chown in nftband_t). The caller removes what it creates.
+#   f=$(nftban_mktemp [prefix [suffix]])      d=$(nftban_mktemp_dir [prefix])
+_nftban_scratch_dir() {
+    local d="${NFTBAN_WRITERS_DIR:-/run/nftban-writers}"
+    if [[ "${EUID:-$(id -u)}" -eq 0 && -d "$d" && ! -L "$d" && "$(stat -c %u "$d" 2>/dev/null)" == 0 ]]; then
+        printf '%s' "$d"
+    else
+        printf '%s' "${TMPDIR:-/tmp}"
+    fi
+}
+nftban_mktemp() { mktemp -p "$(_nftban_scratch_dir)" ${2:+"--suffix=$2"} "${1:-nftban}.XXXXXXXXXX"; }
+nftban_mktemp_dir() { mktemp -d -p "$(_nftban_scratch_dir)" "${1:-nftban}.XXXXXXXXXX"; }
