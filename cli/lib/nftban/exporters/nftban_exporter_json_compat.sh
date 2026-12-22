@@ -387,7 +387,7 @@ _build_legacy_dynamic() {
 
     # System metrics from /proc (not in stats.json)
     local sys_load_1m=0 sys_load_5m=0 sys_load_15m=0
-    [[ -f /proc/loadavg ]] && read -r sys_load_1m sys_load_5m sys_load_15m _ _ < /proc/loadavg
+    [[ -f /proc/loadavg ]] && IFS=$' \t\n' read -r sys_load_1m sys_load_5m sys_load_15m _ _ < /proc/loadavg
     local sys_mem_used_pct=0 sys_mem_avail_mb=0
     if [[ -f /proc/meminfo ]]; then
         local mem_total mem_avail
@@ -504,7 +504,7 @@ _build_legacy_dynamic() {
     if command -v nft &>/dev/null; then
         local _rt _rn
         if declare -f nftban_exporter_rule_counts >/dev/null 2>&1 \
-           && read -r _rt _rn < <(nftban_exporter_rule_counts) \
+           && IFS=$' \t\n' read -r _rt _rn < <(nftban_exporter_rule_counts) \
            && [[ "$_rt" =~ ^[0-9]+$ && "$_rn" =~ ^[0-9]+$ ]]; then
             nft_rules=$_rt; nft_rules_nftban=$_rn
         fi
