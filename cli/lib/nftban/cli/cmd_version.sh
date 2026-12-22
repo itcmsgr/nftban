@@ -54,16 +54,14 @@ readonly CMD_VERSION_LOADED=1
 # =============================================================================
 
 nftban_check_for_updates() {
-    # Check GitHub for latest version and compare with installed
-    # Usage: nftban version --update
-
-    local repo="${NFTBAN_REPO:-itcmsgr/nftban}"
-    local current_version
-    current_version="${NFTBAN_VERSION:-unknown}"
+    # nftban version --update: ask GitHub for the latest published release and compare.
+    # Read-only. rc 0 = checked, nothing newer; 2 = a newer release exists; 1 = the check failed.
+    # The repository is fixed: a configurable name could point this answer at somebody else's releases.
+    local repo="itcmsgr/nftban"
+    local current_version="${NFTBAN_VERSION:-unknown}"
     current_version="${current_version#v}"
 
-    # v1.141 PR-B (E-NO-BANNER): suppress decorative ━━━ frame + header
-    # when NFTBAN_NO_BANNER=1 / --no-banner / --json on the command line.
+    # v1.141 PR-B (E-NO-BANNER): no decorative frame with NFTBAN_NO_BANNER=1 / --no-banner / --json.
     if [[ "${NFTBAN_NO_BANNER:-0}" != "1" ]]; then
         echo ""
         echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -72,83 +70,49 @@ nftban_check_for_updates() {
         echo ""
     fi
     printf "  %-20s %s\n" "Installed version:" "v${current_version}"
-    printf "  %-20s %s\n" "Repository:" "github.com/${repo}"
-    echo ""
 
-    # Check if curl is available
+    local api_response="" latest_version="" latest_date="" why="" rc=0 cmp=0
     if ! command -v curl &>/dev/null; then
-        echo "  ❌ Error: curl is required for update check"
-        return 1
-    fi
-
-    echo "  Checking for updates..."
-    echo ""
-
-    # Fetch latest release from GitHub API
-    local api_response latest_version latest_date
-    api_response=$(curl -sf --max-time 10 "https://api.github.com/repos/${repo}/releases/latest" 2>/dev/null)
-
-    if [[ -z "$api_response" ]]; then
-        # No releases yet, check tags
-        api_response=$(curl -sf --max-time 10 "https://api.github.com/repos/${repo}/tags" 2>/dev/null)
-        if [[ -n "$api_response" ]]; then
-            latest_version=$(echo "$api_response" | grep -oP '"name":\s*"v?\K[0-9]+\.[0-9]+\.[0-9]+[^"]*' | head -1)
-        fi
+        why="curl is not installed"
     else
-        latest_version=$(echo "$api_response" | grep -oP '"tag_name":\s*"v?\K[0-9]+\.[0-9]+\.[0-9]+[^"]*' | head -1)
-        latest_date=$(echo "$api_response" | grep -oP '"published_at":\s*"\K[^"]+' | head -1)
-    fi
-
-    if [[ -z "$latest_version" ]]; then
-        echo "  ⚠️  Could not fetch latest version from GitHub"
-        echo "  Check: https://github.com/${repo}/releases"
-        return 1
-    fi
-
-    latest_version="${latest_version#v}"
-    printf "  %-20s %s\n" "Latest version:" "v${latest_version}"
-    [[ -n "$latest_date" ]] && printf "  %-20s %s\n" "Released:" "${latest_date%%T*}"
-    echo ""
-
-    # Compare versions
-    local cmp_result=0
-    if declare -f nftban_version_compare &>/dev/null; then
-        nftban_version_compare "$current_version" "$latest_version"
-        cmp_result=$?
-    else
-        # Simple comparison fallback
-        if [[ "$current_version" == "$latest_version" ]]; then
-            cmp_result=0
-        elif [[ "$(printf '%s\n' "$current_version" "$latest_version" | sort -V | head -1)" == "$current_version" ]]; then
-            cmp_result=1
+        api_response=$(curl -sSf --max-time 10 "https://api.github.com/repos/${repo}/releases/latest" 2>&1) || rc=$?
+        if (( rc != 0 )); then
+            why="${api_response##*curl: }"; why="${why//$'\n'/ }"; why="${why:-curl exit $rc}"
         else
-            cmp_result=2
+            [[ "$api_response" =~ \"tag_name\":[[:space:]]*\"v?([0-9]+\.[0-9]+\.[0-9]+)\" ]] && latest_version="${BASH_REMATCH[1]}"
+            [[ "$api_response" =~ \"published_at\":[[:space:]]*\"([0-9-]+) ]] && latest_date="${BASH_REMATCH[1]}"
+            [[ -n "$latest_version" ]] || why="the answer from GitHub has no release version"
         fi
     fi
+    if [[ -z "$latest_version" ]]; then
+        printf "  %-20s %s\n" "Latest release:" "UNKNOWN"
+        echo ""
+        echo "  The check failed: ${why}" >&2
+        echo "  This does not tell you whether a newer release exists." >&2
+        echo "  Releases: https://github.com/${repo}/releases" >&2
+        return 1
+    fi
+    printf "  %-20s %s\n" "Latest release:" "v${latest_version}${latest_date:+ (${latest_date})}"
+    echo ""
 
-    # Display result
-    case $cmp_result in
-        0)
-            echo "  ✅ You are running the latest version!"
-            ;;
+    if [[ ! "$current_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+        echo "  The installed version is not known, so the two cannot be compared." >&2
+        return 1
+    fi
+    if [[ "$current_version" == "$latest_version" ]]; then cmp=0
+    elif [[ "$(printf '%s\n' "$current_version" "$latest_version" | sort -V | tail -n 1)" == "$latest_version" ]]; then cmp=1
+    else cmp=2; fi
+    case $cmp in
+        0) echo "  The installed version is the latest release." ;;
         1)
-            echo "  📦 UPDATE AVAILABLE!"
-            echo ""
-            echo "  To update, run one of:"
-            echo "    • nftban update   (from a root shell)"
-            echo "    • the package from https://github.com/${repo}/releases/latest"
+            echo "  A newer release is available."
+            echo "    See what would be done:  nftban update check"
+            echo "    Update:                  nftban update   (from a root shell)"
+            echo "    Release notes:           https://github.com/${repo}/releases/tag/v${latest_version}"
             return 2
             ;;
-        2)
-            echo "  🔧 You are running a development version (ahead of release)"
-            ;;
+        2) echo "  The installed version is newer than the latest release." ;;
     esac
-
-    # v1.141 PR-B (E-NO-BANNER): suppress trailing decorative frame too.
-    if [[ "${NFTBAN_NO_BANNER:-0}" != "1" ]]; then
-        echo ""
-        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    fi
     return 0
 }
 
@@ -288,7 +252,8 @@ OPTIONS:
   --brief, -b       Alias for --short
   --numeric, -n     Show numeric version for comparison (e.g., "100")
   --check, -c       Check system requirements
-  --update, -u      Check GitHub for newer version
+  --update, -u      Check GitHub for a newer release
+                    (exit 0: none, 2: newer release exists, 1: check failed)
   --json, -j        Output in JSON format
   --help, -h        Show this help message
 

@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [v1.241.0] - 2026-12-23 — Security boundaries, forwarding for Docker hosts and accurate status
 
-v1.241.0 is a stabilization and security release. It also adds forwarding rules for Docker hosts that use the iptables-nft backend. As of v1.241.0, the behaviour below applies. No shipped configuration file under `/etc/nftban` differs from v1.240.0.
+v1.241.0 is a stabilization and security release. It also adds forwarding rules for Docker hosts that use the iptables-nft backend. As of v1.241.0, the behaviour below applies. One shipped configuration file under `/etc/nftban` differs from v1.240.0: `conf.d/banner.conf` no longer sets `NFTBAN_REPO`.
 
 ### Upgrade notes
 
@@ -63,6 +63,7 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 
 - **A stored whitelist entry keeps its place and its lifetime in the kernel.** `nft` merges neighbouring addresses into one range with one lifetime. `nftban sync` could therefore remove a stored entry together with a runtime neighbour, and a timed neighbour gave its end time to a stored entry. `nftband` now writes the whitelist sets itself, in one transaction, and a sync that leaves a stored or timed entry out reports an error. Releases up to v1.240.0 are affected.
 - **An automatic rollback undoes only the unconfirmed change.** Up to v1.240.0 the rollback of `nftban firewall rebuild --confirm` restored the whole whitelist, blacklist and port files: a ban removed earlier came back, and bans and whitelist entries made since the last rebuild were lost. As of v1.241 these files are handled per entry, in the file and in the kernel. See `docs/operator/EMERGENCY_RECOVERY_AND_ROLLBACK.md`.
+- **`nftban version --update` asks the official repository and says when it could not check.** Up to v1.240.0 it read the repository name from `conf.d/banner.conf` and ended with a script error. As of v1.241 the repository is fixed, `NFTBAN_REPO` has no effect, only published releases count, and a failed check prints `UNKNOWN` with the reason (exit 1). Exit 2 means that a newer release exists.
 - **`LOGIN_ACTION_MODE` is applied** (#1740). `alert` reports login failures and bans nothing; `ban` and `both` ban. An invalid value means alert only. `LOGIN_MODE` is deprecated; its old values still load.
 - **`nftban geoban enable` and `disable` refuse any argument.** They act on the entire GeoBan module. Up to v1.240, `nftban country disable RU` and `nftban geoban disable RU` ignored the country and switched the whole module off; `enable CN` switched it on without blocking the country. As of v1.241 an unexpected argument exits 1 and changes nothing. A script that passes a country there now gets an error: use `nftban geoban ban <CC>` or `nftban geoban unban <CC>`. Tab completion, the command registry and the `nftban-core country` messages no longer suggest the old form, and `nftban-core country` says that it saves configuration only.
 - **`flush`, `port` and `whitelist-system sync` refuse arguments they do not support.** Up to v1.240 these were ignored and the command did more than was asked. As of v1.241 the commands below exit non-zero and change nothing; a script that uses such a form now gets an error.

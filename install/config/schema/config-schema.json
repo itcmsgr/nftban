@@ -253,8 +253,10 @@
     "NFTBAN_REPO": {
       "type": "string",
       "$ref": "#/definitions/string",
-      "default": "nftban/nftban",
-      "description": "N R",
+      "default": "",
+      "description": "DEPRECATED - not read as of v1.241; update checks use the official repository",
+      "deprecated": true,
+      "deprecation_notice": "Remove the line; it has no effect",
       "introduced_in": "1.0.0",
       "category": "system",
       "config_file": "conf.d/banner.conf",
