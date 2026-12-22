@@ -322,7 +322,7 @@ nftban_health_check_auditor_acls() {
                 local still=()
                 for dir in "${acl_dirs[@]}"; do
                     [[ -d "$dir" ]] || continue
-                    getfacl -p "$dir" 2>/dev/null | grep -q "^group:nftban-auditor:" || still+=("$dir")
+                    grep -q "^group:nftban-auditor:" <<<"$(getfacl -p "$dir" 2>/dev/null)" || still+=("$dir")
                 done
                 if [[ ${#still[@]} -eq 0 ]]; then
                     acl_issues+=("AUTO-FIXED: Auditor ACLs configured")
