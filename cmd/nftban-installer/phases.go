@@ -474,6 +474,18 @@ func relabelStagedPayload(exec executor.Executor, log *logging.Logger) {
 	log.Info("payload: SELinux labels restored on the staged files (restorecon exit %d)", r.ExitCode)
 }
 
+// generateLogRetention does for a source install what the package scriptlets do: generate the
+// effective logrotate policy. When that fails, the staged template stays active and the old
+// generated state is removed, so readiness reports the fallback and not a changed policy.
+func generateLogRetention(exec executor.Executor, log *logging.Logger) {
+	if r := exec.RunTimeout(time.Minute, "/usr/lib/nftban/bin/nftban-core", "logretention", "generate", "install"); r.ExitCode != 0 {
+		log.Warn("log-retention policy not generated (exit %d); the shipped template is active", r.ExitCode)
+		_ = exec.Remove("/var/lib/nftban/generated/logrotate/nftban-effective.state.json")
+		return
+	}
+	log.Info("effective log-retention policy generated")
+}
+
 // phasePrepare runs dep install, stale cleanup, FHS setup, template rendering, config persistence.
 //
 // V125 R-3: honors ctx cancellation before the three heaviest operations:
@@ -568,6 +580,10 @@ func phasePrepare(ctx context.Context, exec executor.Executor, sf *state.StateFi
 
 	// 5. Set binary capabilities
 	fhs.SetCapabilities(exec, log)
+
+	if pd.source {
+		generateLogRetention(exec, log)
+	}
 
 	// 6. Render nftables.conf (substitute SSH port + CT limits). v1.125 R-1:
 	// pass the full multi-port list so the rendered tcp_ports_in allow-set

@@ -345,6 +345,7 @@ func TestStageAll_StagesFromRealTree(t *testing.T) {
 		"/usr/sbin/nftban",
 		"/etc/nftban/nftban.conf",
 		"/etc/logrotate.d/nftban",
+		"/etc/nftban/templates/nftban.logrotate",
 		"/usr/lib/tmpfiles.d/nftban.conf",
 	}
 	for _, dst := range critical {
