@@ -179,7 +179,7 @@ nftban_cmd_whitelist() {
                                       _nftban_wl_warn_still_stored "${1:-}" ;;
                 list|show)            nftban_whitelist_mgmt_list ;;
                 status)               nftban_whitelist_mgmt_status ;;
-                help|-h|--help|"")    nftban_whitelist_mgmt_usage ;;
+                help|-h|--help|"")    nftban_whitelist_mgmt_usage 2>&1 ;;
                 *) echo "ERROR: Unknown 'whitelist management' subcommand: $_mgmt_sub" >&2
                    nftban_whitelist_mgmt_usage; return 1 ;;
             esac
