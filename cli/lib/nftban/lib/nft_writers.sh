@@ -28,6 +28,31 @@ _NFTBAN_NFT_WRITERS_LOADED=1
 # Descriptor of the held lock while this shell is inside a section ("" otherwise).
 _NFTBAN_WRITERS_FD=""
 
+# nftban_exec_stdio_only CMD [ARGS...] — run an external command that is NOT an nft
+# writer with stdin/stdout/stderr only. The nft locks (nft_operations.lock, this
+# boundary, plan/commit-confirm locks) are held through shell descriptors without
+# close-on-exec, on purpose for nft children (above). Any other child inherits them
+# too; where it changes SELinux domain (restorecon -> setfiles_t, ip -> ifconfig_t)
+# the kernel revalidates the inherited descriptor and logs `denied { append }` on
+# nftban_var_run_t (FD-LEAK-NFT-OPS-LOCK, v1.241; first fixed for one restorecon in
+# v1.240 as _firewall_restorecon_nolock, now shared). The locks stay held by the
+# caller; the child closes every descriptor above 2 before exec. Descriptors are
+# listed before the loop, so the /proc read itself is not among them.
+nftban_exec_stdio_only() {
+    local _fd_path _fd
+    (
+        for _fd_path in /proc/"$BASHPID"/fd/*; do
+            _fd="${_fd_path##*/}"
+            if [[ "$_fd" =~ ^[0-9]+$ ]] && (( _fd > 2 )); then
+                eval "exec ${_fd}>&-" 2>/dev/null || true
+            fi
+        done
+        # A shell function (a test stub, or a wrapper) runs here, in the same clean subshell.
+        if declare -F -- "$1" >/dev/null; then "$@"; exit; fi
+        exec "$@"
+    )
+}
+
 # nftban_writers_acquire — enter the boundary EXCLUSIVE. Publishes the intent (new daemon
 # sections wait), then waits at most NFTBAN_BOUNDARY_WAIT (default 60 s) for every daemon
 # transaction in flight to finish. Returns 0 held, 75 busy / cannot open (NOT held).
