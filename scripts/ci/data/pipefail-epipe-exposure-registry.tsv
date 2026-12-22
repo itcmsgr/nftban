@@ -412,8 +412,8 @@ product	cli/lib/nftban/core/nftban_report_services.sh	c79f2e3d8019f80f	1	head	C	
 product	cli/lib/nftban/core/nftban_report_services.sh	d0b1bb699288c2e7	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_report_services.sh	deb948c278e2d188	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_stats_collect.sh	08a2233973a439f9	1	head	E	n/a	UNVERIFIED	fn=nftban_stats_top_sources; needs a producer-size probe on a representative host
-product	cli/lib/nftban/core/nftban_stats_collect.sh	564e6cc47d43719b	1	head	C	n/a	UNVERIFIED	-
-product	cli/lib/nftban/core/nftban_stats_collect.sh	7d4880197fbb1208	1	head	E	n/a	UNVERIFIED	fn=nftban_stats_top_countries; needs a producer-size probe on a representative host
+product	cli/lib/nftban/core/nftban_stats_collect.sh	5595bf55a1248975	1	head	C	n/a	UNVERIFIED	fn=nftban_stats_top_ips; `|| true`, carried from 564e6cc47d43719b (v1.241 temp-file removal rewrote the line)
+product	cli/lib/nftban/core/nftban_stats_collect.sh	c007a6aa1ee1aba6	1	head	E	n/a	UNVERIFIED	fn=nftban_stats_top_countries; needs a producer-size probe on a representative host; carried from 7d4880197fbb1208 (v1.241 temp-file removal rewrote the line)
 product	cli/lib/nftban/core/nftban_stats_collect.sh	f06b1538adaba4bb	1	awk-exit	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_sync.sh	438437af907409a6	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_system_ip.sh	0d464b62180a4aaa	1	head	A	n/a	UNVERIFIED	fn=nftban_get_public_ip; security_or_count_surface=assign; INFERRED ~65024; depends on endpoint payload
