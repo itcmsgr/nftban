@@ -50,7 +50,7 @@ Type=oneshot
 
 # Run as root for /etc writes (safety-critical SSH lockout prevention)
 # Security is enforced via strict sandboxing below
-User=root
+# User= is absent on purpose (root is the default): with NoNewPrivileges=, User=root drops CAP_SETUID on systemd 257 and the switch to the nftban account fails.
 Group=root
 
 # Run maintenance script with flock to prevent overlap

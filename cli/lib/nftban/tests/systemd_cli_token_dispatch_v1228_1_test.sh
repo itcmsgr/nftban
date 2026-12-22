@@ -236,6 +236,25 @@ else
        "${_broken_n} undispatchable invocation(s): ${SEEN_BROKEN[*]}"
 fi
 
+# v1.241: with User=root plus NoNewPrivileges=, systemd 257 starts the unit without CAP_SETUID, and
+# runuser (permissions enforce, the queue, status/health read checks) fails. Units that reach the
+# account switch leave User= out. A unit may keep both lines only when its code was traced and does
+# not reach the switch; it is then named here.
+echo "--- account switch: User=root with NoNewPrivileges= ---"
+NO_ACCOUNT_SWITCH=" nftban-core-feeds nftban-core-geoip nftband nftban-geoban-refresh nftban-pro-inventory nftban-rebuild-recovery nftban-snapshot "
+_both_n=0
+for f in "${UNIT_DIRS[0]}"/*.service; do
+    grep -qE '^User=(root|0)[[:space:]]*$' "$f" || continue
+    grep -qE '^NoNewPrivileges=(yes|true|on|1)[[:space:]]*$' "$f" || continue
+    u="$(basename "$f" .service)"; _both_n=$((_both_n+1))
+    if [[ "$NO_ACCOUNT_SWITCH" == *" $u "* ]]; then
+        ok "T-E2 $u has both lines and does not switch account"
+    else
+        no "T-E2 $u can switch to the nftban account" "remove User=root (root is the default); NoNewPrivileges= stays"
+    fi
+done
+(( _both_n > 0 )) || no "T-E2 the scan found units with both lines" "0 matches: the units or the scan changed shape"
+
 echo "=========================================================="
 echo "RESULTS: PASS=$PASS FAIL=$FAIL"
 if (( FAIL > 0 )); then
