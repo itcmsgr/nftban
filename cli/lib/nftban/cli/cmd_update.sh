@@ -3249,7 +3249,7 @@ nftban_cmd_update() {
                         _cmd_update_repair; return $? ;;
                     rollback|--rollback)
                         # v1.139.2: pass "$@" so _do_rollback's help-guard sees --help/-h/help
-                        _update_banner; echo ""; _do_rollback "$@"; return $? ;;
+                        shift; _update_banner; echo ""; _do_rollback "$@"; return $? ;;
                     list|--list)
                         _update_banner; _list_backups; return $? ;;
                     -*) shift ;;  # Skip unknown flags
@@ -3271,7 +3271,7 @@ nftban_cmd_update() {
                         _cmd_update_repair; return $? ;;
                     rollback|--rollback)
                         # v1.139.2: pass "$@" so _do_rollback's help-guard sees --help/-h/help
-                        _update_banner; echo ""; _do_rollback "$@"; return $? ;;
+                        shift; _update_banner; echo ""; _do_rollback "$@"; return $? ;;
                     list|--list)
                         _update_banner; _list_backups; return $? ;;
                     -*) shift ;;
@@ -3293,7 +3293,7 @@ nftban_cmd_update() {
                         _cmd_update_repair; return $? ;;
                     rollback|--rollback)
                         # v1.139.2: pass "$@" so _do_rollback's help-guard sees --help/-h/help
-                        _update_banner; echo ""; _do_rollback "$@"; return $? ;;
+                        shift; _update_banner; echo ""; _do_rollback "$@"; return $? ;;
                     list|--list)
                         _update_banner; _list_backups; return $? ;;
                     -*) shift ;;

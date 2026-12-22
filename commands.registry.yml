@@ -3454,7 +3454,7 @@ queue:
       subcommands:
         list: {mutates: false, description: "List failed tasks in DLQ"}
         retry: {mutates: true, description: "Retry failed tasks"}
-        purge: {mutates: true, description: "Purge DLQ entries"}
+        purge: {mutates: true, description: "Delete DLQ tasks older than [days] (whole number, default 7)"}
         inspect: {mutates: false, description: "Inspect a specific DLQ entry"}
 
 system:
@@ -3538,7 +3538,7 @@ update:
       description: "Install from local directory"
     rollback:
       mutates: true
-      description: "Restore previous version"
+      description: "Restore the latest backup (update rollback list = show the backups)"
     list:
       mutates: false
       description: "List available backups"
@@ -3608,49 +3608,26 @@ update:
 
 rollback:
   category: developer_sysadmin
-  description: "Restore previous NFTBan version from backup"
+  description: "Restore the latest NFTBan backup; 'rollback list' shows the backups"
   risk: advanced
   audience: [cli]
   capability: policy_change
+  # v1.241: the bare command restores the latest backup without a question; only list and help are
+  # accepted beside it, everything else is refused (cmd_update_backup.sh _do_rollback).
   mutates: true
-  supports_dry_run: true
+  supports_dry_run: false
   requires_root: true
   panel_expose: false
-  output_modes: [json, text]
-  has_json: true
+  output_modes: [text]
+  has_json: false
   examples:
+    - "nftban rollback list"
     - "nftban rollback"
-    - "nftban rollback --list"
-    - "nftban rollback --dry-run"
-    - "nftban rollback --version 1.17.0"
-    - "nftban rollback --json"
-  options:
-    --list:
-      type: bool
-      description: "List available rollback points"
-    --version:
-      type: string
-      description: "Rollback to specific version"
-    --dry-run:
-      type: bool
-      description: "Preview rollback without executing"
-    --json:
-      type: bool
-      description: "Output in JSON format"
-    --force:
-      type: bool
-      description: "Force rollback without confirmation"
   subcommands:
     list:
       mutates: false
-      description: "List available backup versions"
-    status:
-      mutates: false
-      description: "Show current rollback status"
-    execute:
-      mutates: true
-      description: "Execute rollback to previous version"
-      requires_root: true
+      description: "List the backups; changes nothing"
+      aliases: ["--list", "status"]
 
 support:
   category: developer_sysadmin

@@ -85,25 +85,22 @@ _rollback_help() {
 nftban rollback — restore the most recent backup snapshot
 
 Usage:
-    nftban rollback              Roll back to the most recent backup
-    nftban rollback --help|-h    Show this help text
-    nftban rollback help
+    nftban rollback              Restore the most recent backup (no question is asked)
+    nftban rollback list         List the backups; changes nothing (also: --list, status)
+    nftban rollback help         Show this help text (also: --help, -h)
 
-To inspect available backups WITHOUT rolling back:
-    nftban update list           List available backup snapshots
-    nftban update history        Show update history
+Any other argument is refused and nothing is changed. A version cannot be
+chosen: only the most recent backup is restored.
 
 Backups are stored under:
-    /var/lib/nftban/update/backups/
+    /var/lib/nftban/update-backups/
 
 Notes:
   * Running 'nftban rollback' with no arguments will replace the current
     installation with the most recent backup snapshot. This is a destructive
     operation — there is no undo.
-  * Use 'nftban update list' first to confirm which snapshot will be selected.
-  * Prior to v1.139.2, 'nftban rollback --help' executed a rollback because
-    the dispatcher did not parse --help before invoking the rollback worker.
-    That bug is fixed in v1.139.2 — this help text is now shown instead.
+  * Use 'nftban rollback list' first: the backup marked [1] is restored.
+  * To install a published version instead: nftban update github <version>
 ROLLBACK_HELP
     return 0
 }
@@ -124,6 +121,26 @@ _do_rollback() {
                 ;;
         esac
     done
+
+    # v1.241 (owner 2026-12-22): only the bare command restores. Every other argument was ignored,
+    # so 'nftban rollback --list' (a registry example) restored the latest backup over /.
+    case "$#:${1:-}" in
+        0:) ;;
+        1:list|1:--list|1:status)
+            _list_backups || return $?
+            return 0
+            ;;
+        *)
+            local bad="$1"
+            case "$bad" in list|--list|status) bad="$2" ;; esac
+            echo "ERROR: unexpected argument for 'nftban rollback': '$bad'" >&2
+            echo "No changes were made." >&2
+            echo "  List the backups:            nftban rollback list" >&2
+            echo "  Restore the latest backup:   nftban rollback" >&2
+            echo "  Install a published version: nftban update github <version>" >&2
+            return 1
+            ;;
+    esac
 
     _update_log INFO "Looking for backups..."
 
