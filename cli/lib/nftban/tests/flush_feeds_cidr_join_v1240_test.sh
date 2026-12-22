@@ -15,7 +15,7 @@
 # meta:depends="bash,mktemp,awk"
 # meta:inventory.files="cli/lib/nftban/cli/cmd_flush.sh,cli/lib/nftban/lib/cmd_common.sh,cli/lib/nftban/lib/strict.sh"
 # meta:inventory.binaries="bash,mktemp,awk"
-# meta:inventory.env_vars="NFTBAN_LIB_DIR,NFTBAN_CONFIG_DIR,NFTBAN_RUN_DIR,NFTBAN_FEEDS_DIR,FLUSH_JOIN_BUDGET_MS,FLUSH_JOIN_REF_SRC"
+# meta:inventory.env_vars="NFTBAN_LIB_DIR,NFTBAN_CONFIG_DIR,NFTBAN_RUN_DIR,NFTBAN_WRITERS_DIR,NFTBAN_FEEDS_DIR,FLUSH_JOIN_BUDGET_MS,FLUSH_JOIN_REF_SRC"
 # meta:inventory.config_files=""
 # meta:inventory.systemd_units=""
 # meta:inventory.network=""
@@ -53,7 +53,7 @@ run_flush() {
     local src="$1" feeds="$2" cap="$3"
     mkdir -p "$cap" "$SB/run" "$SB/etc"
     env -i PATH="$PATH" HOME="$SB" \
-        NFTBAN_LIB_DIR="$LIB" NFTBAN_CONFIG_DIR="$SB/etc" NFTBAN_RUN_DIR="$SB/run" \
+        NFTBAN_LIB_DIR="$LIB" NFTBAN_CONFIG_DIR="$SB/etc" NFTBAN_RUN_DIR="$SB/run" NFTBAN_WRITERS_DIR="$SB/run" \
         NFTBAN_FEEDS_DIR="$feeds" CAP="$cap" SRC_FILE="$src" \
         bash -c '
             set -Eeuo pipefail

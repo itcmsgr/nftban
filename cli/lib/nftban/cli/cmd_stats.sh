@@ -505,7 +505,8 @@ nftban_stats_cmd_dashboard() {
         # the same quantity as Prometheus nftban_blacklist_temp: elements WITH a timeout in the
         # blacklist and manual sets of each family (nftban_nft_count_set_with_timeout). Unknown -> null.
         local manual_v4="$temp_v4" manual_v6="$temp_v6" total_temp
-        read -r temp_v4 temp_v6 total_temp <<<"$(_nftban_stats_temporary_counts)"
+        # v1.241 IFS sweep: the producer prints "<v4> <v6> <total>"; split on spaces here (strict IFS has none).
+        IFS=$' \t\n' read -r temp_v4 temp_v6 total_temp <<<"$(_nftban_stats_temporary_counts)"
 
         # Calculate totals
         local total_black=$((${black_v4} + ${black_v6}))

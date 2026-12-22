@@ -363,7 +363,7 @@ update_bandwidth_peaks() {
     [[ ! -f "$BANDWIDTH_PEAKS" ]] && { echo "0 0 $current_ts" > "${BANDWIDTH_PEAKS}.tmp" && mv -f "${BANDWIDTH_PEAKS}.tmp" "$BANDWIDTH_PEAKS"; }
     local peak_data peak_rx peak_tx peak_ts
     peak_data=$(cat "$BANDWIDTH_PEAKS" 2>/dev/null || echo "0 0 0")
-    read -r peak_rx peak_tx peak_ts <<< "$peak_data"
+    IFS=$' \t\n' read -r peak_rx peak_tx peak_ts <<< "$peak_data"
     if [[ $(( current_ts - peak_ts )) -gt $PEAK_WINDOW ]]; then
         peak_rx=$rx_mbps; peak_tx=$tx_mbps; peak_ts=$current_ts
     else

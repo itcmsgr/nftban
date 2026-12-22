@@ -31,6 +31,7 @@
 package nftbackend
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -1056,8 +1057,13 @@ func (b *Backend) FlushSet(ctx context.Context, req FlushSetRequest) error {
 
 // ApplyRulesetRequest for applying complete rulesets
 type ApplyRulesetRequest struct {
-	FilePath string // path to .nft file
-	Check    bool   // if true, validate only (nft -c)
+	FilePath string // path to .nft file (read by nft by NAME when Content is nil)
+	// Content, when non-nil, is what nft reads (`nft -f -` on stdin) and FilePath is a label
+	// only. v1.241 (firewall integrity, RC1): the daemon's apply_ruleset passes the bytes it read
+	// from the descriptor it verified, so a name re-pointed after the check cannot change what
+	// the kernel receives.
+	Content []byte
+	Check   bool // if true, validate only (nft -c)
 }
 
 // ApplyRuleset applies a ruleset from a file
@@ -1068,8 +1074,12 @@ func (b *Backend) ApplyRuleset(ctx context.Context, req ApplyRulesetRequest) err
 	defer b.mu.Unlock()
 
 	var cmd *exec.Cmd
+	src := req.FilePath
+	if req.Content != nil {
+		src = "-"
+	}
 	if req.Check {
-		cmd = procenv.CommandContext(ctx, "nft", "-c", "-f", req.FilePath)
+		cmd = procenv.CommandContext(ctx, "nft", "-c", "-f", src)
 	} else {
 		// v1.235: a load is a write — the same firewall-authority gate as every netlink write.
 		if nftsync.WriteGate != nil {
@@ -1083,8 +1093,11 @@ func (b *Backend) ApplyRuleset(ctx context.Context, req ApplyRulesetRequest) err
 			return err
 		}
 		defer release()
-		cmd = procenv.CommandContext(ctx, "nft", "-f", req.FilePath)
+		cmd = procenv.CommandContext(ctx, "nft", "-f", src)
 		defer nftsync.AttachSectionLock(cmd)()
+	}
+	if req.Content != nil {
+		cmd.Stdin = bytes.NewReader(req.Content)
 	}
 
 	output, err := cmd.CombinedOutput()

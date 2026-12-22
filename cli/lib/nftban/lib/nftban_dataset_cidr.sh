@@ -97,12 +97,22 @@ nftban_cidr_merge() {
         return 0
     fi
 
-    local method rc output_count
+    local method rc output_count unavailable=""
     for method in aggregate6 netmask bash; do
         : > "$output_file"
-        "_nftban_cidr_try_${method}" "$input_file" "$output_file" "$ip_version"
-        rc=$?
-        [[ $rc -eq 2 ]] && continue      # not available / not applicable on this host
+        # v1.241 (BUG-CIDR-MERGE-RC2-KILLS-CALLER-UNDER-ERREXIT-WITHOUT-AGGREGATE6): the try
+        # functions return 2 for "not installed here". Called bare, that status ended a caller
+        # running under `set -e` (the CLI runs `set -Eeuo pipefail`) on every host without
+        # aggregate6 (EL default), before the next method was tried. `|| rc=$?` keeps it a value.
+        if [[ "$method" == bash && -n "$unavailable" ]]; then
+            _nftban_cidr_log INFO "CIDR merge (IPv${ip_version}): ${unavailable} not available on this host; using the bash merge (slower; install aggregate6 or netmask for large lists)"
+        fi
+        rc=0
+        "_nftban_cidr_try_${method}" "$input_file" "$output_file" "$ip_version" || rc=$?
+        if [[ $rc -eq 2 ]]; then         # not available / not applicable on this host
+            unavailable+="${unavailable:+, }${method}"
+            continue
+        fi
         if [[ $rc -ne 0 ]]; then
             _nftban_cidr_log WARN "CIDR merge method '${method}' FAILED (rc=${rc}) — trying next method"
             continue
