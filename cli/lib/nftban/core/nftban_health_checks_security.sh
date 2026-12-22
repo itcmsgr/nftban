@@ -1667,7 +1667,7 @@ nftban_health_check_ruleset_fingerprint() {
             fi
             ;;
         2)
-            NFTBAN_HEALTH_WARNINGS+=("SECURITY: nftban ruleset fingerprint MISMATCH — the live ruleset differs from the trusted baseline (possible rule injection or chain-policy flip). Inspect with 'nftban-core verify-rules'; re-baseline a trusted ruleset with 'nftban firewall rebuild'")
+            NFTBAN_HEALTH_WARNINGS+=("SECURITY: nftban ruleset fingerprint MISMATCH — the live ruleset differs from the trusted baseline (possible rule injection or chain-policy flip). Inspect first with 'nftban-core verify-rules'. 'nftban firewall rebuild' re-baselines by replacing the nftban tables: rules NFTBan did not create are removed; hand-added forward rules stop the rebuild until migrated ('nftban firewall forward status', then 'nftban firewall forward migrate')")
             status=$HEALTH_WARNING
             ;;
         *)
