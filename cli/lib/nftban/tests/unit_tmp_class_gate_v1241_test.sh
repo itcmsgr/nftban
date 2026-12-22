@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-22"
-# meta:description="BUG-UNIT-RUN-CLI-IN-NFTBAND-T-TMP-AND-CAPS-CLASS. Runs the REAL detector of the ARM 4 arm of scripts/ci/check-pipefail-epipe-shortcircuit.sh (detect_unit_tmp, _ut_big_producer) on fixtures. P1-P9 must be flagged: bare mktemp, mktemp -d, mktemp -t, ${TMPDIR:-/tmp} and /tmp templates, -p /tmp, a here-string of a variable filled from nft / journalctl / a log, a here-string of such a command substitution, a heredoc body expanding such a variable. N1-N8 must not: directed templates, the nftban_mktemp helper, a process substitution, a here-string of a small variable, a message mentioning mktemp, a commented site, a quoted heredoc. S1 the arm is BLOCKING (its count is part of the exit status). S2 the helper never chooses /run/nftban."
+# meta:description="BUG-UNIT-RUN-CLI-IN-NFTBAND-T-TMP-AND-CAPS-CLASS. Runs the REAL detector of the ARM 4 arm of scripts/ci/check-pipefail-epipe-shortcircuit.sh (detect_unit_tmp, _ut_big_producer) on fixtures. P1-P9 must be flagged: bare mktemp, mktemp -d, mktemp -t, ${TMPDIR:-/tmp} and /tmp templates, -p /tmp, a here-string of a variable filled from nft / journalctl / a log, a here-string of such a command substitution, a heredoc body expanding such a variable. N1-N8 must not: directed templates, the nftban_mktemp helper, a process substitution, a here-string of a small variable, a message mentioning mktemp, a commented site, a quoted heredoc. S1 the arm is BLOCKING (its count is part of the exit status). S2-S8 the helper's directory decision (_nftban_scratch_pick, euid as an argument, no root needed): root + root-owned boundary dir -> /run/nftban-writers; root never uses the run dir; the owner of the run dir (service account), real dir, not group/other-writable -> the run dir; a symlink, a group- or other-writable run dir, or another account -> TMPDIR; real mktemp keeps the suffix, 0600 files, 0700 dirs."
 #
 # meta:inventory.files="unit_tmp_class_gate_v1241_test.sh,scripts/ci/check-pipefail-epipe-shortcircuit.sh,cli/lib/nftban/lib/nft_writers.sh"
 # meta:inventory.binaries="bash,awk,grep"
@@ -76,14 +76,36 @@ check N "N8 quoted heredoc"                   $'lines=$(journalctl -b)\ncat <<\'
 echo "=== S. gate wiring and helper ==="
 blk=$(awk '/^# ARM 4/{f=1} f' "$CHK")
 if grep -qE '^exit .*unit_tmp' <<<"$blk"; then ok "S1 the arm's count is part of the exit status (blocking)"; else no "S1 the arm is not blocking"; fi
-hlp=$(awk '/^_nftban_scratch_dir\(\) \{/{f=1} f{print} f && /^\}/{f=0}' "$ROOT/cli/lib/nftban/lib/nft_writers.sh")
-if [[ -n "$hlp" && "$hlp" == *"/run/nftban-writers"* && "$hlp" != *'/run/nftban}'* && "$hlp" != *'/run/nftban"'* ]]; then
-    ok "S2 the helper uses /run/nftban-writers, never /run/nftban"
-else
-    no "S2 helper directory" "[$hlp]"
+# The helper's decision, all three branches, without root: _nftban_scratch_pick takes the euid.
+# "/" stands in for a root-owned directory; $W/run is owned by the test's own account.
+NW="$ROOT/cli/lib/nftban/lib/nft_writers.sh"
+me=$(id -u); T="$W/tmpdir"; mkdir -p "$T" "$W/run"; chmod 0755 "$W/run"; ln -s "$W/run" "$W/runlink"
+pick() { # pick <euid> <writers dir> <run dir>
+    NFTBAN_WRITERS_DIR="$2" NFTBAN_RUN_DIR="$3" TMPDIR="$T" bash -c 'source "$1"; _nftban_scratch_pick "$2"' _ "$NW" "$1" 2>&1
+}
+o=$(pick 0 / "$W/run");          [[ "$o" == / ]]   && ok "S2 root + root-owned boundary dir: the boundary dir" || no "S2 root branch" "[$o]"
+o=$(pick 0 "$W/nope" /);         [[ "$o" == "$T" ]] && ok "S3 root never uses the run dir, even a root-owned one: TMPDIR" || no "S3 root and the run dir" "[$o]"
+if [[ "$me" != 0 ]]; then
+    o=$(pick 0 "$W/run" "$W/nope"); [[ "$o" == "$T" ]] && ok "S3b root + boundary dir owned by another account: TMPDIR" || no "S3b boundary dir owner" "[$o]"
 fi
-out=$(NFTBAN_WRITERS_DIR="$W/nope" TMPDIR="$W" bash -c 'source "$1/cli/lib/nftban/lib/nft_writers.sh"; f=$(nftban_mktemp t .json); d=$(nftban_mktemp_dir t); printf "%s|%s|%s" "${f%/*}" "${f##*.}" "$(stat -c %a "$d")"' _ "$ROOT" 2>&1)
-[[ "$out" == "$W|json|700" ]] && ok "S3 non-root/absent boundary dir: TMPDIR, suffix kept, dir 0700" || no "S3 helper fallback" "[$out]"
+o=$(pick "$me" "$W/nope" "$W/run")
+if [[ "$me" == 0 ]]; then
+    [[ "$o" == "$T" ]] && ok "S4 (euid 0 here: the owner branch is the root branch)" || no "S4 root owner" "[$o]"
+else
+    [[ "$o" == "$W/run" ]] && ok "S4 run dir owner (service account), 0755, real dir: the run dir" || no "S4 owner branch" "[$o]"
+fi
+o=$(pick "$me" "$W/nope" "$W/runlink"); [[ "$o" == "$T" ]] && ok "S5 run dir is a symlink: TMPDIR" || no "S5 symlink" "[$o]"
+chmod 0775 "$W/run"; o=$(pick "$me" "$W/nope" "$W/run"); [[ "$o" == "$T" ]] && ok "S5b run dir group-writable: TMPDIR" || no "S5b group-writable" "[$o]"
+chmod 0757 "$W/run"; o=$(pick "$me" "$W/nope" "$W/run"); [[ "$o" == "$T" ]] && ok "S5c run dir other-writable: TMPDIR" || no "S5c other-writable" "[$o]"
+chmod 0755 "$W/run"
+o=$(pick $((me + 1)) "$W/nope" "$W/run"); [[ "$o" == "$T" ]] && ok "S6 another account (not the owner): TMPDIR" || no "S6 other user" "[$o]"
+# The real mktemp through the helper: suffix kept, dir 0700, file 0600, in the dir the decision chose.
+out=$(NFTBAN_WRITERS_DIR="$W/nope" NFTBAN_RUN_DIR="$W/nope" TMPDIR="$T" bash -c 'source "$1"; f=$(nftban_mktemp t .json); d=$(nftban_mktemp_dir t); printf "%s|%s|%s|%s" "${f%/*}" "${f##*.}" "$(stat -c %a "$d")" "$(stat -c %a "$f")"' _ "$NW" 2>&1)
+[[ "$out" == "$T|json|700|600" ]] && ok "S7 fallback: TMPDIR, suffix kept, dir 0700, file 0600" || no "S7 helper fallback" "[$out]"
+if [[ "$me" != 0 ]]; then
+    out=$(NFTBAN_WRITERS_DIR="$W/nope" NFTBAN_RUN_DIR="$W/run" TMPDIR="$T" bash -c 'source "$1"; f=$(nftban_mktemp t); printf "%s|%s" "${f%/*}" "$(stat -c %a "$f")"' _ "$NW" 2>&1)
+    [[ "$out" == "$W/run|600" ]] && ok "S8 the owner's real mktemp lands in its run dir, 0600" || no "S8 owner mktemp" "[$out]"
+fi
 
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"

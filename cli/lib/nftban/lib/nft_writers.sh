@@ -15,7 +15,7 @@
 # meta:depends="bash,flock,nft"
 # meta:inventory.files="/run/nftban-writers/nft_writers.lock, /run/nftban-writers/nft_writers.intent"
 # meta:inventory.binaries="flock, nft"
-# meta:inventory.env_vars="NFTBAN_WRITERS_DIR, NFTBAN_BOUNDARY_WAIT"
+# meta:inventory.env_vars="NFTBAN_WRITERS_DIR, NFTBAN_BOUNDARY_WAIT, NFTBAN_RUN_DIR, TMPDIR"
 # meta:inventory.config_files=""
 # meta:inventory.systemd_units=""
 # meta:inventory.network=""
@@ -137,18 +137,30 @@ export -f nftban_root_lock_path nftban_root_lock_dir_ready
 # helpers). From a unit the CLI runs in nftband_t, which may not create files in /tmp (EL9:
 # denied { create } tcontext=tmp_t). A root caller gets its scratch in this boundary directory
 # (/run/nftban-writers, root:nftban 2710, nftban_var_run_t, fhs-spec), and only when it is a
-# real, root-owned directory. Never /run/nftban: the nftban service account owns it, and a root
-# temporary in a directory another account owns is the CWE-59 class. A non-root operator keeps
-# ${TMPDIR:-/tmp}. mktemp creates 0600 with O_EXCL; callers must not chmod/chown the result
-# afterwards (no fsetid/chown in nftband_t). The caller removes what it creates.
+# real, root-owned directory. Root never uses /run/nftban: the nftban service account owns it,
+# and a root temporary in a directory another account owns is the CWE-59 class. The service
+# account itself (User=nftban units: rbl-check, health, ...) gets /run/nftban, only when it is
+# that directory's owner and the directory is real (not a symlink) and not group/other-writable:
+# an account writing into its own directory, no root involved. Anyone else keeps ${TMPDIR:-/tmp}.
+# mktemp creates 0600 with O_EXCL; callers must not chmod/chown the result afterwards (no
+# fsetid/chown in nftband_t). The caller removes what it creates.
 #   f=$(nftban_mktemp [prefix [suffix]])      d=$(nftban_mktemp_dir [prefix])
-_nftban_scratch_dir() {
-    local d="${NFTBAN_WRITERS_DIR:-/run/nftban-writers}"
-    if [[ "${EUID:-$(id -u)}" -eq 0 && -d "$d" && ! -L "$d" && "$(stat -c %u "$d" 2>/dev/null)" == 0 ]]; then
-        printf '%s' "$d"
-    else
-        printf '%s' "${TMPDIR:-/tmp}"
+# _nftban_scratch_pick <euid>: the decision, with the euid as an argument so that every branch is
+# testable without root (unit_tmp_class_gate_v1241_test).
+_nftban_scratch_pick() {
+    local u="$1" w="${NFTBAN_WRITERS_DIR:-/run/nftban-writers}" r="${NFTBAN_RUN_DIR:-/run/nftban}" m
+    if [[ "$u" == 0 ]]; then
+        if [[ -d "$w" && ! -L "$w" && "$(stat -c %u "$w" 2>/dev/null)" == 0 ]]; then
+            printf '%s' "$w"; return 0
+        fi
+    elif [[ -d "$r" && ! -L "$r" && "$(stat -c %u "$r" 2>/dev/null)" == "$u" ]]; then
+        m="$(stat -c %a "$r" 2>/dev/null)"
+        if [[ -n "$m" && $(( 8#$m & 8#022 )) -eq 0 ]]; then
+            printf '%s' "$r"; return 0
+        fi
     fi
+    printf '%s' "${TMPDIR:-/tmp}"
 }
+_nftban_scratch_dir() { _nftban_scratch_pick "${EUID:-$(id -u)}"; }
 nftban_mktemp() { mktemp -p "$(_nftban_scratch_dir)" ${2:+"--suffix=$2"} "${1:-nftban}.XXXXXXXXXX"; }
 nftban_mktemp_dir() { mktemp -d -p "$(_nftban_scratch_dir)" "${1:-nftban}.XXXXXXXXXX"; }
