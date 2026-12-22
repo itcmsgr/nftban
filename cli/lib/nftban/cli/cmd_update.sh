@@ -671,6 +671,10 @@ _cmd_update_main_locked() {
     _update_log INFO "Package installation can take several minutes on systems with large nftables rulesets."
     _update_log INFO "Progress will be shown while the installation runs."
     local _install_started=$SECONDS
+    # v1.241 (D12-B): UTC start of THIS install. _update_record_is_current requires the installer's
+    # COMMITTED record to be newer, so a record from an earlier run cannot pass for this one.
+    local _update_started_utc
+    _update_started_utc=$(date -u +'%Y-%m-%dT%H:%M:%S.%NZ')
     _update_heartbeat_start "package install"
     local result=0
     # v1.198.3 PR-A (BUG-WATCHDOG-TIMER-UPDATE-SWAP-EXEC203-RACE): inhibit the
@@ -1100,6 +1104,33 @@ _cmd_update_main_locked() {
 # mapping in nftban_render_operator_readiness (core/nftban_output.sh).
 # Pinned by cli/lib/nftban/tests/update_degraded_render_truth_v225_test.sh.
 # -----------------------------------------------------------------------------
+# _update_record_is_current: rc 0 when the COMMITTED record in install_state was written by THIS
+# update. Before v1.241 only INSTALL_STATE was read; an installer that never started (lock held,
+# exit 75) or was killed early leaves the previous COMMITTED record, and it was reported as success.
+# The decision is the installer's own read-only check, the one the package scripts run
+# (nftban-installer --verify-install-state). Any failure to run it is "not current".
+#   package, version changed or --force : record newer than this install AND of the new version
+#   package, same version, not forced   : record of the installed version (the package manager may
+#                                         correctly do nothing, so no newer record can exist)
+#   git / local                         : record newer than this install; the installer of the source
+#                                         tree always runs, and its build stamp may differ from VERSION
+# Reads (dynamic scoping): source current_version new_version _update_started_utc _install_state_file
+_update_record_is_current() {
+    local _inst="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-installer"
+    local _since="${_update_started_utc:-}" _want="${new_version:-}"
+    case "${source:-}" in
+        git|local)
+            _want=$(nftban_install_state_field "$_install_state_file" "INSTALL_VERSION") || _want="" ;;
+        *)
+            if [[ "${current_version:-}" == "$_want" && "${_NFTBAN_UPDATE_FORCE:-0}" -ne 1 ]]; then
+                _since="1970-01-01T00:00:00Z"
+            fi ;;
+    esac
+    [[ -x "$_inst" && -n "$_since" && -n "$_want" ]] || return 1
+    "$_inst" --verify-install-state --expected-version "$_want" --not-before "$_since" \
+        --state-dir "${_install_state_file%/*}" >/dev/null 2>&1
+}
+
 _update_finalize_verdict() {
     # Adjudicate ONCE, from the single shared authority in
     # core/nftban_output.sh. If that authority is somehow not loaded we fail
@@ -1125,8 +1156,12 @@ _update_finalize_verdict() {
     # from the writer — internal/installer/state/file.go applyTerminalHygiene).
     # (if/elif, not a second `case`: there must be exactly ONE consolidated verdict
     #  case in this file — the dispatch below — and a structural guard counts it.)
+    local _indet_why="no readable INSTALL_STATE at ${_install_state_file}"
     if [[ "$_verdict_class" == "COMMITTED" ]]; then
-        :
+        if ! _update_record_is_current; then
+            _verdict_class="INDETERMINATE"
+            _indet_why="the COMMITTED record in ${_install_state_file} could not be confirmed as written by this update; the installer may not have run"
+        fi
     elif [[ "$_verdict_class" == "CONTRADICTORY" ]]; then
         _verdict_class="NOT_COMMITTED"
         _verdict_unknown_note=" (CONTRADICTORY — COMMITTED recorded beside a FAILURE_REASON)"
@@ -1383,7 +1418,7 @@ _update_finalize_verdict() {
             # "success" and does NOT delete state/update_failed; the pre-v1.230.0
             # code reached the legacy green arm here (an absent file defaulted to
             # COMMITTED) and did both.
-            _update_log WARN "=== Update outcome INDETERMINATE: v${current_version} → v${new_version} (${_update_duration}s); no readable INSTALL_STATE at ${_install_state_file} ==="
+            _update_log WARN "=== Update outcome INDETERMINATE: v${current_version} → v${new_version} (${_update_duration}s); ${_indet_why} ==="
             _update_write_history "$current_version" "$new_version" "indeterminate" "$install_type" "$_update_duration"
 
             echo ""
@@ -1395,6 +1430,7 @@ _update_finalize_verdict() {
                     "unchanged by this verdict — check it with 'nftban health'; an active firewall is NOT evidence this upgrade completed" || true
             fi
             echo ""
+            echo "  Reason: ${_indet_why}"
             echo "  This run cannot claim the upgrade succeeded and does not claim it failed."
             echo "  Re-establish the transaction record before treating the host as upgraded:"
             echo "      /usr/lib/nftban/bin/nftban-installer --repair   # re-runs post-install validation and rewrites install_state"
@@ -2033,7 +2069,19 @@ _cmd_update_verify() {
     if [[ -f "$_vf_state_file" ]]; then
         local _vf_istate
         _vf_istate=$(grep -m1 '^INSTALL_STATE=' "$_vf_state_file" 2>/dev/null | cut -d= -f2- || true)
+        # v1.241 (D12-B): a COMMITTED record of another version is not a verdict on the installed
+        # one. Package installs only (a source build stamp may differ from VERSION). The age of a
+        # same-version record cannot be judged here: this command has no update start time.
+        local _vf_iver="" _vf_itype=""
+        _vf_iver=$(grep -m1 '^INSTALL_VERSION=' "$_vf_state_file" 2>/dev/null | cut -d= -f2- || true)
+        _vf_itype=$(_detect_install_type)
+        if [[ "$_vf_istate" == "COMMITTED" && -n "$_vf_iver" && "$_vf_iver" != "$_cur_ver" \
+              && ( "$_vf_itype" == "rpm" || "$_vf_itype" == "deb" ) ]]; then
+            _vf_istate="STALE_RECORD"
+        fi
         case "$_vf_istate" in
+            STALE_RECORD)
+                _vf_check "installer verdict: the record is for v${_vf_iver}, installed is v${_cur_ver} — the installer did not record a commit of the installed version. Recover with: nftban update force" "FAIL" ;;
             COMMITTED|"")
                 _vf_check "installer verdict: ${_vf_istate:-none recorded} (no terminal failure)" "PASS" ;;
             *)

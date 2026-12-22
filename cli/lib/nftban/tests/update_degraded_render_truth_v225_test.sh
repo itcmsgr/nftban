@@ -186,6 +186,28 @@ for _fn in _update_finalize_verdict _update_write_history nftban_install_state_c
     fi
 done
 
+# Stand-in for nftban-installer --verify-install-state: the documented contract of
+# internal/installer/postinstall/verify.go (record time before --not-before, or a COMMITTED
+# record of another version = rc 2; otherwise rc 0). The real binary is exercised on a package host.
+_FAKE_LIB="$TMP/fakelib"; mkdir -p "$_FAKE_LIB/bin"
+cat > "$_FAKE_LIB/bin/nftban-installer" <<'FAKE'
+#!/bin/bash
+[[ "${1:-}" == "--verify-install-state" ]] || exit 4
+shift; want=""; since=""; dir=""
+while [[ $# -gt 0 ]]; do case "$1" in
+    --expected-version) want="$2" ;; --not-before) since="$2" ;; --state-dir) dir="$2" ;; *) exit 4 ;;
+esac; shift 2; done
+[[ -n "$want" && -n "$since" && -r "$dir/install_state" ]] || exit 4
+ts=$(sed -n 's/^INSTALL_TIMESTAMP=//p' "$dir/install_state"); ver=$(sed -n 's/^INSTALL_VERSION=//p' "$dir/install_state")
+[[ -n "$ts" && "$(date -d "$ts" +%s)" -ge "$(date -d "$since" +%s)" && "$ver" == "$want" ]] || exit 2
+exit 0
+FAKE
+chmod +x "$_FAKE_LIB/bin/nftban-installer"
+_P0_START='2026-02-01T10:00:00.000000000Z'
+_P0_FRESH='INSTALL_STATE=COMMITTED\nINSTALL_VERSION=1.230.0\nINSTALL_TIMESTAMP=2026-02-01T10:05:00Z\n'
+# Scenario inputs of a case; reset after each p0_run.
+P0_SRC=github; P0_CUR=1.229.14; P0_FORCE=0; P0_LIB="$_FAKE_LIB"
+
 # p0_run <state-body|-> ; sets P0_RC / P0_MARKER / P0_HISTORY_STATUS / P0_SUCCESS_ROWS
 # Runs in a SUBSHELL against a throwaway NFTBAN_DATA_DIR so nothing here can touch
 # the real /var/lib/nftban and the stubs cannot leak into the cases above.
@@ -207,7 +229,9 @@ p0_run() {
         _installer_state=""
         [[ -r "$_install_state_file" ]] && \
             _installer_state=$(nftban_install_state_field "$_install_state_file" INSTALL_STATE)
-        current_version="1.229.14"; new_version="1.230.0"; install_type="rpm"
+        current_version="$P0_CUR"; new_version="1.230.0"; install_type="rpm"
+        # shellcheck disable=SC2034
+        { source="$P0_SRC"; _update_started_utc="$_P0_START"; _NFTBAN_UPDATE_FORCE="$P0_FORCE"; NFTBAN_LIB_DIR="$P0_LIB"; }
         # These stand in for locals of _cmd_update_main_locked. The verdict function
         # reads them through bash DYNAMIC SCOPING, which shellcheck cannot follow.
         # shellcheck disable=SC2034
@@ -225,11 +249,12 @@ p0_run() {
     P0_HISTORY_STATUS=$(jq -r '.[0].status // "?"' "$sb/update-history.json" 2>/dev/null || echo "?")
     P0_SUCCESS_ROWS=$(jq -r '[.[] | select(.status == "success")] | length' "$sb/update-history.json" 2>/dev/null || echo "?")
     rm -rf "$sb"
+    P0_SRC=github; P0_CUR=1.229.14; P0_FORCE=0; P0_LIB="$_FAKE_LIB"
 }
 
 # ---- A1 COMMITTED: the positive control. It MUST still record success and MUST
 #      still clear the marker, or the fix has simply broken the success path.
-p0_run 'INSTALL_STATE=COMMITTED\n'
+p0_run "$_P0_FRESH"
 [[ "$P0_RC" == "0" ]]                    && ok "A1 COMMITTED → rc 0"                                  || no "A1 COMMITTED rc" "rc=$P0_RC"
 [[ "$P0_HISTORY_STATUS" == "success" ]]  && ok "A1 COMMITTED → history row written as success"        || no "A1 COMMITTED history" "status=$P0_HISTORY_STATUS"
 [[ "$P0_MARKER" == "absent" ]]           && ok "A1 COMMITTED → state/update_failed cleared"           || no "A1 COMMITTED marker" "marker=$P0_MARKER"
@@ -268,6 +293,36 @@ p0_run '-'
 p0_run 'AUTHORITY=UPDATE\nCONFLICTS=\n'
 [[ "$P0_SUCCESS_ROWS" == "0" ]]          && ok "A5b no INSTALL_STATE key → NO success row written"    || no "A5b no-key history" "rows=$P0_SUCCESS_ROWS"
 [[ "$P0_MARKER" == "present" ]]          && ok "A5b no INSTALL_STATE key → failure marker NOT deleted" || no "A5b no-key marker" "marker=$P0_MARKER"
+
+# ---- A6 (v1.241 D12-B) a COMMITTED record that this update did not write ------
+# The installer never started (lock held) or was killed early: the previous COMMITTED stays.
+_OLD='INSTALL_TIMESTAMP=2026-01-15T09:00:00Z\n'
+a6_not_success() {
+    [[ "$P0_RC" == "3" && "$P0_HISTORY_STATUS" == "indeterminate" && "$P0_SUCCESS_ROWS" == "0" && "$P0_MARKER" == "present" ]] \
+        && ok "$1 → rc 3, no success row, failure marker kept" \
+        || no "$1" "rc=$P0_RC history=$P0_HISTORY_STATUS success-rows=$P0_SUCCESS_ROWS marker=$P0_MARKER"
+}
+a6_success() {
+    [[ "$P0_RC" == "0" && "$P0_HISTORY_STATUS" == "success" && "$P0_MARKER" == "absent" ]] \
+        && ok "$1 → success, as before" \
+        || no "$1" "rc=$P0_RC history=$P0_HISTORY_STATUS marker=$P0_MARKER"
+}
+p0_run "INSTALL_STATE=COMMITTED\nINSTALL_VERSION=1.229.14\n$_OLD"
+a6_not_success "A6 upgrade, record of the previous version"
+P0_CUR=1.230.0; P0_FORCE=1; p0_run "INSTALL_STATE=COMMITTED\nINSTALL_VERSION=1.230.0\n$_OLD"
+a6_not_success "A6 forced reinstall, same version, record older than this run"
+P0_SRC=local; P0_CUR=1.230.0; p0_run "INSTALL_STATE=COMMITTED\nINSTALL_VERSION=1.230.0\n$_OLD"
+a6_not_success "A6 local source install, record older than this run"
+P0_LIB="$TMP/nolib"; p0_run "$_P0_FRESH"
+a6_not_success "A6 the installer that decides is missing"
+p0_run 'INSTALL_STATE=COMMITTED\n'
+a6_not_success "A6 COMMITTED without version and time"
+P0_CUR=1.230.0; P0_FORCE=1; p0_run "$_P0_FRESH"
+a6_success "A6 forced reinstall, record written by this run"
+P0_CUR=1.230.0; p0_run "INSTALL_STATE=COMMITTED\nINSTALL_VERSION=1.230.0\n$_OLD"
+a6_success "A6 same version, not forced (package manager had nothing to do)"
+P0_SRC=git; P0_CUR=1.230.0; p0_run 'INSTALL_STATE=COMMITTED\nINSTALL_VERSION=dev\nINSTALL_TIMESTAMP=2026-02-01T10:05:00Z\n'
+a6_success "A6 git source install whose build stamp differs from VERSION"
 
 # ---- NEGATIVE CONTROL (declared inversion) -----------------------------------
 # ⛔ The assertions above are only worth their green if they can go red. This
@@ -405,7 +460,7 @@ echo ""
 echo "v1.230.0 OWNER RULING — three-valued evidence model (rc contract):"
 
 # --- the four rc classes, each pinned to its own value ------------------------
-p0_run 'INSTALL_STATE=COMMITTED\n'
+p0_run "$_P0_FRESH"
 R_COMMITTED="$P0_RC"
 p0_run 'INSTALL_STATE=DEGRADED\n'
 R_DEGRADED="$P0_RC"; D_ROWS="$P0_SUCCESS_ROWS"; D_MARKER="$P0_MARKER"
