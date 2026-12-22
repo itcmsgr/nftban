@@ -91,9 +91,11 @@ func TestLockAllReasons_ExcludesWritersOnEveryReasonFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var writers []chan struct{}
 	for _, src := range KnownSources() {
 		name, _ := FileForSource(src)
 		got := make(chan struct{})
+		writers = append(writers, got)
 		go func(p string) {
 			u, err := lockSibling(p) // the same lockfile PersistBan / removeIPFromFile take
 			if err == nil {
@@ -106,9 +108,17 @@ func TestLockAllReasons_ExcludesWritersOnEveryReasonFile(t *testing.T) {
 			t.Fatalf("%s: a writer got the lock while LockAllReasons held it", name)
 		case <-time.After(150 * time.Millisecond):
 		}
-		_ = got
 	}
 	unlock()
+	// The waiting writers end before the test does: a later test changes reasonLockTimeout, which
+	// they read.
+	for _, got := range writers {
+		select {
+		case <-got:
+		case <-time.After(20 * time.Second):
+			t.Fatal("a waiting writer did not finish after the locks were released")
+		}
+	}
 	// after release every lock is obtainable again
 	for _, src := range KnownSources() {
 		name, _ := FileForSource(src)
