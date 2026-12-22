@@ -165,8 +165,8 @@ if [[ "$(grep -E '^ReadWritePaths=' "$U")" == "ReadWritePaths=/var/lib/nftban/pr
 else
     no "L6 unit: $(grep -E '^ReadWritePaths=' "$U" | tr '\n' ' ')"
 fi
-if awk '/^    - path: \/var\/lib\/nftban\/pro\/license$/{f=1;next} f&&/^    - path:/{exit} f' "$REPO/build/fhs-spec.yaml" \
-     | tr -d ' "' | grep -c -E '^(mode:0750|owner:nftban|group:nftban)$' | grep -qx 3; then
+spec=$(awk '/^    - path: \/var\/lib\/nftban\/pro\/license$/{f=1;next} f&&/^    - path:/{exit} f' "$REPO/build/fhs-spec.yaml")
+if [[ "$(tr -d ' "' <<<"$spec" | grep -c -E '^(mode:0750|owner:nftban|group:nftban)$')" == 3 ]]; then
     ok "L6 spec declares /var/lib/nftban/pro/license nftban:nftban 0750"
 else
     no "L6 spec entry missing or different"

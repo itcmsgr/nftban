@@ -94,7 +94,7 @@ disable() { # disable <config text>
         nftban_pro_cmd_disable' >/dev/null 2>&1
 }
 disable "$PRO_CFG"
-aside=$(find "$W/d" -name 'vmagent.yml.pro-disabled.*' | head -1)
+aside=$(find "$W/d" -name 'vmagent.yml.pro-disabled.*' -print -quit)
 if [[ ! -e "$W/d/vmagent.yml" && -n "$aside" ]] && grep -q 'pro.nftban.com' "$aside" \
    && grep -qx 'stop vmagent' "$W/systemctl.log" && grep -qx 'disable vmagent' "$W/systemctl.log"; then
     ok "D PRO config: vmagent stopped and disabled, config moved aside with its content"

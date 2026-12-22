@@ -80,7 +80,7 @@ calls() { tr '\n' '|' < "$W/systemctl.log"; }
 
 echo "=== A. PRO config, no consent ==="
 reset "$PRO_CFG"; out=$(pause)
-m=$(find "$W/vm" -name 'vmagent.yml.pro-paused-upgrade.*' | head -1)
+m=$(find "$W/vm" -name 'vmagent.yml.pro-paused-upgrade.*' -print -quit)
 if [[ ! -e "$CFG" && -n "$m" ]] && grep -q 'pro.nftban.com' "$m" && [[ "$(calls)" == "stop vmagent|disable vmagent|" ]]; then
     ok "A config moved aside (content kept), vmagent stopped and disabled"
 else

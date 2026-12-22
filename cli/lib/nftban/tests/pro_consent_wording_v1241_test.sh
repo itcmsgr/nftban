@@ -69,7 +69,7 @@ WANT_ST=missing; WANT_LINE="  Status: $MISSING"
 [[ $ROOT == true ]] || { WANT_ST=unsafe; WANT_LINE="  Status: PRO paused: consent record is not trusted"; }
 j=$(status --json)
 [[ "$(jq -r '.pro_enabled' <<<"$j")" == false && "$(jq -r '.consent' <<<"$j")" == "$WANT_ST" ]] \
-    && ok "S no trusted consent: pro_enabled false, consent \"$WANT_ST\"" || no "S json: $(jq -c '{pro_enabled,consent}' <<<"$j" 2>/dev/null || echo "$j" | head -2)"
+    && ok "S no trusted consent: pro_enabled false, consent \"$WANT_ST\"" || no "S json: $(jq -c '{pro_enabled,consent}' <<<"$j" 2>/dev/null || echo "${j:0:200}")"
 grep -qF "$WANT_LINE" <<<"$(status | grep 'Status:')" && ok "S no trusted consent: the paused line" || no "S text: $(status | grep 'Status:')"
 if [[ $ROOT == true ]]; then
     printf 'consent=on\n' > "$W/etc/pro.consent"; chmod 0644 "$W/etc/pro.consent"
@@ -87,17 +87,17 @@ echo "=== H. nftban health (PRO block) ==="
 out=$(health)
 grep -q ERREXIT-LEAKED <<<"$out" && no "H the check changed the caller's shell options (errexit on)" || ok "H the caller's shell options are kept"
 [[ "$(head -1 <<<"$out")" == rc=1 ]] && grep -qF "${WANT_LINE#  Status: }" <<<"$(sed -n 2p <<<"$out")" && ! grep -q 'FIX' <<<"$out" \
-    && ok "H no trusted consent: WARNING, the paused line, no FIX line" || no "H missing: $(tr '\n' '|' <<<"$out" | head -c 400)"
+    && ok "H no trusted consent: WARNING, the paused line, no FIX line" || no "H missing: $(tr '\n' '|' <<<"${out:0:400}")"
 printf '{"enabled": false, "reason": "user_disabled"}\n' > "$W/pro/status.json"
 out=$(health)
 [[ "$(head -1 <<<"$out")" == rc=4 && "$(sed -n 2p <<<"$out")" == "$OPTOUT" ]] && ! grep -q 'FIX' <<<"$out" \
-    && ok "H opted out: NOT_INSTALLED, the opt-out line, no FIX line" || no "H off: $(tr '\n' '|' <<<"$out" | head -c 400)"
+    && ok "H opted out: NOT_INSTALLED, the opt-out line, no FIX line" || no "H off: $(tr '\n' '|' <<<"${out:0:400}")"
 rm -f "$W/pro/status.json"
 if [[ $ROOT == true ]]; then
     printf 'consent=on\n' > "$W/etc/pro.consent"; chmod 0644 "$W/etc/pro.consent"
     out=$(health)
     grep -q '✓ PRO consent: recorded' <<<"$out" && grep -q 'nftban-pro-license.timer' <<<"$out" \
-        && ok "H consent=on: the existing checks run" || no "H on: $(tr '\n' '|' <<<"$out" | head -c 400)"
+        && ok "H consent=on: the existing checks run" || no "H on: $(tr '\n' '|' <<<"${out:0:400}")"
     rm -f "$W/etc/pro.consent"
 
     echo "=== U. an account that cannot enter the consent directory ==="
