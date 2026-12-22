@@ -39,6 +39,7 @@ package botguard
 import (
 	"bytes"
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
 	"time"
@@ -182,4 +183,54 @@ func trimBotscanEvidence(path string) {
 	}
 	// Durable atomic replace via the project's fsync-before-rename safety writer (v1.176 idiom).
 	_ = safety.SafeWriteFile(path, tail, 0o640)
+}
+
+// botscanMovedFiles are the pre-v1.241 locations, below the data directory, of the three files
+// that nftband now writes in state/.
+var botscanMovedFiles = []string{
+	"botguard/" + botscanConsumerStatusName,
+	"botguard/" + botscanBanEvidenceName,
+	"botscan/exempt.list",
+}
+
+// removeMovedBotscanFiles deletes those old copies, each only when its replacement exists in
+// state/ (the evidence log is created by the first BotScan ban, so the old one stays until then).
+// Nothing reads them, and v1.240.0 creates them again after a rollback. The data directory is
+// root-owned; its botguard/ and botscan/ belong to the service account, so entries are unlinked
+// through an os.Root: only a regular file, a link is left in place, nothing recursive. A failure
+// is logged and not retried until the next start.
+func (m *Module) removeMovedBotscanFiles() {
+	if m.movedFilesDone {
+		return
+	}
+	stateDir := m.botscanTruthDir()
+	root, err := os.OpenRoot(filepath.Dir(stateDir))
+	if err != nil {
+		return
+	}
+	defer func() { _ = root.Close() }()
+	pending := false
+	for _, old := range botscanMovedFiles {
+		if d, err := root.Lstat(filepath.Dir(old)); err != nil || !d.IsDir() {
+			continue
+		}
+		fi, err := root.Lstat(old)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil || !fi.Mode().IsRegular() {
+			log.Printf("[botguard] old file %s left in place: not a regular file (%v)", old, err)
+			continue
+		}
+		if n, err := root.Lstat(filepath.Join(filepath.Base(stateDir), filepath.Base(old))); err != nil || !n.Mode().IsRegular() {
+			pending = true
+			continue
+		}
+		if err := root.Remove(old); err != nil {
+			log.Printf("[botguard] old file %s left in place: %v", old, err)
+			continue
+		}
+		log.Printf("[botguard] removed %s: as of v1.241 it is written in %s", old, stateDir)
+	}
+	m.movedFilesDone = !pending
 }

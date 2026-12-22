@@ -128,6 +128,9 @@ type Module struct {
 	sharedEdgesOnce     sync.Once
 	sharedEdgesWarnOnce sync.Once
 
+	// v1.241 — the pre-v1.241 BotScan truth files are gone or not removable (consumer loop only).
+	movedFilesDone bool
+
 	// BotScan HTTP campaign consumer (campaign.go): kernel/never-ban side injected by the
 	// daemon, and the bounded per-target expiry history used for recurrence decisions.
 	campaignKernel  CampaignKernel
@@ -837,6 +840,7 @@ func (m *Module) processBatchSignals() {
 	// v1.219.0 PR-B — publish the consumer/hand-off truth on EVERY cycle (incl. the error
 	// return paths below) so the shell health check can render a broken hand-off as
 	// WARN/DEGRADED rather than healthy/protected.
+	defer m.removeMovedBotscanFiles() // runs after the status write below
 	defer m.writeBotscanConsumerStatus()
 	consumingFile := signalFile + batchSignalConsumingSuffix
 

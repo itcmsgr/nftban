@@ -8,7 +8,7 @@
 // meta:version="1.0.0"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-12-22"
-// meta:description="v1.241 FS-NOFOLLOW-001. Before, nftband (root) wrote these files by name in directories the service account owns. T1: evidence and consumer status go to state/ beside botguard/, not into botguard/. T2: a link at the evidence file is refused. T3: a link at the hand-off lock is refused and its target not created. T4: a link at botguard.log or decisions.log is refused. Hermetic: temp dirs only."
+// meta:description="v1.241 FS-NOFOLLOW-001. Before, nftband (root) wrote these files by name in directories the service account owns. T1: evidence and consumer status go to state/ beside botguard/, not into botguard/. T2: a link at the evidence file is refused. T3: a link at the hand-off lock is refused and its target not created. T4: a link at botguard.log or decisions.log is refused. T5: the old copies in botguard/ and botscan/ are removed once the new file exists; a link, a directory link and an old file without a replacement stay. Hermetic: temp dirs only."
 // meta:input="None"
 // meta:output="Test exit code"
 // meta:depends="testing,os,path/filepath"
@@ -111,5 +111,53 @@ func TestBotguardLogsRefuseLink(t *testing.T) {
 			_ = l.Close()
 			t.Errorf("T4 %s: a link was accepted", n)
 		}
+	}
+}
+
+func TestMovedBotscanFilesRemoved(t *testing.T) {
+	put := func(t *testing.T, p string) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte("x\n"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exists := func(p string) bool { _, err := os.Lstat(p); return err == nil }
+
+	m, data, _ := truthModule(t)
+	if err := os.Mkdir(filepath.Join(data, "botscan"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range botscanMovedFiles {
+		put(t, filepath.Join(data, f))
+	}
+	other := filepath.Join(data, "botscan", "runstate.json")
+	put(t, other)
+	put(t, filepath.Join(data, "state", "exempt.list"))
+	m.processBatchSignals() // the real consumer cycle: writes the new status file first
+	if exists(filepath.Join(data, "botguard", botscanConsumerStatusName)) || exists(filepath.Join(data, "botscan", "exempt.list")) {
+		t.Error("T5: an old copy with a replacement was kept")
+	}
+	evidence := filepath.Join(data, "botguard", botscanBanEvidenceName)
+	if !exists(evidence) {
+		t.Error("T5: the old evidence was removed before any new evidence existed")
+	}
+	m.appendBotscanEvidence(&BatchSignal{IP: "203.0.113.9", Action: "ban"}, "blacklist_manual_ipv4", 60)
+	m.processBatchSignals()
+	if exists(evidence) {
+		t.Error("T5: the old evidence was kept after the first new record")
+	}
+	if !exists(other) || !exists(filepath.Join(data, "state", "exempt.list")) || !exists(filepath.Join(data, "state", botscanBanEvidenceName)) {
+		t.Error("T5: a file outside the three old names was removed")
+	}
+
+	// a link at an old name, and an old directory that is a link to state/, are left alone
+	m, data, victim := truthModule(t)
+	put(t, filepath.Join(data, "state", "exempt.list"))
+	link(t, victim, filepath.Join(data, "botguard", botscanConsumerStatusName))
+	link(t, "state", filepath.Join(data, "botscan"))
+	m.processBatchSignals()
+	untouched(t, victim, "T5")
+	if !exists(filepath.Join(data, "botguard", botscanConsumerStatusName)) || !exists(filepath.Join(data, "state", "exempt.list")) {
+		t.Error("T5: removed through a link")
 	}
 }

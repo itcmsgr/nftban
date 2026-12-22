@@ -2831,6 +2831,11 @@ nftban_botscan_process_logs() {
         return 0
     }
 
+    # v1.241: a missing list means "not available", never "nobody is exempt": say so. It is absent
+    # between an upgrade and nftband's first refresh. nftband checks every ban itself.
+    local _exempt_list="${BOTSCAN_EXEMPT_FILE:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/exempt.list}"
+    [[ -r "$_exempt_list" ]] || echo "[botscan] WARN: never-ban list $_exempt_list is not available: this run may signal exempt addresses; nftband refuses to ban them" >&2
+
     # v1.177: discover ALL panel-aware access logs (multi-log), not just the first.
     # An explicit single arg still pins one file (back-compat / tests).
     local -a logs=()
