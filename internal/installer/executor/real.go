@@ -100,14 +100,23 @@ func (r *RealExecutor) ReadFile(path string) ([]byte, error) {
 // N and T are listed by exact path below, so nothing new joins the unchanged code
 // silently: any other target takes the R path and is refused if it is not root-owned.
 
-// WriteFileAtomic writes path through safety.WriteFileDurable, except the two exact
-// N/T targets of inventory v4, which keep the unchanged temp+rename (writeFileByName).
+// polkitRulesDir is class T: on EL9 the polkit package owns it as polkitd:root 0700, so the
+// R path would refuse the two rule files a source install places there. Trust boundary: the
+// polkitd account, which already controls every rule in this directory.
+const polkitRulesDir = "/etc/polkit-1/rules.d"
+
+// WriteFileAtomic writes path through safety.WriteFileDurable, except the exact
+// N/T targets below, which keep the unchanged temp+rename (writeFileByName).
 func (r *RealExecutor) WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	switch filepath.Clean(path) {
 	case "/run/nftban/install_failed": // N: fhs.InstallFailedMarker (/run/nftban nftban:nftban), D13
 		return writeFileByName("/run/nftban/install_failed", data, perm)
 	case "/usr/local/directadmin/data/admin/services.status": // T: DirectAdmin-owned directory
 		return writeFileByName("/usr/local/directadmin/data/admin/services.status", data, perm)
+	case polkitRulesDir + "/10-nftban-systemd.rules": // T
+		return writeFileByName(polkitRulesDir+"/10-nftban-systemd.rules", data, perm)
+	case polkitRulesDir + "/20-nftban-auditor.rules": // T
+		return writeFileByName(polkitRulesDir+"/20-nftban-auditor.rules", data, perm)
 	}
 	return safety.WriteFileDurable(path, data, perm)
 }
@@ -189,13 +198,16 @@ var PendingD13Dirs = []string{
 
 // MkdirAll creates path through safety.SafeMkdirAll (by descriptor, never through a
 // symlink; the result must be root-owned and not group/world-writable), except the
-// exact class-N directories, which keep os.MkdirAll (D13).
+// exact class-N directories and polkitRulesDir, which keep os.MkdirAll (D13).
 func (r *RealExecutor) MkdirAll(path string, perm os.FileMode) error {
 	clean := filepath.Clean(path)
 	for _, d := range PendingD13Dirs {
 		if clean == d {
 			return os.MkdirAll(clean, perm)
 		}
+	}
+	if clean == polkitRulesDir {
+		return os.MkdirAll(polkitRulesDir, perm)
 	}
 	return safety.SafeMkdirAll(path, perm)
 }
