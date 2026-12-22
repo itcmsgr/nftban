@@ -1234,7 +1234,7 @@ nftban_stats_cmd_export() {
         source "${NFTBAN_LIB_DIR}/core/nftban_file_ops.sh" || return 1
     fi
 
-    tmp=$(mktemp) || return 1
+    tmp=$(nftban_mktemp nftban-export) || return 1
     "nftban_stats_export_${format}" "$tmp" "$since" "$until" >/dev/null || true
     if [[ ! -s "$tmp" ]]; then
         echo "ERROR: no statistics to export (no ban log yet, or it cannot be read). Nothing was written." >&2

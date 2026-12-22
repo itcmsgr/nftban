@@ -100,14 +100,12 @@ func (r *RealExecutor) ReadFile(path string) ([]byte, error) {
 // N and T are listed by exact path below, so nothing new joins the unchanged code
 // silently: any other target takes the R path and is refused if it is not root-owned.
 
-// WriteFileAtomic writes path through safety.WriteFileDurable, except the three exact
+// WriteFileAtomic writes path through safety.WriteFileDurable, except the two exact
 // N/T targets of inventory v4, which keep the unchanged temp+rename (writeFileByName).
 func (r *RealExecutor) WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	switch filepath.Clean(path) {
 	case "/run/nftban/install_failed": // N: fhs.InstallFailedMarker (/run/nftban nftban:nftban), D13
 		return writeFileByName("/run/nftban/install_failed", data, perm)
-	case "/tmp/.nftban-emergency-ssh.nft": // T: switchop/sshguard.go fixed name in /tmp
-		return writeFileByName("/tmp/.nftban-emergency-ssh.nft", data, perm)
 	case "/usr/local/directadmin/data/admin/services.status": // T: DirectAdmin-owned directory
 		return writeFileByName("/usr/local/directadmin/data/admin/services.status", data, perm)
 	}
