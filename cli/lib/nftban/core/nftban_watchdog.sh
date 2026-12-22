@@ -336,6 +336,9 @@ nftban_watchdog_report() {
         echo "FILE DESCRIPTORS: ${status_indicator}"
         echo "  Allocated: ${WATCHDOG_RESULTS[fd_allocated]} / ${WATCHDOG_RESULTS[fd_max]} (${WATCHDOG_RESULTS[fd_used_percent]}%)"
         echo ""
+    elif [[ "${WATCHDOG_RESULTS[fd_status]:-}" == "NOT_CHECKED" ]]; then
+        echo "FILE DESCRIPTORS: not checked (no access)"
+        echo ""
     fi
 
     # Module Resources (per-module CPU/Memory)
