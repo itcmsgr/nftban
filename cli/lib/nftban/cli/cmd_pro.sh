@@ -577,13 +577,19 @@ nftban_pro_cmd_disable() {
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo ""
 
-    # Stop vmagent if configured for Pro
-    if [[ -f /etc/victoriametrics/vmagent.yml ]]; then
-        if grep -q "pro.nftban.com" /etc/victoriametrics/vmagent.yml 2>/dev/null; then
-            echo "  Stopping vmagent (Pro remote_write)..."
-            systemctl stop vmagent 2>/dev/null || true
-            systemctl disable vmagent 2>/dev/null || true
-            echo "    Done"
+    # Stop vmagent if configured for Pro. v1.241 D23: and move its PRO config aside, so no
+    # restart (Restart=always, boot, a manual start) resumes sending to the portal.
+    local vm_cfg=/etc/victoriametrics/vmagent.yml
+    if nftban_pro_vmagent_config_is_pro "$vm_cfg"; then
+        echo "  Stopping vmagent (Pro remote_write)..."
+        systemctl stop vmagent 2>/dev/null || true
+        systemctl disable vmagent 2>/dev/null || true
+        local vm_aside
+        vm_aside="${vm_cfg}.pro-disabled.$(date +%Y%m%d_%H%M%S)"
+        if mv -f -- "$vm_cfg" "$vm_aside"; then
+            echo "    Done; the PRO vmagent config was moved aside: $vm_aside"
+        else
+            echo "  ERROR: could not move $vm_cfg aside; vmagent is stopped and disabled" >&2
         fi
     fi
 

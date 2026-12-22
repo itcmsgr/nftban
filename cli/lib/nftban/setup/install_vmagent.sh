@@ -459,8 +459,30 @@ EOF
 # SERVICE MANAGEMENT
 # =============================================================================
 
+# v1.241 D23: a vmagent config that sends to NFTBan PRO is started only with a recorded,
+# trusted operator consent (lib/nftban_pro.sh nftban_pro_consent_given; it explains why not).
+_vmagent_pro_start_allowed() {
+    (
+        set +Eeuo pipefail
+        # shellcheck source=../lib/nftban_pro.sh
+        if ! source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_pro.sh" >/dev/null 2>&1 \
+           || ! declare -F nftban_pro_consent_given >/dev/null; then
+            # No consent check available: refuse only a config that sends to PRO.
+            grep -qE '^# vmagent Configuration - NFTBan Pro|pro\.nftban\.com' "$1" 2>/dev/null && exit 1
+            exit 0
+        fi
+        nftban_pro_vmagent_config_is_pro "$1" || exit 0
+        nftban_pro_consent_given
+    )
+}
+
 start_vmagent() {
     # Start and enable vmagent service
+
+    if ! _vmagent_pro_start_allowed "$VMAGENT_CONFIG_DIR/vmagent.yml"; then
+        log_error "vmagent not started: its config sends to NFTBan PRO and PRO consent is not recorded"
+        return 1
+    fi
 
     systemctl enable vmagent 2>/dev/null || true
     systemctl restart vmagent

@@ -246,6 +246,15 @@ nftban_pro_collect_inventory() {
 EOF
 }
 
+# v1.241 D23: is this vmagent config the PRO one (it sends to the PRO portal)?
+# The generated header (setup/install_vmagent.sh create_vmagent_config_pro) or the PRO URL.
+nftban_pro_vmagent_config_is_pro() {
+    local f="$1"
+    [[ -f "$f" ]] || return 1
+    grep -qE '^# vmagent Configuration - NFTBan Pro|pro\.nftban\.com' "$f" 2>/dev/null && return 0
+    [[ -n "${NFTBAN_PRO_REMOTE_WRITE_URL:-}" ]] && grep -qF -- "$NFTBAN_PRO_REMOTE_WRITE_URL" "$f" 2>/dev/null
+}
+
 # v1.241 D23: /var/lib/nftban/pro is root's (class B): inventory.json, inventory.sha256 and
 # last_submit.json are written only by root, through the existing atomic writer
 # (core/nftban_file_ops.sh: temp in the same directory, rename). The directory must be
@@ -1544,6 +1553,7 @@ export -f nftban_pro_ensure_server_id
 export -f nftban_pro_get_server_id
 export -f nftban_pro_collect_inventory
 export -f _nftban_pro_root_write
+export -f nftban_pro_vmagent_config_is_pro
 export -f nftban_pro_save_inventory
 export -f nftban_pro_inventory_changed
 export -f nftban_pro_operator_disabled
