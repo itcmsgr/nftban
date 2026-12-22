@@ -119,7 +119,9 @@ update_throttle() {
 
 collect_diagnostics() {
     local diag_file
-    diag_file="${ALERT_STATE_DIR}/${FAILED_SERVICE}_$(date +%Y%m%d_%H%M%S).txt"
+    # v1.241 FS-NOFOLLOW-001: same sanitisation as the throttle and counter names, so a
+    # service argument with "/" or ".." cannot move the report out of the alerts directory.
+    diag_file="${ALERT_STATE_DIR}/${FAILED_SERVICE//[^a-zA-Z0-9]/_}_$(date +%Y%m%d_%H%M%S).txt"
     mkdir -p "$(dirname "$diag_file")" 2>/dev/null || true
 
     {

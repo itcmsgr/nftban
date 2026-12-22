@@ -802,6 +802,22 @@
         "created_by": "tmpfiles"
       },
       {
+        "path": "/var/lib/nftban/generated",
+        "mode": "0755",
+        "owner": "root",
+        "group": "root",
+        "description": "Generated-policy working tree (root-written, root-read)",
+        "created_by": "tmpfiles"
+      },
+      {
+        "path": "/var/lib/nftban/generated/logrotate",
+        "mode": "0755",
+        "owner": "root",
+        "group": "root",
+        "description": "Log-retention generator state record and lock (root-written, root-read)",
+        "created_by": "tmpfiles"
+      },
+      {
         "path": "/var/lib/nftban/watchdog",
         "mode": "0750",
         "owner": "nftban",

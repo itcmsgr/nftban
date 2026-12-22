@@ -632,7 +632,7 @@ _fx_members() {
     local live="$1" f sfx sz mt isz
     local -a num=() dat=()
     if [[ -e "$live" ]]; then
-        read -r sz mt < <(stat -c '%s %Y' -- "$live" 2>/dev/null || echo "0 0")
+        IFS=$' \t\n' read -r sz mt < <(stat -c '%s %Y' -- "$live" 2>/dev/null || echo "0 0")
         printf 'live\t0\t%s\t%s\t%s\t%s\n' "$live" "$sz" "$mt" "$sz"
     fi
     for f in "$live".* "$live"-*; do
@@ -645,7 +645,7 @@ _fx_members() {
         (( ${#num[@]} )) && printf '%s\n' "${num[@]}" | sort -t $'\t' -k1,1n | sed 's/^/num\t/'
         (( ${#dat[@]} )) && printf '%s\n' "${dat[@]}" | sort -t $'\t' -k1,1nr | sed 's/^/dated\t/'
     } | head -n "$FX_MAX_MEMBERS" | while IFS=$'\t' read -r k n f; do
-        read -r sz mt < <(stat -c '%s %Y' -- "$f" 2>/dev/null || echo "0 0")
+        IFS=$' \t\n' read -r sz mt < <(stat -c '%s %Y' -- "$f" 2>/dev/null || echo "0 0")
         isz="$sz"
         if [[ "$f" == *.gz ]]; then
             isz=$(gzip -l -- "$f" 2>/dev/null | awk 'NR == 2 { print $2 }') || isz=""
@@ -910,12 +910,12 @@ _fx_run_readers() {
     local -a rs=(journal banlog botscan portscan ddos loginmon)
     local r line
     # pass 1 allocation over all seven readers (continuity included)
-    while read -r r line; do R_ALLOC[$r]=$line; done < <(_fx_waterfill "$FX_B" continuity "${rs[@]}")
+    while IFS=$' \t\n' read -r r line; do R_ALLOC[$r]=$line; done < <(_fx_waterfill "$FX_B" continuity "${rs[@]}")
     # reading order: continuity first, then ascending allocation, ties S6 S4 S7 S9 S10 S8
     FX_ORDER=(continuity)
     local ord
     ord=$(for r in "${rs[@]}"; do
-        local t=0; for x in $FX_TIE_ORDER; do [[ "$x" == "$r" ]] && break; t=$((t + 1)); done
+        local t=0; local -a _tie=(); IFS=' ' read -ra _tie <<<"$FX_TIE_ORDER"; for x in "${_tie[@]}"; do [[ "$x" == "$r" ]] && break; t=$((t + 1)); done
         printf '%020d %02d %s\n' "${R_ALLOC[$r]}" "$t" "$r"; done | sort | awk '{ print $3 }')
     mapfile -t -O 1 FX_ORDER <<< "$ord"
     local nleft=${#FX_ORDER[@]} now slice_end
@@ -944,7 +944,7 @@ _fx_run_readers() {
         local -A saved=()
         for r in "${p2[@]}"; do saved[$r]="${R_DEMAND[$r]}"; R_DEMAND[$r]=$(( R_DEMAND[$r] > R_READ[$r] ? R_DEMAND[$r] - R_READ[$r] : 1 )); done
         local -A a2=()
-        while read -r r line; do a2[$r]=$line; done < <(_fx_waterfill "$U" "${p2[@]}")
+        while IFS=$' \t\n' read -r r line; do a2[$r]=$line; done < <(_fx_waterfill "$U" "${p2[@]}")
         nleft=${#p2[@]}
         for r in "${p2[@]}"; do
             R_DEMAND[$r]="${saved[$r]}"
@@ -1453,7 +1453,8 @@ nftban_forensic_render_text() {
     _fx_any_exemption_match && printf '  Exemption suppresses enforcement, not investigation.\n'
     printf '\n%-32s%-22s%s\n' "Sources" "presence" "coverage"
     local id cell
-    for id in $FX_ROW_IDS; do
+    local -a _row_ids=(); IFS=' ' read -ra _row_ids <<<"$FX_ROW_IDS"   # IFS-independent split (CLI IFS has no space)
+    for id in "${_row_ids[@]}"; do
         cell="$(_fx_cov_cell "$id")"
         [[ "${FX_PRES[$id]}" == SUPPRESSION_POSSIBLE ]] && cell+="  (${FX_SUPP_POINT[$id]})"
         if [[ "${FX_PRES[$id]}" == ABSENT && -n "${FX_SUPP_POINT[$id]:-}" && "$FX_HISTEX" == INDETERMINATE ]]; then
@@ -1465,7 +1466,8 @@ nftban_forensic_render_text() {
     done
     # details: records in the window and point-in-time details
     local any=0 line ts rest
-    for id in $FX_HIST_IDS; do
+    local -a _hist_ids=(); IFS=' ' read -ra _hist_ids <<<"$FX_HIST_IDS"   # IFS-independent split (CLI IFS has no space)
+    for id in "${_hist_ids[@]}"; do
         [[ "${FX_PRES[$id]}" == PRESENT ]] || continue
         (( any )) || printf '\nRecords in window (first %s kept per source; the count is exact)\n' "$FX_KEEP"
         any=1
@@ -1478,7 +1480,8 @@ nftban_forensic_render_text() {
         done <<< "$(printf '%s\n' "${FX_EVENTS[$id]:-}" | sort -n -k1,1)"
     done
     local ow=""
-    for id in $FX_HIST_IDS; do
+    local -a _hist_ids=(); IFS=' ' read -ra _hist_ids <<<"$FX_HIST_IDS"   # IFS-independent split (CLI IFS has no space)
+    for id in "${_hist_ids[@]}"; do
         [[ -n "${FX_NB[$id]:-}${FX_OA[$id]:-}" ]] || continue
         ow+="  ${FX_LABEL[$id]}:${FX_NB[$id]:+ newest before the window $(_fx_iso "${FX_NB[$id]}")}${FX_OA[$id]:+ oldest after the window $(_fx_iso "${FX_OA[$id]}")}"$'\n'
     done
@@ -1636,7 +1639,8 @@ nftban_forensic_render_json() {
     printf ']}'
     # sources
     printf ',"sources":['; f=1
-    for id in $FX_ROW_IDS; do
+    local -a _row_ids=(); IFS=' ' read -ra _row_ids <<<"$FX_ROW_IDS"   # IFS-independent split (CLI IFS has no space)
+    for id in "${_row_ids[@]}"; do
         (( f )) || printf ','; f=0
         case "$id" in
             banlog|journal|botscan|portscan|ddos|loginmon) _fx_json_hist_source "$id" ;;

@@ -126,9 +126,16 @@ var FileOwner = func() (uid, gid int, ok bool) {
 
 // WriteFeedDirFile replaces dir/name with data as owner 0640, correct at creation. Everything
 // happens inside dir through os.Root (no path leaves it, no link is followed out of it). The temp
-// file is created exclusively with mode 0600 (a stale temp entry is unlinked first: the link
-// itself, never a target), owned through its descriptor, only then widened to 0640, synced, and
-// renamed over the target (rename replaces a link at the target, never its target).
+// file is created exclusively (a stale temp entry is unlinked first: the link itself, never a
+// target) with mode 0640 while still empty, owned through its descriptor, chmod-ed only when its
+// mode differs (a restrictive umask), synced, and renamed over the target (rename replaces a link
+// at the target, never its target).
+//
+// v1.241 (BUG OPEN-FSETID): in the setgid root:nftban feeds directory a root-created file has group
+// nftban, which root is not a member of, so every chmod made the kernel check CAP_FSETID and
+// nftband_t logged two fsetid denials per file (behaviour unchanged: only S_ISGID would have been
+// stripped). The file is therefore created at its final mode and chmod is skipped when fstat
+// already shows it, as the owner check does for chown.
 func WriteFeedDirFile(dir, name string, data []byte, owner func() (int, int, bool)) error {
 	if name == "" || strings.ContainsAny(name, `/\`) {
 		return fmt.Errorf("invalid file name %q", name)
@@ -142,7 +149,7 @@ func WriteFeedDirFile(dir, name string, data []byte, owner func() (int, int, boo
 	if err := root.Remove(tmpName); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("failed to clear stale temp file: %w", err)
 	}
-	out, err := root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	out, err := root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, feedFileMode)
 	if err != nil {
 		return fmt.Errorf("failed to create output file: %w", err)
 	}
@@ -163,8 +170,10 @@ func WriteFeedDirFile(dir, name string, data []byte, owner func() (int, int, boo
 			}
 		}
 	}
-	if err := out.Chmod(0o640); err != nil {
-		return fail(fmt.Errorf("chmod feed file: %w", err))
+	if !hasMode(out, feedFileMode) {
+		if err := chmodFile(out, feedFileMode); err != nil {
+			return fail(fmt.Errorf("chmod feed file: %w", err))
+		}
 	}
 	if _, err := out.Write(data); err != nil {
 		return fail(fmt.Errorf("write failed: %w", err))
@@ -181,6 +190,22 @@ func WriteFeedDirFile(dir, name string, data []byte, owner func() (int, int, boo
 		return fmt.Errorf("failed to save feed file: %w", err)
 	}
 	return nil
+}
+
+// feedFileMode is the final mode of every file WriteFeedDirFile writes.
+const feedFileMode os.FileMode = 0o640
+
+// chmodFile changes the mode through the descriptor; a variable so a test can count the calls.
+var chmodFile = func(f *os.File, mode os.FileMode) error { return f.Chmod(mode) }
+
+// hasMode reports whether f already has exactly the permission bits mode (and no setuid, setgid
+// or sticky bit).
+func hasMode(f *os.File, mode os.FileMode) bool {
+	fi, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return fi.Mode()&(os.ModePerm|os.ModeSetuid|os.ModeSetgid|os.ModeSticky) == mode
 }
 
 // hasOwner reports whether f is already owned by uid:gid.
