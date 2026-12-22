@@ -50,7 +50,12 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/etc/nftban /var/lib/nftban /var/log/nftban
+# v1.241 (FS-RUN-ROOT, unit hardening): ProtectSystem=strict leaves /run writable (measured v1.237,
+# see nftban-firewall-validate.service). ReadOnlyPaths=/run makes it read-only (incl. /run/systemd/system);
+# the feed lock (/run/nftban-writers/feeds-update.lock), the nft writer locks and /run/nftban are
+# re-opened explicitly.
+ReadOnlyPaths=/run
+ReadWritePaths=/etc/nftban /var/lib/nftban /var/log/nftban /run/nftban /run/nftban-writers
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
