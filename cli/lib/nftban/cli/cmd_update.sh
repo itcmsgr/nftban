@@ -3268,13 +3268,9 @@ nftban_cmd_update() {
             ;;
         force|--force|reinstall)
             _NFTBAN_UPDATE_FORCE=1
-            # Clean stale lock file if exists and no process holds it
-            if [[ -f "$UPDATE_LOCK_FILE" ]]; then
-                if ! fuser "$UPDATE_LOCK_FILE" &>/dev/null 2>&1; then
-                    rm -f "$UPDATE_LOCK_FILE" 2>/dev/null || true
-                    _update_log INFO "Force mode: cleaned stale lock"
-                fi
-            fi
+            # v1.241: the lock file is never removed here. A leftover file does not block (the kernel
+            # drops the flock with its holder); the former fuser check removed a LIVE lock where
+            # fuser cannot run, and two updaters then ran together.
             _cmd_update_main "auto" ""
             ;;
         repair|--repair|fix)

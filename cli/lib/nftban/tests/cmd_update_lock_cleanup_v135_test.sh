@@ -151,6 +151,21 @@ result=$(
 )
 assert_eq "$result" "SECOND_BLOCKED" "behav_5_held_lock_blocks_second_acquire"
 
+# CASE 6 (v1.241): `nftban update --force` never removes a lock a live updater holds, also where
+# fuser cannot run (the former check read "no fuser" as "no holder" and two updaters ran together).
+result=$(
+    # shellcheck source=/dev/null
+    source "$CMD_UPDATE"
+    fuser() { return 127; }
+    _cmd_update_main() { :; }
+    exec 9>"$UPDATE_LOCK_FILE"; flock -n 9 || { echo "ACQUIRE_FAILED"; exit 0; }
+    before=$(stat -c %i "$UPDATE_LOCK_FILE")
+    nftban_cmd_update --force >/dev/null 2>&1
+    after=$(stat -c %i "$UPDATE_LOCK_FILE" 2>/dev/null || echo gone)
+    if [[ "$before" == "$after" ]]; then echo "KEPT"; else echo "REMOVED"; fi
+)
+assert_eq "$result" "KEPT" "behav_6_force_keeps_a_held_lock_without_fuser"
+
 # ---------------------------------------------------------------------------
 # STATIC — wiring guards on the production source (cheap, durable regressions).
 # ---------------------------------------------------------------------------
