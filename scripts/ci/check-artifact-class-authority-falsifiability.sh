@@ -50,7 +50,7 @@ if [[ $rc -eq 0 ]] && grep -qxF "$PASS_LINE" "$W/base.out" && grep -q 'every sou
     ok "baseline: real tree PASS, R-7 ran ($(grep -m1 -o 'scanned [0-9]* shell files, [0-9]* source statements' "$W/base.out"))"
 else
     bad "baseline: real tree did not PASS (rc=$rc); nothing below is attributable"
-    sed -n '/R-7/,$p' "$W/base.out" | head -20
+    sed -n '/R-7/,$p' "$W/base.out" | sed -n '1,20p'
     echo "=== falsifiability: PASS=$PASS FAIL=$FAIL ==="; exit 1
 fi
 

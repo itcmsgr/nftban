@@ -268,7 +268,7 @@ fi
 fresh
 printf 'line1\nline2\n' | qrun 'nftban_queue_spool_mail html "a\"b@example.invalid
 x" "s\\ub"' >/dev/null 2>&1; rc=$?
-ent=$(find "$SPOOL" -mindepth 1 -maxdepth 1 -type d -name 'mail-*' | head -1)
+ent=$(find "$SPOOL" -mindepth 1 -maxdepth 1 -type d -name 'mail-*' -print -quit)
 # shellcheck disable=SC2016
 chk=$(bash -c 'source "$1/lib/nftban_config_kv.sh"; nftban_config_kv_read "$2/meta.sh" MAIL_TO MAIL_SUBJECT MAIL_BODY_FILE MAIL_CREATED_EPOCH && printf "%s|%s|%s" "$MAIL_TO" "$MAIL_SUBJECT" "$MAIL_BODY_FILE"' _ "$LIBROOT" "$ent" 2>&1)
 [[ $rc -eq 0 && "$chk" == "a_b@example.invalid_x|s_ub|$ent/body.html" && "$(cat "$ent/body.html")" == $'line1\nline2' ]] \
