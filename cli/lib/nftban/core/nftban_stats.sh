@@ -110,6 +110,9 @@ nftban_stats_get_cache() {
     local cache_file="${NFTBAN_STATS_CACHE_DIR}/${cache_key}.cache"
 
     [[ "$STATS_CACHE_ENABLED" != "true" ]] && return 1
+    # v1.241 FS-NOFOLLOW (D13 C): the cache directory belongs to the nftban account, so root
+    # neither reads nor writes it; a root caller always computes the value itself.
+    [[ $EUID -eq 0 ]] && return 1
     [[ ! -f "$cache_file" ]] && return 1
 
     # Check if cache is fresh using file_utils library
@@ -130,8 +133,14 @@ nftban_stats_set_cache() {
     local cache_file="${NFTBAN_STATS_CACHE_DIR}/${cache_key}.cache"
 
     [[ "$STATS_CACHE_ENABLED" != "true" ]] && return 0
-
-    echo "$data" > "${cache_file}.tmp" 2>/dev/null && mv -f "${cache_file}.tmp" "$cache_file" 2>/dev/null || true
+    # v1.241 FS-NOFOLLOW (D13 C): only the nftban account writes its own cache, through the
+    # safe writer (temp in the same directory + rename; refuses a link or a foreign file).
+    [[ $EUID -eq 0 ]] && return 0
+    if ! declare -F nftban_atomic_write >/dev/null 2>&1; then
+        # shellcheck source=/dev/null
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_file_ops.sh" 2>/dev/null || return 0
+    fi
+    printf '%s\n' "$data" | nftban_atomic_write "$cache_file" 2>/dev/null || true
 }
 
 nftban_stats_clear_cache() {
