@@ -58,6 +58,10 @@ LockPersonality=true
 RestrictNamespaces=true
 
 # Filesystem access: read DNS logs, write state/logs
+# v1.241 (FS-RUN-ROOT, unit hardening): ProtectSystem=strict leaves /run writable (measured v1.237,
+# see nftban-firewall-validate.service). The scan scores and alerts; it writes no /run path, so all
+# of /run is read-only here (incl. /run/systemd/system, /run/nftban, /run/nftban-writers).
+ReadOnlyPaths=/run
 ReadWritePaths=/var/lib/nftban /var/log/nftban
 
 # Allow AF_INET/AF_INET6 for sendmail alerting on non-Postfix MTAs
