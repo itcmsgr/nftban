@@ -115,7 +115,7 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 - `nftban update local` and `nftban update git` run the installer again; both always failed before.
 - `nftban geoban update` downloads the address lists of the active countries, as its help says. Up to v1.240.0 it updated only the GeoIP lookup database. For that database use `nftban geoip update`.
 - The configuration files that a source install writes in `/etc/nftban` belong to `root:nftban`, as in the packages, so operators in the `nftban` group and the units of the `nftban` account can read them. A file that already exists is not changed.
-- **The watchdog no longer records a warning because it could not read a value.** On EL9 with SELinux Enforcing the watchdog unit may not read the file-descriptor count, so every cycle was recorded as `degraded` and `nftban watchdog trends` showed `WARN` on a healthy host. As of v1.241 an unreadable count does not change the result, and `nftban watchdog report` prints `FILE DESCRIPTORS: not checked (no access)`. A high count still gives a warning. Older trend entries stay as they are.
+- **The watchdog no longer records a warning because it could not read a value.** On EL9 and EL10 with SELinux Enforcing the watchdog unit may not read the file-descriptor count, so every cycle was recorded as `degraded` and `nftban watchdog trends` showed `WARN` on a healthy host. As of v1.241 an unreadable count does not change the result, and `nftban watchdog report` prints `FILE DESCRIPTORS: not checked (no access)`. A high count still gives a warning. Older trend entries stay as they are.
 
 ### Added
 
