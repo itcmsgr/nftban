@@ -2303,6 +2303,13 @@ file_permissions:
       # the record). Swept to nftban:nftban, the service account owned what root reports from.
       # Root's (directories + exact entries below), never swept.
       - "/var/lib/nftban/generated"
+      # v1.241 D22 (class closure, owner GO option b): trust/ and trust/cache/ are root's. Writers are
+      # root only: nftban-core trust update (cmd/nftban-core/cmd_trust.go downloadTrustFeed) and the
+      # root shell trust module (core/nftban_trust.sh, caches set root:nftban 0640 by
+      # _trust_cache_perms). Readers: root (ruleset, firewall) and, by group read, BotScan (nftban)
+      # and the BotGuard shared-edge list. Swept to nftban:nftban, the service account owned the
+      # trusted-provider lists root turns into whitelist state. Glob entries below.
+      - "/var/lib/nftban/trust"
 
   # v1.238 (SEC-FEED-STAGING-SNAPSHOTS-OWNED-BY-NFTBAN-ACCOUNT, owner 2026-11-20): enforced feed
   # snapshots. Root downloads them (nftban-core feeds update) and four root consumers turn them into
@@ -2315,6 +2322,27 @@ file_permissions:
   # only under a root-owned parent closed to group/other writes. Writer: root:nftban 0640 at creation.
   # The directory entry (directories: /var/lib/nftban/feeds) is unchanged.
   - path: /var/lib/nftban/feeds
+    artifact_class: state
+    pattern: "*.txt"
+    mode: "0640"
+    owner: root
+    group: nftban
+    glob: true
+    type: file
+
+  # v1.241 D22: trusted-provider lists (nftban-core trust update; created root:root 0644, an existing
+  # file keeps its owner and mode, so a copy left nftban:nftban by the former sweep is restored here)
+  # and the shell trust module's per-provider caches (root:nftban 0640, group read for BotScan and
+  # BotGuard). Restored in place by the generated policy, same rules as the feeds entry above.
+  - path: /var/lib/nftban/trust
+    artifact_class: state
+    pattern: "*.txt"
+    mode: "0644"
+    owner: root
+    group: root
+    glob: true
+    type: file
+  - path: /var/lib/nftban/trust/cache
     artifact_class: state
     pattern: "*.txt"
     mode: "0640"
