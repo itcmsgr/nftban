@@ -513,7 +513,7 @@ _nftban_health_ban_persistence_dirs() {
             nftban_fhs_check_directory "$_d" >/dev/null 2>&1
             _st="${NFTBAN_FHS_STATUS[$_d]:-}"
             # MISSING is not a refusal: the writer creates the directory with the spec mode.
-            [[ "$_st" == "OK" || "$_st" == "MISSING" || -z "$_st" ]] && continue
+            case "$_st" in OK|MISSING|"") continue ;; esac
             IFS='|' read -r _ep _eo _eg _ <<< "${NFTBAN_FHS_DIRECTORIES[$_d]}"
             IFS='|' read -r _ap _ao _ag <<< "${NFTBAN_FHS_ACTUAL[$_d]:-}"
             echo "    [FAIL] ${_d}: ${_st#ERROR:} (is ${_ap:-?} ${_ao:-?}:${_ag:-?}, expected ${_ep} ${_eo}:${_eg})"
