@@ -128,6 +128,10 @@ nftban_writers_release() { return 0; }
 nftban_module_effective_enabled() { return 1; }
 cat > "$tmp/lib/bin/nftban-core" <<'S'
 #!/usr/bin/env bash
+if [[ "$1 $2 $3" == "ruleset whitelist-exact --rendered-at" ]]; then
+    cat > "$STUB/exact.in"; [[ -f "$STUB/exact_fails" ]] && { echo "Error: ip: commit refused" >&2; exit 1; }
+    echo "WHITELIST_EXACT"; exit 0
+fi
 nonce=""; while [[ $# -gt 0 ]]; do [[ "$1" == --nonce ]] && nonce="$2"; shift; done
 printf 'table ip nftban {\n    comment "nftban-gen=%s"\n}\n' "$nonce"
 echo "RULESET_CONTENT elements=0" >&2
@@ -161,4 +165,16 @@ reset; echo text > "$tmp/flavour"; echo "nftban-gen=OLD" > "$tmp/gen"; touch "$t
 r="$(load)"; [[ "$r" == 2 ]] || fail "L5 unreadable readback rc=$r"
 grep -q "generation readback: unreadable" "$tmp/load.out" || fail "L5 message: $(cat "$tmp/load.out")"
 pass "L5 unreadable readback after an apply is UNKNOWN (2), never APPLIED"
+
+# v1.241: after an APPLIED load the same content goes to the exact whitelist writer; not after a
+# rejected one. A failed exact write is a warning and never changes the outcome of the load.
+reset; rm -f "$tmp/exact.in"; echo json > "$tmp/flavour"; echo "nftban-gen=OLD" > "$tmp/gen"
+[[ "$(load)" == 0 ]] && grep -q 'nftban-gen=' "$tmp/exact.in" 2>/dev/null || fail "L6 exact write not called with the loaded content: $(cat "$tmp/load.out")"
+! grep -q WARNING "$tmp/load.out" || fail "L6 warning on success: $(cat "$tmp/load.out")"
+reset; rm -f "$tmp/exact.in"; echo json > "$tmp/flavour"; echo "nftban-gen=OLD" > "$tmp/gen"; echo 1 > "$tmp/apply_rc"
+[[ "$(load)" == 1 && ! -e "$tmp/exact.in" ]] || fail "L6 exact write after a rejected load"
+reset; touch "$tmp/exact_fails"; echo json > "$tmp/flavour"; echo "nftban-gen=OLD" > "$tmp/gen"
+[[ "$(load)" == 0 ]] && grep -q 'WARNING: whitelist not written exactly after the load (Error: ip: commit refused)' "$tmp/load.out" || fail "L6 failed exact write: $(cat "$tmp/load.out")"
+rm -f "$tmp/exact_fails"
+pass "L6 exact whitelist write: after an applied load only; its failure is a warning, the load stays APPLIED"
 echo "ALL PASS"
