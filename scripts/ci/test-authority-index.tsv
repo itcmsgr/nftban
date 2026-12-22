@@ -91,6 +91,7 @@ cidr_merge_bounded_test	cli/lib/nftban/tests/cidr_merge_bounded_test.sh	geoban	t
 cidr_merge_failclosed_test	cli/lib/nftban/tests/cidr_merge_failclosed_test.sh	geoban	test	cidr-conversion-truth	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 cidr_merge_rc2_errexit_v1241_test	cli/lib/nftban/tests/cidr_merge_rc2_errexit_v1241_test.sh	feeds	test	feeds	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 cidr_policy_parity_test	cli/lib/nftban/tests/cidr_policy_parity_test.sh	geoban	test	cidr-policy-parity	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
+class_authority_r6_root_dir_sweep_v1241_test	cli/lib/nftban/tests/class_authority_r6_root_dir_sweep_v1241_test.sh	packaging	test	install-update-package	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 cleanup_reachability_v1229_3_test	cli/lib/nftban/tests/cleanup_reachability_v1229_3_test.sh	cross-cutting	test	core	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 cli_ban_timeout_no_mutation_test	cli/lib/nftban/tests/cli_ban_timeout_no_mutation_test.sh	cli	test	ban	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 cli_ban_timeout_validation_test	cli/lib/nftban/tests/cli_ban_timeout_validation_test.sh	cli	test	ban	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
@@ -463,9 +464,17 @@ privacy_config_cli_redaction_v1241_test	cli/lib/nftban/tests/privacy_config_cli_
 privacy_redactor_caller_faults_v1241_test	cli/lib/nftban/tests/privacy_redactor_caller_faults_v1241_test.sh	security	test	privacy-redaction	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	180		
 privacy_support_bundle_surfaces_v1241_test	cli/lib/nftban/tests/privacy_support_bundle_surfaces_v1241_test.sh	security	test	privacy-redaction	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	180		
 pro_community_consent_matrix_v1241_test	cli/lib/nftban/tests/pro_community_consent_matrix_v1241_test.sh	privacy	test	pro	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+pro_consent_gate_v1241_test	cli/lib/nftban/tests/pro_consent_gate_v1241_test.sh	cli	test	pro	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+pro_consent_wording_v1241_test	cli/lib/nftban/tests/pro_consent_wording_v1241_test.sh	cli	test	pro	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+pro_enroll_idempotent_v1241_test	cli/lib/nftban/tests/pro_enroll_idempotent_v1241_test.sh	cli	test	pro	CI_HERMETIC_SHELL	ci-bash	true	true	false	false	false	false			
 pro_enroll_token_truth_v1239_test	cli/lib/nftban/tests/pro_enroll_token_truth_v1239_test.sh	cli	test	pro	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 pro_export_profile_authority_v1229_11_test	cli/lib/nftban/tests/pro_export_profile_authority_v1229_11_test.sh	metrics	test	pro-export-authority	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 pro_install_result_retired_pkgtype_v1239_test	cli/lib/nftban/tests/pro_install_result_retired_pkgtype_v1239_test.sh	core	test	telemetry	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
+pro_license_split_v1241_test	cli/lib/nftban/tests/pro_license_split_v1241_test.sh	cli	test	pro	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+pro_state_class_b_v1241_test	cli/lib/nftban/tests/pro_state_class_b_v1241_test.sh	cli	test	pro	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+pro_token_dir_v1241_test	cli/lib/nftban/tests/pro_token_dir_v1241_test.sh	cli	test	pro	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+pro_vmagent_consent_v1241_test	cli/lib/nftban/tests/pro_vmagent_consent_v1241_test.sh	cli	test	pro	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+pro_vmagent_upgrade_pause_v1241_test	cli/lib/nftban/tests/pro_vmagent_upgrade_pause_v1241_test.sh	cli	test	pro	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 profile_list_readonly_v1241_test	cli/lib/nftban/tests/profile_list_readonly_v1241_test.sh	cli	test	profile	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 profile_show_resources_v1241_test	cli/lib/nftban/tests/profile_show_resources_v1241_test.sh	cli	test	profile	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 projection_purge_unread_table_v1241_test	cli/lib/nftban/tests/projection_purge_unread_table_v1241_test.sh	ddos	test	ddos	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
