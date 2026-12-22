@@ -595,10 +595,10 @@
       },
       {
         "path": "/var/lib/nftban/geoip",
-        "mode": "0750",
-        "owner": "nftban",
+        "mode": "2750",
+        "owner": "root",
         "group": "nftban",
-        "description": "GeoIP database",
+        "description": "GeoIP database: written by root, read by the nftban group",
         "created_by": "tmpfiles"
       },
       {
