@@ -24,6 +24,10 @@
 # meta:inventory.network="SMTP server (if configured)"
 # meta:inventory.privileges="none"
 # =============================================================================
+# v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
+# lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 
 set -Eeuo pipefail
 
@@ -859,7 +863,7 @@ EOF
 
             # Create temporary email file with headers
             local tmp_email
-            tmp_email="$(mktemp)"
+            tmp_email="$(nftban_mktemp)"
             cat > "$tmp_email" <<CURLEOF
 From: ${from_name} <${sender}>
 To: ${recipient}

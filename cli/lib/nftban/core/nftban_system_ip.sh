@@ -21,6 +21,10 @@
 # meta:inventory.network=""
 # meta:inventory.privileges="root"
 # =============================================================================
+# v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
+# lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 
 # Strict mode for production-grade security
 set -Eeuo pipefail
@@ -322,7 +326,7 @@ nftban_remove_from_blacklists() {
             else
                 # Fallback to temp file
                 local tmpfile
-                tmpfile=$(mktemp)
+                tmpfile=$(nftban_mktemp)
                 grep -vE "^${ip}([[:space:]]|/|$)" "$file" > "$tmpfile"
                 mv "$tmpfile" "$file"
             fi

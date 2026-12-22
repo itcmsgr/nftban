@@ -27,6 +27,10 @@
 # meta:inventory.network="DNS queries (port 53/udp)"
 # meta:inventory.privileges="none"
 # =============================================================================
+# v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
+# lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 
 # Strict mode
 set -Eeuo pipefail
@@ -475,7 +479,7 @@ nftban_rbl_check_ip_parallel() {
         local _ip_family="ipv4"
         [[ "$ip" == *:* ]] && _ip_family="ipv6"
         local _ipv4_only_zones=" ${NFTBAN_RBL_IPV4_ONLY_ZONES:-} "
-        temp_dir=$(mktemp -d)
+        temp_dir=$(nftban_mktemp_dir)
         # shellcheck disable=SC2064  # Intentional: expand $temp_dir NOW at set time (local var)
         trap "rm -rf '$temp_dir'" EXIT
 

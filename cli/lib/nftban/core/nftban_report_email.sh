@@ -445,7 +445,7 @@ nftban_report_email_generate() {
                     <span style=\"color:#f59e0b;font-weight:bold;\">${country}</span>
                 </td>
             </tr>"
-        done <<< "${blacklist_ips//,/$'\n'}"
+        done < <(printf '%s\n' "${blacklist_ips//,/$'\n'}" 2>/dev/null)
     fi
 
     # Fallback message if no public IPs found

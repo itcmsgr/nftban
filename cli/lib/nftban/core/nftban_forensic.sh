@@ -22,6 +22,10 @@
 # Rule T0: incomplete evidence is never classified as clean. ABSENT only with FULL coverage.
 # Sourcing this file defines functions and constants only.
 # =============================================================================
+# v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
+# lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 
 [[ -n "${_NFTBAN_FORENSIC_LOADED:-}" ]] && return 0
 _NFTBAN_FORENSIC_LOADED=1
@@ -322,7 +326,7 @@ _fx_collect_kernel() {
     fi
     # stdout is the JSON payload (unbounded: every element); stderr is captured apart so the
     # error line is read from it, never cut out of the payload (G2 rule B).
-    local errf; errf=$(mktemp) || errf=/dev/null
+    local errf; errf=$(nftban_mktemp) || errf=/dev/null
     out=$(timeout "$FX_NFT_TIMEOUT" nft -j list sets "$fam" 2>"$errf") || rc=$?
     err=""; [[ "$errf" != /dev/null ]] && { IFS= read -r err < "$errf" || true; rm -f -- "$errf"; }
     if (( rc != 0 )); then
@@ -703,7 +707,7 @@ _fx_merge() {
                if [[ -n "$oa" ]] && { [[ -z "${FX_OA[$id]:-}" ]] || (( oa < ${FX_OA[$id]} )); }; then FX_OA[$id]=$oa; fi
                FX_LAST_BYTES=${bytes:-0}; FX_LAST_FIRST="$f"; FX_LAST_LAST="$l" ;;
         esac
-    done <<< "$out"
+    done < <(printf '%s\n' "$out" 2>/dev/null)
     # The exact total stays in FX_COUNT; FX_KEPT counts kept lines (bounded).
     if (( ${FX_KEPT[$id]:-0} > FX_KEEP )); then FX_KEPT[$id]=$FX_KEEP; fi
 }
