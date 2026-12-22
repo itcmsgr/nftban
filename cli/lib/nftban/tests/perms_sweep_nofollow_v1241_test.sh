@@ -98,6 +98,12 @@ reset; REFUSE=1 run "$ME:$GR" perms_enforce_var_files
 grep -q "not applied: 1 entry(ies) need 0640, first: $V/banned/list.txt .*Run: nftban permissions enforce" "$W/out" && ok "R2 row and command named" || no "R2 no not-applied line" "$(tail -n 3 "$W/out")"
 grep -q 'FAILS=1 ' "$W/out" && ok "R3 counted once" || no "R3 count" "$(tail -n 1 "$W/out")"
 
+echo "=== W. started in a directory the account cannot enter (root's home) ==="
+if [[ $EUID -ne 0 ]]; then
+    reset; mkdir -p "$W/home"; ( cd "$W/home" && /bin/chmod 0000 "$W/home" && run "$ME:$GR" perms_enforce_var_files ); /bin/chmod 0700 "$W/home"
+    [[ "$(stat -c %a "$V/banned/list.txt")" == 640 ]] && ok "W the mode is still repaired" || no "W not repaired" "$(tail -n 2 "$W/out")"
+else echo "  - W needs an unprivileged account (precondition, not a verdict)"; fi
+
 echo "=== Q. no drift: a refused switch is not an alarm ==="
 reset; /bin/chmod 0640 "$V/banned/list.txt"; REFUSE=1 run "$ME:$GR" perms_enforce_var_files
 grep -q 'FAILS=0 ' "$W/out" && ! grep -q 'not applied' "$W/out" && ok "Q nothing reported, nothing counted" || no "Q" "$(tail -n 2 "$W/out")"

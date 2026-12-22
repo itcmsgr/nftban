@@ -153,7 +153,8 @@ perms_sweep() {
     if [[ "$acct" == root ]]; then
         err="$("${sel[@]}" "${act[@]}" 2>&1)" || true
     else
-        err="$(runuser -u "$acct" -- "${sel[@]}" "${act[@]}" 2>&1)" || true
+        # from /: find -exec fails in a directory the account cannot enter (/root)
+        err="$(cd / && runuser -u "$acct" -- "${sel[@]}" "${act[@]}" 2>&1)" || true
     fi
     left="$("${sel[@]}" -printf . 2>/dev/null)" || true
     if [[ -z "$left" ]]; then
