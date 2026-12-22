@@ -349,6 +349,15 @@ jobs:
       - name: Check gates have no EPIPE short-circuits (v1.228.9 PR4, BLOCKING)
         run: ./scripts/ci/check-pipefail-epipe-shortcircuit.sh
 
+      # v1.241 IFS sweep (#1760 class) — the same strict mode sets IFS=$'\n\t' (no
+      # space), so a space-separated value read into two names, or looped over
+      # unquoted, is never split. The selftest is blocking; the product scan runs in
+      # REPORT mode until the remaining sites are fixed, then IFS_SPLIT_MODE=blocking.
+      - name: Check IFS-sensitive splits under the CLI IFS (v1.241, selftest BLOCKING, scan REPORT)
+        run: |
+          ./scripts/ci/check-pipefail-epipe-shortcircuit.sh --ifs-split-selftest
+          ./scripts/ci/check-pipefail-epipe-shortcircuit.sh --ifs-split
+
       # v1.235 H1 BLOCKING — the other half of the pipefail story. `var=$(grep ...)`
       # under errexit aborts on grep's no-match exit 1 ("the key is not set"); in
       # v1.234.0 that turned `nftban health` into a false BotScan DISABLED. The EPIPE
