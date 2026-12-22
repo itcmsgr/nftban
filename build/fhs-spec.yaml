@@ -829,23 +829,17 @@ directories:
     - path: /var/lib/nftban/exports
       artifact_class: state
       retention_mode: unclassified
-      mode: "0750"
-      owner: nftban
+      mode: "2750"
+      owner: root
       group: nftban
-      description: "User data exports (JSON, CSV)"
+      description: "User data exports (JSON, CSV, Prometheus text): written by root, read by the nftban group"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
-      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
-      # root can change this directory, so a root writer must use a safe helper
-      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
-      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
-      fs_contract:
-        writers: [nftban, root]
-        readers: [nftban, root]
-        data_class: cache
-        write_mechanism: safe-helper
-        trust_boundary: mixed
-        exceptions: []
+      note: |
+        v1.241 FS-NOFOLLOW (D13 B, D18). Writers: root only, `nftban stats export` (nftban_atomic_write)
+        and `nftban-core metrics export` (internal/safety). A user gives a file name; a path elsewhere, a
+        wrong extension or an existing name is rejected. No unit writes here. Files are root:nftban 0640
+        (glob entries below); excluded from the /var/lib/nftban sweep.
 
     - path: /var/lib/nftban/geoip
       artifact_class: state
@@ -2286,6 +2280,7 @@ file_permissions:
       - "/var/lib/nftban/recorder"
       - "/var/lib/nftban/suricata"
       - "/var/lib/nftban/panels"
+      - "/var/lib/nftban/exports"
 
   # v1.238 (SEC-FEED-STAGING-SNAPSHOTS-OWNED-BY-NFTBAN-ACCOUNT, owner 2026-11-20): enforced feed
   # snapshots. Root downloads them (nftban-core feeds update) and four root consumers turn them into
@@ -2348,6 +2343,31 @@ file_permissions:
   - path: /var/lib/nftban/stats/history
     artifact_class: state
     pattern: "*.json"
+    mode: "0640"
+    owner: root
+    group: nftban
+    glob: true
+    type: file
+
+  - path: /var/lib/nftban/exports
+    artifact_class: state
+    pattern: "*.json"
+    mode: "0640"
+    owner: root
+    group: nftban
+    glob: true
+    type: file
+  - path: /var/lib/nftban/exports
+    artifact_class: state
+    pattern: "*.csv"
+    mode: "0640"
+    owner: root
+    group: nftban
+    glob: true
+    type: file
+  - path: /var/lib/nftban/exports
+    artifact_class: state
+    pattern: "*.prom"
     mode: "0640"
     owner: root
     group: nftban

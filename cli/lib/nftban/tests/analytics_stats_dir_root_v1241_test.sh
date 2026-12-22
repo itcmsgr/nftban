@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-22"
-# meta:description="v1.241 FS-NOFOLLOW-001 group S4 Go JSON writers (D13 B, owner GO 2026-12-22). /var/lib/nftban/analytics (nftban-core, root), /var/lib/nftban/stats and stats/history (nftband stats collector, root), and stats/profiles, recorder/, suricata/, suricata/cache and panels/ (nftband, nftban-core, root) were nftban:nftban 0750 and their JSON was swept to nftban:nftban 0640, while every writer is root. S (static, real files): fhs-spec declares each directory root:nftban 2750 with no fs_contract, the generated tmpfiles d/z lines match, the installer RequiredDirs entries match and PendingD13Dirs no longer lists them. G: the REAL generated fhs-permissions.sh /var/lib/nftban lines and P: the REAL perms_enforce_var_files, both with recording chown/chmod stubs: nothing under analytics/ or stats/ is chowned nftban:nftban or chmodded 0640, while an ordinary state file still is. E (root only): the REAL generated glob policy restores a swept JSON file in each directory to root:nftban 0640 in place. Sandbox only; no firewall change."
+# meta:description="v1.241 FS-NOFOLLOW-001 group S4 Go JSON writers (D13 B, owner GO 2026-12-22). /var/lib/nftban/analytics (nftban-core, root), /var/lib/nftban/stats and stats/history (nftband stats collector, root), and stats/profiles, recorder/, suricata/, suricata/cache, panels/ (nftband, nftban-core, root) and exports/ (nftban stats export, nftban-core metrics export, root) were nftban:nftban 0750 and their JSON was swept to nftban:nftban 0640, while every writer is root. S (static, real files): fhs-spec declares each directory root:nftban 2750 with no fs_contract, the generated tmpfiles d/z lines match, the installer RequiredDirs entries match and PendingD13Dirs no longer lists them. G: the REAL generated fhs-permissions.sh /var/lib/nftban lines and P: the REAL perms_enforce_var_files, both with recording chown/chmod stubs: nothing under analytics/ or stats/ is chowned nftban:nftban or chmodded 0640, while an ordinary state file still is. E (root only): the REAL generated glob policy restores a swept JSON file in each directory to root:nftban 0640 in place. Sandbox only; no firewall change."
 # meta:input="build/fhs-spec.yaml,install/systemd/tmpfiles.d/nftban.conf,internal/installer/fhs/paths.go,internal/installer/executor/real.go,cli/lib/nftban/setup/fhs-permissions.sh,cli/lib/nftban/setup/fhs-state-policy.sh,cli/lib/nftban/core/nftban_permissions.sh (repo, read-only); temp dirs"
 # meta:output="Pass/fail assertions on stdout; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,mktemp,find,grep,sed,stat,awk"
@@ -38,15 +38,15 @@ REPO="$(cd "$LIBDIR/../../.." && pwd)"
 PASS=0; FAIL=0; ok(){ PASS=$((PASS+1)); echo "  ✓ $1"; }; no(){ FAIL=$((FAIL+1)); echo "  ✗ $1${2:+ — $2}"; }
 W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
 V="$W/var/lib/nftban"
-DIRS=(analytics stats stats/history stats/profiles recorder suricata suricata/cache panels)
+DIRS=(analytics stats stats/history stats/profiles recorder suricata suricata/cache panels exports)
 mk_tree() {
-    rm -rf "$V"; mkdir -p "$V/analytics" "$V/stats/history" "$V/stats/profiles" "$V/recorder/events" "$V/recorder/snapshots" "$V/suricata/cache" "$V/panels" "$V/ordinary"
+    rm -rf "$V"; mkdir -p "$V/analytics" "$V/stats/history" "$V/stats/profiles" "$V/recorder/events" "$V/recorder/snapshots" "$V/suricata/cache" "$V/panels" "$V/exports" "$V/ordinary"
     echo "{}" > "$V/analytics/country-bans.json"
     echo "{}" > "$V/stats/current.json"
     echo "{}" > "$V/stats/history/2026-12-22.json"
     echo "p" > "$V/stats/profiles/heap_1.pprof"; echo "{}" > "$V/stats/profiles/heap_1.pprof.json"
     echo "{}" > "$V/recorder/events/events_1.jsonl"; echo "{}" > "$V/recorder/snapshots/snapshot_1.json"
-    echo "[]" > "$V/suricata/cache/sid-stats.json"; echo "cpanel=enabled" > "$V/panels/enabled.conf"
+    echo "[]" > "$V/suricata/cache/sid-stats.json"; echo "cpanel=enabled" > "$V/panels/enabled.conf"; echo "{}" > "$V/exports/stats.json"
     echo "state" > "$V/ordinary/country.txt"
 }
 
@@ -79,8 +79,8 @@ for c in chown chmod; do
 done
 check_log() { # check_log <label> [account]
     local L="$W/log" own="${2:-nftban}" bad cf="$V/ordinary/country.txt"
-    bad=$(grep -E " ($own:$own|0640) .*/(analytics|stats|recorder|suricata|panels)/" "$L" 2>/dev/null)
-    [[ -z "$bad" ]] && ok "$1: nothing under analytics/, stats/, recorder/, suricata/ or panels/ swept to $own:$own / 0640" || no "$1: files swept" "$(head -n 3 <<<"$bad")"
+    bad=$(grep -E " ($own:$own|0640) .*/(analytics|stats|recorder|suricata|panels|exports)/" "$L" 2>/dev/null)
+    [[ -z "$bad" ]] && ok "$1: nothing under analytics/, stats/, recorder/, suricata/, panels/ or exports/ swept to $own:$own / 0640" || no "$1: files swept" "$(head -n 3 <<<"$bad")"
     if grep -qF "chown $own:$own $cf" "$L" && { grep -qF "chmod 0640 $cf" "$L" || [[ "$(stat -c '%a' "$cf")" == 640 ]]; }; then
         ok "$1: an ordinary state file is still swept to $own:$own 0640"
     else
@@ -142,7 +142,7 @@ else
     [[ "$(stat -c '%i' "${files[1]}")" == "$ino" ]] && ok "restored in place (same inode)" || no "inode changed"
 fi
 
-for e in 'stats/profiles"/*.pprof' 'stats/profiles"/*.pprof.json' 'recorder/events"/*.jsonl' 'recorder/snapshots"/*.json' 'suricata/cache"/*.json' 'panels"/*.conf'; do
+for e in 'stats/profiles"/*.pprof' 'stats/profiles"/*.pprof.json' 'recorder/events"/*.jsonl' 'recorder/snapshots"/*.json' 'suricata/cache"/*.json' 'panels"/*.conf' 'exports"/*.json' 'exports"/*.csv' 'exports"/*.prom'; do
     grep -qF "for _nftban_fhs_p in \"/var/lib/nftban/$e; do _nftban_fhs_exact file root:nftban 0640 " "$LIBDIR/setup/fhs-state-policy.sh" \
         && ok "E2 generated glob entry ${e/\"/}" || no "E2 generated glob entry missing" "$e"
 done

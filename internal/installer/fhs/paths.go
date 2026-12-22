@@ -267,7 +267,7 @@ var RequiredDirs = []DirSpec{
 	{DataDir + "/config", 0750, "nftban:nftban"},
 	{DataDir + "/metrics", 0750, "nftban:nftban"},
 	{DataDir + "/snapshots", 0750, "nftban:nftban"},
-	{DataDir + "/exports", 0750, "nftban:nftban"},
+	{DataDir + "/exports", 02750, "root:nftban"}, // v1.241 D18, D13 B
 	{DataDir + "/stats", 02750, "root:nftban"},          // v1.241 FS-NOFOLLOW D13 B (fhs-spec stats note)
 	{DataDir + "/stats/history", 02750, "root:nftban"},  // v1.241 FS-NOFOLLOW D13 B
 	{DataDir + "/stats/profiles", 02750, "root:nftban"}, // v1.241 FS-NOFOLLOW D13 B

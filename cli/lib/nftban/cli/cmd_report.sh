@@ -184,7 +184,7 @@ nftban_cmd_report() {
 
 nftban_report_cmd_generate() {
     # Generate report
-    # Usage: nftban report generate [--format FORMAT] [--output FILE] [OPTIONS]
+    # Usage: nftban report generate [--format FORMAT] [--output NAME] [OPTIONS]
 
     local format="${REPORTS_DEFAULT_FORMAT:-html}"
     local output=""
@@ -193,7 +193,6 @@ nftban_report_cmd_generate() {
     local until
     until="$(date +%Y-%m-%d)"
     local theme="${REPORTS_THEME:-dark}"
-    local allow_unsafe=""
 
     # Parse options
     while [[ $# -gt 0 ]]; do
@@ -207,8 +206,8 @@ nftban_report_cmd_generate() {
                 shift 2
                 ;;
             --unsafe-allow-tmp)
-                allow_unsafe="allow-unsafe"
-                shift
+                echo "ERROR: --unsafe-allow-tmp was removed in v1.241: exports are written only to the approved directory. Nothing was written." >&2
+                return 1
                 ;;
             --since)
                 since="$2"
@@ -237,46 +236,32 @@ nftban_report_cmd_generate() {
         esac
     done
 
-    # Security notice for users
-    if [[ -n "$output" ]]; then
-        echo "[SECURITY] Output path validation enabled - only approved directories allowed" >&2
-        # v1.228.5: reports moved to /var/log/nftban/reports. This message still advertised
-        # /var/lib while the validator already accepted the new location — operator-facing
-        # text that contradicted the behaviour it described.
-        echo "[INFO] Approved locations: ${NFTBAN_REPORTS_DIR} (reports), ${NFTBAN_DATA_DIR:-/var/lib/nftban}/* (metrics, exports)" >&2
-    fi
-
-    # Generate based on format
+    # Generate based on format. v1.241 D18: files go only directly into NFTBAN_REPORTS_DIR; a bad or
+    # existing name is rejected (nftban_path_get_safe_output).
     case "$format" in
-        json)
+        json|csv)
             local safe_output
-            safe_output=$(nftban_path_get_safe_output "$output" "${NFTBAN_REPORTS_DIR}" "$allow_unsafe" ".json") || return 1
-            nftban_stats_export_json "$safe_output" "$since" "$until"
-            ;;
-        csv)
-            local safe_output
-            safe_output=$(nftban_path_get_safe_output "$output" "${NFTBAN_REPORTS_DIR}" "$allow_unsafe" ".csv") || return 1
-            nftban_stats_export_csv "$safe_output" "$since" "$until"
+            safe_output=$(nftban_path_get_safe_output "$output" "${NFTBAN_REPORTS_DIR}" ".$format") || return 1
+            _nftban_report_publish "$safe_output" "_nftban_report_build_$format" "$since" "$until" || return 1
+            echo "[SUCCESS] Report: $safe_output"
+            echo "$safe_output"
             ;;
         html)
             local safe_output
-            safe_output=$(nftban_path_get_safe_output "$output" "${NFTBAN_REPORTS_DIR}" "$allow_unsafe" ".html") || return 1
+            safe_output=$(nftban_path_get_safe_output "$output" "${NFTBAN_REPORTS_DIR}" ".html") || return 1
             # v1.228.5 WRITER-TRUTH: propagate generation failure to the caller's exit code.
             nftban_report_generate_html "$safe_output" "$since" "$until" "$theme" || return 1
             ;;
         all)
-            local base_name
-            base_name="report-$(date +%Y%m%d-%H%M%S)"
-            local safe_json safe_csv safe_html
-
-            # Use filename-only mode for 'all' format
-            safe_json=$(nftban_path_get_safe_output "${base_name}.json" "${NFTBAN_REPORTS_DIR}" "$allow_unsafe") || return 1
-            safe_csv=$(nftban_path_get_safe_output "${base_name}.csv" "${NFTBAN_REPORTS_DIR}" "$allow_unsafe") || return 1
-            safe_html=$(nftban_path_get_safe_output "${base_name}.html" "${NFTBAN_REPORTS_DIR}" "$allow_unsafe") || return 1
-
-            nftban_stats_export_json "$safe_json" "$since" "$until"
-            nftban_stats_export_csv "$safe_csv" "$since" "$until"
-            nftban_report_generate_html "$safe_html" "$since" "$until" "$theme"
+            if [[ -n "$output" ]]; then
+                echo "ERROR: --output names one file; --format all writes three with generated names. Nothing was written." >&2
+                return 1
+            fi
+            local fmt all_rc=0
+            for fmt in json csv html; do
+                nftban_report_cmd_generate --format "$fmt" --since "$since" --until "$until" --theme "$theme" || all_rc=1
+            done
+            return "$all_rc"
             ;;
         *)
             echo "ERROR: Unknown format: $format" >&2
@@ -985,7 +970,6 @@ nftban_report_cmd_run() {
 
     # Generate report
     local output_dir="${NFTBAN_REPORTS_DIR}/${frequency}"
-    mkdir -p "$output_dir" || return 1
 
     local output_file
     output_file="${output_dir}/report-$(date +%Y%m%d).html"
@@ -1302,7 +1286,88 @@ EOF
 # HTML REPORT GENERATION (PLACEHOLDER)
 # =============================================================================
 
-nftban_report_generate_html() {
+# Enter DIR without following a link that another account could have planted. The part up to
+# NFTBAN_LOG_DIR is chosen by root; below it the service account owns directories, so every
+# component is entered only when it is a real directory and is still the same one after cd. A link
+# is accepted only where nobody but root (or this account) can create one. Missing: created 0750.
+_nftban_report_enter() {
+    local dir="$1" base="${NFTBAN_LOG_DIR:-/var/log/nftban}" part id own mode
+    local -a parts=()
+    [[ "$dir" == /* ]] || return 1
+    if [[ "$dir" == "$base" || "$dir" == "$base"/* ]]; then dir="${dir#"$base"}"; else base="/"; fi
+    cd -P -- "$base" || return 1
+    IFS=/ read -r -a parts <<< "${dir#/}"
+    for part in "${parts[@]}"; do
+        [[ -n "$part" && "$part" != "." ]] || continue
+        [[ "$part" != ".." ]] || return 1
+        [[ -e "./$part" || -L "./$part" ]] || mkdir -- "./$part" || return 1
+        id=$(stat -c '%F %d:%i' -- "./$part") || return 1
+        if [[ "$id" == "symbolic link "* ]]; then
+            own=$(stat -c '%u' .) || return 1
+            mode=$(stat -c '%a' .) || return 1
+            [[ "$own" == 0 || "$own" == "$EUID" ]] || return 1
+            (( (8#$mode & 8#022) == 0 )) || return 1
+            cd -P -- "./$part" || return 1
+            continue
+        fi
+        cd -P -- "./$part" || return 1
+        [[ "$(stat -c '%F %d:%i' .)" == "$id" ]] || return 1
+    done
+}
+
+# Create a new file in the current directory and keep it open (noclobber: O_EXCL for a new name). The
+# name must then be the regular file behind the descriptor, not a link or a device planted there.
+# Sets _NFTBAN_RT_NAME and _NFTBAN_RT_FD.
+_nftban_report_open_tmp() {
+    local rc=0
+    _NFTBAN_RT_NAME=$(mktemp -u "./.nftban-report-$1.XXXXXXXXXX") || return 1
+    set -o noclobber
+    { exec {_NFTBAN_RT_FD}>"$_NFTBAN_RT_NAME"; } 2>/dev/null || rc=1
+    set +o noclobber
+    (( rc == 0 )) || return 1
+    [[ "$(stat -c '%F %d:%i' -- "$_NFTBAN_RT_NAME" 2>/dev/null)" == "regular empty file $(stat -L -c '%d:%i' "/proc/self/fd/$_NFTBAN_RT_FD")" ]]
+}
+
+# Publish one report (v1.241 D18). /var/log/nftban belongs to the service account, so nothing here
+# trusts a path twice: the reports directory is entered once and every name below is relative to
+# it; the content goes to the open descriptor (/proc/self/fd/N); publication is a rename in the
+# same directory, so a reader sees the previous report or the complete new one, and a failure
+# leaves the previous report intact. The temporary has no .html/.json/.csv suffix, so neither
+# `report list` nor logrotate adopts it. No /tmp: the unit has PrivateTmp, and rename(2) is atomic
+# only within one filesystem. Mode 0640 comes from the umask.
+_nftban_report_publish() {
+    # Usage: _nftban_report_publish OUTPUT BUILDER [ARGS...]; BUILDER writes to its first argument
+    local output="$1" builder="$2"
+    shift 2
+    (
+        umask 027
+        if ! _nftban_report_enter "$(dirname -- "$output")"; then
+            echo "ERROR: Report directory is missing or not safe to write to: $(dirname -- "$output")" >&2
+            exit 1
+        fi
+        if ! _nftban_report_open_tmp out; then
+            echo "ERROR: Cannot create a temporary file in: $(dirname -- "$output")" >&2
+            exit 1
+        fi
+        tmp="$_NFTBAN_RT_NAME"; path="/proc/self/fd/$_NFTBAN_RT_FD"
+        if ! "$builder" "$path" "$@" || [[ ! -s "$path" ]]; then
+            echo "ERROR: Report not written: $output" >&2
+            rm -f -- "$tmp"
+            exit 1
+        fi
+        if [[ "$(stat -L -c '%d:%i' "$path")" != "$(stat -c '%d:%i' -- "$tmp" 2>/dev/null)" ]] \
+            || ! mv -fT -- "$tmp" "./${output##*/}"; then
+            echo "ERROR: Failed to publish report to: $output" >&2
+            rm -f -- "$tmp"
+            exit 1
+        fi
+    )
+}
+
+_nftban_report_build_json() { nftban_stats_export_json "$1" "$2" "$3" >/dev/null || true; }
+_nftban_report_build_csv() { nftban_stats_export_csv "$1" "$2" "$3" >/dev/null || true; }
+
+_nftban_report_build_html() {
     # Generate HTML report using template with Chart.js
     local output="$1"
     local since="$2"
@@ -1318,49 +1383,15 @@ nftban_report_generate_html() {
         return 1
     fi
 
-    # v1.228.5 WRITER-TRUTH: the destination directory must exist before any temporary is
-    # placed in it. mkdir -p is not enough on its own — it returns non-zero for a path that
-    # already exists as something other than a directory, and it succeeds vacuously under a
-    # concurrent create, so the -d test is the authority.
-    local out_dir
-    out_dir="$(dirname "$output")"
-    if ! mkdir -p "$out_dir" 2>/dev/null && [[ ! -d "$out_dir" ]]; then
-        echo "ERROR: Cannot create report directory: $out_dir" >&2
+    # Runs in the reports directory (_nftban_report_publish); $output is the open temporary. The
+    # JSON temporary is unlinked at once and used through its descriptor.
+    local temp_json temp_html="$output"
+    if ! _nftban_report_open_tmp json; then
+        echo "ERROR: Cannot create temporary JSON file" >&2
         return 1
     fi
-
-    # v1.228.5 WRITER-TRUTH: temporaries live in the DESTINATION directory, never /tmp.
-    # Two load-bearing reasons:
-    #   1. rename(2) is atomic only WITHIN one filesystem. The unit sets PrivateTmp=true, so
-    #      /tmp is a separate tmpfs mount; a /tmp temporary could not be renamed into
-    #      /var/log at all, and any copy-based fallback reopens the torn-write window this
-    #      change exists to close.
-    #   2. It removes the tmp_t dependency outright. No SELinux grant is needed for a type
-    #      the workflow no longer touches — a smaller policy, not a broader one.
-    # The names carry NO .html/.json/.csv extension, so neither `report list` (which globs
-    # those three) nor any logrotate pattern can adopt a half-written temporary as if it
-    # were a published report.
-    local temp_json temp_html
-    temp_json=$(mktemp "${out_dir}/.nftban-report-json.XXXXXX" 2>/dev/null) || {
-        echo "ERROR: Cannot create temporary JSON file in: $out_dir" >&2
-        return 1
-    }
-    temp_html=$(mktemp "${out_dir}/.nftban-report-html.XXXXXX" 2>/dev/null) || {
-        echo "ERROR: Cannot create temporary HTML file in: $out_dir" >&2
-        rm -f "$temp_json" 2>/dev/null
-        return 1
-    }
-    # MEASURED on EL9: mktemp creates 0600, but the previous `echo > "$output"` form produced
-    # 0640 under this file's umask 027. Publishing the temporary by rename therefore TIGHTENED
-    # the published report from 0640 to 0600 as a side effect — an undocumented behaviour
-    # change. Restore the mode explicitly so publication does not depend on how the temporary
-    # happened to be created. Ownership is left as-is (root:root, unchanged from before this
-    # lane); changing it would require CAP_CHOWN, which nftband_t deliberately does not hold.
-    chmod 0640 "$temp_html" 2>/dev/null || {
-        echo "ERROR: Cannot set report file mode on: $temp_html" >&2
-        rm -f "$temp_json" "$temp_html" 2>/dev/null
-        return 1
-    }
+    temp_json="/proc/self/fd/$_NFTBAN_RT_FD"
+    rm -f -- "$_NFTBAN_RT_NAME"
 
     # Generate JSON data.
     # nftban_stats_export_json ends with `echo "$output_file"`, so its RETURN CODE reports
@@ -1370,13 +1401,11 @@ nftban_report_generate_html() {
 
     if [[ ! -s "$temp_json" ]]; then
         echo "ERROR: Statistics export produced no data: $temp_json" >&2
-        rm -f "$temp_json" "$temp_html" 2>/dev/null
         return 1
     fi
     # Structural check when jq is available: a truncated write can still be non-empty.
     if command -v jq >/dev/null 2>&1 && ! jq -e . "$temp_json" >/dev/null 2>&1; then
         echo "ERROR: Statistics export is not valid JSON: $temp_json" >&2
-        rm -f "$temp_json" "$temp_html" 2>/dev/null
         return 1
     fi
 
@@ -1393,12 +1422,10 @@ nftban_report_generate_html() {
     if command -v jq >/dev/null 2>&1; then
         if ! json_data=$(jq -c . "$temp_json" 2>/dev/null); then
             echo "ERROR: Cannot compact generated statistics: $temp_json" >&2
-            rm -f "$temp_json" "$temp_html" 2>/dev/null
             return 1
         fi
     elif ! json_data=$(cat "$temp_json"); then
         echo "ERROR: Cannot read generated statistics: $temp_json" >&2
-        rm -f "$temp_json" "$temp_html" 2>/dev/null
         return 1
     fi
 
@@ -1472,11 +1499,9 @@ nftban_report_generate_html() {
         { gsub(/\{NFTBAN_VERSION\}/, ENVIRON["NFTBAN_REPORT_VERSION"]); print }
     ' "$template" > "$temp_html"; then
         echo "ERROR: Failed to render HTML report to: $temp_html" >&2
-        rm -f "$temp_json" "$temp_html" 2>/dev/null
         return 1
     fi
 
-    rm -f "$temp_json" 2>/dev/null
 
     # v1.228.5 WRITER-TRUTH: validate the ARTIFACT before publishing it. A zero-byte or
     # truncated document must never reach the destination — that is precisely what shipped
@@ -1486,7 +1511,6 @@ nftban_report_generate_html() {
     #   </html>                the document is complete, not cut off mid-write
     if [[ ! -s "$temp_html" ]]; then
         echo "ERROR: Generated report is empty: $temp_html" >&2
-        rm -f "$temp_html" 2>/dev/null
         return 1
     fi
     # v1.228.5 INJECTION-TRUTH: marker PRESENCE is not evidence of injection — the template's
@@ -1503,13 +1527,11 @@ nftban_report_generate_html() {
         _out_sha="$(sha256sum < "$temp_html" | cut -d" " -f1)"
         if [[ "$_tpl_sha" == "$_out_sha" ]]; then
             echo "ERROR: Generated report is a byte-identical copy of the template — no data was substituted" >&2
-            rm -f "$temp_html" 2>/dev/null
             return 1
         fi
     fi
     if grep -q 'Placeholder - will be replaced' "$temp_html"; then
         echo "ERROR: Generated report still contains the template placeholder — data was not injected" >&2
-        rm -f "$temp_html" 2>/dev/null
         return 1
     fi
 
@@ -1522,13 +1544,11 @@ nftban_report_generate_html() {
                         "$temp_html" | head -1 | sed 's/[[:space:]]*;[[:space:]]*$//')"
     if [[ -z "$injected_payload" ]]; then
         echo "ERROR: Generated report has no data assignment" >&2
-        rm -f "$temp_html" 2>/dev/null
         return 1
     fi
     if command -v jq >/dev/null 2>&1; then
         if ! jq -e . <<<"$injected_payload" >/dev/null 2>&1; then
             echo "ERROR: Injected report data is not valid JSON" >&2
-            rm -f "$temp_html" 2>/dev/null
             return 1
         fi
         # The hostname rendered empty for the entire time /usr/bin/hostname was unexecutable
@@ -1536,7 +1556,6 @@ nftban_report_generate_html() {
         # generation failure, not a cosmetic one.
         if [[ -z "$(jq -r '.report.hostname // empty' <<<"$injected_payload" 2>/dev/null)" ]]; then
             echo "ERROR: Injected report data has an empty hostname" >&2
-            rm -f "$temp_html" 2>/dev/null
             return 1
         fi
     fi
@@ -1546,25 +1565,19 @@ nftban_report_generate_html() {
     if grep -qE '\{NFTBAN_[A-Z0-9_]+\}' "$temp_html"; then
         echo "ERROR: Generated report contains unsubstituted template tokens:" >&2
         grep -oE '\{NFTBAN_[A-Z0-9_]+\}' "$temp_html" | sort -u | head -5 >&2
-        rm -f "$temp_html" 2>/dev/null
         return 1
     fi
 
     if ! grep -qi '</html>' "$temp_html"; then
         echo "ERROR: Generated report is truncated (no closing </html>)" >&2
-        rm -f "$temp_html" 2>/dev/null
         return 1
     fi
+}
 
-    # v1.228.5 WRITER-TRUTH: publish atomically. Same directory, therefore same filesystem,
-    # therefore rename(2) — a reader sees either the previous report or the complete new
-    # one, never a partial document. A failure here leaves the PREVIOUS report intact and
-    # is reported; it is never swallowed.
-    if ! mv -f "$temp_html" "$output"; then
-        echo "ERROR: Failed to publish report to: $output" >&2
-        rm -f "$temp_html" 2>/dev/null
-        return 1
-    fi
+nftban_report_generate_html() {
+    # Usage: nftban_report_generate_html OUTPUT SINCE UNTIL [THEME]
+    local output="$1"
+    _nftban_report_publish "$output" _nftban_report_build_html "${@:2}" || return 1
 
     if type -t nftban_print_status >/dev/null 2>&1; then
         nftban_print_status "success" "HTML report generated: $output"
@@ -1600,7 +1613,8 @@ COMMANDS:
 
 GENERATE OPTIONS:
     --format FORMAT        Report format (html, json, csv, all)
-    --output FILE          Output file path
+    --output NAME          File name, written to the reports directory (.html, .json or .csv, as
+                           the format); a bad or existing name is rejected
     --since DATE           Start date (YYYY-MM-DD)
     --until DATE           End date (YYYY-MM-DD)
     --last PERIOD          Time window (7d, 30d)

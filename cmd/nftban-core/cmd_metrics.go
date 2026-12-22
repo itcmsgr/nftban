@@ -27,6 +27,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 
 	"github.com/itcmsgr/nftban/internal/metrics"
 	"github.com/itcmsgr/nftban/internal/nftbanconf"
@@ -49,7 +51,7 @@ func cmdMetrics(action string, cfg *nftbanconf.Config) error {
 	// unified exporter (nftban-unified-exporter.timer: flock + mktemp + mv). This command
 	// replaced that file whole, without the lock, and erased the shell's series. It now
 	// writes only an explicit one-off file (--output/-o or NFTBAN_METRICS_FILE), never a
-	// file named nftban.prom.
+	// file named nftban.prom, and (D18) only a new .prom file in <data>/exports.
 	outputFile := os.Getenv("NFTBAN_METRICS_FILE")
 
 	// Get state and log dirs from config
@@ -60,6 +62,7 @@ func cmdMetrics(action string, cfg *nftbanconf.Config) error {
 	if envState := os.Getenv("NFTBAN_DATA_DIR"); envState != "" {
 		stateDir = envState
 	}
+	exportsDir := filepath.Join(stateDir, "exports") // before --state-dir, which names an input
 	if envLog := os.Getenv("NFTBAN_LOG_DIR"); envLog != "" {
 		logDir = envLog
 	}
@@ -79,7 +82,8 @@ func cmdMetrics(action string, cfg *nftbanconf.Config) error {
 		}
 	}
 
-	if err := checkExportTarget(outputFile); err != nil {
+	outputFile, err := checkExportTarget(outputFile, exportsDir)
+	if err != nil {
 		return err
 	}
 
@@ -99,16 +103,38 @@ func cmdMetrics(action string, cfg *nftbanconf.Config) error {
 // textfile collector (NFTBAN_PROMETHEUS_OUTPUT_FILE default).
 const publishedPromName = "nftban.prom"
 
-// checkExportTarget refuses an empty target and any file named nftban.prom (v1.241 G1):
-// that file has one writer, the unified exporter.
-func checkExportTarget(outputFile string) error {
+// exportName is the name rule of a user-named export (D18), the same as the shell's
+// nftban_path_get_safe_output; the length limit is checked beside it.
+var exportName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*\.prom$`)
+
+// checkExportTarget returns the file to write. It refuses an empty target and any file named
+// nftban.prom (v1.241 G1): that file has one writer, the unified exporter. As of v1.241 (D18) the
+// target is a new .prom file directly in exportsDir (root-owned), given as a file name or as the
+// full path; a name that breaks a rule is refused, never changed, and nothing is overwritten.
+func checkExportTarget(outputFile, exportsDir string) (string, error) {
 	if outputFile == "" {
-		return fmt.Errorf("metrics export needs an output file (--output <file>): as of v1.241 it no longer writes %s; nftban-unified-exporter.timer is the only writer of that file", publishedPromName)
+		return "", fmt.Errorf("metrics export needs an output file (--output <file>): as of v1.241 it no longer writes %s; nftban-unified-exporter.timer is the only writer of that file", publishedPromName)
 	}
 	if filepath.Base(filepath.Clean(outputFile)) == publishedPromName {
-		return fmt.Errorf("refused: %s is written only by nftban-unified-exporter.timer (as of v1.241); give another file name for a one-off export", outputFile)
+		return "", fmt.Errorf("refused: %s is written only by nftban-unified-exporter.timer (as of v1.241); give another file name for a one-off export", outputFile)
 	}
-	return nil
+	name := outputFile
+	if strings.Contains(outputFile, "/") {
+		if filepath.Dir(outputFile) != filepath.Clean(exportsDir) {
+			return "", fmt.Errorf("refused: %q: an export is written only directly in %s; give a file name, for example --output oneoff.prom", outputFile, exportsDir)
+		}
+		name = filepath.Base(outputFile)
+	}
+	if len(name) > 128 || !exportName.MatchString(name) {
+		return "", fmt.Errorf("refused: %q: a file name has at most 128 letters, digits, dots, hyphens or underscores, starts with a letter or digit and ends in .prom", outputFile)
+	}
+	target := filepath.Join(exportsDir, name)
+	if _, err := os.Lstat(target); err == nil {
+		return "", fmt.Errorf("refused: %s already exists; it is not overwritten", target)
+	} else if !os.IsNotExist(err) {
+		return "", fmt.Errorf("refused: cannot check %s: %w", target, err)
+	}
+	return target, nil
 }
 
 // v1.87 M87-9: Evidence snapshot commands

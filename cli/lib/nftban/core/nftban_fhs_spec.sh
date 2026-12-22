@@ -123,7 +123,7 @@ nftban_fhs_load_spec() {
     NFTBAN_FHS_DIRECTORIES["/var/lib/nftban/reports/auditors"]="0770|root|nftban-auditor|Auditor reports (nftban-auditor group access)"
     NFTBAN_FHS_DIRECTORIES["/var/lib/nftban/metrics"]="0750|nftban|nftban|Metrics database"
     NFTBAN_FHS_DIRECTORIES["/var/lib/nftban/snapshots"]="0750|nftban|nftban|Hourly stats snapshots"
-    NFTBAN_FHS_DIRECTORIES["/var/lib/nftban/exports"]="0750|nftban|nftban|User data exports (JSON, CSV)"
+    NFTBAN_FHS_DIRECTORIES["/var/lib/nftban/exports"]="2750|root|nftban|User data exports (JSON, CSV, Prometheus text): written by root, read by the nftban group"
     NFTBAN_FHS_DIRECTORIES["/var/lib/nftban/geoip"]="2750|root|nftban|GeoIP database: written by root, read by the nftban group"
     NFTBAN_FHS_DIRECTORIES["/var/lib/nftban/stats"]="2750|root|nftban|Runtime statistics: written by root (nftband), read by the nftban group"
     NFTBAN_FHS_DIRECTORIES["/var/lib/nftban/stats/history"]="2750|root|nftban|Stats history: written by root (nftband), read by the nftban group"

@@ -157,7 +157,6 @@ var PendingD13Dirs = []string{
 	"/var/lib/nftban/config",
 	"/var/lib/nftban/metrics",
 	"/var/lib/nftban/snapshots",
-	"/var/lib/nftban/exports",
 	"/var/lib/nftban/queue",
 	"/var/lib/nftban/queue/pending",
 	"/var/lib/nftban/queue/work",

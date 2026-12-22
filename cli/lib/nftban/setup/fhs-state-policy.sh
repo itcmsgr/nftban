@@ -95,6 +95,9 @@ nftban_fhs_enforce_exact_entries() {
     for _nftban_fhs_p in "/var/lib/nftban/analytics"/*.json; do _nftban_fhs_exact file root:nftban 0640 "$_nftban_fhs_p"; done
     for _nftban_fhs_p in "/var/lib/nftban/stats"/*.json; do _nftban_fhs_exact file root:nftban 0640 "$_nftban_fhs_p"; done
     for _nftban_fhs_p in "/var/lib/nftban/stats/history"/*.json; do _nftban_fhs_exact file root:nftban 0640 "$_nftban_fhs_p"; done
+    for _nftban_fhs_p in "/var/lib/nftban/exports"/*.json; do _nftban_fhs_exact file root:nftban 0640 "$_nftban_fhs_p"; done
+    for _nftban_fhs_p in "/var/lib/nftban/exports"/*.csv; do _nftban_fhs_exact file root:nftban 0640 "$_nftban_fhs_p"; done
+    for _nftban_fhs_p in "/var/lib/nftban/exports"/*.prom; do _nftban_fhs_exact file root:nftban 0640 "$_nftban_fhs_p"; done
     for _nftban_fhs_p in "/var/lib/nftban/stats/profiles"/*.pprof; do _nftban_fhs_exact file root:nftban 0640 "$_nftban_fhs_p"; done
     for _nftban_fhs_p in "/var/lib/nftban/stats/profiles"/*.pprof.json; do _nftban_fhs_exact file root:nftban 0640 "$_nftban_fhs_p"; done
     for _nftban_fhs_p in "/var/lib/nftban/recorder/events"/*.jsonl; do _nftban_fhs_exact file root:nftban 0640 "$_nftban_fhs_p"; done

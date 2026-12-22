@@ -1173,7 +1173,7 @@ nftban_stats_cmd_monitor() {
 
 nftban_stats_cmd_export() {
     # Export statistics
-    # Usage: nftban stats export [--format json|csv] [--output FILE]
+    # Usage: nftban stats export [--format json|csv] [--output NAME]
 
     local format="json"
     local output=""
@@ -1181,7 +1181,6 @@ nftban_stats_cmd_export() {
     since="$(date -d '30 days ago' +%Y-%m-%d)"
     local until
     until="$(date +%Y-%m-%d)"
-    local allow_unsafe=""
 
     # Parse options
     while [[ $# -gt 0 ]]; do
@@ -1195,8 +1194,8 @@ nftban_stats_cmd_export() {
                 shift 2
                 ;;
             --unsafe-allow-tmp)
-                allow_unsafe="allow-unsafe"
-                shift
+                echo "ERROR: --unsafe-allow-tmp was removed in v1.241: exports are written only to the approved directory. Nothing was written." >&2
+                return 1
                 ;;
             --since)
                 since="$2"
@@ -1212,30 +1211,44 @@ nftban_stats_cmd_export() {
         esac
     done
 
-    # Security notice
-    local exports_dir="${NFTBAN_DATA_DIR:-/var/lib/nftban}/exports"
-    if [[ -n "$output" ]]; then
-        echo "[SECURITY] Output path validation enabled - only approved directories allowed" >&2
-        echo "[INFO] Approved locations: ${NFTBAN_DATA_DIR:-/var/lib/nftban}/* (reports, metrics, exports)" >&2
-    fi
-
     case "$format" in
-        json)
-            local safe_output
-            safe_output=$(nftban_path_get_safe_output "$output" "$exports_dir" "$allow_unsafe" ".json") || return 1
-            nftban_stats_export_json "$safe_output" "$since" "$until"
-            ;;
-        csv)
-            local safe_output
-            safe_output=$(nftban_path_get_safe_output "$output" "$exports_dir" "$allow_unsafe" ".csv") || return 1
-            nftban_stats_export_csv "$safe_output" "$since" "$until"
-            ;;
+        json|csv) ;;
         *)
             echo "ERROR: Unknown export format: $format" >&2
             echo "Valid formats: json, csv" >&2
             return 1
             ;;
     esac
+
+    # v1.241 D18: one approved directory, root:nftban 2750 (fhs-spec). The statistics are built in a
+    # private temp file, then published by nftban_atomic_write (never through a link).
+    local exports_dir="${NFTBAN_DATA_DIR:-/var/lib/nftban}/exports"
+    local safe_output tmp
+    safe_output=$(nftban_path_get_safe_output "$output" "$exports_dir" ".$format") || return 1
+    if [[ ! -d "$exports_dir" || ! -w "$exports_dir" ]]; then
+        echo "ERROR: cannot write to $exports_dir: it is missing, or this account may not write there. Nothing was written." >&2
+        return 1
+    fi
+    if ! declare -F nftban_atomic_write >/dev/null 2>&1; then
+        # shellcheck source=/dev/null
+        source "${NFTBAN_LIB_DIR}/core/nftban_file_ops.sh" || return 1
+    fi
+
+    tmp=$(mktemp) || return 1
+    "nftban_stats_export_${format}" "$tmp" "$since" "$until" >/dev/null || true
+    if [[ ! -s "$tmp" ]]; then
+        echo "ERROR: no statistics to export (no ban log yet, or it cannot be read). Nothing was written." >&2
+        rm -f -- "$tmp"
+        return 1
+    fi
+    if ! nftban_atomic_write "$safe_output" "$EUID:$(stat -c '%g' -- "$exports_dir")" 0640 < "$tmp"; then
+        echo "ERROR: export not written: $safe_output" >&2
+        rm -f -- "$tmp"
+        return 1
+    fi
+    rm -f -- "$tmp"
+    echo "[SUCCESS] Exported to: $safe_output"
+    echo "$safe_output"
 }
 
 # =============================================================================
@@ -1434,7 +1447,8 @@ TOP COMMAND:
 
 EXPORT OPTIONS:
     --format FORMAT        Export format (json, csv)
-    --output FILE          Output file path
+    --output NAME          File name, written to /var/lib/nftban/exports (.json or .csv, as the
+                           format); a bad or existing name is rejected
     --last PERIOD          Time window (24h, 7d, 30d)
     --since DATE           Start date (absolute)
     --until DATE           End date (absolute)
@@ -1474,7 +1488,7 @@ EXAMPLES:
     nftban stats monitor
 
     # Export to JSON
-    nftban stats export --format json --output /tmp/stats.json
+    nftban stats export --format json --output stats.json
 
     # Export to CSV (last 30 days)
     nftban stats export --format csv --last 30d
