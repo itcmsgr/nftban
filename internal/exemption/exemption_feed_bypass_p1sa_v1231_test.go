@@ -285,3 +285,34 @@ func keptCovers(t *testing.T, kept []string, ip string) bool {
 	}
 	return false
 }
+
+// v1.241: an element written with host bits ("<address>/<bits>") is the same network as its masked
+// form. It was split without masking: both halves were equal at every set bit, so the work doubled
+// there (memory without bound for an IPv6 address with many set bits) and the other half was lost.
+func TestP1SA_HostBitsSplitLikeTheMaskedNetwork(t *testing.T) {
+	for _, c := range []struct{ exempt, element, masked string }{
+		{"185.199.108.255", "185.199.108.255/24", "185.199.108.0/24"},
+		{"2606:4700:4700::ffff:ffff:ffff:ffff", "2606:4700:4700::ffff:ffff:ffff:ffff/64", "2606:4700:4700::/64"},
+	} {
+		r := p1saLoadedResolver(t, netip.MustParseAddr(c.exempt).String())
+		want, _, _ := r.SubtractExempt([]string{c.masked})
+		done := make(chan []string, 1)
+		go func() {
+			got, _, _ := r.SubtractExempt([]string{c.element})
+			done <- got
+		}()
+		select {
+		case got := <-done:
+			if len(got) == 0 || len(got) != len(want) {
+				t.Fatalf("%s: %d elements, the masked network gives %d", c.element, len(got), len(want))
+			}
+			for i := range got {
+				if got[i] != want[i] {
+					t.Fatalf("%s: element %d is %s, want %s", c.element, i, got[i], want[i])
+				}
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: the split did not end", c.element)
+		}
+	}
+}

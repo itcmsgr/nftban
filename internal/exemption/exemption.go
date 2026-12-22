@@ -316,7 +316,10 @@ func parseElementPrefix(s string) (p netip.Prefix, wasMapped, ok bool) {
 		if err != nil {
 			return netip.Prefix{}, false, false
 		}
-		c := canonPrefix(q)
+		// v1.241: masked. With host bits set, both halves of a split were the same prefix at every
+		// set bit, so "<address>/64" over an exempt address grew exponentially, and part of the
+		// network was left out of the result.
+		c := canonPrefix(q).Masked()
 		return c, q.Addr().Is4In6() && c.Addr().Is4(), c.IsValid()
 	}
 	a, err := netip.ParseAddr(s)

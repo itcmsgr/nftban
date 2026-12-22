@@ -74,7 +74,11 @@ func TestAdmitPrefixSourceCompleteness(t *testing.T) {
 		if ok, _ := r.IsExempt(ip); !ok {
 			t.Fatalf("IsExempt(%s) changed by the source failure", ip)
 		}
-		if kept, removed, _ := r.SubtractExempt([]string{ip + "/32"}); removed != 1 || len(kept) != 0 {
+		host := ip + "/32"
+		if sys.ServerIPs[0].To4() == nil {
+			host = ip + "/128" // the first interface can have an IPv6 address only
+		}
+		if kept, removed, _ := r.SubtractExempt([]string{host}); removed != 1 || len(kept) != 0 {
 			t.Fatalf("SubtractExempt changed by the source failure: removed=%d kept=%v", removed, kept)
 		}
 	}
