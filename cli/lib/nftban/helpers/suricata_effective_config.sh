@@ -34,7 +34,7 @@ _NFTBAN_SURICATA_EFFECTIVE_CONFIG_LOADED=1
 # Resolves to a no-op if the helper is missing (e.g. partial install during
 # upgrade); falls back to the prior alias-only behavior in that case.
 # shellcheck source=/dev/null
-source "${NFTBAN_LIB_DIR:-/usr/lib/nftban/lib}/nftban_config_alias.sh" 2>/dev/null || true
+source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_config_alias.sh" 2>/dev/null || true
 
 # =============================================================================
 # DISTRO DETECTION

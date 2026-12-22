@@ -316,7 +316,7 @@ func cmdInit(cfg *nftbanconf.Config) error {
 	fmt.Println("You can now safely run:")
 	fmt.Println("  nftban feeds update")
 	fmt.Println("  nftban geoban CN --ban")
-	fmt.Println("  nftban ban 1.2.3.4")
+	fmt.Println("  nftban ban 192.0.2.10")
 	fmt.Println()
 	fmt.Println("⚠️  IMPORTANT: Keep emergency_whitelist.conf safe!")
 	fmt.Printf("   Location: %s\n", emergencyFile)

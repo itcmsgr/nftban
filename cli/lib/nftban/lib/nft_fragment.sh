@@ -41,6 +41,17 @@ NFTBAN_FRAGMENT_DIR="${NFTBAN_FRAGMENT_DIR:-/etc/nftban/rules.d}"
 # =============================================================================
 
 # Ensure fragment directory exists
+# v1.241 (BUG-NFT-FRAGMENT-SYNPROXY-SSH-STRIP-WARNING-USES-UNDEFINED-LOG): `log` exists only
+# in cron/maintenance.sh. For every other caller the warning goes to stderr (terminal or journal).
+_nft_fragment_warn() {
+    if declare -F log >/dev/null 2>&1; then
+        log "WARN" "$1" || true
+    else
+        echo "WARNING: $1" >&2
+    fi
+    return 0
+}
+
 nft_fragment_init() {
     if [[ ! -d "$NFTBAN_FRAGMENT_DIR" ]]; then
         mkdir -p "$NFTBAN_FRAGMENT_DIR" 2>/dev/null || {
@@ -852,7 +863,7 @@ nft_fragment_render_synproxy() {
     local _stripped_ports
     _stripped_ports=$(echo "$ports" | tr ',' '\n' | grep -vxF "$_ssh_port" | tr '\n' ',' | sed 's/,$//')
     if [[ "$_stripped_ports" != "$ports" ]]; then
-        log "WARN" "SYNPROXY: Stripped SSH port ${_ssh_port} from SYNPROXY ports (lockout prevention)" 2>/dev/null || true
+        _nft_fragment_warn "SYNPROXY: Stripped SSH port ${_ssh_port} from SYNPROXY ports (lockout prevention)"
         ports="$_stripped_ports"
     fi
     local log_prefix="${DDOS_SYNPROXY_LOG_PREFIX:-NFTBAN_SYNPROXY:}"
@@ -936,7 +947,7 @@ nft_fragment_render_synproxy_raw() {
     local _stripped_ports
     _stripped_ports=$(echo "$ports" | tr ',' '\n' | grep -vxF "$_ssh_port" | tr '\n' ',' | sed 's/,$//')
     if [[ "$_stripped_ports" != "$ports" ]]; then
-        log "WARN" "SYNPROXY: Stripped SSH port ${_ssh_port} from notrack rules (lockout prevention)" 2>/dev/null || true
+        _nft_fragment_warn "SYNPROXY: Stripped SSH port ${_ssh_port} from notrack rules (lockout prevention)"
         ports="$_stripped_ports"
     fi
 

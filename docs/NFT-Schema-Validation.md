@@ -376,9 +376,9 @@ nftban ddos enable
 nftban ddos disable
 
 # Ban/unban (goes to blacklist)
-nftban ban 1.2.3.4 --reason "spam"
-nftban ban 1.2.3.4 --timeout 3600   # temp ban (1 hour)
-nftban unban 1.2.3.4
+nftban ban 192.0.2.10 --reason "spam"
+nftban ban 192.0.2.10 --timeout 3600   # temp ban (1 hour)
+nftban unban 192.0.2.10
 
 # Ports
 nftban port add 8080 tcp in

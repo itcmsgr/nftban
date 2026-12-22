@@ -574,7 +574,7 @@ func cmdFeedsLoad(feedsDir string, cfg *nftbanconf.Config) error {
 		fmt.Println("   ❌ nft list ruleset          (VERY slow - 60-90 seconds!)")
 		fmt.Println()
 		fmt.Println("   To check specific IPs:")
-		fmt.Println("   nft get element ip nftban blacklist_ipv4 { 1.2.3.4 }")
+		fmt.Println("   nft get element ip nftban blacklist_ipv4 { 192.0.2.10 }")
 		fmt.Println()
 		fmt.Println("   Documentation: docs/FEEDS_PERFORMANCE.md")
 		fmt.Println(strings.Repeat("=", 70))

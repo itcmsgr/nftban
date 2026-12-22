@@ -105,7 +105,7 @@ cat <<'EOF'
 
 ```bash
 # I'm under attack
-nftban ban 1.2.3.4
+nftban ban 192.0.2.10
 nftban ddos enable
 nftban status
 
@@ -113,7 +113,7 @@ nftban status
 nftban geoban ban CN
 
 # Check if an IP or port is blocked
-nftban check 1.2.3.4
+nftban check 192.0.2.10
 nftban check port 22
 
 # Verify system health and auto-fix
@@ -318,10 +318,10 @@ nftban status
 nftban health check
 
 # 2. Search for suspicious IP
-nftban search 1.2.3.4
+nftban search 192.0.2.10
 
 # 3. Ban if confirmed malicious
-nftban ban 1.2.3.4 --reason "incident-response"
+nftban ban 192.0.2.10 --reason "incident-response"
 
 # 4. Generate incident report
 nftban report generate

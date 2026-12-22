@@ -39,9 +39,9 @@ func usageBan() {
 	fmt.Fprintln(os.Stderr, "  --source <source>    Source tag (login, portscan, manual, suricata, etc.)")
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Examples:")
-	fmt.Fprintln(os.Stderr, "  nftban-core ban 1.2.3.4")
-	fmt.Fprintln(os.Stderr, "  nftban-core ban 1.2.3.4 --reason \"SSH brute force\"")
-	fmt.Fprintln(os.Stderr, "  nftban-core ban 1.2.3.4 --timeout 3600 --source login")
+	fmt.Fprintln(os.Stderr, "  nftban-core ban 192.0.2.10")
+	fmt.Fprintln(os.Stderr, "  nftban-core ban 192.0.2.10 --reason \"SSH brute force\"")
+	fmt.Fprintln(os.Stderr, "  nftban-core ban 192.0.2.10 --timeout 3600 --source login")
 }
 
 // usageUnban prints usage for the unban command
@@ -51,7 +51,7 @@ func usageUnban() {
 	fmt.Fprintln(os.Stderr, "Remove an IP address from the ban list.")
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Examples:")
-	fmt.Fprintln(os.Stderr, "  nftban-core unban 1.2.3.4")
+	fmt.Fprintln(os.Stderr, "  nftban-core unban 192.0.2.10")
 	fmt.Fprintln(os.Stderr, "  nftban-core unban 2001:db8::1")
 }
 
@@ -62,7 +62,7 @@ func usageCheck() {
 	fmt.Fprintln(os.Stderr, "Check if an IP is whitelisted, blacklisted, or not in any list.")
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Examples:")
-	fmt.Fprintln(os.Stderr, "  nftban-core check 1.2.3.4")
+	fmt.Fprintln(os.Stderr, "  nftban-core check 192.0.2.10")
 	fmt.Fprintln(os.Stderr, "  nftban-core check 2001:db8::1")
 }
 

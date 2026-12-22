@@ -244,9 +244,9 @@ nftban geoban enable                           # country blocking — operator p
 nftban rbl server check
 
 # Common operations
-nftban ban 1.2.3.4                             # permanent ban
-nftban ban 1.2.3.4 --timeout 3600             # 1-hour ban (positive integer seconds)
-nftban unban 1.2.3.4
+nftban ban 192.0.2.10                          # permanent ban
+nftban ban 192.0.2.10 --timeout 3600          # 1-hour ban (positive integer seconds)
+nftban unban 192.0.2.10
 nftban status
 
 # Diagnostics — read-only, safe to run during an incident

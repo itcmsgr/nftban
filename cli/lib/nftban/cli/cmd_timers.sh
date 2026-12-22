@@ -161,6 +161,18 @@ timer_exists() {
     systemctl list-unit-files "$timer" --no-legend 2>/dev/null | grep -q "^$timer"
 }
 
+# v1.241 (row 1276): enabling or disabling a unit needs root. The polkit rules let an operator
+# start and stop the listed units, but systemd does not name the unit when it asks for an
+# enable, so the per-unit list cannot allow it. Say so instead of only "Failed".
+_timer_unit_file_change_hint() {
+    if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
+        echo "   Permission: this change needs root. Run as root: nftban timers $1 $2"
+    else
+        echo "   Check: systemctl status $2"
+    fi
+    return 0
+}
+
 # v1.241: a timer's systemd enablement. nftban_service_is_enabled is the MODULE switch
 # reader: for any name it does not know (every timer) it returns 0, so `timers status`
 # reported every timer as enabled and `timers enable <timer>` answered "already enabled"
@@ -361,6 +373,7 @@ cmd_timers_enable() {
             echo "✅ Successfully enabled $timer_name"
         else
             echo "❌ Failed to enable $timer_name"
+            _timer_unit_file_change_hint enable "$timer_name"
             return 1
         fi
 
@@ -417,6 +430,7 @@ cmd_timers_disable() {
             echo "✅ Successfully disabled $timer_name"
         else
             echo "❌ Failed to disable $timer_name"
+            _timer_unit_file_change_hint disable "$timer_name"
             return 1
         fi
 
