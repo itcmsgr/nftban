@@ -678,6 +678,31 @@ nftban_health_check_pro() {
         return $HEALTH_NOT_INSTALLED
     fi
 
+    # v1.241 D23: without a recorded consent nothing is sent; say so and point at nothing else
+    # (no service or timer FIX lines that would push re-enabling).
+    if ! declare -F nftban_pro_consent_effective >/dev/null 2>&1; then
+        # The library sets shell options when sourced; keep the health run's own.
+        local _pro_opts
+        _pro_opts=$(set +o)
+        # shellcheck source=../lib/nftban_pro.sh
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_pro.sh" >/dev/null 2>&1 || true
+        eval "$_pro_opts"
+    fi
+    if declare -F nftban_pro_consent_effective >/dev/null 2>&1; then
+        local consent
+        consent=$(nftban_pro_consent_effective)
+        if [[ "$consent" != on ]]; then
+            NFTBAN_HEALTH_ISSUES["pro"]="$(nftban_pro_consent_message "$consent")"
+            if [[ "$consent" == off ]]; then
+                NFTBAN_HEALTH_RESULTS["pro"]=$HEALTH_NOT_INSTALLED
+                return $HEALTH_NOT_INSTALLED
+            fi
+            NFTBAN_HEALTH_RESULTS["pro"]=$HEALTH_WARNING
+            return $HEALTH_WARNING
+        fi
+        pro_issues+=("✓ PRO consent: recorded")
+    fi
+
     pro_issues+=("✓ Pro subscription: Enabled")
 
     # Check token file exists

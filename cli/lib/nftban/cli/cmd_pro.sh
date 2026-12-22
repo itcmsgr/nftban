@@ -458,8 +458,12 @@ nftban_pro_cmd_status() {
         inventory_last=$(jq -r '.submitted_at // "never"' "$NFTBAN_PRO_DATA_DIR/last_submit.json" 2>/dev/null || echo "never")
     fi
 
+    # v1.241 D23: consent decides whether anything is sent; a licence never does.
+    local consent
+    consent=$(nftban_pro_consent_effective)
+
     # Determine overall Pro status
-    if [[ "$token_exists" == "true" ]] && [[ "$license_status" == "active" ]]; then
+    if [[ "$token_exists" == "true" ]] && [[ "$license_status" == "active" ]] && [[ "$consent" == on ]]; then
         pro_enabled=true
     fi
 
@@ -467,6 +471,7 @@ nftban_pro_cmd_status() {
         cat << EOF
 {
   "pro_enabled": $pro_enabled,
+  "consent": "${consent%%:*}",
   "token": {
     "exists": $token_exists,
     "valid_permissions": $token_valid,
@@ -495,6 +500,8 @@ EOF
     # Overall status
     if [[ "$pro_enabled" == "true" ]]; then
         echo "  Status: ACTIVE"
+    elif [[ "$token_exists" == "true" && "$consent" != on ]]; then
+        echo "  Status: $(nftban_pro_consent_message "$consent")"
     elif [[ "$token_exists" == "true" ]]; then
         echo "  Status: CONFIGURED (subscription ${license_status})"
     else

@@ -377,6 +377,8 @@ nftban_pro_consent_state() {
     if [[ "${st%% *}" != 0 ]]; then echo "unsafe:directory not owned by root ($d)"; return 0; fi
     if (( 8#${st##* } & 8#022 )); then echo "unsafe:directory is group/world-writable ($d)"; return 0; fi
     if [[ -L "$f" ]]; then echo "unsafe:consent file is a symlink ($f)"; return 0; fi
+    # An account that cannot enter the directory (e.g. nftban-auditor) cannot tell missing from present.
+    if [[ ! -x "$d" ]]; then echo "unreadable"; return 0; fi
     if [[ ! -e "$f" ]]; then echo "missing"; return 0; fi
     if [[ ! -f "$f" ]]; then echo "unsafe:consent file is not a regular file ($f)"; return 0; fi
     st=$(stat -c '%u %a' -- "$f" 2>/dev/null) || { echo "unsafe:cannot stat $f"; return 0; }
@@ -396,18 +398,29 @@ nftban_pro_consent_state() {
 # PRO sender (inventory submit, licence check, remote write enable).
 nftban_pro_consent_given() {
     local st
-    st=$(nftban_pro_consent_state)
-    if nftban_pro_operator_disabled; then
-        echo "PRO disabled by the operator; nothing sent" >&2
-        return 1
-    fi
-    case "$st" in
-        on) return 0 ;;
-        off) echo "PRO disabled by the operator; nothing sent" >&2 ;;
-        missing) echo "PRO paused: consent not recorded after upgrade — run: nftban pro enroll (or nftban metrics enable --pro)" >&2 ;;
-        *) echo "PRO paused: consent record is not trusted (${st#unsafe:}); nothing sent — run as root: nftban pro enroll (or nftban metrics enable --pro)" >&2 ;;
-    esac
+    st=$(nftban_pro_consent_effective)
+    [[ "$st" == on ]] && return 0
+    nftban_pro_consent_message "$st" >&2
     return 1
+}
+
+# nftban_pro_consent_effective: the consent state with the legacy opt-out mark applied
+# (opt-out wins): on | off | missing | unreadable | unsafe:<reason>.
+nftban_pro_consent_effective() {
+    if nftban_pro_operator_disabled; then echo off; return 0; fi
+    nftban_pro_consent_state
+}
+
+# nftban_pro_consent_message <state>: the one wording for a consent state, shared by the
+# senders' gate, `nftban pro status` and `nftban health`.
+nftban_pro_consent_message() {
+    case "$1" in
+        on) echo "PRO consent recorded" ;;
+        off) echo "PRO disabled by the operator; nothing sent" ;;
+        missing) echo "PRO paused: consent not recorded after upgrade — run: nftban pro enroll (or nftban metrics enable --pro)" ;;
+        unreadable) echo "PRO consent cannot be read by this account (run as root or as a member of the nftban group)" ;;
+        *) echo "PRO paused: consent record is not trusted (${1#unsafe:}); nothing sent — run as root: nftban pro enroll (or nftban metrics enable --pro)" ;;
+    esac
 }
 
 # nftban_pro_record_consent on|off <command>: root only. Writes the record through the
@@ -1554,6 +1567,8 @@ export -f nftban_pro_get_server_id
 export -f nftban_pro_collect_inventory
 export -f _nftban_pro_root_write
 export -f nftban_pro_vmagent_config_is_pro
+export -f nftban_pro_consent_effective
+export -f nftban_pro_consent_message
 export -f nftban_pro_save_inventory
 export -f nftban_pro_inventory_changed
 export -f nftban_pro_operator_disabled
