@@ -29,6 +29,9 @@ declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/nft_wri
 # Prevent double-loading
 [[ -n "${NFTBAN_BOOT_PROJECTION_LOADED:-}" ]] && return 0
 NFTBAN_BOOT_PROJECTION_LOADED=1
+# nftban_exec_stdio_only (restorecon must not inherit the nft lock descriptors)
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+source "${BASH_SOURCE[0]%/*}/nft_writers.sh"
 
 # -----------------------------------------------------------------------------
 # PATH AUTHORITY.
@@ -315,7 +318,8 @@ _nftban_boot_emergency_install() {
     chmod 640 "$1" 2>/dev/null || true
     chown root:nftban "$1" 2>/dev/null || true
     mv -f -- "$1" "$2" || { echo "[NFTBan ERROR] emergency ruleset: publication to $2 failed" >&2; return 1; }
-    command -v restorecon >/dev/null 2>&1 && restorecon -F "$2" 2>/dev/null
+    # No inherited nft lock descriptor (FD-LEAK-NFT-OPS-LOCK): the caller holds it.
+    command -v restorecon >/dev/null 2>&1 && nftban_exec_stdio_only restorecon -F "$2" 2>/dev/null
     return 0
 }
 

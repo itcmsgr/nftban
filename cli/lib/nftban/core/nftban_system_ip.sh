@@ -68,10 +68,10 @@ nftban_get_public_ip() {
     if command -v ip &>/dev/null; then
         if [[ "$ip_type" == "ipv4" ]]; then
             # Get first global IPv4 (excluding loopback)
-            ip=$(ip -4 addr show scope global 2>/dev/null | grep -oP '(?<=inet\s)\d+(\.\d+){3}' | head -1)
+            ip=$(nftban_exec_stdio_only ip -4 addr show scope global 2>/dev/null | grep -oP '(?<=inet\s)\d+(\.\d+){3}' | head -1)
         else
             # Get first global IPv6 (excluding link-local fe80::)
-            ip=$(ip -6 addr show scope global 2>/dev/null | grep -oP '(?<=inet6\s)[0-9a-f:]+' | grep -v '^fe80:' | head -1)
+            ip=$(nftban_exec_stdio_only ip -6 addr show scope global 2>/dev/null | grep -oP '(?<=inet6\s)[0-9a-f:]+' | grep -v '^fe80:' | head -1)
         fi
 
         # Return if found via ip command

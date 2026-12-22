@@ -150,6 +150,8 @@ nftban_fhs_load_spec() {
     NFTBAN_FHS_DIRECTORIES["/var/lib/nftban/suricata/cache"]="0750|nftban|nftban|Suricata SID-statistics cache (sid-stats.json snapshot)"
     NFTBAN_FHS_DIRECTORIES["/var/lib/nftban/alerts"]="0750|nftban|nftban|Service-failure alert bookkeeping (throttle timestamps + diagnostic reports)"
     NFTBAN_FHS_DIRECTORIES["/var/lib/nftban/update-backups"]="0750|root|nftban|Update rollback backups (root-owned for integrity)"
+    NFTBAN_FHS_DIRECTORIES["/var/lib/nftban/generated"]="0755|root|root|Generated-policy working tree (root-written, root-read)"
+    NFTBAN_FHS_DIRECTORIES["/var/lib/nftban/generated/logrotate"]="0755|root|root|Log-retention generator state record and lock (root-written, root-read)"
     NFTBAN_FHS_DIRECTORIES["/var/lib/nftban/watchdog"]="0750|nftban|nftban|Watchdog reports and state"
     NFTBAN_FHS_DIRECTORIES["/var/lib/nftban/reports/archive"]="0750|nftban|nftban|Archived reports"
     NFTBAN_FHS_DIRECTORIES["/var/lib/nftban/pro"]="0750|root|nftban|Pro subscription data"
@@ -179,7 +181,7 @@ nftban_fhs_load_spec() {
     NFTBAN_FHS_DIRECTORIES["/run/nftban"]="0755|nftban|nftban|Runtime data (PID files, sockets)"
     NFTBAN_FHS_DIRECTORIES["/run/nftban/botscan"]="0750|nftban|nftban|BotScan read-authority spool (v1.178-A): nftban:nftban access-log lines written by nftban-botscan-collector.service (CAP_DAC_READ_SEARCH) and read by the unprivileged nftban-botscan.service scanner. tmpfs/ephemeral."
     NFTBAN_FHS_DIRECTORIES["/run/nftban-firewall-validate"]="2750|root|nftban|nftban-firewall-validate.service handoff dir (last.json, root:nftban 0640): root writes, the nftban group reads; setgid makes the wrapper's file inherit group nftban without CAP_CHOWN"
-    NFTBAN_FHS_DIRECTORIES["/run/nftban-writers"]="2710|root|nftban|nft write boundary (v1.236): nft_writers.lock and nft_writers.intent. nftband holds the lock SHARED for each kernel transaction; every other nft writer (root shell paths, the boot helper) holds it EXCLUSIVE. v1.238: also the root locks nft_operations.lock (the OUTER nft lock, taken before nft_writers.lock), session_whitelist.lock and maintenance.lock (moved from /run/nftban). Root writes only. v1.240: setgid, the nftban group has search permission only, to read the plan records by name."
+    NFTBAN_FHS_DIRECTORIES["/run/nftban-writers"]="2710|root|nftban|nft write boundary (v1.236): nft_writers.lock and nft_writers.intent. nftband holds the lock SHARED for each kernel transaction; every other nft writer (root shell paths, the boot helper) holds it EXCLUSIVE. v1.238: also the root locks nft_operations.lock (the OUTER nft lock, taken before nft_writers.lock), session_whitelist.lock and maintenance.lock (moved from /run/nftban). Root writes only. v1.240: setgid, the nftban group has search permission only, to read the plan records by name. v1.241 (firewall integrity, RC1): also every nft script or fragment root loads, because a name the service account can replace must never reach nft: nftband's set-replace scripts (nftban-setrepl-*/nftban-elemrepl-*.nft), the CLI's apply_ruleset fragments (nftban_flush_*, nftban_geoban_*, nftban_trust_frag_*) and the feeds fallback work directory (nftban_feeds.*). Gate: scripts/ci/check-nft-script-root-dir.sh."
 
     # Shared Directories
     NFTBAN_FHS_DIRECTORIES["/usr/share/nftban"]="0755|root|root|Shared application data"

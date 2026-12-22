@@ -493,7 +493,7 @@ nftban_report_email_generate() {
     else
         # Fallback to direct reads
         if [[ -r /proc/loadavg ]]; then
-            read -r _ load_5m _ < /proc/loadavg
+            IFS=$' \t\n' read -r _ load_5m _ < /proc/loadavg
         fi
         cpu_count=$(nproc 2>/dev/null || echo 1)
         if [[ -r /proc/meminfo ]]; then

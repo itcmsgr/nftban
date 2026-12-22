@@ -1126,8 +1126,26 @@ readonly MAIL_METRICS_FILE="${NFTBAN_MAIL_METRICS_FILE:-${NFTBAN_DATA_DIR}/metri
 readonly MAIL_COUNTERS_DIR="${NFTBAN_DATA_DIR}/metrics/counters"
 
 _mail_counter_inc() {
-    local counter_name="$1"
-    local transport="${2:-unknown}"
+    # v1.241 FS-NOFOLLOW-001: both name parts come from closed literal sets, so the counter
+    # path is a constant directory plus a known name (a transport or counter value from the
+    # configuration can no longer carry "/" or ".." into the path). The sets are the ones
+    # _mail_write_metrics reads; any other value was written but never read, and is skipped.
+    local counter_name transport
+    case "${1:-}" in
+        attempts) counter_name="attempts" ;;
+        success)  counter_name="success" ;;
+        failures) counter_name="failures" ;;
+        *) return 0 ;;
+    esac
+    case "${2:-}" in
+        sendmail) transport="sendmail" ;;
+        postfix)  transport="postfix" ;;
+        curl)     transport="curl" ;;
+        msmtp)    transport="msmtp" ;;
+        mailx)    transport="mailx" ;;
+        exim)     transport="exim" ;;
+        *) return 0 ;;
+    esac
     local counter_file="${MAIL_COUNTERS_DIR}/mail_${counter_name}_${transport}"
 
     mkdir -p "$MAIL_COUNTERS_DIR" 2>/dev/null || true

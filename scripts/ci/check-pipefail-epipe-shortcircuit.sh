@@ -376,6 +376,194 @@ product_population() {
 }
 
 # =============================================================================
+# --ifs-split (v1.241 IFS sweep, #1760 class) — same strict-mode plane, second hazard
+# =============================================================================
+# The CLI runs every command module under IFS=$'\n\t' (lib/strict.sh:39, sourced
+# by cmd_init and by each module), the same strict mode that sets pipefail above.
+# That IFS has NO SPACE, so a space-separated value is never split:
+#     read -r a b <<<"1 2"          a="1 2", b=""
+#     read -r -a arr <<<"1 2"       one element
+#     for x in $list                list="a b" -> one pass over "a b"
+#     for x in $(f)                 f echoes "${arr[@]}" joined by spaces -> one pass
+# MEASURED (v1.241): stats top IPs always [], health system_resources invalid
+# JSON, dsr verify UNKNOWN for every producer, `botguard list --set=all` one
+# glued set name, login whitelist never matching a two-entry list.
+#
+# DETECTED, in the product population above (what ships and what units run):
+#   R1  `read` with two or more names, or -a, without an IFS= prefix on the
+#       same command and without an IFS assignment earlier in the function
+#   R2  `for x in $(f)` where f's body is `echo "${arr[@]}"` / `echo "${!arr[@]}"`
+#   R3  `for x in $v` where v is assigned a literal containing a space in the
+#       same function or at file level, or v is never assigned in the file
+#       (configuration/environment input)
+# NOT DETECTED (declared, not hidden): `for x in $(cmd)` over any other
+# command (newline producers are correct under this IFS; 51 measured sites),
+# unquoted $v passed as command arguments, `set -- $v`.
+# FIX SHAPES: `IFS=$' \t\n' read -r a b`; for lists, the botscan pattern
+#   `local -a xs=(); IFS=' ' read -ra xs <<<"$v"; for x in "${xs[@]}"`.
+# Zero allowlist: a finding is fixed, never declared away.
+# IFS_SPLIT_MODE=report (default) prints and exits 0; blocking exits 1.
+ifs_split_detect() { # <file>... -> "R<n>\t<file>:<line>\t<statement>"
+    python3 - "$@" <<'PY'
+import re, sys, shlex
+FUNC = re.compile(r'^(\s*)(?:function\s+)?([A-Za-z_][\w:.-]*)\s*\(\)\s*\{?')
+READ = re.compile(r'(?:^|[;&|({!]|\bdo|\bthen|\bwhile|\buntil|\bif|\belse)\s*((?:[A-Za-z_]\w*=(?:\$\'[^\']*\'|\'[^\']*\'|"[^"]*"|\S*)\s+)*)read\s+([^<;|&)]*)')
+FORVAR = re.compile(r'\bfor\s+\w+\s+in\s+\$\{?([A-Za-z_]\w*)\}?\s*(?:;|$)')
+FORCMD = re.compile(r'\bfor\s+\w+\s+in\s+\$\(\s*([A-Za-z_]\w*)\s*\)\s*(?:;|$)')
+JOIN = re.compile(r'^\s*echo\s+"\$\{!?\w+\[[@*]\]\}"\s*$')
+def strip(l):  # drop a trailing comment outside quotes
+    q = None; o = []
+    for i, c in enumerate(l):
+        if q:
+            o.append(c)
+            if c == q and (q == "'" or l[i-1] != "\\"): q = None
+            continue
+        if c in "'\"": q = c
+        elif c == "#" and (i == 0 or l[i-1] in " \t;"): break
+        o.append(c)
+    return "".join(o)
+def qmask(l):  # quoted text -> x, so words inside strings never match
+    q = None; o = []
+    for i, c in enumerate(l):
+        if q:
+            o.append(c if c == q else "x")
+            if c == q and (q == "'" or l[i-1] != "\\"): q = None
+            continue
+        if c in "'\"": q = c
+        o.append(c)
+    return "".join(o)
+def heredoc(L):
+    skip = set(); term = None
+    for i, l in enumerate(L):
+        if term is not None:
+            if l.strip() == term: term = None
+            else: skip.add(i)
+            continue
+        m = re.search(r"(?<!<)<<(?!<)-?\s*['\"]?([A-Za-z_]\w*)['\"]?", strip(l))
+        if m: term = m.group(1)
+    return skip
+src = {}
+for f in sys.argv[1:]:
+    try: src[f] = open(f, encoding="utf-8", errors="replace").read().split("\n")
+    except OSError: continue
+joiners = set()
+for L in src.values():
+    cur = None
+    for l in L:
+        m = FUNC.match(l)
+        if m: cur = m.group(2)
+        if cur and JOIN.match(l): joiners.add(cur)
+for f, L in src.items():
+    HD = heredoc(L); spans = []; cur = None
+    for i, l in enumerate(L):
+        m = FUNC.match(l)
+        if m and cur is None: cur, ind, st = m.group(2), m.group(1), i; continue
+        if cur and re.match(r'^' + re.escape(ind) + r'\}\s*$', l): spans.append((st, i)); cur = None
+    def span(i):
+        for a, b in spans:
+            if a <= i <= b: return a, b
+        return None
+    def local_ifs(i):
+        sp = span(i)
+        for k in range(sp[0] if sp else 0, i):
+            s = strip(L[k]).strip()
+            if re.match(r'^(?:local\s+)?IFS=\S*$', s) or re.match(r'^local\s+IFS(\s|=|$)', s): return True
+        return False
+    for i, l in enumerate(L):
+        if i in HD: continue
+        s = strip(l); qs = qmask(s)
+        for m in READ.finditer(qs):
+            pre = s[m.start(1):m.end(1)]
+            try: args = shlex.split(s[m.start(2):m.end(2)])
+            except ValueError: args = s[m.start(2):m.end(2)].split()
+            names = []; arr = False; j = 0
+            while j < len(args):
+                t = args[j]
+                if t.startswith("-") and len(t) > 1:
+                    if "a" in t[1:]: arr = True; j += 2; continue
+                    j += 2 if t[-1] in "dtunpN" else 1; continue
+                if re.match(r'^[A-Za-z_]\w*$', t): names.append(t); j += 1; continue
+                break
+            same_line = re.search(r'(?:^|[;{(]\s*)(?:local\s+)?IFS=[^\s;]*\s*;', s[:m.start(1)])
+            if (len(names) >= 2 or arr) and "IFS=" not in pre and not same_line and not local_ifs(i):
+                print("R1\t%s:%d\t%s" % (f, i + 1, s.strip()))
+        m = FORCMD.search(qs)
+        if m and m.group(1) in joiners and not local_ifs(i):
+            print("R2\t%s:%d\t%s" % (f, i + 1, s.strip()))
+        m = FORVAR.search(qs)
+        if m and not local_ifs(i):
+            v = m.group(1); sp = span(i)
+            lit = re.compile(r'(?:^|\s)(?:local\s+|readonly\s+|declare\s+(?:-\w+\s+)?)?' + re.escape(v) + r'="[^"$]*\s[^"$]*"')
+            body = L[sp[0]:i] if sp else L[:i]
+            top = [x for x in L if not x.startswith((" ", "\t"))]
+            if any(lit.search(strip(x)) for x in body + top):
+                print("R3\t%s:%d\t%s" % (f, i + 1, s.strip()))
+            elif not any(re.search(r'(?:^|[\s;(])(?:local\s+|declare\s+\S*\s*|readonly\s+|export\s+)?' + re.escape(v) + r'=|\bfor\s+' + re.escape(v) + r'\b|\bread\b.*\b' + re.escape(v) + r'\b', strip(x)) for x in L):
+                print("R3\t%s:%d\t%s" % (f, i + 1, s.strip()))
+PY
+}
+
+ifs_split_selftest() {
+    local t; t="$(mktemp -d)"
+    cat > "$t/fx.sh" <<'FIXTURE'
+p1() { read -r a b <<<"$x"; }
+p2() { read -r -a arr <<<"$x"; }
+joined() {
+    echo "${!MAP[@]}"
+}
+p3() { for s in $(joined); do :; done; }
+p4() { local sets="a b c"; for s in $sets; do :; done; }
+p5() { for w in $EXTERNAL_KEY; do :; done; }
+n1() { IFS=$' \t\n' read -r a b <<<"$x"; }
+n2() { local IFS=,; read -r a b <<<"$x"; }
+n3() { while IFS= read -r line; do :; done <<<"$x"; }
+n4() { read -r -p "Type yes to confirm: " answer; }
+n5() { echo "  (read from the kernel)"; }
+n6() { local -a xs=(); IFS=' ' read -ra xs <<<"$v"; for x in "${xs[@]}"; do :; done; }
+n7() { local one="single"; for x in $one; do :; done; }
+n8() { for f in $(find . -type f); do :; done; }
+n9() { cat <<EOF
+rc 0 means it ran; read the report for a b c
+EOF
+}
+FIXTURE
+    local got want bad=0
+    got="$(ifs_split_detect "$t/fx.sh" | awk -F'\t' '{split($2,a,":"); print $1":"a[2]}' | tr '\n' ' ')"
+    want="R1:1 R1:2 R2:6 R3:7 R3:8 "
+    if [[ "$got" == "$want" ]]; then
+        echo "SELFTEST ifs-split detect: PASS (5 IFS-sensitive forms found; 9 safe forms ignored)"
+    else
+        echo "SELFTEST ifs-split detect: FAIL — want [$want] got [$got]"; bad=1
+    fi
+    rm -rf "$t"
+    return "$bad"
+}
+
+if [[ "${1:-}" == "--ifs-split-selftest" ]]; then
+    ifs_split_selftest
+    exit $?
+fi
+if [[ "${1:-}" == "--ifs-split" ]]; then
+    mode="${IFS_SPLIT_MODE:-report}"
+    case "$mode" in report|blocking) ;; *) echo "FAIL [IFS_SPLIT_MODE] '$mode' is not report|blocking"; exit 1 ;; esac
+    mapfile -t ifs_files < <(product_population)
+    if [[ "${#ifs_files[@]}" -eq 0 ]]; then
+        echo "FAIL [IFS_SPLIT_EMPTY_POPULATION] product_population() resolved to 0 files"; exit 1
+    fi
+    ifs_findings="$(ifs_split_detect "${ifs_files[@]}")"
+    n_ifs=0
+    [[ -n "$ifs_findings" ]] && n_ifs="$(printf '%s\n' "$ifs_findings" | wc -l)"
+    if [[ -n "$ifs_findings" ]]; then
+        printf '%s\n' "$ifs_findings" | while IFS=$'\t' read -r rule site stmt; do
+            printf 'FINDING [IFS_SPLIT_%s] %s: %s\n' "$rule" "$site" "$stmt"
+        done
+    fi
+    echo "IFS_SPLIT population=${#ifs_files[@]} files findings=${n_ifs// /} mode=$mode"
+    [[ "$mode" == "blocking" && "$n_ifs" -ne 0 ]] && exit 1
+    exit 0
+fi
+
+# =============================================================================
 # ASSERTIONS — a population bug of this shape is invisible: the guard still runs,
 # still prints OK, and simply inspects less. So the populations are PROVEN, not
 # trusted. Each helper prints its failures and echoes the failure COUNT.

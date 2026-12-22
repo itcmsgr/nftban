@@ -556,6 +556,10 @@ _rebuild_preserve_regression_evidence() {
     local base="${NFTBAN_LOG_DIR:-/var/log/nftban}/update-runs"
     local run_id="${NFTBAN_RUN_ID:-}"
     [[ -n "$run_id" ]] || run_id="rebuild-${_NFTBAN_REBUILD_OPERATION_ID:-unknown}-$(date -u +%Y%m%dT%H%M%SZ)"
+    # v1.241 FS-NOFOLLOW-001: the run id is one directory name under update-runs. The ids
+    # this tree uses (<date>-<pid>, rebuild-<pid>-<ns>-<date>) are [A-Za-z0-9_-]; anything
+    # else (a "/" or ".." from the environment or --operation-id) becomes "_".
+    run_id="${run_id//[^A-Za-z0-9_-]/_}"
     local dir="$base/$run_id"
     mkdir -p "$dir" 2>/dev/null || {
         echo "WARNING: could not create forensic evidence directory $dir — the rollback stands; evidence not preserved." >&2

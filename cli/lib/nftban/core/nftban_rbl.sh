@@ -1210,7 +1210,15 @@ nftban_rbl_cache_set() {
     #       stdin = check results
 
     local ip="$1"
-    local cache_file="${NFTBAN_RBL_CACHE_DIR}/${ip}.cache"
+    # v1.241 FS-NOFOLLOW-001: the cache name is the address; an IPv4/IPv6 literal is
+    # [0-9A-Fa-f.:]. Anything else is refused, so the name cannot carry "/" out of the cache
+    # directory. The substitution in the path is the identity after this check; it lets
+    # the gate prove the directory.
+    if [[ -z "$ip" || "$ip" != "${ip//[^0-9A-Fa-f.:]/}" ]]; then
+        echo "nftban_rbl_cache_set: not an IP address: $ip" >&2
+        return 1
+    fi
+    local cache_file="${NFTBAN_RBL_CACHE_DIR}/${ip//[^0-9A-Fa-f.:]/_}.cache"
 
     # Create cache directory if needed
     mkdir -p "$NFTBAN_RBL_CACHE_DIR" || return 1

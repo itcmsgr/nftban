@@ -1045,7 +1045,8 @@ _nftban_fwd_hostzone_preview() {
         echo "  Listeners: UNKNOWN (the listener reader could not run ss or a fallback): check them before you confirm."
     else
         echo "  Host listeners that would STOP answering from $ifn:"
-        while read -r pr po ad; do
+        # The listener lines are "<proto> <port> <addr>"; the CLI runs with IFS=$'\n\t'.
+        while IFS=$' \t\n' read -r pr po ad; do
             [[ -n "$po" ]] || continue
             cov=0
             while IFS= read -r line; do
