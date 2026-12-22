@@ -166,7 +166,7 @@ timer_exists() {
 # enable, so the per-unit list cannot allow it. Say so instead of only "Failed".
 _timer_unit_file_change_hint() {
     if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
-        echo "   Permission: this change needs root. Run as root: nftban timers $1 $2"
+        echo "   Permission: your account may start and stop this timer, not enable or disable it. From a root shell: nftban timers $1 $2"
     else
         echo "   Check: systemctl status $2"
     fi

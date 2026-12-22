@@ -148,7 +148,7 @@ if [[ $ROOT == true ]]; then
 else
     out=$(bash -c 'source "$1" >/dev/null 2>&1; set +e; echo x | _nftban_pro_root_write "$2/never"; echo "rc=$?"' _ "$LIBDIR/lib/nftban_pro.sh" "$W" 2>&1)
 fi
-grep -qx "rc=1" <<<"$out" && grep -q "requires root" <<<"$out" && ok "N: refused for a non-root caller" || no "N: $(tr '\n' '|' <<<"$out")"
+grep -qx "rc=1" <<<"$out" && grep -q "only a root shell can write" <<<"$out" && ok "N: refused for a non-root caller" || no "N: $(tr '\n' '|' <<<"$out")"
 
 echo "PASS=$PASS FAIL=$FAIL SKIP=$SKIP"
 [[ $FAIL -eq 0 ]]

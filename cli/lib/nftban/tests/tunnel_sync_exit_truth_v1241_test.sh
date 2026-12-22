@@ -129,12 +129,12 @@ OUT=$(bash -c 'log(){ echo "[$1] $2"; }; source "$1"; _nft_fragment_warn "x"' _ 
 is "maintenance log function is used when it exists" "[WARN] x" "$OUT"
 if grep -qE '^[[:space:]]+log "WARN"' <<<"$(grep -v '_nft_fragment_warn' "$FRAG" | grep 'SYNPROXY')"; then no "a direct log call is left"; else ok "no direct log call left"; fi
 
-echo "[5b] timers: a refused enable says that root is needed"
+echo "[5b] timers: a refused enable names the root shell and the command"
 awk '/^_timer_unit_file_change_hint\(\) \{/{f=1} f{print} f&&/^\}/{exit}' "$LIB/cli/cmd_timers.sh" | sed 's/[$]{EUID:-[$](id -u)}/$FAKE_UID/' > "$W/hint.sh"
 OUT=$(FAKE_UID=1000 bash -c 'source "$1"; _timer_unit_file_change_hint enable nftban-health.timer' _ "$W/hint.sh" 2>&1)
-if [[ "$OUT" == *"needs root"* && "$OUT" == *"nftban timers enable nftban-health.timer"* ]]; then ok "operator: root needed, with the command"; else no "operator hint" "$OUT"; fi
+if [[ "$OUT" == *"From a root shell: nftban timers enable nftban-health.timer"* ]]; then ok "operator: root shell named, with the command"; else no "operator hint" "$OUT"; fi
 OUT=$(FAKE_UID=0 bash -c 'source "$1"; _timer_unit_file_change_hint disable nftban-health.timer' _ "$W/hint.sh" 2>&1)
-if [[ "$OUT" != *"needs root"* && "$OUT" == *"systemctl status nftban-health.timer"* ]]; then ok "root: not blamed on permission"; else no "root hint" "$OUT"; fi
+if [[ "$OUT" != *"root shell"* && "$OUT" == *"systemctl status nftban-health.timer"* ]]; then ok "root: not blamed on permission"; else no "root hint" "$OUT"; fi
 
 echo "[6] the config alias helper is loaded from its real place"
 ALIAS=$(grep -oE 'NFTBAN_LIB_DIR:-/usr/lib/nftban\}/lib/nftban_config_alias\.sh' "$LIB/helpers/suricata_effective_config.sh" || true)

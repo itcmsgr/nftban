@@ -321,7 +321,7 @@ _nftban_pro_root_write() {
     local target="$1" d st
     d=$(dirname -- "$target")
     if [[ $EUID -ne 0 ]]; then
-        cat >/dev/null; echo "ERROR: writing $target requires root" >&2; return 1
+        cat >/dev/null; echo "ERROR: only a root shell can write $target" >&2; return 1
     fi
     st=$(stat -c '%u %a' -- "$d" 2>/dev/null) || { cat >/dev/null; echo "ERROR: $d is missing" >&2; return 1; }
     if [[ -L "$d" || "${st%% *}" != 0 ]] || (( 8#${st##* } & 8#022 )); then
@@ -470,8 +470,8 @@ nftban_pro_consent_message() {
         on) echo "PRO consent recorded" ;;
         off) echo "PRO disabled by the operator; nothing sent" ;;
         missing) echo "PRO paused: consent not recorded after upgrade — run: nftban pro enroll (or nftban metrics enable --pro)" ;;
-        unreadable) echo "PRO consent cannot be read by this account (run as root or as a member of the nftban group)" ;;
-        *) echo "PRO paused: consent record is not trusted (${1#unsafe:}); nothing sent — run as root: nftban pro enroll (or nftban metrics enable --pro)" ;;
+        unreadable) echo "PRO consent cannot be read by this account (use an account in the nftban group, or a root shell)" ;;
+        *) echo "PRO paused: consent record is not trusted (${1#unsafe:}); nothing sent — from a root shell: nftban pro enroll (or nftban metrics enable --pro)" ;;
     esac
 }
 
@@ -483,7 +483,7 @@ nftban_pro_record_consent() {
     local value="$1" by="${2:-nftban}"
     case "$value" in on|off) ;; *) echo "ERROR: consent must be on or off" >&2; return 1 ;; esac
     if [[ $EUID -ne 0 ]]; then
-        echo "ERROR: recording PRO consent requires root (run: sudo nftban ...)" >&2
+        echo "ERROR: PRO consent can be recorded only from a root shell; nothing was changed" >&2
         return 1
     fi
     case "$(nftban_pro_consent_state)" in

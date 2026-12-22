@@ -190,7 +190,7 @@ if [[ $ROOT == true ]]; then
         no "G7 on: $(tr '\n' '|' <<<"$out")"
     fi
 else
-    if grep -qx "rc=1" <<<"$out" && [[ ! -e "$W/g7/etc/pro.consent" ]] && grep -q "requires root" <<<"$out"; then
+    if grep -qx "rc=1" <<<"$out" && [[ ! -e "$W/g7/etc/pro.consent" ]] && grep -q "only from a root shell" <<<"$out"; then
         ok "G7 a non-root caller cannot record consent (no file written)"
     else
         no "G7 non-root: $(tr '\n' '|' <<<"$out")"
