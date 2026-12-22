@@ -7,16 +7,19 @@
 // meta:type="test"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-12-22"
-// meta:description="writeCacheNoFollow in an isolated fixture directory: a symlinked parent is refused (target dir untouched), a symlink or hardlink planted at the cache name is replaced by a regular file (link target untouched), mode is set on the descriptor, no temp is left."
+// meta:description="writeCacheNoFollow in an isolated fixture directory: a symlinked parent is refused (target dir untouched), a symlink or hardlink planted at the cache name is replaced by a regular file (link target untouched), mode is set on the descriptor, no temp is left; a directory the shared root-only writers refuse is written."
 // =============================================================================
 
 package stats
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/itcmsgr/nftban/internal/safety"
 )
 
 func TestWriteCacheNoFollow_SymlinkedParentRefused(t *testing.T) {
@@ -35,6 +38,28 @@ func TestWriteCacheNoFollow_SymlinkedParentRefused(t *testing.T) {
 	}
 	if ents, _ := os.ReadDir(victimDir); len(ents) != 0 {
 		t.Fatalf("link target directory written: %v", ents)
+	}
+}
+
+// /run/nftban belongs to the service account, so for root the trusted-directory rule of
+// internal/safety refuses it. Without root the same rule refuses a group-writable directory:
+// the cache writer must not depend on it.
+func TestWriteCacheNoFollow_DirectoryRefusedBySafetyIsWritten(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	if err := safety.SafeWriteFile(filepath.Join(dir, "control"), []byte("x"), 0o640); !errors.Is(err, safety.ErrInsecureDirectory) {
+		t.Fatalf("control: the shared writer must refuse this directory, got %v", err)
+	}
+	dst := filepath.Join(dir, "set_counts.json")
+	for _, want := range []string{`{"n":1}`, `{"n":2}`} {
+		if err := writeCacheNoFollow(dst, []byte(want), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(dst); string(b) != want {
+			t.Fatalf("content %q, want %q", b, want)
+		}
 	}
 }
 
