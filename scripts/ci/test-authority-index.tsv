@@ -84,6 +84,7 @@ bounded_reporting_corrections_v1238_test	cli/lib/nftban/tests/bounded_reporting_
 build_provenance_source_v1232_test	cli/lib/nftban/tests/build_provenance_source_v1232_test.sh	release	test	build-provenance	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 build_tree_cleanliness_v1229_4_test	cli/lib/nftban/tests/build_tree_cleanliness_v1229_4_test.sh	cross-cutting	test	core	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 check_ban_sets_v1240_test	cli/lib/nftban/tests/check_ban_sets_v1240_test.sh	cli	test	check	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+checks_ifs_split_v1241_test	cli/lib/nftban/tests/checks_ifs_split_v1241_test.sh	cli	test	health	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 checksum_population_v1229_4_test	cli/lib/nftban/tests/checksum_population_v1229_4_test.sh	cross-cutting	test	core	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 cidr_merge_bounded_test	cli/lib/nftban/tests/cidr_merge_bounded_test.sh	geoban	test	cidr-conversion-boundedness	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	300		
 cidr_merge_failclosed_test	cli/lib/nftban/tests/cidr_merge_failclosed_test.sh	geoban	test	cidr-conversion-truth	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
