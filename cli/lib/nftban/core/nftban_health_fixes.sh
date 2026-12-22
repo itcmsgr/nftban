@@ -343,8 +343,8 @@ nftban_health_fix_permissions() {
             # v1.241: the result is kept and returned (it was discarded, so a refused repair ended
             # as "Fix complete!"). The remaining steps still run.
             local _hf_rc=0
-            # Runtime files whose owner or mode differs, but which nobody else can write, are a
-            # warning (rc 3) when this process may not correct them. Everything else is a failure.
+            # A runtime file that nobody else can write, and this process may not correct: warning (rc 3).
+            # shellcheck disable=SC2034  # read by perms_sweep (core/nftban_permissions.sh)
             local PERMS_HARMLESS_AS_WARNING=1 _PERMS_RUN_LEFT=0
             nftban_permissions_enforce_all --no-usr || _hf_rc=1
             [[ $_hf_rc -eq 0 && $_PERMS_RUN_LEFT -gt 0 ]] && _hf_rc=3
