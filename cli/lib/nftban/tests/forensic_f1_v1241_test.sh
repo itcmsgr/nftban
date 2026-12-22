@@ -164,7 +164,7 @@ mk_base() { # <name> -> sandbox path in $SB
     printf 'ip whitelist_ipv4 ipv4_addr\nip blacklist_ipv4 ipv4_addr\nip blacklist_manual_ipv4 ipv4_addr\nip6 whitelist_ipv6 ipv6_addr\nip6 blacklist_ipv6 ipv6_addr\n' > "$SB/nft.sets"
     : > "$SB/nft.members"
     echo $((S - 5 * 86400)) > "$SB/st/start"; echo active > "$SB/st/active"; echo $((S - 9 * 86400)) > "$SB/st/boot"
-    printf '# NFTBan never-ban exemption list\n' > "$SB/lib/botscan/exempt.list"
+    printf '# NFTBan never-ban exemption list\n' > "$SB/lib/state/exempt.list"
     printf '# whitelist\n' > "$SB/etc/whitelist.d/99-manual.conf"
     # bans.log: anchor in .1 (2 days before since), other addresses inside the window
     printf '%s|login|%s|ZZ|BANNED|ssh_invalid_user|a1|900|temp\n' "$(bl $((S - 2 * 86400)))" "$OTHER" > "$SB/log/bans.log.1"
@@ -290,7 +290,7 @@ chk "current enforcement ENFORCED blacklist_ipv4 with expiry" J "$SB/r" '.curren
 mk_base wl
 printf '# whitelist\n# office\n192.0.2.0/24  # ADDED_BY=test\n' > "$SB/etc/whitelist.d/99-manual.conf"
 echo "whitelist_ipv4 $WLIP" >> "$SB/nft.members"
-echo "192.0.2.0/24" >> "$SB/lib/botscan/exempt.list"
+echo "192.0.2.0/24" >> "$SB/lib/state/exempt.list"
 run "$SB/r" ip "$WLIP" --until "$UISO" --json
 std_checks "$SB/r" "WL-01"
 chk "WL-01 rc 0 SUCCESS" bash -c "[[ \$(cat $SB/r.rc) == 0 ]] && jq -e '.execution_status==\"SUCCESS\"' $SB/r.out >/dev/null"

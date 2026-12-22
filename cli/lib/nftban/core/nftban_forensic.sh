@@ -422,7 +422,7 @@ _fx_collect_configured() {
 
 # S3: the daemon's published never-ban list (membership only; class not exposed).
 _fx_collect_daemon_list() {
-    local ip="$1" f="${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/exempt.list" line
+    local ip="$1" f="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/exempt.list" line
     FX_DAEMON_LIST="not member"
     local den
     if den=$(_fx_denied_ancestor "$f"); then FX_DAEMON_LIST="UNAVAILABLE(permission denied: ${den})"; return 0; fi
@@ -1743,7 +1743,7 @@ nftban_forensic_status() {
     local -a rows=(
         "kernel.sets|kernel sets|kernel set lookup (nft, read only)|$nftr|now|-"
         "exemption.configured|whitelist.d|$C/whitelist.d|$(_fx_rd "$C/whitelist.d")|now|-"
-        "exemption.daemon_list|daemon never-ban list|$D/botscan/exempt.list|$(_fx_rd "$D/botscan/exempt.list")|now|-"
+        "exemption.daemon_list|daemon never-ban list|$D/state/exempt.list|$(_fx_rd "$D/state/exempt.list")|now|-"
         "banlog|bans.log + rotated|$L/bans.log|$(_fx_rd "$L/bans.log")|$(_fx_oldest_record "$L/bans.log" banlog)|-"
         "permanent.record|permanent record|$D/state/permanent_bans.json|$(_fx_rd "$D/state/permanent_bans.json")|now|-"
         "journal.nftband|nftband journal|journalctl -u nftband|$jr|${jold}|-"

@@ -896,11 +896,18 @@ func (m *Module) processBatchSignals() {
 // and (false,err) on a lock/stat/rename failure (a broken hand-off).
 func (m *Module) renameSignalForConsume(signalFile, consumingFile string) (bool, error) {
 	lockPath := signalFile + ".lock"
-	lockF, err := os.OpenFile(filepath.Clean(lockPath), os.O_RDWR|os.O_CREATE, 0600)
+	// v1.241 FS-NOFOLLOW (D13 A, documented boundary). The producer (service account) must take
+	// this same lock beside its own signal file, so the lock stays in its directory. Nothing is
+	// written through it, and the signals it orders are untrusted input: tampering with it can only
+	// lose or delay that account's own signals. O_NOFOLLOW: root never opens or creates a link's target.
+	lockF, err := os.OpenFile(filepath.Clean(lockPath), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
 	if err != nil {
 		return false, fmt.Errorf("open lock %s: %w", lockPath, err)
 	}
 	defer func() { _ = lockF.Close() }()
+	if fi, serr := lockF.Stat(); serr != nil || !fi.Mode().IsRegular() {
+		return false, fmt.Errorf("lock %s is not a regular file", lockPath)
+	}
 	if err := syscall.Flock(int(lockF.Fd()), syscall.LOCK_EX); err != nil { // #nosec G115 -- fd fits in int
 		return false, fmt.Errorf("flock %s: %w", lockPath, err)
 	}

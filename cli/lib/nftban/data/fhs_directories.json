@@ -619,10 +619,10 @@
       },
       {
         "path": "/var/lib/nftban/stats/profiles",
-        "mode": "0750",
-        "owner": "nftban",
+        "mode": "2750",
+        "owner": "root",
         "group": "nftban",
-        "description": "Stats profiles",
+        "description": "Stats profiles: pprof files written by root (nftband), read by the nftban group",
         "created_by": "tmpfiles"
       },
       {
@@ -723,10 +723,10 @@
       },
       {
         "path": "/var/lib/nftban/panels",
-        "mode": "0750",
-        "owner": "nftban",
+        "mode": "2750",
+        "owner": "root",
         "group": "nftban",
-        "description": "Panel integration state",
+        "description": "Panel integration state: written by root, read by the nftban group",
         "created_by": "tmpfiles"
       },
       {
@@ -747,10 +747,10 @@
       },
       {
         "path": "/var/lib/nftban/recorder",
-        "mode": "0750",
-        "owner": "nftban",
+        "mode": "2750",
+        "owner": "root",
         "group": "nftban",
-        "description": "Flight recorder events and snapshots",
+        "description": "Flight recorder events and snapshots: written by root, read by the nftban group",
         "created_by": "tmpfiles"
       },
       {
@@ -771,16 +771,16 @@
       },
       {
         "path": "/var/lib/nftban/suricata",
-        "mode": "0750",
-        "owner": "nftban",
+        "mode": "2750",
+        "owner": "root",
         "group": "nftban",
-        "description": "Suricata integration state",
+        "description": "Suricata integration state: written by root, read by the nftban group",
         "created_by": "tmpfiles"
       },
       {
         "path": "/var/lib/nftban/suricata/cache",
-        "mode": "0750",
-        "owner": "nftban",
+        "mode": "2750",
+        "owner": "root",
         "group": "nftban",
         "description": "Suricata SID-statistics cache (sid-stats.json snapshot)",
         "created_by": "tmpfiles"

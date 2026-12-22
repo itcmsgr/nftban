@@ -1101,7 +1101,7 @@ _nftban_health_botscan_facts() {
     fi
     # v1.219.0 PR-B — consumer hand-off truth from the daemon status snapshot (cheap jq read).
     # handoff=UNKNOWN when the daemon hasn't written it yet (honest, never assumed-healthy).
-    local cs="${NFTBAN_DATA_DIR:-/var/lib/nftban}/botguard/botscan_consumer_status.json"
+    local cs="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/botscan_consumer_status.json"
     local handoff="UNKNOWN" stale="UNKNOWN"
     if [[ -r "$cs" ]] && command -v jq &>/dev/null; then
         handoff=$(jq -r '.batch_handoff_errors//0' "$cs" 2>/dev/null) || handoff="UNKNOWN"
@@ -1256,7 +1256,7 @@ _nftban_health_render_botscan() {
     #   DEGRADED COVERAGE != ABSENT ENFORCEMENT.
     #   ABSENCE OF EVIDENCE != EVIDENCE OF ABSENCE.
     local _bs_enf="UNPROVEN"
-    [[ -s "${NFTBAN_DATA_DIR:-/var/lib/nftban}/botguard/botscan_ban_evidence.jsonl" ]] && _bs_enf="PROVEN"
+    [[ -s "${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/botscan_ban_evidence.jsonl" ]] && _bs_enf="PROVEN"
 
     # v1.219.0 PR-B — a broken consumer hand-off (batch signals not draining to the kernel)
     # must NOT read as healthy/enforcing: the scanner produces bans but they are not applied.
@@ -1455,7 +1455,7 @@ nftban_health_check_botscan() {
             # correct — degraded coverage IS an operator concern — but the wording
             # must not assert that enforcement has stopped.
             local _bs_enf2="UNPROVEN"
-            [[ -s "${NFTBAN_DATA_DIR:-/var/lib/nftban}/botguard/botscan_ban_evidence.jsonl" ]] && _bs_enf2="PROVEN"
+            [[ -s "${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/botscan_ban_evidence.jsonl" ]] && _bs_enf2="PROVEN"
             if [[ "$_bs_enf2" == "PROVEN" ]]; then
                 NFTBAN_HEALTH_ISSUES["botscan"]="HTTP Exploit Scanner ENABLED · ${hs} — COVERAGE DEGRADED (some sources not scanned); enforcement PROVEN by durable ban evidence"
             else

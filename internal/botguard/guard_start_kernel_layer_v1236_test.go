@@ -53,7 +53,10 @@ func startWithStubbedApply(t *testing.T, enabled bool, applyErr error) (*Module,
 	m.InitEnforcer(q)
 	m.config.Enabled = enabled
 	dir := t.TempDir()
-	m.config.BatchSignalFile = filepath.Join(dir, "batch_signals.jsonl")
+	m.config.BatchSignalFile = filepath.Join(dir, "botguard", "batch_signals.jsonl") // truth files: dir/state (v1.241)
+	if err := os.Mkdir(filepath.Join(dir, "botguard"), 0o750); err != nil {
+		t.Fatal(err)
+	}
 	// v1.237 TEST-BOTGUARD-START-TEMPDIR-CLEANUP-RACE: no ticker cycle may start during the test.
 	m.config.LoopInterval = time.Hour
 	m.verifier = NewFCrDNSVerifier(m.config, nil)
@@ -77,7 +80,7 @@ func startWithStubbedApply(t *testing.T, enabled bool, applyErr error) (*Module,
 // 2026-11-13).
 func waitConsumerFirstDrain(t *testing.T, dir string) {
 	t.Helper()
-	status := filepath.Join(dir, botscanConsumerStatusName)
+	status := filepath.Join(dir, "state", botscanConsumerStatusName)
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		if _, err := os.Stat(status); err == nil {

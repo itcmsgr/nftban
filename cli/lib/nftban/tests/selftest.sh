@@ -1556,12 +1556,12 @@ _whitelist_contains() {
 # v1.241: is <ip> on the daemon's published never-ban list? Since v1.238.4 (#1542)
 # host-owned addresses are deliberately KEPT OUT of whitelist_ipv4/6; the never-ban
 # exemption resolver protects them at the ban boundary (Backend.Ban refuses an exempt
-# IP) and nftband publishes its resolved list to botscan/exempt.list (one IP or CIDR
+# IP) and nftband publishes its resolved list to state/exempt.list (one IP or CIDR
 # per line; cmd/nftband/main.go EnableExemptionGuard). Exact lines and IPv4 CIDRs are
 # matched; host-owned addresses are published as exact lines.
 # Returns 0 covered, 1 not covered, 2 list not readable (cannot verify).
 _never_ban_covers() {
-    local ip="$1" list="${NFTBAN_EXEMPT_LIST:-/var/lib/nftban/botscan/exempt.list}"
+    local ip="$1" list="${NFTBAN_EXEMPT_LIST:-/var/lib/nftban/state/exempt.list}"
     local line net bits a b c d n m ipn
     [[ -r "$list" ]] || return 2
     if grep -qxF -- "$ip" "$list"; then
@@ -1600,7 +1600,7 @@ _host_ip_protection_row() {
         TESTS_PASSED=$((TESTS_PASSED + 1))
         passed_ips+=("$ip")
     elif [[ $rc -eq 2 ]]; then
-        log_warn "${label} $ip — cannot verify: not whitelisted and the never-ban list (${NFTBAN_EXEMPT_LIST:-/var/lib/nftban/botscan/exempt.list}) is not readable (is nftband running? run as root)"
+        log_warn "${label} $ip — cannot verify: not whitelisted and the never-ban list (${NFTBAN_EXEMPT_LIST:-/var/lib/nftban/state/exempt.list}) is not readable (is nftband running? run as root)"
         TESTS_SKIPPED=$((TESTS_SKIPPED + 1))
     else
         log_fail "${label} $ip is neither whitelisted nor on the never-ban list - RISK OF LOCKOUT"

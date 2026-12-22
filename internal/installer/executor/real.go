@@ -144,9 +144,8 @@ func (r *RealExecutor) FileExists(path string) bool {
 
 // PendingD13Dirs are the fhs.RequiredDirs entries that are nftban-owned or group-writable
 // (class N): fhs.EnsureDirectories creates them by name until D13 decides how root writes
-// there. A parity test keeps this list equal to that subset of fhs.RequiredDirs.
+// there (installer owner/mode calls: lane/v1241-fhs-dirs-nofollow). A parity test keeps this list equal to that subset of fhs.RequiredDirs.
 var PendingD13Dirs = []string{
-	"/var/lib/nftban/panels",
 	"/var/lib/nftban/banned",
 	"/var/lib/nftban/whitelist",
 	"/var/lib/nftban/reports",
@@ -159,7 +158,6 @@ var PendingD13Dirs = []string{
 	"/var/lib/nftban/metrics",
 	"/var/lib/nftban/snapshots",
 	"/var/lib/nftban/exports",
-	"/var/lib/nftban/stats/profiles",
 	"/var/lib/nftban/queue",
 	"/var/lib/nftban/queue/pending",
 	"/var/lib/nftban/queue/work",
@@ -169,9 +167,7 @@ var PendingD13Dirs = []string{
 	"/var/lib/nftban/tunnel",
 	"/var/lib/nftban/login",
 	"/var/lib/nftban/portscan",
-	"/var/lib/nftban/recorder",
 	"/var/lib/nftban/staging",
-	"/var/lib/nftban/suricata",
 	"/var/lib/nftban/watchdog",
 	"/var/log/nftban",
 	"/var/log/nftban/reports",

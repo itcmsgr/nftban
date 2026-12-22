@@ -116,7 +116,7 @@ func main() {
 	// boundary (Backend.Ban). Establishes the never-ban invariant for admin/management/
 	// whitelist/system/live-SSH IPs across ALL ban paths, and publishes the resolved
 	// exempt list for the unprivileged BotScan scanner to suppress signals cheaply.
-	d.backend.EnableExemptionGuard(configDir, dataDir+"/botscan/exempt.list")
+	d.backend.EnableExemptionGuard(configDir, dataDir+"/state/exempt.list") // v1.241 D13 B: root-owned state/, not the scanner account's botscan/
 
 	// Initialize dynamic watchdog
 	if err := d.initWatchdog(); err != nil {

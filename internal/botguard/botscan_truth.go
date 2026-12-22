@@ -52,12 +52,16 @@ const (
 	botscanEvidenceMaxBytes   = 512 * 1024 // soft cap; tail-trim to ~half when exceeded (bounded growth)
 )
 
-// botscanTruthDir co-locates the truth artifacts with batch_signals.jsonl (DataDir/botguard).
+// botscanTruthDir is the root-owned state directory beside the batch-signal directory:
+// DataDir/botguard/batch_signals.jsonl -> DataDir/state.
+// v1.241 FS-NOFOLLOW (D13 B): only root (nftband) writes these two files, and health/status
+// report enforcement from them, so they no longer live in botguard/, which the service account
+// owns and where it could replace them. state/ is root:nftban 2750 (build/fhs-spec.yaml).
 func (m *Module) botscanTruthDir() string {
 	if m.config.BatchSignalFile != "" {
-		return filepath.Dir(m.config.BatchSignalFile)
+		return filepath.Join(filepath.Dir(filepath.Dir(m.config.BatchSignalFile)), "state")
 	}
-	return "/var/lib/nftban/botguard"
+	return "/var/lib/nftban/state"
 }
 
 // writeBotscanConsumerStatus atomically snapshots the consumer/hand-off counters so the shell
@@ -105,14 +109,13 @@ func (m *Module) writeBotscanConsumerStatus() {
 	b = append(b, '\n')
 	// Durable atomic write via the project's fsync-before-rename safety writer (v1.176 idiom).
 	//
-	// v1.240 (fleet audit 2026-12-06): 0644, not 0600. nftband writes this file as root;
-	// its reader is the shell health check, which nftban-health.service runs as the
-	// nftban account. With 0600 root:root that reader could never open it, so the daily
-	// health report said "handoff=UNKNOWN (daemon status not yet written)" on every host
-	// while an interactive root `nftban health` showed the counters. The file holds
-	// counters only, and its directory (/var/lib/nftban/botguard, 0750 nftban:nftban)
-	// already limits who can reach it.
-	_ = safety.SafeWriteFile(filepath.Join(dir, botscanConsumerStatusName), b, 0o644)
+	// The reader is the shell health check, which nftban-health.service runs as the nftban
+	// account (v1.240, fleet audit 2026-12-06: with 0600 root:root it could never open the file).
+	// v1.241: 0640; the setgid state directory gives the file group nftban at creation.
+	if err := safety.SafeMkdirAll(dir, 0o750); err != nil {
+		return
+	}
+	_ = safety.SafeWriteFile(filepath.Join(dir, botscanConsumerStatusName), b, 0o640)
 }
 
 // appendBotscanEvidence appends a bounded durable evidence record for an ENFORCED BotScan ban.
@@ -146,14 +149,16 @@ func (m *Module) appendBotscanEvidence(sig *BatchSignal, setName string, ttlSec 
 		return
 	}
 	b = append(b, '\n')
+	if err := safety.SafeMkdirAll(dir, 0o750); err != nil {
+		return
+	}
 	path := filepath.Join(dir, botscanBanEvidenceName)
 	// Bounded growth: tail-trim before appending if the log has grown past the soft cap.
 	if fi, serr := os.Stat(path); serr == nil && fi.Size() > botscanEvidenceMaxBytes {
 		trimBotscanEvidence(path)
 	}
-	// Append-only bounded JSONL log; path is internally derived from the trusted config
-	// (BatchSignalFile dir), never user input.
-	f, err := os.OpenFile(filepath.Clean(path), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) // #nosec G304 -- path from trusted config (DataDir/botguard)
+	// Append-only bounded JSONL log in the root-owned state directory.
+	f, err := safety.SafeOpenFile(path, safety.SafeAppendFlags(), 0o640)
 	if err != nil {
 		return
 	}
@@ -163,7 +168,7 @@ func (m *Module) appendBotscanEvidence(sig *BatchSignal, setName string, ttlSec 
 
 // trimBotscanEvidence keeps the most-recent line-aligned tail of the evidence log. Best-effort.
 func trimBotscanEvidence(path string) {
-	data, err := os.ReadFile(filepath.Clean(path)) // #nosec G304 -- path from trusted config (DataDir/botguard)
+	data, err := os.ReadFile(filepath.Clean(path)) // #nosec G304 -- path from trusted config (DataDir/state)
 	if err != nil {
 		return
 	}
@@ -176,5 +181,5 @@ func trimBotscanEvidence(path string) {
 		tail = tail[i+1:] // drop the partial first line so records stay whole
 	}
 	// Durable atomic replace via the project's fsync-before-rename safety writer (v1.176 idiom).
-	_ = safety.SafeWriteFile(path, tail, 0o600)
+	_ = safety.SafeWriteFile(path, tail, 0o640)
 }

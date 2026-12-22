@@ -905,23 +905,17 @@ directories:
       retention_mode: managed
       retention_owner: internal
       retention_evidence: "internal/stats CleanupProfiles via collector runCleanup (ProfileRetentionDays + ProfileMaxCount)"
-      mode: "0750"
-      owner: nftban
+      mode: "2750"
+      owner: root
       group: nftban
-      description: "Stats profiles"
+      description: "Stats profiles: pprof files written by root (nftband), read by the nftban group"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
-      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
-      # root can change this directory, so a root writer must use a safe helper
-      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
-      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
-      fs_contract:
-        writers: []  # none resolved by the v1.241 inventory
-        readers: [root, nftban]
-        data_class: unknown
-        write_mechanism: any
-        trust_boundary: no-writer-found
-        exceptions: []
+      note: |
+        v1.241 FS-NOFOLLOW (D13 B). Writer: root only, nftband (`nftban watchdog snapshot` over IPC,
+        cmd/nftband/daemon_handlers_stats.go; automatic profiles, internal/watchdog/executor.go), via
+        internal/safety. Readers: root and the nftban group (`nftban watchdog profiles`). Files are
+        root:nftban 0640 (glob entries below); excluded with stats/ from the /var/lib/nftban sweep.
 
     - path: /var/lib/nftban/queue
       artifact_class: state
@@ -1161,23 +1155,17 @@ directories:
     - path: /var/lib/nftban/panels
       artifact_class: state
       retention_mode: unclassified
-      mode: "0750"
-      owner: nftban
+      mode: "2750"
+      owner: root
       group: nftban
-      description: "Panel integration state"
+      description: "Panel integration state: written by root, read by the nftban group"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
-      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
-      # root can change this directory, so a root writer must use a safe helper
-      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
-      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
-      fs_contract:
-        writers: [nftban, root]
-        readers: [nftban, root]
-        data_class: authoritative
-        write_mechanism: safe-helper
-        trust_boundary: mixed
-        exceptions: []
+      note: |
+        v1.241 FS-NOFOLLOW (D13 B). enabled.conf decides which panel ports the firewall opens
+        (internal/ports/panel_loader.go), so it is firewall policy input. Writers: root only (`nftban
+        panel enable|disable`, internal/ports SetPanelEnabled). root:nftban 0640 (glob entry below);
+        excluded from the /var/lib/nftban sweep.
 
     - path: /var/lib/nftban/portscan
       artifact_class: state
@@ -1224,23 +1212,16 @@ directories:
     - path: /var/lib/nftban/recorder
       artifact_class: state
       retention_mode: unclassified
-      mode: "0750"
-      owner: nftban
+      mode: "2750"
+      owner: root
       group: nftban
-      description: "Flight recorder events and snapshots"
+      description: "Flight recorder events and snapshots: written by root, read by the nftban group"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
-      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
-      # root can change this directory, so a root writer must use a safe helper
-      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
-      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
-      fs_contract:
-        writers: []  # none resolved by the v1.241 inventory
-        readers: [root, nftban]
-        data_class: unknown
-        write_mechanism: any
-        trust_boundary: no-writer-found
-        exceptions: []
+      note: |
+        v1.241 FS-NOFOLLOW (D13 B). Writer: root only, nftband (internal/watchdog/flight_recorder.go,
+        events/ and snapshots/ below it, via internal/safety). No reader outside nftband. Files are
+        root:nftban 0640 (glob entries below); excluded from the /var/lib/nftban sweep.
 
     - path: /var/lib/nftban/staging
       artifact_class: state
@@ -1295,50 +1276,31 @@ directories:
     - path: /var/lib/nftban/suricata
       artifact_class: state
       retention_mode: unclassified
-      mode: "0750"
-      owner: nftban
+      mode: "2750"
+      owner: root
       group: nftban
-      description: "Suricata integration state"
+      description: "Suricata integration state: written by root, read by the nftban group"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
-      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
-      # root can change this directory, so a root writer must use a safe helper
-      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
-      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
-      fs_contract:
-        writers: []  # none resolved by the v1.241 inventory
-        readers: [root, nftban]
-        data_class: unknown
-        write_mechanism: any
-        trust_boundary: no-writer-found
-        exceptions: []
+      note: |
+        v1.241 FS-NOFOLLOW (D13 B). Holds only cache/ (below), which root writes: a root-owned
+        directory under a service-account-owned parent is not protected, so both are root:nftban 2750.
 
     - path: /var/lib/nftban/suricata/cache
       artifact_class: state
       retention_mode: unclassified
-      mode: "0750"
-      owner: nftban
+      mode: "2750"
+      owner: root
       group: nftban
       description: "Suricata SID-statistics cache (sid-stats.json snapshot)"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
       note: |
-        v1.175 FHS-SMELL-SIDSTATS: the daemon's suricata SID-stats snapshot moved here from
-        /etc/nftban/suricata/cache/sid-stats.json (mutable runtime cache must not live under
-        /etc, which FHS reserves for config). nftban-owned because the daemon (User=nftban)
-        rewrites it on every auto-save tick via safety.SafeWriteFile (atomic since v1.171).
-        cache.go migrates the old /etc copy on first startup. See internal/suricata/stats/cache.go.
-      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
-      # root can change this directory, so a root writer must use a safe helper
-      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
-      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
-      fs_contract:
-        writers: [root]
-        readers: [nftban, root]
-        data_class: cache
-        write_mechanism: safe-helper
-        trust_boundary: root-into-nftban
-        exceptions: []
+        v1.175 FHS-SMELL-SIDSTATS: the suricata SID-stats snapshot moved here from
+        /etc/nftban/suricata/cache/sid-stats.json; internal/suricata/stats/cache.go migrates the old copy
+        on first startup. v1.241 FS-NOFOLLOW (D13 B): the only writer is root (nftban-core suricata), via
+        internal/safety, so the directory is root:nftban 2750 (it was declared nftban:nftban). sid-stats.json
+        root:nftban 0640 (glob entry below); excluded from the /var/lib/nftban sweep.
 
     - path: /var/lib/nftban/alerts
       artifact_class: state
@@ -1549,6 +1511,15 @@ directories:
       description: "Log files"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
+      note: |
+        v1.241 FS-NOFOLLOW trust boundary (D13 A). Units running as the service account and the
+        shell CLI create and rotate files here, so the directory stays nftban:nftban; root's Go
+        writers (nftband, nftban-core, installer) open their logs with O_NOFOLLOW and require a
+        regular file, so a link planted here never redirects root. It does NOT protect the content:
+        the service account can alter or delete any log here, so a log is not proof against that
+        account. Hard links rely on fs.protected_hardlinks. Two readers do take input from it:
+        the bans.log repeat-offender count (internal/escalation) and the pre-v1.234 immutable-flag
+        evidence in installer.log (lib/nftban_immutable_owned.sh).
       # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
       # root can change this directory, so a root writer must use a safe helper
       # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
@@ -2311,6 +2282,10 @@ file_permissions:
       # root's (directories: notes). Glob entries below.
       - "/var/lib/nftban/analytics"
       - "/var/lib/nftban/stats"
+      # v1.241 FS-NOFOLLOW (D13 B): recorder/, suricata/ and panels/ are root's too. Glob entries below.
+      - "/var/lib/nftban/recorder"
+      - "/var/lib/nftban/suricata"
+      - "/var/lib/nftban/panels"
 
   # v1.238 (SEC-FEED-STAGING-SNAPSHOTS-OWNED-BY-NFTBAN-ACCOUNT, owner 2026-11-20): enforced feed
   # snapshots. Root downloads them (nftban-core feeds update) and four root consumers turn them into
@@ -2373,6 +2348,58 @@ file_permissions:
   - path: /var/lib/nftban/stats/history
     artifact_class: state
     pattern: "*.json"
+    mode: "0640"
+    owner: root
+    group: nftban
+    glob: true
+    type: file
+
+  # v1.241 FS-NOFOLLOW (D13 B): pprof profiles and their sidecars, flight recorder, SID-statistics
+  # snapshot and panel state. Written by root; a copy left nftban:nftban by the former sweep is
+  # restored in place by the generated policy.
+  - path: /var/lib/nftban/stats/profiles
+    artifact_class: state
+    pattern: "*.pprof"
+    mode: "0640"
+    owner: root
+    group: nftban
+    glob: true
+    type: file
+  - path: /var/lib/nftban/stats/profiles
+    artifact_class: state
+    pattern: "*.pprof.json"
+    mode: "0640"
+    owner: root
+    group: nftban
+    glob: true
+    type: file
+  - path: /var/lib/nftban/recorder/events
+    artifact_class: state
+    pattern: "*.jsonl"
+    mode: "0640"
+    owner: root
+    group: nftban
+    glob: true
+    type: file
+  - path: /var/lib/nftban/recorder/snapshots
+    artifact_class: state
+    pattern: "*.json"
+    mode: "0640"
+    owner: root
+    group: nftban
+    glob: true
+    type: file
+  - path: /var/lib/nftban/suricata/cache
+    artifact_class: state
+    pattern: "*.json"
+    mode: "0640"
+    owner: root
+    group: nftban
+    glob: true
+    type: file
+  - path: /var/lib/nftban/panels
+    artifact_class: state
+    pattern: "*.conf"
     mode: "0640"
     owner: root
     group: nftban
@@ -2696,6 +2723,35 @@ file_permissions:
     exact: true
     type: file
     note: "ruleset fingerprint baseline (nftband/nftban-core write)."
+  # v1.241 FS-NOFOLLOW (D13 B): three files nftband (root) writes, moved out of service-account
+  # directories (botguard/, botscan/). Copies left at the old paths are not read.
+  - path: /var/lib/nftban/state
+    artifact_class: state
+    pattern: "botscan_consumer_status.json"
+    mode: "0640"
+    owner: root
+    group: nftban
+    exact: true
+    type: file
+    note: "BotScan hand-off counters (nftband writes; health reads)."
+  - path: /var/lib/nftban/state
+    artifact_class: state
+    pattern: "botscan_ban_evidence.jsonl"
+    mode: "0640"
+    owner: root
+    group: nftban
+    exact: true
+    type: file
+    note: "BotScan ban evidence (nftband appends, bounded; status/health/botscan status read)."
+  - path: /var/lib/nftban/state
+    artifact_class: state
+    pattern: "exempt.list"
+    mode: "0640"
+    owner: root
+    group: nftban
+    exact: true
+    type: file
+    note: "resolved never-ban list (nftband writes; BotScan scanner and forensic read)."
 
   # Root-only TRUST MARKERS (v1.237). Declared, never enforced: the permission repair must not re-own
   # them, so a file the service account planted while state/ was writable never becomes a marker.

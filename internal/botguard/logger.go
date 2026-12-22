@@ -37,7 +37,10 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
+
+	"github.com/itcmsgr/nftban/internal/safety"
 )
 
 // Logger writes structured log entries for the bot guard module.
@@ -53,18 +56,20 @@ type Logger struct {
 // Creates the log directory if it doesn't exist.
 func NewLogger(logDir string) (*Logger, error) {
 	// Ensure log directory exists
-	if err := os.MkdirAll(filepath.Clean(logDir), 0750); err != nil {
-		return nil, fmt.Errorf("create botguard log dir %s: %w", logDir, err)
+	if _, err := os.Stat(logDir); os.IsNotExist(err) {
+		if err := safety.SafeMkdirAll(filepath.Clean(logDir), 0750); err != nil {
+			return nil, fmt.Errorf("create botguard log dir %s: %w", logDir, err)
+		}
 	}
 
 	mainPath := filepath.Join(logDir, "botguard.log")
-	mainFile, err := os.OpenFile(filepath.Clean(mainPath), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600) // #nosec G304 -- path from nftbanconf (trusted)
+	mainFile, err := openLogNoFollow(mainPath)
 	if err != nil {
 		return nil, fmt.Errorf("open botguard.log: %w", err)
 	}
 
 	decisionsPath := filepath.Join(logDir, "decisions.log")
-	decisionsFile, err := os.OpenFile(filepath.Clean(decisionsPath), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600) // #nosec G304 -- path from nftbanconf (trusted)
+	decisionsFile, err := openLogNoFollow(decisionsPath)
 	if err != nil {
 		if closeErr := mainFile.Close(); closeErr != nil {
 			return nil, fmt.Errorf("open decisions.log: %w (also failed to close main: %v)", err, closeErr)
@@ -77,6 +82,21 @@ func NewLogger(logDir string) (*Logger, error) {
 		decisionsFile: decisionsFile,
 		logDir:        logDir,
 	}, nil
+}
+
+// openLogNoFollow opens one of the two logs above for append.
+// v1.241 FS-NOFOLLOW (D13 A; trust boundary: fhs-spec /var/log/nftban note): the service account
+// owns the log directory, so a link at the name is refused and a FIFO never blocks the daemon.
+func openLogNoFollow(path string) (*os.File, error) {
+	f, err := os.OpenFile(filepath.Clean(path), os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600) // #nosec G304 -- path from nftbanconf (trusted)
+	if err != nil {
+		return nil, err
+	}
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	return f, nil
 }
 
 // Close closes both log files.

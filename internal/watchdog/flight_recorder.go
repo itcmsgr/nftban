@@ -27,6 +27,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/itcmsgr/nftban/internal/safety"
 )
 
 // Recorder maintains a flight recorder for watchdog events
@@ -208,14 +210,16 @@ func (r *Recorder) flushEventsLocked() error {
 	}
 
 	eventDir := filepath.Join(r.config.RecorderDir, "events")
-	if err := os.MkdirAll(eventDir, 0750); err != nil {
+	// v1.241 FS-NOFOLLOW (D13 B): recorder/ is root:nftban 2750 (fhs-spec); created and written
+	// through internal/safety, which refuses a link and a directory another account controls.
+	if err := safety.SafeMkdirAll(eventDir, 0750); err != nil {
 		return err
 	}
 
 	filename := fmt.Sprintf("events_%s.jsonl", time.Now().Format("2006-01-02"))
 	path := filepath.Join(eventDir, filename)
 
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0640)
+	f, err := safety.SafeOpenFile(path, safety.SafeAppendFlags(), 0640)
 	if err != nil {
 		return err
 	}
@@ -247,7 +251,7 @@ func (r *Recorder) writeSnapshotLocked(snapshot *Snapshot) error {
 	}
 
 	snapshotDir := filepath.Join(r.config.RecorderDir, "snapshots")
-	if err := os.MkdirAll(snapshotDir, 0750); err != nil {
+	if err := safety.SafeMkdirAll(snapshotDir, 0750); err != nil { // v1.241 D13 B
 		return err
 	}
 
@@ -259,7 +263,7 @@ func (r *Recorder) writeSnapshotLocked(snapshot *Snapshot) error {
 		return err
 	}
 
-	if err := os.WriteFile(path, data, 0640); err != nil {
+	if err := safety.SafeWriteFile(path, data, 0640); err != nil {
 		return err
 	}
 

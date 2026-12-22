@@ -105,7 +105,8 @@ func LoadEnabledPanels() ([]string, error) {
 func SetPanelEnabled(panelName string, enabled bool) error {
 	// Ensure state directory exists
 	stateDir := filepath.Dir(PanelStateFile)
-	if err := os.MkdirAll(stateDir, 0755); err != nil {
+	// v1.241 FS-NOFOLLOW (D13 B): panels/ is root:nftban 2750 (fhs-spec); the file is firewall input.
+	if err := safety.SafeMkdirAll(stateDir, 0750); err != nil {
 		return fmt.Errorf("failed to create state directory: %w", err)
 	}
 
@@ -161,7 +162,7 @@ func SetPanelEnabled(panelName string, enabled bool) error {
 		}
 	}
 
-	if err := safety.SafeWriteFile(PanelStateFile, []byte(sb.String()), 0644); err != nil {
+	if err := safety.SafeWriteFile(PanelStateFile, []byte(sb.String()), 0640); err != nil {
 		return fmt.Errorf("failed to write panel state file: %w", err)
 	}
 
