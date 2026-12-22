@@ -674,6 +674,7 @@ version_date_coherence_v1228_7_test	cli/lib/nftban/tests/version_date_coherence_
 version_path_snapshot_zabbix_v1241_test	cli/lib/nftban/tests/version_path_snapshot_zabbix_v1241_test.sh	cli	test	version	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 version_release_date_authority_test	cli/lib/nftban/tests/version_release_date_authority_test.sh	release	test	version	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 vuln_gate_falsifiability_v1235_test	cli/lib/nftban/tests/vuln_gate_falsifiability_v1235_test.sh	security	test	vulnerability-gates	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+watchdog_no_pipeline_probe_v1241_test	cli/lib/nftban/tests/watchdog_no_pipeline_probe_v1241_test.sh	health	test	watchdog-metrics	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 watchdog_proc_walk_vmrss_v1240_test	cli/lib/nftban/tests/watchdog_proc_walk_vmrss_v1240_test.sh	health	test	watchdog-proc-walk	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 watchdog_single_battery_v1229_8_test	cli/lib/nftban/tests/watchdog_single_battery_v1229_8_test.sh	health	test	watchdog-orchestration	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 watchdog_update_swap_race_v1983_test	cli/lib/nftban/tests/watchdog_update_swap_race_v1983_test.sh	update	test	watchdog-update-swap	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			

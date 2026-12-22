@@ -91,10 +91,16 @@ grep -qF 'feeds.WriteFeedDirFile(dir, name, ' <<<"$wd" && grep -qF 'feedFileOwne
     && ok "writeFeedFile delegates to the one feed-directory writer with the snapshot owner" || no "writeFeedFile does not use feeds.WriteFeedDirFile"
 wf=$(awk '/^func WriteFeedDirFile\(/ {f=1} f {print} f && /^\}/ {exit}' "$GO_WRITER")
 lno(){ local n; n=$(grep -nF -- "$1" <<<"$wf" || true); printf '%s' "${n%%:*}"; }
-l_root=$(lno 'os.OpenRoot(dir)'); l_open=$(lno 'root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)')
-l_own=$(lno 'out.Chown(uid, gid)'); l_mod=$(lno 'out.Chmod(0o640)'); l_ren=$(lno 'root.Rename(tmpName, name)')
-[[ -n "$l_root" && -n "$l_open" && -n "$l_own" && -n "$l_mod" && -n "$l_ren" ]] && (( l_root < l_open && l_open < l_own && l_own < l_mod && l_mod < l_ren )) \
-    && ok "Go writer: confined to the feed dir (os.Root), exclusive 0600 create, owner, then 0640, then rename" || no "Go writer creation order" "root=$l_root open=$l_open own=$l_own mode=$l_mod rename=$l_ren"
+# v1.241 OPEN-FSETID: the empty temp file is created exclusively at its final mode (feedFileMode
+# 0640) and chmod runs only when fstat shows another mode (an unconditional chmod in the setgid
+# root:nftban dir triggered a CAP_FSETID denial per file). The invariant kept: no content is written
+# before the owner and the mode are final, and the rename comes last.
+l_root=$(lno 'os.OpenRoot(dir)'); l_open=$(lno 'root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, feedFileMode)')
+l_own=$(lno 'out.Chown(uid, gid)'); l_mod=$(lno 'chmodFile(out, feedFileMode)'); l_wr=$(lno 'out.Write(data)'); l_ren=$(lno 'root.Rename(tmpName, name)')
+[[ -n "$l_root" && -n "$l_open" && -n "$l_own" && -n "$l_mod" && -n "$l_wr" && -n "$l_ren" ]] && (( l_root < l_open && l_open < l_own && l_own < l_mod && l_mod < l_wr && l_wr < l_ren )) \
+    && ok "Go writer: confined to the feed dir (os.Root), exclusive create, owner, then mode, then content, then rename" || no "Go writer creation order" "root=$l_root open=$l_open own=$l_own mode=$l_mod write=$l_wr rename=$l_ren"
+grep -qxF 'const feedFileMode os.FileMode = 0o640' "$GO_WRITER" \
+    && ok "Go writer: feed files are 0640 (feedFileMode)" || no "feedFileMode is not 0o640"
 grep -qE 'user\.Lookup\("nftban"\)' "$GO_FEEDS" "$GO_WRITER" && no "Go writer still looks up the nftban USER as owner" || ok "Go writer does not make the service account the owner"
 
 echo "=== single-feed update dispatch ==="
