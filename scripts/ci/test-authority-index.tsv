@@ -664,7 +664,7 @@ tunnel_scoring_boundaries_v1239_test	cli/lib/nftban/tests/tunnel_scoring_boundar
 tunnel_status_scan_result_v1239_test	cli/lib/nftban/tests/tunnel_status_scan_result_v1239_test.sh	tunnel	test	tunnel-dns-parsers	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 tunnel_sync_exit_truth_v1241_test	cli/lib/nftban/tests/tunnel_sync_exit_truth_v1241_test.sh	cli	test	tunnel	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 typed_nft_probe_v1228_4_test	cli/lib/nftban/tests/typed_nft_probe_v1228_4_test.sh	cli	test	nft-probe-authority	CI_STATIC	ci-bash	true	false	false	false	false	false			
-unchecked_write_truth_v1241_test	cli/lib/nftban/tests/unchecked_write_truth_v1241_test.sh		test	cli-dispatch	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
+unchecked_write_truth_v1241_test	cli/lib/nftban/tests/unchecked_write_truth_v1241_test.sh	cli	test	cli-dispatch	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 uninstall_firewall_ownership_message_v225_test	cli/lib/nftban/tests/uninstall_firewall_ownership_message_v225_test.sh	packaging	test	packaging	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 uninstall_release_tables_lock_v1238_test	cli/lib/nftban/tests/uninstall_release_tables_lock_v1238_test.sh	core	test	packaging	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 uninstall_sh_critical_safety_v1229_test	cli/lib/nftban/tests/uninstall_sh_critical_safety_v1229_test.sh	packaging	test	uninstall-lifecycle	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
@@ -683,6 +683,7 @@ update_msg_recovered_v174_test	cli/lib/nftban/tests/update_msg_recovered_v174_te
 update_preflight_memory_arm_v1240_test	cli/lib/nftban/tests/update_preflight_memory_arm_v1240_test.sh	update	test	update	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_progress_visibility_v1232_test	cli/lib/nftban/tests/update_progress_visibility_v1232_test.sh	update	test	update-progress-visibility	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_run_human_log_gatea_test	cli/lib/nftban/tests/update_run_human_log_gatea_test.sh	update	test	lifecycle-log-forensics	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+update_unexpected_args_v1241_test	cli/lib/nftban/tests/update_unexpected_args_v1241_test.sh	cli	test	rollback	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_warning_taxonomy_v2164_test	cli/lib/nftban/tests/update_warning_taxonomy_v2164_test.sh	update	test	warning-taxonomy	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_warnings_actionable_v1229_10_test	cli/lib/nftban/tests/update_warnings_actionable_v1229_10_test.sh	update	test	update-report-truth	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 upgrade_forward_stop_v1235_test	cli/lib/nftban/tests/upgrade_forward_stop_v1235_test.sh	packaging	test	upgrade-forward-stop	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			

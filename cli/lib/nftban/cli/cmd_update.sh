@@ -2207,6 +2207,35 @@ _cmd_update_auto_apply() {
     return $?
 }
 
+# _update_args_ok <subcommand> [args...]: v1.241 an argument that the subcommand does not use is refused
+# before anything is downloaded or replaced. 'update github --dryrun' skipped the unknown option and ran
+# a real update. rc 0 = go on, 1 = refused (reason on stderr), 2 = help was asked for.
+_update_args_ok() {
+    local sub="$1" arg pos="" bad=""
+    shift
+    for arg in "$@"; do
+        case "$sub:$arg" in
+            *:--json|*:-j|*:--plain|*:--quiet) ;;
+            *:help|*:--help|*:-h) return 2 ;;
+            github:rollback|github:--rollback|git:rollback|git:--rollback|local:rollback|local:--rollback) return 0 ;;
+            github:--force|github:-f|github:force|github:reinstall|github:--skip-checksum|github:repair|github:--repair|github:fix|github:list|github:--list) ;;
+            git:--force|git:-f|git:force|git:reinstall|git:repair|git:--repair|git:fix|git:list|git:--list) ;;
+            local:--force|local:-f|local:force|local:reinstall|local:repair|local:--repair|local:fix|local:list|local:--list) ;;
+            github:-*|git:-*|local:-*) bad="$arg"; break ;;
+            github:*|git:*|local:*) if [[ -n "$pos" ]]; then bad="$arg"; break; fi; pos="$arg" ;;
+            *) bad="$arg"; break ;;
+        esac
+    done
+    [[ -n "$bad" ]] || return 0
+    {
+        echo "ERROR: unexpected argument for 'nftban update ${sub}': '${bad//[^[:print:]]/?}'"
+        echo "No changes were made."
+        echo "  Show the forms:      nftban update help"
+        echo "  Check for a release: nftban update check"
+    } >&2
+    return 1
+}
+
 _cmd_update_help() {
     cat << EOF
 NFTBan Update - Multi-source update system
@@ -3227,6 +3256,15 @@ nftban_cmd_update() {
     fi
 
     case "$cmd" in
+        github|git|local|force|--force|reinstall|repair|--repair|fix|recommit|--recommit|revalidate)
+            local _uargs=0
+            _update_args_ok "$cmd" "$@" || _uargs=$?
+            if [[ $_uargs -eq 2 ]]; then _cmd_update_help; return 0; fi
+            [[ $_uargs -eq 0 ]] || return 1
+            ;;
+    esac
+
+    case "$cmd" in
         check|--check|-c)
             _cmd_update_check "$@"
             ;;
@@ -3252,7 +3290,7 @@ nftban_cmd_update() {
                         shift; _update_banner; echo ""; _do_rollback "$@"; return $? ;;
                     list|--list)
                         _update_banner; _list_backups; return $? ;;
-                    -*) shift ;;  # Skip unknown flags
+                    -*) shift ;;  # output flags only: _update_args_ok refused the others
                     *) version_arg="$1"; shift ;;
                 esac
             done
