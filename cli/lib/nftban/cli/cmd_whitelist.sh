@@ -217,6 +217,7 @@ nftban_whitelist_add_ip() {
         echo "ERROR: Invalid IP/CIDR format: $ip" >&2
         return 1
     fi
+    _nftban_wl_reject_overbroad "$ip" || return 1
 
     # Validate IP format and determine family
     # v1.39.0: Check both blacklist_manual_* (hash) and blacklist_* (interval) sets
@@ -524,6 +525,7 @@ nftban_whitelist_add_static_ip() {
         echo "ERROR: Invalid IP/CIDR format: $ip" >&2
         return 1
     fi
+    _nftban_wl_reject_overbroad "$ip" || return 1
     if [[ $EUID -ne 0 ]]; then
         echo "ERROR: PolicyKit/polkit authorization failed or insufficient privileges to write $_NFTBAN_MANUAL_WHITELIST_PATH (permanent whitelist)." >&2
         return 1
@@ -641,15 +643,15 @@ nftban_whitelist_remove_static_ip() {
 # IP. Stronger validation than --static: a whole-internet /0 is refused.
 _NFTBAN_MGMT_WHITELIST_PATH="/etc/nftban/whitelist.d/99-management.conf"
 
-# Refuse the whole-internet catch-all — a management whitelist must never be /0
-# (that would exempt every source from banning). rc 0 = ok, 1 = over-broad.
+# Refuse the whole-internet catch-all: it would exempt every source from banning.
+# v1.241: every add command calls it before it writes anything (it was the management add only).
+# rc 0 = ok, 1 = over-broad. /00 is read as /0.
 _nftban_wl_reject_overbroad() {
     local ip="$1"
-    case "$ip" in
-        0.0.0.0/0|::/0|*/0)
-            echo "ERROR: refusing over-broad management entry '$ip' — a /0 (whole-internet) whitelist would exempt every source from banning." >&2
-            return 1 ;;
-    esac
+    if [[ "$ip" =~ /0+$ ]]; then
+        echo "ERROR: refusing over-broad whitelist entry '$ip' — a /0 (whole-internet) whitelist would exempt every source from banning. Nothing was changed." >&2
+        return 1
+    fi
     return 0
 }
 

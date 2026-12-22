@@ -27,6 +27,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -304,6 +305,12 @@ func loadWhitelistFileTyped(filePath string, ipv4, ipv6 map[string]WhitelistEntr
 		prev = line
 		entry := feeds.ParseFeedLineSilent(line)
 		if entry == nil {
+			return nil
+		}
+		// v1.241: a whole-internet line is never loaded. The sync refused it, but the firewall
+		// load (internal/ruleset), the ban check and the never-ban list read the files here.
+		if pfx, err := netip.ParsePrefix(entry.Value); err == nil && pfx.Bits() == 0 {
+			log.Printf("[WHITELIST] %s: %s is ignored: a /0 entry would exempt every source from banning", filePath, entry.Value)
 			return nil
 		}
 		// V120: skip if the entry carries an EXPIRES_AT marker that is past

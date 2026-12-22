@@ -318,6 +318,7 @@ k11(){  # IPC_RC WL_PRESENT -> runs `nftban_whitelist_add_ip 198.51.100.9` on an
       # nft; the stubs answer exactly as the nft stub does, so K11 holds for any EUID.
       nft_ipc_check() { return 0; }   # 198.51.100.9 is banned (blacklist_manual_ipv4)
       nft_ipc_whitelist_state() { [[ "$WL_PRESENT" == 1 ]] && echo present || echo absent; }
+      eval "$(awk '/^_nftban_wl_reject_overbroad\(\) \{/{c=1} c{print} c&&/^}/{exit}' "$WL_SRC")"
       eval "$(awk '/^nftban_whitelist_add_ip\(\) \{/{c=1} c{print} c&&/^}/{exit}' "$WL_SRC")"
       nftban_whitelist_add_ip 198.51.100.9
     ) 2>&1

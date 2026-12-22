@@ -43,6 +43,7 @@ command -v jq >/dev/null 2>&1 || { echo "::error::NOT_EXECUTED: jq missing (prec
 W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT; chmod 0755 "$W"
 extract(){ awk -v n="$1" '$0 ~ "^"n"\\(\\) *\\{" {c=1} c{print} c&&/^}/{exit}' "$2"; }
 {
+    extract _nftban_wl_reject_overbroad "$WL"
     extract nftban_whitelist_add_ip "$WL"
     extract nft_ipc_check "$LIB"
     extract nft_ipc_success "$LIB"

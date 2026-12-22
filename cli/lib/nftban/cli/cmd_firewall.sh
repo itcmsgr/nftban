@@ -1349,6 +1349,11 @@ _whitelist_session_add() {
         echo "ERROR: Invalid IP or CIDR: $ip" >&2
         return 1
     fi
+    # v1.241: also behind 'nftban whitelist add --ttl'
+    if [[ "$ip" =~ /0+$ ]]; then
+        echo "ERROR: refusing over-broad whitelist entry '$ip' — a /0 (whole-internet) whitelist would exempt every source from banning. Nothing was changed." >&2
+        return 1
+    fi
 
     local ttl_sec
     ttl_sec=$(_whitelist_session_ttl_seconds "$ttl") || {
