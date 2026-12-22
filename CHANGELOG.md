@@ -11,7 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased] - v1.241
+## [v1.241.0] - 2026-12-23 — Security boundaries, forwarding for Docker hosts and accurate status
+
+v1.241.0 is a stabilization and security release. It also adds forwarding rules for Docker hosts that use the iptables-nft backend. As of v1.241.0, the behaviour below applies. No shipped configuration file under `/etc/nftban` differs from v1.240.0.
 
 ### Upgrade notes
 
@@ -33,6 +35,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - the install never stops at a prompt.
   
   Measured on Debian 13 with the published v1.240.0 package and a test build that changes two conffiles. The v1.228.6 note that recommended `--force-confnew` no longer applies: `/etc/nftban/nftables.conf` stopped being a conffile in v1.229.12. A plain `apt` upgrade still asks about an edited file, and without a terminal it stops with the package unconfigured. To keep your file there, pass `-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold`.
+- **PRO hosts: consent must be recorded once after the upgrade.** PRO data is sent only with a recorded consent. Up to v1.240 a token was enough. After the upgrade, PRO sending is paused until you run `nftban pro enroll` or `nftban metrics enable --pro`. A vmagent that was configured for PRO is stopped and its configuration is moved aside to `vmagent.yml.pro-paused-upgrade.<time>`. An opt-out (`nftban pro disable`) always wins. `nftban pro status` shows the consent state.
+- **The daily update check is opt-in on a fresh install** (#1752). An upgrade keeps the state of the timer. Enable it with `nftban timers enable nftban-update-check.timer`; `nftban update check` works either way.
+
+### Security
+
+- **Queue, mail spool and state files are read as data and never executed** (#1767). When `nftban queue` runs from a root shell, the work is done as the `nftban` account. If that switch is not possible, the operation is refused.
+- **Root does not follow links in directories that another account controls**, for the writers converted in this release (#1757, #1774, #1775). This is not a statement about every writer. A policy gate checks new code.
+- **nft scripts that root loads come from a root-only directory**, and nftband applies the content it verified (#1758). The installer passes the emergency SSH rule and the syntax check to nft on standard input (#1762).
+- **nftband checks each request against the role of the caller** (#1743). The daemon enforces the anti-lockout guards. The `nftban` account cannot remove whitelist entries or replace address lists.
+- **The support bundle and the configuration output redact credentials, and stop when redaction fails** (#1693).
+- **Interface addresses in the system whitelist of a source install no longer accept inbound traffic by source address** (#1741).
+- Go 1.26.12 and golang.org/x/net 0.64.0 (#1696).
+- SELinux module `nftban` 1.2.16 (EL only).
+
+### Docker hosts
+
+- Forward rules cover container egress, published ports (IPv4 and IPv6), routes and host zones (#1697, #1741). `nftban firewall forward status` shows the policy, bridges, uplinks and unmanaged rules; `nftban firewall forward migrate` shows the plan for rules added by hand.
+- On a host with a container runtime where NFTBan does not enforce yet, the installer finishes INACTIVE. Review `nftban firewall forward status`, then run `nftban enable` (#1741).
+- A forwarded packet from an allowed bridge is dropped when its source address does not route back to that bridge (#1697).
+- For forwarded traffic, bans apply on WAN interfaces only; internal interfaces are out of ban scope (#1741).
+- Docker's own tables are no longer reported as ghost tables (#1692).
+- `nftban health conflicts --fix` does not flush iptables while rootful Podman networks are active (#1718). Podman hosts are otherwise not covered by this release.
+
+### Behaviour changes operators must know
+
+- **`LOGIN_ACTION_MODE` is applied** (#1740). `alert` reports login failures and bans nothing; `ban` and `both` ban. An invalid value means alert only. `LOGIN_MODE` is deprecated; its old values still load.
+- **`nftban health fix` never writes under `/usr`** (#1769). When a packaged file differs, it prints the reinstall command.
+- **`nftban update --force` on the installed version reinstalls the package** (#1752). It reports success only when files were replaced.
+- **`nftban timers enable` and `disable` without a timer name change nothing** (#1752). They list the timers and exit 1.
+- **`nftban trust enable` and `update` exit 1 when the firewall apply fails** (#1752). The configuration is kept; `nftban sync` applies it.
+- **`nftban emulate` uses one engine on the live ruleset** (#1745). A case that it does not model is reported as NOT SIMULATED (exit 3).
+
+### Fixed
+
+- A rebuild or recovery started by a systemd unit works with SELinux Enforcing on EL9 and EL10 (#1733).
+- On systemd 257 (EL10, Debian 13), units that change to the `nftban` account can do so (#1775).
+- A failed nft read is shown as UNKNOWN, never as zero or "none" (#1734).
+- PortScan: a BLOCKED entry expires with its ban, and an unban resumes detection (#1737).
+- Counters, feeds, timers, services, reports and status read their real sources (#1731, #1732, #1735, #1748, #1775).
+- commit-confirm: a resolved apply leaves no armed retry timer and no failed rollback unit (#1753).
+- `nftban update` accepts a COMMITTED record only when this update wrote it (#1757).
+
+### Added
+
+- `nftban forensic status` and `nftban forensic ip <IP>`: a read-only evidence report (#1719).
+- `nftban logs status`: log files with path, size and last write.
+- `nftban status --json`: a verdict per module (#1720).
+
+### Known limitations
+
+- **Automatic installation of updates does not complete.** `nftban update auto enable` turns the timer on, but the unit cannot write the package database. The installed version does not change. Use `nftban update`. The update check works. Planned for v1.242.
+- The update record check above protects updates that are started from v1.241 or later, not the upgrade from v1.240.0 itself.
+- `nftban-installer --repair` does not load missing firewall tables again (same in v1.240.0). Use `nftban firewall rebuild`.
+- EL9 and EL10: `nftban-health-fix.service` cannot repair file modes under SELinux. The maintenance unit, which runs every 15 minutes, repairs them.
+- EL9: the RBL check timer, when enabled, ends with exit code 3, and a report email started by a unit is not delivered.
+- EL10: units run the `nftban` command without the NFTBan SELinux domain. nftband itself is confined.
+- A rebuild can print a failure for very large feeds although the feeds are loaded.
+- The maintenance pass (every 15 minutes) takes longer than in v1.240.0, because each directory path is checked step by step. Measured on one Debian 13 VM with 4 vCPU: about 44 s instead of 26 s. nftband and enforcement do not wait for it.
+- **EL9 and EL10 with SELinux Enforcing: upgrade with the RPM, not with `install.sh`.** When `install.sh` replaces an existing nftband, the new files get a wrong SELinux label. The install ends with exit code 2 and FAILED_REBUILD, and nftband stays stopped, also after a reboot (same in v1.240.0). The firewall tables and existing bans stay active; new bans and login detection stop. To recover, run these commands from a root shell, in this order:
+  1. `systemctl reset-failed nftband.service nftband.socket`
+  2. `rpm -U --force <nftban-core RPM>`
+- EL9: a first install from source runs nftband without the NFTBan SELinux domain and ends DEGRADED. Use the RPM.
+- `nftban update local` and `nftban update git` fail and install nothing (same code in v1.240.0). Use `nftban update`.
 
 ---
 
