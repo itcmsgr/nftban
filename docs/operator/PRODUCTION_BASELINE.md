@@ -117,9 +117,8 @@ and does not mean RBL is active.
 | RBL (`NFTBAN_RBL_ENABLED`) | `NO` | observe-only monitoring is off; RBL never blocks or writes nft |
 | GeoBan (`GEOBAN_ENABLED`) | `true` | module enabled, but **blocks nothing by default** |
 
-GeoBan is enabled by default but its default policy is `allow` and the country lists in
-`/etc/nftban/geoban.d/` are empty out of the box, so **GeoBan blocks no countries until you add a
-`blocked.list`.** Do not read "GeoBan enabled" as "countries are being blocked."
+GeoBan is enabled by default, but no country is selected after an installation, so **GeoBan blocks no
+country until you run `nftban geoban ban <CC>`.** Do not read "GeoBan enabled" as "countries are being blocked."
 
 ## Failure modes and caveats
 

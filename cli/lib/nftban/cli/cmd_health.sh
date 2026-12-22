@@ -808,6 +808,7 @@ nftban_health_cmd_truth() {
         # GeoIP lookup database (that one has its own finding, VAL-GEOBAN-001).
         if [[ "$sub" == "geoban" ]]; then
             case "$state" in
+                disabled) entries="switched off, no country is blocked (nftban geoban enable)" ;;
                 idle)     entries="no country selected (geoban.d has no 50-ban-<CC>.conf)" ;;
                 primed)   entries="country data on disk; no full sync recorded since it changed (VAL-GEOBAN-003)" ;;
                 loaded)   entries="country data applied by the last full sync (daemon record)" ;;

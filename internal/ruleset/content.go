@@ -420,7 +420,8 @@ func durableUnion(opts Options, bl4, bl6 []string) (v4, v6 []string, err error) 
 	}
 
 	geoDir := filepath.Join(opts.ConfigDir, "geoban.d")
-	if hasGeobanBanFiles(geoDir) {
+	// v1.241: same switch as the daemon's full sync; boot, reload and rebuild agree with it.
+	if !util.GeobanSwitchedOff(opts.ConfigDir) && hasGeobanBanFiles(geoDir) {
 		data, gerr := geoban.Build(geoDir, nil)
 		if gerr != nil {
 			return nil, nil, fmt.Errorf("build geoban: %w", gerr)

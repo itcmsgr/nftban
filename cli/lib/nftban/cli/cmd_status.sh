@@ -2852,7 +2852,8 @@ _status_verdict_validator_lines() {
         | ([.findings[]? | select((.severity // "") | test("^(warn|error|critical)$"))
             | select((.code // "") | startswith("VAL-GEOBAN-")) | (.message // "" | gsub("[|\n]"; " "))] | first // "") as $f
         | if $s == "" then "geoban|UNKNOWN|geoban state not reported|nftban health --json"
-          elif $s == "disabled" or $s == "idle" then "geoban|DISABLED|no country selected|-"
+          elif $s == "disabled" then "geoban|DISABLED|switched off, no country is blocked|nftban geoban enable"
+          elif $s == "idle" then "geoban|DISABLED|no country selected|-"
           elif $f != "" then "geoban|DEGRADED|\($f)|nftban geoban list"
           elif $s == "enforcing" or $s == "primed" then "geoban|ACTIVE|\($s)|-"
           elif $s == "stale" or $s == "degraded" then "geoban|DEGRADED|country data \($s)|nftban geoban list"
@@ -3395,6 +3396,10 @@ output_json() {
     fi
     geoban_countries=${geoban_countries//[^0-9]/}
     geoban_countries=${geoban_countries:-0}
+    # v1.241: a switched-off GeoBan blocks no country, whatever files exist.
+    # shellcheck source=/usr/lib/nftban/lib/module_authority.sh
+    declare -F nftban_geoban_switched_off >/dev/null 2>&1 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" >/dev/null 2>&1 || true
+    if declare -F nftban_geoban_switched_off >/dev/null 2>&1 && nftban_geoban_switched_off; then geoban_countries=0; fi
     [[ "$geoban_countries" =~ ^[0-9]+$ ]] && [[ "$geoban_countries" -gt 0 ]] && geoban_enabled=true
     echo "    \"geoban\": {\"enabled\": $geoban_enabled, \"blocked_countries\": $geoban_countries, $(_json_verdict_members geoban)},"
 

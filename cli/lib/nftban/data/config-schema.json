@@ -10981,7 +10981,7 @@
     },
     "GEOBAN_DEFAULT_POLICY": {
       "type": "string",
-      "description": "Default policy: allow (whitelist) or deny (blacklist)",
+      "description": "Not applied: NFTBan has no allow-only mode",
       "introduced_in": "1.43.0",
       "default": "allow",
       "module": "geoban"

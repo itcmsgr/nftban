@@ -1506,10 +1506,10 @@ geoban:
   subcommands:
     enable:
       mutates: true
-      description: "Enable the entire GeoBan module (takes no country code)"
+      description: "Enable the entire GeoBan module and put its country blocks in force (takes no country code)"
     disable:
       mutates: true
-      description: "Disable the entire GeoBan module (takes no country code)"
+      description: "Disable the entire GeoBan module and remove its country blocks; the list is kept (takes no country code)"
     ban:
       mutates: true
       description: "Ban traffic from country"

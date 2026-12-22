@@ -110,6 +110,25 @@ func TestRenderFeedAuthorityExcludesDisabledFeed(t *testing.T) {
 	}
 }
 
+// v1.241: a switched-off GeoBan is not rendered at boot, reload or rebuild; switched on it is.
+func TestRenderGeobanFollowsSwitch(t *testing.T) {
+	for val, want := range map[string]bool{"true": true, "false": false, "flase": true} {
+		opts := fixture(t)
+		write(t, filepath.Join(opts.ConfigDir, "geoban.d", "50-ban-XX.conf"), "91.198.174.0/24\n")
+		write(t, filepath.Join(opts.ConfigDir, "conf.d", "geoban", "main.conf.local"), "GEOBAN_ENABLED=\""+val+"\"\n")
+		res, err := Render(opts, reader(nil), fakeExempt{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(res.Script, "91.198.174.0/24"); got != want {
+			t.Fatalf("GEOBAN_ENABLED=%s: country prefix rendered = %v, want %v", val, got, want)
+		}
+		if !strings.Contains(res.Script, "185.220.100.0/24") {
+			t.Fatalf("GEOBAN_ENABLED=%s: the operator's own ban must stay", val)
+		}
+	}
+}
+
 func reader(sets map[string][]Element) SetReader {
 	return func(family, set string) ([]Element, error) { return sets[family+"/"+set], nil }
 }

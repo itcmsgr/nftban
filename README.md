@@ -239,7 +239,7 @@ nftban login enable
 
 # 4. Optional, policy-dependent modules (review before enabling)
 nftban botguard enable                         # HTTP abuse protection
-nftban geoban enable                           # country blocking — operator policy decision
+nftban geoban ban <CC>                         # block a country (operator policy decision)
 
 # Observe-only server-IP reputation check; does NOT modify nftables and issues no bans
 nftban rbl server check

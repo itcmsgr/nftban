@@ -59,6 +59,13 @@ run() {
             # The host prerequisite (installed nftban-core) is not the subject here.
             nftban_prereq_check_geoban() { :; }
             nftban_prereq_satisfied() { return 0; }
+            # The daemon: records the sync request and answers as the case asks (SYNC=ok|fail|partial).
+            nft_ipc_sync_or_apply() {
+                printf "SYNC %s %s\n" "$1" "$(grep -h "^GEOBAN_ENABLED=" "$NFTBAN_CONFIG_DIR/conf.d/geoban/main.conf.local" "$NFTBAN_CONFIG_DIR/nftban.conf.local" 2>/dev/null | tail -n1)" >> "$REC"
+                NFTBAN_IPC_SYNC_LAST_EFFECT=applied
+                [[ "${SYNC:-ok}" == partial ]] && NFTBAN_IPC_SYNC_LAST_EFFECT=partial
+                [[ "${SYNC:-ok}" != fail ]]
+            }
             "nftban_cmd_${entry}" "$@" || exit $?
         ' _ "$@" 2>&1)"
     RC=$?
@@ -156,6 +163,22 @@ n=$(grep -cE 'nftban (country|geoban) (enable|disable) [A-Z]|nftban country (mod
 if [[ "$n" == 0 ]]; then ok "registry examples are supported commands"; else no "registry: $n unsupported examples"; fi
 n=$(cat "$ROOT/cmd/nftban-core/cmd_country.go" "$ROOT/cmd/nftban-core/usage.go" | grep -cE 'nftban country (enable|disable|mode|apply|status)|Countries (un)?blocked: ') || true
 if [[ "$n" == 0 ]]; then ok "nftban-core advises geoban ban/unban and claims no block it did not apply"; else no "nftban-core: $n wrong lines"; fi
+
+# The switch is applied: the sync runs after the new value is saved, and success needs its answer.
+seed on; run geoban disable
+if [[ $RC -eq 0 && "$(cat "$REC")" == 'SYNC geoban GEOBAN_ENABLED="false"' && "$OUT" == *"module DISABLED"* ]]; then ok "disable: saved, then applied by a full sync"; else no "disable apply rc=$RC $(cat "$REC")"; fi
+seed off; run geoban enable
+if [[ $RC -eq 0 && "$(cat "$REC")" == 'SYNC geoban GEOBAN_ENABLED="true"' && "$OUT" == *"module ENABLED"* ]]; then ok "enable: saved, then applied by a full sync"; else no "enable apply rc=$RC $(cat "$REC")"; fi
+for how in fail partial; do
+    seed on; SYNC=$how run geoban disable
+    if [[ $RC -eq 1 && "$OUT" == *"may still be blocked"* && "$OUT" != *"module DISABLED"* ]]; then ok "disable, sync $how: exit 1, no success line"; else no "disable $how rc=$RC"; fi
+    seed off; SYNC=$how run geoban enable
+    if [[ $RC -eq 1 && "$OUT" == *"may still have access"* && "$OUT" != *"module ENABLED"* ]]; then ok "enable, sync $how: exit 1, no success line"; else no "enable $how rc=$RC"; fi
+done
+seed on; rm -f "$CONF/geoban.d/50-ban-RU.conf"; run geoban disable
+if [[ $RC -eq 0 && ! -s "$REC" ]]; then ok "no country listed: nothing to apply"; else no "no country rc=$RC"; fi
+seed on; printf 'OTHER="keep"\nGEOBAN_ENABLED="true"\n' > "$CONF/nftban.conf.local"; run geoban disable
+if [[ $RC -eq 0 ]] && grep -qx 'GEOBAN_ENABLED="false"' "$CONF/nftban.conf.local" && grep -qx 'OTHER="keep"' "$CONF/nftban.conf.local"; then ok "nftban.conf.local sets the key: it is changed there, where it wins"; else no "central rc=$RC"; fi
 
 # update = refresh: it used to go to 'geoip update', which does not touch the blocked countries.
 seed on; run geoban update

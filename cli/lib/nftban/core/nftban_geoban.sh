@@ -11,7 +11,7 @@
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2025-11-05"
 #
-# meta:description="Country-based IP blocking using nftban-geoip Go binary"
+# meta:description="Country-based IP blocking from the country lists in geoban.d"
 # meta:input="Country codes (ISO alpha-2)"
 # meta:output="IP lists to nftables, tracking JSON to /etc/nftban/geoban.d/"
 # meta:depends="bash,nftban-geoip"
@@ -141,9 +141,8 @@ GEOIP_BINARY=""
 # Check if GeoBan is enabled
 nftban_geoban_check_enabled() {
     if [[ "${GEOBAN_ENABLED}" != "true" ]]; then
-        nftban_error "GeoBan is disabled in configuration"
-        nftban_info "Enable it in ${NFTBAN_CONFIG_DIR}/conf.d/geoban/main.conf.local:"
-        nftban_info "  GEOBAN_ENABLED=\"true\""
+        nftban_error "GeoBan is switched off (GEOBAN_ENABLED=\"${GEOBAN_ENABLED}\"). Nothing was changed."
+        nftban_info "Switch it on: nftban geoban enable"
         return 1
     fi
     return 0

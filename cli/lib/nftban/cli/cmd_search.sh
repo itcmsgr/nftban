@@ -135,6 +135,11 @@ _is_country_banned() {
     local country_code="$1"
     local geoban_dir="${NFTBAN_CONFIG_DIR:-/etc/nftban}/geoban.d"
 
+    # v1.241: a switched-off GeoBan blocks no country, whatever files exist.
+    # shellcheck source=/usr/lib/nftban/lib/module_authority.sh
+    declare -F nftban_geoban_switched_off >/dev/null 2>&1 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" >/dev/null 2>&1 || true
+    declare -F nftban_geoban_switched_off >/dev/null 2>&1 && nftban_geoban_switched_off && return 1
+
     # Check for 50-ban-<CC>.conf file
     local ban_file="${geoban_dir}/50-ban-${country_code}.conf"
 

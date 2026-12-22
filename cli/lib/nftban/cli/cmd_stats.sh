@@ -498,6 +498,10 @@ nftban_stats_cmd_dashboard() {
             geoban_countries=${geoban_countries//[^0-9]/}
             geoban_countries=${geoban_countries:-0}
         fi
+        # v1.241: a switched-off GeoBan blocks no country, whatever files exist.
+        # shellcheck source=/usr/lib/nftban/lib/module_authority.sh
+        declare -F nftban_geoban_switched_off >/dev/null 2>&1 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" >/dev/null 2>&1 || true
+        if declare -F nftban_geoban_switched_off >/dev/null 2>&1 && nftban_geoban_switched_off; then geoban_countries=0; fi
 
         # v1.238 (BUG-STATS-JSON-TEMPORARY-COUNTS-PERMANENT, VM pass 2026-11-23): temp_v4/temp_v6 held
         # the whole manual set (permanent + temporary), so breakdown.temporary counted permanent bans.

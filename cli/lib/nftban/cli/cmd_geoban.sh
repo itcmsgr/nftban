@@ -216,6 +216,32 @@ _geoban_save_local() {
     return 0
 }
 
+# _geoban_switch_file: the file that decides GEOBAN_ENABLED. When nftban.conf.local sets the key it
+# wins over the module file, so enable/disable write there.
+_geoban_switch_file() {
+    local central="${NFTBAN_CONFIG_DIR}/nftban.conf.local"
+    if [[ -f "$central" ]] && grep -q "^GEOBAN_ENABLED=" "$central" 2>/dev/null; then
+        printf '%s\n' "$central"
+    else
+        printf '%s\n' "${NFTBAN_CONFIG_DIR}/conf.d/geoban/main.conf.local"
+    fi
+}
+
+# _geoban_switch_apply: put the saved switch in force with a full sync. rc 0 only when the daemon
+# reports the sync as fully applied. Without country files there is nothing to add or remove.
+_geoban_switch_apply() {
+    local n
+    n=$(find "${NFTBAN_CONFIG_DIR}/geoban.d" -maxdepth 1 -name '50-ban-*.conf' -type f 2>/dev/null | wc -l) || n=0
+    [[ "$n" -gt 0 ]] || return 0
+    if ! declare -F nft_ipc_sync_or_apply >/dev/null 2>&1; then
+        # shellcheck source=../lib/nft_ipc.sh
+        source "${NFTBAN_LIB_DIR}/lib/nft_ipc.sh" 2>/dev/null || return 1
+    fi
+    NFTBAN_IPC_SYNC_LAST_EFFECT=""
+    nft_ipc_sync_or_apply geoban || return 1
+    [[ "${NFTBAN_IPC_SYNC_LAST_EFFECT:-}" == applied ]]
+}
+
 nftban_geoban_enable() {
     # Enable GeoBan module by writing to .local config file
     # This follows the standard pattern: base.conf + base.conf.local for overrides
@@ -229,7 +255,8 @@ nftban_geoban_enable() {
         fi
     fi
 
-    local config_local="${NFTBAN_CONFIG_DIR}/conf.d/geoban/main.conf.local"
+    local config_local
+    config_local="$(_geoban_switch_file)"
 
     # Ensure directory exists
     if ! mkdir -p "$(dirname "$config_local")" 2>/dev/null; then
@@ -264,6 +291,13 @@ GEOBAN_ENABLED=\"true\""
         return 1
     fi
 
+    # v1.241: the switch is applied now. It changed only the configuration file.
+    if ! _geoban_switch_apply; then
+        echo "ERROR: GeoBan is switched on in $config_local, but the firewall did not confirm the country blocks." >&2
+        echo "       A blocked country may still have access. Run: nftban sync" >&2
+        return 1
+    fi
+
     echo "✓ GeoBan module ENABLED"
     echo ""
     echo "Configuration saved to: $config_local"
@@ -278,7 +312,8 @@ nftban_geoban_disable() {
     # Disable GeoBan module by writing to .local config file
     # This follows the standard pattern: base.conf + base.conf.local for overrides
 
-    local config_local="${NFTBAN_CONFIG_DIR}/conf.d/geoban/main.conf.local"
+    local config_local
+    config_local="$(_geoban_switch_file)"
 
     # Ensure directory exists
     if ! mkdir -p "$(dirname "$config_local")" 2>/dev/null; then
@@ -313,11 +348,19 @@ GEOBAN_ENABLED=\"false\""
         return 1
     fi
 
+    # v1.241: the country blocks leave the firewall now. They stayed in force up to v1.240.
+    if ! _geoban_switch_apply; then
+        echo "ERROR: GeoBan is switched off in $config_local, but the firewall did not confirm the removal of the country blocks." >&2
+        echo "       The countries may still be blocked. Run: nftban sync" >&2
+        return 1
+    fi
+
     echo "✓ GeoBan module DISABLED"
     echo ""
     echo "Configuration saved to: $config_local"
     echo ""
-    echo "Note: Existing country bans remain in configuration but are not applied."
+    echo "No country is blocked by GeoBan now. The country list is kept for the next enable."
+    echo "Other bans (manual, feeds, detection modules) stay in force."
     echo "To re-enable: nftban geoban enable"
 }
 
@@ -544,7 +587,8 @@ nftban_geoban_config() {
     echo "Module Settings:"
     echo "  Enabled:        ${GEOBAN_ENABLED:-true}"
     echo "  Atomic Mode:    ${GEOBAN_ATOMIC:-true}"
-    echo "  Default Policy: ${GEOBAN_DEFAULT_POLICY:-allow}"
+    echo "  Default Policy: allow (a country that is not listed is not blocked)"
+    [[ "${GEOBAN_DEFAULT_POLICY:-allow}" == "allow" ]] || echo "                  GEOBAN_DEFAULT_POLICY=${GEOBAN_DEFAULT_POLICY} is not applied: NFTBan has no allow-only mode"
     echo ""
     echo "Logging Settings:"
     echo "  Logging:        ${GEOBAN_LOGGING:-true}"
@@ -639,8 +683,8 @@ nftban_geoban_help() {
 GeoBan Country Blocking
 
 Usage:
-  nftban geoban enable                     # Enable the entire GeoBan module (no country code)
-  nftban geoban disable                    # Disable the entire GeoBan module (no country code)
+  nftban geoban enable                     # Switch GeoBan on: all listed countries are blocked
+  nftban geoban disable                    # Switch GeoBan off: no country is blocked, the list is kept
   nftban geoban ban <CC> [CC...]           # Ban country traffic
   nftban geoban unban <CC> [CC...]         # Remove country ban
   nftban geoban whitelist <CC> [CC...]     # GeoBan exception: never GeoBan-block this country
@@ -667,6 +711,8 @@ GeoBan health (nftban health / validator, contract M81-3):
   older than 45 days is a separate warning; it does not affect blocking.
 
 enable / disable:
+  disable removes all country blocks from the firewall and keeps the country list. enable
+  puts them back. Both apply at once; if the firewall does not confirm, they exit 1.
   They act on the entire module. With a country code or any other argument they
   change nothing and exit 1. For one country use: nftban geoban ban|unban <CC>
 
@@ -681,18 +727,10 @@ Examples:
   nftban geoban unban CN               # Remove China block
   nftban geoban status                 # Check GeoBan status
 
-Features:
-  • Atomic Operations: Zero-downtime updates via netlink
-  • RIR Data Sources: ARIN, RIPE, APNIC, LACNIC, AFRINIC
-  • ETag Caching: Reduces bandwidth and API rate limits
-  • CIDR Merging: Optimizes memory footprint
-  • Safety Limits: CPU/RAM monitoring prevents system overload
-
 Notes:
-  • GeoBan uses the nftban-geoip Go binary for performance
-  • Changes are applied atomically to running firewall
-  • Country IP lists are stored in /var/lib/nftban/geoip/
-  • Configuration files stored in /etc/nftban/geoban.d/
+  • Country address lists are stored in /etc/nftban/geoban.d/ (50-ban-<CC>.conf)
+  • ban and unban are queued and reach the firewall within about 2 minutes
+  • Under memory pressure the daemon can skip the country blocks; nftban status shows it
 
 EOF
 }

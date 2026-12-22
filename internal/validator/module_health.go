@@ -748,8 +748,8 @@ func evaluateBlacklist(doc *RulesetDocument) *BlacklistHealth {
 	evaluateFeedsKernelParity(auth)
 
 	// Geoban
-	geoEnabled := readConfigBool("conf.d/geoban/main.conf.local", "conf.d/geoban/main.conf", "GEOBAN_ENABLED")
-	if geoEnabled == ConfigDisabled {
+	// v1.241: the switch the daemon and the ruleset render use.
+	if util.GeobanSwitchedOff(ConfigDir) {
 		bh.Geoban = BlacklistSubHealth{State: "disabled"}
 	} else {
 		// v1.240 (owner design 2026-11-23, BUG-GEOBAN-HEALTH-FOLLOWS-GEOIP-DB-NOT-COUNTRY-FILES):

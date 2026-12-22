@@ -145,12 +145,12 @@ _nftban_module_read_key() {
 #   truth table nftban_bool_is_true; anything else is INVALID and resolves to off (never fail open).
 # Before v1.238 the shell gate ignored the central file while the DDoS/PortScan daemons read it and
 # accepted only "true": on lab4 the kernel ran the chains while the daemon and health said off.
-# GeoBan, LoginMon and feeds keep their own (already agreeing) rules.
+# LoginMon and feeds keep their own (already agreeing) rules. v1.241: GeoBan follows this rule too.
 # v1.239 (BUG-RBL-ENABLED-HAS-FIVE-READERS-DIFFERENT-SOURCES-AND-DEFAULTS): RBL follows the same rule.
 # Before v1.239 "is RBL enabled" had five readers (health grepped a key that does not exist, others
 # read main.conf only, one defaulted to YES) and they could disagree with the running timer.
 # -----------------------------------------------------------------------------
-_nftban_module_central_wins() { case "$1" in ddos|portscan|botguard|rbl) return 0 ;; *) return 1 ;; esac; }
+_nftban_module_central_wins() { case "$1" in ddos|portscan|botguard|rbl|geoban) return 0 ;; *) return 1 ;; esac; }
 
 # nftban_module_enable_resolve <module> -> "<raw value>\t<source file>\t<valid|invalid|unset>"
 nftban_module_enable_resolve() {
@@ -168,6 +168,18 @@ nftban_module_enable_resolve() {
         *)                                         st="invalid" ;;
     esac
     printf '%s\t%s\t%s\n' "$val" "$src" "$st"
+}
+
+# nftban_geoban_switched_off: rc 0 only when GEOBAN_ENABLED resolves to an explicit off value. The
+# same answer as util.GeobanSwitchedOff (daemon sync, ruleset render, validator): a missing or
+# unrecognised value keeps the country blocks. Displays use it, so they show what is enforced.
+nftban_geoban_switched_off() {
+    local v
+    v="$(nftban_module_enable_resolve geoban)" || return 1
+    case "${v%%$'\t'*}" in
+        [Ff][Aa][Ll][Ss][Ee]|[Nn][Oo]|0|[Oo][Ff][Ff]|[Dd][Ii][Ss][Aa][Bb][Ll][Ee][Dd]) return 0 ;;
+    esac
+    return 1
 }
 
 # nftban_botscan_action_mode_resolve -> "<mode>\t<raw value>\t<source file>\t<valid|invalid|unset>"
@@ -1488,6 +1500,6 @@ export -f nftban_module_report_modes nftban_plan_generation_current _nftban_modu
 # `if`, "command not found" is false, so auto would resolve to the NON-admitted suricata mode
 # (the v1.238.1 DDoS auto defect) in a rebuild child. Guarded by
 # exported_function_closure_v1238_2_test (every exported function's library callees are exported).
-export -f _nftban_module_central_wins nftban_module_mode_unadmitted
+export -f _nftban_module_central_wins nftban_module_mode_unadmitted nftban_geoban_switched_off nftban_module_enable_resolve
 # v1.239: nftban_module_effective_enabled rbl calls it (unreadable config -> UNKNOWN), same closure rule.
 export -f _nftban_botscan_cfg_unreadable
