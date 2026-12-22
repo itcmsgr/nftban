@@ -725,7 +725,7 @@ output_brief() {
 
     # v1.241 (SB1/SB2, owner): the last word is the recorded HEALTH result only; enforcement is
     # the first field and the exit code. No recorded result, UNKNOWN or an unrecognised value is
-    # "unknown": it was derived from the enforcement state, or defaulted to "protected".
+    # "unknown": it was taken from the enforcement state, or defaulted to "protected".
     # M81-5: "healthy" is a banned term. Use "protected" per vocabulary.
     case "$_hs" in
         PROTECTED|OK) health_word="protected" ;;
@@ -2170,7 +2170,7 @@ _status_section_health() {
     fi
 
     # v1.241 (SB1/SB2, owner): this line reports the recorded health result only. No result is
-    # UNKNOWN, never derived from the enforcement state, and an ERROR stays ERROR while the
+    # UNKNOWN, never taken from the enforcement state, and an ERROR stays ERROR while the
     # firewall is PROTECTED (enforcement is the State line).
     [[ -n "$health_status" ]] || health_status="UNKNOWN"
     # v1.153 UX-A6: this is the HEALTH section's own roll-up, not a second
