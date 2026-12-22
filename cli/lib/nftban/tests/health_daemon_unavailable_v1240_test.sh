@@ -56,6 +56,8 @@ EOF
 render() {
     NFTBAN_LIB_DIR="$tmp/lib" NFTBAN_CONFIG_DIR="$tmp/etc" NFTBAN_DATA_DIR="$tmp/data" NFTBAN_LOG_DIR="$tmp/log" \
     NFTBAN_NO_BANNER=1 PATH="$tmp/stubs:$PATH" timeout 60 bash -c '
+        # cli/sbin/nftban sources env.sh before any cmd_*.sh (nftban_mktemp, v1.241)
+        source "$NFTBAN_LIB_DIR/lib/env.sh" >/dev/null 2>&1
         source "$NFTBAN_LIB_DIR/cli/cmd_health.sh" >/dev/null 2>&1; set +e +u; trap - ERR
         nftban_health_cmd_truth false false' 2>/dev/null </dev/null || true
 }

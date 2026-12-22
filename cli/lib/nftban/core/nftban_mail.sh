@@ -24,6 +24,10 @@
 # meta:inventory.network="SMTP server (if configured)"
 # meta:inventory.privileges="none"
 # =============================================================================
+# v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
+# lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 
 set -Eeuo pipefail
 
@@ -841,9 +845,12 @@ EOF
                 # umask 077 so it is created 0600 even before chmod, and a signal-safe trap so
                 # the credential file is removed on EXIT/INT/TERM/HUP/QUIT, not only after curl.
                 local _old_umask; _old_umask=$(umask); umask 077
-                _smtp_netrc=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/nftban-smtp-netrc.XXXXXX")
+                # v1.241: the netrc holds the SMTP credential. It was created in /run/nftban, which
+                # the nftban service account owns (it could read or swap the file); for root it is
+                # now in /run/nftban-writers (root-owned). 0600 from mktemp; no chmod afterwards
+                # (fsetid in the setgid boundary dir).
+                _smtp_netrc=$(nftban_mktemp nftban-smtp-netrc)
                 umask "$_old_umask"
-                chmod 600 "$_smtp_netrc"
                 # shellcheck disable=SC2064  # expand path now so the trap cleans this exact file
                 trap "rm -f '$_smtp_netrc' 2>/dev/null || true" EXIT INT TERM HUP QUIT
                 local _smtp_host
@@ -859,7 +866,7 @@ EOF
 
             # Create temporary email file with headers
             local tmp_email
-            tmp_email="$(mktemp)"
+            tmp_email="$(nftban_mktemp)"
             cat > "$tmp_email" <<CURLEOF
 From: ${from_name} <${sender}>
 To: ${recipient}
@@ -1391,93 +1398,31 @@ _mail_spool_enqueue() {
     local recipient="$2"
     local subject="$3"
 
-    local spool_dir="${NFTBAN_MAIL_SPOOL_DIR:-${NFTBAN_DATA_DIR}/mailspool}"
-    mkdir -p "$spool_dir" 2>/dev/null || true
-
-    # Generate unique ID
-    local mail_id mail_timestamp
-    if type nftban_timestamp &>/dev/null; then
-        mail_timestamp="$(nftban_timestamp)"
-    else
-        mail_timestamp="$(date +%Y%m%dT%H%M%SZ)"
+    # The spool belongs to the nftban account: the entry is written by the queue library
+    # as that account (nftban_queue_spool_mail; root never writes there, v1.241). The
+    # caller reads the content here, with its own rights, and hands it over on stdin.
+    local kind="txt"
+    [[ -f "$content_arg" ]] && kind="html"
+    local task_id rc=0
+    task_id=$(
+        if [[ "$kind" == "html" ]]; then cat -- "$content_arg"; else printf '%s\n' "$content_arg"; fi \
+            | ( source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/helpers/nftban_task_queue.sh" >/dev/null 2>&1 || exit 97
+                nftban_queue_spool_mail "$kind" "$recipient" "$subject" )
+    ) || rc=$?
+    if [[ "$rc" -ne 0 || -z "$task_id" ]]; then
+        _mail_log "ERROR" "Mail NOT spooled (rc=${rc}; recipient: ${recipient%%@*}@...)"
+        echo "Mail could not be spooled for later delivery (rc=${rc})" >&2
+        return 1
     fi
-    mail_id="mail-${mail_timestamp}-$(head -c 4 /dev/urandom | xxd -p 2>/dev/null || echo $$)"
-
-    # Save mail content to spool
-    local payload_dir="${spool_dir}/${mail_id}"
-    mkdir -p "$payload_dir" || return 1
-
-    # Determine if content is file or text
-    if [[ -f "$content_arg" ]]; then
-        cp "$content_arg" "${payload_dir}/body.html"
-    else
-        echo "$content_arg" > "${payload_dir}/body.txt"
-    fi
-
-    # Save metadata
-    local created_epoch
-    if type nftban_timestamp_unix &>/dev/null; then
-        created_epoch="$(nftban_timestamp_unix)"
-    else
-        created_epoch="$(date +%s)"
-    fi
-    cat > "${payload_dir}/meta.sh" <<EOF
-MAIL_TO="$recipient"
-MAIL_SUBJECT="$subject"
-MAIL_BODY_FILE="${payload_dir}/body.html"
-MAIL_CREATED_EPOCH="${created_epoch}"
-EOF
-
-    # Check if queue functions available
-    if type nftban_queue_add &>/dev/null; then
-        local task_id
-        task_id=$(nftban_queue_add "mail_send" "Spooled mail to ${recipient%%@*}@..." "${payload_dir}/meta.sh")
-        _mail_log "INFO" "Mail spooled to queue: $task_id (recipient: ${recipient%%@*}@...)"
-        echo "Mail spooled for later delivery: $task_id"
-    else
-        # Queue not available - just leave in spool directory
-        _mail_log "WARN" "Queue not available, mail saved to spool: ${payload_dir}"
-        echo "Mail saved to spool (queue unavailable): ${payload_dir}"
-    fi
+    _mail_log "INFO" "Mail spooled to queue: $task_id (recipient: ${recipient%%@*}@...)"
+    echo "Mail spooled for later delivery: $task_id"
 }
 
 nftban_mail_spool_status() {
-    # Show mail spool status
-    local spool_dir="${NFTBAN_MAIL_SPOOL_DIR:-${NFTBAN_DATA_DIR}/mailspool}"
-
-    if [[ ! -d "$spool_dir" ]]; then
-        echo "Mail spool directory not found: $spool_dir"
-        return 0
-    fi
-
-    local count
-    count=$(find "$spool_dir" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)
-
-    echo "Mail Spool Status"
-    echo "================="
-    echo "Directory: $spool_dir"
-    echo "Spooled mails: $count"
-    echo ""
-
-    if [[ $count -gt 0 ]]; then
-        echo "Pending mails:"
-        for mail_dir in "$spool_dir"/mail-*; do
-            [[ ! -d "$mail_dir" ]] && continue
-
-            if [[ -f "${mail_dir}/meta.sh" ]]; then
-                # H10 fix: Validate meta.sh contains only safe variable assignments before sourcing
-                if grep -qE '^[^#]*[;|&`$\(]' "${mail_dir}/meta.sh" 2>/dev/null; then
-                    echo "  WARNING: Skipping suspicious meta.sh in $(basename "$mail_dir")" >&2
-                    continue
-                fi
-                # shellcheck source=/dev/null
-                source "${mail_dir}/meta.sh" || true
-                local created_date
-                created_date=$(date -d "@${MAIL_CREATED_EPOCH:-0}" '+%Y-%m-%d %H:%M' 2>/dev/null || echo "unknown")
-                printf "  %s | To: %s | Created: %s\n" "$(basename "$mail_dir")" "${MAIL_TO%%@*}@..." "$created_date"
-            fi
-        done
-    fi
+    # Show mail spool status. The spool belongs to the nftban account: it is listed by the
+    # queue library as that account (nftban_queue_spool_status; root never reads it, v1.241).
+    ( source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/helpers/nftban_task_queue.sh" >/dev/null 2>&1 || exit 97
+      nftban_queue_spool_status )
 }
 
 # =============================================================================

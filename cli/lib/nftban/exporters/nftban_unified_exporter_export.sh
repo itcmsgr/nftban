@@ -13,6 +13,10 @@
 # meta:inventory.systemd_units=""
 # meta:inventory.network=""
 # meta:inventory.privileges=""
+# v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
+# lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 
 set -Eeuo pipefail
 
@@ -267,7 +271,7 @@ export_zabbix() {
 
     # Create zabbix_sender input file
     local tmp_file
-    tmp_file=$(mktemp)
+    tmp_file=$(nftban_mktemp)
     # $tmp_file must expand at set-time, not trap execution-time
     # shellcheck disable=SC2064
     trap "rm -f '$tmp_file'" RETURN
@@ -346,8 +350,8 @@ export_zabbix() {
 
     # Write ZBXD protocol packet to temp file (more reliable than piping)
     local zabbix_pkt zabbix_body
-    zabbix_pkt=$(mktemp)
-    zabbix_body=$(mktemp)
+    zabbix_pkt=$(nftban_mktemp)
+    zabbix_body=$(nftban_mktemp)
     # shellcheck disable=SC2064
     trap "rm -f '$tmp_file' '$zabbix_pkt' '$zabbix_body'" RETURN
 
@@ -476,7 +480,7 @@ export_connectors() {
                         any_failed=1
                         continue
                     fi
-                    netrc_file=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/nftban-es-netrc.XXXXXX") || {
+                    netrc_file=$(nftban_mktemp nftban-es-netrc) || {
                         record_export_result "elasticsearch" "false" "mktemp_failed"; any_failed=1; continue; }
                     es_host=$(echo "$url" | sed -E 's|https?://([^/:]+).*|\1|')
                     printf 'machine %s login %s password %s\n' "$es_host" "$CONNECTOR_ES_USER" "$CONNECTOR_ES_PASS" > "$netrc_file"
@@ -695,7 +699,7 @@ export_portal() {
         return 1
     fi
     local response http_code hdr_file
-    hdr_file=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/portal_hdr.XXXXXX") || {
+    hdr_file=$(nftban_mktemp portal_hdr) || {
         record_export_result "portal" "false" "mktemp_failed"
         return 1
     }

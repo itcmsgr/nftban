@@ -57,7 +57,9 @@ assert_eq() { [[ "$1" == "$2" ]] && ok "$3" || bad "$3" "expected '$2', got '$1'
 extract_fn() {
     awk -v fn="$1" '$0 ~ "^"fn"\\(\\) \\{" { inside=1 } inside { print } inside && /^\}/ { exit }' "$2"
 }
-EXTRACT="$SANDBOX/subject.sh"; : > "$EXTRACT"
+# v1.241: the heartbeat stamp comes from nftban_mktemp, which the real CLI has from env.sh
+# (lib/nft_writers.sh, next to cmd_update_helpers.sh's directory); the extract gets it the same way.
+EXTRACT="$SANDBOX/subject.sh"; printf 'source %q\n' "${HELP_SRC%/cli/*}/lib/nft_writers.sh" > "$EXTRACT"
 for fn in _update_mark_output _update_fmt_elapsed _update_installer_phase _update_heartbeat_start _update_heartbeat_stop; do
     body=$(extract_fn "$fn" "$HELP_SRC")
     [[ -n "$body" ]] || { echo "NOT_EXECUTED: function $fn not found in $HELP_SRC" >&2; exit 2; }

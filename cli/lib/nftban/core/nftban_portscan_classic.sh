@@ -1576,7 +1576,7 @@ _nftban_portscan_classic_known_open_ports() {
     _out=$(nft list set ${fam_table} tcp_ports_in 2>/dev/null) || return 1
     awk '/elements = \{/ { f = 1; sub(/.*elements = \{/, "") }
          f { l = $0; if (l ~ /\}/) { sub(/\}.*/, "", l); f = 0 }
-             gsub(/[^0-9]+/, " ", l); print l }' <<<"$_out" \
+             gsub(/[^0-9]+/, " ", l); print l }' < <(printf '%s\n' "$_out" 2>/dev/null) \
         | tr ' ' '\n' | { grep -E '^[0-9]+$' || true; } | sort -un | tr '\n' ' '
 }
 

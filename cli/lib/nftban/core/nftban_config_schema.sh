@@ -24,6 +24,10 @@
 # meta:created_date="2026-01-11"
 # meta:updated_date="2026-01-11"
 # =============================================================================
+# v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
+# lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 
 set -Eeuo pipefail
 
@@ -467,7 +471,7 @@ nftban_config_parse_to_json() {
     fi
 
     local _p2j_raw
-    _p2j_raw="$(mktemp)" || { printf '{}\n'; return "$NFTBAN_CONFIG_PARSE_IO_ERROR"; }
+    _p2j_raw="$(nftban_mktemp)" || { printf '{}\n'; return "$NFTBAN_CONFIG_PARSE_IO_ERROR"; }
 
     # Parse KEY=VALUE format, handle quotes, skip comments
     awk -F= '

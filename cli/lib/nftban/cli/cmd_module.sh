@@ -207,7 +207,7 @@ nftban_cmd_module() {
             
             # Email if requested
             if [[ -n "$email_to" && $result -eq 0 ]]; then
-                local report_file="${save_to_file:-$(mktemp -t nftban-module-report-XXXXXX.txt)}"
+                local report_file="${save_to_file:-$(nftban_mktemp nftban-module-report .txt)}"
                 if [[ -z "$save_to_file" ]]; then
                     nftban_module_report_status > "$report_file"
                 fi
@@ -231,7 +231,7 @@ nftban_cmd_module() {
             fi
             
             if [[ -n "$email_to" ]]; then
-                local report_file="${save_to_file:-$(mktemp -t nftban-module-summary-XXXXXX.txt)}"
+                local report_file="${save_to_file:-$(nftban_mktemp nftban-module-summary .txt)}"
                 [[ -z "$save_to_file" ]] && echo "$output" > "$report_file"
                 NFTBAN_MAIL_SUBJECT_OVERRIDE="NFTBan Module Summary" nftban_mail_send "$report_file" "$email_to" && echo "✓ Summary emailed to: $email_to"
             fi
@@ -252,7 +252,7 @@ nftban_cmd_module() {
             fi
             
             if [[ -n "$email_to" && $result -eq 0 ]]; then
-                local report_file="${save_to_file:-$(mktemp -t nftban-module-report-XXXXXX.json)}"
+                local report_file="${save_to_file:-$(nftban_mktemp nftban-module-report .json)}"
                 [[ -z "$save_to_file" ]] && nftban_module_report_json > "$report_file"
                 NFTBAN_MAIL_SUBJECT_OVERRIDE="NFTBan Module Report (JSON)" nftban_mail_send "$report_file" "$email_to" && echo "✓ JSON emailed to: $email_to"
             fi
@@ -277,7 +277,7 @@ nftban_cmd_module() {
             fi
             
             if [[ -n "$email_to" && $result -eq 0 ]]; then
-                local report_file="${save_to_file:-$(mktemp -t nftban-module-validation-XXXXXX.txt)}"
+                local report_file="${save_to_file:-$(nftban_mktemp nftban-module-validation .txt)}"
                 [[ -z "$save_to_file" ]] && nftban_module_validate_metadata > "$report_file"
                 NFTBAN_MAIL_SUBJECT_OVERRIDE="NFTBan Module Validation Report" nftban_mail_send "$report_file" "$email_to" && echo "✓ Validation emailed to: $email_to"
             fi
@@ -302,7 +302,7 @@ nftban_cmd_module() {
             fi
             
             if [[ -n "$email_to" && $result -eq 0 ]]; then
-                local report_file="${save_to_file:-$(mktemp -t nftban-module-license-XXXXXX.txt)}"
+                local report_file="${save_to_file:-$(nftban_mktemp nftban-module-license .txt)}"
                 [[ -z "$save_to_file" ]] && nftban_module_check_license > "$report_file"
                 NFTBAN_MAIL_SUBJECT_OVERRIDE="NFTBan Module License Report" nftban_mail_send "$report_file" "$email_to" && echo "✓ License report emailed to: $email_to"
             fi
@@ -327,7 +327,7 @@ nftban_cmd_module() {
             fi
 
             if [[ -n "$email_to" && $result -eq 0 ]]; then
-                local report_file="${save_to_file:-$(mktemp -t nftban-module-duplicates-XXXXXX.txt)}"
+                local report_file="${save_to_file:-$(nftban_mktemp nftban-module-duplicates .txt)}"
                 [[ -z "$save_to_file" ]] && nftban_module_check_duplicates > "$report_file"
                 NFTBAN_MAIL_SUBJECT_OVERRIDE="NFTBan Module Duplicate-Check Report" nftban_mail_send "$report_file" "$email_to" && echo "✓ Duplicate check report emailed to: $email_to"
             fi
@@ -352,7 +352,7 @@ nftban_cmd_module() {
             fi
             
             if [[ -n "$email_to" && $result -eq 0 ]]; then
-                local report_file="${save_to_file:-$(mktemp -t nftban-module-author-XXXXXX.txt)}"
+                local report_file="${save_to_file:-$(nftban_mktemp nftban-module-author .txt)}"
                 [[ -z "$save_to_file" ]] && nftban_module_check_author > "$report_file"
                 NFTBAN_MAIL_SUBJECT_OVERRIDE="NFTBan Module Author Report" nftban_mail_send "$report_file" "$email_to" && echo "✓ Author report emailed to: $email_to"
             fi
@@ -376,7 +376,7 @@ nftban_cmd_module() {
             fi
             
             if [[ -n "$email_to" && $result -eq 0 ]]; then
-                local report_file="${save_to_file:-$(mktemp -t nftban-module-depends-XXXXXX.txt)}"
+                local report_file="${save_to_file:-$(nftban_mktemp nftban-module-depends .txt)}"
                 [[ -z "$save_to_file" ]] && nftban_module_analyze_dependencies > "$report_file"
                 NFTBAN_MAIL_SUBJECT_OVERRIDE="NFTBan Module Dependency Report" nftban_mail_send "$report_file" "$email_to" && echo "✓ Dependency analysis emailed to: $email_to"
             fi

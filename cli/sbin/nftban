@@ -1663,7 +1663,7 @@ main() {
 
             # Module status (2-column, parallel systemctl checks)
             local _tmpdir
-            _tmpdir=$(mktemp -d)
+            _tmpdir=$(nftban_mktemp_dir)
             systemctl is-active nftband                 >"${_tmpdir}/daemon_active" 2>/dev/null &
             systemctl is-active nftban-watchdog.timer   >"${_tmpdir}/watchdog_active" 2>/dev/null &
             wait

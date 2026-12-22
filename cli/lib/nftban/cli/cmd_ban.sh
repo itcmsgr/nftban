@@ -412,7 +412,7 @@ _nftban_ban_cidr_scope_note() {
     local fam=ip famn=4 out ifs
     [[ "$1" == *:* ]] && { fam=ip6; famn=6; }
     if out=$(nft -j list set "$fam" nftban fwd_antispoof_ifaces 2>/dev/null) &&
-        ifs=$(jq -er '[.nftables[] | select(.set) | .set.elem[]?] | join(", ")' <<<"$out" 2>/dev/null); then
+        ifs=$(jq -er '[.nftables[] | select(.set) | .set.elem[]?] | join(", ")' < <(printf '%s\n' "$out" 2>/dev/null) 2>/dev/null); then
         [[ -n "$ifs" ]] || ifs="none classified"
     else
         ifs="UNKNOWN: the internal-interface classification could not be read"

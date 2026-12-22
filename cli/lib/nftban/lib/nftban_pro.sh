@@ -9,6 +9,10 @@
 # meta:inventory.systemd_units=""
 # meta:inventory.network="https://api.nftban.com"
 # meta:inventory.privileges="nftban"
+# v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
+# lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/nft_writers.sh" || true
 
 set -Eeuo pipefail
 
@@ -573,8 +577,8 @@ EOF
     # 0600 header file (curl -H @file), never on the command line (/proc/<pid>/cmdline is readable
     # by every local user). Same rule as the GeoIP licence key (curl -K, nftban_geoip_download.sh).
     local _pro_auth_hdr
-    _pro_tmp_response=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/nftban_pro_XXXXXX")
-    _pro_auth_hdr=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/nftban_pro_hdr_XXXXXX") || { rm -f "$_pro_tmp_response"; return 1; }
+    _pro_tmp_response=$(nftban_mktemp nftban_pro)
+    _pro_auth_hdr=$(nftban_mktemp nftban_pro_hdr) || { rm -f "$_pro_tmp_response"; return 1; }
     trap 'rm -f "${_pro_tmp_response:-}" "${_pro_auth_hdr:-}"' RETURN
     printf 'Authorization: Bearer %s\n' "$token" > "$_pro_auth_hdr"
 
@@ -691,8 +695,8 @@ nftban_pro_check_license() {
     # 0600 header file (curl -H @file), never on the command line (/proc/<pid>/cmdline is readable
     # by every local user). Same rule as the GeoIP licence key (curl -K, nftban_geoip_download.sh).
     local _pro_lic_hdr
-    _pro_tmp_license=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/nftban_pro_XXXXXX")
-    _pro_lic_hdr=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/nftban_pro_hdr_XXXXXX") || { rm -f "$_pro_tmp_license"; return 1; }
+    _pro_tmp_license=$(nftban_mktemp nftban_pro)
+    _pro_lic_hdr=$(nftban_mktemp nftban_pro_hdr) || { rm -f "$_pro_tmp_license"; return 1; }
     trap 'rm -f "${_pro_tmp_license:-}" "${_pro_lic_hdr:-}"' RETURN
     printf 'Authorization: Bearer %s\n' "$token" > "$_pro_lic_hdr"
 
@@ -1365,7 +1369,7 @@ nftban_community_build_payload_v3() {
     if command -v nft >/dev/null 2>&1; then
         local _nt
         if _nt=$(nft list tables 2>/dev/null); then
-            grep -qE '^table [a-z0-9]+ nftban$' <<< "$_nt" && nft_present=true || nft_present=false
+            grep -qE '^table [a-z0-9]+ nftban$' < <(printf '%s\n' "$_nt" 2>/dev/null) && nft_present=true || nft_present=false
         fi
     fi
     failed_units=$(systemctl --failed --no-legend 2>/dev/null | grep -c nftban 2>/dev/null); failed_units=${failed_units//[^0-9]/}; failed_units=${failed_units:-0}

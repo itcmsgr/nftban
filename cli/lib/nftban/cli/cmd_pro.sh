@@ -271,8 +271,8 @@ nftban_pro_cmd_enroll() {
     # 0600 header file (curl -H @file), never on the command line (/proc/<pid>/cmdline is readable
     # by every local user). Same rule as the GeoIP licence key (curl -K, nftban_geoip_download.sh).
     local auth_hdr
-    response_file=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/nftban_pro_XXXXXX")
-    auth_hdr=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/nftban_pro_hdr_XXXXXX") || { rm -f "$response_file"; return 1; }
+    response_file=$(nftban_mktemp nftban_pro)
+    auth_hdr=$(nftban_mktemp nftban_pro_hdr) || { rm -f "$response_file"; return 1; }
     trap 'rm -f "${response_file:-}" "${auth_hdr:-}"' RETURN
     printf 'Authorization: Bearer %s\n' "$token" > "$auth_hdr"
 

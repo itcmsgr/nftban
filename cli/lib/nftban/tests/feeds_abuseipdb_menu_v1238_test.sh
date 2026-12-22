@@ -142,7 +142,7 @@ us=$(awk '/^nftban_feeds_update_single\(\) \{/ {f=1} f {print} f && /^\}/ {exit}
 ld=$(grep -m1 -n '"$_core" feeds update "$feed_name"' <<<"$us" || true); ld="${ld%%:*}"
 lc=$(grep -m1 -n 'if ! curl ' <<<"$us" || true); lc="${lc%%:*}"
 [[ -n "$ld" && -n "$lc" && $ld -lt $lc ]] && ok "per-feed update hands off to nftban-core before any shell download" || no "update_single delegation" "core=$ld curl=$lc"
-if grep -qF 'NFTBAN_FEEDS_CACHE_DIR}/${feed_name}.tmp' <<<"$us" || ! grep -qF 'mktemp -d' <<<"$us"; then
+if grep -qF 'NFTBAN_FEEDS_CACHE_DIR}/${feed_name}.tmp' <<<"$us" || ! grep -qE '\$\((mktemp -d|nftban_mktemp_dir)' <<<"$us"; then
     no "fallback still downloads into the service account's cache dir"
 else
     ok "fallback download goes to a private mktemp directory, never /var/cache/nftban/feeds"

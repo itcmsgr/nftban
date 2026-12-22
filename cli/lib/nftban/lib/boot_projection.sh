@@ -21,6 +21,10 @@
 # meta:inventory.network=""
 # meta:inventory.privileges="root (writes under /etc/nftban)"
 # =============================================================================
+# v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
+# lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/nft_writers.sh" || true
 
 # Prevent double-loading
 [[ -n "${NFTBAN_BOOT_PROJECTION_LOADED:-}" ]] && return 0
@@ -85,16 +89,16 @@ nftban_boot_projection_validate() {
     buf="${buf%x}"
     [[ -n "$buf" ]] || { echo "[NFTBan ERROR] $label: empty: $file" >&2; return 1; }
     if err=$(printf '%s' "$buf" | nft -c -f - 2>&1); then return 0; fi
-    if grep -qiE 'permission|not permitted|netlink|Operation not' <<<"$err" \
+    if grep -qiE 'permission|not permitted|netlink|Operation not' < <(printf '%s\n' "$err" 2>/dev/null) \
        && command -v unshare >/dev/null 2>&1; then
         if err=$(printf '%s' "$buf" | unshare -rn nft -c -f - 2>&1); then return 0; fi
     fi
-    if grep -qiE 'permission|not permitted|netlink|Operation not' <<<"$err"; then
+    if grep -qiE 'permission|not permitted|netlink|Operation not' < <(printf '%s\n' "$err" 2>/dev/null); then
         echo "[NFTBan WARN] $label: nft -c could not run (privileges) — NOT validated" >&2
         return 2
     fi
     echo "[NFTBan ERROR] $label: nft -c REJECTED the ruleset:" >&2
-    head -5 <<<"$err" >&2
+    head -5 < <(printf '%s\n' "$err" 2>/dev/null) >&2
     return 1
 }
 
@@ -139,7 +143,7 @@ nftban_boot_projection_generate() {
         return 1
     done
 
-    tmp_render=$(mktemp) || return 1
+    tmp_render=$(nftban_mktemp) || return 1
 
     # 1. render through the single substitution authority
     if ! _firewall_substitute_placeholders "$schema" "$tmp_render"; then
@@ -197,7 +201,7 @@ nftban_boot_projection_state() {
 # SELinux-aware install). Only the body differs.
 nftban_boot_projection_publish_inert() {
     local out="${1:-$(nftban_boot_projection_path)}" tmp rc=0
-    tmp=$(mktemp) || return 1
+    tmp=$(nftban_mktemp) || return 1
     nftban_boot_projection_inert_body > "$tmp"
     nftban_boot_projection_publish "$tmp" "$out" || rc=$?   # errexit-safe
     rm -f "$tmp"

@@ -512,7 +512,7 @@ _status_set_addresses() {
               elif type == "object" and has("range") then
                   (if $fam == "ip" then ((.range[1] | ip4) - (.range[0] | ip4) + 1) else null end)
               else null end)
-        | if any(. == null) then "UNKNOWN" else ((add // 0) | floor | tostring) end' <<<"$raw" 2>/dev/null) || n=""
+        | if any(. == null) then "UNKNOWN" else ((add // 0) | floor | tostring) end' < <(printf '%s\n' "$raw" 2>/dev/null) 2>/dev/null) || n=""
     [[ "$n" =~ ^[0-9]+$ ]] && { printf '%s' "$n"; return 0; }
     printf 'UNKNOWN'
 }

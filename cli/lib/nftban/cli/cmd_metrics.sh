@@ -386,10 +386,6 @@ nftban_metrics_enable() {
        systemctl is-active prometheus &>/dev/null && \
        systemctl is-active nftban-unified-exporter.timer &>/dev/null; then
         echo "Prometheus metrics already enabled"
-        # v1.241 G3: a host enabled before v1.241 has no distro textfile link yet
-        if systemctl is-active prometheus-node-exporter &>/dev/null; then
-            _nftban_metrics_link_distro_textfile prometheus-node-exporter true || true
-        fi
         echo ""
         echo "Prometheus:  http://${NFTBAN_METRICS_PROMETHEUS_ADDR}/"
         echo "Metrics:     http://${NFTBAN_METRICS_NODE_EXPORTER_ADDR}/metrics"
@@ -601,31 +597,8 @@ nftban_metrics_status() {
         node_exporter_running=true
     fi
 
-    # v1.241 G3 (row 1327): a running node_exporter is not proof that it serves NFTBan's file.
-    # The Debian/Ubuntu unit reads its own textfile directory, and status said Running while
-    # :9100 served 0 nftban_ series. Count them; name the directories it does read.
-    local ne_series="" ne_reason=""
-    if [[ "$node_exporter_running" == "true" && "$prom_on" == "true" ]]; then
-        local _body=""
-        if ! command -v curl >/dev/null 2>&1; then
-            ne_reason="curl is not installed: the scrape could not be checked"
-        elif ! _body=$(curl -fsS --max-time 5 "http://${NFTBAN_METRICS_NODE_EXPORTER_ADDR}/metrics" 2>/dev/null); then
-            ne_reason="http://${NFTBAN_METRICS_NODE_EXPORTER_ADDR}/metrics did not answer"
-        else
-            ne_series=$(grep -c '^nftban_' <<<"$_body" || true)
-            if [[ "$ne_series" == "0" ]]; then
-                local _dirs
-                _dirs=$(awk -F'"' '/^node_textfile_mtime_seconds\{file="/ { d = $2; sub(/\/[^\/]*$/, "", d); if (!s[d]++) printf "%s%s", (n++ ? ", " : ""), d }' <<<"$_body")
-                ne_reason="it reads ${_dirs:-no textfile directory}, not ${prom_file%/*} (fix: nftban metrics enable)"
-            fi
-        fi
-    fi
-
-    if [[ "$node_exporter_running" == "true" && -n "$ne_reason" ]]; then
-        echo "  Node Exporter:     Running, NOT EXPORTING NFTBan series ($ne_reason)"
-        echo "   URL:               http://${NFTBAN_METRICS_NODE_EXPORTER_ADDR}/metrics"
-    elif [[ "$node_exporter_running" == "true" ]]; then
-        echo "  Node Exporter:     Running${ne_series:+ ($ne_series nftban_ lines served)}"
+    if [[ "$node_exporter_running" == "true" ]]; then
+        echo "  Node Exporter:     Running"
         echo "   URL:               http://${NFTBAN_METRICS_NODE_EXPORTER_ADDR}/metrics"
     elif [[ "$prom_on" == "true" ]]; then
         echo "  Node Exporter:     Stopped (it serves the textfile to scrapers)"
@@ -684,9 +657,6 @@ nftban_metrics_status() {
             next_cmd="${next_cmd:-nftban metrics pipeline}"
         elif [[ "$vmagent_active" == "true" && "$node_exporter_running" != "true" ]]; then
             path_problem+=("Prometheus textfile: the remote shipper (vmagent) scrapes node_exporter, which is not running")
-            next_cmd="${next_cmd:-nftban metrics enable}"
-        elif [[ -n "$ne_reason" ]]; then
-            path_problem+=("Prometheus textfile: node_exporter is NOT EXPORTING NFTBan series ($ne_reason)")
             next_cmd="${next_cmd:-nftban metrics enable}"
         else
             path_ok+=("Prometheus textfile (updated ${_age}s ago)")

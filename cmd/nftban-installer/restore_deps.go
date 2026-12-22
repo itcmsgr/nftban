@@ -318,8 +318,8 @@ func (p *productionPreflightDep) PreflightTarget(_ context.Context, firewallType
 //     run is deleted-then-recreated. Production tables are not
 //     consulted.
 //   - No service start/stop/enable/disable/mask.
-//   - No file writes outside /tmp/.nftban-emergency-ssh.nft (used by
-//     switchop and removed via defer in the same call).
+//   - No file writes: switchop passes the rule to `nft -f -` on stdin
+//     (v1.241 D21; it used a fixed-name file in /tmp before).
 //
 // Verified by behavior tests using MockExecutor.
 type productionSafetyNetDep struct {
@@ -376,10 +376,8 @@ var (
 //   - If a stale emergency-table is present, the emergency table
 //     itself (and ONLY that table) is removed (idempotent reset).
 //     No production tables are touched.
-//   - The emergency-rule config is written via the executor's
-//     atomic-file API to a /tmp path.
-//   - The kernel loads the rule via the executor's nft loader.
-//   - The /tmp file is removed via defer.
+//   - The kernel loads the rule via the executor's NftLoad (`nft -f -`,
+//     the rule text on stdin; no file is written).
 //
 // Mutations NOT performed:
 //
@@ -387,7 +385,7 @@ var (
 //   - No service start/stop/enable/disable/mask.
 //   - No edit to blacklist / whitelist sets.
 //   - No DaemonReload.
-//   - No file writes outside /tmp/.nftban-emergency-ssh.nft.
+//   - No file writes.
 func (s *productionSafetyNetDep) InsertEmergencySSH(_ context.Context) error {
 	if s.exec == nil {
 		return ErrSafetyNetNilExecutorProd

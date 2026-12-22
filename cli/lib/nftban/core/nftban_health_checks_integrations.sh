@@ -148,7 +148,10 @@ nftban_health_check_metrics() {
     # Check if exporter script is executable
     if [[ ! -x "${NFTBAN_LIB_DIR}/exporters/nftban_unified_exporter.sh" ]]; then
         metrics_issues+=("Metrics exporter not executable")
-        metrics_issues+=("FIX: sudo chmod +x ${NFTBAN_LIB_DIR}/exporters/nftban_unified_exporter.sh")
+        # v1.241 (owner D24): a package file; the honest fix is the reinstall.
+        local _reinst="reinstall the nftban-core package"
+        declare -F _nftban_hf_reinstall_cmd >/dev/null 2>&1 && _reinst="$(_nftban_hf_reinstall_cmd)"
+        metrics_issues+=("package file modified: ${NFTBAN_LIB_DIR}/exporters/nftban_unified_exporter.sh — run: $_reinst")
         status=$HEALTH_ERROR
     fi
 
@@ -175,8 +178,7 @@ nftban_health_check_metrics() {
         # BUG-012: Also check if the triggered service is failing (timer active but service 203/EXEC)
         if systemctl is-failed --quiet nftban-unified-exporter.service 2>/dev/null; then
             metrics_issues+=("⚠ Unified exporter service failing (timer active but service errors)")
-            metrics_issues+=("FIX: Check permissions: ls -la /usr/lib/nftban/exporters/nftban_unified_exporter.sh")
-            metrics_issues+=("FIX: chmod +x /usr/lib/nftban/exporters/nftban_unified_exporter.sh && systemctl restart nftban-unified-exporter.service")
+            metrics_issues+=("FIX: journalctl -u nftban-unified-exporter.service -n 20 (if it shows 203/EXEC, run: nftban health fix services)")
             [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
             unified_timer_ok=false
         fi
