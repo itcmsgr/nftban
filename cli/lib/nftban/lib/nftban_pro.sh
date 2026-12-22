@@ -283,10 +283,11 @@ nftban_pro_upgrade_pause_vmagent() {
 }
 
 # nftban_pro_vmagent_paused_notice: prints the paused line while the upgrade pause above is in
-# effect (a moved-aside PRO config, no live PRO config, consent not on); nothing otherwise.
+# effect (a moved-aside PRO config, no live PRO config, consent not recorded); nothing otherwise.
+# After an opt-out nothing is waiting for consent, so it does not invite re-enabling.
 nftban_pro_vmagent_paused_notice() {
     local cfg="$NFTBAN_PRO_VMAGENT_CONFIG" p
-    [[ "$(nftban_pro_consent_effective)" == on ]] && return 0
+    case "$(nftban_pro_consent_effective)" in on|off) return 0 ;; esac
     nftban_pro_vmagent_config_is_pro "$cfg" && return 0
     for p in "$cfg".pro-paused-upgrade.*; do
         [[ -f "$p" ]] && { echo "$NFTBAN_PRO_VMAGENT_PAUSED_LINE"; return 0; }

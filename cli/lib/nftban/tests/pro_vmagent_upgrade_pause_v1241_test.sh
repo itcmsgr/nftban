@@ -137,6 +137,9 @@ hl=$("${ENV[@]}" NFTBAN_PRO_ENABLED=true bash -c '
     . "$NFTBAN_LIB_DIR/core/nftban_health_checks_integrations.sh" >/dev/null 2>&1; set +e
     nftban_health_check_pro >/dev/null 2>&1; printf "%s\n" "${NFTBAN_HEALTH_ISSUES[pro]:-}"' 2>/dev/null)
 grep -qF "$LINE" <<<"$hl" && ! grep -q FIX <<<"$hl" && ok "S health: the paused line, no FIX line" || no "S health: $(tr '\n' '|' <<<"$hl")"
+printf 'consent=off\n' > "$W/etc/pro.consent"; chmod 0644 "$W/etc/pro.consent"
+st=$("${ENV[@]}" bash -c '. "$NFTBAN_LIB_DIR/lib/nftban_pro.sh" >/dev/null 2>&1; . "$NFTBAN_LIB_DIR/cli/cmd_pro.sh" >/dev/null 2>&1; set +e; nftban_pro_cmd_status' 2>/dev/null)
+grep -qF 'PRO disabled by the operator' <<<"$st" && ! grep -qF "$LINE" <<<"$st" && ok "S after an opt-out: the opt-out line, no invitation to re-enable" || no "S opt-out: $(grep -E 'Status|paused' <<<"$st" | tr '\n' '|')"
 printf 'consent=on\n' > "$W/etc/pro.consent"; chmod 0644 "$W/etc/pro.consent"
 st=$("${ENV[@]}" bash -c '. "$NFTBAN_LIB_DIR/lib/nftban_pro.sh" >/dev/null 2>&1; . "$NFTBAN_LIB_DIR/cli/cmd_pro.sh" >/dev/null 2>&1; set +e; nftban_pro_cmd_status' 2>/dev/null)
 grep -qF "$LINE" <<<"$st" && no "S the paused line is still shown after consent=on" || ok "S after consent=on the paused line is gone"
