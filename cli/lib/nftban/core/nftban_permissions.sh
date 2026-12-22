@@ -490,6 +490,10 @@ perms_enforce_from_fhs_spec() {
     # Enforce permissions using the canonical FHS spec
     # This is the CORRECT way - using the single source of truth!
 
+    # v1.241 (owner D24): --no-usr skips the package directories under /usr (health fix).
+    local no_usr=0
+    [[ "${1:-}" == "--no-usr" ]] && no_usr=1
+
     perms_say "Enforcing permissions from FHS specification..."
 
     # Ensure FHS spec is loaded
@@ -502,6 +506,7 @@ perms_enforce_from_fhs_spec() {
 
     # Iterate through ALL paths defined in FHS spec
     for path in "${!NFTBAN_FHS_DIRECTORIES[@]}"; do
+        [[ $no_usr -eq 1 && "$path" == /usr/* ]] && continue
         local spec="${NFTBAN_FHS_DIRECTORIES[$path]}"
 
         # Parse spec: mode|owner|group|description
@@ -589,8 +594,12 @@ perms_enforce_from_fhs_spec() {
 
 nftban_permissions_enforce_all() {
     # Enforce all permission rules using FHS spec (SINGLE SOURCE OF TRUTH)
-    # Args: none
+    # Args: [--no-usr]  (v1.241 owner D24, used by health fix: leave the nftban-core
+    #        package files under /usr alone; `nftban permissions enforce` passes nothing)
     # Returns: 0 on success, 1 on error
+
+    local no_usr=""
+    [[ "${1:-}" == "--no-usr" ]] && no_usr="--no-usr"
 
     perms_say "Starting permission enforcement (dry-run: ${PERMS_DRYRUN:-0})"
     perms_say ""
@@ -598,7 +607,7 @@ nftban_permissions_enforce_all() {
     local errors=0
 
     # Step 1: Directory permissions from FHS spec
-    if ! perms_enforce_from_fhs_spec; then
+    if ! perms_enforce_from_fhs_spec ${no_usr:+"$no_usr"}; then
         errors=$((errors + 1))
     fi
 
@@ -613,8 +622,10 @@ nftban_permissions_enforce_all() {
         # Fallback to legacy functions if FHS file rules not available
         perms_say "  Using legacy file permission functions"
         perms_enforce_etc_files || errors=$((errors + 1))
-        perms_enforce_lib_files || errors=$((errors + 1))
-        perms_enforce_sbin || errors=$((errors + 1))
+        if [[ -z "$no_usr" ]]; then
+            perms_enforce_lib_files || errors=$((errors + 1))
+            perms_enforce_sbin || errors=$((errors + 1))
+        fi
         perms_enforce_var_files || errors=$((errors + 1))
         perms_enforce_log_files || errors=$((errors + 1))
         perms_enforce_cache_files || errors=$((errors + 1))
