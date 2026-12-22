@@ -484,17 +484,23 @@ nftban_nft_probe_may_rebuild() {
 nftban_nft_generation_read() {
     local _fam="$1" _tbl="$2" _nft="${NFTBAN_NFT_BIN:-nft}" _json _text _n _has _line _first=1 _ncom=0 _val=""
     NFTBAN_NFT_GEN_VALUE=""; NFTBAN_NFT_GEN_SOURCE=""
+    # v1.241 (BUG-EL9-REBUILD-RECOVERY-UNIT-FAILS-GENERATION-READBACK-UNREADABLE): the listing is
+    # fed to jq through a pipe, never a here-string. bash writes a here-string larger than the
+    # pipe buffer (64 KiB) to a temporary file in /tmp; from a unit the CLI runs in nftband_t,
+    # which may not create files in /tmp (EL9: `denied { create } comm="bash" tcontext=tmp_t`),
+    # so the read failed on every table bigger than 64 KiB of JSON and a successful load was
+    # reported as outcome UNKNOWN. A pipe needs no file.
     _json="$("$_nft" -j list table "$_fam" "$_tbl" 2>/dev/null)" || return 1
-    _n="$(jq -r --arg f "$_fam" --arg t "$_tbl" \
-        '[.nftables[]? | .table? | select(.) | select(.family == $f and .name == $t)] | length' <<< "$_json" 2>/dev/null)" || return 1
+    _n="$(printf '%s\n' "$_json" | jq -r --arg f "$_fam" --arg t "$_tbl" \
+        '[.nftables[]? | .table? | select(.) | select(.family == $f and .name == $t)] | length' 2>/dev/null)" || return 1
     [[ "$_n" == 1 ]] || return 1
-    _has="$(jq -r --arg f "$_fam" --arg t "$_tbl" \
+    _has="$(printf '%s\n' "$_json" | jq -r --arg f "$_fam" --arg t "$_tbl" \
         '.nftables[] | .table? | select(.) | select(.family == $f and .name == $t)
-         | if has("comment") then (if (.comment | type) == "string" then "yes" else "bad" end) else "no" end' <<< "$_json" 2>/dev/null)" || return 1
+         | if has("comment") then (if (.comment | type) == "string" then "yes" else "bad" end) else "no" end' 2>/dev/null)" || return 1
     case "$_has" in
         yes)
-            NFTBAN_NFT_GEN_VALUE="$(jq -r --arg f "$_fam" --arg t "$_tbl" \
-                '.nftables[] | .table? | select(.) | select(.family == $f and .name == $t) | .comment' <<< "$_json" 2>/dev/null)" || return 1
+            NFTBAN_NFT_GEN_VALUE="$(printf '%s\n' "$_json" | jq -r --arg f "$_fam" --arg t "$_tbl" \
+                '.nftables[] | .table? | select(.) | select(.family == $f and .name == $t) | .comment' 2>/dev/null)" || return 1
             NFTBAN_NFT_GEN_SOURCE=json; return 0 ;;
         no) ;;
         *) return 1 ;;
@@ -513,7 +519,9 @@ nftban_nft_generation_read() {
         fi
         [[ "$_line" =~ $_re_flags ]] && continue
         break
-    done <<< "$_text"
+    # Same reason as above: a pipe, not a here-string (the text listing is also > 64 KiB). The loop
+    # stops after the table attributes; the writer's EPIPE on the rest is discarded.
+    done < <(printf '%s\n' "$_text" 2>/dev/null)
     (( _first == 0 && _ncom <= 1 )) || return 1
     NFTBAN_NFT_GEN_VALUE="$_val"; NFTBAN_NFT_GEN_SOURCE=text
     return 0
