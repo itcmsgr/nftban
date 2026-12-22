@@ -48,7 +48,7 @@ _nftban() {
     local forensic_cmds="status ip --since --until --long-window --json help"
     local blacklist_cmds="add remove list show files count flush --json help"
     local whitelist_cmds="add remove list show --json help"
-    local whitelist_system_cmds="--dry-run --json help"
+    local whitelist_system_cmds="sync show whitelistme help"
     local profile_cmds="list apply help"
     local panel_cmds="directadmin help"
     local permissions_cmds="fix --json help"
@@ -431,6 +431,11 @@ _nftban() {
                             ;;
                     esac
                     ;;
+                whitelist-system)
+                    case "${sub_cmd}" in
+                        sync) COMPREPLY=($(compgen -W "--quick --protect-session" -- "${cur}")) ;;
+                    esac
+                    ;;
                 geoban|country)
                     case "${sub_cmd}" in
                         # enable/disable act on the whole module: no country codes there.
@@ -562,7 +567,7 @@ _nftban() {
                     # After port number, suggest protocols
                     local sub_cmd="${words[2]}"
                     case "${sub_cmd}" in
-                        add|remove|block|unblock)
+                        add)   # remove, block and unblock take only the port
                             COMPREPLY=($(compgen -W "${port_protocols}" -- "${cur}"))
                             ;;
                     esac
@@ -577,7 +582,7 @@ _nftban() {
             case "${main_cmd}" in
                 port)
                     case "${sub_cmd}" in
-                        add|remove|block|unblock)
+                        add)
                             # After protocol, suggest directions
                             COMPREPLY=($(compgen -W "${port_directions}" -- "${cur}"))
                             ;;
