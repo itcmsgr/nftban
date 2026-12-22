@@ -735,7 +735,7 @@ nftban_check_load_average() {
 
     # Get load from /proc/loadavg
     if [[ -r /proc/loadavg ]]; then
-        read -r load_1m load_5m load_15m _ < /proc/loadavg
+        IFS=$' \t\n' read -r load_1m load_5m load_15m _ < /proc/loadavg
     fi
 
     # Get CPU count
@@ -860,7 +860,7 @@ nftban_check_disk_usage() {
     if df -P "$check_path" &>/dev/null; then
         local df_output
         df_output=$(df -P "$check_path" 2>/dev/null | tail -1)
-        read -r filesystem total_kb used_kb available_kb used_percent mount_point <<< "$df_output"
+        IFS=$' \t\n' read -r filesystem total_kb used_kb available_kb used_percent mount_point <<< "$df_output"
         used_percent="${used_percent%\%}"
         used_percent="${used_percent:-0}"
     fi
@@ -909,7 +909,7 @@ nftban_check_iowait() {
         local cpu_line1
         cpu_line1=$(grep '^cpu ' /proc/stat)
         local user1 nice1 system1 idle1 iowait1
-        read -r _ user1 nice1 system1 idle1 iowait1 _ <<< "$cpu_line1"
+        IFS=$' \t\n' read -r _ user1 nice1 system1 idle1 iowait1 _ <<< "$cpu_line1"
 
         # Short sleep for delta
         sleep 0.1
@@ -918,7 +918,7 @@ nftban_check_iowait() {
         local cpu_line2
         cpu_line2=$(grep '^cpu ' /proc/stat)
         local user2 nice2 system2 idle2 iowait2
-        read -r _ user2 nice2 system2 idle2 iowait2 _ <<< "$cpu_line2"
+        IFS=$' \t\n' read -r _ user2 nice2 system2 idle2 iowait2 _ <<< "$cpu_line2"
 
         # Calculate deltas
         local total1=$((user1 + nice1 + system1 + idle1 + iowait1))
@@ -961,7 +961,7 @@ nftban_check_system_resources() {
     # Load average
     local load_1m="0" load_5m="0" load_15m="0"
     if [[ -r /proc/loadavg ]]; then
-        read -r load_1m load_5m load_15m _ < /proc/loadavg
+        IFS=$' \t\n' read -r load_1m load_5m load_15m _ < /proc/loadavg
     fi
     local cpu_count
     cpu_count=$(nproc 2>/dev/null || echo 1)
