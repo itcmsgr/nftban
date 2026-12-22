@@ -177,6 +177,104 @@ grep -q "r1=0 A=x B=y" <<< "$r" && ok "R1 reader parses KEY=\"v\" and KEY=v" || 
 grep -q "r2=2 A= B=" <<< "$r" && ok "R1 unknown key refuses the file and sets nothing" || bad "R1 unknown key: $r"
 grep -q "r3=3" <<< "$r" && ok "R1 symlink is refused" || bad "R1 symlink: $r"
 
+# --- P: root never operates on the queue (D13 option C) ------------------------------
+# The rows emulate root by redefining _queue_is_root, with stub `runuser` and `id` first
+# on PATH: they prove every root entry point hands the work to `runuser -u nftban` and
+# touches nothing itself; and that a failed switch stops (rc 125), never runs as root.
+STUB="$TOP/stub"; mkdir -p "$STUB"
+cat > "$STUB/runuser" <<'EOS'
+#!/usr/bin/env bash
+[[ -n "${STUB_RUNUSER_FAIL:-}" ]] && { echo "runuser: cannot set groups: Operation not permitted" >&2; exit 1; }
+[[ "$*" == "-u nftban -- true" ]] && exit 0
+printf '%s\n' "$*" >> "$RUNUSER_LOG"
+exit 0
+EOS
+cat > "$STUB/id" <<'EOS'
+#!/usr/bin/env bash
+if [[ "$*" == "-u nftban" ]]; then [[ -n "${STUB_NO_NFTBAN:-}" ]] && exit 1; echo 990; exit 0; fi
+exec /usr/bin/id "$@"
+EOS
+chmod +x "$STUB/runuser" "$STUB/id"
+asroot() { env_fx env PATH="$STUB:$PATH" RUNUSER_LOG="$TOP/runuser.log" bash -c \
+    'source "$NFTBAN_LIB_DIR/'"$1"'" >/dev/null 2>&1 || exit 97; _queue_is_root() { return 0; }; set +e; '"$2" _ "${@:3}"; }
+for row in 'helpers/nftban_task_queue.sh#nftban_queue_add feeds_sync d#nftban_queue_add' \
+           'helpers/nftban_task_queue.sh#nftban_queue_process_next#nftban_queue_process_next' \
+           'helpers/nftban_task_queue.sh#nftban_queue_dlq_retry x#nftban_queue_dlq_retry' \
+           'helpers/nftban_task_queue.sh#nftban_queue_dlq_purge 0#nftban_queue_dlq_purge' \
+           'helpers/nftban_task_queue.sh#nftban_queue_dlq_list#nftban_queue_dlq_list' \
+           'helpers/nftban_task_queue.sh#echo body | nftban_queue_spool_mail txt a@example.invalid s#nftban_queue_spool_mail' \
+           'helpers/nftban_task_queue.sh#nftban_queue_spool_status#nftban_queue_spool_status' \
+           'cli/cmd_queue.sh#nftban_cmd_queue status#nftban_cmd_queue status'; do
+    IFS='#' read -r lib code want <<< "$row"
+    fresh; rm -f "$TOP/runuser.log"
+    asroot "$lib" "$code" >/dev/null 2>&1; rc=$?
+    if [[ $rc -eq 0 ]] && grep -q -- "^-u nftban -- env NFTBAN_LIB_DIR=.* bash -c .* nftban-queue ${want}" "$TOP/runuser.log" 2>/dev/null \
+        && [[ -z "$(find "$Q" "$SPOOL" "$TOP/f/log" "$TOP/f/data/metrics" -mindepth 1 -newer "$STUB/id" ! -type d 2>/dev/null)" ]]; then
+        ok "P1 as root, ${want} runs as nftban via runuser and writes nothing itself"
+    else
+        bad "P1 as root, ${want} did not switch (rc=$rc, runuser: $(cat "$TOP/runuser.log" 2>/dev/null))"
+    fi
+done
+fresh; rm -f "$TOP/runuser.log"
+out=$(STUB_NO_NFTBAN=1 asroot helpers/nftban_task_queue.sh 'nftban_queue_add feeds_sync d' 2>&1); rc=$?
+[[ $rc -eq 125 && ! -e "$TOP/runuser.log" && -z "$(ls -A "$Q/pending")" ]] && grep -q "not possible" <<< "$out" \
+    && ok "P2 switch unavailable: refused (rc 125), nothing written as root" || bad "P2 failed switch did not stop (rc=$rc): $out"
+fresh; rm -f "$TOP/runuser.log"
+out=$(STUB_RUNUSER_FAIL=1 asroot helpers/nftban_task_queue.sh 'nftban_queue_add feeds_sync d' 2>&1); rc=$?
+[[ $rc -eq 125 && -z "$(ls -A "$Q/pending")" ]] && grep -q "not possible" <<< "$out" \
+    && ok "P3 switch refused by the system (confined unit): rc 125, clear message, nothing written as root" || bad "P3 refused switch not reported (rc=$rc): $out"
+
+# --- B1: _queue_init as root changes nothing (symlinked dlq/ and queue.log) -------------
+fresh; mkdir -p "$TOP/f/outside/dir"; chmod 0755 "$TOP/f/outside/dir"; echo x > "$TOP/f/outside/file"; chmod 0600 "$TOP/f/outside/file"
+rmdir "$Q/dlq"; ln -s "$TOP/f/outside/dir" "$Q/dlq"; ln -s "$TOP/f/outside/file" "$TOP/f/log/queue.log"
+asroot helpers/nftban_task_queue.sh '_queue_init' >/dev/null 2>&1; rc=$?
+[[ $rc -ne 0 && "$(stat -c %a "$TOP/f/outside/dir")" == 755 && "$(stat -c %a "$TOP/f/outside/file")" == 600 ]] \
+    && ok "B1 _queue_init as root refuses and changes no mode/owner through a symlink" \
+    || bad "B1 _queue_init as root followed a symlink (rc=$rc dir=$(stat -c %a "$TOP/f/outside/dir") file=$(stat -c %a "$TOP/f/outside/file"))"
+
+# --- B2: task rewrite is a new file + rename: a planted symlink is replaced, not followed --
+fresh; echo ORIGINAL > "$TOP/f/victim"
+printf '%s\n' "TASK_ID=\"$ID1\"" 'TASK_TYPE="mail_send"' 'TASK_DESCRIPTION="d"' 'TASK_CREATED_EPOCH="1"' \
+    'TASK_RETRIES="0"' 'TASK_NEXT_ATTEMPT_EPOCH="0"' 'TASK_LAST_ERROR=""' 'TASK_PAYLOAD_FILE=""' > "$Q/dlq/$ID1.task"
+env_fx env VICTIM="$TOP/f/victim" QDLQ="$Q/dlq" TID="$ID1" bash -c 'source "$NFTBAN_LIB_DIR/helpers/nftban_task_queue.sh" >/dev/null 2>&1 || exit 97
+    eval "_orig_$(declare -f nftban_config_kv_read)"
+    nftban_config_kv_read() { _orig_nftban_config_kv_read "$@"; local r=$?; [[ "$1" == "$QDLQ/$TID.task" ]] && ln -sfn "$VICTIM" "$1"; return $r; }
+    nftban_queue_dlq_retry "$TID"' >/dev/null 2>&1
+[[ "$(cat "$TOP/f/victim")" == ORIGINAL && -f "$Q/pending/$ID1.task" && ! -L "$Q/pending/$ID1.task" ]] \
+    && ok "B2 dlq retry with the task swapped for a symlink: victim untouched, regular task in pending" \
+    || bad "B2 rewrite followed the symlink: victim now '$(head -c 40 "$TOP/f/victim")'"
+[[ -z "$(find "$Q" -name '.task.*' 2>/dev/null)" ]] && ok "B2 no temporary file left behind" || bad "B2 temporary file left: $(find "$Q" -name '.task.*')"
+
+# --- S1: reader is bounded on the opened descriptor ----------------------------------------
+head -c 5000000 /dev/zero | tr '\0' a | sed '1s/^/K="/' > "$TOP/long"
+out=$(bash -c 'source "$1/lib/nftban_config_kv.sh"; nftban_config_kv_read "$2" K; echo "rc=$?"' _ "$LIBROOT" "$TOP/long" 2>&1)
+grep -q 'longer than 4096' <<< "$out" && grep -q 'rc=6' <<< "$out" \
+    && ok "S1 a 5 MB line is refused at 4096 characters (rc 6)" || bad "S1 long line not refused by the cap: ${out:0:200}"
+
+# --- N1: control bytes never reach the terminal or the log ---------------------------------
+fresh
+printf '%s\n' "TASK_ID=\"$ID1\"" 'TASK_TYPE="nosuch"' "TASK_DESCRIPTION=\"x$(printf '\033')]0;t$(printf '\007\r')y\"" \
+    'TASK_CREATED_EPOCH="1"' 'TASK_RETRIES="0"' 'TASK_NEXT_ATTEMPT_EPOCH="0"' "TASK_LAST_ERROR=\"e$(printf '\033')[2J\"" \
+    'TASK_PAYLOAD_FILE=""' 'TASK_DLQ_EPOCH="1"' > "$Q/dlq/$ID1.task"
+cp "$Q/dlq/$ID1.task" "$Q/pending/$ID1.task"
+out=$(qrun 'nftban_queue_dlq_list; nftban_queue_process_next' 2>&1)
+if LC_ALL=C grep -q $'[\x01-\x08\x0b-\x1f\x7f]' <<< "$out" || LC_ALL=C grep -q $'[\x01-\x08\x0b-\x1f\x7f]' "$TOP/f/log/queue.log" 2>/dev/null; then
+    bad "N1 control bytes printed or logged"
+else
+    grep -q "x?]0;t??y" <<< "$out" && ok "N1 description shown and logged without control bytes" || bad "N1 description not shown: ${out:0:200}"
+fi
+
+# --- W1: spool writer (nftban_queue_spool_mail) ---------------------------------------------
+fresh
+printf 'line1\nline2\n' | qrun 'nftban_queue_spool_mail html "a\"b@example.invalid
+x" "s\\ub"' >/dev/null 2>&1; rc=$?
+ent=$(find "$SPOOL" -mindepth 1 -maxdepth 1 -type d -name 'mail-*' | head -1)
+# shellcheck disable=SC2016
+chk=$(bash -c 'source "$1/lib/nftban_config_kv.sh"; nftban_config_kv_read "$2/meta.sh" MAIL_TO MAIL_SUBJECT MAIL_BODY_FILE MAIL_CREATED_EPOCH && printf "%s|%s|%s" "$MAIL_TO" "$MAIL_SUBJECT" "$MAIL_BODY_FILE"' _ "$LIBROOT" "$ent" 2>&1)
+[[ $rc -eq 0 && "$chk" == "a_b@example.invalid_x|s_ub|$ent/body.html" && "$(cat "$ent/body.html")" == $'line1\nline2' ]] \
+    && [[ -n "$(ls "$Q/pending")" ]] && grep -q "TASK_PAYLOAD_FILE=\"$ent/meta.sh\"" "$Q"/pending/*.task \
+    && ok "W1 spool entry: sanitized one-line values, body inside the entry, task queued" || bad "W1 spool writer (rc=$rc): $chk"
+
 # --- G1: gate R-7 on a planted fixture tree ------------------------------------------
 G="$TOP/g"
 mkdir -p "$G/scripts/ci" "$G/build" "$G/internal/logretention" "$G/cli/lib/nftban/lib"
