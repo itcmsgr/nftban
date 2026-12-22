@@ -834,12 +834,15 @@ detect_unit_tmp() {
             if _ut_big_producer "$rest"; then BIG["$name"]=$((i + 1)); fi
         fi
         # (b) bare mktemp
-        # Command position only (after `$(`, `=`, `;`, `|`, `&`, `(` or at the start), so a
-        # message such as "mktemp failed" is not a site. A template that carries a directory
+        # Command position only (after `$(`, `=`, `;`, `|`, `&` or at the start), so a message
+        # such as "mktemp failed" or "(mktemp failed)" is not a site. A template that carries a directory
         # (`"${dest}.XXXXXX"`, `"$(dir)/x.XXXXXX"`, `/var/lib/...`) is directed: it lands
         # next to its destination. /tmp, ${TMPDIR:-/tmp}, -t and no template are not.
-        if [[ "$line" =~ (^|[\(\;\|\&=])[[:space:]]*mktemp([[:space:]][^\;\|\&]*)?([\;\|\&]|$) ]]; then
+        if [[ "$line" =~ (^|\$\(|[\;\|\&=])[[:space:]]*mktemp([^A-Za-z0-9_.-].*)?$ ]]; then
             rest="${BASH_REMATCH[2]}"
+            # `$(mktemp)`: the substitution closes right after the command — no template.
+            [[ "$rest" == ")"* ]] && rest=""
+            rest="${rest%%[;|&]*}"
             if [[ "$rest" =~ (/tmp([/\"\'[:space:]]|$)|\$\{?TMPDIR) ]]; then
                 printf '%d\tUNIT_TMP_BARE_MKTEMP\t%s\n' "$((i + 1))" "directory is /tmp or \$TMPDIR"
             elif [[ "$rest" =~ (^|[[:space:]])(-p|--tmpdir)([[:space:]=]|$) || "$rest" =~ [\$/] ]]; then
