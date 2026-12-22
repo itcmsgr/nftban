@@ -43,10 +43,8 @@ if command -v curl >/dev/null 2>&1 && curl -fsS --max-time 5 "$URL" -o "$TMP" 2>
     SRC="HTTP $URL"
 elif [[ -r "$TEXTFILE" ]]; then
     cp "$TEXTFILE" "$TMP"; SRC="textfile $TEXTFILE"
-elif command -v nftban >/dev/null 2>&1 && nftban metrics export -o "$TMP" >/dev/null 2>&1 && [[ -s "$TMP" ]]; then
-    SRC="nftban metrics export"
 else
-    no "could not capture a /metrics scrape (tried HTTP $URL, textfile $TEXTFILE, nftban metrics export)"
+    no "could not capture a /metrics scrape (tried HTTP $URL, textfile $TEXTFILE)"
     echo "=== RESULT: $PASS passed, $FAIL failed ==="; exit 1
 fi
 ok "captured scrape via: $SRC ($(wc -l < "$TMP") lines)"

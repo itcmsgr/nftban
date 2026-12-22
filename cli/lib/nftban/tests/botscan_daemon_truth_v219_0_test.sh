@@ -60,12 +60,12 @@ hs_fn_source "${HS_BOTSCAN_READERS[@]}" > "$SB/render.sh" || true
 # render <handoff_errors|MISSING> <stale:true|false>
 render(){
   local he="$1" stale="$2"
-  mkdir -p "$SB/conf.d/botscan" "$SB/data/botscan" "$SB/data/botguard"
+  mkdir -p "$SB/conf.d/botscan" "$SB/data/botscan" "$SB/data/state"
   printf 'BOTSCAN_ENABLED="true"\nBOTSCAN_ACTION_MODE="both"\n' > "$SB/conf.d/botscan/main.conf"
   printf '{"health_state":"OK_SCANNED_NO_BOTS","last_run_ts":%s,"bans_emitted_total":5}\n' "$(date +%s)" > "$SB/data/botscan/runstate.json"
-  rm -f "$SB/data/botguard/botscan_consumer_status.json"
+  rm -f "$SB/data/state/botscan_consumer_status.json"
   if [[ "$he" != MISSING ]]; then
-    printf '{"batch_handoff_errors":%s,"batch_consumer_stale_backlog":%s}\n' "$he" "$stale" > "$SB/data/botguard/botscan_consumer_status.json"
+    printf '{"batch_handoff_errors":%s,"batch_consumer_stale_backlog":%s}\n' "$he" "$stale" > "$SB/data/state/botscan_consumer_status.json"
   fi
   local rc=0
   NFTBAN_CONFIG_DIR="$SB" NFTBAN_DATA_DIR="$SB/data" HS_TIMER=active \

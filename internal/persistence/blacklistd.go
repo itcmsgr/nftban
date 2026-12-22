@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/itcmsgr/nftban/internal/netutil"
+	"github.com/itcmsgr/nftban/internal/safety"
 )
 
 // Result indicates the outcome of a persistence operation
@@ -109,8 +110,11 @@ func PersistBan(configDir, ip, reason, source string) (Result, string, error) {
 	blacklistDir := filepath.Join(configDir, "blacklist.d")
 	targetFile := filepath.Join(blacklistDir, mapping.filename)
 
-	// Ensure directory exists (should already exist, but be safe)
-	if err := os.MkdirAll(blacklistDir, 0750); err != nil {
+	// Ensure directory exists (should already exist, but be safe). v1.241 FS-NOFOLLOW-001:
+	// every file operation below goes through internal/safety, which refuses (never repairs)
+	// a blacklist.d that is a symlink, not owned by root, group/world-writable or has an ACL,
+	// and a planted symlink or hardlink at any name it writes.
+	if err := safety.SafeMkdirAll(blacklistDir, 0750); err != nil {
 		return "", "", fmt.Errorf("failed to create blacklist.d: %w", err)
 	}
 
@@ -125,7 +129,7 @@ func PersistBan(configDir, ip, reason, source string) (Result, string, error) {
 	lockPath := targetFile + ".lock"
 	// 0600 + filepath.Clean: the gosec gate runs with -nosec (inline #nosec is
 	// ignored), so the G302/G304 findings must be eliminated in code, not suppressed.
-	lockF, err := os.OpenFile(filepath.Clean(lockPath), os.O_RDWR|os.O_CREATE, 0600)
+	lockF, err := safety.SafeOpenFile(lockPath, os.O_RDONLY|os.O_CREATE, 0600) // flock only: read-only, so a lock owned by another account still works
 	if err != nil {
 		return "", "", fmt.Errorf("failed to open lock %s: %w", lockPath, err)
 	}
@@ -137,7 +141,7 @@ func PersistBan(configDir, ip, reason, source string) (Result, string, error) {
 
 	// Open the target read-only for the dedup scan (create if missing). The
 	// lockfile above — not this fd — provides mutual exclusion across the rename.
-	f, err := os.OpenFile(filepath.Clean(targetFile), os.O_RDONLY|os.O_CREATE, 0600)
+	f, err := safety.SafeOpenFile(targetFile, os.O_RDONLY|os.O_CREATE, 0600)
 	if err != nil {
 		return "", "", fmt.Errorf("failed to open %s: %w", targetFile, err)
 	}
@@ -172,53 +176,34 @@ func PersistBan(configDir, ip, reason, source string) (Result, string, error) {
 		entry = ip
 	}
 
-	// Write to temp file in same directory (required for atomic rename)
-	tempPath := targetFile + ".tmp"
-	tmpFile, err := os.OpenFile(tempPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600) // #nosec G304 -- path validated via configMappings
-	if err != nil {
-		return "", "", fmt.Errorf("failed to create temp file: %w", err)
-	}
-
-	// Write header if file was empty (no existing lines)
+	// Publish atomically and durably: temp created O_EXCL|O_NOFOLLOW in the trusted
+	// directory, fsync, rename, directory fsync (publishReasonFile: spec mode 0640).
+	var buf strings.Builder
 	if len(lines) == 0 {
-		if _, err := tmpFile.WriteString(mapping.header); err != nil {
-			_ = tmpFile.Close()
-			_ = os.Remove(tempPath)
-			return "", "", fmt.Errorf("failed to write header: %w", err)
-		}
+		buf.WriteString(mapping.header)
 	} else {
-		// Write existing lines
 		for _, line := range lines {
-			if _, err := tmpFile.WriteString(line + "\n"); err != nil {
-				_ = tmpFile.Close()
-				_ = os.Remove(tempPath)
-				return "", "", fmt.Errorf("failed to write existing content: %w", err)
-			}
+			buf.WriteString(line + "\n")
 		}
 	}
-
-	// Append new entry
-	if _, err := tmpFile.WriteString(entry + "\n"); err != nil {
-		_ = tmpFile.Close()
-		_ = os.Remove(tempPath)
-		return "", "", fmt.Errorf("failed to write entry: %w", err)
-	}
-
-	// Sync temp file to ensure data is on disk before rename
-	if err := tmpFile.Sync(); err != nil {
-		_ = tmpFile.Close()
-		_ = os.Remove(tempPath)
-		return "", "", fmt.Errorf("failed to sync temp file: %w", err)
-	}
-	_ = tmpFile.Close()
-
-	// Atomic rename (POSIX guarantees atomicity on same filesystem)
-	if err := os.Rename(tempPath, targetFile); err != nil {
-		_ = os.Remove(tempPath) // Best effort cleanup; ignore error
-		return "", "", fmt.Errorf("failed to rename temp file: %w", err)
+	buf.WriteString(entry + "\n")
+	if err := publishReasonFile(targetFile, buf.String()); err != nil {
+		return "", "", fmt.Errorf("failed to write %s: %w", targetFile, err)
 	}
 
 	return Created, mapping.filename, nil
+}
+
+// reasonFileMode is the fhs-spec file_permissions mode of /etc/nftban *.conf (0640).
+// The owner is the writer's: nftband runs as root WITHOUT CAP_CHOWN and without the nftban
+// group (nftband.service: CapabilityBoundingSet=cap_dac_override cap_net_admin), so it cannot
+// give the file the spec group nftban; an fchown here fails EPERM and would lose the ban.
+// The group is an open owner decision (BUG-UNBAN-REWRITES-99-MANUAL-CONF-0600).
+const reasonFileMode = 0o640
+
+// publishReasonFile publishes a reason file through safety.WriteFileDurable with the spec mode.
+func publishReasonFile(path, content string) error {
+	return safety.WriteFileDurable(path, []byte(content), reasonFileMode)
 }
 
 // UnpersistBan removes an IP from all blacklist files.
@@ -304,7 +289,7 @@ func flockExclusiveBounded(f *os.File, lockPath string) error {
 // file's own fd does not exclude a concurrent writer). Returns the unlock function.
 func lockSibling(filePath string) (func(), error) {
 	lockPath := filePath + ".lock"
-	lockF, err := os.OpenFile(filepath.Clean(lockPath), os.O_RDWR|os.O_CREATE, 0600)
+	lockF, err := safety.SafeOpenFile(lockPath, os.O_RDONLY|os.O_CREATE, 0600) // flock only: read-only, so a lock owned by another account still works
 	if err != nil {
 		return nil, fmt.Errorf("failed to open lock %s: %w", lockPath, err)
 	}
@@ -368,33 +353,12 @@ func removeIPFromFileLocked(filePath, ip string) (bool, error) {
 		return false, nil
 	}
 
-	// Write to temp file in same directory (required for atomic rename)
-	tempPath := filePath + ".tmp"
-	tmpFile, err := os.OpenFile(tempPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600) // #nosec G304 -- path validated
-	if err != nil {
-		return false, fmt.Errorf("failed to create temp file: %w", err)
-	}
-
+	var buf strings.Builder
 	for _, line := range lines {
-		if _, err := tmpFile.WriteString(line + "\n"); err != nil {
-			_ = tmpFile.Close()
-			_ = os.Remove(tempPath)
-			return false, err
-		}
+		buf.WriteString(line + "\n")
 	}
-
-	// Sync temp file to ensure data is on disk before rename
-	if err := tmpFile.Sync(); err != nil {
-		_ = tmpFile.Close()
-		_ = os.Remove(tempPath)
-		return false, err
-	}
-	_ = tmpFile.Close()
-
-	// Atomic rename (POSIX guarantees atomicity on same filesystem)
-	if err := os.Rename(tempPath, filePath); err != nil {
-		_ = os.Remove(tempPath)
-		return false, fmt.Errorf("failed to rename temp file: %w", err)
+	if err := publishReasonFile(filePath, buf.String()); err != nil {
+		return false, fmt.Errorf("failed to write %s: %w", filePath, err)
 	}
 
 	return true, nil

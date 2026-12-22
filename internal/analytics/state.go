@@ -20,6 +20,7 @@
 package analytics
 
 import (
+	"bytes"
 	"container/list"
 	"encoding/json"
 	"errors"
@@ -72,7 +73,9 @@ func Init(libPath string, reportsPath string) error {
 
 	analyticsDir := filepath.Join(libPath, "analytics")
 
-	if err := os.MkdirAll(analyticsDir, 0o755); err != nil {
+	// v1.241 FS-NOFOLLOW (D13 B): analytics/ is root:nftban 2750 (fhs-spec); created and written
+	// through internal/safety (no link followed, trusted parent required).
+	if err := safety.SafeMkdirAll(analyticsDir, 0o750); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(reportsPath, 0o755); err != nil {
@@ -521,22 +524,16 @@ func (s *State) GetStats() map[string]int {
 	}
 }
 
-// writeJSONAtomic writes JSON atomically using temp file + rename.
+// writeJSONAtomic writes JSON atomically through internal/safety (random temp in the same
+// directory, fsync, rename; a link at the name is refused). 0640: root:nftban via the setgid
+// directory. v1.241 FS-NOFOLLOW (D13 B): was a fixed <path>.tmp opened by name, which followed
+// a link planted there.
 func writeJSONAtomic(path string, v any) error {
-	tmp := path + ".tmp"
-
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
-	}
-	enc := json.NewEncoder(f)
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(v); err != nil {
-		f.Close()
 		return err
 	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return safety.SafeWriteFile(path, buf.Bytes(), 0o640)
 }

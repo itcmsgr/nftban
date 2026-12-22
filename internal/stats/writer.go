@@ -20,56 +20,39 @@
 package stats
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/itcmsgr/nftban/internal/safety"
 )
 
 // WriteJSONAtomic writes data to a file atomically.
 // Pattern: write to temp file -> fsync -> rename
 // This ensures the file is never partially written.
 func WriteJSONAtomic(path string, data interface{}) error {
-	// Ensure directory exists
+	// v1.241 FS-NOFOLLOW (D13 B): stats/ and stats/history are root:nftban 2750 (fhs-spec).
+	// The directory is created and the file written through internal/safety: random temp in the
+	// same directory, fsync, rename, directory fsync; a link at the name or in the path is
+	// refused. Was a fixed <path>.tmp opened by name, which followed a link planted there.
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0750); err != nil {
+	if err := safety.SafeMkdirAll(dir, 0750); err != nil {
 		return fmt.Errorf("failed to create directory %s: %w", dir, err)
 	}
 
-	// Create temp file in same directory (for atomic rename)
-	tempPath := path + ".tmp"
-	f, err := os.OpenFile(tempPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0640)
-	if err != nil {
-		return fmt.Errorf("failed to create temp file %s: %w", tempPath, err)
-	}
-
-	// Encode JSON with indentation for readability
-	encoder := json.NewEncoder(f)
+	// Encode JSON with indentation for readability (same bytes as before: Encoder adds "\n")
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
 	encoder.SetIndent("", "  ")
 	if err := encoder.Encode(data); err != nil {
-		f.Close()
-		os.Remove(tempPath)
 		return fmt.Errorf("failed to encode JSON: %w", err)
 	}
 
-	// Sync to disk before rename
-	if err := f.Sync(); err != nil {
-		f.Close()
-		os.Remove(tempPath)
-		return fmt.Errorf("failed to sync file: %w", err)
+	if err := safety.SafeWriteFile(path, buf.Bytes(), 0640); err != nil {
+		return fmt.Errorf("failed to write %s: %w", path, err)
 	}
-
-	if err := f.Close(); err != nil {
-		os.Remove(tempPath)
-		return fmt.Errorf("failed to close file: %w", err)
-	}
-
-	// Atomic rename
-	if err := os.Rename(tempPath, path); err != nil {
-		os.Remove(tempPath)
-		return fmt.Errorf("failed to rename temp file: %w", err)
-	}
-
 	return nil
 }
 

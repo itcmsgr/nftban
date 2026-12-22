@@ -1542,7 +1542,7 @@ nftban_botscan_is_whitelisted() {
     # is early signal-suppression / defense-in-depth ONLY; range-aware coverage and the
     # authoritative never-ban invariant are enforced by the daemon at the ban-apply
     # boundary (Backend.Ban), independent of this gate.
-    local _exempt_file="${BOTSCAN_EXEMPT_FILE:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/exempt.list}"
+    local _exempt_file="${BOTSCAN_EXEMPT_FILE:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/exempt.list}"
     if [[ -r "$_exempt_file" ]] && grep -qxF "$ip" "$_exempt_file" 2>/dev/null; then
         return 0
     fi
@@ -2835,6 +2835,11 @@ nftban_botscan_process_logs() {
         return 0
     }
 
+    # v1.241: a missing list means "not available", never "nobody is exempt": say so. It is absent
+    # between an upgrade and nftband's first refresh. nftband checks every ban itself.
+    local _exempt_list="${BOTSCAN_EXEMPT_FILE:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/exempt.list}"
+    [[ -r "$_exempt_list" ]] || echo "[botscan] WARN: never-ban list $_exempt_list is not available: this run may signal exempt addresses; nftband refuses to ban them" >&2
+
     # v1.177: discover ALL panel-aware access logs (multi-log), not just the first.
     # An explicit single arg still pins one file (back-compat / tests).
     local -a logs=()
@@ -3387,7 +3392,7 @@ nftban_botscan_status() {
     if (( ${#_all[@]} > ${#_st[@]} )); then
         echo "Migrated:       $(( ${#_all[@]} - ${#_st[@]} )) pre-v1.234 file(s) converted (kept for review, not loaded); report: ${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/pattern-migration.report"
     fi
-    nftban_botscan_duration_truth "${BOTSCAN_BAN_EVIDENCE_FILE:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/botguard/botscan_ban_evidence.jsonl}"
+    nftban_botscan_duration_truth "${BOTSCAN_BAN_EVIDENCE_FILE:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/botscan_ban_evidence.jsonl}"
     # v1.234.0 — shared CDN edges: ranges in force + bans skipped (from the run-state record)
     nftban_botscan_load_shared_edges
     local _er=$(( ${#_BS_EDGE4_NET[@]} + ${#_BS_EDGE6_G[@]} )) _el="UNMEASURED" _et="UNMEASURED" _rs="${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/runstate.json"

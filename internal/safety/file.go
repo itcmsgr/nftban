@@ -24,7 +24,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // ErrSymlinkDetected is returned when a symlink is detected in the path
@@ -33,12 +36,14 @@ var ErrSymlinkDetected = errors.New("symlink detected in path (TOCTOU protection
 // ErrPathTraversal is returned when path traversal is detected
 var ErrPathTraversal = errors.New("path traversal detected")
 
-// ErrInsecureDirectory is returned when target directory has insecure permissions
-var ErrInsecureDirectory = errors.New("target directory has insecure permissions (world-writable)")
+// ErrInsecureDirectory is returned when a directory on the write path is not safe for
+// the writer: a symlink, owned by another account, group- or world-writable, or
+// carrying a POSIX ACL (v1.241 FS-NOFOLLOW-001). The wrapped message names the reason.
+var ErrInsecureDirectory = errors.New("target directory is not safe for this writer")
 
-// SafeFileFlags returns secure flags for file creation
-// O_NOFOLLOW prevents following symlinks (TOCTOU protection)
-// O_EXCL ensures file is created (not opened if exists)
+// SafeFileFlags returns the flags SafeCreate uses (O_NOFOLLOW refuses a symlink at the
+// final name). There is no O_EXCL: an existing regular file is reused after the
+// target checks of SafeOpenFile.
 func SafeFileFlags() int {
 	return os.O_CREATE | os.O_WRONLY | os.O_TRUNC | syscall.O_NOFOLLOW
 }
@@ -63,7 +68,8 @@ func IsSymlink(path string) (bool, error) {
 // ValidatePath performs security checks on a file path
 // - Rejects symlinks anywhere in the path
 // - Rejects path traversal attempts (../)
-// - Rejects world-writable directories
+// This is a path-based (check-then-use) report; the writers below do not rely on it:
+// they walk the path by descriptor (openTrustedDir).
 func ValidatePath(path string) error {
 	// Clean and make absolute
 	absPath, err := filepath.Abs(filepath.Clean(path))
@@ -94,58 +100,47 @@ func ValidatePath(path string) error {
 	return nil
 }
 
-// ValidateDirectory checks if a directory is safe for file creation
-// Returns error if directory is world-writable (o+w)
-func ValidateDirectory(dir string) error {
-	fi, err := os.Stat(dir)
-	if err != nil {
-		return fmt.Errorf("failed to stat directory: %w", err)
+// checkTraversal rejects a path that is not already clean (contains "..", "//", ...).
+func checkTraversal(path string) error {
+	if filepath.Clean(path) != path {
+		return ErrPathTraversal
 	}
-
-	if !fi.IsDir() {
-		return fmt.Errorf("path is not a directory: %s", dir)
-	}
-
-	// Check for world-writable (o+w = 0002)
-	mode := fi.Mode().Perm()
-	if mode&0002 != 0 {
-		return fmt.Errorf("%w: %s (mode %o)", ErrInsecureDirectory, dir, mode)
-	}
-
 	return nil
 }
 
-// SafeCreate creates a file with TOCTOU protection
-// - Validates path for symlinks and traversal
-// - Uses O_NOFOLLOW to prevent symlink following
-// - Validates parent directory permissions
-func SafeCreate(path string, perm os.FileMode) (*os.File, error) {
-	// Validate the path
-	if err := ValidatePath(path); err != nil {
-		return nil, err
+// ValidateDirectory checks that dir is safe to write into (v1.241 FS-NOFOLLOW-001):
+// reached without traversing a symlink; every ancestor owned by root (or, for a
+// non-root process, by root or the process itself) and not world-writable unless
+// sticky; dir itself owned the same way, neither group- nor world-writable, and
+// without a POSIX ACL. The error wraps ErrInsecureDirectory and names the reason.
+func ValidateDirectory(dir string) error {
+	d, err := openTrustedDir(dir)
+	if err != nil {
+		return err
 	}
-
-	// Validate parent directory
-	dir := filepath.Dir(path)
-	if err := ValidateDirectory(dir); err != nil {
-		return nil, err
-	}
-
-	// Open with O_NOFOLLOW - will fail if path is symlink
-	return os.OpenFile(path, SafeFileFlags(), perm)
+	return d.Close()
 }
 
-// SafeOpenFile opens a file with TOCTOU protection
+// SafeCreate creates or truncates a file through SafeOpenFile.
+func SafeCreate(path string, perm os.FileMode) (*os.File, error) {
+	return SafeOpenFile(path, SafeFileFlags(), perm)
+}
+
+// SafeOpenFile opens path relative to its trusted parent directory (see
+// ValidateDirectory) with O_NOFOLLOW. For a write open the target must be a regular
+// file with a single link, owned by the writer (or root), and not world-writable;
+// O_TRUNC is applied only after those checks. Refusals wrap ErrInsecureDirectory or
+// ErrUnsafeTarget and name the reason.
 func SafeOpenFile(path string, flag int, perm os.FileMode) (*os.File, error) {
-	// Validate the path
-	if err := ValidatePath(path); err != nil {
+	if err := checkTraversal(path); err != nil {
 		return nil, err
 	}
-
-	// Add O_NOFOLLOW to provided flags
-	flag |= syscall.O_NOFOLLOW
-
-	return os.OpenFile(path, flag, perm)
+	d, err := openTrustedDir(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer d.Close()
+	return openTargetAt(d, filepath.Base(path), flag|syscall.O_NOFOLLOW, perm)
 }
 
 // SafeWriteFile writes data to a file with TOCTOU protection using an atomic,
@@ -172,28 +167,33 @@ func SafeAppendFile(path string, data []byte, perm os.FileMode) error {
 	return f.Sync()
 }
 
-// SafeMkdirAll creates directories with TOCTOU protection
-// Validates each path component is not a symlink
+// SafeMkdirAll creates path and any missing parents one component at a time by
+// descriptor (mkdirat + O_NOFOLLOW open), never traversing a symlink, and then
+// requires the result to pass ValidateDirectory. An existing component that breaks
+// the rules is refused, not repaired.
 func SafeMkdirAll(path string, perm os.FileMode) error {
-	// Validate the path first
-	if err := ValidatePath(path); err != nil {
-		// Path doesn't exist yet, check parent components that do exist
-		current := path
-		for {
-			parent := filepath.Dir(current)
-			if parent == current {
-				break // Reached root
-			}
-			if _, err := os.Stat(parent); err == nil {
-				// Parent exists, validate it
-				isLink, _ := IsSymlink(parent)
-				if isLink {
-					return fmt.Errorf("%w: %s", ErrSymlinkDetected, parent)
-				}
-			}
-			current = parent
-		}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return fmt.Errorf("failed to resolve path: %w", err)
 	}
-
-	return os.MkdirAll(path, perm)
+	comps := []string{}
+	if abs != "/" {
+		comps = strings.Split(strings.TrimPrefix(abs, "/"), "/")
+	}
+	cur := "/"
+	for _, c := range comps {
+		next := filepath.Join(cur, c)
+		// The parent (cur) must be a trusted ancestor before anything is created in it.
+		d, derr := openTrustedDirAncestor(cur)
+		if derr != nil {
+			return derr
+		}
+		merr := unix.Mkdirat(int(d.Fd()), c, uint32(perm.Perm()))
+		_ = d.Close()
+		if merr != nil && !errors.Is(merr, unix.EEXIST) {
+			return &os.PathError{Op: "mkdir", Path: next, Err: merr}
+		}
+		cur = next
+	}
+	return ValidateDirectory(abs)
 }

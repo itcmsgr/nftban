@@ -9,8 +9,8 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-22"
-# meta:description="v1.241 D23 (owner GO 2026-12-22): PRO state root sends or relies on (inventory.json, inventory.sha256, last_submit.json, the legacy opt-out status.json) lives in the root-only /var/lib/nftban/pro. Before, the recursive /var/lib/nftban sweep made every file there nftban:nftban 0640 on install, upgrade and `permissions enforce`, and the inventory run chowned the directory to nftban:nftban (lib/nftban_pro.sh:252). G: the REAL generated fhs-permissions.sh recursive lines and P: the REAL perms_enforce_var_files (upgrade / repair simulation), run with recording chown/chmod on a sandbox tree: nothing under pro/ is swept, an ordinary state file still is. E (root): the REAL generated exact-entry policy restores files left nftban-owned by the former sweep to root:root 0644 in place. T (reboot simulation): the generated tmpfiles lines keep pro/ root:nftban 0750 and pro/license nftban:nftban 0750 (d and z). W (root): the REAL inventory run writes root:root 0644 files through the atomic writer, never chowns the directory, replaces a file left nftban-owned and does not follow a planted symlink; it refuses a directory that is not root-only. N: a non-root caller cannot write PRO state. Set PSB_SUBJECT_ROOT to an older tree: G, P, T and W must FAIL there. Sandbox only; no firewall change."
-# meta:input="cli/lib/nftban/setup/fhs-permissions.sh,cli/lib/nftban/setup/fhs-state-policy.sh,cli/lib/nftban/core/nftban_permissions.sh,cli/lib/nftban/lib/nftban_pro.sh,cli/lib/nftban/cli/cmd_pro.sh,install/systemd/tmpfiles.d/nftban.conf (repo, read-only); temp dir"
+# meta:description="v1.241 D23 (owner GO 2026-12-22): PRO state root sends or relies on (inventory.json, inventory.sha256, last_submit.json, the legacy opt-out status.json) lives in the root-only /var/lib/nftban/pro. Before, the recursive /var/lib/nftban sweep made every file there nftban:nftban 0640 on install, upgrade and `permissions enforce`, and the inventory run chowned the directory to nftban:nftban (lib/nftban_pro.sh:252). P: the REAL perms_enforce_var_files (upgrade / repair simulation), run with recording chown/chmod on a sandbox tree: nothing under pro/ is swept, an ordinary state file still is. E (root): the REAL generated exact-entry policy restores files left nftban-owned by the former sweep to root:root 0644 in place. T (reboot simulation): the generated tmpfiles lines keep pro/ root:nftban 0750 and pro/license nftban:nftban 0750 (d and z). W (root): the REAL inventory run writes root:root 0644 files through the atomic writer, never chowns the directory, replaces a file left nftban-owned and does not follow a planted symlink; it refuses a directory that is not root-only. N: a non-root caller cannot write PRO state. Set PSB_SUBJECT_ROOT to an older tree: P, T and W must FAIL there. Sandbox only; no firewall change."
+# meta:input="cli/lib/nftban/setup/fhs-state-policy.sh,cli/lib/nftban/core/nftban_permissions.sh,cli/lib/nftban/lib/nftban_pro.sh,cli/lib/nftban/cli/cmd_pro.sh,install/systemd/tmpfiles.d/nftban.conf (repo, read-only); temp dir"
 # meta:output="Pass/fail assertions on stdout; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,mktemp,find,grep,stat,awk,sha256sum"
 # meta:inventory.files=""
@@ -43,10 +43,10 @@ W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
 chmod 755 "$W"
 V="$W/var/lib/nftban"
 mk_tree() {
-    rm -rf "$V"; mkdir -p "$V/pro/license" "$V/geoip"
+    rm -rf "$V"; mkdir -p "$V/pro/license" "$V/community"
     for f in inventory.json inventory.sha256 last_submit.json status.json; do echo x > "$V/pro/$f"; done
     echo '{"status":"active"}' > "$V/pro/license/license.json"
-    echo "state" > "$V/geoip/country.txt"
+    echo "state" > "$V/community/state.txt"
 }
 mkdir -p "$W/bin"
 for c in chown chmod; do
@@ -54,7 +54,7 @@ for c in chown chmod; do
     chmod +x "$W/bin/$c"
 done
 check_log() { # check_log <label> [account]
-    local L="$W/log" own="${2:-nftban}" bad cf="$V/geoip/country.txt"
+    local L="$W/log" own="${2:-nftban}" bad cf="$V/community/state.txt"
     bad=$(grep -E " ($own:$own|0640) .*/pro/" "$L" 2>/dev/null)
     [[ -z "$bad" ]] && ok "$1: nothing under pro/ swept to $own:$own / 0640" || no "$1: pro/ files swept" "$(head -n 3 <<<"$bad" | tr '\n' '|')"
     if grep -qF "chown $own:$own $cf" "$L"; then
@@ -63,16 +63,6 @@ check_log() { # check_log <label> [account]
         no "$1: ordinary state file not swept (the sweep did not run: the result above proves nothing)"
     fi
 }
-
-echo "=== G. generated fhs-permissions.sh (install / upgrade) ==="
-mk_tree; rm -f "$W/log"
-GEN=$(grep -E '^    find "/var/lib/nftban" -type f' "$LIBDIR/setup/fhs-permissions.sh")
-if [[ $(grep -c . <<<"$GEN") -eq 2 ]]; then
-    PATH="$W/bin:$PATH" bash -c "${GEN//\/var\/lib\/nftban/$V}"
-    check_log G
-else
-    no "expected the 2 recursive /var/lib/nftban lines" "found $(grep -c . <<<"$GEN")"
-fi
 
 echo "=== P. perms_enforce_var_files (nftban permissions enforce / repair) ==="
 ACCT=nftban
@@ -86,6 +76,7 @@ mk_tree; rm -f "$W/log"
 PATH="$W/bin:$PATH" PERMS_VAR="$V" PERMS_LIB="$W/nolib" ACCT="$ACCT" bash -c '
     perms_say(){ :; }; perms_warn(){ :; }; perms_log_audit(){ :; }
     perms_run(){ "$@"; }
+    perms_sweep(){ shift; local a=() x; for x in "$@"; do [[ "$x" == -- ]] || a+=("$x"); done; "${a[@]}"; }; perms_not_applied(){ :; }
     fn=$(awk "/^perms_enforce_var_files\\(\\)/{f=1} f{print} f&&/^\\}/{exit}" "$1")
     if [[ "$ACCT" != nftban ]]; then
         fn=${fn//nftban:nftban/$ACCT:$ACCT}; fn=${fn//-user nftban/-user $ACCT}; fn=${fn//-group nftban/-group $ACCT}

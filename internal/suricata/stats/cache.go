@@ -108,7 +108,8 @@ func migrateLegacySnapshot(oldPath, newPath string) {
 	if _, err := os.Stat(oldPath); err != nil {
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(newPath), 0750); err != nil {
+	// v1.241 FS-NOFOLLOW (D13 B): suricata/ and suricata/cache are root:nftban 2750 (fhs-spec).
+	if err := safety.SafeMkdirAll(filepath.Dir(newPath), 0750); err != nil {
 		return
 	}
 	// Best-effort rename. If it fails (e.g. EXDEV when /etc and /var are separate
@@ -116,7 +117,7 @@ func migrateLegacySnapshot(oldPath, newPath string) {
 	// rebuilds from live SID-trigger events. We deliberately do NOT read+copy as a
 	// fallback: it would add an os.ReadFile(variable) file-inclusion surface
 	// (gosec G304) for a non-critical, self-rebuilding cache — not worth it.
-	_ = os.Rename(oldPath, newPath)
+	_ = safety.DurableRename(oldPath, newPath)
 }
 
 // RecordTrigger records a SID trigger event
@@ -317,7 +318,7 @@ func (c *Cache) Save() error {
 
 	// Ensure directory exists
 	dir := filepath.Dir(c.snapshotPath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := safety.SafeMkdirAll(dir, 0750); err != nil {
 		return fmt.Errorf("failed to create cache directory: %w", err)
 	}
 
@@ -339,7 +340,7 @@ func (c *Cache) Save() error {
 	// Write to file. v1.171 §4.2: atomic (temp+fsync+rename, random temp) via
 	// the gold helper so a crash mid-write or a concurrent Load() can never see
 	// a truncated/torn JSON snapshot (the dir was MkdirAll'd above).
-	if err := safety.SafeWriteFile(c.snapshotPath, data, 0644); err != nil {
+	if err := safety.SafeWriteFile(c.snapshotPath, data, 0640); err != nil {
 		return fmt.Errorf("failed to write snapshot: %w", err)
 	}
 

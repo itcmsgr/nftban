@@ -71,7 +71,7 @@ type FileMeta struct {
 //
 // File operations:
 //   - ReadFile / WriteFileAtomic / FileExists / MkdirAll
-//   - Chown / Chmod / Remove / Symlink
+//   - Chown / Chmod / Remove
 //
 // nftables queries:
 //   - NftTableExists / NftListSet / NftAddElement / NftDeleteTable / NftCheck / NftLoad
@@ -81,7 +81,7 @@ type FileMeta struct {
 //   - ServiceDisable / ServiceMask / ServiceUnmask / DaemonReload
 //
 // File operations (atomic):
-//   - Rename — atomic same-filesystem rename via os.Rename
+//   - Rename — atomic same-filesystem rename via safety.DurableRename (v1.241)
 //
 // File metadata (read-only introspection):
 //   - Stat — return mode/uid/gid/size for a path
@@ -110,6 +110,18 @@ type Executor interface {
 	// MkdirAll creates a directory tree (like os.MkdirAll).
 	MkdirAll(path string, perm os.FileMode) error
 
+	// SetDir sets owner ("user:group") and mode of a directory through its descriptor,
+	// creating it when create is true; links in the path are refused (setdir_v1241.go).
+	SetDir(path, owner string, mode uint32, create bool) error
+
+	// SetDirFiles sets owner and mode of the regular files directly in a directory, each
+	// through its descriptor; links are left as they are (setdir_v1241.go).
+	SetDirFiles(path, owner string, mode uint32) error
+
+	// SetFile sets owner and mode of one regular file through its descriptor, only where they
+	// differ (setdir_v1241.go).
+	SetFile(path, owner string, mode uint32) error
+
 	// Chown changes file ownership.
 	Chown(path string, uid, gid int) error
 
@@ -119,13 +131,10 @@ type Executor interface {
 	// Remove deletes a file or empty directory.
 	Remove(path string) error
 
-	// Symlink creates a symbolic link (newname -> oldname).
-	Symlink(oldname, newname string) error
-
 	// Rename atomically renames oldpath to newpath. Same-filesystem
 	// semantics equivalent to syscall.Rename. Implementations route
 	// through whatever primitive their host abstraction provides
-	// (RealExecutor uses os.Rename; MockExecutor records the call and
+	// (RealExecutor uses safety.DurableRename; MockExecutor records the call and
 	// updates its in-memory file map).
 	//
 	// Added in PR-26-code-B per §43.2 lock to replace the previous

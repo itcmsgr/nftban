@@ -63,7 +63,7 @@ s_mode=$(field mode); s_owner=$(field owner); s_group=$(field group); s_enf=$(fi
 
 echo "=== creator: every persistence lockfile is opened 0600 ==="
 n_lock=$(grep -cE 'lockPath := (targetFile|filePath) \+ "\.lock"' "$GO" || true)
-n_0600=$(grep -cE 'OpenFile\(filepath\.Clean\(lockPath\), os\.O_RDWR\|os\.O_CREATE, 0600\)' "$GO" || true)
+n_0600=$(grep -cE 'safety\.SafeOpenFile\(lockPath, os\.O_RDONLY\|os\.O_CREATE, 0600\)' "$GO" || true)
 [[ "$n_lock" -ge 2 && "$n_lock" == "$n_0600" ]] && ok "$n_lock lockfile creators, all mode 0600 (= spec ${s_mode#0})" || no "lockfile creators" "lockPath=$n_lock open0600=$n_0600"
 
 echo "=== repair consumer: excluded from 0640, restored to the spec triple ==="

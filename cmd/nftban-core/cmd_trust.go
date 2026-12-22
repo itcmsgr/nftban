@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"github.com/itcmsgr/nftban/internal/nftbanconf"
+	"github.com/itcmsgr/nftban/internal/safety"
 	"github.com/itcmsgr/nftban/pkg/version"
 )
 
@@ -233,7 +234,7 @@ func cmdTrustEnable(configPath, trustName string, enable bool) error {
 	localConf := filepath.Join(configDir, "nftban.conf.local")
 
 	// Ensure config directory exists
-	if err := os.MkdirAll(configDir, 0750); err != nil {
+	if err := safety.SafeMkdirAll(configDir, 0750); err != nil {
 		return fmt.Errorf("failed to create config directory: %w", err)
 	}
 
@@ -276,7 +277,7 @@ func cmdTrustEnable(configPath, trustName string, enable bool) error {
 	}
 
 	// Write config
-	if err := os.WriteFile(localConf, []byte(localContent), 0640); err != nil {
+	if err := writeFileKeepOwner(localConf, []byte(localContent), 0640); err != nil {
 		return fmt.Errorf("failed to write config: %w", err)
 	}
 
@@ -325,7 +326,7 @@ func cmdTrustUpdate(trustDir, configPath string) error {
 	}
 
 	// Ensure trust directory exists
-	if err := os.MkdirAll(trustDir, 0755); err != nil {
+	if err := safety.SafeMkdirAll(trustDir, 0755); err != nil {
 		return fmt.Errorf("failed to create trust directory: %w", err)
 	}
 
@@ -529,18 +530,13 @@ func downloadTrustFeed(tf TrustConfig, outputFile string) (int, error) {
 	}
 
 	// Write to file
-	out, err := os.Create(outputFile)
-	if err != nil {
-		return 0, fmt.Errorf("failed to create output file: %w", err)
-	}
-	defer out.Close()
-
-	writer := bufio.NewWriter(out)
+	var buf strings.Builder
 	for _, ip := range allIPs {
-		fmt.Fprintln(writer, ip)
+		fmt.Fprintln(&buf, ip)
 	}
-	if err := writer.Flush(); err != nil {
-		return 0, fmt.Errorf("flush failed: %w", err)
+	// v1.241: published through internal/safety (was os.Create by name, mode 0666&^umask).
+	if err := writeFileKeepOwner(outputFile, []byte(buf.String()), 0644); err != nil {
+		return 0, fmt.Errorf("failed to write output file: %w", err)
 	}
 
 	return len(allIPs), nil

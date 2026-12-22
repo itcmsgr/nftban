@@ -143,6 +143,9 @@ func TestHandleSocketRequest_AllMethodsDefined(t *testing.T) {
 
 	d := newTestDaemon()
 	defer d.bus.Close()
+	// get_evictable_bans / evict_old_bans / permanent_ban_stats evaluate blacklist.d under
+	// d.configDir: an empty one created ./blacklist.d in the package directory. Use a fixture dir.
+	d.configDir = t.TempDir()
 
 	for _, method := range expectedMethods {
 		t.Run(method, func(t *testing.T) {

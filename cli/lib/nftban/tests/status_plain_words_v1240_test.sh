@@ -56,7 +56,7 @@ chmod 0755 "$W/bin/systemctl"
 #         <files scanned> <files deferred> <ban evidence: yes|no>  -> sandbox path
 fixture(){
     local sb="$W/$1" now; now=$(date +%s)
-    mkdir -p "$sb/etc/conf.d/botscan" "$sb/data/botscan" "$sb/data/botguard" "$sb/state" "$sb/log" "$sb/cache" "$sb/run"
+    mkdir -p "$sb/etc/conf.d/botscan" "$sb/data/botscan" "$sb/data/state" "$sb/state" "$sb/log" "$sb/cache" "$sb/run"
     printf 'BOTSCAN_ENABLED="%s"\n' "$2" > "$sb/etc/conf.d/botscan/main.conf"
     [[ "$3" != - ]] && printf 'BOTSCAN_ACTION_MODE="%s"\n' "$3" >> "$sb/etc/conf.d/botscan/main.conf"
     if [[ "$4" != - ]]; then
@@ -64,7 +64,7 @@ fixture(){
         printf '{"enabled":true,"last_run_ts":%s,"last_duration_sec":34,"budget_hit_total":499,"bans_emitted_total":9914,"signals_emitted_total":0,"vhosts_scanned":%s,"vhosts_deferred":%s,"health_state":"%s"}\n' \
             "$(( now - $5 ))" "$7" "$8" "$4" > "$sb/data/botscan/runstate.json"
     fi
-    [[ "$9" == yes ]] && printf '{"ip":"192.0.2.10","source":"botscan"}\n' > "$sb/data/botguard/botscan_ban_evidence.jsonl"
+    [[ "$9" == yes ]] && printf '{"ip":"192.0.2.10","source":"botscan"}\n' > "$sb/data/state/botscan_ban_evidence.jsonl"
     printf '%s.42 1000.00\n' "$6" > "$sb/uptime"
     printf 'INSTALL_STATE=COMMITTED\nINSTALL_VERSION=1.239.2\nINSTALL_TIMESTAMP=2026-12-05T11:24:07.123456789Z\n' > "$sb/state/install_state"
     printf '%s' "$sb"
