@@ -319,10 +319,12 @@ perms_enforce_var_files() {
         # v1.240 (P12-E01): backups/ likewise (archived displaced config, root:root 0600).
         # v1.240 (BUG-FHS-PERMISSIONS-REOWNS-CONFLICT-BACKUP-FILES): backup/ and update-backups/ too
         # (fhs-spec: firewall/takeover backups and rollback tarballs are root:root 0600, below).
-        perms_run find "$PERMS_VAR" \( -path "$PERMS_VAR/reports/auditors" -o -path "$PERMS_VAR/state" \) -prune -o -path "$PERMS_VAR/backups" -prune -o -path "$PERMS_VAR/backup" -prune -o -path "$PERMS_VAR/update-backups" -prune -o -path "$PERMS_VAR/feeds" -prune -o -type f \( -not -user nftban -o -not -group nftban \) -exec chown nftban:nftban {} +
+        # v1.241 D22: generated/ too (log-retention state record and lock are root:root 0644, fhs-spec).
+        # v1.241 D22: trust/ too (provider lists root:root 0644, caches root:nftban 0640, fhs-spec globs).
+        perms_run find "$PERMS_VAR" \( -path "$PERMS_VAR/reports/auditors" -o -path "$PERMS_VAR/state" \) -prune -o -path "$PERMS_VAR/backups" -prune -o -path "$PERMS_VAR/backup" -prune -o -path "$PERMS_VAR/update-backups" -prune -o -path "$PERMS_VAR/generated" -prune -o -path "$PERMS_VAR/trust" -prune -o -path "$PERMS_VAR/feeds" -prune -o -type f \( -not -user nftban -o -not -group nftban \) -exec chown nftban:nftban {} +
 
         # Files 640 (only owner read/write, group read)
-        perms_run find "$PERMS_VAR" \( -path "$PERMS_VAR/reports/auditors" -o -path "$PERMS_VAR/state" \) -prune -o -path "$PERMS_VAR/backups" -prune -o -path "$PERMS_VAR/backup" -prune -o -path "$PERMS_VAR/update-backups" -prune -o -path "$PERMS_VAR/feeds" -prune -o -type f -not -perm 0640 -exec chmod 0640 {} +
+        perms_run find "$PERMS_VAR" \( -path "$PERMS_VAR/reports/auditors" -o -path "$PERMS_VAR/state" \) -prune -o -path "$PERMS_VAR/backups" -prune -o -path "$PERMS_VAR/backup" -prune -o -path "$PERMS_VAR/update-backups" -prune -o -path "$PERMS_VAR/generated" -prune -o -path "$PERMS_VAR/trust" -prune -o -path "$PERMS_VAR/feeds" -prune -o -type f -not -perm 0640 -exec chmod 0640 {} +
 
         # v1.240 (owner 2026-12-07): a backup whose provenance cannot be verified (written before
         # v1.240, when the sweep made its files nftban-owned, or changed since) is marked in its

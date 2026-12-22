@@ -910,7 +910,10 @@ nftban_login_cmd_run() {
         # Build detected services list for banner
         local detected_services=""
         local all_services="ssh dovecot exim postfix apache nginx pureftpd vsftpd proftpd directadmin cpanel plesk"
-        for svc in $all_services; do
+        # IFS-independent split: the CLI runs under IFS=$'\n\t' (v1.186.1 class)
+        local -a _all_svcs=()
+        IFS=' ' read -ra _all_svcs <<< "$all_services"
+        for svc in "${_all_svcs[@]}"; do
             if nftban_login_service_detected "$svc" 2>/dev/null; then
                 [[ -n "$detected_services" ]] && detected_services+=" "
                 detected_services+="$svc"

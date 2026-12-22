@@ -567,7 +567,9 @@ nftban_stats_top_ips() {
     local result="["
     local first=true
 
-    while read -r count ip; do
+    # v1.241 IFS sweep: awk prints "<count> <ip>"; this file sets IFS=$'\n\t' (no space), so the
+    # split is pinned to this read.
+    while IFS=$' \t\n' read -r count ip; do
         [[ -z "$ip" ]] && continue
 
         local country="--"
@@ -700,7 +702,8 @@ nftban_stats_top_countries() {
     # Step 2: Lookup country for each unique IP (O(unique_ips) lookups)
     # This is much faster than looking up every ban event
     declare -A country_counts
-    while read -r ip count; do
+    # v1.241 IFS sweep: awk prints "<ip> <count>"; split pinned to this read (file IFS has no space).
+    while IFS=$' \t\n' read -r ip count; do
         local country
         country=$(nftban-core geoip lookup "$ip" 2>/dev/null | cut -d'/' -f1) || country="Unknown"
         [[ -z "$country" ]] && country="Unknown"
