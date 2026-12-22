@@ -246,6 +246,13 @@ func (c *Client) CheckEnforcement(ip string) (*Response, error) {
 	return c.Call("check", map[string]any{"ip": ip, "enforcement": true})
 }
 
+// CheckCoverage is Check plus the banned ranges that contain the address ("covered_by": a list of
+// {set, range}; "coverage_error" when a set could not be read). v1.241; an older daemon ignores the
+// flag and sends neither, which the caller treats as not verified.
+func (c *Client) CheckCoverage(ip string) (*Response, error) {
+	return c.Call("check", map[string]any{"ip": ip, "coverage": true})
+}
+
 // Status gets daemon status
 func (c *Client) Status() (*Response, error) {
 	return c.Call("status", nil)

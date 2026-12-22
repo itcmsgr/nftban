@@ -69,6 +69,11 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
   - `nftban port allow add` with an unknown option such as `--ttl 1h`, or with `--timeout` without a value, gave access with no expiry.
   - `nftban port allow flush <port>` removed the per-address rules of every port.
   - `nftban whitelist-system sync --dry-run` wrote the whitelist. There is no dry run.
+- **`nftban unban` no longer calls an address free while another ban covers it.** Up to v1.240 it printed `has been UNBANNED! The IP is no longer blocked` for an address inside a banned range, and `not currently banned` for one inside a feed range; both stayed blocked.
+  - It now removes the ban on the address itself, reads the ban sets again and names what still applies: the banned range with the command that lifts it, a threat feed, a kernel range of another source, or an HTTP campaign range.
+  - With no ban on the address itself it removes nothing and says so. If the ranges cannot be read it says that, not that the address is free.
+  - A permanent ban is also removed from its file when an operator of the `nftban` group runs `unban` and cannot read that file. Before, only the kernel entry was removed and the ban returned at the next rebuild.
+  - The exit codes and the `--json` fields are unchanged.
 - **`nftban health fix` never writes under `/usr`** (#1769). When a packaged file differs, it prints the reinstall command.
 - **`nftban health fix` reports what it could not repair.** Up to v1.240 it printed "Fix complete!" and exited 0 in every case. As of v1.241 the last lines say `Fix finished`, `Fix INCOMPLETE` or `Fix FAILED` and name the repair steps that did not finish; the exit code is 1 when a step did not finish. The other steps still run. `nftban-health-fix.service` then ends as failed in systemd. A runtime file whose owner or mode differs, but which no other account can write, is a warning (`Not changed: …`) when the unit may not correct it.
 - **`nftban health fix all` keeps what the administrator switched off.** Up to v1.240 it ran `nftban login enable` every time. As of v1.241 it starts login monitoring only when it is switched on and not running, and it skips the GeoIP download when GeoIP is off. When the state cannot be read, it changes nothing and says so.

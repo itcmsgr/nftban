@@ -28,6 +28,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/itcmsgr/nftban/internal/feeds"
@@ -138,6 +139,46 @@ func IsIPInBlacklistFile(ip string, entries map[string]BlacklistEntry) bool {
 			continue
 		}
 		if prefix.Contains(parsedIP) {
+			return true
+		}
+	}
+	return false
+}
+
+// BansFor separates the two ways the blacklist files can ban ip: exact = an entry for the address
+// itself; ranges = the CIDR entries that contain it, sorted (v1.241, `nftban unban`).
+func BansFor(ip string, entries map[string]BlacklistEntry) (exact bool, ranges []string) {
+	_, exact = entries[ip]
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return exact, nil
+	}
+	for _, e := range entries {
+		if !e.IsCIDR {
+			continue
+		}
+		if p, perr := netip.ParsePrefix(e.Value); perr == nil && p.Contains(addr) {
+			ranges = append(ranges, e.Value)
+		}
+	}
+	sort.Strings(ranges)
+	return exact, ranges
+}
+
+// RangeIsStoredEntries reports whether every address of first..last is listed in the files. The
+// kernel merges neighbouring single bans into one range, so such a range is not a ban of its own.
+// Ranges above 4096 addresses are not walked (false).
+func RangeIsStoredEntries(first, last string, entries map[string]BlacklistEntry) bool {
+	lo, err1 := netip.ParseAddr(first)
+	hi, err2 := netip.ParseAddr(last)
+	if err1 != nil || err2 != nil || hi.Less(lo) {
+		return false
+	}
+	for i, a := 0, lo; i < 4096 && a.IsValid(); i, a = i+1, a.Next() {
+		if !IsIPInBlacklistFile(a.String(), entries) {
+			return false
+		}
+		if a == hi {
 			return true
 		}
 	}
