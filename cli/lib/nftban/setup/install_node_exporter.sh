@@ -13,6 +13,10 @@
 # meta:inventory.systemd_units=""
 # meta:inventory.network=""
 # meta:inventory.privileges=""
+# v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
+# lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 
 # Enhanced strict mode
 set -Eeuo pipefail
@@ -153,7 +157,7 @@ install_binary() {
     # Download
     local download_url="https://github.com/prometheus/node_exporter/releases/download/v${version}/node_exporter-${version}.linux-amd64.tar.gz"
     local tmpdir
-    tmpdir="$(mktemp -d -t node-exporter-XXXXXX)"
+    tmpdir="$(nftban_mktemp_dir node-exporter)"
     cd "$tmpdir" || return 1
 
     info "Downloading Node Exporter..."

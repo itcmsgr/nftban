@@ -9,6 +9,10 @@
 # meta:inventory.systemd_units=""
 # meta:inventory.network=""
 # meta:inventory.privileges="root to write the store"
+# v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
+# lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/nft_writers.sh" || true
 
 # Guard: prevent double-loading. Sets no shell options (sourced into the CLI).
 [[ -n "${_NFTBAN_FORWARD_LOADED:-}" ]] && return 0
@@ -149,7 +153,7 @@ _nftban_fwd_ids_prime() {
         [[ -n "${_NFTBAN_FWD_IDCACHE[$key]:-}" ]] || keys+=("$key")
     done <<<"$recs"
     [[ ${#keys[@]} -gt 0 ]] || return 0
-    d=$(mktemp -d 2>/dev/null) || return 1
+    d=$(nftban_mktemp_dir nftban-fwd-id 2>/dev/null) || return 1
     for key in "${keys[@]}"; do
         printf '%s' "$key" > "$d/$i" || { rm -rf "$d"; return 1; }
         i=$((i + 1))
@@ -520,7 +524,7 @@ nftban_forward_add() {
     elif [[ $'\n'"$cur"$'\n' == *$'\n'"$key"[$'|\n']* ]]; then
         echo "nftban: already present: $key" >&2; return 3
     fi
-    tmp=$(mktemp) || return 2
+    tmp=$(nftban_mktemp) || return 2
     { [[ -e "$(nftban_forward_store_path)" ]] && cat "$(nftban_forward_store_path)"; printf '%s|%s|%s%s\n' "$rec" "$comment" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${label:+|$label}"; } > "$tmp"
     _nftban_fwd_write "$tmp" || { rm -f "$tmp"; return 2; }
     rm -f "$tmp"
@@ -533,7 +537,7 @@ nftban_forward_remove() {
     store="$(nftban_forward_store_path)"
     [[ -e "$store" ]] || { echo "nftban: not present: $key" >&2; return 4; }
     [[ -r "$store" ]] || return 2
-    tmp=$(mktemp) || return 2
+    tmp=$(nftban_mktemp) || return 2
     awk -F'|' -v k="$key" '{n=split(k,a,"|"); m=""; for(i=1;i<=n;i++) m=m (i>1?"|":"") $i; if (m==k) {gone++; next} print} END{exit gone?0:4}' "$store" > "$tmp"
     local rc=$?
     if [[ $rc -ne 0 ]]; then rm -f "$tmp"; echo "nftban: not present: $key" >&2; return 4; fi
@@ -830,7 +834,7 @@ _nftban_fwd_route_counters() {
         out=$(jq -r '.nftables[] | select(.rule) | .rule | select((.comment // "") | startswith("nftban:fwd:route:"))
             | [(.comment | sub("^nftban:fwd:route:"; "") | split(":")[0]),
                ([.expr[]? | select(.counter) | .counter.packets][0] // "?"),
-               ([.expr[]? | select(.counter) | .counter.bytes][0] // "?")] | @tsv' <<<"$js" 2>/dev/null) || return 1
+               ([.expr[]? | select(.counter) | .counter.bytes][0] // "?")] | @tsv' < <(printf '%s\n' "$js" 2>/dev/null) 2>/dev/null) || return 1
         [[ -z "$out" ]] || printf '%s\n' "$out"
     done
     return 0
@@ -1357,7 +1361,7 @@ nftban_forward_published_dnat() {
                     elif type == "object" and (.set | type) == "array" and all(.set[]; type == "number")
                     then (.set[] | tostring) else "?" end) as $port
                 | [$r.family, $r.table, $p, $port, $br, $t] end
-          ] | unique | .[] | map(tostring) | @tsv' <<<"$js" 2>/dev/null
+          ] | unique | .[] | map(tostring) | @tsv' < <(printf '%s\n' "$js" 2>/dev/null) 2>/dev/null
 }
 
 # _nftban_fwd_enforcing : rc 0 when the nftban forward chain is loaded (forwarding policy is
@@ -1404,7 +1408,7 @@ _nftban_fwd_read_published() {
     local js
     command -v jq >/dev/null 2>&1 || return 2
     js=$(nft -j list ruleset 2>/dev/null) || return 3
-    nftban_forward_published_dnat <<<"$js" || return 4
+    nftban_forward_published_dnat < <(printf '%s\n' "$js" 2>/dev/null) || return 4
 }
 _nftban_fwd_unknown_why() {
     case "$1" in 2) echo "jq not available" ;; 3) echo "JSON ruleset read failed" ;; *) echo "ruleset JSON could not be parsed" ;; esac
@@ -1580,7 +1584,7 @@ nftban_forward_status() {
             elif (( _bfe == 1 )); then echo "  $b: no egress or route allow: forwarding out of it WOULD BE CUT at activation. To allow: nftban firewall forward allow route --family 4 --in $b --out <uplink> --proto any --action accept"
             elif nftban_forward_recognised_bridge "$b"; then echo "  $b: recognised (Docker bridge${_bident:+; $(_nftban_fwd_ident_text "$_bident")}); not allowed. To allow: nftban firewall forward allow egress $b"
             else echo "  $b: not a recognised and tested bridge (not supported)"; fi
-        done <<<"$out"
+        done < <(printf '%s\n' "$out" 2>/dev/null)
     fi
     echo "Uplink candidates (default routes):"
     out=$( { ip -o route show default 2>/dev/null; ip -6 -o route show default 2>/dev/null; } | awk '{for(i=1;i<=NF;i++) if ($i=="dev") print $(i+1)}' | sort -u || true)
@@ -1589,7 +1593,7 @@ nftban_forward_status() {
             [[ -n "$u" ]] || continue
             if [[ $'\n'"$recs"$'\n' == *$'\n'"uplink|${u}"[$'|\n']* ]]; then echo "  $u: uplink ALLOWED (stored)"
             else echo "  $u: not allowed. To allow: nftban firewall forward allow uplink $u"; fi
-        done <<<"$out"
+        done < <(printf '%s\n' "$out" 2>/dev/null)
     fi
     echo ""
     echo "Published ports (DNAT in foreign tables) and NFTBan's stored verdict:"

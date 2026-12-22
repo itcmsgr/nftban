@@ -55,7 +55,7 @@ mkdir -p "$W/bl"
 sed -n '/^nftban_remove_from_blacklists() {/,/^}/p' "$LIB/core/nftban_system_ip.sh" | sed "s#/etc/nftban/blacklist.d#$W/bl#" > "$W/f.sh"
 grep -q '^nftban_remove_from_blacklists' "$W/f.sh" || no "R0 function not found"
 printf '203.0.113.5\n198.51.100.7 # comment\n' > "$W/bl/50-test.conf"
-rr(){ bash -c 'source "$1"; nftban_remove_from_blacklists "$2" >/dev/null' _ "$W/f.sh" "$1"; echo $?; }
+rr(){ bash -c 'source "$3/lib/nft_writers.sh"; source "$1"; nftban_remove_from_blacklists "$2" >/dev/null' _ "$W/f.sh" "$1" "$LIB"; echo $?; }
 [[ "$(rr 192.0.2.44)" != 0 ]] && ok "R1 an address in no blacklist file is not counted as removed (rc != 0)" || no "R1 absent address reported as removed (rc 0)"
 [[ "$(rr 198.51.100.7)" == 0 ]] && ok "R2 an address in a blacklist file is removed and reported (rc 0)" || no "R2 present address not reported as removed"
 grep -q '198.51.100.7' "$W/bl/50-test.conf" && no "R3 the address is still in the file" || ok "R3 the address left the file; 203.0.113.5 kept: $(grep -c 203.0.113.5 "$W/bl/50-test.conf")"

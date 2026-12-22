@@ -26,6 +26,11 @@
 # meta:inventory.network="download.maxmind.com:443"
 # meta:inventory.privileges="nftban"
 # =============================================================================
+# v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
+# lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+
 set -Eeuo pipefail
 
 # =============================================================================
@@ -123,15 +128,15 @@ _download_geoip() {
     local db_dir="${GEOIP_DATABASE_DIR:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/geoip}"
     # v1.19.0: Use mktemp instead of PID-based temp files (R16)
     local tmp_file
-    tmp_file=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/geoip-${edition}.XXXXXX.tar.gz")
+    tmp_file=$(nftban_mktemp "geoip-${edition}" .tar.gz)
 
     echo "[INFO] Downloading ${edition} database..."
     echo "[DEBUG] URL: ${db_url} (key masked)"
 
     # v1.19.0: Use config file to pass license key, avoiding exposure in process args (R23)
     local curl_config
-    curl_config=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/nftban-geoip-curl.XXXXXX.conf")
-    chmod 600 "$curl_config"
+    # 0600 from mktemp; no chmod afterwards (fsetid in the setgid boundary dir).
+    curl_config=$(nftban_mktemp nftban-geoip-curl .conf)
     echo "url = \"${db_url}?edition_id=${edition}&license_key=${license_key}&suffix=tar.gz\"" > "$curl_config"
 
     # Download database (key in config file, not visible in /proc/*/cmdline)
@@ -160,7 +165,7 @@ _download_geoip() {
     echo "[INFO] Extracting database..."
     local extract_dir
     # v1.39.0: Use RUN_DIR instead of /tmp (VULN-14 — world-readable /tmp race)
-    extract_dir=$(mktemp -d "${NFTBAN_RUN_DIR:-/run/nftban}/geoip-extract.XXXXXX")
+    extract_dir=$(nftban_mktemp_dir geoip-extract)
 
     if tar -xzf "${tmp_file}" -C "${extract_dir}"; then
         echo "[INFO] Extraction complete"

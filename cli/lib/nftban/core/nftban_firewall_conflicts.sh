@@ -1434,7 +1434,7 @@ nftban_validate_hook_authority() {
             for ch in input forward; do
                 if ! own_out=$(nft list chain "$fam" nftban "$ch" 2>&1); then
                     # Failure: only nft's error text was captured. Read its first line (bounded; G2).
-                    own_err=""; read -r own_err <<<"$own_out" || true
+                    own_err=""; read -r own_err < <(printf '%s\n' "$own_out" 2>/dev/null) || true
                     case "$own_out" in
                         *"No such file or directory"*)
                             ((critical++)) || true
@@ -1511,7 +1511,7 @@ nftban_validate_hook_authority() {
             ((unknown++)) || true
             unknown_details+=("UNKNOWN: bypass scan unavailable (lib/nftban_forward.sh): '${tspec}' fwd/dup/flowtable NOT checked")
         fi
-    done <<< "$live_tables"
+    done < <(printf '%s\n' "$live_tables" 2>/dev/null)
 
     if [[ -r /proc/sys/net/bridge/bridge-nf-call-iptables ]]; then
         ((info++)) || true
@@ -1736,7 +1736,7 @@ nftban_table_netavark_associated() {
             ""|"table "*|"type "*|"policy "*|"}"*|"#"*) ;;
             *) if [[ "$chain" == INPUT && ! "$line" =~ $dns_re ]]; then return 1; fi ;;
         esac
-    done <<<"$out"
+    done < <(printf '%s\n' "$out" 2>/dev/null)
     [[ $netavark -eq 1 ]]
 }
 

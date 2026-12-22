@@ -23,6 +23,10 @@
 # meta:created_date="2026-01-11"
 # meta:updated_date="2026-01-11"
 # =============================================================================
+# v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
+# lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 
 # Enhanced strict mode
 set -Eeuo pipefail
@@ -424,7 +428,7 @@ nftban_botscan_counters_reset() {
     else
         # Data dir unwritable (unprivileged interactive run): fall back to TMPDIR so
         # the boundary-crossing channel still exists.
-        f="$(mktemp "${TMPDIR:-/tmp}/nftban-botscan-counters.XXXXXX" 2>/dev/null)" || f=""
+        f="$(nftban_mktemp nftban-botscan-counters 2>/dev/null)" || f=""
         [[ -z "$f" ]] && echo "[botscan] WARN: no writable counter sink (${dir}, ${TMPDIR:-/tmp}) — per-cycle signal/ban counts will report 0" >&2
     fi
     _BOTSCAN_COUNTER_FILE="$f"
@@ -2949,7 +2953,7 @@ nftban_botscan_process_logs() {
     # v1.187 Lane A — build the C-speed candidate prefilter once for this cycle.
     local _pf=""
     if [[ "${BOTSCAN_SCAN_PREFILTER:-true}" == "true" ]]; then
-        _pf="$(mktemp 2>/dev/null)" || _pf=""
+        _pf="$(nftban_mktemp nftban-botscan-prefilter 2>/dev/null)" || _pf=""
         [[ -n "$_pf" ]] && { nftban_botscan_build_prefilter "$_pf" || { rm -f "$_pf"; _pf=""; }; }
     fi
     # v1.209.1 — resolve the prefilter ENGINE once. The legacy `grep -E -f "$_pf"` is rejected

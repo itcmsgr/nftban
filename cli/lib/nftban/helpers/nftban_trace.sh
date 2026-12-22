@@ -13,6 +13,10 @@
 # meta:inventory.systemd_units=""
 # meta:inventory.network=""
 # meta:inventory.privileges=""
+# v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
+# lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 
 set -Eeuo pipefail
 
@@ -82,7 +86,7 @@ nftban_trace_start() {
 
     # Also store in temp file for crash detection (use mktemp for security)
     local trace_file
-    trace_file="$(mktemp -t nftban-trace-XXXXXX)" 2>/dev/null || { echo "mktemp failed" >&2; return 1; }
+    trace_file="$(nftban_mktemp nftban-trace)" 2>/dev/null || { echo "mktemp failed" >&2; return 1; }
     echo "$_NFTBAN_TRACE_ID" > "$trace_file" 2>/dev/null || true
     # Store path for cleanup
     export _NFTBAN_TRACE_FILE="$trace_file"

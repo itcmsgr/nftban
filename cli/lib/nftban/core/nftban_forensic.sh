@@ -22,6 +22,10 @@
 # Rule T0: incomplete evidence is never classified as clean. ABSENT only with FULL coverage.
 # Sourcing this file defines functions and constants only.
 # =============================================================================
+# v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
+# lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 
 [[ -n "${_NFTBAN_FORENSIC_LOADED:-}" ]] && return 0
 _NFTBAN_FORENSIC_LOADED=1
@@ -322,7 +326,7 @@ _fx_collect_kernel() {
     fi
     # stdout is the JSON payload (unbounded: every element); stderr is captured apart so the
     # error line is read from it, never cut out of the payload (G2 rule B).
-    local errf; errf=$(mktemp) || errf=/dev/null
+    local errf; errf=$(nftban_mktemp) || errf=/dev/null
     out=$(timeout "$FX_NFT_TIMEOUT" nft -j list sets "$fam" 2>"$errf") || rc=$?
     err=""; [[ "$errf" != /dev/null ]] && { IFS= read -r err < "$errf" || true; rm -f -- "$errf"; }
     if (( rc != 0 )); then
@@ -476,9 +480,10 @@ _fx_collect_botguard() {
         fi
         set +eEu +o pipefail
         # HLD §9.2.1 "Temp files: none in F1" (RO-L1 a/b): nft_ipc_request keeps socat's stderr in
-        # a mktemp file (lib/nft_ipc.sh). In this child shell only, mktemp answers /dev/null (the
-        # fallback nft_ipc_request already has), so no file is created; the answer is unchanged.
-        mktemp() { echo /dev/null; }
+        # a scratch file (lib/nft_ipc.sh, nftban_mktemp since v1.241). In this child shell only,
+        # the helper answers /dev/null (the fallback nft_ipc_request already has), so no file is
+        # created; the answer is unchanged.
+        nftban_mktemp() { echo /dev/null; }
         nftban_botguard_explain_json "$ip" 2>/dev/null
     ) || data=""
     if [[ -z "$data" ]]; then
@@ -703,7 +708,7 @@ _fx_merge() {
                if [[ -n "$oa" ]] && { [[ -z "${FX_OA[$id]:-}" ]] || (( oa < ${FX_OA[$id]} )); }; then FX_OA[$id]=$oa; fi
                FX_LAST_BYTES=${bytes:-0}; FX_LAST_FIRST="$f"; FX_LAST_LAST="$l" ;;
         esac
-    done <<< "$out"
+    done < <(printf '%s\n' "$out" 2>/dev/null)
     # The exact total stays in FX_COUNT; FX_KEPT counts kept lines (bounded).
     if (( ${FX_KEPT[$id]:-0} > FX_KEEP )); then FX_KEPT[$id]=$FX_KEEP; fi
 }
@@ -1705,8 +1710,10 @@ nftban_forensic_status() {
     _fx_journal_access
     local mods
     # shellcheck disable=SC2016  # the script text expands in the child shell
-    mods=$(timeout 10 env NFTBAN_CONFIG_DIR="$C" bash -c '
-        source "$1/lib/module_authority.sh" >/dev/null 2>&1 || exit 0
+    # The library path travels as NFTBAN_LIB_DIR (not $1), so the source target is a
+    # provable root-owned path (fhs-spec NO_SOURCE_NONROOT_PATH, artifact-class gate R-7).
+    mods=$(timeout 10 env NFTBAN_CONFIG_DIR="$C" NFTBAN_LIB_DIR="${NFTBAN_LIB_DIR:-/usr/lib/nftban}" bash -c '
+        source "${NFTBAN_LIB_DIR}/lib/module_authority.sh" >/dev/null 2>&1 || exit 0
         for m in portscan ddos; do r=$(nftban_module_enable_resolve "$m" 2>/dev/null) || r=""; printf "%s\t%s\n" "$m" "${r%%$'"'"'\t'"'"'*}"; done
         for p in "botscan BOTSCAN_ENABLED" "login LOGIN_ENABLED"; do
             set -- $p; v=""
@@ -1716,7 +1723,7 @@ nftban_forensic_status() {
             printf "%s\t%s\n" "$1" "$v"
         done
         r=$(nftban_botscan_action_mode_resolve 2>/dev/null) || r=""; printf "botscan_mode\t%s\n" "${r%%$'"'"'\t'"'"'*}"
-    ' _ "${NFTBAN_LIB_DIR:-/usr/lib/nftban}" 2>/dev/null) || mods=""
+    ' _ 2>/dev/null) || mods=""
     declare -A en=()
     local k v
     while IFS=$'\t' read -r k v; do [[ -n "$k" ]] && en[$k]="${v:-unset}"; done <<< "$mods"

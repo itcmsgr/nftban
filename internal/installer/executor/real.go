@@ -47,7 +47,15 @@ func (r *RealExecutor) Run(name string, args ...string) Result {
 }
 
 func (r *RealExecutor) RunContext(ctx context.Context, name string, args ...string) Result {
+	return r.runInput(ctx, nil, name, args...)
+}
+
+// runInput is RunContext with input on the command's stdin (nil: no stdin).
+func (r *RealExecutor) runInput(ctx context.Context, input []byte, name string, args ...string) Result {
 	cmd := exec.CommandContext(ctx, name, args...)
+	if input != nil {
+		cmd.Stdin = bytes.NewReader(input)
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -306,23 +314,27 @@ func (r *RealExecutor) NftDeleteTable(family, table string) error {
 	return nil
 }
 
+// NftCheck validates configContent with `nft -c -f -` (the text on stdin). v1.241 (D21):
+// it no longer writes the text to a temporary .nft file in /tmp first.
 func (r *RealExecutor) NftCheck(configContent string) error {
-	// Write content to temp file, then nft -c -f
-	tmp, err := os.CreateTemp("", "nftban-check-*.nft")
-	if err != nil {
-		return fmt.Errorf("create temp for nft check: %w", err)
-	}
-	defer os.Remove(tmp.Name())
-
-	if _, err := tmp.WriteString(configContent); err != nil {
-		tmp.Close()
-		return fmt.Errorf("write temp for nft check: %w", err)
-	}
-	tmp.Close()
-
-	res := r.RunTimeout(10*time.Second, "nft", "-c", "-f", tmp.Name())
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	res := r.runInput(ctx, []byte(configContent), "nft", "-c", "-f", "-")
 	if res.ExitCode != 0 {
 		return fmt.Errorf("nft syntax check failed: %s", strings.TrimSpace(res.Stderr))
+	}
+	return nil
+}
+
+// NftLoad loads content into the kernel with `nft -f -` (the text on stdin, one nft
+// transaction). No file is written, so no name can be planted or re-pointed before nft
+// reads it as root.
+func (r *RealExecutor) NftLoad(content string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+	defer cancel()
+	res := r.runInput(ctx, []byte(content), "nft", "-f", "-")
+	if res.ExitCode != 0 {
+		return fmt.Errorf("nft load failed: %s", strings.TrimSpace(res.Stderr))
 	}
 	return nil
 }

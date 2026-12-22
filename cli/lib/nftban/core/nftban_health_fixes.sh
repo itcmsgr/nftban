@@ -23,7 +23,7 @@
 # meta:depends="nftban_health.sh"
 # meta:inventory.files=""
 # meta:inventory.binaries="systemctl,chown,chmod,mkdir"
-# meta:inventory.env_vars="NFTBAN_DATA_DIR,NFTBAN_CONFIG_DIR,NFTBAN_METRICS_ENABLED,NFTBAN_METRICS_BACKEND"
+# meta:inventory.env_vars="NFTBAN_DATA_DIR,NFTBAN_CONFIG_DIR,NFTBAN_METRICS_ENABLED,NFTBAN_METRICS_BACKEND,NFTBAN_SBIN_DIR,NFTBAN_SHARE_DIR,NFTBAN_DPKG_INFO_DIR"
 # meta:inventory.config_files="/etc/nftban/nftban.conf"
 # meta:inventory.systemd_units="nftban-health.timer,nftban-unified-exporter.timer,prometheus.service"
 # meta:inventory.network=""
@@ -47,6 +47,87 @@ source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh"
 : "${NFTBAN_LIB_DIR:=/usr/lib/nftban}"
 : "${NFTBAN_CONFIG_DIR:=/etc/nftban}"
 : "${NFTBAN_DATA_DIR:=/var/lib/nftban}"
+
+# =============================================================================
+# FILES UNDER /usr ARE THE PACKAGE'S (v1.241, owner D4 + D24, 2026-12-22)
+# =============================================================================
+# Health fix never writes under /usr. Everything there belongs to the nftban-core package;
+# a drift is DETECTED and reported once per path with the package command that restores
+# it. The repairs this replaces also fought `nftban permissions enforce`: they set
+# /usr/sbin/nftban and /usr/lib/nftban/bin/* to root:root 0755 on every run, where the
+# fhs-spec and perms_enforce_sbin / perms_enforce_lib_files want root:nftban 0750 for
+# /usr/sbin/nftban*, nftban-core and nftband.
+
+# The reinstall command of this host's package manager. A stat only: no package tool runs.
+_nftban_hf_reinstall_cmd() {
+    if [[ -e "${NFTBAN_DPKG_INFO_DIR:-/var/lib/dpkg/info}/nftban-core.list" ]]; then
+        echo "apt install --reinstall nftban-core"
+    else
+        echo "dnf reinstall nftban-core"
+    fi
+}
+
+# _nftban_hf_usr_drift <path> [what differs]: one line per drifted package file. No write.
+_nftban_hf_usr_drift() {
+    echo "  ✖ package file modified: $1 — run: $(_nftban_hf_reinstall_cmd)"
+    [[ -n "${2:-}" ]] && echo "      ${2}"
+    return 0
+}
+
+# Detects drift of the /usr paths the old repairs touched, against what the package ships
+# and `nftban permissions enforce` expects. Prints one line per path (at most 20, then a
+# count). Returns 1 when any path drifted.
+_nftban_hf_usr_check() {
+    local lib="${NFTBAN_LIB_DIR:-/usr/lib/nftban}" sbin="${NFTBAN_SBIN_DIR:-/usr/sbin}"
+    local share="${NFTBAN_SHARE_DIR:-/usr/share/nftban}"
+    local -a drift=()
+    local p og m
+
+    if [[ -d "$sbin" ]]; then
+        og=$(stat -c '%U:%G' "$sbin" 2>/dev/null || echo "?")
+        [[ "$og" == "root:root" ]] || drift+=("$sbin|owner $og, expected root:root")
+        for p in "$sbin/nftban" "$sbin"/nftban-*; do
+            [[ -f "$p" ]] || continue
+            og=$(stat -L -c '%U:%G' "$p" 2>/dev/null || echo "?"); m=$(stat -L -c '%a' "$p" 2>/dev/null || echo "?")
+            [[ "$og" == "root:nftban" && "$m" == "750" ]] || drift+=("$p|$og $m, expected root:nftban 750")
+        done
+    fi
+    if [[ -d "$lib" ]]; then
+        while IFS= read -r p; do
+            drift+=("$p|owner or mode: $(stat -c '%U:%G %a' "$p" 2>/dev/null), expected root-owned, not group/other-writable")
+        done < <(find "$lib" \( ! -user root -o -perm /022 \) -print 2>/dev/null)
+        while IFS= read -r p; do
+            drift+=("$p|mode $(stat -c '%a' "$p" 2>/dev/null), expected 755")
+        done < <(find "$lib" -type f -name '*.sh' ! -perm 0755 -print 2>/dev/null)
+        while IFS= read -r p; do
+            case "${p##*/}" in
+                nftban-core|nftband) og="root:nftban" m="750" ;;
+                *) og="root:root" m="755" ;;
+            esac
+            [[ "$(stat -c '%U:%G %a' "$p" 2>/dev/null)" == "$og $m" ]] \
+                || drift+=("$p|$(stat -c '%U:%G %a' "$p" 2>/dev/null), expected $og $m")
+        done < <(find "$lib/bin" "$lib/sbin" -maxdepth 1 -type f -print 2>/dev/null)
+    fi
+    if [[ -d "$share" ]]; then
+        while IFS= read -r p; do
+            drift+=("$p|owner or mode: $(stat -c '%U:%G %a' "$p" 2>/dev/null), expected root-owned, not group/other-writable")
+        done < <(find "$share" -maxdepth 1 \( ! -user root -o -perm /022 \) -print 2>/dev/null)
+    fi
+
+    # One line per path (a path can fail more than one check), at most 20, then a count.
+    local i=0 d
+    local -A seen=()
+    for d in "${drift[@]}"; do
+        [[ -n "${seen[${d%%|*}]:-}" ]] && continue
+        seen[${d%%|*}]=1
+        i=$((i + 1))
+        [[ $i -le 20 ]] && _nftban_hf_usr_drift "${d%%|*}" "${d#*|}"
+    done
+    if [[ $i -gt 20 ]]; then
+        echo "  … and $(( i - 20 )) more package file(s) modified — run: $(_nftban_hf_reinstall_cmd)"
+    fi
+    [[ $i -eq 0 ]]
+}
 
 
 # AUTO-FIX FUNCTIONS
@@ -257,9 +338,12 @@ nftban_health_fix_permissions() {
             fi
 
             echo "  Using enhanced permission enforcement module"
-            nftban_permissions_enforce_all || true  # Continue even if permissions fail
+            # v1.241 (owner D4 + D24): --no-usr = everything except the package files under
+            # /usr, which are only reported (below). `nftban permissions enforce` is unchanged.
+            nftban_permissions_enforce_all --no-usr || true  # Continue even if permissions fail
             # Also fix auditor ACLs (not handled by permissions module)
             nftban_health_fix_auditor_acls
+            _nftban_hf_usr_check || true
             return 0
         fi
     fi
@@ -285,6 +369,7 @@ nftban_health_fix_permissions() {
     declare -a need_root_fixes=()
 
     for dir in "${!NFTBAN_FHS_DIRECTORIES[@]}"; do
+        [[ "$dir" == /usr/* ]] && continue  # v1.241 D24: package dirs, reported by _nftban_hf_usr_check
         if [[ -d "$dir" ]]; then
             IFS='|' read -r expected_perms expected_owner expected_group _purpose <<< "${NFTBAN_FHS_DIRECTORIES[$dir]}"
 
@@ -348,72 +433,12 @@ nftban_health_fix_permissions() {
         fi
     done
 
-    # Fix system binaries (only if root)
+    # v1.241 (owner D4 + D24): /usr/sbin, /usr/sbin/nftban*, /usr/lib/nftban and
+    # /usr/share/nftban are package files. Detected and reported, never written.
+    local usr_drift=0
+    _nftban_hf_usr_check || usr_drift=1
+
     if [[ $running_as_root -eq 1 ]]; then
-        # Fix /usr/sbin directory ownership (FHS compliance)
-        if [[ -d "/usr/sbin" ]]; then
-            local sbin_owner sbin_group
-            sbin_owner=$(stat -c '%U' /usr/sbin 2>/dev/null || echo "unknown")
-            sbin_group=$(stat -c '%G' /usr/sbin 2>/dev/null || echo "unknown")
-
-            if [[ "$sbin_owner" != "root" ]] || [[ "$sbin_group" != "root" ]]; then
-                chown root:root /usr/sbin 2>/dev/null && \
-                chmod 755 /usr/sbin 2>/dev/null && \
-                echo "  ✓ Fixed /usr/sbin directory ownership (was $sbin_owner:$sbin_group)" && \
-                : $((fixed_count++))
-            fi
-        fi
-
-        local nftban_bin="${NFTBAN_BIN:-/usr/sbin/nftban}"
-        if [[ -f "$nftban_bin" ]]; then
-            chmod 755 "$nftban_bin" 2>/dev/null && \
-            chown root:root "$nftban_bin" 2>/dev/null && \
-            echo "  ✓ Fixed $nftban_bin binary" && \
-            : $((fixed_count++))
-        fi
-
-        # v1.228.7: the standalone nftban-geoip binary was retired (migrated into
-        # nftban-core geoip); no permission fix applies to a file that no longer
-        # ships. RETIRED-OK: reference removed.
-
-        # Recursively fix ownership for system libraries (both directories AND files)
-        if [[ -d "${NFTBAN_LIB_DIR}" ]]; then
-            # Fix directory ownership and permissions first
-            find "${NFTBAN_LIB_DIR}" -type d -exec chown root:root {} \; 2>/dev/null
-            find "${NFTBAN_LIB_DIR}" -type d -exec chmod 755 {} \; 2>/dev/null
-
-            # Fix file ownership and permissions
-            # CRITICAL: Shell scripts MUST be executable (755), not 644
-            find "${NFTBAN_LIB_DIR}" -type f -name "*.sh" -exec chown root:root {} \; 2>/dev/null
-            find "${NFTBAN_LIB_DIR}" -type f -name "*.sh" -exec chmod 755 {} \; 2>/dev/null
-
-            # Fix binary permissions (if they exist)
-            find "${NFTBAN_LIB_DIR}/bin" -type f 2>/dev/null | while read -r binary; do
-                chown root:root "$binary" 2>/dev/null
-                chmod 755 "$binary" 2>/dev/null
-            done
-
-            # Fix sbin binaries (queue processor, etc.) - CRITICAL: must be executable
-            # Issue found on all 5 lab servers: queue processor installed with 644 instead of 755
-            if [[ -d "${NFTBAN_LIB_DIR}/sbin" ]]; then
-                find "${NFTBAN_LIB_DIR}/sbin" -type f 2>/dev/null | while read -r binary; do
-                    chown root:root "$binary" 2>/dev/null
-                    chmod 755 "$binary" 2>/dev/null
-                done
-                echo "  ✓ Fixed ${NFTBAN_LIB_DIR}/sbin binary permissions (755)"
-            fi
-
-            echo "  ✓ Fixed ${NFTBAN_LIB_DIR} directory and file ownership (root:root)"
-            : $((fixed_count++))
-        fi
-
-        if [[ -d "/usr/share/nftban" ]]; then
-            # Fix ownership on share directory and immediate contents (no deep recursion)
-            chown root:root /usr/share/nftban 2>/dev/null
-            find /usr/share/nftban -maxdepth 1 -exec chown root:root {} \; 2>/dev/null && \
-            echo "  ✓ Fixed /usr/share/nftban ownership (root:root)" && \
-            : $((fixed_count++))
-        fi
 
         # Fix Suricata permissions for NFTBan integration
         # Suricata writes to LOG_DIR/suricata/, nftban needs to read eve-alerts.json
@@ -481,7 +506,7 @@ nftban_health_fix_permissions() {
         fi
     fi
 
-    if [[ $fixed_count -eq 0 ]] && [[ $need_root_count -eq 0 ]]; then
+    if [[ $fixed_count -eq 0 ]] && [[ $need_root_count -eq 0 ]] && [[ $usr_drift -eq 0 ]]; then
         echo "  ✓ All permissions already correct"
     fi
 
@@ -533,6 +558,11 @@ nftban_health_fix_directories() {
     declare -a need_root_dirs=()
 
     for dir in "${!NFTBAN_FHS_DIRECTORIES[@]}"; do
+        if [[ ! -d "$dir" && "$dir" == /usr/* ]]; then
+            # v1.241 (owner D24): a package directory; reported, never created.
+            _nftban_hf_usr_drift "$dir" "missing"
+            continue
+        fi
         if [[ ! -d "$dir" ]]; then
             IFS='|' read -r perms owner group _purpose <<< "${NFTBAN_FHS_DIRECTORIES[$dir]}"
 
@@ -689,11 +719,12 @@ nftban_health_fix_services() {
             local exit_status
             exit_status=$(systemctl show -p ExecMainStatus "$svc" 2>/dev/null | cut -d= -f2)
             if [[ "$exit_status" == "203" ]]; then
-                echo "  → $svc failed with 203/EXEC — fixing script permissions..."
-                find "${NFTBAN_LIB_DIR:-/usr/lib/nftban}" -type f -name "*.sh" ! -perm -111 -exec chmod +x {} \; 2>/dev/null
-                systemctl reset-failed "$svc" 2>/dev/null || true
-                echo "  ✓ Fixed executable permissions on .sh files and reset $svc"
-                fixed_count=$((fixed_count + 1))
+                # v1.241 (owner D24): the scripts are package files; reported, not chmodded.
+                echo "  → $svc failed with 203/EXEC (a script it runs is not executable)"
+                local _nx
+                while IFS= read -r _nx; do
+                    _nftban_hf_usr_drift "$_nx" "mode $(stat -c '%a' "$_nx" 2>/dev/null), expected 755"
+                done < <(find "${NFTBAN_LIB_DIR:-/usr/lib/nftban}" -type f -name "*.sh" ! -perm -111 -print 2>/dev/null)
             else
                 # Generic failed service — try restart
                 systemctl reset-failed "$svc" 2>/dev/null || true
@@ -845,9 +876,18 @@ nftban_health_fix_system_config() {
         needs_update=1
         echo "  → System config missing, will create"
     else
-        # Source existing config and check for mismatches
+        # Parse existing config as data (v1.241 NO_SOURCE_NONROOT_PATH: the directory
+        # belongs to the service account) and check for mismatches
         local existing_uid existing_gid existing_auditors_gid
-        if source "$system_conf" 2>/dev/null; then
+        # shellcheck disable=SC2034  # every key is set by nftban_config_kv_read; not all are used
+        local NFTBAN_USER NFTBAN_UID NFTBAN_GROUP NFTBAN_GID NFTBAN_AUDITORS_GROUP NFTBAN_AUDITORS_GID
+        if ! declare -F nftban_config_kv_read >/dev/null 2>&1; then
+            # shellcheck source=../lib/nftban_config_kv.sh
+            source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_config_kv.sh" 2>/dev/null || true
+        fi
+        if declare -F nftban_config_kv_read >/dev/null 2>&1 \
+            && nftban_config_kv_read "$system_conf" NFTBAN_USER NFTBAN_UID NFTBAN_GROUP NFTBAN_GID \
+                NFTBAN_AUDITORS_GROUP NFTBAN_AUDITORS_GID 2>/dev/null; then
             existing_uid="${NFTBAN_UID:-}"
             existing_gid="${NFTBAN_GID:-}"
             existing_auditors_gid="${NFTBAN_AUDITORS_GID:-}"
@@ -1022,12 +1062,9 @@ nftban_health_fix_registry() {
         else
             # Check if executable
             if [[ ! -x "$gen" ]]; then
-                if chmod +x "$gen" 2>/dev/null; then
-                    echo "  ✓ Fixed generator permissions: $(basename "$gen")"
-                else
-                    echo "  ⚠️  Cannot fix generator permissions: $(basename "$gen") (need root)"
-                    status=1
-                fi
+                # v1.241 (owner D24): a package file; reported, not chmodded.
+                _nftban_hf_usr_drift "$gen" "not executable (mode $(stat -c '%a' "$gen" 2>/dev/null))"
+                status=1
             else
                 echo "  ✓ Generator OK: $(basename "$gen")"
             fi
@@ -1112,7 +1149,7 @@ nftban_health_fix_geoip() {
             # R17: Use mktemp for secure temp files (v1.19.12)
             local tmp_file
             # v1.39.0: Use RUN_DIR instead of /tmp (VULN-14)
-            tmp_file=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/dbip-geoip.XXXXXXXXXX.mmdb.gz")
+            tmp_file=$(nftban_mktemp dbip-geoip .mmdb.gz)
 
             echo "  → Downloading DB-IP Lite database..."
             if curl -fsSL -o "$tmp_file" "$db_url" --max-time 120 2>/dev/null; then
@@ -1412,6 +1449,35 @@ nftban_health_fix_polkit() {
         "10-nftban-systemd.rules"
         "20-nftban-auditor.rules"
     )
+
+    # v1.241 (owner D4): on DEB the rules ship in /usr/share/polkit-1/rules.d as nftban-core
+    # package files. Reported with the reinstall command, never copied, chmodded or removed.
+    # The RPM ships them in /etc/polkit-1/rules.d; that repair below is unchanged.
+    if [[ "$polkit_rules_dir" == /usr/* ]]; then
+        local _pk_drift=0 _pk_t _pk_m _pk_o
+        for rule_file in "${rule_files[@]}"; do
+            _pk_t="${polkit_rules_dir}/${rule_file}"
+            if [[ ! -f "$_pk_t" ]]; then
+                _nftban_hf_usr_drift "$_pk_t" "missing"; _pk_drift=$((_pk_drift + 1))
+            else
+                _pk_m=$(stat -c '%a' "$_pk_t" 2>/dev/null || echo "?")
+                if [[ "$_pk_m" != "644" ]]; then
+                    _nftban_hf_usr_drift "$_pk_t" "mode $_pk_m, expected 644"; _pk_drift=$((_pk_drift + 1))
+                fi
+            fi
+        done
+        for _pk_o in 50-nftban-auth.rules 60-nftban-services.rules 10-nftban-core.rules 50-nftban-v030.rules 20-nftban-suricata.rules; do
+            if [[ -f "${polkit_rules_dir}/${_pk_o}" ]]; then
+                echo "  ✖ obsolete polkit rule (not shipped by nftban-core): ${polkit_rules_dir}/${_pk_o} — remove it: rm ${polkit_rules_dir}/${_pk_o}"
+                _pk_drift=$((_pk_drift + 1))
+            fi
+        done
+        if [[ $_pk_drift -eq 0 ]]; then
+            echo "  ✓ All polkit rules correct"
+            return 0
+        fi
+        return 1
+    fi
 
     for rule_file in "${rule_files[@]}"; do
         local target="${polkit_rules_dir}/${rule_file}"

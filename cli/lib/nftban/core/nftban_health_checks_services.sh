@@ -352,7 +352,9 @@ nftban_health_check_suricata_capture() {
     fi
 
     # Load interface configuration
-    local iface_config="${DISTRO_PATHS[suricata_iface_config]:-/etc/nftban/conf.d/suricata/interfaces.conf}"
+    # Every shipped etc/nftban/distros/*.conf names this same path; it is sourced, so it
+    # is spelled as a root-owned path (fhs-spec NO_SOURCE_NONROOT_PATH, gate R-7).
+    local iface_config="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d/suricata/interfaces.conf"
     local configured_ifaces=""
     local iface_mode="auto"
 
@@ -515,32 +517,13 @@ nftban_health_check_timers() {
             missing=$((missing + 1))
             [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
 
-            # Auto-heal: Try to install from canonical source location.
-            # /usr/share/nftban/src is the install-time source dir;
-            # NFTBAN_DEV_SRC_DIR is an opt-in env var for maintainers
-            # running out of a repo clone.
-            if [[ $auto_heal -eq 1 ]]; then
-                local timer_file=""
-                local _src_dirs=("/usr/share/nftban/src")
-                [[ -n "${NFTBAN_DEV_SRC_DIR:-}" ]] && _src_dirs=("${NFTBAN_DEV_SRC_DIR}" "${_src_dirs[@]}")
-                for _src in "${_src_dirs[@]}"; do
-                    if [[ -f "$_src/install/systemd/$timer" ]]; then
-                        timer_file="$_src/install/systemd/$timer"
-                        break
-                    fi
-                done
-                if [[ -n "$timer_file" ]]; then
-                    echo "  🔧 Auto-heal: Installing $timer..."
-                    # TMR-08: heal into the packaging location
-                    # (/usr/lib/systemd/system) — not /etc/systemd/system — so
-                    # the unit stays package-owned and survives upgrades.
-                    if cp "$timer_file" /usr/lib/systemd/system/ 2>/dev/null && systemctl daemon-reload 2>/dev/null; then
-                        timer_issues+=("✓ Installed $timer")
-                    else
-                        timer_issues+=("❌ Failed to install $timer")
-                    fi
-                fi
-            fi
+            # v1.241 (owner D24): the unit file is a package file under /usr/lib/systemd/system;
+            # health never copies it there. Reported with the reinstall command.
+            # One reinstall-command authority: nftban_health_fixes.sh (sourced with this file
+            # by nftban_health.sh).
+            local _reinst="reinstall the nftban-core package"
+            declare -F _nftban_hf_reinstall_cmd >/dev/null 2>&1 && _reinst="$(_nftban_hf_reinstall_cmd)"
+            timer_issues+=("package file modified: /usr/lib/systemd/system/$timer — run: $_reinst")
             continue
         fi
 

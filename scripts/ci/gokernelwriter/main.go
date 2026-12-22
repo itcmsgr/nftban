@@ -39,7 +39,7 @@
 //	SHELL-NFT-WRITE a call passing "sh|bash" "-c" "<literal>" where the literal runs a
 //	                mutating nft command.
 //	WRAPPER-WRITE   a call of an installer executor nft write wrapper (NftAddElement,
-//	                NftDeleteTable), so a new package cannot reach the kernel through them.
+//	                NftDeleteTable, NftLoad), so a new package cannot reach the kernel through them.
 //
 // Reads are not reported: nft list/get/monitor/describe, nft -c (check only), and netlink
 // List*/Get* methods.
@@ -77,7 +77,7 @@ var netlinkMutators = map[string]bool{
 }
 
 // writeWrappers: exported helpers whose call is itself an nft write (internal/installer/executor).
-var writeWrappers = map[string]bool{"NftAddElement": true, "NftDeleteTable": true}
+var writeWrappers = map[string]bool{"NftAddElement": true, "NftDeleteTable": true, "NftLoad": true}
 
 var (
 	writeVerbs = map[string]bool{"add": true, "insert": true, "delete": true, "flush": true,

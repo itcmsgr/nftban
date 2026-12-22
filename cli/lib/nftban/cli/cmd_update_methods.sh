@@ -31,6 +31,10 @@ set -Eeuo pipefail
 [[ -n "${_NFTBAN_CLI_UPDATE_METHODS_LOADED:-}" ]] && return 0
 _NFTBAN_CLI_UPDATE_METHODS_LOADED=1
 
+# v1.241: nftban_mktemp_dir (see cmd_update_helpers.sh). A no-op when it is already loaded.
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+
 # =============================================================================
 # GITHUB RELEASES
 # =============================================================================
@@ -234,7 +238,7 @@ _update_via_rpm() {
     local pkg_name tmp_dir tmp_file
     pkg_name=$(_get_distro_package_name)
     # H13 fix: Use mktemp directory instead of predictable /tmp path (symlink attack prevention)
-    tmp_dir=$(mktemp -d /tmp/nftban-update.XXXXXX)
+    tmp_dir=$(nftban_mktemp_dir nftban-update)
     tmp_file="${tmp_dir}/${pkg_name}"
 
     # Download
@@ -358,7 +362,7 @@ _update_via_deb() {
     local pkg_name tmp_dir tmp_file
     pkg_name=$(_get_distro_package_name)
     # H13 fix: Use mktemp directory instead of predictable /tmp path (symlink attack prevention)
-    tmp_dir=$(mktemp -d /tmp/nftban-update.XXXXXX)
+    tmp_dir=$(nftban_mktemp_dir nftban-update)
     tmp_file="${tmp_dir}/${pkg_name}"
 
     # Download

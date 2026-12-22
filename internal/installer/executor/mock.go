@@ -90,6 +90,8 @@ type MockExecutor struct {
 
 	// NftCheckErr is returned by NftCheck when non-nil (test affordance only).
 	NftCheckErr error
+	// NftLoaded records the ruleset text of every NftLoad call, in order.
+	NftLoaded []string
 	// NftDeleteTableCalls records every NftDeleteTable invocation as
 	// "family:table", in order. Deletion is destructive, so tests assert on
 	// the CALL rather than only on the resulting state: a guard that must not
@@ -436,6 +438,19 @@ func (m *MockExecutor) NftCheck(_ string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.NftCheckErr
+}
+
+// NftLoad records the text in NftLoaded and runs `nft -f -` through Run, so RunResults,
+// RunHook, OnCommand and StrictUnregistered apply to it as to any other command.
+func (m *MockExecutor) NftLoad(content string) error {
+	m.mu.Lock()
+	m.NftLoaded = append(m.NftLoaded, content)
+	m.mu.Unlock()
+	res := m.Run("nft", "-f", "-")
+	if res.ExitCode != 0 {
+		return fmt.Errorf("nft load failed: %s", strings.TrimSpace(res.Stderr))
+	}
+	return nil
 }
 
 // --- systemd ---

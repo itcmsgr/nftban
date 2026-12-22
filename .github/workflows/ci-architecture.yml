@@ -429,6 +429,12 @@ jobs:
       - name: Check artifact class authority (v1.228.5, BLOCKING)
         run: ./scripts/ci/check-artifact-class-authority.sh
 
+      # v1.241 BLOCKING. R-7 (NO_SOURCE_NONROOT_PATH) must discriminate: every execution
+      # form it covers is planted in a fixture and must be reported, controls must not be,
+      # and empty coverage or an unparsable spec must FAIL (a gate that did not run is not a PASS).
+      - name: Check artifact class authority R-7 is falsifiable (v1.241, BLOCKING)
+        run: ./scripts/ci/check-artifact-class-authority-falsifiability.sh
+
       # v1.229.4 VAF-0 Stage 2. THE single authority for GO_TOOLCHAIN_PIN_PARITY.
       # PR-C moved 20 live Go declarations across 19 files with no guard whatsoever, and
       # the SOFT-COUPLED pins (jobs without GOTOOLCHAIN=local) would have drifted SILENTLY:
@@ -1156,9 +1162,14 @@ jobs:
       - name: Lint bash hazards (H1-H2)
         run: bash scripts/lint-bash-hazards.sh
 
-      # v1.70.0: Update safety lint — rebuild failure must be fatal, no fallback reload
+      # v1.70.0: Update safety lint — no fallback reload after a failed installer/rebuild
+      # (v1.241 D10: anchored on the postinst INSTALLER_EXIT contract, see the script header)
       - name: Lint update safety (U1-U2)
         run: bash scripts/lint-update-safety.sh
+
+      # v1.241 D10: the U1/U2 gate rejects known-bad postinsts (negative fixtures)
+      - name: Lint update safety — negative fixtures
+        run: bash scripts/ci/tests/lint-update-safety_test.sh
 
       # v1.72.0: RPM postinst source-leak regression test
       - name: Test RPM postinst source leak (T1-T2)

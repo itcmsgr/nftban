@@ -72,6 +72,17 @@ binaries:
 # =============================================================================
 # DIRECTORIES
 # =============================================================================
+# RULE NO_SOURCE_NONROOT_PATH (v1.241, owner closure rule). Root never runs, as
+# shell code, a file another account can change. A shipped `source X` / `. X` must
+# resolve X under a root-owned path (/usr/lib/nftban, /etc/nftban). A file in a
+# directory below that this spec gives to another account (owner other than root,
+# or group/other-writable), or a file a file_permissions rule gives to another
+# account, is DATA: it is parsed with nftban_config_kv_read (closed key list, every
+# used value validated), never sourced or evaluated. This covers queue task files,
+# mail spool metadata, state and cursor files, caches, and anything under
+# /var/lib/nftban, /var/cache/nftban, /var/log/nftban and /run/nftban.
+# Enforced by scripts/ci/check-artifact-class-authority.sh rule R-7 (blocking,
+# zero allowlist): a source target that cannot be resolved is a finding too.
 directories:
   # ---------------------------------------------------------------------------
   # System Directories (root:root) - Application libraries and modules

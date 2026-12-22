@@ -31,6 +31,10 @@
 # meta:created_date="2026-02-27"
 # meta:updated_date="2026-02-27"
 # =============================================================================
+# v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
+# lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 
 # Enhanced strict mode
 set -Eeuo pipefail
@@ -748,7 +752,7 @@ nftban_stats_export_json() {
     # Export statistics to JSON
     # Usage: nftban_stats_export_json [output_file] [since] [until]
 
-    local output_file="${1:-$(mktemp /tmp/nftban-stats-XXXXXX.json)}"
+    local output_file="${1:-$(nftban_mktemp nftban-stats .json)}"
     local since="${2:-$(date -d '30 days ago' +%Y-%m-%d)}"
     local until="${3:-$(date +%Y-%m-%d)}"
 
@@ -804,7 +808,7 @@ nftban_stats_export_csv() {
     # Export ban log to CSV
     # Usage: nftban_stats_export_csv [output_file] [since] [until]
 
-    local output_file="${1:-$(mktemp /tmp/nftban-stats-XXXXXX.csv)}"
+    local output_file="${1:-$(nftban_mktemp nftban-stats .csv)}"
     local since="${2:-$(date -d '30 days ago' +%Y-%m-%d)}"
     local until="${3:-$(date +%Y-%m-%d)}"
 

@@ -264,7 +264,7 @@ _nftban_ddos_status_stage_line() {
     local label="$1" table="$2" chain="$3" json="" n=""
     # shellcheck disable=SC2086  # $table is "<family> <name>", split on purpose
     if command -v jq >/dev/null 2>&1 && json="$(nft -j list chain $table "$chain" 2>/dev/null)"; then
-        n="$(jq -r '[.nftables[]? | select(has("rule"))] | length' <<<"$json" 2>/dev/null)" || n=""
+        n="$(jq -r '[.nftables[]? | select(has("rule"))] | length' < <(printf '%s\n' "$json" 2>/dev/null) 2>/dev/null)" || n=""
     fi
     if [[ ! "$n" =~ ^[0-9]+$ ]]; then
         echo "  ${label}: UNKNOWN (chain + jump present; rule count unreadable)"
@@ -599,7 +599,7 @@ _nftban_ddos_replace_preamble() {
         case "$_kw" in
             set|meter|map) _present+="${_nm} " ;;
         esac
-    done <<< "$_listing"
+    done < <(printf '%s\n' "$_listing" 2>/dev/null)
 
     printf 'add chain %s %s\n' "$_table" "$_chain"
     printf 'flush chain %s %s\n' "$_table" "$_chain"

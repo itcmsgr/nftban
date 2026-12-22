@@ -755,7 +755,7 @@ _nftban_portscan_live_objects() {
         awk '
             /^[[:space:]]*chain[[:space:]]+portscan_/ { print "chain " $2 }
             /^[[:space:]]*set[[:space:]]+portscan_/   { print "set "   $2 }
-        ' <<<"$out"
+        ' < <(printf '%s\n' "$out" 2>/dev/null)
         return 0
     fi
     declare -F nftban_nft_probe_table >/dev/null 2>&1 \

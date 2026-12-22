@@ -129,7 +129,7 @@ FSPY
 fi
 
 exec python3 - "$ROOT" <<'PY'
-import re, sys, os
+import re, sys, os, posixpath
 
 root = sys.argv[1]
 spec = os.path.join(root, "build/fhs-spec.yaml")
@@ -155,7 +155,7 @@ try:
             cur = {"path": m.group(1)}
             continue
         if cur is not None:
-            m = re.match(r'\s+(artifact_class|retention_owner|retention_mode|retention_evidence|owner|group|mode|pattern):\s*"?([A-Za-z0-9_:\-/. ()+,;*]+)"?\s*$', ln)
+            m = re.match(r'\s+(artifact_class|retention_owner|retention_mode|retention_evidence|owner|group|mode|pattern|recursive):\s*"?([A-Za-z0-9_:\-/. ()+,;*]+)"?\s*$', ln)
             if m: cur[m.group(1)] = m.group(2)
     if cur: entries.append(cur)
 except OSError as e:
@@ -363,6 +363,355 @@ mgd = [e["path"] for e in state if e.get("retention_mode") == "managed"]
 print(f"    STATE_LIFECYCLE: managed={len(mgd)} none={len([e for e in state if e.get('retention_mode')=='none'])} "
       f"unclassified={len(unc)} of {len(state)}")
 print(f"    INV-C2 declaration completeness: {'COMPLETE' if not unc else f'OPEN — {len(unc)} UNCLASSIFIED state classes'}")
+
+# ---------------------------------------------------------------------------
+# R-7 NO_SOURCE_NONROOT_PATH (v1.241, rule in build/fhs-spec.yaml "directories:"
+# header). Root never runs, as shell, a file that another account can change:
+# `source X` / `. X` in shipped shell must resolve X under a root-owned path.
+# A file in a directory the spec gives to another account (or a file a
+# file_permissions rule gives to another account) is DATA: read it with
+# nftban_config_kv_read (closed key allowlist), never source/eval it.
+# Every target expression is resolved through its assignments (function scope,
+# then file, then tree; `for` items; arrays; function parameters through their
+# call sites). A target that cannot be resolved is a finding too. Zero allowlist.
+# Execution forms covered (each has a negative fixture in
+# check-artifact-class-authority-falsifiability.sh): source/. (also behind builtin/command
+# and across line continuations), eval of a file's content, source of a process
+# substitution, bash/sh <file>, relative paths. A literal path is trusted only under a
+# root-owned prefix (/usr, /etc, /lib) after normalisation and only when the spec gives no
+# other account control of it; a code-relative path must stay inside the code tree; a
+# variable set by read/mapfile is input, never a trusted path. Scanned: shell files plus
+# package scriptlets (*.spec, *.inc).
+# ---------------------------------------------------------------------------
+print()
+NO_SOURCE_MODE = "blocking"   # v1.241: every in-class site is converted; zero allowlist
+print(f"=== R-7: NO_SOURCE_NONROOT_PATH ({NO_SOURCE_MODE}) - no source/. of a path another account can change ===")
+
+def _r6_controlled(path):
+    """Return the spec entry that lets another account change `path` (a file), or None."""
+    parent = path.rsplit("/", 1)[0] or "/"
+    for e in entries:
+        p = e["path"]
+        if not (parent == p or parent.startswith(p + "/")):
+            continue
+        if e.get("pattern"):
+            # file rule: applies to files directly in p, or below it when recursive
+            if e.get("owner", "root") != "root" and (parent == p or e.get("recursive") == "true"):
+                return f'{p} (file rule pattern={e["pattern"]} owner={e.get("owner")})'
+            continue
+        mode = e.get("mode", "0755")
+        try: wbits = int(mode, 8) & 0o022
+        except ValueError: wbits = 0
+        if e.get("owner", "root") != "root" or wbits:
+            return f'{p} (owner={e.get("owner")} mode={mode})'
+    return None
+
+R6_SCAN = ("cli", "install", "packaging", "build")
+r6_files = []
+for base in R6_SCAN:
+    for dp, dn, fn in os.walk(os.path.join(root, base)):
+        dn[:] = [d for d in dn if d not in ("tests", "testdata", ".git")]
+        for f in fn:
+            if f.endswith("_test.sh"): continue
+            p = os.path.join(dp, f)
+            try:
+                with open(p, "rb") as fh: head = fh.read(256)
+            except OSError: continue
+            if f.endswith((".sh", ".spec", ".inc")) or re.match(rb"#!\s*/(usr/)?bin/(env\s+)?(ba)?sh\b", head):
+                r6_files.append(p)
+if not r6_files:
+    no("R-7 scanned ZERO shell files - extraction is degenerate")
+
+R6_SRC = re.compile(r'(?:^\s*|(?:&&|\|\||;|\(|!|`|\{)\s*|\b(?:then|do|else|if|elif|while|until)\s+|\$\(\s*)(?:(?:builtin|command)\s+)?(source|\.)\s+("[^"]*"|\'[^\']*\'|<\([^)]*\)|[^\s;&|)]+)')
+# eval of a file's content: eval "$(cat X)" / eval "$(< X)" / eval `cat X`
+R7_EVAL = re.compile(r'\beval\s+["\']?(?:\$\(\s*(?:cat\s+(?:--\s+)?|<\s*)|`\s*cat\s+(?:--\s+)?)("[^"]*"|\'[^\']*\'|[^\s;&|)`"\']+)')
+# a shell running a file: bash X / sh X / /bin/bash X (not -c, not -n)
+R7_RUN = re.compile(r'(?:^\s*|(?:&&|\|\||;|\(|!|`|\{|\bthen|\bdo|\belse|\bexec)\s+)(?:/usr)?(?:/bin/)?(?:ba)?sh((?:\s+-[A-Za-z]+)*)\s+("[^"]*"|\'[^\']*\'|[^\s;&|)<>-][^\s;&|)<>]*)')
+R6_WORD = r'(?:"[^"]*"|\'[^\']*\'|[^\s"\'\\])+'
+R6_FUNC = re.compile(r'^\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_:.-]*)\s*\(\)\s*\{?\s*$')
+r6_text = {}
+def _r7_word(ln, i):
+    """The shell word starting at ln[i]: quotes, $(...) and ${...} nest; ends at blank/;&|) outside them."""
+    out, q, d = [], None, 0
+    while i < len(ln):
+        c = ln[i]
+        if q:
+            if c == q and d == 0: q = None
+            elif c == "$" and ln[i + 1:i + 2] in "({" and q == '"': d += 1; out.append(c); out.append(ln[i + 1]); i += 2; continue
+            elif c in ")}" and d: d -= 1
+            elif c == '"' and d: pass
+            out.append(c); i += 1; continue
+        if c in "\"'": q = c
+        elif c == "$" and ln[i + 1:i + 2] in "({": d += 1; out.append(c); out.append(ln[i + 1]); i += 2; continue
+        elif c in ")}" and d: d -= 1
+        elif d == 0 and (c.isspace() or c in ";&|)"): break
+        out.append(c); i += 1
+    return "".join(out)
+
+def _r7_join(lines):
+    """Join backslash-continued lines onto their first line; keep indices (later parts become '')."""
+    out = list(lines); i = 0
+    while i < len(out):
+        j = i
+        while out[i].endswith("\\") and j + 1 < len(out):
+            j += 1
+            out[i] = out[i][:-1] + " " + out[j].lstrip(); out[j] = ""
+        i = j + 1
+    return out
+for p in r6_files:
+    try: r6_text[p] = _r7_join(open(p, encoding="utf-8", errors="replace").read().split("\n"))
+    except OSError: r6_text[p] = []
+
+def _r6_func_of(lines, idx):
+    for j in range(idx, -1, -1):
+        m = R6_FUNC.match(lines[j])
+        if m: return m.group(1), j
+        if re.match(r'^\}', lines[j]) and j != idx: return None, None
+    return None, None
+
+def _r6_assigns(var, lines, lo, hi):
+    """Right-hand sides assigned to var in lines[lo:hi] (scalar, for-items, arrays)."""
+    out = []
+    rv = re.escape(var)
+    i = lo
+    while i < hi:
+        ln = lines[i]
+        if ln.lstrip().startswith("#"): i += 1; continue
+        m = re.search(r'(?:^|[\s;(&|])(?:local\s+|readonly\s+|export\s+|declare\s+(?:-[A-Za-z]+\s+)*)?' + rv + r'\+?=(\((?!\()|(?:"[^"]*"|\'[^\']*\'|\$\([^)]*\)|[^\s;)"\'])*)', ln)
+        if m:
+            v = m.group(1)
+            if v == "(":
+                body = ln[m.end():]
+                j = i
+                while ")" not in body and j + 1 < hi:
+                    j += 1; body += " " + lines[j]
+                body = body.split(")")[0]
+                out += [t for t in re.findall(R6_WORD, body)]
+            else:
+                out.append(v)
+        m = re.search(r'\bfor\s+' + rv + r'\s+in\s+(.*?)(?:;\s*do\b|$)', ln)
+        if m:
+            body = m.group(1); j = i
+            while body.rstrip().endswith("\\") and j + 1 < hi:
+                j += 1; body = body.rstrip()[:-1] + " " + lines[j].split(";")[0]
+            out += [t for t in re.findall(R6_WORD, body)]
+        for mm in re.finditer(r'(?:^|[\s;&|({])(?:read|mapfile|readarray)((?:\s+[^;&|<>\s]+)+)', ln):
+            if var in mm.group(1).split():
+                out.append("\x00READ")
+        k = ln.find("${" + var + ":=")
+        if k >= 0:
+            sp = _r6_brace(ln[k:])
+            if sp: out.append(sp[0][len(var) + 2:])
+        i += 1
+    return out
+
+_r6_ccache, _r6_gcache = {}, {}
+def _r6_callers(fname):
+    if fname in _r6_ccache: return _r6_ccache[fname]
+    out = _r6_ccache[fname] = []
+    pat = re.compile(r'(?:^|[\s;&|({`]|\$\()' + re.escape(fname) + r'\s+("[^"]*"|\'[^\']*\'|[^\s;&|)]+)')
+    for p, lines in r6_text.items():
+        for li, ln in enumerate(lines):
+            if ln.lstrip().startswith("#") or R6_FUNC.match(ln): continue
+            for m in pat.finditer(ln):
+                pre = ln[:m.start()]
+                if re.search(r'\b(?:declare\s+-[fF]|type|command\s+-v|unset\s+-f|export\s+-f)\s*$', pre): continue
+                a = m.group(1)
+                if re.match(r'^(?:[0-9]?[<>]|-)', a): continue
+                out.append((p, li, a))
+    return out
+
+def _r6_func_outputs(fname, p):
+    """Words a function prints with echo / printf '%s\\n' (for $(fname ...) targets)."""
+    order = [p] + [q for q in r6_text if q != p]
+    for q in order:
+        lines = r6_text[q]
+        for i, ln in enumerate(lines):
+            m = R6_FUNC.match(ln)
+            if not m or m.group(1) != fname: continue
+            outs = []
+            for k, b in enumerate(lines[i + 1:], i + 1):
+                if re.match(r'^\}', b): break
+                if re.search(r'>&2|2>&1\s*>\s*/dev/null', b): continue   # diagnostics, not the output
+                for mm in re.finditer(r'\becho\s+("[^"]*"|[^\s;|&]+)|\bprintf\s+\'%s\\n\'\s+("[^"]*"|[^\s;|&]+)', b):
+                    outs.append((mm.group(1) or mm.group(2), k))
+            return q, outs
+    return None, []
+
+R7_ROOT_PREFIXES = ("/usr/", "/etc/", "/lib/", "/lib64/", "/opt/")   # FHS: package-installed, root-owned
+
+def _r7_head_end(e):
+    """Index after the code-relative head ($(...), ${...} or $0)."""
+    if e.startswith("$("):
+        d = 0
+        for i, c in enumerate(e):
+            if c == "(" and i and e[i - 1] == "$": d += 1
+            elif c == ")":
+                d -= 1
+                if d == 0: return i + 1
+        return None
+    if e.startswith("${"):
+        sp = _r6_brace(e)
+        return None if sp is None else len(e) - len(sp[1])
+    return 2   # $0
+
+def _r7_code_rel_escape(e, p):
+    """None when a code-relative target stays inside the code tree, else the reason.
+    The file's own directory is the base (installed layout mirrors the tree); `..` in the
+    head (`$(cd X/.. && pwd)`) and in the tail are applied; the result must not leave the
+    tree and must start in one of its top-level directories."""
+    end = _r7_head_end(e)
+    if end is None:
+        # value truncated by the assignment parser: only a visible climb is decidable
+        return "code-relative expression climbs with .. (unparsed)" if ".." in e else None
+    head, tail = e[:end], e[end:]
+    extra = ""
+    m = re.match(r'^\$\(\s*cd\s+(.*?)\s*&&', head)
+    if m:
+        arg = m.group(1)
+        k = _r7_head_end(arg) if arg.startswith("$") else 0
+        extra = arg[k or 0:]
+    lit = re.split(r'[$`*?\[]', extra + tail, 1)[0]
+    base = os.path.dirname(os.path.relpath(p, root))
+    rel = posixpath.normpath(posixpath.join(base, "./" + lit.lstrip("/")))
+    if rel == ".." or rel.startswith("../"): return f"climbs out of the code tree ({rel})"
+    top = rel.split("/", 1)[0]
+    if not os.path.isdir(os.path.join(root, top)):
+        return f"resolves to {rel}, outside the code tree's directories"
+    return None
+
+CODE_REL = re.compile(r'^\$\((?:cd\s+"?\$\(\s*)?(?:dirname|realpath|readlink)\b|^\$\{BASH_SOURCE|^\$\{0[%#]|^\$0\b|^\$\(\s*cd\s')
+
+def _r6_brace(e):
+    """Split '${inner}rest' honouring nested ${...}; None when unbalanced."""
+    depth = 0
+    for i, c in enumerate(e):
+        if c == "{" and i and e[i - 1] == "$": depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0: return e[2:i], e[i + 1:]
+    return None
+
+def _r6_resolve(expr, p, idx, depth, seen):
+    """Yield ('ok'|'bad'|'unres', detail) for every value expr can take."""
+    e = expr.replace('"', "").replace("'", "").strip()
+    if depth > 10: yield ("unres", f"{expr}: resolution too deep"); return
+    if not e: return   # an empty value: `source ""` fails, it runs nothing
+    if e == "\x00READ": yield ("unres", "value read from input (read/mapfile), never a trusted path"); return
+    if e.startswith("<("): yield ("unres", f"{expr}: source of a process substitution"); return
+    if e.startswith("/"):
+        lit = re.split(r'[$`*?\[]', e, 1)[0]
+        norm = posixpath.normpath(lit) + ("/x" if lit.endswith("/") else "")
+        hit = _r6_controlled(norm)
+        if hit: yield ("bad", f"{e} -> {hit}"); return
+        if not norm.startswith(R7_ROOT_PREFIXES) and norm.count("/") != 1:   # "/" itself is root's
+            yield ("bad", f"{e} -> {norm} is not under a root-owned prefix ({', '.join(R7_ROOT_PREFIXES)})"); return
+        yield ("ok", e); return
+    if e.startswith(("./", "../")): yield ("unres", f"{expr}: relative path (depends on the working directory)"); return
+    if CODE_REL.match(e):
+        why = _r7_code_rel_escape(e, p)
+        yield (("bad", f"{e} -> {why}") if why else ("ok", e)); return
+    m = re.match(r'^\$\(\s*([A-Za-z_][A-Za-z0-9_]*)\b[^)]*\)(.*)$', e)
+    if m:
+        q, outs = _r6_func_outputs(m.group(1), p)
+        if not outs: yield ("unres", f"{expr}: command substitution of {m.group(1)} (no printed path found)"); return
+        for o, oi in outs:
+            yield from _r6_resolve(o + m.group(2), q, oi, depth + 1, seen)
+        return
+    var, dflt, rest, alt = None, None, "", False
+    if e.startswith("${"):
+        sp = _r6_brace(e)
+        if not sp: yield ("unres", f"{expr}: unbalanced ${{...}}"); return
+        inner, rest = sp
+        m = re.match(r'^([A-Za-z_][A-Za-z0-9_]*|[0-9])(?:(:?[-=+])(.*)|[%#/^,].*|\[[@*]\])?$', inner, re.S)
+        if not m: yield ("unres", f"{expr}: unsupported expansion ${{{inner}}}"); return
+        var, dflt = m.group(1), m.group(3)
+        if m.group(2) and m.group(2).endswith("+"):
+            # ${v:+word}: the value is word (or empty)
+            if dflt: yield from _r6_resolve(dflt + rest, p, idx, depth + 1, seen)
+            return
+    else:
+        m = re.match(r'^\$([A-Za-z_][A-Za-z0-9_]*|[0-9])(.*)$', e, re.S)
+        if not m: yield ("unres", f"{expr}: not a path, variable or code-relative expression"); return
+        var, rest = m.group(1), m.group(2)
+    if var.isdigit():
+        fname, _ = _r6_func_of(r6_text[p], idx)
+        if not fname: yield ("unres", f"{expr}: positional parameter outside a function"); return
+        calls = _r6_callers(fname)
+        if not calls: yield ("unres", f"{expr}: no caller of {fname}()"); return
+        if var != "1": yield ("unres", f"{expr}: parameter {var} of {fname}()"); return
+        for cp, cli, arg in calls:
+            key = (fname, arg)
+            if key in seen: continue
+            yield from _r6_resolve(arg + rest, cp, cli, depth + 1, seen | {key})
+        return
+    if dflt:
+        yield from _r6_resolve(dflt + rest, p, idx, depth + 1, seen)
+    lines = r6_text[p]
+    fname, fstart = _r6_func_of(lines, idx)
+    if (var, p, fname) in seen: return
+    seen = seen | {(var, p, fname)}
+    rhs = _r6_assigns(var, lines, fstart, idx + 1) if fname else []
+    if not rhs: rhs = _r6_assigns(var, lines, 0, len(lines))
+    if rhs:
+        for r in rhs:
+            yield from _r6_resolve(r.strip() + rest, p, idx, depth + 1, seen)
+        return
+    if var not in _r6_gcache:
+        hits = []
+        for q, ql in r6_text.items():
+            if not any(var in x for x in ql): continue
+            got = _r6_assigns(var, ql, 0, len(ql))
+            if got: hits.append((q, got))
+        _r6_gcache[var] = hits
+    for q, got in _r6_gcache[var]:
+        for r in got:
+            yield from _r6_resolve(r.strip() + rest, q, len(r6_text[q]) - 1, depth + 1, seen | {(var, q, None)})
+    if not _r6_gcache[var] and not dflt:
+        yield ("unres", f"${{{var}}}: no assignment found")
+
+r6_bad, r6_unres, r6_n = [], [], 0
+for p in r6_files:
+    lines = r6_text[p]
+    for i, ln in enumerate(lines):
+        s = ln.lstrip()
+        if s.startswith("#"): continue
+        sites = []
+        for m in R6_SRC.finditer(ln):
+            tgt = m.group(2) if m.group(2).startswith("<(") else _r7_word(ln, m.start(2))
+            if not re.match(r'["\'/$~<]|\.\.?/', tgt): continue   # a bare word: prose, not a path
+            sites.append((m.group(1), tgt, m.start(1)))
+        for m in R7_EVAL.finditer(ln):
+            sites.append(("eval", m.group(1), m.start()))
+        for m in R7_RUN.finditer(ln):
+            if re.search(r'[cns]', m.group(1) or ""): continue      # -c string / -n check / -s stdin
+            if not re.match(r'["\'/$~]|\.\.?/', m.group(2)): continue
+            sites.append(("sh", m.group(2), m.start()))
+        for kind, tgt, at in sites:
+            pre = ln[:at]
+            if pre.count('"') % 2 == 1 and "$(" not in pre[pre.rfind('"'):]:
+                continue   # inside a quoted string (prose), not a command
+            r6_n += 1
+            rel = os.path.relpath(p, root)
+            res = list(_r6_resolve(tgt, p, i, 0, frozenset()))
+            bad = [d for k, d in res if k == "bad"]
+            unr = [d for k, d in res if k == "unres"]
+            if bad: r6_bad.append(f"{rel}:{i+1} {kind} {tgt}: {bad[0]}")
+            elif unr or not res: r6_unres.append(f"{rel}:{i+1} {kind} {tgt}: {unr[0] if unr else 'no value'}")
+if r6_n == 0:
+    no("R-7 found ZERO source statements - extraction is degenerate")
+tag = "[FAIL]" if NO_SOURCE_MODE == "blocking" else "[REPORT]"
+print(f"    scanned {len(r6_files)} shell files, {r6_n} source statements")
+print(f"--- source of a path another account can change: {len(r6_bad)}")
+for x in r6_bad: print(f"  {tag} {x}")
+print(f"--- source target not provably root-owned (unresolved): {len(r6_unres)}")
+for x in r6_unres: print(f"  {tag} {x}")
+if r6_bad or r6_unres:
+    print("        -> parse the file as data (nftban_config_kv_read <file> KEY...), never source it;")
+    print("           or make the target provably root-owned (/usr/lib/nftban, /etc/nftban).")
+    if NO_SOURCE_MODE == "blocking": fail = 1
+else:
+    ok("every source/. target resolves under a root-owned path")
 
 print()
 print("=== RESULT: artifact class authority " + ("PASS" if not fail else "FAIL") + " ===")

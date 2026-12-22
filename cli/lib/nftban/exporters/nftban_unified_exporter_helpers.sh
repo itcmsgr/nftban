@@ -215,7 +215,7 @@ _nftban_exporter_rule_counts_read() {
     out=$(nft -j -t list ruleset 2>/dev/null) || return 1
     [[ -n "$out" ]] || return 1
     jq -r '[.nftables[]? | select(has("rule")) | .rule] as $r
-           | "\($r | length) \([$r[] | select(.table == "nftban")] | length)"' <<<"$out" 2>/dev/null || return 1
+           | "\($r | length) \([$r[] | select(.table == "nftban")] | length)"' < <(printf '%s\n' "$out" 2>/dev/null) 2>/dev/null || return 1
 }
 nftban_exporter_rule_counts() {
     _nftban_exporter_rule_counts_read || printf 'UNKNOWN UNKNOWN\n'
