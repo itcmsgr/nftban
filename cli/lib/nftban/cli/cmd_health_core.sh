@@ -323,8 +323,19 @@ nftban_health_fix_displaced() {
     return "$rc"
 }
 
+# v1.241: one repair step of health fix. Counts it and keeps the name of a step that reports it
+# did not finish (rc != 0); returns that rc, so the caller decides whether to continue.
+_nftban_hf_step() {  # label command [args]
+    local label="$1" rc=0; shift
+    _HF_STEPS=$((_HF_STEPS + 1))
+    "$@" || rc=$?
+    [[ $rc -eq 0 ]] || _HF_NOT_DONE+=("$label")
+    return "$rc"
+}
+
 nftban_health_cmd_fix() {
     # Auto-fix common issues
+    # Returns: 0 = every step finished, 1 = at least one step did not (named on the last lines)
     # Args: $1 = what to fix (optional: permissions|directories|services|all)
     # Flags: --dry-run, --skip-downloads, --yes
 
@@ -414,21 +425,24 @@ nftban_health_cmd_fix() {
         esac
     fi
 
+    local _HF_STEPS=0
+    local -a _HF_NOT_DONE=()
+
     case "$what" in
         permissions)
-            nftban_health_fix_permissions
+            _nftban_hf_step "permissions" nftban_health_fix_permissions || true
             ;;
         directories)
-            nftban_health_fix_directories
+            _nftban_hf_step "directories" nftban_health_fix_directories || true
             ;;
         services)
-            nftban_health_fix_services
+            _nftban_hf_step "services" nftban_health_fix_services || true
             ;;
         config|system)
-            nftban_health_fix_system_config
+            _nftban_hf_step "system configuration" nftban_health_fix_system_config || true
             ;;
         polkit)
-            nftban_health_fix_polkit
+            _nftban_hf_step "polkit rules" nftban_health_fix_polkit || true
             ;;
         nftables)
             # CRITICAL: Always sync whitelist BEFORE fixing nftables
@@ -441,19 +455,19 @@ nftban_health_cmd_fix() {
                 return 1
             }
             echo ""
-            nftban_health_fix_nftables
+            _nftban_hf_step "nftables structure" nftban_health_fix_nftables || true
             ;;
         daemon|memory)
-            nftban_health_fix_daemon_memory
+            _nftban_hf_step "daemon memory" nftban_health_fix_daemon_memory || true
             ;;
         whitelist)
             # Sync server IPs to whitelist (lockout prevention)
             echo "=== WHITELIST SYNC ==="
-            nftban_health_fix_whitelist
+            _nftban_hf_step "whitelist sync" nftban_health_fix_whitelist || true
             ;;
         displaced)
             echo "=== DISPLACED PACKAGE-MANAGER CONFIG ==="
-            nftban_health_fix_displaced
+            _nftban_hf_step "displaced configuration files" nftban_health_fix_displaced || true
             ;;
         all)
             # =================================================================
@@ -527,19 +541,19 @@ nftban_health_cmd_fix() {
 
             echo ""
             echo "[2/9] Fixing directories..."
-            nftban_health_fix_directories
+            _nftban_hf_step "directories" nftban_health_fix_directories || true
 
             echo ""
             echo "[3/9] Fixing permissions..."
-            nftban_health_fix_permissions
-            nftban_health_fix_system_config
-            nftban_health_fix_services
+            _nftban_hf_step "permissions" nftban_health_fix_permissions || true
+            _nftban_hf_step "system configuration" nftban_health_fix_system_config || true
+            _nftban_hf_step "services" nftban_health_fix_services || true
 
             # CRITICAL: Sync whitelist BEFORE creating DROP policy chains
             # This ensures SSH and server IPs are whitelisted first
             echo ""
             echo "[4/9] WHITELIST SYNC (lockout prevention)..."
-            nftban_health_fix_whitelist || {
+            _nftban_hf_step "whitelist sync" nftban_health_fix_whitelist || {
                 echo "  ⚠ Whitelist sync failed - proceeding with caution"
             }
 
@@ -567,7 +581,7 @@ nftban_health_cmd_fix() {
             echo ""
             echo "[6/9] Fixing nftables structure..."
             # Now safe to create/fix nftables structure
-            nftban_health_fix_nftables
+            _nftban_hf_step "nftables structure" nftban_health_fix_nftables || true
 
             # v1.236 D3: the SSH-port fix (00-ssh.conf + both sets) runs HERE and in
             # `health diagnostics --auto-heal` (nftban_health_cmd_check), never in a read-only check. This path is
@@ -588,6 +602,7 @@ nftban_health_cmd_fix() {
                 # ports to firewall..." and move on having synced nothing — a fix path
                 # claiming work it did not do. Report the failure instead of hiding it.
                 _hc_sync_out="$(nftban sync --quick 2>&1)"; _hc_sync_rc=$?
+                _nftban_hf_step "port sync" test "$_hc_sync_rc" -eq 0 || true
                 if [[ $_hc_sync_rc -eq 0 ]]; then
                     echo "  ✅ Ports synced to firewall"
                 else
@@ -634,9 +649,9 @@ nftban_health_cmd_fix() {
             echo ""
             echo "[9/9] Fixing remaining components..."
             # v1.241 (D4): rc 1 = a reported package drift; the remaining fixes still run.
-            nftban_health_fix_polkit || true
-            nftban_health_fix_daemon_memory
-            nftban_health_fix_displaced || true
+            _nftban_hf_step "polkit rules" nftban_health_fix_polkit || true
+            _nftban_hf_step "daemon memory" nftban_health_fix_daemon_memory || true
+            _nftban_hf_step "displaced configuration files" nftban_health_fix_displaced || true
             # Run inline auto-heal checks (from log analysis bugs)
             echo "Fixing detected issues (queue, locks, ipc)..."
             nftban_health_check_queue_processor 1 2>/dev/null || true
@@ -649,14 +664,27 @@ nftban_health_cmd_fix() {
             ;;
     esac
 
+    # v1.241: the last lines state what the steps returned (they said "Fix complete!" in every case).
+    local _hf_final=0 _hf_names
     echo ""
-    echo "✓ Fix complete!"
+    if [[ ${#_HF_NOT_DONE[@]} -eq 0 ]]; then
+        echo "✓ Fix finished: no repair step reported a failure"
+    else
+        _hf_final=1
+        printf -v _hf_names '%s, ' "${_HF_NOT_DONE[@]}"
+        if [[ ${#_HF_NOT_DONE[@]} -lt $_HF_STEPS ]]; then
+            echo "⚠ Fix INCOMPLETE: ${#_HF_NOT_DONE[@]} of $_HF_STEPS repair steps did not finish: ${_hf_names%, }"
+        else
+            echo "✖ Fix FAILED: ${_hf_names%, }"
+        fi
+        echo "  The reason is in the lines of that step, above."
+    fi
     echo ""
     echo "Run 'nftban health check' to verify"
 
     # Exit marker for testing validation
     command -v nftban_cmd_exit >/dev/null 2>&1 && nftban_cmd_exit "health"
-    return 0
+    return "$_hf_final"
 }
 
 # =============================================================================
@@ -723,5 +751,6 @@ export -f nftban_health_cmd_brief
 export -f nftban_health_cmd_summary
 export -f nftban_health_cmd_json
 # v1.83: export removed — function deleted (DEAD-1)
+export -f _nftban_hf_step
 export -f nftban_health_cmd_fix
 export -f nftban_health_cmd_nagios
