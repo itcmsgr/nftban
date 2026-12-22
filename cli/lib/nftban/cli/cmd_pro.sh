@@ -113,8 +113,9 @@ _pro_write_token_secure() {
     # Create directory if missing (atomic, avoids TOCTOU race)
     local token_dir
     token_dir=$(dirname "$token_file")
+    # v1.241 D23: never widen it (the package owns /etc/nftban root:nftban 0750; this chmod 755
+    # opened it to every local account on each enroll).
     mkdir -p "$token_dir" 2>/dev/null || true
-    chmod 755 "$token_dir" 2>/dev/null || true
 
     # Write token atomically with secure permissions
     local tmp_file="${token_file}.tmp.$$"

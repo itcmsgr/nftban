@@ -1770,6 +1770,20 @@ file_permissions:
     exact: true
     type: file
 
+  # v1.241 D23: the PRO token. Written only by root (`nftban pro enroll`, _pro_write_token_secure,
+  # temp + rename); read by root and by the nftban licence unit and vmagent (bearer_token_file),
+  # hence the group. Restored in place if left wider. pro.consent (root:root 0644, written only by
+  # nftban_pro_record_consent) is deliberately NOT an exact entry: restoring its owner would make a
+  # record root did not write trusted; the reader refuses any record that is not root's instead.
+  - path: /etc/nftban
+    artifact_class: config
+    pattern: "pro.token"
+    mode: "0640"
+    owner: root
+    group: nftban
+    exact: true
+    type: file
+
   # /var/lib/nftban/reports/auditors - auditor access
   - path: /var/lib/nftban/reports/auditors
     artifact_class: state
