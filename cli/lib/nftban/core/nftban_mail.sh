@@ -1403,9 +1403,12 @@ _mail_spool_enqueue() {
     else
         created_epoch="$(date +%s)"
     fi
+    # meta.sh is DATA read with nftban_config_kv_read (v1.241 NO_SOURCE_NONROOT_PATH):
+    # one KEY="value" per line, so a value never carries a quote, backslash or newline.
+    local _meta_to="${recipient//[$'\n\r"\\']/_}" _meta_subject="${subject//[$'\n\r"\\']/_}"
     cat > "${payload_dir}/meta.sh" <<EOF
-MAIL_TO="$recipient"
-MAIL_SUBJECT="$subject"
+MAIL_TO="$_meta_to"
+MAIL_SUBJECT="$_meta_subject"
 MAIL_BODY_FILE="${payload_dir}/body.html"
 MAIL_CREATED_EPOCH="${created_epoch}"
 EOF
@@ -1447,13 +1450,19 @@ nftban_mail_spool_status() {
             [[ ! -d "$mail_dir" ]] && continue
 
             if [[ -f "${mail_dir}/meta.sh" ]]; then
-                # H10 fix: Validate meta.sh contains only safe variable assignments before sourcing
-                if grep -qE '^[^#]*[;|&`$\(]' "${mail_dir}/meta.sh" 2>/dev/null; then
-                    echo "  WARNING: Skipping suspicious meta.sh in $(basename "$mail_dir")" >&2
+                # mailspool/ belongs to the service account: meta.sh is parsed as data,
+                # never sourced (v1.241 NO_SOURCE_NONROOT_PATH; replaces the H10 grep).
+                # shellcheck disable=SC2034  # every key is set by nftban_config_kv_read; not all are used
+                local MAIL_TO MAIL_SUBJECT MAIL_BODY_FILE MAIL_CREATED_EPOCH
+                if ! declare -F nftban_config_kv_read >/dev/null 2>&1; then
+                    # shellcheck source=../lib/nftban_config_kv.sh
+                    source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_config_kv.sh" || return 1
+                fi
+                if ! nftban_config_kv_read "${mail_dir}/meta.sh" MAIL_TO MAIL_SUBJECT MAIL_BODY_FILE MAIL_CREATED_EPOCH 2>/dev/null \
+                    || [[ ! "${MAIL_CREATED_EPOCH:-0}" =~ ^[0-9]{0,12}$ ]]; then
+                    echo "  WARNING: Skipping invalid meta.sh in $(basename "$mail_dir") (not parsed)" >&2
                     continue
                 fi
-                # shellcheck source=/dev/null
-                source "${mail_dir}/meta.sh" || true
                 local created_date
                 created_date=$(date -d "@${MAIL_CREATED_EPOCH:-0}" '+%Y-%m-%d %H:%M' 2>/dev/null || echo "unknown")
                 printf "  %s | To: %s | Created: %s\n" "$(basename "$mail_dir")" "${MAIL_TO%%@*}@..." "$created_date"
