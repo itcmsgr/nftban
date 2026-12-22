@@ -8,7 +8,7 @@
 // meta:version="1.0.0"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-12-22"
-// meta:description="Regression harness for the internal/safety writers (v1.241 FS-NOFOLLOW-001, owner Phase 0 B + harness C). Every writer (replace, create, append, stage, rename) is run against the same scenarios in isolated fixture directories only: a regular file is written; a planted symlink is never followed; a hardlinked victim is never modified; an unsafe parent (symlink, group- or world-writable, POSIX ACL, owned by another account, unsafe ancestor) is refused with a specific reason and nothing is created; an existing target with the wrong owner or mode is refused; a refused or failed write keeps the previous content; nothing partial is published; a repeated write is idempotent. Cases that need another account (chown to 65534) run only as root and skip otherwise."
+// meta:description="Regression harness for the internal/safety writers (v1.241 FS-NOFOLLOW-001, owner Phase 0 B + harness C). Every writer (replace, create, append, stage, rename) is run against the same scenarios in isolated fixture directories only: a regular file is written; a planted symlink is never followed; a hardlinked victim is never modified; an unsafe parent (symlink, group- or world-writable, an ACL that lets another account write, owned by another account, unsafe ancestor) is refused with a specific reason and nothing is created; an ACL without effective write is accepted; an existing target with the wrong owner or mode is refused; a refused or failed write keeps the previous content; nothing partial is published; a repeated write is idempotent. Cases that need another account (chown to 65534) run only as root and skip otherwise."
 // meta:input="temp dirs"
 // meta:output="t.Fatal on contract violation"
 // meta:depends="testing,os,path/filepath,errors,strings,golang.org/x/sys/unix"
@@ -242,15 +242,8 @@ func TestFSNoFollow_UnsafeParentRefused(t *testing.T) {
 			}
 			return filepath.Join(link, "sub"), func() {}
 		}},
-		{name: "posix-acl", reason: "ACL", setup: func(t *testing.T, base string) (string, func()) {
-			// user::rwx, user:65534:r-x, group::---, mask::r-x, other::--- (the mask
-			// keeps the group bits free of w, so only the ACL check can refuse it)
-			acl := posixACL([][3]uint32{{0x01, 7, 0xffffffff}, {0x02, 5, 65534}, {0x04, 0, 0xffffffff}, {0x10, 5, 0xffffffff}, {0x20, 0, 0xffffffff}})
-			if err := unix.Setxattr(base, "system.posix_acl_access", acl, 0); err != nil {
-				t.Skipf("POSIX ACLs not supported on this filesystem: %v", err)
-			}
-			return base, func() { _ = unix.Removexattr(base, "system.posix_acl_access"); mustChmod(t, base, 0o700) }
-		}},
+		{name: "acl-named-user-write", reason: "group-writable", setup: aclSetup(0x02, 7)},
+		{name: "acl-named-group-write", reason: "group-writable", setup: aclSetup(0x08, 7)},
 		{name: "owned-by-another-account", reason: "not owned by", root: true, setup: func(t *testing.T, base string) (string, func()) {
 			mustChown(t, base, 65534, 65534)
 			return base, func() { mustChown(t, base, 0, 0) }
@@ -290,6 +283,54 @@ func TestFSNoFollow_UnsafeParentRefused(t *testing.T) {
 				}
 				if n := entries(t, seedDir); len(n) != 1 {
 					t.Fatalf("refused write left entries behind: %v", n)
+				}
+			})
+		}
+	}
+}
+
+// aclSetup gives uid or gid 65534 (tag 0x02 user, 0x08 group) the permission perm on the directory;
+// the mask allows all of it, so an entry with w makes the group bits of the mode show w.
+func aclSetup(tag, perm uint32) func(*testing.T, string) (string, func()) {
+	return func(t *testing.T, base string) (string, func()) {
+		setACL(t, base, tag, perm, perm)
+		return base, func() { _ = unix.Removexattr(base, "system.posix_acl_access"); mustChmod(t, base, 0o700) }
+	}
+}
+
+func setACL(t *testing.T, dir string, tag, perm, mask uint32) {
+	t.Helper()
+	const none = 0xffffffff
+	ents := [][3]uint32{{0x01, 7, none}, {0x04, 5, none}, {0x08, perm, 65534}, {0x10, mask, none}, {0x20, 0, none}}
+	if tag == 0x02 {
+		ents = [][3]uint32{{0x01, 7, none}, {0x02, perm, 65534}, {0x04, 5, none}, {0x10, mask, none}, {0x20, 0, none}}
+	}
+	if err := unix.Setxattr(dir, "system.posix_acl_access", posixACL(ents), 0); err != nil {
+		t.Skipf("POSIX ACLs not supported on this filesystem: %v", err)
+	}
+}
+
+// 4b. A POSIX ACL without effective write does not stop a writer. NFTBan sets such an ACL itself:
+// health fix gives the nftban-auditor group search permission on /etc/nftban.
+func TestFSNoFollow_ACLWithoutWriteAccepted(t *testing.T) {
+	for _, c := range []struct {
+		name            string
+		tag, perm, mask uint32
+	}{
+		{"named-group-r-x", 0x08, 5, 5},
+		{"named-user-r-x", 0x02, 5, 5},
+		{"named-group-rwx-mask-r-x", 0x08, 7, 5},
+	} {
+		for _, w := range fsWriters() {
+			t.Run(c.name+"/"+w.name, func(t *testing.T) {
+				dir := fixtureDir(t)
+				setACL(t, dir, c.tag, c.perm, c.mask)
+				target := filepath.Join(dir, "state")
+				if err := w.write(target, []byte("NEW\n")); err != nil {
+					t.Fatalf("refused: %v", err)
+				}
+				if got := readOrEmpty(target); got != "NEW\n" {
+					t.Fatalf("content %q", got)
 				}
 			})
 		}
