@@ -1029,7 +1029,7 @@ if [ "${HEALTH_STATUS:-OK}" = "ERROR" ]; then
     echo ""
     exit 1
 elif [ "${HEALTH_STATUS:-OK}" = "NOT_APPLIED" ]; then
-    log_warn "Health check: exit ${AH_HEALTH_RC}; some permissions not applied. Run as root: nftban permissions enforce"
+    log_warn "Health check: exit ${AH_HEALTH_RC}; some permissions not applied. Administrator command: nftban permissions enforce"
     echo ""
     exit 1
 elif [ "$AH_HEALTH_RC" -eq 0 ]; then

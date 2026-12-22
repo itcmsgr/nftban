@@ -117,8 +117,9 @@ HC="${NFTBAN_LIB_DIR}/cli/cmd_health.sh"
 # v1.230.0 P0-D1: argument 2 was the empty string until v1.230.0 — cmd_health
 # never told the verdict anything about the install transaction. It must now pass
 # the class token from the shared authority, so passing "" here is a REGRESSION.
-if grep -qF 'nftban_render_operator_readiness "$output" "$_istate_class" "$validator_rc"' "$HC"; then ok "T6 cmd_health.sh calls the readiness helper with the install-state class (text path)"; else bad "T6 cmd_health.sh does not wire the helper with the install-state class"; fi
-if grep -qF 'nftban_render_operator_readiness "$output" "" "$validator_rc"' "$HC"; then bad "T6b cmd_health.sh regressed to passing an empty install state"; else ok "T6b cmd_health.sh no longer passes an empty install state"; fi
+# v1.241: the rc argument is validator_rc, raised to 2 when a ban-persistence directory is unsafe.
+if grep -qF 'nftban_render_operator_readiness "$output" "$_istate_class" "$_ready_rc"' "$HC" && grep -qF '_ready_rc="$validator_rc"' "$HC"; then ok "T6 cmd_health.sh calls the readiness helper with the install-state class (text path)"; else bad "T6 cmd_health.sh does not wire the helper with the install-state class"; fi
+if grep -qF 'nftban_render_operator_readiness "$output" ""' "$HC"; then bad "T6b cmd_health.sh regressed to passing an empty install state"; else ok "T6b cmd_health.sh no longer passes an empty install state"; fi
 if grep -qF 'nftban_install_state_classify "$_istate_file"' "$HC"; then ok "T6c cmd_health.sh adjudicates through the shared classifier"; else bad "T6c cmd_health.sh does not use the shared classifier"; fi
 if grep -qF 'schema_version, status, service_state, modules, consistency, counters_phase' "$HC"; then ok "T6 --json passthrough branch intact (unfiltered)"; else bad "T6 --json passthrough changed"; fi
 
