@@ -296,21 +296,24 @@ func TestInjectEmergencySSH(t *testing.T) {
 		t.Fatalf("expected success, got: %v", err)
 	}
 
-	// Verify nft -f was called (via Run recorded commands)
+	// Verify nft -f - was called (via Run recorded commands)
 	found := false
 	for _, cmd := range mock.Commands {
-		if cmd.Name == "nft" && len(cmd.Args) == 2 && cmd.Args[0] == "-f" {
+		if cmd.Name == "nft" && len(cmd.Args) == 2 && cmd.Args[0] == "-f" && cmd.Args[1] == "-" {
 			found = true
 			break
 		}
 	}
 	if !found {
-		t.Error("expected nft -f command to be recorded")
+		t.Error("expected nft -f - command to be recorded")
 	}
 
-	// Verify temp file was written
-	if _, ok := mock.WrittenFiles["/tmp/.nftban-emergency-ssh.nft"]; !ok {
-		t.Error("expected emergency SSH rules temp file to be written")
+	// v1.241 (D21): the rules reach nft on stdin; no file is written.
+	if len(mock.WrittenFiles) != 0 {
+		t.Errorf("expected no file writes, got %d", len(mock.WrittenFiles))
+	}
+	if len(mock.NftLoaded) != 1 || !strings.Contains(mock.NftLoaded[0], "tcp dport 22 accept") {
+		t.Errorf("expected one NftLoad with the SSH rule, got %q", mock.NftLoaded)
 	}
 }
 

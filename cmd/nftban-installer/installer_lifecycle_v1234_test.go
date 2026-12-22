@@ -245,8 +245,9 @@ func newLCHost(t *testing.T, fresh bool) *lcHost {
 
 	gen := 7
 	m.RunHook = func(name string, args []string) (executor.Result, bool) {
-		// Emergency SSH table injection (`nft -f /tmp/.nftban-emergency-ssh.nft`).
-		if name == "nft" && len(args) == 2 && args[0] == "-f" && strings.Contains(args[1], "emergency") {
+		// Emergency SSH table injection (`nft -f -`, the rule on stdin; v1.241 D21).
+		if name == "nft" && len(args) == 2 && args[0] == "-f" && args[1] == "-" &&
+			len(m.NftLoaded) > 0 && strings.Contains(m.NftLoaded[len(m.NftLoaded)-1], "table inet nftban_install_emergency") {
 			m.NftTables[lcEmergencyKey] = true
 			return executor.Result{ExitCode: 0}, true
 		}
