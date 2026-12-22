@@ -582,7 +582,7 @@ while IFS= read -r table_line; do
             log_warn "Table classifier unavailable; preserving: $TABLE_SPEC"
             ;;
     esac
-done <<< "$ALL_TABLES"
+done < <(printf '%s\n' "$ALL_TABLES" 2>/dev/null)
 
 if [[ $GHOST_COUNT -eq 0 && $SAFETY_COUNT -eq 0 ]]; then
     log_info "✅ No ghost tables, no operator-safety tables — schema clean"
