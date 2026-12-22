@@ -533,6 +533,7 @@ nftban_cmd_port() {
                 echo "  nftban port add 10050 tcp in     # Zabbix agent (polled by server)" >&2
                 return 1
             fi
+            _nftban_port_refuse_extra add "'nftban port add' opens the port for every source address. For one address: nftban port allow add ${port} from <ip> [--proto tcp|udp] [--timeout 1h]" "${@:4}" || return 1
 
             # Validate port number
             if ! [[ "$port" =~ ^[0-9]+$ ]] || [[ "$port" -lt 1 ]] || [[ "$port" -gt 65535 ]]; then

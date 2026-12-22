@@ -108,6 +108,7 @@ seed; run flush blacklist manual --yes --quiet; got="$(tr '\n\t' '  ' < "$REC")"
 if [[ $RC -eq 0 && "$got" == "blacklist true false manual "* ]]; then ok "flush blacklist keeps its scope"; else no "flush blacklist manual (rc=$RC, '$got')"; fi
 
 echo "port"
+refused 1 "nftban port allow add 3306 from <ip>" port add 3306 tcp in from 192.0.2.10
 refused 1 "nftban port add 8080 tcp in"     port remove 8080 udp in
 refused 1 "nftban port add 8080 tcp in"     port block 8080 tcp
 refused 1 "nftban port add 9090 tcp in"     port unblock 9090 tcp in
