@@ -92,9 +92,9 @@ source "${NFTBAN_LIB_DIR}/lib/nftban_config_kv.sh" || return 1
 # TASK FILES ARE DATA (v1.241 NO_SOURCE_NONROOT_PATH)
 # =============================================================================
 # queue/{pending,work,dlq} and mailspool/ belong to the nftban service account
-# (fhs-spec). Root reads these files too (admin `nftban queue ...`, a processor run
-# by hand), so they were never sourced again: a planted line would have run as root.
-# They are parsed with a closed key list and every value used is validated here.
+# (fhs-spec). Sourcing them ran a planted line in whoever read them; they are parsed
+# with a closed key list and every value used is validated here. Root no longer
+# reads or writes them at all (ROOT NEVER OPERATES ON THE QUEUE, below).
 
 readonly _QUEUE_TASK_KEYS="TASK_ID TASK_TYPE TASK_DESCRIPTION TASK_CREATED_EPOCH TASK_RETRIES TASK_NEXT_ATTEMPT_EPOCH TASK_LAST_ERROR TASK_PAYLOAD_FILE TASK_DLQ_EPOCH TASK_DLQ_REASON"
 
@@ -121,6 +121,11 @@ _queue_task_load() {
         for n in "${keys[@]}"; do printf -v "$n" '%s' ''; done
         return 1
     fi
+    # Free-text fields are printed to an operator terminal and written to logs:
+    # no control bytes (escape sequences, CR) survive the load.
+    for n in TASK_DESCRIPTION TASK_LAST_ERROR TASK_DLQ_REASON; do
+        printf -v "$n" '%s' "${!n//[[:cntrl:]]/?}"
+    done
     return 0
 }
 
@@ -137,11 +142,49 @@ _queue_payload_path_ok() {
 }
 
 # =============================================================================
+# ROOT NEVER OPERATES ON THE QUEUE (v1.241, owner decision D13 option C)
+# =============================================================================
+# queue/, mailspool/, the counters and queue.log belong to the nftban service account, which
+# can replace any entry between a check and a use. The worker already runs as that account
+# (nftban-queue.service User=nftban); every entry point reachable as root (`nftban queue ...`,
+# nftban_queue_add from root callers, the processor run by hand, mail spooling) now switches
+# to it with runuser, the same drop module_authority.sh and cmd_connector.sh use. When the
+# switch is unavailable the operation is refused; it never falls back to root.
+
+_queue_is_root() { [[ "${EUID:-$(id -u)}" -eq 0 ]]; }
+
+# _queue_as_service_account [--cli] <function> [args...]
+# Runs <function> of this library (--cli: of cmd_queue.sh) as nftban, from /, in the
+# errexit context of an `f || ...` caller; stdin, stdout, stderr and the exit status pass
+# through. 125 = the switch is unavailable.
+_queue_as_service_account() {
+    local code='cd / && source "${NFTBAN_LIB_DIR}/helpers/nftban_task_queue.sh" >/dev/null || exit 97; "$@" && exit 0 || exit $?'
+    if [[ "${1:-}" == "--cli" ]]; then
+        code='cd / && source "${NFTBAN_LIB_DIR}/cli/cmd_queue.sh" >/dev/null || exit 97; "$@" && exit 0 || exit $?'
+        shift
+    fi
+    # The switch is probed first, so a refused switch (no account, no runuser, or a confined
+    # unit without the setuid/setgid capability) is reported as such, distinct from the
+    # function's own status.
+    if ! id -u nftban >/dev/null 2>&1 || ! command -v runuser >/dev/null 2>&1 \
+        || ! runuser -u nftban -- true >/dev/null 2>&1; then
+        echo "ERROR: queue operations run only as the nftban account, and switching to it is not possible here; nothing was done" >&2
+        return 125
+    fi
+    runuser -u nftban -- env NFTBAN_LIB_DIR="$NFTBAN_LIB_DIR" bash -c "$code" nftban-queue "$@"
+}
+
+# =============================================================================
 # INITIALIZATION
 # =============================================================================
 
 _queue_init() {
     # Create all queue directories with correct ownership
+    if _queue_is_root; then
+        # Never chown/chmod/create in a directory another account controls (see above).
+        echo "ERROR: refusing to operate on the queue as root" >&2
+        return 1
+    fi
     local dir
     for dir in "$QUEUE_PENDING_DIR" "$QUEUE_WORK_DIR" "$QUEUE_DLQ_DIR" "$QUEUE_COUNTERS_DIR" "$(dirname "$QUEUE_METRICS_FILE")"; do
         mkdir -p "$dir" 2>/dev/null || true
@@ -159,6 +202,7 @@ _queue_init() {
     for counter in processed_total failed_total retries_total dlq_total; do
         [[ ! -f "${QUEUE_COUNTERS_DIR}/${counter}" ]] && echo "0" > "${QUEUE_COUNTERS_DIR}/${counter}"
     done
+    return 0   # the loop's last test is not the function's status (set -e callers)
 }
 
 # =============================================================================
@@ -170,6 +214,9 @@ _queue_log() {
     shift
     local timestamp
     timestamp=$(date '+%Y-%m-%d %H:%M:%S')
+    local msg="$*"
+    msg="${msg//[[:cntrl:]]/?}"   # one record per line, no terminal control bytes
+    set -- "$msg"
     echo "[$timestamp] [$level] $*" >> "$QUEUE_LOG"
 
     # Also log to syslog for ALERT/ERROR levels
@@ -298,10 +345,28 @@ _queue_generate_task_id() {
 }
 
 # =============================================================================
+# TASK FILE WRITE (crash-safe)
+# =============================================================================
+
+# _queue_write_task <dest>: stdin becomes <dest> through a new file in the same directory
+# and one rename, so a reader or a crash sees the old task file or the new one, never a
+# truncated one. The temporary name (.task.XXXXXX) never matches the *.task scans.
+_queue_write_task() {
+    local dest="$1" tmp
+    tmp=$(mktemp "${dest%/*}/.task.XXXXXX") || return 1
+    if cat > "$tmp" && chmod 0640 "$tmp" && mv -f -- "$tmp" "$dest"; then
+        return 0
+    fi
+    rm -f -- "$tmp"
+    return 1
+}
+
+# =============================================================================
 # ADD TASK TO QUEUE
 # =============================================================================
 
 nftban_queue_add() {
+    if _queue_is_root; then _queue_as_service_account nftban_queue_add "$@" && return 0 || return $?; fi
     local task_type="$1"
     local description="${2:-$task_type}"
     local payload_file="${3:-}"
@@ -328,7 +393,7 @@ nftban_queue_add() {
     safe_description="${description//[^a-zA-Z0-9 _.\-:\/]/_}"
     safe_payload="${payload_file//[^a-zA-Z0-9 _.\-:\/]/_}"
 
-    cat > "$task_file" <<EOF
+    _queue_write_task "$task_file" <<EOF || return 1
 TASK_ID="$task_id"
 TASK_TYPE="$task_type"
 TASK_DESCRIPTION="$safe_description"
@@ -339,11 +404,77 @@ TASK_LAST_ERROR=""
 TASK_PAYLOAD_FILE="$safe_payload"
 EOF
 
-    chown nftban:nftban "$task_file" 2>/dev/null || true
-    chmod 640 "$task_file" 2>/dev/null || true
-
     _queue_log "INFO" "Task queued: $task_id ($task_type: $description)"
     echo "$task_id"
+}
+
+# nftban_queue_spool_mail <html|txt> <recipient> <subject>   (body on stdin)
+# Writes one mailspool entry and queues its mail_send task, as the nftban account.
+# The writer of the payload format _queue_payload_path_ok and mail_send read.
+nftban_queue_spool_mail() {
+    if _queue_is_root; then _queue_as_service_account nftban_queue_spool_mail "$@" && return 0 || return $?; fi
+    local kind="${1:-}" recipient="${2:-}" subject="${3:-}"
+    [[ "$kind" == "html" || "$kind" == "txt" ]] || { echo "ERROR: spool kind must be html or txt" >&2; return 2; }
+    local spool="${NFTBAN_MAIL_SPOOL_DIR:-${NFTBAN_DATA_DIR}/mailspool}"
+    local rand mail_dir
+    rand=$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')
+    mail_dir="${spool}/mail-$(date -u +%Y%m%dT%H%M%SZ)-${rand:-$$}"
+    mkdir -p "$spool" || return 1
+    mkdir -m 0750 "$mail_dir" || return 1   # a new entry; never reuse an existing path
+    cat > "${mail_dir}/body.${kind}" || return 1
+    # One KEY="value" per line: a value never carries a quote, backslash or control byte.
+    local _to="${recipient//[[:cntrl:]]/_}" _subject="${subject//[[:cntrl:]]/_}"
+    _to="${_to//[\"\\\\]/_}"; _subject="${_subject//[\"\\\\]/_}"
+    cat > "${mail_dir}/meta.sh" <<EOF || return 1
+MAIL_TO="$_to"
+MAIL_SUBJECT="$_subject"
+MAIL_BODY_FILE="${mail_dir}/body.${kind}"
+MAIL_CREATED_EPOCH="$(date +%s)"
+EOF
+    nftban_queue_add "mail_send" "Spooled mail to ${recipient%%@*}@..." "${mail_dir}/meta.sh"
+}
+
+# Lists the mail spool (entries written by nftban_queue_spool_mail), as the nftban account.
+nftban_queue_spool_status() {
+    if _queue_is_root; then _queue_as_service_account nftban_queue_spool_status && return 0 || return $?; fi
+    local spool_dir="${NFTBAN_MAIL_SPOOL_DIR:-${NFTBAN_DATA_DIR}/mailspool}"
+
+    if [[ ! -d "$spool_dir" ]]; then
+        echo "Mail spool directory not found: $spool_dir"
+        return 0
+    fi
+
+    local count
+    count=$(find "$spool_dir" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)
+
+    echo "Mail Spool Status"
+    echo "================="
+    echo "Directory: $spool_dir"
+    echo "Spooled mails: $count"
+    echo ""
+
+    if [[ $count -gt 0 ]]; then
+        echo "Pending mails:"
+        for mail_dir in "$spool_dir"/mail-*; do
+            [[ ! -d "$mail_dir" ]] && continue
+
+            if [[ -f "${mail_dir}/meta.sh" ]]; then
+                # mailspool/ belongs to the service account: meta.sh is parsed as data,
+                # never sourced (v1.241 NO_SOURCE_NONROOT_PATH; replaces the H10 grep).
+                # shellcheck disable=SC2034  # every key is set by nftban_config_kv_read; not all are used
+                local MAIL_TO MAIL_SUBJECT MAIL_BODY_FILE MAIL_CREATED_EPOCH
+                if ! nftban_config_kv_read "${mail_dir}/meta.sh" MAIL_TO MAIL_SUBJECT MAIL_BODY_FILE MAIL_CREATED_EPOCH 2>/dev/null \
+                    || [[ ! "${MAIL_CREATED_EPOCH:-0}" =~ ^[0-9]{0,12}$ ]]; then
+                    echo "  WARNING: Skipping invalid meta.sh in $(basename "$mail_dir") (not parsed)" >&2
+                    continue
+                fi
+                MAIL_TO="${MAIL_TO//[[:cntrl:]]/?}"
+                local created_date
+                created_date=$(date -d "@${MAIL_CREATED_EPOCH:-0}" '+%Y-%m-%d %H:%M' 2>/dev/null || echo "unknown")
+                printf "  %s | To: %s | Created: %s\n" "$(basename "$mail_dir")" "${MAIL_TO%%@*}@..." "$created_date"
+            fi
+        done
+    fi
 }
 
 # =============================================================================
@@ -553,7 +684,7 @@ _queue_handle_failure() {
         _queue_log "ERROR" "Task $TASK_ID exhausted retries ($retries/$QUEUE_MAX_RETRIES), moving to DLQ"
 
         # Update task with final state
-        cat > "$task_file" <<EOF
+        _queue_write_task "$task_file" <<EOF
 TASK_ID="$TASK_ID"
 TASK_TYPE="$TASK_TYPE"
 TASK_DESCRIPTION="$TASK_DESCRIPTION"
@@ -582,7 +713,7 @@ EOF
         _queue_counter_inc "retries_total"
 
         # Update task with retry info
-        cat > "$task_file" <<EOF
+        _queue_write_task "$task_file" <<EOF
 TASK_ID="$TASK_ID"
 TASK_TYPE="$TASK_TYPE"
 TASK_DESCRIPTION="$TASK_DESCRIPTION"
@@ -606,6 +737,7 @@ EOF
 
 # Returns: 0=task processed, 1=no eligible tasks, 2=lock held, 3=processing error
 nftban_queue_process_next() {
+    if _queue_is_root; then _queue_as_service_account nftban_queue_process_next && return 0 || return $?; fi
     local start_time task_file work_file task_basename
     start_time=$(date +%s)
 
@@ -689,6 +821,7 @@ nftban_queue_process_next() {
 # Process up to N eligible tasks per cycle instead of just one
 # Args: $1 = max tasks to process (default: 10)
 nftban_queue_process_batch() {
+    if _queue_is_root; then _queue_as_service_account nftban_queue_process_batch "$@" && return 0 || return $?; fi
     local max_tasks="${1:-10}"
     local processed=0
     local failed=0
@@ -718,6 +851,7 @@ nftban_queue_process_batch() {
 # =============================================================================
 
 nftban_queue_dlq_list() {
+    if _queue_is_root; then _queue_as_service_account nftban_queue_dlq_list "$@" && return 0 || return $?; fi
     # List all DLQ tasks
     _queue_init
 
@@ -741,6 +875,7 @@ nftban_queue_dlq_list() {
 }
 
 nftban_queue_dlq_retry() {
+    if _queue_is_root; then _queue_as_service_account nftban_queue_dlq_retry "$@" && return 0 || return $?; fi
     # Retry a specific DLQ task
     local task_id="$1"
 
@@ -762,7 +897,7 @@ nftban_queue_dlq_retry() {
         return 1
     fi
 
-    cat > "$dlq_file" <<EOF
+    _queue_write_task "$dlq_file" <<EOF
 TASK_ID="$TASK_ID"
 TASK_TYPE="$TASK_TYPE"
 TASK_DESCRIPTION="$TASK_DESCRIPTION"
@@ -779,6 +914,7 @@ EOF
 }
 
 nftban_queue_dlq_purge() {
+    if _queue_is_root; then _queue_as_service_account nftban_queue_dlq_purge "$@" && return 0 || return $?; fi
     # Purge all DLQ tasks older than N days
     local days="${1:-7}"
     local cutoff now count
@@ -855,6 +991,8 @@ _queue_auto_purge_dlq() {
 # =============================================================================
 
 export -f nftban_queue_add
+export -f nftban_queue_spool_mail
+export -f nftban_queue_spool_status
 export -f nftban_queue_has_pending
 export -f nftban_queue_count
 export -f nftban_queue_count_dlq

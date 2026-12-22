@@ -288,7 +288,8 @@ _queue_dlq_show() {
         echo ""
         echo "Payload Contents:"
         echo "-----------------"
-        cat "$TASK_PAYLOAD_FILE"
+        # Printed to a terminal: no control bytes except newline and tab.
+        LC_ALL=C tr -d '\000-\010\013-\037\177' < "$TASK_PAYLOAD_FILE"
     fi
 }
 
@@ -324,6 +325,17 @@ _queue_dlq_retry_all() {
 nftban_cmd_queue() {
     local subcmd="${1:-help}"
     shift || true
+
+    # Queue and spool belong to the nftban account: as root, every subcommand runs as
+    # nftban (helpers/nftban_task_queue.sh, ROOT NEVER OPERATES ON THE QUEUE).
+    case "$subcmd" in
+        help|--help|-h) ;;
+        *)
+            if _queue_is_root; then
+                _queue_as_service_account --cli nftban_cmd_queue "$subcmd" "$@" && return 0 || return $?
+            fi
+            ;;
+    esac
 
     # Check for JSON mode
     local json_mode="false"
