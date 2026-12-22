@@ -111,6 +111,7 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 - EL9 and EL10: a source install, new or over an existing NFTBan, loads the policy module and sets the SELinux labels, so nftband runs in its own domain. It also generates the log-retention policy, as the packages do.
 - `nftban update local` and `nftban update git` run the installer again; both always failed before.
 - `nftban geoban update` downloads the address lists of the active countries, as its help says. Up to v1.240.0 it updated only the GeoIP lookup database. For that database use `nftban geoip update`.
+- The configuration files that a source install writes in `/etc/nftban` belong to `root:nftban`, as in the packages, so operators in the `nftban` group and the units of the `nftban` account can read them. A file that already exists is not changed.
 
 ### Added
 
@@ -128,6 +129,7 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 - EL10: units run the `nftban` command without the NFTBan SELinux domain. nftband itself is confined.
 - A rebuild can print a failure for very large feeds although the feeds are loaded.
 - The maintenance pass (every 15 minutes) takes longer than in v1.240.0, because each directory path is checked step by step. Measured on one Debian 13 VM with 4 vCPU: about 44 s instead of 26 s. nftband and enforcement do not wait for it.
+- `nftban update local` and `nftban update git` on a host that was installed from the RPM or DEB show the version in the package database, for example `v1.240.0 → v1.240.0`, although the files of the new version are installed.
 - `nftban update git` does not build. A git clone has no binaries, so a new version is refused until you run `./build.sh` in the clone and repeat the command. A build of the same version from an older commit is not detected.
 
 ---
