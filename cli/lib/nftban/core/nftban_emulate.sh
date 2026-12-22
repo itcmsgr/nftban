@@ -17,6 +17,10 @@
 # meta:inventory.network=""
 # meta:inventory.privileges="root"
 # =============================================================================
+# v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
+# lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 
 set -Eeuo pipefail
 
@@ -458,7 +462,7 @@ nftban_emulate_packet() {
             "engine unavailable: nftban-core not found at $_emu_core"
         return 0
     fi
-    _emu_err="$(mktemp)" || _emu_err=/dev/null
+    _emu_err="$(nftban_mktemp)" || _emu_err=/dev/null
     _emu_out="$("$_emu_core" emulate "$ip" "$proto" "$port" "$direction" 2>"$_emu_err")" || _emu_rc=$?
     if [[ $_emu_rc -eq 0 ]]; then
         [[ "$_emu_err" != /dev/null ]] && rm -f -- "$_emu_err"

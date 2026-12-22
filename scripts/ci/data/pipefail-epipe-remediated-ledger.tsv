@@ -107,6 +107,8 @@ product	cli/lib/nftban/exporters/nftban_unified_exporter_export.sh	380ff8e74e2e0
 product	cli/lib/nftban/exporters/nftban_unified_exporter_export.sh	6e150cba461b4f66	1	awk-exit	UNCLASSIFIED	n/a	UNVERIFIED	-
 product	cli/lib/nftban/exporters/nftban_unified_exporter_export.sh	d93d8dd3d15e52f3	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
 product	cli/lib/nftban/helpers/autoheal.sh	d16ef8a23d9b13a7	1	grep-q	E	n/a	UNVERIFIED	fn=(file scope); needs a producer-size probe on a representative host
+product	cli/lib/nftban/lib/nft_fragment.sh	8e25b117dca0215c	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
+product	cli/lib/nftban/lib/nft_fragment.sh	a6e612d0f49b62df	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
 product	cli/lib/nftban/lib/nft_probe.sh	323ad0874e5c301a	1	grep-q	E	n/a	UNVERIFIED	fn=nftban_nft_probe_redact; needs a producer-size probe on a representative host; REMEDIATED v1.233.1 (in-shell [[ =~ ]], no pipe); MEASURED ~200 KiB listing: pre-fix 18/18 wrong verdicts (MALFORMED_OUTPUT / ABSENT), post-fix 45/0 x3 (typed_nft_probe arm P)
 product	cli/lib/nftban/lib/nft_probe.sh	88294984ad502035	1	grep-q	E	n/a	UNVERIFIED	fn=nftban_nft_probe_redact; needs a producer-size probe on a representative host; REMEDIATED v1.233.1 (in-shell [[ =~ ]], no pipe); MEASURED ~200 KiB listing: pre-fix 18/18 wrong verdicts (MALFORMED_OUTPUT / ABSENT), post-fix 45/0 x3 (typed_nft_probe arm P)
 product	cli/lib/nftban/lib/nft_probe.sh	a3a9c5b0b5bec270	1	grep-q	E	n/a	UNVERIFIED	fn=nftban_nft_probe_redact; needs a producer-size probe on a representative host; REMEDIATED v1.233.1 (in-shell [[ =~ ]], no pipe); MEASURED ~200 KiB listing: pre-fix 18/18 wrong verdicts (MALFORMED_OUTPUT / ABSENT), post-fix 45/0 x3 (typed_nft_probe arm P)

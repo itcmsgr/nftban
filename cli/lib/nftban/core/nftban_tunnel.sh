@@ -25,6 +25,10 @@
 #
 # meta:created_date="2026-03-21"
 # =============================================================================
+# v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
+# lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 
 set -Eeuo pipefail
 
@@ -576,7 +580,7 @@ nftban_tunnel_scan() {
 
     # Parse DNS logs into temp file
     local tmp_dir
-    tmp_dir=$(mktemp -d /tmp/nftban-tunnel.XXXXXX)
+    tmp_dir=$(nftban_mktemp_dir nftban-tunnel)
     # Clean up temp dir on exit — use RETURN trap to avoid clobbering caller's EXIT trap.
     # v1.240: the trap clears itself. A RETURN trap set here stays set after this function
     # and fired again at the caller's return, where tmp_dir is unbound (set -u -> rc 1).

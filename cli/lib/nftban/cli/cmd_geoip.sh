@@ -657,8 +657,8 @@ nftban_geoip_cmd_config() {
 
             local _curl_cfg=""
             if [[ "$test_url" == *"license_key="* ]]; then
-                _curl_cfg=$(mktemp "${NFTBAN_RUN_DIR:-/run/nftban}/nftban-geoip-test.XXXXXX")
-                chmod 600 "$_curl_cfg"
+                # 0600 from mktemp; no chmod afterwards (fsetid in the setgid boundary dir).
+                _curl_cfg=$(nftban_mktemp nftban-geoip-test)
                 echo "url = \"${test_url}\"" > "$_curl_cfg"
             fi
 

@@ -1602,7 +1602,7 @@ nftban_health_check_kernel_parity() {
             if _chain_out="$(nft list chain ip nftban "${chain_name}" 2>/dev/null)"; then
                 # grep -c PRINTS a count and EXITS 1 when that count is zero, so its
                 # exit status must be ignored while its stdout is kept.
-                rule_count="$(grep -cE '^[[:space:]]+(meta|ip|tcp|udp|ct |counter|drop|accept|jump|reject|log|return|limit|meter)' <<<"$_chain_out" || true)"
+                rule_count="$(grep -cE '^[[:space:]]+(meta|ip|tcp|udp|ct |counter|drop|accept|jump|reject|log|return|limit|meter)' < <(printf '%s\n' "$_chain_out" 2>/dev/null) || true)"
                 rule_count="${rule_count//[^0-9]/}"; rule_count="${rule_count:-0}"
                 rule_count_known=true
             fi

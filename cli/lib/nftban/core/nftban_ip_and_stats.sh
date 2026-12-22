@@ -22,6 +22,10 @@
 # they are query/reporting functions. Extracted as part of v1.82 structural
 # cleanup to enable full deletion of nftban_validator.sh.
 # =============================================================================
+# v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
+# lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 
 set -Eeuo pipefail
 
@@ -400,7 +404,7 @@ check_ip_or_port() {
             return 2
         }
         local _ck_tmp
-        _ck_tmp=$(mktemp) || { echo "ERROR: cannot create a temp file" >&2; return 1; }
+        _ck_tmp=$(nftban_mktemp) || { echo "ERROR: cannot create a temp file" >&2; return 1; }
         _ck_rc=0; _ck_member "whitelist_${set_suffix}" || _ck_rc=$?
         if (( _ck_rc == 0 )); then
             status="allowed"
@@ -419,7 +423,7 @@ check_ip_or_port() {
                     _ck_hits+=("$_ck_set")
                     if [[ -z "$_ck_detail" ]]; then
                         if [[ "$_ck_out" == *" expires "* ]]; then
-                            _ck_detail="timed, expires in $(sed -n 's/.* expires \([0-9a-z]*\).*/\1/p' <<< "$_ck_out" | sed -n '1p')"
+                            _ck_detail="timed, expires in $(sed -n 's/.* expires \([0-9a-z]*\).*/\1/p' < <(printf '%s\n' "$_ck_out" 2>/dev/null) | sed -n '1p')"
                         else
                             _ck_detail="permanent"
                         fi

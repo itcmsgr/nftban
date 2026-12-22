@@ -117,6 +117,9 @@ perms_run() {
         "$@" || {
             perms_err "Command failed: $*"
             perms_log_audit "FAILED: $*"
+            # v1.241 (BUG-PERMS-ENFORCE-SWALLOWS-MIDSTEP-FAILURES): counted here, because the legacy
+            # sweeps call perms_run as plain statements and only their last status reached the caller.
+            _PERMS_RUN_FAILS=$(( ${_PERMS_RUN_FAILS:-0} + 1 ))
             return 1
         }
 
@@ -621,14 +624,25 @@ nftban_permissions_enforce_all() {
     else
         # Fallback to legacy functions if FHS file rules not available
         perms_say "  Using legacy file permission functions"
-        perms_enforce_etc_files || errors=$((errors + 1))
-        if [[ -z "$no_usr" ]]; then
-            perms_enforce_lib_files || errors=$((errors + 1))
-            perms_enforce_sbin || errors=$((errors + 1))
-        fi
-        perms_enforce_var_files || errors=$((errors + 1))
-        perms_enforce_log_files || errors=$((errors + 1))
-        perms_enforce_cache_files || errors=$((errors + 1))
+        # v1.241 (BUG-PERMS-ENFORCE-SWALLOWS-MIDSTEP-FAILURES): every failed perms_run in a sweep
+        # counts, not only the sweep's last statement (EL9, measured: conf.d/banner.conf 0666+i ->
+        # "Command failed: find", mode kept, enforce exit 0). What the sweeps repair is unchanged.
+        local _sweep _f0 _rc _n
+        for _sweep in perms_enforce_etc_files perms_enforce_lib_files perms_enforce_sbin \
+            perms_enforce_var_files perms_enforce_log_files perms_enforce_cache_files; do
+            # --no-usr (D24, health fix): leave the package files under /usr alone.
+            if [[ -n "$no_usr" && ( "$_sweep" == perms_enforce_lib_files || "$_sweep" == perms_enforce_sbin ) ]]; then
+                continue
+            fi
+            _f0=${_PERMS_RUN_FAILS:-0} _rc=0
+            "$_sweep" || _rc=$?
+            _n=$(( ${_PERMS_RUN_FAILS:-0} - _f0 ))
+            if [[ $_n -eq 0 && $_rc -ne 0 ]]; then _n=1; fi
+            if [[ $_n -gt 0 ]]; then
+                perms_err "$_sweep: $_n command(s) failed"
+                errors=$((errors + _n))
+            fi
+        done
     fi
 
     # Step 3: suricata identity (both branches above; v1.241)
