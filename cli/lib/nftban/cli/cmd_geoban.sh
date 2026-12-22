@@ -88,6 +88,31 @@ readonly NFTBAN_CLI_GEOBAN_LOADED=1
 # =============================================================================
 
 
+# enable/disable take no argument. Only the output flags the router leaves in argv are accepted.
+# Args: enable|disable [args...]. Returns 1, with the reason on stderr, for anything else.
+_nftban_geoban_module_args_ok() {
+    local action="$1" arg cc="<CC>"
+    shift
+    for arg in "$@"; do
+        case "$arg" in
+            --json|--plain|--quiet) continue ;;
+        esac
+        [[ "$arg" =~ ^[A-Za-z]{2}$ ]] && cc="${arg^^}"
+        {
+            echo "ERROR: Unexpected argument '${arg//[^[:print:]]/?}'."
+            echo ""
+            echo "'${action}' applies to the entire GeoBan module. It does not accept country codes."
+            echo "No changes were made."
+            echo ""
+            echo "To block a country:                 nftban geoban ban ${cc}"
+            echo "To remove a country block:          nftban geoban unban ${cc}"
+            echo "To ${action} the entire GeoBan module: nftban geoban ${action}"
+        } >&2
+        return 1
+    done
+    return 0
+}
+
 nftban_cmd_geoban() {
     # Main GeoBan command handler - wraps geoip commands
     # Args: subcommand [options]
@@ -97,6 +122,12 @@ nftban_cmd_geoban() {
     #   nftban geoban whitelist US  ->  nftban geoban whitelist US
 
     local subcommand="${1:-help}"
+
+    # v1.241: enable/disable act on the whole module. Checked before anything is loaded or
+    # written: 'country disable RU' used to drop the argument and switch GeoBan off.
+    case "$subcommand" in
+        enable|disable) _nftban_geoban_module_args_ok "$@" || return 1 ;;
+    esac
 
     # Check if --json flag is present - skip banner for JSON output
     local json_mode="false"
@@ -588,8 +619,8 @@ nftban_geoban_help() {
 GeoBan Country Blocking
 
 Usage:
-  nftban geoban enable                     # Enable GeoBan module
-  nftban geoban disable                    # Disable GeoBan module
+  nftban geoban enable                     # Enable the entire GeoBan module (no country code)
+  nftban geoban disable                    # Disable the entire GeoBan module (no country code)
   nftban geoban ban <CC> [CC...]           # Ban country traffic
   nftban geoban unban <CC> [CC...]         # Remove country ban
   nftban geoban whitelist <CC> [CC...]     # GeoBan exception: never GeoBan-block this country
@@ -613,6 +644,10 @@ GeoBan health (nftban health / validator, contract M81-3):
   The GeoBan health state currently reflects the GeoIP lookup database
   (dbip-country-lite.mmdb), not the country files GeoBan blocks from. A missing
   country file is not reported there; check it with: nftban geoban list
+
+enable / disable:
+  They act on the entire module. With a country code or any other argument they
+  change nothing and exit 1. For one country use: nftban geoban ban|unban <CC>
 
 Country Codes:
   Use ISO 3166-1 alpha-2 codes (2 letters, uppercase)
@@ -646,6 +681,7 @@ EOF
 command -v nftban_cmd_exit >/dev/null 2>&1 && nftban_cmd_exit "geoban"
 
 export -f nftban_cmd_geoban
+export -f _nftban_geoban_module_args_ok
 export -f nftban_geoban_enable
 export -f nftban_geoban_disable
 export -f nftban_geoban_stats

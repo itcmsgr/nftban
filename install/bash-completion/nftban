@@ -48,7 +48,7 @@ _nftban() {
     local forensic_cmds="status ip --since --until --long-window --json help"
     local blacklist_cmds="add remove list show files count flush --json help"
     local whitelist_cmds="add remove list show --json help"
-    local whitelist_system_cmds="--dry-run --json help"
+    local whitelist_system_cmds="sync show whitelistme help"
     local profile_cmds="list apply help"
     local panel_cmds="directadmin help"
     local permissions_cmds="fix --json help"
@@ -61,9 +61,9 @@ _nftban() {
     local feeds_cmds="select list enable disable enable-cat update status --json help"
     local trust_cmds="list enable disable update load status --json help"
     local trust_providers="CLOUDFLARE QUICCLOUD AWS GOOGLE AZURE FASTLY DIGITALOCEAN LINODE VULTR OVH HETZNER ALL"
-    local country_cmds="list enable disable mode status apply --json help"
     local country_codes="CN RU KP IR SY BY CU VE MM AF IQ LY SD YE US GB DE FR NL"
-    local geoban_cmds="enable disable ban unban whitelist unwhitelist list status update refresh --json help"
+    # 'country' is an alias of 'geoban': same subcommands.
+    local geoban_cmds="enable disable ban unban whitelist unwhitelist list status update refresh config stats test --json help"
     local geoip_cmds="status update lookup config --json help"
 
     # Monitoring & Reporting
@@ -226,14 +226,11 @@ _nftban() {
                 trust)
                     COMPREPLY=($(compgen -W "${trust_cmds}" -- "${cur}"))
                     ;;
-                country)
-                    COMPREPLY=($(compgen -W "${country_cmds}" -- "${cur}"))
-                    ;;
                 cloudflare)
                     # H28 fix: cloudflare is alias for trust
                     COMPREPLY=($(compgen -W "${trust_cmds}" -- "${cur}"))
                     ;;
-                geoban)
+                geoban|country)
                     COMPREPLY=($(compgen -W "${geoban_cmds}" -- "${cur}"))
                     ;;
                 geoip)
@@ -434,22 +431,16 @@ _nftban() {
                             ;;
                     esac
                     ;;
-                country)
+                whitelist-system)
                     case "${sub_cmd}" in
-                        enable|disable)
-                            # Common country codes
-                            COMPREPLY=($(compgen -W "${country_codes}" -- "${cur}"))
-                            ;;
-                        mode)
-                            COMPREPLY=($(compgen -W "blacklist whitelist" -- "${cur}"))
-                            ;;
+                        sync) COMPREPLY=($(compgen -W "--quick --protect-session" -- "${cur}")) ;;
                     esac
                     ;;
-                geoban)
+                geoban|country)
                     case "${sub_cmd}" in
+                        # enable/disable act on the whole module: no country codes there.
                         ban|unban|whitelist|unwhitelist)
-                            # Common country codes
-                            COMPREPLY=($(compgen -W "RU CN KP IR SY VE BY CU KZ help" -- "${cur}"))
+                            COMPREPLY=($(compgen -W "${country_codes} help" -- "${cur}"))
                             ;;
                     esac
                     ;;
@@ -576,7 +567,7 @@ _nftban() {
                     # After port number, suggest protocols
                     local sub_cmd="${words[2]}"
                     case "${sub_cmd}" in
-                        add|remove|block|unblock)
+                        add)   # remove, block and unblock take only the port
                             COMPREPLY=($(compgen -W "${port_protocols}" -- "${cur}"))
                             ;;
                     esac
@@ -591,7 +582,7 @@ _nftban() {
             case "${main_cmd}" in
                 port)
                     case "${sub_cmd}" in
-                        add|remove|block|unblock)
+                        add)
                             # After protocol, suggest directions
                             COMPREPLY=($(compgen -W "${port_directions}" -- "${cur}"))
                             ;;

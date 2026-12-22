@@ -61,6 +61,8 @@ cmd_country_help() {
     echo "  --json          Output in JSON format (machine-readable)"
     echo ""
     echo "All options passed to geoban subcommand."
+    echo "Block a country: nftban geoban ban <CC>. Remove the block: nftban geoban unban <CC>."
+    echo "'enable' and 'disable' act on the entire GeoBan module and accept no country code."
     echo "Run 'nftban geoban --help' for details."
 }
 

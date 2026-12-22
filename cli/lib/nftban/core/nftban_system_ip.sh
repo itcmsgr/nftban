@@ -362,7 +362,14 @@ nftban_whitelist_system_sync() {
             --quick) quick_mode="true"; shift ;;
             --protect-session) protect_session="true"; shift ;;
             true|false) quick_mode="$1"; shift ;;  # Legacy positional arg
-            *) shift ;;
+            --json|--plain|--quiet) shift ;;   # output flags the router leaves in argv
+            *)
+                # v1.241: '--dry-run' was dropped here and the whitelist was written.
+                echo "ERROR: Unexpected argument '${1//[^[:print:]]/?}' for 'nftban whitelist-system sync'." >&2
+                echo "No changes were made. Supported: --quick, --protect-session. There is no dry run;" >&2
+                echo "'nftban whitelist-system show' prints the current list." >&2
+                return 1
+                ;;
         esac
     done
 

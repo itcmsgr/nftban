@@ -133,6 +133,7 @@ cli_stderr_contract_v141_test	cli/lib/nftban/tests/cli_stderr_contract_v141_test
 cli_sudo_hint_v142_test	cli/lib/nftban/tests/cli_sudo_hint_v142_test.sh	cli	test	sudo-hint	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 cli_surface_parity_dispatcher_v1235_test	cli/lib/nftban/tests/cli_surface_parity_dispatcher_v1235_test.sh	cli	test	cli-semantic-parity	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 cli_trustfeeds_label_truth_v211_1_test	cli/lib/nftban/tests/cli_trustfeeds_label_truth_v211_1_test.sh	trust	test	trust-feeds-status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+cli_unexpected_args_refused_v1241_test	cli/lib/nftban/tests/cli_unexpected_args_refused_v1241_test.sh	cli	test	argument-validation	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 cli_update_dry_run_hint_v167_test	cli/lib/nftban/tests/cli_update_dry_run_hint_v167_test.sh	update	test	update	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 cli_update_latv_unbound_v149_test	cli/lib/nftban/tests/cli_update_latv_unbound_v149_test.sh	update	test	update	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 cmd_blacklist_list_test	cli/lib/nftban/tests/cmd_blacklist_list_test.sh	blacklist	test	blacklist	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
@@ -292,6 +293,7 @@ geoban_derived_state_convergence_v1228_8_test	cli/lib/nftban/tests/geoban_derive
 geoban_migration_v1228_7_test	cli/lib/nftban/tests/geoban_migration_v1228_7_test.sh	firewall	test	geoban-migration	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 geoban_refresh_execcondition_v159_test	cli/lib/nftban/tests/geoban_refresh_execcondition_v159_test.sh	geoban	test	geoban	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 geoban_stats_json_v1240_test	cli/lib/nftban/tests/geoban_stats_json_v1240_test.sh	cli	test	geoban	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+geoban_unexpected_args_v1241_test	cli/lib/nftban/tests/geoban_unexpected_args_v1241_test.sh	cli	test	geoban	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 geoip_dir_root_v1241_test	cli/lib/nftban/tests/geoip_dir_root_v1241_test.sh	packaging	test	install-update-package	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 ghost_table_foreign_preservation_v1228_11_test	cli/lib/nftban/tests/ghost_table_foreign_preservation_v1228_11_test.sh	firewall	test	table-classify	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 govulncheck_native_sarif_v1229_4_test	cli/lib/nftban/tests/govulncheck_native_sarif_v1229_4_test.sh	cross-cutting	test	core	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			

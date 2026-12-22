@@ -35,6 +35,10 @@ import (
 	"github.com/itcmsgr/nftban/pkg/version"
 )
 
+// countryConfigOnlyNote: 'nftban-core country' writes COUNTRY_* configuration that no firewall
+// code applies (see cmdCountryApply). GeoBan ('nftban geoban') is what blocks countries.
+const countryConfigOnlyNote = "This command saves configuration only. It does not block or allow traffic."
+
 // getCountryConfigPath returns the country config path from passed config
 func getCountryConfigPath(cfg *nftbanconf.Config) string {
 	return cfg.ConfigDir + "/conf.d/country.conf"
@@ -208,9 +212,9 @@ func cmdCountryList(configPath string) error {
 	fmt.Printf("Total: %d country codes available\n", len(countryNames))
 	fmt.Println()
 	fmt.Println("Usage:")
-	fmt.Println("  nftban country disable CN RU KP   Block these countries")
-	fmt.Println("  nftban country enable CN          Unblock a country")
-	fmt.Println("  nftban country status             Show current blocked countries")
+	fmt.Println("  nftban geoban ban CN RU KP   Block these countries")
+	fmt.Println("  nftban geoban unban CN       Remove a country block")
+	fmt.Println("  nftban geoban list           Show the blocked countries")
 	fmt.Println()
 
 	return nil
@@ -245,13 +249,14 @@ func cmdCountryStatus(configPath string) error {
 	if !config.Enabled {
 		fmt.Println("Status: DISABLED")
 		fmt.Println()
-		fmt.Println("Country blocking is not enabled.")
-		fmt.Println("Enable with: nftban country disable CN RU  (to block countries)")
+		fmt.Println(countryConfigOnlyNote)
+		fmt.Println("To block countries: nftban geoban ban CN RU")
 		return nil
 	}
 
 	fmt.Printf("Status: ENABLED\n")
 	fmt.Printf("Mode: %s\n", strings.ToUpper(config.Mode))
+	fmt.Println(countryConfigOnlyNote)
 	fmt.Println()
 
 	if config.Mode == "blacklist" {
@@ -269,9 +274,9 @@ func cmdCountryStatus(configPath string) error {
 		}
 	} else {
 		fmt.Printf("Allowed Countries (%d):\n", len(config.Whitelisted))
-		fmt.Println("  (all other countries are BLOCKED)")
+		fmt.Println("  (saved as allow-only; not applied)")
 		if len(config.Whitelisted) == 0 {
-			fmt.Println("  (none - ALL traffic blocked!)")
+			fmt.Println("  (none)")
 		} else {
 			for _, code := range config.Whitelisted {
 				name := countryNames[code]
@@ -285,9 +290,9 @@ func cmdCountryStatus(configPath string) error {
 
 	fmt.Println()
 	fmt.Println("Commands:")
-	fmt.Println("  nftban country disable CN RU   Add countries to block list")
-	fmt.Println("  nftban country enable CN       Remove country from block list")
-	fmt.Println("  nftban country apply           Apply changes to firewall")
+	fmt.Println("  nftban geoban ban CN RU   Block countries")
+	fmt.Println("  nftban geoban unban CN    Remove a country block")
+	fmt.Println("  nftban geoban list        Show the blocked countries")
 	fmt.Println()
 
 	return nil
@@ -327,13 +332,13 @@ func cmdCountrySetStatus(configPath string, codes []string, block bool) error {
 			// Remove from whitelist if present
 			config.Whitelisted = removeString(config.Whitelisted, code)
 		}
-		fmt.Printf("✅ Countries blocked: %s\n", strings.Join(validCodes, ", "))
+		fmt.Printf("Saved as blocked in the configuration: %s\n", strings.Join(validCodes, ", "))
 	} else {
 		// Remove from blocked list
 		for _, code := range validCodes {
 			config.Blocked = removeString(config.Blocked, code)
 		}
-		fmt.Printf("✅ Countries unblocked: %s\n", strings.Join(validCodes, ", "))
+		fmt.Printf("Removed from the configured block list: %s\n", strings.Join(validCodes, ", "))
 	}
 
 	// Write config
@@ -344,7 +349,8 @@ func cmdCountrySetStatus(configPath string, codes []string, block bool) error {
 	fmt.Println()
 	fmt.Printf("Current blocked list: %s\n", strings.Join(config.Blocked, ", "))
 	fmt.Println()
-	fmt.Println("Run 'nftban country apply' to apply changes to firewall")
+	fmt.Println(countryConfigOnlyNote)
+	fmt.Println("To change the firewall: nftban geoban ban <CC> or nftban geoban unban <CC>")
 
 	return nil
 }
@@ -368,17 +374,11 @@ func cmdCountrySetMode(configPath, mode string) error {
 		return fmt.Errorf("failed to save config: %w", err)
 	}
 
-	fmt.Printf("✅ Country blocking mode set to: %s\n", strings.ToUpper(mode))
+	fmt.Printf("Country mode saved in the configuration: %s\n", strings.ToUpper(mode))
 	fmt.Println()
 
-	if mode == "blacklist" {
-		fmt.Println("Blacklist mode: Listed countries will be BLOCKED")
-		fmt.Println("  nftban country disable CN RU   Block China and Russia")
-	} else {
-		fmt.Println("Whitelist mode: ONLY listed countries will be ALLOWED")
-		fmt.Println("  ⚠️  WARNING: This will block ALL traffic except whitelisted countries!")
-		fmt.Println("  nftban country enable US GB DE   Allow only these countries")
-	}
+	fmt.Println(countryConfigOnlyNote)
+	fmt.Println("To block countries: nftban geoban ban CN RU")
 
 	return nil
 }
@@ -397,28 +397,27 @@ func cmdCountryApply(configPath string) error {
 
 	if !config.Enabled {
 		fmt.Println("Country blocking is DISABLED.")
-		fmt.Println("Use 'nftban country disable CN RU' to block countries first.")
+		fmt.Println("To block countries: nftban geoban ban CN RU")
 		return nil
 	}
 
 	if config.Mode == "blacklist" && len(config.Blocked) == 0 {
 		fmt.Println("No countries in block list.")
-		fmt.Println("Use 'nftban country disable CN RU' to add countries to block.")
+		fmt.Println("To block countries: nftban geoban ban CN RU")
 		return nil
 	}
 
 	if config.Mode == "whitelist" && len(config.Whitelisted) == 0 {
 		fmt.Println("⚠️  WARNING: Whitelist mode with no allowed countries!")
-		fmt.Println("This would block ALL traffic. Please add allowed countries first:")
-		fmt.Println("  nftban country enable US GB DE")
+		fmt.Println(countryConfigOnlyNote)
 		return fmt.Errorf("cannot apply empty whitelist")
 	}
 
 	fmt.Printf("Mode: %s\n", strings.ToUpper(config.Mode))
 	if config.Mode == "blacklist" {
-		fmt.Printf("Blocking %d countries: %s\n", len(config.Blocked), strings.Join(config.Blocked, ", "))
+		fmt.Printf("Configured to block %d countries: %s\n", len(config.Blocked), strings.Join(config.Blocked, ", "))
 	} else {
-		fmt.Printf("Allowing ONLY %d countries: %s\n", len(config.Whitelisted), strings.Join(config.Whitelisted, ", "))
+		fmt.Printf("Configured as allow-only, %d countries: %s\n", len(config.Whitelisted), strings.Join(config.Whitelisted, ", "))
 	}
 	fmt.Println()
 

@@ -104,19 +104,19 @@ func usageTrust() {
 func usageCountry() {
 	fmt.Fprintln(os.Stderr, "Usage: nftban-core country <action> [COUNTRY_CODE]")
 	fmt.Fprintln(os.Stderr)
-	fmt.Fprintln(os.Stderr, "Manage country-based blocking (geo-blocking).")
+	fmt.Fprintln(os.Stderr, "Edit the saved country configuration. It does not change the firewall.")
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Actions:")
 	fmt.Fprintln(os.Stderr, "  list     List all countries with status")
-	fmt.Fprintln(os.Stderr, "  status   Show geo-blocking status")
-	fmt.Fprintln(os.Stderr, "  enable   Enable blocking for a country (e.g., CN, RU)")
-	fmt.Fprintln(os.Stderr, "  disable  Disable blocking for a country")
-	fmt.Fprintln(os.Stderr, "  mode     Set mode (whitelist or blacklist)")
-	fmt.Fprintln(os.Stderr, "  apply    Apply country rules to nftables")
+	fmt.Fprintln(os.Stderr, "  status   Show the saved configuration")
+	fmt.Fprintln(os.Stderr, "  enable   Remove a country from the saved block list")
+	fmt.Fprintln(os.Stderr, "  disable  Add a country to the saved block list")
+	fmt.Fprintln(os.Stderr, "  mode     Save the mode (whitelist or blacklist)")
+	fmt.Fprintln(os.Stderr, "  apply    Show the saved configuration; the firewall is not changed")
 	fmt.Fprintln(os.Stderr)
-	fmt.Fprintln(os.Stderr, "Examples:")
-	fmt.Fprintln(os.Stderr, "  nftban-core country enable CN")
-	fmt.Fprintln(os.Stderr, "  nftban-core country mode blacklist")
+	fmt.Fprintln(os.Stderr, "To block a country in the firewall:")
+	fmt.Fprintln(os.Stderr, "  nftban geoban ban CN")
+	fmt.Fprintln(os.Stderr, "  nftban geoban unban CN")
 }
 
 // usagePorts prints usage for the ports command

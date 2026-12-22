@@ -61,6 +61,14 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 ### Behaviour changes operators must know
 
 - **`LOGIN_ACTION_MODE` is applied** (#1740). `alert` reports login failures and bans nothing; `ban` and `both` ban. An invalid value means alert only. `LOGIN_MODE` is deprecated; its old values still load.
+- **`nftban geoban enable` and `disable` refuse any argument.** They act on the entire GeoBan module. Up to v1.240, `nftban country disable RU` and `nftban geoban disable RU` ignored the country and switched the whole module off; `enable CN` switched it on without blocking the country. As of v1.241 an unexpected argument exits 1 and changes nothing. A script that passes a country there now gets an error: use `nftban geoban ban <CC>` or `nftban geoban unban <CC>`. Tab completion, the command registry and the `nftban-core country` messages no longer suggest the old form, and `nftban-core country` says that it saves configuration only.
+- **`flush`, `port` and `whitelist-system sync` refuse arguments they do not support.** Up to v1.240 these were ignored and the command did more than was asked. As of v1.241 the commands below exit non-zero and change nothing; a script that uses such a form now gets an error.
+  - `nftban flush geoban RU` flushed every country. `flush feeds`, `geoban`, `whitelist`, `ddos` and `all` take no scope and no `--json`.
+  - `nftban port add 3306 tcp in from <ip>` opened the port to every source. For one address use `nftban port allow add 3306 from <ip>`.
+  - `nftban port remove`, `block` and `unblock` take only the port. A protocol or direction was ignored and TCP and UDP changed in both directions.
+  - `nftban port allow add` with an unknown option such as `--ttl 1h`, or with `--timeout` without a value, gave access with no expiry.
+  - `nftban port allow flush <port>` removed the per-address rules of every port.
+  - `nftban whitelist-system sync --dry-run` wrote the whitelist. There is no dry run.
 - **`nftban health fix` never writes under `/usr`** (#1769). When a packaged file differs, it prints the reinstall command.
 - **`nftban update --force` on the installed version reinstalls the package** (#1752). It reports success only when files were replaced.
 - **`nftban timers enable` and `disable` without a timer name change nothing** (#1752). They list the timers and exit 1.

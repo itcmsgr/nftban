@@ -342,7 +342,9 @@ nftban_complete() {
                 echo "config"
                 echo "help"
                 ;;
-            geoban)
+            geoban|country)
+                echo "enable"
+                echo "disable"
                 echo "ban"
                 echo "unban"
                 echo "whitelist"
@@ -623,15 +625,6 @@ nftban_complete() {
                 echo "update"
                 echo "load"
                 echo "status"
-                echo "help"
-                ;;
-            country)
-                echo "list"
-                echo "enable"
-                echo "disable"
-                echo "mode"
-                echo "status"
-                echo "apply"
                 echo "help"
                 ;;
             firewall)

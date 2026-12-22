@@ -940,6 +940,7 @@ nftban_cmd_flush() {
                 _nftban_flush_help
                 return 0
                 ;;
+            --plain|--quiet) ;;   # output flags the router leaves in argv
             *)
                 # First bare positional = subtarget (e.g. `flush blacklist manual`).
                 if [[ -z "$subtarget" ]]; then
@@ -953,6 +954,27 @@ nftban_cmd_flush() {
         esac
         shift
     done
+
+    # v1.241: only 'blacklist' has a scope. For the other targets the extra word was dropped and
+    # everything was flushed: 'flush geoban RU --yes' removed every country.
+    if [[ -n "$subtarget" ]]; then
+        local one=""
+        case "$target" in
+            geoban)    one="For one country: nftban geoban unban <CC>" ;;
+            feeds)     one="For one feed: nftban feeds disable <feed>" ;;
+            whitelist) one="For one address: nftban whitelist remove <IP>" ;;
+            ddos|all)  one="Usage: nftban flush ${target} [--dry-run] [--yes]" ;;
+        esac
+        if [[ -n "$one" ]]; then
+            {
+                echo "ERROR: Unexpected argument '${subtarget//[^[:print:]]/?}' for 'nftban flush ${target}'."
+                echo "No changes were made. 'flush ${target}' always flushes the whole target."
+                echo ""
+                echo "$one"
+            } >&2
+            return 2
+        fi
+    fi
 
     case "$target" in
         blacklist)
