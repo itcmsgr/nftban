@@ -906,7 +906,15 @@ nftban_queue_dlq_retry() {
         return 1
     fi
 
-    local dlq_file="${QUEUE_DLQ_DIR}/${task_id}.task"
+    # v1.241 FS-NOFOLLOW-001: a task id is <date>-<type>-<hex> ([A-Za-z0-9_-]). Anything
+    # else is refused: the id names a file that is sourced and then rewritten, so "/" or
+    # ".." would have sourced and overwritten a file outside the DLQ. The substitution in
+    # the path is the identity after this check; it lets the gate prove the directory.
+    if [[ "$task_id" != "${task_id//[^A-Za-z0-9_-]/}" ]]; then
+        echo "Invalid task id (allowed: letters, digits, '_' and '-'): $task_id" >&2
+        return 1
+    fi
+    local dlq_file="${QUEUE_DLQ_DIR}/${task_id//[^A-Za-z0-9_-]/_}.task"
 
     if [[ ! -f "$dlq_file" ]]; then
         echo "Task not found in DLQ: $task_id" >&2

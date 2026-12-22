@@ -4,7 +4,7 @@
 // meta:name="nftband_apply_ruleset_owner_test"
 // meta:type="test"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
-// meta:description="v1.239 apply_ruleset input check: a root-owned (test: owner uid injected) 0644 file passes; a group-writable file, a symlink, a group-writable parent directory and a file of another owner are refused. Temp files only; no nft, no firewall change."
+// meta:description="v1.239 apply_ruleset input check: a root-owned (test: owner uid injected) 0644 file passes; a group-writable file, a symlink, a group-writable parent directory and a file of another owner are refused; v1.241: the accepted file's content is returned from the verified descriptor. Temp files only; no nft, no firewall change."
 // meta:inventory.files=""
 // meta:inventory.binaries=""
 // meta:inventory.env_vars=""
@@ -48,13 +48,17 @@ func TestVerifyApplyRulesetFile_OwnerModeSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := verifyApplyRulesetFile(ok, root, false); err != nil {
+	content, err := verifyApplyRulesetFile(ok, root)
+	if err != nil {
 		t.Fatalf("owner-controlled 0644 file refused: %v", err)
 	}
-	if err := verifyApplyRulesetFile(groupWritable, root, false); err == nil {
+	if string(content) != "flush chain ip nftban input\n" {
+		t.Errorf("v1.241: content read from the verified descriptor = %q", content)
+	}
+	if _, err := verifyApplyRulesetFile(groupWritable, root); err == nil {
 		t.Error("group-writable file accepted")
 	}
-	if err := verifyApplyRulesetFile(link, root, false); err == nil {
+	if _, err := verifyApplyRulesetFile(link, root); err == nil {
 		t.Error("symbolic link accepted")
 	}
 
@@ -62,7 +66,7 @@ func TestVerifyApplyRulesetFile_OwnerModeSymlink(t *testing.T) {
 	if err := os.Chmod(rules, 0o770); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyApplyRulesetFile(ok, root, false); err == nil {
+	if _, err := verifyApplyRulesetFile(ok, root); err == nil {
 		t.Error("file in a group-writable directory accepted")
 	}
 	if err := os.Chmod(rules, 0o750); err != nil {
@@ -71,7 +75,7 @@ func TestVerifyApplyRulesetFile_OwnerModeSymlink(t *testing.T) {
 
 	// Owned by someone other than the required owner: refused.
 	applyRulesetOwnerUID = os.Getuid() + 1
-	if err := verifyApplyRulesetFile(ok, root, false); err == nil {
+	if _, err := verifyApplyRulesetFile(ok, root); err == nil {
 		t.Error("file of another owner accepted")
 	}
 }

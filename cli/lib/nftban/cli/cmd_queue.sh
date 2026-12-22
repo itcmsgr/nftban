@@ -249,12 +249,20 @@ _queue_dlq_show() {
         return 1
     fi
 
-    # Find task file (may include .task extension or not)
+    # The operator may give the id with or without the .task extension.
+    task_id="${task_id%.task}"
+    # v1.241: a task id is <date>-<type>-<hex> ([A-Za-z0-9_-]), the same check as
+    # nftban_queue_dlq_retry. The id names a file that is sourced below, so "/" or ".."
+    # would have sourced a file outside the DLQ. The substitution in the path is the
+    # identity after this check.
+    if [[ "$task_id" != "${task_id//[^A-Za-z0-9_-]/}" ]]; then
+        echo "Invalid task id (allowed: letters, digits, '_' and '-'): $1" >&2
+        return 1
+    fi
+
     local task_file=""
-    if [[ -f "${QUEUE_DLQ_DIR}/${task_id}.task" ]]; then
-        task_file="${QUEUE_DLQ_DIR}/${task_id}.task"
-    elif [[ -f "${QUEUE_DLQ_DIR}/${task_id}" ]]; then
-        task_file="${QUEUE_DLQ_DIR}/${task_id}"
+    if [[ -f "${QUEUE_DLQ_DIR}/${task_id//[^A-Za-z0-9_-]/_}.task" ]]; then
+        task_file="${QUEUE_DLQ_DIR}/${task_id//[^A-Za-z0-9_-]/_}.task"
     else
         echo "Task not found in DLQ: $task_id" >&2
         return 1

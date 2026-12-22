@@ -546,19 +546,20 @@ nftban_stats_top_ips() {
         return 0
     fi
 
-    # Get top IPs into temp file to avoid subshell variable issues
-    local temp_file
-    temp_file=$(mktemp)
-    trap 'rm -f "$temp_file"' RETURN
-
-    awk -F'|' -v since="$since" -v until="$until" \
+    # Top IPs into a variable, read back through a pipe (the loop below stays in this shell).
+    # v1.241 (BUG-EL9-REPORT-DAILY-STATS-EXPORT-NOT-VALID-JSON): no temporary file. From a unit
+    # the CLI runs in nftband_t, which may not create files in /tmp: `mktemp` failed
+    # (EL9: `denied { create } comm="mktemp" tcontext=tmp_t`), this function printed nothing and
+    # the daily report's JSON export was invalid ("top_ips": ,).
+    local _rows
+    _rows=$(awk -F'|' -v since="$since" -v until="$until" \
         '$1 >= since && $1 <= until && $6 == "BANNED" {ips[$4]++}
          END {for (ip in ips) print ips[ip], ip}' \
         "$NFTBAN_BAN_LOG" 2>/dev/null | \
-    sort -rn | head -n "$limit" > "$temp_file" || true
+    sort -rn | head -n "$limit") || true
 
     # Check if we have any results
-    if [[ ! -s "$temp_file" ]]; then
+    if [[ -z "$_rows" ]]; then
         echo "[]"
         return 0
     fi
@@ -566,7 +567,9 @@ nftban_stats_top_ips() {
     local result="["
     local first=true
 
-    while read -r count ip; do
+    # v1.241 IFS sweep: awk prints "<count> <ip>"; this file sets IFS=$'\n\t' (no space), so the
+    # split is pinned to this read.
+    while IFS=$' \t\n' read -r count ip; do
         [[ -z "$ip" ]] && continue
 
         local country="--"
@@ -593,7 +596,7 @@ nftban_stats_top_ips() {
         fi
         result+="{\"ip\":\"${ip}\",\"count\":${count},\"country\":\"${country}\",\"first_seen\":\"${first_seen}\",\"last_seen\":\"${last_seen}\"}"
         first=false
-    done < "$temp_file"
+    done < <(printf '%s\n' "$_rows")
 
     result+="]"
     echo "$result"
@@ -686,38 +689,35 @@ nftban_stats_top_countries() {
         return 0
     fi
 
-    local temp_ips temp_countries
-    temp_ips=$(mktemp)
-    temp_countries=$(mktemp)
+    # v1.241 (same class as nftban_stats_top_ips): no temporary files; nftband_t may not create
+    # files in /tmp, so `mktemp` failed and every count read back as nothing.
+    local _ips
 
     # Step 1: Extract and count unique IPs (O(n) in awk, very fast)
-    awk -F'|' -v since="$since" -v until="$until" \
+    _ips=$(awk -F'|' -v since="$since" -v until="$until" \
         '$1 >= since && $1 <= until && $6 == "BANNED" {ips[$4]++}
          END {for (ip in ips) print ip, ips[ip]}' \
-        "$NFTBAN_BAN_LOG" > "$temp_ips"
+        "$NFTBAN_BAN_LOG")
 
     # Step 2: Lookup country for each unique IP (O(unique_ips) lookups)
     # This is much faster than looking up every ban event
     declare -A country_counts
-    while read -r ip count; do
+    # v1.241 IFS sweep: awk prints "<ip> <count>"; split pinned to this read (file IFS has no space).
+    while IFS=$' \t\n' read -r ip count; do
         local country
         country=$(nftban-core geoip lookup "$ip" 2>/dev/null | cut -d'/' -f1) || country="Unknown"
         [[ -z "$country" ]] && country="Unknown"
         country_counts["$country"]=$(( ${country_counts["$country"]:-0} + count ))
-    done < "$temp_ips"
+    done < <([[ -z "$_ips" ]] || printf '%s\n' "$_ips")
 
-    # Step 3: Sort by count and limit
+    # Step 3: Sort by count and limit; Step 4: convert to JSON
     for country in "${!country_counts[@]}"; do
         echo "${country_counts[$country]} $country"
-    done | sort -rn | head -n "$limit" > "$temp_countries"
-
-    # Step 4: Convert to JSON
+    done | sort -rn | head -n "$limit" | \
     awk 'BEGIN{printf "["}
          NR>1{printf ","}
          {printf "{\"country\":\"%s\",\"count\":%d}", $2, $1}
-         END{printf "]"}' "$temp_countries"
-
-    rm -f "$temp_ips" "$temp_countries"
+         END{printf "]"}'
 }
 
 # =============================================================================
@@ -739,37 +739,38 @@ nftban_stats_timeline() {
         return 0
     fi
 
-    local temp_file
-    temp_file=$(mktemp)
+    # v1.241 (BUG-EL9-REPORT-DAILY-STATS-EXPORT-NOT-VALID-JSON): no temporary file; nftband_t may
+    # not create files in /tmp, so `mktemp` failed and this function printed nothing
+    # ("timeline": ) in the daily report's JSON export.
+    local _rows=""
 
     case "$interval" in
         hour)
-            awk -F'|' -v since="$since" -v until="$until" '
+            _rows=$(awk -F'|' -v since="$since" -v until="$until" '
             $1 >= since && $1 <= until && $6 == "BANNED" {
                 hour=substr($1,1,13)":00:00"
                 hours[hour]++
             }
             END {
                 for (h in hours) printf "%s|%d\n", h, hours[h]
-            }' "$NFTBAN_BAN_LOG" | sort > "$temp_file"
+            }' "$NFTBAN_BAN_LOG" | sort)
             ;;
         day)
-            awk -F'|' -v since="$since" -v until="$until" '
+            _rows=$(awk -F'|' -v since="$since" -v until="$until" '
             $1 >= since && $1 <= until && $6 == "BANNED" {
                 day=substr($1,1,10)
                 days[day]++
             }
             END {
                 for (d in days) printf "%s|%d\n", d, days[d]
-            }' "$NFTBAN_BAN_LOG" | sort > "$temp_file"
+            }' "$NFTBAN_BAN_LOG" | sort)
             ;;
     esac
 
-    # Convert to JSON
+    # Convert to JSON (no rows -> "[]")
+    { [[ -z "$_rows" ]] || printf '%s\n' "$_rows"; } | \
     awk -F'|' 'BEGIN{printf "["}
                NR>1{printf ","}
                {printf "{\"timestamp\":\"%s\",\"count\":%d}", $1, $2}
-               END{printf "]"}' "$temp_file"
-
-    rm -f "$temp_file"
+               END{printf "]"}'
 }

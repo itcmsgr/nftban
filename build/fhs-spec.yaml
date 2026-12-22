@@ -1054,6 +1054,31 @@ directories:
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
 
+    # v1.241 D22: the log-retention generator's root-only working tree. nftban-core logretention
+    # generate (root: %post, nftban-maintenance.service User=root) creates both levels 0755
+    # (internal/logretention/generate.go acquireLock/writeStateAtomic, os.MkdirAll)
+    # and writes the state record and the lock there; root reads the record (logretention status /
+    # readiness). Excluded from the recursive /var/lib/nftban nftban:nftban sweep (file_permissions).
+    - path: /var/lib/nftban/generated
+      artifact_class: state
+      retention_mode: unclassified
+      mode: "0755"
+      owner: root
+      group: root
+      description: "Generated-policy working tree (root-written, root-read)"
+      created_by: tmpfiles
+      tmpfiles_reconcile: "z"
+
+    - path: /var/lib/nftban/generated/logrotate
+      artifact_class: state
+      retention_mode: unclassified
+      mode: "0755"
+      owner: root
+      group: root
+      description: "Log-retention generator state record and lock (root-written, root-read)"
+      created_by: tmpfiles
+      tmpfiles_reconcile: "z"
+
     - path: /var/lib/nftban/watchdog
       artifact_class: state
       retention_mode: unclassified
@@ -1326,7 +1351,7 @@ directories:
       mode: "2710"
       owner: root
       group: nftban
-      description: "nft write boundary (v1.236): nft_writers.lock and nft_writers.intent. nftband holds the lock SHARED for each kernel transaction; every other nft writer (root shell paths, the boot helper) holds it EXCLUSIVE. v1.238: also the root locks nft_operations.lock (the OUTER nft lock, taken before nft_writers.lock), session_whitelist.lock and maintenance.lock (moved from /run/nftban). Root writes only. v1.240: setgid, the nftban group has search permission only, to read the plan records by name."
+      description: "nft write boundary (v1.236): nft_writers.lock and nft_writers.intent. nftband holds the lock SHARED for each kernel transaction; every other nft writer (root shell paths, the boot helper) holds it EXCLUSIVE. v1.238: also the root locks nft_operations.lock (the OUTER nft lock, taken before nft_writers.lock), session_whitelist.lock and maintenance.lock (moved from /run/nftban). Root writes only. v1.240: setgid, the nftban group has search permission only, to read the plan records by name. v1.241 (firewall integrity, RC1): also every nft script or fragment root loads, because a name the service account can replace must never reach nft: nftband's set-replace scripts (nftban-setrepl-*/nftban-elemrepl-*.nft), the CLI's apply_ruleset fragments (nftban_flush_*, nftban_geoban_*, nftban_trust_frag_*) and the feeds fallback work directory (nftban_feeds.*). Gate: scripts/ci/check-nft-script-root-dir.sh."
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
       note: |
@@ -1678,6 +1703,19 @@ file_permissions:
       # owned by uid nftban. Both are root's (recursive entries below), never swept.
       - "/var/lib/nftban/backup"
       - "/var/lib/nftban/update-backups"
+      # v1.241 D22 (BUG-GENERATED-LOGROTATE-FILES-CHOWNED-NFTBAN-AFTER-UPGRADE-UNKNOWN-WRITER):
+      # generated/ holds the log-retention generator's state record and lock. Root writes and reads
+      # them (nftban-core logretention generate in %post and the root maintenance unit; status reads
+      # the record). Swept to nftban:nftban, the service account owned what root reports from.
+      # Root's (directories + exact entries below), never swept.
+      - "/var/lib/nftban/generated"
+      # v1.241 D22 (class closure, owner GO option b): trust/ and trust/cache/ are root's. Writers are
+      # root only: nftban-core trust update (cmd/nftban-core/cmd_trust.go downloadTrustFeed) and the
+      # root shell trust module (core/nftban_trust.sh, caches set root:nftban 0640 by
+      # _trust_cache_perms). Readers: root (ruleset, firewall) and, by group read, BotScan (nftban)
+      # and the BotGuard shared-edge list. Swept to nftban:nftban, the service account owned the
+      # trusted-provider lists root turns into whitelist state. Glob entries below.
+      - "/var/lib/nftban/trust"
 
   # v1.238 (SEC-FEED-STAGING-SNAPSHOTS-OWNED-BY-NFTBAN-ACCOUNT, owner 2026-11-20): enforced feed
   # snapshots. Root downloads them (nftban-core feeds update) and four root consumers turn them into
@@ -1690,6 +1728,27 @@ file_permissions:
   # only under a root-owned parent closed to group/other writes. Writer: root:nftban 0640 at creation.
   # The directory entry (directories: /var/lib/nftban/feeds) is unchanged.
   - path: /var/lib/nftban/feeds
+    artifact_class: state
+    pattern: "*.txt"
+    mode: "0640"
+    owner: root
+    group: nftban
+    glob: true
+    type: file
+
+  # v1.241 D22: trusted-provider lists (nftban-core trust update; created root:root 0644, an existing
+  # file keeps its owner and mode, so a copy left nftban:nftban by the former sweep is restored here)
+  # and the shell trust module's per-provider caches (root:nftban 0640, group read for BotScan and
+  # BotGuard). Restored in place by the generated policy, same rules as the feeds entry above.
+  - path: /var/lib/nftban/trust
+    artifact_class: state
+    pattern: "*.txt"
+    mode: "0644"
+    owner: root
+    group: root
+    glob: true
+    type: file
+  - path: /var/lib/nftban/trust/cache
     artifact_class: state
     pattern: "*.txt"
     mode: "0640"
@@ -1799,6 +1858,27 @@ file_permissions:
     artifact_class: state
     pattern: "legacy-backup-migration.state"
     mode: "0600"
+    owner: root
+    group: root
+    exact: true
+    type: file
+
+  # v1.241 D22: the log-retention generator's state record (safety.WriteFileDurable 0644,
+  # internal/logretention/generate.go writeStateAtomic) and its flock-only lock (O_RDWR|O_CREATE
+  # 0644, acquireLock). Root writes and reads both. A copy left nftban:nftban 0640 by the former
+  # recursive sweep is restored to root:root in place by the generated exact-entry policy.
+  - path: /var/lib/nftban/generated/logrotate
+    artifact_class: state
+    pattern: "nftban-effective.state.json"
+    mode: "0644"
+    owner: root
+    group: root
+    exact: true
+    type: file
+  - path: /var/lib/nftban/generated/logrotate
+    artifact_class: state
+    pattern: ".nftban-logrotate.gen.lock"
+    mode: "0644"
     owner: root
     group: root
     exact: true

@@ -397,18 +397,8 @@ _firewall_restorecon_nolock() {
     # under the rebuild's nft_operations.lock (fd 8, opened for append) and the plan /
     # commit-confirm locks; restorecon (setfiles_t) inherited them and SELinux logged
     # `denied { append }` on nftban_var_run_t (v1.239.1 RC upgrade). The child gets
-    # stdio only; the locks stay held by this shell. Descriptors are listed before the
-    # loop, so the /proc read itself is not among them.
-    local _fd_path _fd
-    (
-        for _fd_path in /proc/"$BASHPID"/fd/*; do
-            _fd="${_fd_path##*/}"
-            if [[ "$_fd" =~ ^[0-9]+$ ]] && (( _fd > 2 )); then
-                eval "exec ${_fd}>&-" 2>/dev/null || true
-            fi
-        done
-        exec restorecon -- "$1" 2>/dev/null
-    )
+    # stdio only; the locks stay held by this shell (lib/nft_writers.sh, shared since v1.241).
+    nftban_exec_stdio_only restorecon -- "$1" 2>/dev/null
 }
 
 _firewall_publish_conf() {
