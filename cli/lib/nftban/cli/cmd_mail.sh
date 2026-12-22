@@ -364,18 +364,33 @@ NFTBAN_MAIL_ON_LOGIN_ALERT=\"YES\""
             ;;
 
         *)
-            # Default: send email
-            # Args: $subcmd = content (text or file)
-            #       $1 = recipient (optional)
-            local content="$subcmd"
-            local recipient="${1:-}"
+            # Send email: nftban mail {content} {email}
+            # Args: $subcmd = content (text or file), one argument with an @ = recipient.
+            # v1.241: without a recipient this is an unknown subcommand. It used to be sent as text
+            # to the configured recipient ('nftban mail config' mailed the word "config").
+            local content="$subcmd" recipient="" _ma
+            local -a _extra=()
+            for _ma in "$@"; do
+                case "$_ma" in
+                    --json|--plain|--quiet) ;;
+                    -*)  _extra+=("$_ma") ;;
+                    *@*) if [[ -z "$recipient" ]]; then recipient="$_ma"; else _extra+=("$_ma"); fi ;;
+                    *)   _extra+=("$_ma") ;;
+                esac
+            done
 
-            if [[ -z "$content" ]]; then
-                echo "ERROR: No content specified" >&2
-                echo "Usage: nftban mail {content} [recipient]" >&2
-                echo "       nftban mail help" >&2
+            if [[ -z "$content" || "$content" == -* || -z "$recipient" ]]; then
+                {
+                    echo "ERROR: Unknown mail command '${content//[^[:print:]]/?}'."
+                    echo "Nothing was sent. No changes were made."
+                    echo ""
+                    echo "Commands: setup, status, port-status, test, spool, help"
+                    echo "To send a text or a file: nftban mail {content} {email}"
+                } >&2
                 return 1
             fi
+            (( ${#_extra[@]} == 0 )) || nftban_refuse_extra_args "mail" \
+                "To send a text or a file: nftban mail {content} {email}. Put the text in quotes." "${_extra[@]}" || return 1
 
             NFTBAN_MAIL_SUBJECT_OVERRIDE="NFTBan Notification" nftban_mail_send "$content" "$recipient"
             return $?

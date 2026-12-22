@@ -906,6 +906,12 @@ nftban_cmd_botscan() {
     fi
 
     case "$action" in
+        enable|disable)
+            # v1.241: extra words were dropped and the module was switched.
+            (( $# == 0 )) || nftban_refuse_extra_args "botscan ${action}" \
+                "Usage: nftban botscan ${action}. It has no options and no dry run." "$@" || return 1
+            ;;&
+
         enable)
             _nftban_botscan_cmd_enable "$@"
             ;;

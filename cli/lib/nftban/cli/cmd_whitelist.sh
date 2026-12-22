@@ -173,6 +173,12 @@ nftban_cmd_whitelist() {
             # v1.218.10 (WL-MANAGEMENT / Scenario-A): durable, never-expiring,
             # never-pruned lockout-critical operator IPs in 99-management.conf.
             local _mgmt_sub="${1:-help}"; shift 2>/dev/null || true
+            # v1.241: only one address is used; the rest was dropped and the address was changed.
+            case "$_mgmt_sub" in
+                add|remove|rm|del|delete)
+                    (( $# < 2 )) || nftban_refuse_extra_args "whitelist management ${_mgmt_sub}" \
+                        "Usage: nftban whitelist management ${_mgmt_sub} <IP>. One address at a time; there is no dry run." "${@:2}" || return 1 ;;
+            esac
             case "$_mgmt_sub" in
                 add)                  nftban_whitelist_mgmt_add_ip "${1:-}" ;;
                 remove|rm|del|delete) nftban_whitelist_mgmt_remove_ip "${1:-}" || return 1

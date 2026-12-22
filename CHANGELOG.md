@@ -77,6 +77,16 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
   - `nftban port allow add` with an unknown option such as `--ttl 1h`, or with `--timeout` without a value, gave access with no expiry.
   - `nftban port allow flush <port>` removed the per-address rules of every port.
   - `nftban whitelist-system sync --dry-run` wrote the whitelist. There is no dry run.
+- **More commands refuse an argument that they do not use, `--dry-run` included.** Up to v1.240 these commands ignored it and ran: `nftban nftables stop --dry-run` stopped the service. As of v1.241 they name the argument, exit 1 and change nothing. A script that uses such a form now gets an error. None of these commands has a dry run.
+  - `nftban nftables start`, `stop`, `restart`, `reload`, `enable` and `disable`.
+  - `nftban enable`, `disable` and `restart` take one target. Only `nftban disable all` has an option: `--flush-rules`.
+  - `nftban health conflicts --fix` takes only `--yes`. `--fix --dry-run` removed the conflicting firewalls.
+  - `nftban metrics enable` and `disable`. An unknown option, for example `--agent` or `--storage`, installed and started the local Prometheus setup.
+  - `nftban mail` sends only with a content and an email address: `nftban mail {content} {email}`. An unknown word such as `nftban mail config` was sent as a message to the configured recipient. Text without a recipient is now refused too.
+  - `nftban port allow remove`, `nftban trust enable`, `disable` and `update`, `nftban ddos mode set` and `nftban portscan mode set`.
+  - `nftban zabbix setup`, `enable` and `disable`.
+  - `nftban login enable`, `disable` and `restart`; `nftban botscan` and `nftban botguard` `enable` and `disable`; `nftban rbl disable`, `nftban pro disable` and `nftban firewall logs disable`.
+  - `nftban whitelist management add` and `remove` take one address.
 - **`nftban rollback` restores a backup only without an argument.** Up to v1.240 every argument except help and `--dry-run` was ignored: `nftban rollback --list` and `--version <version>` restored the latest backup over the installation. As of v1.241 `list`, `--list` and `status` show the backups, and any other argument exits 1 and changes nothing. The same applies to `nftban update rollback`. To install a published version, use `nftban update github <version>`.
 - **`nftban queue dlq purge` checks the number of days first.** `purge -1` deleted every failed task. As of v1.241 only a whole number is accepted; otherwise nothing is deleted. A negative `NFTBAN_QUEUE_DLQ_AUTO_RETENTION_DAYS` had the same effect; now the automatic purge is skipped and logged.
 - **A refused write is no longer reported as done.** `nftban geoban enable` and `disable`, `nftban whitelist-system sync` and `nftban flush` ended with a success line and exit 0 when the file or the ban set could not be changed, for example for an operator without root. As of v1.241 they name what was not changed and exit 1. `flush feeds` and `flush geoban` are refused as a whole when one entry is no longer in the set; they said that the entries were removed.

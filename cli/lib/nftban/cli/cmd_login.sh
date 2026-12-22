@@ -682,6 +682,11 @@ nftban_login_cmd_enable() {
     nftban_config_split_guard login || return $?
 
     local target="${1:-}"
+
+    # v1.241: words after the target were dropped and the target was switched.
+    (( $# < 2 )) || nftban_refuse_extra_args "login enable ${target}" \
+        "Usage: nftban login enable [ssh|su|sudo|console|service|all]. There is no dry run." "${@:2}" || return 1
+
     local config_local="${NFTBAN_CONFIG_DIR}/conf.d/login_alert.conf.local"
 
     if [[ $EUID -ne 0 ]]; then
@@ -768,6 +773,11 @@ nftban_login_cmd_disable() {
     nftban_config_split_guard login || return $?
 
     local target="${1:-}"
+
+    # v1.241: words after the target were dropped and the target was switched.
+    (( $# < 2 )) || nftban_refuse_extra_args "login disable ${target}" \
+        "Usage: nftban login disable [ssh|su|sudo|console|service|all]. There is no dry run." "${@:2}" || return 1
+
     local config_local="${NFTBAN_CONFIG_DIR}/conf.d/login_alert.conf.local"
 
     if [[ $EUID -ne 0 ]]; then
@@ -1333,6 +1343,10 @@ CONF
 
 nftban_login_cmd_restart() {
     # v1.48.0: Restart nftband daemon (loginmon module), not removed bash service
+
+    # v1.241: extra words were dropped and the daemon was restarted.
+    (( $# == 0 )) || nftban_refuse_extra_args "login restart" \
+        "Usage: nftban login restart. It restarts the nftband daemon; there is no dry run." "$@" || return 1
 
     if [[ $EUID -ne 0 ]]; then
         echo "ERROR: Service management — PolicyKit/polkit authorization failed or insufficient privileges" >&2

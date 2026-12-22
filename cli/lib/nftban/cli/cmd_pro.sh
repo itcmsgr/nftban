@@ -1012,6 +1012,9 @@ nftban_cmd_pro() {
             nftban_pro_cmd_status "$@"
             ;;
         disable)
+            # v1.241: extra words were dropped and the command ran.
+            (( $# == 0 )) || nftban_refuse_extra_args "pro disable" \
+                "Usage: nftban pro disable. It has no options and no dry run." "$@" || return 1
             nftban_pro_cmd_disable "$@"
             ;;
         token)

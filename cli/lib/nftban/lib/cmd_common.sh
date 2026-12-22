@@ -382,6 +382,29 @@ _v144_error_with_hint() {
     return "${_rc}"
 }
 
+# v1.241: a command refuses the arguments its handler does not use, before anything is written,
+# started, stopped or sent. They used to be dropped: 'nftables stop --dry-run' stopped the service.
+# Same wording and output-flag rule as _nftban_port_refuse_extra (cli/cmd_port.sh).
+# Args: command (without 'nftban'), correct form, then only the arguments the handler does not use.
+# Returns 1, with the reason on stderr, for the first one that is not an output or --yes flag.
+nftban_refuse_extra_args() {
+    local what="$1" advice="$2" arg
+    shift 2
+    for arg in "$@"; do
+        case "$arg" in
+            --json|-j|--plain|--quiet|-q|--yes|-y) continue ;;   # the router leaves these in argv
+        esac
+        {
+            echo "ERROR: Unexpected argument '${arg//[^[:print:]]/?}' for 'nftban ${what}'."
+            echo "No changes were made."
+            echo ""
+            echo "$advice"
+        } >&2
+        return 1
+    done
+    return 0
+}
+
 # Check if running as root
 # Usage: cmd_require_root "$json_mode" ["operation description"]
 # Returns: 0 if root, 1 otherwise
@@ -595,6 +618,7 @@ export -f cmd_require_root
 export -f cmd_require_daemon
 export -f _v142_sudo_hint  # v1.142 UX-C6 — inline sudo / root-shell guidance
 export -f _v144_error_with_hint  # v1.144.0 PR-B UX-C2 — three-line ERROR/Hint/Run
+export -f nftban_refuse_extra_args  # v1.241 — an unused argument stops the command
 export -f _require_root_or_sudo_hint  # v1.153 UX-C6 — root guard + inline sudo hint
 export -f cmd_show_banner
 export -f cmd_section
