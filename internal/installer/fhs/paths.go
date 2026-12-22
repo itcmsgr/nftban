@@ -268,8 +268,8 @@ var RequiredDirs = []DirSpec{
 	{DataDir + "/metrics", 0750, "nftban:nftban"},
 	{DataDir + "/snapshots", 0750, "nftban:nftban"},
 	{DataDir + "/exports", 0750, "nftban:nftban"},
-	{DataDir + "/stats", 0750, "nftban:nftban"},
-	{DataDir + "/stats/history", 0750, "nftban:nftban"},
+	{DataDir + "/stats", 02750, "root:nftban"},         // v1.241 FS-NOFOLLOW D13 B (fhs-spec stats note)
+	{DataDir + "/stats/history", 02750, "root:nftban"}, // v1.241 FS-NOFOLLOW D13 B
 	{DataDir + "/stats/profiles", 0750, "nftban:nftban"},
 	{DataDir + "/queue", 0750, "nftban:nftban"},
 	{DataDir + "/queue/pending", 0750, "nftban:nftban"},
@@ -278,7 +278,7 @@ var RequiredDirs = []DirSpec{
 	{DataDir + "/mailspool", 0750, "nftban:nftban"},
 	{DataDir + "/botguard", 0750, "nftban:nftban"},
 	{DataDir + "/tunnel", 0750, "nftban:nftban"},
-	{DataDir + "/analytics", 0750, "nftban:nftban"},
+	{DataDir + "/analytics", 02750, "root:nftban"}, // v1.241 FS-NOFOLLOW D13 B (fhs-spec analytics note)
 	{DataDir + "/backup", 0750, "root:nftban"},
 	{DataDir + "/login", 0750, "nftban:nftban"},
 	{DataDir + "/portscan", 0750, "nftban:nftban"},

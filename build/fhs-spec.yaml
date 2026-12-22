@@ -869,46 +869,36 @@ directories:
     - path: /var/lib/nftban/stats
       artifact_class: state
       retention_mode: unclassified
-      mode: "0750"
-      owner: nftban
+      mode: "2750"
+      owner: root
       group: nftban
-      description: "Runtime statistics"
+      description: "Runtime statistics: written by root (nftband), read by the nftban group"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
-      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
-      # root can change this directory, so a root writer must use a safe helper
-      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
-      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
-      fs_contract:
-        writers: [nftban, root]
-        readers: [nftban, root]
-        data_class: mixed  # cache, temp
-        write_mechanism: safe-helper
-        trust_boundary: mixed
-        exceptions: []
+      note: |
+        v1.241 FS-NOFOLLOW (D13 B, owner GO 2026-12-22). Writer: root only, nftband's stats
+        collector (internal/stats, current.json via internal/safety). Readers: root (nftband) and,
+        by group read, the unified exporter (User=nftban). The shell trend writer
+        (nftban_stats_trend_collect) has no caller. Declared nftban:nftban 0750, the service account
+        could replace what the root daemon writes by name. Now root:nftban 2750 (setgid); *.json
+        root:nftban 0640 (glob entry below), excluded from the /var/lib/nftban sweep. profiles/
+        keeps its own entry.
 
     - path: /var/lib/nftban/stats/history
       artifact_class: state
       retention_mode: managed
       retention_owner: internal
       retention_evidence: "internal/stats CleanupHistory via collector runCleanup (HistoryRetentionDays, hard max 28)"
-      mode: "0750"
-      owner: nftban
+      mode: "2750"
+      owner: root
       group: nftban
-      description: "Stats history"
+      description: "Stats history: written by root (nftband), read by the nftban group"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
-      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
-      # root can change this directory, so a root writer must use a safe helper
-      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
-      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
-      fs_contract:
-        writers: []  # none resolved by the v1.241 inventory
-        readers: [root, nftban]
-        data_class: unknown
-        write_mechanism: any
-        trust_boundary: no-writer-found
-        exceptions: []
+      note: |
+        v1.241 FS-NOFOLLOW (D13 B, owner GO 2026-12-22). Writer: root only, nftband's stats
+        collector (daily <date>.json via internal/safety; CleanupHistory removes old days).
+        Readers: root. Now root:nftban 2750 (setgid); *.json root:nftban 0640 (glob entry below).
 
     - path: /var/lib/nftban/stats/profiles
       artifact_class: state
@@ -1103,23 +1093,18 @@ directories:
     - path: /var/lib/nftban/analytics
       artifact_class: state
       retention_mode: unclassified
-      mode: "0750"
-      owner: nftban
+      mode: "2750"
+      owner: root
       group: nftban
-      description: "Analytics state data"
+      description: "Analytics state data: written by root, read by the nftban group"
       created_by: tmpfiles
       tmpfiles_reconcile: "z"
-      # FS-NOFOLLOW-001 (v1.241, schema pending owner decision D6). Another account than
-      # root can change this directory, so a root writer must use a safe helper
-      # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
-      # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
-      fs_contract:
-        writers: []  # none resolved by the v1.241 inventory
-        readers: [root, nftban]
-        data_class: unknown
-        write_mechanism: any
-        trust_boundary: no-writer-found
-        exceptions: []
+      note: |
+        v1.241 FS-NOFOLLOW (D13 B, owner GO 2026-12-22). Writer: root only, nftban-core (ban,
+        analytics, suricata status; internal/analytics Save via internal/safety). Readers: root.
+        Declared nftban:nftban 0750, the service account could replace country-bans.json /
+        ip-origins.json, which root loads and rewrites by name. Now root:nftban 2750 (setgid); the
+        files are root:nftban 0640 (glob entry below), excluded from the /var/lib/nftban sweep.
 
     - path: /var/lib/nftban/backup
       artifact_class: state
@@ -2322,6 +2307,10 @@ file_permissions:
       # v1.241 FS-NOFOLLOW (D13 B): geoip/ is root's (directories: /var/lib/nftban/geoip note).
       # Glob entries below.
       - "/var/lib/nftban/geoip"
+      # v1.241 FS-NOFOLLOW (D13 B): analytics/ and stats/ (with history/; profiles/ below it) are
+      # root's (directories: notes). Glob entries below.
+      - "/var/lib/nftban/analytics"
+      - "/var/lib/nftban/stats"
 
   # v1.238 (SEC-FEED-STAGING-SNAPSHOTS-OWNED-BY-NFTBAN-ACCOUNT, owner 2026-11-20): enforced feed
   # snapshots. Root downloads them (nftban-core feeds update) and four root consumers turn them into
@@ -2356,6 +2345,34 @@ file_permissions:
   - path: /var/lib/nftban/geoip
     artifact_class: state
     pattern: "*.mmdb.backup"
+    mode: "0640"
+    owner: root
+    group: nftban
+    glob: true
+    type: file
+
+  # v1.241 FS-NOFOLLOW (D13 B): root-written JSON state (analytics: nftban-core; stats and
+  # stats/history: nftband's collector). root:nftban 0640, group from the setgid directory; a copy
+  # left nftban:nftban by the former sweep is restored in place by the generated policy.
+  - path: /var/lib/nftban/analytics
+    artifact_class: state
+    pattern: "*.json"
+    mode: "0640"
+    owner: root
+    group: nftban
+    glob: true
+    type: file
+  - path: /var/lib/nftban/stats
+    artifact_class: state
+    pattern: "*.json"
+    mode: "0640"
+    owner: root
+    group: nftban
+    glob: true
+    type: file
+  - path: /var/lib/nftban/stats/history
+    artifact_class: state
+    pattern: "*.json"
     mode: "0640"
     owner: root
     group: nftban
