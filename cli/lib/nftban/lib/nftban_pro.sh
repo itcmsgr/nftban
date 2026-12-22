@@ -246,6 +246,33 @@ nftban_pro_collect_inventory() {
 EOF
 }
 
+# v1.241 D23: /var/lib/nftban/pro is root's (class B): inventory.json, inventory.sha256 and
+# last_submit.json are written only by root, through the existing atomic writer
+# (core/nftban_file_ops.sh: temp in the same directory, rename). The directory must be
+# root-owned and closed to group/other writes, or nothing is written. A target that is a
+# symlink or is owned by another account (left by the pre-v1.241 recursive sweep) is
+# unlinked first, so the new file is root:root 0644 (the writer's default; no chmod/chown).
+_nftban_pro_root_write() {
+    local target="$1" d st
+    d=$(dirname -- "$target")
+    if [[ $EUID -ne 0 ]]; then
+        cat >/dev/null; echo "ERROR: writing $target requires root" >&2; return 1
+    fi
+    st=$(stat -c '%u %a' -- "$d" 2>/dev/null) || { cat >/dev/null; echo "ERROR: $d is missing" >&2; return 1; }
+    if [[ -L "$d" || "${st%% *}" != 0 ]] || (( 8#${st##* } & 8#022 )); then
+        cat >/dev/null; echo "ERROR: $d is not a root-only directory; nothing written (fix with: nftban permissions enforce)" >&2; return 1
+    fi
+    if ! declare -F nftban_atomic_write >/dev/null 2>&1; then
+        # shellcheck source=../core/nftban_file_ops.sh
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_file_ops.sh" 2>/dev/null || true
+    fi
+    declare -F nftban_atomic_write >/dev/null 2>&1 || { cat >/dev/null; echo "ERROR: the atomic writer is not available" >&2; return 1; }
+    if [[ -L "$target" ]] || { [[ -e "$target" ]] && [[ "$(stat -c '%u' -- "$target" 2>/dev/null)" != 0 ]]; }; then
+        rm -f -- "$target"
+    fi
+    nftban_atomic_write "$target"
+}
+
 nftban_pro_save_inventory() {
     # Collect and save inventory to disk with SHA256 hash
     #
@@ -253,22 +280,17 @@ nftban_pro_save_inventory() {
     #   - /var/lib/nftban/pro/inventory.json
     #   - /var/lib/nftban/pro/inventory.sha256
 
-    mkdir -p "$NFTBAN_PRO_DATA_DIR" || return 1
-    chown nftban:nftban "$NFTBAN_PRO_DATA_DIR" 2>/dev/null || true
-
     # Collect inventory
     local inventory
     inventory=$(nftban_pro_collect_inventory)
 
-    # Save inventory
-    echo "$inventory" > "$NFTBAN_PRO_INVENTORY_FILE"
-    chmod 640 "$NFTBAN_PRO_INVENTORY_FILE"
+    # Save inventory (v1.241 D23: root-only directory, atomic writer; no chown of the directory)
+    printf '%s\n' "$inventory" | _nftban_pro_root_write "$NFTBAN_PRO_INVENTORY_FILE" || return 1
 
     # Calculate and save hash
     local hash
-    hash=$(echo "$inventory" | sha256sum | awk '{print $1}')
-    echo "$hash" > "$NFTBAN_PRO_INVENTORY_HASH_FILE"
-    chmod 640 "$NFTBAN_PRO_INVENTORY_HASH_FILE"
+    hash=$(printf '%s\n' "$inventory" | sha256sum | awk '{print $1}')
+    printf '%s\n' "$hash" | _nftban_pro_root_write "$NFTBAN_PRO_INVENTORY_HASH_FILE" || return 1
 
     echo "$hash"
 }
@@ -510,15 +532,9 @@ EOF
 
     case "$http_code" in
         200|201|202)
-            # Success - save submission record
-            cat > "$NFTBAN_PRO_LAST_SUBMIT_FILE" << EOF
-{
-  "submitted_at": "$timestamp",
-  "checksum": "$hash",
-  "http_code": $http_code,
-  "success": true
-}
-EOF
+            # Success - save submission record (v1.241 D23: root-only directory, atomic writer)
+            printf '{\n  "submitted_at": "%s",\n  "checksum": "%s",\n  "http_code": %s,\n  "success": true\n}\n' \
+                "$timestamp" "$hash" "$http_code" | _nftban_pro_root_write "$NFTBAN_PRO_LAST_SUBMIT_FILE" || true
             echo "OK: Inventory submitted successfully"
             return 0
             ;;
@@ -1527,6 +1543,7 @@ export -f nftban_community_submit
 export -f nftban_pro_ensure_server_id
 export -f nftban_pro_get_server_id
 export -f nftban_pro_collect_inventory
+export -f _nftban_pro_root_write
 export -f nftban_pro_save_inventory
 export -f nftban_pro_inventory_changed
 export -f nftban_pro_operator_disabled

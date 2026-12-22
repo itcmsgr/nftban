@@ -831,15 +831,14 @@ nftban_pro_cmd_inventory_run() {
     server_id=$(nftban_pro_ensure_server_id)
     [[ "$verbose" == "true" ]] && echo "  Server ID: $server_id"
 
-    # Step 2: Collect inventory to temp file
-    local tmp_file="${NFTBAN_PRO_DATA_DIR}/inventory.json.tmp"
-    mkdir -p "$NFTBAN_PRO_DATA_DIR" || return 1
-
-    nftban_pro_collect_inventory > "$tmp_file"
+    # Step 2: Collect inventory (v1.241 D23: in memory; the files are written by root through
+    # the atomic writer into the root-only /var/lib/nftban/pro, no fixed temp name)
+    local inventory
+    inventory=$(nftban_pro_collect_inventory)
 
     # Step 3: Compute hash
     local new_hash
-    new_hash=$(sha256sum "$tmp_file" | awk '{print $1}')
+    new_hash=$(printf '%s\n' "$inventory" | sha256sum | awk '{print $1}')
     [[ "$verbose" == "true" ]] && echo "  New hash: ${new_hash:0:16}..."
 
     # Step 4: Compare with existing hash
@@ -850,16 +849,14 @@ nftban_pro_cmd_inventory_run() {
 
     if [[ "$new_hash" == "$old_hash" ]]; then
         [[ "$verbose" == "true" ]] && echo "  Inventory unchanged, skipping submission"
-        rm -f "$tmp_file"
         return 0
     fi
 
     [[ "$verbose" == "true" ]] && echo "  Inventory changed, updating..."
 
     # Step 5: Update inventory files
-    mv "$tmp_file" "$NFTBAN_PRO_DATA_DIR/inventory.json"
-    echo "$new_hash" > "$NFTBAN_PRO_DATA_DIR/inventory.sha256"
-    chmod 640 "$NFTBAN_PRO_DATA_DIR/inventory.json" "$NFTBAN_PRO_DATA_DIR/inventory.sha256"
+    printf '%s\n' "$inventory" | _nftban_pro_root_write "$NFTBAN_PRO_DATA_DIR/inventory.json" || return 1
+    printf '%s\n' "$new_hash" | _nftban_pro_root_write "$NFTBAN_PRO_DATA_DIR/inventory.sha256" || return 1
 
     # Step 6: Check Pro entitlement
     if ! nftban_pro_is_enabled; then
