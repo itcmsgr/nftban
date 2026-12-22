@@ -562,7 +562,9 @@ nftban_dsr_verify() { # $1=plan text -> echoes final state, rc 0 only if RECONCI
     #    any legacy or future count-returning verifier read as covered==intended,
     #    i.e. a silent full-coverage SUCCESS. Anything not matching is UNKNOWN.
     local -a _fields
-    read -r -a _fields <<<"$result"
+    # Whitespace-separated: split with a pinned IFS; the CLI runs with IFS=$'\n\t',
+    # under which "N M" would be ONE field and every verdict UNKNOWN.
+    IFS=$' \t\n' read -r -a _fields <<<"$result"
     if [[ "${#_fields[@]}" -ne 2 ]] \
        || ! [[ "${_fields[0]}" =~ ^[0-9]+$ && "${_fields[1]}" =~ ^[0-9]+$ ]]; then
         echo "$NFTBAN_DSR_UNKNOWN"; return 1
