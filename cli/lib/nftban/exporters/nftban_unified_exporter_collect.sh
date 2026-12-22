@@ -102,7 +102,7 @@ _nftban_exporter_active_bans_by_source() {
     for lab in ipv4 ipv6; do
         local ok=1 part=""
         for spec in "blacklist_manual hash" "blacklist interval"; do
-            read -r st kind <<<"$spec"
+            IFS=$' \t\n' read -r st kind <<<"$spec"
             f=ip; [[ "$lab" == ipv6 ]] && f=ip6
             raw=$(nft -j list set "$f" nftban "${st}_${lab}" 2>/dev/null) || { ok=0; break; }
             part+=$(jq -r --arg l "$lab" --arg k "$kind" '
@@ -740,7 +740,7 @@ collect_all_metrics() {
             ' rot=1 - rot=0 "$bans_log" 2>/dev/null || echo "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0")
 
             # Parse all stats (including reason breakdown)
-            read -r bans_5m bans_1h bans_24h bans_7d bans_30d bans_total \
+            IFS=$' \t\n' read -r bans_5m bans_1h bans_24h bans_7d bans_30d bans_total \
                      src_login src_portscan src_ddos src_manual src_feeds src_suricata \
                      src_login_24h src_portscan_24h src_ddos_24h src_manual_24h src_feeds_24h src_suricata_24h \
                      unique_ips_24h unique_ips_total \
@@ -767,7 +767,7 @@ collect_all_metrics() {
             metrics+="nftban_bans_by_source{source=\"feeds\"} $src_feeds\n"
             metrics+="nftban_bans_by_source{source=\"suricata\"} $src_suricata\n"
             # v1.240 X5: botscan, botguard, persistent (see _nftban_exporter_bans_by_source_extra)
-            read -r src_botscan src_botguard src_persistent \
+            IFS=$' \t\n' read -r src_botscan src_botguard src_persistent \
                 < <(_nftban_exporter_bans_by_source_extra "$bans_log") || true
             [[ "${src_botscan:-}" =~ ^[0-9]+$ ]] || src_botscan=0
             [[ "${src_botguard:-}" =~ ^[0-9]+$ ]] || src_botguard=0
@@ -962,7 +962,7 @@ collect_all_metrics() {
             # Unreadable kernel → no sample (absent, never a false 0).
             local table_output _rc_total
             table_output=$(nft list table ${NFTBAN_TABLE_IPV4} 2>/dev/null || echo "")
-            if read -r _rc_total _ < <(nftban_exporter_rule_counts) \
+            if IFS=$' \t\n' read -r _rc_total _ < <(nftban_exporter_rule_counts) \
                && [[ "$_rc_total" =~ ^[0-9]+$ ]]; then
                 metrics+="nftban_nft_rules_total $_rc_total\n"
             fi
@@ -1182,7 +1182,7 @@ collect_all_metrics() {
 
         # v1.240: current kernel ban-set elements by source and family (_nftban_exporter_active_bans_by_source)
         local _ab_src _ab_fam _ab_n
-        while read -r _ab_src _ab_fam _ab_n; do
+        while IFS=$' \t\n' read -r _ab_src _ab_fam _ab_n; do
             [[ -n "$_ab_src" && "$_ab_n" =~ ^[0-9]+$ ]] || continue
             metrics+="nftban_active_bans_by_source{source=\"${_ab_src}\",family=\"${_ab_fam}\"} ${_ab_n}\n"
         done < <(_nftban_exporter_active_bans_by_source "${NFTBAN_LOG_DIR}/bans.log" "${NFTBAN_CONFIG_DIR:-/etc/nftban}/blacklist.d")
@@ -1493,7 +1493,7 @@ collect_all_metrics() {
             local softnet_state="${NFTBAN_RUN_DIR}/softnet_state.dat"
             if [[ -f "$softnet_state" ]]; then
                 local prev_drops prev_ts
-                read -r prev_drops prev_ts < "$softnet_state" 2>/dev/null || { prev_drops=0; prev_ts=$timestamp; }
+                IFS=$' \t\n' read -r prev_drops prev_ts < "$softnet_state" 2>/dev/null || { prev_drops=0; prev_ts=$timestamp; }
                 local drops_delta=$((softnet_drops_total - prev_drops))
                 local time_delta=$((timestamp - prev_ts))
                 [[ $drops_delta -lt 0 ]] && drops_delta=0  # Handle counter wrap
@@ -1509,7 +1509,7 @@ collect_all_metrics() {
         # --- Server Load Metrics ---
         local load1 load5 load15
         if [[ -f /proc/loadavg ]]; then
-            read -r load1 load5 load15 _ < /proc/loadavg
+            IFS=$' \t\n' read -r load1 load5 load15 _ < /proc/loadavg
             metrics+="nftban.server.load_1m $load1\n"
             metrics+="nftban.server.load_5m $load5\n"
             metrics+="nftban.server.load_15m $load15\n"
@@ -1755,7 +1755,7 @@ collect_all_metrics() {
             local stats
             stats=$(get_interface_stats "$iface") || continue
         local rx_bytes rx_packets rx_errs rx_drop tx_bytes tx_packets tx_errs tx_drop
-        read -r rx_bytes rx_packets rx_errs rx_drop tx_bytes tx_packets tx_errs tx_drop <<< "$stats"
+        IFS=$' \t\n' read -r rx_bytes rx_packets rx_errs rx_drop tx_bytes tx_packets tx_errs tx_drop <<< "$stats"
 
         # Per-interface metrics
         metrics+="nftban_network_rx_bytes{interface=\"${iface}\"} $rx_bytes\n"
@@ -1782,7 +1782,7 @@ collect_all_metrics() {
             local prev_data prev_ts prev_rx prev_tx
             prev_data=$(echo "$_bw_prev_state" | grep "^${iface} " || echo "")
             if [[ -n "$prev_data" ]]; then
-                read -r _ prev_rx prev_tx prev_ts <<< "$prev_data"
+                IFS=$' \t\n' read -r _ prev_rx prev_tx prev_ts <<< "$prev_data"
                 local rx_delta=$((rx_bytes - prev_rx))
                 local tx_delta=$((tx_bytes - prev_tx))
                 local time_delta=$((timestamp - prev_ts))
@@ -1816,7 +1816,7 @@ collect_all_metrics() {
 
     local peaks
     peaks=$(update_bandwidth_peaks "$total_rx_mbps" "$total_tx_mbps" "$timestamp")
-    read -r peak_rx peak_tx <<< "$peaks"
+    IFS=$' \t\n' read -r peak_rx peak_tx <<< "$peaks"
     metrics+="nftban_bandwidth_peak_rx_mbps $peak_rx\n"
     metrics+="nftban_bandwidth_peak_tx_mbps $peak_tx\n"
 

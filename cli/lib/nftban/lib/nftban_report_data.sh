@@ -909,7 +909,8 @@ _nftban_time_posture() {
         # "System time     : 0.000012345 seconds slow of NTP time"
         while IFS= read -r line; do
             [[ "$line" == "System time"* ]] || continue
-            read -r num _rest dir _rest <<<"${line#*:}"
+            # " 0.000012345 seconds slow of NTP time" is space-separated; the CLI runs with IFS=$'\n\t'.
+            IFS=$' \t\n' read -r num _rest dir _rest <<<"${line#*:}"
             if [[ "$num" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
                 case "$dir" in
                     fast) offset="+${num}" ;;
