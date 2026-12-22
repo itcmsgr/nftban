@@ -14,14 +14,18 @@
 package executor_test
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/itcmsgr/nftban/internal/installer/executor"
 	"github.com/itcmsgr/nftban/internal/installer/fhs"
+	"github.com/itcmsgr/nftban/internal/safety"
 )
 
 // fixture returns a work dir and a separate victim dir, both 0700 under t.TempDir.
@@ -180,5 +184,111 @@ func TestRealExecPendingD13DirsParity(t *testing.T) {
 	sort.Strings(got)
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("PendingD13Dirs differs from the N subset of fhs.RequiredDirs\n got: %v\nwant: %v", got, want)
+	}
+}
+
+const polkitDir = "/etc/polkit-1/rules.d"
+
+var polkitRules = []string{"10-nftban-systemd.rules", "20-nftban-auditor.rules"}
+
+// The EL9 polkit package owns /etc/polkit-1/rules.d as polkitd:root 0700, so the strict writer
+// refuses it. The child process runs in a chroot under t.TempDir, so these paths never name the
+// host's directory. As root the fixture is foreign-owned 0700 (the EL9 shape); without root it
+// runs in a user namespace with a group-writable directory, which the strict writer also refuses.
+func TestRealExecPolkitRules_ExactFilesOnly(t *testing.T) {
+	if root := os.Getenv("NFTBAN_TEST_POLKIT_ROOT"); root != "" {
+		polkitChild(t, root)
+		return
+	}
+	root := t.TempDir()
+	if err := os.Chmod(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(root+polkitDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestRealExecPolkitRules_ExactFilesOnly$", "-test.v")
+	cmd.Env = append(os.Environ(), "NFTBAN_TEST_POLKIT_ROOT="+root)
+	if os.Geteuid() == 0 {
+		if err := os.Chown(root+polkitDir, 65534, 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(root+polkitDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		if err := os.Chmod(root+polkitDir, 0o770); err != nil {
+			t.Fatal(err)
+		}
+		cmd.SysProcAttr = &syscall.SysProcAttr{
+			Cloneflags:  syscall.CLONE_NEWUSER,
+			UidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getuid(), Size: 1}},
+			GidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getgid(), Size: 1}},
+		}
+	}
+	out, err := cmd.CombinedOutput()
+	if strings.Contains(string(out), "NO_CHROOT") || (err != nil && len(out) == 0) {
+		t.Skipf("no root and no usable user namespace here: %v %s", err, out)
+	}
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	t.Logf("%s", out)
+}
+
+// Without root nothing can be written to the host's directory; the error shows which writer the
+// path was sent to. This arm also runs where user namespaces are restricted.
+func TestRealExecPolkitRules_Routing(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root would write to the host; TestRealExecPolkitRules_ExactFilesOnly covers it")
+	}
+	const byName = "create temp for "
+	x := &executor.RealExecutor{}
+	for _, name := range polkitRules {
+		p := filepath.Join(polkitDir, name)
+		if err := x.WriteFileAtomic(p, nil, 0o644); err == nil || !strings.HasPrefix(err.Error(), byName+p) {
+			t.Errorf("%s: want the by-name writer, got %v", p, err)
+		}
+	}
+	for _, name := range []string{"99-other.rules", "30-nftban-other.rules", "sub/10-nftban-systemd.rules"} {
+		p := filepath.Join(polkitDir, name)
+		if err := x.WriteFileAtomic(p, nil, 0o644); err == nil || strings.HasPrefix(err.Error(), byName) {
+			t.Errorf("%s: want the strict writer, got %v", p, err)
+		}
+	}
+}
+
+func polkitChild(t *testing.T, root string) {
+	if err := syscall.Chroot(root); err != nil {
+		t.Fatalf("NO_CHROOT: %v", err)
+	}
+	if err := os.Chdir("/"); err != nil {
+		t.Fatal(err)
+	}
+	x := &executor.RealExecutor{}
+	if err := x.MkdirAll(polkitDir, 0o755); err != nil {
+		t.Errorf("MkdirAll %s: %v", polkitDir, err)
+	}
+	for _, name := range polkitRules {
+		p := filepath.Join(polkitDir, name)
+		if err := x.WriteFileAtomic(p, []byte("rule\n"), 0o644); err != nil {
+			t.Errorf("WriteFileAtomic %s: %v", p, err)
+			continue
+		}
+		if fi, err := os.Lstat(p); err != nil || fi.Mode() != 0o644 {
+			t.Errorf("%s: want a regular file 0644, got %v %v", p, fi, err)
+		}
+	}
+	for _, name := range []string{"99-other.rules", "30-nftban-other.rules", "10-nftban-systemd.rules.bak"} {
+		p := filepath.Join(polkitDir, name)
+		if err := x.WriteFileAtomic(p, []byte("x\n"), 0o644); !errors.Is(err, safety.ErrInsecureDirectory) {
+			t.Errorf("%s: want a refusal, got %v", p, err)
+		}
+		if _, err := os.Lstat(p); !os.IsNotExist(err) {
+			t.Errorf("%s was written", p)
+		}
+	}
+	if err := x.MkdirAll(polkitDir+"/sub", 0o755); !errors.Is(err, safety.ErrInsecureDirectory) {
+		t.Errorf("MkdirAll below %s: want a refusal, got %v", polkitDir, err)
 	}
 }
