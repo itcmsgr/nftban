@@ -711,8 +711,27 @@ log_info "Running automated fixes..."
 # Use centralized NFTBAN_BIN path
 NFTBAN_CMD="${NFTBAN_BIN:-/usr/sbin/nftban}"
 
-# Fix permissions silently
-"$NFTBAN_CMD" permissions enforce >/dev/null 2>&1 || true
+# v1.241 (BUG-AUTOHEAL-PERMISSIONS-ENFORCE-SILENT-FAIL-REPORTS-OK): a failing enforce is REPORTED.
+# It used to run as `>/dev/null 2>&1 || true`. Measured on EL9 Enforcing: from the maintenance
+# unit the CLI runs in nftband_t, enforce exits 1 (EPERM on chown/chmod of nftban-owned files) and
+# the pass still ended "Auto-heal: OK". What enforce repairs is unchanged here (D27); only the
+# verdict is honest: the failure is logged with the command to run, and the pass exits non-zero
+# through the same HEALTH_STATUS=ERROR path as the tmpfiles override.
+_ah_perm_rc=0
+_ah_perm_out="$("$NFTBAN_CMD" permissions enforce 2>&1)" || _ah_perm_rc=$?
+if [ "$_ah_perm_rc" -ne 0 ]; then
+    _ah_perm_failed=1
+    log_error "Permission enforcement FAILED (nftban permissions enforce: exit $_ah_perm_rc); FHS modes/ownership NOT confirmed"
+    _ah_perm_n=0
+    while IFS= read -r _ah_perm_line; do
+        case "$_ah_perm_line" in
+            *[Ee]rror*|*[Ff]ail*|*"not permitted"*|*"ermission denied"*)
+                _ah_perm_n=$((_ah_perm_n + 1)); [ "$_ah_perm_n" -le 5 ] && log_error "  enforce: $_ah_perm_line" ;;
+        esac
+    done < <(printf '%s\n' "$_ah_perm_out")
+    log_error "  Fix: nftban permissions enforce"
+fi
+unset _ah_perm_out _ah_perm_line _ah_perm_n
 
 # v1.240: no `health check --auto-heal` here. `health check` is the read-only truth path and
 # ignores --auto-heal (cli/cmd_health.sh, check case); its output was discarded. The one health
@@ -951,6 +970,10 @@ if [ "${_ah_tmpf_failed:-0}" = "1" ]; then
     log_warn "Obsolete /etc/tmpfiles.d/nftban.conf NOT removed: the next boot applies it instead of the packaged rules (see the TMPFILES-OVERRIDE lines above)"
     HEALTH_STATUS="ERROR"
 fi
+if [ "${_ah_perm_failed:-0}" = "1" ]; then
+    log_warn "Permission enforcement failed this pass (see the enforce lines above). Fix: nftban permissions enforce"
+    HEALTH_STATUS="ERROR"
+fi
 
 # =============================================================================
 # Summary
@@ -961,7 +984,11 @@ log_info "Auto-Heal Complete!"
 log_info "================================================================="
 echo ""
 log_info "✅ FHS directories verified from specification (${#NFTBAN_FHS_DIRECTORIES[@]} paths)"
-log_info "✅ Permissions enforced from FHS spec (single source of truth)"
+if [ "${_ah_perm_failed:-0}" = "1" ]; then
+    log_error "❌ Permissions NOT enforced from FHS spec (nftban permissions enforce failed)"
+else
+    log_info "✅ Permissions enforced from FHS spec (single source of truth)"
+fi
 log_info "✅ System configuration generated"
 log_info "✅ Systemd timer configured"
 echo ""
