@@ -69,7 +69,9 @@ case "$D" in
   D4) x cmd_debug.sh _debug_scrub_stream > "$R/fns.sh"; PRE=':'; CALL='_debug_scrub_stream < "$R/in" > "$R/out"' ;;
   D5) { x cmd_firewall.sh _rebuild_run_module_reapply; x cmd_firewall.sh _rebuild_redact_stream; } > "$R/fns.sh"
       printf '#!/bin/sh\ncat "%s/in" >&2\nexit 1\n' "$R" > "$R/nb/nftban"; chmod 0755 "$R/nb/nftban"
-      PRE='PATH="$R/nb:$PATH"'; CALL='_REBUILD_MODULE_EVIDENCE="$R/out" quiet=false _rebuild_run_module_reapply f2prmod F2PR' ;;
+      # v1.241: _rebuild_run_module_reapply takes its capture files from nftban_mktemp, which the
+      # real CLI has from env.sh (lib/nft_writers.sh); the extracted functions get it the same way.
+      PRE='source "$NFTBAN_LIB_DIR/lib/nft_writers.sh"; PATH="$R/nb:$PATH"'; CALL='_REBUILD_MODULE_EVIDENCE="$R/out" quiet=false _rebuild_run_module_reapply f2prmod F2PR' ;;
   D6) { x1 cmd_update_helpers.sh _fx_jstr; x cmd_update_helpers.sh _fx_redact; x cmd_update_helpers.sh _forensic_event; } > "$R/fns.sh"
       PRE=':'; CALL='FORENSIC_JSONL="$R/out" _forensic_event f2pr-run f2pr_probe "detail=$(cat "$R/in")"' ;;
   D7) x cmd_connector.sh _cmd_connector_show > "$R/fns.sh"

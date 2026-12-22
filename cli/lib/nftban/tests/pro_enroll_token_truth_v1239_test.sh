@@ -53,7 +53,10 @@ exit 0
 EOF
 chmod +x "$W/bin/curl"
 FUNCS="$W/funcs.sh"
-awk '/^_pro_write_token_secure\(\)|^nftban_pro_cmd_enroll\(\)/{f=1} f{print} f&&/^}/{f=0}' "$LIB/cli/cmd_pro.sh" > "$FUNCS"
+# v1.241: enroll takes its temporaries from nftban_mktemp, which the real CLI has from env.sh
+# (lib/nft_writers.sh); the extracted functions get it the same way.
+printf 'source %q\n' "$LIB/lib/nft_writers.sh" > "$FUNCS"
+awk '/^_pro_write_token_secure\(\)|^nftban_pro_cmd_enroll\(\)/{f=1} f{print} f&&/^}/{f=0}' "$LIB/cli/cmd_pro.sh" >> "$FUNCS"
 grep -q '^nftban_pro_cmd_enroll()' "$FUNCS" || { echo "FATAL: nftban_pro_cmd_enroll not found"; exit 1; }
 OLD="OLD-token-0123456789abcdef-stored"; NEW="NEW-token-0123456789abcdef-offered"
 # run <label> <code> <existing:yes|no> [args…]

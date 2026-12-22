@@ -31,6 +31,12 @@ set -Eeuo pipefail
 [[ -n "${_NFTBAN_CLI_UPDATE_HELPERS_LOADED:-}" ]] && return 0
 _NFTBAN_CLI_UPDATE_HELPERS_LOADED=1
 
+# v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
+# lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it. This file is also
+# sourced on its own (update preflight tests, update tooling).
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+
 # =============================================================================
 # HELPER FUNCTIONS
 # =============================================================================
