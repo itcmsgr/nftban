@@ -795,6 +795,11 @@ nftban_pro_disable_remote() {
 
     # Mark the subscription state (v1.241 D23: the licence directory, nftban licence unit only;
     # it is display state, never consent).
+    # polkit-aware refusal instead of a silent skip for a non-root caller
+    if [[ $EUID -ne 0 && ! -w "$NFTBAN_PRO_LICENSE_DIR" ]]; then
+        echo "ERROR: PolicyKit/polkit authorization failed or insufficient privileges (update Pro status)" >&2
+        return 1
+    fi
     printf '{"enabled": false, "reason": "subscription_invalid", "disabled_at": "%s"}\n' \
         "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" | _nftban_pro_license_dir_write "$NFTBAN_PRO_SUBSCRIPTION_FILE"
 }
@@ -817,6 +822,11 @@ nftban_pro_enable_remote() {
     fi
 
     # Mark the subscription state (v1.241 D23: the licence directory, nftban licence unit only).
+    # polkit-aware refusal instead of a silent skip for a non-root caller
+    if [[ $EUID -ne 0 && ! -w "$NFTBAN_PRO_LICENSE_DIR" ]]; then
+        echo "ERROR: PolicyKit/polkit authorization failed or insufficient privileges (update Pro status)" >&2
+        return 1
+    fi
     printf '{"enabled": true, "enabled_at": "%s"}\n' \
         "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" | _nftban_pro_license_dir_write "$NFTBAN_PRO_SUBSCRIPTION_FILE"
 }
