@@ -40,6 +40,12 @@ W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
 fn(){ awk -v n="$2" '$0 ~ "^"n"\\(\\) *\\{" {p=1} p{print} p && /^}/{exit}' "$1"; }
 SHOW_FN=$(fn "$SUBJ/cli/cmd_queue.sh" _queue_dlq_show)
 RETRY_FN=$(fn "$SUBJ/helpers/nftban_task_queue.sh" nftban_queue_dlq_retry)
+# Helpers the two functions call since task files are parsed as data (v1.241, never sourced).
+# The run is the service account's: root hands the call over to that account.
+HELPERS=$(grep -E '^readonly _QUEUE_TASK_KEYS=' "$SUBJ/helpers/nftban_task_queue.sh" || true)
+for f in _queue_task_load _queue_payload_path_ok _queue_write_task; do
+    HELPERS+=$'\n'$(fn "$SUBJ/helpers/nftban_task_queue.sh" "$f")
+done
 [[ -n "$SHOW_FN" && -n "$RETRY_FN" ]] || { echo "  ✗ could not extract the subject functions"; exit 1; }
 
 ID="20261222-feeds_sync-0a1b2c3d"
@@ -55,7 +61,12 @@ run(){
       export QUEUE_DLQ_DIR="$W/q/dlq" QUEUE_PENDING_DIR="$W/q/pending"
       # shellcheck disable=SC2317  # called by the extracted nftban_queue_dlq_retry
       _queue_log(){ :; }
-      eval "$SHOW_FN"; eval "$RETRY_FN"
+      # shellcheck disable=SC2317
+      _queue_is_root(){ return 1; }
+      export NFTBAN_DATA_DIR="$W/data"
+      # shellcheck source=/dev/null
+      [[ -f "$SUBJ/lib/nftban_config_kv.sh" ]] && source "$SUBJ/lib/nftban_config_kv.sh"
+      eval "$HELPERS"; eval "$SHOW_FN"; eval "$RETRY_FN"
       if [[ $1 == show ]]; then _queue_dlq_show "$2"; else nftban_queue_dlq_retry "$2"; fi
     ) > "$W/out" 2>&1
     echo $? > "$W/rc"

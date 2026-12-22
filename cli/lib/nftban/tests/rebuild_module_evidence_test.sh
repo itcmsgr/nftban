@@ -37,9 +37,11 @@ export NFTBAN_LIB_DIR="$LIB_DIR"
 mkdir -p "$T/bin"; export PATH="$T/bin:$PATH"
 
 # Extract only the functions under test; the rest of the CLI must not execute.
-sed -n '/^_rebuild_run_module_reapply()/,/^}/p' "$FW" >  "$T/fn.sh"
+# cmd_firewall.sh sources lib/nft_writers.sh first (nftban_mktemp, v1.241); so does the fixture.
+printf 'source %q\n' "$LIB_DIR/lib/nft_writers.sh" > "$T/fn.sh"
+sed -n '/^_rebuild_run_module_reapply()/,/^}/p' "$FW" >> "$T/fn.sh"
 sed -n '/^_rebuild_redact_stream()/,/^}/p'      "$FW" >> "$T/fn.sh"
-[[ -s "$T/fn.sh" ]] || { echo "  [FAIL] could not extract the evidence functions"; exit 1; }
+grep -q '^_rebuild_run_module_reapply()' "$T/fn.sh" || { echo "  [FAIL] could not extract the evidence functions"; exit 1; }
 
 # Stub `nftban <module> reload` — deterministic, never touches a real module.
 mk_nftban() { # $1=exit $2=stdout $3=stderr
