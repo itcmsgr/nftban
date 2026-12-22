@@ -25,8 +25,12 @@ import (
 )
 
 func TestDaemonDomainFinding(t *testing.T) {
-	oldE, oldP, oldPID := selinuxEnforcePath, procRoot, daemonMainPID
-	defer func() { selinuxEnforcePath, procRoot, daemonMainPID = oldE, oldP, oldPID }()
+	oldE, oldP, oldPID, oldW, oldR := selinuxEnforcePath, procRoot, daemonMainPID, domainRetryWait, runsAsRoot
+	defer func() {
+		selinuxEnforcePath, procRoot, daemonMainPID, domainRetryWait, runsAsRoot = oldE, oldP, oldPID, oldW, oldR
+	}()
+	domainRetryWait = 0
+	runsAsRoot = func() bool { return true }
 	daemonMainPID = func() string { return "20" }
 	for _, c := range []struct {
 		name, enforce, label, rebuild string
@@ -76,6 +80,30 @@ func TestDaemonDomainFinding(t *testing.T) {
 	t.Setenv("NFTBAN_VALIDATE_IN_REBUILD", "")
 	if f := daemonDomainFinding(); f == nil || f.Severity != SeverityError {
 		t.Errorf("no main PID: %v, want an error finding", f)
+	}
+	// The same for another account: not checked, not broken.
+	runsAsRoot = func() bool { return false }
+	if f := daemonDomainFinding(); f == nil || f.Severity != SeverityWarn {
+		t.Errorf("not readable by this account: %v, want a warning", f)
+	}
+	// A restart: the first read finds no PID, the next one the daemon in its domain.
+	runsAsRoot = func() bool { return true }
+	procRoot = t.TempDir()
+	if err := os.MkdirAll(filepath.Join(procRoot, "20", "attr"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(procRoot, "20", "attr", "current"), []byte("system_u:system_r:nftband_t:s0"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reads := 0
+	daemonMainPID = func() string {
+		if reads++; reads == 1 {
+			return "0"
+		}
+		return "20"
+	}
+	if f := daemonDomainFinding(); f != nil {
+		t.Errorf("daemon restarting: %v, want no finding", f)
 	}
 	// An error finding never ends as protected or idle.
 	r := &ValidationResult{Findings: []Finding{{Code: CodeServiceDomain, Severity: SeverityError}}}

@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/itcmsgr/nftban/internal/procenv"
 )
@@ -31,6 +32,8 @@ import (
 var (
 	selinuxEnforcePath = "/sys/fs/selinux/enforce"
 	procRoot           = "/proc"
+	domainRetryWait    = 300 * time.Millisecond
+	runsAsRoot         = func() bool { return os.Geteuid() == 0 }
 	daemonMainPID      = func() string {
 		out, _ := procenv.Command("systemctl", "show", "-p", "MainPID", "--value", "nftband").Output()
 		return strings.TrimSpace(string(out))
@@ -39,7 +42,9 @@ var (
 
 // daemonDomainFinding reports an nftband that is active but not in nftband_t on an SELinux
 // Enforcing host. systemd calls it active, the tables are loaded, and still a ban may never reach
-// the kernel. A domain that cannot be read is not proven, so it is an error too.
+// the kernel. A domain that root cannot read is not proven, so it is an error too. For another
+// account it is a warning: with hidepid on /proc that account does not see the daemon, which says
+// nothing about the protection.
 //
 // NFTBAN_VALIDATE_IN_REBUILD (set by firewall rebuild for its own before/after comparison): a
 // rebuild cannot change the domain of the daemon, so there it is a warning. As an error it would
@@ -50,25 +55,36 @@ func daemonDomainFinding() *Finding {
 		return nil // no SELinux, or Permissive
 	}
 	label, err := daemonLabel()
-	if err == nil && strings.Contains(label, ":nftband_t:") {
+	// Read again before reporting: the daemon may be restarting.
+	for i := 0; i < 3 && !inDaemonDomain(label); i++ {
+		time.Sleep(domainRetryWait)
+		label, err = daemonLabel()
+	}
+	if inDaemonDomain(label) {
 		return nil
 	}
-	msg := "nftband runs as " + label + " instead of nftband_t on an SELinux Enforcing host: bans may not reach the kernel"
-	if err != nil {
-		msg = "the SELinux domain of nftband could not be read (" + err.Error() + "): enforcement is not proven"
-	}
-	sev := SeverityError
-	if os.Getenv("NFTBAN_VALIDATE_IN_REBUILD") == "1" {
-		sev = SeverityWarn
-	}
-	return &Finding{
+	f := &Finding{
 		Code:        CodeServiceDomain,
-		Severity:    sev,
+		Severity:    SeverityError,
 		Component:   "service",
-		Message:     msg,
+		Message:     "nftband runs as " + label + " instead of nftband_t on an SELinux Enforcing host: bans may not reach the kernel",
 		Remediation: "Check: semodule -l | grep nftban; ps -C nftband -o label=. Then reinstall NFTBan the way it was installed (package or source); it loads the policy module and the labels",
 	}
+	if err != nil {
+		f.Message = "the SELinux domain of nftband could not be read (" + err.Error() + "): enforcement is not proven"
+		if !runsAsRoot() {
+			f.Severity = SeverityWarn
+			f.Message = "the SELinux domain of nftband was not checked: this account cannot read it (" + err.Error() + ")"
+			f.Remediation = "Run nftban status as root to check it"
+		}
+	}
+	if os.Getenv("NFTBAN_VALIDATE_IN_REBUILD") == "1" {
+		f.Severity = SeverityWarn
+	}
+	return f
 }
+
+func inDaemonDomain(label string) bool { return strings.Contains(label, ":nftband_t:") }
 
 // daemonLabel returns the label of the main process of nftband.service.
 func daemonLabel() (string, error) {
