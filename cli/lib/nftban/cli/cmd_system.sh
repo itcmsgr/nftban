@@ -76,6 +76,10 @@ _nftban_system_load_login() {
 nftban_system_enable() {
     local target="${1:-all}"
 
+    # v1.241: words after the target were dropped and the target was enabled.
+    (( $# < 2 )) || nftban_refuse_extra_args "enable ${target}" \
+        "Usage: nftban enable [all|nftables|suricata|login|timers]. One timer: nftban timers enable <timer>" "${@:2}" || return 1
+
     echo ""
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo "NFTBan System Enable"
@@ -250,6 +254,15 @@ _nftban_auto_whitelist_ssh_port() {
 nftban_system_disable() {
     local target="${1:-}"
 
+    # v1.241: words after the target were dropped and the target was disabled.
+    local _da
+    local -a _extra=()
+    for _da in "${@:2}"; do
+        [[ "$target" == "all" && "$_da" == "--flush-rules" ]] || _extra+=("$_da")
+    done
+    (( ${#_extra[@]} == 0 )) || nftban_refuse_extra_args "disable ${target}" \
+        "Usage: nftban disable <all|nftables|suricata|login|timers>. Only 'all' takes an option: --flush-rules. One timer: nftban timers disable <timer>" "${_extra[@]}" || return 1
+
     # Require explicit target for safety
     if [[ -z "$target" ]]; then
         echo ""
@@ -363,6 +376,10 @@ nftban_system_disable() {
 
 nftban_system_restart() {
     local target="${1:-all}"
+
+    # v1.241: words after the target were dropped and the target was restarted.
+    (( $# < 2 )) || nftban_refuse_extra_args "restart ${target}" \
+        "Usage: nftban restart [all|nftables|suricata|login|timers]" "${@:2}" || return 1
 
     # v1.238: help needs no privileges (the help arm below only prints).
     if [[ $EUID -ne 0 && "$target" != "help" && "$target" != "--help" && "$target" != "-h" ]]; then

@@ -851,6 +851,9 @@ nftban_cmd_firewall_logs() {
             _fwlog_enable "$@"
             ;;
         disable)
+            # v1.241: extra words were dropped and the command ran.
+            (( $# == 0 )) || nftban_refuse_extra_args "firewall logs disable" \
+                "Usage: nftban firewall logs disable. It has no options and no dry run." "$@" || return 1
             _fwlog_disable
             ;;
         status)

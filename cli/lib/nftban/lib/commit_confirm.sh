@@ -861,16 +861,14 @@ _cc_switch() {
     case "$s" in on|off|invalid) printf '%s' "$s" ;; *) printf 'unknown' ;; esac
 }
 
-# _cc_whitelist_exact <conflicts>: after an accepted rollback transaction. nft joined neighbouring
-# whitelist entries into one range with one lifetime, so a stored entry could leave the kernel with a
-# timed one before the daemon's next sync. The stored whitelist (already restored) is written once more,
-# exactly. Not while a whitelist.d file is in conflict: the kernel stays at the baseline then. A failure
-# is logged and does not change the rollback result: the sync is the second chance. rc 1 = not written.
+# _cc_whitelist_exact <conflicts>: after an accepted rollback transaction, the stored whitelist (already
+# restored) is written exactly (see nftban_whitelist_exact_stored). Not while a whitelist.d file is in
+# conflict: the kernel stays at the baseline then. A failure is logged and does not change the rollback result: the sync is the second chance. rc 1 = not written.
 _cc_whitelist_exact() {
-    local core="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core" out
+    local why
     [[ ",$1" == *",whitelist.d/"* ]] && return 1
-    out="$(nftban_writers_run timeout 60 "$core" ruleset whitelist-exact --stored "$CC_CONFIG" 2>&1)" && return 0
-    logger -t nftban -p daemon.warning "commit-confirm rollback: whitelist not written exactly ($(_cc_oneline "$out" | cut -c1-300)); the loaded entries stay, the next sync corrects them" 2>/dev/null || true
+    why="$(nftban_whitelist_exact_stored)" && return 0
+    logger -t nftban -p daemon.warning "commit-confirm rollback: whitelist not written exactly ($why); the loaded entries stay, the next sync corrects them" 2>/dev/null || true
     return 1
 }
 

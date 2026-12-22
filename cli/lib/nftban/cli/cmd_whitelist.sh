@@ -173,6 +173,12 @@ nftban_cmd_whitelist() {
             # v1.218.10 (WL-MANAGEMENT / Scenario-A): durable, never-expiring,
             # never-pruned lockout-critical operator IPs in 99-management.conf.
             local _mgmt_sub="${1:-help}"; shift 2>/dev/null || true
+            # v1.241: only one address is used; the rest was dropped and the address was changed.
+            case "$_mgmt_sub" in
+                add|remove|rm|del|delete)
+                    (( $# < 2 )) || nftban_refuse_extra_args "whitelist management ${_mgmt_sub}" \
+                        "Usage: nftban whitelist management ${_mgmt_sub} <IP>. One address at a time; there is no dry run." "${@:2}" || return 1 ;;
+            esac
             case "$_mgmt_sub" in
                 add)                  nftban_whitelist_mgmt_add_ip "${1:-}" ;;
                 remove|rm|del|delete) nftban_whitelist_mgmt_remove_ip "${1:-}" || return 1
@@ -1154,6 +1160,12 @@ nftban_whitelist_verify() {
     echo "──────────────────────────────────────────────────────────────────────────────"
     _nftban_wl_verify_family "IPv4" "4" "ip nftban"  "whitelist_ipv4"
     _nftban_wl_verify_family "IPv6" "6" "ip6 nftban" "whitelist_ipv6"
+    local _ign _ign_f
+    while IFS=$'\t' read -r _ign _ign_f; do
+        [[ -n "$_ign" ]] || continue
+        echo "  [WARN] $_ign in $_ign_f is ignored: a /0 entry would exempt every source from banning."
+        echo "         Fix: remove this line from the file. 'nftban sync' does not change it."
+    done < <(_nftban_wl_ignored_lines)
     echo ""
 
     if [[ "${_NFTBAN_WL_VERIFY_UNREADABLE:-0}" -gt 0 && "${_NFTBAN_WL_VERIFY_ANOM:-0}" -eq 0 ]]; then
