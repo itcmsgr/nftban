@@ -19,9 +19,11 @@ set -e
 _nftban_immut_record() { printf '%s' "${NFTBAN_IMMUT_RECORD:-/var/lib/nftban/state/immutable-owned}"; }
 _nftban_immut_ilog() { printf '%s' "${NFTBAN_IMMUT_INSTALLER_LOG:-/var/log/nftban/installer.log}"; }
 _nftban_immut_candidates() {
-    # The list is space-separated: split it on spaces here, so a caller's IFS
-    # (the CLI runs with IFS=$'\n\t') cannot glue it into one path.
-    ( IFS=' '; printf '%s\n' ${NFTBAN_IMMUT_CANDIDATES:-/etc/nftban/nftban.conf /usr/lib/nftban/lib/nft_schema.sh} )
+    # The list is space-separated: awk splits it into one path per line, so the
+    # result does not depend on the caller's IFS (the CLI runs with IFS=$'\n\t'),
+    # no IFS is assigned, and no path is glob-expanded. POSIX sh compatible.
+    printf '%s\n' "${NFTBAN_IMMUT_CANDIDATES:-/etc/nftban/nftban.conf /usr/lib/nftban/lib/nft_schema.sh}" \
+        | awk '{ for (i = 1; i <= NF; i++) print $i }'
 }
 
 # _nftban_immut_has_i PATH -> 0 has +i, 1 no +i, 2 UNMEASURED (lsattr missing/unsupported)
