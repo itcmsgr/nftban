@@ -153,6 +153,9 @@ func (m *NFTManager) addSetElementsBatch(set *nftables.Set, ips []string) error 
 // The netlink library doesn't properly handle interval markers for single IPs,
 // which can cause corrupted ranges like "1.2.3.4-255.255.255.255".
 func (m *NFTManager) AddIPWithTimeout(set *nftables.Set, ipStr string, timeout time.Duration) error {
+	if isWhitelistSet(set) {
+		return m.addWhitelistElement(set, ipStr, timeout) // v1.241: never through nft's auto-merge
+	}
 	release, err := BeginWrite()
 	if err != nil {
 		return err
@@ -546,6 +549,9 @@ func (m *NFTManager) addIPWithTimeoutCLI(set *nftables.Set, ipStr string, timeou
 
 // DeleteSetElements removes IPs from a set (batch operation)
 func (m *NFTManager) DeleteSetElements(set *nftables.Set, ips []string) error {
+	if isWhitelistSet(set) {
+		return m.deleteWhitelistElements(set, ips) // v1.241: neighbours keep their own lifetime
+	}
 	release, err := BeginWrite()
 	if err != nil {
 		return err
