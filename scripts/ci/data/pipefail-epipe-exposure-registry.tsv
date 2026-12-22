@@ -418,11 +418,11 @@ product	cli/lib/nftban/core/nftban_stats_collect.sh	f06b1538adaba4bb	1	awk-exit	
 product	cli/lib/nftban/core/nftban_sync.sh	438437af907409a6	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_system_ip.sh	0d464b62180a4aaa	1	head	A	n/a	UNVERIFIED	fn=nftban_get_public_ip; security_or_count_surface=assign; INFERRED ~65024; depends on endpoint payload
 product	cli/lib/nftban/core/nftban_system_ip.sh	0ec334c5f630ceb5	1	head	A	n/a	UNVERIFIED	fn=nftban_get_public_ip; security_or_count_surface=assign; INFERRED ~65024; depends on endpoint payload
-product	cli/lib/nftban/core/nftban_system_ip.sh	b727e24737ddcbec	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_system_ip.sh	23d5a6e305164cfa	1	head	A	n/a	UNVERIFIED	fn=nftban_get_public_ip; security_or_count_surface=assign; INFERRED ~65024; depends on endpoint payload
-product	cli/lib/nftban/core/nftban_system_ip.sh	93ba379f2a21fef3	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_system_ip.sh	8769da1c881a600f	1	head	B	n/a	UNVERIFIED	-
+product	cli/lib/nftban/core/nftban_system_ip.sh	93ba379f2a21fef3	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_system_ip.sh	ade448a45c5fac08	1	head	A	n/a	UNVERIFIED	fn=nftban_get_public_ip; security_or_count_surface=assign; INFERRED ~65024; depends on endpoint payload
+product	cli/lib/nftban/core/nftban_system_ip.sh	b727e24737ddcbec	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_system_ip.sh	c1d79d51ec3c7123	1	head	E	n/a	UNVERIFIED	fn=nftban_get_current_user_ip; needs a producer-size probe on a representative host
 product	cli/lib/nftban/core/nftban_system_ip.sh	f789e39f4de56236	1	head	A	n/a	UNVERIFIED	fn=nftban_get_current_user_ip; security_or_count_surface=assign; INFERRED ~65024
 product	cli/lib/nftban/core/nftban_table_classify.sh	f446a18c7779e451	1	grep-q	B	n/a	UNVERIFIED	-
