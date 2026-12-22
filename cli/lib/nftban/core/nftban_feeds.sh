@@ -1241,10 +1241,12 @@ nftban_feeds_sync_to_nftables_bash() {
     fi
 
     # Build nftables file for atomic reload (v1.18.0 architecture - dedicated feed sets)
-    local nft_file="${work}/feeds.nft"
+    local nft_file="${work}/feeds.nft" generated_at
+    # Taken before the heredoc: no command substitution runs inside its body (heredoc-safety gate).
+    generated_at=$(date)
     cat > "$nft_file" << EOF
 #!/usr/sbin/nft -f
-# NFTBan Feed Sync - Generated $(date)
+# NFTBan Feed Sync - Generated ${generated_at}
 # IPv4: $ipv4_count | IPv6: $ipv6_count
 # Architecture: v2.1 (feeds go to main blacklist sets)
 
