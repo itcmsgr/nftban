@@ -375,9 +375,12 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 		if err != nil {
 			return err
 		}
-		if n > 0 {
-			fmt.Printf("  ✅ Removed from %d blacklist file(s)\n", n)
+		// The entry was read above, nftband removed none (for example a hand-edited line in another
+		// form). The ban would return at the next boot, so nothing is called unbanned.
+		if n == 0 {
+			return fmt.Errorf("%s is still banned: its entry is still in %s and nftband did not remove it; remove that line by hand, then run nftban unban %s again", normalizedIP, filepath.Join(configDir, "blacklist.d"), normalizedIP)
 		}
+		fmt.Printf("  ✅ Removed from %d blacklist file(s)\n", n)
 	default:
 		fmt.Printf("  ⚠️  IP not in blacklist files (orphan in nftables)\n")
 	}
@@ -386,9 +389,14 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 	// Remove from nftables via IPC (daemon is the single nft writer)
 	fmt.Println("Step 4: Removing from nftables via IPC...")
 
+	// A failure from here on says which half is left: the stored entry may be gone already.
+	remains := ""
+	if isBannedInFile {
+		remains = " (its stored entry was removed, the kernel entry may remain)"
+	}
 	resp, err := ipcClient.Unban(normalizedIP)
 	if err != nil {
-		return unbanIPCError("failed to unban via IPC", normalizedIP, err)
+		return unbanIPCError("failed to unban via IPC"+remains, normalizedIP, err)
 	}
 	// v1.236 F7: "removed" only when the daemon deleted an element. A success answer with
 	// status not_banned was printed as "Removed", and a failed delete still ended in
@@ -398,7 +406,7 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 	case !resp.Success && strings.Contains(resp.Error, "not found"):
 		fmt.Printf("  ⚠️  IP %s was not in nftables set\n", normalizedIP)
 	case !resp.Success:
-		return fmt.Errorf("could not delete %s from nftables: %s", normalizedIP, resp.Error)
+		return fmt.Errorf("could not delete %s from nftables%s: %s", normalizedIP, remains, resp.Error)
 	default:
 		status := ""
 		if data, ok := resp.Data.(map[string]any); ok {
@@ -454,6 +462,14 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 			cover.unknown = "nftband sent no result"
 		}
 	}
+	// No answer from nftband about the address itself: the kernel is read directly, as in Step 2.
+	if err != nil || !resp.Success || resp.Data == nil {
+		_, held, kerr := unbanKernelHolds(normalizedIP, isIPv4)
+		if kerr != nil {
+			return fmt.Errorf("could not verify that the ban on %s is gone from the kernel (%s; %v): run nftban search %s", normalizedIP, cover.unknown, kerr, normalizedIP)
+		}
+		stillBanned = held
+	}
 	if len(cover.kernel) == 0 && len(before.kernel) > 0 {
 		if unread == "" {
 			cover.kernel = before.kernel
@@ -475,6 +491,7 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 		fmt.Println()
 		fmt.Printf("See what bans it:  nftban search %s\n", normalizedIP)
 		fmt.Println()
+		return fmt.Errorf("%s is still in a kernel ban set", normalizedIP)
 	case cover.unknown != "":
 		fmt.Printf("⚠️  The ban on %s %s. Could not verify whether another ban still covers it: %s\n", normalizedIP, removed, cover.unknown)
 		fmt.Println()

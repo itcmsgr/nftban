@@ -32,7 +32,7 @@ func (f *fakeUnbanIPC) CheckCoverage(string) (*ipc.Response, error) {
 	return f.checkResp, f.checkErr
 }
 func (f *fakeUnbanIPC) UnpersistBan(string) (*ipc.Response, error) {
-	return &ipc.Response{Success: true}, nil
+	return &ipc.Response{Success: true, Data: map[string]any{"files_modified": float64(1)}}, nil
 }
 func (f *fakeUnbanIPC) Unban(string) (*ipc.Response, error) {
 	f.unbanCalls++
@@ -76,7 +76,7 @@ func TestUnbanDaemonDown_KernelHolds_FailsNonZero(t *testing.T) {
 
 func TestUnbanDaemonErrorAnswer_IsNotAVerdict(t *testing.T) {
 	f := &fakeUnbanIPC{checkResp: &ipc.Response{Success: false, Error: "internal error"}}
-	cfg := withUnbanFakes(t, f, func(string, bool) (string, bool, error) { return "blacklist_manual_ipv4", true, nil })
+	cfg := withUnbanFakes(t, f, func(string, bool) (string, bool, error) { return "blacklist_manual_ipv4", f.unbanCalls == 0, nil })
 	// v1.241 row 1299: an error ANSWER means nftband is running; it is not a verdict and not
 	// "daemon unavailable": the unban itself decides.
 	err := cmdUnban("192.0.2.12", cfg)
@@ -121,11 +121,12 @@ func TestUnbanDaemonDown_CIDR_FailsNonZero(t *testing.T) {
 }
 
 func TestUnbanDaemonUp_StillUnbans(t *testing.T) {
-	f := &fakeUnbanIPC{checkResp: &ipc.Response{Success: true, Data: map[string]any{"banned": true}}}
-	cfg := withUnbanFakes(t, f, func(string, bool) (string, bool, error) {
+	f := &seqUnbanIPC{before: map[string]any{"banned": true}, after: map[string]any{"banned": false}}
+	cfg := withUnbanFakes(t, &f.fakeUnbanIPC, func(string, bool) (string, bool, error) {
 		t.Error("kernel reader used while the daemon answered")
 		return "", false, nil
 	})
+	newUnbanIPC = func() unbanIPC { return f }
 	if err := cmdUnban("203.0.113.15", cfg); err != nil {
 		t.Fatalf("answering daemon, banned: %v", err)
 	}
