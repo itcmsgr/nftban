@@ -505,7 +505,8 @@ _nftban_dsr_producer_coverage() { # $1=producer
     # An unreadable family is UNAVAILABLE for the whole producer — never ignored,
     # because ignoring it would let the readable family speak for both.
     [[ "$r4" == "UNKNOWN" || "$r6" == "UNKNOWN" ]] && { echo UNKNOWN; return 1; }
-    read -r c4 i4 <<<"$r4"; read -r c6 i6 <<<"$r6"
+    # "<covered> <intended>" is space-separated; the CLI runs with IFS=$'\n\t'.
+    IFS=$' \t\n' read -r c4 i4 <<<"$r4"; IFS=$' \t\n' read -r c6 i6 <<<"$r6"
     _nftban_dsr_log_family "$p" "$c4" "$i4" "$c6" "$i6"
 
     # ⛔ NEVER DO ARITHMETIC ON IPv6 COVERAGE IN SHELL. A single /48 is 2^80
