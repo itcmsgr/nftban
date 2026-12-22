@@ -87,6 +87,7 @@ check_ban_sets_v1240_test	cli/lib/nftban/tests/check_ban_sets_v1240_test.sh	cli	
 checksum_population_v1229_4_test	cli/lib/nftban/tests/checksum_population_v1229_4_test.sh	cross-cutting	test	core	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 cidr_merge_bounded_test	cli/lib/nftban/tests/cidr_merge_bounded_test.sh	geoban	test	cidr-conversion-boundedness	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	300		
 cidr_merge_failclosed_test	cli/lib/nftban/tests/cidr_merge_failclosed_test.sh	geoban	test	cidr-conversion-truth	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
+cidr_merge_rc2_errexit_v1241_test	cli/lib/nftban/tests/cidr_merge_rc2_errexit_v1241_test.sh	feeds	test	feeds	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 cidr_policy_parity_test	cli/lib/nftban/tests/cidr_policy_parity_test.sh	geoban	test	cidr-policy-parity	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 cleanup_reachability_v1229_3_test	cli/lib/nftban/tests/cleanup_reachability_v1229_3_test.sh	cross-cutting	test	core	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 cli_ban_timeout_no_mutation_test	cli/lib/nftban/tests/cli_ban_timeout_no_mutation_test.sh	cli	test	ban	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
@@ -290,6 +291,7 @@ health_failed_unit_remediation_v1222_1_test	cli/lib/nftban/tests/health_failed_u
 health_feed_kernel_parity_v1239_test	cli/lib/nftban/tests/health_feed_kernel_parity_v1239_test.sh	core	test	health	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 health_feeds_kernel_parity_cli_v1239_1_test	cli/lib/nftban/tests/health_feeds_kernel_parity_cli_v1239_1_test.sh	health	test	feeds-kernel-parity	ROOT_LAB	lab-manual	false	true	false	false	true	false			
 health_fix_never_removes_packages_v1241_test	cli/lib/nftban/tests/health_fix_never_removes_packages_v1241_test.sh	health	test	health-fix	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
+health_fix_polkit_source_missing_v1241_test	cli/lib/nftban/tests/health_fix_polkit_source_missing_v1241_test.sh	health	test	health	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 health_fix_run_ownership_v1241_test	cli/lib/nftban/tests/health_fix_run_ownership_v1241_test.sh	health	test	health	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 health_forward_egress_missing_v1241_test	cli/lib/nftban/tests/health_forward_egress_missing_v1241_test.sh	firewall	test	health	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 health_journalctl_bounded_v174_test	cli/lib/nftban/tests/health_journalctl_bounded_v174_test.sh	health	test	health-journalctl-bound	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
@@ -449,6 +451,7 @@ portscan_trusted_flow_test	cli/lib/nftban/tests/portscan_trusted_flow_test.sh	po
 postinst_state_read_no_abort_v1241_test	cli/lib/nftban/tests/postinst_state_read_no_abort_v1241_test.sh	packaging	test	postinst	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 posture_observation_truth_v1229_3_test	cli/lib/nftban/tests/posture_observation_truth_v1229_3_test.sh	health	test	health	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 posture_time_sync_v1239_test	cli/lib/nftban/tests/posture_time_sync_v1239_test.sh	security	test	posture	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+preflight_readonly_mount_named_v1241_test	cli/lib/nftban/tests/preflight_readonly_mount_named_v1241_test.sh	update	test	immutable-lifecycle	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 privacy_config_cli_redaction_v1241_test	cli/lib/nftban/tests/privacy_config_cli_redaction_v1241_test.sh	security	test	privacy-redaction	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	300		
 privacy_redactor_caller_faults_v1241_test	cli/lib/nftban/tests/privacy_redactor_caller_faults_v1241_test.sh	security	test	privacy-redaction	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	180		
 privacy_support_bundle_surfaces_v1241_test	cli/lib/nftban/tests/privacy_support_bundle_surfaces_v1241_test.sh	security	test	privacy-redaction	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	180		
