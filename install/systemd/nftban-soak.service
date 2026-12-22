@@ -84,6 +84,10 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 # caches state under /var/cache/nftban, and records state in /var/lib/nftban.
 # Ports.d + whitelist.d stay writable for SSH-safety-critical paths consistent
 # with the maintenance model. Shrinking below this breaks rebuild.
+# v1.241 (FS-RUN-ROOT, unit hardening): ProtectSystem=strict leaves /run writable (measured v1.237,
+# see nftban-firewall-validate.service). ReadOnlyPaths=/run makes it read-only (incl.
+# /run/systemd/system); only /run/nftban and /run/nftban-writers are re-opened.
+ReadOnlyPaths=/run
 ReadWritePaths=/var/lib/nftban /var/log/nftban /var/cache/nftban /run/nftban /run/nftban-writers /etc/nftban /etc/nftban/ports.d /etc/nftban/whitelist.d
 
 # Resource limits — aligned with nftban-maintenance.service proven pattern.
