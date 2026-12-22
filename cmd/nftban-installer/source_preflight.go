@@ -55,7 +55,7 @@ func checkSourceBinaries(exec executor.Executor, srcDir string) error {
 	if err != nil || want == "" {
 		return fmt.Errorf("no VERSION file in %s", srcDir)
 	}
-	hint := "Build them with ./build.sh in " + srcDir + ", or update from a package: nftban update"
+	hint := "Build it first: cd " + srcDir + " && ./build.sh (or update from a package: nftban update github)"
 	if version.Version != want {
 		return fmt.Errorf("the source tree is %s but the installer that runs is %s: bin/ is missing or was built from another version. %s", want, version.Version, hint)
 	}
@@ -96,12 +96,12 @@ func loadSourceSELinuxModule(exec executor.Executor, srcDir string, log *logging
 		return nil
 	}
 	return fmt.Errorf("SELinux is Enforcing and the NFTBan policy module of this source tree could not be loaded: %w. "+
-		"Run 'dnf install selinux-policy-devel make' and repeat, or install the nftban-core RPM", err)
+		"The nftban-core RPM carries a built module", err)
 }
 
 func buildAndLoadSELinuxModule(exec executor.Executor, tree string) error {
 	if !exec.FileExists(selinuxDevelMakefile) {
-		return fmt.Errorf("selinux-policy-devel is not installed")
+		return fmt.Errorf("the policy tools are missing, run 'dnf install selinux-policy-devel make' and repeat")
 	}
 	// Built in a temporary directory, never in the source tree.
 	dir := strings.TrimSpace(exec.Run("mktemp", "-d", "/var/tmp/nftban-selinux.XXXXXX").Stdout)
@@ -115,15 +115,21 @@ func buildAndLoadSELinuxModule(exec executor.Executor, tree string) error {
 		}
 	}
 	if r := exec.RunTimeout(3*time.Minute, "make", "-C", dir, "-f", selinuxDevelMakefile, "nftban.pp"); r.ExitCode != 0 {
-		return fmt.Errorf("the module does not build (make exit %d): %s", r.ExitCode, lastLine(r.Stdout+r.Stderr))
+		return fmt.Errorf("the module does not build (make exit %d): %s", r.ExitCode, firstError(r.Stdout+"\n"+r.Stderr))
 	}
 	if r := exec.RunTimeout(3*time.Minute, "semodule", "-i", filepath.Join(dir, "nftban.pp")); r.ExitCode != 0 {
-		return fmt.Errorf("semodule -i failed (exit %d): %s", r.ExitCode, lastLine(r.Stdout+r.Stderr))
+		return fmt.Errorf("semodule -i failed (exit %d): %s", r.ExitCode, firstError(r.Stdout+"\n"+r.Stderr))
 	}
 	return nil
 }
 
-func lastLine(s string) string {
+// firstError returns the first line of a tool output that names an error, else the last line.
+func firstError(s string) string {
 	l := strings.Split(strings.TrimSpace(s), "\n")
+	for _, x := range l {
+		if strings.Contains(x, "ERROR") || strings.Contains(x, "Failed to") {
+			return strings.TrimSpace(x)
+		}
+	}
 	return strings.TrimSpace(l[len(l)-1])
 }

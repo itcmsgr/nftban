@@ -21,6 +21,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -68,10 +69,10 @@ func TestSourceSELinuxModule(t *testing.T) {
 			m.RunResults["semodule:-l"] = executor.Result{Stdout: "base\nnftban\n"}
 		}, true, ""},
 		{"SELinux off", func(m *executor.MockExecutor) { m.RunResults["selinuxenabled:"] = executor.Result{ExitCode: 1} }, false, ""},
-		{"no policy tools", func(m *executor.MockExecutor) { delete(m.Files, selinuxDevelMakefile) }, false, "selinux-policy-devel is not installed"},
+		{"no policy tools", func(m *executor.MockExecutor) { delete(m.Files, selinuxDevelMakefile) }, false, "dnf install selinux-policy-devel make"},
 		{"build fails", func(m *executor.MockExecutor) {
-			m.RunResults[spMake] = executor.Result{ExitCode: 2, Stderr: "a\nsyntax error\n"}
-		}, false, "syntax error"},
+			m.RunResults[spMake] = executor.Result{ExitCode: 2, Stderr: "a\nnftban.te:9:ERROR 'syntax error'\nmake: Error 1\n"}
+		}, false, "nftban.te:9:ERROR"},
 		{"load fails", func(m *executor.MockExecutor) {
 			m.RunResults[spLoad] = executor.Result{ExitCode: 1, Stderr: "bad version"}
 		}, true, "bad version"},
@@ -167,6 +168,37 @@ func TestUpdatePassesOnlyInstallerFlags(t *testing.T) {
 			if !strings.Contains(string(flags), `"`+o[1]+`"`) {
 				t.Errorf("--%s is not an installer option", o[1])
 			}
+		}
+	}
+}
+
+// install.sh without bin/ runs the installed installer, which may be older than this check. So the
+// bootstrap itself refuses when the installed version is not the version of the tree.
+func TestInstallShRefusesOtherInstalledVersion(t *testing.T) {
+	b, err := os.ReadFile("../../install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		have string
+		exit int
+	}{{"v1.2.3", 0}, {"v1.2.2", 5}} {
+		tree, inst := t.TempDir(), t.TempDir()
+		s := strings.ReplaceAll(strings.Replace(string(b), "[[ $EUID -eq 0 ]]", "true", 1), "/usr/lib/nftban/bin", inst)
+		for p, body := range map[string]string{
+			filepath.Join(tree, "install.sh"):       s,
+			filepath.Join(tree, "VERSION"):          "1.2.3",
+			filepath.Join(inst, "nftband"):          "#!/bin/sh\necho nftband " + c.have + "\n",
+			filepath.Join(inst, "nftban-installer"): "#!/bin/sh\necho installer-ran\n",
+		} {
+			if err := os.WriteFile(p, []byte(body), 0o700); err != nil { // #nosec G306 -- test scripts must be executable
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.Command("bash", filepath.Join(tree, "install.sh")) // #nosec G204 -- test script
+		out, _ := cmd.CombinedOutput()
+		if cmd.ProcessState.ExitCode() != c.exit || strings.Contains(string(out), "installer-ran") != (c.exit == 0) {
+			t.Errorf("installed %s: exit %d, output %q", c.have, cmd.ProcessState.ExitCode(), out)
 		}
 	}
 }

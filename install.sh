@@ -57,12 +57,23 @@ set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INSTALLER="$SCRIPT_DIR/bin/nftban-installer"
-[[ -x "$INSTALLER" ]] || INSTALLER="/usr/lib/nftban/bin/nftban-installer"
-[[ -x "$INSTALLER" ]] || {
-    echo "Error: nftban-installer not found." >&2
-    echo "Run: $SCRIPT_DIR/install/download-binaries.sh" >&2
-    exit 1
-}
+if [[ ! -x "$INSTALLER" ]]; then
+    INSTALLER="/usr/lib/nftban/bin/nftban-installer"
+    [[ -x "$INSTALLER" ]] || {
+        echo "Error: nftban-installer not found." >&2
+        echo "Run: $SCRIPT_DIR/install/download-binaries.sh" >&2
+        exit 1
+    }
+    # No bin/ (a plain git clone): the installed binaries are used only when they are the version
+    # of this tree. An older installer would put the new scripts next to the old binaries.
+    WANT="v$(tr -d '[:space:]' < "$SCRIPT_DIR/VERSION")"
+    HAVE="$(/usr/lib/nftban/bin/nftband --version 2>/dev/null | awk '{print $2}')" || HAVE=""
+    [[ "$HAVE" == "$WANT" ]] || {
+        echo "Error: source install refused, nothing was changed: this tree is $WANT without bin/, the installed NFTBan is ${HAVE:-unknown}." >&2
+        echo "Build it first: cd $SCRIPT_DIR && ./build.sh (or update from a package: nftban update github)" >&2
+        exit 5
+    }
+fi
 
 export NFTBAN_SOURCE_DIR="$SCRIPT_DIR"
 exec "$INSTALLER" --source --mode=install "$@"
