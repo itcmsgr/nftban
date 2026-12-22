@@ -1538,6 +1538,7 @@ _whitelist_session_remove() {
     _whitelist_session_ensure_lock
     (
         flock 9 || { echo "ERROR: could not acquire session-whitelist lock" >&2; exit 1; }
+        grep -qE "^[[:space:]]*${ip//./\\.}([[:space:]#]|$)" "$_NFTBAN_SESSION_WHITELIST_PATH" || { echo "(nothing removed: $ip is not in $_NFTBAN_SESSION_WHITELIST_PATH)"; exit 0; }
 
     local tmp
     tmp=$(mktemp "${_NFTBAN_SESSION_WHITELIST_PATH}.XXXXXX")

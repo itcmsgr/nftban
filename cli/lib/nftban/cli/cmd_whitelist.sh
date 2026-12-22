@@ -1160,6 +1160,12 @@ nftban_whitelist_verify() {
     echo "──────────────────────────────────────────────────────────────────────────────"
     _nftban_wl_verify_family "IPv4" "4" "ip nftban"  "whitelist_ipv4"
     _nftban_wl_verify_family "IPv6" "6" "ip6 nftban" "whitelist_ipv6"
+    local _ign _ign_f
+    while IFS=$'\t' read -r _ign _ign_f; do
+        [[ -n "$_ign" ]] || continue
+        echo "  [WARN] $_ign in $_ign_f is ignored: a /0 entry would exempt every source from banning."
+        echo "         Fix: remove this line from the file. 'nftban sync' does not change it."
+    done < <(_nftban_wl_ignored_lines)
     echo ""
 
     if [[ "${_NFTBAN_WL_VERIFY_UNREADABLE:-0}" -gt 0 && "${_NFTBAN_WL_VERIFY_ANOM:-0}" -eq 0 ]]; then

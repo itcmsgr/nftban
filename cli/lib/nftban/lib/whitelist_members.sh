@@ -101,6 +101,19 @@ _nftban_wl_dir_status() {
     return 0
 }
 
+# v1.241: a /0 line (any address, /00 included) is never loaded: the Go loader ignores it
+# (internal/whitelist/loader.go). The readers below skip it too, so it is not expected in the kernel.
+_nftban_wl_is_whole_internet() { [[ "$1" =~ /0+$ ]]; }
+
+# The /0 lines in the files, one per line: ENTRY<TAB>FILE. For the operator: 'whitelist verify'.
+_nftban_wl_ignored_lines() {
+    local f
+    for f in "$_NFTBAN_WHITELIST_CONF_DIR"/*.conf; do
+        [[ -f "$f" && -r "$f" ]] || continue
+        awk -v f="$f" '{ sub(/#.*/, "") } $1 ~ /\/0+$/ { print $1 "\t" f }' "$f"
+    done
+}
+
 _nftban_wl_read_baseline() {
     local fam="$1" f line before_hash ip _wl_base _wl_prev _wl_p
     _nftban_wl_dir_status || return $?
@@ -138,6 +151,7 @@ _nftban_wl_read_baseline() {
             # shellcheck disable=SC2086
             ip=$(printf '%s' $before_hash | awk '{print $1}')
             [[ -z "$ip" ]] && continue
+            _nftban_wl_is_whole_internet "$ip" && continue
             if [[ "$fam" == "6" && "$ip" == *:* ]]; then
                 printf '%s\n' "${ip,,}"
             elif [[ "$fam" == "4" && "$ip" != *:* ]]; then
@@ -179,6 +193,7 @@ _nftban_wl_read_sessions() {
             # shellcheck disable=SC2086
             ip=$(printf '%s' $before_hash | awk '{print $1}')
             [[ -z "$ip" ]] && continue
+            _nftban_wl_is_whole_internet "$ip" && continue
             if [[ "$fam" == "6" && "$ip" == *:* ]]; then
                 printf '%s\n' "${ip,,}"
             elif [[ "$fam" == "4" && "$ip" != *:* ]]; then
