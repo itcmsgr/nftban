@@ -149,9 +149,11 @@ func TestWriteWhitelistExact_Kernel(t *testing.T) {
 	}
 	load(4 * time.Second)
 	end := time.Now().Add(4 * time.Second).UTC().Format(time.RFC3339)
+	gone := map[string]string{"ip": "192.0.2.99", "ip6": "2001:db8::99"} // ended before the write
+	past := time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
 	body := ""
 	for _, f := range fams {
-		body += f.stored + " # stored\n" + f.carried + " # stored\n" + f.timed + " # Session EXPIRES_AT=" + end + "\n"
+		body += f.stored + " # stored\n" + f.carried + " # stored\n" + f.timed + " # Session EXPIRES_AT=" + end + "\n" + gone[f.name] + " # Session EXPIRES_AT=" + past + "\n"
 	}
 	if err := os.WriteFile(dir+"/whitelist.d/99-manual.conf", []byte(body), 0o600); err != nil {
 		t.Fatal(err)
@@ -162,6 +164,9 @@ func TestWriteWhitelistExact_Kernel(t *testing.T) {
 	for _, f := range fams {
 		if !has(f, f.timed) {
 			t.Fatalf("%s: stored write left the timed entry out", f.name)
+		}
+		if has(f, gone[f.name]) {
+			t.Fatalf("%s: an entry that had ended came back", f.name)
 		}
 	}
 	time.Sleep(6 * time.Second)

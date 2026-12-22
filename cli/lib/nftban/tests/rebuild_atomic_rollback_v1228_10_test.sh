@@ -52,6 +52,9 @@ export NFTBAN_RUN_DIR="$WORK/run" NFTBAN_WRITERS_DIR="$WORK/run"
 # shellcheck source=/dev/null
 source "$(dirname "$SRC")/../lib/nft_writers.sh"
 
+# v1.241: a recording nftban-core in the sandbox, never the installed one.
+export NFTBAN_LIB_DIR="$WORK/lib" NFTBAN_CONFIG_DIR="$WORK/etc" CORE_LOG="$WORK/core.log"; mkdir -p "$WORK/lib/bin"; : > "$CORE_LOG"
+printf '#!/bin/bash\necho "$*" >> "$CORE_LOG"; [[ -z "${CORE_FAIL:-}" ]] || { echo "no netlink"; exit 1; }\n' > "$WORK/lib/bin/nftban-core"; chmod +x "$WORK/lib/bin/nftban-core"
 FN="$WORK/fn.sh"
 awk '/^_rebuild_rollback\(\) \{/{f=1} f{print} f&&/^\}$/{exit}' "$SRC" > "$FN"
 # v1.241: the rollback feeds nft through the product's _fw_nft_stdin (real code, extracted too).
@@ -125,6 +128,13 @@ logged()     { grep -qF -- "$2" "$1/nft.log" 2>/dev/null; }
 # That defect made every "zero mutation" assertion compare against "0\n0" and fail.
 mutations()  { grep -cE '^-f |^-c -f ' "$1/nft.log" 2>/dev/null; true; }
 commits()    { grep -cE '^-f ' "$1/nft.log" 2>/dev/null; true; }
+
+echo "--- W. v1.241: the stored whitelist is written exactly after a committed rollback ---"
+WX="ruleset whitelist-exact --stored $WORK/etc"
+D="$WORK/s_wl"; mk_snapshot "$D" VALID; RC=$(run_rollback "$D")
+[[ "$RC" == "0" && "$(cat "$CORE_LOG")" == "$WX" ]] && ok "committed rollback: exact whitelist write, once" || no "exact write after a committed rollback" "rc=$RC $(tr '\n' ' ' < "$CORE_LOG")"
+RC=$(CORE_FAIL=1 run_rollback "$D"); [[ "$RC" == "0" ]] && ok "its failure does not fail the rollback" || no "failed exact write failed the rollback" "rc=$RC"
+: > "$CORE_LOG"; RC=$(NFT_FAIL=commit run_rollback "$D"); [[ "$RC" != "0" && ! -s "$CORE_LOG" ]] && ok "refused commit: no exact write" || no "exact write after a refused commit" "rc=$RC"
 
 # ---------------------------------------------------------------- eligibility
 echo "--- A. rollback eligibility consumes the A2 snapshot_state contract ---"

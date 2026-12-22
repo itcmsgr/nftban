@@ -151,6 +151,19 @@ nftban_nft_write() {
     nftban_writers_run nft "$@"
 }
 
+# nftban_whitelist_exact_stored: write the stored whitelist (whitelist.d) exactly, with the writer of
+# the daemon's sync. For a caller that has just loaded a kernel DUMP as nft text (rollback, restore):
+# nft joins neighbouring whitelist entries into one range with one lifetime, so a stored entry could
+# leave the kernel with a timed one, and a dump also brings back timed entries that have ended since.
+# Prints the reason and returns 1 when it was not written; the loaded entries then stay.
+nftban_whitelist_exact_stored() {
+    local core="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core" out
+    out="$(nftban_writers_run timeout 60 "$core" ruleset whitelist-exact --stored "${NFTBAN_CONFIG_DIR:-/etc/nftban}" 2>&1)" && return 0
+    out="${out//$'\n'/ }"
+    printf '%s' "${out:0:300}"
+    return 1
+}
+
 # v1.238.2: the root-lock helpers are called by module_authority.sh's EXPORTED
 # _nftban_plan_lock_acquire / _nftban_plan_lock_release, so they must reach the same child shells
 # (see the export note in module_authority.sh). Guarded by exported_function_closure_v1238_2_test.
