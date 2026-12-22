@@ -81,6 +81,10 @@ LockPersonality=true
 # /etc/nftban: firewall reload/rebuild writes .nftables.conf.tmp + rendered nftables.conf
 # /etc/nftban/ports.d and /etc/nftban/whitelist.d: SSH lockout prevention
 # /var/lib/nftban, /var/log/nftban, /var/cache/nftban, /run/nftban: normal state
+# v1.241 (FS-RUN-ROOT, unit hardening): ProtectSystem=strict leaves /run writable (measured v1.237,
+# see nftban-firewall-validate.service). ReadOnlyPaths=/run makes it read-only (incl.
+# /run/systemd/system); only /run/nftban and /run/nftban-writers are re-opened.
+ReadOnlyPaths=/run
 ReadWritePaths=/var/lib/nftban /var/log/nftban /var/cache/nftban /run/nftban /run/nftban-writers /etc/nftban /etc/nftban/ports.d /etc/nftban/whitelist.d /etc/logrotate.d
 
 # Network access (IPC socket + curl for SSH port detection)
