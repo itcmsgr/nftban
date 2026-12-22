@@ -275,6 +275,44 @@ chk=$(bash -c 'source "$1/lib/nftban_config_kv.sh"; nftban_config_kv_read "$2/me
     && [[ -n "$(ls "$Q/pending")" ]] && grep -q "TASK_PAYLOAD_FILE=\"$ent/meta.sh\"" "$Q"/pending/*.task \
     && ok "W1 spool entry: sanitized one-line values, body inside the entry, task queued" || bad "W1 spool writer (rc=$rc): $chk"
 
+# --- W2-W5: F6 crash recovery: a task claimed by a processor that is gone is recovered --------------
+# (the lock holder is the only processor; before v1.241 only the stuck-lock path did this, so after a
+# crash or a reboot a claimed task stayed in work/ and never ran again). A recovered orphan counts as
+# one failed attempt through the existing failure path, so it ends in the DLQ at QUEUE_MAX_RETRIES.
+plant_ok() {      # $1 file, $2 retries: a well-formed task
+    printf '%s\n' "TASK_ID=\"$ID1\"" 'TASK_TYPE="feeds_sync"' 'TASK_DESCRIPTION="w"' \
+        'TASK_CREATED_EPOCH="1"' "TASK_RETRIES=\"$2\"" 'TASK_NEXT_ATTEMPT_EPOCH="0"' \
+        'TASK_LAST_ERROR=""' 'TASK_PAYLOAD_FILE=""' > "$1"
+}
+fresh
+plant_ok "$Q/work/$ID1.task" 0; printf '4194303\n1\n' > "$TOP/f/run/queue.lock"
+NFTBAN_QUEUE_LOCK_STUCK_THRESHOLD=0 qrun '_queue_acquire_lock' >/dev/null 2>&1; rc=$?
+[[ $rc -eq 0 && ! -e "$Q/work/$ID1.task" ]] && grep -q '^TASK_RETRIES="1"$' "$Q/pending/$ID1.task" 2>/dev/null \
+    && ok "W2 stale lock (dead processor): its claimed task is back in pending, one attempt counted" \
+    || bad "W2 orphan not recovered (rc=$rc): $(ls "$Q/work" "$Q/pending")"
+fresh
+plant_ok "$Q/work/$ID1.task" 0
+qrun '_queue_acquire_lock' >/dev/null 2>&1; rc=$?
+[[ $rc -eq 0 && -f "$Q/work/$ID1.task" && ! -e "$Q/pending/$ID1.task" ]] \
+    && ok "W3 a task claimed less than the stuck threshold ago is left in work (a live processor's)" || bad "W3 fresh claim moved (rc=$rc)"
+fresh
+echo WORKCOPY > "$Q/work/$ID1.task"; echo PENDINGCOPY > "$Q/pending/$ID1.task"
+NFTBAN_QUEUE_LOCK_STUCK_THRESHOLD=0 qrun '_queue_acquire_lock' >/dev/null 2>&1
+[[ "$(cat "$Q/pending/$ID1.task")" == PENDINGCOPY && "$(cat "$Q/work/$ID1.task")" == WORKCOPY ]] \
+    && ok "W4 a pending task of the same name is never overwritten" || bad "W4 pending overwritten"
+fresh
+plant_ok "$Q/work/$ID1.task" 0; n=0
+while (( n < 3 )); do   # QUEUE_MAX_RETRIES=3: each round the processor "dies" holding the task
+    [[ -f "$Q/pending/$ID1.task" ]] && mv "$Q/pending/$ID1.task" "$Q/work/"
+    rm -f "$TOP/f/run/queue.lock"
+    NFTBAN_QUEUE_MAX_RETRIES=3 NFTBAN_QUEUE_LOCK_STUCK_THRESHOLD=0 qrun '_queue_acquire_lock && _queue_release_lock' >/dev/null 2>&1
+    n=$((n + 1))
+done
+[[ -f "$Q/dlq/$ID1.task" && ! -e "$Q/pending/$ID1.task" && ! -e "$Q/work/$ID1.task" ]] \
+    && grep -q '^TASK_DLQ_REASON="max_retries_exceeded"$' "$Q/dlq/$ID1.task" \
+    && ok "W5 an orphan recovered QUEUE_MAX_RETRIES times ends in the DLQ, not in pending" \
+    || bad "W5 orphan loop not bounded: work=[$(ls "$Q/work")] pending=[$(ls "$Q/pending")] dlq=[$(ls "$Q/dlq")]"
+
 # --- G1: gate R-7 on a planted fixture tree ------------------------------------------
 G="$TOP/g"
 mkdir -p "$G/scripts/ci" "$G/build" "$G/internal/logretention" "$G/cli/lib/nftban/lib"

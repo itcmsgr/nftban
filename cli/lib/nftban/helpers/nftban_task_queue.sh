@@ -526,13 +526,8 @@ _queue_acquire_lock() {
                     sleep 1
                 fi
 
-                # Clean up any orphaned work tasks
-                local orphan_task
-                for orphan_task in "$QUEUE_WORK_DIR"/*.task; do
-                    [[ ! -f "$orphan_task" ]] && continue
-                    _queue_log "WARN" "Moving orphaned work task back to pending: $(basename "$orphan_task")"
-                    mv "$orphan_task" "$QUEUE_PENDING_DIR/" 2>/dev/null || true
-                done
+                # Clean up any orphaned work tasks (the stuck processor was just killed)
+                _queue_recover_orphaned_work 0
 
                 rm -f "$QUEUE_LOCK_FILE"
                 _queue_counter_inc "lock_recoveries_total"
@@ -551,6 +546,33 @@ _queue_acquire_lock() {
     # Acquire lock with PID and timestamp
     echo "$$" > "$QUEUE_LOCK_FILE"
     echo "$now" >> "$QUEUE_LOCK_FILE"
+    _queue_recover_orphaned_work "$QUEUE_LOCK_STUCK_THRESHOLD"
+    return 0
+}
+
+# _queue_recover_orphaned_work <min-age-seconds> : called with the lock held. v1.241 F6 (data
+# loss): before, only the stuck-lock path moved work/ tasks back; after a processor crash or a
+# reboot (the lock in /run does not survive it) the claimed task stayed in work/ and never ran
+# again. A task claimed (renamed into work/, which sets its ctime) at least <min-age-seconds> ago
+# belongs to a processor that is gone: a live one would have been killed as stuck at that age.
+# The orphan counts as one failed attempt through the existing failure path
+# (_queue_handle_failure): back to pending with backoff, or to the DLQ at QUEUE_MAX_RETRIES,
+# so a task that kills its processor cannot loop forever. A pending task of the same name is
+# never overwritten.
+_queue_recover_orphaned_work() {
+    local min_age="${1:-0}" orphan_task now claimed
+    now=$(date +%s)
+    for orphan_task in "$QUEUE_WORK_DIR"/*.task; do
+        [[ -f "$orphan_task" && ! -L "$orphan_task" ]] || continue
+        claimed=$(stat -c %Z -- "$orphan_task" 2>/dev/null) || continue
+        (( now - claimed >= min_age )) || continue
+        if [[ -e "$QUEUE_PENDING_DIR/${orphan_task##*/}" ]]; then
+            _queue_log "WARN" "Orphaned work task $(basename "$orphan_task") also exists in pending; left in work"
+            continue
+        fi
+        _queue_log "WARN" "Recovering orphaned work task (counts as a failed attempt): $(basename "$orphan_task")"
+        _queue_handle_failure "$orphan_task" "orphaned in work: processor gone" >/dev/null 2>&1 || true
+    done
     return 0
 }
 
