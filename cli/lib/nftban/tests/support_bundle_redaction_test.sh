@@ -83,6 +83,11 @@ FIXTURE=$(printf '%s\n' \
   "feed url https://feeduser:${M}-urlpass@feeds.example.test/list.txt" \
   "password ${M}-netrc" \
   "SMTP handshake -> Auth User: ${M}-authuser" \
+  "NFTBAN_CONNECTOR_WEBHOOK_URL=\"https://hooks.example.test/services/${M}-path\"" \
+  "PORTSCAN_NOTIFY_WEBHOOK_URL=https://hooks.example.test/x?id=${M}-query" \
+  "NFTBAN_CONNECTOR_WEBHOOK_HEADERS='{\"X-Key\":\"${M}-header\"}'" \
+  '"webhook_url": "https://hooks.example.test/'"${M}"'-json"' \
+  "TRUST_AWS_URL=\"https://ranges.example.test/ip-ranges.json\"" \
   "Recipient: alice@example.com")
 OUT="$(printf '%s' "$FIXTURE" | scrub)"
 
@@ -92,6 +97,7 @@ if printf '%s' "$OUT" | grep -q "$M"; then
 else
     ok "all marked secrets scrubbed (pass/token/key/sasl/bearer/url-cred/netrc/auth-user)"
 fi
+case "$OUT" in *'TRUST_AWS_URL="https://ranges.example.test/ip-ranges.json"'*) ok "a URL without a secret survives" ;; *) no "ordinary URL over-redacted" ;; esac
 # Recipient local-part scrubbed, domain kept
 echo "$OUT" | grep -q 'Recipient: alice@' && no "Recipient local-part LEAKED" \
     || ok "Recipient local-part scrubbed"
@@ -113,6 +119,18 @@ if printf '%s' "$NOLIB" | grep -q "$M"; then
     no "FAIL-OPEN: secrets passed through when redactor unavailable"
 else
     ok "fail-closed when redactor unavailable (no raw cat-through)"
+fi
+
+# --- A file this account cannot read: a named gap, not a redaction failure (v1.241) ---
+awk '/^_redact_file\(\) \{/{f=1} f{print} f&&/^\}/{exit}' "$SUPPORT" > "$WORK/rf.sh"
+printf 'API_KEY=%s-unread\n' "$M" > "$WORK/closed.conf"; chmod 000 "$WORK/closed.conf"
+if [[ -r "$WORK/closed.conf" ]]; then
+    echo "  [SKIP] unreadable file: this account reads every file (root)"
+else
+    rc=0; bash -c "source '$LIB'; source '$FN'; source '$WORK/rf.sh'; _SUPPORT_LEDGER='$WORK/ledger'; _redact_file '$WORK/closed.conf' '$WORK/closed.out'" || rc=$?
+    if [[ $rc -eq 4 && ! -s "$WORK/ledger" && "$(cat "$WORK/closed.out")" == "# Not collected: $WORK/closed.conf cannot be read by "* ]]; then
+        ok "unreadable file is named as not collected and recorded as no redaction failure"
+    else no "unreadable file: rc=$rc"; fi
 fi
 
 # --- Idempotency --------------------------------------------------------------

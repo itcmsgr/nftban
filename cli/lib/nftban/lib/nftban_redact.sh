@@ -52,8 +52,10 @@ readonly NFTBAN_REDACT_MARKER_UNAVAILABLE='[REDACTION-UNAVAILABLE: do not share]
 # built from it, and the config CLI classifier (core/nftban_config_schema.sh)
 # reads it through nftban_redact_key_is_credential / this string, so there is no
 # second pattern registry. MAXMIND_KEY is an explicit segment (bare KEY stays
-# excluded: KAFKA_PARTITION_KEY is not a credential).
-readonly NFTBAN_REDACT_KEY_CLASS='PASSWORD|PASS|SECRET|TOKEN|API_?KEY|APIKEY|AUTH|LICENSE_KEY|MAXMIND_KEY|SASL_PASSWORD|SASL_PASS'
+# excluded: KAFKA_PARTITION_KEY is not a credential). WEBHOOK_URL and WEBHOOK_HEADERS
+# (v1.241): chat and alert services put the secret in the URL path or in a header, so the
+# whole value is a credential.
+readonly NFTBAN_REDACT_KEY_CLASS='PASSWORD|PASS|SECRET|TOKEN|API_?KEY|APIKEY|AUTH|LICENSE_KEY|MAXMIND_KEY|SASL_PASSWORD|SASL_PASS|WEBHOOK_URL|WEBHOOK_HEADERS'
 
 # -----------------------------------------------------------------------------
 # PATTERN REGISTRY — one authoritative set. Each entry is a GNU-sed -E program.
