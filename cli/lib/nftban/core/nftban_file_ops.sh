@@ -83,7 +83,7 @@ _nftban_fo_dir_ok() {
 _nftban_fo_target_ok() {
   local target="$1" info ftype nlink uid gid mode
   if [[ ! -e "$target" && ! -L "$target" ]]; then return 0; fi
-  info="$(stat -c '%F|%h|%u|%g|%a' -- "$target" 2>/dev/null)" || { _nftban_fo_refuse "cannot stat $target"; return 1; }
+  info="$(LC_ALL=C stat -c '%F|%h|%u|%g|%a' -- "$target" 2>/dev/null)" || { _nftban_fo_refuse "cannot stat $target"; return 1; }
   ftype="${info%%|*}"; info="${info#*|}"
   nlink="${info%%|*}"; info="${info#*|}"
   uid="${info%%|*}"; info="${info#*|}"
