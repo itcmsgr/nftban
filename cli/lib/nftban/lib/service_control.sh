@@ -1088,7 +1088,10 @@ nftban_enable_all() {
     if [[ -n "$_en_apply" ]]; then
         echo "⏳ PENDING CONFIRM (apply $_en_apply): test NEW connections now (SSH, published ports, container traffic)."
         echo "   Keep it:  nftban firewall confirm $_en_apply"
-        echo "   Without a confirm it is rolled back automatically at the deadline shown above, or at a reboot."
+        local _en_dl=""
+        declare -F cc_get >/dev/null 2>&1 && _en_dl="$(cc_get deadline_epoch)"
+        if [[ "$_en_dl" =~ ^[0-9]+$ ]]; then echo "   Without a confirm it is rolled back automatically at $(date -u -d "@$_en_dl" '+%Y-%m-%d %H:%M:%S UTC'), or at a reboot."
+        else echo "   Without a confirm it is rolled back automatically, also at a reboot. Deadline: nftban firewall rollback --help"; fi
         echo ""
     fi
 

@@ -189,6 +189,36 @@ hung one**. If a rebuild appears stuck, diagnose it from outside the installer â
 whether `nft` is running and whether the process is consuming CPU â€” rather than assuming a
 timeout will resolve it.
 
+### What an automatic rollback changes (as of v1.241)
+
+`nftban firewall rebuild --confirm` and an activation that waits for a confirm are undone when nobody
+confirms them. The rollback undoes that one change. It does not go back in time.
+
+| Item | After the rollback |
+|---|---|
+| Settings (`conf.d` and other configuration files) | as in the last applied configuration |
+| Entry in `whitelist.d`, `blacklist.d` or `ports.d` that only this change put in force | removed again, and named in the output |
+| Entry that this change dropped while it was still in force | put back, and named in the output |
+| Ban, unban, whitelist entry or port from before the change that was already in force | kept |
+| Ban, unban, whitelist entry or port made during the confirmation window | kept, in the file and in the kernel |
+| Tables of other software | not touched |
+
+The command prints the files that would return before you confirm. A settings file that somebody edits
+during the window is not overwritten: the rollback stops, names the file, and holds NFTBan's writers.
+
+A rollback at boot restores the files; the kernel then loads the last confirmed rules. Bans that exist
+only in the kernel do not survive a reboot.
+
+Up to v1.240.0 the rollback restored the whole list files. A ban removed earlier could come back, and
+a new ban or whitelist entry could be lost.
+
+Check after a rollback:
+
+```bash
+nftban list banned
+nftban whitelist verify
+```
+
 ### Safe fallback ruleset (removed)
 
 As of v1.241, the repository no longer carries `install/nftables/nftables-safe.conf`. It was never

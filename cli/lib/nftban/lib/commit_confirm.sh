@@ -314,8 +314,10 @@ cc_apply_begin() {
     # apply" conflicts, writers held). Filtered here, not in cc_manifest, so a baseline
     # recorded by an older version does not reintroduce them.
     local _p _b _c
-    : > "$CC_WORK/changeset"
+    : > "$CC_WORK/changeset"; : > "$CC_WORK/list-delta"
     while IFS=$'\t' read -r _p _b _c; do
+        # v1.241: a list is in the change set only with the entries this apply puts in or out of force.
+        if _cc_is_list "$_p" && ! _cc_list_delta "$_p" "$CC_BASE/config/${_p#./}" "$CC_WORK/candidate-config/${_p#./}"; then continue; fi
         if [[ "$_p" == ./rules.d/* ]] && { cc_is_rendered_fragment "$CC_WORK/candidate-config/$_p" \
                 || cc_is_rendered_fragment "$CC_BASE/config/$_p"; }; then
             continue
@@ -369,6 +371,13 @@ cc_apply_loaded() {  # loaded_ruleset
     echo "  It is rolled back automatically at $(cc_utc "$(cc_get deadline_epoch)") unless you confirm:"
     echo "      nftban firewall confirm ${CC_APPLY_ID}"
     echo "  Test access with a NEW connection before confirming. The boot projection is NOT updated until confirm."
+    # v1.241: what a rollback would change is said before it happens.
+    if [[ -s "$CC_WORK/changeset" ]]; then
+        echo "  Without a confirm these files return to the last applied configuration:"
+        cut -f1 "$CC_WORK/changeset" | sed -n -e 's|^\./|      |' -e '1,20p'
+        local _n; _n=$(wc -l < "$CC_WORK/changeset"); (( _n > 20 )) && echo "      ... and $((_n - 20)) more"
+    fi
+    echo "  Bans, unbans, whitelist entries and ports already in force, or changed from now on, are kept."
 }
 
 # The candidate failed to load (nft -f is atomic: nothing changed). Disarm and forget.
@@ -482,48 +491,208 @@ _cc_restore_meta_diff() {
     return 0
 }
 
-# v1.241 BUG-COMMIT-CONFIRM-ROLLBACK-FAILED-DOCKER-HOST-SYSTEM-WHITELIST-SYNC-CONFLICT: the
-# rebuild's own `nftban whitelist sync` (step [6/12], after the arm) appends each new host interface
-# address to the system whitelist (a container start on a Docker host). Those lines are OWNERSHIP-ONLY
-# (self-ban protection, no kernel accept), so they are not an operator edit.
-# _cc_syswl_ownership_additions <live> <candidate copy>: succeeds only when the live file is the
-# candidate with lines ADDED (no line removed or changed) and every added line is ownership-only per
-# nftban_whitelist_line_is_ownership_only (nft_ipc.sh; the previous live line is passed for a bare
-# line). It then prints EVERY ownership-only line of the live file, in order: the caller appends those
-# whose address the baseline lacks, so a host address kept by an earlier rollback (in the candidate,
-# not in the baseline) is not lost either (owner 2026-12-21: no loss, no duplicate). Anything else, or
-# the classifier unavailable, fails: the caller keeps it a conflict. A trust line (admin session,
-# whitelistme, localhost, a bare line of unknown origin) is never ownership-only, never appended.
-_cc_syswl_ownership_additions() {
-    local live="$1" cand="$2" n line prev
-    declare -F nftban_whitelist_line_is_ownership_only >/dev/null 2>&1 \
-        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_ipc.sh" >/dev/null 2>&1 || true
-    declare -F nftban_whitelist_line_is_ownership_only >/dev/null 2>&1 || return 1
-    [[ -f "$live" ]] || return 1
-    [[ -f "$cand" ]] || cand=/dev/null
-    local -a cur_lines=(); mapfile -t cur_lines < "$live"
-    # Every candidate line (counted) must still be in the live file: nothing removed or changed.
-    awk -v c="$cand" 'BEGIN { while ((getline l < c) > 0) want[l]++ }
-        { if (want[$0] > 0) want[$0]-- } END { for (k in want) if (want[k] > 0) exit 1 }' "$live" || return 1
-    local added
-    added=$(awk -v c="$cand" 'BEGIN { while ((getline l < c) > 0) have[l]++ }
-        { if (have[$0] > 0) have[$0]--; else print FNR }' "$live") || return 1
-    [[ -n "$added" ]] || return 1
-    while IFS= read -r n; do
-        line="${cur_lines[n-1]}"; prev=""; (( n > 1 )) && prev="${cur_lines[n-2]}"
-        nftban_whitelist_line_is_ownership_only "00-system.conf" "$line" "$prev" || return 1
-    done <<< "$added"
-    local out=""
-    for (( n = 0; n < ${#cur_lines[@]}; n++ )); do
-        line="${cur_lines[n]}"; prev=""; (( n > 0 )) && prev="${cur_lines[n-1]}"
-        # A bare ownership line is ownership-only only right after its maintenance header: emit the
-        # header with it, so the appended copy is never read as a trust line of unknown origin.
-        if nftban_whitelist_line_is_ownership_only "00-system.conf" "$line" "$prev"; then
-            [[ "$line" == *"#"* ]] || out+="${prev}"$'\n'
-            out+="${line}"$'\n'
-        fi
+# -----------------------------------------------------------------------------
+# v1.241 ROLLBACK BOUNDARY (owner 2026-12-22): the rollback undoes what the apply did, not what was
+# done before it or next to it.
+#
+# whitelist.d, blacklist.d and ports.d are LISTS whose entries are normally put in force by their own
+# command (ban, unban, whitelist, port), without a rebuild. The applied baseline is older than those
+# commands, so "different from the baseline" does not mean "changed by this apply": restoring the
+# whole files lost bans and whitelist entries and brought removed bans back. For these files the
+# question is asked per entry, against the kernel BEFORE the apply:
+#   - added to the file and already in force        -> independent, stays;
+#   - added to the file and not yet in force        -> the apply puts it in force: undone (and named);
+#   - removed from the file and no longer in force  -> independent, stays removed;
+#   - removed from the file and still in force      -> the apply drops it: put back (and named).
+#     A single banned address is the exception: a rebuild keeps kernel bans, so it never drops one.
+# Every change made to a list after the apply is independent and stays. All other files are
+# configuration: they return to the applied baseline as before.
+# -----------------------------------------------------------------------------
+_cc_is_list() { [[ "$1" == ./whitelist.d/*.conf || "$1" == ./blacklist.d/*.conf || "$1" == ./ports.d/*.conf ]]; }
+
+# _cc_list_entries <path> <file>: one line per entry: element, family, set, single|net|port, full line.
+# Comments, expired session entries and host-owned addresses (never in force) are left out.
+_cc_list_entries() {
+    local path="$1" f="$2" line prev="" p="" tok fam set kind proto dir now exp
+    [[ -f "$f" ]] || return 0
+    now=$(cc_now)
+    if [[ "$path" == ./whitelist.d/* ]] && ! declare -F nftban_whitelist_line_is_ownership_only >/dev/null 2>&1; then
+        # shellcheck source=/dev/null
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_ipc.sh" >/dev/null 2>&1 || true
+    fi
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        p="$prev"; prev="$line"
+        tok="${line%%#*}"; tok="${tok//[[:space:]]/}"
+        [[ -n "$tok" ]] || continue
+        case "$path" in
+            ./ports.d/*)
+                IFS=/ read -r tok proto dir _ <<< "$tok"
+                [[ "$tok" =~ ^[0-9]+$ ]] || continue
+                case "${proto,,}" in u*) proto=udp ;; *) proto=tcp ;; esac
+                case "${dir,,}" in o*) dir=out ;; *) dir=in ;; esac
+                fam=ip; set="${proto}_ports_${dir}"; kind=port ;;
+            *)
+                if [[ "$line" == *EXPIRES_AT=* ]]; then
+                    exp="${line#*EXPIRES_AT=}"; exp="${exp%%[[:space:]]*}"
+                    exp=$(date -u -d "$exp" +%s 2>/dev/null) || exp=$((now + 1))
+                    (( exp > now )) || continue
+                fi
+                if [[ "$tok" == *:* ]]; then fam=ip6; tok="${tok%/128}"; else fam=ip; tok="${tok%/32}"; fi
+                kind=single; [[ "$tok" == */* ]] && kind=net
+                if [[ "$path" == ./whitelist.d/* ]]; then
+                    if declare -F nftban_whitelist_line_is_ownership_only >/dev/null 2>&1 \
+                       && nftban_whitelist_line_is_ownership_only "${path##*/}" "$line" "$p"; then continue; fi
+                    set="whitelist_ipv4"; [[ "$fam" == ip6 ]] && set="whitelist_ipv6"
+                else
+                    set="blacklist_ipv4"; [[ "$kind" == single ]] && set="blacklist_manual_ipv4"
+                    [[ "$fam" == ip6 ]] && set="${set%4}6"
+                fi ;;
+        esac
+        printf '%s\t%s\t%s\t%s\t%s\n' "$tok" "$fam" "$set" "$kind" "${line//$'\t'/ }"
+    done < "$f"
+}
+
+# _cc_in_force <family> <set> <element>...: prints the elements the kernel set holds. One query for all;
+# only when it fails (one is missing) the list is halved.
+_cc_in_force() {
+    local fam="$1" set="$2" h; shift 2
+    (( $# )) || return 0
+    if ( IFS=,; nft get element "$fam" nftban "$set" "{ $* }" ) >/dev/null 2>&1; then printf '%s\n' "$@"; return 0; fi
+    (( $# == 1 )) && return 0
+    h=$(( $# / 2 ))
+    _cc_in_force "$fam" "$set" "${@:1:h}"; _cc_in_force "$fam" "$set" "${@:h+1}"
+}
+
+# _cc_list_delta <path> <base file> <candidate file> (before the apply): writes the entries that belong
+# to the apply to $CC_WORK/list-delta as "<add|del> path element family set line". rc 0 = there are some.
+# A set that is not in the pre-apply kernel dump is not judged: nothing can be told apart, so its entries
+# stay as they are.
+_cc_list_delta() {
+    local path="$1" b="$2" c="$3" n=0 op src other fam set
+    [[ -f "$CC_WORK/list-delta" ]] || : > "$CC_WORK/list-delta"
+    _cc_list_entries "$path" "$b" > "$CC_WORK/.lb"; _cc_list_entries "$path" "$c" > "$CC_WORK/.lc"
+    for op in add del; do
+        if [[ $op == add ]]; then src="$CC_WORK/.lc"; other="$CC_WORK/.lb"; else src="$CC_WORK/.lb"; other="$CC_WORK/.lc"; fi
+        awk -F'\t' -v o="$other" -v op="$op" 'BEGIN { while ((getline l < o) > 0) { split(l, a, "\t"); s[a[1] a[3]] = 1 } }
+            !s[$1 $3]++ && !(op == "del" && $4 == "single" && $3 ~ /^blacklist_/)' "$src" > "$CC_WORK/.ld"
+        while IFS=$'\t' read -r fam set; do
+            [[ -n "$set" ]] || continue
+            awk -v t="table $fam nftban" -v s="$set" 'index($0, "table ") == 1 { in_t = (index($0, t) == 1) } in_t && $1 == "set" && $2 == s { f = 1 } END { exit !f }' \
+                "$CC_WORK/kernel-before.nft" 2>/dev/null || continue
+            local -a els=()
+            mapfile -t els < <(awk -F'\t' -v f="$fam" -v s="$set" '$2 == f && $3 == s { print $1 }' "$CC_WORK/.ld")
+            : > "$CC_WORK/.lf"
+            local i
+            for (( i = 0; i < ${#els[@]}; i += 500 )); do _cc_in_force "$fam" "$set" "${els[@]:i:500}" >> "$CC_WORK/.lf"; done
+            awk -F'\t' -v OFS='\t' -v k="$CC_WORK/.lf" -v f="$fam" -v s="$set" -v op="$op" -v p="$path" '
+                BEGIN { while ((getline l < k) > 0) on[l] = 1 }
+                $2 == f && $3 == s && ((op == "add") != ($1 in on)) { print op, p, $1, $2, $3, $5 }' "$CC_WORK/.ld" >> "$CC_WORK/list-delta"
+        done < <(cut -f2,3 "$CC_WORK/.ld" | sort -u)
     done
-    printf '%s' "$out"
+    rm -f "$CC_WORK/.lb" "$CC_WORK/.lc" "$CC_WORK/.ld" "$CC_WORK/.lf"
+    n=$(awk -F'\t' -v p="$path" '$2 == p' "$CC_WORK/list-delta" | wc -l)
+    (( n > 0 ))
+}
+
+# _cc_restore_list <path> <live> <baseline copy>: undo the entries of this apply in the live list and
+# leave every other line alone. The file keeps its owner and mode (written in place).
+_cc_restore_list() {
+    local path="$1" live="$2" ref="$3" tmp err md el line
+    tmp=$(mktemp -p "$CC_WORK" .list.XXXXXX) || return 1
+    awk -F'\t' -v p="$path" '$1 == "add" && $2 == p { print $6 }' "$CC_WORK/list-delta" > "$tmp.add"
+    awk -F'\t' -v p="$path" '$1 == "del" && $2 == p { print $3 "\t" $6 }' "$CC_WORK/list-delta" > "$tmp.del"
+    if [[ ! -f "$live" ]]; then
+        [[ -s "$tmp.del" && -f "$ref" ]] || { rm -f "$tmp" "$tmp".*; return 0; }
+        # The whole file was removed: its baseline copy (mode, owner) with the entries to put back.
+        printf '%s\n' "$path" >> "$CC_WORK/recreated-lists"
+        if ! err=$(mkdir -p "$(dirname "$live")" 2>&1 && cp -pf "$ref" "$live" 2>&1); then
+            printf '%s\tcopy reported: %s\t%s\n' "${path#./}" "$(_cc_oneline "$err")" "cp -p '${ref}' '${live}'" >> "$CC_WORK/restore-meta"
+            [[ -f "$live" ]] || { rm -f "$tmp" "$tmp".*; return 0; }
+        fi
+        cut -f2- "$tmp.del" > "$tmp.keep"
+        awk -v k="$tmp.keep" 'BEGIN { while ((getline l < k) > 0) keep[l] = 1 }
+            { t = $0; gsub(/\t/, " ", t); e = t; sub(/#.*/, "", e); gsub(/[ \r]/, "", e) } e == "" || (t in keep)' "$ref" > "$tmp"
+    else
+        awk -v k="$tmp.add" 'BEGIN { while ((getline l < k) > 0) drop[l] = 1 }
+            { t = $0; gsub(/\t/, " ", t) } !(t in drop)' "$live" > "$tmp"
+        while IFS=$'\t' read -r el line; do
+            [[ -n "$el" ]] || continue
+            awk -F'\t' -v e="$el" '$1 == e { f = 1 } END { exit !f }' < <(_cc_list_entries "$path" "$tmp") || printf '%s\n' "$line" >> "$tmp"
+        done < "$tmp.del"
+    fi
+    if ! cmp -s "$tmp" "$live"; then
+        if ! err=$(cat "$tmp" 2>&1 > "$live"); then
+            printf '%s\twrite reported: %s\t%s\n' "${path#./}" "$(_cc_oneline "$err")" "nftban firewall rollback" >> "$CC_WORK/restore-meta"
+        fi
+    fi
+    # A file this rollback re-created keeps the baseline metadata; checked again on every retry.
+    if [[ -f "$live" && -f "$ref" ]] && grep -qxF -- "$path" "$CC_WORK/recreated-lists" 2>/dev/null; then
+        md=$(_cc_restore_meta_diff "$live" "$ref")
+        [[ -n "$md" ]] && printf '%s\t%s\n' "${path#./}" "$md" >> "$CC_WORK/restore-meta"
+    fi
+    # A file this apply brought and that holds nothing else is removed again.
+    if [[ ! -f "$ref" && -f "$live" ]] && ! grep -qE '^[[:space:]]*[^#[:space:]]' "$live"; then rm -f "$live"; fi
+    rm -f "$tmp" "$tmp".*
+    return 0
+}
+
+# Sets whose elements come and go independently of a rebuild (bans by hand, by a detector, by the web
+# protection): the rollback keeps them as they are NOW, not as they were before the apply.
+CC_RUNTIME_SETS="blacklist_manual_ipv4 blacklist_manual_ipv6 http_bot_ban http_bot_ban6 http_bot_emergency http_bot_emergency6 campaign_prefix_ipv4"
+
+# _cc_rollback_lists_tx: the pre-apply tables with today's runtime sets, for the ONE rollback transaction.
+# The old elements of a runtime set are left out of the dump. A 'flush set' after the table is created in
+# the same file is not an option: nft 1.0.9 crashes on it (measured on Rocky 9.8, 2026-12-22).
+_cc_rollback_lists_tx() {
+    local fam set els now_f path el eset line op left adds="" skip=" " old_ifs="$IFS"
+    IFS=' '
+    for set in $CC_RUNTIME_SETS; do
+        fam=ip; [[ "$set" == *6 ]] && fam=ip6
+        awk -v t="table $fam nftban" -v s="$set" 'index($0, "table ") == 1 { in_t = (index($0, t) == 1) } in_t && $1 == "set" && $2 == s { f = 1 } END { exit !f }' \
+            "$CC_WORK/kernel-before.nft" || continue
+        now_f=$(nft list set "$fam" nftban "$set" 2>/dev/null) || continue
+        els=$(printf '%s\n' "$now_f" | tr '\n\t' '  ' | sed -n 's/.*elements = {\([^}]*[^ }][^}]*\)}.*/\1/p')
+        skip+="$set "
+        [[ -n "$els" ]] && adds+="add element $fam nftban $set {$els}"$'\n'
+        # Bans that only this apply put in force.
+        while IFS=$'\t' read -r op path el _ eset line; do
+            [[ "$op" == add && "$eset" == "$set" ]] || continue
+            nft get element "$fam" nftban "$set" "{ $el }" >/dev/null 2>&1 && adds+="delete element $fam nftban $set { $el }"$'\n'
+        done < <(cat "$CC_WORK/list-delta" 2>/dev/null)
+        IFS=' '
+    done
+    IFS="$old_ifs"
+    awk -v skip="$skip" '
+        /^table /          { set = "" }
+        $1 == "set"        { set = $2 }
+        drop               { if (index($0, "}")) drop = 0; next }
+        index(skip, " " set " ") && $1 == "elements" { if (!index($0, "}")) drop = 1; next }
+        { print }' "$CC_WORK/kernel-before.nft"
+    printf '%s' "$adds"
+    # Whitelist entries, banned ranges and ports added after the apply (the daemon's sync follows; this closes the gap).
+    while IFS= read -r path; do
+        path="./${path#"$CC_CONFIG"/}"
+        while IFS=$'\t' read -r el fam set _ line; do
+            if [[ "$line" == *EXPIRES_AT=* ]]; then
+                left="${line#*EXPIRES_AT=}"; left=$(date -u -d "${left%%[[:space:]]*}" +%s 2>/dev/null) || continue
+                left=$((left - $(cc_now))); (( left > 0 )) || continue
+                printf 'add element %s nftban %s { %s timeout %ss }\n' "$fam" "$set" "$el" "$left"
+            elif [[ "$set" == blacklist_manual_* ]]; then continue   # kept from the kernel above
+            elif [[ "$set" == *_ports_* ]]; then
+                printf 'add element ip nftban %s { %s }\nadd element ip6 nftban %s { %s }\n' "$set" "$el" "$set" "$el"
+            else printf 'add element %s nftban %s { %s }\n' "$fam" "$set" "$el"; fi
+        done < <(_cc_list_entries "$path" "$CC_WORK/candidate-config/${path#./}" > "$CC_WORK/.lc"
+                 _cc_list_entries "$path" "$CC_CONFIG/${path#./}" | awk -F'\t' -v o="$CC_WORK/.lc" '
+                     BEGIN { while ((getline l < o) > 0) { split(l, a, "\t"); s[a[1] a[3]] = 1 } } !s[$1 $3]++')
+    done < <(find "$CC_CONFIG/whitelist.d" "$CC_CONFIG/blacklist.d" "$CC_CONFIG/ports.d" -maxdepth 1 -name '*.conf' -type f 2>/dev/null)
+    rm -f "$CC_WORK/.lc"
+    return 0
+}
+
+# One line per entry this apply had changed, for the operator.
+_cc_list_report() {
+    [[ -s "$CC_WORK/list-delta" ]] || return 0
+    awk -F'\t' '{ f = $2; sub(/^\.\//, "", f); print "   " ($1 == "add" ? "removed again (only this apply put it in force): " : "put back (this apply had dropped it): ") $3 "  [" f "]" }' "$CC_WORK/list-delta"
 }
 
 # Restore the change set from the applied baseline, never overwriting a file edited
@@ -532,38 +701,19 @@ _cc_syswl_ownership_additions() {
 # already at the baseline content, so a retry after a repair re-checks it); a failed copy or a
 # metadata difference is written to $CC_WORK/restore-meta as "<path>\t<difference>\t<repair>".
 cc_restore_changeset() {
-    local path base cand cur conflicts="" err md _keep
-    local _syswl="${NFTBAN_WHITELIST_SYSTEM:-$CC_CONFIG/whitelist.d/00-system.conf}"
-    _syswl="./${_syswl#"$CC_CONFIG"/}"
+    local path base cand cur conflicts="" err md
     : > "$CC_WORK/restore-meta"
     while IFS=$'\t' read -r path base cand; do
         [[ -n "$path" ]] || continue
         local live="${CC_CONFIG}/${path#./}" ref="$CC_BASE/config/${path#./}"
+        # An apply armed by an older version has no list-delta: its lists are restored as files.
+        if _cc_is_list "$path" && [[ -f "$CC_WORK/list-delta" ]]; then
+            _cc_restore_list "$path" "$live" "$ref" || conflicts="${conflicts:+$conflicts,}${path#./}"
+            continue
+        fi
         cur=MISSING; [[ -f "$live" ]] && cur="$(cc_sha "$live")"
         if [[ "$cur" != "$base" ]]; then
             if [[ "$cur" != "$cand" ]]; then
-                # System whitelist with only ownership-only lines added after the apply: restore the
-                # baseline content plus the ownership-only lines whose address the baseline lacks (in
-                # order, each address once), same copy and metadata check.
-                if [[ "$path" == "$_syswl" && "$base" != "MISSING" ]] \
-                   && _keep=$(_cc_syswl_ownership_additions "$live" "$CC_WORK/candidate-config/${path#./}"); then
-                    # Each address once: an added line whose address is already in the baseline (or
-                    # earlier in the added lines) is not appended again (no loss, no duplicate).
-                    if ! err=$(cp -pf "$ref" "$live" 2>&1 \
-                        && printf '%s\n' "$_keep" | awk -v r="$ref" '
-                               function addr(l) { sub(/#.*/, "", l); gsub(/[ \t\r]/, "", l); return l }
-                               BEGIN { while ((getline l < r) > 0) if ((a = addr(l)) != "") s[a] = 1 }
-                               { a = addr($0) }
-                               a == "" { hdr = $0; next }
-                               !s[a]++ { if ($0 !~ /#/ && last != hdr) print hdr; print; last = $0 }' >> "$live" 2>&1); then
-                        printf '%s\tcopy reported: %s\t%s\n' "${path#./}" "$(_cc_oneline "$err")" "cp -p '${ref}' '${live}'" >> "$CC_WORK/restore-meta"
-                    else
-                        echo "  ${path#./}: kept $(tail -n +"$(( $(wc -l < "$ref") + 1 ))" "$live" | grep -cv '^[[:space:]]*#') ownership-only address line(s) the baseline lacks (whitelist sync)" >&2
-                    fi
-                    md=$(_cc_restore_meta_diff "$live" "$ref")
-                    [[ -n "$md" ]] && printf '%s\t%s\n' "${path#./}" "$md" >> "$CC_WORK/restore-meta"
-                    continue
-                fi
                 conflicts="${conflicts:+$conflicts,}${path#./}"; continue
             fi
             if [[ "$base" == "MISSING" ]]; then
@@ -732,7 +882,7 @@ cc_rollback() {
 }
 
 _cc_rollback_locked() {
-    local id="${1:-}" mode="${2:-manual}" rec_id st conflicts tx err tables proj_fail=""
+    local id="${1:-}" mode="${2:-manual}" rec_id st conflicts tx err tables proj_fail="" lists_note="" tx_failed=""
     if ! cc_lock; then
         if [[ "$mode" == "--auto" ]]; then
             _cc_rollback_lock_busy "$id" && return 0
@@ -823,8 +973,16 @@ _cc_rollback_locked() {
             return 1
         fi
         { printf 'add table ip nftban\ndelete table ip nftban\nadd table ip6 nftban\ndelete table ip6 nftban\n'
-          cat "$CC_WORK/kernel-before.nft"; } > "$tx"
-        if ! err=$(nftban_nft_write -f "$tx" 2>&1); then
+        } > "$tx.head"
+        cat "$tx.head" "$CC_WORK/kernel-before.nft" > "$tx"
+        # v1.241: bans, unbans, whitelist entries and ports changed during the confirmation window stay.
+        # If the kernel refuses that addition, the pre-apply tables alone are loaded, as before v1.241.
+        if ! { { cat "$tx.head"; _cc_rollback_lists_tx; } > "$tx.lists" && nftban_nft_write -f "$tx.lists" >"$tx.err" 2>&1; }; then
+            lists_note="Bans and unbans made during the confirmation window could not be kept in the kernel; entries stored in files return with the next sync. Check: nftban list banned. Reason: $(_cc_oneline "$(head -c 300 "$tx.err" 2>/dev/null)")"
+            err=$(nftban_nft_write -f "$tx" 2>&1) || tx_failed=1
+        fi
+        rm -f "$tx.head" "$tx.lists" "$tx.err"
+        if [[ -n "$tx_failed" ]]; then
             rm -f "$tx"
             # Owner D10: KEEP the current kernel state + ALARM. Never auto-delete protection.
             cc_set status rollback-failed
@@ -945,6 +1103,10 @@ _cc_rollback_locked() {
     [[ "$mode" != "--boot" && "$mode" != "--enable" ]] && CC_RESTART_DAEMON=1
     _cc_reset_failed_units "$rec_id"
     echo "↩️  Apply $rec_id ROLLED BACK to the applied baseline."
+    echo "   Bans, unbans, whitelist entries and ports set before this apply or during it are kept."
+    _cc_list_report
+    [[ -n "$lists_note" ]] && echo "⚠️  $lists_note" >&2
+    [[ -s "$CC_WORK/list-delta" ]] && logger -t nftban -p auth.warning "NFTBan commit-confirm rollback of apply $rec_id: list entries undone: $(_cc_oneline "$(_cc_list_report)")" 2>/dev/null
     return 0
 }
 
