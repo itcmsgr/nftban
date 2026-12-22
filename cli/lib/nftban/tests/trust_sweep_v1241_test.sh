@@ -9,8 +9,8 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-22"
-# meta:description="v1.241 D22 class closure (owner GO option b): trust/ and trust/cache/ are root-written (nftban-core trust update, the root shell trust module) and were swept to nftban:nftban 0640 by the recursive /var/lib/nftban rule, so the service account owned the trusted-provider lists root turns into whitelist state. G: the REAL generated fhs-permissions.sh /var/lib/nftban lines (path rewritten to a sandbox) and P: the REAL perms_enforce_var_files, both with recording chown/chmod stubs: nothing under trust/ is chowned nftban:nftban or chmodded 0640, while an ordinary state file still is. E (root only): the REAL generated glob policy restores provider lists to root:root 0644 and caches to root:nftban 0640 in place. Sandbox only; documentation-range content only; no firewall change."
-# meta:input="cli/lib/nftban/setup/fhs-permissions.sh,cli/lib/nftban/setup/fhs-state-policy.sh,cli/lib/nftban/core/nftban_permissions.sh (repo, read-only); temp dirs"
+# meta:description="v1.241 D22 class closure (owner GO option b): trust/ and trust/cache/ are root-written (nftban-core trust update, the root shell trust module) and were swept to nftban:nftban 0640 by the recursive /var/lib/nftban rule, so the service account owned the trusted-provider lists root turns into whitelist state. P: the REAL perms_enforce_var_files with recording chown/chmod stubs: nothing under trust/ is chowned nftban:nftban or chmodded 0640, while an ordinary state file still is. E (root only): the REAL generated glob policy restores provider lists to root:root 0644 and caches to root:nftban 0640 in place. Sandbox only; documentation-range content only; no firewall change."
+# meta:input="cli/lib/nftban/setup/fhs-state-policy.sh,cli/lib/nftban/core/nftban_permissions.sh (repo, read-only); temp dirs"
 # meta:output="Pass/fail assertions on stdout; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,mktemp,find,grep,sed,stat,awk"
 # meta:inventory.files=""
@@ -60,16 +60,6 @@ check_log() { # check_log <label> [account]
         no "$1: ordinary state file not swept (the sweep did not run: the result above proves nothing)" "$(grep -F "$cf" "$L" | tr '\n' '|')"
     fi
 }
-
-echo "=== G. generated fhs-permissions.sh (the recursive /var/lib/nftban lines) ==="
-mk_tree; rm -f "$W/log"
-GEN=$(grep -E '^    find "/var/lib/nftban" -type f' "$LIBDIR/setup/fhs-permissions.sh")
-if [[ $(grep -c . <<<"$GEN") -eq 2 ]]; then
-    PATH="$W/bin:$PATH" bash -c "${GEN//\/var\/lib\/nftban/$V}"
-    check_log G
-else
-    no "expected the 2 recursive /var/lib/nftban lines (chown, chmod)" "found $(grep -c . <<<"$GEN")"
-fi
 
 echo "=== P. perms_enforce_var_files (nftban permissions enforce) ==="
 # Same account substitution as backup_ownership_sweep_v1240_test.sh: without an nftban account,

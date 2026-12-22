@@ -13,7 +13,7 @@
 # meta:input="None (repo source read-only; temp dirs)"
 # meta:output="Pass/fail assertions; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,grep,awk,stat,find"
-# meta:inventory.files="build/fhs-spec.yaml,build/generate-fhs-outputs.sh,cli/lib/nftban/setup/fhs-state-policy.sh,cli/lib/nftban/setup/fhs-permissions.sh,cli/lib/nftban/core/nftban_permissions.sh,cli/lib/nftban/helpers/autoheal.sh,cli/lib/nftban/core/nftban_feeds.sh,cli/lib/nftban/cli/cmd_feeds.sh,cmd/nftban-core/cmd_feeds.go"
+# meta:inventory.files="build/fhs-spec.yaml,build/generate-fhs-outputs.sh,cli/lib/nftban/setup/fhs-state-policy.sh,cli/lib/nftban/core/nftban_permissions.sh,cli/lib/nftban/helpers/autoheal.sh,cli/lib/nftban/core/nftban_feeds.sh,cli/lib/nftban/cli/cmd_feeds.sh,cmd/nftban-core/cmd_feeds.go"
 # meta:inventory.binaries="bash,grep,awk,stat,find"
 # meta:inventory.env_vars=""
 # meta:inventory.config_files=""
@@ -42,14 +42,13 @@ no(){ FAIL=$((FAIL+1)); echo "  ✗ $1${2:+ — $2}"; }
 
 SPEC="$REPO_ROOT/build/fhs-spec.yaml"
 POL="$REPO_ROOT/cli/lib/nftban/setup/fhs-state-policy.sh"
-PERMS_SH="$REPO_ROOT/cli/lib/nftban/setup/fhs-permissions.sh"
 PERMS="$REPO_ROOT/cli/lib/nftban/core/nftban_permissions.sh"
 HEAL="$REPO_ROOT/cli/lib/nftban/helpers/autoheal.sh"
 FEEDS_SH="$REPO_ROOT/cli/lib/nftban/core/nftban_feeds.sh"
 CMD_FEEDS="$REPO_ROOT/cli/lib/nftban/cli/cmd_feeds.sh"
 GO_FEEDS="$REPO_ROOT/cmd/nftban-core/cmd_feeds.go"
 GO_WRITER="$REPO_ROOT/internal/feeds/refresh.go"
-for f in "$SPEC" "$POL" "$PERMS_SH" "$PERMS" "$HEAL" "$FEEDS_SH" "$CMD_FEEDS" "$GO_FEEDS" "$GO_WRITER"; do
+for f in "$SPEC" "$POL" "$PERMS" "$HEAL" "$FEEDS_SH" "$CMD_FEEDS" "$GO_FEEDS" "$GO_WRITER"; do
     [[ -f "$f" ]] || { echo "missing: $f"; exit 1; }
 done
 F=/var/lib/nftban/feeds
@@ -64,9 +63,6 @@ done
 grep -qE '^    (recursive: true|exact: true)$' <<<"$gblock" && no "glob entry must be neither recursive nor exact" || ok "glob entry is non-recursive, not exact"
 
 echo "=== generated outputs ==="
-n_ex=$(grep -cF -- "-not -path \"$F\" -not -path \"$F/*\"" "$PERMS_SH" || true)
-[[ "$n_ex" -eq 2 ]] && ok "fhs-permissions.sh sweeps exclude feeds/ (generated)" || no "generated sweep exclusion for feeds/ ($n_ex)"
-grep -qF "\"$F\"/*.txt" "$PERMS_SH" && no "install sweep also emits the glob entry (must be policy-only)" || ok "glob entry is not in the install find/chown sweep"
 gl=$(grep -E '^    for _nftban_fhs_p in ' "$POL" || true)
 # v1.238 part B adds the refresh records (*.status) beside the snapshots: same owner, mode, helper.
 for pat in txt status; do

@@ -18,10 +18,10 @@
 // =============================================================================
 package fhs
 
-// All paths match the FHS spec in build/fhs-spec.yaml and are enforced
-// by cli/lib/nftban/setup/fhs-permissions.sh at install time.
+// All paths match the FHS spec in build/fhs-spec.yaml. The installer sets the directories and
+// the binaries (permissions.go); `nftban permissions enforce` sets the files.
 //
-// Ownership/permission contract (from fhs-permissions.sh):
+// Ownership/permission contract (build/fhs-spec.yaml):
 //   /etc/nftban/*.conf          → root:nftban  0640
 //   /etc/nftban/*.local         → root:nftban  0640
 //   /usr/lib/nftban/*.sh        → root:root    0755
@@ -191,9 +191,6 @@ const (
 
 	// NftablesConf is the system nftables configuration file.
 	NftablesConf = "/etc/nftables.conf"
-
-	// FHSPermissionsScript is the generated FHS permissions script.
-	FHSPermissionsScript = "/usr/lib/nftban/setup/fhs-permissions.sh"
 
 	// TmpfilesConf is the systemd-tmpfiles configuration file.
 	TmpfilesConf = "/usr/lib/tmpfiles.d/nftban.conf"

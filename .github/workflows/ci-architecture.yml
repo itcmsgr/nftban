@@ -1152,10 +1152,6 @@ jobs:
       - name: Lint update safety — negative fixtures
         run: bash scripts/ci/tests/lint-update-safety_test.sh
 
-      # v1.72.0: RPM postinst source-leak regression test
-      - name: Test RPM postinst source leak (T1-T2)
-        run: bash scripts/test-rpm-postinst-source-leak.sh
-
       # v1.64.0: Anchor marker count in template
       - name: Validate anchor markers in template
         run: |

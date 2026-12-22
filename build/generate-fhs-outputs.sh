@@ -60,7 +60,6 @@ DEB_ATTRS_OUT="${PROJECT_ROOT}/install/packaging/deb/nftban-dir-attrs.list"
 RPM_FILES_OUT="${PROJECT_ROOT}/install/packaging/rpm/nftban-files.inc"
 JSON_OUT="${PROJECT_ROOT}/cli/lib/nftban/data/fhs_directories.json"
 SHELL_OUT="${PROJECT_ROOT}/cli/lib/nftban/core/nftban_fhs_spec.sh"
-PERMS_OUT="${PROJECT_ROOT}/cli/lib/nftban/setup/fhs-permissions.sh"
 STATE_POLICY_OUT="${PROJECT_ROOT}/cli/lib/nftban/setup/fhs-state-policy.sh"
 
 # Read project version from /VERSION
@@ -722,7 +721,6 @@ check_mode() {
     local orig_rpm="$RPM_FILES_OUT"
     local orig_json="$JSON_OUT"
     local orig_shell="$SHELL_OUT"
-    local orig_perms="$PERMS_OUT"
     local orig_policy="$STATE_POLICY_OUT"
 
     # Redirect to temp
@@ -733,7 +731,6 @@ check_mode() {
     RPM_FILES_OUT="${temp_dir}/nftban-files.inc"
     JSON_OUT="${temp_dir}/fhs_directories.json"
     SHELL_OUT="${temp_dir}/nftban_fhs_spec.sh"
-    PERMS_OUT="${temp_dir}/fhs-permissions.sh"
     STATE_POLICY_OUT="${temp_dir}/fhs-state-policy.sh"
 
     # Generate
@@ -744,7 +741,6 @@ check_mode() {
     generate_rpm_files
     generate_json
     generate_shell_helper
-    generate_file_permissions
     generate_state_policy
 
     # Compare
@@ -756,7 +752,6 @@ check_mode() {
         "${temp_dir}/nftban-files.inc:${orig_rpm}" \
         "${temp_dir}/fhs_directories.json:${orig_json}" \
         "${temp_dir}/nftban_fhs_spec.sh:${orig_shell}" \
-        "${temp_dir}/fhs-permissions.sh:${orig_perms}" \
         "${temp_dir}/fhs-state-policy.sh:${orig_policy}"; do
 
         IFS=':' read -r generated committed <<< "$pair"
@@ -798,119 +793,6 @@ spec_json() {
     fi
 }
 
-generate_file_permissions() {
-    print_info "Generating fhs-permissions.sh..."
-
-    mkdir -p "$(dirname "$PERMS_OUT")"
-    # Written to a temporary file and moved into place only when complete: a failed run
-    # leaves the committed script untouched (it used to leave it truncated).
-    local out="${PERMS_OUT}.tmp.$$"
-
-    # Write header (split SPDX to avoid validator detecting it as generator's own)
-    {
-        echo "#!/usr/bin/env bash"
-        echo "# ============================================================================="
-        echo "# NFTBan - FHS File Permissions (GENERATED)"
-        echo "# ============================================================================="
-# REUSE-IgnoreStart
-        echo "# SPDX-License-Identifier: MPL-2.0"
-        # ⛔ The generator must emit the copyright line too. Without it, every
-        # version bump silently STRIPS the SPDX-FileCopyrightText that REUSE
-        # compliance depends on -- measured: the 1.229.10 -> .11 bump removed it
-        # from all four generated files at once.
-        #   A GENERATOR THAT OMITS A REQUIRED HEADER FIELD IS A COMPLIANCE
-        #   REGRESSION ON A TIMER.
-        echo "# SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>"
-# REUSE-IgnoreEnd
-    } > "$out"
-    cat >> "$out" << 'PERMS_HEADER'
-#
-# meta:name="fhs-permissions"
-# meta:type="setup"
-# meta:header="FHS File Permissions"
-# meta:version="1.0.0"
-# meta:owner="Antonios Voulvoulis <contact@nftban.com>"
-# meta:homepage="https://nftban.com"
-#
-# meta:description="Sets file permissions during package installation (GENERATED)"
-# meta:inventory.files=""
-# meta:inventory.binaries=""
-# meta:inventory.env_vars=""
-# meta:inventory.config_files=""
-# meta:inventory.systemd_units=""
-# meta:inventory.network=""
-# meta:inventory.privileges="root"
-#
-# meta:created_date="2026-02-08"
-# meta:updated_date="2026-02-08"
-#
-# WARNING: This file is GENERATED from build/fhs-spec.yaml - DO NOT EDIT
-# Run: build/generate-fhs-outputs.sh
-# =============================================================================
-
-set -Eeuo pipefail
-
-nftban_install_set_file_permissions() {
-    # File permissions from FHS spec (single source of truth)
-
-PERMS_HEADER
-
-    # Generate permission commands from file_permissions section
-    # v1.228.10: an entry may DECLARE an ownership triple (e.g. as the logrotate `create`
-    # authority) without asking the installer to enforce it over existing files.
-    # install_enforce:false emits no chown/chmod. Absent field = enforced, as before.
-    # jq expression (if/then/else, \( ) interpolation): mikefarah yq v4 rejects it, so the
-    # spec is converted to JSON and the expression runs in jq, under either yq variant.
-    # v1.237: exclude may be a string or a list; each entry excludes the path and everything below it.
-    if ! spec_json | jq -r '.file_permissions[] | select(.install_enforce != false and .exact != true and .glob != true) |
-        "    # \(.path) - \(.pattern // "*")\n" +
-        (if .recursive == true then
-            "    find \"\(.path)\" -type f -name \"\(.pattern // "*")\"" +
-            (if .exclude then ([.exclude] | flatten | map(" -not -path \"\(.)\" -not -path \"\(.)/*\"") | join("")) else "" end) +
-            " -exec chown \(.owner):\(.group) {} \\; 2>/dev/null || true\n" +
-            "    find \"\(.path)\" -type f -name \"\(.pattern // "*")\"" +
-            (if .exclude then ([.exclude] | flatten | map(" -not -path \"\(.)\" -not -path \"\(.)/*\"") | join("")) else "" end) +
-            " -exec chmod \(.mode) {} \\; 2>/dev/null || true"
-        else
-            "    chown \(.owner):\(.group) \"\(.path)\"/\(.pattern // "*") 2>/dev/null || true\n" +
-            "    chmod \(.mode) \"\(.path)\"/\(.pattern // "*") 2>/dev/null || true"
-        end) +
-        (if .capabilities then
-            "\n    # Set capabilities: \(.capabilities)\n" +
-            "    if command -v setcap &>/dev/null; then\n" +
-            ((.capabilities | split(":")[1] | split(",")[]) as $bin |
-                "        setcap \"\(.capabilities | split(":")[0])\" \"\(.path)/\($bin)\" 2>/dev/null || true\n") +
-            "    fi"
-        else "" end)
-    ' >> "$out"; then
-        rm -f "$out"
-        print_error "fhs-permissions.sh NOT generated (spec conversion or jq failed); the committed file is unchanged"
-        exit 1
-    fi
-
-    cat >> "$out" << 'PERMS_FOOTER'
-
-    # v1.237: the exact state entries come from ONE generated policy, the same one the repair
-    # consumers (perms_enforce_var_files, autoheal) use.
-    local _nftban_pol
-    _nftban_pol="$(dirname "${BASH_SOURCE[0]}")/fhs-state-policy.sh"
-    if [[ -r "$_nftban_pol" ]]; then
-        # shellcheck source=/dev/null
-        source "$_nftban_pol" && nftban_fhs_enforce_exact_entries
-    fi
-
-    return 0
-}
-
-# Export for sourcing
-export -f nftban_install_set_file_permissions
-PERMS_FOOTER
-
-    chmod 755 "$out"
-    mv -f "$out" "$PERMS_OUT"
-    print_status "Generated $PERMS_OUT"
-}
-
 generate_state_policy() {
     print_info "Generating fhs-state-policy.sh..."
     mkdir -p "$(dirname "$STATE_POLICY_OUT")"
@@ -934,7 +816,7 @@ generate_state_policy() {
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:homepage="https://nftban.com"
 #
-# meta:description="Restores owner and mode of the exact (exact: true) and glob (glob: true, v1.238) file_permissions entries IN PLACE: chown -h / chmod, inode and held locks kept; regular files or directories only (directories never recursive), never through a symlink, only when the parent is root-owned and closed to group/other writes. Sourced (function definitions only, no shell options changed) by fhs-permissions.sh and nftban_permissions.sh perms_enforce_var_files (helpers/autoheal.sh reaches it through `nftban permissions enforce`). GENERATED"
+# meta:description="Restores owner and mode of the exact (exact: true) and glob (glob: true, v1.238) file_permissions entries IN PLACE: chown -h / chmod, inode and held locks kept; regular files or directories only (directories never recursive), never through a symlink, only when the parent is root-owned and closed to group/other writes. Sourced (function definitions only, no shell options changed) by nftban_permissions.sh perms_enforce_var_files (helpers/autoheal.sh reaches it through `nftban permissions enforce`). GENERATED"
 # meta:inventory.files="/var/lib/nftban/state,/var/lib/nftban/feeds"
 # meta:inventory.binaries="chown,chmod,stat"
 # meta:inventory.env_vars=""
@@ -981,7 +863,10 @@ _nftban_fhs_exact() {
     local cur
     cur=$(stat -c '%U:%G %a' -- "$p" 2>/dev/null) || cur=""
     [[ "${cur% *}" == "$og" ]] || chown -h "$og" -- "$p" 2>/dev/null || true
-    [[ "${cur#* }" == "${m#0}" || -L "$p" ]] || chmod "$m" -- "$p" 2>/dev/null || true
+    # A directory inherits setgid from its parent and `chmod 0700` keeps it there, so that bit
+    # alone is not a difference (else chmod would run, and move the ctime, on every pass).
+    [[ "${cur#* }" == "${m#0}" || ( "$t" == dir && "${cur#* }" == "2${m#0}" ) || -L "$p" ]] \
+        || chmod "$m" -- "$p" 2>/dev/null || true
 }
 
 nftban_fhs_enforce_exact_entries() {
@@ -1040,7 +925,6 @@ main() {
     generate_rpm_files
     generate_json
     generate_shell_helper
-    generate_file_permissions
     generate_state_policy
 
     echo ""
@@ -1056,7 +940,6 @@ main() {
     echo "  - $RPM_FILES_OUT"
     echo "  - $JSON_OUT"
     echo "  - $SHELL_OUT"
-    echo "  - $PERMS_OUT"
     echo "  - $STATE_POLICY_OUT"
     echo ""
     echo "Next steps:"

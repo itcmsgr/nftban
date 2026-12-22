@@ -714,11 +714,12 @@ directories:
         created+owned at install (RPM %dir %attr — nftban-auditor resolves via the %pre
         groupadd, which runs before file unpack; DEB nftban.dirs + dir-attrs in postinst,
         after group creation), so systemd-tmpfiles never attempts the unsafe transition.
-        Contents are still maintained by fhs-permissions.sh (root:nftban-auditor 0660).
+        Files in it are root:nftban-auditor 0660: nftban-installer sets owner and mode through
+        descriptors (fhs.EnsureAuditorReports: install, upgrade, repair).
         Structural assertion (CI hard-fails on drift):
           - .github/workflows/ci-runtime-truth.yml G8 step (sudo-wrapped post-Slot-5b)
           - scripts/test-package-effective-parity.sh EXPECTED_TABLE entry (line 77)
-          - cli/lib/nftban/setup/fhs-permissions.sh:65-69 (excludes from default chown)
+          - cli/lib/nftban/core/nftban_permissions.sh perms_enforce_var_files (excluded from the default chown)
           - internal/installer/fhs/paths.go:237 (RequiredDirs entry)
         Architecture: see V106_LANE_MFST_AUTHORITY_MODEL_ADDENDUM.md §2.4 for the
         full authority-model rationale (workspace artifact). The auditor tier writes
@@ -1566,7 +1567,7 @@ file_permissions:
   # generator emits it for created_by: tmpfiles) before any service starts, and re-moded at
   # install/upgrade if an older creator left 0644 (flock(1) and the shell `exec {fd}>>` create
   # with the umask). MUST NOT be readable by the nftban group: flock(LOCK_EX) works on a read-only
-  # descriptor. install_enforce:false: tmpfiles is the authority; fhs-permissions emits nothing.
+  # descriptor. install_enforce:false: tmpfiles is the authority; the generator emits nothing.
   - path: /run/nftban-writers
     artifact_class: runtime
     pattern: "nft_operations.lock"
@@ -1889,8 +1890,8 @@ file_permissions:
   # function nftban_fhs_enforce_exact_entries) restores owner and mode IN PLACE (chown -h / chmod; the
   # inode, an active lock and a held flock are kept), only for a regular file (type: file) or a
   # directory (type: dir, never recursive), never through a symlink, and only when the parent is
-  # root-owned and closed to group/other writes. It is consumed by fhs-permissions.sh (install),
-  # nftban_permissions.sh perms_enforce_var_files and helpers/autoheal.sh (maintenance).
+  # root-owned and closed to group/other writes. It is consumed by
+  # nftban_permissions.sh perms_enforce_var_files (also run by the installer) and helpers/autoheal.sh (maintenance).
   - path: /var/lib/nftban/state
     artifact_class: state
     pattern: "installer.lock"

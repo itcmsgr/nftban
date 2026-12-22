@@ -9,11 +9,11 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-11-15"
-# meta:description="Owner 2026-11-15 C1+C2: /var/lib/nftban/state is 0750 root:nftban in the canonical FHS spec (tmpfiles, installer RequiredDirs follow); the broad /var/lib/nftban nftban:nftban file rule excludes state/; the identified entries are exact spec entries restored IN PLACE by ONE generated policy (fhs-state-policy.sh) that fhs-permissions.sh and perms_enforce_var_files call (autoheal through `nftban permissions enforce` since v1.240; state/ pruned from their sweeps); the two locks are root-only; trust markers are declared but never enforced. Commit-confirm: root applies rollback/confirm inputs only when the state chain is root-owned and closed, the root-only trust marker is valid, and applied/ + commit-confirm/ are exactly 0700 with no foreign-owned, group/other-writable or symlinked entry; the marker is written only after a fresh baseline while no apply is pending. Hermetic: repo source + temp dirs; the policy's in-place re-own runs only as root (labs/package acceptance)."
+# meta:description="Owner 2026-11-15 C1+C2: /var/lib/nftban/state is 0750 root:nftban in the canonical FHS spec (tmpfiles, installer RequiredDirs follow); the broad /var/lib/nftban nftban:nftban file rule excludes state/; the identified entries are exact spec entries restored IN PLACE by ONE generated policy (fhs-state-policy.sh) that perms_enforce_var_files calls (autoheal through `nftban permissions enforce` since v1.240; state/ pruned from their sweeps); the two locks are root-only; trust markers are declared but never enforced. Commit-confirm: root applies rollback/confirm inputs only when the state chain is root-owned and closed, the root-only trust marker is valid, and applied/ + commit-confirm/ are exactly 0700 with no foreign-owned, group/other-writable or symlinked entry; the marker is written only after a fresh baseline while no apply is pending. Hermetic: repo source + temp dirs; the policy's in-place re-own runs only as root (labs/package acceptance)."
 # meta:input="None (repo source read-only; temp dirs)"
 # meta:output="Pass/fail assertions; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,grep,awk,stat,find"
-# meta:inventory.files="build/fhs-spec.yaml,cli/lib/nftban/setup/fhs-state-policy.sh,cli/lib/nftban/setup/fhs-permissions.sh,cli/lib/nftban/core/nftban_permissions.sh,cli/lib/nftban/helpers/autoheal.sh,cli/lib/nftban/lib/commit_confirm.sh,install/systemd/tmpfiles.d/nftban.conf,internal/installer/fhs/paths.go"
+# meta:inventory.files="build/fhs-spec.yaml,cli/lib/nftban/setup/fhs-state-policy.sh,cli/lib/nftban/core/nftban_permissions.sh,cli/lib/nftban/helpers/autoheal.sh,cli/lib/nftban/lib/commit_confirm.sh,install/systemd/tmpfiles.d/nftban.conf,internal/installer/fhs/paths.go"
 # meta:inventory.binaries="bash,grep,awk,stat,find"
 # meta:inventory.env_vars="NFTBAN_DATA_DIR,CC_TRUST_UID,CC_TRUST_TOP"
 # meta:inventory.config_files=""
@@ -42,13 +42,12 @@ no(){ FAIL=$((FAIL+1)); echo "  ✗ $1${2:+ — $2}"; }
 
 SPEC="$REPO_ROOT/build/fhs-spec.yaml"
 POL="$REPO_ROOT/cli/lib/nftban/setup/fhs-state-policy.sh"
-PERMS_SH="$REPO_ROOT/cli/lib/nftban/setup/fhs-permissions.sh"
 PERMS="$REPO_ROOT/cli/lib/nftban/core/nftban_permissions.sh"
 HEAL="$REPO_ROOT/cli/lib/nftban/helpers/autoheal.sh"
 CC="$REPO_ROOT/cli/lib/nftban/lib/commit_confirm.sh"
 TMPF="$REPO_ROOT/install/systemd/tmpfiles.d/nftban.conf"
 PATHS="$REPO_ROOT/internal/installer/fhs/paths.go"
-for f in "$SPEC" "$POL" "$PERMS_SH" "$PERMS" "$HEAL" "$CC" "$TMPF" "$PATHS"; do [[ -f "$f" ]] || { echo "missing: $f"; exit 1; }; done
+for f in "$SPEC" "$POL" "$PERMS" "$HEAL" "$CC" "$TMPF" "$PATHS"; do [[ -f "$f" ]] || { echo "missing: $f"; exit 1; }; done
 S=/var/lib/nftban/state
 
 echo "=== C1: state/ directory owner ==="
@@ -62,9 +61,6 @@ grep -qE '\{StateDir, 02750, "root:nftban"\}' "$PATHS" && ok "installer Required
 echo "=== C2: broad rule excludes state/; exact entries via ONE generated policy ==="
 sweep=$(awk '/^  - path: \/var\/lib\/nftban$/ {f=1; next} f && /^  - path:/ {exit} f {print}' "$SPEC")
 grep -qF '"/var/lib/nftban/state"' <<<"$sweep" && ok "nftban:nftban file rule excludes state/" || no "broad rule does not exclude state/"
-n_ex=$(grep -cF -- "-not -path \"$S\" -not -path \"$S/*\"" "$PERMS_SH" || true)
-[[ "$n_ex" -eq 2 ]] && ok "fhs-permissions.sh sweeps exclude state/ (generated)" || no "generated sweep exclusion"
-grep -qF 'nftban_fhs_enforce_exact_entries' "$PERMS_SH" && ok "fhs-permissions.sh calls the policy" || no "fhs-permissions.sh does not call the policy"
 fn=$(awk '/^perms_enforce_var_files\(\) \{/ {f=1} f {print} f && /^\}/ {exit}' "$PERMS")
 [[ $(grep -cF -- '-o -path "$PERMS_VAR/state" \) -prune' <<<"$fn" || true) -eq 2 ]] && ok "perms_enforce_var_files prunes state/ in both sweeps" || no "perms_enforce_var_files does not prune state/"
 grep -qF 'setup/fhs-state-policy.sh' <<<"$fn" && grep -qF 'nftban_fhs_enforce_exact_entries' <<<"$fn" && ok "perms_enforce_var_files calls the policy" || no "perms_enforce_var_files does not call the policy"
@@ -150,6 +146,25 @@ grep -qF '_cc_establish_trust || true; return 0' "$CC" && ok "a fresh applied ba
 grep -qF '(umask 077; : >> "$CC_LOCK")' "$CC" && ok "commit-confirm.lock created root-only" || no "lock creation mode"
 grep -qF 'tx=$(mktemp -p "$CC_STATE_DIR" .rollback-tx.XXXXXX)' "$CC" && ok "rollback transaction file in the root-owned state dir (not /tmp: nftband_t)" || no "rollback transaction still in /tmp"
 grep -qE 'tx=\$\(mktemp\) \|\| \{ cc_unlock; return 1; \}' "$CC" && no "a rollback that cannot start still returns silently" || ok "a rollback that cannot start records the D10 hold + alarm"
+
+echo "=== v1.241: an inherited setgid bit alone is not a difference ==="
+D=$(mktemp -d); G=$(mktemp -d); og="$(id -un):$(id -gn)"
+cat > "$G/chmod" <<SHIM
+#!/bin/bash
+echo "\$*" >> "$G/log"; exec $(command -v chmod) "\$@"
+SHIM
+chmod +x "$G/chmod"
+pol(){ : > "$G/log"; PATH="$G:$PATH" bash -c 'set -Eeuo pipefail; IFS=$'"'"'\n\t'"'"'; . "$1"; _nftban_fhs_parent_root_closed(){ :; }; _nftban_fhs_exact "$2" "$3" "$4" "$5"' _ "$POL" "$1" "$og" "$2" "$3"; }
+mkdir "$D/applied"; chmod 2700 "$D/applied"; c0=$(stat -c %Z.%z "$D/applied"); sleep 0.1
+pol dir 0700 "$D/applied"; pol dir 0700 "$D/applied"
+[[ "$(stat -c '%Z.%z %a' "$D/applied")" == "$c0 2700" && ! -s "$G/log" ]] && ok "2700 for a declared 0700 directory: two passes, no chmod, ctime unchanged" || no "ctime or mode moved" "$(stat -c '%z %a' "$D/applied")"
+chmod 00755 "$D/applied"; pol dir 0700 "$D/applied"
+[[ "$(stat -c %a "$D/applied")" == 700 ]] && ok "a wrong mode (0755) is corrected to 0700" || no "0755 not corrected" "$(stat -c %a "$D/applied")"
+chmod 2755 "$D/applied"; pol dir 0700 "$D/applied"
+[[ "$(stat -c %a "$D/applied")" == 2700 ]] && ok "a wrong mode with setgid (2755) is corrected to 2700" || no "2755 not corrected" "$(stat -c %a "$D/applied")"
+: > "$D/f"; chmod 2600 "$D/f"; pol file 0600 "$D/f"
+[[ "$(stat -c %a "$D/f")" == 600 ]] && ok "setgid on a file is still removed" || no "file setgid" "$(stat -c %a "$D/f")"
+rm -rf "${D:?}" "${G:?}"
 
 echo "================================================================"
 echo "state_boundary_v1237_test: PASS=$PASS FAIL=$FAIL"

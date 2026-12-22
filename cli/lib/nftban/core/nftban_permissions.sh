@@ -345,7 +345,7 @@ perms_enforce_var_files() {
         fi
 
         # v1.240: the files under backup/ and update-backups/ are root:root 0600 (fhs-spec recursive
-        # entries; the same values fhs-permissions.sh applies). Regular files only, never through a link.
+        # entries). Regular files only, never through a link.
         local _bkd
         for _bkd in "$PERMS_VAR/backup" "$PERMS_VAR/update-backups"; do
             [[ -d "$_bkd" && ! -L "$_bkd" ]] || continue
@@ -354,7 +354,7 @@ perms_enforce_var_files() {
         done
 
         # v1.237: the exact state entries (fhs-spec file_permissions exact: true), restored IN PLACE by
-        # the ONE generated policy that fhs-permissions.sh and autoheal also use.
+        # the ONE generated policy that autoheal also uses.
         local _pol="${PERMS_LIB}/setup/fhs-state-policy.sh"
         if [[ -r "$_pol" ]]; then
             # shellcheck source=/dev/null

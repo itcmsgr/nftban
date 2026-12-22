@@ -190,11 +190,6 @@ echo "── P1  backups/ is root's: no nftban:nftban sweep descends into it ─
 PFN=$(awk '/^perms_enforce_var_files\(\)/{f=1} f{print} f&&/^\}/{exit}' "$LIBDIR/core/nftban_permissions.sh")
 NP=$(printf '%s\n' "$PFN" | grep -cF -- '-path "$PERMS_VAR/backups" -prune' || true)
 if [ "${NP:-0}" -eq 2 ]; then ok "perms_enforce_var_files prunes backups/ in both sweeps"; else no "backups/ not pruned (count=$NP)" ""; fi
-GEN=$(grep -F 'find "/var/lib/nftban" -type f' "$LIBDIR/setup/fhs-permissions.sh" || true)
-MISS=$(printf '%s\n' "$GEN" | awk -v s='-not -path "/var/lib/nftban/backups/*"' 'index($0, s) == 0 { n++ } END { print n + 0 }')
-if [ -n "$GEN" ] && [ "$MISS" -eq 0 ]; then
-    ok "generated fhs-permissions.sh excludes backups/ from the /var/lib/nftban sweep"
-else no "generated sweep descends into backups/" "$GEN"; fi
 if grep -qF '_nftban_fhs_exact dir root:root 0700 "/var/lib/nftban/backups/displaced"' "$LIBDIR/setup/fhs-state-policy.sh"; then
     ok "fhs-state-policy declares backups/displaced root:root 0700"; else no "state policy lacks backups/displaced" ""; fi
 
