@@ -1477,7 +1477,7 @@ nftban_portscan_status() {
         echo "  Available:   ❌ NO - Suricata not available for detection"
         if ! command -v suricata &>/dev/null; then
             echo "  Reason:      Binary not installed"
-            echo "  Fix:         install the suricata package of your distribution"
+            echo "  Fix:         install the suricata package from your distribution"
         elif ! systemctl is-active suricata &>/dev/null; then
             echo "  Reason:      Service not running"
             echo "  Fix:         systemctl start suricata"

@@ -93,15 +93,20 @@ nftban_system_enable() {
             nftban_enable_all || return $?
             ;;
         nftables)
+            local _start_rc=0
             echo "Enabling nftables management..."
             if declare -f _nftban_set_config &>/dev/null; then
                 _nftban_set_config "NFTABLES_ENABLED" "true"
             fi
             if declare -f nftban_service_start &>/dev/null; then
-                nftban_service_start "nftables"
+                nftban_service_start "nftables" || _start_rc=1
             else
                 systemctl enable nftables.service 2>/dev/null || true
-                systemctl start nftables.service 2>/dev/null || true
+                systemctl start nftables.service 2>/dev/null || _start_rc=1
+            fi
+            if [[ $_start_rc -ne 0 ]]; then
+                echo "ERROR: nftables.service was not started. See: systemctl status nftables.service" >&2
+                return 1
             fi
             echo "  nftables management enabled"
             ;;
@@ -112,11 +117,14 @@ nftban_system_enable() {
             fi
             if command -v suricata &>/dev/null; then
                 systemctl enable suricata.service 2>/dev/null || true
-                systemctl start suricata.service 2>/dev/null || true
+                if ! systemctl start suricata.service 2>/dev/null; then
+                    echo "ERROR: suricata.service was not started. See: systemctl status suricata.service" >&2
+                    return 1
+                fi
                 echo "  Suricata management enabled"
             else
                 echo "  WARNING: Suricata not installed"
-                echo "  Install the suricata package of your distribution"
+                echo "  Install the suricata package from your distribution, then run: nftban enable suricata"
             fi
             ;;
         login)
@@ -374,6 +382,30 @@ nftban_system_disable() {
 # SYSTEM RESTART - Restart services
 # =============================================================================
 
+# _nftban_restart_unit <unit> <switch rc: 1 = switched off in the configuration>
+# v1.241: restarts one unit and says what happened. A stopped unit that the administrator
+# switched off is not started. rc 0 = restarted, 1 = failed, 2 = left as it is.
+_nftban_restart_unit() {
+    local unit="$1" sw="$2" en
+    if [[ "$(systemctl show -p LoadState --value "$unit" 2>/dev/null)" == "not-found" ]]; then
+        echo "    (not running: $unit is not installed)"
+        return 2
+    fi
+    if ! systemctl is-active --quiet "$unit" 2>/dev/null; then
+        en="$(systemctl is-enabled "$unit" 2>/dev/null)" || true
+        if [[ "$sw" -eq 1 || "$en" == "disabled" || "$en" == masked* ]]; then
+            echo "    (not running: $unit is switched off; left as it is)"
+            return 2
+        fi
+    fi
+    if systemctl restart "$unit" 2>/dev/null; then
+        echo "    ✅ $unit restarted"
+        return 0
+    fi
+    echo "    ❌ $unit was not restarted. See: systemctl status $unit" >&2
+    return 1
+}
+
 nftban_system_restart() {
     local target="${1:-all}"
 
@@ -386,6 +418,10 @@ nftban_system_restart() {
         echo "ERROR: PolicyKit/polkit authorization failed or insufficient privileges (restart services)" >&2
         return 1
     fi
+
+    local _rc _sw=0 _restarted=0
+    local -a _failed=()
+    nftban_is_enabled || _sw=$?
 
     echo ""
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -400,19 +436,28 @@ nftban_system_restart() {
 
             # Core NFTBan daemon
             echo "  Restarting nftband.service..."
-            systemctl restart nftband.service 2>/dev/null || echo "    (not running)"
+            _rc=0; _nftban_restart_unit nftband.service "$_sw" || _rc=$?
+            case $_rc in 0) _restarted=1 ;; 1) _failed+=("nftband.service") ;; esac
 
             # nftables — v1.234 R-11: NOT `systemctl restart nftables.service`, which
             # re-loads the boot projection and drops live bans/ports/whitelist. The
             # supported path converges through the atomic rebuild (after the daemon
             # restart above, so the rebuild's reconcile can reach it).
             echo "  Converging nftables (nftban nftables restart)..."
-            "${NFTBAN_BIN:-/usr/sbin/nftban}" nftables restart || echo "    ⚠ nftables convergence FAILED — see above; run: nftban firewall rebuild"
+            if [[ $_sw -eq 1 ]]; then
+                echo "    (NFTBan is switched off; the firewall rules are left as they are)"
+            elif "${NFTBAN_BIN:-/usr/sbin/nftban}" nftables restart; then
+                _restarted=1
+            else
+                echo "    ⚠ nftables convergence FAILED — see above; run: nftban firewall rebuild"
+                _failed+=("nftables")
+            fi
 
             # Suricata (if enabled)
             if declare -f nftban_service_is_enabled &>/dev/null && nftban_service_is_enabled "suricata"; then
                 echo "  Restarting suricata.service..."
-                systemctl restart suricata.service 2>/dev/null || echo "    (not running)"
+                _rc=0; _nftban_restart_unit suricata.service 0 || _rc=$?
+                case $_rc in 0) _restarted=1 ;; 1) _failed+=("suricata.service") ;; esac
             elif command -v suricata &>/dev/null; then
                 echo "  Suricata: disabled in config (skipping)"
             fi
@@ -423,19 +468,24 @@ nftban_system_restart() {
         nftables)
             # v1.234 R-11: the supported path (atomic rebuild, state preserved).
             "${NFTBAN_BIN:-/usr/sbin/nftban}" nftables restart || return $?
+            _restarted=1
             ;;
         suricata)
             echo "Restarting Suricata..."
-            systemctl restart suricata.service
+            _sw=0; nftban_service_is_enabled "suricata" || _sw=1
+            _rc=0; _nftban_restart_unit suricata.service "$_sw" || _rc=$?
+            case $_rc in 0) _restarted=1 ;; 1) _failed+=("suricata.service") ;; esac
             ;;
         login)
             # v1.52.0: Login monitor runs inside nftband — restart daemon
             echo "Restarting nftband (includes login monitor)..."
-            systemctl restart nftband.service 2>/dev/null || echo "  Failed — run: systemctl restart nftband"
+            _rc=0; _nftban_restart_unit nftband.service "$_sw" || _rc=$?
+            case $_rc in 0) _restarted=1 ;; 1) _failed+=("nftband.service") ;; esac
             ;;
         timers)
             echo "Restarting the enabled NFTBan timers..."
-            _nftban_timers_control "restart"
+            _nftban_timers_control "restart" || _failed+=("timers (named above)")
+            _restarted=1   # every timer was handled; a disabled one is left as it is
             ;;
         help|--help|-h)
             echo "Usage: nftban restart [TARGET]"
@@ -456,6 +506,16 @@ nftban_system_restart() {
     esac
 
     echo ""
+    # v1.241: failures were printed and the command still said "Done." with exit 0.
+    if (( ${#_failed[@]} > 0 )); then
+        local IFS=' '
+        echo "FAILED, not restarted: ${_failed[*]}" >&2
+        return 1
+    fi
+    if [[ $_restarted -eq 0 ]]; then
+        echo "Nothing was restarted." >&2
+        return 1
+    fi
     echo "Done."
     return 0
 }
@@ -614,12 +674,18 @@ _nftban_timers_control() {
         "nftban-update-apply.timer"
     )
 
+    local timer failed=0
     for timer in "${timers[@]}"; do
         if systemctl list-unit-files "$timer" &>/dev/null 2>&1; then
             case "$action" in
                 restart)
                     if systemctl is-enabled --quiet "$timer" 2>/dev/null; then
-                        systemctl restart "$timer" 2>/dev/null && echo "  Restarted: $timer"
+                        if systemctl restart "$timer" 2>/dev/null; then
+                            echo "  Restarted: $timer"
+                        else
+                            echo "  ❌ Not restarted: $timer. See: systemctl status $timer" >&2
+                            failed=1
+                        fi
                     else
                         echo "  Not enabled (left as is): $timer"
                     fi
@@ -627,6 +693,7 @@ _nftban_timers_control() {
             esac
         fi
     done
+    [[ $failed -eq 0 ]]
 }
 
 _nftban_timers_status() {

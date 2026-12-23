@@ -334,6 +334,13 @@ nftban_cmd_queue() {
     local subcmd="${1:-help}"
     shift || true
 
+    # v1.241: 'dlq retry-all <task>' retried every task. Checked before the switch to the nftban
+    # account below: the re-run there gets the same arguments and does not load lib/cmd_common.sh.
+    if [[ "$subcmd" == "dlq" && "${1:-}" == "retry-all" ]] && (( $# > 1 )) && declare -F nftban_refuse_extra_args >/dev/null 2>&1; then
+        nftban_refuse_extra_args "queue dlq retry-all" \
+            "One task: nftban queue dlq retry <task_id>. All tasks: nftban queue dlq retry-all" "${@:2}" || return 1
+    fi
+
     # Queue and spool belong to the nftban account: as root, every subcommand runs as
     # nftban (helpers/nftban_task_queue.sh, ROOT NEVER OPERATES ON THE QUEUE).
     case "$subcmd" in

@@ -189,13 +189,17 @@ nftban_cmd_mail() {
         test)
             # Send (or --dry-run validate) a test email
             local recipient="" dry_run=false _a
+            local -a _extra=()
             for _a in "$@"; do
                 case "$_a" in
                     --dry-run) dry_run=true ;;
-                    -*) ;;  # ignore other flags
-                    *) [[ -z "$recipient" ]] && recipient="$_a" ;;
+                    -*) _extra+=("$_a") ;;
+                    *) if [[ -z "$recipient" ]]; then recipient="$_a"; else _extra+=("$_a"); fi ;;
                 esac
             done
+            # v1.241: an unknown flag or a second address was dropped and the mail was sent.
+            (( ${#_extra[@]} == 0 )) || nftban_refuse_extra_args "mail test" \
+                "Usage: nftban mail test [email] [--dry-run]" "${_extra[@]}" || return 1
             # Auto-detect from panel ONLY when neither a CLI arg NOR the configured
             # global recipient is set. Precedence MUST be: CLI arg > NFTBAN_MAIL_RECIPIENT
             # > panel admin. (Bug fix: the panel admin email previously overrode a

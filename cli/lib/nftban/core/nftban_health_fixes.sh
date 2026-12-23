@@ -1237,6 +1237,15 @@ nftban_health_fix_whitelist() {
 
     # Check if nftban tables exist (IPv4 + IPv6)
     if ! nft list table ip nftban &>/dev/null && ! nft list table ip6 nftban &>/dev/null; then
+        # v1.241: a failed read is not a missing table (an operator without root was told to
+        # rebuild a loaded firewall). An empty list that was read keeps the answer below.
+        declare -F nftban_nft_probe_table >/dev/null 2>&1 \
+            || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_probe.sh" >/dev/null 2>&1 || true
+        if declare -F nftban_nft_probe_table >/dev/null 2>&1 && ! nftban_nft_probe_table ip nftban health-fix \
+            && [[ "$NFTBAN_NFT_PROBE_CLASS" != "EMPTY_OUTPUT_NO_ABSENCE_PROOF" ]]; then
+            echo "  ⚠️  the nftban tables could not be read ($NFTBAN_NFT_PROBE_CLASS): not known whether they are loaded; nothing was changed"
+            return 1
+        fi
         echo "  ⚠️  nftban nftables tables not found (neither IPv4 nor IPv6)"
         # v1.234 R-11: the tables are rebuilt by the atomic rebuild, not by a raw
         # service restart (which loads the boot projection and drops live state).
@@ -1344,7 +1353,10 @@ nftban_health_fix_nftables() {
 
     local fixed=0 failed=0
     local existing_tables
-    existing_tables=$(nft list tables 2>/dev/null)
+    if ! existing_tables=$(nft list tables 2>/dev/null); then
+        echo "  ✖ The nftables tables could not be read; nothing was created"
+        return 2
+    fi
 
     # Fix 1: Create missing tables
     if ! echo "$existing_tables" | grep -q "^table ${NFTBAN_TABLE_IPV4}$"; then

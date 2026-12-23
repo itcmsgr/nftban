@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-22"
-# meta:description="health fix printed 'Fix complete!' and returned 0 in every case, also when the permission repair was refused (measured on EL9 and EL10 through nftban-health-fix.service). The REAL functions are cut from cli/cmd_health_core.sh and core/nftban_health_fixes.sh (NFTBAN_TEST_SUBJECT_LIB can name another tree for the BEFORE run) and run with stubs. O1 one target, step ok: rc 0, 'Fix finished'. O2 one target, step fails: rc 1, 'Fix FAILED: permissions'. O3 all, one step fails: rc 1, 'Fix INCOMPLETE' names it, the later steps still run. O4 all, every step ok: rc 0. P1/P2 the real permissions step returns the result of the enforcement module. S1/S2 the real services step: a unit that does not start is not printed as restarted, rc 1; one that starts is, rc 0. C1 the real system configuration step: a file that cannot be written is not printed as updated, rc 1. Stubs and temp dirs only; nothing on the host is called."
+# meta:description="health fix printed 'Fix complete!' and returned 0 in every case, also when the permission repair was refused (measured on EL9 and EL10 through nftban-health-fix.service). The REAL functions are cut from cli/cmd_health_core.sh and core/nftban_health_fixes.sh (NFTBAN_TEST_SUBJECT_LIB can name another tree for the BEFORE run) and run with stubs. O1 one target, step ok: rc 0, 'Fix finished'. O2 one target, step fails: rc 1, 'Fix FAILED: permissions'. O3 all, one step fails: rc 1, 'Fix INCOMPLETE' names it, the later steps still run. O4 all, every step ok: rc 0. P1/P2 the real permissions step returns the result of the enforcement module. S1/S2 the real services step: a unit that does not start is not printed as restarted, rc 1; one that starts is, rc 0. C1 the real system configuration step: a file that cannot be written is not printed as updated, rc 1. G1/G2 the GeoIP step with the real switch reader: every off value is left off, any other value is updated. Stubs and temp dirs only; nothing on the host is called."
 # meta:input="cli/lib/nftban/cli/cmd_health_core.sh, cli/lib/nftban/core/nftban_health_fixes.sh"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,awk,mktemp,mkdir,chmod,grep,rm"
@@ -44,7 +44,7 @@ cut_fn() { awk -v n="$1" 'index($0, n "() {")==1 {p=1} p {print} p && /^}/ {exit
 T=$(mktemp -d) || exit 1
 trap 'rm -rf "${T:?}"' EXIT
 mkdir -p "$T/bin" "$T/lib/core"
-{ cut_fn _nftban_hf_step "$SUBJ/cli/cmd_health_core.sh"; cut_fn _nftban_hf_login_monitor "$SUBJ/cli/cmd_health_core.sh"; cut_fn nftban_health_cmd_fix "$SUBJ/cli/cmd_health_core.sh"; } > "$T/cmd.sh"
+{ cut_fn _nftban_hf_step "$SUBJ/cli/cmd_health_core.sh"; cut_fn _nftban_hf_login_monitor "$SUBJ/cli/cmd_health_core.sh"; cut_fn nftban_health_cmd_fix "$SUBJ/cli/cmd_health_core.sh"; cut_fn _nftban_switch_word "$SUBJ/lib/service_control.sh" | tee "$T/word.sh"; } > "$T/cmd.sh"
 cut_fn nftban_health_fix_permissions "$SUBJ/core/nftban_health_fixes.sh" > "$T/perms.sh"
 cut_fn nftban_health_fix_services "$SUBJ/core/nftban_health_fixes.sh" > "$T/services.sh"
 cut_fn nftban_health_fix_system_config "$SUBJ/core/nftban_health_fixes.sh" > "$T/sysconf.sh"
@@ -118,6 +118,16 @@ login_arm "L2 switched on and running: no change"          true  active   0 "Log
 login_arm "L3 switched on and stopped: started"            true  disabled 1 "not running. Starting it"
 login_arm "L4 configured state unreadable: nothing changed" ""   disabled 0 "could not be read, nothing changed"
 login_arm "L5 no answer from nftband: nothing changed"     true  unknown  0 "did not report its state, nothing changed"
+
+# GeoIP: every off value of the switch is respected; any other value keeps the download.
+grep -q 'echo off' "$T/word.sh" || { echo "PRECONDITION_MISSING: _nftban_switch_word not found in $SUBJ" >&2; exit 1; }
+geo_arm() { # name value download-calls-expected
+    export NFTBAN_GEOIP_ENABLED="$2"; o=$(run_fix none all); unset NFTBAN_GEOIP_ENABLED
+    local n; n=$(grep -c '^geoip update' "$T/nftban.log" || true)
+    if [[ "$n" == "$3" ]]; then ok "$1"; else no "$1 (GEOIP='$2' download calls=$n)"; fi
+}
+for v in false False no NO 0 off OFF disabled Disabled; do geo_arm "G1 GeoIP $v: left off" "$v" 0; done
+for v in true yes 1 on maybe ""; do geo_arm "G2 GeoIP '$v': updated" "$v" 1; done
 
 o=$(STEP_RC=3 run_fix permissions all)
 if grep -qx 'RC=0' <<<"$o" && grep -q 'Not changed: permissions' <<<"$o" && ! grep -qE 'INCOMPLETE|FAILED' <<<"$o"; then
