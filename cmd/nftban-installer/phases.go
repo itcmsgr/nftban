@@ -73,6 +73,9 @@ type phaseData struct {
 	// FileExists / mtime / size: a stale artifact from a previous run exists but was
 	// not established, and telling those apart is the entire point of this signal.
 	bootProjectionReady bool
+	// rulesNotLoaded: the final assertion pass of this run found an NFTBan table or the input
+	// chain missing from the kernel. Read by report().
+	rulesNotLoaded bool
 	// v1.98.x PR-14-pre: source-install fields. Populated from cfg in main()
 	// before phases run. When source is true, Prepare and Configure take
 	// additional branches for user/group creation, payload staging from
@@ -1293,7 +1296,20 @@ func phaseValidate(ctx context.Context, exec executor.Executor, sf *state.StateF
 	}
 	reason := "failed assertions after safe auto-fix: " + strings.Join(reasonParts, "; ")
 	log.Warn("VALIDATE_2: %d assertions still failed — DEGRADED: %s", len(failed2), reason)
+	pd.rulesNotLoaded = rulesMissing(failed2)
 	return sf.Transition(state.StateDegraded, state.PhaseValidate, reason)
+}
+
+// rulesMissing reports whether a failed assertion says that an NFTBan table or the input chain is
+// not in the kernel. report() then names the command that loads the rules.
+func rulesMissing(failed []string) bool {
+	for _, n := range failed {
+		switch n {
+		case "nftban_table_ip", "nftban_table_ip6", "nftban_input_chain":
+			return true
+		}
+	}
+	return false
 }
 
 // validateDisabledRun is phaseValidate for a run that skipped enforcement

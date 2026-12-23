@@ -809,7 +809,13 @@ func report(sf *state.StateFile, log *logging.Logger) int {
 		// explicitly so the operator-facing line is selected by the warning
 		// outcome, not the bare success wording. (Flow unchanged: the state
 		// machine still decides COMMITTED vs DEGRADED.)
-		log.Result("[NFTBan] Install/upgrade completed with warnings (non-fatal).")
+		// Missing tables are not a warning: name that first, and the command that loads them.
+		rulesNotLoaded := globalPhaseData.rulesNotLoaded
+		if rulesNotLoaded {
+			log.Result("[NFTBan] NOT COMPLETE: the NFTBan firewall rules are not loaded. NFTBan does not protect this host now.")
+		} else {
+			log.Result("[NFTBan] Install/upgrade completed with warnings (non-fatal).")
+		}
 		log.Result("[NFTBan] State: DEGRADED")
 		reportSessionWhitelistHint(sf, log)
 		reportDormant(log)
@@ -837,6 +843,12 @@ func report(sf *state.StateFile, log *logging.Logger) int {
 		// `nftban-installer` is not on the operator's PATH (it lives under
 		// /usr/lib/nftban/bin), so the bare form printed `command not found`.
 		// Matches the full-path form already used by the FAILED-case siblings.
+		if rulesNotLoaded {
+			// --repair resumes after the phase that loads the tables, so it is not the command here.
+			log.Result("[NFTBan] Load the rules: nftban firewall rebuild")
+			log.Result("[NFTBan] Then check:     nftban status")
+			break
+		}
 		log.Result("[NFTBan] To fix: /usr/lib/nftban/bin/nftban-installer --repair")
 	case state.StateFailedAbort:
 		// V126.2 UX hotfix: FAILED_AUTHORITY_ABORT gets a dedicated operator-friendly
