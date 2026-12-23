@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-23"
-# meta:description="v1.241 row 1208: nftban enable disabled ufw, then refused because of the remaining iptables rules, and left the host without a firewall while it said that nothing was changed. Runs the real nftban_enable_all of service_control.sh from a private copy with the root gate opened; ufw, systemctl, nft and the installer are stubs with state in a temp dir. F: conflict, unknown and no verdict start ufw, firewalld or iptables again and do not say that nothing was changed; a firewall that does not start is named, never called restored; without another firewall the text stays; a declined question changes nothing. No unit, firewall or network is touched."
+# meta:description="v1.241 row 1208: nftban enable disabled ufw, then refused because of the remaining iptables rules, and left the host without a firewall while it said that nothing was changed. Runs the real nftban_enable_all of service_control.sh from a private copy with the root gate opened; ufw, systemctl, nft and the installer are stubs with state in a temp dir. F: conflict, unknown and no verdict start ufw, firewalld or iptables again and do not say that nothing was changed; a firewall that does not start is named, never called restored; without another firewall the text stays; a declined question changes nothing. A: the advice for an unconfirmed activation prints one start command for each disabled firewall. No unit, firewall or network is touched."
 # meta:input="cli/lib/nftban/lib/service_control.sh (repo, read-only)"
 # meta:output="Pass/fail assertions on stdout; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,sed,jq,mktemp,cp"
@@ -94,6 +94,11 @@ run conflict y
 if [[ $RC -eq 1 ]] && says "Nothing was changed" && ! says "Restoring"; then ok "F5 no other firewall: refused, nothing changed"; else no "F5 no other firewall"; fi
 run conflict n ufw
 if [[ $RC -eq 1 && -e "$T/st/ufw" ]] && ! says "Restoring"; then ok "F6 the operator declines: ufw stays active"; else no "F6 declined"; fi
+
+echo "=== A. the advice for an activation that is not confirmed ==="
+OUT=$(env -i PATH=/usr/bin:/bin NFTBAN_LIB_DIR="$SRC" bash -c 'source "$1/lib/service_control.sh" >/dev/null 2>&1; IFS=$'"'\\n\\t'"'; _NFTBAN_FW_DISABLED=(ufw iptables ip6tables); _nftban_pending_firewall_advice' _ "$SRC" 2>&1); RC=$?
+n=$(grep -cE '^ +(ufw enable|systemctl enable --now iptables|systemctl enable --now ip6tables)$' <<<"$OUT")
+if [[ $RC -eq 0 && "$n" == 3 ]]; then ok "A1 one complete command for each disabled firewall"; else no "A1 advice"; fi
 
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"

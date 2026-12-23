@@ -353,6 +353,14 @@ nftban_service_is_enabled() {
 # nftban_resolve_firewall_conflicts disabled (_NFTBAN_FW_DISABLED), checks it, and says so.
 # Returns 1 when one is not active afterwards.
 _NFTBAN_FW_DISABLED=()
+_nftban_pending_firewall_advice() {
+    local fw
+    echo "   ⚠️  An automatic rollback does NOT start again the firewall that this run disabled: the host then has no active firewall."
+    echo "      If you do not confirm, start it yourself:"
+    for fw in "${_NFTBAN_FW_DISABLED[@]}"; do
+        if [[ "$fw" == ufw ]]; then echo "        ufw enable"; else echo "        systemctl enable --now $fw"; fi
+    done
+}
 _nftban_restore_firewalls() {
     local fw st rc=0
     for fw in "${_NFTBAN_FW_DISABLED[@]}"; do
@@ -1107,8 +1115,7 @@ nftban_enable_all() {
         else echo "   Without a confirm it is rolled back automatically, also at a reboot. Deadline: nftban firewall rollback --help"; fi
         # v1.241 row 1208: the rollback restores NFTBan's own state, not another firewall.
         if [[ ${#_NFTBAN_FW_DISABLED[@]} -gt 0 ]]; then
-            echo "   ⚠️  This run disabled: ${_NFTBAN_FW_DISABLED[*]}. An automatic rollback does NOT start it again: the host then has no active firewall."
-            echo "      If you do not confirm, start it yourself: $([[ "${_NFTBAN_FW_DISABLED[0]}" == ufw ]] && echo "ufw enable" || echo "systemctl enable --now ${_NFTBAN_FW_DISABLED[*]}")"
+            _nftban_pending_firewall_advice
         fi
         echo ""
     fi
