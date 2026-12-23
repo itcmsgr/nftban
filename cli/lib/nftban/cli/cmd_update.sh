@@ -1489,10 +1489,25 @@ _cmd_update_recommit() {
     case $rc in
         0) _update_log OK "install_state recommitted: COMMITTED" ;;
         1) _update_log WARN "install_state remains DEGRADED — live assertions still failing (see above); not masking a real failure" ;;
-        5) _update_log INFO "Nothing to recommit (state is not DEGRADED, version mismatch, or no state file) — see above" ;;
+        5) _update_log WARN "Not recommitted: the installer gives the reason above" ;;
         *) _update_log ERROR "recommit failed (installer exit $rc)" ;;
     esac
     return $rc
+}
+
+# v1.241: the steps of 'update repair' are about packages. They say nothing about the firewall, so a
+# clean result is reported only after the validator read the kernel.
+_update_repair_summary() {
+    local rc=0
+    nftban firewall validate &>/dev/null || rc=$?
+    if [[ $rc -eq 0 ]]; then
+        echo "  Package repair finished. The firewall check passed."
+        return 0
+    fi
+    echo "  Package repair finished, but the firewall check did not pass (exit $rc)."
+    echo "  The state and the reason:   nftban status"
+    echo "  To load missing rules:      /usr/lib/nftban/bin/nftban-installer --repair"
+    return 1
 }
 
 _cmd_update_repair() {
@@ -1638,7 +1653,7 @@ _cmd_update_repair() {
     echo ""
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     if [[ $repair_status -eq 0 ]]; then
-        echo "  Repair completed successfully"
+        _update_repair_summary || repair_status=1
     else
         echo "  Repair completed with warnings"
         echo "  If issues persist, try: nftban update force"

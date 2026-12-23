@@ -819,7 +819,7 @@ EOF
     fi
 
     if [[ "$has_issues" == "false" ]]; then
-        echo "  All validations passed. Metrics pipeline is healthy."
+        echo "  The checks above passed. What the local exporter serves now: nftban metrics status"
     fi
 
     echo ""
