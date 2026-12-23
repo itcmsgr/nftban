@@ -1127,6 +1127,7 @@ _status_section_system() {
             local _ml _mm _ms _mr _mn
             while IFS='|' read -r _mm _ms _mr _mn; do
                 [[ -n "$_mm" ]] && _status_verdict_needs_action "$_ms" || continue
+                [[ "$_ms" == "UNKNOWN" && "$_mr" == "not measured yet"* ]] && continue
                 _ml="${_mm}: ${_ms} — ${_mr}"
                 [[ -n "$_mn" && "$_mn" != "-" ]] && _ml="${_ml} (next: ${_mn})"
                 printf "  %-20s %s\n" "" "$_ml"
@@ -2036,6 +2037,7 @@ _status_section_protection() {
         # v1.241 U16: the header word is the botscan verdict (was ON).
         IFS='|' read -r _v_st _v_why _v_next <<<"$(_status_verdict_pick "$_vd" botscan)"
         printf "  %-20s %s\n" "BotScan............." "${_v_st} · ${_bs_aw} · ${_bs_tw}"
+        case "$_v_st|$_v_next" in "UNKNOWN|-"|"NOT APPLICABLE|"*) printf "  %-20s %s\n" "" "$_v_why" ;; esac
         _status_verdict_next_row "$_v_st" "$_v_next"
         printf "  %-20s %s\n" "  Action............" "$_bs_al"
 
@@ -3007,16 +3009,21 @@ _status_verdict_feeds_line() {
 
 # v1.241 UX-12: the full BotScan check that 'nftban health' uses. It also covers what an OK
 # health_state hides: a stale scan, a broken hand-off to the daemon, a paused action mode.
-# Return 0 = OK; else 1 with the check's own text on stdout.
+# Return 0 = OK; 6 = not OK and not a malfunction (no web server, first scan pending);
+# else 1. For 6 and 1 the check's own text is on stdout.
 _status_botscan_check_issue() {
     declare -F nftban_health_check_botscan >/dev/null 2>&1 || return 0
     # shellcheck disable=SC2034  # written by nftban_health_check_botscan
     local -A NFTBAN_HEALTH_ISSUES=() NFTBAN_HEALTH_RESULTS=()
     : "${HEALTH_OK:=0}" "${HEALTH_WARNING:=1}"
-    nftban_health_check_botscan >/dev/null 2>&1 && return 0
+    local rc=0
+    nftban_health_check_botscan >/dev/null 2>&1 || rc=$?
+    [[ "$rc" == 0 ]] && return 0
     local t="${NFTBAN_HEALTH_ISSUES[botscan]:-the BotScan check could not be evaluated}"
     t="${t//[|$'\n']/ }"
-    printf '%s' "${t#HTTP Exploit Scanner }"
+    t="${t#HTTP Exploit Scanner }"
+    if [[ "$rc" == 6 ]]; then printf '%s' "${t#enabled · }"; return 6; fi
+    printf '%s' "$t"
     return 1
 }
 
@@ -3024,7 +3031,7 @@ _status_botscan_check_issue() {
 # `nftban health` renders (core/nftban_health_checks_modules.sh _nftban_health_botscan_facts:
 # enabled|mode|timer|health_state|last|bans|spool|handoff|stale). Read only.
 _status_verdict_botscan_line() {
-    local f="" en mode timer hs spool ck=""
+    local f="" en mode timer hs spool ck="" ck_rc=0
     if ! declare -F _nftban_health_botscan_facts >/dev/null 2>&1; then
         # shellcheck source=/dev/null
         source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_health_checks_modules.sh" >/dev/null 2>&1 || true
@@ -3044,28 +3051,40 @@ _status_verdict_botscan_line() {
     if [[ "$timer" != "active" ]]; then
         printf 'botscan|FAILED|enabled but nftban-botscan.timer is not active|nftban timers\n'; return 0
     fi
+    # Not a malfunction: the state is shown, no action is asked for.
+    ck=$(_status_botscan_check_issue) || ck_rc=$?
+    if [[ "$ck_rc" == 6 ]]; then
+        case "$ck" in
+            "no web server"*) printf 'botscan|NOT APPLICABLE|%s|-\n' "$ck" ;;
+            *)                printf 'botscan|UNKNOWN|%s|-\n' "$ck" ;;
+        esac
+        return 0
+    fi
     case "$hs" in
         ERROR_*)    printf 'botscan|FAILED|last scan failed (%s)|nftban botscan status\n' "$hs" ;;
         DEGRADED_*) printf 'botscan|DEGRADED|some log sources were not scanned (%s)|nftban botscan status\n' "$hs" ;;
         OK_*)
             if [[ "$spool" == *BACKPRESSURED* ]]; then
                 printf 'botscan|DEGRADED|collector spool backpressured|nftban botscan status\n'
-            elif ck=$(_status_botscan_check_issue); then
+            elif [[ "$ck_rc" == 0 ]]; then
                 printf 'botscan|ACTIVE|%s|-\n' "$hs"
             else
                 printf 'botscan|DEGRADED|%s|nftban botscan status\n' "$ck"
             fi ;;
         DISABLED_BY_CONFIG) printf 'botscan|UNKNOWN|enabled now, last scan recorded it disabled|nftban botscan status\n' ;;
-        *)          printf 'botscan|UNKNOWN|scan state %s|nftban botscan status\n' "${hs:-not recorded}" ;;
+        *)          printf 'botscan|UNKNOWN|scan state %s%s|nftban botscan status\n' "${hs:-not recorded}" "${ck:+: $ck}" ;;
     esac
     return 0
 }
 
 # Aggregate (proposal, 17_FIRST_DAY_UX): FAILED > UNKNOWN > DEGRADED > NOT CONFIGURED > ACTIVE;
-# DISABLED and NOT APPLICABLE never lower it. Reads "module|STATE|..." lines on stdin.
+# DISABLED and NOT APPLICABLE never lower it. UNKNOWN "not measured yet" (BotScan just installed
+# or enabled, first scan pending) is shown in its own row only; every other UNKNOWN counts.
+# Reads "module|STATE|..." lines on stdin.
 _status_verdict_aggregate() {
-    local s best="" rank=0 r
-    while IFS='|' read -r _ s _; do
+    local s why best="" rank=0 r
+    while IFS='|' read -r _ s why _; do
+        [[ "$s" == "UNKNOWN" && "$why" == "not measured yet"* ]] && continue
         case "$s" in
             FAILED) r=5 ;; UNKNOWN) r=4 ;; DEGRADED) r=3 ;; "NOT CONFIGURED") r=2 ;; ACTIVE) r=1 ;; *) r=0 ;;
         esac

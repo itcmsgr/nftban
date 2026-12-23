@@ -178,7 +178,11 @@ nftban_health_render_terminal() {
             printf "  %s %s%s\n" "$padded_label" "$status_text" "$context_note"
 
             if [[ -n "${NFTBAN_HEALTH_ISSUES[$check]:-}" && $status -gt 0 ]]; then
-                _health_render_cont "    Issue: ${NFTBAN_HEALTH_ISSUES[$check]}" "           "
+                if [[ "$check" == "botscan" && $status -eq 6 ]]; then
+                    _health_render_cont "    Note: ${NFTBAN_HEALTH_ISSUES[$check]}" "          "
+                else
+                    _health_render_cont "    Issue: ${NFTBAN_HEALTH_ISSUES[$check]}" "           "
+                fi
             fi
         fi
     done

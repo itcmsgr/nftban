@@ -770,7 +770,13 @@ nftban_health_cmd_nagios() {
     local total_checks="${NFTBAN_HEALTH_TOTAL_CHECKS:-0}"
     local error_count="${NFTBAN_HEALTH_ERROR_COUNT:-0}"
     local warning_count="${NFTBAN_HEALTH_WARNING_COUNT:-0}"
-    local ok_count=$((total_checks - error_count - warning_count))
+    # v1.241 UX-12: a check without a result (HEALTH_UNKNOWN) is not a problem and has not passed.
+    local unknown_count=0 _r _unk=""
+    for _r in "${NFTBAN_HEALTH_RESULTS[@]}"; do
+        [[ "$_r" == "${HEALTH_UNKNOWN:-6}" ]] && unknown_count=$((unknown_count + 1))
+    done
+    [[ $unknown_count -gt 0 ]] && _unk=", ${unknown_count} without a result"
+    local ok_count=$((total_checks - error_count - warning_count - unknown_count))
     [[ $ok_count -lt 0 ]] && ok_count=0
 
     # Get ban count for perfdata
@@ -797,7 +803,7 @@ nftban_health_cmd_nagios() {
         echo "WARNING - NFTBan: ${warning_count} warnings of ${total_checks} checks | ${perfdata}"
         return 1
     else
-        echo "OK - NFTBan: ${total_checks} checks passed | ${perfdata}"
+        echo "OK - NFTBan: $((total_checks - unknown_count)) checks passed${_unk} | ${perfdata}"
         return 0
     fi
 }

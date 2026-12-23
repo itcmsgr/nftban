@@ -1206,6 +1206,65 @@ _nftban_health_botscan_collect() {
     return 0
 }
 
+# v1.241 UX-12: what makes the program expect web access logs on this host: a web server or a
+# panel (the detection of 'nftban botscan logs'), or log paths set by the operator. Prints the
+# reason; empty = none. If the detection cannot be loaded, logs are expected (never "no web server").
+_nftban_health_botscan_web_expected() {
+    local s="" p="" f v
+    if ! declare -F nftban_http_detect_stack >/dev/null 2>&1; then
+        # shellcheck source=/dev/null
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_http_logs.sh" 2>/dev/null || true
+    fi
+    declare -F nftban_http_detect_stack >/dev/null 2>&1 || { printf 'web server detection not available'; return 0; }
+    s=$(nftban_http_detect_stack 2>/dev/null) || s=""
+    p=$(nftban_http_detect_panel 2>/dev/null) || p=""
+    if [[ -n "$s" ]]; then printf 'web server found: %s' "$s"; return 0; fi
+    if [[ -n "$p" ]]; then printf 'control panel found: %s' "$p"; return 0; fi
+    for f in "${NFTBAN_CONFIG_DIR:-/etc/nftban}"/conf.d/botscan/main.conf{,.local} "${NFTBAN_CONFIG_DIR:-/etc/nftban}/nftban.conf.local"; do
+        [[ -r "$f" ]] || continue
+        v=$(grep -E '^[[:space:]]*BOTSCAN_LOG_PATHS=' "$f" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d "\"' ") || v=""
+        [[ -n "$v" ]] && { printf 'BOTSCAN_LOG_PATHS is set in %s' "$f"; return 0; }
+    done
+    return 0
+}
+
+# v1.241 UX-12 (owner: action is needed when an ENABLED BotScan is MALFUNCTIONING). Two states of
+# an enabled BotScan with an active timer are neither OK nor a malfunction:
+#   - no web access log, on a host where the program finds no web server;
+#   - no scan yet since the timer started (install, enable, boot). Bounded by the threshold of the
+#     stale check, counted from the timer's own activation time. A failed scan unit is not neutral.
+# Args: health_state timer last. Return 0 and print the state; 1 = not one of these states.
+_nftban_health_botscan_neutral() {
+    local hs="$1" timer="$2" last="$3" run since up age st
+    [[ "$timer" == "active" ]] || return 1
+    IFS=' ' read -r run _ _ < <(_nftban_health_botscan_run_staleness "$last")
+    if [[ "$hs" == NO_INPUT_* && "$run" == "FRESH" ]]; then
+        [[ -z "$(_nftban_health_botscan_web_expected)" ]] || return 1
+        printf 'no web server and no web access log found on this host — nothing to scan (%s)' "$hs"
+        return 0
+    fi
+    if [[ "$hs" == "DISABLED_BY_CONFIG" && "$run" == "FRESH" ]]; then
+        printf 'not measured yet — BotScan was turned on after the last timer run; the next run scans'
+        return 0
+    fi
+    if [[ "$hs" == "UNKNOWN" ]]; then
+        [[ ! -e "${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/runstate.json" ]] || return 1
+    elif [[ "$run" != "STALE" || "$hs" == ERROR_* ]]; then
+        return 1
+    fi
+    systemctl is-failed --quiet nftban-botscan.service 2>/dev/null && return 1
+    since=$(systemctl show nftban-botscan.timer -p ActiveEnterTimestampMonotonic --value 2>/dev/null) || since=""
+    [[ "$since" =~ ^[0-9]+$ ]] && (( since > 0 )) || return 1
+    IFS=' .' read -r up _ < "${NFTBAN_PROC_UPTIME:-/proc/uptime}" 2>/dev/null || return 1
+    [[ "$up" =~ ^[0-9]+$ ]] || return 1
+    age=$(( up - since / 1000000 )); (( age >= 0 )) || age=0
+    # The last scan must be older than this activation; otherwise the timer ran and stopped scanning.
+    if [[ "$hs" != "UNKNOWN" ]] && (( ${last%s} < age )); then return 1; fi
+    IFS=' ' read -r st _ _ < <(_nftban_health_botscan_run_staleness "${age}s")
+    [[ "$st" == "FRESH" ]] || return 1
+    printf 'not measured yet — first scan pending, timer started %s ago' "$(_nftban_health_botscan_age_human "$age")"
+}
+
 # v1.239 — the operator-facing text for an action mode that does not authorize bans because it
 # is not a valid value (names file and value) or could not be resolved at all.
 _nftban_health_botscan_mode_error() {
@@ -1270,7 +1329,7 @@ _nftban_health_render_botscan() {
     local _bs_age_state _bs_age _bs_age_thr
     IFS=' ' read -r _bs_age_state _bs_age _bs_age_thr \
         < <(_nftban_health_botscan_run_staleness "$last")
-    local verdict
+    local verdict _bs_neutral=""
     if [[ "$enabled" != "true" ]]; then
         verdict="DISABLED (not scanning; no bans)"
     elif [[ "$mode" == "invalid" || "$mode" == "paused" || "$mode" == "UNKNOWN" ]]; then
@@ -1312,6 +1371,8 @@ _nftban_health_render_botscan() {
         # NO_INPUT_* below. Without this branch the last scan could have aborted
         # outright and this surface still read "ENABLED + timer active".
         verdict="ENABLED but LAST RUN FAILED (${hs}) — the scan did not complete; coverage for that cycle is unknown"
+    elif _bs_neutral=$(_nftban_health_botscan_neutral "$hs" "$timer" "$last"); then
+        verdict="ENABLED · ${_bs_neutral}"
     elif [[ "$hs" == "UNKNOWN" ]]; then
         # v1.231.0 P0-C (G-05) — INCOMPLETE MEASUREMENT AUTHORITY IS NOT A PASS.
         # The facts layer synthesises UNKNOWN when runstate.json is absent or
@@ -1386,7 +1447,7 @@ nftban_health_check_botscan() {
     # `status` now starts UNSET and every path must POSITIVELY assert one; the
     # guard before the return is the fail-closed backstop if a future branch
     # forgets.
-    local enabled mode timer hs last bans spool handoff stale status=""
+    local enabled mode timer hs last bans spool handoff stale status="" _bs_neutral="" _bs_web=""
     if ! _nftban_health_botscan_collect; then
         # v1.235 H1 — see _nftban_health_botscan_collect. Not DISABLED, not OK.
         NFTBAN_HEALTH_INCOMPLETE="${NFTBAN_HEALTH_INCOMPLETE:+${NFTBAN_HEALTH_INCOMPLETE} }botscan"
@@ -1429,12 +1490,16 @@ nftban_health_check_botscan() {
             # so it needs its own NAMED branch or it reaches OK by fall-through.
             NFTBAN_HEALTH_ISSUES["botscan"]="HTTP Exploit Scanner LAST RUN FAILED (${hs}) — the scan did not complete; coverage for that cycle is unknown"
             status=$HEALTH_WARNING
+        elif _bs_neutral=$(_nftban_health_botscan_neutral "$hs" "$timer" "$last"); then
+            # v1.241 UX-12: not OK and not a malfunction. UNKNOWN is not counted as a warning.
+            NFTBAN_HEALTH_ISSUES["botscan"]="HTTP Exploit Scanner enabled · ${_bs_neutral}"
+            status=${HEALTH_UNKNOWN:-6}
         elif [[ "$hs" == "UNKNOWN" ]]; then
             # v1.231.0 P0-C (G-05) — see the renderer above. UNKNOWN is what the
             # facts layer emits when run-state is absent or unreadable. Incomplete
             # measurement authority must be reported as UNKNOWN or DEGRADED, never
             # as a passing control: "not measured" is not "measured and fine".
-            NFTBAN_HEALTH_ISSUES["botscan"]="HTTP Exploit Scanner ENABLED but NOT MEASURED — run-state absent or unreadable (${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/runstate.json); coverage is UNKNOWN, not clean"
+            NFTBAN_HEALTH_ISSUES["botscan"]="HTTP Exploit Scanner ENABLED but NOT MEASURED — run-state absent or unreadable (${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/runstate.json); coverage is UNKNOWN, not clean (timer ${timer})"
             status=$HEALTH_WARNING
         elif [[ "$_bs_age_state" == "UNKNOWN" ]]; then
             # v1.231.0 P0-C (G-01) — see the renderer above.
@@ -1456,11 +1521,13 @@ nftban_health_check_botscan() {
             # must not assert that enforcement has stopped.
             local _bs_enf2="UNPROVEN"
             [[ -s "${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/botscan_ban_evidence.jsonl" ]] && _bs_enf2="PROVEN"
+            [[ "$hs" == NO_INPUT_* ]] && _bs_web=$(_nftban_health_botscan_web_expected)
             if [[ "$_bs_enf2" == "PROVEN" ]]; then
                 NFTBAN_HEALTH_ISSUES["botscan"]="HTTP Exploit Scanner ENABLED · ${hs} — COVERAGE DEGRADED (some sources not scanned); enforcement PROVEN by durable ban evidence"
             else
                 NFTBAN_HEALTH_ISSUES["botscan"]="HTTP Exploit Scanner ENABLED · ${hs} — COVERAGE DEGRADED (some sources not scanned); enforcement UNPROVEN (no ban evidence recorded)"
             fi
+            [[ -n "$_bs_web" ]] && NFTBAN_HEALTH_ISSUES["botscan"]+="; no web access log found, but ${_bs_web}"
             status=$HEALTH_WARNING
         elif [[ "$timer" != "active" ]]; then
             NFTBAN_HEALTH_ISSUES["botscan"]="HTTP Exploit Scanner ENABLED but timer ${timer}"
@@ -1499,6 +1566,7 @@ nftban_health_check_botscan() {
 
 export -f _nftban_health_botscan_facts _nftban_health_botscan_collect _nftban_health_render_botscan nftban_health_check_botscan _nftban_health_botscan_mode_error
 export -f _nftban_health_botscan_stale_threshold _nftban_health_botscan_run_staleness _nftban_health_botscan_age_human
+export -f _nftban_health_botscan_web_expected _nftban_health_botscan_neutral
 export -f nftban_health_check_communication _health_eval_communication_component
 export -f nftban_health_check_modules nftban_health_check_geoip
 export -f nftban_health_check_geoban nftban_health_check_databases

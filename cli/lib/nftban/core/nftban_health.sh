@@ -734,7 +734,8 @@ nftban_health_check_all() {
     nftban_health_check_botguard 2>/dev/null || true
     # v1.241 UX-12: the BotScan check had no caller, so diagnostics, brief, summary, nagios and
     # status --json never saw a malfunctioning BotScan. Disabled is OK.
-    nftban_health_check_botscan 2>/dev/null \
+    # HEALTH_UNKNOWN (no web server, first scan pending) is not a warning.
+    nftban_health_check_botscan 2>/dev/null || [[ $? -eq 6 ]] \
         || NFTBAN_HEALTH_WARNINGS+=("BotScan: ${NFTBAN_HEALTH_ISSUES[botscan]:-state could not be evaluated}")
     nftban_health_check_tunnel 2>/dev/null || true
     nftban_health_check_databases 2>/dev/null || true

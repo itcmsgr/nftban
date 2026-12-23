@@ -747,6 +747,8 @@ nftban_health_cmd_truth() {
         ) || _mod_out="1|"
         _mod_code="${_mod_out%%|*}"; _mod_issue="${_mod_out#*|}"
         [[ "$_mod_code" =~ ^[0-9]+$ ]] || _mod_code=1
+        # HEALTH_UNKNOWN: no web server, or the first scan is pending. The BotScan block says it.
+        [[ "$_mod_code" == 6 ]] && _mod_code=0
         _mod_issue="${_mod_issue//$'\n'/ }"
     fi
     # Read by the caller for the recorded health result (--cache-status); the exit code is unchanged.
