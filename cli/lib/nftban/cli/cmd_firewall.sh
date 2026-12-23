@@ -338,7 +338,16 @@ _firewall_substitute_placeholders() {
         return 1
     fi
 
+    # v1.241: a kernel that refuses the source check refuses the entire ruleset, and the host would
+    # have no firewall. There the check is left out; without container interfaces it matches nothing.
+    local _nofib=""
+    if ! _nftban_fwd_fib_supported; then
+        _nofib='/^[[:space:]]*iifname @fwd_antispoof_ifaces fib saddr \. iif oif missing counter drop /d'
+        [[ -z "${FWD_EL_ANTISPOOF4}${FWD_EL_ANTISPOOF6}" ]] || echo "[NFTBan WARN] this kernel does not support the source check for container traffic: the rules are loaded without it (see: nftban firewall forward status)" >&2
+    fi
+
     sed -e "s/__SSH_PORT__/${_ssh_ports_csv}/g" \
+        -e "$_nofib" \
         -e "s/__CT_LIMIT_SSH__/${_ct_ssh}/g" \
         -e "s/__CT_LIMIT_HTTP__/${_ct_http}/g" \
         -e "s/__CT_LIMIT_MAIL__/${_ct_mail}/g" \

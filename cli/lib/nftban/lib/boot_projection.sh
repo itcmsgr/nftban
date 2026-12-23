@@ -89,11 +89,11 @@ nftban_boot_projection_validate() {
     buf="${buf%x}"
     [[ -n "$buf" ]] || { echo "[NFTBan ERROR] $label: empty: $file" >&2; return 1; }
     if err=$(printf '%s' "$buf" | nft -c -f - 2>&1); then return 0; fi
-    if grep -qiE 'permission|not permitted|netlink|Operation not' < <(printf '%s\n' "$err" 2>/dev/null) \
+    if grep -qiE 'permission|not permitted|netlink' < <(printf '%s\n' "$err" 2>/dev/null) \
        && command -v unshare >/dev/null 2>&1; then
         if err=$(printf '%s' "$buf" | unshare -rn nft -c -f - 2>&1); then return 0; fi
     fi
-    if grep -qiE 'permission|not permitted|netlink|Operation not' < <(printf '%s\n' "$err" 2>/dev/null); then
+    if grep -qiE 'permission|not permitted|netlink' < <(printf '%s\n' "$err" 2>/dev/null); then
         echo "[NFTBan WARN] $label: nft -c could not run (privileges) — NOT validated" >&2
         return 2
     fi
