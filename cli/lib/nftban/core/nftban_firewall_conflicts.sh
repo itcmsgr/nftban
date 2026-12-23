@@ -2120,9 +2120,14 @@ nftban_remove_conflicts() {
     echo ""
 
     # v1.241: with NFTBan installed but not active, nothing protects the host after this step.
+    local _act_steps="nftban enable"
     if [[ "$(nftban_check_firewall_authority)" != nftban ]]; then
+        declare -F nftban_activation_steps >/dev/null 2>&1 \
+            || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/service_control.sh" 2>/dev/null || true
+        if declare -F nftban_activation_steps >/dev/null 2>&1; then _act_steps="$(nftban_activation_steps)" || true; fi
         echo "WARNING: NFTBan is NOT active on this host. After this step the host has NO active firewall"
-        echo "         until NFTBan is activated: nftban enable"
+        echo "         until NFTBan is activated, as root:"
+        printf '%s\n' "$_act_steps" | sed 's/^/           /'
         echo ""
     fi
 
@@ -2187,8 +2192,9 @@ nftban_remove_conflicts() {
         echo "Run 'nftban health' to verify."
     else
         echo "WARNING: NFTBan is NOT active: the firewall(s) above are off and NFTBan does not protect this host."
-        echo "  Activate NFTBan now:  nftban enable"
-        echo "  Or go back:           run the commands in ${NFTBAN_CONFLICTS_BACKUP_DIR:-the backup directory}/RESTORE"
+        echo "  Activate NFTBan now, as root:"
+        printf '%s\n' "$_act_steps" | sed 's/^/    /'
+        echo "  Or go back: run the commands in ${NFTBAN_CONFLICTS_BACKUP_DIR:-the backup directory}/RESTORE"
     fi
     echo ""
 

@@ -39,7 +39,7 @@ ok(){ PASS=$((PASS+1)); echo "  ✓ $1"; }; no(){ FAIL=$((FAIL+1)); echo "  ✗ 
 W=$(mktemp -d); trap 'rm -rf -- "$W"' EXIT
 run() { # run <1|0 NFTBan active> <answer, or --yes>
     rm -rf "$W/data"; mkdir -p "$W/data/backup"; : > "$W/calls"
-    OUT=$(env -i PATH=/usr/bin:/bin HOME="$W" W="$W" LIVE="$1" ANS="$2" NFTBAN_LIB_DIR="$LIB" NFTBAN_DATA_DIR="$W/data" bash -c '
+    OUT=$(env -i PATH=/usr/bin:/bin HOME="$W" W="$W" LIVE="$1" ANS="$2" NFTBAN_LIB_DIR="$LIB" NFTBAN_DATA_DIR="$W/data" NFTBAN_STATE_DIR="$W/st" bash -c '
         set -Eeuo pipefail; IFS=$'"'\\n\\t'"'
         source "$NFTBAN_LIB_DIR/core/nftban_firewall_conflicts.sh"
         systemctl() { case "$1" in is-active) [[ "${!#}" == firewalld ]] && echo active ;; is-enabled) echo enabled ;; esac; }
@@ -48,6 +48,7 @@ run() { # run <1|0 NFTBan active> <answer, or --yes>
         _nftban_conflict_paths() { :; }
         nftban_detect_distro() { echo rhel; }
         nftban_get_panel_conflicts() { echo "firewalld"; }
+        source "$NFTBAN_LIB_DIR/lib/service_control.sh"; nftban_master_switch_on() { :; }
         nftban_remove_firewalld() { echo "remove firewalld" >> "$W/calls"; }
         nftban_cleanup_ghost_tables() { :; }
         nftban_validate_hook_authority() { :; }
@@ -63,6 +64,11 @@ for a in yes --yes; do
 done
 run 0 no
 if [[ $RC -eq 0 && ! -s "$W/calls" ]] && says "has NO active firewall" && says "Aborted"; then ok "I2 the warning comes before the question; no changes nothing"; else no "I2 answer no"; fi
+
+mkdir -p "$W/st"; printf 'INSTALL_STATE=FAILED_AUTHORITY_ABORT\nAUTHORITY=ABORT\n' > "$W/st/install_state"
+run 0 yes
+if [[ $RC -eq 0 && -s "$W/calls" ]] && [[ "$(grep -c 'NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair' <<<"$OUT")" == 2 ]] && ! says "nftban enable"; then ok "I3 the install was refused authority: the takeover command is named"; else no "I3 refused install"; fi
+rm -f "$W/st/install_state"
 
 echo "=== A. NFTBan active ==="
 run 1 yes

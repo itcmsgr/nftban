@@ -270,6 +270,17 @@ nftban_firewall_authority() {
     echo "DENIED unknown-state $detail"; return 1
 }
 
+# nftban_activation_steps: prints the command(s) that activate NFTBan from the recorded state, one
+# per line; rc 1 when 'nftban enable' cannot work yet, because the installation was refused
+# firewall authority (v1.241: enable disabled the other firewall, failed, and named no way out).
+nftban_activation_steps() {
+    local f="${NFTBAN_STATE_DIR:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/state}/install_state" ins=/usr/lib/nftban/bin/nftban-installer
+    if ! grep -qx '[[:space:]]*INSTALL_STATE=FAILED_AUTHORITY_ABORT[[:space:]]*' "$f" 2>/dev/null; then echo "nftban enable"; return 0; fi
+    if nftban_master_switch_on; then echo "NFTBAN_TAKEOVER=1 $ins --repair"
+    else printf '%s\n' "$ins --repair" "nftban enable"; fi
+    return 1
+}
+
 # nftban_refuse_without_authority <action>: rc 0 when authority is granted; otherwise rc 1
 # and ONE operator message naming the state and the only way forward. Nothing is changed.
 nftban_refuse_without_authority() {
@@ -553,6 +564,14 @@ nftban_enable_all() {
     if ! nftban_master_switch_on && [[ "$(nftban_master_switch_state)" != off ]]; then
         echo "REFUSED: nftban enable: NFTBan master switch is $(nftban_master_switch_invalid_text); nothing was changed." >&2
         echo "  Fix it, then retry. Emergency (this boot only): kernel parameter nftban=disabled." >&2
+        return 1
+    fi
+    # v1.241: the rebuild below is refused in this state, so nothing is started and no firewall is disabled.
+    local _en_steps
+    if ! _en_steps="$(nftban_activation_steps)"; then
+        echo "REFUSED: nftban enable: the installation stopped because another firewall was active, and it was not finished. Nothing was changed." >&2
+        echo "  To activate NFTBan, run as root:" >&2
+        printf '%s\n' "$_en_steps" | sed 's/^/    /' >&2
         return 1
     fi
     # v1.235 D10: a FAILED commit-confirm rollback keeps the kernel state for recovery.
