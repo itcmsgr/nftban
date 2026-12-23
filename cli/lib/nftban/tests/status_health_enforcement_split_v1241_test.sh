@@ -92,14 +92,19 @@ cache PROTECTED; out=$(brief DEGRADED)
 # ---------------------------------------------------------------------------
 echo "=== SB1/SB2: status Health roll-up line ==="
 # The roll-up exactly as shipped: from the cache read in _status_section_health to its nftban_kv line.
-awk '/^_status_section_health\(\) \{/{f=1} f && /local health_cache=/{p=1} p{print} p && /nftban_kv "Health"/{exit}' "$SRC" > "$T/hl_body.sh"
+# v1.241 UX-12: the cache read moved to _status_health_cache_read (with a freshness bound),
+# so the roll-up starts at its "Read from health cache" comment and the sourced file
+# supplies that helper.
+awk '/^_status_section_health\(\) \{/{f=1} f && /# Read from health cache/{p=1} p{print} p && /nftban_kv "Health"/{exit}' "$SRC" > "$T/hl_body.sh"
 grep -q 'nftban_kv "Health"' "$T/hl_body.sh" || { echo "PRECONDITION_MISSING: Health roll-up in $SRC" >&2; exit 1; }
 { echo '_hl() {'; cat "$T/hl_body.sh"; echo '}'; } > "$T/hl.sh"
 hl() {
-    env -i PATH="/usr/bin:/bin" NFTBAN_CACHE_DIR="$T/cache" NFTBAN_STATE_DIR="$T/state" "$BASH_BIN" -c '
+    env -i PATH="/usr/bin:/bin" NFTBAN_LIB_DIR="$LIB" NFTBAN_CACHE_DIR="$T/cache" NFTBAN_STATE_DIR="$T/state" \
+        NFTBAN_CONFIG_DIR="$T/empty" NFTBAN_NO_BANNER=1 "$BASH_BIN" -c '
+        set +e; source "$2" >/dev/null 2>&1; trap - ERR
         '"$STRICT"'
         nftban_kv() { printf "%s=%s\n" "$1" "$2"; }
-        source "$1"; _hl' _ "$T/hl.sh" 2>&1
+        source "$1"; _hl' _ "$T/hl.sh" "$SRC" 2>&1
 }
 cache ERROR;     out=$(hl)
 [[ "$out" == "Health=ERROR" ]] && ok "H1 health ERROR: Health line says ERROR (was 'OK (info notices)' while PROTECTED)" || bad "H1: $out"
