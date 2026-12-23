@@ -236,3 +236,16 @@ func TestFixture_SampleA_ExtractsRealUsernames(t *testing.T) {
 		t.Logf("  %s: %d events", u, c)
 	}
 }
+
+// v1.241: user=<...> is client text; the rip= Dovecot wrote comes after it.
+func TestParse_UserTextIsNeverTheSource(t *testing.T) {
+	const h = "Apr  9 03:01:45 mail01 dovecot[123]: imap-login: "
+	r := New().Parse(mkLine(h + "Login aborted: (auth failed): user=<a, rip=198.51.100.77, b>, method=PLAIN, rip=203.0.113.50, lip=192.0.2.1"))
+	if r.Outcome != event.ParseMatched || r.Event.SrcIP.String() != "203.0.113.50" || r.Event.DstIP.String() != "192.0.2.1" {
+		t.Fatalf("outcome=%v src=%s dst=%s, want 203.0.113.50 / 192.0.2.1", r.Outcome, r.Event.SrcIP, r.Event.DstIP)
+	}
+	r = New().Parse(mkLine(h + "Login: user=<auth failed, rip=198.51.100.77>, method=PLAIN, rip=203.0.113.50, lip=192.0.2.1"))
+	if r.Outcome != event.ParseSkipped {
+		t.Fatalf("a successful login was read as a failure: outcome=%v", r.Outcome)
+	}
+}
