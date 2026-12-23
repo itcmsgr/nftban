@@ -123,6 +123,32 @@ touch "$T/tf/nftban.prom"
 out=$(run)
 has "$out" "OK: Prometheus textfile" && has "$out" "OK: Zabbix trapper to 192.0.2.50" && ok "4c both paths counted" || bad "4c: $(tail -6 <<<"$out")"
 
+echo "=== 5. metrics disable stops the remote sender ==="
+mkdir -p "$T/bin5"
+cat > "$T/bin5/systemctl" <<'EOF'
+#!/bin/bash
+case "$1" in
+  is-active|is-enabled) grep -qxF -- "$2" "$MT/active" 2>/dev/null; exit $? ;;
+  stop|disable) [[ -e "$MT/stuck" ]] || { sed -i "/^$2\$/d" "$MT/active"; }; exit 0 ;;
+esac
+exit 1
+EOF
+chmod +x "$T/bin5/systemctl"
+dis() { # dis <config header>: vmagent runs, the local Prometheus does not
+    printf 'vmagent\n' > "$T/active"; printf '%s\n' "$1" > "$T/vm.yml"
+    out=$(env PATH="$T/bin5:$PATH" MT="$T" NFTBAN_LIB_DIR="$LIB" NFTBAN_CONFIG_DIR="$T/conf" NFTBAN_PRO_VMAGENT_CONFIG="$T/vm.yml" bash -c '
+        source "$1" >/dev/null 2>&1 || exit 90
+        nftban_metrics_disable' _ "$SRC" 2>&1); rc=$?
+}
+dis '# vmagent Configuration - User Backend (Case A)'
+[[ $rc -eq 0 && ! -s "$T/active" ]] && has "$out" "Remote sending stopped" && ok "5a own backend: vmagent stopped" || bad "5a rc=$rc: $out"
+dis '# vmagent Configuration - NFTBan Pro (Case B)'
+[[ $rc -eq 0 && ! -s "$T/active" ]] && ok "5b PRO: vmagent stopped" || bad "5b rc=$rc: $out"
+dis '# written by the administrator'
+[[ $rc -eq 0 && -s "$T/active" ]] && has "$out" "left as it is" && ok "5c another vmagent is named and left alone" || bad "5c rc=$rc: $out"
+touch "$T/stuck"; dis '# vmagent Configuration - User Backend (Case A)'; rm -f "$T/stuck"
+[[ $rc -eq 1 ]] && has "$out" "was not stopped" && ok "5d a vmagent that goes on running: exit 1" || bad "5d rc=$rc: $out"
+
 echo ""
 echo "RESULT: PASS=$PASS FAIL=$FAIL"
 [[ $FAIL -eq 0 ]] && { echo "ALL PASS"; exit 0; }

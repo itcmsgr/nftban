@@ -168,14 +168,10 @@ EXAMPLES:
     nftban portscan test
 
 WHITELIST:
-    Create whitelist for monitoring/security tools:
-      /etc/nftban/portscan_whitelist.conf
-
-    Format (one IP/CIDR per line):
-      # Monitoring tools
-      192.168.1.100
-      10.0.0.0/8        # Internal network
-      203.0.113.0/24    # Security scanner
+    Port scan detection uses the NFTBan whitelist. Store a monitoring or
+    security tool, one address or network per command:
+      nftban whitelist add --static 203.0.113.10
+      nftban whitelist add --static 203.0.113.0/24
 
 LOG FILES:
     Detection logs: ${NFTBAN_LOG_DIR}/portscan.log
@@ -537,10 +533,18 @@ nftban_cmd_portscan() {
         # call tree — a bare call here let a failed enable/disable fall through
         # to the `return 0` below.
         enable)
+            # v1.241: a name after it was dropped and the WHOLE module was switched. 'all' says the same.
+            [[ "${1:-}" != "all" ]] || shift
+            (( $# == 0 )) || nftban_refuse_extra_args "portscan enable" \
+                "Usage: nftban portscan enable. It switches the whole module. There is no dry run." "$@" || return 1
             nftban_portscan_enable || return $?
             ;;
 
         disable)
+            # v1.241: a name after it was dropped and the WHOLE module was switched. 'all' says the same.
+            [[ "${1:-}" != "all" ]] || shift
+            (( $# == 0 )) || nftban_refuse_extra_args "portscan disable" \
+                "Usage: nftban portscan disable. It switches the whole module. There is no dry run." "$@" || return 1
             nftban_portscan_disable || return $?
             ;;
 

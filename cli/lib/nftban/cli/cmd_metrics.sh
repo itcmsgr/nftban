@@ -448,17 +448,43 @@ nftban_metrics_enable() {
 # ==============================================================================
 # Command: nftban metrics disable
 # ==============================================================================
+# _metrics_stop_shipper — v1.241: stop the remote shipper (vmagent) that 'metrics enable --pro' or
+# '--remote' started. 'metrics disable' said "disabled" while vmagent went on sending. A vmagent
+# whose configuration NFTBan did not write is named and left alone. rc 1 = still running.
+_metrics_stop_shipper() {
+    local cfg="${NFTBAN_PRO_VMAGENT_CONFIG:-/etc/victoriametrics/vmagent.yml}"
+    systemctl is-active vmagent &>/dev/null || systemctl is-enabled vmagent &>/dev/null || return 0
+    if [[ -e "$cfg" && ! -r "$cfg" ]]; then
+        echo "ERROR: vmagent runs and its configuration ($cfg) cannot be read; it was not stopped and can go on sending metrics" >&2
+        return 1
+    fi
+    if ! grep -qE '^# vmagent Configuration - (User Backend|NFTBan Pro|Mode C2)' "$cfg" 2>/dev/null; then
+        echo "  vmagent is not set up by NFTBan ($cfg): left as it is"
+        return 0
+    fi
+    systemctl disable vmagent &>/dev/null || true
+    systemctl stop vmagent &>/dev/null || true
+    if systemctl is-active vmagent &>/dev/null || systemctl is-enabled vmagent &>/dev/null; then
+        echo "ERROR: vmagent was not stopped and can go on sending metrics. Run: systemctl disable --now vmagent" >&2
+        return 1
+    fi
+    echo "  ✓ Remote sending stopped (vmagent)"
+}
+
 nftban_metrics_disable() {
+    local _ship_rc=0
     echo ""
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo "  Disabling NFTBan Metrics Collection"
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo ""
 
+    _metrics_stop_shipper || _ship_rc=1
+
     # Check if already disabled
     if ! systemctl is-active prometheus &>/dev/null; then
-        echo "Metrics already disabled"
-        return 0
+        echo "The local Prometheus is not running; nothing else to stop"
+        return $_ship_rc
     fi
 
     # Stop metrics stack
@@ -494,6 +520,7 @@ nftban_metrics_disable() {
     fi
 
     echo ""
+    [[ $_ship_rc -eq 0 ]] || return 1
     echo "Metrics collection disabled"
     echo ""
 }

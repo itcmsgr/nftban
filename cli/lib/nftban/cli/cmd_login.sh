@@ -717,19 +717,19 @@ nftban_login_cmd_enable() {
     case "$target" in
         ssh)
             _nftban_login_set_config "NFTBAN_LOGIN_ALERT_SSH" "true" "$config_local"
-            echo "✅ SSH login monitoring enabled"
+            echo "✅ Saved: SSH login alerts enabled (nftband's detection and bans are not changed; for those: nftban login enable)"
             ;;
         su)
             _nftban_login_set_config "NFTBAN_LOGIN_ALERT_SU" "true" "$config_local"
-            echo "✅ SU login monitoring enabled"
+            echo "✅ Saved: SU login alerts enabled (nftband's detection and bans are not changed; for those: nftban login enable)"
             ;;
         sudo)
             _nftban_login_set_config "NFTBAN_LOGIN_ALERT_SUDO" "true" "$config_local"
-            echo "✅ SUDO monitoring enabled"
+            echo "✅ Saved: SUDO alerts enabled (nftband's detection and bans are not changed; for those: nftban login enable)"
             ;;
         console)
             _nftban_login_set_config "NFTBAN_LOGIN_ALERT_CONSOLE" "true" "$config_local"
-            echo "✅ Console login monitoring enabled"
+            echo "✅ Saved: console login alerts enabled (nftband's detection and bans are not changed; for those: nftban login enable)"
             ;;
         all)
             _nftban_login_set_config "NFTBAN_LOGIN_ALERT_ENABLED" "true" "$config_local"
@@ -796,19 +796,19 @@ nftban_login_cmd_disable() {
     case "$target" in
         ssh)
             _nftban_login_set_config "NFTBAN_LOGIN_ALERT_SSH" "false" "$config_local"
-            echo "✅ SSH login monitoring disabled"
+            echo "✅ Saved: SSH login alerts disabled (nftband's detection and bans are not changed; for those: nftban login disable)"
             ;;
         su)
             _nftban_login_set_config "NFTBAN_LOGIN_ALERT_SU" "false" "$config_local"
-            echo "✅ SU login monitoring disabled"
+            echo "✅ Saved: SU login alerts disabled (nftband's detection and bans are not changed; for those: nftban login disable)"
             ;;
         sudo)
             _nftban_login_set_config "NFTBAN_LOGIN_ALERT_SUDO" "false" "$config_local"
-            echo "✅ SUDO monitoring disabled"
+            echo "✅ Saved: SUDO alerts disabled (nftband's detection and bans are not changed; for those: nftban login disable)"
             ;;
         console)
             _nftban_login_set_config "NFTBAN_LOGIN_ALERT_CONSOLE" "false" "$config_local"
-            echo "✅ Console login monitoring disabled"
+            echo "✅ Saved: console login alerts disabled (nftband's detection and bans are not changed; for those: nftban login disable)"
             ;;
         all)
             _nftban_login_set_config "NFTBAN_LOGIN_ALERT_ENABLED" "false" "$config_local"
@@ -1600,8 +1600,12 @@ USAGE:
 COMMANDS:
     status [--json]     Show daemon status, input sources nftband reads and configured ban rule
     stats [--json]      Show login statistics (for Prometheus/metrics)
-    enable [TARGET]     Enable monitoring (ssh|su|sudo|console|all)
-    disable [TARGET]    Disable monitoring (ssh|su|sudo|console|all)
+    enable              Switch login monitoring on (nftband's LoginMon)
+    disable             Switch login monitoring off
+    enable|disable all  The same, with the alert settings of ssh, su and sudo
+    enable|disable ssh|su|sudo|console
+                        Change only one saved alert setting, not the monitoring
+                        (legacy shell monitor — not started by any service)
     restart             Restart login monitoring service
     logs [N]            Show last N lines of logs (default: 50)
     test                Send a test alert email

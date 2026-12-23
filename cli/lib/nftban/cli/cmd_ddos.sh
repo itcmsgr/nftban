@@ -449,11 +449,19 @@ nftban_cmd_ddos() {
         # to the `return 0` below.
         enable)
             # Enable all DDoS protections (granular controls not implemented)
+            # v1.241: a name after it was dropped and the WHOLE module was switched. 'all' says the same.
+            [[ "${1:-}" != "all" ]] || shift
+            (( $# == 0 )) || nftban_refuse_extra_args "ddos enable" \
+                "Usage: nftban ddos enable. It switches the whole module. There is no dry run." "$@" || return 1
             nftban_ddos_enable || return $?
             ;;
 
         disable)
             # Disable all DDoS protections
+            # v1.241: a name after it was dropped and the WHOLE module was switched. 'all' says the same.
+            [[ "${1:-}" != "all" ]] || shift
+            (( $# == 0 )) || nftban_refuse_extra_args "ddos disable" \
+                "Usage: nftban ddos disable. It switches the whole module. There is no dry run." "$@" || return 1
             nftban_ddos_disable || return $?
             ;;
 

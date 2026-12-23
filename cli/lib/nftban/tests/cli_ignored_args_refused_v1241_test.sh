@@ -80,6 +80,9 @@ nftban_trust_disable() { rec nftban_trust_disable "$@"; }
 nftban_trust_update() { rec nftban_trust_update "$@"; }
 nftban_trust_update_all() { rec nftban_trust_update_all; }
 EOF
+for m in ddos portscan; do   # loaded inside the handler too
+    printf 'nftban_%s_%s() { rec nftban_%s_%s "$@"; }\n' "$m" enable "$m" enable "$m" disable "$m" disable > "$T/lib/core/nftban_$m.sh"
+done
 mkdir -p "$T/bin"
 for b in systemctl nft curl wget dig host socat nftban nftban-core sudo sendmail mail mailx msmtp apt-get dnf nc ncat zabbix_sender; do
     printf '#!/bin/sh\necho "%s $*" >> "$REC"\nexit 0\n' "$b" > "$T/bin/$b"; chmod 755 "$T/bin/$b"
@@ -189,6 +192,13 @@ echo "ddos and portscan mode set"
 for m in ddos portscan; do
     refused --dry-run "Usage: nftban $m mode set" "$m" mode set classic --dry-run
     reaches "_nftban_${m}_mode set false classic" "$m" mode set classic
+    for v in enable disable; do
+        refused synflood  "Usage: nftban $m $v" "$m" "$v" synflood
+        refused --dry-run "Usage: nftban $m $v" "$m" "$v" --dry-run
+        refused synflood  "Usage: nftban $m $v" "$m" "$v" all synflood
+        reaches "nftban_${m}_$v" "$m" "$v"
+        reaches "nftban_${m}_$v" "$m" "$v" all
+    done
 done
 echo "zabbix"
 refused --dry-run "Usage: nftban zabbix setup" zabbix setup --server 192.0.2.5 --non-interactive --dry-run
