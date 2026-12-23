@@ -472,7 +472,7 @@ nftban_health_cmd_config() {
     declare -A module_services=(
         ["portscan"]="nftband"
         ["ddos"]="nftband"
-        ["login"]="nftban-login-monitor"
+        ["login"]="nftband"  # v1.52.0: loginmon runs inside nftband (nftban-login-monitor is retired)
         ["geoban"]="nftband"
         ["feeds"]="timer"
         ["suricata"]="nftban-suricata"
@@ -480,8 +480,41 @@ nftban_health_cmd_config() {
 
     local needs_reload=false
 
-    printf "%-12s %-8s %-18s %-20s\n" "MODULE" "STATUS" "SERVICE" "CONFIG"
-    echo "────────────────────────────────────────────────────────────"
+    # v1.241 UX-07 (BUG-HEALTH-CONFIG-TABLE-CONTRADICTS-STATUS-AND-VALIDATOR): ON/OFF comes from
+    # the readers `nftban status` uses for the same lines:
+    #   portscan, ddos: the validator document (nftban_validator_json_routed), .modules.<m>.config
+    #   geoban:         the validator document, .modules.blacklist.geoban.state
+    #   login:          _status_loginmon_config_enabled (cmd_status.sh; LOGIN_ENABLED, absent = enabled)
+    #   feeds:          nftban-core feeds status --json, .master
+    # This grepped main.conf for any *ENABLED=true key (DDOS_ICMP_ENABLED etc. counted), and called
+    # a module ON when its file merely existed. With no validator document (or an unreadable one)
+    # portscan, ddos and geoban show UNKNOWN, and feeds shows UNKNOWN without a boolean master:
+    # never ON or OFF without evidence. suricata is unchanged.
+    local _hc_vdoc="" _hc_master=""
+    if ! declare -F nftban_validator_json_routed >/dev/null 2>&1; then
+        # shellcheck source=/dev/null
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_service_control.sh" 2>/dev/null || true
+    fi
+    if ! declare -F _status_loginmon_config_enabled >/dev/null 2>&1; then
+        # shellcheck source=/dev/null
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/cli/cmd_status.sh" 2>/dev/null || true
+    fi
+    if command -v jq >/dev/null 2>&1; then
+        if declare -F nftban_validator_json_routed >/dev/null 2>&1; then
+            _hc_vdoc=$(nftban_validator_json_routed 2>/dev/null) || true
+            jq -e '.modules' >/dev/null 2>&1 <<<"$_hc_vdoc" || _hc_vdoc=""
+        fi
+        local _hc_core="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core" _hc_fs=""
+        if [[ -x "$_hc_core" ]] && _hc_fs=$("$_hc_core" feeds status --json 2>/dev/null); then
+            _hc_master=$(jq -r 'if (.master|type) == "boolean" then (.master|tostring) else "" end' <<<"$_hc_fs" 2>/dev/null) || _hc_master=""
+        fi
+    fi
+
+    # v1.241 UX-07: CONFIGURED (switched on or off) is separate from SERVICE (the unit is
+    # running). The icon is outside the padded field (multibyte), CONFIGURED is wide enough
+    # for "ON (degraded)" / "UNKNOWN".
+    printf "%-12s %-17s %-18s %-20s\n" "MODULE" "CONFIGURED" "SERVICE" "CONFIG"
+    echo "─────────────────────────────────────────────────────────────────────"
 
     for module in portscan ddos login geoban feeds suricata; do
         local enabled="OFF"
@@ -491,6 +524,7 @@ nftban_health_cmd_config() {
 
         # Check if module is enabled
         # Look for ENABLED=true in module config or check service status
+        # (v1.241 UX-07: kept for suricata only; the others are replaced below)
         if [[ -f "$config_dir/conf.d/$module/main.conf" ]]; then
             conf_file="$config_dir/conf.d/$module/main.conf"
             if grep -qE "^[A-Z_]*ENABLED.*=.*[\"']?true" "$conf_file" 2>/dev/null || \
@@ -501,6 +535,37 @@ nftban_health_cmd_config() {
             conf_file="$config_dir/conf.d/${module}.conf"
             enabled="ON"  # Presence means enabled for simple configs
         fi
+
+        # v1.241 UX-07: enabled state from the status authorities (see above).
+        local _hc_v=""
+        case "$module" in
+            portscan|ddos)
+                if [[ -n "$_hc_vdoc" ]]; then
+                    _hc_v=$(jq -r --arg m "$module" '.modules[$m].config // ""' <<<"$_hc_vdoc" 2>/dev/null) || _hc_v=""
+                fi
+                case "$_hc_v" in enabled) enabled="ON" ;; disabled) enabled="OFF" ;; *) enabled="UNKNOWN" ;; esac ;;
+            login)
+                if ! declare -F _status_loginmon_config_enabled >/dev/null 2>&1; then
+                    enabled="UNKNOWN"
+                elif _status_loginmon_config_enabled; then
+                    enabled="ON"
+                else
+                    enabled="OFF"
+                fi ;;
+            geoban)
+                if [[ -n "$_hc_vdoc" ]]; then
+                    _hc_v=$(jq -r '.modules.blacklist.geoban.state // ""' <<<"$_hc_vdoc" 2>/dev/null) || _hc_v=""
+                fi
+                case "$_hc_v" in
+                    enforcing)    enabled="ON" ;;
+                    disabled|off) enabled="OFF" ;;
+                    ""|unknown)   enabled="UNKNOWN" ;;
+                    *[!a-z_-]*)   enabled="UNKNOWN" ;;
+                    *)            enabled="ON ($_hc_v)" ;;  # e.g. idle: switched on, nothing selected to block
+                esac ;;
+            feeds)
+                case "$_hc_master" in true) enabled="ON" ;; false) enabled="OFF" ;; *) enabled="UNKNOWN" ;; esac ;;
+        esac
 
         # Check local override
         local local_conf="${conf_file}.local"
@@ -537,9 +602,9 @@ nftban_health_cmd_config() {
 
         # Format output
         local status_icon="○"
-        [[ "$enabled" == "ON" ]] && status_icon="●"
+        case "$enabled" in ON*) status_icon="●" ;; UNKNOWN) status_icon="?" ;; esac
 
-        printf "%-12s %-8s %-18s %-20s\n" "$module" "$status_icon $enabled" "$svc_status" "$config_status"
+        printf "%-12s %s %-15s %-18s %-20s\n" "$module" "$status_icon" "$enabled" "$svc_status" "$config_status"
 
         # Verbose: show config files
         if [[ "$verbose" == true && -n "$conf_file" ]]; then
