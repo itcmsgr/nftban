@@ -1613,6 +1613,7 @@ export -f nftban_render_install_transaction_truth 2>/dev/null || true
 # reaches INDETERMINATE rather than silence.
 #
 # Usage: nftban_render_operator_readiness "<validator_json>" [install_state_or_class] [rc]
+#            [fth_sev] [comms_sev] [module_sev] [module_name] [module_detail_cmd]
 nftban_render_operator_readiness() {
     local _json="${1:-}"
     local _install_state="${2:-}"
@@ -1689,6 +1690,17 @@ nftban_render_operator_readiness() {
     local _comms_sev="${5:-}" _comms_alarm=0
     if [[ "$_comms_sev" =~ ^[0-9]+$ ]] && (( _comms_sev >= 1 )); then
         _comms_alarm=1
+        [[ "$readiness" == "PASS" ]] && readiness="PASS_WITH_WARN"
+    fi
+
+    # v1.241 UX-12: 6th arg = severity of a protection module the validator JSON does not
+    # carry (0=OK, >=1 needs attention; today BotScan, from nftban_health_check_botscan),
+    # 7th = its name, 8th = the command that shows the detail. RAISE-ONLY, like comms:
+    # PASS -> PASS_WITH_WARN, so "Action needed" is never NONE beside a degraded module.
+    # It never masks FAIL or INDETERMINATE and never forces FAIL.
+    local _mod_sev="${6:-}" _mod_name="${7:-a protection module}" _mod_cmd="${8:-nftban health}" _mod_alarm=0
+    if [[ "$_mod_sev" =~ ^[0-9]+$ ]] && (( _mod_sev >= 1 )); then
+        _mod_alarm=1
         [[ "$readiness" == "PASS" ]] && readiness="PASS_WITH_WARN"
     fi
 
@@ -1788,6 +1800,9 @@ nftban_render_operator_readiness() {
     fi
     if [[ "$_comms_alarm" -eq 1 ]]; then
         printf "  %-20s %s\n" "" "→ communication needs setup: see the Communication component below (fix: nftban mail setup <email>)"
+    fi
+    if [[ "$_mod_alarm" -eq 1 ]]; then
+        printf "  %-20s %s\n" "" "→ ${_mod_name} needs attention: see its block below (details: ${_mod_cmd})"
     fi
     if [[ "$action" != "NONE" && ( "$max_sev" == "warn" || "$max_sev" == "error" || "$max_sev" == "critical" ) ]]; then
         printf "  %-20s %s\n" "" "→ see the Findings section below for the actionable item(s)"

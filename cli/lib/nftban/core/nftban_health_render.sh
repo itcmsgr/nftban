@@ -83,6 +83,7 @@ nftban_health_render_terminal() {
         [boot_safety]="Boot Safety"
         [cli_errors]="CLI Errors"
         [rbl]="RBL"
+        [botscan]="BotScan"
         [communication]="Communication"
         [timers]="Timers"
         [fhs]="FHS Layout"
@@ -122,7 +123,7 @@ nftban_health_render_terminal() {
     echo "SYSTEM CHECKS"
     echo "───────────────────────────────────────────────────────────"
 
-    for check in binaries binary_integrity paths permissions auditor_acls services daemon timers modules config geoip geoban rbl databases nftables_security nft_schema conflicting_firewalls resources fhs nftban_bin queue_processor protection maintenance_lock login_monitor_ipc loginmon_mail_journal suricata suricata_capture registry cli_errors ssh_port boot_safety firewall_transition forward_egress forward_route_subnet forward_wan_internal forward_hostzone_whitelist; do
+    for check in binaries binary_integrity paths permissions auditor_acls services daemon timers modules config geoip geoban rbl botscan databases nftables_security nft_schema conflicting_firewalls resources fhs nftban_bin queue_processor protection maintenance_lock login_monitor_ipc loginmon_mail_journal suricata suricata_capture registry cli_errors ssh_port boot_safety firewall_transition forward_egress forward_route_subnet forward_wan_internal forward_hostzone_whitelist; do
         if [[ -n "${NFTBAN_HEALTH_RESULTS[$check]:-}" ]]; then
             local status=${NFTBAN_HEALTH_RESULTS[$check]}
             local status_text
