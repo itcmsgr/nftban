@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-14"
-# meta:description="v1.241 UX-01: `nftban update status` listed debian11 and ubuntu20.04 packages that no release publishes. P1 parity: _nftban_published_packages (cmd_update_detection.sh) equals the *.rpm/*.deb names in .github/workflows/release.yml ASSETS_TO_REPLACE. Runs the REAL _cmd_update_status text with detection stubbed: the compatibility lines come from that list, and a host whose expected package is not published (debian 11, ubuntu 20.04) is told so; a published one is not. Hermetic, no network, no package change."
+# meta:description="v1.241 UX-01: `nftban update status` listed debian11 and ubuntu20.04 packages that no release publishes. P1 parity: _nftban_published_packages (cmd_update_detection.sh) equals the *.rpm/*.deb names in .github/workflows/release.yml ASSETS_TO_REPLACE; P3: and the build matrix. Runs the REAL _cmd_update_status text with detection stubbed: the compatibility lines come from that list, and a host whose expected package is not published (debian 11, ubuntu 20.04) is told so; a published one is not. Hermetic, no network, no package change."
 # meta:input="repo files; stubbed detection"
 # meta:output="PASS/FAIL lines; exit 0 on all-pass"
 # meta:depends="bash,awk"
@@ -69,6 +69,10 @@ status() {  # distro version family expected-package
         dpkg-query() { echo "nftban-core 1.241.0"; }; rpm() { echo "nftban-core-1.241.0"; }
         source "$1"; _cmd_update_status' _ "$T/fns.sh" 2>&1
 }
+
+mat=$(awk '/^  build-rpm:/{k="rpm"} /^  build-deb:/{k="deb"} /^  [a-z]/&&!/^  build-(rpm|deb):/{k=""}
+           k!="" && $1=="-" && $2=="distro:" {print "nftban-" $3 (k=="rpm" ? "-x86_64.rpm" : "-amd64.deb")}' "$REL" | sort | tr '\n' ' ')
+[[ -n "$mat" && "$mat" == "$cli" ]] && ok "P3 published list == release.yml build matrix (rpm and deb jobs)" || bad "P3 matrix=[$mat] cli=[$cli]"
 
 echo "=== real _cmd_update_status ==="
 out=$(status ubuntu 24.04 deb nftban-ubuntu24.04-amd64.deb); rc=$?
