@@ -250,6 +250,14 @@ has   "F10b a failed download is reported" "$GBAD" "GeoIP download failed"
 has   "F10c the reason stays visible" "$GBAD" "stub download error"
 hasnt "F10d a failed download is not reported as installed" "$GBAD" "GeoIP database installed"
 
+echo "--- F11. remaining sudo, install.sh and unshipped-path advice ---"
+F11=("$L/cli/cmd_polkit.sh" "$L/cli/cmd_nftables.sh" "$L/lib/nftban_metrics_helpers.sh" "$L/lib/nftban_prereq.sh" "$L/core/nftban_security.sh")
+for s in "sudo usermod" "sudo dnf" "sudo systemctl" "sudo rm" 'sudo ${install_cmd}' "(sudo for runtime)" "install.sh" "/usr/share/nftban/docs"; do
+    absent "F11a no '$s' advice" "$s" "${F11[@]}"
+done
+has "F11b group membership names root" "$(code "$L/cli/cmd_polkit.sh")" "To grant access (as root):"
+has "F11c the install hint names root" "$(code "$L/lib/nftban_prereq.sh")" 'as root: ${install_cmd}'
+
 echo
 echo "=== PASS=$PASS FAIL=$FAIL ==="
 [[ "$FAIL" -eq 0 ]] || exit 1

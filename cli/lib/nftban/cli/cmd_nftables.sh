@@ -518,7 +518,7 @@ _nftban_nftables_cmd_check() {
     # Check if nft binary exists
     if ! command -v nft &>/dev/null; then
         echo "ERROR: nft binary not found" >&2
-        echo "Install nftables: sudo dnf install nftables" >&2
+        echo "Install nftables (as root): dnf install nftables   (Debian/Ubuntu: apt install nftables)" >&2
         return 1
     fi
 

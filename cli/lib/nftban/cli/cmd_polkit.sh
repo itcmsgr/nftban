@@ -100,7 +100,7 @@ nftban_polkit_validate() {
 
     if [[ ! -f "$validator" ]]; then
         echo "ERROR: Polkit validator not found at: $validator" >&2
-        echo "Hint: Run 'sudo ./install.sh tests' to install test suite" >&2
+        echo "Hint: this file is part of the nftban package; reinstall the package from a root shell" >&2
         return 1
     fi
 
@@ -404,10 +404,10 @@ nftban_polkit_test() {
     else
         echo "  [NONE] User is not in any NFTBan authorization group"
         echo ""
-        echo "To grant access:"
-        echo "  sudo usermod -aG nftban $user          # Operator access"
-        echo "  sudo usermod -aG nftban-auditor $user  # Auditor: systemctl status/show (polkit)"
-        echo "                                          # + reports/auditors; not the nftban CLI"
+        echo "To grant access (as root):"
+        echo "  usermod -aG nftban $user          # Operator access"
+        echo "  usermod -aG nftban-auditor $user  # Auditor: systemctl status/show (polkit)"
+        echo "                                    # + reports/auditors; not the nftban CLI"
     fi
     echo ""
 
@@ -447,7 +447,7 @@ SUBCOMMANDS:
 
 EXAMPLES:
   nftban polkit status                    # Quick status check
-  nftban polkit validate                  # Full validation (sudo for runtime)
+  nftban polkit validate                  # Full validation (runtime part: as root)
   nftban polkit static                    # Static checks only
   nftban polkit runtime              # Full runtime tests with test users
   nftban polkit groups list               # List groups and members

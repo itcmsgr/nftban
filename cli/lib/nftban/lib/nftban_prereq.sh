@@ -89,7 +89,7 @@ nftban_prereq_require_cmd() {
     install_cmd=$(_nftban_prereq_install_cmd)
 
     NFTBAN_PREREQ_MISSING+=("${description} (${binary})")
-    NFTBAN_PREREQ_HINTS+=("sudo ${install_cmd} ${pkg_name}")
+    NFTBAN_PREREQ_HINTS+=("as root: ${install_cmd} ${pkg_name}")
     return 1
 }
 
@@ -148,7 +148,7 @@ nftban_prereq_require_any_cmd() {
     done
 
     NFTBAN_PREREQ_MISSING+=("${description}")
-    NFTBAN_PREREQ_HINTS+=("sudo ${install_cmd} <package>  — options: ${suggestions}")
+    NFTBAN_PREREQ_HINTS+=("as root: ${install_cmd} <package>  — options: ${suggestions}")
     return 1
 }
 
