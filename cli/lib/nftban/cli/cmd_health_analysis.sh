@@ -450,7 +450,7 @@ nftban_health_cmd_config() {
     done
 
     local config_dir="${NFTBAN_CONFIG_DIR:-/etc/nftban}"
-    local track_dir="/run/nftban/config-loaded"
+    local track_dir="${NFTBAN_CONFIG_TRACK_DIR:-/run/nftban/config-loaded}"
 
     echo ""
     echo "┌────────────────────────────────────────────────────────────┐"
@@ -479,6 +479,7 @@ nftban_health_cmd_config() {
     )
 
     local needs_reload=false
+    local _hc_running=0 _hc_untracked=0
 
     # v1.241 UX-07 (BUG-HEALTH-CONFIG-TABLE-CONTRADICTS-STATUS-AND-VALIDATOR): ON/OFF comes from
     # the readers `nftban status` uses for the same lines:
@@ -587,7 +588,9 @@ nftban_health_cmd_config() {
                 curr_hash=$(sha256sum "$local_conf" 2>/dev/null | cut -d' ' -f1)
                 hash_file="$track_dir/$(basename "$local_conf").sha256"
                 loaded_hash=$(cat "$hash_file" 2>/dev/null || echo "none")
-                if [[ "$curr_hash" != "$loaded_hash" && "$loaded_hash" != "none" ]]; then
+                if [[ "$loaded_hash" == "none" || -z "$curr_hash" ]]; then
+                    config_status="not tracked"   # no record of this file at the last load
+                elif [[ "$curr_hash" != "$loaded_hash" ]]; then
                     config_status="CHANGED"
                     needs_reload=true
                 else
@@ -598,6 +601,10 @@ nftban_health_cmd_config() {
             fi
         elif [[ "$svc_status" == "running" ]]; then
             config_status="not tracked"
+        fi
+        if [[ "$svc_status" == "running" ]]; then
+            _hc_running=$((_hc_running + 1))
+            [[ "$config_status" == "not tracked" ]] && _hc_untracked=$((_hc_untracked + 1))
         fi
 
         # Format output
@@ -631,6 +638,10 @@ nftban_health_cmd_config() {
         echo "┌────────────────────────────────────────────────────────────┐"
         echo "│  ⚠️  Config changed on disk. Run: nftban config reload     │"
         echo "└────────────────────────────────────────────────────────────┘"
+    elif (( _hc_running == 0 )); then
+        echo "? No service in this table is running: whether the config is current is not known"
+    elif (( _hc_untracked > 0 )); then
+        echo "? Not known whether the running services use the current config (\"not tracked\": no load record)"
     else
         echo "✓ All running services have current config"
     fi

@@ -74,7 +74,7 @@ run() {  # validator-doc feeds-json
 [[ "\$*" == "feeds status --json" ]] && cat "$T/feeds"
 EOF
     chmod +x "$T/lib/bin/nftban-core"
-    env -i PATH="$T/bin:/usr/bin:/bin" NFTBAN_LIB_DIR="$T/lib" NFTBAN_CONFIG_DIR="$T/etc" VDOC="$T/vdoc" \
+    env -i PATH="$T/bin:/usr/bin:/bin" NFTBAN_LIB_DIR="$T/lib" NFTBAN_CONFIG_DIR="$T/etc" VDOC="$T/vdoc" NFTBAN_CONFIG_TRACK_DIR="$T/track" \
         "$BASH_BIN" -c '
         set -Eeuo pipefail; IFS=$'"'"'\n\t'"'"'
         nftban_validator_json_routed() { cat "$VDOC"; [[ -s "$VDOC" ]]; }
@@ -93,6 +93,22 @@ r=$(row "$out" login)
 [[ "$r" == "● ON"*"running"* ]] && ok "A3 login ON (LOGIN_ENABLED absent), served by nftband (running), not the retired login-monitor unit" || bad "A3: $r"
 [[ "$(row "$out" geoban)" == "● ON (idle)"* ]] && ok "A4 geoban shows the validator state (idle), not plain ON" || bad "A4: $(row "$out" geoban)"
 [[ "$(row "$out" feeds)" == "○ OFF"* ]] && ok "A5 feeds OFF from the master switch (was ON: feeds.conf exists)" || bad "A5: $(row "$out" feeds)"
+
+echo "=== T: is the running config current? ==="
+GOOD="All running services have current config"
+if ! grep -qF "$GOOD" <<<"$out" && grep -qF 'Not known whether the running services use the current config' <<<"$out"; then
+    ok "T1 not tracked: says that it is not known (was: all current)"
+else bad "T1: $(tail -n 3 <<<"$out")"; fi
+mkdir -p "$T/track"; date +%s > "$T/track/.timestamp"
+out=$(run "$DOC" '{"master":false}')
+grep -qF "$GOOD" <<<"$out" && ok "T2 load record present, no override file: current" || bad "T2: $out"
+echo 'DDOS_ENABLED="true"' > "$T/etc/conf.d/ddos/main.conf.local"
+out=$(run "$DOC" '{"master":false}')
+grep -qF "Not known whether" <<<"$out" && ok "T3 an override file without a load record: not known (was: current)" || bad "T3: $out"
+echo 0000 > "$T/track/main.conf.local.sha256"
+out=$(run "$DOC" '{"master":false}')
+grep -qF "Config changed on disk" <<<"$out" && ok "T4 the override differs from the load record: changed" || bad "T4: $out"
+rm -rf "$T/track"; rm -f "$T/etc/conf.d/ddos/main.conf.local"
 
 echo "=== feeds master=true; geoban enforcing ==="
 out=$(run "${DOC/\"idle\"/\"enforcing\"}" '{"master":true}')
