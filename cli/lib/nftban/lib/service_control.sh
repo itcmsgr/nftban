@@ -1246,12 +1246,16 @@ _nftban_restore_unit() {
         module:off) want="off" ;;
         core)
             if [[ -f "$NFTBAN_DISABLE_RECORD" ]]; then
-                recst=$(awk -F'\t' -v u="$u" '$1==u{print $2; exit}' "$NFTBAN_DISABLE_RECORD")
+                # v1.241: a record with the daemon itself disabled was written before NFTBan was ever active
+                # (refused installation, then 'disable all'). It holds no choice to keep, and following it
+                # leaves the rebuild without the daemon it needs: enable could never succeed.
+                recst=$(awk -F'\t' -v u="$u" '$1==u{r=$2} $1=="nftband.socket"||$1=="nftband.service"{if($2=="disabled")d=1;else a=1}
+                    END{if(a||!d)print r}' "$NFTBAN_DISABLE_RECORD")
                 [[ -n "$recst" && "$recst" != "enabled" ]] && want="off"
             fi ;;
     esac
     if [[ "$want" == "off" ]]; then
-        echo "  ⏸  left disabled (${recst:+recorded as $recst before disable}${recst:-module switched off}): $u"
+        echo "  ⏸  left disabled ($([[ -n "$recst" ]] && echo "recorded as $recst before disable" || echo "module switched off")): $u"
         return 0
     fi
     if systemctl enable "$u" >/dev/null 2>&1 && systemctl start "$u" >/dev/null 2>&1; then

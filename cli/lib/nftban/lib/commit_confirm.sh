@@ -435,6 +435,13 @@ cc_confirm() {
     if (( now >= ${dl:-0} )); then
         echo "REFUSED: the confirm deadline of apply $id has passed; the automatic rollback is due." >&2; cc_unlock; return 1
     fi
+    # v1.241: a failed activation removes the tables and leaves the apply pending. There is nothing to keep.
+    local _tb; _tb=$(nft list tables 2>/dev/null) || _tb=""
+    if [[ $'\n'"$_tb"$'\n' != *$'\ntable ip nftban\n'* ]]; then
+        echo "CONFIRM REFUSED: no NFTBan firewall table could be read from the kernel, so there are no rules to keep. Apply $id is STILL PENDING." >&2
+        echo "  Check: nftban status" >&2
+        cc_unlock; return 1
+    fi
     if ! cc_inputs_trusted record work base; then
         echo "CONFIRM REFUSED: ${CC_UNTRUSTED_WHY}. Apply $id is STILL PENDING; its rollback inputs are validated the same way." >&2
         cc_unlock; return 1

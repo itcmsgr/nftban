@@ -104,6 +104,26 @@ OUT=$(env -i PATH=/usr/bin:/bin NFTBAN_LIB_DIR="$SRC" bash -c 'source "$1/lib/se
 n=$(grep -cE '^ +(ufw enable|systemctl enable --now iptables|systemctl enable --now ip6tables)$' <<<"$OUT")
 if [[ $RC -eq 0 && "$n" == 3 ]]; then ok "A1 one complete command for each disabled firewall"; else no "A1 advice"; fi
 
+echo "=== D. disable all on an installation that was never active ==="
+unit() { # unit <record text>: what enable does with nftband.service
+    mkdir -p "$T/data/state"; printf "$1" > "$T/data/state/disable-units.state"
+    OUT="$(env -i PATH="$T/bin:/usr/bin:/bin" T="$T" HOME="$T" NFTBAN_LIB_DIR="$T/lib" NFTBAN_CONFIG_DIR="$T/etc" NFTBAN_DATA_DIR="$T/data" bash -c '
+        source "$NFTBAN_LIB_DIR/lib/service_control.sh" || exit 99
+        systemctl() { case "$1" in list-unit-files) echo "$3 disabled" ;; is-enabled) echo disabled; return 1 ;; esac; return 0; }
+        _nftban_restore_unit nftband.service core; _nftban_restore_unit nftban-health.timer core' 2>&1)"; RC=$?
+}
+unit 'nftband.socket\tdisabled\tinactive\nnftband.service\tdisabled\tinactive\nnftban-health.timer\tdisabled\tinactive\n'
+if says "Enabled & started: nftband.service" && says "Enabled & started: nftban-health.timer"; then ok "D1 the daemon was never enabled: enable starts the core units"; else no "D1 never active"; fi
+unit 'nftband.socket\tenabled\tactive\nnftband.service\tenabled\tactive\nnftban-health.timer\tdisabled\tinactive\n'
+if says "Enabled & started: nftband.service" && says "left disabled (recorded as disabled before disable): nftban-health.timer"; then ok "D2 an active installation: the operator's choice per unit is kept"; else no "D2 choice kept"; fi
+rm -f "$T/data/state/disable-units.state"
+
+echo "=== C. confirm without a loaded firewall ==="
+printf 'apply_id=t1\nstatus=pending\ndeadline_epoch=%s\n' "$(( $(date +%s) + 600 ))" > "$T/data/state/commit-confirm.state"
+OUT="$(env -i PATH="$T/bin:/usr/bin:/bin" T="$T" HOME="$T" NFTBAN_LIB_DIR="$T/lib" NFTBAN_CONFIG_DIR="$T/etc" NFTBAN_DATA_DIR="$T/data" bash -c '
+    source "$NFTBAN_LIB_DIR/lib/commit_confirm.sh" || exit 99; cc_confirm' 2>&1)"; RC=$?
+if [[ $RC -eq 1 ]] && says "no NFTBan firewall table" && ! says "CONFIRMED: rules kept" && [[ "$(sed -n 's/^status=//p' "$T/data/state/commit-confirm.state")" == pending ]]; then ok "C1 no table in the kernel: confirm is refused"; else no "C1 confirm without tables"; fi
+
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"
 (( FAIL == 0 ))
