@@ -109,6 +109,13 @@ func TestAttribution_SSH(t *testing.T) {
 		// Ambiguous: recognised phrase, no server-written peer.
 		attrCase{"ambiguous-trailing-text", SourceJournal, "sshd[1]: Invalid user a from " + attrS + " b", "", RejectAmbiguousPeer, 0},
 		attrCase{"ambiguous-unparseable", SourceJournal, "sshd[1]: Failed password for root from notanip port 22 ssh2", "", RejectAmbiguousPeer, 0},
+		// v1.241: the reason of "Disconnecting" repeats client text after the peer, cut at 100 characters.
+		attrCase{"change-of-username-forged-tail", SourceJournal, "sshd[1]: Disconnecting authenticating user root " + attrP + " port 57260: Change of username or service not allowed: (root,ssh-connection) -> (xxxxxxxxxxxx " + attrS + " port 22 [preauth]", "", RejectAmbiguousPeer, 0},
+		attrCase{"change-of-service-forged-tail-ipv6", SourceJournal, "sshd-session[1]: Disconnecting authenticating user root " + attrP + " port 57260: Change of username or service not allowed: (root,ssh-connection) -> (root,xx " + attrP6 + " port 22 [preauth]", "", RejectAmbiguousPeer, 0},
+		attrCase{"change-of-username-forged-server-suffix", SourceJournal, "sshd-session[1]: Disconnecting invalid user a " + attrP + " port 57260: Change of username or service not allowed: (a " + attrS + " port 22: Too many authentication failures [preauth]", "", RejectAmbiguousPeer, 0},
+		attrCase{"change-of-username-genuine", SourceJournal, "sshd[1]: Disconnecting authenticating user root " + attrP + " port 57260: Change of username or service not allowed: (root,ssh-connection) -> (admin,ssh-connection) [preauth]", "", RejectAmbiguousPeer, 0},
+		// The phrase inside a username does not protect the client from being scored.
+		attrCase{"change-phrase-in-username-still-scored", SourceJournal, "sshd[1]: Failed password for invalid user a: Change of username or service not allowed: ( from " + attrP + " port 4242 ssh2", attrP, 0, ReasonSSHInvalidUser},
 		// Untagged / foreign tag: phrase present, not sshd's line.
 		attrCase{"untagged-logger", SourceJournal, "myapp[9]: Invalid user z from " + attrS + " port 1", "", RejectUntagged, 0},
 		attrCase{"foreign-tag-dovecot", SourceJournal, "dovecot[9]: Invalid user z from " + attrS + " port 1", "", RejectUntagged, 0},

@@ -95,7 +95,18 @@ var (
 	sshTooManySuffix  = []byte(": Too many authentication failures")
 	sshInvalidUserPfx = []byte("invalid user ")
 	sshAuthUserPfx    = []byte("authenticating user ")
+	sshDisconnecting  = []byte("Disconnecting ")
+	sshChangeOfUser   = []byte(": Change of username or service not allowed: (")
 )
+
+// sshReasonHasClientText reports a "Disconnecting ..." line whose reason repeats usernames and
+// service names of the client. They are printed AFTER the peer, and sshd cuts the reason at 100
+// characters, so the client can make the line end in "<any ip> port <n>". Such a line names no
+// trustworthy peer. Only the "Disconnecting" forms are checked: in the other forms the phrase
+// can only be part of the username, and must not stop them from being scored.
+func sshReasonHasClientText(msg []byte, f *sshForm) bool {
+	return bytes.HasPrefix(f.phrase, sshDisconnecting) && bytes.Contains(msg, sshChangeOfUser)
+}
 
 // isSSHProgram reports whether a syslog program name is sshd's (OpenSSH < 9.8 "sshd",
 // 9.8+ "sshd-session", 10.x "sshd-auth").
@@ -187,6 +198,9 @@ func (d *SSHDetector) detectSource(src Source, line []byte) Result {
 	if f == nil {
 		// v1.238: confirmed success, checked only after every failure form.
 		return fromBool(d.detectAccepted(msg))
+	}
+	if sshReasonHasClientText(msg, f) {
+		return rejected(RejectAmbiguousPeer)
 	}
 	addr, tokStart, ok := sshPeer(msg, f.fromForm)
 	if !ok {
