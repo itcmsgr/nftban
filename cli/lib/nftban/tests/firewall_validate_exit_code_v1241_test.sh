@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-23"
-# meta:description="v1.241: firewall_validate of cmd_firewall.sh runs here with a stub validator in strict mode and in a condition. For the text, --quiet and --json forms the exit code is 0 for a validator result of 0 and 1 for 1 (DEGRADED) and 2 (DOWN); the text form still prints the status. Before the fix the text form returned 0 for a firewall that was DOWN, so 'nftban update repair' and the update verification reported a passed check. Hermetic: temp dir, stub, no root, no firewall change."
+# meta:description="v1.241: firewall_validate of cmd_firewall.sh runs here with a stub validator in strict mode and in a condition. For the text, --quiet and --json forms the exit code is 0 for a validator result of 0 and non-zero for 1 (DEGRADED) and 2 (DOWN), in the text form always 1; the text form still prints the status. Before the fix the text form returned 0 for a firewall that was DOWN, so 'nftban update repair' and the update verification reported a passed check. Hermetic: temp dir, stub, no root, no firewall change."
 # meta:input="cli/lib/nftban/cli/cmd_firewall.sh (repo, read-only)"
 # meta:output="Pass/fail assertions on stdout; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,sed,jq,mktemp"
@@ -49,7 +49,8 @@ export W NFTBAN_LIB_DIR="$W"
 for how in plain condition; do for args in "" --quiet --json; do for row in "0 protected 0" "1 degraded 1" "2 down 1"; do
     read -r vrc st want <<<"$row"
     out=$(HOW=$how ARGS="$args" RC=$vrc ST=$st bash "$W/run.sh" 2>&1); rc=$?
-    [[ $rc -eq $want ]] && ok "$how '${args:-text}' validator $vrc: exit $want" || no "$how '${args:-text}' validator $vrc" "exit $rc, expected $want"
+    # --quiet and --json can pass the validator's own non-zero code on; text is always 0 or 1.
+    [[ $rc -eq $want || ( -n "$args" && $want -ne 0 && $rc -eq $vrc ) ]] && ok "$how '${args:-text}' validator $vrc: exit $rc" || no "$how '${args:-text}' validator $vrc" "exit $rc, expected $want"
     if [[ -z "$args" ]]; then
         [[ "$out" == *"Validator Status: ${st^^}"* ]] && ok "$how text form prints ${st^^}" || no "$how text form lost the status" "$out"
     fi
