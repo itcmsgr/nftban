@@ -271,13 +271,19 @@ nftban_firewall_authority() {
 }
 
 # nftban_activation_steps: prints the command(s) that activate NFTBan from the recorded state, one
-# per line; rc 1 when 'nftban enable' cannot work yet, because the installation was refused
-# firewall authority (v1.241: enable disabled the other firewall, failed, and named no way out).
+# per line; rc 1 when 'nftban enable' cannot work yet, because the firewall rebuild it needs is refused
+# in this state (v1.241: enable disabled the other firewall, failed, and named no way out).
+# The authority is asked as if the stored choice were on: enable switches it on.
 nftban_activation_steps() {
-    local f="${NFTBAN_STATE_DIR:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/state}/install_state" ins=/usr/lib/nftban/bin/nftban-installer
-    if ! grep -qx '[[:space:]]*INSTALL_STATE=FAILED_AUTHORITY_ABORT[[:space:]]*' "$f" 2>/dev/null; then echo "nftban enable"; return 0; fi
-    if nftban_master_switch_on; then echo "NFTBAN_TAKEOVER=1 $ins --repair"
-    else printf '%s\n' "$ins --repair" "nftban enable"; fi
+    local ins=/usr/lib/nftban/bin/nftban-installer auth cmd
+    auth="$(nftban_master_switch_state() { printf 'on\t\n'; }; nftban_firewall_authority)" || true
+    case "$auth" in
+        "DENIED refused "*|"DENIED no-authority-grant "*)              cmd="NFTBAN_TAKEOVER=1 $ins --repair" ;;
+        "DENIED needs-repair "*|"DENIED transaction-interrupted "*)    cmd="$ins --repair" ;;
+        *) echo "nftban enable"; return 0 ;;
+    esac
+    echo "$cmd"
+    nftban_master_switch_on || echo "nftban enable"
     return 1
 }
 
@@ -569,7 +575,7 @@ nftban_enable_all() {
     # v1.241: the rebuild below is refused in this state, so nothing is started and no firewall is disabled.
     local _en_steps
     if ! _en_steps="$(nftban_activation_steps)"; then
-        echo "REFUSED: nftban enable: the installation stopped because another firewall was active, and it was not finished. Nothing was changed." >&2
+        echo "REFUSED: nftban enable: the installation was not finished (another firewall was active, or a step failed). Nothing was changed." >&2
         echo "  To activate NFTBan, run from a root shell:" >&2
         printf '%s\n' "$_en_steps" | sed 's/^/    /' >&2
         return 1

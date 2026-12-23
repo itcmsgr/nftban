@@ -97,7 +97,14 @@ if [[ $RC -eq 1 && -e "$T/st/ufw" ]] && ! says "Restoring"; then ok "F6 the oper
 
 printf 'INSTALL_STATE=FAILED_AUTHORITY_ABORT\nAUTHORITY=ABORT\n' > "$T/data/install_state"
 run "" y ufw; rm -f "$T/data/install_state"
-if [[ $RC -eq 1 && -e "$T/st/ufw" ]] && says "nftban-installer --repair" && says "Nothing was changed" && ! says "Disabling" && ! says "Restoring"; then ok "F7 the install was refused authority: enable stops first and names the commands"; else no "F7 refused install"; fi
+if [[ $RC -eq 1 && -e "$T/st/ufw" ]] && says "NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair" && says "Nothing was changed" && ! says "Disabling" && ! says "Restoring"; then ok "F7 the install was refused authority: enable stops first and names the commands"; else no "F7 refused install"; fi
+
+for s in "COMMITTED ABORT" "FAILED_REBUILD FRESH" "SWITCH_COMPLETE FRESH"; do
+    printf 'INSTALL_STATE=%s\nAUTHORITY=%s\n' ${s% *} "${s#* }" > "$T/data/install_state"
+    run "" y ufw
+    if [[ $RC -eq 1 && -e "$T/st/ufw" ]] && says "nftban-installer --repair" && ! says "Disabling"; then ok "F8 $s: enable stops first and names the commands"; else no "F8 $s"; fi
+done
+rm -f "$T/data/install_state"
 
 echo "=== A. the advice for an activation that is not confirmed ==="
 OUT=$(env -i PATH=/usr/bin:/bin NFTBAN_LIB_DIR="$SRC" bash -c 'source "$1/lib/service_control.sh" >/dev/null 2>&1; IFS=$'"'\\n\\t'"'; _NFTBAN_FW_DISABLED=(ufw iptables ip6tables); _nftban_pending_firewall_advice' _ "$SRC" 2>&1); RC=$?
