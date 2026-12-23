@@ -379,7 +379,7 @@ func TestEximCandidate_OnlyTheFailureLine(t *testing.T) {
 		}
 	}
 	for _, h := range []string{"2026-12-02 12:30:05 ", "2026-12-02 12:30:05.123 +0200 [1234] ", ""} {
-		l := h + "dovecot_plain authenticator failed for (h) [" + attrP + "]:4: 535 Incorrect authentication data (set_id=a)"
+		l := h + "my_authenticator authenticator failed for (h) [" + attrP + "]:4: 535 Incorrect authentication data (set_id=a)"
 		if r := NewRegistry().DetectFrom(SourceEximMainlog, []byte(l)); !r.Matched || r.Verdict.IP.String() != attrP {
 			t.Errorf("genuine failure not detected (reject=%d)\n  %s", r.Reject, l)
 		}

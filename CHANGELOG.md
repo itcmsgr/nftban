@@ -42,7 +42,7 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 
 ### Security
 
-- **An SSH client can no longer make LoginMon ban an address it chose.** Up to v1.240.0, a client could, without logging in, make one sshd log message end in an address of its choice, and LoginMon counted the failure against that address. Repeated connections led to a permanent ban of it. Whitelisted addresses were refused. As of v1.241.0 that message is not used for scoring. The upgrade does not remove existing bans.
+- **An SSH client can no longer make LoginMon ban an address it chose.** Up to v1.240.0, a client could, without logging in, make one sshd log message end in an address of its choice, and LoginMon counted the failure against that address. Repeated connections led to a permanent ban of it. Whitelisted addresses were refused. As of v1.241.0 LoginMon uses a line only when the address in it was written by the server. The same rule now covers vsftpd protocol logging and Exim lines that are not failed logins. The upgrade does not remove existing bans.
 - **Queue, mail spool and state files are read as data and never executed** (#1767). When `nftban queue` runs from a root shell, the work is done as the `nftban` account. If that switch is not possible, the operation is refused.
 - **Root does not follow links in directories that another account controls**, for the writers converted in this release (#1757, #1774, #1775). This is not a statement about every writer. A policy gate checks new code.
 - **nft scripts that root loads come from a root-only directory**, and nftband applies the content it verified (#1758). The installer passes the emergency SSH rule and the syntax check to nft on standard input (#1762).

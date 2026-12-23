@@ -84,8 +84,7 @@ var dovecotSummaryScore = [dovecotAttemptsCap + 1]int16{0, scoreDovecotFailure, 
 
 // MailDetector detects mail authentication failures (Dovecot, Postfix, Exim)
 type MailDetector struct {
-	sigAuthenticator []byte
-	sigFailed        []byte
+	sigFailure []byte // "authenticator failed for ", lower case
 	// dovecotScoring: the selected DovecotScoring (atomic: the module sets it from the
 	// re-scan goroutine while watchers parse).
 	dovecotScoring atomic.Uint32
@@ -300,8 +299,7 @@ func (r *Registry) SetDovecotPamOnly(b bool) {
 // NewMailDetector creates a new mail detector
 func NewMailDetector() *MailDetector {
 	return &MailDetector{
-		sigAuthenticator: []byte("authenticator"),
-		sigFailed:        []byte(" failed for "),
+		sigFailure: []byte("authenticator failed for "),
 	}
 }
 
@@ -348,8 +346,8 @@ const eximHeaderTokensMax = 6
 // party was read as a failed login of the server it was delivered to.
 func (d *MailDetector) isEximCandidate(b []byte) bool {
 	low := bytes.ToLower(b)
-	i := bytes.Index(low, d.sigAuthenticator)
-	if i < 0 || !bytes.HasPrefix(low[i+len(d.sigAuthenticator):], d.sigFailed) {
+	i := bytes.Index(low, d.sigFailure)
+	if i < 0 {
 		return false
 	}
 	head := bytes.Fields(low[:i])
