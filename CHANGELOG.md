@@ -155,6 +155,8 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 - Counters, feeds, timers, services, reports and status read their real sources (#1731, #1732, #1735, #1748, #1775).
 - commit-confirm: a resolved apply leaves no armed retry timer and no failed rollback unit (#1753).
 - `nftban update` accepts a COMMITTED record only when this update wrote it (#1757).
+- `nftban enable` downloads the GeoIP database (about 7 MB) when GeoIP is on and the database is missing. It called a command that does not exist, so nothing was downloaded. A failure is reported.
+- `nftban wizard` uses the correct name of the blocklist.de SSH feed and shows a feed that could not be enabled. Selected feeds block only after `nftban feeds enable`.
 - EL9 and EL10: a source install, new or over an existing NFTBan, loads the policy module and sets the SELinux labels, so nftband runs in its own domain. It also generates the log-retention policy, as the packages do.
 - `nftban update local` and `nftban update git` run the installer again; both always failed before.
 - `nftban geoban update` downloads the address lists of the active countries, as its help says. Up to v1.240.0 it updated only the GeoIP lookup database. For that database use `nftban geoip update`.
