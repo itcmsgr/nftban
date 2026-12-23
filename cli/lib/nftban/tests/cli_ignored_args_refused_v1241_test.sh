@@ -9,11 +9,11 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-23"
-# meta:description="Table of commands that dropped an argument they do not use, --dry-run included, and ran anyway. Runs the REAL command handlers of nftables, system (enable, disable, restart), metrics, mail, health conflicts, port allow remove, trust, ddos and portscan mode set, zabbix, login, botscan, botguard, rbl, pro, firewall logs and whitelist management. Each unsupported form must exit 1, name the argument, say that nothing changed, reach no worker, call no systemctl and leave every file unchanged; the supported form of each must still reach its worker. Root gates are opened in a private copy; workers, systemctl, nft and the mail sender are recorders. Sandbox files and reserved documentation addresses only; no traffic, no mail, no firewall change."
+# meta:description="Table of commands that dropped an argument they do not use, --dry-run included, and ran anyway. Runs the REAL command handlers of nftables, system (enable, disable, restart), metrics, mail, health conflicts, port allow remove, trust, ddos and portscan mode set, zabbix, login, botscan, botguard, rbl, pro, firewall logs and whitelist management, mail test and queue dlq retry-all. Each unsupported form must exit 1, name the argument, say that nothing changed, reach no worker, call no systemctl and leave every file unchanged; the supported form of each must still reach its worker. Root gates are opened in a private copy; workers, systemctl, nft and the mail sender are recorders. Sandbox files and reserved documentation addresses only; no traffic, no mail, no firewall change."
 # meta:input="cmd_*.sh handlers named above, lib/cmd_common.sh (repo, read-only)"
 # meta:output="Pass/fail assertions; exit 0 on all-pass, 1 on any failure, 2 NOT_EXECUTED"
 # meta:depends="bash,grep,sed,sha256sum,find,mktemp"
-# meta:inventory.files="cli/lib/nftban/lib/cmd_common.sh,cli/lib/nftban/cli/cmd_nftables.sh,cli/lib/nftban/cli/cmd_system.sh,cli/lib/nftban/cli/cmd_metrics.sh,cli/lib/nftban/cli/cmd_mail.sh,cli/lib/nftban/cli/cmd_health_analysis.sh,cli/lib/nftban/cli/cmd_port.sh,cli/lib/nftban/cli/cmd_trust.sh,cli/lib/nftban/cli/cmd_ddos.sh,cli/lib/nftban/cli/cmd_portscan.sh,cli/lib/nftban/cli/cmd_zabbix.sh,cli/lib/nftban/cli/cmd_login.sh,cli/lib/nftban/cli/cmd_botscan.sh,cli/lib/nftban/cli/cmd_botguard.sh,cli/lib/nftban/cli/cmd_rbl.sh,cli/lib/nftban/cli/cmd_pro.sh,cli/lib/nftban/cli/cmd_firewall_logs.sh,cli/lib/nftban/cli/cmd_whitelist.sh"
+# meta:inventory.files="cli/lib/nftban/lib/cmd_common.sh,cli/lib/nftban/cli/cmd_nftables.sh,cli/lib/nftban/cli/cmd_system.sh,cli/lib/nftban/cli/cmd_metrics.sh,cli/lib/nftban/cli/cmd_mail.sh,cli/lib/nftban/cli/cmd_queue.sh,cli/lib/nftban/cli/cmd_health_analysis.sh,cli/lib/nftban/cli/cmd_port.sh,cli/lib/nftban/cli/cmd_trust.sh,cli/lib/nftban/cli/cmd_ddos.sh,cli/lib/nftban/cli/cmd_portscan.sh,cli/lib/nftban/cli/cmd_zabbix.sh,cli/lib/nftban/cli/cmd_login.sh,cli/lib/nftban/cli/cmd_botscan.sh,cli/lib/nftban/cli/cmd_botguard.sh,cli/lib/nftban/cli/cmd_rbl.sh,cli/lib/nftban/cli/cmd_pro.sh,cli/lib/nftban/cli/cmd_firewall_logs.sh,cli/lib/nftban/cli/cmd_whitelist.sh"
 # meta:inventory.binaries="bash,grep,sed,sha256sum,find,mktemp"
 # meta:inventory.env_vars="NFTBAN_TEST_SUBJECT_ROOT"
 # meta:inventory.config_files=""
@@ -47,7 +47,8 @@ declare -A SPEC=(
     [nftables]="nftban_cmd_nftables|_nftban_nftables_cmd_start _nftban_nftables_cmd_stop _nftban_nftables_cmd_restart _nftban_nftables_cmd_reload _nftban_nftables_cmd_enable _nftban_nftables_cmd_disable"
     [system]="nftban_cmd_system|nftban_enable_all nftban_disable_all _nftban_timers_control"
     [metrics]="nftban_cmd_metrics|nftban_metrics_disable _metrics_enable_pro _metrics_enable_remote_user nftban_metrics_check_deps nftban_metrics_install_deps nftban_metrics_start_stack _set_metrics_backend"
-    [mail]="nftban_cmd_mail|nftban_mail_send nftban_mail_send_test"
+    [mail]="nftban_cmd_mail|nftban_mail_send nftban_mail_send_test nftban_mail_test_dryrun"
+    [queue]="nftban_cmd_queue|_queue_is_root _queue_as_service_account _queue_dlq_retry_all"
     [health_analysis]="nftban_health_cmd_conflicts|nftban_detect_all_conflicts nftban_detect_panel nftban_detect_distro nftban_get_panel_conflicts _nftban_health_conflicts_scan _nftban_health_conflicts_verdict_box _nftban_health_conflicts_rc nftban_remove_conflicts nftban_cleanup_ghost_tables nftban_validate_hook_authority"
     [port]="nftban_cmd_port|nftban_port_allow_drop_entry"
     [trust]="nftban_cmd_trust|"
@@ -95,7 +96,7 @@ run() {   # run <module> args...
     local spec="${SPEC[$1]}"
     : > "$REC"
     OUT="$(cd "$T" && PATH="$T/bin:$PATH" NFTBAN_LIB_DIR="$T/lib" NFTBAN_CONFIG_DIR="$CONF" NFTBAN_ETC_DIR="$CONF" \
-        NFTBAN_DATA_DIR="$T/data" NFTBAN_STATE_DIR="$T/state" NFTBAN_LOG_DIR="$T/log" NFTBAN_BIN="$T/bin/nftban" \
+        NFTBAN_DATA_DIR="$T/data" NFTBAN_STATE_DIR="$T/state" NFTBAN_RUN_DIR="$T/run" NFTBAN_LOG_DIR="$T/log" NFTBAN_BIN="$T/bin/nftban" \
         NFTBAN_SOCKET="$T/no.sock" NFTBAN_NO_BANNER=1 REC="$REC" ENTRY="${spec%%|*}" WORKERS="${spec#*|}" timeout 60 \
         bash -c '
             rec() { local IFS=" "; printf "%s\n" "$*" >> "$REC"; }
@@ -158,6 +159,15 @@ refused --dry-run "nftban mail {content} {email}" mail "Server restarted" admin@
 refused restarted "Put the text in quotes" mail Server restarted admin@example.com
 reaches "nftban_mail_send Server restarted admin@example.com" mail "Server restarted" admin@example.com
 reaches "nftban_mail_send_test admin@example.com" mail test admin@example.com
+refused --bogus   "Usage: nftban mail test" mail test --bogus
+refused --dryrun  "Usage: nftban mail test" mail test admin@example.com --dryrun
+refused second@example.com "Usage: nftban mail test" mail test admin@example.com second@example.com
+reaches "nftban_mail_test_dryrun admin@example.com" mail test admin@example.com --dry-run
+reaches "nftban_mail_send_test" mail test --json
+echo "queue"
+refused task1     "nftban queue dlq retry <task_id>" queue dlq retry-all task1
+refused --dry-run "nftban queue dlq retry <task_id>" queue dlq retry-all --dry-run
+reaches "_queue_as_service_account --cli nftban_cmd_queue dlq retry-all" queue dlq retry-all
 echo "health conflicts"
 refused --dry-run "nftban health conflicts --fix" health_analysis --fix --dry-run
 refused --dry-run "nftban health conflicts --fix" health_analysis --fix --yes --dry-run

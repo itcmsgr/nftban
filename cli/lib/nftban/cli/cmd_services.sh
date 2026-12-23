@@ -204,7 +204,8 @@ nftban_services_fix() {
     echo "Summary: ${fixed} started, ${failed} failed"
     echo ""
 
-    return 0
+    # v1.241: a service that did not start is a failure of the command (it exited 0).
+    [[ $failed -eq 0 ]]
 }
 
 #

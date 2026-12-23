@@ -930,7 +930,9 @@ nftban_enable_all() {
         _nftban_restore_unit "$timer" core; _done[$timer]=1
     done
     local _cfg="${NFTBAN_CONFIG_DIR:-/etc/nftban}"
-    _nftban_restore_unit "$tmr_geoip"   "module:$( [[ "${NFTBAN_GEOIP_ENABLED:-true}" == "true" ]] && echo on || echo off)";    _done[$tmr_geoip]=1
+    # v1.241: yes, 1 and on switch GeoIP on, as "true" does; an unknown value stays off here.
+    local _geo_sw; _geo_sw="$(_nftban_switch_word "${NFTBAN_GEOIP_ENABLED:-true}")"; [[ "$_geo_sw" == "on" ]] || _geo_sw="off"
+    _nftban_restore_unit "$tmr_geoip"   "module:$_geo_sw";    _done[$tmr_geoip]=1
     _nftban_restore_unit "$tmr_metrics" "module:$( [[ "${NFTBAN_METRICS_ENABLED:-false}" == "true" ]] && echo on || echo off)"; _done[$tmr_metrics]=1
     _nftban_restore_unit "$tmr_feeds"   "module:$( [[ "${NFTBAN_FEEDS_ENABLED:-false}" == "true" ]] && echo on || echo off)";   _done[$tmr_feeds]=1
     local _bs; _bs=$(_nftban_switch_on "$_cfg/conf.d/botscan/main.conf" BOTSCAN_ENABLED false)
@@ -989,7 +991,7 @@ nftban_enable_all() {
             break
         fi
     done
-    if [[ "${NFTBAN_GEOIP_ENABLED:-true}" != "true" ]]; then
+    if [[ "$_geo_sw" != "on" ]]; then
         echo "  ⏸  GeoIP disabled in your configuration (left as you set it)"
     elif [[ $geoip_found -eq 0 ]]; then
         echo "  GeoIP database missing, downloading now..."
@@ -1080,7 +1082,7 @@ nftban_enable_all() {
             break
         fi
     done
-    if [[ $geoip_present -eq 0 && "${NFTBAN_GEOIP_ENABLED:-true}" == "true" ]]; then
+    if [[ $geoip_present -eq 0 && "$_geo_sw" == "on" ]]; then
         validation_failures+=("GeoIP database: missing (DEGRADED)")
     fi
 

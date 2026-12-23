@@ -671,7 +671,11 @@ nftban_health_cmd_fix() {
             # v1.18.7: Download GeoIP database if missing
             echo ""
             echo "[7/9] Updating GeoIP database..."
-            if [[ "${NFTBAN_GEOIP_ENABLED:-true}" == "false" ]]; then
+            # v1.241: every off value counts (no, 0, off, disabled), as in the switch reader of
+            # lib/service_control.sh. Only "false" was read, so GEOIP="off" was downloaded again.
+            local _geo_sw="${NFTBAN_GEOIP_ENABLED:-true}"
+            [[ "${_geo_sw,,}" == "disabled" ]] || _geo_sw="$(_nftban_switch_word "$_geo_sw")"
+            if [[ "${_geo_sw,,}" == "off" || "${_geo_sw,,}" == "disabled" ]]; then
                 echo "  GeoIP: switched off in the configuration, left off"
             elif command -v nftban &>/dev/null; then
                 nftban geoip update 2>/dev/null || echo "  ⚠ GeoIP update failed (non-critical)"
