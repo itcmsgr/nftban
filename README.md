@@ -52,11 +52,11 @@ derive their authoritative verdict from kernel and validator evidence.
 - Login brute-force detection across SSH, mail, FTP, panel services
 - Port scan detection (classic + Suricata modes)
 - Network and transport-layer rate limiting and connection limits
-- Set-driven SSH concurrent-connection cap (`tcp dport @ssh_ports ct count`) — follows every detected sshd listener port across IPv4/IPv6. Host-wide, not per source IP, and it drops over the cap without logging or banning
+- Set-driven SSH concurrent-connection cap (`tcp dport @ssh_ports ct count`) — follows every detected sshd listener port across IPv4/IPv6. The limit is 15 connections per source address; more are dropped without logging or banning
 - HTTP bot classification (BotGuard) using dedicated nftables HTTP signal sets
 - Malicious-HTTP / exploit-probe scanning (BotScan) with durable ban-evidence handoff to the daemon
 - Server public IPv4/IPv6 reputation monitoring via DNSBL/RBL checks, with explicit degraded-coverage reporting — observe-only and non-enforcing
-- Optional Suricata alert ingestion (EVE JSON from an external Suricata; see [Known limitations](#known-limitations))
+- Optional Suricata alert ingestion for port scan detection (EVE JSON from an external Suricata; see [Known limitations](#known-limitations))
 - 4-axis health model with kernel-derived truth validator
 - Atomic nftables ruleset transaction (validate before load)
 - Structured transactional installer with emergency SSH protection and per-run forensic logging
@@ -106,7 +106,7 @@ Interpretation rules:
 | **BotGuard** (HTTP Guard) | HTTP abuse and connection attacks | nftables HTTP signals | Go daemon with centralized enforcement |
 | **BotScan** (HTTP Exploit Scanner) | Malicious HTTP requests and exploit probes | Web access logs | Scheduled scanner + daemon consumer (centralized enforcement) |
 | **Portscan Detection** | Reconnaissance and connection scanning | Connection-pattern analysis | Go daemon module + centralized enforcement |
-| **Login Monitoring** | Brute-force and authentication abuse | Journald, service logs, panel logs, web-auth logs, Suricata | Go daemon detection + centralized enforcement (the deprecated `nftban login run` monitor is alert only) |
+| **Login Monitoring** | Brute-force and authentication abuse | Journald, service logs, panel logs, web-auth logs | Go daemon detection + centralized enforcement (the deprecated `nftban login run` monitor is alert only) |
 | **Blacklist & Threat Feeds** | Known hostile addresses | Manual entries and external intelligence feeds | Centrally synchronized enforcement |
 | **Suricata Integration** | IDS-detected network threats | Suricata EVE JSON (external IDS) | External IDS producer + NFTBan processing |
 | **RBL Monitoring** | Server-IP reputation and mail-delivery blocklisting risk | Public IPv4/IPv6 DNSBL checks | Scheduled and on-demand; observe-only; alerts and reports (no bans, no nftables writes) |

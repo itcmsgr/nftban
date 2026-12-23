@@ -197,7 +197,7 @@ The `nftband` daemon uses **Unix socket IPC** for CLI communication:
 
 **Security Properties:**
 - **IPC is local-only:** The daemon's control/IPC path is a local Unix socket (`SO_PEERCRED`, `root:nftban` `0660`) — it does not accept IPC from any network interface.
-- **HTTP surface (`:9580`) is network-reachable — hardening tracked:** The daemon also serves an HTTP metrics/health/status surface that, by default, **binds `:9580` on all interfaces** (not loopback-only). The `/metrics` endpoint enforces a loopback source check (localhost only), but **`/health`, `/api/v1/status`, and `/api/v1/modules` are unauthenticated and reachable from remote networks** (information disclosure). Binding this surface to loopback and/or adding authentication is a planned hardening item; **until it ships, operators should firewall `:9580` to trusted sources** (e.g. allow only the local monitoring host).
+- **HTTP surface listens on loopback by default:** The daemon also serves an HTTP metrics, health and status surface on `127.0.0.1:9580`. **`/health`, `/api/v1/status` and `/api/v1/modules` are unauthenticated**, so any local account can read them. An address other than loopback in `NFTBAN_API_ADDR` is refused unless `NFTBAN_API_ALLOW_INSECURE_BIND=YES` is set; with that setting, restrict the port to trusted sources. `/metrics` accepts loopback sources only.
 - **Local-only access:** IPC restricted to the local Unix socket
 - **Authorized access:** the socket is accessible to `root` and authorized members of the `nftban` group (`0660 root:nftban`). Group membership grants socket access; it does not by itself authorize every operation.
 - **Credential + command verification:** the daemon validates client UID/GID via `SO_PEERCRED` and applies per-command authorization (not all callers may perform all actions).
@@ -308,19 +308,17 @@ illustrative summary, not the source of truth.
 
 | Path | Ownership (typical) | Permissions | Purpose |
 |------|---------------------|-------------|---------|
-| `/etc/nftban` | `root:root` | `0755` | Configuration (read-only by daemon) |
+| `/etc/nftban` | `root:nftban` | `0750` | Configuration (read-only by daemon) |
 | `/var/lib/nftban` | `root:nftban` | `0750` | State data (security boundary) |
 | `/var/lib/nftban/*` | varies by subdir/producer | Varies | Daemon-writable + root-owned artifacts |
 | `/var/log/nftban` | `nftban:nftban` | `0750` | Log files |
-| `/run/nftban` | `root:nftban` | `0750` | Runtime data, sockets |
+| `/run/nftban` | `nftban:nftban` | `0755` | Runtime data, sockets |
 
-### Receipt-Driven Installation
+### Installation Verification
 
-NFTBan installations produce `/var/lib/nftban/install-receipt.json`:
-
-- Defines expected system state (files, permissions, units)
-- Used for drift detection and security validation
-- Drift (unexpected files, wrong permissions) treated as security risk
+- `nftban update verify` checks the installed version, the install state, the daemon and the firewall
+- `nftban permissions check` compares ownership and modes with the FHS policy
+- `/var/lib/nftban/state/install_state` records the result of the last installation or repair
 
 ---
 
@@ -341,8 +339,6 @@ filesystem/socket DAC, not an absolute block.
 Rules are:
 - Scoped to specific units/actions (not blanket service control)
 - Installed via distro-specific paths resolved at install time
-- Recorded in installation receipt
-
 ---
 
 ## Input Validation

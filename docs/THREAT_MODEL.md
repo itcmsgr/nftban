@@ -629,7 +629,7 @@ NFTBan does **NOT** protect against:
 └── ports.d/                 # Port configs (root:root 0755)
 
 /var/lib/nftban/
-├── install-receipt.json     # Installation manifest
+├── state/install_state      # Result of the last installation or repair
 ├── source_index.jsonl       # Element source tracking
 └── *.nft                    # Rule templates
 

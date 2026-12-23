@@ -32,7 +32,7 @@ Direct import of engine packages (nftbackend, botguard, suricata, etc.) would by
 
 1. **Go programs**: Use `pkg/ipc` to communicate with the daemon
 2. **Shell scripts**: Use the `nftban` CLI commands
-3. **HTTP clients**: The daemon serves an HTTP API on `:9580` (binds all interfaces by default). Note: `/health`, `/api/v1/status`, and `/api/v1/modules` are currently **unauthenticated** — do not expose `:9580` to untrusted networks; loopback/auth hardening is planned. `/metrics` is loopback-restricted.
+3. **HTTP clients**: The daemon serves an HTTP API on `127.0.0.1:9580` (loopback by default). `/health`, `/api/v1/status`, and `/api/v1/modules` are **unauthenticated**. An address other than loopback is refused unless `NFTBAN_API_ALLOW_INSECURE_BIND=YES` is set; do not expose the port to untrusted networks. `/metrics` accepts loopback sources only.
 4. **Monitoring**: Use the Prometheus exporter or Zabbix integration
 
 ## Decision History
