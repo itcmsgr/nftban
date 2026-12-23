@@ -451,6 +451,14 @@ See [SECURITY.md](SECURITY.md) for vulnerability reporting and full pipeline det
 
 ---
 
+## Thanks
+
+NFTBan is possible because many people give their software, threat feeds and data away for free.
+Thank you to all of them.
+Their names, sources and licences are in [CREDITS.md](CREDITS.md).
+
+---
+
 ## License
 
 NFTBan Core is licensed under the **Mozilla Public License 2.0 (MPL-2.0)**.
