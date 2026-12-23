@@ -90,6 +90,9 @@ type NFTManager struct {
 	// check pointer identity, and a reintroduced shared buffer would slip
 	// through. Test-only injection; never set on the daemon path.
 	newConn func() (*nftables.Conn, error)
+
+	// wlRange: per whitelist set, when a timed range ends (whitelist_spans.go); under wlWriteMu.
+	wlRange map[string]*wlRangeState
 }
 
 // txConn returns a PRIVATE connection owning exactly one transaction.

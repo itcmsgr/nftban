@@ -62,6 +62,7 @@ func TestWhitelistSpans_Kernel(t *testing.T) {
 				return exec.Command("nft", "get", "element", f.fam, "nftban", f.name, "{ "+ip+" }").Run() == nil
 			}
 			list := func() string { return nftOut(t, "list", "set", f.fam, "nftban", f.name) }
+			conns := 0
 			must := func(step string, err error, present, absent []string) {
 				t.Helper()
 				if err != nil {
@@ -115,6 +116,42 @@ func TestWhitelistSpans_Kernel(t *testing.T) {
 			must("sync drops the network, keeps the address", sync1([]string{f.a}, nil), []string{f.a}, []string{f.b})
 			must("delete inside a range", m.AddIPWithTimeout(set, f.net, 0), []string{f.a}, nil)
 			must("delete inside a range", m.DeleteSetElements(set, []string{f.b}), []string{f.a}, []string{f.b})
+
+			// a timed range: the set is written again after its end (some kernels go on
+			// accepting the inner addresses of an ended range until the next write to the set)
+			writes := func() int { // connections beyond the one that reads
+				wlWriteMu.Lock()
+				defer wlWriteMu.Unlock()
+				return conns
+			}
+			must("only the stored address again", sync1([]string{f.a}, nil), []string{f.a}, []string{f.b})
+			wlWriteMu.Lock()
+			conns = 0
+			m.newConn = func() (*nftables.Conn, error) { conns++; return nftables.New() }
+			wlWriteMu.Unlock()
+			must("timed range over the stored address", m.AddIPWithTimeout(set, f.net, 3*time.Second), []string{f.a, f.b}, nil)
+			added := writes()
+			time.Sleep(6 * time.Second)
+			if got := writes() - added; got != 2 {
+				t.Fatalf("after the end of a timed range: %d connections, want 2 (one read, one write)", got)
+			}
+			must("the stored address stays, the range is gone", nil, []string{f.a}, []string{f.b})
+			time.Sleep(3 * time.Second)
+			if got := writes() - added; got != 2 {
+				t.Fatalf("the set is written once after the end, got %d connections", got)
+			}
+			fresh, err := NewNFTManager()
+			if err != nil {
+				t.Fatal(err)
+			}
+			n := 0
+			fresh.newConn = func() (*nftables.Conn, error) { n++; return nftables.New() }
+			for i, want := range []int{3, 2} { // read, write, verify; then read, verify
+				n = 0
+				if _, err := SyncWhitelistSetToNFT(fresh, set, []string{f.a}, nil); err != nil || n != want {
+					t.Fatalf("sync %d of a new process: %d connections, want %d (%v)", i+1, n, want, err)
+				}
+			}
 
 			// the stored address is never absent while the set is rewritten
 			stop := make(chan struct{})

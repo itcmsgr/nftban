@@ -25,6 +25,7 @@ package setsync
 
 import (
 	"fmt"
+	"log"
 	"net/netip"
 	"sort"
 	"strings"
@@ -309,8 +310,78 @@ func (m *NFTManager) readWLSpans(set *nftables.Set) ([]wlSpan, error) {
 	return wlSpansFromElements(elements, time.Now()), nil
 }
 
+// A timed range can go on matching after its end. Measured on kernels 6.12.74 (Debian 13) and
+// 6.8.0-136 (Ubuntu 24.04), also with the nft program alone: the first address of an ended range stops, the others are still accepted,
+// and no dump shows the range any more. Any write to the set closes it. So nftband writes the set
+// again right after the end of every timed range, and at the first write of each process, because a
+// range can have ended while nftband was not running. A single timed address is not affected.
+type wlRangeState struct {
+	written bool        // this process has written the set
+	due     time.Time   // earliest end of a timed range seen since that write; zero = none
+	timer   *time.Timer // writes the set at due
+	tries   int         // failed attempts at due
+}
+
+const (
+	wlRangeMargin = time.Second // after the end, so that the kernel has let the range run out
+	wlRangeRetry  = 10 * time.Second
+	wlRangeTries  = 30 // then the next sync does it
+)
+
+func (m *NFTManager) wlRangeOf(set *nftables.Set) *wlRangeState {
+	if m.wlRange == nil {
+		m.wlRange = map[string]*wlRangeState{}
+	}
+	st := m.wlRange[set.Name]
+	if st == nil {
+		st = &wlRangeState{}
+		m.wlRange[set.Name] = st
+	}
+	return st
+}
+
+// watchWLRanges notes the earliest end of the timed ranges in live and sets the timer for it.
+func (m *NFTManager) watchWLRanges(set *nftables.Set, st *wlRangeState, live []wlSpan) {
+	for _, s := range live {
+		if s.from == s.to || s.expires.IsZero() {
+			continue
+		}
+		if at := s.expires.Add(wlRangeMargin); st.due.IsZero() || at.Before(st.due) {
+			st.due = at
+		}
+	}
+	if !st.due.IsZero() {
+		m.armWLRange(set, st, time.Until(st.due))
+	}
+}
+
+func (m *NFTManager) armWLRange(set *nftables.Set, st *wlRangeState, in time.Duration) {
+	if st.timer != nil {
+		st.timer.Stop()
+	}
+	st.timer = time.AfterFunc(in, func() { m.closeEndedWLRange(set) })
+}
+
+// closeEndedWLRange writes the live content of the set again.
+func (m *NFTManager) closeEndedWLRange(set *nftables.Set) {
+	_, _, err := m.updateWhitelistSet(set, func(cur []wlSpan) ([]wlSpan, error) { return cur, nil })
+	if err == nil {
+		log.Printf("[WHITELIST] %s: written again, a timed range has ended", set.Name)
+		return
+	}
+	wlWriteMu.Lock()
+	defer wlWriteMu.Unlock()
+	st := m.wlRangeOf(set)
+	if st.tries++; st.tries > wlRangeTries {
+		log.Printf("[WHITELIST] %s: a timed range has ended and may still be accepted, the set could not be written: %v. Run: nftban sync", set.Name, err)
+		return
+	}
+	m.armWLRange(set, st, wlRangeRetry)
+}
+
 // updateWhitelistSet reads the set, lets change compute the wanted content and replaces the set in
-// one transaction when it differs. It returns the content before and the wanted content.
+// one transaction when it differs, or when a timed range has ended (wlRangeState). It returns the
+// content before and the wanted content.
 func (m *NFTManager) updateWhitelistSet(set *nftables.Set, change func([]wlSpan) ([]wlSpan, error)) (before, want []wlSpan, err error) {
 	release, err := BeginWrite()
 	if err != nil {
@@ -326,14 +397,25 @@ func (m *NFTManager) updateWhitelistSet(set *nftables.Set, change func([]wlSpan)
 		return before, nil, err
 	}
 	want = normalizeWLSpans(want)
-	if sameWLSpans(before, want) {
+	st := m.wlRangeOf(set)
+	ended := !st.due.IsZero() && !time.Now().Before(st.due)
+	if st.written && !ended && sameWLSpans(before, want) {
+		m.watchWLRanges(set, st, before)
 		return before, want, nil
 	}
 	conn, err := m.txConn()
 	if err != nil {
 		return before, want, err
 	}
-	return before, want, replaceWLOnConn(conn, set, want, time.Now())
+	if err = replaceWLOnConn(conn, set, want, time.Now()); err != nil {
+		return before, want, err
+	}
+	st.written, st.due, st.tries = true, time.Time{}, 0
+	if st.timer != nil {
+		st.timer.Stop()
+	}
+	m.watchWLRanges(set, st, want)
+	return before, want, nil
 }
 
 // addWhitelistElement adds one entry (timeout 0 = until the next sync). The longer lifetime wins.
