@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [v1.241.0] - 2026-12-23 — Security boundaries, forwarding for Docker hosts and accurate status
+## [v1.241.0] - 2026-12-24 — Security boundaries, forwarding for Docker hosts and accurate status
 
 v1.241.0 is a stabilization and security release. It also adds forwarding rules for Docker hosts that use the iptables-nft backend. As of v1.241.0, the behaviour below applies. Two shipped configuration files under `/etc/nftban` differ from v1.240.0: `conf.d/banner.conf` no longer sets `NFTBAN_REPO`, and `conf.d/geoban/main.conf` has corrected comments (same values).
 
