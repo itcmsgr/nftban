@@ -377,6 +377,7 @@ nftban_health_fix_permissions() {
 
     for dir in "${!NFTBAN_FHS_DIRECTORIES[@]}"; do
         [[ "$dir" == /usr/* ]] && continue  # v1.241 D24: package dirs, reported by _nftban_hf_usr_check
+        [[ "$dir" == "${NFTBAN_LOG_DIR}/suricata" ]] && continue  # reported below
         if [[ -d "$dir" ]]; then
             IFS='|' read -r expected_perms expected_owner expected_group _purpose <<< "${NFTBAN_FHS_DIRECTORIES[$dir]}"
 
@@ -445,72 +446,12 @@ nftban_health_fix_permissions() {
     local usr_drift=0
     _nftban_hf_usr_check || usr_drift=1
 
-    if [[ $running_as_root -eq 1 ]]; then
-
-        # Fix Suricata permissions for NFTBan integration
-        # Suricata writes to LOG_DIR/suricata/, nftban needs to read eve-alerts.json
-        # Bug fix v1.12.8: Create directory and EVE file if missing (prevents daemon startup failure)
-        # Bug fix v1.12.9: Detect Suricata user (suricata on RHEL, root on Debian/Ubuntu)
-        local suricata_dir="${NFTBAN_LOG_DIR}/suricata"
-        local suricata_fixed=0
-        local suri_user="root"
-
-        # Detect Suricata user (suricata on RHEL/AlmaLinux, root on Debian/Ubuntu)
-        if id suricata >/dev/null 2>&1; then
-            suri_user="suricata"
-        fi
-
-        # Create Suricata log directory if missing (per FHS spec)
-        if [[ ! -d "$suricata_dir" ]]; then
-            mkdir -p "$suricata_dir" 2>/dev/null || return 1
-            chown "${suri_user}:nftban" "$suricata_dir" 2>/dev/null
-            chmod 2770 "$suricata_dir" 2>/dev/null
-            echo "  ✓ Created ${suricata_dir} (${suri_user}:nftban, 2770)"
-            suricata_fixed=1
-        fi
-
-        if [[ -d "$suricata_dir" ]]; then
-            # v1.241: suricata traverses ${NFTBAN_LOG_DIR}/ (nftban:nftban 0750) through the
-            # ACL u:suricata:x, not through nftban group membership (the primary path,
-            # perms_enforce_suricata_identity, also restarts a suricata that still holds the group).
-            if [[ "$suri_user" == "suricata" ]] && command -v setfacl >/dev/null 2>&1 &&
-                setfacl -m u:suricata:x "${NFTBAN_LOG_DIR}" 2>/dev/null; then
-                if [[ " $(id -nG suricata 2>/dev/null) " == *" nftban "* ]]; then
-                    gpasswd -d suricata nftban >/dev/null 2>&1 && suricata_fixed=1
-                fi
-            fi
-
-            # Fix directory: suri_user:nftban with 2770 (suricata writes, nftban reads, setgid)
-            chown "${suri_user}:nftban" "$suricata_dir" 2>/dev/null
-            chmod 2770 "$suricata_dir" 2>/dev/null
-
-            # CRITICAL: Create eve-alerts.json if missing
-            # Suricata 7.x with threaded:yes only creates file on first event
-            # nftban-suricata daemon requires file to exist on startup
-            local eve_file="${suricata_dir}/eve-alerts.json"
-            if [[ ! -f "$eve_file" ]]; then
-                touch "$eve_file" 2>/dev/null
-                chown "${suri_user}:nftban" "$eve_file" 2>/dev/null
-                chmod 640 "$eve_file" 2>/dev/null
-                echo "  ✓ Created ${eve_file} (${suri_user}:nftban, 640)"
-                suricata_fixed=1
-            else
-                # Fix ownership if exists
-                chown "${suri_user}:nftban" "$eve_file" 2>/dev/null
-                chmod 640 "$eve_file" 2>/dev/null
-            fi
-
-            # Fix suricata.log similarly
-            if [[ -f "${suricata_dir}/suricata.log" ]]; then
-                chown "${suri_user}:nftban" "${suricata_dir}/suricata.log" 2>/dev/null
-                chmod 640 "${suricata_dir}/suricata.log" 2>/dev/null
-            fi
-
-            if [[ $suricata_fixed -eq 1 ]]; then
-                echo "  ✓ Fixed ${suricata_dir} permissions (${suri_user}:nftban, 2770)"
-                : $((fixed_count++))
-            fi
-        fi
+    # v1.241 FS-NOFOLLOW-001 (D13/D14): the Suricata log directory and its files are corrected by the
+    # permissions module (perms_enforce_log_files, perms_enforce_suricata_identity). This branch runs
+    # only when that module did not load, so they are named here and not changed by name.
+    if [[ $running_as_root -eq 1 && ( -e "${NFTBAN_LOG_DIR}/suricata" || -L "${NFTBAN_LOG_DIR}/suricata" ) ]]; then
+        echo "  ✖ Not checked: ${NFTBAN_LOG_DIR}/suricata (${lib_dir}/core/nftban_permissions.sh did not load) — run: $(_nftban_hf_reinstall_cmd)"
+        usr_drift=1
     fi
 
     if [[ $fixed_count -eq 0 ]] && [[ $need_root_count -eq 0 ]] && [[ $usr_drift -eq 0 ]]; then
@@ -937,7 +878,13 @@ nftban_health_fix_system_config() {
     # Create/update if needed
     local not_done=0   # v1.241: a write that failed is returned, not reported as updated
     if [[ $needs_update -eq 1 ]]; then
-        if cat > "$system_conf" <<EOF
+        # v1.241 FS-NOFOLLOW-001 (D13/D14): the directory belongs to the service account, so the file is
+        # written by the account that owns the directory (temp file and rename), never by root by name.
+        # nftban_atomic_write is not used: it refuses this directory for root and a root-owned file for
+        # the account. A link at the name is refused.
+        local conf_text dir_owner write_rc=0
+        local -a as_owner=()
+        conf_text="$(cat <<EOF
 # =============================================================================
 # NFTBan System Configuration (AUTO-GENERATED - DO NOT EDIT)
 # =============================================================================
@@ -965,14 +912,30 @@ NFTBAN_GID=${nftban_gid}
 NFTBAN_AUDITORS_GROUP="nftban-auditor"
 NFTBAN_AUDITORS_GID=${nftban_auditors_gid}
 EOF
-        then
-            chown root:root "$system_conf"
-            chmod 0644 "$system_conf"
+)"
+        dir_owner="$(stat -c %U -- "$config_dir" 2>/dev/null)" || dir_owner=""
+        if [[ $EUID -eq 0 && "$dir_owner" != root ]]; then as_owner=(runuser -u "$dir_owner" --); fi
+        if [[ -L "$system_conf" ]]; then
+            echo "  ✖ $system_conf is a link: refused, nothing written" >&2
+            write_rc=1
+        elif [[ ${#as_owner[@]} -gt 0 ]] && ! "${as_owner[@]}" true >/dev/null 2>&1; then
+            write_rc=3   # EL nftban-health-fix.service may not switch account: a warning, not a failure
+        else
+            # shellcheck disable=SC2016  # expanded by the inner shell
+            printf '%s\n' "$conf_text" | (cd / && "${as_owner[@]}" sh -c '
+                t=$(mktemp "$1.XXXXXX") || exit 1
+                if cat > "$t" && chmod 0644 "$t" && mv -fT "$t" "$1"; then exit 0; fi
+                rm -f "$t"; exit 1' _ "$system_conf") || write_rc=1
+        fi
+        if [[ $write_rc -eq 0 ]]; then
             echo "  ✓ Updated $system_conf"
             echo "    nftban UID=$nftban_uid GID=$nftban_gid"
             if [[ "$nftban_auditors_gid" != "MISSING" ]]; then
                 echo "    nftban-auditor GID=$nftban_auditors_gid"
             fi
+        elif [[ $write_rc -eq 3 ]]; then
+            echo "  ⚠ Not written: $system_conf (this process may not switch to the account $dir_owner). From a root shell: nftban health fix config" >&2
+            not_done=3
         else
             echo "  ✖ Cannot write $system_conf" >&2
             not_done=1
