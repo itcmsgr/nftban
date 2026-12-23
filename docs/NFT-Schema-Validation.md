@@ -83,10 +83,10 @@ When a module is disabled, it is **NOT loaded** (zero overhead).
 | Module | Enable Command | Config File |
 |--------|----------------|-------------|
 | DDoS Protection | `nftban ddos enable` | `/etc/nftban/conf.d/ddos/classic.conf` |
-| Portscan Detection | `nftban portscan enable` | `/etc/nftban/conf.d/portscan/portscan.conf` |
-| Threat Feeds | `nftban feeds enable` | `/etc/nftban/conf.d/feeds/feeds.conf` |
+| Portscan Detection | `nftban portscan enable` | `/etc/nftban/conf.d/portscan/main.conf` |
+| Threat Feeds | `nftban feeds enable` | `/etc/nftban/conf.d/feeds.conf` |
 | GeoIP Blocking | `nftban geoban enable` | `/etc/nftban/conf.d/geoban/main.conf` |
-| Login Monitor | `nftban login enable` | `/etc/nftban/conf.d/login/login.conf` |
+| Login Monitor | `nftban login enable` | `/etc/nftban/conf.d/login/main.conf` |
 
 ### Config Hierarchy
 

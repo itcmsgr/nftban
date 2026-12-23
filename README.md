@@ -56,7 +56,7 @@ derive their authoritative verdict from kernel and validator evidence.
 - HTTP bot classification (BotGuard) using dedicated nftables HTTP signal sets
 - Malicious-HTTP / exploit-probe scanning (BotScan) with durable ban-evidence handoff to the daemon
 - Server public IPv4/IPv6 reputation monitoring via DNSBL/RBL checks, with explicit degraded-coverage reporting — observe-only and non-enforcing
-- Optional Suricata alert ingestion (EVE JSON from an external Suricata; see [Known limitations](#known-limitations-v1238-unreleased))
+- Optional Suricata alert ingestion (EVE JSON from an external Suricata; see [Known limitations](#known-limitations))
 - 4-axis health model with kernel-derived truth validator
 - Atomic nftables ruleset transaction (validate before load)
 - Structured transactional installer with emergency SSH protection and per-run forensic logging
@@ -113,7 +113,7 @@ Interpretation rules:
 | **DNS Tunnel Detection** | Suspicious DNS behavior | DNS-query analysis | Advisory and non-blocking |
 
 Suricata integration: the `nftban suricata` CLI reports status only; alert ingestion has a known
-input-continuity limitation (see [Known limitations](#known-limitations-v1238-unreleased)).
+input-continuity limitation (see [Known limitations](#known-limitations)).
 
 See the [Architecture Overview](https://github.com/itcmsgr/nftban/wiki/Architecture-Overview)
 for the full protection-domain / evidence / runtime taxonomy.
@@ -183,14 +183,13 @@ sudo apt install -y ./nftban-ubuntu22.04-amd64.deb
 ```
 
 
-### Known limitations (v1.238, Unreleased)
+### Known limitations
 
 - **Suricata alert input.** On hosts with the Suricata integration enabled, bans already in the
   firewall stay enforced, but if the alert input (`/var/log/nftban/suricata/eve-alerts.json`) is lost
   or stalls, new Suricata-driven bans can stop. The package does not create or rotate that file, and
   the reader does not keep its read position across a `copytruncate` rotation. Rotating the file by
-  hand with `copytruncate` is **not** a verified workaround. A repair is planned for v1.239.
-
+  hand with `copytruncate` is **not** a verified workaround.
 Release-specific known issues are listed in [CHANGELOG.md](CHANGELOG.md) under each release.
 Standing limitations: [Known Limitations](https://github.com/itcmsgr/nftban/wiki/Known-Limitations-and-Validation-Scope).
 

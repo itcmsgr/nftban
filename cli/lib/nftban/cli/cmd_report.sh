@@ -1634,6 +1634,8 @@ SCHEDULE OPTIONS:
     monthly --day N        Schedule monthly report (day of month)
     list                   List scheduled reports
     remove <FREQ>          Remove scheduled report
+    enable|disable [FREQ]  Turn the systemd report timer on or off (default: daily)
+    status                 Show the timer state
 
 EXAMPLES:
     # Check report configuration status

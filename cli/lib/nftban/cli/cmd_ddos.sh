@@ -126,20 +126,9 @@ CONFIGURATION:
       DDOS_CLASSIC_SYN_RATE="200/second"   # Raise the SYN rate limit (default 100/second)
       DDOS_MODE="classic"                   # Force classic mode
 
-PROFILE SELECTION:
-    Instead of manually configuring DDoS protection, you can select
-    a pre-configured profile based on your server role:
-
-      nftban wizard
-
-    Available profiles:
-      • Web Server      - High HTTP/HTTPS traffic
-      • Mail Server     - SMTP, POP3, IMAP protection
-      • Database        - MySQL, PostgreSQL protection
-      • Mixed           - Multiple services
-      • Development     - Minimal protection for testing
-      • Maximum         - All protections enabled (paranoid mode)
-      • Custom          - User-defined configuration
+GUIDED SETUP:
+    nftban wizard asks for a security level (standard, strict, paranoid),
+    a traffic level and optional features.
 
 EXAMPLES:
     # Enable all DDoS protections (based on config)
@@ -168,7 +157,7 @@ LOG FILES:
     Statistics: /var/lib/nftban/ddos/stats.json
 
 REQUIREMENTS:
-    • Elevated privileges (members of the nftban group are authorized via PolicyKit/polkit for enable/disable commands)
+    • A root shell for enable and disable (membership of the nftban group is not enough)
     • nftables >= 0.9.0
     • Linux kernel >= 3.13 (for connection tracking)
 

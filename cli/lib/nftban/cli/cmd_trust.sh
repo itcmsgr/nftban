@@ -117,8 +117,8 @@ nftban_cmd_trust() {
                 *)
                     if [[ "$EUID" -ne 0 ]]; then
                         echo "ERROR: PolicyKit/polkit authorization failed or insufficient privileges" >&2
-                        echo "Hint: trust $action requires elevated privileges; members of the nftban" >&2
-                        echo "      group are authorized via PolicyKit/polkit rules." >&2
+                        echo "Hint: run trust $action from a root shell; membership of the nftban" >&2
+                        echo "      group is not enough." >&2
                         return 1
                     fi
                     ;;
@@ -127,8 +127,8 @@ nftban_cmd_trust() {
         load)
             if [[ "$EUID" -ne 0 ]]; then
                 echo "ERROR: PolicyKit/polkit authorization failed or insufficient privileges" >&2
-                echo "Hint: trust $action requires elevated privileges; members of the nftban" >&2
-                echo "      group are authorized via PolicyKit/polkit rules." >&2
+                echo "Hint: run trust $action from a root shell; membership of the nftban" >&2
+                echo "      group is not enough." >&2
                 return 1
             fi
             ;;

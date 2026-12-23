@@ -417,7 +417,7 @@ _cmd_update_main() {
     # Check root (pre-lock — nothing acquired yet, nothing to release)
     if [[ $EUID -ne 0 ]]; then
         _update_log ERROR "PolicyKit/polkit authorization failed or insufficient privileges"
-        _update_log INFO "Hint: update requires elevated privileges; members of the nftban group are authorized via PolicyKit/polkit rules."
+        _update_log INFO "Hint: run this command from a root shell; membership of the nftban group is not enough."
         return 1
     fi
 
@@ -1473,7 +1473,7 @@ _cmd_update_recommit() {
 
     if [[ $EUID -ne 0 ]]; then
         _update_log ERROR "PolicyKit/polkit authorization failed or insufficient privileges"
-        _update_log INFO "Hint: update recommit requires elevated privileges; members of the nftban group are authorized via PolicyKit/polkit rules."
+        _update_log INFO "Hint: run this command from a root shell; membership of the nftban group is not enough."
         return 1
     fi
 
@@ -1524,7 +1524,7 @@ _cmd_update_repair() {
     # Check root
     if [[ $EUID -ne 0 ]]; then
         _update_log ERROR "PolicyKit/polkit authorization failed or insufficient privileges"
-        _update_log INFO "Hint: update repair requires elevated privileges; members of the nftban group are authorized via PolicyKit/polkit rules."
+        _update_log INFO "Hint: run this command from a root shell; membership of the nftban group is not enough."
         return 1
     fi
 
@@ -2520,7 +2520,7 @@ _update_auto_enable() {
     # Check root
     if [[ $EUID -ne 0 ]]; then
         _update_log ERROR "PolicyKit/polkit authorization failed or insufficient privileges"
-        _update_log INFO "Hint: enabling auto-update requires elevated privileges; members of the nftban group are authorized via PolicyKit/polkit rules. Then: nftban update auto enable --email EMAIL"
+        _update_log INFO "Hint: run this command from a root shell; membership of the nftban group is not enough. Then: nftban update auto enable --email EMAIL"
         return 1
     fi
 
@@ -2657,7 +2657,7 @@ _update_auto_disable() {
     # Check root
     if [[ $EUID -ne 0 ]]; then
         _update_log ERROR "PolicyKit/polkit authorization failed or insufficient privileges"
-        _update_log INFO "Hint: disabling auto-update requires elevated privileges; members of the nftban group are authorized via PolicyKit/polkit rules."
+        _update_log INFO "Hint: run this command from a root shell; membership of the nftban group is not enough."
         return 1
     fi
 

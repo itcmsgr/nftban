@@ -400,7 +400,7 @@ nftban_geoip_cmd_unban() {
 }
 
 nftban_geoip_cmd_whitelist() {
-    # Whitelist countries (allow even if banned)
+    # Whitelist countries (exception from GeoBan only)
     # Args: $@ = country codes
 
     # Load GeoBan module
@@ -733,7 +733,7 @@ GEOBAN COUNTRY BLOCKING COMMANDS:
     unban <CC> [CC...]      Remove country bans
                             Example: nftban geoip unban CN
 
-    whitelist <CC> [CC...]  Allow countries (bypass blocks)
+    whitelist <CC> [CC...]  Exempt countries from GeoBan only (other bans still apply)
                             Example: nftban geoip whitelist US GB DE
 
     unwhitelist <CC> [...]  Remove country whitelists
@@ -778,7 +778,7 @@ GEOBAN EXAMPLES:
     # Remove China ban
     nftban geoip unban CN
 
-    # Whitelist USA, UK, Germany (allow even if banned)
+    # Exempt USA, UK, Germany from GeoBan
     nftban geoip whitelist US GB DE
 
     # Show all active countries

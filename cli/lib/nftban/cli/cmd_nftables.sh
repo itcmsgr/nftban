@@ -137,7 +137,7 @@ EXAMPLES:
     nftban nftables check
 
 NOTES:
-    - Most commands require elevated privileges (members of the nftban group are authorized via PolicyKit/polkit rules)
+    - Most commands require a root shell (membership of the nftban group is not enough)
     - NFTBan manages nftables rules automatically
     - Manual changes to nftables rules may be overwritten by NFTBan
 

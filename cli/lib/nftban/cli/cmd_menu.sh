@@ -144,7 +144,7 @@ ui_input() {
 require_root() {
     # Check root permissions and show error if not root
     if [[ $EUID -ne 0 ]]; then
-        ui_msg "Permission required" "This action requires elevated privileges (members of the nftban group are authorized via PolicyKit/polkit). Re-run: nftban menu"
+        ui_msg "Permission required" "This action needs a root shell (membership of the nftban group is not enough). Re-run there: nftban menu"
         return 1
     fi
 }

@@ -294,7 +294,7 @@ MIGRATION TO WIZARD:
        • Running services
 
     2. Asks 3 simple questions:
-       • Security Level: minimal / basic / advanced
+       • Security Level: standard / strict / paranoid
        • Traffic Level: low / medium / high
        • Optional Features: feeds, IDS, metrics
 

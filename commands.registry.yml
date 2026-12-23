@@ -1237,8 +1237,8 @@ feeds:
         --json: {type: bool, description: "Output in JSON format"}
   examples:
     - "nftban feeds list"
-    - "nftban feeds enable spamhaus"
-    - "nftban feeds disable firehol"
+    - "nftban feeds enable SPAMHAUS_DROP"
+    - "nftban feeds disable FIREHOL_LEVEL1"
     - "nftban feeds update"
     - "nftban feeds status --json"
 
@@ -1942,8 +1942,8 @@ nftables:
     - "nftban nftables status"
     - "nftban nftables reload"
     - "nftban nftables restart"
-    - "nftban nftables backup"
-    - "nftban nftables restore"
+    - "nftban nftables check"
+    - "nftban nftables list"
 
 config:
   category: infrastructure

@@ -445,7 +445,7 @@ fi
 log_info "Checking configuration files..."
 
 if [ ! -f "${NFTBAN_CONFIG_DIR}/nftban.conf" ]; then
-    log_warn "Main configuration missing - please run: nftban config init"
+    log_warn "Main configuration missing: ${NFTBAN_CONFIG_DIR}/nftban.conf. Restore it from a backup or from the NFTBan package."
 fi
 
 # =============================================================================

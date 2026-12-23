@@ -232,7 +232,7 @@ nftban_cmd_port_help() {
     echo "  These are correlated into a local exposure view (external reachability is not tested)."
     echo ""
     echo "NOTES:"
-    echo "  - Requires elevated privileges (members of the nftban group are authorized via PolicyKit/polkit rules)"
+    echo "  - Requires a root shell (membership of the nftban group is not enough)"
     echo "  - Never trusts config files — reads live kernel + runtime state"
     echo "  - Detects foreign tables (iptables-nft, Docker, CSF artifacts)"
     echo ""
@@ -368,7 +368,7 @@ nftban_cmd_port() {
     # Check root for port scanning
     if [[ $EUID -ne 0 ]]; then
         echo "ERROR: PolicyKit/polkit authorization failed or insufficient privileges" >&2
-        echo "Hint: port scanning requires elevated privileges; members of the nftban group are authorized via PolicyKit/polkit rules." >&2
+        echo "Hint: run this command from a root shell; membership of the nftban group is not enough." >&2
         return 1
     fi
 

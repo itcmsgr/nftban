@@ -136,12 +136,12 @@ nftban_cmd_unban() {
 
 nftban_cmd_unban_usage() {
     cat <<EOF
-Usage: nftban unban <ip>
+Usage: nftban unban <ip|network>
 
-Remove the ban on an IP address.
+Remove the ban on an IP address or a network.
 
 Arguments:
-  <ip>                IP address to unban (IPv4 or IPv6)
+  <ip|network>        Address or CIDR network to unban (IPv4 or IPv6)
 
 Options:
   --json              Output in JSON format

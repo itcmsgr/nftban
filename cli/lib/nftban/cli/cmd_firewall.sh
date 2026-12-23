@@ -1212,7 +1212,7 @@ Notes:
   - This file is machine-managed: do NOT hand-edit /etc/nftban/whitelist.d/00-session.conf.
   - Permanent operator entries belong in 99-manual.conf (NOT this file).
   - Static host-interface entries belong in 00-system.conf (NOT this file).
-  - Requires elevated privileges (writes /etc/nftban/whitelist.d/); members of the nftban group are authorized via PolicyKit/polkit rules.
+  - Requires a root shell (writes /etc/nftban/whitelist.d/); membership of the nftban group is not enough.
 
 V120 (D-UPDATE-OPERATOR-SELF-BAN-GAP-001): closes the operator self-ban gap by
 ensuring `nftban update` / `firewall takeover` / validation workflows
@@ -1772,7 +1772,7 @@ Env mirror:
   NFTBAN_PANEL_AUTO_TAKEOVER=1   useful for cloud-init / Ansible /
                                  package %post hooks.
 
-Requires elevated privileges (members of the nftban group are authorized via PolicyKit/polkit rules).
+Requires a root shell (membership of the nftban group is not enough).
 HELP_EOF
                 return 0
                 ;;
@@ -1793,7 +1793,7 @@ HELP_EOF
     fi
 
     if [[ $EUID -ne 0 && "$dry_run" == "false" ]]; then
-        echo "ERROR: PolicyKit/polkit authorization failed or insufficient privileges (nftban firewall takeover mutates kernel state; members of the nftban group are authorized via PolicyKit/polkit rules)." >&2
+        echo "ERROR: PolicyKit/polkit authorization failed or insufficient privileges (nftban firewall takeover changes the kernel firewall: run it from a root shell; membership of the nftban group is not enough)." >&2
         return 1
     fi
 
@@ -6596,7 +6596,8 @@ Operations:
   restore       Restore the NFTBan rules from a backup file (list | backup | <file>)
   takeover      Disarm conflicting external firewalls (CSF/iptables/firewalld); backup first
   forward       Forwarding allows for routed/container traffic
-                (status | list | allow egress|uplink|publish | remove | migrate)
+                (status | list | allow egress|uplink|publish|route|hostzone |
+                remove | migrate)
   whitelist-session  Time-bounded operator whitelist entries (add | list | remove | cleanup)
   render-boot   Publish the boot projection without loading it (--inert: no NFTBan table)
 

@@ -85,7 +85,6 @@ For each fix that touches addresses, CIDRs, sets or rules, the PR and the releas
 
 - [ ] Receipt generated on install
 - [ ] Receipt records distro resolution
-- [ ] `nftban audit receipt --strict` passes on Tier 0
 - [ ] Audit differences are zero
 
 ---

@@ -468,7 +468,6 @@ SECURITY MODEL:
   - nftables access is ALWAYS via IPC to daemon (no direct nft)
 
 For detailed security documentation:
-  man nftban-polkit
   https://nftban.com/docs/security/polkit
 EOF
 }

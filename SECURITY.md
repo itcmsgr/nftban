@@ -379,7 +379,7 @@ targeted tests — not an unqualified "everything, everywhere" guarantee.
 
 **Action Required:**
 1. Upgrade to the latest stable release
-2. Verify fix: `nftban firewall check`
+2. Verify the fix: `nftban firewall validate`
 
 > This is a historical **internal** advisory (no CVE assigned); it is retained as a record.
 > It affected v0.32.5 and was fixed in v0.32.6 — well before the current 1.x line.

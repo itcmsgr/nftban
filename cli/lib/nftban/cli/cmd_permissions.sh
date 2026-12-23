@@ -165,7 +165,7 @@ NOTES:
   - 'enforce' runs only as root, also with --dry-run. Every other account, members of
     the nftban group included, gets an error and exit code 1
   - Permissions are automatically enforced during FHS auto-heal
-  - Regular permission audits run via 'nftban health check'
+  - Permissions are also checked by 'nftban health diagnostics'
 
 For more information, see: nftban health help
 EOF

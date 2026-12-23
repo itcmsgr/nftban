@@ -1342,7 +1342,7 @@ CONF
 
     if [[ $issues_found -gt $issues_fixed ]]; then
         echo ""
-        echo "Some issues require manual attention or elevated privileges (members of the nftban group are authorized via PolicyKit/polkit rules)."
+        echo "Some issues require manual attention or a root shell."
         return 1
     elif [[ $issues_found -eq 0 ]]; then
         echo ""

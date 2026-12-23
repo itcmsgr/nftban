@@ -264,8 +264,8 @@ Enable, as root:
 touch /run/nftban-writers/.emergency_unlock
 ```
 
-The marker is honoured only when `/run/nftban-writers` is a `root:root 0700` directory (as
-tmpfiles creates it) and the marker is a regular file owned by root, not a symlink. Anything else is
+The marker is honoured only when `/run/nftban-writers` is a `root:nftban 2710` directory (as
+tmpfiles creates it) or a `root:root 0700` directory, and the marker is a regular file owned by root, not a symlink. Anything else is
 ignored with a warning. The pre-v1.238 path `/run/nftban/.emergency_unlock` no longer enables
 anything. Setting `NFTBAN_EMERGENCY_MODE=1` in your shell does not enable the commands above either.
 

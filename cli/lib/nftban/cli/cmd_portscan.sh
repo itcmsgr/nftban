@@ -87,6 +87,8 @@ COMMANDS:
                         SYN log coverage (kernel counters; --json: log_coverage)
     check               Run manual port scan check (parse logs)
     history             Show detected scans (last 24 hours)
+    stats               Show port scan statistics
+    sync                Sync port scan logs from the journal
     test                Test port scan detection rules
     mode                Show or set detection mode (auto|classic|suricata|hybrid)
     config              Show current configuration settings
@@ -179,7 +181,7 @@ LOG FILES:
     Tracking database: /var/lib/nftban/portscan/tracker.db
 
 REQUIREMENTS:
-    • Elevated privileges (members of the nftban group are authorized via PolicyKit/polkit for enable/disable commands)
+    • A root shell for enable and disable (membership of the nftban group is not enough)
     • nftables >= 0.9.0
     • Kernel logging enabled
 

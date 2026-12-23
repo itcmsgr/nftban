@@ -38,7 +38,7 @@ _nftban() {
     local sync_cmds="full validate status --quick --wait help"
 
     # Firewall & Security commands
-    local firewall_cmds="status stats validate conflicts check logs record init reload rebuild reset restore transition-health takeover ssh-audit forward confirm rollback render-boot --json help"
+    local firewall_cmds="status stats validate conflicts check logs record init reload rebuild reset restore transition-health takeover ssh-audit forward whitelist-session confirm rollback render-boot --json help"
     local firewall_logs_cmds="enable disable status show help"
     local ban_cmds="--timeout --reason --source --dry-run --yes --json help"
     local unban_cmds="--yes --json help"
@@ -67,7 +67,7 @@ _nftban() {
     local geoip_cmds="status lookup bulk update config test --json help"
 
     # Monitoring & Reporting
-    local metrics_cmds="status enable disable pipeline evidence help"
+    local metrics_cmds="status enable disable pipeline evidence evidence-json help"
     local stats_cmds="dashboard summary top ip recent export monitor snapshot cleanup clear-cache check-alerts trend comms --json help"
     local report_cmds="generate run schedule email email-setup list status --json help"
     local fhs_cmds="status summary json --json help"
@@ -109,7 +109,7 @@ _nftban() {
     local pro_cmds="status enroll disable token inventory license-check community help"
     local queue_cmds="status list process dlq metrics help"
     local rbl_cmds="check server status list enable disable cache alert critical watchlist config stats test providers help"
-    local support_cmds="--quick --network --output help"
+    local support_cmds="--quick --network --email --output help"
     # v1.228.2: Suricata is a DORMANT placeholder — the dispatcher accepts only
     # `status` and `help` (cli/lib/nftban/cli/cmd_suricata.sh). Offering the old
     # install/enable/disable/rules/profile/... tokens completed operators into a
@@ -515,14 +515,14 @@ _nftban() {
                             COMPREPLY=($(compgen -W "show run submit" -- "${cur}"))
                             ;;
                         community)
-                            COMPREPLY=($(compgen -W "show enable disable status submit" -- "${cur}"))
+                            COMPREPLY=($(compgen -W "show show-v3 enable disable status submit send-test" -- "${cur}"))
                             ;;
                     esac
                     ;;
                 report)
                     case "${sub_cmd}" in
                         schedule)
-                            COMPREPLY=($(compgen -W "enable disable status" -- "${cur}"))
+                            COMPREPLY=($(compgen -W "enable disable status daily weekly monthly list remove" -- "${cur}"))
                             ;;
                         run)
                             COMPREPLY=($(compgen -W "daily weekly monthly" -- "${cur}"))
@@ -542,7 +542,7 @@ _nftban() {
                             COMPREPLY=($(compgen -W "directadmin cpanel plesk" -- "${cur}"))
                             ;;
                         egress)
-                            COMPREPLY=($(compgen -W "status audit enforce report --json help" -- "${cur}"))
+                            COMPREPLY=($(compgen -W "stats audit recommend enforce --json help" -- "${cur}"))
                             ;;
                     esac
                     ;;
@@ -588,7 +588,7 @@ _nftban() {
                     esac
                     ;;
                 firewall)
-                    case "${sub_cmd} ${words[3]}" in
+                    case "${words[2]} ${words[3]}" in
                         "forward allow"|"forward remove")
                             COMPREPLY=($(compgen -W "egress uplink publish route hostzone" -- "${cur}")) ;;
                         "forward migrate") COMPREPLY=($(compgen -W "--confirm" -- "${cur}")) ;;

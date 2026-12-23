@@ -382,7 +382,8 @@ DIAGNOSTICS:
                             --quiet: Minimal output (for cron/timer use)
 
     fix, enforce [target]   Auto-fix common issues (requires elevated privileges)
-                            Targets: permissions, directories, services, displaced, all
+                            Targets: permissions, directories, services, config, polkit,
+                            nftables, whitelist, daemon, displaced, all
                             displaced: restore blacklist entries / archive .rpmsave, .rpmorig, .dpkg-old copies
                             --dry-run: with 'displaced' only: report, change nothing.
                             Any other target with --dry-run is refused (exit 1, no changes)
@@ -393,7 +394,7 @@ DIAGNOSTICS:
     pro                     Check NFTBan Pro subscription status
     registries              Check registry files validity
     install, verify         Verify installation completeness
-    conflicts [--fix]       Detect conflicting firewalls
+    conflicts [--fix [--yes]] Detect conflicting firewalls
                             --fix: backs up their state, then disables the running ones
                             (fail2ban, ufw, firewalld, CSF, iptables service); asks first
     config [--verbose]      Show module and config status
@@ -480,8 +481,8 @@ AUTO-FIX CAPABILITIES:
     - Fix executable permissions
 
 NOTES:
-    - Most commands can run as regular user
-    - 'fix' command requires elevated privileges (members of the nftban group are authorized via PolicyKit/polkit rules)
+    - Read-only commands: root or a member of the nftban group
+    - 'fix' needs a root shell for a full repair; another account can fix only the files it owns
     - Run 'check' after 'fix' to verify repairs
     - 'check' and the default call never change anything; only 'fix'/'enforce',
       'diagnostics --auto-heal' and 'conflicts --fix' change state

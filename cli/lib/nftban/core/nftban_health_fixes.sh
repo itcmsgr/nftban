@@ -461,12 +461,12 @@ nftban_health_fix_permissions() {
     # Report what needs root
     if [[ $need_root_count -gt 0 ]]; then
         echo ""
-        echo "  ⚠️  Cannot fix $need_root_count permission/ownership issues (require elevated privileges; members of the nftban group are authorized via PolicyKit/polkit):"
+        echo "  ⚠️  Cannot fix $need_root_count permission/ownership issues (a root shell is needed; membership of the nftban group is not enough):"
         for item in "${need_root_fixes[@]}"; do
             echo "     - $item"
         done
         echo ""
-        echo "  💡 Run with elevated privileges to fix (members of the nftban group are authorized via PolicyKit/polkit):"
+        echo "  💡 Run from a root shell to fix:"
         echo "     nftban health fix permissions"
     fi
 
@@ -570,12 +570,12 @@ nftban_health_fix_directories() {
     # Report what needs root
     if [[ $need_root_count -gt 0 ]]; then
         echo ""
-        echo "  ⚠️  Cannot create $need_root_count directories (require elevated privileges; members of the nftban group are authorized via PolicyKit/polkit):"
+        echo "  ⚠️  Cannot create $need_root_count directories (a root shell is needed; membership of the nftban group is not enough):"
         for item in "${need_root_dirs[@]}"; do
             echo "     - $item"
         done
         echo ""
-        echo "  💡 Run with elevated privileges to fix (members of the nftban group are authorized via PolicyKit/polkit):"
+        echo "  💡 Run from a root shell to fix:"
         echo "     nftban health fix directories"
     fi
     # v1.241: rc 1 = a directory is still missing
