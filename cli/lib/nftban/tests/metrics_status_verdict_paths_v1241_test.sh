@@ -120,6 +120,7 @@ setup true - - nftban-unified-exporter.timer
 touch "$T/tf/nftban.prom"
 out=$(run)
 has "$out" "Metrics export running" && has "$out" "OK: Prometheus textfile (updated" && ok "4a fresh textfile, no Prometheus/node_exporter: running" || bad "4a: $(tail -6 <<<"$out")"
+has "$out" "no local exporter serves it now" && ok "4a2 the OK line says that nothing serves the file" || bad "4a2: $(tail -6 <<<"$out")"
 has "$out" "Prometheus:        Stopped (optional" && ok "4b local Prometheus shown as optional" || bad "4b: $(grep Prometheus: <<<"$out")"
 setup true true 192.0.2.50 nftban-unified-exporter.timer node_exporter
 touch "$T/tf/nftban.prom"; echo 'nftban_up 1' > "$T/endpoint"

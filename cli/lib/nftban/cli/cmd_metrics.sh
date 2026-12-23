@@ -710,7 +710,9 @@ nftban_metrics_status() {
             path_problem+=("Prometheus textfile: written, but Node Exporter serves no NFTBan series")
             next_cmd="${next_cmd:-start Node Exporter with --collector.textfile.directory=${prom_file%/*} (this replaces its default directory; Debian/Ubuntu: ARGS in /etc/default/prometheus-node-exporter, then systemctl restart prometheus-node-exporter)}"
         else
-            path_ok+=("Prometheus textfile (updated ${_age}s ago)")
+            local _nolocal=""
+            [[ "$_served" == "none" ]] && _nolocal="; no local exporter serves it now"
+            path_ok+=("Prometheus textfile (updated ${_age}s ago${_nolocal})")
         fi
     fi
     # The Zabbix path: the exporter does not record the result of its sends, so this
