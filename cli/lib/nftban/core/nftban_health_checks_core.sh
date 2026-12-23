@@ -334,7 +334,10 @@ nftban_health_check_auditor_acls() {
                 acl_issues+=("NEEDS ELEVATED PRIVILEGES: Run 'nftban health fix permissions' to set ACLs")
             fi
         else
-            acl_issues+=("FIX: Run 'nftban health fix permissions' or 'nftban permissions enforce'")
+            # v1.241 UX-13c: 'nftban permissions enforce' sets no auditor ACL; only 'health fix
+            # permissions' does (nftban_health_fix_auditor_acls). setfacl on root-owned
+            # directories needs root.
+            acl_issues+=("FIX (as root): nftban health fix permissions (sets these ACLs; also re-applies the packaged file modes and owners)")
         fi
     fi
 

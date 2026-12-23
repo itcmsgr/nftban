@@ -153,6 +153,18 @@ out=$(run "$LSTUB" 'nftban_health_check_login_monitor_ipc' "$HSVC:nftban_health_
 has "$out" "FIX (as root): systemctl restart nftband.socket nftband.service" && ok "L1 socket owner (nftband.socket) is restarted" || no "L1 IPC socket advice wrong" "$out"
 has "$out" "systemctl start nftband.service" && no "L2 advice still starts an already-active service (no-op)" "$out" || ok "L2 no no-op start of the active daemon"
 
+echo "--- A. auditor ACL advice names the command that sets ACLs ---"
+out=$(run 'NFTBAN_LOG_DIR="$W"; getfacl(){ printf "# file: x\ngroup::r-x\n"; }; getent(){ return 0; }' \
+      'nftban_health_check_auditor_acls 0' "$HCORE:nftban_health_check_auditor_acls")
+has "$out" "FIX (as root): nftban health fix permissions" && ok "A1 names 'nftban health fix permissions', as root" || no "A1 ACL FIX line wrong" "$out"
+has "$out" "permissions enforce" && no "A2 still offers 'permissions enforce' (sets no auditor ACL)" "$out" || ok "A2 'permissions enforce' is not offered"
+if fn "$ROOT/cli/lib/nftban/core/nftban_health_fixes.sh" nftban_health_fix_permissions | grep -F 'nftban_health_fix_auditor_acls' >/dev/null \
+   && ! grep -E 'setfacl.*nftban-auditor' "$ROOT/cli/lib/nftban/core/nftban_permissions.sh" >/dev/null; then
+    ok "A3 contract: health fix permissions sets the auditor ACLs; permissions enforce does not"
+else
+    no "A3 the ACL authority moved: re-check the FIX wording"
+fi
+
 echo "--- S. static: no FIX/advice line in the owned health-check files says sudo or install.sh ---"
 # Executable lines only: comments may name the old wording to explain the change.
 bad_lines=""
