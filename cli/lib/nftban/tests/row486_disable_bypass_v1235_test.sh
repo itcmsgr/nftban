@@ -403,7 +403,7 @@ for _v in yes:enabled on:enabled 1:enabled off:disabled no:disabled maybe:disabl
     fresh; printf '%s\n' "$UNITS_BASE" | sed 's/^nftban-core-geoip.timer enabled$/nftban-core-geoip.timer disabled/' > "$SB/units"
     rm -f "$SB/data/geoip/"*; printf 'NFTBAN_GEOIP_ENABLED="%s"\n' "${_v%%:*}" > "$SB/etc/nftban.conf"
     svc_root 'nftban_emergency_bypass_active(){ return 1; }; nftban_enable_all' || true
-    _dl=disabled; has "$SB/calls.log" "nftban geoip download" && _dl=enabled
+    _dl=disabled; has "$SB/calls.log" "nftban geoip update" && _dl=enabled
     _mi=disabled; has "$SB/svc.out" "GeoIP database: missing" && _mi=enabled
     _ti=$(awk '$1=="nftban-core-geoip.timer"{print $2}' "$SB/units")
     [[ "$_ti/$_dl/$_mi" == "${_v##*:}/${_v##*:}/${_v##*:}" ]] || _c16b_bad+=" ${_v%%:*}: timer=$_ti download=$_dl missing-named=$_mi;"
