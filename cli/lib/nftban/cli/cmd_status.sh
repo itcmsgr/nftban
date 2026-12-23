@@ -502,6 +502,12 @@ _check_config_divergence() {
     # per module and emits VAL-CONS-001 findings. Shell must not re-derive this.
     #
     # Returns: module names with mismatch (one per line), empty if no divergence.
+    # With --detail: "<module>|<validator message>" per line.
+    #
+    # v1.241 UX-13: the module is the prefix of the finding's message
+    # (internal/validator/consistency.go: Message = name + ": ..."). It used to be
+    # .component, which is the constant "consistency" for every VAL-CONS-001 finding,
+    # so status printed "Config divergence: consistency enabled in config ...".
     local _json="${_NFTBAN_VALIDATOR_CACHE:-}"
     if [[ -z "$_json" ]]; then
         return 0  # No validator data — cannot determine divergence
@@ -512,7 +518,12 @@ _check_config_divergence() {
     fi
 
     # Extract VAL-CONS-001 findings (config/kernel mismatch)
-    echo "$_json" | jq -r '.findings[] | select(.code == "VAL-CONS-001") | .component' 2>/dev/null || true
+    local _detail=false
+    [[ "${1:-}" == "--detail" ]] && _detail=true
+    echo "$_json" | jq -r --argjson detail "$_detail" '.findings[] | select(.code == "VAL-CONS-001")
+        | (.message // "") as $m | ($m | split(": ")[0]) as $n
+        | (if $n == "" or $n == $m then "unknown module" else $n end) as $mod
+        | if $detail then $mod + "|" + ($m | gsub("[|\n]"; " ")) else $mod end' 2>/dev/null || true
     return 0
 }
 
@@ -1059,9 +1070,9 @@ _status_section_firewall_authority() {
     echo "  NFTBan daemon/timers/repairs and firewall verbs change nothing in this state."
     case "$_r" in
         disabled)  echo "  To resume:           nftban enable" ;;
-        refused)   echo "  To approve takeover: sudo NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair" ;;
+        refused)   echo "  To approve takeover: as root: NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair" ;;
         emergency-bypass) echo "  To resume:           reboot without the kernel parameter nftban=disabled" ;;
-        *)         echo "  To resume:           sudo /usr/lib/nftban/bin/nftban-installer --repair" ;;
+        *)         echo "  To resume:           as root: /usr/lib/nftban/bin/nftban-installer --repair" ;;
     esac
     echo ""
 }
@@ -1186,11 +1197,16 @@ _status_section_system() {
 
     # v1.66.0: Config divergence hint
     local _divergence
-    _divergence=$(_check_config_divergence 2>/dev/null)
+    _divergence=$(_check_config_divergence --detail 2>/dev/null)
     if [[ -n "$_divergence" ]]; then
-        local _div_mod
-        while IFS= read -r _div_mod; do
-            [[ -n "$_div_mod" ]] && printf "  %-20s %s\n" "" "Config divergence: ${_div_mod} enabled in config but not in kernel — run 'nftban firewall rebuild'"
+        local _div_line _div_mod _div_msg
+        while IFS= read -r _div_line; do
+            [[ -n "$_div_line" ]] || continue
+            _div_mod="${_div_line%%|*}"; _div_msg="${_div_line#*|}"
+            # v1.241 UX-13: the validator's own message (enabled and absent, or the opposite), and
+            # what the rebuild does to rules added outside NFTBan.
+            printf "  %-20s %s\n" "" "Config divergence (${_div_mod}): ${_div_msg#"${_div_mod}: "}"
+            printf "  %-20s %s\n" "" "  fix: nftban firewall rebuild (rebuilds the nftban tables from the configuration; rules added to them outside NFTBan are removed)"
         done <<< "$_divergence"
     fi
 
