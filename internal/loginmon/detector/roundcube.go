@@ -172,11 +172,15 @@ func (d *RoundcubeDetector) detect(line []byte) Result {
 		}
 	}
 
+	// v1.241 (owner GO 2026-12-23): webmail userlogins.log attribution is not trustworthy — an
+	// unauthenticated client can place a chosen address in the logged line — so a Roundcube
+	// failure is reported but never enforces. AlertOnly keeps it out of the scorer entirely.
 	return matched(Verdict{
 		IP:         addr,
 		Reason:     ReasonRoundcubeAuthFail,
 		ScoreDelta: scoreRoundcubeAuthFail,
 		User:       user,
 		Service:    "roundcube",
+		AlertOnly:  true,
 	})
 }

@@ -1645,7 +1645,7 @@ MONITORED SERVICES (auto-detected):
                             BotScan endpoint-flood detector (requires BotScan enabled).
                             BotGuard handles HTTP burst/concurrency (L3/L4) only — it does
                             NOT detect low-and-slow L7 floods.
-      • Roundcube         - DEFERRED: no runtime watcher yet (advertised key exists; coverage planned v1.178)
+      • Roundcube         - ALERT ONLY (v1.241): webmail login failures are monitored, reported and counted, but never ban (the userlogins.log address is client-supplied and cannot be trusted for enforcement)
 
     FTP:
       • Pure-FTPd         - FTP login failures

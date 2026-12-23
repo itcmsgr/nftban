@@ -100,6 +100,13 @@ type Verdict struct {
 	// the line has no count); 0 for every other verdict. MailDetector.DovecotCountOnce uses it
 	// to subtract the failures the PAM line already counted for the same IP.
 	Attempts uint16
+
+	// AlertOnly marks a detection whose source attribution is not trustworthy enough to drive
+	// enforcement (v1.241, owner GO 2026-12-23). The module records it, counts it in the
+	// statistics and publishes a login_alert, but never passes it to the scorer, so it adds no
+	// score and can neither trigger nor escalate a ban, feed subnet aggregation, nor leave
+	// scorer state that could change another detector's decision.
+	AlertOnly bool
 }
 
 // messageAfterTag splits a log line at its FIRST ": " into the header/tag and the message:
