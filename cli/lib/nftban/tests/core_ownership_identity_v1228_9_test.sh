@@ -43,7 +43,9 @@ ok()  { printf '  [PASS] %s\n' "$1"; PASS=$((PASS+1)); }
 bad() { printf '  [FAIL] %s\n' "$1"; FAIL=$((FAIL+1)); }
 
 BEFORE="$(cd "$ROOT" && git status --porcelain)"
-restore() { [[ -f /tmp/coi.bak ]] && mv -f /tmp/coi.bak "$RTARGET" 2>/dev/null; }
+# a private name: two runs on one host shared /tmp/coi.bak and restored each other's file
+BAK="$(mktemp -u "${TMPDIR:-/tmp}/coi.XXXXXX")"
+restore() { [[ -f "$BAK" ]] && mv -f "$BAK" "$RTARGET" 2>/dev/null; }
 trap restore EXIT INT TERM
 
 gate_fails() { ! bash "$GATE" >/dev/null 2>&1; }
@@ -65,7 +67,7 @@ for form in \
     "NFTBan / Antonios Voulvoulis" \
     "NFTBan Project"
 do
-    RTARGET="$VICTIM"; cp "$VICTIM" /tmp/coi.bak
+    RTARGET="$VICTIM"; cp "$VICTIM" "$BAK"
     python3 - "$VICTIM" "$form" <<'PY'
 import sys
 p,form=sys.argv[1],sys.argv[2]
@@ -73,32 +75,32 @@ s=open(p).read().replace("2024-2026 Antonios Voulvoulis", "2024-2026 "+form, 1)
 open(p,'w').write(s)
 PY
     if gate_fails; then ok "competing owner rejected: '$form'"; else bad "NOT rejected: '$form'"; fi
-    mv -f /tmp/coi.bak "$VICTIM"
+    mv -f "$BAK" "$VICTIM"
 done
 
 # --- year divergence ---------------------------------------------------------
-RTARGET="$VICTIM"; cp "$VICTIM" /tmp/coi.bak
+RTARGET="$VICTIM"; cp "$VICTIM" "$BAK"
 sed -i 's/2024-2026 Antonios Voulvoulis/2024-2025 Antonios Voulvoulis/' "$VICTIM"
 if gate_fails; then ok "wrong year range rejected (2024-2025)"; else bad "wrong year range NOT rejected"; fi
-mv -f /tmp/coi.bak "$VICTIM"
+mv -f "$BAK" "$VICTIM"
 
 # --- required surface deleted ------------------------------------------------
-RTARGET="$ROOT/NOTICE.md"; cp "$ROOT/NOTICE.md" /tmp/coi.bak
+RTARGET="$ROOT/NOTICE.md"; cp "$ROOT/NOTICE.md" "$BAK"
 rm -f "$ROOT/NOTICE.md"
 if gate_fails; then ok "deleting a required legal surface fails the gate"; else bad "missing required surface passed"; fi
-mv -f /tmp/coi.bak "$ROOT/NOTICE.md"
+mv -f "$BAK" "$ROOT/NOTICE.md"
 
 # --- surface silently unregistered -------------------------------------------
-RTARGET="$REG"; cp "$REG" /tmp/coi.bak
+RTARGET="$REG"; cp "$REG" "$BAK"
 sed -i '/^NOTICE.md/d' "$REG"
 if gate_fails; then ok "removing a surface from the registry fails (coverage, not silence)"; else bad "unregistered surface passed"; fi
-mv -f /tmp/coi.bak "$REG"
+mv -f "$BAK" "$REG"
 
 # --- DEP-5 owner divergence --------------------------------------------------
-RTARGET="$ROOT/packaging/deb/copyright"; cp "$RTARGET" /tmp/coi.bak
+RTARGET="$ROOT/packaging/deb/copyright"; cp "$RTARGET" "$BAK"
 sed -i 's/Antonios Voulvoulis/Someone Else/' "$RTARGET"
 if gate_fails; then ok "DEP-5 owner divergence rejected"; else bad "DEP-5 owner divergence NOT rejected"; fi
-mv -f /tmp/coi.bak "$RTARGET"
+mv -f "$BAK" "$RTARGET"
 
 # --- POSITIVE control: DEP-5 grammar must PASS -------------------------------
 # `Copyright: 2024-2026 <holder>` has no parenthesised c. If this ever fails,
