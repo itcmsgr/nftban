@@ -241,6 +241,26 @@ in_file 50-site.conf '192.0.2.21\n'
 assert_contains "$(stored 192.0.2.21)" "delete the line in that file"          "T9.7 another file"
 in_file 99-manual.conf '# 192.0.2.21\n192.0.2.210\n198.51.100.1 # was 192.0.2.21\n'
 assert_eq "$(stored 192.0.2.21)" "RC=0"                                        "T9.8 comments and longer addresses do not match"
+# A stand-in for the range check of nftban-core: 192.0.2.16/28 and 2001:db8:21::/64 contain the two addresses.
+cat > "$SANDBOX/cov" <<'COV'
+#!/bin/bash
+r=$(cat); m='["x"]'
+case "$r" in *'"192.0.2.21"'*'"192.0.2.16/28"'*|*'"2001:db8:21::9"'*'"2001:db8:21::/64"'*) m='[]' ;; esac
+printf '{"missing_from_kernel":%s,"bad_baseline":[]}\n' "$m"
+COV
+chmod 755 "$SANDBOX/cov"; export NFTBAN_CORE_BIN="$SANDBOX/cov"
+in_file 99-manual.conf '198.51.100.0/24\n192.0.2.16/28  # ADDED_BY=x\n'
+T9N=$(stored 192.0.2.21)
+assert_contains "$T9N" "192.0.2.21 is inside the network 192.0.2.16/28, which is still stored in $SANDBOX/99-manual.conf" "T9.9 a stored network that contains the address is named"
+assert_contains "$T9N" "remove the whole network there: nftban whitelist remove --static 192.0.2.16/28" "T9.10 its command names the network"
+assert_not_contains "$T9N" "198.51.100.0/24"                                   "T9.11 another network is not named"
+in_file 99-management.conf '2001:db8:21::/64\n'
+assert_contains "$(stored 2001:db8:21::9)" "nftban whitelist management remove 2001:db8:21::/64" "T9.12 IPv6 network, management entry"
+in_file 00-session.conf '192.0.2.16/28  # EXPIRES_AT=2001-01-01T00:00:00Z  REASON=x\n'
+assert_eq "$(stored 192.0.2.21)" "RC=0"                                        "T9.13 expired network is not reported"
+in_file 99-manual.conf '0.0.0.0/0\n198.51.100.0/24\n'
+assert_eq "$(stored 192.0.2.21)" "RC=0"                                        "T9.14 no network contains it: no warning"
+unset NFTBAN_CORE_BIN
 rm -f "$SANDBOX"/*.conf
 
 echo; echo "[T11] the live lists: every element, and UNKNOWN instead of empty"

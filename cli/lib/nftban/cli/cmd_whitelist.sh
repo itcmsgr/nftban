@@ -425,35 +425,53 @@ nftban_whitelist_remove_ip() {
 # v1.241: a removal takes the address out of the live set, and out of the one file of its tier. An
 # entry in another whitelist.d file puts it back at the next sync, reload or rebuild, while the
 # command said only "Removed". Names each such file and the command that removes the entry there.
+# A stored network that contains the address puts it back too; the range check is nftban-core's.
 # Read-only; the exit code of the removal is unchanged.
 _nftban_wl_warn_still_stored() {  # IP|CIDR
-    local ip="${1,,}" dir f line exp exp_s next
+    local ip="${1,,}" dir f line lines tok what exp exp_s next
+    local core_bin="${NFTBAN_CORE_BIN:-/usr/lib/nftban/bin/nftban-core}"
     dir="$(dirname "$_NFTBAN_MANUAL_WHITELIST_PATH")"
     for f in "$dir"/*.conf; do
         [[ -f "$f" ]] || continue
-        line=$(awk -v ip="$ip" '
+        # The line of the address itself; without one, the lines of networks (a /0 line is never loaded).
+        lines=$(awk -v ip="$ip" '
             { t=$0; sub(/^[ \t]+/,"",t)
               if (t=="" || substr(t,1,1)=="#") next
               split(t,a,"#"); split(a[1],b,/[ \t]+/)
-              if (tolower(b[1])==ip) { print; exit } }' "$f") || continue
-        [[ -n "$line" ]] || continue
-        # An address this server owns is recorded in the file but never loaded into the live set.
-        if declare -F nftban_whitelist_line_is_ownership_only >/dev/null 2>&1 \
-           && nftban_whitelist_line_is_ownership_only "${f##*/}" "$line" ""; then continue; fi
-        if [[ "$line" == *EXPIRES_AT=* ]]; then   # an expired session entry is not loaded again
-            exp="${line#*EXPIRES_AT=}"; exp="${exp%%[[:space:]]*}"
-            exp_s=$(date -d "$exp" +%s 2>/dev/null) || exp_s=""
-            [[ -z "$exp_s" || "$exp_s" -gt "$(date +%s)" ]] || continue
-        fi
-        case "${f##*/}" in
-            99-manual.conf)     next="nftban whitelist remove --static $1" ;;
-            99-management.conf) next="nftban whitelist management remove $1" ;;
-            00-session.conf)    next="nftban firewall whitelist-session remove $1" ;;
-            00-system.conf)     next="none: 'nftban whitelist sync' detects this address again" ;;
-            *)                  next="delete the line in that file, then: nftban sync" ;;
-        esac
-        echo "WARNING: $1 is still stored in $f: the next sync, reload or rebuild whitelists it again." >&2
-        echo "  To remove it there: $next" >&2
+              if (tolower(b[1])==ip) { same=t; exit }
+              if (b[1] ~ /^[0-9a-fA-F:.]+\/[0-9]+$/ && b[1] !~ /\/0+$/) nets=nets t "\n" }
+            END { if (same!="") print same; else printf "%s", nets }' "$f") || continue
+        while IFS= read -r line; do
+            [[ -n "$line" ]] || continue
+            tok="${line%%[[:space:]#]*}"
+            what="$1 is still stored in $f"
+            if [[ "${tok,,}" != "$ip" ]]; then
+                [[ -x "$core_bin" ]] || continue
+                printf '{"baseline":["%s"],"kernel":["%s"],"sessions":[]}' "$ip" "$tok" | "$core_bin" whitelist-coverage 2>/dev/null \
+                    | jq -e '(.missing_from_kernel | length) == 0 and ((.bad_baseline // []) | length) == 0' >/dev/null 2>&1 || continue
+                what="$1 is inside the network $tok, which is still stored in $f"
+            else
+                tok="$1"
+            fi
+            # An address this server owns is recorded in the file but never loaded into the live set.
+            if declare -F nftban_whitelist_line_is_ownership_only >/dev/null 2>&1 \
+               && nftban_whitelist_line_is_ownership_only "${f##*/}" "$line" ""; then continue; fi
+            if [[ "$line" == *EXPIRES_AT=* ]]; then   # an expired session entry is not loaded again
+                exp="${line#*EXPIRES_AT=}"; exp="${exp%%[[:space:]]*}"
+                exp_s=$(date -d "$exp" +%s 2>/dev/null) || exp_s=""
+                [[ -z "$exp_s" || "$exp_s" -gt "$(date +%s)" ]] || continue
+            fi
+            case "${f##*/}" in
+                99-manual.conf)     next="nftban whitelist remove --static $tok" ;;
+                99-management.conf) next="nftban whitelist management remove $tok" ;;
+                00-session.conf)    next="nftban firewall whitelist-session remove $tok" ;;
+                00-system.conf)     next="none: 'nftban whitelist sync' detects this address again" ;;
+                *)                  next="delete the line in that file, then: nftban sync" ;;
+            esac
+            echo "WARNING: $what: the next sync, reload or rebuild whitelists it again." >&2
+            if [[ "$tok" == "$1" ]]; then echo "  To remove it there: $next" >&2
+            else echo "  To remove the whole network there: $next" >&2; fi
+        done <<< "$lines"
     done
     return 0
 }
