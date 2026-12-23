@@ -63,6 +63,9 @@ NOTES:
       (--json: banned_at, expires_at, permanent, source; ban_note for a
       permanent ban escalated from temporary bans; ban_status:
       banned | whitelisted | not_banned | unavailable)
+    - An IPv4 address inside a BotScan campaign range is blocked on
+      HTTP/HTTPS ports only (--json: ban_status not_banned,
+      http_campaign_block true; null when that set cannot be read)
     - GeoIP requires nftban-core binary and GeoIP database
     - CIDR containment: IPv4 is native bash; IPv6 requires python3
 

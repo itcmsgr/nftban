@@ -67,7 +67,7 @@ echo "list set ip nftban whitelist_ipv4" >&2
 exit 1
 EOF
             ;;
-        absent|present|lookuperr|hashprefix) cat > "$tmp/bin/nft" <<EOF
+        absent|present|lookuperr|hashprefix|campaign|campaignerr) cat > "$tmp/bin/nft" <<EOF
 #!/bin/bash
 mode='$1'
 if [[ "\$1" == "-t" && "\$2" == "list" ]]; then exit 0; fi
@@ -76,6 +76,8 @@ if [[ "\$1" == "get" ]]; then
     case "\$mode" in
         present) [[ "\$set_name" == blacklist_manual_* ]] && { echo "table ip nftban { }"; exit 0; } ;;
         lookuperr) [[ "\$set_name" == blacklist_ipv* ]] && { echo "netlink: Error: Could not receive: Message too long" >&2; exit 1; } ;;
+        campaign) [[ "\$set_name" == campaign_prefix_ipv4 ]] && { echo "table ip nftban { }"; exit 0; } ;;
+        campaignerr) [[ "\$set_name" == campaign_prefix_ipv4 ]] && { echo "netlink: Error: Could not receive: Message too long" >&2; exit 1; } ;;
         hashprefix) [[ "\$set_name" == blacklist_manual_* ]] && { echo "Error: You must add 'flags interval' to your set declaration if you want to add prefix elements" >&2; exit 1; } ;;
     esac
     echo "Error: Could not process rule: No such file or directory" >&2
@@ -149,4 +151,17 @@ grep -q "STATUS: BANNED" <<< "$OUT" || fail "present: not BANNED: $OUT"
 RC=0; OUT=$(PATH="$tmp/bin:$BASE_PATH" nftban_cmd_search 203.0.113.9 --json 2>/dev/null) || RC=$?
 [[ "$(jq -r '.data.ban_status' <<< "$OUT")" == "banned" ]] || fail "present --json: ban_status=$(jq -r '.data.ban_status' <<< "$OUT")"
 pass "present: BANNED (text and --json)"
+# 8. v1.241: inside a BotScan campaign range: blocked on HTTP/HTTPS only, never plain NOT BANNED
+for mode in campaign campaignerr; do
+    want_text="BLOCKED on HTTP/HTTPS ports only"; want_json=true
+    [[ "$mode" == campaignerr ]] && { want_text="could not be read"; want_json=null; }
+    mkstub "$mode"; search 192.0.2.1
+    [[ "$RC" -eq 0 ]] || fail "$mode: exit $RC: $OUT"
+    grep -q "STATUS: .*$want_text" <<< "$OUT" || fail "$mode: no '$want_text': $OUT"
+    grep -q "STATUS: NOT BANNED" <<< "$OUT" && fail "$mode: printed NOT BANNED: $OUT"
+    OUT=$(PATH="$tmp/bin:$BASE_PATH" nftban_cmd_search 192.0.2.1 --json 2>/dev/null)
+    [[ "$(jq -c '.data | [has("http_campaign_block"), .http_campaign_block, .ban_status]' <<< "$OUT")" == "[true,$want_json,\"not_banned\"]" ]] || fail "$mode --json: $OUT"
+done
+mkstub campaign; expect_not_banned "IPv6 has no campaign set" "2001:db8::7"
+pass "campaign range: named, text and --json"
 echo "ALL PASS"

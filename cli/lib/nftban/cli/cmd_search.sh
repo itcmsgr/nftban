@@ -318,6 +318,21 @@ _search_port() {
 # DISPLAY FUNCTIONS
 # =============================================================================
 
+# _search_http_campaign <ip>: is an IPv4 address inside a BotScan campaign range? That set has its
+# own rule and drops HTTP/HTTPS only. Prints true, false (also when the host has no such set) or
+# unknown (the set could not be read).
+_search_http_campaign() {
+    local err=""
+    [[ "$1" == *:* ]] && { echo false; return 0; }
+    if err=$(timeout 10 nft get element ip nftban campaign_prefix_ipv4 "{ $1 }" 2>&1 >/dev/null); then
+        echo true
+    elif [[ "$err" == *"No such file or directory"* ]]; then
+        echo false
+    else
+        echo unknown
+    fi
+}
+
 _display_results() {
     local ip="$1"
     local nft_result="$2"
@@ -325,6 +340,7 @@ _display_results() {
     local geoip_result="${4:-}"
     local country_banned="${5:-false}"
     local cidr_result="${6:-}"
+    local http_campaign="${7:-false}"
 
     echo ""
     echo "═══════════════════════════════════════════════════════════════"
@@ -424,7 +440,14 @@ _display_results() {
         # v1.240: only after every set below was read (see _search_nftables).
         local sfx="ipv4"
         [[ "$ip" == *:* ]] && sfx="ipv6"
-        echo "✓ STATUS: NOT BANNED"
+        if [[ "$http_campaign" == "true" ]]; then
+            echo "✗ STATUS: BLOCKED on HTTP/HTTPS ports only (BotScan campaign range)"
+            echo "  Other ports are not blocked. The range is in campaign_prefix_ipv4 and expires on its own."
+        elif [[ "$http_campaign" == "unknown" ]]; then
+            echo "? STATUS: in no ban set; HTTP/HTTPS campaign ranges could not be read"
+        else
+            echo "✓ STATUS: NOT BANNED"
+        fi
         echo ""
         echo "Absent from nftables sets:"
         echo "───────────────────────────────────────────────────────────────"
@@ -620,6 +643,9 @@ NOTES:
       (--json: banned_at, expires_at, permanent, source; ban_note for a
       permanent ban escalated from temporary bans; ban_status:
       banned | whitelisted | not_banned | unavailable)
+    - An IPv4 address inside a BotScan campaign range is blocked on
+      HTTP/HTTPS ports only (--json: ban_status not_banned,
+      http_campaign_block true; null when that set cannot be read)
     - GeoIP requires nftban-core binary and GeoIP database
     - CIDR containment: IPv4 is native bash; IPv6 requires python3
 
@@ -746,7 +772,7 @@ nftban_cmd_search() {
     nft_result=$(_search_nftables "$ip" 2>/dev/null) || true
     # v1.240: banned | whitelisted | not_banned | unavailable (unavailable = the kernel sets
     # were not read; exit 3, never "not banned").
-    local ban_status="unavailable" ban_status_cause=""
+    local ban_status="unavailable" ban_status_cause="" http_campaign="false"
     case "$nft_result" in
         FOUND*)
             ban_status="whitelisted"
@@ -755,7 +781,10 @@ nftban_cmd_search() {
                 [[ -n "$_bs_loc" && "${_bs_loc##*:}" != "whitelist" ]] && ban_status="banned"
             done <<< "$(printf '%s\n' "$nft_result" | tail -n +2)"
             ;;
-        NOT_FOUND*) ban_status="not_banned" ;;
+        NOT_FOUND*)
+            ban_status="not_banned"
+            http_campaign=$(_search_http_campaign "$ip")
+            ;;
         *)
             ban_status_cause=$(printf '%s\n' "$nft_result" | sed -n '2p')
             [[ -n "$ban_status_cause" ]] || ban_status_cause="could not read kernel sets"
@@ -803,6 +832,11 @@ nftban_cmd_search() {
                 [[ -z "$location" ]] && continue
                 locations+=("$location")
             done <<< "$(echo "$nft_result" | tail -n +2)"
+        fi
+
+        if [[ "$http_campaign" == "true" ]]; then
+            found="true"
+            locations+=("nftban:campaign_prefix")
         fi
 
         # Parse feeds results (exact match)
@@ -863,6 +897,7 @@ nftban_cmd_search() {
                 --arg bw_expires "$bw_expires" --arg bw_tmo "$bw_tmo" --arg bw_src "$bw_src" --arg bw_note "$bw_note" \
                 --arg now "$(date +%s)" \
                 --arg ban_status "$ban_status" --arg ban_status_cause "$ban_status_cause" \
+                --arg http_campaign "$http_campaign" \
                 'def iso: if . == "" then null else (tonumber | todate) end;
                  {ip: $ip, found: ($found == "true"), ban_status: $ban_status, ban_status_cause: (if $ban_status_cause == "" then null else $ban_status_cause end), locations: $locations, count: ($locations | length), geoip: {country_code: $country_code, country_name: $country_name, country_banned: ($country_banned == "true")},
                   ban_set: (if $bw_set == "" then null else $bw_set end),
@@ -872,7 +907,8 @@ nftban_cmd_search() {
                   timeout_seconds: (if $bw_tmo == "" then null else ($bw_tmo | tonumber) end),
                   permanent: (if $bw_kind == "permanent" then true elif $bw_kind == "timed" then false else null end),
                   source: (if $bw_src == "" then null else $bw_src end),
-                  ban_note: (if $bw_note == "" then null else $bw_note end)}')
+                  ban_note: (if $bw_note == "" then null else $bw_note end)}
+                 + (if $http_campaign == "true" then {http_campaign_block: true} elif $http_campaign == "unknown" then {http_campaign_block: null} else {} end)')
         else
             local found_bool="false"
             [[ "$found" == "true" ]] && found_bool="true"
@@ -885,14 +921,17 @@ nftban_cmd_search() {
                 local _bsc="${ban_status_cause//$_bs/}"
                 bsc_json="\"${_bsc//$_dq/}\""
             fi
-            data="{\"ip\":\"$ip\",\"found\":$found_bool,\"ban_status\":\"$ban_status\",\"ban_status_cause\":$bsc_json,\"locations\":$locations_json,\"count\":${#locations[@]},\"geoip\":{\"country_code\":\"$geoip_cc\",\"country_name\":\"$geoip_cn\",\"country_banned\":$banned_bool},\"ban_set\":null,\"banned_at\":null,\"expires_at\":null,\"expires_in_seconds\":null,\"timeout_seconds\":null,\"permanent\":null,\"source\":null,\"ban_note\":null}"
+            local hc_json=""
+            [[ "$http_campaign" == "true" ]] && hc_json=',"http_campaign_block":true'
+            [[ "$http_campaign" == "unknown" ]] && hc_json=',"http_campaign_block":null'
+            data="{\"ip\":\"$ip\",\"found\":$found_bool,\"ban_status\":\"$ban_status\",\"ban_status_cause\":$bsc_json,\"locations\":$locations_json,\"count\":${#locations[@]},\"geoip\":{\"country_code\":\"$geoip_cc\",\"country_name\":\"$geoip_cn\",\"country_banned\":$banned_bool},\"ban_set\":null,\"banned_at\":null,\"expires_at\":null,\"expires_in_seconds\":null,\"timeout_seconds\":null,\"permanent\":null,\"source\":null,\"ban_note\":null$hc_json}"
         fi
         json_output "true" "$data"
         return "$search_rc"
     fi
 
     # Display results (human-readable)
-    _display_results "$ip" "$nft_result" "$feeds_result" "$geoip_result" "$country_banned" "$cidr_result"
+    _display_results "$ip" "$nft_result" "$feeds_result" "$geoip_result" "$country_banned" "$cidr_result" "$http_campaign"
 
     # Show suggested actions (unless --no-interactive flag used)
     if [[ "$interactive" == "true" ]]; then
