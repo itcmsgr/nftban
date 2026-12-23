@@ -60,6 +60,11 @@ rr(){ bash -c 'source "$3/lib/nft_writers.sh"; source "$1"; nftban_remove_from_b
 [[ "$(rr 198.51.100.7)" == 0 ]] && ok "R2 an address in a blacklist file is removed and reported (rc 0)" || no "R2 present address not reported as removed"
 grep -q '198.51.100.7' "$W/bl/50-test.conf" && no "R3 the address is still in the file" || ok "R3 the address left the file; 203.0.113.5 kept: $(grep -c 203.0.113.5 "$W/bl/50-test.conf")"
 
+printf '%s\n' '192.0.2.10/24 # lab' '192.0.2.10' '192.0.2.10/32 # x' '192.0.2.100' '192.0.2110' '2001:db8::5/64' '2001:db8::5/128' '2001:db8::5 # y' > "$W/bl/50-test.conf"
+rr 192.0.2.10 >/dev/null; rr 2001:db8::5 >/dev/null
+[[ "$(tr '\n' '|' < "$W/bl/50-test.conf")" == '192.0.2.10/24 # lab|192.0.2.100|192.0.2110|2001:db8::5/64|' ]] && ok "R4 only the address itself is removed; a network that starts with it stays" || no "R4 wrong lines removed" "$(cat "$W/bl/50-test.conf")"
+[[ "$(rr 192.0.2.10)" != 0 ]] && ok "R5 with only the network left nothing is counted as removed" || no "R5 a network was counted as the address"
+
 echo "=== P row 1248(d): health fix reads the panel from the detector, not a missing verb ==="
 HC="$LIB/cli/cmd_health_core.sh"
 grep -qE '^[^#]*nftban panel detect' "$HC" && no "P1 health fix still runs \`nftban panel detect\` (not a verb)" || ok "P1 health fix does not run \`nftban panel detect\`"

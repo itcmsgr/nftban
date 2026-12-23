@@ -319,6 +319,10 @@ HEADER
 nftban_remove_from_blacklists() {
     local ip="$1"
     local removed=0
+    # v1.241: only the address itself, plain or as /32 (/128 for IPv6). A network that starts with
+    # it ("<own address>/24") is another ban and stays; a dot is a dot.
+    local own="${ip//./\\.}(/32)?"
+    [[ "$ip" == *:* ]] && own="${ip}(/128)?"
 
     # Find all blacklist files
     local blacklist_files=(
@@ -329,17 +333,17 @@ nftban_remove_from_blacklists() {
         [[ ! -f "$file" ]] && continue
 
         # Check if IP exists in this blacklist
-        if grep -qE "^${ip}([[:space:]]|/|$)" "$file" 2>/dev/null; then
+        if grep -qE "^${own}([[:space:]]|$)" "$file" 2>/dev/null; then
             echo "  [REMOVE] Removing $ip from $(basename "$file")"
 
             # Remove IP using atomic operation
             if declare -f nftban_atomic_write >/dev/null 2>&1; then
-                grep -vE "^${ip}([[:space:]]|/|$)" "$file" | nftban_atomic_write "$file"
+                grep -vE "^${own}([[:space:]]|$)" "$file" | nftban_atomic_write "$file"
             else
                 # Fallback to temp file
                 local tmpfile
                 tmpfile=$(nftban_mktemp)
-                grep -vE "^${ip}([[:space:]]|/|$)" "$file" > "$tmpfile"
+                grep -vE "^${own}([[:space:]]|$)" "$file" > "$tmpfile"
                 mv "$tmpfile" "$file"
             fi
 
