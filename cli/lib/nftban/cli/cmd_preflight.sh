@@ -101,7 +101,7 @@ nftban_cmd_preflight() {
                 ;;
             20)
                 echo "  PREFLIGHT: FAILED (firewall conflicts detected)"
-                echo "  Fix: nftban health conflicts --fix"
+                echo "  Fix: nftban health conflicts --fix (backs up first, then disables the conflicting firewalls it lists; asks first unless --yes)"
                 ;;
             30)
                 echo "  PREFLIGHT: FAILED (nftables collision)"

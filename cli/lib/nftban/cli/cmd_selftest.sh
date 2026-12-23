@@ -627,7 +627,7 @@ _verify_geoban() {
     if [[ $blocked_countries -eq 0 ]]; then
         echo ""
         echo "  ⚠️  SKIP: No countries blocked (GeoBan not configured)"
-        echo "     To enable: nftban geoban block CN  (example)"
+        echo "     To enable: nftban geoban ban CN  (example)"
         return 0
     fi
 

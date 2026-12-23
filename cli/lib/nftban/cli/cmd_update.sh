@@ -2072,8 +2072,13 @@ _cmd_update_verify() {
                 _vf_check "installer verdict: the record is for v${_vf_iver}, installed is v${_cur_ver} — the installer did not record a commit of the installed version. Recover with: nftban update force" "FAIL" ;;
             COMMITTED|"")
                 _vf_check "installer verdict: ${_vf_istate:-none recorded} (no terminal failure)" "PASS" ;;
+            # UX-13d (v1.241): the old "Recover with: nftban firewall rebuild" was wrong:
+            # a rebuild never rewrites install_state, so this check kept failing on re-run.
+            # The recovery depends on the state (FAILED_REBUILD must NOT use --repair), so it
+            # is not chosen here: 'nftban status' prints the installer's RECOVERY_CLASS block
+            # (nftban_render_install_transaction_truth) whenever the state is not COMMITTED.
             *)
-                _vf_check "installer verdict: $_vf_istate — the installer did NOT commit this version. Recover with: nftban firewall rebuild   (then re-run this verification)" "FAIL" ;;
+                _vf_check "installer verdict: $_vf_istate — the installer did NOT commit this version. 'nftban status' shows the recovery for this state ('Install transaction' block); then re-run this verification" "FAIL" ;;
         esac
     else
         _vf_check "installer verdict: no state file (older install)" "PASS"

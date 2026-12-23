@@ -588,10 +588,12 @@ nftban_health_verify_installation() {
             echo "  - $item"
         done
         echo ""
-        echo "To fix, run:"
-        echo "  nftban health fix"
-        echo ""
-        echo "Or reinstall the package."
+        # v1.241 UX-13d: name the narrow repair per kind instead of a bare 'health fix'
+        # (target 'all' also disables other firewalls and changes many areas).
+        echo "To fix, by kind:"
+        echo "  Service/Timer (stopped):  nftban health fix services"
+        echo "  Directory:                nftban health fix directories"
+        echo "  Binary/Config/not installed: reinstall the nftban package (as root)"
         status=2
     fi
 

@@ -286,12 +286,12 @@ nftban_refuse_without_authority() {
             echo "  Fix NFTBAN_ENABLED in conf.d/services.conf(.local) first; nothing is changed until then." >&2 ;;
         refused)
             echo "  The installation was REFUSED firewall authority (another firewall manager is active)." >&2
-            echo "  To approve the takeover: sudo NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair" >&2 ;;
+            echo "  To approve the takeover, as root: NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair" >&2 ;;
         transaction-interrupted|needs-repair)
             echo "  The last install/upgrade did not complete. Rules already in the kernel are kept; NFTBan makes" >&2
-            echo "  no further changes until: sudo /usr/lib/nftban/bin/nftban-installer --repair" >&2 ;;
+            echo "  no further changes until, as root: /usr/lib/nftban/bin/nftban-installer --repair" >&2 ;;
         *)
-            echo "  No completed, authorized NFTBan installation is recorded. Run: sudo /usr/lib/nftban/bin/nftban-installer --repair" >&2 ;;
+            echo "  No completed, authorized NFTBan installation is recorded. Run as root: /usr/lib/nftban/bin/nftban-installer --repair" >&2 ;;
     esac
     return 1
 }
@@ -1125,7 +1125,9 @@ nftban_enable_all() {
             echo "  ❌ $failure"
         done
         echo ""
-        echo "  Run 'nftban health fix' to attempt repair"
+        # v1.241 UX-13d: no bare 'health fix' (target 'all' also disables other firewalls).
+        echo "  Repair the part named above: daemon/loginmon/timers: nftban health fix services;"
+        echo "  GeoIP: nftban geoip update; rules: see 'nftban health' before any rebuild"
 
         # Return failure only for critical issues
         if [[ $critical_failures -gt 0 ]]; then

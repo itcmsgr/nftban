@@ -6605,9 +6605,9 @@ Firewall authority (v1.235):
   emergency bypass. They REFUSE and change nothing when:
     - NFTBan is disabled (NFTBAN_ENABLED=false) .... run 'nftban enable' first
     - the installation was refused (another firewall is active)
-                     ... sudo NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair
+                     ... as root: NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair
     - the last install/upgrade was interrupted or failed
-                     ... sudo /usr/lib/nftban/bin/nftban-installer --repair
+                     ... as root: /usr/lib/nftban/bin/nftban-installer --repair
     - the kernel parameter nftban=disabled is set for this boot
   'nftban status' shows the reason. 'takeover' is the approval path and is not refused.
 
@@ -6792,7 +6792,7 @@ Examples:
 
 See also:
   nftban health conflicts    - Detect and fix conflicting firewalls
-  nftban firewall rebuild    - Rebuild schema (preserves IPs)
+  nftban firewall rebuild    - Rebuild schema (keeps bans; whitelist reloaded from whitelist.d, runtime-only entries dropped)
   nftban firewall reset      - Complete reset (flush all data)
 
 EOF
@@ -6883,22 +6883,26 @@ show_rebuild_help() {
     cat <<'EOF'
 Usage: nftban firewall rebuild [OPTIONS]
 
-Rebuild nftables schema from scratch while preserving IP data.
+Rebuild nftables schema from scratch. Bans are kept; the whitelist is reloaded
+from /etc/nftban/whitelist.d, so runtime-only whitelist entries
+('nftban whitelist add <ip>' without --static) are dropped.
 
 Use this when:
   - Schema is corrupted (validation errors)
-  - Rogue tables detected (ip raw, ip6 raw, etc.)
   - After manual nft commands broke the structure
   - After RPM upgrade when .rpmnew config exists
 
 What it does:
-  1. Backs up current IPs from all sets
+  1. Snapshots the current ruleset (used for rollback)
   2. Renders template with SSH port + CT limits (from DDoS config)
-  3. Validates rendered schema (dry-run) BEFORE flushing
+  3. Validates rendered schema (dry-run) BEFORE the load
   4. Atomic-writes rendered config to /etc/nftban/nftables.conf
-  5. Removes rogue tables (non-NFTBan tables)
-  6. Flushes and loads validated schema
-  7. Re-syncs system whitelist + restores blacklist
+  5. Deletes only EMPTY leftover tables of known other firewalls; every other
+     table that is not NFTBan's is kept
+  6. Replaces the ip/ip6 nftban tables in one transaction (rules added to them
+     outside NFTBan are removed)
+  7. Re-syncs the system whitelist and the durable whitelist.d/blacklist.d entries
+     (live bans are carried by the atomic load; runtime-only whitelist entries are not)
 
 Safety: Schema is validated with 'nft -c -f' before any changes.
 If validation fails, existing firewall is preserved (no lockout).

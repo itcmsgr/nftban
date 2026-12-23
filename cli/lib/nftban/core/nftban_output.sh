@@ -1782,7 +1782,9 @@ nftban_render_operator_readiness() {
         printf "  %-20s %s\n" "" "→ install transaction: INDETERMINATE — the last install/upgrade outcome cannot be established; see 'Install transaction' below (recover: ${NFTBAN_INSTALL_REPAIR_CMD})"
     fi
     if [[ "$_fth_alarm" -eq 1 ]]; then
-        printf "  %-20s %s\n" "" "→ firewall-transition alarm: see 'Firewall Transition' below (clear: nftban firewall rebuild)"
+        # v1.241 UX-13d: the rebuild recreates the nftban tables (rules added to them outside
+        # NFTBan are removed); name that consequence where the command is offered.
+        printf "  %-20s %s\n" "" "→ firewall-transition alarm: see 'Firewall Transition' below (clear: nftban firewall rebuild — recreates the nftban tables; rules added to them outside NFTBan are removed)"
     fi
     if [[ "$_comms_alarm" -eq 1 ]]; then
         printf "  %-20s %s\n" "" "→ communication needs setup: see the Communication component below (fix: nftban mail setup <email>)"

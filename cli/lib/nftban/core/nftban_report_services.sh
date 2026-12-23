@@ -249,7 +249,7 @@ nftban_services_scan() {
             geoip_status="INSTALLED"
             geoip_notes="Found at $alt_db"
         else
-            geoip_notes="Database not found - run: nftban geoip download"
+            geoip_notes="Database not found - run: nftban geoip update"
         fi
     fi
 

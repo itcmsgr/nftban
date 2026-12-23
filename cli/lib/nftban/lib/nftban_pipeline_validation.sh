@@ -766,11 +766,13 @@ EOF
         echo ""
         echo "    The metrics .prom file is missing or stale."
         echo ""
-        echo "    1. Enable unified exporter timer:"
-        echo "       sudo systemctl enable --now nftban-unified-exporter.timer"
+        # v1.241 UX-13d: polkit lets the nftban group start this unit, but not enable it
+        # (systemctl enable asks for manage-unit-files without unit details).
+        echo "    1. Enable unified exporter timer (as root):"
+        echo "       systemctl enable --now nftban-unified-exporter.timer"
         echo ""
-        echo "    2. Trigger immediate collection:"
-        echo "       sudo systemctl start nftban-unified-exporter.service"
+        echo "    2. Trigger immediate collection (allowed for the nftban group):"
+        echo "       systemctl start nftban-unified-exporter.service"
         echo ""
         echo "    3. Verify file exists:"
         echo "       ls -la /var/lib/node_exporter/textfile_collector/nftban.prom"

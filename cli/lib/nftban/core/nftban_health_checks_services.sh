@@ -378,7 +378,8 @@ nftban_health_check_suricata_capture() {
 
             if [[ ! -d "/sys/class/net/$iface" ]]; then
                 capture_issues+=("CRITICAL: Configured interface '$iface' does not exist")
-                capture_issues+=("FIX: nftban suricata iface list")
+                # v1.241 UX-13d: `nftban suricata` has only status/help (Suricata is dormant since v1.228.2).
+                capture_issues+=("FIX: set an existing interface in the Suricata capture configuration (list them: ip -br link)")
                 status=$HEALTH_ERROR
             elif [[ "$(cat /sys/class/net/$iface/operstate 2>/dev/null)" != "up" ]]; then
                 capture_issues+=("ERROR: Configured interface '$iface' is DOWN")
@@ -404,7 +405,7 @@ nftban_health_check_suricata_capture() {
 
                 if [[ $stats_age -lt 300 ]]; then
                     capture_issues+=("CRITICAL: Zero packets captured (kernel_packets=0)")
-                    capture_issues+=("FIX: nftban suricata iface list")
+                    capture_issues+=("FIX: check that the Suricata capture interface carries traffic (list them: ip -br link)")
                     status=$HEALTH_ERROR
                 fi
             fi
@@ -415,7 +416,7 @@ nftban_health_check_suricata_capture() {
 
             if [[ "${kernel_drops:-0}" -gt 1000 ]]; then
                 capture_issues+=("WARNING: High packet drops (kernel_drops=${kernel_drops})")
-                capture_issues+=("FIX: Tune ring buffer size in suricata.yaml or use nftban suricata profile")
+                capture_issues+=("FIX: Tune the ring buffer size in suricata.yaml")
                 [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
             fi
         fi

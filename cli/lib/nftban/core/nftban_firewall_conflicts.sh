@@ -255,7 +255,7 @@ nftban_detect_iptables_service() {
             status=1
             NFTBAN_FIREWALL_CONFLICTS+=("IPTABLES: ${_u}.service is ACTIVE")
             [[ $NFTBAN_FIREWALL_SEVERITY -lt $CONFLICT_CRITICAL ]] && NFTBAN_FIREWALL_SEVERITY=$CONFLICT_CRITICAL
-            NFTBAN_FIREWALL_FIXES+=("Disable ${_u}: nftban health conflicts --fix")
+            NFTBAN_FIREWALL_FIXES+=("Disable ${_u}: nftban health conflicts --fix (backs up first, then disables ${_u} and the other firewalls it lists; asks first unless --yes)")
         fi
     done < <(_nftban_iptables_units)
 
@@ -1358,7 +1358,10 @@ nftban_cleanup_ghost_tables() {
     if [[ "$found" -eq 0 ]]; then
         [[ "$quiet" == "false" ]] && echo "  No ghost tables found"
     elif [[ "$report_only" == "true" ]]; then
-        [[ "$quiet" == "false" ]] && echo "  Found $found ghost table(s) — use nftban firewall repair-conflicts to remove"
+        # v1.241 UX-13d: `firewall repair-conflicts` does not exist. Ghost tables are removed by
+        # `health conflicts --fix` (cmd_health_analysis.sh), which also disables the
+        # conflicting firewalls it lists (asks first unless --yes).
+        [[ "$quiet" == "false" ]] && echo "  Found $found ghost table(s) — to remove: nftban health conflicts --fix (also disables the conflicting firewalls it lists; asks first unless --yes)"
         return 1
     else
         [[ "$quiet" == "false" ]] && echo "  Cleaned $removed ghost table(s)"
