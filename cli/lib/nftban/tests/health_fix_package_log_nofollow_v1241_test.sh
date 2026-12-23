@@ -9,11 +9,11 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-23"
-# meta:description="FS-NOFOLLOW-001 (D13/D14). The REAL code is cut from core/nftban_health_fixes.sh, packaging/deb/postinst and packaging/build_nftban.sh (NFTBAN_TEST_SUBJECT_ROOT can name another tree for the BEFORE run) and runs on temp directories. C: system.conf is written with the same content and mode 0644, a second run changes nothing, a link at the name is refused and its target unchanged, no temp file is left. R (root only, else SKIP): the file is written by the account that owns the directory, also over an older root-owned file; without the right to switch account it is a warning (rc 3) and nothing is written. S (S1-S5 need root or an unprivileged user namespace, else SKIP; S0 is static): the permissions step without the permissions module leaves the Suricata directory and files as they are, names them and returns 1. L: the four installer.log lines of the package scripts append to an ordinary file, refuse a link, do not wait on a FIFO and never fail. Temp dirs only; no unit, firewall or network."
-# meta:input="cli/lib/nftban/core/nftban_health_fixes.sh, packaging/deb/postinst, packaging/build_nftban.sh"
+# meta:description="FS-NOFOLLOW-001 (D13/D14). The REAL code is cut from core/nftban_health_fixes.sh, packaging/deb/postinst and packaging/build_nftban.sh (NFTBAN_TEST_SUBJECT_ROOT can name another tree for the BEFORE run) and runs on temp directories. C: system.conf is written with the same content and mode 0644, a second run changes nothing, a link at the name is refused and its target unchanged, no temp file is left. R (root only, else SKIP): the file is written by the account that owns the directory, also over an older root-owned file; without the right to switch account it is a warning (rc 3) and nothing is written. S (S1-S5 need root or an unprivileged user namespace, else SKIP; S0 is static): the permissions step without the permissions module leaves the Suricata directory and files as they are, names them and returns 1. A: the same two targets in helpers/autoheal.sh (A7-A8 root only, else SKIP). L: the four installer.log lines of the package scripts append to an ordinary file, refuse a link, do not wait on a FIFO and never fail. Temp dirs only; no unit, firewall or network."
+# meta:input="cli/lib/nftban/core/nftban_health_fixes.sh, cli/lib/nftban/helpers/autoheal.sh, packaging/deb/postinst, packaging/build_nftban.sh"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,awk,sed,mktemp,mkfifo,stat,timeout,dd,ln"
-# meta:inventory.files="cli/lib/nftban/core/nftban_health_fixes.sh,packaging/deb/postinst,packaging/build_nftban.sh"
+# meta:inventory.files="cli/lib/nftban/core/nftban_health_fixes.sh,cli/lib/nftban/helpers/autoheal.sh,packaging/deb/postinst,packaging/build_nftban.sh"
 # meta:inventory.binaries="bash,awk,sed,mktemp,mkfifo,stat,timeout,dd,ln"
 # meta:inventory.env_vars="NFTBAN_TEST_SUBJECT_ROOT,NFTBAN_LIB_DIR,NFTBAN_DATA_DIR,NFTBAN_LOG_DIR"
 # meta:inventory.config_files=""
@@ -127,6 +127,44 @@ if [[ ${#NS[@]} -gt 0 ]]; then
     ! grep -q 'Not checked' <<<"$o" && grep -qx 'RC=0' <<<"$o" && ok "S5 no Suricata directory: nothing reported, rc 0" || no "S5 $(tail -n 3 <<<"$o")"
 else
     echo "  [SKIP] S1-S5 need root or an unprivileged user namespace"
+fi
+
+# --- A: maintenance autoheal, the same two targets ---------------------------------
+AH="$ROOT/cli/lib/nftban/helpers/autoheal.sh"
+cut_fn _ah_as_dir_owner "$AH" > "$T/ah-fn.sh"
+awk '/^log_info "Checking system.conf/ {p=1} /^# v1.235 .owner 2026-10-10/ {p=0} p {print}' "$AH" > "$T/ah-conf.sh"
+awk '/^    EVE_LOG=/ {p=1} p && /^else/ {p=0} p {print}' "$AH" > "$T/ah-eve.sh"
+heal() { # part data-dir eve-file [PATH prefix]: the real lines under the options of autoheal.sh
+    PATH="${4:+$4:}$PATH" NFTBAN_DATA_DIR="$2" NFTBAN_SURICATA_EVE_LOG="$3" bash -c 'set -Eeuo pipefail; IFS=$'"'\\n\\t'"'
+        id() { [ "${1:-}" = suricata ] && return 1; echo 990; }; getent() { echo "$2:x:991:"; }
+        log_info() { echo "INFO $*"; }; log_warn() { echo "WARN $*"; }
+        source "$1/ah-fn.sh"; source "$1/ah-$2.sh"; echo CONTINUED' _ "$T" "$1" 2>&1
+}
+if [[ ! -s "$T/ah-conf.sh" || ! -s "$T/ah-eve.sh" ]]; then no "A autoheal blocks not found"; fi
+D="$T/a1"; mkdir -p "$D/config" "$D/suricata"; chmod 2770 "$D/suricata"; f="$D/config/system.conf"; e="$D/suricata/eve-alerts.json"
+o=$(heal conf "$D" "$e")
+[[ "$(stat -c %a "$f")" == 644 && $(grep -c '^NFTBAN_' "$f") -eq 3 && "$(ls -A "$D/config")" == system.conf && "$o" == *"Created $f"*CONTINUED* ]] \
+    && ok "A1 autoheal: a missing system.conf is written, no temp file is left" || no "A1 $o"
+o=$(heal eve "$D" "$e")
+[[ -f "$e" && ! -s "$e" && "$(stat -c %a "$e")" == 640 && "$o" == *"Created "*CONTINUED* ]] && ok "A2 autoheal: a missing eve-alerts.json is created, 0640" || no "A2 $o"
+echo keep > "$e"; o=$(heal eve "$D" "$e"); [[ "$(cat "$e")" == keep && "$o" != *Created* ]] && ok "A3 autoheal: an existing eve-alerts.json is left as it is" || no "A3 $o"
+D="$T/a4"; mkdir -p "$D/config" "$D/suricata"; f="$D/config/system.conf"; e="$D/suricata/eve-alerts.json"
+ln -s "$D/t-conf" "$f"; ln -s "$D/t-eve" "$e"
+o=$(heal conf "$D" "$e"); [[ ! -e "$D/t-conf" && -L "$f" && "$o" == *"WARN "*"$f"*CONTINUED* ]] && ok "A4 autoheal: a link at system.conf is refused and named, target not created" || no "A4 $o"
+o=$(heal eve "$D" "$e"); [[ ! -e "$D/t-eve" && -L "$e" && "$o" == *"WARN "*"$e"*CONTINUED* ]] && ok "A5 autoheal: a link at eve-alerts.json is refused and named, target not created" || no "A5 $o"
+o=$(heal eve "$D" "$D/none/eve-alerts.json"); [[ ! -e "$D/none" && "$o" == *WARN*CONTINUED* ]] && ok "A6 autoheal: a missing directory is named, the pass continues" || no "A6 $o"
+if [[ $EUID -eq 0 ]] && runuser -u daemon -- true 2>/dev/null; then
+    D="$T/a7"; mkdir -p "$D/config" "$D/suricata" "$T/norun"; f="$D/config/system.conf"; e="$D/suricata/eve-alerts.json"
+    chown daemon:daemon "$D/config"; chown daemon:mail "$D/suricata"; chmod 2770 "$D/suricata"
+    printf '#!/bin/sh\nexit 1\n' > "$T/norun/runuser"; chmod +x "$T/norun/runuser"
+    o=$(heal conf "$D" "$e" "$T/norun"; heal eve "$D" "$e" "$T/norun")
+    [[ ! -e "$f" && ! -e "$e" && $(grep -c 'WARN .*may not switch account' <<<"$o") -eq 2 && $(grep -c '^CONTINUED' <<<"$o") -eq 2 ]] \
+        && ok "A7 autoheal: no right to switch account: two warnings, nothing written, the pass continues" || no "A7 $o"
+    o=$(heal conf "$D" "$e"; heal eve "$D" "$e")
+    [[ "$(stat -c '%U:%G %a' "$f") $(stat -c '%U:%G %a' "$e")" == "daemon:daemon 644 daemon:mail 640" ]] \
+        && ok "A8 autoheal: both files are written by the owner of their directory" || no "A8 $(stat -c '%U:%G %a' "$f" "$e") $o"
+else
+    echo "  [SKIP] A7-A8 need root and runuser"
 fi
 
 # --- L: installer.log lines of the package scripts --------------------------------
