@@ -81,3 +81,55 @@ func TestUnban_KernelRangeStaysAfterTheOwnEntry(t *testing.T) {
 		t.Errorf("want still covered by the feed, got:\n%s", out)
 	}
 }
+
+// oneRequestIPC is an nftband that removes the stored and the kernel entry in one request.
+type oneRequestIPC struct {
+	seqUnbanIPC
+	kernel map[string]any
+	refuse string
+}
+
+func (f *oneRequestIPC) UnpersistBan(string) (*ipc.Response, error) {
+	if f.refuse != "" {
+		return &ipc.Response{Success: false, Error: f.refuse}, nil
+	}
+	return &ipc.Response{Success: true, Data: map[string]any{"files_modified": 1.0, "unban": f.kernel}}, nil
+}
+
+func TestUnban_StoredBanIsOneRequest(t *testing.T) {
+	still := map[string]any{"status": "unbanned", "still_covered": []any{"192.0.2.128-192.0.2.255"}, "still_covered_count": 1.0}
+	for _, c := range []struct {
+		name, ip, refuse, want string
+		kernel                 map[string]any
+		fails                  bool
+	}{
+		{"address", "192.0.2.10", "", "has been UNBANNED!", map[string]any{"status": "unbanned"}, false},
+		{"range", "192.0.2.0/24", "", "✅ The ban on 192.0.2.0/24 was removed", map[string]any{"status": "unbanned"}, false},
+		{"range, in part", "192.0.2.0/24", "", "   - 192.0.2.128-192.0.2.255", still, false},
+		{"refused", "192.0.2.0/24", "country lists: permission denied; its stored entry was put back, the ban stays", "", nil, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := &oneRequestIPC{seqUnbanIPC: seqUnbanIPC{before: reply(true, "blacklist_manual_ipv4"), after: reply(false, "")}, kernel: c.kernel, refuse: c.refuse}
+			cfg := withUnbanFakes(t, &f.fakeUnbanIPC, noKernel(t))
+			newUnbanIPC = func() unbanIPC { return f }
+			dir := filepath.Join(cfg.ConfigDir, "blacklist.d")
+			if err := os.MkdirAll(dir, 0o750); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "99-manual.conf"), []byte(c.ip+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			out := unbanStdout(t, func() { err = cmdUnban(c.ip, cfg) })
+			if (err != nil) != c.fails || (c.fails && !strings.Contains(err.Error(), c.refuse)) {
+				t.Errorf("error = %v", err)
+			}
+			if !strings.Contains(out, c.want) || (c.fails && (strings.Contains(out, "was removed") || strings.Contains(out, "UNBANNED!"))) {
+				t.Errorf("want %q in:\n%s", c.want, out)
+			}
+			if f.unbanCalls != 0 {
+				t.Errorf("a second kernel request was sent (%d)", f.unbanCalls)
+			}
+		})
+	}
+}

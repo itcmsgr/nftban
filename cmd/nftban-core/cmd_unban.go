@@ -192,18 +192,23 @@ func unreadableBlacklistFile(configDir string) string {
 	return ""
 }
 
-// unpersistStored asks nftband to remove the stored entry for ip and returns how many files changed.
-func unpersistStored(c unbanIPC, ip string) (int, error) {
+// unpersistStored asks nftband to remove the ban on ip when it is stored: it returns how many files
+// changed and nftband's answer for the kernel entry, which it removes in the same request. nil: the
+// kernel entry was not touched (nothing stored, or an nftband that does only the files).
+func unpersistStored(c unbanIPC, ip string) (int, *ipc.Response, error) {
 	resp, err := c.UnpersistBan(ip)
 	if err != nil {
-		return 0, unbanIPCError("failed to unpersist ban via IPC", ip, err)
+		return 0, nil, unbanIPCError("failed to unpersist ban via IPC", ip, err)
 	}
 	if !resp.Success {
-		return 0, fmt.Errorf("failed to unpersist ban: %s", resp.Error)
+		return 0, nil, fmt.Errorf("could not unban %s: %s", ip, resp.Error)
 	}
 	data, _ := resp.Data.(map[string]any)
 	n, _ := data["files_modified"].(float64)
-	return int(n), nil
+	if kernel, ok := data["unban"].(map[string]any); ok {
+		return int(n), &ipc.Response{Success: true, Data: kernel}, nil
+	}
+	return int(n), nil, nil
 }
 
 func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
@@ -321,12 +326,13 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 	// removed, the stored ban stayed and came back at the next rebuild. nftband owns the files and
 	// removes the entry if there is one, so it is asked instead of assumed.
 	unpersisted := false
+	var resp *ipc.Response // nftband's answer for the kernel entry
 	if unread != "" && !isBannedInFile {
-		n, err := unpersistStored(ipcClient, normalizedIP)
+		n, kernel, err := unpersistStored(ipcClient, normalizedIP)
 		if err != nil {
 			return err
 		}
-		isBannedInFile, unpersisted = n > 0, true
+		isBannedInFile, unpersisted, resp = n > 0, true, kernel
 	}
 
 	if !isCIDR && (len(cover.kernel) > 0 || strings.HasPrefix(nftSet, "blacklist_ipv")) {
@@ -371,10 +377,11 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 	case unpersisted:
 		fmt.Println("  ⚠️  nftband found no stored entry for it")
 	case isBannedInFile:
-		n, err := unpersistStored(ipcClient, normalizedIP)
+		n, kernel, err := unpersistStored(ipcClient, normalizedIP)
 		if err != nil {
 			return err
 		}
+		resp = kernel
 		// The entry was read above, nftband removed none (for example a hand-edited line in another
 		// form). The ban would return at the next boot, so nothing is called unbanned.
 		if n == 0 {
@@ -394,9 +401,10 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 	if isBannedInFile {
 		remains = " (its stored entry was removed, the kernel entry may remain)"
 	}
-	resp, err := ipcClient.Unban(normalizedIP)
-	if err != nil {
-		return unbanIPCError("failed to unban via IPC"+remains, normalizedIP, err)
+	if resp == nil {
+		if resp, err = ipcClient.Unban(normalizedIP); err != nil {
+			return unbanIPCError("failed to unban via IPC"+remains, normalizedIP, err)
+		}
 	}
 	// v1.236 F7: "removed" only when the daemon deleted an element. A success answer with
 	// status not_banned was printed as "Removed", and a failed delete still ended in

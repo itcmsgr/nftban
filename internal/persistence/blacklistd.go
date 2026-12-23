@@ -211,11 +211,29 @@ func publishReasonFile(path, content string) error {
 //
 // Returns the number of files modified and any error.
 func UnpersistBan(configDir, ip string) (int, error) {
+	modified, _, err := UnpersistBanWithUndo(configDir, ip)
+	return modified, err
+}
+
+// UnpersistBanWithUndo is UnpersistBan for a caller whose next step can fail: undo puts the removed
+// lines back as they were, with comment and expiry (v1.241). It is never nil and also covers the
+// files changed before an error.
+func UnpersistBanWithUndo(configDir, ip string) (modified int, undo func() error, err error) {
+	var cuts []*cutLines
+	undo = func() error {
+		var errs []error
+		for _, c := range cuts {
+			if err := c.putBack(ip); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w; removed: %s", c.path, err, strings.Join(c.lines, " | ")))
+			}
+		}
+		return errors.Join(errs...)
+	}
 	// Validate IP format
 	if net.ParseIP(ip) == nil {
 		_, _, err := net.ParseCIDR(ip)
 		if err != nil {
-			return 0, fmt.Errorf("invalid IP address: %s", ip)
+			return 0, undo, fmt.Errorf("invalid IP address: %s", ip)
 		}
 	}
 
@@ -225,28 +243,62 @@ func UnpersistBan(configDir, ip string) (int, error) {
 	entries, err := os.ReadDir(blacklistDir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return 0, nil // No blacklist.d = nothing to remove
+			return 0, undo, nil // No blacklist.d = nothing to remove
 		}
-		return 0, fmt.Errorf("failed to read blacklist.d: %w", err)
+		return 0, undo, fmt.Errorf("failed to read blacklist.d: %w", err)
 	}
 
-	modified := 0
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".conf") {
 			continue
 		}
 
 		filePath := filepath.Join(blacklistDir, entry.Name())
-		removed, err := removeIPFromFile(filePath, ip)
+		cut := &cutLines{}
+		removed, err := removeIPFromFile(filePath, ip, cut)
 		if err != nil {
-			return modified, fmt.Errorf("failed to process %s: %w", entry.Name(), err)
+			return len(cuts), undo, fmt.Errorf("failed to process %s: %w", entry.Name(), err)
 		}
 		if removed {
-			modified++
+			cuts = append(cuts, cut)
 		}
 	}
 
-	return modified, nil
+	return len(cuts), undo, nil
+}
+
+// cutLines is one file before and after the removal of an entry.
+type cutLines struct {
+	path, before, after string
+	lines               []string // the removed lines
+}
+
+// putBack restores the file. When it was changed since the removal, that change is kept and the
+// removed lines are added at the end, unless the entry is there again.
+func (c *cutLines) putBack(ip string) error {
+	unlock, err := lockSibling(c.path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	now, err := os.ReadFile(filepath.Clean(c.path))
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	content := c.before
+	if string(now) != c.after {
+		content = string(now)
+		for _, line := range strings.Split(content, "\n") {
+			if f := strings.Fields(line); len(f) > 0 && f[0] == ip {
+				return nil
+			}
+		}
+		if content != "" && !strings.HasSuffix(content, "\n") {
+			content += "\n"
+		}
+		content += strings.Join(c.lines, "\n") + "\n"
+	}
+	return publishReasonFile(c.path, content)
 }
 
 // reasonLockTimeout bounds the wait for a reason file's sibling lock. A variable only so a test can
@@ -306,31 +358,29 @@ func lockSibling(filePath string) (func(), error) {
 // removeIPFromFile removes an IP from a single file using atomic rewrite.
 // v1.237 (cleanup repair, design §0.3): serialized on the same sibling lockfile as PersistBan.
 // It used to flock the file's own fd, which did not exclude a concurrent PersistBan on that file.
-func removeIPFromFile(filePath, ip string) (bool, error) {
+func removeIPFromFile(filePath, ip string, cut ...*cutLines) (bool, error) {
 	unlock, err := lockSibling(filePath)
 	if err != nil {
 		return false, err
 	}
 	defer unlock()
-	return removeIPFromFileLocked(filePath, ip)
+	return removeIPFromFileLocked(filePath, ip, cut...)
 }
 
 // removeIPFromFileLocked does the read-filter-rename of removeIPFromFile. The caller holds the
-// file's sibling lock.
-func removeIPFromFileLocked(filePath, ip string) (bool, error) {
-	f, err := os.OpenFile(filepath.Clean(filePath), os.O_RDONLY, 0600) // read-only, no O_CREATE: mode unused
+// file's sibling lock. A cut, when given, is filled with what putBack needs.
+func removeIPFromFileLocked(filePath, ip string, cut ...*cutLines) (bool, error) {
+	before, err := os.ReadFile(filepath.Clean(filePath))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return false, nil
 		}
 		return false, err
 	}
-	defer f.Close()
 
 	// Read all lines, filtering out the target IP
-	var lines []string
-	found := false
-	scanner := bufio.NewScanner(f)
+	var lines, gone []string
+	scanner := bufio.NewScanner(strings.NewReader(string(before)))
 	for scanner.Scan() {
 		line := scanner.Text()
 		trimmed := strings.TrimSpace(line)
@@ -339,7 +389,7 @@ func removeIPFromFileLocked(filePath, ip string) (bool, error) {
 		if trimmed != "" && !strings.HasPrefix(trimmed, "#") {
 			fields := strings.Fields(trimmed)
 			if len(fields) > 0 && fields[0] == ip {
-				found = true
+				gone = append(gone, line)
 				continue // Skip this line
 			}
 		}
@@ -349,13 +399,16 @@ func removeIPFromFileLocked(filePath, ip string) (bool, error) {
 		return false, err
 	}
 
-	if !found {
+	if len(gone) == 0 {
 		return false, nil
 	}
 
 	var buf strings.Builder
 	for _, line := range lines {
 		buf.WriteString(line + "\n")
+	}
+	for _, c := range cut {
+		*c = cutLines{path: filePath, before: string(before), after: buf.String(), lines: gone}
 	}
 	if err := publishReasonFile(filePath, buf.String()); err != nil {
 		return false, fmt.Errorf("failed to write %s: %w", filePath, err)

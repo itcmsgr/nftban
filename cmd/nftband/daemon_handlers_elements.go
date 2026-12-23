@@ -23,6 +23,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -438,7 +439,29 @@ func (d *Daemon) handleUnpersistBanRequest(params map[string]any) SocketResponse
 	_, configDir, _, _ := getDaemonPaths()
 
 	// Remove from all blacklist files
-	filesModified, err := persistence.UnpersistBan(configDir, ip)
+	filesModified, undo, err := persistence.UnpersistBanWithUndo(configDir, ip)
+
+	// v1.241: with "unban" the kernel entry is removed in the same request. The stored entry goes
+	// first (a sync in between must not load it again, and a range must not count as a ban that its
+	// own unban has to keep) and is put back when the kernel step is refused or fails.
+	data := map[string]any{"ip": ip, "files_modified": filesModified}
+	if withKernel, _ := params["unban"].(bool); withKernel {
+		if err == nil && filesModified > 0 {
+			if resp := d.handleUnbanRequest(map[string]any{"ip": ip}); resp.Success {
+				data["unban"] = resp.Data
+			} else {
+				err = errors.New(resp.Error)
+			}
+		}
+		if err != nil && filesModified > 0 {
+			if uerr := undo(); uerr != nil {
+				log.Printf("[UNPERSIST] %s: unban failed (%v) and the stored entry could not be put back: %v", ip, err, uerr)
+				err = fmt.Errorf("%w; its stored entry was removed and could NOT be put back: %v", err, uerr)
+			} else {
+				err = fmt.Errorf("%w; its stored entry was put back, the ban stays", err)
+			}
+		}
+	}
 	if err != nil {
 		return SocketResponse{Success: false, Error: err.Error()}
 	}
@@ -448,13 +471,7 @@ func (d *Daemon) handleUnpersistBanRequest(params map[string]any) SocketResponse
 		log.Printf("[UNPERSIST] Warning: failed to remove permanent ban tracking for %s: %v", ip, err)
 	}
 
-	return SocketResponse{
-		Success: true,
-		Data: map[string]any{
-			"ip":             ip,
-			"files_modified": filesModified,
-		},
-	}
+	return SocketResponse{Success: true, Data: data}
 }
 
 // applyRulesetElementHeadLimit bounds how much of each statement is inspected. An

@@ -190,9 +190,10 @@ func (c *Client) PersistBan(ip, reason, source string) (*Response, error) {
 	return c.Call("persist_ban", params)
 }
 
-// UnpersistBan removes an IP from all persistent blacklist files
+// UnpersistBan removes an IP from all persistent blacklist files and, when it was stored there, from
+// the kernel: both or none (v1.241). The unban answer is in "unban"; an older nftband sends none.
 func (c *Client) UnpersistBan(ip string) (*Response, error) {
-	return c.Call("unpersist_ban", map[string]any{"ip": ip})
+	return c.Call("unpersist_ban", map[string]any{"ip": ip, "unban": true})
 }
 
 // AddElement adds an element to a set
