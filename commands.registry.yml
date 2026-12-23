@@ -484,6 +484,14 @@ unban:
       type: bool
       required: false
       description: "Output in JSON format"
+    --compact:
+      type: bool
+      required: false
+      description: "Essential lines only"
+    --yes:
+      type: bool
+      required: false
+      description: "Accepted for scripts; unban asks no question"
   examples:
     - "nftban unban 192.0.2.10"
     - "nftban unban 192.0.2.10 --json"

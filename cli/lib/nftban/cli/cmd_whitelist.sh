@@ -1220,6 +1220,7 @@ WHITELIST TIERS:
 PRIVILEGES:
   add <IP> (runtime)       root or a member of the nftban group
   every other change       a root shell (--static, --ttl, --session, management, remove)
+  read the live set        a root shell; without it 'list' says UNKNOWN, which does not mean empty
 
 EXAMPLES:
   nftban whitelist add 192.0.2.10                 # runtime only (temporary)
