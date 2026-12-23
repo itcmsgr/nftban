@@ -548,7 +548,7 @@ nftban_health_cmd_fix() {
                 if command -v ufw &>/dev/null; then
                     if systemctl is-active --quiet ufw 2>/dev/null; then
                         echo "  ⚠ UFW is active: its rules are applied in addition to NFTBan's (a packet dropped by either is dropped)"
-                        echo "    Not changed here. To hand the firewall over to NFTBan (backup first, asks before changes):"
+                        echo "    Not changed here. To hand the firewall over to NFTBan (backs up, asks, then disables UFW and any other running conflicting firewall):"
                         echo "    nftban health conflicts --fix"
                     else
                         echo "  ✓ UFW is installed but not active: no conflict (left as is)"

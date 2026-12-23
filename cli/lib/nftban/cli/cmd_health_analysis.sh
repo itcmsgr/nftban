@@ -48,6 +48,7 @@ declare -F nftban_has_non_whitespace >/dev/null 2>&1 || \
 # the verdict globals. v1.241 Y1-e: a function so that `--fix` can re-run the SAME scan after the
 # fix (output suppressed) and return the post-fix verdict.
 #   _HC_HAS_CONFLICTS   true|false  a competing firewall service is active/enabled
+#   _HC_ACTIVE_NAMES    text        the running ones, by name: what --fix disables (v1.241 UX-13d)
 #   _HC_GHOST_FOUND     true|false  an unattributed foreign table exists
 #   _HC_GHOST_COUNT     n
 #   _HC_DOCKER_COUNT    n           foreign tables attributed to a container runtime (extfw.Detect,
@@ -59,6 +60,7 @@ declare -F nftban_has_non_whitespace >/dev/null 2>&1 || \
 _nftban_health_conflicts_scan() {
     _NFTBAN_DETECT_JSON=""   # v1.241 C2: classify the live state of THIS scan (--fix re-runs it)
     _HC_HAS_CONFLICTS=false
+    _HC_ACTIVE_NAMES=""
     _HC_GHOST_FOUND=false
     _HC_GHOST_COUNT=0
     _HC_DOCKER_COUNT=0
@@ -76,6 +78,7 @@ _nftban_health_conflicts_scan() {
     # fail2ban
     if systemctl is-active --quiet fail2ban 2>/dev/null; then
         echo "│  ✗ fail2ban      ACTIVE (running)                         │"
+        _HC_ACTIVE_NAMES+=", fail2ban"
         has_conflicts=true
     elif systemctl is-enabled --quiet fail2ban 2>/dev/null; then
         echo "│  ⚠ fail2ban      ENABLED (not running)                    │"
@@ -87,6 +90,7 @@ _nftban_health_conflicts_scan() {
     # firewalld
     if systemctl is-active --quiet firewalld 2>/dev/null; then
         echo "│  ✗ firewalld     ACTIVE (running)                         │"
+        _HC_ACTIVE_NAMES+=", firewalld"
         has_conflicts=true
     elif systemctl is-enabled --quiet firewalld 2>/dev/null; then
         echo "│  ⚠ firewalld     ENABLED (not running)                    │"
@@ -98,6 +102,7 @@ _nftban_health_conflicts_scan() {
     # ufw
     if command -v ufw &>/dev/null && ufw status 2>/dev/null | grep -q "^Status: active"; then
         echo "│  ✗ ufw           ACTIVE (enabled)                         │"
+        _HC_ACTIVE_NAMES+=", ufw"
         has_conflicts=true
     elif command -v ufw &>/dev/null; then
         echo "│  ✓ ufw           installed but inactive                   │"
@@ -127,6 +132,7 @@ _nftban_health_conflicts_scan() {
         else
             echo "│  ✗ CSF           ACTIVE (testing mode)                    │"
         fi
+        _HC_ACTIVE_NAMES+=", CSF"
         has_conflicts=true
     elif [[ -f /etc/csf/csf.conf ]]; then
         echo "│  ✓ CSF           disabled (no conflict)                   │"
@@ -137,6 +143,7 @@ _nftban_health_conflicts_scan() {
     # iptables service
     if systemctl is-active --quiet iptables 2>/dev/null || systemctl is-active --quiet ip6tables 2>/dev/null; then
         echo "│  ✗ iptables      ACTIVE (service running)                 │"
+        _HC_ACTIVE_NAMES+=", iptables"
         has_conflicts=true
     elif systemctl is-enabled --quiet iptables 2>/dev/null; then
         echo "│  ⚠ iptables      ENABLED (not running)                    │"
@@ -227,6 +234,7 @@ _nftban_health_conflicts_scan() {
         _HC_GHOST_COUNT="$ghost_count"
     fi
     _HC_HAS_CONFLICTS="$has_conflicts"
+    _HC_ACTIVE_NAMES="${_HC_ACTIVE_NAMES#, }"
     _HC_GHOST_FOUND="$ghost_found"
     _HC_DOCKER_COUNT="$docker_count"
     _HC_NETAVARK_COUNT="$netavark_count"
@@ -256,6 +264,16 @@ _nftban_health_conflicts_verdict_box() {
             echo "  │  Unattributed foreign nft tables found.                  │"
         fi
         echo "  │  Run: nftban health conflicts --fix                      │"
+        # v1.241 UX-13d: name what the command disables where it is offered.
+        if [[ -n "${_HC_ACTIVE_NAMES:-}" ]]; then
+            printf "  │  %-56s│\n" "It backs up, asks, then DISABLES what is running:"
+            printf "  │  %-56s│\n" "  ${_HC_ACTIVE_NAMES}"
+            if [[ "$_HC_ACTIVE_NAMES" == *CSF* ]]; then
+                printf "  │  %-56s│\n" "CSF on a control panel host is not disabled by it."
+            fi
+        elif [[ "$_HC_HAS_CONFLICTS" == true ]]; then
+            printf "  │  %-56s│\n" "It disables only a running one; ENABLED is not changed."
+        fi
         echo "  └──────────────────────────────────────────────────────────┘"
     elif [[ "$_HC_TABLES_READABLE" != true ]]; then
         echo "  ┌──────────────────────────────────────────────────────────┐"
@@ -295,11 +313,13 @@ nftban_health_cmd_conflicts() {
             --help|-h)
                 echo "Usage: nftban health conflicts [--fix] [--yes]"
                 echo ""
-                echo "Detect and optionally remove conflicting firewalls."
+                echo "Detect conflicting firewalls and, with --fix, disable them."
                 echo ""
                 echo "Options:"
-                echo "  --fix, --remove    Remove detected conflicts"
-                echo "  --yes, -y          Auto-confirm removal (no prompts)"
+                echo "  --fix, --remove    Back up their state, then disable the running ones:"
+                echo "                     fail2ban, ufw, firewalld, CSF, iptables service (packages stay"
+                echo "                     installed; CSF on a control panel host is not changed)"
+                echo "  --yes, -y          Do not ask before disabling them"
                 echo ""
                 echo "Detects: fail2ban, ufw, firewalld, CSF, iptables"
                 echo "Panel-aware: Uses correct conflicts per panel+distro"
@@ -309,7 +329,7 @@ nftban_health_cmd_conflicts() {
             *)
                 # v1.241: '--fix --dry-run' dropped the --dry-run and removed the conflicts.
                 nftban_refuse_extra_args "health conflicts" \
-                    "Without --fix nothing is changed: nftban health conflicts. To remove the conflicts: nftban health conflicts --fix [--yes]" "$arg" || return 1
+                    "Without --fix nothing is changed: nftban health conflicts. To back up and disable the running conflicting firewalls: nftban health conflicts --fix [--yes]" "$arg" || return 1
                 ;;
         esac
     done
