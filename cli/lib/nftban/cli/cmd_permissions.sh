@@ -162,7 +162,8 @@ SECURITY MODEL:
 NOTES:
   - What could not be applied is reported as 'not applied' with the command for a
     root shell; the exit code is then not 0
-  - This command requires elevated privileges (members of the nftban group are authorized via PolicyKit/polkit rules)
+  - 'enforce' runs only as root, also with --dry-run. Every other account, members of
+    the nftban group included, gets an error and exit code 1
   - Permissions are automatically enforced during FHS auto-heal
   - Regular permission audits run via 'nftban health check'
 

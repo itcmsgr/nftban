@@ -126,7 +126,7 @@ _connector_save() {
     # it was root:root (unreadable by the exporter, so nothing was exported) and briefly 0644.
     tmp_file=$(umask 077; mktemp "${NFTBAN_CONNECTORS_DIR}/.${name}.conf.XXXXXX") || return 1
 
-    cat > "$tmp_file" << EOF
+    cat > "$tmp_file" << EOF || { rm -f "$tmp_file"; return 1; }
 # NFTBan Connector Configuration
 # Name: $name
 # Type: $type
@@ -139,7 +139,7 @@ EOF
 
     # Add type-specific options
     while [[ $# -gt 0 ]]; do
-        echo "$1" >> "$tmp_file"
+        echo "$1" >> "$tmp_file" || { rm -f "$tmp_file"; return 1; }
         shift
     done
 
@@ -393,7 +393,10 @@ _cmd_connector_add() {
     esac
 
     # Save connector
-    _connector_save "$name" "$type" "${options[@]}"
+    if ! _connector_save "$name" "$type" "${options[@]}"; then
+        _connector_print_error "Connector '$name' was not created"
+        return 1
+    fi
 
     _connector_print_success "Connector '$name' created"
     echo ""

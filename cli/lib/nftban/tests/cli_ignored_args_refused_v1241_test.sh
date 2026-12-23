@@ -216,6 +216,15 @@ zbx_push() { seed; printf 'NFTBAN_ZABBIX_ENABLED="true"\nNFTBAN_ZABBIX_SERVER="1
 zbx_push;           if grep -q EXPORTER "$REC"; then ok "still runs: zabbix push"; else no "zabbix push rc=$RC: $OUT"; fi
 zbx_push --dry-run; if [[ $RC -eq 0 && ! -s "$REC" && "$OUT" == *"nothing was sent"* && "$OUT" == *"192.0.2.5"* ]]; then ok "sends nothing: zabbix push --dry-run"; else no "zabbix push --dry-run rc=$RC reached=$(cat "$REC"): $OUT"; fi
 zbx_push --dryrun;  if [[ $RC -eq 1 && ! -s "$REC" && "$OUT" == *"'--dryrun'"* ]]; then ok "refused: zabbix push --dryrun"; else no "zabbix push --dryrun rc=$RC: $OUT"; fi
+# disabled: the shipped file says false, the .local file wins in both directions
+zbx_cfg() { seed; printf 'NFTBAN_ZABBIX_ENABLED="%s"\nNFTBAN_ZABBIX_SERVER="192.0.2.5"\n' "$1" > "$CONF/conf.d/zabbix.conf"; [[ -z "$2" ]] || printf 'NFTBAN_ZABBIX_ENABLED="%s"\n' "$2" > "$CONF/conf.d/zabbix.conf.local"; shift 2; run zabbix push "$@"; }
+for c in "false:" "true:false"; do
+    zbx_cfg "${c%%:*}" "${c#*:}"
+    if [[ $RC -eq 1 && ! -s "$REC" && "$OUT" == *"disabled: nothing was sent"* && "$OUT" != *"finished"* ]]; then ok "disabled ($c): zabbix push says so, exit 1"; else no "disabled ($c): zabbix push rc=$RC reached=$(cat "$REC"): $OUT"; fi
+    zbx_cfg "${c%%:*}" "${c#*:}" --dry-run
+    if [[ $RC -eq 0 && ! -s "$REC" && "$OUT" == *"nothing was sent"* && "$OUT" == *"Zabbix is disabled"* ]]; then ok "disabled ($c): --dry-run names it, exit 0"; else no "disabled ($c): --dry-run rc=$RC: $OUT"; fi
+done
+zbx_cfg false true; if [[ $RC -eq 0 ]] && grep -q EXPORTER "$REC"; then ok "enabled in .local: zabbix push runs"; else no "enabled in .local: rc=$RC: $OUT"; fi
 refused --dry-run "Usage: nftban zabbix setup" zabbix setup --server 192.0.2.5 --non-interactive --dry-run
 refused 192.0.2.5 "Usage: nftban zabbix setup" zabbix setup 192.0.2.5 --non-interactive
 reaches "_zabbix_config_set" zabbix setup --server 192.0.2.5 --non-interactive

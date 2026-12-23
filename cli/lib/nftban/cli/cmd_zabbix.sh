@@ -784,14 +784,26 @@ _cmd_zabbix_push() {
         hostname=$(hostname -f 2>/dev/null || hostname)
     fi
 
+    # v1.241: the exporter reads the same files and skips Zabbix when it is not "true"; the push
+    # then sent nothing and reported a finished run.
+    local enabled
+    enabled=$(_zabbix_config_get "NFTBAN_ZABBIX_ENABLED" "false")
+
     # v1.241: --dry-run started the exporter, which has no preview and sent everything for real.
     if [[ "$dry_run" == "true" ]]; then
         echo "Dry run: nothing was sent."
+        [[ "$enabled" == "true" ]] || echo "Zabbix is disabled: a push sends nothing until you run 'nftban zabbix enable'."
         echo "A push sends all collected metrics, unencrypted, to:"
         echo "Server: $server"
         echo "Hostname: $hostname"
         echo "The same run also serves the other export targets that are enabled (connectors, portal)."
         return 0
+    fi
+
+    if [[ "$enabled" != "true" ]]; then
+        _zabbix_print_error "Zabbix is disabled: nothing was sent"
+        echo "Enable it with: nftban zabbix enable"
+        return 1
     fi
 
     _zabbix_print_info "Forcing metric push to Zabbix..."
@@ -1361,7 +1373,7 @@ COMMANDS:
     setup               Interactive setup wizard
     status              Show integration status
     test                Test Zabbix connectivity
-    push                Force immediate metric push
+    push                Force immediate metric push (exit 1 when Zabbix is disabled)
     reload              Re-read config and push metrics
     enable              Enable the Zabbix integration
     disable             Disable the Zabbix integration (stops metric push)
