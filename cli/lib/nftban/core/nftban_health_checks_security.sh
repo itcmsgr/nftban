@@ -542,8 +542,8 @@ nftban_health_check_polkit() {
         if [[ ! -f "$polkit_systemd_rules" ]]; then
             polkit_issues+=("CRITICAL: Polkit systemd rules missing at $polkit_systemd_rules")
             polkit_issues+=("This violates NFTBAN security model - privilege separation not functional!")
-            polkit_issues+=("Users in nftban group CANNOT manage services without sudo")
-            polkit_issues+=("FIX: Re-run install.sh or reinstall nftban package")
+            polkit_issues+=("Members of the nftban group cannot manage NFTBan services while it is missing")
+            polkit_issues+=("FIX (as root): reinstall the nftban package (it ships the polkit rules)")
             status=$HEALTH_ERROR
         else
             # Verify file permissions using shared helper
@@ -559,8 +559,8 @@ nftban_health_check_polkit() {
         local polkit_auditor_rules="${polkit_rules_dir}/20-nftban-auditor.rules"
         if [[ ! -f "$polkit_auditor_rules" ]]; then
             polkit_issues+=("WARNING: Polkit auditor rules missing at $polkit_auditor_rules")
-            polkit_issues+=("Users in nftban-auditor group cannot run inventory helpers without sudo")
-            polkit_issues+=("FIX: Re-run install.sh or reinstall nftban package")
+            polkit_issues+=("Members of the nftban-auditor group cannot run inventory helpers while it is missing")
+            polkit_issues+=("FIX (as root): reinstall the nftban package (it ships the polkit rules)")
             [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
         else
             # Verify file permissions using shared helper
@@ -598,7 +598,7 @@ nftban_health_check_polkit() {
                 else
                     polkit_issues+=("Polkit service not running (optional for minimal installs)")
                     polkit_issues+=("Only needed if non-root users manage services")
-                    polkit_issues+=("FIX: sudo systemctl start $polkit_service")
+                    polkit_issues+=("FIX (as root): systemctl start $polkit_service")
                     [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
                 fi
             fi

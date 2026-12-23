@@ -291,7 +291,7 @@ nftban_refuse_without_authority() {
             echo "  The last install/upgrade did not complete. Rules already in the kernel are kept; NFTBan makes" >&2
             echo "  no further changes until, as root: /usr/lib/nftban/bin/nftban-installer --repair" >&2 ;;
         *)
-            echo "  No completed, authorized NFTBan installation is recorded. Run as root: /usr/lib/nftban/bin/nftban-installer --repair" >&2 ;;
+            echo "  No completed, authorized NFTBan installation is recorded. To repair it, as root: /usr/lib/nftban/bin/nftban-installer --repair" >&2 ;;
     esac
     return 1
 }

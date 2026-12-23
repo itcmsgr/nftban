@@ -423,13 +423,13 @@ nftban_health_check_fhs() {
     if [[ $error_count -gt 0 ]]; then
         fhs_issues+=("FHS: $ok_count/$total OK, $error_count permission errors")
         fhs_issues+=("  └─ Usually caused by ownership/permission drift after updates")
-        fhs_issues+=("  └─ FIX: nftban permissions enforce")
+        fhs_issues+=("  └─ FIX (as root): nftban permissions enforce")
         fhs_issues+=("  └─ Details: nftban health fhs")
         status=$HEALTH_ERROR
     fi
     if [[ $missing_count -gt 0 && $error_count -eq 0 ]]; then
         fhs_issues+=("FHS: $ok_count/$total OK, $missing_count directories missing")
-        fhs_issues+=("  └─ FIX: nftban permissions enforce")
+        fhs_issues+=("  └─ FIX (as root): nftban permissions enforce")
         status=$HEALTH_WARNING
     fi
 
@@ -462,7 +462,7 @@ nftban_health_check_nftban_bin() {
         NFTBAN_HEALTH_ERRORS+=("NFTBAN_BIN path invalid: $config_bin")
     elif [[ ! -x "$config_bin" ]]; then
         bin_issues+=("NFTBAN_BIN=$config_bin exists but not executable")
-        bin_issues+=("FIX: chmod 755 $config_bin")
+        bin_issues+=("FIX (as root): chmod 755 $config_bin")
         status=$HEALTH_ERROR
         NFTBAN_HEALTH_ERRORS+=("NFTBAN_BIN not executable")
     else
@@ -505,11 +505,13 @@ nftban_health_check_queue_processor() {
                     fi
                 else
                     qp_issues+=("FAILED to fix permissions (need root)")
-                    qp_issues+=("FIX: sudo chmod 755 $qp")
+                    # v1.241 UX-13c: root-owned file — a mode change needs root; the nftban
+                    # group has no file authority (polkit covers systemd units only).
+                    qp_issues+=("FIX (as root): chmod 755 $qp")
                     NFTBAN_HEALTH_ERRORS+=("Queue processor not executable (mode $current_mode)")
                 fi
             else
-                qp_issues+=("FIX: sudo chmod 755 $qp")
+                qp_issues+=("FIX (as root): chmod 755 $qp")
                 NFTBAN_HEALTH_ERRORS+=("Queue processor not executable (mode $current_mode)")
             fi
         else

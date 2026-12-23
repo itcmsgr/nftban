@@ -110,7 +110,9 @@ nftban_health_check_daemon() {
                     status=$HEALTH_ERROR
                 fi
             else
-                daemon_issues+=("FIX: sudo systemctl start nftband.socket")
+                # v1.241 UX-13c: nftband.socket is not in the nftban polkit unit
+                # allowlist (10-nftban-systemd.rules), so this needs root.
+                daemon_issues+=("FIX (as root): systemctl start nftband.socket")
             fi
         fi
     else
@@ -140,7 +142,8 @@ nftban_health_check_daemon() {
                     daemon_issues+=("FAILED to start nftband daemon")
                 fi
             else
-                daemon_issues+=("FIX: sudo systemctl start nftband.service")
+                # v1.241 UX-13c: polkit allows `start` of nftband.service for the nftban group.
+                daemon_issues+=("FIX: systemctl start nftband.service (allowed for the nftban group)")
             fi
         fi
 
@@ -148,7 +151,9 @@ nftban_health_check_daemon() {
         if ! _health_service_enabled "nftband.service"; then
             daemon_issues+=("⚠ nftband.service not enabled (won't start on boot)")
             [[ $status -eq $HEALTH_OK ]] && status=$HEALTH_WARNING
-            daemon_issues+=("FIX: sudo systemctl enable nftband.service")
+            # v1.241 UX-13c: `systemctl enable` asks polkit for manage-unit-files with no
+            # unit details, so the nftban allowlist does not match: enabling needs root.
+            daemon_issues+=("FIX (as root): systemctl enable nftband.service")
         fi
 
         # Check for stale PID file (case study: lab1 missing metrics due to stale PID)
@@ -163,11 +168,11 @@ nftban_health_check_daemon() {
                 if [[ "$stored_pid" != "$actual_pid" ]]; then
                     daemon_issues+=("⚠ Stale PID file: stored=$stored_pid, actual=$actual_pid (metrics affected)")
                     [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
-                    daemon_issues+=("FIX: nftban health fix services (rewrites the PID file; also starts enabled NFTBan units that are stopped)")
+                    daemon_issues+=("FIX (as root): nftban health fix services (rewrites the PID file; also starts enabled NFTBan units that are stopped)")
                 elif [[ ! -d "/proc/$stored_pid" ]]; then
                     daemon_issues+=("⚠ PID file points to non-existent process: $stored_pid")
                     [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
-                    daemon_issues+=("FIX: nftban health fix services (rewrites the PID file; also starts enabled NFTBan units that are stopped)")
+                    daemon_issues+=("FIX (as root): nftban health fix services (rewrites the PID file; also starts enabled NFTBan units that are stopped)")
                 else
                     daemon_issues+=("✓ PID file valid: $stored_pid")
                 fi
@@ -534,7 +539,7 @@ nftban_health_check_timers() {
         local backing_service="${timer%.timer}.service"
         if systemctl is-failed --quiet "$backing_service" 2>/dev/null; then
             timer_issues+=("✖ $backing_service - FAILED (last run of ${timer} job failed)")
-            timer_issues+=("FIX: systemctl status $backing_service; systemctl reset-failed $backing_service")
+            timer_issues+=("FIX (as root): systemctl status $backing_service; systemctl reset-failed $backing_service")
             [[ $status -lt $HEALTH_ERROR ]] && status=$HEALTH_ERROR
         fi
 
@@ -563,7 +568,8 @@ nftban_health_check_timers() {
         else
             disabled=$((disabled + 1))
             timer_issues+=("⚠ $timer - Disabled (${timer_desc[$timer]})")
-            timer_issues+=("FIX: sudo systemctl enable --now $timer")
+            # v1.241 UX-13c: enabling a unit needs root (see the nftband.service enable line).
+            timer_issues+=("FIX (as root): systemctl enable --now $timer")
             [[ $status -lt $HEALTH_ERROR ]] && status=$HEALTH_ERROR
 
             # Auto-heal: Enable and start timer
@@ -736,7 +742,11 @@ nftban_health_check_login_monitor_ipc() {
         # Check if daemon socket exists
         if [[ ! -S "$socket" ]]; then
             ipc_issues+=("Login monitor running but IPC socket missing: $socket")
-            ipc_issues+=("FIX: sudo systemctl start nftband.service")
+            # v1.241 UX-13c: this branch runs only while nftband.service is ACTIVE, so
+            # `start nftband.service` did nothing. The socket path belongs to nftband.socket
+            # (ListenStream); a daemon restart reuses the fd it was passed and does not
+            # recreate the path. nftband.socket is not in the nftban polkit allowlist.
+            ipc_issues+=("FIX (as root): systemctl restart nftband.socket nftband.service (the socket file belongs to nftband.socket; the daemon is already running)")
             status=$HEALTH_ERROR
             NFTBAN_HEALTH_ERRORS+=("Login monitor cannot ban IPs - daemon socket missing")
         else
