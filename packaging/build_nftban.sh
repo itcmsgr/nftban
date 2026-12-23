@@ -1765,7 +1765,7 @@ if [ -x "\$NFTBAN_INSTALLER" ]; then
         # RECOVERY_CLASS; it is the single source of truth, the same rule this file
         # already applies to the FAILED_AUTHORITY_ABORT block above.
         #     AN INSTRUCTION CHOSEN WITHOUT THE STATE CANNOT BE STATE-CORRECT.
-        echo "[NFTBan] Recovery: follow the RECOVERY_CLASS line printed above by the installer."
+        echo "[NFTBan] Recovery: follow the RECOVERY_CLASS line, if the installer printed one above."
     fi
 
     # v1.235 (owner 2026-10-10, HANDLES:289 messaging only — the exit status is unchanged and
