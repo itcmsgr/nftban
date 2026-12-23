@@ -1229,7 +1229,7 @@ nftban_forward_allow_remove() {
     done
     kind="${key%%|*}"
     if [[ "$verb" == allow && "$kind" == egress ]] && ! nftban_forward_recognised_bridge "${key#egress|}"; then
-        echo "nftban: refused: '${key#egress|}' is not a recognised and tested bridge (v1.235 supports the Docker CE bridge driver: docker0, br-<12 hex>)" >&2
+        echo "nftban: refused: '${key#egress|}' is not a recognised and tested bridge (supported: the Docker CE bridge driver: docker0, br-<12 hex>)" >&2
         return 1
     fi
     if [[ "$verb" == allow ]]; then

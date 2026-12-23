@@ -570,7 +570,7 @@ nftban_enable_all() {
     local _en_steps
     if ! _en_steps="$(nftban_activation_steps)"; then
         echo "REFUSED: nftban enable: the installation stopped because another firewall was active, and it was not finished. Nothing was changed." >&2
-        echo "  To activate NFTBan, run as root:" >&2
+        echo "  To activate NFTBan, run from a root shell:" >&2
         printf '%s\n' "$_en_steps" | sed 's/^/    /' >&2
         return 1
     fi

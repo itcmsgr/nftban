@@ -3386,14 +3386,9 @@ output_json() {
             # pid=0 means no main process, treat as null
             if [[ -n "$pid" ]] && [[ "$pid" != "0" ]]; then
                 mem=$(ps -o rss= -p "$pid" 2>/dev/null | awk '{printf "%.1f", $1/1024}' || echo "")
-                local start_time
-                start_time=$(ps -o lstart= -p "$pid" 2>/dev/null || echo "")
-                if [[ -n "$start_time" ]]; then
-                    local start_epoch now_epoch
-                    start_epoch=$(date -d "$start_time" +%s 2>/dev/null || echo "0")
-                    now_epoch=$(date +%s)
-                    uptime=$((now_epoch - start_epoch))
-                fi
+                # v1.241: seconds from ps. A start date that 'date -d' could not read was shown as 20810 days.
+                uptime=$(ps -o etimes= -p "$pid" 2>/dev/null | tr -d ' ') || uptime=""
+                [[ "$uptime" =~ ^[0-9]+$ ]] || uptime=""
             else
                 pid=""  # Reset 0 to empty so it becomes null
             fi
@@ -3754,13 +3749,9 @@ check_service_clean() {
         mem_mb=$(ps -o rss= -p "$pid" 2>/dev/null | awk '{printf "%.1fMB", $1/1024}' || echo "")
 
         # Uptime
-        local start_time start_epoch now_epoch
-        start_time=$(ps -o lstart= -p "$pid" 2>/dev/null || echo "")
-        if [[ -n "$start_time" ]]; then
-            start_epoch=$(date -d "$start_time" +%s 2>/dev/null || echo "0")
-            now_epoch=$(date +%s)
-            local uptime_sec
-            uptime_sec=$((now_epoch - start_epoch))
+        local uptime_sec
+        uptime_sec=$(ps -o etimes= -p "$pid" 2>/dev/null | tr -d ' ') || uptime_sec=""
+        if [[ "$uptime_sec" =~ ^[0-9]+$ ]]; then
             if [[ $uptime_sec -ge 86400 ]]; then
                 uptime_str="$((uptime_sec / 86400))d"
             elif [[ $uptime_sec -ge 3600 ]]; then
