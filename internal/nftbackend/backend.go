@@ -1038,7 +1038,11 @@ func (b *Backend) FlushSet(ctx context.Context, req FlushSetRequest) error {
 
 	// Get set
 	isIPv4 := family == nftables.TableFamilyIPv4
-	set, err := b.nft.GetOrCreateIntervalSet(table, req.Set, isIPv4)
+	getSet := b.nft.GetOrCreateIntervalSet
+	if strings.HasPrefix(req.Set, "blacklist_manual_") {
+		getSet = b.nft.GetOrCreateHashSet // a missing set must be created with its own type
+	}
+	set, err := getSet(table, req.Set, isIPv4)
 	if err != nil {
 		b.stats.Errors++
 		b.stats.LastError = fmt.Sprintf("get set: %v", err)

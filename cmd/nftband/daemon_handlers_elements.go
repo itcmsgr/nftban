@@ -145,7 +145,7 @@ func (d *Daemon) handleFlushSetRequest(params map[string]any) SocketResponse {
 	if !validNFTBanTable(table) {
 		return SocketResponse{Success: false, Error: "invalid table: must be 'ip nftban' or 'ip6 nftban'"}
 	}
-	if !validNFTBanSet(set) {
+	if !validFlushSet(set) {
 		return SocketResponse{Success: false, Error: "invalid set: " + set}
 	}
 	// v1.241 row 1006 (b): never flush a set that holds the SSH floor.

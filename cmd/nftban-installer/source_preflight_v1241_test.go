@@ -100,6 +100,17 @@ func TestSourceSELinuxModule(t *testing.T) {
 	}
 }
 
+func TestSourceToolsPerl(t *testing.T) {
+	m := executor.NewMockExecutor()
+	if err := checkSourceTools(m); err == nil || !strings.Contains(err.Error(), "dnf install perl-interpreter") {
+		t.Errorf("without perl: error = %v, want the install command", err)
+	}
+	m.ExistingCommands["perl"] = true
+	if err := checkSourceTools(m); err != nil {
+		t.Errorf("with perl: %v", err)
+	}
+}
+
 // The preflight must run before run(): the phases write install_state, and a failed state over a
 // working install makes nftband refuse to start.
 func TestSourcePreflightRunsBeforeTheFirstWrite(t *testing.T) {

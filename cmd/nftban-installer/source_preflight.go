@@ -9,7 +9,7 @@
 // meta:created_date="2026-12-22"
 // meta:description="Checks a source install before anything is written: the binaries must match the source tree and its SELinux policy module must load"
 // meta:inventory.files="cmd/nftban-installer/source_preflight.go"
-// meta:inventory.binaries="semodule,make"
+// meta:inventory.binaries="semodule,make,perl"
 // meta:inventory.env_vars=""
 // meta:inventory.config_files=""
 // meta:inventory.systemd_units=""
@@ -40,6 +40,9 @@ const (
 // existing install (or the empty host) is as it was.
 func sourcePreflight(exec executor.Executor, srcDir string, log *logging.Logger) error {
 	if err := checkSourceBinaries(exec, srcDir); err != nil {
+		return err
+	}
+	if err := checkSourceTools(exec); err != nil {
 		return err
 	}
 	return loadSourceSELinuxModule(exec, srcDir, log)
@@ -76,6 +79,16 @@ func checkSourceBinaries(exec executor.Executor, srcDir string) error {
 		}
 	}
 	return nil
+}
+
+// checkSourceTools: the firewall rebuild needs perl. The packages require it; a source install on a
+// minimal host has nothing that brings it, and ended FAILED_REBUILD after the files were written.
+func checkSourceTools(exec executor.Executor) error {
+	if exec.CommandExists("perl") {
+		return nil
+	}
+	return fmt.Errorf("perl is missing and the firewall rebuild needs it. Install it and repeat: " +
+		"'dnf install perl-interpreter' (EL) or 'apt install perl' (Debian, Ubuntu)")
 }
 
 // loadSourceSELinuxModule builds and loads the policy module of the source tree, as the RPM
