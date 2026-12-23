@@ -388,11 +388,8 @@ nftban_metrics_enable() {
     if [[ "$force" != "true" ]] && \
        systemctl is-active prometheus &>/dev/null && \
        systemctl is-active nftban-unified-exporter.timer &>/dev/null; then
-        echo "Prometheus metrics already enabled"
-        echo ""
-        echo "Prometheus:  http://${NFTBAN_METRICS_PROMETHEUS_ADDR}/"
-        echo "Metrics:     http://${NFTBAN_METRICS_NODE_EXPORTER_ADDR}/metrics"
-        echo ""
+        echo "Prometheus and the NFTBan exporter timer already run. Nothing changed."
+        nftban_metrics_status
         return 0
     fi
 
@@ -433,16 +430,9 @@ nftban_metrics_enable() {
     # Final output
     echo ""
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    echo "Prometheus Metrics Enabled Successfully!"
-    echo ""
-    echo "Prometheus UI:   http://${NFTBAN_METRICS_PROMETHEUS_ADDR}/"
-    echo "Node Exporter:   http://${NFTBAN_METRICS_NODE_EXPORTER_ADDR}/metrics"
-    echo "NFTBan Metrics:  /var/lib/node_exporter/textfile_collector/nftban.prom"
-    echo "Collection:      Every 60 seconds"
-    echo ""
-    echo "Test: nftban metrics status"
+    echo "Metrics services started. What they deliver now:"
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    echo ""
+    nftban_metrics_status
 }
 
 # ==============================================================================
@@ -673,6 +663,31 @@ nftban_metrics_status() {
 
     echo ""
 
+    # Four separate facts about the Prometheus path. A running node_exporter does not mean that it
+    # reads the NFTBan file: the Debian/Ubuntu package reads its own directory. So ask the endpoint.
+    local _served="" _series=0 _body=""
+    if [[ "$prom_on" == "true" ]]; then
+        echo "Prometheus Export:"
+        echo "  Configured:        yes (NFTBAN_EXPORT_PROMETHEUS=true)"
+        if [[ -f "$prom_file" ]]; then
+            _series=$(grep -c '^nftban_' "$prom_file" 2>/dev/null) || true
+            echo "  Generated:         ${_series:-0} NFTBan series, $(( $(date +%s) - $(stat -c %Y "$prom_file" 2>/dev/null || echo 0) ))s old: $prom_file"
+        else
+            echo "  Generated:         no file yet: $prom_file"
+        fi
+        if ! command -v curl &>/dev/null; then
+            echo "  Local endpoint:    not measured (curl is not installed)"
+        elif _body=$(curl -fsS --max-time 5 "http://${NFTBAN_METRICS_NODE_EXPORTER_ADDR}/metrics" 2>/dev/null); then
+            _served=$(grep -c '^nftban_' <<<"$_body") || true
+            echo "  Local endpoint:    ${_served:-0} NFTBan series at http://${NFTBAN_METRICS_NODE_EXPORTER_ADDR}/metrics (measured now)"
+        else
+            _served="none"
+            echo "  Local endpoint:    no answer from http://${NFTBAN_METRICS_NODE_EXPORTER_ADDR}/metrics"
+        fi
+        echo "  Collection:        unknown (NFTBan does not check whether a Prometheus server collects these series)"
+        echo ""
+    fi
+
     # Per-path verdict. The textfile path is working when the producer runs and the file
     # was rewritten within 5 minutes (the timer runs every 60 s). A remote shipper (vmagent)
     # scrapes node_exporter, so on such a host node_exporter is part of the path.
@@ -688,6 +703,12 @@ nftban_metrics_status() {
         elif [[ "$vmagent_active" == "true" && "$node_exporter_running" != "true" ]]; then
             path_problem+=("Prometheus textfile: the remote shipper (vmagent) scrapes node_exporter, which is not running")
             next_cmd="${next_cmd:-nftban metrics enable}"
+        elif [[ "$node_exporter_running" == "true" && "$_served" == "none" ]]; then
+            path_problem+=("Prometheus textfile: Node Exporter runs but does not answer at ${NFTBAN_METRICS_NODE_EXPORTER_ADDR}")
+            next_cmd="${next_cmd:-check its listen address, or set NFTBAN_METRICS_NODE_EXPORTER_ADDR}"
+        elif [[ "$node_exporter_running" == "true" && "$_served" == "0" ]]; then
+            path_problem+=("Prometheus textfile: written, but Node Exporter serves no NFTBan series")
+            next_cmd="${next_cmd:-start Node Exporter with --collector.textfile.directory=${prom_file%/*} (this replaces its default directory; Debian/Ubuntu: ARGS in /etc/default/prometheus-node-exporter, then systemctl restart prometheus-node-exporter)}"
         else
             path_ok+=("Prometheus textfile (updated ${_age}s ago)")
         fi
@@ -708,8 +729,9 @@ nftban_metrics_status() {
         echo "No metrics export path is configured"
         echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
         echo ""
-        echo "To enable metrics collection:"
+        echo "To export metrics for Prometheus:"
         echo ""
+        echo "  nftban config set metrics NFTBAN_EXPORT_PROMETHEUS=true"
         echo "  nftban metrics enable"
         echo ""
     elif [[ "$exporter_running" != "true" ]]; then
