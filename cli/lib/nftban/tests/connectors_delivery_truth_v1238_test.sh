@@ -141,6 +141,33 @@ f="$W/cdir/es1.conf"
 leftover=0; for t in "$W/cdir"/.es1.conf.*; do [[ -e "$t" ]] && leftover=1; done
 [[ $leftover -eq 0 ]] && ok "temporary file renamed into place" || no "temporary file left"
 
+echo "=== connector add: a failed save is not reported as created (v1.241) ==="
+add() {   # add <directory>: the real _cmd_connector_add and _connector_save
+    local rc=0
+    out=$(PATH="$W/bin:$PATH" NFTBAN_CONNECTORS_DIR="$1" bash -c '
+      set -Eeuo pipefail
+      CONNECTOR_TYPES="elasticsearch kafka syslog webhook file"
+      _connector_config_path(){ echo "$NFTBAN_CONNECTORS_DIR/$1.conf"; }
+      _connector_exists(){ return 1; }
+      _connector_print_error(){ echo "ERR $*"; }; _connector_print_success(){ echo "OK $*"; }
+      eval "$1"; eval "$2"; rc=0
+      _cmd_connector_add t1 --type file --path /tmp/t1.json || rc=$?   # as cli/sbin/nftban: errexit is off inside
+      exit "$rc"' _ "$save_fn" "$add_fn" 2>&1) || rc=$?
+    out+=" rc=$rc"
+}
+add_fn=$(awk '/^_cmd_connector_add\(\) \{/ {f=1} f {print} f && /^\}/ {f=0}' "$CON")
+mkdir -p "$W/good" "$W/nogroup"; : > "$W/afile"
+add "$W/good"
+[[ "$out" == *"OK Connector 't1' created"* && "$out" == *" rc=0" && -f "$W/good/t1.conf" ]] && ok "saved: created, exit 0" || no "saved connector" "$out"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$W/bin/chgrp"
+add "$W/nogroup"
+[[ "$out" == *"nothing saved"* && "$out" != *" created"$'\n'* && "$out" != *"OK "* && "$out" == *" rc=1" && ! -e "$W/nogroup/t1.conf" ]] && ok "group not set: exit 1, no success line" || no "group not set" "$out"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$W/bin/cat"; chmod 755 "$W/bin/cat"   # as a full disk
+add "$W/nogroup"; rm -f "$W/bin/cat"
+[[ "$out" != *"OK "* && "$out" == *" rc=1" && -z "$(ls -A "$W/nogroup")" ]] && ok "file cannot be written: exit 1, nothing left" || no "file cannot be written" "$out"
+add "$W/afile/sub"
+[[ "$out" != *"OK "* && "$out" == *" rc=1" ]] && ok "directory cannot be created: exit 1, no success line" || no "directory cannot be created" "$out"
+
 echo ""
 echo "RESULTS: PASS=$PASS FAIL=$FAIL"
 [[ $FAIL -eq 0 ]]
