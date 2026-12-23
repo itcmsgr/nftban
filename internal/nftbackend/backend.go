@@ -523,6 +523,9 @@ func (b *Backend) Ban(ctx context.Context, req BanRequest) (*BanResult, error) {
 // UnbanRequest contains parameters for unbanning an IP
 type UnbanRequest struct {
 	IP string
+	// Keep are the ranges other bans, feeds and countries still need; an unban of a CIDR leaves
+	// them blocked. Not used for a single address.
+	Keep []string
 }
 
 // UnbanResult contains the result of an unban operation
@@ -534,6 +537,8 @@ type UnbanResult struct {
 	// Removed reports whether an element was actually deleted (v1.236 F7): Success alone
 	// is also true for "was not in the blocklist".
 	Removed bool
+	// StillCovered are the parts of an unbanned CIDR that other bans (UnbanRequest.Keep) block.
+	StillCovered []string
 }
 
 // Unban removes an IP from all blacklist sets (hash + interval)
@@ -572,6 +577,7 @@ func (b *Backend) Unban(ctx context.Context, req UnbanRequest) (*UnbanResult, er
 	// v1.33.0: Try removing from both sets (hash first, then interval)
 	// We don't know which set the IP is in, so try both
 	var removedFrom string
+	var stillCovered []string
 	tableName := b.tableIPv4Str
 	if isIPv6 {
 		tableName = b.tableIPv6Str
@@ -609,9 +615,20 @@ func (b *Backend) Unban(ctx context.Context, req UnbanRequest) (*UnbanResult, er
 		intervalSet = b.setBlacklistIPv4
 	}
 	if intervalSet != nil {
+		// v1.241: the nft program does not answer "not found" for an address inside a range of an
+		// auto-merge set, it cuts the address out of the range. An address that a range covers has
+		// no element of its own here, so nothing is deleted; a CIDR is removed in all its parts.
 		// v1.236 F7: exact delete — the bulk path ignores "does not exist", so an absent
 		// element was reported as removed.
-		err := b.nft.DeleteSetElementExact(intervalSet, req.IP)
+		var err error
+		if ip != nil {
+			err = b.nft.DeleteAddressUncovered(intervalSet, req.IP)
+		} else {
+			var removed bool
+			if removed, stillCovered, err = b.nft.OpenRange(intervalSet, req.IP, req.Keep); err == nil && !removed {
+				err = os.ErrNotExist
+			}
+		}
 		if err == nil {
 			if removedFrom == "" {
 				if isIPv6 {
@@ -642,6 +659,8 @@ func (b *Backend) Unban(ctx context.Context, req UnbanRequest) (*UnbanResult, er
 			IP:      req.IP,
 			Set:     setName,
 			Message: "IP was not in blocklist",
+
+			StillCovered: stillCovered,
 		}, nil
 	}
 
@@ -653,6 +672,8 @@ func (b *Backend) Unban(ctx context.Context, req UnbanRequest) (*UnbanResult, er
 		Set:     removedFrom,
 		Message: fmt.Sprintf("removed from %s %s", tableName, removedFrom),
 		Removed: true,
+
+		StillCovered: stillCovered,
 	}, nil
 }
 

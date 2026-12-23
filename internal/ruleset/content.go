@@ -384,6 +384,26 @@ func Render(opts Options, read SetReader, ex Exemption) (*Result, error) {
 	return res, nil
 }
 
+// StoredBanRanges are the ranges of one family that the stored bans, the enforced feeds and the
+// country lists put into blacklist_ipv4/_ipv6 (the union below, with the filter of the set
+// replace). An unban of a CIDR must leave these blocked (v1.241).
+func StoredBanRanges(opts Options, v4 bool) ([]string, error) {
+	state := runtime.NewRuntimeState(opts.ConfigDir)
+	if err := state.LoadBlacklists(); err != nil {
+		return nil, fmt.Errorf("load blacklists: %w", err)
+	}
+	bl4, bl6 := state.GetBlacklistSnapshot()
+	union, union6, err := durableUnion(opts, bl4, bl6)
+	if err != nil {
+		return nil, err
+	}
+	if !v4 {
+		union = union6
+	}
+	kept, _ := nftsync.FilterProblematicCIDRs(union)
+	return kept, nil
+}
+
 // durableUnion is the feeds + geoban + blacklist.d CIDR union the daemon's full sync
 // loads into blacklist_ipv4/_ipv6 (cmd/nftband/daemon_handlers_sync.go): the feed files the
 // feed authority enforces (feeds.Evaluate), every geoban.d ban file, every blacklist.d CIDR.

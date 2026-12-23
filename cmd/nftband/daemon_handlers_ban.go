@@ -35,7 +35,9 @@ import (
 	"github.com/itcmsgr/nftban/internal/geoip"
 	"github.com/itcmsgr/nftban/internal/metrics"
 	"github.com/itcmsgr/nftban/internal/nftbackend"
+	"github.com/itcmsgr/nftban/internal/nftbanconf"
 	"github.com/itcmsgr/nftban/internal/persistence"
+	"github.com/itcmsgr/nftban/internal/ruleset"
 	"github.com/itcmsgr/nftban/internal/whitelist"
 	"github.com/itcmsgr/nftban/pkg/ipc"
 )
@@ -493,9 +495,11 @@ func (d *Daemon) handleUnbanRequest(params map[string]any) SocketResponse {
 	}
 
 	// Perform the unban via AUTHORITATIVE backend
-	result, err := d.backend.Unban(d.ctx, nftbackend.UnbanRequest{
-		IP: ip,
-	})
+	req, err := unbanRequest(ip)
+	if err != nil {
+		return SocketResponse{Success: false, Error: err.Error()}
+	}
+	result, err := d.backend.Unban(d.ctx, req)
 	if err != nil {
 		return SocketResponse{
 			Success: false,
@@ -511,15 +515,43 @@ func (d *Daemon) handleUnbanRequest(params map[string]any) SocketResponse {
 		WithMessage("Manual unban via CLI").
 		WithSeverity(eventbus.SeverityInfo))
 
-	return SocketResponse{
-		Success: true,
-		Data: map[string]any{
-			"ip":      ip,
-			"set":     result.Set,
-			"status":  unbanStatus(result.Removed),
-			"message": result.Message,
-		},
+	data := map[string]any{
+		"ip":      ip,
+		"set":     result.Set,
+		"status":  unbanStatus(result.Removed),
+		"message": result.Message,
 	}
+	if n := len(result.StillCovered); n > 0 { // a CIDR that other bans block in part or as a whole
+		data["still_covered"] = result.StillCovered[:min(n, 20)]
+		data["still_covered_count"] = n
+	}
+	return SocketResponse{Success: true, Data: data}
+}
+
+// storedBanRanges reads the ranges that the stored bans, the feeds and the country lists need (a
+// variable so tests run without the host's configuration).
+var storedBanRanges = func(v4 bool) ([]string, error) {
+	_, configDir, dataDir, _ := getDaemonPaths()
+	eff, err := nftbanconf.LoadEffective()
+	if err != nil {
+		return nil, err
+	}
+	return ruleset.StoredBanRanges(ruleset.Options{ConfigDir: configDir, DataDir: dataDir, FeedsMaster: eff.FeedsEnabled}, v4)
+}
+
+// unbanRequest builds the backend request. For a CIDR it names the ranges that other bans still
+// need (v1.241); when they cannot be read nothing is removed, so no other ban is opened.
+func unbanRequest(ip string) (nftbackend.UnbanRequest, error) {
+	req := nftbackend.UnbanRequest{IP: ip}
+	if !strings.Contains(ip, "/") {
+		return req, nil
+	}
+	keep, err := storedBanRanges(!strings.Contains(ip, ":"))
+	if err != nil {
+		return req, fmt.Errorf("the other bans inside %s could not be read, nothing was removed from the kernel: %w", ip, err)
+	}
+	req.Keep = keep
+	return req, nil
 }
 
 // =============================================================================
@@ -616,7 +648,11 @@ func (d *Daemon) setPermanentBanMetrics(r cleanupReport) {
 type daemonCleanupKernel struct{ d *Daemon }
 
 func (k daemonCleanupKernel) Unban(ip string) error {
-	result, err := k.d.backend.Unban(k.d.ctx, nftbackend.UnbanRequest{IP: ip})
+	req, err := unbanRequest(ip)
+	if err != nil {
+		return err
+	}
+	result, err := k.d.backend.Unban(k.d.ctx, req)
 	if err != nil {
 		return err
 	}

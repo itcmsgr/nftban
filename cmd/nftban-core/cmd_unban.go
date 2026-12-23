@@ -402,6 +402,8 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 	// status not_banned was printed as "Removed", and a failed delete still ended in
 	// "UNBANNED".
 	removedNFT := false
+	var still []string // a CIDR: the parts that other bans keep blocked, and how many there are
+	stillCount := 0
 	switch {
 	case !resp.Success && strings.Contains(resp.Error, "not found"):
 		fmt.Printf("  ⚠️  IP %s was not in nftables set\n", normalizedIP)
@@ -411,8 +413,16 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 		status := ""
 		if data, ok := resp.Data.(map[string]any); ok {
 			status, _ = data["status"].(string)
+			list, _ := data["still_covered"].([]any)
+			for _, r := range list {
+				still = append(still, fmt.Sprint(r))
+			}
+			n, _ := data["still_covered_count"].(float64)
+			stillCount = max(int(n), len(still))
 		}
-		if status == "not_banned" {
+		if status == "not_banned" && stillCount > 0 {
+			fmt.Printf("  ⚠️  Nothing to delete from nftables: other bans need all that is blocked in %s\n", normalizedIP)
+		} else if status == "not_banned" {
 			fmt.Printf("  ⚠️  %s was not in nftables set\n", normalizedIP)
 		} else {
 			removedNFT = true
@@ -420,7 +430,7 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 		}
 	}
 	fmt.Println()
-	if !removedNFT && !isBannedInFile && !cover.any() {
+	if !removedNFT && !isBannedInFile && !cover.any() && stillCount == 0 {
 		fmt.Printf("Nothing to do - %s is not banned.\n", normalizedIP)
 		return nil
 	}
@@ -436,6 +446,23 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 	fmt.Println()
 
 	fmt.Println(strings.Repeat("=", 70))
+	if isCIDR && stillCount > 0 {
+		what := "was removed"
+		if !removedNFT && !isBannedInFile {
+			what = "was not found"
+		}
+		fmt.Printf("⚠️  The ban on %s %s, but other bans (stored, feed or country) still cover:\n", normalizedIP, what)
+		for _, r := range still[:min(len(still), 5)] {
+			fmt.Printf("   - %s\n", r)
+		}
+		if stillCount > 5 {
+			fmt.Printf("   - and %d more\n", stillCount-5)
+		}
+		fmt.Println()
+		fmt.Println("See what bans an address:  nftban search <ip>")
+		fmt.Println()
+		return nil
+	}
 	if isCIDR {
 		fmt.Printf("✅ The ban on %s was removed\n", normalizedIP)
 		fmt.Println()
@@ -445,9 +472,9 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 	}
 
 	// v1.241: read the ban sets again before anything is called free. The ranges found before the
-	// removal count too: deleting one address cuts a hole in a merged kernel range, and the next
-	// sync closes it.
+	// removal count too. The entry of this address is gone, so it no longer explains a kernel range.
 	before, stillBanned := cover, false
+	delete(stored, normalizedIP)
 	resp, err = ipcClient.CheckCoverage(normalizedIP)
 	switch {
 	case err != nil:
@@ -458,6 +485,9 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 		if data, ok := resp.Data.(map[string]any); ok {
 			stillBanned, _ = data["banned"].(bool)
 			cover.readCoverage(data)
+			if len(cover.kernel) > 0 && !cover.inFeeds {
+				cover.inFeeds = unbanInFeeds(normalizedIP, isIPv4, cfg)
+			}
 		} else {
 			cover.unknown = "nftband sent no result"
 		}
