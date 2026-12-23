@@ -258,7 +258,6 @@ product	cli/lib/nftban/cli/cmd_wizard.sh	f568feafc924a615	1	grep-q	B	n/a	UNVERIF
 product	cli/lib/nftban/cli/cmd_zabbix.sh	2a3aa7de14fef9fa	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_zabbix.sh	2e703fd510c4b3c5	2	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_zabbix.sh	33be55090bc3bed9	1	grep-q	E	n/a	UNVERIFIED	fn=_zabbix_firewall_allow; needs a producer-size probe on a representative host
-product	cli/lib/nftban/cli/cmd_zabbix.sh	420947a5c61394ae	1	head	E	n/a	UNVERIFIED	fn=_cmd_zabbix_push; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_zabbix.sh	6762899515968288	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_zabbix.sh	8de0be4aca868018	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_zabbix.sh	cf24ec552e5cbbb1	1	grep-q	B	n/a	UNVERIFIED	-
