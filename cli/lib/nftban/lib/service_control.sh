@@ -349,11 +349,40 @@ nftban_service_is_enabled() {
 # FIREWALL CONFLICT RESOLUTION
 # =============================================================================
 
+# _nftban_restore_firewalls: v1.241 row 1208. Starts again every firewall that this run of
+# nftban_resolve_firewall_conflicts disabled (_NFTBAN_FW_DISABLED), checks it, and says so.
+# Returns 1 when one is not active afterwards.
+_NFTBAN_FW_DISABLED=()
+_nftban_restore_firewalls() {
+    local fw st rc=0
+    for fw in "${_NFTBAN_FW_DISABLED[@]}"; do
+        echo "  Restoring previous firewall ($fw)..."
+        if [[ "$fw" == ufw ]]; then
+            ufw --force enable >/dev/null 2>&1 || true
+            st="$(ufw status 2>/dev/null)" || st=""
+            [[ "$st" == *"Status: active"* ]] && st=active
+        else
+            systemctl enable "$fw" >/dev/null 2>&1 || true
+            systemctl start "$fw" >/dev/null 2>&1 || true
+            st="$(systemctl is-active "$fw" 2>/dev/null)" || true
+        fi
+        if [[ "$st" == active ]]; then
+            echo "  ✅ Previous firewall restored: $fw"
+        else
+            echo "  ❌ Previous firewall NOT restored: $fw. This host has no active firewall now. Start it: $([[ "$fw" == ufw ]] && echo "ufw enable" || echo "systemctl enable --now $fw")" >&2
+            rc=1
+        fi
+    done
+    _NFTBAN_FW_DISABLED=()
+    return "$rc"
+}
+
 # Resolve conflicting firewalls before enabling NFTBan
 # Detects firewalld, ufw, iptables services and offers to disable them
 # Usage: nftban_resolve_firewall_conflicts
 nftban_resolve_firewall_conflicts() {
-    local conflicts_found=0
+    local conflicts_found=0 _unchanged=" Nothing was changed."
+    _NFTBAN_FW_DISABLED=()
     local backup_dir
     backup_dir="${NFTBAN_DATA_DIR:-/var/lib/nftban}/backups/firewall-migration-$(date +%Y%m%d-%H%M%S)"
 
@@ -374,6 +403,7 @@ nftban_resolve_firewall_conflicts() {
             firewall-cmd --list-all-zones > "$backup_dir/firewalld-zones.txt" 2>/dev/null || true
             cp -r /etc/firewalld "$backup_dir/" 2>/dev/null || true
             echo "    Stopping and disabling firewalld..."
+            _NFTBAN_FW_DISABLED+=(firewalld)
             if ! systemctl stop firewalld 2>/dev/null; then
                 echo "    [!] Warning: Failed to stop firewalld (may already be stopped)"
             fi
@@ -401,6 +431,7 @@ nftban_resolve_firewall_conflicts() {
             ufw status verbose > "$backup_dir/ufw-status.txt" 2>/dev/null || true
             cp -r /etc/ufw "$backup_dir/" 2>/dev/null || true
             echo "    Disabling ufw..."
+            _NFTBAN_FW_DISABLED+=(ufw)
             ufw disable
             echo "    [✓] ufw disabled"
         else
@@ -424,6 +455,8 @@ nftban_resolve_firewall_conflicts() {
             iptables-save > "$backup_dir/iptables-v4.rules" 2>/dev/null || true
             ip6tables-save > "$backup_dir/iptables-v6.rules" 2>/dev/null || true
             echo "    Stopping and disabling iptables service..."
+            _NFTBAN_FW_DISABLED+=(iptables)
+            systemctl is-active --quiet ip6tables 2>/dev/null && _NFTBAN_FW_DISABLED+=(ip6tables)
             systemctl stop iptables 2>/dev/null || true
             systemctl stop ip6tables 2>/dev/null || true
             systemctl disable iptables 2>/dev/null || true
@@ -451,8 +484,9 @@ nftban_resolve_firewall_conflicts() {
     # v1.241 C2 (owner GO 2026-12-16): iptables RULES, classified by extfw.Detect (the installer's
     # own classifier, read through `nftban-installer --detect-external`). A container runtime's
     # own tables are coexistence; no rules or no iptables at all is empty; both proceed. Rules of
-    # another authority (CONFLICT) or a table that cannot be classified (UNKNOWN) refuse: nothing
-    # has been changed at this point.
+    # another authority (CONFLICT) or a table that cannot be classified (UNKNOWN) refuse. A firewall
+    # disabled above is started again by the caller (_nftban_restore_firewalls).
+    [[ ${#_NFTBAN_FW_DISABLED[@]} -eq 0 ]] || _unchanged=""
     if ! declare -F _nftban_detect_external_load >/dev/null 2>&1; then
         # shellcheck source=/dev/null
         source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_firewall_conflicts.sh" 2>/dev/null || true
@@ -468,21 +502,21 @@ nftban_resolve_firewall_conflicts() {
         conflict)
             echo ""
             echo "[!] CONFLICT: iptables rules of another firewall authority are loaded${_dx_tables:+: $_dx_tables}"
-            echo "    NFTBan is not activated beside them. Nothing was changed."
+            echo "    NFTBan is not activated beside them.${_unchanged}"
             echo "    Review: nftban health conflicts   (then: nftban health conflicts --fix, or remove those rules deliberately)"
             return 1
             ;;
         unknown)
             echo ""
             echo "[!] UNKNOWN: a firewall table could not be classified${_dx_tables:+: $_dx_tables}"
-            echo "    NFTBan is not activated while the existing firewall state is unknown. Nothing was changed."
+            echo "    NFTBan is not activated while the existing firewall state is unknown.${_unchanged}"
             echo "    Review: nftban health conflicts"
             return 1
             ;;
         *)
             echo ""
             echo "[!] UNKNOWN: the firewall classification is unavailable (${_NFTBAN_DETECT_ERR:-no verdict})"
-            echo "    NFTBan is not activated while the existing firewall state is unknown. Nothing was changed."
+            echo "    NFTBan is not activated while the existing firewall state is unknown.${_unchanged}"
             echo "    Check the package: /usr/lib/nftban/bin/nftban-installer --detect-external --json"
             return 1
             ;;
@@ -557,8 +591,6 @@ nftban_enable_all() {
         fi
     fi
 
-    # Track which firewall was disabled for rollback
-    local _prev_firewall=""
     # v1.241 C4 (row 1287): the state a failed activation must return to, recorded before
     # anything changes: whether NFTBan tables were loaded, and each core unit's enablement
     # and activity.
@@ -593,16 +625,9 @@ nftban_enable_all() {
     fi
 
     # Check and resolve firewall conflicts first
-    # Detect BEFORE disabling (using runtime state, not binary presence)
-    if systemctl is-active --quiet firewalld 2>/dev/null; then
-        _prev_firewall="firewalld"
-    elif command -v ufw &>/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
-        _prev_firewall="ufw"
-    elif systemctl is-active --quiet iptables 2>/dev/null; then
-        _prev_firewall="iptables"
-    fi
-
     if ! nftban_resolve_firewall_conflicts; then
+        # v1.241 row 1208: never leave the host with its firewall off and NFTBan not active.
+        _nftban_restore_firewalls || true
         echo "ERROR: Failed to resolve firewall conflicts" >&2
         return 1
     fi
@@ -807,23 +832,7 @@ nftban_enable_all() {
                         END { if (m) { for (i = 1; i <= m; i++) print c[i] } else { for (i = (NR > 5 ? NR - 4 : 1); i <= NR; i++) print t[i % 5] } }')"
                 fi
                 # ROLLBACK: Restore previous firewall if we disabled one
-                if [[ -n "$_prev_firewall" ]]; then
-                    echo "  Restoring previous firewall ($_prev_firewall)..."
-                    case "$_prev_firewall" in
-                        firewalld)
-                            systemctl enable firewalld 2>/dev/null || true
-                            systemctl start firewalld 2>/dev/null || true
-                            ;;
-                        ufw)
-                            ufw --force enable 2>/dev/null || true
-                            ;;
-                        iptables)
-                            systemctl enable iptables 2>/dev/null || true
-                            systemctl start iptables 2>/dev/null || true
-                            ;;
-                    esac
-                    echo "  ✅ Previous firewall restored: $_prev_firewall"
-                fi
+                _nftban_restore_firewalls || true
                 # v1.235: a failed enable leaves NFTBan in its previous (disabled) state.
                 # v1.241 C4 (row 1287): exactly the recorded state: each core unit back to its
                 # enablement and activity before this run, and when no NFTBan table was loaded
@@ -1096,6 +1105,11 @@ nftban_enable_all() {
         declare -F cc_get >/dev/null 2>&1 && _en_dl="$(cc_get deadline_epoch)"
         if [[ "$_en_dl" =~ ^[0-9]+$ ]]; then echo "   Without a confirm it is rolled back automatically at $(date -u -d "@$_en_dl" '+%Y-%m-%d %H:%M:%S UTC'), or at a reboot."
         else echo "   Without a confirm it is rolled back automatically, also at a reboot. Deadline: nftban firewall rollback --help"; fi
+        # v1.241 row 1208: the rollback restores NFTBan's own state, not another firewall.
+        if [[ ${#_NFTBAN_FW_DISABLED[@]} -gt 0 ]]; then
+            echo "   ⚠️  This run disabled: ${_NFTBAN_FW_DISABLED[*]}. An automatic rollback does NOT start it again: the host then has no active firewall."
+            echo "      If you do not confirm, start it yourself: $([[ "${_NFTBAN_FW_DISABLED[0]}" == ufw ]] && echo "ufw enable" || echo "systemctl enable --now ${_NFTBAN_FW_DISABLED[*]}")"
+        fi
         echo ""
     fi
 
