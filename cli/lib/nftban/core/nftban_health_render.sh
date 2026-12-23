@@ -246,20 +246,14 @@ nftban_health_render_terminal() {
         done
         echo ""
 
-        # Helpful context for optional features
+        # v1.241 UX-13: the old NOTE called every warning an optional feature and declared the
+        # firewall fully working, also beside SECURITY warnings (ruleset fingerprint mismatch),
+        # and pointed to a help topic that does not exist.
         if [[ $error_count -eq 0 ]]; then
             echo "NOTE"
             echo "───────────────────────────────────────────────────────────"
-            echo "  Warnings are about OPTIONAL features, not problems."
-            echo ""
-            echo "  🟢 REQUIRED (working):  Core firewall, banning, health checks"
-            echo "  🟡 OPTIONAL (warned):   Queue processing, metrics"
-            echo ""
-            echo "  Your firewall protection is FULLY FUNCTIONAL."
-            echo "  Optional features are for high-volume or enterprise setups."
-            echo ""
-            echo "  To silence warnings: Install optional features or ignore them."
-            echo "  More info: nftban help optional"
+            echo "  No errors. Read each warning above: some are optional features,"
+            echo "  some (SECURITY:) need a look. Firewall verdict: nftban health"
             echo ""
         fi
     fi
