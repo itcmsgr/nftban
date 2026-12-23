@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-14"
-# meta:description="v1.241 UX-17 (first-day audit: the first 'nftban help' page did not list support; it was only under 'help --all'). Sources the real nftban_help.sh in a strict shell and checks that the essential page (_nftban_help_essential) and the minimal fallback list support, that its marker on the essential page equals the one 'help --all' derives from commands.registry.yml (risk core, mutates false: unmarked), that support is still a registry command, and that the line's wording is backed by the command's own help (cmd_support.sh documents --quick as terminal output with no file). Hermetic: text and function calls only; no host, no nft, no IPC."
+# meta:description="v1.241 UX-17 (first-day audit: the first 'nftban help' page did not list support; it was only under 'help --all'). Sources the real nftban_help.sh in a strict shell and checks that the essential page (_nftban_help_essential) and the minimal fallback list support, that its marker on the essential page equals the one 'help --all' derives from commands.registry.yml (risk core, mutates conditional: the default writes an archive), that support is still a registry command, and that the line's wording is backed by the command's own help (cmd_support.sh documents --quick as terminal output with no file). Hermetic: text and function calls only; no host, no nft, no IPC."
 #
 # meta:input="cli/lib/nftban/nftban_help.sh, commands.registry.yml, cli/lib/nftban/cli/cmd_support.sh (read as text)"
 # meta:output="PASS/FAIL lines; exit 0 on all-pass"
@@ -52,17 +52,17 @@ page() {
 }
 
 ess=$(page _nftban_help_essential)
-line=$(grep -m1 -E '^ +support +' <<<"$ess" || true)
+line=$(grep -m1 -E '^ +(⚡ )?support +' <<<"$ess" || true)
 [[ -n "$line" ]] && ok "E1 the first help page lists support: '${line}'" || bad "E1 support missing from the first help page"
-# Unmarked (5 leading spaces), like the other read-only rows (status, list, search, version).
-[[ "$line" =~ ^\ {5}support\ +[A-Z] ]] && ok "E2 support is unmarked, as 'help --all' derives from the registry" || bad "E2 marker/format: '$line'"
+# Marked: the default writes a support archive, so the registry says mutates: conditional.
+[[ "$line" =~ ^\ \ ⚡\ support\ +[A-Z] ]] && ok "E2 support has the marker that 'help --all' derives from the registry" || bad "E2 marker/format: '$line'"
 sys=$(awk '/^SYSTEM:/{f=1;next} f && /^$/{exit} f' <<<"$ess")
-grep -qE '^ +support ' <<<"$sys" && ok "E3 support is in the SYSTEM block" || bad "E3 not under SYSTEM: $sys"
+grep -qE '^ +(⚡ )?support ' <<<"$sys" && ok "E3 support is in the SYSTEM block" || bad "E3 not under SYSTEM: $sys"
 
-# Registry: support exists with risk core and mutates false (generate-help.sh _marker_for -> unmarked).
+# Registry: support exists with risk core and mutates conditional (generate-help.sh _marker_for -> ⚡).
 reg=$(awk '/^support:/{f=1;next} f && /^[^ #]/{exit} f' "$REG")
-if grep -qE '^  risk: core$' <<<"$reg" && grep -qE '^  mutates: false$' <<<"$reg"; then
-    ok "R1 registry: support risk core, mutates false (unmarked in both views)"
+if grep -qE '^  risk: core$' <<<"$reg" && grep -qE '^  mutates: conditional$' <<<"$reg"; then
+    ok "R1 registry: support risk core, mutates conditional (same marker in both views)"
 else bad "R1 registry entry changed: $reg"; fi
 
 # The wording is backed by the command's own help.

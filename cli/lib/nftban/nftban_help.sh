@@ -121,7 +121,7 @@ SYSTEM:
   ⚠️ enable        Enable NFTBan services (also: disable, restart)
      version       Version information (also: nftban --version, -V)
   ⚠️ update        Update NFTBan
-     support       Diagnostics for a support request (bundle file; --quick: terminal only, no file)
+  ⚡ support       Diagnostics for a support request (bundle file; --quick: terminal only, no file)
 
 MARKERS (same meaning in 'nftban help --all'):
   ⚡ changes state in some subcommands   ⚠️ advanced: changes state, use with caution
