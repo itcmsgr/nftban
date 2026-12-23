@@ -53,7 +53,7 @@ n=$(count 'daemon_issues+=("FIX: nftban health fix")' "$SVC")
 [[ "$n" -eq 0 ]] && ok "P3 no bare 'nftban health fix' for the PID file" || no "P3 bare 'nftban health fix' still advised" "$n line(s)"
 n=$(count 'daemon_issues+=("FIX (as root): nftban health fix services (rewrites the PID file' "$SVC")
 [[ "$n" -eq 2 ]] && ok "P3 both PID-file cases advise 'nftban health fix services'" || no "P3 targeted advice" "count=$n, want 2"
-grep -qE '^[[:space:]]+services\)' "$CORE" && grep -A2 -E '^[[:space:]]+services\)' "$CORE" | grep -q 'nftban_health_fix_services' \
+grep -qE '^[[:space:]]+services\)' "$CORE" && grep -A2 -E '^[[:space:]]+services\)' "$CORE" | grep 'nftban_health_fix_services' >/dev/null \
     && ok "P3 'health fix services' dispatches to nftban_health_fix_services" || no "P3 'services' target missing in cmd_health_core.sh"
 grep -q 'Fix stale PID file' "$LIB/core/nftban_health_fixes.sh" && ok "P3 nftban_health_fix_services rewrites the PID file" || no "P3 PID rewrite not in nftban_health_fix_services"
 

@@ -178,7 +178,7 @@ for g in "stale:172800:0:NOT SCANNING" "hand-off:0:4:HAND-OFF BROKEN"; do
     IFS=: read -r gn gage gerr gtxt <<<"$g"
     mkvalidator protected 0; botscan true OK_SCANNED_NO_BOTS "$gage" "$gerr"
     out=$(render); a=$(line_of 'Action needed:' "$out")
-    [[ "$a" =~ WARN$ ]] && grep -F "$MODF" <<<"$out" | grep -qF "$gtxt" \
+    [[ "$a" =~ WARN$ ]] && grep -F "$MODF" <<<"$out" | grep -F "$gtxt" >/dev/null \
         && ok "G $gn: Action needed WARN, finding says $gtxt" || bad "G $gn: '$a'"
 done
 

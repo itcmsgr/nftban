@@ -115,7 +115,7 @@ h=$(head_of "$out")
 for g in "stale scan|both|172800s|0|NOT SCANNING" "broken hand-off|both|5s|4|HAND-OFF BROKEN" "paused action mode|paused|5s|0|BotScan"; do
     IFS='|' read -r gn gm gl gh gt <<<"$g"
     out=$(term "$VDOC" OK_SCANNED_NO_BOTS "$gm" "$gl" "$gh")
-    [[ "$(head_of "$out")" == *" · Modules: DEGRADED" ]] && grep -F 'botscan: DEGRADED — ' <<<"$out" | grep -qF "$gt" \
+    [[ "$(head_of "$out")" == *" · Modules: DEGRADED" ]] && grep -F 'botscan: DEGRADED — ' <<<"$out" | grep -F "$gt" >/dev/null \
         && ok "M4 $gn with last state OK: DEGRADED in the headline, with its reason" || bad "M4 $gn: $(head_of "$out")"
 done
 
