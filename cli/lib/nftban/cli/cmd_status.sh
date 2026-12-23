@@ -2873,9 +2873,14 @@ output_terminal() {
     _mod_verdict=$(_status_verdict_aggregate <<<"$_mod_lines")
     _status_verdict_needs_action "$_mod_verdict" && _mod_head=" · Modules: ${_mod_verdict}"
 
+    # v1.241 contract 26_: the emergency ruleset says so in the headline, not only as a code.
+    local _head_state="$protection_state"
+    [[ "$(_status_enforcement_word "$runtime_state")" == "EMERGENCY" ]] \
+        && _head_state="EMERGENCY: only the emergency rules are active (SSH and whitelisted sources)"
+
     # Header with version and state
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    echo "  NFTBan v${NFTBAN_VERSION:-unknown} — System Status — ${protection_state}${_mod_head}"
+    echo "  NFTBan v${NFTBAN_VERSION:-unknown} — System Status — ${_head_state}${_mod_head}"
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo ""
 

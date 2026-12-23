@@ -213,8 +213,8 @@ has "$out" "State............... DEGRADED (D-EMERGENCY) — EMERGENCY (services 
 out=$(sysline "DEGRADED:D-CHAIN")
 has "$out" "State............... DEGRADED (D-CHAIN)" && ! has "$out" "EMERGENCY" && has "$out" "protection is reduced" \
     && ok "E16 text: an ordinary DEGRADED is not called EMERGENCY" || bad "E16: $out"
-grep -q 'DEGRADED:D-EMERGENCY) echo "  Protection:  EMERGENCY (services closed)"' "$DISP" \
-    && ok "E17 dashboard: emergency shows EMERGENCY (services closed)" || bad "E17 dashboard emergency case missing"
+grep -q 'DEGRADED:D-EMERGENCY) echo "  Protection:  EMERGENCY — only the emergency rules are active' "$DISP" \
+    && ok "E17 dashboard: emergency says that only the emergency rules are active" || bad "E17 dashboard emergency case missing"
 w=""; for s in PROTECTED PROTECTED:converging DEGRADED:D-CHAIN DEGRADED:D-PACKAGE DEGRADED:D-EMERGENCY DOWN DOWN:D-UNVERIFIED garbage; do
     w+="$s=$(env -i PATH=/usr/bin:/bin NFTBAN_LIB_DIR="$LIB" "$BASH_BIN" -c 'set +e; source "$1" >/dev/null 2>&1; _status_enforcement_word "$2"' _ "$SRC" "$s");"
 done

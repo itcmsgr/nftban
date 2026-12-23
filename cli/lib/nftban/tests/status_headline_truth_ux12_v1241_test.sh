@@ -68,11 +68,11 @@ VDOC='{"status":"protected","modules":{"loginmon":{"config":"enabled","structura
 # term <validator doc> <botscan health_state> [action mode] [last run] [hand-off errors]: the real output_terminal; prints its output and RC.
 term() {
     env -i PATH="/usr/bin:/bin" NFTBAN_LIB_DIR="$LIB" NFTBAN_CACHE_DIR="$T/cache" NFTBAN_STATE_DIR="$T/state" \
-        NFTBAN_CONFIG_DIR="$T/empty" NFTBAN_NO_BANNER=1 NFTBAN_VERSION=1.241.0 FX_DOC="$1" FX_HS="$2" FX_MODE="${3:-both}" FX_LAST="${4:-5s}" FX_HO="${5:-0}" FX_LIB="$T/fakelib" \
+        NFTBAN_CONFIG_DIR="$T/empty" NFTBAN_NO_BANNER=1 NFTBAN_VERSION=1.241.0 FX_DOC="$1" FX_HS="$2" FX_MODE="${3:-both}" FX_LAST="${4:-5s}" FX_HO="${5:-0}" FX_LIB="$T/fakelib" FX_PSTATE="${FX_PSTATE:-PROTECTED}" \
         "$BASH_BIN" -c '
         set +e; source "$1" >/dev/null 2>&1; trap - ERR
         source "$NFTBAN_LIB_DIR/core/nftban_health_checks_modules.sh" >/dev/null 2>&1
-        _nftban_protection_state() { echo PROTECTED; }
+        _nftban_protection_state() { echo "$FX_PSTATE"; }
         _status_package_consistency() { echo ""; }
         _status_overall_state() { echo "$1"; }
         _status_install_txn_summary() { echo "Completed successfully"; }
@@ -103,6 +103,13 @@ out=$(term "$VDOC" OK_SCANNED_NO_BOTS)
 h=$(head_of "$out")
 [[ "$h" == "  NFTBan v"*" — System Status — PROTECTED" ]] && ok "M2 BotScan OK: headline unchanged" || bad "M2 headline: '$h'"
 grep -qE '^  Modules\.+ +ACTIVE$' <<<"$out" && ok "M2 SYSTEM Modules line: ACTIVE" || bad "M2 Modules: $out"
+
+# The emergency ruleset: exit 1 (contract 26_), and the headline says what is active.
+out=$(FX_PSTATE=DEGRADED:D-EMERGENCY term "$VDOC" OK_SCANNED_NO_BOTS)
+h=$(head_of "$out")
+[[ "$h" == *"System Status — EMERGENCY: only the emergency rules are active (SSH and whitelisted sources)" && "$h" != *PROTECTED* ]] \
+    && ok "M5 emergency ruleset: the headline says that only the emergency rules are active, without PROTECTED" || bad "M5 headline: '$h'"
+[[ "$out" == *$'\nRC=1' ]] && ok "M5 emergency ruleset: exit 1" || bad "M5 rc: $(tail -n 1 <<<"$out")"
 
 # Faults behind an OK health_state: the row, the JSON verdict and the headline use the full check.
 for g in "stale scan|both|172800s|0|NOT SCANNING" "broken hand-off|both|5s|4|HAND-OFF BROKEN" "paused action mode|paused|5s|0|BotScan"; do
