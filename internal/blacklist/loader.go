@@ -82,6 +82,14 @@ func LoadAllBlacklists(configDir string) (map[string]bool, map[string]bool, erro
 // (cmd_check.go, cmd_ban.go, cmd_unban.go, daemon_handlers_ban.go) use
 // this typed loader; profile_sync.go remains on legacy LoadAllBlacklists.
 func LoadAllBlacklistsTyped(configDir string) (map[string]BlacklistEntry, map[string]BlacklistEntry, error) {
+	ipv4, ipv6, _ := LoadAllBlacklistsComplete(configDir)
+	return ipv4, ipv6, nil
+}
+
+// LoadAllBlacklistsComplete loads the same entries and returns the first read error. The callers of
+// LoadAllBlacklistsTyped go on with what was readable; a caller that opens what is not in the result
+// needs all of it (v1.241). A blacklist.d that does not exist holds no bans and is no error.
+func LoadAllBlacklistsComplete(configDir string) (map[string]BlacklistEntry, map[string]BlacklistEntry, error) {
 	ipv4 := make(map[string]BlacklistEntry)
 	ipv6 := make(map[string]BlacklistEntry)
 
@@ -90,8 +98,12 @@ func LoadAllBlacklistsTyped(configDir string) (map[string]BlacklistEntry, map[st
 	if err != nil {
 		// Non-fatal: directory might not exist yet
 		fmt.Fprintf(os.Stderr, "Warning: Could not read blacklist.d: %v\n", err)
-		return ipv4, ipv6, nil
+		if os.IsNotExist(err) {
+			err = nil
+		}
+		return ipv4, ipv6, err
 	}
+	var readErr error
 
 	for _, entry := range entries {
 		if entry.IsDir() {
@@ -104,10 +116,13 @@ func LoadAllBlacklistsTyped(configDir string) (map[string]BlacklistEntry, map[st
 		filePath := filepath.Join(blacklistDir, entry.Name())
 		if err := loadBlacklistFileTyped(filePath, ipv4, ipv6); err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: Could not load %s: %v\n", filePath, err)
+			if readErr == nil {
+				readErr = fmt.Errorf("%s: %w", filePath, err)
+			}
 		}
 	}
 
-	return ipv4, ipv6, nil
+	return ipv4, ipv6, readErr
 }
 
 // IsIPInBlacklistFile returns true if ip is present as an exact key OR is

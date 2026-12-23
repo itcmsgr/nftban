@@ -46,16 +46,20 @@ package ruleset
 
 import (
 	"fmt"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/itcmsgr/nftban/internal/blacklist"
 	"github.com/itcmsgr/nftban/internal/constants"
 	"github.com/itcmsgr/nftban/internal/feeds"
 	"github.com/itcmsgr/nftban/internal/geoban"
+	"github.com/itcmsgr/nftban/internal/model"
 	"github.com/itcmsgr/nftban/internal/netutil"
 	"github.com/itcmsgr/nftban/internal/runtime"
 	nftsync "github.com/itcmsgr/nftban/internal/setsync"
@@ -162,7 +166,7 @@ func Render(opts Options, read SetReader, ex Exemption) (*Result, error) {
 	wl4, wl6, wlExpiry := state.GetWhitelistSnapshotWithExpiry()
 	bl4, bl6 := state.GetBlacklistSnapshot()
 
-	unionV4, unionV6, err := durableUnion(opts, bl4, bl6)
+	unionV4, unionV6, err := durableUnion(opts, bl4, bl6, false)
 	if err != nil {
 		return nil, err
 	}
@@ -386,14 +390,14 @@ func Render(opts Options, read SetReader, ex Exemption) (*Result, error) {
 
 // StoredBanRanges are the ranges of one family that the stored bans, the enforced feeds and the
 // country lists put into blacklist_ipv4/_ipv6 (the union below, with the filter of the set
-// replace). An unban of a CIDR must leave these blocked (v1.241).
+// replace). An unban of a CIDR must leave these blocked (v1.241), so anything that exists and cannot
+// be read is an error.
 func StoredBanRanges(opts Options, v4 bool) ([]string, error) {
-	state := runtime.NewRuntimeState(opts.ConfigDir)
-	if err := state.LoadBlacklists(); err != nil {
+	bl4, bl6, err := blacklist.LoadAllBlacklistsComplete(opts.ConfigDir)
+	if err != nil {
 		return nil, fmt.Errorf("load blacklists: %w", err)
 	}
-	bl4, bl6 := state.GetBlacklistSnapshot()
-	union, union6, err := durableUnion(opts, bl4, bl6)
+	union, union6, err := durableUnion(opts, slices.Collect(maps.Keys(bl4)), slices.Collect(maps.Keys(bl6)), true)
 	if err != nil {
 		return nil, err
 	}
@@ -409,7 +413,10 @@ func StoredBanRanges(opts Options, v4 bool) ([]string, error) {
 // feed authority enforces (feeds.Evaluate), every geoban.d ban file, every blacklist.d CIDR.
 // An undecidable feed authority (unreadable state or feed file) is an error: the render is
 // refused rather than dropping or guessing the feed protection.
-func durableUnion(opts Options, bl4, bl6 []string) (v4, v6 []string, err error) {
+//
+// Country lists: a boot, reload or rebuild loads the firewall without the lists it cannot read
+// (complete=false); with complete=true such a list is an error too.
+func durableUnion(opts Options, bl4, bl6 []string, complete bool) (v4, v6 []string, err error) {
 	_, cidr4 := splitCIDRs(bl4)
 	_, cidr6 := splitCIDRs(bl6)
 	v4 = append(v4, cidr4...)
@@ -441,8 +448,20 @@ func durableUnion(opts Options, bl4, bl6 []string) (v4, v6 []string, err error) 
 
 	geoDir := filepath.Join(opts.ConfigDir, "geoban.d")
 	// v1.241: same switch as the daemon's full sync; boot, reload and rebuild agree with it.
-	if !util.GeobanSwitchedOff(opts.ConfigDir) && hasGeobanBanFiles(geoDir) {
-		data, gerr := geoban.Build(geoDir, nil)
+	off, serr := util.GeobanSwitch(opts.ConfigDir)
+	if complete && serr != nil {
+		return nil, nil, fmt.Errorf("geoban switch: %w", serr)
+	}
+	hasBans, derr := hasGeobanBanFiles(geoDir)
+	if complete && derr != nil {
+		return nil, nil, fmt.Errorf("country lists: %w", derr)
+	}
+	if !off && hasBans {
+		load := func() (*model.SetData, error) { return geoban.Build(geoDir, nil) }
+		if complete {
+			load = func() (*model.SetData, error) { return geoban.BuildComplete(geoDir) }
+		}
+		data, gerr := load()
 		if gerr != nil {
 			return nil, nil, fmt.Errorf("build geoban: %w", gerr)
 		}
@@ -454,17 +473,21 @@ func durableUnion(opts Options, bl4, bl6 []string) (v4, v6 []string, err error) 
 	return v4, v6, nil
 }
 
-func hasGeobanBanFiles(dir string) bool {
+// hasGeobanBanFiles: a directory that does not exist holds no country bans and is no error.
+func hasGeobanBanFiles(dir string) (bool, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return false
+		if os.IsNotExist(err) {
+			err = nil
+		}
+		return false, err
 	}
 	for _, e := range entries {
 		if strings.HasPrefix(e.Name(), "50-ban-") && strings.HasSuffix(e.Name(), ".conf") {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // splitCIDRs separates single addresses from CIDR tokens (as the daemon's

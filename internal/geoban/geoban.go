@@ -60,6 +60,17 @@ func getDefaultGeobanDir() string {
 // - Comment and empty line filtering
 // - Streaming parsing (memory efficient)
 func Build(geobanDir string, countries []string) (*model.SetData, error) {
+	return build(geobanDir, countries, false)
+}
+
+// BuildComplete loads every country like Build, but a country file that cannot be read is an error.
+// Build skips it, so that one bad file does not keep the others from loading; a caller that opens
+// what is not in the result needs all of them (v1.241).
+func BuildComplete(geobanDir string) (*model.SetData, error) {
+	return build(geobanDir, nil, true)
+}
+
+func build(geobanDir string, countries []string, complete bool) (*model.SetData, error) {
 	if geobanDir == "" {
 		geobanDir = getDefaultGeobanDir()
 	}
@@ -88,6 +99,9 @@ func Build(geobanDir string, countries []string) (*model.SetData, error) {
 	// Load each country
 	for _, country := range countries {
 		if err := loadCountry(data, geobanDir, country); err != nil {
+			if complete {
+				return nil, err
+			}
 			// Log error but continue with other countries
 			fmt.Fprintf(os.Stderr, "WARNING: Failed to load country %s: %v\n", country, err)
 		}
@@ -263,7 +277,7 @@ func loadCountry(data *model.SetData, geobanDir, country string) error {
 
 	file, err := os.Open(path)
 	if err != nil {
-		return fmt.Errorf("country file not found: %s", path)
+		return fmt.Errorf("country file not readable: %w", err)
 	}
 	defer file.Close()
 

@@ -33,10 +33,20 @@ import (
 // protection. Up to v1.240 no Go code read this key, so 'nftban geoban disable' changed the
 // configuration and the country blocks stayed in the kernel.
 func GeobanSwitchedOff(configDir string) bool {
+	off, _ := GeobanSwitch(configDir)
+	return off
+}
+
+// GeobanSwitch is GeobanSwitchedOff with the first read error of a file that exists: without that
+// file the answer may be wrong. For a caller that would open country blocks on "off" (v1.241).
+func GeobanSwitch(configDir string) (off bool, readErr error) {
 	val := ""
 	for _, rel := range []string{"conf.d/geoban/main.conf", "conf.d/geoban/main.conf.local", "nftban.conf.local"} {
 		data, err := os.ReadFile(filepath.Join(filepath.Clean(configDir), rel)) // #nosec G304 -- fixed names below the configuration directory
 		if err != nil {
+			if readErr == nil && !os.IsNotExist(err) {
+				readErr = err
+			}
 			continue
 		}
 		for _, line := range strings.Split(string(data), "\n") {
@@ -53,8 +63,8 @@ func GeobanSwitchedOff(configDir string) bool {
 		}
 	}
 	if val == "" {
-		return false
+		return false, readErr
 	}
 	on, valid := ModuleSwitchValue(val)
-	return valid && !on
+	return valid && !on, readErr
 }
