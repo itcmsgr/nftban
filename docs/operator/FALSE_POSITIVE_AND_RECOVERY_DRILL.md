@@ -39,7 +39,7 @@ Prefer per-IP recovery with evidence. **Do not** bulk-flush `blacklist_manual_*`
 
 ## 4. Fix the pattern (root cause), not just the symptom
 
-If a pattern is systematically false-positive, narrow it (mirror the EXP_REVSLIDER / EXP_RFI fixes): anchor to exploit-specific tokens, add an **asset-negative fixture** (a real legit URL that must NOT match) and an **exploit-positive fixture** (a probe that must match). Ship it as a pattern-data hotfix. Generalized pattern-quality CI lint + `nftban botscan test-url <url>` land in v1.222.0.
+If a pattern is systematically false-positive, narrow it (mirror the EXP_REVSLIDER / EXP_RFI fixes): anchor to exploit-specific tokens, add an **asset-negative fixture** (a real legit URL that must NOT match) and an **exploit-positive fixture** (a probe that must match). Ship it as a pattern-data hotfix. Test a URL against the patterns with `nftban botscan test <url>`.
 
 ## 5. Local pattern changes and upgrades (as of v1.234.0)
 

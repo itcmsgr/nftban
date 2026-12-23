@@ -55,7 +55,7 @@ wget https://github.com/itcmsgr/nftban/releases/latest/download/nftban-el9-x86_6
 sudo dnf install -y ./nftban-el9-x86_64.rpm
 
 # Enable
-sudo nftban enable
+nftban enable
 ```
 
 ## Common Issues

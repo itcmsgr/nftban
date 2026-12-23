@@ -1706,7 +1706,7 @@ firewall_takeover() {
 Usage: nftban firewall takeover [--panel-auto-takeover] [--dry-run]
 
 Disarm conflicting external firewalls (CSF/iptables/firewalld) so nftban
-can become the sole authority on this host. REVERSIBLE.
+can become the sole authority on this host. There is no automatic undo.
 
 Options:
   --panel-auto-takeover   Allow detected control-panel presence
@@ -1745,16 +1745,18 @@ Why two modes:
   into auto-approval; it does NOT itself initiate the takeover branch.
   Both flags are passed on real runs.
 
-What disarm does (reversible):
-  - External firewall binary renamed to <name>.disabled (sha256-equal)
-  - Service masked (systemctl mask)
-  - Config trees preserved verbatim
-  - Cron-backup manifest written before any rm
+What disarm does:
+  - Backup first: rules, configuration and unit states, in
+    /var/lib/nftban/backup/conflicts_fix_<UTC>_takeover/
+  - Service stopped, disabled and masked
+  - CSF: csf and lfd renamed to <name>.disabled, their cron jobs removed;
+    /etc/csf is kept. Stopping CSF can also remove other iptables rules.
 
-To reverse:
-  nftban firewall restore csf
-  # or equivalently:
-  /usr/lib/nftban/bin/nftban-installer --mode=restore
+To undo it by hand:
+  Read the RESTORE file in that backup directory. It holds the commands that
+  put the rules, the configuration and the services back. For CSF also rename
+  /usr/sbin/csf.disabled and lfd.disabled back.
+  'nftban firewall restore csf' does not do this: it refuses.
 
 Env mirror:
   NFTBAN_PANEL_AUTO_TAKEOVER=1   useful for cloud-init / Ansible /
@@ -2440,7 +2442,7 @@ _check_nft_collisions() {
         # other managers' included; see the same warning in the rebuild path).
         if [[ "$json_mode" == "false" ]]; then
             echo "       Fix: find the owner (manager) of each table above and reconcile it"
-            echo "            with its manager; CSF/iptables/firewalld: nftban firewall takeover (reversible)."
+            echo "            with its manager; CSF/iptables/firewalld: nftban firewall takeover (backup first)."
             echo "            Then: nftban firewall rebuild. Do NOT run 'nft flush ruleset': it deletes every table."
         fi
         return 1
@@ -6580,8 +6582,8 @@ Operations:
   reload        Reload nftables ruleset from config
   rebuild       Rebuild schema (fix corruption, keeps IPs)
   reset         Complete reset (flush all, rebuild clean)
-  restore       Enterprise rollback (restore previous state)
-  takeover      Disarm conflicting external firewalls (CSF/iptables/firewalld); reversible
+  restore       Restore the NFTBan rules from a backup file (list | backup | <file>)
+  takeover      Disarm conflicting external firewalls (CSF/iptables/firewalld); backup first
   forward       Forwarding allows for routed/container traffic
                 (status | list | allow egress|uplink|publish | remove | migrate)
   whitelist-session  Time-bounded operator whitelist entries (add | list | remove | cleanup)
@@ -6640,7 +6642,7 @@ Examples:
   nftban firewall rebuild              # Fix corruption
   nftban firewall reset --force        # Full reset
   nftban firewall restore list         # Show backups
-  nftban firewall restore fail2ban     # Rollback to fail2ban
+  nftban firewall restore backup       # Make a backup now
 
 Global options:
   --json        Output results as JSON (for scripts/API integration)
@@ -6702,16 +6704,14 @@ show_restore_help() {
     cat <<'EOF'
 Usage: nftban firewall restore <action>
 
-Enterprise rollback - restore previous firewall state.
+List, make or restore a backup of the NFTBan rules.
 
 Actions:
   list              Show available backup files
   backup [label]    Create manual backup with optional label
   <filename>        Restore from specific backup file
-  fail2ban          Disable NFTBan, re-enable fail2ban
-  csf               Disable NFTBan, re-enable CSF
-  ufw               Disable NFTBan, re-enable UFW
-  firewalld         Disable NFTBan, re-enable firewalld
+  csf | fail2ban | ufw | firewalld
+                    Refused, nothing changes (see below)
 
 Examples:
   # List available backups
@@ -6723,9 +6723,6 @@ Examples:
   # Restore from backup file
   nftban firewall restore ruleset_20260220_143000.nft
 
-  # Rollback to previous firewall
-  nftban firewall restore fail2ban
-
 Backup location: /var/lib/nftban/backup/
 
 What 'restore <firewall>' does (as of v1.229.x):
@@ -6736,7 +6733,8 @@ What 'restore <firewall>' does (as of v1.229.x):
   with no firewall at all. The commands remain so scripts fail loudly with a
   non-zero exit rather than silently changing behaviour.
 
-  Backup listing, creation and file restore are UNAFFECTED.
+  To go back to another firewall by hand, use the RESTORE file of the backup
+  that the takeover wrote: /var/lib/nftban/backup/conflicts_fix_*_takeover/RESTORE
 
 EOF
 }

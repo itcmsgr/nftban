@@ -34,7 +34,7 @@ These are allowlisted in `scripts/ci/check-nft-writes.sh` (each with a one-line 
 - **RENDER / REPAIR (root-only)** — the renderer (`nft_fragment.sh`), firewall rebuild/restore/flush (`cmd_firewall.sh`, `cmd_flush.sh`), repair/recovery (`nftban_health_fixes.sh`, `autoheal.sh`, `cmd_health_core.sh`, `health_checks_security.sh`), conflict resolution (`nftban_firewall_conflicts.sh`), boot init (`firewall-init-with-delay.sh`), maintenance rotation (`maintenance.sh`), log-chain rules (`cmd_firewall_logs.sh`), whitelist element management (`cmd_whitelist.sh`), monitoring (`cmd_zabbix.sh`).
 - **EMERGENCY-GATED** — direct write only under `NFTBAN_EMERGENCY_MODE=1` (default **0**) or a confirmed daemon-down state:
   - `nftban_ddos_classic.sh` — **DDoS penalty escalation now routes through the daemon IPC** (`nft_ipc_add_element`, v1.150 AUTH-1); the remaining direct write is the gated emergency fallback only.
-  - `service_control.sh` (`nftban disable --flush-rules` when the daemon may be down), `nftban_system_ip.sh` (postinst whitelist safety when the daemon is down).
+  - `service_control.sh` (`nftban disable all --flush-rules` when the daemon may be down), `nftban_system_ip.sh` (postinst whitelist safety when the daemon is down).
 - **LOW-LEVEL TOOLS** — `cli/sbin/nftban-apply` (ruleset `nft -f`), `cli/sbin/nftban-rollback` (`nft -f` + table delete on emergency rollback).
 - **TEST-ONLY** — `scripts/test_server_cleanup.sh` (lab teardown), the CI gate itself, and `nft_writer_authority_v150_test.sh` (asserts on this policy).
 

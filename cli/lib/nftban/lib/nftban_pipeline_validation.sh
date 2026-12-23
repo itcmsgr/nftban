@@ -786,10 +786,10 @@ EOF
         echo "    No metrics agent is running to scrape nftban metrics."
         echo ""
         echo "    Option 1: Enable local metrics stack"
-        echo "       nftban metrics enable --backend victoriametrics"
+        echo "       nftban metrics enable"
         echo ""
         echo "    Option 2: Install vmagent for remote submission"
-        echo "       nftban metrics enable --remote"
+        echo "       nftban metrics enable --remote --url <URL>"
         echo ""
     fi
 

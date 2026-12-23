@@ -3607,7 +3607,8 @@ USAGE:
 
 OPTIONS:
   --json          Output in JSON format
-  --brief         One-line output for CI/fleet/monitoring
+  --brief         One-line output for CI/fleet/monitoring; the health word is
+                  'unknown' when no health result is recorded
   --quiet         Suppress suggestions and tips
   --help          Show this help
 

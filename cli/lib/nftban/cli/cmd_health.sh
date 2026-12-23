@@ -382,6 +382,7 @@ DIAGNOSTICS:
                             displaced: restore blacklist entries / archive .rpmsave, .rpmorig, .dpkg-old copies
                             --dry-run: with 'displaced' only: report, change nothing.
                             Any other target with --dry-run is refused (exit 1, no changes)
+                            Exit 1 when a repair step did not finish; the last lines name it
 
     binaries                Check required binaries
     geoip                   Check GeoIP system status

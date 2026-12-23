@@ -287,16 +287,27 @@ nftban_complete() {
     if (( cword == 1 )); then
         case "$cmd" in
             port)
-                echo "scan"
-                echo "list"
-                echo "summary"
+                echo "status"
+                echo "detailed"
+                echo "add"
+                echo "remove"
+                echo "block"
+                echo "unblock"
+                echo "allow"
+                echo "allow-panel"
+                echo "egress"
                 echo "html-report"
                 echo "mail-report"
                 echo "help"
                 ;;
             panel)
                 echo "directadmin"
-                echo "da"
+                echo "cpanel"
+                echo "plesk"
+                echo "cwp"
+                echo "cyberpanel"
+                echo "interworx"
+                echo "vesta"
                 echo "help"
                 ;;
             module)
@@ -367,6 +378,7 @@ nftban_complete() {
                 echo "enable"
                 echo "disable"
                 echo "status"
+                echo "pipeline"
                 echo "help"
                 ;;
             timers)
@@ -458,9 +470,6 @@ nftban_complete() {
                 echo "enforce"
                 echo "fix"
                 echo "help"
-                echo "binaries"
-                echo "permissions"
-                echo "geoip"
                 ;;
             polkit)
                 echo "validate"
@@ -494,11 +503,11 @@ nftban_complete() {
                 echo "--json"
                 ;;
             mail)
-                echo "test"
-                echo "send"
-                echo "spool"
+                echo "setup"
                 echo "status"
-                echo "configure"
+                echo "port-status"
+                echo "test"
+                echo "spool"
                 echo "help"
                 ;;
             queue)
@@ -510,11 +519,12 @@ nftban_complete() {
                 echo "help"
                 ;;
             cloudflare)
+                echo "list"
                 echo "enable"
                 echo "disable"
                 echo "update"
+                echo "load"
                 echo "status"
-                echo "download"
                 echo "help"
                 ;;
             ddos)
@@ -567,10 +577,7 @@ nftban_complete() {
                 echo "help"
                 ;;
             profile)
-                echo "select"
-                echo "apply"
                 echo "show"
-                echo "list"
                 echo "help"
                 ;;
             feeds)
@@ -696,21 +703,7 @@ nftban_complete() {
                 echo "help"
                 ;;
             suricata)
-                echo "install"
-                echo "enable"
-                echo "disable"
                 echo "status"
-                echo "eve"
-                echo "rules"
-                echo "profile"
-                echo "scan"
-                echo "services"
-                echo "sid"
-                echo "category"
-                echo "local"
-                echo "custom"
-                echo "recommend"
-                echo "iface"
                 echo "help"
                 ;;
             pro)
@@ -779,7 +772,6 @@ nftban_complete() {
             snapshot)
                 echo "create"
                 echo "list"
-                echo "restore"
                 echo "help"
                 ;;
             zabbix)
@@ -821,14 +813,16 @@ nftban_complete() {
                 echo "permissions"
                 echo "directories"
                 echo "services"
-                ;;
-            health_report)
-                echo "terminal"
-                echo "html"
-                echo "json"
+                echo "config"
+                echo "displaced"
                 ;;
             metrics_enable)
-                echo "--backend"
+                echo "--pro"
+                echo "--remote"
+                echo "--url"
+                echo "--token"
+                echo "--labels"
+                echo "--force"
                 ;;
             queue_dlq)
                 echo "list"
@@ -866,10 +860,6 @@ nftban_complete() {
         local subcmd="${words[1]}"
         local flag="${words[2]}"
         case "${cmd}_${subcmd}_${flag}" in
-            metrics_enable_--backend)
-                echo "prometheus"
-                echo "victoriametrics"
-                ;;
             *)
                 # No further completions
                 ;;

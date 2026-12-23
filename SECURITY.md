@@ -393,9 +393,9 @@ targeted tests — not an unqualified "everything, everywhere" guarantee.
 3. **Enable Health Checks** - Automated system validation catches issues early
 4. **Use Threat Feeds** - Automated malicious IP blocking
 5. **Harden SSH** - Disable password authentication, use key-based only
-6. **Backup Regularly** - Use `nftban backup` for automated daily backups
+6. **Backup Regularly** - Run `nftban firewall restore backup` for the firewall rules and copy `/etc/nftban` to another host
 7. **Test Restores** - Verify backup integrity quarterly
-8. **Review Permissions** - Run `nftban health --check permissions` periodically
+8. **Review Permissions** - Run `nftban permissions check` periodically
 
 ---
 

@@ -188,7 +188,7 @@ T1_OUT=$(call_firewall_takeover --help 2>&1)
 assert_contains "$T1_OUT" "Usage: nftban firewall takeover"          "T1.1 Usage line"
 assert_contains "$T1_OUT" "--panel-auto-takeover"                    "T1.2 flag mentioned"
 assert_contains "$T1_OUT" "--dry-run"                                "T1.3 dry-run mentioned"
-assert_contains "$T1_OUT" "REVERSIBLE"                               "T1.4 reversibility callout"
+assert_contains "$T1_OUT" "There is no automatic undo"               "T1.4 undo is manual (restore csf refuses)"
 assert_contains "$T1_OUT" "NFTBAN_PANEL_AUTO_TAKEOVER=1"             "T1.5 env mirror documented"
 # v1.124 help-text clarity guards (BUG-D / V124_TAKEOVER_CLI_GUIDANCE_WRAPPER_AND_HELP_FIX):
 # Operators reading --help must clearly understand permission-vs-authorizer

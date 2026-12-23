@@ -89,7 +89,7 @@ nftban_cmd_emulate() {
                     fi
                     ip="$1"
                 elif [[ -z "$proto" && "$1" =~ ^(tcp|udp|icmp|icmpv6)$ ]]; then
-                    # Positional protocol (e.g., nftban emulate 8.8.8.8 tcp 111 in)
+                    # Positional protocol (e.g., nftban emulate 192.0.2.10 tcp 111 in)
                     proto="$1"
                 elif [[ -z "$port" && -n "$proto" && "$1" =~ ^[0-9]+$ ]]; then
                     # Positional port (must follow protocol)
@@ -259,20 +259,20 @@ OPTIONS:
 
 EXAMPLES:
     # Basic IP check (whitelist/blacklist only)
-    nftban emulate 8.8.8.8
+    nftban emulate 192.0.2.10
 
     # Check if port is allowed (positional args)
-    nftban emulate 8.8.8.8 tcp 22
-    nftban emulate 8.8.8.8 tcp 111
+    nftban emulate 192.0.2.10 tcp 22
+    nftban emulate 192.0.2.10 tcp 111
 
     # Check with flags
-    nftban emulate 8.8.8.8 --proto tcp --port 22
+    nftban emulate 192.0.2.10 --proto tcp --port 22
 
     # Outbound and forwarded traffic are reported NOT SIMULATED
     nftban emulate 192.0.2.10 --direction out
 
     # JSON output for scripts/API
-    nftban emulate 8.8.8.8 --json
+    nftban emulate 192.0.2.10 --json
 
     # Check if internal IP is whitelisted
     nftban emulate 10.0.0.1

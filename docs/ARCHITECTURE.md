@@ -329,8 +329,9 @@ RUNTIME (/run/nftban/)
 +-----------------------------------------------------------------------------+
 |  /run/nftban/                                                                |
 |  +-- nftband.sock             # IPC Unix socket (0660 root:nftban)           |
-|  +-- nftband.pid              # Daemon PID file                              |
 |  +-- metrics/                 # Runtime metrics                              |
+|  /run/nftban-writers/          # root:nftban 2710                            |
+|  +-- nftband.pid              # Daemon PID file                              |
 +-----------------------------------------------------------------------------+
 
 LOGS (/var/log/nftban/)

@@ -152,12 +152,16 @@ EXAMPLES:
   nftban permissions enforce --dry-run
 
 SECURITY MODEL:
-  /etc/nftban/*        → root:root, 0750/0640 (configs are code-sensitive!)
-  /usr/lib/nftban/*    → root:root, 0755/0644 (immutable system code)
-  /var/lib/nftban/*    → nftban:nftban, 0750 (mutable state data)
-  ${NFTBAN_LOG_DIR}/*    → nftban:nftban, 0750 (log files)
+  /etc/nftban          configuration: written by root, read by the nftban group
+  /usr/lib/nftban      program files: root:root, 0755/0644
+  /var/lib/nftban      state: root:nftban where root writes (for example state/,
+                       exports/), nftban:nftban where the service account writes
+  ${NFTBAN_LOG_DIR}      logs
+  Owner and mode of each directory: nftban fhs status
 
 NOTES:
+  - What could not be applied is reported as 'not applied' with the command for a
+    root shell; the exit code is then not 0
   - This command requires elevated privileges (members of the nftban group are authorized via PolicyKit/polkit rules)
   - Permissions are automatically enforced during FHS auto-heal
   - Regular permission audits run via 'nftban health check'

@@ -1616,7 +1616,7 @@ COMMANDS:
 GENERATE OPTIONS:
     --format FORMAT        Report format (html, json, csv, all)
     --output NAME          File name, written to the reports directory (.html, .json or .csv, as
-                           the format); a bad or existing name is rejected
+                           the format); a bad or existing name is rejected. Not with --format all
     --since DATE           Start date (YYYY-MM-DD)
     --until DATE           End date (YYYY-MM-DD)
     --last PERIOD          Time window (7d, 30d)

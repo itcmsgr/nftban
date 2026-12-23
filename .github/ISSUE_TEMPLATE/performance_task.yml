@@ -75,7 +75,7 @@ body:
       placeholder: |
         ```bash
         # Example measurement command
-        time nftban sync --profile B
+        time nftban sync
         ```
     validations:
       required: true

@@ -116,7 +116,7 @@ nftban_system_enable() {
                 echo "  Suricata management enabled"
             else
                 echo "  WARNING: Suricata not installed"
-                echo "  Install with: nftban setup suricata"
+                echo "  Install the suricata package of your distribution"
             fi
             ;;
         login)

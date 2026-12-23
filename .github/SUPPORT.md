@@ -36,8 +36,8 @@ nftban health check
 Found a bug? The fastest way to get help:
 
 ```bash
-# Generate a support bundle (recommended)
-sudo nftban support
+# From a root shell: generate a support bundle (recommended)
+nftban support
 # Keep the archive private: do not attach it to a public issue
 ```
 
@@ -146,8 +146,8 @@ When asking for help:
 
 **"I locked myself out!"**
 ```bash
-# If you have console access:
-sudo nftban firewall status
+# From a root shell on the console:
+nftban firewall status
 sudo nft list tables
 # Check whitelist configuration
 ```
@@ -158,8 +158,8 @@ sudo nft list tables
 nftban health check
 
 # Check service status
-systemctl status nftban
-journalctl -u nftban -n 50
+systemctl status nftband
+journalctl -u nftband -n 50
 ```
 
 **"Ban command not working"**
@@ -175,7 +175,7 @@ The fastest way to collect all diagnostic information:
 
 ```bash
 # Generate support bundle (credential values are redacted)
-sudo nftban support
+nftban support
 
 # Output: /tmp/nftban-support-YYYYMMDD-HHMMSS.tar.gz
 # Share it privately only; never attach it to a public issue
@@ -197,12 +197,12 @@ The support bundle includes:
 nftban health check
 
 # Quick diagnostics (no file output)
-sudo nftban support --quick
+nftban support --quick
 
 # Firewall status
 nftban firewall status
 nft list tables
-nft list table inet nftban_main
+nft list table ip nftban
 
 # Logs
 journalctl -u nftban -n 100
