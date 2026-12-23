@@ -109,6 +109,7 @@ perms_run() {
     # Args: command and arguments
 
     if [[ "${PERMS_DRYRUN:-0}" == "1" ]]; then
+        local IFS=' '   # the CLI runs with a newline IFS, which put every word on its own line
         perms_say "DRYRUN: $*"
     else
         # Log the action to audit trail
@@ -292,7 +293,7 @@ perms_enforce_etc_files() {
     # Check if nftban group exists
     if ! getent group nftban >/dev/null 2>&1; then
         perms_warn "Group nftban does not exist - creating it"
-        groupadd nftban 2>/dev/null || perms_err "Failed to create nftban group"
+        perms_run groupadd nftban || true   # reported and counted there; --dry-run only prints it
     fi
 
     # NOTE: Directory permissions now handled by perms_enforce_from_fhs_spec()
@@ -420,7 +421,7 @@ perms_enforce_sbin() {
     # Check if nftban group exists
     if ! getent group nftban >/dev/null 2>&1; then
         perms_warn "Group nftban does not exist - creating it"
-        groupadd nftban 2>/dev/null || perms_err "Failed to create nftban group"
+        perms_run groupadd nftban || true   # reported and counted there; --dry-run only prints it
     fi
 
     # /usr/sbin/nftban, then the other nftban-* binaries (also restricted).
@@ -681,7 +682,8 @@ perms_enforce_from_fhs_spec() {
     done
 
     perms_say ""
-    perms_say "FHS spec enforcement: $fixed fixes applied, $errors errors"
+    if [[ "${PERMS_DRYRUN:-0}" == 1 ]]; then perms_say "FHS spec check: $fixed directories would be changed, $errors errors"
+    else perms_say "FHS spec enforcement: $fixed fixes applied, $errors errors"; fi
 
     [[ $errors -gt 0 ]] && return 1
     return 0

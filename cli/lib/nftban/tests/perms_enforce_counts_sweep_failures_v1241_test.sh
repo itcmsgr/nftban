@@ -55,13 +55,14 @@ for p in "${FAIL_ON:-}" "${FAIL_ON2:-}"; do
 done
 exit 0
 EOF
-chmod 755 "$W/bin/find"
+printf '#!/usr/bin/env bash\necho "$*" >> "%s"\n' "$W/groupadd.log" > "$W/bin/groupadd"
+chmod 755 "$W/bin/find" "$W/bin/groupadd"
 
 run() { # run <dryrun> <cache-sweep-rc>   (FAIL_ON/FAIL_ON2 from the environment)
     PATH="$W/bin:$PATH" PERMS_DRYRUN="$1" CACHE_RC="$2" PERMS_ETC="$W/etc" bash -c '
         set -Eeuo pipefail
         IFS=$'"'"'\n\t'"'"'
-        perms_log_audit() { :; }; perms_warn() { :; }; getent() { return 0; }
+        perms_log_audit() { :; }; perms_warn() { :; }; getent() { return "${NO_GROUP:-0}"; }
         perms_enforce_from_fhs_spec() { return 0; }
         perms_enforce_lib_files() { return 0; }; perms_enforce_sbin() { return 0; }
         perms_enforce_var_files() { return 0; }; perms_enforce_log_files() { return 0; }
@@ -103,6 +104,10 @@ grep -q 'perms_enforce_cache_files: 1 command(s) failed' <<<"$o" && grep -q '^RC
 echo "=== T6. dry-run runs no command ==="
 o=$(FAIL_ON="$CONF_CHMOD" run 1 0)
 grep -q '^RC=0$' <<<"$o" && ok "dry-run returns 0" || no "dry-run failed" "[$(tail -3 <<<"$o")]"
+o=$(NO_GROUP=2 run 1 0)
+[[ ! -e "$W/groupadd.log" ]] && grep -q 'DRYRUN: groupadd nftban' <<<"$o" && ok "dry-run names the missing group and does not create it" || no "dry-run called groupadd"
+o=$(NO_GROUP=2 run 0 0)
+[[ -e "$W/groupadd.log" ]] && ok "the real run creates the group" || no "the real run did not create the group"
 
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"
