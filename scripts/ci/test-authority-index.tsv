@@ -447,6 +447,7 @@ no_source_nonroot_path_v1241_test	cli/lib/nftban/tests/no_source_nonroot_path_v1
 obs_lane_truth_v1240_test	cli/lib/nftban/tests/obs_lane_truth_v1240_test.sh	core	test	reporting	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 operator_advice_truth_v1241_test	cli/lib/nftban/tests/operator_advice_truth_v1241_test.sh	cli	test	health	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 operator_config_not_package_owned_v1229_test	cli/lib/nftban/tests/operator_config_not_package_owned_v1229_test.sh	packaging	test	uninstall-lifecycle	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+operator_unreadable_not_missing_v1241_test	cli/lib/nftban/tests/operator_unreadable_not_missing_v1241_test.sh	cli	test	health	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 osv_observability_v1229_4_test	cli/lib/nftban/tests/osv_observability_v1229_4_test.sh	cross-cutting	test	core	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 panel_csf_advice_takeover_v1241_test	cli/lib/nftban/tests/panel_csf_advice_takeover_v1241_test.sh	cli	test	health	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 panel_group_retirement_v137_test	cli/lib/nftban/tests/panel_group_retirement_v137_test.sh	security	test	panel-group-retirement	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
