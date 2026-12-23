@@ -49,7 +49,7 @@ is() { if [[ "$2" -eq "$3" ]]; then ok "$1"; else no "$1 (count $2, want $3)"; f
 
 echo "PID file, hung processes, quick command (UX-13b)"
 is "A1 no bare health fix for the PID file" "$(count 'FIX: nftban health fix")' "$SVC")" 0
-is "A2 both PID-file cases advise health fix services" "$(count 'FIX: nftban health fix services (rewrites the PID file' "$SVC")" 2
+is "A2 both PID-file cases advise health fix services" "$(count 'FIX (as root): nftban health fix services (rewrites the PID file' "$SVC")" 2
 arm=$(grep -A2 -E '^[[:space:]]+services\)' "$CORE")
 body=$(awk '/^nftban_health_fix_services\(\) \{/{f=1} f{print} f&&/^}/{exit}' "$FIX")
 if [[ "$arm" == *nftban_health_fix_services* && "$body" == *_nftban_health_fix_stale_pid_file* ]]; then
