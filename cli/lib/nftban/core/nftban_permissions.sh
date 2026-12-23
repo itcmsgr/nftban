@@ -591,6 +591,9 @@ perms_enforce_log_files() {
     fi
 }
 
+# The maintenance unit runs with a read-only /etc (ProtectSystem=strict).
+_perms_etc_readonly() { [[ $EUID -eq 0 && ! -w /etc ]]; }
+
 perms_enforce_suricata_identity() {
     # v1.241 (owner GO 2026-12-16, item c): the suricata account is not an nftban group member.
     # Membership gave it nftban-socket access, read of /etc/nftban and exec of the nftban
@@ -611,6 +614,11 @@ perms_enforce_suricata_identity() {
     fi
 
     if [[ $rc -eq 0 && " $(id -nG suricata 2>/dev/null) " == *" nftban "* ]]; then
+        if _perms_etc_readonly; then
+            # nothing failed here: this process cannot change accounts; the upgrade or a root shell can
+            perms_warn "suricata is still a member of the nftban group. Remove it from a root shell: nftban permissions enforce"
+            return $rc
+        fi
         perms_say "Removing suricata from the nftban group"
         perms_run gpasswd -d suricata nftban >/dev/null || rc=1
     fi
