@@ -3217,7 +3217,7 @@ benchmark:
 
 emulate:
   category: developer_sysadmin
-  description: "Simulate firewall rule evaluation (test inbound and outbound packets)"
+  description: "Simulate firewall rule evaluation (new inbound and forwarded packets)"
   risk: advanced
   audience: [cli]
   capability: debug_internal
@@ -3248,7 +3248,7 @@ emulate:
     - "nftban emulate 192.0.2.10 tcp 443 --json"
   notes:
     - "Exit codes: 0 allowed, 1 error, 2 blocked, 3 not simulated, 4 unknown"
-    - "Outbound and forwarded packets are reported NOT SIMULATED (exit 3)"
+    - "Outbound packets are reported NOT SIMULATED (exit 3)"
     - "A prediction from the loaded rules, not a proof: the kernel decides"
 
 module:
