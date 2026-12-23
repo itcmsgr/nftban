@@ -82,6 +82,16 @@ func TestRunRevalidate_Guards(t *testing.T) {
 		}
 	})
 
+	t.Run("committed_of_another_version_refused", func(t *testing.T) {
+		dir := t.TempDir()
+		writeRevalState(t, dir, state.StateCommitted, "0.0.1")
+		log := logging.New(dir+"/installer.log", false)
+		cfg := &config{stateDir: dir, revalidate: true}
+		if rc := runRevalidate(ctx, executor.NewMockExecutor(), newRevalSF(dir), cfg, log); rc != state.ExitRefused {
+			t.Errorf("COMMITTED record of another version: rc=%d want ExitRefused(%d)", rc, state.ExitRefused)
+		}
+	})
+
 	t.Run("non_degraded_terminal_refused", func(t *testing.T) {
 		dir := t.TempDir()
 		writeRevalState(t, dir, state.StateFailedRebuild, version.Version)

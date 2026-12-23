@@ -71,6 +71,13 @@ func runRevalidate(ctx context.Context, exec executor.Executor, sf *state.StateF
 
 	switch cur.State {
 	case state.StateCommitted:
+		// The record of another version says nothing about the installed one (an update whose
+		// installer step did not finish leaves it behind).
+		if cur.Version != "" && cur.Version != version.Version {
+			log.Error("revalidate: the COMMITTED record is of version %q, the installed version is %q: this install did not finish", cur.Version, version.Version)
+			log.Info("revalidate: run: /usr/lib/nftban/bin/nftban-installer --repair")
+			return state.ExitRefused
+		}
 		log.Info("revalidate: install_state already COMMITTED — nothing to recommit")
 		return state.ExitCommitted
 	case state.StateDegraded:

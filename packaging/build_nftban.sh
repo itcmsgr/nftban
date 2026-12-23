@@ -1775,9 +1775,16 @@ if [ -x "\$NFTBAN_INSTALLER" ]; then
         0|1|14) ;;
         *)
             _nb_st=\$(sed -n 's/^INSTALL_STATE=//p' /var/lib/nftban/state/install_state 2>/dev/null | head -1)
-            echo "[NFTBan] PACKAGE INSTALLED — FIREWALL NOT ACTIVATED (INSTALL_STATE=\${_nb_st:-unknown}, installer exit \${INSTALLER_EXIT})."
-            echo "[NFTBan] rpm reports the package files only. NFTBan has no firewall authority on this host:"
-            echo "[NFTBan] its daemon, timers and repairs change nothing until the recovery above is run."
+            if [ "\$_nb_st" = "COMMITTED" ]; then
+                # v1.241: the record of an earlier install (see packaging/deb/postinst).
+                echo "[NFTBan] PACKAGE INSTALLED — THIS INSTALL STEP DID NOT FINISH (installer exit \${INSTALLER_EXIT})."
+                echo "[NFTBan] INSTALL_STATE=COMMITTED is the record of an earlier install, not of this one. The firewall"
+                echo "[NFTBan] loaded before is not removed by this; check it: nftban status. Then run the recovery above."
+            else
+                echo "[NFTBan] PACKAGE INSTALLED — FIREWALL NOT ACTIVATED (INSTALL_STATE=\${_nb_st:-unknown}, installer exit \${INSTALLER_EXIT})."
+                echo "[NFTBan] rpm reports the package files only. NFTBan has no firewall authority on this host:"
+                echo "[NFTBan] its daemon, timers and repairs change nothing until the recovery above is run."
+            fi
             ;;
     esac
 
