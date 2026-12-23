@@ -48,7 +48,7 @@ case "$MODE" in
 esac
 exit 0
 EOF
-printf '#!/bin/bash\nexit 1\n' > "$W/bin/unshare"
+printf '#!/bin/bash\necho "unshare: write failed /proc/self/uid_map: Operation not permitted" >&2\nexit 1\n' > "$W/bin/unshare"
 chmod +x "$W/bin/"*
 render() { # render <mode> <out>
     env -i PATH="$W/bin:/usr/bin:/bin" HOME="$W" MODE="$1" NFTBAN_CONFIG_DIR="$W/etc" NFTBAN_LIB_DIR="$LIB" \

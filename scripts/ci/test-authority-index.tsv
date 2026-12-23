@@ -558,6 +558,7 @@ registry_mutating_defaults_v1241_test	cli/lib/nftban/tests/registry_mutating_def
 release_population_completeness_v1229_5_test	cli/lib/nftban/tests/release_population_completeness_v1229_5_test.sh	cross-cutting	test	core	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 remove_retires_install_state_v1235_test	cli/lib/nftban/tests/remove_retires_install_state_v1235_test.sh	packaging	test	package-remove-state	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 render_authority_ssh_union_v1229_13_test	cli/lib/nftban/tests/render_authority_ssh_union_v1229_13_test.sh	firewall	test	render-authority	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+render_without_fib_support_v1241_test	cli/lib/nftban/tests/render_without_fib_support_v1241_test.sh	cli	test	firewall	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 report_company_name_escaping_v1235_test	cli/lib/nftban/tests/report_company_name_escaping_v1235_test.sh	core	test	report-generator-content-truth	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 report_data_counts_v1241_test	cli/lib/nftban/tests/report_data_counts_v1241_test.sh	core	test	nft-counting	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 report_email_parse_failure_truth_test	cli/lib/nftban/tests/report_email_parse_failure_truth_test.sh	mail	test	mail-report-parse-truth	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
