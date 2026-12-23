@@ -115,6 +115,10 @@ has "$usage" "fail2ban, ufw, firewalld, CSF, iptables service" && ! has "$usage"
 help=$(awk '/^    conflicts \[--fix\]/{p=1} p{print; if (++n==3) exit}' "$L/cli/cmd_health.sh")
 has "$help" "disables" && has "$help" "fail2ban" && ok "C9 'health --help' names what --fix disables" || bad "C9 help: $help"
 
+n=$(grep -c 'Run: nftban health conflicts --fix' "$L/cron/maintenance.sh")
+m=$(grep -c 'conflicts --fix (backs up, then disables the running ones: fail2ban, ufw, firewalld, CSF, iptables service' "$L/cron/maintenance.sh")
+[[ "$n" -eq 2 && "$m" -eq 2 ]] && ok "C10 the drift alert (log and mail) names what --fix disables" || bad "C10 $m of $n lines"
+
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"
 (( FAIL == 0 ))
