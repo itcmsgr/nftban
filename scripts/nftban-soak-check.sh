@@ -80,6 +80,44 @@ retry_on_127() {
     printf '%s' "$out"
 }
 
+# v1.241 SB3: `nftban status --json` health.status is the HEALTH result
+# (protected|warnings|errors|unknown); until v1.241 it was relabelled "protected"
+# whenever the firewall was PROTECTED, so these checks in effect checked
+# enforcement. They now read health.enforcement (PASS on PROTECTED) and record the
+# health result separately as INFO, so a health error is visible without failing
+# the check. An older CLI without health.enforcement keeps the previous rule
+# (health.status == protected).
+SOAK_STATUS_PY='import sys, json
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    d = {}
+h = d.get("health") if isinstance(d, dict) else None
+h = h if isinstance(h, dict) else {}
+e = h.get("enforcement")
+s = h.get("status")
+print(("1" if isinstance(e, str) else "0") + "|" + (e if isinstance(e, str) else "") + "|" + (s if isinstance(s, str) else "unknown"))'
+
+soak_record_status_check() {
+    local check="$1" doc="$2" parsed="" has="" enf="" hs=""
+    parsed="$(printf '%s' "$doc" | python3 -c "$SOAK_STATUS_PY" 2>/dev/null)" || parsed=""
+    IFS='|' read -r has enf hs <<<"${parsed:-0||unknown}"
+    enf="${enf//[^A-Za-z_-]/}"
+    hs="${hs//[^A-Za-z_-]/}"
+    if [[ "$has" == "1" ]]; then
+        if [[ "$enf" == "PROTECTED" ]]; then
+            record "PASS" "$check" "enforcement=$enf"
+        else
+            record "FAIL" "$check" "enforcement=${enf:-unknown}"
+        fi
+        record "INFO" "${check}_health" "health=${hs:-unknown}"
+    elif [[ "$hs" == "protected" ]]; then
+        record "PASS" "$check" "$hs"
+    else
+        record "FAIL" "$check" "${hs:-unknown}"
+    fi
+}
+
 # --- start ---
 echo "[$TS] [$HOST] === NFTBan Soak Check Start ==="
 
@@ -88,13 +126,7 @@ echo "[$TS] [$HOST] === NFTBan Soak Check Start ==="
 # ==============================
 VALIDATE_OUT="$(retry_on_127 validator_status nftban status --json)"
 [[ -z "$VALIDATE_OUT" ]] && VALIDATE_OUT='{}'
-VALIDATOR_STATUS="$(echo "$VALIDATE_OUT" | python3 -c "import sys,json; print(json.load(sys.stdin).get('health',{}).get('status','unknown'))" 2>/dev/null || echo "unknown")"
-
-if [[ "$VALIDATOR_STATUS" == "protected" || "$VALIDATOR_STATUS" == "idle" ]]; then
-    record "PASS" "validator_status" "$VALIDATOR_STATUS"
-else
-    record "FAIL" "validator_status" "$VALIDATOR_STATUS"
-fi
+soak_record_status_check "validator_status" "$VALIDATE_OUT"
 
 # ==============================
 # 2. Service Health
@@ -172,12 +204,7 @@ fi
 # Post-rebuild validator
 POST_OUT="$(retry_on_127 post_rebuild_validator nftban status --json)"
 [[ -z "$POST_OUT" ]] && POST_OUT='{}'
-POST_STATUS="$(echo "$POST_OUT" | python3 -c "import sys,json; print(json.load(sys.stdin).get('health',{}).get('status','unknown'))" 2>/dev/null || echo "unknown")"
-if [[ "$POST_STATUS" == "protected" || "$POST_STATUS" == "idle" ]]; then
-    record "PASS" "post_rebuild_validator" "$POST_STATUS"
-else
-    record "FAIL" "post_rebuild_validator" "$POST_STATUS"
-fi
+soak_record_status_check "post_rebuild_validator" "$POST_OUT"
 
 # ==============================
 # 7. Permission Drift (NB-5)

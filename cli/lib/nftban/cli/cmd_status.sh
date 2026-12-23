@@ -345,7 +345,9 @@ _nftban_protection_state_validator() {
     if [[ ! -x "$_NFTBAN_VALIDATOR_BIN" ]]; then
         # v1.84 A2-1: Go validator is required. No legacy fallback.
         echo "ERROR: Go validator not found at $_NFTBAN_VALIDATOR_BIN" >&2
-        echo "DOWN"
+        # v1.241 contract 26_ D4: cannot inspect = DOWN (fail-safe, exit 2) with the
+        # D-UNVERIFIED reason, so enforcement reads UNKNOWN, not UNPROTECTED.
+        echo "DOWN:D-UNVERIFIED"
         return 1   # v1.152 BUG-S1a: ERROR-marked path must return rc>=1 (v1.139.2 rc-contract); DOWN sentinel still on stdout
     fi
 
@@ -363,7 +365,7 @@ _nftban_protection_state_validator() {
     if [[ -z "$_json" ]]; then
         # v1.84 A2-1: Validator failure = DOWN. No legacy fallback.
         echo "ERROR: Go validator returned empty output" >&2
-        echo "DOWN"
+        echo "DOWN:D-UNVERIFIED"
         return 1   # v1.152 BUG-S1b: ERROR-marked path must return rc>=1 (v1.139.2 rc-contract); DOWN sentinel still on stdout
     fi
 
@@ -427,12 +429,25 @@ _nftban_protection_state_validator() {
                 *)             echo "DEGRADED:D-VALIDATOR" ;;
             esac
             ;;
+        emergency)
+            # v1.241 contract 26_ §4/§6 (boot work, validator exit 1): the emergency
+            # ruleset is installed AND verified. Enforcement EMERGENCY; the
+            # established status stays DEGRADED (exit 1).
+            echo "DEGRADED:D-EMERGENCY"
+            ;;
         down)
             echo "DOWN"
             ;;
+        unknown)
+            # v1.241 contract 26_ D4 (validator exit 2: nft read failure or
+            # permission denial): cannot inspect, never "confirmed absent".
+            echo "DOWN:D-UNVERIFIED"
+            ;;
         *)
             # v1.84 A2-1: Unknown validator status = DOWN. No legacy fallback.
-            echo "DOWN"
+            # v1.241 contract 26_ D4: an unparseable document or an unrecognised
+            # status cannot be inspected: DOWN:D-UNVERIFIED (enforcement UNKNOWN).
+            echo "DOWN:D-UNVERIFIED"
             ;;
     esac
 }
@@ -953,6 +968,22 @@ _status_overall_state() {
     fi
 }
 
+# v1.241 contract 26_ (D2/D4): the ENFORCEMENT word for a state from the reader
+# above (same value as the top-level status, so the two cannot disagree).
+# PROTECTED | DEGRADED | EMERGENCY (DEGRADED:D-EMERGENCY, emergency ruleset verified)
+# | UNPROTECTED (DOWN, confirmed) | UNKNOWN (DOWN:D-UNVERIFIED, cannot inspect, or
+# anything unrecognised).
+_status_enforcement_word() {
+    case "$1" in
+        PROTECTED|PROTECTED:*) printf 'PROTECTED' ;;
+        DEGRADED:D-EMERGENCY)  printf 'EMERGENCY' ;;
+        DEGRADED|DEGRADED:*)   printf 'DEGRADED' ;;
+        DOWN:D-UNVERIFIED)     printf 'UNKNOWN' ;;
+        DOWN|DOWN:*)           printf 'UNPROTECTED' ;;
+        *)                     printf 'UNKNOWN' ;;
+    esac
+}
+
 # v1.235 (owner 2026-10-10): may NFTBan write firewall rules here (lib/service_control.sh
 # nftban_firewall_authority — the same decision the daemon, the timers and the firewall
 # verbs obey). Prints "GRANTED|DENIED <reason> <detail>", or "UNKNOWN check-unavailable".
@@ -1040,6 +1071,12 @@ _status_section_system() {
     # v1.66.0: Show reason in parentheses for DEGRADED
     local state_display="$base_state"
     [[ -n "$reason" ]] && state_display="${base_state} (${reason})"
+    # v1.241 contract 26_ D2/D4: DOWN and the emergency ruleset say which
+    # enforcement state they are.
+    case "$(_status_enforcement_word "$protection_state_raw")" in
+        UNPROTECTED|UNKNOWN) state_display="${state_display} — $(_status_enforcement_word "$protection_state_raw")" ;;
+        EMERGENCY)           state_display="${state_display} — EMERGENCY (services closed)" ;;
+    esac
 
     echo "SYSTEM"
     echo "───────────────────────────────────────────────────────────────"
@@ -1061,8 +1098,19 @@ _status_section_system() {
         local _rt_plain _pc_plain
         case "${runtime_raw%%:*}" in
             PROTECTED) _rt_plain="$_rt — rules loaded, nftband active" ;;
-            DEGRADED)  _rt_plain="$_rt — protection is reduced (check: nftban health check)" ;;
-            *)         _rt_plain="$_rt — this host is not protected (check: nftban health check)" ;;
+            DEGRADED)
+                if [[ "$(_status_enforcement_word "$runtime_raw")" == "EMERGENCY" ]]; then
+                    _rt_plain="$_rt — EMERGENCY: emergency ruleset active, public services closed (check: nftban health check)"
+                else
+                    _rt_plain="$_rt — protection is reduced (check: nftban health check)"
+                fi ;;
+            *)
+                # v1.241 contract 26_ D2/D4: confirmed absence vs cannot inspect.
+                if [[ "$(_status_enforcement_word "$runtime_raw")" == "UNKNOWN" ]]; then
+                    _rt_plain="$_rt — UNKNOWN: the firewall state could not be inspected (check: nftban firewall validate)"
+                else
+                    _rt_plain="$_rt — UNPROTECTED: this host is not protected (check: nftban health check)"
+                fi ;;
         esac
         case "$_pc" in
             CONSISTENT)
@@ -3239,23 +3287,24 @@ output_json() {
     echo "  },"
 
     # Health
-    local health_exit=0
+    local health_exit=0 _health_ran=0
     if [[ -f "${NFTBAN_LIB_DIR}/core/nftban_health.sh" ]]; then
         source "${NFTBAN_LIB_DIR}/core/nftban_health.sh" || return 1
+        _health_ran=1
         nftban_health_check_all 0 >/dev/null 2>&1 || health_exit=$?
     fi
 
-    # M81-5: "healthy" is a banned term. Use vocabulary-approved states.
+    # v1.241 SB3 (owner): health.status is the health result only (from the health
+    # exit); it is no longer relabelled "protected" while the firewall is PROTECTED.
+    # Enforcement is reported separately in health.enforcement (= top-level status).
+    # No health run is "unknown". M81-5: "healthy" is a banned term.
     local health_status="unknown"
-    case $health_exit in
-        0) health_status="protected" ;;
-        1) health_status="warnings" ;;
-        2) health_status="errors" ;;
-    esac
-
-    # v1.66.0: JSON health parity — when PROTECTED, health errors are informational
-    if [[ "$json_base_state" == "PROTECTED" ]] && [[ "$health_status" == "errors" ]]; then
-        health_status="protected"
+    if (( _health_ran == 1 )); then
+        case $health_exit in
+            0) health_status="protected" ;;
+            1) health_status="warnings" ;;
+            2) health_status="errors" ;;
+        esac
     fi
 
     # Memory protection state for JSON
@@ -3321,6 +3370,7 @@ output_json() {
 
     echo "  \"health\": {"
     echo "    \"status\": \"$health_status\","
+    echo "    \"enforcement\": \"$(_status_enforcement_word "$json_runtime_raw")\","
     echo "    \"exit_code\": $health_exit,"
     echo "    \"binary_integrity\": {"
     echo "      \"valid\": $json_binaries_valid,"

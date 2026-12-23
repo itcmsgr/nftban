@@ -1630,16 +1630,19 @@ main() {
             # v1.46.0: Compact dashboard — protection state + module status
             local _prot_state="UNKNOWN"
             if declare -f _nftban_protection_state >/dev/null 2>&1; then
-                _prot_state=$(_nftban_protection_state)
+                _prot_state=$(_nftban_protection_state) || true   # rc 1 with a DOWN:* word on stdout = cannot inspect
             fi
 
             case "$_prot_state" in
                 PROTECTED)   echo "  Protection:  PROTECTED" ;;
                 PROTECTED:converging) echo "  Protection:  PROTECTED (converging)" ;;  # v1.241 D3
                 MONITORING)  echo "  Protection:  MONITORING (no detection modules enabled)" ;;
+                DEGRADED:D-EMERGENCY) echo "  Protection:  EMERGENCY (services closed)" ;;  # v1.241 contract 26_
                 DEGRADED*)   echo "  Protection:  ${_prot_state}" ;;
                 DISABLED)    echo "  Protection:  DISABLED" ;;
-                DOWN)        echo "  Protection:  DOWN" ;;
+                DOWN)        echo "  Protection:  DOWN — UNPROTECTED" ;;
+                # v1.241 contract 26_ D4: cannot inspect is UNKNOWN, not UNPROTECTED.
+                DOWN:D-UNVERIFIED|UNKNOWN) echo "  Protection:  UNKNOWN (firewall state could not be inspected)" ;;
                 *)           echo "  Protection:  UNPROTECTED" ;;
             esac
 

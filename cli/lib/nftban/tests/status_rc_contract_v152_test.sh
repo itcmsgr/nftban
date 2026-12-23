@@ -46,7 +46,8 @@ no() { FAIL=$((FAIL+1)); echo "  ✗ $1${2:+ — $2}"; }
 
 echo "=== shipped: the validator ERROR+DOWN paths return rc>=1 (no bare 'return') ==="
 # a bare 'return' on the line immediately after 'echo "DOWN"' is the rc=0 bug
-bare=$(grep -A1 'echo "DOWN"' "$S" | grep -cE '^[[:space:]]*return$' || true)
+# v1.241: the cannot-inspect paths print DOWN:D-UNVERIFIED; match both forms.
+bare=$(grep -A1 -E 'echo "DOWN(:D-UNVERIFIED)?"' "$S" | grep -cE '^[[:space:]]*return$' || true)
 [[ "${bare:-0}" -eq 0 ]] && ok "no 'echo DOWN' followed by a bare 'return' remains" || no "bare return after DOWN still present" "$bare"
 n_s1=$(grep -cE 'return 1.*BUG-S1' "$S" || true)
 [[ "${n_s1:-0}" -eq 2 ]] && ok "both validator DOWN paths now 'return 1' (BUG-S1a + BUG-S1b)" || no "expected 2 'return 1' BUG-S1 markers" "$n_s1"
