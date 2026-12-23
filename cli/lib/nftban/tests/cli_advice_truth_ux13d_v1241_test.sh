@@ -235,6 +235,21 @@ has "F9d the next feed is still enabled" "$WOUT" "✓ SPAMHAUS_DROP"
 has "F9e the wizard goes on after a failed feed" "$WOUT" "WENT_ON"
 has "F9f the wizard names the feeds master switch" "$WOUT" "only while feeds are switched on: nftban feeds enable"
 
+echo "--- F10. nftban enable: the GeoIP step runs a command that exists ---"
+geo_step(){ # <rc of 'nftban geoip update'>
+    local d; d="$(mktemp -d "$W/geo.XXXXXX")"
+    STUB_RC="$1" NFTBAN_DATA_DIR="$d" bash -c '
+        nftban(){ [[ "$1 $2" == "geoip update" ]] || { echo "unknown: $*" >&2; return 1; }; [[ "$STUB_RC" == 0 ]] || echo "stub download error" >&2; return "$STUB_RC"; }
+        command(){ [[ "$1 ${2:-}" == "-v nftban" ]] && return 0; builtin command "$@"; }
+        step(){ local _geo_sw=on; eval "$(sed -n "/echo \"\\[9\\/10\\]/,/# \\[10\\/10\\]/p" "$1")"; }
+        step "$1"' _ "$L/lib/service_control.sh" 2>&1
+}
+GOK="$(geo_step 0)"; GBAD="$(geo_step 1)"
+has   "F10a the download runs through 'nftban geoip update'" "$GOK" "GeoIP database installed"
+has   "F10b a failed download is reported" "$GBAD" "GeoIP download failed"
+has   "F10c the reason stays visible" "$GBAD" "stub download error"
+hasnt "F10d a failed download is not reported as installed" "$GBAD" "GeoIP database installed"
+
 echo
 echo "=== PASS=$PASS FAIL=$FAIL ==="
 [[ "$FAIL" -eq 0 ]] || exit 1

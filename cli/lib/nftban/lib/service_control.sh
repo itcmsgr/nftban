@@ -1002,7 +1002,9 @@ nftban_enable_all() {
                 echo "  ⚠️  GeoIP download failed (will retry via timer)"
             fi
         elif command -v nftban &>/dev/null; then
-            if nftban geoip download 2>/dev/null; then
+            # v1.241: 'geoip download' never existed; 'geoip update' downloads and verifies the
+            # database and exits non-zero on failure. Its error text stays visible.
+            if nftban geoip update; then
                 echo "  ✅ GeoIP database installed"
             else
                 echo "  ⚠️  GeoIP download failed (will retry via timer)"
