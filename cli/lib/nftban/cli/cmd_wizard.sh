@@ -321,7 +321,7 @@ _wizard_show_summary() {
     fi
 
     if [[ "$ENABLE_FEEDS" -eq 1 ]]; then
-        echo "    Threat feeds:          ✓ ENABLED"
+        echo "    Threat feeds:          selected (they block only after: nftban feeds enable)"
     else
         echo "    Threat feeds:          ✗ disabled (enable later: nftban feeds enable)"
     fi
