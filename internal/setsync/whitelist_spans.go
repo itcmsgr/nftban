@@ -343,15 +343,16 @@ func (m *NFTManager) wlRangeOf(set *nftables.Set) *wlRangeState {
 
 // watchWLRanges notes the earliest end of the timed ranges in live and sets the timer for it.
 func (m *NFTManager) watchWLRanges(set *nftables.Set, st *wlRangeState, live []wlSpan) {
+	earlier := false
 	for _, s := range live {
 		if s.from == s.to || s.expires.IsZero() {
 			continue
 		}
 		if at := s.expires.Add(wlRangeMargin); st.due.IsZero() || at.Before(st.due) {
-			st.due = at
+			st.due, earlier = at, true
 		}
 	}
-	if !st.due.IsZero() {
+	if earlier { // otherwise the timer, or a retry, is already set
 		m.armWLRange(set, st, time.Until(st.due))
 	}
 }
@@ -407,6 +408,16 @@ func (m *NFTManager) lookAtWLRanges(family nftables.TableFamily, name string) {
 	if err != nil || !isWhitelistSet(set) {
 		return // not loaded
 	}
+	wlWriteMu.Lock()
+	st := m.wlRangeOf(set)
+	if st.written { // only a read; an end that is due is written by the timer
+		defer wlWriteMu.Unlock()
+		if live, err := m.readWLSpans(set); err == nil {
+			m.watchWLRanges(set, st, live)
+		}
+		return
+	}
+	wlWriteMu.Unlock()
 	_, _, _ = m.updateWhitelistSet(set, func(cur []wlSpan) ([]wlSpan, error) { return cur, nil })
 }
 

@@ -761,11 +761,12 @@ _cmd_zabbix_push() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --dry-run) dry_run="true"; shift ;;
-            *)         shift ;;
+            --all)     shift ;;   # a push always sends all metrics
+            *)  # v1.241: an unknown word (--dryrun) was dropped and the metrics were sent.
+                nftban_refuse_extra_args "zabbix push" "Usage: nftban zabbix push [--dry-run]" "$1" || return 1
+                shift ;;
         esac
     done
-
-    _zabbix_print_info "Forcing metric push to Zabbix..."
 
     # Check if configured
     local server hostname
@@ -783,26 +784,29 @@ _cmd_zabbix_push() {
         hostname=$(hostname -f 2>/dev/null || hostname)
     fi
 
+    # v1.241: --dry-run started the exporter, which has no preview and sent everything for real.
+    if [[ "$dry_run" == "true" ]]; then
+        echo "Dry run: nothing was sent."
+        echo "A push sends all collected metrics, unencrypted, to:"
+        echo "Server: $server"
+        echo "Hostname: $hostname"
+        echo "The same run also serves the other export targets that are enabled (connectors, portal)."
+        return 0
+    fi
+
+    _zabbix_print_info "Forcing metric push to Zabbix..."
+
     # Use unified exporter (handles both Prometheus and Zabbix)
     local exporter="${NFTBAN_LIB_DIR}/exporters/nftban_unified_exporter.sh"
 
     if [[ -x "$exporter" ]]; then
-        if [[ "$dry_run" == "true" ]]; then
-            echo ""
-            echo "Dry run - unified exporter would send to Zabbix"
-            echo "Server: $server"
-            echo "Hostname: $hostname"
-            # Show what would be sent
-            NFTBAN_ZABBIX_ENABLED=true "$exporter" --stdout 2>/dev/null | head -50
+        local exit_code=0
+        NFTBAN_ZABBIX_ENABLED=true "$exporter" || exit_code=$?
+        if [[ $exit_code -eq 0 ]]; then
+            _zabbix_print_success "Export run finished. The exporter does not report whether Zabbix accepted the metrics: check Latest data in Zabbix"
         else
-            NFTBAN_ZABBIX_ENABLED=true "$exporter"
-            local exit_code=$?
-            if [[ $exit_code -eq 0 ]]; then
-                _zabbix_print_success "Metrics pushed successfully"
-            else
-                _zabbix_print_error "Push failed (exit code: $exit_code)"
-                return $exit_code
-            fi
+            _zabbix_print_error "Push failed (exit code: $exit_code)"
+            return $exit_code
         fi
     else
         _zabbix_print_warning "Unified exporter not found: $exporter"
@@ -1390,7 +1394,7 @@ TEST OPTIONS:
 
 PUSH OPTIONS:
     --all               Push all metrics (including discovery)
-    --dry-run           Show what would be sent
+    --dry-run           Show the server and host name; send nothing
 
 TEMPLATE OPTIONS:
     --format yaml       Output format (only YAML is shipped)

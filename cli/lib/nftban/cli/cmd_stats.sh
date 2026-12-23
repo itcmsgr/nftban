@@ -1293,10 +1293,15 @@ nftban_stats_cmd_cleanup() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --days)
-                days="$2"
+                days="${2:-}"
+                if [[ ! "$days" =~ ^[1-9][0-9]{0,4}$ ]]; then
+                    echo "ERROR: --days takes a number of days from 1. No changes were made." >&2
+                    return 1
+                fi
                 shift 2
                 ;;
-            *)
+            *)  # v1.241: --dry-run was dropped and the old logs were deleted.
+                nftban_refuse_extra_args "stats cleanup" "Usage: nftban stats cleanup [--days N]. There is no dry run." "$1" || return 1
                 shift
                 ;;
         esac

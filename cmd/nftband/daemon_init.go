@@ -403,7 +403,7 @@ func (d *Daemon) Run() error {
 	}
 	// v1.241: the end of a temporary whitelist network (internal/setsync/whitelist_spans.go).
 	if nft := d.backend.GetNFTManager(); nft != nil {
-		go nft.WatchWhitelistRanges(d.ctx, 30*time.Second)
+		go nft.WatchWhitelistRanges(d.ctx, 5*time.Second)
 	}
 	d.lifecycle.CompletePhase(PhaseWorkersStart)
 

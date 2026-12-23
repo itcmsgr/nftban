@@ -59,6 +59,7 @@ declare -A SPEC=(
     [botscan]="nftban_cmd_botscan|_nftban_botscan_cmd_enable _nftban_botscan_cmd_disable"
     [botguard]="nftban_cmd_botguard|_nftban_botguard_enable _nftban_botguard_disable"
     [rbl]="nftban_cmd_rbl|nftban_cmd_rbl_disable"
+    [stats]="nftban_cmd_stats|nftban_stats_cleanup_logs"
     [pro]="nftban_cmd_pro|nftban_pro_cmd_disable"
     [firewall_logs]="nftban_cmd_firewall_logs|_fwlog_disable"
     [whitelist]="nftban_cmd_whitelist|nftban_whitelist_mgmt_add_ip nftban_whitelist_mgmt_remove_ip _nftban_wl_warn_still_stored"
@@ -200,7 +201,21 @@ for m in ddos portscan; do
         reaches "nftban_${m}_$v" "$m" "$v" all
     done
 done
+echo "stats"
+refused --dry-run "Usage: nftban stats cleanup" stats cleanup --dry-run
+reaches "nftban_stats_cleanup_logs 30" stats cleanup --days 30
+for d in abc 0 -5 ""; do
+    seed; run stats cleanup --days "$d"
+    if [[ $RC -eq 1 && ! -s "$REC" ]]; then ok "refused: stats cleanup --days '$d'"; else no "stats cleanup --days '$d' rc=$RC reached=$(cat "$REC")"; fi
+done
 echo "zabbix"
+# push: the exporter is a recorder; without a server the command stops before it
+mkdir -p "$T/lib/exporters"
+printf '#!/bin/sh\necho "EXPORTER $*" >> "$REC"\n' > "$T/lib/exporters/nftban_unified_exporter.sh"; chmod 755 "$T/lib/exporters/nftban_unified_exporter.sh"
+zbx_push() { seed; printf 'NFTBAN_ZABBIX_ENABLED="true"\nNFTBAN_ZABBIX_SERVER="192.0.2.5"\n' | tee "$CONF/conf.d/zabbix.conf" > "$CONF/conf.d/zabbix.conf.local"; run zabbix push "$@"; }
+zbx_push;           if grep -q EXPORTER "$REC"; then ok "still runs: zabbix push"; else no "zabbix push rc=$RC: $OUT"; fi
+zbx_push --dry-run; if [[ $RC -eq 0 && ! -s "$REC" && "$OUT" == *"nothing was sent"* && "$OUT" == *"192.0.2.5"* ]]; then ok "sends nothing: zabbix push --dry-run"; else no "zabbix push --dry-run rc=$RC reached=$(cat "$REC"): $OUT"; fi
+zbx_push --dryrun;  if [[ $RC -eq 1 && ! -s "$REC" && "$OUT" == *"'--dryrun'"* ]]; then ok "refused: zabbix push --dryrun"; else no "zabbix push --dryrun rc=$RC: $OUT"; fi
 refused --dry-run "Usage: nftban zabbix setup" zabbix setup --server 192.0.2.5 --non-interactive --dry-run
 refused 192.0.2.5 "Usage: nftban zabbix setup" zabbix setup 192.0.2.5 --non-interactive
 reaches "_zabbix_config_set" zabbix setup --server 192.0.2.5 --non-interactive
