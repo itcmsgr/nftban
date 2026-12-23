@@ -189,6 +189,8 @@ nftban_boot_projection_inert_body() {
 # nftban_boot_projection_state [file] -> active | inert | missing | unknown
 nftban_boot_projection_state() {
     local f="${1:-$(nftban_boot_projection_path)}"
+    # v1.241 UX-13c: a directory that this account may not enter is "not read", not "missing".
+    [[ -d "${f%/*}" && ! -x "${f%/*}" ]] && { echo unknown; return 0; }
     [[ -e "$f" ]] || { echo missing; return 0; }
     [[ -r "$f" ]] || { echo unknown; return 0; }
     if grep -qxF -- "$NFTBAN_BOOT_PROJECTION_INERT_MARKER" "$f" 2>/dev/null; then echo inert; return 0; fi

@@ -856,7 +856,8 @@ _firewall_transition_health_cmd() {
             local res code reason
             res=$(fth_eval_health 2>/dev/null || echo "0|"); code="${res%%|*}"; reason="${res#*|}"
             case "$code" in
-                0) echo "Firewall transition health: OK" ;;
+                0) if fth_kernel_readable; then echo "Firewall transition health: OK"
+                   else echo "Firewall transition health: no recorded breach; current state not checked (the kernel ruleset could not be read)"; fi ;;
                 1) echo "Firewall transition health: WARNING — ${reason}" ;;
                 2) echo "Firewall transition health: ERROR — ${reason}" ;;
                 3) echo "Firewall transition health: CRITICAL — ${reason}" ;;

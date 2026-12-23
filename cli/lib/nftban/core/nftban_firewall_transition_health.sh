@@ -371,6 +371,10 @@ fth_note_blacklist_empty() {
 # fth_eval_health: READ-ONLY. Combine persisted counters + a fresh probe and
 # echo "STATUS_CODE|reason". Used by the health check + status surfaces.
 # -----------------------------------------------------------------------------
+# v1.241 UX-13c: an operator without CAP_NET_ADMIN cannot read the ruleset. That is "not checked",
+# never "missing". `nft list tables` succeeds with an empty answer when nothing is loaded.
+fth_kernel_readable() { "$FTH_NFT" list tables >/dev/null 2>&1; }
+
 fth_eval_health() {
     local svc floor tbl bl na
     svc=$(_fth_json_get service_port_breach_count 0); floor=$(_fth_json_get floor_breach_count 0)
@@ -379,8 +383,14 @@ fth_eval_health() {
     for v in svc floor tbl bl na; do [[ "${!v}" =~ ^[0-9]+$ ]] || printf -v "$v" 0; done
 
     # Fresh read-only probe (detects current drift even without a transition).
-    [[ "${FTH_SKIP_GATHER:-}" == "1" ]] || _fth_gather
-    _fth_compute_breaches
+    if [[ "${FTH_SKIP_GATHER:-}" == "1" ]]; then
+        _fth_compute_breaches
+    elif fth_kernel_readable; then
+        _fth_gather
+        _fth_compute_breaches
+    else
+        FTH_B_SVC=0; FTH_B_FLOOR=0; FTH_B_TABLE=0; FTH_REASON=""   # recorded counters only
+    fi
     # Classify on presence of EITHER persisted harm OR a current live breach.
     local f_svc=$(( svc + FTH_B_SVC )) f_floor=$(( floor + FTH_B_FLOOR )) f_tbl=$(( tbl + FTH_B_TABLE ))
     local code; code=$(_fth_classify "$f_svc" "$f_floor" "$f_tbl" "$bl" "$na")
