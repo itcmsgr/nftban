@@ -137,6 +137,7 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 - `nftban update local` and `nftban update git` run the installer again; both always failed before.
 - `nftban geoban update` downloads the address lists of the active countries, as its help says. Up to v1.240.0 it updated only the GeoIP lookup database. For that database use `nftban geoip update`.
 - The configuration files that a source install writes in `/etc/nftban` belong to `root:nftban`, as in the packages, so operators in the `nftban` group and the units of the `nftban` account can read them. A file that already exists is not changed.
+- **The watchdog no longer records a warning because it could not read a value.** On EL9 and EL10 with SELinux Enforcing the watchdog unit may not read the file-descriptor count, so every cycle was recorded as `degraded` and `nftban watchdog trends` showed `WARN` on a healthy host. As of v1.241 an unreadable count does not change the result, and `nftban watchdog report` prints `FILE DESCRIPTORS: not checked (no access)`. A high count still gives a warning. Older trend entries stay as they are.
 
 ### Added
 
@@ -154,6 +155,7 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 - EL10: units run the `nftban` command without the NFTBan SELinux domain. nftband itself is confined.
 - A rebuild can print a failure for very large feeds although the feeds are loaded.
 - The maintenance pass (every 15 minutes) takes longer than in v1.240.0, because each directory path is checked step by step. Measured on one Debian 13 VM with 4 vCPU: about 44 s instead of 26 s. nftband and enforcement do not wait for it.
+- After a permanent ban or unban, operators of the `nftban` group cannot read `/etc/nftban/blacklist.d/99-manual.conf` until the maintenance unit corrects its group. It runs every 15 minutes. `nftban permissions enforce` corrects it at once. Ban and unban work in the meantime.
 - `nftban update local` and `nftban update git` on a host that was installed from the RPM or DEB show the version in the package database, for example `v1.240.0 → v1.240.0`, although the files of the new version are installed.
 - `nftban update git` does not build. A git clone has no binaries, so a new version is refused until you run `./build.sh` in the clone and repeat the command. A build of the same version from an older commit is not detected.
 
