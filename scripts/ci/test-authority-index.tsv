@@ -622,6 +622,7 @@ stats_manual_cache_v150_test	cli/lib/nftban/tests/stats_manual_cache_v150_test.s
 stats_manual_provenance_v206_1_test	cli/lib/nftban/tests/stats_manual_provenance_v206_1_test.sh	metrics	test	stats	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 stats_producer_reconcile_v152_test	cli/lib/nftban/tests/stats_producer_reconcile_v152_test.sh	metrics	test	stats	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 stats_status_truth_v150_test	cli/lib/nftban/tests/stats_status_truth_v150_test.sh	cli	test	stats-status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+status_advice_truth_ux13_v1241_test	cli/lib/nftban/tests/status_advice_truth_ux13_v1241_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 status_auto_reports_producer_v1241_test	cli/lib/nftban/tests/status_auto_reports_producer_v1241_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 status_consistency_v153_test	cli/lib/nftban/tests/status_consistency_v153_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 status_converging_protected_v1241_test	cli/lib/nftban/tests/status_converging_protected_v1241_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			

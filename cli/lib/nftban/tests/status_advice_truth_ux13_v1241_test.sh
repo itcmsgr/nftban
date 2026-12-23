@@ -83,7 +83,7 @@ has "$SY" "Config divergence (portscan): unexpected live kernel objects from the
     && ok "D4 cross-mode drift is not reported as 'not in kernel'" || no "D4 portscan drift line" "$(grep -i divergence <<<"$SY")"
 n=$(grep -c "fix: nftban firewall rebuild (rebuilds the nftban tables from the configuration; rules added to them outside NFTBan are removed)" <<<"$SY")
 [[ "$n" -eq 2 ]] && ok "D5 rebuild advice names its consequence (once per module)" || no "D5 rebuild consequence lines" "count=$n"
-JS=$(run "$CORE" "$CORE" "output_json" | grep -m1 '"config_divergence"')
+JS=$(run "$CORE" "$CORE" "output_json" | grep '"config_divergence"')
 [[ "$JS" == '  "config_divergence": ["ddos", "portscan"],' ]] && ok "D6 --json config_divergence = [ddos, portscan]" || no "D6 --json config_divergence" "got '$JS'"
 VCACHE=""
 SY=$(run "$CORE" "$CORE" "_status_section_system PROTECTED")
