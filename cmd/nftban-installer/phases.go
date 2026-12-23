@@ -73,9 +73,12 @@ type phaseData struct {
 	// FileExists / mtime / size: a stale artifact from a previous run exists but was
 	// not established, and telling those apart is the entire point of this signal.
 	bootProjectionReady bool
-	// rulesNotLoaded: the final assertion pass of this run found an NFTBan table or the input
-	// chain missing from the kernel. Read by report().
-	rulesNotLoaded bool
+	// rules: the NFTBan rules in the kernel, read when a run does not end well and at the end of
+	// every repair. Read by report(). The zero value means present or not read.
+	rules rulesState
+	// rulesHeld: the rules are absent and --repair did not load them, with the reason and the next
+	// command for the operator.
+	rulesHeld, rulesHeldNext string
 	// v1.98.x PR-14-pre: source-install fields. Populated from cfg in main()
 	// before phases run. When source is true, Prepare and Configure take
 	// additional branches for user/group creation, payload staging from
@@ -1296,20 +1299,30 @@ func phaseValidate(ctx context.Context, exec executor.Executor, sf *state.StateF
 	}
 	reason := "failed assertions after safe auto-fix: " + strings.Join(reasonParts, "; ")
 	log.Warn("VALIDATE_2: %d assertions still failed — DEGRADED: %s", len(failed2), reason)
-	pd.rulesNotLoaded = rulesMissing(failed2)
+	pd.rules = readRules(exec)
 	return sf.Transition(state.StateDegraded, state.PhaseValidate, reason)
 }
 
-// rulesMissing reports whether a failed assertion says that an NFTBan table or the input chain is
-// not in the kernel. report() then names the command that loads the rules.
-func rulesMissing(failed []string) bool {
-	for _, n := range failed {
-		switch n {
-		case "nftban_table_ip", "nftban_table_ip6", "nftban_input_chain":
-			return true
+// rulesState is what the kernel says about the NFTBan rules.
+type rulesState int
+
+const (
+	rulesPresent rulesState = iota // both tables with their input chain
+	rulesAbsent                    // the kernel was read and a table or an input chain is missing
+	rulesUnknown                   // the kernel could not be read: never a success
+)
+
+// readRules reads the kernel. A table without its input chain protects nothing.
+func readRules(exec executor.Executor) rulesState {
+	if exec.Run("nft", "list", "tables").ExitCode != 0 {
+		return rulesUnknown
+	}
+	for _, fam := range []string{"ip", "ip6"} {
+		if !exec.NftTableExists(fam, "nftban") || exec.Run("nft", "list", "chain", fam, "nftban", "input").ExitCode != 0 {
+			return rulesAbsent
 		}
 	}
-	return false
+	return rulesPresent
 }
 
 // validateDisabledRun is phaseValidate for a run that skipped enforcement
