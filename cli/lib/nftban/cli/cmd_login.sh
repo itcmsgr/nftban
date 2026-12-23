@@ -1638,7 +1638,7 @@ COMMANDS:
     install [TARGET]    Install/provision login monitoring
     help                Show this help message
 
-NOTE: Login health is part of 'nftban health check' (read-only); repairs: 'nftban health fix'
+NOTE: Login health is part of 'nftban health check' (read-only); repairs: 'nftban health fix <target>'
 
 MONITORED SERVICES (auto-detected):
     System:
@@ -1812,7 +1812,7 @@ nftban_cmd_login() {
         health-fix)
             echo "NOTE: Login health checks are now part of the main autoheal system."
             echo ""
-            echo "Use: nftban health check (read-only) — repairs: nftban health fix"
+            echo "Use: nftban health check (read-only) — repairs: nftban health fix <target>"
             echo ""
             ;;
         logs)
