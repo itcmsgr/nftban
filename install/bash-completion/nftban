@@ -31,7 +31,7 @@ _nftban() {
     # ==========================================================================
 
     # Core commands
-    local status_cmds="--json help"
+    local status_cmds="--json --brief --quiet pending queue help"
     local health_cmds="check truth summary brief nagios json diagnostics fix enforce binaries geoip pro registries install verify conflicts config resources rbl botscan botguard fhs posture security --auto-heal --json help"
     local validate_cmds="--json help"
     local config_cmds="validate audit doctor local diff show get defaults overrides set reset reset-all apply status help"
@@ -432,6 +432,11 @@ _nftban() {
                         retention) COMPREPLY=($(compgen -W "help" -- "${cur}")) ;;
                     esac
                     ;;
+                firewall)
+                    case "${sub_cmd}" in
+                        forward) COMPREPLY=($(compgen -W "status list allow remove migrate help" -- "${cur}")) ;;
+                    esac
+                    ;;
                 queue)
                     case "${sub_cmd}" in
                         dlq) COMPREPLY=($(compgen -W "list retry retry-all purge show" -- "${cur}")) ;;
@@ -580,6 +585,13 @@ _nftban() {
                             # URL completion - no suggestions
                             COMPREPLY=()
                             ;;
+                    esac
+                    ;;
+                firewall)
+                    case "${sub_cmd} ${words[3]}" in
+                        "forward allow"|"forward remove")
+                            COMPREPLY=($(compgen -W "egress uplink publish route hostzone" -- "${cur}")) ;;
+                        "forward migrate") COMPREPLY=($(compgen -W "--confirm" -- "${cur}")) ;;
                     esac
                     ;;
                 port)

@@ -2251,7 +2251,9 @@ COMMANDS:
     github [VERSION]    Update from GitHub releases (RPM/DEB packages)
     git [BRANCH]        Update from git repository (requires git install)
     local PATH          Install from local directory path
-    force               Force reinstall/update (fixes dpkg, removes immutable flags)
+    force               Force reinstall/update (fixes dpkg, removes immutable flags).
+                        Also --force. Installs the package again when its version is
+                        already installed; success only when files were replaced
     rollback            Restore previous version from backup (fixes dpkg first)
     repair              Fix broken install (dpkg state, immutable flags, restore backup)
     recommit            Recompute a stale DEGRADED install_state from live post-install
