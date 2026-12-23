@@ -155,6 +155,9 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 - Counters, feeds, timers, services, reports and status read their real sources (#1731, #1732, #1735, #1748, #1775).
 - commit-confirm: a resolved apply leaves no armed retry timer and no failed rollback unit (#1753).
 - `nftban update` accepts a COMMITTED record only when this update wrote it (#1757).
+- **`nftban-installer --repair` and `nftban update recommit` check the kernel before they report success.** When the install record was COMMITTED but the firewall tables were missing, both exited 0 and changed nothing. As of v1.241 `--repair` loads the missing rules, and both exit non-zero while the rules are absent or cannot be read. `--repair` does not start a firewall that was stopped or switched off, and does not take over from another active firewall; it names the next command.
+- `nftban update repair` reports a clean result only after the firewall check passed. It said `Repair completed successfully` after the package steps alone.
+- `nftban metrics status` shows how many NFTBan series the local Node Exporter serves now. On Debian and Ubuntu, `nftban metrics enable` reported success while Node Exporter served none, because the distribution package reads another directory. NFTBan does not change that setting; the status names it. A failed `metrics enable` download no longer fills `/run`.
 - `nftban enable` downloads the GeoIP database (about 7 MB) when GeoIP is on and the database is missing. It called a command that does not exist, so nothing was downloaded. A failure is reported.
 - `nftban wizard` uses the correct name of the blocklist.de SSH feed and shows a feed that could not be enabled. Selected feeds block only after `nftban feeds enable`.
 - EL9 and EL10: a source install, new or over an existing NFTBan, loads the policy module and sets the SELinux labels, so nftband runs in its own domain. It also generates the log-retention policy, as the packages do.
@@ -174,7 +177,7 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 
 - **Automatic installation of updates does not complete.** `nftban update auto enable` turns the timer on, but the unit cannot write the package database. The installed version does not change. Use `nftban update`. The update check works. Planned for v1.242.
 - The update record check above protects updates that are started from v1.241 or later, not the upgrade from v1.240.0 itself.
-- `nftban-installer --repair` does not load missing firewall tables again (same in v1.240.0). Use `nftban firewall rebuild`.
+- When `nftables.service` was stopped, `nftban-installer --repair` does not start it. It exits 1 and names `nftban nftables start`.
 - EL9 and EL10: `nftban-health-fix.service` cannot repair file modes under SELinux. As of v1.241 it reports this: as a warning for runtime files that no other account can write, as a failure for everything else. The maintenance unit, which runs every 15 minutes, repairs them.
 - EL9: the RBL check timer, when enabled, ends with exit code 3, and a report email started by a unit is not delivered.
 - EL10: units run the `nftban` command without the NFTBan SELinux domain. nftband itself is confined.
