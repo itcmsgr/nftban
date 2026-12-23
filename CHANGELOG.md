@@ -63,6 +63,7 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 - Forward rules cover container egress, published ports (IPv4 and IPv6), routes and host zones (#1697, #1741). `nftban firewall forward status` shows the policy, bridges, uplinks and unmanaged rules; `nftban firewall forward migrate` shows the plan for rules added by hand.
 - On a host with a container runtime where NFTBan does not enforce yet, the installer finishes INACTIVE. Review `nftban firewall forward status`, then run `nftban enable` (#1741).
 - `nftban enable` refuses when iptables rules of another firewall are loaded. If it disabled ufw, firewalld or the iptables service before that, it starts them again, checks them, and says so.
+- `nftban health conflicts --fix` warns before it disables the other firewall when NFTBan is not active, because the host then has no firewall until `nftban enable`. Up to v1.240.0 it said that NFTBan is now the primary firewall. Its restore commands now unmask firewalld first; without that they failed.
 - A forwarded packet from an allowed bridge is dropped when its source address does not route back to that bridge (#1697). This check needs support in the kernel. Where it is missing, for example on Ubuntu 22.04 with kernel 5.15, all other rules are loaded without it, and `nftban firewall forward status` says so.
 - For forwarded traffic, bans apply on WAN interfaces only; internal interfaces are out of ban scope (#1741).
 - Docker's own tables are no longer reported as ghost tables (#1692).

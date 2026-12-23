@@ -1965,6 +1965,8 @@ _nftban_conflicts_backup() {
             st="${en:-unknown} ${act:-unknown}"
             echo "unit ($fw): $u enabled=${en:-unknown} active=${act:-unknown}" >> "$dir/MANIFEST"
             if [[ "$st" == enabled* || "$act" == active ]]; then
+                # nftban_remove_firewalld masks it; a masked unit cannot be enabled.
+                [[ "$u" != firewalld ]] || restore+=("systemctl unmask $u")
                 restore+=("systemctl enable --now $u")
             fi
         done < <(_nftban_conflict_units "$fw")
@@ -2117,10 +2119,16 @@ nftban_remove_conflicts() {
     done
     echo ""
 
+    # v1.241: with NFTBan installed but not active, nothing protects the host after this step.
+    if [[ "$(nftban_check_firewall_authority)" != nftban ]]; then
+        echo "WARNING: NFTBan is NOT active on this host. After this step the host has NO active firewall"
+        echo "         until NFTBan is activated: nftban enable"
+        echo ""
+    fi
+
     # Confirm unless --yes
     if [[ "$auto_yes" != true ]]; then
         echo "These firewalls will be DISABLED (not uninstalled), after a backup of their state."
-        echo "NFTBan will take over firewall protection."
         echo ""
         read -p "Continue? (yes/no) [no]: " confirm
         if [[ "$confirm" != "yes" && "$confirm" != "y" ]]; then
@@ -2174,8 +2182,14 @@ nftban_remove_conflicts() {
     echo "Backup of their state: ${NFTBAN_CONFLICTS_BACKUP_DIR:-none} (restore commands in RESTORE)"
     echo "=============================================="
     echo ""
-    echo "NFTBan is now the primary firewall."
-    echo "Run 'nftban health' to verify."
+    if [[ "$(nftban_check_firewall_authority)" == nftban ]]; then
+        echo "NFTBan is now the primary firewall."
+        echo "Run 'nftban health' to verify."
+    else
+        echo "WARNING: NFTBan is NOT active: the firewall(s) above are off and NFTBan does not protect this host."
+        echo "  Activate NFTBan now:  nftban enable"
+        echo "  Or go back:           run the commands in ${NFTBAN_CONFLICTS_BACKUP_DIR:-the backup directory}/RESTORE"
+    fi
     echo ""
 
     return 0
