@@ -428,7 +428,7 @@ nftban_whitelist_remove_ip() {
 # A stored network that contains the address puts it back too; the range check is nftban-core's.
 # Read-only; the exit code of the removal is unchanged.
 _nftban_wl_warn_still_stored() {  # IP|CIDR
-    local ip="${1,,}" dir f line lines tok what exp exp_s next
+    local ip="${1,,}" dir f line lines tok what cov exp exp_s next
     local core_bin="${NFTBAN_CORE_BIN:-/usr/lib/nftban/bin/nftban-core}"
     dir="$(dirname "$_NFTBAN_MANUAL_WHITELIST_PATH")"
     for f in "$dir"/*.conf; do
@@ -447,8 +447,9 @@ _nftban_wl_warn_still_stored() {  # IP|CIDR
             what="$1 is still stored in $f"
             if [[ "${tok,,}" != "$ip" ]]; then
                 [[ -x "$core_bin" ]] || continue
-                printf '{"baseline":["%s"],"kernel":["%s"],"sessions":[]}' "$ip" "$tok" | "$core_bin" whitelist-coverage 2>/dev/null \
-                    | jq -e '(.missing_from_kernel | length) == 0 and ((.bad_baseline // []) | length) == 0' >/dev/null 2>&1 || continue
+                # The helper exits 1 when the network is wider than the address, so its exit code is not the answer.
+                cov=$(printf '{"baseline":["%s"],"kernel":["%s"],"sessions":[]}' "$ip" "$tok" | "$core_bin" whitelist-coverage 2>/dev/null) || true
+                jq -e '(.missing_from_kernel | length) == 0 and ((.bad_baseline // []) | length) == 0' <<< "$cov" >/dev/null 2>&1 || continue
                 what="$1 is inside the network $tok, which is still stored in $f"
             else
                 tok="$1"

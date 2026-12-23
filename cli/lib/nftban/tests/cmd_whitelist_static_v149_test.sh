@@ -224,7 +224,7 @@ assert_contains "$T8D" "STORED_CHECK 1.2.3.4"                     "T8.9 default 
 # removes it; "Removed" alone was false assurance, because the next sync restored the address.
 # ---------------------------------------------------------------------------
 echo; echo "[T9] an entry still stored in a file is named"
-stored() { ( set +e; eval "$(static_env)"; eval "$(awk '/^_nftban_wl_warn_still_stored\(\)/{c=1} c{print} c&&/^}/{exit}' "$WL_SRC")"; _nftban_wl_warn_still_stored "$1"; echo "RC=$?" ) 2>&1; }
+stored() { ( set +e -o pipefail; eval "$(static_env)"; eval "$(awk '/^_nftban_wl_warn_still_stored\(\)/{c=1} c{print} c&&/^}/{exit}' "$WL_SRC")"; _nftban_wl_warn_still_stored "$1"; echo "RC=$?" ) 2>&1; }
 in_file() { rm -f "$SANDBOX"/*.conf; printf '%b' "$2" > "$SANDBOX/$1"; }
 in_file 99-manual.conf '192.0.2.21  # ADDED_BY=x\n'
 T9A=$(stored 192.0.2.21)
@@ -246,7 +246,8 @@ cat > "$SANDBOX/cov" <<'COV'
 #!/bin/bash
 r=$(cat); m='["x"]'
 case "$r" in *'"192.0.2.21"'*'"192.0.2.16/28"'*|*'"2001:db8:21::9"'*'"2001:db8:21::/64"'*) m='[]' ;; esac
-printf '{"missing_from_kernel":%s,"bad_baseline":[]}\n' "$m"
+printf '{"missing_from_kernel":%s,"extra_in_kernel":["x"],"bad_baseline":[]}\n' "$m"
+exit 1   # as nftban-core does when the network is wider than the address
 COV
 chmod 755 "$SANDBOX/cov"; export NFTBAN_CORE_BIN="$SANDBOX/cov"
 in_file 99-manual.conf '198.51.100.0/24\n192.0.2.16/28  # ADDED_BY=x\n'
