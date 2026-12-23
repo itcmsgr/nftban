@@ -151,6 +151,7 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 
 ### Fixed
 
+- **NFTBan works the same in every system language.** On a host whose system locale is not English, the classic PortScan engine could ignore every line that it read from the systemd journal, so it issued no automatic bans from that source. With a Turkish locale, country codes and settings with the letter I were refused. As of v1.241 NFTBan runs its own commands in one fixed locale; the language and time zone of the server do not change. `nftban status` no longer shows a service uptime of 20810 days.
 - A rebuild or recovery started by a systemd unit works with SELinux Enforcing on EL9 and EL10 (#1733).
 - **The automatic recovery also starts when the firewall rules do not load at boot.** The unit that watches the recovery marker started after the marker was written, so the host stayed on the emergency rules until someone ran a rebuild. As of v1.241 it starts before the boot load.
 - On systemd 257 (EL10, Debian 13), units that change to the `nftban` account can do so (#1775).

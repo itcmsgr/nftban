@@ -1072,7 +1072,7 @@ nftban_fw_pkg_wording() {
 
 if command -v ufw >/dev/null 2>&1; then
     # ufw: prefer its own status for the active determination.
-    if ufw status 2>/dev/null | grep -q "Status: active"; then
+    if LANGUAGE="" LC_ALL=C ufw status 2>/dev/null | grep -q "Status: active"; then
         nftban_fw_pkg_wording "ufw" "ufw" "dnf remove ufw" "active"
     else
         nftban_fw_pkg_wording "ufw" "ufw" "dnf remove ufw" "inactive"
@@ -1128,7 +1128,7 @@ fi
 
 # Check ufw
 if command -v ufw >/dev/null 2>&1; then
-    if ufw status 2>/dev/null | grep -q "Status: active"; then
+    if LANGUAGE="" LC_ALL=C ufw status 2>/dev/null | grep -q "Status: active"; then
         echo "[!] WARNING: ufw is ACTIVE"
         echo "    NFTBan manages nftables directly and may conflict with ufw."
         echo "    Recommended action:"

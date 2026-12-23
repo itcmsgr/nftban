@@ -12,6 +12,11 @@
 
 set -Eeuo pipefail
 
+# v1.241: one fixed locale inside NFTBan, whatever the system or the SSH client uses. Localized dates,
+# messages and letter ranges broke detection (PortScan journal reader) and validation. Not TZ: log times stay local.
+unset LANGUAGE
+export LC_ALL=C.UTF-8
+
 # Guard: prevent double-loading
 [[ -n "${NFTBAN_ENV_LOADED:-}" ]] && return 0
 NFTBAN_ENV_LOADED="true"

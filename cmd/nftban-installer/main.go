@@ -125,6 +125,9 @@ func exemptOpSucceeded(pd *phaseData) bool {
 }
 
 func main() {
+	// v1.241: child processes print dates and messages in one fixed locale; their output is parsed.
+	_ = os.Unsetenv("LANGUAGE")
+	_ = os.Setenv("LC_ALL", "C.UTF-8")
 	cfg := parseFlags()
 
 	// v1.228.0 Item 2 — READ-ONLY post-install verification, terminal.
