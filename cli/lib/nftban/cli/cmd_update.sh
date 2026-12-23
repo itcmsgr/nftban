@@ -209,6 +209,12 @@ EOF
     printf "  │ Package Family:   %-38s │\n" "$family"
     printf "  │ Expected Package: %-38s │\n" "$expected_pkg"
     echo "  └─────────────────────────────────────────────────────────┘"
+    # v1.241 UX-01: say so when no release publishes the package this host would need.
+    if [[ "$expected_pkg" != "unknown" ]] && ! _nftban_package_published "$expected_pkg"; then
+        echo "  ⚠️  $expected_pkg is NOT published: NFTBan ships no package for ${distro} ${version}."
+        local _pub; _pub=$(_nftban_published_packages)
+        echo "     Published: ${_pub//$'\n'/ }"
+    fi
     echo ""
 
     echo "  ┌─────────────────────────────────────────────────────────┐"
@@ -252,8 +258,10 @@ EOF
             echo "    • Installing el10 on el9 will FAIL (glibc incompatibility)"
             ;;
         deb)
-            echo "    • Debian packages: debian11, debian12, debian13"
-            echo "    • Ubuntu packages: ubuntu20.04, ubuntu22.04, ubuntu24.04, ubuntu26.04"
+            # v1.241 UX-01: from the published-package list (debian11 / ubuntu20.04 were
+            # listed here but are not published).
+            echo "    • Debian packages: $(_nftban_published_targets debian)"
+            echo "    • Ubuntu packages: $(_nftban_published_targets ubuntu)"
             echo "    • Debian packages MAY work on Ubuntu (with warnings)"
             echo "    • Ubuntu packages will NOT work on Debian"
             ;;
