@@ -260,12 +260,15 @@ nftban_cmd_setup() {
         ENABLE_NOW=${ENABLE_NOW:-n}
     fi
 
+    local _setup_enabled=skipped
     if [[ "$ENABLE_NOW" == "y" || "$ENABLE_NOW" == "Y" ]]; then
         echo ""
         if nftban enable; then
+            _setup_enabled=yes
             echo ""
-            echo "  ✅ NFTBan enabled and running!"
+            echo "  ✅ nftban enable: exit 0"
         else
+            _setup_enabled=failed
             echo ""
             echo "  ⚠️  Enable had issues - check output above"
         fi
@@ -278,52 +281,43 @@ nftban_cmd_setup() {
     # =============================================================================
     echo ""
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    echo "🎉 Setup Complete!"
+    echo "Setup finished"
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo ""
 
-    if [[ "$ENABLE_NOW" == "y" || "$ENABLE_NOW" == "Y" ]]; then
-        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+    if [[ "$_setup_enabled" == yes ]]; then
+        # v1.241 UX-13d: facts only. This screen measures nothing; the state comes from the
+        # commands it names. It used to promise safety, also after a failed enable, and to
+        # recommend 'nftban profile enable <name>', which does not exist.
+        echo "NFTBan is enabled. To see what is in force now:"
+        echo "  • nftban status    (firewall state and the state of each module)"
+        echo "  • nftban health    (kernel and daemon checks)"
         echo ""
-        echo "✅ SUCCESS! Your server is now PROTECTED!"
+        echo "Before you close this session, test a NEW SSH login to this server."
+        echo "If the output above says PENDING CONFIRM, run the 'nftban firewall confirm' command it"
+        echo "printed; without it the change is rolled back automatically."
         echo ""
-        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+        echo "What NFTBan can block, each only while its module is switched on:"
+        echo "  • repeated failed logins    (nftban login status)"
+        echo "  • port scans                (nftban portscan status)"
+        echo "  • addresses in threat feeds (nftban feeds status)"
         echo ""
-        echo "What we're protecting you from:"
-        echo "  🛡️  SSH brute force attacks (bad login attempts blocked)"
-        echo "  🛡️  Port scanning attacks (hackers scanning your server)"
-        echo "  🛡️  Known bad IPs (threat intelligence feeds)"
-        echo "  🛡️  Unauthorized access attempts"
+        echo "Next steps (optional, from a root shell):"
+        echo "  • Choose modules by answering 3 questions: nftban wizard"
+        echo "    (saves the answers in /etc/nftban/nftban.conf.local, then switches on the login monitor"
+        echo "    and the modules you chose; it does not open ports)"
+        echo "  • Open a port for everyone:       nftban port add 80 tcp in"
+        echo "  • Open a port for one address:    nftban port allow add 3306 from <IP>"
+        echo "  • Block a country:                nftban geoban ban <CC>   (example: CN)"
         echo ""
-        echo "What I protected for you automatically:"
-        echo "  ✅ SSH (port 22) - Protected by NFTBan login monitoring (brute force protection)"
-        echo "  ✅ Basic firewall - Only allows what you need"
-        echo ""
-        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-        echo ""
-        echo "✅ You're safe! Bad guys can't break in via SSH!"
-        echo "✅ You can close this window and sleep well! 😴"
-        echo ""
-        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-        echo ""
-        echo "Want to explore more later? (Optional)"
-        echo ""
-        echo "Running other services? I have ready-made profiles!"
-        echo "  • Web server (nginx/Apache):     nftban profile enable web-server"
-        echo "  • Mail server (Postfix/Dovecot): nftban profile enable mail-server"
-        echo "  • Database (MySQL/PostgreSQL):   nftban profile enable database"
-        echo "  • Everything (maximum):          nftban profile enable maximum"
-        echo ""
-        echo "Or open a port manually:"
-        echo "  • nftban port add 80 tcp in    (allow web traffic)"
-        echo "  • nftban port allow add 3306 from <IP>  (allow MySQL from one address)"
-        echo ""
-        echo "Quick commands:"
-        echo "  • Check status: nftban status"
-        echo "  • Block a country: nftban geoban ban CN"
-        echo "  • Get help: nftban help"
+        echo "Current settings (read-only): nftban profile show"
+    elif [[ "$_setup_enabled" == failed ]]; then
+        echo "'nftban enable' did not finish. Do not assume that the server is protected."
+        echo "  1. Read the lines above for the reason"
+        echo "  2. Check the state: nftban status"
+        echo "  3. Try again: nftban enable"
     else
-        echo "NFTBan is installed but NOT enabled."
+        echo "NFTBan is installed but this setup did not enable it."
         echo ""
         echo "To enable manually:"
         echo "  1. Review config: /etc/nftban/nftban.conf"
@@ -332,7 +326,7 @@ nftban_cmd_setup() {
     fi
 
     echo ""
-    echo "📖 Documentation: /usr/share/nftban/docs/"
+    echo "📖 Documentation: https://github.com/itcmsgr/nftban/wiki"
     echo "🆘 Help: nftban help"
     echo "🩺 Health check: nftban health check"
     echo ""
