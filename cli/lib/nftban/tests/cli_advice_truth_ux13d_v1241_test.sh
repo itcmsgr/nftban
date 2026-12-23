@@ -214,6 +214,27 @@ while IFS=' ' read -r _ verb sub; do
 done < <(printf '%s\n' "${OK_SCREEN##*Setup }" | grep -oE 'nftban (profile|port|geoban|login|portscan|feeds|firewall) [a-z][a-z-]*' | sort -u)
 [[ "$n" -ge 5 ]] && ok "F8i the final screen was read ($n two-word commands)" || no "F8i only $n commands found on the final screen"
 
+echo "--- F9. nftban wizard: catalogue feed names, a failed feed is shown ---"
+WIZ="$L/cli/cmd_wizard.sh"; CAT="$ROOT/install/config/feeds.conf"
+names="$(code "$WIZ" | grep -oE '(feeds enable|_wizard_enable_feed|feeds_suggest=.*[",} ])[ ]*[A-Z][A-Z0-9_]{3,}' | grep -oE '[A-Z][A-Z0-9_]{3,}$' | sort -u)"
+[[ "$(grep -c . <<<"$names")" -ge 2 ]] && ok "F9a feed names found in the wizard" || no "F9a feed names found in the wizard" "$names"
+while IFS= read -r nm; do
+    grep -E "^FEED_${nm}_URL=" "$CAT" >/dev/null && ok "F9b wizard feed $nm is in the shipped catalogue" || no "F9b wizard feed $nm is not in the shipped catalogue"
+done <<<"$names"
+# The real _wizard_enable_modules with 'nftban' stubbed: one feed fails, the other works.
+wizard_feeds(){
+    bash -c 'set -Eeuo pipefail
+        nftban(){ if [[ "$1 $2" == "feeds enable" ]]; then echo "asked:$3" >&2; [[ "$3" == SPAMHAUS_DROP ]] || { echo "ERROR: stub reason" >&2; return 1; }; fi; return 0; }
+        eval "$(awk "/^_wizard_enable_(feed|modules)\\(\\) \\{/{f=1} f{print} f&&/^}/{f=0}" "$1")"
+        ENABLE_DDOS=0 ENABLE_PORTSCAN=0 ENABLE_METRICS=0 ENABLE_FEEDS=1 ROLE_SSH=1 ROLE_WEB=1
+        _wizard_enable_modules; echo "WENT_ON"' _ "$WIZ" 2>&1
+}
+WOUT="$(wizard_feeds)" || true
+has "F9c a failed feed is reported with its reason" "$WOUT" "BLOCKLISTDE_SSH is not active: ERROR: stub reason"
+has "F9d the next feed is still enabled" "$WOUT" "✓ SPAMHAUS_DROP"
+has "F9e the wizard goes on after a failed feed" "$WOUT" "WENT_ON"
+has "F9f the wizard names the feeds master switch" "$WOUT" "only while feeds are switched on: nftban feeds enable"
+
 echo
 echo "=== PASS=$PASS FAIL=$FAIL ==="
 [[ "$FAIL" -eq 0 ]] || exit 1

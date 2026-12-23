@@ -161,7 +161,7 @@ _wizard_ask_questions() {
 
     # Feeds - suggest based on role
     local feeds_suggest=""
-    [[ "$ROLE_SSH" -eq 1 ]] && feeds_suggest="BLOCKLIST_DE_SSH"
+    [[ "$ROLE_SSH" -eq 1 ]] && feeds_suggest="BLOCKLISTDE_SSH"
     [[ "$ROLE_WEB" -eq 1 ]] && feeds_suggest="${feeds_suggest:+$feeds_suggest, }SPAMHAUS_DROP"
     [[ -n "$feeds_suggest" ]] && echo "     (Suggested feeds for your services: $feeds_suggest)"
 
@@ -398,6 +398,19 @@ _wizard_write_config() {
 # ENABLE MODULES
 # =============================================================================
 
+# _wizard_enable_feed <catalogue name>: select one feed; a failure is shown with its reason and
+# does not stop the wizard (v1.241: it was hidden, also for a name the catalogue does not have).
+_wizard_enable_feed() {
+    local out="" why
+    if out=$(nftban feeds enable "$1" 2>&1); then
+        echo "      ✓ $1"
+        return 0
+    fi
+    why=$(printf '%s\n' "$out" | awk 'NF{l=$0} END{print l}')
+    echo "      ✗ $1 is not active: ${why:-no reason given, see: nftban feeds list}"
+    return 0
+}
+
 _wizard_enable_modules() {
     echo ""
     echo "  Enabling modules..."
@@ -425,11 +438,12 @@ _wizard_enable_modules() {
         echo "    → Enabling threat feeds..."
         # Enable suggested feeds based on role
         if [[ "$ROLE_SSH" -eq 1 ]]; then
-            nftban feeds enable BLOCKLIST_DE_SSH >/dev/null 2>&1 || true
+            _wizard_enable_feed BLOCKLISTDE_SSH
         fi
         if [[ "$ROLE_WEB" -eq 1 ]]; then
-            nftban feeds enable SPAMHAUS_DROP >/dev/null 2>&1 || true
+            _wizard_enable_feed SPAMHAUS_DROP
         fi
+        echo "      Selected feeds block only while feeds are switched on: nftban feeds enable"
     fi
 
     # Metrics
