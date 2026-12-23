@@ -1447,7 +1447,8 @@ _nftban_migrate_reports_to_log() {
                         # it wrote its own), so the firewall loaded before is normally still active.
                         log_error "PACKAGE INSTALLED — THIS INSTALL STEP DID NOT FINISH (installer exit ${INSTALLER_EXIT})."
                         log_error "INSTALL_STATE=COMMITTED is the record of an earlier install, not of this one. The firewall"
-                        log_error "loaded before is not removed by this; check it: nftban status. Then run the recovery above."
+                        log_error "loaded before is not removed by this; check it: nftban status."
+                        log_error "When no other installer is running: /usr/lib/nftban/bin/nftban-installer --repair"
                     else
                         log_error "PACKAGE INSTALLED — FIREWALL NOT ACTIVATED (INSTALL_STATE=${_nb_st:-unknown}, installer exit ${INSTALLER_EXIT})."
                         log_error "dpkg/apt report the package files only. NFTBan has no firewall authority on this host:"

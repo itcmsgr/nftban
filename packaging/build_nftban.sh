@@ -1779,7 +1779,8 @@ if [ -x "\$NFTBAN_INSTALLER" ]; then
                 # v1.241: the record of an earlier install (see packaging/deb/postinst).
                 echo "[NFTBan] PACKAGE INSTALLED — THIS INSTALL STEP DID NOT FINISH (installer exit \${INSTALLER_EXIT})."
                 echo "[NFTBan] INSTALL_STATE=COMMITTED is the record of an earlier install, not of this one. The firewall"
-                echo "[NFTBan] loaded before is not removed by this; check it: nftban status. Then run the recovery above."
+                echo "[NFTBan] loaded before is not removed by this; check it: nftban status."
+                echo "[NFTBan] When no other installer is running: /usr/lib/nftban/bin/nftban-installer --repair"
             else
                 echo "[NFTBan] PACKAGE INSTALLED — FIREWALL NOT ACTIVATED (INSTALL_STATE=\${_nb_st:-unknown}, installer exit \${INSTALLER_EXIT})."
                 echo "[NFTBan] rpm reports the package files only. NFTBan has no firewall authority on this host:"

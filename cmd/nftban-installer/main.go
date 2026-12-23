@@ -244,6 +244,7 @@ func main() {
 		log.Warn("could not read state file: %v", err)
 	} else if err == nil {
 		previousVersion = sf.Version
+		cfg.recordedVersion = sf.Version
 		log.Debug("previous state: %s (phase=%s, mode=%s, version=%s)", sf.State, sf.PhaseReached, sf.Mode, sf.Version)
 	}
 
@@ -642,12 +643,22 @@ func runRepair(ctx context.Context, exec executor.Executor, sf *state.StateFile,
 	// failure and changes neither the state nor the exit code.
 	fhs.EnsureAuditorReports(exec, log)
 
-	if sf.State == state.StateCommitted {
+	// v1.241: a record of another version means that the installer step of the installed version
+	// did not run or did not finish. Nothing in that record is about this version, so there is no
+	// phase to resume and no verdict to carry forward: the whole transaction runs.
+	otherVersion := cfg.recordedVersion != "" && cfg.recordedVersion != version.Version
+
+	if sf.State == state.StateCommitted && !otherVersion {
 		log.Info("system already COMMITTED, nothing to repair")
 		return report(sf, log)
 	}
 
 	startPhase := sf.State.ResumePhase()
+	if otherVersion {
+		log.Info("the install record is of version %s, the installed version is %s: running the whole installer step", cfg.recordedVersion, version.Version)
+		startPhase = state.PhaseDetect
+		sf.Mode = "upgrade"
+	}
 	log.Info("resuming from phase %s", startPhase)
 	log.StateChange(string(sf.State), "repair", fmt.Sprintf("resume_from=%s", startPhase))
 
