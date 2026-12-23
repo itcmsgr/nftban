@@ -106,7 +106,7 @@ Interpretation rules:
 | **BotGuard** (HTTP Guard) | HTTP abuse and connection attacks | nftables HTTP signals | Go daemon with centralized enforcement |
 | **BotScan** (HTTP Exploit Scanner) | Malicious HTTP requests and exploit probes | Web access logs | Scheduled scanner + daemon consumer (centralized enforcement) |
 | **Portscan Detection** | Reconnaissance and connection scanning | Connection-pattern analysis | Go daemon module + centralized enforcement |
-| **Login Monitoring** | Brute-force and authentication abuse | Journald, service logs, panel logs, web-auth logs, Suricata | Go daemon detection + centralized enforcement (legacy shell path in-tree, not deployed) |
+| **Login Monitoring** | Brute-force and authentication abuse | Journald, service logs, panel logs, web-auth logs, Suricata | Go daemon detection + centralized enforcement (the deprecated `nftban login run` monitor is alert only) |
 | **Blacklist & Threat Feeds** | Known hostile addresses | Manual entries and external intelligence feeds | Centrally synchronized enforcement |
 | **Suricata Integration** | IDS-detected network threats | Suricata EVE JSON (external IDS) | External IDS producer + NFTBan processing |
 | **RBL Monitoring** | Server-IP reputation and mail-delivery blocklisting risk | Public IPv4/IPv6 DNSBL checks | Scheduled and on-demand; observe-only; alerts and reports (no bans, no nftables writes) |

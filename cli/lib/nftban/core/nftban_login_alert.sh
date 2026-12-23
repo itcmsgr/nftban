@@ -1096,58 +1096,10 @@ nftban_login_track_failed() {
                 nftban_login_send_alert "Failed Login Attempts" "$user" "$ip" "$service" "FAILED" \
                     "Failed attempts: ${NFTBAN_FAILED_ATTEMPTS[$key]} in ${elapsed} seconds"
 
-                # BAN THE IP (v1.0 replaces fail2ban)
-                local ban_reason="${service} brute-force (${NFTBAN_FAILED_ATTEMPTS[$key]} failed attempts)"
-
-                # Ban deduplication: skip if IP is already banned (v1.79.0 BUG-2 FIX)
-                # Uses composite helper to check BOTH state file AND nft set.
-                # This prevents duplicate ban commands during daemon restart window
-                # when nft sets are empty but state file still has the ban record.
-                if nftban_is_ip_banned "$ip"; then
-                    nftban_login_alert_log "IP $ip already banned, skipping duplicate ban"
-                else
-                    nftban_login_alert_log "Banning IP $ip for ${ban_reason}"
-
-                    # Use NFTBAN_BIN from central config (set during install
-                    # by the installer's Configure phase — RPM/DEB scriptlets
-                    # or the Go installer's --source payload staging).
-                    # Config is single source of truth - no runtime detection.
-                    local nftban_cmd="${NFTBAN_BIN:-/usr/sbin/nftban}"
-
-                    # Pre-flight checks with clear error messages
-                    if [[ ! -x "$nftban_cmd" ]]; then
-                        nftban_login_alert_log "ERROR: NFTBAN_BIN=$nftban_cmd not executable. Check config /etc/nftban/nftban.conf"
-                    else
-                        # Check if daemon socket exists (IPC required for banning)
-                        local ipc_socket="${NFTBAN_RUN_DIR:-/run/nftban}/nftband.sock"
-                        if [[ ! -S "$ipc_socket" ]]; then
-                            nftban_login_alert_log "ERROR: Cannot ban $ip - daemon not running (socket missing: $ipc_socket)"
-                        else
-                            # Execute ban with retry on failure (BUG-L61 FIX)
-                            # Capture exit code properly before || true prevents set -e crash
-                            local ban_output ban_exit ban_retries=0 ban_max_retries=3
-                            while [[ $ban_retries -lt $ban_max_retries ]]; do
-                                ban_output=$("$nftban_cmd" ban "$ip" --source login --reason "${service}_brute_force (${NFTBAN_FAILED_ATTEMPTS[$key]} failed attempts)" 2>&1) && ban_exit=0 || ban_exit=$?
-                                if [[ $ban_exit -eq 0 ]]; then
-                                    break
-                                fi
-                                # v1.19.20 FIX
-                                ((ban_retries++)) || true
-                                if [[ $ban_retries -lt $ban_max_retries ]]; then
-                                    nftban_login_alert_log "WARN: Ban attempt $ban_retries/$ban_max_retries failed for $ip, retrying in ${ban_retries}s..."
-                                    sleep "$ban_retries"
-                                else
-                                    nftban_login_alert_log "ERROR: Ban failed after $ban_max_retries attempts (exit=$ban_exit): $ban_output"
-                                fi
-                            done
-                        fi
-                    fi
-
-                    # BUG-L60 FIX: Removed bash-side bans.log write to eliminate duplicate entries.
-                    # The Go daemon (banlog.LogBan()) is the SINGLE WRITER to bans.log.
-                    # The ban command at line 1072 triggers the daemon which writes to bans.log.
-                    # Previous code here called nftban_login_write_bans_log() creating a second entry.
-                fi
+                # v1.241 (owner GO 2026-12-23): ALERT ONLY. This deprecated monitor never bans;
+                # nftband's LoginMon does. Do not add a ban call here
+                # (tests/login_run_alert_only_v1241_test.sh checks it).
+                nftban_login_alert_log "ALERT ONLY: $ip not banned by the legacy monitor ($service, ${NFTBAN_FAILED_ATTEMPTS[$key]} failed attempts)"
 
                 # Reset counter
                 unset 'NFTBAN_FAILED_ATTEMPTS[$key]'

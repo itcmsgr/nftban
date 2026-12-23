@@ -390,15 +390,15 @@ _nftban_login_suricata_check_threshold() {
     local source="$3"
 
     if (( $(echo "$score >= ${LOGIN_SURICATA_THRESHOLD_BLOCK_LONG:-0.65}" | bc -l) )); then
-        # Long ban
+        # Long threshold
         local duration="${LOGIN_SURICATA_BAN_DURATION_LONG:-3600}"
-        nftban_login_log "INFO" "Banning $ip (long) - score: $score, source: $source"
+        nftban_login_log "INFO" "Threshold reached by $ip (long) - score: $score, source: $source"
         nftban_login_ban "$ip" "suricata_${source}" "$duration" "suricata"
         _nftban_login_suricata_clear_ip "$ip"
     elif (( $(echo "$score >= ${LOGIN_SURICATA_THRESHOLD_BLOCK_SHORT:-0.45}" | bc -l) )); then
-        # Short ban
+        # Short threshold
         local duration="${LOGIN_SURICATA_BAN_DURATION_SHORT:-900}"
-        nftban_login_log "INFO" "Banning $ip (short) - score: $score, source: $source"
+        nftban_login_log "INFO" "Threshold reached by $ip (short) - score: $score, source: $source"
         nftban_login_ban "$ip" "suricata_${source}" "$duration" "suricata"
         _nftban_login_suricata_clear_ip "$ip"
     fi

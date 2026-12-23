@@ -569,12 +569,13 @@ grep_check \
     'throttl' \
     "$LOGIN_ALERT"
 
-# 8j. Ban retry logic with backoff on failure
-if grep -qE 'ban_retries' "$LOGIN_ALERT" 2>/dev/null || \
-   grep -qE 'ban_max_retries' "$LOGIN_ALERT" 2>/dev/null; then
-    check "Alert: ban retry logic with backoff on transient failures" 0
+# 8j. Legacy monitor is alert only
+# v1.241 (owner GO 2026-12-23): the legacy monitor is alert only, so there is no ban to retry.
+if grep -qF 'ALERT ONLY: $ip not banned by the legacy monitor' "$LOGIN_ALERT" 2>/dev/null && \
+   ! grep -qE '"\$nftban_cmd" ban' "$LOGIN_ALERT" 2>/dev/null; then
+    check "Alert: legacy monitor reports the threshold and never bans" 0
 else
-    check "Alert: ban retry logic with backoff on transient failures" 1
+    check "Alert: legacy monitor reports the threshold and never bans" 1
 fi
 
 # =============================================================================

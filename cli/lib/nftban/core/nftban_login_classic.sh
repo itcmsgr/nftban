@@ -588,21 +588,21 @@ _nftban_login_classic_process_event() {
 
     # Check thresholds
     if (( $(echo "$score >= ${LOGIN_CLASSIC_THRESHOLD_BLOCK_LONG:-0.65}" | bc -l) )); then
-        # Long ban
+        # Long threshold
         local duration="${LOGIN_CLASSIC_BAN_DURATION_LONG:-3600}"
-        nftban_login_log "INFO" "Banning $ip (long) - score: $score, service: $service"
+        nftban_login_log "INFO" "Threshold reached by $ip (long) - score: $score, service: $service"
         nftban_login_ban "$ip" "${service}_brute_force" "$duration" "$service"
         _nftban_login_classic_clear_ip "$ip"
     elif (( $(echo "$score >= ${LOGIN_CLASSIC_THRESHOLD_BLOCK_SHORT:-0.45}" | bc -l) )); then
-        # Short ban
+        # Short threshold
         local duration="${LOGIN_CLASSIC_BAN_DURATION_SHORT:-900}"
-        nftban_login_log "INFO" "Banning $ip (short) - score: $score, service: $service"
+        nftban_login_log "INFO" "Threshold reached by $ip (short) - score: $score, service: $service"
         nftban_login_ban "$ip" "${service}_brute_force" "$duration" "$service"
         _nftban_login_classic_clear_ip "$ip"
     elif [[ $count -ge $threshold ]]; then
-        # Threshold-based ban (fallback)
+        # Threshold-based alert (fallback)
         local duration="${LOGIN_CLASSIC_BAN_DURATION_SHORT:-900}"
-        nftban_login_log "INFO" "Banning $ip (threshold) - count: $count, service: $service"
+        nftban_login_log "INFO" "Threshold reached by $ip (threshold) - count: $count, service: $service"
         nftban_login_ban "$ip" "${service}_threshold" "$duration" "$service"
         _nftban_login_classic_clear_ip "$ip"
     fi

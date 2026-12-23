@@ -893,6 +893,17 @@ nftban_login_cmd_test() {
 nftban_login_cmd_run() {
     # Run login monitoring (for service)
     # Uses consolidated login module for multi-service detection
+    # v1.241 (owner GO 2026-12-23): alert-only; this monitor never bans.
+    cat >&2 <<'WARN'
+WARNING: Legacy login monitor
+
+This command is deprecated and operates in alert-only mode.
+Automatic IP blocking is disabled for this legacy monitor.
+
+Use the supported LoginMon service for active protection.
+See: nftban login status
+
+WARN
 
     # Normalize boolean value (accepts true/TRUE/yes/YES/1/on/ON)
     local alert_enabled
@@ -1612,7 +1623,8 @@ COMMANDS:
                         (legacy shell monitor — not started by any service)
     run                 DEPRECATED (v1.241): run the legacy shell login monitor in
                         the foreground; no unit, timer or cron job starts it;
-                        still works; the only reader of LOGIN_MODE.
+                        ALERT ONLY: it reports and never bans.
+                        The only reader of LOGIN_MODE.
                         (legacy shell monitor — not started by any service)
                         nftband's LoginMon does the detection and bans.
     alert-mode [MODE]   Show email delivery mode or set realtime, digest or both
@@ -1684,6 +1696,8 @@ BAN THRESHOLDS:
     LOGIN_ACTION_MODE in /etc/nftban/conf.d/login/main.conf decides what
     nftband does with a failure (applied as of v1.241): alert reports and never
     bans; ban and both ban. An invalid value means alert only.
+    'nftban login run' never bans, whatever LOGIN_ACTION_MODE says.
+    LOGIN_BAN_COMMAND and LOGIN_BAN_REASON_PREFIX are not applied (v1.241).
     LOGIN_MODE is deprecated (v1.241): nftband reads the same authentication
     sources for every value (SSH from the systemd journal, plus the log files
     it discovers) and does not consume Suricata EVE alerts. An existing
