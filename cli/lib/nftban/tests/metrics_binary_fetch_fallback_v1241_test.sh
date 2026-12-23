@@ -84,6 +84,17 @@ out=$(run "$T/b3")
 [[ "$out" == *"neither wget nor curl is installed"* && "$out" == *"nftban metrics enable"* && "$out" == *"rc=1"* ]] && ok "3a message names both tools and the re-run command" || bad "3a: $out"
 [[ ! -s "$T/calls" ]] && ok "3b no downloader ran" || bad "3b calls: $(cat "$T/calls")"
 
+echo "=== 4. an archive that cannot be unpacked leaves nothing behind ==="
+mkbin "$T/b4"; ln -sf "$(command -v tar)" "$T/b4/tar"; ln -sf "$(command -v gzip)" "$T/b4/gzip"
+printf '#!%s\necho broken > "${!###*/}"\n' "$BASH_BIN" > "$T/b4/curl"; chmod +x "$T/b4/curl"
+out=$(env -i PATH="$T/b4" NFTBAN_LIB_DIR="$LIB" NFTBAN_CONFIG_DIR="$T/conf" "$BASH_BIN" -c '
+    source "$1" >/dev/null 2>&1 || exit 90
+    set +e
+    eval "nftban_mktemp_dir() { mktemp -d -p \"$2\" x.XXXXXX; }"
+    nftban_metrics_install_from_binaries true; echo "rc=$?"' _ "$SRC" "$T/tmp" 2>&1)
+[[ "$out" == *"rc=1"* && "$out" == *"Could not unpack"* ]] && ok "4a the failure is reported" || bad "4a: $out"
+[[ -z "$(ls -A "$T/tmp")" ]] && ok "4b the download directory is removed" || bad "4b left: $(ls "$T/tmp")"
+
 echo ""
 echo "RESULT: PASS=$PASS FAIL=$FAIL"
 [[ $FAIL -eq 0 ]] && { echo "ALL PASS"; exit 0; }
