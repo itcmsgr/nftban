@@ -388,7 +388,7 @@ All packages under `internal/` are implementation details.
 - **Bash** and **systemd**: the versions shipped by the platforms listed above (the packages
   declare `bash >= 4.0`; a single cross-platform minimum for systemd is not verified)
 - **jq**: JSON processor
-- **Go 1.26.11+**: For building from source (optional; the `go` directive in `go.mod`)
+- **Go 1.26.12+**: For building from source (optional; the `go` directive in `go.mod`)
 
 Ubuntu 26.04 LTS (Resolute Raccoon) is a **Tier 1** target — released, packaged,
 and installable — see the [Quick Install — Tier 1](#tier-1--newer-platforms)

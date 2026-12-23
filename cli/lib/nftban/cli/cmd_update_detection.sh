@@ -565,7 +565,7 @@ _get_distro_package_name() {
                     echo "nftban-el${version}-x86_64.rpm"
                     ;;
                 fedora)
-                    # Fedora 39+ uses el10 compatible packages
+                    # Fedora 39+ is offered the el10 package; not tested on Fedora
                     if [[ "$version" -ge 39 ]]; then
                         echo "nftban-el10-x86_64.rpm"
                     else

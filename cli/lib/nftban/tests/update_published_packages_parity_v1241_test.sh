@@ -88,6 +88,10 @@ grep -q 'nftban-ubuntu20.04-amd64.deb is NOT published' <<< "$out" && ok "S4 ubu
 out=$(status el 9 rpm nftban-el9-x86_64.rpm)
 ! grep -q 'NOT published' <<< "$out" && grep -q 'el9 packages work on' <<< "$out" && ok "S5 el9 host: published, rpm notes unchanged" || bad "S5: $out"
 
+grep -q 'Fedora 39+' <<< "$out" && bad "S6 still says that el10 packages work on Fedora" || ok "S6 no untested Fedora promise"
+want=$(awk '$1=="go"{print $2}' "$ROOT/go.mod")
+grep -qF "**Go ${want}+**" "$ROOT/README.md" && ok "G1 README Go version == go.mod ($want)" || bad "G1 README Go version differs from go.mod ($want)"
+
 echo "RESULT: PASS=$PASS FAIL=$FAIL"
 [[ $FAIL -eq 0 ]] && echo "ALL PASS"
 [[ $FAIL -eq 0 ]]

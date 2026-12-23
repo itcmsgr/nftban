@@ -254,7 +254,7 @@ EOF
     case "$family" in
         rpm)
             echo "    • el9 packages work on: RHEL 9, Rocky 9, Alma 9, CentOS Stream 9"
-            echo "    • el10 packages work on: RHEL 10, Fedora 39+, CentOS Stream 10"
+            echo "    • el10 packages work on: RHEL 10, Rocky 10, Alma 10, CentOS Stream 10 (Fedora: not tested)"
             echo "    • Installing el10 on el9 will FAIL (glibc incompatibility)"
             ;;
         deb)
