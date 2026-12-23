@@ -182,6 +182,7 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 
 ### Known limitations
 
+- **SELinux hosts: the SSH port check inside nftband reads the SSH configuration, not the running listeners.** `nftban port remove` and `nftban port block` check both and refuse an SSH port. A request sent directly to the daemon socket is refused only for a port in the sshd configuration or in `ports.d/00-ssh.conf`. Each port removal also writes denials for `ss` to the audit log; the removal works. Measured on EL9.
 - **Automatic installation of updates does not complete.** `nftban update auto enable` turns the timer on, but the unit cannot write the package database. The installed version does not change. Use `nftban update`. The update check works. Planned for v1.242.
 - **Docker with `userland-proxy=true` (the default of Docker): a container cannot reach a published port through the host address.** The connection arrives on the input path of the host, and the input policy drops it. Access from outside works. To allow it, add a host zone for the bridge and a route rule with `--out host` (`nftban firewall forward help`), then rebuild. A host zone also drops every other new connection from that bridge to the host that has no host rule.
 - The corrected SSH client IP attribution was verified live over IPv4 on Ubuntu 24.04, Debian 13, Rocky 9 and Rocky 10. For IPv6 it is covered by unit tests only.
