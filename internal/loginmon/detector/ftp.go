@@ -146,6 +146,11 @@ func (d *FTPDetector) vsftpd(t []byte) Result {
 	if ci < 0 {
 		return Result{}
 	}
+	// v1.241: a second `: Client "` means client text (an FTP command, a file name, an anonymous
+	// password or the username) was logged in the same line: no trustworthy peer.
+	if bytes.Count(t, []byte(": Client \"")) != 1 {
+		return rejected(RejectAmbiguousPeer)
+	}
 	rest := t[ci+len(ftpVsftpdFail):]
 	q := bytes.IndexByte(rest, '"')
 	if q <= 0 {

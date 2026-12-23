@@ -96,16 +96,37 @@ var (
 	sshInvalidUserPfx = []byte("invalid user ")
 	sshAuthUserPfx    = []byte("authenticating user ")
 	sshDisconnecting  = []byte("Disconnecting ")
-	sshChangeOfUser   = []byte(": Change of username or service not allowed: (")
 )
 
-// sshReasonHasClientText reports a "Disconnecting ..." line whose reason repeats usernames and
-// service names of the client. They are printed AFTER the peer, and sshd cuts the reason at 100
-// characters, so the client can make the line end in "<any ip> port <n>". Such a line names no
-// trustworthy peer. Only the "Disconnecting" forms are checked: in the other forms the phrase
-// can only be part of the username, and must not stop them from being scored.
-func sshReasonHasClientText(msg []byte, f *sshForm) bool {
-	return bytes.HasPrefix(f.phrase, sshDisconnecting) && bytes.Contains(msg, sshChangeOfUser)
+// sshMaxMessage: a longer sshd message names no trustworthy peer. sshd hands syslog at most 500
+// characters. A pre-auth message is escaped twice, so one username byte can take 5 characters and
+// push the real peer off the end; journald then removes trailing spaces, so the cut line can be
+// about 100 characters shorter than 500. A genuine failure line is far below this limit.
+const sshMaxMessage = 384
+
+// sshDisconnectReason reports whether a "Disconnecting <who> <ip> port <n>: <reason>" message has
+// the one reason that is scored, written by sshd. Other reasons repeat client text AFTER the peer
+// (username change, unknown service name), and that text can copy the scored reason too. sshd cuts
+// a username at its first ':', so a second " port <digits>:" means the reason is client text.
+func sshDisconnectReason(msg []byte) bool {
+	head, ok := bytes.CutSuffix(bytes.TrimSuffix(msg, []byte(" [preauth]")), sshTooManySuffix)
+	if !ok {
+		return false
+	}
+	for {
+		i := bytes.Index(head, []byte(" port "))
+		if i < 0 {
+			return true
+		}
+		head = head[i+len(" port "):]
+		k := 0
+		for k < len(head) && head[k] >= '0' && head[k] <= '9' {
+			k++
+		}
+		if k > 0 && k < len(head) && head[k] == ':' {
+			return false
+		}
+	}
 }
 
 // isSSHProgram reports whether a syslog program name is sshd's (OpenSSH < 9.8 "sshd",
@@ -199,7 +220,8 @@ func (d *SSHDetector) detectSource(src Source, line []byte) Result {
 		// v1.238: confirmed success, checked only after every failure form.
 		return fromBool(d.detectAccepted(msg))
 	}
-	if sshReasonHasClientText(msg, f) {
+	if len(msg) >= sshMaxMessage ||
+		bytes.HasPrefix(f.phrase, sshDisconnecting) && !sshDisconnectReason(msg) {
 		return rejected(RejectAmbiguousPeer)
 	}
 	addr, tokStart, ok := sshPeer(msg, f.fromForm)

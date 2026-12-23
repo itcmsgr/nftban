@@ -301,7 +301,7 @@ func (r *Registry) SetDovecotPamOnly(b bool) {
 func NewMailDetector() *MailDetector {
 	return &MailDetector{
 		sigAuthenticator: []byte("authenticator"),
-		sigFailed:        []byte("failed"),
+		sigFailed:        []byte(" failed for "),
 	}
 }
 
@@ -338,10 +338,32 @@ func (d *MailDetector) Detect(line []byte) (Verdict, bool) {
 	return r.Verdict, r.Matched
 }
 
-// isEximCandidate is the exim failure prefilter ("authenticator" + "failed", any case).
+// eximHeaderTokensMax: date, time, zone, "[pid]" and the authenticator name, plus one for a
+// syslog header.
+const eximHeaderTokensMax = 6
+
+// isEximCandidate recognises "<header> <name> authenticator failed for ..." (any case). v1.241: the
+// phrase must follow the log header and the authenticator name directly. The two words used to
+// count anywhere in the line, so a delivery line with a recipient or subject chosen by a remote
+// party was read as a failed login of the server it was delivered to.
 func (d *MailDetector) isEximCandidate(b []byte) bool {
 	low := bytes.ToLower(b)
-	return bytes.Contains(low, d.sigAuthenticator) && bytes.Contains(low, d.sigFailed)
+	i := bytes.Index(low, d.sigAuthenticator)
+	if i < 0 || !bytes.HasPrefix(low[i+len(d.sigAuthenticator):], d.sigFailed) {
+		return false
+	}
+	head := bytes.Fields(low[:i])
+	if len(head) > eximHeaderTokensMax {
+		return false
+	}
+	for _, tok := range head {
+		for _, c := range tok {
+			if !isAlpha(c) && !(c >= '0' && c <= '9') && bytes.IndexByte([]byte("_-.:+[]/"), c) < 0 {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // exim runs the exim parser on a recognised failure line: no peer = ambiguous. v1.239: it is
