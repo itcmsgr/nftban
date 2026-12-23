@@ -458,7 +458,7 @@ func (d *Daemon) handleUnpersistBanRequest(params map[string]any) SocketResponse
 				log.Printf("[UNPERSIST] %s: unban failed (%v) and the stored entry could not be put back: %v", ip, err, uerr)
 				err = fmt.Errorf("%w; its stored entry was removed and could NOT be put back: %v", err, uerr)
 			} else {
-				err = fmt.Errorf("%w; its stored entry was put back, the ban stays", err)
+				err = fmt.Errorf("%w; its stored entry was put back; if part of it is open now, nftban sync blocks it again", err)
 			}
 		}
 	}

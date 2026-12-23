@@ -106,7 +106,7 @@ func TestUnban_StoredBanIsOneRequest(t *testing.T) {
 		{"address", "192.0.2.10", "", "has been UNBANNED!", map[string]any{"status": "unbanned"}, false},
 		{"range", "192.0.2.0/24", "", "✅ The ban on 192.0.2.0/24 was removed", map[string]any{"status": "unbanned"}, false},
 		{"range, in part", "192.0.2.0/24", "", "   - 192.0.2.128-192.0.2.255", still, false},
-		{"refused", "192.0.2.0/24", "country lists: permission denied; its stored entry was put back, the ban stays", "", nil, true},
+		{"refused", "192.0.2.0/24", "country lists: permission denied; its stored entry was put back; if part of it is open now, nftban sync blocks it again", "", nil, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := &oneRequestIPC{seqUnbanIPC: seqUnbanIPC{before: reply(true, "blacklist_manual_ipv4"), after: reply(false, "")}, kernel: c.kernel, refuse: c.refuse}
