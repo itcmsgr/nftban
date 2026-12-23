@@ -2055,8 +2055,9 @@ firewall_validate() {
     else
         # Human-readable: render validator JSON as text
         local _val_json
-        _val_json=$(_invoke_validator_json)
-        go_exit=$_validator_exit
+        # v1.241: the exit code comes from the substitution. _validator_exit is set in its subshell
+        # and is lost here, so the text form returned 0 for a firewall that is DOWN.
+        _val_json=$(_invoke_validator_json) || go_exit=$?
         if [[ -n "$_val_json" ]] && command -v jq >/dev/null 2>&1; then
             local _val_status
             _val_status=$(echo "$_val_json" | jq -r '.status' 2>/dev/null)
