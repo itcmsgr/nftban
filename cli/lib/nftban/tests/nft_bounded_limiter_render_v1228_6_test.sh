@@ -213,7 +213,34 @@ elif command -v nft >/dev/null 2>&1; then
         -e 's/__CT_LIMIT_HTTP__/150/g' -e 's/__CT_LIMIT_MAIL__/150/g' \
         -e '/^__FWD_EGRESS_ELEMENTS__$/d' -e '/^__FWD_UPLINK_ELEMENTS__$/d' \
         "$BASE" > "$COMPOSED"
-    for f in "${RENDERED[@]}"; do cat "$f" >> "$COMPOSED"; done
+    # v1.241: compose what production loads. The base declares the BotGuard sets, and the sets
+    # renderer declares only the sets the kernel lacks, so on a host running this base it emits
+    # none of them. STAGE 1 rendered with every set absent (to check the full fragment); composing
+    # that output here declared each set twice in one batch, and nft refused it ("File exists").
+    # Re-render the sets fragment with a listing that reports the sets the base declares.
+    BG_SETS3="$(
+        export NFTBAN_FRAGMENT_DIR="$WORK/rules3.d"; mkdir -p "$NFTBAN_FRAGMENT_DIR"
+        nft() {
+            [[ "${1:-}" == "-t" ]] && shift
+            if [[ "${1:-}" == "list" && "${2:-}" == "sets" ]]; then
+                printf 'table %s nftban {\n' "${3:-ip}"
+                awk -v t="table ${3:-ip} nftban {" '$0 == t {p = 1; next} /^table / {p = 0}
+                    p && $1 == "set" && $3 == "{" {printf "\tset %s {\n\t}\n", $2}' "$BASE"
+                printf '}\n'
+                return 0
+            fi
+            echo "Error: No such file or directory" >&2
+            return 1
+        }
+        nft_fragment_render_http_botguard_sets 2>/dev/null
+    )" || BG_SETS3=""
+    for f in "${RENDERED[@]}"; do
+        if [[ "$(basename "$f")" == 14-http-botguard-sets.nft ]]; then
+            [[ -n "$BG_SETS3" ]] || { bad "NFT_PARSE BotGuard sets re-render against the base failed"; continue; }
+            f="$BG_SETS3"
+        fi
+        cat "$f" >> "$COMPOSED"
+    done
     if out=$(nft -c -f "$COMPOSED" 2>&1); then
         ok "NFT_PARSE composed base+fragments ($(nft --version | awk '{print $2}'))"
     elif grep -q 'Operation not permitted' <<<"$out"; then
