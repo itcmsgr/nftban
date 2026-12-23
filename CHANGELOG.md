@@ -191,7 +191,7 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 - EL9: the RBL check timer, when enabled, ends with exit code 3, and a report email started by a unit is not delivered.
 - EL10: units run the `nftban` command without the NFTBan SELinux domain. nftband itself is confined.
 - A rebuild can print a failure for very large feeds although the feeds are loaded.
-- The maintenance pass (every 15 minutes) takes longer than in v1.240.0, because each directory path is checked step by step. Measured on one Debian 13 VM with 4 vCPU: about 44 s instead of 26 s. nftband and enforcement do not wait for it.
+- The maintenance pass (every 15 minutes) takes longer than in v1.240.0, because each directory path is checked step by step. nftband and enforcement do not wait for it.
 - After a permanent ban or unban, operators of the `nftban` group cannot read `/etc/nftban/blacklist.d/99-manual.conf` until the maintenance unit corrects its group. It runs every 15 minutes. `nftban permissions enforce` corrects it at once. Ban and unban work in the meantime.
 - `nftban update local` and `nftban update git` on a host that was installed from the RPM or DEB show the version in the package database, for example `v1.240.0 → v1.240.0`, although the files of the new version are installed.
 - `nftban update git` does not build. A git clone has no binaries, so a new version is refused until you run `./build.sh` in the clone and repeat the command. A build of the same version from an older commit is not detected.
