@@ -153,6 +153,21 @@ func TestWhitelistSpans_Kernel(t *testing.T) {
 				}
 			}
 
+			// a range that another process loaded, without a sync afterwards: seen by the look
+			must("before the look", sync1([]string{f.a}, nil), []string{f.a}, []string{f.b})
+			nftOut(t, "add", "element", f.fam, "nftban", f.name, "{ "+strings.Replace(f.b, "21", "64", 1)+"-"+strings.Replace(f.b, "21", "70", 1)+" timeout 3s }")
+			before := writes()
+			m.lookAtWLRanges(f.tf, f.name)
+			time.Sleep(6 * time.Second)
+			if got := writes() - before; got != 4 { // look: set and elements; at the end: read and write
+				t.Fatalf("range of another process: %d connections, want 4", got)
+			}
+			must("after the look", nil, []string{f.a}, []string{strings.Replace(f.b, "21", "66", 1)})
+			m.lookAtWLRanges(f.tf, "whitelist_absent")
+			if out := nftOut(t, "list", "sets", f.fam); strings.Contains(out, "whitelist_absent") {
+				t.Fatalf("the look created a set:\n%s", out)
+			}
+
 			// the stored address is never absent while the set is rewritten
 			stop := make(chan struct{})
 			var wg sync.WaitGroup

@@ -24,6 +24,7 @@
 package setsync
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net/netip"
@@ -377,6 +378,36 @@ func (m *NFTManager) closeEndedWLRange(set *nftables.Set) {
 		return
 	}
 	m.armWLRange(set, st, wlRangeRetry)
+}
+
+// WatchWhitelistRanges looks at both whitelist sets at start and then at every interval, until ctx
+// ends. A firewall load, reload or rollback writes the sets from another process; without this look
+// nftband would not know the end of a timed range that came in that way. The first look writes the
+// set once (wlRangeState.written). It never creates a table or a set, and a failed look is repeated.
+func (m *NFTManager) WatchWhitelistRanges(ctx context.Context, every time.Duration) {
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		m.lookAtWLRanges(nftables.TableFamilyIPv4, "whitelist_ipv4")
+		m.lookAtWLRanges(nftables.TableFamilyIPv6, "whitelist_ipv6")
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+func (m *NFTManager) lookAtWLRanges(family nftables.TableFamily, name string) {
+	conn, err := m.readConn()
+	if err != nil {
+		return
+	}
+	set, err := conn.GetSetByName(&nftables.Table{Name: "nftban", Family: family}, name)
+	if err != nil || !isWhitelistSet(set) {
+		return // not loaded
+	}
+	_, _, _ = m.updateWhitelistSet(set, func(cur []wlSpan) ([]wlSpan, error) { return cur, nil })
 }
 
 // updateWhitelistSet reads the set, lets change compute the wanted content and replaces the set in
