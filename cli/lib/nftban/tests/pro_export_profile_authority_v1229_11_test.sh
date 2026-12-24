@@ -52,14 +52,21 @@ source "$P" 2>/dev/null || { echo "cannot source profile"; exit 1; }
 # ⛔ ONLY that field. botguard.runtime/effective, ddos.runtime and
 # portscan.runtime were NOT added: the lab proves botguard emits `config` alone,
 # and nothing is admitted merely because symmetry would look tidy.
-expected="blacklist_feeds_state blacklist_geoban_state blacklist_manual_entries blacklist_manual_state consistency_status hostname module_botguard_config module_ddos_config module_ddos_effective module_ddos_structural module_loginmon_config module_loginmon_effective module_loginmon_runtime module_loginmon_structural module_portscan_config module_portscan_effective module_portscan_structural nftban_version observed_at overall_status schema_version server_id service_state"
+# v1.242 profile version 2: hostname removed (owner decision 2026-11-28). This test demanded it before.
+expected="blacklist_feeds_state blacklist_geoban_state blacklist_manual_entries blacklist_manual_state consistency_status module_botguard_config module_ddos_config module_ddos_effective module_ddos_structural module_loginmon_config module_loginmon_effective module_loginmon_runtime module_loginmon_structural module_portscan_config module_portscan_effective module_portscan_structural nftban_version observed_at overall_status schema_version server_id service_state"
 actual="$(nftban_pro_profile_fields | sort | tr '\n' ' ' | sed 's/ $//')"
 if [[ "$actual" == "$expected" ]]; then
-    ok "P1 permitted set is EXACTLY the reviewed 23 fields"
+    ok "P1 permitted set is EXACTLY the reviewed 22 fields"
 else
     no "P1 permitted set changed — review required"
     echo "      expected: $expected"
     echo "      actual  : $actual"
+fi
+
+if ! nftban_pro_profile_permits hostname && [[ "$NFTBAN_PRO_PROFILE_VERSION" == 2 ]] && [[ "$(code)" != *hostname* ]]; then
+    ok "P1b hostname is DENIED and the profile version is 2"
+else
+    no "P1b hostname is permitted, or the version is not 2 ('$NFTBAN_PRO_PROFILE_VERSION')"
 fi
 
 # --- P2 EVERY ENTRY HAS A DECLARED PRODUCER ------------------------------------
