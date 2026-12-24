@@ -1417,7 +1417,11 @@ nftban_daemon_restart() {
 nftban_daemon_start() {
     nftban_service_clear_failed "nftband.service"
     nftban_service_clear_failed "nftband.socket"
-    systemctl start nftband.service
+    systemctl start nftband.service && return 0
+    # v1.242 (BUG-REBUILD-STEP8-DAEMON-RESTART-DENIED-IN-NFTBAND-T-EL9): inside a service on
+    # Enterprise Linux with SELinux the CLI may not start units. nftband.socket starts the
+    # daemon on the first request, which needs no such permission.
+    declare -F nft_ipc_is_daemon_running >/dev/null 2>&1 && nft_ipc_is_daemon_running
 }
 
 # Start a specific service if enabled

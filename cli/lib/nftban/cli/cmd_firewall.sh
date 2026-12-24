@@ -4980,15 +4980,14 @@ _firewall_rebuild_core() {
     [[ "$quiet" == "false" ]] && echo "  [8/12] Re-applying protection modules..."
     if ! systemctl is-active --quiet nftband.service 2>/dev/null; then
         [[ "$quiet" == "false" ]] && echo "    Daemon not running — attempting recovery..."
-        # Clear start-limit-hit then try to start
-        if command -v nftban_service_clear_failed &>/dev/null; then
-            nftban_service_clear_failed "nftband.service" 2>/dev/null || true
-            nftban_service_clear_failed "nftband.socket" 2>/dev/null || true
+        # Clear start-limit-hit then try to start (v1.242: or activate it through its socket)
+        if declare -F nftban_daemon_start >/dev/null 2>&1; then
+            nftban_daemon_start 2>/dev/null || true
         else
             systemctl reset-failed nftband.service 2>/dev/null || true
             systemctl reset-failed nftband.socket 2>/dev/null || true
+            systemctl start nftband.service 2>/dev/null || true
         fi
-        systemctl start nftband.service 2>/dev/null || true
         sleep 2
         if systemctl is-active --quiet nftband.service 2>/dev/null; then
             [[ "$quiet" == "false" ]] && echo "    Daemon recovered — proceeding with module re-enable"
