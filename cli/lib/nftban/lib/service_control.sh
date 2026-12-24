@@ -561,6 +561,25 @@ nftban_resolve_firewall_conflicts() {
 # Implements Minimum Safe State: either PROTECTED or explicit FAIL.
 # No partial success. No false "ACTIVE" state.
 # Usage: nftban_enable_all
+# v1.242: on a host with bridges (Docker, VMs) 'nftban enable' names what the forward policy drops,
+# in the time in which the administrator can still let the change roll back. Read-only.
+_nftban_enable_forward_note() {
+    local br recs
+    [[ "$(cat "${NFTBAN_IP_FORWARD_FILE:-/proc/sys/net/ipv4/ip_forward}" 2>/dev/null)" == 1 ]] || return 0
+    br=$(ip -o link show type bridge 2>/dev/null | awk -F': ' '{sub(/@.*/, "", $2); print $2}' | paste -sd' ' -) || br=""
+    [[ -n "$br" ]] || return 0
+    recs=$(grep -cE '^(egress|publish|route)\|' "${NFTBAN_CONFIG_DIR:-/etc/nftban}/forward.d/forward.conf" 2>/dev/null) || recs=0
+    echo "  ⚠️  This host forwards traffic for containers or virtual machines (bridges: $br)."
+    if [[ "$recs" -eq 0 ]]; then
+        echo "     NFTBan drops forwarded traffic, and nothing is allowed yet: published ports do not answer"
+        echo "     and containers have no outside connection."
+    else
+        echo "     NFTBan drops forwarded traffic that is not allowed ($recs allow row(s) are stored)."
+    fi
+    echo "     See what is dropped and the command to allow it: nftban firewall forward status"
+    return 0
+}
+
 nftban_enable_all() {
     if [[ $EUID -ne 0 ]]; then
         echo "ERROR: PolicyKit/polkit authorization failed or insufficient privileges (enable services)" >&2
@@ -842,6 +861,7 @@ nftban_enable_all() {
             _en_apply=$(printf '%s\n' "$_fw_out" | awk '!a { for (i = 1; i + 3 <= NF; i++) if ($i == "nftban" && $(i+1) == "firewall" && $(i+2) == "confirm") { a = $(i+3); break } } END { print a }') || _en_apply=""
             if [[ $_fw_rc -eq 0 ]]; then
                 echo "  ✅ Firewall activated as a PENDING change${_en_apply:+ (apply $_en_apply)}"
+                _nftban_enable_forward_note
             else
                 echo "  ❌ ERROR: Failed to initialize firewall (exit $_fw_rc)" >&2
                 if [[ -n "$_fw_out" ]]; then

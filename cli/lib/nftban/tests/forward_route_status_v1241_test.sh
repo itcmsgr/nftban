@@ -109,7 +109,7 @@ status(){
         # shellcheck source=/dev/null
         source "$LIB"; nftban_forward_status' 2>/dev/null
 }
-section(){ sed -n '/^Route row sources checked/,/^$/p' <<<"$1"; }
+section(){ sed -n '/^Route rows checked/,/^$/p' <<<"$1"; }
 within(){ # <fam> <net> <addr> -> rc
     env -i PATH="/usr/bin:/bin" NFTBAN_LIB_DIR="$REPO/cli/lib/nftban" LIB="$REPO/cli/lib/nftban/lib/nftban_forward.sh" \
         A="$1" B="$2" C="$3" bash -c 'source "$LIB"; _nftban_fwd_within "$A" "$B" "$C"' >/dev/null 2>&1
@@ -164,8 +164,14 @@ r="$(section "$(status "$REPO" "$d")")"
 
 d="$(mkfix s6 "$UPL"$'\n'"route|4|any|198.51.100.0/24|wan0|any|tcp|443|accept|lab|$D8"$'\n'"route|4|br-app0|any|wan0|any|tcp|443|accept|lab|$D8"$'\n'"route|4|br-app0|198.51.100.0/24|host|any|tcp|443|accept|lab|$D8" "$LINKS" "$(addr4 203.0.113.1/24)")"
 r="$(status "$REPO" "$d")"
-[[ -n "$r" && "$r" != *"Route row sources checked"* ]] \
+[[ -n "$r" && "$r" != *"Route rows checked"* ]] \
     && ok "S6 rows with in-interface any, source any or out-interface host -> no L2 section" || no "S6" "$(section "$r" | tr '\n' '|')"
+
+# v1.242 HEALTH-FORWARD-CHECKS: a row without a source, on an interface that is gone.
+d="$(mkfix s6b "$UPL"$'\n'"route|4|br-app0|any|wan0|any|any|any|accept|lab|$D8" $'lo\nwan0' "")"
+r="$(section "$(status "$REPO" "$d")")"
+[[ "$r" == *": MISSING (no interface named br-app0: this row matches nothing)"* ]] \
+    && ok "S6b a row without a source on a missing interface -> MISSING" || no "S6b" "$(tr '\n' '|' <<<"$r")"
 
 d="$(mkfix s7 "$UPL" "$LINKS" "")"
 printf 'table ip filter {\n\tchain FORWARD {\n\t\ttype filter hook forward priority filter; policy drop;\n\t}\n}\ntable ip6 filter {\n\tchain FORWARD {\n\t\ttype filter hook forward priority filter; policy accept;\n\t}\n}\n' > "$d/ruleset"

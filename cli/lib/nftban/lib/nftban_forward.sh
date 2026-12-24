@@ -557,6 +557,13 @@ nftban_forward_remove() {
 
 # D3: egress only for RECOGNISED and TESTED bridge shapes. v1.235 = Docker CE bridge
 # driver (docker0, br-<12 hex>). No override: an unrecognised bridge is refused.
+# _nftban_fwd_route_advice <bridge> : the row that lets one bridge out, with this host's uplink.
+_nftban_fwd_route_advice() {
+    local up
+    up=$(_nftban_fwd_default_route_ifaces 2>/dev/null) || up=""
+    [[ -n "$up" && "$up" != *$'\n'* ]] || up="<uplink>"
+    echo "nftban firewall forward allow route --family 4 --in $1 --out $up --proto any --action accept"
+}
 nftban_forward_recognised_bridge() { [[ "$1" == docker0 || "$1" =~ ^br-[0-9a-f]{12}$ ]]; }
 
 # -----------------------------------------------------------------------------
@@ -911,7 +918,8 @@ _nftban_fwd_route_state() {
     return 0
 }
 
-# _nftban_fwd_route_subnet_check <recs> : 20_ FINAL §6 L2, read-only. For each applied route
+# _nftban_fwd_route_subnet_check <recs> : 20_ FINAL §6 L2, read-only. v1.242: a row that names an
+# interface which does not exist is MISSING, with or without a source. For each applied route
 # row whose source is an address or prefix on a named in-interface, the source is compared with
 # the interface's current addresses (scope link left out). One line per row, named by interface,
 # subnet and ports only (C3): source inside / MISMATCH / MISSING / UNKNOWN. Never writes, never
@@ -928,12 +936,14 @@ _nftban_fwd_route_subnet_check() {
         [[ "$line" == route\|* ]] || continue
         IFS='|' read -r -a f <<<"$line"
         fam="${f[1]:-}" in="${f[2]:-}" src="${f[3]:-}"
-        [[ "$in" != any && "$src" != any && "${f[4]:-}" != host ]] || continue
         tuple="route $(_nftban_fwd_route_name "$line") IPv$fam $in $src -> ${f[4]:-} ${f[5]:-} ${f[6]:-} ${f[7]:-} ${f[8]:-}"
-        if ! _nftban_fwd_member "$in" "${la[@]}"; then
-            echo "  $tuple: MISSING (no interface named $in: this row matches nothing)"
-            continue
-        fi
+        for ifn in "$in" "${f[4]:-any}"; do
+            [[ "$ifn" == any || "$ifn" == host ]] || _nftban_fwd_member "$ifn" "${la[@]}" || {
+                echo "  $tuple: MISSING (no interface named $ifn: this row matches nothing)"
+                continue 2
+            }
+        done
+        [[ "$in" != any && "$src" != any && "${f[4]:-}" != host ]] || continue
         cur="" hit=0 unk=""
         while IFS=$' \t' read -r _ ifn kind addr rest; do
             [[ "${ifn%@*}" == "$in" && " $rest " != *" scope link "* ]] || continue
@@ -1079,7 +1089,9 @@ Usage: nftban firewall forward <command>
                                  rules in the nftban forward chain, bridges, uplinks,
                                  published ports and NFTBan's verdict for each
   list                           print the stored allows (/etc/nftban/forward.d/forward.conf)
-  allow egress <bridge>  [--comment TEXT]   let a recognised Docker bridge reach the uplinks
+  allow egress <bridge>  [--comment TEXT]   let a Docker bridge (docker0, br-<12 hex>) reach the uplinks:
+                                 every destination, protocol and port. A bridge with a name of
+                                 your own takes a route row instead (allow route --in <bridge>)
   allow uplink <iface>   [--comment TEXT]   an interface container egress may leave by
   allow publish <port>/<tcp|udp> --from <addr|prefix|any> --family 4|6 [--comment TEXT]
                                  open one published host port to one source (per family)
@@ -1122,8 +1134,10 @@ the port/route rows above.
 Whitelist scope: on host input a whitelisted source is accepted before any ban, rate limit or
 port rule. On forwarded traffic it is only exempt from the bans: it is never accepted here,
 and a port/route row that denies it still denies it.
-Rows are keyed by interface name. Docker recreates br-<id> on compose down/up; pin the name
-(driver_opts com.docker.network.bridge.name) or re-add the rows for the new bridge.
+Rows are keyed by interface name. Docker recreates br-<id> on compose down/up; set a name of your
+own (driver_opts com.docker.network.bridge.name) and allow it with a route row, or re-add the rows
+for the new bridge:
+  nftban firewall forward allow route --family 4 --in <bridge> --out <uplink> --proto any --action accept
 USAGE
 }
 
@@ -1233,7 +1247,9 @@ nftban_forward_allow_remove() {
     done
     kind="${key%%|*}"
     if [[ "$verb" == allow && "$kind" == egress ]] && ! nftban_forward_recognised_bridge "${key#egress|}"; then
-        echo "nftban: refused: '${key#egress|}' is not a recognised and tested bridge (supported: the Docker CE bridge driver: docker0, br-<12 hex>)" >&2
+        echo "nftban: refused: '${key#egress|}' is not a recognised and tested bridge for an egress allow (docker0, br-<12 hex>)" >&2
+        echo "  A bridge with another name (a name set in the compose file) is allowed with a route row:" >&2
+        echo "  $(_nftban_fwd_route_advice "${key#egress|}")" >&2
         return 1
     fi
     if [[ "$verb" == allow ]]; then
@@ -1586,12 +1602,14 @@ nftban_forward_status() {
     if [[ $'\n'"$recs" == *$'\n'egress\|* || "$recs" == egress\|* ]]; then
         echo "Egress allows checked against live interfaces (read-only; nothing is changed):"
         _nftban_fwd_egress_check "$recs"
+        echo "  Egress scope: UNRESTRICTED (every destination, protocol and port, through the allowed uplinks)."
+        echo "  To limit it: add a route row with --action drop, or use route rows instead of the egress allow."
         echo ""
     fi
     # v1.241 S3 L2 (20_ FINAL §6): each route row's source checked against its in-interface.
     out=$(_nftban_fwd_route_subnet_check "$recs")
     if [[ -n "$out" ]]; then
-        echo "Route row sources checked against live interface addresses (read-only; nothing is changed):"
+        echo "Route rows checked against live interfaces (read-only; nothing is changed):"
         printf '%s\n' "$out"
         echo ""
     fi
@@ -1613,9 +1631,9 @@ nftban_forward_status() {
             if [[ $'\n'"$recs"$'\n' == *$'\n'"egress|${b}"[$'|\n']* ]]; then echo "  $b: egress ALLOWED (stored)"
             elif (( _brt > 0 )); then echo "  $b: forwarding out of it allowed by $_brt route row(s) (stored)"
             elif _nftban_fwd_enforcing; _bfe=$?; (( _bfe == 2 )); then echo "  $b: no egress or route allow; UNKNOWN whether the NFTBan forward policy is active (the forward chain could not be read)"
-            elif (( _bfe == 1 )); then echo "  $b: no egress or route allow: forwarding out of it WOULD BE CUT at activation. To allow: nftban firewall forward allow route --family 4 --in $b --out <uplink> --proto any --action accept"
+            elif (( _bfe == 1 )); then echo "  $b: no egress or route allow: forwarding out of it WOULD BE CUT at activation. To allow: $(_nftban_fwd_route_advice "$b")"
             elif nftban_forward_recognised_bridge "$b"; then echo "  $b: recognised (Docker bridge${_bident:+; $(_nftban_fwd_ident_text "$_bident")}); not allowed. To allow: nftban firewall forward allow egress $b"
-            else echo "  $b: not a recognised and tested bridge (not supported)"; fi
+            else echo "  $b: not allowed. To allow (a bridge with its own name takes a route row): $(_nftban_fwd_route_advice "$b")"; fi
         done < <(printf '%s\n' "$out" 2>/dev/null)
     fi
     echo "Uplink candidates (default routes):"

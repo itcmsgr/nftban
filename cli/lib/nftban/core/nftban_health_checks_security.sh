@@ -1928,9 +1928,9 @@ nftban_health_check_forward_egress() {
 # same bridge name with another subnet, the row's source no longer matches (its traffic falls
 # to the default drop; nothing is widened). Read-only; reuses _nftban_fwd_route_subnet_check,
 # the same text `nftban firewall forward status` prints. Names interface + subnet only (C3).
-#   no route row with a named in-interface and a source  -> OK (nothing to check)
+#   no route row that names an interface                 -> OK (nothing to check)
 #   every source inside its interface's addresses         -> OK
-#   MISMATCH or interface MISSING                         -> WARNING
+#   MISMATCH or interface MISSING (also a row without a source, v1.242) -> WARNING
 #   store unreadable / `ip` failed / address unreadable   -> UNKNOWN (never OK)
 # shellcheck disable=SC2034  # NFTBAN_HEALTH_RESULTS/ISSUES are consumed by render functions externally
 nftban_health_check_forward_route_subnet() {
@@ -1960,7 +1960,7 @@ nftban_health_check_forward_route_subnet() {
     done <<<"$out"
     if [[ ${#warn[@]} -gt 0 ]]; then
         NFTBAN_HEALTH_WARNINGS+=("${warn[@]}")
-        NFTBAN_HEALTH_ISSUES[$key]="${#warn[@]} route row source(s) do not match their interface"
+        NFTBAN_HEALTH_ISSUES[$key]="${#warn[@]} route row(s) do not match a live interface"
         NFTBAN_HEALTH_RESULTS[$key]=$HEALTH_WARNING
         return "$HEALTH_WARNING"
     fi
