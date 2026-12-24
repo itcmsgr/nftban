@@ -9,6 +9,7 @@ package validator
 // and the kernel set reads are seams, no host nft, no nftban-core.
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -99,6 +100,42 @@ func TestFeedsKernelParity_NoFalseAlarms(t *testing.T) {
 			fs, _ := feedsParityRun(t, c.enforced, c.authOK, c.sets)
 			if findCode(fs, CodeFeedsKernelEmpty) != nil || findCode(fs, CodeFeedsKernelUnknown) != nil {
 				t.Fatalf("unexpected feeds finding: %+v", fs)
+			}
+		})
+	}
+}
+
+// v1.242: the stored entries are looked up, so a set filled by country ranges, a set that lost most
+// feed entries and an empty IPv6 set beside a full IPv4 set are seen.
+func TestFeedsKernelParity_StoredEntriesAbsent(t *testing.T) {
+	doc := `{"master":true,"enforced":["tor_exits"],"kernel":{"v4":{"stored":%d,"loaded":%d},"v6":{"stored":%d,"loaded":%d}}}`
+	for _, c := range []struct {
+		name string
+		n    [4]int
+		want string // "" = no finding
+	}{
+		{"all present", [4]int{15071, 15071, 40, 40}, ""},
+		{"new file, not synced yet", [4]int{1000, 600, 0, 0}, ""},
+		{"country ranges only", [4]int{15071, 0, 0, 0}, "only 0 of 15071 stored IPv4 feed entries"},
+		{"most lost", [4]int{15071, 120, 0, 0}, "only 120 of 15071 stored IPv4 feed entries"},
+		{"IPv6 empty", [4]int{15071, 15071, 40, 0}, "only 0 of 40 stored IPv6 feed entries"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			auth := parseFeedsAuthority([]byte(fmt.Sprintf(doc, c.n[0], c.n[1], c.n[2], c.n[3])))
+			old := countSetElementsStateFunc
+			t.Cleanup(func() { countSetElementsStateFunc = old })
+			countSetElementsStateFunc = func(string, string) (int, bool, bool) { return 500, true, false }
+			moduleFindings = nil
+			evaluateFeedsKernelParity(auth)
+			f := findCode(moduleFindings, CodeFeedsKernelEmpty)
+			if c.want == "" {
+				if f != nil {
+					t.Fatalf("false alarm: %+v", *f)
+				}
+				return
+			}
+			if f == nil || f.Severity != SeverityError || !strings.Contains(f.Message, c.want) || f.Remediation != "Run: nftban sync" {
+				t.Fatalf("want error with %q, got %+v", c.want, moduleFindings)
 			}
 		})
 	}

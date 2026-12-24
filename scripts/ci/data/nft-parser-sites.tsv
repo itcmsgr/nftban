@@ -62,7 +62,7 @@ cli/lib/nftban/exporters/nftban_unified_exporter_collect.sh	5
 cli/lib/nftban/exporters/nftban_unified_exporter_helpers.sh	1
 cli/lib/nftban/helpers/autoheal.sh	2
 cli/lib/nftban/lib/commit_confirm.sh	7
-cli/lib/nftban/lib/derived_state_reconcile.sh	2
+cli/lib/nftban/lib/derived_state_reconcile.sh	3
 cli/lib/nftban/lib/lifecycle_facts.sh	1
 cli/lib/nftban/lib/module_authority.sh	1
 cli/lib/nftban/lib/nftban_forward.sh	7

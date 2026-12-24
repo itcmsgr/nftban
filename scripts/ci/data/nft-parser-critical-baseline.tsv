@@ -38,6 +38,7 @@ cli/lib/nftban/exporters/nftban_unified_exporter_helpers.sh	out=$(nft -j -t list
 cli/lib/nftban/core/nftban_stats_format.sh	_ctr_out=$(nft list counter "${NFTBAN_TABLE_IPV4}" input_blacklist_drop 2>/dev/null) || _ctr_out=""	DISPLAY_ONLY	-
 cli/lib/nftban/lib/derived_state_reconcile.sh	out=$(nft -j list set "$1" nftban "$2" 2>/dev/null) || { echo UNKNOWN; return 1; }	HEALTH_VERDICT	-
 cli/lib/nftban/lib/derived_state_reconcile.sh	live=$(nft -j list set "$famtab" nftban "$set" 2>/dev/null) || { echo UNKNOWN; return 1; }	HEALTH_VERDICT	-
+cli/lib/nftban/lib/derived_state_reconcile.sh	white=$(nft -j list set "$famtab" nftban "${set/blacklist/whitelist}" 2>/dev/null) || white=""	HEALTH_VERDICT	-
 cli/lib/nftban/cli/cmd_firewall.sh	_snap_err=$( { timeout 30s nft list ruleset | cat > "$snapshot_dir/ruleset.nft"; } 2>&1 ) || _rc=$?	DESTRUCTIVE_DECISION	-
 cli/lib/nftban/cli/cmd_firewall.sh	{ timeout 30s nft -j list ruleset 2>/dev/null | cat > "$snapshot_dir/ruleset.json"; } || _json_rc=$?	DESTRUCTIVE_DECISION	-
 cli/lib/nftban/core/nftban_table_classify.sh	out="$(nft list table "$family" "$name" 2>/dev/null)" || rc=$?	DESTRUCTIVE_DECISION	-

@@ -90,7 +90,7 @@ nftban_health_check_modules() {
     # not enforced, or an authority that cannot be decided is a WARNING with its reason key.
     local _fa _fa_core="${NFTBAN_LIB_DIR}/bin/nftban-core" _fa_reasons=""
     if [[ -x "$_fa_core" ]]; then
-        if _fa=$("$_fa_core" feeds effective 2>/dev/null) && [[ -n "$_fa" ]]; then
+        if _fa=$("$_fa_core" feeds effective --kernel 2>/dev/null) && [[ -n "$_fa" ]]; then
             _fa_reasons=$(jq -r '(.reasons // []) as $r | (.texts // []) as $t | range(0; $r | length) | "[\($r[.])] \($t[.])"' <<<"$_fa" 2>/dev/null || true)
             # v1.238 part B3: the refresh state from the one reader (nftban-core feeds status):
             # failed downloads, stale/missing snapshots, the API key, the last full sync. Expiry
@@ -106,10 +106,11 @@ nftban_health_check_modules() {
             # the authority above says which feeds SHOULD be loaded ("enforced" = enabled feeds whose
             # file holds >=1 entry); only the kernel says what IS loaded. Feeds enforced while
             # blacklist_ipv4 + blacklist_ipv6 hold 0 elements = feed protection silently gone.
-            # Only "0 vs more than 0" is judged: these sets also hold geoban/country ranges and the
-            # interval sets merge/overlap CIDRs, so the kernel count never equals the feed entry
-            # count exactly and no ratio is claimed. Counted with nftban_nft_count_set_elements
-            # (nft -j, lib/nft_schema.sh); UNKNOWN (kernel unreadable) is never reported as OK.
+            # The set size is judged only as "0 vs more than 0": these sets also hold geoban/country
+            # ranges and the interval sets merge/overlap CIDRs. v1.242: the stored entries themselves
+            # are looked up in the kernel by nftban-core (.kernel, per family); less than half of them
+            # present is CRITICAL (same rule: evaluateFeedsKernelParity, module_health.go). Set size
+            # from nftban_nft_count_set_elements (nft -j, lib/nft_schema.sh); UNKNOWN (kernel unreadable) is never reported as OK.
             local _fk_enf _fk_v4=UNKNOWN _fk_v6=UNKNOWN _fk_sum=UNKNOWN
             _fk_enf=$(jq -r '(.enforced // []) | length' <<<"$_fa" 2>/dev/null || true)
             if [[ "$_fk_enf" =~ ^[1-9][0-9]*$ ]]; then
@@ -126,6 +127,14 @@ nftban_health_check_modules() {
                     module_issues+=("Feeds: UNKNOWN: $_fk_enf feed(s) enforced, but the kernel blacklist sets could not be read (blacklist_ipv4 = $_fk_v4, blacklist_ipv6 = $_fk_v6), so feed loading is NOT confirmed")
                     NFTBAN_HEALTH_WARNINGS+=("Feeds: kernel blacklist sets unreadable — feed loading NOT confirmed")
                     [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
+                else
+                    local _fk_low
+                    _fk_low=$(jq -r '(.kernel // {}) | to_entries[] | select(.value.loaded * 2 < .value.stored)
+                        | "only \(.value.loaded) of \(.value.stored) stored IP\(.key) feed entries are in the kernel"' <<<"$_fa" 2>/dev/null || true)
+                    if [[ -n "$_fk_low" ]]; then
+                        module_issues+=("Feeds: CRITICAL: ${_fk_low//$'\n'/; }. The other feed addresses are NOT blocked. Next: nftban sync")
+                        status=$HEALTH_CRITICAL
+                    fi
                 fi
             fi
         else

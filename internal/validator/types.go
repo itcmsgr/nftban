@@ -435,7 +435,7 @@ const (
 	CodeGeobanDBMissing    = "VAL-GEOBAN-001"   // geoip lookup database missing/empty/old (lookups, not GeoBan blocking)
 	CodeGeobanCountryData  = "VAL-GEOBAN-002"   // v1.240: a GeoBan country file is unreadable, empty or has invalid lines
 	CodeGeobanNotApplied   = "VAL-GEOBAN-003"   // v1.240: country data present, no full-sync record confirms it was applied
-	CodeFeedsKernelEmpty   = "VAL-FEEDS-001"    // v1.239.1: feeds enforced, both kernel blacklist sets 0 elements
+	CodeFeedsKernelEmpty   = "VAL-FEEDS-001"    // v1.239.1: feeds enforced, both kernel blacklist sets 0 elements; v1.242: or most stored entries of a family absent
 	CodeFeedsKernelUnknown = "VAL-FEEDS-002"    // v1.239.1: feeds enforced, kernel blacklist sets unreadable
 	CodeBotGuardNoEvidence = "VAL-BOTGUARD-001" // v1.84: no recent BotGuard runtime evidence
 	CodeLoginMonNoEvidence = "VAL-LOGINMON-001" // v1.84: no recent LoginMon runtime evidence

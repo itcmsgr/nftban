@@ -226,6 +226,7 @@ derived_state_reconcile_v1228_8_test	cli/lib/nftban/tests/derived_state_reconcil
 displaced_config_report_p12e01_v1240_test	cli/lib/nftban/tests/displaced_config_report_p12e01_v1240_test.sh	packaging	test	install-update-package	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 distro_subject_reachability_contract_test	cli/lib/nftban/tests/distro_subject_reachability_contract_test.sh	core	test	distro-subject-reachability	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 dsr_effective_intent_test	cli/lib/nftban/tests/dsr_effective_intent_test.sh	firewall	test	derived-state-effective-intent	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	120		
+dsr_large_list_v1242_test	cli/lib/nftban/tests/dsr_large_list_v1242_test.sh	firewall	test	derived-state-effective-intent	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	180		
 emergency_gate_root_owned_v1238_test	cli/lib/nftban/tests/emergency_gate_root_owned_v1238_test.sh	core	test	ipc	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 emulate_geo_truth_v1241_test	cli/lib/nftban/tests/emulate_geo_truth_v1241_test.sh	cli	test	emulate	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 emulate_go_engine_used_v1241_test	cli/lib/nftban/tests/emulate_go_engine_used_v1241_test.sh	cli	test	emulate	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		

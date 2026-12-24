@@ -7,7 +7,7 @@
 # meta:name="dsr-effective-intent-test"
 # meta:type="test"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
-# meta:description="The producer-attribution oracle must subtract the entries the single writer filters before comparing against the kernel. Measured on lab4 2026-08-31: a GeoBan source of two RFC 5737 ranges produced '[SYNC] CIDR filter: removed 2 problematic entries (bogon=2, oversized=0)' and an empty kernel set, so an oracle using RAW intent would report FAILED on a healthy host. Whitelist is deliberately NOT subtracted: six measured cases, including an exact whitelisted /32 banned with no covering range, showed the entry still committed — whitelist precedence is rule order (whitelist accept before blacklist drop), not set subtraction. Asserts the eight required cases: normal routable, bogon-only, mixed routable+bogon, oversized-only, mixed routable+oversized, full legitimate coverage, zero legitimate coverage, and idempotent repeat."
+# meta:description="The producer-attribution oracle must subtract the entries the single writer filters before comparing against the kernel. Measured on lab4 2026-08-31: a GeoBan source of two RFC 5737 ranges produced '[SYNC] CIDR filter: removed 2 problematic entries (bogon=2, oversized=0)' and an empty kernel set, so an oracle using RAW intent would report FAILED on a healthy host. Whitelisted addresses: see dsr_large_list_v1242_test (since v1.231 the writer subtracts them; the measurement of 2026-08-31 was made before that). The stub returns an empty whitelist here. Asserts the eight required cases: normal routable, bogon-only, mixed routable+bogon, oversized-only, mixed routable+oversized, full legitimate coverage, zero legitimate coverage, and idempotent repeat."
 # meta:ta.id="dsr_effective_intent_test"
 # meta:ta.owner="firewall"
 # meta:ta.module="derived-state-effective-intent"
@@ -40,6 +40,7 @@ export PATH="$T/bin:$PATH"
 # `nft` stub: LIVE_ELEMS is a JSON element array chosen per case.
 cat > "$T/bin/nft" <<'EOS'
 #!/bin/sh
+case "$*" in *whitelist_*) printf '{"nftables":[{"set":{"family":"ip","name":"whitelist_","table":"nftban"}}]}\n'; exit 0 ;; esac
 printf '{"nftables":[{"set":{"family":"ip","name":"blacklist_ipv4","table":"nftban","elem":[%s]}}]}\n' "${LIVE_ELEMS:-}"
 EOS
 chmod +x "$T/bin/nft"
@@ -144,6 +145,7 @@ echo "=== CROSS-FAMILY: no family may license success for the other ==="
 # the test could not tell the families apart at all.
 cat > "$T/bin/nft" <<'EOS'
 #!/bin/sh
+case "$*" in *whitelist_*) printf '{"nftables":[{"set":{"family":"ip","name":"whitelist_","table":"nftban"}}]}\n'; exit 0 ;; esac
 for a in "$@"; do case "$a" in ip6) fam=6 ;; ip) fam=${fam:-4} ;; esac; done
 if [ "${fam:-4}" = "6" ]; then
   printf '{"nftables":[{"set":{"family":"ip6","name":"blacklist_ipv6","table":"nftban","elem":[%s]}}]}\n' "${LIVE6:-}"
@@ -183,6 +185,7 @@ $V6" "" "$e6")"
 # Restore the single-family stub for any later rows.
 cat > "$T/bin/nft" <<'EOS'
 #!/bin/sh
+case "$*" in *whitelist_*) printf '{"nftables":[{"set":{"family":"ip","name":"whitelist_","table":"nftban"}}]}\n'; exit 0 ;; esac
 printf '{"nftables":[{"set":{"family":"ip","name":"blacklist_ipv4","table":"nftban","elem":[%s]}}]}\n' "${LIVE_ELEMS:-}"
 EOS
 chmod +x "$T/bin/nft"
