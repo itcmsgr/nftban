@@ -432,7 +432,7 @@ else
     fi
     # Positive control: the harness must SEE a mutation. Run one case whose
     # action is a known systemctl mutation (not help) through the same runner.
-    printf 'nftables\tstop\n' > "$RS_SB/control.tsv"
+    printf 'nftables\tstop\t--yes\n' > "$RS_SB/control.tsv"
     "${RS_RUNNER[@]}" bash "$SCRIPT_DIR/$(basename "${BASH_SOURCE[0]}")" --__root-sweep-inner \
         "$RS_SB" "$RS_SB/control.tsv" "$RS_SB/control.out" 20 || true
     if [[ -n "$(awk -F'\t' '$3 ~ /systemctl stop/' "$RS_SB/control.out" 2>/dev/null)" ]]; then

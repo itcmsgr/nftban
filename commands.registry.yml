@@ -388,7 +388,7 @@ enable:
 
 disable:
   category: setup_discovery
-  description: "Disable NFTBan services (all, or one target). Same as 'nftban system disable'"
+  description: "Disable NFTBan services (all, or one target). 'all' ends the protection and asks; without a terminal it needs --yes. Same as 'nftban system disable'"
   risk: advanced
   audience: [cli]
   capability: service_control
@@ -1944,6 +1944,7 @@ nftables:
     - "nftban nftables restart"
     - "nftban nftables check"
     - "nftban nftables list"
+    - "nftban nftables stop --yes      # ends the protection; without --yes it asks"
 
 config:
   category: infrastructure
