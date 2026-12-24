@@ -1646,6 +1646,8 @@ nftban_health_check_kernel_parity() {
 #                               injection or chain-policy flip)
 #   BASELINE_MISSING (exit0) -> deliberate advisory WARNING (run a rebuild to capture)
 #   exit 3 (NFT_UNAVAILABLE) -> skip (not a finding)
+#   exit 4 (BASELINE_OUTDATED) -> WARNING: the baseline of an older version cannot
+#                               be compared, nothing was verified (v1.242, FLEET-01)
 # Read-only: never mutates rules or the baseline.
 nftban_health_check_ruleset_fingerprint() {
     local status=$HEALTH_OK
@@ -1668,6 +1670,10 @@ nftban_health_check_ruleset_fingerprint() {
             ;;
         2)
             NFTBAN_HEALTH_WARNINGS+=("SECURITY: nftban ruleset fingerprint MISMATCH — the live ruleset differs from the trusted baseline (possible rule injection or chain-policy flip). Inspect first with 'nftban-core verify-rules'. 'nftban firewall rebuild' re-baselines by replacing the nftban tables: rules NFTBan did not create are removed; hand-added forward rules stop the rebuild until migrated ('nftban firewall forward status', then 'nftban firewall forward migrate')")
+            status=$HEALTH_WARNING
+            ;;
+        4)
+            NFTBAN_HEALTH_WARNINGS+=("Ruleset fingerprint baseline must be captured again: it was written by another NFTBan version and cannot be compared, so the live rules were NOT verified. 'nftban firewall rebuild' captures a new one and replaces the nftban tables: rules NFTBan did not create are removed; hand-added forward rules stop the rebuild until migrated ('nftban firewall forward status', then 'nftban firewall forward migrate')")
             status=$HEALTH_WARNING
             ;;
         *)

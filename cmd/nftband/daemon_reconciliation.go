@@ -238,15 +238,19 @@ func (d *Daemon) checkWhitelistOverlap(wrapper *opqueue.NFTBackendWrapper) {
 // MUST NOT mutate rules, refresh the baseline, or downgrade protection — otherwise
 // an injected rule could silently become the new "truth".
 func (d *Daemon) checkRulesetFingerprint() {
-	status, expected, actual, err := rulefp.VerifyLive(d.ctx, rulefp.BaselineFile)
+	status, expected, actual, diff, err := rulefp.VerifyLive(d.ctx, rulefp.BaselineFile)
 	switch status {
 	case rulefp.StatusMismatch:
+		if diff != nil {
+			log.Printf("[RULEFP] first difference in %s: baseline=%q live=%q", diff.Where, diff.Baseline, diff.Live)
+		}
 		log.Printf("[RULEFP] MISMATCH — live ruleset differs from baseline (possible rule injection / chain-policy flip); expected=%s actual=%s (run '/usr/lib/nftban/bin/nftban-core verify-rules' to inspect; 'nftban firewall rebuild' re-baselines by replacing the nftban tables: rules NFTBan did not create are removed; hand-added forward rules stop the rebuild until migrated with 'nftban firewall forward migrate')", expected, actual)
 	case rulefp.StatusNFTUnavailable:
 		log.Printf("[RULEFP] verify skipped during reconcile: %v", err)
-	case rulefp.StatusBaselineMissing, rulefp.StatusOK:
-		// OK: nothing to report. BASELINE_MISSING: no baseline captured yet
-		// (a successful apply/rebuild will capture it) — not logged each cycle.
+	case rulefp.StatusBaselineMissing, rulefp.StatusBaselineOutdated, rulefp.StatusOK:
+		// OK: nothing to report. BASELINE_MISSING / BASELINE_OUTDATED: no comparable
+		// baseline yet (a successful apply/rebuild will capture it) — not logged each
+		// cycle; nftban health reports both.
 	}
 }
 

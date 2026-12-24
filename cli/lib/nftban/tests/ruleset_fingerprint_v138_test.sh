@@ -54,11 +54,12 @@ has 'func Verify(' internal/rulefp/baseline.go && ok core_verify || no core_veri
 
 echo "--- (A) daemon capture hook guarded by !check ---"
 F=cmd/nftband/daemon_handlers_elements.go
-has 'rulefp.CaptureLive' "$F" && ok daemon_capture_present || no daemon_capture_present "no CaptureLive in apply handler"
-# the CaptureLive must sit under an `if !check {` guard (no capture on dry-run / failed apply)
-if grep -Pzoq 'if !check \{[^}]*rulefp\.CaptureLive' "$REPO/$F" 2>/dev/null; then ok daemon_capture_guarded_by_notcheck; else
-  # fallback (grep -P -z may be unavailable): both tokens present + !check above CaptureLive
-  awk '/if !check \{/{g=NR} /rulefp.CaptureLive/{if(g&&NR-g<6){f=1}} END{exit !f}' "$REPO/$F" && ok daemon_capture_guarded_by_notcheck || no daemon_capture_guarded_by_notcheck "CaptureLive not guarded by !check"
+# v1.242: CaptureAfterApply = CaptureLive, unless the stored baseline is outdated
+has 'rulefp.CaptureAfterApply' "$F" && ok daemon_capture_present || no daemon_capture_present "no CaptureAfterApply in apply handler"
+# the CaptureAfterApply must sit under an `if !check {` guard (no capture on dry-run / failed apply)
+if grep -Pzoq 'if !check \{[^}]*rulefp\.CaptureAfterApply' "$REPO/$F" 2>/dev/null; then ok daemon_capture_guarded_by_notcheck; else
+  # fallback (grep -P -z may be unavailable): both tokens present + !check above CaptureAfterApply
+  awk '/if !check \{/{g=NR} /rulefp.CaptureAfterApply/{if(g&&NR-g<6){f=1}} END{exit !f}' "$REPO/$F" && ok daemon_capture_guarded_by_notcheck || no daemon_capture_guarded_by_notcheck "CaptureAfterApply not guarded by !check"
 fi
 
 echo "--- (B) verify-rules CLI + exit codes ---"
