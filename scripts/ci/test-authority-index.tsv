@@ -333,6 +333,7 @@ health_forward_egress_missing_v1241_test	cli/lib/nftban/tests/health_forward_egr
 health_journalctl_bounded_v174_test	cli/lib/nftban/tests/health_journalctl_bounded_v174_test.sh	health	test	health-journalctl-bound	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 health_limiter_fail_open_policy_v1240_test	cli/lib/nftban/tests/health_limiter_fail_open_policy_v1240_test.sh	health	test	limiter-capacity	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 health_loginmon_mail_journal_v1239_test	cli/lib/nftban/tests/health_loginmon_mail_journal_v1239_test.sh	health	test	login-monitor	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+health_modules_readonly_collision_v1242_test	cli/lib/nftban/tests/health_modules_readonly_collision_v1242_test.sh	health	test	health	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 health_readiness_module_severity_ux12_v1241_test	cli/lib/nftban/tests/health_readiness_module_severity_ux12_v1241_test.sh	health	test	operator-readiness	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 health_render_dedupe_continuation_ux13c_v1241_test	cli/lib/nftban/tests/health_render_dedupe_continuation_ux13c_v1241_test.sh	health	test	health	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 health_resource_dropin_packaging_guard_v1222_1_test	cli/lib/nftban/tests/health_resource_dropin_packaging_guard_v1222_1_test.sh	packaging	test	packaging	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			

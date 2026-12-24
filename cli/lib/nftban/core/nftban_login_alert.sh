@@ -129,7 +129,9 @@ declare -A NFTBAN_FAILED_ATTEMPTS
 declare -A NFTBAN_FAILED_TIMESTAMPS
 
 # Central bans.log path for stats integration
-NFTBAN_BAN_LOG="${NFTBAN_LOG_DIR:-/var/log/nftban}/bans.log"
+# v1.242: only when not set. nftban_stats.sh declares it readonly; a second assignment made this
+# file fail to load after it, and status --json reported a syntax error that does not exist.
+: "${NFTBAN_BAN_LOG:=${NFTBAN_LOG_DIR:-/var/log/nftban}/bans.log}"
 
 # =============================================================================
 # EMAIL VALIDATION (v1.18.9)
