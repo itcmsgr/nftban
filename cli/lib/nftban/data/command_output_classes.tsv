@@ -91,8 +91,14 @@ ddos status	human
 ddos test	human
 debug	human
 disable	human
+egress	human
+egress audit	human
+egress enforce	human
+egress recommend	human
+egress stats	human
 emulate	human
 enable	human
+explain	human	emulate
 export	machine
 feeds	human
 feeds config	human
@@ -387,6 +393,10 @@ support	human
 support --network	human
 support --output	human
 support --quick	human
+support-bundle	human	support
+support-bundle --network	human	support --network
+support-bundle --output	human	support --output
+support-bundle --quick	human	support --quick
 suricata	human
 suricata help	human
 suricata status	human
@@ -435,6 +445,7 @@ update rollback	human
 update status	human
 update verify	human
 validate	human
+verify	human	emulate
 version	human
 watchdog	human
 watchdog check	human
