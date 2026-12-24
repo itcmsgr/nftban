@@ -712,6 +712,7 @@ update_published_packages_parity_v1241_test	cli/lib/nftban/tests/update_publishe
 update_repair_summary_v1241_test	cli/lib/nftban/tests/update_repair_summary_v1241_test.sh	cli	test	update	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_run_human_log_gatea_test	cli/lib/nftban/tests/update_run_human_log_gatea_test.sh	update	test	lifecycle-log-forensics	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_unexpected_args_v1241_test	cli/lib/nftban/tests/update_unexpected_args_v1241_test.sh	cli	test	rollback	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+update_verify_count_v1242_test	cli/lib/nftban/tests/update_verify_count_v1242_test.sh	cli	test	update	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_warning_taxonomy_v2164_test	cli/lib/nftban/tests/update_warning_taxonomy_v2164_test.sh	update	test	warning-taxonomy	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_warnings_actionable_v1229_10_test	cli/lib/nftban/tests/update_warnings_actionable_v1229_10_test.sh	update	test	update-report-truth	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 upgrade_forward_stop_v1235_test	cli/lib/nftban/tests/upgrade_forward_stop_v1235_test.sh	packaging	test	upgrade-forward-stop	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			

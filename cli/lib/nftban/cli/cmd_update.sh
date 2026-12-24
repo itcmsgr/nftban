@@ -1944,7 +1944,8 @@ _cmd_update_preflight() {
 
 _cmd_update_verify() {
     # Post-update verification (standalone)
-    # 6 checks: nft auth, SSH, health, daemon, VERSION, invariants
+    # The checks are the _vf_check calls below. Their number is printed only in the result line,
+    # where it is counted: a number in the title or the help was wrong as soon as VF7 was added.
     # Supports: --expected VERSION for exact match
 
     local expected_version=""
@@ -1956,7 +1957,7 @@ _cmd_update_verify() {
     done
 
     echo ""
-    echo "  POST-UPDATE VERIFICATION (6 checks)"
+    echo "  POST-UPDATE VERIFICATION"
     echo "  ────────────────────────────────────────────────────"
 
     local _vf_fail=0 _vf_count=0 _vf_pass=0
@@ -2291,7 +2292,7 @@ COMMANDS:
     auto [ACTION]       Manage auto-update timer (enable|disable|status)
                         Requires --email for enable (mandatory notification)
     preflight           Validate system readiness for auto-update (10 checks)
-    verify              Post-update health verification (6 checks)
+    verify              Post-update verification: firewall, SSH port, health, daemon, version
     verify --expected V Verify and confirm VERSION matches V exactly
     auto-apply          Install from cached eligibility (self-validates)
     help                Show this help message
