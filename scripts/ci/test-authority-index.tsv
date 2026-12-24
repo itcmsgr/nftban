@@ -536,6 +536,7 @@ queue_dlq_purge_args_v1241_test	cli/lib/nftban/tests/queue_dlq_purge_args_v1241_
 queue_dlq_task_id_v1241_test	cli/lib/nftban/tests/queue_dlq_task_id_v1241_test.sh	cli	test	queue	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 queue_feeds_sync_via_daemon_v1239_test	cli/lib/nftban/tests/queue_feeds_sync_via_daemon_v1239_test.sh	firewall	test	task-queue	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 queue_spooled_mail_delivery_v1242_test	cli/lib/nftban/tests/queue_spooled_mail_delivery_v1242_test.sh	mail	test	mail	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
+rbl_alert_delivery_v1242_test	cli/lib/nftban/tests/rbl_alert_delivery_v1242_test.sh	rbl	test	rbl	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 rbl_check_truth_v1240_test	cli/lib/nftban/tests/rbl_check_truth_v1240_test.sh	rbl	test	rbl-check-truth	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 rbl_cli_correctness_v220_3_test	cli/lib/nftban/tests/rbl_cli_correctness_v220_3_test.sh	rbl	test	rbl-cli-correctness	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 rbl_custom_override_both_modes_v1240_test	cli/lib/nftban/tests/rbl_custom_override_both_modes_v1240_test.sh	rbl	test	rbl-provider-registry	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			

@@ -662,7 +662,7 @@ nftban_cmd_rbl_check() {
                     first_reason=$(echo "$results" | grep "Reason:" | head -n1 | sed 's/.*Reason: //' || true)
                     if [[ "${NFTBAN_RBL_ALERT_ON_NEW_LISTING:-YES}" == "YES" ]]; then
                         if nftban_rbl_check_new_listing "$check_ip" "listed"; then
-                            nftban_rbl_send_alert "$check_ip" "$first_rbl" "$first_reason" "$ip_tag"
+                            nftban_rbl_send_alert "$check_ip" "$first_rbl" "$first_reason" "$ip_tag" || true
                         fi
                     fi
                 fi
@@ -920,7 +920,7 @@ nftban_cmd_rbl_server() {
                     local first_rbl first_reason
                     first_rbl=$(echo "$results" | grep "LISTED:" | head -n1 | awk '{print $3}' || true)
                     first_reason=$(echo "$results" | grep "Reason:" | head -n1 | sed 's/.*Reason: //' || true)
-                    nftban_rbl_send_alert "$check_ip" "$first_rbl" "$first_reason" "$ip_source"
+                    nftban_rbl_send_alert "$check_ip" "$first_rbl" "$first_reason" "$ip_source" || true
                 fi
             fi
             nftban_rbl_update_state "$check_ip" "listed" || save_failed=1
@@ -1334,18 +1334,20 @@ nftban_cmd_rbl_alert() {
     echo "  IP: $ip"
     echo "  RBL: $rbl"
     echo "  Reason: $reason"
-    echo "  Email: ${NFTBAN_RBL_ALERT_EMAIL:-not configured}"
+    # The same recipient rule as the real alert (nftban_rbl_send_alert).
+    local email="${NFTBAN_RBL_ALERT_EMAIL:-${NFTBAN_MAIL_RECIPIENT:-}}" rc=0
+    echo "  Email: ${email:-not configured}"
     echo ""
 
-    if [[ -z "${NFTBAN_RBL_ALERT_EMAIL:-}" ]]; then
-        echo "ERROR: NFTBAN_RBL_ALERT_EMAIL not configured" >&2
-        echo "Set in: /etc/nftban/conf.d/rbl/main.conf" >&2
-        return 1
-    fi
-
-    nftban_rbl_send_alert "$ip" "$rbl" "$reason" "$tag"
-
-    echo "✅ Test alert sent to: ${NFTBAN_RBL_ALERT_EMAIL}"
+    nftban_rbl_send_alert "$ip" "$rbl" "$reason" "$tag" || rc=$?
+    case "$rc" in
+        0) echo "✅ Test alert handed to the mail system for: $email (check the mailbox)" ;;
+        3) echo "Not sent: the same alert ($ip, $rbl) went out in the last 12 hours. Use another --rbl name to test again." >&2; return 1 ;;
+        4) echo "ERROR: no mail recipient configured" >&2
+           echo "Set one with: nftban mail setup   (or NFTBAN_RBL_ALERT_EMAIL in /etc/nftban/conf.d/rbl/main.conf.local)" >&2
+           return 1 ;;
+        *) echo "ERROR: the test alert was not sent. Check the mail setup: nftban mail test" >&2; return 1 ;;
+    esac
 }
 
 nftban_cmd_rbl_critical() {
@@ -1730,7 +1732,7 @@ nftban_cmd_rbl_watchlist() {
 
                     # Send alert if requested
                     if [[ $alert -eq 1 ]]; then
-                        local alert_email="${notify_email:-${NFTBAN_RBL_ALERT_EMAIL:-}}"
+                        local alert_email="${notify_email:-${NFTBAN_RBL_ALERT_EMAIL:-${NFTBAN_MAIL_RECIPIENT:-}}}"
                         if [[ -n "$alert_email" ]]; then
                             # Extract first RBL and reason for alert
                             local first_rbl
@@ -1743,7 +1745,7 @@ nftban_cmd_rbl_watchlist() {
                             # asked whether the listing was new, so it never alerted.)
                             if [[ ! "$_wl_prev" =~ $_wl_listed_re ]]; then
                                 NFTBAN_RBL_ALERT_EMAIL="$alert_email" \
-                                    nftban_rbl_send_alert "$ip" "$first_rbl" "$first_reason" "watchlist"
+                                    nftban_rbl_send_alert "$ip" "$first_rbl" "$first_reason" "watchlist" || true
                             fi
                         fi
                     fi
