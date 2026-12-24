@@ -133,7 +133,7 @@ pro() {
         NFTBAN_PRO_STATUS_URL="$BASE/api/v1/enroll/status" NFTBAN_PRO_HEALTH_URL="${URL:-$BASE/api/v1/health}" ISROOT="$ROOT" \
         bash -c 'source "$NFTBAN_LIB_DIR/cli/cmd_pro.sh" || exit 99
             if [[ $ISROOT == false ]]; then
-                _nftban_pro_health_can_observe() { return 0; }
+                _nftban_pro_health_snapshot() { cat "${NFTBAN_LIB_DIR%/*}/doc.json"; }
                 nftban_pro_consent_state() { [[ -f "$NFTBAN_PRO_CONSENT_FILE" && ! -L "$NFTBAN_PRO_CONSENT_FILE" ]] || { echo missing; return 0; }
                     sed -n "s/^consent=//p" "$NFTBAN_PRO_CONSENT_FILE"; }
             fi
@@ -265,6 +265,30 @@ bad_doc "validator prints text" "cannot read"
 bad_doc "no observation time" '{"status":"protected"}'
 bad_doc "value over 128 characters" "$(jq -c --arg x "$(printf 'x%.0s' {1..129})" '.status=$x' "$W/doc.good")"
 reset; rm "$W/etc/server_id"; pro health run >/dev/null; [[ $(reqs) -eq 0 && ! -e "$W/etc/server_id" ]] && ok "V no server id: no request, no new id" || no "V server id"
+
+echo "=== F. the sender has no firewall rights ==="
+U="$SUBJ/../../../install/systemd/nftban-pro-health.service"
+if [[ -f "$U" ]]; then
+    grep -v '^#' "$U" > "$W/unit"
+    ! grep -qE 'CAP_|AF_NETLINK' "$W/unit" && grep -qx 'CapabilityBoundingSet=' "$W/unit" && grep -qx 'User=nftban' "$W/unit" \
+        && ok "F1 the unit has no capability and no AF_NETLINK" || no "F1"
+    grep -q '^Wants=.*nftban-firewall-validate.service' "$W/unit" && grep -q '^After=.*nftban-firewall-validate.service' "$W/unit" \
+        && ok "F2 the firewall check runs before every report" || no "F2"
+else sk "F1-F2 need the repository"; fi
+snap() { env -i PATH=/usr/bin:/bin NFTBAN_LIB_DIR="$W/libdir" NFTBAN_CONFIG_DIR="$W/etc" NFTBAN_VALIDATE_DIR="$W/val" \
+    bash -c 'source "$NFTBAN_LIB_DIR/lib/nftban_pro.sh" >/dev/null 2>&1; _nftban_pro_health_snapshot' 2>/dev/null; }
+reset; rm -rf "$W/val"; mkdir "$W/val"; L="$W/val/last.json"
+refused() { local o; if o=$(snap) || [[ -n "$o" ]]; then no "$1" "$o"; else ok "$1"; fi; }
+refused "F3 no result: refused"
+if $ROOT; then
+    cp "$W/doc.good" "$L"; [[ "$(snap)" == "$(cat "$W/doc.good")" ]] && ok "F4 a fresh result of root is used" || no "F4"
+    touch -d '10 minutes ago' "$L"; refused "F5 an old result is refused"
+    touch -d '10 minutes' "$L"; refused "F6 a result from the future is refused"
+    touch "$L"; chown nobody "$L"; refused "F7 a result of another account is refused"
+    rm "$L"; ln -s "$W/doc.good" "$L"; refused "F8 a symlink is refused"
+    rm "$L"; echo "cannot read" > "$L"; refused "F9 text is refused"
+    : > "$L"; refused "F10 an empty result is refused"
+else sk "F4-F10 need root"; fi
 
 echo "=== E. enroll and disable ==="
 if $ROOT; then

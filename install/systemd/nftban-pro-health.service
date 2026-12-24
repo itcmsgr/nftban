@@ -27,8 +27,11 @@ ConditionKernelCommandLine=!nftban=disabled
 ConditionPathExists=!/var/lib/nftban/state/commit-confirm.rollback-failed
 Description=NFTBan Pro Health Report
 Documentation=man:nftban(8)
-After=network-online.target
-Wants=network-online.target
+# The firewall is read by nftban-firewall-validate.service (root, read-only). It runs before every
+# report and leaves its result for the nftban group. Wants=, not Requires=: when it fails, the
+# report still runs, records "not built" and sends nothing.
+After=network-online.target nftban-firewall-validate.service
+Wants=network-online.target nftban-firewall-validate.service
 ConditionPathExists=/etc/nftban/pro.token
 # The command checks the content and the owner of the consent record; this only skips early.
 ConditionPathExists=/etc/nftban/pro.consent
@@ -37,13 +40,12 @@ ConditionPathExists=/etc/nftban/pro.consent
 Type=oneshot
 
 # Not root: token, server id and consent are readable by group nftban, and the result is written
-# to the account's own directory. The validator reads nftables, which needs CAP_NET_ADMIN and
-# AF_NETLINK (the same as nftban-health.service).
+# to the account's own directory. No capabilities: this unit cannot read or change the firewall.
 User=nftban
 Group=nftban
 UMask=0027
-AmbientCapabilities=CAP_NET_ADMIN
-CapabilityBoundingSet=CAP_NET_ADMIN
+CapabilityBoundingSet=
+AmbientCapabilities=
 
 # Skipped (not failed) without firewall authority: master switch off, disabled, uninstalled.
 ExecCondition=+/usr/lib/nftban/bin/nftband --authority-check
@@ -72,14 +74,14 @@ LockPersonality=true
 ReadWritePaths=/var/lib/nftban/pro/license /run/nftban
 ReadOnlyPaths=/etc/nftban
 
-# Network: HTTPS to the portal; AF_NETLINK for the validator's nft list (read)
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# Network: HTTPS to the portal only; no AF_NETLINK
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 
-# Resource limits: the validator needs the same memory as in nftban-health.service
+# Resource limits
 MemoryHigh=192M
 MemoryMax=256M
 TasksMax=64
-# At most 3 attempts of 20 s, two pauses of 90 s and 60 s for the validator
+# At most 3 attempts of 20 s and two pauses of 90 s
 TimeoutStartSec=330
 
 # Logging

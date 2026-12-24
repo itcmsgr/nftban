@@ -639,15 +639,20 @@ EOF
 # root caller) in its own licence directory, so root never writes there and treats it as untrusted.
 : "${NFTBAN_PRO_HEALTH_RESULT_FILE:=${NFTBAN_PRO_LICENSE_DIR}/health_last.json}"
 
-# The validator reads nftables: root, or the unit's CAP_NET_ADMIN (bit 12). Without it the validator
-# would describe a state it cannot see, and that must not be sent.
-_nftban_pro_health_can_observe() {
-    [[ $EUID -eq 0 ]] && return 0
-    local k v
-    while IFS=$' \t' read -r k v; do
-        [[ "$k" == CapEff: ]] && { (( (16#$v >> 12) & 1 )) && return 0; return 1; }
-    done < /proc/self/status
-    return 1
+# The sender has no firewall rights. A caller that is not root reads the document that
+# nftban-firewall-validate.service (root) has just written for the nftban group; the sender's unit
+# starts that service before every run. Prints the document, or fails: a missing, old, replaced or
+# unreadable document is "not established" and is never sent.
+_nftban_pro_health_snapshot() {
+    local f="${NFTBAN_VALIDATE_DIR:-/run/nftban-firewall-validate}/last.json" owner mtime now doc
+    [[ -f "$f" && ! -L "$f" && -r "$f" ]] || return 1
+    read -r owner mtime < <(stat -c '%u %Y' -- "$f" 2>/dev/null) || return 1
+    now=$(date +%s)
+    [[ "$owner" == 0 && "$mtime" =~ ^[0-9]+$ ]] || return 1
+    (( now - mtime <= 120 && mtime - now <= 5 )) || return 1
+    doc=$(cat -- "$f" 2>/dev/null) || return 1
+    jq -e 'type == "object"' >/dev/null 2>&1 <<<"$doc" || return 1
+    printf '%s\n' "$doc"
 }
 
 # Always sourced in the caller's shell: the field list is an array and does not reach a child shell.
@@ -661,11 +666,12 @@ _nftban_pro_health_profile() {
 # nftban_pro_health_report: prints the exact body that is sent (one line of JSON).
 # Needs _nftban_pro_health_profile first, as nftban_pro_health_report_ok does.
 nftban_pro_health_report() {
-    if ! _nftban_pro_health_can_observe; then
-        echo "ERROR: reading the firewall state needs a root shell; no report was built" >&2
+    local doc=""
+    if [[ $EUID -ne 0 ]] && ! doc=$(_nftban_pro_health_snapshot); then
+        echo "ERROR: no firewall check result of the last 2 minutes; no report was built. Next: nftban firewall validate, then try again" >&2
         return 1
     fi
-    nftban_pro_profile_build
+    nftban_pro_profile_build "$doc"
 }
 
 # nftban_pro_health_report_ok <body>: exactly the profile's fields; every value null or a string of
@@ -1871,7 +1877,7 @@ export -f nftban_pro_consent_state
 export -f nftban_pro_consent_given
 export -f nftban_pro_record_consent
 export -f nftban_pro_submit_inventory
-export -f _nftban_pro_health_can_observe
+export -f _nftban_pro_health_snapshot
 export -f _nftban_pro_health_profile
 export -f nftban_pro_health_report
 export -f nftban_pro_health_report_ok
