@@ -86,7 +86,11 @@ nftban_banlog_window_files() {
     (( ${#files[@]} > 0 )) && [[ -n "${files[0]}" ]] || return 0
     while IFS=' ' read -r m f; do
         [[ "$m" =~ ^[0-9]+$ && -n "$f" ]] || continue
-        (( m >= cutoff )) && printf '%s\n' "$f"
+        # `if`, not `&&`: this is the last command of the loop, so a copy older than the window
+        # made the function return 1 after all its work (stat order: a host whose newest rotated
+        # copy is older than the window). It runs in a process substitution, where the ERR trap of
+        # the unified exporter then printed a false "aborted rc=1" (v1.242, FLEET-04).
+        if (( m >= cutoff )); then printf '%s\n' "$f"; fi
     done < <(stat -c '%Y %n' -- "${files[@]}" 2>/dev/null || true)
 }
 
