@@ -457,22 +457,11 @@ _config_get_checksum() {
     if [[ -f "$file" ]]; then sha256sum "$file" 2>/dev/null | cut -d' ' -f1; else echo "missing"; fi
 }
 
-# _config_track_put <name> <value> — write one cache entry in _CONFIG_TRACK_DIR.
-# v1.241 FS-RUN-ROOT (e): the directory is under /run/nftban, which the nftban service account
-# owns, and this runs as root. The former fixed `<name>.tmp` was opened by name (`>` follows a
-# planted symlink and truncates its target). Now: a random temp created with O_EXCL (noclobber)
-# and written through that one open, then renamed over the entry (rename never follows a link).
-# Same pattern as the #1754 PID-file fix (_nftban_health_fix_stale_pid_file).
-# Names are relative: _config_save_loaded calls this from inside the verified directory, so a
-# later swap of the directory's NAME does not redirect the writes.
-_config_track_put() {
-    local tmp=".${1}.$$.${RANDOM}${RANDOM}"
-    if ( set -C; umask 022; printf '%s\n' "$2" > "./$tmp" ) 2>/dev/null && mv -f -- "./$tmp" "./$1" 2>/dev/null; then
-        return 0
-    fi
-    rm -f -- "./$tmp" 2>/dev/null
-    return 1
-}
+# _config_track_put <name> <value> — write one cache entry in _CONFIG_TRACK_DIR (nftban_put_line,
+# lib/nft_writers.sh). The directory is under /run/nftban, which the nftban service account owns, and
+# this runs as root (v1.241 FS-RUN-ROOT). Names are relative: _config_save_loaded calls this from inside
+# the verified directory, so a later swap of the directory's NAME does not redirect the writes.
+_config_track_put() { nftban_put_line "./$1" "$2"; }
 
 _config_save_loaded() {
     # Save checksums of currently loaded config (called after reload)

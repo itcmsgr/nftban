@@ -137,7 +137,7 @@ func driveInstall(t *testing.T, budget time.Duration, sim rebuildSim) e2eResult 
 	t.Setenv("NFTBAN_MIN_DISK_FREE_MB", "1")
 	m.Files["/etc/ssh/sshd_config"] = []byte("Port 22\n")
 
-	// The rebuild publishes its result record under /run/nftban/rebuild-results, which is
+	// The rebuild publishes its result record under /run/nftban-writers/rebuild-results, which is
 	// not writable in CI. Without this the Switch phase fails with "cannot allocate rebuild
 	// result directory" and every case below fails for a reason unrelated to deadlines —
 	// passing locally as root and failing in CI.

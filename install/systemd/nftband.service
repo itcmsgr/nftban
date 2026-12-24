@@ -93,7 +93,12 @@ RestartSec=5s
 NoNewPrivileges=true
 
 # Filesystem protection
+# v1.242: strict alone does not close /run (see nftban-firewall-validate.service), so it is closed here.
+# Open below /run, and why:
+#   /run/nftban: control socket, daemon statistics and set counts
+#   /run/nftban-writers: write-boundary locks, PID file, set scripts for nft
 ProtectSystem=strict
+ReadOnlyPaths=/run
 ProtectHome=true
 PrivateTmp=true
 

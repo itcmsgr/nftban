@@ -94,9 +94,11 @@ should_throttle() {
         last_alert=$(cat "$ALERT_THROTTLE_FILE" 2>/dev/null || echo "0")
         local now
         now=$(date +%s)
-        local age=$((now - last_alert))
+        [[ "$last_alert" =~ ^[0-9]{1,12}$ ]] || last_alert=0
+        local age=$((now - 10#$last_alert))
 
-        if [[ $age -lt $ALERT_THROTTLE_SECONDS ]]; then
+        # v1.242: a time in the future (the clock was set back) does not hold the alert.
+        if [[ $age -ge 0 && $age -lt $ALERT_THROTTLE_SECONDS ]]; then
             log_alert "DEBUG" "Alert throttled for $FAILED_SERVICE (last alert ${age}s ago)"
             return 0  # Should throttle
         fi

@@ -531,7 +531,7 @@ readonly REBUILD_RESULT_SCHEMA_VERSION="1"
 #     REBUILD_COMMIT_AUTHORITY = NO
 # Nothing may later consult this file to decide whether the firewall is currently committed.
 # `nft list ruleset` is the runtime authority; install_state is the terminal install-transaction
-# record; /run/nftban/rebuild-results is the per-operation transaction contract. This is a
+# record; /run/nftban-writers/rebuild-results is the per-operation transaction contract. This is a
 # post-mortem artifact and must never join that hierarchy.
 #
 # WHY IT EXISTS. v1.229.13 rollout, 2 of 9 hosts: one host classified REGRESSION with reason

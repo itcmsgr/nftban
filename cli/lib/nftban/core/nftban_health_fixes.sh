@@ -256,12 +256,10 @@ nftban_health_fix_permissions() {
             # locks. Each name below, with its nftban writer:
             #   queue.lock                  nftban-queue-processor (helpers/nftban_task_queue.sh)
             #   botscan-processor.lock      nftban-botscan-collector / nftban-botscan-processor
-            #   suricata_fallback_requested nftban watchdog run (core/nftban_watchdog_checks.sh)
-            #   .sync_last .sync_last.pending  nft_ipc_sync, also called by the queue processor
             # A file written by tmp+mv in this nftban-owned directory needs no re-own. chown -h on a
             # regular file only: a symlink planted here is never followed.
             local _rf
-            for _rf in queue.lock botscan-processor.lock suricata_fallback_requested .sync_last .sync_last.pending; do
+            for _rf in queue.lock botscan-processor.lock; do
                 if [[ -f "/run/nftban/$_rf" && ! -L "/run/nftban/$_rf" ]]; then
                     chown -h nftban:nftban "/run/nftban/$_rf" 2>/dev/null || true
                 fi
@@ -274,8 +272,14 @@ nftban_health_fix_permissions() {
             fi
             # Fix socket ownership explicitly (root:nftban for daemon IPC)
             if [[ -S /run/nftban/nftband.sock ]]; then
-                chown root:nftban /run/nftban/nftband.sock 2>/dev/null || true
-                chmod 660 /run/nftban/nftband.sock 2>/dev/null || true
+                chown -h root:nftban /run/nftban/nftband.sock 2>/dev/null || true
+                # v1.242: the mode is set by the program that makes the socket (nftband.socket, or the
+                # daemon), so a wrong one is reported here with the command that makes the socket again.
+                local _sock_mode
+                _sock_mode="$(stat -c '%a' /run/nftban/nftband.sock 2>/dev/null)"
+                if [[ -n "$_sock_mode" && "$_sock_mode" != 660 ]]; then
+                    echo "  ⚠ /run/nftban/nftband.sock has mode $_sock_mode, expected 660. Make it again: systemctl restart nftband"
+                fi
             fi
         fi
 
@@ -1718,12 +1722,6 @@ nftban_health_fix_daemon_memory() {
             return 1
         fi
     fi
-
-    # Save metrics for trending
-    local metrics_file="${NFTBAN_RUN_DIR:-/run/nftban}/daemon_memory.dat"
-    echo "$(date +%s) $rss_kb $uptime_sec $mb_per_hour $memory_pressure" >> "$metrics_file" 2>/dev/null || true
-    # Keep only last 100 entries
-    tail -100 "$metrics_file" > "$metrics_file.tmp" 2>/dev/null && mv "$metrics_file.tmp" "$metrics_file" 2>/dev/null || true
 
     return 0
 }

@@ -21,6 +21,9 @@ RequiresMountsFor=/etc/nftban/generated /usr/lib/nftban
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+# v1.242: no ProtectSystem=, ReadOnlyPaths= or PrivateTmp= here. Each of them gives the unit its own view
+# of the mounts, and the bind mount over the boot rules that this helper makes or removes must be seen
+# by nftables.service. It also writes its record in /run/nftban-writers.
 ExecStart=/usr/lib/nftban/helpers/nftban-boot-early.sh bypass
 
 [Install]

@@ -75,7 +75,11 @@ SuccessExitStatus=0 1 2
 # Core hardening
 NoNewPrivileges=true
 PrivateTmp=true
+# v1.242: strict alone does not close /run (see nftban-firewall-validate.service), so it is closed here.
+# Open below /run, and why:
+#   /run/nftban: scratch files of the checks (nftban_mktemp)
 ProtectSystem=strict
+ReadOnlyPaths=/run
 ProtectHome=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
