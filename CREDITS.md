@@ -4,7 +4,7 @@ NFTBan stands on work that other people give away for free. This page names them
 Each table is in alphabetical order. The order is not a ranking, and a name here is not an
 endorsement of NFTBan by that project or provider, or the other way round.
 
-As of v1.241.0. The names, sources and licences come from this repository (`go.mod`, the feed
+As of v1.241.1. The names, sources and licences come from this repository (`go.mod`, the feed
 catalogue, the RBL provider registry, the package metadata and the CI workflows). Where the
 repository does not state a licence, this page says so instead of guessing; the terms of the
 project or provider apply. Legal notices are in [NOTICE.md](NOTICE.md).
