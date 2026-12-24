@@ -61,6 +61,7 @@ Not installed in the free edition. Available with NFTBan Pro.
 | Timer | Schedule | Purpose |
 |-------|----------|---------|
 | `nftban-pro-inventory.timer` | Daily 04:00 | Server inventory collection |
+| `nftban-pro-health.timer` | Every 5 min | Health report, as of v1.242; started by `nftban pro enroll`, stopped by `nftban pro disable` |
 | `nftban-pro-license.timer` | Every 6h | License validation |
 
 ### ON-DEMAND Units (static)

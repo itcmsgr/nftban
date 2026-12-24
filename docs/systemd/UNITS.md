@@ -27,6 +27,7 @@ package inventory projection: `install/packaging/systemd/nftban-systemd-install.
 | `nftban-core-feeds.timer` | Daily 3:20 + boot+15m | Threat feed updates |
 | `nftban-rbl-check.timer` | Twice daily 02:00/14:00 + boot+10m | RBL verification |
 | `nftban-pro-inventory.timer` | Daily 4:00 + boot+30m | Pro inventory collection |
+| `nftban-pro-health.timer` | Every 5min, off by default (opt-in) | Pro health report |
 | `nftban-pro-license.timer` | Every 6h + boot+5m | License validation |
 | `nftban-core-geoip.timer` | Weekly Sun 2:30 + boot+30m | GeoIP database update |
 | `nftban-geoban-refresh.timer` | Weekly Mon 3:30 + persistent | GeoBan country-CIDR refresh |
@@ -66,6 +67,7 @@ package inventory projection: `install/packaging/systemd/nftban-systemd-install.
 | `nftban-update-check.service` | oneshot | Update check (unprivileged) |
 | `nftban-update-apply.service` | oneshot | Auto-update apply (gated) |
 | `nftban-pro-inventory.service` | oneshot | Pro inventory |
+| `nftban-pro-health.service` | oneshot | Pro health report (runs as `nftban`) |
 | `nftban-pro-license.service` | oneshot | Pro license check |
 | `nftban-alert@.service` | template | Alert notifications |
 | `nftban-botscan.service` | oneshot | Bot scanner processor (Clock 3) |

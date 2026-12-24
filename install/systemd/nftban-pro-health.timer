@@ -1,0 +1,51 @@
+# =============================================================================
+# NFTBan - Pro Health Report Timer
+# =============================================================================
+# SPDX-License-Identifier: MPL-2.0
+# meta:name="nftban-pro-health.timer"
+# meta:type="systemd"
+# meta:tier="PRO"
+# meta:owner="Antonios Voulvoulis <contact@nftban.com>"
+# meta:created_date="2026-12-24"
+# meta:description="Timer for the Pro health report (every 5 minutes, off by default)"
+# meta:input="None"
+# meta:output="Systemd unit"
+# meta:depends=""
+# meta:inventory.files=""
+# meta:inventory.binaries=""
+# meta:inventory.env_vars=""
+# meta:inventory.config_files=""
+# meta:inventory.systemd_units="nftban-pro-health.service"
+# meta:inventory.network=""
+# meta:inventory.privileges="root"
+# =============================================================================
+
+[Unit]
+# v1.235 R-DEC: kernel parameter nftban=disabled = per-boot emergency bypass of NFTBan.
+# systemd enforces this on every start path (socket, Requires=, timer, installer, self-heal).
+ConditionKernelCommandLine=!nftban=disabled
+# v1.235 D10: while a commit-confirm rollback has FAILED, nothing may apply another state.
+ConditionPathExists=!/var/lib/nftban/state/commit-confirm.rollback-failed
+Description=NFTBan Pro Health Report Timer
+Documentation=man:nftban(8)
+ConditionPathExists=/etc/nftban/pro.token
+ConditionPathExists=/etc/nftban/pro.consent
+
+[Timer]
+# Every 5 minutes. Off by default: enabled by 'nftban pro enroll', disabled by 'nftban pro disable'.
+OnCalendar=*:0/5
+
+# JITTER: spread the servers over the 5 minutes
+RandomizedDelaySec=240
+
+# DETERMINISTIC: same offset per host, so the distance between two reports stays 5 minutes
+FixedRandomDelay=true
+AccuracySec=10s
+
+# No Persistent=: a missed report is not sent later, only the newest state counts
+
+# Unit to activate
+Unit=nftban-pro-health.service
+
+[Install]
+WantedBy=timers.target

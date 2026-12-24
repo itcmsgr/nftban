@@ -515,6 +515,7 @@ pro_consent_wording_v1241_test	cli/lib/nftban/tests/pro_consent_wording_v1241_te
 pro_enroll_idempotent_v1241_test	cli/lib/nftban/tests/pro_enroll_idempotent_v1241_test.sh	cli	test	pro	ROOT_LAB	lab-manual	false	true	false	false	false	false			
 pro_enroll_token_truth_v1239_test	cli/lib/nftban/tests/pro_enroll_token_truth_v1239_test.sh	cli	test	pro	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 pro_export_profile_authority_v1229_11_test	cli/lib/nftban/tests/pro_export_profile_authority_v1229_11_test.sh	metrics	test	pro-export-authority	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
+pro_health_report_v1242_test	cli/lib/nftban/tests/pro_health_report_v1242_test.sh	cli	test	pro	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 pro_install_result_retired_pkgtype_v1239_test	cli/lib/nftban/tests/pro_install_result_retired_pkgtype_v1239_test.sh	core	test	telemetry	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 pro_license_split_v1241_test	cli/lib/nftban/tests/pro_license_split_v1241_test.sh	cli	test	pro	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 pro_state_class_b_v1241_test	cli/lib/nftban/tests/pro_state_class_b_v1241_test.sh	cli	test	pro	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			

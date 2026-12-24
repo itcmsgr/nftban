@@ -104,6 +104,8 @@ for unit in \
     nftban-health.timer \
     nftban-maintenance.service \
     nftban-maintenance.timer \
+    nftban-pro-health.service \
+    nftban-pro-health.timer \
     nftban-pro-inventory.service \
     nftban-pro-inventory.timer \
     nftban-pro-license.service \

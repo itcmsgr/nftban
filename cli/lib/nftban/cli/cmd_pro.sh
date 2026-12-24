@@ -306,6 +306,10 @@ nftban_pro_cmd_enroll() {
             # /etc/nftban/pro.consent). This also clears a legacy `pro disable` mark.
             nftban_pro_record_consent on "pro enroll" || return 1
             systemctl start --no-block nftban-pro-license.service 2>/dev/null || true
+            # v1.242: the health report timer is off until this explicit consent; `pro disable` stops it.
+            local health_line="off (start it: nftban timers enable nftban-pro-health.timer)"
+            systemctl enable --now nftban-pro-health.timer >/dev/null 2>&1 || true
+            systemctl is-active nftban-pro-health.timer &>/dev/null && health_line="every 5 minutes (see the content: nftban pro health show)"
 
             echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
             echo "  Enrollment Successful"
@@ -315,6 +319,7 @@ nftban_pro_cmd_enroll() {
             echo "    Plan:       $plan"
             echo "    Expires:    $expires_at"
             echo "    Server ID:  $server_id"
+            echo "    Health reports: $health_line"
             echo ""
             echo "  Next steps:"
             echo "    nftban metrics enable --pro    # Enable metrics streaming"
@@ -463,6 +468,15 @@ nftban_pro_cmd_status() {
     consent=$(nftban_pro_consent_effective)
     vm_paused=$(nftban_pro_vmagent_paused_notice)
 
+    # v1.242: last health report (untrusted display state, checked field by field)
+    local h_timer=false h_at h_result h_code h_error h_ok
+    systemctl is-active nftban-pro-health.timer &>/dev/null && h_timer=true
+    h_at=$(nftban_pro_health_field attempted_at)
+    h_result=$(nftban_pro_health_field result)
+    h_code=$(nftban_pro_health_field http_code)
+    h_error=$(nftban_pro_health_field error)
+    h_ok=$(nftban_pro_health_field last_accepted_at)
+
     # Determine overall Pro status
     if [[ "$token_exists" == "true" ]] && [[ "$license_status" == "active" ]] && [[ "$consent" == on ]]; then
         pro_enabled=true
@@ -486,7 +500,15 @@ nftban_pro_cmd_status() {
   },
   "server_id": "$server_id",
   "vmagent_running": $vmagent_running,
-  "inventory_last_submit": "$inventory_last"
+  "inventory_last_submit": "$inventory_last",
+  "health_report": {
+    "timer_active": $h_timer,
+    "last_attempt": "$h_at",
+    "result": "$h_result",
+    "http_code": "$h_code",
+    "error": "$h_error",
+    "last_accepted": "$h_ok"
+  }
 }
 EOF
         return 0
@@ -558,6 +580,32 @@ EOF
     else
         echo "    Inventory Timer: Stopped"
     fi
+
+    if [[ "$h_timer" == true ]]; then
+        echo "    Health Report Timer: Running"
+    else
+        echo "    Health Report Timer: Stopped"
+    fi
+    echo ""
+
+    # Health report: time, answer, next step
+    echo "  Health Report:"
+    if [[ -n "$h_at" && -n "$h_result" ]]; then
+        echo "    Last Report:   $h_at"
+        echo "    Answer:        $(nftban_pro_health_text "$h_result" "$h_code" "$h_error")"
+        echo "    Last Accepted: ${h_ok:-never}"
+    else
+        echo "    Last Report:   never"
+    fi
+    if [[ "$token_exists" != true || "$consent" != on ]]; then
+        echo "    Next Step:     nothing is sent without token and consent: nftban pro enroll"
+    elif [[ "$h_timer" != true ]]; then
+        echo "    Next Step:     reports are off; start them: nftban timers enable nftban-pro-health.timer"
+    elif [[ -z "$h_result" ]]; then
+        echo "    Next Step:     none; the first report is sent within 10 minutes"
+    else
+        echo "    Next Step:     $(nftban_pro_health_next "$h_result" "$h_code" "$h_error")"
+    fi
     echo ""
 
     # Inventory
@@ -609,6 +657,8 @@ nftban_pro_cmd_disable() {
     systemctl disable nftban-pro-license.timer 2>/dev/null || true
     systemctl stop nftban-pro-inventory.timer 2>/dev/null || true
     systemctl disable nftban-pro-inventory.timer 2>/dev/null || true
+    systemctl stop nftban-pro-health.timer nftban-pro-health.service 2>/dev/null || true
+    systemctl disable nftban-pro-health.timer 2>/dev/null || true
     echo "    Done"
 
     # v1.241 D23: record the opt-out in the root-owned consent record. Every PRO sender
@@ -914,6 +964,67 @@ nftban_pro_cmd_inventory_submit() {
 }
 
 # =============================================================================
+# HEALTH REPORT COMMAND (v1.242)
+# =============================================================================
+
+nftban_pro_cmd_health() {
+    local action="${1:-show}" rc=0
+    shift || true
+
+    case "$action" in
+        show)
+            nftban_pro_cmd_health_show "$@"
+            ;;
+        run)
+            # Called by nftban-pro-health.timer. No consent or no token is a normal state here.
+            nftban_pro_health_send 3 || rc=$?
+            [[ $rc -eq 3 || $rc -eq 4 ]] && rc=0
+            return "$rc"
+            ;;
+        submit)
+            nftban_pro_health_send 1
+            ;;
+        *)
+            echo "Usage: nftban pro health {show|run|submit}"
+            echo ""
+            echo "Commands:"
+            echo "  show      Show exactly what is sent, without sending (--json: the body only)"
+            echo "  run       Send one report, repeat it if the portal is busy (used by the timer)"
+            echo "  submit    Send one report now and show the answer"
+            return 1
+            ;;
+    esac
+}
+
+nftban_pro_cmd_health_show() {
+    # The exact body and headers of the next report. Sends nothing, records nothing.
+    local body
+    _nftban_pro_health_profile || return 1
+    body=$(nftban_pro_health_report) || return 1
+    if [[ "${1:-}" == "--json" ]]; then
+        printf '%s\n' "$body"
+        return 0
+    fi
+
+    echo ""
+    echo "PRO health report (preview, nothing was sent)"
+    echo ""
+    echo "  To:      POST $NFTBAN_PRO_HEALTH_URL"
+    echo "  Headers: Authorization: Bearer <token, not shown>"
+    echo "           Content-Type: application/json"
+    echo "           X-NFTBan-Server-Id: $(jq -r '.server_id // "not established"' <<<"$body")"
+    echo "           X-NFTBan-Profile-Version: $NFTBAN_PRO_PROFILE_VERSION"
+    echo "           X-NFTBan-Sender: nftban-pro-sender/$(jq -r '.nftban_version // "unknown"' <<<"$body")"
+    echo "  Body (null = not established):"
+    printf '%s\n' "$body"
+    echo ""
+    nftban_pro_health_report_ok "$body" \
+        || echo "  This report is incomplete and would not be sent (server id or state missing)."
+    echo "  Consent: $(nftban_pro_consent_message "$(nftban_pro_consent_effective)")"
+    echo ""
+}
+
+# =============================================================================
 # LICENSE CHECK COMMAND (for timer)
 # =============================================================================
 
@@ -956,6 +1067,9 @@ nftban_cmd_pro_help() {
     echo "  inventory show      Display current inventory"
     echo "  inventory run       Collect and submit inventory"
     echo "  inventory submit    Force submit inventory"
+    echo "  health show         Show the health report exactly as it is sent, without sending"
+    echo "  health submit       Send one health report now and show the answer"
+    echo "  health run          Send one health report (used by the timer, every 5 minutes)"
     echo "  community <cmd>     Anonymous community stats, opt-in (enable, disable, show,"
     echo "                      show-v3, send-test, status, submit): nftban pro community help"
     echo ""
@@ -976,6 +1090,7 @@ nftban_cmd_pro_help() {
     echo "  nftban pro status --refresh"
     echo "  nftban pro token check"
     echo "  nftban pro inventory show"
+    echo "  nftban pro health show"
     echo ""
 }
 
@@ -1024,6 +1139,9 @@ nftban_cmd_pro() {
         inventory)
             nftban_pro_cmd_inventory "$@"
             ;;
+        health)
+            nftban_pro_cmd_health "$@"
+            ;;
         license-check)
             # Internal command for timer
             nftban_pro_cmd_license_check "$@"
@@ -1037,7 +1155,7 @@ nftban_cmd_pro() {
             ;;
         *)
             echo "Unknown command: $subcommand"
-            echo "Usage: nftban pro {enroll|status|disable|token|inventory|community|help}"
+            echo "Usage: nftban pro {enroll|status|disable|token|inventory|health|community|help}"
             return 1
             ;;
     esac

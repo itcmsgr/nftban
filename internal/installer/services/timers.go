@@ -68,6 +68,7 @@ var allKnownTimers = []string{
 	"nftban-geoban-refresh.timer",
 	"nftban-health.timer",
 	"nftban-maintenance.timer",
+	"nftban-pro-health.timer",
 	"nftban-pro-inventory.timer",
 	"nftban-pro-license.timer",
 	"nftban-queue.timer",

@@ -116,6 +116,13 @@ units:
     requires_capabilities: []
     evidence: "v1.238: nftban_pro.sh:1081 nftban_community_submit -> nftban_community_build_payload_v3 -> :938 `/usr/lib/nftban/bin/nftban-validate --json` -> internal/validator/nftjson.go:137 `nft -j list ruleset`; and :955 `nft list tables` (read). Was the v2 builder (:814) until v1.238."
 
+  - name: nftban-pro-health.service
+    state: confirmed_consumer
+    user: nftban
+    nft_operation: read
+    requires_capabilities: [CAP_NET_ADMIN]
+    evidence: "v1.242: cmd_pro.sh nftban_pro_cmd_health run -> nftban_pro.sh nftban_pro_health_send -> nftban_pro_health_report -> exporters/nftban_export_profile_pro.sh `nftban-validate --json` -> internal/validator/nftjson.go `nft -j list ruleset` (read). Same account and capability as nftban-health.service."
+
   # -------------------------------------------------------------- CONDITIONAL
   # nftban-queue.service was a conditional_consumer here until v1.239 (its feeds_sync/geoban_apply
   # handlers ran nft without CAP_NET_ADMIN/AF_NETLINK and always ended in the DLQ); now listed below.

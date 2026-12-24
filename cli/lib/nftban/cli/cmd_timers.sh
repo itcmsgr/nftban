@@ -58,6 +58,7 @@ readonly NFTBAN_TIMERS=(
     "nftban-rbl-check.timer"
     "nftban-pro-license.timer"
     "nftban-pro-inventory.timer"
+    "nftban-pro-health.timer"
     # TMR-02: previously-omitted shipped timers (install/systemd/*.timer)
     "nftban-botscan.timer"
     "nftban-community-stats.timer"
@@ -85,6 +86,7 @@ declare -gA TIMER_DESC=(
     ["nftban-rbl-check.timer"]="RBL check (every 12h)"
     ["nftban-pro-license.timer"]="Pro license validation (every 6h)"
     ["nftban-pro-inventory.timer"]="Pro daily inventory (04:00)"
+    ["nftban-pro-health.timer"]="Pro health report (every 5m)"
     ["nftban-botscan.timer"]="Bot scanner sweep"
     ["nftban-community-stats.timer"]="Anonymous community stats submission"
     ["nftban-rebuild-recovery.timer"]="Deferred firewall rebuild recovery"
@@ -119,6 +121,7 @@ declare -gA TIMER_CLASS=(
     ["nftban-update-apply.timer"]="opt-in"
     ["nftban-community-stats.timer"]="opt-in"
     ["nftban-pro-inventory.timer"]="opt-in"
+    ["nftban-pro-health.timer"]="opt-in"
     ["nftban-pro-license.timer"]="opt-in"
     ["nftban-soak.timer"]="opt-in"
     ["nftban-rbl-check.timer"]="other"
@@ -480,7 +483,7 @@ OPTIONS:
 
 Timer classes: core (enabled by the installer), panel-dependent (BotScan),
 opt-in (off unless you enable it: update-check, update-apply, community-stats,
-pro-inventory, pro-license, soak), other. `nftban timers status` shows an
+pro-inventory, pro-health, pro-license, soak), other. `nftban timers status` shows an
 opt-in timer that is off as "off (opt-in)".
 
 TIMERS:
@@ -497,6 +500,7 @@ TIMERS:
   nftban-rbl-check.timer           RBL check (every 12h)
   nftban-pro-license.timer         Pro license validation (every 6h)
   nftban-pro-inventory.timer       Pro daily inventory (04:00)
+  nftban-pro-health.timer          Pro health report (every 5m)
   nftban-botscan.timer             Bot scanner sweep
   nftban-community-stats.timer     Anonymous community stats submission
   nftban-rebuild-recovery.timer    Deferred firewall rebuild recovery
