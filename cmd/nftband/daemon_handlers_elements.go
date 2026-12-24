@@ -294,8 +294,8 @@ func (d *Daemon) applyRulesetFile(absPath, filePath string, check bool, roots []
 	// already applied; verify-rules would just report BASELINE_MISSING until the
 	// next successful capture. Never captured on a verify path (no self-heal).
 	if !check {
-		if cerr := rulefp.CaptureLive(d.ctx, rulefp.BaselineFile); cerr != nil {
-			log.Printf("[RULEFP] baseline capture after apply failed (non-fatal): %v", cerr)
+		if cerr := rulefp.CaptureAfterApply(d.ctx, rulefp.BaselineFile); cerr != nil {
+			log.Printf("[RULEFP] baseline not captured after apply (non-fatal): %v", cerr)
 		}
 	}
 

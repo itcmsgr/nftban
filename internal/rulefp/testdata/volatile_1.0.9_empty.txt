@@ -1,0 +1,61 @@
+table ip t {
+	counter named {
+		packets 0 bytes 0
+	}
+
+	quota nq {
+		over 25 mbytes
+	}
+
+	set dynlim {
+		type ipv4_addr
+		size 65535
+		flags dynamic,timeout
+		timeout 5m
+	}
+
+	set conn {
+		type ipv4_addr
+		size 65535
+		flags dynamic
+	}
+
+	set legacy {
+		type ipv4_addr
+		size 65535
+		flags dynamic
+	}
+
+	set last {
+		type ipv4_addr
+		size 100
+		flags dynamic,timeout
+		counter
+		timeout 1h
+	}
+
+	set plain {
+		type ipv4_addr
+		size 20
+		elements = { 10.0.0.1 comment "a } b { c", 10.0.0.2 }
+	}
+
+	map vm {
+		type inet_service : verdict
+		elements = { 22 : accept, 23 : drop }
+	}
+
+	chain out {
+		type filter hook output priority filter; policy accept;
+		counter name "named"
+		quota name "nq" drop
+		quota over 25 mbytes drop
+		last used never
+		limit rate 1000/second burst 5 packets accept comment "elements = { packets 5 bytes 9"
+		ip daddr 127.0.0.9 add @conn { ip daddr ct count over 15 } drop
+		ip daddr 127.0.0.0/8 update @dynlim { ip daddr limit rate 25/second burst 50 packets } counter packets 0 bytes 0
+		ip daddr 127.0.0.0/8 update @legacy { ip daddr limit rate 25/second burst 5 packets } counter packets 0 bytes 0
+		ip daddr 127.0.0.0/8 update @last { ip daddr } counter packets 0 bytes 0
+		tcp dport { 22, 80 } counter packets 0 bytes 0
+	}
+}

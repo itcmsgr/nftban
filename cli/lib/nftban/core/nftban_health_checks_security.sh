@@ -1164,7 +1164,10 @@ nftban_health_check_set_sizes() {
 #   >=80% fill  WARNING   (near-capacity)
 #   dynamic set with NO timeout  WARNING  (unbounded legacy limiter — the
 #   runtime did not converge to the bounded v1.228.6 definitions; a rebuild
-#   recreates them)
+#   recreates them; its fill level is reported too), except a connection-count set (ct count): its entries end
+#   with the connections, the shipped rules define it without a timeout on
+#   purpose (lib/nftban_connlimit.sh) and a rebuild would create the same set.
+#   Its fill level is checked like every other limiter. (v1.242, FLEET-10)
 # Measurement: `nft -j` ONLY (text parsing measured false zeros on 5/9 hosts).
 # One JSON dump per family — never a per-set enumeration loop.
 
@@ -1219,6 +1222,27 @@ except Exception as e:
     print(f"UNKNOWN: {family} limiter occupancy could not be measured "
           f"(unparseable nft JSON: {type(e).__name__}) — capacity is NOT established")
     sys.exit(0)
+
+def ct_count(stmts):
+    return any("ct count" in x for x in stmts if isinstance(x, dict))
+
+# set name -> one entry per rule that fills it: is it a ct count rule?
+# (nft 1.0.2 does not print the statement of such a rule: None)
+fed = {}
+for obj in objects:
+    for e in (obj.get("rule") or {}).get("expr") or []:
+        w = e.get("set") if isinstance(e, dict) else None
+        if isinstance(w, dict):
+            st = w.get("stmt")
+            fed.setdefault(str(w.get("set", "")).lstrip("@"), []).append(ct_count(st) if st else None)
+
+def counts_connections(name, elems):
+    # The entries say what they are on every nft version; an empty set is
+    # judged by the rules that fill it.
+    if elems:
+        return all(isinstance(x, dict) and "ct count" in (x.get("elem") or {}) for x in elems)
+    return bool(fed.get(name)) and all(fed[name])
+
 for obj in objects:
     s = obj.get("set")
     if not s:
@@ -1232,25 +1256,28 @@ for obj in objects:
     flags = s.get("flags") or []
     size = s.get("size") or 0
     has_timeout = bool(s.get("timeout")) or "timeout" in flags
-    if "dynamic" not in flags and not (size and has_timeout):
-        continue
     name = s.get("name", "?")
+    if "dynamic" not in flags and name not in fed and not (size and has_timeout):
+        continue
     elems = s.get("elem") or []
     count = len(elems)
-    if not has_timeout:
+    conn = counts_connections(name, elems)
+    until = "connections close" if conn else "entries expire" if has_timeout else "a rebuild"
+    if not has_timeout and not conn:
+        if not elems and None in fed.get(name, [None]):
+            continue  # no entries, and no rule says what would fill it: no state
         print(f"WARNING: {family} {name} is a dynamic limiter WITHOUT timeout "
               f"(unbounded legacy state, {count} entries) — run: nftban firewall rebuild")
-        continue
     if size:
         pct = count * 100 // size
         if pct >= 95 and name in fail_open:
             # FAIL_OPEN_VISIBLE (scripts/ci/data/nft-limiter-capacity-policy.tsv):
             # at capacity the rule does not match and traffic continues.
             print(f"WARNING: {family} {name} at {count}/{size} ({pct}%) — coverage reduced — "
-                  f"new sources are not recorded until entries expire; traffic is not affected")
+                  f"new sources are not recorded until {until}; traffic is not affected")
         elif pct >= 95:
             print(f"CRITICAL: {family} {name} at {count}/{size} ({pct}%) — SATURATED: "
-                  f"new sources take the fallthrough verdict until entries expire")
+                  f"new sources take the fallthrough verdict until {until}")
         elif pct >= 80:
             print(f"WARNING: {family} {name} at {count}/{size} ({pct}%) — near capacity")
 ' "$family" "$_NFTBAN_LIMITER_FAIL_OPEN" 2>/dev/null)
@@ -1646,6 +1673,8 @@ nftban_health_check_kernel_parity() {
 #                               injection or chain-policy flip)
 #   BASELINE_MISSING (exit0) -> deliberate advisory WARNING (run a rebuild to capture)
 #   exit 3 (NFT_UNAVAILABLE) -> skip (not a finding)
+#   exit 4 (BASELINE_OUTDATED) -> WARNING: the baseline of an older version cannot
+#                               be compared, nothing was verified (v1.242, FLEET-01)
 # Read-only: never mutates rules or the baseline.
 nftban_health_check_ruleset_fingerprint() {
     local status=$HEALTH_OK
@@ -1668,6 +1697,10 @@ nftban_health_check_ruleset_fingerprint() {
             ;;
         2)
             NFTBAN_HEALTH_WARNINGS+=("SECURITY: nftban ruleset fingerprint MISMATCH — the live ruleset differs from the trusted baseline (possible rule injection or chain-policy flip). Inspect first with 'nftban-core verify-rules'. 'nftban firewall rebuild' re-baselines by replacing the nftban tables: rules NFTBan did not create are removed; hand-added forward rules stop the rebuild until migrated ('nftban firewall forward status', then 'nftban firewall forward migrate')")
+            status=$HEALTH_WARNING
+            ;;
+        4)
+            NFTBAN_HEALTH_WARNINGS+=("Ruleset fingerprint baseline must be captured again: it was written by another NFTBan version and cannot be compared, so the live rules were NOT verified. 'nftban firewall rebuild' captures a new one and replaces the nftban tables: rules NFTBan did not create are removed; hand-added forward rules stop the rebuild until migrated ('nftban firewall forward status', then 'nftban firewall forward migrate')")
             status=$HEALTH_WARNING
             ;;
         *)

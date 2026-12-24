@@ -1,0 +1,69 @@
+table ip t {
+	counter named {
+		packets 18 bytes 1192
+	}
+
+	quota nq {
+		over 25 mbytes used 1192 bytes
+	}
+
+	set dynlim {
+		type ipv4_addr
+		size 65535	# count 2
+		flags dynamic,timeout
+		timeout 5m
+		elements = { 127.0.0.1 limit rate 25/second burst 50 packets expires 4m58s26ms,
+			     127.0.0.9 limit rate 25/second burst 50 packets expires 4m58s26ms }
+	}
+
+	set conn {
+		type ipv4_addr
+		size 65535	# count 1
+		flags dynamic
+		elements = { 127.0.0.9 ct count over 15 }
+	}
+
+	set legacy {
+		type ipv4_addr
+		size 65535	# count 2
+		flags dynamic
+		elements = { 127.0.0.1 limit rate 25/second burst 5 packets, 127.0.0.9 limit rate 25/second burst 5 packets }
+	}
+
+	set last {
+		type ipv4_addr
+		size 100	# count 2
+		flags dynamic,timeout
+		counter
+		timeout 1h
+		elements = { 127.0.0.1 counter packets 2 bytes 120 expires 59m58s24ms,
+			     127.0.0.9 counter packets 5 bytes 276 expires 59m58s24ms }
+	}
+
+	set plain {
+		type ipv4_addr
+		size 20	# count 2
+		elements = { 10.0.0.1 comment "a } b { c",
+			     10.0.0.2 }
+	}
+
+	map vm {
+		type inet_service : verdict
+		elements = { 22 : accept,
+			     23 : drop }
+	}
+
+	chain out {
+		type filter hook output priority filter; policy accept;
+		counter name "named"
+		quota name "nq" drop
+		quota over 25 mbytes used 1192 bytes drop
+		last used 1s376ms
+		limit rate 1000/second burst 5 packets accept comment "elements = { packets 5 bytes 9"
+		ip daddr 127.0.0.9 add @conn { ip daddr ct count over 15 } drop
+		ip daddr 127.0.0.0/8 update @dynlim { ip daddr limit rate 25/second burst 50 packets } counter packets 7 bytes 396
+		ip daddr 127.0.0.0/8 update @legacy { ip daddr limit rate 25/second burst 5 packets } counter packets 7 bytes 396
+		ip daddr 127.0.0.0/8 update @last { ip daddr } counter packets 7 bytes 396
+		tcp dport { 22, 80 } counter packets 0 bytes 0
+	}
+}

@@ -8,7 +8,7 @@
 // meta:version="1.0.0"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-05-27"
-// meta:description="Canonical nftban ruleset fingerprint: normalize the nftban table ruleset text (strip volatile counters/handles/timestamps and dynamic-set elements; preserve structural rule text, chains, policies, hooks, priorities) and digest it, so an injected rule or chain-policy flip is detectable while normal counter/ban churn is not. Used by the apply-time baseline capture and the verify-rules mechanism."
+// meta:description="Canonical nftban ruleset fingerprint: normalize the nftban table ruleset text (strip volatile counters/handles/timestamps/element counts and set contents; preserve structural rule text, chains, policies, hooks, priorities) and digest it, so an injected rule or chain-policy flip is detectable while normal counter/ban churn is not. Used by the apply-time baseline capture and the verify-rules mechanism."
 // meta:input="nft list table ip/ip6 nftban ruleset text"
 // meta:output="normalized text + sha256 digest"
 // meta:depends="crypto/sha256,encoding/hex,regexp,strings"
@@ -30,60 +30,56 @@ import (
 	"strings"
 )
 
-// Volatile fragments that must NOT contribute to the fingerprint — they change
-// during normal operation without any structural rule change.
+// Volatile text: it changes in normal operation without any change of a rule. Each form was
+// read from a real kernel with nft 1.0.2, 1.0.9, 1.1.3, 1.1.5 and 1.1.7
+// (testdata/volatile_*.txt). internal/installer/structure uses the same functions.
 var (
-	// "counter packets 12 bytes 340" → counters tick on every match.
+	// nftDuration is nft's time text: "30s", "4m58s265ms", "1d2h".
+	nftDuration = `(?:\d+(?:ms|[wdhms]))+`
+
+	// "counter packets 12 bytes 340", and the value line of a named counter.
 	reCounter = regexp.MustCompile(`packets \d+ bytes \d+`)
-	// "last used 1234" / "expires 30s" style volatile time fields.
-	reLastUsed = regexp.MustCompile(`\blast used \d+`)
-	reExpires  = regexp.MustCompile(`\bexpires \d+[a-z]*`)
-	// "# handle 17" — only present with `nft -a`; we fetch without -a, but strip
-	// defensively so the digest is stable regardless of how the text was produced.
-	reHandle = regexp.MustCompile(`\s*#\s*handle \d+`)
+	// "last used never" until the first match, then "last used 1s29ms".
+	reLastUsed = regexp.MustCompile(`\blast used (?:never|` + nftDuration + `)`)
+	reExpires  = regexp.MustCompile(`\bexpires ` + nftDuration)
+	// "quota over 25 mbytes used 1192 bytes"; nft omits the used part while it is 0.
+	reQuotaUsed = regexp.MustCompile(` used \d+ [kmg]?bytes`)
+	// "# handle 17", only with nft -a.
+	reHandle = regexp.MustCompile(`\s*# handle \d+$`)
+	// "size 65535\t# count 3": the number of elements, printed by nft 1.1.4 and later when
+	// the kernel reports it, and omitted while the set is empty.
+	reSetCount = regexp.MustCompile(`^(\s*size \d+)\s+# count \d+$`)
+	// First line of a set or map content. Anchored: the same words in a rule comment are not one.
+	reElements = regexp.MustCompile(`^\s*elements = \{`)
 )
 
 // Normalize canonicalizes nftban-table ruleset text for fingerprinting.
 //
-// It STRIPS volatile content (packet/byte counters, rule handles, last-used /
-// expires timers, and the contents of dynamic set/map `elements = { … }` blocks
-// — ban/unban churn) while PRESERVING the structural skeleton: table/chain
-// declarations, chain type/hook/priority/policy, and every static rule body.
+// It drops volatile content (counters, handles, element counts, last-used, expires and quota
+// usage) and the whole content of sets and maps (ban/unban and limiter churn), and keeps the
+// structure: table, set and chain declarations, set type/flags/size/timeout, chain
+// type/hook/priority/policy, and every rule.
 //
 // Consequences (the SEC-RULEFP detection contract):
-//   - an injected rule (e.g. `ip saddr 1.2.3.4 accept`) is a chain rule line →
-//     preserved → digest changes → DETECTED.
-//   - a chain-policy flip (`policy drop;` → `policy accept;`) is in the chain
-//     header → preserved → digest changes → DETECTED.
-//   - counter ticks, banned-IP set churn, and timer drift → stripped → digest
-//     UNCHANGED (no false positive).
+//   - an injected or removed rule, a chain-policy flip or a changed set declaration changes the
+//     digest -> DETECTED.
+//   - counter ticks, set churn, a set that becomes empty or gets its first entry, and timers
+//     leave the digest unchanged (no false positive).
+//
+// A change of what is kept or dropped here needs a new baselineSchemaTag (baseline.go) and a
+// new structure.Schema.
 func Normalize(rulesetText string) string {
 	lines := strings.Split(rulesetText, "\n")
 	out := make([]string, 0, len(lines))
-	inElements := false
+	depth := 0
 
 	for _, ln := range lines {
-		ln = reHandle.ReplaceAllString(ln, "")
-
-		// Inside a multi-line dynamic element block: skip until its closing brace.
-		if inElements {
-			if strings.Contains(ln, "}") {
-				inElements = false
-			}
-			continue
+		// nft prints no elements line at all for an empty set, so a filled set leaves no line
+		// either: a placeholder would make "has entries" part of the structure.
+		if depth > 0 || IsElementsStart(ln) {
+			ln, depth = SkipElements(ln, depth)
 		}
-
-		if idx := strings.Index(ln, "elements = {"); idx >= 0 {
-			prefix := strings.TrimRight(stripVolatile(ln[:idx]), " \t")
-			out = append(out, prefix+"elements = { ... }")
-			// Multi-line block unless the closing brace is on this same line.
-			if !strings.Contains(ln[idx:], "}") {
-				inElements = true
-			}
-			continue
-		}
-
-		t := strings.TrimRight(stripVolatile(ln), " \t")
+		t := strings.TrimRight(StripVolatile(ln), " \t")
 		if strings.TrimSpace(t) == "" {
 			continue
 		}
@@ -93,15 +89,54 @@ func Normalize(rulesetText string) string {
 	return strings.Join(out, "\n")
 }
 
-func stripVolatile(s string) string {
-	s = reCounter.ReplaceAllString(s, "packets 0 bytes 0")
-	s = reLastUsed.ReplaceAllString(s, "last used 0")
-	s = reExpires.ReplaceAllString(s, "expires 0")
-	return s
+// StripVolatile removes the volatile values from one line of nft output and keeps the words
+// that belong to the rule. Text inside quotes (comments, log prefixes) is not touched.
+func StripVolatile(line string) string {
+	line = reHandle.ReplaceAllString(strings.TrimRight(line, " \t"), "")
+	line = reSetCount.ReplaceAllString(line, "$1")
+	// nft has no escape for a quote, so every second part is outside quotes.
+	parts := strings.Split(line, `"`)
+	for i := 0; i < len(parts); i += 2 {
+		p := reCounter.ReplaceAllString(parts[i], "packets <v> bytes <v>")
+		p = reLastUsed.ReplaceAllString(p, "last used <v>")
+		p = reExpires.ReplaceAllString(p, "expires <v>")
+		parts[i] = reQuotaUsed.ReplaceAllString(p, "")
+	}
+	return strings.Join(parts, `"`)
+}
+
+// IsElementsStart reports whether the line opens the content of a set or map.
+func IsElementsStart(line string) bool { return reElements.MatchString(line) }
+
+// SkipElements consumes the part of line that belongs to a set or map content. depth is the
+// number of open braces before the line (0 on the opening line). It returns the text after the
+// closing brace ("" while the block is open) and the new depth. Braces inside quotes (element
+// comments) are text.
+func SkipElements(line string, depth int) (rest string, newDepth int) {
+	quoted := false
+	for i, r := range line {
+		switch {
+		case r == '"':
+			quoted = !quoted
+		case quoted:
+		case r == '{':
+			depth++
+		case r == '}':
+			depth--
+			if depth <= 0 {
+				return line[i+1:], 0
+			}
+		}
+	}
+	return "", depth
 }
 
 // Digest returns the hex sha256 of the normalized ruleset.
 func Digest(rulesetText string) string {
-	sum := sha256.Sum256([]byte(Normalize(rulesetText)))
+	return digestOf(Normalize(rulesetText))
+}
+
+func digestOf(normalized string) string {
+	sum := sha256.Sum256([]byte(normalized))
 	return hex.EncodeToString(sum[:])
 }
