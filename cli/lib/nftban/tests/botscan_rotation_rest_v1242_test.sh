@@ -45,7 +45,7 @@ line(){ printf '192.0.2.10 - - [24/Dec/2026:10:00:00 +0000] "GET /%s HTTP/1.1" 2
 collect(){
     OUT="$(env NFTBAN_LIB_DIR="$REPO/cli/lib/nftban" BOTSCAN_SPOOL_DIR="$SPOOL" BOTSCAN_SPOOL_STATUS_FILE="$SB/spool.status" \
         BOTSCAN_SCAN_LOCK_FILE="$SB/lock" NFTBAN_BOTSCAN_COLLECTOR_OFFSET_DIR="$SB/offsets" NFTBAN_BOTSCAN_COLLECTOR_ALLOW_ROOTS="$SB/logs" \
-        BOTSCAN_LOG_PATHS="$LOG" BOTSCAN_COLLECTOR_MAX_BYTES="${CAP:-10485760}" timeout 60 bash "$REPO/cli/sbin/nftban-botscan-collector" 2>&1)"
+        BOTSCAN_LOG_PATHS="${GLOB:-$LOG}" BOTSCAN_COLLECTOR_MAX_BYTES="${CAP:-10485760}" timeout 60 bash "$REPO/cli/sbin/nftban-botscan-collector" 2>&1)"
 }
 got(){ grep -ohE 'GET /[a-z0-9]+' "$SPOOL"/* 2>/dev/null | sed 's,GET /,,' | paste -sd' '; }
 said(){ if grep -qF -- "$1" <<<"$OUT"; then echo yes; else echo no; fi; }
@@ -57,6 +57,13 @@ for name in access.log.1 access.log-20261224; do
     collect; eq "$(got)" "a b c d" "rename to $name: the next cycle adds nothing"
     line e; collect; eq "$(got)" "a b c d e" "rename to $name: the new file goes on normally"
 done
+
+# The shipped pattern for nginx is /var/log/nginx/*access*: it also matches the rotated name.
+for name in access.log.1 access.log-20261224 access.log-20261224-1798145071; do
+    new "glob_$name"; GLOB="$SB/logs/*access*"; line a; collect; line b; mv "$LOG" "$SB/logs/$name"; line c; collect; collect
+    eq "$(got)" "a b c" "pattern *access*, rename to $name: the old file is not read again as a log of its own"
+done
+GLOB=""
 
 new empty; line a; collect; line b; mv "$LOG" "$LOG.1"; : > "$LOG"; collect
 eq "$(got)" "a b" "rename, new file still empty: the rest is read"

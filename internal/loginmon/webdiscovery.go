@@ -31,6 +31,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -82,6 +83,10 @@ func (m *Module) webAccessLogGlobs() []string {
 	return g
 }
 
+// rotatedDatedWebLog: rotated with a date (access.log-20261224, the logrotate default of
+// Enterprise Linux). Same grammar as rotatedDated in internal/escalation/banlog_window.go.
+var rotatedDatedWebLog = regexp.MustCompile(`-[0-9][0-9-]{7,}$`)
+
 // isExcludedWebLog drops error/compressed/rotated files (access logs only).
 func isExcludedWebLog(path string) bool {
 	base := filepath.Base(path)
@@ -89,7 +94,7 @@ func isExcludedWebLog(path string) bool {
 		strings.Contains(base, "-error") || strings.Contains(base, "_error") {
 		return true
 	}
-	if strings.HasSuffix(base, ".gz") {
+	if strings.HasSuffix(base, ".gz") || rotatedDatedWebLog.MatchString(base) {
 		return true
 	}
 	// rotated: trailing ".<digits>"

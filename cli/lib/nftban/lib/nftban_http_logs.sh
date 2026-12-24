@@ -117,6 +117,9 @@ nftban_http_candidate_globs() {
 # transfer logs, bandwidth offset/byte-count state files, mail logs, or
 # error/rotated/compressed logs. Returns 0 if the name MUST be excluded.
 _nftban_http_is_nonaccess_name() {
+    # v1.242: rotated with a date (access.log-20261224, the logrotate default of Enterprise Linux),
+    # same grammar as nftban_banlog_rotated_files. It was read again as a log of its own.
+    [[ "$1" =~ -[0-9][0-9-]{7,}$ ]] && return 0
     case "$1" in
         *error_log|*error.log|*-error*|*_error*)                       return 0 ;;  # error logs
         *.gz|*.bz2|*.xz|*.zip|*.[0-9]|*.[0-9][0-9]|*.rotated|*.processed) return 0 ;;  # compressed/rotated
