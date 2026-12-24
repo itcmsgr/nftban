@@ -15,7 +15,9 @@
 # meta:inventory.network=""
 # meta:inventory.privileges="root"
 
-[[ -n "${_NFTBAN_CONFIG_KV_LOADED:-}" ]] && return 0
+# Load-mark rule: lib/nft_writers.sh (the mark counts only with the functions loaded on demand).
+[[ -n "${_NFTBAN_CONFIG_KV_LOADED:-}" ]] \
+    && declare -F nftban_config_kv_read >/dev/null && return 0
 _NFTBAN_CONFIG_KV_LOADED=1
 
 # Result vocabulary — a caller must be able to tell WHY a mutation did not happen.

@@ -104,7 +104,7 @@ out=$(info "$T/ok" "$T/c-fail")
 has   "L3 failed check: named" "$out" "Latest:       unknown (check failed: blocked_check_failed, checked 2026-12-19T10:00:00Z)"
 out=$(info "$T/ok" "$T/cache-none")
 has   "L4 no cache: not checked yet" "$out" "Latest:       not checked yet"
-has   "L4 no cache: never" "$out" "Last checked: never (run: nftban update check)"
+has   "L4 no cache: never" "$out" "Last checked: never (run: nftban update check --cache)"
 
 echo "[J] --json carries the same fields"
 if command -v jq >/dev/null 2>&1; then

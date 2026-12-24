@@ -75,15 +75,13 @@ gf '_update_phase 6 "Finalize"'                     "T2 phase 6 Finalize wired"
 # T3: COMMITTED (protected/idle clean) readiness defaults to PASS (not DEGRADED/FAIL)
 gf 'local _rd_ready="PASS" _rd_action="NONE"'       "T3 COMMITTED readiness default PASS/NONE"
 # T4: WARN (health reported issues) -> PASS_WITH_WARN, success path NOT failed
-gf '_rd_ready="PASS_WITH_WARN"; _rd_action="WARN"'  "T4 health-issues -> PASS_WITH_WARN/WARN"
+gf '_rd_ready="PASS_WITH_WARN"; _rd_action="review the health result: nftban health"' "T4 health-issues -> PASS_WITH_WARN + next action (v1.242; was the bare word WARN)"
 
 # T5: install_state DEGRADED -> readiness FAIL (not fully ready)
-if grep -Pzoq 'DEGRADED\)(.|\n)*?Upgrade readiness:" "FAIL"(.|\n)*?return 1' "$CU" 2>/dev/null; then
-    ok "T5 DEGRADED block -> readiness FAIL + return 1"
-else
-    # portable fallback: both tokens present and DEGRADED returns 1
-    if grep -qF 'printf "  %-20s %s\n" "Upgrade readiness:" "FAIL"' "$CU"; then ok "T5 DEGRADED readiness FAIL line present"; else bad "T5 DEGRADED readiness FAIL line missing"; fi
-fi
+# v1.242 UPDATE-07: the readiness is a line of the single summary, not a block of its own.
+if grep -A1 -F '_update_final_summary "DEGRADED"' "$CU" | grep -F '"FAIL"' >/dev/null; then
+    ok "T5 DEGRADED summary -> readiness FAIL"
+else bad "T5 DEGRADED readiness FAIL missing"; fi
 
 # T6: structural-vs-non-structural degraded distinction in the update verdict preserved (V6)
 gf '_has_structural=true'                           "T6 structural-degraded detection preserved"

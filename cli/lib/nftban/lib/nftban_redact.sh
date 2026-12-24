@@ -129,6 +129,10 @@ nftban_redact_stream() {
     if [[ -z "${_NFTBAN_REDACT_SED_ARGS[0]+x}" ]]; then
         _nftban_redact_fail "pattern registry not loaded"; return 3
     fi
+    # v1.242 UPDATE-01: a missing helper was reported as a temp-file problem.
+    if ! declare -F nftban_mktemp >/dev/null 2>&1; then
+        _nftban_redact_fail "helper nftban_mktemp is not loaded (lib/nft_writers.sh)"; return 3
+    fi
     local tmp rc=0
     tmp=$(nftban_mktemp nftban-redact 2>/dev/null) \
         || { _nftban_redact_fail "cannot create a private temp file"; return 3; }

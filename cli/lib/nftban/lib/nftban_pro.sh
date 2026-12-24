@@ -17,8 +17,10 @@ declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/nft_wri
 set -Eeuo pipefail
 
 # Prevent double-loading
-[[ -n "${NFTBAN_PRO_LOADED:-}" ]] && return 0
-readonly NFTBAN_PRO_LOADED=1
+# Load-mark rule: lib/nft_writers.sh (the mark counts only with the functions loaded on demand).
+[[ -n "${NFTBAN_PRO_LOADED:-}" ]] \
+    && declare -F nftban_pro_consent_effective >/dev/null && return 0
+[[ -n "${NFTBAN_PRO_LOADED:-}" ]] || readonly NFTBAN_PRO_LOADED=1
 
 # =============================================================================
 # CONFIGURATION

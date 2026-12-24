@@ -36,7 +36,9 @@
 set -Eeuo pipefail
 
 # Prevent double-loading
-[[ -n "${_NFTBAN_HEALTH_FIXES_LOADED:-}" ]] && return 0
+# Load-mark rule: lib/nft_writers.sh (the mark counts only with the functions loaded on demand).
+[[ -n "${_NFTBAN_HEALTH_FIXES_LOADED:-}" ]] \
+    && declare -F _nftban_hf_reinstall_cmd >/dev/null && return 0
 _NFTBAN_HEALTH_FIXES_LOADED=1
 
 # v1.236: direct nft writes go through the write boundary.

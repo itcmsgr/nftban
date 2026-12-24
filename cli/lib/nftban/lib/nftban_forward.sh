@@ -15,7 +15,11 @@
 declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/nft_writers.sh" || true
 
 # Guard: prevent double-loading. Sets no shell options (sourced into the CLI).
-[[ -n "${_NFTBAN_FORWARD_LOADED:-}" ]] && return 0
+# Load-mark rule: lib/nft_writers.sh (the mark counts only with the functions loaded on demand).
+[[ -n "${_NFTBAN_FORWARD_LOADED:-}" ]] \
+    && declare -F nftban_forward_bypass_scan nftban_forward_published_dnat \
+        _nftban_fwd_egress_check _nftban_fwd_route_subnet_check \
+        _nftban_fwd_default_route_internal _nftban_fwd_hostzone_wl_overlap >/dev/null && return 0
 _NFTBAN_FORWARD_LOADED=1
 
 nftban_forward_store_path() { printf '%s' "${NFTBAN_CONFIG_DIR:-/etc/nftban}/forward.d/forward.conf"; }

@@ -158,12 +158,8 @@ func main() {
 
 	// v1.240 (OBS-UPDATE-PATH-CONVERGENCE-UNVERIFIED-SRV1-NFTBAN-UPDATE): drop runtime-path
 	// overrides exported by the nftban process that started the package manager.
-	for _, k := range scrubInheritedRuntimePaths() {
-		log.Info("ignored %s inherited from the calling nftban process; this package uses its own runtime path", k)
-	}
-	for _, k := range scrubInheritedExportedFunctions() {
-		log.Info("ignored %s inherited from the calling nftban process; this package uses its own shell functions", k)
-	}
+	logIgnoredInherited(log, "runtime path(s)", scrubInheritedRuntimePaths())
+	logIgnoredInherited(log, "shell function(s)", scrubInheritedExportedFunctions())
 
 	// v1.174 D-INSTALL-FAILED-UNITS-STALE-LATCHED-STATE: record the install-
 	// window start ONCE, before any phase runs, so post-install validation can
@@ -1382,4 +1378,16 @@ func scrubInheritedExportedFunctions() []string {
 		}
 	}
 	return removed
+}
+
+// logIgnoredInherited prints one line with the count; the names go to the log file only
+// (v1.242 UPDATE-05: an update from v1.240 printed about 80 lines, one per function).
+func logIgnoredInherited(log *logging.Logger, kind string, names []string) {
+	if len(names) == 0 {
+		return
+	}
+	log.Info("ignored %d %s inherited from the calling nftban process; this package uses its own (names: installer log)", len(names), kind)
+	for _, k := range names {
+		log.Debug("ignored inherited %s: %s", kind, k)
+	}
 }

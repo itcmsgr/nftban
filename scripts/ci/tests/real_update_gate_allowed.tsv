@@ -1,0 +1,9 @@
+# Reasoned list of real_update_gate.sh. One entry per line, tab separated:
+# version that runs the update (* = any)	extended regular expression, or CHECK:<name>	register row	reason
+# An entry must name a register row, or ENV for a fact of the test VM, and a reason. Remove it when the row is closed.
+1.238.4	CHECK:edited-conf	UPDATE-09	the DEB updater of v1.238.4 passes --force-confnew; fixed in v1.241, the old code runs this step
+1.239.3	CHECK:edited-conf	UPDATE-09	the DEB updater of v1.239.3 passes --force-confnew; fixed in v1.241, the old code runs this step
+1.240.0	CHECK:edited-conf	UPDATE-09	the DEB updater of v1.240.0 passes --force-confnew; fixed in v1.241, the old code runs this step
+*	^journal\.txt: WARNING: Could not detect current user IP: could not detect current user IP$	ENV	the daemon runs from systemd, no operator session is attached (internal/safety/detect.go:56)
+*	^journal\.txt: ERROR: No access log found$	ENV	the test VM has no web server; botscan says so (core/nftban_botscan.sh:2866)
+*	^journal\.txt: \[[-0-9 :]+\] \[WARN\] System IPv4 changed: [0-9.]+ \(not in whitelist\)$	ENV	first maintenance run after the snapshot sees the address of the lab and adds it to the whitelist (cron/maintenance.sh:642)
