@@ -788,25 +788,14 @@ EOF
     case "$CONNECTOR_TYPE" in
         elasticsearch)
             local url="${CONNECTOR_ES_URL}/${CONNECTOR_ES_INDEX}/_doc"
-            # v1.19.0: Use .netrc file to avoid credential exposure in process args (R23)
-            local netrc_file=""
-            if [[ -n "${CONNECTOR_ES_USER:-}" ]]; then
-                # 0600 from mktemp; no chmod afterwards (fsetid in the setgid boundary dir).
-                netrc_file=$(nftban_mktemp nftban-es-netrc)
-                # Extract hostname from URL for netrc format
-                local es_host
-                es_host=$(echo "$url" | sed -E 's|https?://([^/:]+).*|\1|')
-                echo "machine $es_host login ${CONNECTOR_ES_USER} password ${CONNECTOR_ES_PASS:-}" > "$netrc_file"
-            fi
-
-            local curl_auth_args=()
-            [[ -n "$netrc_file" ]] && curl_auth_args=(--netrc-file "$netrc_file")
-
-            if curl -sf -X POST "$url" -H "Content-Type: application/json" -d "$event_json" "${curl_auth_args[@]}" -o /dev/null; then
-                [[ -n "$netrc_file" ]] && rm -f "$netrc_file"
+            # URL (it can hold credentials), user and password go to curl on a pipe, never as
+            # arguments. A netrc file cannot carry a password with a space on every curl version.
+            if curl -sf -X POST -H "Content-Type: application/json" -d "$event_json" -o /dev/null -K <(
+                nftban_curl_opt url "$url"
+                [[ -z "${CONNECTOR_ES_USER:-}" ]] || nftban_curl_opt user "${CONNECTOR_ES_USER}:${CONNECTOR_ES_PASS:-}"
+            ); then
                 _connector_print_success "Event pushed to Elasticsearch"
             else
-                [[ -n "$netrc_file" ]] && rm -f "$netrc_file"
                 _connector_print_error "Failed to push event"
                 return 1
             fi
@@ -847,11 +836,11 @@ EOF
 
             if [[ -n "$secret" ]]; then
                 local sig
-                sig=$(echo -n "$event_json" | openssl dgst -sha256 -hmac "$secret" | cut -d' ' -f2)
+                sig=$(printf '%s' "$event_json" | nftban_hmac_sha256 "$secret") || return 1
                 curl_args+=(-H "X-NFTBan-Signature: sha256=$sig")
             fi
 
-            if curl "${curl_args[@]}" -d "$event_json" -o /dev/null "$url"; then
+            if curl "${curl_args[@]}" -d "$event_json" -o /dev/null -K <(nftban_curl_opt url "$url"); then
                 _connector_print_success "Event pushed to webhook"
             else
                 _connector_print_error "Failed to push event"
