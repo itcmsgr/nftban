@@ -530,7 +530,6 @@ product	cli/lib/nftban/lib/ssh_port_detect.sh	5baec49a2e55b485	1	head	C	n/a	UNVE
 product	cli/lib/nftban/lib/version.sh	d88b468c11c668ca	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/lib/whitelist_members.sh	1d19e3cd085c360a	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/setup/configure_grafana_datasource.sh	39988473a0f66596	1	head	D	n/a	UNVERIFIED	-
-product	cli/lib/nftban/setup/configure_grafana_datasource.sh	fce012af5b1c5c4c	1	grep-q	D	n/a	UNVERIFIED	-
 product	cli/lib/nftban/setup/deploy_metrics.sh	2cdf41fff231a0b2	2	grep-q	D	n/a	UNVERIFIED	-
 product	cli/lib/nftban/setup/deploy_metrics.sh	35bcb88723344ee6	1	grep-q	D	n/a	UNVERIFIED	-
 product	cli/lib/nftban/setup/deploy_metrics.sh	38821bcee54b5680	1	grep-q	D	n/a	UNVERIFIED	-
