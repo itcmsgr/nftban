@@ -1,0 +1,4 @@
+# Reasoned list of real_update_gate.sh. One entry per line, tab separated:
+# version that runs the update (* = any)	extended regular expression, or CHECK:<name>	register row	reason
+# An entry must name a register row and a reason. Remove it when the row is closed.
+1.240.0	CHECK:edited-conf	UPDATE-09	the DEB updater of v1.240.0 passes --force-confnew; fixed in v1.241, the old code runs this step
