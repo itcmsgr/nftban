@@ -13,8 +13,10 @@
 set -Eeuo pipefail
 
 # Guard against multiple sourcing (C4 fix: unique guard name to avoid collision with nftban_service_control.sh)
-[[ -n "${_NFTBAN_SVC_CONTROL_LOADED:-}" ]] && return 0
-readonly _NFTBAN_SVC_CONTROL_LOADED=1
+# Load-mark rule: lib/nft_writers.sh (the mark counts only with the functions loaded on demand).
+[[ -n "${_NFTBAN_SVC_CONTROL_LOADED:-}" ]] \
+    && declare -F nftban_activation_steps >/dev/null && return 0
+[[ -n "${_NFTBAN_SVC_CONTROL_LOADED:-}" ]] || readonly _NFTBAN_SVC_CONTROL_LOADED=1
 
 # v1.236: direct nft writes go through the write boundary.
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh

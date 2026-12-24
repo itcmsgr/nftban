@@ -13,8 +13,10 @@
 set -Eeuo pipefail
 
 # Double-load prevention
-[[ -n "${_NFTBAN_NFT_IPC_LOADED:-}" ]] && return 0 2>/dev/null || true
-readonly _NFTBAN_NFT_IPC_LOADED=1
+# Load-mark rule: lib/nft_writers.sh (the mark counts only with the functions loaded on demand).
+[[ -n "${_NFTBAN_NFT_IPC_LOADED:-}" ]] \
+    && declare -F nftban_whitelist_line_is_ownership_only >/dev/null && return 0 2>/dev/null || true
+[[ -n "${_NFTBAN_NFT_IPC_LOADED:-}" ]] || readonly _NFTBAN_NFT_IPC_LOADED=1
 
 # v1.236: emergency direct writes go through the write boundary (nftban_nft_write).
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh

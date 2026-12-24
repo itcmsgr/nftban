@@ -27,7 +27,9 @@
 declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/nft_writers.sh" || true
 
 # Prevent double-loading
-[[ -n "${NFTBAN_BOOT_PROJECTION_LOADED:-}" ]] && return 0
+# Load-mark rule: lib/nft_writers.sh (the mark counts only with the functions loaded on demand).
+[[ -n "${NFTBAN_BOOT_PROJECTION_LOADED:-}" ]] \
+    && declare -F nftban_boot_content_state_repair >/dev/null && return 0
 NFTBAN_BOOT_PROJECTION_LOADED=1
 # nftban_exec_stdio_only (restorecon must not inherit the nft lock descriptors)
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh

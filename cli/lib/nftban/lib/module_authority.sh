@@ -20,7 +20,10 @@
 # =============================================================================
 
 # Guard against double-sourcing.
-[[ -n "${_NFTBAN_MODULE_AUTHORITY_LOADED:-}" ]] && return 0
+# Load-mark rule: lib/nft_writers.sh (the mark counts only with the functions loaded on demand).
+[[ -n "${_NFTBAN_MODULE_AUTHORITY_LOADED:-}" ]] \
+    && declare -F nftban_botscan_action_mode_resolve nftban_geoban_switched_off \
+        nftban_login_mode_resolve nftban_mail_enabled_effective >/dev/null && return 0
 _NFTBAN_MODULE_AUTHORITY_LOADED=1
 
 # -----------------------------------------------------------------------------

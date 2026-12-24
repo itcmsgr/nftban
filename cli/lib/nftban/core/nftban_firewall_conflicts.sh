@@ -79,7 +79,9 @@ declare -g CONFLICT_WARNING=2
 declare -g CONFLICT_CRITICAL=3
 
 # Prevent double-loading (functions/arrays below are re-initialised only once)
-[[ -n "${_NFTBAN_FIREWALL_CONFLICTS_LOADED:-}" ]] && return 0
+# Load-mark rule: lib/nft_writers.sh (the mark counts only with the functions loaded on demand).
+[[ -n "${_NFTBAN_FIREWALL_CONFLICTS_LOADED:-}" ]] \
+    && declare -F _nftban_detect_external_load >/dev/null && return 0
 _NFTBAN_FIREWALL_CONFLICTS_LOADED=1
 
 # v1.236: direct nft writes go through the write boundary.
@@ -1268,7 +1270,10 @@ nftban_remove_ufw() {
 # v1.228.11: derived from the canonical identity list in nftban_table_classify.sh
 # (was an independent copy). Falls back to a literal only if the classifier is
 # unavailable, and that fallback is drift-guarded by CI.
-if declare -p _NFTBAN_GHOST_TABLE_IDENTITIES &>/dev/null; then
+# (readonly: set once also when the library runs again under the load-mark rule)
+if declare -p _NFTBAN_KNOWN_GHOST_TABLES &>/dev/null; then
+    :
+elif declare -p _NFTBAN_GHOST_TABLE_IDENTITIES &>/dev/null; then
     readonly -a _NFTBAN_KNOWN_GHOST_TABLES=("${_NFTBAN_GHOST_TABLE_IDENTITIES[@]}")
 else
     readonly -a _NFTBAN_KNOWN_GHOST_TABLES=(

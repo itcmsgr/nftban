@@ -22,11 +22,19 @@
 # meta:inventory.privileges="root"
 # =============================================================================
 
-[[ -n "${_NFTBAN_NFT_WRITERS_LOADED:-}" ]] && return 0
-_NFTBAN_NFT_WRITERS_LOADED=1
+# LOAD-MARK RULE (v1.242, UPDATE-01). A load mark proves that SOME version of a library was loaded,
+# not this one: a package update replaces the files under a running process, and a new file then
+# asks the old, already marked library for a function it never had. So a library that other files
+# load on demand for a function (declare -F f || source lib) skips a second load only when the mark
+# is set AND those functions exist. Test: tests/load_mark_replaced_library_v1242_test.sh
+[[ -n "${_NFTBAN_NFT_WRITERS_LOADED:-}" ]] \
+    && declare -F nftban_root_lock_path nftban_mktemp nftban_mktemp_dir nftban_exec_stdio_only \
+        nftban_whitelist_exact_stored >/dev/null && return 0
 
-# Descriptor of the held lock while this shell is inside a section ("" otherwise).
-_NFTBAN_WRITERS_FD=""
+# Descriptor of the held lock while this shell is inside a section ("" otherwise). A second load
+# in the same process (rule above) must not forget a lock that is held.
+[[ -n "${_NFTBAN_NFT_WRITERS_LOADED:-}" ]] || _NFTBAN_WRITERS_FD=""
+_NFTBAN_NFT_WRITERS_LOADED=1
 
 # nftban_exec_stdio_only CMD [ARGS...] — run an external command that is NOT an nft
 # writer with stdin/stdout/stderr only. The nft locks (nft_operations.lock, this
