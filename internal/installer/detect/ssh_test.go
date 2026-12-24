@@ -664,3 +664,81 @@ LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=1,fd=3))
 		t.Errorf("DetectSSHPortsUnion() = %v, want [22 2200 2201 50000] (control)", got)
 	}
 }
+
+func TestLiveSSHPortsReport_OwnerByUnit(t *testing.T) {
+	live, unknown, readable := LiveSSHPortsReport(sshMock(ssUnits, ssNoOwner))
+	if !equalInts(live, []int{22, 2222}) || len(unknown) != 0 || !readable {
+		t.Errorf("live=%v unknown=%v readable=%v, want [22 2222] [] true", live, unknown, readable)
+	}
+}
+
+func TestLiveSSHPortsReport_SocketActivation(t *testing.T) {
+	for _, unit := range []string{"ssh.socket", "sshd.socket"} {
+		cg := "LISTEN 0 4096 *:2222 *:* cgroup:/system.slice/" + unit + "\n"
+		ps := "LISTEN 0 4096 *:2222 *:* users:((\"systemd\",pid=1,fd=90))\n"
+		if live, unknown, _ := LiveSSHPortsReport(sshMock(cg, ps)); !equalInts(live, []int{2222}) || len(unknown) != 0 {
+			t.Errorf("%s: live=%v unknown=%v, want [2222] []", unit, live, unknown)
+		}
+	}
+	// without the unit column, systemd as the owner is not "another program"
+	ps := "LISTEN 0 4096 *:2222 *:* users:((\"systemd\",pid=1,fd=90))\n"
+	if _, unknown, _ := LiveSSHPortsReport(sshMock("", ps)); !equalInts(unknown, []int{2222}) {
+		t.Errorf("socket without unit: unknown=%v, want [2222]", unknown)
+	}
+}
+
+func TestLiveSSHPortsReport_NoOwnerIsUnknown(t *testing.T) {
+	live, unknown, readable := LiveSSHPortsReport(sshMock(ssNoOwner, ssNoOwner))
+	if len(live) != 0 || !equalInts(unknown, []int{22, 2222, 8080}) || !readable {
+		t.Errorf("live=%v unknown=%v readable=%v, want [] [22 2222 8080] true", live, unknown, readable)
+	}
+	mock := sshMock("", "")
+	mock.RunResults["ss:-tln:--cgroup"] = executor.Result{ExitCode: 1}
+	mock.RunResults["ss:-tlnp"] = executor.Result{ExitCode: 1}
+	if _, _, readable := LiveSSHPortsReport(mock); readable {
+		t.Error("ss failed twice, but the listeners are reported as read")
+	}
+}
+
+// A unit with an unrelated or SSH-like name, a session and a container are not "no SSH".
+func TestLiveSSHPortsReport_UnclearUnits(t *testing.T) {
+	for _, cg := range []string{
+		"/system.slice/bastion.service", "/system.slice/sshd-external.service", "/system.slice/ssh-tunnel.service",
+		"/user.slice/user-0.slice/session-3.scope", "/system.slice/docker-abc.scope", "/system.slice/gone.service",
+	} {
+		mock := sshMock("LISTEN 0 128 0.0.0.0:2222 0.0.0.0:* cgroup:"+cg+"\n", "LISTEN 0 128 0.0.0.0:2222 0.0.0.0:*\n")
+		mock.Files["/sys/fs/cgroup/system.slice/bastion.service/cgroup.procs"] = []byte("800\n801\n")
+		mock.Files["/proc/800/comm"] = []byte("wrapper\n")
+		mock.Files["/proc/801/comm"] = []byte("sshd\n")
+		live, unknown, _ := LiveSSHPortsReport(mock)
+		if len(live) != 0 || !equalInts(unknown, []int{2222}) {
+			t.Errorf("%s: live=%v unknown=%v, want [] [2222]", cg, live, unknown)
+		}
+		mock.RunResults["ss:-tlnp"] = executor.Result{Stdout: "LISTEN 0 128 0.0.0.0:2222 0.0.0.0:* users:((\"sshd\",pid=801,fd=3))\n"}
+		if live, _, _ := LiveSSHPortsReport(mock); !equalInts(live, []int{2222}) {
+			t.Errorf("%s with a visible sshd process: live=%v, want [2222]", cg, live)
+		}
+	}
+}
+
+func TestDetectSSHPortsUnionReport_KeepsKernelPortsOnUnknown(t *testing.T) {
+	const set = "table ip nftban {\n\tset ssh_ports {\n\t\ttype inet_service\n\t\telements = { 22, 2222, 3333 }\n\t}\n}\n"
+	mock := sshMock(ssNoOwner, ssNoOwner)
+	mock.NftSets["ip:nftban:ssh_ports"] = set
+	got, problems := DetectSSHPortsUnionReport(mock, newTestLogger())
+	// 3333 is not listening (an old port), 8080 was never an SSH port
+	if !equalInts(got, []int{22, 2222}) || len(problems) != 3 {
+		t.Errorf("unknown owners: %v problems=%q, want [22 2222] and 3 problems", got, problems)
+	}
+	mock = sshMock("", "")
+	mock.NftSets["ip:nftban:ssh_ports"] = set
+	if got, problems = DetectSSHPortsUnionReport(mock, newTestLogger()); !equalInts(got, []int{22, 2222, 3333}) || len(problems) != 1 {
+		t.Errorf("unreadable listeners: %v problems=%q, want [22 2222 3333] and 1 problem", got, problems)
+	}
+	// complete answer: the kernel set is not consulted and an old port is not revived
+	mock = sshMock(ssUnits, ssNoOwner)
+	mock.NftSets["ip:nftban:ssh_ports"] = set
+	if got, problems = DetectSSHPortsUnionReport(mock, newTestLogger()); !equalInts(got, []int{22, 2222}) || len(problems) != 0 {
+		t.Errorf("complete answer: %v problems=%q, want [22 2222] and none", got, problems)
+	}
+}

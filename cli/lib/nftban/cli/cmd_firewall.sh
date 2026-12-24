@@ -271,7 +271,7 @@ _firewall_substitute_placeholders() {
     # shellcheck source=/dev/null
     source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/ssh_port_detect.sh" 2>/dev/null || true
     if declare -f nftban_detect_ssh_ports >/dev/null 2>&1; then
-        _ssh_ports_csv=$(nftban_detect_ssh_ports 2>/dev/null | grep -E '^[0-9]+$' | paste -sd, - 2>/dev/null) || true
+        _ssh_ports_csv=$(nftban_detect_ssh_ports | grep -E '^[0-9]+$' | paste -sd, - 2>/dev/null) || true
     fi
     if declare -f nftban_detect_ssh_primary_port >/dev/null 2>&1; then
         _ssh_port=$(nftban_detect_ssh_primary_port 2>/dev/null) || true
@@ -767,7 +767,7 @@ _firewall_complete_service_ports() {
     # shellcheck source=/dev/null
     source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/ssh_port_detect.sh" 2>/dev/null || true
     if declare -f nftban_detect_ssh_ports >/dev/null 2>&1; then
-        _ssh_csv=$(nftban_detect_ssh_ports 2>/dev/null | grep -E '^[0-9]+$' | paste -sd, - 2>/dev/null) || true
+        _ssh_csv=$(nftban_detect_ssh_ports | grep -E '^[0-9]+$' | paste -sd, - 2>/dev/null) || true
     fi
     if declare -f nftban_detect_ssh_primary_port >/dev/null 2>&1; then
         _ssh_primary=$(nftban_detect_ssh_primary_port 2>/dev/null) || true
@@ -4980,15 +4980,14 @@ _firewall_rebuild_core() {
     [[ "$quiet" == "false" ]] && echo "  [8/12] Re-applying protection modules..."
     if ! systemctl is-active --quiet nftband.service 2>/dev/null; then
         [[ "$quiet" == "false" ]] && echo "    Daemon not running — attempting recovery..."
-        # Clear start-limit-hit then try to start
-        if command -v nftban_service_clear_failed &>/dev/null; then
-            nftban_service_clear_failed "nftband.service" 2>/dev/null || true
-            nftban_service_clear_failed "nftband.socket" 2>/dev/null || true
+        # Clear start-limit-hit then try to start (v1.242: or activate it through its socket)
+        if declare -F nftban_daemon_start >/dev/null 2>&1; then
+            nftban_daemon_start 2>/dev/null || true
         else
             systemctl reset-failed nftband.service 2>/dev/null || true
             systemctl reset-failed nftband.socket 2>/dev/null || true
+            systemctl start nftband.service 2>/dev/null || true
         fi
-        systemctl start nftband.service 2>/dev/null || true
         sleep 2
         if systemctl is-active --quiet nftband.service 2>/dev/null; then
             [[ "$quiet" == "false" ]] && echo "    Daemon recovered — proceeding with module re-enable"

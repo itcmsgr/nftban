@@ -165,6 +165,12 @@ if [[ "$(grep -E '^ReadWritePaths=' "$U")" == "ReadWritePaths=/var/lib/nftban/pr
 else
     no "L6 unit: $(grep -E '^ReadWritePaths=' "$U" | tr '\n' ' ')"
 fi
+# v1.242: with TasksMax=5 the shell could not fork (measured with the real units on Rocky 9).
+for _u in license inventory; do
+    _t="$(sed -n 's/^TasksMax=//p' "$REPO/install/systemd/nftban-pro-$_u.service")"
+    if [[ "$_t" =~ ^[0-9]+$ ]] && (( _t >= 16 )); then ok "L6 $_u unit: TasksMax=$_t leaves room for the pipelines"
+    else no "L6 $_u unit: TasksMax=$_t"; fi
+done
 spec=$(awk '/^    - path: \/var\/lib\/nftban\/pro\/license$/{f=1;next} f&&/^    - path:/{exit} f' "$REPO/build/fhs-spec.yaml")
 if [[ "$(tr -d ' "' <<<"$spec" | grep -c -E '^(mode:0750|owner:nftban|group:nftban)$')" == 3 ]]; then
     ok "L6 spec declares /var/lib/nftban/pro/license nftban:nftban 0750"

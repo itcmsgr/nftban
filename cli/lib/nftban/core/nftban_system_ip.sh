@@ -81,6 +81,17 @@ nftban_get_public_ip() {
         fi
     fi
 
+    # v1.242: a service on Enterprise Linux with SELinux may not run `ip`: read the kernel's own
+    # list before asking an external service.
+    if declare -F _nftban_hostaddr_scan >/dev/null 2>&1; then
+        ip=$(_nftban_hostaddr_scan | awk -F'\t' -v f="$ip_type" '
+            $2 == f && $3 != "loopback" && $3 != "link-local" && !d { print $1; d = 1 }')
+        if [[ -n "$ip" ]]; then
+            echo "$ip"
+            return 0
+        fi
+    fi
+
     # Fallback method: External services (if ip command unavailable or no result)
     local services=(
         "https://api.ipify.org"

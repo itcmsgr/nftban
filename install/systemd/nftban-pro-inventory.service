@@ -70,7 +70,9 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 
 # Resource limits
 MemoryMax=64M
-TasksMax=5
+# v1.242: with 5, one run on Rocky 9 logged "fork: retry: Resource temporarily unavailable" 10 times
+# and took over a minute.
+TasksMax=16
 TimeoutStartSec=120
 
 # Logging
