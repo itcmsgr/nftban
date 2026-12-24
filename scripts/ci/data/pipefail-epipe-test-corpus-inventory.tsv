@@ -147,7 +147,6 @@ cli/lib/nftban/tests/rbl_provider_registry_slice1_test.sh	1
 cli/lib/nftban/tests/rbl_provider_registry_slice2_test.sh	12
 cli/lib/nftban/tests/rbl_provider_registry_slice3a_test.sh	2
 cli/lib/nftban/tests/rbl_provider_registry_slice3c_test.sh	3
-cli/lib/nftban/tests/rbl_shared_address_authority_v220_0_test.sh	1
 cli/lib/nftban/tests/read_ra_ifs_v156_test.sh	1
 cli/lib/nftban/tests/rebuild_atomic_rollback_v1228_10_test.sh	3
 cli/lib/nftban/tests/rebuild_nft_lock_participation_v1229_3_test.sh	2

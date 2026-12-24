@@ -237,7 +237,7 @@ nftban_pro_cmd_enroll() {
     echo ""
     echo "  Ensuring server identity..."
     local server_id
-    server_id=$(nftban_pro_ensure_server_id)
+    server_id=$(nftban_pro_ensure_server_id) || { echo "  ERROR: The server ID could not be created. Nothing was changed." >&2; return 1; }
     echo "    Server ID: $server_id"
 
     # v1.239 BUG-PRO-ENROLL-WRITES-TOKEN-BEFORE-VALIDATION: the token is validated FIRST and written
@@ -895,7 +895,7 @@ nftban_pro_cmd_inventory_run() {
 
     # Step 1: Ensure server_id exists
     local server_id
-    server_id=$(nftban_pro_ensure_server_id)
+    server_id=$(nftban_pro_ensure_server_id) || { echo "  ERROR: The server ID could not be created. Nothing was changed." >&2; return 1; }
     [[ "$verbose" == "true" ]] && echo "  Server ID: $server_id"
 
     # Step 2: Collect inventory (v1.241 D23: in memory; the files are written by root through

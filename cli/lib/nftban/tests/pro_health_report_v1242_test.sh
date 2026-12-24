@@ -179,7 +179,9 @@ miss=""; for l in "PATH /api/v1/health" "Authorization: Bearer $TOKEN" "Content-
 [[ -z "$miss" ]] && ! grep -qi '^content-encoding' "$h" && ok "B7 path and headers of the contract, body not compressed" || no "B7" "$miss"
 out=$(pro health show); [[ "$out" == *"nothing was sent"* && "$out" == *"$show"* && "$out" != *"$TOKEN"* ]] && ok "B8 show prints the body and hides the token" || no "B8" "$out"
 if $ROOT; then st=$(stat -c '%U %a' "$W/pro/license/health_last.json"); [[ "$st" == "nobody 640" ]] && ok "B9 root does not own the result file ($st)" || no "B9" "$st"; fi
+LOCS=" $(locale -a 2>/dev/null | tr 'A-Z\n' 'a-z ' | tr -d '-') "
 for TLOC in en_US.UTF-8 el_GR.UTF-8 zh_CN.UTF-8; do
+    tl="${TLOC,,}"; [[ "$LOCS" == *" ${tl//-/} "* ]] || { sk "B10 $TLOC is not installed here"; continue; }
     reset; out=$(pro health submit); [[ "$out" == OK:* && "$(cat "$W/req/1.body")" == "$show" ]] && ok "B10 same bytes and result in $TLOC" || no "B10 $TLOC" "$out"
 done; TLOC=C
 
@@ -245,12 +247,12 @@ reset; out=$(URL="https://pro.invalid/api/v1/health" pro health submit); [[ "$(r
 reset; out=$(URL="http://192.0.2.10/api/v1/health" pro health submit); rc=$?; [[ $rc -eq 1 && "$out" == *"must be an https:// address"* ]] && ok "N5 plain http is refused" || no "N5" "$rc $out"
 
 echo "=== T. token and P. two at the same time ==="
-reset; mode 200 2 "" '{"stored":true}'
+reset; mode 200 4 "" '{"stored":true}'
 pro health submit > "$W/o1" & p1=$!
 for _ in $(seq 100); do [[ $(reqs) -eq 1 ]] && break; sleep 0.05; done
-o2=$(pro health submit); r2=$?
 seen=0; leak=0
-for c in /proc/[0-9]*/cmdline; do l=$(tr '\0' ' ' < "$c" 2>/dev/null); [[ "$l" == *"--data-binary"*"$BASE"* ]] && seen=1; [[ "$l" == *"$TOKEN"* ]] && leak=1; done
+for c in /proc/[0-9]*/cmdline; do l=""; { mapfile -d '' -t la < "$c" && l="${la[*]}"; } 2>/dev/null; [[ "$l" == *"--data-binary"*"$BASE"* ]] && seen=1; [[ "$l" == *"$TOKEN"* ]] && leak=1; done
+o2=$(pro health submit); r2=$?
 wait "$p1"; r1=$?
 [[ $seen -eq 1 && $leak -eq 0 ]] && ok "T1 curl was seen in the process list, the token was not" || no "T1" "seen=$seen leak=$leak"
 [[ $r1 -eq 0 && $r2 -eq 4 && $(reqs) -eq 1 && "$o2" == *"another PRO health report is being sent"* ]] && ok "P1 two at the same time: one request, the second says why" || no "P1" "$r1 $r2 $(reqs) $o2"
@@ -299,6 +301,15 @@ if $ROOT; then
         && ok "E2 disable stops timer and service and disables the timer" || no "E2" "$(cat "$W/systemctl.log")"
     out=$(pro health submit); [[ $(reqs) -eq 0 && "$out" == *"PRO disabled by the operator"* ]] && ok "E3 after disable nothing is sent" || no "E3" "$out"
 else sk "E needs root"; fi
+
+echo "=== I. server ID without xxd ==="
+# Enterprise Linux has no xxd by default; the random part was empty there.
+mkdir -p "$W/nox"; for c in bash cat head tr od mkdir dirname chmod chown; do ln -sf "$(command -v "$c")" "$W/nox/$c"; done
+sid() { env -i PATH="$W/nox" HOME="$W" NFTBAN_PRO_SERVER_ID_FILE="$W/sid/$1" F="$SUBJ/lib/nftban_pro.sh" \
+    bash -c 'eval "$(while IFS= read -r l; do [[ "$l" == "nftban_pro_ensure_server_id() {" ]] && p=1; [[ -z "${p:-}" ]] || printf "%s\n" "$l"; [[ -n "${p:-}" && "$l" == "}" ]] && break; done < "$F")"; nftban_pro_ensure_server_id' 2>/dev/null; }
+i1=$(sid a); i2=$(sid b); i3=$(sid a)
+[[ "$i1" =~ ^[0-9a-f]{16,32}-[0-9a-f]{8}$ && "$i1" != "$i2" ]] && ok "I1 the random part is there and differs" || no "I1" "$i1 $i2"
+[[ "$i3" == "$i1" ]] && ok "I2 a stored ID stays" || no "I2" "$i3"
 
 echo "PASS=$PASS FAIL=$FAIL SKIP=$SKIP"
 [[ $FAIL -eq 0 ]]

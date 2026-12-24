@@ -77,11 +77,13 @@ nftban_pro_ensure_server_id() {
         if [[ -f /etc/machine-id ]]; then
             machine_id=$(cat /etc/machine-id | head -c 16)
         else
-            machine_id=$(head -c 16 /dev/urandom | xxd -p)
+            machine_id=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
         fi
 
         local random_suffix
-        random_suffix=$(head -c 4 /dev/urandom | xxd -p)
+        # v1.242: od is always installed, xxd is not; without it the random part was empty.
+        random_suffix=$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n') || random_suffix=""
+        [[ "$random_suffix" =~ ^[0-9a-f]{8}$ ]] || return 1
 
         server_id="${machine_id}-${random_suffix}"
 
@@ -1195,7 +1197,7 @@ CONFEOF
     current_id=$(grep -oP 'COMMUNITY_STATS_ID="\K[^"]+' "$NFTBAN_COMMUNITY_CONF" 2>/dev/null || true)
     if [[ -z "$current_id" ]]; then
         local new_id
-        new_id=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen 2>/dev/null || head -c 16 /dev/urandom | xxd -p)
+        new_id=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen 2>/dev/null || od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
         sed -i "s|COMMUNITY_STATS_ID=\"\"|COMMUNITY_STATS_ID=\"$new_id\"|" "$NFTBAN_COMMUNITY_CONF"
     fi
 
