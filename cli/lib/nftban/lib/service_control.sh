@@ -700,25 +700,13 @@ nftban_enable_all() {
         _nftban_auto_whitelist_system_ip
     fi
 
-    # Whitelist the admin's SSH session IP (lockout prevention)
-    # Uses --protect-session to detect SSH_CLIENT/SSH_CONNECTION
-    if [[ -n "${SSH_CLIENT:-}" || -n "${SSH_CONNECTION:-}" ]]; then
-        local admin_ip=""
-        admin_ip=$(echo "${SSH_CLIENT:-${SSH_CONNECTION:-}}" | awk '{print $1}')
-        if [[ -n "$admin_ip" && "$admin_ip" != "127.0.0.1" && "$admin_ip" != "::1" ]]; then
-            # Append to system whitelist if not already present
-            local sys_wl="${NFTBAN_CONFIG_DIR}/whitelist.d/00-system.conf"
-            if [[ -f "$sys_wl" ]] && ! grep -q "^${admin_ip}" "$sys_wl" 2>/dev/null; then
-                echo "${admin_ip}  # Admin session (enable lockout prevention) (added: $(date -u '+%Y-%m-%d %H:%M:%S UTC'))" >> "$sys_wl"
-                echo "  ✅ Admin session IP whitelisted: $admin_ip"
-            elif ! grep -rq "^${admin_ip}" "${NFTBAN_CONFIG_DIR}/whitelist.d/" 2>/dev/null; then
-                echo "${admin_ip}  # Admin session (enable lockout prevention) (added: $(date -u '+%Y-%m-%d %H:%M:%S UTC'))" >> "$sys_wl"
-                echo "  ✅ Admin session IP whitelisted: $admin_ip"
-            else
-                echo "  ✅ Admin session IP already whitelisted: $admin_ip"
-            fi
-        fi
-    fi
+    # Keep the administrator's SSH address for 30 minutes through the session whitelist (v1.242;
+    # it was written as a permanent line in 00-system.conf). No reload here: the rebuild in step 4
+    # loads the whitelist files.
+    # shellcheck source=/dev/null
+    ( source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/cli/cmd_firewall.sh" >/dev/null 2>&1; set +e
+      declare -F _whitelist_session_protect_admin >/dev/null 2>&1 || { echo "  ⚠️  Your SSH address was not kept. To keep it: nftban whitelist add --static <IP>" >&2; exit 1; }
+      _whitelist_session_protect_admin nftban-enable --no-reload ) || true
     echo ""
 
     # =========================================================================

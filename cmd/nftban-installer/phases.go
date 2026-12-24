@@ -1061,9 +1061,9 @@ func phaseConfigure(ctx context.Context, exec executor.Executor, sf *state.State
 	// v1.120 (D-UPDATE-OPERATOR-SELF-BAN-GAP-001): operator-session whitelist
 	// auto-seed. UNGATED (runs for both --source AND package installs/upgrades)
 	// to close the gap proven by the 2026-05-18 lab2 self-ban incident. If
-	// SSH_CLIENT is empty (non-SSH invocation: cron, systemd timer, RPM/DEB
-	// scriptlet without inherited env), CaptureSSHPeerIP returns "" and we
-	// skip without seeding. TTL is bounded so stale entries auto-expire even
+	// the connection of this session cannot be identified (cron, systemd timer,
+	// console, tmux), CaptureSSHPeerIP returns "" and we skip without seeding.
+	// v1.242: through sudo it is read from the sshd process of the login. TTL is bounded so stale entries auto-expire even
 	// if cleanup never runs. Non-fatal: failure to seed does NOT block the
 	// install/upgrade — the operator can still recover via the V119 runbook
 	// (manual whitelist edit + reload via OOB console).
@@ -1080,7 +1080,7 @@ func phaseConfigure(ctx context.Context, exec executor.Executor, sf *state.State
 			pd.sessionWhitelistedIP = peerIP
 		}
 	} else {
-		log.Debug("session whitelist seed skipped: SSH_CLIENT empty (non-SSH invocation)")
+		log.Info("no SSH address was kept: the connection of this session is not known (to keep yours: nftban whitelist add --static <IP>)")
 	}
 
 	// 5. Whitelist sync (loads whitelists and feeds)

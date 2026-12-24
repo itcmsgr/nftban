@@ -83,7 +83,7 @@ COMMANDS:
 
 OPTIONS:
   --quick             Skip public IP detection (faster, for package install)
-  --protect-session   Also protect current SSH session IP (for upgrades/rebuilds)
+  --protect-session   Also keep the address of the current SSH session for 30 minutes
 
 EXAMPLES:
   # Auto-detect and protect all system IPs
@@ -109,9 +109,10 @@ WHAT IS AUTO-DETECTED:
   • Current SSH session IP (only with --protect-session)
 
 SESSION PROTECTION (--protect-session):
-  When specified, detects your current SSH connection IP and adds it
-  to the whitelist BEFORE any firewall changes. Supports both IPv4
-  and IPv6. Used by package upgrades to prevent admin lockout.
+  Keeps the address of your SSH connection (IPv4 or IPv6) for 30 minutes
+  in 00-session.conf, also through sudo. It is not made permanent; for that
+  use: nftban whitelist add --static <IP>. If the connection cannot be
+  identified, nothing is added.
 
 SAFE TO RUN:
   This command only ADDS IPs to whitelist, never removes them.

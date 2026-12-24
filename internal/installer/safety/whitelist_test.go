@@ -87,24 +87,6 @@ func TestSeedManualWhitelist_SeedsWhenFileHasOnlyComments(t *testing.T) {
 	}
 }
 
-func TestSeedManualWhitelist_IncludesSSHClientIP(t *testing.T) {
-	mock := executor.NewMockExecutor()
-	// Set SSH_CLIENT env — simulating admin session
-	t.Setenv("SSH_CLIENT", "203.0.113.42 54321 22")
-
-	if err := SeedManualWhitelist(mock, newTestLogger()); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	content := string(mock.WrittenFiles[manualWhitelistPath])
-	if !strings.Contains(content, "203.0.113.42") {
-		t.Errorf("seeded file missing SSH client IP 203.0.113.42")
-	}
-	if !strings.Contains(content, "SSH installer client IP") {
-		t.Errorf("seeded file missing expected SSH client comment")
-	}
-}
-
 func TestSeedManualWhitelist_SkipsMalformedSSHClient(t *testing.T) {
 	mock := executor.NewMockExecutor()
 	// Malformed SSH_CLIENT — should not crash or add garbage
@@ -185,3 +167,14 @@ func TestHasOperatorContent(t *testing.T) {
 	}
 }
 
+// The permanent file gets no SSH address; the session file is the only place for it.
+func TestSeedManualWhitelistHasNoSSHAddress(t *testing.T) {
+	mock := executor.NewMockExecutor()
+	t.Setenv("SSH_CLIENT", "203.0.113.42 54321 22")
+	if err := SeedManualWhitelist(mock, newTestLogger()); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if strings.Contains(string(mock.WrittenFiles[manualWhitelistPath]), "203.0.113.42") {
+		t.Error("99-manual.conf (permanent) holds the address of the SSH session")
+	}
+}

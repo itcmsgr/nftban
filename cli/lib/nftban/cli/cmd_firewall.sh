@@ -1214,11 +1214,9 @@ Notes:
   - Static host-interface entries belong in 00-system.conf (NOT this file).
   - Requires a root shell (writes /etc/nftban/whitelist.d/); membership of the nftban group is not enough.
 
-V120 (D-UPDATE-OPERATOR-SELF-BAN-GAP-001): closes the operator self-ban gap by
-ensuring `nftban update` / `firewall takeover` / validation workflows
-auto-seed the operator's SSH peer IP into this file with a bounded TTL.
-This subcommand is the explicit operator-override for cases where
-auto-seed cannot detect the right IP (multi-hop SSH, sudo chains, etc.).
+An install, an update, a firewall takeover and `nftban enable` keep the SSH address of
+your session in this file for 30 minutes, also through sudo. When the connection cannot
+be identified (console, tmux, automation) they add nothing and this command adds it.
 
 HELP_EOF
             return 0
@@ -1327,15 +1325,59 @@ SESSION_HEADER_EOF
     chown root:nftban "$_NFTBAN_SESSION_WHITELIST_PATH" 2>/dev/null || true
 }
 
+# v1.242: the one way 'nftban enable', maintenance and 'whitelist-system sync --protect-session' keep
+# the administrator's address: a session line of 30 minutes, never a permanent one (owner 2026-12-13).
+# Args: <reason> [--no-reload]. Prints one result line. Returns 0 = the address is in the whitelist
+# files, 3 = the SSH address of this session is not known (nothing is written), 1/2 = the add failed.
+_whitelist_session_protect_admin() {
+    local reason="$1" ip d f line now left until rc=0
+    shift
+    # shellcheck source=/usr/lib/nftban/lib/ssh_admin_port_guard.sh
+    declare -F nftban_ssh_active_admin_ip >/dev/null 2>&1 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/ssh_admin_port_guard.sh" 2>/dev/null || true
+    ip="$(nftban_ssh_active_admin_ip 2>/dev/null)" || ip=""
+    if ! _whitelist_session_validate_ip "$ip" || [[ "$ip" == 127.* || "$ip" == ::1 ]]; then
+        echo "  ℹ️  The SSH address of this session is not known, so no address was kept. To keep yours: nftban whitelist add --static <IP>"
+        return 3
+    fi
+    d="${_NFTBAN_SESSION_WHITELIST_PATH%/*}"
+    for f in "$d"/*.conf; do
+        [[ -f "$f" ]] || continue
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            local tok="${line%%#*}"; tok="${tok//[[:space:]]/}"; tok="${tok%/32}"; tok="${tok%/128}"
+            [[ -n "$tok" && "${tok,,}" == "${ip,,}" ]] || continue
+            if [[ "$line" != *EXPIRES_AT=* ]]; then
+                echo "  ✅ Your SSH address $ip is already whitelisted without an end time (${f##*/})"
+                return 0
+            fi
+            until="${line#*EXPIRES_AT=}"; until="${until%%[[:space:]]*}"
+            now=$(date -u +%s); left=$(( $(date -u -d "$until" +%s 2>/dev/null || echo 0) - now ))
+            if (( left > 1800 )); then
+                echo "  ✅ Your SSH address $ip is already whitelisted until $until. To keep it: nftban whitelist add --static $ip"
+                return 0
+            fi
+        done < "$f"
+    done
+    _whitelist_session_add "$ip" --ttl 30m --reason "$reason" "$@" >/dev/null || rc=$?
+    if (( rc == 1 )); then
+        echo "  ⚠️  Your SSH address $ip could not be stored. To keep it: nftban whitelist add --static $ip" >&2
+        return 1
+    fi
+    until="$(awk -v ip="$ip" '$1 == ip { sub(/.*EXPIRES_AT=/, ""); print $1 }' "$_NFTBAN_SESSION_WHITELIST_PATH")"
+    echo "  ✅ Your SSH address $ip is whitelisted for 30 minutes, until $until. To keep it: nftban whitelist add --static $ip"
+    return "$rc"
+}
+
 _whitelist_session_add() {
     local ip=""
     local ttl=""
     local reason="operator-explicit"
+    local _reload=1
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --ttl)     ttl="$2"; shift 2 ;;
             --reason)  reason="$2"; shift 2 ;;
+            --no-reload) _reload=0; shift ;;   # internal: the caller loads the firewall itself
             -h|--help) _whitelist_session_add_help; return 0 ;;
             -*)        echo "ERROR: Unknown flag: $1" >&2; return 1 ;;
             *)
@@ -1427,7 +1469,7 @@ _whitelist_session_add() {
 
     # Trigger reload so the daemon picks up the new entry immediately.
     # v1.235 audit K9-a: a refused reload (e.g. the forward-rule STOP) is SAID, never swallowed.
-    if command -v nftban >/dev/null 2>&1; then
+    if (( _reload )) && command -v nftban >/dev/null 2>&1; then
         local _rl_err
         if ! _rl_err=$(nftban firewall reload 2>&1 >/dev/null); then
             echo "  Stored, but NOT active now: the firewall reload was refused:" >&2

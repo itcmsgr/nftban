@@ -3300,9 +3300,12 @@ nftban_cmd_update() {
     # The capture is best-effort and skipped silently for non-SSH invocations
     # (cron, systemd, local console). install.sh exec's the installer and
     # inherits env, so this works across all update paths.
-    if [[ -z "${NFTBAN_OPERATOR_SESSION_IP:-}" && -n "${SSH_CLIENT:-}" ]]; then
-        # SSH_CLIENT format: "<peer-ip> <peer-port> <local-port>"
-        export NFTBAN_OPERATOR_SESSION_IP="${SSH_CLIENT%% *}"
+    if [[ -z "${NFTBAN_OPERATOR_SESSION_IP:-}" ]]; then
+        # v1.242: also when sudo removed SSH_CLIENT (lib/ssh_admin_port_guard.sh).
+        local _op_ip=""
+        # shellcheck source=/dev/null
+        _op_ip="$(source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/ssh_admin_port_guard.sh" 2>/dev/null && nftban_ssh_active_admin_ip)" || _op_ip=""
+        [[ -z "$_op_ip" ]] || export NFTBAN_OPERATOR_SESSION_IP="$_op_ip"
     fi
 
     case "$cmd" in
