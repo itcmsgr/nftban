@@ -182,6 +182,7 @@ send_email_alert() {
         source "${NFTBAN_LIB_DIR}/core/nftban_mail.sh"
         nftban_mail_load_config   # v1.242: the recipient is in conf.d/mail.conf(.local), not in nftban.conf
     else
+        [[ -n "${NFTBAN_MAIL_RECIPIENT:-}" ]] || return 0   # no recipient known: nothing to send
         log_alert "WARN" "Mail module not found, cannot send email alert"
         return 1
     fi

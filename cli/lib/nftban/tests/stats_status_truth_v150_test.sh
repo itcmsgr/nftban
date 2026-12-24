@@ -177,7 +177,7 @@ echo; echo "[T5] 13.2 geoban dashboard fallback reads geoban.d/50-ban-*.conf"
 FMT_CODE=$(grep -v '^[[:space:]]*#' "$FORMAT_SRC")
 assert_contains "$FMT_CODE" '/geoban.d'          "T5.1 geoban.d config dir used (not DATA_DIR/geoban)"
 assert_contains "$FMT_CODE" '50-ban-*.conf'      "T5.2 50-ban-*.conf glob used"
-assert_contains "$FMT_CODE" '^MODE=.*ban'        "T5.3 MODE=...ban token used (not ...block)"
+assert_not_contains "$FMT_CODE" '^MODE='         "T5.3 no MODE= token: no writer puts one in the file (v1.242)"
 assert_not_contains "$FMT_CODE" '^MODE=.*block'  "T5.4 stale MODE=...block token gone"
 
 # ===========================================================================

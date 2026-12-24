@@ -1343,7 +1343,7 @@ _whitelist_session_protect_admin() {
     for f in "$d"/*.conf; do
         [[ -f "$f" ]] || continue
         while IFS= read -r line || [[ -n "$line" ]]; do
-            local tok="${line%%#*}"; tok="${tok//[[:space:]]/}"; tok="${tok%/32}"; tok="${tok%/128}"
+            local tok; IFS=$' \t' read -r tok _ <<< "${line%%#*}" || true; tok="${tok%/32}"; tok="${tok%/128}"
             [[ -n "$tok" && "${tok,,}" == "${ip,,}" ]] || continue
             if [[ "$line" != *EXPIRES_AT=* ]]; then
                 echo "  ✅ Your SSH address $ip is already whitelisted without an end time (${f##*/})"

@@ -60,7 +60,7 @@ cat > "$WORK/bin/systemctl" <<'STUB'
 case "$1" in
   is-active) case "$*" in *watchdog*) echo active;; *maintenance*) echo active;; *) echo inactive;; esac ;;
   show) for a in "$@"; do case "$a" in NextElapseUSecRealtime) echo "Sat 2026-06-23 12:00:00";; Result) echo exit-code;; ExecMainStatus) echo 203;; ExecMainExitTimestamp) echo "Mon 2026-06-22 20:23:24 UTC";; InactiveEnterTimestamp) echo "Mon 2026-06-22 20:23:24 UTC";; esac; done ;;
-  --failed) echo "● nftban-watchdog.service loaded failed failed NFTBan Watchdog" ;;
+  list-units) echo "nftban-watchdog.service loaded failed failed NFTBan Watchdog" ;;   # --plain: no mark
 esac
 STUB
 cat > "$WORK/bin/lsattr" <<'STUB'
