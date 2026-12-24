@@ -42,7 +42,10 @@ SyslogIdentifier=nftban-geoip
 # Security hardening
 NoNewPrivileges=true
 PrivateTmp=true
+# v1.242: strict alone does not close /run (see nftban-firewall-validate.service), so it is closed here.
+# This service writes nothing below /run.
 ProtectSystem=strict
+ReadOnlyPaths=/run
 ProtectHome=true
 ReadWritePaths=/var/lib/nftban
 ProtectKernelTunables=true

@@ -59,7 +59,12 @@ SyslogIdentifier=nftban-rbl
 # =============================================================================
 NoNewPrivileges=true
 PrivateTmp=true
+# v1.242: strict alone does not close /run (see nftban-firewall-validate.service), so it is closed here.
+# Open below /run, and why:
+#   /run/nftban: scratch directory of the lookups (nftban_mktemp_dir)
 ProtectSystem=strict
+ReadOnlyPaths=/run
+ReadWritePaths=/run/nftban
 ProtectHome=true
 ProtectKernelTunables=true
 ProtectKernelModules=true

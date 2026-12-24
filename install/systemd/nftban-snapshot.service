@@ -53,7 +53,12 @@ TimeoutStopSec=30s
 # SECURITY HARDENING
 # =============================================================================
 NoNewPrivileges=true
+# v1.242: strict alone does not close /run (see nftban-firewall-validate.service), so it is closed here.
+# Open below /run, and why:
+#   /run/nftban-writers: scratch files of the daemon requests (nftban_mktemp)
 ProtectSystem=strict
+ReadOnlyPaths=/run
+ReadWritePaths=/run/nftban-writers
 ProtectHome=true
 PrivateTmp=true
 ProtectKernelTunables=true

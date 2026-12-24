@@ -68,7 +68,11 @@ TasksMax=50
 # Security hardening
 NoNewPrivileges=true
 PrivateTmp=true
+# v1.242: strict alone does not close /run (see nftban-firewall-validate.service), so it is closed here.
+# Open below /run, and why:
+#   /run/nftban: queue lock, record of the last full sync, scratch files
 ProtectSystem=strict
+ReadOnlyPaths=/run
 ProtectHome=true
 ProtectKernelTunables=true
 ProtectKernelModules=true

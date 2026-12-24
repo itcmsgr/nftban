@@ -48,7 +48,13 @@ SyslogIdentifier=nftban-feeds
 # Security hardening
 NoNewPrivileges=true
 PrivateTmp=true
+# v1.242: strict alone does not close /run (see nftban-firewall-validate.service), so it is closed here.
+# Open below /run, and why:
+#   /run/nftban: record of the last full sync
+#   /run/nftban-writers: feeds lock, scratch files, nft locks
 ProtectSystem=strict
+ReadOnlyPaths=/run
+ReadWritePaths=/run/nftban /run/nftban-writers
 ProtectHome=true
 ReadWritePaths=/etc/nftban /var/lib/nftban /var/log/nftban
 ProtectKernelTunables=true
