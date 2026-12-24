@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-22"
-# meta:description="v1.241 D23 licence split. license.json and the subscription status.json live in /var/lib/nftban/pro/license (nftban:nftban 0750), written only by nftban-pro-license.service (User=nftban) through temp + rename; root never writes there and reads license.json as untrusted input. Runs the REAL nftban_pro.sh / cmd_pro.sh functions with a recording curl and systemctl (consent stands in as recorded; the gate is pro_consent_gate_v1241_test). L1 a root licence check writes no cache. L2 the non-root licence unit writes license.json 0640 by rename, no temp left. L3 nftban_pro_license_field returns the default for a symlink, an oversized file, a non-object JSON and an over-long value, the field otherwise. L4 enable_remote/disable_remote as root write no subscription state; as the unit they write it in the licence directory. L5 `pro enroll` (HTTP 200) writes no licence cache as root and starts nftban-pro-license.service. L6 the licence unit may write only the licence directory, which the spec declares nftban:nftban 0750. Set PLS_SUBJECT_ROOT to an older tree (with PLS_REPO_ROOT for L6): L1/L3/L5/L6 must FAIL there. Synthetic token/id values; in-memory sandbox, no network, no real systemd."
+# meta:description="v1.241 D23 licence split. license.json and the subscription status.json live in /var/lib/nftban/pro/license (nftban:nftban 0750), written only by nftban-pro-license.service (User=nftban) through temp + rename; root never writes there and reads license.json as untrusted input. Runs the REAL nftban_pro.sh / cmd_pro.sh functions with a recording curl and systemctl (consent stands in as recorded; the gate is pro_consent_gate_v1241_test). L1 a root licence check writes no cache. L2 the non-root licence unit writes license.json 0640 by rename, no temp left. L3 nftban_pro_license_field returns the default for a symlink, an oversized file, a non-object JSON and an over-long value, the field otherwise. L4 enable_remote/disable_remote as root write no subscription state; as the unit they write it in the licence directory. L5 `pro enroll` (HTTP 200) writes no licence cache as root and starts nftban-pro-license.service. L6 the licence unit may write only the licence directory and its scratch directory /run/nftban; the spec declares the licence directory nftban:nftban 0750. Set PLS_SUBJECT_ROOT to an older tree (with PLS_REPO_ROOT for L6): L1/L3/L5/L6 must FAIL there. Synthetic token/id values; in-memory sandbox, no network, no real systemd."
 # meta:input="cli/lib/nftban/lib/nftban_pro.sh,cli/lib/nftban/cli/cmd_pro.sh,install/systemd/nftban-pro-license.service,build/fhs-spec.yaml (repo, read-only); temp dir"
 # meta:output="Pass/fail assertions on stdout; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,jq,mktemp,stat"
@@ -160,8 +160,11 @@ fi
 
 echo "--- L6 unit and spec ---"
 U="$REPO/install/systemd/nftban-pro-license.service"
-if [[ "$(grep -E '^ReadWritePaths=' "$U")" == "ReadWritePaths=/var/lib/nftban/pro/license" ]]; then
-    ok "L6 licence unit writes only /var/lib/nftban/pro/license"
+# v1.242: /run is closed too (before, all of it was writable and this check did not see it), so the scratch
+# directory of the service account is named.
+if [[ "$(sed -n 's/^ReadWritePaths=//p' "$U" | tr ' ' '\n' | sort | tr '\n' ' ')" == "/run/nftban /var/lib/nftban/pro/license " ]] \
+   && grep -qx 'ReadOnlyPaths=/run' "$U"; then
+    ok "L6 licence unit writes only /var/lib/nftban/pro/license and /run/nftban"
 else
     no "L6 unit: $(grep -E '^ReadWritePaths=' "$U" | tr '\n' ' ')"
 fi

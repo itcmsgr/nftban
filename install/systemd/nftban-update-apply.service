@@ -56,7 +56,12 @@ Environment=NFTBAN_UPDATE_AUTO_CONTEXT=true
 # SECURITY HARDENING
 # =============================================================================
 NoNewPrivileges=true
+# v1.242: strict alone does not close /run (see nftban-firewall-validate.service), so it is closed here.
+# Open below /run, and why:
+#   /run/nftban: install marker of the installer, runtime files of the restarted services
+#   /run/nftban-writers: update lock, nft locks, rebuild records, scratch files (nftban_mktemp)
 ProtectSystem=strict
+ReadOnlyPaths=/run
 ProtectHome=true
 PrivateTmp=true
 ReadWritePaths=/var/lib/nftban /var/cache/nftban /var/log/nftban /etc/nftban /usr/lib/nftban /usr/sbin/nftban /run/nftban /run/nftban-writers
