@@ -1223,6 +1223,9 @@ func (m *Module) runJournalWatcher(ctx context.Context) {
 		} else {
 			consecutiveShortFails++
 		}
+		if m.stoppingWithinGrace(ctx) {
+			return
+		}
 		// Input-state: transient restart → WATCHER_DEGRADED; repeated short-lived
 		// failures (>=3 runs that never reached healthy-reset) → WATCHER_DOWN.
 		state := inputStateWatcherDegraded
@@ -1239,7 +1242,7 @@ func (m *Module) runJournalWatcher(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(backoff):
+		case <-time.After(backoff - m.watcherBackoffMin): // the grace is part of the backoff
 		}
 		if backoff *= 2; backoff > m.watcherBackoffMax {
 			backoff = m.watcherBackoffMax
@@ -1751,6 +1754,20 @@ func (m *Module) inputStateSnapshot() map[string]string {
 	return out
 }
 
+// stoppingWithinGrace waits for the first part of the backoff after a watcher child ended and
+// reports whether the module was stopped in that time. v1.242 LOGINMON-WATCHER-DOWN-AT-NORMAL-STOP:
+// at a normal 'systemctl stop' systemd ends the child at the same moment as the daemon, before the
+// daemon cancels ctx, so every stop was reported as a dead watcher. A child that really died is
+// reported after this wait; its respawn is not later than before.
+func (m *Module) stoppingWithinGrace(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return true
+	case <-time.After(m.watcherBackoffMin):
+		return false
+	}
+}
+
 // runFileWatcher SUPERVISES a tail -F watcher: it (re)spawns the child via
 // runFileWatcherOnce and, if the child dies while ctx is still alive, respawns
 // it with bounded exponential backoff. Without this, a killed tail child (OOM,
@@ -1773,6 +1790,9 @@ func (m *Module) runFileWatcher(ctx context.Context, service string, src detecto
 		if time.Since(start) >= m.watcherHealthyReset {
 			backoff = m.watcherBackoffMin
 		}
+		if m.stoppingWithinGrace(ctx) {
+			return
+		}
 		m.status.RecordError(fmt.Errorf("file watcher %s exited (ran %s): %v — respawning in %s",
 			service, time.Since(start).Round(time.Millisecond), err, backoff))
 		m.bus.Publish(eventbus.NewEvent(eventbus.EventError, ModuleName).
@@ -1780,7 +1800,7 @@ func (m *Module) runFileWatcher(ctx context.Context, service string, src detecto
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(backoff):
+		case <-time.After(backoff - m.watcherBackoffMin): // the grace is part of the backoff
 		}
 		if backoff *= 2; backoff > m.watcherBackoffMax {
 			backoff = m.watcherBackoffMax
