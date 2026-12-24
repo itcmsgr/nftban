@@ -283,6 +283,10 @@ pro community status	human
 pro community submit	human
 pro disable	human
 pro enroll	human
+pro health	human
+pro health run	human
+pro health show	human
+pro health submit	human
 pro inventory	human
 pro inventory run	human
 pro inventory show	human
