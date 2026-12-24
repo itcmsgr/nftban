@@ -29,7 +29,7 @@
 # is set AND those functions exist. Test: tests/load_mark_replaced_library_v1242_test.sh
 [[ -n "${_NFTBAN_NFT_WRITERS_LOADED:-}" ]] \
     && declare -F nftban_root_lock_path nftban_mktemp nftban_mktemp_dir nftban_exec_stdio_only \
-        nftban_whitelist_exact_stored >/dev/null && return 0
+        nftban_whitelist_exact_stored nftban_put_line >/dev/null && return 0
 
 # Descriptor of the held lock while this shell is inside a section ("" otherwise). A second load
 # in the same process (rule above) must not forget a lock that is held.
@@ -210,3 +210,19 @@ _nftban_scratch_pick() {
 _nftban_scratch_dir() { _nftban_scratch_pick "${EUID:-$(id -u)}"; }
 nftban_mktemp() { mktemp -p "$(_nftban_scratch_dir)" ${2:+"--suffix=$2"} "${1:-nftban}.XXXXXXXXXX"; }
 nftban_mktemp_dir() { mktemp -d -p "$(_nftban_scratch_dir)" "${1:-nftban}.XXXXXXXXXX"; }
+
+# nftban_put_line <file> <text> [umask]: replace a small one-line record in one step. Moved here in v1.242
+# from cmd_config.sh (_config_track_put, v1.241), for each record that root and the nftban service account
+# both write. The text goes to a new file with a random name in the same directory (created only if absent)
+# and is renamed over the record, so the write goes to a file that this process made. Returns 1 when not written.
+nftban_put_line() {
+    local d="${1%/*}" n="${1##*/}" tmp
+    [[ "$1" == */* ]] || d=.
+    tmp="$d/.$n.$BASHPID.${RANDOM}${RANDOM}"
+    if ( set -C; umask "${3:-022}"; printf '%s\n' "$2" > "$tmp" ) 2>/dev/null && mv -fT -- "$tmp" "$d/$n" 2>/dev/null; then
+        return 0
+    fi
+    rm -f -- "$tmp" 2>/dev/null
+    return 1
+}
+export -f nftban_put_line

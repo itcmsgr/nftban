@@ -489,7 +489,7 @@ nft_ipc_sync() {
             #    still occur later via the pending marker and the reconcile timer,
             #    but "it will be right eventually" is not what rc=0 means to a
             #    caller that verifies live state now.
-            : > "${marker}.pending" 2>/dev/null || true
+            nftban_put_line "${marker}.pending" owed || true
             return "${NFTBAN_IPC_SYNC_COALESCED}"
         fi
     fi
@@ -527,7 +527,7 @@ nft_ipc_sync() {
                 NFTBAN_IPC_SYNC_LAST_REASONS="$(printf '%s' "$response" | jq -r '(.data.partial_reasons // []) | join(",")' 2>/dev/null)" || NFTBAN_IPC_SYNC_LAST_REASONS="unknown"
                 echo "[NFTBan] WARNING: full sync PARTIAL: some requested state was NOT committed (${NFTBAN_IPC_SYNC_LAST_REASONS})"
             fi
-            date +%s > "$marker" 2>/dev/null || true
+            nftban_put_line "$marker" "$(date +%s)" || true
             rm -f "${marker}.pending" 2>/dev/null || true
             # v1.235 (owner 2026-10-08): a sync that committed everything EXCEPT inputs
             # dropped at the never-ban split limit says so (stdout: some callers discard
@@ -548,7 +548,7 @@ nft_ipc_sync() {
     # v1.235 (owner 2026-10-08): a full sync that never ran is OWED. Mark it, so the
     # maintenance cycle (every 15 min) re-requests it; without the marker the next
     # attempt was the module's own timer (feeds daily, geoban weekly).
-    : > "${marker}.pending" 2>/dev/null || true
+    nftban_put_line "${marker}.pending" owed || true
     return 1
 }
 

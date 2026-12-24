@@ -513,7 +513,7 @@ nftban_portscan_reconcile() {
     # The old `if [[ -d ... ]]` had no else, so a missing runtime directory was a
     # silent no-op. Creating the directory we own is not inventing a plan; the
     # root still resolves, this only makes the resolved decision observable.
-    local _dir="${NFTBAN_PLAN_RECORD_DIR:-/run/nftban}"
+    local _dir="${NFTBAN_PLAN_RECORD_DIR:-/run/nftban-writers}"
     # ⛔ DO NOT create the canonical runtime directory here. /run/nftban is owned
     # by systemd-tmpfiles (see /usr/lib/tmpfiles.d/nftban.conf) and must carry
     # its declared ownership: the daemon's socket lives there. An earlier

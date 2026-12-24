@@ -87,10 +87,9 @@ watchdog_alert() {
 watchdog_should_alert() {
     local alert_type="$1"
     local throttle_seconds="${NFTBAN_WATCHDOG_ALERT_THROTTLE:-3600}"
-    local state_dir="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state"
 
     # Use unified throttle function with 'watchdog_' prefix for namespace
-    nftban_should_alert "watchdog_${alert_type}" "$throttle_seconds" "$state_dir"
+    nftban_should_alert "watchdog_${alert_type}" "$throttle_seconds"
 }
 
 # =============================================================================
@@ -618,9 +617,6 @@ nftban_watchdog_check_suricata_drift() {
         if [[ "$profile" != "minimal" ]]; then
             WATCHDOG_RESULTS[suricata_fallback_triggered]="true"
             watchdog_log "WARN" "Suricata drift detected - triggering fallback to minimal profile"
-
-            local fallback_trigger_file="${NFTBAN_RUN_DIR:-/run/nftban}/suricata_fallback_requested"
-            echo "$(date -Iseconds) profile=$profile rule_count=$rule_count rss_mb=$rss_mb" > "$fallback_trigger_file"
 
             if declare -f suricata_generate_effective_config &>/dev/null; then
                 local profile_conf_dir
