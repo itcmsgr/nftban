@@ -11,9 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [v1.241.0] - 2026-12-24 — Security boundaries, forwarding for Docker hosts and accurate status
+## [v1.241.1] - 2026-12-24 — Security boundaries, forwarding for Docker hosts and accurate status
 
-v1.241.0 is a stabilization and security release. It also adds forwarding rules for Docker hosts that use the iptables-nft backend. As of v1.241.0, the behaviour below applies. Two shipped configuration files under `/etc/nftban` differ from v1.240.0: `conf.d/banner.conf` no longer sets `NFTBAN_REPO`, and `conf.d/geoban/main.conf` has corrected comments (same values).
+v1.241.1 is a stabilization and security release, and the first published v1.241 release. The v1.241.0 tag exists, but v1.241.0 was not published (see below). This section lists all changes since v1.240.0. v1.241.1 also adds forwarding rules for Docker hosts that use the iptables-nft backend. As of v1.241.1, the behaviour below applies. Two shipped configuration files under `/etc/nftban` differ from v1.240.0: `conf.d/banner.conf` no longer sets `NFTBAN_REPO`, and `conf.d/geoban/main.conf` has corrected comments (same values).
 
 ### Upgrade notes
 
@@ -198,6 +198,10 @@ v1.241.0 is a stabilization and security release. It also adds forwarding rules 
 - `nftban update git` does not build. A git clone has no binaries, so a new version is refused until you run `./build.sh` in the clone and repeat the command. A build of the same version from an older commit is not detected.
 
 ---
+
+## [v1.241.0] - 2026-12-24 — Not published
+
+The v1.241.0 tag exists, but no release or package was published for it. The release workflow stopped at its first check, before any package was built: two changed configuration files were not yet recorded in the release data (`scripts/ci/data/conffile-ack.txt`). v1.241.1 records them. Apart from the version, the installed software is the same.
 
 ## [v1.240.0] - 2026-12-09 — Maintenance release: DDoS penalty ladder and ICMP limiter take effect, feeds catalogue and size limit, EL10 SELinux module loads, plain-words status
 

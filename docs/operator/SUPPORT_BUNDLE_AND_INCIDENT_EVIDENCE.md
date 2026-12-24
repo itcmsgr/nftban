@@ -3,7 +3,7 @@
 **Verified against main @ `4cf715a0`** (`cli/lib/nftban/cli/cmd_support.sh`).
 
 > The incident evidence below exists as of v1.229.12. The redaction and exit code rules are
-> as of v1.241.0.
+> as of v1.241.1.
 
 `nftban support` collects a diagnostic bundle from the host. This page is the operator
 contract for what it produces, how to read it, and how to interpret evidence the
