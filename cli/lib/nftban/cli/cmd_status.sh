@@ -344,6 +344,44 @@ _status_health_cache_fresh() {
     [[ "${1:-}" =~ ^[0-9]+$ ]] && (( $1 <= _NFTBAN_HEALTH_CACHE_MAX_AGE_SEC ))
 }
 
+# v1.242: checks that report the upkeep of the host, not its protection. Their warnings never
+# change the health word; both views name them in their health section (text "Housekeeping" line,
+# --json health.housekeeping_warnings).
+_NFTBAN_HOUSEKEEPING_CHECKS=(auditor_acls cli_errors)
+
+# Text view: runs only these checks, read-only. Prints "WARNING|names" or "ERROR|names", nothing
+# when they are clean; rc 1 = they could not be run.
+_status_housekeeping_run() (
+    set +eE; trap - ERR
+    export NFTBAN_HEALTH_AUTO_HEAL=false
+    # shellcheck source=/dev/null
+    source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_health.sh" >/dev/null 2>&1 || exit 1
+    declare -A NFTBAN_HEALTH_RESULTS=() NFTBAN_HEALTH_ISSUES=()
+    # shellcheck disable=SC2034 # the checks append to them
+    NFTBAN_HEALTH_WARNINGS=() NFTBAN_HEALTH_ERRORS=()
+    out="" level=WARNING
+    for c in "${_NFTBAN_HOUSEKEEPING_CHECKS[@]}"; do
+        declare -F "nftban_health_check_$c" >/dev/null 2>&1 || exit 1
+        "nftban_health_check_$c" 0 >/dev/null 2>&1
+        r="${NFTBAN_HEALTH_RESULTS[$c]:-}"
+        [[ "$r" =~ ^[0-9]+$ ]] || exit 1
+        [[ "$r" == 0 ]] || out+="${out:+, }$c"
+        [[ "$r" -lt 2 ]] || level=ERROR
+    done
+    [[ -z "$out" ]] || printf '%s|%s' "$level" "$out"
+)
+
+# v1.242: modules in use that are FAILED or UNKNOWN now, e.g. "ddos FAILED, botguard UNKNOWN".
+# Input: the "module|STATE|reason|next" lines of this run (a switched-off module is DISABLED).
+_status_modules_not_working_now() {
+    local m st _rest out=""
+    while IFS='|' read -r m st _rest; do
+        [[ "$st" == FAILED || "$st" == UNKNOWN ]] || continue
+        out+="${out:+, }$m $st"
+    done
+    printf '%s' "$out"
+}
+
 _nftban_protection_state_validator() {
     # v1.84: Go validator is the sole authority for protection state.
     # Returns: PROTECTED | DEGRADED[:reason] | DOWN
@@ -2247,6 +2285,7 @@ _status_section_health() {
     # ─────────────────────────────────────────────────────────────────────
     local protection_state="$1"
     local quiet_mode="$2"
+    local _hc_mod_lines="${3:-}"
 
     echo "HEALTH"
     echo "───────────────────────────────────────────────────────────────"
@@ -2290,12 +2329,30 @@ _status_section_health() {
             _health_render="${_health_render} (age unknown; run: nftban health check --cache-status)"
         fi
     fi
+    # v1.242: the recorded word is not the state now: name the modules in use that do not work now.
+    local _hc_now=""
+    [[ -z "${_hc_mod_lines:-}" ]] || _hc_now=$(_status_modules_not_working_now <<<"$_hc_mod_lines")
+    if [[ -n "$_hc_now" && $_hc_recorded -eq 1 ]]; then
+        if _status_health_cache_fresh "$_hc_age"; then
+            _health_render="${_health_render} (as of $(_status_age_human "$_hc_age") ago)"
+        fi
+        _health_render="${_health_render} — this is the last recorded result; now: ${_hc_now} — run: nftban health"
+    elif [[ -n "$_hc_now" ]]; then
+        _health_render="${_health_render}; now: ${_hc_now} — run: nftban health"
     # v1.242: a recorded UNKNOWN = the last health check could not read every module state.
-    if [[ "$health_status" == UNKNOWN && $_hc_recorded -eq 1 ]]; then
+    elif [[ "$health_status" == UNKNOWN && $_hc_recorded -eq 1 ]]; then
         _health_render="${_health_render} — a module state could not be read; run: nftban health"
     fi
     (( _fth_crit == 1 )) && _health_render="${_health_render} — ⚠ firewall-transition alarm (see FW Transition)"
     nftban_kv "Health" "$_health_render"
+
+    # v1.242: upkeep warnings are not part of the health word; --json names them too.
+    local _hk=""
+    if _hk=$(_status_housekeeping_run); then
+        [[ -z "$_hk" ]] || nftban_kv "Housekeeping" "⚠ ${_hk%%|*}: ${_hk#*|} (not a protection fault; details: nftban health diagnostics)"
+    else
+        nftban_kv "Housekeeping" "UNKNOWN (the checks could not be run)"
+    fi
 
     # v1.192.1 PR-B: firewall transition health (harm-keyed; cadence never alarms).
     # Reads persisted counters only (cheap, no live nft probe here).
@@ -2886,7 +2943,7 @@ output_terminal() {
     _status_section_services
     _status_section_protection "$quiet_mode" "$_mod_lines"
     _status_section_communication
-    _status_section_health "$runtime_state" "$quiet_mode"
+    _status_section_health "$runtime_state" "$quiet_mode" "$_mod_lines"
     _status_section_activity
     _status_section_timers "$quiet_mode"
     _status_section_logs
@@ -3431,13 +3488,25 @@ output_json() {
     # exit); it is no longer relabelled "protected" while the firewall is PROTECTED.
     # Enforcement is reported separately in health.enforcement (= top-level status).
     # No health run is "unknown". M81-5: "healthy" is a banned term.
-    local health_status="unknown"
+    local health_status="unknown" _hk _hk_warn="" json_housekeeping=null
     if (( _health_ran == 1 )); then
+        json_housekeeping=""
+        for _hk in "${_NFTBAN_HOUSEKEEPING_CHECKS[@]}"; do
+            [[ " ${NFTBAN_HEALTH_WARNING_NAMES:-} " != *" $_hk "* ]] || _hk_warn+="${_hk_warn:+ }$_hk"
+            [[ " ${NFTBAN_HEALTH_WARNING_NAMES:-} ${NFTBAN_HEALTH_ERROR_NAMES:-} " != *" $_hk "* ]] \
+                || json_housekeeping+="${json_housekeeping:+,}\"$_hk\""
+        done
+        json_housekeeping="[$json_housekeeping]"
         case $health_exit in
             0) health_status="protected"
                # v1.242: clean, but a protection in use was not checked: not "protected".
                [[ ${NFTBAN_HEALTH_NOTCHECKED_COUNT:-0} -eq 0 ]] || health_status="unknown" ;;
-            1) health_status="warnings" ;;
+            1) health_status="warnings"
+               # v1.242: only upkeep warnings (named below): the same word as without them.
+               if [[ -n "$_hk_warn" && "$_hk_warn" == "${NFTBAN_HEALTH_WARNING_NAMES:-}" ]]; then
+                   health_status="protected"
+                   [[ ${NFTBAN_HEALTH_NOTCHECKED_COUNT:-0} -eq 0 ]] || health_status="unknown"
+               fi ;;
             2) health_status="errors" ;;
         esac
     fi
@@ -3502,6 +3571,7 @@ output_json() {
     echo "    \"status\": \"$health_status\","
     echo "    \"enforcement\": \"$(_status_enforcement_word "$json_runtime_raw")\","
     echo "    \"exit_code\": $health_exit,"
+    echo "    \"housekeeping_warnings\": $json_housekeeping,"
     echo "    \"binary_integrity\": {"
     echo "      \"valid\": $json_binaries_valid,"
     echo "      \"corrupted\": [${json_corrupted_binaries}]"

@@ -206,7 +206,7 @@ case "$1" in
 esac
 EOF
 chmod 755 "$W/bin/systemctl"
-fn=$(awk '/^nftban_metrics_status\(\) \{/{f=1} f{print} f && /^\}/{exit}' "$LIB/cli/cmd_metrics.sh")
+fn=$(awk '/^_metrics_export_config\(\) \(/{g=1} g{print} g && /^\)/{g=0} /^nftban_metrics_status\(\) \{/{f=1} f{print} f && /^\}/{exit}' "$LIB/cli/cmd_metrics.sh")
 ms(){ TZ=UTC PATH="$W/bin:$PATH" NFTBAN_CONFIG_DIR="$W/etc" NFTBAN_LIB_DIR="$LIB" bash -c '
         nftban_distro_get_service(){ echo prometheus; }
         eval "$1"; shift; set +e; nftban_metrics_status "$@"; echo "RC=$?"' _ "$fn" "$@" 2>"$W/ms.err"; }

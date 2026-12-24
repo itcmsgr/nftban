@@ -307,6 +307,86 @@ _metrics_enable_remote_user() {
     return 0
 }
 
+# The export switches in effect, read the way the exporter reads them (nftban_unified_exporter.sh:
+# metrics.conf < metrics.conf.local < nftban.conf.local; unset = on only if the node_exporter dir
+# exists). A subshell: nothing stays in the caller. Prints four TAB-separated fields: Prometheus
+# export true|false, textfile path, Zabbix true|false, Zabbix server.
+_metrics_export_config() (
+    source "${NFTBAN_CONFIG_DIR}/conf.d/metrics.conf" 2>/dev/null || true
+    source "${NFTBAN_LIB_DIR}/lib/env.sh" 2>/dev/null || true
+    declare -F _source_local >/dev/null 2>&1 && _source_local "${NFTBAN_CONFIG_DIR}/conf.d/metrics.conf.local"
+    # v1.241 UX-METRICS-STATUS-VERDICT-IGNORES-ZABBIX-PATH: the Zabbix switch was read from
+    # the caller's environment only, where it is never set, so "Remote" always said None.
+    # Load it the way the exporter does (nftban_unified_exporter.sh: zabbix.conf <
+    # zabbix.conf.local < nftban.conf.local).
+    source "${NFTBAN_CONFIG_DIR}/conf.d/zabbix.conf" 2>/dev/null || true
+    declare -F _source_local >/dev/null 2>&1 && _source_local "${NFTBAN_CONFIG_DIR}/conf.d/zabbix.conf.local"
+    declare -F nftban_config_apply_final_operator_overlay >/dev/null 2>&1 \
+        && nftban_config_apply_final_operator_overlay
+    if [[ -z "${NFTBAN_EXPORT_PROMETHEUS:-}" ]]; then
+        [[ -d /var/lib/node_exporter/textfile_collector ]] && NFTBAN_EXPORT_PROMETHEUS=true || NFTBAN_EXPORT_PROMETHEUS=false
+    fi
+    local z=false
+    [[ "${NFTBAN_ZABBIX_ENABLED:-false}" =~ ^([Yy][Ee][Ss]|[Tt][Rr][Uu][Ee]|1|[Oo][Nn])$ ]] && z=true
+    printf '%s\t%s/%s\t%s\t%s\n' "$NFTBAN_EXPORT_PROMETHEUS" \
+        "${NFTBAN_PROMETHEUS_TEXTFILE_DIR:-/var/lib/node_exporter/textfile_collector}" \
+        "${NFTBAN_PROMETHEUS_OUTPUT_FILE:-nftban.prom}" "$z" "${NFTBAN_ZABBIX_SERVER:-}"
+)
+
+# Args: true|false. Sets the Prometheus textfile export like 'nftban config set metrics
+# NFTBAN_EXPORT_PROMETHEUS=...' and proves that the exporter now reads that value.
+_metrics_set_prometheus_export() {
+    local cfg
+    (
+        # shellcheck source=/dev/null
+        source "${NFTBAN_LIB_DIR}/core/nftban_config.sh" || exit 1
+        nftban_config_set metrics "NFTBAN_EXPORT_PROMETHEUS=$1" >/dev/null
+    ) || return 1
+    cfg=$(_metrics_export_config) || return 1
+    [[ "${cfg%%$'\t'*}" == "$1" ]]
+}
+
+# Args: true|false. Writes the metrics master switch to nftban.conf.local.
+_metrics_set_enabled() {
+    local local_conf="${NFTBAN_CONFIG_DIR}/nftban.conf.local"
+
+    # Source atomic file ops if not already loaded
+    if ! declare -F nftban_atomic_write >/dev/null 2>&1; then
+        # shellcheck source=../core/nftban_file_ops.sh
+        source "${NFTBAN_LIB_DIR}/core/nftban_file_ops.sh" 2>/dev/null || true
+    fi
+
+    local content
+    if [[ -f "$local_conf" ]] && grep -q "^NFTBAN_METRICS_ENABLED=" "$local_conf"; then
+        content=$(sed 's/^NFTBAN_METRICS_ENABLED=.*/NFTBAN_METRICS_ENABLED="'"$1"'"/' "$local_conf")
+    elif [[ -f "$local_conf" ]]; then
+        content=$(cat "$local_conf")
+        content="${content}"$'\n'"NFTBAN_METRICS_ENABLED=\"$1\""
+    else
+        content="NFTBAN_METRICS_ENABLED=\"$1\""
+    fi
+
+    if declare -F nftban_atomic_write >/dev/null 2>&1; then
+        echo "$content" | nftban_atomic_write "$local_conf"
+    else
+        echo "$content" > "$local_conf"
+        chmod 640 "$local_conf" 2>/dev/null || true
+        chown root:nftban "$local_conf" 2>/dev/null || true
+    fi
+}
+
+# Args: textfile path. Runs the exporter and waits for it; true when it wrote the file. A run that
+# was already on the way can have read the old switch, so it is tried a second time.
+_metrics_export_now() {
+    local file="$1" since
+    since=$(date +%s)
+    for _ in 1 2; do
+        timeout 120 systemctl start "${NFTBAN_SERVICE_METRICS_EXPORTER:-nftban-unified-exporter.service}" &>/dev/null || true
+        [[ -s "$file" && "$(stat -c %Y "$file" 2>/dev/null || echo 0)" -ge "$since" ]] && return 0
+    done
+    return 1
+}
+
 nftban_metrics_enable() {
     local force=false
     local remote_mode=""        # "user" or "pro" or ""
@@ -384,8 +464,12 @@ nftban_metrics_enable() {
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo ""
 
-    # Check if already enabled
-    if [[ "$force" != "true" ]] && \
+    local prom_on prom_file _rest
+    IFS=$'\t' read -r prom_on prom_file _rest <<<"$(_metrics_export_config)" || true
+
+    # Check if already enabled. v1.242: services that run while the export is off (every earlier
+    # 'metrics enable') are not enabled metrics: go on and switch the export on.
+    if [[ "$force" != "true" && "$prom_on" == "true" && -s "$prom_file" ]] && \
        systemctl is-active prometheus &>/dev/null && \
        systemctl is-active nftban-unified-exporter.timer &>/dev/null; then
         echo "Prometheus and the NFTBan exporter timer already run. Nothing changed."
@@ -409,6 +493,8 @@ nftban_metrics_enable() {
     echo ""
     echo "Step 2/3: Starting Prometheus stack..."
 
+    # The library prepares this directory.
+    local NFTBAN_PROMETHEUS_TEXTFILE_DIR="${prom_file%/*}"
     if ! nftban_metrics_start_stack; then
         echo "  Failed to start Prometheus stack"
         return 1
@@ -427,10 +513,27 @@ nftban_metrics_enable() {
         return 1
     fi
 
+    # v1.242: metrics.conf ships NFTBAN_EXPORT_PROMETHEUS="false", so the services above ran and the
+    # file they serve was never written. Switch the export on, and prove it by the written file.
+    echo ""
+    echo "Step 3/3: Switching the export on..."
+    if ! _metrics_set_prometheus_export true || ! _metrics_set_enabled true; then
+        echo "  ❌ The export could not be switched on in ${NFTBAN_CONFIG_DIR}/nftban.conf.local; no metrics are exported" >&2
+        return 1
+    fi
+    if ! _metrics_export_now "$prom_file"; then
+        echo "  ❌ The export is switched on, but the exporter did not write $prom_file" >&2
+        echo "     The user nftban must be able to write in ${prom_file%/*} (now: $(stat -c '%U:%G %a' "${prom_file%/*}" 2>/dev/null || echo "not there"))" >&2
+        echo "     See: journalctl -u nftban-unified-exporter.service -n 20" >&2
+        nftban_metrics_status
+        return 1
+    fi
+    echo "  ✓ The exporter wrote $prom_file"
+
     # Final output
     echo ""
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    echo "Metrics services started. What they deliver now:"
+    echo "Metrics export is on. What it delivers now:"
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     nftban_metrics_status
 }
@@ -471,43 +574,39 @@ nftban_metrics_disable() {
 
     _metrics_stop_shipper || _ship_rc=1
 
+    local prom_on prom_file _rest
+    IFS=$'\t' read -r prom_on prom_file _rest <<<"$(_metrics_export_config)" || true
+
     # Check if already disabled
-    if ! systemctl is-active prometheus &>/dev/null; then
-        echo "The local Prometheus is not running; nothing else to stop"
+    if [[ "$prom_on" != "true" ]] && ! systemctl is-active prometheus &>/dev/null; then
+        echo "The Prometheus export is off and the local Prometheus is not running; nothing else to stop"
         return $_ship_rc
     fi
 
-    # Stop metrics stack
+    # v1.242: switch off what 'metrics enable' switched on.
+    if [[ "$prom_on" == "true" ]]; then
+        if _metrics_set_prometheus_export false; then
+            echo "  ✓ Prometheus textfile export switched off"
+        else
+            echo "  ❌ The export could not be switched off in ${NFTBAN_CONFIG_DIR}/nftban.conf.local" >&2
+            _ship_rc=1
+        fi
+    fi
+
+    # Stop NFTBan's own services; those of another application go on running.
     echo "Stopping metrics services..."
-    nftban_metrics_stop_stack true
+    nftban_metrics_stop_stack true || _ship_rc=1
+
+    # A Node Exporter that goes on running would serve the last file for ever, as if it were current.
+    # First let a run that is on the way end: it can still write the file.
+    if [[ $_ship_rc -eq 0 && -f "$prom_file" ]]; then
+        timeout 120 systemctl start "${NFTBAN_SERVICE_METRICS_EXPORTER:-nftban-unified-exporter.service}" &>/dev/null || true
+        rm -f -- "$prom_file" && echo "  ✓ Removed the last exported file: $prom_file"
+    fi
 
     # Update config - disable metrics via ENABLED flag in nftban.conf.local
     # User overrides go to .conf.local — package defaults (.conf) are never modified
-    local local_conf="${NFTBAN_CONFIG_DIR}/nftban.conf.local"
-
-    # Source atomic file ops if not already loaded
-    if ! declare -F nftban_atomic_write >/dev/null 2>&1; then
-        # shellcheck source=../core/nftban_file_ops.sh
-        source "${NFTBAN_LIB_DIR}/core/nftban_file_ops.sh" 2>/dev/null || true
-    fi
-
-    local content
-    if [[ -f "$local_conf" ]] && grep -q "^NFTBAN_METRICS_ENABLED=" "$local_conf"; then
-        content=$(sed 's/^NFTBAN_METRICS_ENABLED=.*/NFTBAN_METRICS_ENABLED="false"/' "$local_conf")
-    elif [[ -f "$local_conf" ]]; then
-        content=$(cat "$local_conf")
-        content="${content}"$'\n''NFTBAN_METRICS_ENABLED="false"'
-    else
-        content='NFTBAN_METRICS_ENABLED="false"'
-    fi
-
-    if declare -F nftban_atomic_write >/dev/null 2>&1; then
-        echo "$content" | nftban_atomic_write "$local_conf"
-    else
-        echo "$content" > "$local_conf"
-        chmod 640 "$local_conf" 2>/dev/null || true
-        chown root:nftban "$local_conf" 2>/dev/null || true
-    fi
+    _metrics_set_enabled false || _ship_rc=1
 
     echo ""
     [[ $_ship_rc -eq 0 ]] || return 1
@@ -538,30 +637,9 @@ nftban_metrics_status() {
 
     # v1.240 BUG-METRICS-STATUS-SHOWS-PROM-PATH-WHILE-OFF: the textfile path was printed whenever
     # the timer ran, also with NFTBAN_EXPORT_PROMETHEUS=false (file stale or absent). Read the
-    # switch the way the exporter does (nftban_unified_exporter.sh: metrics.conf <
-    # metrics.conf.local < nftban.conf.local; unset = on only if the node_exporter dir exists).
+    # switch the way the exporter does (_metrics_export_config).
     local prom_on prom_file zbx_on zbx_server _cfg
-    _cfg=$(
-        source "${NFTBAN_CONFIG_DIR}/conf.d/metrics.conf" 2>/dev/null || true
-        source "${NFTBAN_LIB_DIR}/lib/env.sh" 2>/dev/null || true
-        declare -F _source_local >/dev/null 2>&1 && _source_local "${NFTBAN_CONFIG_DIR}/conf.d/metrics.conf.local"
-        # v1.241 UX-METRICS-STATUS-VERDICT-IGNORES-ZABBIX-PATH: the Zabbix switch was read from
-        # the caller's environment only, where it is never set, so "Remote" always said None.
-        # Load it the way the exporter does (nftban_unified_exporter.sh: zabbix.conf <
-        # zabbix.conf.local < nftban.conf.local).
-        source "${NFTBAN_CONFIG_DIR}/conf.d/zabbix.conf" 2>/dev/null || true
-        declare -F _source_local >/dev/null 2>&1 && _source_local "${NFTBAN_CONFIG_DIR}/conf.d/zabbix.conf.local"
-        declare -F nftban_config_apply_final_operator_overlay >/dev/null 2>&1 \
-            && nftban_config_apply_final_operator_overlay
-        if [[ -z "${NFTBAN_EXPORT_PROMETHEUS:-}" ]]; then
-            [[ -d /var/lib/node_exporter/textfile_collector ]] && NFTBAN_EXPORT_PROMETHEUS=true || NFTBAN_EXPORT_PROMETHEUS=false
-        fi
-        local z=false
-        [[ "${NFTBAN_ZABBIX_ENABLED:-false}" =~ ^([Yy][Ee][Ss]|[Tt][Rr][Uu][Ee]|1|[Oo][Nn])$ ]] && z=true
-        printf '%s\t%s/%s\t%s\t%s\n' "$NFTBAN_EXPORT_PROMETHEUS" \
-            "${NFTBAN_PROMETHEUS_TEXTFILE_DIR:-/var/lib/node_exporter/textfile_collector}" \
-            "${NFTBAN_PROMETHEUS_OUTPUT_FILE:-nftban.prom}" "$z" "${NFTBAN_ZABBIX_SERVER:-}"
-    )
+    _cfg=$(_metrics_export_config)
     IFS=$'\t' read -r prom_on prom_file zbx_on zbx_server <<<"$_cfg" || true
 
     # Show export configuration
