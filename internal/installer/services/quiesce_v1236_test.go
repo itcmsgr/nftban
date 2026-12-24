@@ -14,6 +14,8 @@
 package services
 
 import (
+	"errors"
+	"slices"
 	"testing"
 
 	"github.com/itcmsgr/nftban/internal/installer/executor"
@@ -30,7 +32,7 @@ func quiesceMock(active bool, exe string) *executor.MockExecutor {
 
 func TestQuiesceStopsReplacedBinary(t *testing.T) {
 	m := quiesceMock(true, "/usr/lib/nftban/bin/nftband (deleted)")
-	if !QuiesceReplacedDaemon(m, newTestLogger()) {
+	if stopped, _ := QuiesceReplacedDaemon(m, newTestLogger()); !stopped {
 		t.Fatal("a daemon running a replaced binary must be stopped before the rebuild")
 	}
 	if m.ServiceActive("nftband.service") || m.ServiceActive("nftband.socket") {
@@ -40,7 +42,7 @@ func TestQuiesceStopsReplacedBinary(t *testing.T) {
 
 func TestQuiesceLeavesCurrentBinaryRunning(t *testing.T) {
 	m := quiesceMock(true, "/usr/lib/nftban/bin/nftband")
-	if QuiesceReplacedDaemon(m, newTestLogger()) {
+	if stopped, _ := QuiesceReplacedDaemon(m, newTestLogger()); stopped {
 		t.Fatal("a daemon running the installed binary takes the boundary and must be left running")
 	}
 	if !m.ServiceActive("nftband.service") {
@@ -50,7 +52,61 @@ func TestQuiesceLeavesCurrentBinaryRunning(t *testing.T) {
 
 func TestQuiesceInactiveIsNoop(t *testing.T) {
 	m := quiesceMock(false, "/usr/lib/nftban/bin/nftband (deleted)")
-	if QuiesceReplacedDaemon(m, newTestLogger()) {
+	if stopped, _ := QuiesceReplacedDaemon(m, newTestLogger()); stopped {
 		t.Fatal("nothing to stop when the daemon is not active")
+	}
+}
+
+// v1.242 UPDATE-12: the exporter holds the stop of the daemon back, so its timer and the exporter
+// are stopped first; restore starts what was active before and nothing else.
+func TestQuiesceStopsExporterFirstAndRestores(t *testing.T) {
+	for _, timerActive := range []bool{true, false} {
+		m := quiesceMock(true, "/usr/lib/nftban/bin/nftband (deleted)")
+		m.Services[ExporterTimer] = timerActive
+		stopped, restore := QuiesceReplacedDaemon(m, newTestLogger())
+		if !stopped || m.ServiceActive(ExporterTimer) {
+			t.Fatalf("daemon stopped=%t, exporter timer active=%t", stopped, m.ServiceActive(ExporterTimer))
+		}
+		var stops []string
+		for _, c := range m.Commands {
+			if c.Name == "systemctl" && len(c.Args) == 2 && c.Args[0] == "stop" {
+				stops = append(stops, c.Args[1])
+			}
+		}
+		want := []string{ExporterTimer, ExporterService, "nftband.socket", "nftband.service"}
+		if !slices.Equal(stops, want) {
+			t.Fatalf("stop order %v, want %v", stops, want)
+		}
+		restore()
+		if !m.ServiceActive("nftband.socket") || !m.ServiceActive("nftband.service") {
+			t.Fatal("the daemon was active before and must be started again")
+		}
+		if m.ServiceActive(ExporterTimer) != timerActive {
+			t.Fatalf("exporter timer active=%t after restore, was %t before", m.ServiceActive(ExporterTimer), timerActive)
+		}
+	}
+}
+
+type stopFails struct{ *executor.MockExecutor }
+
+func (s stopFails) ServiceStop(unit string) error {
+	if unit == "nftband.service" {
+		return errors.New("stop timed out")
+	}
+	return s.MockExecutor.ServiceStop(unit)
+}
+
+// A failed step: the daemon could not be stopped. The socket and the timer that were stopped
+// before it must still be started again.
+func TestQuiesceFailedStopIsRestored(t *testing.T) {
+	m := quiesceMock(true, "/usr/lib/nftban/bin/nftband (deleted)")
+	m.Services[ExporterTimer] = true
+	stopped, restore := QuiesceReplacedDaemon(stopFails{m}, newTestLogger())
+	if stopped || m.ServiceActive("nftband.socket") || m.ServiceActive(ExporterTimer) {
+		t.Fatalf("fixture: stopped=%t", stopped)
+	}
+	restore()
+	if !m.ServiceActive("nftband.socket") || !m.ServiceActive(ExporterTimer) {
+		t.Fatal("socket and exporter timer were active before and must be started again")
 	}
 }
