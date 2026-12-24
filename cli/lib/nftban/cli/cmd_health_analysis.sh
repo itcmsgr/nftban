@@ -867,10 +867,17 @@ nftban_health_cmd_botscan() {
     local hs mode pr bl scan bans dur bh
     IFS=' ' read -r hs mode pr bl scan bans dur bh < <(jq -r '"\(.health_state//"?") \(.scan_mode//"?") \(.pressure_state//"?") \(.backlog_state//"?") \(.lines_scanned_total//0) \(.bans_emitted_total//0) \(.last_duration_sec//0) \(.last_budget_hit//0)"' "$rs" 2>/dev/null)
     printf "  %-16s %s\n" "Health:" "$hs"
+    if [[ "$hs" == DEGRADED_* ]] && declare -F _nftban_health_botscan_cause >/dev/null 2>&1; then
+        printf "  %-16s %s\n" "Cause:" "$(_nftban_health_botscan_cause "$hs")"
+    fi
     printf "  %-16s %s\n" "Scan mode:" "$mode"
     printf "  %-16s %s\n" "Host pressure:" "$pr"
     printf "  %-16s %s\n" "Backlog:" "$bl"
     printf "  %-16s scanned=%s bans=%s last=%ss budget_hit=%s\n" "Counters:" "$scan" "$bans" "$dur" "$bh"
+    # v1.242: three different numbers of the last scan. "?" = recorded by an older version.
+    local _lr _lp _le
+    IFS=' ' read -r _lr _lp _le < <(jq -r '"\(.lines_read_last//"?") \(.lines_after_prefilter_last//"?") \(.lines_examined_last//"?")"' "$rs" 2>/dev/null) || true
+    printf "  %-16s read=%s after_prefilter=%s examined=%s\n" "Lines last scan:" "${_lr:-?}" "${_lp:-?}" "${_le:-?}"
     # v1.209.3 — disk-backed spool pressure (written by the collector each cycle).
     # backpressure=1 means the collector is throttling on the total-dir cap; surface
     # it and escalate to a non-clean return even when the scan health itself is OK.

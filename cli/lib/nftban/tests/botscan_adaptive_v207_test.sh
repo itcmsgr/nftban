@@ -74,7 +74,13 @@ eq "$(nftban_botscan_backlog_state 2000 1000)"     "STABLE"   "T3.2b 2x prior bu
 eq "$(nftban_botscan_backlog_state 100000000 100000000)" "STARVED" "T3.3 >64MiB → STARVED"
 
 echo "[T4] health model — 0-scanned is NEVER clean"
-eq "$(nftban_botscan_health_state true 0 0 0 STABLE 1 0)"   "DEGRADED_INPUT_BLIND"   "T4.1 enabled, input present, 0 scanned → BLIND (not clean)"
+eq "$(nftban_botscan_health_state true 0 0 0 STABLE 1 0)"   "DEGRADED_INPUT_BLIND"   "T4.1 enabled, input present, 0 examined, lines read NOT KNOWN → BLIND (not clean)"
+# v1.242: 0 examined lines alone does not mean blind. Args 8-11: lines read, sources unreadable / missing / not understood.
+eq "$(nftban_botscan_health_state true 0 0 0 STABLE 1 0 20 0 0 0)" "OK_NEW_LINES_HARMLESS" "T4.1b 20 lines read, all harmless → OK_NEW_LINES_HARMLESS"
+eq "$(nftban_botscan_health_state true 0 0 0 STABLE 1 0 0 0 0 0)"  "OK_NO_NEW_INPUT"       "T4.1c 0 lines read → OK_NO_NEW_INPUT"
+eq "$(nftban_botscan_health_state true 0 0 0 STABLE 1 0 20 0 0 1)" "DEGRADED_INPUT_BLIND"  "T4.1d lines read but not understood → BLIND"
+eq "$(nftban_botscan_health_state true 9 1 0 STABLE 1 0 20 1 0 0)" "DEGRADED_SOURCE_UNREADABLE" "T4.1e findings do not hide an unreadable source"
+eq "$(nftban_botscan_health_state true 9 0 0 STABLE 1 0 20 0 1 0)" "DEGRADED_SOURCE_MISSING"    "T4.1f a missing source is degraded"
 eq "$(nftban_botscan_health_state false 0 0 0 STABLE 0 0)"  "DISABLED_BY_CONFIG"     "T4.2 disabled → DISABLED (not clean)"
 eq "$(nftban_botscan_health_state true 5000 0 1 STABLE 1 0)" "DEGRADED_BUDGET_HIT"   "T4.3 budget hit → DEGRADED"
 eq "$(nftban_botscan_health_state true 5000 0 0 GROWING 1 0)" "DEGRADED_BACKLOG_GROWING" "T4.4 backlog growing → DEGRADED"
