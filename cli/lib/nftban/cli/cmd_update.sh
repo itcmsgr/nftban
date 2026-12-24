@@ -269,6 +269,11 @@ EOF
     echo ""
 }
 
+# _update_version_newer <a> <b>: rc 0 when version a is newer than b.
+_update_version_newer() {
+    [[ "$1" != "$2" && "$(printf '%s\n%s\n' "$1" "$2" | LC_ALL=C sort -V | tail -n 1)" == "$1" ]]
+}
+
 _cmd_update_check() {
     # Check for available updates
     # Supports: --cache flag to write /var/cache/nftban/update_available.json
@@ -289,10 +294,10 @@ _cmd_update_check() {
     current_version=$(_get_current_version)
     latest_version=$(_get_latest_release)
 
+    # v1.242 FLEET-13: only a NEWER release is an available update (was: any different version).
     local update_available="false"
-    if [[ "$latest_version" != "unknown" && "$current_version" != "$latest_version" ]]; then
-        update_available="true"
-    fi
+    [[ "$latest_version" != "unknown" ]] && _update_version_newer "$latest_version" "$current_version" \
+        && update_available="true"
 
     # Determine channel eligibility
     local channel="${NFTBAN_UPDATE_CHANNEL:-stable}"
@@ -303,6 +308,8 @@ _cmd_update_check() {
         reason="blocked_check_failed"
     elif [[ "$current_version" == "$latest_version" ]]; then
         reason="blocked_same_version"
+    elif [[ "$update_available" != "true" ]]; then
+        reason="blocked_not_newer"
     else
         local cur_major cur_minor lat_major lat_minor
         IFS='.' read -r cur_major cur_minor _ <<< "$current_version"
@@ -335,8 +342,23 @@ _cmd_update_check() {
             _update_log ERROR "Failed to create temp file for cache"
             return 1
         }
-        printf '{"timestamp":"%s","current":"%s","latest":"%s","available":%s,"channel":"%s","eligible":%s,"reason":"%s"}\n' \
-            "$_ts" "$current_version" "$latest_version" "$update_available" "$channel" "$eligible" "$reason" > "$_tmp"
+        # v1.242 FLEET-13: a failed check keeps the last good value and its time; the attempt is
+        # recorded beside it. Nothing is eligible until a check succeeds again.
+        local _c_latest="$latest_version" _c_ts="$_ts" _c_avail="$update_available" _c_extra="" _old=""
+        if [[ "$latest_version" == "unknown" && -r "$cache_file" ]]; then
+            _old=$(<"$cache_file") || _old=""
+            if [[ "$_old" =~ \"latest\":\"([0-9]+(\.[0-9]+)+)\" ]]; then
+                _c_latest="${BASH_REMATCH[1]}"
+                if [[ "$_old" =~ \"timestamp\":\"([0-9TZ:-]+)\" ]]; then _c_ts="${BASH_REMATCH[1]}"; fi
+                _c_avail="false"
+                _update_version_newer "$_c_latest" "$current_version" && _c_avail="true"
+                _c_extra=",\"failed_attempt\":\"${_ts}\""
+            fi
+        fi
+        printf '{"timestamp":"%s","current":"%s","latest":"%s","available":%s,"channel":"%s","eligible":%s,"reason":"%s"%s}\n' \
+            "$_c_ts" "$current_version" "$_c_latest" "$_c_avail" "$channel" "$eligible" "$reason" "$_c_extra" > "$_tmp"
+        # The preflight reads the age from the file time: it must be the age of the value.
+        [[ -n "$_c_extra" ]] && { touch -d "$_c_ts" "$_tmp" 2>/dev/null || true; }
         mv -f "$_tmp" "$cache_file"
         chmod 0644 "$cache_file" 2>/dev/null || true
     fi
@@ -359,6 +381,7 @@ _cmd_update_check() {
 
     if [[ "$latest_version" == "unknown" ]]; then
         _update_log ERROR "Failed to check GitHub releases"
+        [[ -n "${_c_extra:-}" ]] && _update_log INFO "The last good result is kept: v${_c_latest}, checked ${_c_ts}"
         return 1
     fi
 
@@ -369,6 +392,8 @@ _cmd_update_check() {
 
     if [[ "$current_version" == "$latest_version" ]]; then
         _update_log OK "Already up to date"
+    elif [[ "$update_available" != "true" ]]; then
+        _update_log INFO "The installed version is newer than the latest release; nothing to update"
     elif [[ "$eligible" == "true" ]]; then
         _update_log INFO "Update available: v$current_version → v$latest_version"
         echo ""

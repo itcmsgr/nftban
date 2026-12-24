@@ -221,13 +221,15 @@ nftban_version_provenance() {
     return 0
 }
 
-# Sets NFTBAN_UPD_LATEST ("v<ver>" or the fallback text), NFTBAN_UPD_VERDICT and
-# NFTBAN_UPD_CHECKED from the update-check cache.
+# Sets NFTBAN_UPD_LATEST ("v<ver>" or the fallback text), NFTBAN_UPD_VERDICT, NFTBAN_UPD_CHECKED,
+# NFTBAN_UPD_AGE and NFTBAN_UPD_FAILED_ATTEMPT from the update-check cache.
+# v1.242 FLEET-13: a cached release older than the installed version is never given as "latest".
 nftban_version_update_verdict() {
     local cache="${NFTBAN_CACHE_DIR:-/var/cache/nftban}/update_available.json" c="" latest="" ts="" reason="" avail=""
     NFTBAN_UPD_LATEST="not checked yet"
     NFTBAN_UPD_VERDICT="not checked yet"
-    NFTBAN_UPD_CHECKED="never (run: nftban update check)"
+    NFTBAN_UPD_CHECKED="never (run: nftban update check --cache)"
+    NFTBAN_UPD_AGE=""; NFTBAN_UPD_FAILED_ATTEMPT=""
     [[ -f "$cache" ]] || return 0
     c=$(cat -- "$cache" 2>/dev/null) || c=""
     [[ "$c" =~ \"latest\":[[:space:]]*\"([^\"]*)\" ]] && latest="${BASH_REMATCH[1]}"
@@ -242,6 +244,17 @@ nftban_version_update_verdict() {
         [[ "$m" =~ ^[0-9]+$ && "$m" -gt 0 ]] && ts=$(date -u -d "@${m}" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo "")
     fi
     NFTBAN_UPD_CHECKED="${ts:-unknown}"
+    [[ "$c" =~ \"failed_attempt\":[[:space:]]*\"([^\"]*)\" ]] && NFTBAN_UPD_FAILED_ATTEMPT="${BASH_REMATCH[1]}"
+    local then_s="" age_s=0
+    [[ -n "$ts" ]] && then_s=$(date -u -d "$ts" +%s 2>/dev/null || echo "")
+    NFTBAN_UPD_AGE="age unknown"
+    if [[ "$then_s" =~ ^[0-9]+$ ]]; then
+        age_s=$(( $(date -u +%s) - then_s ))
+        if   (( age_s < 0 ));      then :
+        elif (( age_s < 3600 ));   then NFTBAN_UPD_AGE="$(( age_s / 60 )) minute(s) ago"
+        elif (( age_s < 172800 )); then NFTBAN_UPD_AGE="$(( age_s / 3600 )) hour(s) ago"
+        else NFTBAN_UPD_AGE="$(( age_s / 86400 )) day(s) ago"; fi
+    fi
     latest="${latest#v}"
     if [[ -z "$latest" || "$latest" == "unknown" ]]; then
         NFTBAN_UPD_LATEST="unknown"
@@ -249,6 +262,10 @@ nftban_version_update_verdict() {
     elif [[ "$latest" == "${NFTBAN_VERSION#v}" ]]; then
         NFTBAN_UPD_LATEST="v${latest}"
         NFTBAN_UPD_VERDICT="up to date"
+    elif [[ "${NFTBAN_VERSION#v}" =~ ^[0-9]+(\.[0-9]+)+ \
+        && "$(printf '%s\n%s\n' "$latest" "${NFTBAN_VERSION#v}" | LC_ALL=C sort -V | tail -n 1)" != "$latest" ]]; then
+        NFTBAN_UPD_LATEST="unknown"
+        NFTBAN_UPD_VERDICT="the last check found v${latest}, older than the installed version; run: nftban update check --cache"
     elif [[ "$avail" == "true" ]]; then
         NFTBAN_UPD_LATEST="v${latest}"
         NFTBAN_UPD_VERDICT="update available${reason:+: ${reason}}"
@@ -329,6 +346,8 @@ nftban_version_info() {
     nftban_version_provenance
     local _latest="$NFTBAN_UPD_LATEST" _last_checked="$NFTBAN_UPD_CHECKED"
     [[ "$NFTBAN_UPD_LATEST" != "not checked yet" ]] && _latest="${NFTBAN_UPD_LATEST} (${NFTBAN_UPD_VERDICT}, checked ${NFTBAN_UPD_CHECKED})"
+    [[ -n "${NFTBAN_UPD_AGE:-}" ]] && _last_checked+=" (${NFTBAN_UPD_AGE}; source: cache of nftban update check)"
+    [[ -n "${NFTBAN_UPD_FAILED_ATTEMPT:-}" ]] && _last_checked+="; a later check at ${NFTBAN_UPD_FAILED_ATTEMPT} failed"
 
     # v1.141 PR-B (E-NO-BANNER): split decorative ━━━ frame + heading from
     # data lines so `nftban version 2>/dev/null | grep ^Version` works when
