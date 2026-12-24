@@ -114,7 +114,7 @@ b3="$(cat /tmp/b3.$$)"; rm -f /tmp/b3.$$
 { has "$b3" "RC=0" && has "$b3" "LEN=0"; } && ok "B3 empty watchlist_get → rc0, no output, no ERR-trap crash" || no "B3 watchlist crash/output ($b3)"
 
 # --------------------------------------------------------------------------
-# B4a — help banner shows the running version, not the frozen 'v1.0.0'
+# B4a — help shows no version of its own (up to v1.220.2 the frozen 'v1.0.0')
 # --------------------------------------------------------------------------
 (
   # shellcheck source=/dev/null
@@ -123,9 +123,9 @@ b3="$(cat /tmp/b3.$$)"; rm -f /tmp/b3.$$
   nftban_cmd_rbl_help 2>/dev/null
 ) > /tmp/b4.$$ 2>&1
 b4="$(cat /tmp/b4.$$)"; rm -f /tmp/b4.$$
-ver="$(cat "$REPO_ROOT/VERSION" 2>/dev/null | tr -d '[:space:]')"
 { ! has "$b4" "v1.0.0"; }            && ok "B4a help banner no longer prints the stale literal 'v1.0.0'" || no "B4a stale v1.0.0 still in help"
-{ [[ -n "$ver" ]] && has "$b4" "NFTBan v${ver}"; } && ok "B4a help banner renders the running version (v${ver})" || no "B4a running version not shown in help"
+# v1.242: the section title has no version of its own; the version is in the shared banner of the command.
+{ has "$b4" "RBL Monitoring" && [[ "$b4" != *"NFTBan v"* ]]; } && ok "B4a help has a section title without its own product version" || no "B4a help title"
 
 # --------------------------------------------------------------------------
 # B4c — help no longer asserts a stale '41 RBLs' provider count

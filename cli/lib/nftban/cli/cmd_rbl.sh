@@ -95,12 +95,11 @@ fi
 nftban_cmd_rbl_help() {
     # Show RBL command help
 
-    # v1.220.3 (BUG-RBL-HELP-STALE-VERSION): render the real running version in
-    # the banner instead of the frozen literal "v1.0.0".
+    # v1.242: section title only; the version is in the shared banner.
     # v1.237 (BUG-CLI-HELP-PRINTS-LITERAL-NFTBAN_LOG_DIR): the body is an UNQUOTED heredoc so
     # ${NFTBAN_LOG_DIR} prints the resolved path. Other $, ` and \ in the body are escaped.
     printf '╔══════════════════════════════════════════════════════════════════╗\n'
-    printf '║%-66s║\n' "         NFTBan v${NFTBAN_VERSION:-?} - RBL Monitoring"
+    printf '║                          RBL Monitoring                          ║\n'
     printf '╚══════════════════════════════════════════════════════════════════╝\n'
     cat <<EOF
 

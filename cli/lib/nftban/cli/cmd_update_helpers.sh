@@ -374,16 +374,6 @@ _update_final_summary() {
     echo ""
 }
 
-_update_banner() {
-    local current_ver
-    current_ver=$(_get_current_version 2>/dev/null || echo "unknown")
-
-    echo ""
-    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    echo "  NFTBan Update (current: v${current_ver})"
-    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-}
-
 _fix_broken_dpkg() {
     # Fix broken dpkg state left by interrupted installs
     # Safe to call even when dpkg is healthy - it will be a no-op

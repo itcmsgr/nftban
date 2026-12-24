@@ -486,8 +486,6 @@ NOTES:
     - Run 'check' after 'fix' to verify repairs
     - 'check' and the default call never change anything; only 'fix'/'enforce',
       'diagnostics --auto-heal' and 'conflicts --fix' change state
-
-NFTBan — Open-source Linux IPS and nftables firewall manager
 EOF
 }
 

@@ -1035,7 +1035,6 @@ nftban_geoban_list() {
 
     echo "╔═══════════════════════════════════════════════════════════════════════════╗"
     echo "║  🌍 GeoBan Active Countries                                              ║"
-    echo "║  NFTBan — Open-source Linux IPS and nftables firewall manager            ║"
     echo "╚═══════════════════════════════════════════════════════════════════════════╝"
     echo ""
 
@@ -1212,7 +1211,6 @@ nftban_geoban_status() {
 
     echo "╔═══════════════════════════════════════════════════════════════════════════╗"
     echo "║  🌍 GeoBan Status                                                        ║"
-    echo "║  NFTBan — Open-source Linux IPS and nftables firewall manager            ║"
     echo "╚═══════════════════════════════════════════════════════════════════════════╝"
     echo ""
 

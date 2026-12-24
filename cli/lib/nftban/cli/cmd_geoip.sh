@@ -837,8 +837,6 @@ FILES AND LOCATIONS:
 
 ATTRIBUTION:
     IP Geolocation by DB-IP (https://db-ip.com)
-
-NFTBan — Open-source Linux IPS and nftables firewall manager
 EOF
 }
 

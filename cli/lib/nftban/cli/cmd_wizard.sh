@@ -474,7 +474,7 @@ cmd_wizard_install() {
 
     echo ""
     echo "╔══════════════════════════════════════════════════════════════╗"
-    echo "║           NFTBan Installation Wizard v1.0                    ║"
+    echo "║                     Installation Wizard                      ║"
     echo "╚══════════════════════════════════════════════════════════════╝"
 
     # Step 1: Detect environment

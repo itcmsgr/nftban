@@ -84,9 +84,6 @@ fi
 # =============================================================================
 
 nftban_cmd_fhs_help() {
-    # Load output module for standard banner
-    source "${LIB_DIR}/core/nftban_output.sh" || return 1
-    nftban_banner
     echo ""
     echo "Usage:"
     echo "  nftban fhs [detailed]            # Show FHS compliance (default)"
