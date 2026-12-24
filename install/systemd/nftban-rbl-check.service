@@ -92,7 +92,8 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 # dropped (the writer ignores the error). /var/log/nftban (tmpfiles + FHS spec, nftban:nftban
 # 0750) is listed, as in the other module units (botscan, watchdog, tunnel); it also covers
 # /var/log/nftban/rbl.
-ReadWritePaths=/var/log/nftban /var/cache/nftban
+# v1.242: /var/lib/nftban/alerts holds the time of the last alert (nftban_should_alert), one alert per 12 h.
+ReadWritePaths=/var/log/nftban /var/cache/nftban /var/lib/nftban/alerts
 
 # Timeout (allow up to 10 minutes for all RBL checks)
 # 20+ RBLs × 4s timeout + overhead = ~5-10 minutes max

@@ -25,6 +25,27 @@ declare -g _NFTBAN_ALERT_THROTTLE_LOADED=1
 
 # Default state directory
 : "${NFTBAN_DATA_DIR:=/var/lib/nftban}"
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_put_line >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/nft_writers.sh" || true
+
+# nftban_alert_state_dir: where this caller keeps its throttle files. v1.242: state/ is writable by root only
+# (since v1.237), so an alert sent by a User=nftban unit was never throttled on a new host. The service account
+# uses alerts/ (nftban-owned, build/fhs-spec.yaml), where nftban-service-alert already keeps its own.
+nftban_alert_state_dir() {
+    if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
+        printf '%s/state' "${NFTBAN_DATA_DIR:-/var/lib/nftban}"
+    else
+        printf '%s/alerts' "${NFTBAN_DATA_DIR:-/var/lib/nftban}"
+    fi
+}
+
+# nftban_alert_stamp_read <file>: the time in a throttle file, or 0. A file of another account, a value that
+# is not a number and a time in the future count as "no alert yet": the alert is sent and the file is replaced.
+nftban_alert_stamp_read() {
+    local ts=""
+    [[ -f "$1" && -O "$1" ]] && ts="$(cat "$1" 2>/dev/null || true)"
+    if [[ "$ts" =~ ^[0-9]{1,12}$ ]] && (( 10#$ts <= $(date +%s) )); then echo "$((10#$ts))"; else echo 0; fi
+}
 
 # =============================================================================
 # CORE FUNCTION
@@ -35,7 +56,7 @@ declare -g _NFTBAN_ALERT_THROTTLE_LOADED=1
 # Arguments:
 #   $1 - alert_key: Unique identifier for the alert type (e.g., "health_nft_stale", "watchdog_load")
 #   $2 - throttle_seconds: Optional. Seconds to throttle between alerts (default: 3600)
-#   $3 - state_dir: Optional. Directory for state files (default: /var/lib/nftban/state)
+#   $3 - state_dir: Optional. Directory for state files (default: nftban_alert_state_dir)
 #
 # Returns:
 #   0 - Should send alert (not throttled or first occurrence)
@@ -53,7 +74,7 @@ declare -g _NFTBAN_ALERT_THROTTLE_LOADED=1
 nftban_should_alert() {
     local alert_key="${1:?alert_key required}"
     local throttle_seconds="${2:-${NFTBAN_ALERT_THROTTLE_SECONDS:-3600}}"
-    local state_dir="${3:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/state}"
+    local state_dir="${3:-$(nftban_alert_state_dir)}"
 
     # Sanitize alert_key for filesystem safety (replace non-alphanumeric with _)
     local safe_key
@@ -69,24 +90,12 @@ nftban_should_alert() {
     local current_time
     current_time=$(date +%s)
 
-    # Check if we have a previous alert timestamp
-    if [[ -f "$state_file" ]]; then
-        local last_alert_time
-        last_alert_time=$(cat "$state_file" 2>/dev/null || echo 0)
-
-        # Validate timestamp is numeric
-        if [[ "$last_alert_time" =~ ^[0-9]+$ ]]; then
-            local time_since_last_alert
-            time_since_last_alert=$((current_time - last_alert_time))
-
-            if [[ $time_since_last_alert -lt $throttle_seconds ]]; then
-                return 1  # Throttled
-            fi
-        fi
+    if (( current_time - $(nftban_alert_stamp_read "$state_file") < throttle_seconds )); then
+        return 1  # Throttled
     fi
 
     # Update throttle timestamp
-    echo "$current_time" > "$state_file" 2>/dev/null || true
+    nftban_put_line "$state_file" "$current_time" 027 || true
 
     return 0  # Should alert
 }
@@ -95,14 +104,14 @@ nftban_should_alert() {
 #
 # Arguments:
 #   $1 - alert_key: Unique identifier for the alert type
-#   $2 - state_dir: Optional. Directory for state files (default: /var/lib/nftban/state)
+#   $2 - state_dir: Optional. Directory for state files (default: nftban_alert_state_dir)
 #
 # Returns:
 #   0 - Always succeeds
 #
 nftban_clear_alert_throttle() {
     local alert_key="${1:?alert_key required}"
-    local state_dir="${2:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/state}"
+    local state_dir="${2:-$(nftban_alert_state_dir)}"
 
     local safe_key
     safe_key="${alert_key//[^a-zA-Z0-9_-]/_}"
@@ -117,29 +126,20 @@ nftban_clear_alert_throttle() {
 #
 # Arguments:
 #   $1 - alert_key: Unique identifier for the alert type
-#   $2 - state_dir: Optional. Directory for state files (default: /var/lib/nftban/state)
+#   $2 - state_dir: Optional. Directory for state files (default: nftban_alert_state_dir)
 #
 # Outputs:
 #   Unix timestamp of last alert, or 0 if never alerted
 #
 nftban_get_alert_last_time() {
     local alert_key="${1:?alert_key required}"
-    local state_dir="${2:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/state}"
+    local state_dir="${2:-$(nftban_alert_state_dir)}"
 
     local safe_key
     safe_key="${alert_key//[^a-zA-Z0-9_-]/_}"
 
     local state_file="${state_dir}/alert_throttle_${safe_key}.state"
 
-    if [[ -f "$state_file" ]]; then
-        local timestamp
-        timestamp=$(cat "$state_file" 2>/dev/null || echo 0)
-        if [[ "$timestamp" =~ ^[0-9]+$ ]]; then
-            echo "$timestamp"
-            return 0
-        fi
-    fi
-
-    echo "0"
+    nftban_alert_stamp_read "$state_file"
     return 0
 }

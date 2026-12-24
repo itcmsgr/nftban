@@ -1329,7 +1329,7 @@ directories:
       # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
       # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
       fs_contract:
-        writers: []  # none resolved by the v1.241 inventory
+        writers: [nftban]  # nftban-service-alert; v1.242: throttle files of the User=nftban units
         readers: [root, nftban]
         data_class: unknown
         write_mechanism: any
@@ -2908,6 +2908,90 @@ file_permissions:
     exact: true
     type: file
     note: "resolved never-ban list (nftband writes; BotScan scanner and forensic read)."
+
+  # v1.242: more state entries that root writes, and whose copy from before v1.237 can still belong to the
+  # service account. Same in-place repair as above.
+  - path: /var/lib/nftban/state
+    artifact_class: state
+    pattern: "update_failed"
+    mode: "0640"
+    owner: root
+    group: nftban
+    exact: true
+    type: file
+    note: "marker of a failed update (cmd_update.sh writes and reads)."
+  - path: /var/lib/nftban/state
+    artifact_class: state
+    pattern: "lifecycle-reconcile.jsonl"
+    mode: "0600"
+    owner: root
+    group: root
+    exact: true
+    type: file
+    note: "installer record of lifecycle repairs (internal/installer/reconcile)."
+  - path: /var/lib/nftban/state
+    artifact_class: state
+    pattern: "disable-units.state"
+    mode: "0640"
+    owner: root
+    group: nftban
+    exact: true
+    type: file
+    note: "units that nftban disable stopped; nftban enable starts them (service_control.sh)."
+  - path: /var/lib/nftban/state
+    artifact_class: state
+    pattern: "ssh_port_alert.state"
+    mode: "0640"
+    owner: root
+    group: nftban
+    exact: true
+    type: file
+    note: "SSH port of the last alert (cron/maintenance.sh)."
+  - path: /var/lib/nftban/state
+    artifact_class: state
+    pattern: "protection.json"
+    mode: "0644"
+    owner: root
+    group: nftban
+    exact: true
+    type: file
+    note: "feeds or GeoBan sets left out for memory (internal/safety); status and health read."
+  - path: /var/lib/nftban/state
+    artifact_class: state
+    pattern: "ddos_penalty_strikes.json"
+    mode: "0640"
+    owner: root
+    group: nftban
+    exact: true
+    type: file
+    note: "DDoS penalty counters (nftban_ddos_classic.sh)."
+  - path: /var/lib/nftban/state
+    artifact_class: state
+    pattern: "prior_authority.json"
+    mode: "0640"
+    owner: root
+    group: nftban
+    exact: true
+    type: file
+    note: "firewall that was active before NFTBan; nftban uninstall reads it (internal/installer/uninstall)."
+  - path: /var/lib/nftban/state
+    artifact_class: state
+    pattern: "csf-cron-backup"
+    mode: "0700"
+    owner: root
+    group: root
+    exact: true
+    type: dir
+    note: "CSF cron files kept at takeover; restore reads them (internal/installer/switchop)."
+  - path: /var/lib/nftban/state
+    artifact_class: state
+    pattern: "alert_throttle_*.state"
+    mode: "0640"
+    owner: root
+    group: nftban
+    glob: true
+    type: file
+    note: "time of the last alert sent by root (lib/nftban_alert_throttle.sh); the service account keeps its own in alerts/."
 
   # Root-only TRUST MARKERS (v1.237). Declared, never enforced: the permission repair must not re-own
   # them, so a file the service account planted while state/ was writable never becomes a marker.

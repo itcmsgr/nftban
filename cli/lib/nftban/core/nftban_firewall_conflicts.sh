@@ -805,6 +805,9 @@ nftban_emit_firewall_conflict_alerts() {
     local log_dir data_dir alert_log throttle_secs
     log_dir="${NFTBAN_LOG_DIR:-/var/log/nftban}"
     data_dir="${NFTBAN_DATA_DIR:-/var/lib/nftban}"
+    # v1.242: only root can write there. The health unit runs as the nftban account, so it could not take the
+    # lock below and never wrote the alert; it keeps these files in alerts/ (nftban-owned, build/fhs-spec.yaml).
+    [[ "${EUID:-$(id -u)}" -eq 0 ]] || data_dir="${data_dir}/alerts"
     alert_log="${log_dir}/service-alerts.log"
     throttle_secs="${NFTBAN_ALERT_THROTTLE_SECONDS:-3600}"
 
@@ -859,7 +862,7 @@ nftban_emit_firewall_conflict_alerts() {
             # R2: parse last-emit timestamp; non-numeric / unreadable → stale (0).
             # R4: future-dated last_alert (clock skew) → clamp to 0 (stale).
             local last_alert=0 raw_ts age
-            if [[ -f "$throttle_file" ]]; then
+            if [[ -f "$throttle_file" && -O "$throttle_file" ]]; then
                 raw_ts="$(cat "$throttle_file" 2>/dev/null || true)"
                 if [[ "$raw_ts" =~ ^[0-9]+$ ]]; then
                     last_alert=$raw_ts
@@ -871,7 +874,7 @@ nftban_emit_firewall_conflict_alerts() {
 
             # R3: parse prior severity; non-numeric / missing → 0.
             local prior_sev=0 raw_sev
-            if [[ -f "$sev_file" ]]; then
+            if [[ -f "$sev_file" && -O "$sev_file" ]]; then
                 raw_sev="$(cat "$sev_file" 2>/dev/null || true)"
                 if [[ "$raw_sev" =~ ^[0-9]+$ ]]; then
                     prior_sev=$raw_sev
@@ -894,8 +897,8 @@ nftban_emit_firewall_conflict_alerts() {
 
             # Stamp throttle + severity. Failure here is non-fatal — the worst
             # case is a duplicate on the next run.
-            echo "$now" > "$throttle_file" 2>/dev/null || true
-            echo "$severity" > "$sev_file" 2>/dev/null || true
+            nftban_put_line "$throttle_file" "$now" 027 || true
+            nftban_put_line "$sev_file" "$severity" 027 || true
             exit 0
         ) 9>>"${throttle_file}.lock" 2>/dev/null || true
     done
