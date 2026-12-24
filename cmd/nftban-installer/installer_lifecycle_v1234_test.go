@@ -53,7 +53,7 @@ var lcCoreTimers = []string{
 // Opt-in timers: must NEVER be enabled or started by the installer.
 var lcOptInTimers = []string{
 	"nftban-community-stats.timer", "nftban-update-apply.timer", "nftban-pro-license.timer",
-	"nftban-pro-inventory.timer", "nftban-soak.timer", "nftban-tunnel.timer",
+	"nftban-pro-health.timer", "nftban-pro-inventory.timer", "nftban-soak.timer", "nftban-tunnel.timer",
 	"nftban-rbl-check.timer", "nftban-snapshot.timer", "nftban-report-daily.timer",
 	"nftban-rebuild-recovery.timer",
 	// v1.241 (owner policy): the automatic update check is opt-in.

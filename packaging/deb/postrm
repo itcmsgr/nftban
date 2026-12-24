@@ -1099,6 +1099,7 @@ case "$1" in
             nftban-snapshot.timer nftban-snapshot.service \
             nftban-suricata-update.timer nftban-suricata-update.service \
             nftban-suricata.service nftban-suricata-stats.service \
+            nftban-pro-health.timer nftban-pro-health.service \
             nftban-pro-inventory.timer nftban-pro-inventory.service \
             nftban-pro-license.timer nftban-pro-license.service \
             nftban-update-check.timer nftban-update-check.service \

@@ -836,6 +836,14 @@ nftban_health_check_pro() {
         fi
     done
 
+    # v1.242: the health report is separate and off by default; it is shown, and neither a stopped
+    # timer nor a failed send changes the health verdict (details: nftban pro status).
+    if nftban_timer_is_active "nftban-pro-health.timer"; then
+        pro_issues+=("✓ nftban-pro-health.timer: Active")
+    elif nftban_service_exists "nftban-pro-health.timer"; then
+        pro_issues+=("✓ nftban-pro-health.timer: Off (optional; from a root shell: nftban timers enable nftban-pro-health.timer)")
+    fi
+
     # Store results
     NFTBAN_HEALTH_RESULTS["pro"]=$status
     if [[ ${#pro_issues[@]} -gt 0 ]]; then
