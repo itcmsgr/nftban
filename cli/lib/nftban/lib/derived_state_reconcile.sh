@@ -308,11 +308,9 @@ print("UNKNOWN"); raise SystemExit(1)' 2>/dev/null || { echo UNKNOWN; return 1; 
 # report FAILED on a perfectly healthy host whose source merely contains reserved
 # space. The denominator must be what policy actually allows through.
 #
-# ⛔ WHITELIST CONTRIBUTES ZERO SUBTRACTION. Measured 2026-08-31, six cases incl.
-#    the discriminating one (an exact whitelisted /32 banned with no covering
-#    range): the entry was still committed. Whitelist precedence is implemented
-#    by RULE ORDER (whitelist accept before blacklist drop), never by removing
-#    trusted addresses from the blacklist sets. Do not subtract it.
+# WHITELIST (v1.242): whitelisted addresses are not effective intent either. The measurement of
+#    2026-08-31 said the opposite; since v1.231 the writer subtracts never-ban addresses from
+#    every feed, geoban and blacklist load (nftbackend.SubtractExempt).
 #
 # ⛔ THIS IS A MIRROR, NOT A SECOND POLICY. The authority is Go:
 #      internal/setsync/cidr.go :: BogonPrefixes, MinAllowedPrefixLen
@@ -345,8 +343,20 @@ _nftban_dsr_intended_entries() {
     #    intent" — a quiet non-result dressed as a decision. Fail so the caller
     #    reports UNAVAILABLE.
     local -a _files=()
-    while IFS= read -r -d '' _f; do _files+=("$_f"); done \
-        < <(find "$src" -maxdepth 1 -type f -name "$pat" -print0 2>/dev/null)
+    local _f _core="${NFTBAN_CORE_BIN:-${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core}"
+    if [[ "$p" == feeds && -x "$_core" ]]; then
+        # v1.242: only the feeds that the feed authority enforces are intended. The file of a
+        # feed that is switched off, expired or removed stays on disk and is never loaded.
+        local _doc _names
+        _doc=$("$_core" feeds effective 2>/dev/null) || return 1
+        _names=$(jq -er '.enforced // [] | .[], ""' <<<"$_doc" 2>/dev/null) || return 1
+        while IFS= read -r _f; do
+            [[ -n "$_f" ]] && _files+=("$src/$_f.txt")
+        done <<<"$_names"
+    else
+        while IFS= read -r -d '' _f; do _files+=("$_f"); done \
+            < <(find "$src" -maxdepth 1 -type f -name "$pat" -print0 2>/dev/null)
+    fi
     if [[ "${#_files[@]}" -gt 0 ]]; then
         local _readable=0 _f2
         for _f2 in "${_files[@]}"; do [[ -r "$_f2" ]] && _readable=$((_readable+1)); done
@@ -374,119 +384,159 @@ _nftban_dsr_producer_coverage_fam() { # $1=producer $2=4|6 -> "<covered> <intend
     intended="$(_nftban_dsr_intended_entries "$p" "$fam")" || { echo UNKNOWN; return 1; }
     [[ -z "$intended" ]] && { echo "0 0"; return 0; }
 
+    # v1.242 (UPDATE-13): both documents go through the pipe, intent first, then a NUL, then
+    # the kernel JSON. The intent was an argument before: Linux refuses one above 128 KiB
+    # (about 11,900 IPv4 entries), so every host with a normal feed list read UNKNOWN.
+    # printf is a builtin, so no argument limit applies here.
+    # What the whitelist covers is not intended: the writer subtracts never-ban addresses, so
+    # a feed entry inside the whitelist is correctly absent. When the whitelist cannot be read,
+    # entries that are missing cannot be judged: UNKNOWN, unless all of them are present.
+    local white=""
+    white=$(nft -j list set "$famtab" nftban "${set/blacklist/whitelist}" 2>/dev/null) || white=""
+
     # ⛔ The env assignments bind to the command they prefix. Putting them before
     #    `printf` set them for printf and NOT for python3, leaving the bogon list
     #    empty while the min-prefix silently fell back to its python default —
     #    the filter appeared to work while doing nothing.
-    printf '%s' "$live" \
+    printf '%s\0%s\0%s' "$intended" "$live" "$white" \
       | NFTBAN_DSR_FAMILY="$fam" \
         NFTBAN_DSR_BOGON_PREFIXES="$NFTBAN_DSR_BOGON_PREFIXES" \
         NFTBAN_DSR_MIN_PREFIX_LEN="$NFTBAN_DSR_MIN_PREFIX_LEN" \
         python3 -c '
-import json, sys, ipaddress
-
-import os
-BOGONS = [ipaddress.ip_network(b) for b in
-          os.environ.get("NFTBAN_DSR_BOGON_PREFIXES", "").split()]
-MINLEN = int(os.environ.get("NFTBAN_DSR_MIN_PREFIX_LEN", "9"))
+import json, os, socket, sys
 
 FAM = int(os.environ.get("NFTBAN_DSR_FAMILY", "4"))
+MINLEN = int(os.environ.get("NFTBAN_DSR_MIN_PREFIX_LEN", "9"))
+AF, BITS = (socket.AF_INET6, 128) if FAM == 6 else (socket.AF_INET, 32)
 
-def policy_excluded(n):
+# A network is one integer pair (first, last). All steps are a sort or one pass, so the
+# time grows with the number of entries, not with its square.
+def addr(text):
+    return int.from_bytes(socket.inet_pton(AF, text), "big")
+
+def span(text):
+    """(first, last, prefix length); ValueError/OSError for anything that is no address."""
+    a, _, plen = text.partition("/")
+    n = int(plen) if plen else BITS
+    if not 0 <= n <= BITS:
+        raise ValueError(text)
+    host = (1 << (BITS - n)) - 1
+    lo = addr(a) & ~host
+    return lo, lo | host, n
+
+BOGONS = []
+if FAM == 4:
+    BOGONS = [span(b)[:2] for b in os.environ.get("NFTBAN_DSR_BOGON_PREFIXES", "").split()]
+
+def policy_excluded(lo, hi, plen):
     """Mirror of internal/setsync/cidr.go FilterProblematicCIDRs.
     Both filters there are explicitly IPv4-only (the prefix-length check is
     guarded by ip.To4() != nil and BogonPrefixes holds only v4 ranges), so IPv6
     intent is never policy-excluded. Applying v4 rules to v6 would silently
     shrink the denominator."""
-    if n.version != 4:
+    if FAM != 4:
         return False
-    if n.prefixlen < MINLEN:
+    if plen < MINLEN:
         return True                                   # oversized
-    return any(n.overlaps(b) for b in BOGONS)         # bogon
+    return any(lo <= bhi and blo <= hi for blo, bhi in BOGONS)   # bogon
 
-def parse_nets(lines):
+def merged(spans):
     out = []
-    for ln in lines:
-        ln = ln.strip()
-        if not ln:
-            continue
-        try:
-            out.append(ipaddress.ip_network(ln, strict=False))
-        except ValueError:
-            continue          # malformed intent is not coverage; it is dropped
-    return [n for n in out if n.version == FAM]
+    for lo, hi in sorted(spans):
+        if out and lo <= out[-1][1] + 1:
+            if hi > out[-1][1]:
+                out[-1][1] = hi
+        else:
+            out.append([lo, hi])
+    return out
 
-def net_of(addr, plen):
-    return ipaddress.ip_network(str(addr) + "/" + str(plen), strict=False)
+def common(a, b):
+    """The spans that are in both merged lists; one pass over each."""
+    out, i, j = [], 0, 0
+    while i < len(a) and j < len(b):
+        lo, hi = max(a[i][0], b[j][0]), min(a[i][1], b[j][1])
+        if lo <= hi:
+            out.append([lo, hi])
+        if a[i][1] < b[j][1]:
+            i += 1
+        else:
+            j += 1
+    return out
+
+def total(spans):
+    return sum(hi - lo + 1 for lo, hi in spans)
 
 def flatten(e, acc):
     """nft -j renders a set element as a bare string, a prefix object, a range
     object, or any of those wrapped in {\"elem\": {\"val\": ...}}."""
-    if isinstance(e, str):
-        try: acc.append(ipaddress.ip_network(e, strict=False))
-        except ValueError: pass
-        return
-    if not isinstance(e, dict):
-        return
-    if "elem" in e and isinstance(e["elem"], dict) and "val" in e["elem"]:
-        flatten(e["elem"]["val"], acc); return
-    if "prefix" in e:
-        pf = e["prefix"]
-        try: acc.append(net_of(pf["addr"], pf["len"]))
-        except Exception: pass
-        return
-    if "range" in e:
-        lo, hi = e["range"]
-        try:
-            acc.extend(ipaddress.summarize_address_range(
-                ipaddress.ip_address(lo), ipaddress.ip_address(hi)))
-        except Exception: pass
-        return
+    try:
+        if isinstance(e, str):
+            acc.append(span(e)[:2])
+        elif "elem" in e:
+            flatten(e["elem"]["val"], acc)
+        elif "prefix" in e:
+            acc.append(span(e["prefix"]["addr"] + "/" + str(e["prefix"]["len"]))[:2])
+        elif "range" in e:
+            acc.append((addr(e["range"][0]), addr(e["range"][1])))
+    except (KeyError, TypeError, ValueError, OSError):
+        pass
 
-raw = parse_nets(sys.argv[1].splitlines())
+def kernel_set(text, kind):
+    """The merged content of the first set object, or None when there is none."""
+    for obj in json.loads(text).get("nftables", []):
+        st = obj.get("set")
+        if st is not None:
+            if not str(st.get("name", "")).startswith(kind):
+                return None
+            acc = []
+            for e in st.get("elem") or []:
+                flatten(e, acc)
+            return merged(acc)
+    return None
+
+entries, live_doc, white_doc = sys.stdin.buffer.read().decode("utf-8", "replace").split("\0")
 # EFFECTIVE intent: what the single writer would actually accept. Entries the
 # daemon filters never reach the kernel, so counting them as intended-but-absent
 # would fail a healthy host.
-intended = [n for n in raw if not policy_excluded(n)]
-if not intended:
+spans = []
+for ln in entries.splitlines():
+    # as the Go parser: a comment starts at "#" or ";", the address is the first field
+    field = ln.partition("#")[0].partition(";")[0].split()
+    try:
+        lo, hi, plen = span(field[0])
+    except (IndexError, ValueError, OSError):
+        continue              # malformed intent is not coverage; it is dropped
+    if not policy_excluded(lo, hi, plen):
+        spans.append((lo, hi))
+if not spans:
     # Either nothing was intended, or EVERYTHING intended was policy-excluded.
     # Both mean "no effective intent" — zero live coverage is then CORRECT, not
     # a failure. Distinguishing the two is the caller, not coverage.
     print("0 0"); raise SystemExit(0)
 
 try:
-    doc = json.load(sys.stdin)
+    live = kernel_set(live_doc, "blacklist_")
 except Exception:
+    live = None
+if live is None:
     print("UNKNOWN"); raise SystemExit(1)
-
-elems = None
-for obj in doc.get("nftables", []):
-    st = obj.get("set")
-    if st is not None:
-        elems = st.get("elem") or []
-        break
-if elems is None:
-    print("UNKNOWN"); raise SystemExit(1)
-
-live_raw = []
-for e in elems:
-    flatten(e, live_raw)
-live = list(ipaddress.collapse_addresses([n for n in live_raw if n.version == FAM])) if live_raw else []
+try:
+    white = kernel_set(white_doc, "whitelist_")
+except Exception:
+    white = None
 
 # Coverage, in ADDRESSES, of intended space that is actually present live.
 # Element equality is deliberately NOT used: interval sets auto-merge, so an
 # intended /24 may be present inside a wider live element.
-want = list(ipaddress.collapse_addresses(intended))
-want_total = sum(n.num_addresses for n in want)
-covered = 0
-for n in want:
-    enclosing = next((l for l in live if n.subnet_of(l)), None)
-    if enclosing is not None:
-        covered += n.num_addresses          # fully present
-    else:
-        covered += sum(l.num_addresses for l in live if l.subnet_of(n))
-print(str(covered) + " " + str(want_total))
-' "$intended" 2>/dev/null || { echo UNKNOWN; return 1; }
+want = merged(spans)
+covered = total(common(want, live))
+if white is None:
+    if covered < total(want):
+        print("UNKNOWN"); raise SystemExit(1)
+    white = []
+absent_by_whitelist = total(common(want, white)) - total(common(common(want, live), white))
+print(str(covered) + " " + str(total(want) - absent_by_whitelist))
+' 2>/dev/null || { echo UNKNOWN; return 1; }
 }
 
 # ⛔ NO FAMILY MAY LICENSE SUCCESS FOR THE OTHER. The shared-set defect proved

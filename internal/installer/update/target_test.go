@@ -296,7 +296,7 @@ func TestBuildRecoveryPlan_NoState_NotesFreshRecovery(t *testing.T) {
 func TestBuildRecoveryPlan_InProgressState_Unavailable(t *testing.T) {
 	mock := executor.NewMockExecutor()
 	seedHappyPreflight(mock)
-	mock.Files["/var/lib/nftban/state/install_state"] = []byte("PREPARE_COMPLETE\n")
+	mock.Files["/var/lib/nftban/state/install_state"] = installStateFixture("PREPARE_COMPLETE")
 
 	r := BuildRecoveryPlan(mock)
 	if r.Available {

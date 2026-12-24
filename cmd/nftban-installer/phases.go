@@ -859,7 +859,8 @@ func phaseSwitch(ctx context.Context, exec executor.Executor, sf *state.StateFil
 			"a feed refresh ("+services.FeedsRefreshUnit+") was still running; the switch was not started")
 	}
 	// v1.236 upgrade handover: a pre-upgrade daemon cannot take the write boundary.
-	services.QuiesceReplacedDaemon(exec, log)
+	_, restoreUnits := services.QuiesceReplacedDaemon(exec, log)
+	defer restoreUnits() // on every way out of this phase, also a failed rebuild
 	// v1.236 feed authority (design §7): a fresh install records CONSISTENT before the first
 	// rebuild renders feed content, so leftover feed files never enable feeds on a new host.
 	// An upgrade leaves the state absent: the migration rule applies at the first evaluation.

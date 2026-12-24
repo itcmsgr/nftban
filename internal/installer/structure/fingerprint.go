@@ -1,5 +1,5 @@
 // =============================================================================
-// NFTBan v1.233.x Lane B — STRUCTURE FINGERPRINT (nft-structure-v1)
+// NFTBan v1.233.x Lane B — STRUCTURE FINGERPRINT (nft-structure-v2)
 // =============================================================================
 // SPDX-License-Identifier: MPL-2.0
 // SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
@@ -26,6 +26,7 @@ import (
 	"strings"
 
 	"github.com/itcmsgr/nftban/internal/installer/executor"
+	"github.com/itcmsgr/nftban/internal/rulefp"
 )
 
 // ═════════════════════════════════════════════════════════════════════════════════
@@ -49,7 +50,7 @@ import (
 //	convergence-generation  role: freshness / serialization witness   durable: NO
 //	STRUCTURE_FINGERPRINT   role: durable semantic attribution        durable: YES
 
-// SchemaV1 is the normalisation contract this package implements. It is PERSISTED
+// SchemaV2 is the normalisation contract this package implements. It is PERSISTED
 // ALONGSIDE the digest.
 //
 // ⛔ THE DIGEST ALONE IS NOT SELF-DESCRIBING. A digest is only comparable to another
@@ -57,7 +58,13 @@ import (
 // historical record uninterpretable the moment the normalisation changes — the reader
 // could not tell "the structure changed" from "the ruler changed". Any change to what
 // is kept or elided below REQUIRES a new schema token, never an edit to this one.
-const SchemaV1 = "nft-structure-v1"
+//
+//	nft-structure-v1  v1.233 - v1.241: kept "# count N" (nft 1.1.4 and later), "last used" and
+//	                  the used part of a quota, so it moved with traffic
+//	nft-structure-v2  v1.242
+//
+// Nothing compares two records today; a v1 record in install_state keeps its own token.
+const SchemaV2 = "nft-structure-v2"
 
 // rulesetCommand is the observation. `-a` is used and handles are stripped, rather than
 // relying on their absence: an explicit strip is robust to a future default change,
@@ -71,27 +78,11 @@ var rulesetCommand = []string{"nft", "-a", "list", "ruleset"}
 // and must remain visible in the surface; only its packet/byte counts are volatile.
 // Deleting the expression itself would hide a real structural change (a rule losing
 // its counter) behind a normalisation rule.
-var (
-	// ` # handle 42` — kernel-assigned, changes on every reload.
-	reHandle = regexp.MustCompile(` # handle \d+$`)
-
-	// `counter packets 5 bytes 300` (inline, in a rule) and the standalone
-	// `packets 5 bytes 300` continuation line of a named counter object. Both keep
-	// their shape; only the numbers are replaced.
-	rePacketsBytes = regexp.MustCompile(`packets \d+ bytes \d+`)
-
-	// `last used 3661 seconds ago` — the `last` statement's observed age.
-	reLastUsed = regexp.MustCompile(`last used \d+ \w+ ago`)
-
-	// `over 5 mbytes used 120 kbytes` — a quota's consumed portion.
-	reQuotaUsed = regexp.MustCompile(`used \d+ \w*bytes`)
-
-	// The opening of a dynamic/element block. Its INTERIOR is population, not
-	// structure: ban-set members, connlimit `ct count over N` per-source entries,
-	// meter/limit entries with `expires`, all of which churn continuously under live
-	// traffic. The DECLARATION around it (type/flags/size/timeout) stays.
-	reElementsOpen = regexp.MustCompile(`^\s*elements = \{`)
-)
+// The volatile forms and the element block are recognised by internal/rulefp (StripVolatile,
+// IsElementsStart, SkipElements): one list for both fingerprints. The INTERIOR of an element
+// block is population, not structure: ban-set members, connlimit `ct count over N` per-source
+// entries, limit entries with `expires`, all of which churn continuously under live traffic.
+// The DECLARATION around it (type/flags/size/timeout) stays.
 
 // structuralKeyword matches a line that can only be structure. Used as a TRIPWIRE on
 // the elided region: if brace tracking ever mis-identifies where an element block ends,
@@ -156,6 +147,7 @@ func FromRuleset(raw string) (Result, error) {
 	lines := strings.Split(raw, "\n")
 	for i, line := range lines {
 		// ─── inside an element block: the interior is population, not structure ───
+		out := line
 		if depth > 0 {
 			// TRIPWIRE. If depth tracking has drifted, structure is being swallowed.
 			if structuralKeyword.MatchString(line) {
@@ -165,24 +157,10 @@ func FromRuleset(raw string) (Result, error) {
 						"this ruleset and the surface cannot be trusted",
 					i+1, strings.TrimSpace(line), openLine)
 			}
-			depth += strings.Count(line, "{") - strings.Count(line, "}")
+			out, depth = rulefp.SkipElements(line, depth)
 			elided++
-			continue
-		}
-
-		// ─── normalise volatile values IN PLACE (shape kept, numbers dropped) ───
-		out := reHandle.ReplaceAllString(line, "")
-		out = rePacketsBytes.ReplaceAllString(out, "packets <v> bytes <v>")
-		out = reLastUsed.ReplaceAllString(out, "last used <v>")
-		out = reQuotaUsed.ReplaceAllString(out, "used <v>")
-
-		// ─── enter an element block ───
-		if reElementsOpen.MatchString(out) {
-			d := strings.Count(out, "{") - strings.Count(out, "}")
-			if d > 0 {
-				depth = d
-				openLine = i + 1
-			}
+		} else if rulefp.IsElementsStart(line) {
+			// ─── enter an element block ───
 			// ⛔ THE WHOLE BLOCK GOES, INCLUDING ITS OPENING LINE — no placeholder.
 			// MEASURED on production srv4: nft omits the `elements = { … }` line
 			// ENTIRELY for an empty set. A set that was empty at t0 and had members
@@ -195,9 +173,13 @@ func FromRuleset(raw string) (Result, error) {
 			// `flags dynamic`, `size` and `timeout`, all of which are KEPT above and
 			// below. Only "does this set currently have members" is dropped, and that
 			// is exactly the volatile state the fingerprint must not see.
+			openLine = i + 1
+			out, depth = rulefp.SkipElements(line, 0)
 			elided++
-			continue
 		}
+
+		// ─── normalise volatile values IN PLACE (shape kept, numbers dropped) ───
+		out = rulefp.StripVolatile(out)
 
 		// ─── cosmetic normalisation only ───
 		out = strings.TrimRight(out, " \t")
@@ -225,10 +207,10 @@ func FromRuleset(raw string) (Result, error) {
 	body := strings.Join(canonical, "\n")
 	// The schema token is hashed INTO the digest as well as stored beside it, so two
 	// schemas can never collide on the same input.
-	sum := sha256.Sum256([]byte(SchemaV1 + "\n" + body + "\n"))
+	sum := sha256.Sum256([]byte(SchemaV2 + "\n" + body + "\n"))
 
 	return Result{
-		Schema:      SchemaV1,
+		Schema:      SchemaV2,
 		Digest:      "sha256:" + hex.EncodeToString(sum[:]),
 		KeptLines:   len(canonical),
 		ElidedLines: elided,

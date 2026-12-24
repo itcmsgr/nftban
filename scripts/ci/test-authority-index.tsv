@@ -226,6 +226,7 @@ derived_state_reconcile_v1228_8_test	cli/lib/nftban/tests/derived_state_reconcil
 displaced_config_report_p12e01_v1240_test	cli/lib/nftban/tests/displaced_config_report_p12e01_v1240_test.sh	packaging	test	install-update-package	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 distro_subject_reachability_contract_test	cli/lib/nftban/tests/distro_subject_reachability_contract_test.sh	core	test	distro-subject-reachability	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 dsr_effective_intent_test	cli/lib/nftban/tests/dsr_effective_intent_test.sh	firewall	test	derived-state-effective-intent	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	120		
+dsr_large_list_v1242_test	cli/lib/nftban/tests/dsr_large_list_v1242_test.sh	firewall	test	derived-state-effective-intent	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	180		
 emergency_gate_root_owned_v1238_test	cli/lib/nftban/tests/emergency_gate_root_owned_v1238_test.sh	core	test	ipc	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 emulate_geo_truth_v1241_test	cli/lib/nftban/tests/emulate_geo_truth_v1241_test.sh	cli	test	emulate	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 emulate_go_engine_used_v1241_test	cli/lib/nftban/tests/emulate_go_engine_used_v1241_test.sh	cli	test	emulate	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
@@ -702,6 +703,7 @@ uninstall_synproxy_raw_cleanup_v1233_1_test	cli/lib/nftban/tests/uninstall_synpr
 unit_tmp_class_gate_v1241_test	cli/lib/nftban/tests/unit_tmp_class_gate_v1241_test.sh	test-infra	test	epipe-guard	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_auto_apply_no_downgrade_v1240_test	cli/lib/nftban/tests/update_auto_apply_no_downgrade_v1240_test.sh	update	test	update	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_deb_confold_v1241_test	cli/lib/nftban/tests/update_deb_confold_v1241_test.sh	core	test	update	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
+update_deb_terminal_v1242_test	cli/lib/nftban/tests/update_deb_terminal_v1242_test.sh	update	test	update	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_degraded_render_truth_v225_test	cli/lib/nftban/tests/update_degraded_render_truth_v225_test.sh	update	test	update	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 update_failed_units_temporal_truth_v1229_10_test	cli/lib/nftban/tests/update_failed_units_temporal_truth_v1229_10_test.sh	update	test	update-report-truth	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 update_force_delegation_v1223_test	cli/lib/nftban/tests/update_force_delegation_v1223_test.sh	update	test	update-force	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
@@ -711,6 +713,7 @@ update_history_capacity_v1229_3_test	cli/lib/nftban/tests/update_history_capacit
 update_immut_ifs_split_v1241_test	cli/lib/nftban/tests/update_immut_ifs_split_v1241_test.sh	cli	test	update	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_latest_cache_v1242_test	cli/lib/nftban/tests/update_latest_cache_v1242_test.sh	update	test	update-check-cache	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 update_msg_recovered_v174_test	cli/lib/nftban/tests/update_msg_recovered_v174_test.sh	update	test	update	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
+update_no_package_guidance_v1242_test	cli/lib/nftban/tests/update_no_package_guidance_v1242_test.sh	update	test	update	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_preflight_memory_arm_v1240_test	cli/lib/nftban/tests/update_preflight_memory_arm_v1240_test.sh	update	test	update	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_progress_visibility_v1232_test	cli/lib/nftban/tests/update_progress_visibility_v1232_test.sh	update	test	update-progress-visibility	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_published_packages_parity_v1241_test	cli/lib/nftban/tests/update_published_packages_parity_v1241_test.sh	cli	test	update	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			

@@ -20,7 +20,9 @@ package state
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -471,8 +473,17 @@ func (sf *StateFile) Read() error {
 		return err
 	}
 	defer f.Close()
+	return sf.parse(f)
+}
 
-	scanner := bufio.NewScanner(f)
+// ParseState reads the content of a state file (KEY=VALUE lines) that the caller already holds.
+func ParseState(data []byte) (*StateFile, error) {
+	sf := &StateFile{}
+	return sf, sf.parse(bytes.NewReader(data))
+}
+
+func (sf *StateFile) parse(r io.Reader) error {
+	scanner := bufio.NewScanner(r)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, "#") {

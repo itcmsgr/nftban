@@ -377,8 +377,13 @@ func (r *RealExecutor) ServiceStart(unit string) error {
 	return nil
 }
 
+// serviceStopTimeout is longer than the stop limit of every unit we stop (TimeoutStopSec 30 s in
+// our units, 90 s by default in systemd). At its limit systemd kills the unit and `systemctl stop`
+// returns; giving up earlier reports a failure for a stop that is still under way (UPDATE-12).
+const serviceStopTimeout = 120 * time.Second
+
 func (r *RealExecutor) ServiceStop(unit string) error {
-	res := r.RunTimeout(30*time.Second, "systemctl", "stop", unit)
+	res := r.RunTimeout(serviceStopTimeout, "systemctl", "stop", unit)
 	if res.ExitCode != 0 {
 		return fmt.Errorf("systemctl stop %s: %s", unit, strings.TrimSpace(res.Stderr))
 	}

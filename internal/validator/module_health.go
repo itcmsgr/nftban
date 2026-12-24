@@ -809,6 +809,14 @@ type feedsAuthority struct {
 	MasterKnown bool
 	Master      bool
 	Enforced    int
+	// The stored entries of the enforced feeds and how many of them are in the kernel; zero when
+	// nftban-core could not establish it.
+	V4, V6 feedKernelCount
+}
+
+type feedKernelCount struct {
+	Stored int `json:"stored"`
+	Loaded int `json:"loaded"`
 }
 
 // feedsAuthorityFunc is the test seam for the feed authority.
@@ -823,7 +831,7 @@ var feedsAuthorityFunc = feedsAuthorityReal
 func feedsAuthorityReal() feedsAuthority {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	out, err := procenv.CommandContext(ctx, coreBinPath(), "feeds", "effective").Output()
+	out, err := procenv.CommandContext(ctx, coreBinPath(), "feeds", "effective", "--kernel").Output()
 	if err != nil {
 		return feedsAuthority{}
 	}
@@ -833,13 +841,14 @@ func feedsAuthorityReal() feedsAuthority {
 // parseFeedsAuthority decodes the `nftban-core feeds effective` JSON document.
 func parseFeedsAuthority(out []byte) feedsAuthority {
 	var d struct {
-		Master   *bool    `json:"master"`
-		Enforced []string `json:"enforced"`
+		Master   *bool                      `json:"master"`
+		Enforced []string                   `json:"enforced"`
+		Kernel   map[string]feedKernelCount `json:"kernel"`
 	}
 	if json.Unmarshal(out, &d) != nil {
 		return feedsAuthority{}
 	}
-	a := feedsAuthority{OK: true, Enforced: len(d.Enforced)}
+	a := feedsAuthority{OK: true, Enforced: len(d.Enforced), V4: d.Kernel["v4"], V6: d.Kernel["v6"]}
 	if d.Master != nil {
 		a.MasterKnown, a.Master = true, *d.Master
 	}
@@ -848,9 +857,14 @@ func parseFeedsAuthority(out []byte) feedsAuthority {
 
 // evaluateFeedsKernelParity — v1.239.1 O1 (v1.239.0 RC R1/R2: the #1579 "feeds enforced, kernel
 // blacklist set empty" verdict existed only in `nftban health diagnostics`; `nftban health`,
-// `health check` and `health json` run this validator and showed nothing). Only "0 vs more
-// than 0" is judged: blacklist_ipv4/6 also hold geoban ranges and interval sets merge CIDRs,
-// so no ratio is claimed. A failed set read is never taken as empty.
+// `health check` and `health json` run this validator and showed nothing). A failed set read is
+// never taken as empty.
+//
+// The set size alone proves little: blacklist_ipv4/6 also hold geoban ranges and interval sets merge
+// CIDRs. v1.242 therefore also judges the stored entries themselves (looked up in the kernel by
+// `feeds effective --kernel`), per family: less than half of them present = the feed protection of
+// that family is gone, also when country ranges fill the set or only the other family is loaded.
+// Half, not all: a feed file is newer than the kernel between a download and the next sync.
 //
 // Severity is ERROR (verdict DEGRADED, rc 1), not CRITICAL: a critical finding makes the whole
 // verdict DOWN (evaluateOverallStatus), while manual bans, ports and the other modules still
@@ -879,6 +893,19 @@ func evaluateFeedsKernelParity(auth feedsAuthority) {
 			Message:     fmt.Sprintf("Feeds are enabled but the kernel blacklist set is empty (%d feed(s) enforced with entries; blacklist_ipv4 = 0, blacklist_ipv6 = 0 elements). Feed addresses are NOT blocked. Next: nftban sync", enforced),
 			Remediation: "Run: nftban sync",
 		})
+	default:
+		for i, k := range []feedKernelCount{auth.V4, auth.V6} {
+			if k.Loaded*2 >= k.Stored {
+				continue
+			}
+			moduleFindings = append(moduleFindings, Finding{
+				Code:        CodeFeedsKernelEmpty,
+				Severity:    SeverityError,
+				Component:   "module",
+				Message:     fmt.Sprintf("Feeds: only %d of %d stored IPv%d feed entries are in the kernel. The other feed addresses are NOT blocked. Next: nftban sync", k.Loaded, k.Stored, 4+2*i),
+				Remediation: "Run: nftban sync",
+			})
+		}
 	}
 }
 

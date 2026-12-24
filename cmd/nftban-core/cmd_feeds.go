@@ -182,6 +182,7 @@ func cmdFeeds(action string, cfg *nftbanconf.Config) error {
 // Config loading order (last wins): feeds.conf → feeds.conf.local → nftban.conf.local (central)
 // cmdFeedsEffective prints the feed authority (design §7) as JSON, read-only: it never
 // records state. An undecidable authority is an error (nonzero exit), never a guess.
+// --kernel (v1.242) adds how many stored feed entries are in the kernel (cmd_feeds_kernel.go).
 func cmdFeedsEffective(cfg *nftbanconf.Config) error {
 	d, err := feeds.Evaluate(cfg.ConfigDir, cfg.DataDir, cfg.FeedsEnabled)
 	if err != nil {
@@ -197,6 +198,9 @@ func cmdFeedsEffective(cfg *nftbanconf.Config) error {
 		"removed":     d.Removed,
 		"reasons":     d.Reasons,
 		"texts":       d.Texts,
+	}
+	if hasFlag("--kernel") && len(d.Enforced) > 0 {
+		addFeedsInKernel(out, filepath.Join(cfg.DataDir, "feeds"), d.Enforced)
 	}
 	data, err := json.Marshal(out)
 	if err != nil {

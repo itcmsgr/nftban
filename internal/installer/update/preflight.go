@@ -41,6 +41,7 @@ import (
 	"github.com/itcmsgr/nftban/internal/installer/authority"
 	"github.com/itcmsgr/nftban/internal/installer/executor"
 	"github.com/itcmsgr/nftban/internal/installer/logging"
+	"github.com/itcmsgr/nftban/internal/installer/state"
 )
 
 // PreflightCheck is one named precondition.
@@ -218,29 +219,32 @@ func rebuildRecoveryAvailable(exec executor.Executor) bool {
 	// Prior state must be readable OR absent (absent = fresh recovery is
 	// fine). If present but non-terminal (in-progress), recovery is not
 	// clean.
-	const p = "/var/lib/nftban/state/install_state"
-	if !exec.FileExists(p) {
-		return true
+	st, present := priorState(exec)
+	return !present || st.IsTerminal()
+}
+
+const installStatePath = "/var/lib/nftban/state/install_state"
+
+// priorState returns the recorded state of the last installer run. present=false: there is no
+// record (a fresh host). A record that cannot be read or has no INSTALL_STATE= line returns "",
+// which is not a terminal state: the caller warns, it does not guess.
+//
+// v1.242: the file holds a comment header and about 40 KEY=VALUE lines. It was compared as a whole
+// with the bare state names, so every real host was reported as "a prior run is in progress" and
+// "rollback not available".
+func priorState(exec executor.Executor) (st state.InstallState, present bool) {
+	if !exec.FileExists(installStatePath) {
+		return "", false
 	}
-	data, err := exec.ReadFile(p)
+	data, err := exec.ReadFile(installStatePath)
 	if err != nil {
-		return false
+		return "", true
 	}
-	s := trim(string(data))
-	if s == "" {
-		return true
+	sf, err := state.ParseState(data)
+	if err != nil {
+		return "", true
 	}
-	// Same terminal-state list as isStaleInProgress but inverted.
-	switch s {
-	case "COMMITTED", "DEGRADED",
-		"FAILED_SSH_UNKNOWN", "FAILED_AUTHORITY_ABORT", "FAILED_RENDER",
-		"FAILED_REBUILD", "FAILED_NO_FIREWALL", "FAILED_TAKEOVER",
-		// v1.230.0 Gate 6R: deferred-rebuild terminals ARE terminal. Omitting them
-		// would make a refused install read as a stale in-progress marker.
-		"REBUILD_REFUSED_BUSY", "REBUILD_NOT_EXECUTED":
-		return true
-	}
-	return false
+	return sf.State, true
 }
 
 // BuildRecoveryPlan derives the PR-17 recovery metadata from exec state.
@@ -250,16 +254,13 @@ func BuildRecoveryPlan(exec executor.Executor) *RecoveryPlan {
 		Mechanism: "rebuild",
 	}
 	r.Available = rebuildRecoveryAvailable(exec)
-	const p = "/var/lib/nftban/state/install_state"
-	if !exec.FileExists(p) {
+	if st, present := priorState(exec); !present {
 		r.Notes = append(r.Notes,
 			"no prior install_state — a fresh recovery is clean (no rollback target)")
+	} else if st == "" {
+		r.Notes = append(r.Notes, "prior install_state could not be read")
 	} else {
-		data, err := exec.ReadFile(p)
-		if err == nil {
-			r.Notes = append(r.Notes,
-				"prior install_state = "+trim(string(data)))
-		}
+		r.Notes = append(r.Notes, "prior install_state = "+string(st))
 	}
 	if !r.Available {
 		r.Notes = append(r.Notes,
@@ -269,45 +270,11 @@ func BuildRecoveryPlan(exec executor.Executor) *RecoveryPlan {
 }
 
 // isStaleInProgress returns true if install_state exists AND is not a
-// terminal state (COMMITTED / DEGRADED / FAILED_*). We treat an in-progress
+// terminal state (state.InstallState.IsTerminal). We treat an in-progress
 // marker as a caution.
 func isStaleInProgress(exec executor.Executor) bool {
-	const p = "/var/lib/nftban/state/install_state"
-	if !exec.FileExists(p) {
-		return false
-	}
-	data, err := exec.ReadFile(p)
-	if err != nil {
-		return false
-	}
-	s := trim(string(data))
-	switch s {
-	case "", "COMMITTED", "DEGRADED",
-		"FAILED_SSH_UNKNOWN", "FAILED_AUTHORITY_ABORT", "FAILED_RENDER",
-		"FAILED_REBUILD", "FAILED_NO_FIREWALL", "FAILED_TAKEOVER",
-		// v1.230.0 Gate 6R: terminal, therefore not "in progress".
-		"REBUILD_REFUSED_BUSY", "REBUILD_NOT_EXECUTED":
-		return false
-	}
-	return true
-}
-
-// trim is a tiny wrapper — avoids importing strings just for TrimSpace
-// everywhere in this file.
-func trim(s string) string {
-	start := 0
-	end := len(s)
-	for start < end && isSpace(s[start]) {
-		start++
-	}
-	for end > start && isSpace(s[end-1]) {
-		end--
-	}
-	return s[start:end]
-}
-
-func isSpace(b byte) bool {
-	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
+	st, present := priorState(exec)
+	return present && !st.IsTerminal()
 }
 
 func logCheck(log *logging.Logger, c PreflightCheck) {

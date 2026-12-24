@@ -57,7 +57,7 @@ func TestRunUpdateDryRun_Purity_NoMutation(t *testing.T) {
 	mock.Services["nftband.service"] = true
 	mock.Files["/usr/lib/nftban/VERSION"] = []byte("1.99.0\n")
 	mock.RunResults["sh:-c:command -v nft >/dev/null 2>&1"] = executor.Result{ExitCode: 0}
-	mock.Files["/var/lib/nftban/state/install_state"] = []byte("COMMITTED\n")
+	mock.Files["/var/lib/nftban/state/install_state"] = []byte("# NFTBan install state\nINSTALL_STATE=COMMITTED\nINSTALL_MODE=upgrade\n")
 
 	sf := state.NewStateFile(tmp)
 	sf.DryRun = true

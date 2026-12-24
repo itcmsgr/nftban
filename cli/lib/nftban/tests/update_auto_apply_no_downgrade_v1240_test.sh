@@ -58,6 +58,7 @@ run(){
         set -Eeuo pipefail; IFS=$'"'"'\n\t'"'"'
         _update_log(){ printf "[%s] %s\n" "$1" "${*:2}"; }
         _get_current_version(){ printf "%s\n" "$LIVE"; }
+        nftban_is_enabled(){ return "${SWITCH_RC:-0}"; }
         _cmd_update_main(){ printf "%s %s\n" "$1" "$2" > "$W/main"; return 0; }
         eval "$1"
         _cmd_update_auto_apply' _ "$FN" 2>&1
@@ -88,6 +89,12 @@ rc=0; out=$(run 1.240.0 1.240.0) || rc=$?
 echo "=== installed version unparsable: unchanged behaviour (proceeds) ==="
 rc=0; out=$(run unknown 1.240.0) || rc=$?
 [[ -f "$W/main" ]] && ok "unknown installed version still proceeds as before" || no "unknown" "$out"
+
+echo "=== v1.242: the main switch ==="
+rc=0; out=$(SWITCH_RC=1 run 1.239.2 1.240.0) || rc=$?
+[[ ! -f "$W/main" && $rc -eq 0 && "$out" == *"switched off"* ]] && ok "switched off: nothing installed, rc 0, says why" || no "switched off" "rc=$rc $out"
+rc=0; out=$(SWITCH_RC=2 run 1.239.2 1.240.0) || rc=$?
+[[ ! -f "$W/main" && $rc -eq 1 && "$out" == *"not readable or not valid"* ]] && ok "invalid switch: refused, rc 1" || no "invalid switch" "rc=$rc $out"
 
 echo
 echo "Results: PASS=$PASS  FAIL=$FAIL"

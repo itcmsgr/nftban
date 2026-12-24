@@ -205,6 +205,10 @@ _update_reinstall_happened() {
 # UPDATE METHODS
 # =============================================================================
 
+# Return codes of the two package methods: 0 = installed; 1 = the package manager ran and failed;
+# 3 = refused before any package change; 4 (v1.242) = there was no usable package (latest version,
+# download, checksum or package check failed), so the package manager was never started.
+
 _update_via_rpm() {
     # Update using RPM package from GitHub
     # Args: $1 = version (optional, defaults to latest)
@@ -218,21 +222,21 @@ _update_via_rpm() {
         _update_log ERROR "Cannot install RPM package on this system"
         _update_log INFO "System package manager: $sys_pkg"
         _update_log INFO "Use 'nftban update' for auto-detection"
-        return 1
+        return 4
     fi
 
     if [[ -z "$version" ]]; then
         version=$(_get_latest_release)
         if [[ "$version" == "unknown" ]]; then
             _update_log ERROR "Failed to get latest version from GitHub"
-            return 1
+            return 4
         fi
     fi
 
     local url
     url=$(_get_package_url "$version")
     if [[ $? -ne 0 ]] || [[ -z "$url" ]]; then
-        return 1
+        return 4
     fi
 
     local pkg_name tmp_dir tmp_file
@@ -244,20 +248,20 @@ _update_via_rpm() {
     # Download
     if ! _download_package "$url" "$tmp_file"; then
         rm -rf "$tmp_dir"
-        return 1
+        return 4
     fi
 
     # Verify it's a valid RPM
     if ! rpm -qp "$tmp_file" &>/dev/null; then
         _update_log ERROR "Invalid RPM package (corrupted download?)"
         rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
-        return 1
+        return 4
     fi
 
     # VALIDATION: Check package compatibility with system
     if ! _validate_package_for_system "$tmp_file"; then
         rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
-        return 1
+        return 4
     fi
 
     # v1.234: preflight the payload for restrictions NFTBan does not own and
@@ -342,21 +346,21 @@ _update_via_deb() {
         _update_log ERROR "Cannot install DEB package on this system"
         _update_log INFO "System package manager: $sys_pkg"
         _update_log INFO "Use 'nftban update' for auto-detection"
-        return 1
+        return 4
     fi
 
     if [[ -z "$version" ]]; then
         version=$(_get_latest_release)
         if [[ "$version" == "unknown" ]]; then
             _update_log ERROR "Failed to get latest version from GitHub"
-            return 1
+            return 4
         fi
     fi
 
     local url
     url=$(_get_package_url "$version")
     if [[ $? -ne 0 ]] || [[ -z "$url" ]]; then
-        return 1
+        return 4
     fi
 
     local pkg_name tmp_dir tmp_file
@@ -368,20 +372,20 @@ _update_via_deb() {
     # Download
     if ! _download_package "$url" "$tmp_file"; then
         rm -rf "$tmp_dir"
-        return 1
+        return 4
     fi
 
     # Verify it's a valid DEB
     if ! dpkg-deb --info "$tmp_file" &>/dev/null; then
         _update_log ERROR "Invalid DEB package (corrupted download?)"
         rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
-        return 1
+        return 4
     fi
 
     # VALIDATION: Check package compatibility with system
     if ! _validate_package_for_system "$tmp_file"; then
         rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
-        return 1
+        return 4
     fi
 
     # v1.234: preflight the payload for restrictions NFTBan does not own and
@@ -414,6 +418,9 @@ _update_via_deb() {
     export DEBIAN_FRONTEND=noninteractive
 
     # apt install ./file.deb automatically resolves dependencies
+    # v1.242 UPDATE-06: `</dev/null` on every apt-get here. With a terminal as its input, apt puts
+    # that terminal in raw mode while dpkg runs; the progress lines we print meanwhile then lose
+    # their carriage return and run down the screen as a staircase.
     # v1.241 (BUG-UPDATE-DEB-FORCE-CONFNEW-REPLACES-OPERATOR-EDITED-CONFFILES, owner 2026-12-20
     # "keep the user's file"): --force-confdef --force-confold, never --force-confnew. Measured on
     # Debian 13 (v1.240.0 -> repack with two changed conffiles): confnew replaced an operator-edited
@@ -432,7 +439,7 @@ _update_via_deb() {
         else
             _update_log INFO "Force mode: using apt install with --allow-downgrades"
         fi
-        apt_result=$(apt-get install -y "${_reinstall_opt[@]}" --allow-downgrades -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "$tmp_file" 2>&1) && {
+        apt_result=$(apt-get install -y "${_reinstall_opt[@]}" --allow-downgrades -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "$tmp_file" </dev/null 2>&1) && {
             echo "$apt_result" | while IFS= read -r line; do echo "    $line"; done
             if [[ "$_reinstall" -eq 1 ]] && ! _update_reinstall_happened "$_probe_before"; then
                 rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
@@ -443,7 +450,7 @@ _update_via_deb() {
             return 0
         }
     else
-        apt_result=$(apt-get install -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "$tmp_file" 2>&1) && {
+        apt_result=$(apt-get install -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "$tmp_file" </dev/null 2>&1) && {
             echo "$apt_result" | while IFS= read -r line; do echo "    $line"; done
             _update_log OK "DEB installed successfully"
             rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
@@ -456,10 +463,10 @@ _update_via_deb() {
     _update_log WARN "apt install failed, attempting to fix dependencies..."
     # v1.241: the dependency fix can configure a pending nftban-core too, so it answers a conffile
     # question the same way (keep the edited file), never hanging on a prompt.
-    apt-get --fix-broken install -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" 2>&1 | while IFS= read -r line; do echo "    $line"; done
+    apt-get --fix-broken install -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" </dev/null 2>&1 | while IFS= read -r line; do echo "    $line"; done
 
     # Retry after fixing
-    if apt-get install -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "$tmp_file" 2>&1; then
+    if apt-get install -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "$tmp_file" </dev/null 2>&1; then
         _update_log OK "DEB installed successfully (after dependency fix)"
         rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
         return 0

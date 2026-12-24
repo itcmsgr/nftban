@@ -361,7 +361,6 @@ product	cli/lib/nftban/core/nftban_health_fixes.sh	7bc980c600d52abf	1	grep-q	B	n
 product	cli/lib/nftban/core/nftban_health_render.sh	0aec2e06ba49a4cd	1	head	E	n/a	UNVERIFIED	fn=nftban_health_render_terminal; needs a producer-size probe on a representative host
 product	cli/lib/nftban/core/nftban_ip_and_stats.sh	006f52df561bcd15	1	grep-q	A	n/a	UNVERIFIED	fn=get_live_ruleset; security_or_count_surface=YES; MEASURED 65024 on the shape; prod ruleset 168-196KB (fleet record)
 product	cli/lib/nftban/core/nftban_ip_and_stats.sh	92cdd245935bd2f2	1	grep-q	E	n/a	UNVERIFIED	fn=validate_structure; needs a producer-size probe on a representative host
-product	cli/lib/nftban/core/nftban_legacy_backup_migration.sh	9475f805b7ccfd98	1	head	E	n/a	UNVERIFIED	fn=_lbm_classify; needs a producer-size probe on a representative host
 product	cli/lib/nftban/core/nftban_login.sh	6488a50ad8b499a2	1	head,grep-q	A	n/a	UNVERIFIED	fn=nftban_login_detect_services; security_or_count_surface=condition; INFERRED ~65024; depends on tree size
 product	cli/lib/nftban/core/nftban_login.sh	ed8bf53591eaf279	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_login_classic.sh	c364c598e69f6c72	1	head	E	n/a	UNVERIFIED	fn=_nftban_login_classic_journal_has_entries; needs a producer-size probe on a representative host
