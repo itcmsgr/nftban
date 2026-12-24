@@ -235,6 +235,7 @@ dsr_large_list_v1242_test	cli/lib/nftban/tests/dsr_large_list_v1242_test.sh	fire
 emergency_gate_root_owned_v1238_test	cli/lib/nftban/tests/emergency_gate_root_owned_v1238_test.sh	core	test	ipc	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 emulate_geo_truth_v1241_test	cli/lib/nftban/tests/emulate_geo_truth_v1241_test.sh	cli	test	emulate	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 emulate_go_engine_used_v1241_test	cli/lib/nftban/tests/emulate_go_engine_used_v1241_test.sh	cli	test	emulate	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
+enable_login_check_daemon_pid_v1242_test	cli/lib/nftban/tests/enable_login_check_daemon_pid_v1242_test.sh	cli	test	service-control	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 enable_rebuild_excerpt_v1241_test	cli/lib/nftban/tests/enable_rebuild_excerpt_v1241_test.sh	cli	test	service-control	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 enable_refused_restores_firewall_v1241_test	cli/lib/nftban/tests/enable_refused_restores_firewall_v1241_test.sh	cli	test	service-control	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 enable_restart_truth_v1241_test	cli/lib/nftban/tests/enable_restart_truth_v1241_test.sh	cli	test	service-control	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			

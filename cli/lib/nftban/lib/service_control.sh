@@ -1105,8 +1105,9 @@ nftban_enable_all() {
 
     # Check 3: login monitoring active
     # v1.23.0: login-monitor.service removed; loginmon now runs via nftband daemon
-    # Check PID file instead of systemd service
-    if [[ ! -f "${NFTBAN_RUN_DIR:-/run/nftban}/loginmon.pid" ]]; then
+    # Check the daemon's PID file instead of a systemd service. v1.242: nftband writes only nftband.pid
+    # (cmd/nftband/daemon_types.go daemonPidFile); nothing writes a loginmon.pid any more.
+    if [[ ! -f "${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/nftband.pid" ]]; then
         # Not critical if daemon is active (loginmon starts with daemon)
         if [[ "$nftband_state" != "active" ]]; then
             validation_failures+=("loginmon: not running (no PID file)")
