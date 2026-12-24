@@ -717,7 +717,7 @@ nftban_health_check_all() {
     nftban_health_check_services || { ((warnings++)) || true; }
     nftban_health_check_daemon "$auto_heal" || { ((errors++)) || true; }
     nftban_health_check_timers "$auto_heal" || { ((warnings++)) || true; }
-    nftban_health_check_protection || { ((warnings++)) || true; }
+    nftban_health_check_protection || { [[ $? -eq 6 ]] || ((warnings++)) || true; }   # 6 = UNKNOWN
     nftban_health_check_maintenance_lock "$auto_heal" || { ((warnings++)) || true; }
     # v1.231.0 (P1S-D): the check now returns HEALTH_DISABLED (5) for "not
     # evaluated" — daemon inactive, or the Go LoginMon gate is off. That is not

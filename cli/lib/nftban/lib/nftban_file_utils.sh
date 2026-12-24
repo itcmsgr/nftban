@@ -278,6 +278,33 @@ _status_eve_rules_loaded() {
 }
 
 # =============================================================================
+# DAEMON STATE FILES (v1.242: a file that cannot be read gives UNKNOWN, never 0 or false)
+# =============================================================================
+
+# Readers of the two state files nftband keeps in state/: status and health use the same answer.
+# Args: FILE. A missing file is a real 0 / false: the daemon creates it when there is something
+# to record. It is UNKNOWN when this account may not enter the directory.
+_nftban_state_file_absent() { [[ ! -e "$1" && -x "${1%/*}" ]]; }
+
+# Prints "TOTAL PROTECTED" of permanent_bans.json: two numbers, or "UNKNOWN UNKNOWN".
+nftban_permanent_ban_counts() {
+    local n=""
+    if _nftban_state_file_absent "$1"; then echo "0 0"; return 0; fi
+    n=$(jq -r '(.bans // {}) | if type == "object" or type == "array" then "\(length) \([.[] | select(.protected == true)] | length)" else empty end' "$1" 2>/dev/null) || n=""
+    [[ "$n" =~ ^[0-9]+\ [0-9]+$ ]] || n="UNKNOWN UNKNOWN"
+    echo "$n"
+}
+
+# Prints "FEEDS_SKIPPED GEOBAN_SKIPPED" of protection.json: true/false, or "UNKNOWN UNKNOWN".
+nftban_protection_skips() {
+    local n=""
+    if _nftban_state_file_absent "$1"; then echo "false false"; return 0; fi
+    n=$(jq -r 'if type == "object" then "\(.feeds_skipped == true) \(.geoban_skipped == true)" else empty end' "$1" 2>/dev/null) || n=""
+    [[ "$n" =~ ^(true|false)\ (true|false)$ ]] || n="UNKNOWN UNKNOWN"
+    echo "$n"
+}
+
+# =============================================================================
 # EXPORT FUNCTIONS
 # =============================================================================
 
@@ -288,3 +315,4 @@ export -f nftban_file_is_stale
 export -f nftban_file_age_human
 export -f nftban_file_freshness_status
 export -f _status_eve_rules_loaded
+export -f _nftban_state_file_absent nftban_permanent_ban_counts nftban_protection_skips

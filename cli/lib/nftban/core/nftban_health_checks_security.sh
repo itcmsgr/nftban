@@ -301,11 +301,13 @@ nftban_health_check_protection() {
     local protection_issues=()
     local protection_file="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/protection.json"
 
-    if [[ -f "$protection_file" ]]; then
+    local feeds_skipped geoban_skipped reason timestamp
+    IFS=' ' read -r feeds_skipped geoban_skipped < <(nftban_protection_skips "$protection_file") || true
+    if [[ "$feeds_skipped" != "true" && "$feeds_skipped" != "false" ]]; then
+        status=${HEALTH_UNKNOWN:-6}   # v1.242: this read as "not triggered"
+        protection_issues+=("UNKNOWN: memory protection state: $protection_file could not be read")
+    elif [[ -f "$protection_file" ]]; then
         # Protection is active - feeds or geoban were skipped
-        local feeds_skipped geoban_skipped reason timestamp
-        feeds_skipped=$(jq -r '.feeds_skipped // false' "$protection_file" 2>/dev/null)
-        geoban_skipped=$(jq -r '.geoban_skipped // false' "$protection_file" 2>/dev/null)
         reason=$(jq -r '.reason // "Unknown"' "$protection_file" 2>/dev/null)
         timestamp=$(jq -r '.timestamp // "Unknown"' "$protection_file" 2>/dev/null)
 
@@ -389,15 +391,12 @@ nftban_health_check_memory_protection() {
     # =========================================================================
     if [[ -f "$protection_file" ]]; then
         local feeds_skipped geoban_skipped reason timestamp
+        IFS=' ' read -r feeds_skipped geoban_skipped < <(nftban_protection_skips "$protection_file") || true
 
         if command -v jq >/dev/null 2>&1; then
-            feeds_skipped=$(jq -r '.feeds_skipped // false' "$protection_file" 2>/dev/null)
-            geoban_skipped=$(jq -r '.geoban_skipped // false' "$protection_file" 2>/dev/null)
             reason=$(jq -r '.reason // "Unknown"' "$protection_file" 2>/dev/null)
             timestamp=$(jq -r '.timestamp // "Unknown"' "$protection_file" 2>/dev/null)
         else
-            feeds_skipped="unknown"
-            geoban_skipped="unknown"
             reason="unknown"
             timestamp="unknown"
         fi
@@ -417,6 +416,8 @@ nftban_health_check_memory_protection() {
             mp_issues+=("   Reason: $reason")
             mp_issues+=("   Since: $timestamp")
             [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
+        elif [[ "$feeds_skipped" != "false" ]]; then
+            mp_issues+=("Protection State: UNKNOWN ($protection_file could not be read)")
         else
             mp_issues+=("Protection State: Not triggered")
         fi
@@ -427,7 +428,8 @@ nftban_health_check_memory_protection() {
     # =========================================================================
     # 3. Permanent Ban Stats (from permanent_bans.json or daemon IPC)
     # =========================================================================
-    local total_bans=0 protected_bans=0 evictable_bans=0
+    # v1.242: empty = not read yet; a value that nobody could read is printed as UNKNOWN, not 0.
+    local total_bans="" protected_bans="" evictable_bans=""
 
     # Try IPC first (more accurate, includes runtime state)
     if [[ -S "$socket_path" ]] && command -v socat >/dev/null 2>&1; then
@@ -438,27 +440,29 @@ nftban_health_check_memory_protection() {
             local ban_success
             ban_success=$(echo "$ban_response" | jq -r '.success // false' 2>/dev/null)
             if [[ "$ban_success" == "true" ]]; then
-                total_bans=$(echo "$ban_response" | jq -r '.data.total // 0' 2>/dev/null)
-                protected_bans=$(echo "$ban_response" | jq -r '.data.protected // 0' 2>/dev/null)
-                evictable_bans=$(echo "$ban_response" | jq -r '.data.evictable // 0' 2>/dev/null)
+                total_bans=$(echo "$ban_response" | jq -r '.data.total // empty' 2>/dev/null)
+                protected_bans=$(echo "$ban_response" | jq -r '.data.protected // empty' 2>/dev/null)
+                evictable_bans=$(echo "$ban_response" | jq -r '.data.evictable // empty' 2>/dev/null)
             fi
         fi
     fi
 
     # Fall back to reading the file directly if IPC failed
-    if [[ $total_bans -eq 0 ]] && [[ -f "$permanent_bans_file" ]]; then
-        if command -v jq >/dev/null 2>&1; then
-            total_bans=$(jq -r '.bans | length // 0' "$permanent_bans_file" 2>/dev/null)
-            protected_bans=$(jq -r '[.bans[] | select(.protected == true)] | length // 0' "$permanent_bans_file" 2>/dev/null)
+    if [[ -z "$total_bans" || "$total_bans" == 0 ]]; then
+        IFS=' ' read -r total_bans protected_bans < <(nftban_permanent_ban_counts "$permanent_bans_file") || true
+        [[ "$total_bans" == 0 ]] && evictable_bans=0
+        if [[ "$total_bans" =~ ^[1-9] ]]; then
             # Evictable = not protected and older than 30 days
             local now_ts thirty_days_ago
             now_ts=$(nftban_timestamp_unix)
             thirty_days_ago=$((now_ts - 30*24*60*60))
             evictable_bans=$(jq -r --argjson cutoff "$thirty_days_ago" \
                 '[.bans[] | select(.protected != true) | select((.added_at | fromdateiso8601 // 0) < $cutoff)] | length // 0' \
-                "$permanent_bans_file" 2>/dev/null) || evictable_bans=0
+                "$permanent_bans_file" 2>/dev/null) || evictable_bans=""
         fi
     fi
+    [[ "$protected_bans" =~ ^[0-9]+$ ]] || protected_bans=UNKNOWN
+    [[ "$evictable_bans" =~ ^[0-9]+$ ]] || evictable_bans=UNKNOWN
 
     mp_issues+=("Permanent Bans: Total=$total_bans, Protected=$protected_bans, Evictable=$evictable_bans")
 
