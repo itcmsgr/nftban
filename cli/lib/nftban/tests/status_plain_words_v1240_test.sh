@@ -95,7 +95,7 @@ has "$(row "$out" Action)" "Alerts only — BotScan records detections and is no
 has "$(row "$out" 'Current boot')" "Awaiting first recorded scan" && ok "A first result of this boot is pending" || no "A Current boot row" "$(row "$out" 'Current boot')"
 lr=$(sed -n '/^    Last recorded scan/p' <<<"$out")
 has "$lr" "Before reboot · 12m 5" && has "$lr" "duration 34s" && ok "A last recorded scan: before reboot, 12m5Xs ago, duration 34s" || no "A last recorded scan" "$lr"
-has "$(row "$out" 'Scan coverage')" "Partial — some log sources were not scanned in that run" && ok "A coverage: Partial" || no "A coverage" "$(row "$out" 'Scan coverage')"
+has "$(row "$out" 'Scan coverage')" "Partial — log lines were left unread [DEGRADED_BACKLOG_GROWING]" && ok "A coverage: Partial, with the cause (v1.242)" || no "A coverage" "$(row "$out" 'Scan coverage')"
 n=$(grep -o 'DEGRADED_BACKLOG_GROWING' <<<"$out" | wc -l)
 [[ "$n" -eq 1 ]] && ok "A the health token appears once" || no "A health token count" "$n"
 bs=$(sed -n '/^  BotScan\.\.\./,/^    Details\.\.\./p' <<<"$out")

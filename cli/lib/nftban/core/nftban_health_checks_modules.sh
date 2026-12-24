@@ -1285,6 +1285,24 @@ _nftban_health_botscan_mode_error() {
     printf 'CONFIG ERROR: invalid BOTSCAN_ACTION_MODE="%s" in %s (accepted: alert, ban, both) — BotScan does NOT ban' "$_v" "$_s"
 }
 
+# v1.242: why the coverage is degraded, in one text shared with 'nftban status' and 'nftban botscan
+# status' (core/nftban_botscan_adaptive.sh nftban_botscan_state_reason). Args: health_state
+# [cause]. Prints "cause; effect; next: action", or the cause alone. Read in a subshell: the module sets
+# readonly paths.
+_nftban_health_botscan_cause() {
+    local r="" c="" e="" n=""
+    r="$(
+        # shellcheck source=/dev/null
+        declare -F nftban_botscan_state_reason >/dev/null 2>&1 \
+            || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_botscan_adaptive.sh" 2>/dev/null
+        nftban_botscan_state_reason "$1" "${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/runstate.json" 2>/dev/null
+    )" || r=""
+    IFS=$'\t' read -r c e n <<< "$r" || true
+    if [[ -z "$c" ]]; then printf 'some sources not scanned'
+    elif [[ "${2:-}" == "cause" ]]; then printf '%s' "$c"
+    else printf '%s; %s; next: %s' "$c" "$e" "$n"; fi
+}
+
 _nftban_health_render_botscan() {
     echo ""
     echo "  HTTP Exploit Scanner (BotScan) — periodic access-log exploit scanner (bans via blacklist_manual)"
@@ -1403,9 +1421,9 @@ _nftban_health_render_botscan() {
         verdict="ENABLED but NOT SCANNING — last scan was $(_nftban_health_botscan_age_human "$_bs_age") ago (stale; no run within ${_NFTBAN_BOTSCAN_STALE_CYCLES} scan cycles / ${_bs_age_thr}s)"
     elif [[ "$hs" == DEGRADED_* || "$hs" == NO_INPUT_* ]]; then
         if [[ "$_bs_enf" == "PROVEN" ]]; then
-            verdict="ENABLED · ${hs} — COVERAGE DEGRADED (some sources not scanned); enforcement PROVEN by durable ban evidence"
+            verdict="ENABLED · ${hs} — COVERAGE DEGRADED ($(_nftban_health_botscan_cause "$hs")); enforcement PROVEN by durable ban evidence"
         else
-            verdict="ENABLED · ${hs} — COVERAGE DEGRADED (some sources not scanned); enforcement UNPROVEN (no ban evidence recorded — not the same as proven absent)"
+            verdict="ENABLED · ${hs} — COVERAGE DEGRADED ($(_nftban_health_botscan_cause "$hs")); enforcement UNPROVEN (no ban evidence recorded — not the same as proven absent)"
         fi
     elif [[ "$timer" != "active" ]]; then
         verdict="ENABLED but timer ${timer} — not scanning on schedule"
@@ -1523,9 +1541,9 @@ nftban_health_check_botscan() {
             [[ -s "${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/botscan_ban_evidence.jsonl" ]] && _bs_enf2="PROVEN"
             [[ "$hs" == NO_INPUT_* ]] && _bs_web=$(_nftban_health_botscan_web_expected)
             if [[ "$_bs_enf2" == "PROVEN" ]]; then
-                NFTBAN_HEALTH_ISSUES["botscan"]="HTTP Exploit Scanner ENABLED · ${hs} — COVERAGE DEGRADED (some sources not scanned); enforcement PROVEN by durable ban evidence"
+                NFTBAN_HEALTH_ISSUES["botscan"]="HTTP Exploit Scanner ENABLED · ${hs} — COVERAGE DEGRADED ($(_nftban_health_botscan_cause "$hs")); enforcement PROVEN by durable ban evidence"
             else
-                NFTBAN_HEALTH_ISSUES["botscan"]="HTTP Exploit Scanner ENABLED · ${hs} — COVERAGE DEGRADED (some sources not scanned); enforcement UNPROVEN (no ban evidence recorded)"
+                NFTBAN_HEALTH_ISSUES["botscan"]="HTTP Exploit Scanner ENABLED · ${hs} — COVERAGE DEGRADED ($(_nftban_health_botscan_cause "$hs")); enforcement UNPROVEN (no ban evidence recorded)"
             fi
             [[ -n "$_bs_web" ]] && NFTBAN_HEALTH_ISSUES["botscan"]+="; no web access log found, but ${_bs_web}"
             status=$HEALTH_WARNING
@@ -1566,7 +1584,7 @@ nftban_health_check_botscan() {
 
 export -f _nftban_health_botscan_facts _nftban_health_botscan_collect _nftban_health_render_botscan nftban_health_check_botscan _nftban_health_botscan_mode_error
 export -f _nftban_health_botscan_stale_threshold _nftban_health_botscan_run_staleness _nftban_health_botscan_age_human
-export -f _nftban_health_botscan_web_expected _nftban_health_botscan_neutral
+export -f _nftban_health_botscan_web_expected _nftban_health_botscan_neutral _nftban_health_botscan_cause
 export -f nftban_health_check_communication _health_eval_communication_component
 export -f nftban_health_check_modules nftban_health_check_geoip
 export -f nftban_health_check_geoban nftban_health_check_databases

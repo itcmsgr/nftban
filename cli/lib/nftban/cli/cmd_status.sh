@@ -2108,8 +2108,11 @@ _status_section_protection() {
                     OK_SCANNED_NO_BOTS)    _bs_cov="Full — ${_bs_files}nothing suspicious found" ;;
                     OK_SCANNED_BOTS_FOUND) _bs_cov="Full — ${_bs_files}detections recorded (see: nftban botscan status)" ;;
                     OK_NO_NEW_INPUT)       _bs_cov="Full — no new web requests since the scan before it" ;;
+                    OK_NEW_LINES_HARMLESS) _bs_cov="Full — ${_bs_files}new web requests, all harmless" ;;
                     DEGRADED_BUDGET_HIT)   _bs_cov="Partial — that scan reached its time limit; ${_bs_files}the next scan starts with the files not read" ;;
-                    DEGRADED_*)            _bs_cov="Partial — some log sources were not scanned in that run" ;;
+                    DEGRADED_*)            _bs_cov="$(_status_botscan_cause "$_bs_hs")"
+                                           if [[ -n "$_bs_cov" ]]; then _bs_cov="Partial — ${_bs_cov}"
+                                           else _bs_cov="Partial — some log sources were not scanned in that run"; fi ;;
                     NO_INPUT_*)            _bs_cov="None — no readable web access log was found in that run" ;;
                     ERROR_*)               _bs_cov="Unknown — that scan failed before it finished (see: nftban botscan logs)" ;;
                     DISABLED_BY_CONFIG)    _bs_cov="None — BotScan was disabled when that run was recorded" ;;
@@ -3048,6 +3051,20 @@ _status_botscan_check_issue() {
     return 1
 }
 
+# v1.242: the cause of a degraded scan, from the text 'nftban health' uses. Empty = not known.
+# Args: health_state. No '|' in the result: the verdict lines are split on it.
+_status_botscan_cause() {
+    local t=""
+    t="$(
+        # shellcheck source=/dev/null
+        declare -F _nftban_health_botscan_cause >/dev/null 2>&1 \
+            || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_health_checks_modules.sh" >/dev/null 2>&1
+        _nftban_health_botscan_cause "$1" cause 2>/dev/null
+    )" || t=""
+    [[ "$t" == "some sources not scanned" ]] && t=""
+    printf '%s' "${t//[|$'\n']/ }"
+}
+
 # BotScan has no Go four-axis entry yet; its verdict comes from the cheap facts reader that
 # `nftban health` renders (core/nftban_health_checks_modules.sh _nftban_health_botscan_facts:
 # enabled|mode|timer|health_state|last|bans|spool|handoff|stale). Read only.
@@ -3083,7 +3100,8 @@ _status_verdict_botscan_line() {
     fi
     case "$hs" in
         ERROR_*)    printf 'botscan|FAILED|last scan failed (%s)|nftban botscan status\n' "$hs" ;;
-        DEGRADED_*) printf 'botscan|DEGRADED|some log sources were not scanned (%s)|nftban botscan status\n' "$hs" ;;
+        DEGRADED_*) ck="$(_status_botscan_cause "$hs")"
+                    printf 'botscan|DEGRADED|%s (%s)|nftban botscan status\n' "${ck:-some log sources were not scanned}" "$hs" ;;
         OK_*)
             if [[ "$spool" == *BACKPRESSURED* ]]; then
                 printf 'botscan|DEGRADED|collector spool backpressured|nftban botscan status\n'

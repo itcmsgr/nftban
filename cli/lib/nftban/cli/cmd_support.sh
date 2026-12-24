@@ -1644,7 +1644,10 @@ _collect_module_status() {
             nftban botscan config 2>&1 || echo "Command failed"
             echo ""
             echo "## runstate.json"
-            cat "${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/runstate.json" 2>/dev/null || echo "(no runstate.json)"
+            # v1.242: sources[] names every web log (site names). The bundle keeps the state and the
+            # numbers of each source, not the name; a record that jq cannot read is not copied.
+            jq '(.sources // []) as $s | .sources = [$s | to_entries[] | .value + {name: "log-\(.key + 1)"} | .cause |= (if . == "" then "" else "see: nftban botscan status" end)]' \
+                "${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/runstate.json" 2>/dev/null || echo "(no readable runstate.json)"
             echo ""
             echo "## pattern inventory (enabled/total per file; names + match_type only, no request data)"
             for pf in "${NFTBAN_LIB_DIR:-/usr/lib/nftban}"/data/botscan_*.patterns "${NFTBAN_CONFIG_DIR:-/etc/nftban}"/patterns.d/botscan/*.patterns; do
