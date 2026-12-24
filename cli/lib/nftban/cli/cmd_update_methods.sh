@@ -205,6 +205,10 @@ _update_reinstall_happened() {
 # UPDATE METHODS
 # =============================================================================
 
+# Return codes of the two package methods: 0 = installed; 1 = the package manager ran and failed;
+# 3 = refused before any package change; 4 (v1.242) = there was no usable package (latest version,
+# download, checksum or package check failed), so the package manager was never started.
+
 _update_via_rpm() {
     # Update using RPM package from GitHub
     # Args: $1 = version (optional, defaults to latest)
@@ -218,21 +222,21 @@ _update_via_rpm() {
         _update_log ERROR "Cannot install RPM package on this system"
         _update_log INFO "System package manager: $sys_pkg"
         _update_log INFO "Use 'nftban update' for auto-detection"
-        return 1
+        return 4
     fi
 
     if [[ -z "$version" ]]; then
         version=$(_get_latest_release)
         if [[ "$version" == "unknown" ]]; then
             _update_log ERROR "Failed to get latest version from GitHub"
-            return 1
+            return 4
         fi
     fi
 
     local url
     url=$(_get_package_url "$version")
     if [[ $? -ne 0 ]] || [[ -z "$url" ]]; then
-        return 1
+        return 4
     fi
 
     local pkg_name tmp_dir tmp_file
@@ -244,20 +248,20 @@ _update_via_rpm() {
     # Download
     if ! _download_package "$url" "$tmp_file"; then
         rm -rf "$tmp_dir"
-        return 1
+        return 4
     fi
 
     # Verify it's a valid RPM
     if ! rpm -qp "$tmp_file" &>/dev/null; then
         _update_log ERROR "Invalid RPM package (corrupted download?)"
         rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
-        return 1
+        return 4
     fi
 
     # VALIDATION: Check package compatibility with system
     if ! _validate_package_for_system "$tmp_file"; then
         rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
-        return 1
+        return 4
     fi
 
     # v1.234: preflight the payload for restrictions NFTBan does not own and
@@ -342,21 +346,21 @@ _update_via_deb() {
         _update_log ERROR "Cannot install DEB package on this system"
         _update_log INFO "System package manager: $sys_pkg"
         _update_log INFO "Use 'nftban update' for auto-detection"
-        return 1
+        return 4
     fi
 
     if [[ -z "$version" ]]; then
         version=$(_get_latest_release)
         if [[ "$version" == "unknown" ]]; then
             _update_log ERROR "Failed to get latest version from GitHub"
-            return 1
+            return 4
         fi
     fi
 
     local url
     url=$(_get_package_url "$version")
     if [[ $? -ne 0 ]] || [[ -z "$url" ]]; then
-        return 1
+        return 4
     fi
 
     local pkg_name tmp_dir tmp_file
@@ -368,20 +372,20 @@ _update_via_deb() {
     # Download
     if ! _download_package "$url" "$tmp_file"; then
         rm -rf "$tmp_dir"
-        return 1
+        return 4
     fi
 
     # Verify it's a valid DEB
     if ! dpkg-deb --info "$tmp_file" &>/dev/null; then
         _update_log ERROR "Invalid DEB package (corrupted download?)"
         rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
-        return 1
+        return 4
     fi
 
     # VALIDATION: Check package compatibility with system
     if ! _validate_package_for_system "$tmp_file"; then
         rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
-        return 1
+        return 4
     fi
 
     # v1.234: preflight the payload for restrictions NFTBan does not own and

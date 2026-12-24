@@ -712,6 +712,7 @@ update_history_capacity_v1229_3_test	cli/lib/nftban/tests/update_history_capacit
 update_immut_ifs_split_v1241_test	cli/lib/nftban/tests/update_immut_ifs_split_v1241_test.sh	cli	test	update	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_latest_cache_v1242_test	cli/lib/nftban/tests/update_latest_cache_v1242_test.sh	update	test	update-check-cache	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 update_msg_recovered_v174_test	cli/lib/nftban/tests/update_msg_recovered_v174_test.sh	update	test	update	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
+update_no_package_guidance_v1242_test	cli/lib/nftban/tests/update_no_package_guidance_v1242_test.sh	update	test	update	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_preflight_memory_arm_v1240_test	cli/lib/nftban/tests/update_preflight_memory_arm_v1240_test.sh	update	test	update	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_progress_visibility_v1232_test	cli/lib/nftban/tests/update_progress_visibility_v1232_test.sh	update	test	update-progress-visibility	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_published_packages_parity_v1241_test	cli/lib/nftban/tests/update_published_packages_parity_v1241_test.sh	cli	test	update	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
