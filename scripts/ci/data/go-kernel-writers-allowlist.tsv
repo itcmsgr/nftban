@@ -19,8 +19,8 @@ internal/nftbackend/backend.go	APPROVED-WRITER	A1/A4 nftband backend (Ban/Unban/
 internal/opqueue/nftbackend_wrapper.go	APPROVED-WRITER	A3 BotGuard OpQueue — writes through the nftband backend/setsync manager
 internal/installer/executor/real.go	APPROVED-WRITER	installer exec primitive (NftAddElement/NftDeleteTable/NftLoad); each caller is checked separately as WRAPPER-WRITE
 internal/installer/executor/mock.go	APPROVED-WRITER	in-memory test double of the exec primitive: NftLoad records "nft -f -" through MockExecutor.Run, which never executes a command
-internal/installer/switchop/sshguard.go	OUTSIDE-BOUNDARY	emergency inet SSH table (inject -f / delete); the tcp_ports_in add (AssertSSHInLiveSet) holds sshPortWriteBoundary
+internal/installer/switchop/sshguard.go	OUTSIDE-BOUNDARY	emergency inet SSH table (inject -f / delete); the tcp_ports_in add (AssertSSHInLiveSet) holds NftWriteBoundary
 internal/installer/detect/cve_inet_filter.go	OUTSIDE-BOUNDARY	deletes the foreign distro inet filter skeleton (empty, or operator opt-in override)
 internal/installer/switchop/ghost.go	OUTSIDE-BOUNDARY	deletes classified-empty foreign ghost tables and inet filter (ClassifyTable before act)
-internal/installer/uninstall/apply.go	KNOWN-GAP	A14/B2 uninstall flush/delete ip|ip6 nftban (table writers stopped+masked first, no nft_writers.lock) and foreign raw prerouting rule delete
-cmd/nftban-installer/restore_deps_csf.go	KNOWN-GAP	A14/B2 CSF restore A.7 deletes ip|ip6 nftban tables (installer lock only, no nft_writers.lock)
+internal/installer/uninstall/apply.go	APPROVED-WRITER	A14 uninstall flush/delete ip|ip6 nftban and foreign raw prerouting rule delete; its only caller (cmd/nftban-installer/uninstall_apply.go) holds nft_writers.lock EXCLUSIVE for the whole Apply
+cmd/nftban-installer/restore_deps_csf.go	APPROVED-WRITER	A14 CSF restore A.7 deletes ip|ip6 nftban tables; its only caller (cmd/nftban-installer/restore_decide.go) holds nft_writers.lock EXCLUSIVE for the whole restore

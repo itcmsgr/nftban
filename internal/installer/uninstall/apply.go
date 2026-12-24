@@ -46,6 +46,8 @@
 //       * Classify().State == AuthorityAmbiguous AND
 //         Classify().Ambiguity == AmbiguityOrphanNFTBan
 //     Any other pre-state must refuse BEFORE calling Apply.
+//   - v1.242: caller holds nft_writers.lock EXCLUSIVE until Apply returns
+//     (beginRelease in cmd/nftban-installer/uninstall_apply.go)
 //
 // =============================================================================
 package uninstall

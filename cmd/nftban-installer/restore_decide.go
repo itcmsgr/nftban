@@ -344,6 +344,14 @@ func runRestoreExecutionFromProceed(
 	}
 	deps := newRestoreDeps(exec, log, priorRec, panel, resolvedFirewallType)
 
+	// v1.242: the restore deletes the ip/ip6 nftban tables (restore_deps_csf.go A.7). Take the write
+	// lock before its first change, the safety net; busy = exit 75, nothing changed.
+	release, ok := beginRelease("restore of the previous firewall", log)
+	if !ok {
+		return exitNftWritersBusy
+	}
+	defer release()
+
 	// Step C — Execute the §23 six-step sequence.
 	execRes := restore.Execute(ctx, target, deps)
 	log.Info("restore execute: terminal=%s stage=%s err=%v",

@@ -78,9 +78,10 @@ func RemoveEmergencySSH(exec executor.Executor, log *logging.Logger) {
 	}
 }
 
-// sshPortWriteBoundary takes the nftables write boundary EXCLUSIVE for the installer's own
-// write into the nftban table (a variable so tests can simulate busy / free).
-var sshPortWriteBoundary = func() (func(), error) {
+// NftWriteBoundary takes the nftables write boundary EXCLUSIVE for the installer's own writes into
+// the nftban tables (a variable so tests can simulate busy / free). v1.242: also used by the
+// uninstall and the restore of the previous firewall (cmd/nftban-installer).
+var NftWriteBoundary = func() (func(), error) {
 	return nftlock.NewBoundary(30 * time.Second).BeginExclusive()
 }
 
@@ -117,7 +118,7 @@ func AssertSSHInLiveSet(exec executor.Executor, sshPort int, log *logging.Logger
 		return
 	}
 
-	release, err := sshPortWriteBoundary()
+	release, err := NftWriteBoundary()
 	if err != nil {
 		log.Warn("SSH port %d NOT added to nftban tcp_ports_in (%s): %v; the emergency SSH table stays until the handoff is proven",
 			sshPort, strings.Join(missing, ","), err)
