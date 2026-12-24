@@ -222,8 +222,7 @@ nftban_health_cmd_brief() {
     [[ $unknown_count -gt 0 ]] && _unk=", ${unknown_count} without a result"
 
     # v1.242: a protection in use that was not checked: the word is UNKNOWN; exit codes unchanged.
-    local word="OK"
-    [[ -z "$not_checked" ]] || { word="UNKNOWN"; _unk=", not checked: ${not_checked// /, }"; }
+    [[ -z "$not_checked" ]] || _unk=", not checked: ${not_checked// /, }"
 
     local info_count=$((warning_count + error_count))
     if [[ $error_count -gt 0 ]]; then
@@ -241,12 +240,14 @@ nftban_health_cmd_brief() {
         local reasons="${NFTBAN_HEALTH_WARNING_NAMES:-}"
         reasons="${reasons// /, }"
         [[ -n "$reasons" ]] || reasons="unnamed"
-        echo "${word} | ${ok_count} checks passed | ${info_count} info (${reasons})${_unk}"
+        if [[ -n "$not_checked" ]]; then echo "UNKNOWN | ${ok_count} checks passed | ${info_count} info (${reasons})${_unk}"
+        else echo "OK | ${ok_count} checks passed | ${info_count} info (${reasons})${_unk}"; fi
         # v1.39.0: --strict makes warnings fail
         [[ $strict_mode -eq 1 ]] && return 1
         return 0
     else
-        echo "${word} | ${ok_count} checks passed | 0 info${_unk}"
+        if [[ -n "$not_checked" ]]; then echo "UNKNOWN | ${ok_count} checks passed | 0 info${_unk}"
+        else echo "OK | ${ok_count} checks passed | 0 info${_unk}"; fi
         return 0
     fi
 }

@@ -1020,7 +1020,8 @@ nftban_render_findings() {
     else
         visible_count=$((total_count - info_count))
         acked=$(echo "$_json" | jq -r '.findings[] | select((.severity | ascii_downcase) == "info" and (.message | contains("operator-acked"))) | "    [ACK] \(.code): \(.message | gsub("\n"; " "))"' 2>/dev/null) || acked=""
-        [[ -z "$acked" ]] || info_count=$((info_count - $(grep -c '' <<<"$acked")))
+        # One line per finding; the message has no newline of its own.
+        if [[ -n "$acked" ]]; then local -a _ack_lines=(); mapfile -t _ack_lines <<<"$acked"; info_count=$((info_count - ${#_ack_lines[@]})); fi
     fi
 
     echo ""
