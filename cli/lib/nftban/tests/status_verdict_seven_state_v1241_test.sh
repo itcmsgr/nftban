@@ -125,6 +125,20 @@ o=$(run "$T/v7.json" "$T/f_off.json" "$BS_BLIND"); expect "$o" loginmon DEGRADED
 [[ "$(grep -m1 '^loginmon|' <<<"$o" | awk -F'|' '{print NF}')" == 4 ]] && ok "R3 separator in a finding text cannot shift fields" || bad "R3 field count changed by a '|' in the finding"
 jq '.findings += [{"code":"VAL-LOGINMON-002","severity":"info","component":"module","message":"acked"}]' "$T/v_lab.json" > "$T/v8.json"
 o=$(run "$T/v8.json" "$T/f_off.json" "$BS_BLIND"); expect "$o" loginmon ACTIVE "R3 info finding (operator-acked) does not lower"
+# v1.242 UPDATE-15: an acknowledged source stays in the text, alone and next to a real finding;
+# a state the service did not give is UNKNOWN, also next to a DEGRADED source.
+_ack='{"code":"VAL-LOGINMON-002","severity":"info","component":"module","message":"LoginMon ftpauth source present but produced no readable logs (reason=x) — operator-acked via LOGINMON_SOURCE_ACK (starved by design); no action needed"}'
+_starved='{"code":"VAL-LOGINMON-002","severity":"warn","component":"module","message":"LoginMon webauth source present but produced no readable logs"}'
+jq --argjson a "$_ack" '.findings += [$a]' "$T/v_lab.json" > "$T/v8a.json"
+o=$(run "$T/v8a.json" "$T/f_off.json" "$BS_BLIND"); expect "$o" loginmon ACTIVE "R3 acknowledged source"
+[[ "$(grep -m1 '^loginmon|' <<<"$o")" == *"idle; acknowledged without logs: ftpauth|"* ]] && ok "R3 the acknowledged source is named" || bad "R3 acknowledged source not named: $(grep -m1 '^loginmon|' <<<"$o")"
+jq --argjson a "$_ack" --argjson s "$_starved" '.findings += [$a,$s]' "$T/v_lab.json" > "$T/v8b.json"
+o=$(run "$T/v8b.json" "$T/f_off.json" "$BS_BLIND"); expect "$o" loginmon DEGRADED "R3 acknowledged source next to a starved one"
+[[ "$(grep -m1 '^loginmon|' <<<"$o")" == *"webauth"*"acknowledged without logs: ftpauth|"* ]] && ok "R3 both sources are named" || bad "R3 one source missing: $(grep -m1 '^loginmon|' <<<"$o")"
+for _u in loginmon:VAL-LOGINMON-003 botguard:VAL-BOTGUARD-002; do
+    jq --arg c "${_u#*:}" --argjson s "$_starved" '.findings += [$s,{"code":$c,"severity":"warn","component":"module","message":"state UNKNOWN: no answer"}]' "$T/v_lab.json" > "$T/v8c.json"
+    o=$(run "$T/v8c.json" "$T/f_off.json" "$BS_BLIND"); expect "$o" "${_u%%:*}" UNKNOWN "R3 no answer from the service"
+done
 
 # --- R4: geoban --------------------------------------------------------------------------
 jq '.modules.blacklist.geoban.state="enforcing"' "$T/v_lab.json" > "$T/g1.json"

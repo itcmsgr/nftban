@@ -235,8 +235,8 @@ const (
 
 // InputState represents detection-source input readability (v1.183 HEALTH-NO-INPUT-AXIS
 // increment 2). It makes an enabled-but-starved module visible in `nftban health` instead
-// of reading healthy. Derived from the daemon's "[LOGINMON] <src>: state=..." journal
-// lines (the daemon is the authority on its own watchers). Omitted unless determinable.
+// of reading healthy. Taken from the daemon's answer to the "modules" call (the daemon is the
+// authority on its own watchers; v1.242, before that from its journal lines).
 type InputState string
 
 const (
@@ -244,6 +244,9 @@ const (
 	InputWarnNoLogs InputState = "warn_no_logs" // stack present but no logs / no recent lines
 	InputNoLogs     InputState = "no_logs"      // no source/daemon for an enabled module
 	InputUnknown    InputState = "unknown"      // no input-state evidence available
+	// v1.242 (UPDATE-15): the supervised journal watcher (internal/loginmon runJournalWatcher).
+	InputWatcherDegraded InputState = "watcher_degraded" // stopped, being restarted
+	InputWatcherDown     InputState = "watcher_down"     // fails repeatedly
 )
 
 // ModuleHealth holds the per-module health evaluation. v1.183 adds the Input axis
@@ -311,6 +314,8 @@ type ServiceState struct {
 	Nftband       RuntimeState `json:"nftband"`
 	NftbandDetail string       `json:"nftband_detail,omitempty"`
 	TimerCount    int          `json:"timer_count"` // v1.83: active nftban-* timer count
+
+	daemon *daemonAnswer // v1.242: the modules answer, asked once per evaluation (daemon_modules.go)
 }
 
 // FamilyResult holds validation results for a single address family (ip/ip6).
@@ -437,9 +442,12 @@ const (
 	CodeGeobanNotApplied   = "VAL-GEOBAN-003"   // v1.240: country data present, no full-sync record confirms it was applied
 	CodeFeedsKernelEmpty   = "VAL-FEEDS-001"    // v1.239.1: feeds enforced, both kernel blacklist sets 0 elements
 	CodeFeedsKernelUnknown = "VAL-FEEDS-002"    // v1.239.1: feeds enforced, kernel blacklist sets unreadable
-	CodeBotGuardNoEvidence = "VAL-BOTGUARD-001" // v1.84: no recent BotGuard runtime evidence
-	CodeLoginMonNoEvidence = "VAL-LOGINMON-001" // v1.84: no recent LoginMon runtime evidence
-	CodeLoginMonNoInput    = "VAL-LOGINMON-002" // v1.183: enabled but a detection source reports no input
+	CodeBotGuardNoEvidence = "VAL-BOTGUARD-001" // enabled, but the running service reports BotGuard as not running (v1.242; v1.84: no recent journal line)
+	// v1.242 (UPDATE-15): the service could not be asked. UNKNOWN, never healthy.
+	CodeBotGuardStateUnknown = "VAL-BOTGUARD-002"
+	CodeLoginMonInputUnknown = "VAL-LOGINMON-003"
+	CodeLoginMonNoEvidence   = "VAL-LOGINMON-001" // v1.84: no recent LoginMon runtime evidence
+	CodeLoginMonNoInput      = "VAL-LOGINMON-002" // v1.183: enabled but a detection source reports no input (v1.242: or its watcher is degraded/down)
 
 	// Consistency findings (v1.82)
 	CodeConsistencyMismatch = "VAL-CONS-001" // config/kernel disagreement

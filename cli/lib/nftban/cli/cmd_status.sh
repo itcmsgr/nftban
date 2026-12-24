@@ -2975,6 +2975,13 @@ _status_verdict_validator_lines() {
                 | select(((.code // "") | startswith($code))
                          or (.code == "VAL-MODULE-001" and ((.message // "") | startswith($m + ":"))))
                 | (.message // "" | gsub("[|\n]"; " "))] | first // "") as $f
+            # v1.242 (UPDATE-15): the running service gave no state for this module or source.
+            | ([.findings[]? | select(.code == "VAL-LOGINMON-003" or .code == "VAL-BOTGUARD-002")
+                | select(.code | startswith($code)) | (.message // "" | gsub("[|\n]"; " "))] | first // "") as $u
+            # An acknowledged source has no logs and is not resolved: it stays in the text.
+            | ([.findings[]? | select((.code // "") | startswith($code)) | (.message // "")
+                | select(contains("operator-acked")) | capture("^LoginMon (?<s>[a-z]+) source").s]
+                | if length > 0 then "; acknowledged without logs: " + join(", ") else "" end) as $ack
             | if $x == null then "\($m)|UNKNOWN|module not in the validator document|nftban health --json"
               elif $x.config == "disabled" then "\($m)|DISABLED|turned off in the configuration|-"
               elif $x.config != "enabled" then "\($m)|UNKNOWN|config state \($x.config)|nftban health --json"
@@ -2982,8 +2989,9 @@ _status_verdict_validator_lines() {
               elif ($x.structural // "unknown") != "present" then "\($m)|UNKNOWN|kernel objects not established (\($x.structural // "not reported"))|nftban health --json"
               elif $x.runtime == "stopped" then "\($m)|FAILED|enabled but the daemon is not running|systemctl start nftband"
               elif ($x.effective // "") == "" then "\($m)|UNKNOWN|enforcement could not be read|nftban health"
-              elif $f != "" then "\($m)|DEGRADED|\($f)|nftban health"
-              else "\($m)|ACTIVE|\($x.effective)|-" end' <<<"$v" 2>/dev/null \
+              elif $u != "" then "\($m)|UNKNOWN|\($u)\($ack)|nftban health"
+              elif $f != "" then "\($m)|DEGRADED|\($f)\($ack)|nftban health"
+              else "\($m)|ACTIVE|\($x.effective)\($ack)|-" end' <<<"$v" 2>/dev/null \
             || printf '%s|UNKNOWN|validator document unreadable|nftban health --json\n' "$m"
     done
     if [[ -z "$v" ]]; then
