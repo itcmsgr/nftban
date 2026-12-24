@@ -2177,6 +2177,20 @@ _cmd_update_auto_apply() {
 
     local cache_file="${NFTBAN_CACHE_DIR:-/var/cache/nftban}/update_available.json"
 
+    # v1.242 (OBS-UPDATE-APPLY-HAS-NO-MASTER-SWITCH-GATE): an unattended update installs nothing on
+    # a host where the administrator switched NFTBan off. An unreadable or invalid switch refuses.
+    local _sw=0
+    declare -F nftban_is_enabled >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/service_control.sh" 2>/dev/null || true
+    if declare -F nftban_is_enabled >/dev/null 2>&1; then nftban_is_enabled || _sw=$?; else _sw=2; fi
+    case "$_sw" in
+        0) ;;
+        1) _update_log INFO "NFTBan is switched off on this server: automatic update not applied. To update by hand: nftban update"
+           return 0 ;;
+        *) _update_log ERROR "The NFTBan main switch (NFTBAN_ENABLED) is not readable or not valid: automatic update not applied"
+           return 1 ;;
+    esac
+
     echo ""
     _update_log INFO "Auto-apply: validating cache..."
 
