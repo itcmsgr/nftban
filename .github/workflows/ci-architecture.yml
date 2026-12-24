@@ -359,9 +359,9 @@ jobs:
 
       # v1.241 IFS sweep (#1760 class) — the same strict mode sets IFS=$'\n\t' (no
       # space), so a space-separated value read into two names, or looped over
-      # unquoted, is never split. The selftest is blocking; the product scan runs in
-      # REPORT mode until the remaining sites are fixed, then IFS_SPLIT_MODE=blocking.
-      - name: Check IFS-sensitive splits under the CLI IFS (v1.241, selftest BLOCKING, scan REPORT)
+      # unquoted, is never split. v1.242 (IFS-GATE): every shipped site is fixed; the
+      # selftest and the product scan are both BLOCKING, with no list of exceptions.
+      - name: Check IFS-sensitive splits under the CLI IFS (v1.242, BLOCKING)
         run: |
           ./scripts/ci/check-pipefail-epipe-shortcircuit.sh --ifs-split-selftest
           ./scripts/ci/check-pipefail-epipe-shortcircuit.sh --ifs-split
