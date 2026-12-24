@@ -157,8 +157,13 @@ nftban_health_cmd_check() {
 
     # Write health status to cache file (for banner display)
     if [[ $cache_status -eq 1 ]]; then
-        # (nftban_health_cache_write never existed; the direct write was always the path taken.)
-        nftban_health_write_status_cache "$result"
+        # v1.242: clean, but a protection in use was not checked: UNKNOWN, not PROTECTED.
+        if [[ $result -eq 0 && ${NFTBAN_HEALTH_NOTCHECKED_COUNT:-0} -gt 0 ]]; then
+            nftban_health_write_status_cache unknown
+        else
+            # (nftban_health_cache_write never existed; the direct write was always the path taken.)
+            nftban_health_write_status_cache "$result"
+        fi
     fi
 
     # Render results (unless quiet)
@@ -209,12 +214,20 @@ nftban_health_cmd_brief() {
     local total_checks="${NFTBAN_HEALTH_TOTAL_CHECKS:-0}"
     local error_count="${NFTBAN_HEALTH_ERROR_COUNT:-0}"
     local warning_count="${NFTBAN_HEALTH_WARNING_COUNT:-0}"
-    local ok_count=$((total_checks - error_count - warning_count))
+    # v1.242: a check without a result has not passed.
+    local unknown_count="${NFTBAN_HEALTH_UNKNOWN_COUNT:-0}" _unk=""
+    local not_checked="${NFTBAN_HEALTH_NOTCHECKED_NAMES:-}"
+    local ok_count=$((total_checks - error_count - warning_count - unknown_count))
     [[ $ok_count -lt 0 ]] && ok_count=0
+    [[ $unknown_count -gt 0 ]] && _unk=", ${unknown_count} without a result"
+
+    # v1.242: a protection in use that was not checked: the word is UNKNOWN; exit codes unchanged.
+    local word="OK"
+    [[ -z "$not_checked" ]] || { word="UNKNOWN"; _unk=", not checked: ${not_checked// /, }"; }
 
     local info_count=$((warning_count + error_count))
     if [[ $error_count -gt 0 ]]; then
-        echo "ERROR | ${ok_count} checks passed | ${error_count} errors, ${warning_count} warnings"
+        echo "ERROR | ${ok_count} checks passed | ${error_count} errors, ${warning_count} warnings${_unk}"
         return 2
     elif [[ $warning_count -gt 0 ]]; then
         # v1.235 (BUG-HEALTH-BRIEF-NAMES-METRICS-INACTIVE-FROM-A-RETIRED-UNIT): the
@@ -228,12 +241,12 @@ nftban_health_cmd_brief() {
         local reasons="${NFTBAN_HEALTH_WARNING_NAMES:-}"
         reasons="${reasons// /, }"
         [[ -n "$reasons" ]] || reasons="unnamed"
-        echo "OK | ${ok_count} checks passed | ${info_count} info (${reasons})"
+        echo "${word} | ${ok_count} checks passed | ${info_count} info (${reasons})${_unk}"
         # v1.39.0: --strict makes warnings fail
         [[ $strict_mode -eq 1 ]] && return 1
         return 0
     else
-        echo "OK | ${total_checks} checks passed | 0 info"
+        echo "${word} | ${ok_count} checks passed | 0 info${_unk}"
         return 0
     fi
 }
@@ -771,10 +784,7 @@ nftban_health_cmd_nagios() {
     local error_count="${NFTBAN_HEALTH_ERROR_COUNT:-0}"
     local warning_count="${NFTBAN_HEALTH_WARNING_COUNT:-0}"
     # v1.241 UX-12: a check without a result (HEALTH_UNKNOWN) is not a problem and has not passed.
-    local unknown_count=0 _r _unk=""
-    for _r in "${NFTBAN_HEALTH_RESULTS[@]}"; do
-        [[ "$_r" == "${HEALTH_UNKNOWN:-6}" ]] && unknown_count=$((unknown_count + 1))
-    done
+    local unknown_count="${NFTBAN_HEALTH_UNKNOWN_COUNT:-0}" _unk=""
     [[ $unknown_count -gt 0 ]] && _unk=", ${unknown_count} without a result"
     local ok_count=$((total_checks - error_count - warning_count - unknown_count))
     [[ $ok_count -lt 0 ]] && ok_count=0
@@ -802,6 +812,10 @@ nftban_health_cmd_nagios() {
     elif [[ $warning_count -gt 0 ]]; then
         echo "WARNING - NFTBan: ${warning_count} warnings of ${total_checks} checks | ${perfdata}"
         return 1
+    elif [[ ${NFTBAN_HEALTH_NOTCHECKED_COUNT:-0} -gt 0 ]]; then
+        # v1.242: the word is UNKNOWN; the exit code stays 0, as before.
+        echo "UNKNOWN - NFTBan: ${ok_count} checks passed, not checked: ${NFTBAN_HEALTH_NOTCHECKED_NAMES// /, } | ${perfdata}"
+        return 0
     else
         echo "OK - NFTBan: $((total_checks - unknown_count)) checks passed${_unk} | ${perfdata}"
         return 0

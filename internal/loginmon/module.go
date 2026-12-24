@@ -130,6 +130,9 @@ type Module struct {
 	// is the authority on its own watchers — the kernel-truth validator cannot see
 	// watcher starvation, so this is the daemon-side observability foundation.
 	inputSources map[string]string
+	// v1.242 (UPDATE-15): why a source is not OK (same words as the journal line's reason=).
+	// Guarded by mu; no entry when there is no reason. Surfaced as extra.input_reasons.
+	inputReasons map[string]string
 
 	// v1.239.1 D3 (owner 2026-12-02 decision 3): which source LoginMon reads for each
 	// detected mail service, recorded where startFileWatchers decides it (until now only
@@ -617,6 +620,9 @@ type LoginMonStatusExtra struct {
 	// byte-equivalent for existing readers when no input-state has been captured.
 	// Makes an enabled-but-starved detection source observable via daemon status.
 	InputSources map[string]string `json:"input_sources,omitempty"`
+	// v1.242 (UPDATE-15): the reason of each source that is not OK. The health reader takes the
+	// source states from this answer, not from the journal, so the reason must be here too.
+	InputReasons map[string]string `json:"input_reasons,omitempty"`
 
 	// v1.239.1 D3: per detected mail service (postfix/dovecot/exim), the source LoginMon
 	// reads. omitempty: absent on hosts without a detected mail service.
@@ -696,6 +702,9 @@ func (e LoginMonStatusExtra) ToExtraInfo() module.ExtraInfo {
 	if len(e.InputSources) > 0 {
 		out["input_sources"] = e.InputSources
 	}
+	if len(e.InputReasons) > 0 {
+		out["input_reasons"] = e.InputReasons
+	}
 	if len(e.MailSources) > 0 {
 		out["mail_sources"] = e.MailSources
 	}
@@ -713,7 +722,8 @@ func (m *Module) Status() module.Status {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	m.status.UpdateUptime()
+	status := m.status // a copy: only the read lock is held, and several callers can ask at once
+	status.UpdateUptime()
 	stats := m.scorer.GetStats()
 	extra := LoginMonStatusExtra{
 		Mode:                string(m.mode),
@@ -749,6 +759,13 @@ func (m *Module) Status() module.Status {
 		}
 		extra.InputSources = src
 	}
+	if len(m.inputReasons) > 0 {
+		rs := make(map[string]string, len(m.inputReasons))
+		for k, v := range m.inputReasons {
+			rs[k] = v
+		}
+		extra.InputReasons = rs
+	}
 	if len(m.mailSources) > 0 {
 		ms := make(map[string]MailSource, len(m.mailSources))
 		for k, v := range m.mailSources {
@@ -769,9 +786,9 @@ func (m *Module) Status() module.Status {
 		}
 		extra.WebSources = &ws
 	}
-	m.status.Extra = extra.ToExtraInfo()
+	status.Extra = extra.ToExtraInfo()
 
-	return m.status
+	return status
 }
 
 // loginmonConfigFiles is the ordered list of files LoginMon parses; the last definition of a key
@@ -1226,7 +1243,7 @@ func (m *Module) runJournalWatcher(ctx context.Context) {
 		if consecutiveShortFails >= 3 {
 			state = inputStateWatcherDown
 		}
-		m.recordInputState("journal", state)
+		m.recordInputStateReason("journal", state, "watcher_respawn")
 		m.status.RecordError(fmt.Errorf("journal watcher exited (ran %s): %v — respawning in %s",
 			time.Since(start).Round(time.Millisecond), err, backoff))
 		log.Printf("[LOGINMON] journal: state=%s reason=watcher_respawn ran=%s err=%v",
@@ -1624,13 +1641,13 @@ func (m *Module) startFileWatchers(ctx context.Context) {
 		}
 	case len(webNotRead) > 0:
 		log.Printf("[LOGINMON] webauth: state=WARN_NO_LOGS resolved_by=discovery files=0 not_monitored=%d reason=web_logs_unreadable", len(webNotRead))
-		m.recordInputState("webauth", inputStateWarnNoLogs)
+		m.recordInputStateReason("webauth", inputStateWarnNoLogs, "web_logs_unreadable")
 	case m.webStackDetected():
 		log.Printf("[LOGINMON] webauth: state=WARN_NO_LOGS resolved_by=discovery files=0 reason=web_stack_present_no_access_logs")
-		m.recordInputState("webauth", inputStateWarnNoLogs)
+		m.recordInputStateReason("webauth", inputStateWarnNoLogs, "web_stack_present_no_access_logs")
 	default:
 		log.Printf("[LOGINMON] webauth: state=NO_LOGS resolved_by=discovery files=0 reason=no_web_stack")
-		m.recordInputState("webauth", inputStateNoLogs)
+		m.recordInputStateReason("webauth", inputStateNoLogs, "no_web_stack")
 	}
 
 	// === v1.186: Roundcube webmail userlogins.log (auth_failure: interactive webmail
@@ -1652,10 +1669,10 @@ func (m *Module) startFileWatchers(ctx context.Context) {
 		}
 	case m.roundcubeDetected():
 		log.Printf("[LOGINMON] roundcube: state=WARN_NO_LOGS resolved_by=discovery files=0 reason=roundcube_present_log_logins_off_or_no_userlogins")
-		m.recordInputState("roundcube", inputStateWarnNoLogs)
+		m.recordInputStateReason("roundcube", inputStateWarnNoLogs, "roundcube_present_log_logins_off_or_no_userlogins")
 	default:
 		log.Printf("[LOGINMON] roundcube: state=NO_LOGS resolved_by=discovery files=0 reason=no_roundcube")
-		m.recordInputState("roundcube", inputStateNoLogs)
+		m.recordInputStateReason("roundcube", inputStateNoLogs, "no_roundcube")
 	}
 
 	// === v1.180: FTP daemon logs (auth_failure: pure-ftpd / vsftpd / proftpd
@@ -1685,10 +1702,10 @@ func (m *Module) startFileWatchers(ctx context.Context) {
 		}
 	case m.ftpFileDaemonDetected():
 		log.Printf("[LOGINMON] ftpauth: state=WARN_NO_LOGS resolved_by=discovery files=0 reason=ftp_file_daemon_present_no_logs")
-		m.recordInputState("ftpauth", inputStateWarnNoLogs)
+		m.recordInputStateReason("ftpauth", inputStateWarnNoLogs, "ftp_file_daemon_present_no_logs")
 	default:
 		log.Printf("[LOGINMON] ftpauth: state=NO_LOGS resolved_by=discovery files=0 reason=no_ftp_daemon")
-		m.recordInputState("ftpauth", inputStateNoLogs)
+		m.recordInputStateReason("ftpauth", inputStateNoLogs, "no_ftp_daemon")
 	}
 }
 
@@ -1726,8 +1743,23 @@ func (m *Module) recordMailSource(service string, s MailSource) {
 // HEALTH-NO-INPUT-AXIS). Surfaced via Status().Extra.InputSources so an
 // enabled-but-starved source is observable. Safe for concurrent use.
 func (m *Module) recordInputState(source, state string) {
+	m.recordInputStateReason(source, state, "")
+}
+
+// recordInputStateReason stores the input-state together with its reason (v1.242 UPDATE-15).
+// Both are written under one lock, so a reader never sees a new state with an old reason; an
+// empty reason removes the previous one.
+func (m *Module) recordInputStateReason(source, state, reason string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if reason == "" {
+		delete(m.inputReasons, source)
+	} else {
+		if m.inputReasons == nil {
+			m.inputReasons = make(map[string]string)
+		}
+		m.inputReasons[source] = reason
+	}
 	if m.inputSources == nil {
 		m.inputSources = make(map[string]string)
 	}

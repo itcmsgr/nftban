@@ -275,26 +275,28 @@ nftban_health_check_suricata() {
 
     # 4. CRITICAL: Check if rules are actually loaded (rules_loaded > 0)
     if systemctl is-active --quiet suricata.service 2>/dev/null; then
-        local rules_loaded=0
-        # Try to get rules_loaded from any EVE JSON file (main or threaded)
+        # v1.242 (UPDATE-10): the newest value from the last 4 MiB of each file, the same reader
+        # as nftban status. The whole file was read before (minutes on a file of several GB).
+        # Empty = unknown (no value in the window), "0" = Suricata itself reports 0.
+        local rules_loaded=""
+        local -a _eve_files=()
         shopt -s nullglob
-        for ef in "$eve_log" "$eve_dir"/eve-alerts.*.json; do
-            [[ -f "$ef" ]] || continue
-            rules_loaded=$(grep -o '"rules_loaded":[0-9]*' "$ef" 2>/dev/null | tail -1 | cut -d: -f2 || echo "0")
-            [[ "${rules_loaded:-0}" -gt 0 ]] && break
-        done
+        _eve_files=("$eve_log" "$eve_dir"/eve-alerts.*.json)
         shopt -u nullglob
+        rules_loaded=$(_status_eve_rules_loaded "${_eve_files[@]}") || rules_loaded=""
 
-        # Fallback: check suricata.rules file exists and has content
-        if [[ "${rules_loaded:-0}" -eq 0 ]]; then
+        # Fallback when Suricata's own value is not known: count the rules in suricata.rules
+        if [[ -z "$rules_loaded" ]]; then
             local rules_file="${DISTRO_PATHS[suricata_rules_dir]:-/var/lib/suricata/rules}/suricata.rules"
-            if [[ -f "$rules_file" ]] && [[ -s "$rules_file" ]]; then
+            if [[ -f "$rules_file" && -r "$rules_file" ]]; then
                 rules_loaded=$(grep -c "^alert" "$rules_file" 2>/dev/null || true)
-                rules_loaded=${rules_loaded:-0}
             fi
         fi
 
-        if [[ "${rules_loaded:-0}" -eq 0 ]]; then
+        if [[ -z "$rules_loaded" ]]; then
+            suricata_issues+=("UNKNOWN: number of loaded rules not known (no value in the recent EVE data, no readable suricata.rules)")
+            [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
+        elif [[ "$rules_loaded" -eq 0 ]]; then
             suricata_issues+=("CRITICAL: Suricata running with 0 rules loaded - NO PROTECTION!")
             suricata_issues+=("FIX: suricata-update && systemctl restart suricata")
             status=$HEALTH_ERROR

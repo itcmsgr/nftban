@@ -1520,6 +1520,7 @@ nftban_health_check_botscan() {
         elif _bs_neutral=$(_nftban_health_botscan_neutral "$hs" "$timer" "$last"); then
             # v1.241 UX-12: not OK and not a malfunction. UNKNOWN is not counted as a warning.
             NFTBAN_HEALTH_ISSUES["botscan"]="HTTP Exploit Scanner enabled · ${_bs_neutral}"
+            NFTBAN_HEALTH_UNKNOWN_EXPECTED="${NFTBAN_HEALTH_UNKNOWN_EXPECTED:-} botscan"
             status=${HEALTH_UNKNOWN:-6}
         elif [[ "$hs" == "UNKNOWN" ]]; then
             # v1.231.0 P0-C (G-05) — see the renderer above. UNKNOWN is what the

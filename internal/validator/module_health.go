@@ -29,6 +29,7 @@ import (
 	"github.com/itcmsgr/nftban/internal/nftbanconf"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -70,6 +71,10 @@ func resolveDataDir() string {
 func evaluateModuleHealth(doc *RulesetDocument, svcState ServiceState) ModuleHealthMap {
 	moduleFindings = nil // reset for this evaluation cycle
 	m := ModuleHealthMap{}
+
+	// One question to the service for all modules (UPDATE-15): the same answer, one timeout.
+	mods, why := daemonModules(svcState)
+	svcState.daemon = &daemonAnswer{mods: mods, why: why}
 
 	m.BotGuard = evaluateBotGuard(doc, svcState)
 	m.DDoS = evaluateDDoS(doc)
@@ -130,34 +135,34 @@ func evaluateBotGuard(doc *RulesetDocument, svcState ServiceState) *ModuleHealth
 	}
 
 	// Runtime axis: daemon required for BotGuard.
-	// A1-2: Refine with journal evidence — daemon running is necessary but
-	// not sufficient. Check journal for BotGuard module registration.
-	// If daemon is running but no BotGuard startup evidence in journal,
-	// runtime is still RUNNING (daemon is up), but we emit an informational
-	// finding. This does NOT downgrade runtime — it adds visibility.
-	if svcState.Nftband == RuntimeRunning {
-		h.Runtime = RuntimeRunning
-		// Check for BotGuard module registration in recent journal
-		evidence := queryJournal(context.Background(), JournalQuery{
-			Patterns: []string{"module_start: botguard", "[botguard] loaded"},
-			Since:    15 * time.Minute,
-		})
-		if evidence.ErrKind == ErrNone && !evidence.Found {
-			// Daemon running but no recent BotGuard startup evidence.
-			// This may indicate the module hasn't restarted recently (normal)
-			// or the module failed to register (abnormal). Not a downgrade.
-			// Only emit finding if structural objects exist (module should be active).
-			if h.Structural == StructuralPresent {
-				moduleFindings = append(moduleFindings, Finding{
-					Code:      CodeBotGuardNoEvidence,
-					Severity:  SeverityInfo,
-					Component: "module",
-					Message:   "no recent BotGuard runtime evidence in journal (last 15m)",
-				})
-			}
+	// v1.242 (UPDATE-15): the running service says whether BotGuard runs. The old check looked for
+	// the start line in the last 15 minutes of the journal, so every healthy host got the finding
+	// "no recent evidence" from minute 15 on. The runtime axis itself stays the state of nftband.
+	h.Runtime = svcState.Nftband
+	if h.Structural == StructuralPresent {
+		mods, why := daemonModules(svcState)
+		bg, ok := mods["botguard"]
+		if why == "" && (!ok || bg.Running == nil) {
+			why = "the answer of nftband does not contain the BotGuard state"
 		}
-	} else {
-		h.Runtime = svcState.Nftband
+		switch {
+		case why != "":
+			moduleFindings = append(moduleFindings, Finding{
+				Code:        CodeBotGuardStateUnknown,
+				Severity:    SeverityWarn,
+				Component:   "module",
+				Message:     "BotGuard state UNKNOWN: " + why,
+				Remediation: "Run: systemctl status nftband",
+			})
+		case !*bg.Running:
+			moduleFindings = append(moduleFindings, Finding{
+				Code:        CodeBotGuardNoEvidence,
+				Severity:    SeverityWarn,
+				Component:   "module",
+				Message:     "BotGuard is enabled in the configuration, but the running service reports it as not running",
+				Remediation: "Run: systemctl restart nftband",
+			})
+		}
 	}
 
 	// Effective axis: set population as evidence
@@ -475,88 +480,127 @@ func evaluateLoginMon(svcState ServiceState) *ModuleHealth {
 	// Default to idle from validator perspective.
 	h.Effective = EffectiveIdle
 
-	// Input axis (v1.183 HEALTH-NO-INPUT-AXIS increment 2): derive input-readability
-	// from the daemon's "[LOGINMON] <src>: state=..." startup lines (v1.179 webauth +
-	// v1.180 ftpauth). The daemon is the authority on its own watchers; the kernel-truth
-	// validator reads it from the journal it already queries. An enabled-but-starved
-	// source now surfaces in `nftban health` instead of reading healthy.
+	// Input axis (v1.183 HEALTH-NO-INPUT-AXIS increment 2). The daemon is the authority on its
+	// own watchers. v1.242 (UPDATE-15): its state comes from the answer to the "modules" call, at
+	// any time after the start, not from the start lines in the last 15 minutes of the journal.
 	// VAL-LOGINMON-002-UX: classify per-source, distinguishing a benign absent
 	// input (no stack/source on this host) from real starvation (stack present
 	// but no readable logs). The daemon already separates these — NO_LOGS carries
 	// reason=no_<stack> (absent), WARN_NO_LOGS carries reason=<stack>_present_...
-	// (starved). Collapsing both into one WARN made every non-web/non-FTP host
-	// read as a warning; now an absent source is INFO (no action) while a starved
-	// source stays WARN (actionable), and the source + reason are preserved.
-	srcs := loginMonSourceStates(context.Background())
-	h.Input = InputUnknown
+	// (starved): an absent source is INFO (no action), a starved source is WARN
+	// (actionable), and the source + reason are preserved. A source without an
+	// observation is UNKNOWN (WARN), never healthy and never left out.
+	srcs, why := loginMonSourceStates(svcState)
+	if why == loginMonNotRunning {
+		h.Input = InputNoLogs
+		moduleFindings = append(moduleFindings, Finding{
+			Code:        CodeLoginMonNoInput,
+			Severity:    SeverityWarn,
+			Component:   "module",
+			Message:     "LoginMon " + why + "; login failures are not detected",
+			Remediation: "Run: systemctl restart nftband",
+		})
+		return h
+	}
+	if why != "" {
+		h.Input = InputUnknown
+		moduleFindings = append(moduleFindings, Finding{
+			Code:        CodeLoginMonInputUnknown,
+			Severity:    SeverityWarn,
+			Component:   "module",
+			Message:     "LoginMon log sources UNKNOWN (" + strings.Join(loginMonSourceNames, ", ") + "): " + why,
+			Remediation: "Run: systemctl status nftband",
+		})
+		return h
+	}
 	for _, s := range srcs {
 		h.Input = worseInputState(h.Input, s.State)
 	}
-	if h.Config == ConfigEnabled {
-		for _, s := range srcs {
-			switch s.State {
-			case InputWarnNoLogs:
-				// Stack/source present but produced no readable logs → actionable.
-				if loginMonSourceAcked(s.Name) {
-					moduleFindings = append(moduleFindings, Finding{
-						Code:      CodeLoginMonNoInput,
-						Severity:  SeverityInfo,
-						Component: "module",
-						Message:   "LoginMon " + s.Name + " source present but produced no readable logs" + loginMonReasonSuffix(s.Reason) + " — operator-acked via LOGINMON_SOURCE_ACK (starved by design); no action needed",
-					})
-				} else {
-					moduleFindings = append(moduleFindings, Finding{
-						Code:        CodeLoginMonNoInput,
-						Severity:    SeverityWarn,
-						Component:   "module",
-						Message:     "LoginMon " + s.Name + " source present but produced no readable logs" + loginMonReasonSuffix(s.Reason),
-						Remediation: loginMonRemediation(s.Name),
-					})
-				}
-			case InputNoLogs:
-				// Source/stack structurally absent on this host → benign, no action.
-				moduleFindings = append(moduleFindings, Finding{
-					Code:      CodeLoginMonNoInput,
-					Severity:  SeverityInfo,
-					Component: "module",
-					Message:   "LoginMon " + s.Name + " source not present on this host" + loginMonReasonSuffix(s.Reason) + "; no action needed",
-				})
+	for _, s := range srcs {
+		f := Finding{Code: CodeLoginMonNoInput, Severity: SeverityWarn, Component: "module"}
+		switch s.State {
+		case InputOK:
+			continue
+		case InputWarnNoLogs:
+			// Stack/source present but produced no readable logs → actionable.
+			f.Message = "LoginMon " + s.Name + " source present but produced no readable logs" + loginMonReasonSuffix(s.Reason)
+			if loginMonSourceAcked(s.Name) {
+				f.Severity = SeverityInfo
+				f.Message += " — operator-acked via LOGINMON_SOURCE_ACK (starved by design); no action needed"
+			} else {
+				f.Remediation = loginMonRemediation(s.Name)
 			}
+		case InputNoLogs:
+			// Source/stack structurally absent on this host → benign, no action.
+			f.Severity = SeverityInfo
+			f.Message = "LoginMon " + s.Name + " source not present on this host" + loginMonReasonSuffix(s.Reason) + "; no action needed"
+		case InputWatcherDegraded:
+			f.Message = "LoginMon " + s.Name + " watcher is DEGRADED: it stopped and is being restarted; login failures can be missed" + loginMonReasonSuffix(s.Reason)
+			f.Remediation = "Run: journalctl -u nftband -n 50"
+		case InputWatcherDown:
+			f.Message = "LoginMon " + s.Name + " watcher is DOWN: it fails again and again; login failures from this source are not detected" + loginMonReasonSuffix(s.Reason)
+			f.Remediation = "Run: journalctl -u nftband -n 50; correct the cause, then: systemctl restart nftband"
+		default:
+			f.Code = CodeLoginMonInputUnknown
+			f.Message = "LoginMon " + s.Name + " source UNKNOWN" + loginMonReasonSuffix(s.Reason)
+			f.Remediation = "Run: nftban login status"
 		}
+		moduleFindings = append(moduleFindings, f)
 	}
 
 	return h
 }
 
-// loginMonSource is a per-source input-state observation parsed from a daemon
-// "[LOGINMON] <src>: state=<TOK> ... reason=<reason>" journal line.
+// loginMonSource is the state of one LoginMon source, as the running service reports it.
 type loginMonSource struct {
 	Name   string
 	State  InputState
 	Reason string
 }
 
-// loginMonSourceStates returns the per-source input-state observations for
-// LoginMon's discovered sources from the daemon's "[LOGINMON] <src>: state=..."
-// journal lines. The daemon is the authority on its own watchers; the validator
-// only reads what it already emits. Sources with no journal evidence are omitted.
-func loginMonSourceStates(ctx context.Context) []loginMonSource {
-	var out []loginMonSource
-	for _, name := range []string{"webauth", "ftpauth", "roundcube"} {
-		ev := queryJournal(ctx, JournalQuery{
-			Patterns: []string{"[LOGINMON] " + name + ": state="},
-			Since:    15 * time.Minute,
-		})
-		if ev.ErrKind != ErrNone || !ev.Found {
-			continue
-		}
-		out = append(out, loginMonSource{
-			Name:   name,
-			State:  parseLoginMonState(ev.MatchedLine),
-			Reason: parseLoginMonReason(ev.MatchedLine),
-		})
+// loginMonSourceNames are the sources that a running LoginMon always reports
+// (internal/loginmon/module.go runJournalWatcher and startFileWatchers).
+var loginMonSourceNames = []string{"journal", "webauth", "ftpauth", "roundcube"}
+
+// loginMonNotRunning: observed, not unknown. The service answered and LoginMon does not run in it.
+const loginMonNotRunning = "is enabled in the configuration, but the running service reports it as not running"
+
+// loginMonSourceStates returns the state of every LoginMon source from the service answer, or the
+// reason why no state can be given. An expected source that the answer does not contain is in the
+// list as InputUnknown; a source this version does not know is listed after the expected ones.
+func loginMonSourceStates(svcState ServiceState) ([]loginMonSource, string) {
+	mods, why := daemonModules(svcState)
+	if why != "" {
+		return nil, why
 	}
-	return out
+	lm, ok := mods["loginmon"]
+	if !ok || lm.Running == nil {
+		return nil, "the answer of nftband does not contain the LoginMon state"
+	}
+	if !*lm.Running {
+		return nil, loginMonNotRunning
+	}
+	names := append([]string(nil), loginMonSourceNames...)
+	var extra []string
+	for name := range lm.Extra.InputSources {
+		if !slices.Contains(names, name) {
+			extra = append(extra, name)
+		}
+	}
+	slices.Sort(extra)
+	var out []loginMonSource
+	for _, name := range append(names, extra...) {
+		tok, reported := lm.Extra.InputSources[name]
+		s := loginMonSource{Name: name, State: loginMonInputState(tok), Reason: lm.Extra.InputReasons[name]}
+		if s.State == InputUnknown {
+			s.Reason = "nftband has not reported this source"
+			if reported {
+				s.Reason = fmt.Sprintf("nftband reports the state %q, which this version does not know", tok)
+			}
+		}
+		out = append(out, s)
+	}
+	return out, ""
 }
 
 // loginMonReasonSuffix renders a " (reason=<r>)" suffix, or empty when absent.
@@ -590,28 +634,19 @@ func loginMonSourceAcked(name string) bool {
 func loginMonRemediation(name string) string {
 	switch name {
 	case "roundcube":
-		return "Roundcube is present but login logging is off: set $config['log_logins'] = true; in the Roundcube config (config.inc.php) so credential failures are logged, then reload the webmail PHP worker. If this host intentionally does not collect Roundcube login logs, ack it: add 'roundcube' to LOGINMON_SOURCE_ACK in conf.d/login/main.conf.local."
+		return "Roundcube is present but login logging is off: set $config['log_logins'] = true; in the Roundcube config (config.inc.php) so credential failures are logged, then reload the webmail PHP worker and run: systemctl restart nftband. If this host intentionally does not collect Roundcube login logs, ack it: add 'roundcube' to LOGINMON_SOURCE_ACK in conf.d/login/main.conf.local."
 	case "webauth":
-		return "The web stack is present but NFTBan reads no auth logs: confirm the web/panel access or auth log exists and is readable and that login attempts are logged there. If web login monitoring is not wanted on this host, ack it: add 'webauth' to LOGINMON_SOURCE_ACK in conf.d/login/main.conf.local."
+		return "The web stack is present but NFTBan reads no auth logs: confirm the web/panel access or auth log exists and is readable and that login attempts are logged there, then run: systemctl restart nftband. If web login monitoring is not wanted on this host, ack it: add 'webauth' to LOGINMON_SOURCE_ACK in conf.d/login/main.conf.local."
 	case "ftpauth":
-		return "The FTP stack is present but NFTBan reads no auth logs: confirm the FTP daemon auth log path exists and is readable and that login attempts are logged. If FTP login monitoring is not wanted on this host, ack it: add 'ftpauth' to LOGINMON_SOURCE_ACK in conf.d/login/main.conf.local."
+		return "The FTP stack is present but NFTBan reads no auth logs: confirm the FTP daemon auth log path exists and is readable and that login attempts are logged, then run: systemctl restart nftband. If FTP login monitoring is not wanted on this host, ack it: add 'ftpauth' to LOGINMON_SOURCE_ACK in conf.d/login/main.conf.local."
 	default:
 		return "Confirm the " + name + " log path is present and readable and that the application logs auth events; or ack it via LOGINMON_SOURCE_ACK in conf.d/login/main.conf.local if starved by design."
 	}
 }
 
-// parseLoginMonState extracts the input-state token from a "[LOGINMON] <src>: state=<TOK> ..."
-// line and maps it to the InputState vocabulary.
-func parseLoginMonState(line string) InputState {
-	const marker = "state="
-	i := strings.Index(line, marker)
-	if i < 0 {
-		return InputUnknown
-	}
-	tok := line[i+len(marker):]
-	if j := strings.IndexAny(tok, " \t\r\n"); j >= 0 {
-		tok = tok[:j]
-	}
+// loginMonInputState maps a state word of the service (internal/loginmon/module.go inputState*)
+// to the InputState vocabulary. Anything else is unknown, never ok.
+func loginMonInputState(tok string) InputState {
 	switch tok {
 	case "OK":
 		return InputOK
@@ -619,32 +654,22 @@ func parseLoginMonState(line string) InputState {
 		return InputWarnNoLogs
 	case "NO_LOGS":
 		return InputNoLogs
+	case "WATCHER_DEGRADED":
+		return InputWatcherDegraded
+	case "WATCHER_DOWN":
+		return InputWatcherDown
 	default:
 		return InputUnknown
 	}
 }
 
-// parseLoginMonReason extracts the reason token from a
-// "[LOGINMON] <src>: state=<TOK> ... reason=<reason>" line, or "" if absent.
-// The reason (e.g. no_web_stack vs web_stack_present_no_access_logs) is what
-// lets an operator tell "not installed here" from "installed but unreadable".
-func parseLoginMonReason(line string) string {
-	const marker = "reason="
-	i := strings.Index(line, marker)
-	if i < 0 {
-		return ""
-	}
-	tok := line[i+len(marker):]
-	if j := strings.IndexAny(tok, " \t\r\n"); j >= 0 {
-		tok = tok[:j]
-	}
-	return tok
-}
-
-// worseInputState returns the higher-severity of two input states
-// (no_logs > warn_no_logs > ok > unknown).
+// worseInputState returns the higher-severity of two input states (watcher_down >
+// watcher_degraded > no_logs > warn_no_logs > unknown > ok; "" is "nothing seen yet").
+// v1.242: unknown ranks above ok, so one source that was not observed is never hidden by
+// another one that is fine.
 func worseInputState(a, b InputState) InputState {
-	rank := map[InputState]int{InputUnknown: 0, InputOK: 1, InputWarnNoLogs: 2, InputNoLogs: 3}
+	rank := map[InputState]int{InputOK: 1, InputUnknown: 2, InputWarnNoLogs: 3, InputNoLogs: 4,
+		InputWatcherDegraded: 5, InputWatcherDown: 6}
 	if rank[b] > rank[a] {
 		return b
 	}

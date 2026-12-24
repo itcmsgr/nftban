@@ -9,7 +9,7 @@
 // meta:version="1.0.0"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-06-13"
-// meta:description="Tests for v1.183 HEALTH-NO-INPUT-AXIS increment 2: the validator derives an internal LoginMon input-readability state from the daemon's '[LOGINMON] <src>: state=...' journal lines (parseLoginMonState/worseInputState/loginMonInputState). An enabled-but-starved source (WARN_NO_LOGS/NO_LOGS) emits a CodeLoginMonNoInput finding so it is visible in nftban health instead of reading healthy; worst-of precedence across sources. The frozen M81-6 health-output schema is NOT extended (Input stays internal json:- ; a first-class JSON axis awaits SCHEMA-UNFREEZE)."
+// meta:description="Tests for v1.183 HEALTH-NO-INPUT-AXIS increment 2: the validator derives an internal LoginMon input-readability state from the source states nftband reports (v1.242: the modules answer; before that its journal lines). An enabled-but-starved source (WARN_NO_LOGS/NO_LOGS) emits a CodeLoginMonNoInput finding so it is visible in nftban health instead of reading healthy; worst-of precedence across sources. The frozen M81-6 health-output schema is NOT extended (Input stays internal json:- ; a first-class JSON axis awaits SCHEMA-UNFREEZE)."
 //
 // meta:inventory.files="loginmon_input_axis_test.go"
 // meta:inventory.binaries=""
@@ -27,31 +27,14 @@ import (
 	"testing"
 )
 
-func TestParseLoginMonState(t *testing.T) {
-	cases := map[string]InputState{
-		"2026/06/13 [LOGINMON] webauth: state=OK resolved_by=discovery files=2":                    InputOK,
-		"2026/06/13 [LOGINMON] webauth: state=WARN_NO_LOGS resolved_by=discovery files=0 reason=x": InputWarnNoLogs,
-		"2026/06/13 [LOGINMON] ftpauth: state=NO_LOGS resolved_by=discovery files=0 reason=y":      InputNoLogs,
-		"2026/06/13 [LOGINMON] ftpauth: state=BOGUS":                                               InputUnknown,
-		"no marker here": InputUnknown,
-	}
-	for line, want := range cases {
-		if got := parseLoginMonState(line); got != want {
-			t.Errorf("parseLoginMonState(%q)=%q want %q", line, got, want)
-		}
-	}
-}
-
-func TestParseLoginMonReason(t *testing.T) {
-	cases := map[string]string{
-		"[LOGINMON] webauth: state=WARN_NO_LOGS resolved_by=discovery files=0 reason=web_stack_present_no_access_logs": "web_stack_present_no_access_logs",
-		"[LOGINMON] roundcube: state=NO_LOGS resolved_by=discovery files=0 reason=no_roundcube":                        "no_roundcube",
-		"[LOGINMON] webauth: state=OK resolved_by=discovery files=3":                                                   "", // no reason token
-		"no marker here": "",
-	}
-	for line, want := range cases {
-		if got := parseLoginMonReason(line); got != want {
-			t.Errorf("parseLoginMonReason(%q)=%q want %q", line, got, want)
+func TestLoginMonInputState(t *testing.T) {
+	for tok, want := range map[string]InputState{
+		"OK": InputOK, "WARN_NO_LOGS": InputWarnNoLogs, "NO_LOGS": InputNoLogs,
+		"WATCHER_DEGRADED": InputWatcherDegraded, "WATCHER_DOWN": InputWatcherDown,
+		"BOGUS": InputUnknown, "": InputUnknown, "ok": InputUnknown,
+	} {
+		if got := loginMonInputState(tok); got != want {
+			t.Errorf("loginMonInputState(%q)=%q want %q", tok, got, want)
 		}
 	}
 }
@@ -66,8 +49,15 @@ func TestWorseInputState(t *testing.T) {
 	if worseInputState(InputNoLogs, InputWarnNoLogs) != InputNoLogs {
 		t.Error("no_logs must beat warn_no_logs")
 	}
-	if worseInputState(InputUnknown, InputOK) != InputOK {
-		t.Error("ok must beat unknown")
+	// v1.242: the old test demanded the opposite, so a source that was not observed read as ok.
+	if worseInputState(InputOK, InputUnknown) != InputUnknown {
+		t.Error("unknown must beat ok")
+	}
+	if worseInputState("", InputOK) != InputOK {
+		t.Error("ok must beat nothing seen yet")
+	}
+	if worseInputState(InputNoLogs, InputWatcherDown) != InputWatcherDown {
+		t.Error("watcher_down must beat no_logs")
 	}
 }
 
@@ -92,11 +82,7 @@ func TestLoginMonInputAxis_BenignAbsent(t *testing.T) {
 	})
 	defer cleanup()
 
-	SetJournalReader(mockJournalReader{lines: []string{
-		"Jun 13 nftband[1]: 2026/06/13 [LOGINMON] webauth: state=NO_LOGS resolved_by=discovery files=0 reason=no_web_stack",
-		"Jun 13 nftband[1]: 2026/06/13 module_start: loginmon",
-	}})
-	defer SetJournalReader(SystemdJournalReader{})
+	stubSources(t, map[string]string{"webauth": "NO_LOGS no_web_stack"})
 
 	moduleFindings = nil
 	h := evaluateLoginMon(ServiceState{Nftband: RuntimeRunning})
@@ -122,10 +108,7 @@ func TestLoginMonInputAxis_NoRoundcubeBenign(t *testing.T) {
 	})
 	defer cleanup()
 
-	SetJournalReader(mockJournalReader{lines: []string{
-		"Jun 13 nftband[1]: 2026/06/13 [LOGINMON] roundcube: state=NO_LOGS resolved_by=discovery files=0 reason=no_roundcube",
-	}})
-	defer SetJournalReader(SystemdJournalReader{})
+	stubSources(t, map[string]string{"roundcube": "NO_LOGS no_roundcube"})
 
 	moduleFindings = nil
 	_ = evaluateLoginMon(ServiceState{Nftband: RuntimeRunning})
@@ -144,11 +127,7 @@ func TestLoginMonInputAxis_Starved(t *testing.T) {
 	})
 	defer cleanup()
 
-	SetJournalReader(mockJournalReader{lines: []string{
-		"Jun 13 nftband[1]: 2026/06/13 [LOGINMON] webauth: state=WARN_NO_LOGS resolved_by=discovery files=0 reason=web_stack_present_no_access_logs",
-		"Jun 13 nftband[1]: 2026/06/13 module_start: loginmon",
-	}})
-	defer SetJournalReader(SystemdJournalReader{})
+	stubSources(t, map[string]string{"webauth": "WARN_NO_LOGS web_stack_present_no_access_logs"})
 
 	moduleFindings = nil
 	h := evaluateLoginMon(ServiceState{Nftband: RuntimeRunning})
@@ -176,11 +155,7 @@ func TestLoginMonInputAxis_MixedSources(t *testing.T) {
 	})
 	defer cleanup()
 
-	SetJournalReader(mockJournalReader{lines: []string{
-		"Jun 13 nftband[1]: 2026/06/13 [LOGINMON] webauth: state=WARN_NO_LOGS resolved_by=discovery files=0 reason=web_stack_present_no_access_logs",
-		"Jun 13 nftband[1]: 2026/06/13 [LOGINMON] roundcube: state=NO_LOGS resolved_by=discovery files=0 reason=no_roundcube",
-	}})
-	defer SetJournalReader(SystemdJournalReader{})
+	stubSources(t, map[string]string{"webauth": "WARN_NO_LOGS web_stack_present_no_access_logs", "roundcube": "NO_LOGS no_roundcube"})
 
 	moduleFindings = nil
 	_ = evaluateLoginMon(ServiceState{Nftband: RuntimeRunning})
@@ -199,12 +174,7 @@ func TestLoginMonInputAxis_OK(t *testing.T) {
 	})
 	defer cleanup()
 
-	SetJournalReader(mockJournalReader{lines: []string{
-		"Jun 13 nftband[1]: 2026/06/13 [LOGINMON] webauth: state=OK resolved_by=discovery files=3",
-		"Jun 13 nftband[1]: 2026/06/13 module_start: loginmon",
-		"Jun 13 nftband[1]: 2026/06/13 [LOGINMON] exim: resolved_by=distroconf",
-	}})
-	defer SetJournalReader(SystemdJournalReader{})
+	stubSources(t, map[string]string{"webauth": "OK"})
 
 	moduleFindings = nil
 	h := evaluateLoginMon(ServiceState{Nftband: RuntimeRunning})

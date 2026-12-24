@@ -291,6 +291,25 @@ _fth_compute_breaches() {
     FTH_REASON=$(IFS='; '; echo "${reasons[*]}")
 }
 
+# _fth_compact_reason <reason>: "reset <time>: <text> (prior: <reason before it>)" with ONE prior.
+# v1.242 (STATUS-JSON-ANOMALY-REASON-GROWS-WITH-EVERY-REBUILD): every reset put the whole old
+# text into the new one, so the value grew with each rebuild. Kept: the newest reset and the last
+# REAL reason; a prior that is only another reset says nothing and is dropped. At most 500
+# characters. _fth_write_json uses it for every write, so a value that has already grown becomes
+# small at the next rebuild.
+_fth_compact_reason() {
+    local r="${1:-}" m=" (prior: " inner rest n
+    if [[ "$r" == "reset "*"$m"* ]]; then
+        inner="${r##*"$m"}"
+        rest="${r//"$m"/}"; n=$(( (${#r} - ${#rest}) / ${#m} ))
+        while (( n > 0 )) && [[ "$inner" == *")" ]]; do inner="${inner%)}"; n=$((n - 1)); done
+        r="${r%%"$m"*}"
+        if [[ -n "$inner" && "$inner" != "reset "* ]]; then r="${r}${m}${inner})"; fi
+    fi
+    if (( ${#r} > 500 )); then r="${r:0:497}..."; fi
+    printf '%s' "$r"
+}
+
 # -----------------------------------------------------------------------------
 # Persist: atomic write of the state JSON.
 # -----------------------------------------------------------------------------
@@ -300,6 +319,7 @@ _fth_write_json() { # <svc> <floor> <tbl> <bl> <na> <atomic Y/N> <trigger> <dur_
     local dir; dir=$(dirname "$FTH_STATE_FILE")
     mkdir -p "$dir" 2>/dev/null || true
     local tmp="${FTH_STATE_FILE}.tmp.$$"
+    reason=$(_fth_compact_reason "$reason")
     # Escape reason for JSON (quotes/backslashes).
     local esc=${reason//\\/\\\\}; esc=${esc//\"/\\\"}
     printf '{\n  "schema": "fth-1",\n  "service_port_breach_count": %d,\n  "floor_breach_count": %d,\n  "table_absent_while_committed_count": %d,\n  "blacklist_empty_during_refresh_count": %d,\n  "non_atomic_rebuild_count": %d,\n  "last_rebuild_atomic": %s,\n  "last_trigger": "%s",\n  "last_duration_ms": %d,\n  "last_transition_anomaly_at": "%s",\n  "last_transition_anomaly_reason": "%s"\n}\n' \
@@ -417,7 +437,8 @@ fth_eval_health() {
 # cumulative harm counters ONLY after a fresh live probe proves there is NO
 # current breach (floor / service-port / table all clean). REFUSES (rc 2) if any
 # current breach remains — it must never mask a live condition. Preserves the
-# prior anomaly timestamp as audit history and records the reset reason.
+# prior anomaly timestamp as audit history and records the reset reason with the last real reason
+# before it (_fth_compact_reason).
 #
 # Touches ONLY the state JSON via the product writer (_fth_write_json) — NO nft
 # set/ban mutation, NO `firewall reset --force`, NO manual JSON edit, NO ban loss.

@@ -1232,6 +1232,9 @@ export -f nftban_kv 2>/dev/null || true
 #     exist, append a footer with the hidden count + "use --verbose to show".
 #   - verbose=true: show ALL findings regardless of severity (no footer).
 #   - Zero visible: "Findings: none" (+ hidden-INFO footer if any INFO exist).
+#   - v1.242 (UPDATE-15): a source the operator acknowledged (LOGINMON_SOURCE_ACK) has no logs
+#     and is not resolved, so its INFO finding is never hidden: without --verbose it is listed
+#     under "Acknowledged" and is not part of the hidden count.
 # Emits a leading blank line, matching the original block's placement.
 #
 # Usage: nftban_render_findings "<validator_json>" [verbose]   # verbose: true|false (default false)
@@ -1240,13 +1243,15 @@ export -f nftban_kv 2>/dev/null || true
 nftban_render_findings() {
     local _json="${1:-}"
     local _verbose="${2:-false}"
-    local total_count info_count visible_count
+    local total_count info_count visible_count acked=""
     total_count=$(echo "$_json" | jq '.findings | length' 2>/dev/null || echo "0")
     info_count=$(echo "$_json" | jq '[.findings[] | select(.severity == "info" or .severity == "INFO")] | length' 2>/dev/null || echo "0")
     if [[ "$_verbose" == "true" ]]; then
         visible_count="$total_count"
     else
         visible_count=$((total_count - info_count))
+        acked=$(echo "$_json" | jq -r '.findings[] | select((.severity | ascii_downcase) == "info" and (.message | contains("operator-acked"))) | "    [ACK] \(.code): \(.message | gsub("\n"; " "))"' 2>/dev/null) || acked=""
+        [[ -z "$acked" ]] || info_count=$((info_count - $(grep -c '' <<<"$acked")))
     fi
 
     echo ""
@@ -1267,6 +1272,7 @@ nftban_render_findings() {
             echo "  Findings: none"
         fi
     fi
+    [[ -z "$acked" ]] || printf '  Acknowledged by the operator, not resolved:\n%s\n' "$acked"
 }
 export -f nftban_render_findings 2>/dev/null || true
 

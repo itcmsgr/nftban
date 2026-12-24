@@ -257,33 +257,8 @@ _unit_is_active() {
     [[ "${_UNIT_STATE[$unit]:-inactive}" == "active" ]]
 }
 
-# EVE RULES_LOADED TAIL READ (v1.241, UX-STATUS-GREPS-WHOLE-SURICATA-EVE-FILE-26S)
-# Suricata writes "rules_loaded" in every stats event (stats.interval, default 8 s), so the
-# newest value is near the end of the EVE file. Reading the whole file took 26 s of a 29.7 s
-# `nftban status` on a 5 GB eve-alerts.json (lab2, 2026-12-13); only the last 4 MiB is read.
-# Args: EVE files in order. Prints the newest value from the first file whose window has one
-# > 0; "0" when only zero values were seen; NOTHING when no readable file had the key in its
-# window (unknown, never 0: the caller must not print BROKEN for it).
-_status_eve_rules_loaded() {
-    local ef hits last saw_zero=false
-    local win=4194304
-    for ef in "$@"; do
-        [[ -f "$ef" && -r "$ef" ]] || continue
-        # Process substitution, not a pipe: grep consumes the whole bounded window.
-        hits=$(grep -o '"rules_loaded":[0-9][0-9]*' < <(tail -c "$win" -- "$ef" 2>/dev/null) 2>/dev/null) || hits=""
-        [[ -n "$hits" ]] || continue
-        last="${hits##*$'\n'}"
-        last="${last##*:}"
-        [[ "$last" =~ ^[0-9]+$ ]] || continue
-        if (( 10#$last > 0 )); then
-            echo "$last"
-            return 0
-        fi
-        saw_zero=true
-    done
-    if [[ "$saw_zero" == "true" ]]; then echo 0; fi
-    return 0
-}
+# _status_eve_rules_loaded (newest Suricata rule count, last 4 MiB only) is in
+# lib/nftban_file_utils.sh since v1.242: the Suricata health check reads the same value.
 
 # THREAT FEEDS LINE (v1.241, BUG-STATUS-THREAT-FEEDS-ACTIVE-COUNTS-SELECTED-WHILE-SWITCH-OFF)
 # Arg: the `nftban-core feeds status --json` document (may be empty). Prints "TEXT|HINT".
@@ -1619,6 +1594,7 @@ _status_section_protection() {
     fi
     IFS='|' read -r _v_st _v_why _v_next <<<"$(_status_verdict_pick "$_vd" ddos)"
     printf "  %-20s %s\n" "DDoS................" "${_v_st} — ${_v_why}"
+    local _ddos_st="$_v_st" _ddos_why="$_v_why"   # for the Detection Modes block below
     _status_verdict_next_row "$_v_st" "$_v_next"
 
     # Port-scan Detection — v1.83 DUP-3: read from validator JSON
@@ -1678,8 +1654,11 @@ _status_section_protection() {
                 if [[ "$_ddos_eff" == suricata ]] && declare -F nftban_module_mode_unadmitted >/dev/null 2>&1 \
                    && _ddos_warn=$(nftban_module_mode_unadmitted ddos suricata); then
                     echo "    DDoS: suricata mode — WARN: ${_ddos_warn}"
-                else
+                elif [[ "$_ddos_st" == ACTIVE ]]; then
                     echo "    DDoS: Active (connection rate limiting + SYN flood protection)"
+                else
+                    # v1.242: this block runs on the configuration switch; "Active" needs the verdict.
+                    echo "    DDoS: ${_ddos_st}: ${_ddos_why} (switched on, not confirmed active; see: nftban ddos status)"
                 fi
             fi
             echo ""
@@ -2289,7 +2268,8 @@ _status_section_health() {
     # v1.241 (SB1/SB2, owner): this line reports the recorded health result only. No result is
     # UNKNOWN, never taken from the enforcement state, and an ERROR stays ERROR while the
     # firewall is PROTECTED (enforcement is the State line).
-    [[ -n "$health_status" ]] || health_status="UNKNOWN"
+    local _hc_recorded=1
+    [[ -n "$health_status" ]] || { health_status="UNKNOWN"; _hc_recorded=0; }
     # v1.153 UX-A6: this is the HEALTH section's own roll-up, not a second
     # authoritative posture verdict. Label it "Health" so the authoritative
     # firewall posture is stated once (in the State line), and the health
@@ -2309,7 +2289,7 @@ _status_section_health() {
     local _health_render="$health_status"
     # v1.241 UX-12: a recorded result older than the daily health timer's bound is shown
     # with its age, so an old PROTECTED is not read as the state now.
-    if [[ "$health_status" == "UNKNOWN" ]]; then
+    if [[ $_hc_recorded -eq 0 ]]; then
         _health_render="UNKNOWN (no health check result recorded)"
     elif ! _status_health_cache_fresh "$_hc_age"; then
         if [[ "$_hc_age" =~ ^[0-9]+$ ]]; then
@@ -2317,6 +2297,10 @@ _status_section_health() {
         else
             _health_render="${_health_render} (age unknown; run: nftban health check --cache-status)"
         fi
+    fi
+    # v1.242: a recorded UNKNOWN = the last health check could not read every module state.
+    if [[ "$health_status" == UNKNOWN && $_hc_recorded -eq 1 ]]; then
+        _health_render="${_health_render} — a module state could not be read; run: nftban health"
     fi
     (( _fth_crit == 1 )) && _health_render="${_health_render} — ⚠ firewall-transition alarm (see FW Transition)"
     nftban_kv "Health" "$_health_render"
@@ -2377,8 +2361,8 @@ _status_section_health() {
     # ==========================================================================
     # Memory Protection Status (only show if notable)
     # ==========================================================================
-    local protection_file="/var/lib/nftban/state/protection.json"
-    local permanent_bans_file="/var/lib/nftban/state/permanent_bans.json"
+    local protection_file="${NFTBAN_STATE_DIR:-/var/lib/nftban/state}/protection.json"
+    local permanent_bans_file="${NFTBAN_STATE_DIR:-/var/lib/nftban/state}/permanent_bans.json"
 
     # Check memory pressure level from cgroup (v2)
     local pressure_file="/sys/fs/cgroup/system.slice/nftband.service/memory.pressure"
@@ -2404,32 +2388,26 @@ _status_section_health() {
     fi
 
     # Check if memory protection is active (feeds/geoban skipped)
-    if [[ -f "$protection_file" ]]; then
-        local feeds_skipped geoban_skipped
-        feeds_skipped=$(jq -r '.feeds_skipped // false' "$protection_file" 2>/dev/null || echo "false")
-        geoban_skipped=$(jq -r '.geoban_skipped // false' "$protection_file" 2>/dev/null || echo "false")
-
-        if [[ "$feeds_skipped" == "true" || "$geoban_skipped" == "true" ]]; then
-            local skipped_items=""
-            [[ "$feeds_skipped" == "true" ]] && skipped_items="feeds"
-            [[ "$geoban_skipped" == "true" ]] && skipped_items="${skipped_items:+$skipped_items+}geoban"
-            printf "  %-20s 💾 Active (%s skipped)\n" "Memory Protection..." "$skipped_items"
-        fi
+    local feeds_skipped geoban_skipped
+    IFS=' ' read -r feeds_skipped geoban_skipped < <(nftban_protection_skips "$protection_file") || true
+    if [[ "$feeds_skipped" == "true" || "$geoban_skipped" == "true" ]]; then
+        local skipped_items=""
+        [[ "$feeds_skipped" == "true" ]] && skipped_items="feeds"
+        [[ "$geoban_skipped" == "true" ]] && skipped_items="${skipped_items:+$skipped_items+}geoban"
+        printf "  %-20s 💾 Active (%s skipped)\n" "Memory Protection..." "$skipped_items"
+    elif [[ "$feeds_skipped" != "false" ]]; then
+        printf "  %-20s %s\n" "Memory Protection..." "UNKNOWN — $protection_file could not be read"
     fi
 
-    # Count permanent bans if any exist
-    if [[ -f "$permanent_bans_file" ]]; then
-        local perm_count
-        perm_count=$(jq -r '.bans | length // 0' "$permanent_bans_file" 2>/dev/null || echo "0")
-        if [[ "$perm_count" =~ ^[0-9]+$ ]] && [[ "$perm_count" -gt 0 ]]; then
-            local protected_count
-            protected_count=$(jq -r '[.bans[]] | map(select(.protected == true)) | length // 0' "$permanent_bans_file" 2>/dev/null || echo "0")
-            if [[ "$protected_count" =~ ^[0-9]+$ ]] && [[ "$protected_count" -gt 0 ]]; then
-                printf "  %-20s %d (%d protected)\n" "Permanent Bans......" "$perm_count" "$protected_count"
-            else
-                printf "  %-20s %d\n" "Permanent Bans......" "$perm_count"
-            fi
-        fi
+    # Count permanent bans if any exist. v1.242: a file that could not be read is UNKNOWN; it had no row.
+    local perm_count protected_count
+    IFS=' ' read -r perm_count protected_count < <(nftban_permanent_ban_counts "$permanent_bans_file") || true
+    if [[ ! "$perm_count" =~ ^[0-9]+$ ]]; then
+        printf "  %-20s %s\n" "Permanent Bans......" "UNKNOWN — $permanent_bans_file could not be read"
+    elif [[ "$perm_count" -gt 0 && "$protected_count" -gt 0 ]]; then
+        printf "  %-20s %d (%d protected)\n" "Permanent Bans......" "$perm_count" "$protected_count"
+    elif [[ "$perm_count" -gt 0 ]]; then
+        printf "  %-20s %d\n" "Permanent Bans......" "$perm_count"
     fi
 
     # Quick security hardening check (systemd NoNewPrivileges)
@@ -2975,6 +2953,13 @@ _status_verdict_validator_lines() {
                 | select(((.code // "") | startswith($code))
                          or (.code == "VAL-MODULE-001" and ((.message // "") | startswith($m + ":"))))
                 | (.message // "" | gsub("[|\n]"; " "))] | first // "") as $f
+            # v1.242 (UPDATE-15): the running service gave no state for this module or source.
+            | ([.findings[]? | select(.code == "VAL-LOGINMON-003" or .code == "VAL-BOTGUARD-002")
+                | select(.code | startswith($code)) | (.message // "" | gsub("[|\n]"; " "))] | first // "") as $u
+            # An acknowledged source has no logs and is not resolved: it stays in the text.
+            | ([.findings[]? | select((.code // "") | startswith($code)) | (.message // "")
+                | select(contains("operator-acked")) | capture("^LoginMon (?<s>[a-z]+) source").s]
+                | if length > 0 then "; acknowledged without logs: " + join(", ") else "" end) as $ack
             | if $x == null then "\($m)|UNKNOWN|module not in the validator document|nftban health --json"
               elif $x.config == "disabled" then "\($m)|DISABLED|turned off in the configuration|-"
               elif $x.config != "enabled" then "\($m)|UNKNOWN|config state \($x.config)|nftban health --json"
@@ -2982,8 +2967,9 @@ _status_verdict_validator_lines() {
               elif ($x.structural // "unknown") != "present" then "\($m)|UNKNOWN|kernel objects not established (\($x.structural // "not reported"))|nftban health --json"
               elif $x.runtime == "stopped" then "\($m)|FAILED|enabled but the daemon is not running|systemctl start nftband"
               elif ($x.effective // "") == "" then "\($m)|UNKNOWN|enforcement could not be read|nftban health"
-              elif $f != "" then "\($m)|DEGRADED|\($f)|nftban health"
-              else "\($m)|ACTIVE|\($x.effective)|-" end' <<<"$v" 2>/dev/null \
+              elif $u != "" then "\($m)|UNKNOWN|\($u)\($ack)|nftban health"
+              elif $f != "" then "\($m)|DEGRADED|\($f)\($ack)|nftban health"
+              else "\($m)|ACTIVE|\($x.effective)\($ack)|-" end' <<<"$v" 2>/dev/null \
             || printf '%s|UNKNOWN|validator document unreadable|nftban health --json\n' "$m"
     done
     if [[ -z "$v" ]]; then
@@ -3262,18 +3248,23 @@ output_json() {
     # surfaced for transparency / drift detection but `authority`="kernel"
     # tells JSON consumers which field to trust. kernel_elements is kept as
     # a backward-compat alias for kernel_total.
-    local cache_count=0 source_index_count=0
+    # v1.242: null when it was not read (no fresh cache, no answer of the daemon). The daemon was
+    # asked through nftban_ipc_call, which does not exist, so source_index_count was always 0.
+    local cache_count="" source_index_count=""
     if declare -f nftban_stats_get_unified >/dev/null 2>&1; then
-        cache_count=$(nftban_stats_get_unified ".blacklist.total" 2>/dev/null || echo 0)
+        cache_count=$(nftban_stats_get_unified ".blacklist.total" 2>/dev/null) || cache_count=""
     fi
-    if [[ -S /run/nftban/nftband.sock ]]; then
-        local si_resp
-        si_resp=$(nftban_ipc_call "source_index_count" 2>/dev/null || echo "")
-        if [[ -n "$si_resp" ]]; then
-            source_index_count=$(echo "$si_resp" | grep -o '"count":[0-9]*' | head -1 | cut -d: -f2)
-            source_index_count=${source_index_count:-0}
-        fi
+    [[ "$cache_count" =~ ^[0-9]+$ ]] || cache_count=null
+    # Not asked when the service is stopped: the socket unit would start it.
+    if _unit_is_active nftband.service; then
+        # In a subshell: the library brings its own names. A short limit: this is a read.
+        source_index_count=$(
+            export NFTBAN_IPC_TIMEOUT="${NFTBAN_TIMEOUT_FAST:-5}"
+            source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_ipc.sh" >/dev/null 2>&1 || exit 0
+            nft_ipc_request source_index_count 2>/dev/null | jq -r 'select(.success == true) | .data.count' 2>/dev/null
+        ) || source_index_count=""
     fi
+    [[ "$source_index_count" =~ ^[0-9]+$ ]] || source_index_count=null
     echo "    \"counts\": {"
     echo "      \"authority\": \"kernel\","
     # These siblings of banned_ips must be JSON too. When PR3 made the counts
@@ -3448,51 +3439,48 @@ output_json() {
     local health_status="unknown"
     if (( _health_ran == 1 )); then
         case $health_exit in
-            0) health_status="protected" ;;
+            0) health_status="protected"
+               # v1.242: clean, but a protection in use was not checked: not "protected".
+               [[ ${NFTBAN_HEALTH_NOTCHECKED_COUNT:-0} -eq 0 ]] || health_status="unknown" ;;
             1) health_status="warnings" ;;
             2) health_status="errors" ;;
         esac
     fi
 
     # Memory protection state for JSON
-    local json_pressure_level="normal"
-    local json_pressure_pct=0
-    local json_feeds_skipped=false
-    local json_geoban_skipped=false
-    local json_perm_bans=0
-    local json_perm_protected=0
+    # v1.242: a value that was not read is null (level: unknown), not 0, false or normal.
+    local json_pressure_level="unknown"
+    local json_pressure_pct=""
+    local json_feeds_skipped json_geoban_skipped json_protection_active=false
+    local json_perm_bans json_perm_protected
 
     # Check memory pressure from cgroup
     local json_pressure_file="/sys/fs/cgroup/system.slice/nftband.service/memory.pressure"
     if [[ -f "$json_pressure_file" ]]; then
-        json_pressure_pct=$(awk '/^some/ {gsub(/avg10=/, ""); printf "%.0f", $2}' "$json_pressure_file" 2>/dev/null || echo "0")
-        if [[ $json_pressure_pct -gt 80 ]]; then
+        json_pressure_pct=$(awk '/^some/ {gsub(/avg10=/, ""); printf "%.0f", $2}' "$json_pressure_file" 2>/dev/null) || json_pressure_pct=""
+        if [[ ! "$json_pressure_pct" =~ ^[0-9]+$ ]]; then
+            json_pressure_pct=""
+        elif [[ $json_pressure_pct -gt 80 ]]; then
             json_pressure_level="critical"
         elif [[ $json_pressure_pct -gt 50 ]]; then
             json_pressure_level="high"
         elif [[ $json_pressure_pct -gt 25 ]]; then
             json_pressure_level="warning"
+        else
+            json_pressure_level="normal"
         fi
     fi
 
     # Check protection state
-    local json_protection_file="/var/lib/nftban/state/protection.json"
-    if [[ -f "$json_protection_file" ]]; then
-        local fs gs
-        fs=$(jq -r '.feeds_skipped // false' "$json_protection_file" 2>/dev/null || echo "false")
-        gs=$(jq -r '.geoban_skipped // false' "$json_protection_file" 2>/dev/null || echo "false")
-        [[ "$fs" == "true" ]] && json_feeds_skipped=true
-        [[ "$gs" == "true" ]] && json_geoban_skipped=true || true
+    IFS=' ' read -r json_feeds_skipped json_geoban_skipped < <(nftban_protection_skips "${NFTBAN_STATE_DIR:-/var/lib/nftban/state}/protection.json") || true
+    if [[ "$json_feeds_skipped" == "true" || "$json_geoban_skipped" == "true" ]]; then
+        json_protection_active=true
+    elif [[ "$json_feeds_skipped" != "false" ]]; then
+        json_protection_active=null json_feeds_skipped=null json_geoban_skipped=null
     fi
 
     # Check permanent bans
-    local json_perm_file="/var/lib/nftban/state/permanent_bans.json"
-    if [[ -f "$json_perm_file" ]]; then
-        json_perm_bans=$(jq -r '.bans | length // 0' "$json_perm_file" 2>/dev/null || echo "0")
-        json_perm_protected=$(jq -r '[.bans[]] | map(select(.protected == true)) | length // 0' "$json_perm_file" 2>/dev/null || echo "0")
-        [[ ! "$json_perm_bans" =~ ^[0-9]+$ ]] && json_perm_bans=0
-        [[ ! "$json_perm_protected" =~ ^[0-9]+$ ]] && json_perm_protected=0 || true
-    fi
+    IFS=' ' read -r json_perm_bans json_perm_protected < <(nftban_permanent_ban_counts "${NFTBAN_STATE_DIR:-/var/lib/nftban/state}/permanent_bans.json") || true
 
     # Check binary integrity for JSON output
     local json_binaries_valid=true
@@ -3525,16 +3513,16 @@ output_json() {
     echo "    },"
     echo "    \"memory_pressure\": {"
     echo "      \"level\": \"$json_pressure_level\","
-    echo "      \"percent\": $json_pressure_pct"
+    echo "      \"percent\": ${json_pressure_pct:-null}"
     echo "    },"
     echo "    \"memory_protection\": {"
-    echo "      \"active\": $( [[ "$json_feeds_skipped" == "true" || "$json_geoban_skipped" == "true" ]] && echo "true" || echo "false" ),"
+    echo "      \"active\": $json_protection_active,"
     echo "      \"feeds_skipped\": $json_feeds_skipped,"
     echo "      \"geoban_skipped\": $json_geoban_skipped"
     echo "    },"
     echo "    \"permanent_bans\": {"
-    echo "      \"total\": $json_perm_bans,"
-    echo "      \"protected\": $json_perm_protected"
+    echo "      \"total\": $(nftban_count_json "$json_perm_bans"),"
+    echo "      \"protected\": $(nftban_count_json "$json_perm_protected")"
     echo "    },"
     # v1.192.1 PR-B: harm-keyed firewall transition health.
     local _ftf="${NFTBAN_STATE_DIR:-/var/lib/nftban/state}/firewall_transition_health.json"

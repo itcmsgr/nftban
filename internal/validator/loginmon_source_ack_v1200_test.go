@@ -9,7 +9,7 @@
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-06-23"
 // meta:description="v1.200 (VAL-LOGINMON-002 R2): a starved LoginMon source (WARN_NO_LOGS) carries EXACT per-source remediation text and stays WARN unless the operator acks it via LOGINMON_SOURCE_ACK in conf.d/login/main.conf(.local); an acked source becomes INFO but stays VISIBLE (message says operator-acked) — never silently hidden; an absent source stays INFO; a malformed/other-source ack does not hide an unacked starved source. Schema-frozen; validator-only."
-// meta:input="setupTestConfig (temp ConfigDir + login_alert/login configs) + mockJournalReader ([LOGINMON] <src>: state=...) → evaluateLoginMon → moduleFindings"
+// meta:input="setupTestConfig (temp ConfigDir + login_alert/login configs) + stubSources (the modules answer of nftband) → evaluateLoginMon → moduleFindings"
 // meta:output="t.Error on wrong severity / missing remediation / silent hide / leaked ack"
 // meta:depends="testing,strings"
 // meta:inventory.files="internal/validator/module_health.go,etc/nftban/conf.d/login/main.conf"
@@ -27,9 +27,6 @@ import (
 	"testing"
 )
 
-const rcStarvedLine = "Jun 13 nftband[1]: 2026/06/13 [LOGINMON] roundcube: state=WARN_NO_LOGS resolved_by=discovery files=0 reason=roundcube_present_no_login_logs"
-const modStartLine = "Jun 13 nftband[1]: 2026/06/13 module_start: loginmon"
-
 // helper: run evaluateLoginMon with login enabled + the given ack value + a starved roundcube
 func runLoginMonWithAck(t *testing.T, ack string) {
 	t.Helper()
@@ -39,8 +36,7 @@ func runLoginMonWithAck(t *testing.T, ack string) {
 	}
 	cleanup := setupTestConfig(t, files)
 	defer cleanup()
-	SetJournalReader(mockJournalReader{lines: []string{rcStarvedLine, modStartLine}})
-	defer SetJournalReader(SystemdJournalReader{})
+	stubSources(t, map[string]string{"roundcube": "WARN_NO_LOGS roundcube_present_no_login_logs"})
 	moduleFindings = nil
 	evaluateLoginMon(ServiceState{Nftband: RuntimeRunning})
 }

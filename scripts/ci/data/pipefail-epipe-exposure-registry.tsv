@@ -198,7 +198,6 @@ product	cli/lib/nftban/cli/cmd_status.sh	917d1151000ee6e6	1	head	C	n/a	UNVERIFIE
 product	cli/lib/nftban/cli/cmd_status.sh	925c97db9643d092	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_status.sh	98c6ea61ad1fe862	1	head	E	n/a	UNVERIFIED	fn=_nftban_prefetch_unit_states; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_status.sh	9c8d680e1e18a3fb	1	grep-q	B	n/a	UNVERIFIED	-
-product	cli/lib/nftban/cli/cmd_status.sh	af54aca9e277f7ee	1	head	E	n/a	UNVERIFIED	fn=_nftban_prefetch_unit_states; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_status.sh	b007fde924ac8a01	1	head	A	n/a	UNVERIFIED	fn=_nftban_prefetch_unit_states; security_or_count_surface=YES; INFERRED ~65024; depends on tree size
 product	cli/lib/nftban/cli/cmd_status.sh	b11b73f79c007806	1	grep-q	E	n/a	UNVERIFIED	fn=_nftban_prefetch_unit_states; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_status.sh	bed9d4604f71bfc4	1	head	E	n/a	UNVERIFIED	fn=_nftban_prefetch_unit_states; needs a producer-size probe on a representative host
@@ -212,7 +211,6 @@ product	cli/lib/nftban/cli/cmd_support.sh	248fa90bb3ba62bd	1	head	E	n/a	UNVERIFI
 product	cli/lib/nftban/cli/cmd_support.sh	3d21d63f73fbe6cc	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_support.sh	46b6141b087d6783	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_support.sh	477c87afa388caad	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
-product	cli/lib/nftban/cli/cmd_support.sh	526c7ae486fea204	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_support.sh	53ba2c3afd8afcba	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_support.sh	7feb15fecf273826	1	head	E	n/a	UNVERIFIED	fn=_support_collect_incident_evidence; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_support.sh	9d9d8fe12e66d6fe	1	head	C	n/a	UNVERIFIED	-
