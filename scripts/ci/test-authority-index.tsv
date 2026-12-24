@@ -344,6 +344,7 @@ health_status_advice_truth_ux13_v1241_test	cli/lib/nftban/tests/health_status_ad
 health_status_verdict_truth_v1235_test	cli/lib/nftban/tests/health_status_verdict_truth_v1235_test.sh	health	test	health-truth	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 health_timer_work_result_v1239_test	cli/lib/nftban/tests/health_timer_work_result_v1239_test.sh	health	test	health-timers	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 health_timers_truth_v150_test	cli/lib/nftban/tests/health_timers_truth_v150_test.sh	health	test	health-timers	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+health_unknown_checks_verdict_v1242_test	cli/lib/nftban/tests/health_unknown_checks_verdict_v1242_test.sh	health	test	health	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	180		
 healthfix_no_usr_writes_v1241_test	cli/lib/nftban/tests/healthfix_no_usr_writes_v1241_test.sh	health	test	health	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 help_support_discoverable_ux17_v1241_test	cli/lib/nftban/tests/help_support_discoverable_ux17_v1241_test.sh	cli	test	help	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 help_truth_behaviour_v1238_test	cli/lib/nftban/tests/help_truth_behaviour_v1238_test.sh	cli	test	cli-help-truth	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			

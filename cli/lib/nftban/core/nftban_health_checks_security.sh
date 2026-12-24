@@ -1179,10 +1179,14 @@ nftban_health_check_limiter_capacity() {
     local status=$HEALTH_OK
     local limiter_issues=()
 
-    if ! command -v nft &>/dev/null || ! command -v python3 &>/dev/null; then
-        NFTBAN_HEALTH_RESULTS["limiter_capacity"]=$status
-        return $status
-    fi
+    # v1.242: a limiter that was not measured is UNKNOWN; this said OK.
+    local _tool
+    for _tool in nft python3; do
+        command -v "$_tool" &>/dev/null && continue
+        NFTBAN_HEALTH_ISSUES["limiter_capacity"]="UNKNOWN: limiter capacity was not checked: $_tool is not installed"
+        NFTBAN_HEALTH_RESULTS["limiter_capacity"]=${HEALTH_UNKNOWN:-6}
+        return "${HEALTH_UNKNOWN:-6}"
+    done
 
     local family line _dump _rc
     for family in ip ip6; do

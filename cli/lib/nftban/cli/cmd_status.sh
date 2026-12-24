@@ -3440,7 +3440,9 @@ output_json() {
     local health_status="unknown"
     if (( _health_ran == 1 )); then
         case $health_exit in
-            0) health_status="protected" ;;
+            0) health_status="protected"
+               # v1.242: clean, but a protection in use was not checked: not "protected".
+               [[ ${NFTBAN_HEALTH_NOTCHECKED_COUNT:-0} -eq 0 ]] || health_status="unknown" ;;
             1) health_status="warnings" ;;
             2) health_status="errors" ;;
         esac

@@ -119,6 +119,9 @@ nftban_health_init() {
     declare -ga NFTBAN_HEALTH_WARNINGS=()
     # shellcheck disable=SC2034  # Arrays used by render functions
     declare -ga NFTBAN_HEALTH_ERRORS=()
+    # v1.242: checks whose HEALTH_UNKNOWN is expected on a healthy host (space-separated names).
+    # The check that returns it adds its own name; every other unknown is "not checked".
+    NFTBAN_HEALTH_UNKNOWN_EXPECTED=""
 
     # Load report modules (orchestrate, don't duplicate!)
     local lib_dir="${NFTBAN_LIB_DIR}"
@@ -630,14 +633,19 @@ nftban_health_verify_installation() {
 # NFTBAN_HEALTH_{ERROR,WARNING}_COUNT, NFTBAN_HEALTH_TOTAL_CHECKS and
 # NFTBAN_HEALTH_{WARNING,ERROR}_NAMES (sorted, space-separated) for the one-line
 # renderers (brief), which used to guess a cause instead.
+# v1.242: also NFTBAN_HEALTH_UNKNOWN_COUNT (all checks without a result),
+# NFTBAN_HEALTH_NOTCHECKED_COUNT and _NAMES (those that are not expected: a protection that is in
+# use was not checked; a check of a disabled one returns OK or DISABLED, never UNKNOWN).
 _nftban_health_derive_counts() {
-    local derived_errors=0 derived_warnings=0 derived_total=0 _rk
-    local -a _warn_names=() _err_names=()
+    local derived_errors=0 derived_warnings=0 derived_total=0 derived_unknown=0 _rk
+    local -a _warn_names=() _err_names=() _nc_names=()
     for _rk in "${!NFTBAN_HEALTH_RESULTS[@]}"; do
         derived_total=$((derived_total + 1))
         case "${NFTBAN_HEALTH_RESULTS[$_rk]}" in
             2|3) derived_errors=$((derived_errors + 1)); _err_names+=("$_rk") ;;
             1)   derived_warnings=$((derived_warnings + 1)); _warn_names+=("$_rk") ;;
+            6)   derived_unknown=$((derived_unknown + 1))
+                 [[ " ${NFTBAN_HEALTH_UNKNOWN_EXPECTED:-} " == *" $_rk "* ]] || _nc_names+=("$_rk") ;;
         esac
     done
     local _w _e
@@ -649,6 +657,10 @@ _nftban_health_derive_counts() {
     _w="${_w# }"; _e="${_e# }"
     export NFTBAN_HEALTH_WARNING_NAMES="${_w% }"
     export NFTBAN_HEALTH_ERROR_NAMES="${_e% }"
+    export NFTBAN_HEALTH_UNKNOWN_COUNT=$derived_unknown
+    export NFTBAN_HEALTH_NOTCHECKED_COUNT=${#_nc_names[@]}
+    _e="$(printf '%s\n' "${_nc_names[@]+"${_nc_names[@]}"}" | sort | tr '\n' ' ')"; _e="${_e# }"
+    export NFTBAN_HEALTH_NOTCHECKED_NAMES="${_e% }"
 }
 
 nftban_health_check_all() {
@@ -679,7 +691,7 @@ nftban_health_check_all() {
     # Run security checks
     nftban_health_check_nftables_security || { ((warnings++)) || true; }
     nftban_health_check_set_sizes || { ((warnings++)) || true; }
-    nftban_health_check_limiter_capacity || { ((warnings++)) || true; }
+    nftban_health_check_limiter_capacity || { [[ $? -eq 6 ]] || ((warnings++)) || true; }   # 6 = UNKNOWN
     nftban_health_check_conflicting_firewalls || { ((warnings++)) || true; }
     nftban_health_check_ruleset_fingerprint || { ((warnings++)) || true; }
     nftban_health_check_immutable_flags || { ((warnings++)) || true; }

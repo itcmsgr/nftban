@@ -306,7 +306,11 @@ nftban_health_render_summary() {
     local warning_count="${NFTBAN_HEALTH_WARNING_COUNT:-0}"
 
     # Output summary based on status
-    if [[ $error_count -eq 0 && $warning_count -eq 0 ]]; then
+    if [[ $error_count -eq 0 && $warning_count -eq 0 && ${NFTBAN_HEALTH_NOTCHECKED_COUNT:-0} -gt 0 ]]; then
+        # v1.242: not OK, and not a warning either: the exit code stays 0.
+        echo "Health: UNKNOWN (${NFTBAN_HEALTH_NOTCHECKED_COUNT} not checked: ${NFTBAN_HEALTH_NOTCHECKED_NAMES// /, })"
+        return 0
+    elif [[ $error_count -eq 0 && $warning_count -eq 0 ]]; then
         echo "Health: OK"
         return 0
     elif [[ $error_count -eq 0 ]]; then
@@ -342,7 +346,13 @@ nftban_health_render_json() {
     elif [[ $warning_count -gt 0 ]]; then
         overall_status="warning"
         exit_code=0
+    elif [[ ${NFTBAN_HEALTH_NOTCHECKED_COUNT:-0} -gt 0 ]]; then
+        # v1.242 (BUG-HEALTH-JSON-OVERALL-OK-WHILE-CHECKS-ARE-UNKNOWN): a protection in use was
+        # not checked. Expected unknowns (first BotScan run pending, no web server) stay "ok".
+        overall_status="unknown"
     fi
+    local _nc_json=""
+    [[ -z "${NFTBAN_HEALTH_NOTCHECKED_NAMES:-}" ]] || _nc_json="\"${NFTBAN_HEALTH_NOTCHECKED_NAMES// /\", \"}\""
 
     # v1.78.0: Read NFTBan version
     local nftban_version
@@ -356,7 +366,10 @@ nftban_health_render_json() {
     echo "  \"exit_code\": $exit_code,"
     echo "  \"summary\": {"
     echo "    \"errors\": $error_count,"
-    echo "    \"warnings\": $warning_count"
+    echo "    \"warnings\": $warning_count,"
+    echo "    \"unknown\": ${NFTBAN_HEALTH_UNKNOWN_COUNT:-0},"
+    echo "    \"unknown_expected\": $(( ${NFTBAN_HEALTH_UNKNOWN_COUNT:-0} - ${NFTBAN_HEALTH_NOTCHECKED_COUNT:-0} )),"
+    echo "    \"not_checked\": [${_nc_json}]"
     echo "  },"
 
     # v1.78.0: Kernel validation data from Go validator
