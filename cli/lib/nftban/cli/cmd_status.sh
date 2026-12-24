@@ -2268,7 +2268,8 @@ _status_section_health() {
     # v1.241 (SB1/SB2, owner): this line reports the recorded health result only. No result is
     # UNKNOWN, never taken from the enforcement state, and an ERROR stays ERROR while the
     # firewall is PROTECTED (enforcement is the State line).
-    [[ -n "$health_status" ]] || health_status="UNKNOWN"
+    local _hc_recorded=1
+    [[ -n "$health_status" ]] || { health_status="UNKNOWN"; _hc_recorded=0; }
     # v1.153 UX-A6: this is the HEALTH section's own roll-up, not a second
     # authoritative posture verdict. Label it "Health" so the authoritative
     # firewall posture is stated once (in the State line), and the health
@@ -2288,7 +2289,7 @@ _status_section_health() {
     local _health_render="$health_status"
     # v1.241 UX-12: a recorded result older than the daily health timer's bound is shown
     # with its age, so an old PROTECTED is not read as the state now.
-    if [[ "$health_status" == "UNKNOWN" ]]; then
+    if [[ $_hc_recorded -eq 0 ]]; then
         _health_render="UNKNOWN (no health check result recorded)"
     elif ! _status_health_cache_fresh "$_hc_age"; then
         if [[ "$_hc_age" =~ ^[0-9]+$ ]]; then
@@ -2296,6 +2297,10 @@ _status_section_health() {
         else
             _health_render="${_health_render} (age unknown; run: nftban health check --cache-status)"
         fi
+    fi
+    # v1.242: a recorded UNKNOWN = the last health check could not read every module state.
+    if [[ "$health_status" == UNKNOWN && $_hc_recorded -eq 1 ]]; then
+        _health_render="${_health_render} — a module state could not be read; run: nftban health"
     fi
     (( _fth_crit == 1 )) && _health_render="${_health_render} — ⚠ firewall-transition alarm (see FW Transition)"
     nftban_kv "Health" "$_health_render"

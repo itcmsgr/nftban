@@ -190,6 +190,13 @@ nftban_cmd_health() {
                 # recorded as WARNING, so 'nftban status' does not show health as protected.
                 local _hc_rec="$_hc_rc"
                 if [[ "$_hc_rc" == 0 ]] && (( ${_NFTBAN_HEALTH_MODULE_ATTENTION:-0} >= 1 )); then _hc_rec=1; fi
+                # v1.242: the same for a finding of the validator. 'health' said "Action needed: WARN"
+                # and status "Modules: DEGRADED" while the recorded result said PROTECTED. A module
+                # state that nobody could read is recorded as UNKNOWN. The exit code is unchanged.
+                case "$_hc_rc:${_NFTBAN_HEALTH_FINDING_LEVEL:-none}" in
+                    0:unknown) _hc_rec=unknown ;;
+                    0:warn)    _hc_rec=1 ;;
+                esac
                 nftban_health_write_status_cache "$_hc_rec"
             fi
             return "$_hc_rc"
@@ -630,6 +637,11 @@ nftban_health_cmd_truth() {
     if [[ -n "$_schema_version" && "$_schema_version" != "$_expected_schema" ]]; then
         echo "WARNING: validator schema $_schema_version does not match expected $_expected_schema" >&2
     fi
+
+    # Read by the caller for the recorded health result (--cache-status): unknown | warn | none.
+    _NFTBAN_HEALTH_FINDING_LEVEL=$(echo "$output" | jq -r '[.findings[]? | select(.severity == "warn")] as $w
+        | if any($w[]; .code == "VAL-LOGINMON-003" or .code == "VAL-BOTGUARD-002") then "unknown"
+          elif ($w | length) > 0 then "warn" else "none" end' 2>/dev/null) || _NFTBAN_HEALTH_FINDING_LEVEL="none"
 
     if [[ "$json_mode" == "true" ]]; then
         # JSON mode: pass through the frozen schema directly.
