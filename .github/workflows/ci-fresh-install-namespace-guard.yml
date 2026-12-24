@@ -70,6 +70,17 @@ jobs:
     name: Fresh-install namespace guard (${{ matrix.distro }})
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # One output per platform (the name without dots): the summary job lists every platform.
+    outputs:
+      alma9: ${{ steps.result.outputs.alma9 }}
+      rocky9: ${{ steps.result.outputs.rocky9 }}
+      centos-stream9: ${{ steps.result.outputs.centos-stream9 }}
+      centos-stream10: ${{ steps.result.outputs.centos-stream10 }}
+      debian12: ${{ steps.result.outputs.debian12 }}
+      debian13: ${{ steps.result.outputs.debian13 }}
+      ubuntu2204: ${{ steps.result.outputs.ubuntu2204 }}
+      ubuntu2404: ${{ steps.result.outputs.ubuntu2404 }}
+      ubuntu2604: ${{ steps.result.outputs.ubuntu2604 }}
     # Only run on workflow_run after Build NFTBan Packages succeeds. PR/push
     # triggers are no-ops here because the parallel Build NFTBan Packages run
     # uploads the artifacts under a different run-id; PR-time install coverage
@@ -149,13 +160,6 @@ jobs:
         # expiry edge cases. Expected outcome is success now that run-id is explicit.
         continue-on-error: true
 
-      - name: Skip if artifacts unavailable (rerun limitation)
-        if: steps.download.outcome == 'failure'
-        run: |
-          echo "::warning::Artifact ${{ matrix.artifact }} unavailable - likely partial rerun"
-          echo "This is a known GitHub Actions limitation when reruns occur."
-          exit 0
-
       # -----------------------------------------------------------
       # Build a systemd-ready image per distro so systemd can run as
       # PID 1 inside the container (rather than backgrounded by a bash
@@ -181,6 +185,7 @@ jobs:
           rm -rf "${BUILDCTX}"
 
       - name: Fresh-install namespace guard (${{ matrix.distro }})
+        id: guard
         if: steps.download.outcome == 'success'
         run: |
           set -euo pipefail
@@ -296,6 +301,19 @@ jobs:
             echo "=== ${DISTRO}: ALL 4 ASSERTIONS PASSED ==="
           SCRIPT
 
+      # CI-FRESH-INSTALL-SKIP-REPORTS-SUCCESS-001 (v1.242): without a package nothing was
+      # installed. That job was green. Now it says NOT TESTED and fails.
+      - name: Record EXECUTED or NOT TESTED
+        id: result
+        if: always()
+        env:
+          DISTRO: ${{ matrix.distro }}
+          ARTIFACT: ${{ matrix.artifact }}
+          UPSTREAM_RUN: ${{ github.event.workflow_run.id }}
+          DOWNLOAD: ${{ steps.download.outcome }}
+          GUARD: ${{ steps.guard.outcome }}
+        run: bash ./scripts/ci/fresh-install-guard-result.sh platform
+
   summary:
     name: Fresh-install namespace guard summary
     runs-on: ubuntu-latest
@@ -307,13 +325,11 @@ jobs:
     # failures in workflow_run mode (e.g. assertion failures on a specific distro).
     if: ${{ always() && github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' }}
     steps:
-      - name: Report aggregate result
-        run: |
-          if [ "${{ needs.fresh-install-guard.result }}" = "success" ]; then
-            echo "✅ Fresh-install namespace guard: all 8 distros passed"
-          else
-            echo "❌ Fresh-install namespace guard: failures detected"
-            echo "Review individual distro jobs for assertion details."
-            echo "Exit codes: 1=infra / 2=service-inactive / 3=226-NAMESPACE / 4=cache-absent / 5=failed-deps"
-            exit 1
-          fi
+      - name: Checkout code
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Report every platform as EXECUTED or NOT TESTED
+        env:
+          RESULTS: ${{ toJSON(needs.fresh-install-guard.outputs) }}
+          UPSTREAM_RUN: ${{ github.event.workflow_run.id }}
+        run: bash ./scripts/ci/fresh-install-guard-result.sh summary
