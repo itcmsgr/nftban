@@ -989,6 +989,9 @@ func (m *Module) buildScorerConfig() detector.ScorerConfig {
 		ScoreDecayInterval:  m.config.ScoreDecayInterval,
 		ScoreDecayAmount:    m.config.ScoreDecayAmount,
 		IPRetentionDuration: m.config.IPRetentionDuration,
+		// v1.242: without these two the window was 0, so the duplicate-ban suppression was off.
+		RecentBanWindow:    constants.LoginmonRecentBanWindow,
+		RecentBanMaxWindow: constants.LoginmonRecentBanMaxWindow,
 
 		// v1.113 subnet aggregation
 		SubnetAggEnabled:        m.config.SubnetAggEnabled,
