@@ -64,7 +64,7 @@ chmod +x "$T/bin/curl"
 # setup <prom on|off> <zabbix value|-> <server> <active units...>
 setup() {
     local prom="$1" zbx="$2" srv="$3"; shift 3
-    rm -f "$T/conf/conf.d/"* "$T/tf/"* "$T/endpoint"
+    rm -f "$T/conf/conf.d/"* "$T/conf/nftban.conf.local" "$T/tf/"* "$T/endpoint"
     printf 'NFTBAN_EXPORT_PROMETHEUS="%s"\nNFTBAN_PROMETHEUS_TEXTFILE_DIR="%s"\n' "$prom" "$T/tf" > "$T/conf/conf.d/metrics.conf"
     printf 'NFTBAN_ZABBIX_ENABLED="false"\nNFTBAN_ZABBIX_SERVER=""\n' > "$T/conf/conf.d/zabbix.conf"
     [[ "$zbx" != "-" ]] && printf 'NFTBAN_ZABBIX_ENABLED="%s"\nNFTBAN_ZABBIX_SERVER="%s"\n' "$zbx" "$srv" > "$T/conf/conf.d/zabbix.conf.local"
@@ -185,7 +185,8 @@ for a in --force ""; do
 done
 setup false - - nftban-unified-exporter.timer prometheus prometheus-node-exporter
 out=$(en --force)
-has "$out" "No metrics export path is configured" && has "$out" "nftban config set metrics NFTBAN_EXPORT_PROMETHEUS=true" && ok "7c export off: says so and names the switch" || bad "7c: $(tail -8 <<<"$out")"
+# v1.242: enable switches the export on; no file is written here (the exporter is a stub), and it says so.
+has "$out" "did not write $T/tf/nftban.prom" && grep -q '^NFTBAN_EXPORT_PROMETHEUS="true"' "$T/conf/nftban.conf.local" && ok "7c export off: switched on, and the missing file is reported" || bad "7c: $(tail -8 <<<"$out")"
 
 echo ""
 echo "RESULT: PASS=$PASS FAIL=$FAIL"

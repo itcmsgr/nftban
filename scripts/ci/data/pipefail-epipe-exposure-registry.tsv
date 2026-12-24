@@ -481,7 +481,7 @@ product	cli/lib/nftban/lib/nftban_ip_evidence.sh	afd45b1ff1d748f2	1	head	E	n/a	U
 product	cli/lib/nftban/lib/nftban_ip_evidence.sh	fb05b6496d51e454	1	grep-q	E	n/a	UNVERIFIED	fn=_search_nftables; needs a producer-size probe on a representative host
 product	cli/lib/nftban/lib/nftban_metrics.sh	175d4b0f5faddf22	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
 product	cli/lib/nftban/lib/nftban_metrics.sh	4db1c1e63c9816de	1	grep-q	E	n/a	UNVERIFIED	fn=nftban_metrics_check_deps; needs a producer-size probe on a representative host
-product	cli/lib/nftban/lib/nftban_metrics.sh	ef0a00496f30d596	2	grep-q	B	n/a	UNVERIFIED	-
+product	cli/lib/nftban/lib/nftban_metrics.sh	ef0a00496f30d596	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/lib/nftban_metrics.sh	ef41c60e88188fa2	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
 product	cli/lib/nftban/lib/nftban_metrics_helpers.sh	aa2b0e6019bce6f7	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/lib/nftban_metrics_helpers.sh	ed4a0fc3c0ae2999	1	grep-q	B	n/a	UNVERIFIED	-
