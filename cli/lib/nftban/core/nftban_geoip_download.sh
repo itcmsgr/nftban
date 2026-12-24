@@ -30,6 +30,9 @@
 # lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
 declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+# nftban_curl_opt: curl options on a pipe, never as arguments (lib/nftban_secret.sh).
+# shellcheck source=/usr/lib/nftban/lib/nftban_secret.sh
+declare -F nftban_curl_opt >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nftban_secret.sh" || true
 
 set -Eeuo pipefail
 
@@ -137,7 +140,7 @@ _download_geoip() {
     local curl_config
     # 0600 from mktemp; no chmod afterwards (fsetid in the setgid boundary dir).
     curl_config=$(nftban_mktemp nftban-geoip-curl .conf)
-    echo "url = \"${db_url}?edition_id=${edition}&license_key=${license_key}&suffix=tar.gz\"" > "$curl_config"
+    nftban_curl_opt url "${db_url}?edition_id=${edition}&license_key=$(nftban_urlencode "$license_key")&suffix=tar.gz" > "$curl_config"
 
     # Download database (key in config file, not visible in /proc/*/cmdline)
     if curl --proto '=https' --tlsv1.2 -sSf \

@@ -8,6 +8,8 @@ package main
 // and existing configurations keep their meaning. Low-entropy placeholder values only.
 
 import (
+	"errors"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,5 +64,29 @@ func TestGeoipShippedKeyNamesReachConsumer(t *testing.T) {
 				t.Fatalf("licence key set = %v, want %v", got.LicenseKey == key, tc.wantKeySet)
 			}
 		})
+	}
+}
+
+// v1.242: the key written by `nftban geoip config set-key` is read back unchanged, and a failed
+// download prints it neither as it is nor percent-encoded.
+func TestGeoipLicenseKeyReadBackUnchanged(t *testing.T) {
+	cases := map[string]string{
+		"\"plainKey_123\"":                 "plainKey_123",
+		"plainKey_123":                     "plainKey_123",
+		"\"a b/c&d'e\"":                    "a b/c&d'e",
+		"'q\"uo\\te$HOME`id`'":             "q\"uo\\te$HOME`id`",
+		"\"it's \\\"x\\\" \\\\ \\$H \\`\"": "it's \"x\" \\ $H `",
+		"\"'edge'\"":                       "'edge'",
+	}
+	for rhs, want := range cases {
+		cfg := geoipCfgDir(t, map[string]string{"conf.d/geoip/main.conf.local": "GEOIP_MAXMIND_LICENSE_KEY=" + rhs + "\n"})
+		if got := loadGeoIPConfig(cfg).LicenseKey; got != want {
+			t.Errorf("%s: got %q, want %q", rhs, got, want)
+		}
+	}
+	key := "test key/&1"
+	msg := redactDownloadError(errors.New("get ?license_key="+neturl.QueryEscape(key)+" "+key), key)
+	if strings.Contains(msg, "test") {
+		t.Errorf("key printed: %s", msg)
 	}
 }
