@@ -674,13 +674,11 @@ jobs:
           fi
 
       # v1.241 FS-NOFOLLOW-001: by-name writes by root into a directory another account can
-      # change (fhs-spec fs_contract). REPORT mode: prints every finding and passes. It flips
-      # to BLOCKING (FS_NOFOLLOW_MODE=blocking) in the same change as the last writer
-      # conversion, so its first blocking run is green. rc=2 (an engine could not run, empty
-      # scan, degenerate spec parse) fails the job in either mode. Zero allowlist.
-      - name: Check FS-NOFOLLOW-001 writers (v1.241, REPORT)
-        env:
-          FS_NOFOLLOW_MODE: report
+      # change (fhs-spec fs_contract). v1.242 (D14-GATE): BLOCKING against the counted
+      # baseline scripts/ci/data/fs-nofollow-baseline.tsv, keyed by file and content. A new
+      # finding and a stale row both fail. rc=2 (an engine could not run, empty scan,
+      # degenerate spec parse) fails the job too.
+      - name: Check FS-NOFOLLOW-001 writers (v1.242, BLOCKING, counted baseline)
         run: |
           set +e
           output="$(./scripts/ci/check-artifact-class-authority.sh --fs-nofollow 2>&1)"
