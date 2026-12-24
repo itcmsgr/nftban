@@ -92,6 +92,26 @@ grep -q '"last_transition_anomaly_at": "2026-06-21T23:26:09Z"' "$STATE" && ok "A
 grep -q 'reset .*test: floor restored' "$STATE" && ok "A+ reset reason recorded" || bad "A+ reset reason missing"
 RES=$(fth_eval_health); [[ "${RES%%|*}" == "0" ]] && ok "A+ fth_eval_health now OK (no CRITICAL)" || bad "A+ fth_eval_health=${RES} (want 0)"
 
+echo "== G. v1.242: the reason does not grow with every reset =="
+reason_of_state() { _fth_json_get last_transition_anomaly_reason ""; }
+_p='firewall rebuild: clean re-baseline (floor intact, atomic, baseline re-recorded)'
+write_state 1; _real="$(reason_of_state)"
+[[ -n "$_real" ]] || bad "G0 the fixture has no reason"
+for _i in 1 2 3 4 5; do fth_reset_transition_health "$_p" || bad "G reset $_i failed"; done
+[[ "$(reason_of_state)" == "reset "*": $_p (prior: $_real)" ]] && ok "G1 five resets: newest reset + the last real reason" || bad "G1 '$(reason_of_state)'"
+[[ "$(grep -o 'prior:' "$STATE" | wc -l)" -eq 1 ]] && ok "G2 one prior only" || bad "G2 $(grep -o 'prior:' "$STATE" | wc -l) priors"
+rm -f "$STATE"; for _i in 1 2 3; do fth_reset_transition_health "$_p"; done
+[[ "$(reason_of_state)" == "reset "*": $_p" ]] && ok "G3 no real anomaly before: no prior" || bad "G3 '$(reason_of_state)'"
+# A value that v1.241 has already grown (40 rebuilds) becomes small at the next write of any kind.
+_old='service-port tcp_ports_in ip missing (993)'
+for _i in {1..40}; do _old="reset 2026-12-24T14:57:37Z: $_p (prior: $_old)"; done
+[[ "$(_fth_compact_reason "$_old")" == "reset 2026-12-24T14:57:37Z: $_p (prior: service-port tcp_ports_in ip missing (993))" ]] \
+    && ok "G4 grown value (${#_old} characters): short, the real reason and its own bracket kept" || bad "G4 '$(_fth_compact_reason "$_old")'"
+_fth_write_json 0 0 0 0 0 Y rebuild 0 2026-12-24T14:57:37Z "$_old"
+(( $(wc -c < "$STATE") < 1100 )) && ok "G5 the state file is small after a plain rebuild write" || bad "G5 $(wc -c < "$STATE") bytes"
+[[ "$(_fth_compact_reason 'floor missing (ip); x (prior: y)')" == 'floor missing (ip); x (prior: y)' ]] && ok "G6 a reason that is not a reset is not changed" || bad "G6 changed"
+_long="$(_fth_compact_reason "$(printf 'x%.0s' {1..2000})")"; (( ${#_long} == 500 )) && ok "G7 at most 500 characters" || bad "G7 ${#_long}"
+
 echo "== A. reset negative (current live breach -> refuse, no masking) =="
 write_state 1
 # stub the live probe to report a CURRENT floor breach
