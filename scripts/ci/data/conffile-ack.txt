@@ -24,3 +24,5 @@
 # on the Go installer (.nftban-new). A host whose file was edited keeps the OLD
 # content: say what that host misses.
 # =============================================================================
+etc/nftban/conf.d/banner.conf	v1.241.0	NFTBAN_REPO removed: no reader since v1.241, the update check uses the official repository. RPM .rpmnew, nftban update on DEB keeps an edited file, installer .nftban-new. A host with an edited file keeps an unused key and misses nothing.	BUG-VERSION-UPDATE-CHECK-WRONG-REPOSITORY-AND-SILENT-FAILURE
+etc/nftban/conf.d/geoban/main.conf	v1.241.0	Comments only, every value is unchanged: GeoBan switch, list files and commands described as in the code. RPM .rpmnew, nftban update on DEB keeps an edited file, installer .nftban-new. A host with an edited file keeps the old comments and misses no function.	BUG-GEOBAN-DISABLE-DOES-NOT-STOP-BLOCKING
