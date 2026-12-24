@@ -1619,6 +1619,7 @@ _status_section_protection() {
     fi
     IFS='|' read -r _v_st _v_why _v_next <<<"$(_status_verdict_pick "$_vd" ddos)"
     printf "  %-20s %s\n" "DDoS................" "${_v_st} — ${_v_why}"
+    local _ddos_st="$_v_st" _ddos_why="$_v_why"   # for the Detection Modes block below
     _status_verdict_next_row "$_v_st" "$_v_next"
 
     # Port-scan Detection — v1.83 DUP-3: read from validator JSON
@@ -1678,8 +1679,11 @@ _status_section_protection() {
                 if [[ "$_ddos_eff" == suricata ]] && declare -F nftban_module_mode_unadmitted >/dev/null 2>&1 \
                    && _ddos_warn=$(nftban_module_mode_unadmitted ddos suricata); then
                     echo "    DDoS: suricata mode — WARN: ${_ddos_warn}"
-                else
+                elif [[ "$_ddos_st" == ACTIVE ]]; then
                     echo "    DDoS: Active (connection rate limiting + SYN flood protection)"
+                else
+                    # v1.242: this block runs on the configuration switch; "Active" needs the verdict.
+                    echo "    DDoS: ${_ddos_st}: ${_ddos_why} (switched on, not confirmed active; see: nftban ddos status)"
                 fi
             fi
             echo ""
