@@ -101,7 +101,7 @@ TARGETS:
     whitelist           Flush whitelist sets (system whitelist auto-restored)
     feeds               Flush only feed-sourced IPs from blacklist
     geoban              Flush only geoban-sourced IPs from blacklist
-    ddos                Flush DDoS blocked set
+    ddos                No list of its own: names where the DDoS bans are
     all                 EMERGENCY: Flush everything (system whitelist restored)
 
 OPTIONS:
@@ -851,8 +851,13 @@ _flush_ddos() {
     timeout 10s nft list set "$NFTBAN_TABLE_IPV4" ddos_blocked &>/dev/null && _v4_exists=true
     timeout 10s nft list set "$NFTBAN_TABLE_IPV6" ddos_blocked &>/dev/null && _v6_exists=true
     if [[ "$_v4_exists" == "false" && "$_v6_exists" == "false" ]]; then
-        echo "DDoS set (ddos_blocked) not found - DDoS protection may not be active"
-        return 0
+        # v1.242: nothing creates this set any more; it used to say that the protection may be off.
+        echo "Nothing to flush: DDoS protection keeps no ban list of its own."
+        echo "Its bans are in the local ban set, together with the manual, BotScan and login bans:"
+        echo "  one address:              nftban unban <IP>"
+        echo "  the whole local ban set:  nftban flush blacklist manual"
+        [[ "$dry_run" == "true" ]] && return 0
+        return 1
     fi
 
     # Count entries (IPv4 + IPv6)
@@ -921,7 +926,6 @@ _flush_all() {
     echo "  - blacklist_ipv4 / blacklist_ipv6 (feed + GeoBan)"
     echo "  - blacklist_manual_ipv4 / blacklist_manual_ipv6 (manual + botscan)"
     echo "  - whitelist_ipv4 / whitelist_ipv6 (then restored)"
-    echo "  - ddos_blocked / portscan_blocked (if present)"
     echo "  NOTE: feeds, GeoBan countries and permanent bans (blacklist.d) return at the next sync."
     echo "        nftband also syncs by itself, the first time one minute after it starts."
     echo ""
@@ -952,7 +956,6 @@ _flush_all() {
     local failed=""
     _flush_all_one() {
         if _flush_set_via_ipc "$1" "$2"; then echo "[OK] Flushed $2$3"
-        elif [[ -n "${4:-}" ]]; then echo "[NOTE] $2$3 not flushed (this set exists only while its module is on)"
         else echo "[FAIL] Failed to flush $2$3"; failed+=" $2"; fi
     }
     _flush_all_one "$NFTBAN_TABLE_IPV4" "blacklist_ipv4" ""
@@ -966,11 +969,14 @@ _flush_all() {
     _flush_all_one "$NFTBAN_TABLE_IPV4" "whitelist_ipv4" ""
     _flush_all_one "$NFTBAN_TABLE_IPV6" "whitelist_ipv6" ""
 
-    # Flush DDoS and portscan (IPv4 + IPv6)
-    _flush_all_one "$NFTBAN_TABLE_IPV4" "ddos_blocked" " (IPv4)" optional
-    _flush_all_one "$NFTBAN_TABLE_IPV6" "ddos_blocked" " (IPv6)" optional
-    _flush_all_one "$NFTBAN_TABLE_IPV4" "portscan_blocked" " (IPv4)" optional
-    _flush_all_one "$NFTBAN_TABLE_IPV6" "portscan_blocked" " (IPv6)" optional
+    # Sets of old versions: nothing creates them now, so only one that is there is flushed.
+    local _t _s
+    for _t in "$NFTBAN_TABLE_IPV4" "$NFTBAN_TABLE_IPV6"; do
+        for _s in ddos_blocked portscan_blocked; do
+            timeout 10s nft list set "$_t" "$_s" &>/dev/null || continue
+            _flush_all_one "$_t" "$_s" " ($_t)"
+        done
+    done
     unset -f _flush_all_one
 
     # CRITICAL: Restore system whitelist immediately

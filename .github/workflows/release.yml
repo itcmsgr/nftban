@@ -1174,9 +1174,13 @@ jobs:
           VERSION="$REF"
 
           if [ -f "CHANGELOG.md" ]; then
-            awk "/^## \[${VERSION}\]/,/^## \[/" CHANGELOG.md | \
-              sed '/^## \[/d' | head -n -1 > dist/packages/RELEASE_NOTES.md || \
+            # The section of this version: from its heading to the next one.
+            awk -v h="## [${VERSION}]" 'index($0, "## [") == 1 { p = (index($0, h) == 1); next } p' \
+              CHANGELOG.md > dist/packages/RELEASE_NOTES.md
+            if ! grep -q '[^[:space:]]' dist/packages/RELEASE_NOTES.md; then
+              echo "::warning::CHANGELOG.md has no text for ${VERSION}"
               echo "Release ${VERSION}" > dist/packages/RELEASE_NOTES.md
+            fi
           else
             echo "Release ${VERSION}" > dist/packages/RELEASE_NOTES.md
           fi
