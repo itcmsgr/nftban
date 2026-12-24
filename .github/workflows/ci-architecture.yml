@@ -366,6 +366,12 @@ jobs:
           ./scripts/ci/check-pipefail-epipe-shortcircuit.sh --ifs-split-selftest
           ./scripts/ci/check-pipefail-epipe-shortcircuit.sh --ifs-split
 
+      # v1.242 (LOCALE-STATIC-CHECK): programs that systemd, a package manager or an
+      # administrator starts must set a fixed locale; no translated text, letter range or
+      # local time with a Z. BLOCKING against scripts/ci/data/locale-dependence-baseline.tsv.
+      - name: Check dependence on language, locale and timezone (v1.242, BLOCKING, counted baseline)
+        run: ./scripts/ci/check-locale-dependence.sh
+
       # v1.235 H1 BLOCKING — the other half of the pipefail story. `var=$(grep ...)`
       # under errexit aborts on grep's no-match exit 1 ("the key is not set"); in
       # v1.234.0 that turned `nftban health` into a false BotScan DISABLED. The EPIPE
