@@ -1043,8 +1043,8 @@ func phaseConfigure(ctx context.Context, exec executor.Executor, sf *state.State
 		// 3. Enable panel integration
 		services.EnablePanel(exec, pd.panel, log)
 
-		// 4. Enable login monitoring
-		services.EnableLogin(exec, log)
+		// 4. Enable login monitoring (an operator who turned it off keeps it off on an upgrade)
+		services.EnableLogin(exec, sf.Mode, log)
 	}
 
 	// v1.98.x PR-14-pre (G-14-H): Safety whitelist seed for source install.
