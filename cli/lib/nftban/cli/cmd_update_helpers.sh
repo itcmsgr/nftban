@@ -392,7 +392,7 @@ _update_final_summary() {
     local log_dir="${FORENSIC_RUN_DIR:-n/a}"
     local log_path="${UPDATE_LOG_FILE:-/var/log/nftban/update.log}"
     local failed_units
-    failed_units=$(systemctl list-units --failed --no-legend --plain 'nftban*' 2>/dev/null | grep -c '^nftban' || true)
+    failed_units=$(systemctl --failed --no-legend --plain list-units 'nftban*' 2>/dev/null | grep -c '^nftban' || true)
     failed_units=${failed_units//[^0-9]/}; failed_units=${failed_units:-0}
     [[ "$warnings" =~ ^[0-9]+$ ]] || warnings=0
     local phases_done="${_NFTBAN_UPDATE_PHASE_DONE:-0}" phases_total="${_NFTBAN_UPDATE_PHASE_TOTAL:-6}"
