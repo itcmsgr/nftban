@@ -106,7 +106,7 @@ _nftban() {
     local tunnel_cmds="status enable disable scan top explain config --json help"
     local benchmark_cmds="all ipc nft sets --iterations --json help"
     local polkit_cmds="validate static runtime status groups rules test help"
-    local pro_cmds="status enroll disable token inventory license-check community help"
+    local pro_cmds="status enroll disable token inventory health license-check community help"
     local queue_cmds="status list process dlq metrics help"
     local rbl_cmds="check server status list enable disable cache alert critical watchlist config stats test providers help"
     local support_cmds="--quick --network --email --output help"
@@ -511,7 +511,7 @@ _nftban() {
                         token)
                             COMPREPLY=($(compgen -W "check rotate revoke" -- "${cur}"))
                             ;;
-                        inventory)
+                        inventory|health)
                             COMPREPLY=($(compgen -W "show run submit" -- "${cur}"))
                             ;;
                         community)

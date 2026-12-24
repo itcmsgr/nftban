@@ -11728,6 +11728,13 @@
       "default": "https://pro.nftban.com/api/v1/enroll/status",
       "module": "pro"
     },
+    "NFTBAN_PRO_HEALTH_URL": {
+      "type": "string",
+      "description": "Health report endpoint (https only)",
+      "introduced_in": "1.242.0",
+      "default": "https://pro.nftban.com/api/v1/health",
+      "module": "pro"
+    },
     "NFTBAN_PRO_SUBMIT_INTERVAL": {
       "type": "string",
       "description": "Submit interval in seconds",

@@ -2853,6 +2853,8 @@ pro:
     - "nftban pro token rotate"
     - "nftban pro inventory show"
     - "nftban pro inventory run"
+    - "nftban pro health show"
+    - "nftban pro health submit"
   subcommands:
     status:
       mutates: false
@@ -2887,6 +2889,20 @@ pro:
         submit:
           mutates: true
           description: "Force submit inventory"
+    health:
+      description: "Health report to the Pro portal (22 fields, no hostname)"
+      subcommands:
+        show:
+          mutates: false
+          description: "Show exactly what is sent, without sending"
+          options:
+            --json: {type: bool, description: "Only the body that is sent"}
+        run:
+          mutates: true
+          description: "Send one health report (called by timer)"
+        submit:
+          mutates: true
+          description: "Send one health report now and show the answer"
     license-check:
       mutates: true
       description: "Check license status (by timer)"
