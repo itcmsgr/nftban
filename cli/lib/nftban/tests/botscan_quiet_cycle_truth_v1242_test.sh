@@ -35,6 +35,10 @@ set -uo pipefail
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="${HBS_SUBJECT_ROOT:-$(cd "$TEST_DIR/../../../.." && pwd)}"
 LIB="$REPO/cli/lib/nftban"
+for _f in /var/log/nginx/*access* /var/log/httpd/access_log /var/log/apache2/access.log; do
+    # The scanner would find the real web log of this host next to the test logs.
+    [[ -r "$_f" ]] && { echo "NOT_EXECUTED: this host has a readable web log ($_f)" >&2; exit 2; }
+done
 command -v jq >/dev/null 2>&1 || { echo "NOT_EXECUTED: jq missing" >&2; exit 2; }
 [[ "$(id -u)" -ne 0 ]] || { echo "NOT_EXECUTED: file modes do not stop root; run as a normal user" >&2; exit 2; }
 echo "subject: $REPO"
@@ -82,8 +86,8 @@ env_run(){
 }
 collect(){ env_run BOTSCAN_LOG_PATHS="$PATHS" timeout 120 bash "$REPO/cli/sbin/nftban-botscan-collector" > "$SB/collect.out" 2>&1; }
 scan(){ OUT="$(env_run "$@" timeout 170 bash "$REPO/cli/sbin/nftban-botscan-processor" 2>&1)"; printf '%s\n' "$OUT" > "$SB/scan.out"; }
-# As on a server: only the collector may read the logs. (A scanner that can read them itself falls
-# back to them when the spool is empty and reads the same lines a second time; not tested here.)
+# As on most servers: only the collector may read the logs. Case 10 is a server where the scanner
+# account can read them too.
 cycle(){ local f; collect; for f in "$LOGS"/*.log; do chmod 000 "$f"; done; scan "$@"; for f in "$LOGS"/*.log; do [[ "$f" == "${LOCKED:-}" ]] || chmod 644 "$f"; done; }
 ts(){ LC_ALL=C date -u '+%d/%b/%Y:%H:%M:%S +0000'; }
 harmless(){ local t; t="$(ts)"; awk -v n="$2" -v t="$t" 'BEGIN{for(i=1;i<=n;i++) printf "192.0.2.%d - - [%s] \"GET /page/%05d/ HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0\"\n", 1+i%250, t, i}' >> "$1"; }
@@ -174,6 +178,16 @@ h="$(health)"; eq "${h%%|*}" 1 "9 not healthy before the next scan"; has "$h" "r
 harmless "$LOGS/a.log" 2; cycle
 eq "$(rsv '"\(.health_state) \(.lines_scanned_total)"')" "OK_NEW_LINES_HARMLESS 5" "9 the next scan records the real state and keeps the totals"
 if [[ "$(rsv .lines_counted_since_ts)" =~ ^[1-9][0-9]+$ ]]; then ok "9 the start of the new counters is recorded"; else no "9 lines_counted_since_ts" "$(rsv .lines_counted_since_ts)"; fi
+
+echo "=== the scanner account can read the log itself (nginx package of Enterprise Linux) ==="
+new open; probes "$LOGS/a.log" 4; collect; scan
+eq "$(rsv '"\(.health_state) \(.lines_read_last)"')" "OK_SCANNED_BOTS_FOUND 4" "10 the first scan reads the 4 lines from the spool"
+collect; scan
+eq "$(rsv '"\(.health_state) \(.lines_read_last) \(.lines_read_total)"')" "OK_NO_NEW_INPUT 0 4" "10 nothing new: no line is read a second time"
+probes "$LOGS/a.log" 2; collect; scan
+eq "$(rsv '"\(.lines_read_last) \(.lines_read_total)"')" "2 6" "10 the next new lines are read once"
+rm -f "$SB/data/botscan/spool.status"; scan
+eq "$(rsv '.lines_read_last')" 6 "10 without a collector record the scanner reads the log itself"
 
 echo; echo "Results: $PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 ]]

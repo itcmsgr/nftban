@@ -2854,6 +2854,23 @@ nftban_botscan_process_logs() {
         logs+=("$log_file")
     else
         while IFS= read -r f; do [[ -n "$f" ]] && logs+=("$f"); done < <(nftban_botscan_discover_logs)
+        # v1.242: with an empty spool the discovery falls back to the logs themselves. Where this
+        # account can read them (the nginx package of Enterprise Linux), the next quiet cycle read
+        # every request a second time. A log that the collector covers comes only through the spool.
+        local _bs_rec_c="" _bs_c _bs_cs _bs_cc _bs_cf; local -a _bs_own=()
+        if (( ${#logs[@]} > 0 )) && declare -F nftban_botscan_collector_sources >/dev/null 2>&1 \
+            && _bs_rec_c="$(nftban_botscan_collector_sources)"; then
+            for f in "${logs[@]}"; do
+                if [[ "$f" != "${BOTSCAN_SPOOL_DIR:-/var/lib/nftban/botscan/spool}"/* ]]; then
+                    _bs_c="$(realpath -- "$f" 2>/dev/null)" || _bs_c="$f"
+                    while IFS='|' read -r _bs_cs _bs_cc _bs_cf; do
+                        [[ "$_bs_cs" != UNREADABLE && ( "$_bs_cc" == "$_bs_c" || "$_bs_cf" == "$f" ) ]] && continue 2
+                    done <<< "$_bs_rec_c"
+                fi
+                _bs_own+=("$f")
+            done
+            logs=("${_bs_own[@]}")
+        fi
         if [[ ${#logs[@]} -eq 0 ]]; then
             # v1.239 (BUG-HEALTH-BOTSCAN-COVERAGE-DISAGREES-WITH-BOTSCAN-LOGS-VERDICT): an
             # empty spool on a collector-fed host is a quiet cycle, not missing input. The
