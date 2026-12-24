@@ -20,7 +20,7 @@
 # meta:inventory.network=""
 # meta:inventory.privileges="none"
 # meta:ta.id="connector_push_truth_v1242_test"
-# meta:ta.owner="connector"
+# meta:ta.owner="cli"
 # meta:ta.module="connector"
 # meta:ta.execution_class="CI_HERMETIC_SHELL"
 # meta:ta.gate="ci-bash"

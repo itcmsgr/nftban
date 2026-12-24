@@ -20,7 +20,7 @@
 # meta:inventory.network=""
 # meta:inventory.privileges="none"
 # meta:ta.id="report_email_setup_test_mail_v1242_test"
-# meta:ta.owner="reporting"
+# meta:ta.owner="mail"
 # meta:ta.module="report"
 # meta:ta.execution_class="CI_HERMETIC_SHELL"
 # meta:ta.gate="ci-bash"

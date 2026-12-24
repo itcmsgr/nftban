@@ -20,7 +20,7 @@
 # meta:inventory.network=""
 # meta:inventory.privileges="none"
 # meta:ta.id="failed_units_by_name_v1242_test"
-# meta:ta.owner="community"
+# meta:ta.owner="privacy"
 # meta:ta.module="community-stats"
 # meta:ta.execution_class="CI_HERMETIC_SHELL"
 # meta:ta.gate="ci-bash"
