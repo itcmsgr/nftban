@@ -55,7 +55,7 @@ observe() {
     o=$(run 'source "$NFTBAN_LIB_DIR/core/nftban_output.sh" >/dev/null 2>&1; source "$NFTBAN_LIB_DIR/cli/cmd_health.sh" >/dev/null 2>&1; set +e +u; trap - ERR
         _health_eval_communication_component() { :; }; _nftban_health_ban_persistence_dirs() { :; }; nftban_install_state_classify() { echo COMMITTED; }
         rc=0; nftban_cmd_health check --cache-status || rc=$?; echo "RC=$rc"')
-    A="$(sed -n 's/^ *Action needed: *//p' <<<"$o" | head -1)"; R="$(sed -n 's/^RC=//p' <<<"$o")"
+    A="$(sed -n '/^ *Action needed:/{s/^ *Action needed: *//p;q}' <<<"$o")"; R="$(sed -n 's/^RC=//p' <<<"$o")"
     o=$(run 'source "$NFTBAN_LIB_DIR/cli/cmd_status.sh" >/dev/null 2>&1; set +e +u; trap - ERR
         _status_package_consistency() { echo ""; }; nftban_stats_count_active_bans() { echo 0; }; nftban_stats_count_whitelist() { echo 0; }
         nftban_validator_json_routed() { "$NFTBAN_LIB_DIR/bin/nftban-validate"; }

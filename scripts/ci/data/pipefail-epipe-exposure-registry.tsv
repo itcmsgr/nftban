@@ -212,7 +212,6 @@ product	cli/lib/nftban/cli/cmd_support.sh	248fa90bb3ba62bd	1	head	E	n/a	UNVERIFI
 product	cli/lib/nftban/cli/cmd_support.sh	3d21d63f73fbe6cc	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_support.sh	46b6141b087d6783	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_support.sh	477c87afa388caad	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
-product	cli/lib/nftban/cli/cmd_support.sh	526c7ae486fea204	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_support.sh	53ba2c3afd8afcba	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_support.sh	7feb15fecf273826	1	head	E	n/a	UNVERIFIED	fn=_support_collect_incident_evidence; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_support.sh	9d9d8fe12e66d6fe	1	head	C	n/a	UNVERIFIED	-
