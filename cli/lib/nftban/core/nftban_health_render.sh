@@ -101,6 +101,7 @@ nftban_health_render_terminal() {
         [memory_protection]="Memory Protection"
         [ssh_port]="SSH Port"
         [boot_safety]="Boot Safety"
+        [limiter_capacity]="Limiter Capacity"
         [cli_errors]="CLI Errors"
         [rbl]="RBL"
         [botscan]="BotScan"
@@ -143,7 +144,7 @@ nftban_health_render_terminal() {
     echo "SYSTEM CHECKS"
     echo "───────────────────────────────────────────────────────────"
 
-    for check in binaries binary_integrity paths permissions auditor_acls services daemon timers modules config geoip geoban rbl botscan databases nftables_security nft_schema conflicting_firewalls resources fhs nftban_bin queue_processor protection maintenance_lock login_monitor_ipc loginmon_mail_journal suricata suricata_capture registry cli_errors ssh_port boot_safety firewall_transition forward_egress forward_route_subnet forward_wan_internal forward_hostzone_whitelist; do
+    for check in binaries binary_integrity paths permissions auditor_acls services daemon timers modules config geoip geoban rbl botscan databases nftables_security nft_schema conflicting_firewalls resources fhs nftban_bin queue_processor protection maintenance_lock login_monitor_ipc loginmon_mail_journal suricata suricata_capture registry cli_errors ssh_port boot_safety limiter_capacity firewall_transition forward_egress forward_route_subnet forward_wan_internal forward_hostzone_whitelist; do
         if [[ -n "${NFTBAN_HEALTH_RESULTS[$check]:-}" ]]; then
             local status=${NFTBAN_HEALTH_RESULTS[$check]}
             local status_text
@@ -184,6 +185,12 @@ nftban_health_render_terminal() {
                     _health_render_cont "    Issue: ${NFTBAN_HEALTH_ISSUES[$check]}" "           "
                 fi
             fi
+            if [[ "$check" == "limiter_capacity" ]]; then
+                local _lf _ln _lc _lz _lp
+                while IFS=' ' read -r _lf _ln _lc _lz _lp; do
+                    [[ -z "$_lp" ]] || printf '    %-4s %-24s %s of %s entries (%s%%)\n' "$_lf" "$_ln" "$_lc" "$_lz" "$_lp"
+                done <<< "${NFTBAN_HEALTH_LIMITER_USAGE:-}"
+            fi
         fi
     done
     echo ""
@@ -223,7 +230,9 @@ nftban_health_render_terminal() {
     printf "  %s %d\n" "$(pad_with_dots "Errors")" "$error_count"
     printf "  %s %d\n" "$(pad_with_dots "Warnings")" "$warning_count"
 
-    if [[ $error_count -eq 0 && $warning_count -eq 0 ]]; then
+    if [[ $error_count -eq 0 && $warning_count -eq 0 && ${NFTBAN_HEALTH_NOTCHECKED_COUNT:-0} -gt 0 ]]; then
+        printf "  %s UNKNOWN (not checked: %s)\n" "$(pad_with_dots "Overall")" "${NFTBAN_HEALTH_NOTCHECKED_NAMES// /, }"
+    elif [[ $error_count -eq 0 && $warning_count -eq 0 ]]; then
         printf "  %s OK\n" "$(pad_with_dots "Overall")"
     elif [[ $error_count -eq 0 ]]; then
         printf "  %s WARNING\n" "$(pad_with_dots "Overall")"
@@ -434,7 +443,7 @@ nftban_health_render_json() {
             local status="${NFTBAN_HEALTH_RESULTS[$check]}"
             local status_name="ok"
             [[ $status -eq 1 ]] && status_name="warning"
-            [[ $status -eq 2 ]] && status_name="error"
+            [[ $status -eq 2 || $status -eq 3 ]] && status_name="error"   # v1.242: 3 (CRITICAL) said "ok"
             # v1.239: an unmeasured subject (6) must not be reported as "ok".
             [[ $status -eq 6 ]] && status_name="unknown"
             # shellcheck disable=SC2178  # Intentional string from array
@@ -445,7 +454,17 @@ nftban_health_render_json() {
             # shellcheck disable=SC2128  # First element extraction (issues is string not array here)
             escaped_issues="$(json_escape "$issues")"
 
-            echo -n "    \"$check\": {\"status\": \"$status_name\", \"exit_code\": $status, \"message\": \"$escaped_issues\"}"
+            # v1.242: how full each limiter is (additive; empty when nothing was measured)
+            local extra=""
+            if [[ "$check" == "limiter_capacity" ]]; then
+                local _lf _ln _lc _lz _lp
+                while IFS=' ' read -r _lf _ln _lc _lz _lp; do
+                    [[ -z "$_lp" ]] || extra+="${extra:+, }{\"family\": \"$_lf\", \"set\": \"$_ln\", \"entries\": $_lc, \"size\": $_lz, \"percent\": $_lp}"
+                done <<< "${NFTBAN_HEALTH_LIMITER_USAGE:-}"
+                extra=", \"limiters\": [$extra]"
+            fi
+
+            echo -n "    \"$check\": {\"status\": \"$status_name\", \"exit_code\": $status, \"message\": \"$escaped_issues\"$extra}"
         fi
     done
 

@@ -1181,7 +1181,9 @@ _NFTBAN_LIMITER_FAIL_OPEN="syn_prefix_meter_v6 ddos_prefix_syn ddos_prefix_syn6 
 
 nftban_health_check_limiter_capacity() {
     local status=$HEALTH_OK
-    local limiter_issues=()
+    local limiter_issues=() usage=""
+    # One line per limiter for the renderers: "FAMILY SET ENTRIES SIZE PERCENT" (v1.242).
+    export NFTBAN_HEALTH_LIMITER_USAGE=""
 
     # v1.242: a limiter that was not measured is UNKNOWN; this said OK.
     local _tool
@@ -1213,7 +1215,11 @@ nftban_health_check_limiter_capacity() {
         fi
 
         while IFS= read -r line; do
-            [[ -n "$line" ]] && limiter_issues+=("$line")
+            if [[ "$line" == USAGE:* ]]; then
+                usage+="${line#USAGE:}"$'\n'
+            elif [[ -n "$line" ]]; then
+                limiter_issues+=("$line")
+            fi
         done < <(printf '%s' "$_dump" | python3 -c '
 import json, sys
 family = sys.argv[1]
@@ -1251,6 +1257,7 @@ for obj in objects:
         continue
     if size:
         pct = count * 100 // size
+        print(f"USAGE:{family} {name} {count} {size} {pct}")
         if pct >= 95 and name in fail_open:
             # FAIL_OPEN_VISIBLE (scripts/ci/data/nft-limiter-capacity-policy.tsv):
             # at capacity the rule does not match and traffic continues.
@@ -1263,6 +1270,7 @@ for obj in objects:
             print(f"WARNING: {family} {name} at {count}/{size} ({pct}%) — near capacity")
 ' "$family" "$_NFTBAN_LIMITER_FAIL_OPEN" 2>/dev/null)
     done
+    NFTBAN_HEALTH_LIMITER_USAGE="$usage"
 
     if [[ ${#limiter_issues[@]} -gt 0 ]]; then
         local issue

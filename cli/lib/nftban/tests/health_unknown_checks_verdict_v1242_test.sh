@@ -102,5 +102,27 @@ for t in nft python3; do
     o="$(lim $t)"; [[ "$o" == "6|6|UNKNOWN: limiter capacity was not checked: $t is not installed" ]] && ok "L $t missing: UNKNOWN with the reason" || bad "L $t: '$o'"
 done
 o="$(lim none)"; [[ "$o" == "0|0|" ]] && ok "L both installed, no limiter full: OK" || bad "L both: '$o'"
+echo "=== C: the use of each limiter is visible ==="
+if command -v python3 >/dev/null; then
+    mkdir -p "$W/py"; ln -sf "$(command -v python3)" "$W/py/python3"
+    cat > "$W/py/nft" <<'EOF'
+#!/bin/sh
+[ "$*" = "-j list table ip nftban" ] || { [ "$*" = "-j list table ip6 nftban" ] && echo '{"nftables":[]}' && exit 0; exit 1; }
+echo '{"nftables":[{"set":{"name":"syn_meter_v4","size":65535,"timeout":300,"flags":["timeout"],"elem":[{"elem":{"val":"192.0.2.1"}},{"elem":{"val":"192.0.2.2"}}]}},{"set":{"name":"FX_FULL","size":2,"timeout":300,"flags":["timeout"],"elem":["192.0.2.1","192.0.2.2"]}}]}' | sed "s/FX_FULL/${FX_FULL:-ddos_udp_flood}/"
+EOF
+    chmod 755 "$W/py/nft"
+    out="$(env -i HOME="$W" PATH="$W/py:$PATH" NFTBAN_LIB_DIR="$LIB" NFTBAN_CONFIG_DIR="$W/etc" NFTBAN_DATA_DIR="$W/data" NFTBAN_STATE_DIR="$W/state" NFTBAN_LOG_DIR="$W/log" NFTBAN_CACHE_DIR="$W/cache" timeout 60 bash -c '
+        source "$NFTBAN_LIB_DIR/core/nftban_health.sh" >/dev/null 2>&1; set +e +u; trap - ERR
+        declare -gA NFTBAN_HEALTH_RESULTS=() NFTBAN_HEALTH_ISSUES=(); _NFTBAN_VALIDATOR_CACHE="{}"
+        nftban_health_check_limiter_capacity; echo "RC=$?"; nftban_health_render_terminal; echo "=JSON="; nftban_health_render_json' 2>/dev/null </dev/null)"
+    j="$(sed '1,/^=JSON=$/d' <<<"$out" | jq -c '.checks.limiter_capacity | [.status, .exit_code, .limiters]' 2>&1)"
+    [[ "$j" == '["error",3,[{"family":"ip","set":"syn_meter_v4","entries":2,"size":65535,"percent":0},{"family":"ip","set":"ddos_udp_flood","entries":2,"size":2,"percent":100}]]' ]] \
+        && ok "C1 JSON: entries, size and percent per set; a full FAIL_CLOSED set is an error, not ok" || bad "C1 $j"
+    grep -qE '^ +ip +syn_meter_v4 +2 of 65535 entries \(0%\)' <<<"$out" && grep -qE '^ +ip +ddos_udp_flood +2 of 2 entries \(100%\)' <<<"$out" \
+        && ok "C2 health diagnostics: one line per limiter" || bad "C2 $(grep -A4 -i limiter <<<"$out")"
+else
+    echo "  SKIP: C needs python3"
+fi
+
 echo "=== health_unknown_checks_verdict_v1242: PASS=$PASS FAIL=$FAIL ==="
 [[ $FAIL -eq 0 ]]
