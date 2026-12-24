@@ -30,7 +30,8 @@
 #
 # mutates: true (changes state) | false (read-only) | conditional
 #
-# supports_dry_run: true | false - can preview without executing
+# supports_dry_run: true | false - the command itself has a dry run; a dry run of one subcommand
+#   is an option of that subcommand (example: zabbix push --dry-run)
 #
 # requires_root: true | false - needs root/sudo privileges
 #
@@ -108,10 +109,8 @@ setup:
   examples:
     - "nftban setup"
     - "nftban setup --auto"
-  subcommands:
-    - install
-    - configure
-    - wizard
+  options:
+    --auto: {type: bool, description: "Answer every question with the default, the repair included"}
 
 wizard:
   category: setup_discovery
@@ -126,7 +125,11 @@ wizard:
   output_modes: [text]
   has_json: false
   examples:
-    - "nftban wizard"
+    - "nftban wizard install"
+    - "nftban wizard env"
+  subcommands:
+    install: {mutates: true, description: "Run the interactive installation wizard"}
+    env: {mutates: false, description: "Show the detected environment, change nothing"}
 
 menu:
   category: setup_discovery
@@ -188,12 +191,6 @@ health:
       mutates: false
       description: "Run health diagnostics"
       options:
-        --auto-heal:
-          type: bool
-          description: "Auto-fix issues via polkit"
-        --quiet:
-          type: bool
-          description: "Minimal output for cron"
         --cache-status:
           type: bool
           description: "Write status to cache"
@@ -207,15 +204,18 @@ health:
           required: false
           values: [permissions, directories, services, config, displaced, all]
           default: all
+      options:
+        --dry-run: {type: bool, description: "Only with 'displaced': report, change nothing. Refused for every other target"}
     summary:
       mutates: false
       description: "One-line health summary"
-    services:
-      mutates: false
-      description: "Check service status"
-    permissions:
-      mutates: false
-      description: "Verify file permissions"
+    diagnostics:
+      mutates: conditional
+      description: "Extended environment checks; --auto-heal also repairs"
+      options:
+        --auto-heal: {type: bool, description: "Repair detected issues (changes the system)"}
+        --quiet: {type: bool, description: "Minimal output for cron"}
+        --json: {type: bool, description: "Output in JSON format"}
     geoip:
       mutates: false
       description: "Check GeoIP system status"
@@ -260,22 +260,6 @@ health:
       description: "Show detected hardware and effective NFTBan resource limits"
       options:
         --json: {type: bool, description: "Output in JSON format"}
-    analysis:
-      mutates: false
-      description: "Run deep health analysis with recommendations"
-      options:
-        --json: {type: bool, description: "Output in JSON format"}
-        --verbose: {type: bool, description: "Show detailed analysis"}
-    components:
-      mutates: false
-      description: "Check health of individual NFTBan components"
-      options:
-        --json: {type: bool, description: "Output in JSON format"}
-    core:
-      mutates: false
-      description: "Check core system health (nftables, services, permissions)"
-      options:
-        --json: {type: bool, description: "Output in JSON format"}
 
 version:
   category: setup_discovery
@@ -295,6 +279,18 @@ version:
       type: bool
       required: false
       description: "Output version number only"
+    --numeric:
+      type: bool
+      required: false
+      description: "Output the numeric version only"
+    --check:
+      type: bool
+      required: false
+      description: "Compare the version of the parts of this installation"
+    --update:
+      type: bool
+      required: false
+      description: "Ask the official repository for a newer release (exit 0 current, 1 not known, 2 newer release)"
   examples:
     - "nftban version"
     - "nftban version --json"
@@ -322,14 +318,14 @@ sync:
   audience: [cli]
   capability: enforcement
   mutates: true
-  supports_dry_run: true
+  supports_dry_run: false
   requires_root: true
   panel_expose: false
   output_modes: [text]
   has_json: false
   examples:
     - "nftban sync"
-    - "nftban sync --dry-run"
+    - "nftban sync --quick"
 
 modes:
   category: setup_discovery
@@ -366,26 +362,13 @@ preflight:
   options:
     --strict:
       type: bool
-      description: "Fail on any warning (not just errors)"
+      description: "Accepted; preflight is always strict"
     --json:
       type: bool
       description: "Output in JSON format"
-  subcommands:
-    check:
-      mutates: false
-      description: "Run all preflight checks"
-    firewall:
-      mutates: false
-      description: "Check for conflicting firewall software"
-    dependencies:
-      mutates: false
-      description: "Verify required dependencies are installed"
-    permissions:
-      mutates: false
-      description: "Check filesystem permissions"
-    network:
-      mutates: false
-      description: "Validate network configuration"
+    --quiet:
+      type: bool
+      description: "No output, exit code only"
 
 enable:
   category: setup_discovery
@@ -469,6 +452,10 @@ ban:
       required: false
       default: "manual"
       description: "Ban source (login, portscan, ddos, manual)"
+    --dry-run:
+      type: bool
+      required: false
+      description: "Check and show the ban, change nothing"
   examples:
     - "nftban ban 192.0.2.10"
     - "nftban ban 192.0.2.10 --timeout 3600"
@@ -482,7 +469,7 @@ unban:
   audience: [cli]
   capability: enforcement
   mutates: true
-  supports_dry_run: true
+  supports_dry_run: false
   requires_root: true
   panel_expose: false
   output_modes: [json, text]
@@ -497,6 +484,14 @@ unban:
       type: bool
       required: false
       description: "Output in JSON format"
+    --compact:
+      type: bool
+      required: false
+      description: "Essential lines only"
+    --yes:
+      type: bool
+      required: false
+      description: "Accepted for scripts; unban asks no question"
   examples:
     - "nftban unban 192.0.2.10"
     - "nftban unban 192.0.2.10 --json"
@@ -553,6 +548,7 @@ search:
   examples:
     - "nftban search 192.0.2.10"
     - "nftban search 192.0.2.10 --json"
+    - "nftban search 8080"
 
 # v1.241 F1 (FEAT-FORENSIC-INDEPENDENT-READ-ONLY-MODULE): read-only investigation of one address with an
 # evidence contract. Deliberately narrower than search (owner): cli only, no auditor/panel exposure.
@@ -615,7 +611,7 @@ whitelist:
   audience: [cli]
   capability: policy_change
   mutates: true
-  supports_dry_run: true
+  supports_dry_run: false
   requires_root: true
   panel_expose: false
   output_modes: [json, text]
@@ -623,21 +619,34 @@ whitelist:
   subcommands:
     add:
       mutates: true
-      description: "Add IP to whitelist"
+      description: "Add IP to the live whitelist (lost at the next sync or rebuild); --static or --ttl store it"
       arguments:
         ip:
           type: string
           required: true
           description: "IP address to whitelist"
+      options:
+        --static: {type: bool, description: "Permanent: 99-manual.conf, survives rebuild and reboot (root)"}
+        --ttl: {type: string, description: "Timed: 00-session.conf, for example 30m or 1h (root)"}
+        --session: {type: bool, description: "Timed with a one hour default (root)"}
     remove:
       mutates: true
-      description: "Remove IP from whitelist"
+      description: "Remove IP from the live whitelist; names a stored entry that would restore it"
       aliases: [rm, del, delete]
       arguments:
         ip:
           type: string
           required: true
           description: "IP address to remove"
+      options:
+        --static: {type: bool, description: "Also remove it from 99-manual.conf (root)"}
+    management:
+      mutates: conditional
+      description: "Permanent management addresses, never pruned (add, remove, list, status; root)"
+      aliases: [mgmt]
+    verify:
+      mutates: false
+      description: "Compare the live sets with the stored whitelist"
     list:
       mutates: false
       description: "Show all whitelisted IPs"
@@ -648,8 +657,9 @@ whitelist:
       mutates: true
       description: "Auto-detect and whitelist system IPs"
   examples:
-    - "nftban whitelist add 192.0.2.10"
-    - "nftban whitelist remove 192.0.2.10"
+    - "nftban whitelist add --static 192.0.2.10"
+    - "nftban whitelist add --ttl 30m 192.0.2.10"
+    - "nftban whitelist remove --static 192.0.2.10"
     - "nftban whitelist list"
     - "nftban whitelist show --json"
 
@@ -660,15 +670,24 @@ whitelist-system:
   audience: [cli]
   capability: policy_change
   mutates: true
-  supports_dry_run: true
+  supports_dry_run: false
   requires_root: true
   panel_expose: false
   output_modes: [json, text]
   has_json: true
   examples:
-    - "nftban whitelist-system"
-    - "nftban whitelist-system --dry-run"
-    - "nftban whitelist-system --json"
+    - "nftban whitelist-system show"
+    - "nftban whitelist-system sync"
+    - "nftban whitelist-system sync --quick"
+  subcommands:
+    sync:
+      mutates: true
+      description: "Detect the addresses of this server and whitelist them"
+      options:
+        --quick: {type: bool, description: "Skip public IP detection"}
+        --protect-session: {type: bool, description: "Also whitelist the address of the current SSH session"}
+    show: {mutates: false, description: "Show the detected system addresses"}
+    whitelistme: {mutates: true, description: "Whitelist the address of the current SSH session"}
 
 blacklist:
   category: immediate_action
@@ -744,8 +763,8 @@ flush:
   supports_dry_run: true
   requires_root: true
   panel_expose: false
-  output_modes: [json, text]
-  has_json: true
+  output_modes: [text]
+  has_json: false
   examples:
     - "nftban flush blacklist"
     - "nftban flush whitelist"
@@ -756,6 +775,7 @@ flush:
   subcommands:
     blacklist: {description: "Flush all banned IPs from blacklist set"}
     whitelist: {description: "Flush all whitelisted IPs"}
+    ddos: {description: "Flush the DDoS sets"}
     feeds: {description: "Flush all threat feed IPs"}
     geoban: {description: "Flush all geoban entries"}
     all: {description: "Flush all nftables sets (emergency reset)"}
@@ -836,7 +856,7 @@ ddos:
   audience: [cli]
   capability: policy_change
   mutates: conditional
-  supports_dry_run: true
+  supports_dry_run: false
   requires_root: true
   panel_expose: false
   output_modes: [json, text]
@@ -848,6 +868,12 @@ ddos:
     disable:
       mutates: true
       description: "Disable all DDoS protections"
+    reload:
+      mutates: true
+      description: "Apply the configuration again"
+    mode:
+      mutates: conditional
+      description: "Show the detection mode; 'mode set <mode>' changes it"
     status:
       mutates: false
       description: "Show DDoS protection status"
@@ -876,7 +902,7 @@ portscan:
   audience: [cli]
   capability: policy_change
   mutates: conditional
-  supports_dry_run: true
+  supports_dry_run: false
   requires_root: true
   panel_expose: false
   output_modes: [json, text]
@@ -888,6 +914,12 @@ portscan:
     disable:
       mutates: true
       description: "Disable port scan detection"
+    reload:
+      mutates: true
+      description: "Apply the configuration again"
+    mode:
+      mutates: conditional
+      description: "Show the detection mode; 'mode set <mode>' changes it"
     status:
       mutates: false
       description: "Show detection status and configuration"
@@ -1128,7 +1160,7 @@ feeds:
   audience: [cli]
   capability: policy_change
   mutates: conditional
-  supports_dry_run: true
+  supports_dry_run: false
   requires_root: true
   panel_expose: false
   output_modes: [json, text]
@@ -1205,8 +1237,8 @@ feeds:
         --json: {type: bool, description: "Output in JSON format"}
   examples:
     - "nftban feeds list"
-    - "nftban feeds enable spamhaus"
-    - "nftban feeds disable firehol"
+    - "nftban feeds enable SPAMHAUS_DROP"
+    - "nftban feeds disable FIREHOL_LEVEL1"
     - "nftban feeds update"
     - "nftban feeds status --json"
 
@@ -1405,7 +1437,7 @@ trust:
   audience: [cli]
   capability: policy_change
   mutates: conditional
-  supports_dry_run: true
+  supports_dry_run: false
   requires_root: true
   panel_expose: false
   output_modes: [json, text]
@@ -1428,7 +1460,7 @@ trust:
       mutates: true
       description: "Update IP ranges for one or all providers"
       arguments:
-        provider: {type: string, required: false, description: "Provider name (or all)"}
+        provider: {type: string, required: false, description: "Provider name (without it: every enabled provider)"}
     load:
       mutates: true
       description: "Reload all enabled providers from disk"
@@ -1467,16 +1499,15 @@ country:
   audience: [cli]
   capability: policy_change
   mutates: conditional
-  supports_dry_run: true
+  supports_dry_run: false
   requires_root: true
   panel_expose: false
   output_modes: [text]
   has_json: false
   examples:
     - "nftban country list"
-    - "nftban country enable CN"
-    - "nftban country disable RU"
-    - "nftban country mode blacklist"
+    - "nftban country ban CN"
+    - "nftban country unban RU"
 
 geoban:
   category: active_protection
@@ -1485,7 +1516,7 @@ geoban:
   audience: [cli]
   capability: policy_change
   mutates: conditional
-  supports_dry_run: true
+  supports_dry_run: false
   requires_root: true
   panel_expose: false
   output_modes: [json, text]
@@ -1493,10 +1524,10 @@ geoban:
   subcommands:
     enable:
       mutates: true
-      description: "Enable GeoBan module"
+      description: "Enable the entire GeoBan module and put its country blocks in force (takes no country code)"
     disable:
       mutates: true
-      description: "Disable GeoBan module"
+      description: "Disable the entire GeoBan module and remove its country blocks; the list is kept (takes no country code)"
     ban:
       mutates: true
       description: "Ban traffic from country"
@@ -1515,7 +1546,7 @@ geoban:
           description: "ISO country codes"
     whitelist:
       mutates: true
-      description: "Whitelist country (allow only from these)"
+      description: "GeoBan exception: never GeoBan-block this country (not allow-only)"
       arguments:
         countries:
           type: string
@@ -1523,7 +1554,7 @@ geoban:
           description: "ISO country codes"
     unwhitelist:
       mutates: true
-      description: "Remove country from whitelist"
+      description: "Remove a GeoBan exception"
       arguments:
         countries:
           type: string
@@ -1538,7 +1569,7 @@ geoban:
         --json: {type: bool, description: "Output in JSON format"}
     status:
       mutates: false
-      description: "Show GeoBan status"
+      description: "Show whether GeoBan is on or off, the number of listed countries and the lookup database"
       options:
         --json: {type: bool, description: "Output in JSON format"}
     update:
@@ -1691,7 +1722,7 @@ firewall:
       subcommands:
         status: {mutates: false, description: "Read-only: policy, stored allows, managed and unmanaged forward rules"}
         list: {mutates: false, description: "Print the stored allows (/etc/nftban/forward.d/forward.conf)"}
-        allow: {mutates: true, requires_root: true, description: "Add a stored allow (egress, uplink or publish); apply with firewall rebuild --confirm"}
+        allow: {mutates: true, requires_root: true, description: "Add a stored allow (egress, uplink, publish, route or hostzone); apply with firewall rebuild --confirm"}
         remove: {mutates: true, requires_root: true, description: "Remove a stored allow (same keys as allow)"}
         migrate: {mutates: conditional, requires_root: true, description: "Map unmanaged forward rules to stored allows; writes only with --confirm <plan id>"}
     reset:
@@ -1706,18 +1737,15 @@ firewall:
       mutates: true
       requires_root: true
       capability: enforcement
-      description: "Re-arm a previously-disarmed external firewall (reverse of takeover). Target required."
+      description: "List, make or restore a backup of the NFTBan rules. The targets csf, fail2ban, ufw and firewalld are refused: nothing changes, exit 1"
       examples:
-        - "nftban firewall restore csf"
-        - "nftban firewall restore fail2ban"
-        - "nftban firewall restore firewalld"
-        - "nftban firewall restore ufw"
+        - "nftban firewall restore list"
+        - "nftban firewall restore backup pre-upgrade"
       arguments:
-        target:
-          type: enum
-          values: [csf, fail2ban, firewalld, ufw]
+        action:
+          type: string
           required: true
-          description: "External firewall to re-arm/unmask (the takeover target)"
+          description: "list, backup [label], or the name of a backup file"
     record:
       mutates: true
       requires_root: true
@@ -1732,7 +1760,7 @@ firewall:
     takeover:
       mutates: true
       requires_root: true
-      description: "Disarm conflicting external firewalls (CSF/iptables/firewalld); reversible; explicit operator approval required"
+      description: "Disarm conflicting external firewalls (CSF/iptables/firewalld); a backup is written first; explicit operator approval required"
       examples:
         - "nftban firewall takeover --panel-auto-takeover"
         - "nftban firewall takeover --dry-run"
@@ -1746,8 +1774,8 @@ firewall:
           default: false
           description: "Preview takeover actions without changes"
       notes:
-        - "Disarm is REVERSIBLE: external firewall binary renamed to .disabled (sha256-equal), config trees preserved, cron-backup manifest written before any rm"
-        - "To reverse: nftban firewall restore csf  (or  /usr/lib/nftban/bin/nftban-installer --mode=restore)"
+        - "A backup is written first: /var/lib/nftban/backup/conflicts_fix_<UTC>_takeover/. The CSF binaries are renamed to .disabled and /etc/csf is kept"
+        - "Undo is manual: the commands are in the RESTORE file of that backup. 'nftban firewall restore csf' refuses"
         - "Env mirror: NFTBAN_PANEL_AUTO_TAKEOVER=1 (useful for cloud-init / Ansible / package %post)"
     whitelist-session:
       mutates: true
@@ -1914,8 +1942,8 @@ nftables:
     - "nftban nftables status"
     - "nftban nftables reload"
     - "nftban nftables restart"
-    - "nftban nftables backup"
-    - "nftban nftables restore"
+    - "nftban nftables check"
+    - "nftban nftables list"
 
 config:
   category: infrastructure
@@ -2012,7 +2040,7 @@ port:
   audience: [cli]
   capability: policy_change
   mutates: conditional
-  supports_dry_run: true
+  supports_dry_run: false
   requires_root: true
   panel_expose: false
   output_modes: [json, text]
@@ -2205,7 +2233,7 @@ port:
 
 profile:
   category: infrastructure
-  description: "Security profile management (basic/standard/advanced)"
+  description: "Show the current configuration (static profiles were removed; settings come from 'nftban wizard')"
   risk: advanced
   audience: [cli]
   capability: policy_change
@@ -2216,11 +2244,7 @@ profile:
   output_modes: [text]
   has_json: false
   examples:
-    - "nftban profile list"
-    - "nftban profile apply basic"
-    - "nftban profile apply standard"
-    - "nftban profile apply advanced"
-    - "nftban profile status"
+    - "nftban profile show"
 
 panel:
   category: infrastructure
@@ -2296,9 +2320,9 @@ polkit:
     - "nftban polkit status"
     - "nftban polkit validate"
     - "nftban polkit static"
-    - "sudo nftban polkit runtime"
+    - "nftban polkit runtime"
     - "nftban polkit groups list"
-    - "sudo nftban polkit groups add john"
+    - "nftban polkit groups add john"
     - "nftban polkit rules list"
     - "nftban polkit test"
   subcommands:
@@ -2351,7 +2375,7 @@ stats:
         type:
           type: enum
           required: false
-          values: [ips, countries, jails]
+          values: [ips, countries, filters]
           default: ips
         limit:
           type: int
@@ -2390,7 +2414,7 @@ stats:
       description: "Export statistics"
       options:
         --format: {type: enum, values: [json, csv], default: json}
-        --output: {type: string, description: "Output file path"}
+        --output: {type: string, description: "File name in /var/lib/nftban/exports; a bad or existing name is refused"}
         --since: {type: string, description: "Start date"}
         --until: {type: string, description: "End date"}
     trend:
@@ -2398,12 +2422,16 @@ stats:
       description: "Show trend analysis"
       options:
         --json: {type: bool, description: "Output in JSON format"}
+    snapshot: {mutates: true, description: "Create an hourly snapshot now"}
+    cleanup: {mutates: true, description: "Delete old logs and snapshots (--days N, default 90)"}
+    clear-cache: {mutates: true, description: "Clear the statistics cache"}
+    check-alerts: {mutates: false, description: "Check the alert thresholds"}
   examples:
     - "nftban stats top"
     - "nftban stats ip 192.0.2.10"
     - "nftban stats recent"
     - "nftban stats monitor"
-    - "nftban stats export --json"
+    - "nftban stats export --format json --output stats.json"
 
 scale:
   category: intelligence_reporting
@@ -2460,6 +2488,8 @@ watchdog:
       mutates: true
       requires_root: true
       description: "Disable watchdog timer"
+    run: {mutates: true, description: "Run one watchdog cycle (used by the timer)"}
+    trends: {mutates: false, description: "Show the per-cycle trend log"}
     stats:
       mutates: false
       description: "Daemon runtime stats"
@@ -2490,14 +2520,18 @@ report:
     - "nftban report schedule enable daily"
     - "nftban report email admin@example.com"
     - "nftban report run daily"
-    - "nftban report --json"
+    - "nftban report generate --format html --last 7d"
   subcommands:
     generate:
       mutates: false
       description: "Generate a security report"
+      options:
+        --format: {type: enum, values: [html, json, csv, all], description: "Report format ('all' refuses --output)"}
+        --output: {type: string, description: "File name in the reports directory; a bad or existing name is refused"}
+        --last: {type: string, description: "Time window (7d, 30d)"}
     run:
       mutates: false
-      description: "Run a report by name (daily, weekly)"
+      description: "Run a report by name (daily, weekly, monthly)"
       syntax: "nftban report run <report-name>"
     email:
       mutates: false
@@ -2542,129 +2576,14 @@ metrics:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
-  # ==========================================================================
-  # AGENT/STORAGE MODEL
-  # ==========================================================================
-  # Two-step selection: Agent (what collects) + Storage (where stored)
-  #
-  # AGENT OPTIONS:
-  #   prometheus  - Prometheus scrapes metrics (can also store locally)
-  #   vmagent     - vmagent scrapes metrics (ships via remote_write)
-  #   none        - No agent (use external scraper)
-  #
-  # STORAGE OPTIONS:
-  #   prometheus-local - Store in local Prometheus TSDB
-  #   vm-local         - Store in local VictoriaMetrics
-  #   remote           - Ship to remote endpoint via remote_write
-  # ==========================================================================
-  options:
-    # Collection agent
-    agent:
-      type: enum
-      values: [prometheus, vmagent, none]
-      default: prometheus
-      description: "Metrics collection agent"
-    # Storage target
-    storage:
-      type: enum
-      values: [prometheus-local, vm-local, remote]
-      default: prometheus-local
-      description: "Where metrics are stored/shipped"
-    # Remote endpoint (required when storage=remote)
-    remote-write-url:
-      type: url
-      required_when: "storage=remote"
-      description: "Remote write endpoint URL"
-    # Retention period
-    retention:
-      type: duration
-      default: "90d"
-      description: "Data retention for local storage"
-    # VM version override
-    vm-version:
-      type: string
-      default: "v1.99.0"
-      description: "VictoriaMetrics version to install"
-    # Auth token file
-    token:
-      type: filepath
-      description: "Bearer token file for remote auth"
-    # External labels
-    labels:
-      type: string
-      description: "External labels (key=val,key=val)"
-    # DEPRECATED
-    backend:
-      type: enum
-      values: [prometheus, victoriametrics]
-      deprecated: true
-      description: "DEPRECATED: Use --agent/--storage instead"
-  # ==========================================================================
-  # INSTALLATION MODES
-  # ==========================================================================
-  modes:
-    # --- PROMETHEUS SETUPS ---
-    A:
-      name: "Prometheus Local"
-      agent: prometheus
-      storage: prometheus-local
-      description: "Prometheus all-in-one: scrapes + stores locally"
-      command: "nftban metrics enable --agent=prometheus"
-      installs: [prometheus, node_exporter]
-    C1:
-      name: "Prometheus + VictoriaMetrics"
-      agent: prometheus
-      storage: vm-local
-      description: "Prometheus scrapes -> VictoriaMetrics stores locally"
-      command: "nftban metrics enable --agent=prometheus --storage=vm-local"
-      installs: [prometheus, victoriametrics, node_exporter]
-    # --- VMAGENT SETUPS ---
-    B:
-      name: "vmagent Remote"
-      agent: vmagent
-      storage: remote
-      description: "vmagent ships to YOUR remote backend"
-      command: "nftban metrics enable --agent=vmagent"
-      installs: [vmagent, node_exporter]
-      requires: [remote-write-url]
-    C2:
-      name: "vmagent + VictoriaMetrics"
-      agent: vmagent
-      storage: vm-local
-      description: "vmagent scrapes -> local VictoriaMetrics stores"
-      command: "nftban metrics enable --agent=vmagent --storage=vm-local"
-      installs: [vmagent, victoriametrics, node_exporter]
-    # --- SPECIAL MODES ---
-    pro:
-      name: "NFTBan Pro"
-      agent: vmagent
-      storage: remote
-      description: "Ship to pro.nftban.com (subscription required)"
-      command: "nftban metrics enable --pro"
-      installs: [vmagent, node_exporter]
-      requires: [pro_token]
-    external:
-      name: "External Agent"
-      agent: none
-      storage: remote
-      description: "Only expose exporters, use your own agent"
-      command: "nftban metrics enable --agent=none --storage=remote"
-      installs: [node_exporter]
-  # ==========================================================================
-  # EXAMPLES
-  # ==========================================================================
   examples:
-    # Prometheus setups
-    - "nftban metrics enable --agent=prometheus"
-    - "nftban metrics enable --agent=prometheus --storage=vm-local"
-    # vmagent setups
-    - "nftban metrics enable --agent=vmagent --storage=remote"
-    - "nftban metrics enable --agent=vmagent --storage=vm-local"
-    # NFTBan Pro
+    - "nftban metrics enable"
+    - "nftban metrics enable --remote --url https://metrics.example.com/api/v1/write"
     - "nftban metrics enable --pro"
-    # Status
     - "nftban metrics status"
     - "nftban metrics pipeline --json"
+  # v1.241: the agent, storage, backend, retention and vm-version options and the install modes
+  # built on them are not listed: the parser of 'metrics enable' never read them.
   # v1.240 (CLI audit 2026-12-06): `enterprise-key` and `set-backend` are not listed: the
   # dispatcher (cli/cmd_metrics.sh nftban_cmd_metrics) has no such verbs ("Unknown command").
   # VictoriaMetrics Enterprise key handling was retired in dd18c478 (v1.6.0) and its module
@@ -2679,7 +2598,14 @@ metrics:
       description: "Show metrics stack status"
     enable:
       mutates: true
-      description: "Enable metrics with specified agent/storage"
+      description: "Enable metrics: local Prometheus (no option), your own remote_write endpoint, or NFTBan Pro"
+      options:
+        --remote: {type: bool, description: "Send to your own remote_write endpoint (needs --url)"}
+        --url: {type: url, description: "remote_write URL, with --remote"}
+        --token: {type: filepath, description: "Bearer token file, with --remote"}
+        --labels: {type: string, description: "External labels (key=val,key=val), with --remote"}
+        --pro: {type: bool, description: "Send to NFTBan Pro (needs an enrolled subscription)"}
+        --force: {type: bool, alias: "-f", description: "Set up again when metrics are already enabled"}
     disable:
       mutates: true
       description: "Disable metrics collection"
@@ -2697,7 +2623,7 @@ zabbix:
   audience: [cli]
   capability: service_control
   mutates: conditional
-  supports_dry_run: true
+  supports_dry_run: false
   requires_root: false
   panel_expose: false
   output_modes: [json, text]
@@ -2861,7 +2787,7 @@ connector:
   audience: [cli]
   capability: service_control
   mutates: conditional
-  supports_dry_run: true
+  supports_dry_run: false
   requires_root: false
   panel_expose: false
   output_modes: [json, text]
@@ -2933,7 +2859,7 @@ pro:
       description: "Show Pro subscription status"
     enroll:
       mutates: true
-      description: "Enroll server with Pro token"
+      description: "Enroll this server with a Pro token; records your consent to send data to the portal"
     disable:
       mutates: true
       description: "Disable Pro (keeps token)"
@@ -3060,7 +2986,7 @@ geoip:
     - "nftban geoip status"
     - "nftban geoip lookup 192.0.2.10"
     - "nftban geoip update"
-    - "nftban geoip config --json"
+    - "nftban geoip config show"
 
 # -----------------------------------------------------------------------------
 # v1.228.2 — SURICATA RETIRED FROM THE ACTIVE PRODUCT SURFACE (owner ruling D3)
@@ -3127,7 +3053,7 @@ mail:
     - "nftban mail status"
     - "nftban mail port-status"
     - "nftban mail test"
-    - "nftban mail config"
+    - "nftban mail 'Server restarted' admin@example.com"
 
 services:
   category: intelligence_reporting
@@ -3213,24 +3139,18 @@ selftest:
   panel_expose: false
   output_modes: [text]
   has_json: false
-  options:
-    --quick:
-      aliases: ["-q"]
-      type: bool
-      description: "Run quick test (3 core commands only)"
-    --all:
-      aliases: ["-a"]
-      type: bool
-      description: "Run ALL CLI commands + lifecycle tests"
-    --lifecycle:
-      aliases: ["-l"]
-      type: bool
-      description: "Run ban lifecycle tests only"
+  subcommands:
+    run: {mutates: true, description: "Standard test (default)"}
+    quick: {mutates: false, description: "Quick test (3 commands)"}
+    all: {mutates: true, description: "Every CLI test and the ban lifecycle"}
+    lifecycle: {mutates: true, description: "Ban and whitelist lifecycle tests only"}
+    verify: {mutates: true, description: "Compare the set counts before and after a test change"}
+    config: {mutates: false, description: "Check that the configuration files exist"}
   examples:
     - "nftban selftest"
-    - "nftban selftest --quick"
-    - "nftban selftest --all"
-    - "nftban selftest --lifecycle"
+    - "nftban selftest quick"
+    - "nftban selftest all"
+    - "nftban selftest lifecycle"
 
 snapshot:
   category: developer_sysadmin
@@ -3266,9 +3186,8 @@ test:
   output_modes: [json, text]
   has_json: true
   examples:
-    - "nftban test run"
-    - "nftban test all"
-    - "nftban test --verbose --json"
+    - "nftban test"
+    - "nftban test --verbose"
 
 benchmark:
   category: developer_sysadmin
@@ -3298,7 +3217,7 @@ benchmark:
 
 emulate:
   category: developer_sysadmin
-  description: "Simulate firewall rule evaluation (test inbound and outbound packets)"
+  description: "Simulate firewall rule evaluation (new inbound and forwarded packets)"
   risk: advanced
   audience: [cli]
   capability: debug_internal
@@ -3309,20 +3228,16 @@ emulate:
   output_modes: [json, text]
   has_json: true
   options:
-    --out:
-      type: string
-      description: "Test outbound connection to IP:PORT (egress testing)"
-      examples: ["--out 8.8.8.8:443", "--out :3306"]
     --proto:
       type: enum
-      values: [tcp, udp]
-      description: "Protocol to test (default: tcp)"
+      values: [tcp, udp, icmp]
+      description: "Protocol to test"
     --port:
       type: int
       description: "Destination port (for inbound tests)"
     --direction:
       type: enum
-      values: [in, out]
+      values: [in, out, fwd]
       description: "Direction to test (default: in)"
     --json:
       type: bool
@@ -3330,13 +3245,11 @@ emulate:
   examples:
     - "nftban emulate 192.0.2.10                    # Test inbound from IP"
     - "nftban emulate 192.0.2.10 --proto tcp --port 22  # Test SSH from IP"
-    - "nftban emulate --out 8.8.8.8:443         # Test outbound HTTPS"
-    - "nftban emulate --out :3306               # Test outbound MySQL (any dest)"
-    - "nftban emulate --out 198.51.100.25:25    # Test outbound SMTP to IP"
+    - "nftban emulate 192.0.2.10 tcp 443 --json"
   notes:
-    - "Inbound (default): Tests if IP can connect TO this server"
-    - "Outbound (--out): Tests if this server can connect OUT to IP:port"
-    - "Use --out before 'nftban port egress enforce' to verify ports"
+    - "Exit codes: 0 allowed, 1 error, 2 blocked, 3 not simulated, 4 unknown"
+    - "Outbound packets are reported NOT SIMULATED (exit 3)"
+    - "A prediction from the loaded rules, not a proof: the kernel decides"
 
 module:
   category: developer_sysadmin
@@ -3353,7 +3266,7 @@ module:
   examples:
     - "nftban module list"
     - "nftban module status"
-    - "nftban module --json"
+    - "nftban module json"
 
 export:
   category: intelligence_reporting
@@ -3387,6 +3300,7 @@ fhs:
   examples:
     - "nftban fhs status"
     - "nftban fhs status --json"
+    - "nftban fhs summary"
   subcommands:
     status:
       mutates: false
@@ -3429,20 +3343,22 @@ queue:
     - "nftban queue status"
     - "nftban queue list"
     - "nftban queue dlq list"
-    - "nftban queue dlq retry"
-    - "nftban queue dlq purge"
+    - "nftban queue dlq retry abc123"
+    - "nftban queue dlq purge 30"
     - "nftban queue status --json"
   subcommands:
     status: {mutates: false, description: "Show queue status and statistics"}
     list: {mutates: false, description: "List queued tasks"}
-    clear: {mutates: true, description: "Clear queue (requires root)"}
+    process: {mutates: true, description: "Process the next task now (normally done by the timer)"}
+    metrics: {mutates: false, description: "Show queue metrics (processed, failed, retries)"}
     dlq:
       description: "Dead-letter queue management"
       subcommands:
         list: {mutates: false, description: "List failed tasks in DLQ"}
-        retry: {mutates: true, description: "Retry failed tasks"}
-        purge: {mutates: true, description: "Purge DLQ entries"}
-        inspect: {mutates: false, description: "Inspect a specific DLQ entry"}
+        retry: {mutates: true, description: "Retry one task (needs its id)"}
+        retry-all: {mutates: true, description: "Retry every failed task"}
+        purge: {mutates: true, description: "Delete DLQ tasks older than [days] (whole number, default 7)"}
+        show: {mutates: false, description: "Show one failed task (needs its id)"}
 
 system:
   category: developer_sysadmin
@@ -3525,13 +3441,13 @@ update:
       description: "Install from local directory"
     rollback:
       mutates: true
-      description: "Restore previous version"
+      description: "Restore the latest backup (update rollback list = show the backups)"
     list:
       mutates: false
       description: "List available backups"
     history:
       mutates: false
-      description: "Show update history (last 20)"
+      description: "Show update history (last 9)"
       has_json: true
     force:
       mutates: true
@@ -3559,20 +3475,18 @@ update:
     auto-run:
       mutates: true
       description: "Run auto-update (by timer)"
-    # Internal helpers (used by update process)
-    backup:
+    preflight:
+      mutates: false
+      description: "Check that the system is ready for an automatic update"
+    verify:
+      mutates: false
+      description: "Check the health after an update (--expected VERSION also compares the version)"
+    recommit:
       mutates: true
-      description: "Create backup before update"
-      requires_root: true
-    detection:
-      mutates: false
-      description: "Detect installation source and update method"
-    helpers:
-      mutates: false
-      description: "Update helper utilities and functions"
-    methods:
-      mutates: false
-      description: "Update method implementations (github, git, local)"
+      description: "Recompute a stale DEGRADED install state from live checks (no install, no restart)"
+    auto-apply:
+      mutates: true
+      description: "Install the release that 'update check --cache' found"
   options:
     --panel-auto-takeover:
       type: bool
@@ -3595,49 +3509,26 @@ update:
 
 rollback:
   category: developer_sysadmin
-  description: "Restore previous NFTBan version from backup"
+  description: "Restore the latest NFTBan backup; 'rollback list' shows the backups"
   risk: advanced
   audience: [cli]
   capability: policy_change
+  # v1.241: the bare command restores the latest backup without a question; only list and help are
+  # accepted beside it, everything else is refused (cmd_update_backup.sh _do_rollback).
   mutates: true
-  supports_dry_run: true
+  supports_dry_run: false
   requires_root: true
   panel_expose: false
-  output_modes: [json, text]
-  has_json: true
+  output_modes: [text]
+  has_json: false
   examples:
+    - "nftban rollback list"
     - "nftban rollback"
-    - "nftban rollback --list"
-    - "nftban rollback --dry-run"
-    - "nftban rollback --version 1.17.0"
-    - "nftban rollback --json"
-  options:
-    --list:
-      type: bool
-      description: "List available rollback points"
-    --version:
-      type: string
-      description: "Rollback to specific version"
-    --dry-run:
-      type: bool
-      description: "Preview rollback without executing"
-    --json:
-      type: bool
-      description: "Output in JSON format"
-    --force:
-      type: bool
-      description: "Force rollback without confirmation"
   subcommands:
     list:
       mutates: false
-      description: "List available backup versions"
-    status:
-      mutates: false
-      description: "Show current rollback status"
-    execute:
-      mutates: true
-      description: "Execute rollback to previous version"
-      requires_root: true
+      description: "List the backups; changes nothing"
+      aliases: ["--list", "status"]
 
 support:
   category: developer_sysadmin

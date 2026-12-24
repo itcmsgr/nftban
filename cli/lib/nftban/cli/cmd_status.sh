@@ -337,6 +337,38 @@ _status_age_human() {
     return 0
 }
 
+# v1.241 UX-12: freshness bound of health/health_status.cache (the Health line and the
+# status --brief 5th word read it; status --json runs the health checks live). The cache
+# is written once a day by nftban-health.service (install/systemd/nftban-health.timer:
+# OnCalendar=*-*-* 03:00:00 local time, RandomizedDelaySec=10m, FixedRandomDelay=true;
+# OnBootSec=15min only adds runs). The longest gap between two scheduled runs is the 25 h day
+# at the end of daylight saving time (90000 s); 600 s cover the jitter window, the timer
+# accuracy (1 min) and the run itself. An older result was not refreshed by the last scheduled
+# run, so it does not describe the host now.
+_NFTBAN_HEALTH_CACHE_MAX_AGE_SEC=90600
+
+# Prints "<cached value>|<age in seconds, or - when it cannot be established>".
+# The value is empty when no result is recorded or the file is unreadable.
+_status_health_cache_read() {
+    local f="${NFTBAN_CACHE_DIR:-/var/cache/nftban}/health/health_status.cache"
+    local v="" m="" now="" age="-"
+    if [[ -r "$f" ]]; then
+        v=$(cat "$f" 2>/dev/null) || v=""
+        m=$(stat -c %Y "$f" 2>/dev/null) || m=""
+        now=$(date +%s 2>/dev/null) || now=""
+        if [[ "$m" =~ ^[0-9]+$ && "$now" =~ ^[0-9]+$ ]] && (( now >= m )); then
+            age=$(( now - m ))
+        fi
+    fi
+    printf '%s|%s' "${v//|/}" "$age"
+    return 0
+}
+
+# True when a cache age (from _status_health_cache_read) is within the bound above.
+_status_health_cache_fresh() {
+    [[ "${1:-}" =~ ^[0-9]+$ ]] && (( $1 <= _NFTBAN_HEALTH_CACHE_MAX_AGE_SEC ))
+}
+
 _nftban_protection_state_validator() {
     # v1.84: Go validator is the sole authority for protection state.
     # Returns: PROTECTED | DEGRADED[:reason] | DOWN
@@ -345,7 +377,9 @@ _nftban_protection_state_validator() {
     if [[ ! -x "$_NFTBAN_VALIDATOR_BIN" ]]; then
         # v1.84 A2-1: Go validator is required. No legacy fallback.
         echo "ERROR: Go validator not found at $_NFTBAN_VALIDATOR_BIN" >&2
-        echo "DOWN"
+        # v1.241 contract 26_ D4: cannot inspect = DOWN (fail-safe, exit 2) with the
+        # D-UNVERIFIED reason, so enforcement reads UNKNOWN, not UNPROTECTED.
+        echo "DOWN:D-UNVERIFIED"
         return 1   # v1.152 BUG-S1a: ERROR-marked path must return rc>=1 (v1.139.2 rc-contract); DOWN sentinel still on stdout
     fi
 
@@ -363,7 +397,7 @@ _nftban_protection_state_validator() {
     if [[ -z "$_json" ]]; then
         # v1.84 A2-1: Validator failure = DOWN. No legacy fallback.
         echo "ERROR: Go validator returned empty output" >&2
-        echo "DOWN"
+        echo "DOWN:D-UNVERIFIED"
         return 1   # v1.152 BUG-S1b: ERROR-marked path must return rc>=1 (v1.139.2 rc-contract); DOWN sentinel still on stdout
     fi
 
@@ -427,12 +461,25 @@ _nftban_protection_state_validator() {
                 *)             echo "DEGRADED:D-VALIDATOR" ;;
             esac
             ;;
+        emergency)
+            # v1.241 contract 26_ §4/§6 (boot work, validator exit 1): the emergency
+            # ruleset is installed AND verified. Enforcement EMERGENCY; the
+            # established status stays DEGRADED (exit 1).
+            echo "DEGRADED:D-EMERGENCY"
+            ;;
         down)
             echo "DOWN"
             ;;
+        unknown)
+            # v1.241 contract 26_ D4 (validator exit 2: nft read failure or
+            # permission denial): cannot inspect, never "confirmed absent".
+            echo "DOWN:D-UNVERIFIED"
+            ;;
         *)
             # v1.84 A2-1: Unknown validator status = DOWN. No legacy fallback.
-            echo "DOWN"
+            # v1.241 contract 26_ D4: an unparseable document or an unrecognised
+            # status cannot be inspected: DOWN:D-UNVERIFIED (enforcement UNKNOWN).
+            echo "DOWN:D-UNVERIFIED"
             ;;
     esac
 }
@@ -455,6 +502,12 @@ _check_config_divergence() {
     # per module and emits VAL-CONS-001 findings. Shell must not re-derive this.
     #
     # Returns: module names with mismatch (one per line), empty if no divergence.
+    # With --detail: "<module>|<validator message>" per line.
+    #
+    # v1.241 UX-13: the module is the prefix of the finding's message
+    # (internal/validator/consistency.go: Message = name + ": ..."). It used to be
+    # .component, which is the constant "consistency" for every VAL-CONS-001 finding,
+    # so status printed "Config divergence: consistency enabled in config ...".
     local _json="${_NFTBAN_VALIDATOR_CACHE:-}"
     if [[ -z "$_json" ]]; then
         return 0  # No validator data — cannot determine divergence
@@ -465,7 +518,12 @@ _check_config_divergence() {
     fi
 
     # Extract VAL-CONS-001 findings (config/kernel mismatch)
-    echo "$_json" | jq -r '.findings[] | select(.code == "VAL-CONS-001") | .component' 2>/dev/null || true
+    local _detail=false
+    [[ "${1:-}" == "--detail" ]] && _detail=true
+    echo "$_json" | jq -r --argjson detail "$_detail" '.findings[] | select(.code == "VAL-CONS-001")
+        | (.message // "") as $m | ($m | split(": ")[0]) as $n
+        | (if $n == "" or $n == $m then "unknown module" else $n end) as $mod
+        | if $detail then $mod + "|" + ($m | gsub("[|\n]"; " ")) else $mod end' 2>/dev/null || true
     return 0
 }
 
@@ -716,34 +774,24 @@ output_brief() {
         [[ "$whitelist_count" =~ ^[0-9]+$ ]] || whitelist_count=null
     fi
 
-    local health_cache="${NFTBAN_CACHE_DIR:-/var/cache/nftban}/health/health_status.cache"
     local health_word=""
-    local _hs=""
-    if [[ -r "$health_cache" ]]; then
-        _hs=$(cat "$health_cache" 2>/dev/null) || _hs=""
-    fi
+    local _hs="" _hc=""
+    _hc=$(_status_health_cache_read)
+    _hs="${_hc%|*}"
+    # v1.241 UX-12 (SB1): a result older than the health timer's bound (or of unknown
+    # age) is not current evidence, so the word is "unknown", not the old result.
+    _status_health_cache_fresh "${_hc##*|}" || _hs=""
 
-    # v1.80.0: UNKNOWN is forbidden - derive from protection state if cache unavailable
-    if [[ -z "$_hs" || "$_hs" == "UNKNOWN" ]]; then
-        case "$base_state" in
-            PROTECTED) _hs="PROTECTED" ;;
-            DEGRADED)  _hs="WARNING" ;;
-            DOWN|*)    _hs="ERROR" ;;
-        esac
-    fi
-
+    # v1.241 (SB1/SB2, owner): the last word is the recorded HEALTH result only; enforcement is
+    # the first field and the exit code. No recorded result, UNKNOWN or an unrecognised value is
+    # "unknown": it was taken from the enforcement state, or defaulted to "protected".
     # M81-5: "healthy" is a banned term. Use "protected" per vocabulary.
     case "$_hs" in
-        OK) health_word="protected" ;;
+        PROTECTED|OK) health_word="protected" ;;
         WARNING*) health_word="info" ;;
         ERROR*|CRITICAL*) health_word="errors" ;;
-        *) health_word="protected" ;; # Default to protected if still unknown
+        *) health_word="unknown" ;;
     esac
-
-    # When PROTECTED, health issues are informational not errors
-    if [[ "$base_state" == "PROTECTED" && "$health_word" == "errors" ]]; then
-        health_word="info"
-    fi
 
     # v1.66.0: Include reason code for DEGRADED
     local display_state="$base_state"
@@ -964,6 +1012,22 @@ _status_overall_state() {
     fi
 }
 
+# v1.241 contract 26_ (D2/D4): the ENFORCEMENT word for a state from the reader
+# above (same value as the top-level status, so the two cannot disagree).
+# PROTECTED | DEGRADED | EMERGENCY (DEGRADED:D-EMERGENCY, emergency ruleset verified)
+# | UNPROTECTED (DOWN, confirmed) | UNKNOWN (DOWN:D-UNVERIFIED, cannot inspect, or
+# anything unrecognised).
+_status_enforcement_word() {
+    case "$1" in
+        PROTECTED|PROTECTED:*) printf 'PROTECTED' ;;
+        DEGRADED:D-EMERGENCY)  printf 'EMERGENCY' ;;
+        DEGRADED|DEGRADED:*)   printf 'DEGRADED' ;;
+        DOWN:D-UNVERIFIED)     printf 'UNKNOWN' ;;
+        DOWN|DOWN:*)           printf 'UNPROTECTED' ;;
+        *)                     printf 'UNKNOWN' ;;
+    esac
+}
+
 # v1.235 (owner 2026-10-10): may NFTBan write firewall rules here (lib/service_control.sh
 # nftban_firewall_authority — the same decision the daemon, the timers and the firewall
 # verbs obey). Prints "GRANTED|DENIED <reason> <detail>", or "UNKNOWN check-unavailable".
@@ -1006,9 +1070,9 @@ _status_section_firewall_authority() {
     echo "  NFTBan daemon/timers/repairs and firewall verbs change nothing in this state."
     case "$_r" in
         disabled)  echo "  To resume:           nftban enable" ;;
-        refused)   echo "  To approve takeover: sudo NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair" ;;
+        refused)   echo "  To approve takeover: as root: NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair" ;;
         emergency-bypass) echo "  To resume:           reboot without the kernel parameter nftban=disabled" ;;
-        *)         echo "  To resume:           sudo /usr/lib/nftban/bin/nftban-installer --repair" ;;
+        *)         echo "  To resume:           as root: /usr/lib/nftban/bin/nftban-installer --repair" ;;
     esac
     echo ""
 }
@@ -1044,6 +1108,7 @@ _status_section_system() {
     # ─────────────────────────────────────────────────────────────────────
     local protection_state_raw="$1"
     local runtime_raw="${2:-$1}" pkg_line="${3:-}"
+    local mod_lines="${4:-}" mod_verdict="${5:-}"
     local base_state="${protection_state_raw%%:*}"
     local reason="${protection_state_raw#*:}"
     [[ "$reason" == "$base_state" ]] && reason=""
@@ -1051,6 +1116,12 @@ _status_section_system() {
     # v1.66.0: Show reason in parentheses for DEGRADED
     local state_display="$base_state"
     [[ -n "$reason" ]] && state_display="${base_state} (${reason})"
+    # v1.241 contract 26_ D2/D4: DOWN and the emergency ruleset say which
+    # enforcement state they are.
+    case "$(_status_enforcement_word "$protection_state_raw")" in
+        UNPROTECTED|UNKNOWN) state_display="${state_display} — $(_status_enforcement_word "$protection_state_raw")" ;;
+        EMERGENCY)           state_display="${state_display} — EMERGENCY (services closed)" ;;
+    esac
 
     echo "SYSTEM"
     echo "───────────────────────────────────────────────────────────────"
@@ -1059,6 +1130,23 @@ _status_section_system() {
     printf "  %-20s %s\n" "Uptime.............." "$(uptime -p 2>/dev/null | sed 's/^up //' || uptime | awk '{print $3, $4}' | sed 's/,$//')"
     printf "  %-20s %s\n" "NFTBan.............." "v${NFTBAN_VERSION:-unknown}"
     printf "  %-20s %s\n" "State..............." "$state_display"
+    # v1.241 UX-12: the module verdict (= status --json "verdict"), and each module that
+    # needs action with its reason and next command. Not printed when no verdict was passed.
+    if [[ -n "$mod_verdict" ]]; then
+        if _status_verdict_needs_action "$mod_verdict"; then
+            printf "  %-20s %s\n" "Modules............." "${mod_verdict} — action needed (the State line above is firewall enforcement)"
+            local _ml _mm _ms _mr _mn
+            while IFS='|' read -r _mm _ms _mr _mn; do
+                [[ -n "$_mm" ]] && _status_verdict_needs_action "$_ms" || continue
+                [[ "$_ms" == "UNKNOWN" && "$_mr" == "not measured yet"* ]] && continue
+                _ml="${_mm}: ${_ms} — ${_mr}"
+                [[ -n "$_mn" && "$_mn" != "-" ]] && _ml="${_ml} (next: ${_mn})"
+                printf "  %-20s %s\n" "" "$_ml"
+            done <<<"$mod_lines"
+        else
+            printf "  %-20s %s\n" "Modules............." "$mod_verdict"
+        fi
+    fi
     # v1.234 (PR #1439): separate indications. Firewall runtime = what the
     # validator measured; Installation = package database vs installed files.
     if [[ -n "$pkg_line" ]]; then
@@ -1072,8 +1160,19 @@ _status_section_system() {
         local _rt_plain _pc_plain
         case "${runtime_raw%%:*}" in
             PROTECTED) _rt_plain="$_rt — rules loaded, nftband active" ;;
-            DEGRADED)  _rt_plain="$_rt — protection is reduced (check: nftban health check)" ;;
-            *)         _rt_plain="$_rt — this host is not protected (check: nftban health check)" ;;
+            DEGRADED)
+                if [[ "$(_status_enforcement_word "$runtime_raw")" == "EMERGENCY" ]]; then
+                    _rt_plain="$_rt — EMERGENCY: emergency ruleset active, public services closed (check: nftban health check)"
+                else
+                    _rt_plain="$_rt — protection is reduced (check: nftban health check)"
+                fi ;;
+            *)
+                # v1.241 contract 26_ D2/D4: confirmed absence vs cannot inspect.
+                if [[ "$(_status_enforcement_word "$runtime_raw")" == "UNKNOWN" ]]; then
+                    _rt_plain="$_rt — UNKNOWN: the firewall state could not be inspected (check: nftban firewall validate)"
+                else
+                    _rt_plain="$_rt — UNPROTECTED: this host is not protected (check: nftban health check)"
+                fi ;;
         esac
         case "$_pc" in
             CONSISTENT)
@@ -1098,11 +1197,16 @@ _status_section_system() {
 
     # v1.66.0: Config divergence hint
     local _divergence
-    _divergence=$(_check_config_divergence 2>/dev/null)
+    _divergence=$(_check_config_divergence --detail 2>/dev/null)
     if [[ -n "$_divergence" ]]; then
-        local _div_mod
-        while IFS= read -r _div_mod; do
-            [[ -n "$_div_mod" ]] && printf "  %-20s %s\n" "" "Config divergence: ${_div_mod} enabled in config but not in kernel — run 'nftban firewall rebuild'"
+        local _div_line _div_mod _div_msg
+        while IFS= read -r _div_line; do
+            [[ -n "$_div_line" ]] || continue
+            _div_mod="${_div_line%%|*}"; _div_msg="${_div_line#*|}"
+            # v1.241 UX-13: the validator's own message (enabled and absent, or the opposite), and
+            # what the rebuild does to rules added outside NFTBan.
+            printf "  %-20s %s\n" "" "Config divergence (${_div_mod}): ${_div_msg#"${_div_mod}: "}"
+            printf "  %-20s %s\n" "" "  fix: nftban firewall rebuild (rebuilds the nftban tables from the configuration; rules added to them outside NFTBan are removed)"
         done <<< "$_divergence"
     fi
 
@@ -1425,8 +1529,9 @@ _status_section_protection() {
     echo "───────────────────────────────────────────────────────────────"
 
     # v1.241 U16: one verdict read for the whole section, the same call status --json makes.
-    local _vd _v_st _v_why _v_next
-    _vd="$(_status_verdict_validator_lines "${_NFTBAN_VALIDATOR_CACHE:-}"; _status_verdict_feeds_line "${_NFTBAN_VALIDATOR_CACHE:-}"; _status_verdict_botscan_line)"
+    # output_terminal passes the lines it built for the headline, so rows and headline agree.
+    local _vd="${2:-}" _v_st _v_why _v_next
+    [[ -n "$_vd" ]] || _vd="$(_status_verdict_validator_lines "${_NFTBAN_VALIDATOR_CACHE:-}"; _status_verdict_feeds_line "${_NFTBAN_VALIDATOR_CACHE:-}"; _status_verdict_botscan_line)"
 
     # Suricata IDS (check binary + service + EVE freshness for consistent reporting)
     # Matches the same 3-tier check used by portscan and ddos modules
@@ -1705,7 +1810,7 @@ _status_section_protection() {
     [[ "$geoban_status" != "DISABLED" ]] && _gb_cc=" · ${banned_countries} countries configured"
     printf "  %-20s %s\n" "GeoBan.............." "${_v_st} — ${_v_why}${_gb_cc}"
     _status_verdict_next_row "$_v_st" "$_v_next"
-    [[ "$_v_st" == "DISABLED" && "$geoban_status" == "DISABLED" ]] && printf "      %-16s %s\n" "" "(enable: nftban geoban add <CC>)"
+    [[ "$_v_st" == "DISABLED" && "$geoban_status" == "DISABLED" ]] && printf "      %-16s %s\n" "" "(block a country: nftban geoban ban <CC>)"
 
     # RBL Monitoring
     local rbl_status="DISABLED"
@@ -1948,6 +2053,7 @@ _status_section_protection() {
         # v1.241 U16: the header word is the botscan verdict (was ON).
         IFS='|' read -r _v_st _v_why _v_next <<<"$(_status_verdict_pick "$_vd" botscan)"
         printf "  %-20s %s\n" "BotScan............." "${_v_st} · ${_bs_aw} · ${_bs_tw}"
+        case "$_v_st|$_v_next" in "UNKNOWN|-"|"NOT APPLICABLE|"*) printf "  %-20s %s\n" "" "$_v_why" ;; esac
         _status_verdict_next_row "$_v_st" "$_v_next"
         printf "  %-20s %s\n" "  Action............" "$_bs_al"
 
@@ -2171,27 +2277,16 @@ _status_section_health() {
     echo "HEALTH"
     echo "───────────────────────────────────────────────────────────────"
 
-    # Load health module
     # Read from health cache (written by nftban-health.timer)
-    local health_cache="${NFTBAN_CACHE_DIR:-/var/cache/nftban}/health/health_status.cache"
-    local health_status=""
-    local _health_base_state="${protection_state%%:*}"
+    local health_status="" _hc_line _hc_age
+    _hc_line=$(_status_health_cache_read)
+    health_status="${_hc_line%|*}"
+    _hc_age="${_hc_line##*|}"
 
-    if [[ -r "$health_cache" ]]; then
-        health_status=$(cat "$health_cache" 2>/dev/null) || health_status=""
-    fi
-
-    # v1.80.0: UNKNOWN is forbidden - derive from protection state if cache unavailable
-    # Deterministic mapping: protection_state → health_status
-    if [[ -z "$health_status" || "$health_status" == "UNKNOWN" ]]; then
-        case "$_health_base_state" in
-            PROTECTED) health_status="PROTECTED" ;;
-            DEGRADED)  health_status="WARNING" ;;
-            DOWN|*)    health_status="ERROR" ;;
-        esac
-    fi
-
-    # v1.66.0: If firewall is PROTECTED, don't show misleading ERROR from optional checks
+    # v1.241 (SB1/SB2, owner): this line reports the recorded health result only. No result is
+    # UNKNOWN, never taken from the enforcement state, and an ERROR stays ERROR while the
+    # firewall is PROTECTED (enforcement is the State line).
+    [[ -n "$health_status" ]] || health_status="UNKNOWN"
     # v1.153 UX-A6: this is the HEALTH section's own roll-up, not a second
     # authoritative posture verdict. Label it "Health" so the authoritative
     # firewall posture is stated once (in the State line), and the health
@@ -2208,11 +2303,17 @@ _status_section_health() {
         _qb=$(sed -n 's/.*"blacklist_empty_during_refresh_count"[: ]*\([0-9]*\).*/\1/p' "$_fthf" | head -1)
         (( ${_qf:-0} > 0 || ${_qt:-0} > 0 || ${_qb:-0} > 0 )) && _fth_crit=1
     fi
-    local _health_render
-    if [[ "$_health_base_state" == "PROTECTED" ]] && [[ "$health_status" == *"ERROR"* || "$health_status" == *"CRITICAL"* ]]; then
-        _health_render="OK (info notices)"
-    else
-        _health_render="$health_status"
+    local _health_render="$health_status"
+    # v1.241 UX-12: a recorded result older than the daily health timer's bound is shown
+    # with its age, so an old PROTECTED is not read as the state now.
+    if [[ "$health_status" == "UNKNOWN" ]]; then
+        _health_render="UNKNOWN (no health check result recorded)"
+    elif ! _status_health_cache_fresh "$_hc_age"; then
+        if [[ "$_hc_age" =~ ^[0-9]+$ ]]; then
+            _health_render="${_health_render} (as of $(_status_age_human "$_hc_age") ago; not refreshed by the daily health check — run: nftban health check --cache-status)"
+        else
+            _health_render="${_health_render} (age unknown; run: nftban health check --cache-status)"
+        fi
     fi
     (( _fth_crit == 1 )) && _health_render="${_health_render} — ⚠ firewall-transition alarm (see FW Transition)"
     nftban_kv "Health" "$_health_render"
@@ -2779,13 +2880,27 @@ output_terminal() {
     protection_state=$(_status_overall_state "$runtime_state" "$pkg_line")
     local _base_state="${protection_state%%:*}"
 
+    # v1.241 UX-12 (owner: the headline must not hide an actionable fault): the same
+    # seven-state module verdict status --json prints ("verdict", UX-5 helpers below, same
+    # readers), so the text and JSON verdicts cannot disagree. The State word stays the
+    # host enforcement axis; a module that needs action is named next to it.
+    local _mod_lines _mod_verdict _mod_head=""
+    _mod_lines="$(_status_verdict_validator_lines "${_NFTBAN_VALIDATOR_CACHE:-}"; _status_verdict_feeds_line "${_NFTBAN_VALIDATOR_CACHE:-}"; _status_verdict_botscan_line)"
+    _mod_verdict=$(_status_verdict_aggregate <<<"$_mod_lines")
+    _status_verdict_needs_action "$_mod_verdict" && _mod_head=" · Modules: ${_mod_verdict}"
+
+    # v1.241 contract 26_: the emergency ruleset says so in the headline, not only as a code.
+    local _head_state="$protection_state"
+    [[ "$(_status_enforcement_word "$runtime_state")" == "EMERGENCY" ]] \
+        && _head_state="EMERGENCY: only the emergency rules are active (SSH and whitelisted sources)"
+
     # Header with version and state
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    echo "  NFTBan v${NFTBAN_VERSION:-unknown} — System Status — ${protection_state}"
+    echo "  NFTBan v${NFTBAN_VERSION:-unknown} — System Status — ${_head_state}${_mod_head}"
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo ""
 
-    _status_section_system "$protection_state" "$runtime_state" "$pkg_line"
+    _status_section_system "$protection_state" "$runtime_state" "$pkg_line" "$_mod_lines" "$_mod_verdict"
     # v1.230.0 P0-D4: immediately after the headline/SYSTEM block, so a failed or
     # incomplete transaction is never buried below a reassuring PROTECTED line.
     _status_section_install_transaction
@@ -2793,7 +2908,7 @@ output_terminal() {
     _status_section_firewall "$quiet_mode"
     _status_section_authority
     _status_section_services
-    _status_section_protection "$quiet_mode"
+    _status_section_protection "$quiet_mode" "$_mod_lines"
     _status_section_communication
     _status_section_health "$runtime_state" "$quiet_mode"
     _status_section_activity
@@ -2828,7 +2943,8 @@ output_terminal() {
 }
 
 # =============================================================================
-# SEVEN-STATE MODULE VERDICT (v1.241 UX-5, owner F4 2026-12-13) — JSON only, additive
+# SEVEN-STATE MODULE VERDICT (v1.241 UX-5, owner F4 2026-12-13) — JSON, additive; the
+# text headline and SYSTEM "Modules" line use the same helpers (v1.241 UX-12)
 # =============================================================================
 # ACTIVE | DISABLED | NOT APPLICABLE | NOT CONFIGURED | DEGRADED | FAILED | UNKNOWN.
 # No new reader: the four-axis modules and GeoBan come from the Go validator document
@@ -2875,7 +2991,8 @@ _status_verdict_validator_lines() {
         | ([.findings[]? | select((.severity // "") | test("^(warn|error|critical)$"))
             | select((.code // "") | startswith("VAL-GEOBAN-")) | (.message // "" | gsub("[|\n]"; " "))] | first // "") as $f
         | if $s == "" then "geoban|UNKNOWN|geoban state not reported|nftban health --json"
-          elif $s == "disabled" or $s == "idle" then "geoban|DISABLED|no country selected|-"
+          elif $s == "disabled" then "geoban|DISABLED|switched off, no country is blocked|nftban geoban enable"
+          elif $s == "idle" then "geoban|DISABLED|no country selected|-"
           elif $f != "" then "geoban|DEGRADED|\($f)|nftban geoban list"
           elif $s == "enforcing" or $s == "primed" then "geoban|ACTIVE|\($s)|-"
           elif $s == "stale" or $s == "degraded" then "geoban|DEGRADED|country data \($s)|nftban geoban list"
@@ -2911,11 +3028,31 @@ _status_verdict_feeds_line() {
     return 0
 }
 
+# v1.241 UX-12: the full BotScan check that 'nftban health' uses. It also covers what an OK
+# health_state hides: a stale scan, a broken hand-off to the daemon, a paused action mode.
+# Return 0 = OK; 6 = not OK and not a malfunction (no web server, first scan pending);
+# else 1. For 6 and 1 the check's own text is on stdout.
+_status_botscan_check_issue() {
+    declare -F nftban_health_check_botscan >/dev/null 2>&1 || return 0
+    # shellcheck disable=SC2034  # written by nftban_health_check_botscan
+    local -A NFTBAN_HEALTH_ISSUES=() NFTBAN_HEALTH_RESULTS=()
+    : "${HEALTH_OK:=0}" "${HEALTH_WARNING:=1}"
+    local rc=0
+    nftban_health_check_botscan >/dev/null 2>&1 || rc=$?
+    [[ "$rc" == 0 ]] && return 0
+    local t="${NFTBAN_HEALTH_ISSUES[botscan]:-the BotScan check could not be evaluated}"
+    t="${t//[|$'\n']/ }"
+    t="${t#HTTP Exploit Scanner }"
+    if [[ "$rc" == 6 ]]; then printf '%s' "${t#enabled · }"; return 6; fi
+    printf '%s' "$t"
+    return 1
+}
+
 # BotScan has no Go four-axis entry yet; its verdict comes from the cheap facts reader that
 # `nftban health` renders (core/nftban_health_checks_modules.sh _nftban_health_botscan_facts:
 # enabled|mode|timer|health_state|last|bans|spool|handoff|stale). Read only.
 _status_verdict_botscan_line() {
-    local f="" en mode timer hs spool
+    local f="" en mode timer hs spool ck="" ck_rc=0
     if ! declare -F _nftban_health_botscan_facts >/dev/null 2>&1; then
         # shellcheck source=/dev/null
         source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_health_checks_modules.sh" >/dev/null 2>&1 || true
@@ -2935,26 +3072,40 @@ _status_verdict_botscan_line() {
     if [[ "$timer" != "active" ]]; then
         printf 'botscan|FAILED|enabled but nftban-botscan.timer is not active|nftban timers\n'; return 0
     fi
+    # Not a malfunction: the state is shown, no action is asked for.
+    ck=$(_status_botscan_check_issue) || ck_rc=$?
+    if [[ "$ck_rc" == 6 ]]; then
+        case "$ck" in
+            "no web server"*) printf 'botscan|NOT APPLICABLE|%s|-\n' "$ck" ;;
+            *)                printf 'botscan|UNKNOWN|%s|-\n' "$ck" ;;
+        esac
+        return 0
+    fi
     case "$hs" in
         ERROR_*)    printf 'botscan|FAILED|last scan failed (%s)|nftban botscan status\n' "$hs" ;;
         DEGRADED_*) printf 'botscan|DEGRADED|some log sources were not scanned (%s)|nftban botscan status\n' "$hs" ;;
         OK_*)
             if [[ "$spool" == *BACKPRESSURED* ]]; then
                 printf 'botscan|DEGRADED|collector spool backpressured|nftban botscan status\n'
-            else
+            elif [[ "$ck_rc" == 0 ]]; then
                 printf 'botscan|ACTIVE|%s|-\n' "$hs"
+            else
+                printf 'botscan|DEGRADED|%s|nftban botscan status\n' "$ck"
             fi ;;
         DISABLED_BY_CONFIG) printf 'botscan|UNKNOWN|enabled now, last scan recorded it disabled|nftban botscan status\n' ;;
-        *)          printf 'botscan|UNKNOWN|scan state %s|nftban botscan status\n' "${hs:-not recorded}" ;;
+        *)          printf 'botscan|UNKNOWN|scan state %s%s|nftban botscan status\n' "${hs:-not recorded}" "${ck:+: $ck}" ;;
     esac
     return 0
 }
 
 # Aggregate (proposal, 17_FIRST_DAY_UX): FAILED > UNKNOWN > DEGRADED > NOT CONFIGURED > ACTIVE;
-# DISABLED and NOT APPLICABLE never lower it. Reads "module|STATE|..." lines on stdin.
+# DISABLED and NOT APPLICABLE never lower it. UNKNOWN "not measured yet" (BotScan just installed
+# or enabled, first scan pending) is shown in its own row only; every other UNKNOWN counts.
+# Reads "module|STATE|..." lines on stdin.
 _status_verdict_aggregate() {
-    local s best="" rank=0 r
-    while IFS='|' read -r _ s _; do
+    local s why best="" rank=0 r
+    while IFS='|' read -r _ s why _; do
+        [[ "$s" == "UNKNOWN" && "$why" == "not measured yet"* ]] && continue
         case "$s" in
             FAILED) r=5 ;; UNKNOWN) r=4 ;; DEGRADED) r=3 ;; "NOT CONFIGURED") r=2 ;; ACTIVE) r=1 ;; *) r=0 ;;
         esac
@@ -2962,6 +3113,15 @@ _status_verdict_aggregate() {
     done
     [[ -n "$best" ]] || best="DISABLED"
     printf '%s' "$best"
+}
+
+# v1.241 UX-12: the states that print a next command (17_FIRST_DAY_UX): every state that is
+# not ACTIVE, DISABLED or NOT APPLICABLE. UNKNOWN is never a clean state.
+_status_verdict_needs_action() {
+    case "${1:-}" in
+        FAILED|UNKNOWN|DEGRADED|"NOT CONFIGURED") return 0 ;;
+        *) return 1 ;;
+    esac
 }
 
 output_json() {
@@ -3226,14 +3386,9 @@ output_json() {
             # pid=0 means no main process, treat as null
             if [[ -n "$pid" ]] && [[ "$pid" != "0" ]]; then
                 mem=$(ps -o rss= -p "$pid" 2>/dev/null | awk '{printf "%.1f", $1/1024}' || echo "")
-                local start_time
-                start_time=$(ps -o lstart= -p "$pid" 2>/dev/null || echo "")
-                if [[ -n "$start_time" ]]; then
-                    local start_epoch now_epoch
-                    start_epoch=$(date -d "$start_time" +%s 2>/dev/null || echo "0")
-                    now_epoch=$(date +%s)
-                    uptime=$((now_epoch - start_epoch))
-                fi
+                # v1.241: seconds from ps. A start date that 'date -d' could not read was shown as 20810 days.
+                uptime=$(ps -o etimes= -p "$pid" 2>/dev/null | tr -d ' ') || uptime=""
+                [[ "$uptime" =~ ^[0-9]+$ ]] || uptime=""
             else
                 pid=""  # Reset 0 to empty so it becomes null
             fi
@@ -3261,23 +3416,24 @@ output_json() {
     echo "  },"
 
     # Health
-    local health_exit=0
+    local health_exit=0 _health_ran=0
     if [[ -f "${NFTBAN_LIB_DIR}/core/nftban_health.sh" ]]; then
         source "${NFTBAN_LIB_DIR}/core/nftban_health.sh" || return 1
+        _health_ran=1
         nftban_health_check_all 0 >/dev/null 2>&1 || health_exit=$?
     fi
 
-    # M81-5: "healthy" is a banned term. Use vocabulary-approved states.
+    # v1.241 SB3 (owner): health.status is the health result only (from the health
+    # exit); it is no longer relabelled "protected" while the firewall is PROTECTED.
+    # Enforcement is reported separately in health.enforcement (= top-level status).
+    # No health run is "unknown". M81-5: "healthy" is a banned term.
     local health_status="unknown"
-    case $health_exit in
-        0) health_status="protected" ;;
-        1) health_status="warnings" ;;
-        2) health_status="errors" ;;
-    esac
-
-    # v1.66.0: JSON health parity — when PROTECTED, health errors are informational
-    if [[ "$json_base_state" == "PROTECTED" ]] && [[ "$health_status" == "errors" ]]; then
-        health_status="protected"
+    if (( _health_ran == 1 )); then
+        case $health_exit in
+            0) health_status="protected" ;;
+            1) health_status="warnings" ;;
+            2) health_status="errors" ;;
+        esac
     fi
 
     # Memory protection state for JSON
@@ -3343,6 +3499,7 @@ output_json() {
 
     echo "  \"health\": {"
     echo "    \"status\": \"$health_status\","
+    echo "    \"enforcement\": \"$(_status_enforcement_word "$json_runtime_raw")\","
     echo "    \"exit_code\": $health_exit,"
     echo "    \"binary_integrity\": {"
     echo "      \"valid\": $json_binaries_valid,"
@@ -3418,6 +3575,10 @@ output_json() {
     fi
     geoban_countries=${geoban_countries//[^0-9]/}
     geoban_countries=${geoban_countries:-0}
+    # v1.241: a switched-off GeoBan blocks no country, whatever files exist.
+    # shellcheck source=/usr/lib/nftban/lib/module_authority.sh
+    declare -F nftban_geoban_switched_off >/dev/null 2>&1 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" >/dev/null 2>&1 || true
+    if declare -F nftban_geoban_switched_off >/dev/null 2>&1 && nftban_geoban_switched_off; then geoban_countries=0; fi
     [[ "$geoban_countries" =~ ^[0-9]+$ ]] && [[ "$geoban_countries" -gt 0 ]] && geoban_enabled=true
     echo "    \"geoban\": {\"enabled\": $geoban_enabled, \"blocked_countries\": $geoban_countries, $(_json_verdict_members geoban)},"
 
@@ -3588,13 +3749,9 @@ check_service_clean() {
         mem_mb=$(ps -o rss= -p "$pid" 2>/dev/null | awk '{printf "%.1fMB", $1/1024}' || echo "")
 
         # Uptime
-        local start_time start_epoch now_epoch
-        start_time=$(ps -o lstart= -p "$pid" 2>/dev/null || echo "")
-        if [[ -n "$start_time" ]]; then
-            start_epoch=$(date -d "$start_time" +%s 2>/dev/null || echo "0")
-            now_epoch=$(date +%s)
-            local uptime_sec
-            uptime_sec=$((now_epoch - start_epoch))
+        local uptime_sec
+        uptime_sec=$(ps -o etimes= -p "$pid" 2>/dev/null | tr -d ' ') || uptime_sec=""
+        if [[ "$uptime_sec" =~ ^[0-9]+$ ]]; then
             if [[ $uptime_sec -ge 86400 ]]; then
                 uptime_str="$((uptime_sec / 86400))d"
             elif [[ $uptime_sec -ge 3600 ]]; then
@@ -3625,7 +3782,8 @@ USAGE:
 
 OPTIONS:
   --json          Output in JSON format
-  --brief         One-line output for CI/fleet/monitoring
+  --brief         One-line output for CI/fleet/monitoring; the health word is
+                  'unknown' when no health result is recorded
   --quiet         Suppress suggestions and tips
   --help          Show this help
 

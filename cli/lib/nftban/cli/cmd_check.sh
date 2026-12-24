@@ -177,7 +177,7 @@ SEE ALSO:
   nftban stats              Show firewall statistics
   nftban ban <ip>           Add IP to blacklist
   nftban unban <ip>         Remove IP from blacklist
-  nftban whitelist <ip>     Add IP to whitelist
+  nftban whitelist add --static <ip>   Add IP to the permanent whitelist (root shell)
 EOF
 }
 

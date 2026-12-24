@@ -323,10 +323,48 @@ nftban_health_fix_displaced() {
     return "$rc"
 }
 
+# v1.241: one repair step of health fix. Counts it and keeps the name of a step that reports it
+# did not finish; returns its rc, so the caller decides whether to continue.
+# rc 0 = done or nothing to do; 3 = something harmless was left as it is (a warning); other = failed.
+_nftban_hf_step() {  # label command [args]
+    local label="$1" rc=0; shift
+    _HF_STEPS=$((_HF_STEPS + 1))
+    "$@" || rc=$?
+    case $rc in
+        0) ;;
+        3) _HF_WARNED+=("$label"); rc=0 ;;
+        *) _HF_NOT_DONE+=("$label") ;;
+    esac
+    return "$rc"
+}
+
+# v1.241 (owner 2026-12-22): the administrator's choice decides. Login monitoring that is switched off
+# stays off; switched on and running is left alone; switched on and stopped is repaired; a state that
+# cannot be read changes nothing. It used to run 'nftban login enable' on every health fix.
+_nftban_hf_login_monitor() {
+    local out="" want="" state=""
+    out=$( { source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/cli/cmd_login.sh" && _nftban_login_effective_enabled; } >/dev/null 2>&1 \
+           && printf '%s|%s' "${_NFTBAN_LOGIN_EFFECTIVE_VAL,,}" "$(_nftban_loginmon_module_state 2>/dev/null)" ) || out=""
+    want="${out%%|*}"; state="${out#*|}"
+    case "$want" in
+        false|no|0|off) echo "  Login monitor: switched off in the configuration, left off"; return 0 ;;
+        true|yes|1|on) ;;
+        *) echo "  Login monitor: the configured state could not be read, nothing changed"; return 3 ;;
+    esac
+    case "$state" in
+        active) echo "  Login monitor: running" ;;
+        disabled|not_running)
+            echo "  Login monitor: switched on, but not running. Starting it..."
+            nftban login enable || return 1 ;;
+        *) echo "  Login monitor: nftband did not report its state, nothing changed"; return 3 ;;
+    esac
+}
+
 nftban_health_cmd_fix() {
     # Auto-fix common issues
+    # Returns: 0 = every step finished, 1 = at least one step did not (named on the last lines)
     # Args: $1 = what to fix (optional: permissions|directories|services|all)
-    # Flags: --dry-run, --skip-downloads, --yes
+    # Flags: --dry-run (displaced only), --skip-downloads, --yes
 
     local what="${1:-all}"
     local dry_run=0
@@ -340,10 +378,42 @@ nftban_health_cmd_fix() {
             --dry-run) dry_run=1 ;;
             --skip-downloads) skip_downloads=1 ;;
             --yes|-y) auto_yes=1 ;;
+            -*)
+                # v1.241: an unknown option was ignored, so a mistyped --dry-run repaired for real.
+                echo "ERROR: Unknown option for 'health fix': $arg" >&2
+                echo "No changes were made. Valid targets: permissions, directories, services, config, polkit, nftables, whitelist, daemon, displaced, all" >&2
+                return 1
+                ;;
             *) args+=("$arg") ;;
         esac
     done
     [[ ${#args[@]} -gt 0 ]] && what="${args[0]}"
+
+    # v1.241: only 'displaced' has a dry run. Every other target ignored the flag and repaired for
+    # real after printing "no changes will be made". The whole request is checked here, before any
+    # module is loaded, and a dry run never reaches the repair code below.
+    if [[ $dry_run -eq 1 ]]; then
+        if [[ ${#args[@]} -ne 1 || "$what" != "displaced" ]]; then
+            [[ ${#args[@]} -gt 0 ]] || args=(all)
+            echo "ERROR: Dry-run is not supported for target '${args[*]}'." >&2
+            echo "No changes were made." >&2
+            echo "Supported dry-run target: displaced" >&2
+            echo "Valid targets without a dry run: permissions, directories, services, config, polkit, nftables, whitelist, daemon, all" >&2
+            return 1
+        fi
+        echo "NFTBan Health Fix"
+        echo "================="
+        echo ""
+        echo "MODE: DRY-RUN (no changes will be made)"
+        echo ""
+        echo "=== DISPLACED PACKAGE-MANAGER CONFIG ==="
+        # rc 1 = findings to report, or the check could not be loaded (told apart below)
+        NFTBAN_FIX_DRY_RUN=1 nftban_health_fix_displaced || true
+        declare -F nftban_displaced_config_check >/dev/null 2>&1 || return 1
+        echo ""
+        echo "Dry run finished. No changes were made."
+        return 0
+    fi
 
     # Export flags for sub-functions
     export NFTBAN_FIX_DRY_RUN="$dry_run"
@@ -362,11 +432,6 @@ nftban_health_cmd_fix() {
     echo "================="
     echo ""
 
-    if [[ $dry_run -eq 1 ]]; then
-        echo "MODE: DRY-RUN (no changes will be made)"
-        echo ""
-    fi
-
     if [[ $skip_downloads -eq 1 ]]; then
         echo "NOTE: Downloads will be skipped (--skip-downloads)"
         echo ""
@@ -383,25 +448,23 @@ nftban_health_cmd_fix() {
     # v1.235 (owner 2026-10-10): the firewall-layer fixes (remove conflicting firewalls, build
     # nftables, start the daemon, sync the whitelist into the kernel) need firewall authority;
     # a repair never grants it to itself. File-level fixes (permissions, directories, config,
-    # polkit) and --dry-run stay available.
+    # polkit) stay available.
     case "$what" in
         services|nftables|daemon|memory|whitelist|displaced|all)
-            if [[ $dry_run -eq 0 ]]; then
-                if ! declare -F nftban_refuse_without_authority >/dev/null 2>&1; then
-                    # shellcheck source=/dev/null
-                    source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/service_control.sh" 2>/dev/null || true
-                fi
-                if ! declare -F nftban_refuse_without_authority >/dev/null 2>&1; then
-                    echo "REFUSED: health fix $what — the firewall-authority check could not be loaded (lib/service_control.sh)" >&2
-                    return 1
-                fi
-                nftban_refuse_without_authority "health fix $what" || return 1
+            if ! declare -F nftban_refuse_without_authority >/dev/null 2>&1; then
+                # shellcheck source=/dev/null
+                source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/service_control.sh" 2>/dev/null || true
             fi
+            if ! declare -F nftban_refuse_without_authority >/dev/null 2>&1; then
+                echo "REFUSED: health fix $what — the firewall-authority check could not be loaded (lib/service_control.sh)" >&2
+                return 1
+            fi
+            nftban_refuse_without_authority "health fix $what" || return 1
             ;;
     esac
 
-    # Confirmation prompt (unless --yes or --dry-run)
-    if [[ "$what" == "all" && $auto_yes -eq 0 && $dry_run -eq 0 && -t 0 ]]; then
+    # Confirmation prompt (unless --yes)
+    if [[ "$what" == "all" && $auto_yes -eq 0 && -t 0 ]]; then
         printf "This will attempt to fix all detected issues. Continue? [y/N] "
         local reply
         read -r reply
@@ -414,21 +477,24 @@ nftban_health_cmd_fix() {
         esac
     fi
 
+    local _HF_STEPS=0
+    local -a _HF_NOT_DONE=() _HF_WARNED=()
+
     case "$what" in
         permissions)
-            nftban_health_fix_permissions
+            _nftban_hf_step "permissions" nftban_health_fix_permissions || true
             ;;
         directories)
-            nftban_health_fix_directories
+            _nftban_hf_step "directories" nftban_health_fix_directories || true
             ;;
         services)
-            nftban_health_fix_services
+            _nftban_hf_step "services" nftban_health_fix_services || true
             ;;
         config|system)
-            nftban_health_fix_system_config
+            _nftban_hf_step "system configuration" nftban_health_fix_system_config || true
             ;;
         polkit)
-            nftban_health_fix_polkit
+            _nftban_hf_step "polkit rules" nftban_health_fix_polkit || true
             ;;
         nftables)
             # CRITICAL: Always sync whitelist BEFORE fixing nftables
@@ -441,19 +507,19 @@ nftban_health_cmd_fix() {
                 return 1
             }
             echo ""
-            nftban_health_fix_nftables
+            _nftban_hf_step "nftables structure" nftban_health_fix_nftables || true
             ;;
         daemon|memory)
-            nftban_health_fix_daemon_memory
+            _nftban_hf_step "daemon memory" nftban_health_fix_daemon_memory || true
             ;;
         whitelist)
             # Sync server IPs to whitelist (lockout prevention)
             echo "=== WHITELIST SYNC ==="
-            nftban_health_fix_whitelist
+            _nftban_hf_step "whitelist sync" nftban_health_fix_whitelist || true
             ;;
         displaced)
             echo "=== DISPLACED PACKAGE-MANAGER CONFIG ==="
-            nftban_health_fix_displaced
+            _nftban_hf_step "displaced configuration files" nftban_health_fix_displaced || true
             ;;
         all)
             # =================================================================
@@ -482,7 +548,7 @@ nftban_health_cmd_fix() {
                 if command -v ufw &>/dev/null; then
                     if systemctl is-active --quiet ufw 2>/dev/null; then
                         echo "  ⚠ UFW is active: its rules are applied in addition to NFTBan's (a packet dropped by either is dropped)"
-                        echo "    Not changed here. To hand the firewall over to NFTBan (backup first, asks before changes):"
+                        echo "    Not changed here. To hand the firewall over to NFTBan (backs up, asks, then disables UFW and any other running conflicting firewall):"
                         echo "    nftban health conflicts --fix"
                     else
                         echo "  ✓ UFW is installed but not active: no conflict (left as is)"
@@ -514,8 +580,8 @@ nftban_health_cmd_fix() {
                         else
                             echo "  ? CSF is installed; its state cannot be verified (systemd did not answer)"
                         fi
-                        echo "    Not changed here. Reversible handover (CSF binary renamed, config kept, restore record;"
-                        echo "    undo: nftban firewall restore csf):"
+                        echo "    Not changed here. To hand it over (backup first, CSF binary renamed, config kept;"
+                        echo "    undo by hand, see the RESTORE file in the backup that the takeover prints):"
                         if [[ -n "$_csf_panel" && "$_csf_panel" != none ]]; then
                             echo "    nftban firewall takeover --panel-auto-takeover   (control panel: $_csf_panel)"
                         else
@@ -527,19 +593,19 @@ nftban_health_cmd_fix() {
 
             echo ""
             echo "[2/9] Fixing directories..."
-            nftban_health_fix_directories
+            _nftban_hf_step "directories" nftban_health_fix_directories || true
 
             echo ""
             echo "[3/9] Fixing permissions..."
-            nftban_health_fix_permissions
-            nftban_health_fix_system_config
-            nftban_health_fix_services
+            _nftban_hf_step "permissions" nftban_health_fix_permissions || true
+            _nftban_hf_step "system configuration" nftban_health_fix_system_config || true
+            _nftban_hf_step "services" nftban_health_fix_services || true
 
             # CRITICAL: Sync whitelist BEFORE creating DROP policy chains
             # This ensures SSH and server IPs are whitelisted first
             echo ""
             echo "[4/9] WHITELIST SYNC (lockout prevention)..."
-            nftban_health_fix_whitelist || {
+            _nftban_hf_step "whitelist sync" nftban_health_fix_whitelist || {
                 echo "  ⚠ Whitelist sync failed - proceeding with caution"
             }
 
@@ -567,7 +633,7 @@ nftban_health_cmd_fix() {
             echo ""
             echo "[6/9] Fixing nftables structure..."
             # Now safe to create/fix nftables structure
-            nftban_health_fix_nftables
+            _nftban_hf_step "nftables structure" nftban_health_fix_nftables || true
 
             # v1.236 D3: the SSH-port fix (00-ssh.conf + both sets) runs HERE and in
             # `health diagnostics --auto-heal` (nftban_health_cmd_check), never in a read-only check. This path is
@@ -588,6 +654,7 @@ nftban_health_cmd_fix() {
                 # ports to firewall..." and move on having synced nothing — a fix path
                 # claiming work it did not do. Report the failure instead of hiding it.
                 _hc_sync_out="$(nftban sync --quick 2>&1)"; _hc_sync_rc=$?
+                _nftban_hf_step "port sync" test "$_hc_sync_rc" -eq 0 || true
                 if [[ $_hc_sync_rc -eq 0 ]]; then
                     echo "  ✅ Ports synced to firewall"
                 else
@@ -604,7 +671,13 @@ nftban_health_cmd_fix() {
             # v1.18.7: Download GeoIP database if missing
             echo ""
             echo "[7/9] Updating GeoIP database..."
-            if command -v nftban &>/dev/null; then
+            # v1.241: every off value counts (no, 0, off, disabled), as in the switch reader of
+            # lib/service_control.sh. Only "false" was read, so GEOIP="off" was downloaded again.
+            local _geo_sw="${NFTBAN_GEOIP_ENABLED:-true}"
+            [[ "${_geo_sw,,}" == "disabled" ]] || _geo_sw="$(_nftban_switch_word "$_geo_sw")"
+            if [[ "${_geo_sw,,}" == "off" || "${_geo_sw,,}" == "disabled" ]]; then
+                echo "  GeoIP: switched off in the configuration, left off"
+            elif command -v nftban &>/dev/null; then
                 nftban geoip update 2>/dev/null || echo "  ⚠ GeoIP update failed (non-critical)"
             fi
 
@@ -627,16 +700,14 @@ nftban_health_cmd_fix() {
             else
                 echo "  Detected panel: none"
             fi
-            if command -v nftban &>/dev/null; then
-                nftban login enable 2>/dev/null && echo "  ✓ Login monitor enabled" || true
-            fi
+            _nftban_hf_step "login monitor" _nftban_hf_login_monitor || true
 
             echo ""
             echo "[9/9] Fixing remaining components..."
             # v1.241 (D4): rc 1 = a reported package drift; the remaining fixes still run.
-            nftban_health_fix_polkit || true
-            nftban_health_fix_daemon_memory
-            nftban_health_fix_displaced || true
+            _nftban_hf_step "polkit rules" nftban_health_fix_polkit || true
+            _nftban_hf_step "daemon memory" nftban_health_fix_daemon_memory || true
+            _nftban_hf_step "displaced configuration files" nftban_health_fix_displaced || true
             # Run inline auto-heal checks (from log analysis bugs)
             echo "Fixing detected issues (queue, locks, ipc)..."
             nftban_health_check_queue_processor 1 2>/dev/null || true
@@ -649,14 +720,31 @@ nftban_health_cmd_fix() {
             ;;
     esac
 
+    # v1.241: the last lines state what the steps returned (they said "Fix complete!" in every case).
+    local _hf_final=0 _hf_names
     echo ""
-    echo "✓ Fix complete!"
+    if [[ ${#_HF_WARNED[@]} -gt 0 ]]; then
+        printf -v _hf_names '%s, ' "${_HF_WARNED[@]}"
+        echo "⚠ Not changed: ${_hf_names%, } (the reason is in the lines of that step, above)"
+    fi
+    if [[ ${#_HF_NOT_DONE[@]} -eq 0 ]]; then
+        echo "✓ Fix finished: no repair step reported a failure"
+    else
+        _hf_final=1
+        printf -v _hf_names '%s, ' "${_HF_NOT_DONE[@]}"
+        if [[ ${#_HF_NOT_DONE[@]} -lt $_HF_STEPS ]]; then
+            echo "⚠ Fix INCOMPLETE: ${#_HF_NOT_DONE[@]} of $_HF_STEPS repair steps did not finish: ${_hf_names%, }"
+        else
+            echo "✖ Fix FAILED: ${_hf_names%, }"
+        fi
+        echo "  The reason is in the lines of that step, above."
+    fi
     echo ""
     echo "Run 'nftban health check' to verify"
 
     # Exit marker for testing validation
     command -v nftban_cmd_exit >/dev/null 2>&1 && nftban_cmd_exit "health"
-    return 0
+    return "$_hf_final"
 }
 
 # =============================================================================
@@ -682,7 +770,13 @@ nftban_health_cmd_nagios() {
     local total_checks="${NFTBAN_HEALTH_TOTAL_CHECKS:-0}"
     local error_count="${NFTBAN_HEALTH_ERROR_COUNT:-0}"
     local warning_count="${NFTBAN_HEALTH_WARNING_COUNT:-0}"
-    local ok_count=$((total_checks - error_count - warning_count))
+    # v1.241 UX-12: a check without a result (HEALTH_UNKNOWN) is not a problem and has not passed.
+    local unknown_count=0 _r _unk=""
+    for _r in "${NFTBAN_HEALTH_RESULTS[@]}"; do
+        [[ "$_r" == "${HEALTH_UNKNOWN:-6}" ]] && unknown_count=$((unknown_count + 1))
+    done
+    [[ $unknown_count -gt 0 ]] && _unk=", ${unknown_count} without a result"
+    local ok_count=$((total_checks - error_count - warning_count - unknown_count))
     [[ $ok_count -lt 0 ]] && ok_count=0
 
     # Get ban count for perfdata
@@ -709,7 +803,7 @@ nftban_health_cmd_nagios() {
         echo "WARNING - NFTBan: ${warning_count} warnings of ${total_checks} checks | ${perfdata}"
         return 1
     else
-        echo "OK - NFTBan: ${total_checks} checks passed | ${perfdata}"
+        echo "OK - NFTBan: $((total_checks - unknown_count)) checks passed${_unk} | ${perfdata}"
         return 0
     fi
 }
@@ -723,5 +817,6 @@ export -f nftban_health_cmd_brief
 export -f nftban_health_cmd_summary
 export -f nftban_health_cmd_json
 # v1.83: export removed — function deleted (DEAD-1)
+export -f _nftban_hf_step _nftban_hf_login_monitor
 export -f nftban_health_cmd_fix
 export -f nftban_health_cmd_nagios

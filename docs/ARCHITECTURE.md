@@ -318,19 +318,20 @@ RUNTIME DATA (/var/lib/nftban/)
 +-----------------------------------------------------------------------------+
 |  /var/lib/nftban/                                                            |
 |  +-- state/                   # Persistent state (bans, counters)            |
+|      +-- install_state        # Result of the last installation or repair    |
 |  +-- snapshots/               # Firewall snapshots for rollback              |
 |  +-- feeds/                   # Downloaded threat feed data                  |
 |  +-- geoip/                   # GeoIP database files                         |
 |  +-- rulesets/                # Generated .nft rulesets                      |
-|  +-- install-receipt.json     # Installation manifest for drift detection    |
 +-----------------------------------------------------------------------------+
 
 RUNTIME (/run/nftban/)
 +-----------------------------------------------------------------------------+
 |  /run/nftban/                                                                |
 |  +-- nftband.sock             # IPC Unix socket (0660 root:nftban)           |
-|  +-- nftband.pid              # Daemon PID file                              |
 |  +-- metrics/                 # Runtime metrics                              |
+|  /run/nftban-writers/          # root:nftban 2710                            |
+|  +-- nftband.pid              # Daemon PID file                              |
 +-----------------------------------------------------------------------------+
 
 LOGS (/var/log/nftban/)

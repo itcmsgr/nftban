@@ -818,7 +818,7 @@ generate_state_policy() {
 #
 # meta:description="Restores owner and mode of the exact (exact: true) and glob (glob: true, v1.238) file_permissions entries IN PLACE: chown -h / chmod, inode and held locks kept; regular files or directories only (directories never recursive), never through a symlink, only when the parent is root-owned and closed to group/other writes. Sourced (function definitions only, no shell options changed) by nftban_permissions.sh perms_enforce_var_files (helpers/autoheal.sh reaches it through `nftban permissions enforce`). GENERATED"
 # meta:inventory.files="/var/lib/nftban/state,/var/lib/nftban/feeds"
-# meta:inventory.binaries="chown,chmod,stat"
+# meta:inventory.binaries="chown,chmod,stat,find"
 # meta:inventory.env_vars=""
 # meta:inventory.config_files=""
 # meta:inventory.systemd_units=""
@@ -869,6 +869,24 @@ _nftban_fhs_exact() {
         || chmod "$m" -- "$p" 2>/dev/null || true
 }
 
+# _nftban_fhs_glob OWNER GROUP MODE DIR PATTERN: the same policy for each match directly in DIR.
+# v1.241: one find selects only what differs. A shell loop over every match took minutes on a
+# host with a week of recorder snapshots (about 10000 files), in every maintenance pass.
+_nftban_fhs_glob() {
+    local o="$1" g="$2" m="$3" d="$4" bad p
+    [[ -d "$d" ]] || return 0
+    local sel=(find "$d/" -maxdepth 1 -name "$5" ! -name '.*')
+    bad=$("${sel[@]}" \( -type l -o -type f \( ! -user "$o" -o ! -group "$g" -o ! -perm "$m" \) \) -print -quit 2>/dev/null) || true
+    [[ -n "$bad" ]] || return 0
+    if ! _nftban_fhs_parent_root_closed "$bad"; then
+        echo "fhs-state-policy: skipped $d/$5 (parent not root-owned or writable by group/other)" >&2
+        return 0
+    fi
+    while IFS= read -r -d '' p; do _nftban_fhs_exact file "$o:$g" "$m" "$p"; done < <("${sel[@]}" -type l -print0 2>/dev/null)
+    "${sel[@]}" -type f \( ! -user "$o" -o ! -group "$g" \) -exec chown -h "$o:$g" -- {} + 2>/dev/null || true
+    "${sel[@]}" -type f ! -perm "$m" -exec chmod "$m" -- {} + 2>/dev/null || true
+}
+
 nftban_fhs_enforce_exact_entries() {
     # directories first, then files
 POLICY_HEADER
@@ -880,12 +898,12 @@ POLICY_HEADER
         exit 1
     fi
     # v1.238: glob entries (glob: true): each match of PATTERN directly in PATH, same in-place helper.
-    # The pattern is emitted unquoted (it must expand), so it is restricted to a plain filename glob.
+    # The pattern is restricted to a plain filename glob.
     if ! spec_json | jq -r '[.file_permissions[] | select(.glob == true and .install_enforce != false)]
         | if any(.[]; (.pattern | test("^[A-Za-z0-9._*-]+$") | not) or .type != "file" or .recursive == true or .exact == true)
           then error("glob entry: pattern must be a plain filename glob, type file, not recursive, not exact") else . end
         | .[]
-        | "    for _nftban_fhs_p in \"\(.path)\"/\(.pattern); do _nftban_fhs_exact file \(.owner):\(.group) \(.mode) \"$_nftban_fhs_p\"; done"' >> "$out"; then
+        | "    _nftban_fhs_glob \(.owner) \(.group) \(.mode) \"\(.path)\" '"'"'\(.pattern)'"'"'"' >> "$out"; then
         rm -f "$out"
         print_error "fhs-state-policy.sh NOT generated (glob entry invalid, or spec conversion/jq failed); the committed file is unchanged"
         exit 1

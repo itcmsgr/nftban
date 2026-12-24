@@ -53,7 +53,7 @@ export NFTBAN_TABLE_IPV4="ip nftban" NFTBAN_TABLE_IPV6="ip6 nftban"
 # The subject functions, extracted by name. The EUID gate is patched to "privileged"
 # (the sandbox runs unprivileged); everything else is the shipped text.
 subject_text(){
-    awk '/^_nftban_port_live_ssh_reason\(\) \{/{c=1} /^nftban_cmd_port\(\) \{/{c=1} c{print} /^}/{if(c){c=0}}' "$SUBJECT" \
+    awk '/^_nftban_port_live_ssh_reason\(\) \{/{c=1} /^_nftban_port_refuse_extra\(\) \{/{c=1} /^nftban_cmd_port\(\) \{/{c=1} c{print} /^}/{if(c){c=0}}' "$SUBJECT" \
         | sed -E 's@\[\[ \$EUID -ne 0 \]\]@[[ 1 -eq 0 ]]@g'
 }
 

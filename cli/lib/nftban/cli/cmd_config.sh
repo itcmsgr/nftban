@@ -133,7 +133,7 @@ EXAMPLES:
   nftban config diff                  # Base vs local overrides
   nftban config diff --kernel         # Config vs kernel state
   nftban config get portscan --json   # Module config in JSON
-  nftban config set portscan PORTSCAN_BAN_THRESHOLD=15
+  nftban config set portscan PORTSCAN_CLASSIC_MIN_PORTS=10
   nftban config apply portscan   # Apply to running service
   nftban config local list            # List operator *.conf.local overrides
   nftban config local doctor --json   # Lint overrides against schema (read-only)

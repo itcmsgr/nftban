@@ -255,7 +255,7 @@ nftban_detect_iptables_service() {
             status=1
             NFTBAN_FIREWALL_CONFLICTS+=("IPTABLES: ${_u}.service is ACTIVE")
             [[ $NFTBAN_FIREWALL_SEVERITY -lt $CONFLICT_CRITICAL ]] && NFTBAN_FIREWALL_SEVERITY=$CONFLICT_CRITICAL
-            NFTBAN_FIREWALL_FIXES+=("Disable ${_u}: nftban health conflicts --fix")
+            NFTBAN_FIREWALL_FIXES+=("Disable ${_u}: nftban health conflicts --fix (backs up first, then disables ${_u} and the other firewalls it lists; asks first unless --yes)")
         fi
     done < <(_nftban_iptables_units)
 
@@ -1358,7 +1358,10 @@ nftban_cleanup_ghost_tables() {
     if [[ "$found" -eq 0 ]]; then
         [[ "$quiet" == "false" ]] && echo "  No ghost tables found"
     elif [[ "$report_only" == "true" ]]; then
-        [[ "$quiet" == "false" ]] && echo "  Found $found ghost table(s) — use nftban firewall repair-conflicts to remove"
+        # v1.241 UX-13d: `firewall repair-conflicts` does not exist. Ghost tables are removed by
+        # `health conflicts --fix` (cmd_health_analysis.sh), which also disables the
+        # conflicting firewalls it lists (asks first unless --yes).
+        [[ "$quiet" == "false" ]] && echo "  Found $found ghost table(s) — to remove: nftban health conflicts --fix (also disables the conflicting firewalls it lists; asks first unless --yes)"
         return 1
     else
         [[ "$quiet" == "false" ]] && echo "  Cleaned $removed ghost table(s)"
@@ -1962,6 +1965,8 @@ _nftban_conflicts_backup() {
             st="${en:-unknown} ${act:-unknown}"
             echo "unit ($fw): $u enabled=${en:-unknown} active=${act:-unknown}" >> "$dir/MANIFEST"
             if [[ "$st" == enabled* || "$act" == active ]]; then
+                # nftban_remove_firewalld masks it; a masked unit cannot be enabled.
+                [[ "$u" != firewalld ]] || restore+=("systemctl unmask $u")
                 restore+=("systemctl enable --now $u")
             fi
         done < <(_nftban_conflict_units "$fw")
@@ -2094,7 +2099,7 @@ nftban_remove_conflicts() {
 
     if [[ $_csf_via_takeover -eq 1 ]]; then
         echo "CSF on this $panel host is NOT disabled here (the panel can re-arm it; this path keeps"
-        echo "no restore record). Use the reversible, panel-aware takeover (undo: nftban firewall restore csf):"
+        echo "no restore record). Use the panel-aware takeover (backup first; undo by hand, see the RESTORE file in the backup that the takeover prints):"
         echo "  nftban firewall takeover --panel-auto-takeover"
         echo ""
     fi
@@ -2114,10 +2119,21 @@ nftban_remove_conflicts() {
     done
     echo ""
 
+    # v1.241: with NFTBan installed but not active, nothing protects the host after this step.
+    local _act_steps="nftban enable"
+    if [[ "$(nftban_check_firewall_authority)" != nftban ]]; then
+        declare -F nftban_activation_steps >/dev/null 2>&1 \
+            || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/service_control.sh" 2>/dev/null || true
+        if declare -F nftban_activation_steps >/dev/null 2>&1; then _act_steps="$(nftban_activation_steps)" || true; fi
+        echo "WARNING: NFTBan is NOT active on this host. After this step the host has NO active firewall"
+        echo "         until NFTBan is activated, as root:"
+        printf '%s\n' "$_act_steps" | sed 's/^/           /'
+        echo ""
+    fi
+
     # Confirm unless --yes
     if [[ "$auto_yes" != true ]]; then
         echo "These firewalls will be DISABLED (not uninstalled), after a backup of their state."
-        echo "NFTBan will take over firewall protection."
         echo ""
         read -p "Continue? (yes/no) [no]: " confirm
         if [[ "$confirm" != "yes" && "$confirm" != "y" ]]; then
@@ -2171,8 +2187,15 @@ nftban_remove_conflicts() {
     echo "Backup of their state: ${NFTBAN_CONFLICTS_BACKUP_DIR:-none} (restore commands in RESTORE)"
     echo "=============================================="
     echo ""
-    echo "NFTBan is now the primary firewall."
-    echo "Run 'nftban health' to verify."
+    if [[ "$(nftban_check_firewall_authority)" == nftban ]]; then
+        echo "NFTBan is now the primary firewall."
+        echo "Run 'nftban health' to verify."
+    else
+        echo "WARNING: NFTBan is NOT active: the firewall(s) above are off and NFTBan does not protect this host."
+        echo "  Activate NFTBan now, as root:"
+        printf '%s\n' "$_act_steps" | sed 's/^/    /'
+        echo "  Or go back: run the commands in ${NFTBAN_CONFLICTS_BACKUP_DIR:-the backup directory}/RESTORE"
+    fi
     echo ""
 
     return 0

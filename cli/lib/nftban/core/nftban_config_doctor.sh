@@ -1370,7 +1370,7 @@ _doctor_render_json() {
 _doctor_auto_fix() {
     # Require root for fixes
     if [[ $EUID -ne 0 ]]; then
-        echo "WARNING: --fix requires elevated privileges (members of the nftban group are authorized via PolicyKit/polkit rules); skipping auto-fix" >&2
+        echo "WARNING: --fix needs a root shell (membership of the nftban group is not enough); skipping auto-fix" >&2
         return 0
     fi
 

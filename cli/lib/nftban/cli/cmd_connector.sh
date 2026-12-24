@@ -126,7 +126,7 @@ _connector_save() {
     # it was root:root (unreadable by the exporter, so nothing was exported) and briefly 0644.
     tmp_file=$(umask 077; mktemp "${NFTBAN_CONNECTORS_DIR}/.${name}.conf.XXXXXX") || return 1
 
-    cat > "$tmp_file" << EOF
+    cat > "$tmp_file" << EOF || { rm -f "$tmp_file"; return 1; }
 # NFTBan Connector Configuration
 # Name: $name
 # Type: $type
@@ -139,7 +139,7 @@ EOF
 
     # Add type-specific options
     while [[ $# -gt 0 ]]; do
-        echo "$1" >> "$tmp_file"
+        echo "$1" >> "$tmp_file" || { rm -f "$tmp_file"; return 1; }
         shift
     done
 
@@ -236,7 +236,9 @@ _cmd_connector_list() {
                 elasticsearch) target="${CONNECTOR_ES_URL:-not set}" ;;
                 kafka)         target="${CONNECTOR_KAFKA_BROKERS:-not set}" ;;
                 syslog)        target="${CONNECTOR_SYSLOG_HOST:-not set}:${CONNECTOR_SYSLOG_PORT:-514}" ;;
-                webhook)       target="${CONNECTOR_WEBHOOK_URL:-not set}" ;;
+                webhook)       # the path can hold the secret of the service: server only (v1.241)
+                               target="${CONNECTOR_WEBHOOK_URL:-not set}"
+                               [[ "$target" =~ ^([A-Za-z]+://)([^/?#]*@)?([^/?#]+)[/?#] ]] && target="${BASH_REMATCH[1]}${BASH_REMATCH[3]}/..." ;;
                 file)          target="${CONNECTOR_FILE_PATH:-not set}" ;;
                 *)             target="unknown" ;;
             esac
@@ -391,7 +393,10 @@ _cmd_connector_add() {
     esac
 
     # Save connector
-    _connector_save "$name" "$type" "${options[@]}"
+    if ! _connector_save "$name" "$type" "${options[@]}"; then
+        _connector_print_error "Connector '$name' was not created"
+        return 1
+    fi
 
     _connector_print_success "Connector '$name' created"
     echo ""
@@ -617,7 +622,7 @@ _cmd_connector_test() {
 
         webhook)
             local url="${CONNECTOR_WEBHOOK_URL:-}"
-            [[ "$verbose" == "true" ]] && echo "[1/2] Checking URL: $url"
+            [[ "$verbose" == "true" ]] && echo "[1/2] Checking the webhook URL"
 
             if ! curl -sf "$url" -o /dev/null --connect-timeout "${NFTBAN_TIMEOUT_FAST:-5}" -X HEAD 2>/dev/null; then
                 # Try GET if HEAD fails

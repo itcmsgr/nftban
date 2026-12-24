@@ -99,5 +99,16 @@ if [[ "$v4" == $'192.0.2.0/24\n198.51.100.0/24' && "$v6" == "2001:db8::/32" ]]; 
     ok "do_csv splits IPv4 (2) and IPv6 (1) rows"
 else no "do_csv split: v4=[${v4//$'\n'/,}] v6=[${v6//$'\n'/,}]"; fi
 
+# DigitalOcean has one URL for both families: the IPv6 cache must hold networks, not CSV rows.
+for i in {1..12}; do printf '198.51.100.%s/32,US,US-NY\n' "$i"; done >> "$SB/do.csv"
+mkdir -p "$SB/cache"
+out="$(run "
+    curl() { cp '$SB/do.csv' \"\${@: -1}\"; }
+    rc=0; _trust_download_provider DIGITALOCEAN >/dev/null || rc=\$?
+    echo \"rc=\$rc\"; echo \"v6=\$(cat \"\$(_trust_get_cache_file DIGITALOCEAN ipv6)\")\"")"
+if grep -qx "rc=0" <<<"$out" && grep -qx "v6=2001:db8::/32" <<<"$out"; then
+    ok "DigitalOcean download: the IPv6 cache holds the network only"
+else no "DigitalOcean download: ${out//$'\n'/|}"; fi
+
 echo "Results: $PASS passed, $FAIL failed"
 [[ $FAIL -eq 0 ]]

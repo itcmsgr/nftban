@@ -42,6 +42,7 @@ type config struct {
 	rpm           bool   // called from RPM %post
 	deb           bool   // called from DEB postinst
 	repair        bool   // resume from last failed phase
+	recordedVersion string // INSTALL_VERSION of the record before this run (set by main, not a flag)
 	force         bool   // re-run all phases ignoring state (V125 R-4 + V126 Lane A: requires --allow-recommit when state IN {COMMITTED, DEGRADED})
 	allowRecommit bool   // V125 R-4 + V126 Lane A: companion to --force; explicit operator confirmation for re-running phases on a completed install state (COMMITTED or DEGRADED)
 	revalidate    bool   // v1.198.1 PR-B (D-V198-STICKY-DEGRADED-NO-RECOMMIT-PATH): recompute install_state from LIVE post-install assertions only — no install, no daemon restart. DEGRADED→COMMITTED only if all live assertions pass; never masks a real failure.

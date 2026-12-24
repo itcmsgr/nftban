@@ -106,3 +106,4 @@ cli/lib/nftban/core/nftban_ddos_classic.sh	nft list chain $table input 2>/dev/nu
 cli/lib/nftban/lib/ssh_admin_port_guard.sh	nft list set "${NFTBAN_TABLE_IPV4:-ip nftban}" ssh_ports 2>/dev/null \	OPERATOR_STATUS	-
 cli/lib/nftban/core/nftban_emulate.sh	nft -a list chain "$family" nftban "$chain" 2>/dev/null | \	OPERATOR_STATUS	-
 cli/lib/nftban/cli/cmd_botguard.sh	nft list set "${_tbl[@]+"${_tbl[@]}"}" "$set_name" &>/dev/null	OPERATOR_STATUS	-
+cli/lib/nftban/cli/cmd_search.sh	if err=$(timeout 10 nft get element ip nftban campaign_prefix_ipv4 "{ $1 }" 2>&1 >/dev/null); then	SECURITY_VERDICT	-

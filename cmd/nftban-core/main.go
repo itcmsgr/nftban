@@ -46,6 +46,9 @@ var (
 )
 
 func main() {
+	// v1.241: child processes print dates and messages in one fixed locale; their output is parsed.
+	_ = os.Unsetenv("LANGUAGE")
+	_ = os.Setenv("LC_ALL", "C.UTF-8")
 	if len(os.Args) < 2 {
 		printUsage()
 		os.Exit(1)

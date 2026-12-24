@@ -946,9 +946,10 @@ nftban_cmd_pro_help() {
     echo "Usage: nftban pro <command> [options]"
     echo ""
     echo "Commands:"
-    echo "  enroll              Enroll with NFTBan Pro"
+    echo "  enroll              Enroll with NFTBan Pro; records your consent to send data"
+    echo "                      to the portal (/etc/nftban/pro.consent)"
     echo "  status              Show Pro subscription status"
-    echo "  disable             Disable Pro features"
+    echo "  disable             Disable Pro features and record that nothing may be sent"
     echo "  token rotate        Rotate Pro token"
     echo "  token revoke        Remove token and disable Pro"
     echo "  token check         Verify token permissions"
@@ -1012,6 +1013,9 @@ nftban_cmd_pro() {
             nftban_pro_cmd_status "$@"
             ;;
         disable)
+            # v1.241: extra words were dropped and the command ran.
+            (( $# == 0 )) || nftban_refuse_extra_args "pro disable" \
+                "Usage: nftban pro disable. It has no options and no dry run." "$@" || return 1
             nftban_pro_cmd_disable "$@"
             ;;
         token)

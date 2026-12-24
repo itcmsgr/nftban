@@ -513,6 +513,40 @@ _detect_distro() {
     echo "${family}:${distro}:${version}"
 }
 
+# v1.241 UX-01: the distribution packages a release publishes. Must equal the *.rpm/*.deb
+# names in .github/workflows/release.yml ASSETS_TO_REPLACE (the publish step);
+# enforced in CI by tests/update_published_packages_parity_v1241_test.sh.
+_nftban_published_packages() {
+    printf '%s\n' \
+        "nftban-el9-x86_64.rpm" \
+        "nftban-el10-x86_64.rpm" \
+        "nftban-ubuntu22.04-amd64.deb" \
+        "nftban-ubuntu24.04-amd64.deb" \
+        "nftban-ubuntu26.04-amd64.deb" \
+        "nftban-debian12-amd64.deb" \
+        "nftban-debian13-amd64.deb"
+}
+
+# Usage: _nftban_package_published <package-file-name>; rc 0 when a release publishes it.
+_nftban_package_published() {
+    local p
+    while IFS= read -r p; do
+        [[ "$p" == "$1" ]] && return 0
+    done < <(_nftban_published_packages)
+    return 1
+}
+
+# Usage: _nftban_published_targets <deb-prefix: debian|ubuntu> -> "debian12, debian13"
+_nftban_published_targets() {
+    local p out=""
+    while IFS= read -r p; do
+        [[ "$p" == "nftban-$1"*-amd64.deb ]] || continue
+        p="${p#nftban-}"; p="${p%-amd64.deb}"
+        out+="${out:+, }$p"
+    done < <(_nftban_published_packages)
+    printf '%s' "$out"
+}
+
 _get_distro_package_name() {
     # Get the package filename for this distro
     # Returns: package name like "nftban-el9-x86_64.rpm" or "nftban-debian12-amd64.deb"
@@ -531,7 +565,7 @@ _get_distro_package_name() {
                     echo "nftban-el${version}-x86_64.rpm"
                     ;;
                 fedora)
-                    # Fedora 39+ uses el10 compatible packages
+                    # Fedora 39+ is offered the el10 package; not tested on Fedora
                     if [[ "$version" -ge 39 ]]; then
                         echo "nftban-el10-x86_64.rpm"
                     else

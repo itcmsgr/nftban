@@ -29,6 +29,8 @@ BotGuard decision-cache — CACHE ONLY — not currently enforced (not durable n
   Ban permanently:
     nftban ban 2001:db8::10
 
-  Add to whitelist (permanent protection):
+  Add to whitelist (permanent, from a root shell):
+    nftban whitelist add --static 2001:db8::10
+  Only until the next sync or rebuild:
     nftban whitelist add 2001:db8::10
 

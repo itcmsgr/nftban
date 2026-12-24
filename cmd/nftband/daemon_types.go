@@ -115,6 +115,13 @@ func validNFTBanSet(set string) bool {
 	return knownNFTBanSets[set]
 }
 
+// validFlushSet: the sets flush_set accepts. The two manual ban sets can be flushed but not written
+// by raw add_element / delete_element / replace_set: single bans go through ban and unban. Without
+// them `nftban flush blacklist` and `flush all` left every manual and BotScan ban in force.
+func validFlushSet(set string) bool {
+	return validNFTBanSet(set) || set == "blacklist_manual_ipv4" || set == "blacklist_manual_ipv6"
+}
+
 // getAPIAddr returns the HTTP API address from config or default
 func getAPIAddr() string {
 	cfg := nftbanconf.MustLoad()

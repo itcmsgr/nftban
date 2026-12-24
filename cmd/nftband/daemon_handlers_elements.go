@@ -23,6 +23,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -145,7 +146,7 @@ func (d *Daemon) handleFlushSetRequest(params map[string]any) SocketResponse {
 	if !validNFTBanTable(table) {
 		return SocketResponse{Success: false, Error: "invalid table: must be 'ip nftban' or 'ip6 nftban'"}
 	}
-	if !validNFTBanSet(set) {
+	if !validFlushSet(set) {
 		return SocketResponse{Success: false, Error: "invalid set: " + set}
 	}
 	// v1.241 row 1006 (b): never flush a set that holds the SSH floor.
@@ -333,7 +334,27 @@ func (d *Daemon) handleCheckRequest(params map[string]any) SocketResponse {
 		wl, wlSet, werr := d.backend.CheckWhitelistIP(ip)
 		addWhitelistReply(data, wl, wlSet, werr)
 	}
+	// v1.241: on request, the banned ranges that contain the address ("banned" is the exact element
+	// only). `nftban unban` asks, so it never calls an address free while a range still covers it.
+	if want, _ := params["coverage"].(bool); want {
+		covers, cerr := d.backend.CoveringBans(ip)
+		addCoverageReply(data, covers, cerr)
+	}
 	return SocketResponse{Success: true, Data: data}
+}
+
+// addCoverageReply adds the covering ranges to the `check` reply; "covered_by" is present (possibly
+// empty) only when every set was read.
+func addCoverageReply(data map[string]any, covers []nftbackend.CoveringBan, err error) {
+	if err != nil {
+		data["coverage_error"] = err.Error()
+		return
+	}
+	list := make([]any, 0, len(covers))
+	for _, c := range covers {
+		list = append(list, map[string]any{"set": c.Set, "range": c.Range})
+	}
+	data["covered_by"] = list
 }
 
 // addWhitelistReply adds the whitelist fields of the `check` reply.
@@ -418,7 +439,29 @@ func (d *Daemon) handleUnpersistBanRequest(params map[string]any) SocketResponse
 	_, configDir, _, _ := getDaemonPaths()
 
 	// Remove from all blacklist files
-	filesModified, err := persistence.UnpersistBan(configDir, ip)
+	filesModified, undo, err := persistence.UnpersistBanWithUndo(configDir, ip)
+
+	// v1.241: with "unban" the kernel entry is removed in the same request. The stored entry goes
+	// first (a sync in between must not load it again, and a range must not count as a ban that its
+	// own unban has to keep) and is put back when the kernel step is refused or fails.
+	data := map[string]any{"ip": ip, "files_modified": filesModified}
+	if withKernel, _ := params["unban"].(bool); withKernel {
+		if err == nil && filesModified > 0 {
+			if resp := d.handleUnbanRequest(map[string]any{"ip": ip}); resp.Success {
+				data["unban"] = resp.Data
+			} else {
+				err = errors.New(resp.Error)
+			}
+		}
+		if err != nil && filesModified > 0 {
+			if uerr := undo(); uerr != nil {
+				log.Printf("[UNPERSIST] %s: unban failed (%v) and the stored entry could not be put back: %v", ip, err, uerr)
+				err = fmt.Errorf("%w; its stored entry was removed and could NOT be put back: %v", err, uerr)
+			} else {
+				err = fmt.Errorf("%w; its stored entry was put back; if part of it is open now, nftban sync blocks it again", err)
+			}
+		}
+	}
 	if err != nil {
 		return SocketResponse{Success: false, Error: err.Error()}
 	}
@@ -428,13 +471,7 @@ func (d *Daemon) handleUnpersistBanRequest(params map[string]any) SocketResponse
 		log.Printf("[UNPERSIST] Warning: failed to remove permanent ban tracking for %s: %v", ip, err)
 	}
 
-	return SocketResponse{
-		Success: true,
-		Data: map[string]any{
-			"ip":             ip,
-			"files_modified": filesModified,
-		},
-	}
+	return SocketResponse{Success: true, Data: data}
 }
 
 // applyRulesetElementHeadLimit bounds how much of each statement is inspected. An

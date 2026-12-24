@@ -1,8 +1,7 @@
 # Emergency recovery and rollback
 
 **Last verified: v1.218.5**, except sections 0 and 2 (evidence collection, rebuild
-duration, safe fallback), which were **verified against current main for the upcoming
-v1.229.12 (not yet published)**. The latest published release is **v1.229.11**. The
+duration, safe fallback), which were verified against v1.229.12. The
 remaining sections have not been re-verified since v1.218.5 and carry that stamp
 deliberately rather than a bumped one.
 
@@ -39,12 +38,9 @@ work in this order where it is operationally safe to do so:
    This is read-only and does not mutate the host. It writes
    `/tmp/nftban-support-<timestamp>.tar.gz`.
 
-   > On **current main / upcoming v1.229.12 (not yet published)** you may instead use
-   > `nftban support --output /root` to write it directly to a chosen directory. On
-   > **v1.229.11**, the current published release, that flag exits 1 and produces **no
-   > bundle** — use the plain form above.
+   To write it to another directory: `nftban support --output /root`.
 3. **Preserve the bundle off-host.** Move it out of `/tmp` and copy it away
-   (`cp /tmp/nftban-support-*.tar.gz /root/` then `scp`, or `nftban support --email`).
+   (`cp /tmp/nftban-support-*.tar.gz /root/` then `scp`).
    A later repair may destroy the evidence it was collected from, and `/tmp` may be
    cleared on reboot.
 4. **Read the installer/rebuild state** — `incident/timeline_installer_run.txt` and
@@ -89,15 +85,13 @@ fails, the update aborts unless you pass `--force`.
   `usr/sbin/nftban`, and `etc/nftban` exist.
 - **Where it is written:** `/var/lib/nftban/update-backups/`, as
   `nftban-<version>-<YYYYMMDD-HHMMSS>.tar.gz`.
-  (Note: the `nftban rollback --help` text prints an older path, `/var/lib/nftban/update/backups/`.
-  That string is stale — the real directory is `/var/lib/nftban/update-backups/`.)
 - **Retention:** the newest `NFTBAN_UPDATE_BACKUP_COUNT` archives are kept (default 3); older ones are
   pruned.
 
 Inspect backups without changing anything:
 
 ```bash
-nftban update list        # list available backups
+nftban rollback list      # list available backups (as of v1.241; up to v1.240 use: nftban update list)
 nftban update history     # update history
 ```
 
@@ -106,6 +100,9 @@ Roll back to the most recent backup:
 ```bash
 nftban update rollback    # alias: nftban rollback
 ```
+
+As of v1.241 any other argument is refused and nothing changes. Up to v1.240.0 every argument except
+help was ignored: `nftban rollback --list` restored the latest backup.
 
 Rollback selects the newest `nftban-*.tar.gz`, repairs broken package state if needed, clears any
 immutable flags, and extracts the archive over `/`. On a `.deb` system it re-runs
@@ -172,11 +169,11 @@ itself, evidence of a fault.
 **That exemption does not cover every caller.** Whether a long rebuild survives depends on
 the path that invoked it and on the release:
 
-- **In v1.229.11** (the current published release) a successful long rebuild **can still** be
+- **Before v1.229.12** a successful long rebuild **can still** be
   recorded as `FAILED_REBUILD`, `nftban update` imposes a separate 30-second timeout on the
   rebuild subprocess, and the budget is not written to the log — so a support bundle from such
   a host reports it as `UNKNOWN`.
-- **On current main / upcoming v1.229.12**, a successful long rebuild is no longer converted
+- **As of v1.229.12**, a successful long rebuild is no longer converted
   into a `FAILED_REBUILD` verdict, the separate 30-second `update` door is closed, and the
   global budget is written to `installer.log` as
   `installer global budget=300s deadline=...`, so a bundle can show what the budget was.
@@ -188,6 +185,37 @@ deadline cannot terminate it, and nothing wraps the installer itself. NFTBan cur
 hung one**. If a rebuild appears stuck, diagnose it from outside the installer — check
 whether `nft` is running and whether the process is consuming CPU — rather than assuming a
 timeout will resolve it.
+
+### What an automatic rollback changes (as of v1.241)
+
+`nftban firewall rebuild --confirm` and an activation that waits for a confirm are undone when nobody
+confirms them. The rollback undoes that one change. It does not go back in time.
+
+| Item | After the rollback |
+|---|---|
+| Settings (`conf.d` and other configuration files) | as in the last applied configuration |
+| Entry in `whitelist.d`, `blacklist.d` or `ports.d` that only this change put in force | removed again, and named in the output |
+| Entry that this change dropped while it was still in force | put back, and named in the output |
+| Ban, unban, whitelist entry or port from before the change that was already in force | kept |
+| Ban, unban, whitelist entry or port made during the confirmation window | kept, in the file and in the kernel |
+| Plain `nftban whitelist add` (kernel only, not stored) | may be lost, as at any rebuild; use `--static` or `--ttl` |
+| Tables of other software | not touched |
+
+The command prints the files that would return before you confirm. A settings file that somebody edits
+during the window is not overwritten: the rollback stops, names the file, and holds NFTBan's writers.
+
+A rollback at boot restores the files; the kernel then loads the last confirmed rules. Bans that exist
+only in the kernel do not survive a reboot.
+
+Up to v1.240.0 the rollback restored the whole list files. A ban removed earlier could come back, and
+a new ban or whitelist entry could be lost.
+
+Check after a rollback:
+
+```bash
+nftban list banned
+nftban whitelist verify
+```
 
 ### Safe fallback ruleset (removed)
 
@@ -236,8 +264,8 @@ Enable, as root:
 touch /run/nftban-writers/.emergency_unlock
 ```
 
-The marker is honoured only when `/run/nftban-writers` is a `root:root 0700` directory (as
-tmpfiles creates it) and the marker is a regular file owned by root, not a symlink. Anything else is
+The marker is honoured only when `/run/nftban-writers` is a `root:nftban 2710` directory (as
+tmpfiles creates it) or a `root:root 0700` directory, and the marker is a regular file owned by root, not a symlink. Anything else is
 ignored with a warning. The pre-v1.238 path `/run/nftban/.emergency_unlock` no longer enables
 anything. Setting `NFTBAN_EMERGENCY_MODE=1` in your shell does not enable the commands above either.
 

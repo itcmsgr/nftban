@@ -463,6 +463,11 @@ func (d *Daemon) handleSocketConnection(conn net.Conn) {
 	d.stats.RecordIPCRequest(latencyNs, resp.Success)
 	metrics.RecordIPCRequest(req.Method, resp.Success, latencySec)
 
+	// Who changed what: an operator's change is recorded with the uid the kernel reports.
+	if line := operatorAuditLine(role, uid, req, resp.Success); line != "" {
+		log.Print(line)
+	}
+
 	// Log slow requests for investigation
 	if latencySec > 0.5 {
 		log.Printf("IPC slow request: method=%s latency=%.3fs success=%v", req.Method, latencySec, resp.Success)

@@ -40,7 +40,6 @@ import (
 	"github.com/itcmsgr/nftban/internal/feeds"
 	"github.com/itcmsgr/nftban/internal/nftbanconf"
 	"github.com/itcmsgr/nftban/internal/safety"
-	"github.com/itcmsgr/nftban/pkg/ipc"
 	"github.com/itcmsgr/nftban/pkg/version"
 )
 
@@ -402,19 +401,24 @@ func cmdFeedsStats(feedsDir string) error {
 	return nil
 }
 
+// feedsLoadSyncFn is a variable so the test sees which daemon operation the load uses.
+var feedsLoadSyncFn = func(wait time.Duration) error { return runDaemonSync(false, "", wait) }
+
 func cmdFeedsLoad(feedsDir string, cfg *nftbanconf.Config) error {
 	// Check for privilege (root OR CAP_NET_ADMIN capability)
 	if err := checkPrivilege(); err != nil {
 		return err
 	}
+	return loadEnforcedFeeds(feedsDir, cfg)
+}
 
+func loadEnforcedFeeds(feedsDir string, cfg *nftbanconf.Config) error {
 	fmt.Println(version.BannerWithEmoji("🔄", "Load Feeds"))
 	fmt.Println(strings.Repeat("=", 70))
 	fmt.Println()
 
 	// Step 1: load the feeds the ONE feed authority enforces (v1.238 D5-2): never a disabled,
-	// not-enabled or expired feed. The load stays additive (its callers' semantics); the daemon
-	// full sync is what removes entries.
+	// not-enabled or expired feed.
 	fmt.Println("Step 1: Loading enforced feeds from disk...")
 	fd, err := feeds.Evaluate(cfg.ConfigDir, cfg.DataDir, cfg.FeedsEnabled)
 	if err != nil {
@@ -454,134 +458,25 @@ func cmdFeedsLoad(feedsDir string, cfg *nftbanconf.Config) error {
 		fmt.Println()
 	}
 
-	// Step 2: Connect to daemon
-	fmt.Println("Step 2: Connecting to nftband daemon...")
-	client := ipc.NewClient()
-	if err := client.Ping(); err != nil {
-		return fmt.Errorf("daemon not running: %w\nStart with: sudo systemctl start nftband", err)
+	// Step 2 (v1.241, BUG-FEEDS-LOAD-REMOVES-OTHER-NETWORK-BANS): the daemon's full sync, as in
+	// `feeds update`. This command used to send the feed CIDRs with client.LoadCIDRs("blacklist",
+	// ...), which REPLACES blacklist_ipv4/_ipv6 with only these CIDRs: every stored network ban,
+	// GeoBan range and timed network ban left the kernel until the next full sync. Firewall reload
+	// and rebuild run this command, so they lost them too. The full sync writes the union of all
+	// sources in one transaction and keeps the timed entries.
+	fmt.Println("Step 2: Applying feeds through the daemon full sync...")
+	wait := 5 * time.Minute
+	if w := time.Duration(90+totalEntries/30) * time.Second; w > wait {
+		wait = min(w, 10*time.Minute)
 	}
-	fmt.Println("  ✅ Connected to nftband daemon")
-	fmt.Println()
-
-	// Step 3: Load feeds via IPC
-	fmt.Println("Step 3: Loading feeds into blacklist via daemon...")
-
-	// Increase timeout for large feed sets (CIDR merging + nftables loading takes time)
-	// ~5k CIDRs typically needs 2-4 minutes for merge + load on slower systems
-	// Formula: base 90s + 1 second per 30 entries, cap at 10 minutes
-	if totalEntries > 500 {
-		loadTimeout := time.Duration(90+totalEntries/30) * time.Second
-		if loadTimeout > 10*time.Minute {
-			loadTimeout = 10 * time.Minute // Cap at 10 minutes
-		}
-		client.SetTimeout(loadTimeout)
-		fmt.Printf("  ⏱️  Timeout set to %v for %d entries\n", loadTimeout, totalEntries)
+	if err := feedsLoadSyncFn(wait); err != nil {
+		return fmt.Errorf("feeds not confirmed in the firewall: %w", err)
 	}
 
-	// Combine IPv4 IPs (as /32) and CIDRs into single list
-	var ipv4Combined []string
-	for ip := range ipv4Set {
-		ipv4Combined = append(ipv4Combined, ip+"/32")
-	}
-	for cidr := range ipv4CIDRSet {
-		ipv4Combined = append(ipv4Combined, cidr)
-	}
-
-	// Combine IPv6 IPs (as /128) and CIDRs into single list
-	var ipv6Combined []string
-	for ip := range ipv6Set {
-		ipv6Combined = append(ipv6Combined, ip+"/128")
-	}
-	for cidr := range ipv6CIDRSet {
-		ipv6Combined = append(ipv6Combined, cidr)
-	}
-
-	// Combine all CIDRs
-	allCIDRs := append(ipv4Combined, ipv6Combined...)
-
-	resp, err := client.LoadCIDRs("blacklist", allCIDRs)
-	if err != nil {
-		return fmt.Errorf("failed to load feeds: %w", err)
-	}
-
-	if !resp.Success {
-		return fmt.Errorf("failed to load feeds: %s", resp.Error)
-	}
-
-	// Extract results
-	data, ok := resp.Data.(map[string]any)
-	if !ok {
-		return fmt.Errorf("unexpected response format")
-	}
-
-	// v1.235 (owner 2026-10-08): prefixes dropped WHOLE at the never-ban split limit are
-	// a protection gap; the load is reported DEGRADED and the command fails, never "✅".
-	if degraded, _ := data["degraded"].(bool); degraded {
-		fmt.Println()
-		fmt.Printf("⚠️  Feeds loaded PARTIALLY (DEGRADED: %v)\n", data["degraded_reason"])
-		if pfx, ok := data["exempt_split_limit_prefixes"].([]any); ok {
-			fmt.Printf("   %d prefix(es) NOT loaded: splitting them around never-ban addresses would exceed the split limit;\n", len(pfx))
-			fmt.Printf("   their non-exempt addresses are NOT blocked:\n")
-			for _, p := range pfx {
-				fmt.Printf("     - %v\n", p)
-			}
-		}
-		return fmt.Errorf("feeds loaded partially: %v (see above and the daemon log)", data["degraded_reason"])
-	}
-
-	fmt.Println()
-	fmt.Println(strings.Repeat("=", 70))
-	fmt.Printf("✅ Feeds loaded into blacklist successfully!\n")
-	fmt.Println()
-	fmt.Printf("Architecture: v1.0 Consolidated Blacklist\n")
-	fmt.Printf("  - All threat feeds merged into blacklist_ipv4/ipv6 sets\n")
-	fmt.Printf("  - Firewall rules check @blacklist (no separate @feeds check needed)\n")
 	fmt.Println()
 	fmt.Printf("Feed entries: %d IPv4 IPs + %d IPv4 CIDRs\n", len(ipv4Set), len(ipv4CIDRSet))
 	fmt.Printf("              %d IPv6 IPs + %d IPv6 CIDRs\n", len(ipv6Set), len(ipv6CIDRSet))
-
-	// Show results from daemon
-	if ipv4Input, ok := data["ipv4_input"].(float64); ok && ipv4Input > 0 {
-		if ipv4Ranges, ok := data["ipv4_output_ranges"].(float64); ok {
-			if reduction, ok := data["ipv4_reduction_pct"].(float64); ok {
-				fmt.Printf("Optimized to:  %.0f IPv4 ranges (%.1f%% reduction)\n", ipv4Ranges, reduction)
-			}
-		}
-	}
-	if ipv6Input, ok := data["ipv6_input"].(float64); ok && ipv6Input > 0 {
-		if ipv6Ranges, ok := data["ipv6_output_ranges"].(float64); ok {
-			if reduction, ok := data["ipv6_reduction_pct"].(float64); ok {
-				fmt.Printf("              %.0f IPv6 ranges (%.1f%% reduction)\n", ipv6Ranges, reduction)
-			}
-		}
-	}
-	fmt.Println()
-	fmt.Println("⚠️  NOTE: Existing blacklist entries (manual bans, etc.) preserved.")
-	fmt.Println("Feeds are now ACTIVE and blocking traffic.")
-	fmt.Println()
-
-	// Performance warning for large sets
-	totalInput := 0
-	if v, ok := data["total_input"].(float64); ok {
-		totalInput = int(v)
-	}
-	if totalInput > 100000 {
-		fmt.Println(strings.Repeat("=", 70))
-		fmt.Println("⚠️  PERFORMANCE WARNING:")
-		fmt.Printf("   You have %d entries loaded in nftables.\n", totalInput)
-		fmt.Println()
-		fmt.Println("   IMPORTANT: Use terse mode when listing rules:")
-		fmt.Println("   ✅ nft -t list ruleset      (fast - < 1 second)")
-		fmt.Println("   ❌ nft list ruleset          (VERY slow - 60-90 seconds!)")
-		fmt.Println()
-		fmt.Println("   To check specific IPs:")
-		fmt.Println("   nft get element ip nftban blacklist_ipv4 { 192.0.2.10 }")
-		fmt.Println()
-		fmt.Println("   Documentation: docs/FEEDS_PERFORMANCE.md")
-		fmt.Println(strings.Repeat("=", 70))
-		fmt.Println()
-	}
-
+	fmt.Println("Bans, GeoBan ranges and timed entries stay in place.")
 	return nil
 }
 

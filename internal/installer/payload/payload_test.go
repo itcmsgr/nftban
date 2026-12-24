@@ -345,6 +345,7 @@ func TestStageAll_StagesFromRealTree(t *testing.T) {
 		"/usr/sbin/nftban",
 		"/etc/nftban/nftban.conf",
 		"/etc/logrotate.d/nftban",
+		"/etc/nftban/templates/nftban.logrotate",
 		"/usr/lib/tmpfiles.d/nftban.conf",
 	}
 	for _, dst := range critical {
@@ -879,5 +880,66 @@ func TestStageAll_PR26_5_NewShellCategoriesStaged(t *testing.T) {
 		if _, ok := mock.WrittenFiles[dst]; !ok {
 			t.Errorf("PR26.5 staging gap not closed: %s missing from WrittenFiles", dst)
 		}
+	}
+}
+
+// Operators (group nftban) and the units that run as nftban read /etc/nftban. A source install left
+// the files it staged there as root:root.
+func TestStageAll_ConfigFilesReadableByTheNftbanGroup(t *testing.T) {
+	const kept = "/etc/nftban/nftban.conf"
+	mock := executor.NewMockExecutor()
+	root := locatePayloadRepoRoot(t)
+	preloadAllRepoFilesIntoMock(t, mock, root)
+	seedStubBuiltBinaries(t, mock, root)
+	mock.Files[kept] = []byte("operator edits here")
+	if err := StageAll(mock, root, &detect.DistroInfo{ID: "rocky"}, newTestLogger()); err != nil {
+		t.Fatal(err)
+	}
+	owner, mode := map[string]string{}, map[string]string{}
+	for _, c := range mock.Commands {
+		if len(c.Args) != 2 {
+			continue
+		}
+		switch c.Name {
+		case "chown":
+			owner[c.Args[1]] = c.Args[0]
+		case "chmod":
+			mode[c.Args[1]] = c.Args[0]
+		}
+	}
+	staged := 0
+	for p := range mock.WrittenFiles {
+		if !strings.HasPrefix(p, "/etc/nftban/") {
+			if owner[p] != "" {
+				t.Errorf("%s is outside /etc/nftban and got owner %s", p, owner[p])
+			}
+			continue
+		}
+		staged++
+		if owner[p] != "root:nftban" {
+			t.Errorf("%s: owner %q, want root:nftban", p, owner[p])
+		}
+		// The payload stages nothing with secrets or keys.
+		if strings.HasSuffix(p, ".local") || strings.HasPrefix(p, "/etc/nftban/ssl/") {
+			t.Errorf("%s must not be staged", p)
+		}
+	}
+	if staged == 0 {
+		t.Fatal("no file staged below /etc/nftban")
+	}
+	// The mode is the staged one, never wider.
+	for p, want := range map[string]string{
+		"/etc/nftban/nftables.conf":              "0640",
+		"/etc/nftban/distros/rocky-9.conf":       "0640",
+		"/etc/nftban/commands.registry.yml":      "0644",
+		"/etc/nftban/templates/nftban.logrotate": "0644",
+	} {
+		if mode[p] != want {
+			t.Errorf("%s: mode %q, want %s", p, mode[p], want)
+		}
+	}
+	// A kept operator file is not touched.
+	if owner[kept] != "" || mode[kept] != "" || string(mock.Files[kept]) != "operator edits here" {
+		t.Errorf("%s was changed: owner %q mode %q", kept, owner[kept], mode[kept])
 	}
 }

@@ -77,7 +77,7 @@ Ban and unban operations go through a central daemon (`nftband`), which serializ
 
 | Asset | Description | Sensitivity |
 |-------|-------------|-------------|
-| `nftband` daemon | PID in `/run/nftban/nftband.pid` | **CRITICAL** - Runs as root |
+| `nftband` daemon | PID in `/run/nftban-writers/nftband.pid` | **CRITICAL** - Runs as root |
 | Go runtime state | In-memory data structures | HIGH - Ban tracking, event bus |
 | Netlink connection | Kernel communication channel | **CRITICAL** |
 
@@ -629,12 +629,14 @@ NFTBan does **NOT** protect against:
 └── ports.d/                 # Port configs (root:root 0755)
 
 /var/lib/nftban/
-├── install-receipt.json     # Installation manifest
+├── state/install_state      # Result of the last installation or repair
 ├── source_index.jsonl       # Element source tracking
 └── *.nft                    # Rule templates
 
 /run/nftban/
-├── nftband.sock             # IPC socket (root:nftban 0660)
+└── nftband.sock             # IPC socket (root:nftban 0660)
+
+/run/nftban-writers/         # root:nftban 2710
 └── nftband.pid              # Daemon PID
 
 /var/log/nftban/

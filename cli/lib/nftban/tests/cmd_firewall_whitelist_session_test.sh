@@ -263,6 +263,33 @@ T8_OUT=$(call_firewall_whitelist_session remove 192.0.2.122 2>&1)
 assert_contains "$T8_OUT" "Removed: 192.0.2.122"                   "T8.1 stdout confirms remove"
 T8_CONTENT=$(cat "$SESSION_FILE" 2>/dev/null || true)
 assert_not_contains "$T8_CONTENT" "^192\.0\.2\.122"                "T8.2 entry gone from file"
+T8_OUT=$(call_firewall_whitelist_session remove 192.0.2.122 2>&1)
+assert_contains "$T8_OUT" "nothing removed: 192.0.2.122"           "T8.3 a second remove says that nothing was there"
+assert_not_contains "$T8_OUT" "Removed:"                           "T8.4 and does not claim a removal"
+
+# T8b: remove and cleanup leave the file readable for the nftban group, as add does. The rewrite
+# goes through a new file, which belonged to root:root afterwards.
+CHOWN_LOG="$SANDBOX/chown.log"
+chown() { printf '%s\n' "$*" >> "$CHOWN_LOG"; }
+for op in "remove 192.0.2.122" "cleanup"; do
+    printf '192.0.2.122  # EXPIRES_AT=2999-01-01T00:00:00Z\n192.0.2.123  # EXPIRES_AT=2001-01-01T00:00:00Z\n' > "$SESSION_FILE"; chmod 0600 "$SESSION_FILE"
+    : > "$CHOWN_LOG"; IFS=' ' read -r -a op_args <<< "$op"
+    call_firewall_whitelist_session "${op_args[@]}" >/dev/null 2>&1 || true
+    assert_contains "$(tr '\t\n' '  ' < "$CHOWN_LOG")" "root:nftban"      "T8b ${op_args[0]}: group nftban"
+    assert_contains "$(stat -c %a "$SESSION_FILE")" "640"              "T8b ${op_args[0]}: mode 0640"
+done
+unset -f chown
+# T8c: a file that cannot be read is not "0 active entries"
+chmod 0000 "$SESSION_FILE"
+if [[ -r "$SESSION_FILE" ]]; then
+    echo "  [NOT_EXECUTED] T8c needs a user who is not root"
+else
+    rc=0; T8C_OUT=$(call_firewall_whitelist_session list 2>&1) || rc=$?
+    assert_contains "$T8C_OUT" "$SESSION_FILE cannot be read"         "T8c.1 list names the unreadable file"
+    assert_not_contains "$T8C_OUT" "0 active"                          "T8c.2 and does not say 0 active entries"
+    assert_contains "rc=$rc" "rc=2"                                    "T8c.3 exit 2"
+fi
+chmod 0640 "$SESSION_FILE"
 
 # ---------------------------------------------------------------------------
 # T9: cleanup drops expired but keeps active

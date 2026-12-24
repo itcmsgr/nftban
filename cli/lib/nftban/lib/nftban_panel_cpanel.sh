@@ -174,7 +174,7 @@ _nftban_cpanel_check_csf() {
         echo ""
         # v1.241 row 1248 (owner 2026-12-20): on a panel host CSF goes only through the
         # reversible, panel-aware takeover (restore record), never a bare csf -x.
-        echo "To hand CSF over to NFTBan (reversible; undo: nftban firewall restore csf):"
+        echo "To hand CSF over to NFTBan (backup first; undo by hand, see the RESTORE file in the backup that the takeover prints):"
         echo "  nftban firewall takeover --panel-auto-takeover"
         echo ""
     fi
@@ -507,7 +507,7 @@ nftban_panel_cpanel_status() {
     if [[ -f /etc/csf/csf.conf ]] || command -v csf &>/dev/null; then
         if systemctl is-active csf.service &>/dev/null || systemctl is-active lfd.service &>/dev/null; then
             echo "  Status: ⚠️  RUNNING (conflicts with NFTBan)"
-            echo "  Action: nftban firewall takeover --panel-auto-takeover   (reversible)"
+            echo "  Action: nftban firewall takeover --panel-auto-takeover   (backup first)"
         else
             echo "  Status: ⚠️  INSTALLED but stopped"
             echo "  Tip:    Remove CSF if not needed: csf -u"

@@ -153,6 +153,9 @@ func (m *NFTManager) addSetElementsBatch(set *nftables.Set, ips []string) error 
 // The netlink library doesn't properly handle interval markers for single IPs,
 // which can cause corrupted ranges like "1.2.3.4-255.255.255.255".
 func (m *NFTManager) AddIPWithTimeout(set *nftables.Set, ipStr string, timeout time.Duration) error {
+	if isWhitelistSet(set) {
+		return m.addWhitelistElement(set, ipStr, timeout) // v1.241: never through nft's auto-merge
+	}
 	release, err := BeginWrite()
 	if err != nil {
 		return err
@@ -546,6 +549,9 @@ func (m *NFTManager) addIPWithTimeoutCLI(set *nftables.Set, ipStr string, timeou
 
 // DeleteSetElements removes IPs from a set (batch operation)
 func (m *NFTManager) DeleteSetElements(set *nftables.Set, ips []string) error {
+	if isWhitelistSet(set) {
+		return m.deleteWhitelistElements(set, ips) // v1.241: neighbours keep their own lifetime
+	}
 	release, err := BeginWrite()
 	if err != nil {
 		return err
@@ -794,6 +800,137 @@ func (m *NFTManager) DeleteSetElementExact(set *nftables.Set, element string) er
 		return m.DeleteSetElements(set, []string{element})
 	}
 	return nftDeleteElementExact(nftFamily(set.Table.Family == nftables.TableFamilyIPv4), set.Table.Name, set.Name, element)
+}
+
+// DeleteAddressUncovered removes one address from an interval ban set when it is an element of its
+// own; an address that is absent, or that a range covers, is os.ErrNotExist. The nft program does
+// not refuse to delete an address inside a range of an auto-merge set, it cuts it out (v1.241).
+// It reads the one element with nft: a netlink dump of a large set takes seconds, and the caller
+// holds the ban lock.
+func (m *NFTManager) DeleteAddressUncovered(set *nftables.Set, ip string) error {
+	v4 := set.Table.Family == nftables.TableFamilyIPv4
+	out, err := runNft("-n", "get", "element", nftFamily(v4), set.Table.Name, set.Name, "{ "+ip+" }")
+	if err != nil {
+		if isIgnorableNftError(string(out), ErrElementNotExist, ErrNoSuchFile) {
+			return os.ErrNotExist
+		}
+		return err
+	}
+	spans, err := nftElementSpans(string(out), v4)
+	if err != nil {
+		return fmt.Errorf("%s: %w", set.Name, err)
+	}
+	for _, s := range spans {
+		if s.from != s.to {
+			return os.ErrNotExist
+		}
+	}
+	return m.DeleteSetElementExact(set, ip)
+}
+
+// nftElementSpans reads the elements of an nft set listing ("elements = { a, b/n, c-d timeout … }").
+func nftElementSpans(listing string, v4 bool) ([]wlSpan, error) {
+	_, body, found := strings.Cut(listing, "elements = {")
+	if !found {
+		return nil, nil // an empty set
+	}
+	body, _, found = strings.Cut(body, "}")
+	if !found {
+		return nil, fmt.Errorf("incomplete nft listing")
+	}
+	var spans []wlSpan
+	for _, el := range strings.Split(body, ",") {
+		fields := strings.Fields(el) // the element, then its timeout
+		if len(fields) == 0 {
+			continue
+		}
+		s, err := parseWLSpan(fields[0], v4)
+		if err != nil {
+			return nil, err
+		}
+		spans = append(spans, s)
+	}
+	return spans, nil
+}
+
+// OpenRange removes what an interval ban set holds inside cidr, except the ranges in keep, which
+// other bans still need. The nft program cuts a merged element around a deleted part, so only the
+// parts that nothing else covers are deleted, nothing is added back and no other ban is open for a
+// moment. The set is read again: covered is what stays blocked inside cidr because of keep, and
+// anything else that stays blocked is an error (v1.241: a range held in several parts was "not in
+// the set", and a range inside a kept one was cut out of it).
+func (m *NFTManager) OpenRange(set *nftables.Set, cidr string, keep []string) (removed bool, covered []string, err error) {
+	v4 := set.Table.Family == nftables.TableFamilyIPv4
+	target, err := parseWLSpan(cidr, v4)
+	if err != nil {
+		return false, nil, err
+	}
+	inside := func(in []wlSpan) (out []wlSpan) {
+		for _, s := range in {
+			if s.to.Less(target.from) || target.to.Less(s.from) {
+				continue
+			}
+			if s.from.Less(target.from) {
+				s.from = target.from
+			}
+			if target.to.Less(s.to) {
+				s.to = target.to
+			}
+			out = append(out, s)
+		}
+		return out
+	}
+	var others []wlSpan
+	for _, k := range keep {
+		if s, perr := parseWLSpan(k, v4); perr == nil {
+			others = append(others, inside([]wlSpan{s})...)
+		}
+	}
+	others = normalizeWLSpans(others)
+	read := func() (held, free []wlSpan, err error) {
+		out, err := runNft("-n", "list", "set", nftFamily(v4), set.Table.Name, set.Name)
+		if err != nil {
+			return nil, nil, err
+		}
+		live, err := nftElementSpans(string(out), v4)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", set.Name, err)
+		}
+		held = inside(live)
+		free = held
+		for _, o := range others {
+			free, _ = subtractWLSpan(free, o)
+		}
+		return held, free, nil
+	}
+
+	held, free, err := read()
+	if err != nil {
+		return false, nil, err
+	}
+	if len(free) > 0 {
+		const batch = 1000 // one command line
+		for i := 0; i < len(free); i += batch {
+			parts := make([]string, 0, batch)
+			for _, s := range free[i:min(i+batch, len(free))] {
+				parts = append(parts, s.String())
+			}
+			if err := m.DeleteSetElementExact(set, strings.Join(parts, ", ")); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return false, nil, err
+			}
+		}
+		if held, free, err = read(); err != nil {
+			return false, nil, err
+		}
+		if len(free) > 0 {
+			return false, nil, fmt.Errorf("%s is still blocked in %s: %s (%d part(s)); nftban sync loads the set again from the stored bans", cidr, set.Name, free[0], len(free))
+		}
+		removed = true
+	}
+	for _, s := range held {
+		covered = append(covered, s.String())
+	}
+	return removed, covered, nil
 }
 
 // AddCIDRElementsWithStats adds CIDR elements to an interval set and returns merge statistics

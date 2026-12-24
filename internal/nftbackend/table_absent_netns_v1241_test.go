@@ -81,4 +81,26 @@ func TestBackendStartsWithoutTablesAndResumesAfterRebuild(t *testing.T) {
 	if !strings.Contains(string(out), "192.0.2.62") {
 		t.Fatalf("element not in the kernel set: %s", out)
 	}
+
+	// The manual ban sets are hash sets: flush empties them, and a missing one comes back as a hash set.
+	for _, c := range [][3]string{{"ip", "blacklist_manual_ipv4", "192.0.2.5"}, {"ip6", "blacklist_manual_ipv6", "2001:db8::5"}} {
+		req := FlushSetRequest{Table: c[0] + " nftban", Set: c[1]}
+		if out, err := exec.Command("nft", "add", "element", c[0], "nftban", c[1], "{ "+c[2]+" }").CombinedOutput(); err != nil { // #nosec G204 -- fixed test values
+			t.Fatalf("add %s: %v: %s", c[1], err, out)
+		}
+		for _, step := range []string{"with an element", "set missing"} {
+			if step == "set missing" {
+				if out, err := exec.Command("nft", "delete", "set", c[0], "nftban", c[1]).CombinedOutput(); err != nil { // #nosec G204 -- fixed test values
+					t.Fatalf("delete %s: %v: %s", c[1], err, out)
+				}
+			}
+			if err := b.FlushSet(ctx, req); err != nil {
+				t.Fatalf("flush %s (%s): %v", c[1], step, err)
+			}
+			out, err := exec.Command("nft", "list", "set", c[0], "nftban", c[1]).CombinedOutput() // #nosec G204 -- fixed test values
+			if err != nil || strings.Contains(string(out), "elements") || strings.Contains(string(out), "interval") {
+				t.Fatalf("%s after the flush (%s): %v: %s", c[1], step, err, out)
+			}
+		}
+	}
 }

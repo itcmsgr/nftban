@@ -28,6 +28,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/itcmsgr/nftban/internal/installer/authority"
 	"github.com/itcmsgr/nftban/internal/installer/executor"
 	"github.com/itcmsgr/nftban/internal/installer/fhs"
 	"github.com/itcmsgr/nftban/internal/installer/history"
@@ -124,6 +125,9 @@ func exemptOpSucceeded(pd *phaseData) bool {
 }
 
 func main() {
+	// v1.241: child processes print dates and messages in one fixed locale; their output is parsed.
+	_ = os.Unsetenv("LANGUAGE")
+	_ = os.Setenv("LC_ALL", "C.UTF-8")
 	cfg := parseFlags()
 
 	// v1.228.0 Item 2 — READ-ONLY post-install verification, terminal.
@@ -244,6 +248,7 @@ func main() {
 		log.Warn("could not read state file: %v", err)
 	} else if err == nil {
 		previousVersion = sf.Version
+		cfg.recordedVersion = sf.Version
 		log.Debug("previous state: %s (phase=%s, mode=%s, version=%s)", sf.State, sf.PhaseReached, sf.Mode, sf.Version)
 	}
 
@@ -277,6 +282,18 @@ func main() {
 	// v1.223.0 verdict-truth: propagate the DATA test-injection carrier (nil in
 	// production → default behavior byte-identical). Consumed by phaseValidate.
 	globalPhaseData.inject = cfg.inject
+
+	// v1.241: a source install is checked before anything is written (install_state and
+	// update-history.json included), so a refusal leaves a working install working.
+	if cfg.source && !cfg.dryRun && !cfg.repair && (cfg.mode == "install" || cfg.mode == "upgrade") {
+		if err := sourcePreflight(exec, cfg.sourceDir, log); err != nil {
+			log.Error("source install refused, no NFTBan file or service was changed: %v", err)
+			if relErr := installerLock.Release(); relErr != nil {
+				log.Warn("installer-lock release: %v", relErr)
+			}
+			os.Exit(state.ExitRefused)
+		}
+	}
 
 	exitCode := run(ctx, exec, sf, cfg, log)
 
@@ -630,12 +647,35 @@ func runRepair(ctx context.Context, exec executor.Executor, sf *state.StateFile,
 	// failure and changes neither the state nor the exit code.
 	fhs.EnsureAuditorReports(exec, log)
 
-	if sf.State == state.StateCommitted {
-		log.Info("system already COMMITTED, nothing to repair")
-		return report(sf, log)
-	}
+	// v1.241: a record of another version means that the installer step of the installed version
+	// did not run or did not finish. Nothing in that record is about this version, so there is no
+	// phase to resume and no verdict to carry forward: the whole transaction runs.
+	otherVersion := cfg.recordedVersion != "" && cfg.recordedVersion != version.Version
+
+	// The rules are required unless the administrator switched NFTBan off ('nftban disable') or
+	// this boot has the emergency bypass. Read before Detect, which can change it for this run.
+	pd := &globalPhaseData
+	resolveLifecycleMode(exec, pd, log)
+	rulesRequired := !pd.nftbanDisabled && !pd.bypassActive
 
 	startPhase := sf.State.ResumePhase()
+	if sf.State == state.StateCommitted && !otherVersion {
+		// The record is about the last transaction, not about the kernel now.
+		if !rulesRequired {
+			return reportOffByChoice(exec, pd, log)
+		}
+		if !pd.switchInvalid && readRules(exec) == rulesPresent {
+			log.Info("system already COMMITTED, nothing to repair")
+			return report(sf, log)
+		}
+		log.Warn("the install record is COMMITTED, but the NFTBan rules are not confirmed in the kernel")
+		startPhase = state.PhaseValidate
+	}
+	if otherVersion {
+		log.Info("the install record is of version %s, the installed version is %s: running the whole installer step", cfg.recordedVersion, version.Version)
+		startPhase = state.PhaseDetect
+		sf.Mode = "upgrade"
+	}
 	log.Info("resuming from phase %s", startPhase)
 	log.StateChange(string(sf.State), "repair", fmt.Sprintf("resume_from=%s", startPhase))
 
@@ -657,8 +697,34 @@ func runRepair(ctx context.Context, exec executor.Executor, sf *state.StateFile,
 	// distro because Detect was skipped.
 	if startPhase != state.PhaseDetect {
 		log.Phase("Detect")
-		if err := phaseDetect(ctx, exec, sf, log); err != nil {
+		err := phaseDetect(ctx, exec, sf, log)
+		if err != nil {
 			log.Warn("detect during repair: %v (continuing)", err)
+		}
+		if (startPhase == state.PhaseConfigure || startPhase == state.PhaseValidate) &&
+			!pd.enforcementSkipped() && readRules(exec) == rulesAbsent {
+			// Configure and Validate load no rules. Prepare and Switch do, with the SSH protection
+			// of a normal install.
+			switch {
+			case err != nil && sf.State == state.StateFailedAbort:
+				return report(sf, log) // takeover refused, or its plan waits for the confirmation
+			case err != nil: // nothing is loaded after a failed Detect; Validate gives the result
+			case len(pd.conflicts) > 0 && pd.decision != authority.Takeover:
+				// An earlier grant is not consent to load a drop policy next to a firewall that is
+				// active now (Classify answers AMBIGUOUS there, not ABORT).
+				pd.rulesHeld = "Another firewall is active (" + sf.Conflicts + "). --repair does not take over from it."
+				pd.rulesHeldNext = "To approve the takeover: sudo NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair"
+			case !exec.ServiceActive("nftables"):
+				// This is what 'nftban nftables stop' leaves. Who stopped it is not recorded.
+				pd.rulesHeld = "nftables.service is not active. --repair does not start it."
+				pd.rulesHeldNext = "To start the firewall: nftban nftables start"
+			default:
+				log.Info("the NFTBan rules are not in the kernel: resuming from phase %s to load them", state.PhasePrepare)
+				startPhase = state.PhasePrepare
+			}
+			if pd.rulesHeld != "" {
+				log.Warn("the NFTBan rules are not in the kernel. %s", pd.rulesHeld)
+			}
 		}
 	}
 
@@ -717,7 +783,38 @@ func runRepair(ctx context.Context, exec executor.Executor, sf *state.StateFile,
 	if lastName != "" {
 		log.PhaseEnd(lastName)
 	}
+	// Last check, whatever ran above: no success without the rules in the kernel.
+	if !rulesRequired && (sf.State == state.StateCommitted || sf.State == state.StateDegraded) {
+		if sf.State == state.StateDegraded {
+			log.Result("[NFTBan] Issues: %s", sf.FailureReason)
+		}
+		return reportOffByChoice(exec, pd, log)
+	}
+	if rulesRequired {
+		if pd.rules = readRules(exec); pd.rules != rulesPresent && sf.State == state.StateCommitted {
+			if err := sf.Transition(state.StateDegraded, state.PhaseValidate, "the NFTBan rules are not confirmed in the kernel"); err != nil {
+				log.Debug("terminal transition returned: %v", err)
+			}
+		}
+	}
 	return report(sf, log)
+}
+
+// reportOffByChoice ends a --repair on a host where NFTBan is switched off. It changes nothing and
+// is not a success: the host asked for a repair and has no protection from NFTBan.
+func reportOffByChoice(exec executor.Executor, pd *phaseData, log *logging.Logger) int {
+	what, next := "NFTBan is off by choice (NFTBAN_ENABLED=false).", "nftban enable"
+	if pd.bypassActive {
+		what, next = "NFTBan is off for this boot (kernel parameter nftban=disabled).", "reboot without that parameter"
+	}
+	log.Result("[NFTBan] %s --repair does not turn it on.", what)
+	if readRules(exec) == rulesPresent {
+		log.Result("[NFTBan] Rules loaded earlier are still in the kernel until the next reboot.")
+	} else {
+		log.Result("[NFTBan] NFTBan does not protect this host now.")
+	}
+	log.Result("[NFTBan] To turn it on: %s", next)
+	return state.ExitRefused
 }
 
 // Phase implementations are in phases.go, wiring detect/render/switchop/services/validate.
@@ -786,7 +883,15 @@ func report(sf *state.StateFile, log *logging.Logger) int {
 		// explicitly so the operator-facing line is selected by the warning
 		// outcome, not the bare success wording. (Flow unchanged: the state
 		// machine still decides COMMITTED vs DEGRADED.)
-		log.Result("[NFTBan] Install/upgrade completed with warnings (non-fatal).")
+		// Missing rules are not a warning: name that first, and below the command that helps.
+		switch globalPhaseData.rules {
+		case rulesAbsent:
+			log.Result("[NFTBan] NOT COMPLETE: the NFTBan firewall rules are not loaded. NFTBan does not protect this host now.")
+		case rulesUnknown:
+			log.Result("[NFTBan] NOT COMPLETE: the kernel ruleset could not be read. It is unknown if NFTBan protects this host.")
+		default:
+			log.Result("[NFTBan] Install/upgrade completed with warnings (non-fatal).")
+		}
 		log.Result("[NFTBan] State: DEGRADED")
 		reportSessionWhitelistHint(sf, log)
 		reportDormant(log)
@@ -814,7 +919,21 @@ func report(sf *state.StateFile, log *logging.Logger) int {
 		// `nftban-installer` is not on the operator's PATH (it lives under
 		// /usr/lib/nftban/bin), so the bare form printed `command not found`.
 		// Matches the full-path form already used by the FAILED-case siblings.
-		log.Result("[NFTBan] To fix: /usr/lib/nftban/bin/nftban-installer --repair")
+		// This run did not load the rules, so the same command again is not the next step.
+		switch {
+		case globalPhaseData.rules == rulesUnknown:
+			log.Result("[NFTBan] Find the cause: nft list tables")
+		case globalPhaseData.rules == rulesAbsent && globalPhaseData.rulesHeld != "":
+			log.Result("[NFTBan] %s", globalPhaseData.rulesHeld)
+			log.Result("[NFTBan] %s", globalPhaseData.rulesHeldNext)
+		case globalPhaseData.rules == rulesAbsent:
+			log.Result("[NFTBan] Load the rules: nftban firewall rebuild")
+		default:
+			log.Result("[NFTBan] To fix: /usr/lib/nftban/bin/nftban-installer --repair")
+		}
+		if globalPhaseData.rules != rulesPresent {
+			log.Result("[NFTBan] Then check: nftban status")
+		}
 	case state.StateFailedAbort:
 		// V126.2 UX hotfix: FAILED_AUTHORITY_ABORT gets a dedicated operator-friendly
 		// block. Replaces the generic FAILED block (default case) which offered

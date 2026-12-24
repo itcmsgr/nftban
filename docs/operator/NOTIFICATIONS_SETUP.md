@@ -62,7 +62,7 @@ directly with `curl`; no mail daemon needs to run on the host.
 ## Disk-only reports — no action required
 
 If you generate reports only to disk (the default scheduled report writes to
-`<data>/reports` and does **not** email), the Communication component reports:
+`/var/log/nftban/reports` and does **not** email), the Communication component reports:
 
 ```
   Communication:       INFO  (NOT CONFIGURED — no outbound alert transport configured; ...)

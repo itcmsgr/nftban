@@ -53,6 +53,26 @@ nftban_health_render_terminal() {
         fi
     }
 
+    # v1.241 UX-13c: indent the continuation lines of a multi-line issue.
+    # Several checks join their issue array with "${arr[*]}", which joins with the
+    # first character of IFS; under the CLI's IFS that is a newline, so lines 2..n
+    # were printed flush-left and read as unrelated output. Lines that already
+    # start with whitespace (checks that pre-format with "\n     ") are kept.
+    # Usage: _health_render_cont <text> <pad>
+    _health_render_cont() {
+        local _text="$1" _pad="$2" _line _out="" _first=1
+        while IFS= read -r _line || [[ -n "$_line" ]]; do
+            if (( _first )); then
+                _out="$_line"; _first=0
+            elif [[ -z "$_line" || "$_line" == [[:space:]]* ]]; then
+                _out+=$'\n'"$_line"
+            else
+                _out+=$'\n'"${_pad}${_line}"
+            fi
+        done <<< "$_text"
+        printf '%s\n' "$_out"
+    }
+
     # Labels for each check type
     local -A check_labels=(
         [binaries]="Binaries"
@@ -83,6 +103,7 @@ nftban_health_render_terminal() {
         [boot_safety]="Boot Safety"
         [cli_errors]="CLI Errors"
         [rbl]="RBL"
+        [botscan]="BotScan"
         [communication]="Communication"
         [timers]="Timers"
         [fhs]="FHS Layout"
@@ -122,7 +143,7 @@ nftban_health_render_terminal() {
     echo "SYSTEM CHECKS"
     echo "───────────────────────────────────────────────────────────"
 
-    for check in binaries binary_integrity paths permissions auditor_acls services daemon timers modules config geoip geoban rbl databases nftables_security nft_schema conflicting_firewalls resources fhs nftban_bin queue_processor protection maintenance_lock login_monitor_ipc loginmon_mail_journal suricata suricata_capture registry cli_errors ssh_port boot_safety firewall_transition forward_egress forward_route_subnet forward_wan_internal forward_hostzone_whitelist; do
+    for check in binaries binary_integrity paths permissions auditor_acls services daemon timers modules config geoip geoban rbl botscan databases nftables_security nft_schema conflicting_firewalls resources fhs nftban_bin queue_processor protection maintenance_lock login_monitor_ipc loginmon_mail_journal suricata suricata_capture registry cli_errors ssh_port boot_safety firewall_transition forward_egress forward_route_subnet forward_wan_internal forward_hostzone_whitelist; do
         if [[ -n "${NFTBAN_HEALTH_RESULTS[$check]:-}" ]]; then
             local status=${NFTBAN_HEALTH_RESULTS[$check]}
             local status_text
@@ -157,7 +178,11 @@ nftban_health_render_terminal() {
             printf "  %s %s%s\n" "$padded_label" "$status_text" "$context_note"
 
             if [[ -n "${NFTBAN_HEALTH_ISSUES[$check]:-}" && $status -gt 0 ]]; then
-                echo "    Issue: ${NFTBAN_HEALTH_ISSUES[$check]}"
+                if [[ "$check" == "botscan" && $status -eq 6 ]]; then
+                    _health_render_cont "    Note: ${NFTBAN_HEALTH_ISSUES[$check]}" "          "
+                else
+                    _health_render_cont "    Issue: ${NFTBAN_HEALTH_ISSUES[$check]}" "           "
+                fi
             fi
         fi
     done
@@ -213,7 +238,7 @@ nftban_health_render_terminal() {
         echo "───────────────────────────────────────────────────────────"
         # Show explicit error messages first
         for error in "${NFTBAN_HEALTH_ERRORS[@]}"; do
-            echo "  - $error"
+            _health_render_cont "  - $error" "    "
         done
         # Also show issues from checks that have ERROR/CRITICAL status but no explicit ERRORS entry
         # v1.50.1: Only show ERROR (2) and CRITICAL (3) — not DISABLED (5) or NOT_INSTALLED (4)
@@ -221,15 +246,19 @@ nftban_health_render_terminal() {
             if [[ "${NFTBAN_HEALTH_RESULTS[$_ek]}" -eq 2 || "${NFTBAN_HEALTH_RESULTS[$_ek]}" -eq 3 ]] && [[ -n "${NFTBAN_HEALTH_ISSUES[$_ek]:-}" ]]; then
                 # Check if this issue is already covered in NFTBAN_HEALTH_ERRORS
                 local _already_shown=false
+                # v1.241 UX-13c: a check that adds "<Label>: <issues>" to
+                # NFTBAN_HEALTH_ERRORS (anchor_integrity adds "Anchor integrity: …")
+                # never contains its own KEY, so the key-only match missed it and the
+                # same finding was printed twice. Also match the issue text itself.
                 for _existing in "${NFTBAN_HEALTH_ERRORS[@]}"; do
-                    if [[ "$_existing" == *"${_ek}"* ]]; then
+                    if [[ "$_existing" == *"${_ek}"* || "$_existing" == *"${NFTBAN_HEALTH_ISSUES[$_ek]}"* ]]; then
                         _already_shown=true
                         break
                     fi
                 done
                 if [[ "$_already_shown" == "false" ]]; then
                     local _label="${check_labels[$_ek]:-$_ek}"
-                    echo "  - ${_label}: ${NFTBAN_HEALTH_ISSUES[$_ek]}"
+                    _health_render_cont "  - ${_label}: ${NFTBAN_HEALTH_ISSUES[$_ek]}" "    "
                 fi
             fi
         done
@@ -241,24 +270,18 @@ nftban_health_render_terminal() {
         echo "WARNINGS"
         echo "───────────────────────────────────────────────────────────"
         for warning in "${NFTBAN_HEALTH_WARNINGS[@]}"; do
-            echo "  - $warning"
+            _health_render_cont "  - $warning" "    "
         done
         echo ""
 
-        # Helpful context for optional features
+        # v1.241 UX-13: the old NOTE called every warning an optional feature and declared the
+        # firewall fully working, also beside SECURITY warnings (ruleset fingerprint mismatch),
+        # and pointed to a help topic that does not exist.
         if [[ $error_count -eq 0 ]]; then
             echo "NOTE"
             echo "───────────────────────────────────────────────────────────"
-            echo "  Warnings are about OPTIONAL features, not problems."
-            echo ""
-            echo "  🟢 REQUIRED (working):  Core firewall, banning, health checks"
-            echo "  🟡 OPTIONAL (warned):   Queue processing, metrics"
-            echo ""
-            echo "  Your firewall protection is FULLY FUNCTIONAL."
-            echo "  Optional features are for high-volume or enterprise setups."
-            echo ""
-            echo "  To silence warnings: Install optional features or ignore them."
-            echo "  More info: nftban help optional"
+            echo "  No errors. Read each warning above: some are optional features,"
+            echo "  some (SECURITY:) need a look. Firewall verdict: nftban health"
             echo ""
         fi
     fi
@@ -266,7 +289,7 @@ nftban_health_render_terminal() {
     # QUICK COMMANDS section
     echo "QUICK COMMANDS"
     echo "───────────────────────────────────────────────────────────"
-    echo "  nftban health fix        Auto-fix common issues"
+    echo "  nftban health fix <target>  Repair one area (targets: nftban health --help)"
     echo "  nftban health summary    One-line status"
     echo "  nftban health --json     JSON output for scripts"
     echo ""

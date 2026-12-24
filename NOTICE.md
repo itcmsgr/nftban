@@ -32,6 +32,22 @@ See `branding/README.md` for further details on artwork attribution and logo com
 
 ---
 
+## Third-Party Data Notice
+
+**DB-IP Lite.** The default GeoIP database is **DB-IP Lite** (IP to Country), licensed under the
+**Creative Commons Attribution 4.0 International** licence (CC BY 4.0,
+https://creativecommons.org/licenses/by/4.0/).
+
+> IP Geolocation by DB-IP: https://db-ip.com
+
+NFTBan does not ship this database. Each host downloads it from `download.db-ip.com` and unpacks
+it; NFTBan does not change its content. Anyone who shares results that contain this data must keep
+the attribution above.
+
+Other data sources are listed in `CREDITS.md`; the terms of each provider apply.
+
+---
+
 ## Third-Party Project References
 
 - **Fail2Ban** is a registered trademark of Cyril Jaquier and contributors.  

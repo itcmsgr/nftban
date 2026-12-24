@@ -186,7 +186,11 @@ nftban_cmd_health() {
             done
             nftban_health_cmd_truth "$json_mode" "$verbose_mode" || _hc_rc=$?
             if (( _hc_cache )); then
-                nftban_health_write_status_cache "$_hc_rc"
+                # v1.241 UX-12: a clean validator verdict beside a BotScan that needs attention is
+                # recorded as WARNING, so 'nftban status' does not show health as protected.
+                local _hc_rec="$_hc_rc"
+                if [[ "$_hc_rc" == 0 ]] && (( ${_NFTBAN_HEALTH_MODULE_ATTENTION:-0} >= 1 )); then _hc_rec=1; fi
+                nftban_health_write_status_cache "$_hc_rec"
             fi
             return "$_hc_rc"
             ;;
@@ -378,15 +382,21 @@ DIAGNOSTICS:
                             --quiet: Minimal output (for cron/timer use)
 
     fix, enforce [target]   Auto-fix common issues (requires elevated privileges)
-                            Targets: permissions, directories, services, displaced, all
+                            Targets: permissions, directories, services, config, polkit,
+                            nftables, whitelist, daemon, displaced, all
                             displaced: restore blacklist entries / archive .rpmsave, .rpmorig, .dpkg-old copies
+                            --dry-run: with 'displaced' only: report, change nothing.
+                            Any other target with --dry-run is refused (exit 1, no changes)
+                            Exit 1 when a repair step did not finish; the last lines name it
 
     binaries                Check required binaries
     geoip                   Check GeoIP system status
     pro                     Check NFTBan Pro subscription status
     registries              Check registry files validity
     install, verify         Verify installation completeness
-    conflicts [--fix]       Detect/remove conflicting firewalls
+    conflicts [--fix]       Detect conflicting firewalls
+                            --fix: backs up their state, then disables the running ones
+                            (fail2ban, ufw, firewalld, CSF, iptables service); asks first
     config [--verbose]      Show module and config status
     resources [--json]      Show detected hardware and effective NFTBan resource limits
                             Compares calculated health-service policy with effective
@@ -459,6 +469,10 @@ EXIT CODES (check / default call):
     1  degraded
     2  down (or the truth could not be collected)
 
+EXIT CODES (fix):
+    0  no repair step reported a failure (a harmless difference left as it is prints a warning)
+    1  refused, or at least one repair step did not finish (named in the last lines)
+
 AUTO-FIX CAPABILITIES:
     - Create missing directories
     - Fix file ownership (nftban:nftban)
@@ -467,8 +481,8 @@ AUTO-FIX CAPABILITIES:
     - Fix executable permissions
 
 NOTES:
-    - Most commands can run as regular user
-    - 'fix' command requires elevated privileges (members of the nftban group are authorized via PolicyKit/polkit rules)
+    - Read-only commands: root or a member of the nftban group
+    - 'fix' needs a root shell for a full repair; another account can fix only the files it owns
     - Run 'check' after 'fix' to verify repairs
     - 'check' and the default call never change anything; only 'fix'/'enforce',
       'diagnostics --auto-heal' and 'conflicts --fix' change state
@@ -716,7 +730,32 @@ nftban_health_cmd_truth() {
         [[ "$_ready_rc" =~ ^[0-9]+$ ]] && (( _ready_rc < 2 )) && _ready_rc=2
         [[ "$validator_rc" =~ ^[0-9]+$ ]] && (( validator_rc < 1 )) && validator_rc=1
     fi
-    nftban_render_operator_readiness "$output" "$_istate_class" "$_ready_rc" "$_fth_code" "$_comms_code"
+    # v1.241 UX-12: BotScan is not in the validator JSON, so its verdict never reached the
+    # readiness lines: a host with BotScan DEGRADED_INPUT_BLIND printed "Action needed: NONE"
+    # above the BotScan block that said COVERAGE DEGRADED. Reuse the shell BotScan check and fold
+    # its code into the readiness verdict raise-only (6th arg), like comms. It runs in a subshell
+    # so its result arrays stay out of this command, and prints "<code>|<the check's issue text>"
+    # (the text feeds the Findings line below). A failed evaluation is not clean (1).
+    local _mod_code=0 _mod_out="" _mod_issue=""
+    if declare -F nftban_health_check_botscan >/dev/null 2>&1; then
+        _mod_out=$(
+            # shellcheck disable=SC2034  # written by nftban_health_check_botscan below
+            declare -A NFTBAN_HEALTH_ISSUES=() NFTBAN_HEALTH_RESULTS=()
+            : "${HEALTH_OK:=0}" "${HEALTH_WARNING:=1}"
+            _bs_rc=0
+            nftban_health_check_botscan >/dev/null 2>&1 || _bs_rc=$?
+            printf '%s|%s' "$_bs_rc" "${NFTBAN_HEALTH_ISSUES[botscan]:-}"
+        ) || _mod_out="1|"
+        _mod_code="${_mod_out%%|*}"; _mod_issue="${_mod_out#*|}"
+        [[ "$_mod_code" =~ ^[0-9]+$ ]] || _mod_code=1
+        # HEALTH_UNKNOWN: no web server, or the first scan is pending. The BotScan block says it.
+        [[ "$_mod_code" == 6 ]] && _mod_code=0
+        _mod_issue="${_mod_issue//$'\n'/ }"
+    fi
+    # Read by the caller for the recorded health result (--cache-status); the exit code is unchanged.
+    _NFTBAN_HEALTH_MODULE_ATTENTION="$_mod_code"
+    nftban_render_operator_readiness "$output" "$_istate_class" "$_ready_rc" "$_fth_code" "$_comms_code" \
+        "$_mod_code" "BotScan (HTTP Exploit Scanner)" "nftban botscan status"
     if [[ -n "$_bp_out" ]]; then
         echo ""
         echo "  Ban persistence directories (FAIL):"
@@ -802,6 +841,7 @@ nftban_health_cmd_truth() {
         # GeoIP lookup database (that one has its own finding, VAL-GEOBAN-001).
         if [[ "$sub" == "geoban" ]]; then
             case "$state" in
+                disabled) entries="switched off, no country is blocked (nftban geoban enable)" ;;
                 idle)     entries="no country selected (geoban.d has no 50-ban-<CC>.conf)" ;;
                 primed)   entries="country data on disk; no full sync recorded since it changed (VAL-GEOBAN-003)" ;;
                 loaded)   entries="country data applied by the last full sync (daemon record)" ;;
@@ -818,7 +858,30 @@ nftban_health_cmd_truth() {
     # core/nftban_output.sh::nftban_render_findings so the classification is
     # single-sourced and the R1b-2 operator-readiness summary can reuse it.
     # (JSON mode returns above — this is the text path only.)
-    nftban_render_findings "$output" "$verbose_mode"
+    #
+    # v1.241 UX-12 (owner rule: never "Findings: none" while an actionable fault exists): the
+    # validator findings do not contain BotScan. When its severity is >= 1 it is added as one
+    # finding line, same name and detail command as the readiness pointer.
+    if (( _mod_code >= 1 )); then
+        local _fr _fr_line _fr_n
+        local _mod_finding="    [WARN] MODULE-BOTSCAN: BotScan (HTTP Exploit Scanner) needs attention: ${_mod_issue:-state could not be evaluated} (details: nftban botscan status)"
+        _fr=$(nftban_render_findings "$output" "$verbose_mode")
+        while IFS= read -r _fr_line; do
+            if [[ "$_fr_line" == "  Findings: none"* ]]; then
+                echo "  Findings (1):"
+                echo "$_mod_finding"
+                if [[ "$_fr_line" == *"INFO finding(s) hidden"* ]]; then echo "    (${_fr_line#*\(}"; fi
+            elif [[ "$_fr_line" =~ ^\ \ Findings\ \(([0-9]+)\):$ ]]; then
+                _fr_n="${BASH_REMATCH[1]}"
+                echo "  Findings ($((_fr_n + 1))):"
+                echo "$_mod_finding"
+            else
+                printf '%s\n' "$_fr_line"
+            fi
+        done <<< "$_fr"
+    else
+        nftban_render_findings "$output" "$verbose_mode"
+    fi
 
     # v1.218.1: named Communication component line (shell A2b check; not in the validator
     # JSON four-axis). CLEAN/WARN/ERROR/UNKNOWN + COMMUNICATION_* reason; no secrets/recipient.

@@ -90,7 +90,7 @@ out=$(run_step1 0 "" active directadmin)
 csf_untouched && ok "C1 CSF active (DirectAdmin): no csf call, no systemctl stop/disable of csf/lfd" \
     || bad "C1 CSF touched: $(grep -E '^csf |csf|lfd' "$W/calls" | tr '\n' ' ')"
 [[ "$out" == *"CSF is active"* && "$out" == *"nftban firewall takeover --panel-auto-takeover   (control panel: directadmin)"* \
-   && "$out" == *"nftban firewall restore csf"* ]] && ok "C2 panel host: CSF active reported, takeover --panel-auto-takeover and undo printed" \
+   && "$out" == *"undo by hand, see the RESTORE file"* && "$out" != *"firewall restore csf"* ]] && ok "C2 panel host: CSF active reported, takeover --panel-auto-takeover and undo printed" \
     || bad "C2 panel host output: $out"
 out=$(run_step1 0 "" active none)
 csf_untouched && grep -qE '^    nftban firewall takeover$' <<<"$out" \

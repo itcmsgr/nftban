@@ -137,7 +137,7 @@ EXAMPLES:
     nftban nftables check
 
 NOTES:
-    - Most commands require elevated privileges (members of the nftban group are authorized via PolicyKit/polkit rules)
+    - Most commands require a root shell (membership of the nftban group is not enough)
     - NFTBan manages nftables rules automatically
     - Manual changes to nftables rules may be overwritten by NFTBan
 
@@ -518,7 +518,7 @@ _nftban_nftables_cmd_check() {
     # Check if nft binary exists
     if ! command -v nft &>/dev/null; then
         echo "ERROR: nft binary not found" >&2
-        echo "Install nftables: sudo dnf install nftables" >&2
+        echo "Install nftables (as root): dnf install nftables   (Debian/Ubuntu: apt install nftables)" >&2
         return 1
     fi
 
@@ -585,6 +585,13 @@ nftban_cmd_nftables() {
     done
 
     shift || true
+
+    # v1.241: these act on the whole service and take no argument ('stop --dry-run' stopped it).
+    case "$action" in
+        start|stop|restart|reload|enable|disable)
+            (( $# == 0 )) || nftban_refuse_extra_args "nftables ${action}" \
+                "Usage: nftban nftables ${action}. It has no options and no dry run." "$@" || return 1 ;;
+    esac
 
     case "$action" in
         start)

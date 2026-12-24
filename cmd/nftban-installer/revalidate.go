@@ -71,8 +71,25 @@ func runRevalidate(ctx context.Context, exec executor.Executor, sf *state.StateF
 
 	switch cur.State {
 	case state.StateCommitted:
-		log.Info("revalidate: install_state already COMMITTED — nothing to recommit")
-		return state.ExitCommitted
+		// The record of another version says nothing about the installed one (an update whose
+		// installer step did not finish leaves it behind).
+		if cur.Version != "" && cur.Version != version.Version {
+			log.Error("revalidate: the COMMITTED record is of version %q, the installed version is %q: this install did not finish", cur.Version, version.Version)
+			log.Info("revalidate: run: /usr/lib/nftban/bin/nftban-installer --repair")
+			return state.ExitRefused
+		}
+		// The record says nothing about the kernel now.
+		var pd phaseData
+		resolveLifecycleMode(exec, &pd, log)
+		if pd.nftbanDisabled || pd.bypassActive {
+			log.Warn("revalidate: %s", pd.skipReason())
+			return state.ExitRefused
+		}
+		if !pd.switchInvalid && readRules(exec) == rulesPresent {
+			log.Info("revalidate: install_state already COMMITTED — nothing to recommit")
+			return state.ExitCommitted
+		}
+		log.Warn("revalidate: install_state is COMMITTED, but the NFTBan rules are not confirmed in the kernel")
 	case state.StateDegraded:
 		// the one recoverable terminal — proceed
 	default:
@@ -167,6 +184,9 @@ func runRevalidate(ctx context.Context, exec executor.Executor, sf *state.StateF
 		}
 	} else {
 		results = validate.RunAssertionsWithOpts(exec, sshPort, log, opts)
+		if readRules(exec) != rulesPresent {
+			results = append(results, validate.AssertionResult{Name: "nftban_rules_in_kernel", Detail: "a table or an input chain is missing, or the kernel could not be read"})
+		}
 	}
 
 	// Preserve recorded identity the Transition writer re-emits. main() blanked

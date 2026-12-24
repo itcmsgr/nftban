@@ -790,7 +790,7 @@
     "NFTBAN_PRO_ENABLED": {
       "active_when": "always",
       "category": "pro",
-      "description": "NFTBan Pro subscription enabled (managed by nftban pro enable/disable)"
+      "description": "NFTBan Pro subscription enabled (managed by nftban pro enroll/disable)"
     },
     "NFTBAN_PRO_TOKEN_FILE": {
       "active_when": "always",

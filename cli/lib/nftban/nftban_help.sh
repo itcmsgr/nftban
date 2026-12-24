@@ -13,7 +13,7 @@
 # meta:type="module"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2025-11-05"
-# meta:updated_date="2026-11-25"
+# meta:updated_date="2026-12-14"
 #
 # meta:description="Wrapper that calls generate-help.sh for CLI help"
 # meta:input="None (called from main router)"
@@ -121,6 +121,7 @@ SYSTEM:
   ⚠️ enable        Enable NFTBan services (also: disable, restart)
      version       Version information (also: nftban --version, -V)
   ⚠️ update        Update NFTBan
+  ⚡ support       Diagnostics for a support request (bundle file; --quick: terminal only, no file)
 
 MARKERS (same meaning in 'nftban help --all'):
   ⚡ changes state in some subcommands   ⚠️ advanced: changes state, use with caution
@@ -154,6 +155,7 @@ CORE COMMANDS:
   search      Search IP across all sets
   firewall    Firewall management
   feeds       Threat intelligence feeds
+  support     Diagnostics for a support request (--quick: terminal only)
   help        Show full help
 
 PROTECTION MODULES:

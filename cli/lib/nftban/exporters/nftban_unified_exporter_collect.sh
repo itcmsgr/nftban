@@ -1298,6 +1298,10 @@ collect_all_metrics() {
         if [[ -d "$geoban_dir" ]]; then
             geoban_countries_blocked=$(ls -1 "$geoban_dir"/50-ban-*.conf 2>/dev/null | wc -l) || geoban_countries_blocked=0
         fi
+        # v1.241: a switched-off GeoBan blocks no country, whatever files exist.
+        # shellcheck source=/usr/lib/nftban/lib/module_authority.sh
+        declare -F nftban_geoban_switched_off >/dev/null 2>&1 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" >/dev/null 2>&1 || true
+        if declare -F nftban_geoban_switched_off >/dev/null 2>&1 && nftban_geoban_switched_off; then geoban_countries_blocked=0; fi
         metrics+="nftban_geoban_countries_blocked $geoban_countries_blocked\n"
 
         # --- Watchdog Metrics (component: watchdog) ---
@@ -1888,6 +1892,10 @@ collect_all_metrics() {
         if [[ -d "${NFTBAN_CONFIG_DIR}/geoban.d" ]]; then
             countries_blocked=$(ls -1 "${NFTBAN_CONFIG_DIR}/geoban.d/"50-ban-*.conf 2>/dev/null | wc -l) || countries_blocked=0
         fi
+        # v1.241: a switched-off GeoBan blocks no country, whatever files exist.
+        # shellcheck source=/usr/lib/nftban/lib/module_authority.sh
+        declare -F nftban_geoban_switched_off >/dev/null 2>&1 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" >/dev/null 2>&1 || true
+        if declare -F nftban_geoban_switched_off >/dev/null 2>&1 && nftban_geoban_switched_off; then countries_blocked=0; fi
         metrics+="nftban_geoip_countries_blocked $countries_blocked\n"
     fi  # end GEOIP group
 
@@ -2113,7 +2121,7 @@ EOF
 
     # Atomic write
     mv "${json_cache}.tmp" "$json_cache"
-    chmod 644 "$json_cache"
+    chmod 640 "$json_cache"
 
     log_debug "Collected $(echo -e "$metrics" | wc -l) metrics → $json_cache"
 }

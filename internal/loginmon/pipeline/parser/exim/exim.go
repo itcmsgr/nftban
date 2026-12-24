@@ -29,27 +29,17 @@
 //
 //	2026-04-09 04:28:42 login authenticator failed for H=([203.0.113.211]) [203.0.113.211]: 535 Incorrect authentication data (set_id=admin@example.test)
 //
-// The parser matches lines containing "authenticator" + "failed" and
-// extracts:
+// The parser matches the failure line only (FailurePeer) and extracts:
 //
-//   - IP: the first valid bracket-enclosed IP that is NOT inside (...) ([203.0.113.211]).
-//     Exim writes the client's HELO in parentheses: "H=(helo) [peer]" or
-//     "H=name (helo) [peer]". The HELO is chosen by the client, so an address
-//     literal there ("H=([127.0.0.1]) [peer]") must never become the source IP
-//     (v1.239 BUG-EXIM-PARSER-TAKES-HELO-LITERAL-AS-SOURCE-IP).
+//   - IP: the peer address Exim itself wrote, see FailurePeer. The HELO in "H=(helo) [peer]"
+//     is chosen by the client and never becomes the source IP (v1.239, v1.241).
 //   - Username: value inside "(set_id=...)" if present
 //   - Timestamp: first 19 chars as YYYY-MM-DD HH:MM:SS
 //
-// # PARITY TARGET
+// # PARITY
 //
-// The legacy parser is internal/loginmon/detector/mail.go detectExim()
-// + extractPeerBracketIP() (same algorithm). Parity:
-//
-//	legacy.IP == pipeline.SrcIP  (same peer-bracket extraction, HELO skipped)
-//
-// The Go parser additionally extracts set_id (username), which the legacy
-// parser does not. This is an improvement, not a deviation — parity on IP
-// is the gate; username is a bonus.
+// internal/loginmon/detector/mail.go calls FailurePeer too (v1.241): one implementation, so
+// the two parsers cannot disagree on the peer. This parser additionally extracts set_id.
 package exim
 
 import (
@@ -63,11 +53,11 @@ import (
 // Exim timestamp layout (first 19 chars of mainlog line).
 const eximTimestampLayout = "2006-01-02 15:04:05"
 
-// Signals for quick rejection.
-var (
-	sigAuthenticator = []byte("authenticator")
-	sigFailed        = []byte("failed")
-)
+// sigFailure is what Exim writes after the authenticator name, lower case.
+var sigFailure = []byte("authenticator failed for ")
+
+// maxFailureLine: a longer line may have been cut by Exim, so its peer is not used.
+const maxFailureLine = 2048
 
 // Parser implements runtime.Parser for Exim mainlog.
 type Parser struct{}
@@ -80,21 +70,14 @@ func (p *Parser) Name() string { return "exim" }
 
 // Parse attempts to extract a NormalizedEvent from an Exim mainlog line.
 func (p *Parser) Parse(line event.RawLine) event.ParseResult {
-	lower := bytes.ToLower(line.Line)
-
-	// Quick rejection: must contain both "authenticator" and "failed".
-	if !bytes.Contains(lower, sigAuthenticator) || !bytes.Contains(lower, sigFailed) {
+	addr, failure, ok := FailurePeer(line.Line)
+	if !failure {
 		return event.ParseResult{Outcome: event.ParseSkipped}
 	}
-
-	// Extract the peer IP: the first valid [ip] outside (...). Both Exim layouts
-	// put the peer before I=[local]:  "[peer]:port H=(helo) [peer] I=[local]:port"
-	// and "H=([helo]) [peer]: 535 ..."; the HELO in parentheses is skipped.
-	addr, ok := extractPeerBracketIP(line.Line)
 	if !ok {
 		return event.ParseResult{
 			Outcome: event.ParseMalformed,
-			Reason:  "authenticator failed but no valid bracket IP found",
+			Reason:  "authenticator failed but no unambiguous peer address",
 		}
 	}
 
@@ -117,37 +100,117 @@ func (p *Parser) Parse(line event.RawLine) event.ParseResult {
 	}
 }
 
-// extractPeerBracketIP returns the first valid IP inside [...] that is NOT
-// inside parentheses. Exim's H= field is "H=(helo) [ip]" or "H=name (helo) [ip]";
-// the HELO is client-controlled, so an address literal in it (e.g. [127.0.0.1],
-// a private address, or any third party's address) must never be the event IP.
-// A line whose only bracket IP is inside (...) yields no IP (ParseMalformed).
-// Same algorithm as extractPeerBracketIP in detector/mail.go (parity).
-func extractPeerBracketIP(line []byte) (netip.Addr, bool) {
-	depth := 0
-	for i := 0; i < len(line); i++ {
-		switch line[i] {
-		case '(':
-			depth++
-		case ')':
-			if depth > 0 {
-				depth--
-			}
-		case '[':
-			if depth > 0 {
-				continue
-			}
-			end := bytes.IndexByte(line[i+1:], ']')
-			if end < 0 {
-				return netip.Addr{}, false
-			}
-			if addr, err := netip.ParseAddr(string(line[i+1 : i+1+end])); err == nil {
-				return addr.Unmap(), true
-			}
-			i += end + 1
+// FailurePeer reads "[<date> <time> [<zone>] [[pid]]] <name> authenticator failed for <host>..."
+// (any case). failure: the line is Exim's own failed-login line, not another line that carries
+// the phrase in text of the client. ok: addr is the address Exim wrote for the connection.
+//
+// <host> is "[ip]", "name [ip]", "(helo) [ip]" or "name (helo) [ip]", with or without "H=".
+// The HELO is client text and may hold anything when helo_accept_junk_hosts is set. When it can
+// be read in two ways that name different addresses, no address is returned.
+func FailurePeer(line []byte) (addr netip.Addr, failure, ok bool) {
+	i := bytes.Index(bytes.ToLower(line), sigFailure)
+	if i < 0 || !isFailureHead(line[:i]) {
+		return netip.Addr{}, false, false
+	}
+	if len(line) > maxFailureLine {
+		return netip.Addr{}, true, false
+	}
+	rest := bytes.TrimPrefix(line[i+len(sigFailure):], []byte("H="))
+	if len(rest) > 0 && rest[0] != '[' && rest[0] != '(' {
+		sp := bytes.IndexByte(rest, ' ')
+		if sp < 0 || !isHostName(rest[:sp]) {
+			return netip.Addr{}, true, false
+		}
+		rest = rest[sp+1:]
+	}
+	if len(rest) == 0 {
+		return netip.Addr{}, true, false
+	}
+	if rest[0] == '[' {
+		addr, ok = bracketAddr(rest)
+		return addr, true, ok
+	}
+	if rest[0] != '(' {
+		return netip.Addr{}, true, false
+	}
+	// The peer follows the ")" that ends the HELO.
+	for {
+		k := bytes.Index(rest, []byte(") ["))
+		if k < 0 {
+			return addr, true, ok
+		}
+		rest = rest[k+2:]
+		a, valid := bracketAddr(rest)
+		if !valid {
+			continue
+		}
+		if ok && a != addr {
+			return netip.Addr{}, true, false
+		}
+		addr, ok = a, true
+	}
+}
+
+// isFailureHead: an optional Exim timestamp and at most one authenticator name. "ETRN" is the
+// SMTP command Exim logs in the same place, followed by the client's argument.
+func isFailureHead(head []byte) bool {
+	f := bytes.Fields(head)
+	if len(f) >= 2 && isDigits(f[0], "-") && isDigits(f[1], ":.") {
+		f = f[2:]
+		if len(f) > 0 && (f[0][0] == '+' || f[0][0] == '-') && isDigits(f[0][1:], "") {
+			f = f[1:]
+		}
+		if len(f) > 0 && len(f[0]) > 2 && f[0][0] == '[' && f[0][len(f[0])-1] == ']' && isDigits(f[0][1:len(f[0])-1], "") {
+			f = f[1:]
 		}
 	}
-	return netip.Addr{}, false
+	if len(f) == 0 {
+		return true
+	}
+	if len(f) > 1 || bytes.EqualFold(f[0], []byte("etrn")) {
+		return false
+	}
+	for _, c := range f[0] { // Exim driver names: letters, digits, underscore
+		if !isAlnum(c) && c != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+// bracketAddr parses "[ip]" at the start of b; what follows must be the end, ":" or a space.
+func bracketAddr(b []byte) (netip.Addr, bool) {
+	end := bytes.IndexByte(b, ']')
+	if end < 0 || (end+1 < len(b) && bytes.IndexByte([]byte(": \r\n"), b[end+1]) < 0) {
+		return netip.Addr{}, false
+	}
+	a, err := netip.ParseAddr(string(b[1:end]))
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return a.Unmap(), true
+}
+
+func isHostName(b []byte) bool {
+	for _, c := range b {
+		if !isAlnum(c) && bytes.IndexByte([]byte("._-/"), c) < 0 {
+			return false
+		}
+	}
+	return len(b) > 0
+}
+
+func isDigits(b []byte, also string) bool {
+	for _, c := range b {
+		if (c < '0' || c > '9') && bytes.IndexByte([]byte(also), c) < 0 {
+			return false
+		}
+	}
+	return len(b) > 0
+}
+
+func isAlnum(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
 // parseEximTimestamp extracts the timestamp from the first 19 chars.

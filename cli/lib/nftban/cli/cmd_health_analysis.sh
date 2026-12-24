@@ -48,6 +48,7 @@ declare -F nftban_has_non_whitespace >/dev/null 2>&1 || \
 # the verdict globals. v1.241 Y1-e: a function so that `--fix` can re-run the SAME scan after the
 # fix (output suppressed) and return the post-fix verdict.
 #   _HC_HAS_CONFLICTS   true|false  a competing firewall service is active/enabled
+#   _HC_ACTIVE_NAMES    text        the running ones, by name: what --fix disables (v1.241 UX-13d)
 #   _HC_GHOST_FOUND     true|false  an unattributed foreign table exists
 #   _HC_GHOST_COUNT     n
 #   _HC_DOCKER_COUNT    n           foreign tables attributed to a container runtime (extfw.Detect,
@@ -59,6 +60,7 @@ declare -F nftban_has_non_whitespace >/dev/null 2>&1 || \
 _nftban_health_conflicts_scan() {
     _NFTBAN_DETECT_JSON=""   # v1.241 C2: classify the live state of THIS scan (--fix re-runs it)
     _HC_HAS_CONFLICTS=false
+    _HC_ACTIVE_NAMES=""
     _HC_GHOST_FOUND=false
     _HC_GHOST_COUNT=0
     _HC_DOCKER_COUNT=0
@@ -76,6 +78,7 @@ _nftban_health_conflicts_scan() {
     # fail2ban
     if systemctl is-active --quiet fail2ban 2>/dev/null; then
         echo "│  ✗ fail2ban      ACTIVE (running)                         │"
+        _HC_ACTIVE_NAMES+=", fail2ban"
         has_conflicts=true
     elif systemctl is-enabled --quiet fail2ban 2>/dev/null; then
         echo "│  ⚠ fail2ban      ENABLED (not running)                    │"
@@ -87,6 +90,7 @@ _nftban_health_conflicts_scan() {
     # firewalld
     if systemctl is-active --quiet firewalld 2>/dev/null; then
         echo "│  ✗ firewalld     ACTIVE (running)                         │"
+        _HC_ACTIVE_NAMES+=", firewalld"
         has_conflicts=true
     elif systemctl is-enabled --quiet firewalld 2>/dev/null; then
         echo "│  ⚠ firewalld     ENABLED (not running)                    │"
@@ -98,6 +102,7 @@ _nftban_health_conflicts_scan() {
     # ufw
     if command -v ufw &>/dev/null && ufw status 2>/dev/null | grep -q "^Status: active"; then
         echo "│  ✗ ufw           ACTIVE (enabled)                         │"
+        _HC_ACTIVE_NAMES+=", ufw"
         has_conflicts=true
     elif command -v ufw &>/dev/null; then
         echo "│  ✓ ufw           installed but inactive                   │"
@@ -127,6 +132,7 @@ _nftban_health_conflicts_scan() {
         else
             echo "│  ✗ CSF           ACTIVE (testing mode)                    │"
         fi
+        _HC_ACTIVE_NAMES+=", CSF"
         has_conflicts=true
     elif [[ -f /etc/csf/csf.conf ]]; then
         echo "│  ✓ CSF           disabled (no conflict)                   │"
@@ -137,6 +143,7 @@ _nftban_health_conflicts_scan() {
     # iptables service
     if systemctl is-active --quiet iptables 2>/dev/null || systemctl is-active --quiet ip6tables 2>/dev/null; then
         echo "│  ✗ iptables      ACTIVE (service running)                 │"
+        _HC_ACTIVE_NAMES+=", iptables"
         has_conflicts=true
     elif systemctl is-enabled --quiet iptables 2>/dev/null; then
         echo "│  ⚠ iptables      ENABLED (not running)                    │"
@@ -227,6 +234,7 @@ _nftban_health_conflicts_scan() {
         _HC_GHOST_COUNT="$ghost_count"
     fi
     _HC_HAS_CONFLICTS="$has_conflicts"
+    _HC_ACTIVE_NAMES="${_HC_ACTIVE_NAMES#, }"
     _HC_GHOST_FOUND="$ghost_found"
     _HC_DOCKER_COUNT="$docker_count"
     _HC_NETAVARK_COUNT="$netavark_count"
@@ -256,6 +264,16 @@ _nftban_health_conflicts_verdict_box() {
             echo "  │  Unattributed foreign nft tables found.                  │"
         fi
         echo "  │  Run: nftban health conflicts --fix                      │"
+        # v1.241 UX-13d: name what the command disables where it is offered.
+        if [[ -n "${_HC_ACTIVE_NAMES:-}" ]]; then
+            printf "  │  %-56s│\n" "It backs up, asks, then DISABLES what is running:"
+            printf "  │  %-56s│\n" "  ${_HC_ACTIVE_NAMES}"
+            if [[ "$_HC_ACTIVE_NAMES" == *CSF* ]]; then
+                printf "  │  %-56s│\n" "CSF on a control panel host is not disabled by it."
+            fi
+        elif [[ "$_HC_HAS_CONFLICTS" == true ]]; then
+            printf "  │  %-56s│\n" "It disables only a running one; ENABLED is not changed."
+        fi
         echo "  └──────────────────────────────────────────────────────────┘"
     elif [[ "$_HC_TABLES_READABLE" != true ]]; then
         echo "  ┌──────────────────────────────────────────────────────────┐"
@@ -295,15 +313,23 @@ nftban_health_cmd_conflicts() {
             --help|-h)
                 echo "Usage: nftban health conflicts [--fix] [--yes]"
                 echo ""
-                echo "Detect and optionally remove conflicting firewalls."
+                echo "Detect conflicting firewalls and, with --fix, disable them."
                 echo ""
                 echo "Options:"
-                echo "  --fix, --remove    Remove detected conflicts"
-                echo "  --yes, -y          Auto-confirm removal (no prompts)"
+                echo "  --fix, --remove    Back up their state, then disable the running ones:"
+                echo "                     fail2ban, ufw, firewalld, CSF, iptables service (packages stay"
+                echo "                     installed; CSF on a control panel host is not changed)"
+                echo "  --yes, -y          Do not ask before disabling them"
                 echo ""
                 echo "Detects: fail2ban, ufw, firewalld, CSF, iptables"
                 echo "Panel-aware: Uses correct conflicts per panel+distro"
                 return 0
+                ;;
+            --verbose|-v) ;;   # accepted, no effect here ('nftban health' strips it)
+            *)
+                # v1.241: '--fix --dry-run' dropped the --dry-run and removed the conflicts.
+                nftban_refuse_extra_args "health conflicts" \
+                    "Without --fix nothing is changed: nftban health conflicts. To back up and disable the running conflicting firewalls: nftban health conflicts --fix [--yes]" "$arg" || return 1
                 ;;
         esac
     done
@@ -424,7 +450,7 @@ nftban_health_cmd_config() {
     done
 
     local config_dir="${NFTBAN_CONFIG_DIR:-/etc/nftban}"
-    local track_dir="/run/nftban/config-loaded"
+    local track_dir="${NFTBAN_CONFIG_TRACK_DIR:-/run/nftban/config-loaded}"
 
     echo ""
     echo "┌────────────────────────────────────────────────────────────┐"
@@ -446,16 +472,50 @@ nftban_health_cmd_config() {
     declare -A module_services=(
         ["portscan"]="nftband"
         ["ddos"]="nftband"
-        ["login"]="nftban-login-monitor"
+        ["login"]="nftband"  # v1.52.0: loginmon runs inside nftband (nftban-login-monitor is retired)
         ["geoban"]="nftband"
         ["feeds"]="timer"
         ["suricata"]="nftban-suricata"
     )
 
     local needs_reload=false
+    local _hc_running=0 _hc_untracked=0
 
-    printf "%-12s %-8s %-18s %-20s\n" "MODULE" "STATUS" "SERVICE" "CONFIG"
-    echo "────────────────────────────────────────────────────────────"
+    # v1.241 UX-07 (BUG-HEALTH-CONFIG-TABLE-CONTRADICTS-STATUS-AND-VALIDATOR): ON/OFF comes from
+    # the readers `nftban status` uses for the same lines:
+    #   portscan, ddos: the validator document (nftban_validator_json_routed), .modules.<m>.config
+    #   geoban:         the validator document, .modules.blacklist.geoban.state
+    #   login:          _status_loginmon_config_enabled (cmd_status.sh; LOGIN_ENABLED, absent = enabled)
+    #   feeds:          nftban-core feeds status --json, .master
+    # This grepped main.conf for any *ENABLED=true key (DDOS_ICMP_ENABLED etc. counted), and called
+    # a module ON when its file merely existed. With no validator document (or an unreadable one)
+    # portscan, ddos and geoban show UNKNOWN, and feeds shows UNKNOWN without a boolean master:
+    # never ON or OFF without evidence. suricata is unchanged.
+    local _hc_vdoc="" _hc_master=""
+    if ! declare -F nftban_validator_json_routed >/dev/null 2>&1; then
+        # shellcheck source=/dev/null
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_service_control.sh" 2>/dev/null || true
+    fi
+    if ! declare -F _status_loginmon_config_enabled >/dev/null 2>&1; then
+        # shellcheck source=/dev/null
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/cli/cmd_status.sh" 2>/dev/null || true
+    fi
+    if command -v jq >/dev/null 2>&1; then
+        if declare -F nftban_validator_json_routed >/dev/null 2>&1; then
+            _hc_vdoc=$(nftban_validator_json_routed 2>/dev/null) || true
+            jq -e '.modules' >/dev/null 2>&1 <<<"$_hc_vdoc" || _hc_vdoc=""
+        fi
+        local _hc_core="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core" _hc_fs=""
+        if [[ -x "$_hc_core" ]] && _hc_fs=$("$_hc_core" feeds status --json 2>/dev/null); then
+            _hc_master=$(jq -r 'if (.master|type) == "boolean" then (.master|tostring) else "" end' <<<"$_hc_fs" 2>/dev/null) || _hc_master=""
+        fi
+    fi
+
+    # v1.241 UX-07: CONFIGURED (switched on or off) is separate from SERVICE (the unit is
+    # running). The icon is outside the padded field (multibyte), CONFIGURED is wide enough
+    # for "ON (degraded)" / "UNKNOWN".
+    printf "%-12s %-17s %-18s %-20s\n" "MODULE" "CONFIGURED" "SERVICE" "CONFIG"
+    echo "─────────────────────────────────────────────────────────────────────"
 
     for module in portscan ddos login geoban feeds suricata; do
         local enabled="OFF"
@@ -465,6 +525,7 @@ nftban_health_cmd_config() {
 
         # Check if module is enabled
         # Look for ENABLED=true in module config or check service status
+        # (v1.241 UX-07: kept for suricata only; the others are replaced below)
         if [[ -f "$config_dir/conf.d/$module/main.conf" ]]; then
             conf_file="$config_dir/conf.d/$module/main.conf"
             if grep -qE "^[A-Z_]*ENABLED.*=.*[\"']?true" "$conf_file" 2>/dev/null || \
@@ -475,6 +536,37 @@ nftban_health_cmd_config() {
             conf_file="$config_dir/conf.d/${module}.conf"
             enabled="ON"  # Presence means enabled for simple configs
         fi
+
+        # v1.241 UX-07: enabled state from the status authorities (see above).
+        local _hc_v=""
+        case "$module" in
+            portscan|ddos)
+                if [[ -n "$_hc_vdoc" ]]; then
+                    _hc_v=$(jq -r --arg m "$module" '.modules[$m].config // ""' <<<"$_hc_vdoc" 2>/dev/null) || _hc_v=""
+                fi
+                case "$_hc_v" in enabled) enabled="ON" ;; disabled) enabled="OFF" ;; *) enabled="UNKNOWN" ;; esac ;;
+            login)
+                if ! declare -F _status_loginmon_config_enabled >/dev/null 2>&1; then
+                    enabled="UNKNOWN"
+                elif _status_loginmon_config_enabled; then
+                    enabled="ON"
+                else
+                    enabled="OFF"
+                fi ;;
+            geoban)
+                if [[ -n "$_hc_vdoc" ]]; then
+                    _hc_v=$(jq -r '.modules.blacklist.geoban.state // ""' <<<"$_hc_vdoc" 2>/dev/null) || _hc_v=""
+                fi
+                case "$_hc_v" in
+                    enforcing)    enabled="ON" ;;
+                    disabled|off) enabled="OFF" ;;
+                    ""|unknown)   enabled="UNKNOWN" ;;
+                    *[!a-z_-]*)   enabled="UNKNOWN" ;;
+                    *)            enabled="ON ($_hc_v)" ;;  # e.g. idle: switched on, nothing selected to block
+                esac ;;
+            feeds)
+                case "$_hc_master" in true) enabled="ON" ;; false) enabled="OFF" ;; *) enabled="UNKNOWN" ;; esac ;;
+        esac
 
         # Check local override
         local local_conf="${conf_file}.local"
@@ -496,7 +588,9 @@ nftban_health_cmd_config() {
                 curr_hash=$(sha256sum "$local_conf" 2>/dev/null | cut -d' ' -f1)
                 hash_file="$track_dir/$(basename "$local_conf").sha256"
                 loaded_hash=$(cat "$hash_file" 2>/dev/null || echo "none")
-                if [[ "$curr_hash" != "$loaded_hash" && "$loaded_hash" != "none" ]]; then
+                if [[ "$loaded_hash" == "none" || -z "$curr_hash" ]]; then
+                    config_status="not tracked"   # no record of this file at the last load
+                elif [[ "$curr_hash" != "$loaded_hash" ]]; then
                     config_status="CHANGED"
                     needs_reload=true
                 else
@@ -508,12 +602,16 @@ nftban_health_cmd_config() {
         elif [[ "$svc_status" == "running" ]]; then
             config_status="not tracked"
         fi
+        if [[ "$svc_status" == "running" ]]; then
+            _hc_running=$((_hc_running + 1))
+            [[ "$config_status" == "not tracked" ]] && _hc_untracked=$((_hc_untracked + 1))
+        fi
 
         # Format output
         local status_icon="○"
-        [[ "$enabled" == "ON" ]] && status_icon="●"
+        case "$enabled" in ON*) status_icon="●" ;; UNKNOWN) status_icon="?" ;; esac
 
-        printf "%-12s %-8s %-18s %-20s\n" "$module" "$status_icon $enabled" "$svc_status" "$config_status"
+        printf "%-12s %s %-15s %-18s %-20s\n" "$module" "$status_icon" "$enabled" "$svc_status" "$config_status"
 
         # Verbose: show config files
         if [[ "$verbose" == true && -n "$conf_file" ]]; then
@@ -540,6 +638,10 @@ nftban_health_cmd_config() {
         echo "┌────────────────────────────────────────────────────────────┐"
         echo "│  ⚠️  Config changed on disk. Run: nftban config reload     │"
         echo "└────────────────────────────────────────────────────────────┘"
+    elif (( _hc_running == 0 )); then
+        echo "? No service in this table is running: whether the config is current is not known"
+    elif (( _hc_untracked > 0 )); then
+        echo "? Not known whether the running services use the current config (\"not tracked\": no load record)"
     else
         echo "✓ All running services have current config"
     fi

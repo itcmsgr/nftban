@@ -1229,7 +1229,7 @@ nftban_forward_allow_remove() {
     done
     kind="${key%%|*}"
     if [[ "$verb" == allow && "$kind" == egress ]] && ! nftban_forward_recognised_bridge "${key#egress|}"; then
-        echo "nftban: refused: '${key#egress|}' is not a recognised and tested bridge (v1.235 supports the Docker CE bridge driver: docker0, br-<12 hex>)" >&2
+        echo "nftban: refused: '${key#egress|}' is not a recognised and tested bridge (supported: the Docker CE bridge driver: docker0, br-<12 hex>)" >&2
         return 1
     fi
     if [[ "$verb" == allow ]]; then
@@ -1448,6 +1448,28 @@ _nftban_fwd_publish_path_note() {
     fi
 }
 
+# _nftban_fwd_fib_supported: v1.241. The anti-spoof rules look up the route back to the source
+# (fib saddr . iif oif) in the forward chain and in a chain reached from input. Some kernels accept
+# that lookup only in prerouting (measured: Ubuntu 22.04, 5.15) and then refuse the ENTIRE ruleset.
+# Checked with nft -c (nothing is loaded). Returns 1 only when the kernel says "not supported"; an
+# answer that could not be obtained keeps the rules, and the validation that follows decides.
+_nftban_fwd_fib_supported() {
+    if [[ -z "${_NFTBAN_FWD_FIB:-}" ]]; then
+        local r='iifname "lo" fib saddr . iif oif missing counter drop' t f err=""
+        for f in ip ip6; do
+            t+="table $f nftban_fib_check { chain z { $r; }; chain i { type filter hook input priority 0; jump z; }; chain f { type filter hook forward priority 0; $r; }; }"$'\n'
+        done
+        _NFTBAN_FWD_FIB=yes
+        if ! err=$(printf '%s' "$t" | LC_ALL=C nft -c -f - 2>&1); then
+            if [[ "$err" == *"not permitted"* || "$err" == *ermission* ]] && command -v unshare >/dev/null 2>&1; then
+                err=$(printf '%s' "$t" | LC_ALL=C unshare -rn nft -c -f - 2>&1) || true
+            fi
+            [[ "$err" == *"Operation not supported"* ]] && _NFTBAN_FWD_FIB=no
+        fi
+    fi
+    [[ "$_NFTBAN_FWD_FIB" == yes ]]
+}
+
 nftban_forward_status() {
     local fam out rc tag untag recs _k4="-" _k6="-"
     echo "NFTBan forwarding (v1.241): forwarded traffic is dropped unless allowed below;"
@@ -1508,6 +1530,12 @@ nftban_forward_status() {
         echo "  A whitelisted source is accepted before the zone (the whitelist is trusted everywhere)."
         out=$(_nftban_fwd_hostzone_wl_overlap "$recs")
         [[ -z "$out" ]] || printf '%s\n' "$out"
+    fi
+    # v1.241: container interfaces are configured, but the loaded chain has no source check.
+    if [[ $'\n'"$recs" =~ $'\n'(egress|route|hostzone)\| && "$_k4" == *'comment "nftban:fwd:'* && "$_k4" != *'"nftban:fwd:antispoof"'* ]]; then
+        echo ""
+        if _nftban_fwd_fib_supported; then echo "Source check for container traffic: NOT LOADED. Run: nftban firewall rebuild --confirm"
+        else echo "Source check for container traffic: NOT AVAILABLE on this kernel ($(uname -r)). A container can send packets with a false source address; a newer kernel is needed for the check."; fi
     fi
     # v1.241 row 1294: a default-route interface in the internal classification (or UNKNOWN).
     out=$(_nftban_fwd_default_route_internal) || true   # rc 2 = UNKNOWN, printed below

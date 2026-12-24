@@ -119,7 +119,7 @@ nftban_cmd_unban() {
     elif [[ "$compact_mode" == "true" ]]; then
         # v1.39.0 P3-34: Show only essential lines
         if [[ $exit_code -eq 0 ]]; then
-            echo "$output" | grep -E "^✅|UNBANNED|removed|not found|not banned" || echo "Unbanned: $ip"
+            echo "$output" | grep -E "^✅|^⚠️|^   - |UNBANNED|removed|not found|not banned" || echo "Unbanned: $ip"
         else
             echo "$output" | grep -E "^Error|^failed|invalid" || echo "Failed: $ip"
         fi
@@ -136,15 +136,17 @@ nftban_cmd_unban() {
 
 nftban_cmd_unban_usage() {
     cat <<EOF
-Usage: nftban unban <ip>
+Usage: nftban unban <ip|network>
 
-Remove an IP address ban.
+Remove the ban on an IP address or a network.
 
 Arguments:
-  <ip>                IP address to unban (IPv4 or IPv6)
+  <ip|network>        Address or CIDR network to unban (IPv4 or IPv6)
 
 Options:
+  --json              Output in JSON format
   --compact, -q       Compact output (essential info only)
+  --yes, -y           Accepted for scripts; unban asks no question
   --help, -h          Show this help message
 
 Examples:
@@ -155,6 +157,14 @@ Notes:
   - IP is removed from ${NFTBAN_CONFIG_DIR}/blacklist.d/*.conf
   - Changes are synced to nftables immediately
   - If IP is not banned, nothing happens (not an error)
+  - Only the ban on the address itself is removed. A banned range, a threat feed or a
+    country ban can still cover it; the result then names what still applies
+
+Exit codes:
+  0   The ban on this address is gone, or there was none. A range or feed can still
+      block the address: read the result
+  1   The ban on this address is still in the file or in the kernel, or one of them
+      could not be read again, or the request failed
 
 See also:
   nftban ban <ip>      Ban an IP address

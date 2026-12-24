@@ -73,6 +73,13 @@ mkdir -p "$W/state"; printf 'INSTALL_STATE=FAILED_PREFLIGHT\n' > "$STATE"
 out="$(deb_run)"
 [[ "$out" == *"INSTALL_STATE=FAILED_PREFLIGHT, installer exit 3"* && "$out" == *"BLOCK_END"* ]] \
     && ok "D2 install_state present: the real state is printed" || no "D2: ${out//$'\n'/|}"
+# the record of an earlier install: the banner must not say that the firewall is off
+printf 'INSTALL_STATE=COMMITTED\n' > "$STATE"
+for fam in DEB RPM; do
+    if [[ $fam == DEB ]]; then out="$(deb_run)"; else out="$(sh -c 'INSTALLER_EXIT=3; eval "$1"; echo BLOCK_END' _ "$rpm_blk" 2>&1)"; fi
+    [[ "$out" == *"DID NOT FINISH (installer exit 3)"* && "$out" == *"record of an earlier install"* && "$out" != *"NOT ACTIVATED"* && "$out" != *"no firewall authority"* && "$out" == *"BLOCK_END"* ]] \
+        && ok "D3 $fam, record COMMITTED of an earlier install: no false 'not activated'" || no "D3 $fam: ${out//$'\n'/|}"
+done
 rm -f "$STATE"
 
 out="$(sh -c 'INSTALLER_EXIT=3; eval "$1"; echo BLOCK_END' _ "$rpm_blk" 2>&1)"

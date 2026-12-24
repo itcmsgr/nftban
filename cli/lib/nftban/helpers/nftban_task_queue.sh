@@ -311,7 +311,7 @@ nftban_queue_last_run_timestamp $(date +%s)
 EOF
 
     mv "${QUEUE_METRICS_FILE}.tmp" "$QUEUE_METRICS_FILE" 2>/dev/null || true
-    chmod 644 "$QUEUE_METRICS_FILE" 2>/dev/null || true
+    chmod 640 "$QUEUE_METRICS_FILE" 2>/dev/null || true
 }
 
 # =============================================================================
@@ -943,14 +943,26 @@ EOF
     echo "Task $task_id moved from DLQ to pending queue"
 }
 
+# A retention in days: digits only, at most 9 of them (a longer number overflows the epoch arithmetic).
+_queue_valid_days() { [[ "${1:-}" =~ ^[0-9]{1,9}$ ]]; }
+
 nftban_queue_dlq_purge() {
     if _queue_is_root; then _queue_as_service_account nftban_queue_dlq_purge "$@" && return 0 || return $?; fi
-    # Purge all DLQ tasks older than N days
+    # Purge all DLQ tasks older than N days. 0 = every task older than this second.
     local days="${1:-7}"
     local cutoff now count
+    # v1.241: checked before any deletion. A negative or overflowing number moves the cutoff into the
+    # future and removed every task; an extra word (--dry-run) was ignored.
+    if (( $# > 1 )) || ! _queue_valid_days "$days"; then
+        (( $# > 1 )) && days="$2"
+        echo "ERROR: unexpected argument for 'queue dlq purge': '$days'" >&2
+        echo "No tasks were deleted. Usage: nftban queue dlq purge [days]   (a whole number, default 7)" >&2
+        return 1
+    fi
     now=$(date +%s)
-    cutoff=$((now - (days * 86400)))
+    cutoff=$((now - (10#$days * 86400)))
     count=0
+    echo "Purging DLQ tasks older than $days days..."
 
     local task_file
     for task_file in "$QUEUE_DLQ_DIR"/*.task; do
@@ -986,8 +998,13 @@ _queue_auto_purge_dlq() {
     # Called automatically during queue processing to prevent unbounded growth
     local days="$QUEUE_DLQ_AUTO_RETENTION_DAYS"
     local cutoff now count
+    # v1.241: a negative value in the configuration removed every task; now it removes none.
+    if ! _queue_valid_days "$days"; then
+        _queue_log "WARN" "NFTBAN_QUEUE_DLQ_AUTO_RETENTION_DAYS='$days' is not a whole number of days; the DLQ was not purged"
+        return 0
+    fi
     now=$(date +%s)
-    cutoff=$((now - (days * 86400)))
+    cutoff=$((now - (10#$days * 86400)))
     count=0
 
     local task_file

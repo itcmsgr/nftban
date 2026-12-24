@@ -100,7 +100,7 @@ PATH="$W/bin:$PATH" PERMS_VAR="$V" PERMS_LIB="$W/nolib" ACCT="$ACCT" bash -c '
 check_log P "$ACCT"
 
 echo "=== E. generated glob policy restores a former sweep's result (root only) ==="
-POL=$(grep -E '^    for _nftban_fhs_p in "/var/lib/nftban/geoip"/\*\.mmdb(\.backup)?; do _nftban_fhs_exact file ' "$LIBDIR/setup/fhs-state-policy.sh")
+POL=$(grep -E "^    _nftban_fhs_glob [a-z]+ [a-z]+ 0[0-7]+ \"/var/lib/nftban/geoip\" '\*\.mmdb(\.backup)?'$" "$LIBDIR/setup/fhs-state-policy.sh")
 if [[ $(grep -c . <<<"$POL") -ne 2 ]]; then
     no "expected 2 glob entries for geoip/*.mmdb and *.mmdb.backup in fhs-state-policy.sh" "found $(grep -c . <<<"$POL")"
 elif [[ $EUID -ne 0 ]]; then

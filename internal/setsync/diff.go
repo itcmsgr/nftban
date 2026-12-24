@@ -30,39 +30,8 @@ import (
 	"time"
 
 	"github.com/google/nftables"
-	"github.com/itcmsgr/nftban/internal/netutil"
 	"github.com/itcmsgr/nftban/internal/util"
 )
-
-// computeWhitelistRangeDiff produces a RANGE-AWARE add/remove plan for the
-// whitelist interval set (WHITELIST_DURABLE_APPLY_RECONCILE Step 4). Unlike the
-// string ComputeDiff: a desired CIDR COVERED by an existing kernel interval is
-// "unchanged" (not re-added), and a kernel interval covered by the desired set is
-// "unchanged" (not removed) — so a stable Cloudflare/trust config yields 0 churn.
-// currentRanges MUST come from GetSetElementsRanges (range-preserving). Unparseable
-// desired tokens fall back to exact membership so nothing is silently dropped.
-func computeWhitelistRangeDiff(desiredIPs, currentRanges []string) *DiffResult {
-	res := netutil.CoverageDiff(desiredIPs, currentRanges, nil)
-	d := &DiffResult{ToAdd: make([]string, 0), ToRemove: make([]string, 0)}
-	d.ToAdd = append(d.ToAdd, res.MissingFromKernel...)
-	d.ToRemove = append(d.ToRemove, res.ExtraInKernel...)
-	if len(res.BadBaseline) > 0 {
-		cur := make(map[string]struct{}, len(currentRanges))
-		for _, c := range currentRanges {
-			cur[c] = struct{}{}
-		}
-		for _, b := range res.BadBaseline {
-			if _, ok := cur[b]; !ok {
-				d.ToAdd = append(d.ToAdd, b)
-			}
-		}
-	}
-	d.Unchanged = len(desiredIPs) - len(d.ToAdd)
-	if d.Unchanged < 0 {
-		d.Unchanged = 0
-	}
-	return d
-}
 
 // DiffResult is a type alias for the generic util.DiffResult[string]
 // This maintains backwards compatibility while using the optimized generic implementation
@@ -143,17 +112,13 @@ func RejectOverBroadWhitelist(desired []string) (kept, rejected []string) {
 	return kept, rejected
 }
 
-// SyncWhitelistSetToNFT performs a differential sync of a whitelist set,
-// applying a per-element kernel timeout to entries that carry an absolute
-// expiry (CLI-BUG-2, v1.168). Permanent entries (no expiry) are added in a
-// single batch exactly as before; timed entries are added individually with
-// AddIPWithTimeout(remaining). Removals are unchanged.
+// SyncWhitelistSetToNFT makes a whitelist set hold exactly the desired entries, each with its own
+// lifetime: permanent, or the time left until its absolute expiry (CLI-BUG-2, v1.168).
 //
-// Only newly-added elements (diff.ToAdd) receive a timeout. Elements already
-// present in the kernel are left untouched so their existing countdown
-// continues toward the absolute expiry; when the set is flushed/rebuilt they
-// re-enter ToAdd and the remaining TTL is recomputed. Either way a timed
-// entry never reverts to permanent.
+// v1.241: the wanted content is compared with the live content as address ranges WITH their
+// lifetime, and a difference is written as one netlink transaction (whitelist_spans.go). Before,
+// the sync added what was missing and then removed every live range that was not wanted as a whole;
+// nft had merged a stored entry with its runtime neighbour, so the stored entry was removed too.
 func SyncWhitelistSetToNFT(nft *NFTManager, set *nftables.Set, desiredIPs []string, expiry map[string]time.Time) (*SyncStats, error) {
 	startTime := time.Now()
 
@@ -170,75 +135,33 @@ func SyncWhitelistSetToNFT(nft *NFTManager, set *nftables.Set, desiredIPs []stri
 		SetName:      set.Name,
 		TotalDesired: len(desiredIPs),
 	}
-
-	// Range-preserving read: the whitelist set is an auto-merge INTERVAL set, so
-	// GetSetElements would return only interval starts as bare IPs (losing the
-	// range) → a string diff would churn CIDR<->interval forever. Use the
-	// range-aware reader + diff instead (compare COVERAGE, not text).
-	currentRanges, err := nft.GetSetElementsRanges(set)
-	if err != nil {
-		stats.Error = fmt.Errorf("failed to get current elements: %w", err)
+	fail := func(err error) (*SyncStats, error) {
+		stats.Error = err
 		stats.Duration = time.Since(startTime)
-		return stats, stats.Error
-	}
-	stats.TotalCurrent = len(currentRanges)
-
-	diff := computeWhitelistRangeDiff(desiredIPs, currentRanges)
-	stats.IPsAdded = len(diff.ToAdd)
-	stats.IPsRemoved = len(diff.ToRemove)
-	stats.IPsUnchanged = diff.Unchanged
-
-	now := time.Now().UTC()
-	permanent := make([]string, 0, len(diff.ToAdd))
-	for _, ip := range diff.ToAdd {
-		d, timed := remainingTimeout(expiry, ip, now)
-		if !timed {
-			permanent = append(permanent, ip)
-			continue
-		}
-		if d <= 0 {
-			// Expired in the load→sync window — skip; the loader will drop
-			// it on the next reload.
-			continue
-		}
-		if err := nft.AddIPWithTimeout(set, ip, d); err != nil {
-			stats.Error = fmt.Errorf("failed to add timed element %s: %w", ip, err)
-			stats.Duration = time.Since(startTime)
-			return stats, stats.Error
-		}
-	}
-	if len(permanent) > 0 {
-		if err := nft.AddSetElements(set, permanent); err != nil {
-			stats.Error = fmt.Errorf("failed to add permanent elements: %w", err)
-			stats.Duration = time.Since(startTime)
-			return stats, stats.Error
-		}
-	}
-	if len(diff.ToRemove) > 0 {
-		if err := nft.DeleteSetElements(set, diff.ToRemove); err != nil {
-			stats.Error = fmt.Errorf("failed to remove elements: %w", err)
-			stats.Duration = time.Since(startTime)
-			return stats, stats.Error
-		}
+		return stats, err
 	}
 
-	// Post-apply durable-coverage verification: every PERMANENT desired entry must
-	// now be covered by the live set. If any is still absent the reconcile silently
-	// failed (the srv3 symptom) — fail LOUD instead of reporting success.
-	permanentDesired := make([]string, 0, len(desiredIPs))
-	for _, ip := range desiredIPs {
-		if _, timed := remainingTimeout(expiry, ip, now); !timed {
-			permanentDesired = append(permanentDesired, ip)
-		}
+	desired, invalid := desiredWLSpans(desiredIPs, expiry, set.KeyType == nftables.TypeIPAddr, startTime)
+	before, want, err := nft.updateWhitelistSet(set, func([]wlSpan) ([]wlSpan, error) { return desired, nil })
+	if err != nil {
+		return fail(fmt.Errorf("failed to apply the whitelist: %w", err))
 	}
-	if len(permanentDesired) > 0 {
-		if after, rerr := nft.GetSetElementsRanges(set); rerr == nil {
-			if v := netutil.CoverageDiff(permanentDesired, after, nil); len(v.MissingFromKernel) > 0 {
-				stats.Error = fmt.Errorf("durable whitelist entries NOT live after sync (reconcile failed): %v", v.MissingFromKernel)
-				stats.Duration = time.Since(startTime)
-				return stats, stats.Error
-			}
-		}
+	stats.TotalCurrent = len(before)
+	stats.IPsAdded = len(wlSpansNotIn(want, before))
+	stats.IPsRemoved = len(wlSpansNotIn(before, want))
+	stats.IPsUnchanged = len(want) - stats.IPsAdded
+
+	// Every wanted entry, permanent or timed, must now be live for as long as wanted. Anything
+	// else is reported as an error, never as a successful sync.
+	after, err := nft.readWLSpans(set)
+	if err != nil {
+		return fail(fmt.Errorf("whitelist written but not verified: %w", err))
+	}
+	if missing := wlSpansNotCovered(want, after, time.Now()); len(missing) > 0 {
+		return fail(fmt.Errorf("whitelist entries NOT live after sync (reconcile failed): %v", missing))
+	}
+	if len(invalid) > 0 {
+		return fail(fmt.Errorf("invalid whitelist entries were not applied: %v", invalid))
 	}
 
 	stats.Duration = time.Since(startTime)

@@ -140,8 +140,6 @@ nftban_login_load_config() {
     : "${LOGIN_SURICATA_BINARY:=/usr/bin/suricata}"
     : "${LOGIN_EVE_FRESHNESS_THRESHOLD:=60}"
     : "${LOGIN_AUTO_DETECT_SERVICES:=true}"
-    : "${LOGIN_ACTION_MODE:=both}"
-    : "${LOGIN_BAN_COMMAND:=${NFTBAN_BIN:-/usr/sbin/nftban} ban}"
     : "${LOGIN_DEFAULT_BAN_DURATION:=3600}"
 
     return 0
@@ -589,7 +587,7 @@ nftban_login_status() {
     echo ""
     echo "Enabled:  ${LOGIN_ENABLED:-true}"
     echo "Mode:     $_LOGIN_ACTIVE_MODE"
-    echo "Action:   ${LOGIN_ACTION_MODE:-both}"
+    echo "Action:   alert only (this legacy monitor never bans)"
     echo ""
 
     echo "=== Suricata Availability ==="
@@ -686,14 +684,18 @@ nftban_login_disable() {
 # BAN OPERATIONS
 # =============================================================================
 
-# Ban an IP for login failures
+# Threshold action of the legacy foreground monitor (`nftban login run`): ALERT ONLY.
+# v1.241 (owner GO 2026-12-23): this deprecated monitor never bans. Its log parsing is not bound to
+# the server-written address, so it reports and nothing else. No setting turns bans back on
+# (LOGIN_ACTION_MODE and LOGIN_BAN_COMMAND are not consulted here). nftband's LoginMon bans.
+# Do not add a ban, an nft write or a daemon call to this function:
+# tests/login_run_alert_only_v1241_test.sh checks it.
 nftban_login_ban() {
     local ip="$1"
     local reason="${2:-login_brute_force}"
-    local duration="${3:-${LOGIN_DEFAULT_BAN_DURATION:-3600}}"
     local service="${4:-unknown}"
 
-    # v1.18.7: Check whitelist BEFORE banning - never ban whitelisted IPs
+    # v1.18.7: whitelisted IPs are not reported as offenders
     local whitelist_set
     if [[ "$ip" =~ : ]]; then
         whitelist_set="ip6 nftban whitelist_ipv6"
@@ -701,27 +703,12 @@ nftban_login_ban() {
         whitelist_set="ip nftban whitelist_ipv4"
     fi
     if nft get element ${whitelist_set} "{ $ip }" &>/dev/null; then
-        nftban_login_log "INFO" "Skipping ban for whitelisted IP: $ip"
+        nftban_login_log "INFO" "Threshold reached by whitelisted IP: $ip (service: $service)"
         return 0
     fi
 
-    if [[ "${LOGIN_ACTION_MODE:-both}" == "alert" ]]; then
-        nftban_login_log "INFO" "Would ban $ip (alert-only mode)"
-        return 0
-    fi
-
-    nftban_login_log "INFO" "Banning $ip for $duration seconds (service: $service, reason: $reason)"
-
-    # Use nftban ban command
-    local ban_cmd="${LOGIN_BAN_COMMAND:-${NFTBAN_BIN:-/usr/sbin/nftban} ban}"
-
-    if $ban_cmd "$ip" --timeout "$duration" --reason "${LOGIN_BAN_REASON_PREFIX:-login-monitor}:${reason}" --source "$service" 2>/dev/null; then
-        nftban_login_log "INFO" "Successfully banned $ip"
-        return 0
-    else
-        nftban_login_log "ERROR" "Failed to ban $ip"
-        return 1
-    fi
+    nftban_login_log "WARN" "ALERT ONLY: login failure threshold reached by $ip (service: $service, reason: $reason); not banned"
+    return 0
 }
 
 # =============================================================================
@@ -822,7 +809,7 @@ nftban_login_test() {
     echo "Configuration:"
     echo "  Enabled: ${LOGIN_ENABLED:-true}"
     echo "  Mode: $_LOGIN_ACTIVE_MODE"
-    echo "  Action: ${LOGIN_ACTION_MODE:-both}"
+    echo "  Action: alert only (this legacy monitor never bans)"
     echo ""
 
     echo "Detected Services:"

@@ -339,8 +339,14 @@ nftban_metrics_install_from_binaries() {
 
     # Extract archives
     [[ "$verbose" == "true" ]] && echo "  📦 Extracting archives..."
-    tar xzf "prometheus-${prom_ver}.linux-amd64.tar.gz" || return 1
-    tar xzf "node_exporter-${node_ver}.linux-amd64.tar.gz" || return 1
+    # The directory is in /run (memory): left behind after a failed unpack it filled /run, and the
+    # next firewall render failed for lack of space.
+    if ! tar xzf "prometheus-${prom_ver}.linux-amd64.tar.gz" || ! tar xzf "node_exporter-${node_ver}.linux-amd64.tar.gz"; then
+        echo "  ❌ Could not unpack the archives in $tmp_dir (free space: $(df -hP "$tmp_dir" 2>/dev/null | awk 'NR==2{print $4}'))" >&2
+        cd / || true
+        rm -rf "$tmp_dir"
+        return 1
+    fi
 
     # Install Prometheus binaries
     [[ "$verbose" == "true" ]] && echo "  📂 Installing binaries..."

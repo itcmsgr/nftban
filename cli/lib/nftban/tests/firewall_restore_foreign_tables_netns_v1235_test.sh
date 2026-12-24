@@ -144,7 +144,10 @@ ok "preconditions: namespace, 4 foreign tables, nftban (policy drop) present"
 sed -n '/^_restore_extract_nftban_txn() {/,/^}/p; /^_restore_from_file() {/,/^}/p' "$FW" > "$WORK/fns.sh"
 grep -q '^_restore_from_file() {' "$WORK/fns.sh" || ne "_restore_from_file not found in subject"
 subj_rc=0
-inns bash -c 'systemctl(){ :; }; source "$1"; _restore_from_file "$2"' _ "$WORK/fns.sh" "$WORK/backup.nft" \
+# The write boundary is the real helper, sandboxed; the installed nftban-core is never called.
+inns env NFTBAN_RUN_DIR="$WORK/run" NFTBAN_WRITERS_DIR="$WORK/run" NFTBAN_LIB_DIR="$WORK/no-core" \
+    bash -c 'systemctl(){ :; }; source "$3"; source "$1"; _restore_from_file "$2"' _ "$WORK/fns.sh" "$WORK/backup.nft" \
+    "$(dirname "$FW")/../lib/nft_writers.sh" \
     > "$WORK/subject.out" 2>&1 || subj_rc=$?
 echo "    subject rc=$subj_rc"
 

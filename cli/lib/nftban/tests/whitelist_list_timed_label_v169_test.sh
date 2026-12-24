@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-06-09"
-# meta:description="Locks v1.169 CLI-BUG-3: nftban whitelist list must LABEL timed/session entries distinctly from durable ones. Since v1.168 a timed kernel element renders as '1.2.3.4 timeout 30m expires 29m55s'; the pre-v1.169 list printed that raw text appended to the IP, unlabeled. Exercises the two pure formatters sourced from cmd_whitelist.sh: nftban_whitelist_fmt_element (labels TIMED (expires in …) vs DURABLE, IP first) and nftban_whitelist_bare_ip (strips the timeout suffix so --json values stay valid IPs). Hermetic: sources the real cmd_whitelist.sh from the repo with NFTBAN_LIB_DIR pointed at the repo tree; no nft, no host, no root, no writes."
+# meta:description="Locks v1.169 CLI-BUG-3: nftban whitelist list must LABEL timed/session entries distinctly from durable ones. Since v1.168 a timed kernel element renders as '1.2.3.4 timeout 30m expires 29m55s'; the pre-v1.169 list printed that raw text appended to the IP, unlabeled. Exercises the two pure formatters sourced from cmd_whitelist.sh: nftban_whitelist_fmt_element (labels TIMED (expires in …) vs NO END TIME, IP first) and nftban_whitelist_bare_ip (strips the timeout suffix so --json values stay valid IPs). Hermetic: sources the real cmd_whitelist.sh from the repo with NFTBAN_LIB_DIR pointed at the repo tree; no nft, no host, no root, no writes."
 # meta:input="None (sources repo cmd_whitelist.sh, calls pure formatters)"
 # meta:output="Pass/fail assertions on stdout; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,grep"
@@ -66,10 +66,10 @@ else
   ok "raw nft timeout text not printed verbatim"
 fi
 
-echo "=== durable (bare) entry is LABELED DURABLE, no TIMED ==="
+echo "=== durable (bare) entry is LABELED NO END TIME, no TIMED ==="
 out=$(fmt "192.168.1.5")
-if grep -q "192.168.1.5" <<<"$out" && grep -q "DURABLE" <<<"$out" && ! grep -q "TIMED" <<<"$out"; then
-  ok "durable → DURABLE (${out//[[:space:]]/ })"
+if grep -q "192.168.1.5" <<<"$out" && grep -q "NO END TIME" <<<"$out" && ! grep -q "TIMED" <<<"$out"; then
+  ok "durable → NO END TIME (${out//[[:space:]]/ })"
 else
   no "durable entry mislabeled" "${out//[[:space:]]/ }"
 fi

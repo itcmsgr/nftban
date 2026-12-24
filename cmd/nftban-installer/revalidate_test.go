@@ -77,8 +77,20 @@ func TestRunRevalidate_Guards(t *testing.T) {
 		writeRevalState(t, dir, state.StateCommitted, version.Version)
 		log := logging.New(dir+"/installer.log", false)
 		cfg := &config{stateDir: dir, revalidate: true}
-		if rc := runRevalidate(ctx, executor.NewMockExecutor(), newRevalSF(dir), cfg, log); rc != state.ExitCommitted {
+		m := executor.NewMockExecutor()
+		m.NftTables["ip:nftban"], m.NftTables["ip6:nftban"] = true, true
+		if rc := runRevalidate(ctx, m, newRevalSF(dir), cfg, log); rc != state.ExitCommitted {
 			t.Errorf("committed no-op: rc=%d want ExitCommitted(%d)", rc, state.ExitCommitted)
+		}
+	})
+
+	t.Run("committed_of_another_version_refused", func(t *testing.T) {
+		dir := t.TempDir()
+		writeRevalState(t, dir, state.StateCommitted, "0.0.1")
+		log := logging.New(dir+"/installer.log", false)
+		cfg := &config{stateDir: dir, revalidate: true}
+		if rc := runRevalidate(ctx, executor.NewMockExecutor(), newRevalSF(dir), cfg, log); rc != state.ExitRefused {
+			t.Errorf("COMMITTED record of another version: rc=%d want ExitRefused(%d)", rc, state.ExitRefused)
 		}
 	})
 

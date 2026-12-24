@@ -190,9 +190,10 @@ func (c *Client) PersistBan(ip, reason, source string) (*Response, error) {
 	return c.Call("persist_ban", params)
 }
 
-// UnpersistBan removes an IP from all persistent blacklist files
+// UnpersistBan removes an IP from all persistent blacklist files and, when it was stored there, from
+// the kernel: both or none (v1.241). The unban answer is in "unban"; an older nftband sends none.
 func (c *Client) UnpersistBan(ip string) (*Response, error) {
-	return c.Call("unpersist_ban", map[string]any{"ip": ip})
+	return c.Call("unpersist_ban", map[string]any{"ip": ip, "unban": true})
 }
 
 // AddElement adds an element to a set
@@ -244,6 +245,13 @@ func (c *Client) Check(ip string) (*Response, error) {
 // and the reply carries no class, which the caller treats as not verified.
 func (c *Client) CheckEnforcement(ip string) (*Response, error) {
 	return c.Call("check", map[string]any{"ip": ip, "enforcement": true})
+}
+
+// CheckCoverage is Check plus the banned ranges that contain the address ("covered_by": a list of
+// {set, range}; "coverage_error" when a set could not be read). v1.241; an older daemon ignores the
+// flag and sends neither, which the caller treats as not verified.
+func (c *Client) CheckCoverage(ip string) (*Response, error) {
+	return c.Call("check", map[string]any{"ip": ip, "coverage": true})
 }
 
 // Status gets daemon status

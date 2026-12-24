@@ -89,12 +89,9 @@ and `lfd.service` — so each is handled independently):
   the stale `failed (Result: signal)` marker so `systemctl --failed`
   does not show units NFTBan just intentionally tore down
 
-Then a legacy-firewall flush:
-
-- For both `iptables` and `ip6tables` (if present):
-  - Reset INPUT/FORWARD/OUTPUT to ACCEPT (prevents DROP-policy lockout
-    during the flush)
-  - Flush + delete chains in `filter`, `nat`, `mangle`
+NFTBan does not flush the iptables tables itself. Stopping `csf.service` runs
+the CSF shutdown, which can remove other iptables rules too. They are in the
+backup.
 
 Then CSF-artifact disarm (`disarmCSFArtifacts()`):
 
@@ -104,9 +101,9 @@ Then CSF-artifact disarm (`disarmCSFArtifacts()`):
   size` so the restore path (`internal/installer/restore/`) can later
   reverse the removal with fidelity. Hosts that took the manual route
   ship without a manifest; A.4 restore stays soft-skip on those hosts.
-- `rm -f /etc/cron.d/lfd-cron /etc/cron.d/csf-cron`
-- `mv /usr/sbin/csf /usr/sbin/csf.disabled` (sha256 byte-identical;
-  no content change)
+- `rm -f /etc/cron.d/lfd-cron /etc/cron.d/csf-cron /etc/cron.d/csf_update`,
+  and the lines in `/etc/crontab` that start csf or lfd
+- `csf` and `lfd` in `/usr/sbin` are renamed to `<name>.disabled`
 
 DirectAdmin-specific disarm (`disarmPanelCSF()`):
 
@@ -131,13 +128,11 @@ and explicitly avoids the other:
 | DA command | What it does | nftban uses it? |
 |---|---|---|
 | **`da build set csf no`** | Writes `csf=no` to `/usr/local/directadmin/custombuild/options.conf`. Tells CustomBuild "don't manage CSF on next `./build update`". Pure configuration toggle. **Files preserved.** Reversible by `da build set csf yes`. | ✅ YES — `internal/installer/switchop/takeover.go:172` |
-| **`da build remove_csf`** | Destructive cleanup: physically removes `/etc/csf/`, `/etc/cron.d/csf-cron`, `/etc/cron.d/lfd-cron`, `/usr/sbin/csf`, `/usr/sbin/lfd`, `/usr/local/directadmin/plugins/csf`. **Irreversible** without backup. | ❌ NO — would destroy `/etc/csf/` and the cron-backup manifest that `nftban firewall restore csf` depends on. |
+| **`da build remove_csf`** | Destructive cleanup: physically removes `/etc/csf/`, `/etc/cron.d/csf-cron`, `/etc/cron.d/lfd-cron`, `/usr/sbin/csf`, `/usr/sbin/lfd`, `/usr/local/directadmin/plugins/csf`. **Irreversible** without backup. | ❌ NO — would destroy `/etc/csf/`, which you need to go back to CSF by hand. |
 
-**Design rationale:** nftban's takeover is reversible-by-design. The
-restore-contract Amendments 1/2/3 (`internal/installer/restore/contract.md`)
-require `/etc/csf/`, `/usr/sbin/csf.disabled`, and the cron-backup
-manifest to be on disk for `--mode=restore` to work. `da build remove_csf`
-would destroy those prerequisites. Operators who want CSF permanently
+**Design rationale:** the takeover keeps `/etc/csf/` and the renamed
+binaries, so an operator can go back to CSF by hand. `da build remove_csf`
+deletes them. Operators who want CSF permanently
 gone can run `da build remove_csf` themselves AFTER nftban takeover
 lands — that's operator territory, not nftban's responsibility.
 
@@ -159,9 +154,8 @@ deletes `/etc/csf/` entirely, removes `/usr/sbin/lfd`, removes
 `/usr/local/csf/`, and removes the CSF plugin from
 `/usr/local/directadmin/plugins/csf`. This is more aggressive than
 `DisableConflicts()` and sacrifices reversibility. The codified path
-keeps `/etc/csf/` intact and only renames binaries — full reversal is
-possible with `nftban firewall restore csf` or
-`nftban-installer --mode=restore`.
+keeps `/etc/csf/` intact and only renames binaries. Going back is a
+manual step, see [Reversibility](#reversibility).
 
 If the operator's intent is to permanently remove CSF (not just disarm
 it), `da build remove_csf` is the DirectAdmin canonical command for
@@ -170,22 +164,29 @@ not as a default disarm step.
 
 ## Reversibility
 
-The codified disarm is reversible:
+There is no automatic way back. `nftban firewall restore csf` refuses and
+changes nothing, and `nftban-installer --mode=restore` only reports a
+decision.
+
+The takeover writes a backup before it stops anything:
 
 ```
-nftban firewall restore csf
+/var/lib/nftban/backup/conflicts_fix_<UTC>_takeover/
+  MANIFEST   unit states and copied files
+  RESTORE    the commands that put the rules, the configuration and the units back
+  files/     the copied configuration
 ```
 
-Or equivalently:
+To go back by hand, from a root shell with a second way into the host:
 
-```
-/usr/lib/nftban/bin/nftban-installer --mode=restore
-```
-
-This relies on the cron-backup manifest (`/var/lib/nftban/state/csf-cron-backup/`).
-Hosts disarmed via the manual route — where the manifest may be
-absent or non-conformant — will see the restore path soft-skip
-gracefully.
+1. Read the `RESTORE` file.
+2. Rename `/usr/sbin/csf.disabled` and `/usr/sbin/lfd.disabled` back.
+3. On DirectAdmin run `da build set csf yes`.
+4. Disable NFTBan first, so that two firewalls do not run together:
+   `nftban disable all --flush-rules`. The host has no firewall until the
+   next step ends.
+5. Run the commands of the `RESTORE` file. The CSF cron files are not in it;
+   their record is in `/var/lib/nftban/state/csf-cron-backup/`.
 
 ## Anti-patterns
 
@@ -233,7 +234,6 @@ environment-variable level. The PR-22B gate semantics are unchanged.
 | Installer dispatch | `cmd/nftban-installer/main.go` | `--mode=upgrade --panel-auto-takeover` |
 | Core disarm | `internal/installer/switchop/takeover.go` | 32 (`DisableConflicts()`) |
 | Per-service stop+mask+reset-failed | `internal/installer/switchop/takeover.go` | 38–66 |
-| iptables flush | `internal/installer/switchop/takeover.go` | 69–82 |
 | `WriteCronBackupManifest()` | `internal/installer/switchop/cron_manifest.go` | 158 |
 | CSF binary rename | `internal/installer/switchop/takeover.go` | 133 |
 | DA watchdog flip | `internal/installer/switchop/takeover.go` | 251 (`disarmDAWatchdog()`) |

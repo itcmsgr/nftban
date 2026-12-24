@@ -273,6 +273,9 @@ DESCRIPTION:
   There is no dry-run or validate-only mode: 'sync --dry-run' and
   'sync validate' refuse and change nothing.
 
+  A /0 line in a whitelist file is ignored and not listed here;
+  'nftban whitelist verify' names it.
+
 EXIT CODES:
   0   completed; every requested set committed
   1   failed, refused, or usage error

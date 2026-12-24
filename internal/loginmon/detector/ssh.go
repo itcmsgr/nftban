@@ -95,7 +95,39 @@ var (
 	sshTooManySuffix  = []byte(": Too many authentication failures")
 	sshInvalidUserPfx = []byte("invalid user ")
 	sshAuthUserPfx    = []byte("authenticating user ")
+	sshDisconnecting  = []byte("Disconnecting ")
 )
+
+// sshMaxMessage: a longer sshd message names no trustworthy peer. sshd hands syslog at most 500
+// characters. A pre-auth message is escaped twice, so one username byte can take 5 characters and
+// push the real peer off the end; journald then removes trailing spaces, so the cut line can be
+// about 100 characters shorter than 500. A genuine failure line is far below this limit.
+const sshMaxMessage = 384
+
+// sshDisconnectReason reports whether a "Disconnecting <who> <ip> port <n>: <reason>" message has
+// the one reason that is scored, written by sshd. Other reasons repeat client text AFTER the peer
+// (username change, unknown service name), and that text can copy the scored reason too. sshd cuts
+// a username at its first ':', so a second " port <digits>:" means the reason is client text.
+func sshDisconnectReason(msg []byte) bool {
+	head, ok := bytes.CutSuffix(bytes.TrimSuffix(msg, []byte(" [preauth]")), sshTooManySuffix)
+	if !ok {
+		return false
+	}
+	for {
+		i := bytes.Index(head, []byte(" port "))
+		if i < 0 {
+			return true
+		}
+		head = head[i+len(" port "):]
+		k := 0
+		for k < len(head) && head[k] >= '0' && head[k] <= '9' {
+			k++
+		}
+		if k > 0 && k < len(head) && head[k] == ':' {
+			return false
+		}
+	}
+}
 
 // isSSHProgram reports whether a syslog program name is sshd's (OpenSSH < 9.8 "sshd",
 // 9.8+ "sshd-session", 10.x "sshd-auth").
@@ -187,6 +219,10 @@ func (d *SSHDetector) detectSource(src Source, line []byte) Result {
 	if f == nil {
 		// v1.238: confirmed success, checked only after every failure form.
 		return fromBool(d.detectAccepted(msg))
+	}
+	if len(msg) >= sshMaxMessage ||
+		bytes.HasPrefix(f.phrase, sshDisconnecting) && !sshDisconnectReason(msg) {
+		return rejected(RejectAmbiguousPeer)
 	}
 	addr, tokStart, ok := sshPeer(msg, f.fromForm)
 	if !ok {

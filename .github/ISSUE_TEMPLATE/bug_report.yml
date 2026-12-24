@@ -12,7 +12,7 @@ body:
         Use this form to report bugs reproducible on Linux servers (Debian/Ubuntu/RHEL/Rocky/Alma/Fedora).
         Please include exact commands, outputs, and versions. Mask any sensitive data (real IPs, keys, domains).
 
-        **Quick option:** Run `sudo nftban support` to generate a support bundle with all diagnostic info automatically collected (credential values are redacted). Do not attach the `.tar.gz` to this public issue; a maintainer will ask for it privately if needed.
+        **Quick option:** Run `nftban support` from a root shell to generate a support bundle with all diagnostic info automatically collected (credential values are redacted). Do not attach the `.tar.gz` to this public issue; a maintainer will ask for it privately if needed.
 
         **Not for feature requests** — use "💡 Feature Request" instead.
 
@@ -38,7 +38,7 @@ body:
         3. …
         4. Observed error: …
       placeholder: |
-        1. Run: sudo nftban geoip update
+        1. Run: nftban geoip update
         2. Check: sudo nft list set ip nftban_v4 feeds
         3. Compare: journalctl -u nftban --no-pager -n 50
         4. Error appears: …
@@ -148,7 +148,7 @@ body:
       description: "Paste relevant commands and their outputs. Mask sensitive data."
       placeholder: |
         Command:
-        sudo nftban status
+        nftban status
 
         Output:
         <paste here>
@@ -178,10 +178,10 @@ body:
     id: health_check
     attributes:
       label: "Health Check Output"
-      description: "Output of: sudo nftban health check"
+      description: "Output of: nftban health check"
       placeholder: |
         ```text
-        sudo nftban health check
+        nftban health check
         (paste output here)
         ```
     validations:
@@ -228,6 +228,6 @@ body:
         ---
         **Tip:** Generate a support bundle now and keep it ready:
         ```bash
-        sudo nftban support
+        nftban support
         # Do not attach it here; a maintainer will ask for it privately if needed
         ```

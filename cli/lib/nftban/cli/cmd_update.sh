@@ -209,6 +209,12 @@ EOF
     printf "  │ Package Family:   %-38s │\n" "$family"
     printf "  │ Expected Package: %-38s │\n" "$expected_pkg"
     echo "  └─────────────────────────────────────────────────────────┘"
+    # v1.241 UX-01: say so when no release publishes the package this host would need.
+    if [[ "$expected_pkg" != "unknown" ]] && ! _nftban_package_published "$expected_pkg"; then
+        echo "  ⚠️  $expected_pkg is NOT published: NFTBan ships no package for ${distro} ${version}."
+        local _pub; _pub=$(_nftban_published_packages)
+        echo "     Published: ${_pub//$'\n'/ }"
+    fi
     echo ""
 
     echo "  ┌─────────────────────────────────────────────────────────┐"
@@ -248,12 +254,14 @@ EOF
     case "$family" in
         rpm)
             echo "    • el9 packages work on: RHEL 9, Rocky 9, Alma 9, CentOS Stream 9"
-            echo "    • el10 packages work on: RHEL 10, Fedora 39+, CentOS Stream 10"
+            echo "    • el10 packages work on: RHEL 10, Rocky 10, Alma 10, CentOS Stream 10 (Fedora: not tested)"
             echo "    • Installing el10 on el9 will FAIL (glibc incompatibility)"
             ;;
         deb)
-            echo "    • Debian packages: debian11, debian12, debian13"
-            echo "    • Ubuntu packages: ubuntu20.04, ubuntu22.04, ubuntu24.04, ubuntu26.04"
+            # v1.241 UX-01: from the published-package list (debian11 / ubuntu20.04 were
+            # listed here but are not published).
+            echo "    • Debian packages: $(_nftban_published_targets debian)"
+            echo "    • Ubuntu packages: $(_nftban_published_targets ubuntu)"
             echo "    • Debian packages MAY work on Ubuntu (with warnings)"
             echo "    • Ubuntu packages will NOT work on Debian"
             ;;
@@ -409,7 +417,7 @@ _cmd_update_main() {
     # Check root (pre-lock — nothing acquired yet, nothing to release)
     if [[ $EUID -ne 0 ]]; then
         _update_log ERROR "PolicyKit/polkit authorization failed or insufficient privileges"
-        _update_log INFO "Hint: update requires elevated privileges; members of the nftban group are authorized via PolicyKit/polkit rules."
+        _update_log INFO "Hint: run this command from a root shell; membership of the nftban group is not enough."
         return 1
     fi
 
@@ -1465,7 +1473,7 @@ _cmd_update_recommit() {
 
     if [[ $EUID -ne 0 ]]; then
         _update_log ERROR "PolicyKit/polkit authorization failed or insufficient privileges"
-        _update_log INFO "Hint: update recommit requires elevated privileges; members of the nftban group are authorized via PolicyKit/polkit rules."
+        _update_log INFO "Hint: run this command from a root shell; membership of the nftban group is not enough."
         return 1
     fi
 
@@ -1481,10 +1489,25 @@ _cmd_update_recommit() {
     case $rc in
         0) _update_log OK "install_state recommitted: COMMITTED" ;;
         1) _update_log WARN "install_state remains DEGRADED — live assertions still failing (see above); not masking a real failure" ;;
-        5) _update_log INFO "Nothing to recommit (state is not DEGRADED, version mismatch, or no state file) — see above" ;;
+        5) _update_log WARN "Not recommitted: the installer gives the reason above" ;;
         *) _update_log ERROR "recommit failed (installer exit $rc)" ;;
     esac
     return $rc
+}
+
+# v1.241: the steps of 'update repair' are about packages. They say nothing about the firewall, so a
+# clean result is reported only after the validator read the kernel.
+_update_repair_summary() {
+    local rc=0
+    nftban firewall validate &>/dev/null || rc=$?
+    if [[ $rc -eq 0 ]]; then
+        echo "  Package repair finished. The firewall check passed."
+        return 0
+    fi
+    echo "  Package repair finished, but the firewall check did not pass (exit $rc)."
+    echo "  The state and the reason:   nftban status"
+    echo "  To load missing rules:      /usr/lib/nftban/bin/nftban-installer --repair"
+    return 1
 }
 
 _cmd_update_repair() {
@@ -1501,7 +1524,7 @@ _cmd_update_repair() {
     # Check root
     if [[ $EUID -ne 0 ]]; then
         _update_log ERROR "PolicyKit/polkit authorization failed or insufficient privileges"
-        _update_log INFO "Hint: update repair requires elevated privileges; members of the nftban group are authorized via PolicyKit/polkit rules."
+        _update_log INFO "Hint: run this command from a root shell; membership of the nftban group is not enough."
         return 1
     fi
 
@@ -1630,7 +1653,7 @@ _cmd_update_repair() {
     echo ""
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     if [[ $repair_status -eq 0 ]]; then
-        echo "  Repair completed successfully"
+        _update_repair_summary || repair_status=1
     else
         echo "  Repair completed with warnings"
         echo "  If issues persist, try: nftban update force"
@@ -2072,8 +2095,13 @@ _cmd_update_verify() {
                 _vf_check "installer verdict: the record is for v${_vf_iver}, installed is v${_cur_ver} — the installer did not record a commit of the installed version. Recover with: nftban update force" "FAIL" ;;
             COMMITTED|"")
                 _vf_check "installer verdict: ${_vf_istate:-none recorded} (no terminal failure)" "PASS" ;;
+            # UX-13d (v1.241): the old "Recover with: nftban firewall rebuild" was wrong:
+            # a rebuild never rewrites install_state, so this check kept failing on re-run.
+            # The recovery depends on the state (FAILED_REBUILD must NOT use --repair), so it
+            # is not chosen here: 'nftban status' prints the installer's RECOVERY_CLASS block
+            # (nftban_render_install_transaction_truth) whenever the state is not COMMITTED.
             *)
-                _vf_check "installer verdict: $_vf_istate — the installer did NOT commit this version. Recover with: nftban firewall rebuild   (then re-run this verification)" "FAIL" ;;
+                _vf_check "installer verdict: $_vf_istate — the installer did NOT commit this version. 'nftban status' shows the recovery for this state ('Install transaction' block); then re-run this verification" "FAIL" ;;
         esac
     else
         _vf_check "installer verdict: no state file (older install)" "PASS"
@@ -2207,6 +2235,35 @@ _cmd_update_auto_apply() {
     return $?
 }
 
+# _update_args_ok <subcommand> [args...]: v1.241 an argument that the subcommand does not use is refused
+# before anything is downloaded or replaced. 'update github --dryrun' skipped the unknown option and ran
+# a real update. rc 0 = go on, 1 = refused (reason on stderr), 2 = help was asked for.
+_update_args_ok() {
+    local sub="$1" arg pos="" bad=""
+    shift
+    for arg in "$@"; do
+        case "$sub:$arg" in
+            *:--json|*:-j|*:--plain|*:--quiet) ;;
+            *:help|*:--help|*:-h) return 2 ;;
+            github:rollback|github:--rollback|git:rollback|git:--rollback|local:rollback|local:--rollback) return 0 ;;
+            github:--force|github:-f|github:force|github:reinstall|github:--skip-checksum|github:repair|github:--repair|github:fix|github:list|github:--list) ;;
+            git:--force|git:-f|git:force|git:reinstall|git:repair|git:--repair|git:fix|git:list|git:--list) ;;
+            local:--force|local:-f|local:force|local:reinstall|local:repair|local:--repair|local:fix|local:list|local:--list) ;;
+            github:-*|git:-*|local:-*) bad="$arg"; break ;;
+            github:*|git:*|local:*) if [[ -n "$pos" ]]; then bad="$arg"; break; fi; pos="$arg" ;;
+            *) bad="$arg"; break ;;
+        esac
+    done
+    [[ -n "$bad" ]] || return 0
+    {
+        echo "ERROR: unexpected argument for 'nftban update ${sub}': '${bad//[^[:print:]]/?}'"
+        echo "No changes were made."
+        echo "  Show the forms:      nftban update help"
+        echo "  Check for a release: nftban update check"
+    } >&2
+    return 1
+}
+
 _cmd_update_help() {
     cat << EOF
 NFTBan Update - Multi-source update system
@@ -2222,7 +2279,9 @@ COMMANDS:
     github [VERSION]    Update from GitHub releases (RPM/DEB packages)
     git [BRANCH]        Update from git repository (requires git install)
     local PATH          Install from local directory path
-    force               Force reinstall/update (fixes dpkg, removes immutable flags)
+    force               Force reinstall/update (fixes dpkg, removes immutable flags).
+                        Also --force. Installs the package again when its version is
+                        already installed; success only when files were replaced
     rollback            Restore previous version from backup (fixes dpkg first)
     repair              Fix broken install (dpkg state, immutable flags, restore backup)
     recommit            Recompute a stale DEGRADED install_state from live post-install
@@ -2315,6 +2374,8 @@ AUTO-UPDATE:
     works either way.
     The apply timer must be enabled explicitly with notification email:
       nftban update auto enable --email admin@example.com
+    Known limitation (v1.241): the automatic installation does not complete.
+    The update check works; install with 'nftban update'.
 
     Email is resolved in order:
       1. --email argument (explicit)
@@ -2459,7 +2520,7 @@ _update_auto_enable() {
     # Check root
     if [[ $EUID -ne 0 ]]; then
         _update_log ERROR "PolicyKit/polkit authorization failed or insufficient privileges"
-        _update_log INFO "Hint: enabling auto-update requires elevated privileges; members of the nftban group are authorized via PolicyKit/polkit rules. Then: nftban update auto enable --email EMAIL"
+        _update_log INFO "Hint: run this command from a root shell; membership of the nftban group is not enough. Then: nftban update auto enable --email EMAIL"
         return 1
     fi
 
@@ -2567,6 +2628,8 @@ EOF
     echo "  Schedule:          Weekly, Sunday 4:00 AM (with 30min jitter)"
     echo "  Notification:      $resolved_email"
     echo "  Config:            $config_local"
+    echo "  Known limitation:  in v1.241 the automatic installation does not complete;"
+    echo "                     install a new version with: nftban update"
 
     # Show next run time if apply timer is active
     local next_run=""
@@ -2594,7 +2657,7 @@ _update_auto_disable() {
     # Check root
     if [[ $EUID -ne 0 ]]; then
         _update_log ERROR "PolicyKit/polkit authorization failed or insufficient privileges"
-        _update_log INFO "Hint: disabling auto-update requires elevated privileges; members of the nftban group are authorized via PolicyKit/polkit rules."
+        _update_log INFO "Hint: run this command from a root shell; membership of the nftban group is not enough."
         return 1
     fi
 
@@ -3227,6 +3290,15 @@ nftban_cmd_update() {
     fi
 
     case "$cmd" in
+        github|git|local|force|--force|reinstall|repair|--repair|fix|recommit|--recommit|revalidate)
+            local _uargs=0
+            _update_args_ok "$cmd" "$@" || _uargs=$?
+            if [[ $_uargs -eq 2 ]]; then _cmd_update_help; return 0; fi
+            [[ $_uargs -eq 0 ]] || return 1
+            ;;
+    esac
+
+    case "$cmd" in
         check|--check|-c)
             _cmd_update_check "$@"
             ;;
@@ -3249,10 +3321,10 @@ nftban_cmd_update() {
                         _cmd_update_repair; return $? ;;
                     rollback|--rollback)
                         # v1.139.2: pass "$@" so _do_rollback's help-guard sees --help/-h/help
-                        _update_banner; echo ""; _do_rollback "$@"; return $? ;;
+                        shift; _update_banner; echo ""; _do_rollback "$@"; return $? ;;
                     list|--list)
                         _update_banner; _list_backups; return $? ;;
-                    -*) shift ;;  # Skip unknown flags
+                    -*) shift ;;  # output flags only: _update_args_ok refused the others
                     *) version_arg="$1"; shift ;;
                 esac
             done
@@ -3271,7 +3343,7 @@ nftban_cmd_update() {
                         _cmd_update_repair; return $? ;;
                     rollback|--rollback)
                         # v1.139.2: pass "$@" so _do_rollback's help-guard sees --help/-h/help
-                        _update_banner; echo ""; _do_rollback "$@"; return $? ;;
+                        shift; _update_banner; echo ""; _do_rollback "$@"; return $? ;;
                     list|--list)
                         _update_banner; _list_backups; return $? ;;
                     -*) shift ;;
@@ -3293,7 +3365,7 @@ nftban_cmd_update() {
                         _cmd_update_repair; return $? ;;
                     rollback|--rollback)
                         # v1.139.2: pass "$@" so _do_rollback's help-guard sees --help/-h/help
-                        _update_banner; echo ""; _do_rollback "$@"; return $? ;;
+                        shift; _update_banner; echo ""; _do_rollback "$@"; return $? ;;
                     list|--list)
                         _update_banner; _list_backups; return $? ;;
                     -*) shift ;;
@@ -3407,7 +3479,7 @@ nftban_cmd_update() {
                 # in this same release.
                 _v144_error_with_hint \
                     "Unknown command: $cmd" \
-                    "Valid: list, latest, channel, check, rollback, history, debug, auto (default); also accepts a version string like 1.144.0" \
+                    "Valid: check, status, github [VERSION], git, local, force, repair, recommit, rollback, list, history, auto, preflight, verify, auto-apply" \
                     "nftban update help"
                 return $?
             fi

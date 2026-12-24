@@ -37,6 +37,8 @@ Type=oneshot
 # --auto-heal`, or (root-level) systemctl start nftban-health-fix.service.
 User=nftban
 Group=nftban
+# Files are 0640 (fhs-spec); without this they are created 0644 and reported as drift (v1.241).
+UMask=0027
 
 # health check: Go validator truth table, read-only.
 # --cache-status: write the verdict to /var/cache/nftban/health/health_status.cache for the

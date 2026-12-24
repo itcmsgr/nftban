@@ -426,9 +426,10 @@ const (
 	CodeModuleDegraded = "VAL-MODULE-001"
 
 	// Service findings (B80-4)
-	CodeServiceDown = "VAL-SERVICE-001" // required service not active
-	CodeTimerNone   = "VAL-TIMER-001"   // v1.83: no nftban timers active
-	CodeTimerError  = "VAL-TIMER-002"   // v1.83: timer query failed
+	CodeServiceDown   = "VAL-SERVICE-001" // required service not active
+	CodeServiceDomain = "VAL-SERVICE-002" // v1.241: nftband not proven in nftband_t (SELinux Enforcing)
+	CodeTimerNone     = "VAL-TIMER-001"   // v1.83: no nftban timers active
+	CodeTimerError    = "VAL-TIMER-002"   // v1.83: timer query failed
 
 	// Module-specific findings (M81-4)
 	CodeGeobanDBMissing    = "VAL-GEOBAN-001"   // geoip lookup database missing/empty/old (lookups, not GeoBan blocking)

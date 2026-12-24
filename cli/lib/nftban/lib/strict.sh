@@ -197,7 +197,7 @@ nftban_try() {
 nftban_require_root() {
     if [[ "${EUID}" -ne 0 ]]; then
         echo "ERROR: PolicyKit/polkit authorization failed or insufficient privileges" >&2
-        echo "Hint: this operation requires elevated privileges; members of the nftban group are authorized via PolicyKit/polkit rules." >&2
+        echo "Hint: run this command from a root shell; membership of the nftban group is not enough." >&2
         # v1.142 UX-C6: emit the actionable re-run hint (root shell form,
         # with anti-pattern warning; v1.240 no sudo form, polkit wording).
         # Defensive: cmd_common may not be loaded yet when strict.sh is sourced very early.

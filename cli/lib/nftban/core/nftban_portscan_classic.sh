@@ -579,7 +579,7 @@ _PORTSCAN_CLASSIC_SHIPPED_LOG_FILE="/var/log/kern.log"
 _nftban_portscan_classic_journal_usable() {
     command -v journalctl &>/dev/null || return 1
     local probe
-    probe=$(journalctl -k -n 1 -q --no-pager 2>/dev/null) || return 1
+    probe=$(LC_ALL=C journalctl -k -n 1 -q --no-pager 2>/dev/null) || return 1
     nftban_has_non_whitespace "$probe"
 }
 
@@ -966,7 +966,8 @@ _nftban_portscan_classic_read_file_source() {
 _nftban_portscan_classic_journal_fetch() {
     local out="$1" window="$2"
     local cursor_file="${PORTSCAN_CLASSIC_CURSOR_DIR}/journal.cursor"
-    local -a jcmd=(journalctl -k --no-pager --show-cursor)
+    # v1.241: LC_ALL=C: the parser reads English month names; a localized month made every line malformed.
+    local -a jcmd=(env LC_ALL=C journalctl -k --no-pager --show-cursor)
     local resumed=false
 
     if [[ "${PORTSCAN_CLASSIC_CURSOR_ENABLED:-true}" == "true" && -r "$cursor_file" ]]; then
@@ -998,7 +999,7 @@ _nftban_portscan_classic_journal_stream() {
         cat "$batch" 2>/dev/null || true
         return 0
     fi
-    { journalctl -k --since "${window} seconds ago" --no-pager 2>/dev/null || true; }
+    { LC_ALL=C journalctl -k --since "${window} seconds ago" --no-pager 2>/dev/null || true; }
 }
 
 # Commit a journald cursor atomically. Called ONLY after successful processing.

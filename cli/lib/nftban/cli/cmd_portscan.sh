@@ -87,6 +87,8 @@ COMMANDS:
                         SYN log coverage (kernel counters; --json: log_coverage)
     check               Run manual port scan check (parse logs)
     history             Show detected scans (last 24 hours)
+    stats               Show port scan statistics
+    sync                Sync port scan logs from the journal
     test                Test port scan detection rules
     mode                Show or set detection mode (auto|classic|suricata|hybrid)
     config              Show current configuration settings
@@ -168,14 +170,10 @@ EXAMPLES:
     nftban portscan test
 
 WHITELIST:
-    Create whitelist for monitoring/security tools:
-      /etc/nftban/portscan_whitelist.conf
-
-    Format (one IP/CIDR per line):
-      # Monitoring tools
-      192.168.1.100
-      10.0.0.0/8        # Internal network
-      203.0.113.0/24    # Security scanner
+    Port scan detection uses the NFTBan whitelist. Store a monitoring or
+    security tool, one address or network per command:
+      nftban whitelist add --static 203.0.113.10
+      nftban whitelist add --static 203.0.113.0/24
 
 LOG FILES:
     Detection logs: ${NFTBAN_LOG_DIR}/portscan.log
@@ -183,7 +181,7 @@ LOG FILES:
     Tracking database: /var/lib/nftban/portscan/tracker.db
 
 REQUIREMENTS:
-    • Elevated privileges (members of the nftban group are authorized via PolicyKit/polkit for enable/disable commands)
+    • A root shell for enable and disable (membership of the nftban group is not enough)
     • nftables >= 0.9.0
     • Kernel logging enabled
 
@@ -537,10 +535,18 @@ nftban_cmd_portscan() {
         # call tree — a bare call here let a failed enable/disable fall through
         # to the `return 0` below.
         enable)
+            # v1.241: a name after it was dropped and the WHOLE module was switched. 'all' says the same.
+            [[ "${1:-}" != "all" ]] || shift
+            (( $# == 0 )) || nftban_refuse_extra_args "portscan enable" \
+                "Usage: nftban portscan enable. It switches the whole module. There is no dry run." "$@" || return 1
             nftban_portscan_enable || return $?
             ;;
 
         disable)
+            # v1.241: a name after it was dropped and the WHOLE module was switched. 'all' says the same.
+            [[ "${1:-}" != "all" ]] || shift
+            (( $# == 0 )) || nftban_refuse_extra_args "portscan disable" \
+                "Usage: nftban portscan disable. It switches the whole module. There is no dry run." "$@" || return 1
             nftban_portscan_disable || return $?
             ;;
 
@@ -698,6 +704,10 @@ nftban_cmd_portscan() {
             local mode_subcmd="${1:-show}"
             shift || true
             local mode_arg="${1:-}"
+            shift || true
+            # v1.241: words after the mode were dropped and the mode was changed.
+            [[ "$mode_subcmd" != "set" ]] || (( $# == 0 )) || nftban_refuse_extra_args "portscan mode set" \
+                "Usage: nftban portscan mode set <mode>. Show the modes: nftban portscan mode. There is no dry run." "$@" || return 1
             _nftban_portscan_mode "$mode_subcmd" "$json_mode" "$mode_arg"
             ;;
 

@@ -56,6 +56,18 @@ log_error() {
     echo -e "${RED}[AUTOHEAL]${NC} $*"
 }
 
+# v1.241 FS-NOFOLLOW-001 (D13/D14): _ah_as_dir_owner DIR COMMAND...
+# Runs COMMAND as the account that owns DIR, so root writes nothing by name in a directory that
+# another account can change. Returns 3 when this process may not switch account (EL maintenance unit).
+_ah_as_dir_owner() {
+    local ids
+    ids="$(stat -c '%u %U' -- "$1" 2>/dev/null)" || return 1
+    shift
+    if [ "${ids%% *}" = "$EUID" ]; then (cd / && "$@"); return; fi
+    runuser -u "${ids#* }" -- true >/dev/null 2>&1 </dev/null || return 3
+    (cd / && runuser -u "${ids#* }" -- "$@")
+}
+
 # Check if running as root
 if [ "$(id -u)" -ne 0 ]; then
     log_error "PolicyKit/polkit authorization failed or insufficient privileges"
@@ -278,7 +290,13 @@ if [ ! -f "$SYSTEM_CONF" ]; then
     NFTBAN_GID=$(getent group nftban | cut -d: -f3)
     NFTBAN_AUDITORS_GID=$(getent group nftban-auditor | cut -d: -f3)
 
-    cat > "$SYSTEM_CONF" <<EOF
+    # Same way as nftban_health_fix_system_config (core/nftban_health_fixes.sh); a link is refused.
+    _ah_rc=0
+    # shellcheck disable=SC2016  # expanded by the inner shell
+    [ ! -L "$SYSTEM_CONF" ] && _ah_as_dir_owner "${SYSTEM_CONF%/*}" sh -c '
+        t=$(mktemp "$1.XXXXXX") || exit 1
+        if cat > "$t" && chmod 0644 "$t" && mv -fT "$t" "$1"; then exit 0; fi
+        rm -f "$t"; exit 1' _ "$SYSTEM_CONF" <<EOF || _ah_rc=$?
 # NFTBan System Configuration
 # Auto-generated during installation
 # v1.0 simplified 2-group model: nftban + nftban-auditor
@@ -287,9 +305,15 @@ NFTBAN_GID=$NFTBAN_GID
 NFTBAN_AUDITORS_GID=$NFTBAN_AUDITORS_GID
 EOF
 
-    chmod 644 "$SYSTEM_CONF"
-    chown root:nftban "$SYSTEM_CONF"
-    log_info "Created $SYSTEM_CONF"
+    if [ "$_ah_rc" -eq 0 ]; then
+        log_info "Created $SYSTEM_CONF"
+    elif [ -L "$SYSTEM_CONF" ]; then
+        log_warn "Not written: $SYSTEM_CONF is a link (ls -l $SYSTEM_CONF)"
+    elif [ "$_ah_rc" -eq 3 ]; then
+        log_warn "Not written: $SYSTEM_CONF (this process may not switch account). From a root shell: nftban health fix config"
+    else
+        log_warn "Cannot write $SYSTEM_CONF"
+    fi
 fi
 
 # =============================================================================
@@ -421,7 +445,7 @@ fi
 log_info "Checking configuration files..."
 
 if [ ! -f "${NFTBAN_CONFIG_DIR}/nftban.conf" ]; then
-    log_warn "Main configuration missing - please run: nftban config init"
+    log_warn "Main configuration missing: ${NFTBAN_CONFIG_DIR}/nftban.conf. Restore it from a backup or from the NFTBan package."
 fi
 
 # =============================================================================
@@ -772,28 +796,15 @@ if systemctl list-unit-files suricata.service &>/dev/null 2>&1; then
     EVE_LOG="${NFTBAN_SURICATA_EVE_LOG:-/var/log/nftban/suricata/eve-alerts.json}"
     EVE_DIR=$(dirname "$EVE_LOG")
 
-    # Bug fix v1.12.9: Detect Suricata user (suricata on RHEL, root on Debian/Ubuntu)
-    if id suricata >/dev/null 2>&1; then
-        SURI_USER="suricata"
-    else
-        SURI_USER="root"
-    fi
-
-    # CRITICAL: Create EVE directory and file if missing
-    # Bug fix v1.12.8: Suricata 7.x with threaded:yes only creates file on first event
-    # nftban-suricata daemon requires file to exist on startup
-    if [ ! -d "$EVE_DIR" ]; then
-        mkdir -p "$EVE_DIR" 2>/dev/null || return 1
-        chown "${SURI_USER}:nftban" "$EVE_DIR" 2>/dev/null
-        chmod 770 "$EVE_DIR" 2>/dev/null
-        log_info "Created Suricata log directory: $EVE_DIR (owner: $SURI_USER)"
-    fi
-
+    # The directory comes from the FHS spec (section 1 and `permissions enforce` above). The file is
+    # created when it is missing: with a running Suricata the health check reports an error without it,
+    # and Suricata 7.x with threaded:yes creates it only on the first event.
+    # v1.241 FS-NOFOLLOW-001 (D13/D14): created new (never through a link) by the owner of the directory.
+    _ah_rc=0
     if [ ! -f "$EVE_LOG" ]; then
-        touch "$EVE_LOG" 2>/dev/null
-        chown "${SURI_USER}:nftban" "$EVE_LOG" 2>/dev/null
-        chmod 640 "$EVE_LOG" 2>/dev/null
-        log_info "Created Suricata EVE log file: $EVE_LOG"
+        # shellcheck disable=SC2016  # expanded by the inner shell
+        _ah_as_dir_owner "$EVE_DIR" bash -c '[ ! -e "$1" ] && umask 0137 && set -C && : > "$1"' _ "$EVE_LOG" 2>/dev/null || _ah_rc=$?
+        if [ "$_ah_rc" -eq 0 ]; then log_info "Created Suricata EVE log file: $EVE_LOG"; fi
     fi
 
     if [ -f "$EVE_LOG" ]; then
@@ -803,6 +814,8 @@ if systemctl list-unit-files suricata.service &>/dev/null 2>&1; then
         else
             log_warn "Suricata eve-alerts.json not recently updated - may not be capturing traffic"
         fi
+    elif [ "$_ah_rc" -eq 3 ]; then
+        log_warn "Not created: $EVE_LOG (this process may not switch account); Suricata creates it on its first event"
     else
         log_warn "Failed to create Suricata eve-alerts.json at $EVE_LOG"
     fi

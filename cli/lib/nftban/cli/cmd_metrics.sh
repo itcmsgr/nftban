@@ -350,6 +350,9 @@ nftban_metrics_enable() {
                 shift
                 ;;
             *)
+                # v1.241: an unknown option was dropped and local Prometheus was set up instead.
+                nftban_refuse_extra_args "metrics enable" \
+                    "Usage: nftban metrics enable [--force] | --pro | --remote --url URL [--token FILE] [--labels KEY=VAL,...]" "$1" || return 1
                 shift
                 ;;
         esac
@@ -385,11 +388,8 @@ nftban_metrics_enable() {
     if [[ "$force" != "true" ]] && \
        systemctl is-active prometheus &>/dev/null && \
        systemctl is-active nftban-unified-exporter.timer &>/dev/null; then
-        echo "Prometheus metrics already enabled"
-        echo ""
-        echo "Prometheus:  http://${NFTBAN_METRICS_PROMETHEUS_ADDR}/"
-        echo "Metrics:     http://${NFTBAN_METRICS_NODE_EXPORTER_ADDR}/metrics"
-        echo ""
+        echo "Prometheus and the NFTBan exporter timer already run. Nothing changed."
+        nftban_metrics_status
         return 0
     fi
 
@@ -430,32 +430,51 @@ nftban_metrics_enable() {
     # Final output
     echo ""
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    echo "Prometheus Metrics Enabled Successfully!"
-    echo ""
-    echo "Prometheus UI:   http://${NFTBAN_METRICS_PROMETHEUS_ADDR}/"
-    echo "Node Exporter:   http://${NFTBAN_METRICS_NODE_EXPORTER_ADDR}/metrics"
-    echo "NFTBan Metrics:  /var/lib/node_exporter/textfile_collector/nftban.prom"
-    echo "Collection:      Every 60 seconds"
-    echo ""
-    echo "Test: nftban metrics status"
+    echo "Metrics services started. What they deliver now:"
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    echo ""
+    nftban_metrics_status
 }
 
 # ==============================================================================
 # Command: nftban metrics disable
 # ==============================================================================
+# _metrics_stop_shipper — v1.241: stop the remote shipper (vmagent) that 'metrics enable --pro' or
+# '--remote' started. 'metrics disable' said "disabled" while vmagent went on sending. A vmagent
+# whose configuration NFTBan did not write is named and left alone. rc 1 = still running.
+_metrics_stop_shipper() {
+    local cfg="${NFTBAN_PRO_VMAGENT_CONFIG:-/etc/victoriametrics/vmagent.yml}"
+    systemctl is-active vmagent &>/dev/null || systemctl is-enabled vmagent &>/dev/null || return 0
+    if [[ -e "$cfg" && ! -r "$cfg" ]]; then
+        echo "ERROR: vmagent runs and its configuration ($cfg) cannot be read; it was not stopped and can go on sending metrics" >&2
+        return 1
+    fi
+    if ! grep -qE '^# vmagent Configuration - (User Backend|NFTBan Pro|Mode C2)' "$cfg" 2>/dev/null; then
+        echo "  vmagent is not set up by NFTBan ($cfg): left as it is"
+        return 0
+    fi
+    systemctl disable vmagent &>/dev/null || true
+    systemctl stop vmagent &>/dev/null || true
+    if systemctl is-active vmagent &>/dev/null || systemctl is-enabled vmagent &>/dev/null; then
+        echo "ERROR: vmagent was not stopped and can go on sending metrics. Run: systemctl disable --now vmagent" >&2
+        return 1
+    fi
+    echo "  ✓ Remote sending stopped (vmagent)"
+}
+
 nftban_metrics_disable() {
+    local _ship_rc=0
     echo ""
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo "  Disabling NFTBan Metrics Collection"
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo ""
 
+    _metrics_stop_shipper || _ship_rc=1
+
     # Check if already disabled
     if ! systemctl is-active prometheus &>/dev/null; then
-        echo "Metrics already disabled"
-        return 0
+        echo "The local Prometheus is not running; nothing else to stop"
+        return $_ship_rc
     fi
 
     # Stop metrics stack
@@ -491,6 +510,7 @@ nftban_metrics_disable() {
     fi
 
     echo ""
+    [[ $_ship_rc -eq 0 ]] || return 1
     echo "Metrics collection disabled"
     echo ""
 }
@@ -643,6 +663,31 @@ nftban_metrics_status() {
 
     echo ""
 
+    # Four separate facts about the Prometheus path. A running node_exporter does not mean that it
+    # reads the NFTBan file: the Debian/Ubuntu package reads its own directory. So ask the endpoint.
+    local _served="" _series=0 _body=""
+    if [[ "$prom_on" == "true" ]]; then
+        echo "Prometheus Export:"
+        echo "  Configured:        yes (NFTBAN_EXPORT_PROMETHEUS=true)"
+        if [[ -f "$prom_file" ]]; then
+            _series=$(grep -c '^nftban_' "$prom_file" 2>/dev/null) || true
+            echo "  Generated:         ${_series:-0} NFTBan series, $(( $(date +%s) - $(stat -c %Y "$prom_file" 2>/dev/null || echo 0) ))s old: $prom_file"
+        else
+            echo "  Generated:         no file yet: $prom_file"
+        fi
+        if ! command -v curl &>/dev/null; then
+            echo "  Local endpoint:    not measured (curl is not installed)"
+        elif _body=$(curl -fsS --max-time 5 "http://${NFTBAN_METRICS_NODE_EXPORTER_ADDR}/metrics" 2>/dev/null); then
+            _served=$(grep -c '^nftban_' <<<"$_body") || true
+            echo "  Local endpoint:    ${_served:-0} NFTBan series at http://${NFTBAN_METRICS_NODE_EXPORTER_ADDR}/metrics (measured now)"
+        else
+            _served="none"
+            echo "  Local endpoint:    no answer from http://${NFTBAN_METRICS_NODE_EXPORTER_ADDR}/metrics"
+        fi
+        echo "  Collection:        unknown (NFTBan does not check whether a Prometheus server collects these series)"
+        echo ""
+    fi
+
     # Per-path verdict. The textfile path is working when the producer runs and the file
     # was rewritten within 5 minutes (the timer runs every 60 s). A remote shipper (vmagent)
     # scrapes node_exporter, so on such a host node_exporter is part of the path.
@@ -658,8 +703,16 @@ nftban_metrics_status() {
         elif [[ "$vmagent_active" == "true" && "$node_exporter_running" != "true" ]]; then
             path_problem+=("Prometheus textfile: the remote shipper (vmagent) scrapes node_exporter, which is not running")
             next_cmd="${next_cmd:-nftban metrics enable}"
+        elif [[ "$node_exporter_running" == "true" && "$_served" == "none" ]]; then
+            path_problem+=("Prometheus textfile: Node Exporter runs but does not answer at ${NFTBAN_METRICS_NODE_EXPORTER_ADDR}")
+            next_cmd="${next_cmd:-check its listen address, or set NFTBAN_METRICS_NODE_EXPORTER_ADDR}"
+        elif [[ "$node_exporter_running" == "true" && "$_served" == "0" ]]; then
+            path_problem+=("Prometheus textfile: written, but Node Exporter serves no NFTBan series")
+            next_cmd="${next_cmd:-start Node Exporter with --collector.textfile.directory=${prom_file%/*} (this replaces its default directory; Debian/Ubuntu: ARGS in /etc/default/prometheus-node-exporter, then systemctl restart prometheus-node-exporter)}"
         else
-            path_ok+=("Prometheus textfile (updated ${_age}s ago)")
+            local _nolocal=""
+            [[ "$_served" == "none" ]] && _nolocal="; no local exporter serves it now"
+            path_ok+=("Prometheus textfile (updated ${_age}s ago${_nolocal})")
         fi
     fi
     # The Zabbix path: the exporter does not record the result of its sends, so this
@@ -678,8 +731,9 @@ nftban_metrics_status() {
         echo "No metrics export path is configured"
         echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
         echo ""
-        echo "To enable metrics collection:"
+        echo "To export metrics for Prometheus:"
         echo ""
+        echo "  nftban config set metrics NFTBAN_EXPORT_PROMETHEUS=true"
         echo "  nftban metrics enable"
         echo ""
     elif [[ "$exporter_running" != "true" ]]; then
@@ -745,6 +799,8 @@ nftban_cmd_metrics() {
             nftban_metrics_enable "$@"
             ;;
         disable)
+            (( $# == 0 )) || nftban_refuse_extra_args "metrics disable" \
+                "Usage: nftban metrics disable. It stops and disables the metrics services." "$@" || return 1
             nftban_metrics_disable
             ;;
         status)

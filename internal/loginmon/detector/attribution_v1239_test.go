@@ -97,7 +97,7 @@ func TestAttribution_SSH(t *testing.T) {
 			attrCase{"disconnected-invalid-user/" + cv.class, SourceJournal,
 				"sshd-session[9]: Disconnected from invalid user x " + cv.val + " " + attrP + " port 51234 [preauth]", attrP, 0, ReasonSSHPreauth},
 			attrCase{"disconnecting-too-many/" + cv.class, SourceJournal,
-				"sshd-session[9]: Disconnecting invalid user x " + cv.val + " port 1: " + attrP + " port 28340: Too many authentication failures [preauth]", attrP, 0, ReasonSSHTooManyFailures},
+				"sshd-session[9]: Disconnecting invalid user x " + cv.val + " port 1 " + attrP + " port 28340: Too many authentication failures [preauth]", attrP, 0, ReasonSSHTooManyFailures},
 		)
 	}
 	cs = append(cs,
@@ -109,6 +109,23 @@ func TestAttribution_SSH(t *testing.T) {
 		// Ambiguous: recognised phrase, no server-written peer.
 		attrCase{"ambiguous-trailing-text", SourceJournal, "sshd[1]: Invalid user a from " + attrS + " b", "", RejectAmbiguousPeer, 0},
 		attrCase{"ambiguous-unparseable", SourceJournal, "sshd[1]: Failed password for root from notanip port 22 ssh2", "", RejectAmbiguousPeer, 0},
+		// v1.241: the reason of "Disconnecting" repeats client text after the peer, cut at 100 characters.
+		attrCase{"change-of-username-forged-tail", SourceJournal, "sshd[1]: Disconnecting authenticating user root " + attrP + " port 57260: Change of username or service not allowed: (root,ssh-connection) -> (xxxxxxxxxxxx " + attrS + " port 22 [preauth]", "", RejectAmbiguousPeer, 0},
+		attrCase{"change-of-service-forged-tail-ipv6", SourceJournal, "sshd-session[1]: Disconnecting authenticating user root " + attrP + " port 57260: Change of username or service not allowed: (root,ssh-connection) -> (root,xx " + attrP6 + " port 22 [preauth]", "", RejectAmbiguousPeer, 0},
+		attrCase{"change-of-username-forged-server-suffix", SourceJournal, "sshd-session[1]: Disconnecting invalid user a " + attrP + " port 57260: Change of username or service not allowed: (a " + attrS + " port 22: Too many authentication failures [preauth]", "", RejectAmbiguousPeer, 0},
+		attrCase{"change-of-username-genuine", SourceJournal, "sshd[1]: Disconnecting authenticating user root " + attrP + " port 57260: Change of username or service not allowed: (root,ssh-connection) -> (admin,ssh-connection) [preauth]", "", RejectAmbiguousPeer, 0},
+		attrCase{"bad-service-forged-tail", SourceJournal, "sshd-session[1]: Disconnecting authenticating user root " + attrP + " port 40024: bad service request x " + attrS + " port 22 [preauth]", "", RejectAmbiguousPeer, 0},
+		attrCase{"bad-service-forged-server-suffix", SourceJournal, "sshd-session[1]: Disconnecting authenticating user root " + attrP + " port 32898: bad service request x " + attrS + " port 22: Too many authentication failures [preauth]", "", RejectAmbiguousPeer, 0},
+		attrCase{"bad-service-ipv6-peer", SourceJournal, "sshd-session[1]: Disconnecting authenticating user root 2001:db8:: port 32898: bad service request x " + attrS + " port 22: Too many authentication failures [preauth]", "", RejectAmbiguousPeer, 0},
+		attrCase{"disconnecting-too-many-ipv6-peer", SourceJournal, "sshd-session[1]: Disconnecting invalid user a 2001:db8:: port 32898: Too many authentication failures [preauth]", "2001:db8::", 0, ReasonSSHTooManyFailures},
+		// sshd cuts the message at 500 characters; the escaped username pushed the peer off it.
+		attrCase{"cut-disconnecting", SourceJournal, "sshd-session[1]: Disconnecting invalid user " + strings.Repeat(`\\377`, 90) + "aa " + attrS + " port 22", "", RejectAmbiguousPeer, 0},
+		attrCase{"cut-disconnecting-spaces-trimmed", SourceJournal, "sshd-session[1]: Disconnecting invalid user " + strings.Repeat(`\\377`, 72) + " 9.9.9.9 port 1", "", RejectAmbiguousPeer, 0},
+		attrCase{"cut-disconnecting-server-suffix", SourceJournal, "sshd-session[1]: Disconnecting invalid user " + strings.Repeat(`\\377`, 80) + " " + attrS + " port 22: Too many authentication failures", "", RejectAmbiguousPeer, 0},
+		attrCase{"cut-disconnected", SourceJournal, "sshd-session[1]: Disconnected from invalid user " + strings.Repeat(`\\377`, 85) + "aa " + attrS + " port 22 [preauth]", "", RejectAmbiguousPeer, 0},
+		attrCase{"cut-max-attempts-no-port", SourceJournal, "sshd-session[1]: error: maximum authentication attempts exceeded for invalid user " + strings.Repeat(`\\377`, 84) + " from 9.9.9.9", "", RejectAmbiguousPeer, 0},
+		// The phrase inside a username does not protect the client from being scored.
+		attrCase{"change-phrase-in-username-still-scored", SourceJournal, "sshd[1]: Failed password for invalid user a: Change of username or service not allowed: ( from " + attrP + " port 4242 ssh2", attrP, 0, ReasonSSHInvalidUser},
 		// Untagged / foreign tag: phrase present, not sshd's line.
 		attrCase{"untagged-logger", SourceJournal, "myapp[9]: Invalid user z from " + attrS + " port 1", "", RejectUntagged, 0},
 		attrCase{"foreign-tag-dovecot", SourceJournal, "dovecot[9]: Invalid user z from " + attrS + " port 1", "", RejectUntagged, 0},
@@ -209,6 +226,8 @@ func TestAttribution_FTP(t *testing.T) {
 		attrCase{"proftpd-plesk-journal-genuine", SourceJournal, "proftpd[3732797]: 192.0.2.1 (" + attrP + "[" + attrP + "]) - USER anonymous: no such user found from " + attrP + " [" + attrP + "] to 192.0.2.1:21", attrP, 0, ReasonFTPAuthFail},
 		attrCase{"pureftpd-no-prefix-trailing-bracket", SourceJournal, "pure-ftpd[1]: Authentication failed for user [x] [" + attrS + "]", "", RejectAmbiguousPeer, 0},
 		attrCase{"vsftpd-forged-fail-on-ok-line", SourceVsftpdFile, `Wed Dec  2 12:00:00 2026 [pid 1] [x] FAIL LOGIN: Client "` + attrS + `"] OK LOGIN: Client "` + attrP + `"`, "", RejectAmbiguousPeer, 0},
+		attrCase{"vsftpd-forged-fail-in-ftp-command", SourceVsftpdFile, `Wed Dec  2 12:00:00 2026 [pid 1] FTP command: Client "` + attrP + `", "USER FAIL LOGIN: Client "` + attrS + `", x"`, "", RejectAmbiguousPeer, 0},
+		attrCase{"vsftpd-forged-fail-in-anon-password", SourceVsftpdFile, `Wed Dec  2 12:00:00 2026 [pid 1] [ftp] OK LOGIN: Client "` + attrP + `", anon password "FAIL LOGIN: Client "` + attrS + `"`, "", RejectAmbiguousPeer, 0},
 		attrCase{"vsftpd-journal-ipv6", SourceJournal, `vsftpd[4]: [x] FAIL LOGIN: Client "` + attrP6 + `"`, attrP6, 0, ReasonFTPAuthFail},
 	)
 	runAttr(t, cs)
@@ -344,6 +363,25 @@ func TestAttribution_TagFormCoverage(t *testing.T) {
 			if !res.Matched || res.Verdict.IP.String() != f.want {
 				t.Errorf("%s/%s: res=%+v, want ip=%s\n  %s", strings.SplitN(f.tag, "[", 2)[0], hn, res, f.want, line)
 			}
+		}
+	}
+}
+
+// v1.241: a remote party can choose a recipient, a subject or the server a message is delivered to.
+func TestEximCandidate_OnlyTheFailureLine(t *testing.T) {
+	for _, l := range []string{
+		"2026-12-02 12:30:05 1rABCd-000123-4x => authenticator-failed@example.test R=dnslookup T=remote_smtp H=mx.example.test [" + attrS + "]:25 C=\"250 ok\"",
+		"2026-12-02 12:30:05 1rABCd-000123-4x <= a@example.test H=(h) [" + attrP + "] P=esmtp S=9 T=\"x authenticator failed for [" + attrS + "]\"",
+		"2026-12-02 12:30:05 SMTP syntax error in \"AUTH authenticator failed for [" + attrS + "]\" H=(h) [" + attrP + "]:4",
+	} {
+		if r := NewRegistry().DetectFrom(SourceEximMainlog, []byte(l)); r.Matched {
+			t.Errorf("ip=%s taken from a line that is not a failed login\n  %s", r.Verdict.IP, l)
+		}
+	}
+	for _, h := range []string{"2026-12-02 12:30:05 ", "2026-12-02 12:30:05.123 +0200 [1234] ", ""} {
+		l := h + "my_authenticator authenticator failed for (h) [" + attrP + "]:4: 535 Incorrect authentication data (set_id=a)"
+		if r := NewRegistry().DetectFrom(SourceEximMainlog, []byte(l)); !r.Matched || r.Verdict.IP.String() != attrP {
+			t.Errorf("genuine failure not detected (reject=%d)\n  %s", r.Reject, l)
 		}
 	}
 }

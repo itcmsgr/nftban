@@ -89,7 +89,7 @@ nftban_cmd_emulate() {
                     fi
                     ip="$1"
                 elif [[ -z "$proto" && "$1" =~ ^(tcp|udp|icmp|icmpv6)$ ]]; then
-                    # Positional protocol (e.g., nftban emulate 8.8.8.8 tcp 111 in)
+                    # Positional protocol (e.g., nftban emulate 192.0.2.10 tcp 111 in)
                     proto="$1"
                 elif [[ -z "$port" && -n "$proto" && "$1" =~ ^[0-9]+$ ]]; then
                     # Positional port (must follow protocol)
@@ -225,10 +225,10 @@ USAGE:
     (aliases: nftban verify ..., nftban explain ...)
 
 DESCRIPTION:
-    Predicts what the loaded firewall does with a NEW inbound packet from
-    the specified IP. The engine (nftban-core) reads the live ruleset and
+    Predicts what the loaded firewall does with a NEW inbound or forwarded
+    packet from the specified IP. The engine (nftban-core) reads the live ruleset and
     walks every chain the packet passes on the ingress, prerouting and
-    input hooks, including module chains jumped from the anchors, and the
+    input (or forward) hooks, including module chains jumped from the anchors, and the
     sets they use. A prediction, not a proof: the kernel decides.
 
     ALLOWED / BLOCKED only when every rule that could decide the packet
@@ -236,7 +236,7 @@ DESCRIPTION:
       NOT SIMULATED  a rule on the path depends on something the engine
                      does not model (rate meters, connection counts,
                      arrival interface, NAT such as Docker published ports,
-                     the forward and output chains); the rule is named.
+                     the output chain); the rule is named.
       UNKNOWN        the data was unavailable (nftban-core missing, nft
                      failed, a chain or set could not be read); the error
                      is shown.
@@ -259,20 +259,23 @@ OPTIONS:
 
 EXAMPLES:
     # Basic IP check (whitelist/blacklist only)
-    nftban emulate 8.8.8.8
+    nftban emulate 192.0.2.10
 
     # Check if port is allowed (positional args)
-    nftban emulate 8.8.8.8 tcp 22
-    nftban emulate 8.8.8.8 tcp 111
+    nftban emulate 192.0.2.10 tcp 22
+    nftban emulate 192.0.2.10 tcp 111
 
     # Check with flags
-    nftban emulate 8.8.8.8 --proto tcp --port 22
+    nftban emulate 192.0.2.10 --proto tcp --port 22
 
-    # Outbound and forwarded traffic are reported NOT SIMULATED
+    # Forwarded packet (to a container or a network behind this host)
+    nftban emulate 192.0.2.10 --proto tcp --port 443 --direction fwd
+
+    # Outbound traffic is reported NOT SIMULATED
     nftban emulate 192.0.2.10 --direction out
 
     # JSON output for scripts/API
-    nftban emulate 8.8.8.8 --json
+    nftban emulate 192.0.2.10 --json
 
     # Check if internal IP is whitelisted
     nftban emulate 10.0.0.1
@@ -287,7 +290,7 @@ EXIT CODES:
          failed, unreadable chain or set); the reason is printed
 
 EVALUATION ORDER:
-    The order of the loaded ruleset (the ip nftban input chain as loaded):
+    The order of the loaded ruleset (the nftban input or forward chain as loaded):
     rules are evaluated top to bottom, jumps are followed, the chain
     policy applies when no rule decides.
 

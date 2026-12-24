@@ -113,7 +113,7 @@ PATH="$W/bin:$PATH" PERMS_VAR="$V" PERMS_LIB="$W/nolib" ACCT="$ACCT" bash -c '
 check_log P "$ACCT"
 
 echo "=== E. generated glob policy restores a former sweep's result (root only) ==="
-POL=$(grep -E '^    for _nftban_fhs_p in "/var/lib/nftban/(analytics|stats|stats/history)"/\*\.json; do _nftban_fhs_exact file root:nftban 0640 ' "$LIBDIR/setup/fhs-state-policy.sh")
+POL=$(grep -E "^    _nftban_fhs_glob root nftban 0640 \"/var/lib/nftban/(analytics|stats|stats/history)\" '\*\.json'$" "$LIBDIR/setup/fhs-state-policy.sh")
 if [[ $(grep -c . <<<"$POL") -ne 3 ]]; then
     no "expected 3 glob entries (analytics, stats, stats/history *.json root:nftban 0640) in fhs-state-policy.sh" "found $(grep -c . <<<"$POL")"
 elif [[ $EUID -ne 0 ]]; then
@@ -133,9 +133,9 @@ else
     [[ "$(stat -c '%i' "${files[1]}")" == "$ino" ]] && ok "restored in place (same inode)" || no "inode changed"
 fi
 
-for e in 'stats/profiles"/*.pprof' 'stats/profiles"/*.pprof.json' 'recorder/events"/*.jsonl' 'recorder/snapshots"/*.json' 'suricata/cache"/*.json' 'panels"/*.conf' 'exports"/*.json' 'exports"/*.csv' 'exports"/*.prom'; do
-    grep -qF "for _nftban_fhs_p in \"/var/lib/nftban/$e; do _nftban_fhs_exact file root:nftban 0640 " "$LIBDIR/setup/fhs-state-policy.sh" \
-        && ok "E2 generated glob entry ${e/\"/}" || no "E2 generated glob entry missing" "$e"
+for e in 'stats/profiles/*.pprof' 'stats/profiles/*.pprof.json' 'recorder/events/*.jsonl' 'recorder/snapshots/*.json' 'suricata/cache/*.json' 'panels/*.conf' 'exports/*.json' 'exports/*.csv' 'exports/*.prom'; do
+    grep -qxF "    _nftban_fhs_glob root nftban 0640 \"/var/lib/nftban/${e%/*}\" '${e##*/}'" "$LIBDIR/setup/fhs-state-policy.sh" \
+        && ok "E2 generated glob entry $e" || no "E2 generated glob entry missing" "$e"
 done
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"

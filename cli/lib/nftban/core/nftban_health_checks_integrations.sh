@@ -105,6 +105,21 @@ if ! declare -F nftban_timer_is_active >/dev/null 2>&1; then
     }
 fi
 
+# v1.241 UX-13c: advice for an installed but inactive nftban-unified-exporter.timer.
+# Verified on a lab host as a non-root nftban-group member (polkit 10-nftban-systemd.rules):
+# `systemctl start` of this timer is authorized; `systemctl enable` is not, because
+# systemd asks polkit for manage-unit-files with no unit/verb details, so the unit
+# allowlist cannot match. Enabling therefore needs root. Polkit is not widened for this.
+_health_exporter_timer_fix() {
+    # systemctl directly: lib/service_control.sh defines a config-level
+    # nftban_service_is_enabled with a different meaning.
+    if systemctl is-enabled --quiet nftban-unified-exporter.timer 2>/dev/null; then
+        echo "FIX: systemctl start nftban-unified-exporter.timer (allowed for the nftban group)"
+    else
+        echo "FIX (as root): systemctl enable --now nftban-unified-exporter.timer"
+    fi
+}
+
 # =============================================================================
 # METRICS INTEGRATION CHECK (v0.6.0)
 # =============================================================================
@@ -184,11 +199,11 @@ nftban_health_check_metrics() {
         fi
     elif nftban_service_exists "nftban-unified-exporter.timer"; then
         metrics_issues+=("⚠ Unified exporter timer exists but not running")
-        metrics_issues+=("FIX: sudo systemctl enable --now nftban-unified-exporter.timer")
+        metrics_issues+=("$(_health_exporter_timer_fix)")
         [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
     else
         metrics_issues+=("Unified exporter timer not installed")
-        metrics_issues+=("FIX: sudo ./install.sh systemd")
+        metrics_issues+=("FIX: reinstall the nftban package from a root shell (it ships nftban-unified-exporter.timer)")
         [[ $status -lt $HEALTH_ERROR ]] && status=$HEALTH_ERROR
     fi
 
@@ -452,11 +467,11 @@ nftban_health_check_zabbix() {
         zabbix_issues+=("✓ Unified exporter timer: Active")
     elif nftban_service_exists "nftban-unified-exporter.timer"; then
         zabbix_issues+=("⚠ Unified exporter timer: Not active")
-        zabbix_issues+=("FIX: sudo systemctl enable --now nftban-unified-exporter.timer")
+        zabbix_issues+=("$(_health_exporter_timer_fix)")
         [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
     else
         zabbix_issues+=("⚠ Unified exporter timer not installed")
-        zabbix_issues+=("FIX: Run install.sh to install systemd timers")
+        zabbix_issues+=("FIX: reinstall the nftban package from a root shell (it ships nftban-unified-exporter.timer)")
         [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
     fi
 
@@ -476,7 +491,7 @@ nftban_health_check_zabbix() {
             install_cmd=$(nftban_distro_get_pkgmgr_cmd "install_cmd" 2>/dev/null) || install_cmd="install"
         fi
         zabbix_issues+=("⚠ No transport binary (zabbix_sender, nc, or ncat)")
-        zabbix_issues+=("FIX: Install zabbix_sender or: sudo ${install_cmd} ${ncat_pkg}")
+        zabbix_issues+=("FIX (as root): install zabbix_sender, or: ${install_cmd} ${ncat_pkg}")
         [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
     fi
 
@@ -640,7 +655,7 @@ nftban_health_check_connectors() {
         connector_issues+=("✓ Unified exporter timer: Active")
     elif nftban_service_exists "nftban-unified-exporter.timer"; then
         connector_issues+=("⚠ Unified exporter timer: Not active")
-        connector_issues+=("FIX: sudo systemctl enable --now nftban-unified-exporter.timer")
+        connector_issues+=("$(_health_exporter_timer_fix)")
         [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
     fi
 
@@ -727,7 +742,7 @@ nftban_health_check_pro() {
             pro_issues+=("✓ Token permissions: $token_perms (secure)")
         else
             pro_issues+=("Token file has insecure permissions: $token_perms")
-            pro_issues+=("FIX: sudo chmod 600 $token_file")
+            pro_issues+=("FIX (as root): chmod 600 $token_file")
             [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
         fi
 
@@ -741,12 +756,12 @@ nftban_health_check_pro() {
                 pro_issues+=("✓ Token ownership: ${token_owner}:${token_group}")
             else
                 pro_issues+=("Token file has incorrect group: $token_group (expected root or nftban)")
-                pro_issues+=("FIX: sudo chown root:nftban $token_file")
+                pro_issues+=("FIX (as root): chown root:nftban $token_file")
                 [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
             fi
         else
             pro_issues+=("Token file has incorrect owner: $token_owner (expected root)")
-            pro_issues+=("FIX: sudo chown root:root $token_file")
+            pro_issues+=("FIX (as root): chown root:root $token_file")
             [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
         fi
 
@@ -796,7 +811,8 @@ nftban_health_check_pro() {
         fi
     elif nftban_service_exists "vmagent.service"; then
         pro_issues+=("vmagent installed but not running")
-        pro_issues+=("FIX: sudo systemctl enable --now vmagent")
+        # vmagent is not in the nftban polkit unit allowlist (10-nftban-systemd.rules).
+        pro_issues+=("FIX (as root): systemctl enable --now vmagent")
         [[ $status -lt $HEALTH_ERROR ]] && status=$HEALTH_ERROR
     else
         pro_issues+=("vmagent not installed (required for Pro metrics)")
@@ -811,7 +827,8 @@ nftban_health_check_pro() {
             pro_issues+=("✓ ${timer}: Active")
         elif nftban_service_exists "$timer"; then
             pro_issues+=("${timer} exists but not active")
-            pro_issues+=("FIX: sudo systemctl enable --now $timer")
+            # The Pro timers are not in the nftban polkit unit allowlist (10-nftban-systemd.rules).
+            pro_issues+=("FIX (as root): systemctl enable --now $timer")
             [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
         else
             pro_issues+=("${timer} not installed")
@@ -877,4 +894,4 @@ nftban_health_check_watchdog() {
 # Export functions
 export -f nftban_health_check_metrics nftban_health_check_zabbix
 export -f nftban_health_check_connectors nftban_health_check_pro
-export -f nftban_health_check_watchdog
+export -f nftban_health_check_watchdog _health_exporter_timer_fix

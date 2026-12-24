@@ -109,6 +109,7 @@ perms_run() {
     # Args: command and arguments
 
     if [[ "${PERMS_DRYRUN:-0}" == "1" ]]; then
+        local IFS=' '   # the CLI runs with a newline IFS, which put every word on its own line
         perms_say "DRYRUN: $*"
     else
         # Log the action to audit trail
@@ -168,6 +169,15 @@ perms_sweep() {
     done
     first="$("${sel[@]}" -print -quit 2>/dev/null)" || true
     if ! runuser -u nftban -- true >/dev/null 2>&1; then
+        # v1.241, health fix only: under /var, a file that no other account owns and that neither its
+        # group nor others can write is a difference, not a security problem.
+        if [[ "${PERMS_HARMLESS_AS_WARNING:-0}" == 1 && "${sel[1]}" == /var/* ]] \
+           && [[ -z "$("${sel[@]}" \( -perm /022 -o ! -user root ! -user nftban -o -links +1 -type f \) -printf . -quit 2>&1)" ]]; then
+            perms_warn "left as is: ${#left} runtime file(s) need ${act[-3]}, first: $first. Correct them from a root shell: nftban permissions enforce"
+            perms_log_audit "LEFT AS IS: ${#left} need ${act[-3]}, first: $first"
+            _PERMS_RUN_LEFT=$(( ${_PERMS_RUN_LEFT:-0} + ${#left} ))
+            return 0
+        fi
         perms_not_applied "${#left}" "$first" "${act[-3]}" "this process may not change owner or switch account" \
             "nftban permissions enforce   (as root, from a shell)"
     else
@@ -283,7 +293,7 @@ perms_enforce_etc_files() {
     # Check if nftban group exists
     if ! getent group nftban >/dev/null 2>&1; then
         perms_warn "Group nftban does not exist - creating it"
-        groupadd nftban 2>/dev/null || perms_err "Failed to create nftban group"
+        perms_run groupadd nftban || true   # reported and counted there; --dry-run only prints it
     fi
 
     # NOTE: Directory permissions now handled by perms_enforce_from_fhs_spec()
@@ -411,7 +421,7 @@ perms_enforce_sbin() {
     # Check if nftban group exists
     if ! getent group nftban >/dev/null 2>&1; then
         perms_warn "Group nftban does not exist - creating it"
-        groupadd nftban 2>/dev/null || perms_err "Failed to create nftban group"
+        perms_run groupadd nftban || true   # reported and counted there; --dry-run only prints it
     fi
 
     # /usr/sbin/nftban, then the other nftban-* binaries (also restricted).
@@ -581,6 +591,9 @@ perms_enforce_log_files() {
     fi
 }
 
+# The maintenance unit runs with a read-only /etc (ProtectSystem=strict).
+_perms_etc_readonly() { [[ $EUID -eq 0 && ! -w /etc ]]; }
+
 perms_enforce_suricata_identity() {
     # v1.241 (owner GO 2026-12-16, item c): the suricata account is not an nftban group member.
     # Membership gave it nftban-socket access, read of /etc/nftban and exec of the nftban
@@ -601,6 +614,11 @@ perms_enforce_suricata_identity() {
     fi
 
     if [[ $rc -eq 0 && " $(id -nG suricata 2>/dev/null) " == *" nftban "* ]]; then
+        if _perms_etc_readonly; then
+            # nothing failed here: this process cannot change accounts; the upgrade or a root shell can
+            perms_warn "suricata is still a member of the nftban group. Remove it from a root shell: nftban permissions enforce"
+            return $rc
+        fi
         perms_say "Removing suricata from the nftban group"
         perms_run gpasswd -d suricata nftban >/dev/null || rc=1
     fi
@@ -672,7 +690,8 @@ perms_enforce_from_fhs_spec() {
     done
 
     perms_say ""
-    perms_say "FHS spec enforcement: $fixed fixes applied, $errors errors"
+    if [[ "${PERMS_DRYRUN:-0}" == 1 ]]; then perms_say "FHS spec check: $fixed directories would be changed, $errors errors"
+    else perms_say "FHS spec enforcement: $fixed fixes applied, $errors errors"; fi
 
     [[ $errors -gt 0 ]] && return 1
     return 0

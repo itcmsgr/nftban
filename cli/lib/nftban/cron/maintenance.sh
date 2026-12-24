@@ -974,10 +974,10 @@ EOF
                         ;;
                     alert)
                         log "WARN" "DRIFT_POLICY=alert - Admin action required!"
-                        log "WARN" "Run: nftban health conflicts --fix"
+                        log "WARN" "Run: nftban health conflicts --fix (backs up, then disables the running ones: fail2ban, ufw, firewalld, CSF, iptables service; asks first)"
                         # Send alert if mail configured
                         if declare -f nftban_mail_send >/dev/null 2>&1; then
-                            nftban_mail_send "NFTBan DRIFT ALERT: Firewall conflicts detected on $(hostname). Run: nftban health conflicts --fix" 2>/dev/null || true
+                            nftban_mail_send "NFTBan DRIFT ALERT: Firewall conflicts detected on $(hostname). Run: nftban health conflicts --fix (backs up, then disables the running ones: fail2ban, ufw, firewalld, CSF, iptables service; asks first)" 2>/dev/null || true
                         fi
                         ;;
                     quarantine)

@@ -133,7 +133,7 @@ nftban_cmd_whitelist() {
                 nftban_whitelist_add_static_ip "$ip"
             else
                 nftban_whitelist_add_ip "$ip" && \
-                    echo "NOTE: $ip added to the RUNTIME whitelist only — it will NOT survive firewall rebuild/reload/restart. Use 'nftban whitelist add --static $ip' to persist." >&2
+                    echo "NOTE: $ip added to the RUNTIME whitelist only — it will NOT survive the next sync or firewall rebuild/reload/restart. Use 'nftban whitelist add --static $ip' to persist." >&2
             fi
             ;;
         remove|rm|del|delete)
@@ -154,10 +154,11 @@ nftban_cmd_whitelist() {
                 return 1
             fi
             if [[ "$_wl_static" == "true" ]]; then
-                nftban_whitelist_remove_static_ip "$ip"
+                nftban_whitelist_remove_static_ip "$ip" || return 1
             else
-                nftban_whitelist_remove_ip "$ip"
+                nftban_whitelist_remove_ip "$ip" || return 1
             fi
+            _nftban_wl_warn_still_stored "$ip"
             ;;
         list|show)
             # Show whitelist (v1.59.0: added --json support)
@@ -172,12 +173,19 @@ nftban_cmd_whitelist() {
             # v1.218.10 (WL-MANAGEMENT / Scenario-A): durable, never-expiring,
             # never-pruned lockout-critical operator IPs in 99-management.conf.
             local _mgmt_sub="${1:-help}"; shift 2>/dev/null || true
+            # v1.241: only one address is used; the rest was dropped and the address was changed.
+            case "$_mgmt_sub" in
+                add|remove|rm|del|delete)
+                    (( $# < 2 )) || nftban_refuse_extra_args "whitelist management ${_mgmt_sub}" \
+                        "Usage: nftban whitelist management ${_mgmt_sub} <IP>. One address at a time; there is no dry run." "${@:2}" || return 1 ;;
+            esac
             case "$_mgmt_sub" in
                 add)                  nftban_whitelist_mgmt_add_ip "${1:-}" ;;
-                remove|rm|del|delete) nftban_whitelist_mgmt_remove_ip "${1:-}" ;;
+                remove|rm|del|delete) nftban_whitelist_mgmt_remove_ip "${1:-}" || return 1
+                                      _nftban_wl_warn_still_stored "${1:-}" ;;
                 list|show)            nftban_whitelist_mgmt_list ;;
                 status)               nftban_whitelist_mgmt_status ;;
-                help|-h|--help|"")    nftban_whitelist_mgmt_usage ;;
+                help|-h|--help|"")    nftban_whitelist_mgmt_usage 2>&1 ;;
                 *) echo "ERROR: Unknown 'whitelist management' subcommand: $_mgmt_sub" >&2
                    nftban_whitelist_mgmt_usage; return 1 ;;
             esac
@@ -215,6 +223,7 @@ nftban_whitelist_add_ip() {
         echo "ERROR: Invalid IP/CIDR format: $ip" >&2
         return 1
     fi
+    _nftban_wl_reject_overbroad "$ip" || return 1
 
     # Validate IP format and determine family
     # v1.39.0: Check both blacklist_manual_* (hash) and blacklist_* (interval) sets
@@ -308,7 +317,7 @@ nftban_whitelist_add_ip() {
         fi
         return 1
     fi
-    echo "Added $ip to the $family RUNTIME whitelist (live set only; dropped on the next firewall rebuild/reload/restart)"
+    echo "Added $ip to the $family RUNTIME whitelist (live set only; dropped on the next sync or firewall rebuild/reload/restart)"
     if [[ "$_wl_state" == "unconfirmed" ]]; then
         local _why=""
         [[ $EUID -ne 0 ]] && _why=" ($(nft_ipc_whitelist_state "$ip"))"
@@ -413,6 +422,61 @@ nftban_whitelist_remove_ip() {
     fi
 }
 
+# v1.241: a removal takes the address out of the live set, and out of the one file of its tier. An
+# entry in another whitelist.d file puts it back at the next sync, reload or rebuild, while the
+# command said only "Removed". Names each such file and the command that removes the entry there.
+# A stored network that contains the address puts it back too; the range check is nftban-core's.
+# Read-only; the exit code of the removal is unchanged.
+_nftban_wl_warn_still_stored() {  # IP|CIDR
+    local ip="${1,,}" dir f line lines tok what cov exp exp_s next
+    local core_bin="${NFTBAN_CORE_BIN:-/usr/lib/nftban/bin/nftban-core}"
+    dir="$(dirname "$_NFTBAN_MANUAL_WHITELIST_PATH")"
+    for f in "$dir"/*.conf; do
+        [[ -f "$f" ]] || continue
+        # The line of the address itself; without one, the lines of networks (a /0 line is never loaded).
+        lines=$(awk -v ip="$ip" '
+            { t=$0; sub(/^[ \t]+/,"",t)
+              if (t=="" || substr(t,1,1)=="#") next
+              split(t,a,"#"); split(a[1],b,/[ \t]+/)
+              if (tolower(b[1])==ip) { same=t; exit }
+              if (b[1] ~ /^[0-9a-fA-F:.]+\/[0-9]+$/ && b[1] !~ /\/0+$/) nets=nets t "\n" }
+            END { if (same!="") print same; else printf "%s", nets }' "$f") || continue
+        while IFS= read -r line; do
+            [[ -n "$line" ]] || continue
+            tok="${line%%[[:space:]#]*}"
+            what="$1 is still stored in $f"
+            if [[ "${tok,,}" != "$ip" ]]; then
+                [[ -x "$core_bin" ]] || continue
+                # The helper exits 1 when the network is wider than the address, so its exit code is not the answer.
+                cov=$(printf '{"baseline":["%s"],"kernel":["%s"],"sessions":[]}' "$ip" "$tok" | "$core_bin" whitelist-coverage 2>/dev/null) || true
+                jq -e '(.missing_from_kernel | length) == 0 and ((.bad_baseline // []) | length) == 0' <<< "$cov" >/dev/null 2>&1 || continue
+                what="$1 is inside the network $tok, which is still stored in $f"
+            else
+                tok="$1"
+            fi
+            # An address this server owns is recorded in the file but never loaded into the live set.
+            if declare -F nftban_whitelist_line_is_ownership_only >/dev/null 2>&1 \
+               && nftban_whitelist_line_is_ownership_only "${f##*/}" "$line" ""; then continue; fi
+            if [[ "$line" == *EXPIRES_AT=* ]]; then   # an expired session entry is not loaded again
+                exp="${line#*EXPIRES_AT=}"; exp="${exp%%[[:space:]]*}"
+                exp_s=$(date -d "$exp" +%s 2>/dev/null) || exp_s=""
+                [[ -z "$exp_s" || "$exp_s" -gt "$(date +%s)" ]] || continue
+            fi
+            case "${f##*/}" in
+                99-manual.conf)     next="nftban whitelist remove --static $tok" ;;
+                99-management.conf) next="nftban whitelist management remove $tok" ;;
+                00-session.conf)    next="nftban firewall whitelist-session remove $tok" ;;
+                00-system.conf)     next="none: 'nftban whitelist sync' detects this address again" ;;
+                *)                  next="delete the line in that file, then: nftban sync" ;;
+            esac
+            echo "WARNING: $what: the next sync, reload or rebuild whitelists it again." >&2
+            if [[ "$tok" == "$1" ]]; then echo "  To remove it there: $next" >&2
+            else echo "  To remove the whole network there: $next" >&2; fi
+        done <<< "$lines"
+    done
+    return 0
+}
+
 # =============================================================================
 # v1.149.0 — PERMANENT (--static) whitelist tier (WL-STATIC)
 # =============================================================================
@@ -456,15 +520,17 @@ MANUAL_HEADER_EOF
 # Add a permanent (no-expiry) entry to 99-manual.conf + apply live. Idempotent
 # (refresh: a prior line for the same IP is dropped before re-append).
 # Read-back: is `$1` (IP/CIDR) actually covered by the LIVE kernel whitelist set
-# (either family), range-aware via the oracle? rc: 0=live, 1=not-live, 2=cannot-determine.
+# (either family), range-aware via the oracle? rc: 0=live, 1=not-live, 2=cannot-determine,
+# 4=the live set of this family could not be read (v1.241: that was reported as not-live).
 _nftban_wl_static_is_live() {
     local ip="$1" core_bin="${NFTBAN_CORE_BIN:-/usr/lib/nftban/bin/nftban-core}"
-    local k4 k6 t; local -a ktoks=()
-    k4="$(_nftban_wl_read_kernel_set "ip nftban" "whitelist_ipv4" 2>/dev/null)" || true
-    k6="$(_nftban_wl_read_kernel_set "ip6 nftban" "whitelist_ipv6" 2>/dev/null)" || true
+    local k4 k6 t unread=0; local -a ktoks=()
+    k4="$(_nftban_wl_read_kernel_set "ip nftban" "whitelist_ipv4" 2>/dev/null)" || { [[ "$ip" == *:* ]] || unread=1; }
+    k6="$(_nftban_wl_read_kernel_set "ip6 nftban" "whitelist_ipv6" 2>/dev/null)" || { [[ "$ip" != *:* ]] || unread=1; }
     while IFS= read -r t; do [[ -n "$t" ]] && ktoks+=("$t"); done <<< "$k4"
     while IFS= read -r t; do [[ -n "$t" ]] && ktoks+=("$t"); done <<< "$k6"
     if [[ -x "$core_bin" ]]; then
+        [[ $unread -eq 0 ]] || return 4
         local req out nmiss
         req="{\"baseline\":$(_nftban_wl_json_arr "$ip"),\"kernel\":$(_nftban_wl_json_arr "${ktoks[@]}"),\"sessions\":[]}"
         out="$(printf '%s' "$req" | "$core_bin" whitelist-coverage 2>/dev/null)"
@@ -486,6 +552,7 @@ nftban_whitelist_add_static_ip() {
         echo "ERROR: Invalid IP/CIDR format: $ip" >&2
         return 1
     fi
+    _nftban_wl_reject_overbroad "$ip" || return 1
     if [[ $EUID -ne 0 ]]; then
         echo "ERROR: PolicyKit/polkit authorization failed or insufficient privileges to write $_NFTBAN_MANUAL_WHITELIST_PATH (permanent whitelist)." >&2
         return 1
@@ -603,15 +670,15 @@ nftban_whitelist_remove_static_ip() {
 # IP. Stronger validation than --static: a whole-internet /0 is refused.
 _NFTBAN_MGMT_WHITELIST_PATH="/etc/nftban/whitelist.d/99-management.conf"
 
-# Refuse the whole-internet catch-all — a management whitelist must never be /0
-# (that would exempt every source from banning). rc 0 = ok, 1 = over-broad.
+# Refuse the whole-internet catch-all: it would exempt every source from banning.
+# v1.241: every add command calls it before it writes anything (it was the management add only).
+# rc 0 = ok, 1 = over-broad. /00 is read as /0.
 _nftban_wl_reject_overbroad() {
     local ip="$1"
-    case "$ip" in
-        0.0.0.0/0|::/0|*/0)
-            echo "ERROR: refusing over-broad management entry '$ip' — a /0 (whole-internet) whitelist would exempt every source from banning." >&2
-            return 1 ;;
-    esac
+    if [[ "$ip" =~ /0+$ ]]; then
+        echo "ERROR: refusing over-broad whitelist entry '$ip' — a /0 (whole-internet) whitelist would exempt every source from banning. Nothing was changed." >&2
+        return 1
+    fi
     return 0
 }
 
@@ -761,7 +828,8 @@ nftban_whitelist_mgmt_list() {
 }
 
 # Drift report: is each configured management entry LIVE in the kernel whitelist?
-# Surfaces the Scenario-A risk (configured-but-not-effective). rc 1 if any MISSING.
+# Surfaces the Scenario-A risk (configured-but-not-effective). rc 1 if any MISSING, rc 2 if any
+# entry could not be checked (UNKNOWN is not MISSING).
 nftban_whitelist_mgmt_status() {
     if [[ ! -f "$_NFTBAN_MGMT_WHITELIST_PATH" ]]; then
         echo "Management whitelist: NOT CONFIGURED ($_NFTBAN_MGMT_WHITELIST_PATH absent)."
@@ -770,7 +838,8 @@ nftban_whitelist_mgmt_status() {
         return 0
     fi
     echo "Management whitelist drift ($_NFTBAN_MGMT_WHITELIST_PATH):"
-    local any="false" missing=0 undet=0 line t tok
+    local any="false" missing=0 undet=0 line t tok why="run from a root shell"
+    [[ $EUID -ne 0 ]] || why="is it loaded? nftban status"
     while IFS= read -r line; do
         t="${line#"${line%%[![:space:]]*}"}"
         [[ -z "$t" || "${t:0:1}" == "#" ]] && continue
@@ -781,6 +850,7 @@ nftban_whitelist_mgmt_status() {
         case $? in
             0) echo "  PRESENT  $tok" ;;
             2) echo "  UNKNOWN  $tok (coverage oracle unavailable)"; undet=$((undet+1)) ;;
+            4) echo "  UNKNOWN  $tok (could not read the firewall; $why)"; undet=$((undet+1)) ;;
             *) echo "  MISSING  $tok  <-- configured but NOT live: lockout risk"; missing=$((missing+1)) ;;
         esac
     done < "$_NFTBAN_MGMT_WHITELIST_PATH"
@@ -788,6 +858,10 @@ nftban_whitelist_mgmt_status() {
     if [[ "$missing" -gt 0 ]]; then
         echo "DRIFT: $missing management entry(ies) configured but not live — run 'nftban sync' or 'nftban firewall reload'." >&2
         return 1
+    fi
+    if [[ "$undet" -gt 0 ]]; then
+        echo "UNKNOWN: $undet management entry(ies) could not be checked in the live whitelist." >&2
+        return 2
     fi
     echo "OK: all management entries are live in the kernel whitelist."
     return 0
@@ -800,7 +874,8 @@ Usage: nftban whitelist management <add|remove|list|status> [IP|CIDR]
   add <ip|cidr>      Add a PERMANENT, never-expiring, never-pruned management IP
   remove <ip|cidr>   Remove a management entry (file + live set)
   list               List configured management entries
-  status             Drift report — which entries are live vs missing
+  status             Drift report — which entries are live vs missing (exit 1: missing,
+                     exit 2: the live set could not be read)
 
 Permanent management IPs live in /etc/nftban/whitelist.d/99-management.conf and are
 exempt from banning at the durable apply boundary. Use for the fixed addresses you
@@ -829,7 +904,9 @@ nftban_whitelist_fmt_element() {
             printf '  %-18s TIMED\n' "$_bare"
         fi
     else
-        printf '  %-18s DURABLE\n' "$_bare"
+        # v1.241: the kernel does not know whether an entry is stored. "DURABLE" was wrong for a
+        # plain 'whitelist add', which the next sync or rebuild drops.
+        printf '  %-18s NO END TIME\n' "$_bare"
     fi
 }
 
@@ -838,6 +915,31 @@ nftban_whitelist_fmt_element() {
 nftban_whitelist_bare_ip() {
     local _el="$1"
     printf '%s' "${_el%% *}"
+}
+
+# _nftban_wl_elements TABLE SET: the elements of one live set, one per line with their timeout. nft
+# wraps a longer list over several lines; only the first one was read. rc 1 = not readable.
+_nftban_wl_elements() {
+    local raw
+    # shellcheck disable=SC2086
+    raw=$(IFS=' '; timeout 10s nft list set $1 "$2" 2>/dev/null) || return 1
+    printf '%s\n' "$raw" | tr '\n' ' ' | sed -n 's/.*elements = { *\([^}]*\)}.*/\1/p' \
+        | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;/^$/d'
+}
+
+# _nftban_wl_print_set STATE ELEMENTS: "empty" is said only when the set was read.
+_nftban_wl_print_set() {
+    local _ip
+    if [[ "$1" != ok ]]; then
+        if [[ $EUID -ne 0 ]]; then echo "  (UNKNOWN: the live set can be read only from a root shell)"
+        else echo "  (UNKNOWN: the live set could not be read; is the firewall loaded? nftban status)"; fi
+    elif [[ -z "$2" ]]; then
+        echo "  (empty)"
+    else
+        while IFS= read -r _ip; do
+            [[ -z "$_ip" ]] || nftban_whitelist_fmt_element "$_ip"
+        done <<< "$2"
+    fi
 }
 
 nftban_whitelist_list() {
@@ -857,17 +959,17 @@ nftban_whitelist_list() {
     while IFS= read -r _ip; do
         [[ -z "$_ip" ]] && continue
         _implicit_ipv4+=("$_ip")
-    done < <(ip -4 addr show scope global 2>/dev/null | grep -oP 'inet \K[^/]+' 2>/dev/null)
+    done < <(ip -4 addr show scope global 2>/dev/null | grep -oP 'inet \K[^/]+' 2>/dev/null || true)
     while IFS= read -r _ip; do
         [[ -z "$_ip" ]] && continue
         _implicit_ipv6+=("$_ip")
-    done < <(ip -6 addr show scope global 2>/dev/null | grep -oP 'inet6 \K[^/]+' 2>/dev/null)
+    done < <(ip -6 addr show scope global 2>/dev/null | grep -oP 'inet6 \K[^/]+' 2>/dev/null || true)
 
     # Collect kernel whitelist entries
-    local _wl_v4 _wl_v6
+    local _wl_v4 _wl_v6 _wl_s4=ok _wl_s6=ok
     # v1.59.1 BUG-9: Trim both leading AND trailing whitespace from nft output (was leaving trailing spaces in JSON)
-    _wl_v4=$(timeout 10s nft list set ip nftban whitelist_ipv4 2>/dev/null | grep -E "elements.*=" | sed 's/.*= {//' | sed 's/}//' | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | sed '/^$/d') || true
-    _wl_v6=$(timeout 10s nft list set ip6 nftban whitelist_ipv6 2>/dev/null | grep -E "elements.*=" | sed 's/.*= {//' | sed 's/}//' | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | sed '/^$/d') || true
+    _wl_v4=$(_nftban_wl_elements "ip nftban" whitelist_ipv4) || _wl_s4=unreadable
+    _wl_v6=$(_nftban_wl_elements "ip6 nftban" whitelist_ipv6) || _wl_s6=unreadable
 
     if [[ "$_json_mode" == "true" ]]; then
         # JSON output
@@ -898,8 +1000,10 @@ nftban_whitelist_list() {
             [[ "$_first" == "true" ]] && _first=false || _json+=","
             _json+="\"$(nftban_whitelist_bare_ip "$_ip")\""
         done < <(printf '%s\n' "$_wl_v6" 2>/dev/null)
-        _json+=']}}'
+        # v1.241: "unreadable" is said here; the lists above are empty in that case too.
+        _json+=']},"whitelist_state":{"ipv4":"'"$_wl_s4"'","ipv6":"'"$_wl_s6"'"}}'
         echo "$_json"
+        [[ "$_wl_s4$_wl_s6" == okok ]] || return 2
         return 0
     fi
 
@@ -920,23 +1024,11 @@ nftban_whitelist_list() {
 
     echo "IPv4 Whitelist:"
     echo "───────────────"
-    if [[ -n "$_wl_v4" ]]; then
-        while IFS= read -r _ip; do
-            [[ -n "$_ip" ]] && nftban_whitelist_fmt_element "$_ip"
-        done < <(printf '%s\n' "$_wl_v4" 2>/dev/null)
-    else
-        echo "  (empty or not available)"
-    fi
+    _nftban_wl_print_set "$_wl_s4" "$_wl_v4"
     echo ""
     echo "IPv6 Whitelist:"
     echo "───────────────"
-    if [[ -n "$_wl_v6" ]]; then
-        while IFS= read -r _ip; do
-            [[ -n "$_ip" ]] && nftban_whitelist_fmt_element "$_ip"
-        done < <(printf '%s\n' "$_wl_v6" 2>/dev/null)
-    else
-        echo "  (empty or not available)"
-    fi
+    _nftban_wl_print_set "$_wl_s6" "$_wl_v6"
 }
 
 # =============================================================================
@@ -1099,6 +1191,12 @@ nftban_whitelist_verify() {
     echo "──────────────────────────────────────────────────────────────────────────────"
     _nftban_wl_verify_family "IPv4" "4" "ip nftban"  "whitelist_ipv4"
     _nftban_wl_verify_family "IPv6" "6" "ip6 nftban" "whitelist_ipv6"
+    local _ign _ign_f
+    while IFS=$'\t' read -r _ign _ign_f; do
+        [[ -n "$_ign" ]] || continue
+        echo "  [WARN] $_ign in $_ign_f is ignored: a /0 entry would exempt every source from banning."
+        echo "         Fix: remove this line from the file. 'nftban sync' does not change it."
+    done < <(_nftban_wl_ignored_lines)
     echo ""
 
     if [[ "${_NFTBAN_WL_VERIFY_UNREADABLE:-0}" -gt 0 && "${_NFTBAN_WL_VERIFY_ANOM:-0}" -eq 0 ]]; then
@@ -1127,22 +1225,34 @@ nftban_whitelist_usage() {
 Usage: nftban whitelist <command> [options] [IP]
 
 COMMANDS:
-  add <IP>               Add IP to the RUNTIME whitelist only (lost on rebuild/reload/restart)
+  add <IP>               Add IP to the RUNTIME whitelist only (lost on sync/rebuild/reload/restart)
   add --static <IP>      Add IP to the PERMANENT whitelist (99-manual.conf; survives rebuild)
   add --ttl <dur> <IP>   Add IP to a TIMED session whitelist (00-session.conf; auto-expires)
-  remove <IP>            Remove IP from the runtime whitelist (live set only)
+  remove <IP>            Remove IP from the runtime whitelist (live set only); an entry that is
+                         still stored in a file is named, because the next sync restores it
   remove --static <IP>   Remove IP from the permanent whitelist (99-manual.conf) + live set
   management <sub> [IP]  Durable MANAGEMENT tier (add|remove|list|status) — lockout-critical, never-pruned (99-management.conf)
-  list                   Show all whitelisted IPs
+  list [--json]          Show all whitelisted IPs. --json: whitelist_state is "unreadable" and the
+                         exit code is 2 when the live set could not be read
   verify                 Read-only: compare live kernel sets vs durable whitelist.d baseline (reports anomalies)
   sync                   Auto-detect and whitelist system IPs
   whitelistme            Whitelist your current IP (interactive)
 
 WHITELIST TIERS:
-  runtime   (default add)  live nft set only; DROPPED on the next firewall rebuild/reload/restart.
+  runtime   (default add)  live nft set only; DROPPED on the next sync (another --static or --ttl add runs one)
+                           or firewall rebuild/reload/restart.
   timed     (--ttl <dur>)  written to 00-session.conf with an expiry; auto-pruned after the TTL.
   permanent (--static)     written to 99-manual.conf (no expiry); applied live; survives firewall reload/restart/reboot.
   management               written to 99-management.conf (no expiry, NEVER pruned); lockout-critical operator IPs — refuses a /0.
+  installer session        an install or upgrade over SSH from a root shell keeps your address for 30 minutes
+                           (00-session.conf). It is not made permanent. Through sudo no entry is written.
+  system                   written by 'nftban whitelist sync' (00-system.conf). This server's own addresses are
+                           recorded there so that they are never banned; they are not in the live set.
+
+PRIVILEGES:
+  add <IP> (runtime)       root or a member of the nftban group
+  every other change       a root shell (--static, --ttl, --session, management, remove)
+  read the live set        a root shell; without it 'list' says UNKNOWN, which does not mean empty
 
 EXAMPLES:
   nftban whitelist add 192.0.2.10                 # runtime only (temporary)

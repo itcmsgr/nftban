@@ -428,7 +428,9 @@ Usage: nftban ban <ip> [OPTIONS]
 Ban an IP address or bulk ban from a file.
 
 Arguments:
-  <ip>                  IP address to ban (IPv4 or IPv6)
+  <ip>                  IP address or network to ban (IPv4 or IPv6). An address with a
+                        prefix length is read as the network it names:
+                        203.0.113.255/24 bans 203.0.113.0/24
 
 Options:
   --file <path>         Ban all IPs from a file (one per line, # comments ok)

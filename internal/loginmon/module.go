@@ -1922,6 +1922,26 @@ func (m *Module) handleResult(res detector.Result, startTime time.Time) {
 		return
 	}
 
+	// v1.241 (owner GO 2026-12-23): an AlertOnly detection is observed and alerted but never
+	// enforces. It is recorded in the statistics and published as a login_alert, then returns
+	// before the scorer: no score, no ban, no escalation, no subnet aggregation, and no scorer
+	// state that could influence another detector. Roundcube uses this (untrustworthy webmail
+	// log attribution); the underlying attribution problem is tracked for permanent remediation.
+	if verdict.AlertOnly {
+		m.status.RecordEvent()
+		metrics.RecordLoginmonDetection(detector.ReasonName[verdict.Reason], verdict.Service)
+		metrics.RecordLoginmonDetectionLatency(time.Since(startTime).Seconds())
+		m.bus.Publish(eventbus.NewEvent(eventbus.EventLoginAlert, ModuleName).
+			WithIP(verdict.IP.String()).
+			WithUser(verdict.User).
+			WithMessage(fmt.Sprintf("%s authentication failure from %s: monitored, not banned (alert-only source)", verdict.Service, verdict.IP)).
+			WithSeverity(eventbus.SeverityWarning).
+			WithData("service", verdict.Service).
+			WithData("reason", detector.ReasonName[verdict.Reason]).
+			WithData("enforcement", "alert_only"))
+		return
+	}
+
 	// v1.240 mail3 (owner option (b)): a Dovecot failure reaches this point only with
 	// confirmed provenance (processJournalEntry checks journald's trusted fields; a file
 	// source is Dovecot's own file). Here one failure is counted once when the scoring source

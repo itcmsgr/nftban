@@ -347,11 +347,11 @@ nftban_watchdog_check_disk() {
 }
 
 nftban_watchdog_check_fd() {
-    # Check file descriptor usage from /proc/sys/fs/file-nr
+    # Check file descriptor usage from /proc/sys/fs/file-nr (unreadable, e.g. in the SELinux domain of the unit: not checked, no WARNING)
     local allocated free max
-    if ! IFS=$' \t' read -r allocated free max < /proc/sys/fs/file-nr 2>/dev/null; then
-        WATCHDOG_RESULTS[fd_status]="ERROR"
-        return $WATCHDOG_WARNING
+    if ! IFS=$' \t' read -r allocated free max 2>/dev/null < /proc/sys/fs/file-nr; then
+        WATCHDOG_RESULTS[fd_status]="NOT_CHECKED"
+        return $WATCHDOG_OK
     fi
 
     WATCHDOG_RESULTS[fd_allocated]="$allocated"
@@ -633,7 +633,7 @@ nftban_watchdog_check_suricata_drift() {
 NFTBAN_SURICATA_PROFILE_MODE="pinned"
 NFTBAN_SURICATA_PROFILE="minimal"
 EOF
-                watchdog_alert "WARNING" "Suricata profile downgraded to 'minimal' due to budget drift. Run 'nftban suricata rules update' to apply."
+                watchdog_alert "WARNING" "Suricata profile downgraded to 'minimal' due to budget drift (written to $profile_conf). No 'nftban suricata' command applies it: the Suricata integration is dormant (only 'nftban suricata status')."
             fi
         else
             WATCHDOG_RESULTS[suricata_fallback_triggered]="already_minimal"

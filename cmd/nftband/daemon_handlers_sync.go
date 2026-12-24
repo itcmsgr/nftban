@@ -43,6 +43,7 @@ import (
 	"github.com/itcmsgr/nftban/internal/runtime"
 	"github.com/itcmsgr/nftban/internal/safety"
 	nftsync "github.com/itcmsgr/nftban/internal/setsync"
+	"github.com/itcmsgr/nftban/internal/util"
 	"github.com/itcmsgr/nftban/pkg/ipc"
 )
 
@@ -554,8 +555,11 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 	// ==========================================================================
 	var geobanIPv4Loaded, geobanIPv6Loaded int
 	if !quickMode {
-		// Check memory pressure before loading geoban
-		if safety.ShouldSkipGeoban() {
+		// v1.241: the switch comes first. Switched off = no country prefixes in the union, so the
+		// replace below removes them from the kernel; the country files stay on disk.
+		if util.GeobanSwitchedOff(configDir) {
+			log.Printf("[SYNC] Geoban: switched off (GEOBAN_ENABLED); no country is blocked")
+		} else if safety.ShouldSkipGeoban() { // memory pressure
 			log.Printf("[SYNC] Memory pressure %s: skipping geoban", safety.GetMemoryPressureLevel())
 			geobanSkipped = true
 		} else {

@@ -37,6 +37,9 @@ import (
 )
 
 func main() {
+	// v1.241: child processes print dates and messages in one fixed locale; their output is parsed.
+	_ = os.Unsetenv("LANGUAGE")
+	_ = os.Setenv("LC_ALL", "C.UTF-8")
 	// Handle version/help and parse flags. v1.240: an unknown argument is refused
 	// (exit 2) and never starts a daemon (BUG-NFTBAND-UNKNOWN-ARG-STARTS-DAEMON-OVERWRITES-PIDFILE).
 	action, profile, err := parseDaemonArgs(os.Args[1:])

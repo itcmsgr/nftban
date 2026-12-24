@@ -41,7 +41,7 @@ T=$(mktemp -d); trap 'rm -rf "${T:?}"' EXIT
 mkdir -p "$T/etc/conf.d/portscan" "$T/lib_ok/lib" "$T/lib_old/lib"
 cp "$LIB/lib/module_authority.sh" "$LIB/lib/nft_writers.sh" "$T/lib_ok/lib/"
 # v1.238.1 shape: the same files without the v1.238.2 export lines.
-grep -v '^export -f _nftban_module_central_wins nftban_module_mode_unadmitted$' "$LIB/lib/module_authority.sh" > "$T/lib_old/lib/module_authority.sh"
+grep -v '^export -f _nftban_module_central_wins nftban_module_mode_unadmitted\( \|$\)' "$LIB/lib/module_authority.sh" > "$T/lib_old/lib/module_authority.sh"
 awk '/^export -f nftban_root_lock_path /{skip=1} skip&&!/\\$/{skip=0; next} !skip' "$LIB/lib/nft_writers.sh" > "$T/lib_old/lib/nft_writers.sh"
 cmp -s "$LIB/lib/module_authority.sh" "$T/lib_old/lib/module_authority.sh" && no "setup: module_authority export line not found"
 cmp -s "$LIB/lib/nft_writers.sh" "$T/lib_old/lib/nft_writers.sh" && no "setup: nft_writers export line not found"

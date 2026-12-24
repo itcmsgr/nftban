@@ -523,6 +523,9 @@ func (b *Backend) Ban(ctx context.Context, req BanRequest) (*BanResult, error) {
 // UnbanRequest contains parameters for unbanning an IP
 type UnbanRequest struct {
 	IP string
+	// Keep are the ranges other bans, feeds and countries still need; an unban of a CIDR leaves
+	// them blocked. Not used for a single address.
+	Keep []string
 }
 
 // UnbanResult contains the result of an unban operation
@@ -534,6 +537,8 @@ type UnbanResult struct {
 	// Removed reports whether an element was actually deleted (v1.236 F7): Success alone
 	// is also true for "was not in the blocklist".
 	Removed bool
+	// StillCovered are the parts of an unbanned CIDR that other bans (UnbanRequest.Keep) block.
+	StillCovered []string
 }
 
 // Unban removes an IP from all blacklist sets (hash + interval)
@@ -572,6 +577,7 @@ func (b *Backend) Unban(ctx context.Context, req UnbanRequest) (*UnbanResult, er
 	// v1.33.0: Try removing from both sets (hash first, then interval)
 	// We don't know which set the IP is in, so try both
 	var removedFrom string
+	var stillCovered []string
 	tableName := b.tableIPv4Str
 	if isIPv6 {
 		tableName = b.tableIPv6Str
@@ -609,9 +615,20 @@ func (b *Backend) Unban(ctx context.Context, req UnbanRequest) (*UnbanResult, er
 		intervalSet = b.setBlacklistIPv4
 	}
 	if intervalSet != nil {
+		// v1.241: the nft program does not answer "not found" for an address inside a range of an
+		// auto-merge set, it cuts the address out of the range. An address that a range covers has
+		// no element of its own here, so nothing is deleted; a CIDR is removed in all its parts.
 		// v1.236 F7: exact delete — the bulk path ignores "does not exist", so an absent
 		// element was reported as removed.
-		err := b.nft.DeleteSetElementExact(intervalSet, req.IP)
+		var err error
+		if ip != nil {
+			err = b.nft.DeleteAddressUncovered(intervalSet, req.IP)
+		} else {
+			var removed bool
+			if removed, stillCovered, err = b.nft.OpenRange(intervalSet, req.IP, req.Keep); err == nil && !removed {
+				err = os.ErrNotExist
+			}
+		}
 		if err == nil {
 			if removedFrom == "" {
 				if isIPv6 {
@@ -642,6 +659,8 @@ func (b *Backend) Unban(ctx context.Context, req UnbanRequest) (*UnbanResult, er
 			IP:      req.IP,
 			Set:     setName,
 			Message: "IP was not in blocklist",
+
+			StillCovered: stillCovered,
 		}, nil
 	}
 
@@ -653,6 +672,8 @@ func (b *Backend) Unban(ctx context.Context, req UnbanRequest) (*UnbanResult, er
 		Set:     removedFrom,
 		Message: fmt.Sprintf("removed from %s %s", tableName, removedFrom),
 		Removed: true,
+
+		StillCovered: stillCovered,
 	}, nil
 }
 
@@ -1038,7 +1059,11 @@ func (b *Backend) FlushSet(ctx context.Context, req FlushSetRequest) error {
 
 	// Get set
 	isIPv4 := family == nftables.TableFamilyIPv4
-	set, err := b.nft.GetOrCreateIntervalSet(table, req.Set, isIPv4)
+	getSet := b.nft.GetOrCreateIntervalSet
+	if strings.HasPrefix(req.Set, "blacklist_manual_") {
+		getSet = b.nft.GetOrCreateHashSet // a missing set must be created with its own type
+	}
+	set, err := getSet(table, req.Set, isIPv4)
 	if err != nil {
 		b.stats.Errors++
 		b.stats.LastError = fmt.Sprintf("get set: %v", err)
@@ -1212,6 +1237,74 @@ func matchBanSets(ip string, names []string, read func(string) ([]string, error)
 		}
 	}
 	return false, "", readErr
+}
+
+// CoveringBan is a ban on a RANGE that contains one address.
+type CoveringBan struct {
+	Set   string
+	Range string // "first-last" as the kernel holds it (adjacent entries are merged there)
+}
+
+// CoveringBans lists the banned ranges in the kernel that contain ip (read-only). CheckIP answers
+// for the exact element only, so an address blocked by a range read as "not banned" and
+// `nftban unban` said "Nothing to do" (v1.241). The BotScan campaign set (HTTP/HTTPS only) is read
+// too. A set that cannot be read is an error, never "not covered".
+func (b *Backend) CoveringBans(ip string) ([]CoveringBan, error) {
+	parsed := net.ParseIP(ip)
+	if parsed == nil {
+		return nil, fmt.Errorf("invalid IP: %s", ip)
+	}
+	if err := b.ensureNetlink(); err != nil {
+		return nil, err
+	}
+	type namedSet struct {
+		name string
+		set  *nftables.Set
+	}
+	sets := []namedSet{{"blacklist_ipv6", b.setBlacklistIPv6}}
+	if parsed.To4() != nil {
+		sets = []namedSet{{"blacklist_ipv4", b.setBlacklistIPv4}}
+		if b.tableIPv4 != nil {
+			s, err := b.nft.FindSetInTable(b.tableIPv4, "campaign_prefix_ipv4")
+			if err != nil {
+				return nil, fmt.Errorf("campaign_prefix_ipv4 could not be read: %w", err)
+			}
+			if s != nil { // absent on an older ruleset: no campaign ban to report
+				sets = append(sets, namedSet{"campaign_prefix_ipv4", s})
+			}
+		}
+	}
+	var out []CoveringBan
+	for _, s := range sets {
+		if s.set == nil {
+			return nil, fmt.Errorf("%s could not be read: set not initialised", s.name)
+		}
+		tokens, err := b.nft.GetSetElementsRanges(s.set)
+		if err != nil {
+			return nil, fmt.Errorf("%s could not be read: %w", s.name, err)
+		}
+		if r := coveringRange(parsed, tokens); r != "" {
+			out = append(out, CoveringBan{Set: s.name, Range: r})
+		}
+	}
+	return out, nil
+}
+
+// coveringRange returns the "first-last" token that contains ip, or "". Single addresses are not
+// ranges and never match.
+func coveringRange(ip net.IP, tokens []string) string {
+	want := ip.To16()
+	for _, tok := range tokens {
+		first, last, isRange := strings.Cut(tok, "-")
+		if !isRange {
+			continue
+		}
+		lo, hi := net.ParseIP(first).To16(), net.ParseIP(last).To16()
+		if want != nil && lo != nil && hi != nil && bytes.Compare(lo, want) <= 0 && bytes.Compare(want, hi) <= 0 {
+			return tok
+		}
+	}
+	return ""
 }
 
 // CheckWhitelistIP reports whether ip is an element of whitelist_ipv4 / whitelist_ipv6 (read

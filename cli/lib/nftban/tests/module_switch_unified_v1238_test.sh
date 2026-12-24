@@ -60,7 +60,12 @@ reset; printf 'PORTSCAN_ENABLED="maybe"\n' > "$W/etc/conf.d/portscan/main.conf.l
 r=$(ma nftban_module_enable_resolve portscan)
 [[ "$(gate portscan)" == off && "$r" == $'maybe\t'"$W/etc/conf.d/portscan/main.conf.local"$'\tinvalid' ]] && ok "invalid value -> off and reported invalid with its file" || no "invalid" "$r"
 reset; printf 'GEOBAN_ENABLED="true"\n' > "$C"; mkdir -p "$W/etc/conf.d/geoban"; printf 'GEOBAN_ENABLED="false"\n' > "$W/etc/conf.d/geoban/main.conf"
-[[ "$(gate geoban)" == off ]] && ok "GeoBan keeps its own rule (central not part of this gate)" || no "geoban unchanged"
+[[ "$(gate geoban)" == on ]] && ok "GeoBan: explicit central true wins (v1.241: one rule with the daemon)" || no "geoban central"
+goff(){ ma nftban_geoban_switched_off >/dev/null && echo off || echo on; }
+[[ "$(goff)" == on ]] && ok "GeoBan switched_off: central true -> not off" || no "geoban goff central"
+rm -f "$C"; [[ "$(goff)" == off ]] && ok "GeoBan switched_off: explicit false -> off" || no "geoban goff false"
+printf 'GEOBAN_ENABLED="flase"\n' > "$W/etc/conf.d/geoban/main.conf.local"
+[[ "$(goff)" == on ]] && ok "GeoBan switched_off: a typing error is not off (blocks stay)" || no "geoban goff invalid"
 
 echo "=== writer target + read-back ==="
 reset; ma nftban_module_set_enabled portscan true >/dev/null

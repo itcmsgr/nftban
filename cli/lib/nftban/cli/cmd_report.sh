@@ -1616,7 +1616,7 @@ COMMANDS:
 GENERATE OPTIONS:
     --format FORMAT        Report format (html, json, csv, all)
     --output NAME          File name, written to the reports directory (.html, .json or .csv, as
-                           the format); a bad or existing name is rejected
+                           the format); a bad or existing name is rejected. Not with --format all
     --since DATE           Start date (YYYY-MM-DD)
     --until DATE           End date (YYYY-MM-DD)
     --last PERIOD          Time window (7d, 30d)
@@ -1634,6 +1634,8 @@ SCHEDULE OPTIONS:
     monthly --day N        Schedule monthly report (day of month)
     list                   List scheduled reports
     remove <FREQ>          Remove scheduled report
+    enable|disable [FREQ]  Turn the systemd report timer on or off (default: daily)
+    status                 Show the timer state
 
 EXAMPLES:
     # Check report configuration status

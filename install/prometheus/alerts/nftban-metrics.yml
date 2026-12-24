@@ -73,7 +73,7 @@ groups:
         annotations:
           summary: "High number of blocked IPs"
           description: "Currently blocking {{ $value }} IPs on {{ $labels.instance }}. Review block list for cleanup."
-          action: "Consider running 'nftban firewall unblock --expired' to clean up old blocks"
+          action: "Review the active bans with 'nftban list banned'"
 
       # Alert if blocks increasing rapidly
       - alert: NFTBanBlockRateSurge
@@ -86,7 +86,7 @@ groups:
         annotations:
           summary: "Rapid increase in IP blocks"
           description: "Blocking rate is {{ $value | humanize }} IPs/second on {{ $labels.instance }}. Possible attack in progress."
-          action: "Review recent bans with 'nftban firewall list-blocked --recent' and check nftban bans.log"
+          action: "Review recent bans with 'nftban stats recent' and check bans.log"
 
       # Alert if blocks in last 24h is unusually high
       - alert: NFTBanHighDailyBans

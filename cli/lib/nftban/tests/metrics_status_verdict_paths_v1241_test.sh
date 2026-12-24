@@ -57,11 +57,14 @@ esac
 exit 1
 EOF
 chmod +x "$T/bin/systemctl"
+# curl stub: the node_exporter endpoint answers with $MT/endpoint; no file = no answer.
+printf '#!/bin/bash\n[[ -f "$MT/endpoint" ]] || exit 7\ncat "$MT/endpoint"\n' > "$T/bin/curl"
+chmod +x "$T/bin/curl"
 
 # setup <prom on|off> <zabbix value|-> <server> <active units...>
 setup() {
     local prom="$1" zbx="$2" srv="$3"; shift 3
-    rm -f "$T/conf/conf.d/"* "$T/tf/"*
+    rm -f "$T/conf/conf.d/"* "$T/tf/"* "$T/endpoint"
     printf 'NFTBAN_EXPORT_PROMETHEUS="%s"\nNFTBAN_PROMETHEUS_TEXTFILE_DIR="%s"\n' "$prom" "$T/tf" > "$T/conf/conf.d/metrics.conf"
     printf 'NFTBAN_ZABBIX_ENABLED="false"\nNFTBAN_ZABBIX_SERVER=""\n' > "$T/conf/conf.d/zabbix.conf"
     [[ "$zbx" != "-" ]] && printf 'NFTBAN_ZABBIX_ENABLED="%s"\nNFTBAN_ZABBIX_SERVER="%s"\n' "$zbx" "$srv" > "$T/conf/conf.d/zabbix.conf.local"
@@ -117,11 +120,72 @@ setup true - - nftban-unified-exporter.timer
 touch "$T/tf/nftban.prom"
 out=$(run)
 has "$out" "Metrics export running" && has "$out" "OK: Prometheus textfile (updated" && ok "4a fresh textfile, no Prometheus/node_exporter: running" || bad "4a: $(tail -6 <<<"$out")"
+has "$out" "no local exporter serves it now" && ok "4a2 the OK line says that nothing serves the file" || bad "4a2: $(tail -6 <<<"$out")"
 has "$out" "Prometheus:        Stopped (optional" && ok "4b local Prometheus shown as optional" || bad "4b: $(grep Prometheus: <<<"$out")"
 setup true true 192.0.2.50 nftban-unified-exporter.timer node_exporter
-touch "$T/tf/nftban.prom"
+touch "$T/tf/nftban.prom"; echo 'nftban_up 1' > "$T/endpoint"
 out=$(run)
 has "$out" "OK: Prometheus textfile" && has "$out" "OK: Zabbix trapper to 192.0.2.50" && ok "4c both paths counted" || bad "4c: $(tail -6 <<<"$out")"
+
+echo "=== 5. metrics disable stops the remote sender ==="
+mkdir -p "$T/bin5"
+cat > "$T/bin5/systemctl" <<'EOF'
+#!/bin/bash
+case "$1" in
+  is-active|is-enabled) grep -qxF -- "$2" "$MT/active" 2>/dev/null; exit $? ;;
+  stop|disable) [[ -e "$MT/stuck" ]] || { sed -i "/^$2\$/d" "$MT/active"; }; exit 0 ;;
+esac
+exit 1
+EOF
+chmod +x "$T/bin5/systemctl"
+dis() { # dis <config header>: vmagent runs, the local Prometheus does not
+    printf 'vmagent\n' > "$T/active"; printf '%s\n' "$1" > "$T/vm.yml"
+    out=$(env PATH="$T/bin5:$PATH" MT="$T" NFTBAN_LIB_DIR="$LIB" NFTBAN_CONFIG_DIR="$T/conf" NFTBAN_PRO_VMAGENT_CONFIG="$T/vm.yml" bash -c '
+        source "$1" >/dev/null 2>&1 || exit 90
+        nftban_metrics_disable' _ "$SRC" 2>&1); rc=$?
+}
+dis '# vmagent Configuration - User Backend (Case A)'
+[[ $rc -eq 0 && ! -s "$T/active" ]] && has "$out" "Remote sending stopped" && ok "5a own backend: vmagent stopped" || bad "5a rc=$rc: $out"
+dis '# vmagent Configuration - NFTBan Pro (Case B)'
+[[ $rc -eq 0 && ! -s "$T/active" ]] && ok "5b PRO: vmagent stopped" || bad "5b rc=$rc: $out"
+dis '# written by the administrator'
+[[ $rc -eq 0 && -s "$T/active" ]] && has "$out" "left as it is" && ok "5c another vmagent is named and left alone" || bad "5c rc=$rc: $out"
+touch "$T/stuck"; dis '# vmagent Configuration - User Backend (Case A)'; rm -f "$T/stuck"
+[[ $rc -eq 1 ]] && has "$out" "was not stopped" && ok "5d a vmagent that goes on running: exit 1" || bad "5d rc=$rc: $out"
+
+echo "=== 6. configured, generated, local endpoint and collection are separate facts ==="
+setup true - - nftban-unified-exporter.timer prometheus prometheus-node-exporter
+printf '# HELP nftban_up x\nnftban_up 1\nnftban_bans 2\n' > "$T/tf/nftban.prom"
+printf 'node_load1 0.1\nnode_textfile_scrape_error 0\n' > "$T/endpoint"
+out=$(run)
+has "$out" "Configured:        yes" && has "$out" "Generated:         2 NFTBan series" && ok "6a configured and generated shown" || bad "6a: $(grep -A5 'Prometheus Export' <<<"$out")"
+has "$out" "Local endpoint:    0 NFTBan series" && has "$out" "Node Exporter serves no NFTBan series" && ok "6b exporter runs without the NFTBan file: a problem" || bad "6b: $(tail -8 <<<"$out")"
+has "$out" "Metrics export running" && bad "6c says 'Metrics export running'" || ok "6c no 'Metrics export running'"
+has "$out" "--collector.textfile.directory=$T/tf" && ok "6d names the directory to set" || bad "6d: $(tail -4 <<<"$out")"
+has "$out" "Collection:        unknown" && ok "6e collection is unknown, also with a local Prometheus running" || bad "6e"
+cat "$T/tf/nftban.prom" >> "$T/endpoint"
+out=$(run)
+has "$out" "Local endpoint:    2 NFTBan series" && has "$out" "Metrics export running" && has "$out" "Collection:        unknown" && ok "6f served: running, collection still unknown" || bad "6f: $(tail -8 <<<"$out")"
+rm -f "$T/endpoint"
+out=$(run)
+has "$out" "Local endpoint:    no answer" && has "$out" "does not answer at" && ! has "$out" "Metrics export running" && ok "6g no answer: a problem, not shown as 0 series" || bad "6g: $(tail -6 <<<"$out")"
+
+echo "=== 7. metrics enable reports the measured result ==="
+en() { # en <args>: the real nftban_metrics_enable; the package and service steps are stubs
+    env PATH="$T/bin:$PATH" MT="$T" NFTBAN_LIB_DIR="$LIB" NFTBAN_CONFIG_DIR="$T/conf" bash -c '
+        source "$1" >/dev/null 2>&1 || exit 90; shift
+        nftban_metrics_check_deps() { :; }; nftban_metrics_start_stack() { :; }; _set_metrics_backend() { :; }
+        nftban_metrics_enable "$@"' _ "$SRC" "$@" 2>&1
+}
+printf 'node_load1 0.1\n' > "$T/endpoint"
+for a in --force ""; do
+    out=$(en ${a:+"$a"})
+    has "$out" "Local endpoint:    0 NFTBan series" && has "$out" "Metrics export problem" && ! has "$out" "Successfully" && ! has "$out" "already enabled" \
+        && ok "7 enable ${a:-(already running)}: shows that no series is served" || bad "7 enable ${a:-(already running)}: $(tail -8 <<<"$out")"
+done
+setup false - - nftban-unified-exporter.timer prometheus prometheus-node-exporter
+out=$(en --force)
+has "$out" "No metrics export path is configured" && has "$out" "nftban config set metrics NFTBAN_EXPORT_PROMETHEUS=true" && ok "7c export off: says so and names the switch" || bad "7c: $(tail -8 <<<"$out")"
 
 echo ""
 echo "RESULT: PASS=$PASS FAIL=$FAIL"

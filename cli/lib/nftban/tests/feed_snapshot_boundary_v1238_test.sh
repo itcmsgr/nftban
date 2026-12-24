@@ -63,14 +63,14 @@ done
 grep -qE '^    (recursive: true|exact: true)$' <<<"$gblock" && no "glob entry must be neither recursive nor exact" || ok "glob entry is non-recursive, not exact"
 
 echo "=== generated outputs ==="
-gl=$(grep -E '^    for _nftban_fhs_p in ' "$POL" || true)
+gl=$(grep -E '^    _nftban_fhs_glob ' "$POL" || true)
 # v1.238 part B adds the refresh records (*.status) beside the snapshots: same owner, mode, helper.
 for pat in txt status; do
-    grep -qxF "    for _nftban_fhs_p in \"$F\"/*.$pat; do _nftban_fhs_exact file root:nftban 0640 \"\$_nftban_fhs_p\"; done" <<<"$gl" \
-        && ok "generated policy restores feeds/*.$pat root:nftban 0640 with the exact-entry helper" || no "policy glob line for *.$pat" "$gl"
+    grep -qxF "    _nftban_fhs_glob root nftban 0640 \"$F\" '*.$pat'" <<<"$gl" \
+        && ok "generated policy restores feeds/*.$pat root:nftban 0640 with the glob helper" || no "policy glob line for *.$pat" "$gl"
 done
 polfn=$(awk '/^nftban_fhs_enforce_exact_entries\(\) \{/ {f=1} f {print} f && /^\}/ {exit}' "$POL")
-grep -qF 'for _nftban_fhs_p in' <<<"$polfn" \
+grep -qF '    _nftban_fhs_glob ' <<<"$polfn" \
     && ok "glob line is inside nftban_fhs_enforce_exact_entries (every consumer runs it)" || no "glob line outside the policy function"
 
 echo "=== repair consumers prune feeds/; writers create root:nftban ==="
@@ -138,7 +138,7 @@ if [[ $EUID -eq 0 ]]; then
     printf '192.0.2.0/24\n' > "$D/a.txt"; chown nobody:"$(id -gn nobody 2>/dev/null || echo nobody)" "$D/a.txt"; chmod 0664 "$D/a.txt"
     ln -s "$T/victim" "$D/b.txt"
     # run the generated glob line against the sandbox dir (same helper, same checks)
-    line=${gl//\"$F\"/\"$D\"}; line=${line//root:nftban/root:$grp}
+    line=${gl//\"$F\"/\"$D\"}; line=${line//root nftban/root $grp}
     bash -c 'IFS=$'"'"'\n\t'"'"'; source "$1"; eval "$2"' _ "$POL" "$line" 2>/dev/null
     [[ "$(stat -c '%u:%G %a' "$D/a.txt")" == "0:$grp 640" ]] && ok "planted service-account snapshot re-owned in place to root:$grp 0640" || no "re-own" "$(stat -c '%U:%G %a' "$D/a.txt")"
     [[ ! -e "$D/b.txt" && ! -L "$D/b.txt" ]] && ok "link at a snapshot name removed" || no "link kept"

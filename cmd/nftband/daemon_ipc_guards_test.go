@@ -65,6 +65,26 @@ func TestGuardFlushSet_SSHFloor(t *testing.T) {
 	}
 }
 
+// The manual ban sets: flush_set reaches the backend, raw add and delete stay refused.
+func TestManualBanSets_FlushOnly(t *testing.T) {
+	for _, set := range []string{"blacklist_manual_ipv4", "blacklist_manual_ipv6"} {
+		if !validFlushSet(set) || guardFlushSet(set) != "" {
+			t.Errorf("flush of %s refused", set)
+		}
+		d := &Daemon{}
+		p := map[string]any{"table": "ip nftban", "set": set, "element": "192.0.2.1"}
+		if r := d.handleAddElementRequest(p); r.Success || !strings.Contains(r.Error, "invalid set") {
+			t.Errorf("add_element %s: %+v", set, r)
+		}
+		if r := d.handleDeleteElementRequest(p); r.Success || !strings.Contains(r.Error, "invalid set") {
+			t.Errorf("delete_element %s: %+v", set, r)
+		}
+	}
+	if validFlushSet("no_such_set") {
+		t.Error("an unknown set is accepted")
+	}
+}
+
 func TestGuardDeletePortElements_SSHFloor(t *testing.T) {
 	withSSHFloor(t, 22)
 	if guardDeletePortElements([]string{"tcp_ports_in"}, []int{8080, 22}) == "" {

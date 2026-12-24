@@ -14,7 +14,7 @@
 #
 # meta:description="Restores owner and mode of the exact (exact: true) and glob (glob: true, v1.238) file_permissions entries IN PLACE: chown -h / chmod, inode and held locks kept; regular files or directories only (directories never recursive), never through a symlink, only when the parent is root-owned and closed to group/other writes. Sourced (function definitions only, no shell options changed) by nftban_permissions.sh perms_enforce_var_files (helpers/autoheal.sh reaches it through `nftban permissions enforce`). GENERATED"
 # meta:inventory.files="/var/lib/nftban/state,/var/lib/nftban/feeds"
-# meta:inventory.binaries="chown,chmod,stat"
+# meta:inventory.binaries="chown,chmod,stat,find"
 # meta:inventory.env_vars=""
 # meta:inventory.config_files=""
 # meta:inventory.systemd_units=""
@@ -65,6 +65,24 @@ _nftban_fhs_exact() {
         || chmod "$m" -- "$p" 2>/dev/null || true
 }
 
+# _nftban_fhs_glob OWNER GROUP MODE DIR PATTERN: the same policy for each match directly in DIR.
+# v1.241: one find selects only what differs. A shell loop over every match took minutes on a
+# host with a week of recorder snapshots (about 10000 files), in every maintenance pass.
+_nftban_fhs_glob() {
+    local o="$1" g="$2" m="$3" d="$4" bad p
+    [[ -d "$d" ]] || return 0
+    local sel=(find "$d/" -maxdepth 1 -name "$5" ! -name '.*')
+    bad=$("${sel[@]}" \( -type l -o -type f \( ! -user "$o" -o ! -group "$g" -o ! -perm "$m" \) \) -print -quit 2>/dev/null) || true
+    [[ -n "$bad" ]] || return 0
+    if ! _nftban_fhs_parent_root_closed "$bad"; then
+        echo "fhs-state-policy: skipped $d/$5 (parent not root-owned or writable by group/other)" >&2
+        return 0
+    fi
+    while IFS= read -r -d '' p; do _nftban_fhs_exact file "$o:$g" "$m" "$p"; done < <("${sel[@]}" -type l -print0 2>/dev/null)
+    "${sel[@]}" -type f \( ! -user "$o" -o ! -group "$g" \) -exec chown -h "$o:$g" -- {} + 2>/dev/null || true
+    "${sel[@]}" -type f ! -perm "$m" -exec chmod "$m" -- {} + 2>/dev/null || true
+}
+
 nftban_fhs_enforce_exact_entries() {
     # directories first, then files
     _nftban_fhs_exact dir root:root 0700 "/var/lib/nftban/state/applied"
@@ -97,23 +115,23 @@ nftban_fhs_enforce_exact_entries() {
     _nftban_fhs_exact file root:nftban 0640 "/var/lib/nftban/state/botscan_consumer_status.json"
     _nftban_fhs_exact file root:nftban 0640 "/var/lib/nftban/state/botscan_ban_evidence.jsonl"
     _nftban_fhs_exact file root:nftban 0640 "/var/lib/nftban/state/exempt.list"
-    for _nftban_fhs_p in "/var/lib/nftban/feeds"/*.txt; do _nftban_fhs_exact file root:nftban 0640 "$_nftban_fhs_p"; done
-    for _nftban_fhs_p in "/var/lib/nftban/geoip"/*.mmdb; do _nftban_fhs_exact file root:nftban 0640 "$_nftban_fhs_p"; done
-    for _nftban_fhs_p in "/var/lib/nftban/geoip"/*.mmdb.backup; do _nftban_fhs_exact file root:nftban 0640 "$_nftban_fhs_p"; done
-    for _nftban_fhs_p in "/var/lib/nftban/analytics"/*.json; do _nftban_fhs_exact file root:nftban 0640 "$_nftban_fhs_p"; done
-    for _nftban_fhs_p in "/var/lib/nftban/stats"/*.json; do _nftban_fhs_exact file root:nftban 0640 "$_nftban_fhs_p"; done
-    for _nftban_fhs_p in "/var/lib/nftban/stats/history"/*.json; do _nftban_fhs_exact file root:nftban 0640 "$_nftban_fhs_p"; done
-    for _nftban_fhs_p in "/var/lib/nftban/exports"/*.json; do _nftban_fhs_exact file root:nftban 0640 "$_nftban_fhs_p"; done
-    for _nftban_fhs_p in "/var/lib/nftban/exports"/*.csv; do _nftban_fhs_exact file root:nftban 0640 "$_nftban_fhs_p"; done
-    for _nftban_fhs_p in "/var/lib/nftban/exports"/*.prom; do _nftban_fhs_exact file root:nftban 0640 "$_nftban_fhs_p"; done
-    for _nftban_fhs_p in "/var/lib/nftban/stats/profiles"/*.pprof; do _nftban_fhs_exact file root:nftban 0640 "$_nftban_fhs_p"; done
-    for _nftban_fhs_p in "/var/lib/nftban/stats/profiles"/*.pprof.json; do _nftban_fhs_exact file root:nftban 0640 "$_nftban_fhs_p"; done
-    for _nftban_fhs_p in "/var/lib/nftban/recorder/events"/*.jsonl; do _nftban_fhs_exact file root:nftban 0640 "$_nftban_fhs_p"; done
-    for _nftban_fhs_p in "/var/lib/nftban/recorder/snapshots"/*.json; do _nftban_fhs_exact file root:nftban 0640 "$_nftban_fhs_p"; done
-    for _nftban_fhs_p in "/var/lib/nftban/suricata/cache"/*.json; do _nftban_fhs_exact file root:nftban 0640 "$_nftban_fhs_p"; done
-    for _nftban_fhs_p in "/var/lib/nftban/panels"/*.conf; do _nftban_fhs_exact file root:nftban 0640 "$_nftban_fhs_p"; done
-    for _nftban_fhs_p in "/var/lib/nftban/trust"/*.txt; do _nftban_fhs_exact file root:root 0644 "$_nftban_fhs_p"; done
-    for _nftban_fhs_p in "/var/lib/nftban/trust/cache"/*.txt; do _nftban_fhs_exact file root:nftban 0640 "$_nftban_fhs_p"; done
-    for _nftban_fhs_p in "/var/lib/nftban/feeds"/*.status; do _nftban_fhs_exact file root:nftban 0640 "$_nftban_fhs_p"; done
+    _nftban_fhs_glob root nftban 0640 "/var/lib/nftban/feeds" '*.txt'
+    _nftban_fhs_glob root nftban 0640 "/var/lib/nftban/geoip" '*.mmdb'
+    _nftban_fhs_glob root nftban 0640 "/var/lib/nftban/geoip" '*.mmdb.backup'
+    _nftban_fhs_glob root nftban 0640 "/var/lib/nftban/analytics" '*.json'
+    _nftban_fhs_glob root nftban 0640 "/var/lib/nftban/stats" '*.json'
+    _nftban_fhs_glob root nftban 0640 "/var/lib/nftban/stats/history" '*.json'
+    _nftban_fhs_glob root nftban 0640 "/var/lib/nftban/exports" '*.json'
+    _nftban_fhs_glob root nftban 0640 "/var/lib/nftban/exports" '*.csv'
+    _nftban_fhs_glob root nftban 0640 "/var/lib/nftban/exports" '*.prom'
+    _nftban_fhs_glob root nftban 0640 "/var/lib/nftban/stats/profiles" '*.pprof'
+    _nftban_fhs_glob root nftban 0640 "/var/lib/nftban/stats/profiles" '*.pprof.json'
+    _nftban_fhs_glob root nftban 0640 "/var/lib/nftban/recorder/events" '*.jsonl'
+    _nftban_fhs_glob root nftban 0640 "/var/lib/nftban/recorder/snapshots" '*.json'
+    _nftban_fhs_glob root nftban 0640 "/var/lib/nftban/suricata/cache" '*.json'
+    _nftban_fhs_glob root nftban 0640 "/var/lib/nftban/panels" '*.conf'
+    _nftban_fhs_glob root root 0644 "/var/lib/nftban/trust" '*.txt'
+    _nftban_fhs_glob root nftban 0640 "/var/lib/nftban/trust/cache" '*.txt'
+    _nftban_fhs_glob root nftban 0640 "/var/lib/nftban/feeds" '*.status'
     return 0
 }

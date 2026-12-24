@@ -73,6 +73,12 @@ type phaseData struct {
 	// FileExists / mtime / size: a stale artifact from a previous run exists but was
 	// not established, and telling those apart is the entire point of this signal.
 	bootProjectionReady bool
+	// rules: the NFTBan rules in the kernel, read when a run does not end well and at the end of
+	// every repair. Read by report(). The zero value means present or not read.
+	rules rulesState
+	// rulesHeld: the rules are absent and --repair did not load them, with the reason and the next
+	// command for the operator.
+	rulesHeld, rulesHeldNext string
 	// v1.98.x PR-14-pre: source-install fields. Populated from cfg in main()
 	// before phases run. When source is true, Prepare and Configure take
 	// additional branches for user/group creation, payload staging from
@@ -462,6 +468,30 @@ func phaseDetect(ctx context.Context, exec executor.Executor, sf *state.StateFil
 	return sf.Transition(state.StateDetectComplete, state.PhaseDetect, "")
 }
 
+// relabelStagedPayload gives the staged files their SELinux types. A new file gets the type of its
+// directory (lib_t), so nftband would run as init_t and could not read install_state. Same paths
+// as the RPM scriptlet, which does this for package installs.
+func relabelStagedPayload(exec executor.Executor, log *logging.Logger) {
+	if exec.Run("selinuxenabled").ExitCode != 0 {
+		return
+	}
+	r := exec.Run("restorecon", "-R", "/usr/sbin/nftban", "/usr/lib/nftban/bin", "/etc/nftban", "/var/lib/nftban",
+		"/var/log/nftban", "/run/nftban", "/run/nftban-writers", "/var/cache/nftban")
+	log.Info("payload: SELinux labels restored on the staged files (restorecon exit %d)", r.ExitCode)
+}
+
+// generateLogRetention does for a source install what the package scriptlets do: generate the
+// effective logrotate policy. When that fails, the staged template stays active and the old
+// generated state is removed, so readiness reports the fallback and not a changed policy.
+func generateLogRetention(exec executor.Executor, log *logging.Logger) {
+	if r := exec.RunTimeout(time.Minute, "/usr/lib/nftban/bin/nftban-core", "logretention", "generate", "install"); r.ExitCode != 0 {
+		log.Warn("log-retention policy not generated (exit %d); the shipped template is active", r.ExitCode)
+		_ = exec.Remove("/var/lib/nftban/generated/logrotate/nftban-effective.state.json")
+		return
+	}
+	log.Info("effective log-retention policy generated")
+}
+
 // phasePrepare runs dep install, stale cleanup, FHS setup, template rendering, config persistence.
 //
 // V125 R-3: honors ctx cancellation before the three heaviest operations:
@@ -545,6 +575,7 @@ func phasePrepare(ctx context.Context, exec executor.Executor, sf *state.StateFi
 			return sf.Transition(state.StateFailedRender, state.PhasePrepare,
 				"source payload staging failed: "+err.Error())
 		}
+		relabelStagedPayload(exec, log)
 	}
 
 	// 3. Set FHS permissions
@@ -555,6 +586,10 @@ func phasePrepare(ctx context.Context, exec executor.Executor, sf *state.StateFi
 
 	// 5. Set binary capabilities
 	fhs.SetCapabilities(exec, log)
+
+	if pd.source {
+		generateLogRetention(exec, log)
+	}
 
 	// 6. Render nftables.conf (substitute SSH port + CT limits). v1.125 R-1:
 	// pass the full multi-port list so the rendered tcp_ports_in allow-set
@@ -1264,7 +1299,30 @@ func phaseValidate(ctx context.Context, exec executor.Executor, sf *state.StateF
 	}
 	reason := "failed assertions after safe auto-fix: " + strings.Join(reasonParts, "; ")
 	log.Warn("VALIDATE_2: %d assertions still failed — DEGRADED: %s", len(failed2), reason)
+	pd.rules = readRules(exec)
 	return sf.Transition(state.StateDegraded, state.PhaseValidate, reason)
+}
+
+// rulesState is what the kernel says about the NFTBan rules.
+type rulesState int
+
+const (
+	rulesPresent rulesState = iota // both tables with their input chain
+	rulesAbsent                    // the kernel was read and a table or an input chain is missing
+	rulesUnknown                   // the kernel could not be read: never a success
+)
+
+// readRules reads the kernel. A table without its input chain protects nothing.
+func readRules(exec executor.Executor) rulesState {
+	if exec.Run("nft", "list", "tables").ExitCode != 0 {
+		return rulesUnknown
+	}
+	for _, fam := range []string{"ip", "ip6"} {
+		if !exec.NftTableExists(fam, "nftban") || exec.Run("nft", "list", "chain", fam, "nftban", "input").ExitCode != 0 {
+			return rulesAbsent
+		}
+	}
+	return rulesPresent
 }
 
 // validateDisabledRun is phaseValidate for a run that skipped enforcement

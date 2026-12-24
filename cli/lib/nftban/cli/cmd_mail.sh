@@ -91,6 +91,7 @@ cmd_mail_help() {
     echo "  port-status              Check mail ports in firewall"
     echo "  test [email]             Send test email"
     echo "  spool                    Mail spool management"
+    echo "  {content} {email}        Send a text (in quotes) or a file to an email address"
     echo "  help                     Show this help"
     echo ""
     echo "Setup Options:"
@@ -102,6 +103,7 @@ cmd_mail_help() {
     echo "Examples:"
     echo "  nftban mail setup admin@example.com --all --test"
     echo "  nftban mail setup --show"
+    echo "  nftban mail 'Server restarted' admin@example.com"
     echo "  nftban mail test"
     echo "  nftban mail test --dry-run   # validate mail config (recipient + transport) without sending"
 }
@@ -187,13 +189,17 @@ nftban_cmd_mail() {
         test)
             # Send (or --dry-run validate) a test email
             local recipient="" dry_run=false _a
+            local -a _extra=()
             for _a in "$@"; do
                 case "$_a" in
                     --dry-run) dry_run=true ;;
-                    -*) ;;  # ignore other flags
-                    *) [[ -z "$recipient" ]] && recipient="$_a" ;;
+                    -*) _extra+=("$_a") ;;
+                    *) if [[ -z "$recipient" ]]; then recipient="$_a"; else _extra+=("$_a"); fi ;;
                 esac
             done
+            # v1.241: an unknown flag or a second address was dropped and the mail was sent.
+            (( ${#_extra[@]} == 0 )) || nftban_refuse_extra_args "mail test" \
+                "Usage: nftban mail test [email] [--dry-run]" "${_extra[@]}" || return 1
             # Auto-detect from panel ONLY when neither a CLI arg NOR the configured
             # global recipient is set. Precedence MUST be: CLI arg > NFTBAN_MAIL_RECIPIENT
             # > panel admin. (Bug fix: the panel admin email previously overrode a
@@ -364,18 +370,33 @@ NFTBAN_MAIL_ON_LOGIN_ALERT=\"YES\""
             ;;
 
         *)
-            # Default: send email
-            # Args: $subcmd = content (text or file)
-            #       $1 = recipient (optional)
-            local content="$subcmd"
-            local recipient="${1:-}"
+            # Send email: nftban mail {content} {email}
+            # Args: $subcmd = content (text or file), one argument with an @ = recipient.
+            # v1.241: without a recipient this is an unknown subcommand. It used to be sent as text
+            # to the configured recipient ('nftban mail config' mailed the word "config").
+            local content="$subcmd" recipient="" _ma
+            local -a _extra=()
+            for _ma in "$@"; do
+                case "$_ma" in
+                    --json|--plain|--quiet) ;;
+                    -*)  _extra+=("$_ma") ;;
+                    *@*) if [[ -z "$recipient" ]]; then recipient="$_ma"; else _extra+=("$_ma"); fi ;;
+                    *)   _extra+=("$_ma") ;;
+                esac
+            done
 
-            if [[ -z "$content" ]]; then
-                echo "ERROR: No content specified" >&2
-                echo "Usage: nftban mail {content} [recipient]" >&2
-                echo "       nftban mail help" >&2
+            if [[ -z "$content" || "$content" == -* || -z "$recipient" ]]; then
+                {
+                    echo "ERROR: Unknown mail command '${content//[^[:print:]]/?}'."
+                    echo "Nothing was sent. No changes were made."
+                    echo ""
+                    echo "Commands: setup, status, port-status, test, spool, help"
+                    echo "To send a text or a file: nftban mail {content} {email}"
+                } >&2
                 return 1
             fi
+            (( ${#_extra[@]} == 0 )) || nftban_refuse_extra_args "mail" \
+                "To send a text or a file: nftban mail {content} {email}. Put the text in quotes." "${_extra[@]}" || return 1
 
             NFTBAN_MAIL_SUBJECT_OVERRIDE="NFTBan Notification" nftban_mail_send "$content" "$recipient"
             return $?

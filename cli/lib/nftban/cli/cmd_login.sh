@@ -682,6 +682,11 @@ nftban_login_cmd_enable() {
     nftban_config_split_guard login || return $?
 
     local target="${1:-}"
+
+    # v1.241: words after the target were dropped and the target was switched.
+    (( $# < 2 )) || nftban_refuse_extra_args "login enable ${target}" \
+        "Usage: nftban login enable [ssh|su|sudo|console|service|all]. There is no dry run." "${@:2}" || return 1
+
     local config_local="${NFTBAN_CONFIG_DIR}/conf.d/login_alert.conf.local"
 
     if [[ $EUID -ne 0 ]]; then
@@ -712,19 +717,19 @@ nftban_login_cmd_enable() {
     case "$target" in
         ssh)
             _nftban_login_set_config "NFTBAN_LOGIN_ALERT_SSH" "true" "$config_local"
-            echo "✅ SSH login monitoring enabled"
+            echo "✅ Saved: SSH login alerts enabled (nftband's detection and bans are not changed; for those: nftban login enable)"
             ;;
         su)
             _nftban_login_set_config "NFTBAN_LOGIN_ALERT_SU" "true" "$config_local"
-            echo "✅ SU login monitoring enabled"
+            echo "✅ Saved: SU login alerts enabled (nftband's detection and bans are not changed; for those: nftban login enable)"
             ;;
         sudo)
             _nftban_login_set_config "NFTBAN_LOGIN_ALERT_SUDO" "true" "$config_local"
-            echo "✅ SUDO monitoring enabled"
+            echo "✅ Saved: SUDO alerts enabled (nftband's detection and bans are not changed; for those: nftban login enable)"
             ;;
         console)
             _nftban_login_set_config "NFTBAN_LOGIN_ALERT_CONSOLE" "true" "$config_local"
-            echo "✅ Console login monitoring enabled"
+            echo "✅ Saved: console login alerts enabled (nftband's detection and bans are not changed; for those: nftban login enable)"
             ;;
         all)
             _nftban_login_set_config "NFTBAN_LOGIN_ALERT_ENABLED" "true" "$config_local"
@@ -768,6 +773,11 @@ nftban_login_cmd_disable() {
     nftban_config_split_guard login || return $?
 
     local target="${1:-}"
+
+    # v1.241: words after the target were dropped and the target was switched.
+    (( $# < 2 )) || nftban_refuse_extra_args "login disable ${target}" \
+        "Usage: nftban login disable [ssh|su|sudo|console|service|all]. There is no dry run." "${@:2}" || return 1
+
     local config_local="${NFTBAN_CONFIG_DIR}/conf.d/login_alert.conf.local"
 
     if [[ $EUID -ne 0 ]]; then
@@ -786,19 +796,19 @@ nftban_login_cmd_disable() {
     case "$target" in
         ssh)
             _nftban_login_set_config "NFTBAN_LOGIN_ALERT_SSH" "false" "$config_local"
-            echo "✅ SSH login monitoring disabled"
+            echo "✅ Saved: SSH login alerts disabled (nftband's detection and bans are not changed; for those: nftban login disable)"
             ;;
         su)
             _nftban_login_set_config "NFTBAN_LOGIN_ALERT_SU" "false" "$config_local"
-            echo "✅ SU login monitoring disabled"
+            echo "✅ Saved: SU login alerts disabled (nftband's detection and bans are not changed; for those: nftban login disable)"
             ;;
         sudo)
             _nftban_login_set_config "NFTBAN_LOGIN_ALERT_SUDO" "false" "$config_local"
-            echo "✅ SUDO monitoring disabled"
+            echo "✅ Saved: SUDO alerts disabled (nftband's detection and bans are not changed; for those: nftban login disable)"
             ;;
         console)
             _nftban_login_set_config "NFTBAN_LOGIN_ALERT_CONSOLE" "false" "$config_local"
-            echo "✅ Console login monitoring disabled"
+            echo "✅ Saved: console login alerts disabled (nftband's detection and bans are not changed; for those: nftban login disable)"
             ;;
         all)
             _nftban_login_set_config "NFTBAN_LOGIN_ALERT_ENABLED" "false" "$config_local"
@@ -846,7 +856,10 @@ _nftban_login_set_config() {
 
     # Write with quotes for consistency with base config
     if grep -q "^${key}=" "$file" 2>/dev/null; then
-        sed -i "s|^${key}=.*|${key}=\"${value}\"|" "$file"
+        # Written in place: sed -i replaces the file and leaves it root:root (v1.241).
+        local _new
+        _new=$(sed "s|^${key}=.*|${key}=\"${value}\"|" "$file") || return 1
+        printf '%s\n' "$_new" > "$file"
     else
         echo "${key}=\"${value}\"" >> "$file"
     fi
@@ -880,6 +893,17 @@ nftban_login_cmd_test() {
 nftban_login_cmd_run() {
     # Run login monitoring (for service)
     # Uses consolidated login module for multi-service detection
+    # v1.241 (owner GO 2026-12-23): alert-only; this monitor never bans.
+    cat >&2 <<'WARN'
+WARNING: Legacy login monitor
+
+This command is deprecated and operates in alert-only mode.
+Automatic IP blocking is disabled for this legacy monitor.
+
+Use the supported LoginMon service for active protection.
+See: nftban login status
+
+WARN
 
     # Normalize boolean value (accepts true/TRUE/yes/YES/1/on/ON)
     local alert_enabled
@@ -1318,7 +1342,7 @@ CONF
 
     if [[ $issues_found -gt $issues_fixed ]]; then
         echo ""
-        echo "Some issues require manual attention or elevated privileges (members of the nftban group are authorized via PolicyKit/polkit rules)."
+        echo "Some issues require manual attention or a root shell."
         return 1
     elif [[ $issues_found -eq 0 ]]; then
         echo ""
@@ -1330,6 +1354,10 @@ CONF
 
 nftban_login_cmd_restart() {
     # v1.48.0: Restart nftband daemon (loginmon module), not removed bash service
+
+    # v1.241: extra words were dropped and the daemon was restarted.
+    (( $# == 0 )) || nftban_refuse_extra_args "login restart" \
+        "Usage: nftban login restart. It restarts the nftband daemon; there is no dry run." "$@" || return 1
 
     if [[ $EUID -ne 0 ]]; then
         echo "ERROR: Service management — PolicyKit/polkit authorization failed or insufficient privileges" >&2
@@ -1583,15 +1611,20 @@ USAGE:
 COMMANDS:
     status [--json]     Show daemon status, input sources nftband reads and configured ban rule
     stats [--json]      Show login statistics (for Prometheus/metrics)
-    enable [TARGET]     Enable monitoring (ssh|su|sudo|console|all)
-    disable [TARGET]    Disable monitoring (ssh|su|sudo|console|all)
+    enable              Switch login monitoring on (nftband's LoginMon)
+    disable             Switch login monitoring off
+    enable|disable all  The same, with the alert settings of ssh, su and sudo
+    enable|disable ssh|su|sudo|console
+                        Change only one saved alert setting, not the monitoring
+                        (legacy shell monitor — not started by any service)
     restart             Restart login monitoring service
     logs [N]            Show last N lines of logs (default: 50)
     test                Send a test alert email
                         (legacy shell monitor — not started by any service)
     run                 DEPRECATED (v1.241): run the legacy shell login monitor in
                         the foreground; no unit, timer or cron job starts it;
-                        still works; the only reader of LOGIN_MODE.
+                        ALERT ONLY: it reports and never bans.
+                        The only reader of LOGIN_MODE.
                         (legacy shell monitor — not started by any service)
                         nftband's LoginMon does the detection and bans.
     alert-mode [MODE]   Show email delivery mode or set realtime, digest or both
@@ -1605,7 +1638,7 @@ COMMANDS:
     install [TARGET]    Install/provision login monitoring
     help                Show this help message
 
-NOTE: Login health is part of 'nftban health check' (read-only); repairs: 'nftban health fix'
+NOTE: Login health is part of 'nftban health check' (read-only); repairs: 'nftban health fix <target>'
 
 MONITORED SERVICES (auto-detected):
     System:
@@ -1624,7 +1657,7 @@ MONITORED SERVICES (auto-detected):
                             BotScan endpoint-flood detector (requires BotScan enabled).
                             BotGuard handles HTTP burst/concurrency (L3/L4) only — it does
                             NOT detect low-and-slow L7 floods.
-      • Roundcube         - DEFERRED: no runtime watcher yet (advertised key exists; coverage planned v1.178)
+      • Roundcube         - ALERT ONLY (v1.241): webmail login failures are monitored, reported and counted, but never ban (the userlogins.log address is client-supplied and cannot be trusted for enforcement)
 
     FTP:
       • Pure-FTPd         - FTP login failures
@@ -1660,6 +1693,11 @@ BAN THRESHOLDS:
     /etc/nftban/conf.d/login/services.conf are NOT read by nftband. Some
     are read only by the legacy shell monitor ('nftban login run', run in
     the foreground; its systemd service was retired in v1.23.0).
+    LOGIN_ACTION_MODE in /etc/nftban/conf.d/login/main.conf decides what
+    nftband does with a failure (applied as of v1.241): alert reports and never
+    bans; ban and both ban. An invalid value means alert only.
+    'nftban login run' never bans, whatever LOGIN_ACTION_MODE says.
+    LOGIN_BAN_COMMAND and LOGIN_BAN_REASON_PREFIX are not applied (v1.241).
     LOGIN_MODE is deprecated (v1.241): nftband reads the same authentication
     sources for every value (SSH from the systemd journal, plus the log files
     it discovers) and does not consume Suricata EVE alerts. An existing
@@ -1774,7 +1812,7 @@ nftban_cmd_login() {
         health-fix)
             echo "NOTE: Login health checks are now part of the main autoheal system."
             echo ""
-            echo "Use: nftban health check (read-only) — repairs: nftban health fix"
+            echo "Use: nftban health check (read-only) — repairs: nftban health fix <target>"
             echo ""
             ;;
         logs)

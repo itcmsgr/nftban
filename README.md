@@ -52,11 +52,11 @@ derive their authoritative verdict from kernel and validator evidence.
 - Login brute-force detection across SSH, mail, FTP, panel services
 - Port scan detection (classic + Suricata modes)
 - Network and transport-layer rate limiting and connection limits
-- Set-driven SSH concurrent-connection cap (`tcp dport @ssh_ports ct count`) — follows every detected sshd listener port across IPv4/IPv6. Host-wide, not per source IP, and it drops over the cap without logging or banning
+- Set-driven SSH concurrent-connection cap (`tcp dport @ssh_ports ct count`) — follows every detected sshd listener port across IPv4/IPv6. The limit is 15 connections per source address; more are dropped without logging or banning
 - HTTP bot classification (BotGuard) using dedicated nftables HTTP signal sets
 - Malicious-HTTP / exploit-probe scanning (BotScan) with durable ban-evidence handoff to the daemon
 - Server public IPv4/IPv6 reputation monitoring via DNSBL/RBL checks, with explicit degraded-coverage reporting — observe-only and non-enforcing
-- Optional Suricata alert ingestion (EVE JSON from an external Suricata; see [Known limitations](#known-limitations-v1238-unreleased))
+- Optional Suricata alert ingestion for port scan detection (EVE JSON from an external Suricata; see [Known limitations](#known-limitations))
 - 4-axis health model with kernel-derived truth validator
 - Atomic nftables ruleset transaction (validate before load)
 - Structured transactional installer with emergency SSH protection and per-run forensic logging
@@ -106,14 +106,14 @@ Interpretation rules:
 | **BotGuard** (HTTP Guard) | HTTP abuse and connection attacks | nftables HTTP signals | Go daemon with centralized enforcement |
 | **BotScan** (HTTP Exploit Scanner) | Malicious HTTP requests and exploit probes | Web access logs | Scheduled scanner + daemon consumer (centralized enforcement) |
 | **Portscan Detection** | Reconnaissance and connection scanning | Connection-pattern analysis | Go daemon module + centralized enforcement |
-| **Login Monitoring** | Brute-force and authentication abuse | Journald, service logs, panel logs, web-auth logs, Suricata | Go daemon detection + centralized enforcement (legacy shell path in-tree, not deployed) |
+| **Login Monitoring** | Brute-force and authentication abuse | Journald, service logs, panel logs, web-auth logs | Go daemon detection + centralized enforcement (the deprecated `nftban login run` monitor is alert only) |
 | **Blacklist & Threat Feeds** | Known hostile addresses | Manual entries and external intelligence feeds | Centrally synchronized enforcement |
 | **Suricata Integration** | IDS-detected network threats | Suricata EVE JSON (external IDS) | External IDS producer + NFTBan processing |
 | **RBL Monitoring** | Server-IP reputation and mail-delivery blocklisting risk | Public IPv4/IPv6 DNSBL checks | Scheduled and on-demand; observe-only; alerts and reports (no bans, no nftables writes) |
 | **DNS Tunnel Detection** | Suspicious DNS behavior | DNS-query analysis | Advisory and non-blocking |
 
 Suricata integration: the `nftban suricata` CLI reports status only; alert ingestion has a known
-input-continuity limitation (see [Known limitations](#known-limitations-v1238-unreleased)).
+input-continuity limitation (see [Known limitations](#known-limitations)).
 
 See the [Architecture Overview](https://github.com/itcmsgr/nftban/wiki/Architecture-Overview)
 for the full protection-domain / evidence / runtime taxonomy.
@@ -183,14 +183,13 @@ sudo apt install -y ./nftban-ubuntu22.04-amd64.deb
 ```
 
 
-### Known limitations (v1.238, Unreleased)
+### Known limitations
 
 - **Suricata alert input.** On hosts with the Suricata integration enabled, bans already in the
   firewall stay enforced, but if the alert input (`/var/log/nftban/suricata/eve-alerts.json`) is lost
   or stalls, new Suricata-driven bans can stop. The package does not create or rotate that file, and
   the reader does not keep its read position across a `copytruncate` rotation. Rotating the file by
-  hand with `copytruncate` is **not** a verified workaround. A repair is planned for v1.239.
-
+  hand with `copytruncate` is **not** a verified workaround.
 Release-specific known issues are listed in [CHANGELOG.md](CHANGELOG.md) under each release.
 Standing limitations: [Known Limitations](https://github.com/itcmsgr/nftban/wiki/Known-Limitations-and-Validation-Scope).
 
@@ -228,7 +227,8 @@ nftban validate                                # validator verdict
 
 # 2. SAFETY FIRST — whitelist your management/SSH IP before enabling enforcement,
 #    so a detection rule can never lock you out of your own host:
-nftban whitelist add YOUR.MANAGEMENT.IP        # your admin/SSH source IP
+#    (from a root shell; --static keeps it after a rebuild or reboot)
+nftban whitelist add --static YOUR.MANAGEMENT.IP   # your admin/SSH source IP, IPv4 and IPv6 separately
 nftban check YOUR.MANAGEMENT.IP                # confirm it is whitelisted, not banned
 
 # 3. Enable only the modules appropriate for this host
@@ -238,7 +238,7 @@ nftban login enable
 
 # 4. Optional, policy-dependent modules (review before enabling)
 nftban botguard enable                         # HTTP abuse protection
-nftban geoban enable                           # country blocking — operator policy decision
+nftban geoban ban <CC>                         # block a country (operator policy decision)
 
 # Observe-only server-IP reputation check; does NOT modify nftables and issues no bans
 nftban rbl server check
@@ -253,6 +253,20 @@ nftban status
 nftban health                                  # 4-axis truth table
 nftban support                                 # collect a diagnostic bundle
 ```
+
+### How long a whitelist entry lasts
+
+| Command | Stored in | Survives sync, rebuild, reload and reboot | Who can run it |
+|---|---|---|---|
+| `nftban whitelist add <IP>` | kernel set only | no | root or the `nftban` group |
+| `nftban whitelist add --ttl 30m <IP>` (`--session` = 1 hour) | `00-session.conf` | yes, until its end time | root |
+| `nftban whitelist add --static <IP>` | `99-manual.conf` | yes | root |
+| `nftban whitelist management add <IP>` | `99-management.conf` | yes, never pruned | root |
+| install or upgrade over SSH from a root shell | `00-session.conf` | yes, for 30 minutes | written by the installer |
+| `nftban whitelist sync` | `00-system.conf` | the server's own addresses, recorded so that they are never banned; not in the kernel set | root |
+
+The address that an install or upgrade keeps for 30 minutes is not made permanent, and an
+install through `sudo` does not write it. Add your own address with `--static`.
 
 `nftban support` writes `/tmp/nftban-support-<timestamp>.tar.gz`; `nftban support --output DIR`
 writes it to `DIR` (v1.229.12 and later). Move or copy the bundle somewhere durable before
@@ -373,7 +387,7 @@ All packages under `internal/` are implementation details.
 - **Bash** and **systemd**: the versions shipped by the platforms listed above (the packages
   declare `bash >= 4.0`; a single cross-platform minimum for systemd is not verified)
 - **jq**: JSON processor
-- **Go 1.26.11+**: For building from source (optional; the `go` directive in `go.mod`)
+- **Go 1.26.12+**: For building from source (optional; the `go` directive in `go.mod`)
 
 Ubuntu 26.04 LTS (Resolute Raccoon) is a **Tier 1** target — released, packaged,
 and installable — see the [Quick Install — Tier 1](#tier-1--newer-platforms)
@@ -433,6 +447,14 @@ See [SECURITY.md](SECURITY.md) for vulnerability reporting and full pipeline det
 | **Troubleshooting** | [Incident diagnostics + support bundle](https://github.com/itcmsgr/nftban/wiki/Support-Bundle-and-Incident-Diagnostics) |
 | **Recovery** | [Emergency recovery and rollback](docs/operator/EMERGENCY_RECOVERY_AND_ROLLBACK.md) |
 | **Support bundle contract** | [What `nftban support` collects](docs/operator/SUPPORT_BUNDLE_AND_INCIDENT_EVIDENCE.md) |
+
+---
+
+## Thanks
+
+NFTBan is possible because many people give their software, threat feeds and data away for free.
+Thank you to all of them.
+Their names, sources and licences are in [CREDITS.md](CREDITS.md).
 
 ---
 

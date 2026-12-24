@@ -258,6 +258,9 @@ nftban_cmd_rbl() {
             nftban_cmd_rbl_enable "$@"
             ;;
         disable)
+            # v1.241: extra words were dropped and the command ran.
+            (( $# == 0 )) || nftban_refuse_extra_args "rbl disable" \
+                "Usage: nftban rbl disable. It has no options and no dry run." "$@" || return 1
             nftban_cmd_rbl_disable "$@"
             ;;
         cache)

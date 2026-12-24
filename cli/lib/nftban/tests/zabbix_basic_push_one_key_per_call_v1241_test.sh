@@ -55,7 +55,7 @@ push() {  # push <ban total or UNKNOWN> [ZBX_FAIL]
         nftban_count_is_known() { [[ "$1" =~ ^[0-9]+$ ]]; }
         _zabbix_print_info() { :; }; _zabbix_print_warning() { echo "WARN $*"; }
         _zabbix_print_error() { echo "ERR $*"; }; _zabbix_print_success() { echo "OK $*"; }
-        _zabbix_config_get() { case "$1" in NFTBAN_ZABBIX_SERVER) echo 192.0.2.50;; *) echo "$2";; esac; }
+        _zabbix_config_get() { case "$1" in NFTBAN_ZABBIX_SERVER) echo 192.0.2.50;; NFTBAN_ZABBIX_ENABLED) echo true;; *) echo "$2";; esac; }
         source "$1"; rc=0; _cmd_zabbix_push || rc=$?; echo "rc=$rc"' _ "$W/fn.sh" 2>&1
 }
 

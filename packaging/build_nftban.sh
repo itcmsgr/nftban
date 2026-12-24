@@ -1072,7 +1072,7 @@ nftban_fw_pkg_wording() {
 
 if command -v ufw >/dev/null 2>&1; then
     # ufw: prefer its own status for the active determination.
-    if ufw status 2>/dev/null | grep -q "Status: active"; then
+    if LANGUAGE="" LC_ALL=C ufw status 2>/dev/null | grep -q "Status: active"; then
         nftban_fw_pkg_wording "ufw" "ufw" "dnf remove ufw" "active"
     else
         nftban_fw_pkg_wording "ufw" "ufw" "dnf remove ufw" "inactive"
@@ -1128,7 +1128,7 @@ fi
 
 # Check ufw
 if command -v ufw >/dev/null 2>&1; then
-    if ufw status 2>/dev/null | grep -q "Status: active"; then
+    if LANGUAGE="" LC_ALL=C ufw status 2>/dev/null | grep -q "Status: active"; then
         echo "[!] WARNING: ufw is ACTIVE"
         echo "    NFTBan manages nftables directly and may conflict with ufw."
         echo "    Recommended action:"
@@ -1466,7 +1466,7 @@ _nftban_generate_logretention() {
     fi
     # Generation AND fallback both failed -> structured durable error; the
     # readiness assertion will drive the install verdict to DEGRADED.
-    {
+    _lr_msg=\$(
         echo "[NFTBan][ERROR] LOG_RETENTION_POLICY_UNAVAILABLE (generation AND fallback failed)"
         echo "  generation_result = FAILED"
         echo "  fallback_result   = FAILED"
@@ -1475,7 +1475,10 @@ _nftban_generate_logretention() {
         echo "  validator          = logrotate -d \$_lr_active"
         echo "  maintenance_timer  = \$(systemctl is-active nftban-maintenance.timer 2>/dev/null || echo unknown)"
         echo "  remediation        = nftban logs retention status; \$_lr_core logretention generate install; logrotate -d \$_lr_active; nftban validate"
-    } | tee -a /var/log/nftban/installer.log >&2 2>/dev/null || true
+    )
+    printf '%%s\\n' "\$_lr_msg" >&2 || true
+    # v1.241 FS-NOFOLLOW-001 (D13/D14): the log directory belongs to the service account; a link or FIFO is refused
+    printf '%%s\\n' "\$_lr_msg" | dd of=/var/log/nftban/installer.log oflag=append,nofollow,nonblock conv=notrunc 2>/dev/null || true
     return 0
 }
 _nftban_migrate_reports_to_log() {
@@ -1765,7 +1768,7 @@ if [ -x "\$NFTBAN_INSTALLER" ]; then
         # RECOVERY_CLASS; it is the single source of truth, the same rule this file
         # already applies to the FAILED_AUTHORITY_ABORT block above.
         #     AN INSTRUCTION CHOSEN WITHOUT THE STATE CANNOT BE STATE-CORRECT.
-        echo "[NFTBan] Recovery: follow the RECOVERY_CLASS line printed above by the installer."
+        echo "[NFTBan] Recovery: follow the RECOVERY_CLASS line, if the installer printed one above."
     fi
 
     # v1.235 (owner 2026-10-10, HANDLES:289 messaging only — the exit status is unchanged and
@@ -1775,9 +1778,17 @@ if [ -x "\$NFTBAN_INSTALLER" ]; then
         0|1|14) ;;
         *)
             _nb_st=\$(sed -n 's/^INSTALL_STATE=//p' /var/lib/nftban/state/install_state 2>/dev/null | head -1)
-            echo "[NFTBan] PACKAGE INSTALLED — FIREWALL NOT ACTIVATED (INSTALL_STATE=\${_nb_st:-unknown}, installer exit \${INSTALLER_EXIT})."
-            echo "[NFTBan] rpm reports the package files only. NFTBan has no firewall authority on this host:"
-            echo "[NFTBan] its daemon, timers and repairs change nothing until the recovery above is run."
+            if [ "\$_nb_st" = "COMMITTED" ]; then
+                # v1.241: the record of an earlier install (see packaging/deb/postinst).
+                echo "[NFTBan] PACKAGE INSTALLED — THIS INSTALL STEP DID NOT FINISH (installer exit \${INSTALLER_EXIT})."
+                echo "[NFTBan] INSTALL_STATE=COMMITTED is the record of an earlier install, not of this one. The firewall"
+                echo "[NFTBan] loaded before is not removed by this; check it: nftban status."
+                echo "[NFTBan] When no other installer is running: /usr/lib/nftban/bin/nftban-installer --repair"
+            else
+                echo "[NFTBan] PACKAGE INSTALLED — FIREWALL NOT ACTIVATED (INSTALL_STATE=\${_nb_st:-unknown}, installer exit \${INSTALLER_EXIT})."
+                echo "[NFTBan] rpm reports the package files only. NFTBan has no firewall authority on this host:"
+                echo "[NFTBan] its daemon, timers and repairs change nothing until the recovery above is run."
+            fi
             ;;
     esac
 
@@ -1829,7 +1840,7 @@ if [ -x "\$NFTBAN_INSTALLER" ]; then
         {
             echo "[\$(date -u -Iseconds 2>/dev/null)] post-upgrade: nftban firewall reload --quiet rc=\${_nftban_rl_rc}"
             [ -n "\$_nftban_rl_err" ] && printf '%%s\\n' "\$_nftban_rl_err"
-        } 2>/dev/null >> /var/log/nftban/installer.log || true
+        } 2>/dev/null | dd of=/var/log/nftban/installer.log oflag=append,nofollow,nonblock conv=notrunc 2>/dev/null || true
         if [ "\$_nftban_rl_rc" -ne 0 ]; then
             echo "[NFTBan] WARN: firewall reload after upgrade did not complete (rc=\${_nftban_rl_rc}); previous ruleset retained — upgrade continues. Details: /var/log/nftban/installer.log"
             echo "[NFTBan] WARN: to apply it manually, run: nftban firewall reload"

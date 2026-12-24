@@ -397,6 +397,20 @@ else ko "C15 core unit not restored"; fi
 if ! has "$SB/etc/conf.d/services.conf.local" 'NFTBAN_GEOIP_ENABLED="true"' && [[ "$(awk '$1=="nftban-core-geoip.timer"{print $2}' "$SB/units")" != enabled ]]; then
     ok "C16 GeoIP switched off stays off (no forced NFTBAN_GEOIP_ENABLED=true)"
 else ko "C16 GeoIP forced on"; fi
+# C16b (v1.241): yes, on and 1 switch GeoIP on too; off, no and an unknown value stay off.
+_c16b_file="$SB/calls.c10"; cp "$SB/calls.log" "$_c16b_file"; cp "$SB/svc.out" "$SB/svc.c10"; _c16b_rec=absent; [[ -f "$rec" ]] && _c16b_rec=present; _c16b_bad=""
+for _v in yes:enabled on:enabled 1:enabled off:disabled no:disabled maybe:disabled; do
+    fresh; printf '%s\n' "$UNITS_BASE" | sed 's/^nftban-core-geoip.timer enabled$/nftban-core-geoip.timer disabled/' > "$SB/units"
+    rm -f "$SB/data/geoip/"*; printf 'NFTBAN_GEOIP_ENABLED="%s"\n' "${_v%%:*}" > "$SB/etc/nftban.conf"
+    svc_root 'nftban_emergency_bypass_active(){ return 1; }; nftban_enable_all' || true
+    _dl=disabled; has "$SB/calls.log" "nftban geoip update" && _dl=enabled
+    _mi=disabled; has "$SB/svc.out" "GeoIP database: missing" && _mi=enabled
+    _ti=$(awk '$1=="nftban-core-geoip.timer"{print $2}' "$SB/units")
+    [[ "$_ti/$_dl/$_mi" == "${_v##*:}/${_v##*:}/${_v##*:}" ]] || _c16b_bad+=" ${_v%%:*}: timer=$_ti download=$_dl missing-named=$_mi;"
+done
+if [[ -z "$_c16b_bad" ]]; then ok "C16b GeoIP yes/on/1 = on, off/no/unknown = off (timer, download, final check)"
+else ko "C16b GeoIP values:$_c16b_bad"; fi
+cp "$_c16b_file" "$SB/calls.log"; cp "$SB/svc.c10" "$SB/svc.out"; [[ "$_c16b_rec" == absent ]] || : > "$rec"
 if ! has "$SB/calls.log" "nftban login enable"; then ok "C17 enable never calls 'nftban login enable' (no settings rewrite)"
 else ko "C17 login enable called"; fi
 if [[ $rc -eq 0 && ! -f "$rec" ]]; then ok "C18 successful enable removes the record"

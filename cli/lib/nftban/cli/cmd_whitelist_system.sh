@@ -183,7 +183,7 @@ nftban_cmd_whitelist_system() {
             # (above) still renders the full show_usage block.
             _v144_error_with_hint \
                 "Unknown command: $subcommand" \
-                "Valid subcommands: add, remove, list, init, whitelistme" \
+                "Valid subcommands: sync, show, whitelistme" \
                 "nftban whitelist-system help"
             return $?
             ;;

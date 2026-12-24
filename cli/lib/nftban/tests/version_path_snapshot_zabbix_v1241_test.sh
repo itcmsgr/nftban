@@ -41,7 +41,7 @@ nftban_nft_ban_entries() { echo "1 2 - 3"; }
 nftban_count_sum() { echo 6; }; nftban_count_is_known() { [[ "$1" =~ ^[0-9]+$ ]]; }
 nftban_count_json() { echo "$1"; }
 _zabbix_print_info() { :; }; _zabbix_print_warning() { :; }; _zabbix_print_error() { :; }; _zabbix_print_success() { :; }
-_zabbix_config_get() { case "$1" in NFTBAN_ZABBIX_SERVER) echo 192.0.2.50;; *) echo "$2";; esac; }
+_zabbix_config_get() { case "$1" in NFTBAN_ZABBIX_SERVER) echo 192.0.2.50;; NFTBAN_ZABBIX_ENABLED) echo true;; *) echo "$2";; esac; }
 '
 snap_version() {
     rm -f -- "$W"/data/snapshots/*.json

@@ -73,12 +73,13 @@ func (p *Parser) Name() string { return "dovecot" }
 func (p *Parser) Parse(line event.RawLine) event.ParseResult {
 	lower := bytes.ToLower(line.Line)
 
-	if !bytes.Contains(lower, sigDovecot) || !bytes.Contains(lower, sigAuthFailed) {
+	if !bytes.Contains(lower, sigDovecot) || !authFailedBeforeUser(lower) {
 		return event.ParseResult{Outcome: event.ParseSkipped}
 	}
 
 	// Extract rip= (remote IP — the attacker)
-	addr, ok := extractMarkerIP(line.Line, markerRip)
+	srv := serverFields(line.Line)
+	addr, ok := extractMarkerIP(srv, markerRip)
 	if !ok {
 		return event.ParseResult{
 			Outcome: event.ParseMalformed,
@@ -87,7 +88,7 @@ func (p *Parser) Parse(line event.RawLine) event.ParseResult {
 	}
 
 	// Extract lip= (local IP — the listener), optional
-	dstIP, _ := extractMarkerIP(line.Line, markerLip)
+	dstIP, _ := extractMarkerIP(srv, markerLip)
 
 	// Extract user=<...>
 	user := extractUser(line.Line)
@@ -119,6 +120,26 @@ func (p *Parser) Parse(line event.RawLine) event.ParseResult {
 			RawLine:   append([]byte(nil), line.Line...),
 		},
 	}
+}
+
+// authFailedBeforeUser: Dovecot writes "auth failed" before user=<...>, which is client text.
+func authFailedBeforeUser(lower []byte) bool {
+	af := bytes.Index(lower, sigAuthFailed)
+	u := bytes.Index(lower, markerUser)
+	return af >= 0 && (u < 0 || af < u)
+}
+
+// serverFields returns the line from the rip= that Dovecot wrote: the last ", rip=", because
+// user=<...> comes before it and may hold the same text (same rule as detector/mail.go, v1.241).
+// Without a user= field the first rip= is used.
+func serverFields(line []byte) []byte {
+	if i := bytes.LastIndex(line, []byte(", rip=")); i >= 0 {
+		return line[i:]
+	}
+	if bytes.Contains(line, markerUser) {
+		return nil
+	}
+	return line
 }
 
 // extractMarkerIP extracts an IP after a "key=" marker up to the next

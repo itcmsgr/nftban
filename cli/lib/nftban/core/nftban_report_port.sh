@@ -1198,7 +1198,10 @@ nftban_port_render_section_exposure() {
     # Actionable warnings
     if [[ $count_misconfig -gt 0 ]]; then
         echo -e "  ${C_RED:-}WARNING:${C_RESET:-} $count_misconfig service(s) are listening but firewall blocks traffic."
-        echo "  If intentional, ignore. If not: nftban firewall rebuild"
+        # UX-13d (v1.241): a rebuild re-applies only ports that are already configured; it
+        # never opens a port nobody configured, so it is not the fix for a blocked listener.
+        echo "  If intentional, ignore. If not, open it (as root): nftban port add <port> <tcp|udp|both> in"
+        echo "  (a 'nftban firewall rebuild' only re-applies configured ports and the detected SSH/panel ports)"
         echo ""
     fi
     if [[ $count_unused -gt 0 ]]; then

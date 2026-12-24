@@ -370,8 +370,8 @@ EXAMPLES:
     nftban geoip lookup 8.8.8.8
 
 AUTO-UPDATE:
-    Enable weekly updates:
-      sudo systemctl enable --now nftban-core-geoip.timer
+    Enable weekly updates (as root):
+      systemctl enable --now nftban-core-geoip.timer
 
     Check timer status:
       systemctl status nftban-core-geoip.timer

@@ -218,7 +218,7 @@ nftban_is_ip_whitelisted() {
 nftban_add_system_ip() {
     local ip="$1"
     local comment="$2"
-    local _file_added="false"
+    local _file_added="false" _new="false"   # _new: this run stored the address or put it in the set
     local _nft_added="false"
 
     # v1.79.0 BUG-1 FIX: Use split helpers for truth-domain separation
@@ -229,7 +229,7 @@ nftban_add_system_ip() {
     # Ensure whitelist file exists
     if [[ ! -f "$NFTBAN_WHITELIST_SYSTEM" ]]; then
         mkdir -p "$(dirname "$NFTBAN_WHITELIST_SYSTEM")" || return 1
-        cat > "$NFTBAN_WHITELIST_SYSTEM" <<'HEADER'
+        cat > "$NFTBAN_WHITELIST_SYSTEM" <<'HEADER' || return 1
 # NFTBan System Whitelist - Auto-Generated
 # DO NOT EDIT MANUALLY - Use: nftban whitelist-system sync
 # This file contains auto-detected system IPs (localhost, interfaces, public IPs)
@@ -240,22 +240,29 @@ HEADER
     if nftban_is_ip_in_whitelist_file "$ip"; then
         _file_added="true"  # Already in file, no append needed
     else
-        # Add IP using atomic append
+        # Add IP using atomic append. v1.241: a refused write is a failure; it was reported as
+        # "Whitelisted ... file only" although no file had changed.
+        local _wrc=0
         if declare -f nftban_atomic_append >/dev/null 2>&1; then
             echo "$ip  # $comment (added: $(date -u +'%Y-%m-%d %H:%M:%S UTC'))" | \
-                nftban_atomic_append "$NFTBAN_WHITELIST_SYSTEM"
+                nftban_atomic_append "$NFTBAN_WHITELIST_SYSTEM" || _wrc=1
         else
             # Fallback to regular append if atomic not available
-            echo "$ip  # $comment (added: $(date -u +'%Y-%m-%d %H:%M:%S UTC'))" >> "$NFTBAN_WHITELIST_SYSTEM"
+            echo "$ip  # $comment (added: $(date -u +'%Y-%m-%d %H:%M:%S UTC'))" >> "$NFTBAN_WHITELIST_SYSTEM" || _wrc=1
         fi
-        _file_added="true"
+        if (( _wrc != 0 )); then
+            echo "[FAIL] Not whitelisted: $ip ($comment): $NFTBAN_WHITELIST_SYSTEM could not be written" >&2
+            return 1
+        fi
+        _file_added="true"; _new="true"
     fi
 
     # v1.238.2: an address recorded only because the host owns it keeps self-ban protection (the
     # file above; every guard reads the files) but is NOT added to the kernel accept set.
     if declare -F nftban_whitelist_line_is_ownership_only >/dev/null 2>&1 \
        && nftban_whitelist_line_is_ownership_only "${NFTBAN_WHITELIST_SYSTEM##*/}" "$ip  # $comment"; then
-        echo "[ADD] Recorded: $ip ($comment) [self-ban protection; no INPUT accept]"
+        if [[ "$_new" == "true" ]]; then echo "[ADD] Recorded: $ip ($comment) [self-ban protection; no INPUT accept]"
+        else echo "[SKIP] Already recorded: $ip ($comment) [self-ban protection; no INPUT accept]"; fi
         return 0
     fi
 
@@ -284,14 +291,19 @@ HEADER
         fi
         # v1.59.1 BUG-6: Log warning when both IPC and direct nft paths fail
         if [[ "$_nft_added" == "false" ]]; then
-            echo "[WARN] Failed to add $ip to nft set (config updated, nft pending next reload)" >&2
+            echo "[WARN] Failed to add $ip to nft set (stored in the file, nft pending next reload)" >&2
+        else
+            _new="true"
         fi
     fi
 
     # Report result
     if [[ "$_file_added" == "true" ]] && nftban_is_ip_in_whitelist_file "$ip"; then
-        if nftban_is_ip_in_whitelist_set "$ip"; then
-            echo "[SKIP] Already whitelisted: $ip"
+        if [[ "$_new" == "false" ]]; then   # v1.241: "[ADD]" only for what this run changed
+            if [[ "$_nft_added" == "true" ]]; then echo "[SKIP] Already whitelisted: $ip"
+            else echo "[SKIP] Already stored: $ip ($comment) [file only, nft pending]"; fi
+        elif nftban_is_ip_in_whitelist_set "$ip"; then
+            echo "[ADD] Whitelisted: $ip ($comment)"
         else
             echo "[ADD] Whitelisted: $ip ($comment) [file only, nft pending]"
         fi
@@ -307,6 +319,10 @@ HEADER
 nftban_remove_from_blacklists() {
     local ip="$1"
     local removed=0
+    # v1.241: only the address itself, plain or as /32 (/128 for IPv6). A network that starts with
+    # it ("<own address>/24") is another ban and stays; a dot is a dot.
+    local own="${ip//./\\.}(/32)?"
+    [[ "$ip" == *:* ]] && own="${ip}(/128)?"
 
     # Find all blacklist files
     local blacklist_files=(
@@ -317,17 +333,17 @@ nftban_remove_from_blacklists() {
         [[ ! -f "$file" ]] && continue
 
         # Check if IP exists in this blacklist
-        if grep -qE "^${ip}([[:space:]]|/|$)" "$file" 2>/dev/null; then
+        if grep -qE "^${own}([[:space:]]|$)" "$file" 2>/dev/null; then
             echo "  [REMOVE] Removing $ip from $(basename "$file")"
 
             # Remove IP using atomic operation
             if declare -f nftban_atomic_write >/dev/null 2>&1; then
-                grep -vE "^${ip}([[:space:]]|/|$)" "$file" | nftban_atomic_write "$file"
+                grep -vE "^${own}([[:space:]]|$)" "$file" | nftban_atomic_write "$file"
             else
                 # Fallback to temp file
                 local tmpfile
                 tmpfile=$(nftban_mktemp)
-                grep -vE "^${ip}([[:space:]]|/|$)" "$file" > "$tmpfile"
+                grep -vE "^${own}([[:space:]]|$)" "$file" > "$tmpfile"
                 mv "$tmpfile" "$file"
             fi
 
@@ -362,9 +378,25 @@ nftban_whitelist_system_sync() {
             --quick) quick_mode="true"; shift ;;
             --protect-session) protect_session="true"; shift ;;
             true|false) quick_mode="$1"; shift ;;  # Legacy positional arg
-            *) shift ;;
+            --json|--plain|--quiet) shift ;;   # output flags the router leaves in argv
+            *)
+                # v1.241: '--dry-run' was dropped here and the whitelist was written.
+                echo "ERROR: Unexpected argument '${1//[^[:print:]]/?}' for 'nftban whitelist-system sync'." >&2
+                echo "No changes were made. Supported: --quick, --protect-session. There is no dry run;" >&2
+                echo "'nftban whitelist-system show' prints the current list." >&2
+                return 1
+                ;;
         esac
     done
+
+    # v1.241: an operator cannot write the file or the live set. It printed "[ADD]" and "Protected: N"
+    # for addresses that were already in the file, exit 0.
+    local _wl_target="$NFTBAN_WHITELIST_SYSTEM"
+    [[ -e "$_wl_target" ]] || _wl_target="$(dirname "$_wl_target")"
+    if [[ $EUID -ne 0 && ! -w "$_wl_target" ]]; then
+        echo "ERROR: nothing was changed: $NFTBAN_WHITELIST_SYSTEM can be written only from a root shell." >&2
+        return 1
+    fi
 
     echo "═══════════════════════════════════════════════════════"
     echo "NFTBan System IP Auto-Detection"
@@ -374,6 +406,7 @@ nftban_whitelist_system_sync() {
     echo ""
 
     local protected=0
+    local failed=0
     local removed_from_blacklist=0
     local steps=5
     [[ "$quick_mode" == "true" ]] && steps=3
@@ -401,6 +434,8 @@ nftban_whitelist_system_sync() {
                 if nftban_add_system_ip "$session_ip" "Admin session (--protect-session)"; then
                     protected=$((protected + 1)) || true
                     echo "  Added to whitelist_${ip_family}: $session_ip"
+                else
+                    failed=$((failed + 1)) || true
                 fi
                 if nftban_remove_from_blacklists "$session_ip"; then
                     removed_from_blacklist=$((removed_from_blacklist + 1)) || true
@@ -419,6 +454,8 @@ nftban_whitelist_system_sync() {
     for ip in "127.0.0.1" "::1"; do
         if nftban_add_system_ip "$ip" "Localhost (critical)"; then
             protected=$((protected + 1)) || true
+        else
+            failed=$((failed + 1)) || true
         fi
         # Ensure not in blacklist
         if nftban_remove_from_blacklists "$ip"; then
@@ -433,6 +470,8 @@ nftban_whitelist_system_sync() {
         [[ -z "$ip" ]] && continue
         if nftban_add_system_ip "$ip" "Server interface (auto-detected)"; then
             protected=$((protected + 1)) || true
+        else
+            failed=$((failed + 1)) || true
         fi
         # Ensure not in blacklist
         if nftban_remove_from_blacklists "$ip"; then
@@ -451,6 +490,8 @@ nftban_whitelist_system_sync() {
         if [[ -n "$public_ipv4" ]]; then
             if nftban_add_system_ip "$public_ipv4" "Server public IPv4 (auto-detected)"; then
                 protected=$((protected + 1)) || true
+            else
+                failed=$((failed + 1)) || true
             fi
             # Ensure not in blacklist
             if nftban_remove_from_blacklists "$public_ipv4"; then
@@ -466,6 +507,8 @@ nftban_whitelist_system_sync() {
         if [[ -n "$public_ipv6" ]]; then
             if nftban_add_system_ip "$public_ipv6" "Server public IPv6 (auto-detected)"; then
                 protected=$((protected + 1)) || true
+            else
+                failed=$((failed + 1)) || true
             fi
             # Ensure not in blacklist
             if nftban_remove_from_blacklists "$public_ipv6"; then
@@ -490,6 +533,7 @@ nftban_whitelist_system_sync() {
     # Step N: Summary
     echo "[${steps}/${steps}] Summary"
     echo "  Protected: $protected system IP(s)"
+    [[ $failed -gt 0 ]] && echo "  NOT protected: $failed system IP(s), named above"
     echo "  Removed from blacklists: $removed_from_blacklist IP(s)"
     [[ "$quick_mode" == "true" ]] && echo "  Note: Run 'nftban whitelist-system sync' later for public IP detection"
     echo ""
@@ -503,6 +547,11 @@ nftban_whitelist_system_sync() {
         echo "" && echo "Syncing to nftables..."
         nftban_atomic_reload 2>/dev/null || true
     fi
+    if (( failed > 0 )); then
+        echo "ERROR: $failed address(es) were not whitelisted. Run 'nftban whitelist-system sync' from a root shell." >&2
+        return 1
+    fi
+    return 0
 }
 
 # =============================================================================
@@ -527,7 +576,8 @@ nftban_whitelistme() {
         echo "  • Connection info not available"
         echo ""
         echo "To manually whitelist your IP:"
-        echo "  nftban whitelist add <YOUR_IP>"
+        echo "  nftban whitelist add --static <YOUR_IP>   (permanent, from a root shell)"
+        echo "  nftban whitelist add <YOUR_IP>            (until the next sync or rebuild)"
         echo ""
         return 1
     fi

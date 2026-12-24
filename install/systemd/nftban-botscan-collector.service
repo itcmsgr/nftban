@@ -50,6 +50,8 @@ SyslogIdentifier=nftban-botscan-collector
 # else. This capability is on THIS collector unit, NOT on nftban-botscan.service.
 User=nftban
 Group=nftban
+# Files are 0640 (fhs-spec); without this they are created 0644 and reported as drift (v1.241).
+UMask=0027
 AmbientCapabilities=CAP_DAC_READ_SEARCH
 CapabilityBoundingSet=CAP_DAC_READ_SEARCH
 

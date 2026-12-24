@@ -84,6 +84,17 @@ nftban_cmd_trust() {
     local action="${positional[0]:-status}"
     local provider="${positional[1]:-}"
 
+    # v1.241: words after the provider were dropped and the provider was changed.
+    case "$action" in
+        enable|disable|update)
+            local _tn=2 _tp="<PROVIDER>"
+            [[ "$action" == "update" ]] && _tp="[PROVIDER]"
+            case "$provider" in -h|--help) ;; -*) _tn=1 ;; esac
+            (( ${#positional[@]} <= _tn )) || nftban_refuse_extra_args "trust ${action}" \
+                "Usage: nftban trust ${action} ${_tp}. One provider at a time; there is no dry run." "${positional[@]:_tn}" || return 1
+            ;;
+    esac
+
     # Load core trust module
     if [[ -f "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_trust.sh" ]]; then
         # shellcheck source=/dev/null
@@ -106,8 +117,8 @@ nftban_cmd_trust() {
                 *)
                     if [[ "$EUID" -ne 0 ]]; then
                         echo "ERROR: PolicyKit/polkit authorization failed or insufficient privileges" >&2
-                        echo "Hint: trust $action requires elevated privileges; members of the nftban" >&2
-                        echo "      group are authorized via PolicyKit/polkit rules." >&2
+                        echo "Hint: run trust $action from a root shell; membership of the nftban" >&2
+                        echo "      group is not enough." >&2
                         return 1
                     fi
                     ;;
@@ -116,8 +127,8 @@ nftban_cmd_trust() {
         load)
             if [[ "$EUID" -ne 0 ]]; then
                 echo "ERROR: PolicyKit/polkit authorization failed or insufficient privileges" >&2
-                echo "Hint: trust $action requires elevated privileges; members of the nftban" >&2
-                echo "      group are authorized via PolicyKit/polkit rules." >&2
+                echo "Hint: run trust $action from a root shell; membership of the nftban" >&2
+                echo "      group is not enough." >&2
                 return 1
             fi
             ;;

@@ -229,6 +229,30 @@ _cmd_zabbix_setup() {
     local ipv4="true"
     local ipv6="false"
 
+    # Parse arguments. v1.241: before the prerequisites, which write the metrics setting and start the
+    # exporter: an unknown option was dropped and the whole setup ran.
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --server)   server="$2"; shift 2 ;;
+            --server=*) server="${1#*=}"; shift ;;
+            --port)     port="$2"; shift 2 ;;
+            --port=*)   port="${1#*=}"; shift ;;
+            --hostname) hostname="$2"; shift 2 ;;
+            --hostname=*) hostname="${1#*=}"; shift ;;
+            --ipv4)     ipv4="true"; shift ;;
+            --ipv6)     ipv6="true"; shift ;;
+            --no-ipv4)  ipv4="false"; shift ;;
+            --no-ipv6)  ipv6="false"; shift ;;
+            --tls)      tls="true"; shift ;;
+            --psk)      psk="true"; shift ;;
+            --non-interactive) interactive="false"; shift ;;
+            *)
+                nftban_refuse_extra_args "zabbix setup" \
+                    "Usage: nftban zabbix setup [--server HOST] [--port PORT] [--hostname NAME] [--ipv4|--no-ipv4] [--ipv6|--no-ipv6] [--non-interactive]" "$1" || return 1
+                shift ;;
+        esac
+    done
+
     # =========================================================================
     # PREREQUISITE CHECKS
     # =========================================================================
@@ -311,26 +335,6 @@ _cmd_zabbix_setup() {
         echo -e "$prereq_warnings"
         echo ""
     fi
-
-    # Parse arguments
-    while [[ $# -gt 0 ]]; do
-        case "$1" in
-            --server)   server="$2"; shift 2 ;;
-            --server=*) server="${1#*=}"; shift ;;
-            --port)     port="$2"; shift 2 ;;
-            --port=*)   port="${1#*=}"; shift ;;
-            --hostname) hostname="$2"; shift 2 ;;
-            --hostname=*) hostname="${1#*=}"; shift ;;
-            --ipv4)     ipv4="true"; shift ;;
-            --ipv6)     ipv6="true"; shift ;;
-            --no-ipv4)  ipv4="false"; shift ;;
-            --no-ipv6)  ipv6="false"; shift ;;
-            --tls)      tls="true"; shift ;;
-            --psk)      psk="true"; shift ;;
-            --non-interactive) interactive="false"; shift ;;
-            *)          shift ;;
-        esac
-    done
 
     if [[ "$interactive" == "true" && -z "$server" ]]; then
         _zabbix_print_header "NFTBan Zabbix Setup Wizard"
@@ -757,11 +761,12 @@ _cmd_zabbix_push() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --dry-run) dry_run="true"; shift ;;
-            *)         shift ;;
+            --all)     shift ;;   # a push always sends all metrics
+            *)  # v1.241: an unknown word (--dryrun) was dropped and the metrics were sent.
+                nftban_refuse_extra_args "zabbix push" "Usage: nftban zabbix push [--dry-run]" "$1" || return 1
+                shift ;;
         esac
     done
-
-    _zabbix_print_info "Forcing metric push to Zabbix..."
 
     # Check if configured
     local server hostname
@@ -779,26 +784,41 @@ _cmd_zabbix_push() {
         hostname=$(hostname -f 2>/dev/null || hostname)
     fi
 
+    # v1.241: the exporter reads the same files and skips Zabbix when it is not "true"; the push
+    # then sent nothing and reported a finished run.
+    local enabled
+    enabled=$(_zabbix_config_get "NFTBAN_ZABBIX_ENABLED" "false")
+
+    # v1.241: --dry-run started the exporter, which has no preview and sent everything for real.
+    if [[ "$dry_run" == "true" ]]; then
+        echo "Dry run: nothing was sent."
+        [[ "$enabled" == "true" ]] || echo "Zabbix is disabled: a push sends nothing until you run 'nftban zabbix enable'."
+        echo "A push sends all collected metrics, unencrypted, to:"
+        echo "Server: $server"
+        echo "Hostname: $hostname"
+        echo "The same run also serves the other export targets that are enabled (connectors, portal)."
+        return 0
+    fi
+
+    if [[ "$enabled" != "true" ]]; then
+        _zabbix_print_error "Zabbix is disabled: nothing was sent"
+        echo "Enable it with: nftban zabbix enable"
+        return 1
+    fi
+
+    _zabbix_print_info "Forcing metric push to Zabbix..."
+
     # Use unified exporter (handles both Prometheus and Zabbix)
     local exporter="${NFTBAN_LIB_DIR}/exporters/nftban_unified_exporter.sh"
 
     if [[ -x "$exporter" ]]; then
-        if [[ "$dry_run" == "true" ]]; then
-            echo ""
-            echo "Dry run - unified exporter would send to Zabbix"
-            echo "Server: $server"
-            echo "Hostname: $hostname"
-            # Show what would be sent
-            NFTBAN_ZABBIX_ENABLED=true "$exporter" --stdout 2>/dev/null | head -50
+        local exit_code=0
+        NFTBAN_ZABBIX_ENABLED=true "$exporter" || exit_code=$?
+        if [[ $exit_code -eq 0 ]]; then
+            _zabbix_print_success "Export run finished. The exporter does not report whether Zabbix accepted the metrics: check Latest data in Zabbix"
         else
-            NFTBAN_ZABBIX_ENABLED=true "$exporter"
-            local exit_code=$?
-            if [[ $exit_code -eq 0 ]]; then
-                _zabbix_print_success "Metrics pushed successfully"
-            else
-                _zabbix_print_error "Push failed (exit code: $exit_code)"
-                return $exit_code
-            fi
+            _zabbix_print_error "Push failed (exit code: $exit_code)"
+            return $exit_code
         fi
     else
         _zabbix_print_warning "Unified exporter not found: $exporter"
@@ -1266,6 +1286,11 @@ _cmd_zabbix_config() {
             _zabbix_config_set "$key" "$value"
             _zabbix_print_success "Set $key = $value"
             ;;
+        enable|disable)
+            # v1.241: extra words were dropped and the integration was switched.
+            (( $# == 0 )) || nftban_refuse_extra_args "zabbix ${action}" \
+                "Usage: nftban zabbix ${action}. It has no options and no dry run." "$@" || return 1
+            ;;&
         enable)
             _zabbix_config_set "NFTBAN_ZABBIX_ENABLED" "true"
             _zabbix_print_success "Zabbix integration enabled"
@@ -1348,7 +1373,7 @@ COMMANDS:
     setup               Interactive setup wizard
     status              Show integration status
     test                Test Zabbix connectivity
-    push                Force immediate metric push
+    push                Force immediate metric push (exit 1 when Zabbix is disabled)
     reload              Re-read config and push metrics
     enable              Enable the Zabbix integration
     disable             Disable the Zabbix integration (stops metric push)
@@ -1381,7 +1406,7 @@ TEST OPTIONS:
 
 PUSH OPTIONS:
     --all               Push all metrics (including discovery)
-    --dry-run           Show what would be sent
+    --dry-run           Show the server and host name; send nothing
 
 TEMPLATE OPTIONS:
     --format yaml       Output format (only YAML is shipped)

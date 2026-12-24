@@ -225,7 +225,7 @@ systemctl list-unit-files | grep nftban
 ### Issue: "nftables ruleset not found"
 ```bash
 # Run initial setup
-sudo nftban system setup
+nftban setup
 
 # Verify nftables
 sudo nft list ruleset

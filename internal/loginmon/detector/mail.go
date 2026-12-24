@@ -39,6 +39,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/itcmsgr/nftban/internal/loginmon/pipeline/parser/exim"
 )
 
 // Dovecot scoring (v1.240 owner decision 2026-12-05, BUG-LOGINMON-DOVECOT-ONE-WRONG-PASSWORD-
@@ -84,8 +86,6 @@ var dovecotSummaryScore = [dovecotAttemptsCap + 1]int16{0, scoreDovecotFailure, 
 
 // MailDetector detects mail authentication failures (Dovecot, Postfix, Exim)
 type MailDetector struct {
-	sigAuthenticator []byte
-	sigFailed        []byte
 	// dovecotScoring: the selected DovecotScoring (atomic: the module sets it from the
 	// re-scan goroutine while watchers parse).
 	dovecotScoring atomic.Uint32
@@ -299,10 +299,7 @@ func (r *Registry) SetDovecotPamOnly(b bool) {
 
 // NewMailDetector creates a new mail detector
 func NewMailDetector() *MailDetector {
-	return &MailDetector{
-		sigAuthenticator: []byte("authenticator"),
-		sigFailed:        []byte("failed"),
-	}
+	return &MailDetector{}
 }
 
 // Name returns the detector identifier
@@ -338,22 +335,18 @@ func (d *MailDetector) Detect(line []byte) (Verdict, bool) {
 	return r.Verdict, r.Matched
 }
 
-// isEximCandidate is the exim failure prefilter ("authenticator" + "failed", any case).
-func (d *MailDetector) isEximCandidate(b []byte) bool {
-	low := bytes.ToLower(b)
-	return bytes.Contains(low, d.sigAuthenticator) && bytes.Contains(low, d.sigFailed)
-}
-
-// exim runs the exim parser on a recognised failure line: no peer = ambiguous. v1.239: it is
-// reached only from exim's own mainlog or an exim-tagged journal entry.
+// exim reads Exim's failed-login line: no trustworthy peer = ambiguous. v1.239: it is reached only
+// from exim's own mainlog or an exim-tagged journal entry. v1.241: which line that is, and which
+// address in it Exim wrote, is decided in one place for this detector and the pipeline parser.
 func (d *MailDetector) exim(b []byte) Result {
-	if !d.isEximCandidate(b) {
+	addr, failure, ok := exim.FailurePeer(b)
+	if !failure {
 		return Result{}
 	}
-	if v, ok := d.detectExim(b); ok {
-		return matched(v)
+	if !ok {
+		return rejected(RejectAmbiguousPeer)
 	}
-	return rejected(RejectAmbiguousPeer)
+	return matched(Verdict{IP: addr, Reason: ReasonEximAuthFail, ScoreDelta: scoreDovecotFailure, Service: "exim"})
 }
 
 func (d *MailDetector) detectSource(src Source, line []byte) Result {
@@ -659,63 +652,6 @@ func (d *MailDetector) postfix(msg []byte) Result {
 		return rejected(RejectAmbiguousPeer)
 	}
 	return matched(Verdict{IP: addr, Reason: ReasonPostfixSASL, ScoreDelta: scoreDovecotFailure, Service: "postfix"})
-}
-
-// detectExim handles "exim ... authenticator failed for ... [<ip>]:port"
-// Exim log formats have several bracket IPs:
-//
-//	[peer]:port H=(helo) [peer] I=[local]:port
-//	H=([helo]) [peer]: 535 ...            (DirectAdmin)
-//
-// The HELO inside (...) is chosen by the client and is skipped; we take the
-// first valid bracket IP outside parentheses, which is the remote peer
-// (v1.239 BUG-EXIM-PARSER-TAKES-HELO-LITERAL-AS-SOURCE-IP).
-func (d *MailDetector) detectExim(line []byte) (Verdict, bool) {
-	// "authenticator" + "failed" already verified by Detect() prefilter
-
-	// Peer IP = first valid [ip] outside (...); the HELO literal is never used.
-	addr, ok := d.extractPeerBracketIP(line)
-	if !ok {
-		return Verdict{}, false
-	}
-
-	return Verdict{
-		IP:         addr,
-		Reason:     ReasonEximAuthFail,
-		ScoreDelta: scoreDovecotFailure,
-		Service:    "exim",
-	}, true
-}
-
-// extractPeerBracketIP returns the first valid IP inside [...] that is NOT inside
-// parentheses (Exim's client-controlled HELO in "H=(helo)" / "H=name (helo)").
-// A line whose only bracket IP is inside (...) yields no IP.
-// Same algorithm as extractPeerBracketIP in pipeline/parser/exim (parity).
-func (d *MailDetector) extractPeerBracketIP(line []byte) (netip.Addr, bool) {
-	depth := 0
-	for i := 0; i < len(line); i++ {
-		switch line[i] {
-		case '(':
-			depth++
-		case ')':
-			if depth > 0 {
-				depth--
-			}
-		case '[':
-			if depth > 0 {
-				continue
-			}
-			end := bytes.IndexByte(line[i+1:], ']')
-			if end < 0 {
-				return netip.Addr{}, false
-			}
-			if addr, err := netip.ParseAddr(string(line[i+1 : i+1+end])); err == nil {
-				return addr.Unmap(), true
-			}
-			i += end + 1
-		}
-	}
-	return netip.Addr{}, false
 }
 
 // extractBracketIP extracts an IP address from [x.x.x.x] format (the LAST one).

@@ -239,7 +239,7 @@ func runUpdateApply(_ context.Context, exec executor.Executor, sf *state.StateFi
 	if once.Result != nil && once.Result.Disposition == switchop.DispositionRefused {
 		log.Error("update apply: rebuild REFUSED (%s) — it did not start; the firewall was not modified and existing enforcement is unchanged",
 			strings.Join(once.Result.ReasonCodes, ","))
-		log.Error("  this plane is fail-fast by policy: no retry is attempted here. Re-run 'nftban update apply' once the convergence lock is free.")
+		log.Error("  this plane is fail-fast by policy: no retry is attempted here. Once the convergence lock is free, run from a root shell: /usr/lib/nftban/bin/nftban-installer --repair")
 		_ = sf.Transition(state.StateRebuildRefusedBusy, state.PhaseSwitch,
 			"rebuild REFUSED during update apply: the convergence lock was held; no rebuild executed and the effective kernel generation is NOT attributable to this transaction")
 		fmt.Fprintln(os.Stderr, "update apply: rebuild REFUSED — no rebuild ran, the firewall was not modified; retry when the convergence lock is free")

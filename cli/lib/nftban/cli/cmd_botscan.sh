@@ -168,10 +168,11 @@ PATTERN FORMAT:
 
 PATTERN FILES:
 
-    webshell.patterns   - Web shell and backdoor probes
-    exploit.patterns    - Known CVE and exploit attempts
-    scanner.patterns    - Reconnaissance and backup scanners
-    badbots.patterns    - Bad bots by User-Agent (PetalBot, GPTBot, etc.)
+    botscan_webshell.patterns - Web shell and backdoor probes
+    botscan_exploit.patterns  - Known CVE and exploit attempts
+    botscan_scanner.patterns  - Reconnaissance and backup scanners
+    botscan_badbots.patterns  - Bad bots by User-Agent
+    botscan_aibots.patterns   - AI crawlers by User-Agent
     custom.patterns     - User-defined patterns (preserved on upgrade)
 
 CONFIGURATION:
@@ -906,6 +907,12 @@ nftban_cmd_botscan() {
     fi
 
     case "$action" in
+        enable|disable)
+            # v1.241: extra words were dropped and the module was switched.
+            (( $# == 0 )) || nftban_refuse_extra_args "botscan ${action}" \
+                "Usage: nftban botscan ${action}. It has no options and no dry run." "$@" || return 1
+            ;;&
+
         enable)
             _nftban_botscan_cmd_enable "$@"
             ;;

@@ -202,9 +202,6 @@ nftban_cmd_port_help() {
     echo "  nftban port egress recommend         # Suggest ports to add"
     echo "  nftban port egress enforce           # Enable restrictive outbound policy"
     echo ""
-    echo "  # Test outbound before enforcing"
-    echo "  nftban emulate 8.8.8.8 --port 443 --direction out   # Test if HTTPS outbound allowed"
-    echo ""
     echo "Note: For full panel management, use: nftban panel directadmin <action>"
     echo "      Actions: enable, disable, status, report, repair, test"
     echo ""
@@ -235,7 +232,7 @@ nftban_cmd_port_help() {
     echo "  These are correlated into a local exposure view (external reachability is not tested)."
     echo ""
     echo "NOTES:"
-    echo "  - Requires elevated privileges (members of the nftban group are authorized via PolicyKit/polkit rules)"
+    echo "  - Requires a root shell (membership of the nftban group is not enough)"
     echo "  - Never trusts config files — reads live kernel + runtime state"
     echo "  - Detects foreign tables (iptables-nft, Docker, CSF artifacts)"
     echo ""
@@ -328,6 +325,27 @@ _nftban_port_live_ssh_reason() {
 # PORT COMMAND HANDLER
 # =============================================================================
 
+# v1.241: a port command refuses arguments it does not support, before anything changes. They used
+# to be dropped: 'port unblock 8080 tcp in' opened TCP and UDP in both directions.
+# Args: subcommand, advice line, then the arguments left after the supported ones.
+_nftban_port_refuse_extra() {
+    local what="$1" advice="$2" arg
+    shift 2
+    for arg in "$@"; do
+        case "$arg" in
+            --json|--plain|--quiet) continue ;;   # output flags the router leaves in argv
+        esac
+        {
+            echo "ERROR: Unexpected argument '${arg//[^[:print:]]/?}' for 'nftban port ${what}'."
+            echo "No changes were made."
+            echo ""
+            echo "$advice"
+        } >&2
+        return 1
+    done
+    return 0
+}
+
 nftban_cmd_port() {
     # Handle port subcommands
     # Args: $@ = port subcommand and arguments
@@ -350,7 +368,7 @@ nftban_cmd_port() {
     # Check root for port scanning
     if [[ $EUID -ne 0 ]]; then
         echo "ERROR: PolicyKit/polkit authorization failed or insufficient privileges" >&2
-        echo "Hint: port scanning requires elevated privileges; members of the nftban group are authorized via PolicyKit/polkit rules." >&2
+        echo "Hint: run this command from a root shell; membership of the nftban group is not enough." >&2
         return 1
     fi
 
@@ -512,6 +530,7 @@ nftban_cmd_port() {
                 echo "  nftban port add 10050 tcp in     # Zabbix agent (polled by server)" >&2
                 return 1
             fi
+            _nftban_port_refuse_extra add "'nftban port add' opens the port for every source address. For one address: nftban port allow add ${port} from <ip> [--proto tcp|udp] [--timeout 1h]" "${@:4}" || return 1
 
             # Validate port number
             if ! [[ "$port" =~ ^[0-9]+$ ]] || [[ "$port" -lt 1 ]] || [[ "$port" -gt 65535 ]]; then
@@ -662,6 +681,7 @@ nftban_cmd_port() {
                 echo "  nftban port remove 53" >&2
                 return 1
             fi
+            _nftban_port_refuse_extra remove "Usage: nftban port remove <port>. It removes the port for TCP and UDP, in both directions. To keep part of it, add that part again afterwards, for example: nftban port add ${port} tcp in" "${@:2}" || return 1
 
             # Validate port number
             if ! [[ "$port" =~ ^[0-9]+$ ]] || [[ "$port" -lt 1 ]] || [[ "$port" -gt 65535 ]]; then
@@ -849,6 +869,7 @@ nftban_cmd_port() {
                 echo "      The port will be blocked by the default DROP policy." >&2
                 return 1
             fi
+            _nftban_port_refuse_extra block "Usage: nftban port block <port>. It blocks TCP and UDP, in both directions. To keep part of it, add that part again afterwards, for example: nftban port add ${port} tcp in" "${@:2}" || return 1
 
             # CRITICAL: never block an SSH port (same authority as remove).
             local ssh_reason
@@ -894,6 +915,7 @@ nftban_cmd_port() {
                 echo "Note: This adds the port to the firewall whitelist (both protocols, both directions)." >&2
                 return 1
             fi
+            _nftban_port_refuse_extra unblock "Usage: nftban port unblock <port>. It opens TCP and UDP, in both directions. To open only part of it, for example inbound TCP: nftban port add ${port} tcp in" "${@:2}" || return 1
 
             echo "✅ Unblocking port $port (TCP+UDP, INPUT+OUTPUT)..."
             echo ""
@@ -1001,13 +1023,23 @@ nftban_port_allow_add() {
         case "$1" in
             from) shift; ip="${1:-}"; shift || true ;;
             --proto) shift; proto="${1:-tcp}"; shift || true ;;
-            --timeout) shift; timeout_val="${1:-}"; shift || true ;;
+            --timeout)
+                shift
+                # Without a value the access would have no expiry.
+                if [[ -z "${1:-}" ]]; then
+                    echo "ERROR: --timeout needs a value (30s, 5m, 1h, 1d). No changes were made." >&2
+                    return 1
+                fi
+                timeout_val="$1"; shift ;;
             --comment) shift; comment_text="${1:-}"; shift || true ;;
+            --json|--plain|--quiet) shift ;;
             *)
-                if [[ -z "$port" ]]; then
+                if [[ "$1" != -* && -z "$port" ]]; then
                     port="$1"
-                elif [[ -z "$ip" ]]; then
+                elif [[ "$1" != -* && -z "$ip" ]]; then
                     ip="$1"
+                else
+                    _nftban_port_refuse_extra "allow add" "Usage: nftban port allow add <port> from <ip> [--proto tcp|udp] [--timeout 1h] [--comment \"text\"]. Without --timeout the access has no expiry." "$1" || return 1
                 fi
                 shift
                 ;;
@@ -1120,11 +1152,15 @@ nftban_port_allow_remove() {
         case "$1" in
             from) shift; ip="${1:-}"; shift || true ;;
             --proto) shift; proto="${1:-tcp}"; shift || true ;;
+            --yes|-y) shift ;;
             *)
-                if [[ -z "$port" ]]; then
+                if [[ "$1" != -* && -z "$port" ]]; then
                     port="$1"
-                elif [[ -z "$ip" ]]; then
+                elif [[ "$1" != -* && -z "$ip" ]]; then
                     ip="$1"
+                else
+                    # v1.241: dropped before, and the access was removed ('... --dry-run').
+                    _nftban_port_refuse_extra "allow remove" "Usage: nftban port allow remove <port> from <ip> [--proto tcp|udp]. There is no dry run; to look first: nftban port allow list" "$1" || return 1
                 fi
                 shift
                 ;;
@@ -1232,7 +1268,13 @@ nftban_port_allow_list() {
 }
 
 nftban_port_allow_flush() {
-    # Flush all per-IP port access rules
+    # Flush all per-IP port access rules. --yes is accepted; there is no prompt.
+    local -a extra=()
+    local arg
+    for arg in "$@"; do
+        case "$arg" in --yes|-y) ;; *) extra+=("$arg") ;; esac
+    done
+    _nftban_port_refuse_extra "allow flush" "'nftban port allow flush' removes the per-IP rules of every port. For one rule: nftban port allow remove <port> from <ip> [--proto tcp|udp]" "${extra[@]+"${extra[@]}"}" || return 1
 
     echo "Flushing all per-IP port access rules..."
 
@@ -1320,6 +1362,7 @@ nftban_port_allow_help() {
 }
 
 export -f nftban_port_allow_dispatch
+export -f _nftban_port_refuse_extra
 export -f nftban_port_allow_add
 export -f nftban_port_allow_remove
 export -f nftban_port_allow_list

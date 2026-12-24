@@ -401,6 +401,7 @@ _trust_download_provider() {
                     aws_json)   _trust_parse_aws_json "ipv6" < "$raw_file" > "$ipv6_cache" ;;
                     google_json) _trust_parse_google_json "ipv6" < "$raw_file" > "$ipv6_cache" ;;
                     fastly_json) _trust_parse_fastly_json "ipv6" < "$raw_file" > "$ipv6_cache" ;;
+                    do_csv)     _trust_parse_do_csv "ipv6" < "$raw_file" > "$ipv6_cache" ;;
                     *)          grep -E ':' "$raw_file" > "$ipv6_cache" 2>/dev/null || true ;;
                 esac
                 rm -f "${ipv6_cache}.raw"

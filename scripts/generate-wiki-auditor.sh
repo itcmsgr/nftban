@@ -106,8 +106,8 @@ nftban health check
 nftban health summary
 
 # Search for IP activity
-nftban search 1.2.3.4
-nftban check 1.2.3.4
+nftban search 203.0.113.4
+nftban check 203.0.113.4
 
 # View current bans and whitelist
 nftban list banned
@@ -278,10 +278,10 @@ nftban report generate
 nftban health check
 
 # 2. Search for IP in question
-nftban search 1.2.3.4 --json
+nftban search 203.0.113.4 --json
 
 # 3. Check if IP is currently blocked
-nftban check 1.2.3.4 --json
+nftban check 203.0.113.4 --json
 
 # 4. View recent statistics
 nftban stats recent --json

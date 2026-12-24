@@ -260,9 +260,25 @@ nft_load() {
     return 1
 }
 
+# whitelist_exact <file> <epoch before the render>: v1.241. The nft program joins neighbouring
+# addresses into one range with ONE lifetime, so after nft_load a stored whitelist entry can expire
+# with a timed neighbour before the daemon's first sync. nftban-core writes the whitelist part of
+# the SAME content once more with the sync's exact writer. The content goes in on stdin and the
+# writer lock is held, as in nft_load. On failure the loaded content stays and WL_EXACT_ERR holds the reason.
+whitelist_exact() {
+    local core="${NFTBAN_CORE:-/usr/lib/nftban/bin/nftban-core}" out
+    WL_EXACT_ERR=""
+    if out="$(cat -- "$1" | flock -o -w 60 "${NFTBAN_WRITERS_DIR:-/run/nftban-writers}"/nft_writers.lock "$core" ruleset whitelist-exact --rendered-at "$2" 2>&1)"; then
+        log "${out##*$'\n'}"; return 0
+    fi
+    WL_EXACT_ERR="${out##*$'\n'}"
+    log "WARNING: whitelist not written exactly (${WL_EXACT_ERR:-no message}); the loaded entries stay, the daemon's sync corrects them"
+    return 1
+}
+
 content_emergency() {  # <why the projection is not in force> <validator>
     local cause="$1" validate="$2"
-    local e1="${NFTBAN_BOOT_EMERGENCY:-$(dirname "$PROJ")/nftban-emergency.nft}" lerr work vstatus
+    local e1="${NFTBAN_BOOT_EMERGENCY:-$(dirname "$PROJ")/nftban-emergency.nft}" lerr work vstatus t0
     if [[ ! -s "$e1" ]]; then
         write_boot_marker down
         record emergency-failed "boot projection did not load ($cause); emergency ruleset missing ($e1): NFTBan rules NOT loaded, host has NO NFTBan filtering"
@@ -293,6 +309,7 @@ content_emergency() {  # <why the projection is not in force> <validator>
         record emergency-failed "boot projection did not load ($cause); emergency ruleset NOT loaded (no work directory for its whitelist): NFTBan rules NOT loaded, host has NO NFTBan filtering"
         return 0
     fi
+    t0="$(date +%s)"
     if ! render_content "$work"; then
         write_boot_marker down
         record emergency-failed "boot projection did not load ($cause); emergency ruleset NOT loaded: its whitelist could not be rendered ($(tail -n 1 "$work/content.err" 2>/dev/null)): NFTBan rules NOT loaded, host has NO NFTBan filtering"
@@ -304,6 +321,7 @@ content_emergency() {  # <why the projection is not in force> <validator>
         record emergency-failed "boot projection did not load ($cause); emergency ruleset refused by nft (with its whitelist, one transaction): ${lerr}: NFTBan rules NOT loaded, host has NO NFTBan filtering"
         rm -rf -- "$work"; return 0
     fi
+    whitelist_exact "$work/content.nft" "$t0" || true
     rm -rf -- "$work"
     # U-5: EMERGENCY only when the validator verifies E1 in both families.
     # No pipe into an early-exiting reader (pipefail/EPIPE): capture, then parse the first match.
@@ -322,7 +340,7 @@ content_emergency() {  # <why the projection is not in force> <validator>
 
 mode_content() {
     local STATE="${STATE_DIR}/boot-content.state"
-    local validate="${NFTBAN_VALIDATE:-/usr/lib/nftban/bin/nftban-validate}" work rc=0 sum infra irc lerr w
+    local validate="${NFTBAN_VALIDATE:-/usr/lib/nftban/bin/nftban-validate}" work rc=0 sum infra irc lerr w t0
     # Kernel bypass: the unit is already held by ConditionKernelCommandLine=!nftban=disabled;
     # checked here too, so no other start path can load the emergency ruleset under the bypass.
     for w in $(cat "${NFTBAN_PROC_CMDLINE:-/proc/cmdline}" 2>/dev/null); do
@@ -348,6 +366,7 @@ mode_content() {
     esac
     work="$(mktemp -d "${NFTBAN_DATA_DIR:-/var/lib/nftban}/.boot-content.XXXXXX" 2>/dev/null)" \
         || { record content-failed "private work directory not created; sets stay empty until the daemon's sync"; return 0; }
+    t0="$(date +%s)"
     render_content "$work" || rc=$?
     if [[ $rc -ne 0 ]]; then
         record content-refused "renderer rc=$rc: $(tail -n 1 "$work/content.err" 2>/dev/null); sets stay empty until the daemon's sync"
@@ -357,6 +376,8 @@ mode_content() {
     # The write boundary is taken (inline lock: this helper does not load the library);
     # /run/nftban-writers comes from tmpfiles (the unit orders after systemd-tmpfiles-setup.service).
     if lerr="$(nft_load "$work/content.nft")"; then
+        whitelist_exact "$work/content.nft" "$t0" \
+            || sum="${sum:-RULESET_CONTENT (no summary)}; whitelist not written exactly (${WL_EXACT_ERR:-no message}), corrected by the daemon's sync"
         record content-loaded "${sum:-RULESET_CONTENT (no summary)}"
     else
         record content-failed "nft -f refused the contents: ${lerr}; sets stay empty until the daemon's sync"

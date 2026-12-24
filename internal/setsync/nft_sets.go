@@ -180,10 +180,11 @@ func (m *NFTManager) GetOrCreateIntervalSet(table *nftables.Table, setName strin
 
 	// Return set object for compatibility
 	set := &nftables.Set{
-		Table:    table,
-		Name:     setName,
-		Interval: true,
-		KeyType:  keyType,
+		Table:      table,
+		Name:       setName,
+		Interval:   true,
+		HasTimeout: true,
+		KeyType:    keyType,
 	}
 
 	return set, nil

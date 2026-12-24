@@ -317,7 +317,7 @@ nftban_update_notice_cached() {
     [[ -n "$latest" ]] || return 0
     current="$(nftban_get_version)"
     [[ "$latest" != "$current" ]] || return 0
-    nftban_version_compare "$current" "$latest"; cmp=$?
+    cmp=0; nftban_version_compare "$current" "$latest" || cmp=$?
     [[ "$cmp" -eq 1 ]] || return 0   # only when current < latest
     printf '↑ v%s available — nftban update' "$latest"
     return 0
@@ -1036,7 +1036,7 @@ export -f nftban_progress_bar
 nftban_check_updates_banner() {
     local cache_file="${NFTBAN_CACHE_DIR}/update_check"
     local cache_ttl="${NFTBAN_UPDATE_TTL:-86400}" # 24 hours default
-    local repo="${NFTBAN_REPO:-itcmsgr/nftban}"
+    local repo="itcmsgr/nftban"   # fixed (v1.241): see nftban_check_for_updates in cmd_version.sh
     local current_version latest_version=""
 
     # Get current version
@@ -1056,8 +1056,9 @@ nftban_check_updates_banner() {
     # Fetch latest version if no valid cache
     if [[ -z "$latest_version" ]]; then
         # Quick check with timeout (3 seconds)
-        latest_version=$(curl -sf --max-time 3 "https://api.github.com/repos/${repo}/releases/latest" 2>/dev/null | \
-            grep -oP '"tag_name":\s*"v?\K[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+        local api_response=""
+        api_response=$(curl -sf --max-time 3 "https://api.github.com/repos/${repo}/releases/latest" 2>/dev/null) || api_response=""
+        if [[ "$api_response" =~ \"tag_name\":[[:space:]]*\"v?([0-9]+\.[0-9]+\.[0-9]+)\" ]]; then latest_version="${BASH_REMATCH[1]}"; fi
 
         # Cache the result (create dir if needed)
         if [[ -n "$latest_version" ]]; then
@@ -1071,8 +1072,8 @@ nftban_check_updates_banner() {
 
     # Compare versions and show notification if update available
     if [[ -n "$latest_version" ]] && [[ "$latest_version" != "$current_version" ]]; then
-        nftban_version_compare "$current_version" "$latest_version"
-        local cmp=$?
+        local cmp=0
+        nftban_version_compare "$current_version" "$latest_version" || cmp=$?
 
         # 0 = equal, 1 = current < latest (update available), 2 = current > latest
         if [[ $cmp -eq 1 ]]; then
@@ -1080,7 +1081,7 @@ nftban_check_updates_banner() {
             echo -e "${NFTBAN_COLOR_YELLOW}╭────────────────────────────────────────────────────────────╮${NFTBAN_COLOR_RESET}"
             echo -e "${NFTBAN_COLOR_YELLOW}│  📦 Update Available: v${latest_version}$(printf ' %.0s' {1..28})│${NFTBAN_COLOR_RESET}"
             echo -e "${NFTBAN_COLOR_YELLOW}│  Current: v${current_version}                                      │${NFTBAN_COLOR_RESET}"
-            echo -e "${NFTBAN_COLOR_YELLOW}│  Download: github.com/${repo}/releases   │${NFTBAN_COLOR_RESET}"
+            echo -e "${NFTBAN_COLOR_YELLOW}│  Update:  nftban update                                    │${NFTBAN_COLOR_RESET}"
             echo -e "${NFTBAN_COLOR_YELLOW}╰────────────────────────────────────────────────────────────╯${NFTBAN_COLOR_RESET}"
         fi
     fi
@@ -1612,6 +1613,7 @@ export -f nftban_render_install_transaction_truth 2>/dev/null || true
 # reaches INDETERMINATE rather than silence.
 #
 # Usage: nftban_render_operator_readiness "<validator_json>" [install_state_or_class] [rc]
+#            [fth_sev] [comms_sev] [module_sev] [module_name] [module_detail_cmd]
 nftban_render_operator_readiness() {
     local _json="${1:-}"
     local _install_state="${2:-}"
@@ -1688,6 +1690,17 @@ nftban_render_operator_readiness() {
     local _comms_sev="${5:-}" _comms_alarm=0
     if [[ "$_comms_sev" =~ ^[0-9]+$ ]] && (( _comms_sev >= 1 )); then
         _comms_alarm=1
+        [[ "$readiness" == "PASS" ]] && readiness="PASS_WITH_WARN"
+    fi
+
+    # v1.241 UX-12: 6th arg = severity of a protection module the validator JSON does not
+    # carry (0=OK, >=1 needs attention; today BotScan, from nftban_health_check_botscan),
+    # 7th = its name, 8th = the command that shows the detail. RAISE-ONLY, like comms:
+    # PASS -> PASS_WITH_WARN, so "Action needed" is never NONE beside a degraded module.
+    # It never masks FAIL or INDETERMINATE and never forces FAIL.
+    local _mod_sev="${6:-}" _mod_name="${7:-a protection module}" _mod_cmd="${8:-nftban health}" _mod_alarm=0
+    if [[ "$_mod_sev" =~ ^[0-9]+$ ]] && (( _mod_sev >= 1 )); then
+        _mod_alarm=1
         [[ "$readiness" == "PASS" ]] && readiness="PASS_WITH_WARN"
     fi
 
@@ -1781,10 +1794,15 @@ nftban_render_operator_readiness() {
         printf "  %-20s %s\n" "" "→ install transaction: INDETERMINATE — the last install/upgrade outcome cannot be established; see 'Install transaction' below (recover: ${NFTBAN_INSTALL_REPAIR_CMD})"
     fi
     if [[ "$_fth_alarm" -eq 1 ]]; then
-        printf "  %-20s %s\n" "" "→ firewall-transition alarm: see 'Firewall Transition' below (clear: nftban firewall rebuild)"
+        # v1.241 UX-13d: the rebuild recreates the nftban tables (rules added to them outside
+        # NFTBan are removed); name that consequence where the command is offered.
+        printf "  %-20s %s\n" "" "→ firewall-transition alarm: see 'Firewall Transition' below (clear: nftban firewall rebuild — recreates the nftban tables; rules added to them outside NFTBan are removed)"
     fi
     if [[ "$_comms_alarm" -eq 1 ]]; then
         printf "  %-20s %s\n" "" "→ communication needs setup: see the Communication component below (fix: nftban mail setup <email>)"
+    fi
+    if [[ "$_mod_alarm" -eq 1 ]]; then
+        printf "  %-20s %s\n" "" "→ ${_mod_name} needs attention: see its block below (details: ${_mod_cmd})"
     fi
     if [[ "$action" != "NONE" && ( "$max_sev" == "warn" || "$max_sev" == "error" || "$max_sev" == "critical" ) ]]; then
         printf "  %-20s %s\n" "" "→ see the Findings section below for the actionable item(s)"

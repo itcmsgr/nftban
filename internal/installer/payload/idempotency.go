@@ -177,9 +177,10 @@ func refreshBaseline(exec executor.Executor, srcContent []byte, baseline string,
 // files, reduces installer-log noise on re-runs, and makes source-install
 // idempotency observable at the file-system level.
 //
-// The mode is applied on write. Ownership is NOT set here — payload relies
-// on fhs.SetPermissions() in phasePrepare to enforce the central FHS
-// registry rules after all files are in place.
+// The mode is applied on write. A file written below /etc/nftban also gets the owner the RPM
+// declares there (root:nftban), with the same mode: operators and the units that run as nftban
+// read it. A file that was not written keeps its owner and mode. fhs.SetPermissions does the
+// directories and the binaries.
 func copyIfChanged(exec executor.Executor, srcContent []byte, dst string, mode os.FileMode, log *logging.Logger) (wrote bool, err error) {
 	// Safety: never stage into a .conf.local path. Invariant #9 violation if
 	// this slips through the caller's filtering.
@@ -210,6 +211,11 @@ func copyIfChanged(exec executor.Executor, srcContent []byte, dst string, mode o
 
 	if err := exec.WriteFileAtomic(dst, srcContent, mode); err != nil {
 		return false, fmt.Errorf("write %s: %w", dst, err)
+	}
+	if strings.HasPrefix(dst, "/etc/nftban/") {
+		if err := exec.SetFile(dst, "root:nftban", uint32(mode.Perm())); err != nil {
+			return true, fmt.Errorf("owner of %s: %w", dst, err)
+		}
 	}
 	log.Debug("payload: wrote %s (%d bytes, mode %o)", dst, len(srcContent), mode)
 	return true, nil

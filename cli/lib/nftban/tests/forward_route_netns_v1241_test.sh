@@ -84,6 +84,8 @@ for n in i r k1 k2; do
 done
 r sysctl -qw net.ipv4.ip_forward=1 net.ipv6.conf.all.forwarding=1
 for d in eth0 eth1 docker0 br-app0 "${T}c" "${T}d"; do r ip link set "$d" up; r sysctl -qw "net.ipv4.conf.${d}.rp_filter=0" 2>/dev/null; done
+# EL creates links with rp_filter=1; the simulated internet must accept the asymmetric paths too.
+i sysctl -qw net.ipv4.conf.ia.rp_filter=0 net.ipv4.conf.ib.rp_filter=0
 i ip link set ia up; i ip link set ib up; k1 ip link set eth0 up; k2 ip link set eth0 up
 r ip addr add 198.51.100.1/25 dev eth0;   r ip -6 addr add 2001:db8:1::1/64 dev eth0 nodad
 r ip addr add 198.51.100.129/26 dev eth1; r ip -6 addr add 2001:db8:2::1/64 dev eth1 nodad

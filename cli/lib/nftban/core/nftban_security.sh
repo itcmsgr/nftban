@@ -91,10 +91,6 @@ TEMPORARY WORKAROUND (not recommended):
 
   nftban [command]
 
-DOCUMENTATION:
-  See /usr/share/nftban/docs/README.capabilities for details
-  on NFTBan's capability-based security model.
-
 SECURITY NOTE:
   NFTBan uses service-scoped capabilities instead of running
   as root, following the principle of least privilege. This
