@@ -1285,38 +1285,68 @@ for obj in objects:
 # =============================================================================
 # BOOT SAFETY CHECK (v1.50.0)
 # =============================================================================
-# Verifies /etc/nftban/nftables.conf is placeholder-free and nft-valid.
-# If placeholders remain, nftables.service boot/restart fails → no firewall.
+# Verifies that the file nftables.service loads at boot (generated/nftban-boot.nft, named by the
+# include line of internal/installer/render/sysconf.go) is placeholder-free and nft-valid.
+# If it is not, nftables.service boot/restart fails → no firewall.
+# v1.242: up to v1.241 this read /etc/nftban/nftables.conf, which nothing loads at boot since
+# v1.229.13. Path, state and validation come from lib/boot_projection.sh. A file that this
+# account cannot read (the daily check runs as nftban) or validate is HEALTH_UNKNOWN, never OK.
 
 nftban_health_check_boot_safety() {
     local status=$HEALTH_OK
     local boot_issues=()
-    local nftban_conf="${NFTBAN_CONFIG_DIR:-/etc/nftban}/nftables.conf"
+    local boot_file="" boot_state="unknown" _lib="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib"
 
-    if [[ ! -f "$nftban_conf" ]]; then
-        boot_issues+=("WARNING: NFTBan config not found: $nftban_conf")
-        status=$HEALTH_WARNING
+    declare -F nftban_boot_projection_state >/dev/null 2>&1 || source "$_lib/boot_projection.sh" 2>/dev/null || true
+    declare -F nftban_master_switch_on >/dev/null 2>&1 || source "$_lib/service_control.sh" 2>/dev/null || true
+    if declare -F nftban_boot_projection_state >/dev/null 2>&1; then
+        boot_file="$(nftban_boot_projection_path)"
+        boot_state="$(nftban_boot_projection_state "$boot_file" 2>/dev/null)" || boot_state="unknown"
+    fi
+
+    # Switched off (or the per-boot bypass): no NFTBan rules at boot is the wanted state.
+    local _sw=0
+    if declare -F nftban_master_switch_on >/dev/null 2>&1; then
+        nftban_master_switch_on >/dev/null 2>&1 || _sw=$?
+    fi
+    if [[ $_sw -ne 1 ]] && declare -F nftban_emergency_bypass_active >/dev/null 2>&1 \
+       && nftban_emergency_bypass_active >/dev/null 2>&1; then
+        _sw=1
+    fi
+
+    if [[ -n "$boot_file" && -r "$boot_file" ]] && grep -qE '__[A-Z][A-Z0-9_]*__' "$boot_file" 2>/dev/null; then
+        # Unrendered placeholders (boot-fatal)
+        boot_issues+=("CRITICAL: The boot rules file contains unrendered placeholders — boot will fail!")
+        boot_issues+=("  └─ File: $boot_file")
+        local _placeholders
+        _placeholders=$(grep -oE '__[A-Z][A-Z0-9_]*__' "$boot_file" 2>/dev/null | sort -u | tr '\n' ' ' || true)
+        boot_issues+=("  └─ Found: ${_placeholders}")
+        boot_issues+=("  └─ FIX: nftban firewall rebuild")
+        status=$HEALTH_CRITICAL
+    elif [[ "$boot_state" == missing || "$boot_state" == inert ]]; then
+        if [[ $_sw -ne 1 ]]; then
+            boot_issues+=("WARNING: The boot rules file is ${boot_state}: $boot_file — NFTBan rules will not load at the next boot")
+            boot_issues+=("  └─ FIX: nftban firewall rebuild")
+            status=$HEALTH_WARNING
+        fi
+    elif [[ -z "$boot_file" || ! -r "$boot_file" ]]; then
+        boot_issues+=("UNKNOWN: The boot rules file was not read by this account: ${boot_file:-lib/boot_projection.sh not available} (as root: nftban health diagnostics)")
+        status=${HEALTH_UNKNOWN:-6}
     else
-        # Check for unrendered placeholders (boot-fatal)
-        if grep -qE '__SSH_PORT__|__CT_LIMIT_' "$nftban_conf" 2>/dev/null; then
-            boot_issues+=("CRITICAL: Live config contains unrendered placeholders — boot will fail!")
-            boot_issues+=("  └─ File: $nftban_conf")
-            local _placeholders
-            _placeholders=$(grep -oE '__[A-Z_]+__' "$nftban_conf" 2>/dev/null | sort -u | tr '\n' ' ' || true)
-            boot_issues+=("  └─ Found: ${_placeholders}")
+        local _validate_out _validate_rc=0
+        _validate_out=$(nftban_boot_projection_validate "$boot_file" 2>&1) || _validate_rc=$?
+        if [[ $_validate_rc -eq 1 ]]; then
+            boot_issues+=("CRITICAL: The boot rules file fails nft validation — boot will fail!")
+            boot_issues+=("  └─ Error: ${_validate_out}")
             boot_issues+=("  └─ FIX: nftban firewall rebuild")
             status=$HEALTH_CRITICAL
-        fi
-
-        # Validate config syntax (only if no placeholder issue — nft -c would fail anyway)
-        if [[ $status -eq $HEALTH_OK ]]; then
-            local _validate_out
-            if ! _validate_out=$(nft -c -f "$nftban_conf" 2>&1); then
-                boot_issues+=("CRITICAL: Live config fails nft validation — boot will fail!")
-                boot_issues+=("  └─ Error: ${_validate_out}")
-                boot_issues+=("  └─ FIX: nftban firewall rebuild")
-                status=$HEALTH_CRITICAL
-            fi
+        elif [[ $_validate_rc -ne 0 ]]; then
+            boot_issues+=("UNKNOWN: The boot rules file was not validated: ${_validate_out}")
+            status=${HEALTH_UNKNOWN:-6}
+        elif [[ "$boot_state" != active ]]; then
+            boot_issues+=("WARNING: The boot rules file has no NFTBan table: $boot_file — NFTBan rules will not load at the next boot")
+            boot_issues+=("  └─ FIX: nftban firewall rebuild")
+            status=$HEALTH_WARNING
         fi
     fi
 

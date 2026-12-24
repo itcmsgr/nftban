@@ -686,7 +686,7 @@ nftban_health_check_all() {
     nftban_health_check_ssh_port "$auto_heal" || { ((warnings++)) || true; }
     nftban_health_check_systemd_hardening || { ((warnings++)) || true; }
     nftban_health_check_memory_protection || { ((warnings++)) || true; }
-    nftban_health_check_boot_safety || { ((errors++)) || true; }
+    nftban_health_check_boot_safety || { [[ $? -eq 6 ]] || ((errors++)) || true; }   # 6 = UNKNOWN
     nftban_health_check_portscan_placement || { ((warnings++)) || true; }
     nftban_health_check_module_jump_placement || { ((errors++)) || true; }
     # v1.240: HEALTH_DISABLED (5) = penalty ladder not deployed; not a warning.
