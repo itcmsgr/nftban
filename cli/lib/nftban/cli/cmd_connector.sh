@@ -43,6 +43,7 @@ if [[ -f "${NFTBAN_LIB_DIR}/core/nftban_output.sh" ]]; then
     source "${NFTBAN_LIB_DIR}/core/nftban_output.sh" || return 1
     # v1.230.0 PR-5c-A: single set-or-append authority (exactly-once + post-write verify)
     source "${NFTBAN_LIB_DIR}/lib/nftban_config_kv.sh" || return 1
+    source "${NFTBAN_LIB_DIR}/lib/nftban_secret.sh" || return 1
 fi
 
 # =============================================================================
@@ -79,6 +80,11 @@ _connector_print_info() {
     echo "ℹ️  $1"
 }
 
+# _connector_url_public URL: the URL without a user and password in it.
+_connector_url_public() {
+    if [[ "$1" =~ ^([A-Za-z]+://)[^/@]*@(.*)$ ]]; then echo "${BASH_REMATCH[1]}${BASH_REMATCH[2]}"; else echo "$1"; fi
+}
+
 _connector_config_path() {
     local name="$1"
     echo "${NFTBAN_CONNECTORS_DIR}/${name}.conf"
@@ -98,8 +104,13 @@ _connector_load() {
         return 1
     fi
 
-    # H23 fix: Validate config file contains only safe variable assignments before sourcing
-    if grep -qE '^[^#]*[;|&`\(]' "$config_file" 2>/dev/null; then
+    # H23 fix: Validate config file contains only safe variable assignments before sourcing.
+    # A complete quoted value (the forms of nftban_kv_quote) cannot run anything, so a password
+    # or a URL may hold & ; | ( and so on, but only if EVERY line of the file is complete.
+    local complete
+    complete="^[[:space:]]*(#.*)?\$|^[A-Za-z_][A-Za-z0-9_]*=('[^']*'|\"([^\"\\\$\`]|\\\\.)*\"|[A-Za-z0-9_./:@%+,-]*)[[:space:]]*\$"
+    if grep -qE '^[^#]*[;|&`\(]' "$config_file" 2>/dev/null \
+        && grep -qvE "$complete" "$config_file" 2>/dev/null; then
         _connector_print_error "Connector config contains unsafe content: $config_file"
         return 1
     fi
@@ -139,7 +150,7 @@ EOF
 
     # Add type-specific options
     while [[ $# -gt 0 ]]; do
-        echo "$1" >> "$tmp_file" || { rm -f "$tmp_file"; return 1; }
+        printf '%s\n' "$1" >> "$tmp_file" || { rm -f "$tmp_file"; return 1; }
         shift
     done
 
@@ -233,7 +244,7 @@ _cmd_connector_list() {
 
             # Get target based on type
             case "$type" in
-                elasticsearch) target="${CONNECTOR_ES_URL:-not set}" ;;
+                elasticsearch) target=$(_connector_url_public "${CONNECTOR_ES_URL:-not set}") ;;
                 kafka)         target="${CONNECTOR_KAFKA_BROKERS:-not set}" ;;
                 syslog)        target="${CONNECTOR_SYSLOG_HOST:-not set}:${CONNECTOR_SYSLOG_PORT:-514}" ;;
                 webhook)       # the path can hold the secret of the service: server only (v1.241)
@@ -278,6 +289,35 @@ _cmd_connector_list() {
 # =============================================================================
 # Command: nftban connector add
 # =============================================================================
+# _connector_opt KEY VALUE: one line of the connector file; the value is read back unchanged.
+_connector_opt() {
+    [[ "$1" == CONNECTOR_ES_URL && "$2" =~ ://[^/@]*:[^/@]*@ ]] \
+        && nftban_secret_argv_warn "--url with a password in it" "--user USER with --pass-file FILE"
+    options+=("$1=$(nftban_kv_quote "$2")")
+}
+
+# _connector_secret_opt KEY LABEL OPTION "$@": OPTION-file FILE, OPTION - or, with a warning,
+# OPTION VALUE. Sets _secret_args to the number of arguments used (both are the caller's).
+_connector_secret_opt() {
+    local key="$1" label="$2" opt="$3" arg value
+    shift 3
+    if [[ "$1" == *=* ]]; then
+        arg="${1#*=}"; _secret_args=1
+    elif [[ $# -ge 2 ]]; then
+        arg="$2"; _secret_args=2
+    else
+        _connector_print_error "$1 needs a value"
+        return 1
+    fi
+    if [[ "$1" == "$opt-file"* || "$arg" == "-" ]]; then
+        nftban_secret_read value "$arg" "$label" || return 1
+    else
+        nftban_secret_argv_warn "$opt" "$opt-file FILE, or $opt - (hidden prompt or standard input)"
+        value="$arg"
+    fi
+    _connector_opt "$key" "$value"
+}
+
 _cmd_connector_add() {
     local name="${1:-}"
     shift || true
@@ -302,7 +342,7 @@ _cmd_connector_add() {
     fi
 
     local type=""
-    local options=()
+    local options=() _secret_args=1
 
     # Parse arguments
     while [[ $# -gt 0 ]]; do
@@ -310,53 +350,43 @@ _cmd_connector_add() {
             --type)    type="$2"; shift 2 ;;
             --type=*)  type="${1#*=}"; shift ;;
             # Elasticsearch options
-            --url)     options+=("CONNECTOR_ES_URL=\"$2\""); shift 2 ;;
-            --url=*)   options+=("CONNECTOR_ES_URL=\"${1#*=}\""); shift ;;
-            --index)   options+=("CONNECTOR_ES_INDEX=\"$2\""); shift 2 ;;
-            --index=*) options+=("CONNECTOR_ES_INDEX=\"${1#*=}\""); shift ;;
-            --user)    options+=("CONNECTOR_ES_USER=\"$2\""); shift 2 ;;
-            --user=*)  options+=("CONNECTOR_ES_USER=\"${1#*=}\""); shift ;;
-            --pass)
-                # H6 fix: Warn about password visibility in process list
-                if [[ "$2" == "-" ]]; then
-                    # Read password from stdin (safe)
-                    local _pass
-                    read -rs -p "Connector password: " _pass
-                    echo "" >&2
-                    options+=("CONNECTOR_ES_PASS=\"${_pass}\"")
-                else
-                    echo "WARNING: --pass on command line is visible in 'ps'. Use --pass - (stdin) or config file instead." >&2
-                    options+=("CONNECTOR_ES_PASS=\"$2\"")
-                fi
-                shift 2 ;;
-            --pass=*)
-                echo "WARNING: --pass on command line is visible in 'ps'. Use --pass - (stdin) or config file instead." >&2
-                options+=("CONNECTOR_ES_PASS=\"${1#*=}\""); shift ;;
+            --url)     _connector_opt CONNECTOR_ES_URL "$2"; shift 2 ;;
+            --url=*)   _connector_opt CONNECTOR_ES_URL "${1#*=}"; shift ;;
+            --index)   _connector_opt CONNECTOR_ES_INDEX "$2"; shift 2 ;;
+            --index=*) _connector_opt CONNECTOR_ES_INDEX "${1#*=}"; shift ;;
+            --user)    _connector_opt CONNECTOR_ES_USER "$2"; shift 2 ;;
+            --user=*)  _connector_opt CONNECTOR_ES_USER "${1#*=}"; shift ;;
+            --pass|--pass=*|--pass-file|--pass-file=*)
+                _connector_secret_opt CONNECTOR_ES_PASS "Connector password" --pass "$@" || return 1
+                shift "$_secret_args" ;;
             # Kafka options
-            --brokers)   options+=("CONNECTOR_KAFKA_BROKERS=\"$2\""); shift 2 ;;
-            --brokers=*) options+=("CONNECTOR_KAFKA_BROKERS=\"${1#*=}\""); shift ;;
-            --topic)     options+=("CONNECTOR_KAFKA_TOPIC=\"$2\""); shift 2 ;;
-            --topic=*)   options+=("CONNECTOR_KAFKA_TOPIC=\"${1#*=}\""); shift ;;
+            --brokers)   _connector_opt CONNECTOR_KAFKA_BROKERS "$2"; shift 2 ;;
+            --brokers=*) _connector_opt CONNECTOR_KAFKA_BROKERS "${1#*=}"; shift ;;
+            --topic)     _connector_opt CONNECTOR_KAFKA_TOPIC "$2"; shift 2 ;;
+            --topic=*)   _connector_opt CONNECTOR_KAFKA_TOPIC "${1#*=}"; shift ;;
             # Syslog options
-            --host)    options+=("CONNECTOR_SYSLOG_HOST=\"$2\""); shift 2 ;;
-            --host=*)  options+=("CONNECTOR_SYSLOG_HOST=\"${1#*=}\""); shift ;;
-            --port)    options+=("CONNECTOR_SYSLOG_PORT=\"$2\""); shift 2 ;;
-            --port=*)  options+=("CONNECTOR_SYSLOG_PORT=\"${1#*=}\""); shift ;;
-            --proto)   options+=("CONNECTOR_SYSLOG_PROTO=\"$2\""); shift 2 ;;
-            --proto=*) options+=("CONNECTOR_SYSLOG_PROTO=\"${1#*=}\""); shift ;;
+            --host)    _connector_opt CONNECTOR_SYSLOG_HOST "$2"; shift 2 ;;
+            --host=*)  _connector_opt CONNECTOR_SYSLOG_HOST "${1#*=}"; shift ;;
+            --port)    _connector_opt CONNECTOR_SYSLOG_PORT "$2"; shift 2 ;;
+            --port=*)  _connector_opt CONNECTOR_SYSLOG_PORT "${1#*=}"; shift ;;
+            --proto)   _connector_opt CONNECTOR_SYSLOG_PROTO "$2"; shift 2 ;;
+            --proto=*) _connector_opt CONNECTOR_SYSLOG_PROTO "${1#*=}"; shift ;;
             # Webhook options
-            --webhook-url)   options+=("CONNECTOR_WEBHOOK_URL=\"$2\""); shift 2 ;;
-            --webhook-url=*) options+=("CONNECTOR_WEBHOOK_URL=\"${1#*=}\""); shift ;;
-            --secret)        options+=("CONNECTOR_WEBHOOK_SECRET=\"$2\""); shift 2 ;;
-            --secret=*)      options+=("CONNECTOR_WEBHOOK_SECRET=\"${1#*=}\""); shift ;;
+            # The URL of a chat or alert service holds its secret in the path.
+            --webhook-url|--webhook-url=*|--webhook-url-file|--webhook-url-file=*)
+                _connector_secret_opt CONNECTOR_WEBHOOK_URL "Webhook URL" --webhook-url "$@" || return 1
+                shift "$_secret_args" ;;
+            --secret|--secret=*|--secret-file|--secret-file=*)
+                _connector_secret_opt CONNECTOR_WEBHOOK_SECRET "Webhook signing secret" --secret "$@" || return 1
+                shift "$_secret_args" ;;
             # File options
-            --path)    options+=("CONNECTOR_FILE_PATH=\"$2\""); shift 2 ;;
-            --path=*)  options+=("CONNECTOR_FILE_PATH=\"${1#*=}\""); shift ;;
-            --format)  options+=("CONNECTOR_FILE_FORMAT=\"$2\""); shift 2 ;;
-            --format=*) options+=("CONNECTOR_FILE_FORMAT=\"${1#*=}\""); shift ;;
+            --path)    _connector_opt CONNECTOR_FILE_PATH "$2"; shift 2 ;;
+            --path=*)  _connector_opt CONNECTOR_FILE_PATH "${1#*=}"; shift ;;
+            --format)  _connector_opt CONNECTOR_FILE_FORMAT "$2"; shift 2 ;;
+            --format=*) _connector_opt CONNECTOR_FILE_FORMAT "${1#*=}"; shift ;;
             # Common options
-            --filter)  options+=("CONNECTOR_FILTER=\"$2\""); shift 2 ;;
-            --filter=*) options+=("CONNECTOR_FILTER=\"${1#*=}\""); shift ;;
+            --filter)  _connector_opt CONNECTOR_FILTER "$2"; shift 2 ;;
+            --filter=*) _connector_opt CONNECTOR_FILTER "${1#*=}"; shift ;;
             *)         shift ;;
         esac
     done
@@ -560,8 +590,8 @@ _cmd_connector_test() {
 
     case "$CONNECTOR_TYPE" in
         elasticsearch)
-            [[ "$verbose" == "true" ]] && echo "[1/3] Checking URL: $CONNECTOR_ES_URL"
-            if ! curl -sf "${CONNECTOR_ES_URL}/_cluster/health" -o /dev/null --connect-timeout "${NFTBAN_TIMEOUT_FAST:-5}"; then
+            [[ "$verbose" == "true" ]] && echo "[1/3] Checking URL: $(_connector_url_public "$CONNECTOR_ES_URL")"
+            if ! curl -sf -K <(nftban_curl_opt url "${CONNECTOR_ES_URL}/_cluster/health") -o /dev/null --connect-timeout "${NFTBAN_TIMEOUT_FAST:-5}"; then
                 _connector_print_error "Cannot connect to Elasticsearch"
                 return 1
             fi
@@ -624,9 +654,9 @@ _cmd_connector_test() {
             local url="${CONNECTOR_WEBHOOK_URL:-}"
             [[ "$verbose" == "true" ]] && echo "[1/2] Checking the webhook URL"
 
-            if ! curl -sf "$url" -o /dev/null --connect-timeout "${NFTBAN_TIMEOUT_FAST:-5}" -X HEAD 2>/dev/null; then
+            if ! curl -sf -K <(nftban_curl_opt url "$url") -o /dev/null --connect-timeout "${NFTBAN_TIMEOUT_FAST:-5}" -X HEAD 2>/dev/null; then
                 # Try GET if HEAD fails
-                if ! curl -sf "$url" -o /dev/null --connect-timeout "${NFTBAN_TIMEOUT_FAST:-5}" 2>/dev/null; then
+                if ! curl -sf -K <(nftban_curl_opt url "$url") -o /dev/null --connect-timeout "${NFTBAN_TIMEOUT_FAST:-5}" 2>/dev/null; then
                     _connector_print_warning "Cannot reach webhook URL (may require POST)"
                 fi
             fi
@@ -883,7 +913,8 @@ ADD OPTIONS:
     --url URL           Elasticsearch URL
     --index NAME        Index name (default: nftban-events)
     --user USER         Username (optional)
-    --pass PASS         Password (optional)
+    --pass-file FILE    Read the password from FILE (one line, mode 600)
+    --pass -            Ask for the password (hidden), or read it from standard input
 
     Kafka:
     --brokers LIST      Broker list (host1:port,host2:port)
@@ -895,8 +926,13 @@ ADD OPTIONS:
     --proto tcp|udp     Protocol (default: udp)
 
     Webhook:
-    --webhook-url URL   Webhook URL
-    --secret SECRET     HMAC secret for signing
+    --webhook-url-file FILE   Read the webhook URL from FILE
+    --webhook-url -           Ask for the URL (hidden), or read it from standard input
+    --secret-file FILE        Read the HMAC signing secret from FILE
+    --secret -                Ask for the secret (hidden), or read it from standard input
+
+    A password, secret or webhook URL given as a value (--pass VALUE) still works in
+    v1.242 with a warning: other local users can see it and the shell history keeps it.
 
     File:
     --path PATH         Output file path
@@ -920,7 +956,7 @@ EXAMPLES:
 
     # Add webhook connector
     nftban connector add slack --type webhook \\
-        --webhook-url https://hooks.slack.com/services/XXX
+        --webhook-url-file /root/slack-webhook.url
 
     # Add file connector
     nftban connector add backup --type file \\

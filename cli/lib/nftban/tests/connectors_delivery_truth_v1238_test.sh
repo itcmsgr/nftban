@@ -91,8 +91,8 @@ conf a-es 'CONNECTOR_NAME="a-es"' 'CONNECTOR_TYPE="elasticsearch"' 'CONNECTOR_EN
 out=$(run)
 grep -q 'auth=ok' "$W/recv" 2>/dev/null && grep -q 'metric=True' "$W/recv" && ok "document received at the destination with the configured credentials" || no "ES delivery/auth" "$(cat "$W/recv" 2>/dev/null) $out"
 [[ "$out" == *"R elasticsearch 1/0"* && "$out" == *"RC=0"* ]] && ok "recorded as delivered only after the 201 acknowledgement" || no "ES result" "$out"
-grep -qF "$P" "$W/curl_argv" && no "password visible in curl argv" || ok "password not on curl argv (netrc file)"
-[[ -z "$(ls -A "$W/run")" ]] && ok "netrc file removed" || no "netrc file left in run dir"
+grep -qF "$P" "$W/curl_argv" && no "password visible in curl argv" || ok "password not on curl argv"
+[[ -z "$(ls -A "$W/run")" ]] && ok "no credential file in the run directory" || no "credential file left in run dir"
 
 echo "=== a second connector does not inherit the first one's credentials ==="
 conf b-es 'CONNECTOR_NAME="b-es"' 'CONNECTOR_TYPE="elasticsearch"' 'CONNECTOR_ENABLED="true"' "CONNECTOR_ES_URL=\"$URL\""
