@@ -2854,6 +2854,24 @@ nftban_botscan_process_logs() {
         logs+=("$log_file")
     else
         while IFS= read -r f; do [[ -n "$f" ]] && logs+=("$f"); done < <(nftban_botscan_discover_logs)
+        # v1.242 (BOTSCAN-SPOOL-EMPTY-READS-SAME-LINES-AGAIN): with an empty spool the list holds
+        # the logs themselves. Their lines were already checked through the spool; a scanner that
+        # may read the log too counted and signalled each request a second time. A log that the
+        # collector does not read stays in the list.
+        if [[ ${#logs[@]} -gt 0 && "${logs[0]}" != "${BOTSCAN_SPOOL_DIR:-/var/lib/nftban/botscan/spool}"/* ]] \
+            && declare -F nftban_botscan_collector_feeding >/dev/null 2>&1 && nftban_botscan_collector_feeding; then
+            local -A _by_collector=(); local -a _direct=("${logs[@]}"); local _k _v _p _r
+            while IFS='=' read -r _k _v; do
+                [[ "$_k" == source ]] || continue
+                IFS='|' read -r _r _p _ <<< "$_v"
+                case "$_r" in NEW_LINES|NO_NEW_LINES|NOT_READ) [[ -z "$_p" ]] || _by_collector["$_p"]=1 ;; esac
+            done < "${BOTSCAN_SPOOL_STATUS_FILE:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/spool.status}"
+            logs=()
+            for f in "${_direct[@]}"; do
+                _p="$(realpath -- "$f" 2>/dev/null)" || _p="$f"
+                [[ -n "${_by_collector[$_p]:-}" ]] || logs+=("$f")
+            done
+        fi
         if [[ ${#logs[@]} -eq 0 ]]; then
             # v1.239 (BUG-HEALTH-BOTSCAN-COVERAGE-DISAGREES-WITH-BOTSCAN-LOGS-VERDICT): an
             # empty spool on a collector-fed host is a quiet cycle, not missing input. The
