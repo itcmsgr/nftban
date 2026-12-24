@@ -175,6 +175,23 @@ else
     ok "F7i contract: nftban geoip still has no 'download' verb"
 fi
 
+echo "--- F12. the last old texts that named install.sh, sudo or a missing verb (v1.242 OLD-ADVICE-TEXTS) ---"
+absent "F12a missing-binary error does not send to install.sh" "./install.sh" "$L/lib/cmd_common.sh"
+absent "F12b missing-timer log line does not send to install.sh" "install.sh" "$L/helpers/autoheal.sh"
+absent "F12c exporter lock error does not advise sudo" "sudo " "$L/exporters/nftban_unified_exporter_helpers.sh"
+absent "F12d GeoIP help does not name 'nftban geoip download'" "nftban geoip download" "$L/core/nftban_geoip_download.sh"
+MISSING_BIN="$(NFTBAN_LIB_DIR="$L" bash -c 'source "$1/lib/cmd_common.sh"; cmd_require_binary /nonexistent/nftban-core nftban-core false' _ "$L" 2>&1 || true)"
+if [[ "$MISSING_BIN" == *"dnf reinstall nftban-core"* && "$MISSING_BIN" == *"apt install --reinstall nftban-core"* ]]; then
+    ok "F12e the printed error names the package reinstall for both families"
+else
+    no "F12e the printed error lacks the package reinstall" "$MISSING_BIN"
+fi
+if grep -E '^(Name|Package):[[:space:]]+(nftban-core|%\{name\})' "$ROOT/packaging/build_nftban.sh" >/dev/null || grep -F 'nftban-core_${PKG_VERSION}' "$ROOT/packaging/build_nftban.sh" >/dev/null; then
+    ok "F12f contract: the package is named nftban-core"
+else
+    no "F12f the package name changed: re-check F12e"
+fi
+
 echo "--- F8. the last screen of 'nftban setup' (the real function, 'nftban' stubbed) ---"
 W="$(mktemp -d)" || exit 1
 trap 'rm -rf -- "$W"' EXIT
