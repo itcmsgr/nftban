@@ -2035,7 +2035,10 @@ nftban_portscan_classic_send_alert() {
 
     # Webhook notification
     if [[ "${PORTSCAN_NOTIFY_WEBHOOK:-false}" == "true" && -n "${PORTSCAN_NOTIFY_WEBHOOK_URL:-}" ]]; then
-        curl -s -X POST "${PORTSCAN_NOTIFY_WEBHOOK_URL}" \
+        # The webhook URL can hold a secret: curl reads it on a pipe, not as an argument.
+        declare -F nftban_curl_opt >/dev/null 2>&1 \
+            || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_secret.sh" || return 0
+        curl -s -X POST -K <(nftban_curl_opt url "${PORTSCAN_NOTIFY_WEBHOOK_URL}") \
             -H "Content-Type: application/json" \
             -d "{\"type\":\"portscan\",\"ip\":\"${ip}\",\"scan_type\":\"${scan_type}\",\"ports\":${port_count}}" \
             2>/dev/null || true
