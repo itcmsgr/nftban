@@ -33,7 +33,7 @@
 # meta:ta.requires_package="false"
 # =============================================================================
 set -uo pipefail
-LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; export LIB
 PASS=0; FAIL=0; ok(){ PASS=$((PASS+1)); echo "  ✓ $1"; }; no(){ FAIL=$((FAIL+1)); echo "  ✗ $1${2:+ — $2}"; }
 W=$(mktemp -d); trap 'chmod 700 "$W/closed" 2>/dev/null; rm -rf -- "$W"' EXIT
 mkdir -p "$W/state" "$W/open" "$W/closed"
@@ -44,7 +44,7 @@ printf '#!/bin/bash\n[[ "$*" == "list tables" ]] && exit 0\nexit 1\n' > "$W/nft_
 chmod +x "$W/core" "$W"/nft_*
 ev() { # $1 = nft stub
     FTH_NFT="$W/$1" FTH_CORE="$W/core" FTH_INSTALL_STATE="$W/install_state" FTH_STATE_FILE="$W/state/fth.json" \
-    FTH_RECOVERY_MARKER="$W/none" NFTBAN_LIB_DIR="$LIB" NFTBAN_CONFIG_DIR="$W" NFTBAN_STATE_DIR="$W/state" LIB="$LIB" \
+    FTH_RECOVERY_MARKER="$W/none" NFTBAN_LIB_DIR="$LIB" NFTBAN_CONFIG_DIR="$W" NFTBAN_STATE_DIR="$W/state" \
         bash -c 'nftban_detect_ssh_ports(){ echo 22; }; source "$LIB/core/nftban_firewall_transition_health.sh"; fth_eval_health' 2>/dev/null
 }
 
