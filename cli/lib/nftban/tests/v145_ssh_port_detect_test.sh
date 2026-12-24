@@ -73,6 +73,28 @@ printf 'SSH_PORT="2200"\n' > "$tmp/nftban.conf.local"
 out2=$(_nftban_ssh_detect_fallback)
 if has "$out2" 2200; then ok "conf.local SSH_PORT picked up"; else bad "conf.local SSH_PORT missed"; fi
 
+echo "== v1.242: a service does not see process names (stub ss, nothing on the host is read) =="
+ss() {
+    if [[ "$*" == *--cgroup* ]]; then
+        echo 'LISTEN 0 128 0.0.0.0:3322 0.0.0.0:* cgroup:/system.slice/sshd.service'
+        echo 'LISTEN 0 128 [::]:3323 [::]:* cgroup:/system.slice/ssh.socket'
+        echo 'LISTEN 0 511 0.0.0.0:3380 0.0.0.0:* cgroup:/system.slice/nginx.service'
+        echo 'LISTEN 0 128 0.0.0.0:3381 0.0.0.0:* cgroup:/system.slice/ssh-tunnel.service'
+    else
+        printf 'LISTEN 0 128 0.0.0.0:%s 0.0.0.0:*\n' 3322 3380 3381
+    fi
+}
+out3=$(_nftban_ssh_detect_fallback)
+if has "$out3" 3322; then ok "fallback: sshd.service port found by unit"; else bad "fallback: sshd.service port missed"; fi
+if has "$out3" 3323; then ok "fallback: ssh.socket port found by unit"; else bad "fallback: ssh.socket port missed"; fi
+if has "$out3" 3380 || has "$out3" 3381; then bad "fallback: port of another program taken as SSH"; else ok "fallback: other programs are not SSH"; fi
+unset -f ss
+printf '#!/bin/sh\necho 22\necho "WARNING: SSH port detection: port 4444 ..." >&2\n' > "$tmp/detect"; chmod 755 "$tmp/detect"
+# shellcheck disable=SC2034  # read by the sourced library
+NFTBAN_SSH_DETECT_BIN="$tmp/detect"
+out4=$(nftban_detect_ssh_ports 2>"$tmp/err")
+if [[ "$out4" == 22 ]] && grep -q 'port 4444' "$tmp/err"; then ok "wrapper: ports on stdout, the gap on stderr"; else bad "wrapper: out='$out4' err='$(cat "$tmp/err")'"; fi
+
 echo
 echo "RESULT: pass=$pass fail=$fail"
 [ "$fail" -eq 0 ]

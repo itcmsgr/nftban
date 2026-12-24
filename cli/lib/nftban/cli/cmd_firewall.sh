@@ -271,7 +271,7 @@ _firewall_substitute_placeholders() {
     # shellcheck source=/dev/null
     source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/ssh_port_detect.sh" 2>/dev/null || true
     if declare -f nftban_detect_ssh_ports >/dev/null 2>&1; then
-        _ssh_ports_csv=$(nftban_detect_ssh_ports 2>/dev/null | grep -E '^[0-9]+$' | paste -sd, - 2>/dev/null) || true
+        _ssh_ports_csv=$(nftban_detect_ssh_ports | grep -E '^[0-9]+$' | paste -sd, - 2>/dev/null) || true
     fi
     if declare -f nftban_detect_ssh_primary_port >/dev/null 2>&1; then
         _ssh_port=$(nftban_detect_ssh_primary_port 2>/dev/null) || true
@@ -767,7 +767,7 @@ _firewall_complete_service_ports() {
     # shellcheck source=/dev/null
     source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/ssh_port_detect.sh" 2>/dev/null || true
     if declare -f nftban_detect_ssh_ports >/dev/null 2>&1; then
-        _ssh_csv=$(nftban_detect_ssh_ports 2>/dev/null | grep -E '^[0-9]+$' | paste -sd, - 2>/dev/null) || true
+        _ssh_csv=$(nftban_detect_ssh_ports | grep -E '^[0-9]+$' | paste -sd, - 2>/dev/null) || true
     fi
     if declare -f nftban_detect_ssh_primary_port >/dev/null 2>&1; then
         _ssh_primary=$(nftban_detect_ssh_primary_port 2>/dev/null) || true

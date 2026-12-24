@@ -7,7 +7,7 @@
 // meta:type="core"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-12-16"
-// meta:description="v1.241 row 1006 stage (b): the daemon is the authority for the anti-lockout rules that lived only in the bash CLI, so a direct IPC caller (the NFTBan user since row 1006, or any caller) gets the same refusal. SSH floor: never remove a live SSH port from tcp_ports_in / ssh_ports (delete_element, delete_port_element) and never flush those sets (cmd_port.sh _nftban_port_live_ssh_reason; live = detect.LiveSSHPorts (sshd listeners + sshd config) + ports.d/00-ssh.conf; the state file and conf.local are excluded so maintenance can still remove the old port after an SSH port change). Whitelist catch-all: never add a /0 to whitelist_ipv4/6 (cmd_whitelist.sh management /0 refusal). The bash checks stay as early messages."
+// meta:description="v1.241 row 1006 stage (b): the daemon is the authority for the anti-lockout rules that lived only in the bash CLI, so a direct IPC caller (the NFTBan user since row 1006, or any caller) gets the same refusal. SSH floor: never remove a live SSH port from tcp_ports_in / ssh_ports (delete_element, delete_port_element) and never flush those sets (cmd_port.sh _nftban_port_live_ssh_reason; live = detect.LiveSSHPortsReport (sshd listeners + sshd config + listeners of unknown owner) + ports.d/00-ssh.conf; the state file and conf.local are excluded so maintenance can still remove the old port after an SSH port change). Whitelist catch-all: never add a /0 to whitelist_ipv4/6 (cmd_whitelist.sh management /0 refusal). The bash checks stay as early messages."
 // meta:inventory.files="/etc/nftban/ports.d/00-ssh.conf,/etc/ssh/sshd_config,/var/lib/nftban/state/ssh_port_active.state,/etc/nftban/nftban.conf.local"
 // meta:inventory.binaries="ss"
 // meta:inventory.env_vars=""
@@ -40,9 +40,15 @@ var sshFloorSets = map[string]bool{"tcp_ports_in": true, "ssh_ports": true}
 // The install state file and conf.local are left out on purpose: after an SSH port change they
 // still name the old port while maintenance.sh removes it (maintenance.sh:380-390). Replaceable
 // in tests.
-var sshFloorPorts = func() map[int]string {
-	out := map[int]string{}
-	for _, p := range detect.LiveSSHPorts(&executor.RealExecutor{}) {
+// v1.242: a listening port whose owner cannot be determined is in the floor too, and readable is
+// false when the listeners cannot be read at all: a missing answer is not "no SSH port".
+var sshFloorPorts = func() (out map[int]string, readable bool) {
+	out = map[int]string{}
+	live, unknown, readable := detect.LiveSSHPortsReport(&executor.RealExecutor{})
+	for _, p := range unknown {
+		out[p] = "a program listens on it and NFTBan cannot tell whether it is sshd"
+	}
+	for _, p := range live {
 		out[p] = "sshd listens on it or is configured for it"
 	}
 	_, configDir, _, _ := getDaemonPaths()
@@ -60,7 +66,7 @@ var sshFloorPorts = func() map[int]string {
 		}
 		_ = f.Close()
 	}
-	return out
+	return out, readable
 }
 
 // portElementRange parses a port set element ("22" or "20-30").
@@ -81,10 +87,14 @@ func portElementRange(element string) (lo, hi int, ok bool) {
 
 // sshFloorRefusal returns a refusal message when removing ports lo..hi would remove an SSH port.
 func sshFloorRefusal(lo, hi int) string {
-	for p, why := range sshFloorPorts() {
+	floor, readable := sshFloorPorts()
+	for p, why := range floor {
 		if p >= lo && p <= hi {
 			return fmt.Sprintf("refused: port %d is an SSH port (%s); removing it would cut SSH access. Stop sshd listening on it and remove it from ports.d/00-ssh.conf first", p, why)
 		}
+	}
+	if !readable {
+		return "refused: the listening ports could not be read, so NFTBan cannot tell whether SSH uses this port; nothing was removed. Check: ss -tln"
 	}
 	return ""
 }

@@ -17,7 +17,7 @@
 # journalctl_exec_t / systemd_systemctl_exec_t which EL8 refpolicy 3.14.3 lacks;
 # wrap in optional_policy() if EL8 is ever in scope).
 
-policy_module(nftban, 1.2.16)
+policy_module(nftban, 1.2.17)
 
 ########################################
 # External type requires
@@ -300,6 +300,13 @@ allow nftband_t self:udp_socket create_socket_perms;
 allow nftband_t self:netlink_netfilter_socket create_socket_perms;
 allow nftband_t self:netlink_route_socket { create_socket_perms nlmsg_read };
 allow nftband_t self:netlink_nflog_socket create_socket_perms;
+# v1.242 (BUG-SSH-PORT-DETECTION-BLIND-UNDER-NFTBAND-T-EL9, read-only, own socket only): which
+# program owns a listening port. The SSH guard and the firewall render ask "ss" for it. By process
+# name that needs access to every other process, which a service with a reduced capability set does
+# not have, so an SSH port was seen as "no SSH port". "ss --cgroup" names the systemd unit of the
+# listener instead and needs only this kernel query socket. Rocky 9 Enforcing, unit-run rebuild:
+#     avc denied { create } comm="ss" scontext=nftband_t tcontext=nftband_t tclass=netlink_tcpdiag_socket
+allow nftband_t self:netlink_tcpdiag_socket { create_socket_perms nlmsg_read };
 allow nftband_t self:unix_dgram_socket create_socket_perms;
 allow nftband_t self:unix_stream_socket { create_stream_socket_perms connectto };
 corenet_tcp_bind_generic_node(nftband_t)

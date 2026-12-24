@@ -238,7 +238,7 @@ main() {
     source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/ssh_port_detect.sh" 2>/dev/null || true
     SSH_PORTS=()
     if declare -f nftban_detect_ssh_ports >/dev/null 2>&1; then
-        mapfile -t SSH_PORTS < <(nftban_detect_ssh_ports 2>/dev/null || true)
+        mapfile -t SSH_PORTS < <(nftban_detect_ssh_ports || true)
     fi
     [[ ${#SSH_PORTS[@]} -eq 0 ]] && SSH_PORTS=(22)
     SSH_PORT="${SSH_PORTS[0]}"
