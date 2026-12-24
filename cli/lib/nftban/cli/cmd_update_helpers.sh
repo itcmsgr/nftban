@@ -392,7 +392,7 @@ _update_final_summary() {
     local log_dir="${FORENSIC_RUN_DIR:-n/a}"
     local log_path="${UPDATE_LOG_FILE:-/var/log/nftban/update.log}"
     local failed_units
-    failed_units=$(systemctl --failed --no-legend 2>/dev/null | grep -c -i 'nftban' || true)
+    failed_units=$(systemctl list-units --failed --no-legend --plain 'nftban*' 2>/dev/null | grep -c '^nftban' || true)
     failed_units=${failed_units//[^0-9]/}; failed_units=${failed_units:-0}
     [[ "$warnings" =~ ^[0-9]+$ ]] || warnings=0
     local phases_done="${_NFTBAN_UPDATE_PHASE_DONE:-0}" phases_total="${_NFTBAN_UPDATE_PHASE_TOTAL:-6}"
@@ -907,10 +907,10 @@ _forensic_snapshot() {
     wd_act=$(systemctl is-active nftban-watchdog.timer 2>/dev/null || printf '?')
     wd_next=$(systemctl show nftban-watchdog.timer -p NextElapseUSecRealtime --value 2>/dev/null || printf '?')
     mt_act=$(systemctl is-active nftban-maintenance.timer 2>/dev/null || printf '?')
-    failed=$(systemctl --failed --no-legend 2>/dev/null | grep -iE 'nftban|nftband' | awk '{print $2}' | tr '\n' ',' || printf '')
+    failed=$(systemctl list-units --failed --no-legend --plain 'nftban*' 2>/dev/null | awk '/^nftban/ {print $1}' | tr '\n' ',' || printf '')
     _forensic_event "$id" snapshot "phase=$ph" "bin_mode=$mode" "bin_mtime=$mtime" "bin_xattr=$xattr" \
         "install_state=$ist" "watchdog_timer=$wd_act" "watchdog_next=$wd_next" "maintenance_timer=$mt_act" "failed_units=$failed"
-    for u in $(systemctl --failed --no-legend 2>/dev/null | grep -iE 'nftban|nftband' | awk '{print $2}'); do
+    for u in $(systemctl list-units --failed --no-legend --plain 'nftban*' 2>/dev/null | awk '/^nftban/ {print $1}'); do
         _forensic_event "$id" failed_unit "phase=$ph" "unit=$u" \
             "result=$(systemctl show "$u" -p Result --value 2>/dev/null)" \
             "exec_status=$(systemctl show "$u" -p ExecMainStatus --value 2>/dev/null)" \
