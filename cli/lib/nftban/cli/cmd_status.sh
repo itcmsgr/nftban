@@ -3259,7 +3259,7 @@ output_json() {
     if _unit_is_active nftband.service; then
         # In a subshell: the library brings its own names. A short limit: this is a read.
         source_index_count=$(
-            NFTBAN_IPC_TIMEOUT="${NFTBAN_TIMEOUT_FAST:-5}"
+            export NFTBAN_IPC_TIMEOUT="${NFTBAN_TIMEOUT_FAST:-5}"
             source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_ipc.sh" >/dev/null 2>&1 || exit 0
             nft_ipc_request source_index_count 2>/dev/null | jq -r 'select(.success == true) | .data.count' 2>/dev/null
         ) || source_index_count=""
