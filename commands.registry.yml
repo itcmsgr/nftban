@@ -2020,6 +2020,7 @@ config:
     - "nftban config show"
     - "nftban config get portscan"
     - "nftban config set portscan KEY=VALUE"
+    - "nftban config set portscan KEY --value-file FILE"
     - "nftban config test"
     - "nftban config diff"
     - "nftban config status"

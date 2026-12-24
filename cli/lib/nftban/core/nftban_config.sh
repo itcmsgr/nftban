@@ -329,14 +329,28 @@ nftban_config_get_merged() {
 
     # Merge JSON objects (overrides take precedence) - use -c for compact output
     local merged
-    merged=$(jq -c -n --argjson defaults "$defaults" --argjson overrides "$overrides" \
-        '$defaults + $overrides')
+    # on standard input: the values can be secrets, and jq arguments are visible to local users
+    merged=$(printf '%s\n%s\n' "$defaults" "$overrides" | jq -c -s '.[0] + .[1]')
 
     if [[ "$json_mode" == "--json" ]]; then
         echo "{\"success\": true, \"data\": {\"defaults\": $defaults, \"overrides\": $overrides, \"merged\": $merged}}"
     else
         echo "$merged"
     fi
+}
+
+# _nftban_config_value_is_secret KEY: 0 when the value of KEY must not be printed (classes of the
+# schema and the shared redactor). When that cannot be decided the answer is 0.
+_nftban_config_value_is_secret() {
+    local rc=0
+    if declare -F nftban_config_key_is_sensitive >/dev/null 2>&1; then
+        nftban_config_key_is_sensitive "$1" || rc=$?
+    else
+        declare -F nftban_redact_key_is_credential >/dev/null 2>&1 \
+            || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_redact.sh" 2>/dev/null || return 0
+        nftban_redact_key_is_credential "$1" || rc=$?
+    fi
+    [[ $rc -ne 1 ]]
 }
 
 nftban_config_set() {
@@ -355,6 +369,15 @@ nftban_config_set() {
 
     local key="${key_value%%=*}"
     local value="${key_value#*=}"
+
+    # A secret is stored so that every reader gets it back unchanged, and is not printed.
+    local shown="$value" rhs="\"$value\""
+    if [[ -n "$value" ]] && _nftban_config_value_is_secret "$key"; then
+        # shellcheck source=/dev/null
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_config_kv.sh" || return 1
+        rhs=$(nftban_kv_quote "$value")
+        shown="[REDACTED]"
+    fi
 
     # Ensure .conf.local exists
     # v1.59.1 TOCTOU: Atomic create — temp+chmod+mv (prevents window with wrong perms)
@@ -378,12 +401,12 @@ nftban_config_set() {
             cat "$NFTBAN_LOCAL_CONF"
             echo ""
             echo "$section_marker"
-            echo "${key}=\"${value}\""
+            printf '%s\n' "${key}=${rhs}"
             echo ""
         } > "$temp_file"
         _nftban_local_conf_own "$temp_file"
         mv "$temp_file" "$NFTBAN_LOCAL_CONF"
-        echo "✓ Configuration saved: ${key}=${value}"
+        echo "✓ Configuration saved: ${key}=${shown}"
         return 0
     fi
 
@@ -403,7 +426,7 @@ nftban_config_set() {
         if [[ "$in_section" == true ]] && [[ "$line" == "# --- "* ]] && [[ "$line" != *"$section_marker"* ]]; then
             # If key wasn't found, add it before leaving section
             if [[ "$key_found" == false ]]; then
-                echo "${key}=\"${value}\""
+                printf '%s\n' "${key}=${rhs}"
             fi
             in_section=false
             echo "$line"
@@ -412,7 +435,7 @@ nftban_config_set() {
 
         # In section, check if this is our key
         if [[ "$in_section" == true ]] && [[ "$line" =~ ^${key}= ]]; then
-            echo "${key}=\"${value}\""
+            printf '%s\n' "${key}=${rhs}"
             key_found=true
             continue
         fi
@@ -422,13 +445,13 @@ nftban_config_set() {
 
     # If we reached EOF while in section and key not found, add it
     if [[ "$in_section" == true ]] && [[ "$key_found" == false ]]; then
-        echo "${key}=\"${value}\""
+        printf '%s\n' "${key}=${rhs}"
         echo ""
     fi >> "$temp_file"
 
     _nftban_local_conf_own "$temp_file"
     mv "$temp_file" "$NFTBAN_LOCAL_CONF"
-    echo "✓ Configuration saved: ${key}=${value}"
+    echo "✓ Configuration saved: ${key}=${shown}"
 }
 
 nftban_config_reset() {
