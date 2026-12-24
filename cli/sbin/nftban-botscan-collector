@@ -94,6 +94,45 @@ spool_append_batch() {
     cat
 }
 
+# v1.242 (BOTSCAN-ROTATION-GAP): lines written to a log after our last read and before its
+# rotation stay in the rotated file. When the log is a new file now, print the unread rest of
+# the old one, found by its inode under a rotated name (<log>.1, <log>-20261224) in the same
+# directory. The file is opened first and the OPEN file is compared, so no other file can be
+# read. Not recovered: a copied-and-truncated log or an already compressed file has no certain
+# identity, and a guess could count lines twice. _rot_note says what happened, for the journal.
+_rot_note=""
+rotated_rest() {
+    local log="$1" cur="" ino="" off="" o id fd rest cap="${MAX_BYTES}"
+    _rot_note=""
+    IFS=':' read -r ino off 2>/dev/null < "$OFFSET_DIR/$(nftban_http_cursor_key "$log")" || true
+    [[ "$ino" =~ ^[1-9][0-9]*$ && "$off" =~ ^[0-9]+$ ]] || return 0
+    cur="$(stat -c '%i:%s' "$log" 2>/dev/null)" || return 0
+    if [[ "${cur%%:*}" == "$ino" ]]; then
+        (( ${cur##*:} >= off )) || _rot_note="truncated: $log (lines written between the last read and the truncation are not read)"
+        return 0
+    fi
+    for o in "$log"[-.]*; do
+        [[ -f "$o" && ! -L "$o" ]] || continue
+        { exec {fd}<"$o"; } 2>/dev/null || continue
+        id="$(stat -c '%i:%s' - <&"$fd" 2>/dev/null)" || id=""
+        if [[ "${id%%:*}" == "$ino" ]] && (( ${id##*:} >= off )); then
+            rest=$(( ${id##*:} - off ))
+            if (( rest > cap )); then
+                _rot_note="rotated: $log (rest of $o: the first $cap of $rest bytes read)"; rest="$cap"
+            elif (( rest > 0 )); then _rot_note="rotated: $log (rest of $o: $rest bytes read)"; fi
+            if (( rest > 0 )); then
+                if nftban_http_bounded_read "/dev/fd/$fd" "$off" "$rest" "$OFFSET_DIR/.rotated.rd"; then printf '\n'
+                else _rot_note="rotated: $log ($o could not be read; $rest bytes are not read)"; fi
+            fi
+            exec {fd}<&-
+            return 0
+        fi
+        exec {fd}<&-
+    done
+    _rot_note="rotated: $log (the old file is compressed or gone; lines written after the last read are not read)"
+    return 0
+}
+
 # Test-only allowlist override (hermetic CI fixtures). Space-separated roots.
 # Never set in production; the hardcoded ALLOW_ROOTS above is the real boundary.
 if [[ -n "${NFTBAN_BOTSCAN_COLLECTOR_ALLOW_ROOTS:-}" ]]; then
@@ -231,10 +270,12 @@ for g in "${globs[@]}"; do
         # `>> "$spf"` contract); the reader still runs in THIS shell (its tail-skip counter).
         printf -v _bts '%(%s)T' -1
         if ! { exec {_spfd}>>"$spf"; } 2>/dev/null; then src_states+=("READ_FAILED|$canon|$f"); audit "spool-write-failed: $spf"; continue; fi
-        _rr=0; nftban_http_read_incremental "$canon" 2>/dev/null > >(spool_append_batch "$_bts" >&"$_spfd") || _rr=$?
+        # v1.242: the unread rest of a rotated log first, then the new file, in the same batch.
+        _rr=0; { rotated_rest "$canon"; nftban_http_read_incremental "$canon" 2>/dev/null; } > >(spool_append_batch "$_bts" >&"$_spfd") || _rr=$?
         _wr=0; wait "$!" 2>/dev/null || _wr=$?
         exec {_spfd}>&-
         if (( _rr != 0 || _wr != 0 )); then src_states+=("READ_FAILED|$canon|$f"); audit "spool-write-failed: $spf"; continue; fi
+        [[ -z "$_rot_note" ]] || audit "$_rot_note"
         _ts1="${NFTBAN_HTTP_TAIL_SKIPPED_BYTES:-0}"
         if (( _ts1 > _ts0 )); then
             audit "tail-skip: $canon $(( _ts1 - _ts0 ))B (records in that range not read; not recovered)"
