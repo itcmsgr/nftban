@@ -21,8 +21,8 @@
 # **Inventory & Requirements**
 # meta:depends="bash"
 # meta:inventory.files=""
-# meta:inventory.binaries="tput,uname,hostname"
-# meta:inventory.env_vars="NFTBAN_BANNER_MODE,NFTBAN_COLOR,NFTBAN_CACHE_DIR"
+# meta:inventory.binaries="tput,uname,jq,stat"
+# meta:inventory.env_vars="NFTBAN_BANNER_MODE,NFTBAN_BANNER_DONE,NFTBAN_COLOR,NFTBAN_CACHE_DIR"
 # meta:inventory.config_files=""
 # meta:inventory.systemd_units=""
 # meta:inventory.network=""
@@ -51,7 +51,11 @@ source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/env.sh" || return 1
 # =============================================================================
 
 # Terminal detection
-NFTBAN_TTY="${NFTBAN_TTY:-$([ -t 1 ] && echo "true" || echo "false")}"
+# v1.242: not inside $( ), where stdout is always a pipe: up to v1.241 this was "false" on every
+# terminal, so the full banner and the colours of banner.conf "auto" never appeared.
+if [[ -z "${NFTBAN_TTY:-}" ]]; then
+    if [[ -t 1 ]]; then NFTBAN_TTY="true"; else NFTBAN_TTY="false"; fi
+fi
 
 # Terminal width
 if [[ "${NFTBAN_WIDTH:-auto}" == "auto" ]]; then
@@ -170,16 +174,6 @@ nftban_repeat_char() {
     printf "%*s" "$count" "" | tr ' ' "$char"
 }
 
-# Get hostname
-nftban_get_hostname() {
-    hostname -s 2>/dev/null || uname -n
-}
-
-# Get kernel version
-nftban_get_kernel() {
-    uname -r
-}
-
 # Get nftban version
 nftban_get_version() {
     if [[ -n "${NFTBAN_VERSION:-}" ]]; then
@@ -214,397 +208,340 @@ nftban_get_elapsed() {
 }
 
 # =============================================================================
-# BANNER FUNCTIONS
+# BANNER: ONE RENDERER, ONE POLICY, ONE CALL (v1.242)
 # =============================================================================
+# The dispatcher (cli/sbin/nftban main) calls nftban_banner_dispatch once, before the command
+# starts. Every later call in the same run prints nothing, also in child nftban processes
+# (NFTBAN_BANNER_DONE is exported). The nftban_banner calls in the modules are therefore
+# harmless; they still print when a core script runs without the dispatcher.
+#
+# Not printed for:
+#   --json -j --csv --format <not text> --quiet -q --silent --plain --no-banner --short
+#   --numeric --brief --raw --prometheus, NFTBAN_NO_BANNER, NFTBAN_QUIET, JSON output,
+#   commands whose output class is not "human", NFTBAN_BANNER_MODE none or minimal, and
+#   output that is not a terminal (unless NFTBAN_BANNER_MODE is full or capture).
+#
+# Output classes: data/command_output_classes.tsv, generated from output_class in
+# commands.registry.yml (scripts/generate-command-output-classes.sh). The installed registry is
+# a configuration file that an upgrade may leave in its old version, so it is not read here.
+#
+# No DNS, network, firewall or systemd call is made for a banner.
 
-# v1.141 PR-B — universal banner-suppression gate.
-# Honors:
-#   NFTBAN_NO_BANNER=1        (env, script-friendly)
-#   NFTBAN_QUIET=1            (env, alias of NO_BANNER for the JSON paths)
-#   NFTBAN_BANNER_MODE=none   (existing pre-v1.141 knob)
-# The dispatcher in cli/sbin/nftban also scans argv for `--no-banner` and
-# exports NFTBAN_NO_BANNER=1 before the cmd_*.sh files are sourced, so
-# --no-banner from anywhere on the command line lands here.
-# (Scope: V1_141_0_CONSOLIDATED_CLI_STATUS_TRUTH_SCOPE.md PR-B E-NO-BANNER.)
+# The switches that do not depend on the command line. 0 = no banner.
 _v141_banner_suppressed() {
-    [[ "${NFTBAN_NO_BANNER:-0}" == "1" ]] && return 0
-    [[ "${NFTBAN_QUIET:-0}" == "1" ]] && return 0
-    [[ "${NFTBAN_BANNER_MODE:-}" == "none" ]] && return 0
+    case "${NFTBAN_NO_BANNER:-0}" in 0|false|no) ;; *) return 0 ;; esac
+    case "${NFTBAN_QUIET:-0}" in 0|false|no) ;; *) return 0 ;; esac
+    [[ "${NFTBAN_OUTPUT_JSON:-false}" == "true" ]] && return 0
+    case "${NFTBAN_BANNER_MODE:-auto}" in
+        none|minimal) return 0 ;;
+        full|capture) return 1 ;;
+    esac
+    [[ "$NFTBAN_TTY" == "true" ]] && return 1
+    return 0
+}
+
+# _nftban_banner_flags_quiet <command> [args]: 0 when the arguments ask for output without banner.
+_nftban_banner_flags_quiet() {
+    local top="${1:-}" a prev=""
+    for a in "$@"; do
+        [[ "$a" == "--" ]] && return 1
+        if [[ "$prev" == "--format" ]]; then
+            case "${a,,}" in text|table|human) ;; *) return 0 ;; esac
+        fi
+        case "$a" in
+            --json|--json=*|-j|--csv|--csv=*|--prometheus|--raw) return 0 ;;
+            --quiet|--silent|--plain|--no-banner|--short|--numeric|--brief) return 0 ;;
+            --format=*) case "${a#--format=}" in text|table|human) ;; *) return 0 ;; esac ;;
+            -q) case "$top" in sync|support|support-bundle) ;; *) return 0 ;; esac ;;  # there: --quick
+            -b) case "$top" in status|version|stats|tunnel) return 0 ;; esac ;;        # --brief
+            -s|-n) [[ "$top" == "version" ]] && return 0 ;;                            # --short, --numeric
+        esac
+        prev="$a"
+    done
     return 1
 }
 
-# Main banner render function
-nftban_render_banner() {
-    # v1.141 PR-B — universal suppression gate first.
-    _v141_banner_suppressed && return 0
-
-    local mode="${1:-${NFTBAN_BANNER_MODE:-full}}"
-
-    # Auto-detect mode
-    if [[ "$mode" == "auto" ]]; then
-        if [[ "$NFTBAN_TTY" == "true" ]]; then
-            mode="full"
-        else
-            mode="minimal"
-        fi
-    fi
-
-    # Check if banner suppressed for specific command
-    local cmd="${2:-}"
-    if [[ -n "$cmd" ]] && [[ "${NFTBAN_SUPPRESS_BANNER_FOR:-}" == *"$cmd"* ]]; then
-        return
-    fi
-
-    case "$mode" in
-        none|minimal)
-            return
-            ;;
-        simple)
-            nftban_render_banner_simple
-            ;;
-        full)
-            nftban_render_banner_full
-            ;;
-        *)
-            nftban_render_banner_full
-            ;;
+# _nftban_banner_resolve <command> [args]: sets _NFTBAN_CMD_LABEL and _NFTBAN_CMD_CLASS from the
+# longest registered path. The label is always a registered path: an address, a token or any
+# other argument never reaches the banner.
+_nftban_banner_resolve() {
+    local top="${1:-}" p class canon c2 c3 c4 best=0
+    local file="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/data/command_output_classes.tsv"
+    _NFTBAN_CMD_LABEL="nftban"; _NFTBAN_CMD_CLASS="human"
+    top="${top,,}"
+    case "$top" in
+        ""|hello) return 0 ;;
+        help|-h|--help) _NFTBAN_CMD_LABEL="nftban help"; return 0 ;;
+        --version|-v) top="version" ;;
+        verify|explain) top="emulate" ;;
+        support-bundle) top="support" ;;
     esac
-}
-
-# =============================================================================
-# v1.187.3 B1b — COMPACT BANNER (one shared source, two render modes)
-# =============================================================================
-# The compact one-liner is the non-dashboard render mode (watchdog, reports, and
-# every interactive command that is not version/status/health). It carries the
-# SAME identity as the full box (icons + version) PLUS a posture glyph and an
-# optional cache-only notice — so "is it working / does it need attention?" is
-# visible at a glance without forcing the full box (which would wreck scrollback
-# and pipe-ability). The full box (version/status/health) stays in
-# nftban_banner_unified and keeps the LIVE validator posture.
-
-# Cheap-FRESH posture glyph — perm-safe + no validator fork + no jq. Used ONLY by
-# the compact line (the full box pays for the live validator). Freshness beats
-# precision for a single glyph: a stale cache could paint a false 🟢, so we read
-# the daemon's CURRENT systemd state instead. ⚪ when it cannot be determined.
-nftban_posture_glyph_cheap() {
-    command -v systemctl >/dev/null 2>&1 || { printf '⚪'; return 0; }
-    local st
-    st=$(systemctl is-active nftband.service 2>/dev/null || true)
-    case "$st" in
-        active)                 printf '🟢' ;;
-        activating|reloading)   printf '🟠' ;;
-        failed)                 printf '🔴' ;;
-        inactive|deactivating)  printf '🔴' ;;
-        *)                      printf '⚪' ;;
-    esac
+    c2="$top ${2:-}"; c3="$c2 ${3:-}"; c4="$c3 ${4:-}"
+    [[ -r "$file" ]] || return 0
+    while IFS=$'\t' read -r p class canon; do
+        case "$p" in
+            "$top") (( best < 1 )) || continue; best=1 ;;
+            "$c2")  (( best < 2 )) || continue; best=2 ;;
+            "$c3")  (( best < 3 )) || continue; best=3 ;;
+            "$c4")  best=4 ;;
+            *) continue ;;
+        esac
+        _NFTBAN_CMD_LABEL="nftban ${canon:-$p}"; _NFTBAN_CMD_CLASS="$class"
+    done < "$file"
     return 0
 }
 
-# Cache-ONLY update notice (NEVER hits the network — that would add latency to
-# every interactive command and break offline use). Reads the fresh-TTL
-# update_check cache written by nftban_check_updates_banner; prints the notice
-# string only when current < latest, else nothing.
-nftban_update_notice_cached() {
-    local cache_file="${NFTBAN_CACHE_DIR:-/var/cache/nftban}/update_check"
-    local cache_ttl="${NFTBAN_UPDATE_TTL:-86400}"
-    [[ -f "$cache_file" ]] || return 0
-    local now age
-    now=$(date +%s)
-    age=$(( now - $(stat -c %Y "$cache_file" 2>/dev/null || stat -f %m "$cache_file" 2>/dev/null || echo "$now") ))
-    [[ "$age" -lt "$cache_ttl" ]] || return 0
-    local latest current cmp
-    latest="$(cat "$cache_file" 2>/dev/null || true)"
-    [[ -n "$latest" ]] || return 0
-    current="$(nftban_get_version)"
-    [[ "$latest" != "$current" ]] || return 0
-    cmp=0; nftban_version_compare "$current" "$latest" || cmp=$?
-    [[ "$cmp" -eq 1 ]] || return 0   # only when current < latest
-    printf '↑ v%s available — nftban update' "$latest"
-    return 0
+# _nftban_banner_wanted <command> [args]: the whole decision. 0 = print.
+_nftban_banner_wanted() {
+    local a
+    _nftban_banner_resolve "$@"
+    _v141_banner_suppressed && return 1
+    _nftban_banner_flags_quiet "$@" && return 1
+    # NFTBAN_SUPPRESS_BANNER_FOR: space-separated top-level commands (banner.conf).
+    case " ${NFTBAN_SUPPRESS_BANNER_FOR:-} " in *" ${1:-hello} "*) return 1 ;; esac
+    [[ "$_NFTBAN_CMD_CLASS" == "human" ]] && return 0
+    # The help of a machine, raw, short or stream command is text for a person.
+    for a in "${@:2}"; do
+        case "$a" in --) break ;; -h|--help|help) return 0 ;; esac
+    done
+    return 1
 }
 
-# Compact one-liner: icons + posture glyph + version (+ optional cached notice).
-nftban_render_banner_compact() {
-    _v141_banner_suppressed && return 0
-    [[ "${NFTBAN_BANNER_MODE:-auto}" == "none" ]] && return 0
-    [[ "${NFTBAN_OUTPUT_JSON:-false}" == "true" ]] && return 0
-    local icons version glyph notice
-    icons="$(nftban_icon_pair)"
-    version="$(nftban_get_version)"
-    glyph="$(nftban_posture_glyph_cheap)"
-    notice="$(nftban_update_notice_cached || true)"
-    local bold="${NFTBAN_COLOR_BOLD}" reset="${NFTBAN_COLOR_RESET}" dim="${NFTBAN_COLOR_DIM}"
-    if [[ -n "$notice" ]]; then
-        printf '%b\n' "${icons}  ${glyph} ${bold}NFTBan v${version}${reset}${dim}  · ${notice}${reset}"
-    else
-        printf '%b\n' "${icons}  ${glyph} ${bold}NFTBan v${version}${reset}"
-    fi
-    return 0
-}
-
-# Back-compat shim — the old 2-line motto renderer is superseded by the compact
-# posture line. Kept so existing callers (`nftban_render_banner simple`, etc.)
-# converge to the one compact path instead of the orphaned motto.
-nftban_render_banner_simple() {
-    nftban_render_banner_compact
-}
-
-# =============================================================================
-# COMMON BANNER ALIAS (for all CLI modules)
-# =============================================================================
-# Convenience function for CLI modules to show consistent banner
-# Now uses unified banner with health indicator for all commands
-# Usage: nftban_banner [mode]
-nftban_banner() {
-    # v1.141 PR-B — universal suppression gate. Applies to every
-    # nftban_banner() callsite (cmd_feeds, cmd_ddos, cmd_portscan,
-    # cmd_status, …) without per-callsite edits.
-    _v141_banner_suppressed && return 0
-
-    local mode="${1:-cli}"
-    nftban_banner_unified "$mode"
-}
-
-# =============================================================================
-# UNIFIED BANNER WITH HEALTH INDICATOR
-# =============================================================================
-# Unified banner for all CLI commands with:
-#   - Health indicator (🟢/🟠/🔴) from timer cache
-#   - System info: Hostname, Kernel, Uptime
-#   - Mode indicator showing current command
-#
-# Usage: nftban_banner_unified [mode]
-# Example: nftban_banner_unified "status"
-#
-# Health cache: /var/cache/nftban/health/health_status.cache
-# Updated by: nftban-health.timer (runs daily)
-#
-# See also: nftban help banner (for user documentation)
-# =============================================================================
-
-nftban_banner_unified() {
-    local mode="${1:-cli}"
-    # BUG-5: removed `cache_file` declaration — banner no longer reads the
-    # health cache file. Posture comes from validator JSON only (see below).
-    # The cache file is still written by nftban-health.timer for other
-    # consumers (nftban_get_cached_health) but is NOT a posture truth source.
-
-    # v1.153 PR-B universal suppression gate (NOBANNER-CONSIST). Honors
-    # --no-banner / --plain / --quiet / NFTBAN_NO_BANNER / NFTBAN_QUIET /
-    # NFTBAN_BANNER_MODE=none uniformly — every callsite flows through here.
-    _v141_banner_suppressed && return 0
-
-    # Skip for non-interactive or JSON mode
-    [[ "${NFTBAN_BANNER_MODE:-auto}" == "none" ]] && return 0
-    [[ "${NFTBAN_OUTPUT_JSON:-false}" == "true" ]] && return 0
-
-    # v1.153 PR-B (UX-A3/UX-C4): resolve the REAL subcommand. Callsites that
-    # pass no mode default to "cli" — replace that with the dispatcher-exported
-    # NFTBAN_SUBCOMMAND so "Cmd:" is honest and the full-box gate is correct.
-    if [[ "$mode" == "cli" && -n "${NFTBAN_SUBCOMMAND:-}" ]]; then
-        mode="${NFTBAN_SUBCOMMAND}"
-    fi
-
-    # v1.153 PR-B: restrict the decorative full box to version / status /
-    # first-run (hello). Every other subcommand prints a single-line header
-    # instead, so `nftban list`, `nftban firewall`, … no longer emit the full
-    # box. This is the ONE banner path — known and unknown commands alike.
-    case "$mode" in
-        version|status|hello|first-run|"") : ;;  # full box allowed (live validator posture)
-        *)
-            # v1.187.3 B1b — every other command gets the compact one-liner with a
-            # cheap-fresh posture glyph + optional cached notice (not the full box).
-            nftban_render_banner_compact
-            return 0
-            ;;
-    esac
-
-    # Get version
-    local version
-    version="$(nftban_get_version)"
-
-    # BUG-5: Health indicator is a PURE PROJECTION of the validator JSON
-    # status field. INV-CONS-001: there is exactly one truth source for kernel
-    # protection state, and it is nftban-validate. The CLI must NOT compute
-    # posture from a parallel path — that is what caused srv1 to display 🟠
-    # while the validator reported PROTECTED.
-    #
-    # Resolution order:
-    #   1. nftban-validate --json (canonical)
-    #   2. ⚪ if validator unavailable (not a parallel computation; absence)
-    #
-    # The previous code paths that have been DELETED:
-    #   - reading /var/cache/nftban/health/health_status.cache (stale, parallel)
-    #   - the systemctl downgrade ("if firewall active, downgrade red to orange")
-    #     — the validator already accounts for kernel state authoritatively
-    #   - the protection.json override (feeds_skipped/geoban_skipped)
-    #     — that signal belongs in validator output, not in parallel CLI logic
-    local health_icon="⚪"
-    local health_status="unknown"
-
-    # v1.83 Win-3: Reuse cached validator JSON if available (set by
-    # _nftban_protection_state_validator in cmd_status.sh). Falls back
-    # to calling the binary directly if cache is empty.
-    local _validator_json="${_NFTBAN_VALIDATOR_CACHE:-}"
-    if [[ -z "$_validator_json" ]]; then
-        local _validator_bin="/usr/lib/nftban/bin/nftban-validate"
-        if [[ -x "$_validator_bin" ]] && command -v jq >/dev/null 2>&1; then
-            _validator_json=$("$_validator_bin" --json 2>/dev/null || true)
-        fi
-    fi
-    if [[ -n "$_validator_json" ]] && command -v jq >/dev/null 2>&1; then
-        health_status=$(echo "$_validator_json" | jq -r '.status // "unknown"' 2>/dev/null || echo "unknown")
-    fi
-
-    case "$health_status" in
-        protected|idle|converging) health_icon="🟢" ;;  # v1.241 D3: converging = exit 0, like idle
-        degraded|emergency) health_icon="🟠" ;;  # v1.241 contract 26_: emergency = exit 1
-        down)            health_icon="🔴" ;;
-        unknown|*)       health_icon="⚪" ;;
-    esac
-
-    # Quick conflict detection (cached or inline)
-    local conflict_icon=""
-    local conflict_cache="${NFTBAN_CACHE_DIR}/health/conflicts.cache"
-    if [[ -f "$conflict_cache" ]]; then
-        local conflict_status
-        conflict_status=$(cat "$conflict_cache" 2>/dev/null || echo "0")
-        if [[ "$conflict_status" -gt 0 ]]; then
-            conflict_icon=" ⚔️"  # Conflict indicator
-        fi
-    else
-        # Quick inline check (non-blocking, minimal overhead)
-        if systemctl is-active --quiet firewalld 2>/dev/null || \
-           systemctl is-active --quiet fail2ban 2>/dev/null || \
-           systemctl is-active --quiet iptables 2>/dev/null || \
-           systemctl is-active --quiet ip6tables 2>/dev/null || \
-           { command -v ufw &>/dev/null && ufw status 2>/dev/null | grep -q "^Status: active"; } || \
-           systemctl is-active --quiet csf.service 2>/dev/null || \
-           systemctl is-active --quiet lfd 2>/dev/null; then
-            conflict_icon=" ⚔️"
-        fi
-    fi
-
-    # Memory protection indicator (shows when feeds/geoban skipped).
-    # BUG-5: this indicator is purely informational; it must NOT override
-    # health_icon. The validator's degraded/down state is the only path that
-    # may change the health icon. INV-CONS-001 enforced.
-    local protection_icon=""
-    local protection_file="/var/lib/nftban/state/protection.json"
-    if [[ -f "$protection_file" ]]; then
-        local feeds_skipped geoban_skipped
-        feeds_skipped=$(jq -r '.feeds_skipped // false' "$protection_file" 2>/dev/null || echo "false")
-        geoban_skipped=$(jq -r '.geoban_skipped // false' "$protection_file" 2>/dev/null || echo "false")
-        if [[ "$feeds_skipped" == "true" || "$geoban_skipped" == "true" ]]; then
-            protection_icon=" 💾"  # Memory protection active (informational)
-            # NOTE: health_icon is NOT overridden here. The validator JSON is
-            # the only source of posture truth. If memory protection should
-            # imply degraded state, the validator must report it.
-        fi
-    fi
-
-    # Get system info
-    local hostname kernel uptime_str
-    hostname=$(hostname -f 2>/dev/null || hostname -s 2>/dev/null || uname -n)
-    kernel=$(uname -r | cut -d'-' -f1-2)  # Shorten kernel version
-
-    # Format uptime (compact)
-    if [[ -f /proc/uptime ]]; then
-        local uptime_sec
-        uptime_sec=$(awk '{print int($1)}' /proc/uptime)
-        local days
-        days=$((uptime_sec / 86400))
-        local hours
-        hours=$(( (uptime_sec % 86400) / 3600 ))
-        local mins
-        mins=$(( (uptime_sec % 3600) / 60 ))
-
-        if [[ $days -gt 0 ]]; then
-            if [[ $days -gt 7 ]]; then
-                uptime_str="${days}d"
-            else
-                uptime_str="${days}d ${hours}h"
+# The state of the protection, only from a result that exists already: the state 'nftban status'
+# has just established (argument), or the last validator result written by
+# nftban-firewall-validate.service when it is at most 5 minutes old, shown with its age.
+# Anything else is "not confirmed". No check is started for a banner.
+_NFTBAN_BANNER_STATE_MAX_AGE_SEC=300
+_nftban_banner_protection() {
+    local state="${1:-}" when="checked now" f m now json
+    if [[ -z "$state" ]]; then
+        f="${NFTBAN_VALIDATE_DIR:-/run/nftban-firewall-validate}/last.json"
+        if [[ -r "$f" ]] && command -v jq >/dev/null 2>&1; then
+            m=$(stat -c %Y "$f" 2>/dev/null) || m=""
+            printf -v now '%(%s)T' -1
+            if [[ "$m" =~ ^[0-9]+$ ]] && (( now >= m && now - m <= _NFTBAN_BANNER_STATE_MAX_AGE_SEC )); then
+                json=$(jq -r '.status // empty' "$f" 2>/dev/null) || json=""
+                case "$json" in
+                    protected|idle) state="PROTECTED" ;;
+                    converging)     state="PROTECTED:converging" ;;
+                    degraded)       state="DEGRADED" ;;
+                    emergency)      state="DEGRADED:D-EMERGENCY" ;;
+                    down)           state="DOWN" ;;
+                esac
+                when="checked $(( now - m )) s ago"
             fi
-        elif [[ $hours -gt 0 ]]; then
-            uptime_str="${hours}h ${mins}m"
-        else
-            uptime_str="${mins}m"
         fi
-    else
-        uptime_str=$(uptime -p 2>/dev/null | sed 's/^up //' | head -c 20 || echo "?")
     fi
+    local icon="" text
+    case "$state" in
+        PROTECTED:converging) icon="🟢"; text="PROTECTED, converging ($when)" ;;
+        PROTECTED*)           icon="🟢"; text="PROTECTED ($when)" ;;
+        *D-EMERGENCY*)        icon="🟠"; text="EMERGENCY rules only ($when)" ;;
+        DEGRADED*)            icon="🟠"; text="DEGRADED ($when)" ;;
+        DOWN|DOWN:*)          icon="🔴"; text="DOWN ($when)"
+                              [[ "$state" == "DOWN:D-UNVERIFIED" ]] && { icon="⚪"; text="not confirmed"; } ;;
+        *)                    icon="⚪"; text="not confirmed" ;;
+    esac
+    [[ "$NFTBAN_BANNER_EMOJI" == "yes" ]] || icon=""
+    printf '%s' "${icon:+$icon }$text"
+}
 
-    # Get icons
-    local icons
-    icons="$(nftban_icon_pair)"
+# The effective detection mode of DDoS and PortScan, from the reader and with the words of
+# 'nftban modes' (lib/module_authority.sh nftban_module_report_modes: reads the published plan,
+# decides nothing). One word when both agree, both named when they differ, unknown when not readable.
+_nftban_banner_mode() {
+    (
+        local m out d="unknown" p="unknown" v
+        if ! declare -F nftban_module_report_modes >/dev/null 2>&1; then
+            source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" >/dev/null 2>&1 || true
+        fi
+        if declare -F nftban_module_report_modes >/dev/null 2>&1; then
+            for m in ddos portscan; do
+                out=$(nftban_module_report_modes "$m" 2>/dev/null) || out=""
+                v="unknown"
+                [[ "$out" =~ NFTBAN_REPORT_EFFECTIVE_MODE=([a-z]+) ]] && v="${BASH_REMATCH[1]}"
+                if [[ "$m" == "ddos" ]]; then d="$v"; else p="$v"; fi
+            done
+        fi
+        if [[ "$d" == "$p" ]]; then printf '%s' "$d"; else printf 'ddos %s, portscan %s' "$d" "$p"; fi
+    ) 2>/dev/null || printf 'unknown'
+}
 
-    # Build banner
-    local width
-    width=$((NFTBAN_WIDTH - 2))
-    [[ $width -lt 60 ]] && width=60
-    [[ $width -gt 70 ]] && width=70
-
-    # Colors
-    local dim="${NFTBAN_COLOR_DIM}"
-    local reset="${NFTBAN_COLOR_RESET}"
-    local bold="${NFTBAN_COLOR_BOLD}"
-    local cyan="${NFTBAN_COLOR_CYAN}"
-
-    # Top border (use simple ASCII for SSH compatibility)
-    echo -e "${dim}+$(nftban_repeat_char $width '-')+${reset}"
-
-    # Emoji width compensation: emojis take 2 visual columns but printf counts ~1
-    # 🐧🛡️ (2 emojis) + 🟠/🟢/🔴 (1-3 status icons) = ~5 extra visual columns
-    local emoji_offset=5
-
-    # Line 1: Icon + Health + Protection + Conflicts + Version (emoji line).
-    # The tagline moved to its own line (below) — keeping it here overflowed the
-    # fixed-width box (line exceeded the 60-70 col border) and the emoji defeated
-    # printf's byte-based padding, breaking right-border alignment.
-    local line1="${icons}  (${health_icon}${protection_icon}${conflict_icon})  ${bold}NFTBan v${version}${reset}"
-    printf "${dim}|${reset} %-$((width - 2 + emoji_offset))b ${dim}|${reset}\n" "$line1"
-
-    # Line 1b: tagline on its own line — plain ASCII (no emoji) so %-Ns padding is
-    # exact and the right border stays aligned within the fixed box width.
-    local tagline="Open-source Linux Firewall & IPS for nftables"
-    printf "${dim}|${reset} ${dim}%-$((width - 2))s${reset} ${dim}|${reset}\n" "$tagline"
-
-    # Line 2: Host, Kernel, Uptime (no emojis, no offset)
-    local line2="${dim}Host: ${cyan}${hostname}${reset}${dim} | Kernel: ${kernel}${reset}"
-    printf "${dim}|${reset} %-$((width - 2))b ${dim}|${reset}\n" "$line2"
-
-    # Detect panel (cached for performance)
-    local panel_info=""
+_nftban_banner_panel() {
     if [[ -z "${NFTBAN_DETECTED_PANEL:-}" ]]; then
-        if [[ -d "/usr/local/cpanel" ]]; then
-            NFTBAN_DETECTED_PANEL="cPanel"
-        elif [[ -d "/usr/local/directadmin" ]]; then
-            NFTBAN_DETECTED_PANEL="DirectAdmin"
-        elif [[ -d "/usr/local/psa" ]]; then
-            NFTBAN_DETECTED_PANEL="Plesk"
-        elif [[ -d "/usr/local/cwpsrv" ]]; then
-            NFTBAN_DETECTED_PANEL="CWP"
-        elif [[ -d "/usr/local/CyberCP" ]]; then
-            NFTBAN_DETECTED_PANEL="CyberPanel"
-        else
-            NFTBAN_DETECTED_PANEL="none"
+        if [[ -d "/usr/local/cpanel" ]]; then NFTBAN_DETECTED_PANEL="cPanel"
+        elif [[ -d "/usr/local/directadmin" ]]; then NFTBAN_DETECTED_PANEL="DirectAdmin"
+        elif [[ -d "/usr/local/psa" ]]; then NFTBAN_DETECTED_PANEL="Plesk"
+        elif [[ -d "/usr/local/cwpsrv" ]]; then NFTBAN_DETECTED_PANEL="CWP"
+        elif [[ -d "/usr/local/CyberCP" ]]; then NFTBAN_DETECTED_PANEL="CyberPanel"
+        else NFTBAN_DETECTED_PANEL="none"
         fi
         export NFTBAN_DETECTED_PANEL
     fi
-
-    if [[ "$NFTBAN_DETECTED_PANEL" != "none" ]]; then
-        panel_info=" | Panel: ${cyan}${NFTBAN_DETECTED_PANEL}${reset}${dim}"
-    fi
-
-    # Line 3: Uptime + Mode + Panel + Cmd
-    local cmd_info=" | Cmd: ${cyan}${mode}${reset}${dim}"
-    local line3="${dim}Uptime: ${uptime_str} | Mode: cli${panel_info}${cmd_info}${reset}"
-    printf "${dim}|${reset} %-$((width - 2))b ${dim}|${reset}\n" "$line3"
-
-    # Bottom border
-    echo -e "${dim}+$(nftban_repeat_char $width '-')+${reset}"
-    echo ""
 }
+
+_nftban_banner_uptime() {
+    local s="" d h m
+    [[ -r /proc/uptime ]] && read -r s _ < /proc/uptime
+    s="${s%%.*}"
+    [[ "$s" =~ ^[0-9]+$ ]] || { printf 'unknown'; return 0; }
+    d=$(( s / 86400 )); h=$(( s % 86400 / 3600 )); m=$(( s % 3600 / 60 ))
+    if   (( d > 7 )); then printf '%dd' "$d"
+    elif (( d > 0 )); then printf '%dd %dh' "$d" "$h"
+    elif (( h > 0 )); then printf '%dh %dm' "$h" "$m"
+    else printf '%dm' "$m"
+    fi
+}
+
+# _nftban_banner_line <inner width> <text> [columns the text takes]: one line of the box.
+# Terminals disagree on the width of an emoji. For a line with one, the terminal is told the
+# column of the right border instead of counting; without a terminal the line is padded.
+_nftban_banner_line() {
+    local inner="$1" text="$2" cols="${3:-}" pad
+    if [[ -n "$cols" && "$NFTBAN_TTY" == "true" && -n "${TERM:-}" && "${TERM:-}" != "dumb" ]]; then
+        printf '%b|%b %s\033[%dG%b|%b\n' "$NFTBAN_COLOR_DIM" "$NFTBAN_COLOR_RESET" "$text" \
+            "$(( inner + 4 ))" "$NFTBAN_COLOR_DIM" "$NFTBAN_COLOR_RESET"
+        return 0
+    fi
+    pad=$(( inner - ${cols:-${#text}} ))
+    (( pad > 0 )) || pad=0
+    printf '%b|%b %s%*s %b|%b\n' "$NFTBAN_COLOR_DIM" "$NFTBAN_COLOR_RESET" "$text" "$pad" "" \
+        "$NFTBAN_COLOR_DIM" "$NFTBAN_COLOR_RESET"
+}
+
+# _nftban_banner_fields <inner width> <field>...: "a | b | c", continued on the next line when
+# it does not fit. A field that is longer than a line is broken, never cut off.
+_nftban_banner_fields() {
+    local inner="$1" cur="" f; shift
+    for f in "$@"; do
+        [[ -n "$f" ]] || continue
+        if [[ -n "$cur" ]] && (( ${#cur} + 3 + ${#f} <= inner )); then
+            cur+=" | $f"; continue
+        fi
+        [[ -n "$cur" ]] && _nftban_banner_line "$inner" "$cur"
+        while (( ${#f} > inner )); do
+            _nftban_banner_line "$inner" "${f:0:inner}"; f="${f:inner}"
+        done
+        cur="$f"
+    done
+    [[ -n "$cur" ]] && _nftban_banner_line "$inner" "$cur"
+    return 0
+}
+
+# THE renderer. _nftban_banner_render [protection state established by the command]
+_nftban_banner_render() {
+    local width=$(( NFTBAN_WIDTH - 2 )) inner sys host kernel icons title cols prot border
+    (( width < 58 )) && width=58
+    (( width > 70 )) && width=70
+    inner=$(( width - 2 ))
+    printf -v border '%*s' "$width" ""; border="+${border// /-}+"
+
+    sys=$(uname -nr 2>/dev/null) || sys="unknown unknown"   # node name: no DNS question
+    host="${sys%% *}"; kernel="${sys#* }"
+    _nftban_banner_panel
+    icons=$(nftban_icon_pair)
+    title="$icons  NFTBan v$(nftban_get_version)"
+    prot="Protection: $(_nftban_banner_protection "${1:-}")"
+
+    printf '%b%s%b\n' "$NFTBAN_COLOR_DIM" "$border" "$NFTBAN_COLOR_RESET"
+    if [[ "$NFTBAN_BANNER_EMOJI" == "yes" ]]; then
+        cols=$(( 4 + ${#title} - ${#icons} ))
+        _nftban_banner_line "$inner" "$title" "$cols"
+    else
+        _nftban_banner_line "$inner" "$title"
+    fi
+    _nftban_banner_line "$inner" "Open-source Linux Firewall & IPS for nftables"
+    _nftban_banner_fields "$inner" "Host: $host" "Kernel: $kernel"
+    _nftban_banner_fields "$inner" "Uptime: $(_nftban_banner_uptime)" "Mode: $(_nftban_banner_mode)" \
+        "$([[ "$NFTBAN_DETECTED_PANEL" == "none" ]] || printf 'Panel: %s' "$NFTBAN_DETECTED_PANEL")"
+    _nftban_banner_fields "$inner" "Command: ${_NFTBAN_CMD_LABEL:-nftban}"
+    if [[ "$NFTBAN_BANNER_EMOJI" == "yes" ]]; then
+        _nftban_banner_line "$inner" "$prot" "$(( ${#prot} + 1 ))"
+    else
+        _nftban_banner_line "$inner" "$prot"
+    fi
+    printf '%b%s%b\n\n' "$NFTBAN_COLOR_DIM" "$border" "$NFTBAN_COLOR_RESET"
+}
+
+# Called once by the dispatcher with the full command line. 'nftban status' and 'nftban' alone wait
+# for the state they are about to establish and print at their own call (cmd_status.sh
+# output_terminal, hello in cli/sbin/nftban).
+nftban_banner_dispatch() {
+    [[ "${NFTBAN_BANNER_DONE:-}" == "1" ]] && return 0
+    export NFTBAN_BANNER_DONE=1
+    _nftban_banner_wanted "$@" || return 0
+    if [[ "${1:-}" == @(status|hello) && $# -eq 1 ]]; then
+        _NFTBAN_BANNER_PENDING=1
+        return 0
+    fi
+    _nftban_banner_render
+}
+
+# The call for modules and core scripts: [protection state established by the caller]
+nftban_banner() {
+    if [[ "${NFTBAN_BANNER_DONE:-}" == "1" ]]; then
+        [[ "${_NFTBAN_BANNER_PENDING:-}" == "1" ]] || return 0
+        _NFTBAN_BANNER_PENDING=""
+    else
+        export NFTBAN_BANNER_DONE=1   # started without the dispatcher
+        _nftban_banner_wanted "${NFTBAN_SUBCOMMAND:-}" || return 0
+    fi
+    case "${1:-}" in
+        PROTECTED*|DEGRADED*|DOWN*) _nftban_banner_render "$1" ;;
+        *) _nftban_banner_render ;;
+    esac
+}
+
+# _nftban_banner_command_masked [args]: the command line for a capture. Registered words and option
+# names stay, every value is replaced: a capture may leave the host.
+_nftban_banner_command_masked() {
+    local out="${_NFTBAN_CMD_LABEL:-nftban}" a n skip
+    local -a words=()
+    read -r -a words <<< "$out"
+    skip=$(( ${#words[@]} - 1 ))
+    for a in "$@"; do
+        (( skip > 0 )) && { skip=$(( skip - 1 )); continue; }
+        n="${a%%=*}"
+        if [[ "$n" =~ ^--[a-z][a-z-]*$ || "$a" =~ ^-[A-Za-z]$ ]]; then
+            out+=" $n"; [[ "$a" == *=* ]] && out+="=<value>"
+        else
+            out+=" <value>"
+        fi
+    done
+    printf '%s' "$out"
+}
+
+# The host's OS name, without a program.
+_nftban_os_name() {
+    local k v os="unknown"
+    if [[ -r /etc/os-release ]]; then
+        while IFS='=' read -r k v; do
+            [[ "$k" == "PRETTY_NAME" ]] && { v="${v#[\"\']}"; os="${v%[\"\']}"; }
+        done < /etc/os-release
+    fi
+    printf '%s' "$os"
+}
+
+# One line for a report file: which system and which run made it.
+nftban_run_identity() {
+    local t; TZ=UTC printf -v t '%(%Y%m%dT%H%M%SZ)T' -1
+    printf 'Kernel: %s | OS: %s | Report ID: %s-%04x%04x' "$(uname -r)" "$(_nftban_os_name)" "$t" "$RANDOM" "$RANDOM"
+}
+
+# NFTBAN_BANNER_MODE=capture (support bundle, collectors, evidence files): the banner also without a
+# terminal, one line that identifies the run, and nftban_banner_capture_end with the exit code.
+# 1 = this output has no banner (JSON, raw, ...); nothing was printed.
+nftban_banner_capture_begin() {
+    _nftban_banner_wanted "${@:-hello}" || return 1
+    _nftban_banner_render
+    printf 'Captured: %s | OS: %s\nCommand line: %s\n\n' \
+        "$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' -1)" "$(_nftban_os_name)" "$(_nftban_banner_command_masked "$@")"
+}
+nftban_banner_capture_end() { printf '\nExit code: %s\n' "$1"; }
+
+# Older names, same single banner.
+nftban_banner_unified() { nftban_banner "$@"; }
+nftban_render_banner() { nftban_banner; }
 
 # =============================================================================
 # HEALTH CACHE WRITER (called by nftban-health.timer)
@@ -651,115 +588,6 @@ nftban_health_cache_read() {
     else
         echo "UNKNOWN"
     fi
-}
-
-# Full banner (decorative with stats)
-nftban_render_banner_full() {
-    local icons version host kernel motto line1 line2 line3
-    local debug_marker=""
-
-    # Debug mode indicator
-    [[ "${NFTBAN_DEBUG_MODE:-false}" == "true" ]] && debug_marker=" ${NFTBAN_COLOR_YELLOW}[DEBUG MODE]${NFTBAN_COLOR_RESET}"
-
-    icons="$(nftban_icon_pair)"
-    version="$(nftban_get_version)"
-    host="$(nftban_get_hostname)"
-    kernel="$(nftban_get_kernel)"
-    motto="${NFTBAN_MOTTO:-NFTBan — Open-source Linux IPS and nftables firewall manager}"
-
-    # Top border
-    if [[ "$NFTBAN_COLOR" == "true" ]]; then
-        echo -e "${NFTBAN_COLOR_DIM}╭$(nftban_repeat_char $((NFTBAN_WIDTH - 2)) '─')╮${NFTBAN_COLOR_RESET}"
-    fi
-
-    # Line 1: icon + name + version + host + kernel + debug marker
-    line1="${NFTBAN_COLOR_BRIGHT_WHITE}${icons} NFTBan v${version}${NFTBAN_COLOR_RESET} @ ${host} · ${kernel}${debug_marker}"
-    nftban_center_text "$line1"
-
-    # Line 2: motto (if enabled)
-    if [[ "${NFTBAN_BANNER_MOTTO:-true}" == "true" ]] && [[ -n "$motto" ]]; then
-        line2="${NFTBAN_COLOR_DIM}${motto}${NFTBAN_COLOR_RESET}"
-        nftban_center_text "$line2"
-    fi
-
-    # Line 3: stats (if enabled)
-    if [[ "${NFTBAN_BANNER_STATS:-true}" == "true" ]]; then
-        line3="$(nftban_get_stats_line)"
-        if [[ -n "$line3" ]]; then
-            nftban_center_text "${NFTBAN_COLOR_DIM}${line3}${NFTBAN_COLOR_RESET}"
-        fi
-    fi
-
-    # Bottom border
-    if [[ "$NFTBAN_COLOR" == "true" ]]; then
-        echo -e "${NFTBAN_COLOR_DIM}╰$(nftban_repeat_char $((NFTBAN_WIDTH - 2)) '─')╯${NFTBAN_COLOR_RESET}"
-    fi
-
-    # Hints (if enabled)
-    if [[ "${NFTBAN_SHOW_HINTS:-false}" == "true" ]]; then
-        echo -e "${NFTBAN_COLOR_DIM}Quick: nftban help | status | feeds${NFTBAN_COLOR_RESET}"
-    fi
-
-    # Debug info (if enabled)
-    if [[ "${NFTBAN_SHOW_ENVIRONMENT:-false}" == "true" ]]; then
-        nftban_show_debug_environment
-    fi
-
-    if [[ "${NFTBAN_SHOW_LOG_PATHS:-false}" == "true" ]]; then
-        nftban_show_log_paths
-    fi
-
-    # Update check notification (if enabled)
-    if [[ "${NFTBAN_BANNER_UPDATE_CHECK:-false}" == "true" ]]; then
-        nftban_check_updates_banner
-    fi
-
-    echo ""
-}
-
-# Get stats line (tables, chains, rules, bans)
-nftban_get_stats_line() {
-    command -v nft >/dev/null 2>&1 || return
-
-    local tables chains rules bans
-    local ruleset
-
-    ruleset="$(nft -a list ruleset 2>/dev/null)" || return
-
-    tables=$(echo "$ruleset" | grep -cE '^table[[:space:]]' || true)
-    tables=${tables:-0}
-    chains=$(echo "$ruleset" | grep -cE '^[[:space:]]*chain[[:space:]]' || true)
-    chains=${chains:-0}
-    rules=$(echo "$ruleset" | grep -cE '[[:space:]]handle[[:space:]][0-9]+' || true)
-    rules=${rules:-0}
-
-    # Count ban set elements (simplified heuristic)
-    bans=0
-    if echo "$ruleset" | grep -qi "set.*ban"; then
-        # Count elements in sets with "ban" in name
-        bans=$(echo "$ruleset" | { grep -i 'elements = {' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' || true; } | wc -l || echo 0)
-    fi
-
-    local stats="tables $tables · chains $chains · rules $rules"
-    [[ $bans -gt 0 ]] && stats="$stats · bans $bans"
-
-    echo "$stats"
-}
-
-# Show debug environment info
-nftban_show_debug_environment() {
-    echo -e "${NFTBAN_COLOR_GRAY}[DEBUG] Environment:${NFTBAN_COLOR_RESET}"
-    echo -e "  ${NFTBAN_COLOR_GRAY}User:   $(whoami) (effective), groups: $(groups | cut -d' ' -f1-3)${NFTBAN_COLOR_RESET}"
-    echo -e "  ${NFTBAN_COLOR_GRAY}Config: ${NFTBAN_CONFIG_DIR:-/etc/nftban}${NFTBAN_COLOR_RESET}"
-    echo -e "  ${NFTBAN_COLOR_GRAY}Modules: ${NFTBAN_LIB_DIR:-/usr/lib/nftban}${NFTBAN_COLOR_RESET}"
-}
-
-# Show log file paths
-nftban_show_log_paths() {
-    echo -e "${NFTBAN_COLOR_GRAY}[DEBUG] Logs:${NFTBAN_COLOR_RESET}"
-    echo -e "  ${NFTBAN_COLOR_GRAY}Main:  ${NFTBAN_LOG_FILE:-/var/log/nftban/nftban.log}${NFTBAN_COLOR_RESET}"
-    [[ "${NFTBAN_DEBUG_MODE:-false}" == "true" ]] && \
-        echo -e "  ${NFTBAN_COLOR_GRAY}Debug: ${NFTBAN_DEBUG_FILE:-/var/log/nftban/nftban_debug.log}${NFTBAN_COLOR_RESET}"
 }
 
 # =============================================================================
@@ -1027,65 +855,6 @@ export -f nftban_progress_start
 export -f nftban_progress_update
 export -f nftban_progress_end
 export -f nftban_progress_bar
-
-# =============================================================================
-# UPDATE CHECK FUNCTIONS
-# =============================================================================
-
-# Check for updates and display notification in banner
-nftban_check_updates_banner() {
-    local cache_file="${NFTBAN_CACHE_DIR}/update_check"
-    local cache_ttl="${NFTBAN_UPDATE_TTL:-86400}" # 24 hours default
-    local repo="itcmsgr/nftban"   # fixed (v1.241): see nftban_check_for_updates in cmd_version.sh
-    local current_version latest_version=""
-
-    # Get current version
-    current_version="$(nftban_get_version)"
-
-    # Check cache validity
-    if [[ -f "$cache_file" ]]; then
-        local cache_age
-        cache_age=$(( $(date +%s) - $(stat -c %Y "$cache_file" 2>/dev/null || stat -f %m "$cache_file" 2>/dev/null || echo "0") ))
-
-        # Use cached result if fresh
-        if [[ $cache_age -lt $cache_ttl ]]; then
-            latest_version="$(cat "$cache_file" 2>/dev/null)"
-        fi
-    fi
-
-    # Fetch latest version if no valid cache
-    if [[ -z "$latest_version" ]]; then
-        # Quick check with timeout (3 seconds)
-        local api_response=""
-        api_response=$(curl -sf --max-time 3 "https://api.github.com/repos/${repo}/releases/latest" 2>/dev/null) || api_response=""
-        if [[ "$api_response" =~ \"tag_name\":[[:space:]]*\"v?([0-9]+\.[0-9]+\.[0-9]+)\" ]]; then latest_version="${BASH_REMATCH[1]}"; fi
-
-        # Cache the result (create dir if needed)
-        if [[ -n "$latest_version" ]]; then
-            mkdir -p "$(dirname "$cache_file")" 2>/dev/null || return 1
-            echo "$latest_version" > "$cache_file" 2>/dev/null || true
-        else
-            # Failed to fetch, don't show anything
-            return 0
-        fi
-    fi
-
-    # Compare versions and show notification if update available
-    if [[ -n "$latest_version" ]] && [[ "$latest_version" != "$current_version" ]]; then
-        local cmp=0
-        nftban_version_compare "$current_version" "$latest_version" || cmp=$?
-
-        # 0 = equal, 1 = current < latest (update available), 2 = current > latest
-        if [[ $cmp -eq 1 ]]; then
-            echo ""
-            echo -e "${NFTBAN_COLOR_YELLOW}╭────────────────────────────────────────────────────────────╮${NFTBAN_COLOR_RESET}"
-            echo -e "${NFTBAN_COLOR_YELLOW}│  📦 Update Available: v${latest_version}$(printf ' %.0s' {1..28})│${NFTBAN_COLOR_RESET}"
-            echo -e "${NFTBAN_COLOR_YELLOW}│  Current: v${current_version}                                      │${NFTBAN_COLOR_RESET}"
-            echo -e "${NFTBAN_COLOR_YELLOW}│  Update:  nftban update                                    │${NFTBAN_COLOR_RESET}"
-            echo -e "${NFTBAN_COLOR_YELLOW}╰────────────────────────────────────────────────────────────╯${NFTBAN_COLOR_RESET}"
-        fi
-    fi
-}
 
 # Compare two semantic versions (X.Y.Z)
 # Returns: 0 if equal, 1 if v1 < v2, 2 if v1 > v2

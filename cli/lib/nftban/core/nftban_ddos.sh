@@ -185,7 +185,6 @@ _nftban_ddos_banner() {
     else
         echo "╔═══════════════════════════════════════════════════════════════════════════╗"
         echo "║  🛡️  DDoS Protection                                                      ║"
-        echo "║  NFTBan — Open-source Linux IPS and nftables firewall manager            ║"
         echo "╚═══════════════════════════════════════════════════════════════════════════╝"
     fi
 }

@@ -104,6 +104,10 @@ fi
 # =============================================================================
 # LOAD CONFIGURATION
 # =============================================================================
+# v1.242: a banner mode given for this run (NFTBAN_BANNER_MODE=none|capture nftban ...) wins over
+# banner.conf, which used to overwrite it.
+_nftban_banner_mode_env="${NFTBAN_BANNER_MODE:-}"
+
 # NOTE: Safe config parser available but temporarily using legacy mode
 # TODO: Convert config files to pure KEY=VALUE format and enable safe parser
 
@@ -147,6 +151,7 @@ if [[ -f "${NFTBAN_CONFIG_DIR}/nftban.conf.local" ]]; then
     # shellcheck source=/dev/null
     _source_local "${NFTBAN_CONFIG_DIR}/nftban.conf.local"
 fi
+[[ -n "$_nftban_banner_mode_env" ]] && export NFTBAN_BANNER_MODE="$_nftban_banner_mode_env"
 
 # =============================================================================
 # LOAD DISTRO CONFIG
@@ -1179,11 +1184,7 @@ main() {
             ;;
     esac
 
-    # v1.153 PR-B (UX-A3/UX-C4): export the resolved top-level subcommand so the
-    # unified banner renderer can label "Cmd:" with the REAL subcommand instead
-    # of the hard-coded "cli" that callsites passing no mode previously produced.
-    # Also drives the full-box-vs-one-line decision (full box only for
-    # version/status/first-run; every other subcommand gets a one-line header).
+    # v1.153 PR-B (UX-A3/UX-C4): the resolved top-level command, for the modules.
     export NFTBAN_SUBCOMMAND="$cmd"
 
     # Special completion endpoint for bash completion
@@ -1202,6 +1203,10 @@ main() {
         echo "ERROR: Core module not found: ${NFTBAN_LIB_DIR}/core/nftban_output.sh" >&2
         exit 1
     fi
+
+    # v1.242: the ONE banner of this run, decided in core/nftban_output.sh. It covers modules, help,
+    # the no-argument screen and unknown commands; the calls inside the modules print nothing after it.
+    nftban_banner_dispatch "$cmd" "${@:2}"
 
     # v1.150 (15.13-sbin): removed dead `source ${NFTBAN_LIB_DIR}/json_output.sh`.
     # The canonical JSON helper lives at helpers/json_output.sh (sourced by the
@@ -1606,11 +1611,6 @@ main() {
             ;;
 
         hello|"")
-            # v1.52.0: Use unified banner (same as all other commands)
-            nftban_banner_unified "hello" 2>/dev/null || nftban_banner "hello" 2>/dev/null || true
-
-            echo ""
-
             # V127 UX-1 item 1.1: explicitly source cmd_status.sh so that
             # _nftban_protection_state() and the shared $_NFTBAN_VALIDATOR_CACHE
             # are guaranteed available — pre-V127 the dashboard relied on lazy
@@ -1632,6 +1632,9 @@ main() {
             if declare -f _nftban_protection_state >/dev/null 2>&1; then
                 _prot_state=$(_nftban_protection_state) || true   # rc 1 with a DOWN:* word on stdout = cannot inspect
             fi
+            # v1.242: the banner with the same state as the line below.
+            nftban_banner "$_prot_state"
+            echo ""
 
             case "$_prot_state" in
                 PROTECTED)   echo "  Protection:  PROTECTED" ;;
@@ -1820,11 +1823,11 @@ main() {
             fi
 
             if [[ -n "$suggestion" ]]; then
-                echo "Did you mean: ${NFTBAN_COLOR_GREEN}nftban ${suggestion}${NFTBAN_COLOR_RESET}?"
+                echo -e "Did you mean: ${NFTBAN_COLOR_GREEN}nftban ${suggestion}${NFTBAN_COLOR_RESET}?"
                 echo ""
             fi
 
-            echo "Run '${NFTBAN_COLOR_CYAN}nftban help${NFTBAN_COLOR_RESET}' for available commands"
+            echo -e "Run '${NFTBAN_COLOR_CYAN}nftban help${NFTBAN_COLOR_RESET}' for available commands"
             echo ""
             exit 1
             ;;
@@ -1865,6 +1868,20 @@ _nftban_elapsed_text() {
 # script's exit code without triggering the ERR trap that would print
 # "ERROR: Script failed". `main "$@" || _nftban_rc=$?` keeps that contract
 # (errexit stays suspended for the call tree, exactly as with `|| exit $?`).
+# v1.242 NFTBAN_BANNER_MODE=capture: the command runs in a child, so that the exit code can be
+# written after its output also when the command ends with `exit`. The child prints no banner
+# (NFTBAN_BANNER_DONE); its output, streams and exit code are unchanged.
+if [[ "${NFTBAN_BANNER_MODE:-}" == "capture" && "${NFTBAN_BANNER_DONE:-}" != "1" && "${1:-}" != "__complete" ]]; then
+    # shellcheck source=/dev/null
+    source "${NFTBAN_LIB_DIR}/core/nftban_output.sh"
+    if nftban_banner_capture_begin "$@"; then
+        export NFTBAN_BANNER_DONE=1
+        _nftban_rc=0
+        "${BASH_SOURCE[0]}" "$@" || _nftban_rc=$?
+        nftban_banner_capture_end "$_nftban_rc"
+        exit "$_nftban_rc"
+    fi
+fi
 _nftban_t0="${EPOCHREALTIME:-}"
 _nftban_rc=0
 main "$@" || _nftban_rc=$?

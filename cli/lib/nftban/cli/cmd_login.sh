@@ -1752,8 +1752,6 @@ DAEMON (loginmon module):
     Logs:    journalctl -u nftband -f
 
 For more information: https://github.com/itcmsgr/nftban/wiki/CLI-Commands-Reference
-
-NFTBan — Open-source Linux IPS and nftables firewall manager
 EOF
 }
 

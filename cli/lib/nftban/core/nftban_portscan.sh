@@ -112,7 +112,6 @@ nftban_portscan_banner() {
     cat <<'BANNER'
 ╔═══════════════════════════════════════════════════════════════════════════╗
 ║  🔍 Port Scan Detection (v1.0 Dual-Mode)                                  ║
-║  NFTBan — Open-source Linux IPS and nftables firewall manager             ║
 ╚═══════════════════════════════════════════════════════════════════════════╝
 BANNER
 }

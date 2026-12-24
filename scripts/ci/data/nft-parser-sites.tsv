@@ -45,7 +45,6 @@ cli/lib/nftban/core/nftban_ip_and_stats.sh	7
 cli/lib/nftban/core/nftban_login_alert.sh	2
 cli/lib/nftban/core/nftban_login.sh	1
 cli/lib/nftban/core/nftban_mail.sh	2
-cli/lib/nftban/core/nftban_output.sh	1
 cli/lib/nftban/core/nftban_portscan_classic.sh	2
 cli/lib/nftban/core/nftban_portscan.sh	12
 cli/lib/nftban/core/nftban_report_email.sh	3

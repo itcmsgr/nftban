@@ -1940,7 +1940,12 @@ nftban_port_generate_html_report() {
     local company_name version_str
     company_name="$(_nftban_report_esc "${NFTBAN_COMPANY_NAME:-}")"
     version_str="$(_nftban_report_esc "${NFTBAN_VERSION:-unknown}")"
-    _nftban_report_lit table_rows hostname server_ip current_date current_time company_name version_str
+    # v1.242: kernel, OS and a run identifier in the report file.
+    local run_identity=""
+    if declare -F nftban_run_identity >/dev/null 2>&1; then
+        run_identity="<p>$(_nftban_report_esc "$(nftban_run_identity)")</p>"
+    fi
+    _nftban_report_lit table_rows hostname server_ip current_date current_time company_name version_str run_identity
     html_content="${html_content//\{HOSTNAME\}/$hostname}"
     html_content="${html_content//\{SERVER_IP\}/$server_ip}"
     html_content="${html_content//\{DATE\}/$current_date}"
@@ -1948,7 +1953,7 @@ nftban_port_generate_html_report() {
     html_content="${html_content//\{NFTBAN_VERSION\}/$version_str}"
     html_content="${html_content//\{COMPANY_NAME\}/$company_name}"
     html_content="${html_content//\{LOGO_HTML\}/}"
-    html_content="${html_content//\{VERSION_HTML\}/<p>Version: <strong>$version_str</strong></p>}"
+    html_content="${html_content//\{VERSION_HTML\}/<p>Version: <strong>$version_str</strong></p>$run_identity}"
 
     # Statistics
     html_content="${html_content//\{TOTAL_PORTS\}/$total_ports}"

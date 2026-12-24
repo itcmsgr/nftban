@@ -59,7 +59,7 @@ assert_eq() {
 #        kernel does NOT have the port for ipv4)
 #   $3 = path to fake nft-output for ipv6 tcp_ports_in
 #   $4 = path to fake /etc/nftban/nftban.conf.local
-#   $5 = path to fake /etc/nftban/nftables.conf
+#   $5 = path to fake /etc/nftban/generated/nftban-boot.nft
 # Returns: prints one of:
 #   "BOTH"   — kernel YES + durable YES   → PASS in cmd_update.sh
 #   "WARN"   — kernel YES + durable NO    → WARN (lockout risk on next reload)

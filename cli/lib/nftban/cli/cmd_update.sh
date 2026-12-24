@@ -198,8 +198,6 @@ EOF
     fi
 
     # Human-readable output
-    _update_banner
-    echo ""
 
     echo "  ┌─────────────────────────────────────────────────────────┐"
     echo "  │ SYSTEM INFORMATION                                      │"
@@ -371,8 +369,6 @@ _cmd_update_check() {
     fi
 
     # Human-readable output
-    _update_banner
-    echo ""
 
     echo "  Install type:  $install_type"
     echo "  Current:       v$current_version"
@@ -436,8 +432,6 @@ _cmd_update_main() {
     local source="${1:-auto}"
     local arg="${2:-}"
 
-    _update_banner
-    echo ""
 
     # Check root (pre-lock — nothing acquired yet, nothing to release)
     if [[ $EUID -ne 0 ]]; then
@@ -905,7 +899,7 @@ _cmd_update_main_locked() {
             if [[ $_ssh_in_durable -eq 0 ]] && \
                [[ -f /etc/nftban/nftban.conf.local ]] && \
                grep -qE "^[[:space:]]*SSH_PORT=[\"']?${_ssh_port}\\b" /etc/nftban/nftban.conf.local 2>/dev/null && \
-               grep -qE "\\b${_ssh_port}\\b" /etc/nftban/nftables.conf 2>/dev/null; then
+               grep -qE "\\b${_ssh_port}\\b" /etc/nftban/generated/nftban-boot.nft 2>/dev/null; then
                 _ssh_in_durable=1
             fi
             # Report (per detected port)
@@ -1492,8 +1486,6 @@ _cmd_update_recommit() {
     # masking). This is the supported way to clear a stale DEGRADED marker once
     # the underlying cause (e.g. a pre-existing systemd failed-state latch) is
     # resolved — replacing manual edits of the machine-written state file.
-    _update_banner
-    echo ""
 
     if [[ $EUID -ne 0 ]]; then
         _update_log ERROR "PolicyKit/polkit authorization failed or insufficient privileges"
@@ -1542,8 +1534,6 @@ _cmd_update_repair() {
     # Designed to work even when nftban itself is partially broken,
     # e.g., after a dpkg failure mid-install
 
-    _update_banner
-    echo ""
 
     # Check root
     if [[ $EUID -ne 0 ]]; then
@@ -1707,8 +1697,6 @@ _cmd_update_history() {
     fi
 
     # Human-readable output
-    _update_banner
-    echo ""
     echo "  UPDATE HISTORY (last 9)"
     echo "  ────────────────────────────────────────────────────"
 
@@ -1845,7 +1833,7 @@ _cmd_update_preflight() {
                 _ssh_durable=1
             elif [[ -f /etc/nftban/nftban.conf.local ]] && \
                  grep -qE "^[[:space:]]*SSH_PORT=[\"']?${_ssh_port}\\b" /etc/nftban/nftban.conf.local 2>/dev/null && \
-                 grep -qE "\\b${_ssh_port}\\b" /etc/nftban/nftables.conf 2>/dev/null; then
+                 grep -qE "\\b${_ssh_port}\\b" /etc/nftban/generated/nftban-boot.nft 2>/dev/null; then
                 _ssh_durable=1
             fi
             if [[ $_ssh_kernel -eq 1 && $_ssh_durable -eq 1 ]]; then
@@ -2027,7 +2015,7 @@ _cmd_update_verify() {
             _ssh_durable=1
         elif [[ -f /etc/nftban/nftban.conf.local ]] && \
              grep -qE "^[[:space:]]*SSH_PORT=[\"']?${_ssh_port}\\b" /etc/nftban/nftban.conf.local 2>/dev/null && \
-             grep -qE "\\b${_ssh_port}\\b" /etc/nftban/nftables.conf 2>/dev/null; then
+             grep -qE "\\b${_ssh_port}\\b" /etc/nftban/generated/nftban-boot.nft 2>/dev/null; then
             _ssh_durable=1
         fi
         if [[ $_ssh_kernel -eq 1 && $_ssh_durable -eq 1 ]]; then
@@ -2553,8 +2541,6 @@ _update_auto_enable() {
     local mail_config="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d/mail.conf"
     local mail_config_local="${mail_config}.local"
 
-    _update_banner
-    echo ""
 
     # Check root
     if [[ $EUID -ne 0 ]]; then
@@ -2690,8 +2676,6 @@ _update_auto_disable() {
     local config_file="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d/update.conf"
     local config_local="${config_file}.local"
 
-    _update_banner
-    echo ""
 
     # Check root
     if [[ $EUID -ne 0 ]]; then
@@ -2759,8 +2743,6 @@ _update_auto_disable() {
 _update_auto_status() {
     # Show auto-update status
 
-    _update_banner
-    echo ""
     echo "AUTO-UPDATE STATUS"
     echo "════════════════════════════════════════════════════════════════"
     echo ""
@@ -3360,9 +3342,9 @@ nftban_cmd_update() {
                         _cmd_update_repair; return $? ;;
                     rollback|--rollback)
                         # v1.139.2: pass "$@" so _do_rollback's help-guard sees --help/-h/help
-                        shift; _update_banner; echo ""; _do_rollback "$@"; return $? ;;
+                        shift; _do_rollback "$@"; return $? ;;
                     list|--list)
-                        _update_banner; _list_backups; return $? ;;
+                        _list_backups; return $? ;;
                     -*) shift ;;  # output flags only: _update_args_ok refused the others
                     *) version_arg="$1"; shift ;;
                 esac
@@ -3382,9 +3364,9 @@ nftban_cmd_update() {
                         _cmd_update_repair; return $? ;;
                     rollback|--rollback)
                         # v1.139.2: pass "$@" so _do_rollback's help-guard sees --help/-h/help
-                        shift; _update_banner; echo ""; _do_rollback "$@"; return $? ;;
+                        shift; _do_rollback "$@"; return $? ;;
                     list|--list)
-                        _update_banner; _list_backups; return $? ;;
+                        _list_backups; return $? ;;
                     -*) shift ;;
                     *) branch_arg="$1"; shift ;;
                 esac
@@ -3404,9 +3386,9 @@ nftban_cmd_update() {
                         _cmd_update_repair; return $? ;;
                     rollback|--rollback)
                         # v1.139.2: pass "$@" so _do_rollback's help-guard sees --help/-h/help
-                        shift; _update_banner; echo ""; _do_rollback "$@"; return $? ;;
+                        shift; _do_rollback "$@"; return $? ;;
                     list|--list)
-                        _update_banner; _list_backups; return $? ;;
+                        _list_backups; return $? ;;
                     -*) shift ;;
                     *) path_arg="$1"; shift ;;
                 esac
@@ -3434,12 +3416,9 @@ nftban_cmd_update() {
             # because args were not parsed at any dispatcher site. The guard is
             # defended-in-depth: implemented in _do_rollback itself so all four
             # entry points (this one + the github/git/local sub-modes) are safe.
-            _update_banner
-            echo ""
             _do_rollback "$@"
             ;;
         list|--list|-l)
-            _update_banner
             _list_backups
             ;;
         history|--history)
@@ -3491,7 +3470,6 @@ nftban_cmd_update() {
                     _latv=$(_get_latest_release 2>/dev/null || echo "unknown")
                 fi
                 if [[ "$_curv" != "unknown" && "$_latv" != "unknown" && "$_curv" == "$_latv" ]]; then
-                    _update_banner 2>/dev/null || true
                     echo ""
                     echo "  Already on latest version: v${_curv}"
                     echo ""

@@ -92,7 +92,6 @@ nftban_login_banner() {
     cat <<'BANNER'
 ╔═══════════════════════════════════════════════════════════════════════════╗
 ║  🔐 Login Monitor (v1.0 Dual-Mode)                                        ║
-║  NFTBan — Open-source Linux IPS and nftables firewall manager             ║
 ╚═══════════════════════════════════════════════════════════════════════════╝
 BANNER
 }

@@ -190,7 +190,6 @@ nftban_trust_banner() {
     cat <<'BANNER'
 +--------------------------------------------------------------------------+
 |  Trusted Providers Management                                            |
-|  NFTBan — Open-source Linux IPS and nftables firewall manager            |
 +--------------------------------------------------------------------------+
 BANNER
 }

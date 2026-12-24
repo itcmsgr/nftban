@@ -1,0 +1,486 @@
+# Generated from commands.registry.yml by scripts/generate-command-output-classes.sh. Do not edit.
+ban	human
+benchmark	human
+benchmark all	human
+benchmark ipc	human
+benchmark nft	human
+benchmark sets	human
+blacklist	human
+blacklist add	human
+blacklist config	human	blacklist files
+blacklist count	human
+blacklist del	human	blacklist remove
+blacklist delete	human	blacklist remove
+blacklist files	human
+blacklist flush	human
+blacklist list	human
+blacklist remove	human
+blacklist rm	human	blacklist remove
+blacklist show	human	blacklist list
+botguard	human
+botguard config	human
+botguard disable	human
+botguard enable	human
+botguard list	human
+botguard stats	human
+botguard status	human
+botguard test	human
+botguard verify	human
+botscan	human
+botscan allowbot	human
+botscan blockbot	human
+botscan bots	human
+botscan check	human
+botscan config	human
+botscan disable	human
+botscan enable	human
+botscan history	human
+botscan patterns	human
+botscan stats	human
+botscan status	human
+botscan test	human
+check	human
+cleanup	human
+cloudflare	human	trust
+cloudflare config	human	trust config
+cloudflare disable	human	trust disable
+cloudflare enable	human	trust enable
+cloudflare list	human	trust list
+cloudflare load	human	trust load
+cloudflare stats	human	trust stats
+cloudflare status	human	trust status
+cloudflare test	human	trust test
+cloudflare update	human	trust update
+config	human
+config apply	human
+config audit	human
+config defaults	human
+config diff	human
+config doctor	human
+config get	human
+config local	human
+config local doctor	human
+config local list	human
+config local validate	human
+config overrides	human
+config reload	human	config apply
+config reset	human
+config reset-all	human
+config set	human
+config show	human
+config status	human
+config test	human	config validate
+config validate	human
+connector	human
+connector add	human
+connector disable	human
+connector enable	human
+connector list	human
+connector push	human
+connector remove	human
+connector show	human
+connector test	human
+country	human
+ddos	human
+ddos disable	human
+ddos enable	human
+ddos mode	human
+ddos reload	human
+ddos stats	human
+ddos status	human
+ddos test	human
+debug	human
+disable	human
+emulate	human
+enable	human
+export	machine
+feeds	human
+feeds config	human
+feeds disable	human
+feeds enable	human
+feeds enable-cat	human	feeds enable-category
+feeds enable-category	human
+feeds list	human
+feeds select	human
+feeds stats	human
+feeds status	human
+feeds test	human
+feeds update	human
+fhs	human
+fhs check	human
+fhs status	human
+firewall	human
+firewall check	human
+firewall confirm	human
+firewall conflicts	human
+firewall forward	human
+firewall forward allow	human
+firewall forward list	human
+firewall forward migrate	human
+firewall forward remove	human
+firewall forward status	human
+firewall logs	human
+firewall logs disable	human
+firewall logs enable	human
+firewall logs show	raw
+firewall logs status	human
+firewall rebuild	human
+firewall record	human
+firewall reload	human
+firewall render-boot	human
+firewall reset	human
+firewall restore	human
+firewall rollback	human
+firewall stats	human
+firewall status	human
+firewall takeover	human
+firewall transition-health	human
+firewall validate	human
+firewall whitelist-session	human
+firewall whitelist-session add	human
+firewall whitelist-session cleanup	human
+firewall whitelist-session list	human
+firewall whitelist-session remove	human
+firewall-logs	raw
+flush	human
+flush all	human
+flush blacklist	human
+flush ddos	human
+flush feeds	human
+flush geoban	human
+flush whitelist	human
+forensic	human
+forensic ip	human
+forensic status	human
+geoban	human
+geoban ban	human
+geoban config	human
+geoban disable	human
+geoban enable	human
+geoban list	human
+geoban refresh	human	geoban update
+geoban stats	human
+geoban status	human
+geoban test	human
+geoban unban	human
+geoban unwhitelist	human
+geoban update	human
+geoban whitelist	human
+geoip	human
+geoip bulk	human
+geoip config	human
+geoip config set-key	human
+geoip config set-source	human
+geoip config show	human
+geoip config test-download	human
+geoip lookup	human
+geoip status	human
+geoip test	human
+geoip update	human
+health	human
+health brief	short
+health check	human
+health config	human
+health conflicts	human
+health diagnostics	human
+health fix	human
+health geoip	human
+health install	human
+health pro	human
+health registries	human
+health resources	human
+health summary	short
+list	human
+log	human	logs
+log retention	human	logs retention
+log status	human	logs status
+login	human
+login alert-mode	human
+login config	human
+login digest	human
+login disable	human
+login enable	human
+login logs	raw
+login mode	human
+login restart	human
+login stats	human
+login status	human
+login test	human
+logs	human
+logs retention	human
+logs status	human
+mail	human
+menu	stream
+metrics	human
+metrics disable	human
+metrics enable	human
+metrics evidence-json	machine
+metrics pipeline	human
+metrics status	human
+modes	human
+module	human
+nftables	human
+panel	human
+panel cpanel	human
+panel cwp	human
+panel cyberpanel	human
+panel directadmin	human
+panel interworx	human
+panel plesk	human
+panel vesta	human
+permissions	human
+permissions check	human
+permissions enforce	human
+permissions fix	human
+polkit	human
+polkit groups	human
+polkit rules	human
+polkit runtime	human
+polkit static	human
+polkit status	human
+polkit test	human
+polkit validate	human
+port	human
+port add	human
+port allow	human
+port allow add	human
+port allow flush	human
+port allow list	human
+port allow remove	human
+port allow-panel	human
+port block	human
+port detailed	human
+port egress	human
+port egress audit	human
+port egress enforce	human
+port egress recommend	human
+port egress stats	human
+port html-report	human
+port list	human
+port mail-report	human
+port remove	human
+port status	human
+port unblock	human
+portscan	human
+portscan check	human
+portscan config	human
+portscan disable	human
+portscan enable	human
+portscan history	human
+portscan mode	human
+portscan reload	human
+portscan stats	human
+portscan status	human
+portscan sync	human
+portscan test	human
+preflight	human
+pro	human
+pro community	human
+pro community disable	human
+pro community enable	human
+pro community show	human
+pro community status	human
+pro community submit	human
+pro disable	human
+pro enroll	human
+pro inventory	human
+pro inventory run	human
+pro inventory show	human
+pro inventory submit	human
+pro license-check	human
+pro status	human
+pro token	human
+pro token check	human
+pro token revoke	human
+pro token rotate	human
+profile	human
+protect	human
+queue	human
+queue dlq	human
+queue dlq list	human
+queue dlq purge	human
+queue dlq retry	human
+queue dlq retry-all	human
+queue dlq show	human
+queue list	human
+queue metrics	human
+queue process	human
+queue status	human
+rbl	human
+rbl alert	human
+rbl alert test	human
+rbl cache	human
+rbl cache purge	human
+rbl cache show	human
+rbl check	human
+rbl config	human
+rbl critical	human
+rbl critical add	human
+rbl critical list	human
+rbl critical remove	human
+rbl disable	human
+rbl enable	human
+rbl list	human
+rbl server	human
+rbl server check	human
+rbl stats	human
+rbl status	human
+rbl test	human
+rbl watchlist	human
+rbl watchlist add	human
+rbl watchlist check	human
+rbl watchlist list	human
+rbl watchlist remove	human
+report	human
+report email	human
+report email-setup	human
+report generate	human
+report list	human
+report run	human
+report schedule	human
+report schedule disable	human
+report schedule enable	human
+report schedule status	human
+report status	human
+restart	human
+rollback	human
+rollback --list	human	rollback list
+rollback list	human
+rollback status	human	rollback list
+scale	human
+scale status	human
+search	human
+selftest	human
+selftest all	human
+selftest config	human
+selftest lifecycle	human
+selftest quick	human
+selftest run	human
+selftest verify	human
+service	human	services
+services	human
+setup	human
+smoke	human
+snapshot	human
+snapshot create	human
+snapshot list	human
+stats	human
+stats check-alerts	human
+stats cleanup	human
+stats clear-cache	human
+stats comms	human
+stats dashboard	human
+stats export	machine
+stats ip	human
+stats monitor	stream
+stats recent	human
+stats snapshot	human
+stats top	human
+stats trend	human
+stats-export	machine	export
+status	human
+support	human
+support --network	human
+support --output	human
+support --quick	human
+suricata	human
+suricata help	human
+suricata status	human
+sync	human
+system	human
+test	human
+timers	human
+trust	human
+trust config	human
+trust disable	human
+trust enable	human
+trust list	human
+trust load	human
+trust stats	human
+trust status	human
+trust test	human
+trust update	human
+tunnel	human
+tunnel config	human
+tunnel disable	human
+tunnel enable	human
+tunnel explain	human
+tunnel scan	human
+tunnel status	human
+tunnel top	human
+unban	human
+unprotect	human
+update	human
+update auto	human
+update auto disable	human
+update auto enable	human
+update auto status	human
+update auto-apply	human
+update auto-run	human
+update check	human
+update force	human
+update git	human
+update github	human
+update history	human
+update list	human
+update local	human
+update preflight	human
+update recommit	human
+update repair	human
+update rollback	human
+update status	human
+update verify	human
+validate	human
+version	human
+watchdog	human
+watchdog check	human
+watchdog disable	human
+watchdog enable	human
+watchdog history	human
+watchdog profiles	human
+watchdog report	human
+watchdog run	human
+watchdog snapshot	human
+watchdog stats	human
+watchdog stats-history	human
+watchdog status	human
+watchdog trend	human
+watchdog trends	machine
+whitelist	human
+whitelist add	human
+whitelist del	human	whitelist remove
+whitelist delete	human	whitelist remove
+whitelist list	human
+whitelist management	human
+whitelist mgmt	human	whitelist management
+whitelist remove	human
+whitelist rm	human	whitelist remove
+whitelist show	human	whitelist list
+whitelist sync	human
+whitelist verify	human
+whitelist-system	human
+whitelist-system show	human
+whitelist-system sync	human
+whitelist-system whitelistme	human
+wizard	human
+wizard env	human
+wizard install	human
+zabbix	human
+zabbix config	human
+zabbix config disable	human
+zabbix config enable	human
+zabbix config set	human
+zabbix config show	human
+zabbix discover	machine
+zabbix push	human
+zabbix reload	human
+zabbix setup	human
+zabbix status	human
+zabbix targets	human
+zabbix targets add	human
+zabbix targets disable	human
+zabbix targets enable	human
+zabbix targets list	human
+zabbix targets remove	human
+zabbix template	machine
+zabbix test	human

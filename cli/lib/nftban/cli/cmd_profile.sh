@@ -61,7 +61,7 @@ _nftban_profile_banner() {
         nftban_banner
     else
         echo "╔════════════════════════════════════════════════════════════╗"
-        echo "║  NFTBan - Enterprise Firewall Security                     ║"
+        echo "║  Security Profile                                          ║"
         echo "╚════════════════════════════════════════════════════════════╝"
     fi
 }

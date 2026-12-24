@@ -695,20 +695,6 @@ nftban_cmd_status() {
     # v1.83 Win-2: Batch-prefetch all systemctl unit states in one call.
     _nftban_prefetch_unit_states
 
-    # Show unified banner with health indicator (skip for JSON/quiet output)
-    if [[ $json_mode -eq 0 ]] && [[ $quiet_mode -eq 0 ]]; then
-        if [[ -f "${NFTBAN_LIB_DIR}/core/nftban_output.sh" ]]; then
-            # shellcheck source=/dev/null
-            source "${NFTBAN_LIB_DIR}/core/nftban_output.sh" || return 1
-            # Use unified banner with health indicator
-            if [[ $(type -t nftban_banner_unified) == "function" ]]; then
-                nftban_banner_unified "status"
-            elif [[ $(type -t nftban_banner) == "function" ]]; then
-                nftban_banner
-            fi
-        fi
-    fi
-
     # JSON mode
     if [[ $json_mode -eq 1 ]]; then
         output_json
@@ -1461,7 +1447,13 @@ _status_section_services() {
 _status_http_api_state() {
     [[ -S /run/nftban/nftband.sock ]] || return 0
     local resp
-    resp=$(nftban_ipc_call "status" 2>/dev/null) || return 0
+    # v1.242: the call used nftban_ipc_call, which does not exist, so this row was never printed.
+    _unit_is_active nftband.service || return 0
+    resp=$(
+        export NFTBAN_IPC_TIMEOUT="${NFTBAN_TIMEOUT_FAST:-5}"
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_ipc.sh" >/dev/null 2>&1 || exit 0
+        nft_ipc_request status 2>/dev/null
+    ) || return 0
     [[ -n "$resp" ]] || return 0
 
     if grep -q '"http_disabled_by_design":[[:space:]]*true' <<<"$resp"; then
@@ -2875,9 +2867,12 @@ output_terminal() {
     [[ "$(_status_enforcement_word "$runtime_state")" == "EMERGENCY" ]] \
         && _head_state="EMERGENCY: only the emergency rules are active (SSH and whitelisted sources)"
 
-    # Header with version and state
+    # v1.242: the banner of this run, with the same state as the headline below.
+    declare -F nftban_banner >/dev/null 2>&1 && nftban_banner "$protection_state"
+
+    # Header with the state
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    echo "  NFTBan v${NFTBAN_VERSION:-unknown} — System Status — ${_head_state}${_mod_head}"
+    echo "  System Status — ${_head_state}${_mod_head}"
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo ""
 

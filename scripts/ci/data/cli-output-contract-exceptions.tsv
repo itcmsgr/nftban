@@ -1,0 +1,80 @@
+# Known exceptions of scripts/ci/cli-output-contract.sh. The list may only get shorter (MAX_EXCEPTIONS there).
+# path TAB check TAB reason TAB register row
+blacklist files	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+botguard config	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+config diff	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+config overrides	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+config status	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+ddos test	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+export	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+feeds test	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+firewall conflicts	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+firewall forward list	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+firewall forward status	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+firewall logs show	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+firewall logs status	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+geoban test	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+geoip config show	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+geoip config test-download	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+geoip test	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+health brief	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+health config	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+health conflicts	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+health geoip	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+health install	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+health registries	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+health summary	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+login digest	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+login logs	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+login test	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+logs status	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+permissions check	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+polkit status	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+polkit test	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+port detailed	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+port egress audit	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+port egress recommend	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+port egress stats	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+port html-report	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+portscan check	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+portscan history	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+portscan sync	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+portscan test	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+pro community show	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+pro community status	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+pro inventory show	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+queue dlq list	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+queue list	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+queue metrics	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+rbl cache show	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+rbl critical list	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+rbl test	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+rbl watchlist check	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+report generate	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+report list	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+report schedule status	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+search	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+selftest config	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+snapshot list	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+stats check-alerts	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+stats comms	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+stats export	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+stats ip	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+stats recent	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+support --quick	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+suricata help	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+trust config	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+trust test	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+update auto status	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+update list	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+update verify	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+watchdog history	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+watchdog profiles	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+watchdog report	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+watchdog trends	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+wizard env	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+zabbix config show	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+zabbix reload	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+zabbix targets list	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+geoban status	HEAD	heading of the Go core with product and version (pkg/version BannerWithEmoji)	BUG-CLI-BANNER-CONTRACT-INCONSISTENT-AND-MACHINE-OUTPUT-CONTAMINATED
+geoip status	HEAD	heading of the Go core with product and version (pkg/version BannerWithEmoji)	BUG-CLI-BANNER-CONTRACT-INCONSISTENT-AND-MACHINE-OUTPUT-CONTAMINATED

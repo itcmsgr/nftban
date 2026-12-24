@@ -1023,10 +1023,7 @@ main() {
     # Header
     echo ""
     echo -e "${BOLD}=================================================================${NC}"
-    # v1.241 R6: the version is the installed package's, not a hard-coded literal.
-    local _ver
-    _ver=$(cat "${NFTBAN_VERSION_FILE:-${NFTBAN_LIB_DIR:-/usr/lib/nftban}/VERSION}" 2>/dev/null || true)
-    echo -e "${BOLD}NFTBan ${_ver:+v${_ver} }- Polkit Authorization Validator${NC}"
+    echo -e "${BOLD}Polkit Authorization Validator${NC}"
     echo -e "${BOLD}=================================================================${NC}"
     echo ""
 

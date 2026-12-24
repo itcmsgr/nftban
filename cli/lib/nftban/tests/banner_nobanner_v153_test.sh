@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-06-06"
-# meta:description="Locks v1.153 PR-B banner discipline: (1) NOBANNER-CONSIST — the dispatcher (cli/sbin/nftban) maps --plain and --quiet to the universal banner-suppression env (NFTBAN_NO_BANNER/NFTBAN_QUIET) the same way --no-banner does, and leaves them in argv so per-subcommand semantics still see them; (2) one banner path — nftban_banner_unified routes through _v141_banner_suppressed and restricts the decorative FULL BOX to version/status/hello/first-run, while every other subcommand (list/firewall/feeds/…) gets the one-line simple header; (3) Cmd: truth — callsites passing no mode resolve to the dispatcher-exported NFTBAN_SUBCOMMAND instead of the literal 'cli'. Hermetic: sources nftban_output.sh and stubs the two render functions to observe routing; drives the dispatcher with --plain/--quiet/--no-banner. No host/nft/IPC."
+# meta:description="Locks v1.153 PR-B banner discipline: (1) NOBANNER-CONSIST — the dispatcher (cli/sbin/nftban) maps --plain and --quiet to the universal banner-suppression env (NFTBAN_NO_BANNER/NFTBAN_QUIET) the same way --no-banner does, and leaves them in argv so per-subcommand semantics still see them; (2) one banner path — nftban_banner_unified obeys _v141_banner_suppressed and prints the full banner for every subcommand (v1.242; up to v1.241.1 this test demanded a one-line header for all but version/status/hello). Hermetic: sources nftban_output.sh and greps the dispatcher. No host/nft/IPC."
 # meta:input="cli/lib/nftban/core/nftban_output.sh + cli/sbin/nftban"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,grep,mktemp"
@@ -46,26 +46,15 @@ PASS=0; FAIL=0
 ok() { PASS=$((PASS+1)); echo "  ✓ $1"; }
 no() { FAIL=$((FAIL+1)); echo "  ✗ $1${2:+ — $2}"; }
 
-# ---------------------------------------------------------------------------
-# Routing harness: source nftban_output.sh, stub the two render functions to
-# emit markers, then call nftban_banner_unified for a given mode/env and
-# observe which path fired.
-# ---------------------------------------------------------------------------
+# route <env assignments> <subcommand>: BANNER or NONE from the real nftban_banner_unified.
 route() {
-    # $1 = env assignments ; $2 = mode arg (may be empty)
-    local env_assign="$1" mode="${2:-}"
     bash -c "
         set +e
-        $env_assign
-        export NFTBAN_LIB_DIR='$NFTBAN_LIB_DIR'
+        $1
+        export NFTBAN_LIB_DIR='$NFTBAN_LIB_DIR' NFTBAN_TTY=true NFTBAN_COLOR=false NFTBAN_SUBCOMMAND='${2:-}'
         source '$OUTPUT' 2>/dev/null || true
-        nftban_render_banner_simple() { echo 'PATH:SIMPLE'; }
-        nftban_render_banner_compact() { echo 'PATH:SIMPLE'; }
-        nftban_render_banner_full()   { echo 'PATH:FULL'; }
-        # Replace the heavy full-box body so we observe the gate decision only:
-        # the gate runs BEFORE the box body, so if we reach the body we mark FULL.
-        nftban_banner_unified_body_marker() { echo 'PATH:FULLBOX'; }
-        nftban_banner_unified '$mode' 2>&1 | grep -E 'PATH:' || echo 'PATH:NONE-OR-FULLBODY'
+        o=\$(nftban_banner_unified 2>&1)
+        [[ \"\$o\" == *'| Open-source Linux Firewall'* ]] && echo BANNER || echo NONE
     "
 }
 
@@ -82,36 +71,18 @@ awk '/--plain\|--quiet\)/,/;;/' "$SBIN" | grep -q '_filtered+=' \
 echo "=== one banner path: suppression env wins (any subcommand) ==="
 for env in 'export NFTBAN_NO_BANNER=1' 'export NFTBAN_QUIET=1' 'export NFTBAN_BANNER_MODE=none'; do
     out="$(route "$env" status)"
-    [[ "$out" != *PATH:SIMPLE* && "$out" != *PATH:FULL* ]] \
+    [[ "$out" == NONE ]] \
         && ok "suppressed ($env) → no banner path fired" \
         || no "suppression failed for $env" "$out"
 done
 
-echo "=== full box restricted to version/status/hello; others get one-line ==="
-for m in version status hello; do
-    out="$(route 'unset NFTBAN_NO_BANNER NFTBAN_QUIET NFTBAN_BANNER_MODE NFTBAN_SUBCOMMAND' "$m")"
-    # Full-box body is heavy/stubbed-out env; the key assertion is it does NOT
-    # short-circuit to the simple one-line header for these modes.
-    [[ "$out" != *PATH:SIMPLE* ]] \
-        && ok "mode '$m' is NOT downgraded to one-line header (full box allowed)" \
-        || no "mode '$m' wrongly downgraded to simple header" "$out"
+# v1.242 (owner): the full banner for every command that prints text for a person. This replaces the
+# v1.153 rule (full box only for version/status/hello), which this test demanded up to v1.241.1.
+echo "=== every subcommand gets the full banner ==="
+for m in version status list firewall feeds ban portscan; do
+    out="$(route 'unset NFTBAN_NO_BANNER NFTBAN_QUIET NFTBAN_BANNER_MODE NFTBAN_BANNER_DONE' "$m")"
+    [[ "$out" == BANNER ]] && ok "subcommand '$m' prints the full banner" || no "subcommand '$m': no full banner" "$out"
 done
-for m in list firewall feeds ban portscan; do
-    out="$(route 'unset NFTBAN_NO_BANNER NFTBAN_QUIET NFTBAN_BANNER_MODE NFTBAN_SUBCOMMAND' "$m")"
-    [[ "$out" == *PATH:SIMPLE* ]] \
-        && ok "subcommand '$m' prints the one-line simple header (no full box)" \
-        || no "subcommand '$m' did not route to the one-line header" "$out"
-done
-
-echo "=== Cmd: truth — no-mode callsite resolves to NFTBAN_SUBCOMMAND ==="
-# When mode defaults to 'cli' but NFTBAN_SUBCOMMAND=feeds, the gate must treat
-# it as the 'feeds' subcommand (one-line header), not the literal 'cli'.
-out="$(route 'unset NFTBAN_NO_BANNER NFTBAN_QUIET NFTBAN_BANNER_MODE; export NFTBAN_SUBCOMMAND=feeds' cli)"
-[[ "$out" == *PATH:SIMPLE* ]] \
-    && ok "no-mode call with NFTBAN_SUBCOMMAND=feeds routes as 'feeds' (one-line)" \
-    || no "Cmd: truth resolution failed" "$out"
-grep -q 'NFTBAN_SUBCOMMAND' "$OUTPUT" \
-    && ok "nftban_banner_unified consults NFTBAN_SUBCOMMAND" || no "NFTBAN_SUBCOMMAND not used in renderer"
 
 echo ""
 echo "================================================================"
