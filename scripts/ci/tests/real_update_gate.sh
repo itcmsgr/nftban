@@ -97,7 +97,13 @@ inset(){ nft get element ip nftban "$1" "{ $2 }" >/dev/null 2>&1; }
 inset blacklist_manual_ipv4 45.33.32.51 || nftban ban 45.33.32.51 "update gate" >/dev/null 2>&1 || true
 inset whitelist_ipv4 45.33.32.52 || nftban whitelist add 45.33.32.52 >/dev/null 2>&1 || true
 inset blacklist_manual_ipv4 45.33.32.51 && inset whitelist_ipv4 45.33.32.52 || { echo "BLOCKED: ban/whitelist fixture not in the kernel"; exit 3; }
-EDIT_SHA=$(sha256sum < "$EDITED"); PORTS=$(nft -j list set ip nftban tcp_ports_in 2>/dev/null | sha256sum)
+# The elements only: the kernel handle of a set changes with every rebuild.
+ports(){ nft -j list set ip nftban tcp_ports_in | python3 -c 'import json,sys; print(sorted(map(str,[x["set"].get("elem",[]) for x in json.load(sys.stdin)["nftables"] if "set" in x][0])))'; }
+# As on a production host: the installed release has cached itself as the latest release.
+sed -i "s/v$WANT/v$FROM/g" "$W/www/latest"; nftban update check --cache >/dev/null 2>&1 || true
+sed -i "s/v$FROM/v$WANT/g" "$W/www/latest"
+[[ "$FROM" == "$WANT" ]] || grep -F "\"latest\":\"$FROM\"" /var/cache/nftban/update_available.json >/dev/null || { echo "BLOCKED: the update cache could not be prepared"; exit 3; }
+EDIT_SHA=$(sha256sum < "$EDITED"); PORTS="$(ports)"
 NEW_SUMMARY=0; grep -F '_update_collect_findings' "$LIB/cli/cmd_update_helpers.sh" >/dev/null && NEW_SUMMARY=1
 SINCE="$(date '+%Y-%m-%d %H:%M:%S')"
 
@@ -122,7 +128,7 @@ journalctl --since "$SINCE" --no-pager -o cat -u 'nftban*' -u nftband.service > 
 grep -x 'INSTALL_STATE=COMMITTED' /var/lib/nftban/state/install_state >/dev/null && ok "install state COMMITTED" || bad "install state"
 systemctl is-active --quiet nftband.service && ok "daemon active" || bad "daemon not active"
 inset blacklist_manual_ipv4 45.33.32.51 && inset whitelist_ipv4 45.33.32.52 && ok "ban and whitelist kept in the kernel" || bad "ban or whitelist lost"
-[[ "$(nft -j list set ip nftban tcp_ports_in 2>/dev/null | sha256sum)" == "$PORTS" ]] && ok "open ports unchanged" || bad "open ports changed"
+[[ -n "$PORTS" && "$(ports)" == "$PORTS" ]] && ok "open ports unchanged" || bad "open ports changed" "before $PORTS after $(ports)"
 if [[ "$(sha256sum < "$EDITED")" == "$EDIT_SHA" ]]; then ok "edited configuration kept"
 elif [[ "$KIND" == deb ]] && grep -P "^${FROM//./\\.}\tCHECK:edited-conf\t" "$ALLOWED" >/dev/null; then echo "[KNOWN] edited configuration replaced by the updater of $FROM (see the list)"
 else bad "edited configuration was changed"; fi
