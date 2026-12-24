@@ -256,7 +256,11 @@ nftban_version_update_verdict() {
         else NFTBAN_UPD_AGE="$(( age_s / 86400 )) day(s) ago"; fi
     fi
     latest="${latest#v}"
-    if [[ -z "$latest" || "$latest" == "unknown" ]]; then
+    if [[ "$latest" != "unknown" && ! "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+        # A cache exists, but it holds no version: not a failed check, and never printed as a version.
+        NFTBAN_UPD_LATEST="unknown"
+        NFTBAN_UPD_VERDICT="update cache unreadable; run: nftban update check --cache"
+    elif [[ "$latest" == "unknown" ]]; then
         NFTBAN_UPD_LATEST="unknown"
         NFTBAN_UPD_VERDICT="check failed${reason:+: ${reason}}"
     elif [[ "$latest" == "${NFTBAN_VERSION#v}" ]]; then

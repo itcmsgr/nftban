@@ -68,5 +68,13 @@ latest=$(grep 'Latest:' <<<"$out")
 [[ "$out" == *"5 day(s) ago; source: cache of nftban update check"* ]] && ok "V age and source shown" || no "V age" "$out"
 [[ "$(view --json | jq -r '.update | .latest + "|" + .age')" == "unknown|5 day(s) ago" ]] && ok "V JSON agrees" || no "V JSON" "$(view --json)"
 
+# Real writer -> real reader, and a cache that holds no version (from lane/v1241-ux03-version-latest).
+rm -f "$C"; CUR="$VER" LAT=99.1.2; _cmd_update_check --cache >/dev/null 2>&1 || true
+[[ "$(view)" == *"Latest:       v99.1.2 (update available"* ]] && ok "R the written value is shown" || no "R" "$(view)"
+for bad in 'garbage' '{"latest":"1.2.3; rm -rf /"}' '{}'; do
+    printf '%s\n' "$bad" > "$C"; out=$(grep 'Latest:' <<<"$(view)")
+    [[ "$out" == *"unknown (update cache unreadable"* && "$out" != *"rm -rf"* ]] && ok "R unreadable cache is named: $bad" || no "R $bad" "$out"
+done
+
 echo "update_latest_cache_v1242: PASS=$P FAIL=$F"
 [[ $F -eq 0 ]]
