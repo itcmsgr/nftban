@@ -1039,8 +1039,6 @@ _cmd_update_main_locked() {
     # install_state resolved) + close the per-run record.
     _forensic_snapshot "$_RUN_ID" post-verify
     _forensic_installer_slice "$_RUN_ID"
-    _forensic_event "$_RUN_ID" run_end "state=$_installer_state" "new_version=$new_version" "rc=0"
-
     # v1.215.0 (OPEN_INSTALL_UPDATE_OBSERVABILITY, PR-1): warnings in THIS run's
     # installer.log slice, for the structured final summary (read once; passed to
     # _update_final_summary in each terminal arm below).
@@ -1052,6 +1050,7 @@ _cmd_update_main_locked() {
     # v1.216.4: classify the raw warnings into action / recovered / accepted / external so
     # the summary and operator-readiness reflect only warnings that actually need action.
     _update_classify_warnings "$_ilog_file" "$_ilog_before_lines"
+    _update_collect_findings
 
     # v1.230.0 P0-D2: the terminal verdict and the STATE MUTATIONS it authorises
     # live in a separately callable function so a regression can assert the
@@ -1061,6 +1060,8 @@ _cmd_update_main_locked() {
     # visible to it through bash dynamic scoping.
     local _fv_rc=0
     _update_finalize_verdict || _fv_rc=$?
+    # v1.242: written after the verdict; it recorded rc=0 also when the update returned 1, 2, 3 or 14.
+    _forensic_event "$_RUN_ID" run_end "state=$_installer_state" "new_version=$new_version" "rc=$_fv_rc"
     return $_fv_rc
 }
 
@@ -1234,17 +1235,17 @@ _update_finalize_verdict() {
             # rule would contradict a COMMITTED verdict (non-structural degraded can
             # be COMMITTED). One block only — no second/contradictory verdict.
             local _rd_ready="PASS" _rd_action="NONE"
-            if [[ "${health_status:-0}" -ne 0 ]]; then _rd_ready="PASS_WITH_WARN"; _rd_action="WARN"; fi
+            if [[ "${health_status:-0}" -ne 0 ]]; then _rd_ready="PASS_WITH_WARN"; _rd_action="review the health result: nftban health"; fi
+            # v1.242: a log that could not be read is not "nothing to do".
+            if [[ "${_NFTBAN_WARN_SOURCE:-READABLE}" == "UNREADABLE" ]]; then
+                _rd_ready="PASS_WITH_WARN"; _rd_action="check the installer log (it could not be read)"
+            fi
             # v1.216.4 invariant: "Action needed: NONE" iff there are ZERO warnings requiring
             # action. Recovered/accepted/external advisories never force an action verdict —
             # only WARN_REAL (a genuine unresolved warning) does.
             if [[ "${_NFTBAN_WARN_REAL:-0}" -gt 0 ]]; then
-                _rd_ready="PASS_WITH_WARN"; _rd_action="review ${_NFTBAN_WARN_REAL} warning(s) requiring action"
+                _rd_ready="PASS_WITH_WARN"; _rd_action="review ${_NFTBAN_WARN_REAL} item(s) listed above"
             fi
-            printf "  %-20s %s\n" "Operational:" "YES"
-            printf "  %-20s %s\n" "Upgrade readiness:" "$_rd_ready"
-            printf "  %-20s %s\n" "Action needed:" "$_rd_action"
-            echo ""
             # v1.229.10: an operator told to "review N warning(s) requiring action" must be
             # able to act. Render the warnings the line just counted, from the SAME
             # classification authority, and always name the durable run record.
@@ -1273,11 +1274,9 @@ _update_finalize_verdict() {
             fi
 
             _update_render_module_off_info "${_ilog_file:-}" "${_ilog_before_lines:-0}"
-            echo "  Log: $UPDATE_LOG_FILE"
-            echo "  History: nftban update history"
-            echo ""
             _update_session_whitelist_hint
-            _update_final_summary "COMMITTED" "$current_version" "$new_version" "$_update_duration" "$_summary_warnings" "$([[ "${health_status:-0}" -eq 0 ]] && echo "PASS" || echo "PASS_WITH_WARN")"
+            _update_final_summary "COMMITTED" "$current_version" "$new_version" "$_update_duration" "$_summary_warnings" "$([[ "${health_status:-0}" -eq 0 ]] && echo "PASS" || echo "PASS_WITH_WARN")" \
+                "$_rd_ready" "$_rd_action" "YES"
             return 0
             ;;
 
@@ -1299,11 +1298,6 @@ _update_finalize_verdict() {
             echo "  Update completed in DEGRADED state: v$current_version → v$new_version"
             echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
             echo ""
-            # v1.198 R1b-3: readiness line consistent with the DEGRADED verdict
-            # (install_state authoritative). Augments the single consolidated block.
-            printf "  %-20s %s\n" "Operational:" "YES (kernel firewall may be active)"
-            printf "  %-20s %s\n" "Upgrade readiness:" "FAIL"
-            printf "  %-20s %s\n" "Action needed:" "review / repair (below)"
             # v1.230.0 P0-D4: DEGRADED is not COMMITTED, so the same operator block
             # applies — the state and when it was recorded, TRANSACTION truth kept
             # separate from ENFORCEMENT truth, the cause, the exact recovery command,
@@ -1341,10 +1335,9 @@ _update_finalize_verdict() {
             echo "      systemctl is-active nftband"
             echo "      cat /var/lib/nftban/state/install_state"
             echo ""
-            echo "  Log: $UPDATE_LOG_FILE"
-            echo "  History: nftban update history"
-            echo ""
-            _update_final_summary "DEGRADED" "$current_version" "$new_version" "$_update_duration" "$_summary_warnings" "DEGRADED"
+            _update_render_actionable_warnings "${FORENSIC_RUN_DIR:-}" "${_ilog_file:-}"
+            _update_final_summary "DEGRADED" "$current_version" "$new_version" "$_update_duration" "$_summary_warnings" "DEGRADED" \
+                "FAIL" "review / repair (see above)" "YES (kernel firewall may be active)"
             return 1
             ;;
 
@@ -1390,10 +1383,9 @@ _update_finalize_verdict() {
             echo "      nftban update rollback                          # restore previous version"
             echo "      nftban support                                  # diagnostic bundle"
             echo ""
-            echo "  Log: $UPDATE_LOG_FILE"
-            echo "  History: nftban update history"
-            echo ""
-            _update_final_summary "FAILED" "$current_version" "$new_version" "$_update_duration" "$_summary_warnings" "FAILED"
+            _update_render_actionable_warnings "${FORENSIC_RUN_DIR:-}" "${_ilog_file:-}"
+            _update_final_summary "FAILED" "$current_version" "$new_version" "$_update_duration" "$_summary_warnings" "FAILED" \
+                "FAIL" "recover as described above"
             return 2
             ;;
 
@@ -1434,10 +1426,9 @@ _update_finalize_verdict() {
             echo "  See the installer output above for its RECOVERY_CLASS line — it is"
             echo "  the authority on which recovery mechanism applies to this state."
             echo ""
-            echo "  Log: $UPDATE_LOG_FILE"
-            echo "  History: nftban update history"
-            echo ""
-            _update_final_summary "APPLIED_UNVERIFIED" "$current_version" "$new_version" "$_update_duration" "$_summary_warnings" "UNVERIFIED"
+            _update_render_actionable_warnings "${FORENSIC_RUN_DIR:-}" "${_ilog_file:-}"
+            _update_final_summary "APPLIED_UNVERIFIED" "$current_version" "$new_version" "$_update_duration" "$_summary_warnings" "UNVERIFIED" \
+                "UNVERIFIED" "follow the RECOVERY_CLASS line of the installer"
             # 14 matches the installer's ExitAppliedUnverified. The same outcome
             # carries the same number on both planes — and 14 is the lowest value
             # free in BOTH exit-code namespaces (installer 0-10, update 0-3/10-13).
@@ -1469,10 +1460,9 @@ _update_finalize_verdict() {
             echo "      /usr/lib/nftban/bin/nftban-installer --repair   # re-runs post-install validation and rewrites install_state"
             echo "      nftban support                                  # diagnostic bundle"
             echo ""
-            echo "  Log: $UPDATE_LOG_FILE"
-            echo "  History: nftban update history"
-            echo ""
-            _update_final_summary "INDETERMINATE" "$current_version" "$new_version" "$_update_duration" "$_summary_warnings" "INDETERMINATE"
+            _update_render_actionable_warnings "${FORENSIC_RUN_DIR:-}" "${_ilog_file:-}"
+            _update_final_summary "INDETERMINATE" "$current_version" "$new_version" "$_update_duration" "$_summary_warnings" "INDETERMINATE" \
+                "UNKNOWN" "re-establish the install record (see above)"
             # ⛔ rc=3 IS THE CONTRACT, NOT A SPARE NUMBER. See the OWNER RULING in
             # this function's header: INDETERMINATE must stay distinct from the FAIL
             # codes (1 and 2). Do not renumber it and do not merge this arm into one
