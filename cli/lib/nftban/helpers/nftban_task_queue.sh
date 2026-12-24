@@ -151,6 +151,78 @@ _queue_payload_path_ok() {
 # to it with runuser, the same drop module_authority.sh and cmd_connector.sh use. When the
 # switch is unavailable the operation is refused; it never falls back to root.
 
+# v1.242: a mail that waited longer than this is dropped, not sent.
+readonly QUEUE_MAIL_MAX_AGE_SEC=86400
+
+# Remove a whole spool entry (validated path; the spool belongs to the nftban account, never root).
+_queue_remove_payload() {
+    local d="${1%/meta.sh}"
+    if [[ -z "${1:-}" ]] || _queue_is_root || ! _queue_payload_path_ok "$1" || [[ -L "$d" ]]; then return 0; fi
+    rm -f -- "$d/body.html" "$d/body.txt" "$d/meta.sh" 2>/dev/null || true
+    rmdir -- "$d" 2>/dev/null || true
+}
+
+# Up to v1.241 this worker could not send at all, so an updated host can hold old mails. They are
+# dropped with one log line that gives the number: no flood after an update.
+_queue_drop_old_mail() {
+    local f d n=0 now; now=$(date +%s)
+    for f in "$QUEUE_PENDING_DIR"/*.task; do
+        [[ -f "$f" ]] && _queue_task_load "$f" && [[ "$TASK_TYPE" == mail_send ]] || continue
+        (( now - 10#${TASK_CREATED_EPOCH:-0} > QUEUE_MAIL_MAX_AGE_SEC )) || continue
+        rm -f -- "$f" || continue
+        _queue_remove_payload "$TASK_PAYLOAD_FILE"
+        n=$((n+1))
+    done
+    # Bodies that older versions left behind when they removed only meta.sh.
+    for d in "${NFTBAN_MAIL_SPOOL_DIR:-${NFTBAN_DATA_DIR}/mailspool}"/mail-*; do
+        [[ -d "$d" && ! -L "$d" && ! -e "$d/meta.sh" ]] || continue
+        (( now - $(stat -c %Y -- "$d" 2>/dev/null || echo "$now") > 3600 )) || continue
+        _queue_remove_payload "$d/meta.sh"
+    done
+    (( n == 0 )) || _queue_log "WARN" "Dropped $n spooled mail(s) older than $((QUEUE_MAIL_MAX_AGE_SEC / 3600)) h without sending"
+    return 0
+}
+
+# A spool entry can be written by every process of the nftban account, so the worker sends only to
+# an address that the root-owned configuration names.
+_queue_mail_recipient_allowed() {
+    local want="${1,,}" c="${NFTBAN_CONFIG_DIR:-/etc/nftban}" list a
+    [[ -n "$want" ]] || return 1
+    list="$(find "$c/nftban.conf" "$c/nftban.conf.local" "$c/conf.d" -type f \( -name '*.conf' -o -name '*.conf.local' \) \
+        -exec sed -nE 's/^[[:space:]]*(export[[:space:]]+)?[A-Z0-9_]*(EMAIL|RECIPIENT)[A-Z0-9_]*=([^#]*).*/\3/p' {} + 2>/dev/null || true)"
+    # rbl/watchlist.conf: IP|description|tags|notify_email
+    [[ ! -r "$c/conf.d/rbl/watchlist.conf" ]] || list+=$'\n'"$(sed -nE '/^[[:space:]]*#/d; s/^[^|]*\|[^|]*\|[^|]*\|([^|]*).*/\1/p' "$c/conf.d/rbl/watchlist.conf")"
+    while IFS= read -r a; do [[ "${a,,}" == "$want" ]] && return 0; done <<< "${list//[\"\',; $'\t']/$'\n'}"
+    return 1
+}
+
+# Send one spooled mail (<entry directory> <body file> <recipient> <subject>). The body is opened
+# once and checked on the open file; the sender gets the text, never a path.
+_queue_send_spooled_mail() {
+    local dir="$1" body_file="$2" to="$3" subject="$4" fd real owner size rc=0 body
+    if ! declare -F nftban_mail_send >/dev/null 2>&1; then
+        # shellcheck source=/dev/null
+        source "${NFTBAN_LIB_DIR}/core/nftban_mail.sh" || { echo "mail library could not be loaded"; return 1; }
+    fi
+    nftban_mail_load_config
+    _queue_mail_recipient_allowed "$to" || { echo "recipient is not in the NFTBan configuration"; return 1; }
+    { exec {fd}< "$body_file"; } 2>/dev/null || { echo "mail body cannot be read"; return 1; }
+    real="$(readlink "/proc/self/fd/$fd")" || real=""
+    IFS=' ' read -r owner size < <(stat -Lc '%u %s' "/proc/self/fd/$fd" 2>/dev/null) || true
+    if [[ "$real" != "$(realpath -m -- "${dir%/*}")/${dir##*/}/${body_file##*/}" || "${owner:-}" != "$EUID" ]]; then
+        echo "mail body is not a file of its spool entry"; rc=1
+    elif (( ${size:-0} > ${NFTBAN_MAIL_MAX_FILE_SIZE:-10240} * 1024 )); then
+        echo "mail body is too large"; rc=1
+    else
+        body="$(cat <&"$fd")" || rc=1
+    fi
+    exec {fd}<&-
+    [[ "$rc" -eq 0 ]] || return 1
+    # shellcheck disable=SC2034  # read by nftban_mail_send
+    local NFTBAN_MAIL_SUBJECT_OVERRIDE="$subject"
+    nftban_mail_send "${body}"$'\n' "$to" 2>&1
+}
+
 _queue_is_root() { [[ "${EUID:-$(id -u)}" -eq 0 ]]; }
 
 # _queue_as_service_account [--cli] <function> [args...]
@@ -655,11 +727,8 @@ _queue_execute_task() {
                     error_output="Mail payload missing MAIL_BODY_FILE"
                 elif [[ ! -f "$MAIL_BODY_FILE" ]]; then
                     error_output="Mail body file not found: $MAIL_BODY_FILE"
-                elif type nftban_mail_send &>/dev/null; then
-                    # nftban_mail_send(content, [recipient]) - content first, recipient second
-                    error_output=$(nftban_mail_send "$MAIL_BODY_FILE" "$MAIL_TO" 2>&1) && return 0
                 else
-                    error_output="nftban_mail_send function not available"
+                    error_output=$(_queue_send_spooled_mail "$_mail_dir" "$MAIL_BODY_FILE" "$MAIL_TO" "$MAIL_SUBJECT") && return 0
                 fi
             else
                 error_output="Mail payload file not found: $task_payload_file"
@@ -772,6 +841,7 @@ nftban_queue_process_next() {
 
     # CWE-400 mitigation: Auto-purge old DLQ entries to prevent unbounded growth
     _queue_auto_purge_dlq
+    _queue_drop_old_mail
 
     # Find next eligible task
     task_file=$(_queue_get_next_eligible_task)
@@ -816,7 +886,7 @@ nftban_queue_process_next() {
         _queue_counter_inc "processed_total"
 
         # Clean up payload file if exists
-        [[ -n "$TASK_PAYLOAD_FILE" ]] && [[ -f "$TASK_PAYLOAD_FILE" ]] && rm -f "$TASK_PAYLOAD_FILE"
+        _queue_remove_payload "$TASK_PAYLOAD_FILE"
 
         # Delete task
         rm -f "$work_file"
@@ -927,6 +997,8 @@ nftban_queue_dlq_retry() {
         return 1
     fi
 
+    # The operator asks for this one mail now: it is not an old one that is dropped by age.
+    [[ "$TASK_TYPE" != mail_send ]] || TASK_CREATED_EPOCH="$(date +%s)"
     _queue_write_task "$dlq_file" <<EOF
 TASK_ID="$TASK_ID"
 TASK_TYPE="$TASK_TYPE"
@@ -979,7 +1051,7 @@ nftban_queue_dlq_purge() {
         if [[ $dlq_epoch -lt $cutoff ]]; then
             rm -f "$task_file"
             # TASK_PAYLOAD_FILE is set only for a valid task file (validated path).
-            [[ -n "$TASK_PAYLOAD_FILE" ]] && [[ -f "$TASK_PAYLOAD_FILE" ]] && rm -f "$TASK_PAYLOAD_FILE"
+            _queue_remove_payload "$TASK_PAYLOAD_FILE"
             # v1.19.20 FIX
             ((count++)) || true
         fi
@@ -1022,7 +1094,7 @@ _queue_auto_purge_dlq() {
         if [[ $dlq_epoch -lt $cutoff ]]; then
             rm -f "$task_file"
             # TASK_PAYLOAD_FILE is set only for a valid task file (validated path).
-            [[ -n "$TASK_PAYLOAD_FILE" ]] && [[ -f "$TASK_PAYLOAD_FILE" ]] && rm -f "$TASK_PAYLOAD_FILE"
+            _queue_remove_payload "$TASK_PAYLOAD_FILE"
             # v1.19.20 FIX
             ((count++)) || true
         fi

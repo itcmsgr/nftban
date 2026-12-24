@@ -103,12 +103,17 @@ log() {
 # instead of a direct root mailer (which silently failed on daemonless/minimal hosts and
 # hardcoded the root recipient). INFO-severity operational notice; recipient terminates at
 # NFTBAN_MAIL_RECIPIENT. No direct transport, no hardcoded recipient.
-_maint_ipchange_alert() {
-    local family="$1" ip="$2"
+_maint_mail_ready() {   # v1.242: this script reads only nftban.conf; load the mail library and its settings
     if ! declare -F nftban_mail_alert >/dev/null 2>&1 && [[ -f "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_mail.sh" ]]; then
         # shellcheck source=/dev/null
         source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_mail.sh" 2>/dev/null || true
     fi
+    declare -F nftban_mail_load_config >/dev/null 2>&1 && nftban_mail_load_config
+    return 0
+}
+_maint_ipchange_alert() {
+    local family="$1" ip="$2"
+    _maint_mail_ready
     if ! declare -F nftban_mail_alert >/dev/null 2>&1; then
         log "WARN" "central mail authority unavailable — ${family} change notice not sent (no direct fallback)"
         return 0
@@ -423,7 +428,8 @@ EOF
                 local alert_msg="NFTBan Security Alert: SSH port changed to $SSH_PORT"
                 [[ -n "$OLD_SSH_PORT" ]] && alert_msg+=", old port $OLD_SSH_PORT removed"
                 alert_msg+=", auto-whitelisted on $(hostname) at $(date) (kernel applied=$_kernel_applied)"
-                nftban_mail_send "$alert_msg" 2>/dev/null || true
+                _maint_mail_ready
+                nftban_mail_send "$alert_msg" >/dev/null 2>&1 || log "WARN" "SSH port change: the mail notice was not sent"
             fi
         fi
     else

@@ -82,7 +82,7 @@ echo "$r" | grep -q 'COMMUNICATION_CONFIG_MISSING_RECIPIENT' && [[ "$r" != RC=0*
 r=$(hprobe "export NFTBAN_MAIL_RECIPIENT='rcpt@test.example'; printf 'MAIL_ENABLED=true\n' > \"\$NFTBAN_CONFIG_DIR/conf.d/mail.conf\"; $NONE_BINS")
 echo "$r" | grep -q 'COMMUNICATION_TRANSPORT_UNAVAILABLE' && ok "health WARN: transport unavailable (producer enabled)" || no "transport-unavailable not flagged: $r"
 # health: spool backlog
-r=$(hprobe "export NFTBAN_MAIL_METHOD=emulate NFTBAN_MAIL_RECIPIENT='rcpt@test.example'; mkdir -p \"\$NFTBAN_DATA_DIR/mailspool\"; : > \"\$NFTBAN_DATA_DIR/mailspool/x.mail\"")
+r=$(hprobe "export NFTBAN_MAIL_METHOD=emulate NFTBAN_MAIL_RECIPIENT='rcpt@test.example'; mkdir -p \"\$NFTBAN_DATA_DIR/mailspool/x\"; : > \"\$NFTBAN_DATA_DIR/mailspool/x/meta.sh\"")
 echo "$r" | grep -q 'COMMUNICATION_SPOOL_BACKLOG' && ok "health WARN: spool backlog" || no "spool backlog not flagged: $r"
 # health: last send failed (failure newer than success)
 r=$(hprobe "export NFTBAN_MAIL_METHOD=emulate NFTBAN_MAIL_RECIPIENT='rcpt@test.example'; echo \$(date +%s) > \"\$NFTBAN_DATA_DIR/metrics/counters/mail_last_failure_ts\"; echo 0 > \"\$NFTBAN_DATA_DIR/metrics/counters/mail_last_success_ts\"")

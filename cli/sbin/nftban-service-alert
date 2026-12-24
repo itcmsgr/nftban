@@ -176,19 +176,20 @@ collect_diagnostics() {
 send_email_alert() {
     local diag_file="$1"
 
-    # Check if mail is configured
-    if [[ -z "${NFTBAN_MAIL_RECIPIENT:-}" ]]; then
-        log_alert "DEBUG" "No mail recipient configured, skipping email alert"
-        return 0
-    fi
-
     # Source mail module
     if [[ -f "${NFTBAN_LIB_DIR}/core/nftban_mail.sh" ]]; then
         # shellcheck source=/dev/null
         source "${NFTBAN_LIB_DIR}/core/nftban_mail.sh"
+        nftban_mail_load_config   # v1.242: the recipient is in conf.d/mail.conf(.local), not in nftban.conf
     else
         log_alert "WARN" "Mail module not found, cannot send email alert"
         return 1
+    fi
+
+    # Check if mail is configured
+    if [[ -z "${NFTBAN_MAIL_RECIPIENT:-}" ]]; then
+        log_alert "DEBUG" "No mail recipient configured, skipping email alert"
+        return 0
     fi
 
     # Collect system info for template
