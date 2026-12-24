@@ -492,6 +492,53 @@ nftban_banner() {
     esac
 }
 
+# _nftban_banner_command_masked [args]: the command line for a capture. Registered words and option
+# names stay, every value is replaced: a capture may leave the host.
+_nftban_banner_command_masked() {
+    local out="${_NFTBAN_CMD_LABEL:-nftban}" a n skip
+    local -a words=()
+    read -r -a words <<< "$out"
+    skip=$(( ${#words[@]} - 1 ))
+    for a in "$@"; do
+        (( skip > 0 )) && { skip=$(( skip - 1 )); continue; }
+        n="${a%%=*}"
+        if [[ "$n" =~ ^--[a-z][a-z-]*$ || "$a" =~ ^-[A-Za-z]$ ]]; then
+            out+=" $n"; [[ "$a" == *=* ]] && out+="=<value>"
+        else
+            out+=" <value>"
+        fi
+    done
+    printf '%s' "$out"
+}
+
+# The host's OS name, without a program.
+_nftban_os_name() {
+    local k v os="unknown"
+    if [[ -r /etc/os-release ]]; then
+        while IFS='=' read -r k v; do
+            [[ "$k" == "PRETTY_NAME" ]] && { v="${v#[\"\']}"; os="${v%[\"\']}"; }
+        done < /etc/os-release
+    fi
+    printf '%s' "$os"
+}
+
+# One line for a report file: which system and which run made it.
+nftban_run_identity() {
+    local t; TZ=UTC printf -v t '%(%Y%m%dT%H%M%SZ)T' -1
+    printf 'Kernel: %s | OS: %s | Report ID: %s-%04x%04x' "$(uname -r)" "$(_nftban_os_name)" "$t" "$RANDOM" "$RANDOM"
+}
+
+# NFTBAN_BANNER_MODE=capture (support bundle, collectors, evidence files): the banner also without a
+# terminal, one line that identifies the run, and nftban_banner_capture_end with the exit code.
+# 1 = this output has no banner (JSON, raw, ...); nothing was printed.
+nftban_banner_capture_begin() {
+    _nftban_banner_wanted "${@:-hello}" || return 1
+    _nftban_banner_render
+    printf 'Captured: %s | OS: %s\nCommand line: %s\n\n' \
+        "$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' -1)" "$(_nftban_os_name)" "$(_nftban_banner_command_masked "$@")"
+}
+nftban_banner_capture_end() { printf '\nExit code: %s\n' "$1"; }
+
 # Older names, same single banner.
 nftban_banner_unified() { nftban_banner "$@"; }
 nftban_render_banner() { nftban_banner; }

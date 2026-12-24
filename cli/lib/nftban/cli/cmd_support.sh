@@ -574,7 +574,7 @@ _support_log() {
 _support_banner() {
     echo ""
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    echo "  NFTBan Support Bundle"
+    echo "  Support Bundle"
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 }
 
@@ -664,7 +664,9 @@ _collect_version() {
     # nftban version command
     if command -v nftban &>/dev/null; then
         echo "=== nftban version ===" >> "$bundle_dir/version.txt"
-        nftban version >> "$bundle_dir/version.txt" 2>&1 || echo "Command failed" >> "$bundle_dir/version.txt"
+        # v1.242: capture mode, because this output goes to a file and must identify the host and the run.
+        env -u NFTBAN_BANNER_DONE NFTBAN_BANNER_MODE=capture nftban version >> "$bundle_dir/version.txt" 2>&1 \
+            || echo "Command failed" >> "$bundle_dir/version.txt"
         echo "" >> "$bundle_dir/version.txt"
     fi
 
@@ -958,7 +960,8 @@ _collect_health() {
         return 0
     fi
 
-    _safe_cmd "$bundle_dir/health.txt" "Health check" nftban health check
+    ( unset NFTBAN_BANNER_DONE; export NFTBAN_BANNER_MODE=capture   # v1.242: as in _collect_version
+      _safe_cmd "$bundle_dir/health.txt" "Health check" nftban health check )
 }
 
 _collect_status() {
@@ -969,7 +972,8 @@ _collect_status() {
         return 0
     fi
 
-    _safe_cmd "$bundle_dir/status.txt" "NFTBan status" nftban status
+    ( unset NFTBAN_BANNER_DONE; export NFTBAN_BANNER_MODE=capture   # v1.242: as in _collect_version
+      _safe_cmd "$bundle_dir/status.txt" "NFTBan status" nftban status )
 }
 
 # A2c: sanitized comms summary. `_redact_comms` now delegates wholesale to the shared redaction
@@ -2476,7 +2480,10 @@ _cmd_support_bundle() {
         echo "====================="
         echo ""
         echo "Generated: $(date -Iseconds)"
-        echo "Hostname: $(hostname -f 2>/dev/null || hostname)"
+        echo "Hostname: $(uname -n)"
+        echo "NFTBan: v${NFTBAN_VERSION:-unknown}"
+        echo "Kernel: $(uname -r)"
+        echo "OS: $(sed -n 's/^PRETTY_NAME=//p' /etc/os-release 2>/dev/null | tr -d '"')"
         echo "Bundle ID: $bundle_name"
         echo ""
         echo "Contents:"

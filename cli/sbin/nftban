@@ -1868,6 +1868,20 @@ _nftban_elapsed_text() {
 # script's exit code without triggering the ERR trap that would print
 # "ERROR: Script failed". `main "$@" || _nftban_rc=$?` keeps that contract
 # (errexit stays suspended for the call tree, exactly as with `|| exit $?`).
+# v1.242 NFTBAN_BANNER_MODE=capture: the command runs in a child, so that the exit code can be
+# written after its output also when the command ends with `exit`. The child prints no banner
+# (NFTBAN_BANNER_DONE); its output, streams and exit code are unchanged.
+if [[ "${NFTBAN_BANNER_MODE:-}" == "capture" && "${NFTBAN_BANNER_DONE:-}" != "1" && "${1:-}" != "__complete" ]]; then
+    # shellcheck source=/dev/null
+    source "${NFTBAN_LIB_DIR}/core/nftban_output.sh"
+    if nftban_banner_capture_begin "$@"; then
+        export NFTBAN_BANNER_DONE=1
+        _nftban_rc=0
+        "${BASH_SOURCE[0]}" "$@" || _nftban_rc=$?
+        nftban_banner_capture_end "$_nftban_rc"
+        exit "$_nftban_rc"
+    fi
+fi
 _nftban_t0="${EPOCHREALTIME:-}"
 _nftban_rc=0
 main "$@" || _nftban_rc=$?
