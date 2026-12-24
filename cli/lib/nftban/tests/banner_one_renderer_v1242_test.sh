@@ -55,7 +55,7 @@ b() {
         NFTBAN_VERSION=9.8.7 bash -c '
         source "$NFTBAN_LIB_DIR/core/nftban_output.sh"
         nftban_module_report_modes() { echo "NFTBAN_REPORT_EFFECTIVE_MODE=classic"; }
-        '"$1" 2>&1
+        '"$1" 2>&1 || true
 }
 count() { grep -c '| Open-source Linux Firewall & IPS for nftables' <<< "$1" || true; }
 

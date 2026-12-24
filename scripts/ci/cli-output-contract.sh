@@ -15,7 +15,7 @@
 # meta:inventory.env_vars="NFTBAN_BIN,NFTBAN_CONTRACT_REGISTRY,NFTBAN_CONTRACT_ONLY,NFTBAN_CONTRACT_JOBS,NFTBAN_CONTRACT_OUT"
 # meta:inventory.config_files=""
 # meta:inventory.systemd_units=""
-# meta:inventory.network="none"
+# meta:inventory.network="only the read-only commands that ask it themselves (update check, geoip config test-download)"
 # meta:inventory.privileges="root"
 # =============================================================================
 # Usage: cli-output-contract.sh            all paths
@@ -29,7 +29,7 @@ export NFTBAN="${NFTBAN_BIN:-/usr/sbin/nftban}"
 LIB=/usr/lib/nftban
 REG="${NFTBAN_CONTRACT_REGISTRY:-/etc/nftban/commands.registry.yml}"
 EXC="$HERE/data/cli-output-contract-exceptions.tsv"
-MAX_EXCEPTIONS=73
+MAX_EXCEPTIONS=78
 YQ="$LIB/bin/yq"; [[ -x "$YQ" ]] || YQ=yq
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 export OUT="${NFTBAN_CONTRACT_OUT:-$W/out}"

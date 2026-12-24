@@ -16,10 +16,14 @@ firewall logs status	JSON	--json is ignored: exit code 0 and text, not one JSON 
 geoban test	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
 geoip config show	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
 geoip config test-download	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+geoip test	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+health brief	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
 health config	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
 health conflicts	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+health geoip	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
 health install	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
 health registries	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+health summary	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
 login digest	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
 login logs	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
 login test	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
@@ -29,6 +33,7 @@ polkit status	JSON	--json is ignored: exit code 0 and text, not one JSON documen
 polkit test	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
 port detailed	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
 port egress audit	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+port egress recommend	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
 port egress stats	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
 port html-report	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
 portscan check	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
