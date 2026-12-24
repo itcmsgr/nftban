@@ -1093,16 +1093,22 @@ var loginMonConfigFiles = []string{
 // default (enabled). Before this, health read NFTBAN_LOGIN_ALERT_ENABLED (the e-mail alert
 // switch in login_alert.conf) and reported LoginMon disabled on a default install while it banned.
 func readLoginMonEnabled() ConfigState {
+	if val, found := EffectiveLoginEnabled(); found && val != "true" {
+		return ConfigDisabled
+	}
+	return ConfigEnabled
+}
+
+// EffectiveLoginEnabled returns the LOGIN_ENABLED value that nftband uses and whether any of
+// its files sets it. The installer uses it to keep LoginMon off on an upgrade.
+func EffectiveLoginEnabled() (string, bool) {
 	val, found := "", false
 	for _, p := range loginMonConfigFiles {
 		if v, ok := readLastKeyFromFile(filepath.Join(ConfigDir, p), "LOGIN_ENABLED"); ok {
 			val, found = v, true
 		}
 	}
-	if !found || val == "true" {
-		return ConfigEnabled
-	}
-	return ConfigDisabled
+	return val, found
 }
 
 // readLastKeyFromFile returns the last KEY=value definition in a shell config file.

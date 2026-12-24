@@ -644,15 +644,10 @@ jobs:
             echo "[PASS] F1: nftables absent before the transaction"
 
             echo "=== Phase 1: Package Installation ==="
-            if dnf install -y --allowerasing /packages/*.rpm > "$INSTALL_LOG" 2>&1; then
-              echo "[PASS] Package installed cleanly"
-              INSTALL_CLEAN=true
-            else
-              INSTALL_EXIT=$?
-              echo "[WARN] Package install exited $INSTALL_EXIT (postinst may have failed)"
-              cat "$INSTALL_LOG"
-              INSTALL_CLEAN=false
-            fi
+            # v1.242: the installer cannot succeed here (no SSH server) and the package reports it.
+            INSTALL_EXIT=0
+            dnf install -y --allowerasing /packages/*.rpm > "$INSTALL_LOG" 2>&1 || INSTALL_EXIT=$?
+            bash /scripts/ci/container-install-verdict.sh rpm "$INSTALL_EXIT" "$INSTALL_LOG" || { cat "$INSTALL_LOG"; exit 1; }
 
             # F1: %pre runs the forward preflight, which STOPS when nft is absent. The package is
             # on disk only if %pre passed, i.e. nft was present when %pre ran; the transaction log
@@ -701,21 +696,6 @@ jobs:
             command -v script >/dev/null 2>&1 || dnf install -y util-linux >/dev/null
             bash /scripts/ci/cli-output-contract.sh
 
-            echo "=== Phase 3: Postinst Health (SOFT — expected to fail in Docker) ==="
-            if [[ "$INSTALL_CLEAN" == "true" ]]; then
-              echo "[INFO] Postinst succeeded — full install in container"
-            else
-              if grep -qE "nftables|nft:|RTNETLINK|Operation not permitted" "$INSTALL_LOG"; then
-                echo "[EXPECTED] Postinst failed due to missing nftables kernel (Docker limitation)"
-              elif grep -qE "Failed to connect.*D-Bus|systemctl.*not found|Failed to.*service" "$INSTALL_LOG"; then
-                echo "[EXPECTED] Postinst failed due to missing systemd (Docker limitation)"
-              else
-                echo "[UNEXPECTED] Postinst failed for unknown reason — INVESTIGATE"
-                cat "$INSTALL_LOG"
-                exit 1
-              fi
-            fi
-
             echo "=== Phase 3b: Installer Log (G6 — SOFT) ==="
             if [[ -f /var/log/nftban/installer.log ]]; then
               tail -5 /var/log/nftban/installer.log || true
@@ -739,7 +719,8 @@ jobs:
 
             # PKG-EFFECTIVE-PARITY Phase 5: reinstall preservation (L5)
             echo "=== Phase 5: Reinstall preservation (PKG-EFFECTIVE-PARITY L5) ==="
-            dnf reinstall -y nftban-core > /dev/null 2>&1 || dnf install -y --allowerasing /packages/*.rpm > /dev/null 2>&1
+            rc=0; dnf reinstall -y /packages/*.rpm > /tmp/reinstall.log 2>&1 || rc=$?
+            bash /scripts/ci/container-install-verdict.sh rpm "$rc" /tmp/reinstall.log || { cat /tmp/reinstall.log; exit 1; }
             systemd-tmpfiles --create /usr/lib/tmpfiles.d/nftban.conf 2>/dev/null || true
             bash /scripts/test-package-effective-parity.sh reinstall-stat \
               > /parity-out/rpm-${{ matrix.distro }}-reinstall-stat.txt
@@ -960,15 +941,10 @@ jobs:
 
             echo "=== Phase 1: Package Installation ==="
             apt-get update -qq > /dev/null 2>&1
-            if apt-get install -y /packages/*.deb > "$INSTALL_LOG" 2>&1; then
-              echo "[PASS] Package installed cleanly"
-              INSTALL_CLEAN=true
-            else
-              INSTALL_EXIT=$?
-              echo "[WARN] Package install exited $INSTALL_EXIT (postinst may have failed)"
-              cat "$INSTALL_LOG"
-              INSTALL_CLEAN=false
-            fi
+            # v1.242: the installer cannot succeed here (no SSH server) and the package reports it.
+            INSTALL_EXIT=0
+            apt-get install -y /packages/*.deb > "$INSTALL_LOG" 2>&1 || INSTALL_EXIT=$?
+            bash /scripts/ci/container-install-verdict.sh deb "$INSTALL_EXIT" "$INSTALL_LOG" || { cat "$INSTALL_LOG"; exit 1; }
 
             # F1: preinst runs the forward preflight, which STOPS when nft is absent. nftban-core
             # is unpacked only if preinst passed, i.e. nft was present when preinst ran; the apt
@@ -1014,23 +990,8 @@ jobs:
             # v1.242 (BUG-CLI-BANNER-CONTRACT-INCONSISTENT-AND-MACHINE-OUTPUT-CONTAMINATED): one
             # banner for text, none for machine output, for every command of the registry.
             echo "=== Phase 2d: Installed-CLI output contract (HARD FAIL) ==="
-            command -v script >/dev/null 2>&1 || { apt-get update && apt-get install -y bsdutils; } >/dev/null
+            command -v script >/dev/null 2>&1 || { apt-get update && apt-get install -y bsdutils; } >/dev/null || command -v script >/dev/null
             bash /scripts/ci/cli-output-contract.sh
-
-            echo "=== Phase 3: Postinst Health (SOFT — expected to fail in Docker) ==="
-            if [[ "$INSTALL_CLEAN" == "true" ]]; then
-              echo "[INFO] Postinst succeeded — full install in container"
-            else
-              if grep -qE "nftables|nft:|RTNETLINK|Operation not permitted" "$INSTALL_LOG"; then
-                echo "[EXPECTED] Postinst failed due to missing nftables kernel (Docker limitation)"
-              elif grep -qE "Failed to connect.*D-Bus|systemctl.*not found|Failed to.*service" "$INSTALL_LOG"; then
-                echo "[EXPECTED] Postinst failed due to missing systemd (Docker limitation)"
-              else
-                echo "[UNEXPECTED] Postinst failed for unknown reason — INVESTIGATE"
-                cat "$INSTALL_LOG"
-                exit 1
-              fi
-            fi
 
             echo "=== Phase 3b: Installer Log (G6 — SOFT) ==="
             if [[ -f /var/log/nftban/installer.log ]]; then
@@ -1055,7 +1016,9 @@ jobs:
 
             # PKG-EFFECTIVE-PARITY Phase 5: reinstall preservation (L5)
             echo "=== Phase 5: Reinstall preservation (PKG-EFFECTIVE-PARITY L5) ==="
-            apt-get install --reinstall -y nftban-core > /dev/null 2>&1 || apt-get install -y /packages/*.deb > /dev/null 2>&1
+            rc=0; dpkg -i /packages/*.deb > /tmp/reinstall.log 2>&1 || rc=$?
+            # dpkg -i: apt-get install --reinstall <file> refuses a package that is not configured yet.
+            bash /scripts/ci/container-install-verdict.sh deb "$rc" /tmp/reinstall.log || { cat /tmp/reinstall.log; exit 1; }
             systemd-tmpfiles --create /usr/lib/tmpfiles.d/nftban.conf 2>/dev/null || true
             bash /scripts/test-package-effective-parity.sh reinstall-stat \
               > /parity-out/deb-${{ matrix.distro }}-reinstall-stat.txt
@@ -1088,7 +1051,7 @@ jobs:
             }
             k2_check() {  # <label> <expected text>; runs the package transaction
               b=$(k2_snap); rc=0
-              apt-get install --reinstall -y /packages/*.deb > /tmp/k2.log 2>&1 || rc=$?
+              dpkg -i /packages/*.deb > /tmp/k2.log 2>&1 || rc=$?
               a=$(k2_snap)
               echo "K2 $1: package manager rc=$rc; final package state: $(dpkg-query -W -f="\${Status} \${Version}" nftban-core 2>&1 || true)"
               [ "$rc" -ne 0 ] || { echo "[FAIL] K2 $1: the package transaction did not fail"; cat /tmp/k2.log; exit 1; }
@@ -1137,6 +1100,7 @@ jobs:
             # Recovery as documented: fix the setting, then dpkg --configure -a.
             rm -rf "$K2L"; rc_r=0; dpkg --configure -a > /tmp/k2r.log 2>&1 || rc_r=$?
             echo "K2 7b recovery: dpkg --configure -a rc=$rc_r, package state: $(dpkg-query -W -f="\${Status}" nftban-core 2>&1 || true)"
+            bash /scripts/ci/container-install-verdict.sh deb "$rc_r" /tmp/k2r.log || { cat /tmp/k2r.log; exit 1; }
 
             rm -f "$INSTALL_LOG"
             echo "=== Install test PASSED ==="

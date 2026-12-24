@@ -315,5 +315,5 @@ func TestEnableLogin(t *testing.T) {
 	mock := executor.NewMockExecutor()
 	mock.RunResults["/usr/sbin/nftban:login:enable"] = executor.Result{ExitCode: 0}
 
-	EnableLogin(mock, newTestLogger())
+	EnableLogin(mock, "install", newTestLogger())
 }

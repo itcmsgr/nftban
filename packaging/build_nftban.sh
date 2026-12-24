@@ -1337,10 +1337,10 @@ fi
 # Drift-checked twin of packaging/deb/postinst:_nftban_classify_inet_filter
 # (RPM previously had NO inet-filter guard at all). Empty/default distro
 # skeleton -> auto-remove (both modes; it would shadow nftban). Populated,
-# operator-owned table -> never delete: fresh install prints the runbook and
-# SKIPS activation via exit 0 (the rpm post scriptlet cannot cleanly abort; a non-zero exit
-# leaves a confusing scriptlet-failed-but-installed state); upgrade warns and
-# continues.
+# operator-owned table -> never delete: fresh install prints the runbook, skips
+# activation and fails this scriptlet, as the DEB postinst does (v1.242, owner
+# 2026-12-24: the package reports that NFTBan is not active; it was exit 0);
+# upgrade warns and continues.
 _nftban_classify_inet_filter() {
     command -v nft >/dev/null 2>&1 || { echo NONE; return 0; }
     nft list table inet filter >/dev/null 2>&1 || { echo NONE; return 0; }
@@ -1374,7 +1374,7 @@ case "\$_ifverdict" in
             echo "[NFTBan WARN] It may shadow nftban blocking (CVE-2025-NFTBAN-001)." >&2
         else
             echo "[NFTBan ERROR] nftban installed but firewall activation was skipped because an operator-owned inet filter table exists. Remove or migrate the conflicting table, then run: nftban-installer --repair" >&2
-            exit 0
+            exit 1
         fi ;;
 esac
 
@@ -1771,30 +1771,29 @@ if [ -x "\$NFTBAN_INSTALLER" ]; then
         echo "[NFTBan] Recovery: follow the RECOVERY_CLASS line, if the installer printed one above."
     fi
 
-    # v1.235 (owner 2026-10-10, HANDLES:289 messaging only — the exit status is unchanged and
-    # stays an open GA requirement): when the installer did not activate the firewall, say so
-    # in words that cannot be read as success of the whole install.
+    # v1.235 (owner 2026-10-10): when the installer did not activate the firewall, say so in
+    # words that cannot be read as success of the whole install. v1.242 (owner 2026-12-24): this
+    # scriptlet then also fails, at its end.
     case "\$INSTALLER_EXIT" in
         0|1|14) ;;
         *)
             _nb_st=\$(sed -n 's/^INSTALL_STATE=//p' /var/lib/nftban/state/install_state 2>/dev/null | head -1)
             if [ "\$_nb_st" = "COMMITTED" ]; then
                 # v1.241: the record of an earlier install (see packaging/deb/postinst).
-                echo "[NFTBan] PACKAGE INSTALLED — THIS INSTALL STEP DID NOT FINISH (installer exit \${INSTALLER_EXIT})."
+                echo "[NFTBan] PACKAGE STEP FAILED — THIS INSTALL STEP DID NOT FINISH (installer exit \${INSTALLER_EXIT})."
                 echo "[NFTBan] INSTALL_STATE=COMMITTED is the record of an earlier install, not of this one. The firewall"
                 echo "[NFTBan] loaded before is not removed by this; check it: nftban status."
-                echo "[NFTBan] When no other installer is running: /usr/lib/nftban/bin/nftban-installer --repair"
             else
-                echo "[NFTBan] PACKAGE INSTALLED — FIREWALL NOT ACTIVATED (INSTALL_STATE=\${_nb_st:-unknown}, installer exit \${INSTALLER_EXIT})."
-                echo "[NFTBan] rpm reports the package files only. NFTBan has no firewall authority on this host:"
-                echo "[NFTBan] its daemon, timers and repairs change nothing until the recovery above is run."
+                echo "[NFTBan] PACKAGE STEP FAILED — FIREWALL NOT ACTIVATED (INSTALL_STATE=\${_nb_st:-unknown}, installer exit \${INSTALLER_EXIT})."
+                echo "[NFTBan] The files are installed, but NFTBan has no firewall authority on this host:"
+                echo "[NFTBan] its daemon, timers and repairs change nothing until the recovery is run."
             fi
             ;;
     esac
 
     # v1.235 K2/K2-c (owner 2026-10-08): the installer refused because the master switch became
     # INVALID or unreadable after the pre-install check. The banner and the state file do not replace the exit
-    # status: THIS scriptlet fails (only for this state). rpm keeps the package installed and
+    # status: THIS scriptlet fails, here and not at its end: the later steps must not touch this host. rpm keeps the package installed and
     # reports the scriptlet failure; nothing is rolled back, nothing switch-dependent changed.
     if [ "\$INSTALLER_EXIT" -eq 2 ] && grep -qx 'INSTALL_STATE=FAILED_CONFIG_INVALID' /var/lib/nftban/state/install_state 2>/dev/null; then
         echo "[NFTBan] ERROR: NFTBan master switch NFTBAN_ENABLED is not usable (see the Reason above): this %%post FAILS." >&2
@@ -1882,6 +1881,7 @@ else
     echo "[NFTBan ERROR] Installer binary not found: \$NFTBAN_INSTALLER"
     echo "[NFTBan ERROR] Package may be corrupt. Try reinstalling."
     echo "[NFTBan] Files have been installed but firewall is NOT active."
+    INSTALLER_EXIT=127
     # --- v1.228.0 Item 2: no-installer path --------------------------------------
     # The boundary must answer on EVERY path. Left silent, a missing or
     # non-executable installer produces a transaction dnf reports as Complete!
@@ -2009,8 +2009,33 @@ if [ -r /usr/lib/nftban/lib/displaced_config.sh ]; then
     unset _nftban_dsp_out _nftban_dsp_line
 fi
 
-# Ensure the post scriptlet exits 0 (RPM treats non-zero as scriptlet failure)
-exit 0
+# v1.242 (PACKAGE_TRANSACTION_SUCCEEDS_WHILE_INSTALLER_TERMINAL_FAILURE, owner 2026-12-24): the
+# package reports the failure of its installer (twin of packaging/deb/postinst). 0 COMMITTED,
+# 1 DEGRADED and 14 APPLIED_UNVERIFIED are results of a finished installer run; every other
+# result (127 = no installer binary) ends this scriptlet with 1, after all steps above ran as
+# before. rpm then reports the scriptlet failure and keeps the package installed; rpm and dnf can
+# still return 0 themselves, so the printed text and the NFTBAN_PACKAGE_* lines carry the result.
+case "\$INSTALLER_EXIT" in
+    0|1|14) exit 0 ;;
+esac
+_pr_class=\$(sed -n 's/^RECOVERY_CLASS=//p' /var/lib/nftban/state/install_state 2>/dev/null | head -1)
+echo "[NFTBan ERROR] PACKAGE STEP FAILED: the NFTBan installer ended with exit \$INSTALLER_EXIT."
+if [ "\$INSTALLER_EXIT" -eq 127 ]; then
+    echo "[NFTBan ERROR] To recover, install the package again: dnf reinstall <the nftban .rpm file>"
+elif [ "\$INSTALLER_EXIT" -eq 3 ]; then
+    echo "[NFTBan ERROR] To recover, choose the firewall owner first (OPTION 1 above):"
+    echo "[NFTBan ERROR]   sudo NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair"
+elif [ "\$INSTALLER_EXIT" -eq 75 ]; then
+    echo "[NFTBan ERROR] To recover, wait until no other NFTBan installer is running, then:"
+    echo "[NFTBan ERROR]   /usr/lib/nftban/bin/nftban-installer --repair"
+elif [ "\$_pr_class" = "REPAIR" ]; then
+    echo "[NFTBan ERROR] To recover, remove the cause named above, then:"
+    echo "[NFTBan ERROR]   /usr/lib/nftban/bin/nftban-installer --repair"
+else
+    echo "[NFTBan ERROR] To recover, remove the cause named above, then install the package again:"
+    echo "[NFTBan ERROR]   dnf reinstall <the nftban .rpm file>"
+fi
+exit 1
 
 %preun
 # Remove NFTBan-owned immutable flags before a COMPLETE uninstall only.

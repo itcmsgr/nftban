@@ -32,6 +32,7 @@
 //  2. Classify current authority (via uninstall.Classify).
 //  3. Preflight refusal for non-recoverable states; proceed for
 //     AuthorityNFTBan or recoverable AuthorityAmbiguous+OrphanNFTBan.
+//     Then take nft_writers.lock (30 s); busy = exit 75, nothing changed.
 //  4. Invoke uninstall.Apply for the mutation sequence.
 //  5. Transition the state file to the Apply result's terminal state.
 //
@@ -57,8 +58,34 @@ import (
 	"github.com/itcmsgr/nftban/internal/installer/logging"
 	"github.com/itcmsgr/nftban/internal/installer/services"
 	"github.com/itcmsgr/nftban/internal/installer/state"
+	"github.com/itcmsgr/nftban/internal/installer/switchop"
 	"github.com/itcmsgr/nftban/internal/installer/uninstall"
 )
+
+// exitNftWritersBusy is the installer's exit for "busy, nothing changed, run it again" (EX_TEMPFAIL,
+// as for the installer lock in main.go).
+const exitNftWritersBusy = 75
+
+// beginRelease takes nft_writers.lock before the FIRST change of an operation that removes the
+// NFTBan tables, so that no rebuild or daemon write can run between its steps. It waits at most
+// 30 s. ok=false: the lock is not held, nothing was changed, and the caller must return
+// exitNftWritersBusy without touching install_state (a failed state would take the firewall
+// authority away from a daemon that still protects the host).
+//
+// The lock is held until the operation ends. No command started meanwhile waits for it without a
+// limit: nftband drains its writes for a limited time when it stops, and the stop commands of the
+// other units do not take it.
+func beginRelease(what string, log *logging.Logger) (release func(), ok bool) {
+	release, err := switchop.NftWriteBoundary()
+	if err == nil {
+		return release, true
+	}
+	log.Error("%s: nft_writers.lock not taken: %v", what, err)
+	log.Result("[NFTBan] %s did NOT start: another NFTBan operation is changing the firewall rules (%v).", what, err)
+	log.Result("[NFTBan] Nothing was changed: the firewall rules, the services and the files are as before.")
+	log.Result("[NFTBan] Run the same command again when the other operation has finished.")
+	return nil, false
+}
 
 // runUninstallApply orchestrates the PR-23 authority release path.
 // Returns the process exit code derived from the final state.
@@ -110,6 +137,13 @@ func runUninstallApply(_ context.Context, exec executor.Executor, sf *state.Stat
 		_ = sf.Transition(state.StateFailedAbort, state.PhaseDetect, refuseReason)
 		return sf.State.ExitCode()
 	}
+
+	// 3a. v1.242: from here on the host is changed, so the write lock comes first.
+	release, ok := beginRelease("uninstall", log)
+	if !ok {
+		return exitNftWritersBusy
+	}
+	defer release()
 
 	// 3b. v1.222.1 HEALTH-OOM Lane 2: remove the generated health-resource
 	// systemd drop-in. It is generated state (NOT package payload), so the
