@@ -386,7 +386,8 @@ func RemoveSessionWhitelist(exec executor.Executor, log *logging.Logger, ip stri
 // still get SSH_CLIENT fallback if the SSH session env is intact.
 //
 // SSH_CLIENT format set by sshd: "client_ip client_port server_port".
-// In non-SSH contexts (cron, systemd timer, etc.) both sources are empty —
+// Without either variable (sudo) the address comes from the sshd process this program runs under.
+// In non-SSH contexts (cron, systemd timer, etc.) every source is empty —
 // callers must treat empty return as "no SSH session; skip seeding."
 func CaptureSSHPeerIP() string {
 	// Explicit env-mirror first (set by `nftban update` wrapper; survives
@@ -396,18 +397,18 @@ func CaptureSSHPeerIP() string {
 			return explicit
 		}
 	}
-	sshClient := os.Getenv("SSH_CLIENT")
-	if sshClient == "" {
-		return ""
+	if fields := strings.Fields(os.Getenv("SSH_CLIENT")); len(fields) > 0 {
+		if !isRoutableIP(fields[0]) {
+			return ""
+		}
+		return fields[0]
 	}
-	fields := strings.Fields(sshClient)
-	if len(fields) == 0 {
-		return ""
+	// v1.242 (OPEN_OPERATOR_SESSION_SEED_MISSING_ON_SUDO_INSTALL_PATH): sudo removes SSH_CLIENT;
+	// ask the connection itself. No certain answer = no address.
+	if peer := sshPeerOfProcess(os.Getpid()); isRoutableIP(peer) {
+		return peer
 	}
-	if !isRoutableIP(fields[0]) {
-		return ""
-	}
-	return fields[0]
+	return ""
 }
 
 // extractIPField returns the first whitespace-delimited token from a line,

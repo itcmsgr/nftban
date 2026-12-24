@@ -752,13 +752,14 @@ _nftban_ddos_classic_setup_via_ipc() {
     echo "     Fragment: $fragment_path"
 
     # v1.233.1: stale meters are replaced INSIDE the applied transaction, with
-    # the same object list as before (v4: syn/icmp/udp meters; v6: syn/icmp).
+    # the same meters for both families (v1.242: the IPv6 UDP meter was missing, so
+    # its addresses kept the old rate after the module was switched on again).
     local pre_v4 pre_v6 txn_path
     pre_v4=$(_nftban_ddos_replace_preamble "$table_v4" "$chain" "$syn_meter" "$icmp_meter" "$udp_meter") || {
         echo "  ERROR: Classic DDoS protection not applied (existing state unreadable); previous rules left intact"
         return 1
     }
-    pre_v6=$(_nftban_ddos_replace_preamble "$table_v6" "$chain" "${syn_meter}6" "${icmp_meter}6") || {
+    pre_v6=$(_nftban_ddos_replace_preamble "$table_v6" "$chain" "${syn_meter}6" "${icmp_meter}6" "${udp_meter}6") || {
         echo "  ERROR: Classic DDoS protection not applied (existing state unreadable); previous rules left intact"
         return 1
     }

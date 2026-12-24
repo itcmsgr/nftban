@@ -414,7 +414,7 @@ enable:
 
 disable:
   category: setup_discovery
-  description: "Disable NFTBan services (all, or one target). Same as 'nftban system disable'"
+  description: "Disable NFTBan services (all, or one target). 'all' ends the protection and asks; without a terminal it needs --yes. Same as 'nftban system disable'"
   risk: advanced
   audience: [cli]
   capability: service_control
@@ -721,7 +721,7 @@ whitelist-system:
       description: "Detect the addresses of this server and whitelist them"
       options:
         --quick: {type: bool, description: "Skip public IP detection"}
-        --protect-session: {type: bool, description: "Also whitelist the address of the current SSH session"}
+        --protect-session: {type: bool, description: "Also keep the address of the current SSH session for 30 minutes (00-session.conf)"}
     show: {mutates: false, description: "Show the detected system addresses"}
     whitelistme: {mutates: true, description: "Whitelist the address of the current SSH session"}
 
@@ -2002,6 +2002,7 @@ nftables:
     - "nftban nftables restart"
     - "nftban nftables check"
     - "nftban nftables list"
+    - "nftban nftables stop --yes      # ends the protection; without --yes it asks"
 
 config:
   category: infrastructure
@@ -3149,6 +3150,7 @@ mail:
   has_json: true
   output_class: human
   examples:
+    - "nftban mail setup admin@example.com --all   # also the daily report by email"
     - "nftban mail status"
     - "nftban mail port-status"
     - "nftban mail test"

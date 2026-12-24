@@ -784,10 +784,15 @@ EOF
 
         kafka)
             if command -v kafka-console-producer.sh &>/dev/null; then
-                echo "$event_json" | kafka-console-producer.sh \
+                # v1.242: success only when the producer succeeded; its error text stays visible.
+                if echo "$event_json" | kafka-console-producer.sh \
                     --broker-list "$CONNECTOR_KAFKA_BROKERS" \
-                    --topic "$CONNECTOR_KAFKA_TOPIC" 2>/dev/null
-                _connector_print_success "Event pushed to Kafka"
+                    --topic "$CONNECTOR_KAFKA_TOPIC"; then
+                    _connector_print_success "Event pushed to Kafka"
+                else
+                    _connector_print_error "Failed to push event to Kafka"
+                    return 1
+                fi
             else
                 _connector_print_warning "kafka-console-producer.sh not found"
                 echo "Install Kafka tools or use kafkacat"
@@ -802,12 +807,23 @@ EOF
             local msg
             msg="<14>1 $timestamp $(hostname) nftban - - - $event_json"
 
-            if [[ "$proto" == "udp" ]]; then
-                echo "$msg" | nc -u -w1 "$host" "$port"
-            else
-                echo "$msg" | nc -w1 "$host" "$port"
+            # v1.242: nc is not installed by default, and its result was not checked.
+            if ! command -v nc &>/dev/null; then
+                _connector_print_error "Nothing was sent: the 'nc' command is not installed (package nmap-ncat or netcat-openbsd)"
+                return 1
             fi
-            _connector_print_success "Event pushed to syslog"
+            local -a nc_args=(-w1)
+            local udp_note=""
+            if [[ "$proto" == "udp" ]]; then
+                nc_args=(-u -w1)
+                udp_note=" (UDP: the receiver does not confirm it)"
+            fi
+            if echo "$msg" | nc "${nc_args[@]}" "$host" "$port"; then
+                _connector_print_success "Event pushed to syslog${udp_note}"
+            else
+                _connector_print_error "Failed to push event to syslog at ${host}:${port}/${proto}"
+                return 1
+            fi
             ;;
 
         webhook)
@@ -837,11 +853,11 @@ EOF
 
             mkdir -p "$dir" || return 1
 
-            if [[ "$format" == "json" ]]; then
-                echo "$event_json" >> "$path"
-            else
-                # CSV format
-                echo "$timestamp,test,nftban,$(hostname),Test event" >> "$path"
+            local line="$event_json"
+            [[ "$format" == "json" ]] || line="$timestamp,test,nftban,$(hostname),Test event"   # CSV
+            if ! echo "$line" >> "$path"; then
+                _connector_print_error "Failed to write event to $path"
+                return 1
             fi
             _connector_print_success "Event written to $path"
             ;;

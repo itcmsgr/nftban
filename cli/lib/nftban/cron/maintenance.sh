@@ -103,12 +103,17 @@ log() {
 # instead of a direct root mailer (which silently failed on daemonless/minimal hosts and
 # hardcoded the root recipient). INFO-severity operational notice; recipient terminates at
 # NFTBAN_MAIL_RECIPIENT. No direct transport, no hardcoded recipient.
-_maint_ipchange_alert() {
-    local family="$1" ip="$2"
+_maint_mail_ready() {   # v1.242: this script reads only nftban.conf; load the mail library and its settings
     if ! declare -F nftban_mail_alert >/dev/null 2>&1 && [[ -f "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_mail.sh" ]]; then
         # shellcheck source=/dev/null
         source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_mail.sh" 2>/dev/null || true
     fi
+    declare -F nftban_mail_load_config >/dev/null 2>&1 && nftban_mail_load_config
+    return 0
+}
+_maint_ipchange_alert() {
+    local family="$1" ip="$2"
+    _maint_mail_ready
     if ! declare -F nftban_mail_alert >/dev/null 2>&1; then
         log "WARN" "central mail authority unavailable — ${family} change notice not sent (no direct fallback)"
         return 0
@@ -423,7 +428,8 @@ EOF
                 local alert_msg="NFTBan Security Alert: SSH port changed to $SSH_PORT"
                 [[ -n "$OLD_SSH_PORT" ]] && alert_msg+=", old port $OLD_SSH_PORT removed"
                 alert_msg+=", auto-whitelisted on $(hostname) at $(date) (kernel applied=$_kernel_applied)"
-                nftban_mail_send "$alert_msg" 2>/dev/null || true
+                _maint_mail_ready
+                nftban_mail_send "$alert_msg" >/dev/null 2>&1 || log "WARN" "SSH port change: the mail notice was not sent"
             fi
         fi
     else
@@ -571,7 +577,7 @@ EOF
         _wl_tmp="${NFTBAN_CONFIG_DIR}/whitelist.d/.00-system.conf.tmp.$$"
         cat > "$_wl_tmp" <<EOF
 # NFTBan System IP Whitelist (Auto-Generated)
-# This file contains server IPs and SSH client IPs for lockout prevention
+# This file contains server IPs for lockout prevention
 # DO NOT EDIT - Automatically managed by maintenance script
 # Generated: $(date)
 
@@ -589,18 +595,18 @@ EOF
             log "INFO" "Added server IPv6 to whitelist: $ip"
         done || true
 
-        # Add SSH client IP if available
-        if [[ -n "${SSH_CLIENT:-}" ]]; then
-            SSH_IP="${SSH_CLIENT%% *}"
-            echo "$SSH_IP  # SSH client IP (auto-detected)" >> "$_wl_tmp"
-            log "INFO" "Added SSH client IP to whitelist: $SSH_IP"
-        fi
-
         # Atomic: set permissions on temp file, then move into place
         chmod 640 "$_wl_tmp"
         chown root:nftban "$_wl_tmp" 2>/dev/null || true
         mv -f "$_wl_tmp" "${NFTBAN_CONFIG_DIR}/whitelist.d/00-system.conf"
-        log "INFO" "System whitelist created with all server and client IPs"
+        log "INFO" "System whitelist created with all server IPs"
+
+        # v1.242: run by hand over SSH, the administrator's address is kept for 30 minutes (session
+        # whitelist), not as a permanent line. The timer has no SSH session: nothing is added.
+        local _wl_admin
+        # shellcheck source=/dev/null
+        _wl_admin="$( source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/cli/cmd_firewall.sh" >/dev/null 2>&1; set +e
+            _whitelist_session_protect_admin nftban-maintenance --no-reload 2>&1 )" && log "INFO" "${_wl_admin#"${_wl_admin%%[![:space:]]*}"}"
 
         # Reload firewall to apply whitelist
         if nftban firewall reload >/dev/null 2>&1; then

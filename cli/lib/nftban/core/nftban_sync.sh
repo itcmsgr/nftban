@@ -224,26 +224,8 @@ nftban_sync_status() {
         if [[ "$_sfx" == ipv4 ]]; then echo ""; fi
     done
 
-    # Last snapshot
-    echo ""
-    local snapshot_dir="${NFTBAN_DATA_DIR}/snapshots"
-    if [[ -d "$snapshot_dir" ]]; then
-        local latest_snapshot=""
-        # Use find instead of ls to avoid pipefail errors on empty directories
-        latest_snapshot=$(find "$snapshot_dir" -maxdepth 1 -name "snapshot-*.nft" -type f -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2- || true)
-        if [[ -n "$latest_snapshot" && -f "$latest_snapshot" ]]; then
-            local snapshot_time
-            snapshot_time=$(stat -c %y "$latest_snapshot" 2>/dev/null | cut -d'.' -f1)
-            nftban_output "info" "Last snapshot: $snapshot_time"
-            nftban_output "info" "  File: $(basename "$latest_snapshot")"
-        else
-            nftban_output "warning" "No snapshots found"
-        fi
-    else
-        nftban_output "warning" "Snapshots directory not found"
-    fi
-
-    echo ""
+    # v1.242: no snapshot line. It looked for snapshot-*.nft, which nothing writes, so it warned on
+    # every host. The files in snapshots/ are statistics ('nftban snapshot list'), not sync state.
     return 0
 }
 

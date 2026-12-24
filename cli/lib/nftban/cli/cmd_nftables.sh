@@ -93,12 +93,14 @@ USAGE:
 
 COMMANDS:
     start               Start nftables service, then converge NFTBan state
-    stop                Stop nftables service
+    stop [--yes]        Stop nftables service: the protection ends now. Asks first;
+                        without a terminal it needs --yes
     restart             Rebuild the NFTBan ruleset atomically (state preserved)
     reload              Same as restart
 
     enable              Enable nftables service at boot
-    disable             Disable nftables service at boot
+    disable [--yes]     Disable nftables service at boot: no protection after a
+                        reboot. Asks first; without a terminal it needs --yes
 
     status              Show nftables service status
     check               Check nftables configuration
@@ -588,9 +590,12 @@ nftban_cmd_nftables() {
 
     # v1.241: these act on the whole service and take no argument ('stop --dry-run' stopped it).
     case "$action" in
-        start|stop|restart|reload|enable|disable)
+        start|restart|reload|enable)
             (( $# == 0 )) || nftban_refuse_extra_args "nftables ${action}" \
                 "Usage: nftban nftables ${action}. It has no options and no dry run." "$@" || return 1 ;;
+        stop|disable)
+            (( $# == 0 )) || nftban_refuse_extra_args "nftables ${action}" \
+                "Usage: nftban nftables ${action} [--yes]. It has no dry run." "$@" || return 1 ;;
     esac
 
     case "$action" in
@@ -607,6 +612,8 @@ nftban_cmd_nftables() {
                 echo "ERROR: PolicyKit/polkit authorization failed or insufficient privileges" >&2
                 return 1
             fi
+            nftban_confirm_protection_end "nftables stop" "All firewall rules leave the kernel now: bans, port rules and limits stop working." \
+                "nftban nftables start" "$@" || return 1
             _nftban_nftables_cmd_stop || return $?
             ;;
 
@@ -639,6 +646,8 @@ nftban_cmd_nftables() {
                 echo "ERROR: PolicyKit/polkit authorization failed or insufficient privileges" >&2
                 return 1
             fi
+            nftban_confirm_protection_end "nftables disable" "The rules stay loaded now. The next boot does not load them." \
+                "nftban nftables enable" "$@" || return 1
             _nftban_nftables_cmd_disable || return $?
             ;;
 

@@ -1628,7 +1628,8 @@ nftban_community_build_payload_v3() {
             grep -qE '^table [a-z0-9]+ nftban$' < <(printf '%s\n' "$_nt" 2>/dev/null) && nft_present=true || nft_present=false
         fi
     fi
-    failed_units=$(systemctl --failed --no-legend 2>/dev/null | grep -c nftban 2>/dev/null); failed_units=${failed_units//[^0-9]/}; failed_units=${failed_units:-0}
+    # v1.242: by unit name; a foreign unit with "nftban" in its description was counted too.
+    failed_units=$(systemctl list-units --failed --no-legend --plain 'nftban*' 2>/dev/null | grep -c '^nftban' 2>/dev/null); failed_units=${failed_units//[^0-9]/}; failed_units=${failed_units:-0}
 
     # --- config-flag helpers (read enable state only; never send values) ---
     local cdir="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d"

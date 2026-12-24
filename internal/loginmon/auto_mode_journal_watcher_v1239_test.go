@@ -109,9 +109,10 @@ func TestAutoWithSuricata_JournalWatcherBansSSHFailures(t *testing.T) {
 	if got := atomic.LoadInt64(&bans); got == 0 {
 		t.Fatalf("mode=%q: 30 sshd failures from 192.0.2.10 produced no ban", m.mode)
 	}
-	// Ban once: further failures from an already-banned IP must not re-ban.
+	// Further failures from a banned IP must not repeat the ban. v1.242: at most one ban of each
+	// strength (temporary, escalated, permanent); a stronger ban is not held back by the window.
 	time.Sleep(200 * time.Millisecond)
-	if got := atomic.LoadInt64(&bans); got != 1 {
-		t.Fatalf("ban events for 192.0.2.10 = %d, want exactly 1", got)
+	if got := atomic.LoadInt64(&bans); got < 1 || got > 3 {
+		t.Fatalf("ban events for 192.0.2.10 = %d, want 1 to 3 (one of each strength)", got)
 	}
 }

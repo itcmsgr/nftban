@@ -269,11 +269,11 @@ nftban support                                 # collect a diagnostic bundle
 | `nftban whitelist add --ttl 30m <IP>` (`--session` = 1 hour) | `00-session.conf` | yes, until its end time | root |
 | `nftban whitelist add --static <IP>` | `99-manual.conf` | yes | root |
 | `nftban whitelist management add <IP>` | `99-management.conf` | yes, never pruned | root |
-| install or upgrade over SSH from a root shell | `00-session.conf` | yes, for 30 minutes | written by the installer |
+| install, upgrade or `nftban enable` over SSH, also through `sudo` | `00-session.conf` | yes, for 30 minutes | written by the command itself |
 | `nftban whitelist sync` | `00-system.conf` | the server's own addresses, recorded so that they are never banned; not in the kernel set | root |
 
-The address that an install or upgrade keeps for 30 minutes is not made permanent, and an
-install through `sudo` does not write it. Add your own address with `--static`.
+The address that is kept for 30 minutes is not made permanent. When the SSH connection cannot
+be identified (console, tmux, automation), nothing is written. Add your own address with `--static`.
 
 `nftban support` writes `/tmp/nftban-support-<timestamp>.tar.gz`; `nftban support --output DIR`
 writes it to `DIR` (v1.229.12 and later). Move or copy the bundle somewhere durable before

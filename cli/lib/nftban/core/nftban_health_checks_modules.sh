@@ -936,8 +936,8 @@ nftban_health_check_communication() {
     local spool_dir="${NFTBAN_MAIL_SPOOL_DIR:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/mailspool}"
     local depth=0 oldest_age=0
     if [[ -d "$spool_dir" ]]; then
-        depth=$(find "$spool_dir" -name "*.mail" -type f 2>/dev/null | wc -l)
-        local _m; _m=$(find "$spool_dir" -name "*.mail" -type f -printf '%T@\n' 2>/dev/null | sort -n | head -n1)
+        depth=$(find "$spool_dir" -mindepth 2 -maxdepth 2 -name "meta.sh" -type f 2>/dev/null | wc -l)
+        local _m; _m=$(find "$spool_dir" -mindepth 2 -maxdepth 2 -name "meta.sh" -type f -printf '%T@\n' 2>/dev/null | sort -rn | tail -n1)
         [[ -n "$_m" ]] && oldest_age=$(( $(date +%s) - ${_m%.*} ))
     fi
     if [[ "${depth:-0}" -ge "$spool_warn_depth" && "${depth:-0}" -gt 0 ]]; then

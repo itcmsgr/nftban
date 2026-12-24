@@ -349,8 +349,8 @@ nftban_stats_generate_dashboard() {
     else
         # Fallback: Scan geoban config files.
         # v1.150 13.2: the real geoban config dir is /etc/nftban/geoban.d and
-        # banned-country files are named 50-ban-<CC>.conf with MODE=...ban
-        # (nftban_geoban.sh writes them there). The pre-v1.150 path scanned
+        # banned-country files are named 50-ban-<CC>.conf (nftban_geoban.sh writes them
+        # there; v1.242: without the ^MODE= line this reader looked for). The pre-v1.150 path scanned
         # ${DATA_DIR}/geoban/*.conf for MODE=...block — a dir/token that never
         # existed, so geoban always showed 0 even with countries banned.
         # geoban has NO separate kernel IP set (CIDRs load into blacklist_*);
@@ -360,7 +360,7 @@ nftban_stats_generate_dashboard() {
             local blocked_countries=0
             shopt -s nullglob 2>/dev/null || true
             for file in "$geoban_dir"/50-ban-*.conf; do
-                [[ -f "$file" ]] && grep -q "^MODE=.*ban" "$file" 2>/dev/null && { ((blocked_countries++)) || true; }
+                [[ -f "$file" ]] && blocked_countries=$((blocked_countries + 1))
             done
             shopt -u nullglob 2>/dev/null || true
             geoban_total=$blocked_countries

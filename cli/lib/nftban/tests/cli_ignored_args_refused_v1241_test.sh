@@ -113,7 +113,7 @@ run() {   # run <module> args...
             [[ "$mod ${1:-}" != "zabbix setup" ]] || _zabbix_config_set() { rec _zabbix_config_set "$@"; exit 0; }
             IFS=$(printf "\n\t")
             "$ENTRY" "$@"
-        ' _ "$@" 2>&1 <<< yes)"   # 'disable all' asks for yes
+        ' _ "$@" 2>&1 </dev/null)"
     RC=$?
 }
 refused() {   # refused <argument the message names> <text of the correct form> <module> args...
@@ -133,19 +133,21 @@ echo "nftables"
 for v in start stop restart reload enable disable; do
     refused --dry-run "Usage: nftban nftables $v" nftables "$v" --dry-run
     refused extra     "Usage: nftban nftables $v" nftables "$v" extra
-    reaches "_nftban_nftables_cmd_$v" nftables "$v"
-    reaches "_nftban_nftables_cmd_$v" nftables "$v" --quiet
+    # v1.242: stop and disable end the protection; without a terminal they need --yes.
+    y=(); case "$v" in stop|disable) y=(--yes) ;; esac
+    reaches "_nftban_nftables_cmd_$v" nftables "$v" "${y[@]}"
+    reaches "_nftban_nftables_cmd_$v" nftables "$v" --quiet "${y[@]}"
 done
 echo "enable, disable, restart"
 refused --dry-run "Usage: nftban enable"  system enable all --dry-run
 refused --dry-run "Usage: nftban disable" system disable all --dry-run
 refused --dry-run "Usage: nftban disable" system disable all --flush-rules --dry-run
-refused --flush-rules "Only 'all' takes an option" system disable suricata --flush-rules
+refused --flush-rules "Only 'all' takes options" system disable suricata --flush-rules
 refused login     "Usage: nftban disable" system disable suricata login
 refused --dry-run "Usage: nftban restart" system restart suricata --dry-run
 reaches "nftban_enable_all" system enable
 reaches "nftban_enable_all" system enable all --json
-reaches "nftban_disable_all --flush-rules" system disable all --flush-rules
+reaches "nftban_disable_all --flush-rules --yes" system disable all --flush-rules --yes
 reaches "systemctl restart suricata.service" system restart suricata
 echo "metrics"
 refused --dry-run "Usage: nftban metrics enable" metrics enable --dry-run

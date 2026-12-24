@@ -305,6 +305,9 @@ nftban_portscan_classic_save_state() {
     local state_file="${PORTSCAN_CLASSIC_STATE_FILE}"
     local state_dir
     state_dir=$(dirname "$state_file")
+    # v1.242: without this the loops below set the caller's ip, and the caller's log line then
+    # named the last address of the state, not the one it handled.
+    local ip
 
     mkdir -p "$state_dir" 2>/dev/null || true
 
@@ -337,6 +340,7 @@ nftban_portscan_classic_load_state() {
 
     [[ -f "$state_file" ]] || return 0
 
+    local type ip data
     while IFS='|' read -r type ip data; do
         [[ "$type" =~ ^# ]] && continue
         [[ -z "$type" ]] && continue

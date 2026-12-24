@@ -180,6 +180,7 @@ func MailAuthReasonCodes() []uint16 {
 type recentBanEntry struct {
 	BannedAt time.Time     // When the ban was recorded
 	Window   time.Duration // Current suppress window (doubles each time)
+	Level    int           // How strong that ban was (banLevel)
 }
 
 // SubnetState tracks per-prefix aggregation state for the v1.113 subnet
@@ -362,14 +363,33 @@ func (s *Scorer) RecordSuccess(v Verdict) bool {
 	return true
 }
 
+// banLevel ranks the decision checkThresholds takes for the current score:
+// 0 none, 1 temporary, 2 escalated, 3 capped mail login ban, 4 permanent.
+func (s *Scorer) banLevel(state *IPState, v Verdict) int {
+	switch {
+	case state.Score >= s.config.ThresholdPermanent:
+		if IsMailAuthReason(v.Reason) && !state.NonMailAuthPoints {
+			return 3
+		}
+		return 4
+	case state.Score >= s.config.ThresholdEscalate:
+		return 2
+	case state.Score >= s.config.ThresholdTempBan:
+		return 1
+	}
+	return 0
+}
+
 // checkThresholds determines if a ban should be triggered
 func (s *Scorer) checkThresholds(ip netip.Addr, state *IPState, v Verdict) *BanAction {
 	score := state.Score
+	level := s.banLevel(state, v)
 
-	// Skip if recently banned to prevent duplicate ban storms (exponential backoff)
+	// Skip if recently banned to prevent duplicate ban storms (exponential backoff).
+	// v1.242: a stronger decision (a longer or a permanent ban) is never held back.
 	if s.config.RecentBanWindow > 0 {
 		if entry, exists := s.recentBans[ip]; exists {
-			if time.Since(entry.BannedAt) < entry.Window {
+			if level <= entry.Level && time.Since(entry.BannedAt) < entry.Window {
 				// Still within suppress window - double it for next time (up to max)
 				entry.Window *= 2
 				if entry.Window > s.config.RecentBanMaxWindow {
@@ -377,7 +397,7 @@ func (s *Scorer) checkThresholds(ip netip.Addr, state *IPState, v Verdict) *BanA
 				}
 				return nil
 			}
-			// Window expired, remove entry
+			// Window expired or a stronger decision, remove entry
 			delete(s.recentBans, ip)
 		}
 	}
@@ -390,7 +410,7 @@ func (s *Scorer) checkThresholds(ip netip.Addr, state *IPState, v Verdict) *BanA
 		if IsMailAuthReason(v.Reason) && !state.NonMailAuthPoints {
 			state.BanCount++
 			state.LastBan = now
-			s.recentBans[ip] = &recentBanEntry{BannedAt: now, Window: s.config.RecentBanWindow}
+			s.recentBans[ip] = &recentBanEntry{BannedAt: now, Window: s.config.RecentBanWindow, Level: level}
 			s.stats.TotalBans.Add(1)
 			s.stats.TotalEscalations.Add(1)
 			s.recordBanStats(ip, v)
@@ -405,7 +425,7 @@ func (s *Scorer) checkThresholds(ip netip.Addr, state *IPState, v Verdict) *BanA
 		}
 		state.BanCount++
 		state.LastBan = now
-		s.recentBans[ip] = &recentBanEntry{BannedAt: now, Window: s.config.RecentBanWindow}
+		s.recentBans[ip] = &recentBanEntry{BannedAt: now, Window: s.config.RecentBanWindow, Level: level}
 		s.stats.TotalBans.Add(1)
 		s.stats.TotalPermanent.Add(1)
 		s.recordBanStats(ip, v)
@@ -424,7 +444,7 @@ func (s *Scorer) checkThresholds(ip netip.Addr, state *IPState, v Verdict) *BanA
 		now := time.Now()
 		state.BanCount++
 		state.LastBan = now
-		s.recentBans[ip] = &recentBanEntry{BannedAt: now, Window: s.config.RecentBanWindow}
+		s.recentBans[ip] = &recentBanEntry{BannedAt: now, Window: s.config.RecentBanWindow, Level: level}
 		s.stats.TotalBans.Add(1)
 		s.stats.TotalEscalations.Add(1)
 		s.recordBanStats(ip, v)
@@ -451,7 +471,7 @@ func (s *Scorer) checkThresholds(ip netip.Addr, state *IPState, v Verdict) *BanA
 		now := time.Now()
 		state.BanCount++
 		state.LastBan = now
-		s.recentBans[ip] = &recentBanEntry{BannedAt: now, Window: s.config.RecentBanWindow}
+		s.recentBans[ip] = &recentBanEntry{BannedAt: now, Window: s.config.RecentBanWindow, Level: level}
 		s.stats.TotalBans.Add(1)
 		s.recordBanStats(ip, v)
 		return &BanAction{

@@ -1029,6 +1029,17 @@ nftban_whitelist_list() {
     echo "IPv6 Whitelist:"
     echo "───────────────"
     _nftban_wl_print_set "$_wl_s6" "$_wl_v6"
+
+    # v1.242: up to v1.241 'nftban enable' and '--protect-session' stored the SSH address of the
+    # administrator without an end time. Nothing removes such a line by itself; it is named here.
+    local _sysf="${NFTBAN_CONFIG_DIR:-/etc/nftban}/whitelist.d/00-system.conf" _old=""
+    [[ ! -r "$_sysf" ]] || _old="$(sed -nE 's/^[[:space:]]*([0-9a-fA-F.:\/]+)[[:space:]]+# (Admin session \((enable lockout prevention|--protect-session)\)|SSH client IP \(auto-detected\)).*/  \1/p' "$_sysf")"
+    if [[ -n "$_old" ]]; then
+        echo ""
+        echo "Stored without an end time by an older version (SSH address of an administrator session):"
+        echo "$_old"
+        echo "  Keep them if you still use them. To remove one: delete its line in $_sysf, then: nftban sync"
+    fi
 }
 
 # =============================================================================
@@ -1244,8 +1255,9 @@ WHITELIST TIERS:
   timed     (--ttl <dur>)  written to 00-session.conf with an expiry; auto-pruned after the TTL.
   permanent (--static)     written to 99-manual.conf (no expiry); applied live; survives firewall reload/restart/reboot.
   management               written to 99-management.conf (no expiry, NEVER pruned); lockout-critical operator IPs — refuses a /0.
-  installer session        an install or upgrade over SSH from a root shell keeps your address for 30 minutes
-                           (00-session.conf). It is not made permanent. Through sudo no entry is written.
+  administrator session    an install, an upgrade and 'nftban enable' over SSH keep your address for 30 minutes
+                           (00-session.conf), also through sudo. It is not made permanent. When the connection
+                           cannot be identified (console, tmux) nothing is written.
   system                   written by 'nftban whitelist sync' (00-system.conf). This server's own addresses are
                            recorded there so that they are never banned; they are not in the live set.
 

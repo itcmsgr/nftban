@@ -85,7 +85,7 @@ echo \"CODE=\$c\"; echo \"LINE=\$l\"")
 echo "$ev_clean" | grep -q 'CODE=0' && echo "$ev_clean" | grep -qi 'Communication:.*CLEAN' && ok "eval: healthy comms -> CLEAN/code0 named line" || no_fail "eval clean wrong: $ev_clean"
 
 ev_warn=$(bash -c "$(prelude)
-mkdir -p \"\$NFTBAN_DATA_DIR/mailspool\"; : > \"\$NFTBAN_DATA_DIR/mailspool/probe.mail\"
+mkdir -p \"\$NFTBAN_DATA_DIR/mailspool/probe\"; : > \"\$NFTBAN_DATA_DIR/mailspool/probe/meta.sh\"
 _health_eval_communication_component c l r
 echo \"CODE=\$c\"; echo \"LINE=\$l\"")
 echo "$ev_warn" | grep -q 'CODE=1' && echo "$ev_warn" | grep -qi 'Communication:.*WARN' && echo "$ev_warn" | grep -q 'COMMUNICATION_SPOOL_BACKLOG' && ok "eval: spool backlog -> WARN/code1 + COMMUNICATION_SPOOL_BACKLOG reason" || no_fail "eval warn wrong: $ev_warn"

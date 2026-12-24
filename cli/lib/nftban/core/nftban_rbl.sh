@@ -1522,8 +1522,20 @@ nftban_rbl_get_severity() {
     esac
 }
 
+# Hand one RBL mail to the central mail library. The library is loaded here, on first use, as in
+# core/nftban_tunnel.sh; nothing loaded it before v1.242, so no RBL alert was ever sent.
+_nftban_rbl_submit_mail() {
+    if ! declare -F nftban_mail_alert >/dev/null 2>&1; then
+        # shellcheck source=/dev/null
+        source "${_NFTBAN_RBL_LIB_DIR}/core/nftban_mail.sh" || return 1
+    fi
+    nftban_mail_alert "$1" "$2" "$3" >/dev/null
+}
+
 nftban_rbl_send_alert() {
     # Send RBL listing alert
+    # Returns: 0 = handed to the mail system, 1 = not sent, 3 = same alert in the last 12 hours,
+    #          4 = no recipient configured
     # Args: $1 = IP address
     #       $2 = RBL domain
     #       $3 = reason
@@ -1534,18 +1546,18 @@ nftban_rbl_send_alert() {
     local reason="$3"
     local tag="${4:-unknown}"
 
-    # v1.19.0: Use alert throttle to prevent duplicate alerts (R07)
-    if declare -f nftban_should_alert &>/dev/null; then
-        if ! nftban_should_alert "rbl_${ip}_${rbl}" 43200; then
-            return 0  # Throttled (12-hour window per IP+RBL combination)
-        fi
-    fi
-
     # Per-module override: NFTBAN_RBL_ALERT_EMAIL, fallback: NFTBAN_MAIL_RECIPIENT
     local email="${NFTBAN_RBL_ALERT_EMAIL:-${NFTBAN_MAIL_RECIPIENT:-}}"
 
     if [[ -z "$email" ]]; then
-        return 0
+        return 4
+    fi
+
+    # v1.19.0: Use alert throttle to prevent duplicate alerts (R07)
+    if declare -f nftban_should_alert &>/dev/null; then
+        if ! nftban_should_alert "rbl_${ip}_${rbl}" 43200; then
+            return 3  # Throttled (12-hour window per IP+RBL combination)
+        fi
     fi
 
     nftban_rbl_log "WARN" "ALERT: IP=$ip listed on $rbl — reason: ${reason:-unknown} — sending to $email"
@@ -1613,13 +1625,11 @@ EOF
 
     # A2r: submit to the central authority so the attempt lands in the A2a delivery-log /
     # last-failure / spool (observable via 'nftban stats comms'). No direct transport.
-    if declare -F nftban_mail_alert >/dev/null 2>&1; then
-        nftban_mail_alert "$subject" "$body" "$email" || \
-            echo "Warning: RBL alert not delivered (spooled/degraded — see 'nftban stats comms')" >&2
-    else
-        nftban_mail_send "$body" "$email" 2>/dev/null || \
-            echo "Warning: Failed to send RBL alert email" >&2
-    fi
+    _nftban_rbl_submit_mail "$subject" "$body" "$email" && return 0
+    # It did not go out, so the 12-hour window must not hold back the next one.
+    declare -F nftban_clear_alert_throttle >/dev/null 2>&1 && nftban_clear_alert_throttle "rbl_${ip}_${rbl}" || true
+    echo "Warning: RBL alert not sent now (kept for a later try if it could be stored; see: nftban stats comms)" >&2
+    return 1
 }
 
 nftban_rbl_send_degraded_alert() {
@@ -1687,13 +1697,8 @@ EOF
 )
 
     # A2r: submit to the central authority (delivery-log / last-failure / spool via A2a).
-    if declare -F nftban_mail_alert >/dev/null 2>&1; then
-        nftban_mail_alert "[NFTBan] RBL monitoring degraded" "$body" "$email" || \
-            echo "Warning: RBL degraded alert not delivered (spooled/degraded)" >&2
-    else
-        nftban_mail_send "$body" "$email" 2>/dev/null || \
-            echo "Warning: Failed to send degraded alert email" >&2
-    fi
+    _nftban_rbl_submit_mail "[NFTBan] RBL monitoring degraded" "$body" "$email" || \
+        echo "Warning: RBL degraded alert not sent now (see: nftban stats comms)" >&2
 }
 
 # =============================================================================

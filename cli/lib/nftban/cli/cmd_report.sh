@@ -434,9 +434,9 @@ EOF
         echo "  └─ Run: nftban report email-setup"
         echo ""
         echo "Option 2: Manual Configuration"
-        echo "  1. Edit: /etc/nftban/conf.d/mail.conf"
-        echo "  2. Set: MAIL_ENABLED=\"true\""
-        echo "  3. Set: MAIL_TO=\"admin@example.com\""
+        echo "  1. Edit: /etc/nftban/conf.d/mail.conf.local"
+        echo "  2. Set: NFTBAN_MAIL_ENABLED=\"YES\""
+        echo "  3. Set: NFTBAN_MAIL_RECIPIENT=\"admin@example.com\""
         echo "  4. Configure SMTP settings (or use sendmail)"
         echo "  5. Test: nftban mail test"
         echo ""
@@ -577,10 +577,12 @@ nftban_report_cmd_email_setup() {
             echo ""
             read -p "Send test email to $user_email? (y/n): " send_test
             if [[ "${send_test,,}" == "y" ]]; then
-                if declare -f nftban_mail_send >/dev/null 2>&1; then
-                    nftban_mail_send "$user_email" "NFTBan Test Email" "This is a test email from NFTBan." || {
+                # v1.242: the test mail of 'nftban mail test'. The old call gave the address as
+                # the text and "NFTBan Test Email" as the address, so it always failed.
+                if declare -f nftban_mail_send_test >/dev/null 2>&1; then
+                    nftban_mail_send_test "$user_email" || {
                         echo "❌ Test email failed"
-                        echo "   Check /var/log/mail.log for details"
+                        echo "   See the log of your mail server (/var/log/maillog or /var/log/mail.log)"
                     }
                 else
                     echo "ℹ️  Mail module not loaded, skipping test"

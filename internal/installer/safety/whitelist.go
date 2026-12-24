@@ -10,7 +10,7 @@
 // meta:description="Seed /etc/nftban/whitelist.d/99-manual.conf with system IPs for source install"
 // meta:inventory.files="internal/installer/safety/whitelist.go"
 // meta:inventory.binaries=""
-// meta:inventory.env_vars="SSH_CLIENT"
+// meta:inventory.env_vars=""
 // meta:inventory.config_files="/etc/nftban/whitelist.d/99-manual.conf"
 // meta:inventory.systemd_units=""
 // meta:inventory.network=""
@@ -42,7 +42,6 @@ package safety
 import (
 	"fmt"
 	"net"
-	"os"
 	"strings"
 
 	"github.com/itcmsgr/nftban/internal/installer/executor"
@@ -89,7 +88,7 @@ const manualWhitelistHeader = `# ===============================================
 //     function is a no-op: the operator's content is preserved.
 //   - If the file does not exist OR contains only header/blank lines, the
 //     function writes a new file with the canonical header + detected system
-//     IPs (interface IPs + SSH-client IP from $SSH_CLIENT if set).
+//     interface IPs.
 //   - File mode and ownership match the shipped template:
 //     root:nftban 0640 (the payload package will set this; this package only
 //     writes content — ownership enforcement is payload's job).
@@ -160,8 +159,7 @@ func hasOperatorContent(exec executor.Executor, path string) bool {
 	return false
 }
 
-// detectSystemIPs returns a deduplicated list of interface IPs + the SSH
-// client IP (from $SSH_CLIENT). Best-effort: failures are logged at Debug
+// detectSystemIPs returns a deduplicated list of interface IPs. Best-effort: failures are logged at Debug
 // and skipped. Loopback and link-local addresses are excluded.
 func detectSystemIPs(exec executor.Executor, log *logging.Logger) []ipEntry {
 	seen := make(map[string]bool)
@@ -176,17 +174,10 @@ func detectSystemIPs(exec executor.Executor, log *logging.Logger) []ipEntry {
 		out = append(out, ipEntry{ip: ip, comment: comment})
 	}
 
-	// 1. SSH_CLIENT env (set by sshd for interactive sessions; format:
-	//    "client_ip client_port server_port"). Present when an admin is
-	//    installing over SSH — exactly the lockout-prevention target.
-	if sshClient := os.Getenv("SSH_CLIENT"); sshClient != "" {
-		fields := strings.Fields(sshClient)
-		if len(fields) > 0 && isRoutableIP(fields[0]) {
-			add(fields[0], "SSH installer client IP (auto-detected)")
-		}
-	}
+	// v1.242: the SSH client address is not written here. 99-manual.conf is permanent; the
+	// installer keeps that address for 30 minutes in 00-session.conf (AddSessionWhitelist).
 
-	// 2. Interface IPs via Go's net package. Filters to global-unicast
+	// Interface IPs via Go's net package. Filters to global-unicast
 	//    addresses (no loopback, no link-local) and excludes RFC 1918-only
 	//    environments from being seeded as public addresses — the file
 	//    format doesn't distinguish, but the comment text does.

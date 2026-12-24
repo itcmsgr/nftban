@@ -45,6 +45,21 @@ if [[ -f "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_timestamp.sh" ]]; then
     source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_timestamp.sh" || return 1
 fi
 
+# nftban_mail_load_config - load the mail settings (mail.conf < mail.conf.local < nftban.conf.local).
+# The 'nftban' command loads conf.d at its start. The programs that systemd starts directly (queue
+# worker, service alert, maintenance) read only nftban.conf, so they call this before they send.
+nftban_mail_load_config() {
+    local _mc="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d/mail.conf"
+    declare -F _source_local >/dev/null 2>&1 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/env.sh" 2>/dev/null || true
+    # shellcheck source=/dev/null
+    [[ ! -r "$_mc" ]] || source "$_mc" || true
+    if declare -F _source_local >/dev/null 2>&1; then
+        _source_local "${_mc}.local"
+        nftban_config_apply_final_operator_overlay
+    fi
+    return 0
+}
+
 # =============================================================================
 # CONFIGURABLE MAIL BINARY PATHS
 # =============================================================================
@@ -310,8 +325,8 @@ nftban_mail_status_summary() {
     if [[ -n "$recipient" ]]; then echo "  Recipient: ${recipient}"; else echo "  Recipient: (none configured)"; fi
     spool_dir="${NFTBAN_MAIL_SPOOL_DIR:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/mailspool}"
     if [[ -d "$spool_dir" ]]; then
-        spool_depth=$(find "$spool_dir" -name "*.mail" -type f 2>/dev/null | wc -l)
-        local _m; _m=$(find "$spool_dir" -name "*.mail" -type f -printf '%T@\n' 2>/dev/null | sort -n | head -n1)
+        spool_depth=$(find "$spool_dir" -mindepth 2 -maxdepth 2 -name "meta.sh" -type f 2>/dev/null | wc -l)
+        local _m; _m=$(find "$spool_dir" -mindepth 2 -maxdepth 2 -name "meta.sh" -type f -printf '%T@\n' 2>/dev/null | sort -rn | tail -n1)
         [[ -n "$_m" ]] && oldest_age=$(( $(date +%s) - ${_m%.*} ))
     fi
     echo "  Spool: depth=${spool_depth} oldest_age_s=${oldest_age}"
@@ -891,8 +906,9 @@ CURLEOF
             rm -f "$tmp_email"
             [[ -n "${_smtp_netrc:-}" ]] && rm -f "$_smtp_netrc"
 
-            # Return curl result
-            (( curl_result != 0 )) && return 1
+            # Return curl result. v1.242: '(( curl_result != 0 )) && return 1' left status 1 after a
+            # mail that WAS sent; it was reported as failed, sent again by the retry and spooled.
+            (( curl_result == 0 )) || return 1
             ;;
     esac
 
@@ -1175,14 +1191,14 @@ _mail_write_metrics() {
     local spool_dir="${NFTBAN_MAIL_SPOOL_DIR:-${NFTBAN_DATA_DIR}/mailspool}"
     local spool_depth=0
     if [[ -d "$spool_dir" ]]; then
-        spool_depth=$(find "$spool_dir" -name "*.mail" -type f 2>/dev/null | wc -l)
+        spool_depth=$(find "$spool_dir" -mindepth 2 -maxdepth 2 -name "meta.sh" -type f 2>/dev/null | wc -l)
     fi
 
     # A2a: age (seconds) of the oldest spooled mail, and the currently selected transport.
     local spool_oldest_age=0
     if [[ -d "$spool_dir" ]]; then
         local _oldest_mtime _now
-        _oldest_mtime=$(find "$spool_dir" -name "*.mail" -type f -printf '%T@\n' 2>/dev/null | sort -n | head -n1)
+        _oldest_mtime=$(find "$spool_dir" -mindepth 2 -maxdepth 2 -name "meta.sh" -type f -printf '%T@\n' 2>/dev/null | sort -rn | tail -n1)
         if [[ -n "$_oldest_mtime" ]]; then
             _now=$(date +%s 2>/dev/null || echo 0)
             spool_oldest_age=$(( _now - ${_oldest_mtime%.*} ))
@@ -1346,8 +1362,8 @@ nftban_mail_send_with_retry() {
         _mail_counter_inc "attempts" "$mta"
         _mail_log "INFO" "MAIL_SEND_ATTEMPT task_id=inline attempt=$attempt transport=$mta to=${recipient%%@*}@..."
 
-        # Try to send
-        if nftban_mail_send "$content_arg" "$recipient" 2>/dev/null; then
+        # Try to send (v1.242: with the subject of the caller; it was the general "Report from <host>")
+        if NFTBAN_MAIL_SUBJECT_OVERRIDE="${NFTBAN_MAIL_SUBJECT_OVERRIDE:-${3:-}}" nftban_mail_send "$content_arg" "$recipient" 2>/dev/null; then
             send_result=0
             _mail_counter_inc "success" "$mta"
             if type nftban_timestamp_unix &>/dev/null; then
@@ -1365,7 +1381,9 @@ nftban_mail_send_with_retry() {
 
         _mail_log "WARN" "MAIL_SEND_ATTEMPT failed attempt=$attempt/$max_retries error=$last_error"
 
-        # Calculate backoff
+        # Calculate backoff. v1.242: no wait after the last attempt; it did nothing, and the service
+        # alert unit (60 s limit) ended in it before the mail was stored for a later try.
+        [[ $attempt -lt $max_retries ]] || break
         local backoff_idx=$((attempt - 1))
         if [[ $backoff_idx -lt ${#backoffs[@]} ]]; then
             local sleep_time="${backoffs[$backoff_idx]}"
