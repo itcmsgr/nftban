@@ -24,11 +24,48 @@
 package main
 
 import (
+	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/itcmsgr/nftban/internal/installer/logging"
 )
+
+// v1.242 UPDATE-05: one console line with the count, every name in the log file.
+func TestIgnoredInheritedIsOneConsoleLine(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdout
+	os.Stdout = w
+	path := filepath.Join(t.TempDir(), "installer.log")
+	log := logging.New(path, false)
+	logIgnoredInherited(log, "shell function(s)", []string{"BASH_FUNC_a%%", "BASH_FUNC_b%%", "BASH_FUNC_c%%"})
+	logIgnoredInherited(log, "runtime path(s)", nil)
+	log.Close()
+	os.Stdout = old
+	_ = w.Close()
+	con, _ := io.ReadAll(r)
+	if n := strings.Count(string(con), "\n"); n != 1 || !strings.Contains(string(con), "ignored 3 shell function(s)") {
+		t.Errorf("console = %q, want one line with the count 3", con)
+	}
+	if strings.Contains(string(con), "BASH_FUNC_") {
+		t.Errorf("console names functions: %q", con)
+	}
+	file, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"BASH_FUNC_a%%", "BASH_FUNC_b%%", "BASH_FUNC_c%%"} {
+		if !strings.Contains(string(file), k) {
+			t.Errorf("log file lacks %s", k)
+		}
+	}
+}
 
 func TestScrubInheritedExportedFunctions(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {

@@ -381,8 +381,8 @@ assert_verified_tokens() { # outfile expected_version
         "NFTBAN_PERSISTED_STATE_VERSION"
     assert_eq "$ver"             "$(tok "$out" NFTBAN_EXPECTED_VERSION)" \
         "NFTBAN_EXPECTED_VERSION"
-    # verify_mode.go:150 passes installerExit=-1 — the verifier must not fabricate 0
-    assert_eq "-1"               "$(tok "$out" NFTBAN_INSTALLER_EXIT)" \
+    # the verifier does not know the installer's exit code: it must say so (v1.242; was "-1")
+    assert_eq "UNAVAILABLE"               "$(tok "$out" NFTBAN_INSTALLER_EXIT)" \
         "verifier NFTBAN_INSTALLER_EXIT sentinel"
 }
 

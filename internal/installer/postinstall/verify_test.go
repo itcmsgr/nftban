@@ -268,6 +268,21 @@ func TestOnlyCurrentCommittedVerifies(t *testing.T) {
 	}
 }
 
+// v1.242 UPDATE-03: an exit code the caller does not know is said to be unavailable, never -1.
+func TestInstallerExitTokenNamesUnavailable(t *testing.T) {
+	last := func(exit int) string {
+		toks := Result{Verdict: CurrentCommitted}.Tokens(Options{}, exit)
+		return toks[len(toks)-1]
+	}
+	for exit, want := range map[int]string{
+		-1: "NFTBAN_INSTALLER_EXIT=UNAVAILABLE", 0: "NFTBAN_INSTALLER_EXIT=0", 75: "NFTBAN_INSTALLER_EXIT=75",
+	} {
+		if got := last(exit); got != want {
+			t.Errorf("exit %d: %q, want %q", exit, got, want)
+		}
+	}
+}
+
 // Every path emits the complete token set, with UNKNOWN rather than blanks.
 func TestTokenSetIsCompleteOnEveryPath(t *testing.T) {
 	want := []string{
