@@ -8,7 +8,7 @@
 // meta:version="1.126.2"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-05-23"
-// meta:description="V126.2 regression guard for the FAILED_AUTHORITY_ABORT operator-friendly message: asserts report() emits the unified sudo-safe --repair recovery block (sudo + root-shell variants), Ctrl-C warning, dpkg-already-configured warning, kernel-verification commands, package-state observe-only commands, and conflict-list dynamic population. Asserts the broken legacy command forms are NOT emitted (NFTBAN_TAKEOVER=1 dpkg --configure nftban-core; generic FAILED block with --repair/firewall rebuild retry hints). Includes empty-Conflicts fallback case + ErrorLogOnly primitive unit test."
+// meta:description="V126.2 regression guard for the FAILED_AUTHORITY_ABORT operator-friendly message: asserts report() emits the unified sudo-safe --repair recovery block (sudo + root-shell variants), Ctrl-C warning, the dpkg --configure -a step after the repair (v1.242), kernel-verification commands, package-state observe-only commands, and conflict-list dynamic population. Asserts the broken legacy command forms are NOT emitted (NFTBAN_TAKEOVER=1 dpkg --configure nftban-core; generic FAILED block with --repair/firewall rebuild retry hints). Includes empty-Conflicts fallback case + ErrorLogOnly primitive unit test."
 // meta:input="state.StateFile{State=StateFailedAbort, Conflicts=...} via in-memory construction; stdout+stderr+log file captured via os.Pipe redirection"
 // meta:output="t.Errorf on missing INCLUDE strings, present EXCLUDE strings, or missing log-file audit trail"
 // meta:depends="testing,bytes,io,os,strings,internal/installer/logging,internal/installer/state"
@@ -143,7 +143,10 @@ func TestReportFailedAbortV126_2HotfixMessage(t *testing.T) {
 		// REV 4 Ctrl-C warning (operator dns1 evidence)
 		"do not press Ctrl+C",
 		// REV 4 dpkg-already-configured warning
-		"do not run dpkg --configure",
+		// v1.242 (owner 2026-12-24): the package reports the failure, so dpkg --configure -a finishes
+		// it after the repair. The text said "do not run dpkg --configure" before.
+		"is reported as FAILED while NFTBan is",
+		"        dpkg --configure -a",
 		// Conflict list dynamically populated from sf.Conflicts
 		"• UFW",
 		"• iptables-nft",

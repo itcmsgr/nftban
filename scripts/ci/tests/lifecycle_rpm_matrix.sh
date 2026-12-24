@@ -313,7 +313,14 @@ else
     ok "controlled injection: exclusive flock held on $LOCK"
     o="$W/r4.txt"; rc="$(reinst "$CAND" "$o")"
     release_lock
-    eq 0 "$rc" "dnf reports success (mechanical completion)"
+    # v1.242: the post scriptlet fails. rpm itself does not pass that on as its exit (measured in
+    # build-packages.yml Phase 7b), so the exit is shown and the reported scriptlet failure counts.
+    echo "  dnf exit: $rc"
+    if grep -qE '(%post|POSTIN).*scriptlet' "$o" && grep -q 'PACKAGE STEP FAILED: the NFTBan installer ended with exit 75' "$o"; then
+        ok "the failed installer step is reported by the package and by rpm"
+    else
+        bad "the failed installer step is not reported"
+    fi
     eq 75 "$(tok "$o" NFTBAN_PACKAGE_INSTALLER_EXIT)" "NFTBAN_PACKAGE_INSTALLER_EXIT"
     eq 2  "$(tok "$o" NFTBAN_PACKAGE_VERIFY_EXIT)"    "NFTBAN_PACKAGE_VERIFY_EXIT"
     eq NO "$(tok "$o" NFTBAN_PACKAGE_POSTINSTALL_VERIFIED)" "POSTINSTALL_VERIFIED"
@@ -477,6 +484,7 @@ if [[ ! -s "$scr" ]]; then skip "could not extract %post from the package"; else
       o="$W/r11.txt"
       ( set +e; INSTALL_MODE=install sh -e "$scr" 1 >"$o" 2>&1; echo "rc=$?" >>"$o" ) || true
       eq 127 "$(tok "$o" NFTBAN_PACKAGE_INSTALLER_EXIT)" "NFTBAN_PACKAGE_INSTALLER_EXIT"
+      grep -qx 'rc=1' "$o" && ok "the scriptlet fails when there is no installer" || bad "the scriptlet does not fail when there is no installer"
       eq 127 "$(tok "$o" NFTBAN_PACKAGE_VERIFY_EXIT)"    "NFTBAN_PACKAGE_VERIFY_EXIT"
       eq NO  "$(tok "$o" NFTBAN_PACKAGE_POSTINSTALL_VERIFIED)" "POSTINSTALL_VERIFIED"
       if grep -qE 'NFTBAN_INSTALL_ATTEMPT_VERDICT=' "$o"; then

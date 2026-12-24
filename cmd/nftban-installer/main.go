@@ -941,11 +941,10 @@ func report(sf *state.StateFile, log *logging.Logger) int {
 		// this message (postinst scripts shall not duplicate it).
 		//
 		// Critical correctness fixes from dns1 evidence + Gemini/ChatGPT review:
-		//   - PRIOR DEB message instructed `NFTBAN_TAKEOVER=1 dpkg --configure nftban-core`
-		//     which fails with "package already installed and configured" because dpkg
-		//     considers the package configured after postinst returned (even with exit 3).
-		//     The verified-working recovery path is `nftban-installer --repair`, which
-		//     handles the FAILED_AUTHORITY_ABORT state-machine resume.
+		//   - the recovery path is `nftban-installer --repair`, which handles the
+		//     FAILED_AUTHORITY_ABORT state-machine resume. v1.242: the DEB postinst now fails with
+		//     this state, so dpkg keeps the package unconfigured and `dpkg --configure -a` finishes
+		//     it AFTER the repair. Before the repair it only ends here again.
 		//   - PRIOR two-line `export NFTBAN_TAKEOVER=1 / sudo command` form was silently
 		//     stripped by `sudoers env_reset` defaults. The inline `sudo VAR=value command`
 		//     form survives env_reset.
@@ -1037,10 +1036,11 @@ func report(sf *state.StateFile, log *logging.Logger) int {
 		log.Result("    Validate). Interrupting it can leave the install in an intermediate state")
 		log.Result("    requiring another --repair run.")
 		log.Result("")
-		log.Result("IMPORTANT — do not run dpkg --configure or rpm --reinstall again.")
-		log.Result("    If a package-manager command says \"package nftban-core is already installed")
-		log.Result("    and configured\", that is normal. The package manager has nothing left to do.")
-		log.Result("    Use the --repair command above instead.")
+		log.Result("IMPORTANT — a package install or upgrade is reported as FAILED while NFTBan is")
+		log.Result("    not active. First finish the takeover with the --repair command above.")
+		log.Result("    Then, on Debian/Ubuntu, finish the package:")
+		log.Result("        dpkg --configure -a")
+		log.Result("    On RHEL/CentOS/AlmaLinux/Rocky there is nothing more to run.")
 		log.Result("")
 		log.Result("If this server is managed by a control panel such as DirectAdmin, cPanel,")
 		log.Result("Plesk, or Webmin, make sure you understand which firewall currently protects")
@@ -1055,6 +1055,9 @@ func report(sf *state.StateFile, log *logging.Logger) int {
 		log.Result("No firewall takeover has been performed.")
 		log.Result("Your existing firewall setup remains in control.")
 		log.Result("NFTBan will remain installed but inactive until you approve takeover.")
+		log.Result("On Debian/Ubuntu, each apt install, upgrade or remove then tries this package step")
+		log.Result("again and ends with an error for nftban-core; the other packages are still")
+		log.Result("processed. To end that without a takeover: apt-get remove nftban-core")
 		log.Result("")
 		log.Result("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 		log.Result("After Running Option 1: Verify Status")

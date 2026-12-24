@@ -181,13 +181,19 @@ _probe_rpm_owns_nftban() {
 }
 
 _probe_dpkg_owns_nftban() {
-    # Returns 0 if dpkg db reports ownership (installed ^ii), non-zero otherwise.
+    # Returns 0 if dpkg db reports ownership (files of the package installed), non-zero otherwise.
+    # v1.242: U, F, W and t (unpacked, half-configured, waiting for a trigger) own the files too. A
+    # package whose installer failed stays "iF"; with "^ii" only, the host was "mixed" or "unknown"
+    # and 'nftban update' refused to run there.
     if [[ -n "${NFTBAN_TEST_DPKG_OWNS:-}" ]]; then
         [[ "$NFTBAN_TEST_DPKG_OWNS" == "yes" ]] && return 0 || return 1
     fi
     command -v dpkg &>/dev/null || return 1
-    dpkg -l nftban 2>/dev/null | grep -q "^ii" || \
-    dpkg -l nftban-core 2>/dev/null | grep -q "^ii"
+    local pkg
+    for pkg in nftban nftban-core; do
+        case $'\n'"$(dpkg -l "$pkg" 2>/dev/null)" in *$'\n'i[iUFWt]*) return 0 ;; esac
+    done
+    return 1
 }
 
 _probe_git_repo_present() {

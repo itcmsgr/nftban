@@ -524,6 +524,26 @@ assert_dpkg_installed() {
     assert_eq "ii" "$st" "dpkg database status"
 }
 
+# v1.242 (owner 2026-12-24): the package reports the failure of its installer. 0, 1 and 14 are
+# results of a finished run (apt 0, status ii); every other result leaves nftban-core
+# half-configured and apt fails.
+assert_package_reports_installer() { # outfile rc label
+    local n; n="$(tok "$1" NFTBAN_PACKAGE_INSTALLER_EXIT)"
+    case "$n" in
+        0|1|14)
+            assert_eq "0" "$2" "$3: apt-get exit after installer exit $n"
+            assert_eq "ii" "$(dpkg_status)" "$3: dpkg status after installer exit $n" ;;
+        *)
+            assert_eq "100" "$2" "$3: apt-get exit after installer exit ${n:-<absent>}"
+            assert_eq "iF" "$(dpkg_status)" "$3: dpkg status after installer exit ${n:-<absent>}"
+            if grep -aq "PACKAGE STEP FAILED: the NFTBan installer ended with exit ${n}" "$1"; then
+                assert 0 "$3: the package names the failed installer step"
+            else
+                assert 1 "$3: the package does not name the failed installer step"
+            fi ;;
+    esac
+}
+
 # operator-override fixtures (conffiles: build_nftban.sh:2024-2048; *.local excluded)
 OPERATOR_MARK="# NFTBAN-LIFECYCLE-HARNESS-OPERATOR-MARK"
 is_immutable() { # file -> 0 if the immutable flag is set
@@ -875,10 +895,9 @@ case_L4() {
     release_lock_holder
     snapshot "L4 post"
 
-    # 1. The package manager reports mechanical completion ...
-    assert_eq "0" "$rc" "apt-get reports success (mechanical completion)"
-    assert_dpkg_installed
-    # ... 2. while the machine-readable result does NOT claim verified success.
+    # 1. The package manager reports the failed installer step ...
+    assert_package_reports_installer "$out" "$rc" "L4"
+    # ... 2. and the machine-readable result does NOT claim verified success.
     assert_eq "75"           "$(tok "$out" NFTBAN_PACKAGE_INSTALLER_EXIT)"     "NFTBAN_PACKAGE_INSTALLER_EXIT"
     assert_eq "2"            "$(tok "$out" NFTBAN_PACKAGE_VERIFY_EXIT)"        "NFTBAN_PACKAGE_VERIFY_EXIT"
     assert_eq "NO"           "$(tok "$out" NFTBAN_PACKAGE_POSTINSTALL_VERIFIED)" "NFTBAN_PACKAGE_POSTINSTALL_VERIFIED"
@@ -895,12 +914,11 @@ case_L4() {
     else
         assert 1 "install_state MUTATED during a transaction that never began (${ts_before} -> $(statefield INSTALL_TIMESTAMP))"
     fi
-    # 4. Scriptlet rc=0 is what makes the defect invisible to apt — assert it explicitly.
-    if grep -aqE 'dpkg: error processing package nftban-core' "$out"; then
-        assert 1 "postinst scriptlet reported an error to dpkg (want a clean rc=0 scriptlet)"
-    else
-        assert 0 "postinst scriptlet exited 0 — apt stays green, only the tokens carry the truth"
-    fi
+    # 4. With the lock free, dpkg --configure -a finishes the package.
+    local rcf=0
+    dpkg --configure -a >"${WORKDIR}/L4_finish.txt" 2>&1 || rcf=$?
+    assert_eq "0" "$rcf" "L4: dpkg --configure -a after the lock is free"
+    assert_dpkg_installed
 }
 
 case_L5() {
@@ -959,8 +977,7 @@ case_L5() {
     fi
     assert 0 "historical install_state byte-identical after the transaction (${ts_before})"
 
-    assert_eq "0" "$rc" "apt-get exit — the package transaction still completes mechanically"
-    assert_dpkg_installed
+    assert_package_reports_installer "$out" "$rc" "L5"
     assert_eq "STALE_STATE" "$(tok "$out" NFTBAN_INSTALL_ATTEMPT_VERDICT)" "NFTBAN_INSTALL_ATTEMPT_VERDICT"
     assert_eq "NO"          "$(tok "$out" NFTBAN_INSTALL_VERIFIED)"        "NFTBAN_INSTALL_VERIFIED"
     assert_eq "NO"          "$(tok "$out" NFTBAN_PACKAGE_POSTINSTALL_VERIFIED)" "NFTBAN_PACKAGE_POSTINSTALL_VERIFIED"
@@ -977,11 +994,6 @@ case_L5() {
         return 0
     else
         assert 0 "installer exit ${iexit:-<absent>} is not 75 — a distinct mechanism from L4"
-    fi
-    if grep -aqE 'dpkg: error processing package nftban-core' "$out"; then
-        assert 1 "postinst scriptlet reported an error to dpkg (want rc=0)"
-    else
-        assert 0 "postinst scriptlet exited 0"
     fi
     # leave the host clean for the next case
     reset_to_absent
@@ -1032,7 +1044,7 @@ case_L6() {
         rc="$(pkg_install "$CANDIDATE_DEB" "$out6a")"
         t1="$(date -u +%s)"
         snapshot "6a post"
-        assert_eq "0" "$rc" "6a: apt-get still reports success (the whole point of Item 2)"
+        assert_package_reports_installer "$out6a" "$rc" "6a"
         l6_expect_terminal "$out6a" "FAILED_NO_FIREWALL" "INSTALL_FAILED" "6a"
         l6_expect_current_not_stale "$t0" "$t1" "6a"
         unmask_unit nftables.service
@@ -1059,7 +1071,7 @@ case_L6() {
             assert 1 "6b: postinst aborted at the CVE inet-filter guard (postinst:99-103) before the installer ran — precondition invalid"
         else
             assert 0 "6b: CVE inet-filter guard did not pre-empt the installer"
-            assert_eq "0" "$rcb" "6b: apt-get still reports success"
+            assert_package_reports_installer "$out6b" "$rcb" "6b"
             assert_eq "3" "$(tok "$out6b" NFTBAN_PACKAGE_INSTALLER_EXIT)" \
                 "6b: NFTBAN_PACKAGE_INSTALLER_EXIT (ExitAborted, machine.go:219)"
             l6_expect_terminal "$out6b" "FAILED_AUTHORITY_ABORT" "INSTALL_FAILED" "6b"
@@ -1087,7 +1099,7 @@ case_L6() {
         rcc="$(pkg_reinstall "$CANDIDATE_DEB" "$out6c")"
         t1c="$(date -u +%s)"
         snapshot "6c post"
-        assert_eq "0" "$rcc" "6c: apt-get still reports success"
+        assert_package_reports_installer "$out6c" "$rcc" "6c"
         assert_eq "1" "$(tok "$out6c" NFTBAN_PACKAGE_INSTALLER_EXIT)" \
             "6c: NFTBAN_PACKAGE_INSTALLER_EXIT (ExitDegraded, machine.go:217)"
         l6_expect_terminal "$out6c" "DEGRADED" "INSTALL_DEGRADED" "6c"
@@ -1116,8 +1128,12 @@ case_L7() {
         reset_to_absent
         pkg_install "$CANDIDATE_DEB" "${WORKDIR}/L7_pre_install.txt" >/dev/null
     fi
-    if [[ "$(dpkg_status)" != "ii" ]]; then
-        case_skip "L7 needs an installed package; dpkg status is $(dpkg_status)"
+    # v1.242: in a container without an SSH server the installer cannot finish and the package stays
+    # half-configured. Its files are installed, so the removal can be tested; on a VM it must be ii.
+    local l7_want="ii"
+    if [[ "${NFTBAN_MATRIX_VM_ASSERTIONS:-1}" == "0" && "$(statefield INSTALL_STATE)" == "FAILED_SSH_UNKNOWN" ]]; then l7_want="iF"; fi
+    if [[ "$(dpkg_status)" != "$l7_want" ]]; then
+        case_skip "L7 needs an installed package ($l7_want); dpkg status is $(dpkg_status)"
         return 0
     fi
     # Package-owned inventory + the maintainer scripts as shipped. The verifier
@@ -1574,8 +1590,8 @@ case_L11() {
     rc="$(pkg_reinstall "$bad" "$out")"
     snapshot "L11 post"
 
-    # The package manager still reports mechanical completion ...
-    assert_eq "0" "$rc" "apt-get reports success (mechanical completion over a firewall-less host)"
+    # The package manager reports the failure ...
+    assert_package_reports_installer "$out" "$rc" "L11"
     # ... and the installer genuinely never ran.
     if [[ -x "$INSTALLER" ]]; then
         assert 1 "installer is still executable — the injection did not take, assertions below prove nothing"
