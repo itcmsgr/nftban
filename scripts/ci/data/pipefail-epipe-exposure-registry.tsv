@@ -371,9 +371,6 @@ product	cli/lib/nftban/core/nftban_mail.sh	705e2291cb4906c6	1	head	A	n/a	UNVERIF
 product	cli/lib/nftban/core/nftban_mail.sh	8c0a5ecffb846785	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_mail.sh	ba94c8fe23648f64	1	grep-q	A	n/a	UNVERIFIED	fn=nftban_mail_check_ports; security_or_count_surface=YES; MEASURED 65024 on the shape; prod ruleset 168-196KB (fleet record)
 product	cli/lib/nftban/core/nftban_mail.sh	fb1a9c3837c261f0	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
-product	cli/lib/nftban/core/nftban_output.sh	11086ed96c71ac78	1	grep-q	B	n/a	UNVERIFIED	-
-product	cli/lib/nftban/core/nftban_output.sh	5712880c1aaee1c4	1	grep-q	A	n/a	UNVERIFIED	fn=nftban_center_text; security_or_count_surface=YES; MEASURED 65024 on the shape; prod ruleset 168-196KB (fleet record)
-product	cli/lib/nftban/core/nftban_output.sh	654a6e71c6fc7c0d	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_portscan.sh	4422ac319de7ba69	1	head	C	shared	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_portscan.sh	b8a47983351c6530	1	head	C	shared	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_portscan.sh	c04c895e470c4802	1	head	C	shared	UNVERIFIED	-
