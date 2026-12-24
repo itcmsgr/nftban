@@ -71,7 +71,7 @@ no(){ printf '  [FAIL] %s\n' "$1"; FAIL=$((FAIL+1)); FAILED+=("$1"); }
 has(){ [[ "$1" == *"$2"* ]]; }
 # line-exact membership (an address is a whole line, not a substring — '::1' must
 # not match inside '2a01:…::1').
-hasline(){ printf '%s\n' "$1" | grep -qxF "$2"; }
+hasline(){ grep -qxF -- "$2" <<< "$1"; }   # no pipe: grep -q ends early and pipefail turned that into a failure
 
 # ---------------------------------------------------------------------------
 # Stubbed `ip`: a fixed interface set exercising every classification branch.
@@ -208,6 +208,59 @@ rm -rf "$_sfx_dir"
 # JSON projection carries same addresses
 J="$(nftban_hostaddr_inventory --json)"
 has "$J" '"address":"2001:2::1"' && has "$J" '"scope":"public"' && ok "JSON inventory carries full fields" || no "JSON inventory malformed"
+
+# ---------------------------------------------------------------------------
+# v1.242 (BUG-RBL-CHECK-UNIT-IP-TOOL-DENIED-EL9): `ip` cannot be run -> the same addresses from
+# the kernel files (fixture; reserved test addresses, nothing on the host is read).
+# ---------------------------------------------------------------------------
+_pf="$_HI/proc"; mkdir -p "$_pf/net" "$_pf/sys/lo" "$_pf/sys/eth0" "$_pf/sys/down0"
+printf '0x9\n' > "$_pf/sys/lo/flags"; printf '0x1003\n' > "$_pf/sys/eth0/flags"; printf '0x1002\n' > "$_pf/sys/down0/flags"
+cat > "$_pf/net/fib_trie" <<'EOF'
+Main:
+  +-- 0.0.0.0/0 3 0 5
+     |-- 0.0.0.0
+        /0 universe UNICAST
+Local:
+  +-- 0.0.0.0/0 3 0 5
+     |-- 10.0.0.5
+        /32 host LOCAL
+     |-- 10.0.0.255
+        /32 link BROADCAST
+     |-- 127.0.0.1
+        /32 host LOCAL
+     |-- 198.18.0.1
+        /32 host LOCAL
+     |-- 198.19.7.7
+        /32 host LOCAL
+EOF
+printf 'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n' > "$_pf/net/route"
+printf 'eth0\t00000000\t010012C6\t0003\t0\t0\t100\t00000000\t0\t0\t0\n' >> "$_pf/net/route"
+printf 'eth0\t000012C6\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0\n' >> "$_pf/net/route"
+printf 'br0\t0000000A\t00000000\t0001\t0\t0\t100\t000000FF\t0\t0\t0\n' >> "$_pf/net/route"
+printf 'eth0\t0000000A\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0\n' >> "$_pf/net/route"
+cat > "$_pf/net/if_inet6" <<'EOF'
+00000000000000000000000000000001 01 80 10 80       lo
+20010002000000000000000000000001 02 40 00 80     eth0
+2001000200000001000000000000dead 02 40 00 01     eth0
+2001000200000000000000000000beef 02 40 00 40     eth0
+20010002000000000000000000000bad 02 40 00 20     eth0
+20010002000000000000000000000d0d 03 40 00 80    down0
+fe800000000000000000000000000001 02 40 20 80     eth0
+EOF
+_noip() { ( unset -f ip; _nftban_hostaddr_scan_ip() { return 0; }; export _NFTBAN_HOSTADDR_PROC_NET="$_pf/net" _NFTBAN_HOSTADDR_SYS_NET="$_pf/sys"; "$@" ); }
+for _loc in C en_US.UTF-8 el_GR.UTF-8 zh_CN.UTF-8; do
+    _r="$(LC_ALL=$_loc _noip nftban_hostaddr_project_rbl 2>/dev/null | paste -sd' ')"
+    [[ "$_r" == "198.18.0.1 198.19.7.7 2001:2::1" ]] && ok "P1 [$_loc] no ip tool: public addresses from the kernel files" || no "P1 [$_loc] got '$_r'"
+done
+_inv="$(_noip nftban_hostaddr_inventory)"
+_row() { hasline "$_inv" "$(printf '%s\t%s\t%s\t%s\t%s\tinterface' "$@")"; }
+_row 198.18.0.1 ipv4 public eth0 preferred && _row 10.0.0.5 ipv4 private eth0 preferred && _row 127.0.0.1 ipv4 loopback lo preferred \
+    && _row 198.19.7.7 ipv4 public - preferred && ok "P2 IPv4 rows: interface by longest connected network, '-' when none" || no "P2 rows: $_inv"
+_row ::1 ipv6 loopback lo preferred && _row 2001:2:0:1::dead ipv6 public eth0 temporary && _row 2001:2::beef ipv6 public eth0 tentative \
+    && _row 2001:2::bad ipv6 public eth0 deprecated && _row fe80::1 ipv6 link-local eth0 preferred && ok "P3 IPv6 rows: short form and state" || no "P3 rows: $_inv"
+{ ! has "$_inv" "10.0.0.255"; } && ok "P4 broadcast address is not an own address" || no "P4 broadcast listed"
+_w="$(_noip nftban_hostaddr_project_whitelist)"
+hasline "$_w" 10.0.0.5 && hasline "$_w" 2001:2::d0d && ! hasline "$_w" 127.0.0.1 && ok "P5 whitelist projection without the ip tool" || no "P5 $_w"
 
 # ---------------------------------------------------------------------------
 # Critical-IP IPv6-safe parsing (source RBL core; keep the stubbed ip)
