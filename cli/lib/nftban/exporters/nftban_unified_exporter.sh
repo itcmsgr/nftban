@@ -53,7 +53,7 @@ set -Eeuo pipefail
 # ERR trap previously logged it as ERROR: at whatever random line SIGTERM landed on
 # (whack-a-mole vs the v1.143.1 Phase-3 per-site guards). Now: rc>=128 → one INFO line
 # (graceful interruption, no ERROR); rc<128 (real command/logic failure) keeps the
-# loud diagnosable ERROR: line + re-raises rc. EXIT/TERM cleanup trap (below) still runs.
+# loud diagnosable ERROR: line + re-raises rc. EXIT cleanup trap (below) still runs.
 # shellcheck disable=SC2154  # 'rc' is assigned (rc=$?) inside the single-quoted trap body
 trap 'rc=$?; if [[ "$rc" -ge 128 ]]; then printf "INFO: nftban-unified-exporter interrupted by signal (rc=%s) at %s:%s; next scheduled run will collect\n" "$rc" "${BASH_SOURCE[0]##*/}" "${LINENO}" >&2; exit "$rc"; fi; printf "ERROR: nftban-unified-exporter aborted rc=%s at %s:%s fn=%s cmd=[%s]\n" "$rc" "${BASH_SOURCE[0]##*/}" "${LINENO}" "${FUNCNAME[0]:-main}" "${BASH_COMMAND}" >&2; exit "$rc"' ERR
 
@@ -185,8 +185,13 @@ done
 # Cleanup temporary variables
 unset _exporter_modules _module _module_path _exporter_dir
 
-# Setup cleanup trap (function from helpers module)
-trap cleanup_temp_files EXIT INT TERM HUP
+# Cleanup on every exit; a stop signal ENDS the run (functions from helpers module).
+# v1.242: cleanup_temp_files itself was the INT/TERM/HUP handler. It returns, so the run went on
+# after a stop signal until systemd killed it (TimeoutStopSec=30s).
+trap cleanup_temp_files EXIT
+trap 'stop_on_signal 130' INT
+trap 'stop_on_signal 143' TERM
+trap 'stop_on_signal 129' HUP
 
 # =============================================================================
 # MAIN

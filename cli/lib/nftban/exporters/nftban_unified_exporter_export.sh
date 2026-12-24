@@ -272,6 +272,7 @@ export_zabbix() {
     # Create zabbix_sender input file
     local tmp_file
     tmp_file=$(nftban_mktemp)
+    EXPORTER_SCRATCH_FILES+=("$tmp_file")
     # $tmp_file must expand at set-time, not trap execution-time
     # shellcheck disable=SC2064
     trap "rm -f '$tmp_file'" RETURN
@@ -351,7 +352,9 @@ export_zabbix() {
     # Write ZBXD protocol packet to temp file (more reliable than piping)
     local zabbix_pkt zabbix_body
     zabbix_pkt=$(nftban_mktemp)
+    EXPORTER_SCRATCH_FILES+=("$zabbix_pkt")
     zabbix_body=$(nftban_mktemp)
+    EXPORTER_SCRATCH_FILES+=("$zabbix_body")
     # shellcheck disable=SC2064
     trap "rm -f '$tmp_file' '$zabbix_pkt' '$zabbix_body'" RETURN
 
@@ -482,6 +485,7 @@ export_connectors() {
                     fi
                     netrc_file=$(nftban_mktemp nftban-es-netrc) || {
                         record_export_result "elasticsearch" "false" "mktemp_failed"; any_failed=1; continue; }
+                    EXPORTER_SCRATCH_FILES+=("$netrc_file")
                     es_host=$(echo "$url" | sed -E 's|https?://([^/:]+).*|\1|')
                     printf 'machine %s login %s password %s\n' "$es_host" "$CONNECTOR_ES_USER" "$CONNECTOR_ES_PASS" > "$netrc_file"
                 fi
