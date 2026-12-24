@@ -214,7 +214,7 @@
     "email": {
       "description": "Email delivery via sendmail/SMTP",
       "config_file": "conf.d/mail.conf",
-      "config_keys": ["NFTBAN_MAIL_ENABLED", "NFTBAN_MAIL_DAILY_REPORT"],
+      "config_keys": ["NFTBAN_MAIL_ENABLED", "STATS_EMAIL_ENABLED", "STATS_EMAIL_RECIPIENTS"],
       "template": "email/report_template.html",
       "attachment_formats": ["csv"],
       "max_attachment_size_mb": 10
@@ -426,7 +426,6 @@
     ],
     "mail.conf": [
       "NFTBAN_MAIL_ENABLED",
-      "NFTBAN_MAIL_DAILY_REPORT",
       "NFTBAN_MAIL_TO",
       "NFTBAN_MAIL_FROM",
       "NFTBAN_SMTP_HOST",

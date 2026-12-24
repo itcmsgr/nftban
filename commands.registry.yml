@@ -3067,6 +3067,7 @@ mail:
   output_modes: [json, text]
   has_json: true
   examples:
+    - "nftban mail setup admin@example.com --all   # also the daily report by email"
     - "nftban mail status"
     - "nftban mail port-status"
     - "nftban mail test"
