@@ -68,19 +68,21 @@ printf '%s\n' '2026-12-24T10:00:00Z [INFO] ok' \
   '  feeds: UNAVAILABLE — result could not be established (rc=1); this is NOT a clean result' \
   '2026-12-24T10:00:01Z [ERROR] step broke' '2026-12-24T10:00:02Z [WARN] plain warning' > "$W/i.log"
 : > "$W/boot/vmlinuz-6.8.0-49-generic"; : > "$W/boot/vmlinuz-6.8.0-101-generic"; : > "$W/boot/vmlinuz-9.9.9-1-rescue-x"
-_NFTBAN_RECORD_WITHHELD=2; _NFTBAN_RUN_ERROR_LINES=()
+_NFTBAN_RUN_ERROR_LINES=()
+n=$(grep -c '"redaction":"failed"' "$W/run.jsonl")
 _update_log ERROR "backup step failed" 2>/dev/null
 _update_classify_warnings "$W/i.log" 0; _update_collect_findings
 [[ "$_NFTBAN_WARN_REAL" -eq 7 ]] && ok "B 7 items counted" || no "B count=$_NFTBAN_WARN_REAL" "$(printf '%s\n' "${_NFTBAN_WARN_REAL_LINES[@]}")"
 out=$(_update_render_actionable_warnings "$W/run" "$W/i.log")
-for s in "run record incomplete" "running 6.8.0-49-generic, installed 6.8.0-101-generic" "redaction failed (temp file)" \
+for s in "run record incomplete: redaction failed in $n event(s)" "running 6.8.0-49-generic, installed 6.8.0-101-generic" "redaction failed (temp file)" \
          "feeds: UNAVAILABLE" "nftban feeds status" "step broke" "backup step failed" "plain warning" "plan a restart"; do
     [[ "$out" == *"$s"* ]] && ok "B shows: $s" || no "B lacks: $s" "$out"
 done
 [[ "$(grep -c 'effect:' <<<"$out")" -eq 6 && "$(grep -c 'next:' <<<"$out")" -eq 6 ]] && ok "B effect and next action for each finding" || no "B advice" "$out"
 
 echo "== C: a clean run stays clean =="
-rm -f "$W/boot/vmlinuz-6.8.0-101-generic"; _NFTBAN_RECORD_WITHHELD=0; _NFTBAN_RUN_ERROR_LINES=()
+rm -f "$W/boot/vmlinuz-6.8.0-101-generic"; [[ "$(_update_final_summary COMMITTED 1 2 3 0 PASS)" == *"Run record:"*"INCOMPLETE (redaction failed in $n event(s))"* ]] && ok "B the summary says that the record is incomplete" || no "B Run record line"
+: > "$W/run.jsonl"; _NFTBAN_RECORD_WITHHELD=0; _NFTBAN_RUN_ERROR_LINES=()
 echo '2026-12-24T10:00:00Z [INFO] ok' > "$W/i.log"
 _update_classify_warnings "$W/i.log" 0; _update_collect_findings
 [[ "$_NFTBAN_WARN_REAL" -eq 0 && -z "$(_update_render_actionable_warnings "$W/run" "$W/i.log")" ]] && ok "C nothing counted, nothing shown" || no "C" "$_NFTBAN_WARN_REAL"

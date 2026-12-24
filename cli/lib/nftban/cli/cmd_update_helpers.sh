@@ -322,8 +322,11 @@ _update_pending_restart() {
 # so the ten-line limit of the renderer never hides them. Call after _update_classify_warnings.
 _update_collect_findings() {
     local found=() why=""
-    [[ "${_NFTBAN_RECORD_WITHHELD:-0}" -gt 0 ]] \
-        && found+=("run record incomplete: redaction failed for ${_NFTBAN_RECORD_WITHHELD} value(s)")
+    _NFTBAN_RECORD_FAILED_EVENTS=0
+    [[ -r "${FORENSIC_JSONL:-}" ]] \
+        && _NFTBAN_RECORD_FAILED_EVENTS=$(grep -c '"redaction":"failed"' "$FORENSIC_JSONL" 2>/dev/null || true)
+    [[ "${_NFTBAN_RECORD_FAILED_EVENTS:-0}" -gt 0 ]] \
+        && found+=("run record incomplete: redaction failed in ${_NFTBAN_RECORD_FAILED_EVENTS} event(s), ${_NFTBAN_RECORD_WITHHELD:-0} value(s) withheld")
     why=$(_update_pending_restart) && found+=("$why")
     found+=("${_NFTBAN_RUN_ERROR_LINES[@]}")
     _NFTBAN_WARN_REAL_LINES=("${found[@]}" "${_NFTBAN_WARN_REAL_LINES[@]}")
@@ -436,6 +439,8 @@ _update_final_summary() {
     [[ -n "$ready" ]]       && printf '  │ %-18s %s\n' "Upgrade readiness:" "$ready"
     [[ -n "$action" ]]      && printf '  │ %-18s %s\n' "Action needed:" "$action"
     printf '  │ %-18s %s\n' "Completed phases:" "${phases_done}/${phases_total}"
+    [[ "${_NFTBAN_RECORD_FAILED_EVENTS:-0}" -gt 0 ]] \
+        && printf '  │ %-18s %s\n' "Run record:" "INCOMPLETE (redaction failed in ${_NFTBAN_RECORD_FAILED_EVENTS} event(s))"
     printf '  │ %-18s %s\n' "Run ID:"          "$run_id"
     printf '  │ %-18s %s\n' "Log dir:"         "$log_dir"
     printf '  │ %-18s %s\n' "Log:"             "$log_path"

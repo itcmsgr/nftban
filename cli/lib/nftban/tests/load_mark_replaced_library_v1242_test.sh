@@ -73,16 +73,33 @@ out=$(NFTBAN_LIB_DIR="$LIBROOT" bash -c '
     nftban_mktemp() { echo kept; }; source "$1/lib/nft_writers.sh"; nftban_mktemp' _ "$LIBROOT" 2>&1) || true
 [[ "$out" == $'fd=7\nkept' ]] && ok "B descriptor kept, complete library skipped" || no "B" "$out"
 
-echo "== C: redactor after the swap (writers library of v1.240: mark set, no nftban_mktemp) =="
-for loc in C en_US.UTF-8 el_GR.UTF-8 zh_CN.UTF-8; do
+# What the running process of a start version has loaded: v1.236 to v1.239 only the mark and the
+# section function, v1.240 also nftban_root_lock_path, v1.241.1 everything.
+cat > "$W/old.sh" <<'OLD'
+old_process() {
+    _NFTBAN_NFT_WRITERS_LOADED=1; _NFTBAN_WRITERS_FD=7
+    case "$1" in
+        1.240.0) nftban_root_lock_path() { :; } ;;
+        1.241.1) unset _NFTBAN_NFT_WRITERS_LOADED; source "$2/lib/nft_writers.sh"; _NFTBAN_WRITERS_FD=7 ;;
+    esac
+}
+OLD
+echo "== C: redactor and mail module after the swap, by start version =="
+for from in 1.238.4 1.239.3 1.240.0 1.241.1; do for loc in C en_US.UTF-8 el_GR.UTF-8 zh_CN.UTF-8; do
     rc=0
     out=$(printf 'detail=ok password=SYNTHCANARY42\n' | LC_ALL="$loc" NFTBAN_LIB_DIR="$LIBROOT" bash -c '
         set -Eeuo pipefail
-        _NFTBAN_NFT_WRITERS_LOADED=1; _NFTBAN_WRITERS_FD=""
-        source "$1/lib/nftban_redact.sh"; nftban_redact_stream' _ "$LIBROOT" 2>"$W/err") || rc=$?
-    [[ $rc -eq 0 && "$out" == *"detail=ok"* && "$out" != *SYNTHCANARY42* ]] \
-        && ok "C $loc: redaction works" || no "C $loc rc=$rc" "$out
-$(sed 's/^.*setlocale.*$//' "$W/err")"
+        source "$3"; old_process "$2" "$1"
+        source "$1/lib/nftban_redact.sh"; nftban_redact_stream; echo "fd=$_NFTBAN_WRITERS_FD"' _ "$LIBROOT" "$from" "$W/old.sh" 2>"$W/err") || rc=$?
+    [[ $rc -eq 0 && "$out" == *"detail=ok"*"fd=7" && "$out" != *SYNTHCANARY42* && "$(<"$W/err")" != *"redaction failed"* ]] \
+        && ok "C from $from, $loc: redaction works, lock descriptor kept" || no "C from $from, $loc rc=$rc" "$out $(<"$W/err")"
+done
+    out=$(NFTBAN_LIB_DIR="$LIBROOT" NFTBAN_DATA_DIR="$W/data" NFTBAN_LOG_DIR="$W/log" bash -c '
+        set -Eeuo pipefail
+        source "$3"; old_process "$2" "$1"
+        source "$1/core/nftban_mail.sh" >/dev/null 2>&1 || true
+        f=$(nftban_mktemp gate) && [[ -f "$f" ]] && rm -f "$f" && echo MAIL_OK' _ "$LIBROOT" "$from" "$W/old.sh" 2>&1) || true
+    [[ "$out" == *MAIL_OK ]] && ok "C from $from: the mail module has its scratch file" || no "C mail from $from" "$out"
 done
 
 echo "== D: fail-closed, and the cause is named =="
