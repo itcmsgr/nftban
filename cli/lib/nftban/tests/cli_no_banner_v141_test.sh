@@ -125,7 +125,8 @@ out=$(run_banner_direct 'export NFTBAN_BANNER_MODE=none')
 assert_no_chrome "T3 NFTBAN_BANNER_MODE=none → nftban_banner inert" "$out"
 
 echo "--- T4: unset env → chrome present (sanity / control) ---"
-out=$(run_banner_direct 'unset NFTBAN_NO_BANNER NFTBAN_QUIET NFTBAN_BANNER_MODE')
+# v1.242: without a terminal the banner needs an explicit mode, so the control asks for "full".
+out=$(run_banner_direct 'unset NFTBAN_NO_BANNER NFTBAN_QUIET; export NFTBAN_BANNER_MODE=full')
 assert_has_chrome "T4 control: no suppression → chrome present" "$out"
 
 # Dispatcher-level test: --no-banner argv flag exports NFTBAN_NO_BANNER=1.
