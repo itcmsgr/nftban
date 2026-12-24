@@ -204,6 +204,13 @@ Standing limitations: [Known Limitations](https://github.com/itcmsgr/nftban/wiki
 | 0 | Rocky / Alma / RHEL / CentOS Stream | 9 | [nftban-el9-x86_64.rpm](https://github.com/itcmsgr/nftban/releases/latest/download/nftban-el9-x86_64.rpm) |
 | 1 | Rocky / Alma / RHEL / CentOS Stream | 10 | [nftban-el10-x86_64.rpm](https://github.com/itcmsgr/nftban/releases/latest/download/nftban-el10-x86_64.rpm) |
 
+v1.241.1 was tested on Red Hat Enterprise Linux 9.9 and 10.3 with SELinux Enforcing: new installation,
+ban and unban over IPv4 and IPv6, firewall rebuild, maintenance and reboot. All package dependencies
+come from BaseOS and AppStream; EPEL is not required. The upgrade from v1.240.0 was tested on Rocky
+Linux 9 and 10, not on RHEL. This is a test by the NFTBan project, not a certification by Red Hat.
+
+Red Hat and Red Hat Enterprise Linux are trademarks of Red Hat, Inc.
+
 ### DEB Packages (Ubuntu + Debian)
 
 | Tier | Distribution | Version | Package |
