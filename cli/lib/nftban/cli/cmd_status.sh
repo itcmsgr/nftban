@@ -257,33 +257,8 @@ _unit_is_active() {
     [[ "${_UNIT_STATE[$unit]:-inactive}" == "active" ]]
 }
 
-# EVE RULES_LOADED TAIL READ (v1.241, UX-STATUS-GREPS-WHOLE-SURICATA-EVE-FILE-26S)
-# Suricata writes "rules_loaded" in every stats event (stats.interval, default 8 s), so the
-# newest value is near the end of the EVE file. Reading the whole file took 26 s of a 29.7 s
-# `nftban status` on a 5 GB eve-alerts.json (lab2, 2026-12-13); only the last 4 MiB is read.
-# Args: EVE files in order. Prints the newest value from the first file whose window has one
-# > 0; "0" when only zero values were seen; NOTHING when no readable file had the key in its
-# window (unknown, never 0: the caller must not print BROKEN for it).
-_status_eve_rules_loaded() {
-    local ef hits last saw_zero=false
-    local win=4194304
-    for ef in "$@"; do
-        [[ -f "$ef" && -r "$ef" ]] || continue
-        # Process substitution, not a pipe: grep consumes the whole bounded window.
-        hits=$(grep -o '"rules_loaded":[0-9][0-9]*' < <(tail -c "$win" -- "$ef" 2>/dev/null) 2>/dev/null) || hits=""
-        [[ -n "$hits" ]] || continue
-        last="${hits##*$'\n'}"
-        last="${last##*:}"
-        [[ "$last" =~ ^[0-9]+$ ]] || continue
-        if (( 10#$last > 0 )); then
-            echo "$last"
-            return 0
-        fi
-        saw_zero=true
-    done
-    if [[ "$saw_zero" == "true" ]]; then echo 0; fi
-    return 0
-}
+# _status_eve_rules_loaded (newest Suricata rule count, last 4 MiB only) is in
+# lib/nftban_file_utils.sh since v1.242: the Suricata health check reads the same value.
 
 # THREAT FEEDS LINE (v1.241, BUG-STATUS-THREAT-FEEDS-ACTIVE-COUNTS-SELECTED-WHILE-SWITCH-OFF)
 # Arg: the `nftban-core feeds status --json` document (may be empty). Prints "TEXT|HINT".
