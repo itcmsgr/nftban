@@ -270,9 +270,9 @@ Expected location: $binary
 This command requires the $name Go binary.
 In CLI-only mode (bash scripts only), this feature is unavailable.
 
-Solutions:
-  1. Install nftban with Go components: ./install.sh
-  2. Build from source: go build -o bin/$name ./cmd/$name
+The nftban-core package ships it. To restore it, reinstall the package from a root shell:
+  RHEL family:    dnf reinstall nftban-core
+  Debian, Ubuntu: apt install --reinstall nftban-core
 EOF
         fi
         return 1

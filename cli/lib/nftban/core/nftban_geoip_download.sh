@@ -342,8 +342,7 @@ USAGE:
     nftban geoip <command>
 
 COMMANDS:
-    download        Download GeoIP database (first time)
-    update          Update GeoIP database
+    update          Download or update the GeoIP database
     status          Show database status
     lookup <ip>     Test GeoIP lookup for IP
 
@@ -357,14 +356,11 @@ CONFIGURATION:
       https://www.maxmind.com/en/geolite2/signup
 
 EXAMPLES:
-    # Initial setup
-    nftban geoip download
+    # First download, and every later update
+    nftban geoip update
 
     # Check status
     nftban geoip status
-
-    # Update database
-    nftban geoip update
 
     # Test lookup
     nftban geoip lookup 8.8.8.8

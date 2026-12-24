@@ -28,7 +28,7 @@ SBIN="cli/sbin/nftban"
 [ -f "$COMPLETION" ] || { echo "FAIL: $COMPLETION not found"; exit 2; }
 
 python3 - "$REGISTRY" "$COMPLETION" "$SBIN" <<'PY'
-import sys, re, glob, os
+import sys, re, glob, os, subprocess
 reg_path, comp_path, sbin_path = sys.argv[1], sys.argv[2], sys.argv[3]
 
 # --- registry: top-level commands + aliases + deprecated (lightweight YAML scan; no pyyaml dep) ---
@@ -118,6 +118,119 @@ for c in sorted((reg_cmds | comp_cmds) - KNOWN_NONCMD):
         continue
     emit("UNREACHABLE_IN_DISPATCHER", c, "no cli/cmd_<cmd>.sh, no special case, no dispatcher case arm")
 print(f"  INFO: dispatcher reach — {len(special)} special-case file mappings, {len(arm_labels)} case-arm labels")
+
+# --- the other direction (v1.242, GATE-CLI-PARITY-DISPATCH-TO-REGISTRY-UNCHECKED) ---
+# Every name that the dispatcher accepts must be a registry command or alias. Two levels:
+#   nftban <command>         a cli/cmd_<command>.sh with its entrypoint, a special case, or an arm of
+#                            the dispatch cases in main(). Exceptions only in DISPATCH_ONLY below.
+#   nftban <command> <verb>  the arms of the case on the first argument in nftban_cmd_<command>().
+#                            Verbs that were unregistered before this check are counted in
+#                            data/cli-unregistered-verbs-baseline.tsv; a new one fails.
+def lines_of(path):
+    """Source lines with comments and heredoc bodies emptied (line numbers stay)."""
+    out, term = [], None
+    for l in open(path, errors="ignore").read().split("\n"):
+        if term is not None:
+            if l.strip() == term: term = None
+            out.append(""); continue
+        code = re.sub(r'"(?:[^"\\]|\\.)*"', '""', l)
+        if not l.lstrip().startswith("#") and re.search(r"(?<!<)<<(?!<)-?\s*['\"\\]?[A-Za-z_\"]", code):
+            d = re.search(r"(?<!<)<<(?!<)-?\s*['\"\\]?([A-Za-z_]\w*)", l)
+            term = d.group(1) if d else None
+        out.append("" if l.lstrip().startswith("#") else l)
+    return out
+def body(L, name):
+    for i, l in enumerate(L):
+        if re.match(r'^(?:function\s+)?' + re.escape(name) + r'\s*\(\)', l):
+            for j in range(i + 1, len(L)):
+                if L[j].rstrip() == "}": return L[i:j + 1], i + 1
+    return None, 0
+LABEL = re.compile(r'''^\s*\(?((?:"[^"]*"|'[^']*'|[^\s"'()|]+)(?:\s*\|\s*(?:"[^"]*"|'[^']*'|[^\s"'()|]+))*)\s*\)''')
+def outer_cases(B):
+    """(subject, [(line offset, label)]) for the case statements that are not inside another case."""
+    stack, out = [], []
+    for i, l in enumerate(B):
+        s = l
+        m = re.match(r'^\s*case\s+(.+?)\s+in\b\s*(.*)$', s)
+        if m:
+            stack.append([m.group(1).strip('"'), [], True])
+            s = m.group(2)
+        if stack and stack[-1][2] and s.strip():
+            m = LABEL.match(s)
+            if m:
+                stack[-1][1] += [(i, x.strip().strip("\"'")) for x in m.group(1).split("|")]
+                stack[-1][2] = False
+        if stack and re.search(r';;&?\s*(?:#.*)?$|;&\s*$', s): stack[-1][2] = True
+        if stack and re.search(r'(?:^|;)\s*esac\b', s):
+            done = stack.pop()
+            if not stack: out.append((done[0], done[1]))
+    return out
+WORD = re.compile(r'^[a-z][a-z0-9_-]*$')
+DISPATCH_ONLY = {
+    "hello": "the screen of nftban without arguments",
+    "init": "forwarded to nftban-core", "ports": "forwarded to nftban-core",
+    "analytics": "forwarded to nftban-core", "profile-sync": "forwarded to nftban-core",
+    "install": "help text only, the package does it", "uninstall": "help text only, the package does it",
+    "rebuild": "help text only, the package does it",
+}
+reg_sub, cur, insub, sub = {}, None, False, None
+for line in open(reg_path):
+    m = re.match(r'^([a-z][a-z0-9_-]*):\s*$', line)
+    if m: cur, insub, sub = m.group(1), False, None; reg_sub[cur] = set(); continue
+    if cur and re.match(r'^  \S', line): insub, sub = line.startswith("  subcommands:"), None; continue
+    if not insub: continue
+    m = re.match(r'^    ([A-Za-z0-9_-]+):\s*(.*)$', line)
+    if m: sub = m.group(1); reg_sub[cur].add(sub)
+    a = re.match(r'^      aliases:\s*\[([^\]]*)\]', line) or (m and re.search(r'\baliases:\s*\[([^\]]*)\]', m.group(2)))
+    if a and sub: reg_sub[cur] |= set(re.findall(r'[A-Za-z0-9_-]+', a.group(1)))
+
+print("== registry: every command and verb of the dispatcher must be registered ==")
+main_body, _ = body(lines_of(sbin_path), "main")
+top = {}
+for subject, labels in outer_cases(main_body or []):
+    if subject == "$cmd":
+        for _, lab in labels:
+            if WORD.match(lab): top[lab] = "arm in main()"
+for m in re.finditer(r'^\s+([a-z|-]+)\)\s*\n\s*/usr/lib/nftban/bin/nftban-core "\$@"',
+                     "\n".join(x for x in main_body or [] if x.strip()), re.M):
+    for lab in m.group(1).split("|"): top[lab] = "forwarded to nftban-core"
+for c in special: top[c] = special[c]
+verbs, modules = [], 0
+for path in sorted(glob.glob("cli/lib/nftban/cli/cmd_*.sh")):
+    token = os.path.basename(path)[4:-3]
+    B, first = body(lines_of(path), "nftban_cmd_" + token)
+    if B is None: continue                      # a library of another module, not a command
+    name = token.replace("_", "-")
+    top.setdefault(name, os.path.basename(path))
+    m = re.search(r'\b(\w+)="?\$\{?1(?:[:}"\s]|$)', "\n".join(B))
+    subjects = {"$1", "${1:-}"} | ({"$" + m.group(1)} if m else set())
+    found, seen, cases = 0, set(), outer_cases(B)
+    if not any(s in subjects and any(WORD.match(x) for _, x in labs) for s, labs in cases):
+        subjects |= {"$subcmd", "$action"}      # taken from the arguments in a loop (fhs, profile)
+    for subject, labels in cases:
+        if subject not in subjects: continue
+        for off, lab in labels:
+            if not WORD.match(lab): continue
+            found += 1
+            if lab != "help" and lab not in reg_sub.get(name, set()) and lab not in seen:
+                seen.add(lab); verbs.append((name, lab, first + off, path))
+    modules += found > 0
+# The scan itself must have worked: these are always there.
+for probe, there in (("command ban", "ban" in top), ("arm verify in main()", "verify" in top),
+                     ("nftban-core forward", "ports" in top), ("verbs in at least 30 modules", modules >= 30)):
+    if not there: emit("SCAN_BROKEN", probe, "the dispatcher could not be read")
+for c in sorted(top):
+    if c in reg_cmds or c in alias_flat or c in ALLOW_META: continue
+    if c in DISPATCH_ONLY: print(f"  DISPATCH_ONLY: {c} — {DISPATCH_ONLY[c]}"); continue
+    emit("MISSING_FROM_REGISTRY", c, f"the dispatcher accepts it ({top[c]}), the registry has no command or alias")
+print(f"  INFO: {len(top)} commands and {modules} modules with verbs read from the dispatcher")
+rows = "".join(f"{ln}\tVERB_NOT_IN_REGISTRY\t{p}\tnftban {n} {v}\n" for n, v, ln, p in verbs)
+if os.environ.get("CLI_PARITY_FINDINGS"):
+    open(os.environ["CLI_PARITY_FINDINGS"], "w").write(rows)
+sys.stdout.flush()
+r = subprocess.run([sys.executable, "scripts/ci/lib/counted_baseline.py", "scripts/ci/data/cli-unregistered-verbs-baseline.tsv"],
+                   input=rows, text=True)
+if r.returncode: fails.append(("VERB_BASELINE", "new, stale or wrong rows, see above"))
 
 print("== required confirmed fixes (v1.205 / FULL_CLI_SURFACE_PARITY_AUDIT) ==")
 def reg_has_subcmd(cmd, sub, flag=None):

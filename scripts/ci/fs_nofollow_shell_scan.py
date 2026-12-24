@@ -195,8 +195,9 @@ def write_sites(line,m=None):
 # ---------------------------------------------------------------- repo scan
 files={}
 for dp,dn,fn in os.walk("."):
+    dn.sort()   # fixed order: the findings are compared with a baseline
     if "/.git" in dp or "/tests" in dp or "/testdata" in dp or "/fixtures" in dp or dp.startswith(SKIPDIR): continue
-    for f in fn:
+    for f in sorted(fn):
         p=os.path.join(dp,f)
         if f.endswith((".go",".md",".yaml",".yml",".json",".tsv",".txt",".conf",".service",".timer",".rules",".py",".nft",".tmpl",".j2",".html",".css",".js")): continue
         try:
@@ -475,7 +476,7 @@ def value(name,ctx,stack,depth):
     if name in READVARS[p]: return [("$"+name,{"read from input"},[])]
     if name in GV:
         out=[]
-        for w in list(GV[name])[:4]:
+        for w in sorted(GV[name]):
             # global definition from another file: resolve in a neutral context
             out+=expand(w,(p,None,10**9),st,depth+1)
         return out

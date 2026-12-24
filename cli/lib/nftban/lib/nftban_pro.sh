@@ -648,7 +648,7 @@ EOF
 _nftban_pro_health_snapshot() {
     local f="${NFTBAN_VALIDATE_DIR:-/run/nftban-firewall-validate}/last.json" owner mtime now doc
     [[ -f "$f" && ! -L "$f" && -r "$f" ]] || return 1
-    read -r owner mtime < <(stat -c '%u %Y' -- "$f" 2>/dev/null) || return 1
+    IFS=' ' read -r owner mtime < <(stat -c '%u %Y' -- "$f" 2>/dev/null) || return 1
     now=$(date +%s)
     [[ "$owner" == 0 && "$mtime" =~ ^[0-9]+$ ]] || return 1
     (( now - mtime <= 120 && mtime - now <= 5 )) || return 1

@@ -382,7 +382,7 @@ _nftban_banner_panel() {
 
 _nftban_banner_uptime() {
     local s="" d h m
-    [[ -r /proc/uptime ]] && read -r s _ < /proc/uptime
+    [[ -r /proc/uptime ]] && IFS=' ' read -r s _ < /proc/uptime
     s="${s%%.*}"
     [[ "$s" =~ ^[0-9]+$ ]] || { printf 'unknown'; return 0; }
     d=$(( s / 86400 )); h=$(( s % 86400 / 3600 )); m=$(( s % 3600 / 60 ))
@@ -497,7 +497,7 @@ nftban_banner() {
 _nftban_banner_command_masked() {
     local out="${_NFTBAN_CMD_LABEL:-nftban}" a n skip
     local -a words=()
-    read -r -a words <<< "$out"
+    IFS=' ' read -r -a words <<< "$out"
     skip=$(( ${#words[@]} - 1 ))
     for a in "$@"; do
         (( skip > 0 )) && { skip=$(( skip - 1 )); continue; }

@@ -300,6 +300,8 @@ forward_route_store_v1241_test	cli/lib/nftban/tests/forward_route_store_v1241_te
 forward_status_published_xt_v1241_test	cli/lib/nftban/tests/forward_status_published_xt_v1241_test.sh	firewall	test	forward	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 forward_store_render_v1235_test	cli/lib/nftban/tests/forward_store_render_v1235_test.sh	firewall	test	forward-policy	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 fpa_render_boot_v1229_13_test	cli/lib/nftban/tests/fpa_render_boot_v1229_13_test.sh	firewall	test	boot-projection	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+fresh_install_guard_truth_v1242_test	cli/lib/nftban/tests/fresh_install_guard_truth_v1242_test.sh	test-infra	test	ci-fresh-install	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+fs_nofollow_baseline_gate_v1242_test	cli/lib/nftban/tests/fs_nofollow_baseline_gate_v1242_test.sh	security	test	fs-security	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	300		
 fs_nofollow_helper_boundary_v1241_test	cli/lib/nftban/tests/fs_nofollow_helper_boundary_v1241_test.sh	security	test	fs-nofollow	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 fs_run_root_v1241_test	cli/lib/nftban/tests/fs_run_root_v1241_test.sh	core	test	core	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 fsync_residual_guard_v176_test	cli/lib/nftban/tests/fsync_residual_guard_v176_test.sh	cross-cutting	test	durability-fsync	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
@@ -370,6 +372,7 @@ http_logs_cursor_safety_v1235_test	cli/lib/nftban/tests/http_logs_cursor_safety_
 http_logs_record_boundary_v1232_test	cli/lib/nftban/tests/http_logs_record_boundary_v1232_test.sh	botscan	test	http-logs-record-boundary	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 icmp_echo_after_ddos_jump_v1240_test	cli/lib/nftban/tests/icmp_echo_after_ddos_jump_v1240_test.sh	ddos	test	ddos-icmp	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 icmp_echo_ddos_limiter_netns_v1240_test	cli/lib/nftban/tests/icmp_echo_ddos_limiter_netns_v1240_test.sh	ddos	test	ddos-icmp	ROOT_LAB	lab-manual	false	true	false	false	true	false			
+ifs_split_gate_blocking_v1242_test	cli/lib/nftban/tests/ifs_split_gate_blocking_v1242_test.sh	cli	test	cli-ifs	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 immutable_health_verify_v163_test	cli/lib/nftban/tests/immutable_health_verify_v163_test.sh	health	test	immutable-flags-health	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 install_update_observability_v215_test	cli/lib/nftban/tests/install_update_observability_v215_test.sh	update	test	update-observability	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 installer_wording_v153_test	cli/lib/nftban/tests/installer_wording_v153_test.sh	installer	test	installer	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
@@ -392,6 +395,7 @@ list_ipv6_clamp_v153_test	cli/lib/nftban/tests/list_ipv6_clamp_v153_test.sh	cli	
 list_whitelist_source_v1241_test	cli/lib/nftban/tests/list_whitelist_source_v1241_test.sh	whitelist	test	whitelist	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 load_mark_replaced_library_v1242_test	cli/lib/nftban/tests/load_mark_replaced_library_v1242_test.sh	update	test	update-library-replacement	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 locale_independence_v1241_test	cli/lib/nftban/tests/locale_independence_v1241_test.sh	cli	test	locale	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+locale_static_check_v1242_test	cli/lib/nftban/tests/locale_static_check_v1242_test.sh	test-infra	test	locale	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 logdir_foreign_content_safety_v1228_10_test	cli/lib/nftban/tests/logdir_foreign_content_safety_v1228_10_test.sh	packaging	test	permissions	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 login_ban_rule_and_update_module_off_v1239_2_test	cli/lib/nftban/tests/login_ban_rule_and_update_module_off_v1239_2_test.sh	loginmon	test	login-status-ban-rule	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 login_classic_cursor_after_success_v1235_test	cli/lib/nftban/tests/login_classic_cursor_after_success_v1235_test.sh	loginmon	test	loginmon-classic-cursor	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
