@@ -54,6 +54,7 @@ check() {
         NFTBAN_HEALTH_ERRORS=(); NFTBAN_HEALTH_WARNINGS=()
         nft() { [[ "$1 $2 $3" == "-j list table" ]] || return 1
                 if [[ "$4" == ip ]]; then cat "$F"; else echo "{\"nftables\": []}"; fi; }
+        python3() { return 127; }; export -f python3   # not a package dependency
         rc=0; nftban_health_check_limiter_capacity || rc=$?
         echo "RC=$rc"; printf "%s\n" "${NFTBAN_HEALTH_ISSUES[limiter_capacity]:-}"' 2>&1 |
         sed -E 's/ (WARNING|CRITICAL|UNKNOWN): /\n\1: /g'
@@ -120,6 +121,14 @@ variant "$b" "$W/6.json" 'S["legacy"]["size"] = 200; S["legacy"]["elem"] = rate(
 r="$(check "$W/6.json")"
 [[ "$r" == *"RC=3"*"ip legacy is a dynamic limiter WITHOUT timeout"*"CRITICAL: ip legacy at 200/200 (100%) — SATURATED: new sources take the fallthrough verdict until a rebuild"* ]] \
     && ok "D1 200/200 without timeout: WITHOUT timeout and SATURATED, CRITICAL" || no "D1" "$r"
+
+echo "--- E. a dump that is not readable is UNKNOWN, never healthy ---"
+n=0
+for d in '' 'garbage' '{"nftables": [{"set": {"name": "x"' '{}' '{"nftables": 5}' '[]'; do
+    n=$((n+1)); printf '%s' "$d" > "$W/7.json"; r="$(check "$W/7.json")"
+    [[ "$r" == *"RC=1"*"UNKNOWN: ip limiter occupancy could not be measured (unparseable nft JSON)"* ]] \
+        && ok "E$n '$d': UNKNOWN" || no "E$n '$d'" "$r"
+done
 
 echo "=== PASS=$PASS FAIL=$FAIL ==="
 (( FAIL == 0 ))

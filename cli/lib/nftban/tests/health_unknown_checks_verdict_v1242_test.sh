@@ -95,16 +95,16 @@ lim() { # Args: names of the tools that are not installed
         HEALTH_OK=0 HEALTH_WARNING=1 HEALTH_ERROR=2 HEALTH_CRITICAL=3 HEALTH_UNKNOWN=6
         source <(sed -n "/^nftban_health_check_limiter_capacity() {/,/^}/p" "$1")
         command() { [[ "$1" == -v && "$HIDE" == *" $2 "* ]] && return 1; [[ "$1" == -v ]] && return 0; builtin command "$@"; }
-        nft() { echo "{\"nftables\":[]}"; }; python3() { cat >/dev/null; }
+        nft() { echo "{\"nftables\":[]}"; }; jq() { cat >/dev/null; }
         rc=0; nftban_health_check_limiter_capacity || rc=$?; echo "$rc|${NFTBAN_HEALTH_RESULTS[limiter_capacity]}|${NFTBAN_HEALTH_ISSUES[limiter_capacity]:-}"' _ "$LIB/core/nftban_health_checks_security.sh" 2>&1
 }
-for t in nft python3; do
+for t in nft jq; do
     o="$(lim $t)"; [[ "$o" == "6|6|UNKNOWN: limiter capacity was not checked: $t is not installed" ]] && ok "L $t missing: UNKNOWN with the reason" || bad "L $t: '$o'"
 done
 o="$(lim none)"; [[ "$o" == "0|0|" ]] && ok "L both installed, no limiter full: OK" || bad "L both: '$o'"
 echo "=== C: the use of each limiter is visible ==="
-if command -v python3 >/dev/null; then
-    mkdir -p "$W/py"; ln -sf "$(command -v python3)" "$W/py/python3"
+if command -v jq >/dev/null; then
+    mkdir -p "$W/py"
     cat > "$W/py/nft" <<'EOF'
 #!/bin/sh
 [ "$*" = "-j list table ip nftban" ] || { [ "$*" = "-j list table ip6 nftban" ] && echo '{"nftables":[]}' && exit 0; exit 1; }
@@ -121,7 +121,7 @@ EOF
     grep -qE '^ +ip +syn_meter_v4 +2 of 65535 entries \(0%\)' <<<"$out" && grep -qE '^ +ip +ddos_udp_flood +2 of 2 entries \(100%\)' <<<"$out" \
         && ok "C2 health diagnostics: one line per limiter" || bad "C2 $(grep -A4 -i limiter <<<"$out")"
 else
-    echo "  SKIP: C needs python3"
+    echo "  SKIP: C needs jq"
 fi
 
 echo "=== health_unknown_checks_verdict_v1242: PASS=$PASS FAIL=$FAIL ==="

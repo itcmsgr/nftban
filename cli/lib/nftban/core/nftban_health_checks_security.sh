@@ -1190,14 +1190,14 @@ nftban_health_check_limiter_capacity() {
 
     # v1.242: a limiter that was not measured is UNKNOWN; this said OK.
     local _tool
-    for _tool in nft python3; do
+    for _tool in nft jq; do
         command -v "$_tool" &>/dev/null && continue
         NFTBAN_HEALTH_ISSUES["limiter_capacity"]="UNKNOWN: limiter capacity was not checked: $_tool is not installed"
         NFTBAN_HEALTH_RESULTS["limiter_capacity"]=${HEALTH_UNKNOWN:-6}
         return "${HEALTH_UNKNOWN:-6}"
     done
 
-    local family line _dump _rc
+    local family line _dump _rc _out
     for family in ip ip6; do
         # One netlink dump for the whole table. A FAILED dump is not an empty
         # one: `nft` exits non-zero both when the table is genuinely absent and
@@ -1217,85 +1217,55 @@ nftban_health_check_limiter_capacity() {
             continue
         fi
 
+        # No answer from jq tells us NOTHING about occupancy: it is UNKNOWN, not healthy limiters.
+        # A document that is not an nft dump is an error in the program below, not an empty answer.
+        _out=$(printf '%s' "$_dump" | jq -nr --arg family "$family" --arg fail_open "$_NFTBAN_LIMITER_FAIL_OPEN" '
+def ct_count: any(.[]?; type == "object" and has("ct count"));
+def has_flag($f): (.flags // []) | if type == "array" then any(.[]; . == $f) else tostring | contains($f) end;
+(input | .nftables | if type == "array" then . else error("no nftables array") end) as $objects
+# set name -> one entry per rule that fills it: is it a ct count rule?
+# (nft 1.0.2 does not print the statement of such a rule: null)
+| (reduce ($objects[] | .rule?.expr[]? | objects | .set? | objects) as $w ({};
+    .[$w.set // "" | tostring | ltrimstr("@")] += [($w.stmt // []) | if length > 0 then ct_count else null end])) as $fed
+| ($fail_open | split(" ")) as $open
+| $objects[] | .set? | objects
+# Identify a limiter SEMANTICALLY, by the properties that make it one: a
+# capacity cap plus per-element expiry. Do NOT gate on the "dynamic" flag
+# token — nft 1.0.2 omits it from "nft -j list sets" output (measured on
+# srv3, where 13 correctly-bounded limiters reported flags=["timeout"]).
+# Gating on the token made every limiter invisible on that version, which
+# is the blindness this check was written to end.
+| (.name // "?") as $name | (.size // 0) as $size | (.elem // []) as $elems | ($elems | length) as $count
+| ((.timeout // 0) != 0 or has_flag("timeout")) as $has_timeout
+| $fed[$name] as $rules
+| select(has_flag("dynamic") or $rules != null or ($size > 0 and $has_timeout))
+# The entries say what they are on every nft version; an empty set is judged by the rules that fill it.
+| (if $count > 0 then all($elems[]; type == "object" and ((.elem? // {}) | type == "object" and has("ct count")))
+   else $rules != null and all($rules[]; . == true) end) as $conn
+| (if $conn then "connections close" elif $has_timeout then "entries expire" else "a rebuild" end) as $until
+# no timeout, no entries, and no rule says what would fill it: no state
+| select($has_timeout or $conn or $count > 0 or ($rules != null and all($rules[]; . != null)))
+| (if $has_timeout or $conn then empty
+   else "WARNING: \($family) \($name) is a dynamic limiter WITHOUT timeout (unbounded legacy state, \($count) entries) — run: nftban firewall rebuild" end),
+  (if $size > 0 then
+     ($count * 100 / $size | floor) as $pct | "\($family) \($name) at \($count)/\($size) (\($pct)%)" as $at
+     | "USAGE:\($family) \($name) \($count) \($size) \($pct)",
+       # FAIL_OPEN_VISIBLE (scripts/ci/data/nft-limiter-capacity-policy.tsv):
+       # at capacity the rule does not match and traffic continues.
+       (if $pct >= 95 and any($open[]; . == $name) then
+          "WARNING: \($at) — coverage reduced — new sources are not recorded until \($until); traffic is not affected"
+        elif $pct >= 95 then "CRITICAL: \($at) — SATURATED: new sources take the fallthrough verdict until \($until)"
+        elif $pct >= 80 then "WARNING: \($at) — near capacity" else empty end)
+   else empty end)
+' 2>/dev/null) || _out="UNKNOWN: $family limiter occupancy could not be measured (unparseable nft JSON) — capacity is NOT established"
+
         while IFS= read -r line; do
             if [[ "$line" == USAGE:* ]]; then
                 usage+="${line#USAGE:}"$'\n'
             elif [[ -n "$line" ]]; then
                 limiter_issues+=("$line")
             fi
-        done < <(printf '%s' "$_dump" | python3 -c '
-import json, sys
-family = sys.argv[1]
-fail_open = set(sys.argv[2].split()) if len(sys.argv) > 2 else set()
-try:
-    doc = json.load(sys.stdin)
-    objects = doc["nftables"]
-except Exception as e:
-    # A dump we cannot parse tells us NOTHING about occupancy. Reporting no
-    # issues here would render an unparseable ruleset as healthy limiters.
-    print(f"UNKNOWN: {family} limiter occupancy could not be measured "
-          f"(unparseable nft JSON: {type(e).__name__}) — capacity is NOT established")
-    sys.exit(0)
-
-def ct_count(stmts):
-    return any("ct count" in x for x in stmts if isinstance(x, dict))
-
-# set name -> one entry per rule that fills it: is it a ct count rule?
-# (nft 1.0.2 does not print the statement of such a rule: None)
-fed = {}
-for obj in objects:
-    for e in (obj.get("rule") or {}).get("expr") or []:
-        w = e.get("set") if isinstance(e, dict) else None
-        if isinstance(w, dict):
-            st = w.get("stmt")
-            fed.setdefault(str(w.get("set", "")).lstrip("@"), []).append(ct_count(st) if st else None)
-
-def counts_connections(name, elems):
-    # The entries say what they are on every nft version; an empty set is
-    # judged by the rules that fill it.
-    if elems:
-        return all(isinstance(x, dict) and "ct count" in (x.get("elem") or {}) for x in elems)
-    return bool(fed.get(name)) and all(fed[name])
-
-for obj in objects:
-    s = obj.get("set")
-    if not s:
-        continue
-    # Identify a limiter SEMANTICALLY, by the properties that make it one: a
-    # capacity cap plus per-element expiry. Do NOT gate on the "dynamic" flag
-    # token — nft 1.0.2 omits it from `nft -j list sets` output (measured on
-    # srv3, where 13 correctly-bounded limiters reported flags=["timeout"]).
-    # Gating on the token made every limiter invisible on that version, which
-    # is the blindness this check was written to end.
-    flags = s.get("flags") or []
-    size = s.get("size") or 0
-    has_timeout = bool(s.get("timeout")) or "timeout" in flags
-    name = s.get("name", "?")
-    if "dynamic" not in flags and name not in fed and not (size and has_timeout):
-        continue
-    elems = s.get("elem") or []
-    count = len(elems)
-    conn = counts_connections(name, elems)
-    until = "connections close" if conn else "entries expire" if has_timeout else "a rebuild"
-    if not has_timeout and not conn:
-        if not elems and None in fed.get(name, [None]):
-            continue  # no entries, and no rule says what would fill it: no state
-        print(f"WARNING: {family} {name} is a dynamic limiter WITHOUT timeout "
-              f"(unbounded legacy state, {count} entries) — run: nftban firewall rebuild")
-    if size:
-        pct = count * 100 // size
-        print(f"USAGE:{family} {name} {count} {size} {pct}")
-        if pct >= 95 and name in fail_open:
-            # FAIL_OPEN_VISIBLE (scripts/ci/data/nft-limiter-capacity-policy.tsv):
-            # at capacity the rule does not match and traffic continues.
-            print(f"WARNING: {family} {name} at {count}/{size} ({pct}%) — coverage reduced — "
-                  f"new sources are not recorded until {until}; traffic is not affected")
-        elif pct >= 95:
-            print(f"CRITICAL: {family} {name} at {count}/{size} ({pct}%) — SATURATED: "
-                  f"new sources take the fallthrough verdict until {until}")
-        elif pct >= 80:
-            print(f"WARNING: {family} {name} at {count}/{size} ({pct}%) — near capacity")
-' "$family" "$_NFTBAN_LIMITER_FAIL_OPEN" 2>/dev/null)
+        done <<<"$_out"
     done
     NFTBAN_HEALTH_LIMITER_USAGE="$usage"
 
