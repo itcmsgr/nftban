@@ -673,10 +673,10 @@ nftban_pro_health_report() {
 nftban_pro_health_report_ok() {
     local fields
     fields=$(nftban_pro_profile_fields) || return 1
-    jq -e --arg f "$fields" '
+    [[ "$(jq --arg f "$fields" '
         type == "object" and (keys == ($f | split("\n") | sort))
         and all(.[]; . == null or (type == "string" and length > 0 and length <= 128))
-        and .server_id != null and .observed_at != null' >/dev/null 2>&1 <<<"$1"
+        and .server_id != null and .observed_at != null' 2>/dev/null <<<"$1")" == true ]]
 }
 
 # https only. http is accepted only for the loopback address (it never leaves this host).
@@ -827,8 +827,9 @@ nftban_pro_health_send() (
             [[ "$code" == 200 ]] || err=$(jq -r 'if type == "object" then (.error // "" | tostring) else "" end' "$ans" 2>/dev/null)
             [[ "$err" =~ ^[a-z0-9_]{1,40}$ ]] || err=""
             case "$code" in
-                200) if jq -e '.duplicate == true' "$ans" >/dev/null 2>&1; then result=duplicate
-                     elif jq -e '.stored == true' "$ans" >/dev/null 2>&1; then result=accepted
+                # The printed value, not the exit code: jq 1.6 (Enterprise Linux 9) "succeeds" on an empty body.
+                200) if [[ "$(jq '.duplicate == true' "$ans" 2>/dev/null)" == true ]]; then result=duplicate
+                     elif [[ "$(jq '.stored == true' "$ans" 2>/dev/null)" == true ]]; then result=accepted
                      else result=unconfirmed; fi ;;
                 429|5??) result=retry
                      wait_s=$(sed -nE 's/^retry-after:[[:space:]]*0*([0-9]{1,9})[[:space:]]*$/\1/Ip' "$ans_h" | tail -n 1)
