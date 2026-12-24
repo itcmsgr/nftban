@@ -94,8 +94,8 @@ echo "# operator edit of the update gate" >> "$EDITED"
 sed -i 's/^\(NFTBAN_CONNECTOR_ELASTICSEARCH_PASS\)=.*/\1="SYNTHCANARY0001"/' "$CRED"
 grep -F SYNTHCANARY0001 "$CRED" >/dev/null || { echo "BLOCKED: no credential key to seed"; exit 3; }
 inset(){ nft get element ip nftban "$1" "{ $2 }" >/dev/null 2>&1; }
-inset blacklist_manual_ipv4 45.33.32.51 || nftban ban 45.33.32.51 "update gate" >/dev/null 2>&1 || true
-inset whitelist_ipv4 45.33.32.52 || nftban whitelist add 45.33.32.52 >/dev/null 2>&1 || true
+inset blacklist_manual_ipv4 45.33.32.51 || nftban ban 45.33.32.51 --yes --reason "update gate" >/dev/null 2>&1 || true
+inset whitelist_ipv4 45.33.32.52 || nftban whitelist add --static 45.33.32.52 >/dev/null 2>&1 || true
 inset blacklist_manual_ipv4 45.33.32.51 && inset whitelist_ipv4 45.33.32.52 || { echo "BLOCKED: ban/whitelist fixture not in the kernel"; exit 3; }
 # The elements only: the kernel handle of a set changes with every rebuild.
 ports(){ nft -j list set ip nftban tcp_ports_in | python3 -c 'import json,sys; print(sorted(map(str,[x["set"].get("elem",[]) for x in json.load(sys.stdin)["nftables"] if "set" in x][0])))'; }
