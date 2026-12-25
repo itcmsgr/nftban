@@ -1417,6 +1417,14 @@ nftban_render_operator_readiness() {
     local _rc_fail=0
     [[ "$_rc" =~ ^[0-9]+$ ]] && (( _rc >= 2 )) && _rc_fail=1
 
+    # v1.242 HEALTH-NO-ROOT-READINESS: "unknown" without root means that this account could not read
+    # the firewall. Nothing was found broken, so it is UNKNOWN (rc and the critical finding are the
+    # same fact). As root "unknown" stays a FAIL: root can read a working firewall.
+    local _no_read=0
+    if [[ "$status" == "unknown" && $EUID -ne 0 ]]; then
+        _no_read=1; operational="UNKNOWN"; _rc_fail=0
+    fi
+
     # v1.230.0 P0-D1: POSITIVE ASSERTION on the install transaction.
     #   ""            -> NOT_SUPPLIED, this function adjudicates nothing here
     #   COMMITTED     -> committed (identical as a class token and as a literal)
@@ -1446,6 +1454,7 @@ nftban_render_operator_readiness() {
     else
         readiness="PASS"
     fi
+    [[ "$_no_read" -eq 1 && "$readiness" != "FAIL" ]] && readiness="UNKNOWN"
 
     # v1.198.2 PR-B (BUG-HEALTH-VERDICT-IGNORES-FW-TRANSITION-CRITICAL): an
     # unresolved CRITICAL/ERROR firewall-transition alarm MUST flag operator
@@ -1517,7 +1526,7 @@ nftban_render_operator_readiness() {
     # Pinned by cli/lib/nftban/tests/nftban_operator_readiness_r1b2_test.sh.
     case "$readiness" in
         FAIL)           action="FAIL" ;;
-        INDETERMINATE)  action="VERIFY" ;;
+        INDETERMINATE|UNKNOWN) action="VERIFY" ;;
         PASS_WITH_WARN) action="WARN" ;;
         *)              action="NONE" ;;
     esac
@@ -1549,6 +1558,7 @@ nftban_render_operator_readiness() {
     printf "  %-20s %s\n" "Operational:" "$op_line"
     printf "  %-20s %s\n" "Upgrade readiness:" "$readiness"
     printf "  %-20s %s\n" "Action needed:" "$action"
+    [[ "$_no_read" -eq 1 ]] && printf "  %-20s %s\n" "" "→ not checked: this account cannot read the firewall. The full check needs the operator group (nftban) or root."
     # v1.198.2 PR-C (D-V198-HEALTH-FINDINGS-DOUBLE-RENDER): the readiness block is
     # the VERDICT surface only — it no longer re-renders the per-finding detail
     # (that duplicated the canonical "Findings:" section in cmd_health). It now

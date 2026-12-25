@@ -608,6 +608,17 @@ nftban_health_cmd_truth() {
     local validator_err_file
     validator_err_file="$(nftban_mktemp)"
     output="$("$validator_bin" --json 2>"$validator_err_file")" || validator_rc=$?
+    # v1.242 HEALTH-NO-ROOT-READINESS: an account that may not read the kernel gets "unknown". Then
+    # the same route as `nftban status`: an operator (nftban group) gets the validate unit's result.
+    if [[ $EUID -ne 0 && "$(jq -r '.status // empty' <<<"$output" 2>/dev/null)" == "unknown" ]]; then
+        declare -F nftban_validator_json_routed >/dev/null 2>&1 \
+            || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_service_control.sh" >/dev/null 2>&1 || true
+        if declare -F nftban_validator_json_routed >/dev/null 2>&1; then
+            local _r_out="" _r_rc=0
+            _r_out="$(nftban_validator_json_routed 2>/dev/null)" || _r_rc=$?
+            if jq -e '.status' >/dev/null 2>&1 <<<"$_r_out"; then output="$_r_out"; validator_rc=$_r_rc; fi
+        fi
+    fi
     local validator_err=""
     [[ -s "$validator_err_file" ]] && validator_err="$(cat "$validator_err_file")"
     rm -f "$validator_err_file"
@@ -706,6 +717,10 @@ nftban_health_cmd_truth() {
         local _dm_cause
         _dm_cause=$(echo "$output" | jq -r '[.findings[]? | select(.severity == "critical") | .message][0] // empty' 2>/dev/null) || _dm_cause=""
         nftband_state="unavailable — not checked: ${_dm_cause:-the validator did not report the daemon state}"
+    fi
+    # Without root a refused read is not a fault of the host: the finding is shown as UNKNOWN.
+    if [[ "$status" == "unknown" && $EUID -ne 0 ]]; then
+        output=$(jq '(.findings[]? | select(.code == "VAL-SYSTEM-001") | .severity) = "unknown"' <<<"$output" 2>/dev/null) || true
     fi
 
     echo ""

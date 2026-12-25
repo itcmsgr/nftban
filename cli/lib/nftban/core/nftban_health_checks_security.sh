@@ -121,6 +121,18 @@ nftban_file_perms() {
 # NFTABLES SECURITY CHECKS
 # =============================================================================
 
+# v1.242 HEALTH-NO-ROOT-READINESS: rc 0 when this account is not allowed to read the kernel ruleset.
+# Only a refused read: an empty or damaged ruleset stays a finding of the checks.
+_nftban_health_kernel_refused() {
+    [[ $EUID -ne 0 ]] || return 1
+    declare -F nftban_nft_probe_table >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_probe.sh" >/dev/null 2>&1 || true
+    declare -F nftban_nft_probe_table >/dev/null 2>&1 || return 1
+    nftban_nft_probe_table ip nftban health >/dev/null 2>&1 || true
+    [[ "${NFTBAN_NFT_PROBE_CLASS:-}" == PERMISSION_DENIED ]]
+}
+_NFTBAN_HEALTH_REFUSED_TEXT="UNKNOWN: this account cannot read the kernel ruleset, so this was NOT checked (as root: nftban health diagnostics)"
+
 nftban_health_check_nftables_security() {
     # Check for security vulnerabilities in nftables configuration
     # Specifically: CVE-2025-NFTBAN-001 (inet filter bypass)
@@ -128,6 +140,12 @@ nftban_health_check_nftables_security() {
 
     local status=$HEALTH_OK
     local security_issues=()
+
+    if _nftban_health_kernel_refused; then
+        NFTBAN_HEALTH_ISSUES["nftables_security"]="$_NFTBAN_HEALTH_REFUSED_TEXT"
+        NFTBAN_HEALTH_RESULTS["nftables_security"]=${HEALTH_UNKNOWN:-6}
+        return "${HEALTH_UNKNOWN:-6}"
+    fi
 
     # Check for legacy inet filter table (CVE-2025-NFTBAN-001)
     if nft list table inet filter &>/dev/null 2>&1; then
@@ -539,6 +557,17 @@ nftban_health_check_polkit() {
                     polkit_rules_dir="$_alt_dir"
                     break
                 fi
+            done
+        fi
+
+        # The rules directory is closed for other accounts on some systems: not seen is not missing.
+        if [[ $EUID -ne 0 && ! -f "${polkit_rules_dir}/10-nftban-systemd.rules" ]]; then
+            local _pd
+            for _pd in "$polkit_rules_dir" /usr/share/polkit-1/rules.d /etc/polkit-1/rules.d; do
+                [[ -d "$_pd" && ! -x "$_pd" ]] || continue
+                NFTBAN_HEALTH_ISSUES["polkit"]="UNKNOWN: this account cannot read $_pd, so the polkit rules were NOT checked (as root: nftban health diagnostics)"
+                NFTBAN_HEALTH_RESULTS["polkit"]=${HEALTH_UNKNOWN:-6}
+                return "${HEALTH_UNKNOWN:-6}"
             done
         fi
 
@@ -984,6 +1013,12 @@ nftban_health_check_nft_schema() {
             NFTBAN_HEALTH_WARNINGS+=("NFT Schema: Schema module not installed")
             return 1
         fi
+    fi
+
+    if _nftban_health_kernel_refused; then
+        NFTBAN_HEALTH_ISSUES["nft_schema"]="$_NFTBAN_HEALTH_REFUSED_TEXT"
+        NFTBAN_HEALTH_RESULTS["nft_schema"]=${HEALTH_UNKNOWN:-6}
+        return "${HEALTH_UNKNOWN:-6}"
     fi
 
     local errors=0
