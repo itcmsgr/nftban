@@ -1101,6 +1101,55 @@ _status_section_install_transaction() {
     echo ""
 }
 
+# v1.242 STATUS-PROTECTED-IGNORES-FORWARD: the verdict of lib/nftban_forward.sh (the reader of
+# `nftban firewall forward status`) as "key=value" lines; empty when the library is not there.
+_status_forward_verdict() {
+    declare -F nftban_forward_verdict >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_forward.sh" >/dev/null 2>&1 || true
+    if declare -F nftban_forward_verdict >/dev/null 2>&1; then nftban_forward_verdict 2>/dev/null || true; fi
+}
+_status_kv() { local l; while IFS= read -r l; do if [[ "$l" == "$2="* ]]; then printf '%s' "${l#*=}"; return 0; fi; done <<<"$1"; }
+
+# The row beside "Firewall": printed when this host forwards traffic (or when that is unknown).
+_status_forward_rows() {
+    local fv verdict text="" n b
+    fv="$(_status_forward_verdict)"
+    verdict="$(_status_kv "$fv" verdict)"; n="$(_status_kv "$fv" published)"; b="$(_status_kv "$fv" blocked)"
+    case "$verdict" in
+        off) return 0 ;;
+        ok) text="no published port"
+            [[ "$n" == 0 ]] || text="each of the ${n} published port(s) has one"
+            text="ON — forwarded traffic is dropped unless allowed ($(_status_kv "$fv" allows) allow row(s) stored; ${text})" ;;
+        blocked) text="$(_status_kv "$fv" blocked_ports)"
+            text="WARNING — the NFTBan forward policy blocks published port(s): ${text//,/, } (${b} of ${n} published)" ;;
+        nothing_allowed) text="ON — all forwarded traffic is dropped (no allow is stored)" ;;
+        not_protected) text="WARNING — NFTBan does not filter forwarded traffic (forward policy: IPv4 $(_status_kv "$fv" policy_ipv4), IPv6 $(_status_kv "$fv" policy_ipv6); expected drop)" ;;
+        *) text="UNKNOWN — the forwarding switch, the forward rules, the stored allows or the published ports could not be read" ;;
+    esac
+    printf "  %-20s %s\n" "Forwarding.........." "$text"
+    printf "  %-20s %s\n" "" "(details: nftban firewall forward status)"
+}
+
+# One JSON object for `nftban status --json` ("forwarding").
+_status_forward_json() {
+    local fv k v out="" ports=""
+    fv="$(_status_forward_verdict)"
+    for k in ipv4 ipv6; do
+        case "$(_status_kv "$fv" "$k")" in on) v=true ;; off) v=false ;; *) v=null ;; esac
+        out+="\"$k\": $v, "
+    done
+    for k in policy_ipv4 policy_ipv6 verdict; do
+        v="$(_status_kv "$fv" "$k")"; out+="\"$k\": \"${v:-unknown}\", "
+    done
+    for k in allows published blocked; do
+        v="$(_status_kv "$fv" "$k")"; [[ "$v" =~ ^[0-9]+$ ]] || v=null
+        out+="\"$k\": $v, "
+    done
+    ports="$(_status_kv "$fv" blocked_ports)"
+    [[ -z "$ports" ]] || ports="\"${ports//,/\", \"}\""
+    printf '{%s"blocked_ports": [%s]}' "$out" "$ports"
+}
+
 _status_section_system() {
     # ─────────────────────────────────────────────────────────────────────
     # SYSTEM
@@ -1183,6 +1232,7 @@ _status_section_system() {
             *) _pc_plain="$_pc — $_pd" ;;
         esac
         printf "  %-20s %s\n" "Firewall............" "$_rt_plain"
+        _status_forward_rows
         printf "  %-20s %s\n" "Installed version..." "$_pc_plain"
         [[ "$_pc" == "INCOMPLETE" && "$_prc" != "-" ]] && printf "  %-20s %s\n" "" "Recovery: $_prc"
     fi
@@ -3254,6 +3304,8 @@ output_json() {
     local nft_active=false
     _unit_is_active nftables.service && nft_active=true
 
+    # v1.242: the forward verdict (same reader as the text row).
+    echo "  \"forwarding\": $(_status_forward_json),"
     echo "  \"firewall\": {"
     echo "    \"nftables_active\": $nft_active,"
 
