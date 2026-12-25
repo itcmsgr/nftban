@@ -650,10 +650,13 @@ nftban_cmd_nftables() {
             local _boot="The next boot does not load them."
             declare -F nftban_rules_boot_loader >/dev/null 2>&1 \
                 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/service_control.sh" >/dev/null 2>&1 || true
-            declare -F nftban_rules_boot_loader >/dev/null 2>&1 && case "$(nftban_rules_boot_loader disabled)" in
-                nftband.service) _boot="The next boot still loads them: nftband.service starts nftables.service." ;;
-                unknown) _boot="UNKNOWN whether the next boot loads them." ;;
-            esac
+            local _loader=""
+            if declare -F nftban_rules_boot_loader >/dev/null 2>&1; then _loader="$(nftban_rules_boot_loader disabled)"; fi
+            if [[ "$_loader" == nftband.service ]]; then
+                _boot="The next boot still loads them: nftband.service starts nftables.service."
+            elif [[ "$_loader" == unknown ]]; then
+                _boot="UNKNOWN whether the next boot loads them."
+            fi
             nftban_confirm_protection_end "nftables disable" "The rules stay loaded now. $_boot" \
                 "nftban nftables enable" "$@" || return 1
             _nftban_nftables_cmd_disable || return $?

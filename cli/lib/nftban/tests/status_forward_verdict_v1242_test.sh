@@ -8,7 +8,7 @@
 # meta:type="test"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:ta.id="status_forward_verdict_v1242_test"
-# meta:ta.owner="status"
+# meta:ta.owner="cli"
 # meta:ta.module="status"
 # meta:ta.execution_class="CI_HERMETIC_SHELL"
 # meta:ta.gate="ci-bash"
