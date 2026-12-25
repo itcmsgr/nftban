@@ -162,7 +162,13 @@ nftban_lifecycle_collect() {
                 else
                     LF_CC="PENDING apply ${c_id:-UNKNOWN}: deadline UNKNOWN; confirm with: nftban firewall confirm ${c_id:-<apply_id>}"
                 fi ;;
-            confirmed|rolled-back|rollback-failed) LF_CC="last outcome: ${c_st}${c_at:+ at $c_at}${c_id:+ (apply $c_id)}" ;;
+            confirmed|rolled-back|rollback-failed) LF_CC="last outcome: ${c_st}${c_at:+ at $c_at}${c_id:+ (apply $c_id)}"
+                # v1.242: what happened to the firewall that this apply had switched off.
+                local c_pf="" c_pd=""
+                c_pf="$(grep -m1 -E '^previous_firewall_result=' "$cs" 2>/dev/null || true)"; c_pf="${c_pf#previous_firewall_result=}"
+                c_pd="$(grep -m1 -E '^previous_firewall_due=.' "$cs" 2>/dev/null || true)"
+                if [[ -n "$c_pd" ]]; then LF_CC+="; the earlier firewall was NOT confirmed as active yet${c_pf:+: $c_pf}"
+                elif [[ -n "$c_pf" ]]; then LF_CC+="; earlier firewall: $c_pf"; fi ;;
             # commit_confirm.sh `firewall rollback --abandon`: the operator gave up a
             # failed rollback; normal operation may resume. A last outcome, not a fault.
             abandoned) LF_CC="last outcome: abandoned (a failed rollback, abandoned by the operator)${c_at:+ at $c_at}${c_id:+ (apply $c_id)}" ;;

@@ -60,14 +60,29 @@ case "$v" in
 esac
 exit 0
 EOF
-printf '#!/bin/bash\nexit 0\n' | tee "$T/bin/nft" "$T/bin/firewall-cmd" "$T/bin/iptables-save" "$T/bin/ip6tables-save" "$T/bin/nftban" >/dev/null
+# v1.242: "restored" needs the rules of that firewall in the kernel, so the stubs show them while it is active.
+cat > "$T/bin/nft" <<'EOF'
+#!/bin/bash
+[[ "$*" == "list tables" && -e "$T/st/firewalld" ]] && echo "table inet firewalld"
+exit 0
+EOF
+cat > "$T/bin/iptables" <<'EOF'
+#!/bin/bash
+[[ -e "$T/st/ufw" ]] && echo "-A INPUT -j ufw-before-input"
+[[ -e "$T/st/iptables" || -e "$T/st/ip6tables" ]] && echo "-A INPUT -j ACCEPT"
+exit 0
+EOF
+cp "$T/bin/iptables" "$T/bin/ip6tables"
+printf '#!/bin/bash\nexit 0\n' | tee "$T/bin/firewall-cmd" "$T/bin/iptables-save" "$T/bin/ip6tables-save" "$T/bin/nftban" >/dev/null
 printf '#!/bin/bash\n[[ -n "$VERDICT" ]] || exit 1\nprintf "{\\"verdict\\":\\"%%s\\",\\"conflict_tables\\":[\\"ip filter\\"]}" "$VERDICT"\n' > "$T/bin/installer"
 chmod 755 "$T"/bin/*
 run() { # run <verdict> <answer> <active firewall>...
-    local v="$1" a="$2" f; shift 2
+    # v1.242: a "y" from a pipe is no approval any more; the explicit option is the way without a terminal.
+    local v="$1" a="$2" f take=""; shift 2
+    [[ "$a" != y ]] || take=1
     rm -f "$T/st/ufw" "$T/st/firewalld" "$T/st/iptables" "$T/st/ip6tables"
     for f in "$@"; do touch "$T/st/$f"; done
-    OUT="$(env -i PATH="$T/bin:/usr/bin:/bin" T="$T" HOME="$T" VERDICT="$v" NFTBAN_INSTALLER_BIN="$T/bin/installer" NFTBAN_LIB_DIR="$T/lib" \
+    OUT="$(env -i PATH="$T/bin:/usr/bin:/bin" T="$T" HOME="$T" VERDICT="$v" NFTBAN_TAKEOVER="$take" NFTBAN_INSTALLER_BIN="$T/bin/installer" NFTBAN_LIB_DIR="$T/lib" \
         NFTBAN_CONFIG_DIR="$T/etc" NFTBAN_DATA_DIR="$T/data" NFTBAN_STATE_DIR="$T/data" timeout 60 bash -c '
             source "$NFTBAN_LIB_DIR/lib/service_control.sh" || exit 99
             nftban_refuse_under_bypass() { return 0; }
