@@ -64,7 +64,7 @@ func rulesetExitCode(err error) int {
 func cmdRuleset(cfg *nftbanconf.Config) error {
 	args := os.Args[2:]
 	if len(args) > 0 && args[0] == "whitelist-exact" {
-		return cmdRulesetWhitelistExact(args[1:])
+		return cmdRulesetWhitelistExact(cfg, args[1:])
 	}
 	if len(args) == 0 || args[0] != "content" {
 		return fmt.Errorf("usage: nftban-core ruleset content [--max-elements N] [--commit-margin SECONDS]")
@@ -200,16 +200,18 @@ func cmdRuleset(cfg *nftbanconf.Config) error {
 // rendered (Unix seconds); the lifetimes in it count from there. The caller holds the write
 // boundary (nft_writers.lock), as for the nft load itself.
 // With --stored it writes the stored whitelist of CONFIG_DIR instead (commit-confirm rollback).
-func cmdRulesetWhitelistExact(args []string) error {
+// v1.242: both forms also separate the network bans that nft had joined with a timed one.
+func cmdRulesetWhitelistExact(cfg *nftbanconf.Config, args []string) error {
 	if len(args) == 2 && args[0] == "--stored" {
 		if err := checkPrivilege(); err != nil {
 			return err
 		}
 		summary, err := ruleset.WriteStoredWhitelistExact(args[1])
-		if err != nil {
+		bans, berr := ruleset.SettleStoredBans(ruleset.Options{ConfigDir: args[1], DataDir: cfg.DataDir, FeedsMaster: cfg.FeedsEnabled})
+		if err = errors.Join(err, berr); err != nil {
 			return err
 		}
-		fmt.Printf("WHITELIST_EXACT %s\n", summary)
+		fmt.Printf("WHITELIST_EXACT %s%s\n", summary, bans)
 		return nil
 	}
 	if len(args) != 2 || args[0] != "--rendered-at" {

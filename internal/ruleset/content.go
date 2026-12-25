@@ -291,6 +291,9 @@ func Render(opts Options, read SetReader, ex Exemption) (*Result, error) {
 					continue
 				}
 			}
+			if _, durable := keyed[e.Key]; durable {
+				continue // v1.242: the stored permanent ban wins over a kernel timed copy
+			}
 			if v, ok := carry(e, opts.CommitMargin, res); ok {
 				keyed[e.Key] = v
 			}

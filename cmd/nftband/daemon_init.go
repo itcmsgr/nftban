@@ -401,9 +401,9 @@ func (d *Daemon) Run() error {
 		go d.watchdog.Run(d.ctx)
 		d.lifecycle.setWatchdogReady(true)
 	}
-	// v1.241: the end of a temporary whitelist network (internal/setsync/whitelist_spans.go).
+	// The end of a temporary whitelist network or network ban (internal/setsync/whitelist_spans.go).
 	if nft := d.backend.GetNFTManager(); nft != nil {
-		go nft.WatchWhitelistRanges(d.ctx, 5*time.Second)
+		go nft.WatchTimedRanges(d.ctx, 5*time.Second)
 	}
 	d.lifecycle.CompletePhase(PhaseWorkersStart)
 
