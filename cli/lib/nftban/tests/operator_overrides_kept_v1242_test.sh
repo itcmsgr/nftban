@@ -39,6 +39,8 @@ REPO="${HBS_SUBJECT_ROOT:-$(cd "$TEST_DIR/../../../.." && pwd)}"
 LIB="$REPO/cli/lib/nftban"
 echo "subject: $REPO"
 PASS=0; FAIL=0
+# A locale that is not installed prints a warning in every program: use C then.
+[[ -z "$(bash -c : 2>&1)" ]] || export LC_ALL=C
 eq(){ if [[ "$1" == "$2" ]]; then PASS=$((PASS+1)); echo "  [PASS] $3"; else FAIL=$((FAIL+1)); echo "  [FAIL] $3 -- want '$2', got '$1'"; fi; }
 SB=$(mktemp -d); trap 'rm -rf "${SB:?}"' EXIT
 

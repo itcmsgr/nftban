@@ -1393,11 +1393,9 @@ EOF
         fi
 
         # Update or add the setting
-        if grep -q "^NFTBAN_RBL_CRITICAL_IPS=" "$local_conf" 2>/dev/null; then
-            sed -i "s|^NFTBAN_RBL_CRITICAL_IPS=.*|NFTBAN_RBL_CRITICAL_IPS=\"$new_value\"|" "$local_conf"
-        else
-            echo "NFTBAN_RBL_CRITICAL_IPS=\"$new_value\"" >> "$local_conf"
-        fi
+        # shellcheck source=/usr/lib/nftban/lib/nftban_config_kv.sh
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_config_kv.sh" || return 1
+        nftban_config_kv_set "$local_conf" NFTBAN_RBL_CRITICAL_IPS "$new_value" every
     }
 
     case "$subcmd" in
@@ -1464,6 +1462,12 @@ EOF
                 return 1
             fi
 
+            # The list is stored as IP:TAG,IP:TAG between quotation marks.
+            if [[ "$tag" == *[[:cntrl:]\"\'\\\$\`,:]* ]]; then
+                echo "ERROR: Invalid tag: use letters, digits, hyphens and underscores. Nothing was changed." >&2
+                return 1
+            fi
+
             # F-RBL-1 (validate at config boundary): RBL/DNSBL reputation applies only
             # to public routable addresses — refuse a non-public critical IP at add time.
             if declare -F nftban_hostaddr_is_public >/dev/null 2>&1 && ! nftban_hostaddr_is_public "$ip"; then
@@ -1499,7 +1503,7 @@ EOF
             fi
 
             # Write to .conf.local (never modifies package defaults)
-            _set_critical_ips "$new_ips"
+            _set_critical_ips "$new_ips" || return 1
 
             local severity
             severity=$(nftban_rbl_get_severity "$tag" 2>/dev/null || echo "medium")
@@ -1545,7 +1549,7 @@ EOF
             new_ips=$(echo "$current_ips" | sed "s/${ip}:[^,]*,*//g" | sed 's/,$//' | sed 's/^,//')
 
             # Write to .conf.local (never modifies package defaults)
-            _set_critical_ips "$new_ips"
+            _set_critical_ips "$new_ips" || return 1
 
             echo "✅ Removed critical IP: $ip"
             echo "Config: ${local_conf}"
