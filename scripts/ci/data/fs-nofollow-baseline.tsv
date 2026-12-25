@@ -3,7 +3,7 @@
 # repair lower or remove it, or regenerate the file and read the diff (no row may be added):
 #   scripts/ci/check-artifact-class-authority.sh --fs-nofollow --emit-baseline
 # COUNT, RULE, FILE, CONTENT (kind -> target | source line), separated by tabs. v1.241 had 537.
-# TOTAL=498
+# TOTAL=496
 1	contract	build/fhs-spec.yaml	/var/lib/nftban/pro/license: fs_contract missing writers, readers, data_class, write_mechanism, trust_boundary, exceptions
 1	unresolved	cli/lib/nftban/helpers/nftban_task_queue.sh	cp/mv/install/ln dest -> /var/lib/nftban/queue/pending/<dyn:date>-$1-<dyn:head>.task | if cat > "$tmp" && chmod 0640 "$tmp" && mv -f -- "$tmp" "$dest"; then
 1	unresolved	cli/lib/nftban/helpers/nftban_task_queue.sh	redirect > -> /var/lib/nftban/mailspool/mail-<dyn:date>-<dyn:head>/body.$1 | cat > "${mail_dir}/body.${kind}" || return 1
@@ -106,7 +106,7 @@
 1	write	cli/lib/nftban/core/nftban_ddos_suricata.sh	redirect >> -> /var/log/nftban/ddos-suricata.log | echo "[$(date '+%Y-%m-%d %H:%M:%S')] [SURICATA] [$level] $message" >> "$log_file"
 1	write	cli/lib/nftban/core/nftban_feeds.sh	redirect >> -> /var/log/nftban/feeds.log | echo "${timestamp} [$level] $msg" >> "$NFTBAN_FEEDS_LOG" 2>/dev/null || true
 1	write	cli/lib/nftban/core/nftban_feeds.sh	tee -> /var/log/nftban/feeds.log | if "$go_binary" sync "$enabled_feeds_lowercase" 2>&1 | tee -a "$NFTBAN_FEEDS_LOG"; then
-1	write	cli/lib/nftban/core/nftban_feeds.sh	tee -> /var/log/nftban/feeds.log | if nft_ipc_sync_or_apply "feeds" "$nft_file" 2>&1 | tee -a "$NFTBAN_FEEDS_LOG"; then
+1	write	cli/lib/nftban/core/nftban_feeds.sh	tee -> /var/log/nftban/feeds.log | if nft_ipc_sync_or_apply "feeds" "$nft_file" 2>&1 | tee -a "$NFTBAN_FEEDS_LOG" "$work/sync.out"; then
 1	write	cli/lib/nftban/core/nftban_firewall_conflicts.sh	redirect >> -> /var/log/nftban/service-alerts.log | "$timestamp" "$severity_str" "$svc" "$detail" \
 1	write	cli/lib/nftban/core/nftban_firewall_conflicts.sh	redirect >> -> /var/log/nftban/service-alerts.log | >> "$alert_log" 2>/dev/null || exit 4
 1	write	cli/lib/nftban/core/nftban_firewall_conflicts.sh	redirect >> -> /var/log/nftban/service-alerts.log | printf '[%s] [%s] [FW-CONFLICT] service=%s detail=%s\n' \
@@ -158,10 +158,10 @@
 1	write	cli/lib/nftban/core/nftban_portscan_classic.sh	redirect >> -> /var/log/nftban/portscan-events.log | && echo "ts=${ts} src=${src} dst=${dst} proto=${proto} dpt=${dpt} flags=${flags}" >> "$event_log"; } 2>/dev/null; then
 1	write	cli/lib/nftban/core/nftban_portscan_classic.sh	redirect >> -> /var/log/nftban/portscan-events.log | if ! { mkdir -p "$(dirname "$event_log")" \
 1	write	cli/lib/nftban/core/nftban_portscan_suricata.sh	redirect >> -> /var/log/nftban/portscan-suricata.log | echo "${timestamp} [SURICATA] [$level] $message" >> "$log_file"
-4	write	cli/lib/nftban/core/nftban_rbl.sh	chmod (follows) -> /var/cache/nftban/rbl/<slashfree:subst>.cache | chmod 640 "$cache_file" 2>/dev/null || true
+3	write	cli/lib/nftban/core/nftban_rbl.sh	chmod (follows) -> /var/cache/nftban/rbl/<slashfree:subst>.cache | chmod 640 "$cache_file" 2>/dev/null || true
 1	write	cli/lib/nftban/core/nftban_rbl.sh	cp/mv/install/ln dest -> /var/cache/nftban/rbl/state.dat | mv "$_tmp" "$state_file" 2>/dev/null || { rm -f "$_tmp"; return 0; }
 1	write	cli/lib/nftban/core/nftban_rbl.sh	cp/mv/install/ln dest -> /var/cache/nftban/rbl/state.dat | mv "${state_file}.tmp" "$state_file" || return 1
-4	write	cli/lib/nftban/core/nftban_rbl.sh	redirect > -> /var/cache/nftban/rbl/<slashfree:subst>.cache | cat > "$cache_file" || return 1
+3	write	cli/lib/nftban/core/nftban_rbl.sh	redirect > -> /var/cache/nftban/rbl/<slashfree:subst>.cache | cat > "$cache_file" || return 1
 1	write	cli/lib/nftban/core/nftban_rbl.sh	redirect > -> /var/cache/nftban/rbl/counters.dat | cat > "$counters_file" <<EOF
 1	write	cli/lib/nftban/core/nftban_rbl.sh	redirect > -> /var/cache/nftban/rbl/state.dat.prune.<pid> | : > "$_tmp" || return 0
 1	write	cli/lib/nftban/core/nftban_rbl.sh	redirect > -> /var/cache/nftban/rbl/state.dat.tmp | grep -v "^${ip}=" "$state_file" > "${state_file}.tmp" 2>/dev/null || true
