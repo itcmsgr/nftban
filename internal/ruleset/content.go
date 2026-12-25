@@ -298,7 +298,7 @@ func Render(opts Options, read SetReader, ex Exemption) (*Result, error) {
 				keyed[e.Key] = v
 			}
 		}
-		add(f, bset, values(keyed))
+		add(f, bset, nftsync.WithoutCovered(values(keyed), f.v4))
 
 		// Runtime-only sets: carried whole.
 		for _, set := range carriedTimedSets[f.v4] {

@@ -1050,6 +1050,9 @@ func (m *NFTManager) ReplaceCIDRUnion(set *nftables.Set, elements []string) erro
 		return fmt.Errorf("unsupported table family: %v", set.Table.Family)
 	}
 	at := time.Now()
+	if isBanRangeSet(set) {
+		elements = WithoutCovered(elements, family == "ip")
+	}
 	if err := replaceSetElementsViaFile(family, set.Table.Name, set.Name, elements); err != nil {
 		return err
 	}

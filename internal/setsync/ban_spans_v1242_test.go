@@ -138,6 +138,20 @@ func TestNftTimedSpans(t *testing.T) {
 	}
 }
 
+func TestWithoutCovered(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"45.33.32.52/30|45.33.32.57", "45.33.32.52/30|45.33.32.57"},
+		{"45.33.32.52/30|45.33.32.48/28 timeout 9s", "45.33.32.52/30|45.33.32.48-45.33.32.51 timeout 9s|45.33.32.56-45.33.32.63 timeout 9s"},
+		{"45.33.32.48/28|45.33.32.52/30 timeout 9s", "45.33.32.48/28"},
+		{"45.33.32.52/30|45.33.32.56/31 timeout 9s", "45.33.32.52/30|45.33.32.56/31 timeout 9s"},
+		{"bad|45.33.32.56/31 timeout 9s", "bad|45.33.32.56/31 timeout 9s"},
+	} {
+		if got := strings.Join(WithoutCovered(strings.Split(tc.in, "|"), true), "|"); got != tc.want {
+			t.Errorf("%s: got %s, want %s", tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestRewriteOne(t *testing.T) {
 	sp := func(tok string, in time.Duration) wlSpan {
 		s, err := parseWLSpan(tok, true)

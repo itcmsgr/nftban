@@ -520,10 +520,45 @@ func (m *NFTManager) settleBanSpans(set *nftables.Set, spans []wlSpan) (changed 
 	return changed, nil
 }
 
+// WithoutCovered takes the addresses that a permanent element already covers out of the timed ones. nft
+// 1.0.9 refuses to load a set whose elements overlap with different lifetimes ("File exists"), and then
+// nothing of the set is loaded. Elements are rendered ones; an unreadable one is left for nft to report.
+func WithoutCovered(elements []string, v4 bool) []string {
+	if !slices.ContainsFunc(elements, isTimed) {
+		return elements
+	}
+	perm := make([]wlSpan, 0, len(elements))
+	for _, e := range elements {
+		if s, err := parseWLSpan(e, v4); err == nil && !isTimed(e) {
+			perm = append(perm, s)
+		}
+	}
+	perm = normalizeWLSpans(perm)
+	out := make([]string, 0, len(elements))
+	for _, e := range elements {
+		key, life, timed := strings.Cut(e, " timeout ")
+		s, err := parseWLSpan(key, v4)
+		if !timed || err != nil || len(overlapping(perm, s)) == 0 {
+			out = append(out, e)
+			continue
+		}
+		rest := []wlSpan{s}
+		for _, p := range overlapping(perm, s) {
+			rest, _ = subtractWLSpan(rest, p)
+		}
+		for _, r := range rest {
+			out = append(out, r.String()+" timeout "+life)
+		}
+	}
+	return out
+}
+
+func isTimed(element string) bool { return strings.Contains(element, " timeout ") }
+
 // settleRendered is SettleBanRanges for rendered elements ("<key>" or "<key> timeout <n>s"). Without a
 // timed element nothing can have been joined wrongly, and nothing is read.
 func (m *NFTManager) settleRendered(set *nftables.Set, elements []string, at time.Time) error {
-	if !isBanRangeSet(set) || !slices.ContainsFunc(elements, func(e string) bool { return strings.Contains(e, " timeout ") }) {
+	if !isBanRangeSet(set) || !slices.ContainsFunc(elements, isTimed) {
 		return nil
 	}
 	spans := make([]wlSpan, 0, len(elements))
