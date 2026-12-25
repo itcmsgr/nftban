@@ -45,7 +45,7 @@
 # expand when the file is generated. Re-read before moving an entry.
 # -----------------------------------------------------------------------------
 # CMD_SUBST_IN_HEREDOC_COMMENT_LINE — generated-file header timestamps/host
-cli/lib/nftban/cli/cmd_connector.sh:133:generated-header timestamp $(date -Iseconds) in connector config comment
+cli/lib/nftban/cli/cmd_connector.sh:144:generated-header timestamp $(date -Iseconds) in connector config comment
 cli/lib/nftban/cli/cmd_firewall_logs.sh:106:generated-header timestamp $(date -Iseconds) in firewall-logs config comment
 cli/lib/nftban/cli/cmd_firewall_logs.sh:134:generated-header timestamp $(date -Iseconds) in firewall-logs include comment
 cli/lib/nftban/cli/cmd_system.sh:200:generated-header timestamp $(date -Iseconds) in system file comment

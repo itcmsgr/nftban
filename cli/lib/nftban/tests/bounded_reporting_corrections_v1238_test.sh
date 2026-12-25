@@ -74,7 +74,7 @@ echo "=== G: geoip config show ==="
 printf 'GEOIP_PROVIDER="dbip"\n' > "$W/etc/conf.d/geoip/main.conf"
 printf 'GEOIP_PROVIDER="maxmind"\nGEOIP_MAXMIND_KEY="placeholder0000"\n' > "$W/etc/conf.d/geoip/main.conf.local"
 fn=$(awk '/^nftban_geoip_cmd_config\(\) \{/ {f=1} f {print} f && /^\}/ {f=0}' "$LIB/cli/cmd_geoip.sh")
-out=$(NFTBAN_CONFIG_DIR="$W/etc" bash -c 'eval "$1"; nftban_geoip_cmd_config show' _ "$fn" 2>&1 || true)
+out=$(NFTBAN_CONFIG_DIR="$W/etc" NFTBAN_LIB_DIR="$LIB" bash -c 'eval "$1"; nftban_geoip_cmd_config show' _ "$fn" 2>&1 || true)
 [[ "$out" == *"Current: maxmind"* ]] && ok "effective source from main.conf.local with the shipped key name (was dbip)" || no "config show" "$(grep -m2 -E 'Current|source set' <<<"$out")"
 [[ "$out" == *"License Key: ••••"* && "$out" != *"placeholder0000"* ]] && ok "licence key found and masked" || no "licence key display"
 

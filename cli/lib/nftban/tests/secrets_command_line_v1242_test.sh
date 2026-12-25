@@ -197,7 +197,10 @@ is "7 no hint to type a key on the command line" "$(code 'set-key (YOUR_|<KEY)|-
 
 echo "=== 8. locales ==="
 printf '%s\n' "$MARK κωδικός 密码 é&/\\\"\$x'" > "$W/uni"; chmod 600 "$W/uni"
+have=" $(locale -a 2>/dev/null | tr 'A-Z\n' 'a-z ' | tr -d '-') "
 for loc in C en_US.UTF-8 el_GR.UTF-8 zh_CN.UTF-8; do
+    want="${loc,,}"; want="${want//-/}"
+    [[ "$have" == *" $want "* ]] || { echo "  NOT TESTED 8 $loc: this host does not have it"; continue; }
     export LC_ALL=$loc; fresh; geo set-key --key-file "$W/uni"; conn add es --type elasticsearch --pass - < "$W/uni"
     is "8 $loc: both values unchanged" "$(val "$W/etc/conf.d/geoip/main.conf.local" "$K")|$(val "$W/etc/connectors/es.conf" CONNECTOR_ES_PASS)" "$(cat "$W/uni")|$(cat "$W/uni")"
     is "8 $loc: percent-encoding" "$(bash -c 'source "$1/lib/nftban_secret.sh" 2>/dev/null && nftban_urlencode "é &/a-Z_~.%"' _ "$L" 2>/dev/null)" "%C3%A9%20%26%2Fa-Z_~.%25"
