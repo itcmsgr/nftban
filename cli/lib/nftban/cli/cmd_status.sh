@@ -2199,15 +2199,23 @@ _status_section_protection() {
         # Ban evidence is shown ONLY when the action mode bans (owner rule: never next to alert).
         # botscan_ban_evidence.jsonl is the daemon's durable per-ban record
         # (internal/botguard/botscan_truth.go): present = BotScan bans reached the daemon.
-        # Absent = none recorded; v1.229.10: absence of evidence is not evidence of absence, so
-        # the row says "none recorded", never "not enforcing".
+        # v1.242 STATUS-BANS-RECORDED: nftband creates the file with the first ban, and v1.241 moved
+        # it from botguard/ to state/. An absent or unreadable file is UNKNOWN, never "None".
         if [[ "$_bs_bans" -eq 1 ]]; then
-            local _bs_ev="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/botscan_ban_evidence.jsonl"
+            local _bs_dd="${NFTBAN_DATA_DIR:-/var/lib/nftban}" _bs_bw=""
+            local _bs_ev="$_bs_dd/state/botscan_ban_evidence.jsonl" _bs_old="$_bs_dd/botguard/botscan_ban_evidence.jsonl"
             if [[ -s "$_bs_ev" ]]; then
-                printf "  %-20s %s\n" "  Bans recorded....." "Yes — BotScan bans are on record"
+                _bs_bw="Yes — BotScan bans are on record"
+            elif [[ -r "$_bs_ev" ]]; then
+                _bs_bw="None recorded — normal when no attack has needed a ban"
+            elif [[ -e "$_bs_ev" || ( -d "$_bs_dd/state" && ! -x "$_bs_dd/state" ) ]]; then
+                _bs_bw="UNKNOWN — this account cannot read the ban record ($_bs_ev)"
+            elif [[ -s "$_bs_old" ]]; then
+                _bs_bw="UNKNOWN — no ban record since the update to v1.241; the older record is $_bs_old"
             else
-                printf "  %-20s %s\n" "  Bans recorded....." "None recorded — normal when no attack has needed a ban"
+                _bs_bw="UNKNOWN — there is no ban record yet (it starts with the first BotScan ban)"
             fi
+            printf "  %-20s %s\n" "  Bans recorded....." "$_bs_bw"
         fi
         printf "  %-20s %s\n" "  Details..........." "nftban botscan status"
     fi
