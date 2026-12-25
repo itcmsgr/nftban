@@ -1150,6 +1150,15 @@ _status_forward_json() {
     printf '{%s"blocked_ports": [%s]}' "$out" "$ports"
 }
 
+# v1.242 STATUS-OTHER-FIREWALL: other active firewalls ("name" or "name|unknown" per line), from
+# core/nftban_firewall_conflicts.sh. rc 1 = the reader is not available.
+_status_other_firewalls() {
+    declare -F nftban_other_firewalls_active >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_firewall_conflicts.sh" >/dev/null 2>&1 || true
+    declare -F nftban_other_firewalls_active >/dev/null 2>&1 || return 1
+    nftban_other_firewalls_active 2>/dev/null || true
+}
+
 _status_section_system() {
     # ─────────────────────────────────────────────────────────────────────
     # SYSTEM
@@ -1205,7 +1214,7 @@ _status_section_system() {
         # v1.240 (owner 2026-12-06): each state is followed by what it means in plain words.
         # PROTECTED is the validator's verdict, and the validator checks the daemon
         # (VAL-SERVICE-001) and timers itself (see _nftban_protection_state_validator).
-        local _rt_plain _pc_plain
+        local _rt_plain _pc_plain _ofw="" _of _oa="" _ou=""
         case "${runtime_raw%%:*}" in
             PROTECTED) _rt_plain="$_rt — rules loaded, nftband active" ;;
             DEGRADED)
@@ -1220,6 +1229,11 @@ _status_section_system() {
                     _rt_plain="$_rt — UNKNOWN: the firewall state could not be inspected (check: nftban firewall validate)"
                 else
                     _rt_plain="$_rt — UNPROTECTED: this host is not protected (check: nftban health check)"
+                    _ofw="$(_status_other_firewalls)" || _ofw=""
+                    while IFS= read -r _of; do
+                        case "$_of" in "") ;; *"|unknown") _ou+="${_ou:+, }${_of%|*}" ;; *) _oa+="${_oa:+, }$_of" ;; esac
+                    done <<<"$_ofw"
+                    [[ -z "$_oa$_ou" ]] || _rt_plain="$_rt — UNPROTECTED: NFTBan does not protect this host (check: nftban health check)"
                 fi ;;
         esac
         case "$_pc" in
@@ -1232,6 +1246,8 @@ _status_section_system() {
             *) _pc_plain="$_pc — $_pd" ;;
         esac
         printf "  %-20s %s\n" "Firewall............" "$_rt_plain"
+        [[ -z "$_oa" ]] || printf "  %-20s %s\n" "Other firewall......" "${_oa} is active. NFTBan did not check what it blocks."
+        [[ -z "$_ou" ]] || printf "  %-20s %s\n" "Other firewall......" "${_ou} is switched on in its configuration; UNKNOWN whether it is active (not readable by this account)"
         _status_forward_rows
         printf "  %-20s %s\n" "Installed version..." "$_pc_plain"
         [[ "$_pc" == "INCOMPLETE" && "$_prc" != "-" ]] && printf "  %-20s %s\n" "" "Recovery: $_prc"
@@ -3304,10 +3320,21 @@ output_json() {
     local nft_active=false
     _unit_is_active nftables.service && nft_active=true
 
-    # v1.242: the forward verdict (same reader as the text row).
+    # v1.242: the forward verdict (same reader as the text row), and the other active firewalls.
+    # other_active: looked up only when NFTBan is confirmed not active; null = not looked up.
     echo "  \"forwarding\": $(_status_forward_json),"
+    local _ofj=null _ofl _ofi
+    if [[ "$(_status_enforcement_word "$json_runtime_raw")" == UNPROTECTED ]] && _ofl="$(_status_other_firewalls)"; then
+        _ofj=""
+        while IFS= read -r _ofi; do
+            [[ -z "$_ofi" ]] || _ofj+="${_ofj:+, }{\"name\": \"${_ofi%|*}\", \"active\": $([[ "$_ofi" == *"|unknown" ]] && echo null || echo true)}"
+        done <<<"$_ofl"
+        _ofj="[$_ofj]"
+    fi
+
     echo "  \"firewall\": {"
     echo "    \"nftables_active\": $nft_active,"
+    echo "    \"other_active\": $_ofj,"
 
     # v1.24.0: Use shared rule counting function (matches human output)
     local rule_count="UNKNOWN"
