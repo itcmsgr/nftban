@@ -38,15 +38,12 @@ bad() { printf '  [FAIL] %s\n' "$1"; FAILS=$((FAILS+1)); }
 UD="$ROOT/install/systemd"
 # Boot units whose bind mount must reach the host, or that run before the network (reason in each unit).
 OPEN="nftban-boot-bypass nftban-boot-bypass-guard nftban-boot-normal nftban-boot-content nftban-commit-confirm-boot"
-# Changed in other work of this release; remove from this list with that change.
-PENDING="nftban-pro-license nftban-update-apply"
 echo "=== /run is closed in every service ==="
 # paths of one directive, without the - and + prefixes
 paths() { sed -n "s/^$1=//p" "$2" | tr ' ' '\n' | sed 's/^[-+]*//' | grep . ; }
 n=0
 for f in "$UD"/*.service; do
     u="$(basename "$f" .service)"; n=$((n+1))
-    case " $PENDING " in *" $u "*) echo "  [INFO] $u: not checked here"; continue ;; esac
     if [[ " $OPEN " == *" $u "* ]]; then
         if grep -q '^ProtectSystem=' "$f"; then bad "$u: now has ProtectSystem=, take it off the list in this test"
         elif grep -q '^# v1.242: no ProtectSystem=' "$f"; then ok "$u: open, the unit says why"

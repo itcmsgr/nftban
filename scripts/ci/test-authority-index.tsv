@@ -236,6 +236,7 @@ dsr_large_list_v1242_test	cli/lib/nftban/tests/dsr_large_list_v1242_test.sh	fire
 emergency_gate_root_owned_v1238_test	cli/lib/nftban/tests/emergency_gate_root_owned_v1238_test.sh	core	test	ipc	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 emulate_geo_truth_v1241_test	cli/lib/nftban/tests/emulate_geo_truth_v1241_test.sh	cli	test	emulate	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 emulate_go_engine_used_v1241_test	cli/lib/nftban/tests/emulate_go_engine_used_v1241_test.sh	cli	test	emulate	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
+enable_login_check_daemon_pid_v1242_test	cli/lib/nftban/tests/enable_login_check_daemon_pid_v1242_test.sh	cli	test	service-control	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 enable_rebuild_excerpt_v1241_test	cli/lib/nftban/tests/enable_rebuild_excerpt_v1241_test.sh	cli	test	service-control	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 enable_refused_restores_firewall_v1241_test	cli/lib/nftban/tests/enable_refused_restores_firewall_v1241_test.sh	cli	test	service-control	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 enable_restart_truth_v1241_test	cli/lib/nftban/tests/enable_restart_truth_v1241_test.sh	cli	test	service-control	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
@@ -745,6 +746,7 @@ update_auto_apply_no_downgrade_v1240_test	cli/lib/nftban/tests/update_auto_apply
 update_deb_confold_v1241_test	cli/lib/nftban/tests/update_deb_confold_v1241_test.sh	core	test	update	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 update_deb_terminal_v1242_test	cli/lib/nftban/tests/update_deb_terminal_v1242_test.sh	update	test	update	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_degraded_render_truth_v225_test	cli/lib/nftban/tests/update_degraded_render_truth_v225_test.sh	update	test	update	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
+update_failed_marker_owner_v1242_test	cli/lib/nftban/tests/update_failed_marker_owner_v1242_test.sh	update	test	update	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_failed_units_temporal_truth_v1229_10_test	cli/lib/nftban/tests/update_failed_units_temporal_truth_v1229_10_test.sh	update	test	update-report-truth	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 update_force_delegation_v1223_test	cli/lib/nftban/tests/update_force_delegation_v1223_test.sh	update	test	update-force	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_force_reinstall_v1241_test	cli/lib/nftban/tests/update_force_reinstall_v1241_test.sh	update	test	update	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			

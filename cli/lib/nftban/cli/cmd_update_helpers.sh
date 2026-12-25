@@ -41,6 +41,19 @@ declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/
 # HELPER FUNCTIONS
 # =============================================================================
 
+# _update_failed_marker_age <file>: seconds since the failed update that root recorded in state/update_failed.
+# Returns 1 when there is no such record. A file that root does not own, a link, and a date in the future
+# count as no record; the next failed update replaces the file (nftban_put_line).
+_update_failed_marker_age() {
+    local owner="" mtime="" now
+    [[ -f "$1" && ! -L "$1" ]] || return 1
+    IFS=' ' read -r owner mtime <<< "$(stat -c '%u %Y' -- "$1" 2>/dev/null)" || return 1
+    [[ "$owner" == 0 && "$mtime" =~ ^[0-9]+$ ]] || return 1
+    now=$(date +%s)
+    (( mtime <= now )) || return 1
+    echo $(( now - mtime ))
+}
+
 _update_log() {
     local level="$1"
     shift
