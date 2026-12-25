@@ -21,7 +21,7 @@ cli/lib/nftban/cli/cmd_list.sh	10
 cli/lib/nftban/cli/cmd_nftables.sh	1
 cli/lib/nftban/cli/cmd_polkit.sh	1
 cli/lib/nftban/cli/cmd_portscan.sh	3
-cli/lib/nftban/cli/cmd_port.sh	11
+cli/lib/nftban/cli/cmd_port.sh	12
 cli/lib/nftban/cli/cmd_search.sh	10
 cli/lib/nftban/cli/cmd_stats.sh	2
 cli/lib/nftban/cli/cmd_status.sh	10
@@ -71,7 +71,7 @@ cli/lib/nftban/lib/nftban_panel_common.sh	1
 cli/lib/nftban/lib/nftban_pro.sh	1
 cli/lib/nftban/lib/nft_fragment.sh	25
 cli/lib/nftban/lib/nft_schema.sh	23
-cli/lib/nftban/lib/service_control.sh	5
+cli/lib/nftban/lib/service_control.sh	7
 cli/lib/nftban/lib/ssh_admin_port_guard.sh	1
 cli/lib/nftban/lib/ssh_port_detect.sh	2
 cli/lib/nftban/lib/whitelist_members.sh	1
