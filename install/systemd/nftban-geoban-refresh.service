@@ -97,7 +97,13 @@ RestrictNamespaces=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 
 # Filesystem access (GeoBan CIDR files + state live under /var/lib/nftban).
-ReadWritePaths=/var/lib/nftban
+# v1.241 (FS-RUN-ROOT, unit hardening): ProtectSystem=strict leaves /run writable (measured v1.237,
+# see nftban-firewall-validate.service). ReadOnlyPaths=/run makes it read-only (incl.
+# /run/systemd/system). The geoban apply stages its nft scripts in /run/nftban today
+# (nftban_geoban.sh, v2.4a moves them) and takes the writer locks in /run/nftban-writers, so both
+# are re-opened.
+ReadOnlyPaths=/run
+ReadWritePaths=/var/lib/nftban /run/nftban /run/nftban-writers
 
 # Timeout (allow up to 10 minutes for all active countries to refresh).
 TimeoutStartSec=600

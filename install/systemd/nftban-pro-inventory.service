@@ -58,10 +58,21 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 
 # Filesystem access
+# v1.241 (FS-RUN-ROOT, unit hardening, owner GO D): ProtectSystem=strict; the only write dir is
+# /var/lib/nftban/pro. ReadOnlyPaths=/run: strict leaves /run writable (measured v1.237, see
+# nftban-firewall-validate.service); this unit writes no /run path except the scratch dir below.
+ProtectSystem=strict
+ReadOnlyPaths=/run
 # Read system info from /proc, /sys
 ReadOnlyPaths=/proc /sys /etc/os-release
 # Write inventory to Pro data dir
 ReadWritePaths=/var/lib/nftban/pro
+# v1.241 (BUG-UNIT-RUN-CLI-IN-NFTBAND-T-TMP-AND-CAPS-CLASS): with Pro enabled, the licence check
+# and the inventory submission (lib/nftban_pro.sh nftban_pro_check_license,
+# nftban_pro_submit_inventory) keep the API answer and the bearer-token header in nftban_mktemp
+# files, which for root are in /run/nftban-writers (#1765; before it they were created in
+# /run/nftban, which ReadOnlyPaths=/run above would make read-only).
+ReadWritePaths=/run/nftban-writers
 # Read token
 ReadOnlyPaths=/etc/nftban
 

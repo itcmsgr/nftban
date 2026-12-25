@@ -53,7 +53,22 @@ SyslogIdentifier=nftban-health-fix
 MemoryMax=256M
 
 # Security hardening (v1.19.0: kernel protections — R13)
-# ProtectSystem intentionally NOT set — service needs write access for permission fixes
+# v1.241 (FS-RUN-ROOT, unit hardening, owner GO D): ProtectSystem=strict with the exact roots that
+# `health fix all` repairs (cmd_health_core.sh, nftban_health_fixes.sh): the NFTBan trees in /etc,
+# /var/lib, /var/log, /var/cache and /run (incl. `systemd-tmpfiles --create` of nftban.conf), the
+# logrotate file (created only if absent) and the polkit rules in /etc. ReadOnlyPaths=/run: strict
+# leaves /run writable (measured v1.237, see nftban-firewall-validate.service), so it is closed and
+# only the NFTBan /run dirs are re-opened.
+# Deliberately NOT writable: package-owned /usr (/usr/share/polkit-1/rules.d, /usr/sbin,
+# /usr/share/nftban, /usr/lib/nftban). Restoring those is the package manager's job (reinstall).
+# Every path has a `-` prefix: a missing directory must not stop the repair unit from starting;
+# a missing directory itself is recreated by systemd-tmpfiles at boot or by the root CLI
+# `nftban health fix`, which is not namespaced.
+ProtectSystem=strict
+ReadOnlyPaths=/run
+ReadWritePaths=-/etc/nftban -/var/lib/nftban -/var/log/nftban -/var/cache/nftban
+ReadWritePaths=-/run/nftban -/run/nftban-writers -/run/nftban-firewall-validate
+ReadWritePaths=-/etc/logrotate.d -/etc/polkit-1/rules.d
 PrivateTmp=yes
 NoNewPrivileges=yes
 ProtectHome=yes

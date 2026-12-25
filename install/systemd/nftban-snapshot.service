@@ -67,6 +67,10 @@ RestrictNamespaces=true
 RestrictAddressFamilies=AF_UNIX AF_NETLINK
 
 # Filesystem access
+# v1.241 (FS-RUN-ROOT, unit hardening): ProtectSystem=strict leaves /run writable (measured v1.237,
+# see nftban-firewall-validate.service). A snapshot reads the kernel and writes no /run path, so all
+# of /run is read-only here (incl. /run/systemd/system, /run/nftban, /run/nftban-writers).
+ReadOnlyPaths=/run
 ReadWritePaths=/etc/nftban /var/lib/nftban /var/log/nftban
 
 [Install]

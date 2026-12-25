@@ -62,7 +62,14 @@ LockPersonality=true
 RestrictNamespaces=true
 
 # Filesystem access: read DNS logs, write state/logs
+# v1.241 (FS-RUN-ROOT, unit hardening): ProtectSystem=strict leaves /run writable (measured v1.237,
+# see nftban-firewall-validate.service). The scan scores and alerts; /run is read-only here (incl.
+# /run/systemd/system, /run/nftban) except the root scratch boundary dir below.
+ReadOnlyPaths=/run
 ReadWritePaths=/var/lib/nftban /var/log/nftban
+# v1.241 (BUG-UNIT-RUN-CLI-IN-NFTBAND-T-TMP-AND-CAPS-CLASS): nftban_tunnel_scan takes its scratch dir
+# from nftban_mktemp_dir, which for root is /run/nftban-writers (nftband_t may not create in /tmp).
+ReadWritePaths=/run/nftban-writers
 
 # Allow AF_INET/AF_INET6 for sendmail alerting on non-Postfix MTAs
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

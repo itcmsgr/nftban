@@ -59,11 +59,20 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 
 # Filesystem access
+# v1.241 (FS-RUN-ROOT, unit hardening, owner GO D): ProtectSystem=strict; the only write dirs are the
+# two report dirs below. ReadOnlyPaths=/run: strict leaves /run writable (measured v1.237, see
+# nftban-firewall-validate.service); this unit writes no /run path except the scratch dir below.
+ProtectSystem=strict
+ReadOnlyPaths=/run
 ReadOnlyPaths=/etc/nftban /var/lib/nftban /var/log/nftban
 # v1.228.5: reports moved to /var/log/nftban/reports. The unit marked /var/log/nftban
 # ReadOnly, so repointing the writer without this grant would fail EROFS — the sandbox
 # would forbid the very destination the migration created.
 ReadWritePaths=/var/log/nftban/reports /var/lib/nftban/reports
+# v1.241 (BUG-UNIT-RUN-CLI-IN-NFTBAND-T-TMP-AND-CAPS-CLASS): sending the report by email
+# (nftban_mail_send) takes its message file from nftban_mktemp, which for root is
+# /run/nftban-writers (nftband_t may not create in /tmp). The only /run path this unit writes.
+ReadWritePaths=/run/nftban-writers
 
 # Network for email delivery
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

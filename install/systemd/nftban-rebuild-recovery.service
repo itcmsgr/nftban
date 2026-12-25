@@ -68,6 +68,13 @@ MemoryMax=256M
 CPUQuota=50%
 
 # Security hardening (aligned with nftban-health-fix.service pattern)
+# v1.241 (FS-RUN-ROOT, unit hardening, owner GO D): ProtectSystem=strict with the roots the rebuild
+# writes, the same set as nftban-firewall-init.service (which runs the same rebuild). ReadOnlyPaths=/run:
+# strict leaves /run writable (measured v1.237, see nftban-firewall-validate.service), so it is closed
+# (incl. /run/systemd/system) and only /run/nftban and /run/nftban-writers (recovery lock) are re-opened.
+ProtectSystem=strict
+ReadOnlyPaths=/run
+ReadWritePaths=/etc/nftban /var/lib/nftban /var/log/nftban /var/cache/nftban /run/nftban /run/nftban-writers
 PrivateTmp=yes
 NoNewPrivileges=yes
 ProtectHome=yes
