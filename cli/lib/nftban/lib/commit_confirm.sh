@@ -18,6 +18,8 @@
 
 [[ -n "${_NFTBAN_COMMIT_CONFIRM_LOADED:-}" ]] && return 0 2>/dev/null || true
 _NFTBAN_COMMIT_CONFIRM_LOADED=1
+# v1.242: systemd starts this library itself (nftban-commit-confirm-boot.service); same locale as env.sh.
+export LC_ALL=C.UTF-8
 
 # v1.236: the rollback transaction goes through the write boundary.
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh

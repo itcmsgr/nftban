@@ -455,9 +455,9 @@ _nftban_restore_firewalls() {
             echo "  ❌ Previous firewall NOT verified: $fw is active, but its rules were not found in the kernel. Check it before you rely on it." >&2
             rc=1
         else
-            tables="$(nft list tables 2>/dev/null)" || tables=""
             st="This host has no active firewall now."
-            [[ $'\n'"$tables"$'\n' == *$'\ntable ip nftban\n'* ]] && st="NFTBan rules are still loaded."
+            if ! tables="$(nft list tables 2>/dev/null)"; then st="The loaded rules could not be read, so this host may have no firewall."
+            elif [[ $'\n'"$tables"$'\n' == *$'\ntable ip nftban\n'* ]]; then st="NFTBan rules are still loaded."; fi
             echo "  ❌ Previous firewall NOT restored: $fw. $st Start it: $(_nftban_fw_start_command "$fw")" >&2
             rc=1
         fi
