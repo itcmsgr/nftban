@@ -78,7 +78,11 @@ TimeoutStopSec=30s
 # SECURITY HARDENING
 # =============================================================================
 NoNewPrivileges=yes
+# v1.242: strict alone does not close /run (see nftban-firewall-validate.service), so it is closed here.
+# Open below /run, and why:
+#   /run/nftban: packet-loss counter of the last run, scratch files
 ProtectSystem=strict
+ReadOnlyPaths=/run
 ProtectHome=yes
 PrivateTmp=yes
 ProtectKernelTunables=true

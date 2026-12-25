@@ -690,8 +690,10 @@ func evaluateOverallStatus(result *ValidationResult) Status {
 			hasActiveModule = true
 		}
 	}
+	// v1.242: the DDoS evidence is a drop counter. It counts only beside the chains it belongs to,
+	// so that a counter alone never proves protection.
 	if result.Modules.DDoS != nil && result.Modules.DDoS.Config == ConfigEnabled {
-		if result.Modules.DDoS.Effective == EffectiveEnforcing {
+		if result.Modules.DDoS.Effective == EffectiveEnforcing && result.Modules.DDoS.Structural == StructuralPresent {
 			hasActiveModule = true
 		}
 	}
@@ -700,8 +702,13 @@ func evaluateOverallStatus(result *ValidationResult) Status {
 			hasActiveModule = true
 		}
 	}
+	if result.Modules.Portscan != nil && result.Modules.Portscan.Config == ConfigEnabled {
+		if result.Modules.Portscan.Effective == EffectiveEnforcing || result.Modules.Portscan.Effective == EffectiveObserving {
+			hasActiveModule = true
+		}
+	}
 	if result.Modules.Blacklist != nil {
-		if result.Modules.Blacklist.Manual.State == "enforcing" {
+		if result.Modules.Blacklist.Manual.State == "enforcing" || result.Modules.Blacklist.Feeds.InKernel {
 			hasActiveModule = true
 		}
 	}

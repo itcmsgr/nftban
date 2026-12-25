@@ -57,6 +57,8 @@ source "${NFTBAN_LIB_DIR}/lib/nft_ipc.sh" 2>/dev/null || true
 # cmd_init does not load it; without it every preview count would read UNKNOWN.
 # shellcheck source=/usr/lib/nftban/lib/nft_schema.sh
 source "${NFTBAN_LIB_DIR}/lib/nft_schema.sh" 2>/dev/null || true
+# shellcheck source=/usr/lib/nftban/lib/nft_probe.sh
+source "${NFTBAN_LIB_DIR}/lib/nft_probe.sh" || return 1
 
 # =============================================================================
 # CONFIGURATION
@@ -973,7 +975,8 @@ _flush_all() {
     local _t _s
     for _t in "$NFTBAN_TABLE_IPV4" "$NFTBAN_TABLE_IPV6"; do
         for _s in ddos_blocked portscan_blocked; do
-            timeout 10s nft list set "$_t" "$_s" &>/dev/null || continue
+            nftban_nft_probe_set "${_t%% *}" "${_t##* }" "$_s" flush || true
+            [[ "${NFTBAN_NFT_PROBE_VERDICT:-}" == "${NFTBAN_NFT_PROBE_ABSENT:-ABSENT}" ]] && continue
             _flush_all_one "$_t" "$_s" " ($_t)"
         done
     done

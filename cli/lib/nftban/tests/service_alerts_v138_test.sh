@@ -47,6 +47,8 @@ trap 'rm -rf "$SCRATCH"' EXIT
 export NFTBAN_LOG_DIR="$SCRATCH/log"
 export NFTBAN_DATA_DIR="$SCRATCH/data"
 mkdir -p "$NFTBAN_LOG_DIR" "$NFTBAN_DATA_DIR"
+# v1.242: the service account keeps these files in alerts/ (it cannot write the data directory), root as before.
+THR_DIR="$NFTBAN_DATA_DIR"; [[ $EUID -eq 0 ]] || THR_DIR="$NFTBAN_DATA_DIR/alerts"
 ALERT_LOG="$NFTBAN_LOG_DIR/service-alerts.log"
 
 # Source the library. Detectors are not invoked; we drive globals directly.
@@ -59,7 +61,7 @@ no(){ printf '  [FAIL] %s (%s)\n' "$1" "$2"; FAIL=$((FAIL+1)); FAILED+=("$1"); }
 
 reset_scratch() {
     rm -f "$ALERT_LOG"
-    rm -f "$NFTBAN_DATA_DIR"/alert_throttle_firewall_*
+    rm -f "$THR_DIR"/alert_throttle_firewall_*
     # shellcheck disable=SC2034  # consumed by sourced library via the for-loop iterator
     NFTBAN_FIREWALL_CONFLICTS=()
     # shellcheck disable=SC2034  # populated by detectors; cleared here for hermetic test
@@ -183,7 +185,7 @@ fi
 # Skip the sibling .sev (severity) and .lock files added for R1/R3 — those
 # are not timestamp stores.
 old_ts=$(( $(date +%s) - 7200 ))
-for f in "$NFTBAN_DATA_DIR"/alert_throttle_firewall_*; do
+for f in "$THR_DIR"/alert_throttle_firewall_*; do
     [[ -f "$f" ]] || continue
     case "$f" in
         *.sev|*.lock) continue ;;
@@ -242,7 +244,7 @@ else
     no "T9 hyphenated tag → lowercase service token preserved" "no match"
 fi
 # T9a: throttle key must be sanitized (hyphen → underscore) and file must exist
-if [[ -f "$NFTBAN_DATA_DIR/alert_throttle_firewall_iptables_nft" ]]; then
+if [[ -f "$THR_DIR/alert_throttle_firewall_iptables_nft" ]]; then
     ok "T9a throttle key sanitized (hyphen→underscore)"
 else
     no "T9a throttle key sanitized (hyphen→underscore)" "throttle file missing"
@@ -290,7 +292,7 @@ reset_scratch
 NFTBAN_FIREWALL_SEVERITY=$CONFLICT_WARNING
 # shellcheck disable=SC2034
 NFTBAN_FIREWALL_CONFLICTS=("UFW: corrupt-timestamp test")
-echo "garbage-not-a-number" > "$NFTBAN_DATA_DIR/alert_throttle_firewall_ufw"
+echo "garbage-not-a-number" > "$THR_DIR/alert_throttle_firewall_ufw"
 nftban_emit_firewall_conflict_alerts
 if [[ "$(count_fw_lines)" -eq 1 ]]; then
     ok "T11 (R2) corrupt throttle file → treated as stale, 1 line emitted"
@@ -298,8 +300,8 @@ else
     no "T11 (R2) corrupt throttle file → treated as stale, 1 line emitted" "got $(count_fw_lines)"
 fi
 # T11a: the corrupt file should have been overwritten with a valid timestamp.
-if [[ -s "$NFTBAN_DATA_DIR/alert_throttle_firewall_ufw" ]] \
-   && grep -qE '^[0-9]+$' "$NFTBAN_DATA_DIR/alert_throttle_firewall_ufw"; then
+if [[ -s "$THR_DIR/alert_throttle_firewall_ufw" ]] \
+   && grep -qE '^[0-9]+$' "$THR_DIR/alert_throttle_firewall_ufw"; then
     ok "T11a corrupt throttle file replaced with valid numeric timestamp"
 else
     no "T11a corrupt throttle file replaced with valid numeric timestamp" "still corrupt"
@@ -335,7 +337,7 @@ else
     no "T12a (R3) emitted lines tagged WARNING + CRITICAL exactly once each" "tag mismatch"
 fi
 # T12b: .sev file now records CRITICAL (3).
-sev=$(cat "$NFTBAN_DATA_DIR/alert_throttle_firewall_firewalld.sev" 2>/dev/null || echo 0)
+sev=$(cat "$THR_DIR/alert_throttle_firewall_firewalld.sev" 2>/dev/null || echo 0)
 if [[ "$sev" -eq 3 ]]; then
     ok "T12b (R3) .sev metadata stamped with last severity (CRITICAL=3)"
 else
@@ -351,7 +353,7 @@ NFTBAN_FIREWALL_SEVERITY=$CONFLICT_WARNING
 # shellcheck disable=SC2034
 NFTBAN_FIREWALL_CONFLICTS=("CSF: future-clamp test")
 future_ts=$(( $(date +%s) + 86400 ))  # +1 day
-echo "$future_ts" > "$NFTBAN_DATA_DIR/alert_throttle_firewall_csf"
+echo "$future_ts" > "$THR_DIR/alert_throttle_firewall_csf"
 nftban_emit_firewall_conflict_alerts
 if [[ "$(count_fw_lines)" -eq 1 ]]; then
     ok "T13 (R4) future-dated throttle clamped → 1 line emitted"
@@ -359,7 +361,7 @@ else
     no "T13 (R4) future-dated throttle clamped → 1 line emitted" "got $(count_fw_lines)"
 fi
 # T13a: throttle file overwritten with current (non-future) timestamp.
-new_ts=$(cat "$NFTBAN_DATA_DIR/alert_throttle_firewall_csf" 2>/dev/null || echo 0)
+new_ts=$(cat "$THR_DIR/alert_throttle_firewall_csf" 2>/dev/null || echo 0)
 if (( new_ts > 0 )) && (( new_ts < future_ts )); then
     ok "T13a (R4) throttle re-stamped with current time (no longer future)"
 else

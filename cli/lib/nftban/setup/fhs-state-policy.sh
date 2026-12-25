@@ -90,6 +90,7 @@ nftban_fhs_enforce_exact_entries() {
     _nftban_fhs_exact dir root:root 0700 "/var/lib/nftban/state/tmpfiles-override"
     _nftban_fhs_exact dir root:root 0700 "/var/lib/nftban/backups"
     _nftban_fhs_exact dir root:root 0700 "/var/lib/nftban/backups/displaced"
+    _nftban_fhs_exact dir root:root 0700 "/var/lib/nftban/state/csf-cron-backup"
     _nftban_fhs_exact file root:root 0644 "/var/lib/nftban/pro/inventory.json"
     _nftban_fhs_exact file root:root 0644 "/var/lib/nftban/pro/inventory.sha256"
     _nftban_fhs_exact file root:root 0644 "/var/lib/nftban/pro/last_submit.json"
@@ -115,6 +116,13 @@ nftban_fhs_enforce_exact_entries() {
     _nftban_fhs_exact file root:nftban 0640 "/var/lib/nftban/state/botscan_consumer_status.json"
     _nftban_fhs_exact file root:nftban 0640 "/var/lib/nftban/state/botscan_ban_evidence.jsonl"
     _nftban_fhs_exact file root:nftban 0640 "/var/lib/nftban/state/exempt.list"
+    _nftban_fhs_exact file root:nftban 0640 "/var/lib/nftban/state/update_failed"
+    _nftban_fhs_exact file root:root 0600 "/var/lib/nftban/state/lifecycle-reconcile.jsonl"
+    _nftban_fhs_exact file root:nftban 0640 "/var/lib/nftban/state/disable-units.state"
+    _nftban_fhs_exact file root:nftban 0640 "/var/lib/nftban/state/ssh_port_alert.state"
+    _nftban_fhs_exact file root:nftban 0644 "/var/lib/nftban/state/protection.json"
+    _nftban_fhs_exact file root:nftban 0640 "/var/lib/nftban/state/ddos_penalty_strikes.json"
+    _nftban_fhs_exact file root:nftban 0640 "/var/lib/nftban/state/prior_authority.json"
     _nftban_fhs_glob root nftban 0640 "/var/lib/nftban/feeds" '*.txt'
     _nftban_fhs_glob root nftban 0640 "/var/lib/nftban/geoip" '*.mmdb'
     _nftban_fhs_glob root nftban 0640 "/var/lib/nftban/geoip" '*.mmdb.backup'
@@ -133,5 +141,6 @@ nftban_fhs_enforce_exact_entries() {
     _nftban_fhs_glob root root 0644 "/var/lib/nftban/trust" '*.txt'
     _nftban_fhs_glob root nftban 0640 "/var/lib/nftban/trust/cache" '*.txt'
     _nftban_fhs_glob root nftban 0640 "/var/lib/nftban/feeds" '*.status'
+    _nftban_fhs_glob root nftban 0640 "/var/lib/nftban/state" 'alert_throttle_*.state'
     return 0
 }

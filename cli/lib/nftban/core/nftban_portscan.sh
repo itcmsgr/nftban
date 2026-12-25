@@ -513,7 +513,7 @@ nftban_portscan_reconcile() {
     # The old `if [[ -d ... ]]` had no else, so a missing runtime directory was a
     # silent no-op. Creating the directory we own is not inventing a plan; the
     # root still resolves, this only makes the resolved decision observable.
-    local _dir="${NFTBAN_PLAN_RECORD_DIR:-/run/nftban}"
+    local _dir="${NFTBAN_PLAN_RECORD_DIR:-/run/nftban-writers}"
     # ⛔ DO NOT create the canonical runtime directory here. /run/nftban is owned
     # by systemd-tmpfiles (see /usr/lib/tmpfiles.d/nftban.conf) and must carry
     # its declared ownership: the daemon's socket lives there. An earlier
@@ -1094,7 +1094,7 @@ nftban_portscan_disable() {
 # =============================================================================
 
 # _nftban_portscan_txn_status_lines — v1.233.1. Reports the runtime transaction
-# record (/run/nftban/module-txn-portscan.env) through the shared engine
+# record (/run/nftban-writers/module-txn-portscan.env) through the shared engine
 # (nftban_mtxn_status_lines). Sets _PS_TXN_UNSETTLED=true when the record shows a
 # transaction that is OPEN (in progress or interrupted) in this boot, or whose
 # terminal outcome is DEGRADED / PENDING_TIMED_OUT.

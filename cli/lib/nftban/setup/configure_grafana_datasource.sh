@@ -17,6 +17,9 @@
 # lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
 declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+# nftban_curl_opt: curl options on a pipe, never as arguments (lib/nftban_secret.sh).
+# shellcheck source=/usr/lib/nftban/lib/nftban_secret.sh
+declare -F nftban_curl_opt >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nftban_secret.sh" || true
 
 set -Eeuo pipefail
 IFS=$'\n\t'
@@ -107,19 +110,11 @@ verify_datasource() {
     local count=0
 
     while [[ $count -lt $retries ]]; do
-        # v1.19.0: Use .netrc to avoid credential exposure in process args (R23)
-        local _grafana_netrc
-        # 0600 from mktemp; no chmod afterwards (fsetid in the setgid boundary dir).
-        _grafana_netrc=$(nftban_mktemp nftban-grafana)
-        local _grafana_host
-        _grafana_host=$(echo "$GRAFANA_URL" | sed -E 's|https?://([^/:]+).*|\1|')
-        echo "machine $_grafana_host login $GRAFANA_USER password $GRAFANA_PASS" > "$_grafana_netrc"
-        if curl -s --netrc-file "$_grafana_netrc" "$GRAFANA_URL/api/datasources" 2>/dev/null | grep -q "Prometheus"; then
-            rm -f "$_grafana_netrc"
+        # user and password go to curl on a pipe, never as arguments
+        if curl -s -K <(nftban_curl_opt user "$GRAFANA_USER:$GRAFANA_PASS") "$GRAFANA_URL/api/datasources" 2>/dev/null | grep "Prometheus" >/dev/null; then
             print_status "Prometheus datasource configured successfully"
             return 0
         fi
-        rm -f "$_grafana_netrc"
         # v1.19.20 FIX
         ((count++)) || true
         sleep 1

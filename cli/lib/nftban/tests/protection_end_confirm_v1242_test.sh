@@ -50,7 +50,8 @@ cat > "$SB/run.sh" <<'EOF'
 source "$NFTBAN_LIB_DIR/lib/cmd_common.sh"; m="$1"; e="$2"; shift 2
 source "$NFTBAN_LIB_DIR/cli/cmd_$m.sh" >/dev/null 2>&1
 rec(){ local IFS=" "; echo "$*" >> "$REC"; }
-systemctl(){ rec systemctl "$@"; }
+# A question to systemd (is-enabled, show) changes nothing and is not recorded.
+systemctl(){ case "$1" in is-enabled|show) return 0 ;; esac; rec systemctl "$@"; }
 nftban_disable_all(){ rec nftban_disable_all "$@"; }
 for f in start restart reload enable; do eval "_nftban_nftables_cmd_$f(){ rec cmd_$f; }"; done
 IFS=$(printf '\n\t'); "$e" "$@"

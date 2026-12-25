@@ -775,11 +775,13 @@ _cmd_update_main_locked() {
         # v1.242: rc 3 and 4 mean that the package manager never ran. There is no failed
         # installation to record, and the marker would stop automatic updates for 7 days.
         if [[ $result -ne 3 && $result -ne 4 ]]; then
-            _update_write_history "$current_version" "$current_version" "install_fail" "$install_type" "$_update_duration"
+            local _files_version="$current_version"
+            [[ $result -eq 5 ]] && _files_version=$(_get_current_version)
+            _update_write_history "$current_version" "$_files_version" "install_fail" "$install_type" "$_update_duration"
             # Write failure marker for circuit breaker
             local _fail_marker="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/update_failed"
             mkdir -p "$(dirname "$_fail_marker")" 2>/dev/null || true
-            date -u '+%Y-%m-%dT%H:%M:%SZ' > "$_fail_marker" 2>/dev/null || true
+            nftban_put_line "$_fail_marker" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" 027 || true
         fi
         echo ""
         if [[ $result -eq 3 ]]; then
@@ -790,6 +792,13 @@ _cmd_update_main_locked() {
             _update_log ERROR "No usable update package (see the error above): nothing was installed or changed"
             _update_log INFO "Installed version unchanged (v${current_version}); repair/rollback/force are not needed"
             _update_log INFO "Next: check the network connection of this server, then run the same update command again"
+        elif [[ $result -eq 5 ]]; then
+            # v1.242: the package step reports the failure of the installer (packaging/deb/postinst).
+            _update_log ERROR "Update did NOT complete: the files of v${_files_version} are installed, but the NFTBan installer failed"
+            nftban_render_install_transaction_truth "${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/install_state" \
+                "check it with 'nftban health'; an active firewall is NOT evidence that this update completed" || true
+            echo ""
+            _update_log INFO "Next: follow the 'To recover' steps that the package printed above; the last step is: dpkg --configure -a"
         else
             _update_log ERROR "Update failed"
             _update_log INFO "Run 'nftban update repair' to fix broken install state"
@@ -802,6 +811,7 @@ _cmd_update_main_locked() {
         _forensic_installer_slice "$_RUN_ID"
         _forensic_end "$_RUN_ID" install-fail "$result"
         [[ $result -eq 4 ]] && return 1    # the exit code of the command is unchanged
+        [[ $result -eq 5 ]] && return 2    # not committed, as in _update_finalize_verdict
         return $result
     fi
 
@@ -999,7 +1009,7 @@ _cmd_update_main_locked() {
         # Write failure marker for circuit breaker
         local _fail_marker="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/update_failed"
         mkdir -p "$(dirname "$_fail_marker")" 2>/dev/null || true
-        date -u '+%Y-%m-%dT%H:%M:%SZ' > "$_fail_marker" 2>/dev/null || true
+        nftban_put_line "$_fail_marker" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" 027 || true
         echo ""
         _update_log ERROR "Post-update verification failed"
         _update_log INFO "Run 'nftban update verify' to re-check"
@@ -1897,11 +1907,8 @@ _cmd_update_preflight() {
     # PF9: Circuit breaker clear
     local _fail_marker="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/update_failed"
     local _cooldown="${NFTBAN_UPDATE_FAILURE_COOLDOWN:-604800}"
-    if [[ -f "$_fail_marker" && "$_cooldown" != "0" ]]; then
-        local _now _marker_mtime _marker_age
-        _now=$(date +%s)
-        _marker_mtime=$(stat -c %Y "$_fail_marker" 2>/dev/null || echo "0")
-        _marker_age=$(( _now - _marker_mtime ))
+    local _marker_age
+    if [[ "$_cooldown" != "0" ]] && _marker_age=$(_update_failed_marker_age "$_fail_marker"); then
         if [[ $_marker_age -lt $_cooldown ]]; then
             _pf_check "Circuit breaker active (failure ${_marker_age}s ago, cooldown ${_cooldown}s)" "FAIL"
         else
@@ -2148,7 +2155,7 @@ _cmd_update_verify() {
         # Write failure marker (circuit breaker)
         local _fail_marker="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/update_failed"
         mkdir -p "$(dirname "$_fail_marker")" 2>/dev/null || true
-        date -u '+%Y-%m-%dT%H:%M:%SZ' > "$_fail_marker" 2>/dev/null || true
+        nftban_put_line "$_fail_marker" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" 027 || true
 
         echo ""
         return 1
@@ -2943,11 +2950,8 @@ _cmd_update_auto_run() {
     # Circuit breaker: skip if recent failure within cooldown period
     local _fail_marker="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/update_failed"
     local _cooldown="${NFTBAN_UPDATE_FAILURE_COOLDOWN:-604800}"
-    if [[ -f "$_fail_marker" && "$_cooldown" != "0" ]]; then
-        local _marker_age _marker_mtime _now
-        _now=$(date +%s)
-        _marker_mtime=$(stat -c %Y "$_fail_marker" 2>/dev/null || echo "0")
-        _marker_age=$(( _now - _marker_mtime ))
+    local _marker_age
+    if [[ "$_cooldown" != "0" ]] && _marker_age=$(_update_failed_marker_age "$_fail_marker"); then
         if [[ $_marker_age -lt $_cooldown ]]; then
             local _remaining=$(( _cooldown - _marker_age ))
             local _days=$(( _remaining / 86400 ))

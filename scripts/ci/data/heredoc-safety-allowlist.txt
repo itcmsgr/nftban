@@ -45,18 +45,18 @@
 # expand when the file is generated. Re-read before moving an entry.
 # -----------------------------------------------------------------------------
 # CMD_SUBST_IN_HEREDOC_COMMENT_LINE — generated-file header timestamps/host
-cli/lib/nftban/cli/cmd_connector.sh:133:generated-header timestamp $(date -Iseconds) in connector config comment
+cli/lib/nftban/cli/cmd_connector.sh:144:generated-header timestamp $(date -Iseconds) in connector config comment
 cli/lib/nftban/cli/cmd_firewall_logs.sh:106:generated-header timestamp $(date -Iseconds) in firewall-logs config comment
 cli/lib/nftban/cli/cmd_firewall_logs.sh:134:generated-header timestamp $(date -Iseconds) in firewall-logs include comment
 cli/lib/nftban/cli/cmd_system.sh:200:generated-header timestamp $(date -Iseconds) in system file comment
-cli/lib/nftban/cli/cmd_update.sh:2625:generated-header timestamp $(date) in update file comment
+cli/lib/nftban/cli/cmd_update.sh:2632:generated-header timestamp $(date) in update file comment
 cli/lib/nftban/cli/cmd_zabbix.sh:435:generated-header timestamp $(date) in zabbix agent config comment
 cli/lib/nftban/cli/cmd_zabbix.sh:442:generated-header timestamp $(date) in zabbix agent config comment
-cli/lib/nftban/core/nftban_health_checks_security.sh:819:generated-header timestamp $(nftban_timestamp) in ssh-port config comment
-cli/lib/nftban/core/nftban_health_fixes.sh:893:generated-header timestamp $(date -u) in health-fix file comment
-cli/lib/nftban/core/nftban_health_fixes.sh:894:generated-header host name $(hostname) in health-fix file comment
+cli/lib/nftban/core/nftban_health_checks_security.sh:848:generated-header timestamp $(nftban_timestamp) in ssh-port config comment
+cli/lib/nftban/core/nftban_health_fixes.sh:897:generated-header timestamp $(date -u) in health-fix file comment
+cli/lib/nftban/core/nftban_health_fixes.sh:898:generated-header host name $(hostname) in health-fix file comment
 cli/lib/nftban/core/nftban_trust.sh:564:generated-header timestamp $(date -Iseconds) in trust file comment
-cli/lib/nftban/core/nftban_watchdog_checks.sh:631:generated-header timestamp $(date -Iseconds) in watchdog fallback comment
+cli/lib/nftban/core/nftban_watchdog_checks.sh:627:generated-header timestamp $(date -Iseconds) in watchdog fallback comment
 cli/lib/nftban/cron/maintenance.sh:354:generated-header timestamp $(date) in ssh-port config comment
 cli/lib/nftban/cron/maintenance.sh:441:generated-header timestamp $(date) in ssh-port config comment
 cli/lib/nftban/cron/maintenance.sh:582:generated-header timestamp $(date) in maintenance file comment

@@ -193,7 +193,8 @@ has "$out" "State............... DOWN (D-UNVERIFIED) — UNKNOWN" && has "$out" 
 out=$(sysline "DOWN")
 has "$out" "State............... DOWN — UNPROTECTED" && has "$out" "UNPROTECTED: this host is not protected" \
     && ok "E9 text: confirmed DOWN reads UNPROTECTED" || bad "E9: $out"
-out=$(sysline "PROTECTED")
+# v1.242: only the two lines of this test; the Forwarding line describes the host that runs it.
+out=$(sysline "PROTECTED" | grep -E "^  (State|Firewall)\.")
 has "$out" "State............... PROTECTED" && ! has "$out" "UNPROTECTED" && ! has "$out" "UNKNOWN" \
     && ok "E10 text: PROTECTED unchanged" || bad "E10: $out"
 DISP="$(cd "$LIB/../../.." && pwd)/cli/sbin/nftban"

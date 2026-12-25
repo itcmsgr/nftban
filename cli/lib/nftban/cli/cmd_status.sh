@@ -1101,6 +1101,64 @@ _status_section_install_transaction() {
     echo ""
 }
 
+# v1.242 STATUS-PROTECTED-IGNORES-FORWARD: the verdict of lib/nftban_forward.sh (the reader of
+# `nftban firewall forward status`) as "key=value" lines; empty when the library is not there.
+_status_forward_verdict() {
+    declare -F nftban_forward_verdict >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_forward.sh" >/dev/null 2>&1 || true
+    if declare -F nftban_forward_verdict >/dev/null 2>&1; then nftban_forward_verdict 2>/dev/null || true; fi
+}
+_status_kv() { local l; while IFS= read -r l; do if [[ "$l" == "$2="* ]]; then printf '%s' "${l#*=}"; return 0; fi; done <<<"$1"; }
+
+# The row beside "Firewall": printed when this host forwards traffic (or when that is unknown).
+_status_forward_rows() {
+    local fv verdict text="" n b
+    fv="$(_status_forward_verdict)"
+    verdict="$(_status_kv "$fv" verdict)"; n="$(_status_kv "$fv" published)"; b="$(_status_kv "$fv" blocked)"
+    case "$verdict" in
+        off) return 0 ;;
+        ok) text="no published port"
+            [[ "$n" == 0 ]] || text="each of the ${n} published port(s) has one"
+            text="ON — forwarded traffic is dropped unless allowed ($(_status_kv "$fv" allows) allow row(s) stored; ${text})" ;;
+        blocked) text="$(_status_kv "$fv" blocked_ports)"
+            text="WARNING — the NFTBan forward policy blocks published port(s): ${text//,/, } (${b} of ${n} published)" ;;
+        nothing_allowed) text="ON — all forwarded traffic is dropped (no allow is stored)" ;;
+        not_protected) text="WARNING — NFTBan does not filter forwarded traffic (forward policy: IPv4 $(_status_kv "$fv" policy_ipv4), IPv6 $(_status_kv "$fv" policy_ipv6); expected drop)" ;;
+        *) text="UNKNOWN — the forwarding switch, the forward rules, the stored allows or the published ports could not be read" ;;
+    esac
+    printf "  %-20s %s\n" "Forwarding.........." "$text"
+    printf "  %-20s %s\n" "" "(details: nftban firewall forward status)"
+}
+
+# One JSON object for `nftban status --json` ("forwarding").
+_status_forward_json() {
+    local fv k v out="" ports=""
+    fv="$(_status_forward_verdict)"
+    for k in ipv4 ipv6; do
+        case "$(_status_kv "$fv" "$k")" in on) v=true ;; off) v=false ;; *) v=null ;; esac
+        out+="\"$k\": $v, "
+    done
+    for k in policy_ipv4 policy_ipv6 verdict; do
+        v="$(_status_kv "$fv" "$k")"; out+="\"$k\": \"${v:-unknown}\", "
+    done
+    for k in allows published blocked; do
+        v="$(_status_kv "$fv" "$k")"; [[ "$v" =~ ^[0-9]+$ ]] || v=null
+        out+="\"$k\": $v, "
+    done
+    ports="$(_status_kv "$fv" blocked_ports)"
+    [[ -z "$ports" ]] || ports="\"${ports//,/\", \"}\""
+    printf '{%s"blocked_ports": [%s]}' "$out" "$ports"
+}
+
+# v1.242 STATUS-OTHER-FIREWALL: other active firewalls ("name" or "name|unknown" per line), from
+# core/nftban_firewall_conflicts.sh. rc 1 = the reader is not available.
+_status_other_firewalls() {
+    declare -F nftban_other_firewalls_active >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_firewall_conflicts.sh" >/dev/null 2>&1 || true
+    declare -F nftban_other_firewalls_active >/dev/null 2>&1 || return 1
+    nftban_other_firewalls_active 2>/dev/null || true
+}
+
 _status_section_system() {
     # ─────────────────────────────────────────────────────────────────────
     # SYSTEM
@@ -1156,7 +1214,7 @@ _status_section_system() {
         # v1.240 (owner 2026-12-06): each state is followed by what it means in plain words.
         # PROTECTED is the validator's verdict, and the validator checks the daemon
         # (VAL-SERVICE-001) and timers itself (see _nftban_protection_state_validator).
-        local _rt_plain _pc_plain
+        local _rt_plain _pc_plain _ofw="" _of _oa="" _ou=""
         case "${runtime_raw%%:*}" in
             PROTECTED) _rt_plain="$_rt — rules loaded, nftband active" ;;
             DEGRADED)
@@ -1171,6 +1229,11 @@ _status_section_system() {
                     _rt_plain="$_rt — UNKNOWN: the firewall state could not be inspected (check: nftban firewall validate)"
                 else
                     _rt_plain="$_rt — UNPROTECTED: this host is not protected (check: nftban health check)"
+                    _ofw="$(_status_other_firewalls)" || _ofw=""
+                    while IFS= read -r _of; do
+                        case "$_of" in "") ;; *"|unknown") _ou+="${_ou:+, }${_of%|*}" ;; *) _oa+="${_oa:+, }$_of" ;; esac
+                    done <<<"$_ofw"
+                    [[ -z "$_oa$_ou" ]] || _rt_plain="$_rt — UNPROTECTED: NFTBan does not protect this host (check: nftban health check)"
                 fi ;;
         esac
         case "$_pc" in
@@ -1183,6 +1246,9 @@ _status_section_system() {
             *) _pc_plain="$_pc — $_pd" ;;
         esac
         printf "  %-20s %s\n" "Firewall............" "$_rt_plain"
+        [[ -z "$_oa" ]] || printf "  %-20s %s\n" "Other firewall......" "${_oa} is active. NFTBan did not check what it blocks."
+        [[ -z "$_ou" ]] || printf "  %-20s %s\n" "Other firewall......" "${_ou} is switched on in its configuration; UNKNOWN whether it is active (not readable by this account)"
+        _status_forward_rows
         printf "  %-20s %s\n" "Installed version..." "$_pc_plain"
         [[ "$_pc" == "INCOMPLETE" && "$_prc" != "-" ]] && printf "  %-20s %s\n" "" "Recovery: $_prc"
     fi
@@ -2133,15 +2199,23 @@ _status_section_protection() {
         # Ban evidence is shown ONLY when the action mode bans (owner rule: never next to alert).
         # botscan_ban_evidence.jsonl is the daemon's durable per-ban record
         # (internal/botguard/botscan_truth.go): present = BotScan bans reached the daemon.
-        # Absent = none recorded; v1.229.10: absence of evidence is not evidence of absence, so
-        # the row says "none recorded", never "not enforcing".
+        # v1.242 STATUS-BANS-RECORDED: nftband creates the file with the first ban, and v1.241 moved
+        # it from botguard/ to state/. An absent or unreadable file is UNKNOWN, never "None".
         if [[ "$_bs_bans" -eq 1 ]]; then
-            local _bs_ev="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/botscan_ban_evidence.jsonl"
+            local _bs_dd="${NFTBAN_DATA_DIR:-/var/lib/nftban}" _bs_bw=""
+            local _bs_ev="$_bs_dd/state/botscan_ban_evidence.jsonl" _bs_old="$_bs_dd/botguard/botscan_ban_evidence.jsonl"
             if [[ -s "$_bs_ev" ]]; then
-                printf "  %-20s %s\n" "  Bans recorded....." "Yes — BotScan bans are on record"
+                _bs_bw="Yes — BotScan bans are on record"
+            elif [[ -r "$_bs_ev" ]]; then
+                _bs_bw="None recorded — normal when no attack has needed a ban"
+            elif [[ -e "$_bs_ev" || ( -d "$_bs_dd/state" && ! -x "$_bs_dd/state" ) ]]; then
+                _bs_bw="UNKNOWN — this account cannot read the ban record ($_bs_ev)"
+            elif [[ -s "$_bs_old" ]]; then
+                _bs_bw="UNKNOWN — no ban record since the update to v1.241; the older record is $_bs_old"
             else
-                printf "  %-20s %s\n" "  Bans recorded....." "None recorded — normal when no attack has needed a ban"
+                _bs_bw="UNKNOWN — there is no ban record yet (it starts with the first BotScan ban)"
             fi
+            printf "  %-20s %s\n" "  Bans recorded....." "$_bs_bw"
         fi
         printf "  %-20s %s\n" "  Details..........." "nftban botscan status"
     fi
@@ -3254,8 +3328,21 @@ output_json() {
     local nft_active=false
     _unit_is_active nftables.service && nft_active=true
 
+    # v1.242: the forward verdict (same reader as the text row), and the other active firewalls.
+    # other_active: looked up only when NFTBan is confirmed not active; null = not looked up.
+    echo "  \"forwarding\": $(_status_forward_json),"
+    local _ofj=null _ofl _ofi
+    if [[ "$(_status_enforcement_word "$json_runtime_raw")" == UNPROTECTED ]] && _ofl="$(_status_other_firewalls)"; then
+        _ofj=""
+        while IFS= read -r _ofi; do
+            [[ -z "$_ofi" ]] || _ofj+="${_ofj:+, }{\"name\": \"${_ofi%|*}\", \"active\": $([[ "$_ofi" == *"|unknown" ]] && echo null || echo true)}"
+        done <<<"$_ofl"
+        _ofj="[$_ofj]"
+    fi
+
     echo "  \"firewall\": {"
     echo "    \"nftables_active\": $nft_active,"
+    echo "    \"other_active\": $_ofj,"
 
     # v1.24.0: Use shared rule counting function (matches human output)
     local rule_count="UNKNOWN"

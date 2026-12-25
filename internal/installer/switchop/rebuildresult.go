@@ -42,15 +42,15 @@ const RebuildResultSchemaSupported = "1"
 
 // rebuildResultBaseDir is where per-operation result records are published.
 //
-// ⛔ PRODUCTION VALUE IS /run/nftban/rebuild-results AND MUST STAY THERE — it is tmpfs,
+// ⛔ PRODUCTION VALUE IS /run/nftban-writers/rebuild-results AND MUST STAY THERE — it is tmpfs,
 // root-owned, and cleared on boot, which is what makes a stale record impossible to
-// resurrect across reboots.
+// resurrect across reboots. (Until v1.242 it was in /run/nftban, which the service account owns.)
 //
 // It is a var solely so TESTS can redirect it. CI runners are not root and cannot write
 // /run/nftban, so a hardcoded path made every record-publishing test fail in CI while
 // passing locally as root. Overriding the DIRECTORY keeps the protocol identical; it does
 // not weaken the contract (uniqueness, atomic rename and operation_id binding are unchanged).
-var rebuildResultBaseDir = "/run/nftban/rebuild-results"
+var rebuildResultBaseDir = "/run/nftban-writers/rebuild-results"
 
 // SetRebuildResultBaseDirForTest overrides the publish directory and returns a restore
 // func. The variable above exists to be overridden — CI has no writable /run/nftban, so a

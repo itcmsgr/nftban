@@ -546,6 +546,32 @@ _nftban_health_ban_persistence_dirs() {
     )
 }
 
+# v1.242 HEALTH-FORWARD-CHECKS: the four forward checks of core/nftban_health_checks_security.sh as
+# findings (a JSON array), so that plain health shows what `nftban health diagnostics` shows. In a
+# subshell: their result arrays stay out of this command. A check without a result is UNKNOWN.
+_nftban_health_forward_findings() {
+    (
+        declare -A NFTBAN_HEALTH_ISSUES=() NFTBAN_HEALTH_RESULTS=()
+        declare -a NFTBAN_HEALTH_WARNINGS=()
+        : "${HEALTH_OK:=0}" "${HEALTH_WARNING:=1}" "${HEALTH_UNKNOWN:=6}"
+        declare -F nftban_health_check_forward_egress >/dev/null 2>&1 \
+            || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_health_checks_security.sh" >/dev/null 2>&1 || true
+        _c="" _w="" _code=""
+        for _c in forward_egress forward_route_subnet forward_wan_internal forward_hostzone_whitelist; do
+            "nftban_health_check_$_c" >/dev/null 2>&1 || true
+            case "${NFTBAN_HEALTH_RESULTS[$_c]:-}" in
+                "$HEALTH_OK"|"$HEALTH_WARNING") ;;
+                *) _w="${NFTBAN_HEALTH_ISSUES[$_c]:-UNKNOWN: the check $_c gave no result. Check: nftban firewall forward status}"
+                   NFTBAN_HEALTH_WARNINGS+=("FWD-CHECK-UNKNOWN: $_w") ;;
+            esac
+        done
+        for _w in "${NFTBAN_HEALTH_WARNINGS[@]}"; do
+            _code="${_w%%: *}"
+            jq -cn --arg c "$_code" --arg m "${_w#*: }" '{code: $c, severity: "warn", component: "forward", message: $m}'
+        done
+    ) | jq -cs . 2>/dev/null || printf '[]'
+}
+
 nftban_health_cmd_truth() {
     # V127 UX-1 item 1.2: 2nd arg is verbose_mode (default false). When false (default),
     # INFO-severity findings are filtered from the rendered text output to avoid the
@@ -582,6 +608,17 @@ nftban_health_cmd_truth() {
     local validator_err_file
     validator_err_file="$(nftban_mktemp)"
     output="$("$validator_bin" --json 2>"$validator_err_file")" || validator_rc=$?
+    # v1.242 HEALTH-NO-ROOT-READINESS: an account that may not read the kernel gets "unknown". Then
+    # the same route as `nftban status`: an operator (nftban group) gets the validate unit's result.
+    if [[ $EUID -ne 0 && "$(jq -r '.status // empty' <<<"$output" 2>/dev/null)" == "unknown" ]]; then
+        declare -F nftban_validator_json_routed >/dev/null 2>&1 \
+            || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_service_control.sh" >/dev/null 2>&1 || true
+        if declare -F nftban_validator_json_routed >/dev/null 2>&1; then
+            local _r_out="" _r_rc=0
+            _r_out="$(nftban_validator_json_routed 2>/dev/null)" || _r_rc=$?
+            if jq -e '.status' >/dev/null 2>&1 <<<"$_r_out"; then output="$_r_out"; validator_rc=$_r_rc; fi
+        fi
+    fi
     local validator_err=""
     [[ -s "$validator_err_file" ]] && validator_err="$(cat "$validator_err_file")"
     rm -f "$validator_err_file"
@@ -636,9 +673,17 @@ nftban_health_cmd_truth() {
         echo "WARNING: validator schema $_schema_version does not match expected $_expected_schema" >&2
     fi
 
+    # v1.242: the forward checks join the validator findings (text and JSON; the verdict and the exit
+    # code stay the validator's).
+    local _fwd_f _fwd_o
+    _fwd_f=$(_nftban_health_forward_findings) || _fwd_f="[]"
+    if [[ -n "$_fwd_f" && "$_fwd_f" != "[]" ]]; then
+        _fwd_o=$(jq --argjson f "$_fwd_f" '.findings = ((.findings // []) + $f)' <<<"$output" 2>/dev/null) && output="$_fwd_o"
+    fi
+
     # Read by the caller for the recorded health result (--cache-status): unknown | warn | none.
     _NFTBAN_HEALTH_FINDING_LEVEL=$(echo "$output" | jq -r '[.findings[]? | select(.severity == "warn")] as $w
-        | if any($w[]; .code == "VAL-LOGINMON-003" or .code == "VAL-BOTGUARD-002") then "unknown"
+        | if any($w[]; .code == "VAL-LOGINMON-003" or .code == "VAL-BOTGUARD-002" or .code == "FWD-CHECK-UNKNOWN") then "unknown"
           elif ($w | length) > 0 then "warn" else "none" end' 2>/dev/null) || _NFTBAN_HEALTH_FINDING_LEVEL="none"
 
     if [[ "$json_mode" == "true" ]]; then
@@ -672,6 +717,10 @@ nftban_health_cmd_truth() {
         local _dm_cause
         _dm_cause=$(echo "$output" | jq -r '[.findings[]? | select(.severity == "critical") | .message][0] // empty' 2>/dev/null) || _dm_cause=""
         nftband_state="unavailable — not checked: ${_dm_cause:-the validator did not report the daemon state}"
+    fi
+    # Without root a refused read is not a fault of the host: the finding is shown as UNKNOWN.
+    if [[ "$status" == "unknown" && $EUID -ne 0 ]]; then
+        output=$(jq '(.findings[]? | select(.code == "VAL-SYSTEM-001") | .severity) = "unknown"' <<<"$output" 2>/dev/null) || true
     fi
 
     echo ""
@@ -942,6 +991,7 @@ nftban_health_cmd_truth() {
 }
 
 export -f _nftban_health_ban_persistence_dirs
+export -f _nftban_health_forward_findings
 export -f nftban_health_cmd_truth
 export -f nftban_cmd_health
 

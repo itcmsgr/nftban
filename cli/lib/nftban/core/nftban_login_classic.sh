@@ -44,6 +44,8 @@ readonly NFTBAN_LOGIN_CLASSIC_LOADED=1
 # v1.177: shared panel-aware HTTP access-log discovery (WordPress parity).
 # shellcheck source=/dev/null
 source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_http_logs.sh" 2>/dev/null || true
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_put_line >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 
 # =============================================================================
 # MODULE METADATA
@@ -82,6 +84,9 @@ declare -g _LOGIN_CLASSIC_RUNNING=0
 declare -gA _LOGIN_CLASSIC_MONITOR_PIDS=()
 # Persistent journal cursor file (v1.18.9)
 declare -g _LOGIN_CLASSIC_CURSOR_FILE="${NFTBAN_RUN_DIR:-/run/nftban}/login-journal-cursor"
+# v1.242: root keeps it in its own runtime directory (/run/nftban belongs to the service account). After an
+# update the first start reads the last lines of the journal again, as after a reboot.
+[[ "${EUID:-$(id -u)}" -eq 0 ]] && _LOGIN_CLASSIC_CURSOR_FILE="${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/login-journal-cursor"
 
 # =============================================================================
 # INITIALIZATION
@@ -208,7 +213,7 @@ _nftban_login_classic_monitor_journal() {
                 fi
             fi
             if [[ "$done_ok" -eq 1 && -n "$cursor" && "${LOGIN_CLASSIC_CURSOR_ENABLED:-true}" == "true" ]]; then
-                echo "$cursor" > "${cursor_file}.tmp" 2>/dev/null && mv -f "${cursor_file}.tmp" "$cursor_file" 2>/dev/null || true
+                nftban_put_line "$cursor_file" "$cursor" 077 || true
             fi
         done || true
     else

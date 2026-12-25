@@ -74,9 +74,11 @@ has "$HM" 'enforcement UNPROVEN' \
   || no "P4 $(basename "$HM"): absent evidence not reported as UNPROVEN"
 # v1.240 (owner 2026-12-06): `nftban status` shows ban evidence only when the action mode
 # bans, as "None recorded" (a record count, never "not enforcing").
+# v1.242: an existing empty record says that; an absent one is UNKNOWN.
 has "$ST" 'None recorded — normal when no attack has needed a ban' \
-  && ok "P4 $(basename "$ST"): absent evidence -> 'None recorded' (not an enforcement claim)" \
-  || no "P4 $(basename "$ST"): absent evidence not reported as none recorded"
+  && has "$ST" 'UNKNOWN — there is no ban record yet' \
+  && ok "P4 $(basename "$ST"): empty record -> 'None recorded', absent record -> UNKNOWN (no enforcement claim)" \
+  || no "P4 $(basename "$ST"): absent evidence not reported as UNKNOWN"
 has "$HM" 'not the same as proven absent' \
   && ok "P4b health states ABSENCE OF EVIDENCE != EVIDENCE OF ABSENCE" \
   || no "P4b the distinction is not stated to the operator"

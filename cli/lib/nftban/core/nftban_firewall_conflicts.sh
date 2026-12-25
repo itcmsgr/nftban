@@ -693,6 +693,33 @@ nftban_detect_all_conflicts() {
     return $NFTBAN_FIREWALL_SEVERITY
 }
 
+# nftban_other_firewalls_active — the other firewalls that are ACTIVE on this host, one per line:
+# "<name>" or "<name>|unknown" when it is configured on but its state could not be read. Read-only,
+# from the detectors above (run in a subshell: their report arrays stay out of the caller).
+# v1.242: used by `nftban status` when NFTBan itself is not active. It says nothing about what the
+# other firewall blocks.
+nftban_other_firewalls_active() (
+    declare -a NFTBAN_FIREWALL_CONFLICTS=() NFTBAN_FIREWALL_FIXES=()
+    NFTBAN_FIREWALL_SEVERITY=0
+    local rc=0 o u
+    nftban_detect_firewalld >/dev/null || rc=$?
+    [[ $rc -eq 2 ]] && echo firewalld
+    # ufw.service is "active" also when ufw itself is switched off, so ufw is asked; without root it
+    # does not answer and its own switch (ufw.conf) is the best evidence.
+    if command -v ufw >/dev/null 2>&1; then
+        o=$(LC_ALL=C ufw status 2>/dev/null) || o=""
+        if [[ "$o" == "Status: active"* ]]; then echo ufw
+        elif [[ "$o" != "Status: "* ]] && grep -qE '^ENABLED="?yes' "${NFTBAN_UFW_CONF:-/etc/ufw/ufw.conf}" 2>/dev/null; then echo "ufw|unknown"; fi
+    fi
+    while IFS= read -r u; do
+        systemctl is-active --quiet "$u" 2>/dev/null && echo "$u"
+    done < <(_nftban_iptables_units)
+    if [[ -f /etc/csf/csf.conf ]] || command -v csf >/dev/null 2>&1; then
+        case "$(_nftban_csf_activity)" in active) echo csf ;; cannot-verify) echo "csf|unknown" ;; esac
+    fi
+    return 0
+)
+
 # =============================================================================
 # REPORTING FUNCTIONS
 # =============================================================================
@@ -805,6 +832,9 @@ nftban_emit_firewall_conflict_alerts() {
     local log_dir data_dir alert_log throttle_secs
     log_dir="${NFTBAN_LOG_DIR:-/var/log/nftban}"
     data_dir="${NFTBAN_DATA_DIR:-/var/lib/nftban}"
+    # v1.242: only root can write there. The health unit runs as the nftban account, so it could not take the
+    # lock below and never wrote the alert; it keeps these files in alerts/ (nftban-owned, build/fhs-spec.yaml).
+    [[ "${EUID:-$(id -u)}" -eq 0 ]] || data_dir="${data_dir}/alerts"
     alert_log="${log_dir}/service-alerts.log"
     throttle_secs="${NFTBAN_ALERT_THROTTLE_SECONDS:-3600}"
 
@@ -859,7 +889,7 @@ nftban_emit_firewall_conflict_alerts() {
             # R2: parse last-emit timestamp; non-numeric / unreadable → stale (0).
             # R4: future-dated last_alert (clock skew) → clamp to 0 (stale).
             local last_alert=0 raw_ts age
-            if [[ -f "$throttle_file" ]]; then
+            if [[ -f "$throttle_file" && -O "$throttle_file" ]]; then
                 raw_ts="$(cat "$throttle_file" 2>/dev/null || true)"
                 if [[ "$raw_ts" =~ ^[0-9]+$ ]]; then
                     last_alert=$raw_ts
@@ -871,7 +901,7 @@ nftban_emit_firewall_conflict_alerts() {
 
             # R3: parse prior severity; non-numeric / missing → 0.
             local prior_sev=0 raw_sev
-            if [[ -f "$sev_file" ]]; then
+            if [[ -f "$sev_file" && -O "$sev_file" ]]; then
                 raw_sev="$(cat "$sev_file" 2>/dev/null || true)"
                 if [[ "$raw_sev" =~ ^[0-9]+$ ]]; then
                     prior_sev=$raw_sev
@@ -894,8 +924,8 @@ nftban_emit_firewall_conflict_alerts() {
 
             # Stamp throttle + severity. Failure here is non-fatal — the worst
             # case is a duplicate on the next run.
-            echo "$now" > "$throttle_file" 2>/dev/null || true
-            echo "$severity" > "$sev_file" 2>/dev/null || true
+            nftban_put_line "$throttle_file" "$now" 027 || true
+            nftban_put_line "$sev_file" "$severity" 027 || true
             exit 0
         ) 9>>"${throttle_file}.lock" 2>/dev/null || true
     done

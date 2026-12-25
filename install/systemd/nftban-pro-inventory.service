@@ -60,6 +60,12 @@ ProtectControlGroups=true
 # Filesystem access
 # Read system info from /proc, /sys
 ReadOnlyPaths=/proc /sys /etc/os-release
+# v1.242: strict alone does not close /run (see nftban-firewall-validate.service), so it is closed here.
+# Open below /run, and why:
+#   /run/nftban-writers: API answer and request header of the licence check and the submission (nftban_mktemp)
+ProtectSystem=strict
+ReadOnlyPaths=/run
+ReadWritePaths=/run/nftban-writers
 # Write inventory to Pro data dir
 ReadWritePaths=/var/lib/nftban/pro
 # Read token

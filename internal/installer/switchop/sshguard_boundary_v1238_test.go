@@ -19,14 +19,14 @@ import (
 // Tests never touch the real /run/nftban-writers lock: every test in this package gets a free
 // boundary unless it installs its own (withBoundary).
 func init() {
-	sshPortWriteBoundary = func() (func(), error) { return func() {}, nil }
+	NftWriteBoundary = func() (func(), error) { return func() {}, nil }
 }
 
 func withBoundary(t *testing.T, fn func() (func(), error)) {
 	t.Helper()
-	prev := sshPortWriteBoundary
-	sshPortWriteBoundary = fn
-	t.Cleanup(func() { sshPortWriteBoundary = prev })
+	prev := NftWriteBoundary
+	NftWriteBoundary = fn
+	t.Cleanup(func() { NftWriteBoundary = prev })
 }
 
 func missingPortMock() *executor.MockExecutor {

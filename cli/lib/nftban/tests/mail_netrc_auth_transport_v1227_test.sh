@@ -8,7 +8,7 @@
 # meta:type="test"
 # meta:version="1.227.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
-# meta:description="MAIL-F1 behavioral proof: drives the real nftban_mail_send curl-SMTP path with a fake curl that captures argv + the generated netrc; asserts the netrc machine == the connection host (NFTBAN_SMTP_HOST) and credentials are present. NO real network. Pre-fix FAIL (machine=localhost via the undefined NFTBAN_SMTP_SERVER), post-fix PASS."
+# meta:description="MAIL-F1 behavioral proof: drives the real nftban_mail_send curl-SMTP path with a fake curl that captures argv and the option source (-K). v1.242: user and password go to curl on a pipe for the one SMTP URL (before: a netrc file whose machine had to equal the host); asserts they arrive unchanged, are not in the arguments, output or files, and that an empty user gives no authentication. NO real network."
 # meta:input="None (sources nftban_mail.sh read-only; fake curl on PATH; no network)"
 # meta:output="Pass/fail assertions on stdout; exit 0 on all-pass"
 # meta:depends="bash,grep,mktemp,awk"
@@ -43,7 +43,7 @@ assert() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 
 echo "=== mail_netrc_auth_transport_v1227 ==="
 
-# --- one hermetic send with a fake curl; returns the captured netrc + argv paths ---
+# --- one hermetic send with a fake curl; returns the captured option source (NETRC) + argv paths ---
 run_send() {
     # $1=SMTP_HOST  $2=SMTP_USER  $3=SMTP_PASS  -> sets globals CAP NETRC OUT
     local host="$1" user="$2" pass="$3"
@@ -52,7 +52,7 @@ run_send() {
     cat > "$SB/curl" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$@" > "$CAP"
-prev=""; for a in "\$@"; do [[ "\$prev" == "--netrc-file" ]] && cp "\$a" "$NETRC" 2>/dev/null; prev="\$a"; done
+prev=""; for a in "\$@"; do [[ "\$prev" == "-K" ]] && { [[ -p "\$a" ]] && echo fifo > "$SB/kind"; cat "\$a" > "$NETRC"; }; prev="\$a"; done
 exit 0
 EOF
     chmod +x "$SB/curl"
@@ -72,38 +72,21 @@ EOF
     )"
 }
 
-# --- primary case: netrc machine MUST equal the connection host ------------------
-run_send "smtp.example.test" "test-user" "test-secret"
+# --- primary case: user and password reach curl, for the one URL it connects to ----
+run_send "smtp.example.test" "test-user" 'test "secret" \ x'
 assert "curl reached (argv captured)"                '[[ -s "$CAP" ]]'
-assert "netrc file was generated + passed to curl"   '[[ -s "$NETRC" ]]'
-assert "NETRC_MACHINE = connection host"             'grep -q "^machine smtp.example.test " "$NETRC"'
-assert "NETRC_MACHINE_EQUALS_CONNECTION_HOST"        '[[ "$(awk "/^machine/{print \$2; exit}" "$NETRC")" == "smtp.example.test" ]]'
-assert "NETRC_LOGIN_PRESENT"                         'grep -q "login test-user" "$NETRC"'
-assert "NETRC_PASSWORD_PRESENT"                      'grep -q "password test-secret" "$NETRC"'
+assert "user and password given to curl, unchanged"  '[[ "$(cat "$NETRC")" == '"'"'user = "test-user:test \"secret\" \\ x"'"'"' ]]'
 assert "CURL_SMTP_URL_HOST = connection host"        'grep -q "smtp://smtp.example.test:587\|smtps://smtp.example.test" "$CAP"'
-assert "no localhost machine (the pre-fix bug)"      '! grep -q "^machine localhost " "$NETRC"'
-assert "PASSWORD_NOT_PRINTED_IN_DIAGNOSTICS"         '! grep -q "test-secret" <<<"$OUT"'
+assert "password and user not in curl arguments"     '! grep -q "secret\|test-user" "$CAP"'
+assert "option source is a pipe, not a file"         '[[ "$(cat "$SB/kind")" == fifo ]]'
+assert "PASSWORD_NOT_PRINTED_IN_DIAGNOSTICS"         '! grep -q "secret" <<<"$OUT"'
+assert "no credential file left"                     '! grep -rq "secret" "$SB/run" "$SB/data" "$SB/log" "$SB/state"'
 rm -rf "$SB"
 
-# --- edge (a): host:port on NFTBAN_SMTP_HOST → machine is host only (cut -d: -f1) ---
-run_send "h.test:2525" "u2" "p2"
-assert "EDGE_HOSTPORT machine strips :port"          '[[ "$(awk "/^machine/{print \$2; exit}" "$NETRC")" == "h.test" ]]'
-rm -rf "$SB"
-
-# --- edge (b): empty USER → NO netrc asserting false auth (existing :818 guard) ------
+# --- edge (b): empty USER -> no authentication -------------------------------------
 run_send "smtp.example.test" "" ""
-assert "EDGE_EMPTY_USER adds no --netrc-file"        '! grep -q -- "--netrc-file" "$CAP"'
-assert "EDGE_EMPTY_USER writes no netrc"             '[[ ! -s "$NETRC" ]]'
-rm -rf "$SB"
-
-# --- edge (c): IPv6 bracketed host — DOCUMENTED KNOWN LIMITATION, not silently mishandled ---
-# cut -d: on "[2001:db8::1]" truncates; the connection host (smtp_url) has the same limitation
-# at :798 today. This is out of scope for MAIL-F1 (one failure domain = netrc/connection-host
-# equality). Assert only that machine == the cut-derived token so behavior is explicit, and
-# flag it: bracketed-IPv6 SMTP host is a separate follow-up (Lane-2 transport-addr, MAIL-F12).
-run_send "[2001:db8::1]" "u6" "p6"
-_m6="$(awk '/^machine/{print $2; exit}' "$NETRC")"
-echo "  [INFO] IPv6-bracketed host: netrc machine='$_m6' (KNOWN LIMITATION — MAIL-F12/Lane-2 follow-up; connection host has same cut behavior at :798)"
+assert "EDGE_EMPTY_USER: curl reached"               '[[ -s "$CAP" ]]'
+assert "EDGE_EMPTY_USER gives curl no user"          '[[ ! -s "$NETRC" ]]'
 rm -rf "$SB"
 
 echo ""

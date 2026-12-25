@@ -237,8 +237,6 @@ product	cli/lib/nftban/cli/cmd_update.sh	e5f0b4b157472df1	1	head	B	n/a	UNVERIFIE
 product	cli/lib/nftban/cli/cmd_update.sh	e75c342cde2aa6e7	1	head	E	n/a	UNVERIFIED	fn=_render_degraded_failed_units; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_update.sh	e8617d0061847c2c	1	head	E	n/a	UNVERIFIED	fn=_cmd_update_main_locked; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_update_detection.sh	1f36465d350bd795	1	head	E	n/a	UNVERIFIED	fn=_probe_install_state_committed_update_authority; needs a producer-size probe on a representative host
-product	cli/lib/nftban/cli/cmd_update_detection.sh	22a55ddd0a138d70	1	grep-q	B	n/a	UNVERIFIED	-
-product	cli/lib/nftban/cli/cmd_update_detection.sh	6961b8b80ad5f611	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_update_detection.sh	6fbf9db761c35781	1	head	E	n/a	UNVERIFIED	fn=_probe_install_state_committed_update_authority; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_update_detection.sh	d3595041de4b535c	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_update_detection.sh	d95816a7e56ff930	1	head	B	n/a	UNVERIFIED	-
@@ -524,7 +522,6 @@ product	cli/lib/nftban/lib/ssh_port_detect.sh	5baec49a2e55b485	1	head	C	n/a	UNVE
 product	cli/lib/nftban/lib/version.sh	d88b468c11c668ca	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/lib/whitelist_members.sh	1d19e3cd085c360a	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/setup/configure_grafana_datasource.sh	39988473a0f66596	1	head	D	n/a	UNVERIFIED	-
-product	cli/lib/nftban/setup/configure_grafana_datasource.sh	fce012af5b1c5c4c	1	grep-q	D	n/a	UNVERIFIED	-
 product	cli/lib/nftban/setup/deploy_metrics.sh	2cdf41fff231a0b2	2	grep-q	D	n/a	UNVERIFIED	-
 product	cli/lib/nftban/setup/deploy_metrics.sh	35bcb88723344ee6	1	grep-q	D	n/a	UNVERIFIED	-
 product	cli/lib/nftban/setup/deploy_metrics.sh	38821bcee54b5680	1	grep-q	D	n/a	UNVERIFIED	-

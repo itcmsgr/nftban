@@ -69,7 +69,14 @@ ExecStart=/usr/bin/flock -n /run/nftban-writers/maintenance.lock /usr/lib/nftban
 # Core hardening (applies even when running as root)
 NoNewPrivileges=yes
 PrivateTmp=true
+# v1.242: strict alone does not close /run (see nftban-firewall-validate.service), so it is closed here.
+# Open below /run, and why:
+#   /run/nftban: record of the last full sync; owner and mode of the directory (autoheal)
+#   /run/nftban-writers: maintenance lock (ExecStart), nft locks, scratch files
+#   /run/nftban-firewall-validate: owner and mode of the directory (autoheal, systemd-tmpfiles)
 ProtectSystem=strict
+ReadOnlyPaths=/run
+ReadWritePaths=-/run/nftban-firewall-validate
 ProtectHome=true
 ProtectKernelTunables=true
 ProtectKernelModules=true

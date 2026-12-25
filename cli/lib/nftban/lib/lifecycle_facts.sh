@@ -196,6 +196,9 @@ nftban_lifecycle_collect() {
 
     # --- ON REBOOT ---------------------------------------------------------------------
     LF_NFTSVC="$(systemctl is-enabled nftables.service 2>/dev/null || true)"; LF_NFTSVC="${LF_NFTSVC:-UNKNOWN}"
+    # v1.242: a disabled nftables.service is still started at boot by the enabled nftband.service.
+    LF_LOADER=unknown
+    declare -F nftban_rules_boot_loader >/dev/null 2>&1 && LF_LOADER="$(nftban_rules_boot_loader)"
     LF_INCLUDE=UNKNOWN
     local dc=""
     # NFTBAN_LF_DISTRO_CONFS: test-only override of the two distro locations.
@@ -257,7 +260,8 @@ nftban_lifecycle_collect() {
             [[ "$LF_TABLES" == partial* ]] && LF_NOTES+=("DIVERGENCE: stored enabled, NFTBan tables ${LF_TABLES}")
             [[ "$LF_PROJECTION" == inert ]] && LF_NOTES+=("DIVERGENCE: stored enabled, projection inert (NFTBan rules will not load at reboot)")
             [[ "$LF_PROJECTION" == missing ]] && LF_NOTES+=("DIVERGENCE: stored enabled, projection missing (NFTBan rules will not load at reboot)")
-            [[ "$LF_NFTSVC" != enabled && "$LF_NFTSVC" != UNKNOWN ]] && LF_NOTES+=("DIVERGENCE: stored enabled, nftables.service is ${LF_NFTSVC} (the projection is not loaded at boot)")
+            [[ "$LF_LOADER" == none ]] && LF_NOTES+=("DIVERGENCE: stored enabled, nftables.service is ${LF_NFTSVC} and nothing starts it at boot (the projection is not loaded at boot)")
+            [[ "$LF_LOADER" == unknown ]] && LF_NOTES+=("UNKNOWN: whether nftables.service is started at boot was not read")
             [[ "$LF_INCLUDE" == absent ]] && LF_NOTES+=("DIVERGENCE: stored enabled, the NFTBan include is absent from the distro nftables config") ;;
         disabled)
             if [[ "$LF_TABLES" == present || "$LF_TABLES" == partial* ]]; then
@@ -281,12 +285,13 @@ nftban_lifecycle_collect() {
 
 # nftban_lifecycle_render: human block (call after nftban_lifecycle_collect)
 nftban_lifecycle_render() {
-    local n
+    local n by=""
     echo ""
     echo "  Protection lifecycle"
     printf "  %-20s %s\n" "Stored choice......." "$LF_STORED"
     printf "  %-20s %s\n" "Applied now........." "tables ${LF_TABLES} · daemon ${LF_DAEMON} · timers active ${LF_TIMERS}"
-    printf "  %-20s %s\n" "On reboot..........." "nftables.service ${LF_NFTSVC} · include ${LF_INCLUDE} · projection ${LF_PROJECTION}"
+    [[ "$LF_LOADER" == nftband.service ]] && by=" (started by nftband.service)"
+    printf "  %-20s %s\n" "On reboot..........." "nftables.service ${LF_NFTSVC}${by} · include ${LF_INCLUDE} · projection ${LF_PROJECTION}"
     printf "  %-20s %s\n" "Recovery............" "$LF_RECOVERY"
     printf "  %-20s %s\n" "Emergency bypass...." "$LF_BYPASS"
     printf "  %-20s %s\n" "Commit-confirm......" "$LF_CC"
@@ -300,8 +305,8 @@ nftban_lifecycle_json() {
     local n notes=""
     esc() { local s="${1//\\/\\\\}"; s="${s//\"/\\\"}"; printf '%s' "$s"; }
     for n in "${LF_NOTES[@]+"${LF_NOTES[@]}"}"; do notes+="${notes:+,}\"$(esc "$n")\""; done
-    printf '{"stored":"%s","applied":{"tables":"%s","daemon":"%s","timers_active":"%s"},"on_reboot":{"nftables_service":"%s","include":"%s","projection":"%s"},"recovery":"%s","emergency_bypass":"%s","commit_confirm":"%s","applied_baseline":"%s","disable_record":"%s","notes":[%s]}' \
+    printf '{"stored":"%s","applied":{"tables":"%s","daemon":"%s","timers_active":"%s"},"on_reboot":{"nftables_service":"%s","nftables_started_by":"%s","include":"%s","projection":"%s"},"recovery":"%s","emergency_bypass":"%s","commit_confirm":"%s","applied_baseline":"%s","disable_record":"%s","notes":[%s]}' \
         "$(esc "$LF_STORED")" "$(esc "$LF_TABLES")" "$(esc "$LF_DAEMON")" "$(esc "$LF_TIMERS")" \
-        "$(esc "$LF_NFTSVC")" "$(esc "$LF_INCLUDE")" "$(esc "$LF_PROJECTION")" "$(esc "$LF_RECOVERY")" \
+        "$(esc "$LF_NFTSVC")" "$(esc "$LF_LOADER")" "$(esc "$LF_INCLUDE")" "$(esc "$LF_PROJECTION")" "$(esc "$LF_RECOVERY")" \
         "$(esc "$LF_BYPASS")" "$(esc "$LF_CC")" "$(esc "$LF_BASELINE")" "$(esc "$LF_UNITREC")" "$notes"
 }

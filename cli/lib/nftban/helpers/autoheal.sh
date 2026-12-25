@@ -392,7 +392,7 @@ for timer in "${CRITICAL_TIMERS[@]}"; do
             log_info "✅ $timer is active"
         fi
     else
-        log_warn "$timer not installed - may need to run install.sh"
+        log_warn "$timer not installed - reinstall the nftban-core package from a root shell (it ships the timers)"
     fi
 done
 

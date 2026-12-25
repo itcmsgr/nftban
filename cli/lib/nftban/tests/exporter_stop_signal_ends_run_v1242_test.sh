@@ -51,7 +51,7 @@ EOF
 cat > "$W/bin/curl" <<'EOF'
 #!/bin/bash
 # one curl of the collection (public address; its failure is tolerated), or the connector's
-case "${BLOCK:-} $*" in "collect "*ipify*|"connector "*--netrc-file*) : > "$READY"; exec sleep 20 ;; esac
+case "${BLOCK:-} $*" in "collect "*ipify*|"connector "*application/json*) : > "$READY"; exec sleep 20 ;; esac
 exit 0
 EOF
 printf '%s\n' CONNECTOR_NAME=t CONNECTOR_TYPE=elasticsearch CONNECTOR_ENABLED=true CONNECTOR_ES_URL=https://es.invalid \
@@ -104,7 +104,8 @@ stop TERM; verdict "S2 TERM" 143
 
 echo "--- S3. stop during a connector export ---"
 fresh; start connector
-if wait_ready && grep -rq 'password test-secret' "$W/scratch" "$W/run"; then ok "S3 precondition: the credential file exists when curl runs"; else no "S3 precondition" "$(tail -3 "$W/out")"; fi
+# v1.242: curl gets the password on a pipe, so no file holds it at any time
+if wait_ready && ! grep -rq 'test-secret' "$W/scratch" "$W/run"; then ok "S3 curl runs and no scratch file holds the password"; else no "S3 precondition" "$(tail -3 "$W/out")"; fi
 stop TERM; verdict "S3 TERM" 143
 
 echo "--- S4. a run that is not stopped ---"

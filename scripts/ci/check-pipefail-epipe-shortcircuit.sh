@@ -402,7 +402,8 @@ product_population() {
 # FIX SHAPES: `IFS=$' \t\n' read -r a b`; for lists, the botscan pattern
 #   `local -a xs=(); IFS=' ' read -ra xs <<<"$v"; for x in "${xs[@]}"`.
 # Zero allowlist: a finding is fixed, never declared away.
-# IFS_SPLIT_MODE=report (default) prints and exits 0; blocking exits 1.
+# IFS_SPLIT_MODE=blocking (default since v1.242, IFS-GATE: every site is fixed)
+# exits 1 on any finding; report prints and exits 0 (local use, never in CI).
 ifs_split_detect() { # <file>... -> "R<n>\t<file>:<line>\t<statement>"
     python3 - "$@" <<'PY'
 import re, sys, shlex
@@ -467,7 +468,7 @@ for f, L in src.items():
         sp = span(i)
         for k in range(sp[0] if sp else 0, i):
             s = strip(L[k]).strip()
-            if re.match(r'^(?:local\s+)?IFS=\S*$', s) or re.match(r'^local\s+IFS(\s|=|$)', s): return True
+            if re.match(r'^(?:local\s+)?IFS=(?:\S*|\'[^\']*\'|"[^"]*")$', s) or re.match(r'^local\s+IFS(\s|=|$)', s): return True
         return False
     for i, l in enumerate(L):
         if i in HD: continue
@@ -526,12 +527,16 @@ n9() { cat <<EOF
 rc 0 means it ran; read the report for a b c
 EOF
 }
+n10() {
+    IFS=' '
+    for s in $EXTERNAL_LIST; do :; done
+}
 FIXTURE
     local got want bad=0
     got="$(ifs_split_detect "$t/fx.sh" | awk -F'\t' '{split($2,a,":"); print $1":"a[2]}' | tr '\n' ' ')"
     want="R1:1 R1:2 R2:6 R3:7 R3:8 "
     if [[ "$got" == "$want" ]]; then
-        echo "SELFTEST ifs-split detect: PASS (5 IFS-sensitive forms found; 9 safe forms ignored)"
+        echo "SELFTEST ifs-split detect: PASS (5 IFS-sensitive forms found; 10 safe forms ignored)"
     else
         echo "SELFTEST ifs-split detect: FAIL — want [$want] got [$got]"; bad=1
     fi
@@ -544,7 +549,7 @@ if [[ "${1:-}" == "--ifs-split-selftest" ]]; then
     exit $?
 fi
 if [[ "${1:-}" == "--ifs-split" ]]; then
-    mode="${IFS_SPLIT_MODE:-report}"
+    mode="${IFS_SPLIT_MODE:-blocking}"
     case "$mode" in report|blocking) ;; *) echo "FAIL [IFS_SPLIT_MODE] '$mode' is not report|blocking"; exit 1 ;; esac
     mapfile -t ifs_files < <(product_population)
     if [[ "${#ifs_files[@]}" -eq 0 ]]; then

@@ -153,10 +153,9 @@ _health_check_metrics_file() {
 nftban_health_should_alert() {
     local alert_key="$1"
     local throttle_seconds="${NFTBAN_ALERT_THROTTLE_SECONDS:-3600}"
-    local state_dir="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state"
 
     # Prefix with 'health_' to namespace health check alerts
-    nftban_should_alert "health_${alert_key}" "$throttle_seconds" "$state_dir"
+    nftban_should_alert "health_${alert_key}" "$throttle_seconds"
 }
 
 # =============================================================================

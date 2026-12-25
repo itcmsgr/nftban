@@ -2021,6 +2021,7 @@ config:
     - "nftban config show"
     - "nftban config get portscan"
     - "nftban config set portscan KEY=VALUE"
+    - "nftban config set portscan KEY --value-file FILE"
     - "nftban config test"
     - "nftban config diff"
     - "nftban config status"
@@ -2291,6 +2292,28 @@ port:
             - "Requires confirmation - type 'ENFORCE' to proceed"
             - "Only allowed ports will work after enforcement"
             - "Use 'nftban emulate --out' to test before enforcing"
+
+egress:
+  category: infrastructure
+  description: "Outbound port policy (same as 'nftban port egress')"
+  risk: advanced
+  audience: [cli]
+  capability: policy_change
+  mutates: conditional
+  supports_dry_run: false
+  requires_root: true
+  panel_expose: false
+  output_modes: [text]
+  has_json: false
+  output_class: human
+  examples:
+    - "nftban egress stats"
+    - "nftban egress audit 24"
+  subcommands:
+    stats: {mutates: false, description: "Show outbound traffic counters and allowed ports"}
+    audit: {mutates: false, description: "Parse kernel logs to find unknown outbound ports"}
+    recommend: {mutates: false, description: "Suggest policy additions based on audit observations"}
+    enforce: {mutates: true, description: "Enable restrictive outbound policy (policy drop); asks for confirmation"}
 
 profile:
   category: infrastructure
@@ -3071,12 +3094,14 @@ geoip:
             source: {type: enum, required: true, values: [dbip, maxmind]}
         set-key:
           mutates: true
-          description: "Set MaxMind license key"
+          description: "Set MaxMind license key (hidden prompt, file or standard input)"
           arguments:
             key:
               type: string
-              required: true
-              description: "MaxMind license key"
+              required: false
+              description: "'-' reads standard input; the key itself here is accepted with a warning"
+          options:
+            --key-file: {type: string, description: "Read the key from this file"}
         test-download:
           mutates: false
           description: "Test database download"
@@ -3325,6 +3350,7 @@ benchmark:
 
 emulate:
   category: developer_sysadmin
+  aliases: ["verify", "explain"]
   description: "Simulate firewall rule evaluation (new inbound and forwarded packets)"
   risk: advanced
   audience: [cli]
@@ -3649,6 +3675,7 @@ rollback:
 
 support:
   category: developer_sysadmin
+  aliases: ["support-bundle"]
   description: "Write a support archive (default); --quick prints diagnostics only"
   risk: core
   audience: [cli, auditor]
@@ -3716,7 +3743,7 @@ _metadata:
   # T1-4 in cli/lib/nftban/tests/cli_no_gui_doc_drift_v144_test.sh, which measures the
   # registry instead of pinning a literal. Bump this whenever a command key is added
   # or removed; the guard fails if it drifts.
-  total_commands: 75  # v1.241: +1 (forensic); v1.238: +3 (enable, disable, restart registered)
+  total_commands: 76  # v1.242: +1 (egress); v1.241: +1 (forensic); v1.238: +3 (enable, disable, restart registered)
   commands_with_json: 46
   commands_without_json: 10  # v1.144.0 PR-A: -1 (gui retired)
   commands_with_full_options: 27

@@ -59,6 +59,12 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 
 # Filesystem access
+# v1.242: strict alone does not close /run (see nftban-firewall-validate.service), so it is closed here.
+# Open below /run, and why:
+#   /run/nftban-writers: scratch files of the report (nftban_mktemp)
+ProtectSystem=strict
+ReadOnlyPaths=/run
+ReadWritePaths=/run/nftban-writers
 ReadOnlyPaths=/etc/nftban /var/lib/nftban /var/log/nftban
 # v1.228.5: reports moved to /var/log/nftban/reports. The unit marked /var/log/nftban
 # ReadOnly, so repointing the writer without this grant would fail EROFS — the sandbox

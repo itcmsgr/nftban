@@ -599,7 +599,10 @@ nftban_health_check_connectors() {
         case "$c_type" in
             elasticsearch)
                 if [[ -n "$c_es" ]] && command -v curl >/dev/null 2>&1; then
-                    if curl -s --connect-timeout "${NFTBAN_TIMEOUT_FAST:-5}" "${c_es}/_cluster/health" >/dev/null 2>&1; then
+                    # the URL can hold a user and password: curl reads it on a pipe
+                    declare -F nftban_curl_opt >/dev/null 2>&1 \
+                        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_secret.sh" 2>/dev/null || true
+                    if curl -s --connect-timeout "${NFTBAN_TIMEOUT_FAST:-5}" -K <(nftban_curl_opt url "${c_es}/_cluster/health") >/dev/null 2>&1; then
                         connector_issues+=("  ✓ Elasticsearch: Reachable")
                     else
                         connector_issues+=("  ⚠ Elasticsearch: Not reachable")

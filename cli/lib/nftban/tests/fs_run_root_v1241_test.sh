@@ -135,6 +135,7 @@ cfgrun() {  # <track dir>
     ( set +e
       export NFTBAN_CONFIG_DIR="$SB/etc"
       eval "_CONFIG_TRACK_DIR='$1'"
+      source "$(dirname "$CFG")/../lib/nft_writers.sh"   # nftban_put_line (v1.242)
       eval "$(fn "$CFG" _config_get_checksum)"; eval "$(fn "$CFG" _config_track_put)"; eval "$(fn "$CFG" _config_save_loaded)"
       _config_save_loaded; echo "rc=$?" ) 2>&1
 }

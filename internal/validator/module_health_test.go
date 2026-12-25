@@ -313,10 +313,9 @@ func TestDDoSIdleZeroCounters(t *testing.T) {
 	}
 }
 
-func TestPortscanEffectiveAlwaysIdle(t *testing.T) {
-	// Portscan has no dedicated counter. Effective is always IDLE from
-	// the validator's perspective. This is a documented M81-3 gap, not a bug.
-	// Real enforcement evidence requires kernel log parsing (M81-7 scope).
+func TestPortscanEffectiveIdleWithoutEvidence(t *testing.T) {
+	// The chain alone is no evidence of traffic: IDLE. With logged SYNs it is OBSERVING since
+	// v1.242 (active_modules_v1242_test.go).
 	cleanup := setupTestConfig(t, map[string]string{
 		"conf.d/portscan/main.conf": "PORTSCAN_ENABLED=\"true\"\nPORTSCAN_MODE=\"classic\"",
 	})
@@ -326,7 +325,7 @@ func TestPortscanEffectiveAlwaysIdle(t *testing.T) {
 	h := evaluatePortscan(doc)
 
 	if h.Effective != EffectiveIdle {
-		t.Errorf("effective = %s, want idle (no counter evidence per M81-3)", h.Effective)
+		t.Errorf("effective = %s, want idle (no counter evidence)", h.Effective)
 	}
 }
 

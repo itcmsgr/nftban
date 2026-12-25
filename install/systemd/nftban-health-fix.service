@@ -56,7 +56,18 @@ SyslogIdentifier=nftban-health-fix
 MemoryMax=256M
 
 # Security hardening (v1.19.0: kernel protections — R13)
-# ProtectSystem intentionally NOT set — service needs write access for permission fixes
+# v1.242: writable are the places that `nftban health fix all` repairs, and nothing else. Files that the
+# package manager owns (/usr) are reported with the reinstall command, not repaired. A path with `-` may
+# be missing: the unit still starts. strict alone does not close /run (see
+# nftban-firewall-validate.service), so it is closed here. Open below /run, and why:
+#   /run/nftban: owner of the runtime files, record of the last full sync
+#   /run/nftban-writers: PID file repair, nft locks, scratch files
+#   /run/nftban-firewall-validate: owner and mode of the directory (systemd-tmpfiles)
+ProtectSystem=strict
+ReadOnlyPaths=/run
+ReadWritePaths=-/etc/nftban -/var/lib/nftban -/var/log/nftban -/var/cache/nftban
+ReadWritePaths=-/etc/logrotate.d -/etc/polkit-1/rules.d
+ReadWritePaths=-/run/nftban -/run/nftban-writers -/run/nftban-firewall-validate
 PrivateTmp=yes
 NoNewPrivileges=yes
 ProtectHome=yes
