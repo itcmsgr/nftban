@@ -30,6 +30,12 @@ ExecStart=/usr/sbin/nftban firewall rollback --boot
 # v1.241 row 1313: the restore gives a re-created config file its group (root:nftban) without
 # CAP_CHOWN, as a member of the group; same as the deadline rollback units (CC_ROLLBACK_GROUP).
 SupplementaryGroups=nftban
+# v1.242: after a rollback at boot systemd starts the firewall that the unconfirmed 'nftban enable' had
+# switched off (only what the trusted record names, only when that rollback marked it). The second
+# line is for a rollback that ended with an error; timeout: these steps must never hold the boot;
+# at a normal stop there is nothing left to do.
+ExecStartPost=/usr/bin/timeout 60 /bin/bash -c ". /usr/lib/nftban/lib/commit_confirm.sh && cc_previous_firewalls_after --boot"
+ExecStopPost=/usr/bin/timeout 60 /bin/bash -c ". /usr/lib/nftban/lib/commit_confirm.sh && cc_previous_firewalls_after --boot"
 
 [Install]
 WantedBy=sysinit.target

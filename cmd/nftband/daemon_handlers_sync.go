@@ -21,6 +21,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"net/netip"
@@ -694,6 +695,11 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 			if err == nil {
 				err = nft.ReplaceCIDRUnion(u.set, append(durable, carried...))
 				reason = u.name + "_replace_failed"
+			}
+			if errors.Is(err, nftsync.ErrBanLifetimes) {
+				log.Printf("[SYNC] Warning: unified %s loaded, but: %v", u.name, err)
+				partialReasons = append(partialReasons, u.name+"_lifetimes_not_exact")
+				continue
 			}
 			if err != nil {
 				log.Printf("[SYNC] Warning: unified %s replace not applied (set unchanged): %v", u.name, err)

@@ -1013,11 +1013,12 @@ func resetRecoveredPreExistingUnits(exec executor.Executor, log *logging.Logger,
 func defaultInventoryPaths() map[string]bool {
 	return map[string]bool{
 		// CLI shim + Go binaries
-		"/usr/sbin/nftban":                     true,
-		"/usr/lib/nftban/bin/nftban-core":      true,
-		"/usr/lib/nftban/bin/nftband":          true,
-		"/usr/lib/nftban/bin/nftban-validate":  true,
-		"/usr/lib/nftban/bin/nftban-installer": true,
+		"/usr/sbin/nftban":                      true,
+		"/usr/lib/nftban/bin/nftban-core":       true,
+		"/usr/lib/nftban/bin/nftband":           true,
+		"/usr/lib/nftban/bin/nftban-validate":   true,
+		"/usr/lib/nftban/bin/nftban-installer":  true,
+		"/usr/lib/nftban/lib/commit_confirm.sh": true, // nftban-commit-confirm-boot.service
 		// Shell-side privileged helpers (cli/sbin/* → /usr/lib/nftban/sbin/)
 		"/usr/lib/nftban/sbin/nftban-apply":             true,
 		"/usr/lib/nftban/sbin/nftban-confirm":           true,

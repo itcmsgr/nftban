@@ -25,8 +25,10 @@
 package setsync
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -88,6 +90,37 @@ func runNftWithTimeout(timeout time.Duration, args ...string) ([]byte, error) {
 	}
 
 	return output, nil
+}
+
+// runNftStream hands the output to read while nft runs, for listings that can be large.
+func runNftStream(read func(io.Reader) error, args ...string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), nftTimeoutDefault)
+	defer cancel()
+	cmd := procenv.CommandContext(ctx, "nft", args...)
+	defer AttachSectionLock(cmd)()
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("nft %v failed: %w", args, err)
+	}
+	rerr := read(out)
+	if rerr != nil {
+		cancel() // nft would wait for its reader
+	} else {
+		_, _ = io.Copy(io.Discard, out)
+	}
+	werr := cmd.Wait()
+	if rerr != nil && stderr.Len() == 0 {
+		return rerr
+	}
+	if werr != nil {
+		return fmt.Errorf("nft %v failed: %w (output: %s)", args, werr, stderr.String())
+	}
+	return rerr
 }
 
 // runNftFile executes nft -f <file> with default timeout

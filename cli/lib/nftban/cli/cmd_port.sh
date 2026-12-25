@@ -320,6 +320,34 @@ _nftban_port_live_ssh_reason() {
     return 1
 }
 
+# _port_kernel_only_note <port> — v1.242 PORT-AFTER-SSH-MOVE: a port that is in no ports.d file can
+# still be open in the running firewall (for example the old port after sshd moved). Says which of
+# the two it is and names the command that loads the configuration again. Read-only.
+_port_kernel_only_note() {
+    local port="$1" fam set found="" unread=""
+    # shellcheck source=/usr/lib/nftban/lib/nft_probe.sh
+    declare -F nftban_nft_probe_set >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_probe.sh" 2>/dev/null || true
+    for fam in ip ip6; do
+        for set in tcp_ports_in tcp_ports_out udp_ports_in udp_ports_out ssh_ports; do
+            if nft get element "$fam" nftban "$set" "{ $port }" >/dev/null 2>&1; then
+                found+="${found:+, }$fam $set"
+            elif ! nftban_nft_probe_set "$fam" nftban "$set" port 2>/dev/null \
+                 || [[ "$NFTBAN_NFT_PROBE_VERDICT" != "$NFTBAN_NFT_PROBE_PRESENT" ]]; then
+                unread+="${unread:+, }$fam $set"
+            fi
+        done
+    done
+    if [[ -n "$found" ]]; then
+        echo "But it is still active in the running firewall ($found)."
+        echo "To load the firewall again from the configuration, without this port: nftban firewall reload"
+    elif [[ -n "$unread" ]]; then
+        echo "UNKNOWN: the running firewall could not be read, so the port can still be active there ($unread)."
+    else
+        echo "It is not active in the running firewall either. Nothing to remove."
+    fi
+}
+
 # =============================================================================
 
 # PORT COMMAND HANDLER
@@ -743,8 +771,8 @@ nftban_cmd_port() {
 
             # Remove from non-protected files
             if [[ ${#found_files[@]} -eq 0 ]]; then
-                echo "ERROR: Port $port not found in whitelist" >&2
-                echo "Checked: ${NFTBAN_CONFIG_DIR}/ports.d/*.conf" >&2
+                echo "ERROR: Port $port is not in the configuration (checked: ${NFTBAN_CONFIG_DIR}/ports.d/*.conf)" >&2
+                _port_kernel_only_note "$port" >&2
                 return 1
             fi
 

@@ -21,12 +21,15 @@
 package setsync
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -155,6 +158,9 @@ func (m *NFTManager) addSetElementsBatch(set *nftables.Set, ips []string) error 
 func (m *NFTManager) AddIPWithTimeout(set *nftables.Set, ipStr string, timeout time.Duration) error {
 	if isWhitelistSet(set) {
 		return m.addWhitelistElement(set, ipStr, timeout) // v1.241: never through nft's auto-merge
+	}
+	if isBanRangeSet(set) {
+		return m.addBanSpan(set, ipStr, timeout) // v1.242: the same for network bans
 	}
 	release, err := BeginWrite()
 	if err != nil {
@@ -552,6 +558,12 @@ func (m *NFTManager) DeleteSetElements(set *nftables.Set, ips []string) error {
 	if isWhitelistSet(set) {
 		return m.deleteWhitelistElements(set, ips) // v1.241: neighbours keep their own lifetime
 	}
+	if isBanRangeSet(set) {
+		if err := m.cutBanTokens(set, ips); !errors.Is(err, os.ErrNotExist) { // v1.242: the same
+			return err
+		}
+		return nil // the batch delete has never reported an absent element
+	}
 	release, err := BeginWrite()
 	if err != nil {
 		return err
@@ -799,6 +811,9 @@ func (m *NFTManager) DeleteSetElementExact(set *nftables.Set, element string) er
 	if !set.Interval && !strings.Contains(element, "/") {
 		return m.DeleteSetElements(set, []string{element})
 	}
+	if isBanRangeSet(set) {
+		return m.cutBanTokens(set, []string{element})
+	}
 	return nftDeleteElementExact(nftFamily(set.Table.Family == nftables.TableFamilyIPv4), set.Table.Name, set.Name, element)
 }
 
@@ -830,33 +845,89 @@ func (m *NFTManager) DeleteAddressUncovered(set *nftables.Set, ip string) error 
 
 // nftElementSpans reads the elements of an nft set listing ("elements = { a, b/n, c-d timeout … }").
 func nftElementSpans(listing string, v4 bool) ([]wlSpan, error) {
-	_, body, found := strings.Cut(listing, "elements = {")
-	if !found {
-		return nil, nil // an empty set
+	spans, err := nftTimedSpans(listing, v4, time.Now())
+	for i := range spans {
+		spans[i].expires = time.Time{}
 	}
-	body, _, found = strings.Cut(body, "}")
-	if !found {
-		return nil, fmt.Errorf("incomplete nft listing")
-	}
-	var spans []wlSpan
-	for _, el := range strings.Split(body, ",") {
-		fields := strings.Fields(el) // the element, then its timeout
-		if len(fields) == 0 {
-			continue
-		}
-		s, err := parseWLSpan(fields[0], v4)
-		if err != nil {
-			return nil, err
-		}
-		spans = append(spans, s)
+	return spans, err
+}
+
+// nftTimedSpans is nftElementSpans with the end of the timed elements, counted from now.
+func nftTimedSpans(listing string, v4 bool, now time.Time) (spans []wlSpan, err error) {
+	err = scanTimedSpans(strings.NewReader(listing), v4, now, func(s wlSpan) { spans = append(spans, s) })
+	if err != nil {
+		return nil, err
 	}
 	return spans, nil
 }
 
+// scanTimedSpans reads a listing without holding it as a whole: a ban set can have 100000 elements.
+func scanTimedSpans(r io.Reader, v4 bool, now time.Time, each func(wlSpan)) error {
+	br := bufio.NewReader(r)
+	for {
+		head, err := br.ReadSlice('{')
+		if errors.Is(err, io.EOF) {
+			return nil // an empty set
+		}
+		if err != nil {
+			return err
+		}
+		if bytes.HasSuffix(head, []byte("elements = {")) {
+			break
+		}
+	}
+	for last := false; !last; {
+		el, err := br.ReadSlice(',')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+		el, _, last = bytes.Cut(bytes.TrimSuffix(el, []byte(",")), []byte("}"))
+		if err != nil && !last {
+			return fmt.Errorf("incomplete nft listing")
+		}
+		fields := bytes.Fields(el) // the element, then its timeout
+		if len(fields) == 0 {
+			continue
+		}
+		s, err := parseWLSpan(string(fields[0]), v4)
+		if err != nil {
+			return err
+		}
+		if len(fields) > 1 && string(fields[1]) == "timeout" {
+			// "timeout 1h expires 59m58s120ms"; right after the write without "expires".
+			left, err := nftDuration(string(fields[len(fields)-1]))
+			if err != nil {
+				return fmt.Errorf("lifetime of %s: %w", fields[0], err)
+			}
+			s.expires = now.Add(left)
+		}
+		each(s)
+	}
+	return nil
+}
+
+// nftDuration reads a time of the nft program: "1d2h3m4s5ms".
+func nftDuration(s string) (time.Duration, error) {
+	days, rest, found := strings.Cut(s, "d")
+	if !found {
+		return time.ParseDuration(s)
+	}
+	n, err := strconv.Atoi(days)
+	if err != nil {
+		return 0, fmt.Errorf("invalid time %q", s)
+	}
+	var d time.Duration
+	if rest != "" {
+		if d, err = time.ParseDuration(rest); err != nil {
+			return 0, err
+		}
+	}
+	return d + time.Duration(n)*24*time.Hour, nil
+}
+
 // OpenRange removes what an interval ban set holds inside cidr, except the ranges in keep, which
-// other bans still need. The nft program cuts a merged element around a deleted part, so only the
-// parts that nothing else covers are deleted, nothing is added back and no other ban is open for a
-// moment. The set is read again: covered is what stays blocked inside cidr because of keep, and
+// other bans still need. Only the parts that nothing else covers are cut out, in one transaction,
+// so no other ban is open for a moment. The set is read again: covered is what stays blocked inside cidr because of keep, and
 // anything else that stays blocked is an error (v1.241: a range held in several parts was "not in
 // the set", and a range inside a kept one was cut out of it).
 func (m *NFTManager) OpenRange(set *nftables.Set, cidr string, keep []string) (removed bool, covered []string, err error) {
@@ -909,15 +980,8 @@ func (m *NFTManager) OpenRange(set *nftables.Set, cidr string, keep []string) (r
 		return false, nil, err
 	}
 	if len(free) > 0 {
-		const batch = 1000 // one command line
-		for i := 0; i < len(free); i += batch {
-			parts := make([]string, 0, batch)
-			for _, s := range free[i:min(i+batch, len(free))] {
-				parts = append(parts, s.String())
-			}
-			if err := m.DeleteSetElementExact(set, strings.Join(parts, ", ")); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return false, nil, err
-			}
+		if err := m.cutBanSpans(set, free); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return false, nil, err
 		}
 		if held, free, err = read(); err != nil {
 			return false, nil, err
@@ -985,7 +1049,14 @@ func (m *NFTManager) ReplaceCIDRUnion(set *nftables.Set, elements []string) erro
 	default:
 		return fmt.Errorf("unsupported table family: %v", set.Table.Family)
 	}
-	return replaceSetElementsViaFile(family, set.Table.Name, set.Name, elements)
+	at := time.Now()
+	if isBanRangeSet(set) {
+		elements = WithoutCovered(elements, family == "ip")
+	}
+	if err := replaceSetElementsViaFile(family, set.Table.Name, set.Name, elements); err != nil {
+		return err
+	}
+	return m.settleRendered(set, elements, at) // v1.242: a permanent ban keeps its place when a timed one ends
 }
 
 // CanonicalCIDRElements validates, deduplicates and merges CIDRs into the element
