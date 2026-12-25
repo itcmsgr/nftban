@@ -66,10 +66,12 @@ nftban_kv_unquote() {
     printf '%s' "$out"
 }
 
-# nftban_config_kv_set <file> <KEY> <value> [literal]
+# nftban_config_kv_set <file> <KEY> <value> [literal|every]
 #
 #   literal                  -> <value> is stored with nftban_kv_quote, read back unchanged and
 #                               never printed. Use it for passwords, keys, tokens and secrets.
+#   every                    -> a key present >1 time gets <value> in each of its lines (for
+#                               commands that always replaced every line of the key)
 #   key present exactly once -> replaced exactly once
 #   key absent               -> appended exactly once
 #   key present >1 time      -> REFUSED (ambiguous authority; normalising silently could
@@ -98,7 +100,7 @@ nftban_config_kv_set() {
 
     local before
     before=$(grep -cE "^[[:space:]]*${key}=" "$file" 2>/dev/null || true)
-    if [[ "$before" -gt 1 ]]; then
+    if [[ "$before" -gt 1 && "$literal" != "every" ]]; then
         printf 'nftban: config-kv: REFUSING mutation — %s declares %s %s times; ambiguous authority, resolve by hand\n' \
             "$file" "$key" "$before" >&2
         return "$NFTBAN_KV_AMBIGUOUS"
@@ -112,7 +114,7 @@ nftban_config_kv_set() {
 
     local line replaced=0
     while IFS= read -r line || [[ -n "$line" ]]; do
-        if [[ "$replaced" -eq 0 && "$line" =~ ^[[:space:]]*${key}= ]]; then
+        if [[ ( "$replaced" -eq 0 || "$literal" == "every" ) && "$line" =~ ^[[:space:]]*${key}= ]]; then
             printf '%s=%s\n' "$key" "$rhs" >> "$tmp" || { rm -f "$tmp"; return "$NFTBAN_KV_IO_ERROR"; }
             replaced=1
         else
@@ -136,9 +138,11 @@ nftban_config_kv_set() {
     # POST-WRITE VERIFICATION — cardinality AND value. Never trust the write.
     local after_n after_v=""
     after_n=$(grep -cE "^[[:space:]]*${key}=" "$file" 2>/dev/null || true)
-    if [[ "$after_n" -ne 1 ]]; then
-        printf 'nftban: config-kv: post-write cardinality for %s in %s is %s, expected exactly 1\n' \
-            "$key" "$file" "$after_n" >&2
+    local want_n=1
+    [[ "$literal" == "every" && "$before" -gt 1 ]] && want_n="$before"
+    if [[ "$after_n" -ne "$want_n" ]]; then
+        printf 'nftban: config-kv: post-write cardinality for %s in %s is %s, expected exactly %s\n' \
+            "$key" "$file" "$after_n" "$want_n" >&2
         return "$NFTBAN_KV_VERIFY_FAILED"
     fi
     if [[ "$literal" == "literal" ]]; then
