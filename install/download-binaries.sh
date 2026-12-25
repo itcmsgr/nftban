@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 # =============================================================================
-# NFTBan v1.0.0 - Binary Download with SLSA Verification
+# NFTBan v1.0.0 - Binary Download with SHA256 check
 # =============================================================================
 # meta:name="download_binaries"
 # meta:type="script"
@@ -22,8 +22,9 @@
 #
 # Features:
 #   - Downloads binaries from GitHub releases
-#   - Verifies SLSA Level 3 provenance (cryptographic proof)
-#   - Falls back to SHA256 if SLSA verifier not available
+#   - Every file (package or binary) must match its line in the release SHA256SUMS,
+#     else nothing is installed and the script exits non-zero (integrity, not origin)
+#   - Also verifies SLSA provenance of a binary when the release has it and slsa-verifier is available
 #   - Supports amd64 and arm64 architectures
 # =============================================================================
 
@@ -70,6 +71,13 @@ log()   { echo -e "${BLUE}[DOWNLOAD]${NC} $*" >&2; }
 ok()    { echo -e "${GREEN}[  OK    ]${NC} $*" >&2; }
 warn()  { echo -e "${YELLOW}[ WARN   ]${NC} $*" >&2; }
 error() { echo -e "${RED}[ ERROR  ]${NC} $*" >&2; exit 1; }
+
+# refuse <message> <file>...: delete the files that were not accepted, then stop.
+refuse() {
+    local msg="$1"; shift
+    rm -f -- "$@"
+    error "$msg Nothing was installed."
+}
 
 # =============================================================================
 # FUNCTIONS
@@ -152,11 +160,13 @@ download_package() {
 
     log "Attempting to download package: $filename"
 
+    rm -f "$DOWNLOAD_DIR/$filename"
     if curl -fsSL -o "$DOWNLOAD_DIR/$filename" "$url" 2>/dev/null; then
         ok "Downloaded: $filename"
         echo "$DOWNLOAD_DIR/$filename"
         return 0
     else
+        rm -f "$DOWNLOAD_DIR/$filename"
         warn "Package not found: $filename"
         return 1
     fi
@@ -276,29 +286,43 @@ verify_slsa() {
         ok "SLSA verification PASSED: $(basename "$binary")"
         return 0
     else
-        error "SLSA verification FAILED: $(basename "$binary")"
+        warn "SLSA verification FAILED: $(basename "$binary")"
         return 1
     fi
 }
 
+# download_sums <version>: the checksum list of the release. An older list in DOWNLOAD_DIR is not used.
+download_sums() {
+    local version="$1"
+
+    log "Downloading SHA256SUMS..."
+    rm -f "$DOWNLOAD_DIR/SHA256SUMS"
+    if ! curl -fsSL -o "$DOWNLOAD_DIR/SHA256SUMS" "${GITHUB_RELEASES}/${version}/SHA256SUMS" 2>/dev/null; then
+        rm -f "$DOWNLOAD_DIR/SHA256SUMS"
+        warn "SHA256SUMS could not be downloaded for release $version"
+        return 1
+    fi
+}
+
+# verify_sha256 <file> <sums>: rc 0 only when <sums> has a line for exactly this file name and the hash agrees.
 verify_sha256() {
     local binary="$1"
     local sums_file="$2"
 
     if [[ ! -f "$sums_file" ]]; then
         warn "SHA256SUMS file not found"
-        return 2  # Not found (soft failure)
+        return 1
     fi
 
     local basename
     basename=$(basename "$binary")
     local expected
-    # Use || true to handle grep returning 1 when no match (pipefail would cause exit)
-    expected=$(grep "$basename" "$sums_file" 2>/dev/null | awk '{print $1}' || true)
+    # The whole name must match ("*" before it marks binary mode)
+    expected=$(awk -v name="$basename" 'NF == 2 && ($2 == name || $2 == "*" name) {print $1}' "$sums_file") || expected=""
 
     if [[ -z "$expected" ]]; then
-        warn "No SHA256 entry for $basename (skipping verification)"
-        return 2  # Not found (soft failure)
+        warn "No SHA256 entry for $basename in SHA256SUMS"
+        return 1
     fi
 
     local actual
@@ -325,7 +349,8 @@ download_binary() {
 
     log "Downloading $filename..."
 
-    # Download binary
+    # Download binary (an older file or provenance in DOWNLOAD_DIR is not used)
+    rm -f "$DOWNLOAD_DIR/$filename" "$DOWNLOAD_DIR/${filename}.intoto.jsonl"
     if ! curl -fsSL -o "$DOWNLOAD_DIR/$filename" "$url"; then
         warn "Failed to download $filename"
         return 1
@@ -346,65 +371,55 @@ download_all() {
     log "Downloading NFTBan binaries ${version} for ${arch}..."
 
     # Download main binaries
-    download_binary "nftban-core" "$arch" "$version"
-    download_binary "nftband" "$arch" "$version"
+    local name files=("$DOWNLOAD_DIR/nftban-core-linux-${arch}" "$DOWNLOAD_DIR/nftband-linux-${arch}")
+    for name in nftban-core nftband; do
+        download_binary "$name" "$arch" "$version" ||
+            refuse "${name}-linux-${arch} could not be downloaded for release $version." "${files[@]}"
+    done
 
     # v1.100.1b.A: nftban-ui + nftban-ui-auth no longer published as
     # release assets (GOTH PR-D4 stage 1 — stop shipping). Removed
     # from download list.
 
-    # Download SHA256SUMS
-    log "Downloading SHA256SUMS..."
-    curl -fsSL -o "$DOWNLOAD_DIR/SHA256SUMS" "${GITHUB_RELEASES}/${version}/SHA256SUMS" 2>/dev/null || true
+    download_sums "$version" || refuse "The binaries cannot be checked without SHA256SUMS." "${files[@]}"
 }
 
+# Every binary must pass the SHA256 check. With method "slsa" a binary that has a provenance file
+# must pass that check too; the release has provenance for nftban-core only.
+SLSA_VERIFIED=""
 verify_all() {
     local version="$1"
     local arch="$2"
     local method="$3"
 
     local binaries=("nftban-core-linux-${arch}" "nftband-linux-${arch}")
-
-    local verified=0
-    local skipped=0
-    local failed=0
+    local binary path failed=0
 
     for binary in "${binaries[@]}"; do
-        local path="$DOWNLOAD_DIR/$binary"
-        [[ ! -f "$path" ]] && continue
-
-        local result=0
-        case "$method" in
-            slsa)
-                verify_slsa "$path" "$version" || result=$?
-                ;;
-            sha256)
-                verify_sha256 "$path" "$DOWNLOAD_DIR/SHA256SUMS" || result=$?
-                ;;
-        esac
-
-        case $result in
-            0) verified=$((verified + 1)) ;;   # Success
-            2) skipped=$((skipped + 1)) ;;     # Not found (soft failure)
-            *) failed=$((failed + 1)) ;;       # Verification failed (hard failure)
-        esac
+        path="$DOWNLOAD_DIR/$binary"
+        if ! verify_sha256 "$path" "$DOWNLOAD_DIR/SHA256SUMS"; then
+            failed=$((failed + 1))
+        elif [[ "$method" == "slsa" && -f "${path}.intoto.jsonl" ]]; then
+            if verify_slsa "$path" "$version"; then
+                SLSA_VERIFIED="${SLSA_VERIFIED:+$SLSA_VERIFIED }$binary"
+            else
+                failed=$((failed + 1))
+            fi
+        fi
     done
 
-    # Hard failures (hash mismatch) are security issues - always fail
     if [[ $failed -gt 0 ]]; then
-        error "Verification FAILED for $failed binary(ies). DO NOT USE!"
-        return 1
+        refuse "Verification failed for $failed binary(ies)." "${binaries[@]/#/$DOWNLOAD_DIR/}"
     fi
+}
 
-    # Report results
-    if [[ $verified -gt 0 ]]; then
-        ok "Verified $verified binary(ies)"
+# show_checked <file name>...: what was checked, no more.
+show_checked() {
+    echo "Checked: SHA256 of $* matches SHA256SUMS of release $VERSION."
+    if [[ -n "$SLSA_VERIFIED" ]]; then
+        echo "Checked: SLSA provenance of $SLSA_VERIFIED."
     fi
-    if [[ $skipped -gt 0 ]]; then
-        warn "Skipped verification for $skipped binary(ies) (no checksums available)"
-    fi
-
-    return 0
+    echo "SHA256SUMS comes from the same release: the match shows an intact download, not its origin."
 }
 
 install_binaries() {
@@ -438,7 +453,7 @@ install_binaries() {
 
 show_usage() {
     cat << EOF
-NFTBan Binary Download with SLSA Verification
+NFTBan Binary Download with SHA256 check
 
 Usage:
   $0 [VERSION]
@@ -460,8 +475,13 @@ Examples:
   SKIP_INSTALL=1 $0    # Download only, don't install
 
 Security:
-  This script verifies binaries using SLSA Level 3 provenance.
-  If verification fails, binaries will NOT be installed.
+  Every downloaded file (package or binary) must match its line in the
+  SHA256SUMS file of the release. If SHA256SUMS or the line is missing, or
+  the hash differs, nothing is installed and the exit code is not 0.
+  This shows that the download is intact, not where it comes from.
+
+  A binary with a provenance file is also checked with slsa-verifier when
+  that tool is available.
 
   Learn more: https://slsa.dev/
 
@@ -485,7 +505,7 @@ fi
 
 echo ""
 echo "================================================"
-echo "  NFTBan Binary Download with SLSA Verification"
+echo "  NFTBan Binary Download with SHA256 check"
 echo "================================================"
 echo ""
 
@@ -512,6 +532,9 @@ echo ""
 if [[ "$PKG_TYPE" != "none" && "$OS" != "unknown" ]]; then
     log "Attempting package-based installation..."
     if pkg_path=$(download_package "$VERSION" "$OS" "$ARCH" "$PKG_TYPE"); then
+        pkg_name=$(basename "$pkg_path")
+        download_sums "$VERSION" || refuse "$pkg_name cannot be checked without SHA256SUMS." "$pkg_path"
+        verify_sha256 "$pkg_path" "$DOWNLOAD_DIR/SHA256SUMS" || refuse "$pkg_name was not accepted." "$pkg_path"
         if [[ "${SKIP_INSTALL:-0}" != "1" ]]; then
             if install_package "$pkg_path" "$PKG_TYPE"; then
                 ok "NFTBan installed via $PKG_TYPE package"
@@ -520,12 +543,15 @@ if [[ "$PKG_TYPE" != "none" && "$OS" != "unknown" ]]; then
                 echo "  Installation Complete!"
                 echo "================================================"
                 echo ""
+                show_checked "$pkg_name"
+                echo ""
                 echo "Run: nftban version"
                 echo ""
                 exit 0
             fi
         else
             ok "Package downloaded to: $pkg_path"
+            show_checked "$pkg_name"
             exit 0
         fi
     fi
@@ -565,13 +591,13 @@ if [[ "$VERIFY_METHOD" == "slsa" ]]; then
     done
 
     if [[ $_has_provenance -eq 0 ]]; then
-        warn "No provenance files found in release, falling back to SHA256"
+        warn "No provenance files found in release, only SHA256 is checked"
         VERIFY_METHOD="sha256"
     fi
 fi
 
 if [[ "$VERIFY_METHOD" == "slsa" ]]; then
-    log "Using SLSA Level 3 verification (recommended)"
+    log "Using SHA256 verification, and SLSA provenance where the release has it"
 else
     log "Using SHA256 verification"
 fi
@@ -615,10 +641,13 @@ if [[ "${KEEP_DOWNLOADS:-0}" != "1" ]] && [[ "${SKIP_INSTALL:-0}" != "1" ]]; the
 fi
 
 echo ""
-ok "Download and verification complete!"
-echo ""
-echo "Verification method: $VERIFY_METHOD"
-echo "Version installed:   $VERSION"
+if [[ "${SKIP_INSTALL:-0}" == "1" ]]; then
+    ok "Binaries of $VERSION downloaded to: $DOWNLOAD_DIR (not installed)"
+    show_checked "nftban-core-linux-${ARCH}" "nftband-linux-${ARCH}"
+    exit 0
+fi
+ok "Binaries of $VERSION installed in: $INSTALL_DIR"
+show_checked "nftban-core-linux-${ARCH}" "nftband-linux-${ARCH}"
 echo ""
 echo "Next steps:"
 echo "  nftban version        # Check installation"
