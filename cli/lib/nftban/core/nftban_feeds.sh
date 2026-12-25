@@ -1287,8 +1287,12 @@ EOF
     # files) instead of pushing an additive add-element. On IPC failure fall back
     # to the legacy additive apply of "$nft_file" (mixed-version rollout safety),
     # emitting a visible WARN. Ordering is write-durable-source-THEN-sync.
-    if nft_ipc_sync_or_apply "feeds" "$nft_file" 2>&1 | tee -a "$NFTBAN_FEEDS_LOG"; then
-        nftban_feeds_log INFO "Sync complete: $ipv4_count IPv4, $ipv6_count IPv6 (CIDRs merged)"
+    if nft_ipc_sync_or_apply "feeds" "$nft_file" 2>&1 | tee -a "$NFTBAN_FEEDS_LOG" "$work/sync.out"; then
+        if grep -q 'full sync PARTIAL' "$work/sync.out" 2>/dev/null; then
+            nftban_feeds_log WARN "Sync PARTIAL: some requested state was NOT committed (reasons above)"
+        else
+            nftban_feeds_log INFO "Sync complete: $ipv4_count IPv4, $ipv6_count IPv6 (CIDRs merged)"
+        fi
     else
         nftban_feeds_log ERROR "Atomic reload failed"
         rm -rf -- "$work"
