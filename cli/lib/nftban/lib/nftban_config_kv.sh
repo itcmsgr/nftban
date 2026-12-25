@@ -17,7 +17,7 @@
 
 # Load-mark rule: lib/nft_writers.sh (the mark counts only with the functions loaded on demand).
 [[ -n "${_NFTBAN_CONFIG_KV_LOADED:-}" ]] \
-    && declare -F nftban_config_kv_read >/dev/null && return 0
+    && declare -F nftban_config_kv_read nftban_kv_quote nftban_kv_unquote >/dev/null && return 0
 _NFTBAN_CONFIG_KV_LOADED=1
 
 # Result vocabulary — a caller must be able to tell WHY a mutation did not happen.
@@ -29,8 +29,47 @@ _NFTBAN_CONFIG_KV_LOADED=1
 : "${NFTBAN_KV_CANDIDATE_INVALID:=6}"
 : "${NFTBAN_KV_VERIFY_FAILED:=7}"
 
-# nftban_config_kv_set <file> <KEY> <value>
+# nftban_kv_quote VALUE: the right side of KEY=... so that bash reads VALUE back unchanged.
+# The form is "VALUE" as before; only a value with a double quote, backslash, dollar sign or
+# backquote gets 'VALUE', or "..." with backslashes when it also has a single quote. The shared
+# redactor (lib/nftban_redact.sh) and nftban-core know the three forms.
+nftban_kv_quote() {
+    local v="$1"
+    if [[ "$v" != *[\"\\\$\`]* ]]; then
+        printf '"%s"' "$v"
+    elif [[ "$v" != *\'* ]]; then
+        printf "'%s'" "$v"
+    else
+        v="${v//\\/\\\\}"; v="${v//\"/\\\"}"; v="${v//\$/\\\$}"; v="${v//\`/\\\`}"
+        printf '"%s"' "$v"
+    fi
+}
+
+# nftban_kv_unquote TEXT: the value of a right side, read as data (nothing in it runs).
+nftban_kv_unquote() {
+    local t="$1" out="" i c n
+    if [[ "$t" == \'* ]]; then
+        t="${t:1}"; printf '%s' "${t%%\'*}"; return 0
+    fi
+    if [[ "$t" != \"* ]]; then
+        printf '%s' "${t%"${t##*[![:space:]]}"}"; return 0
+    fi
+    for (( i = 1; i < ${#t}; i++ )); do
+        c="${t:i:1}"
+        [[ "$c" == \" ]] && break
+        if [[ "$c" == \\ ]]; then
+            n="${t:i+1:1}"
+            case "$n" in \"|\\|\$|\`) c="$n"; i=$((i + 1)) ;; esac
+        fi
+        out+="$c"
+    done
+    printf '%s' "$out"
+}
+
+# nftban_config_kv_set <file> <KEY> <value> [literal]
 #
+#   literal                  -> <value> is stored with nftban_kv_quote, read back unchanged and
+#                               never printed. Use it for passwords, keys, tokens and secrets.
 #   key present exactly once -> replaced exactly once
 #   key absent               -> appended exactly once
 #   key present >1 time      -> REFUSED (ambiguous authority; normalising silently could
@@ -40,7 +79,15 @@ _NFTBAN_CONFIG_KV_LOADED=1
 # ⛔ Returns success ONLY after re-reading the file and confirming BOTH that the key now
 #    appears exactly once AND that its value equals the request. rc=0 from mv is not proof.
 nftban_config_kv_set() {
-    local file="${1:-}" key="${2:-}" value="${3-}"
+    local file="${1:-}" key="${2:-}" value="${3-}" literal="${4:-}" rhs
+    rhs="\"$value\""
+    if [[ "$literal" == "literal" ]]; then
+        if [[ "$value" == *$'\n'* ]]; then
+            printf 'nftban: config-kv: the value for %s has a line break; nothing was changed\n' "$key" >&2
+            return "$NFTBAN_KV_CANDIDATE_INVALID"
+        fi
+        rhs=$(nftban_kv_quote "$value")
+    fi
 
     [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || {
         printf 'nftban: config-kv: refusing malformed key %q\n' "$key" >&2
@@ -66,14 +113,14 @@ nftban_config_kv_set() {
     local line replaced=0
     while IFS= read -r line || [[ -n "$line" ]]; do
         if [[ "$replaced" -eq 0 && "$line" =~ ^[[:space:]]*${key}= ]]; then
-            printf '%s="%s"\n' "$key" "$value" >> "$tmp" || { rm -f "$tmp"; return "$NFTBAN_KV_IO_ERROR"; }
+            printf '%s=%s\n' "$key" "$rhs" >> "$tmp" || { rm -f "$tmp"; return "$NFTBAN_KV_IO_ERROR"; }
             replaced=1
         else
             printf '%s\n' "$line" >> "$tmp" || { rm -f "$tmp"; return "$NFTBAN_KV_IO_ERROR"; }
         fi
     done < "$file"
     if [[ "$replaced" -eq 0 ]]; then
-        printf '%s="%s"\n' "$key" "$value" >> "$tmp" || { rm -f "$tmp"; return "$NFTBAN_KV_IO_ERROR"; }
+        printf '%s=%s\n' "$key" "$rhs" >> "$tmp" || { rm -f "$tmp"; return "$NFTBAN_KV_IO_ERROR"; }
     fi
 
     # VALIDATE BEFORE PUBLISH. A candidate that cannot be parsed must never replace a
@@ -87,11 +134,19 @@ nftban_config_kv_set() {
     mv -f "$tmp" "$file" 2>/dev/null || { rm -f "$tmp"; return "$NFTBAN_KV_IO_ERROR"; }
 
     # POST-WRITE VERIFICATION — cardinality AND value. Never trust the write.
-    local after_n after_v
+    local after_n after_v=""
     after_n=$(grep -cE "^[[:space:]]*${key}=" "$file" 2>/dev/null || true)
     if [[ "$after_n" -ne 1 ]]; then
         printf 'nftban: config-kv: post-write cardinality for %s in %s is %s, expected exactly 1\n' \
             "$key" "$file" "$after_n" >&2
+        return "$NFTBAN_KV_VERIFY_FAILED"
+    fi
+    if [[ "$literal" == "literal" ]]; then
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            if [[ "$line" =~ ^[[:space:]]*${key}=(.*)$ ]]; then after_v="${BASH_REMATCH[1]}"; break; fi
+        done < "$file"
+        [[ "$(nftban_kv_unquote "$after_v")" == "$value" ]] && return "$NFTBAN_KV_OK"
+        printf 'nftban: config-kv: the stored value of %s in %s is not the requested one\n' "$key" "$file" >&2
         return "$NFTBAN_KV_VERIFY_FAILED"
     fi
     after_v=$(sed -n "s/^[[:space:]]*${key}=\"\([^\"]*\)\".*$/\1/p; s/^[[:space:]]*${key}=\([^\"]*\)$/\1/p" "$file" | head -1)

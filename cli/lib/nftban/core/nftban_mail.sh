@@ -28,6 +28,9 @@
 # lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
 declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+# nftban_curl_opt: curl options on a pipe, never as arguments (lib/nftban_secret.sh).
+# shellcheck source=/usr/lib/nftban/lib/nftban_secret.sh
+declare -F nftban_curl_opt >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nftban_secret.sh" || true
 
 set -Eeuo pipefail
 
@@ -853,32 +856,6 @@ EOF
             # shellcheck disable=SC2206  # Word splitting intentional for SSL options
             [[ -n "$smtp_ssl_opts" ]] && curl_args+=($smtp_ssl_opts)
 
-            # v1.19.0: Add SMTP auth via netrc file to avoid credential exposure in process args (R23)
-            local _smtp_netrc=""
-            if [[ -n "${NFTBAN_SMTP_USER:-}" ]]; then
-                # A1: SMTP password lands in a temp netrc (never argv). Harden the lifecycle —
-                # umask 077 so it is created 0600 even before chmod, and a signal-safe trap so
-                # the credential file is removed on EXIT/INT/TERM/HUP/QUIT, not only after curl.
-                local _old_umask; _old_umask=$(umask); umask 077
-                # v1.241: the netrc holds the SMTP credential. It was created in /run/nftban, which
-                # the nftban service account owns (it could read or swap the file); for root it is
-                # now in /run/nftban-writers (root-owned). 0600 from mktemp; no chmod afterwards
-                # (fsetid in the setgid boundary dir).
-                _smtp_netrc=$(nftban_mktemp nftban-smtp-netrc)
-                umask "$_old_umask"
-                # shellcheck disable=SC2064  # expand path now so the trap cleans this exact file
-                trap "rm -f '$_smtp_netrc' 2>/dev/null || true" EXIT INT TERM HUP QUIT
-                local _smtp_host
-                # v1.227 MAIL-F1: the netrc "machine" MUST equal the host curl actually connects
-                # to (NFTBAN_SMTP_HOST, used by smtp_url above and guarded non-empty by the curl-SMTP
-                # dispatch). The prior code read NFTBAN_SMTP_SERVER — a variable set NOWHERE — so it
-                # defaulted to "localhost"; curl matches netrc creds by machine=host, so localhost
-                # never matched the real host and curl sent NO credentials while status showed "(ready)".
-                _smtp_host=$(echo "${NFTBAN_SMTP_HOST}" | cut -d: -f1)
-                echo "machine $_smtp_host login ${NFTBAN_SMTP_USER} password ${NFTBAN_SMTP_PASS:-}" > "$_smtp_netrc"
-                curl_args+=(--netrc-file "$_smtp_netrc")
-            fi
-
             # Create temporary email file with headers
             local tmp_email
             tmp_email="$(nftban_mktemp)"
@@ -899,12 +876,15 @@ CURLEOF
                 echo "[DEBUG] curl ${curl_args[*]} -T $tmp_email"
             fi
 
-            curl "${curl_args[@]}" -T "$tmp_email" 2>/dev/null
+            # SMTP user and password go to curl on a pipe, never on the command line and not in a
+            # file. They belong to the one URL above, so no host name has to match (v1.227 MAIL-F1).
+            curl "${curl_args[@]}" -T "$tmp_email" -K <(
+                [[ -z "${NFTBAN_SMTP_USER:-}" ]] || nftban_curl_opt user "${NFTBAN_SMTP_USER}:${NFTBAN_SMTP_PASS:-}"
+            ) 2>/dev/null
             local curl_result=$?
 
             # Cleanup
             rm -f "$tmp_email"
-            [[ -n "${_smtp_netrc:-}" ]] && rm -f "$_smtp_netrc"
 
             # Return curl result. v1.242: '(( curl_result != 0 )) && return 1' left status 1 after a
             # mail that WAS sent; it was reported as failed, sent again by the retry and spooled.

@@ -51,6 +51,10 @@ lib/nft_ipc.sh|nftban_whitelist_line_is_ownership_only
 lib/nftban_pro.sh|nftban_pro_consent_effective
 lib/service_control.sh|nftban_activation_steps
 lib/nftban_config_kv.sh|nftban_config_kv_read
+lib/nftban_config_kv.sh|nftban_kv_quote
+lib/nftban_config_kv.sh|nftban_kv_unquote
+lib/nftban_secret.sh|nftban_curl_opt
+lib/nftban_secret.sh|nftban_secret_read
 lib/nftban_forward.sh|nftban_forward_bypass_scan
 lib/nftban_forward.sh|nftban_forward_published_dnat
 lib/nftban_forward.sh|_nftban_fwd_egress_check

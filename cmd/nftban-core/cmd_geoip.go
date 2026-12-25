@@ -154,7 +154,7 @@ func applyGeoipConfigFile(config *geoipConfig, path string) {
 		}
 		switch k = strings.TrimSpace(k); k {
 		case "GEOIP_DB_SOURCE", "GEOIP_PROVIDER", "GEOIP_MAXMIND_LICENSE_KEY", "GEOIP_MAXMIND_KEY":
-			vals[k] = strings.Trim(strings.TrimSpace(v), "\"'")
+			vals[k] = shellValue(v)
 		}
 	}
 	if v, ok := vals["GEOIP_PROVIDER"]; ok {
@@ -169,6 +169,30 @@ func applyGeoipConfigFile(config *geoipConfig, path string) {
 	if v, ok := vals["GEOIP_MAXMIND_LICENSE_KEY"]; ok {
 		config.LicenseKey = v
 	}
+}
+
+// shellValue returns the value of a KEY=value line as bash reads it, for the forms that
+// `nftban geoip config set-key` writes: "value", 'value', and "value" with backslash escapes.
+func shellValue(s string) string {
+	s = strings.TrimSpace(s)
+	switch {
+	case strings.HasPrefix(s, "'"):
+		if v, _, ok := strings.Cut(s[1:], "'"); ok {
+			return v
+		}
+	case strings.HasPrefix(s, "\""):
+		var b strings.Builder
+		for i := 1; i < len(s); i++ {
+			if s[i] == '"' {
+				return b.String()
+			}
+			if s[i] == '\\' && i+1 < len(s) && strings.IndexByte("\"\\$`", s[i+1]) >= 0 {
+				i++
+			}
+			b.WriteByte(s[i])
+		}
+	}
+	return strings.Trim(s, "\"'")
 }
 
 // getGeoipDir returns the GeoIP database directory from passed config
@@ -221,7 +245,7 @@ func cmdGeoipUpdate(cfg *nftbanconf.Config) error {
 		useMaxMind = true
 		dbFile = filepath.Join(dbDir, "GeoLite2-Country.mmdb")
 		dbBackup = filepath.Join(dbDir, "GeoLite2-Country.mmdb.backup")
-		dbURL = fmt.Sprintf("https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-Country&license_key=%s&suffix=tar.gz", geoipCfg.LicenseKey)
+		dbURL = fmt.Sprintf("https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-Country&license_key=%s&suffix=tar.gz", neturl.QueryEscape(geoipCfg.LicenseKey))
 		providerName = "MaxMind GeoLite2-Country"
 	} else {
 		// DB-IP Lite (default)
@@ -767,6 +791,7 @@ func redactDownloadError(err error, key string) string {
 	msg := err.Error()
 	if key != "" {
 		msg = strings.ReplaceAll(msg, key, "[REDACTED]")
+		msg = strings.ReplaceAll(msg, neturl.QueryEscape(key), "[REDACTED]")
 	}
 	return msg
 }

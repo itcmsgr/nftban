@@ -17,6 +17,9 @@
 # lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
 declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+# nftban_curl_opt: curl options on a pipe, never as arguments (lib/nftban_secret.sh).
+# shellcheck source=/usr/lib/nftban/lib/nftban_secret.sh
+declare -F nftban_curl_opt >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nftban_secret.sh" || true
 
 set -Eeuo pipefail
 
@@ -473,27 +476,21 @@ export_connectors() {
             elasticsearch)
                 record_export_start "elasticsearch"
                 local url="${CONNECTOR_ES_URL}/${CONNECTOR_ES_INDEX:-nftban-metrics}/_doc"
-                # Configured credentials are always used (same netrc mechanism as `connector push`,
-                # never on the command line); a user without a password is a configuration error.
-                local netrc_file="" es_host
-                if [[ -n "${CONNECTOR_ES_USER:-}" ]]; then
-                    if [[ -z "${CONNECTOR_ES_PASS:-}" ]]; then
-                        log_warn "Connector: Elasticsearch (${CONNECTOR_NAME}) has CONNECTOR_ES_USER but no CONNECTOR_ES_PASS — not sent"
-                        record_export_result "elasticsearch" "false" "credentials_incomplete"
-                        any_failed=1
-                        continue
-                    fi
-                    netrc_file=$(nftban_mktemp nftban-es-netrc) || {
-                        record_export_result "elasticsearch" "false" "mktemp_failed"; any_failed=1; continue; }
-                    EXPORTER_SCRATCH_FILES+=("$netrc_file")
-                    es_host=$(echo "$url" | sed -E 's|https?://([^/:]+).*|\1|')
-                    printf 'machine %s login %s password %s\n' "$es_host" "$CONNECTOR_ES_USER" "$CONNECTOR_ES_PASS" > "$netrc_file"
+                # Configured credentials are always used; URL, user and password go to curl on a
+                # pipe (as in `connector push`), never on the command line. A user without a
+                # password is a configuration error.
+                if [[ -n "${CONNECTOR_ES_USER:-}" && -z "${CONNECTOR_ES_PASS:-}" ]]; then
+                    log_warn "Connector: Elasticsearch (${CONNECTOR_NAME}) has CONNECTOR_ES_USER but no CONNECTOR_ES_PASS — not sent"
+                    record_export_result "elasticsearch" "false" "credentials_incomplete"
+                    any_failed=1
+                    continue
                 fi
-                local es_rc=0 auth_args=()
-                [[ -n "$netrc_file" ]] && auth_args=(--netrc-file "$netrc_file")
-                printf '%s' "$json_payload" | curl -sf -X POST "$url" -H "Content-Type: application/json" \
-                    "${auth_args[@]}" -d @- -o /dev/null || es_rc=$?
-                [[ -n "$netrc_file" ]] && rm -f "$netrc_file"
+                local es_rc=0
+                printf '%s' "$json_payload" | curl -sf -X POST -H "Content-Type: application/json" \
+                    -d @- -o /dev/null -K <(
+                        nftban_curl_opt url "$url"
+                        [[ -z "${CONNECTOR_ES_USER:-}" ]] || nftban_curl_opt user "${CONNECTOR_ES_USER}:${CONNECTOR_ES_PASS}"
+                    ) || es_rc=$?
                 if [[ $es_rc -eq 0 ]]; then
                     # curl -f: only a 2xx reply (document indexed) counts as delivered.
                     record_export_result "elasticsearch" "true"

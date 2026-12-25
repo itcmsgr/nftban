@@ -2021,6 +2021,7 @@ config:
     - "nftban config show"
     - "nftban config get portscan"
     - "nftban config set portscan KEY=VALUE"
+    - "nftban config set portscan KEY --value-file FILE"
     - "nftban config test"
     - "nftban config diff"
     - "nftban config status"
@@ -3093,12 +3094,14 @@ geoip:
             source: {type: enum, required: true, values: [dbip, maxmind]}
         set-key:
           mutates: true
-          description: "Set MaxMind license key"
+          description: "Set MaxMind license key (hidden prompt, file or standard input)"
           arguments:
             key:
               type: string
-              required: true
-              description: "MaxMind license key"
+              required: false
+              description: "'-' reads standard input; the key itself here is accepted with a warning"
+          options:
+            --key-file: {type: string, description: "Read the key from this file"}
         test-download:
           mutates: false
           description: "Test database download"
