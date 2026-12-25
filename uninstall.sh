@@ -84,6 +84,27 @@ load_distro_config() {
 }
 
 # =============================================================================
+# FIREWALL WRITE LOCK
+# =============================================================================
+
+# v1.242: this script deletes the NFTBan tables, so it holds the same lock as every other NFTBan
+# firewall write (nft_writers.lock, lib/nft_writers.sh) from before the first change until the
+# tables are deleted. It waits at most 30 s for the lock. Returns 0 held, 75 not held.
+take_firewall_lock() {
+    local lib="$SCRIPT_DIR/cli/lib/nftban/lib/nft_writers.sh"
+    if ! declare -F nftban_writers_acquire >/dev/null; then
+        [[ -f "$lib" ]] || lib=/usr/lib/nftban/lib/nft_writers.sh
+        if [[ ! -f "$lib" ]]; then
+            error "nft_writers.sh not found: the firewall write lock cannot be taken"
+            return 75
+        fi
+        # shellcheck source=cli/lib/nftban/lib/nft_writers.sh
+        source "$lib"
+    fi
+    NFTBAN_BOUNDARY_WAIT=30 nftban_writers_acquire
+}
+
+# =============================================================================
 # SAFETY FUNCTIONS
 # =============================================================================
 
@@ -245,6 +266,10 @@ uninstall_package_manager() {
             # This script's own config/data steps were already PURGE_DATA-gated;
             # only the package-level purge was not. Standard mode now matches
             # `apt remove` semantics.
+            #
+            # v1.242: the package's own removal script takes the same firewall lock and deletes
+            # the tables itself, so the lock is free while dpkg runs and is taken again after it.
+            nftban_writers_release
             if [[ "$PURGE_DATA" == true ]]; then
                 log "  Found DEB package, PURGING from database (config+data will be removed)..."
                 dpkg --remove --force-remove-reinstreq nftban-core 2>/dev/null || true
@@ -254,6 +279,12 @@ uninstall_package_manager() {
                 log "  Found DEB package, removing from database (config+data preserved)..."
                 dpkg --remove --force-remove-reinstreq nftban-core 2>/dev/null || true
                 ok "Removed nftban-core from dpkg database"
+            fi
+            if ! take_firewall_lock; then
+                error "Uninstall is NOT complete: the firewall write lock could not be taken again (waited up to 30 seconds)."
+                echo "    The removal of the nftban-core package has already run. The remaining steps of this script did not run."
+                echo "    Run the same command again to finish. Check the firewall: nft list tables"
+                exit 75
             fi
         else
             ok "No DEB package found in database"
@@ -413,7 +444,7 @@ uninstall_nftables() {
     for table in "${tables[@]}"; do
         if nft list table "$table" >/dev/null 2>&1; then
             echo "  Deleting table: $table"
-            nft delete table "$table" 2>/dev/null || true
+            nft delete table "$table" 2>/dev/null || true  # nftban:held
             removed=$((removed + 1))
         fi
     done
@@ -617,6 +648,15 @@ load_schema
 load_distro_config
 echo ""
 
+# The lock comes before the first change: a busy firewall ends the run with nothing changed.
+if ! take_firewall_lock; then
+    error "Uninstall did NOT start: the firewall write lock could not be taken (waited up to 30 seconds)."
+    echo "    Another NFTBan operation may be changing the firewall rules."
+    echo "    Nothing was changed: the firewall rules, the services and the files are as before."
+    echo "    Run the same command again when the other operation has finished."
+    exit 75
+fi
+
 # Execute uninstall steps
 # CRITICAL: Remove from package manager FIRST to prevent "already installed" issues on reinstall
 uninstall_package_manager
@@ -635,6 +675,7 @@ uninstall_bash_completion
 echo ""
 
 uninstall_nftables
+nftban_writers_release
 echo ""
 
 uninstall_polkit
