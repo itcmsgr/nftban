@@ -12,9 +12,9 @@
 # meta:description="'nftban rollback --list' restored the latest backup over the installation, because every argument except help was ignored. Runs the REAL nftban_cmd_update handler with two backup files in a sandbox data directory, through every entry that reaches the restore (update rollback, github, git and local rollback): list, --list and status show the backups; every other argument exits 1, is named and restores nothing; the bare command still restores the newest backup. The restore (tar) and the immutable-flag step are recorders: no archive is extracted. The registry and the bash completion advise no unsupported rollback argument."
 # meta:input="cmd_update.sh, cmd_update_backup.sh, registry, bash completion (repo, read-only)"
 # meta:output="Pass/fail assertions; exit 0 on all-pass, 1 on any failure, 2 NOT_EXECUTED"
-# meta:depends="bash,grep,mktemp"
+# meta:depends="bash,grep,mktemp,tar"
 # meta:inventory.files="cli/lib/nftban/cli/cmd_update.sh,cli/lib/nftban/cli/cmd_update_backup.sh,commands.registry.yml,install/bash-completion/nftban"
-# meta:inventory.binaries="bash,grep,mktemp"
+# meta:inventory.binaries="bash,grep,mktemp,tar"
 # meta:inventory.env_vars="NFTBAN_TEST_SUBJECT_ROOT"
 # meta:inventory.config_files=""
 # meta:inventory.systemd_units=""
@@ -46,8 +46,12 @@ T="$(mktemp -d)" || exit 2
 trap 'rm -rf "$T"' EXIT
 REC="$T/touched"; B="$T/data/update-backups"
 mkdir -p "$B" "$T/etc" "$T/log" "$T/run"
-: > "$B/nftban-1.0.0-20260101-000000.tar.gz"
-: > "$B/nftban-2.0.0-20260201-000000.tar.gz"
+# Real archives: since v1.242 a backup is read and checked before it is restored.
+mkdir -p "$T/src/usr/lib/nftban" "$T/src/usr/sbin" "$T/src/etc/nftban"; : > "$T/src/usr/sbin/nftban"
+for b in 1.0.0-20260101-000000 2.0.0-20260201-000000; do
+    echo "${b%%-*}" > "$T/src/usr/lib/nftban/VERSION"
+    tar -czf "$B/nftban-$b.tar.gz" -C "$T/src" usr/lib/nftban usr/sbin/nftban etc/nftban || exit 2
+done
 
 # run args... : the real handler in a clean shell. Everything that could change the host is a recorder.
 run() {
@@ -56,7 +60,7 @@ run() {
         NFTBAN_RUN_DIR="$T/run" NFTBAN_WRITERS_DIR="$T/run" NFTBAN_NO_BANNER=1 REC="$REC" bash -c '
             source "$NFTBAN_LIB_DIR/lib/cmd_common.sh" || exit 99
             source "$NFTBAN_LIB_DIR/cli/cmd_update.sh" || exit 99
-            tar() { local IFS=" "; printf "tar %s\n" "$*" >> "$REC"; }
+            tar() { case "$1" in -tzf|-xzOf) command tar "$@"; return ;; esac; local IFS=" "; printf "tar %s\n" "$*" >> "$REC"; }
             dpkg() { return 1; }
             _remove_immutable_flags() { printf "unlock\n" >> "$REC"; }
             _restore_owned_immutable_flags() { :; }
