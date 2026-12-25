@@ -49,8 +49,15 @@ validate_version_tag() {
     return 1
 }
 
+# Colors
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+NC='\033[0m'
+
 VERSION="${1:-latest}"
-if ! validate_version_tag "$VERSION"; then
+if [[ "$VERSION" != "-h" && "$VERSION" != "--help" ]] && ! validate_version_tag "$VERSION"; then
     echo -e "${RED}[ ERROR  ]${NC} Invalid version tag format: $VERSION" >&2
     echo -e "${RED}[ ERROR  ]${NC} Expected format: v1.19.20 or 1.19.20" >&2
     exit 1
@@ -59,13 +66,6 @@ fi
 # Directories
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-$(mktemp -d /tmp/nftban-binaries.XXXXXX)}"
 INSTALL_DIR="${INSTALL_DIR:-/usr/lib/nftban/bin}"
-
-# Colors
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-NC='\033[0m'
 
 log()   { echo -e "${BLUE}[DOWNLOAD]${NC} $*" >&2; }
 ok()    { echo -e "${GREEN}[  OK    ]${NC} $*" >&2; }

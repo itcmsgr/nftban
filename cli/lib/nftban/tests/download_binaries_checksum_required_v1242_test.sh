@@ -167,5 +167,11 @@ if [[ $RC -ne 0 ]]; then ok "caller, no SHA256SUMS: stops"; else no "caller, no 
 left="$(ls "$W/bin" 2>/dev/null)"
 if [[ -z "$left" ]]; then ok "caller, no SHA256SUMS: no binary is left"; else no "caller, no SHA256SUMS: no binary is left" "$left"; fi
 
+echo "[arguments]"
+rc=0; out="$(bash "$REPO_ROOT/install/download-binaries.sh" --help 2>&1)" || rc=$?
+if [[ $rc -eq 0 && "$out" == *"Usage:"* ]]; then ok "--help shows the help"; else no "--help shows the help" "rc=$rc $out"; fi
+rc=0; out="$(bash "$REPO_ROOT/install/download-binaries.sh" not-a-version 2>&1)" || rc=$?
+if [[ $rc -eq 1 && "$out" == *"Invalid version tag format"* ]]; then ok "invalid version: refused with the reason"; else no "invalid version: refused with the reason" "rc=$rc $out"; fi
+
 echo "RESULT: PASS=$PASS FAIL=$FAIL"
 [[ $FAIL -eq 0 ]]
