@@ -59,6 +59,7 @@ CONVERTED=(
     "cli/lib/nftban/core/nftban_firewall_conflicts.sh"
     "cli/lib/nftban/cron/maintenance.sh"
     "cli/lib/nftban/helpers/autoheal.sh"
+    "uninstall.sh"
 )
 
 # A raw mutating nft command: `nft` as a word, optional flags, then a write verb or -f.

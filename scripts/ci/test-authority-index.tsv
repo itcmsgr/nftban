@@ -737,6 +737,7 @@ unchecked_write_truth_v1241_test	cli/lib/nftban/tests/unchecked_write_truth_v124
 uninstall_firewall_ownership_message_v225_test	cli/lib/nftban/tests/uninstall_firewall_ownership_message_v225_test.sh	packaging	test	packaging	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 uninstall_release_tables_lock_v1238_test	cli/lib/nftban/tests/uninstall_release_tables_lock_v1238_test.sh	core	test	packaging	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 uninstall_sh_critical_safety_v1229_test	cli/lib/nftban/tests/uninstall_sh_critical_safety_v1229_test.sh	packaging	test	uninstall-lifecycle	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+uninstall_sh_writers_lock_v1242_test	cli/lib/nftban/tests/uninstall_sh_writers_lock_v1242_test.sh	core	test	packaging	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 uninstall_synproxy_raw_cleanup_v1233_1_test	cli/lib/nftban/tests/uninstall_synproxy_raw_cleanup_v1233_1_test.sh	packaging	test	uninstall-lifecycle	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	120		
 unit_tmp_class_gate_v1241_test	cli/lib/nftban/tests/unit_tmp_class_gate_v1241_test.sh	test-infra	test	epipe-guard	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 units_run_dir_closed_v1242_test	cli/lib/nftban/tests/units_run_dir_closed_v1242_test.sh	packaging	test	systemd-units	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
