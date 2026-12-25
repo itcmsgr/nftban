@@ -286,6 +286,9 @@ type BlacklistSubHealth struct {
 	State   string `json:"state"`             // enforcing|primed|idle|loaded|stale|degraded|disabled (feeds "loaded" = a recent snapshot file, not a kernel check; geoban: geoban_country_data.go)
 	Entries int    `json:"entries,omitempty"` // element count (manual/feeds)
 	Drops   int64  `json:"drops,omitempty"`   // counter value (manual only — attributable)
+	// InKernel (feeds only): the stored entries of the enforced feeds are in the kernel sets and
+	// a drop rule of the input chain uses those sets. Internal: not part of the frozen schema.
+	InKernel bool `json:"-"`
 }
 
 // ModuleHealthMap holds all per-module health evaluations.

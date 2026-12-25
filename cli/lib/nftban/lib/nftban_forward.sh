@@ -1490,6 +1490,72 @@ _nftban_fwd_fib_supported() {
     [[ "$_NFTBAN_FWD_FIB" == yes ]]
 }
 
+# _nftban_fwd_publish_sources <records> <proto> <port> <nft family> : the sources with a stored
+# publish allow for this published port (v1.241 N-6: only allows of the DNAT's own family; inet = both).
+_nftban_fwd_publish_sources() {
+    printf '%s\n' "$1" | awk -F'|' -v p="$2" -v n="$3" -v f="$4" '$1=="publish" && $2==p && $3==n && (f=="inet" || (f=="ip" && $4=="4") || (f=="ip6" && $4=="6")) {print $5" (IPv"$4")"}' | paste -sd, - || true
+}
+
+# nftban_forward_verdict : the short form of `nftban firewall forward status` for `nftban status`.
+# Read-only, same readers. One line "key=value" each:
+#   ipv4 / ipv6              on | off | unknown      (kernel forwarding switch)
+#   policy_ipv4 / policy_ipv6  drop | accept | absent | unknown   (NFTBan forward chain)
+#   allows                   stored allow rows that open forwarded traffic, or unknown
+#   published / blocked      published ports, and those without a stored allow under a drop policy;
+#                            numbers or unknown;  blocked_ports  their names (port/proto, by comma)
+#   verdict                  off | ok | blocked | nothing_allowed | not_protected | unknown
+nftban_forward_verdict() {
+    local fam v sw on=0 unk=0 open=0 dn drc=0 recs rrc=0 allows=unknown pub=unknown nblk=unknown blk=""
+    local f _t p port _r
+    local -A sws=() pol=()
+    for fam in ip ip6; do
+        if [[ "$fam" == ip ]]; then sw="${NFTBAN_PROC_SYS_NET:-/proc/sys/net}/ipv4/ip_forward"
+        else sw="${NFTBAN_PROC_SYS_NET:-/proc/sys/net}/ipv6/conf/all/forwarding"; fi
+        v=""; [[ -r "$sw" ]] && read -r v < "$sw" || true
+        case "$v" in 0) sws[$fam]=off ;; [1-9]*) sws[$fam]=on; on=1 ;; *) sws[$fam]=unknown ;; esac
+        # No IPv6 in this kernel: nothing is forwarded.
+        [[ "$fam" == ip6 && ! -e "${NFTBAN_PROC_SYS_NET:-/proc/sys/net}/ipv6" ]] && sws[$fam]=off
+        [[ "${sws[$fam]}" == unknown ]] && unk=1
+        if v=$(nft list chain "$fam" nftban forward 2>&1); then
+            if [[ "$v" =~ policy\ ([a-z]+) ]]; then pol[$fam]="${BASH_REMATCH[1]}"; else pol[$fam]=unknown; fi
+        elif [[ "$v" == *"No such file or directory"* ]]; then pol[$fam]=absent
+        else pol[$fam]=unknown; fi
+        [[ "${sws[$fam]}" == on ]] || continue
+        case "${pol[$fam]}" in drop) ;; unknown) unk=1 ;; *) open=1 ;; esac
+    done
+    printf 'ipv4=%s\nipv6=%s\npolicy_ipv4=%s\npolicy_ipv6=%s\n' "${sws[ip]}" "${sws[ip6]}" "${pol[ip]}" "${pol[ip6]}"
+    if (( on )); then
+        recs=$(nftban_forward_records 2>/dev/null) || rrc=$?
+        if (( rrc == 0 )); then
+            allows=$(awk -F'|' '$1=="egress" || $1=="publish" || ($1=="route" && $9=="accept") {n++} END {print n+0}' <<<"$recs")
+        else unk=1; fi
+        dn=$(_nftban_fwd_read_published) || drc=$?
+        if (( drc != 0 )); then unk=1
+        else
+            pub=0; nblk=0
+            while IFS=$'\t' read -r f _t p port _r; do
+                [[ -n "$f" ]] || continue
+                pub=$((pub + 1))
+                if [[ ! "$port" =~ ^[0-9]+$ ]] || (( rrc != 0 )); then unk=1; nblk=unknown; continue; fi
+                [[ -n "$(_nftban_fwd_publish_sources "$recs" "$p" "$port" "$f")" ]] && continue
+                # inet DNAT serves both families: judged by the IPv4 chain, as forward status does.
+                [[ "$f" == ip6 ]] && v="${pol[ip6]}" || v="${pol[ip]}"
+                [[ "$v" == drop ]] || continue
+                [[ ",$blk," == *",$port/$p,"* ]] || blk+="${blk:+,}$port/$p"
+                [[ "$nblk" == unknown ]] || nblk=$((nblk + 1))
+            done <<<"$dn"
+        fi
+    fi
+    printf 'allows=%s\npublished=%s\nblocked=%s\nblocked_ports=%s\n' "$allows" "$pub" "$nblk" "$blk"
+    if (( ! on && ! unk )); then v=off
+    elif (( open )); then v=not_protected
+    elif [[ -n "$blk" ]]; then v=blocked
+    elif (( unk )); then v=unknown
+    elif [[ "$allows" == 0 ]]; then v=nothing_allowed
+    else v=ok; fi
+    printf 'verdict=%s\n' "$v"
+}
+
 nftban_forward_status() {
     local fam out rc tag untag recs _k4="-" _k6="-"
     echo "NFTBan forwarding (v1.241): forwarded traffic is dropped unless allowed below;"
@@ -1677,8 +1743,7 @@ nftban_forward_status() {
                     if [[ -n "$_sn" ]]; then what+=" on ${_sn% *} ${_sn#* }"; else what+=" (subnet UNKNOWN)"; fi
                 fi
                 [[ "$port" =~ ^[0-9]+$ ]] || { echo "  $port/$p ($what): UNKNOWN (port not a single number)"; continue; }
-                # v1.241 N-6: only allows of the DNAT's own family apply to it (inet = both).
-                srcs=$(printf '%s\n' "$recs" | awk -F'|' -v p="$p" -v n="$port" -v f="$f" '$1=="publish" && $2==p && $3==n && (f=="inet" || (f=="ip" && $4=="4") || (f=="ip6" && $4=="6")) {print $5" (IPv"$4")"}' | paste -sd, - || true)
+                srcs=$(_nftban_fwd_publish_sources "$recs" "$p" "$port" "$f")
                 if [[ $_enf -eq 2 ]]; then echo "  $port/$p ($what): ${srcs:+stored allow for $srcs; }UNKNOWN whether the NFTBan forward policy is active (the forward chain could not be read)"
                 elif [[ -n "$srcs" && $_enf -eq 1 ]]; then echo "  $port/$p ($what): allowed for $srcs (stored; applied at the last rebuild)"
                 elif [[ -n "$srcs" ]]; then echo "  $port/$p ($what): allowed for $srcs at activation (stored; NFTBan forwarding policy not active now); every other source WOULD BE CUT"

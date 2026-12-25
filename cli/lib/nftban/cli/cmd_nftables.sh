@@ -99,8 +99,9 @@ COMMANDS:
     reload              Same as restart
 
     enable              Enable nftables service at boot
-    disable [--yes]     Disable nftables service at boot: no protection after a
-                        reboot. Asks first; without a terminal it needs --yes
+    disable [--yes]     Disable nftables service at boot. No protection after a
+                        reboot, unless the enabled nftband service starts it.
+                        Asks first; without a terminal it needs --yes
 
     status              Show nftables service status
     check               Check nftables configuration
@@ -646,7 +647,14 @@ nftban_cmd_nftables() {
                 echo "ERROR: PolicyKit/polkit authorization failed or insufficient privileges" >&2
                 return 1
             fi
-            nftban_confirm_protection_end "nftables disable" "The rules stay loaded now. The next boot does not load them." \
+            local _boot="The next boot does not load them."
+            declare -F nftban_rules_boot_loader >/dev/null 2>&1 \
+                || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/service_control.sh" >/dev/null 2>&1 || true
+            declare -F nftban_rules_boot_loader >/dev/null 2>&1 && case "$(nftban_rules_boot_loader disabled)" in
+                nftband.service) _boot="The next boot still loads them: nftband.service starts nftables.service." ;;
+                unknown) _boot="UNKNOWN whether the next boot loads them." ;;
+            esac
+            nftban_confirm_protection_end "nftables disable" "The rules stay loaded now. $_boot" \
                 "nftban nftables enable" "$@" || return 1
             _nftban_nftables_cmd_disable || return $?
             ;;

@@ -408,12 +408,37 @@ func evaluatePortscan(doc *RulesetDocument) *ModuleHealth {
 		}
 	}
 
-	// Portscan has no dedicated counter — effective state is always IDLE
-	// from the validator's perspective. Real enforcement evidence requires
-	// kernel log parsing which is outside the validator's scope (M81-7 gap).
+	// PortScan bans from the logged SYNs, so its evidence is a detection counter and not a drop
+	// counter: the input chain sends traffic to portscan_detection and the log rule there has
+	// admitted SYNs. Without that evidence (also in Suricata mode, which has no such chain) it
+	// stays IDLE.
 	h.Effective = EffectiveIdle
+	if h.Config == ConfigEnabled && h.Structural == StructuralPresent {
+		for _, family := range []string{"ip", "ip6"} {
+			if logged := doc.GetCounter(family, "nftban", "portscan_syn_logged"); logged > 0 &&
+				inputRuleExists(doc, family, func(e map[string]interface{}) bool {
+					j, ok := e["jump"].(map[string]interface{})
+					return ok && j["target"] == "portscan_detection"
+				}) {
+				h.Effective = EffectiveObserving
+			}
+		}
+	}
 
 	return h
+}
+
+// inputRuleExists reports whether a rule of the family's input chain holds a statement that
+// matches is.
+func inputRuleExists(doc *RulesetDocument, family string, is func(map[string]interface{}) bool) bool {
+	for _, rule := range doc.GetRules(family, "nftban", "input") {
+		for _, e := range rule.Expr {
+			if m, ok := e.(map[string]interface{}); ok && is(m) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // =============================================================================
@@ -771,6 +796,7 @@ func evaluateBlacklist(doc *RulesetDocument) *BlacklistHealth {
 	// v1.239.1 O1: judged on the feed authority's own "enforced" list, not on the enablement
 	// reader above, so there is one answer to "which feeds should be in the kernel".
 	evaluateFeedsKernelParity(auth)
+	bh.Feeds.InKernel = feedsEnforcedInKernel(doc, auth)
 
 	// Geoban
 	// v1.241: the switch the daemon and the ruleset render use.
@@ -932,6 +958,48 @@ func evaluateFeedsKernelParity(auth feedsAuthority) {
 			})
 		}
 	}
+}
+
+// feedsEnforcedInKernel reports whether feed addresses are blocked now: the stored entries of the
+// enforced feeds are in the kernel (same half rule as evaluateFeedsKernelParity) and the input
+// chain drops the set, in every family that has stored entries. No drop counter is read: a
+// counter says that a rule matched once, not that feeds are loaded.
+func feedsEnforcedInKernel(doc *RulesetDocument, auth feedsAuthority) bool {
+	if !auth.OK || auth.Enforced == 0 || auth.V4.Loaded+auth.V6.Loaded == 0 {
+		return false
+	}
+	for _, f := range []struct {
+		family, set string
+		n           feedKernelCount
+	}{{"ip", "blacklist_ipv4", auth.V4}, {"ip6", "blacklist_ipv6", auth.V6}} {
+		if f.n.Stored == 0 {
+			continue
+		}
+		if f.n.Loaded*2 < f.n.Stored || !inputDropsSet(doc, f.family, f.set) {
+			return false
+		}
+	}
+	return true
+}
+
+// inputDropsSet reports whether a rule of the family's input chain matches the set and drops.
+func inputDropsSet(doc *RulesetDocument, family, set string) bool {
+	for _, rule := range doc.GetRules(family, "nftban", "input") {
+		refs, drops := false, false
+		for _, ref := range ruleSetRefs(rule.Expr) {
+			refs = refs || ref == set
+		}
+		for _, e := range rule.Expr {
+			if m, ok := e.(map[string]interface{}); ok {
+				_, d := m["drop"]
+				drops = drops || d
+			}
+		}
+		if refs && drops {
+			return true
+		}
+	}
+	return false
 }
 
 // =============================================================================

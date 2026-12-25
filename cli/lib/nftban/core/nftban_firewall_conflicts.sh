@@ -693,6 +693,33 @@ nftban_detect_all_conflicts() {
     return $NFTBAN_FIREWALL_SEVERITY
 }
 
+# nftban_other_firewalls_active — the other firewalls that are ACTIVE on this host, one per line:
+# "<name>" or "<name>|unknown" when it is configured on but its state could not be read. Read-only,
+# from the detectors above (run in a subshell: their report arrays stay out of the caller).
+# v1.242: used by `nftban status` when NFTBan itself is not active. It says nothing about what the
+# other firewall blocks.
+nftban_other_firewalls_active() (
+    declare -a NFTBAN_FIREWALL_CONFLICTS=() NFTBAN_FIREWALL_FIXES=()
+    NFTBAN_FIREWALL_SEVERITY=0
+    local rc=0 o u
+    nftban_detect_firewalld >/dev/null || rc=$?
+    [[ $rc -eq 2 ]] && echo firewalld
+    # ufw.service is "active" also when ufw itself is switched off, so ufw is asked; without root it
+    # does not answer and its own switch (ufw.conf) is the best evidence.
+    if command -v ufw >/dev/null 2>&1; then
+        o=$(LC_ALL=C ufw status 2>/dev/null) || o=""
+        if [[ "$o" == "Status: active"* ]]; then echo ufw
+        elif [[ "$o" != "Status: "* ]] && grep -qE '^ENABLED="?yes' "${NFTBAN_UFW_CONF:-/etc/ufw/ufw.conf}" 2>/dev/null; then echo "ufw|unknown"; fi
+    fi
+    while IFS= read -r u; do
+        systemctl is-active --quiet "$u" 2>/dev/null && echo "$u"
+    done < <(_nftban_iptables_units)
+    if [[ -f /etc/csf/csf.conf ]] || command -v csf >/dev/null 2>&1; then
+        case "$(_nftban_csf_activity)" in active) echo csf ;; cannot-verify) echo "csf|unknown" ;; esac
+    fi
+    return 0
+)
+
 # =============================================================================
 # REPORTING FUNCTIONS
 # =============================================================================
