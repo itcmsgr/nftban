@@ -342,6 +342,7 @@ health_fix_outcome_v1241_test	cli/lib/nftban/tests/health_fix_outcome_v1241_test
 health_fix_package_log_nofollow_v1241_test	cli/lib/nftban/tests/health_fix_package_log_nofollow_v1241_test.sh	health	test	health-fix	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 health_fix_polkit_source_missing_v1241_test	cli/lib/nftban/tests/health_fix_polkit_source_missing_v1241_test.sh	health	test	health	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 health_fix_run_ownership_v1241_test	cli/lib/nftban/tests/health_fix_run_ownership_v1241_test.sh	health	test	health	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+health_forward_checks_v1242_test	cli/lib/nftban/tests/health_forward_checks_v1242_test.sh	health	test	health	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	180		
 health_forward_egress_missing_v1241_test	cli/lib/nftban/tests/health_forward_egress_missing_v1241_test.sh	firewall	test	health	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 health_journalctl_bounded_v174_test	cli/lib/nftban/tests/health_journalctl_bounded_v174_test.sh	health	test	health-journalctl-bound	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 health_limiter_fail_open_policy_v1240_test	cli/lib/nftban/tests/health_limiter_fail_open_policy_v1240_test.sh	health	test	limiter-capacity	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
