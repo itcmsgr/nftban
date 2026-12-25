@@ -2408,8 +2408,9 @@ AUTO-UPDATE:
     works either way.
     The apply timer must be enabled explicitly with notification email:
       nftban update auto enable --email admin@example.com
-    Known limitation (v1.241): the automatic installation does not complete.
-    The update check works; install with 'nftban update'.
+    Known limitation: the automatic installation does not complete; the installed
+    version stays as it is. The daily update check works. To install a new
+    version, run: nftban update
 
     Email is resolved in order:
       1. --email argument (explicit)
@@ -2660,8 +2661,9 @@ EOF
     echo "  Schedule:          Weekly, Sunday 4:00 AM (with 30min jitter)"
     echo "  Notification:      $resolved_email"
     echo "  Config:            $config_local"
-    echo "  Known limitation:  in v1.241 the automatic installation does not complete;"
-    echo "                     install a new version with: nftban update"
+    echo "  Known limitation:  the automatic installation does not complete; the installed"
+    echo "                     version stays as it is. The daily check works."
+    echo "                     To install a new version: nftban update"
 
     # Show next run time if apply timer is active
     local next_run=""
