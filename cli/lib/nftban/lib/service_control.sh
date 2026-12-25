@@ -557,6 +557,30 @@ nftban_resolve_firewall_conflicts() {
 # SERVICE CONTROL FUNCTIONS
 # =============================================================================
 
+# nftban_rules_boot_loader [disabled] : which enabled unit starts nftables.service, and with it the
+# NFTBan rules, at boot. Prints one of
+#   nftables.service  enabled itself (skipped with the argument "disabled": the answer after a disable)
+#   nftband.service   nftables.service is not enabled, but the enabled nftband.service wants it
+#   none              masked, or no enabled unit starts it
+#   unknown           systemd did not answer
+# Whether the rules file is there and included is a separate fact (lib/lifecycle_facts.sh).
+# shellcheck disable=SC2120  # cmd_nftables.sh passes the argument
+nftban_rules_boot_loader() {
+    local en den deps
+    en=$(systemctl is-enabled nftables.service 2>/dev/null) || true
+    case "$en" in
+        "")          echo unknown; return 0 ;;
+        masked*|not-found) echo none; return 0 ;;
+        enabled)     [[ "${1:-}" == disabled ]] || { echo nftables.service; return 0; } ;;
+    esac
+    den=$(systemctl is-enabled nftband.service 2>/dev/null) || true
+    [[ -n "$den" ]] || { echo unknown; return 0; }
+    [[ "$den" == enabled ]] || { echo none; return 0; }
+    deps=$(systemctl show nftband.service -p Wants -p Requires 2>/dev/null) || deps=""
+    [[ -n "$deps" ]] || { echo unknown; return 0; }
+    if [[ " ${deps//[=$'\n']/ } " == *" nftables.service "* ]]; then echo nftband.service; else echo none; fi
+}
+
 # Enable all NFTBan services — SINGLE SOURCE OF TRUTH (v1.22.0)
 # Implements Minimum Safe State: either PROTECTED or explicit FAIL.
 # No partial success. No false "ACTIVE" state.
@@ -932,18 +956,23 @@ nftban_enable_all() {
     # v1.235 row 486 (D4): nftables.service and suricata.service belong to other
     # managers. enable never enables, starts or unmasks them; it reports what that means.
     local svc_daemon="${NFTBAN_SERVICE_DAEMON:-nftband.service}"
-    local _nft_en=""
-    _nft_en=$(systemctl is-enabled nftables.service 2>/dev/null) || true
-    if [[ "$_nft_en" == "enabled" ]]; then
-        echo "  ✅ nftables.service enabled: it loads the NFTBan boot projection at boot"
-    else
-        echo "  ⚠️  nftables.service is '${_nft_en:-unknown}': NFTBan rules will NOT load at boot."
-        echo "     NFTBan does not change another manager's service. To load NFTBan at boot:"
-        echo "       systemctl enable nftables.service"
-    fi
     # Daemon + socket: core units, restored per the unit record (D5).
     _nftban_restore_unit "nftband.socket" core
     _nftban_restore_unit "$svc_daemon" core
+    # After the daemon: nftband.service also starts nftables.service at boot.
+    case "$(nftban_rules_boot_loader)" in
+        nftables.service)
+            echo "  ✅ nftables.service enabled: it loads the NFTBan boot projection at boot" ;;
+        nftband.service)
+            echo "  ✅ NFTBan rules load at boot: nftables.service is not enabled itself, nftband.service starts it" ;;
+        none)
+            echo "  ⚠️  nftables.service is not started at boot: NFTBan rules will NOT load at boot."
+            echo "     NFTBan does not change another manager's service. To load NFTBan at boot:"
+            echo "       systemctl enable nftables.service   (a masked service first: systemctl unmask nftables.service)" ;;
+        *)
+            echo "  ⚠️  UNKNOWN whether NFTBan rules load at boot (the state of nftables.service could not be read)."
+            echo "     Check: systemctl is-enabled nftables.service" ;;
+    esac
     # v1.241 stage d (owner Option 2): the marker-triggered rebuild recovery, a core unit like
     # the daemon (per the unit record; "core" = on when there is no record).
     _nftban_restore_unit "nftban-rebuild-recovery.path" core
