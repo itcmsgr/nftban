@@ -1639,7 +1639,7 @@ _cmd_update_repair() {
         while IFS= read -r -d '' f; do
             latest_backup="$f"
             break
-        done < <(find "$UPDATE_BACKUP_DIR" -maxdepth 1 -name "nftban-*.tar.gz" -print0 2>/dev/null | sort -rzV)
+        done < <(_backups_newest_first)
 
         if [[ -n "$latest_backup" ]]; then
             local backup_name
@@ -1647,7 +1647,7 @@ _cmd_update_repair() {
             if [[ $repair_status -ne 0 ]]; then
                 _update_log INFO "Backup available: $backup_name"
                 _update_log INFO "Restoring from backup to complete repair..."
-                if tar -xzf "$latest_backup" -C / 2>&1; then
+                if _require_usable_backup "$latest_backup" && tar -xzf "$latest_backup" -C / 2>&1; then
                     _update_log OK "Backup restored: $backup_name"
                     # Final dpkg configure after restore
                     if command -v dpkg &>/dev/null; then
@@ -2138,11 +2138,14 @@ _cmd_update_verify() {
             echo ""
             echo "  Auto-apply context detected — triggering rollback..."
             if declare -f _do_rollback >/dev/null 2>&1; then
+                local _rb_rc=0
                 _do_rollback 2>&1 | while IFS= read -r line; do
                     echo "    $line"
-                done
+                done || _rb_rc=$?
                 # Check rollback result
-                if command -v nft &>/dev/null && nft list tables 2>/dev/null | grep >/dev/null 2>&1 nftban; then
+                if [[ $_rb_rc -ne 0 ]]; then
+                    echo "  Rollback: NOT done (reason above) — manual intervention required"
+                elif command -v nft &>/dev/null && nft list tables 2>/dev/null | grep >/dev/null 2>&1 nftban; then
                     echo "  Rollback: firewall authority restored"
                 else
                     echo "  Rollback: firewall authority NOT restored — manual intervention required"

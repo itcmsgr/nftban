@@ -35,12 +35,109 @@ _NFTBAN_CLI_UPDATE_BACKUP_LOADED=1
 # BACKUP & ROLLBACK
 # =============================================================================
 
+# _backups_newest_first — the one order for listing, keeping, deleting and choosing a backup
+# (NUL-separated paths). Creation time is the file's modification time: an archive is written once and
+# never changed, and the value does not depend on version, timezone or locale. The time in the name
+# decides only between equal times.
+_backups_newest_first() {
+    local rec mtime path stamp
+    while IFS= read -r -d '' rec; do
+        mtime="${rec%%$'\t'*}"; path="${rec#*$'\t'}"
+        stamp="${path%.tar.gz}"; stamp="${stamp: -15}"
+        printf '%s\t%s\t%s\0' "$mtime" "$stamp" "$path"
+    done < <(LC_ALL=C find "$UPDATE_BACKUP_DIR" -maxdepth 1 -name "nftban-*.tar.gz" -printf '%T@\t%p\0' 2>/dev/null) \
+        | LC_ALL=C sort -z -t $'\t' -k1,1nr -k2,2r -k3r | cut -z -f3-
+}
+
+# _backup_check PATH — 0 when the archive can be restored. It writes nothing outside these variables:
+#   _BACKUP_WHY      why it is usable, or why it is not
+# The archive is read to its end (compression checksum, every member), the files that every backup has
+# must be in it, and the VERSION file inside must agree with the version in the name.
+_backup_check() {
+    local path="$1" list name named="" inside member missing=""
+    _BACKUP_WHY=""
+    if ! list="$(LC_ALL=C tar -tzf "$path" 2>/dev/null)"; then
+        _BACKUP_WHY="the archive is damaged or incomplete: it cannot be read to its end"
+        return 1
+    fi
+    list=$'\n'"$list"$'\n'
+    for member in usr/lib/nftban/VERSION usr/sbin/nftban etc/nftban/; do
+        [[ "$list" == *$'\n'"$member"$'\n'* ]] || missing+=" /$member"
+    done
+    if [[ -n "$missing" ]]; then
+        _BACKUP_WHY="expected files are not in the archive:$missing"
+        return 1
+    fi
+    inside="$(LC_ALL=C tar -xzOf "$path" usr/lib/nftban/VERSION 2>/dev/null | tr -d '[:space:]')" || inside=""
+    if [[ ! "$inside" =~ ^v?[0-9]+(\.[0-9]+)+ ]]; then
+        _BACKUP_WHY="it has no usable identity: its VERSION file contains no version"
+        return 1
+    fi
+    name="$(basename "$path" .tar.gz)"
+    [[ "$name" =~ ^nftban-(v?[0-9].*)-[0-9]{8}-[0-9]{6}$ ]] && named="${BASH_REMATCH[1]}"
+    if [[ -z "$named" ]]; then
+        _BACKUP_WHY="the archive is complete; it contains NFTBan $inside (its name carries no version to compare)"
+        return 0
+    fi
+    # A package suffix (1.2.3-1, 1.2.3~rc1) is not part of the VERSION file.
+    local n="${named#v}" i="${inside#v}"
+    if [[ "${n%%[-~+]*}" != "${i%%[-~+]*}" ]]; then
+        _BACKUP_WHY="its name says NFTBan $named, but it contains NFTBan $inside"
+        return 1
+    fi
+    _BACKUP_WHY="the archive is complete; it contains NFTBan $inside, as its name says"
+    return 0
+}
+
+# _require_usable_backup PATH — PATH is the newest backup. 0 when it can be restored: prints which backup
+# was chosen and why. Otherwise prints why it is refused, names the newest other backup that is usable,
+# and returns 1. It never chooses another backup by itself.
+_require_usable_backup() {
+    local name when f good="" good_why=""
+    name="$(basename "$1" .tar.gz)"
+    when="$(date -u -r "$1" '+%Y-%m-%d %H:%M:%S UTC' 2>/dev/null)" || when="time unknown"
+    if _backup_check "$1"; then
+        _update_log INFO "Chosen backup: $name"
+        _update_log INFO "Reason: it is the newest one ($when) and it passed the check: $_BACKUP_WHY"
+        return 0
+    fi
+    _update_log ERROR "The newest backup cannot be used: $name ($when)"
+    _update_log ERROR "Reason: $_BACKUP_WHY"
+    _update_log ERROR "Nothing was restored from it."
+
+    local -a unusable=("$1")
+    while IFS= read -r -d '' f; do
+        [[ "$f" == "$1" ]] && continue
+        if _backup_check "$f"; then good="$f"; good_why="$_BACKUP_WHY"; break; fi
+        unusable+=("$f")
+    done < <(_backups_newest_first)
+    if [[ -z "$good" ]]; then
+        _update_log INFO "No other usable backup was found. To install a published version: nftban update github <version>"
+        return 1
+    fi
+    _update_log INFO "Newest usable backup: $(basename "$good" .tar.gz) ($good_why)"
+    _update_log INFO "To restore that one, set the unusable file aside and run the rollback again:"
+    for f in "${unusable[@]}"; do
+        _update_log INFO "  mv '$f' '$f.unusable'"
+    done
+    _update_log INFO "  nftban rollback"
+    return 1
+}
+
 _create_backup() {
-    local current_version
-    current_version=$(_get_current_version)
+    # The name says which version is in the archive. The package database can name another one, for
+    # example after a rollback, which restores files only.
+    local current_version=""
+    if [[ -r /usr/lib/nftban/VERSION ]]; then
+        IFS= read -r current_version < /usr/lib/nftban/VERSION || true
+        current_version="${current_version//[[:space:]]/}"
+    fi
+    [[ "$current_version" =~ ^v?[0-9]+(\.[0-9]+)+[A-Za-z0-9.~+-]*$ ]] || current_version=$(_get_current_version)
     local backup_name
     backup_name="nftban-${current_version}-$(date '+%Y%m%d-%H%M%S')"
     local backup_path="${UPDATE_BACKUP_DIR}/${backup_name}.tar.gz"
+    # Written under a name that no reader accepts; it gets its real name only when it is complete.
+    local partial_path="${UPDATE_BACKUP_DIR}/.${backup_name}.tar.gz.partial"
 
     mkdir -p "$UPDATE_BACKUP_DIR" 2>/dev/null || {
         _update_log WARN "Backup failed: Cannot create backup directory $UPDATE_BACKUP_DIR"
@@ -60,8 +157,12 @@ _create_backup() {
         return 1
     fi
 
+    # Left by a backup that was interrupted (the update lock is held: no other backup is running).
+    rm -f -- "$UPDATE_BACKUP_DIR"/.nftban-*.tar.gz.partial 2>/dev/null || true
+
     local tar_output
-    if tar_output=$(tar -czf "$backup_path" -C / "${backup_dirs[@]}" 2>&1); then
+    if tar_output=$(tar -czf "$partial_path" -C / "${backup_dirs[@]}" 2>&1) \
+        && tar_output=$(mv -f -- "$partial_path" "$backup_path" 2>&1); then
         _update_log OK "Backup: $backup_name"
 
         # Cleanup old backups
@@ -71,10 +172,11 @@ _create_backup() {
             if [[ $count -gt $NFTBAN_UPDATE_BACKUP_COUNT ]]; then
                 rm -f "$old_backup"
             fi
-        done < <(find "$UPDATE_BACKUP_DIR" -maxdepth 1 -name "nftban-*.tar.gz" -print0 2>/dev/null | sort -rzV)
+        done < <(_backups_newest_first)
 
         return 0
     else
+        rm -f -- "$partial_path" 2>/dev/null || true
         _update_log WARN "Backup failed: ${tar_output:-tar command failed}"
         return 1
     fi
@@ -99,7 +201,13 @@ Notes:
   * Running 'nftban rollback' with no arguments will replace the current
     installation with the most recent backup snapshot. This is a destructive
     operation — there is no undo.
-  * Use 'nftban rollback list' first: the backup marked [1] is restored.
+  * Use 'nftban rollback list' first: the backup marked [1] is restored. The
+    order is by creation time, newest first, whatever the version is.
+  * The backup is checked before the first file is changed: it must be readable
+    to its end, contain the expected files, and contain the version that its
+    name says. The chosen backup and the reason are printed. If the check fails,
+    nothing is changed, the exit code is 1, and the newest usable backup is
+    named. Another backup is never chosen automatically.
   * To install a published version instead: nftban update github <version>
 ROLLBACK_HELP
     return 0
@@ -154,12 +262,15 @@ _do_rollback() {
     while IFS= read -r -d '' f; do
         latest_backup="$f"
         break
-    done < <(find "$UPDATE_BACKUP_DIR" -maxdepth 1 -name "nftban-*.tar.gz" -print0 2>/dev/null | sort -rzV)
+    done < <(_backups_newest_first)
 
     if [[ -z "$latest_backup" ]]; then
         _update_log ERROR "No backups found"
         return 1
     fi
+
+    # Before anything is changed (package state, flags, files).
+    _require_usable_backup "$latest_backup" || return 1
 
     _update_log INFO "Rolling back to: $(basename "$latest_backup" .tar.gz)"
 
@@ -211,7 +322,7 @@ _list_backups() {
         name=$(basename "$backup" .tar.gz)
         size=$(du -h "$backup" | cut -f1)
         echo "  [$count] $name ($size)"
-    done < <(find "$UPDATE_BACKUP_DIR" -maxdepth 1 -name "nftban-*.tar.gz" -print0 2>/dev/null | sort -rzV)
+    done < <(_backups_newest_first)
 
     if [[ $count -eq 0 ]]; then
         echo "  No backups found"

@@ -86,7 +86,11 @@ fails, the update aborts unless you pass `--force`.
 - **Where it is written:** `/var/lib/nftban/update-backups/`, as
   `nftban-<version>-<YYYYMMDD-HHMMSS>.tar.gz`.
 - **Retention:** the newest `NFTBAN_UPDATE_BACKUP_COUNT` archives are kept (default 3); older ones are
-  pruned.
+  pruned. As of v1.242 "newest" means the creation time (the modification time of the file); up to
+  v1.241.1 the version in the name came first, so after a downgrade the newest backup could be deleted.
+  If you copy a backup, keep its time (`cp -p`).
+- **If the backup fails:** as of v1.242 the incomplete file is removed. Up to v1.241.1 it stayed and
+  could be chosen by a rollback.
 
 Inspect backups without changing anything:
 
@@ -103,6 +107,17 @@ nftban update rollback    # alias: nftban rollback
 
 As of v1.241 any other argument is refused and nothing changes. Up to v1.240.0 every argument except
 help was ignored: `nftban rollback --list` restored the latest backup.
+
+As of v1.242 the archive is checked before the first change: it must be readable to its end, contain
+`/usr/lib/nftban/VERSION`, `/usr/sbin/nftban` and `/etc/nftban`, and contain the version that its name
+says. The rollback prints the chosen backup and the reason. If the check fails, it changes nothing,
+exits 1 and names the newest usable backup. It does not switch to that one by itself: set the unusable
+file aside with the `mv` command it prints, then run `nftban rollback` again. `nftban update repair`
+makes the same check before it restores a backup.
+
+A rollback restores files, not the package database. Up to v1.241.1 a backup taken after a rollback got
+its name from the package database, so its name and its content can differ; v1.242 refuses such a
+backup. As of v1.242 the name comes from the installed files.
 
 Rollback selects the newest `nftban-*.tar.gz`, repairs broken package state if needed, clears any
 immutable flags, and extracts the archive over `/`. On a `.deb` system it re-runs

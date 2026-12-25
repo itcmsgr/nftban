@@ -747,6 +747,7 @@ uninstall_synproxy_raw_cleanup_v1233_1_test	cli/lib/nftban/tests/uninstall_synpr
 unit_tmp_class_gate_v1241_test	cli/lib/nftban/tests/unit_tmp_class_gate_v1241_test.sh	test-infra	test	epipe-guard	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 units_run_dir_closed_v1242_test	cli/lib/nftban/tests/units_run_dir_closed_v1242_test.sh	packaging	test	systemd-units	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_auto_apply_no_downgrade_v1240_test	cli/lib/nftban/tests/update_auto_apply_no_downgrade_v1240_test.sh	update	test	update	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+update_backup_order_integrity_v1242_test	cli/lib/nftban/tests/update_backup_order_integrity_v1242_test.sh	update	test	rollback	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_deb_confold_v1241_test	cli/lib/nftban/tests/update_deb_confold_v1241_test.sh	core	test	update	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 update_deb_terminal_v1242_test	cli/lib/nftban/tests/update_deb_terminal_v1242_test.sh	update	test	update	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_degraded_render_truth_v225_test	cli/lib/nftban/tests/update_degraded_render_truth_v225_test.sh	update	test	update	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
