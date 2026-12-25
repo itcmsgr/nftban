@@ -168,6 +168,11 @@ func TestFullSyncKeepsRangesOfUnreadableSource(t *testing.T) {
 			if late {
 				h.write(unreadLate, unreadLateRange[0]+"\n"+unreadLateRange[1]+"\n")
 			}
+			// a quick sync does not write these sets: not partial, or firewall rebuild and the installer fail
+			quick := h.d.runSync(true)
+			if data, _ := quick.Data.(map[string]any); !quick.Success || data[ipc.KeyEffect] == string(ipc.EffectPartial) {
+				t.Errorf("quick sync: %+v; want success and not partial", quick)
+			}
 			for _, round := range []string{"unreadable", "unreadable, second sync"} {
 				effect, why := h.sync()
 				if effect != string(ipc.EffectPartial) || !strings.Contains(why, filepath.Join(h.cfg, rel)) ||

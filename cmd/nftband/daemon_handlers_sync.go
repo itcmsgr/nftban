@@ -628,6 +628,9 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 
 	for _, err := range unreadSources {
 		log.Printf("[SYNC] Warning: ban source unreadable: %v; its entries are not loaded, the ranges already in blacklist_ipv4 and blacklist_ipv6 are kept", err)
+		if quickMode {
+			continue // a quick sync does not write these two sets: nothing it was asked for is missing
+		}
 		for _, set := range []string{"blacklist_ipv4", "blacklist_ipv6"} {
 			partialReasons = append(partialReasons, fmt.Sprintf("%s_source_unreadable (%v)", set, err))
 		}
