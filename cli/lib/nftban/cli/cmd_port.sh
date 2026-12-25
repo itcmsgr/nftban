@@ -325,11 +325,15 @@ _nftban_port_live_ssh_reason() {
 # the two it is and names the command that loads the configuration again. Read-only.
 _port_kernel_only_note() {
     local port="$1" fam set found="" unread=""
+    # shellcheck source=/usr/lib/nftban/lib/nft_probe.sh
+    declare -F nftban_nft_probe_set >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_probe.sh" 2>/dev/null || true
     for fam in ip ip6; do
         for set in tcp_ports_in tcp_ports_out udp_ports_in udp_ports_out ssh_ports; do
             if nft get element "$fam" nftban "$set" "{ $port }" >/dev/null 2>&1; then
                 found+="${found:+, }$fam $set"
-            elif ! nft list set "$fam" nftban "$set" >/dev/null 2>&1; then
+            elif ! nftban_nft_probe_set "$fam" nftban "$set" port 2>/dev/null \
+                 || [[ "$NFTBAN_NFT_PROBE_VERDICT" != "$NFTBAN_NFT_PROBE_PRESENT" ]]; then
                 unread+="${unread:+, }$fam $set"
             fi
         done

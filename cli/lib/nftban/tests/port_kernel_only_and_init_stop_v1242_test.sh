@@ -46,7 +46,9 @@ echo "$*" >> "$FIX/nft.log"
 case "$*" in
   "get element ip nftban tcp_ports_in { 2222 }"|"get element ip nftban ssh_ports { 2222 }") exit 0 ;;
   "get element"*) exit 1 ;;
-  "list set"*) exit 0 ;;
+  "-t list sets "*) printf 'table %s nftban {\n' "${4}"
+      for s in tcp_ports_in tcp_ports_out udp_ports_in udp_ports_out ssh_ports; do printf '\tset %s {\n\t}\n' "$s"; done
+      echo '}'; exit 0 ;;
 esac
 exit 1
 EOF
@@ -70,7 +72,7 @@ out=$(run 3333); rc=$?
 out=$(MODE=dead run 2222); rc=$?
 [[ $rc -ne 0 && "$out" == *"UNKNOWN: the running firewall could not be read"* ]] \
     && ok "P3 an unreadable firewall is UNKNOWN" || no "P3" "rc=$rc $out"
-if [[ ! -s "$W/nft.log" ]] || grep -qvE '^(get element|list) ' "$W/nft.log"; then no "P4 something other than a read was sent to nft" "$(grep -vE '^(get element|list) ' "$W/nft.log")"
+if [[ ! -s "$W/nft.log" ]] || grep -qvE '^(get element|(-t )?list) ' "$W/nft.log"; then no "P4 something other than a read was sent to nft" "$(grep -vE '^(get element|(-t )?list) ' "$W/nft.log")"
 else ok "P4 only reads were sent to nft"; fi
 
 U="$ROOT/install/systemd/nftban-firewall-init.service"
