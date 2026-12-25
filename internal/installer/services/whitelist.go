@@ -21,6 +21,7 @@ package services
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/itcmsgr/nftban/internal/installer/executor"
@@ -44,6 +45,7 @@ const (
 	// The sync command needs a little longer than its own wait to print the result.
 	syncTimeout = (syncWaitSec + 30) * time.Second
 
+	syncExitPartial      = 3
 	syncExitNotDelivered = 69
 	syncExitUnknown      = 74
 	syncExitRunning      = 75
@@ -80,6 +82,13 @@ func SyncWhitelist(exec executor.Executor, log *logging.Logger) error {
 		case res.ExitCode == 0:
 			log.Info("whitelist sync completed (attempt %d)", i)
 			return nil
+		case res.ExitCode == syncExitPartial && onlyUnreadableBanSources(res.Stdout):
+			// The whitelist is loaded (a whitelist failure fails the whole sync) and the network
+			// bans in the kernel are kept: not a whitelist failure, so only a warning (v1.242).
+			for _, r := range partialReasons(res.Stdout) {
+				log.Warn("whitelist loaded, but a ban source could not be read: %s. Network bans already in the firewall are kept. Correct the file, then run: nftban sync", r)
+			}
+			return nil
 		case res.ExitCode == syncExitNotDelivered && i < syncRetries:
 			log.Warn("nftban sync attempt %d/%d not delivered (daemon unreachable, nothing ran); retrying", i, syncRetries)
 			time.Sleep(syncRetryDelay)
@@ -98,4 +107,26 @@ func SyncWhitelist(exec executor.Executor, log *logging.Logger) error {
 			return fmt.Errorf("durable whitelist projection failed (nftban sync exit %d)", res.ExitCode)
 		}
 	}
+}
+
+// partialReasons returns the "   - <reason>" lines that nftban sync prints for a partial result.
+func partialReasons(stdout string) []string {
+	var out []string
+	for _, l := range strings.Split(stdout, "\n") {
+		if r, ok := strings.CutPrefix(l, "   - "); ok {
+			out = append(out, strings.TrimSpace(r))
+		}
+	}
+	return out
+}
+
+// onlyUnreadableBanSources: there is at least one reason and each one is an unreadable ban source.
+func onlyUnreadableBanSources(stdout string) bool {
+	reasons := partialReasons(stdout)
+	for _, r := range reasons {
+		if !strings.HasPrefix(r, "blacklist_ipv4_source_unreadable ") && !strings.HasPrefix(r, "blacklist_ipv6_source_unreadable ") {
+			return false
+		}
+	}
+	return len(reasons) > 0
 }
