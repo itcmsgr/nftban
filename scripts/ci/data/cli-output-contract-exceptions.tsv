@@ -1,4 +1,5 @@
 # Known exceptions of scripts/ci/cli-output-contract.sh. The list may only get shorter (MAX_EXCEPTIONS there).
+# v1.242: 16 lines were added once, when the JSON check began to read runs that end with an error too.
 # path TAB check TAB reason TAB register row
 blacklist files	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
 botguard config	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
@@ -75,3 +76,19 @@ zabbix reload	JSON	--json is ignored: exit code 0 and text, not one JSON documen
 zabbix targets list	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
 geoban status	HEAD	heading of the Go core with product and version (pkg/version BannerWithEmoji)	BUG-CLI-BANNER-CONTRACT-INCONSISTENT-AND-MACHINE-OUTPUT-CONTAMINATED
 geoip status	HEAD	heading of the Go core with product and version (pkg/version BannerWithEmoji)	BUG-CLI-BANNER-CONTRACT-INCONSISTENT-AND-MACHINE-OUTPUT-CONTAMINATED
+benchmark	JSON	--json is ignored when the command ends with an error: text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+check	JSON	--json is ignored when the command ends with an error: text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+health pro	JSON	--json is ignored when the command ends with an error: text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+logs	JSON	--json is ignored when the command ends with an error: text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+polkit static	JSON	--json is ignored when the command ends with an error: text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+polkit validate	JSON	--json is ignored when the command ends with an error: text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+pro token check	JSON	--json is ignored when the command ends with an error: text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+rbl server check	JSON	--json is ignored when the command ends with an error: text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+report email	JSON	--json is ignored when the command ends with an error: text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+selftest quick	JSON	--json is ignored when the command ends with an error: text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+stats top	JSON	--json is ignored when the command ends with an error: text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+tunnel explain	JSON	--json is ignored when the command ends with an error: text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+update preflight	JSON	--json is ignored when the command ends with an error: text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+zabbix discover	JSON	--json is ignored when the command ends with an error: text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+zabbix push	JSON	--json is ignored when the command ends with an error: text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
+zabbix test	JSON	--json is ignored when the command ends with an error: text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY

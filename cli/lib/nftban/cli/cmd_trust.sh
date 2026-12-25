@@ -226,6 +226,10 @@ TRUST_UPDATE_HELP
             nftban_trust_load
             ;;
         status)
+            case "$provider" in   # v1.242: an option was read as a provider name
+                --quiet|-q) provider="" ;;
+                -*) echo "ERROR: Unknown option: $provider (usage: nftban trust status [PROVIDER] [--json])" >&2; return 1 ;;
+            esac
             if [[ -n "$provider" ]]; then
                 nftban_trust_status "$provider"
             else

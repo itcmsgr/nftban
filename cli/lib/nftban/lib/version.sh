@@ -437,6 +437,7 @@ export -f nftban_version_short
 export -f nftban_version_numeric
 export -f nftban_version_check
 export -f nftban_version_info
+export -f nftban_build_date _nftban_resolve_build_date   # v1.242: nftban_version_info calls them in a child shell too
 export -f _nftban_bin_version_line nftban_version_provenance nftban_version_update_verdict
 export -f nftban_version_check_requirements
 

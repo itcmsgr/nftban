@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-24"
-# meta:description="BUG-CLI-BANNER-CONTRACT-INCONSISTENT-AND-MACHINE-OUTPUT-CONTAMINATED. Generated from the installed commands.registry.yml: every path needs an output_class (own or inherited) and the same class in data/command_output_classes.tsv. Read-only paths (mutates: false) run for real, all others only with --help. CLASS; TTY: exactly one banner at the top with the registered label for text for a person, none for the other classes; HEAD: no second product heading; PIPE: no banner without a terminal; CAPTURE: NFTBAN_BANNER_MODE=capture gives one banner and an exit code line that equals the exit code; JSON: rc 0 with --json is one valid JSON document; JSONTTY and QUIET: no banner on a terminal with --json / --quiet; SRC: no own product box outside core/nftban_output.sh. Known exceptions: scripts/ci/data/cli-output-contract-exceptions.tsv, at most MAX_EXCEPTIONS lines."
+# meta:description="BUG-CLI-BANNER-CONTRACT-INCONSISTENT-AND-MACHINE-OUTPUT-CONTAMINATED. Generated from the installed commands.registry.yml: every path needs an output_class (own or inherited) and the same class in data/command_output_classes.tsv. Read-only paths (mutates: false) run for real, all others only with --help. CLASS; TTY: exactly one banner at the top with the registered label for text for a person, none for the other classes; HEAD: no second product heading; PIPE: no banner without a terminal; CAPTURE: NFTBAN_BANNER_MODE=capture gives one banner and an exit code line that equals the exit code; RUN: no timeout, no signal, no exit code 125 or higher and no crash text in any of the runs; JSON: with --json the standard output is one valid JSON document, or empty when the exit code is not 0; JSONTTY and QUIET: no banner on a terminal with --json / --quiet; SRC: no own product box outside core/nftban_output.sh. Known exceptions: scripts/ci/data/cli-output-contract-exceptions.tsv, at most MAX_EXCEPTIONS lines."
 # meta:inventory.files=""
 # meta:inventory.binaries="bash,timeout,grep,jq,yq,mktemp,sed,awk,script,stty,xargs"
 # meta:inventory.env_vars="NFTBAN_BIN,NFTBAN_CONTRACT_REGISTRY,NFTBAN_CONTRACT_ONLY,NFTBAN_CONTRACT_JOBS,NFTBAN_CONTRACT_OUT"
@@ -29,7 +29,7 @@ export NFTBAN="${NFTBAN_BIN:-/usr/sbin/nftban}"
 LIB=/usr/lib/nftban
 REG="${NFTBAN_CONTRACT_REGISTRY:-/etc/nftban/commands.registry.yml}"
 EXC="$HERE/data/cli-output-contract-exceptions.tsv"
-MAX_EXCEPTIONS=75
+MAX_EXCEPTIONS=91
 YQ="$LIB/bin/yq"; [[ -x "$YQ" ]] || YQ=yq
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 export OUT="${NFTBAN_CONTRACT_OUT:-$W/out}"
@@ -55,11 +55,18 @@ done
 ' > "$W/paths" || { echo "[FAIL] SETUP registry not readable: $REG"; exit 1; }
 [[ -s "$W/paths" ]] || { echo "[FAIL] SETUP no command in $REG"; exit 1; }
 
+# the crash text of installed-cli-readonly-checks.sh
+FATAL='ERROR: Script failed|unbound variable|command not found|syntax error|bad array subscript|panic:|nil pointer dereference|SIGSEGV'
 TAGLINE='^[^A-Za-z]*\| Open-source Linux Firewall & IPS for nftables'
 strip(){ sed -e 's/\x1b\[[0-9;]*[A-Za-z]//g' -e 's/\r//g' "$1"; }
 banners(){ strip "$1" | grep -cE "$TAGLINE" || true; }
 first_line(){ awk -v re="$1" '!d && $0 ~ re {print; d=1}'; }   # reads to the end: no broken pipe
 say(){ printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-}"; }   # verdict, check, path, detail
+broken(){ # <exit code> <outfile>: prints why the run did not end by itself, nothing when it did
+    if (( $1 == 124 || $1 == 137 )); then echo "timeout (exit code $1)"; return; fi
+    if (( $1 >= 125 )); then echo "exit code $1"; return; fi
+    strip "$2" | grep -E "$FATAL" | awk 'NR == 1 {print "crash text: " substr($0, 1, 100)}'
+}
 on_tty(){ # <outfile> <args>: a terminal of 80 columns
     local f="$1" q; shift; printf -v q '%q ' "$NFTBAN" "$@"
     TERM=xterm-256color timeout -k 5 90 script -qefc "stty cols 80 rows 40 2>/dev/null; exec $q" /dev/null \
@@ -67,13 +74,13 @@ on_tty(){ # <outfile> <args>: a terminal of 80 columns
 }
 
 check_path(){
-    local path="$1" class="$2" label="$3" how="$4" id want n first rc crc
+    local path="$1" class="$2" label="$3" how="$4" id want n first rc crc trc why=""
     local -a a; read -r -a a <<< "$path"
     [[ "$how" == real && "$class" != stream ]] || { how=help; a+=(--help); }
     id="$OUT/${path// /_}"
     want=0; [[ "$class" == human || "$how" == help ]] && want=1
 
-    on_tty "$id.tty" "${a[@]}"
+    trc=0; on_tty "$id.tty" "${a[@]}" || trc=$?
     n=$(banners "$id.tty")
     first=$(strip "$id.tty" | first_line '[^[:space:]]')
     if [[ "$n" != "$want" ]]; then say FAIL TTY "$path" "$n banners on a terminal, expected $want"
@@ -97,20 +104,28 @@ check_path(){
     elif [[ "$rc" != "$crc" ]]; then say FAIL CAPTURE "$path" "exit code $crc in capture mode, $rc without"
     else say PASS CAPTURE "$path"; fi
 
-    [[ "$how" == real && "$path" == "$label" ]] || return 0   # an alias runs the same command
-    on_tty "$id.jsontty" "${a[@]}" --json
+    why=$(broken "$trc" "$id.tty"); [[ -n "$why" ]] || why=$(broken "$rc" "$id.pipe"); [[ -n "$why" ]] || why=$(broken "$crc" "$id.capture")
+    if [[ "$how" != real || "$path" != "$label" ]]; then   # an alias runs the same command
+        if [[ -n "$why" ]]; then say FAIL RUN "$path" "$why"; else say PASS RUN "$path"; fi
+        return 0
+    fi
+    trc=0; on_tty "$id.jsontty" "${a[@]}" --json || trc=$?
+    [[ -n "$why" ]] || why=$(broken "$trc" "$id.jsontty")
     n=$(banners "$id.jsontty")
     if [[ "$n" != 0 ]]; then say FAIL JSONTTY "$path" "$n banners with --json"; else say PASS JSONTTY "$path"; fi
-    on_tty "$id.quiet" "${a[@]}" --quiet
+    trc=0; on_tty "$id.quiet" "${a[@]}" --quiet || trc=$?
+    [[ -n "$why" ]] || why=$(broken "$trc" "$id.quiet")
     n=$(banners "$id.quiet")
     if [[ "$n" != 0 ]]; then say FAIL QUIET "$path" "$n banners with --quiet"; else say PASS QUIET "$path"; fi
-    rc=0; timeout -k 5 90 "$NFTBAN" "${a[@]}" --json < /dev/null > "$id.json" 2> /dev/null || rc=$?
-    if [[ "$rc" != 0 ]]; then say SKIP JSON "$path" "rc $rc"
+    rc=0; timeout -k 5 90 "$NFTBAN" "${a[@]}" --json < /dev/null > "$id.json" 2> "$id.jsonerr" || rc=$?
+    [[ -n "$why" ]] || why=$(broken "$rc" "$id.jsonerr")
+    if [[ -n "$why" ]]; then say FAIL RUN "$path" "$why"; else say PASS RUN "$path"; fi
+    if [[ "$rc" != 0 ]] && ! grep -v '^# NFTBAN_CMD_EXIT' "$id.json" | grep '[^[:space:]]' > /dev/null; then say SKIP JSON "$path" "rc $rc, no output"
     elif grep -v '^# NFTBAN_CMD_EXIT' "$id.json" | jq -es 'length == 1' > /dev/null 2>&1; then say PASS JSON "$path"
-    else say FAIL JSON "$path" "rc 0 with --json, but not one JSON document"; fi
+    else say FAIL JSON "$path" "rc $rc with --json, but not one JSON document"; fi
 }
-export -f check_path on_tty banners strip first_line say
-export TAGLINE
+export -f check_path on_tty broken banners strip first_line say
+export TAGLINE FATAL
 
 # --- CLASS -------------------------------------------------------------------
 awk -F'\t' '$2 !~ /^(human|short|machine|raw|stream)$/ {print "FAIL\tCLASS\t" $1 "\tno output_class (" $2 ")"}' "$W/paths" > "$W/res"
@@ -150,5 +165,5 @@ grep -E '^(FAIL|NOTE)' "$W/final" | sort | awk -F'\t' '{printf "[%s] %-10s %-32s
 awk -F'\t' '{c[$2 " " $1]++} END {for (k in c) print "  " k ": " c[k]}' "$W/final" | sort
 grep -q '^PASS' "$W/final" || printf 'FAIL\tSETUP\t(run)\tno check passed: the run itself is broken\n' >> "$W/final"
 fail=$(grep -c '^FAIL' "$W/final" || true)
-echo "RESULT: paths=$(grep -c . "$W/run") real=$(awk -F'\t' '$4=="real"' "$W/run" | grep -c .) PASS=$(grep -c '^PASS' "$W/final" || true) KNOWN=$(grep -c '^KNOWN' "$W/final" || true) FAIL=$fail"
+echo "RESULT: paths=$(grep -c . "$W/run") real=$(awk -F'\t' '$4=="real"' "$W/run" | grep -c .) PASS=$(grep -c '^PASS' "$W/final" || true) KNOWN=$(grep -c '^KNOWN' "$W/final" || true) SKIP=$(grep -c '^SKIP' "$W/final" || true) FAIL=$fail"
 [[ "$fail" == 0 ]]
