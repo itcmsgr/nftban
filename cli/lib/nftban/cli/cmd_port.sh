@@ -1100,6 +1100,12 @@ nftban_port_allow_add() {
         return 1
     fi
 
+    # One entry is one line with fields between | characters.
+    if [[ "$ip$timeout_val$comment_text" == *[[:cntrl:]\|]* ]]; then
+        echo "ERROR: The IP address, --timeout and --comment cannot have a | or a line break. Nothing was changed." >&2
+        return 1
+    fi
+
     # Convert timeout to seconds for IPC
     local timeout_seconds=0
     if [[ -n "$timeout_val" ]]; then

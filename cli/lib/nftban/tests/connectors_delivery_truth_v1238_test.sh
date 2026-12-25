@@ -150,9 +150,10 @@ add() {   # add <directory>: the real _cmd_connector_add and _connector_save
       _connector_config_path(){ echo "$NFTBAN_CONNECTORS_DIR/$1.conf"; }
       _connector_exists(){ return 1; }
       _connector_print_error(){ echo "ERR $*"; }; _connector_print_success(){ echo "OK $*"; }
+      source "$3"   # cmd_connector.sh loads it too
       eval "$1"; eval "$2"; rc=0
       _cmd_connector_add t1 --type file --path /tmp/t1.json || rc=$?   # as cli/sbin/nftban: errexit is off inside
-      exit "$rc"' _ "$save_fn" "$add_fn" 2>&1) || rc=$?
+      exit "$rc"' _ "$save_fn" "$add_fn" "$(dirname "$CON")/../lib/nftban_config_kv.sh" 2>&1) || rc=$?
     out+=" rc=$rc"
 }
 add_fn=$(awk '/^_cmd_connector_add\(\) \{/ {f=1} f {print} f && /^\}/ {f=0}' "$CON")

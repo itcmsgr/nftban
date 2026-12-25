@@ -82,6 +82,17 @@ fi
 # HELPER FUNCTIONS
 # =============================================================================
 
+# _zabbix_values_ok NAME VALUE...: all of them can be stored; otherwise 1 with the reason. For a
+# command that writes several keys: nothing is written when one of them is refused.
+_zabbix_values_ok() {
+    # shellcheck source=/usr/lib/nftban/lib/nftban_config_kv.sh
+    source "${NFTBAN_LIB_DIR}/lib/nftban_config_kv.sh" || return 1
+    while [[ $# -ge 2 ]]; do
+        nftban_kv_value_ok "$1" "$2" || return 1
+        shift 2
+    done
+}
+
 _zabbix_config_get() {
     # Get config value (variable is already loaded from .conf/.conf.local)
     # Args: $1 = key name, $2 = default value
@@ -98,6 +109,9 @@ _zabbix_config_set() {
     local value="$2"
     local conf_local="${NFTBAN_CONFIG_DIR}/conf.d/zabbix.conf.local"
 
+    # shellcheck source=/usr/lib/nftban/lib/nftban_config_kv.sh
+    source "${NFTBAN_LIB_DIR}/lib/nftban_config_kv.sh" || return 1
+    nftban_kv_value_ok "$key" "$value" || return 1
     mkdir -p "$(dirname "$conf_local")" || return 1
     if [[ ! -f "$conf_local" ]]; then
         cat > "$conf_local" <<'EOF'
@@ -109,11 +123,7 @@ EOF
         chmod 640 "$conf_local"
     fi
 
-    if grep -qE "^${key}=" "$conf_local" 2>/dev/null; then
-        sed -i "s|^${key}=.*|${key}=\"${value}\"|" "$conf_local"
-    else
-        echo "${key}=\"${value}\"" >> "$conf_local"
-    fi
+    nftban_config_kv_set "$conf_local" "$key" "$value" every || return 1
 
     # Update in-memory variable
     declare -g "$key"="$value"
@@ -252,6 +262,7 @@ _cmd_zabbix_setup() {
                 shift ;;
         esac
     done
+    _zabbix_values_ok server "$server" port "$port" hostname "$hostname" || return 1
 
     # =========================================================================
     # PREREQUISITE CHECKS
@@ -369,6 +380,7 @@ _cmd_zabbix_setup() {
         _zabbix_print_error "Zabbix server address required"
         return 1
     fi
+    _zabbix_values_ok server "$server" port "$port" hostname "$hostname" || return 1
 
     # Auto-detect hostname if needed
     if [[ "$hostname" == "auto" ]]; then
@@ -377,12 +389,12 @@ _cmd_zabbix_setup() {
 
     # Write config
     _zabbix_print_info "Saving configuration..."
-    _zabbix_config_set "NFTBAN_ZABBIX_ENABLED" "true"
-    _zabbix_config_set "NFTBAN_ZABBIX_SERVER" "$server"
-    _zabbix_config_set "NFTBAN_ZABBIX_PORT" "$port"
-    _zabbix_config_set "NFTBAN_ZABBIX_HOSTNAME" "$hostname"
-    _zabbix_config_set "NFTBAN_ZABBIX_TLS_ENABLED" "$tls"
-    _zabbix_config_set "NFTBAN_ZABBIX_PSK_ENABLED" "$psk"
+    _zabbix_config_set "NFTBAN_ZABBIX_ENABLED" "true" || return 1
+    _zabbix_config_set "NFTBAN_ZABBIX_SERVER" "$server" || return 1
+    _zabbix_config_set "NFTBAN_ZABBIX_PORT" "$port" || return 1
+    _zabbix_config_set "NFTBAN_ZABBIX_HOSTNAME" "$hostname" || return 1
+    _zabbix_config_set "NFTBAN_ZABBIX_TLS_ENABLED" "$tls" || return 1
+    _zabbix_config_set "NFTBAN_ZABBIX_PSK_ENABLED" "$psk" || return 1
 
     # Note: Metrics collection is enabled at the start of setup (prerequisites phase)
 
@@ -1166,12 +1178,13 @@ _cmd_zabbix_targets() {
             done
 
             [[ -z "$server" ]] && { _zabbix_print_error "--server required"; return 1; }
+            _zabbix_values_ok name "$name" server "$server" port "$port" filter "$filter" || return 1
 
-            _zabbix_config_set "NFTBAN_ZABBIX_TARGET_${i}_NAME" "$name"
-            _zabbix_config_set "NFTBAN_ZABBIX_TARGET_${i}_SERVER" "$server"
-            _zabbix_config_set "NFTBAN_ZABBIX_TARGET_${i}_PORT" "$port"
-            _zabbix_config_set "NFTBAN_ZABBIX_TARGET_${i}_ENABLED" "true"
-            _zabbix_config_set "NFTBAN_ZABBIX_TARGET_${i}_FILTER" "$filter"
+            _zabbix_config_set "NFTBAN_ZABBIX_TARGET_${i}_NAME" "$name" || return 1
+            _zabbix_config_set "NFTBAN_ZABBIX_TARGET_${i}_SERVER" "$server" || return 1
+            _zabbix_config_set "NFTBAN_ZABBIX_TARGET_${i}_PORT" "$port" || return 1
+            _zabbix_config_set "NFTBAN_ZABBIX_TARGET_${i}_ENABLED" "true" || return 1
+            _zabbix_config_set "NFTBAN_ZABBIX_TARGET_${i}_FILTER" "$filter" || return 1
 
             _zabbix_print_success "Added target: $name ($server:$port)"
             _zabbix_print_warning "Stored only: as of v1.240 metrics are sent to the primary target (NFTBAN_ZABBIX_SERVER) only; '$name' receives nothing."
@@ -1184,7 +1197,7 @@ _cmd_zabbix_targets() {
             if [[ "$name" == "primary" ]]; then
                 local value="true"
                 [[ "$action" == "disable" ]] && value="false"
-                _zabbix_config_set "NFTBAN_ZABBIX_ENABLED" "$value"
+                _zabbix_config_set "NFTBAN_ZABBIX_ENABLED" "$value" || return 1
                 _zabbix_print_success "Primary target ${action}d"
                 return 0
             fi
@@ -1199,7 +1212,7 @@ _cmd_zabbix_targets() {
                 if [[ "$tname" == "$name" ]]; then
                     local value="true"
                     [[ "$action" == "disable" ]] && value="false"
-                    _zabbix_config_set "NFTBAN_ZABBIX_TARGET_${i}_ENABLED" "$value"
+                    _zabbix_config_set "NFTBAN_ZABBIX_TARGET_${i}_ENABLED" "$value" || return 1
                     _zabbix_print_success "Target $name ${action}d (stored only; additional targets are not sent as of v1.240)"
                     return 0
                 fi
@@ -1283,7 +1296,7 @@ _cmd_zabbix_config() {
             # Prefix with NFTBAN_ZABBIX_ if not already
             [[ "$key" != NFTBAN_ZABBIX_* ]] && key="NFTBAN_ZABBIX_$key"
 
-            _zabbix_config_set "$key" "$value"
+            _zabbix_config_set "$key" "$value" || return 1
             _zabbix_print_success "Set $key = $value"
             ;;
         enable|disable)
@@ -1292,7 +1305,7 @@ _cmd_zabbix_config() {
                 "Usage: nftban zabbix ${action}. It has no options and no dry run." "$@" || return 1
             ;;&
         enable)
-            _zabbix_config_set "NFTBAN_ZABBIX_ENABLED" "true"
+            _zabbix_config_set "NFTBAN_ZABBIX_ENABLED" "true" || return 1
             _zabbix_print_success "Zabbix integration enabled"
             ;;
         disable)
@@ -1307,7 +1320,7 @@ _cmd_zabbix_config() {
                 _zabbix_firewall_remove "$server" "$port" && _zabbix_print_success "Firewall rule removed"
             fi
 
-            _zabbix_config_set "NFTBAN_ZABBIX_ENABLED" "false"
+            _zabbix_config_set "NFTBAN_ZABBIX_ENABLED" "false" || return 1
             _zabbix_print_success "Zabbix integration disabled"
             ;;
         *)

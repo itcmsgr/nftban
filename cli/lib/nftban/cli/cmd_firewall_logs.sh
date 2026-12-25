@@ -265,6 +265,11 @@ _fwlog_enable() {
         esac
     fi
 
+    # These values are stored in fwlog.conf and in an nftables file.
+    if [[ "$reasons$rate$burst" == *[!A-Za-z0-9_,/.\ -]* ]]; then
+        _fwlog_die "Invalid --reason, --rate or --burst (allowed: letters, digits, space and _ , / . -). Nothing was changed."; return 1
+    fi
+
     # Save configuration
     FWLOG_ENABLED="true"
     FWLOG_LEVEL="$level"

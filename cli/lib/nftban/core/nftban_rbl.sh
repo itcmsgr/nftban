@@ -300,6 +300,12 @@ nftban_rbl_watchlist_add() {
         return 1
     fi
 
+    # One entry is one line with fields between | characters.
+    if [[ "$description$tags$notify_email" == *[[:cntrl:]]* || "$tags$notify_email" == *\|* ]]; then
+        echo "Error: The description, tags and email cannot have a line break, tags and email no | character. Nothing was changed." >&2
+        return 1
+    fi
+
     # Check if already exists
     if grep -q "^${ip}|" "$watchlist_file" 2>/dev/null; then
         echo "Error: IP $ip already in watchlist" >&2

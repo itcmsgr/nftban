@@ -969,6 +969,10 @@ nftban_cmd_config() {
                 echo "                                          Read the value from FILE"
                 echo "  For a password, key, token or secret use one of the last two forms."
                 echo "    nftban config set --help              Show this help text"
+                echo ""
+                echo "  The value is stored as plain text and read back unchanged. A value that"
+                echo "  cannot be stored like that (for example with a line break, or with quotation"
+                echo "  marks around it) is refused, and the file stays as it was."
                 return 0
             fi
             if [[ -z "${1:-}" ]] || [[ -z "${2:-}" ]]; then

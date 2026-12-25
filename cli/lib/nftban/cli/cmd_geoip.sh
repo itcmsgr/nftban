@@ -623,6 +623,8 @@ nftban_geoip_cmd_config() {
                 return 1
             fi
 
+            nftban_kv_value_ok GEOIP_MAXMIND_LICENSE_KEY "$key" literal || return 1
+
             local config_local="${NFTBAN_CONFIG_DIR}/conf.d/geoip/main.conf.local"
 
             # Ensure directory exists

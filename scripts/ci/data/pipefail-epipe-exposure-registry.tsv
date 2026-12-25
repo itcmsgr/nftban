@@ -462,7 +462,6 @@ product	cli/lib/nftban/lib/nftban_checks.sh	1a0334522329a28c	1	grep-q	B	n/a	UNVE
 product	cli/lib/nftban/lib/nftban_checks.sh	606f4fa55d75b555	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/lib/nftban_checks.sh	7ce76904506ce5f8	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/lib/nftban_checks.sh	f9047c4435ad39ba	1	grep-q	B	n/a	UNVERIFIED	-
-product	cli/lib/nftban/lib/nftban_config_kv.sh	2d931403ca71e4d1	1	head	E	n/a	UNVERIFIED	fn=nftban_config_kv_set; needs a producer-size probe on a representative host
 product	cli/lib/nftban/lib/nftban_distro_config.sh	732ac54073da3631	1	grep-q	A	n/a	UNVERIFIED	fn=nftban_distro_parse_config; security_or_count_surface=statement; INFERRED ~65024
 product	cli/lib/nftban/lib/nftban_distro_config.sh	79b4e410d51f67e2	1	head	E	n/a	UNVERIFIED	fn=nftban_distro_detect; needs a producer-size probe on a representative host
 product	cli/lib/nftban/lib/nftban_distro_config.sh	dd7e4d654f0b1c72	1	grep-q	B	n/a	UNVERIFIED	-

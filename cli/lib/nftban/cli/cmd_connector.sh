@@ -422,6 +422,17 @@ _cmd_connector_add() {
             ;;
     esac
 
+    # Each value is one complete line of the file, or nothing is written.
+    local opt
+    nftban_kv_value_ok name "$name" && nftban_kv_value_ok type "$type" || return 1
+    for opt in "${options[@]}"; do
+        nftban_kv_value_ok "${opt%%=*}" "$opt" literal || return 1
+    done
+    if [[ "$name$type" == *[\"\\\$\`/]* ]]; then
+        _connector_print_error "Invalid connector name or type; nothing saved"
+        return 1
+    fi
+
     # Save connector
     if ! _connector_save "$name" "$type" "${options[@]}"; then
         _connector_print_error "Connector '$name' was not created"
