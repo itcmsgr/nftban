@@ -532,6 +532,18 @@ nftban_cmd_egress() {
         return 1
     fi
 
+    # v1.242: these reports are text only. Say so instead of printing text to a program that asked for JSON.
+    local arg
+    for arg in "$@"; do
+        [[ "$arg" == "--json" ]] || continue
+        case "$subcmd" in
+            stats|audit|recommend)
+                echo "ERROR: egress $subcmd has no JSON output (text only)" >&2
+                return 2
+                ;;
+        esac
+    done
+
     case "$subcmd" in
         stats)
             nftban_egress_stats

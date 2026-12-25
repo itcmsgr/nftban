@@ -29,7 +29,7 @@ export NFTBAN="${NFTBAN_BIN:-/usr/sbin/nftban}"
 LIB=/usr/lib/nftban
 REG="${NFTBAN_CONTRACT_REGISTRY:-/etc/nftban/commands.registry.yml}"
 EXC="$HERE/data/cli-output-contract-exceptions.tsv"
-MAX_EXCEPTIONS=78
+MAX_EXCEPTIONS=75
 YQ="$LIB/bin/yq"; [[ -x "$YQ" ]] || YQ=yq
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 export OUT="${NFTBAN_CONTRACT_OUT:-$W/out}"
