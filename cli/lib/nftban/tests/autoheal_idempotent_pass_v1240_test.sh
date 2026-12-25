@@ -78,7 +78,8 @@ trap cleanup EXIT
 
 # Unit properties copied from the shipped unit (single source; no drift between test and unit).
 uval(){ awk -F= -v k="$1" '$1==k {sub(/^[^=]*=/,""); print; exit}' "$UNIT"; }
-RW_PATHS="$(uval ReadWritePaths)"
+# v1.242: the unit has more than one ReadWritePaths line; a leading "-" (may be absent) is not part of the path.
+RW_PATHS="$(awk '/^ReadWritePaths=/ {sub(/^[^=]*=/,""); n=split($0,a," "); for (i=1;i<=n;i++) {sub(/^-/,"",a[i]); printf "%s%s", (c++ ? " " : ""), a[i]}}' "$UNIT")"
 [[ -n "$RW_PATHS" ]] || { no "no ReadWritePaths in $UNIT"; exit 1; }
 
 build_tree(){   # $1 = tree root

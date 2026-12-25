@@ -32,9 +32,6 @@ permissions check	JSON	--json is ignored: exit code 0 and text, not one JSON doc
 polkit status	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
 polkit test	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
 port detailed	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
-port egress audit	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
-port egress recommend	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
-port egress stats	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
 port html-report	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
 portscan check	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
 portscan history	JSON	--json is ignored: exit code 0 and text, not one JSON document	OPEN_CLI_JSON_WHOLE_DOCUMENT_VALIDITY
