@@ -134,6 +134,7 @@ if [[ "$1 $2 $3" == "ruleset whitelist-exact --rendered-at" ]]; then
 fi
 nonce=""; while [[ $# -gt 0 ]]; do [[ "$1" == --nonce ]] && nonce="$2"; shift; done
 printf 'table ip nftban {\n    comment "nftban-gen=%s"\n}\n' "$nonce"
+[[ -f "$STUB/unread" ]] && echo "RULESET_UNREAD $(cat "$STUB/unread")" >&2
 echo "RULESET_CONTENT elements=0" >&2
 S
 chmod 755 "$tmp/lib/bin/nftban-core"
@@ -177,4 +178,10 @@ reset; touch "$tmp/exact_fails"; echo json > "$tmp/flavour"; echo "nftban-gen=OL
 [[ "$(load)" == 0 ]] && grep -q 'WARNING: whitelist not written exactly after the load (Error: ip: commit refused)' "$tmp/load.out" || fail "L6 failed exact write: $(cat "$tmp/load.out")"
 rm -f "$tmp/exact_fails"
 pass "L6 exact whitelist write: after an applied load only; its failure is a warning, the load stays APPLIED"
+
+# v1.242: a ban source that could not be read is named, also in quiet mode; the load stays APPLIED.
+reset; echo json > "$tmp/flavour"; echo "nftban-gen=OLD" > "$tmp/gen"; echo "/etc/nftban/blacklist.d/x.conf: input/output error" > "$tmp/unread"
+[[ "$(load)" == 0 ]] && grep -q 'WARNING: a ban source could not be read (/etc/nftban/blacklist.d/x.conf: input/output error)' "$tmp/load.out" || fail "L7 unreadable ban source not named: $(cat "$tmp/load.out")"
+rm -f "$tmp/unread"
+pass "L7 an unreadable ban source is named with its file"
 echo "ALL PASS"

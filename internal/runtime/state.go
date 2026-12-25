@@ -60,6 +60,9 @@ type RuntimeState struct {
 
 	// Last reload time
 	LastReload time.Time
+
+	// blacklistReadErr: see BlacklistReadError
+	blacklistReadErr error
 }
 
 // IPEntry represents a single IP in the runtime state
@@ -200,10 +203,10 @@ func (rs *RuntimeState) LoadBlacklists() error {
 	defer rs.mu.Unlock()
 
 	// Load from all blacklist sources
-	ipv4Set, ipv6Set, err := blacklist.LoadAllBlacklists(rs.ConfigDir)
-	if err != nil {
-		return fmt.Errorf("failed to load blacklists: %w", err)
-	}
+	// v1.242: a file that cannot be read does not stop the load, but it is remembered
+	// (BlacklistReadError): its entries are unknown, not removed.
+	ipv4Set, ipv6Set, readErr := blacklist.LoadAllBlacklistsComplete(rs.ConfigDir)
+	rs.blacklistReadErr = readErr
 
 	// Clear existing blacklists
 	rs.BlacklistIPv4 = make(map[string]*IPEntry)
@@ -242,6 +245,15 @@ func (rs *RuntimeState) LoadBlacklists() error {
 	rs.Sources["blacklist"].LastUpdate = time.Now()
 
 	return nil
+}
+
+// BlacklistReadError is the first read error of the last LoadBlacklists (blacklist.d or a file in it
+// that exists and cannot be read); nil when everything was read. A caller that replaces a kernel set
+// with the loaded bans must not take the missing ones for removed.
+func (rs *RuntimeState) BlacklistReadError() error {
+	rs.mu.RLock()
+	defer rs.mu.RUnlock()
+	return rs.blacklistReadErr
 }
 
 // ReloadAll reloads both whitelists and blacklists

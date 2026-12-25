@@ -190,6 +190,9 @@ func cmdRuleset(cfg *nftbanconf.Config) error {
 	for k, v := range res.Counts {
 		parts = append(parts, fmt.Sprintf("%s=%d", k, v))
 	}
+	if res.Unread != nil {
+		fmt.Fprintf(os.Stderr, "RULESET_UNREAD %s\n", strings.ReplaceAll(res.Unread.Error(), "\n", "; "))
+	}
 	fmt.Fprintf(os.Stderr, "RULESET_CONTENT elements=%d carried=%d expired=%d exempt=%d omitted=%d sets=[%s]\n",
 		res.Elements, res.Carried, res.Expired, res.Exempt, len(res.Omitted), strings.Join(parts, " "))
 	return nil

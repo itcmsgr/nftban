@@ -3366,6 +3366,9 @@ _fw_atomic_load() {
         return 3
     fi
     [[ "$quiet" == "false" ]] && echo "    $(grep -m1 '^RULESET_CONTENT' "$err" 2>/dev/null)" && grep '^RULESET_MODULES' "$err" 2>/dev/null | sed 's/^/    /'
+    local _unread
+    _unread="$(sed -n 's/^RULESET_UNREAD //p' "$err" 2>/dev/null)" || _unread=""
+    [[ -z "$_unread" ]] || echo "WARNING: a ban source could not be read (${_unread}); the network bans that are in the firewall now are kept. Correct the file, then run: nftban sync" >&2
 
     # v1.241 row 1281: fed on stdin by _fw_nft_stdin (read completely first; nothing fed on a failed read).
     _fw_nft_stdin "$out" nft -f - 2>&1 || rc=$? # nftban:held
