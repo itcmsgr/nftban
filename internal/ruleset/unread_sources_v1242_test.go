@@ -25,8 +25,10 @@ func TestRenderKeepsKernelRangesOfUnreadableSource(t *testing.T) {
 	for _, rel := range []string{
 		"", // everything readable: the kernel ranges have no source and go
 		"blacklist.d/10-a.conf", "geoban.d/50-ban-XX.conf", "geoban.d/40-whitelist-ZZ.conf", "conf.d/geoban/main.conf.local", "geoban.d", "blacklist.d",
+		"broken link:geoban.d", "broken link:blacklist.d",
 	} {
 		t.Run("unreadable:"+rel, func(t *testing.T) {
+			rel, link := strings.CutPrefix(rel, "broken link:")
 			opts := fixture(t)
 			write(t, filepath.Join(opts.ConfigDir, "geoban.d", "50-ban-YY.conf"), "23.129.64.0/24\n")
 			write(t, filepath.Join(opts.ConfigDir, "conf.d", "geoban", "main.conf"), "GEOBAN_ENABLED=\"false\"\n")
@@ -38,10 +40,14 @@ func TestRenderKeepsKernelRangesOfUnreadableSource(t *testing.T) {
 				if err := os.RemoveAll(p); err != nil {
 					t.Fatal(err)
 				}
-				switch filepath.Ext(rel) {
-				case ".d": // a plain file in place of the directory
+				switch ext := filepath.Ext(rel); {
+				case link: // a link to a directory that is gone
+					if err := os.Symlink("/nonexistent/target", p); err != nil {
+						t.Fatal(err)
+					}
+				case ext == ".d": // a plain file in place of the directory
 					write(t, p, "")
-				case ".local": // a directory in place of the file
+				case ext == ".local": // a directory in place of the file
 					if err := os.Mkdir(p, 0o750); err != nil {
 						t.Fatal(err)
 					}

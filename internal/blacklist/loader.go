@@ -99,6 +99,11 @@ func LoadAllBlacklistsComplete(configDir string) (map[string]BlacklistEntry, map
 		// Non-fatal: directory might not exist yet
 		fmt.Fprintf(os.Stderr, "Warning: Could not read blacklist.d: %v\n", err)
 		if os.IsNotExist(err) {
+			// ENOENT is not yet absence: a broken link gives it too, and its bans are then unknown,
+			// not zero. Lstat sees the link itself (same rule as whitelist.LoadAllWhitelistsTyped).
+			if _, lerr := os.Lstat(blacklistDir); lerr == nil {
+				return ipv4, ipv6, fmt.Errorf("%s is present but cannot be opened (broken link or mount): %w", blacklistDir, err)
+			}
 			err = nil
 		}
 		return ipv4, ipv6, err

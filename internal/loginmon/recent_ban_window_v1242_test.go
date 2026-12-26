@@ -80,9 +80,11 @@ func TestRecentBanWindow_FailedOrRemovedBanIsAskedAgain(t *testing.T) {
 	for _, addr := range []string{"192.0.2.13", "2001:db8::13"} {
 		for _, outcome := range []eventbus.EventType{eventbus.EventBanFailed, eventbus.EventUnban} {
 			m := New()
-			m.scorer = detector.NewScorer(m.buildScorerConfig())
 			bus := eventbus.New()
-			m.followBanOutcome(bus)
+			if err := m.Init(bus); err != nil { // the real wiring, not only the function
+				t.Fatal(err)
+			}
+			m.scorer = detector.NewScorer(m.buildScorerConfig())
 			fail := func() *detector.BanAction {
 				return m.scorer.RecordVerdict(detector.Verdict{IP: netip.MustParseAddr(addr), Reason: detector.ReasonSSHFailedPassword, ScoreDelta: 1, Service: "ssh"})
 			}

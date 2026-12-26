@@ -562,6 +562,10 @@ func hasGeobanBanFiles(dir string) (bool, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
+			// A broken link gives ENOENT too: present, and its country bans are unknown.
+			if _, lerr := os.Lstat(dir); lerr == nil {
+				return false, fmt.Errorf("%s is present but cannot be opened (broken link or mount): %w", dir, err)
+			}
 			err = nil
 		}
 		return false, err
