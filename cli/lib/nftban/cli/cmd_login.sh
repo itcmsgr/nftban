@@ -1413,6 +1413,9 @@ nftban_login_cmd_mode() {
         echo "  digest    - Collect alerts and send daily summary only"
         echo "  both      - Send realtime alerts AND include in daily digest"
         echo ""
+        echo "NFTBan starts no service that sends these emails. The mode is used only while"
+        echo "'nftban login run' runs. Detection and bans: nftban login status"
+        echo ""
         echo "Digest Settings:"
         echo "  Schedule: Daily at $digest_time (with daily report)"
         echo "  File: $digest_file"
@@ -1440,18 +1443,8 @@ nftban_login_cmd_mode() {
     echo "✅ Login alert mode set to: $mode"
     echo ""
 
-    case "$mode" in
-        realtime)
-            echo "Emails will be sent immediately when alerts are triggered."
-            ;;
-        digest)
-            echo "Alerts will be collected and sent as a daily digest."
-            echo "Digest is sent with the daily report (nftban report run daily)."
-            ;;
-        both)
-            echo "Realtime emails will be sent AND alerts included in daily digest."
-            ;;
-    esac
+    echo "NFTBan starts no service that sends these emails. The mode is used only while"
+    echo "'nftban login run' runs."
 
     # Restart daemon if running (to pick up config change)
     if systemctl is-active --quiet nftband.service 2>/dev/null; then

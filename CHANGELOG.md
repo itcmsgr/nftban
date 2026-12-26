@@ -17,7 +17,7 @@ v1.242.0 corrects what NFTBan reports, what an update does and how network bans 
 
 ### Upgrade notes
 
-- **The package step fails when the NFTBan installer fails.** Up to v1.241.1 `apt` and `dnf` ended with success also when the installer had failed. Now the DEB and the RPM step ends with an error for every installer result other than completed or completed with warnings, and the text names the recovery. On a host with a foreign `inet filter` table a fresh RPM install fails, as the DEB does.
+- **The package step fails when the NFTBan installer fails.** Up to v1.241.1 `apt` and `dnf` ended with success also when the installer had failed. Now the DEB and the RPM step ends with an error when the installer did not finish, and the text names the recovery. A run that finished with warnings, or that could not verify its result, is not an error of the package step. `rpm` and `dnf` can still return 0 themselves; read the printed result. On a host with a foreign `inet filter` table a fresh RPM install fails, as the DEB does.
 - **LoginMon stays off after an upgrade when you turned it off.** A fresh install turns it on.
 - **Commands that end the whole protection ask first.** `nftban nftables stop`, `nftban nftables disable` and `nftban disable all` ask for "yes". Without a terminal they change nothing unless `--yes` is given. Check your scripts.
 - **`nftban enable` keeps the administrator address for 30 minutes, not for ever.** It uses the session whitelist and prints the end time and the command for a permanent entry. Permanent entries written by older versions stay; review them with `nftban whitelist list`.
@@ -44,7 +44,7 @@ v1.242.0 corrects what NFTBan reports, what an update does and how network bans 
 - **Status names another active firewall** when NFTBan is off, and says which unit loads the rules at boot.
 - **Services:** every sandboxed NFTBan unit has `/run` read-only and opens only the directories it needs. The boot units have no sandbox; each says why.
 - **`nftban update check`** never shows an older cached release as the latest one. A failed check keeps the last good value and its time.
-- **Forwarding on Docker hosts:** `nftban enable` says before the change that forwarded traffic is dropped and where the command that allows it is shown. No forwarding rule changed.
+- **Forwarding on Docker hosts:** `nftban enable` says, before you confirm the pending change, that forwarded traffic is dropped and where the command that allows it is shown. `nftban status` has a `Forwarding` line, and plain `nftban health` runs the forward checks. No forwarding rule changed.
 
 ### Fixed
 
