@@ -91,7 +91,8 @@ for uf in "$SUBJ"/cli/lib/nftban/cli/cmd_update*.sh; do
     fi
   done < "$uf"
 done
-[[ $k -ge 8 ]] && ok "found $k executable apt-get install / dpkg --configure lines (4 apt-get + 4 dpkg)" || no "apt-get/dpkg lines" "found $k, want >= 8"
+# v1.242: 3 dpkg lines; the fourth belonged to the backup restore in 'update repair', which is gone.
+[[ $k -ge 7 ]] && ok "found $k executable apt-get install / dpkg --configure lines (4 apt-get + 3 dpkg)" || no "apt-get/dpkg lines" "found $k, want >= 7"
 [[ $kgood -eq $k && $k -gt 0 ]] && ok "none without --force-confdef --force-confold" || no "line without confold" "$kbad"
 
 echo "=== S2: no --force-confnew anywhere in the update methods ==="
