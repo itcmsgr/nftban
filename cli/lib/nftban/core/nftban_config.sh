@@ -205,7 +205,7 @@ nftban_config_parse_file() {
 
     # Extract lines that look like KEY="VALUE" or KEY=VALUE
     # Skip comments and empty lines
-    grep -E '^[A-Z_]+=' "$file" 2>/dev/null || true
+    grep -E '^[A-Z_][A-Z0-9_]*=' "$file" 2>/dev/null || true
 }
 
 nftban_config_get_value() {
@@ -315,7 +315,7 @@ nftban_config_get_overrides() {
         fi
 
         # If in section, parse KEY=VALUE
-        if [[ "$in_section" == true ]] && [[ "$line" =~ ^[A-Z_]+=.* ]]; then
+        if [[ "$in_section" == true ]] && [[ "$line" =~ ^[A-Z_][A-Z0-9_]*=.* ]]; then
             local key="${line%%=*}"
             local value
             value=$(_nftban_config_plain "${line#*=}")
@@ -390,7 +390,7 @@ nftban_config_set() {
     local key_value="$2"
 
     # Validate KEY=VALUE format
-    if [[ ! "$key_value" =~ ^[A-Z_]+= ]]; then
+    if [[ ! "$key_value" =~ ^[A-Z_][A-Z0-9_]*= ]]; then
         echo "ERROR: Invalid format. Use KEY=VALUE"
         return 1
     fi

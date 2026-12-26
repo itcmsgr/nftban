@@ -44,7 +44,7 @@ _get_latest_release() {
     # Returns: version string (e.g., "1.3.0")
 
     local response
-    response=$(curl -sLf --connect-timeout "${NFTBAN_TIMEOUT_MEDIUM:-30}" "$GITHUB_API" 2>/dev/null) || {
+    response=$(curl -sLf --connect-timeout "${NFTBAN_TIMEOUT_MEDIUM:-30}" --max-time 60 "$GITHUB_API" 2>/dev/null) || {
         echo "unknown"
         return 1
     }
@@ -122,7 +122,7 @@ _download_package() {
             pkg_filename=$(basename "$url")
             tmp_dir=$(dirname "$output")
 
-            if curl -fsSL "${release_url}/SHA256SUMS" -o "${tmp_dir}/SHA256SUMS" 2>/dev/null; then
+            if curl -fsSL --connect-timeout "${NFTBAN_TIMEOUT_MEDIUM:-30}" --max-time 60 "${release_url}/SHA256SUMS" -o "${tmp_dir}/SHA256SUMS" 2>/dev/null; then
                 local expected_hash actual_hash
                 # C11 fix: anchor grep to exact filename to prevent substring matches (M38)
                 expected_hash=$(grep -E "^[0-9a-f]+[[:space:]]+\*?${pkg_filename}$" "${tmp_dir}/SHA256SUMS" | awk '{print $1}')

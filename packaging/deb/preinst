@@ -1390,7 +1390,7 @@ fi
 echo ""
 echo "Checking network connectivity..."
 
-if curl -sI --connect-timeout 5 https://github.com >/dev/null 2>&1; then
+if curl -sI --connect-timeout 5 --max-time 10 https://github.com >/dev/null 2>&1; then
     echo "[✓] Internet connectivity: OK (github.com reachable)"
 else
     echo "[!] Warning: Cannot reach github.com"
