@@ -110,7 +110,8 @@ run apt-fails 1.242.0
 [[ $RC -ne 0 && -e "$T/apt" ]] && ok "apt-get ran and failed (rc=$RC)" || no "rc=$RC" "$OUT"
 [[ "$(cat "$T/history" 2>/dev/null)" == *install_fail* ]] && ok "install_fail row kept" || no "no install_fail row"
 [[ -e "$T/data/state/update_failed" ]] && ok "marker kept" || no "no marker"
-[[ "$OUT" == *"nftban update repair"* && "$OUT" == *"nftban update rollback"* ]] && ok "repair and rollback guidance kept" || no "guidance" "$OUT"
+[[ "$OUT" == *"nftban update repair"* && "$OUT" != *"nftban update rollback"* && "$OUT" != *"nftban update force"* ]] \
+    && ok "only repair is named (rollback or force could mix two versions)" || no "guidance" "$OUT"
 
 echo
 echo "=== PASS=$PASS FAIL=$FAIL ==="

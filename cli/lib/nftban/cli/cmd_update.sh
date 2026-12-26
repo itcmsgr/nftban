@@ -806,7 +806,7 @@ _cmd_update_main_locked() {
         else
             _update_log ERROR "Update failed"
             _update_log INFO "Run 'nftban update repair' to fix broken install state"
-            _update_log INFO "It names the next step; it changes no version"
+            _update_log INFO "It names the next step and changes no version. If it finds no fault, run the update again"
         fi
         echo ""
         echo "  Log: $UPDATE_LOG_FILE"
