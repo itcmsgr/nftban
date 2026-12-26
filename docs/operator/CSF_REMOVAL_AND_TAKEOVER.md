@@ -183,8 +183,8 @@ To go back by hand, from a root shell with a second way into the host:
 2. Rename `/usr/sbin/csf.disabled` and `/usr/sbin/lfd.disabled` back.
 3. On DirectAdmin run `da build set csf yes`.
 4. Disable NFTBan first, so that two firewalls do not run together:
-   `nftban disable all --flush-rules`. The host has no firewall until the
-   next step ends.
+   `nftban disable all --flush-rules`. As of v1.242 it asks for "yes" first.
+   The host has no firewall until the next step ends.
 5. Run the commands of the `RESTORE` file. The CSF cron files are not in it;
    their record is in `/var/lib/nftban/state/csf-cron-backup/`.
 

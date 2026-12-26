@@ -11,6 +11,94 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased] - v1.242.0 — True state, reliable updates and one output form
+
+v1.242.0 corrects what NFTBan reports, what an update does and how network bans live. This section lists the changes since v1.241.1. As of v1.242.0 the behaviour below applies.
+
+### Upgrade notes
+
+- **The package step fails when the NFTBan installer fails.** Up to v1.241.1 `apt` and `dnf` ended with success also when the installer had failed. Now the DEB and the RPM step ends with an error for every installer result other than completed or completed with warnings, and the text names the recovery. On a host with a foreign `inet filter` table a fresh RPM install fails, as the DEB does.
+- **LoginMon stays off after an upgrade when you turned it off.** A fresh install turns it on.
+- **Commands that end the whole protection ask first.** `nftban nftables stop`, `nftban nftables disable` and `nftban disable all` ask for "yes". Without a terminal they change nothing unless `--yes` is given. Check your scripts.
+- **`nftban enable` keeps the administrator address for 30 minutes, not for ever.** It uses the session whitelist and prints the end time and the command for a permanent entry. Permanent entries written by older versions stay; review them with `nftban whitelist list`.
+- **`nftban sync` can end with exit code 3 (partial).** It does so when a file in `blacklist.d`, a country list, a GeoBan exception file or the GeoBan switch exists and cannot be read. The output names the file.
+- **`nftban-core verify-rules` can say `BASELINE_OUTDATED` (exit 4).** The fingerprint has a new form, and the upgrade rebuild records a new baseline. When the message stays, run `nftban firewall rebuild`. It is not a mismatch.
+- **Some update backups are refused by `nftban rollback`.** A backup made by v1.241.1 after a rollback can hold another version than its name says.
+- **Stored mail older than 24 hours is dropped once.** The mail queue did not send up to v1.241.1; old messages are not sent late. The log has one line with the number.
+- **`nftban mail setup --all` switches on the daily report email only.** The four settings it wrote before had no sender. NFTBan sends no email for a ban, a login or a critical health result; the status says so.
+
+### Added
+
+- **Secrets without the command line.** `nftban connector add` takes `--pass-file`, `--secret-file` and `--webhook-url-file`; `nftban config set <module> KEY -` and `--value-file FILE` read a value from standard input or a file; `nftban geoip config set-key` asks with hidden input or takes `--key-file`. The old forms work in v1.242 and print a warning. NFTBan gives logins, tokens and webhook addresses to `curl` on a pipe.
+- **PRO health report** (`nftban pro health show|run|submit`, `nftban-pro-health.timer`): off by default; `nftban pro enroll` starts the timer. The report is sent only with recorded consent and a token. It has 22 fields and no hostname.
+- **Capture mode for evidence files.** `NFTBAN_BANNER_MODE=capture` prints the banner without a terminal, then time, system and command with masked values, and the exit code as the last line.
+- **`nftban health diagnostics` shows how full each connection limiter is.**
+- **`status --json`** has `firewall.other_active`; the diagnostics JSON has `unknown`, `unknown_expected` and `not_checked`.
+
+### Changed
+
+- **One banner per command, on a terminal only.** It shows the real command, mode and protection state. Output for a pipe, `--json` and `--quiet` has none.
+- **A value that could not be read is UNKNOWN in text and `null` in JSON.** Up to v1.241.1 several of them were 0, false or "normal". A protection that was not checked is no longer reported as ok.
+- **Health and status without root.** A member of the `nftban` group gets the result of the validation service. When that is not possible the answer is UNKNOWN, not "Operational: NO".
+- **Loaded feeds and an active PortScan count as protection** in the health verdict.
+- **Status names another active firewall** when NFTBan is off, and says which unit loads the rules at boot.
+- **Services:** every sandboxed NFTBan unit has `/run` read-only and opens only the directories it needs. The boot units have no sandbox; each says why.
+- **`nftban update check`** never shows an older cached release as the latest one. A failed check keeps the last good value and its time.
+- **Forwarding on Docker hosts:** `nftban enable` says before the change that forwarded traffic is dropped and where the command that allows it is shown. No forwarding rule changed.
+
+### Fixed
+
+Bans and firewall
+- A permanent network ban stays when a timed ban beside, inside or around it ends, and a timed network ban ends on time after a sync, reload or rebuild.
+- A full sync, reload or rebuild keeps the permanent network bans when a ban source cannot be read, names the file and loads the other sources.
+- After `nftban enable`, a rollback starts the firewall again that `enable` had switched off.
+- Stopping `nftban-firewall-init.service` no longer deletes the firewall tables.
+- Uninstall and firewall restore take the write lock before the first change; when it stays busy they stop with exit 75 and change nothing.
+- SSH port detection sees socket activation and listeners whose owner is not visible to the service.
+- `nftban port remove` says when a port is open only in the running firewall.
+- Enabling DDoS again replaces the IPv6 UDP limiter too.
+- `nftban flush ddos` no longer reports success for a set that does not exist.
+
+Detection
+- BotScan reads the rest of a rotated log, does not read the same requests twice, and does not report a quiet scan as a blind one.
+- LoginMon does not repeat the same ban for one burst of failures; a stronger ban is never held back.
+- The PortScan log names the address that was handled.
+
+Update, backup and install
+- An update from an older version keeps its run record redacted and complete, or says that the record is incomplete. There is one final summary with the real result.
+- A failed download is not recorded as a failed installation.
+- The installer stops the metrics exporter before the daemon, so the stop does not run into its time limit.
+- Large feed lists (more than about 11,900 entries) are no longer reported as unavailable after a rebuild.
+- Update backups are ordered by creation time. A failed backup is removed. Rollback and repair test the backup before they restore it, print which one is used and why, and refuse a damaged or mismatched one.
+- Automatic update installs nothing on a server where NFTBan is switched off.
+- `install/download-binaries.sh` (source tree) installs a package or binary only when its exact name and hash are in the release `SHA256SUMS`; otherwise it installs nothing and exits non-zero.
+
+Settings, mail and reports
+- `nftban mail setup` and `nftban update auto enable` keep your other settings and comments in the override file.
+- `nftban config set` and similar commands store a value unchanged or refuse it before the file is touched. A value with surrounding quotation marks is refused.
+- The mail queue sends stored mail. RBL alerts are sent, and the test command says what happened. The test mail of `nftban report email-setup` is sent.
+- `nftban connector push` reports success only after delivery. For syslog over UDP it says that receipt is not confirmed.
+- `nftban metrics enable` switches the export on; `disable` leaves services that NFTBan did not write running.
+
+Enterprise Linux with SELinux
+- A rebuild started by a service gets the daemon running again.
+- The RBL check finds the addresses of the host.
+- The PRO licence and inventory services can start their child processes, and the PRO server ID always has its random part.
+
+Security hardening
+- Records of root moved out of a runtime directory of the service account, or are replaced by rename.
+- Only root's own record of a failed update stops automatic updates.
+
+### Known limitations
+
+- **Automatic installation of updates does not complete.** `nftban update auto enable` says so. The daily check works. Install with `nftban update`.
+- A ban source that cannot be read: after a reboot there is nothing in the kernel to keep; while the file is unreadable, ranges removed from other files stay too.
+- `nftban rollback` does not set the immutable flag of two files again; the output gives the command.
+- `nftban update repair` can report success while the package is not fully configured. Check with `nftban update verify`.
+- Some commands ignore `--json`, or print text when they fail. The list is in `scripts/ci/data/cli-output-contract-exceptions.tsv`.
+- Packages and binaries exist for x86_64 only.
+- Taking over from a standard ufw or iptables-services setup needs the operator's own steps.
+
 ## [v1.241.1] - 2026-12-24 — Security boundaries, forwarding for Docker hosts and accurate status
 
 v1.241.1 is a stabilization and security release, and the first published v1.241 release. The v1.241.0 tag exists, but v1.241.0 was not published (see below). This section lists all changes since v1.240.0. v1.241.1 also adds forwarding rules for Docker hosts that use the iptables-nft backend. As of v1.241.1, the behaviour below applies. Two shipped configuration files under `/etc/nftban` differ from v1.240.0: `conf.d/banner.conf` no longer sets `NFTBAN_REPO`, and `conf.d/geoban/main.conf` has corrected comments (same values).
