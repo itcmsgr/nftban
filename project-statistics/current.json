@@ -1,6 +1,6 @@
 {
-  "snapshot_at": "2026-12-25T10:23:34Z",
-  "snapshot_date": "2026-12-25",
+  "snapshot_at": "2026-12-26T09:50:34Z",
+  "snapshot_date": "2026-12-26",
   "disclosure": "GitHub Release asset download requests and repository traffic counters. These INCLUDE NFTBan-operated infrastructure: an ~11-host fleet (dns1-4, srv1-4, monitor, lab2, lab4) self-updates by downloading DEB/RPM assets from GitHub Releases, and package-native validation downloads official assets too. GitHub exposes aggregate counts only, with no downloader identity or IP, so NFTBan-owned traffic cannot be identified or removed and historical counts are NOT retroactively adjusted. Do not read raw package downloads or clones as purely external adoption, or as unique users, installations, active systems, mirrors, CI jobs, or fleet size. Unique visitors are substantially less fleet-contaminated (automated hosts do not browse the repository web UI); non-release-day package-download deltas are the cleanest external-interest signal. A typical release-day internal baseline is approximately 11 fleet hosts plus validation downloads -- this is an ESTIMATE and is never subtracted from the reported counts. Future mirror routing of fleet updates can reduce this contamination prospectively (see OPEN_FLEET_UPDATE_MIRROR_SOURCE_SCOPE).",
   "fleet_contamination": {
     "raw_counts_include_nftban_infrastructure": true,
@@ -29,7 +29,7 @@
     "fabricated_fleet_excluded_metric": false
   },
   "package_downloads": 12826,
-  "package_delta": 102,
+  "package_delta": 0,
   "deb_downloads": 8916,
   "rpm_downloads": 3910,
   "standalone_binary_downloads": 2104,
@@ -52,36 +52,36 @@
   "forks": 2,
   "open_issues": 11,
   "rolling_14d": {
-    "clones": 15889,
-    "unique_cloners": 445,
+    "clones": 15924,
+    "unique_cloners": 434,
     "views": 200,
-    "unique_visitors": 138
+    "unique_visitors": 137
   },
   "traffic_auth": "PASS",
   "reconciles": true,
   "rolling_derived": {
-    "rolling_7d_views": 133,
-    "rolling_7d_visitor_days": 87,
-    "rolling_7d_clones": 10893,
-    "rolling_7d_cloner_days": 342,
-    "rolling_7d_views_per_visitor_day": 1.53,
+    "rolling_7d_views": 136,
+    "rolling_7d_visitor_days": 88,
+    "rolling_7d_clones": 10942,
+    "rolling_7d_cloner_days": 353,
+    "rolling_7d_views_per_visitor_day": 1.55,
     "rolling_7d_days_observed": 7,
     "rolling_7d_population_state": "KNOWN",
     "rolling_7d_population_observed": 7,
     "rolling_7d_population_expected": 7,
     "rolling_14d_views": 200,
     "rolling_14d_visitor_days": 151,
-    "rolling_14d_clones": 15889,
-    "rolling_14d_cloner_days": 558,
+    "rolling_14d_clones": 15924,
+    "rolling_14d_cloner_days": 556,
     "rolling_14d_views_per_visitor_day": 1.32,
     "rolling_14d_days_observed": 14,
     "rolling_14d_population_state": "KNOWN",
     "rolling_14d_population_observed": 14,
     "rolling_14d_population_expected": 14,
-    "rolling_45d_views": 468,
-    "rolling_45d_visitor_days": 285,
-    "rolling_45d_clones": 68848,
-    "rolling_45d_cloner_days": 2579,
+    "rolling_45d_views": 474,
+    "rolling_45d_visitor_days": 289,
+    "rolling_45d_clones": 68381,
+    "rolling_45d_cloner_days": 2571,
     "rolling_45d_views_per_visitor_day": 1.64,
     "rolling_45d_days_observed": 45,
     "rolling_45d_population_state": "KNOWN",
@@ -89,13 +89,13 @@
     "rolling_45d_population_expected": 45
   },
   "ci_workflow_runs_14d": 2500,
-  "clones_per_workflow_run": 6.36,
-  "external_referrer_views_14d": 14,
+  "clones_per_workflow_run": 6.37,
+  "external_referrer_views_14d": 11,
   "referrers_14d": [
     {
       "referrer": "nftban.com",
-      "views": 12,
-      "uniques": 9
+      "views": 10,
+      "uniques": 5
     },
     {
       "referrer": "github.com",
@@ -104,11 +104,6 @@
     },
     {
       "referrer": "DuckDuckGo",
-      "views": 1,
-      "uniques": 1
-    },
-    {
-      "referrer": "chatgpt.com",
       "views": 1,
       "uniques": 1
     }
