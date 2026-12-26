@@ -160,11 +160,20 @@ echo "=== K. rollback ==="
 fresh 1.241.1 ii 1.241.1; call _do_rollback
 [[ $RC -eq 0 && "$OUT" == *"Rollback successful"* ]] && ok "same version: plain success" || no "same version" "rc=$RC $OUT"
 fresh 1.242.0 ii 1.242.0; call _do_rollback
-[[ $RC -eq 0 && "$OUT" != *"Rollback successful"* && "$OUT" == *"files of NFTBan 1.241.1 are restored"*"Not finished"*"says 1.242.0"*"dpkg -i <the nftban 1.241.1 .deb file>"* ]] \
+[[ $RC -eq 3 && "$OUT" != *"Rollback successful"* && "$OUT" == *"files of NFTBan 1.241.1 are restored"*"Not finished"*"says 1.242.0"*"dpkg -i <the nftban 1.241.1 .deb file>"* ]] \
     && ok "other version: files restored, record named, last step named" || no "other version" "rc=$RC $OUT"
 [[ "$(cat "$R/usr/sbin/nftban")" == 1.241.1 ]] && ok "control: the files are really restored" || no "files"
 fresh 1.242.0 iF 1.242.0 "1 iF\n1 iF"; call _do_rollback
-[[ $RC -eq 0 && "$OUT" != *"Rollback successful"* && "$OUT" == *"Not finished"* ]] && ok "from a failed state: no plain success" || no "failed state" "rc=$RC $OUT"
+[[ $RC -eq 3 && "$OUT" != *"Rollback successful"* && "$OUT" == *"Not finished"* ]] && ok "from a failed state: no plain success" || no "failed state" "rc=$RC $OUT"
+
+echo "=== L. automatic update: the mail tells the real result of the rollback ==="
+blk="$(sed -n '/_update_log WARN "Attempting auto-rollback/,/^        else$/p' "$LIB/cli/cmd_update.sh" | sed '$d')"
+mail() { ( set -o pipefail; _update_log() { :; }; _update_notify_email() { echo "$4"; }; pre_update_version=1; latest_version=2
+    eval "_do_rollback() { echo text; return $1; }; f() { $blk
+}"; f ); }
+[[ -n "$blk" && "$(mail 0)" == *"rolled back successfully"* ]] && ok "finished" || no "mail finished" "$(mail 0)"
+[[ "$(mail 3)" == *"package is not finished"* && "$(mail 3)" != *success* ]] && ok "files only: own text, no success" || no "mail files only" "$(mail 3)"
+[[ "$(mail 1)" == *"rollback also failed"* ]] && ok "failed" || no "mail failed" "$(mail 1)"
 
 echo "RESULT: pass=$PASS fail=$FAIL"
 [[ $FAIL -eq 0 ]]

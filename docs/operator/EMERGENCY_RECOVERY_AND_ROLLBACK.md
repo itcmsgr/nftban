@@ -116,7 +116,7 @@ file aside with the `mv` command it prints, then run `nftban rollback` again.
 
 A rollback restores files, not the package database. As of v1.242 its output says so when the two then
 name different versions, and it names the command that finishes the step: install the package of the
-restored version (`dpkg -i` or `rpm -Uvh --replacepkgs --oldpackage`). Until then `nftban update` makes
+restored version (`dpkg -i` or `rpm -Uvh --replacepkgs --oldpackage`). The exit code is then 3. Until then `nftban update` makes
 no new backup and deletes none. Up to v1.241.1 a backup taken after a rollback got
 its name from the package database, so its name and its content can differ; v1.242 refuses such a
 backup. As of v1.242 the name comes from the installed files.

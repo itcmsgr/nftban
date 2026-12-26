@@ -73,7 +73,7 @@ Update, backup and install
 - Large feed lists (more than about 11,900 entries) are no longer reported as unavailable after a rebuild.
 - Update backups are ordered by creation time. A failed backup is removed. Rollback and repair test the backup before they restore it, print which one is used and why, and refuse a damaged or mismatched one.
 - `nftban update` makes no new backup while the installation is mixed or failed, so the last good backup stays. The check at the end of an update and `nftban update verify` compare the package record with the program files, and `verify` checks each SSH port.
-- `nftban rollback` says when the package record still names another version, and names the command that finishes it.
+- `nftban rollback` says when the package record still names another version, names the command that finishes it, and ends with exit code 3.
 - The version lookup and the download of the checksums have a time limit.
 - Automatic update installs nothing on a server where NFTBan is switched off.
 - `install/download-binaries.sh` (source tree) installs a package or binary only when its exact name and hash are in the release `SHA256SUMS`; otherwise it installs nothing and exits non-zero.

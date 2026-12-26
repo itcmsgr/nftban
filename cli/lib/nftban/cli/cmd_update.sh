@@ -806,8 +806,7 @@ _cmd_update_main_locked() {
         else
             _update_log ERROR "Update failed"
             _update_log INFO "Run 'nftban update repair' to fix broken install state"
-            _update_log INFO "Run 'nftban update rollback' to restore previous version"
-            _update_log INFO "Run 'nftban update force' to force reinstall"
+            _update_log INFO "It names the next step; it changes no version"
         fi
         echo ""
         echo "  Log: $UPDATE_LOG_FILE"
@@ -1666,7 +1665,7 @@ _cmd_update_repair() {
     else
         echo "  Repair is not complete"
         [[ $ic -ne 1 ]] || _repair_next_steps
-        echo "  No backup was restored. To go back to the newest backup: nftban rollback"
+        echo "  No backup was restored."
         echo "  Do not use --force-all / --nodeps: they hide the failure instead of fixing it."
     fi
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -2140,7 +2139,9 @@ _cmd_update_verify() {
                     echo "    $line"
                 done || _rb_rc=$?
                 # Check rollback result
-                if [[ $_rb_rc -ne 0 ]]; then
+                if [[ $_rb_rc -eq 3 ]]; then
+                    echo "  Rollback: files restored, package not finished — a person must do the step named above"
+                elif [[ $_rb_rc -ne 0 ]]; then
                     echo "  Rollback: NOT done (reason above) — manual intervention required"
                 elif command -v nft &>/dev/null && nft list tables 2>/dev/null | grep >/dev/null 2>&1 nftban; then
                     echo "  Rollback: firewall authority restored"
@@ -3097,11 +3098,16 @@ _cmd_update_auto_run() {
         # Auto-rollback if enabled
         if [[ "${NFTBAN_UPDATE_AUTO_ROLLBACK:-true}" == "true" ]]; then
             _update_log WARN "Attempting auto-rollback..."
-            if _do_rollback 2>&1 | while IFS= read -r line; do
+            local _rb_rc=0
+            _do_rollback 2>&1 | while IFS= read -r line; do
                 _update_log INFO "  $line"
-            done; then
-                _update_log OK "Rollback finished (its result is above)"
+            done || _rb_rc=$?
+            if [[ $_rb_rc -eq 0 ]]; then
+                _update_log OK "Rollback successful"
                 _update_notify_email "failure" "$pre_update_version" "$latest_version" "Update failed, rolled back successfully"
+            elif [[ $_rb_rc -eq 3 ]]; then
+                _update_log WARN "Rollback not finished: the files of the old version are restored, the package is not (step above)"
+                _update_notify_email "failure" "$pre_update_version" "$latest_version" "Update failed. The files of the old version are restored, but the package is not finished: a person must install the package of that version. The log and 'nftban status' name the step."
             else
                 _update_log ERROR "Rollback failed!"
                 _update_notify_email "failure" "$pre_update_version" "$latest_version" "Update failed and rollback also failed - manual intervention required"

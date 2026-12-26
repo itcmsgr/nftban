@@ -263,7 +263,8 @@ Notes:
     nothing is changed, the exit code is 1, and the newest usable backup is
     named. Another backup is never chosen automatically.
   * It restores files, not the package record. When the two then name different
-    versions, the output says so and names the command that finishes it.
+    versions, the output says so and names the command that finishes it. The
+    exit code is then 3.
   * To install a published version instead: nftban update github <version>
 ROLLBACK_HELP
     return 0
@@ -362,6 +363,7 @@ _do_rollback() {
             _update_log OK "The files of NFTBan $_IC_FILES are restored from the backup"
             _update_log WARN "Not finished: $_IC_WHY"
             _update_log INFO "To finish, install the package of that version: $(_install_package_step "$_IC_FILES")"
+            return 3   # restored, but one step is left for the operator
         else
             _update_log OK "Rollback successful"
         fi
