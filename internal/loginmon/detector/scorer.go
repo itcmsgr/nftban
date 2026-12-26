@@ -380,6 +380,14 @@ func (s *Scorer) banLevel(state *IPState, v Verdict) int {
 	return 0
 }
 
+// ForgetRecentBan ends the duplicate-ban suppression of ip: its last ban was not applied or was
+// removed, so the next decision must ask for a ban again.
+func (s *Scorer) ForgetRecentBan(ip netip.Addr) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.recentBans, ip)
+}
+
 // checkThresholds determines if a ban should be triggered
 func (s *Scorer) checkThresholds(ip netip.Addr, state *IPState, v Verdict) *BanAction {
 	score := state.Score

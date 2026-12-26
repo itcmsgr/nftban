@@ -46,6 +46,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -240,6 +241,8 @@ func (m *Module) Init(bus *eventbus.Bus) error {
 
 	m.status.Enabled = m.config.Enabled
 
+	m.followBanOutcome(bus)
+
 	// v1.80 Phase E: subscribe to ban events for the pipeline aggregator.
 	// When a ban is issued by the legacy scorer, the pipeline records it so
 	// the Effective-axis ratio (bans/events) is computed against real data.
@@ -267,6 +270,18 @@ func (m *Module) Init(bus *eventbus.Bus) error {
 	}
 
 	return nil
+}
+
+// followBanOutcome: a ban that was not applied, or that an operator removed, no longer holds back
+// the next ban of the same address (v1.242; the window must only stop duplicates of a ban in force).
+func (m *Module) followBanOutcome(bus *eventbus.Bus) {
+	forget := func(e eventbus.Event) {
+		if ip, err := netip.ParseAddr(e.IP); err == nil && m.scorer != nil {
+			m.scorer.ForgetRecentBan(ip)
+		}
+	}
+	bus.Subscribe(eventbus.EventBanFailed, forget)
+	bus.Subscribe(eventbus.EventUnban, forget)
 }
 
 // initPipeline creates and registers sources/watchers/parsers for the Go

@@ -219,6 +219,7 @@ func (d *Daemon) Run() error {
 		// finish records the outcome of this module ban.
 		finish := func(result *nftbackend.BanResult, err error) {
 			defer d.noteSetWrite()
+			d.reportBanNotApplied(e, err)
 			switch {
 			case errors.Is(err, nftlock.ErrBusy):
 				log.Printf("[BAN] NOT applied %s (source=%s): write boundary still busy after %d retries", e.IP, e.Source, detectorBanBusyRetries)

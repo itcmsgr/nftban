@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/itcmsgr/nftban/internal/eventbus"
 	"github.com/itcmsgr/nftban/internal/loginmon/detector"
 )
 
@@ -69,6 +70,38 @@ func TestRecentBanWindow_MailCapStays(t *testing.T) {
 	for _, a := range got {
 		if a.Duration == 0 || a.Duration > 24*time.Hour {
 			t.Errorf("mail login failures must not give a permanent ban: %+v", a)
+		}
+	}
+}
+
+// A ban that was not applied, or was removed, must not hold back the next one. The window doubles
+// with every held-back failure (up to 5 min), so without this an address stays open that long.
+func TestRecentBanWindow_FailedOrRemovedBanIsAskedAgain(t *testing.T) {
+	for _, addr := range []string{"192.0.2.13", "2001:db8::13"} {
+		for _, outcome := range []eventbus.EventType{eventbus.EventBanFailed, eventbus.EventUnban} {
+			m := New()
+			m.scorer = detector.NewScorer(m.buildScorerConfig())
+			bus := eventbus.New()
+			m.followBanOutcome(bus)
+			fail := func() *detector.BanAction {
+				return m.scorer.RecordVerdict(detector.Verdict{IP: netip.MustParseAddr(addr), Reason: detector.ReasonSSHFailedPassword, ScoreDelta: 1, Service: "ssh"})
+			}
+			first := m.scorer.RecordVerdict(detector.Verdict{IP: netip.MustParseAddr(addr), Reason: detector.ReasonSSHFailedPassword, ScoreDelta: 50, Service: "ssh"})
+			if first == nil || fail() != nil {
+				t.Fatalf("%s: want one ban, and no duplicate while it is in force", addr)
+			}
+			// another address does not end the suppression of this one
+			bus.Publish(eventbus.NewEvent(outcome, ModuleName).WithIP("192.0.2.99"))
+			bus.Publish(eventbus.NewEvent(outcome, ModuleName).WithIP(addr))
+			var again *detector.BanAction
+			for i := 0; again == nil && i < 9; i++ { // 9 more points stay below the next level
+				time.Sleep(50 * time.Millisecond)
+				again = fail()
+			}
+			if again == nil || again.Duration != first.Duration {
+				t.Errorf("%s after %s: got %+v, want the same ban again", addr, outcome, again)
+			}
+			bus.Close()
 		}
 	}
 }

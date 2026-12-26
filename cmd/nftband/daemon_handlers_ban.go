@@ -739,3 +739,15 @@ func unbanStatus(removed bool) string {
 	}
 	return "not_banned"
 }
+
+// reportBanNotApplied tells the module that asked for ban e that it is not in the firewall, so that
+// the module asks again at the next detection (v1.242). Nothing is sent when err is nil.
+func (d *Daemon) reportBanNotApplied(e eventbus.Event, err error) {
+	if err == nil {
+		return
+	}
+	d.bus.Publish(eventbus.NewEvent(eventbus.EventBanFailed, e.Source).
+		WithIP(e.IP).
+		WithSeverity(eventbus.SeverityWarning).
+		WithMessage("ban not applied, the next detection asks for it again: " + err.Error()))
+}

@@ -61,7 +61,7 @@ Bans and firewall
 
 Detection
 - BotScan reads the rest of a rotated log, does not read the same requests twice, and does not report a quiet scan as a blind one.
-- LoginMon does not repeat the same ban for one burst of failures; a stronger ban is never held back.
+- LoginMon does not repeat the same ban for one burst of failures. A stronger ban is never held back, and a ban that could not be applied, or that you removed, is asked for again at the next failure.
 - The PortScan log names the address that was handled.
 
 Update, backup and install
