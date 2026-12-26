@@ -85,7 +85,9 @@ COMMANDS:
     disable             Disable port scan detection
     status              Show detection status and configuration, with the
                         SYN log coverage (kernel counters; --json: log_coverage)
-    check               Run manual port scan check (parse logs)
+    check [--ban]       Report the port scans in the recent log lines; nothing is
+                        banned or changed. --ban runs the detector once: it acts
+                        as configured (PORTSCAN_CLASSIC_ACTION)
     history             Show detected scans (last 24 hours)
     stats               Show port scan statistics
     sync                Sync port scan logs from the journal
@@ -160,7 +162,7 @@ EXAMPLES:
     # Show detection status
     nftban portscan status
 
-    # Run manual check (parse logs)
+    # Report the port scans in the recent log lines (no ban)
     nftban portscan check
 
     # Show detected scans
@@ -575,9 +577,23 @@ nftban_cmd_portscan() {
             ;;
 
         check)
+            local check_ban="" check_arg
+            for check_arg in "$@"; do
+                case "$check_arg" in
+                    --ban)  check_ban="--ban" ;;
+                    --json) ;;
+                    *)
+                        nftban_refuse_extra_args "portscan check" \
+                            "Usage: nftban portscan check [--ban]. Without --ban it only reports." "$check_arg" || return 1 ;;
+                esac
+            done
             nftban_portscan_banner
             echo ""
-            echo "🔍 Running port scan check..."
+            if [[ -n "$check_ban" ]]; then
+                echo "🔍 Running the port scan detector once (it can ban)..."
+            else
+                echo "🔍 Looking for port scans in the recent log lines (report only, no ban)..."
+            fi
             echo ""
 
             # Detect log source - support both traditional files and journalctl
@@ -610,11 +626,12 @@ nftban_cmd_portscan() {
             fi
             echo ""
 
-            nftban_portscan_check "$log_source"
+            nftban_portscan_check ${check_ban:+"$check_ban"} "$log_source" || return $?
 
             echo ""
             echo "✅ Port scan check complete"
-            echo "   Check log: ${NFTBAN_LOG_DIR:-/var/log/nftban}/portscan.log"
+            echo "   Detections of the last 24 hours: nftban portscan history"
+            [[ -n "$check_ban" ]] || echo "   To act on what is found now:     nftban portscan check --ban"
             ;;
 
         history)

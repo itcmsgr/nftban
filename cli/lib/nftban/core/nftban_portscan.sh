@@ -1736,7 +1736,7 @@ nftban_portscan_status() {
     echo "  nftban portscan enable         - Enable port scan detection"
     echo "  nftban portscan disable        - Disable port scan detection"
     echo "  nftban portscan history        - View detected port scans"
-    echo "  nftban portscan check          - Run manual detection now"
+    echo "  nftban portscan check          - Report the port scans in the recent log lines (no ban)"
     echo "  nftban portscan sync           - Sync logs from journalctl"
     echo "  nftban portscan help           - Show all available commands"
     echo ""
@@ -1871,7 +1871,14 @@ fi
 
 # Check/process logs for portscan detection
 # Supports both traditional log files and journalctl
+# nftban_portscan_check [--ban] SOURCE — reports the port scans in the recent log lines. Only with --ban
+# does it act like the detector (ban, alert, event, read position).
 nftban_portscan_check() {
+    local _PORTSCAN_CLASSIC_REPORT_ONLY=true
+    if [[ "${1:-}" == "--ban" ]]; then
+        _PORTSCAN_CLASSIC_REPORT_ONLY=false
+        shift
+    fi
     local log_source="${1:-}"
 
     # Load classic module if needed
@@ -1923,6 +1930,9 @@ nftban_portscan_check() {
     echo "Detection Summary:"
     echo "  IPs tracked: $tracked"
     echo "  IPs blocked: $blocked"
+    if [[ "$_PORTSCAN_CLASSIC_REPORT_ONLY" == true ]]; then
+        echo "  This was a report: nothing was banned and nothing was changed."
+    fi
 
     return 0
 }

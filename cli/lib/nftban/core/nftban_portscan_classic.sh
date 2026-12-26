@@ -152,6 +152,7 @@ _nftban_portscan_classic_log() {
 # Uses journald (preferred) for rotation-safe, queryable storage.
 
 _nftban_portscan_emit_event() {
+    [[ "${_PORTSCAN_CLASSIC_REPORT_ONLY:-false}" != true ]] || return 0
     local src="$1"
     local dst="$2"
     local dpt="$3"
@@ -280,6 +281,9 @@ declare -g _PORTSCAN_CLASSIC_EVIDENCE_START=""
 declare -g _PORTSCAN_CLASSIC_EXCLUDED_MALFORMED=0 _PORTSCAN_CLASSIC_EXCLUDED_STALE=0 _PORTSCAN_CLASSIC_EXCLUDED_FUTURE=0
 # v1.239 (BUG-PORTSCAN-CYCLE-STOPS-AFTER-A-FAILED-BAN): refused bans in the running cycle.
 declare -g _PORTSCAN_CLASSIC_BAN_FAILURES=0
+# v1.242: true only inside 'nftban portscan check' without --ban: what is found is printed; no ban, no
+# alert, no event, no saved state and no moved read position.
+declare -g _PORTSCAN_CLASSIC_REPORT_ONLY=false
 declare -ga _PORTSCAN_CLASSIC_EVIDENCE_WINDOWS=()
 declare -g _PORTSCAN_CLASSIC_EVENT_EPOCH="" _PORTSCAN_CLASSIC_EPOCH_CACHE_KEY="" _PORTSCAN_CLASSIC_EPOCH_CACHE_VAL=""
 
@@ -302,6 +306,7 @@ nftban_portscan_classic_init_state() {
 
 # Save state to disk
 nftban_portscan_classic_save_state() {
+    [[ "${_PORTSCAN_CLASSIC_REPORT_ONLY:-false}" != true ]] || return 0
     local state_file="${PORTSCAN_CLASSIC_STATE_FILE}"
     local state_dir
     state_dir=$(dirname "$state_file")
@@ -1091,6 +1096,7 @@ _nftban_portscan_classic_report_skip() {
 # journal <-> file), not every minute; an explicit journal choice that cannot be
 # honoured is a WARN every cycle.
 _nftban_portscan_classic_report_source() {
+    [[ "${_PORTSCAN_CLASSIC_REPORT_ONLY:-false}" != true ]] || return 0
     local src="$1" mark="${PORTSCAN_CLASSIC_CURSOR_DIR}/source.effective" prev=""
     if [[ "${PORTSCAN_CLASSIC_USE_JOURNALCTL:-auto}" == "true" && "$src" != "journalctl" ]]; then
         _nftban_portscan_classic_log "WARN" "PORTSCAN_INPUT_SOURCE USE_JOURNALCTL=true but journalctl is unavailable; reading ${src}"
@@ -1108,6 +1114,10 @@ nftban_portscan_classic_process_logs() {
     # BUGFIX v1.78.1: Self-initialize config before using variables
     # Invariant: No module function may assume config is loaded by its caller
     nftban_portscan_classic_load_config 2>/dev/null || true
+    # A report reads the recent lines beside the detector: its read position is neither used nor moved.
+    if [[ "${_PORTSCAN_CLASSIC_REPORT_ONLY:-false}" == true ]]; then
+        local PORTSCAN_CLASSIC_CURSOR_ENABLED=false
+    fi
 
     local log_source
     log_source=$(nftban_portscan_classic_find_log) || {
@@ -1893,6 +1903,15 @@ nftban_portscan_classic_handle_detection() {
     local scan_type="$2"
 
     local action="${PORTSCAN_CLASSIC_ACTION}"
+
+    if [[ "${_PORTSCAN_CLASSIC_REPORT_ONLY:-false}" == true ]]; then
+        if [[ "$scan_type" == "generic-observe" ]]; then
+            echo "  Seen:  $ip, activity on several ports, below the limit for a ban"
+        else
+            echo "  Found: $ip, $scan_type scan"
+        fi
+        return 0
+    fi
 
     # v1.149.0: an uncorroborated "generic" detection is observe-only — it is
     # logged/alerted but NEVER auto-banned, regardless of PORTSCAN_CLASSIC_ACTION.

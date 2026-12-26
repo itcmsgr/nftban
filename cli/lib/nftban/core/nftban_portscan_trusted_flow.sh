@@ -200,6 +200,8 @@ _ptf_state_get() { [[ -f "$_PTF_STATE_FILE" ]] || { echo ""; return; }
 # temp is removed on ANY exit path, and the trap is cleared once the rename has
 # succeeded so the now-canonical file is never touched.
 _ptf_state_set() { # key value  (atomic replace)
+    # A report ('nftban portscan check') must not use up the detector's rate window.
+    [[ "${_PORTSCAN_CLASSIC_REPORT_ONLY:-false}" != true ]] || return 0
     mkdir -p "$(dirname "$_PTF_STATE_FILE")" 2>/dev/null || return 0
     local tmp; tmp="$(mktemp "${_PTF_STATE_FILE}.XXXXXX" 2>/dev/null)" || return 0
     # RETURN scope, not EXIT: this is a library function on a hot path — an EXIT trap

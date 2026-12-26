@@ -969,8 +969,10 @@ portscan:
       options:
         --json: {type: bool, description: "Output in JSON format"}
     check:
-      mutates: false
-      description: "Run manual port scan check (parse logs)"
+      mutates: conditional
+      description: "Report port scans in the recent log lines; only --ban acts on them"
+      options:
+        --ban: {type: bool, description: "Run the detector once: ban or alert as configured"}
     history:
       mutates: false
       description: "Show detected scans (last 24 hours)"
@@ -3596,7 +3598,7 @@ update:
       description: "Force reinstall/update"
     repair:
       mutates: true
-      description: "Fix broken install"
+      description: "Finish an interrupted install; restores no backup"
     auto:
       mutates: true
       description: "Manage auto-update timer"
