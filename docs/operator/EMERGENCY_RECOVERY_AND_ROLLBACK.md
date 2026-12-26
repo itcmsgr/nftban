@@ -112,10 +112,12 @@ As of v1.242 the archive is checked before the first change: it must be readable
 `/usr/lib/nftban/VERSION`, `/usr/sbin/nftban` and `/etc/nftban`, and contain the version that its name
 says. The rollback prints the chosen backup and the reason. If the check fails, it changes nothing,
 exits 1 and names the newest usable backup. It does not switch to that one by itself: set the unusable
-file aside with the `mv` command it prints, then run `nftban rollback` again. `nftban update repair`
-makes the same check before it restores a backup.
+file aside with the `mv` command it prints, then run `nftban rollback` again.
 
-A rollback restores files, not the package database. Up to v1.241.1 a backup taken after a rollback got
+A rollback restores files, not the package database. As of v1.242 its output says so when the two then
+name different versions, and it names the command that finishes the step: install the package of the
+restored version (`dpkg -i` or `rpm -Uvh --replacepkgs --oldpackage`). Until then `nftban update` makes
+no new backup and deletes none. Up to v1.241.1 a backup taken after a rollback got
 its name from the package database, so its name and its content can differ; v1.242 refuses such a
 backup. As of v1.242 the name comes from the installed files.
 
@@ -127,7 +129,7 @@ install with the backup.
 Related recovery verbs (printed by the update-failure message):
 
 ```bash
-nftban update repair      # fix broken package state, clear immutable flags, optional backup restore
+nftban update repair      # finish an interrupted install; as of v1.242 it restores no backup
 nftban update force       # re-run the update ignoring the abort guard
 nftban update recommit    # re-validate the current install without a restart (nftban-installer --revalidate)
 ```

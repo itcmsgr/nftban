@@ -26,6 +26,8 @@ v1.242.0 corrects what NFTBan reports, what an update does and how network bans 
 - **Some update backups are refused by `nftban rollback`.** A backup made by v1.241.1 after a rollback can hold another version than its name says.
 - **Stored mail older than 24 hours is dropped once.** The mail queue did not send up to v1.241.1; old messages are not sent late. The log has one line with the number.
 - **`nftban mail setup --all` switches on the daily report email only.** The four settings it wrote before had no sender. NFTBan sends no email for a ban, a login or a critical health result; the status says so.
+- **`nftban update repair` restores no backup any more.** It could put the program files of an old backup over the new version, also when only another package was broken or `dpkg` was busy. It now finishes the open package steps, changes nothing while the package manager is busy, and reports success only when the package is configured and the program files have the same version. Otherwise it prints the next step. To go back, use `nftban rollback`.
+- **`nftban portscan check` only reports.** It ran the detector and could ban. `nftban portscan check --ban` does that. Automatic detection has not changed.
 
 ### Added
 
@@ -50,7 +52,7 @@ v1.242.0 corrects what NFTBan reports, what an update does and how network bans 
 
 Bans and firewall
 - A permanent network ban stays when a timed ban beside, inside or around it ends, and a timed network ban ends on time after a sync, reload or rebuild.
-- A full sync, reload or rebuild keeps the permanent network bans when a ban source cannot be read, names the file and loads the other sources.
+- A full sync, reload or rebuild keeps the permanent network bans when a ban source cannot be read, names the file and loads the other sources. A `blacklist.d` or `geoban.d` that is a broken link counts as unreadable, not as empty.
 - After `nftban enable`, a rollback starts the firewall again that `enable` had switched off.
 - Stopping `nftban-firewall-init.service` no longer deletes the firewall tables.
 - Uninstall and firewall restore take the write lock before the first change; when it stays busy they stop with exit 75 and change nothing.
@@ -70,12 +72,16 @@ Update, backup and install
 - The installer stops the metrics exporter before the daemon, so the stop does not run into its time limit.
 - Large feed lists (more than about 11,900 entries) are no longer reported as unavailable after a rebuild.
 - Update backups are ordered by creation time. A failed backup is removed. Rollback and repair test the backup before they restore it, print which one is used and why, and refuse a damaged or mismatched one.
+- `nftban update` makes no new backup while the installation is mixed or failed, so the last good backup stays. The check at the end of an update and `nftban update verify` compare the package record with the program files, and `verify` checks each SSH port.
+- `nftban rollback` says when the package record still names another version, and names the command that finishes it.
+- The version lookup and the download of the checksums have a time limit.
 - Automatic update installs nothing on a server where NFTBan is switched off.
 - `install/download-binaries.sh` (source tree) installs a package or binary only when its exact name and hash are in the release `SHA256SUMS`; otherwise it installs nothing and exits non-zero.
 
 Settings, mail and reports
 - `nftban mail setup` and `nftban update auto enable` keep your other settings and comments in the override file.
 - `nftban config set` and similar commands store a value unchanged or refuse it before the file is touched. A value with surrounding quotation marks is refused.
+- `nftban config` accepts keys with a digit, such as `BOTSCAN_404_BAN`.
 - The mail queue sends stored mail. RBL alerts are sent, and the test command says what happened. The test mail of `nftban report email-setup` is sent.
 - `nftban connector push` reports success only after delivery. For syslog over UDP it says that receipt is not confirmed.
 - `nftban metrics enable` switches the export on; `disable` leaves services that NFTBan did not write running.
@@ -94,7 +100,7 @@ Security hardening
 - **Automatic installation of updates does not complete.** `nftban update auto enable` says so. The daily check works. Install with `nftban update`.
 - A ban source that cannot be read: after a reboot there is nothing in the kernel to keep; while the file is unreadable, ranges removed from other files stay too.
 - `nftban rollback` does not set the immutable flag of two files again; the output gives the command.
-- `nftban update repair` can report success while the package is not fully configured. Check with `nftban update verify`.
+- `nftban rollback` restores files, not the package record. Until you install the package of that version, `nftban status` says that the installation is not complete.
 - Some commands ignore `--json`, or print text when they fail. The list is in `scripts/ci/data/cli-output-contract-exceptions.tsv`.
 - Packages and binaries exist for x86_64 only.
 - Taking over from a standard ufw or iptables-services setup needs the operator's own steps.

@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-25"
-# meta:description="Backups were ordered by the version in the name: after a downgrade the new backup was deleted by the retention, and rollback and repair took an older one. A failed backup stayed on the disk and was the first candidate. Runs the REAL backup, list, rollback and repair functions with real tar archives, on a copy whose root directory is a temporary directory: the newest by time is kept, listed first and restored, in several timezones and locales; a backup that fails (file size limit) leaves no file; a newest archive that is damaged, lacks an expected file or contains another version than its name says makes rollback and repair stop with an error before any change, and the newest usable backup is named but not used; the chosen backup and the reason are printed. Package state and immutable flags are recorders."
+# meta:description="Backups were ordered by the version in the name: after a downgrade the new backup was deleted by the retention, and rollback took an older one. A failed backup stayed on the disk and was the first candidate. Runs the REAL backup, list and rollback functions (and repair, which restores no backup) with real tar archives, on a copy whose root directory is a temporary directory: the newest by time is kept, listed first and restored, in several timezones and locales; a backup that fails (file size limit) leaves no file; a newest archive that is damaged, lacks an expected file or contains another version than its name says makes rollback stop with an error before any change, and the newest usable backup is named but not used; the chosen backup and the reason are printed. Package state and immutable flags are recorders."
 # meta:input="cmd_update.sh, cmd_update_backup.sh (repo, read-only)"
 # meta:output="Pass/fail assertions; exit 0 on all-pass, 1 on any failure, 2 NOT_EXECUTED"
 # meta:depends="bash,find,grep,gzip,head,mktemp,sed,sha256sum,sort,stat,tail,tar,touch"
@@ -58,8 +58,7 @@ for f in cmd_update.sh cmd_update_backup.sh; do
         -e 's#\$EUID -ne 0#0 -ne 0#g' "$LIB/cli/$f" > "$T/lib/cli/$f"
 done
 if grep -nE 'tar .*-C /( |$)' "$T/lib/cli/cmd_update.sh" "$T/lib/cli/cmd_update_backup.sh" \
-    || [[ "$(grep -c -- "-C $R " "$T/lib/cli/cmd_update_backup.sh")" -lt 2 ]] \
-    || [[ "$(grep -c -- "-C $R " "$T/lib/cli/cmd_update.sh")" -lt 1 ]]; then
+    || [[ "$(grep -c -- "-C $R " "$T/lib/cli/cmd_update_backup.sh")" -lt 2 ]]; then
     echo "NOT_EXECUTED: a restore of the subject is not confined to the sandbox" >&2; exit 2
 fi
 
@@ -72,7 +71,7 @@ call() {
             source "$NFTBAN_LIB_DIR/cli/cmd_update.sh" || exit 99
             _v="$1"; shift
             _get_current_version() { echo "$_v"; }
-            dpkg() { return 1; }
+            dpkg() { return 1; }; dpkg-query() { return 1; }; rpm() { return 1; }
             _fix_broken_dpkg() { echo package-state >> "$REC"; return 1; }
             _remove_immutable_flags() { echo flags >> "$REC"; }
             _restore_owned_immutable_flags() { :; }
@@ -120,7 +119,7 @@ for env in "UTC C" "Pacific/Kiritimati C.UTF-8" "America/Los_Angeles $other"; do
     [[ $RC -eq 0 && "$(installed)" == downgraded && "$OUT" == *"Chosen backup: $(basename "${new:-none}" .tar.gz)"*"Reason: "*"contains NFTBan 1.241.1, as its name says"* ]] \
         && ok "[$env] rollback restores the newest and says why" || no "[$env] rollback restored '$(installed)' (rc=$RC)"
     content broken; call 1.241.1 _cmd_update_repair
-    [[ $RC -eq 0 && "$(installed)" == downgraded ]] && ok "[$env] repair restores the newest" || no "[$env] repair restored '$(installed)' (rc=$RC)"
+    [[ "$(installed)" == broken && "$OUT" != *"Chosen backup"* ]] && ok "[$env] repair restores no backup" || no "[$env] repair restored '$(installed)' (rc=$RC)"
 done
 unset TZ LC_ALL
 fresh
@@ -176,7 +175,8 @@ for kind in cut checksum empty version nofile noversion; do
         && ok "$kind: names the refused backup, the reason and the usable backup" || no "$kind: the message names no other backup"
     content current; before="$(state)"
     call 1.242.0 _cmd_update_repair
-    [[ $RC -ne 0 && "$(state)" == "$before" && "$OUT" == *"Newest usable backup"* ]] && ok "$kind: repair restores nothing and fails" || no "$kind: repair rc=$RC, installed now: $(installed)"
+    [[ "$(state)" == "$before" ]] && ok "$kind: repair changes no file" || no "$kind: repair rc=$RC, installed now: $(installed)"
+    call 1.242.0 _do_rollback
 done
 # The advice that is printed works.
 while IFS= read -r line; do bash -c "$line"; done < <(sed -n "s/^.*\(mv '[^']*' '[^']*'\).*\$/\1/p" <<< "$OUT")

@@ -678,7 +678,11 @@ _cmd_update_main_locked() {
 
     # Create backup (H14 fix: abort if backup fails unless --force)
     _update_phase 1 "Backup"
-    if ! _create_backup; then
+    local _skip_why=""
+    if [[ "$source" == github ]] && _skip_why="$(_backup_skip_reason)"; then
+        _update_log WARN "No new backup: $_skip_why"
+        _update_log INFO "The existing backups are kept, none is deleted. The update goes on; it installs the package again."
+    elif ! _create_backup; then
         if [[ "$_NFTBAN_UPDATE_FORCE" -eq 1 ]]; then
             _update_log WARN "Backup failed but continuing (--force mode)"
         else
@@ -959,6 +963,18 @@ _cmd_update_main_locked() {
     else
         _update_log WARN "VERSION: could not determine installed version"
     fi
+    # The version above is the package record. After a package update the program files must be of the
+    # same version. (An update from git or a local tree replaces files and leaves the record.)
+    local _mixed_rc=2
+    if [[ "$source" == github ]]; then
+        _mixed_rc=0; _install_consistent || _mixed_rc=$?
+    fi
+    if [[ $_mixed_rc -eq 1 ]]; then
+        _update_log ERROR "Installation: $_IC_WHY"
+        _verify_fail=1
+    elif [[ $_mixed_rc -eq 0 ]]; then
+        _update_log OK "Installation: package record and program files are both $_IC_FILES"
+    fi
 
     # V6: Invariant validation — kernel schema matches installed code expectations
     # v1.84 A2-3: Use Go validator instead of shell invariant validator.
@@ -1013,7 +1029,11 @@ _cmd_update_main_locked() {
         echo ""
         _update_log ERROR "Post-update verification failed"
         _update_log INFO "Run 'nftban update verify' to re-check"
-        _update_log INFO "Run 'nftban update rollback' to restore previous version"
+        if [[ $_mixed_rc -eq 1 ]]; then
+            _update_log INFO "Install the package again: $(_install_package_step "$_IC_RECORD")"
+        else
+            _update_log INFO "Run 'nftban update rollback' to restore previous version"
+        fi
         echo ""
         echo "  Log: $UPDATE_LOG_FILE"
         echo ""
@@ -1536,14 +1556,45 @@ _update_repair_summary() {
     return 1
 }
 
-_cmd_update_repair() {
-    # Repair a broken nftban installation
-    # This is the nuclear option - fixes dpkg, removes immutable flags,
-    # and optionally restores from backup
-    #
-    # Designed to work even when nftban itself is partially broken,
-    # e.g., after a dpkg failure mid-install
+# _dpkg_lock_holder — prints "process NAME, pid N" when another process holds a dpkg lock; 1 when none does.
+# Read from /proc/locks: no helper program is needed, and the lock files are never touched.
+_dpkg_lock_holder() {
+    local f ino pid name
+    for f in /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock; do
+        ino="$(stat -c %i "$f" 2>/dev/null)" || continue
+        pid="$(awk -v i="$ino" '{ n = split($6, a, ":") } $4 == "WRITE" && a[n] == i { p = $5 } END { print p }' "${NFTBAN_PROC_LOCKS:-/proc/locks}" 2>/dev/null)" || pid=""
+        [[ "$pid" =~ ^[0-9]+$ ]] || continue
+        name="$(cat "/proc/$pid/comm" 2>/dev/null)" || name=""
+        printf 'process %s, pid %s' "${name:-unknown}" "$pid"
+        return 0
+    done
+    return 1
+}
 
+# _repair_next_steps — the steps that finish the installation, by what is wrong with it (_IC_*). A package
+# that is not configured gets the same steps that the package itself prints (packaging/deb/postinst).
+_repair_next_steps() {
+    local class=""
+    if [[ "$_IC_FILES" != "$_IC_RECORD" ]]; then
+        echo "  Next: install the package again:"
+        echo "    $(_install_package_step "$_IC_RECORD")"
+        return 0
+    fi
+    class="$(sed -n 's/^RECOVERY_CLASS=//p' "${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/install_state" 2>/dev/null | head -n 1)" || class=""
+    echo "  Next: remove the cause that is named above, then:"
+    if [[ "$class" == REPAIR ]]; then
+        echo "    1. /usr/lib/nftban/bin/nftban-installer --repair"
+        echo "    2. dpkg --configure -a"
+    else
+        echo "    dpkg --configure -a"
+    fi
+}
+
+_cmd_update_repair() {
+    # Finish an interrupted NFTBan installation: package state and NFTBan-owned immutable flags.
+    # v1.242 (owner 2026-12-26): it never restores a backup. That put old program files over a new
+    # package, also on a healthy host where only another package was broken or dpkg was busy. Going
+    # back to a backup is 'nftban rollback'.
 
     # Check root
     if [[ $EUID -ne 0 ]]; then
@@ -1555,120 +1606,54 @@ _cmd_update_repair() {
     _update_log INFO "Starting nftban repair..."
     echo ""
 
-    local repair_status=0
+    local repair_status=0 has_dpkg=0 holder="" ic=0 others=""
+    if command -v dpkg &>/dev/null; then has_dpkg=1; fi
+
+    if [[ $has_dpkg -eq 1 ]] && holder="$(_dpkg_lock_holder)"; then
+        _update_log ERROR "The package manager is busy ($holder). Nothing was changed."
+        _update_log INFO "Wait until it has finished, then run again: nftban update repair"
+        return 1
+    fi
 
     # Step 1: v1.234 — refuse on restrictions NFTBan does not own; unlock only
     # NFTBan-owned +i (re-locked at the end of repair).
-    echo "  [1/4] Checking immutable/read-only restrictions..."
+    echo "  [1/3] Checking immutable/read-only restrictions..."
     if ! _remove_immutable_flags; then
         _update_log ERROR "Repair refused: see the restricted paths above (nothing was changed)"
         return 1
     fi
 
-    # Step 2: Fix broken dpkg state (first pass)
+    # Step 2: finish what dpkg has open. The result is read from the package in step 3: a first try
+    # that failed, or another broken package, is not a failure of NFTBan.
     echo ""
-    echo "  [2/4] Checking dpkg state..."
-    if command -v dpkg &>/dev/null; then
-        if ! _fix_broken_dpkg; then
-            _update_log WARN "First dpkg repair pass had issues"
-            repair_status=1
-        fi
-    else
-        _update_log INFO "Not a dpkg-based system, skipping dpkg repair"
-    fi
-
-    # Step 3: Re-run dpkg configure to ensure clean state
-    echo ""
-    echo "  [3/4] Running dpkg configure (ensure clean state)..."
-    if command -v dpkg &>/dev/null; then
-        # Force remove any lock files that might be stale
-        if [[ -f /var/lib/dpkg/lock-frontend ]]; then
-            # Check if dpkg is actually running
-            if ! fuser /var/lib/dpkg/lock-frontend &>/dev/null 2>&1; then
-                rm -f /var/lib/dpkg/lock-frontend 2>/dev/null || true
-                rm -f /var/lib/dpkg/lock 2>/dev/null || true
-                _update_log INFO "Removed stale dpkg lock files"
-            fi
-        fi
-
-        # v1.241: the nftban update lock file is not removed here (see the force branch in
-        # nftban_cmd_update): a leftover file does not block, and without fuser this removed a LIVE lock.
-
-        # Run dpkg configure to finalize any pending configurations
-        # (v1.241: confdef+confold — an edited conffile is kept, no prompt)
+    echo "  [2/3] Finishing open package steps..."
+    if [[ $has_dpkg -eq 1 ]]; then
+        _fix_broken_dpkg || true
+        # v1.241: confdef+confold — an edited conffile is kept, no prompt
         if dpkg --force-confdef --force-confold --configure -a 2>&1 | while read -r line; do echo "    $line"; done; then
             _update_log OK "dpkg configure completed"
         else
             _update_log WARN "dpkg configure had issues"
-            repair_status=1
-        fi
-
-        # Verify nftban package state
-        local pkg_line
-        pkg_line=$(dpkg -l nftban-core 2>/dev/null | tail -1 || dpkg -l nftban 2>/dev/null | tail -1) || true
-        if [[ -n "$pkg_line" ]]; then
-            local pkg_status
-            pkg_status=$(echo "$pkg_line" | awk '{print $1}')
-            local pkg_version
-            pkg_version=$(echo "$pkg_line" | awk '{print $3}')
-            case "$pkg_status" in
-                ii)
-                    _update_log OK "nftban package status: installed ($pkg_version)"
-                    ;;
-                iF|iU|iW|iH)
-                    _update_log WARN "nftban package status: $pkg_status ($pkg_version) - still needs attention"
-                    repair_status=1
-                    ;;
-                rc)
-                    _update_log WARN "nftban package status: removed but config remains"
-                    ;;
-                *)
-                    _update_log WARN "nftban package status: $pkg_status"
-                    ;;
-            esac
         fi
     else
-        _update_log INFO "Not a dpkg-based system, skipping dpkg configure"
+        _update_log INFO "Not a dpkg-based system, no open package steps"
     fi
 
-    # Step 4: Offer backup restore if repair couldn't fully fix things
+    # Step 3: what is installed now?
     echo ""
-    echo "  [4/4] Checking backup availability..."
-    if [[ -d "$UPDATE_BACKUP_DIR" ]]; then
-        local latest_backup=""
-        while IFS= read -r -d '' f; do
-            latest_backup="$f"
-            break
-        done < <(_backups_newest_first)
-
-        if [[ -n "$latest_backup" ]]; then
-            local backup_name
-            backup_name=$(basename "$latest_backup" .tar.gz)
-            if [[ $repair_status -ne 0 ]]; then
-                _update_log INFO "Backup available: $backup_name"
-                _update_log INFO "Restoring from backup to complete repair..."
-                if _require_usable_backup "$latest_backup" && tar -xzf "$latest_backup" -C / 2>&1; then
-                    _update_log OK "Backup restored: $backup_name"
-                    # Final dpkg configure after restore
-                    if command -v dpkg &>/dev/null; then
-                        dpkg --force-confdef --force-confold --configure -a 2>&1 | while read -r line; do echo "    $line"; done || true
-                    fi
-                    repair_status=0
-                else
-                    _update_log ERROR "Backup restore failed"
-                fi
-            else
-                _update_log OK "Backup available: $backup_name (not needed, repair succeeded)"
-            fi
-        else
-            _update_log INFO "No backups found"
-            if [[ $repair_status -ne 0 ]]; then
-                _update_log WARN "No backup to restore from"
-                _update_log INFO "Try: nftban update force"
-            fi
+    echo "  [3/3] Checking the NFTBan package and its files..."
+    _install_consistent || ic=$?
+    case "$ic" in
+        0) _update_log OK "NFTBan $_IC_FILES: the package is configured, and the program files are of the same version" ;;
+        1) _update_log ERROR "NFTBan is not completely installed: $_IC_WHY"; repair_status=1 ;;
+        *) _update_log INFO "NFTBan is not installed from a package; no package check" ;;
+    esac
+    if [[ $has_dpkg -eq 1 ]]; then
+        others="$(dpkg-query -W -f='${db:Status-Abbrev}|${Package}\n' 2>/dev/null \
+            | awk -F'|' '(substr($1,2,1) !~ /[icn]/ || substr($1,3,1) == "R") && $2 != "nftban-core" { printf "%s%s", s, $2; s = ", " }')" || others=""
+        if [[ -n "$others" ]]; then
+            _update_log WARN "Other packages are not completely installed: $others. This is not a fault of NFTBan; see: dpkg --audit"
         fi
-    else
-        _update_log INFO "No backup directory found"
     fi
 
     _restore_owned_immutable_flags || repair_status=1
@@ -1679,9 +1664,9 @@ _cmd_update_repair() {
     if [[ $repair_status -eq 0 ]]; then
         _update_repair_summary || repair_status=1
     else
-        echo "  Repair completed with warnings"
-        echo "  If issues persist, try: nftban update force"
-        echo "  Check package state first: dpkg --audit (DEB) or rpm -V nftban-core (RPM)."
+        echo "  Repair is not complete"
+        [[ $ic -ne 1 ]] || _repair_next_steps
+        echo "  No backup was restored. To go back to the newest backup: nftban rollback"
         echo "  Do not use --force-all / --nodeps: they hide the failure instead of fixing it."
     fi
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -2009,29 +1994,33 @@ _cmd_update_verify() {
 
     # VF2: SSH port in service ports (V121 dual-surface — D-NONDEFAULT-SSH-PORT-CONFIG-DRIFT-001)
     if command -v nft &>/dev/null; then
-        local _ssh_port
-        _ssh_port=$(_update_detect_ssh_port)
-        local _ssh_kernel=0
+        local _ssh_port _ssh_ports_all
         local _tbl_v4="${NFTBAN_TABLE_IPV4:-ip nftban}"
         local _tbl_v6="${NFTBAN_TABLE_IPV6:-ip6 nftban}"
-        nft list set ${_tbl_v4} tcp_ports_in 2>/dev/null | grep >/dev/null 2>&1 "\\b${_ssh_port}\\b" && _ssh_kernel=1
-        nft list set ${_tbl_v6} tcp_ports_in 2>/dev/null | grep >/dev/null 2>&1 "\\b${_ssh_port}\\b" && _ssh_kernel=1
-        local _ssh_durable=0
-        if [[ -f /etc/nftban/nftban.conf.local ]] && \
-           grep -qE "^[[:space:]]*TCP_PORTS_IN=[^#]*\\b${_ssh_port}\\b" /etc/nftban/nftban.conf.local 2>/dev/null; then
-            _ssh_durable=1
-        elif [[ -f /etc/nftban/nftban.conf.local ]] && \
-             grep -qE "^[[:space:]]*SSH_PORT=[\"']?${_ssh_port}\\b" /etc/nftban/nftban.conf.local 2>/dev/null && \
-             grep -qE "\\b${_ssh_port}\\b" /etc/nftban/generated/nftban-boot.nft 2>/dev/null; then
-            _ssh_durable=1
-        fi
-        if [[ $_ssh_kernel -eq 1 && $_ssh_durable -eq 1 ]]; then
-            _vf_check "SSH port ${_ssh_port} in service ports (kernel + durable config)" "PASS"
-        elif [[ $_ssh_kernel -eq 1 && $_ssh_durable -eq 0 ]]; then
-            _vf_check "SSH port ${_ssh_port}: kernel YES, durable config NO — lockout risk on next reload/reboot" "WARN"
-        else
-            _vf_check "SSH port ${_ssh_port} NOT in service ports — lockout risk" "FAIL"
-        fi
+        _ssh_ports_all=$(_update_detect_ssh_port)
+        # Each port alone: joined in one pattern, a missing port was not seen.
+        while IFS= read -r _ssh_port; do
+            [[ "$_ssh_port" =~ ^[0-9]+$ ]] || continue
+            local _ssh_kernel=0
+            nft list set ${_tbl_v4} tcp_ports_in 2>/dev/null | grep >/dev/null 2>&1 "\\b${_ssh_port}\\b" && _ssh_kernel=1
+            nft list set ${_tbl_v6} tcp_ports_in 2>/dev/null | grep >/dev/null 2>&1 "\\b${_ssh_port}\\b" && _ssh_kernel=1
+            local _ssh_durable=0
+            if [[ -f /etc/nftban/nftban.conf.local ]] && \
+               grep -qE "^[[:space:]]*TCP_PORTS_IN=[^#]*\\b${_ssh_port}\\b" /etc/nftban/nftban.conf.local 2>/dev/null; then
+                _ssh_durable=1
+            elif [[ -f /etc/nftban/nftban.conf.local ]] && \
+                 grep -qE "^[[:space:]]*SSH_PORT=[\"']?${_ssh_port}\\b" /etc/nftban/nftban.conf.local 2>/dev/null && \
+                 grep -qE "\\b${_ssh_port}\\b" /etc/nftban/generated/nftban-boot.nft 2>/dev/null; then
+                _ssh_durable=1
+            fi
+            if [[ $_ssh_kernel -eq 1 && $_ssh_durable -eq 1 ]]; then
+                _vf_check "SSH port ${_ssh_port} in service ports (kernel + durable config)" "PASS"
+            elif [[ $_ssh_kernel -eq 1 && $_ssh_durable -eq 0 ]]; then
+                _vf_check "SSH port ${_ssh_port}: kernel YES, durable config NO — lockout risk on next reload/reboot" "WARN"
+            else
+                _vf_check "SSH port ${_ssh_port} NOT in service ports — lockout risk" "FAIL"
+            fi
+        done <<< "$_ssh_ports_all"
     else
         _vf_check "SSH port check: nft not available" "FAIL"
     fi
@@ -2075,6 +2064,14 @@ _cmd_update_verify() {
         fi
     else
         _vf_check "VERSION: $_cur_ver (valid)" "PASS"
+    fi
+    # The package record alone does not say which files are installed.
+    local _ic_rc=0
+    _install_consistent || _ic_rc=$?
+    if [[ $_ic_rc -eq 1 ]]; then
+        _vf_check "installation: $_IC_WHY. Install the package again: $(_install_package_step "$_IC_RECORD")" "FAIL"
+    elif [[ $_ic_rc -eq 0 ]]; then
+        _vf_check "installation: package record and program files are both $_IC_FILES" "PASS"
     fi
 
     # VF6: Invariant validator
@@ -2320,7 +2317,8 @@ COMMANDS:
                         Also --force. Installs the package again when its version is
                         already installed; success only when files were replaced
     rollback            Restore previous version from backup (fixes dpkg first)
-    repair              Fix broken install (dpkg state, immutable flags, restore backup)
+    repair              Finish an interrupted install (dpkg state, immutable flags).
+                        Restores no backup; that is 'nftban rollback'
     recommit            Recompute a stale DEGRADED install_state from live post-install
                         assertions (no install/restart); → COMMITTED only if all pass
     list                List available backups
@@ -2372,7 +2370,7 @@ EXAMPLES:
     # Force reinstall (fixes dpkg state, removes immutable flags, forces overwrite)
     nftban update force
 
-    # Repair broken install (fixes dpkg, removes immutable flags, restores backup)
+    # Finish an interrupted install (package state, NFTBan immutable flags; restores no backup)
     nftban update repair
 
     # Rollback to previous version (fixes dpkg state first)
@@ -3102,7 +3100,7 @@ _cmd_update_auto_run() {
             if _do_rollback 2>&1 | while IFS= read -r line; do
                 _update_log INFO "  $line"
             done; then
-                _update_log OK "Rollback successful"
+                _update_log OK "Rollback finished (its result is above)"
                 _update_notify_email "failure" "$pre_update_version" "$latest_version" "Update failed, rolled back successfully"
             else
                 _update_log ERROR "Rollback failed!"

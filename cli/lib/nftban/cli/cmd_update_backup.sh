@@ -124,6 +124,60 @@ _require_usable_backup() {
     return 1
 }
 
+# _install_consistent — do the package record and the program files name the same version, and is the
+# package configured? 0 yes; 1 no (_IC_WHY says what differs); 2 no NFTBan package (source install).
+# Sets _IC_MGR (dpkg|rpm), _IC_RECORD, _IC_FILES, _IC_STATUS. It changes nothing.
+_install_consistent() {
+    local q=""
+    _IC_MGR=""; _IC_RECORD=""; _IC_FILES=""; _IC_STATUS=""; _IC_WHY=""
+    if command -v dpkg-query &>/dev/null && q="$(dpkg-query -W -f='${db:Status-Abbrev}|${Version}' nftban-core 2>/dev/null)" \
+        && [[ "$q" == [a-z][A-Za-z]*"|"?* && "${q:1:1}" != [cn] ]]; then
+        _IC_MGR=dpkg; _IC_STATUS="${q%%|*}"; _IC_STATUS="${_IC_STATUS//[[:space:]]/}"; _IC_RECORD="${q#*|}"
+    elif command -v rpm &>/dev/null && q="$(rpm -q --qf '%{VERSION}\n' nftban-core 2>/dev/null)"; then
+        _IC_MGR=rpm; _IC_STATUS=ii; _IC_RECORD="${q%%$'\n'*}"
+    else
+        return 2
+    fi
+    _IC_RECORD="${_IC_RECORD#*:}"; _IC_RECORD="${_IC_RECORD#v}"; _IC_RECORD="${_IC_RECORD%%[-~+]*}"
+    if [[ -r /usr/lib/nftban/VERSION ]]; then
+        IFS= read -r _IC_FILES < /usr/lib/nftban/VERSION || true
+        _IC_FILES="${_IC_FILES//[[:space:]]/}"; _IC_FILES="${_IC_FILES#v}"; _IC_FILES="${_IC_FILES%%[-~+]*}"
+    fi
+    if [[ -z "$_IC_FILES" ]]; then
+        _IC_WHY="the version of the program files cannot be read; the package database says NFTBan $_IC_RECORD"
+        return 1
+    elif [[ "$_IC_FILES" != "$_IC_RECORD" ]]; then
+        _IC_WHY="the program files are NFTBan $_IC_FILES, but the package database says $_IC_RECORD"
+        return 1
+    elif [[ "$_IC_STATUS" != [ih]i ]]; then
+        _IC_WHY="the package NFTBan $_IC_RECORD is not fully configured (dpkg status: $_IC_STATUS)"
+        return 1
+    fi
+    return 0
+}
+
+# _install_package_step VERSION — the one command that works in every mixed state.
+_install_package_step() {
+    if [[ "$_IC_MGR" == rpm ]]; then
+        printf 'rpm -Uvh --replacepkgs --oldpackage <the nftban %s .rpm file>' "$1"
+    else
+        printf 'dpkg -i <the nftban %s .deb file>' "$1"
+    fi
+}
+
+# _backup_skip_reason — prints why a backup of the present files would not be a good one, and returns 0.
+# Without this a second try after a failed update saved the failed version as the newest backup, and a
+# further try could delete the last good one.
+_backup_skip_reason() {
+    local rc=0 state=""
+    _install_consistent || rc=$?
+    if [[ $rc -eq 1 ]]; then printf '%s' "$_IC_WHY"; return 0; fi
+    [[ $rc -eq 0 ]] || return 1
+    state="$(sed -n 's/^INSTALL_STATE=//p' "${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/install_state" 2>/dev/null | tail -n 1)" || state=""
+    [[ "$state" == FAILED_* ]] || return 1
+    printf 'the installer did not finish NFTBan %s (%s)' "$_IC_FILES" "$state"
+}
+
 _create_backup() {
     # The name says which version is in the archive. The package database can name another one, for
     # example after a rollback, which restores files only.
@@ -208,6 +262,8 @@ Notes:
     name says. The chosen backup and the reason are printed. If the check fails,
     nothing is changed, the exit code is 1, and the newest usable backup is
     named. Another backup is never chosen automatically.
+  * It restores files, not the package record. When the two then name different
+    versions, the output says so and names the command that finishes it.
   * To install a published version instead: nftban update github <version>
 ROLLBACK_HELP
     return 0
@@ -285,7 +341,6 @@ _do_rollback() {
 
     if tar -xzf "$latest_backup" -C / 2>&1; then
         _restore_owned_immutable_flags || true
-        _update_log OK "Rollback successful"
 
         # After file rollback, fix dpkg database if this was a deb install
         if command -v dpkg &>/dev/null; then
@@ -297,6 +352,19 @@ _do_rollback() {
             fi
         fi
 
+        # A rollback restores files, not the package record: say what is true for both.
+        local _rc=0
+        _install_consistent || _rc=$?
+        if [[ $_rc -eq 1 && -z "$_IC_FILES" ]]; then
+            _update_log ERROR "Rollback failed: $_IC_WHY"
+            return 1
+        elif [[ $_rc -eq 1 ]]; then
+            _update_log OK "The files of NFTBan $_IC_FILES are restored from the backup"
+            _update_log WARN "Not finished: $_IC_WHY"
+            _update_log INFO "To finish, install the package of that version: $(_install_package_step "$_IC_FILES")"
+        else
+            _update_log OK "Rollback successful"
+        fi
         return 0
     else
         _restore_owned_immutable_flags || true

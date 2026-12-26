@@ -961,6 +961,11 @@ _status_package_consistency() {
         case "$abbrev" in
             ii) installed=1 ;;
             i?*)
+                pkg_ver=${pkg_ver#*:}; pkg_ver=${pkg_ver%%-*}
+                if [[ -n "$files_ver" && "$files_ver" != "$pkg_ver" ]]; then
+                    printf 'INCOMPLETE|dpkg reports nftban-core %s as "%s", and the installed files say %s|dpkg -i <the nftban %s .deb file>\n' "$pkg_ver" "$abbrev" "$files_ver" "$pkg_ver"
+                    return 0
+                fi
                 printf 'INCOMPLETE|dpkg reports nftban-core %s as "%s" (not fully installed: half-installed, half-configured or reinstall-required)|lift the cause the package manager reported, then: dpkg --configure -a (or reinstall the package)\n' "${pkg_ver:-?}" "$abbrev"
                 return 0 ;;
             *) installed=0 ;;
@@ -982,7 +987,8 @@ _status_package_consistency() {
     fi
     pkg_ver=${pkg_ver#*:}; pkg_ver=${pkg_ver%%-*}
     if [[ -n "$files_ver" && -n "$pkg_ver" && "$files_ver" != "$pkg_ver" ]]; then
-        printf 'INCOMPLETE|package database says nftban-core %s but the installed files say %s (partial upgrade)|lift the cause the package manager reported, then reinstall nftban-core %s or %s\n' "$pkg_ver" "$files_ver" "$pkg_ver" "$files_ver"
+        printf 'INCOMPLETE|package database says nftban-core %s but the installed files say %s (partial upgrade or rollback)|install the package of the version you want: %s\n' "$pkg_ver" "$files_ver" \
+            "$([[ "$mgr" == rpm ]] && echo 'rpm -Uvh --replacepkgs --oldpackage <the nftban .rpm file>' || echo 'dpkg -i <the nftban .deb file>')"
         return 0
     fi
     if [[ -n "$state_ver" && -n "$pkg_ver" && "$state_ver" != "$pkg_ver" ]]; then
