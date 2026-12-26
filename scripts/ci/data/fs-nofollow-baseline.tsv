@@ -53,10 +53,10 @@
 2	write	cli/lib/nftban/cli/cmd_update_helpers.sh	redirect > -> /var/log/nftban/update-runs/<dyn:_forensic_run_id>/installer.log | sed -n "${start_ln},${end_ln}p" "$ilog" > "$FORENSIC_INSTALLER" 2>/dev/null || true
 2	write	cli/lib/nftban/cli/cmd_update_helpers.sh	redirect > -> /var/log/nftban/update-runs/<dyn:_forensic_run_id>/installer.log | tail -n +"$(( before + 1 ))" "$ilog" > "$FORENSIC_INSTALLER" 2>/dev/null || true
 16	write	cli/lib/nftban/cli/cmd_update_helpers.sh	redirect >> -> /var/log/nftban/update-runs/<dyn:_forensic_run_id>/run.jsonl | printf '%s\n' "$json" >> "$FORENSIC_JSONL" 2>/dev/null || true
-9	write	cli/lib/nftban/cli/cmd_update_helpers.sh	redirect >> -> /var/log/nftban/update-runs/ERROR/human.log | printf '%s\n' "$_line" >> "$FORENSIC_HUMAN" 2>/dev/null || true
+8	write	cli/lib/nftban/cli/cmd_update_helpers.sh	redirect >> -> /var/log/nftban/update-runs/ERROR/human.log | printf '%s\n' "$_line" >> "$FORENSIC_HUMAN" 2>/dev/null || true
 18	write	cli/lib/nftban/cli/cmd_update_helpers.sh	redirect >> -> /var/log/nftban/update-runs/INFO/human.log | printf '%s\n' "$_line" >> "$FORENSIC_HUMAN" 2>/dev/null || true
 2	write	cli/lib/nftban/cli/cmd_update_helpers.sh	redirect >> -> /var/log/nftban/update-runs/OK/human.log | printf '%s\n' "$_line" >> "$FORENSIC_HUMAN" 2>/dev/null || true
-1	write	cli/lib/nftban/cli/cmd_update_helpers.sh	redirect >> -> /var/log/nftban/update-runs/WARN/human.log | printf '%s\n' "$_line" >> "$FORENSIC_HUMAN" 2>/dev/null || true
+2	write	cli/lib/nftban/cli/cmd_update_helpers.sh	redirect >> -> /var/log/nftban/update-runs/WARN/human.log | printf '%s\n' "$_line" >> "$FORENSIC_HUMAN" 2>/dev/null || true
 1	write	cli/lib/nftban/cli/cmd_update_helpers.sh	redirect >> -> /var/log/nftban/update.log | printf '%s\n' "$_line" >> "$UPDATE_LOG_FILE" 2>/dev/null || true
 1	write	cli/lib/nftban/cli/cmd_watchdog.sh	chmod (follows) -> /var/log/nftban/watchdog | chmod 750 "$trends_dir" 2>/dev/null || true
 1	write	cli/lib/nftban/cli/cmd_watchdog.sh	chown (follows) -> /var/log/nftban/watchdog | chown nftban:nftban "$trends_dir" 2>/dev/null || true

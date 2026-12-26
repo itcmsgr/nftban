@@ -1579,7 +1579,7 @@ _repair_next_steps() {
         echo "    $(_install_package_step "$_IC_RECORD")"
         return 0
     fi
-    class="$(sed -n 's/^RECOVERY_CLASS=//p' "${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/install_state" 2>/dev/null | head -n 1)" || class=""
+    class="$(sed -n '/^RECOVERY_CLASS=/{s///p;q;}' "${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/install_state" 2>/dev/null)" || class=""
     echo "  Next: remove the cause that is named above, then:"
     if [[ "$class" == REPAIR ]]; then
         echo "    1. /usr/lib/nftban/bin/nftban-installer --repair"
