@@ -42,6 +42,9 @@ Type=oneshot
 # Fix all detected issues
 # v1.235: skipped (not failed) without firewall authority — a repair never grants itself authority.
 ExecCondition=+/usr/lib/nftban/bin/nftband --authority-check
+# v1.242: /run is read-only for the command below, so it cannot create a missing directory there.
+# The packaged rules create it first, outside the sandbox (+).
+ExecStartPre=-+/usr/bin/systemd-tmpfiles --create /usr/lib/tmpfiles.d/nftban.conf
 # v1.242: on Enterprise Linux with SELinux the command below may not start units, so an enabled
 # daemon or timer that is stopped is started here first (the same units as the health fix).
 ExecStartPre=-/bin/sh -c 'for u in nftband.service nftban-health.timer nftban-maintenance.timer nftban-unified-exporter.timer nftban-watchdog.timer nftban-queue.timer nftban-core-geoip.timer; do if systemctl -q is-enabled $$u 2>/dev/null && ! systemctl -q is-active $$u; then systemctl reset-failed $$u 2>/dev/null; if systemctl start $$u; then echo "$$u was not running: started"; else echo "$$u did not start"; fi; fi; done'

@@ -66,6 +66,12 @@ for f in "$UD"/*.service; do
     fi
     [[ -z "$why" ]] && ok "$u" || bad "$u:$why"
 done
+# The health fix repairs a missing directory below /run: created before the command, outside the sandbox.
+hf="$UD/nftban-health-fix.service"
+pre="$(grep -nE '^ExecStartPre=(-\+|\+-?)/usr/bin/systemd-tmpfiles --create /usr/lib/tmpfiles\.d/nftban\.conf$' "$hf" | cut -d: -f1)"
+run="$(grep -n '^ExecStart=' "$hf" | cut -d: -f1)"
+[[ -n "$pre" && "$pre" -lt "$run" ]] && ok "health fix: missing runtime directories are created first" \
+    || bad "health fix: a missing directory below /run cannot be created"
 [[ $n -ge 25 ]] && ok "$n services read" || bad "only $n services read"
 echo "----------------------------------------"
 [[ $FAILS -eq 0 ]] && { echo "RESULT: PASS"; exit 0; }
