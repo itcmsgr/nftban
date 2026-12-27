@@ -1019,6 +1019,7 @@ func defaultInventoryPaths() map[string]bool {
 		"/usr/lib/nftban/bin/nftban-validate":   true,
 		"/usr/lib/nftban/bin/nftban-installer":  true,
 		"/usr/lib/nftban/lib/commit_confirm.sh": true, // nftban-commit-confirm-boot.service
+		"/usr/lib/nftban/lib/log_append.sh":     true, // nftban-core-feeds.service
 		// Shell-side privileged helpers (cli/sbin/* → /usr/lib/nftban/sbin/)
 		"/usr/lib/nftban/sbin/nftban-apply":             true,
 		"/usr/lib/nftban/sbin/nftban-confirm":           true,

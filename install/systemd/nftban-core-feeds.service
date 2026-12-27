@@ -40,7 +40,7 @@ ExecCondition=+/usr/lib/nftban/bin/nftband --authority-check
 # The output goes to the journal and to feeds.log: `feeds <name> logs` and the metrics read it there.
 # pipefail: the exit status of the unit is that of the update. Without lib/log_append.sh the update still
 # runs and its status counts; its output is then in the journal only.
-ExecStart=/bin/bash -c '. /usr/lib/nftban/lib/log_append.sh; declare -F nftban_log_tee >/dev/null || nftban_log_tee() { cat; }; set -o pipefail; /usr/sbin/nftban feeds update 2>&1 | nftban_log_tee /var/log/nftban/feeds.log'
+ExecStart=/bin/bash -c '. /usr/lib/nftban/lib/log_append.sh ; declare -F nftban_log_tee >/dev/null || nftban_log_tee() { cat; }; set -o pipefail; /usr/sbin/nftban feeds update 2>&1 | nftban_log_tee /var/log/nftban/feeds.log'
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=nftban-feeds
