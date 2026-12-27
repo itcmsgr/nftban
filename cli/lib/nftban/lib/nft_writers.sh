@@ -31,6 +31,9 @@
     && declare -F nftban_root_lock_path nftban_mktemp nftban_mktemp_dir nftban_exec_stdio_only \
         nftban_whitelist_exact_stored nftban_put_line nftban_uint_vars nftban_dec_vars nftban_addr_ok >/dev/null && return 0
 
+# shellcheck source=/usr/lib/nftban/lib/log_append.sh
+declare -F nftban_enter_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/log_append.sh" || true
+
 # Descriptor of the held lock while this shell is inside a section ("" otherwise). A second load
 # in the same process (rule above) must not forget a lock that is held.
 [[ -n "${_NFTBAN_NFT_WRITERS_LOADED:-}" ]] || _NFTBAN_WRITERS_FD=""
@@ -214,16 +217,19 @@ nftban_mktemp_dir() { mktemp -d -p "$(_nftban_scratch_dir)" "${1:-nftban}.XXXXXX
 # nftban_put_line <file> <text> [umask]: replace a small one-line record in one step. Moved here in v1.242
 # from cmd_config.sh (_config_track_put, v1.241), for each record that root and the nftban service account
 # both write. The text goes to a new file with a random name in the same directory (created only if absent)
-# and is renamed over the record, so the write goes to a file that this process made. Returns 1 when not written.
+# and is renamed over the record, so the write goes to a file that this process made. The folder is entered
+# first (nftban_enter_dir, log_append.sh): a link below the first nftban* folder is refused. The text may have
+# more than one line. Returns 1 when not written.
 nftban_put_line() {
-    local d="${1%/*}" n="${1##*/}" tmp
-    [[ "$1" == */* ]] || d=.
-    tmp="$d/.$n.$BASHPID.${RANDOM}${RANDOM}"
-    if ( set -C; umask "${3:-022}"; printf '%s\n' "$2" > "$tmp" ) 2>/dev/null && mv -fT -- "$tmp" "$d/$n" 2>/dev/null; then
-        return 0
-    fi
-    rm -f -- "$tmp" 2>/dev/null
-    return 1
+    (
+        d="${1%/*}"; n="${1##*/}"; tmp=".$n.$BASHPID.${RANDOM}${RANDOM}"
+        [[ "$1" == */* ]] || d=.
+        nftban_enter_dir "${d:-/}" 2>/dev/null || exit 1
+        set -C; umask "${3:-022}"
+        if { printf '%s\n' "$2" > "./$tmp"; } 2>/dev/null && mv -fT -- "./$tmp" "./$n" 2>/dev/null; then exit 0; fi
+        rm -f -- "./$tmp" 2>/dev/null
+        exit 1
+    )
 }
 export -f nftban_put_line
 

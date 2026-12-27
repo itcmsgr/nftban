@@ -29,7 +29,7 @@
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
 declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 # shellcheck source=/usr/lib/nftban/lib/log_append.sh
-declare -F nftban_log_line nftban_log_append nftban_log_tee >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
+declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
 
 set -Eeuo pipefail
 

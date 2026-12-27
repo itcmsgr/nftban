@@ -136,6 +136,35 @@ is "package script, link: the target is unchanged" "$(cat "$W/out/marker")" mark
 is "package script, link: one journal line" "$(journal)" 1
 fresh; mkfifo "$W/log/installer.log"; timeout 5 sh -ec "_c=c; _bak=b; _s1=s; _stamp=t; $PB"; is "package script, FIFO: no waiting" "$?" 0
 
+echo "== 2b. folders are entered"
+if ( source "$L/lib/log_append.sh"; declare -F nftban_enter_dir nftban_make_dir nftban_log_keep >/dev/null ) 2>/dev/null; then
+    source "$L/lib/log_append.sh"; source "$L/lib/nft_writers.sh"
+    N="$W/tree/nftban"
+    ftree(){ fresh; unset _NFTBAN_LOG_REFUSED; rm -rf "$W/tree"; mkdir -p "$N/sub/deep"; }
+    ftree; here="$PWD"
+    nftban_log_line "$N/sub/deep/a.log" one; echo two | nftban_log_append "$N/sub/deep/a.log"; nftban_put_line "$N/sub/st" 7
+    is "real folders: log and state are written" "$(cat "$N/sub/deep/a.log" "$N/sub/st" | tr '\n' ' ')" "one two 7 "
+    is "the folder of the caller stays" "$PWD" "$here"
+    nftban_make_dir "$N/n1/n2/n3"; is "missing folders are made" "$? $(test -d "$N/n1/n2/n3" && echo yes)" "0 yes"
+    for how in sub sub/deep; do
+        ftree; rm -rf "${N:?}/$how"; mkdir -p "$W/out/deep"; ln -s "$W/out" "$N/$how"; f="$N/sub/deep/a.log"
+        nftban_log_line "$f" bad; is "link at $how: not counted as written" "$NFTBAN_LOG_WRITTEN" 0
+        echo bad | nftban_log_append "$f"; nftban_put_line "$f" bad; is "link at $how: a state is refused with 1" "$?" 1
+        nftban_make_dir "$N/sub/deep/new"; is "link at $how: no folder is made, status 2" "$?" 2
+        is "link at $how: nothing arrives outside" "$(find "$W/out" | sort | tr '\n' ' ')" "$W/out $W/out/deep $W/out/marker "
+        is "link at $how: one journal line, it names the file and the reason" "$(grep -c "$f (a folder in this path is a link" "$W/journal")" 1
+    done
+    ftree; mv "$N" "$W/tree/disk2"; ln -s "$W/tree/disk2" "$N"; nftban_log_line "$N/sub/x.log" moved
+    is "the first folder may be a link (log on another disk)" "$(cat "$W/tree/disk2/sub/x.log" 2>/dev/null)" moved
+    chmod 0777 "$W/tree"; nftban_log_line "$N/sub/x.log" bad; is "but not when others can write in the folder above" "$(cat "$W/tree/disk2/sub/x.log")" moved; chmod 0755 "$W/tree"
+    is "a log directly in the first folder: no extra process to compare" "$(bash -c 'source "$1"; set -x; ( nftban_enter_dir "$2" )' _ "$L/lib/log_append.sh" "$W/tree/disk2/nftban_x" 2>&1 | grep -c /bin/pwd)" 0
+    ftree; nftban_log_line "$N/sub/../sub/x.log" bad; [[ -e "$N/sub/x.log" ]] && no ".. in the path is used" || ok ".. in the path is refused"
+    ftree; seq 1 30 > "$N/sub/k"; nftban_log_keep "$N/sub/k" 5; is "log_keep: the last lines stay" "$(tr '\n' ' ' < "$N/sub/k")" "26 27 28 29 30 "
+    ln -s "$W/out/marker" "$N/sub/kl"; nftban_log_keep "$N/sub/kl" 0; is "log_keep: a link is left alone" "$(cat "$W/out/marker") $(test -L "$N/sub/kl" && echo link)" "marker link"
+    mkfifo "$N/sub/kf"; timeout 5 bash -c 'nftban_log_keep "$1" 1' _ "$N/sub/kf"; is "log_keep: a FIFO does not wait" "$?" 0
+    is "no scratch file is left" "$(find "$N" -name '.*' | wc -l)" 0
+else no "there is no function that enters the folder"; fi
+
 echo "== 3. the feeds unit"
 U="$R/install/systemd/nftban-core-feeds.service"
 X="$(sed -n 's/^ExecStart=//p' "$U")"

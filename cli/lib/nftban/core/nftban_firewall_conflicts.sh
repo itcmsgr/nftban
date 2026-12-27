@@ -59,7 +59,7 @@ fi
 declare -F nftban_has_non_whitespace >/dev/null 2>&1 || \
     nftban_has_non_whitespace() { [[ ${1-} =~ [^[:space:]] ]]; }
 # shellcheck source=/usr/lib/nftban/lib/log_append.sh
-declare -F nftban_log_line nftban_log_append nftban_log_tee >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
+declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
 
 # v1.240 (RC arm C, C4): nftban_delete_ghost_table_if_empty and nftban_cleanup_ghost_tables
 # need nftban_table_content_class and the TC_CONTENT_* values from nftban_table_classify.sh.

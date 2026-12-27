@@ -30,7 +30,7 @@
 [[ -n "${_NFTBAN_DISPLACED_CONFIG_LOADED:-}" ]] && return 0
 _NFTBAN_DISPLACED_CONFIG_LOADED=1
 # shellcheck source=/usr/lib/nftban/lib/log_append.sh
-declare -F nftban_log_line nftban_log_append nftban_log_tee >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/log_append.sh" || true
+declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/log_append.sh" || true
 
 _nftban_dsp_cfg() { printf '%s' "${NFTBAN_CONFIG_DIR:-/etc/nftban}"; }
 

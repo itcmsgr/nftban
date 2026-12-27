@@ -9,12 +9,12 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-27"
-# meta:description="v1.242. One way to append to a log in a directory of the service account (/var/log/nftban). Only a regular file is written, at its own name (O_NOFOLLOW), without waiting (O_NONBLOCK); everything else is refused. A refused or failed write never ends the caller: the functions return 0 and put one line in the journal, without the content. Owner and mode of an existing log stay; a new log gets its mode from the umask of the caller. Changes no shell options: safe to source from any script."
+# meta:description="v1.242. One way to append to a log in a directory of the service account (/var/log/nftban). Only a regular file is written, at its own name (O_NOFOLLOW), without waiting (O_NONBLOCK); everything else is refused. A refused or failed write never ends the caller: the functions return 0 and put one line in the journal, without the content. Owner and mode of an existing log stay; a new log gets its mode from the umask of the caller, or when root makes it below an nftban folder the owner nftban and 0644. Changes no shell options: safe to source from any script."
 # meta:input="log file, text or stdin"
 # meta:output="appended lines"
-# meta:depends="bash,dd,cat,tee,logger"
+# meta:depends="bash,dd,cat,tee,tail,wc,mv,rm,mkdir,pwd,stat,chown,logger"
 # meta:inventory.files=""
-# meta:inventory.binaries="dd,cat,tee,logger"
+# meta:inventory.binaries="dd,cat,tee,tail,wc,mv,rm,mkdir,pwd,stat,chown,logger"
 # meta:inventory.env_vars=""
 # meta:inventory.config_files=""
 # meta:inventory.systemd_units=""
@@ -26,48 +26,131 @@
 #                                 never dies of a closed pipe; with pipefail its exit code is the result.
 #   ... | nftban_log_tee FILE     the same, and the input also goes to stdout.
 
-# No load mark: a mark set by an older copy would hide a function that it did not have (nft_writers.sh).
-declare -F nftban_log_line nftban_log_append nftban_log_tee _nftban_log_reason _nftban_log_refused >/dev/null 2>&1 && return 0
+#   nftban_log_keep FILE LINES    shorten a log to its last LINES lines (new file, then rename).
+# Folders of the service account can be exchanged as a whole, so every function first enters the folder:
+#   nftban_enter_dir DIR [create] see below. nftban_put_line (nft_writers.sh) uses it for state files.
+#   nftban_make_dir DIR           mkdir -p that follows no link below the first nftban* folder.
 
-# _nftban_log_reason FILE: why FILE is no log to write to; empty when it is a regular file or absent.
-_nftban_log_reason() {
-    if [[ -L "$1" ]]; then printf 'is a link'
-    elif [[ -e "$1" && ! -f "$1" ]]; then printf 'is not a regular file'
+# No load mark: a mark set by an older copy would hide a function that it did not have (nft_writers.sh).
+declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_log_keep nftban_enter_dir nftban_make_dir \
+    _nftban_log_to _nftban_log_refused >/dev/null 2>&1 && return 0
+
+# nftban_enter_dir DIR [create]: cd into DIR. Call it in a subshell: it changes the working directory.
+# From the first nftban* folder downwards no link is followed: the real path of the folder that was entered
+# must be the real path above that first folder plus the names. The caller then works on ./name, so an
+# exchange of the folder afterwards has no effect. The first nftban* folder itself may be a link (log on
+# another disk) when nobody but root (or the caller) can write in the folder above it.
+# A path without an nftban* folder (own log folder of the administrator) is entered as it is: KNOWN LIMIT.
+# With "create" missing folders are made one level at a time, each in a folder that was compared before. Made
+# by root they get the owner nftban:nftban, set on the entered folder, so that the service account can use them.
+# Status: 0 entered, 1 absent or not permitted, 2 refused (a link, or ..).
+nftban_enter_dir() {
+    local dir="$1" above rest part want deep=0 made
+    local -a parts=()
+    if [[ "$dir" != /* || "$dir/" != */nftban*/* ]]; then
+        [[ "${2:-}" != create || -d "$dir" ]] || mkdir -p -- "$dir" 2>/dev/null || return 1
+        [[ "$dir" == /* ]] || dir="./$dir"
+        cd -P -- "$dir" 2>/dev/null || return 1
+        return 0
     fi
+    [[ "$dir/" != */../* ]] || return 2
+    rest="nftban${dir#*/nftban}"; above="${dir%"/$rest"}"; above="${above:-/}"
+    [[ "${2:-}" != create || -d "$above" ]] || mkdir -p -- "$above" 2>/dev/null || return 1
+    cd -P -- "$above" 2>/dev/null || return 1
+    IFS=/ read -r -a parts <<< "$rest"
+    [[ ${#parts[@]} -eq 1 ]] || deep=1
+    if [[ -L "./${parts[0]}" ]]; then
+        [[ "$(stat -c '%u %A' .)" =~ ^(0|$EUID)\ .....[^w]..[^w] ]] || return 2
+        cd -P -- "./${parts[0]}" 2>/dev/null || return 1
+        parts=("${parts[@]:1}")
+    fi
+    # directly in the first folder: nothing below it to compare, no extra process
+    [[ $deep -eq 0 ]] || { want="$(/bin/pwd -P)" && [[ "$want" == /* ]]; } || return 2
+    for part in "${parts[@]}"; do
+        [[ -n "$part" && "$part" != . ]] || continue
+        made=0
+        if [[ "${2:-}" == create && ! -e "./$part" && ! -L "./$part" ]]; then
+            if mkdir -m 0750 -- "./$part" 2>/dev/null; then made=1; else [[ -d "./$part" ]] || return 1; fi
+        fi
+        [[ ! -L "./$part" ]] || return 2
+        cd -P -- "./$part" 2>/dev/null || return 1
+        [[ $deep -eq 1 ]] || continue
+        want="${want%/}/$part"
+        if [[ "${2:-}" == create ]]; then
+            [[ "$(/bin/pwd -P)" == "$want" ]] || return 2
+            [[ $made -eq 0 || $EUID -ne 0 ]] || chown -h nftban:nftban . 2>/dev/null || true
+        fi
+    done
+    [[ $deep -eq 0 || "$(/bin/pwd -P)" == "$want" ]] || return 2
 }
 
-# _nftban_log_refused FILE REASON: one journal line for each run and file.
+nftban_make_dir() ( [[ -d "$1" && ! -L "$1" && "$1" != */nftban*/* ]] || nftban_enter_dir "$1" create )
+
+# _nftban_log_refused FILE STATUS: one journal line for each run and file.
 _nftban_log_refused() {
+    local _nlr_why="cannot be opened or written"
     case "|${_NFTBAN_LOG_REFUSED:-}|" in *"|$1|"*) return 0 ;; esac
     _NFTBAN_LOG_REFUSED="${_NFTBAN_LOG_REFUSED:-}|$1"
-    logger -t nftban -p daemon.warning -- "log not written: $1 ($2)" >/dev/null 2>&1 || true
+    case "$2" in
+        2) _nlr_why="is a link" ;;
+        3) _nlr_why="is not a regular file" ;;
+        4) _nlr_why="the folder does not exist or cannot be entered" ;;
+        5) _nlr_why="a folder in this path is a link; a real folder is required" ;;
+    esac
+    logger -t nftban -p daemon.warning -- "log not written: $1 ($_nlr_why)" >/dev/null 2>&1 || true
     return 0
 }
 
+# ... | _nftban_log_to FILE: append stdin. Status: 0 written, else the numbers above (1 = cannot be opened).
+_nftban_log_to() (
+    d=.; n="${1##*/}"; rc=0
+    [[ "$1" != */* ]] || d="${1%/*}"
+    nftban_enter_dir "${d:-/}" || rc=$?
+    case $rc in 0) ;; 2) exit 5 ;; *) exit 4 ;; esac
+    [[ ! -L "./$n" ]] || exit 2
+    [[ ! -e "./$n" || -f "./$n" ]] || exit 3
+    # A new log made by root: readers and later writers run as nftban, so it is theirs (readable where the
+    # process may not change the owner). The log folders are 0750, so 0644 opens it to nobody else.
+    new=0
+    if [[ $EUID -eq 0 && ! -e "./$n" && "$1" == */nftban*/* ]]; then new=1; umask 022; fi
+    dd of="./$n" bs=64k oflag=append,nofollow,nonblock conv=notrunc status=none 2>/dev/null || exit 1
+    [[ $new -eq 0 ]] || chown -h nftban:nftban "./$n" 2>/dev/null || true
+)
+
 nftban_log_line() {
-    local _nll_why
+    local _nll_rc=0
     NFTBAN_LOG_WRITTEN=0
-    _nll_why="$(_nftban_log_reason "$1")"
-    if [[ -z "$_nll_why" ]]; then
-        if { printf '%s\n' "${2-}" | dd of="$1" bs=64k oflag=append,nofollow,nonblock conv=notrunc status=none; } 2>/dev/null; then
-            # shellcheck disable=SC2034  # read by callers
-            NFTBAN_LOG_WRITTEN=1
-            return 0
-        fi
-        _nll_why="cannot be opened or written"
+    { printf '%s\n' "${2-}" 2>/dev/null || true; } | _nftban_log_to "$1" || _nll_rc=$?
+    if [[ $_nll_rc -eq 0 ]]; then
+        # shellcheck disable=SC2034  # read by callers
+        NFTBAN_LOG_WRITTEN=1
+        return 0
     fi
-    _nftban_log_refused "$1" "$_nll_why"
+    _nftban_log_refused "$1" "$_nll_rc"
 }
 
 nftban_log_append() {
-    local _nla_why
-    _nla_why="$(_nftban_log_reason "$1")"
-    if [[ -z "$_nla_why" ]]; then
-        dd of="$1" bs=64k oflag=append,nofollow,nonblock conv=notrunc status=none 2>/dev/null && return 0
-        _nla_why="cannot be opened or written"
-    fi
+    local _nla_rc=0
+    _nftban_log_to "$1" || _nla_rc=$?
+    [[ $_nla_rc -ne 0 ]] || return 0
     cat >/dev/null 2>&1 || true
-    _nftban_log_refused "$1" "$_nla_why"
+    _nftban_log_refused "$1" "$_nla_rc"
+}
+
+nftban_log_keep() {
+    (
+        d=.; n="${1##*/}"; t=".$n.$BASHPID.${RANDOM}${RANDOM}"
+        [[ "$1" != */* ]] || d="${1%/*}"
+        nftban_enter_dir "${d:-/}" || exit 0
+        [[ -f "./$n" && ! -L "./$n" ]] || exit 0
+        { l="$(dd if="./$n" bs=64k iflag=nofollow,nonblock status=none | wc -l)"; } 2>/dev/null || exit 0
+        [[ "$l" -gt "$2" ]] || exit 0
+        set -C
+        { dd if="./$n" bs=64k iflag=nofollow,nonblock status=none | tail -n "$2" > "./$t"; } 2>/dev/null \
+            && mv -fT -- "./$t" "./$n" 2>/dev/null && exit 0
+        rm -f -- "./$t" 2>/dev/null
+    ) || true
+    return 0
 }
 
 nftban_log_tee() {
@@ -76,4 +159,4 @@ nftban_log_tee() {
     return 0
 }
 
-export -f _nftban_log_reason _nftban_log_refused nftban_log_line nftban_log_append nftban_log_tee
+export -f nftban_enter_dir nftban_make_dir _nftban_log_to _nftban_log_refused nftban_log_line nftban_log_append nftban_log_tee nftban_log_keep
