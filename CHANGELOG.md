@@ -64,7 +64,7 @@ Bans and firewall
 
 Detection
 - BotScan reads the rest of a rotated log, does not read the same requests twice, and does not report a quiet scan as a blind one.
-- BotScan reads the request, the status and the user agent of a line from their own fields. The status is right also with a log format that adds numbers at the end of the line, and a line that starts with a host name is skipped.
+- BotScan reads the request, the status and the user agent of a line from their own fields. The status is right also with a log format that adds numbers at the end of the line, and a line that starts with a host name is skipped. A log whose lines BotScan does not understand is reported as such, not as quiet.
 - LoginMon does not repeat the same ban for one burst of failures. A stronger ban is never held back, and a ban that could not be applied, or that you removed, is asked for again at the next failure.
 - LoginMon skips a log line longer than 64 KiB, counts it (`line_too_long`) and reads on. The status shows a log file that is not being read at the moment.
 - The PortScan log names the address that was handled.

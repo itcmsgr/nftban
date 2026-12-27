@@ -165,6 +165,19 @@ for i in 1 2 3; do printf '{"time":"2026-12-24T10:00:0%s","request":"GET /%s HTT
 eq "$(rsv .health_state)" DEGRADED_INPUT_BLIND "7 lines read, none understood: DEGRADED_INPUT_BLIND"
 has "$(health)" "log lines not understood" "7 health names the cause"
 
+echo "=== lines with a date, fields in another order ==="
+other(){ local t i; t="$(ts)"; for ((i=1;i<=$2;i++)); do printf '192.0.2.%d - - [%s] www.example.org "GET /.env?n=%d HTTP/1.1" 404 10 "-" "curl/8"\n' "$i" "$t" "$i" >> "$1"; done; }
+new order; other "$LOGS/o.log" 6; harmless "$LOGS/a.log" 3; cycle
+eq "$(rsv .health_state)" DEGRADED_INPUT_BLIND "7b none of its lines understood: DEGRADED_INPUT_BLIND"
+eq "$(src o.log) $(src a.log)" "UNREADABLE HARMLESS_ONLY" "7b per source"
+has "$OUT" "BOTSCAN_PARSE lines_not_understood=6" "7b the scan reports the number"
+has "$(health)" "log lines not understood: $LOGS/o.log" "7b health names the log"
+new onebad; harmless "$LOGS/a.log" 20; other "$LOGS/a.log" 1; cycle
+eq "$(rsv .health_state) $(src a.log)" "OK_NEW_LINES_HARMLESS HARMLESS_ONLY" "7c one damaged line in a good log: not degraded"
+has "$OUT" "BOTSCAN_PARSE lines_not_understood=1" "7c the line is reported"
+new broken; t="$(ts)"; for i in 1 2 3; do printf '192.0.2.%d - - [%s] "" 400 0 "-" "-"\n' "$i" "$t" >> "$LOGS/a.log"; done; cycle
+case "$(rsv .health_state)" in OK_*) ok "7d only empty requests: not degraded" ;; *) no "7d only empty requests" "$(rsv .health_state)" ;; esac
+
 echo "=== scan stopped at its time limit ==="
 new limit; harmless "$LOGS/a.log" 3; harmless "$LOGS/b.log" 3; cycle STUB_SLEEP=2 BOTSCAN_SCAN_BUDGET_SECS=1
 eq "$(rsv .health_state)" DEGRADED_BUDGET_HIT "8 state"

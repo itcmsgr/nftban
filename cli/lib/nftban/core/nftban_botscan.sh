@@ -265,7 +265,7 @@ declare -gA _BOTSCAN_PROBE_TS                 # IP -> request epochs of DISTINCT
 declare -gA _BOTSCAN_PROBE_SEEN               # "ip<US>target" -> 1 (a target counts once in the cross-rule probe aggregate)
 declare -g  _BS_CYCLE_NOW=""                # the cycle's reference "now" (nftban_timestamp_unix), set by init_state
 declare -gi _BS_T_PAT_STALE=0 _BS_T_PAT_UNREADABLE=0 _BS_T_PAT_FUTURE=0 _BS_T_PAT_REPEAT=0
-declare -gi _BS_T_TAIL_UNREADABLE=0 _BS_T_TAIL_FUTURE=0 _BS_T_UA_UNPARSED=0
+declare -gi _BS_T_TAIL_UNREADABLE=0 _BS_T_TAIL_FUTURE=0 _BS_T_UA_UNPARSED=0 _BS_T_FORM=0
 # HTTP CAMPAIGN — per-cycle, bounded (BOTSCAN_CAMPAIGN_MAX_SOURCES identities), reset by
 # init_state. Keys use _BS_US. No cross-cycle state: a campaign must show inside one cycle.
 declare -g  _BS_CMP_SITE=""                 # log object being read (set per file by process_logs)
@@ -318,7 +318,7 @@ nftban_botscan_init_state() {
     _BOTSCAN_PROBE_TS=()
     _BOTSCAN_PROBE_SEEN=()
     _BS_T_PAT_STALE=0; _BS_T_PAT_UNREADABLE=0; _BS_T_PAT_FUTURE=0; _BS_T_PAT_REPEAT=0
-    _BS_T_TAIL_UNREADABLE=0; _BS_T_TAIL_FUTURE=0; _BS_T_UA_UNPARSED=0; _BS_HIT_LINES=0
+    _BS_T_TAIL_UNREADABLE=0; _BS_T_TAIL_FUTURE=0; _BS_T_UA_UNPARSED=0; _BS_T_FORM=0; _BS_HIT_LINES=0
     _BS_CMP_SITE=""; _BS_CMP_SITE_REQ=(); _BS_CMP_SITE_SRC=(); _BS_CMP_SEEN=()
     _BS_CMP_NET_SRC=(); _BS_CMP_NET_IP=(); _BS_CMP_V6=(); _BS_CMP_NET6_SRC=()
     _BS_CMP_TRACKED=0; _BS_CMP_OVERFLOW=0; _BS_CMP_STALE=0
@@ -1349,10 +1349,13 @@ nftban_botscan_reclaim_spool() {
 # before it belongs to the text. The request is the first quoted field after the date ("] " before the quote),
 # the status is the number directly after it. Text inside the user name, the path, the referer or the user
 # agent, and numbers at the end of the line (own formats), are never read as request or status.
-_BS_LINE_RE='^\[?([0-9a-fA-F.:]+)(([^[:alnum:]_"\\-]([^"\\]|\\.)*)?\] ")(([^"\\]|\\.)*)" ([0-9]+)'
+# Two quotes directly after each other before the date are an empty user name.
+_BS_LINE_RE='^\[?([0-9a-fA-F.:]+)(([^[:alnum:]_"\\-]([^"\\]|\\.|"")*)?\] ")(([^"\\]|\\.)*)" ([0-9]+)'
 
 # Parse access log line
 # Returns: IP|URL|METHOD|STATUS|USER_AGENT
+# Exit code: 0 a request; 2 the line has the known form, but holds no usable request (an empty or
+# broken one); 1 the line does not have the known form.
 # v1.187.1 — NO-FORK parser. Sets the globals _BS_IP/_BS_URL/_BS_METHOD/_BS_STATUS/_BS_UA
 # and returns 0 (parsed) / 1 (no match). The hot scan loops call THIS directly so a busy
 # host no longer forks a subshell per log line (the v1.187.1 cycle-timeout fix: a 4.2 MB DA
@@ -1404,7 +1407,7 @@ nftban_botscan_parse_line_g() {
         [[ "$addr" == *:*:* || ( "$addr" == *.*.*.* && "$addr" != *[!0-9.:]* ) ]] || return 1
         local method="${req%% *}" url="${req#* }"
         url="${url%% *}"
-        [[ "$method" != "$req" && -n "$method" && "$method" != *[!ABCDEFGHIJKLMNOPQRSTUVWXYZ]* && -n "$url" ]] || return 1
+        [[ "$method" != "$req" && -n "$method" && "$method" != *[!ABCDEFGHIJKLMNOPQRSTUVWXYZ]* && -n "$url" ]] || return 2
         _BS_IP="$addr"
         _BS_METHOD="$method"
         _BS_URL="$url"
@@ -1440,7 +1443,7 @@ nftban_botscan_parse_line_g() {
 # cmd_botscan (emulate) and existing tests. Delegates to the no-fork parser so the two
 # can never drift.
 nftban_botscan_parse_line() {
-    nftban_botscan_parse_line_g "$1" || return 1
+    nftban_botscan_parse_line_g "$1" || return $?
     echo "${_BS_IP}|${_BS_URL}|${_BS_METHOD}|${_BS_STATUS}|${_BS_UA}"
 }
 
@@ -3156,7 +3159,7 @@ nftban_botscan_process_logs() {
         # the cursor on every pass, so a mid-object stop leaves durable progress
         # and the next cycle resumes the SAME object rather than replaying it.
         local _bs_pass=0 _bs_chunk_lines _bs_rts
-        local _bs_s_read=0 _bs_s_pass=0 _bs_s_ex=$processed _bs_s_hit=${_BS_HIT_LINES:-0} _bs_s_foreign=0
+        local _bs_s_read=0 _bs_s_pass=0 _bs_s_ex=$processed _bs_s_hit=${_BS_HIT_LINES:-0} _bs_s_foreign=0 _bs_s_form=0 _bs_s_known=0
         local _bs_s_stop="" _bs_s_fail="" _bs_s_unc=0 _bs_cur0 _bs_cur1 _bs_nl
         _BS_CMP_SITE="$(basename -- "$f")"   # HTTP campaign: evidence is per log object (site)
         while :; do
@@ -3168,9 +3171,16 @@ nftban_botscan_process_logs() {
             [[ "$line" == '#NFTBAN-BATCH ts='* ]] && continue   # v1.239 D8 collector batch marker: never a request
             [[ -n "$line" ]] || continue                              # the collector's batch separator
             _bs_s_pass=$((_bs_s_pass + 1))
-            if ! nftban_botscan_parse_line_g "$line"; then   # v1.187.1 no-fork (was $(parse_line))
-                # Not a request. Without the [dd/Mon/yyyy: field it is not this log format at all.
-                [[ "$line" =~ \[[0-9]{2}/[A-Za-z]{3}/[0-9]{4}: ]] || _bs_s_foreign=$((_bs_s_foreign + 1))
+            if nftban_botscan_parse_line_g "$line"; then   # v1.187.1 no-fork (was $(parse_line))
+                _bs_s_known=1
+            elif [[ $? -eq 2 ]]; then
+                _bs_s_known=1; continue                      # an empty or broken request in the known form
+            else
+                # Without the [dd/Mon/yyyy: field it is not this log format at all. With it the fields
+                # stand in another order (v1.242: counted and reported, never dropped without a word).
+                if [[ "$line" =~ \[[0-9]{2}/[A-Za-z]{3}/[0-9]{4}: ]]; then
+                    _bs_s_form=$((_bs_s_form + 1)); _BS_T_FORM=$(( _BS_T_FORM + 1 ))
+                else _bs_s_foreign=$((_bs_s_foreign + 1)); fi
                 continue
             fi
             # v1.234.0 — the line's own REQUEST time; "" = unreadable (excluded, reported).
@@ -3199,6 +3209,13 @@ nftban_botscan_process_logs() {
               | { if [[ -n "$_bs_pf_bin" ]]; then "$_bs_pf_bin" --filter "$_pf" 2>/dev/null || cat; else cat; fi; }
         )
             _bs_pass=$(( _bs_pass + 1 ))
+            # Only lines of an unknown form came through the prefilter. One damaged line does not make a log
+            # unreadable: the first lines of the block, before the prefilter, decide.
+            if (( _bs_s_form > 0 && ! _bs_s_known )) && [[ -n "$_bs_raw" && -s "$_bs_raw" ]]; then
+                while IFS= read -r line; do
+                    if nftban_botscan_parse_line_g "$line" || [[ $? -eq 2 ]]; then _bs_s_known=1; break; fi
+                done < <(head -n 200 -- "$_bs_raw" 2>/dev/null)
+            fi
             # A PINNED single file uses a fixed `tail` read, not the incremental
             # cursor, so draining it would re-read the same tail forever.
             _bs_cur1="$(_nftban_botscan_cursor_raw "$f")"
@@ -3235,6 +3252,7 @@ nftban_botscan_process_logs() {
             elif [[ -n "$_bs_s_stop" ]];  then _bs_st=STOPPED_EARLY; _bs_why="$_bs_s_stop"
             elif (( _bs_s_ex == 0 && _bs_s_unc )); then _bs_st=UNREADABLE; _bs_why="its lines could not be counted"; _bs_blind=$((_bs_blind + 1))
             elif (( _bs_s_foreign > 0 && _bs_s_foreign == _bs_s_read )); then _bs_st=UNREADABLE; _bs_why="not in the access log format BotScan reads"; _bs_blind=$((_bs_blind + 1))
+            elif (( _bs_s_form > 0 && ! _bs_s_known )); then _bs_st=UNREADABLE; _bs_why="its lines have a date, but not the fields in the order BotScan reads"; _bs_blind=$((_bs_blind + 1))
             elif (( _bs_s_read == 0 && _bs_s_ex == 0 )); then _bs_st=NO_NEW_LINES
             elif (( _bs_s_ex == 0 ));     then _bs_st=HARMLESS_ONLY
             elif (( ${_BS_HIT_LINES:-0} > _bs_s_hit )); then _bs_st=FINDINGS
@@ -3363,6 +3381,9 @@ nftban_botscan_process_logs() {
     # No enforcement effect.
     if (( _BS_T_UA_UNPARSED > 0 )); then
         echo "BOTSCAN_PARSE ua_unparsed=${_BS_T_UA_UNPARSED} (lines without a trailing quoted User-Agent field: useragent rules skipped for them, never read as an empty UA)"
+    fi
+    if (( _BS_T_FORM > 0 )); then
+        echo "BOTSCAN_PARSE lines_not_understood=${_BS_T_FORM} (lines with a date, but not in the form of the common or combined log format: not checked)"
     fi
     if (( _BS_T_PAT_STALE + _BS_T_PAT_UNREADABLE + _BS_T_PAT_FUTURE + _BS_T_TAIL_UNREADABLE + _BS_T_TAIL_FUTURE > 0 )); then
         echo "BOTSCAN_TIME_FILTER pattern_stale=${_BS_T_PAT_STALE} pattern_unreadable_time=${_BS_T_PAT_UNREADABLE} pattern_future=${_BS_T_PAT_FUTURE} tail_unreadable_time=${_BS_T_TAIL_UNREADABLE} tail_future=${_BS_T_TAIL_FUTURE} horizon=${_BS_PATTERN_EVIDENCE_HORIZON}s"

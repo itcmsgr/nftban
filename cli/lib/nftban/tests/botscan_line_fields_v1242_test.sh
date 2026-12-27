@@ -89,6 +89,10 @@ E10	-	192.0.2.10 - - [27/Dec/2026:10:00:00 +0200] "M-SEARCH * HTTP/1.1" 405 10 "
 F04	-	example.org@@443@@192.0.2.10 - - [27/Dec/2026:10:00:00 +0200] "GET /a HTTP/1.1" 200 10 "-" "Mozilla/5.0"
 F05	-	www.example.org@@443@@192.0.2.10 - - [27/Dec/2026:10:00:00 +0200] "GET /a HTTP/1.1" 200 10 "-" "Mozilla/5.0"
 G01	-	cafe.de:443 192.0.2.10 - - [27/Dec/2026:10:00:00 +0200] "GET /a HTTP/1.1" 200 10 "-" "Mozilla/5.0"
+H01	192.0.2.10|/a|GET|404|Mozilla/5.0	192.0.2.10 - "" [27/Dec/2026:10:00:00 +0200] "GET /a HTTP/1.1" 404 10 "-" "Mozilla/5.0"
+H02	192.0.2.10|/a|GET|401|Mozilla/5.0	192.0.2.10 - a\"b [27/Dec/2026:10:00:00 +0200] "GET /a HTTP/1.1" 401 10 "-" "Mozilla/5.0"
+H03	-	192.0.2.10 - "" [27/Dec/2026:10:00:00 +0200] "" 400 0 "-" "-"
+H04	-	192.0.2.10 - - [27/Dec/2026:10:00:00 +0200] www.example.org "GET /a HTTP/1.1" 200 10 "-" "Mozilla/5.0"
 LINES
 
 # T: one long line of each kind; limit 2 s each, the usual value is under 0.1 s
