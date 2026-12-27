@@ -91,13 +91,15 @@ _nftban_exporter_bans_by_source_extra() {
 #   0 is 0). A family whose sets could not be read prints nothing (the samples are dropped).
 #   The daemon's source index is not used: backend.Ban (module and CLI bans) records no
 #   provenance there, so it labels nearly every element "unknown" (lab2: 3840 of 3841).
+#   v1.242: bans.log (when it exists), the folder and every *.conf file are read before anything is
+#   printed. When one of them cannot be read, no sample is printed (never 0, never another source)
+#   and one warning on stderr names it; nftban_active_bans does not depend on these files.
 #   Limits: bans.log is the live file only (an element banned before the last rotation and not in
 #   blacklist.d counts as unknown / feeds); a row written with an expanded IPv6 form (PortScan before
 #   v1.240) does not match the kernel's compressed form.
 _NFTBAN_ACTIVE_SOURCES="login portscan ddos botscan botguard suricata persistent manual feeds unknown"
 _nftban_exporter_active_bans_by_source() {
-    local bl="$1" bdir="$2" spec lab f st kind raw els="" okfam=" "
-    local -a confs=()
+    local bl="$1" bdir="$2" spec lab f st kind raw els="" okfam=" " recs="" bad="" names="" c part
     command -v nft >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || return 0
     for lab in ipv4 ipv6; do
         local ok=1 part=""
@@ -121,16 +123,21 @@ _nftban_exporter_active_bans_by_source() {
         els+="$part"
     done
     [[ "$okfam" == " " ]] && return 0
-    shopt -s nullglob; confs=("$bdir"/*.conf); shopt -u nullglob
-    {
-        [[ -r "$bl" ]] && awk -F'|' '$6 == "BANNED" { print "B " $4 " " $3 }' "$bl" 2>/dev/null
-        local c
-        for c in "${confs[@]}"; do
-            awk -v k="$([[ "${c##*/}" == 30-persistent-offenders.conf ]] && echo P || echo M)" \
-                '$1 !~ /^#/ && NF { print k " " $1 }' "$c" 2>/dev/null
-        done
-        printf '%s\n' "$els"
-    } | awk -v fams="$okfam" -v srcs="$_NFTBAN_ACTIVE_SOURCES" '
+    if [[ -e "$bl" || -L "$bl" || ! -x "${bl%/*}" ]]; then
+        recs=$(awk -F'|' '$6 == "BANNED" { print "B " $4 " " $3 }' "$bl" 2>/dev/null) || bad="$bl"
+    fi
+    names=$(ls -1 -- "$bdir" 2>/dev/null) || bad="$bdir"
+    while [[ -z "$bad" ]] && IFS= read -r c; do
+        [[ "$c" == *.conf ]] || continue
+        part=$(awk -v k="$([[ "$c" == 30-persistent-offenders.conf ]] && echo P || echo M)" \
+            '$1 !~ /^#/ && NF { print k " " $1 }' "$bdir/$c" 2>/dev/null) || bad="$bdir/$c"
+        recs+=$'\n'"$part"
+    done <<< "$names"
+    if [[ -n "$bad" ]]; then
+        echo "WARN: nftban_active_bans_by_source is left out of this run: $bad cannot be read" >&2
+        return 0
+    fi
+    printf '%s\n%s\n' "$recs" "$els" | awk -v fams="$okfam" -v srcs="$_NFTBAN_ACTIVE_SOURCES" '
         function family(s) {
             sub(/:.*/, "", s); s = tolower(s)
             if (s ~ /^(login|loginmon|login-monitor|nftban-sshd|sshd|ssh|dovecot|exim|postfix|vsftpd|proftpd|pureftpd|directadmin|cpanel)$/) return "login"

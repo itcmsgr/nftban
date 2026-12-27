@@ -174,6 +174,30 @@ rm -f "$W/fx/ip6.blacklist_ipv6"
 got=$(ab)
 [[ "$got" != *ipv6* && "$got" == *"persistent ipv4 2;"* ]] && ok "an unreadable ipv6 set drops every ipv6 sample (never 0); ipv4 still emitted" || no "unreadable family" "[$got]"
 
+echo "=== A2. v1.242: an input that cannot be read gives no sample and one warning, in the exporter's strict mode ==="
+as=(); [[ $EUID -ne 0 ]] || { as=(setpriv --reuid=65534 --regid=65534 --clear-groups); chmod -R a+rX "$W"; }
+abs() { "${as[@]}" "${E[@]}" bash -c 'source "$1/exporters/nftban_unified_exporter_collect.sh" >/dev/null 2>&1; set -Eeuo pipefail; trap "echo ERR-TRAP >&2" ERR
+    _nftban_exporter_active_bans_by_source "$2/log/bans.log" "$2/etc/blacklist.d"; echo went-on >&2' _ "$LIBDIR" "$W" 2>"$W/err" | sort | tr '\n' ';'; }
+base=$(abs); [[ "$base" == *"manual ipv4 3;"* && "$(cat "$W/err")" == went-on ]] && ok "all inputs readable: the same values, no warning" || no "strict mode, readable" "[$base] $(cat "$W/err")"
+for i in etc/blacklist.d/10-manual.conf etc/blacklist.d log/bans.log; do
+    m=$(stat -c %a "$W/$i"); chmod 000 "$W/$i"; got=$(abs); chmod "$m" "$W/$i"
+    [[ -z "$got" && "$(cat "$W/err")" == "WARN: nftban_active_bans_by_source is left out of this run: $W/$i cannot be read"$'\n'went-on ]] \
+        && ok "$i not readable: no sample, one warning with its name, the run goes on" || no "$i not readable" "[$got] $(cat "$W/err")"
+done
+[[ "$(abs)" == "$base" ]] && ok "readable again: the same values as before" || no "after the repair" "[$(abs)]"
+mv "$W/log/bans.log" "$W/log/b"; got=$(abs); mv "$W/log/b" "$W/log/bans.log"
+[[ "$got" == *"manual ipv4"* && "$(cat "$W/err")" == went-on ]] && ok "no bans.log yet: no warning, samples stay" || no "no bans.log" "[$got] $(cat "$W/err")"
+
+echo "=== A3. v1.242: nftban unban puts the group of a file that was written again back ==="
+if [[ $EUID -eq 0 ]] && getent group nftban >/dev/null; then
+    mkdir -p "$W/u/blacklist.d"; U="$W/u/blacklist.d"; echo 192.0.2.1 > "$U/99-manual.conf"; echo 192.0.2.2 > "$U/30-persistent-offenders.conf"; echo x > "$U/note.txt"
+    printf '#!/bin/sh\nchgrp root "%s"/*; chmod 600 "%s"/*\n' "$U" "$U" > "$W/core"; chmod +x "$W/core"
+    NFTBAN_CONFIG_DIR="$W/u" NFTBAN_LIB_DIR="$LIBDIR" bash -c 'source "$1/lib/cmd_common.sh"; source "$1/cli/cmd_unban.sh"; trap - ERR; set +eEu
+        eval "cmd_get_core_binary() { echo $2; }"; nftban_cmd_unban 45.33.32.51; echo "rc=$?"' _ "$LIBDIR" "$W/core" > "$W/u.out" 2>&1
+    got="$(stat -c '%U:%G %a' "$U/99-manual.conf" "$U/30-persistent-offenders.conf" "$U/note.txt" | paste -sd' ') $(tail -1 "$W/u.out")"
+    [[ "$got" == "root:nftban 640 root:nftban 640 root:root 600 rc=0" ]] && ok "both lists are root:nftban 640 again, another file is left alone" || no "group after unban" "$got $(head -3 "$W/u.out")"
+else echo "  [NOT_EXECUTED] group after unban (works only as root with the group nftban)"; fi
+
 echo "=== X10 registry meaning ==="
 d=$(jq -r '.metrics.nftban_protection_active.description // empty' "$LIBDIR/data/metrics-registry.json" 2>/dev/null)
 [[ -z "$d" ]] && d=$(jq -r '.. | objects | .nftban_protection_active? // empty | .description' "$LIBDIR/data/metrics-registry.json" 2>/dev/null | sed -n 1p)
