@@ -38,6 +38,7 @@ _init_export_tracking() {
     local state_file="${NFTBAN_CACHE_DIR:-/var/cache/nftban}/stats/export_tracking.dat"
     if [[ -f "$state_file" ]]; then
         while IFS='=' read -r key value; do
+            nftban_uint_vars value   # v1.242: checked before it is counted on
             case "$key" in
                 attempts_*) EXPORT_ATTEMPTS["${key#attempts_}"]="$value" ;;
                 success_*) EXPORT_SUCCESSES["${key#success_}"]="$value" ;;
