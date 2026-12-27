@@ -74,6 +74,22 @@ fresh; b >/dev/null; echo first >> "$N/20260102T000000Z-2/human.log"; b >/dev/nu
 has "the same run id again: the first record stays" "$(cat "$N/20260102T000000Z-2/human.log")" "first"; is "and the second has its own" "$(list "$N" | wc -w)" 2
 if [[ -e /dev/full ]]; then fresh; o="$(u '_update_log(){ echo "LOG $*"; }; _forensic_begin 20260102T000000Z-2 update 1 2; FORENSIC_JSONL=/dev/full; _forensic_event x y; _forensic_event x z; echo "rc=$?"')"; is "full disk: said once" "$(grep -c 'LOG WARN' <<<"$o")" 1; is "full disk: the run goes on" "$(tail -1 <<<"$o")" "rc=0"; fi
 
+echo "== 1c. the installer log is in a folder of the service account: root reads it only as a real file"
+G="$NFTBAN_LOG_DIR/installer.log"; SEC='[ERROR] text of another file'
+slice(){ u '_forensic_begin 20260102T000000Z-2 update 1 2; '"$1"'; _forensic_installer_slice 20260102T000000Z-2; echo "rc=$?"'; cat "$N/20260102T000000Z-2/installer.log"; }
+cls(){ u '_update_classify_warnings "$NFTBAN_LOG_DIR/installer.log" 0; echo "$_NFTBAN_WARN_SOURCE ${_NFTBAN_WARN_REAL} ${_NFTBAN_WARN_REAL_LINES[*]:-}"'; }
+fresh; echo "old line" > "$G"; o="$(slice 'printf "%s\n" "=====" "[RUN] nftban-installer x" "a" "b run_id=20260102T000000Z-2" "WARN new line" >> "$NFTBAN_LOG_DIR/installer.log"')"
+has "a real file: the part of this run is copied" "$o" "WARN new line"; hasno "a real file: not the older part" "$o" "old line"; is "a real file: read for the warnings" "$(cls)" "READABLE 1 WARN new line"
+is "the working copy is gone" "$(find "$W" -name 'nftban_update_ilog*' | wc -l)" 0
+echo "$SEC" > "$W/else.txt"
+fresh; ln -s "$W/else.txt" "$G"; o="$(slice :)"; is "a link: nothing is copied, the update goes on" "$o" "rc=0"; has "a link: the record says it" "$(cat "$N/20260102T000000Z-2/run.jsonl")" "installer_log_not_read"
+is "a link: warnings not known, not zero" "$(cls)" "UNREADABLE 0 "
+is "a link: no phase from it" "$(echo '[PHASE] secret start' > "$W/else.txt"; u '_update_installer_phase')" ""
+fresh; mkfifo "$G"; is "a pipe: no waiting, nothing is copied" "$(slice :)" "rc=0"
+fresh; is "no log: nothing is copied" "$(slice :)" "rc=0"; has "no log: the record says it" "$(cat "$N/20260102T000000Z-2/run.jsonl")" "installer_log_absent"
+fresh; echo x > "$W/data/else.log"; is "nftban_log_read: content and status" "$(bash -c 'source "$NFTBAN_LIB_DIR/lib/log_append.sh"; nftban_log_read "$1"; echo "$?"; nftban_log_read "$1.no"; echo "$?"' _ "$W/data/else.log" | paste -sd' ')" "x 0 1"
+mkdir -p "$W/nftban/real"; echo x > "$W/nftban/real/a.log"; ln -s real "$W/nftban/sub"; is "nftban_log_read: a folder that is a link is refused" "$(bash -c 'source "$NFTBAN_LIB_DIR/lib/log_append.sh"; nftban_log_read "$1"; echo "$?"' _ "$W/nftban/sub/a.log")" 1
+
 echo "== 2. cleaning: only run ids, only in the new folder"
 fresh; for i in 1 2 3 4 5; do mkdir -p "$N/2026010${i}T000000Z-$i/sub" "$O/2026010${i}T000000Z-$i"; touch -d "2026-01-0$i" "$N/2026010${i}T000000Z-$i" "$O/2026010${i}T000000Z-$i"; done
 mkdir -p "$N/keep me" "$N/"$'a\n20260101T000000Z-9' "$N/rebuild-1-2-20260101T000001Z" "$W/other"; touch -d 2026-01-01 "$N/keep me" "$N/"$'a\n20260101T000000Z-9' "$N/rebuild-1-2-20260101T000001Z"

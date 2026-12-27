@@ -103,12 +103,12 @@ LOG="$W/installer.log"
 printf '%s\n' "2026-12-04T01:00:00Z INFO INFO_PREEXISTING_MODULE_OFF unit=nftban-rbl-check.service key=NFTBAN_RBL_ENABLED: older run" > "$LOG"
 before=$(wc -l < "$LOG")
 printf '%s\n' "2026-12-05T01:32:53Z INFO INFO_PREEXISTING_MODULE_OFF unit=nftban-tunnel.service key=NFTBAN_TUNNEL_ENABLED: this unit was already failed before this upgrade started; its module is switched off" >> "$LOG"
-b=$(bash -c "set -Eeuo pipefail; $fn"$'\n'"_update_render_module_off_info '$LOG' $before" 2>&1)
+b=$(bash -c "set -Eeuo pipefail; source '$ROOT/cli/lib/nftban/lib/log_append.sh'; $fn"$'\n'"_update_render_module_off_info '$LOG' $before" 2>&1)
 grep -qF 'nftban-tunnel.service was already failed before this upgrade started.' <<<"$b" \
   && grep -qF '(NFTBAN_TUNNEL_ENABLED)' <<<"$b" && grep -qF 'systemctl reset-failed nftban-tunnel.service' <<<"$b" \
   && ok "B1 this run's INFO rendered in plain words with key and reset-failed hint (strict mode)" || no "B1 render" "$b"
 grep -q 'nftban-rbl-check' <<<"$b" && no "B2 a previous run's line was rendered" || ok "B2 lines before this run are ignored"
-e=$(bash -c "set -Eeuo pipefail; $fn"$'\n'"_update_render_module_off_info '$W/none.log' 0; echo rc=\$?" 2>&1)
+e=$(bash -c "set -Eeuo pipefail; source '$ROOT/cli/lib/nftban/lib/log_append.sh'; $fn"$'\n'"_update_render_module_off_info '$W/none.log' 0; echo rc=\$?" 2>&1)
 [[ "$e" == "rc=0" ]] && ok "B3 no installer log → no output, rc 0" || no "B3 missing log" "$e"
 
 echo

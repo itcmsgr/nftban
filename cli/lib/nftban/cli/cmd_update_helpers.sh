@@ -37,7 +37,7 @@ _NFTBAN_CLI_UPDATE_HELPERS_LOADED=1
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
 declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 # shellcheck source=/usr/lib/nftban/lib/log_append.sh
-declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_make_dir nftban_root_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
+declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_make_dir nftban_root_dir nftban_log_read >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
 
 # =============================================================================
 # HELPER FUNCTIONS
@@ -159,9 +159,8 @@ _update_fmt_elapsed() {
 # instead of leaving the operator with a blank terminal.
 _update_installer_phase() {
     local f="${FORENSIC_ILOG_FILE:-${NFTBAN_LOG_DIR:-/var/log/nftban}/installer.log}"
-    [[ -r "$f" ]] || return 0
     local line
-    line=$(tail -n 200 "$f" 2>/dev/null | grep -F '[PHASE]' | tail -n 1) || return 0
+    line=$(nftban_log_read "$f" | tail -n 200 | grep -F '[PHASE]' | tail -n 1) || return 0
     [[ -n "$line" ]] || return 0
     case "$line" in
         *"[PHASE]"*" start"*)
@@ -283,7 +282,8 @@ _update_classify_warnings() {
     # health derived from an absent observation.
     #   ABSENT SOURCE != NO FINDINGS
     _NFTBAN_WARN_SOURCE="READABLE"
-    if [[ ! -f "$ilog" ]]; then
+    local text
+    if ! text=$(set -o pipefail; nftban_log_read "$ilog" | tail -n +$((before + 1)) | tr -d '\0'); then
         _NFTBAN_WARN_SOURCE="UNREADABLE"
         return 0
     fi
@@ -302,7 +302,7 @@ _update_classify_warnings() {
             *", with "*"warning"*|*" warning — non-fatal"*|*"non-fatal"*)                 continue ;;                                                    # installer meta self-report — skip
             *"WARN"*|*"⚠"*)                                                              _NFTBAN_WARN_REAL=$((_NFTBAN_WARN_REAL + 1)); _NFTBAN_WARN_REAL_LINES+=("$line"); continue ;;  # any other warn-tagged line = real
         esac
-    done < <(tail -n +$((before + 1)) "$ilog" 2>/dev/null)
+    done <<< "$text"
     [[ "$_tmpfiles" -eq 1 ]] && _NFTBAN_WARN_ACCEPTED=1
     [[ "$_external" -eq 1 ]] && _NFTBAN_WARN_EXTERNAL=1
     return 0
@@ -848,12 +848,8 @@ _forensic_begin() {
     # Capture the aggregate installer.log lower boundary for the line-count FALLBACK
     # (the run_id-delimited extraction is primary and does not need this).
     FORENSIC_ILOG_FILE="${NFTBAN_LOG_DIR:-/var/log/nftban}/installer.log"
-    if [[ -f "$FORENSIC_ILOG_FILE" ]]; then
-        FORENSIC_ILOG_BEFORE=$(wc -l < "$FORENSIC_ILOG_FILE" 2>/dev/null || echo 0)
-        FORENSIC_ILOG_BEFORE=${FORENSIC_ILOG_BEFORE//[^0-9]/}; FORENSIC_ILOG_BEFORE=${FORENSIC_ILOG_BEFORE:-0}
-    else
-        FORENSIC_ILOG_BEFORE=0
-    fi
+    FORENSIC_ILOG_BEFORE=$(nftban_log_read "$FORENSIC_ILOG_FILE" | wc -l) || true
+    FORENSIC_ILOG_BEFORE=${FORENSIC_ILOG_BEFORE//[^0-9]/}; FORENSIC_ILOG_BEFORE=${FORENSIC_ILOG_BEFORE:-0}
     _forensic_event "$id" run_start "mode=$mode" "from=$from" "to=$to" "pid=$$"
     _forensic_prune
 }
@@ -951,11 +947,16 @@ _forensic_end() { [ -n "${FORENSIC_JSONL:-}" ] || return 0; _forensic_event "$1"
 # `installer_slice` event in run.jsonl describing method/bytes/reason (no silent cap).
 _forensic_installer_slice() {
     [ -n "${FORENSIC_INSTALLER:-}" ] || return 0
-    local id="$1" ilog="${FORENSIC_ILOG_FILE:-}"
+    local id="$1" ilog=""
     local method="none" reason="" bytes=0 lines=0
 
-    if [[ -z "$ilog" || ! -f "$ilog" ]]; then
-        _forensic_event "$id" installer_slice "method=none" "bytes=0" "reason=installer_log_absent"
+    # Everything below works on one copy that belongs to root: the log is in a folder of the service account.
+    ilog=$(nftban_mktemp nftban_update_ilog 2>/dev/null) || ilog=""
+    if [[ -z "$ilog" ]] || ! nftban_log_read "${FORENSIC_ILOG_FILE:-}" > "$ilog"; then
+        reason=installer_log_absent
+        [[ ! -e "${FORENSIC_ILOG_FILE:-}" && ! -L "${FORENSIC_ILOG_FILE:-}" ]] || reason=installer_log_not_read
+        [[ -z "$ilog" ]] || rm -f -- "$ilog"
+        _forensic_event "$id" installer_slice "method=none" "bytes=0" "reason=$reason"
         return 0
     fi
 
@@ -990,6 +991,7 @@ _forensic_installer_slice() {
             method="line_count_delta"
         fi
     fi
+    rm -f -- "$ilog"
 
     chmod 0640 "$FORENSIC_INSTALLER" 2>/dev/null || true
     if [[ -s "$FORENSIC_INSTALLER" ]]; then

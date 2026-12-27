@@ -495,8 +495,7 @@ _cmd_update_main() {
 # classification here, in the same plain words, from THIS run's installer.log lines only.
 _update_render_module_off_info() {
     local _log="$1" _before="${2:-0}" _lines="" _l _unit _key
-    [[ -f "$_log" ]] || return 0
-    _lines=$(tail -n +$((_before + 1)) "$_log" 2>/dev/null | grep -F 'INFO_PREEXISTING_MODULE_OFF unit=' || true)
+    _lines=$(nftban_log_read "$_log" | tail -n +$((_before + 1)) | grep -F 'INFO_PREEXISTING_MODULE_OFF unit=' || true)
     [[ -n "$_lines" ]] || return 0
     while IFS= read -r _l; do
         _unit=$(sed -n 's/.*INFO_PREEXISTING_MODULE_OFF unit=\([^ ]*\) .*/\1/p' <<<"$_l")
@@ -623,7 +622,7 @@ _cmd_update_main_locked() {
     # left by a prior run.
     local _ilog_file="${NFTBAN_LOG_DIR:-/var/log/nftban}/installer.log"
     local _ilog_before_lines
-    _ilog_before_lines=$(wc -l < "$_ilog_file" 2>/dev/null || echo 0)
+    _ilog_before_lines=$(nftban_log_read "$_ilog_file" | wc -l) || true
     _ilog_before_lines=${_ilog_before_lines//[^0-9]/}; _ilog_before_lines=${_ilog_before_lines:-0}
 
     # Auto-detect source if needed
@@ -1077,10 +1076,8 @@ _cmd_update_main_locked() {
     # installer.log slice, for the structured final summary (read once; passed to
     # _update_final_summary in each terminal arm below).
     local _summary_warnings=0
-    if [[ -f "$_ilog_file" ]]; then
-        _summary_warnings=$(tail -n +$((_ilog_before_lines + 1)) "$_ilog_file" 2>/dev/null | grep -c -iE 'WARN|⚠' || true)
-        _summary_warnings=${_summary_warnings//[^0-9]/}; _summary_warnings=${_summary_warnings:-0}
-    fi
+    _summary_warnings=$(nftban_log_read "$_ilog_file" | tail -n +$((_ilog_before_lines + 1)) | grep -c -iE 'WARN|⚠' || true)
+    _summary_warnings=${_summary_warnings//[^0-9]/}; _summary_warnings=${_summary_warnings:-0}
     # v1.216.4: classify the raw warnings into action / recovered / accepted / external so
     # the summary and operator-readiness reflect only warnings that actually need action.
     _update_classify_warnings "$_ilog_file" "$_ilog_before_lines"
@@ -1294,10 +1291,13 @@ _update_finalize_verdict() {
             # systemd failed-state cleared), tell the operator. Scoped to THIS run's
             # installer.log lines so a clean COMMITTED with no recovery stays quiet.
             local _recovered_units=""
-            if [[ -f "$_ilog_file" ]] && tail -n +$((_ilog_before_lines + 1)) "$_ilog_file" 2>/dev/null | grep -q "WARN_PRE_EXISTING_RECOVERED"; then
-                _recovered_units=$(tail -n +$((_ilog_before_lines + 1)) "$_ilog_file" 2>/dev/null \
-                    | sed -n 's/.*reset-failed \([^ ]*\): cleared stale.*/\1/p' | sort -u | tr '\n' ' ')
+            _recovered_units=$(nftban_log_read "$_ilog_file" | tail -n +$((_ilog_before_lines + 1)) \
+                | grep -E 'WARN_PRE_EXISTING_RECOVERED|: cleared stale') || true
+            if [[ "$_recovered_units" == *WARN_PRE_EXISTING_RECOVERED* ]]; then
+                _recovered_units=$(sed -n 's/.*reset-failed \([^ ]*\): cleared stale.*/\1/p' <<< "$_recovered_units" | sort -u | tr '\n' ' ')
                 _recovered_units="${_recovered_units% }"
+            else
+                _recovered_units=""
             fi
             if [[ -n "$_recovered_units" ]]; then
                 echo "  ℹ️  A pre-existing failed NFTBan unit was found before this upgrade:"

@@ -27,13 +27,14 @@
 #   ... | nftban_log_tee FILE     the same, and the input also goes to stdout.
 
 #   nftban_log_keep FILE LINES    shorten a log to its last LINES lines (in the same file: owner and mode stay).
+#   nftban_log_read FILE          the content on stdout; status 1 when it is absent, no regular file or a link.
 # Folders of the service account can be exchanged as a whole, so every function first enters the folder:
 #   nftban_enter_dir DIR [create] see below. nftban_put_line (nft_writers.sh) uses it for state files.
 #   nftban_make_dir DIR           mkdir -p that follows no link below the first nftban* folder.
 #   nftban_root_dir DIR [NAME]    for records of root: DIR (and DIR/NAME) exist and only root can write there.
 
 # No load mark: a mark set by an older copy would hide a function that it did not have (nft_writers.sh).
-declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_log_keep nftban_enter_dir nftban_make_dir \
+declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_log_keep nftban_log_read nftban_enter_dir nftban_make_dir \
     nftban_root_dir _nftban_only_root _nftban_above_ok _nftban_log_to _nftban_log_refused >/dev/null 2>&1 && return 0
 
 # nftban_enter_dir DIR [create]: cd into DIR. Call it in a subshell: it changes the working directory.
@@ -186,10 +187,20 @@ nftban_log_keep() {
     return 0
 }
 
+# nftban_log_read FILE: the content on stdout. Status 1 and no output when the file is absent, is not a regular
+# file, or when it or a folder of its path (see nftban_enter_dir) is a link: root copies parts of a log into records.
+nftban_log_read() (
+    local d=. n="${1##*/}"
+    [[ "$1" != */* ]] || d="${1%/*}"
+    nftban_enter_dir "${d:-/}" || exit 1
+    [[ -f "./$n" && ! -L "./$n" ]] || exit 1
+    dd if="./$n" bs=64k iflag=nofollow,nonblock status=none 2>/dev/null || exit 1
+)
+
 nftban_log_tee() {
     tee >(nftban_log_append "$1" >/dev/null) || true
     wait "$!" 2>/dev/null || true
     return 0
 }
 
-export -f nftban_root_dir _nftban_only_root _nftban_above_ok nftban_enter_dir nftban_make_dir _nftban_log_to _nftban_log_refused nftban_log_line nftban_log_append nftban_log_tee nftban_log_keep
+export -f nftban_root_dir _nftban_only_root _nftban_above_ok nftban_enter_dir nftban_make_dir _nftban_log_to _nftban_log_refused nftban_log_line nftban_log_append nftban_log_tee nftban_log_keep nftban_log_read
