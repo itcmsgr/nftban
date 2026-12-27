@@ -44,7 +44,7 @@ fns "$SUBJECT" _update_repair_record >> "$W/fn.sh"
 fns "${SUBJECT%/*}/cmd_update_backup.sh" _install_package_step >> "$W/fn.sh"
 fns "${SUBJECT%/*}/../core/nftban_output.sh" nftban_install_state_is_committed nftban_install_state_field nftban_install_state_classify nftban_install_recovery_class >> "$W/fn.sh"
 ln -s "$(command -v grep)" "$W/bin/grep"
-mkdir -p "$W/data/state"; REC="$W/data/state/install_state"; echo INSTALL_STATE=COMMITTED > "$REC"
+mkdir -p "$W/data/state"; REC="$W/data/state/install_state"; printf 'INSTALL_STATE=COMMITTED\nINSTALL_VERSION=1.242.0\n' > "$REC"
 [[ -s "$W/fn.sh" ]] && ok "the summary function exists" || no "the summary function is missing"
 
 run_with() { # $1 = exit code of the validator, or "missing"
@@ -85,7 +85,14 @@ rec "no record: not known, with a step that makes one" dpkg "$PKG" "in part"
 rec "no record: it is said" rpm "Not known:" "Not finished"
 rec "no record and no package: the source" "" "from the source" "dpkg"
 rec "a record that contradicts itself: not known" dpkg "Not known:" "in part" INSTALL_STATE=COMMITTED "FAILURE_REASON=x"
-echo INSTALL_STATE=COMMITTED > "$REC"; MGR=dpkg; run_with 0
+for m in rpm dpkg; do
+    rec "a finished record of an older version, $m: not known" $m "the last finished installation is NFTBan 1.241.1, the package is 1.242.0" "Not finished" INSTALL_STATE=COMMITTED INSTALL_VERSION=1.241.1
+done
+rec "the same: the next step is the package" rpm "$RPM" "installer --repair" INSTALL_STATE=COMMITTED INSTALL_VERSION=1.241.1
+rec "a finished record without a version: not known" rpm "Not known:" "in part" INSTALL_STATE=COMMITTED
+printf 'INSTALL_STATE=COMMITTED\nINSTALL_VERSION=v1.242.0-1\n' > "$REC"; MGR=rpm; run_with 0
+[[ $rc -eq 0 ]] && ok "the same version in another spelling is a success" || no "spelling of the version" "rc=$rc $out"
+printf 'INSTALL_STATE=COMMITTED\nINSTALL_VERSION=1.242.0\n' > "$REC"; MGR=dpkg; run_with 0
 [[ $rc -eq 0 && "$out" == *"Package repair finished"* ]] && ok "control: a finished installation is a success" || no "control" "rc=$rc $out"
 
 echo "=== W. 'update repair' uses it ==="

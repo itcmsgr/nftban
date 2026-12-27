@@ -137,7 +137,7 @@ nftban update recommit    # re-validate the current install without a restart (n
 As of v1.242 the exit code of `nftban update repair` is 0 only when the package, the firewall check and
 the installation record are in order. It is 1 in every other case, and the text says which one it is:
 finished in part (the firewall works, but the update was not confirmed or ended with warnings), not
-finished, or not known (no usable record). The text also names the next command.
+finished, or not known (no usable record, or a record of another version). The text also names the next command.
 
 ### What the update checks before it declares success
 

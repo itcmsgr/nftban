@@ -1558,12 +1558,16 @@ _update_repair_summary() {
 # v1.242: the firewall check passed; the record of the installer says whether the last installation or
 # update finished. 0 = finished. 1 = finished in part, not finished, or not known: the text says which.
 _update_repair_record() {
-    local f="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/install_state" class="" state="" why=""
+    local f="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/install_state" class="" state="" why="" ver=""
     if declare -F nftban_install_state_classify >/dev/null 2>&1; then
         class="$(nftban_install_state_classify "$f")" || class=""
         state="$(nftban_install_state_field "$f" INSTALL_STATE)" || state=""
         why="$(nftban_install_state_field "$f" FAILURE_REASON)" || why=""
+        ver="$(nftban_install_state_field "$f" INSTALL_VERSION)" || ver=""
+        ver="${ver#v}"; ver="${ver%%[-~+]*}"
     fi
+    # A finished record of another version: the installer of this package ended before it wrote its own.
+    [[ "$class" != COMMITTED || -z "${_IC_RECORD:-}" || "$ver" == "$_IC_RECORD" ]] || class=OTHER_VERSION
     case "$class:$state" in
         COMMITTED:*)
             echo "  Package repair finished. The firewall check passed."
@@ -1576,6 +1580,9 @@ _update_repair_record() {
         NOT_COMMITTED:*)
             echo "  Not finished: the firewall check passed, but the last installation or update stopped ($state)."
             echo "  Reason: ${why:-not recorded}" ;;
+        OTHER_VERSION:*)
+            echo "  Not known: the firewall check passed, but the last finished installation is NFTBan ${ver:-without a version}, the package is $_IC_RECORD."
+            echo "  Record: $f" ;;
         *)
             echo "  Not known: the firewall check passed, but there is no usable record of the last installation."
             echo "  Record: $f" ;;
