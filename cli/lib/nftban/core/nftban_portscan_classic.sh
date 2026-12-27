@@ -346,20 +346,26 @@ nftban_portscan_classic_load_state() {
 
     [[ -f "$state_file" ]] || return 0
 
-    local type ip data
+    # v1.242: a record is used only when its address is an address and its value has the written form.
+    local type ip data bad=0
     while IFS='|' read -r type ip data; do
         [[ "$type" =~ ^# ]] && continue
         [[ -z "$type" ]] && continue
 
         case "$type" in
-            BLOCKED)
-                _PORTSCAN_CLASSIC_IP_BLOCKED["$ip"]="$data"
+            BLOCKED)      # "time:duration"; before v1.241 only "time"
+                if nftban_addr_ok "$ip" && [[ "$data" =~ ^[0123456789]{1,12}(:[0123456789]{1,12})?$ ]]; then
+                    _PORTSCAN_CLASSIC_IP_BLOCKED["$ip"]="$data"
+                else bad=$((bad + 1)); fi
                 ;;
             BAN_COUNT)
-                _PORTSCAN_CLASSIC_IP_BAN_COUNT["$ip"]="$data"
+                if nftban_addr_ok "$ip" && [[ "$data" =~ ^[0123456789]{1,9}$ ]]; then
+                    _PORTSCAN_CLASSIC_IP_BAN_COUNT["$ip"]="$((10#$data))"
+                else bad=$((bad + 1)); fi
                 ;;
         esac
     done < "$state_file"
+    (( bad == 0 )) || _nftban_portscan_classic_log "WARN" "PORTSCAN_STATE_RECORDS_DROPPED records=${bad} file=${state_file}: not in the form this module writes" || true
     # v1.241: entries whose ban has expired are dropped (not saved again).
     local _blk
     for _blk in "${!_PORTSCAN_CLASSIC_IP_BLOCKED[@]}"; do

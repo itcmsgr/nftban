@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-27"
-# meta:description="Numbers read from state and cache files. U1-U3 nftban_uint_vars / nftban_dec_vars (lib/nft_writers.sh): digits stay, leading zeros are base 10, everything else becomes 0, no subprocess. P01-P16: the real functions of health, mail, tunnel, statistics, watchdog, exporters, BotScan, schema compare and the old login readers run on a file whose number field holds text: the text is not evaluated (a marker file must not appear), the function ends normally, the result is defined; and a normal number gives the expected result. Set FILENUM_SUBJECT_ROOT to an older tree (e.g. v1.241.1): the text arms must FAIL there."
+# meta:description="Numbers read from state and cache files. U1-U3 nftban_uint_vars / nftban_dec_vars (lib/nft_writers.sh): digits stay, leading zeros are base 10, everything else becomes 0, no subprocess. P01-P19: the real functions of health, mail, tunnel, statistics, watchdog, exporters, BotScan, schema compare, the PortScan state files and the old login readers run on a file whose number field holds text: the text is not evaluated (a marker file must not appear), the function ends normally, the result is defined; and a normal number gives the expected result. Set FILENUM_SUBJECT_ROOT to an older tree (e.g. v1.241.1): the text arms must FAIL there."
 # meta:inventory.files="file_numbers_checked_v1242_test.sh"
 # meta:inventory.binaries="bash,jq,sed,mktemp,date"
 # meta:inventory.env_vars="FILENUM_SUBJECT_ROOT"
@@ -207,6 +207,76 @@ printf '%s\n' "2026-12-01|x|login|192.0.2.9|r|BANNED" "2026-12-01|x|login|192.0.
 run "$Y1"; text "P16 bans by country" '^\[\{"country":"GR","count":1\}\]$'
 printf '%s\n' "2026-12-01|x|login|192.0.2.9|r|BANNED" "2026-12-02|x|login|192.0.2.9|r|BANNED" "2026-12-02|x|login|2001:db8::9|r|BANNED" > "$W/bans.log"
 run "$Y1"; num "P16 bans by country" '^\[\{"country":"GR","count":3\}\]$'
+
+# --- P17 PortScan state files: every record is checked where it is loaded
+A6=2001:db8::9
+run 'for a in 192.0.2.9 255.255.255.255 0.0.0.0 2001:db8::9 ::1 fe80::1 2001:DB8:0:0:0:0:0:11 ::ffff:192.0.2.9; do nftban_addr_ok "$a" || echo "refused $a"; done
+     for a in "" 256.1.1.1 1.2.3 1.2.3.4.5 192.0.2.0/24 "$TXT" "192.0.2.9 x" "::1[\$(id)]" host.example.org abcd 1:2 fe80::1%eth0; do ! nftban_addr_ok "$a" || echo "accepted $a"; done; echo end'
+[[ ! -e "$MARK" && "$RC" -eq 0 && "$OUT" == end ]] && ok "U4 nftban_addr_ok: plain addresses only" || no "U4 nftban_addr_ok" "rc=$RC out=$OUT"
+C1='declare -A _PORTSCAN_CLASSIC_IP_BLOCKED=() _PORTSCAN_CLASSIC_IP_BAN_COUNT=(); PORTSCAN_CLASSIC_STATE_FILE="$W/pc.db"; _nftban_portscan_classic_log(){ echo "$2" | cut -d" " -f1,2; }
+nft_ipc_ban(){ echo "BAN $1 $2" > "$W/ban"; }; nftban_portscan_classic_save_state(){ :; }
+'"$(fn core/nftban_portscan_classic.sh _nftban_portscan_classic_block_active)
+$(fn core/nftban_portscan_classic.sh nftban_portscan_classic_load_state)
+$(fn core/nftban_portscan_classic.sh nftban_portscan_classic_block_ip)"'
+nftban_portscan_classic_load_state
+'
+printf '%s\n' "BAN_COUNT|192.0.2.9|$TXT" "BAN_COUNT|$TXT|1" "BLOCKED|$TXT|$NOW:600" "BLOCKED|192.0.2.8|$TXT:600" > "$W/pc.db"
+run "$C1"'echo "n=${#_PORTSCAN_CLASSIC_IP_BLOCKED[@]}"; nftban_portscan_classic_block_ip 192.0.2.9 strobe >/dev/null; cat "$W/ban"'
+text "P17 PortScan classic state" '^PORTSCAN_STATE_RECORDS_DROPPED records=4
+n=0
+BAN 192.0.2.9 600$'
+printf '%s\n' "# head" "BLOCKED|192.0.2.8|$NOW:600" "BLOCKED|$A6|$NOW" "BAN_COUNT|192.0.2.9|2" "BAN_COUNT|$A6|1" > "$W/pc.db"
+run "$C1"'echo "n=${#_PORTSCAN_CLASSIC_IP_BLOCKED[@]} ${_PORTSCAN_CLASSIC_IP_BLOCKED[2001:db8::9]} ${_PORTSCAN_CLASSIC_IP_BAN_COUNT[2001:db8::9]}"; nftban_portscan_classic_block_ip 192.0.2.9 strobe >/dev/null; cat "$W/ban"'
+num "P17 PortScan classic state" "^n=2 $NOW 1
+BAN 192.0.2.9 2400\$"
+S1='declare -A _PORTSCAN_SURICATA_IP_SCORES=() _PORTSCAN_SURICATA_IP_BLOCKED=(); _PORTSCAN_SURICATA_EVE_OFFSET=0; PORTSCAN_SURICATA_STATE_FILE="$W/ps.db"; _nftban_portscan_suricata_log(){ echo "$2" | cut -d" " -f1,2; }
+'"$(fn core/nftban_portscan_suricata.sh nftban_portscan_suricata_load_state)"'
+nftban_portscan_suricata_load_state
+for k in "${!_PORTSCAN_SURICATA_IP_SCORES[@]}"; do echo "S $k ${_PORTSCAN_SURICATA_IP_SCORES[$k]}"; done | sort
+for k in "${!_PORTSCAN_SURICATA_IP_BLOCKED[@]}"; do echo "B $k ${_PORTSCAN_SURICATA_IP_BLOCKED[$k]}"; done | sort
+echo "o=$_PORTSCAN_SURICATA_EVE_OFFSET"'
+printf '%s\n' "EVE_OFFSET|0|77" "SCORE|$TXT|.5" "SCORE|192.0.2.9|$TXT" "BLOCKED|$TXT|$NOW" "BLOCKED|192.0.2.9|$TXT" > "$W/ps.db"
+run "$S1"; text "P17 PortScan Suricata state" '^PORTSCAN_STATE_RECORDS_DROPPED records=4
+o=77$'
+printf '%s\n' "EVE_READER|0|v2" "EVE_OFFSET|0|77" "SCORE|192.0.2.9|.7500" "SCORE|$A6|1.0" "BLOCKED|192.0.2.9|$NOW" "BLOCKED|$A6|$NOW" > "$W/ps.db"
+run "$S1"; num "P17 PortScan Suricata state" "^S 192.0.2.9 .7500
+S 2001:db8::9 1.0
+B 192.0.2.9 $NOW
+B 2001:db8::9 $NOW
+o=77\$"
+
+# --- P18 an alert line whose source is text; the clean-up of the tracking tables
+A1='for t in SCORES ALERTS FIRST_SEEN LAST_SEEN SCAN_TYPES BLOCKED; do declare -A "_PORTSCAN_SURICATA_IP_$t=()"; done
+_PORTSCAN_SURICATA_EVE_OFFSET=0; _PORTSCAN_SURICATA_EVE_READER_V2=1; PORTSCAN_SURICATA_EVE_FILE="$W/eve.json"; PORTSCAN_SURICATA_BATCH_SIZE=100; PORTSCAN_SURICATA_SIG_PATTERNS=scan; PORTSCAN_SURICATA_ALERT_WINDOW=5; PORTSCAN_SURICATA_MAX_TRACKED_IPS=0
+PORTSCAN_SURICATA_SCORE_DECAY=300; _nftban_portscan_suricata_log(){ echo "$2" | cut -d" " -f1,2; }; nftban_portscan_suricata_is_whitelisted(){ return 1; }; nftban_portscan_suricata_check_thresholds(){ return 0; }
+'"$(for f in process_alert process_alert_regex record_alert detect_scan_type calculate_score; do fn core/nftban_portscan_suricata.sh nftban_portscan_suricata_$f; done)
+$(fn core/nftban_portscan_suricata.sh nftban_portscan_suricata_read_eve)
+$(fn core/nftban_portscan_suricata.sh nftban_portscan_suricata_cleanup)"'
+nftban_portscan_suricata_read_eve || true
+for i in "${!_PORTSCAN_SURICATA_IP_LAST_SEEN[@]}"; do _PORTSCAN_SURICATA_IP_LAST_SEEN["$i"]=1; done
+echo "n=${#_PORTSCAN_SURICATA_IP_ALERTS[@]}"; nftban_portscan_suricata_cleanup; echo "after=${#_PORTSCAN_SURICATA_IP_ALERTS[@]}"'
+eve(){ jq -cn --arg a "$1" '{event_type:"alert",src_ip:$a,alert:{severity:2,signature:"ET SCAN portscan",category:"scan"}}'; }
+{ eve "$TXT"; eve "a[\$(>$MARK)]"; } > "$W/eve.json"
+run "$A1"; text "P18 alert line" '^PORTSCAN_ALERTS_DROPPED alerts=2:?
+n=0
+after=0$'
+{ eve 192.0.2.9; eve "$A6"; eve 2001:0db8:0000:0000:0000:0000:0000:0011; } > "$W/eve.json"
+run "$A1"; num "P18 alert line" '^n=3
+after=0$'
+
+# --- P19 old state file of the login readers: not evaluated, same output with and without it
+for m in classic suricata; do
+    L1='LOGIN_CLASSIC_STATE_FILE="$W/l.db"; LOGIN_SURICATA_STATE_FILE="$W/l.db"; nftban_login_log(){ :; }
+'"$(grep -E "^declare -g[A ]" "$LIB/core/nftban_login_$m.sh" | grep -v CURSOR)
+$(fn core/nftban_login_$m.sh nftban_login_${m}_init)
+$(fn core/nftban_login_$m.sh nftban_login_${m}_status)
+nftban_login_${m}_init; nftban_login_${m}_status"
+    rm -f "$W/l.db"; run "$L1"; none="$OUT"; [[ -n "$none" ]] || none="no status output"
+    V=_LOGIN_CLASSIC_FAIL_COUNT; [[ "$m" == classic ]] || V=_LOGIN_SURICATA_ALERT_COUNT
+    printf '%s\n' "${V}[\$(>$MARK)]=1" "${V}[192.0.2.9]=7" > "$W/l.db"; run "$L1"
+    if [[ ! -e "$MARK" && "$RC" -eq 0 && "$OUT" == "$none" && -s "$W/l.db" ]]; then ok "P19 login $m: old state file has no effect and stays"
+    else no "P19 login $m state file" "evaluated=$([[ -e "$MARK" ]] && echo yes || echo no) rc=$RC out=${OUT:0:100} err=$(tr '\n' ' ' <"$W/err" | cut -c1-120)"; fi
+done
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

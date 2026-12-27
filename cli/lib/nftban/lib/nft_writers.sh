@@ -29,7 +29,7 @@
 # is set AND those functions exist. Test: tests/load_mark_replaced_library_v1242_test.sh
 [[ -n "${_NFTBAN_NFT_WRITERS_LOADED:-}" ]] \
     && declare -F nftban_root_lock_path nftban_mktemp nftban_mktemp_dir nftban_exec_stdio_only \
-        nftban_whitelist_exact_stored nftban_put_line nftban_uint_vars nftban_dec_vars >/dev/null && return 0
+        nftban_whitelist_exact_stored nftban_put_line nftban_uint_vars nftban_dec_vars nftban_addr_ok >/dev/null && return 0
 
 # Descriptor of the held lock while this shell is inside a section ("" otherwise). A second load
 # in the same process (rule above) must not forget a lock that is held.
@@ -248,4 +248,13 @@ nftban_dec_vars() {
         [[ "${!_ndv_n:-}" =~ ^[0123456789]{1,18}([.][0123456789]{1,18})?$ ]] || printf -v "$_ndv_n" '%s' 0
     done
 }
-export -f nftban_uint_vars nftban_dec_vars
+# nftban_addr_ok <text>: v1.242. True only for one plain IPv4 or IPv6 address (no prefix, no zone). For an
+# address that comes from a file and becomes the key of an array: bash evaluates such a key again in a number
+# context and in unset. No subprocess.
+nftban_addr_ok() {
+    local _o='(25[012345]|2[01234][0123456789]|1[0123456789][0123456789]|[123456789]?[0123456789])'
+    [[ "${1:-}" =~ ^${_o}[.]${_o}[.]${_o}[.]${_o}$ ]] && return 0
+    [[ "${1:-}" == *:*:* && ${#1} -le 45 ]] || return 1
+    [[ "$1" =~ ^([0123456789abcdefABCDEF]{0,4}:){2,7}([0123456789abcdefABCDEF]{0,4}|${_o}[.]${_o}[.]${_o}[.]${_o})$ ]]
+}
+export -f nftban_uint_vars nftban_dec_vars nftban_addr_ok
