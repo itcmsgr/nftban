@@ -167,9 +167,9 @@ _trust_log() {
     if [[ ! -f "$TRUST_LOG" ]]; then
         touch "$TRUST_LOG"
         if getent group nftban-auditor >/dev/null 2>&1; then
-            chown nftban:nftban-auditor "$TRUST_LOG" 2>/dev/null || chown nftban:nftban "$TRUST_LOG" 2>/dev/null || true
+            chown -h nftban:nftban-auditor "$TRUST_LOG" 2>/dev/null || chown -h nftban:nftban "$TRUST_LOG" 2>/dev/null || true
         else
-            chown nftban:nftban "$TRUST_LOG" 2>/dev/null || true
+            chown -h nftban:nftban "$TRUST_LOG" 2>/dev/null || true
         fi
         chmod 640 "$TRUST_LOG" 2>/dev/null || true
     fi

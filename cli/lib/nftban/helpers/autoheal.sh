@@ -262,9 +262,9 @@ fi
 # v1.240: only files whose owner/group/mode differs, batched (no fork per file, no ctime churn).
 log_info "Fixing log file ownership (including root-owned logs)..."
 if [ -d "${NFTBAN_LOG_DIR}" ]; then
-    find "${NFTBAN_LOG_DIR}" -type f \( -name "*.log" -o -name "*.log-*" -o -name "*.gz" \) \
+    PATH=/usr/sbin:/usr/bin:/sbin:/bin find "${NFTBAN_LOG_DIR}" -type f -links 1 \( -name "*.log" -o -name "*.log-*" -o -name "*.gz" \) \
         \( ! -user nftban -o ! -group "$AUDIT_GROUP" \) \
-        -exec chown nftban:"$AUDIT_GROUP" {} + 2>/dev/null || true
+        -execdir chown -h nftban:"$AUDIT_GROUP" -- {} + 2>/dev/null || true
 
     find "${NFTBAN_LOG_DIR}" -type f \( -name "*.log" -o -name "*.log-*" \) ! -perm 640 \
         -exec chmod 640 {} + 2>/dev/null || true
@@ -931,7 +931,7 @@ if [ -f "$LOGIN_CONFIG" ] || [ -f "$LOGIN_CONFIG_LOCAL" ]; then
     LOGIN_LOG_DIR="${NFTBAN_LOG_DIR}"
     if [ ! -d "$LOGIN_LOG_DIR" ]; then
         mkdir -p "$LOGIN_LOG_DIR" || return 1
-        chown nftban:nftban "$LOGIN_LOG_DIR" 2>/dev/null || true
+        chown -h nftban:nftban "$LOGIN_LOG_DIR" 2>/dev/null || true
         chmod 750 "$LOGIN_LOG_DIR"
         log_info "Created login log directory: $LOGIN_LOG_DIR"
         # v1.19.20 FIX

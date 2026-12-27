@@ -359,7 +359,7 @@ nftban_portscan_init_dirs() {
     if [[ ! -f "$NFTBAN_PORTSCAN_LOG_FILE" ]]; then
         touch "$NFTBAN_PORTSCAN_LOG_FILE" 2>/dev/null || true
         chmod 640 "$NFTBAN_PORTSCAN_LOG_FILE" 2>/dev/null || true
-        chown nftban:nftban "$NFTBAN_PORTSCAN_LOG_FILE" 2>/dev/null || true
+        chown -h nftban:nftban "$NFTBAN_PORTSCAN_LOG_FILE" 2>/dev/null || true
     fi
 
     return 0

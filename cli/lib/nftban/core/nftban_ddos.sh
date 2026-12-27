@@ -630,7 +630,7 @@ nftban_ddos_apply() {
         mkdir -p "$(dirname "$NFTBAN_DDOS_LOG_FILE")" 2>/dev/null || true
         touch "$NFTBAN_DDOS_LOG_FILE" 2>/dev/null || true
         chmod 640 "$NFTBAN_DDOS_LOG_FILE" 2>/dev/null || true
-        chown nftban:nftban "$NFTBAN_DDOS_LOG_FILE" 2>/dev/null || true
+        chown -h nftban:nftban "$NFTBAN_DDOS_LOG_FILE" 2>/dev/null || true
     fi
 
     # Detect mode

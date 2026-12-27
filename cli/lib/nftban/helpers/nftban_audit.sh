@@ -95,7 +95,7 @@ nftban_audit_log() {
     # Create audit log if it doesn't exist (with correct ownership)
     if [[ ! -f "$NFTBAN_AUDIT_LOG" ]]; then
         touch "$NFTBAN_AUDIT_LOG" 2>/dev/null || true
-        chown nftban:nftban "$NFTBAN_AUDIT_LOG" 2>/dev/null || true
+        chown -h nftban:nftban "$NFTBAN_AUDIT_LOG" 2>/dev/null || true
         chmod 640 "$NFTBAN_AUDIT_LOG" 2>/dev/null || true
     fi
 
@@ -339,12 +339,4 @@ export -f nftban_audit_summary
 # MODULE LOADED
 # =============================================================================
 
-# Initialize audit log on first load (with correct ownership)
-if [[ ! -f "$NFTBAN_AUDIT_LOG" ]] && [[ "${NFTBAN_AUDIT_ENABLED}" == "true" ]]; then
-    _nftban_audit_init_dir="$(dirname "$NFTBAN_AUDIT_LOG")"
-    mkdir -p "$_nftban_audit_init_dir" 2>/dev/null || true
-    touch "$NFTBAN_AUDIT_LOG" 2>/dev/null || true
-    chown nftban:nftban "$NFTBAN_AUDIT_LOG" 2>/dev/null || true
-    chmod 640 "$NFTBAN_AUDIT_LOG" 2>/dev/null || true
-    unset _nftban_audit_init_dir
-fi
+# v1.242: loading this file creates nothing. nftban_audit_log creates the log with the first entry.

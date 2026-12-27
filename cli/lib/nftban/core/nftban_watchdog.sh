@@ -439,7 +439,7 @@ nftban_watchdog_report_save() {
     nftban_watchdog_report > "$report_file"
 
     # Set permissions
-    chown nftban:nftban "$report_file" 2>/dev/null || true
+    chown -h nftban:nftban "$report_file" 2>/dev/null || true
     chmod 640 "$report_file"
 
     echo "$report_file"
@@ -521,7 +521,7 @@ nftban_watchdog_metrics_export() {
     mv "$tmp_file" "$NFTBAN_WATCHDOG_METRICS_FILE"
 
     # Set permissions
-    chown nftban:nftban "$NFTBAN_WATCHDOG_METRICS_FILE" 2>/dev/null || true
+    chown -h nftban:nftban "$NFTBAN_WATCHDOG_METRICS_FILE" 2>/dev/null || true
     chmod 640 "$NFTBAN_WATCHDOG_METRICS_FILE"
 
     return 0
@@ -717,7 +717,7 @@ EOF
         echo "{\"samples\":[$sample],\"retention_hours\":$NFTBAN_WATCHDOG_TREND_RETENTION}" > "$NFTBAN_WATCHDOG_TREND_FILE"
     fi
 
-    chown nftban:nftban "$NFTBAN_WATCHDOG_TREND_FILE" 2>/dev/null || true
+    chown -h nftban:nftban "$NFTBAN_WATCHDOG_TREND_FILE" 2>/dev/null || true
     chmod 640 "$NFTBAN_WATCHDOG_TREND_FILE" 2>/dev/null || true
 }
 
@@ -1189,7 +1189,7 @@ _watchdog_append_trend() {
         if ! mkdir -p "$trend_dir" 2>/dev/null; then
             # Try with sudo if we're root (shouldn't happen but safety)
             if [[ $EUID -eq 0 ]]; then
-                mkdir -p "$trend_dir" && chown nftban:nftban "$trend_dir" && chmod 750 "$trend_dir"
+                mkdir -p "$trend_dir" && chown -h nftban:nftban "$trend_dir" && chmod 750 "$trend_dir"
             fi
         fi
         # Verify creation
@@ -1198,7 +1198,7 @@ _watchdog_append_trend() {
             return 1
         fi
         # Set ownership if we just created it
-        chown nftban:nftban "$trend_dir" 2>/dev/null || true
+        chown -h nftban:nftban "$trend_dir" 2>/dev/null || true
         chmod 750 "$trend_dir" 2>/dev/null || true
     fi
 
@@ -1292,7 +1292,7 @@ _watchdog_append_trend() {
     fi
 
     # Set permissions (non-fatal if fails)
-    chown nftban:nftban "$trend_file" 2>/dev/null || true
+    chown -h nftban:nftban "$trend_file" 2>/dev/null || true
     chmod 640 "$trend_file" 2>/dev/null || true
 
     return 0
