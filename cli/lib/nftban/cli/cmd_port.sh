@@ -845,11 +845,16 @@ nftban_cmd_port() {
                     # included) or the template baseline (tcp in 80/443, tcp out 53/80/443, udp out
                     # 53/123). Was: "both both", which also cut the outbound 53/80/443 baseline.
                     # Arrays only: this runs under the dispatcher IFS ($'\n\t'), so no space splitting.
-                    local _l _a _d _set _tpl _del_ok=true _kept="" _closed="" _panels="" _p _err=""
+                    local _l _a _d _set _tpl _del_ok=true _kept="" _closed="" _panels="" _p _err="" _other_rm="" _other_keep=""
                     local -a _pa=() _da=() _rm_pairs=() _keep_pairs=()
                     # <line-source> <array-name>: expand every "PORT/P/D" line into proto:dir pairs.
                     while IFS= read -r _l; do
-                        [[ "$_l" =~ ^(KEEP\ )?${port}/([TUB])/(IO|I|O)$ ]] || continue
+                        if [[ ! "$_l" =~ ^(KEEP\ )?${port}/([TUB])/(IO|I|O)$ ]]; then
+                            # v1.242: nftband also reads other forms (8080/T, 8080/tcp, a comment behind the
+                            # line); nothing is closed or kept for them here, so the last line says it.
+                            case "$_l" in "") ;; "KEEP "*) _other_keep="${_l#KEEP }" ;; *) _other_rm="$_l" ;; esac
+                            continue
+                        fi
                         case "${BASH_REMATCH[2]}" in T) _pa=(tcp) ;; U) _pa=(udp) ;; *) _pa=(tcp udp) ;; esac
                         case "${BASH_REMATCH[3]}" in I) _da=(in) ;; O) _da=(out) ;; *) _da=(in out) ;; esac
                         for _a in "${_pa[@]}"; do for _d in "${_da[@]}"; do
@@ -908,6 +913,13 @@ nftban_cmd_port() {
                         elif [[ -n "$_kept" ]]; then
                             _NFTBAN_PORT_RESULT=kept
                             echo "⚠ Port $port is still open in the firewall: $_kept. Another line in ports.d or the baseline of NFTBan needs it"
+                        elif [[ -n "$_other_rm" ]]; then
+                            _NFTBAN_PORT_RESULT=kept
+                            echo "⚠ Port $port can still be open in the firewall: this command does not close a line of the form '$_other_rm'."
+                            echo "  To close it: nftban firewall reload"
+                        elif [[ -n "$_other_keep" ]]; then
+                            _NFTBAN_PORT_RESULT=kept
+                            echo "⚠ Port $port is not closed for good: another line in ports.d ('$_other_keep') names it, and the next full sync, reload or rebuild opens it again"
                         elif [[ -n "$_panels" ]]; then
                             _NFTBAN_PORT_RESULT=panel
                             echo "⚠ Port $port is closed now, but the profile of the enabled panel ($_panels) also holds it:"
