@@ -694,6 +694,9 @@ _nftban_portscan_classic_canon_ip() {
     _PSC_CANON_IP="$out"
 }
 
+# What stands before our prefix in a kernel line: syslog or ISO time, host, "kernel:", bracket groups.
+_PORTSCAN_CLASSIC_KERNEL_HEAD_RE='^([A-Z][a-z]{2} +[0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.,][0-9]+)?(Z|[+-][0-9]{2}:?[0-9]{2})?) [^ ]+ kernel: *(\[[^]]*\] *)*$'
+
 # Parse a log line for portscan info
 # Returns: SRC_IP|DST_IP|DST_PORT|PROTO
 nftban_portscan_classic_parse_line() {
@@ -701,9 +704,16 @@ nftban_portscan_classic_parse_line() {
     local log_prefix="${PORTSCAN_CLASSIC_LOG_PREFIX:-NFTBAN_PORTSCAN:}"
     local log_prefix_legacy="${PORTSCAN_CLASSIC_LOG_PREFIX_LEGACY:-nftban: portscan:}"
 
-    # Check if this is our log entry (literal substring match, not regex)
-    # Accepts both new prefix (NFTBAN_PORTSCAN:) and legacy (nftban: portscan:)
-    [[ "$line" == *"$log_prefix"* || "$line" == *"$log_prefix_legacy"* ]] || return 1
+    # Our entry is a line of the kernel: time, host, "kernel:", bracket groups, then our prefix at once
+    # (new NFTBAN_PORTSCAN: or legacy nftban: portscan:), v1.242. The same text inside the message of
+    # another program is not an entry. A log file does not prove who wrote a line, because the program
+    # name in it is chosen by the sender; the kernel journal does, so it is the recommended source.
+    local head="${line%%"$log_prefix"*}"
+    [[ "$head" != "$line" && "$head" =~ $_PORTSCAN_CLASSIC_KERNEL_HEAD_RE ]] || {
+        head="${line%%"$log_prefix_legacy"*}"
+        [[ "$head" != "$line" && "$head" =~ $_PORTSCAN_CLASSIC_KERNEL_HEAD_RE ]] || return 1
+    }
+    line="${line:${#head}}"
 
     local src_ip="" dst_ip="" dst_port="" proto=""
 
