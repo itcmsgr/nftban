@@ -55,21 +55,24 @@ rc=0; audit "$L" 0 || rc=$?
 [[ "$rc" -eq 0 && ! -e "$L" && "$(nargs)" == 0 ]] && ok "A1 loading the helper creates nothing and changes no owner" || no "A1 loading the helper has a side effect" "rc=$rc exists=$([[ -e "$L" ]] && echo yes || echo no) owner changes=$(nargs)"
 rm -f "$L" "$W/chown.args"
 rc=0; audit "$L" 1 || rc=$?
-[[ "$rc" -eq 0 && -s "$L" && "$(nargs)" -ge 1 && "$(stat -c %a "$L")" == 640 ]] && ok "A2 the first entry creates the log (640) and asks for its owner" || no "A2 first entry" "rc=$rc owner changes=$(nargs)"
+# the owner is asked for by root only; without root the log keeps the umask of the caller
+want_n=0; want_m="$(stat -c %a "$W/cfg/nftban.conf")"; [[ "$(id -u)" -ne 0 ]] || { want_n=1; want_m=640; }
+[[ "$rc" -eq 0 && -s "$L" && "$(nargs)" == "$want_n" && "$(stat -c %a "$L")" == "$want_m" ]] && ok "A2 the first entry creates the log ($want_m, owner changes: $want_n)" || no "A2 first entry" "rc=$rc owner changes=$(nargs) mode=$(stat -c %a "$L")"
 bad=""; [[ -f "$W/chown.args" ]] && bad="$(grep -v '^-h ' "$W/chown.args" || true)"
 [[ -z "$bad" ]] && ok "S1 audit helper: the owner change names the file itself" || no "S1 audit helper: owner change without -h" "$bad"
 rm -f "$W/chown.args"; rc=0; audit "$L" 1 || rc=$?
 [[ "$rc" -eq 0 && "$(nargs)" == 0 && "$(grep -c . "$L")" == 2 ]] && ok "A3 the next entry only adds a line" || no "A3 next entry" "rc=$rc owner changes=$(nargs)"
 
 # S1 for the modules: <file>|<variable that holds the path>|<number of owner changes>
-PLACES="core/nftban_ddos.sh|NFTBAN_DDOS_LOG_FILE|1
-core/nftban_portscan.sh|NFTBAN_PORTSCAN_LOG_FILE|1
-core/nftban_trust.sh|TRUST_LOG|3
+# 0 = the module changes no owner itself; lib/log_append.sh sets it for a new log (arms A2 and R1)
+PLACES="core/nftban_ddos.sh|NFTBAN_DDOS_LOG_FILE|0
+core/nftban_portscan.sh|NFTBAN_PORTSCAN_LOG_FILE|0
+core/nftban_trust.sh|TRUST_LOG|0
 core/nftban_watchdog.sh|NFTBAN_WATCHDOG_METRICS_FILE|1
 core/nftban_watchdog.sh|NFTBAN_WATCHDOG_TREND_FILE|1
-core/nftban_watchdog.sh|trend_file|1
+core/nftban_watchdog.sh|trend_file|0
 core/nftban_watchdog.sh|report_file|1
-core/nftban_watchdog.sh|trend_dir|2
+core/nftban_watchdog.sh|trend_dir|0
 helpers/autoheal.sh|LOGIN_LOG_DIR|1
 cli/cmd_watchdog.sh|trends_dir|1"
 while IFS='|' read -r f v want; do
@@ -106,7 +109,7 @@ if [[ "$(id -u)" -eq 0 ]] && id nftban >/dev/null 2>&1; then
             done
         done < <(grep -v '^[[:space:]]*#' "$LIB/$f" | grep -oE "chown( -h)? nftban:nftban \"[$]$v\"" || true)
     done <<<"$PLACES"
-    [[ "$cnt" -ge 20 && -z "$bad" ]] && ok "R4 $cnt runs of the listed owner changes: the target keeps its owner" || no "R4 owner change went to the target" "runs=$cnt$bad"
+    [[ "$cnt" -ge 10 && -z "$bad" ]] && ok "R4 $cnt runs of the listed owner changes: the target keeps its owner" || no "R4 owner change went to the target" "runs=$cnt$bad"
     AUDIT_GROUP=nftban; NFTBAN_LOG_DIR="$W/sw"; export AUDIT_GROUP NFTBAN_LOG_DIR; ob="$(stat -c %u "$W/other")"
     bash -c "$sweep" || true
     [[ "$(stat -c %U "$W/sw/one.log") $(stat -c %U "$W/sw/sub/deep.log")" == "nftban nftban" && "$(stat -c %u "$W/other")" == "$ob" ]] && ok "R3 the sweep sets the owner of normal logs and leaves a file with two names" || no "R3 sweep" "one=$(stat -c %U "$W/sw/one.log") deep=$(stat -c %U "$W/sw/sub/deep.log") other=$(stat -c %U "$W/other")"

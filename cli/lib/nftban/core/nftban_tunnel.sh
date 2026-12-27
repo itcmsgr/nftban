@@ -680,7 +680,8 @@ nftban_tunnel_scan() {
         level=$(nftban_tunnel_score_level "$score")
 
         # Save state (even for NONE — allows tracking)
-        nftban_tunnel_save_score "$ip" "$score" "$signals" "$level" "$ts"
+        nftban_tunnel_save_score "$ip" "$score" "$signals" "$level" "$ts" \
+            || nftban_log_line "$log_file" "$ts_human|WARN|ip=$ip score=$score not saved (state folder $state_dir)"
 
         scored=$((scored + 1))
 

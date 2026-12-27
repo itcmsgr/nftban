@@ -515,12 +515,10 @@ nftban_http_cursor_resolve() {
     # Canonical absent. Promote only from EXACTLY ONE legacy source: two candidates
     # cannot be disambiguated, so that is a conflict, not a coin toss.
     if [[ "$_nleg" -eq 1 && -n "$leg_val" ]]; then
-        if mkdir -p "$dir" 2>/dev/null && printf '%s\n' "$leg_val" > "${cur}.tmp" 2>/dev/null \
-           && mv -f "${cur}.tmp" "$cur" 2>/dev/null; then
+        if nftban_make_dir "$dir" 2>/dev/null && nftban_put_line "$cur" "$leg_val"; then
             rm -f -- "$legacy_file" 2>/dev/null || true
             printf '%s|MIGRATED\n' "$cur"; return 0
         fi
-        rm -f -- "${cur}.tmp" 2>/dev/null || true
         printf '%s|ABSENT\n' "$cur"; return 0
     fi
     if [[ "$_nleg" -gt 1 ]]; then printf '%s|CONFLICT\n' "$cur"; return 0; fi
@@ -630,49 +628,69 @@ nftban_http_cursor_resolve() {
 # and the cursor lands immediately AFTER it. Bounded by file size; at EOF with no
 # newline the whole tail is one oversized record and the cursor goes to EOF.
 # Echoes the safe resume offset.
+# _nftban_http_scratch: the scratch file for one read; works on _tmp and _sfd of the calling function. The
+# service account uses the name in its own folder. Root never writes there by name: it gets a new file in the
+# root-only scratch folder (nftban_mktemp), opened and at once without a name, so nothing is left when the
+# pass is stopped. _nftban_http_scratch_done closes or removes it.
+_nftban_http_is_root() { [[ $EUID -eq 0 ]]; }
+_nftban_http_scratch() {
+    local f
+    _sfd=""
+    _nftban_http_is_root || return 0
+    f="$(nftban_mktemp http-read 2>/dev/null)" || return 1
+    { exec {_sfd}<>"$f"; } 2>/dev/null || { rm -f -- "$f"; return 1; }
+    rm -f -- "$f"; _tmp="/proc/self/fd/$_sfd"
+}
+_nftban_http_scratch_done() {
+    if [[ -n "$_sfd" ]]; then exec {_sfd}>&-; else rm -f -- "$_tmp" 2>/dev/null; fi
+    return 0
+}
+
 _nftban_http_skip_oversized() {
-    local _f="$1" _from="$2" _size="$3" _cap="$4" _tmp="$5"
+    local _f="$1" _from="$2" _size="$3" _cap="$4" _tmp="$5" _sfd
     local _pos="$_from" _w _act _first _lastc
+    _nftban_http_scratch || { printf '%s' "$_size"; return 0; }
     while [[ "$_pos" -lt "$_size" ]]; do
         _w=$(( _size - _pos )); [[ "$_w" -gt "$_cap" ]] && _w="$_cap"
-        : > "$_tmp" 2>/dev/null || { printf '%s' "$_size"; return 0; }
+        : > "$_tmp" 2>/dev/null || { _nftban_http_scratch_done; printf '%s' "$_size"; return 0; }
         tail -c +$(( _pos + 1 )) "$_f" 2>/dev/null | head -c "$_w" > "$_tmp" 2>/dev/null
-        _act="$(stat -c %s "$_tmp" 2>/dev/null || echo 0)"
+        _act="$(stat -L -c %s "$_tmp" 2>/dev/null || echo 0)"
         [[ "$_act" -gt 0 ]] || break
         # length of the first line INCLUDING its newline, when one is present
         _first="$(LC_ALL=C head -n 1 "$_tmp" 2>/dev/null | wc -c)"
         _lastc="$(LC_ALL=C tail -c 1 "$_tmp" 2>/dev/null | od -An -tx1 2>/dev/null | tr -d ' \n')"
         if [[ "$_first" -lt "$_act" ]] || [[ "$_lastc" == "0a" ]]; then
-            rm -f "$_tmp" 2>/dev/null
+            _nftban_http_scratch_done
             printf '%s' "$(( _pos + _first ))"      # immediately AFTER that newline
             return 0
         fi
         _pos=$(( _pos + _act ))
     done
-    rm -f "$_tmp" 2>/dev/null
+    _nftban_http_scratch_done
     printf '%s' "$_size"
 }
 
 nftban_http_bounded_read_records() {
-    local _f="$1" _start="$2" _want="$3" _tmp="$4" _at_eof="${5:-0}"
+    local _f="$1" _start="$2" _want="$3" _tmp="$4" _at_eof="${5:-0}" _sfd
     local _act _had_e=0 _emit=0 _frag=0 _lastc
     local -a _ps=()
     export NFTBAN_HTTP_LAST_EMITTED_BYTES=0 NFTBAN_HTTP_LAST_DEFERRED_BYTES=0
     [[ "$_want" -gt 0 ]] || return 0
     [[ -n "$_tmp" ]] || return 1
-    : > "$_tmp" 2>/dev/null || return 1
+    _nftban_http_scratch || return 1
+    : > "$_tmp" 2>/dev/null || { _nftban_http_scratch_done; return 1; }
     case $- in *e*) _had_e=1 ;; esac
     set +e
     tail -c +$(( _start + 1 )) "$_f" 2>/dev/null | head -c "$_want" > "$_tmp"
     _ps=("${PIPESTATUS[@]}")
     [[ "$_had_e" == "1" ]] && set -e
-    _act="$(stat -c %s "$_tmp" 2>/dev/null || echo -1)"
+    _act="$(stat -L -c %s "$_tmp" 2>/dev/null || echo -1)"
     # P0-A: acceptance is the CONSUMER contract (bytes obtained), never the
     # producer's exit status — SIGPIPE disposition is execution-plane state.
     export NFTBAN_HTTP_LAST_PRODUCER_RC="${_ps[0]:-unknown}"
     export NFTBAN_HTTP_LAST_CONSUMER_RC="${_ps[1]:-unknown}"
     if [[ "${_ps[1]:-x}" != "0" ]] || [[ "$_act" != "$_want" ]]; then
-        rm -f "$_tmp" 2>/dev/null
+        _nftban_http_scratch_done
         return 1
     fi
 
@@ -698,17 +716,18 @@ nftban_http_bounded_read_records() {
     fi
     export NFTBAN_HTTP_LAST_EMITTED_BYTES="$_emit"
     export NFTBAN_HTTP_LAST_DEFERRED_BYTES=$(( _act - _emit ))
-    rm -f "$_tmp" 2>/dev/null
+    _nftban_http_scratch_done
     return 0
 }
 
 nftban_http_bounded_read() {
-    local _f="$1" _start="$2" _want="$3" _tmp="$4"
+    local _f="$1" _start="$2" _want="$3" _tmp="$4" _sfd
     local _act _had_e=0
     local -a _ps=()
     [[ "$_want" -gt 0 ]] || return 0
     [[ -n "$_tmp" ]] || return 1
-    : > "$_tmp" 2>/dev/null || return 1
+    _nftban_http_scratch || return 1
+    : > "$_tmp" 2>/dev/null || { _nftban_http_scratch_done; return 1; }
     case $- in *e*) _had_e=1 ;; esac
     set +e
     tail -c +$(( _start + 1 )) "$_f" 2>/dev/null | head -c "$_want" > "$_tmp"
@@ -717,7 +736,7 @@ nftban_http_bounded_read() {
     #    after which [1] is unbound and `set -u` aborts the caller.
     _ps=("${PIPESTATUS[@]}")
     [[ "$_had_e" == "1" ]] && set -e
-    _act="$(stat -c %s "$_tmp" 2>/dev/null || echo -1)"
+    _act="$(stat -L -c %s "$_tmp" 2>/dev/null || echo -1)"
     # DIAGNOSTIC ONLY — never consulted below. Readable by the caller in this same
     # shell; it is NOT telemetry and does not survive a process boundary (see the
     # P0-A4 note above), so nothing may treat its absence as a measurement.
@@ -731,10 +750,10 @@ nftban_http_bounded_read() {
     # after we deliberately stopped accepting more.
     if [[ "${_ps[1]:-x}" == "0" ]] && [[ "$_act" == "$_want" ]]; then
         cat "$_tmp" 2>/dev/null
-        rm -f "$_tmp" 2>/dev/null
+        _nftban_http_scratch_done
         return 0
     fi
-    rm -f "$_tmp" 2>/dev/null
+    _nftban_http_scratch_done
     return 1
 }
 
@@ -762,7 +781,7 @@ nftban_http_read_incremental() {
         [[ -n "${_res%%|*}" ]] && statefile="${_res%%|*}"
     fi
 
-    if ! mkdir -p "${NFTBAN_HTTP_LOG_OFFSET_DIR}" 2>/dev/null; then
+    if ! nftban_make_dir "${NFTBAN_HTTP_LOG_OFFSET_DIR}" 2>/dev/null; then
         # No state dir → bounded tail (last MAX_BYTES) so we still detect, just not incrementally.
         tail -c "${NFTBAN_HTTP_LOG_MAX_BYTES}" "$file" 2>/dev/null
         return 0
@@ -886,7 +905,8 @@ nftban_http_read_incremental() {
             || echo "[http-logs] read position not staged (${NFTBAN_HTTP_CURSOR_PENDING}); the next cycle reads these lines again" >&2
         return 0
     fi
-    # Persist new offset (atomic-ish).
-    printf '%s:%s\n' "$inode" "$new_off" > "${statefile}.tmp" 2>/dev/null && mv -f "${statefile}.tmp" "$statefile" 2>/dev/null
+    # Persist new offset (atomic).
+    nftban_put_line "$statefile" "${inode}:${new_off}" \
+        || echo "[http-logs] read position not written ($statefile); the next cycle reads these lines again" >&2
     return 0
 }

@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-27"
-# meta:description="v1.242. One way to append to a log in a directory of the service account (/var/log/nftban). Only a regular file is written, at its own name (O_NOFOLLOW), without waiting (O_NONBLOCK); everything else is refused. A refused or failed write never ends the caller: the functions return 0 and put one line in the journal, without the content. Owner and mode of an existing log stay; a new log gets its mode from the umask of the caller, or when root makes it below an nftban folder the owner nftban and 0644. Changes no shell options: safe to source from any script."
+# meta:description="v1.242. One way to append to a log in a directory of the service account (/var/log/nftban). Only a regular file is written, at its own name (O_NOFOLLOW), without waiting (O_NONBLOCK); everything else is refused. A refused or failed write never ends the caller: the functions return 0 and put one line in the journal, without the content. Owner and mode of an existing log stay; a new log gets its mode from the umask of the caller, or when root makes it the owner nftban and 0644 (0640 outside the nftban folders). Changes no shell options: safe to source from any script."
 # meta:input="log file, text or stdin"
 # meta:output="appended lines"
 # meta:depends="bash,dd,cat,tee,tail,wc,mv,rm,mkdir,pwd,stat,chown,logger"
@@ -120,9 +120,10 @@ _nftban_log_to() (
     [[ ! -L "./$n" ]] || exit 2
     [[ ! -e "./$n" || -f "./$n" ]] || exit 3
     # A new log made by root: readers and later writers run as nftban, so it is theirs (readable where the
-    # process may not change the owner). The log folders are 0750, so 0644 opens it to nobody else.
+    # process may not change the owner). The nftban log folders are 0750, so 0644 opens it to nobody else;
+    # in an own folder of the administrator it is 0640.
     new=0
-    if [[ $EUID -eq 0 && ! -e "./$n" && "$1" == */nftban*/* ]]; then new=1; umask 022; fi
+    if [[ $EUID -eq 0 && ! -e "./$n" ]]; then new=1; umask 022; [[ "$1" == */nftban*/* ]] || umask 027; fi
     dd of="./$n" bs=64k oflag=append,nofollow,nonblock conv=notrunc status=none 2>/dev/null || exit 1
     [[ $new -eq 0 ]] || chown -h nftban:nftban "./$n" 2>/dev/null || true
 )
@@ -156,6 +157,7 @@ nftban_log_keep() {
         { l="$(dd if="./$n" bs=64k iflag=nofollow,nonblock status=none | wc -l)"; } 2>/dev/null || exit 0
         [[ "$l" -gt "$2" ]] || exit 0
         { l="$(dd if="./$n" bs=64k iflag=nofollow,nonblock status=none | tail -n "$2")"; } 2>/dev/null || exit 0
+        [[ -n "$l" ]] || exit 0
         # Not a new file with rename: it would belong to root, and the maintenance unit may not give it back.
         printf '%s\n' "$l" | dd of="./$n" bs=64k oflag=nofollow,nonblock status=none 2>/dev/null
     ) || true

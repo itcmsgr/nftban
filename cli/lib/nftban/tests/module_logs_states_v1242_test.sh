@@ -100,6 +100,24 @@ run "$WF; for i in 1 2 3 4; do _watchdog_append_trend; done"; is "watchdog trend
 new; ln -s "$O/dir" "$WD"; run "$WF; _watchdog_append_trend || true; echo goes on" >/dev/null; is "watchdog trend, linked folder: goes on, nothing arrives outside" "$? $(find "$O/dir" | wc -l)" "0 1"
 new; mkdir "$WD"; ln -s "$O/marker" "$WD/trends.jsonl"; run "$WF; _watchdog_append_trend || true"; is "watchdog trend, link: the target is unchanged, mode too" "$(cat "$O/marker") $(stat -c %a "$O/marker")" "marker $(stat -c %a "$W/ref")"
 
+echo "== 3. reader of growing logs (PortScan file mode, as root)"
+HL="source '$L/lib/nftban_http_logs.sh'; _nftban_http_is_root(){ :; }; export NFTBAN_WRITERS_DIR='$W/root' TMPDIR='$W/root' NFTBAN_HTTP_LOG_OFFSET_DIR='$N/lib/cur' NFTBAN_HTTP_LOG_MAX_BYTES=200"
+rnew(){ new; rm -rf "$W/root"; mkdir -m 700 "$W/root"; mkdir "$N/lib/cur"; printf 'line %s\n' 1 2 3 > "$W/src.log"; K="$(run "$HL; nftban_http_cursor_key '$W/src.log'")"; K="$N/lib/cur/$K"; }
+rnew; o="$(run "$HL; nftban_http_read_incremental '$W/src.log'; echo line 4 >> '$W/src.log'; echo --; nftban_http_read_incremental '$W/src.log'")"
+is "reader: old lines, then only the new line" "$(tr '\n' ' ' <<< "$o")" "line 1 line 2 line 3 -- line 4 "
+is "reader: only the read position stays, no scratch file" "$(find "$N/lib/cur" "$W/root" -type f | wc -l)" 1
+for l in rd tmp skip; do for m in "" "export NFTBAN_HTTP_COMPLETE_RECORDS_ONLY=true;"; do rnew; ln -s "$O/marker" "$K.$l"; { printf 'x%.0s' {1..500}; echo; echo last; } >> "$W/src.log"
+    o="$(run "$HL; $m nftban_http_read_incremental '$W/src.log'")"; is "reader, link at .$l ${m:+(whole lines) }: the target is unchanged" "$(cat "$O/marker")" marker; done
+    has "reader, link at .$l: the lines arrive" "$o" "last"; done
+rnew; { printf 'x%.0s' {1..500}; echo; } >> "$W/src.log"; run "$HL; fds(){ local f n=0; for f in /proc/\$BASHPID/fd/*; do [[ \"\$(readlink \"\$f\")\" != *http-read* ]] || n=\$((n+1)); done; echo \$n; }; head(){ ls -A '$W/root' '$N/lib/cur' >> '$W/seen'; fds >> '$W/fds'; command head \"\$@\"; }; nftban_http_read_incremental '$W/src.log'; fds > '$W/fdend'" >/dev/null
+is "reader: while it reads, its scratch file has no name (nothing is left when it is stopped)" "$(grep -c http-read "$W/seen") $([[ $(sort -n "$W/fds" | head -n 1) -ge 1 ]] && echo open)" "0 open"
+is "reader: afterwards the scratch file is closed" "$(cat "$W/fdend")" 0
+rnew; rmdir "$N/lib/cur"; ln -s "$O/dir" "$N/lib/cur"; o="$(run "$HL; nftban_http_read_incremental '$W/src.log'")"
+is "reader, linked folder: the lines arrive, nothing arrives outside" "$(tail -n 1 <<< "$o") $(find "$O/dir" | wc -l)" "line 3 1"
+rnew; o="$(run "$HL; _nftban_http_is_root(){ return 1; }; nftban_mktemp(){ echo used >> '$W/mk'; return 1; }; nftban_http_read_incremental '$W/src.log'")"
+is "reader as the service account: works in its own folder" "$(tail -n 1 <<< "$o") $(test -e "$W/mk" && echo root-folder)" "line 3 "
+has "tunnel: a score that is not saved is logged and the scan goes on" "$(sed -n '/nftban_tunnel_save_score "$ip"/,/scored=/p' "$L/core/nftban_tunnel.sh")" '|| nftban_log_line "$log_file"'
+
 echo
 echo "RESULT: $P passed, $F failed"
 [[ "$F" -eq 0 ]]
