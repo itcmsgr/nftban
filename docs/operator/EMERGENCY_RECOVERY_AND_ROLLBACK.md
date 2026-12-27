@@ -121,6 +121,16 @@ no new backup and deletes none. Up to v1.241.1 a backup taken after a rollback g
 its name from the package database, so its name and its content can differ; v1.242 refuses such a
 backup. As of v1.242 the name comes from the installed files.
 
+**After a rollback and a restart (systems with SELinux)**
+
+If you went back to v1.241.1 and restarted the server before you ran the printed package command, NFTBan may not start, and that command alone can fail. Run these three commands directly one after the other, with no other `nftban` command between them (tested on AlmaLinux 10):
+
+    systemctl stop nftban-unified-exporter.timer nftban-unified-exporter.service nftband.socket
+    systemctl reset-failed nftband.service nftband.socket
+    rpm -Uvh --replacepkgs --oldpackage <the nftban 1.241.1 .rpm file>
+
+The first command can take 30 seconds. Then look at `nftban status`: rpm can report success although NFTBan was not activated. Look also at `systemctl is-active nftband.socket nftban-unified-exporter.timer`: it must say `active` twice.
+
 Rollback selects the newest `nftban-*.tar.gz`, repairs broken package state if needed, clears any
 immutable flags, and extracts the archive over `/`. On a `.deb` system it re-runs
 `dpkg --configure -a` afterwards. **This is destructive and has no undo** — it overwrites the current
