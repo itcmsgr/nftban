@@ -205,7 +205,7 @@ echo "== 2b. without the library (an update that is only half unpacked) the work
 mkdir -p "$W/nolib2"; cp -a "$L/." "$W/nolib2/"; rm -rf -- "$W/nolib2/tests" "$W/nolib2/lib/log_append.sh"
 bare="$(grep -rnE 'nftban_log_(line|keep) ' "$W/nolib2" --include='*.sh' | grep -vE ':[0-9]+:[[:space:]]*#|declare -F|\|\| true$')"
 is "every log call is followed by || true" "$bare" ""
-fresh; o="$(bash -c 'set -Eeuo pipefail; source "$1/core/nftban_feeds.sh" 2>/dev/null; rc=0; ( echo x; exit 6 ) | nftban_log_tee "$2/f" || rc=$?; echo "$rc"' _ "$W/nolib2" "$W/log")"
+fresh; o="$(NFTBAN_LIB_DIR="$W/nolib2" bash -c 'set -Eeuo pipefail; source "$1/core/nftban_feeds.sh" 2>/dev/null; rc=0; ( echo x; exit 6 ) | nftban_log_tee "$2/f" || rc=$?; echo "$rc"' _ "$W/nolib2" "$W/log")"
 is "feeds: the output and the exit code of the sync stay" "$o" $'x\n6'
 sed -n '/^source .*lib\/log_append.sh"/,/^$/p' "$L/cron/maintenance.sh" > "$W/mload"
 o="$(NFTBAN_LIB_DIR="$W/nolib2" bash -c 'set -Eeuo pipefail; source "$1" 2>/dev/null; rc=0; ( echo x; exit 6 ) | nftban_log_append "$2/f" || rc=$?; echo "$rc"' _ "$W/mload" "$W/log")"
