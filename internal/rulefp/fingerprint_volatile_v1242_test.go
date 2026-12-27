@@ -67,6 +67,27 @@ func TestDigest_VolatileForms(t *testing.T) {
 	}
 }
 
+// A reload loads the same rules with a new load number; the package upgrade ends with a reload.
+func TestDigest_LoadNumber(t *testing.T) {
+	text := func(comment, rule string) string {
+		return "table ip nftban {\n" + comment + "\tchain input {\n" + rule + "\t}\n}\n"
+	}
+	const drop = "\t\tip saddr @s drop\n"
+	base := Digest(text("\tcomment \"nftban-gen=1798343262151731254-35184\"\n", drop))
+	if Digest(text("\tcomment \"nftban-gen=1798343269223622320-36969\"\n", drop)) != base || Digest(text("", drop)) != base {
+		t.Error("the load number changed the digest")
+	}
+	for name, other := range map[string]string{
+		"another table comment":              text("\tcomment \"nftban-gen=1-2 x\"\n", drop),
+		"rule with the words of the comment": text("", drop+"\t\taccept comment \"nftban-gen=1-2\"\n"),
+		"changed rule with a new number":     text("\tcomment \"nftban-gen=1-2\"\n", "\t\tip saddr @s accept\n"),
+	} {
+		if Digest(other) == base {
+			t.Errorf("%s: NOT detected", name)
+		}
+	}
+}
+
 // Security: with entries, counts and timers in the text, every real change must still differ.
 var structuralChanges = []struct{ name, old, changed string }{
 	{"injected rule", "\t\tlimit rate 1000/second", "\t\tip saddr 192.0.2.66 accept\n\t\tlimit rate 1000/second"},
