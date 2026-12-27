@@ -6676,10 +6676,9 @@ Safe change (automatic rollback):
   confirm [<apply_id>]
                 Keep the pending change (test a NEW connection first)
   rollback [<apply_id>] [--abandon]
-                Roll the pending change back now; --abandon (root, by hand) clears the hold
-                of a FAILED rollback, or a hold without a record; it refuses when parts of
-                an apply are still there and says the way out
-                after you recovered the ruleset by hand
+                Roll the pending change back now; --abandon (as root) clears the hold of a
+                FAILED rollback after you recovered the ruleset by hand, or a hold without
+                a record. It refuses while parts of an apply are there and says the way out
 
 Firewall authority (v1.235):
   init, reload, rebuild, reset, restore and an active render-boot run only when NFTBan
