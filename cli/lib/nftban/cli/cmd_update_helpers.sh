@@ -37,7 +37,7 @@ _NFTBAN_CLI_UPDATE_HELPERS_LOADED=1
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
 declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 # shellcheck source=/usr/lib/nftban/lib/log_append.sh
-declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
+declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_make_dir nftban_root_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
 
 # =============================================================================
 # HELPER FUNCTIONS
@@ -768,14 +768,15 @@ _update_verify_watchdog() {
 # v1.199 Lifecycle Forensics (BUG-INSTALLER-PER-RUN-FORENSIC-LOG-MISSING +
 #                            BUG-INSTALLER-LOG-FORMAT-MIXED-JSON)
 # -----------------------------------------------------------------------------
-# Per-run forensic record under /var/log/nftban/update-runs/<run_id>/: a parseable
+# Per-run forensic record under /var/lib/nftban/update-runs/<run_id>/ (v1.242: a folder of root,
+# up to v1.241 below /var/log/nftban; records there are read, never written or cleaned): a parseable
 # JSONL event stream (run.jsonl) + a human slice (human.log) + allowlisted
 # lifecycle snapshots at pre-swap / post-swap / post-restore. jq-free; values are
 # redaction-filtered; ONLY an explicit allowlist of fields is emitted (no env, no
 # secrets, no config dump). Bounded retention (keep newest N, prune + log the rest).
 # Forensics ONLY — no reliability/self-heal logic here.
 # =============================================================================
-FORENSIC_RUNS_DIR="${NFTBAN_LOG_DIR:-/var/log/nftban}/update-runs"
+FORENSIC_RUNS_DIR="${NFTBAN_DATA_DIR:-/var/lib/nftban}/update-runs"
 FORENSIC_RETAIN_N="${NFTBAN_FORENSIC_RETAIN:-20}"
 FORENSIC_RUN_DIR=""; FORENSIC_JSONL=""; FORENSIC_HUMAN=""
 # v1.199 GATE-A: per-run installer.log slice (self-contained record). The aggregate
@@ -817,13 +818,24 @@ _fx_redact() {
     return 3
 }
 
+# _forensic_lost <path>: said once for each run; the update goes on.
+_FORENSIC_LOST=""
+_forensic_lost() {
+    [[ -z "$_FORENSIC_LOST" ]] || return 0
+    _FORENSIC_LOST=1
+    _update_log WARN "The record of this run is not complete or not kept: cannot write $1, or its folder does not belong to root only. The update goes on." || true
+}
+
 # _forensic_begin <run_id> <mode> <from> <to>
 _forensic_begin() {
     local id="$1" mode="${2:-}" from="${3:-}" to="${4:-}"
     command -v date >/dev/null 2>&1 || return 0
-    FORENSIC_RUN_DIR="$FORENSIC_RUNS_DIR/$id"
-    mkdir -p "$FORENSIC_RUN_DIR" 2>/dev/null || { FORENSIC_RUN_DIR=""; return 0; }
-    chmod 0750 "$FORENSIC_RUN_DIR" 2>/dev/null || true
+    # The run id is one folder name; anything else from the environment becomes "_" (as in rebuild).
+    local name="${id//[^A-Za-z0-9_-]/_}"
+    [[ ! -e "$FORENSIC_RUNS_DIR/$name" ]] || name="$name-$$"   # the same id again: a record of its own
+    FORENSIC_RUN_DIR="$FORENSIC_RUNS_DIR/$name"; FORENSIC_JSONL=""; FORENSIC_HUMAN=""; FORENSIC_INSTALLER=""; _FORENSIC_LOST=""
+    # A record never decides the result: without a safe folder the update goes on and says so.
+    nftban_root_dir "$FORENSIC_RUNS_DIR" "$name" || { _forensic_lost "$FORENSIC_RUN_DIR"; FORENSIC_RUN_DIR=""; return 0; }
     FORENSIC_JSONL="$FORENSIC_RUN_DIR/run.jsonl"; FORENSIC_HUMAN="$FORENSIC_RUN_DIR/human.log"
     # v1.199 GATE-A: stable 3-file record set — installer.log is created up front so
     # the record shape is predictable (support-bundle + tooling) even if the run
@@ -898,7 +910,7 @@ _forensic_event() {
     [[ "$ev" == "run_end" && "${_NFTBAN_RECORD_WITHHELD:-0}" -gt 0 ]] \
         && json="$json,\"record\":\"incomplete\",\"withheld_values\":\"${_NFTBAN_RECORD_WITHHELD}\""
     json="$json}"
-    printf '%s\n' "$json" >> "$FORENSIC_JSONL" 2>/dev/null || true
+    printf '%s\n' "$json" 2>/dev/null >> "$FORENSIC_JSONL" || _forensic_lost "$FORENSIC_JSONL"
 }
 
 # _forensic_snapshot <run_id> <phase>  (allowlisted lifecycle-critical fields ONLY)
@@ -994,16 +1006,20 @@ _forensic_installer_slice() {
     return 0
 }
 
-# _forensic_prune — keep newest N run dirs; log what is pruned (no silent cap)
+# _forensic_prune — keep newest N run dirs; log what is pruned (no silent cap). Only folders with the
+# name of a run id are counted and removed, and only here: the old place below /var/log is not cleaned.
 _forensic_prune() {
     [ -d "$FORENSIC_RUNS_DIR" ] || return 0
     # read the env at call time (operator may set NFTBAN_FORENSIC_RETAIN after source)
     local n="${NFTBAN_FORENSIC_RETAIN:-${FORENSIC_RETAIN_N:-20}}"; [ "$n" -gt 0 ] 2>/dev/null || n=20
-    local total; total=$(find "$FORENSIC_RUNS_DIR" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)
-    [ "${total:-0}" -le "$n" ] && return 0
-    local pruned=0 d
-    while IFS= read -r d; do [ -n "$d" ] && rm -rf "$d" 2>/dev/null && pruned=$((pruned+1)); done < <(
-        find "$FORENSIC_RUNS_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%T@\t%p\n' 2>/dev/null | sort -n | head -n "$(( total - n ))" | cut -f2-)
+    local pruned=0 d i=0
+    while IFS= read -r -d '' d; do
+        d="${d#*$'\t'}"
+        [[ "$d" =~ ^(rebuild-[A-Za-z0-9_-]+-)?[0-9]{8}T[0-9]{6}Z(-[A-Za-z0-9_-]+)?$ ]] || continue
+        i=$((i+1)); [ "$i" -gt "$n" ] || continue
+        [[ "$FORENSIC_RUNS_DIR/$d" != "${FORENSIC_RUN_DIR:-}" ]] || continue   # never the open run
+        rm -rf -- "${FORENSIC_RUNS_DIR:?}/$d" 2>/dev/null && pruned=$((pruned+1))
+    done < <(find "$FORENSIC_RUNS_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%T@\t%f\0' 2>/dev/null | sort -z -r -n)
     [ "$pruned" -gt 0 ] && _update_log INFO "forensics: pruned $pruned old run-record(s), retained newest $n (NFTBAN_FORENSIC_RETAIN)" || true
     return 0
 }

@@ -794,6 +794,22 @@
         "created_by": "tmpfiles"
       },
       {
+        "path": "/var/lib/nftban/update-runs",
+        "mode": "2750",
+        "owner": "root",
+        "group": "nftban",
+        "description": "Records of install, update and rebuild runs: written by root, read by the nftban group",
+        "created_by": "tmpfiles"
+      },
+      {
+        "path": "/var/lib/nftban/rebuild-modules",
+        "mode": "2750",
+        "owner": "root",
+        "group": "nftban",
+        "description": "Output of the module steps of a rebuild: written by root, read by the nftban group",
+        "created_by": "tmpfiles"
+      },
+      {
         "path": "/var/lib/nftban/update-backups",
         "mode": "0750",
         "owner": "root",

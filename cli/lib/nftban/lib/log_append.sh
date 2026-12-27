@@ -12,9 +12,9 @@
 # meta:description="v1.242. One way to append to a log in a directory of the service account (/var/log/nftban). Only a regular file is written, at its own name (O_NOFOLLOW), without waiting (O_NONBLOCK); everything else is refused. A refused or failed write never ends the caller: the functions return 0 and put one line in the journal, without the content. Owner and mode of an existing log stay; a new log gets its mode from the umask of the caller, or when root makes it the owner nftban and 0644 (0640 outside the nftban folders). Changes no shell options: safe to source from any script."
 # meta:input="log file, text or stdin"
 # meta:output="appended lines"
-# meta:depends="bash,dd,cat,tee,tail,wc,mv,rm,mkdir,pwd,stat,chown,logger"
+# meta:depends="bash,dd,cat,tee,tail,wc,mv,rm,mkdir,pwd,stat,chown,chgrp,chmod,logger"
 # meta:inventory.files=""
-# meta:inventory.binaries="dd,cat,tee,tail,wc,mv,rm,mkdir,pwd,stat,chown,logger"
+# meta:inventory.binaries="dd,cat,tee,tail,wc,mv,rm,mkdir,pwd,stat,chown,chgrp,chmod,logger"
 # meta:inventory.env_vars=""
 # meta:inventory.config_files=""
 # meta:inventory.systemd_units=""
@@ -30,10 +30,11 @@
 # Folders of the service account can be exchanged as a whole, so every function first enters the folder:
 #   nftban_enter_dir DIR [create] see below. nftban_put_line (nft_writers.sh) uses it for state files.
 #   nftban_make_dir DIR           mkdir -p that follows no link below the first nftban* folder.
+#   nftban_root_dir DIR [NAME]    for records of root: DIR (and DIR/NAME) exist and only root can write there.
 
 # No load mark: a mark set by an older copy would hide a function that it did not have (nft_writers.sh).
 declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_log_keep nftban_enter_dir nftban_make_dir \
-    _nftban_above_ok _nftban_log_to _nftban_log_refused >/dev/null 2>&1 && return 0
+    nftban_root_dir _nftban_only_root _nftban_above_ok _nftban_log_to _nftban_log_refused >/dev/null 2>&1 && return 0
 
 # nftban_enter_dir DIR [create]: cd into DIR. Call it in a subshell: it changes the working directory.
 # From the first nftban* folder downwards no link is followed: the real path of the folder that was entered
@@ -95,6 +96,27 @@ nftban_enter_dir() {
 }
 
 nftban_make_dir() ( [[ -d "$1" && ! -L "$1" && "$1" != */nftban*/* ]] || nftban_enter_dir "$1" create )
+
+# nftban_root_dir DIR [NAME]: make DIR and DIR/NAME (2750, group nftban: it reads) when they are missing.
+# Status 0 only when each is a real folder and nobody but root (or the caller) can write in it or in the
+# folder above it. Else the caller writes no record there. A folder that exists is not changed.
+_nftban_only_root() {
+    local u m
+    IFS=' ' read -r u m <<< "$(stat -c '%u %A' "$1" 2>/dev/null)"
+    [[ "$u" == 0 || "$u" == "$EUID" ]] && [[ ${#m} -ge 10 && "${m:5:1}" != w && "${m:8:1}" != w ]]
+}
+nftban_root_dir() {
+    local d
+    [[ -d "${1%/*}" ]] || mkdir -p -- "${1%/*}" 2>/dev/null || return 1
+    _nftban_only_root "${1%/*}/." || return 1
+    for d in "$1" "$1${2:+/$2}"; do
+        if [[ ! -e "$d" && ! -L "$d" ]]; then
+            mkdir -m 0750 -- "$d" 2>/dev/null || return 1
+            { chgrp nftban "$d" || true; chmod 2750 "$d" || true; } 2>/dev/null
+        fi
+        [[ -d "$d" && ! -L "$d" ]] && _nftban_only_root "$d" || return 1
+    done
+}
 
 # _nftban_log_refused FILE STATUS: one journal line for each run and file.
 _nftban_log_refused() {
@@ -170,4 +192,4 @@ nftban_log_tee() {
     return 0
 }
 
-export -f _nftban_above_ok nftban_enter_dir nftban_make_dir _nftban_log_to _nftban_log_refused nftban_log_line nftban_log_append nftban_log_tee nftban_log_keep
+export -f nftban_root_dir _nftban_only_root _nftban_above_ok nftban_enter_dir nftban_make_dir _nftban_log_to _nftban_log_refused nftban_log_line nftban_log_append nftban_log_tee nftban_log_keep

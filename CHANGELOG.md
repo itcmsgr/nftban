@@ -18,6 +18,7 @@ v1.242.0 corrects what NFTBan reports, what an update does and how network bans 
 ### Upgrade notes
 
 - **After a return to v1.241.1, run `nftban firewall rebuild` once.** Until then health can report changed rules.
+- **The records of updates and rebuilds have a new place:** `/var/lib/nftban/update-runs` and `/var/lib/nftban/rebuild-modules`. They belong to root, and the group `nftban` can read them. Up to v1.241.1 they were below `/var/log/nftban`; old records stay there and are still read. After a return to v1.241.1, its support bundle and forensic report do not show the records that v1.242.0 made.
 - **PRO health report on a server that is already enrolled:** the report stays off. Start it with `nftban timers enable nftban-pro-health.timer`.
 - **Health checks more and can show warnings that v1.241.1 did not show.** Examples: most entries of a feed are not in the firewall; the state of BotGuard, or an input of LoginMon, is not known. Read the line; it names the next step.
 - **Check scripts that call `nftban egress stats`, `audit` or `recommend` with `--json`.** They end with exit code 2. Up to v1.241.1 they printed text with exit code 0.
@@ -96,6 +97,7 @@ Update, backup and install
 - Large feed lists (more than about 11,900 entries) are no longer reported as unavailable after a rebuild.
 - Update backups are ordered by creation time. A failed backup is removed. Rollback tests the backup before it restores it, prints which one is used and why, and refuses a damaged or mismatched one.
 - `nftban update` makes no new backup while the installation is mixed or failed, so the last good backup stays. The check at the end of an update and `nftban update verify` compare the package record with the program files, and `verify` checks each SSH port.
+- When the record of an update or a rebuild cannot be written, NFTBan says so once and goes on. The support bundle and the forensic report say when a place with records cannot be read, instead of "none".
 - `nftban rollback` says when the package record still names another version, names the command that finishes it, and ends with exit code 3.
 - The version lookup and the download of the checksums have a time limit.
 - Automatic update installs nothing on a server where NFTBan is switched off.

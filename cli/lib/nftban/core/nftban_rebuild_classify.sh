@@ -540,7 +540,7 @@ readonly REBUILD_RESULT_SCHEMA_VERSION="1"
 # state survives in the rebuild snapshot; the POST state did not, so root cause could not be
 # established. The rollback was right; the observability was not.
 #
-# Durable location is the EXISTING per-run forensic tree (/var/log/nftban/update-runs/<run_id>),
+# Durable location is the EXISTING per-run forensic tree (/var/lib/nftban/update-runs/<run_id>),
 # not a new hierarchy. Ephemeral transaction coordination stays in /run.
 #
 # ⛔ PRESERVATION FAILURE MUST NOT ALTER THE FIREWALL OUTCOME. A rollback that executed
@@ -553,7 +553,7 @@ _rebuild_preserve_regression_evidence() {
     [[ -n "$vjson" && -s "$vjson" ]] || return 0
     [[ "$disposition" == "REGRESSION" ]] || return 0     # never for COMPLETE/DEFERRED
 
-    local base="${NFTBAN_LOG_DIR:-/var/log/nftban}/update-runs"
+    local base="${NFTBAN_DATA_DIR:-/var/lib/nftban}/update-runs"
     local run_id="${NFTBAN_RUN_ID:-}"
     [[ -n "$run_id" ]] || run_id="rebuild-${_NFTBAN_REBUILD_OPERATION_ID:-unknown}-$(date -u +%Y%m%dT%H%M%SZ)"
     # v1.241 FS-NOFOLLOW-001: the run id is one directory name under update-runs. The ids
@@ -561,11 +561,14 @@ _rebuild_preserve_regression_evidence() {
     # else (a "/" or ".." from the environment or --operation-id) becomes "_".
     run_id="${run_id//[^A-Za-z0-9_-]/_}"
     local dir="$base/$run_id"
-    mkdir -p "$dir" 2>/dev/null || {
-        echo "WARNING: could not create forensic evidence directory $dir — the rollback stands; evidence not preserved." >&2
+    # v1.242: only a folder of root (log_append.sh)
+    declare -F nftban_root_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" 2>/dev/null || true
+    nftban_root_dir "$base" "$run_id" 2>/dev/null || {
+        echo "WARNING: could not create forensic evidence directory $dir, or it does not belong to root only — the rollback stands; evidence not preserved." >&2
         return 0
     }
     local out="$dir/regression-post-validator.json" tmp
+    [[ ! -e "$out" ]] || out="$dir/regression-post-validator-$(date -u +%Y%m%dT%H%M%SZ)-$$.json"   # a second one in the same run
     tmp=$(mktemp "${dir}/.eviXXXXXX" 2>/dev/null) || {
         echo "WARNING: could not stage regression forensic evidence in $dir — the rollback stands; evidence not preserved." >&2
         return 0

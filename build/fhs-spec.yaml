@@ -1336,6 +1336,30 @@ directories:
         trust_boundary: no-writer-found
         exceptions: []
 
+    - path: /var/lib/nftban/update-runs
+      artifact_class: state
+      retention_mode: unclassified
+      mode: "2750"
+      owner: root
+      group: nftban
+      description: "Records of install, update and rebuild runs: written by root, read by the nftban group"
+      created_by: tmpfiles
+      tmpfiles_reconcile: "z"
+      note: |
+        v1.242. Up to v1.241 below /var/log/nftban, which belongs to the service account. Writers are
+        root: nftban update (cli/cmd_update_helpers.sh, keeps the newest 20) and the rebuild
+        (core/nftban_rebuild_classify.sh). Old records stay in the log folder; readers look in both.
+
+    - path: /var/lib/nftban/rebuild-modules
+      artifact_class: state
+      retention_mode: unclassified
+      mode: "2750"
+      owner: root
+      group: nftban
+      description: "Output of the module steps of a rebuild: written by root, read by the nftban group"
+      created_by: tmpfiles
+      tmpfiles_reconcile: "z"
+
     - path: /var/lib/nftban/update-backups
       artifact_class: state
       retention_mode: unclassified
@@ -2337,6 +2361,9 @@ file_permissions:
       # owned by uid nftban. Both are root's (recursive entries below), never swept.
       - "/var/lib/nftban/backup"
       - "/var/lib/nftban/update-backups"
+      # v1.242: the records of update and rebuild runs are root's (recursive entries below).
+      - "/var/lib/nftban/update-runs"
+      - "/var/lib/nftban/rebuild-modules"
       # v1.241 D23: PRO state is root's (exact entries below); the licence unit writes only
       # pro/license (nftban:nftban 0750, its own files 0640). Never swept to nftban:nftban.
       - "/var/lib/nftban/pro"
@@ -2638,6 +2665,21 @@ file_permissions:
     mode: "0600"
     owner: root
     group: root
+    recursive: true
+  # v1.242: root's, readable by the group; a copy that v1.241 gave to nftban:nftban is restored.
+  - path: /var/lib/nftban/update-runs
+    artifact_class: state
+    pattern: "*"
+    mode: "0640"
+    owner: root
+    group: nftban
+    recursive: true
+  - path: /var/lib/nftban/rebuild-modules
+    artifact_class: state
+    pattern: "*"
+    mode: "0640"
+    owner: root
+    group: nftban
     recursive: true
 
   # /var/log/nftban - log files

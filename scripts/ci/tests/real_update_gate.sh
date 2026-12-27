@@ -119,7 +119,7 @@ else
 fi
 unset -f command_not_found_handle
 sed 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\r$//' "$W/console.raw" > "$W/console.txt"
-RUN=$(find /var/log/nftban/update-runs -mindepth 1 -maxdepth 1 -type d -newermt "$SINCE" | sort | tail -n 1)
+RUN=$(find /var/lib/nftban/update-runs /var/log/nftban/update-runs -mindepth 1 -maxdepth 1 -type d -newermt "$SINCE" -printf '%T@\t%p\n' 2>/dev/null | sort -n | tail -n 1 | cut -f2-)
 journalctl --since "$SINCE" --no-pager -o cat -u 'nftban*' -u nftband.service > "$W/journal.txt" 2>/dev/null || true
 
 # ---- outcome and kept state

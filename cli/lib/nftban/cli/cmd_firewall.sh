@@ -141,8 +141,12 @@ fi
 # Emits one bounded record per module:
 #   step / command / start / end / duration / exit / stdout / stderr / result
 _rebuild_module_evidence_file() {
-    local d="${NFTBAN_LOG_DIR:-/var/log/nftban}/rebuild-modules"
-    mkdir -p "$d" 2>/dev/null || { echo ""; return 0; }
+    local d="${NFTBAN_DATA_DIR:-/var/lib/nftban}/rebuild-modules"   # v1.242: a folder of root
+    declare -F nftban_root_dir >/dev/null 2>&1 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/log_append.sh" 2>/dev/null || true
+    nftban_root_dir "$d" 2>/dev/null || {
+        echo "WARNING: no record of the module steps is kept: $d cannot be made or does not belong to root only. The rebuild goes on." >&2
+        echo ""; return 0
+    }
     echo "$d/reapply-$(date -u +%Y%m%dT%H%M%SZ)-$$.log"
 }
 

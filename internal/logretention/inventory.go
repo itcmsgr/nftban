@@ -193,17 +193,23 @@ type SelfBoundedLog struct {
 
 // SelfBoundedForensicLogs returns the self-bounded (non-logrotate) nftban logs
 // with their semantic class. The per-update-run record under
-// /var/log/nftban/update-runs/<run_id>/ — run.jsonl (machine JSONL stream),
+// /var/lib/nftban/update-runs/<run_id>/ (v1.242; up to v1.241 below
+// /var/log/nftban, where the old records stay) — run.jsonl (machine JSONL stream),
 // human.log (operator slice), installer.log (per-run installer copy) — is
 // LIFECYCLE_FORENSICS, bounded by _forensic_prune (keeps a fixed number of
 // recent runs) rather than logrotate. Classifying them here closes the Z6 gap
 // where these logs had no semantic class.
 func SelfBoundedForensicLogs() []SelfBoundedLog {
 	const boundedBy = "_forensic_prune (retains a fixed number of recent update-runs)"
-	base := "/var/log/nftban/update-runs/<run_id>/"
+	const oldBy = "no new records since v1.242 (at most the number that v1.241 kept)"
+	base := "/var/lib/nftban/update-runs/<run_id>/"
+	old := "/var/log/nftban/update-runs/<run_id>/"
 	return []SelfBoundedLog{
 		{base + "run.jsonl", ClassLifecycle, boundedBy},
 		{base + "human.log", ClassLifecycle, boundedBy},
 		{base + "installer.log", ClassLifecycle, boundedBy},
+		{old + "run.jsonl", ClassLifecycle, oldBy},
+		{old + "human.log", ClassLifecycle, oldBy},
+		{old + "installer.log", ClassLifecycle, oldBy},
 	}
 }

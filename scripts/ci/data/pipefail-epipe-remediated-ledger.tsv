@@ -79,9 +79,12 @@ product	cli/lib/nftban/cli/cmd_status.sh	759920c145a68a79	1	grep-q	A	n/a	UNVERIF
 product	cli/lib/nftban/cli/cmd_status.sh	9584e0826e93c6be	1	grep-q	A	n/a	UNVERIFIED	fn=_nftban_prefetch_unit_states; security_or_count_surface=YES; MEASURED 65024 (~1600 set elements); 20/20 fail at 205291B
 product	cli/lib/nftban/cli/cmd_status.sh	af54aca9e277f7ee	1	head	E	n/a	UNVERIFIED	fn=_nftban_prefetch_unit_states; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_status.sh	f518a64715ea832f	1	grep-q	A	n/a	UNVERIFIED	fn=_nftban_prefetch_unit_states; security_or_count_surface=YES; MEASURED 65024 (~1600 set elements); 20/20 fail at 205291B
+product	cli/lib/nftban/cli/cmd_support.sh	1d45e39acdea184f	1	head	A	n/a	UNVERIFIED	fn=_support_correlation_header; security_or_count_surface=assign; INFERRED ~65024
 product	cli/lib/nftban/cli/cmd_support.sh	526c7ae486fea204	1	head	C	n/a	UNVERIFIED	-
+product	cli/lib/nftban/cli/cmd_support.sh	d516033e4e941091	1	head	E	n/a	UNVERIFIED	fn=_support_collect_incident_evidence; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_tunnel.sh	1fcbc6af8511fe8c	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_update.sh	1c2f5eb918e5c6eb	1	head	C	n/a	UNVERIFIED	-
+product	cli/lib/nftban/cli/cmd_update_helpers.sh	7d4a51f80f0ac42f	1	head	A	n/a	UNVERIFIED	fn=_update_restore_cadence_timers; security_or_count_surface=YES; INFERRED ~65024; depends on tree size
 product	cli/lib/nftban/core/nftban_ddos_classic.sh	460be55d193022fe	1	grep-q	A	classic	PROVEN	fn=nftban_ddos_list_banned; security_or_count_surface=YES; MEASURED 65024 (~1600 set elements); 20/20 fail at 205291B
 product	cli/lib/nftban/core/nftban_ddos_classic.sh	9701a769b004c6a6	1	grep-q	A	classic	PROVEN	fn=nftban_ddos_list_banned; security_or_count_surface=YES; MEASURED 65024 (~1600 set elements); 20/20 fail at 205291B
 product	cli/lib/nftban/core/nftban_ddos_suricata.sh	3f7a22209d0e3454	1	grep-q	E	suricata	UNVERIFIED	fn=nftban_ddos_suricata_enable; needs a producer-size probe on a representative host

@@ -468,10 +468,10 @@ perms_enforce_var_files() {
         # v1.241 D22: generated/ too (log-retention state record and lock are root:root 0644, fhs-spec).
         # v1.241 D22: trust/ too (provider lists root:root 0644, caches root:nftban 0640, fhs-spec globs).
         # v1.241 FS-NOFOLLOW (D13 B): geoip/, analytics/, stats/, recorder/, suricata/, panels/ and exports/ too (root:nftban 0640, fhs-spec globs).
-        perms_sweep root find "$PERMS_VAR" \( -path "$PERMS_VAR/reports/auditors" -o -path "$PERMS_VAR/state" \) -prune -o -path "$PERMS_VAR/backups" -prune -o -path "$PERMS_VAR/backup" -prune -o -path "$PERMS_VAR/update-backups" -prune -o -path "$PERMS_VAR/pro" -prune -o -path "$PERMS_VAR/feeds" -prune -o -path "$PERMS_VAR/generated" -prune -o -path "$PERMS_VAR/trust" -prune -o -path "$PERMS_VAR/geoip" -prune -o -path "$PERMS_VAR/analytics" -prune -o -path "$PERMS_VAR/stats" -prune -o -path "$PERMS_VAR/recorder" -prune -o -path "$PERMS_VAR/suricata" -prune -o -path "$PERMS_VAR/panels" -prune -o -path "$PERMS_VAR/exports" -prune -o -type f \( -not -user nftban -o -not -group nftban \) -- -links 1 -execdir chown -h nftban:nftban {} +
+        perms_sweep root find "$PERMS_VAR" \( -path "$PERMS_VAR/reports/auditors" -o -path "$PERMS_VAR/state" \) -prune -o -path "$PERMS_VAR/backups" -prune -o -path "$PERMS_VAR/backup" -prune -o -path "$PERMS_VAR/update-backups" -prune -o -path "$PERMS_VAR/update-runs" -prune -o -path "$PERMS_VAR/rebuild-modules" -prune -o -path "$PERMS_VAR/pro" -prune -o -path "$PERMS_VAR/feeds" -prune -o -path "$PERMS_VAR/generated" -prune -o -path "$PERMS_VAR/trust" -prune -o -path "$PERMS_VAR/geoip" -prune -o -path "$PERMS_VAR/analytics" -prune -o -path "$PERMS_VAR/stats" -prune -o -path "$PERMS_VAR/recorder" -prune -o -path "$PERMS_VAR/suricata" -prune -o -path "$PERMS_VAR/panels" -prune -o -path "$PERMS_VAR/exports" -prune -o -type f \( -not -user nftban -o -not -group nftban \) -- -links 1 -execdir chown -h nftban:nftban {} +
 
         # Files 640 (only owner read/write, group read)
-        perms_sweep nftban find "$PERMS_VAR" \( -path "$PERMS_VAR/reports/auditors" -o -path "$PERMS_VAR/state" \) -prune -o -path "$PERMS_VAR/backups" -prune -o -path "$PERMS_VAR/backup" -prune -o -path "$PERMS_VAR/update-backups" -prune -o -path "$PERMS_VAR/pro" -prune -o -path "$PERMS_VAR/feeds" -prune -o -path "$PERMS_VAR/generated" -prune -o -path "$PERMS_VAR/trust" -prune -o -path "$PERMS_VAR/geoip" -prune -o -path "$PERMS_VAR/analytics" -prune -o -path "$PERMS_VAR/stats" -prune -o -path "$PERMS_VAR/recorder" -prune -o -path "$PERMS_VAR/suricata" -prune -o -path "$PERMS_VAR/panels" -prune -o -path "$PERMS_VAR/exports" -prune -o -type f -not -perm 0640 -- -exec chmod 0640 {} +
+        perms_sweep nftban find "$PERMS_VAR" \( -path "$PERMS_VAR/reports/auditors" -o -path "$PERMS_VAR/state" \) -prune -o -path "$PERMS_VAR/backups" -prune -o -path "$PERMS_VAR/backup" -prune -o -path "$PERMS_VAR/update-backups" -prune -o -path "$PERMS_VAR/update-runs" -prune -o -path "$PERMS_VAR/rebuild-modules" -prune -o -path "$PERMS_VAR/pro" -prune -o -path "$PERMS_VAR/feeds" -prune -o -path "$PERMS_VAR/generated" -prune -o -path "$PERMS_VAR/trust" -prune -o -path "$PERMS_VAR/geoip" -prune -o -path "$PERMS_VAR/analytics" -prune -o -path "$PERMS_VAR/stats" -prune -o -path "$PERMS_VAR/recorder" -prune -o -path "$PERMS_VAR/suricata" -prune -o -path "$PERMS_VAR/panels" -prune -o -path "$PERMS_VAR/exports" -prune -o -type f -not -perm 0640 -- -exec chmod 0640 {} +
 
         # v1.240 (owner 2026-12-07): a backup whose provenance cannot be verified (written before
         # v1.240, when the sweep made its files nftban-owned, or changed since) is marked in its
@@ -495,6 +495,12 @@ perms_enforce_var_files() {
             [[ -d "$_bkd" && ! -L "$_bkd" ]] || continue
             perms_run find "$_bkd" -type f \( ! -user root -o ! -group root \) -exec chown -h root:root {} +
             perms_run find "$_bkd" -type f ! -perm 0600 -exec chmod 0600 {} +
+        done
+        # v1.242: the records of update and rebuild runs: root:nftban 0640, in folders of root.
+        for _bkd in "$PERMS_VAR/update-runs" "$PERMS_VAR/rebuild-modules"; do
+            [[ -d "$_bkd" && ! -L "$_bkd" ]] || continue
+            perms_run find "$_bkd" -type f -links 1 \( ! -user root -o ! -group nftban \) -exec chown -h root:nftban {} +
+            perms_run find "$_bkd" -type f -links 1 -user root ! -perm 0640 -exec chmod 0640 {} +
         done
 
         # v1.237: the exact state entries (fhs-spec file_permissions exact: true), restored IN PLACE by

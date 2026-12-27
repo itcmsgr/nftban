@@ -205,7 +205,6 @@ product	cli/lib/nftban/cli/cmd_status.sh	bf3b60d567526ead	2	grep-q	B	n/a	UNVERIF
 product	cli/lib/nftban/cli/cmd_status.sh	d3b8d0b49abe7898	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_support.sh	00e4fd5ded5193e5	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_support.sh	132875827f626703	1	head	B	n/a	UNVERIFIED	-
-product	cli/lib/nftban/cli/cmd_support.sh	1d45e39acdea184f	1	head	A	n/a	UNVERIFIED	fn=_support_correlation_header; security_or_count_surface=assign; INFERRED ~65024
 product	cli/lib/nftban/cli/cmd_support.sh	234dac4f7657ef95	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_support.sh	248fa90bb3ba62bd	1	head	E	n/a	UNVERIFIED	fn=_collect_module_status; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_support.sh	3d21d63f73fbe6cc	1	grep-q	B	n/a	UNVERIFIED	-
@@ -217,7 +216,6 @@ product	cli/lib/nftban/cli/cmd_support.sh	9d9d8fe12e66d6fe	1	head	C	n/a	UNVERIFI
 product	cli/lib/nftban/cli/cmd_support.sh	b1ef85901cc0b59d	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_support.sh	b3867d57afb5af07	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_support.sh	b46095b1e3fe72e2	1	head	B	n/a	UNVERIFIED	-
-product	cli/lib/nftban/cli/cmd_support.sh	d516033e4e941091	1	head	E	n/a	UNVERIFIED	fn=_support_collect_incident_evidence; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_support.sh	d81177423eebd667	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_support.sh	ddf1fb3d5ecd003e	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_support.sh	e167e8eeaeb5b815	1	head	C	n/a	UNVERIFIED	-
@@ -241,7 +239,6 @@ product	cli/lib/nftban/cli/cmd_update_detection.sh	d3595041de4b535c	1	head	B	n/a
 product	cli/lib/nftban/cli/cmd_update_detection.sh	d95816a7e56ff930	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_update_helpers.sh	2e6442543c10521d	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_update_helpers.sh	3728537cb2a2a8ae	1	grep-q	E	n/a	UNVERIFIED	fn=_update_restore_cadence_timers; needs a producer-size probe on a representative host
-product	cli/lib/nftban/cli/cmd_update_helpers.sh	7d4a51f80f0ac42f	1	head	A	n/a	UNVERIFIED	fn=_update_restore_cadence_timers; security_or_count_surface=YES; INFERRED ~65024; depends on tree size
 product	cli/lib/nftban/cli/cmd_update_helpers.sh	d4637ae668feb0b0	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_update_helpers.sh	ee590e3f9cdf0037	1	head	E	n/a	UNVERIFIED	fn=_update_restore_cadence_timers; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_update_helpers.sh	f4f27cda60651934	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-

@@ -42,7 +42,7 @@ ok(){ PASS=$((PASS+1)); printf '  PASS: %s\n' "$1"; }
 no(){ FAIL=$((FAIL+1)); printf '  FAIL: %s\n' "$1${2:+ — $2}"; }
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 
-export NFTBAN_LOG_DIR="$WORK/log"; mkdir -p "$NFTBAN_LOG_DIR"
+export NFTBAN_LOG_DIR="$WORK/log" NFTBAN_DATA_DIR="$WORK/data"; mkdir -p "$NFTBAN_LOG_DIR" "$NFTBAN_DATA_DIR"
 export UPDATE_LOG_FILE="$NFTBAN_LOG_DIR/update.log"
 ILOG="$NFTBAN_LOG_DIR/installer.log"   # the aggregate installer.log
 # point _fx_redact at the real redaction authority so run.jsonl values pass through
@@ -98,7 +98,7 @@ ILOG_SUM_BEFORE=$(cksum "$ILOG")
 export NFTBAN_RUN_ID="20260719T100000Z-r1"
 RID=$(_forensic_run_id)
 _forensic_begin "$RID" update 1.221.3 1.221.4 >/dev/null 2>&1
-D="$NFTBAN_LOG_DIR/update-runs/$RID"
+D="$NFTBAN_DATA_DIR/update-runs/$RID"
 # orchestrator narrative via the REAL _update_log
 _update_log INFO "=== Update started v1.221.3 -> v1.221.4 ===" >/dev/null 2>&1
 _update_log OK   "pre-swap snapshot captured" >/dev/null 2>&1
@@ -123,7 +123,7 @@ grep -q '"event":"installer_slice"' "$D/run.jsonl" && ok "A14 installer_slice ev
 echo "== A5: line-count-delta FALLBACK when installer stamps no run_id header =="
 export NFTBAN_RUN_ID="20260719T100500Z-r5"; RID5=$(_forensic_run_id)
 _forensic_begin "$RID5" update 1 2 >/dev/null 2>&1   # captures FORENSIC_ILOG_BEFORE
-D5="$NFTBAN_LOG_DIR/update-runs/$RID5"
+D5="$NFTBAN_DATA_DIR/update-runs/$RID5"
 # old-style installer: append plain lines, NO run_id RUN header
 printf '2026-07-19T10:05:01Z [INFO] legacy installer line X\n2026-07-19T10:05:02Z [INFO] legacy installer line Y\n' >> "$ILOG"
 _forensic_installer_slice "$RID5"
@@ -138,7 +138,7 @@ grep -q "Update started v1.221.3" "$D5/human.log" 2>/dev/null && no "A6 r1 orche
 echo "== A7: failed/partial installer still yields its partial slice =="
 export NFTBAN_RUN_ID="20260719T100700Z-r7"; RID7=$(_forensic_run_id)
 _forensic_begin "$RID7" update 1 2 >/dev/null 2>&1
-D7="$NFTBAN_LOG_DIR/update-runs/$RID7"
+D7="$NFTBAN_DATA_DIR/update-runs/$RID7"
 # installer wrote a header + one line, then failed mid-phase (no footer)
 emit_run_block "$ILOG" "v1.221.4" update "$RID7" "installer phase 1: extract (then failed)"
 _forensic_installer_slice "$RID7"
@@ -147,7 +147,7 @@ _forensic_installer_slice "$RID7"
 echo "== A8: no-output + absent installer represented honestly =="
 export NFTBAN_RUN_ID="20260719T100800Z-r8"; RID8=$(_forensic_run_id)
 _forensic_begin "$RID8" update 1 2 >/dev/null 2>&1   # before == current total, nothing appended after
-D8="$NFTBAN_LOG_DIR/update-runs/$RID8"
+D8="$NFTBAN_DATA_DIR/update-runs/$RID8"
 _forensic_installer_slice "$RID8"
 [ ! -s "$D8/installer.log" ] && ok "A8 no-output → per-run installer.log empty" || no "A8 unexpected content"
 [ "$(ev_field "$D8/run.jsonl" installer_slice reason)" = "no_installer_output" ] && ok "A8 reason=no_installer_output recorded" || no "A8 reason" "$(ev_field "$D8/run.jsonl" installer_slice reason)"
@@ -155,7 +155,7 @@ _forensic_installer_slice "$RID8"
 mv "$ILOG" "$ILOG.bak"
 export NFTBAN_RUN_ID="20260719T100801Z-r8b"; RID8B=$(_forensic_run_id)
 _forensic_begin "$RID8B" update 1 2 >/dev/null 2>&1   # installer.log absent → before=0
-D8B="$NFTBAN_LOG_DIR/update-runs/$RID8B"
+D8B="$NFTBAN_DATA_DIR/update-runs/$RID8B"
 _forensic_installer_slice "$RID8B"
 [ "$(ev_field "$D8B/run.jsonl" installer_slice reason)" = "installer_log_absent" ] && ok "A8 absent installer.log → reason=installer_log_absent" || no "A8 absent reason" "$(ev_field "$D8B/run.jsonl" installer_slice reason)"
 mv "$ILOG.bak" "$ILOG"   # restore aggregate for A9
@@ -163,7 +163,7 @@ mv "$ILOG.bak" "$ILOG"   # restore aggregate for A9
 echo "== A9: truncation/rotation does not copy unrelated history =="
 export NFTBAN_RUN_ID="20260719T100900Z-r9"; RID9=$(_forensic_run_id)
 _forensic_begin "$RID9" update 1 2 >/dev/null 2>&1   # captures before = current (large) line count
-D9="$NFTBAN_LOG_DIR/update-runs/$RID9"
+D9="$NFTBAN_DATA_DIR/update-runs/$RID9"
 # simulate logrotate replacing the aggregate with a fresh small file (no run_id header)
 printf '2026-07-19T10:09:00Z [INFO] freshly rotated installer.log unrelated line\n' > "$ILOG"
 _forensic_installer_slice "$RID9"

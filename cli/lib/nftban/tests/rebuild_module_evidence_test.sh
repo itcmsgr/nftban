@@ -120,7 +120,9 @@ SUP="${LIB_DIR}/cli/cmd_support.sh"
 # redaction of this surface is pinned by privacy_support_bundle_surfaces_v1241 (S-rows).
 sed -n '/---- module re-apply evidence (v1.229.12 B-lane)/,/_support_scrub_stream > "\$d\/module_reapply.txt"/p' "$SUP" \
   | sed 's#} 2>&1 | _support_scrub_stream > "\$d/module_reapply.txt"#}#' > "$T/coll.sh"
-if [[ ! -s "$T/coll.sh" ]]; then
+# v1.242: the readers of the two places are functions above the block
+sed -n '/^_support_places()/,/^)$/p' "$SUP" > "$T/readers.sh"
+if [[ ! -s "$T/coll.sh" || ! -s "$T/readers.sh" ]]; then
     bad "could not extract the support collector block"
 else
     collect() { ( _support_correlation_header() { echo "== $1 =="; }
@@ -132,8 +134,8 @@ else
                   # shellcheck disable=SC2034
                   local d="$T"
                   # shellcheck disable=SC2034
-                  local NFTBAN_LOG_DIR="$1"
-                  set +e; source "$T/coll.sh" ) > "$T/mr.txt" 2>&1; }
+                  local NFTBAN_LOG_DIR="$1" NFTBAN_DATA_DIR="$T/no_such_datadir" NFTBAN_LIB_DIR="$LIB_DIR"
+                  set +e; source "$T/readers.sh"; source "$T/coll.sh" ) > "$T/mr.txt" 2>&1; }
 
     # (a) directory absent
     collect "$T/no_such_logdir"
