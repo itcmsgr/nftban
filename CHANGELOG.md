@@ -58,6 +58,7 @@ Bans and firewall
 - Uninstall and firewall restore take the write lock before the first change; when it stays busy they stop with exit 75 and change nothing.
 - SSH port detection sees socket activation and listeners whose owner is not visible to the service.
 - `nftban port remove` says when a port is open only in the running firewall.
+- `nftban-core verify-rules`, `nftban health diagnostics` and the daemon log no longer warn of changed rules after a reload or an upgrade that loaded the same rules. A rule added by hand is still reported.
 - Enabling DDoS again replaces the IPv6 UDP limiter too.
 - `nftban flush ddos` no longer reports success for a set that does not exist.
 
@@ -69,9 +70,10 @@ Detection
 Update, backup and install
 - An update from an older version keeps its run record redacted and complete, or says that the record is incomplete. There is one final summary with the real result.
 - A failed download is not recorded as a failed installation.
+- **Debian 12 with ufw:** NFTBan can take over from ufw. Up to v1.241.1 the backup of `/etc/ufw` failed with the `cp` of coreutils 9.1, so the takeover stopped and ufw stayed as it was. `nftban health conflicts --fix` uses the same corrected copy.
 - The installer stops the metrics exporter before the daemon, so the stop does not run into its time limit.
 - Large feed lists (more than about 11,900 entries) are no longer reported as unavailable after a rebuild.
-- Update backups are ordered by creation time. A failed backup is removed. Rollback and repair test the backup before they restore it, print which one is used and why, and refuse a damaged or mismatched one.
+- Update backups are ordered by creation time. A failed backup is removed. Rollback tests the backup before it restores it, prints which one is used and why, and refuses a damaged or mismatched one.
 - `nftban update` makes no new backup while the installation is mixed or failed, so the last good backup stays. The check at the end of an update and `nftban update verify` compare the package record with the program files, and `verify` checks each SSH port.
 - `nftban rollback` says when the package record still names another version, names the command that finishes it, and ends with exit code 3.
 - The version lookup and the download of the checksums have a time limit.
