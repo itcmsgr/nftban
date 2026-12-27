@@ -174,7 +174,7 @@ _nftban_portscan_emit_event() {
     fi
 
     # Emit to journald with dedicated tag for easy querying
-    # Query with: journalctl -t nftban-portscan-event --since "24 hours ago"
+    # Query with: journalctl -t nftban-portscan-event _UID=0 --since "24 hours ago"
     # v1.238.2 (owner 2026-11-26, v1.238.1 RC acceptance): best-effort, NEVER fatal. This runs inside
     # nftband's PortScan cycle under `set -Eeuo pipefail`. On EL9/EL10 Enforcing nftband_t may not
     # write /dev/log (AVC devlog_t), logger exits 1, and that aborted the WHOLE classic cycle on the
@@ -2394,7 +2394,8 @@ nftban_portscan_aggregate() {
     # line is dropped, so the same last 10000 lines are processed as before.
     local events="" j_events="" f_events="" j_cut=false f_cut=false
     if command -v journalctl &>/dev/null; then
-        j_events=$(journalctl -t nftban-portscan-event --since "24 hours ago" --no-pager 2>/dev/null | { grep "src=" || true; } | { tail -n $((agg_cap + 1)) || true; })
+        # v1.242: only records that root wrote (nftband and the maintenance unit); journald sets _UID.
+        j_events=$(journalctl -t nftban-portscan-event _UID=0 --since "24 hours ago" --no-pager 2>/dev/null | { grep "src=" || true; } | { tail -n $((agg_cap + 1)) || true; })
     fi
     if [[ -f "${NFTBAN_LOG_DIR:-/var/log/nftban}/portscan-events.log" ]]; then
         f_events=$({ tail -n $((agg_cap + 1)) "${NFTBAN_LOG_DIR:-/var/log/nftban}/portscan-events.log" 2>/dev/null || true; })

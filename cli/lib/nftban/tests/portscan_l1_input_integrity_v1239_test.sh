@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-11-30"
-# meta:description="v1.239 PortScan classic L1 input integrity. Drives the REAL classic cycle (nftban_portscan_classic_run over a fixture kernel log; file and journald sources) in fresh bash processes under set -Eeuo pipefail and the strict.sh IFS; only side effects are stubbed (ban -> witness file, journalctl honouring --after-cursor, nft/logger shims). H1 BUG-PORTSCAN-CLASSIC-OFFSET-COMMITTED-BEFORE-PROCESSING: a cycle aborted during the analysis does not advance the read position (file offset or journal cursor), the next cycle replays the batch and bans, a replay after a partly completed batch does not ban an already-banned address twice, and a later cycle with no new records reads nothing. H2 BUG-PORTSCAN-CYCLE-STOPS-AFTER-A-FAILED-BAN: a refused ban does not abort the cycle, the other detection in the same batch is still banned, the refusal is logged (PORTSCAN_BAN_FAILED) and not recorded as blocked, and nftban_portscan_run still runs every source and returns rc 1. H3 BUG-PORTSCAN-CLASSIC-INPUT-WINDOW-COUNTS-FOREIGN-LINES: PortScan lines followed by 6000 foreign kernel lines are all processed (the bound counts matching lines), and a batch over the matching-line bound reports PORTSCAN_INPUT_SKIPPED with the count. H4a BUG-PORTSCAN-CLASSIC-PREFERS-RSYSLOG-FILE-OVER-JOURNAL: USE_JOURNALCTL=auto with the shipped LOG_FILE reads the kernel journal, the effective source is reported once (PORTSCAN_INPUT_SOURCE), an operator-named LOG_FILE and USE_JOURNALCTL=false are honoured. H4b BUG-PORTSCAN-AGGREGATE-JOURNAL-FIRST-IGNORES-FILE-WHEN-PARTIAL: the stealth aggregate merges journal and file records (per record the higher count), so a partly filled journal does not hide file records, overlap is not counted twice, identical records from distinct packets are kept, and per-source counts are logged. H5 P12-W01 (PortScan file input): a half-written last line is not emitted and arrives whole on the next read. In-memory unit test with reserved documentation IPs only; no traffic, no firewall change."
+# meta:description="v1.239 PortScan classic L1 input integrity. Drives the REAL classic cycle (nftban_portscan_classic_run over a fixture kernel log; file and journald sources) in fresh bash processes under set -Eeuo pipefail and the strict.sh IFS; only side effects are stubbed (ban -> witness file, journalctl honouring --after-cursor, nft/logger shims). H1 BUG-PORTSCAN-CLASSIC-OFFSET-COMMITTED-BEFORE-PROCESSING: a cycle aborted during the analysis does not advance the read position (file offset or journal cursor), the next cycle replays the batch and bans, a replay after a partly completed batch does not ban an already-banned address twice, and a later cycle with no new records reads nothing. H2 BUG-PORTSCAN-CYCLE-STOPS-AFTER-A-FAILED-BAN: a refused ban does not abort the cycle, the other detection in the same batch is still banned, the refusal is logged (PORTSCAN_BAN_FAILED) and not recorded as blocked, and nftban_portscan_run still runs every source and returns rc 1. H3 BUG-PORTSCAN-CLASSIC-INPUT-WINDOW-COUNTS-FOREIGN-LINES: PortScan lines followed by 6000 foreign kernel lines are all processed (the bound counts matching lines), and a batch over the matching-line bound reports PORTSCAN_INPUT_SKIPPED with the count. H4a BUG-PORTSCAN-CLASSIC-PREFERS-RSYSLOG-FILE-OVER-JOURNAL: USE_JOURNALCTL=auto with the shipped LOG_FILE reads the kernel journal, the effective source is reported once (PORTSCAN_INPUT_SOURCE), an operator-named LOG_FILE and USE_JOURNALCTL=false are honoured. H4b BUG-PORTSCAN-AGGREGATE-JOURNAL-FIRST-IGNORES-FILE-WHEN-PARTIAL: the stealth aggregate merges journal and file records (per record the higher count), so a partly filled journal does not hide file records, overlap is not counted twice, identical records from distinct packets are kept, and per-source counts are logged. H4c (v1.242) journal records of the aggregate count only when root wrote them. H5 P12-W01 (PortScan file input): a half-written last line is not emitted and arrives whole on the next read. In-memory unit test with reserved documentation IPs only; no traffic, no firewall change."
 # meta:input="cli/lib/nftban/core/nftban_portscan_classic.sh,cli/lib/nftban/lib/nftban_http_logs.sh,cli/lib/nftban/lib/strict.sh,etc/nftban/conf.d/portscan/classic.conf"
 # meta:output="Pass/fail assertions on stdout; exit 0 on all-pass"
 # meta:depends="bash,date,grep,mktemp,tail,sed,wc"
@@ -124,7 +124,9 @@ setup_arm() {
 #!/usr/bin/env bash
 echo "\$*" >> "$S/journalctl.args"
 # the PortScan event records (journalctl -t nftban-portscan-event): a separate fixture
-case " \$* " in *" nftban-portscan-event "*) cat "$S/jevents" 2>/dev/null; exit 0 ;; esac
+# (jevents: written by root; jevents_other: the same tag from another account, left out by _UID=0)
+case " \$* " in *" nftban-portscan-event "*) cat "$S/jevents" 2>/dev/null
+    case " \$* " in *" _UID=0 "*) ;; *) cat "$S/jevents_other" 2>/dev/null ;; esac; exit 0 ;; esac
 start=0
 for a in "\$@"; do case "\$a" in --after-cursor=n=*) start="\${a#--after-cursor=n=}" ;; esac; done
 total=\$(wc -l < "$S/kern.log")
@@ -340,6 +342,17 @@ grep -q "aggregate input: journal=30 file=30 merged=30" "$WORK/$L/log/portscan-c
     || no "overlap not deduplicated" "$(grep -m1 'aggregate input' "$WORK/$L/log/portscan-classic.log" 2>/dev/null || echo 'no count line')"
 grep -q "Stealth scan detected: 203.0.113.40 - stealth_scan: events=30 " "$WORK/$L/log/portscan-classic.log" 2>/dev/null \
     && ok "scored on 30 events, not 60" || no "overlap inflated the score" "$(grep -m1 'Stealth' "$WORK/$L/log/portscan-classic.log" 2>/dev/null)"
+
+echo; echo "[H4c] v1.242: only journal records of root are counted"
+O="H4_AGG_SENDER"; setup_arm "$O" file; NOW=$(date +%s); : > "$WORK/$O/log/portscan-events.log"
+for i in $(seq 1 30); do jhdr; rec "$i"; done > "$WORK/$O/jevents"
+for i in $(seq 1 30); do jhdr; rec "$i"; done | sed 's/203\.0\.113\.40/203.0.113.41/g' > "$WORK/$O/jevents_other"
+ENTRY=aggregate cycle "$O" ok
+grep -q "Stealth scan detected: 203.0.113.40" "$WORK/$O/log/portscan-classic.log" 2>/dev/null \
+    && ok "records of root are counted" || no "records of root were not counted" "$(grep -m1 'aggregate input' "$WORK/$O/log/portscan-classic.log" 2>/dev/null)"
+grep -q "aggregate input: journal=30 file=0 merged=30" "$WORK/$O/log/portscan-classic.log" 2>/dev/null \
+    && ! grep -q "203.0.113.41" "$WORK/$O/log/portscan-classic.log" \
+    && ok "records of another account are not counted" || no "records of another account were counted" "$(grep -m1 'aggregate input' "$WORK/$O/log/portscan-classic.log" 2>/dev/null)"
 
 echo; echo "[H4b] identical records from distinct packets survive the merge"
 r=$(rec 1)

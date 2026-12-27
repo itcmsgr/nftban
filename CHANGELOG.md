@@ -66,6 +66,7 @@ Detection
 - BotScan reads the rest of a rotated log, does not read the same requests twice, and does not report a quiet scan as a blind one.
 - LoginMon does not repeat the same ban for one burst of failures. A stronger ban is never held back, and a ban that could not be applied, or that you removed, is asked for again at the next failure.
 - The PortScan log names the address that was handled.
+- The PortScan report on slow scans counts the journal records of the NFTBan service only.
 
 Update, backup and install
 - An update from an older version keeps its run record redacted and complete, or says that the record is incomplete. There is one final summary with the real result.
