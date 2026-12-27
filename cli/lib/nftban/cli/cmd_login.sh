@@ -271,8 +271,12 @@ _nftban_login_ban_rule_lines() {
     # v1.240 mail-auth cap (owner GO 2026-12-08): constants in internal/escalation/mail_auth.go.
     echo "  Repeated mail login bans: 20 bans of one IP within 24 h → one 24 h ban (all ports,"
     echo "  then it expires). Mail login bans never make a ban permanent."
+    # v1.242 (QA3-077): measured, SSH counts log lines, not attempts. The points are not changed.
+    echo "  One wrong SSH password counts more than once, because each log line counts:"
+    echo "  one wrong password in a connection 30, three in one connection 50, one with an"
+    echo "  unknown user when the client closes the connection itself 50."
     if [[ "$thr" =~ ^[0-9]+$ && "$thr" -gt 0 ]]; then
-        echo "  Example: $(( (thr + 9) / 10 )) wrong SSH passwords from one IP within a few minutes → ban."
+        [[ "$thr" -gt 50 ]] || echo "  So the first SSH ban can come at the first or second connection, also after one single attempt."
         echo "  Example: $(( (thr + 8) / 9 )) wrong mail passwords (IMAP, POP3, SMTP login) from one IP within a few minutes → ban."
     fi
     echo "  Details: /etc/nftban/conf.d/login/scorer.conf"
@@ -1675,6 +1679,11 @@ BAN THRESHOLDS:
       IP_RETENTION_DURATION=24h   # how long an idle IP is remembered
     Example: a failed wp-login.php POST adds 20 points, so 3 failures
     before decay (60 points) reach THRESHOLD_TEMP_BAN.
+    SSH: each log line counts, so one attempt counts more than once. One wrong
+    password in a connection gives 30 points, three in one connection 50, and
+    one with an unknown user 50 when the client closes the connection itself.
+    The first SSH ban can come at the first or second connection. Whitelist
+    your own address first: nftban whitelist add --static <address>
     Only login attempts count: lost-password, reset and register requests
     to wp-login.php do not. A confirmed successful login (WordPress, SSH,
     DirectAdmin, Roundcube, Dovecot) clears that IP's score, at most once
