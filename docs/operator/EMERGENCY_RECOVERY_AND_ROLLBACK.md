@@ -129,7 +129,7 @@ install with the backup.
 Related recovery verbs (printed by the update-failure message):
 
 ```bash
-nftban update repair      # finish an interrupted install; as of v1.242 it restores no backup
+nftban update repair      # finish an interrupted install; as of v1.242 it restores no backup. Enterprise Linux: wait until dnf has finished
 nftban update force       # re-run the update ignoring the abort guard
 nftban update recommit    # re-validate the current install without a restart (nftban-installer --revalidate)
 ```
@@ -339,6 +339,25 @@ kernel `tcp_ports_in` set as an error ("lockout risk"). The durable SSH port liv
 - **Without `--purge`:** `/etc/nftban` and `/var/lib/nftban` are preserved (configuration and data
   survive), so a reinstall picks up your existing config.
 - **With `--purge`:** those directories are removed.
+
+**Removing the package with dnf or apt**
+
+Enterprise Linux, in this order:
+
+    dnf remove --noautoremove nftban-core
+    dnf mark install nftables
+
+Read the list of packages before you answer `y`. If `nftables` is in it, answer `N`. Run the second command directly after the first; otherwise the next `dnf autoremove` takes nftables away, and with it all nftables rules.
+
+Before you answer `y` to a later `dnf autoremove`, read its list too. It can name many packages that you still use. To keep one: `dnf mark install <package>`.
+
+Debian and Ubuntu: `apt remove nftban-core` leaves nftables installed. A later `apt autoremove` can remove it. To keep it: `apt-mark manual nftables`.
+
+After the removal NFTBan no longer protects the server. Look at the rules that are left: `nft list ruleset`.
+
+**nftables is already gone (Enterprise Linux)**
+
+If you had changed `/etc/sysconfig/nftables.conf`, your file is kept as `/etc/sysconfig/nftables.conf.rpmsave`. It is not loaded. Rules that were never saved in a file are lost.
 
 Reinstall from the official package for your distro, then confirm with `nftban health` and
 `nft list tables`.

@@ -11,12 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased] - v1.242.0 — True state, reliable updates and one output form
+## [Unreleased] - v1.242.0 — True state, corrected updates and one output form
 
 v1.242.0 corrects what NFTBan reports, what an update does and how network bans live. This section lists the changes since v1.241.1. As of v1.242.0 the behaviour below applies.
 
 ### Upgrade notes
 
+- **The first update from v1.241.1 is run by the old program.** The corrections of `nftban update` itself work from the next update on.
 - **After a return to v1.241.1, run `nftban firewall rebuild` once.** Until then health can report changed rules.
 - **The records of updates and rebuilds have a new place:** `/var/lib/nftban/update-runs` and `/var/lib/nftban/rebuild-modules`. They belong to root, and the group `nftban` can read them. Up to v1.241.1 they were below `/var/log/nftban`; old records stay there and are still read. After a return to v1.241.1, its support bundle and forensic report do not show the records that v1.242.0 made.
 - **PRO health report on a server that is already enrolled:** the report stays off. Start it with `nftban timers enable nftban-pro-health.timer`.
@@ -36,7 +37,7 @@ v1.242.0 corrects what NFTBan reports, what an update does and how network bans 
 - **Some update backups are refused by `nftban rollback`.** A backup made by v1.241.1 after a rollback can hold another version than its name says.
 - **Stored mail older than 24 hours is dropped once.** The mail queue did not send up to v1.241.1; old messages are not sent late. The log has one line with the number.
 - **`nftban mail setup --all` switches on the daily report email only.** The four settings it wrote before had no sender. NFTBan sends no email for a ban, a login or a critical health result; the status says so.
-- **`nftban update repair` restores no backup any more.** It could put the program files of an old backup over the new version, also when only another package was broken or `dpkg` was busy. It now finishes the open package steps, changes nothing while the package manager is busy, and reports success only when the package is configured and the program files have the same version. Otherwise it prints the next step. To go back, use `nftban rollback`.
+- **`nftban update repair` restores no backup any more.** It could put the program files of an old backup over the new version, also when only another package was broken or `dpkg` was busy. It now finishes the open package steps, changes nothing while `dpkg` is busy (Debian and Ubuntu; on Enterprise Linux wait until dnf has finished), and reports success only when the package is configured and the program files have the same version. Otherwise it prints the next step. To go back, use `nftban rollback`.
 - **`nftban portscan check` only reports.** It ran the detector and could ban. `nftban portscan check --ban` does that. Automatic detection has not changed.
 
 ### Added
@@ -94,8 +95,8 @@ Update, backup and install
 - An update from an older version keeps its run record redacted and complete, or says that the record is incomplete. There is one final summary with the real result.
 - A failed download is not recorded as a failed installation.
 - How long a maintenance job is running comes from the start of its unit, so a job that hangs is reported.
-- **Debian 12 with ufw:** NFTBan can take over from ufw. Up to v1.241.1 the backup of `/etc/ufw` failed with the `cp` of coreutils 9.1, so the takeover stopped and ufw stayed as it was. `nftban health conflicts --fix` uses the same corrected copy.
-- **Removal of the package leaves the firewall rules of others alone.** On Enterprise Linux the complete removal reloaded `nftables.service`, which clears all tables: containers lost their outgoing traffic, and tables of the administrator that are in no file were lost. The removal deletes only the NFTBan tables now. The removal runs the script of the installed version: after you remove v1.241.1 or older on a host with Docker, run `systemctl restart docker` and load your own tables again.
+- **Debian 12 with ufw:** The backup of `/etc/ufw` no longer fails with the `cp` of coreutils 9.1. Up to v1.241.1 the takeover stopped there and ufw stayed as it was. A standard ufw setup still needs your own steps, see Known limitations. `nftban health conflicts --fix` uses the same corrected copy.
+- **The removal script of the package leaves the firewall rules of others alone.** On Enterprise Linux the complete removal reloaded `nftables.service`, which clears all tables: containers lost their outgoing traffic, and tables of the administrator that are in no file were lost. The removal deletes only the NFTBan tables now. The removal runs the script of the installed version: after you remove v1.241.1 or older on a host with Docker, run `systemctl restart docker` and load your own tables again. On Enterprise Linux dnf itself can also remove nftables, and with it all nftables rules, also your own. Use `dnf remove --noautoremove nftban-core`, see Known limitations.
 - **Logs and state files:** NFTBan sets the owner on the file itself, and `nftban_audit.sh` creates the action log with its first entry, not when it is loaded.
 - The installer stops the metrics exporter before the daemon, so the stop does not run into its time limit.
 - Large feed lists (more than about 11,900 entries) are no longer reported as unavailable after a rebuild.
@@ -115,7 +116,7 @@ Settings, mail and reports
 - `nftban-report-daily.service` may write to the mail queue of a mail server on the same host again, so that the daily report can be handed over; no other NFTBan service may. With Exim use `NFTBAN_SMTP_HOST`: its log folder stays closed.
 - Advice on the screen and in the mail is corrected. The mail on a changed SSH port says whether the old port is still open. The command for an older version has `--force`. After a failed rollback of the rules NFTBan names `nftban firewall rebuild`. The report does not advise the enforce mode of AppArmor any more. `nftban-installer --mode=restore` says that it can start CSF and switch NFTBan off.
 - `nftban login status`, its help and `scorer.conf` give the measured points of a wrong SSH password. Each log line counts, so the first ban can come at the first or second connection. Up to v1.241.1 they said that five wrong passwords are needed. The points have not changed.
-- The mail queue sends stored mail. Alerts over SMTP are sent once. RBL alerts are sent, and the test command says what happened. An alert unit without a recipient does not fail any more. The test mail of `nftban report email-setup` is sent.
+- The mail queue sends stored mail over SMTP (`NFTBAN_SMTP_HOST`). Alerts over SMTP are sent once. RBL alerts are sent, and the test command says what happened. An alert unit without a recipient does not fail any more. The test mail of `nftban report email-setup` is sent.
 - `nftban connector push` reports success only after delivery. For syslog over UDP it says that receipt is not confirmed.
 - `nftban trust status` refuses an unknown option.
 - The support bundle has the journal of the feed update.
@@ -129,11 +130,19 @@ Enterprise Linux with SELinux
 - The PRO licence and inventory services can start their child processes, and the PRO server ID always has its random part.
 
 Security hardening
-- Records of root moved out of a runtime directory of the service account, or are replaced by rename.
+- Several records of root moved out of a runtime directory of the service account, or are replaced by rename.
 - Only root's own record of a failed update stops automatic updates.
 
 ### Known limitations
 
+- Timed bans end when the server restarts. Permanent bans stay.
+- In `blacklist.d` write address ranges as CIDR, for example `192.0.2.0/24`. Of a range with a dash only the first address is loaded. Do the same in your other lists.
+- Repeated PortScan bans do not become permanent, although `persistent.conf` says so. Ban such an address yourself: `nftban ban <address>`.
+- `nftban port egress enforce` can say ACTIVE although it failed, and a firewall reload, a rebuild or an update ends it. It is active when `nft list chain ip nftban output` and `nft list chain ip6 nftban output` show `policy drop`.
+- Do not write a comment behind a value in the same line. The daemon can then read a switch as off while the firewall has its rules.
+- Debian and Ubuntu: the AppArmor profile of nftband is installed in complain mode. Leave it so: enforce mode is not tested, and new bans can fail.
+- GeoBan blocks IPv4 addresses only.
+- `FEEDS_MIN_ENTRIES` is used only by `nftban feeds update <name>`, not by the automatic download. There a very short list replaces the old one.
 - **Automatic installation of updates does not complete.** `nftban update auto enable` says so. The daily check works. Install with `nftban update`.
 - A ban source that cannot be read: after a reboot there is nothing in the kernel to keep; while the file is unreadable, ranges removed from other files stay too.
 - A network ban that is added or removed while a full sync runs can be undone by it. The next full sync puts it right. Check it with `nftban search` after the sync.
@@ -153,6 +162,25 @@ Security hardening
 - Some commands ignore `--json`, or print text when they fail. The list is in `scripts/ci/data/cli-output-contract-exceptions.tsv`.
 - Packages and binaries exist for x86_64 only.
 - Taking over from a standard ufw or iptables-services setup needs the operator's own steps.
+- One SSH attempt can write several log lines, and each line counts. The first ban can come at the first or second connection. Whitelist your own address first.
+- Run `nftban update` in `tmux` or `screen`. If the connection broke during an update, run `nftban health fix services`.
+- `nftban port allow-panel directadmin` does not open further TCP ports, for example 2222. Use `nftban panel directadmin enable`.
+- `nftban panel directadmin enable` whitelists all Cloudflare addresses unless you answer `n`; without a terminal it does not ask. The licence check of DirectAdmin can need them. To decide before: `NFTBAN_DIRECTADMIN_AUTO_CLOUDFLARE` in `conf.d/panels/directadmin/main.conf`.
+- After a purge on Debian or Ubuntu look at `/etc/nftables.conf`: NFTBan leaves the line `flush ruleset` switched off. If your own rules need that line, switch it on again before you load the file.
+- Mail of the NFTBan services needs `NFTBAN_SMTP_HOST`. A local Postfix failed on Enterprise Linux 10 and was not tested on other systems. A failed automatic rollback is only in the system log.
+- Enterprise Linux: plain `dnf remove nftban-core` can also remove nftables, and with it all nftables rules, also your own. Use `dnf remove --noautoremove nftban-core`, and directly after it `dnf mark install nftables`; otherwise the next `dnf autoremove` takes nftables away. Read the list of `dnf autoremove` before you answer `y`: it can name many other packages.
+- `nftban` and `nftban system status` can call login monitoring off while it runs. This does not mean that it is off; look with `nftban status`.
+- `nftban botscan stats` and `history` can show no bans although BotScan bans, and `nftban status pending` always shows 0.
+- `nftban config doctor` can call a healthy module faulty; use `nftban health`. Its `--json` output does not contain warnings of BotScan.
+- With `DDOS_SYNPROXY_ENABLED="true"` the log warns every 15 minutes of an SSH lockout risk although the order of the rules is right.
+- `NFTBAN_PRO_HASH_IPS` is not read. Do not rely on it to hide addresses.
+- These settings have no effect: `DDOS_WHITELIST_LOCALHOST`, `_PRIVATE` and `_CLOUDFLARE`, `DDOS_NOTIFY_*`, `NFTBAN_FEEDS_AUTO_UPDATE`, `*_SURICATA_USE_FEEDS`, `*_SURICATA_USE_GEOIP`, `NFTBAN_SURICATA_BAN_THRESHOLD`, `_SCORE_DECAY` and `_CLOUDFLARE_WHITELIST`, and the Suricata policy and inline files.
+- Some metrics show 0 when their source could not be read. A 0 alone is no proof. Always 0: `nftban_sync_ips_added_total`, `nftban_sync_ips_removed_total`, `nftban_portscan_tracked_ips`, `nftban_ddos_active_mitigations`, `nftban_suricata_eve_lag_seconds`, `nftban_suricata_alerts_active`.
+- After `nftban rollback` with exit code 3, run the printed package command at once and before any restart. On systems with SELinux NFTBan skips scheduled work until then. After a restart its daemon and its rules may not load: there are then no new bans, and public services can be closed. An automatic rollback after a failed update needs the same step.
+- `nftban rollback` puts the files in `/etc/nftban` back as they were when the backup was made, and does not say what is lost: a permanent ban made after that can be missing and then ends at the next restart, so note newer bans, whitelist entries and settings first and make them again afterwards.
+- NFTBan stops a local mail program after 10 seconds and counts the mail as not sent. With `msmtp` and a slow mail server a mail can fail or arrive twice.
+- After a new permanent ban the metric of active bans by source can be missing for up to about 25 minutes. The total number stays right. Other metrics can still show 0 when their data cannot be read.
+- While NFTBan may not write rules, a report of NFTBan PRO can still say protected. `nftban status` says that new bans are not applied.
 
 ## [v1.241.1] - 2026-12-24 — Security boundaries, forwarding for Docker hosts and accurate status
 
