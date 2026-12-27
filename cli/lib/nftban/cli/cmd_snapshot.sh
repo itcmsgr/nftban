@@ -34,6 +34,8 @@ set -Eeuo pipefail
 # Load common CLI helpers
 # shellcheck source=/dev/null
 source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/cmd_common.sh" || return 1
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_put_line nftban_make_dir >/dev/null 2>&1 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_writers.sh" || return 1
 # v1.241 R4/R7: canonical set counter (nftban_nft_count_set / nftban_nft_ban_entries).
 # shellcheck source=/usr/lib/nftban/lib/nft_schema.sh
 if [[ -f "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_schema.sh" ]]; then
@@ -95,14 +97,15 @@ nftban_snapshot_create() {
     local snapshot_file="${snapshot_dir}/snapshot-${timestamp}.json"
 
     # Ensure directory exists (polkit-aware refusal instead of a raw write leak)
-    mkdir -p "$snapshot_dir" 2>/dev/null || true
+    nftban_make_dir "$snapshot_dir" 2>/dev/null || true
     if [[ $EUID -ne 0 && ! -w "$snapshot_dir" ]]; then
         echo "ERROR: PolicyKit/polkit authorization failed or insufficient privileges (create snapshot)" >&2
         return 1
     fi
 
     # Collect snapshot data
-    {
+    local snapshot
+    snapshot=$(
         echo "{"
         echo "  \"timestamp\": \"$(date -Iseconds)\","
         # v1.241 BUG-SNAPSHOT-ZABBIX-READ-NONEXISTENT-VERSION-FILE: /usr/share/nftban/VERSION
@@ -134,9 +137,12 @@ nftban_snapshot_create() {
         echo "  \"services_running\": $services_running"
 
         echo "}"
-    } > "$snapshot_file"
-
-    chmod 640 "$snapshot_file"
+    )
+    # Complete or not at all; readable for the service account (the folder is 0750).
+    if ! nftban_put_line "$snapshot_file" "$snapshot"; then
+        echo "ERROR: Snapshot not written: ${snapshot_file} (the folder must be a real folder that can be written)" >&2
+        return 1
+    fi
 
     if type -t nftban_print_status >/dev/null 2>&1; then
         nftban_print_status "success" "Snapshot created: ${snapshot_file}"

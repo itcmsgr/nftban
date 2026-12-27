@@ -3,7 +3,7 @@
 # repair lower or remove it, or regenerate the file and read the diff (no row may be added):
 #   scripts/ci/check-artifact-class-authority.sh --fs-nofollow --emit-baseline
 # COUNT, RULE, FILE, CONTENT (kind -> target | source line), separated by tabs. v1.241 had 537.
-# TOTAL=388
+# TOTAL=363
 1	contract	build/fhs-spec.yaml	/var/lib/nftban/pro/license: fs_contract missing writers, readers, data_class, write_mechanism, trust_boundary, exceptions
 1	unresolved	cli/lib/nftban/helpers/nftban_task_queue.sh	cp/mv/install/ln dest -> /var/lib/nftban/queue/pending/<dyn:date>-$1-<dyn:head>.task | if cat > "$tmp" && chmod 0640 "$tmp" && mv -f -- "$tmp" "$dest"; then
 1	unresolved	cli/lib/nftban/helpers/nftban_task_queue.sh	redirect > -> /var/lib/nftban/mailspool/mail-<dyn:date>-<dyn:head>/body.$1 | cat > "${mail_dir}/body.${kind}" || return 1
@@ -41,8 +41,6 @@
 1	write	cli/lib/nftban/cli/cmd_debug.sh	cp/mv/install/ln dest -> /var/log/nftban/debug_trace.log.old | mv "$trace_log" "${trace_log}.old"
 1	write	cli/lib/nftban/cli/cmd_debug.sh	touch -> /var/log/nftban/debug_trace.log | touch "$trace_log"
 2	write	cli/lib/nftban/cli/cmd_rbl.sh	redirect > -> /var/cache/nftban/rbl/last_check | if ! { mkdir -p "${NFTBAN_RBL_CACHE_DIR}" && date -Iseconds > "${NFTBAN_RBL_CACHE_DIR}/last_check"; } 2>/dev/null; then
-1	write	cli/lib/nftban/cli/cmd_snapshot.sh	chmod (follows) -> /var/lib/nftban/snapshots/snapshot-<dyn:date>.json | chmod 640 "$snapshot_file"
-1	write	cli/lib/nftban/cli/cmd_snapshot.sh	redirect > -> /var/lib/nftban/snapshots/snapshot-<dyn:date>.json | } > "$snapshot_file"
 1	write	cli/lib/nftban/cli/cmd_update.sh	chmod (follows) -> /var/cache/nftban/update_available.json | chmod 0644 "$cache_file" 2>/dev/null || true
 1	write	cli/lib/nftban/cli/cmd_update.sh	cp/mv/install/ln dest -> /var/cache/nftban/update_available.json | mv -f "$_tmp" "$cache_file"
 2	write	cli/lib/nftban/cli/cmd_update_helpers.sh	chmod (follows) -> /var/log/nftban/update-runs/<dyn:_forensic_run_id>/installer.log | chmod 0640 "$FORENSIC_INSTALLER" 2>/dev/null || true
@@ -116,10 +114,6 @@
 1	write	cli/lib/nftban/core/nftban_rbl.sh	touch -> /var/cache/nftban/rbl/state.dat | if [[ ! -f "$state_file" ]]; then touch "$state_file" || return 1; fi
 1	write	cli/lib/nftban/core/nftban_rebuild_classify.sh	cp/mv/install/ln dest -> /var/log/nftban/update-runs/<slashfree:nodot>/regression-post-validator.json | mv -f "$tmp" "$out" 2>/dev/null || {
 1	write	cli/lib/nftban/core/nftban_rebuild_classify.sh	redirect > -> /var/log/nftban/update-runs/<slashfree:nodot>/<mktemp> | } > "$tmp" 2>/dev/null
-5	write	cli/lib/nftban/core/nftban_report_email.sh	chmod (follows) -> /var/lib/nftban/reports/parse-failures/<dyn:date>-<pid>-suricata.raw | chmod 0640 "$_f" 2>/dev/null || true
-6	write	cli/lib/nftban/core/nftban_report_email.sh	chmod (follows) -> /var/lib/nftban/reports/parse-failures/<dyn:date>-<pid>-system_resources.raw | chmod 0640 "$_f" 2>/dev/null || true
-5	write	cli/lib/nftban/core/nftban_report_email.sh	redirect > -> /var/lib/nftban/reports/parse-failures/<dyn:date>-<pid>-suricata.raw | } >"$_f" 2>/dev/null || return 0
-6	write	cli/lib/nftban/core/nftban_report_email.sh	redirect > -> /var/lib/nftban/reports/parse-failures/<dyn:date>-<pid>-system_resources.raw | } >"$_f" 2>/dev/null || return 0
 3	write	cli/lib/nftban/core/nftban_report_fhs.sh	chmod (follows) -> /var/log/nftban/reports/<mktemp> | chmod 0640 "$tmp" 2>/dev/null || { rm -f "$tmp"; echo "ERROR: cannot set mode on $tmp" >&2; return 1; }
 1	write	cli/lib/nftban/core/nftban_report_fhs.sh	cp/mv/install/ln dest -> /var/log/nftban/reports/fhs_report_<dyn:date>.html | mv -f "$tmp" "$report_file" || { rm -f "$tmp"; echo "ERROR: publish failed: $report_file" >&2; return 1; }
 1	write	cli/lib/nftban/core/nftban_report_fhs.sh	cp/mv/install/ln dest -> /var/log/nftban/reports/module_report_<dyn:date>.html | mv -f "$tmp" "$report_file" || { rm -f "$tmp"; echo "ERROR: publish failed: $report_file" >&2; return 1; }
@@ -238,4 +232,3 @@
 1	write	packaging/deb/postinst	dd of= -> /var/log/nftban/installer.log | printf '%s\n' "$_lr_msg" | dd of=/var/log/nftban/installer.log oflag=append,nofollow,nonblock conv=notrunc 2>/dev/null || true
 1	write	packaging/deb/postinst	dd of= -> /var/log/nftban/installer.log | } 2>/dev/null | dd of=/var/log/nftban/installer.log oflag=append,nofollow,nonblock conv=notrunc 2>/dev/null || true
 1	write	packaging/deb/preinst	dd of= -> /var/log/nftban/installer.log | } 2>/dev/null | dd of="$_rec_log" oflag=append,nofollow,nonblock conv=notrunc 2>/dev/null \
-1	write	scripts/nftban-soak-check.sh	redirect > -> /var/log/nftban/soak/soak-<dyn:date>.json | cat > "$OUT_FILE" <<EOF

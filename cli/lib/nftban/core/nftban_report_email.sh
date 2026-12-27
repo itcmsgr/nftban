@@ -67,14 +67,11 @@ _nftban_report_mark_degraded() {
 _nftban_report_capture_unparseable() {
     local _section="$1" _payload="$2" _dir _f
     _dir="${NFTBAN_DATA_DIR:-/var/lib/nftban}/reports/parse-failures"
-    mkdir -p "$_dir" 2>/dev/null || return 0
+    declare -F nftban_put_line nftban_make_dir >/dev/null 2>&1 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_writers.sh" 2>/dev/null || return 0
+    nftban_make_dir "$_dir" 2>/dev/null || return 0
     _f="${_dir}/$(date -u +%Y%m%dT%H%M%SZ)-$$-${_section}.raw"
-    {
-        printf '# section=%s run_pid=%s captured_at=%s\n' \
-            "$_section" "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-        printf '%s' "${_payload:0:4096}"
-    } >"$_f" 2>/dev/null || return 0
-    chmod 0640 "$_f" 2>/dev/null || true
+    nftban_put_line "$_f" "# section=$_section run_pid=$$ captured_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+${_payload:0:4096}" || true
     return 0
 }
 
