@@ -158,6 +158,8 @@ case "\$1 \${2:-}" in
 esac
 EOF
     chmod 0755 "$T"/fakebin/*
+    # Under SELinux systemd may not run a file with the label of /root; the installed files have bin_t or lib_t.
+    if [[ "$(getenforce 2>/dev/null || true)" == Enforcing ]]; then chcon -R -t bin_t "$T/usr" "$T/fakebin"; fi
 }
 
 run_pass(){   # $1 tree, $2 arm (unit|manual), $3 label -> prints runtime seconds
@@ -181,7 +183,7 @@ run_pass(){   # $1 tree, $2 arm (unit|manual), $3 label -> prints runtime second
         --setenv=NFTBAN_SBIN_DIR="$T/usr/sbin" --setenv=NFTBAN_SHARE_DIR="$T/usr/share/nftban" \
         --setenv=NFTBAN_BIN="$T/fakebin/nftban" \
         --setenv=NFTBAN_SURICATA_EVE_LOG="$T/var/log/nftban/suricata/eve-alerts.json" \
-        "$T/usr/lib/nftban/helpers/autoheal.sh" </dev/null >"$T/rec/$label.out" 2>&1 || true
+        "$T/usr/lib/nftban/helpers/autoheal.sh" </dev/null 2>&1 | cat >"$T/rec/$label.out" || true   # a pipe: under SELinux systemd may not write a file below /root
     t1=$(date +%s.%N)
     awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.2f", b - a }'
 }

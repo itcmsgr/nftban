@@ -84,7 +84,8 @@ EOF
 }
 
 drops() { # drops <ip|ip6> -> packets on the ICMP drop rule
-    h nft list chain "$1" nftban ddos_protection | awk '/flood: rate exceeded/ && /ICMP/ {for (i = 1; i <= NF; i++) if ($i == "packets") {print $(i+1); exit}}'
+    # awk reads to the end: with an early exit nft gets a closed pipe, and pipefail ends the test without a result
+    h nft list chain "$1" nftban ddos_protection | awk '!d && /flood: rate exceeded/ && /ICMP/ {for (i = 1; i <= NF; i++) if ($i == "packets") {print $(i+1); d = 1; break}}'
 }
 received() { awk '/packets transmitted/ {for (i = 1; i <= NF; i++) if ($i ~ /^received/) print $(i-1)}'; }
 
