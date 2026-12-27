@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-27"
-# meta:description="v1.242. lib/log_append.sh and every program that uses it. Function: old content stays; a link, a FIFO (with and without a reader) and a directory are refused without waiting; the input is read to its end; the exit code of the program in front is kept; one journal line for each run and file; the tee form writes to the screen and to the log. Callers (the REAL functions from this tree): each writes its normal line, and leaves a marker outside the log directory unchanged when its log name is a link. The feeds unit has no pipe and gives the exit code of the update. Hermetic: temp tree, logger is a stub; no service, no firewall change."
+# meta:description="v1.242. lib/log_append.sh and every program that uses it. Function: old content stays; a link, a FIFO (with and without a reader) and a directory are refused without waiting; the input is read to its end; the exit code of the program in front is kept; one journal line for each run and file; the tee form writes to the screen and to the log. Callers (the REAL functions from this tree): each writes its normal line, and leaves a marker outside the log directory unchanged when its log name is a link. The feeds unit writes the output of the update to the journal and to feeds.log and gives its exit code, also without the library. Hermetic: temp tree, logger is a stub; no service, no firewall change."
 # meta:input="None"
 # meta:output="Pass/fail assertions; exit 0 all-pass, 1 any failure"
 # meta:depends="bash,dd,sed,timeout,mkfifo"
@@ -139,10 +139,23 @@ fresh; mkfifo "$W/log/installer.log"; timeout 5 sh -ec "_c=c; _bak=b; _s1=s; _st
 echo "== 3. the feeds unit"
 U="$R/install/systemd/nftban-core-feeds.service"
 X="$(sed -n 's/^ExecStart=//p' "$U")"
-case "$X" in *tee*|*'|'*) no "ExecStart has a pipe" ;; *) ok "ExecStart has no pipe" ;; esac
+if grep -qE '(^|[|;& ])tee ' <<<"$X"; then no "ExecStart uses plain tee"; else ok "ExecStart does not use plain tee"; fi
 case "$X" in /bin/bash\ -c\ *) ok "it still starts through bash (same SELinux domain)" ;; *) no "it does not start through bash" ;; esac
-printf '#!/bin/sh\nexit 6\n' > "$W/bin/nb"; chmod 755 "$W/bin/nb"
-bash -c "${X//\/usr\/sbin\/nftban/$W/bin/nb}" >/dev/null 2>&1; is "the exit code of the unit is that of the update" "$?" 6
+# systemd takes the text between the single quotes as one word; so does this line. LIBD: where the library is.
+unit(){ # LIBD: runs ExecStart with the paths of this test; the update is a stub
+    local x="${X#/bin/bash -c \'}"; x="${x%\'}"
+    x="${x//\/usr\/sbin\/nftban/$W/bin/nb}"; x="${x//\/usr\/lib\/nftban\/lib/$1}"; x="${x//\/var\/log\/nftban/$W/log}"
+    env -u BASH_FUNC_nftban_log_tee%% /bin/bash -c "$x" 2>/dev/null
+}
+for rcw in 6 0; do
+    printf '#!/bin/sh\necho "feed line out"; echo "feed line err" >&2\nexit %s\n' "$rcw" > "$W/bin/nb"; chmod 755 "$W/bin/nb"
+    fresh; o="$(unit "$L/lib")"; is "update ends with $rcw: the unit too" "$?" "$rcw"
+    is "update ends with $rcw: both lines in feeds.log" "$(grep -c 'feed line' "$W/log/feeds.log" 2>/dev/null)" 2
+    is "update ends with $rcw: both lines in the journal" "$(grep -c 'feed line' <<<"$o")" 2
+    fresh; o="$(unit "$W/nolib")"; is "without the library, update ends with $rcw: the unit too" "$?" "$rcw"
+    is "without the library: the output is in the journal" "$(grep -c 'feed line' <<<"$o")" 2
+done
+fresh; ln -s "$W/out/marker" "$W/log/feeds.log"; unit "$L/lib" >/dev/null; is "feeds.log is a link: the target is unchanged" "$(cat "$W/out/marker")" marker
 
 echo
 echo "RESULT: $P passed, $F failed"
