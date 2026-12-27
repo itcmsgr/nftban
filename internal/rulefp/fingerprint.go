@@ -49,6 +49,9 @@ var (
 	// "size 65535\t# count 3": the number of elements, printed by nft 1.1.4 and later when
 	// the kernel reports it, and omitted while the set is empty.
 	reSetCount = regexp.MustCompile(`^(\s*size \d+)\s+# count \d+$`)
+	// The table comment with the number of the load ("nftban-gen=<time>-<pid>"): every reload and
+	// rebuild writes a new one. One tab: a table comment, never a rule or a chain comment.
+	reGeneration = regexp.MustCompile(`^\tcomment "nftban-gen=\d+-\d+"$`)
 	// First line of a set or map content. Anchored: the same words in a rule comment are not one.
 	reElements = regexp.MustCompile(`^\s*elements = \{`)
 )
@@ -56,15 +59,15 @@ var (
 // Normalize canonicalizes nftban-table ruleset text for fingerprinting.
 //
 // It drops volatile content (counters, handles, element counts, last-used, expires and quota
-// usage) and the whole content of sets and maps (ban/unban and limiter churn), and keeps the
-// structure: table, set and chain declarations, set type/flags/size/timeout, chain
+// usage), the load number in the table comment and the whole content of sets and maps (ban/unban
+// and limiter churn), and keeps the structure: table, set and chain declarations, set type/flags/size/timeout, chain
 // type/hook/priority/policy, and every rule.
 //
 // Consequences (the SEC-RULEFP detection contract):
 //   - an injected or removed rule, a chain-policy flip or a changed set declaration changes the
 //     digest -> DETECTED.
-//   - counter ticks, set churn, a set that becomes empty or gets its first entry, and timers
-//     leave the digest unchanged (no false positive).
+//   - counter ticks, set churn, a set that becomes empty or gets its first entry, timers, and a
+//     reload that loads the same rules leave the digest unchanged (no false positive).
 //
 // A change of what is kept or dropped here needs a new baselineSchemaTag (baseline.go) and a
 // new structure.Schema.
@@ -80,7 +83,7 @@ func Normalize(rulesetText string) string {
 			ln, depth = SkipElements(ln, depth)
 		}
 		t := strings.TrimRight(StripVolatile(ln), " \t")
-		if strings.TrimSpace(t) == "" {
+		if strings.TrimSpace(t) == "" || reGeneration.MatchString(t) {
 			continue
 		}
 		out = append(out, t)
