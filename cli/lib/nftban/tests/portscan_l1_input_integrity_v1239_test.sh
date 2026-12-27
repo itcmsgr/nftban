@@ -381,6 +381,15 @@ other kernel text before the prefix~Dec 27 10:00:00 web1 kernel: usb text NFTBAN
 no program name~NFTBAN_PORTSCAN:$F1
 OLINES
 
+Q="H4_NOT_KERNEL"; setup_arm "$Q" file; two_scanners > "$WORK/$Q/kern.log"
+sed 's/^/<4>/; s/ kernel: / myapp: /' "$WORK/$Q/kern.log" | head -n 5 > "$WORK/$Q/other"; cat "$WORK/$Q/other" >> "$WORK/$Q/kern.log"
+cycle "$Q" ok
+n=$(grep -c "PORTSCAN_LINES_NOT_READ lines=5:" "$WORK/$Q/log/portscan-classic.log" 2>/dev/null) || n=0
+[[ "$n" == 1 && "$(bans_of "$Q" 203.0.113.21)" == 1 ]] && ok "5 refused lines are reported once, the others are read" || no "refused lines are not reported" "lines=$n $(tail -n 2 "$WORK/$Q/stderr")"
+cycle "$Q" ok
+n=$(grep -c "PORTSCAN_LINES_NOT_READ" "$WORK/$Q/log/portscan-classic.log" 2>/dev/null) || n=0
+[[ "$n" == 1 ]] && ok "no report in a cycle without refused lines" || no "report repeated" "$n"
+
 echo; echo "[H4b] identical records from distinct packets survive the merge"
 r=$(rec 1)
 m=$(NFTBAN_LIB_DIR="$LIB_DIR" NFTBAN_LOG_DIR="$WORK/agg-merge-log" SUBJECT="$SUBJECT" J="$(jhdr)$r"$'\n'"$(jhdr)$r" F="$r"$'\n'"$r"$'\n'"$r" bash -c '

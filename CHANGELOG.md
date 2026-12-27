@@ -69,7 +69,7 @@ Detection
 - LoginMon skips a log line longer than 64 KiB, counts it (`line_too_long`) and reads on. The status shows a log file that is not being read at the moment.
 - The PortScan log names the address that was handled.
 - The PortScan report on slow scans counts the journal records of the NFTBan service only.
-- PortScan reads a line of a log file only when it has the form of a kernel line. The kernel journal is the recommended source (`PORTSCAN_CLASSIC_USE_JOURNALCTL="auto"`, the default).
+- PortScan reads a line of a log file only when it has the form of a kernel line. The kernel journal is the recommended source (`PORTSCAN_CLASSIC_USE_JOURNALCTL="auto"`, the default). The PortScan log says how many lines were not read.
 
 Update, backup and install
 - An update from an older version keeps its run record redacted and complete, or says that the record is incomplete. There is one final summary with the real result.

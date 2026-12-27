@@ -279,6 +279,7 @@ declare -g _PORTSCAN_CLASSIC_EVIDENCE_NOW=""
 # Cycle start (epoch): the reference for year-less syslog stamps.
 declare -g _PORTSCAN_CLASSIC_EVIDENCE_START=""
 declare -g _PORTSCAN_CLASSIC_EXCLUDED_MALFORMED=0 _PORTSCAN_CLASSIC_EXCLUDED_STALE=0 _PORTSCAN_CLASSIC_EXCLUDED_FUTURE=0
+declare -g _PORTSCAN_CLASSIC_NOT_KERNEL=0   # v1.242: lines with our prefix that are no kernel lines
 # v1.239 (BUG-PORTSCAN-CYCLE-STOPS-AFTER-A-FAILED-BAN): refused bans in the running cycle.
 declare -g _PORTSCAN_CLASSIC_BAN_FAILURES=0
 # v1.242: true only inside 'nftban portscan check' without --ban: what is found is printed; no ban, no
@@ -713,7 +714,7 @@ nftban_portscan_classic_parse_line() {
     local head="${line%%"$log_prefix"*}"
     [[ "$head" != "$line" && "$head" =~ $_PORTSCAN_CLASSIC_KERNEL_HEAD_RE ]] || {
         head="${line%%"$log_prefix_legacy"*}"
-        [[ "$head" != "$line" && "$head" =~ $_PORTSCAN_CLASSIC_KERNEL_HEAD_RE ]] || return 1
+        [[ "$head" != "$line" && "$head" =~ $_PORTSCAN_CLASSIC_KERNEL_HEAD_RE ]] || return 2   # 2: our prefix, but not a kernel line
     }
     line="${line:${#head}}"
 
@@ -1174,6 +1175,7 @@ nftban_portscan_classic_process_logs() {
     _PORTSCAN_CLASSIC_EXCLUDED_MALFORMED=0
     _PORTSCAN_CLASSIC_EXCLUDED_STALE=0
     _PORTSCAN_CLASSIC_EXCLUDED_FUTURE=0
+    _PORTSCAN_CLASSIC_NOT_KERNEL=0
     _PORTSCAN_CLASSIC_BAN_FAILURES=0
 
     # Escape regex metacharacters in log prefixes for safe use in grep -E
@@ -1217,7 +1219,10 @@ nftban_portscan_classic_process_logs() {
         while IFS= read -r line; do
             _nftban_portscan_classic_report_skip "$line" journal && continue
             local parsed
-            parsed=$(nftban_portscan_classic_parse_line "$line") || continue
+            parsed=$(nftban_portscan_classic_parse_line "$line") || {
+                [[ $? -ne 2 ]] || _PORTSCAN_CLASSIC_NOT_KERNEL=$((_PORTSCAN_CLASSIC_NOT_KERNEL + 1))
+                continue
+            }
 
             IFS='|' read -r src_ip dst_ip dst_port proto <<< "$parsed"
 
@@ -1269,7 +1274,10 @@ nftban_portscan_classic_process_logs() {
         while IFS= read -r line; do
             _nftban_portscan_classic_report_skip "$line" file && continue
             local parsed
-            parsed=$(nftban_portscan_classic_parse_line "$line") || continue
+            parsed=$(nftban_portscan_classic_parse_line "$line") || {
+                [[ $? -ne 2 ]] || _PORTSCAN_CLASSIC_NOT_KERNEL=$((_PORTSCAN_CLASSIC_NOT_KERNEL + 1))
+                continue
+            }
 
             IFS='|' read -r src_ip dst_ip dst_port proto <<< "$parsed"
 
@@ -1324,6 +1332,10 @@ nftban_portscan_classic_process_logs() {
     nftban_portscan_classic_cleanup_old_entries
     if (( _PORTSCAN_CLASSIC_EXCLUDED_MALFORMED + _PORTSCAN_CLASSIC_EXCLUDED_STALE + _PORTSCAN_CLASSIC_EXCLUDED_FUTURE > 0 )); then
         _nftban_portscan_classic_log "INFO" "PORTSCAN_EVENT_TIME excluded from realtime classification: malformed=${_PORTSCAN_CLASSIC_EXCLUDED_MALFORMED} stale=${_PORTSCAN_CLASSIC_EXCLUDED_STALE} future=${_PORTSCAN_CLASSIC_EXCLUDED_FUTURE} eligible=[${_PORTSCAN_CLASSIC_EVIDENCE_CUTOFF},${_PORTSCAN_CLASSIC_EVIDENCE_NOW}] (micro-events still emitted)"
+    fi
+
+    if (( _PORTSCAN_CLASSIC_NOT_KERNEL > 0 )); then
+        _nftban_portscan_classic_log "WARN" "PORTSCAN_LINES_NOT_READ lines=${_PORTSCAN_CLASSIC_NOT_KERNEL}: they have the PortScan prefix, but not the form of a kernel line (time, host, kernel:), so they are not counted. If your log file has another form, use the kernel journal: PORTSCAN_CLASSIC_USE_JOURNALCTL=\"auto\""
     fi
 
     # Analyze and block if needed
