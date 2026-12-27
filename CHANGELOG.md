@@ -111,6 +111,7 @@ Settings, mail and reports
 - `nftban mail setup` and `nftban update auto enable` keep your other settings and comments in the override file.
 - `nftban config set` and similar commands store a value unchanged or refuse it before the file is touched. A value with surrounding quotation marks is refused.
 - `nftban config` accepts keys with a digit, such as `BOTSCAN_404_BAN`.
+- The daily report can be sent through a mail server on the same host again. `nftban-report-daily.service` may write to the mail folders below `/var`; no other NFTBan service may.
 - The mail queue sends stored mail. Alerts over SMTP are sent once. RBL alerts are sent, and the test command says what happened. An alert unit without a recipient does not fail any more. The test mail of `nftban report email-setup` is sent.
 - `nftban connector push` reports success only after delivery. For syslog over UDP it says that receipt is not confirmed.
 - `nftban trust status` refuses an unknown option.

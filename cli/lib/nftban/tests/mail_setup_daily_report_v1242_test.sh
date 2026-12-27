@@ -12,7 +12,7 @@
 # meta:created_date="2026-12-24"
 # meta:description="BUG-MAIL-SETUP-NOTIFICATION-TRIGGERS-HAVE-NO-READER. mail setup --all switches on the daily report email (its real settings and timer) and no longer writes keys that nothing reads; the status shows the state of the real settings; old files with these keys are accepted. Recorded systemctl, reserved example addresses, no mail."
 #
-# meta:inventory.files="cli/lib/nftban/cli/cmd_mail.sh,cli/lib/nftban/cli/cmd_report.sh,etc/nftban/conf.d/mail.conf"
+# meta:inventory.files="install/systemd/nftban-report-daily.service,cli/lib/nftban/cli/cmd_mail.sh,cli/lib/nftban/cli/cmd_report.sh,etc/nftban/conf.d/mail.conf"
 # meta:inventory.binaries="bash"
 # meta:inventory.env_vars="HBS_SUBJECT_ROOT"
 # meta:inventory.config_files=""
@@ -73,6 +73,14 @@ rm -f "$SB/on"; has "$(mail setup --show)" "timer is not active" "settings witho
 rm -f "$C/stats.conf.local"; printf 'NFTBAN_MAIL_ENABLED="YES"\nNFTBAN_MAIL_RECIPIENT="ops@host.example"\nNFTBAN_MAIL_ON_BAN="YES"\n' > "$C/mail.conf.local"
 o=$(mail setup --show); has "$o" "Not applied:" "an old file with the keys: said that they do nothing"; has "$o" "Recipient: ops@host.example" "and the file still works"
 mail setup ops@host.example >/dev/null; [[ ! -e "$C/stats.conf.local" ]]; eq $? 0 "without --all the daily report is not touched"
+
+# B1-045: the unit of the daily report can hand a mail to the mail server of this host; no other unit can.
+U="$REPO/install/systemd"; box(){ grep -hE '^ReadWritePaths=' "$1" | tr ' =' '\n\n' | sed 's/^-//' | grep -E '^/var/(spool|mail|log/exim)' | LC_ALL=C sort -u | tr '\n' ' '; }
+eq "$(box "$U/nftban-report-daily.service")" "/var/log/exim /var/log/exim4 /var/mail /var/spool/clientmqueue /var/spool/exim /var/spool/exim4 /var/spool/mail /var/spool/mqueue /var/spool/postfix " "the daily report opens the mail folders, and only these"
+eq "$(grep -hE '^ReadWritePaths=' "$U/nftban-report-daily.service" | grep -cE '(^|[ =])/var/(spool|mail|log/exim)')" 0 "a mail folder that does not exist does not stop the unit"
+has "$(cat "$U/nftban-report-daily.service")" "ProtectSystem=strict" "the rest stays closed"
+o=""; for f in "$U"/*.service; do [[ "$f" == */nftban-report-daily.service ]] || [[ -z "$(box "$f")" ]] || o+="${f##*/} "; done
+eq "$o" "" "no other unit has them"
 
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"

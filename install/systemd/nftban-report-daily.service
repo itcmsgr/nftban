@@ -62,6 +62,9 @@ ProtectControlGroups=true
 # v1.242: strict alone does not close /run (see nftban-firewall-validate.service), so it is closed here.
 # Open below /run, and why:
 #   /run/nftban-writers: scratch files of the report (nftban_mktemp)
+# Open below /var, for this unit only (owner 2026-12-27, B1-045): the folders of a mail server on this
+# host. Its sendmail command writes the mail there; without them the daily report was never sent. A folder
+# that does not exist is left out ("-").
 ProtectSystem=strict
 ReadOnlyPaths=/run
 ReadWritePaths=/run/nftban-writers
@@ -70,6 +73,8 @@ ReadOnlyPaths=/etc/nftban /var/lib/nftban /var/log/nftban
 # ReadOnly, so repointing the writer without this grant would fail EROFS — the sandbox
 # would forbid the very destination the migration created.
 ReadWritePaths=/var/log/nftban/reports /var/lib/nftban/reports
+ReadWritePaths=-/var/spool/postfix -/var/spool/exim -/var/spool/exim4 -/var/log/exim -/var/log/exim4
+ReadWritePaths=-/var/spool/clientmqueue -/var/spool/mqueue -/var/spool/mail -/var/mail
 
 # Network for email delivery
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
