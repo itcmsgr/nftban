@@ -45,6 +45,12 @@ func TestDisableDormantBacksUpThenDisablesAndMasks(t *testing.T) {
 			t.Fatalf("missing %v; commands: %+v", c, m.Commands)
 		}
 	}
+	// v1.242: the parent directories exist before cp --parents runs (cp of coreutils 9.1, Debian 12)
+	for _, d := range []string{dir + "/files/etc", dir + "/files/etc/default"} {
+		if !m.Dirs[d] {
+			t.Fatalf("not created before the copy: %s; dirs: %v", d, m.Dirs)
+		}
+	}
 	// backup strictly before the unit change
 	first := -1
 	for i, c := range m.Commands {

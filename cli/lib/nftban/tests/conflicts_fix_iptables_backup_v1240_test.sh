@@ -75,6 +75,11 @@ run(){
                          echo "SAVE v4" >> "$W/calls"; printf "*nat\n-A DOCKER -j RETURN\nCOMMIT\n"; }
         ip6tables-save(){ echo "SAVE v6" >> "$W/calls"; printf "*filter\nCOMMIT\n"; }
         ufw(){ return 1; }
+        # CP91=1: cp of coreutils 9.1 (Debian 12) fails when --parents has to create the first directory.
+        cp(){ if [[ "${CP91:-0}" == 1 && "$*" == *--parents* ]]; then
+                  local src="${*: -2:1}" dst="${!#}" top; top="${src#/}"; top="${top%%/*}"
+                  [[ -d "$dst/$top" ]] || { echo "cp: $top: No such file or directory" >&2; return 1; }
+              fi; command cp "$@"; }
         # hermetic: the per-firewall rule files come from the sandbox, never the host /etc
         _nftban_conflict_paths(){ case "$1" in iptables) echo "$W/etc/sysconfig/iptables" ;; firewalld) echo "$W/etc/firewalld" ;; esac; }
         nftban_detect_distro(){ echo rhel; }
@@ -136,6 +141,13 @@ s=$(line_of 'SAVE v4'); d=$(line_of 'remove firewalld')
 b=$(bkdir)
 grep -qx 'systemctl enable --now firewalld' "$b/RESTORE" 2>/dev/null && ok "F RESTORE re-enables firewalld" || no "F RESTORE" "$(cat "$b/RESTORE" 2>/dev/null)"
 [[ -f "$b/files$W/etc/firewalld/zones/public.xml" ]] && ok "F firewalld config copied" || no "F config copy" "missing"
+
+echo "=== G: v1.242, cp of coreutils 9.1 (Debian 12) -> the backup is complete and the change goes on ==="
+rc=0; out=$(CP91=1 run none "firewalld") || rc=$?
+b=$(bkdir)
+[[ $rc -eq 0 && "$out" != *"cannot copy"* ]] && ok "G rc 0, no copy error" || no "G rc" "rc=$rc $out"
+cmp -s "$W/etc/firewalld/zones/public.xml" "$b/files$W/etc/firewalld/zones/public.xml" && ok "G firewalld config copied" || no "G config copy" "missing"
+[[ -d "$b/files" && -z "$(find "$b/files" -maxdepth 1 -perm /077)" ]] && ok "G files/ is closed for group and others" || no "G mode" "$(stat -c '%a %n' "$b/files" 2>/dev/null)"
 
 echo
 echo "Results: PASS=$PASS  FAIL=$FAIL"

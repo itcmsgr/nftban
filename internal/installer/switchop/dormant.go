@@ -119,8 +119,11 @@ func writeConflictsBackup(exec executor.Executor, entries []backupEntry, suffix 
 			if !exec.FileExists(p) {
 				continue
 			}
-			if err := exec.MkdirAll(dir+"/files", 0o700); err != nil {
-				return "", fmt.Errorf("cannot create %s/files: %w", dir, err)
+			// The parent directories first: cp of coreutils 9.1 (Debian 12) ends with 1 when it has to
+			// create the first one itself with -a --parents.
+			parent := strings.TrimSuffix(dir+"/files"+parentDir(p), "/")
+			if err := exec.MkdirAll(parent, 0o700); err != nil {
+				return "", fmt.Errorf("cannot create %s: %w", parent, err)
 			}
 			if r := exec.Run("cp", "-a", "--parents", "--", p, dir+"/files/"); r.ExitCode != 0 {
 				return "", fmt.Errorf("cannot copy %s into %s/files (exit %d): %s", p, dir, r.ExitCode, strings.TrimSpace(r.Stderr))
