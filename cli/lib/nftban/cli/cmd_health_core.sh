@@ -224,8 +224,12 @@ nftban_health_cmd_brief() {
     # v1.242: a protection in use that was not checked: the word is UNKNOWN; exit codes unchanged.
     [[ -z "$not_checked" ]] || _unk=", not checked: ${not_checked// /, }"
 
-    local info_count=$((warning_count + error_count))
-    if [[ $error_count -gt 0 ]]; then
+    local info_count=$((warning_count + error_count)) _nb=""
+    # v1.242 (QA3-083): a host that refuses every new ban is not OK.
+    if [[ $error_count -eq 0 ]] && _nb=$(nftban_no_new_bans_reason); then
+        echo "WARNING | ${ok_count} checks passed | ${warning_count} warnings${_unk} | NEW BANS ARE NOT APPLIED (${_nb}), see nftban status"
+        return 1
+    elif [[ $error_count -gt 0 ]]; then
         echo "ERROR | ${ok_count} checks passed | ${error_count} errors, ${warning_count} warnings${_unk}"
         return 2
     elif [[ $warning_count -gt 0 ]]; then
@@ -271,6 +275,13 @@ nftban_health_cmd_summary() {
     # Run all checks (capture result)
     local result=0
     nftban_health_check_all >/dev/null 2>&1 || result=$?
+
+    # v1.242 (QA3-083): a host that refuses every new ban is not OK.
+    local _nb=""
+    if [[ ${NFTBAN_HEALTH_ERROR_COUNT:-0} -eq 0 ]] && _nb=$(nftban_no_new_bans_reason); then
+        echo "Health: WARNING (NEW BANS ARE NOT APPLIED: ${_nb}; ${NFTBAN_HEALTH_WARNING_COUNT:-0} warnings), see nftban status"
+        return 1
+    fi
 
     # v1.37.1: render_summary now returns 0=OK/WARNING, 2=ERROR
     nftban_health_render_summary
@@ -803,6 +814,7 @@ nftban_health_cmd_nagios() {
         ban_count=$(nftban_count_sum "${_e4##* }" "${_e6##* }")
     fi
     [[ "$ban_count" =~ ^[0-9]+$ ]] || ban_count=U
+    local _nb=""
 
     # Perfdata format: label=value[;warn;crit;min;max]
     local perfdata="checks=${total_checks} ok=${ok_count} warnings=${warning_count} errors=${error_count} bans=${ban_count}"
@@ -810,6 +822,10 @@ nftban_health_cmd_nagios() {
     if [[ $error_count -gt 0 ]]; then
         echo "CRITICAL - NFTBan: ${error_count} errors, ${warning_count} warnings of ${total_checks} checks | ${perfdata}"
         return 2
+    elif _nb=$(nftban_no_new_bans_reason); then
+        # v1.242 (QA3-083): a host that refuses every new ban is not OK.
+        echo "WARNING - NFTBan: NEW BANS ARE NOT APPLIED (${_nb}), ${warning_count} warnings of ${total_checks} checks | ${perfdata}"
+        return 1
     elif [[ $warning_count -gt 0 ]]; then
         echo "WARNING - NFTBan: ${warning_count} warnings of ${total_checks} checks | ${perfdata}"
         return 1

@@ -33,6 +33,7 @@ W="$(mktemp -d)"; trap 'rm -rf -- "$W"' EXIT
 
 command -v jq >/dev/null || { echo "SKIP: jq missing"; exit 0; }
 mkdir -p "$W/lib/bin" "$W/stubs" "$W/etc/conf.d/botscan" "$W/data" "$W/state" "$W/log" "$W/cache"
+printf 'INSTALL_STATE=COMMITTED\nAUTHORITY=UPDATE\n' > "$W/state/install_state"   # a host where NFTBan may write rules
 for d in "$LIB"/*; do n="$(basename "$d")"; case "$n" in bin|tests) ;; core) cp -r "$d" "$W/lib/core" ;; *) ln -s "$d" "$W/lib/$n" ;; esac; done
 rm -f "$W/lib/core/nftban_firewall_transition_health.sh"   # it probes nft; not the subject here
 printf 'BOTSCAN_ENABLED=false\n' > "$W/etc/conf.d/botscan/main.conf"

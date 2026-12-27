@@ -49,6 +49,7 @@ bad() { FAIL=$((FAIL + 1)); echo "FAIL: $*"; }
 
 T="$(mktemp -d "${TMPDIR:-/tmp}/status_conv.XXXXXX")"; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/cache/health" "$T/state" "$T/empty"
+printf 'INSTALL_STATE=COMMITTED\nAUTHORITY=UPDATE\n' > "$T/state/install_state"   # a host where NFTBan may write rules
 printf 'PROTECTED\n' > "$T/cache/health/health_status.cache"
 printf '#!/bin/sh\nexit 0\n' > "$T/validator"; chmod +x "$T/validator"
 BASH_BIN="$(command -v bash)"

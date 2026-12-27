@@ -49,6 +49,7 @@ bad() { FAIL=$((FAIL + 1)); echo "FAIL: $*"; }
 
 T="$(mktemp -d "${TMPDIR:-/tmp}/status_sb.XXXXXX")"; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/cache/health" "$T/state" "$T/empty" "$T/lib/core"
+printf 'INSTALL_STATE=COMMITTED\nAUTHORITY=UPDATE\n' > "$T/state/install_state"   # a host where NFTBan may write rules
 BASH_BIN="$(command -v bash)"
 STRICT='set -Eeuo pipefail; IFS=$'"'"'\n\t'"'"
 

@@ -33,6 +33,7 @@ is()  { [[ "$2" == "$3" ]] && ok "$1: $2" || bad "$1: want '$3', got '$2'"; }
 W="$(mktemp -d)"; trap 'rm -rf -- "$W"' EXIT
 command -v jq >/dev/null || { echo "SKIP: jq missing"; exit 0; }
 mkdir -p "$W/etc/forward.d" "$W/data/state" "$W/data/botguard" "$W/state" "$W/log" "$W/cache" "$W/stubs"
+printf 'INSTALL_STATE=COMMITTED\nAUTHORITY=UPDATE\n' > "$W/state/install_state"   # a host where NFTBan may write rules
 mkdir -p "$W/lib/bin"
 cp -r "$LIB/core" "$LIB/cli" "$LIB/lib" "$LIB/helpers" "$W/lib/"
 # EUID decides in this code: under root the subject runs as an account without rights.

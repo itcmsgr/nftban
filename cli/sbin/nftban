@@ -1641,6 +1641,7 @@ main() {
                 PROTECTED:converging) echo "  Protection:  PROTECTED (converging)" ;;  # v1.241 D3
                 MONITORING)  echo "  Protection:  MONITORING (no detection modules enabled)" ;;
                 DEGRADED:D-EMERGENCY) echo "  Protection:  EMERGENCY — only the emergency rules are active (SSH and whitelisted sources)" ;;  # v1.241 contract 26_
+                DEGRADED:D-NO-AUTHORITY) echo "  Protection:  DEGRADED — rules loaded and kept, NEW BANS ARE NOT APPLIED (details: nftban status)" ;;
                 DEGRADED*)   echo "  Protection:  ${_prot_state}" ;;
                 DISABLED)    echo "  Protection:  DISABLED" ;;
                 DOWN)        echo "  Protection:  DOWN — UNPROTECTED" ;;

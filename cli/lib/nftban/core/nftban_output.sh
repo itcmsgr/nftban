@@ -307,6 +307,15 @@ _nftban_banner_wanted() {
     return 1
 }
 
+# nftban_no_new_bans_reason: rc 0 and the reason when NFTBan may not write firewall rules on this host
+# (lib/service_control.sh nftban_new_bans_refused). One small file is read; nothing is started.
+nftban_no_new_bans_reason() {
+    declare -F nftban_new_bans_refused >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/service_control.sh" >/dev/null 2>&1 || true
+    declare -F nftban_new_bans_refused >/dev/null 2>&1 && nftban_new_bans_refused
+}
+export -f nftban_no_new_bans_reason 2>/dev/null || true
+
 # The state of the protection, only from a result that exists already: the state 'nftban status'
 # has just established (argument), or the last validator result written by
 # nftban-firewall-validate.service when it is at most 5 minutes old, shown with its age.
@@ -328,6 +337,7 @@ _nftban_banner_protection() {
                     emergency)      state="DEGRADED:D-EMERGENCY" ;;
                     down)           state="DOWN" ;;
                 esac
+                [[ "$state" != PROTECTED* ]] || ! nftban_no_new_bans_reason >/dev/null || state="DEGRADED"
                 when="checked $(( now - m )) s ago"
             fi
         fi
@@ -1250,6 +1260,18 @@ nftban_install_recovery_instruction() {
 }
 export -f nftban_install_recovery_instruction 2>/dev/null || true
 
+# nftban_authority_way_out: the one way out of an install or upgrade that did not finish, the one that the
+# installer recorded, so that no screen names two (v1.242, QA3-080). Without a record it is the repair.
+nftban_authority_way_out() {
+    local f="${NFTBAN_STATE_DIR:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/state}/install_state" c=REPAIR
+    [[ ! -e "$f" ]] || c=$(nftban_install_recovery_class "$f")
+    case "$c" in
+        REPAIR|NONE) printf 'as root: %s' "$NFTBAN_INSTALL_REPAIR_CMD" ;;
+        *)           nftban_install_recovery_instruction "$f" ;;
+    esac
+}
+export -f nftban_authority_way_out 2>/dev/null || true
+
 # -----------------------------------------------------------------------------
 # nftban_render_install_transaction_truth <state-file> [enforcement-line]
 #
@@ -1357,7 +1379,8 @@ export -f nftban_render_install_transaction_truth 2>/dev/null || true
 # Actionable detail reuses the R1b-1 nftban_render_findings helper.
 #
 # Decision table (driven by existing fields):
-#   Operational      : YES if status in {protected,idle,degraded}; else NO.
+#   Operational      : YES if status in {protected,idle,degraded}; else NO. LIMITED when the
+#                      finding FW-NO-AUTHORITY is there (new bans are refused, v1.242).
 #   Upgrade readiness : FAIL if  not-operational  OR status==degraded
 #                              OR max-severity in {error,critical}
 #                              OR the install transaction is NOT COMMITTED
@@ -1549,6 +1572,8 @@ nftban_render_operator_readiness() {
             *)            op_line="YES (running, idle: no recent attack traffic; ${_idle_bans} ban entries active)" ;;
         esac
     fi
+    # v1.242 (QA3-083): the finding of cmd_health.sh; the loaded rules work, but no attacker is added.
+    [[ "$_json" == *'"FW-NO-AUTHORITY"'* ]] && op_line="LIMITED (the loaded rules are kept and work; NEW BANS ARE NOT APPLIED)"
     # PR-B: qualify Operational so a transition alarm is visible on the verdict line.
     [[ "$_fth_alarm" -eq 1 ]] && op_line="${op_line} — unresolved firewall-transition alarm"
 
@@ -1575,9 +1600,9 @@ nftban_render_operator_readiness() {
             NOT_COMMITTED|CONTRADICTORY) _istate_named="" ;;
             *)                           _istate_named="${_install_state} — " ;;
         esac
-        printf "  %-20s %s\n" "" "→ install transaction: ${_istate_named}NOT COMMITTED; see 'Install transaction' below (recover: ${NFTBAN_INSTALL_REPAIR_CMD})"
+        printf "  %-20s %s\n" "" "→ install transaction: ${_istate_named}NOT COMMITTED; see 'Install transaction' below, line Recovery"
     elif [[ "$_istate_verdict" == "INDETERMINATE" ]]; then
-        printf "  %-20s %s\n" "" "→ install transaction: INDETERMINATE — the last install/upgrade outcome cannot be established; see 'Install transaction' below (recover: ${NFTBAN_INSTALL_REPAIR_CMD})"
+        printf "  %-20s %s\n" "" "→ install transaction: INDETERMINATE — the last install/upgrade outcome cannot be established; see 'Install transaction' below, line Recovery"
     fi
     if [[ "$_fth_alarm" -eq 1 ]]; then
         # v1.241 UX-13d: the rebuild recreates the nftban tables (rules added to them outside

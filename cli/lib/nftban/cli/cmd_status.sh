@@ -500,9 +500,19 @@ _nftban_protection_state_validator() {
 # v1.84 A2-1: _nftban_protection_state_legacy() deleted.
 # Go validator is the sole truth authority. No shell fallback.
 
+# v1.242 (QA3-083): the validator looks at rules, daemon and timers. When NFTBan may not write (for example after
+# a refused update) the rules stay and every new ban is refused: DEGRADED:D-NO-AUTHORITY, never PROTECTED.
+# This is the one place for the row, the headline, --brief, --json and the start screen.
 _nftban_protection_state() {
     # v1.84: Direct call — no legacy fallback, no force-legacy override.
-    _nftban_protection_state_validator
+    local s rc=0
+    s=$(_nftban_protection_state_validator) || rc=$?
+    if [[ "${s%%:*}" == PROTECTED ]] && declare -F nftban_no_new_bans_reason >/dev/null 2>&1 \
+       && nftban_no_new_bans_reason >/dev/null; then
+        s="DEGRADED:D-NO-AUTHORITY"
+    fi
+    printf '%s\n' "$s"
+    return "$rc"
 }
 
 # =============================================================================
@@ -1002,7 +1012,8 @@ _status_package_consistency() {
         return 0
     fi
     if [[ -n "$state_ver" && -n "$pkg_ver" && "$state_ver" != "$pkg_ver" ]]; then
-        printf 'INCOMPLETE|nftban-core %s is installed but the last installer transaction was for %s (the package installer step did not run or did not finish)|/usr/lib/nftban/bin/nftban-installer --repair\n' "$pkg_ver" "$state_ver"
+        printf 'INCOMPLETE|nftban-core %s is installed but the last installer transaction was for %s (the package installer step did not run or did not finish)|%s\n' "$pkg_ver" "$state_ver" \
+            "$([[ "$(nftban_install_recovery_class "$sfile" 2>/dev/null)" == RETRY_FULL_TRANSACTION ]] && nftban_install_recovery_instruction "$sfile" || echo '/usr/lib/nftban/bin/nftban-installer --repair')"
         return 0
     fi
     printf 'CONSISTENT|nftban-core %s (%s), installed files %s|-\n' "${pkg_ver:-?}" "$mgr" "${files_ver:-?}"
@@ -1023,13 +1034,15 @@ _status_hold_kind() {
 # stopped (DOWN stays the validator's call).
 # Args: RUNTIME_STATE PACKAGE_LINE
 _status_overall_state() {
-    local runtime="$1" pkg="$2" hold
+    local runtime="$1" pkg="$2" hold works=0
     hold="$(_status_hold_kind)" || hold=unknown
-    if [[ "${runtime%%:*}" == "PROTECTED" && "${pkg%%|*}" == "INCOMPLETE" ]]; then
+    # D-NO-AUTHORITY is the general reason; an incomplete package or a hold names the cause.
+    [[ "${runtime%%:*}" == PROTECTED || "$runtime" == DEGRADED:D-NO-AUTHORITY ]] && works=1
+    if [[ $works -eq 1 && "${pkg%%|*}" == "INCOMPLETE" ]]; then
         printf 'DEGRADED:D-PACKAGE'
-    elif [[ "${runtime%%:*}" == "PROTECTED" && ( "$hold" == no-record || "$hold" == traces ) ]]; then
+    elif [[ $works -eq 1 && ( "$hold" == no-record || "$hold" == traces ) ]]; then
         printf 'DEGRADED:D-HOLD-NO-RECORD'      # v1.242: a hold, but no record of an apply: cause unknown
-    elif [[ "${runtime%%:*}" == "PROTECTED" && "$hold" != none ]]; then
+    elif [[ $works -eq 1 && "$hold" != none ]]; then
         # v1.241 (row 1313 follow-up): a failed or incomplete commit-confirm rollback (the D10
         # hold marker of lib/commit_confirm.sh, CC_FAILED_MARK) is not a PROTECTED host: the
         # writers are held and the restored state differs from the baseline. Same contract as
@@ -1100,7 +1113,7 @@ _status_section_firewall_authority() {
         disabled)  echo "  To resume:           nftban enable" ;;
         refused)   echo "  To approve takeover: as root: NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair" ;;
         emergency-bypass) echo "  To resume:           reboot without the kernel parameter nftban=disabled" ;;
-        *)         echo "  To resume:           as root: /usr/lib/nftban/bin/nftban-installer --repair" ;;
+        *)         echo "  To resume:           $(nftban_authority_way_out)" ;;
     esac
     echo ""
 }
@@ -1249,6 +1262,8 @@ _status_section_system() {
             DEGRADED)
                 if [[ "$(_status_enforcement_word "$runtime_raw")" == "EMERGENCY" ]]; then
                     _rt_plain="$_rt — EMERGENCY: emergency ruleset active, public services closed (check: nftban health check)"
+                elif [[ "$runtime_raw" == DEGRADED:D-NO-AUTHORITY ]]; then
+                    _rt_plain="$_rt — rules loaded and kept, NEW BANS ARE NOT APPLIED (see FIREWALL AUTHORITY below)"
                 else
                     _rt_plain="$_rt — protection is reduced (check: nftban health check)"
                 fi ;;

@@ -473,7 +473,7 @@ HEALTH STATUS CODES:
 
 EXIT CODES (check / default call):
     0  protected, idle or converging
-    1  degraded
+    1  degraded, or NFTBan may not write firewall rules (new bans are not applied)
     2  down (or the truth could not be collected)
 
 EXIT CODES (fix):
@@ -674,11 +674,23 @@ nftban_health_cmd_truth() {
     fi
 
     # v1.242: the forward checks join the validator findings (text and JSON; the verdict and the exit
-    # code stay the validator's).
+    # code stay the validator's; the block below is the one exception).
     local _fwd_f _fwd_o
     _fwd_f=$(_nftban_health_forward_findings) || _fwd_f="[]"
     if [[ -n "$_fwd_f" && "$_fwd_f" != "[]" ]]; then
         _fwd_o=$(jq --argjson f "$_fwd_f" '.findings = ((.findings // []) + $f)' <<<"$output" 2>/dev/null) && output="$_fwd_o"
+    fi
+
+    # v1.242 (QA3-083): the validator does not ask whether NFTBan may write. When it may not (for example after
+    # a refused update), the loaded rules stay and every new ban is refused: DEGRADED and exit 1, never 0 and
+    # never 2 for this reason. "Not known" (a record that this account cannot read) changes nothing.
+    local _nb_reason=""
+    if jq -e '.status | IN("protected","idle","converging","degraded")' >/dev/null 2>&1 <<<"$output" \
+       && declare -F nftban_no_new_bans_reason >/dev/null 2>&1 && _nb_reason=$(nftban_no_new_bans_reason); then
+        _fwd_o=$(jq --arg m "the loaded rules are kept, NEW BANS ARE NOT APPLIED: NFTBan has no firewall authority ($_nb_reason). Next: $(nftban_authority_way_out)" \
+            '.status = "degraded" | .findings = ([{code: "FW-NO-AUTHORITY", severity: "error", component: "authority", message: $m}] + (.findings // []))' \
+            <<<"$output" 2>/dev/null) && output="$_fwd_o"
+        (( validator_rc != 0 )) || validator_rc=1
     fi
 
     # Read by the caller for the recorded health result (--cache-status): unknown | warn | none.

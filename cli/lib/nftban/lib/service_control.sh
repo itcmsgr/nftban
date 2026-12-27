@@ -272,6 +272,21 @@ nftban_firewall_authority() {
     echo "DENIED unknown-state $detail"; return 1
 }
 
+# nftban_new_bans_refused (v1.242, QA3-083): rc 0 and the reason when it is established that NFTBan may not
+# write firewall rules here, so every new ban is refused. rc 1 when it may, and also when this account could
+# not read the record or the switch: that is "not known", not a refusal.
+nftban_new_bans_refused() {
+    local a r sd="${NFTBAN_STATE_DIR:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/state}"
+    a="$(nftban_firewall_authority)" && return 1
+    r="${a#DENIED }"; r="${r%% *}"
+    case "$r" in
+        "$a"|install-state-unreadable) return 1 ;;
+        switch-unusable)  [[ "$a" != "DENIED switch-unusable UNKNOWN "* ]] || return 1 ;;
+        no-install-state) [[ $EUID -eq 0 || -x "$sd" ]] || return 1 ;;
+    esac
+    printf '%s' "$r"
+}
+
 # nftban_activation_steps: prints the command(s) that activate NFTBan from the recorded state, one
 # per line; rc 1 when 'nftban enable' cannot work yet, because the firewall rebuild it needs is refused
 # in this state (v1.241: enable disabled the other firewall, failed, and named no way out).
@@ -308,7 +323,8 @@ nftban_refuse_without_authority() {
             echo "  To approve the takeover, as root: NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair" >&2 ;;
         transaction-interrupted|needs-repair)
             echo "  The last install/upgrade did not complete. Rules already in the kernel are kept; NFTBan makes" >&2
-            echo "  no further changes until, as root: /usr/lib/nftban/bin/nftban-installer --repair" >&2 ;;
+            echo "  no further changes until it is finished:" >&2
+            echo "  $(if declare -F nftban_authority_way_out >/dev/null 2>&1; then nftban_authority_way_out; else echo "as root: /usr/lib/nftban/bin/nftban-installer --repair"; fi)" >&2 ;;
         *)
             echo "  No completed, authorized NFTBan installation is recorded. To repair it, as root: /usr/lib/nftban/bin/nftban-installer --repair" >&2 ;;
     esac

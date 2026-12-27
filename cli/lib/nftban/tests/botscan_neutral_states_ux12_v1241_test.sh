@@ -45,7 +45,7 @@ T="$(mktemp -d "${TMPDIR:-/tmp}/bs_neutral.XXXXXX")"; trap 'rm -rf "$T"' EXIT
 cp -a "$SRC_LIB" "$T/lib"
 mkdir -p "$T/lib/bin" "$T/etc/conf.d/botscan" "$T/data/botscan/spool" "$T/data/state" "$T/state" "$T/log" "$T/cache/health" "$T/stubs"
 rm -f "$T/lib/core/nftban_firewall_transition_health.sh"   # probes nft; not under test
-printf 'INSTALL_STATE=COMMITTED\n' > "$T/state/install_state"
+printf 'INSTALL_STATE=COMMITTED\nAUTHORITY=UPDATE\n' > "$T/state/install_state"
 printf '#!/bin/sh\nexit 1\n' > "$T/stubs/nft"
 # systemctl: timer active or not, scan unit failed or not, timer activation time from files.
 cat > "$T/stubs/systemctl" <<EOF
