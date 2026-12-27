@@ -54,6 +54,10 @@ if ! declare -f nftban_feed_ips_total >/dev/null 2>&1; then
     unset _nfc_lib
 fi
 
+# nftban_uint_vars: a number read from a file is checked before it is used (v1.242)
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_uint_vars >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+
 # =============================================================================
 # CORE METRICS COLLECTION
 # =============================================================================
@@ -704,6 +708,7 @@ nftban_stats_top_countries() {
     declare -A country_counts
     # v1.241 IFS sweep: awk prints "<ip> <count>"; split pinned to this read (file IFS has no space).
     while IFS=$' \t\n' read -r ip count; do
+        nftban_uint_vars count   # v1.242: the address field of a log line can hold a blank
         local country
         country=$(nftban-core geoip lookup "$ip" 2>/dev/null | cut -d'/' -f1) || country="Unknown"
         [[ -z "$country" ]] && country="Unknown"

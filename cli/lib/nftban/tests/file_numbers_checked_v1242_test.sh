@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-27"
-# meta:description="Numbers read from state and cache files. U1-U3 nftban_uint_vars / nftban_dec_vars (lib/nft_writers.sh): digits stay, leading zeros are base 10, everything else becomes 0, no subprocess. P01-P15: the real functions of health, mail, tunnel, statistics, watchdog, exporters, BotScan, schema compare and the old login readers run on a file whose number field holds text: the text is not evaluated (a marker file must not appear), the function ends normally, the result is defined; and a normal number gives the expected result. Set FILENUM_SUBJECT_ROOT to an older tree (e.g. v1.241.1): the text arms must FAIL there."
+# meta:description="Numbers read from state and cache files. U1-U3 nftban_uint_vars / nftban_dec_vars (lib/nft_writers.sh): digits stay, leading zeros are base 10, everything else becomes 0, no subprocess. P01-P16: the real functions of health, mail, tunnel, statistics, watchdog, exporters, BotScan, schema compare and the old login readers run on a file whose number field holds text: the text is not evaluated (a marker file must not appear), the function ends normally, the result is defined; and a normal number gives the expected result. Set FILENUM_SUBJECT_ROOT to an older tree (e.g. v1.241.1): the text arms must FAIL there."
 # meta:inventory.files="file_numbers_checked_v1242_test.sh"
 # meta:inventory.binaries="bash,jq,sed,mktemp,date"
 # meta:inventory.env_vars="FILENUM_SUBJECT_ROOT"
@@ -199,6 +199,14 @@ mkdir -p "$W/x/stats"; printf '%s\n' "attempts_portal=$TXT" "success_portal=$TXT
 run "$X"; text "P15 export counters" '^1 1 1$'
 printf '%s\n' "attempts_portal=41" "success_portal=30" "failures_zabbix=8" > "$W/x/stats/export_tracking.dat"
 run "$X"; num "P15 export counters" '^42 31 9$'
+
+# --- P16 bans by country: the count behind an address of the ban log
+Y1='STATS_TOP_N=5; STATS_GEOIP_ENABLED=true; NFTBAN_BAN_LOG="$W/bans.log"; nftban-core(){ echo "GR/Greece"; }; '"$(fn core/nftban_stats_collect.sh nftban_stats_top_countries)"'
+nftban_stats_top_countries 5 2026-01-01 2026-12-31'
+printf '%s\n' "2026-12-01|x|login|192.0.2.9|r|BANNED" "2026-12-01|x|login|192.0.2.8 $TXT|r|BANNED" > "$W/bans.log"
+run "$Y1"; text "P16 bans by country" '^\[\{"country":"GR","count":1\}\]$'
+printf '%s\n' "2026-12-01|x|login|192.0.2.9|r|BANNED" "2026-12-02|x|login|192.0.2.9|r|BANNED" "2026-12-02|x|login|2001:db8::9|r|BANNED" > "$W/bans.log"
+run "$Y1"; num "P16 bans by country" '^\[\{"country":"GR","count":3\}\]$'
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
