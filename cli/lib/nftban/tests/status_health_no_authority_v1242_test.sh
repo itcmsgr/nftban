@@ -93,7 +93,7 @@ next "switched off" "nftban enable" "nftban enable"; hasno "switched off: no rep
 echo NFTBAN_ENABLED=maybe > "$W/etc/conf.d/services.conf"
 next "switch not valid" "correct NFTBAN_ENABLED" "correct NFTBAN_ENABLED"; hasno "switch not valid: no repair" "$m" "--repair"
 rm "$W/etc/conf.d/services.conf"; rec FAILED_AUTHORITY_ABORT; next "takeover refused" "as root, to approve the takeover: NFTBAN_TAKEOVER=1" "NFTBAN_TAKEOVER=1"
-o="$(bash -c 'source "$1/core/nftban_output.sh" >/dev/null 2>&1; nftban_authority_way_out emergency-bypass' _ "$W/lib" 2>/dev/null)"
+o="$(NFTBAN_LIB_DIR="$W/lib" bash -c 'source "$1/core/nftban_output.sh" >/dev/null 2>&1; nftban_authority_way_out emergency-bypass' _ "$W/lib" 2>/dev/null)"
 is "bypass at boot" "$o" "reboot without the kernel parameter nftban=disabled"
 echo "== 6. the more exact cause stays in the headline"
 rec FAILED_REBUILD RETRY_FULL_TRANSACTION
