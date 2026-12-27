@@ -418,7 +418,9 @@ _update_final_summary() {
     printf '  │ %-18s %s\n' "Version:"         "v${before} → v${after} (${dur}s)"
     # v1.216.4: class-aware warning breakdown so a clean upgrade doesn't show a scary
     # generic count. Falls back to the plain count if warnings were not classified.
-    if [[ -n "${_NFTBAN_WARN_REAL:-}" ]]; then
+    if [[ "${_NFTBAN_WARN_SOURCE:-READABLE}" == "UNREADABLE" ]]; then
+        printf '  │ %-18s %s\n' "Warnings:" "unknown (the installer log could not be read)"
+    elif [[ -n "${_NFTBAN_WARN_REAL:-}" ]]; then
         printf '  │ %-18s %s\n' "Warnings:" "${_NFTBAN_WARN_REAL} action / ${_NFTBAN_WARN_RECOVERED:-0} recovered / ${_NFTBAN_WARN_ACCEPTED:-0} accepted / ${_NFTBAN_WARN_EXTERNAL:-0} external"
     else
         printf '  │ %-18s %s\n' "Warnings:" "$warnings"

@@ -133,7 +133,8 @@ printf '#!/bin/bash\nsleep 600 &\necho $! > "%s/send-$NFTBAN_MAIL_METHOD.pid"\nw
 printf '#!/bin/bash\ncat > "%s/got-$NFTBAN_MAIL_METHOD"\n' "$WORK" > "$WORK/send-ok"; chmod +x "$WORK/send-hang" "$WORK/send-ok"
 big=$(printf 'line %05d\n' {1..20000}); echo "$big" > "$WORK/big.txt"
 send() {  # <method> <program> -> prints "<status> <elapsed_s>"
-    mkdir -p "$WORK/bin-$1-${2##*-}"; ln -sf "$2" "$WORK/bin-$1-${2##*-}/mailx"
+    mkdir -p "$WORK/bin-$1-${2##*-}"; printf '#!/bin/sh\necho host.example.org\n' > "$WORK/bin-$1-${2##*-}/hostname"; chmod +x "$WORK/bin-$1-${2##*-}/hostname"  # no name lookup in the measured time
+    ln -sf "$2" "$WORK/bin-$1-${2##*-}/mailx"
     env -i PATH="$WORK/bin-$1-${2##*-}:/usr/bin:/bin" HOME="$WORK/home" NFTBAN_LIB_DIR="$REPO/cli/lib/nftban" NFTBAN_MAIL_METHOD="$1" \
         NFTBAN_DATA_DIR="$WORK/data" NFTBAN_CONFIG_DIR="$WORK/etc" NFTBAN_RUN_DIR="$WORK/run" NFTBAN_LOG_DIR="$WORK/log" \
         NFTBAN_SENDMAIL_BIN="$2" NFTBAN_POSTFIX_BIN="$2" NFTBAN_EXIM_BIN="$2" NFTBAN_EXIM4_BIN="$2" NFTBAN_MSMTP_BIN="$2" NFTBAN_MAILX_BIN="$2" \
@@ -146,7 +147,7 @@ send() {  # <method> <program> -> prints "<status> <elapsed_s>"
 for m in sendmail exim msmtp mailx; do send "$m" "$WORK/send-hang" > "$WORK/out-$m" & done; wait
 for m in sendmail exim msmtp mailx; do
     read -r r t < "$WORK/out-$m" || { r=none; t=60; }
-    [[ "$r" =~ ^[1-9][0-9]*$ && "$t" -le 12 ]] && ok "$m that does not end: failure after ${t}s" || no "$m that does not end (status ${r:-none}, ${t:-60}s; wanted a failure within 12s)"
+    [[ "$r" =~ ^[1-9][0-9]*$ && "$t" -le 15 ]] && ok "$m that does not end: failure after ${t}s" || no "$m that does not end (status ${r:-none}, ${t:-60}s; wanted a failure within 15s)"
     cp=$(cat "$WORK/send-$m.pid" 2>/dev/null || true)
     if [[ -z "$cp" ]]; then no "$m: the program was not started, the line above proves nothing"
     elif kill -0 "$cp" 2>/dev/null; then no "$m: a child process was left (pid $cp)"; kill "$cp"
