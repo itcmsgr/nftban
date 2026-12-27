@@ -1276,7 +1276,7 @@ _cc_firewall_now() { local s; s="$("$CC_NFTBAN_BIN" status --brief 2>/dev/null <
 # go to the journal and the screen, then its name is removed. No rule, no record and no unit is changed.
 _cc_abandon_no_record() {
     local facts
-    facts="$(TZ=UTC stat -c '%F, owner %U:%G, mode %a, %s bytes, changed %y' -- "$CC_FAILED_MARK" 2>/dev/null)" || facts="owner, mode, size and time could not be read"
+    facts="$(TZ=UTC LC_ALL=C stat -c '%F, owner %U:%G, mode %a, %s bytes, changed %y' -- "$CC_FAILED_MARK" 2>/dev/null)" || facts="owner, mode, size and time could not be read"
     echo "Hold: $(_cc_hold_say text no-record)."
     echo "  File: $CC_FAILED_MARK ($facts)"
     echo "  Firewall before: $(_cc_firewall_now)"
@@ -1291,7 +1291,7 @@ _cc_abandon_no_record() {
 # repair or package script calls it (tests/rollback_hold_abandon_v1242_test.sh).
 cc_abandon() {
     local id="${1:-}" kind rc=0
-    [[ "$EUID" == "$(_cc_uid)" ]] || { echo "ERROR: nftban firewall rollback --abandon needs root; nothing was changed." >&2; return 1; }
+    [[ "$EUID" == "$(_cc_uid)" ]] || { echo "ERROR: nftban firewall rollback --abandon works only as root; nothing was changed." >&2; return 1; }
     cc_lock || { echo "ERROR: commit-confirm lock busy; nothing was changed. Try again." >&2; return 1; }
     kind="$(_cc_hold_kind)"
     case "$kind" in

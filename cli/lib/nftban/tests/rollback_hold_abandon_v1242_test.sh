@@ -93,7 +93,7 @@ is "no unit is touched" "$(grep -vc '^list-units' "$W/systemctl.log")" 0
 fresh; echo keep > "$W/target"; ln -s "$W/target" "$M"; e 'cc_abandon' >/dev/null; is "a link: only the name goes" "$(there) $(cat "$W/target")" "gone keep"
 fresh; mkdir "$M"; o="$(e 'cc_abandon')"; is "it cannot be removed: exit 1, it stays" "$? $(there)" "1 hold"; has "and it says so" "$o" "could not be removed"; hasno "no success" "$o" "Removed."
 fresh; : > "$M"; o="$(e 'cc_abandon A1')"; is "with an ID: refused" "$? $(there)" "1 hold"; has "the right command" "$o" "nftban firewall rollback --abandon"
-fresh; : > "$M"; o="$(TUID=$(( $(id -u) + 1 )) e 'cc_abandon')"; is "not root: refused" "$? $(there)" "1 hold"; has "not root: says so" "$o" "needs root"
+fresh; : > "$M"; o="$(TUID=$(( $(id -u) + 1 )) e 'cc_abandon')"; is "not root: refused" "$? $(there)" "1 hold"; has "not root: says so" "$o" "works only as root"
 
 echo "== 3. --abandon: refused"
 way="1. nftban disable all"
