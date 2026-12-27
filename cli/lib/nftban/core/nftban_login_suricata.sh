@@ -225,6 +225,8 @@ _nftban_login_suricata_process_eve_line() {
 # Process an auth-related alert
 _nftban_login_suricata_process_alert() {
     local ip="$1"
+    # v1.242: the address comes from a log and becomes an index in a calculation: anything else is not an event.
+    [[ "$ip" =~ ^[0123456789abcdefABCDEF.:]{2,45}$ && "$ip" == *[.:]* ]] || return 0
     local signature="$2"
     # shellcheck disable=SC2034  # Reserved for SID filtering
     local sig_id="$3"
@@ -305,6 +307,8 @@ _nftban_login_suricata_process_ssh_scanner() {
 # Process anomaly event
 _nftban_login_suricata_process_anomaly() {
     local ip="$1"
+    # v1.242: the address comes from a log and becomes an index in a calculation: anything else is not an event.
+    [[ "$ip" =~ ^[0123456789abcdefABCDEF.:]{2,45}$ && "$ip" == *[.:]* ]] || return 0
     local anomaly_type="$2"
     local now
     # Use library function if available, fallback to date

@@ -513,6 +513,8 @@ _nftban_login_classic_apply_decay() {
 # Process a detected failed login event
 _nftban_login_classic_process_event() {
     local ip="$1"
+    # v1.242: the address comes from a log and becomes an index in a calculation: anything else is not an event.
+    [[ "$ip" =~ ^[0123456789abcdefABCDEF.:]{2,45}$ && "$ip" == *[.:]* ]] || return 0
     local user="$2"
     local service="$3"
     local event_type="$4"

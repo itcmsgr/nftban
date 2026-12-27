@@ -6575,6 +6575,7 @@ _firewall_record_diff() {
             local b_count c_count
             b_count=$(jq -r --arg t "$jq_key" --arg s "$set_name" '.schema.sets[$t][$s].elements // 0' "$baseline_file" 2>/dev/null)
             c_count=$(jq -r --arg t "$jq_key" --arg s "$set_name" '.schema.sets[$t][$s].elements // 0' "$current_file" 2>/dev/null)
+            nftban_uint_vars b_count c_count
             if [[ "$b_count" != "$c_count" ]]; then
                 local delta=$((c_count - b_count))
                 local sign="+"

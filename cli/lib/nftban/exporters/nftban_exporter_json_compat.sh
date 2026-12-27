@@ -41,6 +41,10 @@ set -Eeuo pipefail
 [[ -n "${_EXPORTER_JSON_COMPAT_LOADED:-}" ]] && return 0
 _EXPORTER_JSON_COMPAT_LOADED="true"
 
+# nftban_uint_vars: a number read from a file is checked before it is used (v1.242)
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_uint_vars >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+
 # v1.136 (exporter exit-2 resilience): bounded-retry read of the
 # concurrently-written stats.json. Echoes the file contents on success (rc 0)
 # only if they parse as a complete JSON document; rc 1 if unreadable/invalid
@@ -117,6 +121,7 @@ export_legacy_json() {
     # -----------------------------------------------------------------
     local run_count=0
     [[ -f "$run_count_file" ]] && run_count=$(cat "$run_count_file" 2>/dev/null || echo "0")
+    nftban_uint_vars run_count
 
     if [[ $((run_count % inventory_mult)) -eq 0 ]] || [[ ! -f "$inventory_file" ]]; then
         _build_legacy_inventory "$stats" "$timestamp" > "${inventory_file}.tmp" || {

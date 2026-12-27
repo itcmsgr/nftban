@@ -908,7 +908,7 @@ nftban_nft_count_all_sets_cached() {
             # Validate daemon PID is still alive
             local dpid
             dpid=$(jq -r '.daemon_pid // 0' "$_NFTBAN_SET_COUNTS_CACHE" 2>/dev/null)
-            if [[ "$dpid" -gt 0 ]] && kill -0 "$dpid" 2>/dev/null; then
+            if [[ "$dpid" =~ ^[0123456789]{1,18}$ && "$dpid" -gt 0 ]] && kill -0 "$dpid" 2>/dev/null; then
                 cat "$_NFTBAN_SET_COUNTS_CACHE"
                 return 0
             fi

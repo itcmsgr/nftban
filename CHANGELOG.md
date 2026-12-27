@@ -89,6 +89,7 @@ Settings, mail and reports
 - The mail queue sends stored mail. RBL alerts are sent, and the test command says what happened. The test mail of `nftban report email-setup` is sent.
 - `nftban connector push` reports success only after delivery. For syslog over UDP it says that receipt is not confirmed.
 - `nftban metrics enable` switches the export on; `disable` leaves services that NFTBan did not write running.
+- Reports, status and exporter check a number that they read from a file. A value that is not a number is not used.
 
 Enterprise Linux with SELinux
 - A rebuild started by a service gets the daemon running again.

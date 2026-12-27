@@ -34,7 +34,7 @@
 # v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
 # lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
-declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+declare -F nftban_mktemp nftban_uint_vars >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 
 # Enhanced strict mode
 set -Eeuo pipefail
@@ -407,6 +407,7 @@ nftban_stats_generate_dashboard() {
         feeds=$(echo "$sources" | jq -r '.feeds // 0')
         suricata_bans=$(echo "$sources" | jq -r '.suricata // 0')
         botscan_bans=$(echo "$sources" | jq -r '.botscan // 0')
+        nftban_uint_vars login_bans portscan_bans ddos_bans manual feeds suricata_bans botscan_bans
 
         echo "  By source (ban events, this period):"
         printf "      %-18s %s\n" "Login.........." "$login_bans"

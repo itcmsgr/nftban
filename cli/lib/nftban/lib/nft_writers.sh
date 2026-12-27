@@ -29,7 +29,7 @@
 # is set AND those functions exist. Test: tests/load_mark_replaced_library_v1242_test.sh
 [[ -n "${_NFTBAN_NFT_WRITERS_LOADED:-}" ]] \
     && declare -F nftban_root_lock_path nftban_mktemp nftban_mktemp_dir nftban_exec_stdio_only \
-        nftban_whitelist_exact_stored nftban_put_line >/dev/null && return 0
+        nftban_whitelist_exact_stored nftban_put_line nftban_uint_vars nftban_dec_vars >/dev/null && return 0
 
 # Descriptor of the held lock while this shell is inside a section ("" otherwise). A second load
 # in the same process (rule above) must not forget a lock that is held.
@@ -226,3 +226,26 @@ nftban_put_line() {
     return 1
 }
 export -f nftban_put_line
+
+# nftban_uint_vars <name>...: v1.242. Each named variable holds a whole number afterwards: 1 to 18 digits are
+# read as base 10, everything else becomes 0. Call it directly after a value was read from a file, before the
+# first comparison or calculation: bash evaluates text in a number context. nftban_dec_vars does the same for
+# numbers with decimals (12, 0.35). No subprocess. The names are fixed text in the caller, never data.
+nftban_uint_vars() {
+    local _nuv_n _nuv_v
+    for _nuv_n in "$@"; do
+        _nuv_v="${!_nuv_n:-}"
+        if [[ "$_nuv_v" =~ ^[0123456789]{1,18}$ ]]; then
+            printf -v "$_nuv_n" '%s' "$((10#$_nuv_v))"
+        else
+            printf -v "$_nuv_n" '%s' 0
+        fi
+    done
+}
+nftban_dec_vars() {
+    local _ndv_n
+    for _ndv_n in "$@"; do
+        [[ "${!_ndv_n:-}" =~ ^[0123456789]{1,18}([.][0123456789]{1,18})?$ ]] || printf -v "$_ndv_n" '%s' 0
+    done
+}
+export -f nftban_uint_vars nftban_dec_vars

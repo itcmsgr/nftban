@@ -28,7 +28,7 @@
 # v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
 # lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
-declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+declare -F nftban_mktemp nftban_uint_vars >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 
 set -Eeuo pipefail
 
@@ -477,6 +477,7 @@ nftban_tunnel_load_scores() {
 
         local ts score level signals
         IFS='|' read -r ts score level signals <<< "$line"
+        nftban_uint_vars ts score
 
         # TTL check — expire old entries
         if [[ $(( now - ts )) -gt $ttl_sec ]]; then
@@ -507,8 +508,9 @@ nftban_tunnel_cleanup_state() {
         local line ts
         line=$(head -1 "$state_file" 2>/dev/null)
         ts=$(echo "$line" | cut -d'|' -f1)
+        nftban_uint_vars ts
 
-        if [[ $(( now - ${ts:-0} )) -gt $ttl_sec ]]; then
+        if [[ $(( now - ts )) -gt $ttl_sec ]]; then
             rm -f "$state_file"
             count=$((count - 1))
         fi
@@ -731,6 +733,7 @@ _tunnel_maybe_alert() {
     if [[ -f "$cooldown_file" ]]; then
         local last_alert
         last_alert=$(cat "$cooldown_file" 2>/dev/null || echo "0")
+        nftban_uint_vars last_alert
         if [[ $((ts - last_alert)) -lt $cooldown ]]; then
             return 0  # Still in cooldown
         fi

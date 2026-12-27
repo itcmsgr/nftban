@@ -50,6 +50,10 @@ umask 027
 [[ -n "${NFTBAN_WATCHDOG_LOADED:-}" ]] && return 0
 readonly NFTBAN_WATCHDOG_LOADED=1
 
+# nftban_uint_vars: a number read from a file is checked before it is used (v1.242)
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_uint_vars >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+
 # =============================================================================
 # CONFIGURATION (defaults - override in conf.d/watchdog.conf)
 # =============================================================================
@@ -1052,6 +1056,7 @@ nftban_watchdog_collect_module_resources() {
 
         src_portscan=$(echo "$bans_json" | jq -r '.portscan // 0')
         src_ddos=$(echo "$bans_json" | jq -r '.ddos // 0')
+        nftban_uint_vars src_portscan src_ddos
         # geoban is not a direct source, estimate from feeds or manual for now
         # For geoban, we check if the module is active
         # Geoban is an embedded module, check if enabled via data file
@@ -1059,6 +1064,7 @@ nftban_watchdog_collect_module_resources() {
             # Geoban doesn't generate bans the same way, check its status
             local geoban_countries
             geoban_countries=$(jq -r '.geoban.countries_blocked // 0' "$stats_cache" 2>/dev/null || echo "0")
+            nftban_uint_vars geoban_countries
             src_geoban=$((geoban_countries > 0 ? 1 : 0))  # Active indicator
         fi
 

@@ -32,6 +32,10 @@ set -Eeuo pipefail
 [[ -n "${_NFTBAN_HEALTH_CHECKS_MODULES_LOADED:-}" ]] && return 0
 _NFTBAN_HEALTH_CHECKS_MODULES_LOADED=1
 
+# nftban_uint_vars: a number read from a file is checked before it is used (v1.242)
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_uint_vars >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+
 # =============================================================================
 # LOAD SHARED LIBRARIES
 # =============================================================================
@@ -950,6 +954,7 @@ nftban_health_check_communication() {
     local lf_ts ls_ts
     lf_ts=$(cat "${counters}/mail_last_failure_ts" 2>/dev/null || echo 0)
     ls_ts=$(cat "${counters}/mail_last_success_ts" 2>/dev/null || echo 0)
+    nftban_uint_vars lf_ts ls_ts
     if [[ "${lf_ts:-0}" -gt 0 && "${lf_ts:-0}" -ge "${ls_ts:-0}" ]]; then
         local age=$(( $(date +%s) - lf_ts ))
         if [[ "$age" -le "$lastfail_warn_age" ]]; then

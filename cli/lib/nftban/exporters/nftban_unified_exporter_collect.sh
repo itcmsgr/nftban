@@ -900,6 +900,9 @@ collect_all_metrics() {
             eventbus_events_dropped_total=$(jq -r '.events_dropped_total // 0' "$eventbus_stats" 2>/dev/null || echo "0")
             eventbus_queue_size=$(jq -r '.queue_size // 0' "$eventbus_stats" 2>/dev/null || echo "0")
             eventbus_handlers_total=$(jq -r '.handlers_total // 0' "$eventbus_stats" 2>/dev/null || echo "0")
+            nftban_uint_vars eventbus_events_total eventbus_events_ban eventbus_events_unban eventbus_events_login_fail \
+                eventbus_events_suricata_alert eventbus_events_feed_sync eventbus_events_dropped_total \
+                eventbus_queue_size eventbus_handlers_total
         else
             # Fallback: derive event counts from ban log
             if [[ -f "$bans_log" ]]; then
@@ -1498,6 +1501,7 @@ collect_all_metrics() {
             if [[ -f "$softnet_state" ]]; then
                 local prev_drops prev_ts
                 IFS=$' \t\n' read -r prev_drops prev_ts < "$softnet_state" 2>/dev/null || { prev_drops=0; prev_ts=$timestamp; }
+                nftban_uint_vars prev_drops prev_ts
                 local drops_delta=$((softnet_drops_total - prev_drops))
                 local time_delta=$((timestamp - prev_ts))
                 [[ $drops_delta -lt 0 ]] && drops_delta=0  # Handle counter wrap
@@ -1787,6 +1791,7 @@ collect_all_metrics() {
             prev_data=$(echo "$_bw_prev_state" | grep "^${iface} " || echo "")
             if [[ -n "$prev_data" ]]; then
                 IFS=$' \t\n' read -r _ prev_rx prev_tx prev_ts <<< "$prev_data"
+                nftban_uint_vars prev_rx prev_tx prev_ts
                 local rx_delta=$((rx_bytes - prev_rx))
                 local tx_delta=$((tx_bytes - prev_tx))
                 local time_delta=$((timestamp - prev_ts))

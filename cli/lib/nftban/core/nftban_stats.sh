@@ -227,7 +227,8 @@ nftban_stats_get_unified() {
 
     local value
     value=$(echo "$_UNIFIED_CACHE_DATA" | jq -r "$jq_path // empty" 2>/dev/null)
-    if [[ -z "$value" ]] || [[ "$value" == "null" ]]; then
+    # v1.242: every caller asks for a count. Anything else in the cache is "not found", never text for a calculation.
+    if [[ ! "$value" =~ ^[0123456789]{1,18}$ ]]; then
         echo "$default"
         return 1
     fi

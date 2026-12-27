@@ -27,7 +27,7 @@
 # v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
 # lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
-declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+declare -F nftban_mktemp nftban_uint_vars >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 # nftban_curl_opt: curl options on a pipe, never as arguments (lib/nftban_secret.sh).
 # shellcheck source=/usr/lib/nftban/lib/nftban_secret.sh
 declare -F nftban_curl_opt >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nftban_secret.sh" || true
@@ -1150,6 +1150,7 @@ _mail_counter_inc() {
         flock -x 200
         local current
         current=$(cat "$counter_file" 2>/dev/null || echo "0")
+        nftban_uint_vars current
         echo "$((current + 1))" > "$counter_file"
     ) 200>"${counter_file}.lock"
 }

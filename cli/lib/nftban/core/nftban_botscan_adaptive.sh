@@ -27,6 +27,10 @@ set -Eeuo pipefail
 [[ -n "${NFTBAN_BOTSCAN_ADAPTIVE_LOADED:-}" ]] && return 0
 readonly NFTBAN_BOTSCAN_ADAPTIVE_LOADED=1
 
+# nftban_uint_vars: a number read from a file is checked before it is used (v1.242)
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_uint_vars >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+
 : "${NFTBAN_DATA_DIR:=/var/lib/nftban}"
 readonly _BS_RUNSTATE="${NFTBAN_DATA_DIR}/botscan/runstate.json"
 readonly _BS_OFFSET_DIR="${NFTBAN_DATA_DIR}/botscan/proc-offsets"
@@ -434,9 +438,7 @@ nftban_botscan_record_runstate() {
         IFS=' ' read -r p_bh p_seen p_scan p_pf p_skip p_sig p_ban p_abs p_edge p_read p_since < <(
             jq -r '"\(.budget_hit_total//0) \(.lines_seen_total//0) \(.lines_scanned_total//0) \(.lines_prefiltered_total//0) \(.lines_skipped_pressure_total//0) \(.signals_emitted_total//0) \(.bans_emitted_total//0) \(.already_banned_skipped_total//0) \(.shared_edge_skipped_total//0) \(.lines_read_total//0) \(.lines_counted_since_ts//0)"' "$_BS_RUNSTATE" 2>/dev/null) || true
     fi
-    [[ "${p_edge:-0}" =~ ^[0-9]+$ ]] || p_edge=0
-    [[ "${p_read:-0}" =~ ^[0-9]+$ ]] || p_read=0
-    [[ "${p_since:-0}" =~ ^[0-9]+$ ]] || p_since=0
+    nftban_uint_vars p_bh p_seen p_scan p_pf p_skip p_sig p_ban p_abs p_edge p_read p_since
     local pf_status="NOT_MEASURED_YET"
     [[ "$p_since" -eq 0 && -n "${v[lines_read]:-}" ]] && p_since="${v[ts]:-0}"
     [[ "$p_since" -gt 0 ]] && pf_status="MEASURED"

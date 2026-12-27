@@ -20,6 +20,10 @@ set -Eeuo pipefail
 [[ -n "${_UNIFIED_EXPORTER_HELPERS_LOADED:-}" ]] && return 0
 _UNIFIED_EXPORTER_HELPERS_LOADED="true"
 
+# nftban_uint_vars: a number read from a file is checked before it is used (v1.242)
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_uint_vars >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+
 # Source canonical logging module (eliminates duplicate log_* functions)
 _NFTBAN_LIB_DIR="${_NFTBAN_LIB_DIR:-/usr/lib/nftban}"
 # shellcheck source=/dev/null
@@ -85,7 +89,8 @@ get_run_count() {
     if [[ -f "$RUN_COUNT_FILE" ]]; then
         local count
         count=$(cat "$RUN_COUNT_FILE" 2>/dev/null || echo "0")
-        echo "${count:-0}"
+        nftban_uint_vars count
+        echo "$count"
     else
         mkdir -p "$(dirname "$RUN_COUNT_FILE")" || return 1
         echo "0" > "${RUN_COUNT_FILE}.tmp" && mv -f "${RUN_COUNT_FILE}.tmp" "$RUN_COUNT_FILE"
@@ -384,6 +389,8 @@ update_bandwidth_peaks() {
     local peak_data peak_rx peak_tx peak_ts
     peak_data=$(cat "$BANDWIDTH_PEAKS" 2>/dev/null || echo "0 0 0")
     IFS=$' \t\n' read -r peak_rx peak_tx peak_ts <<< "$peak_data"
+    nftban_uint_vars peak_ts
+    nftban_dec_vars peak_rx peak_tx
     if [[ $(( current_ts - peak_ts )) -gt $PEAK_WINDOW ]]; then
         peak_rx=$rx_mbps; peak_tx=$tx_mbps; peak_ts=$current_ts
     else
