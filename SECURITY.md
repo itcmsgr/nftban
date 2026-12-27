@@ -360,6 +360,21 @@ targeted tests — not an unqualified "everything, everywhere" guarantee.
 
 ## Known Security Advisories
 
+### GHSA-3w62-c669-x7pw - LoginMon could ban the wrong address
+
+| Field | Value |
+|-------|-------|
+| **Advisory** | [GHSA-3w62-c669-x7pw](https://github.com/itcmsgr/nftban/security/advisories/GHSA-3w62-c669-x7pw) (published 2026-12-24) |
+| **Severity** | Medium |
+| **Affected** | v1.239.0 to v1.240.0 |
+| **Fixed in** | v1.241.1 |
+| **CVE** | Not assigned |
+
+**Issue:** LoginMon could ban the wrong address after certain SSH log messages.
+
+**Action required:** upgrade to v1.241.1 or later, then review the existing login bans one by one with
+`nftban search <ip>` and remove a wrong one with `nftban unban <ip>`.
+
 ### NFTBan-SA-2024-001 - Rule Order Bypass
 
 | Field | Value |

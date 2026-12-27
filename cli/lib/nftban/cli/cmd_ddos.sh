@@ -107,8 +107,9 @@ PROTECTION TYPES:
     Key configuration variables:
       DDOS_ENABLED="true"                        # Master enable/disable
       DDOS_MODE="auto"                           # auto|classic|suricata|hybrid
-      DDOS_CLASSIC_SYN_RATE="100/second"        # SYN flood rate limit (per source IP)
-      DDOS_CLASSIC_SYN_BURST="200"              # Burst allowance
+      DDOS_CLASSIC_SYN_RATE="100/second"        # Above it a source is recorded as a flood source
+      DDOS_CLASSIC_SYN_BURST="200"              # Burst for the rate above (the limit for new
+                                                # connections is fixed: 25/second, burst 50)
       DDOS_CLASSIC_SSH_CONN_LIMIT="15"          # Max concurrent SSH conns PER SOURCE
       DDOS_CLASSIC_HTTP_CONN_LIMIT="200"        # Max concurrent HTTP conns PER SOURCE
       DDOS_CLASSIC_ICMP_RATE="10/second"        # ICMP rate limit
@@ -123,7 +124,7 @@ CONFIGURATION:
 
     Example overrides:
       DDOS_CLASSIC_HTTP_CONN_LIMIT="400"   # Raise the HTTP cap (default 200)
-      DDOS_CLASSIC_SYN_RATE="200/second"   # Raise the SYN rate limit (default 100/second)
+      DDOS_CLASSIC_SYN_RATE="200/second"   # Record flood sources later (default 100/second)
       DDOS_MODE="classic"                   # Force classic mode
 
 GUIDED SETUP:
