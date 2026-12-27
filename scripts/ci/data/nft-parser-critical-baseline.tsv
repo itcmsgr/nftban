@@ -64,7 +64,7 @@ cli/lib/nftban/core/nftban_ddos_classic.sh	if command -v jq >/dev/null 2>&1 && j
 internal/installer/uninstall/apply.go	res := exec.Run("nft", "list", "tables")	DESTRUCTIVE_DECISION	-
 internal/installer/uninstall/apply.go	lr := exec.Run("nft", "-a", "list", "table", fam, "raw")	DESTRUCTIVE_DECISION	-
 internal/installer/uninstall/apply.go	vr := exec.Run("nft", "-a", "list", "table", fam, "raw")	OPERATOR_STATUS	-
-internal/installer/switchop/sshguard.go	res := exec.Run("nft", "get", "element", fam, "nftban", "tcp_ports_in", fmt.Sprintf("{ %d }", p))	DESTRUCTIVE_DECISION	-
+internal/installer/executor/port_in_set.go	if exec.Run("nft", "get", "element", family, "nftban", set, fmt.Sprintf("{ %d }", port)).ExitCode == 0 {	DESTRUCTIVE_DECISION	-
 internal/installer/switchop/sshguard.go	chain := exec.Run("nft", "list", "chain", fam, "nftban", "input")	DESTRUCTIVE_DECISION	-
 cli/lib/nftban/lib/commit_confirm.sh	if _t=$(nft list tables 2>"$CC_WORK/dump.err"); then	DESTRUCTIVE_DECISION	-
 cli/lib/nftban/lib/commit_confirm.sh	if tables=$(nft list tables 2>&1); then	OPERATOR_STATUS	-
