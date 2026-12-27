@@ -101,6 +101,7 @@ product	cli/lib/nftban/core/nftban_stats_collect.sh	564e6cc47d43719b	1	head	C	n/
 product	cli/lib/nftban/core/nftban_stats_collect.sh	7d4880197fbb1208	1	head	E	n/a	UNVERIFIED	fn=nftban_stats_top_countries; needs a producer-size probe on a representative host
 product	cli/lib/nftban/core/nftban_stats_format.sh	162852f14b3de3d3	1	head	E	n/a	UNVERIFIED	fn=nftban_stats_generate_dashboard; needs a producer-size probe on a representative host
 product	cli/lib/nftban/core/nftban_sync.sh	dd7eb2cc39e98694	1	grep-q	B	n/a	UNVERIFIED	-
+product	cli/lib/nftban/core/nftban_watchdog.sh	43401a00bd39cbf5	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_watchdog_checks.sh	c54c141cc9af3d42	2	head	E	n/a	UNVERIFIED	fn=nftban_watchdog_get_top_mem; needs a producer-size probe on a representative host; REMEDIATED v1.240 (#1616: one awk pass over /proc; top N taken in a loop, no head pipe)
 product	cli/lib/nftban/core/nftban_watchdog_checks.sh	ecc8b5efe8e0225a	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/exporters/nftban_unified_exporter_export.sh	1201d7cd3fe37b48	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
