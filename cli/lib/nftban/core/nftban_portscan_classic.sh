@@ -694,8 +694,10 @@ _nftban_portscan_classic_canon_ip() {
     _PSC_CANON_IP="$out"
 }
 
-# What stands before our prefix in a kernel line: syslog or ISO time, host, "kernel:", bracket groups.
-_PORTSCAN_CLASSIC_KERNEL_HEAD_RE='^([A-Z][a-z]{2} +[0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.,][0-9]+)?(Z|[+-][0-9]{2}:?[0-9]{2})?) [^ ]+ kernel: *(\[[^]]*\] *)*$'
+# What stands before our prefix in a kernel line: at most five words for time and host, "kernel:", bracket
+# groups. The words are not checked as a time here: a line with a damaged time is counted as malformed later.
+# A word that ends with ":" is the name of another program.
+_PORTSCAN_CLASSIC_KERNEL_HEAD_RE='^([[:alnum:]:.,+_/-]*[[:alnum:]] +){0,5}kernel: *(\[[^]]*\] *)*$'
 
 # Parse a log line for portscan info
 # Returns: SRC_IP|DST_IP|DST_PORT|PROTO

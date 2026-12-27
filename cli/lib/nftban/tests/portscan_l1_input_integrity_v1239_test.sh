@@ -367,6 +367,8 @@ with the uptime in brackets~Dec 27 10:00:00 web1 kernel: [12345.678901] NFTBAN_P
 uptime with spaces~Dec 27 10:00:00 web1 kernel: [  123.456789] NFTBAN_PORTSCAN:$F1
 ISO time with zone~2026-12-27T10:00:00.123456+02:00 web1.example.org kernel: NFTBAN_PORTSCAN:$F1
 ISO time, UTC~2026-12-27T10:00:00Z web1 kernel: [1.5] [T12] NFTBAN_PORTSCAN:$F1
+damaged time~Sep 99 10:00:00 web1 kernel: NFTBAN_PORTSCAN:$F1
+no time~web1 kernel: NFTBAN_PORTSCAN:$F1
 older prefix~Dec 27 10:00:00 web1 kernel: nftban: portscan: $F1
 KLINES
 while IFS='~' read -r name l; do
