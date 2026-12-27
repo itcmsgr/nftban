@@ -353,6 +353,28 @@ _port_kernel_only_note() {
 # PORT COMMAND HANDLER
 # =============================================================================
 
+# _nftban_port_panels PORT PROTO DIR: names of the enabled control panels whose profile holds this port
+# (v1.242, QA3-082 F). nftband and the next reload read the same files (internal/ports/panel_loader.go).
+_nftban_port_panels() {
+    local port="$1" var name state conf list item out="" state_file="${NFTBAN_DATA_DIR:-/var/lib/nftban}/panels/enabled.conf"
+    [[ -r "$state_file" ]] || return 0
+    while IFS='=' read -r name state || [[ -n "$name" ]]; do
+        name="${name//[[:space:]]/}"; state="${state//[[:space:]]/}"
+        [[ "$name" =~ ^[a-z]+$ && "${state,,}" == enabled ]] || continue
+        conf="${NFTBAN_CONFIG_DIR}/conf.d/panels/${name}/main.conf"
+        [[ -r "$conf" ]] || continue
+        var="NFTBAN_${name^^}_${2^^}_${3^^}"
+        list="$(sed -n "s/^[[:space:]]*${var}=//p" "$conf" | tail -n 1)"
+        list="${list%%#*}"; list="${list//[^0-9,-]/}"
+        while IFS= read -r -d ',' item; do
+            if [[ "$item" =~ ^([0-9]+)(-([0-9]+))?$ ]] && (( port >= 10#${BASH_REMATCH[1]} && port <= 10#${BASH_REMATCH[3]:-${BASH_REMATCH[1]}} )); then
+                out+="${out:+, }$name"; break
+            fi
+        done <<< "$list,"
+    done < "$state_file"
+    printf '%s' "$out"
+}
+
 # v1.241: a port command refuses arguments it does not support, before anything changes. They used
 # to be dropped: 'port unblock 8080 tcp in' opened TCP and UDP in both directions.
 # Args: subcommand, advice line, then the arguments left after the supported ones.
@@ -643,7 +665,7 @@ nftban_cmd_port() {
             if nft list table "${NFTBAN_TABLE_IPV4}" >/dev/null 2>&1; then
                 echo "⚡ Applying to firewall via IPC..."
 
-                local add_success=false
+                local add_success=false add_failed=""
 
                 # Check if daemon is running and add port atomically
                 if nft_ipc_is_daemon_running 2>/dev/null; then
@@ -663,7 +685,8 @@ nftban_cmd_port() {
                             echo "  ✓ SSH port $port also added to ssh_ports (brute-force parity)"
                         fi
                     else
-                        echo "  ⚠ Could not add port via daemon" >&2
+                        add_failed="${NFT_IPC_PORT_ERROR:-nftband did not answer}"
+                        echo "  ⚠ Could not add port via daemon: $add_failed" >&2
                     fi
                 else
                     echo "  ℹ Daemon not running"
@@ -673,6 +696,12 @@ nftban_cmd_port() {
                 if [[ "$add_success" == "true" ]]; then
                     echo ""
                     echo "✅ Port $port is now active in firewall"
+                elif [[ -n "$add_failed" ]]; then
+                    # v1.242 (B1-061): nftband runs, and at least one set was not changed.
+                    echo ""
+                    echo "❌ Port $port is saved in the configuration, but it is NOT open in every firewall set" >&2
+                    echo "  To load it from the configuration: nftban firewall reload" >&2
+                    return 1
                 else
                     echo ""
                     echo "⚠ Port saved to config but daemon not running"
@@ -777,6 +806,7 @@ nftban_cmd_port() {
             fi
 
             local removed_count=0 _rm_lines=""
+            _NFTBAN_PORT_RESULT=""   # read by 'block': closed | panel | kept | template | stopped | failed | unread
 
             for file in "${found_files[@]}"; do
                 echo "Removing port $port from: $file"
@@ -815,7 +845,7 @@ nftban_cmd_port() {
                     # included) or the template baseline (tcp in 80/443, tcp out 53/80/443, udp out
                     # 53/123). Was: "both both", which also cut the outbound 53/80/443 baseline.
                     # Arrays only: this runs under the dispatcher IFS ($'\n\t'), so no space splitting.
-                    local _l _a _d _set _tpl _del_ok=true
+                    local _l _a _d _set _tpl _del_ok=true _kept="" _closed="" _panels="" _p _err=""
                     local -a _pa=() _da=() _rm_pairs=() _keep_pairs=()
                     # <line-source> <array-name>: expand every "PORT/P/D" line into proto:dir pairs.
                     while IFS= read -r _l; do
@@ -835,7 +865,7 @@ nftban_cmd_port() {
                         done
                     else
                         echo "  ⚠ Template baseline unreadable ($_tpl): nothing deleted live; the removal applies at the next 'nftban firewall rebuild'" >&2
-                        _rm_pairs=()
+                        _rm_pairs=(); _NFTBAN_PORT_RESULT=template
                     fi
                     local _pd _seen=" " _keep_str
                     _keep_str=" $(printf '%s ' "${_keep_pairs[@]}")"   # IFS-independent join
@@ -844,12 +874,20 @@ nftban_cmd_port() {
                         _seen+="$_pd "
                         if [[ "$_keep_str" == *" $_pd "* ]]; then
                             echo "  ℹ Port $port ${_pd%:*} ${_pd#*:} kept (still required by another ports.d line or the baseline)"
+                            _kept+="${_kept:+, }${_pd%:*} ${_pd#*:}"
                             continue
                         fi
-                        nft_ipc_delete_port "$port" "${_pd%:*}" "${_pd#*:}" 2>/dev/null || _del_ok=false
+                        if nft_ipc_delete_port "$port" "${_pd%:*}" "${_pd#*:}" 2>/dev/null; then
+                            _closed+="${_closed:+, }${_pd%:*} ${_pd#*:}"
+                            _p="$(_nftban_port_panels "$port" "${_pd%:*}" "${_pd#*:}")" || _p=""
+                            [[ -z "$_p" || ", $_panels, " == *", $_p, "* ]] || _panels+="${_panels:+, }$_p"
+                        else
+                            _del_ok=false
+                            _err+="${_err:+; }${_pd%:*} ${_pd#*:}: ${NFT_IPC_PORT_ERROR:-nftband did not answer}"
+                        fi
                     done
                     if [[ "$_del_ok" == "true" ]]; then
-                        echo "  ✓ Port $port removed from firewall (IPv4 + IPv6)"
+                        [[ -z "$_closed" ]] || echo "  ✓ Port $port removed from firewall: $_closed (IPv4 + IPv6)"
                         # v1.235 audit H6: durable across reboot. The published boot projection still
                         # holds the port and the daemon sync only ever adds: re-render it now.
                         if declare -F nftban_cmd_firewall >/dev/null 2>&1; then
@@ -864,17 +902,35 @@ nftban_cmd_port() {
                         nft_ipc_delete_element "${NFTBAN_TABLE_IPV4}" ssh_ports "$port" 2>/dev/null || true
                         nft_ipc_delete_element "${NFTBAN_TABLE_IPV6}" ssh_ports "$port" 2>/dev/null || true
                         echo ""
-                        echo "✅ Port $port is now blocked in firewall"
+                        # v1.242 (QA3-082): the last line says what is true for the firewall now.
+                        if [[ "$_NFTBAN_PORT_RESULT" == template ]]; then
+                            echo "⚠ Port $port is still open in the firewall: it is only out of the configuration"
+                        elif [[ -n "$_kept" ]]; then
+                            _NFTBAN_PORT_RESULT=kept
+                            echo "⚠ Port $port is still open in the firewall: $_kept. Another line in ports.d or the baseline of NFTBan needs it"
+                        elif [[ -n "$_panels" ]]; then
+                            _NFTBAN_PORT_RESULT=panel
+                            echo "⚠ Port $port is closed now, but the profile of the enabled panel ($_panels) also holds it:"
+                            echo "  the next full sync, reload or rebuild opens it again. To change that: ${NFTBAN_CONFIG_DIR}/conf.d/panels/"
+                        else
+                            _NFTBAN_PORT_RESULT=closed
+                            echo "✅ Port $port is now blocked in firewall"
+                        fi
                     else
-                        echo "  ⚠ Could not remove port via daemon" >&2
-                        echo "  Run manually: nftban firewall reload" >&2
+                        _NFTBAN_PORT_RESULT=failed
+                        echo "  ⚠ Could not remove port via daemon: $_err" >&2
+                        echo "❌ Port $port is out of the configuration, but still open in the firewall. To close it: nftban firewall reload" >&2
+                        return 1
                     fi
                 else
+                    _NFTBAN_PORT_RESULT=stopped
                     echo "  ℹ Daemon not running - port removed from config only"
-                    echo "  Start daemon and reload: systemctl start nftband && nftban firewall reload"
+                    echo "⚠ Port $port is still open in the firewall. Start daemon and reload: systemctl start nftband && nftban firewall reload"
                 fi
             else
-                echo "⚠ Firewall not initialized - port removed from config only"
+                _NFTBAN_PORT_RESULT=unread
+                echo "⚠ Firewall not initialized, or it cannot be read - port removed from config only"
+                echo "  To see the state: nftban firewall validate"
             fi
 
             return 0
@@ -913,12 +969,19 @@ nftban_cmd_port() {
             echo ""
 
             # Call remove to take it out of whitelist
-            nftban_cmd_port remove "$port"
-            local result=$?
+            local result=0
+            _NFTBAN_PORT_RESULT=""
+            nftban_cmd_port remove "$port" || result=$?
 
+            # v1.242 (QA3-082): the sentence and the exit code follow what remove did in the firewall.
+            if [[ $result -eq 0 && "$_NFTBAN_PORT_RESULT" != closed && "$_NFTBAN_PORT_RESULT" != panel ]]; then
+                echo "" >&2
+                echo "❌ Port $port is NOT blocked: see the lines above" >&2
+                return 1
+            fi
             if [[ $result -eq 0 ]]; then
                 echo ""
-                echo "✅ Port $port is now BLOCKED by firewall"
+                [[ "$_NFTBAN_PORT_RESULT" == panel ]] || echo "✅ Port $port is now BLOCKED by firewall"
                 echo ""
                 echo "To unblock this port later, use:"
                 echo "  nftban port unblock $port"
@@ -1246,8 +1309,10 @@ nftban_port_allow_remove() {
             _v143_rc=1
         fi
     else
-        echo "✅ Port $port ($proto) access removed from config"
-        echo "   ℹ Daemon not running — change takes effect on start"
+        # v1.242 (B1-107): neither the start of nftband nor a reload takes the entry out of the kernel.
+        echo "⚠ nftband is not running: the entry is out of the configuration, but $ip still has access to port $port ($proto) in the firewall" >&2
+        echo "  Start nftband (systemctl start nftband) and run this command again" >&2
+        _v143_rc=1
     fi
 
     return $_v143_rc
@@ -1347,10 +1412,13 @@ nftban_port_allow_flush() {
             # propagate rc=1. Config was already cleared above; this signals
             # the kernel-side mismatch.
             echo "⚠ Config cleared but ${#_v143_failed[@]} kernel set(s) failed to flush: ${_v143_failed[*]}" >&2
-            echo "  Sets may carry stale entries until daemon restart." >&2
+            echo "  The access in these sets is still open. Run this command again: nftban port allow flush" >&2
         fi
     else
-        echo "✅ Config cleared (daemon not running — sets empty on start)"
+        # v1.242 (B1-107): as in 'port allow remove'.
+        echo "⚠ nftband is not running: the configuration is cleared, but the per-IP access is still open in the firewall" >&2
+        echo "  Start nftband (systemctl start nftband) and run this command again" >&2
+        _v143_rc=1
     fi
 
     return $_v143_rc

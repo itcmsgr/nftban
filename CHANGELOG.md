@@ -74,6 +74,8 @@ Bans and firewall
 - SSH port detection sees socket activation and listeners whose owner is not visible to the service.
 - The installer checks each SSH port exactly, for IPv4 and IPv6. Port 22 is no longer taken as open because 2222 is.
 - `nftban port remove` says when a port is open only in the running firewall.
+- **The last line of `nftban port add`, `remove`, `block` and `unblock` is true for the firewall.** When nftband could not change every set, the text names the set and the exit code is 1. `nftban port remove` says when a port stays open, because another line or the NFTBan baseline needs it, or because nftband is stopped. `nftban port block` ends with 1 when the port is not blocked. When the profile of an enabled control panel also holds the port, the text says that the next reload opens it again.
+- `nftban port allow remove` and `nftban port allow flush` end with 1 while nftband is stopped, and say that the access is still open in the firewall. Up to v1.241.1 they reported success.
 - `nftban-core verify-rules`, `nftban health diagnostics` and the daemon log no longer warn of changed rules after a reload or an upgrade that loaded the same rules. A rule added by hand is still reported.
 - Enabling DDoS again replaces the IPv6 UDP limiter too.
 - `nftban flush ddos` no longer reports success for a set that does not exist.

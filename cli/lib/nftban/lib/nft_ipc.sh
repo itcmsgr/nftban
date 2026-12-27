@@ -950,7 +950,10 @@ nft_ipc_add_port() {
 
     local response
     response=$(nft_ipc_request "add_port_element" "$json")
-    nft_ipc_success "$response"
+    nft_ipc_success "$response" && return 0
+    # Read by the caller: which set and family were not changed.
+    NFT_IPC_PORT_ERROR="$(nft_ipc_error "$response")"
+    return 1
 }
 
 # Delete port(s) atomically from nftables
@@ -967,7 +970,10 @@ nft_ipc_delete_port() {
 
     local response
     response=$(nft_ipc_request "delete_port_element" "$json")
-    nft_ipc_success "$response"
+    nft_ipc_success "$response" && return 0
+    # Read by the caller: which set and family were not changed.
+    NFT_IPC_PORT_ERROR="$(nft_ipc_error "$response")"
+    return 1
 }
 
 export -f nft_ipc_add_port

@@ -134,43 +134,13 @@ func (d *Daemon) handleAddPortElementRequest(params map[string]any) SocketRespon
 		setNames = []string{"tcp_ports_in"}
 	}
 
-	added := 0
-	for _, setName := range setNames {
-		// IPv4
-		set, err := nft.GetOrCreatePortSet(ipv4Table, setName)
-		if err != nil {
-			log.Printf("[add_port_element] Warning: failed to get IPv4 set %s: %v", setName, err)
-			continue
-		}
-		if err := nft.AddPortElements(set, portsList); err != nil {
-			log.Printf("[add_port_element] Warning: failed to add to IPv4 %s: %v", setName, err)
-		} else {
-			added++
-		}
-
-		// IPv6
-		set, err = nft.GetOrCreatePortSet(ipv6Table, setName)
-		if err != nil {
-			log.Printf("[add_port_element] Warning: failed to get IPv6 set %s: %v", setName, err)
-			continue
-		}
-		if err := nft.AddPortElements(set, portsList); err != nil {
-			log.Printf("[add_port_element] Warning: failed to add to IPv6 %s: %v", setName, err)
-		} else {
-			added++
-		}
-	}
-
-	return SocketResponse{
-		Success: true,
-		Data: map[string]any{
-			"ports":     portsList,
-			"protocol":  protocol,
-			"direction": direction,
-			"sets":      setNames,
-			"added":     added,
-		},
-	}
+	added, failed := changePortSets("add_port_element", setNames, ipv4Table, ipv6Table, nft.GetOrCreatePortSet, nft.AddPortElements, portsList)
+	return portChangeResponse("added", added, failed, map[string]any{
+		"ports":     portsList,
+		"protocol":  protocol,
+		"direction": direction,
+		"sets":      setNames,
+	})
 }
 
 // handleDeletePortElementRequest atomically removes port(s) from nftables sets
@@ -268,49 +238,51 @@ func (d *Daemon) handleDeletePortElementRequest(params map[string]any) SocketRes
 		return SocketResponse{Success: false, Error: msg}
 	}
 
-	deleted := 0
+	// GetPortSet (not GetOrCreatePortSet): a set that does not exist has nothing to delete (idempotent).
+	deleted, failed := changePortSets("delete_port_element", setNames, ipv4Table, ipv6Table, nft.GetPortSet, nft.DeletePortElements, portsList)
+	return portChangeResponse("deleted", deleted, failed, map[string]any{
+		"ports":     portsList,
+		"protocol":  protocol,
+		"direction": direction,
+		"sets":      setNames,
+	})
+}
+
+// changePortSets changes the ports in every asked set, in IPv4 and IPv6. A failure does not stop the
+// rest; each one is returned with its set and family. A set that get does not find counts as done.
+func changePortSets(op string, setNames []string, v4, v6 *nftables.Table,
+	get func(*nftables.Table, string) (*nftables.Set, error),
+	write func(*nftables.Set, []int) error, ports []int) (changed int, failed []string) {
 	for _, setName := range setNames {
-		// IPv4 - use GetPortSet (not GetOrCreatePortSet) to avoid creating empty sets
-		set, err := nft.GetPortSet(ipv4Table, setName)
-		if err != nil {
-			log.Printf("[delete_port_element] Warning: failed to get IPv4 set %s: %v", setName, err)
-			continue
-		}
-		if set == nil {
-			// Set doesn't exist - nothing to delete (idempotent)
-			continue
-		}
-		if err := nft.DeletePortElements(set, portsList); err != nil {
-			log.Printf("[delete_port_element] Warning: failed to delete from IPv4 %s: %v", setName, err)
-		} else {
-			deleted++
-		}
-
-		// IPv6 - use GetPortSet (not GetOrCreatePortSet) to avoid creating empty sets
-		set, err = nft.GetPortSet(ipv6Table, setName)
-		if err != nil {
-			log.Printf("[delete_port_element] Warning: failed to get IPv6 set %s: %v", setName, err)
-			continue
-		}
-		if set == nil {
-			// Set doesn't exist - nothing to delete (idempotent)
-			continue
-		}
-		if err := nft.DeletePortElements(set, portsList); err != nil {
-			log.Printf("[delete_port_element] Warning: failed to delete from IPv6 %s: %v", setName, err)
-		} else {
-			deleted++
+		for _, fam := range []struct {
+			name  string
+			table *nftables.Table
+		}{{"IPv4", v4}, {"IPv6", v6}} {
+			set, err := get(fam.table, setName)
+			if err == nil && set == nil {
+				continue
+			}
+			if err == nil {
+				err = write(set, ports)
+			}
+			if err != nil {
+				log.Printf("[%s] Warning: %s %s: %v", op, fam.name, setName, err)
+				failed = append(failed, fmt.Sprintf("%s %s: %v", fam.name, setName, err))
+				continue
+			}
+			changed++
 		}
 	}
+	return changed, failed
+}
 
-	return SocketResponse{
-		Success: true,
-		Data: map[string]any{
-			"ports":     portsList,
-			"protocol":  protocol,
-			"direction": direction,
-			"sets":      setNames,
-			"deleted":   deleted,
-		},
+// portChangeResponse is a success only when every asked set was changed or was already right (v1.242,
+// B1-061: up to v1.241.1 a failed write was only logged, and the answer was a success).
+func portChangeResponse(word string, changed int, failed []string, data map[string]any) SocketResponse {
+	data[word] = changed
+	if len(failed) > 0 {
+		data["failed"] = failed
+		return SocketResponse{Success: false, Error: "not changed: " + strings.Join(failed, "; "), Data: data}
 	}
+	return SocketResponse{Success: true, Data: data}
 }
