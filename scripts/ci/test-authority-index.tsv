@@ -439,6 +439,7 @@ mail_honest_wording_v1227_test	cli/lib/nftban/tests/mail_honest_wording_v1227_te
 mail_netrc_auth_transport_v1227_test	cli/lib/nftban/tests/mail_netrc_auth_transport_v1227_test.sh	mail	test	mail-smtp-netrc	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 mail_recipient_subject_help_v1223_test	cli/lib/nftban/tests/mail_recipient_subject_help_v1223_test.sh	mail	test	mail	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 mail_setup_daily_report_v1242_test	cli/lib/nftban/tests/mail_setup_daily_report_v1242_test.sh	mail	test	mail	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
+mail_state_files_v1242_test	cli/lib/nftban/tests/mail_state_files_v1242_test.sh	security	test	mail	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 mail_subject_authority_v1227_test	cli/lib/nftban/tests/mail_subject_authority_v1227_test.sh	mail	test	mail-subject-authority	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 maint_table_absent_noise_v1930_test	cli/lib/nftban/tests/maint_table_absent_noise_v1930_test.sh	firewall	test	maintenance-table-probe	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 maintenance_portscan_plane_v1235_test	cli/lib/nftban/tests/maintenance_portscan_plane_v1235_test.sh	portscan	test	portscan-classic-planes	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
@@ -767,6 +768,7 @@ update_fs_restriction_preflight_v1234_test	cli/lib/nftban/tests/update_fs_restri
 update_history_capacity_v1229_3_test	cli/lib/nftban/tests/update_history_capacity_v1229_3_test.sh	firewall	test	firewall	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_immut_ifs_split_v1241_test	cli/lib/nftban/tests/update_immut_ifs_split_v1241_test.sh	cli	test	update	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_latest_cache_v1242_test	cli/lib/nftban/tests/update_latest_cache_v1242_test.sh	update	test	update-check-cache	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
+update_log_write_v1242_test	cli/lib/nftban/tests/update_log_write_v1242_test.sh	security	test	update	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_msg_recovered_v174_test	cli/lib/nftban/tests/update_msg_recovered_v174_test.sh	update	test	update	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 update_no_package_guidance_v1242_test	cli/lib/nftban/tests/update_no_package_guidance_v1242_test.sh	update	test	update	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 update_preflight_memory_arm_v1240_test	cli/lib/nftban/tests/update_preflight_memory_arm_v1240_test.sh	update	test	update	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			

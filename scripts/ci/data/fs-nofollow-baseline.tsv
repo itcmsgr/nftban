@@ -3,7 +3,7 @@
 # repair lower or remove it, or regenerate the file and read the diff (no row may be added):
 #   scripts/ci/check-artifact-class-authority.sh --fs-nofollow --emit-baseline
 # COUNT, RULE, FILE, CONTENT (kind -> target | source line), separated by tabs. v1.241 had 537.
-# TOTAL=444
+# TOTAL=430
 1	contract	build/fhs-spec.yaml	/var/lib/nftban/pro/license: fs_contract missing writers, readers, data_class, write_mechanism, trust_boundary, exceptions
 1	unresolved	cli/lib/nftban/helpers/nftban_task_queue.sh	cp/mv/install/ln dest -> /var/lib/nftban/queue/pending/<dyn:date>-$1-<dyn:head>.task | if cat > "$tmp" && chmod 0640 "$tmp" && mv -f -- "$tmp" "$dest"; then
 1	unresolved	cli/lib/nftban/helpers/nftban_task_queue.sh	redirect > -> /var/lib/nftban/mailspool/mail-<dyn:date>-<dyn:head>/body.$1 | cat > "${mail_dir}/body.${kind}" || return 1
@@ -40,9 +40,6 @@
 1	unresolved	internal/util/fileloader.go	os.Rename -> filePath | if err := os.Rename(tmpFile, filePath); err != nil {
 1	write	cli/lib/nftban/cli/cmd_debug.sh	cp/mv/install/ln dest -> /var/log/nftban/debug_trace.log.old | mv "$trace_log" "${trace_log}.old"
 1	write	cli/lib/nftban/cli/cmd_debug.sh	touch -> /var/log/nftban/debug_trace.log | touch "$trace_log"
-1	write	cli/lib/nftban/cli/cmd_health_core.sh	chmod (follows) -> /var/cache/nftban/health/health_status.cache.tmp | chmod 644 "$_hc_tmp" 2>/dev/null || true
-1	write	cli/lib/nftban/cli/cmd_health_core.sh	cp/mv/install/ln dest -> /var/cache/nftban/health/health_status.cache | mv -f "$_hc_tmp" "${cache_dir}/health_status.cache" 2>/dev/null || true
-1	write	cli/lib/nftban/cli/cmd_health_core.sh	redirect > -> /var/cache/nftban/health/health_status.cache.tmp | { printf '%s\n' "$_hc_val" > "$_hc_tmp"; } 2>/dev/null || return 0
 2	write	cli/lib/nftban/cli/cmd_rbl.sh	redirect > -> /var/cache/nftban/rbl/last_check | if ! { mkdir -p "${NFTBAN_RBL_CACHE_DIR}" && date -Iseconds > "${NFTBAN_RBL_CACHE_DIR}/last_check"; } 2>/dev/null; then
 1	write	cli/lib/nftban/cli/cmd_snapshot.sh	chmod (follows) -> /var/lib/nftban/snapshots/snapshot-<dyn:date>.json | chmod 640 "$snapshot_file"
 1	write	cli/lib/nftban/cli/cmd_snapshot.sh	redirect > -> /var/lib/nftban/snapshots/snapshot-<dyn:date>.json | } > "$snapshot_file"
@@ -57,7 +54,6 @@
 18	write	cli/lib/nftban/cli/cmd_update_helpers.sh	redirect >> -> /var/log/nftban/update-runs/INFO/human.log | printf '%s\n' "$_line" >> "$FORENSIC_HUMAN" 2>/dev/null || true
 2	write	cli/lib/nftban/cli/cmd_update_helpers.sh	redirect >> -> /var/log/nftban/update-runs/OK/human.log | printf '%s\n' "$_line" >> "$FORENSIC_HUMAN" 2>/dev/null || true
 2	write	cli/lib/nftban/cli/cmd_update_helpers.sh	redirect >> -> /var/log/nftban/update-runs/WARN/human.log | printf '%s\n' "$_line" >> "$FORENSIC_HUMAN" 2>/dev/null || true
-1	write	cli/lib/nftban/cli/cmd_update_helpers.sh	redirect >> -> /var/log/nftban/update.log | printf '%s\n' "$_line" >> "$UPDATE_LOG_FILE" 2>/dev/null || true
 1	write	cli/lib/nftban/cli/cmd_watchdog.sh	chmod (follows) -> /var/log/nftban/watchdog | chmod 750 "$trends_dir" 2>/dev/null || true
 1	write	cli/lib/nftban/core/nftban_botscan.sh	cp/mv/install/ln dest -> /var/lib/nftban/botscan/404-rotate | printf '%s\n' "$(( (rot + covered) % n ))" > "${rot_file}.tmp" 2>/dev/null && mv -f "${rot_file}.tmp" "$rot_file" 2>/dev/null || true
 1	write	cli/lib/nftban/core/nftban_botscan.sh	cp/mv/install/ln dest -> /var/lib/nftban/botscan/scan-pin | && mv -f "${_bs_pin_file}.tmp" "$_bs_pin_file" 2>/dev/null || true
@@ -95,16 +91,6 @@
 1	write	cli/lib/nftban/core/nftban_geoban.sh	chmod (follows) -> /var/cache/nftban/geoban | chmod 750 "${GEOBAN_CACHE_DIR}" 2>/dev/null
 1	write	cli/lib/nftban/core/nftban_login.sh	redirect >> -> /var/log/nftban/login-monitor.log | echo "[$timestamp] [$level] $message" >> "$NFTBAN_LOGIN_LOG_FILE"
 1	write	cli/lib/nftban/core/nftban_login_alert.sh	redirect >> -> /var/log/nftban/bans.log | echo "${date_str}|${time_str}|login|${ip}|${country}|BANNED|${reason}" >> "$NFTBAN_BAN_LOG"
-1	write	cli/lib/nftban/core/nftban_mail.sh	chmod (follows) -> /var/lib/nftban/metrics/mail.prom | chmod 644 "$MAIL_METRICS_FILE" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_mail.sh	cp/mv/install/ln dest -> /var/lib/nftban/metrics/mail.prom | mv "${MAIL_METRICS_FILE}.tmp" "$MAIL_METRICS_FILE" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_mail.sh	redirect > -> /var/lib/nftban/metrics/counters/mail_failures_exim | echo "$((current + 1))" > "$counter_file"
-1	write	cli/lib/nftban/core/nftban_mail.sh	redirect > -> /var/lib/nftban/metrics/counters/mail_failures_exim.lock | ) 200>"${counter_file}.lock"
-1	write	cli/lib/nftban/core/nftban_mail.sh	redirect > -> /var/lib/nftban/metrics/counters/mail_last_failure_reason | _mail_sanitize "$reason" > "${MAIL_COUNTERS_DIR}/mail_last_failure_reason" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_mail.sh	redirect > -> /var/lib/nftban/metrics/counters/mail_last_failure_ts | > "${MAIL_COUNTERS_DIR}/mail_last_failure_ts" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_mail.sh	redirect > -> /var/lib/nftban/metrics/counters/mail_last_failure_ts | { if type nftban_timestamp_unix &>/dev/null; then nftban_timestamp_unix; else date +%s; fi; } \
-1	write	cli/lib/nftban/core/nftban_mail.sh	redirect > -> /var/lib/nftban/metrics/counters/mail_last_success_ts | echo "$(date +%s)" > "${MAIL_COUNTERS_DIR}/mail_last_success_ts"
-1	write	cli/lib/nftban/core/nftban_mail.sh	redirect > -> /var/lib/nftban/metrics/counters/mail_last_success_ts | nftban_timestamp_unix > "${MAIL_COUNTERS_DIR}/mail_last_success_ts"
-1	write	cli/lib/nftban/core/nftban_mail.sh	redirect > -> /var/lib/nftban/metrics/mail.prom.tmp | cat > "${MAIL_METRICS_FILE}.tmp" <<EOF
 1	write	cli/lib/nftban/core/nftban_output.sh	chmod (follows) -> /var/cache/nftban/health/health_status.cache | chmod 644 "$cache_file" 2>/dev/null || true
 1	write	cli/lib/nftban/core/nftban_output.sh	chown (follows) -> /var/cache/nftban/health/health_status.cache | chown nftban:nftban "$cache_file" 2>/dev/null || true
 1	write	cli/lib/nftban/core/nftban_output.sh	redirect > -> /var/cache/nftban/health/health_status.cache | *) echo "UNKNOWN" > "$cache_file" ;;

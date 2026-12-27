@@ -29,7 +29,7 @@
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
 declare -F nftban_mktemp nftban_uint_vars >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 # shellcheck source=/usr/lib/nftban/lib/log_append.sh
-declare -F nftban_log_line nftban_log_append nftban_log_tee >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
+declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
 # nftban_curl_opt: curl options on a pipe, never as arguments (lib/nftban_secret.sh).
 # shellcheck source=/usr/lib/nftban/lib/nftban_secret.sh
 declare -F nftban_curl_opt >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nftban_secret.sh" || true
@@ -234,13 +234,13 @@ _mail_emulate_record() {
     local recipient="${1:-}" subject="${2:-}" result="${3:-emulated}"
     local sink="${NFTBAN_MAIL_EMULATE_SINK:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/mail/test-delivery.jsonl}"
     local dir; dir=$(dirname "$sink")
-    mkdir -p "$dir" 2>/dev/null || true
+    nftban_make_dir "$dir" || true
     # JSON line — transport=emulate; explicitly NO SMTP password / secret fields.
     local esc_subj="${subject//\"/\\\"}"; esc_subj="${esc_subj//$'\n'/ }"
     printf '{"ts":"%s","transport":"emulate","module":"%s","recipient":"%s","subject":"%s","result":"%s"}\n' \
         "$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" \
         "${NFTBAN_MAIL_MODULE:-unknown}" "$recipient" "$esc_subj" "$result" \
-        >> "$sink" 2>/dev/null || true
+        | nftban_log_append "$sink"
     return 0
 }
 
@@ -1146,19 +1146,19 @@ _mail_counter_inc() {
     esac
     local counter_file="${MAIL_COUNTERS_DIR}/mail_${counter_name}_${transport}"
 
-    mkdir -p "$MAIL_COUNTERS_DIR" 2>/dev/null || true
-
+    # v1.242: the lock is on the folder that was entered, so there is no lock file to create or to follow.
+    # Not obtained within 10 s: this one count is left out, sending goes on.
     (
-        flock -x 200
-        local current
-        current=$(cat "$counter_file" 2>/dev/null || echo "0")
+        nftban_enter_dir "$MAIL_COUNTERS_DIR" create || exit 0
+        exec 200<. && flock -w 10 -x 200 || exit 0
+        current=$(cat "./${counter_file##*/}" 2>/dev/null || echo "0")
         nftban_uint_vars current
-        echo "$((current + 1))" > "$counter_file"
-    ) 200>"${counter_file}.lock"
+        nftban_put_line "./${counter_file##*/}" "$((current + 1))" || true
+    ) || true
 }
 
 _mail_write_metrics() {
-    mkdir -p "$(dirname "$MAIL_METRICS_FILE")" 2>/dev/null || true
+    nftban_make_dir "$(dirname "$MAIL_METRICS_FILE")" || true
 
     # Use associative arrays instead of eval for safer variable assignment
     declare -A attempts success failures
@@ -1190,7 +1190,8 @@ _mail_write_metrics() {
     fi
     local transport_selected; transport_selected="$(nftban_mail_detect_mta --passive 2>/dev/null || echo none)"
 
-    cat > "${MAIL_METRICS_FILE}.tmp" <<EOF
+    local metrics_text
+    metrics_text="$(cat <<EOF
 # HELP nftban_mail_send_attempts_total Total mail send attempts
 # TYPE nftban_mail_send_attempts_total counter
 nftban_mail_send_attempts_total{transport="sendmail"} ${attempts[sendmail]}
@@ -1238,9 +1239,8 @@ nftban_mail_spool_oldest_age_seconds ${spool_oldest_age}
 # TYPE nftban_mail_transport_selected gauge
 nftban_mail_transport_selected{transport="${transport_selected}"} 1
 EOF
-
-    mv "${MAIL_METRICS_FILE}.tmp" "$MAIL_METRICS_FILE" 2>/dev/null || true
-    chmod 644 "$MAIL_METRICS_FILE" 2>/dev/null || true
+    )"
+    nftban_put_line "$MAIL_METRICS_FILE" "$metrics_text" 022 || true
 }
 
 _mail_log() {
@@ -1254,7 +1254,7 @@ _mail_log() {
     fi
     local log_file="${NFTBAN_LOG_DIR}/mail.log"
 
-    mkdir -p "$(dirname "$log_file")" 2>/dev/null || true
+    nftban_make_dir "$(dirname "$log_file")" || true
     nftban_log_line "$log_file" "[$timestamp] [$level] $*"
 }
 
@@ -1278,26 +1278,22 @@ _mail_delivery_log() {
     local result="${1:-unknown}" transport="${2:-unknown}" recipient="${3:-}" reason="${4:-}"
     local logf="${NFTBAN_MAIL_DELIVERY_LOG:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/mail/delivery.jsonl}"
     local maxl="${NFTBAN_MAIL_DELIVERY_LOG_MAX:-500}"
-    mkdir -p "$(dirname "$logf")" 2>/dev/null || true
+    nftban_make_dir "$(dirname "$logf")" || true
     local red=""; [[ -n "$recipient" ]] && red="${recipient%%@*}@…"
     printf '{"ts":"%s","transport":"%s","recipient":"%s","result":"%s","reason":"%s"}\n' \
         "$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" \
         "$(_mail_sanitize "$transport")" "$red" "$(_mail_sanitize "$result")" "$(_mail_sanitize "$reason")" \
-        >> "$logf" 2>/dev/null || true
-    local lines; lines=$(wc -l < "$logf" 2>/dev/null || echo 0)
-    if [[ "${lines:-0}" -gt "$maxl" ]]; then
-        tail -n "$maxl" "$logf" > "${logf}.tmp" 2>/dev/null && mv -f "${logf}.tmp" "$logf" 2>/dev/null || true
-    fi
+        | nftban_log_append "$logf"
+    nftban_log_keep "$logf" "$maxl"
     return 0
 }
 
 # Persist last-failure {ts, reason(sanitized)} alongside the existing mail_last_success_ts.
 _mail_record_last_failure() {
     local reason="${1:-}"
-    mkdir -p "$MAIL_COUNTERS_DIR" 2>/dev/null || true
-    { if type nftban_timestamp_unix &>/dev/null; then nftban_timestamp_unix; else date +%s; fi; } \
-        > "${MAIL_COUNTERS_DIR}/mail_last_failure_ts" 2>/dev/null || true
-    _mail_sanitize "$reason" > "${MAIL_COUNTERS_DIR}/mail_last_failure_reason" 2>/dev/null || true
+    nftban_make_dir "$MAIL_COUNTERS_DIR" || true
+    nftban_put_line "${MAIL_COUNTERS_DIR}/mail_last_failure_ts" "$(date +%s)" || true
+    nftban_put_line "${MAIL_COUNTERS_DIR}/mail_last_failure_reason" "$(_mail_sanitize "$reason")" || true
 }
 
 # =============================================================================
@@ -1349,11 +1345,7 @@ nftban_mail_send_with_retry() {
         if NFTBAN_MAIL_SUBJECT_OVERRIDE="${NFTBAN_MAIL_SUBJECT_OVERRIDE:-${3:-}}" nftban_mail_send "$content_arg" "$recipient" 2>/dev/null; then
             send_result=0
             _mail_counter_inc "success" "$mta"
-            if type nftban_timestamp_unix &>/dev/null; then
-                nftban_timestamp_unix > "${MAIL_COUNTERS_DIR}/mail_last_success_ts"
-            else
-                echo "$(date +%s)" > "${MAIL_COUNTERS_DIR}/mail_last_success_ts"
-            fi
+            nftban_put_line "${MAIL_COUNTERS_DIR}/mail_last_success_ts" "$(date +%s)" || true
             _mail_log "INFO" "MAIL_SEND_RESULT task_id=inline status=success transport=$mta attempt=$attempt"
             _mail_delivery_log "success" "$mta" "$recipient" ""
             _mail_write_metrics

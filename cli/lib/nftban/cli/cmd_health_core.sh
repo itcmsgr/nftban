@@ -31,6 +31,9 @@ set -Eeuo pipefail
 [[ -n "${_CMD_HEALTH_CORE_LOADED:-}" ]] && return 0
 _CMD_HEALTH_CORE_LOADED="true"
 
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_put_line nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+
 # =============================================================================
 # COMMAND: check
 # =============================================================================
@@ -42,7 +45,6 @@ _CMD_HEALTH_CORE_LOADED="true"
 nftban_health_write_status_cache() {
     local result="${1:-}"
     local cache_dir="${NFTBAN_CACHE_DIR:-/var/cache/nftban}/health"
-    local _hc_tmp="${cache_dir}/health_status.cache.tmp"
     local _hc_val
     case "$result" in
         0) _hc_val="PROTECTED" ;;
@@ -50,10 +52,8 @@ nftban_health_write_status_cache() {
         2) _hc_val="ERROR" ;;
         *) _hc_val="UNKNOWN" ;;
     esac
-    mkdir -p "$cache_dir" 2>/dev/null || true
-    { printf '%s\n' "$_hc_val" > "$_hc_tmp"; } 2>/dev/null || return 0
-    chmod 644 "$_hc_tmp" 2>/dev/null || true
-    mv -f "$_hc_tmp" "${cache_dir}/health_status.cache" 2>/dev/null || true
+    nftban_make_dir "$cache_dir" || true
+    nftban_put_line "${cache_dir}/health_status.cache" "$_hc_val" 022 || true
 }
 
 nftban_health_cmd_check() {
