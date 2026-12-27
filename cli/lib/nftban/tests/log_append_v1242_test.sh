@@ -167,12 +167,27 @@ if ( source "$L/lib/log_append.sh"; declare -F nftban_enter_dir nftban_make_dir 
     done
     ftree; chmod 0755 "$W/tree"; mv "$N" "$W/tree/disk2"; ln -s "$W/tree/disk2" "$N"; nftban_log_line "$N/sub/x.log" moved
     is "the first folder may be a link (log on another disk)" "$(cat "$W/tree/disk2/sub/x.log" 2>/dev/null)" moved
-    chmod 0777 "$W/tree"; nftban_log_line "$N/sub/x.log" bad; is "but not when others can write in the folder above" "$(cat "$W/tree/disk2/sub/x.log")" moved; chmod 0755 "$W/tree"
+    chmod 0777 "$W/tree"; nftban_log_line "$N/sub/x.log" bad; is "but not when others can write in the folder above" "$(cat "$W/tree/disk2/sub/x.log")" moved
+    chmod 0775 "$W/tree"; g="$(stat -c %g "$W/tree")"
+    printf '#!/bin/sh\n[ "$1 $2" = "-G nftban" ] && echo "$F2_GIDS"\n' > "$W/bin/id"; chmod 755 "$W/bin/id"
+    F2_GIDS="4242424 4242425" nftban_log_line "$N/sub/x.log" two; is "a group that can write above, nftban is not in it: written" "$(tail -n 1 "$W/tree/disk2/sub/x.log")" two
+    F2_GIDS="4242424 $g" nftban_log_line "$N/sub/x.log" bad; is "a group that can write above, nftban is in it: refused" "$(tail -n 1 "$W/tree/disk2/sub/x.log")" two
+    F2_GIDS="" nftban_log_line "$N/sub/x.log" bad; is "the groups of nftban are not known: refused" "$(tail -n 1 "$W/tree/disk2/sub/x.log")" two
+    rm -f "$W/bin/id"; hash -r; chmod 0755 "$W/tree"
     is "a log directly in the first folder: no extra process to compare" "$(bash -c 'source "$1"; set -x; ( nftban_enter_dir "$2" )' _ "$L/lib/log_append.sh" "$W/tree/disk2/nftban_x" 2>&1 | grep -c /bin/pwd)" 0
     ftree; nftban_log_line "$N/sub/../sub/x.log" bad; [[ -e "$N/sub/x.log" ]] && no ".. in the path is used" || ok ".. in the path is refused"
-    ftree; seq 1 30 > "$N/sub/k"; nftban_log_keep "$N/sub/k" 5; is "log_keep: the last lines stay" "$(tr '\n' ' ' < "$N/sub/k")" "26 27 28 29 30 "
+    ftree; seq 1 30 > "$N/sub/k"; chmod 0604 "$N/sub/k"; i="$(stat -c '%i %u %g %a' "$N/sub/k")"; nftban_log_keep "$N/sub/k" 5; is "log_keep: the last lines stay" "$(tr '\n' ' ' < "$N/sub/k")" "26 27 28 29 30 "
+    is "log_keep: it is the same file with its owner and mode" "$(stat -c '%i %u %g %a' "$N/sub/k")" "$i"
     ln -s "$W/out/marker" "$N/sub/kl"; nftban_log_keep "$N/sub/kl" 0; is "log_keep: a link is left alone" "$(cat "$W/out/marker") $(test -L "$N/sub/kl" && echo link)" "marker link"
     mkfifo "$N/sub/kf"; timeout 5 bash -c 'nftban_log_keep "$1" 1' _ "$N/sub/kf"; is "log_keep: a FIFO does not wait" "$?" 0
+    if [[ $EUID -eq 0 ]] && id nftban >/dev/null 2>&1; then
+        ftree; nftban_log_line "$N/sub/r.log" one; nftban_make_dir "$N/r1/r2"
+        is "as root: a new log belongs to nftban" "$(stat -c '%U:%G %a' "$N/sub/r.log")" "nftban:nftban 644"
+        is "as root: new folders belong to nftban" "$(stat -c '%U:%G %a' "$N/r1" "$N/r1/r2" | tr '\n' ';')" "nftban:nftban 750;nftban:nftban 750;"
+        seq 1 30 > "$N/sub/m.log"; chown nftban:nftban "$N/sub/m.log"; chmod 0640 "$N/sub/m.log"; nftban_log_keep "$N/sub/m.log" 5
+        is "as root: a shortened log still belongs to nftban" "$(stat -c '%U:%G %a' "$N/sub/m.log") $(wc -l < "$N/sub/m.log")" "nftban:nftban 640 5"
+        chown root:root "$N/sub/m.log"; nftban_log_line "$N/sub/m.log" x; is "as root: the owner of an existing log is left alone" "$(stat -c '%U:%G' "$N/sub/m.log")" root:root
+    else echo "  NOT_EXECUTED: owner of new logs and folders (needs root and the account nftban)"; fi
     is "no scratch file is left" "$(find "$N" -name '.*' | wc -l)" 0
 else no "there is no function that enters the folder"; fi
 

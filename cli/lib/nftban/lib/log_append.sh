@@ -26,24 +26,34 @@
 #                                 never dies of a closed pipe; with pipefail its exit code is the result.
 #   ... | nftban_log_tee FILE     the same, and the input also goes to stdout.
 
-#   nftban_log_keep FILE LINES    shorten a log to its last LINES lines (new file, then rename).
+#   nftban_log_keep FILE LINES    shorten a log to its last LINES lines (in the same file: owner and mode stay).
 # Folders of the service account can be exchanged as a whole, so every function first enters the folder:
 #   nftban_enter_dir DIR [create] see below. nftban_put_line (nft_writers.sh) uses it for state files.
 #   nftban_make_dir DIR           mkdir -p that follows no link below the first nftban* folder.
 
 # No load mark: a mark set by an older copy would hide a function that it did not have (nft_writers.sh).
 declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_log_keep nftban_enter_dir nftban_make_dir \
-    _nftban_log_to _nftban_log_refused >/dev/null 2>&1 && return 0
+    _nftban_above_ok _nftban_log_to _nftban_log_refused >/dev/null 2>&1 && return 0
 
 # nftban_enter_dir DIR [create]: cd into DIR. Call it in a subshell: it changes the working directory.
 # From the first nftban* folder downwards no link is followed: the real path of the folder that was entered
 # must be the real path above that first folder plus the names. The caller then works on ./name, so an
 # exchange of the folder afterwards has no effect. The first nftban* folder itself may be a link (log on
-# another disk) when nobody but root (or the caller) can write in the folder above it.
+# another disk) when the service account cannot write in the folder above it (_nftban_above_ok).
 # A path without an nftban* folder (own log folder of the administrator) is entered as it is: KNOWN LIMIT.
 # With "create" missing folders are made one level at a time, each in a folder that was compared before. Made
 # by root they get the owner nftban:nftban, set on the entered folder, so that the service account can use them.
 # Status: 0 entered, 1 absent or not permitted, 2 refused (a link, or ..).
+# _nftban_above_ok: the service account cannot exchange a name in the current folder. The owner is root or
+# the caller, others cannot write, and a group that can write is none of nftban's (Ubuntu: root:syslog 775).
+_nftban_above_ok() {
+    local u g m ids
+    IFS=' ' read -r u g m <<< "$(stat -c '%u %g %A' . 2>/dev/null)"
+    [[ "$u" == 0 || "$u" == "$EUID" ]] && [[ ${#m} -ge 10 && "${m:8:1}" != w ]] || return 1
+    [[ "${m:5:1}" == w ]] || return 0
+    ids="$(id -G nftban 2>/dev/null)" && [[ -n "$ids" && " $ids " != *" $g "* ]]
+}
+
 nftban_enter_dir() {
     local dir="$1" above rest part want deep=0 made
     local -a parts=()
@@ -60,7 +70,7 @@ nftban_enter_dir() {
     IFS=/ read -r -a parts <<< "$rest"
     [[ ${#parts[@]} -eq 1 ]] || deep=1
     if [[ -L "./${parts[0]}" ]]; then
-        [[ "$(stat -c '%u %A' .)" =~ ^(0|$EUID)\ .....[^w]..[^w] ]] || return 2
+        _nftban_above_ok || return 2
         cd -P -- "./${parts[0]}" 2>/dev/null || return 1
         parts=("${parts[@]:1}")
     fi
@@ -139,16 +149,15 @@ nftban_log_append() {
 
 nftban_log_keep() {
     (
-        d=.; n="${1##*/}"; t=".$n.$BASHPID.${RANDOM}${RANDOM}"
+        d=.; n="${1##*/}"
         [[ "$1" != */* ]] || d="${1%/*}"
         nftban_enter_dir "${d:-/}" || exit 0
         [[ -f "./$n" && ! -L "./$n" ]] || exit 0
         { l="$(dd if="./$n" bs=64k iflag=nofollow,nonblock status=none | wc -l)"; } 2>/dev/null || exit 0
         [[ "$l" -gt "$2" ]] || exit 0
-        set -C
-        { dd if="./$n" bs=64k iflag=nofollow,nonblock status=none | tail -n "$2" > "./$t"; } 2>/dev/null \
-            && mv -fT -- "./$t" "./$n" 2>/dev/null && exit 0
-        rm -f -- "./$t" 2>/dev/null
+        { l="$(dd if="./$n" bs=64k iflag=nofollow,nonblock status=none | tail -n "$2")"; } 2>/dev/null || exit 0
+        # Not a new file with rename: it would belong to root, and the maintenance unit may not give it back.
+        printf '%s\n' "$l" | dd of="./$n" bs=64k oflag=nofollow,nonblock status=none 2>/dev/null
     ) || true
     return 0
 }
@@ -159,4 +168,4 @@ nftban_log_tee() {
     return 0
 }
 
-export -f nftban_enter_dir nftban_make_dir _nftban_log_to _nftban_log_refused nftban_log_line nftban_log_append nftban_log_tee nftban_log_keep
+export -f _nftban_above_ok nftban_enter_dir nftban_make_dir _nftban_log_to _nftban_log_refused nftban_log_line nftban_log_append nftban_log_tee nftban_log_keep
