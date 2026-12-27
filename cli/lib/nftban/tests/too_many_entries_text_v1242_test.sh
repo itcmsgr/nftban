@@ -87,7 +87,13 @@ has "the branch of update is taken" "$o" "TOLD"
 is "another reason: the present text" "$(upd FAILED_REBUILD "nftban firewall rebuild produced no usable result contract (exit 1)")" OLD
 is "a finished installation: the present text" "$(upd COMMITTED "$WHY")" OLD
 rm -f "$W/d/state/install_state"; is "no record: the present text" "$(NFTBAN_DATA_DIR="$W/d" bash -c "set -Eeuo pipefail; _update_log(){ :; }; $U; if _update_too_many_entries; then echo TOLD; else echo OLD; fi" 2>&1)" OLD
-is "update asks it before the general text" "$(grep -A3 'elif _update_too_many_entries' "$L/cli/cmd_update.sh" | grep -c 'else')" 1
+# the condition of update itself, with each way to update
+C="$(sed -n 's/^ *elif \(.*_update_too_many_entries\); then$/\1/p' "$L/cli/cmd_update.sh")"
+is "update asks it once, before the general text" "$(grep -c . <<<"$C") $(grep -A3 'elif .*_update_too_many_entries; then' "$L/cli/cmd_update.sh" | grep -c 'else')" "1 1"
+for w in "github rpm TOLD" "github deb OLD" "git source OLD" "git rpm OLD" "local rpm OLD"; do
+    read -r s i want <<<"$w"
+    is "update from $s, installed as $i: $want" "$(bash -c 'set -Eeuo pipefail; _update_too_many_entries(){ :; }; source="$2"; install_type="$3"; if eval "$1"; then echo TOLD; else echo OLD; fi' _ "$C" "$s" "$i")" "$want"
+done
 
 echo
 echo "RESULT: $P passed, $F failed"
