@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-25"
-# meta:description="Backups were ordered by the version in the name: after a downgrade the new backup was deleted by the retention, and rollback took an older one. A failed backup stayed on the disk and was the first candidate. Runs the REAL backup, list and rollback functions (and repair, which restores no backup) with real tar archives, on a copy whose root directory is a temporary directory: the newest by time is kept, listed first and restored, in several timezones and locales; a backup that fails (file size limit) leaves no file; a newest archive that is damaged, lacks an expected file or contains another version than its name says makes rollback stop with an error before any change, and the newest usable backup is named but not used; the chosen backup and the reason are printed. Package state and immutable flags are recorders."
+# meta:description="Backups were ordered by the version in the name: after a downgrade the new backup was deleted by the retention, and rollback took an older one. A failed backup stayed on the disk and was the first candidate. Runs the REAL backup, list and rollback functions (and repair, which restores no backup) with real tar archives, on a copy whose root directory is a temporary directory: the newest by time is kept, listed first and restored, in several timezones and locales; a backup that fails (file size limit) leaves no file; a newest archive that is damaged, lacks an expected file or contains another version than its name says makes rollback stop with an error before any change, and the newest usable backup is named but not used; the chosen backup and the reason are printed. After the restore the SELinux types and the capability of nftban-core are set again before the immutable flags, the types are read back, and one line says so when they are still wrong; the exit codes stay. Package state, immutable flags, restorecon and setcap are recorders."
 # meta:input="cmd_update.sh, cmd_update_backup.sh (repo, read-only)"
 # meta:output="Pass/fail assertions; exit 0 on all-pass, 1 on any failure, 2 NOT_EXECUTED"
 # meta:depends="bash,find,grep,gzip,head,mktemp,sed,sha256sum,sort,stat,tail,tar,touch"
@@ -55,9 +55,11 @@ done
 for f in cmd_update.sh cmd_update_backup.sh; do
     sed -e "s# -C / # -C $R #g" -e "s# /usr/lib/nftban/VERSION# $R/usr/lib/nftban/VERSION#g" -e "s#/var/lib/dpkg/#$R/var/lib/dpkg/#g" \
         -e "s#\(-[df] \)/\(usr/lib/nftban\|usr/sbin/nftban\|etc/nftban\) #\1$R/\2 #g" \
+        -e "s#=(/usr/sbin/nftban /usr/lib/nftban /etc/nftban)#=($R/usr/sbin/nftban $R/usr/lib/nftban $R/etc/nftban)#" -e "s#core=/usr/lib/#core=$R/usr/lib/#" \
         -e 's#\$EUID -ne 0#0 -ne 0#g' "$LIB/cli/$f" > "$T/lib/cli/$f"
 done
 if grep -nE 'tar .*-C /( |$)' "$T/lib/cli/cmd_update.sh" "$T/lib/cli/cmd_update_backup.sh" \
+    || grep -nE '=\(?/usr/(sbin|lib)/nftban' "$T/lib/cli/cmd_update_backup.sh" \
     || [[ "$(grep -c -- "-C $R " "$T/lib/cli/cmd_update_backup.sh")" -lt 2 ]]; then
     echo "NOT_EXECUTED: a restore of the subject is not confined to the sandbox" >&2; exit 2
 fi
@@ -74,7 +76,14 @@ call() {
             dpkg() { return 1; }; dpkg-query() { return 1; }; rpm() { return 1; }
             _fix_broken_dpkg() { echo package-state >> "$REC"; return 1; }
             _remove_immutable_flags() { echo flags >> "$REC"; }
-            _restore_owned_immutable_flags() { :; }
+            _restore_owned_immutable_flags() { echo flags-back >> "$REC"; }
+            tar() { local rc=0; command tar "$@" || rc=$?; [[ "$1" != -xzf ]] || { echo tar >> "$REC"; rc=$(( rc + ${TARFAIL:-0} )); }; return "$rc"; }
+            selinuxenabled() { [[ "${SEL:-off}" != off ]]; }
+            restorecon() { local IFS=" "; echo "restorecon $*" >> "$REC"; case "${SEL:-off} $*" in
+                "missing "*) return 127 ;; "wrong "*" -n "*) echo "Would relabel x from a to b" ;; "wrong "*) return 1 ;;
+                "chosen "*" -n "*) echo "x not reset as customized by admin to b" ;; esac; }
+            setcap() { local IFS=" "; echo "setcap $*" >> "$REC"; return "${CAP:-0}"; }
+            [[ -z "${LEFT:-}" ]] || _install_consistent() { _IC_FILES=1.242.0; _IC_WHY="the package record differs"; _IC_MGR=rpm; return 1; }
             _update_repair_summary() { :; }
             [[ -z "${LIMIT:-}" ]] || ulimit -f "$LIMIT"
             "$@"' _ "$@" 2>&1 </dev/null)"
@@ -193,6 +202,28 @@ content broken; call 1.242.0 _do_rollback
 [[ $RC -eq 0 && "$(installed)" == after-rollback ]] && ok "and it can be restored" || no "restore of that backup (rc=$RC)"
 fresh; backup nftban-unknown-20261201-100000 1764579600 unnamed; call 1.242.0 _do_rollback
 [[ $RC -eq 0 && "$(installed)" == unnamed && "$OUT" == *"its name carries no version to compare"* ]] && ok "a name without a version: restored, and the output says so" || no "name without a version (rc=$RC)"
+
+echo "=== E. labels and capability of the restored files ==="
+fresh; content good 1.242.0; mkdir -p "$R/usr/lib/nftban/bin"; echo x > "$R/usr/lib/nftban/bin/nftban-core"
+tar -czf "$B/nftban-1.242.0-20261201-100000.tar.gz" -C "$R" usr/lib/nftban usr/sbin/nftban etc/nftban
+P="$R/usr/sbin/nftban $R/usr/lib/nftban $R/etc/nftban"; C="setcap cap_net_admin+ep $R/usr/lib/nftban/bin/nftban-core"
+WL="do not restart the server before you have typed the line below"
+rb() { content broken; call 1.242.0 _do_rollback; steps="$(sed -n '/^tar$/,$p' "$REC")"; warned="$(grep -c "$WL" <<< "$OUT")"; }
+eq() { [[ "$2" == "$3" ]] && ok "$1" || no "$1: got '$2', want '$3'"; }
+L="tar"$'\n'"restorecon -R $P"$'\n'"restorecon -R -n -v $P"$'\n'"$C"$'\n'"flags-back"
+export SEL=on; rb; eq "SELinux on: restore, labels, check, capability, flags" "$steps" "$L"; eq "SELinux on: exit and warnings" "$RC $warned" "0 0"
+SEL=off; rb; eq "SELinux off: only the capability" "$steps" "tar"$'\n'"$C"$'\n'"flags-back"; eq "SELinux off: exit and warnings" "$RC $warned" "0 0"
+SEL=chosen; rb; eq "a type that the administrator chose is no fault" "$RC $warned" "0 0"
+for SEL in wrong missing; do
+    rb; eq "labels $SEL: one line, the exit code stays" "$RC $warned" "0 1"
+    eq "labels $SEL: the line below is the repair" "$(grep -A1 "$WL" <<< "$OUT" | grep -c 'As root: restorecon -R /usr/sbin/nftban /usr/lib/nftban /etc/nftban')" 1
+    LEFT=1 rb; eq "labels $SEL, package step open: one line, exit 3" "$RC $warned" "3 1"
+    eq "labels $SEL, package step open: the line below is the package step" "$(grep -A1 "$WL" <<< "$OUT" | grep -c 'To finish, install the package')" 1
+done
+SEL=on; LEFT=1 rb; eq "labels right, package step open: exit 3, no such line" "$RC $warned" "3 0"
+TARFAIL=1 rb; eq "the restore fails in the middle: the same steps, exit 1" "$RC $steps" "1 $L"
+SEL=off; CAP=127 rb; eq "setcap missing: one line, the exit code stays" "$RC $(grep -c 'capability of nftban-core is not set' <<< "$OUT")" "0 1"
+unset SEL
 
 echo "=== D. arguments, and the caller after a failed verification ==="
 call 1.242.0 _do_rollback 1.241.1

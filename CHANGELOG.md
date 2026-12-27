@@ -98,6 +98,7 @@ Update, backup and install
 - Update backups are ordered by creation time. A failed backup is removed. Rollback tests the backup before it restores it, prints which one is used and why, and refuses a damaged or mismatched one.
 - `nftban update` makes no new backup while the installation is mixed or failed, so the last good backup stays. The check at the end of an update and `nftban update verify` compare the package record with the program files, and `verify` checks each SSH port.
 - When the record of an update or a rebuild cannot be written, NFTBan says so once and goes on. The support bundle and the forensic report say when a place with records cannot be read, instead of "none".
+- `nftban rollback` sets the SELinux types of the restored files and the capability of `nftban-core` again. Without them the firewall could fail at the next start on Enterprise Linux. When the types are still wrong it says so and names the line to type before a restart. An automatic rollback inside the first update from v1.241.1 or older is still done by the old program.
 - `nftban rollback` says when the package record still names another version, names the command that finishes it, and ends with exit code 3.
 - The version lookup and the download of the checksums have a time limit.
 - Automatic update installs nothing on a server where NFTBan is switched off.

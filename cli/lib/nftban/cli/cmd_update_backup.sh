@@ -270,6 +270,38 @@ ROLLBACK_HELP
     return 0
 }
 
+# _rollback_restore_attributes — what the archive does not hold (v1.242, QA3-085): the SELinux types of the
+# restored files, and the capability of nftban-core. Without them nftables.service and nftband can fail at
+# the next start. Call it before the immutable flags are back. It never changes the result of the rollback.
+#   _RB_LABELS       1 when the types are still wrong afterwards (or could not be checked)
+_rollback_restore_attributes() {
+    local -a paths=(/usr/sbin/nftban /usr/lib/nftban /etc/nftban)
+    local core=/usr/lib/nftban/bin/nftban-core left=""
+    _RB_LABELS=0
+    if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
+        declare -F nftban_exec_stdio_only >/dev/null 2>&1 \
+            || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_writers.sh" 2>/dev/null || true
+        # No -F: a type that the administrator chose stays.
+        nftban_exec_stdio_only restorecon -R "${paths[@]}" >/dev/null 2>&1 || true
+        # The result is read back, not taken from the exit code.
+        left=$(nftban_exec_stdio_only restorecon -R -n -v "${paths[@]}" 2>/dev/null) || _RB_LABELS=1
+        [[ "$left" != *"Would relabel"* ]] || _RB_LABELS=1
+    fi
+    if [[ -f "$core" ]]; then
+        setcap cap_net_admin+ep "$core" >/dev/null 2>&1 \
+            || _update_log WARN "The capability of nftban-core is not set again; installing the package of this version sets it"
+    fi
+    return 0
+}
+
+# _rollback_labels_warning [LINE] — the one line for labels that are still wrong; LINE is what repairs them
+# when the caller prints no line of its own.
+_rollback_labels_warning() {
+    [[ "${_RB_LABELS:-0}" -eq 1 ]] || return 0
+    _update_log WARN "The SELinux labels of the restored files are not right: do not restart the server before you have typed the line below"
+    [[ $# -eq 0 ]] || _update_log INFO "$1"
+}
+
 _do_rollback() {
     # v1.139.2 hotfix: parse --help|-h|help before doing ANYTHING destructive.
     # The CLI dispatcher historically passed "$@" through unparsed, so
@@ -340,7 +372,9 @@ _do_rollback() {
     # backup's own file list); unlock only NFTBan-owned +i, restore it after.
     _remove_immutable_flags "$latest_backup" || return 1
 
+    local _relabel="As root: restorecon -R /usr/sbin/nftban /usr/lib/nftban /etc/nftban"
     if tar -xzf "$latest_backup" -C / 2>&1; then
+        _rollback_restore_attributes
         _restore_owned_immutable_flags || true
 
         # After file rollback, fix dpkg database if this was a deb install
@@ -357,19 +391,24 @@ _do_rollback() {
         local _rc=0
         _install_consistent || _rc=$?
         if [[ $_rc -eq 1 && -z "$_IC_FILES" ]]; then
+            _rollback_labels_warning "$_relabel"
             _update_log ERROR "Rollback failed: $_IC_WHY"
             return 1
         elif [[ $_rc -eq 1 ]]; then
             _update_log OK "The files of NFTBan $_IC_FILES are restored from the backup"
             _update_log WARN "Not finished: $_IC_WHY"
+            _rollback_labels_warning
             _update_log INFO "To finish, install the package of that version: $(_install_package_step "$_IC_FILES")"
             return 3   # restored, but one step is left for the operator
         else
+            _rollback_labels_warning "$_relabel"
             _update_log OK "Rollback successful"
         fi
         return 0
     else
+        _rollback_restore_attributes
         _restore_owned_immutable_flags || true
+        _rollback_labels_warning "$_relabel"
         _update_log ERROR "Rollback failed"
         return 1
     fi
