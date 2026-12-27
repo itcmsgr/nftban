@@ -56,9 +56,9 @@ cli/lib/nftban/core/nftban_health_fixes.sh:914:generated-header timestamp $(date
 cli/lib/nftban/core/nftban_health_fixes.sh:915:generated-header host name $(hostname) in health-fix file comment
 cli/lib/nftban/core/nftban_trust.sh:561:generated-header timestamp $(date -Iseconds) in trust file comment
 cli/lib/nftban/core/nftban_watchdog_checks.sh:627:generated-header timestamp $(date -Iseconds) in watchdog fallback comment
-cli/lib/nftban/cron/maintenance.sh:356:generated-header timestamp $(date) in ssh-port config comment
-cli/lib/nftban/cron/maintenance.sh:443:generated-header timestamp $(date) in ssh-port config comment
-cli/lib/nftban/cron/maintenance.sh:584:generated-header timestamp $(date) in maintenance file comment
+cli/lib/nftban/cron/maintenance.sh:358:generated-header timestamp $(date) in ssh-port config comment
+cli/lib/nftban/cron/maintenance.sh:445:generated-header timestamp $(date) in ssh-port config comment
+cli/lib/nftban/cron/maintenance.sh:586:generated-header timestamp $(date) in maintenance file comment
 cli/lib/nftban/helpers/suricata_effective_config.sh:155:generated-header timestamp $(date -Iseconds) in suricata effective config comment
 cli/lib/nftban/helpers/suricata_effective_config.sh:398:generated-header timestamp $(date -Iseconds) in suricata effective config comment
 cli/lib/nftban/lib/nftban_metrics_helpers.sh:297:generated-header timestamp $(date -Iseconds) in metrics file comment

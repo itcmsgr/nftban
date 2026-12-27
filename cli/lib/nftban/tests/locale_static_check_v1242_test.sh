@@ -68,6 +68,12 @@ printf '#!/usr/bin/env bash\nexport LC_ALL=C.UTF-8\ndf -h | grep Mounted\n' > cl
 expect "P2 the same program with a fixed locale passes" 0 "new=0"
 rm -f cli/sbin/nftban-zz
 
+U=install/systemd/nftban-core-feeds.service
+sed -i 's/export LC_ALL=C.UTF-8; //' "$U"
+expect "F8 a unit that loads a library without a locale fails" 1 "NEW ENTRY_NO_LOCALE cli/lib/nftban/lib/log_append.sh"; undo
+sed -i "s/export LC_ALL=C.UTF-8; \(.*\)'$/\1; export LC_ALL=C.UTF-8;'/" "$U"
+expect "F9 a locale that is set only behind it fails" 1 "NEW ENTRY_NO_LOCALE cli/lib/nftban/lib/log_append.sh"; undo
+
 printf '\nexport LC_ALL=el_GR.UTF-8\n' >> cli/lib/nftban/cli/cmd_debug.sh
 expect "F4 a shipped script that selects a language fails" 1 "NEW LOCALE_CHANGED cli/lib/nftban/cli/cmd_debug.sh"; undo
 

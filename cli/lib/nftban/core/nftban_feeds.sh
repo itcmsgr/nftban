@@ -30,6 +30,8 @@
 declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 # shellcheck source=/usr/lib/nftban/lib/log_append.sh
 declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
+# Without it (an update that is only half unpacked) the sync goes on; only the log lines are missing.
+declare -F nftban_log_tee >/dev/null || nftban_log_tee() { cat; }
 
 set -Eeuo pipefail
 
@@ -163,7 +165,7 @@ nftban_feeds_log() {
     # Log to dedicated feeds.log (timestamp already has brackets from library)
     # v1.39.0: Use append instead of tee to prevent duplicate output (UX-INST-5)
     # Write to log file silently, echo separately only if not in quiet/json mode
-    nftban_log_line "$NFTBAN_FEEDS_LOG" "${timestamp} [$level] $msg"
+    nftban_log_line "$NFTBAN_FEEDS_LOG" "${timestamp} [$level] $msg" || true
 
     # Also log via main nftban logging if available
     if declare -f nftban_log_${level,,} >/dev/null 2>&1; then

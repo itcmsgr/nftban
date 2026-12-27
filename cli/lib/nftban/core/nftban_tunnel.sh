@@ -556,7 +556,7 @@ nftban_tunnel_scan() {
     # Detect DNS source (v1.38.0: BUG-005 — improved messaging)
     if ! nftban_tunnel_detect_dns_source; then
         local msg="$ts_human|WARN|No local DNS resolver detected — cannot scan (no query logs available)"
-        nftban_log_line "$log_file" "$msg"
+        nftban_log_line "$log_file" "$msg" || true
         if [[ "$quiet" == "false" ]]; then
             echo "WARNING: No local DNS resolver detected (bind, unbound, dnsmasq, systemd-resolved)"
             echo ""
@@ -604,7 +604,7 @@ nftban_tunnel_scan() {
         fi
         local _umsg="DNS log unavailable: ${TUNNEL_DNS_LOG_PATH} (${_reason})"
         echo "ERROR: ${_umsg}" >&2
-        nftban_log_line "$log_file" "$ts_human|ERROR|${_umsg}"
+        nftban_log_line "$log_file" "$ts_human|ERROR|${_umsg}" || true
         return 1
     fi
     # v1.235: lines whose timestamp could not be read are left out of the window and
@@ -613,7 +613,7 @@ nftban_tunnel_scan() {
     _unparsed=$(grep -m1 '^UNPARSED ' "${tmp_dir}/parse.err" 2>/dev/null || true)
     if [[ -n "$_unparsed" ]]; then
         [[ "$quiet" == "false" ]] && echo "WARNING: ${_unparsed#UNPARSED }" >&2
-        nftban_log_line "$log_file" "$ts_human|WARN|${_unparsed#UNPARSED }"
+        nftban_log_line "$log_file" "$ts_human|WARN|${_unparsed#UNPARSED }" || true
     fi
     # v1.239 BUG-TUNNEL-PARSERS-NEVER-REPORT-NXDOMAIN: where the log has no response
     # code, every query is scored as NOERROR — say so instead of implying "no NXDOMAIN".
@@ -622,7 +622,7 @@ nftban_tunnel_scan() {
     if [[ -n "$_rcna" ]]; then
         local _nmsg="NXDOMAIN signal unavailable for ${TUNNEL_DNS_TYPE} logs: ${_rcna#RCODE_UNAVAILABLE } (queries scored as NOERROR)"
         [[ "$quiet" == "false" ]] && echo "NOTE: ${_nmsg}"
-        nftban_log_line "$log_file" "$ts_human|WARN|${_nmsg}"
+        nftban_log_line "$log_file" "$ts_human|WARN|${_nmsg}" || true
     fi
 
     local total_records
@@ -630,7 +630,7 @@ nftban_tunnel_scan() {
 
     if [[ "$total_records" -eq 0 ]]; then
         [[ "$quiet" == "false" ]] && echo "No DNS queries found in scan interval"
-        nftban_log_line "$log_file" "$ts_human|INFO|Scan complete — 0 queries found"
+        nftban_log_line "$log_file" "$ts_human|INFO|Scan complete — 0 queries found" || true
         return 0
     fi
 
@@ -681,19 +681,19 @@ nftban_tunnel_scan() {
 
         # Save state (even for NONE — allows tracking)
         nftban_tunnel_save_score "$ip" "$score" "$signals" "$level" "$ts" \
-            || nftban_log_line "$log_file" "$ts_human|WARN|ip=$ip score=$score not saved (state folder $state_dir)"
+            || nftban_log_line "$log_file" "$ts_human|WARN|ip=$ip score=$score not saved (state folder $state_dir)" || true
 
         scored=$((scored + 1))
 
         case "$level" in
             HIGH)
                 high_count=$((high_count + 1))
-                nftban_log_line "$log_file" "$ts_human|HIGH|ip=$ip score=$score signals=$signals"
+                nftban_log_line "$log_file" "$ts_human|HIGH|ip=$ip score=$score signals=$signals" || true
                 [[ "$quiet" == "false" ]] && printf "  HIGH  %-40s score=%d\n" "$ip" "$score"
                 ;;
             MEDIUM)
                 medium_count=$((medium_count + 1))
-                nftban_log_line "$log_file" "$ts_human|MEDIUM|ip=$ip score=$score signals=$signals"
+                nftban_log_line "$log_file" "$ts_human|MEDIUM|ip=$ip score=$score signals=$signals" || true
                 [[ "$quiet" == "false" ]] && printf "  MED   %-40s score=%d\n" "$ip" "$score"
                 ;;
             LOW)
@@ -706,7 +706,7 @@ nftban_tunnel_scan() {
     nftban_tunnel_cleanup_state
 
     # Summary log
-    nftban_log_line "$log_file" "$ts_human|INFO|Scan complete — $total_records queries, $scored IPs scored, HIGH=$high_count MED=$medium_count LOW=$low_count"
+    nftban_log_line "$log_file" "$ts_human|INFO|Scan complete — $total_records queries, $scored IPs scored, HIGH=$high_count MED=$medium_count LOW=$low_count" || true
 
     if [[ "$quiet" == "false" ]]; then
         echo ""

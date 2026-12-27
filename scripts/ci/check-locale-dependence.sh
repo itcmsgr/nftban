@@ -48,6 +48,8 @@ entries |= {p for p in ["packaging/deb/" + s for s in ("preinst", "postinst", "p
 for unit in glob.glob("install/systemd/*.service"):
     for l in read(unit):
         if not re.match(r"^Exec\w+=", l): continue
+        # a unit line that fixes the locale first fixes it for every file behind it
+        l = re.split(r"\bexport LC_ALL=C(?:\.UTF-8)?\s*;", l)[0]
         for rest in re.findall(r"/usr/lib/nftban/([\w./-]+)", l):
             for cand in ("cli/lib/nftban/" + rest, "install/" + rest, "cli/" + rest, rest):
                 if is_shell(cand): entries.add(cand); break

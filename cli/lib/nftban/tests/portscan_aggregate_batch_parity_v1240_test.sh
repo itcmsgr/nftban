@@ -44,7 +44,7 @@ PASS=0; FAIL=0; ok(){ PASS=$((PASS+1)); echo "  ✓ $1"; }; no(){ FAIL=$((FAIL+1
 W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
 mkdir -p "$W/etc/whitelist.d" "$W/bin"
 # PATH = links to the tools only + a fake nft; no journalctl (file source, as on EL enforcing).
-for b in bash date awk sort tr grep wc cat mkdir dirname tail head sed cut; do
+for b in bash date awk sort tr grep wc cat mkdir dirname tail head sed cut stat dd; do
     p=$(command -v "$b") && ln -s "$p" "$W/bin/$b"
 done
 cat > "$W/bin/nft" <<'FAKE'

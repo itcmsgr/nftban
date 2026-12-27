@@ -920,7 +920,7 @@ nftban_emit_firewall_conflict_alerts() {
             fi
 
             # Deterministic, grep-testable, non-metric line.
-            nftban_log_line "$alert_log" "[$timestamp] [$severity_str] [FW-CONFLICT] service=$svc detail=$detail"
+            nftban_log_line "$alert_log" "[$timestamp] [$severity_str] [FW-CONFLICT] service=$svc detail=$detail" || true
             [[ "$NFTBAN_LOG_WRITTEN" == 1 ]] || exit 4
 
             # Stamp throttle + severity. Failure here is non-fatal — the worst

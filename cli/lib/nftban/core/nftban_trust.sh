@@ -167,7 +167,7 @@ _trust_log() {
     nftban_make_dir "$(dirname "$TRUST_LOG")" || true
     local new_log=0
     [[ -e "$TRUST_LOG" || -L "$TRUST_LOG" ]] || new_log=1
-    nftban_log_line "$TRUST_LOG" "[${timestamp}] [${level}] ${message}"
+    nftban_log_line "$TRUST_LOG" "[${timestamp}] [${level}] ${message}" || true
     if [[ $new_log -eq 1 && $EUID -eq 0 ]] && getent group nftban-auditor >/dev/null 2>&1; then
         # a new log is readable for auditors; set inside the entered folder, never through a link
         ( nftban_enter_dir "${TRUST_LOG%/*}" && chown -h nftban:nftban-auditor "./${TRUST_LOG##*/}" ) 2>/dev/null || true

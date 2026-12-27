@@ -113,7 +113,7 @@ _nftban_dsp_log() {
     local log="${NFTBAN_DISPLACED_LOG-/var/log/nftban/installer.log}"
     printf '%s\n' "$1"
     if [[ -n "$log" && -d "$(dirname -- "$log")" ]]; then
-        nftban_log_line "$log" "$(date -u +%Y-%m-%dT%H:%M:%SZ) [displaced-config] $1"
+        nftban_log_line "$log" "$(date -u +%Y-%m-%dT%H:%M:%SZ) [displaced-config] $1" || true
     fi
 }
 

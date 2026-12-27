@@ -35,7 +35,7 @@ set -Eeuo pipefail
 # shellcheck source=/dev/null
 source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/cmd_common.sh" || return 1
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
-declare -F nftban_put_line nftban_make_dir >/dev/null 2>&1 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_writers.sh" || return 1
+declare -F nftban_put_line nftban_make_dir >/dev/null 2>&1 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_writers.sh" 2>/dev/null || true
 # v1.241 R4/R7: canonical set counter (nftban_nft_count_set / nftban_nft_ban_entries).
 # shellcheck source=/usr/lib/nftban/lib/nft_schema.sh
 if [[ -f "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_schema.sh" ]]; then

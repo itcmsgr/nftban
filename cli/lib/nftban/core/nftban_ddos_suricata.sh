@@ -136,7 +136,7 @@ _nftban_ddos_suricata_log() {
     local log_file="${DDOS_SURICATA_LOG_FILE:-${NFTBAN_LOG_DIR:-/var/log/nftban}/ddos-suricata.log}"
 
     nftban_make_dir "$(dirname "$log_file")" || true
-    nftban_log_line "$log_file" "[$(date '+%Y-%m-%d %H:%M:%S')] [SURICATA] [$level] $message"
+    nftban_log_line "$log_file" "[$(date '+%Y-%m-%d %H:%M:%S')] [SURICATA] [$level] $message" || true
 }
 
 # =============================================================================

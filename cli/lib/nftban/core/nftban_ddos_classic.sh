@@ -175,7 +175,7 @@ _nftban_ddos_classic_log() {
         timestamp="[$(date '+%Y-%m-%d %H:%M:%S')]"
     fi
 
-    nftban_log_line "$log_file" "${timestamp} [CLASSIC] [$level] $message"
+    nftban_log_line "$log_file" "${timestamp} [CLASSIC] [$level] $message" || true
 }
 
 # =============================================================================

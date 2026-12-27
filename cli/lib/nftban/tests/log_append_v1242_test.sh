@@ -83,6 +83,16 @@ if [[ -r "$L/lib/log_append.sh" ]]; then
     is "tee form: in the log when it returns" "$(cat "$W/log/t")" $'s1\ns2'
     out="$(printf 's1\n' | nftban_log_tee "$W/log/link")"; is "tee form, link: still on the screen" "$out" s1
     is "tee form, link: the target is unchanged" "$(cat "$W/out/marker")" marker
+    # A caller with variables of the same names, but of the type number (displaced_config.sh: local -i n).
+    typed(){ local -i d=1 n=2 rc=3 new=4 l=5 tmp=6; "$@"; T="$? $d $n $rc $new $l $tmp"; }
+    typedin(){ local -i d=1 n=2 rc=3 new=4 l=5 tmp=6; printf 'b\n' | "$@"; }
+    # shellcheck source=/dev/null
+    source "$L/lib/nft_writers.sh"
+    fresh; typed nftban_log_line "$W/log/typed.log" a; is "number variables of the caller: they stay" "$T" "0 1 2 3 4 5 6"
+    typedin nftban_log_append "$W/log/typed.log"; typedin nftban_log_tee "$W/log/typed.log" >/dev/null
+    is "number variables of the caller: line, batch and tee form are written" "$(cat "$W/log/typed.log" 2>/dev/null)" $'a\nb\nb'
+    seq 1 9 > "$W/log/typed.log"; typed nftban_log_keep "$W/log/typed.log" 2; is "number variables of the caller: a log is shortened" "$(cat "$W/log/typed.log")" $'8\n9'
+    typed nftban_put_line "$W/log/typed.state" 7; is "number variables of the caller: a state file is written" "$T $(cat "$W/log/typed.state" 2>/dev/null)" "0 1 2 3 4 5 6 7"
 else
     no "lib/log_append.sh is missing"
 fi
@@ -190,6 +200,16 @@ if ( source "$L/lib/log_append.sh"; declare -F nftban_enter_dir nftban_make_dir 
     else echo "  NOT_EXECUTED: owner of new logs and folders (needs root and the account nftban)"; fi
     is "no scratch file is left" "$(find "$N" -name '.*' | wc -l)" 0
 else no "there is no function that enters the folder"; fi
+
+echo "== 2b. without the library (an update that is only half unpacked) the work goes on"
+mkdir -p "$W/nolib2"; cp -a "$L/." "$W/nolib2/"; rm -rf -- "$W/nolib2/tests" "$W/nolib2/lib/log_append.sh"
+bare="$(grep -rnE 'nftban_log_(line|keep) ' "$W/nolib2" --include='*.sh' | grep -vE ':[0-9]+:[[:space:]]*#|declare -F|\|\| true$')"
+is "every log call is followed by || true" "$bare" ""
+fresh; o="$(bash -c 'set -Eeuo pipefail; source "$1/core/nftban_feeds.sh" 2>/dev/null; rc=0; ( echo x; exit 6 ) | nftban_log_tee "$2/f" || rc=$?; echo "$rc"' _ "$W/nolib2" "$W/log")"
+is "feeds: the output and the exit code of the sync stay" "$o" $'x\n6'
+sed -n '/^source .*lib\/log_append.sh"/,/^$/p' "$L/cron/maintenance.sh" > "$W/mload"
+o="$(NFTBAN_LIB_DIR="$W/nolib2" bash -c 'set -Eeuo pipefail; source "$1" 2>/dev/null; rc=0; ( echo x; exit 6 ) | nftban_log_append "$2/f" || rc=$?; echo "$rc"' _ "$W/mload" "$W/log")"
+is "maintenance: it starts, and the exit code of a step stays" "$o" 6
 
 echo "== 3. the feeds unit"
 U="$R/install/systemd/nftban-core-feeds.service"

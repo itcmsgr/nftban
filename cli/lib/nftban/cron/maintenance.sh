@@ -56,7 +56,9 @@ umask 027
 source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_probe.sh"
 _MAINT_PROBE_UNREADABLE=0
 # shellcheck source=/usr/lib/nftban/lib/log_append.sh
-source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/log_append.sh"
+source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/log_append.sh" || true
+# Without it (an update that is only half unpacked) the work goes on; only the log lines are missing.
+declare -F nftban_log_append >/dev/null || nftban_log_append() { cat >/dev/null; }
 
 # =============================================================================
 # CONFIGURATION
@@ -88,7 +90,7 @@ log() {
     local msg
     msg="[$(date '+%Y-%m-%d %H:%M:%S')] [$level] $*"
     echo "$msg"
-    nftban_log_line "$LOGFILE" "$(sed -r 's/\x1B\[[0-9;]*[A-Za-z]//g' <<<"$msg")"
+    nftban_log_line "$LOGFILE" "$(sed -r 's/\x1B\[[0-9;]*[A-Za-z]//g' <<<"$msg")" || true
 }
 
 # v1.193.0 PR-B (table-absent maintenance-log noise): a single 'no-table' sample

@@ -66,7 +66,7 @@ logc(){
 echo marker > "$W/ref"
 echo "== 1. logs"
 A="$L/helpers/nftban_audit.sh"
-logc audit nftban-actions.log '"action":"BAN"' "NFTBAN_AUDIT_LOG='$N/log/nftban-actions.log'; NFTBAN_AUDIT_ENABLED=true; source '$A'; $(grep -nE '^nftban_audit(_log|_action|_write)?\(\)' "$A" | head -n 1 | sed 's/.*://; s/().*//') BAN 192.0.2.1 test"
+logc audit nftban-actions.log '"action":"BAN"' "NFTBAN_AUDIT_LOG='$N/log/nftban-actions.log'; NFTBAN_AUDIT_ENABLED=true; source '$A'; $(grep -nE '^nftban_audit(_log|_action|_write)?\(\)' "$A" | sed -n '1{s/.*://; s/().*//; p}') BAN 192.0.2.1 test"
 logc ddos ddos.log "[DDOS] [INFO] one line" "$(fn "$L/core/nftban_ddos.sh" _nftban_ddos_log); NFTBAN_DDOS_LOG_FILE='$N/log/ddos.log'; _nftban_ddos_log INFO 'one line'"
 logc "ddos classic" ddos-classic.log "[CLASSIC] [INFO] one line" "$(fn "$L/core/nftban_ddos_classic.sh" _nftban_ddos_classic_log); DDOS_CLASSIC_LOG_FILE='$N/log/ddos-classic.log'; _nftban_ddos_classic_log INFO 'one line'"
 logc "ddos suricata" ddos-suricata.log "[SURICATA] [INFO] one line" "$(fn "$L/core/nftban_ddos_suricata.sh" _nftban_ddos_suricata_log); _nftban_ddos_suricata_log INFO 'one line'"
@@ -110,7 +110,7 @@ for l in rd tmp skip; do for m in "" "export NFTBAN_HTTP_COMPLETE_RECORDS_ONLY=t
     o="$(run "$HL; $m nftban_http_read_incremental '$W/src.log'")"; is "reader, link at .$l ${m:+(whole lines) }: the target is unchanged" "$(cat "$O/marker")" marker; done
     has "reader, link at .$l: the lines arrive" "$o" "last"; done
 rnew; { printf 'x%.0s' {1..500}; echo; } >> "$W/src.log"; run "$HL; fds(){ local f n=0; for f in /proc/\$BASHPID/fd/*; do [[ \"\$(readlink \"\$f\")\" != *http-read* ]] || n=\$((n+1)); done; echo \$n; }; head(){ ls -A '$W/root' '$N/lib/cur' >> '$W/seen'; fds >> '$W/fds'; command head \"\$@\"; }; nftban_http_read_incremental '$W/src.log'; fds > '$W/fdend'" >/dev/null
-is "reader: while it reads, its scratch file has no name (nothing is left when it is stopped)" "$(grep -c http-read "$W/seen") $([[ $(sort -n "$W/fds" | head -n 1) -ge 1 ]] && echo open)" "0 open"
+is "reader: while it reads, its scratch file has no name (nothing is left when it is stopped)" "$(grep -c http-read "$W/seen") $([[ $(sort -n "$W/fds" | sed -n 1p) -ge 1 ]] && echo open)" "0 open"
 is "reader: afterwards the scratch file is closed" "$(cat "$W/fdend")" 0
 rnew; rmdir "$N/lib/cur"; ln -s "$O/dir" "$N/lib/cur"; o="$(run "$HL; nftban_http_read_incremental '$W/src.log'")"
 is "reader, linked folder: the lines arrive, nothing arrives outside" "$(tail -n 1 <<< "$o") $(find "$O/dir" | wc -l)" "line 3 1"

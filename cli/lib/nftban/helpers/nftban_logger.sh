@@ -116,7 +116,7 @@ nftban_log() {
         log_dir="$(dirname "$NFTBAN_LOG_FILE")"
 
         if [[ -w "$log_dir" ]] || [[ -w "$NFTBAN_LOG_FILE" ]]; then
-            nftban_log_line "$NFTBAN_LOG_FILE" "$log_line"
+            nftban_log_line "$NFTBAN_LOG_FILE" "$log_line" || true
         fi
     fi
 
@@ -188,7 +188,7 @@ nftban_log_to_module_file() {
     log_dir="$(dirname "$module_log")"
 
     if [[ -w "$log_dir" ]] || [[ -w "$module_log" ]]; then
-        nftban_log_line "$module_log" "$log_line"
+        nftban_log_line "$module_log" "$log_line" || true
     fi
 }
 

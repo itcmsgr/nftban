@@ -143,7 +143,7 @@ _nftban_portscan_classic_log() {
 
     # Create log directory if needed
     nftban_make_dir "$(dirname "$log_file")" || true
-    nftban_log_line "$log_file" "[$(date '+%Y-%m-%d %H:%M:%S')] [CLASSIC] [$level] $message"
+    nftban_log_line "$log_file" "[$(date '+%Y-%m-%d %H:%M:%S')] [CLASSIC] [$level] $message" || true
 }
 
 # =============================================================================
@@ -193,7 +193,7 @@ _nftban_portscan_emit_event() {
     # journals with the cycle output.
     local event_log="${NFTBAN_LOG_DIR:-/var/log/nftban}/portscan-events.log"
     [[ -d "${event_log%/*}" ]] || nftban_make_dir "${event_log%/*}" || true
-    nftban_log_line "$event_log" "ts=${ts} src=${src} dst=${dst} proto=${proto} dpt=${dpt} flags=${flags}"
+    nftban_log_line "$event_log" "ts=${ts} src=${src} dst=${dst} proto=${proto} dpt=${dpt} flags=${flags}" || true
     if [[ "${NFTBAN_LOG_WRITTEN:-0}" != 1 ]]; then
         if [[ -z "${_NFTBAN_PS_EVENT_RECORD_WARNED:-}" ]]; then
             _NFTBAN_PS_EVENT_RECORD_WARNED=1

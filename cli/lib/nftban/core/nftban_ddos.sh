@@ -173,7 +173,7 @@ _nftban_ddos_log() {
     local message="$2"
 
     nftban_make_dir "$(dirname "$NFTBAN_DDOS_LOG_FILE")" || true
-    nftban_log_line "$NFTBAN_DDOS_LOG_FILE" "[$(date '+%Y-%m-%d %H:%M:%S')] [DDOS] [$level] $message"
+    nftban_log_line "$NFTBAN_DDOS_LOG_FILE" "[$(date '+%Y-%m-%d %H:%M:%S')] [DDOS] [$level] $message" || true
 }
 
 # =============================================================================

@@ -240,7 +240,7 @@ _mail_emulate_record() {
     printf '{"ts":"%s","transport":"emulate","module":"%s","recipient":"%s","subject":"%s","result":"%s"}\n' \
         "$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" \
         "${NFTBAN_MAIL_MODULE:-unknown}" "$recipient" "$esc_subj" "$result" \
-        | nftban_log_append "$sink"
+        | nftban_log_append "$sink" || true
     return 0
 }
 
@@ -1255,7 +1255,7 @@ _mail_log() {
     local log_file="${NFTBAN_LOG_DIR}/mail.log"
 
     nftban_make_dir "$(dirname "$log_file")" || true
-    nftban_log_line "$log_file" "[$timestamp] [$level] $*"
+    nftban_log_line "$log_file" "[$timestamp] [$level] $*" || true
 }
 
 # =============================================================================
@@ -1283,8 +1283,8 @@ _mail_delivery_log() {
     printf '{"ts":"%s","transport":"%s","recipient":"%s","result":"%s","reason":"%s"}\n' \
         "$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" \
         "$(_mail_sanitize "$transport")" "$red" "$(_mail_sanitize "$result")" "$(_mail_sanitize "$reason")" \
-        | nftban_log_append "$logf"
-    nftban_log_keep "$logf" "$maxl"
+        | nftban_log_append "$logf" || true
+    nftban_log_keep "$logf" "$maxl" || true
     return 0
 }
 

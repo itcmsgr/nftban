@@ -127,7 +127,7 @@ EOF
 
     # Write to audit log (with error handling)
     if [[ -w "$audit_dir" ]] || [[ -w "$NFTBAN_AUDIT_LOG" ]]; then
-        nftban_log_line "$NFTBAN_AUDIT_LOG" "$audit_entry"
+        nftban_log_line "$NFTBAN_AUDIT_LOG" "$audit_entry" || true
     fi
 }
 

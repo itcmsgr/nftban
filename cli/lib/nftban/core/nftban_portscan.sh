@@ -86,7 +86,7 @@ _nftban_portscan_log() {
     local message="$2"
 
     nftban_make_dir "$(dirname "$NFTBAN_PORTSCAN_LOG_FILE")" || true
-    nftban_log_line "$NFTBAN_PORTSCAN_LOG_FILE" "[$(date '+%Y-%m-%d %H:%M:%S')] [PORTSCAN] [$level] $message"
+    nftban_log_line "$NFTBAN_PORTSCAN_LOG_FILE" "[$(date '+%Y-%m-%d %H:%M:%S')] [PORTSCAN] [$level] $message" || true
 }
 
 # =============================================================================

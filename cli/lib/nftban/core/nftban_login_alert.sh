@@ -247,7 +247,7 @@ nftban_login_alert_log() {
     mkdir -p "$(dirname "$NFTBAN_LOGIN_ALERT_LOG")" || return 1
 
     # Log to file
-    nftban_log_line "$NFTBAN_LOGIN_ALERT_LOG" "[$timestamp] $message"
+    nftban_log_line "$NFTBAN_LOGIN_ALERT_LOG" "[$timestamp] $message" || true
 
     # Log to syslog
     logger -t nftban-login-alert "$message"

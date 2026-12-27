@@ -965,7 +965,7 @@ nftban_health_check_hung_processes() {
             local timestamp
             timestamp=$(date '+%Y-%m-%d %H:%M:%S')
             mkdir -p "$(dirname "$incident_log")" 2>/dev/null || true
-            nftban_log_line "$incident_log" "[$timestamp] [HUNG_PROCESS] pid=$pid elapsed=${elapsed}s cause=$root_cause wchan=$wchan fds=$fd_count cmd=\"$cmd\""
+            nftban_log_line "$incident_log" "[$timestamp] [HUNG_PROCESS] pid=$pid elapsed=${elapsed}s cause=$root_cause wchan=$wchan fds=$fd_count cmd=\"$cmd\"" || true
 
             # Syslog for centralized monitoring
             logger -t nftban-health -p user.warning \
@@ -979,10 +979,10 @@ nftban_health_check_hung_processes() {
                         # Still alive — force kill
                         kill -KILL "$pid" 2>/dev/null || true
                         hung_issues+=("AUTO-FIXED: Force-killed PID $pid (SIGKILL)")
-                        nftban_log_line "$incident_log" "[$timestamp] [AUTO-HEAL] action=SIGKILL pid=$pid cmd=\"$cmd\""
+                        nftban_log_line "$incident_log" "[$timestamp] [AUTO-HEAL] action=SIGKILL pid=$pid cmd=\"$cmd\"" || true
                     else
                         hung_issues+=("AUTO-FIXED: Terminated PID $pid (SIGTERM)")
-                        nftban_log_line "$incident_log" "[$timestamp] [AUTO-HEAL] action=SIGTERM pid=$pid cmd=\"$cmd\""
+                        nftban_log_line "$incident_log" "[$timestamp] [AUTO-HEAL] action=SIGTERM pid=$pid cmd=\"$cmd\"" || true
                     fi
                     ((killed_count++)) || true
                     logger -t nftban-health -p user.notice \

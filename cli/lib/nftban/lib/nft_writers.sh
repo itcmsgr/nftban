@@ -221,8 +221,9 @@ nftban_mktemp_dir() { mktemp -d -p "$(_nftban_scratch_dir)" "${1:-nftban}.XXXXXX
 # first (nftban_enter_dir, log_append.sh): a link below the first nftban* folder is refused. The text may have
 # more than one line. Returns 1 when not written.
 nftban_put_line() {
+    local d="${1%/*}" n="${1##*/}" tmp
     (
-        d="${1%/*}"; n="${1##*/}"; tmp=".$n.$BASHPID.${RANDOM}${RANDOM}"
+        tmp=".$n.$BASHPID.${RANDOM}${RANDOM}"
         [[ "$1" == */* ]] || d=.
         nftban_enter_dir "${d:-/}" 2>/dev/null || exit 1
         set -C; umask "${3:-022}"

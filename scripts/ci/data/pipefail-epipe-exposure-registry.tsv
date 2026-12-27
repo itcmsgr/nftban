@@ -225,7 +225,6 @@ product	cli/lib/nftban/cli/cmd_support.sh	fe607894937a7500	1	grep-q	B	n/a	UNVERI
 product	cli/lib/nftban/cli/cmd_system.sh	67d6ec82c77c97fe	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_test.sh	56a4c636db4c5a39	1	grep-q	E	n/a	UNVERIFIED	fn=test_cmd; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_timers.sh	a45b45f9d88f48de	1	grep-q	B	n/a	UNVERIFIED	-
-product	cli/lib/nftban/cli/cmd_update.sh	1c2f5eb918e5c6eb	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_update.sh	1f5f5e0d8581923a	1	head	E	n/a	UNVERIFIED	fn=_cmd_update_main; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_update.sh	3e7443d53c392253	2	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_update.sh	7ad344ff2fe0c34a	1	head	C	n/a	UNVERIFIED	-
@@ -428,7 +427,6 @@ product	cli/lib/nftban/exporters/nftban_unified_exporter_collect.sh	f9ac1c1d87ba
 product	cli/lib/nftban/exporters/nftban_unified_exporter_export.sh	819b32e8c5f7f5ab	1	awk-exit	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/helpers/autoheal.sh	45d8f9815668c76b	1	grep-q	E	n/a	UNVERIFIED	fn=(file scope); needs a producer-size probe on a representative host
 product	cli/lib/nftban/helpers/autoheal.sh	ab885c5834b0705f	1	grep-q	B	n/a	UNVERIFIED	-
-product	cli/lib/nftban/helpers/autoheal.sh	b7ff10a51d7c9acc	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/helpers/nftban_task_queue.sh	3091fd8964c11d9d	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
 product	cli/lib/nftban/helpers/nftban_task_queue.sh	415b30b24ec28215	1	head	A	n/a	UNVERIFIED	fn=_queue_write_metrics; security_or_count_surface=assign; INFERRED ~65024; depends on tree size
 product	cli/lib/nftban/helpers/nftban_task_queue.sh	e5b172af8f4d37d8	1	head	E	n/a	UNVERIFIED	fn=_queue_acquire_lock; needs a producer-size probe on a representative host

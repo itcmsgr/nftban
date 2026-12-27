@@ -87,6 +87,12 @@ echo "=== 5. an unreadable event time is skipped, never 'now' ==="
 for i in $(seq 0 24); do printf 'ts=notatime src=192.0.2.30 dst=192.0.2.1 proto=TCP dpt=%s flags=SYN\n' "$((42001 + i))"; done >> "$EV"
 r=$(run); [[ "$r" != *192.0.2.30* ]] && ok "unreadable times: no action for 192.0.2.30" || no "unreadable time counted as now" "[$r]"
 
+echo "=== 6. without lib/log_append.sh (an update that is only half unpacked) the ban still happens ==="
+mkdir "$W/half"; cp -a "$LIBDIR/." "$W/half/"; rm -rf -- "$W/half/tests" "$W/half/lib/log_append.sh"
+LIBDIR="$W/half"; SRC="$LIBDIR/core/nftban_portscan_classic.sh"
+batch 192.0.2.40 $(( $(date +%s) - 600 ))
+r=$(run); [[ "$r" == *"192.0.2.40"* ]] && ok "without the log library: 192.0.2.40 is banned" || no "without the log library" "[$r]"
+
 echo ""
 echo "RESULTS: PASS=$PASS FAIL=$FAIL"
 [[ $FAIL -eq 0 ]]

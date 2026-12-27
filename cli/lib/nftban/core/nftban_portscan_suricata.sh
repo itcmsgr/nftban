@@ -112,7 +112,7 @@ _nftban_portscan_suricata_log() {
         timestamp="[$(date '+%Y-%m-%d %H:%M:%S')]"
     fi
 
-    nftban_log_line "$log_file" "${timestamp} [SURICATA] [$level] $message"
+    nftban_log_line "$log_file" "${timestamp} [SURICATA] [$level] $message" || true
 }
 
 # =============================================================================

@@ -71,7 +71,7 @@ _update_log() {
 
     # Aggregate lifecycle log (unchanged destination/behavior).
     nftban_make_dir "$(dirname "$UPDATE_LOG_FILE")" || true
-    nftban_log_line "$UPDATE_LOG_FILE" "$_line"
+    nftban_log_line "$UPDATE_LOG_FILE" "$_line" || true
 
     # Active per-run human slice (update-runs/<run_id>/human.log). Only while a
     # forensic run is active (FORENSIC_HUMAN set by _forensic_begin). Fail-safe

@@ -1263,7 +1263,7 @@ _watchdog_append_trend() {
         "$actions_count"
 
     # Append to file (atomic via printf >> which flushes on newline)
-    nftban_log_line "$trend_file" "$json_line"
+    nftban_log_line "$trend_file" "$json_line" || true
     if [[ "${NFTBAN_LOG_WRITTEN:-0}" != 1 ]]; then
         watchdog_log "WARN" "Cannot append to trend file: $trend_file"
         return 1
@@ -1275,7 +1275,7 @@ _watchdog_append_trend() {
 
     if [[ $line_count -gt $NFTBAN_WATCHDOG_TRENDS_MAX_LINES ]]; then
         # Rotate: keep only the last N lines
-        nftban_log_keep "$trend_file" "$NFTBAN_WATCHDOG_TRENDS_KEEP_LINES"
+        nftban_log_keep "$trend_file" "$NFTBAN_WATCHDOG_TRENDS_KEEP_LINES" || true
         line_count=$(wc -l < "$trend_file" 2>/dev/null || echo 0)
         if [[ $line_count -le $NFTBAN_WATCHDOG_TRENDS_MAX_LINES ]]; then
             watchdog_log "INFO" "Rotated trend file: kept last $NFTBAN_WATCHDOG_TRENDS_KEEP_LINES lines"

@@ -113,7 +113,8 @@ _nftban_log_refused() {
 
 # ... | _nftban_log_to FILE: append stdin. Status: 0 written, else the numbers above (1 = cannot be opened).
 _nftban_log_to() (
-    d=.; n="${1##*/}"; rc=0
+    # local also in this subshell: a caller may have a variable n or d with another type (local -i n).
+    local d=. n="${1##*/}" rc=0 new=0
     [[ "$1" != */* ]] || d="${1%/*}"
     nftban_enter_dir "${d:-/}" || rc=$?
     case $rc in 0) ;; 2) exit 5 ;; *) exit 4 ;; esac
@@ -122,7 +123,6 @@ _nftban_log_to() (
     # A new log made by root: readers and later writers run as nftban, so it is theirs (readable where the
     # process may not change the owner). The nftban log folders are 0750, so 0644 opens it to nobody else;
     # in an own folder of the administrator it is 0640.
-    new=0
     if [[ $EUID -eq 0 && ! -e "./$n" ]]; then new=1; umask 022; [[ "$1" == */nftban*/* ]] || umask 027; fi
     dd of="./$n" bs=64k oflag=append,nofollow,nonblock conv=notrunc status=none 2>/dev/null || exit 1
     [[ $new -eq 0 ]] || chown -h nftban:nftban "./$n" 2>/dev/null || true
@@ -149,8 +149,8 @@ nftban_log_append() {
 }
 
 nftban_log_keep() {
+    local d=. n="${1##*/}" l
     (
-        d=.; n="${1##*/}"
         [[ "$1" != */* ]] || d="${1%/*}"
         nftban_enter_dir "${d:-/}" || exit 0
         [[ -f "./$n" && ! -L "./$n" ]] || exit 0
