@@ -1749,7 +1749,7 @@ firewall:
     rollback:
       mutates: true
       requires_root: true
-      description: "Roll back the pending 'rebuild --confirm' change now; --abandon clears a FAILED rollback after manual recovery"
+      description: "Roll back the pending 'rebuild --confirm' change now; --abandon clears the hold of a FAILED rollback after manual recovery, or a hold without a record"
       arguments:
         id:
           type: string
@@ -1758,7 +1758,7 @@ firewall:
       options:
         --abandon:
           type: bool
-          description: "Clear a FAILED rollback after you recovered the ruleset by hand"
+          description: "Clear the hold of a FAILED rollback after you recovered the ruleset by hand, or a hold without a record; refused while parts of an apply are there"
       examples:
         - "nftban firewall rollback"
     render-boot:

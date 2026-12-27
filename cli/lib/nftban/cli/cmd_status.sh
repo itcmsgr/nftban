@@ -796,7 +796,17 @@ output_brief() {
     local display_state="$base_state"
     [[ -n "$reason" ]] && display_state="${base_state}:${reason}"
 
-    echo "${display_state} | v${NFTBAN_VERSION:-unknown} | ${ban_count} banned | ${whitelist_count} whitelisted | ${health_word}"
+    # v1.242: a rollback hold is named in every state (DOWN and UNKNOWN too), as a last field.
+    local hold_field="" _hk _hi=""
+    _hk="$(_status_hold_kind)" || _hk=unknown
+    if [[ "$_hk" != none ]]; then
+        # shellcheck source=/dev/null
+        declare -F nftban_cc_hold_text >/dev/null 2>&1 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/lifecycle_facts.sh" 2>/dev/null || true
+        _hi="$(sed -n 's/^apply_id=//p' "${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/commit-confirm.state" 2>/dev/null)" || _hi=""
+        hold_field=" | HOLD: $(nftban_cc_hold_text "$_hk" "$_hi" 2>/dev/null || printf 'a rollback hold is set')"
+    fi
+
+    echo "${display_state} | v${NFTBAN_VERSION:-unknown} | ${ban_count} banned | ${whitelist_count} whitelisted | ${health_word}${hold_field}"
 
     # v1.66.0: Exit code contract — 0=PROTECTED, 1=DEGRADED, 2=DOWN
     case "$base_state" in
@@ -998,15 +1008,28 @@ _status_package_consistency() {
     printf 'CONSISTENT|nftban-core %s (%s), installed files %s|-\n' "${pkg_ver:-?}" "$mgr" "${files_ver:-?}"
 }
 
+# Kind of the rollback hold (lib/lifecycle_facts.sh): none when there is none, unknown when it cannot be classified.
+_status_hold_kind() {
+    local d="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state" k=""
+    [[ -e "$d/commit-confirm.rollback-failed" || -L "$d/commit-confirm.rollback-failed" ]] || { printf 'none'; return 0; }
+    # shellcheck source=/dev/null
+    declare -F nftban_cc_hold_kind >/dev/null 2>&1 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/lifecycle_facts.sh" 2>/dev/null || true
+    k="$(nftban_cc_hold_kind "$d" 2>/dev/null)" || k=""
+    printf '%s' "${k:-unknown}"
+}
+
 # Overall verdict: the validator's runtime state, lowered to DEGRADED:D-PACKAGE when
 # the installation is confirmed incomplete. Never raised; never claims protection
 # stopped (DOWN stays the validator's call).
 # Args: RUNTIME_STATE PACKAGE_LINE
 _status_overall_state() {
-    local runtime="$1" pkg="$2"
+    local runtime="$1" pkg="$2" hold
+    hold="$(_status_hold_kind)" || hold=unknown
     if [[ "${runtime%%:*}" == "PROTECTED" && "${pkg%%|*}" == "INCOMPLETE" ]]; then
         printf 'DEGRADED:D-PACKAGE'
-    elif [[ "${runtime%%:*}" == "PROTECTED" && -e "${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/commit-confirm.rollback-failed" ]]; then
+    elif [[ "${runtime%%:*}" == "PROTECTED" && ( "$hold" == no-record || "$hold" == traces ) ]]; then
+        printf 'DEGRADED:D-HOLD-NO-RECORD'      # v1.242: a hold, but no record of an apply: cause unknown
+    elif [[ "${runtime%%:*}" == "PROTECTED" && "$hold" != none ]]; then
         # v1.241 (row 1313 follow-up): a failed or incomplete commit-confirm rollback (the D10
         # hold marker of lib/commit_confirm.sh, CC_FAILED_MARK) is not a PROTECTED host: the
         # writers are held and the restored state differs from the baseline. Same contract as

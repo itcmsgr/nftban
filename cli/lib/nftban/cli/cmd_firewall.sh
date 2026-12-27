@@ -488,7 +488,8 @@ _firewall_publish_conf() {
 # v1.235 D10: while a commit-confirm rollback has FAILED, no other path may load or
 # publish rules (the kernel state is kept for recovery). Retrying the rollback is exempt.
 _fw_cc_guard() {
-    [[ -e "${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/commit-confirm.rollback-failed" ]] || return 0
+    local _hf="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/commit-confirm.rollback-failed"
+    [[ -e "$_hf" || -L "$_hf" ]] || return 0
     # shellcheck source=/dev/null
     source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/commit_confirm.sh" 2>/dev/null || { echo "REFUSED: $1: a commit-confirm rollback FAILED" >&2; return 1; }
     cc_refuse_if_rollback_failed "$1"
@@ -6675,7 +6676,9 @@ Safe change (automatic rollback):
   confirm [<apply_id>]
                 Keep the pending change (test a NEW connection first)
   rollback [<apply_id>] [--abandon]
-                Roll the pending change back now; --abandon clears a FAILED rollback
+                Roll the pending change back now; --abandon (root, by hand) clears the hold
+                of a FAILED rollback, or a hold without a record; it refuses when parts of
+                an apply are still there and says the way out
                 after you recovered the ruleset by hand
 
 Firewall authority (v1.235):

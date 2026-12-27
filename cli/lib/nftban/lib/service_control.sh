@@ -696,12 +696,23 @@ nftban_enable_all() {
     # After the operator recovered with `disable all --flush-rules` (stored choice OFF),
     # a successful enable is the documented way out: it clears the failed-rollback state.
     local _cc_failed="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/commit-confirm.rollback-failed"
-    if [[ -e "$_cc_failed" ]]; then
+    if [[ -e "$_cc_failed" || -L "$_cc_failed" ]]; then
+        # shellcheck source=/dev/null
+        if nftban_master_switch_on && source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/commit_confirm.sh" 2>/dev/null \
+           && declare -F _cc_hold_kind >/dev/null && [[ "$(_cc_hold_kind)" != failed ]]; then
+            cc_refuse_if_rollback_failed "nftban enable" || true
+            return 1
+        fi
         if nftban_master_switch_on; then
             echo "REFUSED: nftban enable: a commit-confirm ROLLBACK FAILED and NFTBan is still enabled." >&2
             echo "  Retry: nftban firewall rollback   |   after recovery: nftban firewall rollback --abandon" >&2
             echo "  or remove NFTBan enforcement from the console: nftban disable all --flush-rules" >&2
             return 1
+        fi
+        local _cc_what="the failed commit-confirm rollback state"
+        # shellcheck source=/dev/null
+        if source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/commit_confirm.sh" 2>/dev/null && declare -F _cc_hold_kind >/dev/null; then
+            case "$(_cc_hold_kind)" in failed) ;; *) _cc_what="the hold ($(_cc_hold_say text "$(_cc_hold_kind)"))" ;; esac
         fi
         rm -f "$_cc_failed"
         # shellcheck source=/dev/null
@@ -709,7 +720,7 @@ nftban_enable_all() {
             cc_set status abandoned 2>/dev/null || true
             cc_set at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" 2>/dev/null || true
         fi
-        echo "  Clearing the failed commit-confirm rollback state (NFTBan was disabled for recovery)."
+        echo "  Clearing ${_cc_what} (NFTBan was disabled for recovery)."
     fi
     # v1.241 GAP-1 (owner 2026-12-15): an apply left PENDING while NFTBan was disabled (the boot unit,
     # the rollback timers and a manual retry defer while the stored choice is not ON) is decided HERE,

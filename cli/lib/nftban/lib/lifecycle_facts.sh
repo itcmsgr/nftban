@@ -56,6 +56,65 @@ _nftban_lf_load_authorities() {
     return 0
 }
 
+# --- the hold after a failed rollback (state/commit-confirm.rollback-failed) ------------------
+# One classification for every reader: commit_confirm.sh, `nftban enable`, status and health.
+# nftban_cc_hold_kind STATE_DIR: prints one word.
+#   none        no hold                      failed     the record says rollback-failed
+#   pending     the apply is still pending   stale      the record says confirmed, rolled-back or abandoned
+#   unreadable  the record cannot be read    unknown    the record has no status that is known
+#   traces      no record, but parts of an apply are there (see nftban_cc_hold_traces)
+#   no-record   no record and no trace
+nftban_cc_hold_kind() {
+    local d="$1" rec st=""
+    [[ -e "$d/commit-confirm.rollback-failed" || -L "$d/commit-confirm.rollback-failed" ]] || { printf 'none'; return 0; }
+    rec="$d/commit-confirm.state"
+    if [[ -e "$rec" || -L "$rec" ]]; then
+        [[ -f "$rec" && ! -L "$rec" && -r "$rec" ]] || { printf 'unreadable'; return 0; }
+        st="$(sed -n 's/^status=//p' "$rec" 2>/dev/null)" || { printf 'unreadable'; return 0; }
+        case "$st" in
+            rollback-failed) printf 'failed' ;;
+            pending)         printf 'pending' ;;
+            confirmed|rolled-back|abandoned) printf 'stale' ;;
+            *)               printf 'unknown' ;;
+        esac
+    elif [[ -n "$(nftban_cc_hold_traces "$d")" ]]; then printf 'traces'
+    else printf 'no-record'; fi
+}
+
+# nftban_cc_hold_traces STATE_DIR: one line for each part of an apply that is there without a record.
+# Timers that cannot be listed count as a trace: "none" is said only when it was read.
+nftban_cc_hold_traces() {
+    local d="$1" t="" u _rest
+    [[ ! -e "$d/commit-confirm" && ! -L "$d/commit-confirm" ]] || printf 'folder %s\n' "$d/commit-confirm"
+    if t="$(systemctl list-units --all --plain --no-legend 'nftban-commit-rollback-*' 2>/dev/null)"; then
+        while IFS=$' \t' read -r u _rest; do [[ -z "$u" ]] || printf 'unit %s\n' "$u"; done <<<"$t"
+    else
+        printf 'the rollback timers could not be listed\n'
+    fi
+    return 0
+}
+
+# nftban_cc_hold_text KIND [APPLY_ID]: what the hold is. nftban_cc_hold_next: the step that ends it.
+nftban_cc_hold_text() {
+    case "$1" in
+        failed)     printf 'the rollback of apply %s FAILED' "${2:-UNKNOWN}" ;;
+        pending)    printf 'the rollback of apply %s was interrupted and the apply is still pending' "${2:-UNKNOWN}" ;;
+        stale)      printf 'a rollback hold is left over: apply %s is finished' "${2:-UNKNOWN}" ;;
+        unreadable) printf 'a rollback hold is set and the record of the apply cannot be read' ;;
+        traces)     printf 'a rollback hold without a record is set, cause unknown, and parts of an apply are there' ;;
+        no-record)  printf 'a rollback hold without a record is set, cause unknown' ;;
+        *)          printf 'a rollback hold is set and the state of the apply is not known' ;;
+    esac
+}
+nftban_cc_hold_next() {
+    case "$1" in
+        failed)     printf 'nftban firewall rollback %s (retry), or after recovery: nftban firewall rollback --abandon' "${2:-}" ;;
+        pending)    printf 'nftban firewall rollback %s' "${2:-}" ;;
+        stale|no-record) printf 'nftban firewall rollback --abandon' ;;
+        *)          printf 'nftban disable all, then nftban enable and its confirm, with no restart of the server in between' ;;
+    esac
+}
+
 # nftban_lifecycle_collect: sets the LF_* globals and the LF_NOTES array.
 nftban_lifecycle_collect() {
     local rc
@@ -239,6 +298,11 @@ nftban_lifecycle_collect() {
     # --- named mismatches ---------------------------------------------------------------
     # v1.235 audit K6: D10 KEEPS the kernel state (owner); report the recorded kernel fact, never
     # "rules removed". Unrestored conflicts mean the rollback is INCOMPLETE: a divergence.
+    local _hold; _hold="$(nftban_cc_hold_kind "${NFTBAN_STATE_DIR:-/var/lib/nftban/state}")" || _hold=unknown
+    case "$_hold" in
+        none|failed) ;;
+        *) LF_NOTES+=("DIVERGENCE: HOLD: $(nftban_cc_hold_text "$_hold" "$c_id"): NFTBan writers are held. Next, as root: $(nftban_cc_hold_next "$_hold" "$c_id")") ;;
+    esac
     [[ "$LF_CC_STATUS" == rollback-failed ]] && LF_NOTES+=("DIVERGENCE: ROLLBACK FAILED (D10 hold): NFTBan writers are held until the operator retries the rollback or abandons it; kernel: ${LF_CC_KERNEL:-UNKNOWN (not recorded)}")
     [[ -n "$LF_CC_CONFLICTS" ]] && LF_NOTES+=("DIVERGENCE: rollback INCOMPLETE: file(s) edited again after the apply were NOT restored, left untouched: ${LF_CC_CONFLICTS}")
     [[ -n "$LF_CC_RESTORE_DIFF" ]] && LF_NOTES+=("DIVERGENCE: rollback INCOMPLETE: restored file(s) differ from the baseline (mode/owner/group/ACL/SELinux): ${LF_CC_RESTORE_DIFF}; repair as the rollback printed, then retry it")

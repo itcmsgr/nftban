@@ -309,6 +309,7 @@ if [[ $rc -ne 0 && ! -e "$REC" ]] && has "$SB/cc.out" "could not be armed" && ! 
 else ko "D7 arm failure (rc=$rc)"; fi
 
 fresh; cc 'cc_record_applied_baseline "'"$SB"'/loaded.nft"' || true; : > "$SB/data/state/commit-confirm.rollback-failed"
+printf 'apply_id=X1\nstatus=rollback-failed\n' > "$REC"   # v1.242: a hold without a record has its own text
 rc=0; cc 'cc_apply_begin 120' || rc=$?
 if [[ $rc -ne 0 ]] && has "$SB/cc.out" "ROLLBACK FAILED"; then ok "D8 apply refused while a rollback has failed"
 else ko "D8 rollback-failed refusal (rc=$rc)"; fi

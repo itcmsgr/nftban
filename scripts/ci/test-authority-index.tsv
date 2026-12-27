@@ -622,6 +622,7 @@ report_writer_truth_v1228_5_test	cli/lib/nftban/tests/report_writer_truth_v1228_
 restorecon_no_lock_fd_v1240_test	cli/lib/nftban/tests/restorecon_no_lock_fd_v1240_test.sh	core	test	firewall	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 rhel_distro_config_v1239_test	cli/lib/nftban/tests/rhel_distro_config_v1239_test.sh	core	test	distro-config	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 rollback_help_guard_v1_139_2_test	cli/lib/nftban/tests/rollback_help_guard_v1_139_2_test.sh	update	test	rollback	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
+rollback_hold_abandon_v1242_test	cli/lib/nftban/tests/rollback_hold_abandon_v1242_test.sh	firewall	test	lifecycle	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 rollback_unexpected_args_v1241_test	cli/lib/nftban/tests/rollback_unexpected_args_v1241_test.sh	update	test	rollback	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 router_log_alias_v1241_test	cli/lib/nftban/tests/router_log_alias_v1241_test.sh	cli	test	cli-help	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 row486_disable_bypass_v1235_test	cli/lib/nftban/tests/row486_disable_bypass_v1235_test.sh	firewall	test	lifecycle	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	600		

@@ -24,6 +24,9 @@ export LC_ALL=C.UTF-8
 # v1.236: the rollback transaction goes through the write boundary.
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
 source "${BASH_SOURCE[0]%/*}/nft_writers.sh"
+# The kinds of a hold and their texts. Without it every hold is "unknown": refused, never removed.
+# shellcheck source=/usr/lib/nftban/lib/lifecycle_facts.sh
+source "${BASH_SOURCE[0]%/*}/lifecycle_facts.sh" 2>/dev/null || true
 
 CC_STATE_DIR="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state"
 CC_RECORD="${CC_STATE_DIR}/commit-confirm.state"
@@ -239,10 +242,33 @@ cc_unlock() { flock -u 9 2>/dev/null || true; exec 9>&-; return 0; }
 
 cc_status() { cc_get status; }
 
+# What the hold is, and the way out of it (texts: lifecycle_facts.sh).
+_cc_hold_say() { "nftban_cc_hold_$1" "$2" "$(cc_get apply_id)" 2>/dev/null || printf 'a rollback hold is set'; }
+_cc_hold_way() {
+    case "$1" in
+        failed|pending|stale|no-record) echo "  Next, as root: $(_cc_hold_say next "$1")" ;;
+        *)
+            echo "  The way out, as root:"
+            echo "    1. nftban disable all    Without --flush-rules: the loaded rules stay. It ends with exit code 1 and a warning"
+            echo "                             about the boot rules. That is expected here."
+            echo "    2. nftban enable         It loads the rules again."
+            echo "    3. Confirm it with the command that enable prints. Without that the rules are rolled back."
+            echo "  Do not restart the server between these steps: until enable has ended, no NFTBan rule loads at a boot." ;;
+    esac
+    return 0
+}
+
 # Refusal used by every rule-loading path while a rollback has failed (owner D10:
 # no silent change of the kernel state that recovery depends on).
+_cc_hold_kind() { local k; k="$(nftban_cc_hold_kind "$CC_STATE_DIR" 2>/dev/null)" || k=unknown; printf '%s' "${k:-unknown}"; }
 cc_refuse_if_rollback_failed() {
-    [[ -e "$CC_FAILED_MARK" ]] || return 0
+    local kind; kind="$(_cc_hold_kind)"
+    [[ "$kind" != none ]] || return 0
+    if [[ "$kind" != failed ]]; then
+        echo "REFUSED: $1: $(_cc_hold_say text "$kind"); the current kernel state is kept." >&2
+        _cc_hold_way "$kind" >&2
+        return 1
+    fi
     echo "REFUSED: $1: a commit-confirm ROLLBACK FAILED (apply $(cc_get apply_id)); the current kernel state is kept for recovery." >&2
     echo "  Reason: $(cc_get error)" >&2
     echo "  Recover: 'nftban firewall rollback $(cc_get apply_id)' (retry), or from the console" >&2
@@ -259,7 +285,7 @@ cc_apply_begin() {
     command -v flock >/dev/null 2>&1 && command -v systemd-run >/dev/null 2>&1 \
         || { echo "REFUSED: rebuild --confirm needs flock and systemd-run" >&2; return 1; }
     cc_lock || { echo "REFUSED: commit-confirm lock busy" >&2; return 1; }
-    if [[ -e "$CC_FAILED_MARK" ]]; then cc_unlock; cc_refuse_if_rollback_failed "rebuild --confirm"; return 1; fi
+    if [[ "$(_cc_hold_kind)" != none ]]; then cc_unlock; cc_refuse_if_rollback_failed "rebuild --confirm"; return 1; fi
     if [[ "$(cc_status)" == "pending" ]]; then
         echo "REFUSED: apply $(cc_get apply_id) is still pending (deadline $(cc_utc "$(cc_get deadline_epoch)")). Confirm or roll it back first:" >&2
         echo "  nftban firewall confirm $(cc_get apply_id)    |    nftban firewall rollback $(cc_get apply_id)" >&2
@@ -1237,18 +1263,62 @@ cc_boot() {
     cc_rollback "$(cc_get apply_id)" --boot
 }
 
-# Explicit abandon of a failed rollback (operator decision after recovery).
+# Removes the hold: the name only, no link is followed. Says so and returns 1 when it is still there.
+_cc_remove_hold() {
+    rm -f -- "$CC_FAILED_MARK" 2>/dev/null
+    [[ -e "$CC_FAILED_MARK" || -L "$CC_FAILED_MARK" ]] || return 0
+    echo "ERROR: the hold could not be removed and stays: $CC_FAILED_MARK" >&2
+    return 1
+}
+_cc_firewall_now() { local s; s="$("$CC_NFTBAN_BIN" status --brief 2>/dev/null </dev/null 9>&-)" || true; printf '%s' "${s:-UNKNOWN (not read; see: nftban status)}"; }
+
+# A hold without a record and without a trace of an apply (lock held by the caller): the facts of the file
+# go to the journal and the screen, then its name is removed. No rule, no record and no unit is changed.
+_cc_abandon_no_record() {
+    local facts
+    facts="$(TZ=UTC stat -c '%F, owner %U:%G, mode %a, %s bytes, changed %y' -- "$CC_FAILED_MARK" 2>/dev/null)" || facts="owner, mode, size and time could not be read"
+    echo "Hold: $(_cc_hold_say text no-record)."
+    echo "  File: $CC_FAILED_MARK ($facts)"
+    echo "  Firewall before: $(_cc_firewall_now)"
+    logger -t nftban -p auth.warning "NFTBan rollback hold without a record removed by the operator: $CC_FAILED_MARK ($facts)" 2>/dev/null || true
+    _cc_remove_hold || return 1
+    echo "Removed. No firewall rule was changed."
+    echo "  Firewall now: $(_cc_firewall_now)"
+    echo "  Services that were held do not start by themselves. See: nftban status"
+}
+
+# Explicit abandon of a failed rollback (operator decision after recovery). By hand only: no unit, timer,
+# repair or package script calls it (tests/rollback_hold_abandon_v1242_test.sh).
 cc_abandon() {
-    local id="${1:-}"
-    cc_lock || return 1
+    local id="${1:-}" kind rc=0
+    [[ "$EUID" == "$(_cc_uid)" ]] || { echo "ERROR: nftban firewall rollback --abandon needs root; nothing was changed." >&2; return 1; }
+    cc_lock || { echo "ERROR: commit-confirm lock busy; nothing was changed. Try again." >&2; return 1; }
+    kind="$(_cc_hold_kind)"
+    case "$kind" in
+        none|failed|stale) ;;
+        no-record)
+            if [[ -n "$id" ]]; then
+                echo "REFUSED: there is no record of an apply, so the ID $id cannot be checked. Nothing was changed." >&2
+                echo "  Next, as root: nftban firewall rollback --abandon" >&2
+                cc_unlock; return 1
+            fi
+            _cc_abandon_no_record || rc=1
+            cc_unlock; return "$rc" ;;
+        *)
+            echo "REFUSED: $(_cc_hold_say text "$kind"). The hold stays and nothing was changed." >&2
+            [[ "$kind" != traces ]] || nftban_cc_hold_traces "$CC_STATE_DIR" | sed 's/^/  Found: /' >&2
+            _cc_hold_way "$kind" >&2
+            cc_unlock; return 1 ;;
+    esac
     # v1.239: the lock-busy hold (_cc_rollback_lock_busy) is written without the lock; a confirm or
     # rollback that held it may finish afterwards and leave the record confirmed/rolled-back with the
     # marker still present. That hold is stale: clear it here, so no file has to be removed by hand.
     local st smsg; st="$(cc_status)"
     # Only a RESOLVED record makes the hold stale. A marker beside a still-pending record means the hold
     # was interrupted before its record writes: the change is live and unreverted, so the hold stays.
-    if [[ -e "$CC_FAILED_MARK" && ( "$st" == "confirmed" || "$st" == "rolled-back" || "$st" == "abandoned" ) ]]; then
-        rm -f "$CC_FAILED_MARK"; cc_unlock
+    if [[ "$kind" == stale ]]; then
+        _cc_remove_hold || { cc_unlock; return 1; }
+        cc_unlock
         _cc_stop_rollback_timers "$(cc_get apply_id)"; _cc_reset_failed_units "$(cc_get apply_id)"
         smsg="Cleared a stale rollback-failed hold for apply $(cc_get apply_id): the record shows ${st:-no status}; normal operation may resume."
         logger -t nftban -p auth.warning "$smsg" 2>/dev/null || true
@@ -1259,7 +1329,8 @@ cc_abandon() {
         echo "Nothing to abandon." >&2; cc_unlock; return 1
     fi
     cc_set status abandoned; cc_set at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    rm -f "$CC_FAILED_MARK"; cc_unlock
+    _cc_remove_hold || { cc_unlock; return 1; }
+    cc_unlock
     # v1.241 (RC1 pre-staging O4): an abandoned apply is resolved: its remaining retry timers are stopped
     # (they used to stay armed and fire as no-ops) and the failed state of its rollback units cleared.
     _cc_stop_rollback_timers "$(cc_get apply_id)"; _cc_reset_failed_units "$(cc_get apply_id)"

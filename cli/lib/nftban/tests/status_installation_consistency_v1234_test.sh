@@ -137,8 +137,13 @@ else no "S8 source install" "$(grep -E '^(PKG|OVERALL)=' <<< "$out" | tr '\n' ';
 # v1.241 (row 1313 follow-up): a failed commit-confirm rollback (D10 hold marker) lowers the
 # overall verdict through the same contract: DEGRADED (D-ROLLBACK-FAILED), brief exit 1.
 mkdir -p "$W/data/state"; : > "$W/data/state/commit-confirm.rollback-failed"
+out0=$(probe deb-ok 1.234.0 COMMITTED 1.234.0)      # v1.242: the hold without a record of an apply
+printf 'apply_id=20261227-1\nstatus=rollback-failed\n' > "$W/data/state/commit-confirm.state"
 out=$(probe deb-ok 1.234.0 COMMITTED 1.234.0)
-rm -f "$W/data/state/commit-confirm.rollback-failed"
+rm -f "$W/data/state/commit-confirm.rollback-failed" "$W/data/state/commit-confirm.state"
+if grep -qE '^BRIEF=DEGRADED:D-HOLD-NO-RECORD .*HOLD: a rollback hold without a record is set, cause unknown.* RC=1$' <<< "$out0" \
+   && grep -q '^OVERALL_DOWN=DOWN$' <<< "$out0"; then ok "S10 hold without a record: its own state, brief names it, rc 1"
+else no "S10 hold without a record" "$(grep -E '^(OVERALL|OVERALL_DOWN|BRIEF)=' <<< "$out0" | tr '\n' ';')"; fi
 if grep -q '^OVERALL=DEGRADED:D-ROLLBACK-FAILED$' <<< "$out" && grep -qE '^BRIEF=DEGRADED:D-ROLLBACK-FAILED .* RC=1$' <<< "$out" \
    && grep -q '^OVERALL_DOWN=DOWN$' <<< "$out"; then
     ok "S9 rollback-failed marker: overall DEGRADED:D-ROLLBACK-FAILED, brief rc 1 (DOWN stays DOWN)"
