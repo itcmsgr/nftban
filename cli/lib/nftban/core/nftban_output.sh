@@ -1260,9 +1260,17 @@ nftban_install_recovery_instruction() {
 }
 export -f nftban_install_recovery_instruction 2>/dev/null || true
 
-# nftban_authority_way_out: the one way out of an install or upgrade that did not finish, the one that the
-# installer recorded, so that no screen names two (v1.242, QA3-080). Without a record it is the repair.
+# nftban_authority_way_out [REASON]: the one way out when NFTBan may not write, so that no screen names two
+# (v1.242, QA3-080). REASON is the one of nftban_firewall_authority: a choice of the administrator has its own
+# way back. For an install or upgrade that did not finish it is the way that the installer recorded, and
+# without a record the repair.
 nftban_authority_way_out() {
+    case "${1:-}" in
+        disabled)         printf 'nftban enable'; return 0 ;;
+        refused)          printf 'as root, to approve the takeover: NFTBAN_TAKEOVER=1 %s' "$NFTBAN_INSTALL_REPAIR_CMD"; return 0 ;;
+        emergency-bypass) printf 'reboot without the kernel parameter nftban=disabled'; return 0 ;;
+        switch-unusable)  printf 'correct NFTBAN_ENABLED in conf.d/services.conf(.local)'; return 0 ;;
+    esac
     local f="${NFTBAN_STATE_DIR:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/state}/install_state" c=REPAIR
     [[ ! -e "$f" ]] || c=$(nftban_install_recovery_class "$f")
     case "$c" in

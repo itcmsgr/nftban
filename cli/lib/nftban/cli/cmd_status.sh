@@ -1113,7 +1113,7 @@ _status_section_firewall_authority() {
         disabled)  echo "  To resume:           nftban enable" ;;
         refused)   echo "  To approve takeover: as root: NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair" ;;
         emergency-bypass) echo "  To resume:           reboot without the kernel parameter nftban=disabled" ;;
-        *)         echo "  To resume:           $(nftban_authority_way_out)" ;;
+        *)         echo "  To resume:           $(nftban_authority_way_out "$_r")" ;;
     esac
     echo ""
 }

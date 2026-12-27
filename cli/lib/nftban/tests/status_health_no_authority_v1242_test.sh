@@ -85,6 +85,16 @@ good(){ n status --brief; is "$1: brief" "$rc ${out%% *}" "0 PROTECTED"; n; has 
 rec COMMITTED NONE; good COMMITTED
 rec PREPARE_COMPLETE; echo 4242 > "$W/data/state/installer.lock"; echo "1: FLOCK  ADVISORY  WRITE 4242 fd:00:$(stat -c %i "$W/data/state/installer.lock") 0 EOF" > "$W/locks"; good "a running installation"
 rm -rf "$W/data/state/install_state"; rec COMMITTED; rm "$W/data/state/install_state"; mkdir "$W/data/state/install_state"; good "a record that cannot be read"
+echo "== 5b. a choice of the administrator: its own way back, not the repair"
+next(){ doc protected; n health --json; is "$1: health exit" "$rc" 1; m="$(jq -r '.findings[0].message' <<<"$out" 2>&1)"; has "$1: health names the way" "$m" "Next: $2"
+    n status; has "$1: status names the same" "$(grep -E 'To (resume|approve takeover):' <<<"$out")" "$3"; }
+rec COMMITTED NONE; echo NFTBAN_ENABLED=false > "$W/etc/conf.d/services.conf"
+next "switched off" "nftban enable" "nftban enable"; hasno "switched off: no repair" "$m" "--repair"
+echo NFTBAN_ENABLED=maybe > "$W/etc/conf.d/services.conf"
+next "switch not valid" "correct NFTBAN_ENABLED" "correct NFTBAN_ENABLED"; hasno "switch not valid: no repair" "$m" "--repair"
+rm "$W/etc/conf.d/services.conf"; rec FAILED_AUTHORITY_ABORT; next "takeover refused" "as root, to approve the takeover: NFTBAN_TAKEOVER=1" "NFTBAN_TAKEOVER=1"
+o="$(bash -c 'source "$1/core/nftban_output.sh" >/dev/null 2>&1; nftban_authority_way_out emergency-bypass' _ "$W/lib" 2>/dev/null)"
+is "bypass at boot" "$o" "reboot without the kernel parameter nftban=disabled"
 echo "== 6. the more exact cause stays in the headline"
 rec FAILED_REBUILD RETRY_FULL_TRANSACTION
 o="$(NFTBAN_LIB_DIR="$W/lib" NFTBAN_DATA_DIR="$W/data" bash -c 'source "$1/cli/cmd_status.sh" >/dev/null 2>&1; trap - ERR; set +eEu; _status_overall_state DEGRADED:D-NO-AUTHORITY "INCOMPLETE|x|y"; echo; _status_overall_state DEGRADED:D-NO-AUTHORITY "CONSISTENT|x|-"' _ "$W/lib" 2>/dev/null)"

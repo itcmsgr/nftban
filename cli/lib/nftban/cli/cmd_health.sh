@@ -687,7 +687,7 @@ nftban_health_cmd_truth() {
     local _nb_reason=""
     if jq -e '.status | IN("protected","idle","converging","degraded")' >/dev/null 2>&1 <<<"$output" \
        && declare -F nftban_no_new_bans_reason >/dev/null 2>&1 && _nb_reason=$(nftban_no_new_bans_reason); then
-        _fwd_o=$(jq --arg m "the loaded rules are kept, NEW BANS ARE NOT APPLIED: NFTBan has no firewall authority ($_nb_reason). Next: $(nftban_authority_way_out)" \
+        _fwd_o=$(jq --arg m "the loaded rules are kept, NEW BANS ARE NOT APPLIED: NFTBan has no firewall authority ($_nb_reason). Next: $(nftban_authority_way_out "$_nb_reason")" \
             '.status = "degraded" | .findings = ([{code: "FW-NO-AUTHORITY", severity: "error", component: "authority", message: $m}] + (.findings // []))' \
             <<<"$output" 2>/dev/null) && output="$_fwd_o"
         (( validator_rc != 0 )) || validator_rc=1
