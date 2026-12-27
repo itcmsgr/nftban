@@ -46,7 +46,7 @@ Security fixes are prioritized for Tier 0 platforms first.
 
 | Tier | Platforms | Support Level |
 |------|-----------|---------------|
-| **Tier 0** | Ubuntu 24.04 LTS, Debian 12, EL9 (Rocky / AlmaLinux / RHEL 9) | Primary — fully supported |
+| **Tier 0** | Ubuntu 24.04 LTS, Debian 12, EL9 (Rocky / AlmaLinux / RHEL 9) | Primary — security fixes first |
 | **Tier 1** | Ubuntu 26.04 LTS, Debian 13, EL10 (Rocky / AlmaLinux / RHEL 10) | Newer supported — released and packaged |
 | **Tier 2** | Ubuntu 22.04 LTS | Older supported / best-effort (released package) |
 
