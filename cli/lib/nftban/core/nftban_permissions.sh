@@ -272,6 +272,16 @@ perms_fix_dir() {
     return 1
 }
 
+# perms_opened_file FILE CMD [ARGS...]: runs CMD ARGS on the file that was opened, not on its name (chmod,
+# setfacl). The opened file must be the one at this path (no link in it), regular, with one name. FILE is
+# absolute and without links. A FIFO ends after 5 s.
+perms_opened_file() {
+    # shellcheck disable=SC2016  # expanded by the inner shell
+    timeout 5 bash -c 'f="$1"; shift; exec 3<"$f" || exit 1
+        [[ -f /proc/$$/fd/3 && "$(readlink /proc/$$/fd/3)" == "$f" && "$(stat -Lc %h /proc/$$/fd/3)" == 1 ]] || exit 2
+        "$@" "/proc/$$/fd/3"' _ "$@" 2>/dev/null
+}
+
 # perms_link_in PATH: prints the first link at PATH or between it and its nftban* directory
 perms_link_in() {
     local p="$1"

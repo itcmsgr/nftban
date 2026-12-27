@@ -68,15 +68,6 @@ _ah_as_dir_owner() {
     (cd / && runuser -u "${ids#* }" -- "$@")
 }
 
-# _ah_chmod_file MODE FILE: chmod of the file that was opened, not of its name. The opened file must be the one at
-# this path (no link in it), regular, with one name. FILE is absolute and without links. A FIFO ends after 5 s.
-_ah_chmod_file() {
-    # shellcheck disable=SC2016  # expanded by the inner shell
-    timeout 5 bash -c 'exec 3<"$2" || exit 1
-        [[ -f /proc/$$/fd/3 && "$(readlink /proc/$$/fd/3)" == "$2" && "$(stat -Lc %h /proc/$$/fd/3)" == 1 ]] || exit 2
-        chmod -- "$1" "/proc/$$/fd/3"' _ "$1" "$2" 2>/dev/null
-}
-
 # Check if running as root
 if [ "$(id -u)" -ne 0 ]; then
     log_error "PolicyKit/polkit authorization failed or insufficient privileges"
@@ -105,11 +96,21 @@ if declare -F _perms_fix_dir >/dev/null 2>&1; then
         # Parse spec: mode|owner|group|description
         IFS='|' read -r exp_mode exp_owner exp_group _description <<< "${NFTBAN_FHS_DIRECTORIES[$path]}"
 
-        # An optional module (Suricata) without its account: root, as in `permissions enforce`
-        if [ "$exp_owner" != "root" ] && ! id -u "$exp_owner" >/dev/null 2>&1; then exp_owner="root"; fi
-        if ! getent group "$exp_group" >/dev/null 2>&1; then
-            log_warn "Group '$exp_group' does not exist, skipping $path"
-            continue
+        # Without the account or the group (Suricata not installed): owner and group stay as they are, the
+        # mode is still corrected; a missing directory is not created.
+        _ah_who=""
+        if [ "$exp_owner" != "root" ] && ! id -u "$exp_owner" >/dev/null 2>&1; then
+            _ah_who="User '$exp_owner'"
+        elif ! getent group "$exp_group" >/dev/null 2>&1; then
+            _ah_who="Group '$exp_group'"
+        fi
+        if [ -n "$_ah_who" ]; then
+            if [ ! -d "$path" ]; then
+                log_warn "$_ah_who does not exist, not created: $path"
+                continue
+            fi
+            log_warn "$_ah_who does not exist, skipping ownership fix for $path"
+            IFS=: read -r exp_owner exp_group <<< "$(stat -c '%U:%G' "$path" 2>/dev/null)"
         fi
         _ah_rc=0
         _ah_out="$(PERMS_DROP_ACL=1 _perms_fix_dir "$path" "$exp_owner:$exp_group" "$exp_mode")" || _ah_rc=$?
@@ -242,7 +243,7 @@ if [ -d "${NFTBAN_LOG_DIR}" ]; then
     _ah_logs="$(realpath -- "${NFTBAN_LOG_DIR}")"
     while IFS= read -r -d '' _ah_f; do
         case "$_ah_f" in *.gz) _ah_m=440 ;; *) _ah_m=640 ;; esac
-        _ah_chmod_file "$_ah_m" "$_ah_f" || log_warn "Mode not changed to $_ah_m: $_ah_f"
+        perms_opened_file "$_ah_f" chmod "$_ah_m" || log_warn "Mode not changed to $_ah_m: $_ah_f"
     done < <(find "$_ah_logs" -type f -links 1 \( \( -name "*.gz" ! -perm 440 \) \
         -o \( ! -name "*.gz" \( -name "*.log" -o -name "*.log-*" \) ! -perm 640 \) \) -print0 2>/dev/null)
 

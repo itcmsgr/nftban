@@ -42,6 +42,7 @@ P=0; F=0
 ok(){ P=$((P+1)); echo "  [PASS] $1"; }
 no(){ F=$((F+1)); echo "  [FAIL] $1"; }
 is(){ if [[ "$2" == "$3" ]]; then ok "$1"; else no "$1 (got '$2', want '$3')"; fi; }
+has(){ if [[ "$2" == *"$3"* ]]; then ok "$1"; else no "$1 (no '$3' in: ${2:0:300})"; fi; }
 mkdir -p "$W/bin" "$W/log" "$W/out"
 printf '#!/bin/sh\necho "$*" >> "%s/journal"\n' "$W" > "$W/bin/logger"; chmod 755 "$W/bin/logger"
 export PATH="$W/bin:$PATH" NFTBAN_LIB_DIR="$L" NFTBAN_CONFIG_DIR="$W/etc" NFTBAN_LOG_DIR="$W/log" NFTBAN_DATA_DIR="$W/data"
@@ -136,6 +137,16 @@ is "package script, link: the target is unchanged" "$(cat "$W/out/marker")" mark
 is "package script, link: one journal line" "$(journal)" 1
 fresh; mkfifo "$W/log/installer.log"; timeout 5 sh -ec "_c=c; _bak=b; _s1=s; _stamp=t; $PB"; is "package script, FIFO: no waiting" "$?" 0
 
+if declare -F nftban_log_line >/dev/null; then
+    # A failed write (full disk): file size limit 0. The journal stub writes to a pipe, which has no such limit.
+    fresh; o="$( exec 9>&1; logger(){ echo "J $*" >&9; }; export -f logger; trap '' XFSZ; ulimit -f 0; unset _NFTBAN_LOG_REFUSED
+        nftban_log_line "$W/log/full" text; echo "rc=$? written=$NFTBAN_LOG_WRITTEN"
+        ( seq 1 20000; exit 3 ) | nftban_log_append "$W/log/full2"; echo "rc=${PIPESTATUS[*]}" )"
+    has "a write that fails: goes on, not counted as written" "$o" "rc=0 written=0"
+    has "a write that fails: one journal line" "$o" "J -t nftban -p daemon.warning -- log not written: $W/log/full (cannot be opened or written)"
+    has "a write that fails: the input is read to its end" "$o" "rc=3 0"
+else no "no log function: a write that fails"; fi
+
 echo "== 2b. folders are entered"
 if ( source "$L/lib/log_append.sh"; declare -F nftban_enter_dir nftban_make_dir nftban_log_keep >/dev/null ) 2>/dev/null; then
     source "$L/lib/log_append.sh"; source "$L/lib/nft_writers.sh"
@@ -154,7 +165,7 @@ if ( source "$L/lib/log_append.sh"; declare -F nftban_enter_dir nftban_make_dir 
         is "link at $how: nothing arrives outside" "$(find "$W/out" | sort | tr '\n' ' ')" "$W/out $W/out/deep $W/out/marker "
         is "link at $how: one journal line, it names the file and the reason" "$(grep -c "$f (a folder in this path is a link" "$W/journal")" 1
     done
-    ftree; mv "$N" "$W/tree/disk2"; ln -s "$W/tree/disk2" "$N"; nftban_log_line "$N/sub/x.log" moved
+    ftree; chmod 0755 "$W/tree"; mv "$N" "$W/tree/disk2"; ln -s "$W/tree/disk2" "$N"; nftban_log_line "$N/sub/x.log" moved
     is "the first folder may be a link (log on another disk)" "$(cat "$W/tree/disk2/sub/x.log" 2>/dev/null)" moved
     chmod 0777 "$W/tree"; nftban_log_line "$N/sub/x.log" bad; is "but not when others can write in the folder above" "$(cat "$W/tree/disk2/sub/x.log")" moved; chmod 0755 "$W/tree"
     is "a log directly in the first folder: no extra process to compare" "$(bash -c 'source "$1"; set -x; ( nftban_enter_dir "$2" )' _ "$L/lib/log_append.sh" "$W/tree/disk2/nftban_x" 2>&1 | grep -c /bin/pwd)" 0

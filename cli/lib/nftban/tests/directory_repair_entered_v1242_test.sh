@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-27"
-# meta:description="v1.242. Directories are repaired where they were entered. The REAL directory loop of helpers/autoheal.sh, its log file loop, nftban_health_fix_directories, the fallback of nftban_health_fix_permissions and nftban_health_check_botguard run on a temp tree with the account of the test as owner. A missing directory is created and a wrong mode corrected; a link at the name of the directory or of its parent is refused, named, and what it points to stays as it was; the loop goes on. The log loop changes the mode of the opened file only. The BotGuard check only reports. Hermetic: temp tree and stubs; no service, no firewall change."
+# meta:description="v1.242. Directories are repaired where they were entered. The REAL directory loop of helpers/autoheal.sh, its log file loop, nftban_health_fix_directories, the fallback of nftban_health_fix_permissions and nftban_health_check_botguard run on a temp tree with the account of the test as owner. A missing directory is created and a wrong mode corrected; a link at the name of the directory or of its parent is refused, named, and what it points to stays as it was; the loop goes on. The log loop changes the mode of the opened file only. Without the account or the group the owner stays. The entries for auditors are set on the opened log and on the entered folder. The BotGuard check only reports. Hermetic: temp tree and stubs; no service, no firewall change."
 # meta:input="None"
 # meta:output="Pass/fail assertions; exit 0 all-pass, 1 any failure"
 # meta:depends="bash,sed"
@@ -81,8 +81,17 @@ is "link at the parent, directory present: the target keeps the mode" "$(stat -c
 is "link at the parent: both are named" "$(grep -c "^W Not corrected: $N/reports/" <<<"$o")" 2
 is "link at the parent: the loop goes on" "$(stat -c %a "$N/bad")" 750
 
+spec1(){ echo "declare -gA NFTBAN_FHS_DIRECTORIES=(['$1']='0750|$2|$3|x')"; }
+heal1(){ bash -c "$PRE; log_info(){ echo \"I \$*\"; }; log_warn(){ echo \"W \$*\"; }; $(spec1 "$@"); $LOOP" 2>&1; }
+for who in "no_such_user $GR" "$ME no_such_group"; do
+    tree; own="$(stat -c %U:%G "$N/bad")"; o="$(IFS=' '; heal1 "$N/bad" $who)"
+    is "without the account or group ($who): owner stays, mode is corrected" "$(stat -c '%U:%G %a' "$N/bad")" "$own 750"
+    has "without the account or group ($who): it is said" "$o" "does not exist, skipping ownership fix"
+    o="$(IFS=' '; heal1 "$N/absent" $who)"; [[ -e "$N/absent" ]] && no "without the account or group ($who): a missing directory is created" || has "without the account or group ($who): a missing directory is not created" "$o" "not created"
+done
+
 echo "== 2. autoheal, log files"
-CH="$(fn "$L/helpers/autoheal.sh" _ah_chmod_file)"
+CH="$(fn "$L/core/nftban_permissions.sh" perms_opened_file)"
 LL="$(sed -n '/^if \[ -d "\${NFTBAN_LOG_DIR}" \]; then/,/^fi/p' "$L/helpers/autoheal.sh" | sed '/-execdir chown/s/.*/        -print 2>\/dev\/null || true/')"
 mkdir -p "$W/lg/sub"; for f in a.log b.log-1 c.gz d.log-2.gz keep.txt; do echo x > "$W/lg/$f"; chmod 0604 "$W/lg/$f"; done
 echo x > "$W/lg/one.log"; ln "$W/lg/one.log" "$W/lg/two.log"; chmod 0604 "$W/lg/one.log"
@@ -94,9 +103,9 @@ is "another file stays" "$(stat -c %a "$W/lg/keep.txt")" 604
 is "a file with two names stays" "$(stat -c %a "$W/lg/one.log")" 604
 if [[ -n "$CH" ]]; then
     eval "$CH"; echo s > "$W/secret"; chmod 0600 "$W/secret"
-    ln -s "$W/secret" "$W/lg/l.log"; _ah_chmod_file 640 "$W/lg/l.log"; is "a link that came in between is refused" "$? $(stat -c %a "$W/secret")" "2 600"
-    ln -s "$W" "$W/lg/dir"; _ah_chmod_file 640 "$W/lg/dir/secret"; is "a directory that became a link is refused" "$? $(stat -c %a "$W/secret")" "2 600"
-    mkfifo "$W/lg/f.log"; SECONDS=0; _ah_chmod_file 640 "$W/lg/f.log"; rc=$?
+    ln -s "$W/secret" "$W/lg/l.log"; perms_opened_file "$W/lg/l.log" chmod 640; is "a link that came in between is refused" "$? $(stat -c %a "$W/secret")" "2 600"
+    ln -s "$W" "$W/lg/dir"; perms_opened_file "$W/lg/dir/secret" chmod 640; is "a directory that became a link is refused" "$? $(stat -c %a "$W/secret")" "2 600"
+    mkfifo "$W/lg/f.log"; SECONDS=0; perms_opened_file "$W/lg/f.log" chmod 640; rc=$?
     if [[ $rc -ne 0 && $SECONDS -lt 12 ]]; then ok "a FIFO ends after a few seconds"; else no "FIFO (rc=$rc, $SECONDS s)"; fi
 else no "autoheal changes the mode of a log by its name"; fi
 
@@ -120,6 +129,20 @@ tree; rmdir "$N/reports/daily"; ln -s "$W/outside" "$N/reports/daily"; o="$(fixp
 is "without the permissions module root changes nothing by name" "$(stat -c %a "$W/outside")" 711
 has "it is named, with the way to repair it" "$o" "REINSTALL"
 is "and the result is not good" "$rc" 1
+
+echo "== 3b. auditor access, as root"
+printf '#!/bin/sh\necho "$2 $(readlink -f "$3")" >> "%s/acl"\n' "$W" > "$W/bin/setfacl"; chmod 755 "$W/bin/setfacl"
+AC="$(fn "$L/core/nftban_health_fixes.sh" nftban_health_fix_auditor_acls)"
+LA2="[[ ! -r '$L/lib/log_append.sh' ]] || source '$L/lib/log_append.sh'"
+acl(){ : > "$W/acl"; bash -c "$LA2; set -Eeuo pipefail; IFS=$'\n\t'; ${CH:-:}; getent(){ :; }; NFTBAN_LOG_DIR=$W/a/nftban_log NFTBAN_DATA_DIR=$W/a/nftban NFTBAN_CONFIG_DIR=$W/a/none; $AC
+nftban_health_fix_auditor_acls" 2>&1; }
+atree(){ rm -rf "$W/a"; mkdir -p "$W/a/nftban_log" "$W/a/nftban/reports/auditors" "$W/a/out/auditors"; echo x > "$W/a/nftban_log/bans.log"; echo s > "$W/a/secret"; }
+atree; acl >/dev/null
+is "normal: logs and folders get their entry" "$(sort "$W/acl" | sed "s|$W/a/||" | tr '\n' ';')" "g:nftban-auditor:r nftban_log/bans.log;g:nftban-auditor:rx nftban/reports/auditors;g:nftban-auditor:x nftban;g:nftban-auditor:x nftban/reports;g:nftban-auditor:x nftban_log;"
+atree; ln -s "$W/a/secret" "$W/a/nftban_log/ddos.log"; o="$(acl)"; grep -q "a/secret" "$W/acl" && no "link in place of a log: the entry goes to its target" || ok "link in place of a log: its target gets nothing"
+has "link in place of a log: it is named" "$o" "ddos.log"
+atree; rm -rf "$W/a/nftban/reports"; ln -s "$W/a/out" "$W/a/nftban/reports"; o="$(acl)"; grep -q "a/out" "$W/acl" && no "link in place of reports: the entry goes to its target" || ok "link in place of reports: its target gets nothing"
+has "link in place of reports: it is counted" "$o" "2 auditor ACL(s) could not be set"
 
 echo "== 4. BotGuard check, as root"
 BG="$(fn "$L/core/nftban_health_checks_modules.sh" nftban_health_check_botguard | root)"

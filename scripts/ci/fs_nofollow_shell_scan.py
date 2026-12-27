@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-22"
-# meta:description="FS-NOFOLLOW-001 shell engine (the v1.241 writer-inventory resolver). Finds every shell write site in product code (redirections, exec fd, tee, touch, cp/mv/install/ln destination, sed -i, chown/chmod including find -exec, flock, truncate, dd of=, nftban_atomic_write/append) with quote/arith/[[ ]]/heredoc-aware lexing, and resolves the target path across files: balanced ${...} with defaults, dirname/basename forms, same-function > file > repo-global definitions, function positional arguments at every call site in every file (\"$@\" forwarding included), $(func) echo results, mktemp dir/template, for-loop lists. Directories come from build/fhs-spec.yaml: a directory whose owner is not root or whose mode is group/world-writable is NFTBAN-controlled. Output TSV: R (resolved into an NFTBAN-controlled directory) file line kind target dir via code | O (resolved elsewhere) | U (unresolved) file line kind expr reason prefix via code. Read-only; invoked by check-artifact-class-authority.sh --fs-nofollow."
+# meta:description="FS-NOFOLLOW-001 shell engine (the v1.241 writer-inventory resolver). Finds every shell write site in product code (redirections, exec fd, tee, touch, cp/mv/install/ln destination, sed -i, chown/chmod including find -exec and --reference, setfacl, flock, truncate, dd of=, nftban_atomic_write/append) with quote/arith/[[ ]]/heredoc-aware lexing, and resolves the target path across files: balanced ${...} with defaults, dirname/basename forms, same-function > file > repo-global definitions, function positional arguments at every call site in every file (\"$@\" forwarding included), $(func) echo results, mktemp dir/template, for-loop lists. Directories come from build/fhs-spec.yaml: a directory whose owner is not root or whose mode is group/world-writable is NFTBAN-controlled. Output TSV: R (resolved into an NFTBAN-controlled directory) file line kind target dir via code | O (resolved elsewhere) | U (unresolved) file line kind expr reason prefix via code. Read-only; invoked by check-artifact-class-authority.sh --fs-nofollow."
 # meta:inventory.files="build/fhs-spec.yaml"
 # meta:inventory.binaries="python3"
 # meta:inventory.env_vars=""
@@ -105,8 +105,8 @@ def word(line,i):
     return line[i:j],j
 REDIR=re.compile(r'(?:(?<=[\s;&|(){}])|^)(?:[0-9]+|&)?(>>|>\|?|<>)(?!&|\()')
 EXECFD=re.compile(r'\bexec\s+(?:\{\w+\}|[0-9]+)\s*(?:[<]?>>?|<>)')
-CMDS=[("tee","tee"),("touch","touch"),("cp","cp/mv/install/ln dest"),("mv","cp/mv/install/ln dest"),("install","cp/mv/install/ln dest"),("ln","cp/mv/install/ln dest"),("sed","sed -i"),("chown","chown (follows)"),("chmod","chmod (follows)"),("flock","flock (O_CREAT)"),("truncate","truncate"),("dd","dd of="),("nftban_atomic_write","nftban_atomic_write"),("nftban_atomic_append","nftban_atomic_append")]
-CMDRX=re.compile(r'(?:(?<=[\s;&|(`{!])|^)(tee|touch|cp|mv|install|ln|sed|chown|chmod|flock|truncate|dd|nftban_atomic_write|nftban_atomic_append)(?=\s)')
+CMDS=[("tee","tee"),("touch","touch"),("cp","cp/mv/install/ln dest"),("mv","cp/mv/install/ln dest"),("install","cp/mv/install/ln dest"),("ln","cp/mv/install/ln dest"),("sed","sed -i"),("chown","chown (follows)"),("chmod","chmod (follows)"),("setfacl","setfacl (follows)"),("flock","flock (O_CREAT)"),("truncate","truncate"),("dd","dd of="),("nftban_atomic_write","nftban_atomic_write"),("nftban_atomic_append","nftban_atomic_append")]
+CMDRX=re.compile(r'(?:(?<=[\s;&|(`{!])|^)(tee|touch|cp|mv|install|ln|sed|chown|chmod|setfacl|flock|truncate|dd|nftban_atomic_write|nftban_atomic_append)(?=\s)')
 def split_cmd(line,start,m):
     """words of the simple command beginning at start, until an unmasked ; | & or ) """
     words=[]; i=start; n=len(line)
@@ -139,7 +139,7 @@ def write_sites(line,m=None):
         if not m[r.start()]: continue
         cmd=r.group(1); kind=dict(CMDS)[cmd]
         words=split_cmd(line,r.end(),m)
-        OPTVAL={"install":"ogmtS","cp":"t","mv":"tS","ln":"t","touch":"dtr","sed":"ef","flock":"wEc","truncate":"sr","chown":"","chmod":"","tee":""}
+        OPTVAL={"install":"ogmtS","cp":"t","mv":"tS","ln":"t","touch":"dtr","sed":"ef","flock":"wEc","truncate":"sr","chown":"","chmod":"","tee":"","setfacl":"mxMX"}
         args=[]; opts=[]; pos=[]; k=0
         while k<len(words):
             w=words[k]
@@ -158,13 +158,19 @@ def write_sites(line,m=None):
             continue
         if cmd in ("chown","chmod"):
             if cmd=="chown" and "-h" in opts: continue
-            for w in pos[1:]:
+            # --reference=FILE takes the place of the owner or the mode (v1.242)
+            ref=[o for o in opts if o.startswith("--reference")]
+            tg=pos[1:] if not ref or "--reference" in ref else pos
+            for w in tg:
                 if w=="{}":
                     fm=re.search(r'\bfind\s+("[^"]+"|\S+)',line[:r.start()])
                     if fm: yield ("find -exec "+cmd, fm.group(1).rstrip("/")+"/<found>")
                     continue
                 if w in ("+",";","\\;"): continue
                 yield (kind,w)
+            continue
+        if cmd=="setfacl":
+            for w in pos: yield (kind,w)
             continue
         if cmd=="dd":
             for w in args:

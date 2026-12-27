@@ -44,6 +44,8 @@ _NFTBAN_HEALTH_FIXES_LOADED=1
 # v1.236: direct nft writes go through the write boundary.
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
 source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh"
+# shellcheck source=/usr/lib/nftban/lib/log_append.sh
+declare -F nftban_enter_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
 
 # Default paths (for direct sourcing compatibility)
 : "${NFTBAN_LIB_DIR:=/usr/lib/nftban}"
@@ -160,18 +162,25 @@ nftban_health_fix_auditor_acls() {
     local acl_errors=0
 
     # Log directory - auditor needs traverse (x) and read (r) on specific logs
+    local log_real sub
+    declare -F perms_opened_file >/dev/null 2>&1 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_permissions.sh" 2>/dev/null || true
     if [[ -d ${NFTBAN_LOG_DIR} ]]; then
+        log_real="$(realpath -- "${NFTBAN_LOG_DIR}")"
         setfacl -m g:nftban-auditor:x ${NFTBAN_LOG_DIR} 2>/dev/null || ((++acl_errors))
         for logfile in bans.log login_monitor.log feeds.log nftban-actions.log ddos.log portscan.log; do
-            [[ -f "${NFTBAN_LOG_DIR}/$logfile" ]] && setfacl -m g:nftban-auditor:r "${NFTBAN_LOG_DIR}/$logfile" 2>/dev/null || true
+            # v1.242: on the opened file, never by its name
+            [[ ! -f "$log_real/$logfile" ]] || perms_opened_file "$log_real/$logfile" setfacl -m g:nftban-auditor:r \
+                || echo "  ⚠ Auditor access not set: ${NFTBAN_LOG_DIR}/$logfile (ls -l shows what it is)"
         done
     fi
 
     # Reports directory - auditor needs traverse to reach auditors/ subdir
     if [[ -d "${NFTBAN_DATA_DIR}" ]]; then
         setfacl -m g:nftban-auditor:x "${NFTBAN_DATA_DIR}" 2>/dev/null || ((++acl_errors))
-        [[ -d "${NFTBAN_DATA_DIR}/reports" ]] && setfacl -m g:nftban-auditor:x "${NFTBAN_DATA_DIR}/reports" 2>/dev/null || ((++acl_errors))
-        [[ -d "${NFTBAN_DATA_DIR}/reports/auditors" ]] && setfacl -m g:nftban-auditor:rx "${NFTBAN_DATA_DIR}/reports/auditors" 2>/dev/null || ((++acl_errors))
+        # v1.242: these two belong to the service account: on the folder that was entered
+        for sub in reports:x reports/auditors:rx; do
+            ( nftban_enter_dir "${NFTBAN_DATA_DIR}/${sub%:*}" && setfacl -m "g:nftban-auditor:${sub#*:}" . ) 2>/dev/null || ((++acl_errors))
+        done
     fi
 
     # Config directory - auditor needs read access to view (not modify) configuration
