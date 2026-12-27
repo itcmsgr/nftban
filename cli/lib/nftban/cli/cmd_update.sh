@@ -1546,12 +1546,49 @@ _update_repair_summary() {
     local rc=0
     nftban firewall validate &>/dev/null || rc=$?
     if [[ $rc -eq 0 ]]; then
-        echo "  Package repair finished. The firewall check passed."
-        return 0
+        _update_repair_record
+        return $?
     fi
     echo "  Package repair finished, but the firewall check did not pass (exit $rc)."
     echo "  The state and the reason:   nftban status"
     echo "  To load missing rules:      /usr/lib/nftban/bin/nftban-installer --repair"
+    return 1
+}
+
+# v1.242: the firewall check passed; the record of the installer says whether the last installation or
+# update finished. 0 = finished. 1 = finished in part, not finished, or not known: the text says which.
+_update_repair_record() {
+    local f="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/install_state" class="" state="" why=""
+    if declare -F nftban_install_state_classify >/dev/null 2>&1; then
+        class="$(nftban_install_state_classify "$f")" || class=""
+        state="$(nftban_install_state_field "$f" INSTALL_STATE)" || state=""
+        why="$(nftban_install_state_field "$f" FAILURE_REASON)" || why=""
+    fi
+    case "$class:$state" in
+        COMMITTED:*)
+            echo "  Package repair finished. The firewall check passed."
+            return 0 ;;
+        NOT_COMMITTED:APPLIED_UNVERIFIED)
+            echo "  Finished in part: the firewall works, the update was not confirmed." ;;
+        NOT_COMMITTED:DEGRADED)
+            echo "  Finished in part: the firewall works, but the last installation ended with warnings."
+            echo "  Reason: ${why:-not recorded}" ;;
+        NOT_COMMITTED:*)
+            echo "  Not finished: the firewall check passed, but the last installation or update stopped ($state)."
+            echo "  Reason: ${why:-not recorded}" ;;
+        *)
+            echo "  Not known: the firewall check passed, but there is no usable record of the last installation."
+            echo "  Record: $f" ;;
+    esac
+    # The class that the installer wrote decides. Without one, only the package step makes a new record.
+    if [[ "$class" == NOT_COMMITTED && "$(nftban_install_recovery_class "$f")" == REPAIR ]]; then
+        echo "  Next: remove the cause, then: /usr/lib/nftban/bin/nftban-installer --repair"
+    elif [[ -n "${_IC_MGR:-}" ]]; then
+        echo "  Next: install the same package again; this writes a new record:"
+        echo "    $(_install_package_step "$_IC_RECORD")"
+    else
+        echo "  Next: run the installation from the source again; this writes a new record."
+    fi
     return 1
 }
 
@@ -2375,6 +2412,7 @@ EXAMPLES:
     nftban update force
 
     # Finish an interrupted install (package state, NFTBan immutable flags; restores no backup)
+    # Exit code: 0 = finished; 1 = finished in part, not finished or not known (the text says which)
     nftban update repair
 
     # Rollback to previous version (fixes dpkg state first)
