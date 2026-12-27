@@ -897,7 +897,7 @@ _collect_logs() {
 
     # journalctl logs for nftban (secret-scrubbed; attacker IPs/usernames preserved)
     if command -v journalctl &>/dev/null; then
-        journalctl -u nftban -u nftban-webapi -u nftban-feeds \
+        journalctl -u nftband -u nftban-core-feeds \
             --since "$since_time" --no-pager 2>&1 \
             | _support_scrub_stream > "$log_dir/journalctl-nftban.txt" || true
         _support_log OK "Systemd journal logs (last ${SUPPORT_LOG_HOURS}h, secrets redacted)"
@@ -1490,14 +1490,14 @@ _collect_recent_activity() {
 
         echo "=== Last 20 Ban Events ==="
         if command -v journalctl &>/dev/null; then
-            journalctl -u nftband -u nftban --no-pager --since "24 hours ago" 2>/dev/null | \
+            journalctl -u nftband --no-pager --since "24 hours ago" 2>/dev/null | \
                 grep -iE '(ban|block|reject|drop)' | tail -20 || echo "No ban events found"
         fi
         echo ""
 
         echo "=== Last 10 Errors ==="
         if command -v journalctl &>/dev/null; then
-            journalctl -u nftband -u nftban -p err --no-pager --since "24 hours ago" -n 10 2>&1 || echo "No errors"
+            journalctl -u nftband -p err --no-pager --since "24 hours ago" -n 10 2>&1 || echo "No errors"
         fi
 
     } | _support_scrub_stream > "$activity_dir/recent-bans.txt"
@@ -2671,7 +2671,7 @@ _cmd_support_quick() {
     local qrc=0
     echo "=== Recent Errors ==="
     if command -v journalctl &>/dev/null; then
-        { journalctl -u nftban -p err --since "1 hour ago" --no-pager -n 10 2>/dev/null || echo "No recent errors"; } \
+        { journalctl -u nftband -p err --since "1 hour ago" --no-pager -n 10 2>/dev/null || echo "No recent errors"; } \
             | _support_scrub_stream || qrc=3
     fi
     echo ""
