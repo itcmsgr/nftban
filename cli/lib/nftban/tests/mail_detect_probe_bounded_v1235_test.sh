@@ -127,6 +127,35 @@ grep -q '&& nftban_mail_detect_mta --passive 2>/dev/null || true' "$LIB/cli/cmd_
 grep -q 'transport_selected="$(nftban_mail_detect_mta --passive' "$LIB/core/nftban_mail.sh" \
     && ok "metrics writer uses passive detection" || no "metrics writer calls nftban_mail_detect_mta without --passive"
 
+echo "=== v1.242: a mail program that does not end does not hold the sender ==="
+mkdir -p "$WORK/bin" "$WORK/home"; : > "$WORK/home/.msmtprc"
+printf '#!/bin/bash\nsleep 600 &\necho $! > "%s/send-$NFTBAN_MAIL_METHOD.pid"\nwait\n' "$WORK" > "$WORK/send-hang"
+printf '#!/bin/bash\ncat > "%s/got-$NFTBAN_MAIL_METHOD"\n' "$WORK" > "$WORK/send-ok"; chmod +x "$WORK/send-hang" "$WORK/send-ok"
+big=$(printf 'line %05d\n' {1..20000}); echo "$big" > "$WORK/big.txt"
+send() {  # <method> <program> -> prints "<status> <elapsed_s>"
+    mkdir -p "$WORK/bin-$1-${2##*-}"; ln -sf "$2" "$WORK/bin-$1-${2##*-}/mailx"
+    env -i PATH="$WORK/bin-$1-${2##*-}:/usr/bin:/bin" HOME="$WORK/home" NFTBAN_LIB_DIR="$REPO/cli/lib/nftban" NFTBAN_MAIL_METHOD="$1" \
+        NFTBAN_DATA_DIR="$WORK/data" NFTBAN_CONFIG_DIR="$WORK/etc" NFTBAN_RUN_DIR="$WORK/run" NFTBAN_LOG_DIR="$WORK/log" \
+        NFTBAN_SENDMAIL_BIN="$2" NFTBAN_POSTFIX_BIN="$2" NFTBAN_EXIM_BIN="$2" NFTBAN_EXIM4_BIN="$2" NFTBAN_MSMTP_BIN="$2" NFTBAN_MAILX_BIN="$2" \
+        timeout 60 bash -c '
+            source "$1" >/dev/null 2>&1 || true
+            trap - ERR; set +e +u; set -o pipefail
+            s=$(date +%s); nftban_mail_send "$(cat "$2")" admin@example.org >/dev/null 2>&1; r=$?; e=$(date +%s)
+            echo "$r $((e - s))"' _ "$MAIL" "$WORK/big.txt"
+}
+for m in sendmail exim msmtp mailx; do send "$m" "$WORK/send-hang" > "$WORK/out-$m" & done; wait
+for m in sendmail exim msmtp mailx; do
+    read -r r t < "$WORK/out-$m" || { r=none; t=60; }
+    [[ "$r" =~ ^[1-9][0-9]*$ && "$t" -le 12 ]] && ok "$m that does not end: failure after ${t}s" || no "$m that does not end (status ${r:-none}, ${t:-60}s; wanted a failure within 12s)"
+    cp=$(cat "$WORK/send-$m.pid" 2>/dev/null || true)
+    if [[ -z "$cp" ]]; then no "$m: the program was not started, the line above proves nothing"
+    elif kill -0 "$cp" 2>/dev/null; then no "$m: a child process was left (pid $cp)"; kill "$cp"
+    else ok "$m: no child process left"; fi
+    read -r r t <<< "$(send "$m" "$WORK/send-ok")"
+    [[ "$r" == 0 ]] && grep -q 'line 00001' "$WORK/got-$m" && grep -q 'line 20000' "$WORK/got-$m" \
+        && ok "$m that works gets the whole text" || no "$m that works (status ${r:-none}, $(wc -c < "$WORK/got-$m" 2>/dev/null || echo 0) bytes)"
+done
+
 echo ""
 echo "=== mail_detect_probe_bounded_v1235: PASS=$PASS FAIL=$FAIL ==="
 [[ $FAIL -eq 0 ]]

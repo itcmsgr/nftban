@@ -737,7 +737,8 @@ nftban_mail_send() {
         return 1
     fi
 
-    # Send email using detected MTA
+    # Send email using detected MTA. A local program takes a mail quickly; one that does not is ended after
+    # 10 s (v1.242), so the caller goes on: the service alert has 60 s for three tries and its waits.
     case "$mta" in
         emulate)
             # A1b: full central flow (recipient already resolved above) minus the real
@@ -756,7 +757,7 @@ nftban_mail_send() {
                 echo "[DEBUG] Subject: $subject"
             fi
 
-            "$NFTBAN_SENDMAIL_BIN" -t <<EOF
+            timeout -k 2 10 "$NFTBAN_SENDMAIL_BIN" -t <<EOF
 From: ${from_name} <${sender}>
 To: ${recipient}
 Subject: ${subject}
@@ -773,7 +774,7 @@ EOF
                 echo "[DEBUG] Sending via exim to: $recipient"
             fi
 
-            "$NFTBAN_EXIM_BIN" -t <<EOF
+            timeout -k 2 10 "$NFTBAN_EXIM_BIN" -t <<EOF
 From: ${from_name} <${sender}>
 To: ${recipient}
 Subject: ${subject}
@@ -789,7 +790,7 @@ EOF
                 echo "[DEBUG] Sending via msmtp to: $recipient"
             fi
 
-            "$NFTBAN_MSMTP_BIN" -t <<EOF
+            timeout -k 2 10 "$NFTBAN_MSMTP_BIN" -t <<EOF
 From: ${from_name} <${sender}>
 To: ${recipient}
 Subject: ${subject}
@@ -806,7 +807,7 @@ EOF
                 echo "[DEBUG] Warning: mailx may not support HTML emails properly"
             fi
 
-            echo "$content_html" | mailx -s "$subject" -r "$sender" "$recipient"
+            echo "$content_html" | timeout -k 2 10 mailx -s "$subject" -r "$sender" "$recipient"
             ;;
 
         curl)
