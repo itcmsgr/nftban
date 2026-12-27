@@ -34,7 +34,7 @@ set -Eeuo pipefail
 IFS=$'\n\t'
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB="${LOGOWN_SUBJECT_ROOT:-$(cd "$TEST_DIR/../../../.." && pwd)}/cli/lib/nftban"
-PASS=0; FAIL=0
+PASS=0; FAIL=0; SKIPPED=""
 ok(){ PASS=$((PASS+1)); echo "  ✓ $1"; }
 no(){ FAIL=$((FAIL+1)); echo "  ✗ $1${2:+ — $2}"; }
 echo "=== v1.242: the owner of a log is set on the log itself ==="
@@ -111,10 +111,10 @@ if [[ "$(id -u)" -eq 0 ]] && id nftban >/dev/null 2>&1; then
     bash -c "$sweep" || true
     [[ "$(stat -c %U "$W/sw/one.log") $(stat -c %U "$W/sw/sub/deep.log")" == "nftban nftban" && "$(stat -c %u "$W/other")" == "$ob" ]] && ok "R3 the sweep sets the owner of normal logs and leaves a file with two names" || no "R3 sweep" "one=$(stat -c %U "$W/sw/one.log") deep=$(stat -c %U "$W/sw/sub/deep.log") other=$(stat -c %U "$W/other")"
 else
-    echo "  - R1-R4 NOT_EXECUTED: needs root and the nftban account"
+    SKIPPED="R1-R4"; echo "  - R1-R4 NOT_EXECUTED: needs root and the nftban account"
 fi
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
-if [[ "$FAIL" -eq 0 ]]; then echo "RESULT: PASS"; exit 0; fi
+if [[ "$FAIL" -eq 0 ]]; then echo "RESULT: PASS${SKIPPED:+ (parts without root; $SKIPPED NOT_EXECUTED)}"; exit 0; fi
 echo "RESULT: FAIL"; exit 1
