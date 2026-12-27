@@ -974,14 +974,18 @@ nftban_cmd_port() {
             nftban_cmd_port remove "$port" || result=$?
 
             # v1.242 (QA3-082): the sentence and the exit code follow what remove did in the firewall.
-            if [[ $result -eq 0 && "$_NFTBAN_PORT_RESULT" != closed && "$_NFTBAN_PORT_RESULT" != panel ]]; then
+            if [[ $result -eq 0 && "$_NFTBAN_PORT_RESULT" != closed ]]; then
                 echo "" >&2
-                echo "❌ Port $port is NOT blocked: see the lines above" >&2
+                if [[ "$_NFTBAN_PORT_RESULT" == panel ]]; then
+                    echo "❌ Port $port is NOT blocked for good: see the lines above" >&2
+                else
+                    echo "❌ Port $port is NOT blocked: see the lines above" >&2
+                fi
                 return 1
             fi
             if [[ $result -eq 0 ]]; then
                 echo ""
-                [[ "$_NFTBAN_PORT_RESULT" == panel ]] || echo "✅ Port $port is now BLOCKED by firewall"
+                echo "✅ Port $port is now BLOCKED by firewall"
                 echo ""
                 echo "To unblock this port later, use:"
                 echo "  nftban port unblock $port"
