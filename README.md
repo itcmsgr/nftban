@@ -130,11 +130,12 @@ for the full protection-domain / evidence / runtime taxonomy.
 Before you install:
 
 - **Check the package.** In the directory of the downloaded package:
-  `wget https://github.com/itcmsgr/nftban/releases/latest/download/SHA256SUMS && sha256sum -c --ignore-missing SHA256SUMS`.
+  `wget -O SHA256SUMS https://github.com/itcmsgr/nftban/releases/latest/download/SHA256SUMS && sha256sum -c --ignore-missing SHA256SUMS`.
   Install only when the line of your package says `OK`.
 - **64-bit Intel/AMD only.** The packages are for x86_64 (amd64). There is no ARM package.
-- **Container hosts:** on a host with Docker or Podman the protection is not active directly after the
-  installation. See the state and the next step with `nftban status`, as root.
+- **Container hosts:** when Docker or Podman already has its firewall rules, NFTBan is installed but not
+  active. When it has none yet (service stopped, no container running), NFTBan can be active at once and
+  then drops forwarded traffic. Look with `nftban status`, as root, before you start containers.
 
 ### Tier 0 — Primary Platforms
 
