@@ -61,6 +61,7 @@ func TestRunAssertions_PanelSurvival_BlocksStateCommitted(t *testing.T) {
 	mock.NftTables["ip6:nftban"] = true
 	mock.RunResults["nft:list:chain:ip:nftban:input"] = executor.Result{ExitCode: 0}
 	mock.NftSets["ip:nftban:tcp_ports_in"] = "elements = { 22, 80, 443 }"
+	mock.NftSets["ip6:nftban:tcp_ports_in"] = "elements = { 22, 80, 443 }"
 	mock.Files["/var/lib/nftban/state/install_state"] = []byte("COMMITTED")
 	seedCompletePayloadInventory(mock)
 
@@ -107,6 +108,7 @@ func TestRunAssertions_PanelSurvival_OperatorDisabled_DoesNotBlock(t *testing.T)
 	mock.NftTables["ip6:nftban"] = true
 	mock.RunResults["nft:list:chain:ip:nftban:input"] = executor.Result{ExitCode: 0}
 	mock.NftSets["ip:nftban:tcp_ports_in"] = "elements = { 22, 80, 443 }"
+	mock.NftSets["ip6:nftban:tcp_ports_in"] = "elements = { 22, 80, 443 }"
 	mock.Files["/var/lib/nftban/state/install_state"] = []byte("COMMITTED")
 	seedCompletePayloadInventory(mock)
 
@@ -141,6 +143,7 @@ func TestRunAssertions_DefaultPath_PanelSurvivalPasses(t *testing.T) {
 	mock.NftTables["ip6:nftban"] = true
 	mock.RunResults["nft:list:chain:ip:nftban:input"] = executor.Result{ExitCode: 0}
 	mock.NftSets["ip:nftban:tcp_ports_in"] = "elements = { 22, 80, 443 }"
+	mock.NftSets["ip6:nftban:tcp_ports_in"] = "elements = { 22, 80, 443 }"
 	mock.Files["/var/lib/nftban/state/install_state"] = []byte("COMMITTED")
 	seedCompletePayloadInventory(mock)
 

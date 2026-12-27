@@ -22,6 +22,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -215,7 +216,32 @@ func (m *MockExecutor) Run(name string, args ...string) Result {
 	if r, ok := m.lookupResult(name, args...); ok {
 		return r
 	}
+	if name == "nft" && len(args) == 6 && args[0] == "get" && args[1] == "element" {
+		return m.getPortElement(args[2]+":"+args[3]+":"+args[4], args[5])
+	}
 	return m.unregisteredResult(key)
+}
+
+// getPortElement answers `nft get element` for one port from NftSets, as the kernel does: exact, and a
+// range that holds the port counts. Used when the test registered no result of its own for the command.
+func (m *MockExecutor) getPortElement(key, elem string) Result {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	want, err := strconv.Atoi(strings.Trim(elem, "{} "))
+	if err == nil {
+		for _, tok := range strings.FieldsFunc(m.NftSets[key], func(r rune) bool { return (r < '0' || r > '9') && r != '-' }) {
+			lo, hi, isRange := strings.Cut(tok, "-")
+			if !isRange {
+				hi = lo
+			}
+			a, errA := strconv.Atoi(lo)
+			b, errB := strconv.Atoi(hi)
+			if errA == nil && errB == nil && a <= want && want <= b {
+				return Result{ExitCode: 0}
+			}
+		}
+	}
+	return Result{ExitCode: 1, Stderr: "Error: Could not process rule: No such file or directory"}
 }
 
 // unregisteredResult decides what an UNREGISTERED command key returns, and always

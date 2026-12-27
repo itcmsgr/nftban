@@ -42,7 +42,7 @@ func TestAssertSSHInLiveSetBoundaryFree(t *testing.T) {
 	held, released := false, false
 	withBoundary(t, func() (func(), error) { held = true; return func() { released = true }, nil })
 	m := missingPortMock()
-	AssertSSHInLiveSet(m, 2222, newTestLogger())
+	AssertSSHInLiveSet(m, []int{2222}, newTestLogger())
 	for _, k := range []string{"ip:nftban:tcp_ports_in", "ip6:nftban:tcp_ports_in"} {
 		if !strings.Contains(m.NftSets[k], "2222") {
 			t.Errorf("%s: SSH port not added with a free boundary: %q", k, m.NftSets[k])
@@ -56,7 +56,7 @@ func TestAssertSSHInLiveSetBoundaryFree(t *testing.T) {
 func TestAssertSSHInLiveSetBoundaryBusyWritesNothing(t *testing.T) {
 	withBoundary(t, func() (func(), error) { return nil, nftlock.ErrBusy })
 	m := missingPortMock()
-	AssertSSHInLiveSet(m, 2222, newTestLogger())
+	AssertSSHInLiveSet(m, []int{2222}, newTestLogger())
 	for _, k := range []string{"ip:nftban:tcp_ports_in", "ip6:nftban:tcp_ports_in"} {
 		if strings.Contains(m.NftSets[k], "2222") {
 			t.Errorf("%s: written although the boundary was busy: %q", k, m.NftSets[k])
@@ -75,7 +75,7 @@ func TestAssertSSHInLiveSetNoBoundaryWhenNothingMissing(t *testing.T) {
 	m := missingPortMock()
 	m.NftSets["ip:nftban:tcp_ports_in"] = "elements = { 22, 80 }"
 	m.NftSets["ip6:nftban:tcp_ports_in"] = "elements = { 22, 80 }"
-	AssertSSHInLiveSet(m, 22, newTestLogger())
+	AssertSSHInLiveSet(m, []int{22}, newTestLogger())
 	if called {
 		t.Error("boundary taken although nothing had to be written")
 	}

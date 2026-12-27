@@ -266,7 +266,7 @@ func TestAssertSSHInLiveSet_PortPresent(t *testing.T) {
 	mock.NftSets["ip:nftban:tcp_ports_in"] = "elements = { 22, 80, 443 }"
 	mock.NftSets["ip6:nftban:tcp_ports_in"] = "elements = { 22, 80, 443 }"
 
-	AssertSSHInLiveSet(mock, 22, newTestLogger())
+	AssertSSHInLiveSet(mock, []int{22}, newTestLogger())
 	// Should not add — 22 is already present
 }
 
@@ -277,7 +277,7 @@ func TestAssertSSHInLiveSet_PortMissing(t *testing.T) {
 	mock.NftSets["ip:nftban:tcp_ports_in"] = "elements = { 80, 443 }"
 	mock.NftSets["ip6:nftban:tcp_ports_in"] = "elements = { 80, 443 }"
 
-	AssertSSHInLiveSet(mock, 22, newTestLogger())
+	AssertSSHInLiveSet(mock, []int{22}, newTestLogger())
 	// Should add port 22 to both families
 }
 
@@ -285,7 +285,7 @@ func TestAssertSSHInLiveSet_NoTable(t *testing.T) {
 	mock := executor.NewMockExecutor()
 	// No nftban tables — should skip silently
 
-	AssertSSHInLiveSet(mock, 22, newTestLogger())
+	AssertSSHInLiveSet(mock, []int{22}, newTestLogger())
 }
 
 func TestInjectEmergencySSH(t *testing.T) {

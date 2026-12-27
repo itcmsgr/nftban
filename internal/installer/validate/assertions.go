@@ -68,6 +68,9 @@ type AssertionOpts struct {
 	// via WithPanelPolicy.
 	panelPolicySet bool
 
+	// SSHPorts are all SSH ports that must be open (ssh_in_set). Empty: only the sshPort argument.
+	SSHPorts []int
+
 	// HealthResource is the v1.222.1 health-resource reconciliation verdict
 	// produced in phaseConfigure. When non-nil, the health_resource_policy_active
 	// assertion consumes it (single policy path — no recomputation). Nil in
@@ -155,7 +158,11 @@ func RunAssertionsWithOpts(exec executor.Executor, sshPort int, log *logging.Log
 	results = append(results, assertNftbanTable(exec, "ip", log))
 	results = append(results, assertNftbanTable(exec, "ip6", log))
 	results = append(results, assertNftbanChain(exec, log))
-	results = append(results, assertSSHInSet(exec, sshPort, log))
+	sshPorts := opts.SSHPorts
+	if len(sshPorts) == 0 {
+		sshPorts = []int{sshPort}
+	}
+	results = append(results, assertSSHInSet(exec, sshPorts, log))
 	results = append(results, assertNoEmergencyTable(exec, log))
 	results = append(results, assertDaemonActive(exec, log))
 	results = append(results, assertSELinuxDomain(exec, log))
@@ -291,25 +298,40 @@ func assertNftbanChain(exec executor.Executor, log *logging.Logger) AssertionRes
 	return r
 }
 
-func assertSSHInSet(exec executor.Executor, sshPort int, log *logging.Logger) AssertionResult {
-	if sshPort <= 0 {
-		return AssertionResult{Name: "ssh_in_set", Passed: true, Detail: "no SSH port configured"}
+// assertSSHInSet: every SSH port is in tcp_ports_in, for IPv4 and IPv6, by an exact question to the
+// kernel (executor.PortInSet). A family whose table is missing is reported by nftban_table_<family>.
+func assertSSHInSet(exec executor.Executor, sshPorts []int, log *logging.Logger) AssertionResult {
+	r := AssertionResult{Name: "ssh_in_set"}
+	checked := 0
+	var bad []string
+	for _, family := range []string{"ip", "ip6"} {
+		if family == "ip6" && !exec.NftTableExists(family, "nftban") {
+			continue
+		}
+		for _, port := range sshPorts {
+			if port <= 0 {
+				continue
+			}
+			checked++
+			present, err := executor.PortInSet(exec, family, "tcp_ports_in", port)
+			if err != nil {
+				bad = append(bad, "cannot list "+family+" nftban tcp_ports_in: "+err.Error())
+				break
+			}
+			if !present {
+				bad = append(bad, fmt.Sprintf("SSH port %d not in %s nftban tcp_ports_in", port, family))
+			}
+		}
 	}
-
-	setData, err := exec.NftListSet("ip", "nftban", "tcp_ports_in")
-	if err != nil {
-		return AssertionResult{Name: "ssh_in_set", Passed: false, Detail: "cannot list tcp_ports_in: " + err.Error()}
-	}
-
-	portStr := fmt.Sprintf("%d", sshPort)
-	passed := strings.Contains(setData, portStr)
-
-	r := AssertionResult{Name: "ssh_in_set", Passed: passed}
-	if !passed {
-		r.Detail = "SSH port " + portStr + " not in ip nftban tcp_ports_in"
-		log.Warn("ASSERT ssh_in_set: FAIL — port %d missing", sshPort)
-	} else {
-		log.Debug("ASSERT ssh_in_set: PASS — port %d present", sshPort)
+	switch {
+	case checked == 0:
+		r.Passed, r.Detail = true, "no SSH port configured"
+	case len(bad) > 0:
+		r.Detail = strings.Join(bad, "; ")
+		log.Warn("ASSERT ssh_in_set: FAIL — %s", r.Detail)
+	default:
+		r.Passed = true
+		log.Debug("ASSERT ssh_in_set: PASS — ports %v present", sshPorts)
 	}
 	return r
 }

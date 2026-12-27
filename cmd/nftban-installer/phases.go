@@ -174,6 +174,14 @@ func (pd *phaseData) enforcementSkipped() bool {
 	return pd.bypassActive || pd.nftbanDisabled || pd.switchInvalid
 }
 
+// allSSHPorts are the SSH ports of this run: all that were detected, else the primary one.
+func (pd *phaseData) allSSHPorts() []int {
+	if len(pd.sshPorts) == 0 && pd.sshPort > 0 {
+		return []int{pd.sshPort}
+	}
+	return pd.sshPorts
+}
+
 // skipReason is the operator-facing terminal reason for a run that skipped
 // enforcement. Empty when enforcement was not skipped.
 func (pd *phaseData) skipReason() string {
@@ -807,7 +815,7 @@ func phaseSwitch(ctx context.Context, exec executor.Executor, sf *state.StateFil
 	}
 
 	// 5. Assert SSH port is in live nft sets (NOW nftban tables exist)
-	switchop.AssertSSHInLiveSet(exec, pd.sshPort, log)
+	switchop.AssertSSHInLiveSet(exec, pd.allSSHPorts(), log)
 
 	// 6. daemon-reload (pick up any new unit files)
 	if err := exec.DaemonReload(); err != nil {
@@ -950,7 +958,7 @@ func phaseSwitch(ctx context.Context, exec executor.Executor, sf *state.StateFil
 	}
 
 	// 8. Post-rebuild: re-assert SSH in live sets (belt-and-suspenders)
-	switchop.AssertSSHInLiveSet(exec, pd.sshPort, log)
+	switchop.AssertSSHInLiveSet(exec, pd.allSSHPorts(), log)
 
 	// 9. Hand SSH protection off from the emergency table to NFTBan's own rules.
 	//
@@ -964,10 +972,7 @@ func phaseSwitch(ctx context.Context, exec executor.Executor, sf *state.StateFil
 	// Unproven => the table is KEPT (and assertNoEmergencyTable reports DEGRADED):
 	// the failure-path protection is preserved, never traded for a clean verdict.
 	if emergencyInjected || switchop.EmergencyTablePresent(exec) {
-		ports := pd.sshPorts
-		if len(ports) == 0 && pd.sshPort > 0 {
-			ports = []int{pd.sshPort}
-		}
+		ports := pd.allSSHPorts()
 		if len(ports) == 0 && sf.SSHPort > 0 {
 			ports = []int{sf.SSHPort}
 		}
@@ -1183,6 +1188,7 @@ func phaseValidate(ctx context.Context, exec executor.Executor, sf *state.StateF
 	opts := validate.AssertionOpts{}.WithPanelPolicy(policy)
 	// v1.223.0 verdict-truth: systemd-payload assertion inputs come from the real
 	// host by default (nil), or from a DATA test-injection carrier (nil-safe).
+	opts.SSHPorts = pd.allSSHPorts()
 	opts.SystemdPayloadInputs = pd.inject.payload()
 	opts.LogRetentionValidator = pd.inject.logValidator()
 	// v1.222.1 Lane 4: capture the FATAL failed-unit set and propagate the
