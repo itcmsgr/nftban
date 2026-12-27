@@ -22,9 +22,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -108,9 +110,10 @@ type tcpListener struct {
 
 // sshListeners is the result of one listener scan.
 type sshListeners struct {
-	ports    []int // ports the SSH server listens on, first occurrence first
-	unknown  []int // listening ports whose owner could not be determined
-	readable bool  // false: no listener could be read at all
+	ports    []int        // ports the SSH server listens on, first occurrence first
+	unknown  []int        // listening ports whose owner could not be determined
+	readable bool         // false: no listener could be read at all
+	outside  map[int]bool // ports where a listener that is or may be SSH has an address other than loopback
 }
 
 // sshServerUnitRe matches the units that run the distribution SSH server, including its socket
@@ -140,9 +143,12 @@ func scanSSHListeners(exec executor.Executor) sshListeners {
 		list = mergeListeners(parseListeners(exec.Run("ss", "-tlnp"), ownerByProcess), list)
 	}
 
-	res := sshListeners{readable: len(list) > 0}
+	res := sshListeners{readable: len(list) > 0, outside: make(map[int]bool)}
 	best := make(map[int]listenerOwner)
 	for _, l := range list {
+		if l.owner != ownerOther && !loopbackAddr(l.addr) {
+			res.outside[l.port] = true
+		}
 		if l.owner > best[l.port] {
 			best[l.port] = l.owner
 		}
@@ -161,6 +167,14 @@ func scanSSHListeners(exec executor.Executor) sshListeners {
 		}
 	}
 	return res
+}
+
+// loopbackAddr reports whether a local address:port of ss is on loopback (127.0.0.1:6010, [::1]:6010).
+func loopbackAddr(addr string) bool {
+	host := strings.Trim(addr[:strings.LastIndex(addr, ":")], "[]")
+	host, _, _ = strings.Cut(host, "%")
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Unmap().IsLoopback()
 }
 
 // parseListeners returns the listeners of one ss run, or nil when it failed or printed none.
@@ -737,20 +751,41 @@ func LiveSSHPorts(exec executor.Executor) []int {
 	return live
 }
 
+// OutsideSSHPorts is LiveSSHPorts without the ports that listen only on loopback, as sshd opens them for
+// a session with X11 or remote forwarding (127.0.0.1:6010). Such a port needs no rule. For a check that
+// only reports; a caller that protects SSH uses LiveSSHPortsReport.
+func OutsideSSHPorts(exec executor.Executor) []int {
+	scan := scanSSHListeners(exec)
+	var out []int
+	for _, p := range liveSSHPorts(exec, scan) {
+		if slices.Contains(scan.ports, p) && !scan.outside[p] {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
 // LiveSSHPortsReport is LiveSSHPorts plus what is not known: listening ports whose owner could
 // not be determined, and readable=false when no listener could be read at all. A caller that
 // protects SSH must treat both as "may be SSH" (v1.242).
 func LiveSSHPortsReport(exec executor.Executor) (live, unknown []int, readable bool) {
 	scan := scanSSHListeners(exec)
+	return liveSSHPorts(exec, scan), scan.unknown, scan.readable
+}
+
+// liveSSHPorts: the ports of the listener scan and of the configuration, sorted, each once.
+func liveSSHPorts(exec executor.Executor, scan sshListeners) []int {
+	var live []int
 	seen := make(map[int]bool)
-	for _, p := range append(scan.ports, sshConfigAllPorts(exec)...) {
+	for _, p := range append(slices.Clone(scan.ports), sshConfigAllPorts(exec)...) {
 		if p > 0 && !seen[p] {
 			seen[p] = true
 			live = append(live, p)
 		}
 	}
 	sort.Ints(live)
-	return live, scan.unknown, scan.readable
+	return live
 }
 
 // sshFromStateFile reads /var/lib/nftban/state/ssh_port_active.state.

@@ -127,8 +127,9 @@ func runRevalidate(ctx context.Context, exec executor.Executor, sf *state.StateF
 	}
 
 	// v1.242: the ports SSH uses now. The record names the port of the last installation; after a move
-	// of SSH it would ask for a port that nobody uses. It stays the answer when no port is found.
-	sshPorts := detect.LiveSSHPorts(exec)
+	// of SSH it would ask for a port that nobody uses. It stays the answer when no port is found. Ports on
+	// loopback only (a session with forwarding) are left out.
+	sshPorts := detect.OutsideSSHPorts(exec)
 	sshPort := cur.SSHPort
 	if len(sshPorts) > 0 {
 		sshPort = sshPorts[0]
