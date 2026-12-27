@@ -2349,9 +2349,6 @@ if [ \$1 -eq 0 ]; then
     # failing the erase. Not gated on nft (it may be gone by now).
     _nftban_uninstall_synproxy_raw
 
-    # Reload nftables.service so it picks up config without our includes
-    systemctl reload nftables.service 2>/dev/null || true
-
     # STEP 5: Remove auxiliary config files
     rm -f /etc/tmpfiles.d/nftban.conf 2>/dev/null || true
     rm -f /usr/lib/tmpfiles.d/nftban.conf 2>/dev/null || true

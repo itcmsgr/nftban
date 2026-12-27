@@ -1149,11 +1149,6 @@ case "$1" in
         # Reports NOT_OBSERVED instead of failing the purge.
         _nftban_uninstall_synproxy_raw
 
-        # Reload nftables.service so it picks up config without our includes
-        if command -v systemctl >/dev/null 2>&1; then
-            systemctl reload nftables.service 2>/dev/null || true
-        fi
-
         # -----------------------------------------------------------------
         # STEP 6: Remove auxiliary config files
         # -----------------------------------------------------------------

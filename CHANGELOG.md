@@ -71,6 +71,7 @@ Update, backup and install
 - An update from an older version keeps its run record redacted and complete, or says that the record is incomplete. There is one final summary with the real result.
 - A failed download is not recorded as a failed installation.
 - **Debian 12 with ufw:** NFTBan can take over from ufw. Up to v1.241.1 the backup of `/etc/ufw` failed with the `cp` of coreutils 9.1, so the takeover stopped and ufw stayed as it was. `nftban health conflicts --fix` uses the same corrected copy.
+- **Removal of the package leaves the firewall rules of others alone.** On Enterprise Linux the complete removal reloaded `nftables.service`, which clears all tables: containers lost their outgoing traffic, and tables of the administrator that are in no file were lost. The removal deletes only the NFTBan tables now. The removal runs the script of the installed version: after you remove v1.241.1 or older on a host with Docker, run `systemctl restart docker` and load your own tables again.
 - The installer stops the metrics exporter before the daemon, so the stop does not run into its time limit.
 - Large feed lists (more than about 11,900 entries) are no longer reported as unavailable after a rebuild.
 - Update backups are ordered by creation time. A failed backup is removed. Rollback tests the backup before it restores it, prints which one is used and why, and refuses a damaged or mismatched one.
