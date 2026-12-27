@@ -45,6 +45,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"log"
 	"net/netip"
 	"os"
@@ -149,6 +150,8 @@ type Module struct {
 	// source). Module-level so the mail re-scan (runCleanup) never starts a second watcher
 	// on a path. Guarded by mu.
 	watchedPaths map[string]bool
+	// v1.242: file watchers that do not run, per input source and path. Guarded by mu.
+	downWatchers map[string]map[string]string
 	// quietResolve silences resolveSourcePath's binding lines during a periodic re-scan
 	// (set and read only by the goroutine running the scan).
 	quietResolve bool
@@ -1330,20 +1333,49 @@ func (m *Module) runJournalWatcherOnce(ctx context.Context, attempt int) error {
 	m.bus.Publish(eventbus.NewEvent(eventbus.EventModuleStart, ModuleName).
 		WithMessage(fmt.Sprintf("Journal watcher %s", verb)))
 
-	scanner := bufio.NewScanner(stdout)
-	for scanner.Scan() {
-		select {
-		case <-ctx.Done():
-			return nil
-		default:
-			m.processJournalEntry(scanner.Bytes())
-		}
+	err = readLogLines(ctx, stdout, m.processJournalEntry)
+	endWatcherChild(cmd)
+	if ctx.Err() != nil {
+		return nil
 	}
-	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("scan: %w", err)
+	if err != nil {
+		return fmt.Errorf("read: %w", err)
 	}
-	_ = cmd.Wait()
 	return fmt.Errorf("journal stream ended (child exited)")
+}
+
+// maxLogLine is the longest log line that is parsed.
+const maxLogLine = 64 * 1024
+
+// readLogLines gives every line of r to each, until the stream ends or ctx is cancelled. A line
+// longer than maxLogLine is skipped and counted (error_type="line_too_long"); reading goes on with
+// the next line (v1.242: before, such a line ended the reader).
+func readLogLines(ctx context.Context, r io.Reader, each func([]byte)) error {
+	br := bufio.NewReaderSize(r, maxLogLine)
+	for {
+		line, more, err := br.ReadLine()
+		if err == io.EOF || ctx.Err() != nil {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !more {
+			each(line)
+			continue
+		}
+		for more && err == nil {
+			_, more, err = br.ReadLine()
+		}
+		metrics.RecordError(ModuleName, errLineTooLong)
+	}
+}
+
+// endWatcherChild ends a watcher child whose output is no longer read and always waits for it,
+// so no child is left behind, whatever the reason was (v1.242).
+func endWatcherChild(cmd *exec.Cmd) {
+	_ = cmd.Process.Kill() // already ended: no effect
+	_ = cmd.Wait()
 }
 
 // panelLogPaths maps detected panel services to their log file paths.
@@ -1773,6 +1805,11 @@ func (m *Module) recordInputState(source, state string) {
 func (m *Module) recordInputStateReason(source, state, reason string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.setInputStateLocked(source, state, reason)
+}
+
+// setInputStateLocked is recordInputStateReason for a caller that holds mu.
+func (m *Module) setInputStateLocked(source, state, reason string) {
 	if reason == "" {
 		delete(m.inputReasons, source)
 	} else {
@@ -1785,6 +1822,46 @@ func (m *Module) recordInputStateReason(source, state, reason string) {
 		m.inputSources = make(map[string]string)
 	}
 	m.inputSources[source] = state
+}
+
+// recordFileWatcherState stores the state of one file watcher in the input-state of its source
+// (v1.242); an empty state means that it runs. A source has one watcher per log file: it shows the
+// worst state of them and is OK again only when all of them run.
+func (m *Module) recordFileWatcherState(service, path, state string) {
+	source := service
+	if service == "ftp" {
+		source = "ftpauth"
+	}
+	m.mu.Lock()
+	down := m.downWatchers[source]
+	if state == "" {
+		if down[path] == "" {
+			m.mu.Unlock()
+			return // it was not down
+		}
+		delete(down, path)
+	} else {
+		if down == nil {
+			if m.downWatchers == nil {
+				m.downWatchers = make(map[string]map[string]string)
+			}
+			down = make(map[string]string)
+			m.downWatchers[source] = down
+		}
+		down[path] = state
+	}
+	worst := inputStateOK
+	for _, s := range down {
+		if worst != inputStateWatcherDown {
+			worst = s
+		}
+	}
+	reason := ""
+	if worst != inputStateOK {
+		reason = "watcher_respawn"
+	}
+	m.setInputStateLocked(source, worst, reason)
+	m.mu.Unlock()
 }
 
 // inputStateSnapshot returns a copy of the captured input-states (v1.182).
@@ -1823,12 +1900,19 @@ func (m *Module) stoppingWithinGrace(ctx context.Context) bool {
 // On ctx cancellation (clean shutdown) it returns without respawning.
 func (m *Module) runFileWatcher(ctx context.Context, service string, src detector.Source, logPath string) {
 	backoff := m.watcherBackoffMin
+	shortFails := 0
 	for attempt := 0; ; attempt++ {
 		if ctx.Err() != nil {
 			return
 		}
 		start := time.Now()
+		healthyTimer := time.AfterFunc(m.watcherHealthyReset, func() {
+			if ctx.Err() == nil {
+				m.recordFileWatcherState(service, logPath, "")
+			}
+		})
 		err := m.runFileWatcherOnce(ctx, service, src, logPath, attempt)
+		healthyTimer.Stop()
 		// Clean shutdown → do not respawn.
 		if ctx.Err() != nil {
 			return
@@ -1836,10 +1920,19 @@ func (m *Module) runFileWatcher(ctx context.Context, service string, src detecto
 		// A run that lasted long enough is "healthy" → reset backoff.
 		if time.Since(start) >= m.watcherHealthyReset {
 			backoff = m.watcherBackoffMin
+			shortFails = 0
+		} else {
+			shortFails++
 		}
 		if m.stoppingWithinGrace(ctx) {
 			return
 		}
+		// The same two states as the journal watcher.
+		state := inputStateWatcherDegraded
+		if shortFails >= 3 {
+			state = inputStateWatcherDown
+		}
+		m.recordFileWatcherState(service, logPath, state)
 		m.status.RecordError(fmt.Errorf("file watcher %s exited (ran %s): %v — respawning in %s",
 			service, time.Since(start).Round(time.Millisecond), err, backoff))
 		m.bus.Publish(eventbus.NewEvent(eventbus.EventError, ModuleName).
@@ -1886,19 +1979,14 @@ func (m *Module) runFileWatcherOnce(ctx context.Context, service string, src det
 	m.bus.Publish(eventbus.NewEvent(eventbus.EventModuleStart, ModuleName).
 		WithMessage(fmt.Sprintf("File watcher %s: %s (%s)", verb, service, logPath)))
 
-	scanner := bufio.NewScanner(stdout)
-	for scanner.Scan() {
-		select {
-		case <-ctx.Done():
-			return nil
-		default:
-			m.processLine(src, scanner.Bytes())
-		}
+	err = readLogLines(ctx, stdout, func(line []byte) { m.processLine(src, line) })
+	endWatcherChild(cmd)
+	if ctx.Err() != nil {
+		return nil
 	}
-	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("scan: %w", err)
+	if err != nil {
+		return fmt.Errorf("read: %w", err)
 	}
-	_ = cmd.Wait()
 	return fmt.Errorf("log stream ended (child exited)")
 }
 
@@ -1934,6 +2022,8 @@ const (
 	// journald's trusted fields do not attribute the entry to that service (PROPOSED NAME,
 	// pending lead approval).
 	errProvenanceUnconfirmed = "provenance_unconfirmed"
+	// errLineTooLong: a log line above maxLogLine, skipped without parsing (v1.242).
+	errLineTooLong = "line_too_long"
 )
 
 // processJournalEntry handles one `journalctl -o json` record: the program name selects the
