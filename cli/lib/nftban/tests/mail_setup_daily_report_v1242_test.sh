@@ -75,9 +75,9 @@ o=$(mail setup --show); has "$o" "Not applied:" "an old file with the keys: said
 mail setup ops@host.example >/dev/null; [[ ! -e "$C/stats.conf.local" ]]; eq $? 0 "without --all the daily report is not touched"
 
 # B1-045: the unit of the daily report can hand a mail to the mail server of this host; no other unit can.
-U="$REPO/install/systemd"; box(){ grep -hE '^ReadWritePaths=' "$1" | tr ' =' '\n\n' | sed 's/^-//' | grep -E '^/var/(spool|mail|log/exim)' | LC_ALL=C sort -u | tr '\n' ' '; }
-eq "$(box "$U/nftban-report-daily.service")" "/var/log/exim /var/log/exim4 /var/mail /var/spool/clientmqueue /var/spool/exim /var/spool/exim4 /var/spool/mail /var/spool/mqueue /var/spool/postfix " "the daily report opens the mail folders, and only these"
-eq "$(grep -hE '^ReadWritePaths=' "$U/nftban-report-daily.service" | grep -cE '(^|[ =])/var/(spool|mail|log/exim)')" 0 "a mail folder that does not exist does not stop the unit"
+U="$REPO/install/systemd"; box(){ grep -hE '^ReadWritePaths=' "$1" | tr ' =' '\n\n' | sed 's/^-//' | grep -E '^/var/(spool|mail)' | LC_ALL=C sort -u | tr '\n' ' '; }
+eq "$(box "$U/nftban-report-daily.service")" "/var/spool/clientmqueue /var/spool/exim /var/spool/exim4 /var/spool/postfix " "the daily report opens the mail folders, and only these"
+eq "$(grep -hE '^ReadWritePaths=' "$U/nftban-report-daily.service" | grep -cE '(^|[ =])/var/(spool|mail)')" 0 "a mail folder that does not exist does not stop the unit"
 has "$(cat "$U/nftban-report-daily.service")" "ProtectSystem=strict" "the rest stays closed"
 o=""; for f in "$U"/*.service; do [[ "$f" == */nftban-report-daily.service ]] || [[ -z "$(box "$f")" ]] || o+="${f##*/} "; done
 eq "$o" "" "no other unit has them"

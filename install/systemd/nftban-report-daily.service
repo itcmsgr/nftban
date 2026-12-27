@@ -73,8 +73,7 @@ ReadOnlyPaths=/etc/nftban /var/lib/nftban /var/log/nftban
 # ReadOnly, so repointing the writer without this grant would fail EROFS — the sandbox
 # would forbid the very destination the migration created.
 ReadWritePaths=/var/log/nftban/reports /var/lib/nftban/reports
-ReadWritePaths=-/var/spool/postfix -/var/spool/exim -/var/spool/exim4 -/var/log/exim -/var/log/exim4
-ReadWritePaths=-/var/spool/clientmqueue -/var/spool/mqueue -/var/spool/mail -/var/mail
+ReadWritePaths=-/var/spool/postfix -/var/spool/exim -/var/spool/exim4 -/var/spool/clientmqueue
 
 # Network for email delivery
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
