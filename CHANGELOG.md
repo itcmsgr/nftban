@@ -77,6 +77,7 @@ Bans and firewall
 - **The last line of `nftban port add`, `remove`, `block` and `unblock` is true for the firewall.** When nftband could not change every set, the text names the set and the exit code is 1. `nftban port remove` says when a port stays open, because another line or the NFTBan baseline needs it, or because nftband is stopped. `nftban port block` ends with 1 when the port is not blocked. When the profile of an enabled control panel also holds the port, the text says that the next reload opens it again.
 - `nftban port allow remove` and `nftban port allow flush` end with 1 while nftband is stopped, and say that the access is still open in the firewall. Up to v1.241.1 they reported success.
 - `nftban-core verify-rules`, `nftban health diagnostics` and the daemon log no longer warn of changed rules after a reload or an upgrade that loaded the same rules. A rule added by hand is still reported.
+- The limit for new connections keeps an address that is quiet for 15 seconds; up to v1.241.1 it was 5 minutes. When the table is full, it is free again sooner. The limit for each address (25 per second, burst 50) has not changed.
 - Enabling DDoS again replaces the IPv6 UDP limiter too.
 - `nftban flush ddos` no longer reports success for a set that does not exist.
 

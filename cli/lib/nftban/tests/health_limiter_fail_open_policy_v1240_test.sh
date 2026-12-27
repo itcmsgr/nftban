@@ -137,6 +137,12 @@ else
     no "P8 FAIL_OPEN list drifted from the manifest" "$(diff <(echo "$list") <(echo "$man") | tr '\n' ' ')"
 fi
 
+# v1.242 (B1-075): the per-address SYN table keeps an entry for 15 s, in IPv4 and IPv6, in both files.
+for f in nftables.conf.tpl nftables.conf; do for s in syn_meter_v4 syn_meter_v6; do
+    got="$(awk -v s="set $s {" 'index($0, s) {c=1} c && /^        (size|flags|timeout) / {sub(/^ +/, ""); printf "%s;", $0} c && /^    }/ {exit}' "$REPO_ROOT/install/nftables/$f")"
+    [[ "$got" == "size 65535;flags dynamic,timeout;timeout 15s;" ]] && ok "P9 $f $s: 15 s, size unchanged" || no "P9 $f $s" "$got"
+done; done
+
 echo ""
 echo "=== health_limiter_fail_open_policy_v1240: PASS=$PASS FAIL=$FAIL ==="
 [[ $FAIL -eq 0 ]]
