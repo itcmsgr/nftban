@@ -123,7 +123,9 @@ backup. As of v1.242 the name comes from the installed files.
 
 **After a rollback and a restart (systems with SELinux)**
 
-If you went back to v1.241.1 and restarted the server before you ran the printed package command, NFTBan may not start, and that command alone can fail. Run these three commands directly one after the other, with no other `nftban` command between them (tested on AlmaLinux 10):
+As of v1.242 `nftban rollback` sets the SELinux types again, and NFTBan starts after a restart (tested on Rocky Linux 9 and AlmaLinux 10). Run the printed package command all the same.
+
+The rest of this section is for a rollback that v1.241.1 did itself, before v1.242.0 was installed or automatically inside the first update. It does not set the types again and prints no package command. If you have not restarted the server yet, run only the third command below. After a restart NFTBan may not start, and the third command alone can fail. Then run these three commands directly one after the other, with no other `nftban` command between them (tested on AlmaLinux 10):
 
     systemctl stop nftban-unified-exporter.timer nftban-unified-exporter.service nftband.socket
     systemctl reset-failed nftband.service nftband.socket
