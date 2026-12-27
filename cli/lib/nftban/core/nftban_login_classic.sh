@@ -95,18 +95,8 @@ declare -g _LOGIN_CLASSIC_CURSOR_FILE="${NFTBAN_RUN_DIR:-/run/nftban}/login-jour
 nftban_login_classic_init() {
     nftban_login_log "INFO" "Initializing classic mode..."
 
-    # Load state from disk if exists (safe line-by-line parsing, no source)
-    local state_file="${LOGIN_CLASSIC_STATE_FILE:-/var/lib/nftban/login-classic-state.db}"
-    if [[ -f "$state_file" ]]; then
-        while IFS='=' read -r key value; do
-            # Skip comments and blank lines
-            [[ -z "$key" || "$key" =~ ^# ]] && continue
-            # Only allow known variable patterns with safe values
-            [[ "$key" =~ ^_LOGIN_CLASSIC_(FAIL_COUNT|FAIL_FIRST|LAST_SERVICE|USERS_PER_IP|VELOCITY_FIRST|VELOCITY_COUNT|SCORE|SCORE_TIME|USER_IPS)(\[[^]]+\])?$ ]] || continue
-            [[ "$value" =~ ^[0-9a-zA-Z.,_:\ -]+$ ]] || continue
-            declare "$key=$value" 2>/dev/null || true
-        done < "$state_file"
-    fi
+    # v1.242: the state file of an earlier run is not read here. The old load filled local variables that
+    # nothing used; the file stays on the disk.
 
     # Ban threshold: 10 failures in 5 minutes (300 seconds) for all services
     : "${LOGIN_CLASSIC_FAIL_THRESHOLD:=10}"
