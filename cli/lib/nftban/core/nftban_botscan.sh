@@ -718,14 +718,26 @@ nftban_botscan_load_patterns() {
 #   regex/type/threshold/window/ban    -> NOT applied (it would re-activate a superseded
 #   differ                                definition); listed in the report
 # The processed file is renamed <file>.migrated-v1234 (kept for review, not loaded).
-# Report: ${NFTBAN_DATA_DIR}/botscan/pattern-migration.report. Prints a one-line summary.
+# Report: ${NFTBAN_DATA_DIR}/state/botscan-pattern-migration.report (v1.242: root writes it, so it is in
+# the root-owned state/). A report of an earlier release in botscan/, which belongs to the service account,
+# is read once and stays where it is. Prints a one-line summary.
 nftban_botscan_migrate_legacy_patterns() {
     local od="${BOTSCAN_PATTERNS_DIR:-${NFTBAN_CONFIG_DIR:-/etc/nftban}/patterns.d/botscan}"
     local tpl="${BOTSCAN_CUSTOM_PATTERNS_TEMPLATE:-/usr/share/nftban/templates/patterns.d/botscan/custom.patterns}"
-    local rep_dir="${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan"
-    local report="${rep_dir}/pattern-migration.report"
+    local rep_dir="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state"
+    local report="${rep_dir}/botscan-pattern-migration.report"
+    local old_report="${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/pattern-migration.report"
     [[ -d "$od" ]] || return 0
     mkdir -p "$rep_dir" 2>/dev/null || true
+    # Only a regular file, at its own name, without waiting, 16 MiB at most. Its text goes on here; owner and
+    # mode are not taken over.
+    if [[ ! -e "$report" && ! -L "$report" && -f "$old_report" && ! -L "$old_report" ]]; then
+        local _oldrep
+        if _oldrep="$(dd if="$old_report" iflag=nofollow,nonblock,fullblock bs=64k count=256 status=none 2>/dev/null | tr -d '\000')" && [[ -n "$_oldrep" ]]; then
+            ( umask 027; printf '%s\n%s continued from %s (kept there, no longer written)\n' "$_oldrep" \
+                "$(date -u +%FT%TZ 2>/dev/null || echo unknown)" "$old_report" > "$report" ) 2>/dev/null || true
+        fi
+    fi
     local grp_ref="$od"
     _bs_mig_perm() { chmod 0640 "$1" 2>/dev/null || true; chgrp --reference="$grp_ref" "$1" 2>/dev/null || true; }
 
@@ -797,7 +809,7 @@ nftban_botscan_migrate_legacy_patterns() {
     if (( _have_legacy )) && [[ -f "$report" ]] && grep -q '^  NOT APPLIED ' "$report" 2>/dev/null; then
         local _rtmp _rl _rn _rd _rk _ri _rfix=0 _rhit
         local -a _rnm=() _rdef=()
-        _rtmp="$(mktemp "${rep_dir}/.pattern-migration.report.XXXXXX" 2>/dev/null)" || _rtmp=""
+        _rtmp="$(mktemp "${rep_dir}/.botscan-pattern-migration.report.XXXXXX" 2>/dev/null)" || _rtmp=""
         if [[ -n "$_rtmp" ]]; then
             while IFS= read -r _rl || [[ -n "$_rl" ]]; do
                 if [[ "$_rl" != " "* && "$_rl" == *" legacy file "* ]]; then
@@ -832,8 +844,7 @@ nftban_botscan_migrate_legacy_patterns() {
             if (( _rfix > 0 )); then
                 printf '%s reclassified %d NOT APPLIED line(s): unedited previously shipped definitions (the v1.234 default applied; nothing to re-create)\n' \
                     "$(date -u +%FT%TZ 2>/dev/null || echo unknown)" "$_rfix" >> "$_rtmp" 2>/dev/null || true
-                chmod --reference="$report" "$_rtmp" 2>/dev/null || true
-                chown --reference="$report" "$_rtmp" 2>/dev/null || true
+                chmod 0640 "$_rtmp" 2>/dev/null || true
                 if mv -f "$_rtmp" "$report" 2>/dev/null; then
                     echo "botscan pattern migration: report corrected: ${_rfix} line(s) previously listed NOT APPLIED are unedited shipped definitions (report: ${report})"
                 fi
@@ -894,6 +905,7 @@ nftban_botscan_migrate_legacy_patterns() {
             mv -f "$f" "${f}.migrated-v1234" 2>/dev/null || true
         done
     done
+    [[ ! -f "$report" ]] || chmod 0640 "$report" 2>/dev/null || true
     [[ -f "$od/override.local" ]] && _bs_mig_perm "$od/override.local"
     [[ -f "$od/local-migrated.patterns" ]] && _bs_mig_perm "$od/local-migrated.patterns"
     if (( n_files > 0 )); then
@@ -3536,7 +3548,7 @@ nftban_botscan_status() {
         echo "Stale patterns: ${#_st[@]} file(s) NOT active — review and remove: ${_st[*]##*/}"
     fi
     if (( ${#_all[@]} > ${#_st[@]} )); then
-        echo "Migrated:       $(( ${#_all[@]} - ${#_st[@]} )) pre-v1.234 file(s) converted (kept for review, not loaded); report: ${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/pattern-migration.report"
+        echo "Migrated:       $(( ${#_all[@]} - ${#_st[@]} )) pre-v1.234 file(s) converted (kept for review, not loaded); report: ${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/botscan-pattern-migration.report"
     fi
     nftban_botscan_duration_truth "${BOTSCAN_BAN_EVIDENCE_FILE:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/botscan_ban_evidence.jsonl}"
     # v1.234.0 — shared CDN edges: ranges in force + bans skipped (from the run-state record)

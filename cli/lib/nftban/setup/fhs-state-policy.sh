@@ -123,6 +123,7 @@ nftban_fhs_enforce_exact_entries() {
     _nftban_fhs_exact file root:nftban 0644 "/var/lib/nftban/state/protection.json"
     _nftban_fhs_exact file root:nftban 0640 "/var/lib/nftban/state/ddos_penalty_strikes.json"
     _nftban_fhs_exact file root:nftban 0640 "/var/lib/nftban/state/prior_authority.json"
+    _nftban_fhs_exact file root:nftban 0640 "/var/lib/nftban/state/botscan-pattern-migration.report"
     _nftban_fhs_glob root nftban 0640 "/var/lib/nftban/feeds" '*.txt'
     _nftban_fhs_glob root nftban 0640 "/var/lib/nftban/geoip" '*.mmdb'
     _nftban_fhs_glob root nftban 0640 "/var/lib/nftban/geoip" '*.mmdb.backup'

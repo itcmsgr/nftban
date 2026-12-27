@@ -143,7 +143,7 @@ for fam in "P3 RPM:.rpmsave" "P4 DEB:.nftban-saved"; do
     grep -q '^MY_ADDED|' "$od/local-migrated.patterns" 2>/dev/null && ok "$tag an operator record inside a shipped file stays active (local-migrated.patterns)" || bad "$tag operator record lost"
     grep -q '^MY_CUSTOM|' "$od/custom.patterns" 2>/dev/null && ok "$tag custom.patterns restored" || bad "$tag custom.patterns not restored"
     [[ ! -e "$od/exploit.patterns${sfx}" && -f "$od/exploit.patterns${sfx}.migrated-v1234" ]] && ok "$tag the saved file is renamed .migrated-v1234 (kept, not loaded)" || bad "$tag saved file not renamed"
-    grep -q 'NOT APPLIED EXP_ENVFILE' "$ROOT/data/botscan/pattern-migration.report" 2>/dev/null && ok "$tag an edited old definition is reported, NOT applied" || bad "$tag edited definition not reported"
+    grep -q 'NOT APPLIED EXP_ENVFILE' "$ROOT/data/state/botscan-pattern-migration.report" 2>/dev/null && ok "$tag an edited old definition is reported, NOT applied" || bad "$tag edited definition not reported"
     envdef="$(def_of "$od" EXP_ENVFILE)"; envship="$(grep '^EXP_ENVFILE|' "$SHIP/botscan_exploit.patterns" | cut -d'|' -f2,3)"
     [[ "$envdef" == "$envship" ]] && ok "$tag the loaded EXP_ENVFILE is the v1.234 definition" || bad "$tag loaded EXP_ENVFILE=[$envdef] want [$envship]"
     [[ "$(def_of "$od" EXP_WPREST)" == absent ]] && ok "$tag EXP_WPREST is disabled as the operator had it" || bad "$tag EXP_WPREST still active"
@@ -247,7 +247,7 @@ for shape in ".rpmsave" ".nftban-saved" ""; do
     [[ "$(def_of "$od9" EMPTY_UA)" == absent ]] && ok "$tag: EMPTY_UA is not active after the upgrade" || bad "$tag: EMPTY_UA still active"
     grep -q '^EMPTY_UA|' "$od9/override.local" "$od9/local-migrated.patterns" 2>/dev/null && bad "$tag: EMPTY_UA carried into operator files" || ok "$tag: EMPTY_UA not carried into override.local or local-migrated.patterns"
 done
-grep -q 'retired EMPTY_UA: not migrated' "$ROOT/data/botscan/pattern-migration.report" 2>/dev/null && ok "P9 the report names the retired rule" || bad "P9 report does not name the retired rule"
+grep -q 'retired EMPTY_UA: not migrated' "$ROOT/data/state/botscan-pattern-migration.report" 2>/dev/null && ok "P9 the report names the retired rule" || bad "P9 report does not name the retired rule"
 # an operator copy that defines EMPTY_UA under its own file name is ignored and reported
 od9c="$ROOT/etc_retired_copy"; mkdir -p "$od9c"
 echo 'EMPTY_UA|-$|useragent|20|60|3600|true|operator copy' > "$od9c/mine.patterns"

@@ -2993,6 +2993,16 @@ file_permissions:
     type: file
     note: "time of the last alert sent by root (lib/nftban_alert_throttle.sh); the service account keeps its own in alerts/."
 
+  - path: /var/lib/nftban/state
+    artifact_class: state
+    pattern: "botscan-pattern-migration.report"
+    mode: "0640"
+    owner: root
+    group: nftban
+    exact: true
+    type: file
+    note: "result of the one-time BotScan pattern migration (package scripts write, the administrator reads)."
+
   # Root-only TRUST MARKERS (v1.237). Declared, never enforced: the permission repair must not re-own
   # them, so a file the service account planted while state/ was writable never becomes a marker.
   # Written by their consumer only after the boundary holds (internal/safety EstablishTrackingTrust;

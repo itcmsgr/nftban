@@ -3,7 +3,7 @@
 # repair lower or remove it, or regenerate the file and read the diff (no row may be added):
 #   scripts/ci/check-artifact-class-authority.sh --fs-nofollow --emit-baseline
 # COUNT, RULE, FILE, CONTENT (kind -> target | source line), separated by tabs. v1.241 had 537.
-# TOTAL=460
+# TOTAL=450
 1	contract	build/fhs-spec.yaml	/var/lib/nftban/pro/license: fs_contract missing writers, readers, data_class, write_mechanism, trust_boundary, exceptions
 1	unresolved	cli/lib/nftban/helpers/nftban_task_queue.sh	cp/mv/install/ln dest -> /var/lib/nftban/queue/pending/<dyn:date>-$1-<dyn:head>.task | if cat > "$tmp" && chmod 0640 "$tmp" && mv -f -- "$tmp" "$dest"; then
 1	unresolved	cli/lib/nftban/helpers/nftban_task_queue.sh	redirect > -> /var/lib/nftban/mailspool/mail-<dyn:date>-<dyn:head>/body.$1 | cat > "${mail_dir}/body.${kind}" || return 1
@@ -60,7 +60,6 @@
 1	write	cli/lib/nftban/cli/cmd_update_helpers.sh	redirect >> -> /var/log/nftban/update.log | printf '%s\n' "$_line" >> "$UPDATE_LOG_FILE" 2>/dev/null || true
 1	write	cli/lib/nftban/cli/cmd_watchdog.sh	chmod (follows) -> /var/log/nftban/watchdog | chmod 750 "$trends_dir" 2>/dev/null || true
 1	write	cli/lib/nftban/core/nftban_botscan.sh	cp/mv/install/ln dest -> /var/lib/nftban/botscan/404-rotate | printf '%s\n' "$(( (rot + covered) % n ))" > "${rot_file}.tmp" 2>/dev/null && mv -f "${rot_file}.tmp" "$rot_file" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_botscan.sh	cp/mv/install/ln dest -> /var/lib/nftban/botscan/pattern-migration.report | if mv -f "$_rtmp" "$report" 2>/dev/null; then
 1	write	cli/lib/nftban/core/nftban_botscan.sh	cp/mv/install/ln dest -> /var/lib/nftban/botscan/scan-pin | && mv -f "${_bs_pin_file}.tmp" "$_bs_pin_file" 2>/dev/null || true
 1	write	cli/lib/nftban/core/nftban_botscan.sh	cp/mv/install/ln dest -> /var/lib/nftban/botscan/scan-pin | > "${_bs_pin_file}.tmp" 2>/dev/null \
 1	write	cli/lib/nftban/core/nftban_botscan.sh	cp/mv/install/ln dest -> /var/lib/nftban/botscan/scan-pin | printf '%s|%s\n' "$(basename "$_bs_last_f")" "$_bs_next_tries" \
@@ -75,15 +74,6 @@
 1	write	cli/lib/nftban/core/nftban_botscan.sh	redirect > -> /var/lib/nftban/botscan/scan-rotate.tmp | printf '%s\n' "$(( (rot + files_done) % n ))" > "${rot_file}.tmp" 2>/dev/null \
 1	write	cli/lib/nftban/core/nftban_botscan.sh	redirect >> -> /var/lib/nftban/botguard/batch_signals.jsonl | if ! printf '%s' "$signal_line" >> "$signal_file"; then
 1	write	cli/lib/nftban/core/nftban_botscan.sh	redirect >> -> /var/lib/nftban/botguard/batch_signals.jsonl | printf '%s' "$signal_line" >> "$signal_file"
-1	write	cli/lib/nftban/core/nftban_botscan.sh	redirect >> -> /var/lib/nftban/botscan/pattern-migration.report | "$(date -u +%FT%TZ 2>/dev/null || echo unknown)" "$_lrec" >> "$report" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_botscan.sh	redirect >> -> /var/lib/nftban/botscan/pattern-migration.report | "$nm" "$_BSREC_pattern" "$_BSREC_match_type" "$_BSREC_threshold" "$_BSREC_window" "$_BSREC_ban" "$_new" >> "$report" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_botscan.sh	redirect >> -> /var/lib/nftban/botscan/pattern-migration.report | (( _have_legacy )) || printf '%s WARNING: %s missing — every definition that differs from the v1.234 default is reported as edited (cannot tell old shipped from operator edits)\n' \
-1	write	cli/lib/nftban/core/nftban_botscan.sh	redirect >> -> /var/lib/nftban/botscan/pattern-migration.report | printf ' NOT APPLIED %s: your edited definition (%s|%s|%s|%s|%s) matches no shipped release; the v1.234 default (%s) applies; re-create yours under a new name if still wanted\n' \
-1	write	cli/lib/nftban/core/nftban_botscan.sh	redirect >> -> /var/lib/nftban/botscan/pattern-migration.report | printf ' kept %s (not a shipped name) -> local-migrated.patterns\n' "$nm" >> "$report" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_botscan.sh	redirect >> -> /var/lib/nftban/botscan/pattern-migration.report | printf ' retired %s: not migrated (rule retired; cannot be re-activated)\n' "$nm" >> "$report" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_botscan.sh	redirect >> -> /var/lib/nftban/botscan/pattern-migration.report | printf ' state %s -> override.local %s\n' "$nm" "$_BSREC_enabled" >> "$report" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_botscan.sh	redirect >> -> /var/lib/nftban/botscan/pattern-migration.report | printf ' upgraded %s: unedited previously shipped definition -> v1.234 default\n' "$nm" >> "$report" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_botscan.sh	redirect >> -> /var/lib/nftban/botscan/pattern-migration.report | printf '%s legacy file %s\n' "$ts" "$f" >> "$report" 2>/dev/null || true
 1	write	cli/lib/nftban/core/nftban_botscan.sh	redirect >> -> /var/log/nftban/botscan.log | >> "$BOTSCAN_LOG_FILE" 2>/dev/null || true
 1	write	cli/lib/nftban/core/nftban_botscan.sh	redirect >> -> /var/log/nftban/botscan.log | [[ -n "${BOTSCAN_LOG_FILE:-}" ]] && \
 1	write	cli/lib/nftban/core/nftban_botscan.sh	redirect >> -> /var/log/nftban/botscan.log | echo "$(date -Iseconds)|$source|$ip|${duration}|BANNED|$reason" >> "$BOTSCAN_LOG_FILE"

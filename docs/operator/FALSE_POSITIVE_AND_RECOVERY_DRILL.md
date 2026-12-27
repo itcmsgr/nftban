@@ -45,7 +45,7 @@ If a pattern is systematically false-positive, narrow it (mirror the EXP_REVSLID
 
 The shipped rules live in `/usr/lib/nftban/data/botscan_*.patterns` and are replaced on every upgrade; do not edit them. Disable a rule with `nftban botscan patterns disable NAME` (writes `/etc/nftban/patterns.d/botscan/override.local`) and add your own records under new names (`nftban botscan patterns add …` writes `custom.patterns`). A record that reuses a shipped name is ignored and reported.
 
-Before v1.234.0 the rules were package config under `/etc`: on RPM a hand-edited file kept the old rules over every fix (`.rpmnew`); on DEB local edits were overwritten. The v1.234.0 upgrade migrates those edits once: enable/disable decisions go to `override.local`, records you added are kept in `local-migrated.patterns`, and edited definitions of shipped rules are **not** re-applied (they are listed in `/var/lib/nftban/botscan/pattern-migration.report`). `nftban botscan status` shows stale and migrated files.
+Before v1.234.0 the rules were package config under `/etc`: on RPM a hand-edited file kept the old rules over every fix (`.rpmnew`); on DEB local edits were overwritten. The v1.234.0 upgrade migrates those edits once: enable/disable decisions go to `override.local`, records you added are kept in `local-migrated.patterns`, and edited definitions of shipped rules are **not** re-applied (they are listed in `/var/lib/nftban/state/botscan-pattern-migration.report`; before v1.242: `/var/lib/nftban/botscan/pattern-migration.report`). `nftban botscan status` shows stale and migrated files.
 
 ## Standing gate: FALSE_POSITIVE_AND_RECOVERY_DRILL
 
