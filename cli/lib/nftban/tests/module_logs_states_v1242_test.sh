@@ -116,6 +116,10 @@ rnew; rmdir "$N/lib/cur"; ln -s "$O/dir" "$N/lib/cur"; o="$(run "$HL; nftban_htt
 is "reader, linked folder: the lines arrive, nothing arrives outside" "$(tail -n 1 <<< "$o") $(find "$O/dir" | wc -l)" "line 3 1"
 rnew; o="$(run "$HL; _nftban_http_is_root(){ return 1; }; nftban_mktemp(){ echo used >> '$W/mk'; return 1; }; nftban_http_read_incremental '$W/src.log'")"
 is "reader as the service account: works in its own folder" "$(tail -n 1 <<< "$o") $(test -e "$W/mk" && echo root-folder)" "line 3 "
+# A child process gets only the exported functions of its parent.
+o="$(run "source '$L/lib/nft_writers.sh'; bash -c 'source \"$L/lib/nftban_http_logs.sh\"; declare -F nftban_mktemp'")"; is "reader in a child process: loads what the parent does not export" "$o" "nftban_mktemp"
+o="$(grep -rlE '^[^#]*nftban_mktemp' "$L" --include='*.sh' | grep -v '/tests/' | while IFS= read -r f; do g="$(grep -E '^declare -F .*nft_writers\.sh' "$f")" && [[ "$g" != *nftban_mktemp* ]] && ! grep -qE '^source .*nft_writers\.sh' "$f" && echo "$f"; done)"
+is "every file that makes a scratch file asks for nftban_mktemp before it skips the library" "$o" ""
 has "tunnel: a score that is not saved is logged and the scan goes on" "$(sed -n '/nftban_tunnel_save_score "$ip"/,/scored=/p' "$L/core/nftban_tunnel.sh")" '|| nftban_log_line "$log_file"'
 
 echo

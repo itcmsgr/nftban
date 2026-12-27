@@ -23,7 +23,7 @@
 # =============================================================================
 set -Eeuo pipefail
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
-declare -F nftban_put_line nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/nft_writers.sh" || true
+declare -F nftban_put_line nftban_make_dir nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/nft_writers.sh" || true
 # Idempotent source guard
 [[ -n "${_NFTBAN_HTTP_LOGS_SOURCED:-}" ]] && return 0
 _NFTBAN_HTTP_LOGS_SOURCED=1
