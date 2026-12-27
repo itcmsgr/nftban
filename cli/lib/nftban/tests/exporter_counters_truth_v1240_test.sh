@@ -198,6 +198,20 @@ if [[ $EUID -eq 0 ]] && getent group nftban >/dev/null; then
     [[ "$got" == "root:nftban 640 root:nftban 640 root:root 600 rc=0" ]] && ok "both lists are root:nftban 640 again, another file is left alone" || no "group after unban" "$got $(head -3 "$W/u.out")"
 else echo "  [NOT_EXECUTED] group after unban (works only as root with the group nftban)"; fi
 
+echo "=== X11 a missing value does not move the values after it (B2-003) ==="
+blk() { sed -n "/^    # Pre-fill $1 variables from previous cache/,/^    fi\$/p" "$LIBDIR/exporters/nftban_unified_exporter_collect.sh"; }
+prev() { # <variables to print>: the two shipped blocks on a cache with missing values
+    _prev='{"firewall":{"sets_total":61,"elements_total":900},"modules":{"enabled":5,"active":4,"failed":0},"module_status":{"login":"1","portscan":"","ddos":"1","suricata":null,"feeds":"1","geoban":"0","watchdog":null,"botguard":2},"feed_health":{"sync_errors_total":3,"stale_count":1},"geoban":{"countries_blocked":7},"server":{"cpu_cores":8,"memory_total_bytes":1000,"memory_available_bytes":400,"memory_used_pct":60,"uptime_seconds":99,"disk_total_bytes":5000,"disk_used_bytes":1000,"disk_used_pct":20,"hostname":"h1","fqdn":"h1.example","os":"An OS 1","os_release":"An OS","kernel":"6.1","arch":"x86_64","cpu_model":"cpu","type":"virtual","vendor":"","model":null,"serial":"","primary_ip":"192.0.2.9","mac_address":"00:00:5e:00:53:01","subnet_mask":"24","networks":"","location":null,"nftban_version":"1.242.0"}}' \
+    bash -c 'group_active() { return 1; }; f() { eval "$1"; eval "$2"; shift 2; for v in "$@"; do printf "%s=%s;" "$v" "${!v-}"; done; }; f "$@"' _ "$(blk extended)" "$(blk inventory)" "$@"; }
+if [[ -z "$(blk extended)" || -z "$(blk inventory)" ]]; then no "X11 the blocks were not found in the exporter"; else
+    got="$(prev module_portscan_status module_ddos_status module_suricata_status module_feeds_status module_watchdog_status module_botguard_status feeds_sync_errors cpu_cores disk_used_pct)"
+    want="module_portscan_status=;module_ddos_status=1;module_suricata_status=;module_feeds_status=1;module_watchdog_status=;module_botguard_status=2;feeds_sync_errors=3;cpu_cores=8;disk_used_pct=20;"
+    [[ "$got" == "$want" ]] && ok "module and server values keep their names" || no "module and server values" "$got"
+    got="$(prev server_type server_vendor server_model server_serial server_primary_ip server_networks server_location nftban_version)"
+    want="server_type=virtual;server_vendor=;server_model=;server_serial=;server_primary_ip=192.0.2.9;server_networks=;server_location=;nftban_version=1.242.0;"
+    [[ "$got" == "$want" ]] && ok "inventory values keep their names" || no "inventory values" "$got"
+fi
+
 echo "=== X10 registry meaning ==="
 d=$(jq -r '.metrics.nftban_protection_active.description // empty' "$LIBDIR/data/metrics-registry.json" 2>/dev/null)
 [[ -z "$d" ]] && d=$(jq -r '.. | objects | .nftban_protection_active? // empty | .description' "$LIBDIR/data/metrics-registry.json" 2>/dev/null | sed -n 1p)

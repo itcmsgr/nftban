@@ -1085,9 +1085,11 @@ collect_all_metrics() {
             .server.cpu_cores, .server.memory_total_bytes, .server.memory_available_bytes,
             .server.memory_used_pct, .server.uptime_seconds,
             .server.disk_total_bytes, .server.disk_used_bytes, .server.disk_used_pct
-        ] | @tsv' 2>/dev/null) || _ext=""
+        ] | map(if . == null then "" else (tostring | gsub("\n"; " ")) end) | join("\u001f")' 2>/dev/null) || _ext=""
         if [[ -n "$_ext" ]]; then
-            IFS=$'\t' read -r \
+            # v1.242 (B2-003): the separator is not a blank. With a tab, read joined empty fields, and every
+            # value after a missing one was stored under the wrong name.
+            IFS=$'\x1f' read -r \
                 sets_count elements_total \
                 mod_enabled mod_active mod_failed \
                 module_login_status module_portscan_status module_ddos_status \
@@ -1587,9 +1589,9 @@ collect_all_metrics() {
             .server.vendor, .server.model, .server.serial,
             .server.primary_ip, .server.mac_address, .server.subnet_mask,
             .server.networks, .server.location, .server.nftban_version
-        ] | @tsv' 2>/dev/null) || _inv=""
+        ] | map(if . == null then "" else (tostring | gsub("\n"; " ")) end) | join("\u001f")' 2>/dev/null) || _inv=""
         if [[ -n "$_inv" ]]; then
-            IFS=$'\t' read -r \
+            IFS=$'\x1f' read -r \
                 server_hostname server_fqdn server_os server_os_release \
                 server_kernel server_arch server_cpu_model server_type \
                 server_vendor server_model server_serial \

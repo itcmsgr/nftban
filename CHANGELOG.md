@@ -117,6 +117,7 @@ Settings, mail and reports
 - `nftban trust status` refuses an unknown option.
 - The support bundle has the journal of the feed update.
 - `nftban metrics enable` switches the export on; `disable` leaves services that NFTBan did not write running.
+- The exporter keeps every value under its own name when another value is missing. Before, the values after a missing one could move by one place in the runs that reuse the last result.
 - Reports, status and exporter check a number that they read from a file. A value that is not a number is not used.
 
 Enterprise Linux with SELinux
