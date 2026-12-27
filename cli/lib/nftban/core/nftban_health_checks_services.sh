@@ -628,7 +628,7 @@ nftban_health_check_maintenance_lock() {
     # check runs as the nftban service account (nftban-health.service) — removing a root lock is
     # exactly what splits two holders onto different inodes. The lock also now lives in the
     # root-only /run/nftban-writers, which this account cannot read.
-    # Returns: 0=OK, 1=Warning. Args: $1 = auto_heal (ignored: nothing here is auto-fixed).
+    # Returns: 0=OK, 1=Warning, 6=UNKNOWN. Args: $1 = auto_heal (ignored: nothing here is auto-fixed).
     local status=$HEALTH_OK
     local lock_issues=()
     local unit="nftban-maintenance.service" state result since now age
@@ -637,14 +637,21 @@ nftban_health_check_maintenance_lock() {
         state=$(systemctl show "$unit" -p ActiveState --value 2>/dev/null) || state=""
         result=$(systemctl show "$unit" -p Result --value 2>/dev/null) || result=""
         if [[ "$state" == "active" || "$state" == "activating" ]]; then
-            since=$(systemctl show "$unit" -p ActiveEnterTimestamp --value 2>/dev/null) || since=""
-            if [[ -n "$since" ]] && since=$(date -d "$since" +%s 2>/dev/null); then
-                now=$(date +%s); age=$(( now - since ))
+            # v1.242: a oneshot unit has no ActiveEnterTimestamp while it runs; its start is
+            # InactiveExitTimestamp. UTC: date does not know every local time zone.
+            since=$(LC_ALL=C TZ=UTC systemctl show "$unit" -p InactiveExitTimestamp --value 2>/dev/null) || since=""
+            now=$(date +%s)
+            if [[ "$since" == *[0-9]* ]] && since=$(LC_ALL=C TZ=UTC date -d "$since" +%s 2>/dev/null) && (( now >= since )); then
+                age=$(( now - since ))
                 if (( age > 1800 )); then
                     lock_issues+=("Maintenance running for ${age}s (${unit}); check: journalctl -u ${unit}")
                     status=$HEALTH_WARNING
                     NFTBAN_HEALTH_WARNINGS+=("Maintenance run longer than 30 min")
                 fi
+            else
+                lock_issues+=("Maintenance is running, for how long is UNKNOWN (${unit}: start time not readable)")
+                status=${HEALTH_UNKNOWN:-6}
+                NFTBAN_HEALTH_UNKNOWN_EXPECTED="${NFTBAN_HEALTH_UNKNOWN_EXPECTED:-} maintenance_lock"
             fi
         elif [[ "$state" == "failed" || ( -n "$result" && "$result" != "success" ) ]]; then
             lock_issues+=("Last maintenance run did not succeed (${unit}: ${state:-unknown}/${result:-unknown}); check: journalctl -u ${unit}")

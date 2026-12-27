@@ -935,7 +935,7 @@ nftban_watchdog_collect_module_resources() {
     #   module_<name>_status      - Exit status (0=ok, 1=fail)
     #   module_<name>_cpu_pct     - Estimated CPU percentage (embedded only)
     #   module_<name>_mem_pct     - Estimated memory percentage (embedded only)
-    #   module_<name>_last_run    - Last run timestamp (epoch)
+    #   module_<name>_last_run    - Start of the last run (epoch; 0 = not run since the boot; unknown)
     #
     # Usage: nftban_watchdog_collect_module_resources
 
@@ -955,18 +955,18 @@ nftban_watchdog_collect_module_resources() {
 
         # Check if service is enabled or has run recently
         if ! systemctl is-enabled "$service_name" &>/dev/null && \
-           ! systemctl show "$service_name" -p ActiveEnterTimestamp --value 2>/dev/null | grep -qv '^$'; then
+           ! systemctl show "$service_name" -p InactiveExitTimestamp --value 2>/dev/null | grep -qv '^$'; then
             continue
         fi
 
         # Get service properties in one call for efficiency
         local props
-        props=$(systemctl show "$service_name" \
+        props=$(LC_ALL=C TZ=UTC systemctl show "$service_name" \
             -p ExecMainStartTimestampMonotonic \
             -p ExecMainExitTimestampMonotonic \
             -p ExecMainStatus \
             -p MemoryPeak \
-            -p ActiveEnterTimestamp \
+            -p InactiveExitTimestamp \
             2>/dev/null) || continue
 
         # Parse properties
@@ -989,10 +989,10 @@ nftban_watchdog_collect_module_resources() {
                         memory_peak="$value"
                     fi
                     ;;
-                ActiveEnterTimestamp)
-                    # Convert to epoch if present
+                InactiveExitTimestamp)
+                    # The start of the last run (these oneshot services have no ActiveEnterTimestamp).
                     if [[ -n "$value" && "$value" != "n/a" ]]; then
-                        last_run_ts=$(date -d "$value" +%s 2>/dev/null || echo "0")
+                        last_run_ts=$(LC_ALL=C TZ=UTC date -d "$value" +%s 2>/dev/null) || last_run_ts="unknown"
                     fi
                     ;;
             esac

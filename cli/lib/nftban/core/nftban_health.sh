@@ -241,7 +241,7 @@ nftban_health_verify_installation() {
     # Unreadable state is UNKNOWN, never OK. Findings go to work_warnings (rc 1).
     local -a work_warnings=()
     local timer_counted=0 t_show="" s_show="" line="" t_unit="" t_span="" t_next="" t_last=""
-    local s_load="" s_active="" s_result="" s_status="" s_start=""
+    local s_load="" s_active="" s_result="" s_status="" s_start="" s_since=""
     local every_s="" now_s="" start_s="" age_s="" next_s="" last_s=""
     local re_span='OnUnit(Active|Inactive)USec=([^;]+);'
 
@@ -276,7 +276,7 @@ nftban_health_verify_installation() {
         [[ $timer_counted -eq 1 ]] || continue
 
         # ── The work behind the timer (one show per unit) ──
-        t_unit="" t_span="" t_next="" t_last="" s_load="" s_active="" s_result="" s_status="" s_start=""
+        t_unit="" t_span="" t_next="" t_last="" s_load="" s_active="" s_result="" s_status="" s_start="" s_since=""
         t_show=$(LC_ALL=C TZ=UTC systemctl show "$timer" -p Unit -p TimersMonotonic \
             -p NextElapseUSecRealtime -p LastTriggerUSec 2>/dev/null) || t_show=""
         while IFS= read -r line; do
@@ -292,7 +292,7 @@ nftban_health_verify_installation() {
         done <<< "$t_show"
         if [[ -n "$t_unit" ]]; then
             s_show=$(LC_ALL=C TZ=UTC systemctl show "$t_unit" -p LoadState -p ActiveState \
-                -p Result -p ExecMainStatus -p ExecMainStartTimestamp 2>/dev/null) || s_show=""
+                -p Result -p ExecMainStatus -p ExecMainStartTimestamp -p InactiveExitTimestamp 2>/dev/null) || s_show=""
             while IFS= read -r line; do
                 case "$line" in
                     LoadState=*) s_load="${line#LoadState=}" ;;
@@ -300,6 +300,7 @@ nftban_health_verify_installation() {
                     Result=*) s_result="${line#Result=}" ;;
                     ExecMainStatus=*) s_status="${line#ExecMainStatus=}" ;;
                     ExecMainStartTimestamp=*) s_start="${line#ExecMainStartTimestamp=}" ;;
+                    InactiveExitTimestamp=*) s_since="${line#InactiveExitTimestamp=}" ;;
                 esac
             done <<< "$s_show"
         fi
@@ -311,7 +312,12 @@ nftban_health_verify_installation() {
         fi
         case "$s_active" in
             activating|active|reloading)
-                printf "      ✔ %s is running now\n" "$t_unit"
+                now_s=$(date +%s)
+                if [[ "$s_since" == *[0-9]* ]] && start_s=$(LC_ALL=C TZ=UTC date -d "$s_since" +%s 2>/dev/null) && (( now_s >= start_s )); then
+                    printf "      ✔ %s is running now, for %s\n" "$t_unit" "$(_nftban_health_fmt_age $((now_s - start_s)))"
+                else
+                    printf "      ? %s is running now, for how long is UNKNOWN\n" "$t_unit"
+                fi
                 continue ;;
         esac
         if [[ "$s_result" != "success" ]]; then
@@ -718,7 +724,7 @@ nftban_health_check_all() {
     nftban_health_check_daemon "$auto_heal" || { ((errors++)) || true; }
     nftban_health_check_timers "$auto_heal" || { ((warnings++)) || true; }
     nftban_health_check_protection || { [[ $? -eq 6 ]] || ((warnings++)) || true; }   # 6 = UNKNOWN
-    nftban_health_check_maintenance_lock "$auto_heal" || { ((warnings++)) || true; }
+    nftban_health_check_maintenance_lock "$auto_heal" || { [[ $? -eq 6 ]] || ((warnings++)) || true; }   # 6 = UNKNOWN
     # v1.231.0 (P1S-D): the check now returns HEALTH_DISABLED (5) for "not
     # evaluated" — daemon inactive, or the Go LoginMon gate is off. That is not
     # an IPC error and must not be counted as one; a genuinely unreadable gate
