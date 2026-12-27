@@ -246,6 +246,14 @@ try:
 except OSError as e:
     no(f"cannot read rotation authority {gen}: {e}"); src = ""
 src = re.sub(r'//.*', '', src)                      # comments may legitimately cite old paths
+# v1.242: SelfBoundedForensicLogs lists records that logrotate does NOT get (TestSelfBoundedLogsNeverReachLogrotate).
+# Exactly its body is left out; when it is renamed, missing or without an end, this is a FAIL.
+own = re.findall(r'(?ms)^func SelfBoundedForensicLogs\(\) \[\]SelfBoundedLog \{\n(?:(?!^func ).)*?^\}$', src)
+if len(own) == 1:
+    src = src.replace(own[0], "")
+    print(f"  left out: {own[0].count(chr(10)) + 1} lines of SelfBoundedForensicLogs (records that are not rotated)")
+else:
+    no(f"SelfBoundedForensicLogs is not found once with a clear end in {gen}: cannot tell rotation targets from other records")
 targets = sorted(set(re.findall(r'"(/var/[^"]+)"', src)))
 if not targets:
     no("parsed ZERO rotation targets from the generator - extraction degenerate")
