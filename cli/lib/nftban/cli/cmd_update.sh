@@ -1792,6 +1792,7 @@ _cmd_update_preflight() {
             _eligible=$(grep -o '"eligible":[a-z]*' "$cache_file" 2>/dev/null | head -1 | sed 's/.*://') || true
         fi
     fi
+    [[ "$_eligible" == true || "$_eligible" == false ]] || _eligible="not readable"
     if [[ "$_eligible" == "true" ]]; then
         _pf_check "Cache shows eligible update" "PASS"
     else
@@ -2207,18 +2208,20 @@ _cmd_update_auto_apply() {
     fi
 
     # 3. Parse cache
-    local _eligible="" _target="" _current="" _reason=""
+    local _eligible="" _target="" _reason=""
     if command -v jq &>/dev/null; then
         _eligible=$(jq -r '.eligible // false' "$cache_file" 2>/dev/null || echo "false")
         _target=$(jq -r '.latest // ""' "$cache_file" 2>/dev/null || echo "")
-        _current=$(jq -r '.current // ""' "$cache_file" 2>/dev/null || echo "")
         _reason=$(jq -r '.reason // ""' "$cache_file" 2>/dev/null || echo "")
     else
         _eligible=$(grep -o '"eligible":[a-z]*' "$cache_file" 2>/dev/null | head -1 | sed 's/.*://') || true
         _target=$(grep -o '"latest":"[^"]*"' "$cache_file" 2>/dev/null | head -1 | sed 's/.*:"//;s/"//') || true
-        _current=$(grep -o '"current":"[^"]*"' "$cache_file" 2>/dev/null | head -1 | sed 's/.*:"//;s/"//') || true
         _reason=$(grep -o '"reason":"[^"]*"' "$cache_file" 2>/dev/null | head -1 | sed 's/.*:"//;s/"//') || true
     fi
+
+    # v1.242: only text in the form that `update check --cache` writes is used and printed
+    [[ "$_reason" =~ ^[[:alnum:]_]{1,64}$ ]] || _reason=""
+    [[ "$_target" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || _target=""
 
     # 3. Eligible
     if [[ "$_eligible" != "true" ]]; then
@@ -2227,8 +2230,8 @@ _cmd_update_auto_apply() {
     fi
 
     # 4. Target version present and valid
-    if [[ -z "$_target" ]] || ! [[ "$_target" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-        _update_log ERROR "Invalid target version in cache: '$_target'"
+    if [[ -z "$_target" ]]; then
+        _update_log ERROR "No valid target version in the cache. Run: nftban update check --cache"
         return 1
     fi
 

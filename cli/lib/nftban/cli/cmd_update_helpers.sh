@@ -36,6 +36,8 @@ _NFTBAN_CLI_UPDATE_HELPERS_LOADED=1
 # sourced on its own (update preflight tests, update tooling).
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
 declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+# shellcheck source=/usr/lib/nftban/lib/log_append.sh
+declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
 
 # =============================================================================
 # HELPER FUNCTIONS
@@ -68,8 +70,8 @@ _update_log() {
     local _line="[$timestamp] [$level] $msg"
 
     # Aggregate lifecycle log (unchanged destination/behavior).
-    mkdir -p "$(dirname "$UPDATE_LOG_FILE")" 2>/dev/null || true
-    printf '%s\n' "$_line" >> "$UPDATE_LOG_FILE" 2>/dev/null || true
+    nftban_make_dir "$(dirname "$UPDATE_LOG_FILE")" || true
+    nftban_log_line "$UPDATE_LOG_FILE" "$_line"
 
     # Active per-run human slice (update-runs/<run_id>/human.log). Only while a
     # forensic run is active (FORENSIC_HUMAN set by _forensic_begin). Fail-safe
