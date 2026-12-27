@@ -3,7 +3,7 @@
 # repair lower or remove it, or regenerate the file and read the diff (no row may be added):
 #   scripts/ci/check-artifact-class-authority.sh --fs-nofollow --emit-baseline
 # COUNT, RULE, FILE, CONTENT (kind -> target | source line), separated by tabs. v1.241 had 537.
-# TOTAL=450
+# TOTAL=444
 1	contract	build/fhs-spec.yaml	/var/lib/nftban/pro/license: fs_contract missing writers, readers, data_class, write_mechanism, trust_boundary, exceptions
 1	unresolved	cli/lib/nftban/helpers/nftban_task_queue.sh	cp/mv/install/ln dest -> /var/lib/nftban/queue/pending/<dyn:date>-$1-<dyn:head>.task | if cat > "$tmp" && chmod 0640 "$tmp" && mv -f -- "$tmp" "$dest"; then
 1	unresolved	cli/lib/nftban/helpers/nftban_task_queue.sh	redirect > -> /var/lib/nftban/mailspool/mail-<dyn:date>-<dyn:head>/body.$1 | cat > "${mail_dir}/body.${kind}" || return 1
@@ -93,10 +93,6 @@
 1	write	cli/lib/nftban/core/nftban_ddos_classic.sh	redirect >> -> /var/log/nftban/ddos-classic.log | echo "${timestamp} [CLASSIC] [$level] $message" >> "$log_file"
 1	write	cli/lib/nftban/core/nftban_ddos_suricata.sh	redirect >> -> /var/log/nftban/ddos-suricata.log | echo "[$(date '+%Y-%m-%d %H:%M:%S')] [SURICATA] [$level] $message" >> "$log_file"
 1	write	cli/lib/nftban/core/nftban_geoban.sh	chmod (follows) -> /var/cache/nftban/geoban | chmod 750 "${GEOBAN_CACHE_DIR}" 2>/dev/null
-1	write	cli/lib/nftban/core/nftban_health_checks_modules.sh	chmod (follows) -> /var/log/nftban/botguard | chown nftban:nftban "$botguard_log" && chmod 750 "$botguard_log"
-1	write	cli/lib/nftban/core/nftban_health_checks_modules.sh	chmod (follows) -> /var/log/nftban/botguard | mkdir -p "$botguard_log" && chown nftban:nftban "$botguard_log" && chmod 750 "$botguard_log"
-1	write	cli/lib/nftban/core/nftban_health_checks_modules.sh	chown (follows) -> /var/log/nftban/botguard | chown nftban:nftban "$botguard_log" && chmod 750 "$botguard_log"
-1	write	cli/lib/nftban/core/nftban_health_checks_modules.sh	chown (follows) -> /var/log/nftban/botguard | mkdir -p "$botguard_log" && chown nftban:nftban "$botguard_log" && chmod 750 "$botguard_log"
 1	write	cli/lib/nftban/core/nftban_login.sh	redirect >> -> /var/log/nftban/login-monitor.log | echo "[$timestamp] [$level] $message" >> "$NFTBAN_LOGIN_LOG_FILE"
 1	write	cli/lib/nftban/core/nftban_login_alert.sh	redirect >> -> /var/log/nftban/bans.log | echo "${date_str}|${time_str}|login|${ip}|${country}|BANNED|${reason}" >> "$NFTBAN_BAN_LOG"
 1	write	cli/lib/nftban/core/nftban_mail.sh	chmod (follows) -> /var/lib/nftban/metrics/mail.prom | chmod 644 "$MAIL_METRICS_FILE" 2>/dev/null || true
@@ -235,8 +231,6 @@
 1	write	cli/lib/nftban/exporters/nftban_unified_exporter_helpers.sh	redirect > -> /var/cache/nftban/exporter.lock | printf '%s\n' "$$" > "$METRICS_LOCK" 2>/dev/null || true
 1	write	cli/lib/nftban/exporters/nftban_unified_exporter_helpers.sh	touch -> /var/cache/nftban/exporter.lock | if ! touch "$METRICS_LOCK" 2>/dev/null; then
 1	write	cli/lib/nftban/exporters/nftban_unified_exporter_helpers.sh	touch -> /var/cache/nftban/exporter.lock | touch "$METRICS_LOCK" 2>/dev/null || {
-1	write	cli/lib/nftban/helpers/autoheal.sh	find -exec chmod -> /var/log/nftban/<found> | find "${NFTBAN_LOG_DIR}" -type f -name "*.gz" ! -perm 440 \
-1	write	cli/lib/nftban/helpers/autoheal.sh	find -exec chmod -> /var/log/nftban/<found> | find "${NFTBAN_LOG_DIR}" -type f \( -name "*.log" -o -name "*.log-*" \) ! -perm 640 \
 1	write	cli/lib/nftban/helpers/nftban_audit.sh	chmod (follows) -> /var/log/nftban/nftban-actions.log | chmod 640 "$NFTBAN_AUDIT_LOG" 2>/dev/null || true
 1	write	cli/lib/nftban/helpers/nftban_audit.sh	redirect >> -> /var/log/nftban/nftban-actions.log | echo "$audit_entry" >> "$NFTBAN_AUDIT_LOG" 2>/dev/null || true
 1	write	cli/lib/nftban/helpers/nftban_audit.sh	touch -> /var/log/nftban/nftban-actions.log | touch "$NFTBAN_AUDIT_LOG" 2>/dev/null || true

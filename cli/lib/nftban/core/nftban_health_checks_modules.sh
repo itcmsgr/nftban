@@ -564,11 +564,9 @@ nftban_health_check_botguard() {
     # Check HTTP Bot Guard module health
     # Validates: config exists, directories exist, permissions, crawler configs, daemon integration
     # Returns: 0=OK, 1=Warning, 2=Error
-    # Auto-fix: Creates missing dirs with correct ownership
 
     local status=$HEALTH_OK
     local botguard_issues=()
-    local auto_fixed=0
 
     local config_dir="${NFTBAN_CONFIG_DIR:-/etc/nftban}"
     local botguard_conf="$config_dir/conf.d/botguard/main.conf"
@@ -593,59 +591,26 @@ nftban_health_check_botguard() {
         status=$HEALTH_WARNING
     fi
 
-    # Check data directory (auto-fix if root)
-    if [[ ! -d "$botguard_data" ]]; then
-        if [[ $EUID -eq 0 ]]; then
-            mkdir -p "$botguard_data" && chown nftban:nftban "$botguard_data" && chmod 750 "$botguard_data"
-            botguard_issues+=("Data directory created (auto-fix): $botguard_data")
-            ((auto_fixed++))
-        else
-            botguard_issues+=("Data directory missing: $botguard_data")
-            botguard_issues+=("FIX: mkdir -p $botguard_data && chown nftban:nftban $botguard_data && chmod 750 $botguard_data")
+    # Data and log directory. v1.242: a check only reports; the repair works on the entered directory.
+    local bg_dir bg_what bg_owner
+    for bg_what in Data Log; do
+        if [[ "$bg_what" == Data ]]; then bg_dir="$botguard_data"; else bg_dir="$botguard_log"; fi
+        if [[ -L "$bg_dir" ]]; then
+            botguard_issues+=("$bg_what directory is a link: $bg_dir (a real directory is required)")
             status=$HEALTH_WARNING
-        fi
-    else
-        # Verify ownership
-        local owner
-        owner=$(stat -c '%U:%G' "$botguard_data" 2>/dev/null || echo "unknown")
-        if [[ "$owner" != "nftban:nftban" ]]; then
-            if [[ $EUID -eq 0 ]]; then
-                chown nftban:nftban "$botguard_data" && chmod 750 "$botguard_data"
-                botguard_issues+=("Data directory ownership fixed (auto-fix): $botguard_data")
-                ((auto_fixed++))
-            else
-                botguard_issues+=("Data directory wrong ownership: $botguard_data (is $owner, expected nftban:nftban)")
+        elif [[ ! -d "$bg_dir" ]]; then
+            botguard_issues+=("$bg_what directory missing: $bg_dir")
+            botguard_issues+=("FIX: nftban health fix directories")
+            status=$HEALTH_WARNING
+        else
+            bg_owner=$(stat -c '%U:%G' "$bg_dir" 2>/dev/null || echo "unknown")
+            if [[ "$bg_owner" != "nftban:nftban" ]]; then
+                botguard_issues+=("$bg_what directory wrong ownership: $bg_dir (is $bg_owner, expected nftban:nftban)")
+                botguard_issues+=("FIX: nftban permissions enforce")
                 status=$HEALTH_WARNING
             fi
         fi
-    fi
-
-    # Check log directory (auto-fix if root)
-    if [[ ! -d "$botguard_log" ]]; then
-        if [[ $EUID -eq 0 ]]; then
-            mkdir -p "$botguard_log" && chown nftban:nftban "$botguard_log" && chmod 750 "$botguard_log"
-            botguard_issues+=("Log directory created (auto-fix): $botguard_log")
-            ((auto_fixed++))
-        else
-            botguard_issues+=("Log directory missing: $botguard_log")
-            botguard_issues+=("FIX: mkdir -p $botguard_log && chown nftban:nftban $botguard_log && chmod 750 $botguard_log")
-            status=$HEALTH_WARNING
-        fi
-    else
-        # Verify ownership
-        local owner
-        owner=$(stat -c '%U:%G' "$botguard_log" 2>/dev/null || echo "unknown")
-        if [[ "$owner" != "nftban:nftban" ]]; then
-            if [[ $EUID -eq 0 ]]; then
-                chown nftban:nftban "$botguard_log" && chmod 750 "$botguard_log"
-                botguard_issues+=("Log directory ownership fixed (auto-fix): $botguard_log")
-                ((auto_fixed++))
-            else
-                botguard_issues+=("Log directory wrong ownership: $botguard_log (is $owner, expected nftban:nftban)")
-                status=$HEALTH_WARNING
-            fi
-        fi
-    fi
+    done
 
     # Check if enabled - verify sets exist when enabled
     local enabled="false"

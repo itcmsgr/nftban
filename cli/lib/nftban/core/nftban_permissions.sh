@@ -241,6 +241,8 @@ _perms_fix_dir() (
     [[ "${PERMS_DRYRUN:-0}" != 1 ]] || { echo "DRYRUN: $cur → $og ${mode#0}"; exit 10; }
     err=""
     [[ "${cur% *}" == "$og" ]] || err="$(chown -h -- "$og" . 2>&1)" || true
+    # PERMS_DROP_ACL=1 (autoheal): an ACL is removed when the mode has to change
+    if [[ "${PERMS_DROP_ACL:-0}" == 1 && "$(stat -c %a .)" != "${mode#0}" && "$(getfacl -- . 2>/dev/null)" == *mask::* ]]; then setfacl -b -- . 2>/dev/null || true; fi
     # five digits: with four, GNU chmod keeps a setgid bit that the spec does not have
     [[ "$(stat -c %a .)" == "${mode#0}" ]] || err+="$(chmod -- "0$mode" . 2>&1)" || true
     now="$(stat -c '%U:%G %a' .)" || exit 1

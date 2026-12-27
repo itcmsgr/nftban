@@ -68,6 +68,15 @@ _ah_as_dir_owner() {
     (cd / && runuser -u "${ids#* }" -- "$@")
 }
 
+# _ah_chmod_file MODE FILE: chmod of the file that was opened, not of its name. The opened file must be the one at
+# this path (no link in it), regular, with one name. FILE is absolute and without links. A FIFO ends after 5 s.
+_ah_chmod_file() {
+    # shellcheck disable=SC2016  # expanded by the inner shell
+    timeout 5 bash -c 'exec 3<"$2" || exit 1
+        [[ -f /proc/$$/fd/3 && "$(readlink /proc/$$/fd/3)" == "$2" && "$(stat -Lc %h /proc/$$/fd/3)" == 1 ]] || exit 2
+        chmod -- "$1" "/proc/$$/fd/3"' _ "$1" "$2" 2>/dev/null
+}
+
 # Check if running as root
 if [ "$(id -u)" -ne 0 ]; then
     log_error "PolicyKit/polkit authorization failed or insufficient privileges"
@@ -81,83 +90,46 @@ log_info "Starting NFTBan Auto-Heal..."
 # =============================================================================
 log_info "Checking FHS directory structure from specification..."
 
-# Use the FHS spec (already loaded above) - iterate through ALL defined paths
+# Use the FHS spec (already loaded above) - iterate through ALL defined paths. Each directory is created or
+# corrected by _perms_fix_dir (core/nftban_permissions.sh): it enters the directory step by step and changes
+# owner, mode and ACL of the directory it is in, never of a name. A link below the first nftban directory is
+# refused, named here, and the loop goes on.
 fixed_dirs=0
-for path in "${!NFTBAN_FHS_DIRECTORIES[@]}"; do
-    spec="${NFTBAN_FHS_DIRECTORIES[$path]}"
+fixed_perms=0
+_ah_umask="$(umask)"
+# shellcheck source=/usr/lib/nftban/core/nftban_permissions.sh
+source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_permissions.sh" || true
+umask "$_ah_umask"
+if declare -F _perms_fix_dir >/dev/null 2>&1; then
+    for path in "${!NFTBAN_FHS_DIRECTORIES[@]}"; do
+        # Parse spec: mode|owner|group|description
+        IFS='|' read -r exp_mode exp_owner exp_group _description <<< "${NFTBAN_FHS_DIRECTORIES[$path]}"
 
-    # Parse spec: mode|owner|group|description
-    IFS='|' read -r exp_mode exp_owner exp_group _description <<< "$spec"
-
-    # Create directory if missing
-    if [ ! -d "$path" ]; then
-        install -d -o "$exp_owner" -g "$exp_group" -m "$exp_mode" "$path" 2>/dev/null || {
-            log_warn "Failed to create: $path"
+        # An optional module (Suricata) without its account: root, as in `permissions enforce`
+        if [ "$exp_owner" != "root" ] && ! id -u "$exp_owner" >/dev/null 2>&1; then exp_owner="root"; fi
+        if ! getent group "$exp_group" >/dev/null 2>&1; then
+            log_warn "Group '$exp_group' does not exist, skipping $path"
             continue
-        }
-        log_info "Created missing directory: $path"
-        # v1.19.20 FIX
-        ((fixed_dirs++)) || true
-    fi
-done
+        fi
+        _ah_rc=0
+        _ah_out="$(PERMS_DROP_ACL=1 _perms_fix_dir "$path" "$exp_owner:$exp_group" "$exp_mode")" || _ah_rc=$?
+        case "$_ah_rc" in
+            0) ;;
+            10) if [ "$_ah_out" = "created" ]; then
+                    log_info "Created missing directory: $path"
+                    ((fixed_dirs++)) || true
+                else
+                    log_info "Fixed directory: $path ($_ah_out)"
+                    ((fixed_perms++)) || true
+                fi ;;
+            *) log_warn "Not corrected: $path ($_ah_out)" ;;
+        esac
+    done
+else
+    log_warn "Directories not checked: core/nftban_permissions.sh did not load"
+fi
 
 log_info "FHS directory check complete ($fixed_dirs directories created)"
-
-# =============================================================================
-# 2. Fix permissions FROM FHS SPEC (single source of truth)
-# =============================================================================
-log_info "Fixing permissions from FHS specification..."
-
-fixed_perms=0
-for path in "${!NFTBAN_FHS_DIRECTORIES[@]}"; do
-    spec="${NFTBAN_FHS_DIRECTORIES[$path]}"
-
-    # Parse spec: mode|owner|group|description
-    IFS='|' read -r exp_mode exp_owner exp_group _description <<< "$spec"
-
-    # Skip if directory doesn't exist
-    [ ! -d "$path" ] && continue
-
-    # Get actual values
-    act_mode=$(stat -c "%a" "$path" 2>/dev/null || echo "000")
-    act_owner=$(stat -c "%U" "$path" 2>/dev/null || echo "nobody")
-    act_group=$(stat -c "%G" "$path" 2>/dev/null || echo "nogroup")
-
-    # Normalize expected mode (strip leading 0)
-    exp_mode_norm="${exp_mode#0}"
-
-    # Fix ownership if wrong
-    # v1.19.26: Check if user/group exist before chown to avoid silent failures
-    if [ "$act_owner" != "$exp_owner" ] || [ "$act_group" != "$exp_group" ]; then
-        # Verify user exists (skip if not - e.g., suricata user on non-Suricata systems)
-        if id "$exp_owner" &>/dev/null || [ "$exp_owner" = "root" ]; then
-            if getent group "$exp_group" &>/dev/null; then
-                chown "$exp_owner:$exp_group" "$path" 2>/dev/null && {
-                    log_info "Fixed ownership: $path → $exp_owner:$exp_group"
-                    ((fixed_perms++)) || true
-                }
-            else
-                log_warn "Group '$exp_group' does not exist, skipping ownership fix for $path"
-            fi
-        else
-            log_warn "User '$exp_owner' does not exist, skipping ownership fix for $path"
-        fi
-    fi
-
-    # Fix permissions if wrong
-    if [ "$act_mode" != "$exp_mode_norm" ]; then
-        # v1.19.26: Remove ACLs first - ACL mask can override chmod and prevent fixes
-        if getfacl "$path" 2>/dev/null | grep -q "^mask::"; then
-            setfacl -b "$path" 2>/dev/null || true
-            log_info "Removed ACL from $path (was blocking chmod)"
-        fi
-        chmod "$exp_mode" "$path" 2>/dev/null && {
-            log_info "Fixed permissions: $path → $exp_mode_norm"
-            ((fixed_perms++)) || true
-        }
-    fi
-done
-
 log_info "Permission fixes complete ($fixed_perms items fixed)"
 
 # Additional file-level fixes not in FHS spec (which only covers directories)
@@ -266,12 +238,13 @@ if [ -d "${NFTBAN_LOG_DIR}" ]; then
         \( ! -user nftban -o ! -group "$AUDIT_GROUP" \) \
         -execdir chown -h nftban:"$AUDIT_GROUP" -- {} + 2>/dev/null || true
 
-    find "${NFTBAN_LOG_DIR}" -type f \( -name "*.log" -o -name "*.log-*" \) ! -perm 640 \
-        -exec chmod 640 {} + 2>/dev/null || true
-
     # Compressed logs can be read-only
-    find "${NFTBAN_LOG_DIR}" -type f -name "*.gz" ! -perm 440 \
-        -exec chmod 440 {} + 2>/dev/null || true
+    _ah_logs="$(realpath -- "${NFTBAN_LOG_DIR}")"
+    while IFS= read -r -d '' _ah_f; do
+        case "$_ah_f" in *.gz) _ah_m=440 ;; *) _ah_m=640 ;; esac
+        _ah_chmod_file "$_ah_m" "$_ah_f" || log_warn "Mode not changed to $_ah_m: $_ah_f"
+    done < <(find "$_ah_logs" -type f -links 1 \( \( -name "*.gz" ! -perm 440 \) \
+        -o \( ! -name "*.gz" \( -name "*.log" -o -name "*.log-*" \) ! -perm 640 \) \) -print0 2>/dev/null)
 
     log_info "✅ All log files now accessible to $AUDIT_GROUP group"
 fi

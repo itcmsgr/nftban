@@ -379,6 +379,7 @@ nftban_health_fix_permissions() {
 
     local fixed_count=0
     local need_root_count=0
+    local legacy_left=0
     declare -a need_root_fixes=()
 
     for dir in "${!NFTBAN_FHS_DIRECTORIES[@]}"; do
@@ -398,8 +399,18 @@ nftban_health_fix_permissions() {
             local can_fix=0
             local issues=()
 
+            # v1.242: root changes a directory only through core/nftban_permissions.sh, which did not load here
+            if [[ $running_as_root -eq 1 ]]; then
+                if [[ "$current_perms $current_owner:$current_group" != "$expected_perms $expected_owner:$expected_group" \
+                      && "0$current_perms $current_owner:$current_group" != "$expected_perms $expected_owner:$expected_group" ]]; then
+                    echo "  ✖ Not corrected: $dir is $current_perms $current_owner:$current_group, wanted $expected_perms ${expected_owner}:${expected_group}"
+                    legacy_left=1
+                fi
+                continue
+            fi
+
             # Check if we own this directory (can fix permissions)
-            if [[ "$current_owner" == "nftban" ]] || [[ $running_as_root -eq 1 ]]; then
+            if [[ "$current_owner" == "nftban" ]]; then
                 can_fix=1
             fi
 
@@ -418,25 +429,10 @@ nftban_health_fix_permissions() {
 
             # Check ownership
             if [[ "$current_owner" != "$expected_owner" ]] || [[ "$current_group" != "$expected_group" ]]; then
-                if [[ $running_as_root -eq 1 ]]; then
-                    # Verify user/group exists before changing
-                    if [[ "$expected_owner" == "nftban" ]] && ! id -u nftban >/dev/null 2>&1; then
-                        continue  # Skip if nftban user doesn't exist
-                    fi
-                    local target_group="$expected_group"
-                    if [[ "$expected_group" == "nftban" ]] && ! getent group nftban >/dev/null 2>&1; then
-                        target_group="$expected_owner"  # Fallback to owner
-                    fi
-
-                    if chown "${expected_owner}:${target_group}" "$dir" 2>/dev/null; then
-                        issues+=("owner: $current_owner:$current_group → ${expected_owner}:${target_group}")
-                    fi
-                else
-                    # Not root, can't change ownership
-                    need_root_fixes+=("$dir: chown ${expected_owner}:${expected_group} (currently $current_owner:$current_group)")
-                    # v1.19.20 FIX
-                    ((need_root_count++)) || true
-                fi
+                # Not root, can't change ownership
+                need_root_fixes+=("$dir: chown ${expected_owner}:${expected_group} (currently $current_owner:$current_group)")
+                # v1.19.20 FIX
+                ((need_root_count++)) || true
             fi
 
             # Report what we fixed
@@ -451,6 +447,10 @@ nftban_health_fix_permissions() {
     # /usr/share/nftban are package files. Detected and reported, never written.
     local usr_drift=0
     _nftban_hf_usr_check || usr_drift=1
+    if [[ $legacy_left -eq 1 ]]; then
+        echo "  ✖ ${lib_dir}/core/nftban_permissions.sh did not load — run: $(_nftban_hf_reinstall_cmd)"
+        usr_drift=1
+    fi
 
     # v1.241 FS-NOFOLLOW-001 (D13/D14): the Suricata log directory and its files are corrected by the
     # permissions module (perms_enforce_log_files, perms_enforce_suricata_identity). This branch runs
@@ -536,18 +536,27 @@ nftban_health_fix_directories() {
             fi
 
             if [[ $can_create -eq 1 ]]; then
-                # We can create this directory
-                if mkdir -p "$dir" 2>/dev/null; then
-                    # Set ownership (only if root or already correct owner)
-                    if [[ $running_as_root -eq 1 ]]; then
-                        chown "${owner}:${group}" "$dir" 2>/dev/null || true
-                        chmod "$perms" "$dir" 2>/dev/null || true
-                        echo "  ✓ Created $dir (${perms} ${owner}:${group})"
-                    else
-                        # nftban user created it, ownership is already correct
-                        chmod "$perms" "$dir" 2>/dev/null || true
-                        echo "  ✓ Created $dir (${perms} ${owner}:${group})"
+                # We can create this directory. Root (v1.242): through _perms_fix_dir, which works in the
+                # directory it entered and refuses a link; the account: by name, it can only reach its own.
+                local mk_why="mkdir failed (check parent directory permissions)" mk_rc=0
+                if [[ $running_as_root -eq 1 ]]; then
+                    if ! declare -F _perms_fix_dir >/dev/null 2>&1; then
+                        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_permissions.sh" 2>/dev/null || true
                     fi
+                    if declare -F _perms_fix_dir >/dev/null 2>&1; then
+                        [[ "$owner" == root ]] || id -u "$owner" >/dev/null 2>&1 || owner=root
+                        mk_why="$(_perms_fix_dir "$dir" "${owner}:${group}" "$perms")" || mk_rc=$?
+                        [[ $mk_rc -ne 10 ]] || mk_rc=0
+                    else
+                        mk_rc=1; mk_why="core/nftban_permissions.sh did not load"
+                    fi
+                elif mkdir -p "$dir" 2>/dev/null; then
+                    chmod "$perms" "$dir" 2>/dev/null || true
+                else
+                    mk_rc=1
+                fi
+                if [[ $mk_rc -eq 0 ]]; then
+                    echo "  ✓ Created $dir (${perms} ${owner}:${group})"
                     : $((fixed_count++))
 
                     # Log to audit trail
@@ -555,8 +564,7 @@ nftban_health_fix_directories() {
                         perms_log_audit "Health auto-fix: Created directory $dir ($perms $owner:$group)"
                     fi
                 else
-                    # mkdir failed
-                    need_root_dirs+=("$dir: mkdir failed (check parent directory permissions)")
+                    need_root_dirs+=("$dir: $mk_why")
                     # v1.19.20 FIX
                     ((need_root_count++)) || true
                 fi
