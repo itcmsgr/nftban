@@ -62,6 +62,7 @@ botscan_first_cycle_collector_v1240_test	cli/lib/nftban/tests/botscan_first_cycl
 botscan_health_truth_contract_v1231_0_test	cli/lib/nftban/tests/botscan_health_truth_contract_v1231_0_test.sh	botscan	test	botscan-adaptive	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 botscan_http_campaign_test	cli/lib/nftban/tests/botscan_http_campaign_test.sh	botscan	test	botscan-http-campaign	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 botscan_intercycle_resume_v1232_test	cli/lib/nftban/tests/botscan_intercycle_resume_v1232_test.sh	botscan	test	botscan-intercycle-resume	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+botscan_line_fields_v1242_test	cli/lib/nftban/tests/botscan_line_fields_v1242_test.sh	security	test	botscan	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 botscan_lock_foreign_owner_v1235_test	cli/lib/nftban/tests/botscan_lock_foreign_owner_v1235_test.sh	botscan	test	botscan	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 botscan_logsource_validity_r22a_test	cli/lib/nftban/tests/botscan_logsource_validity_r22a_test.sh	botscan	test	botscan-logsource-validity	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 botscan_name_discoverable_v1229_10_test	cli/lib/nftban/tests/botscan_name_discoverable_v1229_10_test.sh	botscan	test	botscan-operator-discoverability	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		

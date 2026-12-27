@@ -1345,6 +1345,12 @@ nftban_botscan_reclaim_spool() {
 }
 
 
+# The parts of an access-log line (v1.242). A field ends at its own closing quote: a quote with a backslash
+# before it belongs to the text. The request is the first quoted field after the date ("] " before the quote),
+# the status is the number directly after it. Text inside the user name, the path, the referer or the user
+# agent, and numbers at the end of the line (own formats), are never read as request or status.
+_BS_LINE_RE='^\[?([0-9a-fA-F.:]+)(([^[:alnum:]_"\\-]([^"\\]|\\.)*)?\] ")(([^"\\]|\\.)*)" ([0-9]+)'
+
 # Parse access log line
 # Returns: IP|URL|METHOD|STATUS|USER_AGENT
 # v1.187.1 — NO-FORK parser. Sets the globals _BS_IP/_BS_URL/_BS_METHOD/_BS_STATUS/_BS_UA
@@ -1389,14 +1395,20 @@ nftban_botscan_request_epoch() {
 nftban_botscan_parse_line_g() {
     local line="$1"
 
-    # Combined Log Format: IP - - [date] "METHOD URL PROTO" STATUS SIZE "REFERER" "UA"
+    # Combined Log Format: IP - - [date] "METHOD URL PROTO" STATUS SIZE "REFERER" "UA" (_BS_LINE_RE)
     # IPv4 and IPv6 compatible (v1.19.0, v1.19.12 bracket fix R22)
     # Handles: 192.168.1.1, 2001:db8::1, [2001:db8::1]:8080
-    if [[ "$line" =~ ^\[?([0-9a-fA-F.:]+)\]?.*\"([A-Z]+)\ ([^\"\ ]+).*\"\ ([0-9]+) ]]; then
-        _BS_IP="${BASH_REMATCH[1]}"
-        _BS_METHOD="${BASH_REMATCH[2]}"
-        _BS_URL="${BASH_REMATCH[3]}"
-        _BS_STATUS="${BASH_REMATCH[4]}"
+    # The first field must be an address: a host name in front ("example.org:443 ...") is not one (v1.242).
+    if [[ "$line" =~ $_BS_LINE_RE ]]; then
+        local addr="${BASH_REMATCH[1]}" req="${BASH_REMATCH[5]}" status="${BASH_REMATCH[7]}" rest="${line:${#BASH_REMATCH[0]}}"
+        [[ "$addr" == *:*:* || ( "$addr" == *.*.*.* && "$addr" != *[!0-9.:]* ) ]] || return 1
+        local method="${req%% *}" url="${req#* }"
+        url="${url%% *}"
+        [[ "$method" != "$req" && -n "$method" && "$method" != *[!ABCDEFGHIJKLMNOPQRSTUVWXYZ]* && -n "$url" ]] || return 1
+        _BS_IP="$addr"
+        _BS_METHOD="$method"
+        _BS_URL="$url"
+        _BS_STATUS="$status"
 
         # Extract user agent — the LAST quoted field. v1.234.0
         # (BUG-BOTSCAN-UA-PARSE-ESCAPED-QUOTE-BECOMES-DASH): Apache/nginx escape a quote
@@ -1410,7 +1422,7 @@ nftban_botscan_parse_line_g() {
         #                                   line is not converted into "empty-UA" evidence;
         #                                   useragent rules skip an empty UA; counted and
         #                                   reported (BOTSCAN_PARSE ua_unparsed=N).
-        if [[ "$line" =~ \"(([^\"\\]|\\.)*)\"$ ]]; then
+        if [[ "$rest" =~ \"(([^\"\\]|\\.)*)\"$ ]]; then
             _BS_UA="${BASH_REMATCH[1]}"
             [[ -n "$_BS_UA" ]] || _BS_UA="-"
         else

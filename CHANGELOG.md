@@ -64,6 +64,7 @@ Bans and firewall
 
 Detection
 - BotScan reads the rest of a rotated log, does not read the same requests twice, and does not report a quiet scan as a blind one.
+- BotScan reads the request, the status and the user agent of a line from their own fields. The status is right also with a log format that adds numbers at the end of the line, and a line that starts with a host name is skipped.
 - LoginMon does not repeat the same ban for one burst of failures. A stronger ban is never held back, and a ban that could not be applied, or that you removed, is asked for again at the next failure.
 - The PortScan log names the address that was handled.
 - The PortScan report on slow scans counts the journal records of the NFTBan service only.
