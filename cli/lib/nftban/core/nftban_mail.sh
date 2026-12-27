@@ -28,6 +28,8 @@
 # lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
 declare -F nftban_mktemp nftban_uint_vars >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+# shellcheck source=/usr/lib/nftban/lib/log_append.sh
+declare -F nftban_log_line nftban_log_append nftban_log_tee >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
 # nftban_curl_opt: curl options on a pipe, never as arguments (lib/nftban_secret.sh).
 # shellcheck source=/usr/lib/nftban/lib/nftban_secret.sh
 declare -F nftban_curl_opt >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nftban_secret.sh" || true
@@ -1253,7 +1255,7 @@ _mail_log() {
     local log_file="${NFTBAN_LOG_DIR}/mail.log"
 
     mkdir -p "$(dirname "$log_file")" 2>/dev/null || true
-    echo "[$timestamp] [$level] $*" >> "$log_file"
+    nftban_log_line "$log_file" "[$timestamp] [$level] $*"
 }
 
 # =============================================================================

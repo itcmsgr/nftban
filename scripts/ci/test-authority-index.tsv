@@ -406,6 +406,7 @@ list_whitelist_source_v1241_test	cli/lib/nftban/tests/list_whitelist_source_v124
 load_mark_replaced_library_v1242_test	cli/lib/nftban/tests/load_mark_replaced_library_v1242_test.sh	update	test	update-library-replacement	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 locale_independence_v1241_test	cli/lib/nftban/tests/locale_independence_v1241_test.sh	cli	test	locale	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 locale_static_check_v1242_test	cli/lib/nftban/tests/locale_static_check_v1242_test.sh	test-infra	test	locale	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+log_append_v1242_test	cli/lib/nftban/tests/log_append_v1242_test.sh	security	test	filesystem	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 log_owner_change_v1242_test	cli/lib/nftban/tests/log_owner_change_v1242_test.sh	security	test	filesystem	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 logdir_foreign_content_safety_v1228_10_test	cli/lib/nftban/tests/logdir_foreign_content_safety_v1228_10_test.sh	packaging	test	permissions	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 login_ban_rule_and_update_module_off_v1239_2_test	cli/lib/nftban/tests/login_ban_rule_and_update_module_off_v1239_2_test.sh	loginmon	test	login-status-ban-rule	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			

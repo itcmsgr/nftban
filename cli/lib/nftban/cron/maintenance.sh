@@ -55,6 +55,8 @@ umask 027
 # shellcheck source=/dev/null
 source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_probe.sh"
 _MAINT_PROBE_UNREADABLE=0
+# shellcheck source=/usr/lib/nftban/lib/log_append.sh
+source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/log_append.sh"
 
 # =============================================================================
 # CONFIGURATION
@@ -86,7 +88,7 @@ log() {
     local msg
     msg="[$(date '+%Y-%m-%d %H:%M:%S')] [$level] $*"
     echo "$msg"
-    echo "$msg" | sed -r 's/\x1B\[[0-9;]*[A-Za-z]//g' >> "$LOGFILE"
+    nftban_log_line "$LOGFILE" "$(sed -r 's/\x1B\[[0-9;]*[A-Za-z]//g' <<<"$msg")"
 }
 
 # v1.193.0 PR-B (table-absent maintenance-log noise): a single 'no-table' sample
@@ -808,7 +810,8 @@ EOF
     log "INFO" "[4/10] Running auto-heal..."
 
     if [[ -f "${NFTBAN_LIB_DIR}/helpers/autoheal.sh" ]]; then
-        if "${NFTBAN_LIB_DIR}/helpers/autoheal.sh" >> "$LOGFILE" 2>&1; then
+        # pipefail: the result is that of autoheal
+        if "${NFTBAN_LIB_DIR}/helpers/autoheal.sh" 2>&1 | nftban_log_append "$LOGFILE"; then
             log "INFO" "Auto-heal: OK"
         else
             log "WARN" "Auto-heal reported issues (check log)"

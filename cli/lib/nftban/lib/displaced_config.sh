@@ -29,6 +29,8 @@
 
 [[ -n "${_NFTBAN_DISPLACED_CONFIG_LOADED:-}" ]] && return 0
 _NFTBAN_DISPLACED_CONFIG_LOADED=1
+# shellcheck source=/usr/lib/nftban/lib/log_append.sh
+declare -F nftban_log_line nftban_log_append nftban_log_tee >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/log_append.sh" || true
 
 _nftban_dsp_cfg() { printf '%s' "${NFTBAN_CONFIG_DIR:-/etc/nftban}"; }
 
@@ -111,7 +113,7 @@ _nftban_dsp_log() {
     local log="${NFTBAN_DISPLACED_LOG-/var/log/nftban/installer.log}"
     printf '%s\n' "$1"
     if [[ -n "$log" && -d "$(dirname -- "$log")" ]]; then
-        { printf '%s [displaced-config] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" >> "$log"; } 2>/dev/null || true
+        nftban_log_line "$log" "$(date -u +%Y-%m-%dT%H:%M:%SZ) [displaced-config] $1"
     fi
 }
 

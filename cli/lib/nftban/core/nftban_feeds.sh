@@ -28,6 +28,8 @@
 # lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
 declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+# shellcheck source=/usr/lib/nftban/lib/log_append.sh
+declare -F nftban_log_line nftban_log_append nftban_log_tee >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
 
 set -Eeuo pipefail
 
@@ -161,7 +163,7 @@ nftban_feeds_log() {
     # Log to dedicated feeds.log (timestamp already has brackets from library)
     # v1.39.0: Use append instead of tee to prevent duplicate output (UX-INST-5)
     # Write to log file silently, echo separately only if not in quiet/json mode
-    echo "${timestamp} [$level] $msg" >> "$NFTBAN_FEEDS_LOG" 2>/dev/null || true
+    nftban_log_line "$NFTBAN_FEEDS_LOG" "${timestamp} [$level] $msg"
 
     # Also log via main nftban logging if available
     if declare -f nftban_log_${level,,} >/dev/null 2>&1; then
@@ -920,7 +922,7 @@ nftban_feeds_sync_to_nftables_go() {
     nftban_feeds_log DEBUG "Calling Go binary with: $enabled_feeds_lowercase"
 
     # Call Go binary with atomic loading
-    if "$go_binary" sync "$enabled_feeds_lowercase" 2>&1 | tee -a "$NFTBAN_FEEDS_LOG"; then
+    if "$go_binary" sync "$enabled_feeds_lowercase" 2>&1 | nftban_log_tee "$NFTBAN_FEEDS_LOG"; then
         nftban_feeds_log INFO "Go feed sync completed successfully"
         return 0
     else
@@ -1287,7 +1289,7 @@ EOF
     # files) instead of pushing an additive add-element. On IPC failure fall back
     # to the legacy additive apply of "$nft_file" (mixed-version rollout safety),
     # emitting a visible WARN. Ordering is write-durable-source-THEN-sync.
-    if nft_ipc_sync_or_apply "feeds" "$nft_file" 2>&1 | tee -a "$NFTBAN_FEEDS_LOG" "$work/sync.out"; then
+    if nft_ipc_sync_or_apply "feeds" "$nft_file" 2>&1 | tee -a "$work/sync.out" | nftban_log_tee "$NFTBAN_FEEDS_LOG"; then
         if grep -q 'full sync PARTIAL' "$work/sync.out" 2>/dev/null; then
             nftban_feeds_log WARN "Sync PARTIAL: some requested state was NOT committed (reasons above)"
         else

@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# =============================================================================
+# NFTBan - v1.242 log files are appended through one function
+# =============================================================================
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
+# meta:name="log_append_v1242_test"
+# meta:type="test"
+# meta:version="1.0.0"
+# meta:owner="Antonios Voulvoulis <contact@nftban.com>"
+# meta:created_date="2026-12-27"
+# meta:description="v1.242. lib/log_append.sh and every program that uses it. Function: old content stays; a link, a FIFO (with and without a reader) and a directory are refused without waiting; the input is read to its end; the exit code of the program in front is kept; one journal line for each run and file; the tee form writes to the screen and to the log. Callers (the REAL functions from this tree): each writes its normal line, and leaves a marker outside the log directory unchanged when its log name is a link. The feeds unit has no pipe and gives the exit code of the update. Hermetic: temp tree, logger is a stub; no service, no firewall change."
+# meta:input="None"
+# meta:output="Pass/fail assertions; exit 0 all-pass, 1 any failure"
+# meta:depends="bash,dd,sed,timeout,mkfifo"
+# meta:inventory.files=""
+# meta:inventory.binaries="bash,dd,sed,timeout,mkfifo"
+# meta:inventory.env_vars="NFTBAN_TEST_ROOT"
+# meta:inventory.config_files=""
+# meta:inventory.systemd_units=""
+# meta:inventory.network=""
+# meta:inventory.privileges="none"
+# meta:ta.id="log_append_v1242_test"
+# meta:ta.owner="security"
+# meta:ta.module="filesystem"
+# meta:ta.execution_class="CI_HERMETIC_SHELL"
+# meta:ta.gate="ci-bash"
+# meta:ta.hermetic="true"
+# meta:ta.requires_root="false"
+# meta:ta.requires_network="false"
+# meta:ta.requires_systemd="false"
+# meta:ta.requires_nftables="false"
+# meta:ta.requires_package="false"
+# =============================================================================
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+R="${NFTBAN_TEST_ROOT:-$(cd "$HERE/../../../.." && pwd)}"
+L="$R/cli/lib/nftban"
+W="$(mktemp -d)" || exit 1
+trap 'rm -rf -- "$W"' EXIT
+P=0; F=0
+ok(){ P=$((P+1)); echo "  [PASS] $1"; }
+no(){ F=$((F+1)); echo "  [FAIL] $1"; }
+is(){ if [[ "$2" == "$3" ]]; then ok "$1"; else no "$1 (got '$2', want '$3')"; fi; }
+mkdir -p "$W/bin" "$W/log" "$W/out"
+printf '#!/bin/sh\necho "$*" >> "%s/journal"\n' "$W" > "$W/bin/logger"; chmod 755 "$W/bin/logger"
+export PATH="$W/bin:$PATH" NFTBAN_LIB_DIR="$L" NFTBAN_CONFIG_DIR="$W/etc" NFTBAN_LOG_DIR="$W/log" NFTBAN_DATA_DIR="$W/data"
+journal(){ [[ -f "$W/journal" ]] && wc -l < "$W/journal" || echo 0; }
+fresh(){ rm -rf -- "$W/log" "$W/out" "$W/journal"; mkdir -p "$W/log" "$W/out"; echo marker > "$W/out/marker"; }
+
+echo "== 1. the function"
+if [[ -r "$L/lib/log_append.sh" ]]; then
+    # shellcheck source=/dev/null
+    source "$L/lib/log_append.sh"
+    fresh; echo old > "$W/log/a"; nftban_log_line "$W/log/a" "new line"
+    is "old content stays, the line is added" "$(cat "$W/log/a")" $'old\nnew line'
+    is "written is reported to the caller" "$NFTBAN_LOG_WRITTEN" 1
+    printf 'x\ny\n' | nftban_log_append "$W/log/a"; is "a batch is added" "$(tail -n 2 "$W/log/a")" $'x\ny'
+    nftban_log_line "$W/log/new" first; is "a new log is created" "$(cat "$W/log/new")" first
+    ( umask 027; nftban_log_line "$W/log/mode" x ); is "its mode comes from the umask" "$(stat -c %a "$W/log/mode")" 640
+    is "nothing in the journal so far" "$(journal)" 0
+    ln -s "$W/out/marker" "$W/log/link"
+    nftban_log_line "$W/log/link" bad; rc=$?
+    is "link: return 0" "$rc" 0
+    is "link: not written, and the caller can see it" "$NFTBAN_LOG_WRITTEN" 0
+    nftban_log_line "$W/log/link" bad; echo bad | nftban_log_append "$W/log/link"
+    is "link: the target is unchanged" "$(cat "$W/out/marker")" marker
+    is "link: one journal line for the run and the file" "$(journal)" 1
+    grep -q bad "$W/journal" && no "the journal line holds content" || ok "the journal line holds no content"
+    ln -s "$W/out/absent" "$W/log/dangling"; nftban_log_line "$W/log/dangling" bad
+    [[ -e "$W/out/absent" ]] && no "a dangling link created its target" || ok "a dangling link creates nothing"
+    mkfifo "$W/log/fifo"; export W
+    timeout 5 bash -c 'nftban_log_line "$W/log/fifo" bad; echo bad | nftban_log_append "$W/log/fifo"'; is "FIFO without a reader: no waiting" "$?" 0
+    ( exec 7<>"$W/log/fifo"; timeout 5 bash -c 'nftban_log_line "$W/log/fifo" bad; echo bad | nftban_log_append "$W/log/fifo"'
+      if IFS= read -r -t 1 -u 7 _; then echo got; else echo nothing; fi ) > "$W/r"
+    is "FIFO with a reader: refused too" "$(cat "$W/r")" nothing
+    mkdir "$W/log/dir"; nftban_log_line "$W/log/dir" x; is "directory: return 0" "$?" 0
+    seq 1 200000 | nftban_log_append "$W/log/link"; is "refused: the input is read to its end" "${PIPESTATUS[*]}" "0 0"
+    ( echo x; exit 7 ) | nftban_log_append "$W/log/a"; is "the exit code of the program in front is kept" "$?" 7
+    out="$(printf 's1\ns2\n' | nftban_log_tee "$W/log/t")"
+    is "tee form: on the screen" "$out" $'s1\ns2'
+    is "tee form: in the log when it returns" "$(cat "$W/log/t")" $'s1\ns2'
+    out="$(printf 's1\n' | nftban_log_tee "$W/log/link")"; is "tee form, link: still on the screen" "$out" s1
+    is "tee form, link: the target is unchanged" "$(cat "$W/out/marker")" marker
+else
+    no "lib/log_append.sh is missing"
+fi
+
+echo "== 2. the callers"
+# fn FILE NAME: the text of one top-level function
+fn(){ sed -n "/^$2() *{/,/^}/p" "$1"; }
+# caller LABEL LOGNAME WANT CODE: normal log, then a link in its place. CODE runs in a strict child.
+caller(){
+    local label="$1" log="$2" want="$3" code="$4"
+    fresh
+    timeout 60 bash -c "$code" > "$W/o1" 2>&1
+    if grep -q -- "$want" "$W/log/$log" 2>/dev/null; then ok "$label: the normal line is written"; else no "$label: no line in $log: $(tail -n 2 "$W/o1")"; fi
+    fresh; ln -s "$W/out/marker" "$W/log/$log"
+    timeout 60 bash -c "$code" > "$W/o2" 2>&1
+    is "$label: a link in place of the log leaves its target unchanged" "$(cat "$W/out/marker")" marker
+}
+LIB="set -Eeuo pipefail; IFS=$'\n\t'; [[ ! -r $L/lib/log_append.sh ]] || source $L/lib/log_append.sh"
+caller "error log of the CLI" cli-errors.log "ERROR: " "source $L/lib/strict.sh; false; true"
+caller "maintenance" maintenance.log "one entry" "$LIB; LOGFILE=$W/log/maintenance.log; $(fn "$L/cron/maintenance.sh" log); log INFO 'one entry'"
+AH="$(sed -n '/helpers\/autoheal.sh" \(>>\|2>&1 |\)/,/^        fi$/p' "$L/cron/maintenance.sh")"
+mkdir -p "$W/fake/helpers"; printf '#!/bin/sh\necho healed\nexit 3\n' > "$W/fake/helpers/autoheal.sh"; chmod 755 "$W/fake/helpers/autoheal.sh"
+AHC="$LIB; LOGFILE=$W/log/maintenance.log; NFTBAN_LIB_DIR=$W/fake; log(){ echo \"\$*\" >> $W/verdict; }; $AH"
+rm -f "$W/verdict"; caller "output of the repair step" maintenance.log healed "$AHC"
+is "a failed repair step is reported as failed, twice of two" "$(grep -c '^WARN' "$W/verdict")" 2
+printf '#!/bin/sh\necho healed\n' > "$W/fake/helpers/autoheal.sh"; rm -f "$W/verdict"; bash -c "$AHC" >/dev/null 2>&1
+is "a good repair step is reported as OK" "$(grep -c '^INFO' "$W/verdict")" 1
+caller "feeds" feeds.log "one entry" "$LIB; NFTBAN_FEEDS_LOG=$W/log/feeds.log; $(fn "$L/core/nftban_feeds.sh" nftban_feeds_log); nftban_feeds_log INFO 'one entry'"
+SY="$(sed -n '/"\$go_binary" sync "\$enabled_feeds_lowercase"/,/^    fi$/p' "$L/core/nftban_feeds.sh")"
+printf '#!/bin/sh\necho synced\nexit ${GRC:-0}\n' > "$W/bin/gosync"; chmod 755 "$W/bin/gosync"
+SYC="$LIB; NFTBAN_FEEDS_LOG=$W/log/feeds.log; go_binary=gosync; enabled_feeds_lowercase=x; nftban_feeds_log(){ :; }; nftban_feeds_sync_to_nftables_bash(){ return 9; }; f(){ $SY
+}; f"
+caller "feeds sync output" feeds.log synced "$SYC"
+GRC=0 bash -c "$SYC" >/dev/null 2>&1; is "a good sync is good" "$?" 0
+GRC=4 bash -c "$SYC" >/dev/null 2>&1; is "a failed sync goes to the fallback" "$?" 9
+caller "logger" nftban.log "one entry" "source $L/helpers/nftban_logger.sh; nftban_log INFO m 'one entry'"
+caller "logger, own file of a module" mod.log "one entry" "source $L/helpers/nftban_logger.sh; nftban_log_to_module_file $W/log/mod.log INFO 'one entry'"
+caller "mail" mail.log "one entry" "$LIB; $(fn "$L/core/nftban_mail.sh" _mail_log); _mail_log INFO 'one entry'"
+caller "login alert" login_alert.log "one entry" "$LIB; NFTBAN_LOGIN_ALERT_LOG=$W/log/login_alert.log; $(fn "$L/core/nftban_login_alert.sh" nftban_login_alert_log); nftban_login_alert_log 'one entry'"
+caller "saved package files" installer.log "one entry" "export NFTBAN_DISPLACED_LOG=$W/log/installer.log; source $L/lib/displaced_config.sh; _nftban_dsp_log 'one entry'"
+CF="set -Eeuo pipefail; source $L/lib/nft_writers.sh; source $L/core/nftban_firewall_conflicts.sh; NFTBAN_FIREWALL_SEVERITY=3; NFTBAN_FIREWALL_CONFLICTS=('UFW: active'); nftban_emit_firewall_conflict_alerts"
+rm -rf "$W/data"; caller "firewall conflict alert" service-alerts.log "service=ufw" "rm -rf $W/data; $CF"
+T="$W/data"; [[ "$(id -u)" -eq 0 ]] || T="$W/data/alerts"
+[[ -e "$T/alert_throttle_firewall_ufw" ]] && no "an alert that was not written is counted as sent" || ok "an alert that was not written is not counted as sent"
+HI="$(grep -E '(>> "\$incident_log"|nftban_log_line "\$incident_log")' "$L/core/nftban_health_checks_services.sh")"
+is "health incidents: three places" "$(grep -c . <<<"$HI")" 3
+caller "health incidents" health-incidents.log "HUNG_PROCESS" "$LIB; incident_log=$W/log/health-incidents.log; timestamp=t; pid=1; elapsed=1; root_cause=c; wchan=w; fd_count=0; cmd=c; $HI"
+PB="$(sed -n '/^    _rec_log=/,/^    fi$/p' "$R/packaging/deb/preinst" | sed "s|/var/log/nftban|$W/log|g")"
+fresh; sh -ec "_c=c; _bak=b; _s1=s; _stamp=t; $PB"; grep -q '^RESULT=' "$W/log/installer.log" && ok "package script: the record is written" || no "package script: no record"
+fresh; ln -s "$W/out/marker" "$W/log/installer.log"; sh -ec "_c=c; _bak=b; _s1=s; _stamp=t; $PB"; is "package script, link: goes on" "$?" 0
+is "package script, link: the target is unchanged" "$(cat "$W/out/marker")" marker
+is "package script, link: one journal line" "$(journal)" 1
+fresh; mkfifo "$W/log/installer.log"; timeout 5 sh -ec "_c=c; _bak=b; _s1=s; _stamp=t; $PB"; is "package script, FIFO: no waiting" "$?" 0
+
+echo "== 3. the feeds unit"
+U="$R/install/systemd/nftban-core-feeds.service"
+X="$(sed -n 's/^ExecStart=//p' "$U")"
+case "$X" in *tee*|*'|'*) no "ExecStart has a pipe" ;; *) ok "ExecStart has no pipe" ;; esac
+case "$X" in /bin/bash\ -c\ *) ok "it still starts through bash (same SELinux domain)" ;; *) no "it does not start through bash" ;; esac
+printf '#!/bin/sh\nexit 6\n' > "$W/bin/nb"; chmod 755 "$W/bin/nb"
+bash -c "${X//\/usr\/sbin\/nftban/$W/bin/nb}" >/dev/null 2>&1; is "the exit code of the unit is that of the update" "$?" 6
+
+echo
+echo "RESULT: $P passed, $F failed"
+[[ "$F" -eq 0 ]]

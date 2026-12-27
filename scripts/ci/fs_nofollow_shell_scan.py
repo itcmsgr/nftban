@@ -206,6 +206,17 @@ for dp,dn,fn in os.walk("."):
         first=head.split(b"\n")[0]
         if not(f.endswith(".sh") or (head.startswith(b"#!") and (b"sh" in first)) or f in ("postinst","preinst","prerm","postrm")): continue
         files[p[2:]]=open(p,errors="replace").read().splitlines()
+# v1.242: the shell text of unit files (ExecStart=, ExecStartPre=, ...), at its own line number.
+for dp,dn,fn in os.walk("./install/systemd"):
+    dn.sort()
+    for f in sorted(fn):
+        if not f.endswith(".service"): continue
+        out=[]
+        for l in open(os.path.join(dp,f),errors="replace").read().splitlines():
+            mu=re.match(r'^Exec[A-Za-z]+=[-+!@:]*(.*)$',l)
+            mc=mu and re.search(r"\s-[a-z]*c\s+(['\"])(.*)\1\s*$",mu.group(1))
+            out.append((mc.group(2) if mc else mu.group(1)) if mu else "")
+        files[os.path.join(dp,f)[2:]]=out
 HEREDOC=re.compile(r'<<-?\s*([\'"]?)([A-Za-z_][\w]*)\1')
 ASSIGN=re.compile(r'(?:^|[\s;(])(?:local\s+|readonly\s+|export\s+|declare\s+(?:-\w+\s+)*|typeset\s+(?:-\w+\s+)*)?([A-Za-z_][A-Za-z0-9_]*)=(?=[^=])')
 FORL=re.compile(r'\bfor\s+([A-Za-z_]\w*)\s+in\s+(.*?)\s*(?:;\s*do\b|$)')
@@ -276,8 +287,9 @@ def defs_for(p,func,name,line):
     if top: return [top[0][2]]
     if d: return list(dict.fromkeys(x[2] for x in d))[:4]
     return None
-HELPER_IMPL="cli/lib/nftban/core/nftban_file_ops.sh"
-SAFE_WRITER_FNS=("nftban_atomic_write","nftban_atomic_append")
+# The safe writers, by the file that implements them (v1.242: the log functions of lib/log_append.sh).
+SAFE_WRITER_FNS={"cli/lib/nftban/core/nftban_file_ops.sh":("nftban_atomic_write","nftban_atomic_append"),
+                 "cli/lib/nftban/lib/log_append.sh":("nftban_log_line","nftban_log_append","nftban_log_tee")}
 CALLS={}
 def callsites(func):
     if func in CALLS: return CALLS[func]
@@ -440,7 +452,7 @@ def value(name,ctx,stack,depth):
         # into the caller's directory. Only the functions listed in SAFE_WRITER_FNS (each
         # with its own refusal tests in file_ops_nofollow_v1241_test.sh) stop here; any other
         # function, in that file or elsewhere, is resolved from its call sites as before.
-        if p==HELPER_IMPL and func in SAFE_WRITER_FNS: return [("$"+name,{"safe-writer argument $%s (classified at the caller's %s call)"%(name,func)},[])]
+        if func in SAFE_WRITER_FNS.get(p,()): return [("$"+name,{"safe-writer argument $%s (classified at the caller's %s call)"%(name,func)},[])]
         calls=callsites(func)
         if not calls:
             if dflt: return [(a,r|{"default only (no call site)"},v) for a,r,v in expand(dflt,ctx,st,depth+1)]

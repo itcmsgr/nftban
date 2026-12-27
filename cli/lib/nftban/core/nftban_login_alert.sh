@@ -54,6 +54,9 @@ else
     set -Eeuo pipefail
 fi
 
+# shellcheck source=/usr/lib/nftban/lib/log_append.sh
+declare -F nftban_log_line nftban_log_append nftban_log_tee >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
+
 # Load version library
 # shellcheck source=/usr/lib/nftban/lib/version.sh
 if [[ -f "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/version.sh" ]]; then
@@ -244,7 +247,7 @@ nftban_login_alert_log() {
     mkdir -p "$(dirname "$NFTBAN_LOGIN_ALERT_LOG")" || return 1
 
     # Log to file
-    echo "[$timestamp] $message" >> "$NFTBAN_LOGIN_ALERT_LOG"
+    nftban_log_line "$NFTBAN_LOGIN_ALERT_LOG" "[$timestamp] $message"
 
     # Log to syslog
     logger -t nftban-login-alert "$message"

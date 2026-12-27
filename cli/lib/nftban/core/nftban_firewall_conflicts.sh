@@ -58,6 +58,8 @@ if [[ -f "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/shell_predicates.sh" ]]; then
 fi
 declare -F nftban_has_non_whitespace >/dev/null 2>&1 || \
     nftban_has_non_whitespace() { [[ ${1-} =~ [^[:space:]] ]]; }
+# shellcheck source=/usr/lib/nftban/lib/log_append.sh
+declare -F nftban_log_line nftban_log_append nftban_log_tee >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
 
 # v1.240 (RC arm C, C4): nftban_delete_ghost_table_if_empty and nftban_cleanup_ghost_tables
 # need nftban_table_content_class and the TC_CONTENT_* values from nftban_table_classify.sh.
@@ -918,9 +920,8 @@ nftban_emit_firewall_conflict_alerts() {
             fi
 
             # Deterministic, grep-testable, non-metric line.
-            printf '[%s] [%s] [FW-CONFLICT] service=%s detail=%s\n' \
-                "$timestamp" "$severity_str" "$svc" "$detail" \
-                >> "$alert_log" 2>/dev/null || exit 4
+            nftban_log_line "$alert_log" "[$timestamp] [$severity_str] [FW-CONFLICT] service=$svc detail=$detail"
+            [[ "$NFTBAN_LOG_WRITTEN" == 1 ]] || exit 4
 
             # Stamp throttle + severity. Failure here is non-fatal — the worst
             # case is a duplicate on the next run.

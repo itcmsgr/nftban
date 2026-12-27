@@ -30,6 +30,12 @@ set -Eeuo pipefail
 # -o pipefail: If any command in pipeline fails, the whole pipeline fails
 
 # =============================================================================
+# LOG WRITES (before the error handler below can need them)
+# =============================================================================
+# shellcheck source=/usr/lib/nftban/lib/log_append.sh
+[[ ! -r "${BASH_SOURCE[0]%/*}/log_append.sh" ]] || source "${BASH_SOURCE[0]%/*}/log_append.sh" || true
+
+# =============================================================================
 # SAFE INTERNAL FIELD SEPARATOR
 # =============================================================================
 
@@ -104,7 +110,9 @@ EOF
         local log_dir
         log_dir=$(dirname "${cli_error_log}")
         # Only log if directory exists and is writable
-        if [[ -d "${log_dir}" && -w "${log_dir}" ]]; then
+        if ! declare -F nftban_log_append >/dev/null 2>&1; then
+            logger -t nftban -p daemon.err -- "script failed: ${script_name} line ${bash_lineno} exit ${exit_code}" >/dev/null 2>&1 || true
+        elif [[ -d "${log_dir}" && -w "${log_dir}" ]]; then
             {
                 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
                 echo "ERROR: $(date '+%Y-%m-%d %H:%M:%S')"
@@ -118,7 +126,7 @@ EOF
                 echo "User:     ${USER:-unknown}"
                 echo "PWD:      ${PWD:-unknown}"
                 echo ""
-            } >> "${cli_error_log}" 2>/dev/null || true
+            } 2>/dev/null | nftban_log_append "${cli_error_log}" || true
         fi
     fi
 

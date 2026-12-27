@@ -47,6 +47,8 @@ export NFTBAN_TABLE_IPV4="ip nftban" NFTBAN_TABLE_IPV6="ip6 nftban"
 pick(){ awk -v fn="$1" '$0 ~ "^" fn "\\(\\) \\{" {f=1} f {print} f && /^\}/ {exit}' "$2"; }
 eval "$(pick nftban_geoban_apply_to_nftables "$LIB/core/nftban_geoban.sh")"
 eval "$(pick nftban_feeds_sync_to_nftables_bash "$LIB/core/nftban_feeds.sh")"
+# shellcheck source=/dev/null
+[[ ! -r "$LIB/lib/log_append.sh" ]] || source "$LIB/lib/log_append.sh"
 declare -F nftban_geoban_apply_to_nftables nftban_feeds_sync_to_nftables_bash >/dev/null || { echo "FAIL: functions not found"; exit 1; }
 
 nftban_info(){ echo "INFO $*"; }; nftban_warn(){ echo "WARN $*"; }

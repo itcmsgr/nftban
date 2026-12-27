@@ -1068,7 +1068,8 @@ _nftban_nftables_conf_ownership_transition() {
     # support bundle already collects, giving support visibility without adding
     # another logging subsystem.
     _rec_log=/var/log/nftban/installer.log
-    if mkdir -p /var/log/nftban 2>/dev/null; then
+    # The log directory belongs to the service account: only a regular file is written, no link is followed.
+    if mkdir -p /var/log/nftban 2>/dev/null && [ ! -L "$_rec_log" ] && { [ ! -e "$_rec_log" ] || [ -f "$_rec_log" ]; }; then
         {
             echo "MIGRATION=nftables-conf-generated-state"
             echo "CLASSIFICATION=UNKNOWN_EXISTING_CONTENT"
@@ -1077,7 +1078,10 @@ _nftban_nftables_conf_ownership_transition() {
             echo "BACKUP_SHA256=${_s1}"
             echo "TIMESTAMP=${_stamp}"
             echo "RESULT=PRESERVED_AND_CONTINUED"
-        } >> "$_rec_log" 2>/dev/null || true
+        } 2>/dev/null | dd of="$_rec_log" oflag=append,nofollow,nonblock conv=notrunc 2>/dev/null \
+            || logger -t nftban -p daemon.warning "log not written: $_rec_log" 2>/dev/null || true
+    else
+        logger -t nftban -p daemon.warning "log not written: $_rec_log" 2>/dev/null || true
     fi
 
     echo "nftban: NOTICE /etc/nftban/nftables.conf did not match a known package or"
