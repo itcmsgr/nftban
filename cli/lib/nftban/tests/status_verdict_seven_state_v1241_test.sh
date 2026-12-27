@@ -129,7 +129,7 @@ o=$(run "$T/v8.json" "$T/f_off.json" "$BS_BLIND"); expect "$o" loginmon ACTIVE "
 _ps='.modules.portscan={"config":"enabled","structural":"present","effective":"idle"}'
 jq "$_ps" "$T/v_lab.json" > "$T/v9.json"
 o=$(run "$T/v9.json" "$T/f_off.json" "$BS_BLIND"); expect "$o" portscan ACTIVE "R3 PortScan without a finding"
-for _p in "001 warn DEGRADED" "002 warn DEGRADED" "003 info UNKNOWN"; do
+for _p in "001 warn DEGRADED" "002 warn DEGRADED" "003 warn UNKNOWN"; do
     read -r _c _s _w <<<"$_p"
     jq --arg c "VAL-PORTSCAN-$_c" --arg s "$_s" "$_ps"' | .findings += [{code:$c,severity:$s,component:"module",message:"PortScan runs"}]' "$T/v_lab.json" > "$T/v9.json"
     o=$(run "$T/v9.json" "$T/f_off.json" "$BS_BLIND"); expect "$o" portscan "$_w" "R3 PortScan finding $_c"

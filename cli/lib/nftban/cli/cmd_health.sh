@@ -683,7 +683,7 @@ nftban_health_cmd_truth() {
 
     # Read by the caller for the recorded health result (--cache-status): unknown | warn | none.
     _NFTBAN_HEALTH_FINDING_LEVEL=$(echo "$output" | jq -r '[.findings[]? | select(.severity == "warn")] as $w
-        | if any($w[]; .code == "VAL-LOGINMON-003" or .code == "VAL-BOTGUARD-002" or .code == "FWD-CHECK-UNKNOWN") then "unknown"
+        | if any($w[]; .code == "VAL-LOGINMON-003" or .code == "VAL-BOTGUARD-002" or .code == "VAL-PORTSCAN-003" or .code == "FWD-CHECK-UNKNOWN") then "unknown"
           elif ($w | length) > 0 then "warn" else "none" end' 2>/dev/null) || _NFTBAN_HEALTH_FINDING_LEVEL="none"
 
     if [[ "$json_mode" == "true" ]]; then

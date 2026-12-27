@@ -452,7 +452,7 @@ const (
 	// v1.242: how the PortScan detection runs of the service end (classic mode).
 	CodePortscanRunsFail    = "VAL-PORTSCAN-001" // 3 failed runs in a row, or 15 minutes without a good one
 	CodePortscanBansRefused = "VAL-PORTSCAN-002" // the detection works, its bans are refused in 3 runs in a row
-	CodePortscanRunsUnknown = "VAL-PORTSCAN-003" // the service does not say it (info; shown as UNKNOWN)
+	CodePortscanRunsUnknown = "VAL-PORTSCAN-003" // the service does not say it (shown as UNKNOWN)
 	CodeLoginMonNoEvidence  = "VAL-LOGINMON-001" // v1.84: no recent LoginMon runtime evidence
 	CodeLoginMonNoInput     = "VAL-LOGINMON-002" // v1.183: enabled but a detection source reports no input (v1.242: or its watcher is degraded/down)
 

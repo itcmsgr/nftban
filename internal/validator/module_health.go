@@ -462,7 +462,7 @@ func evaluatePortscanRuns(h *ModuleHealth, svcState ServiceState) {
 		f.Message = fmt.Sprintf("PortScan detection works, but its bans are refused (%d runs in a row)", run.RunsRefused)
 		f.Remediation = "Run: grep PORTSCAN_BAN_FAILED /var/log/nftban/portscan-classic.log"
 	default:
-		f.Code, f.Severity = CodePortscanRunsUnknown, SeverityInfo
+		f.Code = CodePortscanRunsUnknown
 		f.Message = "PortScan detection runs UNKNOWN: " + orText(why, "the answer of nftband does not contain them (an older nftband is still running?)")
 		f.Remediation = "Run: systemctl status nftband"
 	}

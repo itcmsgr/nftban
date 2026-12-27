@@ -57,6 +57,11 @@ is "B one warns" "$J" '["protected",[["FWD-EGRESS-BRIDGE-MISSING","warn"]],0,"wa
 [[ "$T" == *"FWD-EGRESS-BRIDGE-MISSING: br-x is missing"* ]] && ok "C text names it" || bad "C $(grep -A4 Findings <<<"$T")"
 health "$ALLOK"'; nftban_health_check_forward_egress() { return 1; }'
 is "D a check without a result" "$J" '["protected",[["FWD-CHECK-UNKNOWN","warn"]],0,"unknown"]'
+cp "$W/lib/bin/nftban-validate" "$W/validate.plain"
+printf '#!/bin/sh\necho %s\n' "'"'{"schema_version":"1.84.0","status":"protected","findings":[{"code":"VAL-PORTSCAN-003","severity":"warn","component":"module","message":"PortScan detection runs UNKNOWN"}]}'"'" > "$W/lib/bin/nftban-validate"
+health "$ALLOK"
+is "E PortScan runs that nobody can tell are unknown, not fine" "$J" '["protected",[["VAL-PORTSCAN-003","warn"]],0,"unknown"]'
+cp "$W/validate.plain" "$W/lib/bin/nftban-validate"
 echo "route|4|br-gone|192.0.2.64/26|eth0|any|tcp|443|accept" > "$W/etc/forward.d/forward.conf"
 health "${ALLOK/route_subnet /}"
 [[ "$T" == *"FWD-ROUTE-SUBNET-MISMATCH: "*"no interface named br-gone"* ]] && ok "F a route row with a missing interface, real check" || bad "F $(grep -A4 Findings <<<"$T")"

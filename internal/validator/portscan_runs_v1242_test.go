@@ -35,17 +35,20 @@ func TestPortscanRuns_V1242(t *testing.T) {
 		sev                  Severity
 		text                 string
 	}{
-		"good":            {ans(`,"run_state":"ok"`), "classic", "true", RuntimeRunning, "", "", ""},
-		"starting":        {ans(`,"run_state":"starting"`), "classic", "true", RuntimeRunning, "", "", ""},
-		"failing":         {failing, "classic", "true", RuntimeRunning, CodePortscanRunsFail, SeverityWarn, "4 failed run(s) in a row, last good run: none since the start"},
-		"refused bans":    {ans(`,"run_state":"bans_refused","runs_bans_refused":3`), "classic", "true", RuntimeRunning, CodePortscanBansRefused, SeverityWarn, "bans are refused (3 runs"},
-		"older service":   {ans(""), "classic", "true", RuntimeRunning, CodePortscanRunsUnknown, SeverityInfo, "UNKNOWN"},
-		"unknown word":    {ans(`,"run_state":"half"`), "classic", "true", RuntimeRunning, CodePortscanRunsUnknown, SeverityInfo, "UNKNOWN"},
-		"no answer":       {"", "classic", "true", RuntimeRunning, CodePortscanRunsUnknown, SeverityInfo, "did not answer"},
-		"not running":     {`{"success":true,"data":{"portscan":{"running":false}}}`, "classic", "true", RuntimeRunning, "", "", ""},
-		"stopped service": {failing, "classic", "true", RuntimeStopped, "", "", ""},
-		"suricata":        {failing, "suricata", "true", RuntimeRunning, "", "", ""},
-		"off":             {failing, "classic", "false", RuntimeRunning, "", "", ""},
+		"good":                {ans(`,"run_state":"ok"`), "classic", "true", RuntimeRunning, "", "", ""},
+		"starting":            {ans(`,"run_state":"starting"`), "classic", "true", RuntimeRunning, "", "", ""},
+		"failing":             {failing, "classic", "true", RuntimeRunning, CodePortscanRunsFail, SeverityWarn, "4 failed run(s) in a row, last good run: none since the start"},
+		"refused bans":        {ans(`,"run_state":"bans_refused","runs_bans_refused":3`), "classic", "true", RuntimeRunning, CodePortscanBansRefused, SeverityWarn, "bans are refused (3 runs"},
+		"older service":       {ans(""), "classic", "true", RuntimeRunning, CodePortscanRunsUnknown, SeverityWarn, "UNKNOWN"},
+		"unknown word":        {ans(`,"run_state":"half"`), "classic", "true", RuntimeRunning, CodePortscanRunsUnknown, SeverityWarn, "UNKNOWN"},
+		"no answer":           {"", "classic", "true", RuntimeRunning, CodePortscanRunsUnknown, SeverityWarn, "did not answer"},
+		"not running":         {`{"success":true,"data":{"portscan":{"running":false}}}`, "classic", "true", RuntimeRunning, "", "", ""},
+		"service starts":      {"", "classic", "true", RuntimeStopped, "", "", ""}, // systemd "activating" is read as not running
+		"no answer, suricata": {"", "suricata", "true", RuntimeRunning, "", "", ""},
+		"no answer, off":      {"", "classic", "false", RuntimeRunning, "", "", ""},
+		"stopped service":     {failing, "classic", "true", RuntimeStopped, "", "", ""},
+		"suricata":            {failing, "suricata", "true", RuntimeRunning, "", "", ""},
+		"off":                 {failing, "classic", "false", RuntimeRunning, "", "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cleanup := setupTestConfig(t, map[string]string{"conf.d/portscan/main.conf": "PORTSCAN_ENABLED=\"" + c.enabled + "\"\nPORTSCAN_MODE=\"" + c.mode + "\"\n"})
