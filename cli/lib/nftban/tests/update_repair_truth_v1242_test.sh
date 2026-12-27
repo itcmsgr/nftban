@@ -81,8 +81,8 @@ rpm() { [[ "$MGR" == rpm && "$*" == *nftban-core* ]] && cut -d'|' -f2 "$S/pkg"; 
 [[ "$MGR" == dpkg ]] || unset -f dpkg dpkg-query
 command() { if [[ "$MGR" != dpkg && "$*" == *dpkg* ]]; then return 1; fi; builtin command "$@"; }
 _remove_immutable_flags() { echo unlock >> "$S/calls"; }
-_restore_owned_immutable_flags() { :; }
-_update_repair_summary() { echo SUMMARY; }
+_restore_owned_immutable_flags() { return "${RELOCK:-0}"; }
+_update_repair_summary() { echo "SUMMARY flag=$1"; return "$1"; }
 PM
 call() {
     : > "$S/calls"
@@ -113,6 +113,8 @@ kept() { [[ "$(state)" == "$BEFORE" ]]; }
 echo "=== R. repair ==="
 fresh 1.242.0 ii 1.242.0; call _cmd_update_repair
 { [[ $RC -eq 0 && "$OUT" == *SUMMARY* ]] && kept; } && ok "healthy host: nothing to do, success" || no "healthy host" "rc=$RC $OUT"
+fresh 1.242.0 ii 1.242.0; export RELOCK=1; call _cmd_update_repair; unset RELOCK
+[[ $RC -ne 0 && "$OUT" == *"SUMMARY flag=1"* ]] && ok "a flag that was not set again: the summary runs, no success" || no "flag not set again" "rc=$RC $OUT"
 fresh 1.242.0 iF 1.242.0 "0 ii"; call _cmd_update_repair
 { [[ $RC -eq 0 ]] && kept; } && ok "open package step: finished, success" || no "open step" "rc=$RC $OUT"
 fresh 1.242.0 iF 1.242.0 "1 iF\n0 ii"; call _cmd_update_repair

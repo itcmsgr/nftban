@@ -1544,22 +1544,18 @@ _cmd_update_recommit() {
 
 # v1.241: the steps of 'update repair' are about packages. They say nothing about the firewall, so a
 # clean result is reported only after the validator read the kernel.
-_update_repair_summary() {
+_update_repair_summary() { # $1 = 1: an immutable flag was not set again
     local rc=0
     nftban firewall validate &>/dev/null || rc=$?
-    if [[ $rc -eq 0 ]]; then
-        _update_repair_record
-        return $?
-    fi
-    echo "  Package repair finished, but the firewall check did not pass (exit $rc)."
-    echo "  The state and the reason:   nftban status"
-    echo "  To load missing rules:      /usr/lib/nftban/bin/nftban-installer --repair"
-    return 1
+    _update_repair_record "$rc" "${1:-0}"
 }
 
-# v1.242: the firewall check passed; the record of the installer says whether the last installation or
-# update finished. 0 = finished. 1 = finished in part, not finished, or not known: the text says which.
+# v1.242: the record of the installer says whether the last installation or update finished. 0 = finished,
+# the firewall check passed ($1 = 0) and every flag is set again ($2 = 0). 1 = finished in part, not
+# finished, or not known: the text says which, with the reason and one next step, whatever $1 and $2 are.
 _update_repair_record() {
+    local fw="the firewall check passed" flag="${2:-0}"
+    [[ "$1" -eq 0 ]] || fw="the firewall check did not pass (exit $1)"
     local f="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/install_state" class="" state="" why="" ver=""
     if declare -F nftban_install_state_classify >/dev/null 2>&1; then
         class="$(nftban_install_state_classify "$f")" || class=""
@@ -1572,23 +1568,39 @@ _update_repair_record() {
     [[ "$class" != COMMITTED || -z "${_IC_RECORD:-}" || "$ver" == "$_IC_RECORD" ]] || class=OTHER_VERSION
     case "$class:$state" in
         COMMITTED:*)
-            echo "  Package repair finished. The firewall check passed."
-            return 0 ;;
+            if [[ "$1" -ne 0 ]]; then
+                echo "  Package repair finished, but $fw."
+                echo "  The state and the reason:   nftban status"
+                echo "  To load missing rules:      /usr/lib/nftban/bin/nftban-installer --repair"
+            elif [[ "$flag" -ne 0 ]]; then
+                echo "  Repair is not complete: the installation is finished and $fw, but the protection of a file was not set again."
+                echo "  Next: see the message about chattr above."
+            else
+                echo "  Package repair finished. The firewall check passed."
+                return 0
+            fi
+            return 1 ;;
         NOT_COMMITTED:APPLIED_UNVERIFIED)
-            echo "  Finished in part: the firewall works, the update was not confirmed." ;;
+            if [[ "$1" -eq 0 ]]; then echo "  Finished in part: the firewall works, the update was not confirmed."
+            else echo "  Not finished: the update was applied and not confirmed, and $fw."; fi
+            echo "  State: $state. Reason: ${why:-not recorded}" ;;
         NOT_COMMITTED:DEGRADED)
-            echo "  Finished in part: the firewall works, but the last installation ended with warnings."
-            echo "  Reason: ${why:-not recorded}" ;;
+            if [[ "$1" -eq 0 ]]; then echo "  Finished in part: the firewall works, but the last installation ended with warnings."
+            else echo "  Not finished: the last installation ended with warnings, and $fw."; fi
+            echo "  State: $state. Reason: ${why:-not recorded}" ;;
         NOT_COMMITTED:*)
-            echo "  Not finished: the firewall check passed, but the last installation or update stopped ($state)."
+            if [[ "$1" -eq 0 ]]; then echo "  Not finished: the firewall check passed, but the last installation or update stopped ($state)."
+            else echo "  Not finished: the last installation or update stopped ($state), and $fw."; fi
             echo "  Reason: ${why:-not recorded}" ;;
         OTHER_VERSION:*)
-            echo "  Not known: the firewall check passed, but the last finished installation is NFTBan ${ver:-without a version}, the package is $_IC_RECORD."
+            echo "  Not known: $fw, but the last finished installation is NFTBan ${ver:-without a version}, the package is $_IC_RECORD."
             echo "  Record: $f" ;;
         *)
-            echo "  Not known: the firewall check passed, but there is no usable record of the last installation."
-            echo "  Record: $f" ;;
+            echo "  Not known: $fw, and there is no usable record of the last installation."
+            echo "  Record: $f"
+            [[ -z "$why" ]] || echo "  Reason: $why" ;;
     esac
+    [[ "$flag" -eq 0 ]] || echo "  Also: the protection of a file was not set again; see the message about chattr above."
     # The class that the installer wrote decides. Without one, only the package step makes a new record.
     if [[ "$class" == NOT_COMMITTED && "$(nftban_install_recovery_class "$f")" == REPAIR ]]; then
         echo "  Next: remove the cause, then: /usr/lib/nftban/bin/nftban-installer --repair"
@@ -1701,13 +1713,14 @@ _cmd_update_repair() {
         fi
     fi
 
-    _restore_owned_immutable_flags || repair_status=1
+    local flag=0
+    _restore_owned_immutable_flags || flag=1
 
     # Summary
     echo ""
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     if [[ $repair_status -eq 0 ]]; then
-        _update_repair_summary || repair_status=1
+        _update_repair_summary "$flag" || repair_status=1
     else
         echo "  Repair is not complete"
         [[ $ic -ne 1 ]] || _repair_next_steps

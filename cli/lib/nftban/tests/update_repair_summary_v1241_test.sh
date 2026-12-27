@@ -54,7 +54,7 @@ run_with() { # $1 = exit code of the validator, or "missing"
         chmod +x "$W/bin/nftban"
     fi
     local sh; sh=$(command -v bash)
-    out=$(PATH="$W/bin" NFTBAN_DATA_DIR="$W/data" _IC_MGR="${MGR-dpkg}" _IC_RECORD=1.242.0 "$sh" -c 'source "$1"; _update_repair_summary' _ "$W/fn.sh" 2>&1); rc=$?
+    out=$(PATH="$W/bin" NFTBAN_DATA_DIR="$W/data" _IC_MGR="${MGR-dpkg}" _IC_RECORD=1.242.0 "$sh" -c 'source "$1"; _update_repair_summary $2' _ "$W/fn.sh" "${FLAG-}" 2>&1); rc=$?
 }
 
 echo "=== S. the result follows the firewall check ==="
@@ -95,9 +95,29 @@ printf 'INSTALL_STATE=COMMITTED\nINSTALL_VERSION=v1.242.0-1\n' > "$REC"; MGR=rpm
 printf 'INSTALL_STATE=COMMITTED\nINSTALL_VERSION=1.242.0\n' > "$REC"; MGR=dpkg; run_with 0
 [[ $rc -eq 0 && "$out" == *"Package repair finished"* ]] && ok "control: a finished installation is a success" || no "control" "rc=$rc $out"
 
+echo "=== N. every record that is not finished: state, reason and exactly one way, whatever the firewall check and the flags say ==="
+ways() { local n=0; [[ "$out" == *"$PKG"* ]] && n=$((n+1)); [[ "$out" == *"nftban-installer --repair"* ]] && n=$((n+1)); [[ "$out" == *"from the source"* ]] && n=$((n+1)); echo "$n"; }
+MGR=dpkg
+for st in APPLIED_UNVERIFIED DEGRADED FAILED_REBUILD FAILED_RENDER FAILED_NO_FIREWALL FAILED_AUTHORITY_ABORT REBUILD_REFUSED_BUSY FAILED_CONFIG_INVALID SWITCH_COMPLETE; do
+    bad=""
+    for cl in REPAIR RETRY_FULL_TRANSACTION NONE ""; do for v in 0 1 2; do for FLAG in 0 1; do
+        printf 'INSTALL_STATE=%s\nRECOVERY_CLASS=%s\nFAILURE_REASON=too many entries: set NFTBAN_RULESET_MAX_ELEMENTS\n' "$st" "$cl" > "$REC"; run_with "$v"
+        way="$PKG"; [[ "$cl" != REPAIR ]] || way="nftban-installer --repair"
+        [[ $rc -eq 1 && "$out" == *"$st"* && "$out" == *"Reason: too many entries: set NFTBAN_RULESET_MAX_ELEMENTS"* && "$out" == *"$way"* && "$(ways)" == 1 ]] || bad+=" [$cl check=$v flag=$FLAG rc=$rc ways=$(ways)]"
+        [[ $v -eq 0 || "$out" != *"firewall works"* && "$out" != *"check passed"* ]] || bad+=" [$cl check=$v: says that the firewall works]"
+        [[ $FLAG -eq 0 || "$out" == *"not set again"* ]] || bad+=" [$cl flag not named]"
+    done; done; done
+    [[ -z "$bad" ]] && ok "$st: 24 cases" || no "$st" "$bad"
+done
+printf 'INSTALL_STATE=COMMITTED\nINSTALL_VERSION=1.242.0\n' > "$REC"
+FLAG=1; run_with 0; [[ $rc -eq 1 && "$out" == *"not set again"* && "$out" == *"chattr above"* && "$(ways)" == 0 ]] && ok "finished, but a flag is missing: exit 1, the reason is named" || no "finished with a missing flag" "rc=$rc $out"
+FLAG=0; run_with 0; [[ $rc -eq 0 ]] && ok "finished, flags set again: success" || no "finished, flags set again" "rc=$rc $out"
+rm -f "$REC"; for v in 0 1; do run_with "$v"; [[ $rc -eq 1 && "$out" == *"Not known"* && "$(ways)" == 1 ]] && ok "no record, firewall check $v: one way" || no "no record, check $v" "rc=$rc $out"; done
+unset FLAG
+
 echo "=== W. 'update repair' uses it ==="
 body=$(sed -n '/^_cmd_update_repair() {/,/^}/p' "$SUBJECT")
-grep -q '_update_repair_summary || repair_status=1' <<<"$body" && ok "the summary decides the exit code" || no "the summary is not used"
+grep -q '_update_repair_summary "$flag" || repair_status=1' <<<"$body" && ok "the summary decides the exit code" || no "the summary is not used"
 grep -q 'Repair completed successfully' <<<"$body" && no "unchecked success sentence" || ok "no unchecked success sentence"
 
 echo ""
