@@ -9,7 +9,7 @@
 // meta:created_date="2026-12-07"
 // meta:description="Backs up and disables+masks ufw/firewalld that are installed but not active, so they cannot start at boot (BUG-INSTALL-ABORTS-ON-INSTALLED-BUT-INACTIVE-UFW)"
 // meta:inventory.files="internal/installer/switchop/dormant.go"
-// meta:inventory.binaries="cp"
+// meta:inventory.binaries="cp,env"
 // meta:inventory.env_vars=""
 // meta:inventory.config_files="/etc/ufw,/etc/default/ufw,/etc/firewalld"
 // meta:inventory.systemd_units="ufw.service,firewalld.service"
@@ -119,13 +119,12 @@ func writeConflictsBackup(exec executor.Executor, entries []backupEntry, suffix 
 			if !exec.FileExists(p) {
 				continue
 			}
-			// The parent directories first: cp of coreutils 9.1 (Debian 12) ends with 1 when it has to
-			// create the first one itself with -a --parents.
-			parent := strings.TrimSuffix(dir+"/files"+parentDir(p), "/")
-			if err := exec.MkdirAll(parent, 0o700); err != nil {
-				return "", fmt.Errorf("cannot create %s: %w", parent, err)
+			if err := exec.MkdirAll(dir+"/files", 0o700); err != nil {
+				return "", fmt.Errorf("cannot create %s/files: %w", dir, err)
 			}
-			if r := exec.Run("cp", "-a", "--parents", "--", p, dir+"/files/"); r.ExitCode != 0 {
+			// Relative to /: cp of coreutils 9.1 (Debian 12) ends with 1 for the first absolute path
+			// with -a --parents. The parent directories keep the mode of the originals.
+			if r := exec.Run("env", "-C", "/", "cp", "-a", "--parents", "--", strings.TrimPrefix(p, "/"), dir+"/files/"); r.ExitCode != 0 {
 				return "", fmt.Errorf("cannot copy %s into %s/files (exit %d): %s", p, dir, r.ExitCode, strings.TrimSpace(r.Stderr))
 			}
 			manifest = append(manifest, fmt.Sprintf("file (%s): %s", e.Name, p))

@@ -1986,9 +1986,9 @@ _nftban_conflicts_backup() {
     for fw in "$@"; do
         while IFS= read -r p; do
             [[ -n "$p" && -e "$p" ]] || continue
-            # The parent directories first: cp of coreutils 9.1 (Debian 12) ends with 1 when it has to
-            # create the first one itself with -a --parents.
-            if ! { ( umask 077 && mkdir -p -- "$dir/files${p%/*}" ) && cp -a --parents -- "$p" "$dir/files/"; } 2>/dev/null; then
+            # Relative to /: cp of coreutils 9.1 (Debian 12) ends with 1 for the first absolute path with
+            # -a --parents. The parent directories keep the mode of the originals.
+            if ! { { [[ -d "$dir/files" ]] || mkdir -m 0700 -- "$dir/files"; } && ( cd / && cp -a --parents -- "${p#/}" "$dir/files/" ); } 2>/dev/null; then
                 echo "cannot copy $p into $dir/files" >&2
                 return 1
             fi
