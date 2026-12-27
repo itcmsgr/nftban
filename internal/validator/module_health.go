@@ -79,6 +79,7 @@ func evaluateModuleHealth(doc *RulesetDocument, svcState ServiceState) ModuleHea
 	m.BotGuard = evaluateBotGuard(doc, svcState)
 	m.DDoS = evaluateDDoS(doc)
 	m.Portscan = evaluatePortscan(doc)
+	evaluatePortscanRuns(m.Portscan, svcState)
 	m.LoginMon = evaluateLoginMon(svcState)
 	m.Blacklist = evaluateBlacklist(doc)
 
@@ -426,6 +427,53 @@ func evaluatePortscan(doc *RulesetDocument) *ModuleHealth {
 	}
 
 	return h
+}
+
+// evaluatePortscanRuns adds a finding when the detection runs of the service do not end well. The
+// rules in the kernel only log; without the runs nobody is found and banned. Only for the classic mode
+// and a service that runs PortScan: in the other cases the module is judged as before. v1.242.
+func evaluatePortscanRuns(h *ModuleHealth, svcState ServiceState) {
+	if h.Config != ConfigEnabled || h.Structural != StructuralPresent || svcState.Nftband != RuntimeRunning {
+		return
+	}
+	mode, _ := readEffectiveModeWithBasis("portscan", "conf.d/portscan/main.conf.local", "conf.d/portscan/main.conf", "PORTSCAN_MODE")
+	if mode != "classic" {
+		return
+	}
+	mods, why := daemonModules(svcState)
+	ps, ok := mods["portscan"]
+	if why == "" && ok && ps.Running != nil && !*ps.Running {
+		return // maintenance reads the logs then
+	}
+	f := Finding{Severity: SeverityWarn, Component: "module"}
+	switch run := ps.Extra; {
+	case why == "" && (run.RunState == "ok" || run.RunState == "starting"):
+		return
+	case why == "" && run.RunState == "failing":
+		f.Code = CodePortscanRunsFail
+		f.Message = fmt.Sprintf("PortScan detection fails: %d failed run(s) in a row, last good run: %s; port scans are not detected",
+			run.RunsFailed, orText(run.LastGoodRun, "none since the start of nftband"))
+		if run.RunError != "" {
+			f.Message += " (" + run.RunError + ")"
+		}
+		f.Remediation = "Run: journalctl -u nftband -n 50"
+	case why == "" && run.RunState == "bans_refused":
+		f.Code = CodePortscanBansRefused
+		f.Message = fmt.Sprintf("PortScan detection works, but its bans are refused (%d runs in a row)", run.RunsRefused)
+		f.Remediation = "Run: grep PORTSCAN_BAN_FAILED /var/log/nftban/portscan-classic.log"
+	default:
+		f.Code, f.Severity = CodePortscanRunsUnknown, SeverityInfo
+		f.Message = "PortScan detection runs UNKNOWN: " + orText(why, "the answer of nftband does not contain them (an older nftband is still running?)")
+		f.Remediation = "Run: systemctl status nftband"
+	}
+	moduleFindings = append(moduleFindings, f)
+}
+
+func orText(s, other string) string {
+	if s == "" {
+		return other
+	}
+	return s
 }
 
 // inputRuleExists reports whether a rule of the family's input chain holds a statement that

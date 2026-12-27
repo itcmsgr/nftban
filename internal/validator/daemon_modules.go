@@ -51,6 +51,12 @@ type daemonModule struct {
 	Extra   struct {
 		InputSources map[string]string `json:"input_sources"`
 		InputReasons map[string]string `json:"input_reasons"` // absent before v1.242
+		// PortScan (internal/portscan runHealth), absent before v1.242
+		RunState    string `json:"run_state"`
+		RunsFailed  int    `json:"runs_failed"`
+		RunsRefused int    `json:"runs_bans_refused"`
+		LastGoodRun string `json:"last_good_run"`
+		RunError    string `json:"run_error"`
 	} `json:"extra"`
 }
 

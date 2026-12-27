@@ -3074,6 +3074,7 @@ _status_verdict_validator_lines() {
         case "$m" in
             loginmon) code="VAL-LOGINMON-" ;;
             botguard) code="VAL-BOTGUARD-" ;;
+            portscan) code="VAL-PORTSCAN-" ;;
             *)        code="VAL-NONE-" ;;
         esac
         if [[ -z "$v" ]]; then
@@ -3086,7 +3087,7 @@ _status_verdict_validator_lines() {
                          or (.code == "VAL-MODULE-001" and ((.message // "") | startswith($m + ":"))))
                 | (.message // "" | gsub("[|\n]"; " "))] | first // "") as $f
             # v1.242 (UPDATE-15): the running service gave no state for this module or source.
-            | ([.findings[]? | select(.code == "VAL-LOGINMON-003" or .code == "VAL-BOTGUARD-002")
+            | ([.findings[]? | select(.code == "VAL-LOGINMON-003" or .code == "VAL-BOTGUARD-002" or .code == "VAL-PORTSCAN-003")
                 | select(.code | startswith($code)) | (.message // "" | gsub("[|\n]"; " "))] | first // "") as $u
             # An acknowledged source has no logs and is not resolved: it stays in the text.
             | ([.findings[]? | select((.code // "") | startswith($code)) | (.message // "")
