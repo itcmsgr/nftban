@@ -144,6 +144,10 @@ has "link in place of a log: it is named" "$o" "ddos.log"
 atree; rm -rf "$W/a/nftban/reports"; ln -s "$W/a/out" "$W/a/nftban/reports"; o="$(acl)"; grep -q "a/out" "$W/acl" && no "link in place of reports: the entry goes to its target" || ok "link in place of reports: its target gets nothing"
 has "link in place of reports: it is counted" "$o" "2 auditor ACL(s) could not be set"
 
+echo "== 3c. a child process finds no half of the library"
+o="$(bash -c "NFTBAN_LIB_DIR='$L' source '$L/core/nftban_permissions.sh' >/dev/null 2>&1; declare -F nftban_permissions_enforce_all >/dev/null && echo loaded; bash -c 'declare -F nftban_permissions_enforce_all nftban_permissions_check >/dev/null && echo inherited; :'" 2>&1)"
+is "the function is there after loading, and not in a child without the file" "$o" "loaded"
+
 echo "== 4. BotGuard check, as root"
 BG="$(fn "$L/core/nftban_health_checks_modules.sh" nftban_health_check_botguard | root)"
 mkdir -p "$W/b/etc/conf.d/botguard" "$W/b/var" "$W/b/log"; touch "$W/b/etc/conf.d/botguard/"{main,allowed_crawlers,denied_crawlers}.conf

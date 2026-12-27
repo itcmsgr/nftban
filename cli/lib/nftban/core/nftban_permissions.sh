@@ -860,9 +860,5 @@ nftban_permissions_check() {
     fi
 }
 
-# =============================================================================
-# EXPORTS
-# =============================================================================
-
-export -f nftban_permissions_enforce_all
-export -f nftban_permissions_check
+# No "export -f": a child nftban would find the function by name without the rest of this file
+# (cli/cmd_permissions.sh loads the file only when the function is missing).
