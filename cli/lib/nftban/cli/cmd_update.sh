@@ -803,6 +803,8 @@ _cmd_update_main_locked() {
                 "check it with 'nftban health'; an active firewall is NOT evidence that this update completed" || true
             echo ""
             _update_log INFO "Next: follow the 'To recover' steps that the package printed above; the last step is: dpkg --configure -a"
+        elif _update_too_many_entries; then
+            :   # the reason and the next step are printed
         else
             _update_log ERROR "Update failed"
             _update_log INFO "Run 'nftban update repair' to fix broken install state"

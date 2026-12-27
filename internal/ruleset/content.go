@@ -388,7 +388,7 @@ func Render(opts Options, read SetReader, ex Exemption) (*Result, error) {
 	}
 
 	if opts.MaxElements > 0 && total > opts.MaxElements {
-		return nil, fmt.Errorf("%w: %d elements > limit %d", ErrOversized, total, opts.MaxElements)
+		return nil, fmt.Errorf("%w: %d entries, limit %d", ErrOversized, total, opts.MaxElements)
 	}
 	for _, p := range plans {
 		writeAdds(&script, p.fam.name, p.set, p.keys)

@@ -26,6 +26,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -256,6 +257,21 @@ type RebuildObservation struct {
 	Committed bool
 }
 
+var tooManyEntries = regexp.MustCompile(`(\d+) entries, limit (\d+)`)
+
+// TooManyEntries returns the reason for the operator when the rebuild refused the load for its number of
+// entries (nftban-core ruleset content), and "" for every other error text.
+func TooManyEntries(stderr string) string {
+	m := tooManyEntries.FindStringSubmatch(stderr)
+	if m == nil {
+		return ""
+	}
+	return fmt.Sprintf("too many entries for one load: %s, the limit is %s (bans, feeds and countries together). "+
+		"The old rules stay active, new bans are not applied until this is repaired. Do not restart the server first. "+
+		"What helps: use fewer countries or feeds, or put env NFTBAN_RULESET_MAX_ELEMENTS=<number above %s> before the recovery command; "+
+		"it counts for that one command", m[1], m[2], m[1])
+}
+
 // Rebuild runs "nftban firewall rebuild" and returns an error if it fails.
 // Shell rebuild exit code contract (authoritative — do not redefine):
 //
@@ -386,6 +402,9 @@ func Rebuild(ctx context.Context, exec executor.Executor, log *logging.Logger) (
 			return obs, fmt.Errorf("%w (exit %d): %v", ErrRebuildNotExecuted, last.res.ExitCode, last.readErr)
 		}
 		markInstallFailed(exec, log)
+		if why := TooManyEntries(last.res.Stderr); why != "" {
+			return obs, fmt.Errorf("nftban firewall rebuild refused (exit %d): %s", last.res.ExitCode, why)
+		}
 		return obs, fmt.Errorf("nftban firewall rebuild produced no usable result contract (exit %d; execution WAS established by the witness): %w",
 			last.res.ExitCode, last.readErr)
 	}

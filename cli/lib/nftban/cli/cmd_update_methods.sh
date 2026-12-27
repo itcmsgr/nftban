@@ -224,6 +224,19 @@ _update_failed_installer_exit() {
     printf '%s\n' "$n"
 }
 
+# _update_too_many_entries: returns 0, with the reason and the next step, when the package step (RPM) ended
+# because the firewall would hold too many entries. A repair without a change ends in the same way.
+_update_too_many_entries() {
+    local f="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/install_state" state why
+    state="$(nftban_install_state_field "$f" INSTALL_STATE)" || return 1
+    why="$(nftban_install_state_field "$f" FAILURE_REASON)" || return 1
+    [[ "$state" == FAILED_REBUILD && "$why" == *"too many entries for one load"* ]] || return 1
+    _update_log ERROR "Update did NOT complete: the package files are installed, but the NFTBan installer stopped"
+    echo "  Reason: $why"
+    _update_log INFO "Next, as root: env NFTBAN_RULESET_MAX_ELEMENTS=<number> dnf reinstall <the nftban .rpm file>"
+    _update_log INFO "With fewer countries or feeds: the same command without the number"
+}
+
 _update_via_rpm() {
     # Update using RPM package from GitHub
     # Args: $1 = version (optional, defaults to latest)

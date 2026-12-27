@@ -155,7 +155,7 @@ func cmdRuleset(cfg *nftbanconf.Config) error {
 
 	res, err := ruleset.Render(opts, ruleset.NftSetReader, exemption.NewExemption(cfg.ConfigDir))
 	if errors.Is(err, ruleset.ErrOversized) {
-		return &rulesetExit{rulesetExitRefused, "refused before any change: " + err.Error() + " (existing ruleset untouched; see NFTBAN_RULESET_MAX_ELEMENTS)"}
+		return &rulesetExit{rulesetExitRefused, "refused before any change: " + err.Error() + " (existing ruleset untouched)"}
 	}
 	if err != nil {
 		return err

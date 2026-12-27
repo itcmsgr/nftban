@@ -256,8 +256,11 @@ func runUpdateApply(_ context.Context, exec executor.Executor, sf *state.StateFi
 			return state.StateRebuildNotExecuted.ExitCode()
 		}
 		log.Error("update apply: rebuild EXECUTED but published no usable result contract (exit=%d): %v", rebuildRes.ExitCode, once.ReadErr)
-		_ = sf.Transition(state.StateFailedRebuild, state.PhaseSwitch,
-			fmt.Sprintf("rebuild produced no usable result contract during update apply (exit %d); execution WAS established by the witness", rebuildRes.ExitCode))
+		why := fmt.Sprintf("rebuild produced no usable result contract during update apply (exit %d); execution WAS established by the witness", rebuildRes.ExitCode)
+		if many := switchop.TooManyEntries(once.Stderr); many != "" {
+			why = fmt.Sprintf("rebuild refused during update apply (exit %d): %s", rebuildRes.ExitCode, many)
+		}
+		_ = sf.Transition(state.StateFailedRebuild, state.PhaseSwitch, why)
 		fmt.Fprintf(os.Stderr, "update apply: rebuild failed (exit %d)\n", rebuildRes.ExitCode)
 		return state.StateFailedRebuild.ExitCode()
 	}

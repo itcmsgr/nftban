@@ -2903,14 +2903,14 @@ FIREWALL_RELOAD_HELP
                 # v1.236: a reload that applied nothing (1 rejected, 3 refused) or whose outcome is
                 # unknown (2) is a FAILED reload, never rc 0 (lab2: an oversize refusal exited 0).
                 echo "ERROR: reload did not apply the NFTBan ruleset (atomic load rc=$_al_rc: 1=rejected/unchanged 2=unknown 3=refused before change)" >&2
-                echo "Try: nftban firewall rebuild" >&2
+                _fw_reload_next >&2
                 return 1
             fi
         else
             echo "Warning: Template validation failed, loading live config" >&2
             rm -f "$_tmp_conf"
             if [[ -f "$nftban_conf" ]] && ! _fw_atomic_load "$nftban_conf" "$quiet"; then
-                echo "Try: nftban firewall rebuild" >&2
+                _fw_reload_next >&2
                 return 1
             fi
         fi
@@ -2927,7 +2927,7 @@ FIREWALL_RELOAD_HELP
             elif ! _fw_atomic_load "$_tmp_conf" "$quiet"; then
                 # v1.236: one transaction with the set contents, as the template branch above.
                 echo "ERROR: reload did not apply the NFTBan ruleset" >&2
-                echo "Try: nftban firewall rebuild" >&2
+                _fw_reload_next >&2
                 rm -f "$_tmp_conf"
                 return 1
             fi
@@ -2935,7 +2935,7 @@ FIREWALL_RELOAD_HELP
         else
             if ! _fw_atomic_load "$nftban_conf" "$quiet"; then
                 echo "ERROR: reload did not apply the NFTBan ruleset" >&2
-                echo "Try: nftban firewall rebuild" >&2
+                _fw_reload_next >&2
                 return 1
             fi
         fi
@@ -3276,6 +3276,27 @@ _rebuild_snapshot_full() {
     echo "$snapshot_dir"
 }
 
+# _fw_too_many_entries REFUSAL: when the load was refused for its number of entries, says what that means
+# and what helps; sets _FW_TOO_MANY=1, so that the caller does not advise a rebuild that is refused as well.
+_fw_too_many_entries() {
+    _FW_TOO_MANY=0
+    [[ "$1" =~ ([0-9]+)\ entries,\ limit\ ([0-9]+) ]] || return 0
+    _FW_TOO_MANY=1
+    local again="dpkg --configure -a"
+    command -v dpkg >/dev/null 2>&1 || again="dnf reinstall <the nftban .rpm file>"
+    echo "Too many entries for one load: ${BASH_REMATCH[1]}, the limit is ${BASH_REMATCH[2]} (bans, feeds and countries together)."
+    echo "The old rules stay active. Do not restart the server first: after a restart the lists are empty until this is repaired."
+    echo "What helps: use fewer countries (nftban geoban) or feeds (nftban feeds), then: nftban firewall rebuild"
+    echo "If an update or installation stopped here, new bans are not applied until it is finished. As root:"
+    echo "  env NFTBAN_RULESET_MAX_ELEMENTS=<number above ${BASH_REMATCH[1]}> $again"
+    echo "  The number counts for this one command. The next rebuild and the next start have the limit ${BASH_REMATCH[2]} again."
+}
+
+# _fw_reload_next: the next step after a reload that applied nothing
+_fw_reload_next() {
+    [[ "${_FW_TOO_MANY:-0}" == 1 ]] || echo "Try: nftban firewall rebuild"
+}
+
 # _fw_atomic_load <schema-file> [quiet]
 # v1.236 safety lane Stage 2, step A (design V1236_STAGE2_DESIGN_DRAFT.md §9.6/§9.7).
 # The rendered schema starts with `delete table ip/ip6 nftban` and declares every set
@@ -3362,6 +3383,7 @@ _fw_atomic_load() {
     if [[ $crc -ne 0 ]]; then
         nftban_writers_release
         echo "ERROR: ruleset content not rendered (rc=$crc): $(tail -1 "$err" 2>/dev/null) — NOTHING applied, the existing ruleset is untouched" >&2
+        _fw_too_many_entries "$(tail -1 "$err" 2>/dev/null)" >&2
         rm -rf -- "$work"
         return 3
     fi
