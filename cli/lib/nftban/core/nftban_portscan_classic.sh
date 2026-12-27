@@ -28,6 +28,8 @@
 # =============================================================================
 
 set -Eeuo pipefail
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_put_line nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 
 # Prevent double sourcing
 [[ -n "${_NFTBAN_PORTSCAN_CLASSIC_LOADED:-}" ]] && return 0
@@ -140,9 +142,8 @@ _nftban_portscan_classic_log() {
     local log_file="${PORTSCAN_CLASSIC_MODULE_LOG:-${NFTBAN_LOG_DIR:-/var/log/nftban}/portscan-classic.log}"
 
     # Create log directory if needed
-    mkdir -p "$(dirname "$log_file")" 2>/dev/null || return 1
-
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] [CLASSIC] [$level] $message" >> "$log_file"
+    nftban_make_dir "$(dirname "$log_file")" || true
+    nftban_log_line "$log_file" "[$(date '+%Y-%m-%d %H:%M:%S')] [CLASSIC] [$level] $message"
 }
 
 # =============================================================================
@@ -191,8 +192,9 @@ _nftban_portscan_emit_event() {
     # is made VISIBLE once per cycle (each daemon cycle is a fresh shell) on stderr, which the daemon
     # journals with the cycle output.
     local event_log="${NFTBAN_LOG_DIR:-/var/log/nftban}/portscan-events.log"
-    if ! { mkdir -p "$(dirname "$event_log")" \
-           && echo "ts=${ts} src=${src} dst=${dst} proto=${proto} dpt=${dpt} flags=${flags}" >> "$event_log"; } 2>/dev/null; then
+    [[ -d "${event_log%/*}" ]] || nftban_make_dir "${event_log%/*}" || true
+    nftban_log_line "$event_log" "ts=${ts} src=${src} dst=${dst} proto=${proto} dpt=${dpt} flags=${flags}"
+    if [[ "${NFTBAN_LOG_WRITTEN:-0}" != 1 ]]; then
         if [[ -z "${_NFTBAN_PS_EVENT_RECORD_WARNED:-}" ]]; then
             _NFTBAN_PS_EVENT_RECORD_WARNED=1
             echo "nftban: WARN portscan: event record not written to ${event_log}; detection continues, event logging is lost for this cycle" >&2
@@ -968,7 +970,7 @@ _nftban_portscan_classic_read_file_source() {
     local f="$1"
     if [[ "${PORTSCAN_CLASSIC_CURSOR_ENABLED:-true}" == "true" ]] \
        && type -t nftban_http_read_incremental &>/dev/null; then
-        if mkdir -p "$PORTSCAN_CLASSIC_CURSOR_DIR" 2>/dev/null; then
+        if nftban_make_dir "$PORTSCAN_CLASSIC_CURSOR_DIR"; then
             _nftban_portscan_classic_warn_backlog "$f"
             # v1.239: the new offset is STAGED, not persisted; it is committed only
             # after this batch has been processed (_nftban_portscan_classic_file_commit).
@@ -1035,17 +1037,13 @@ _nftban_portscan_classic_journal_commit() {
     local cursor="$1"
     [[ -n "$cursor" && "${PORTSCAN_CLASSIC_CURSOR_ENABLED:-true}" == "true" ]] || return 0
     local cursor_file="${PORTSCAN_CLASSIC_CURSOR_DIR}/journal.cursor"
-    if ! mkdir -p "$PORTSCAN_CLASSIC_CURSOR_DIR" 2>/dev/null; then
+    if ! nftban_make_dir "$PORTSCAN_CLASSIC_CURSOR_DIR"; then
         _nftban_portscan_classic_log "WARN" \
             "cannot create cursor dir — journal cursor NOT advanced; next cycle will re-read (replay, not loss)"
         return 0
     fi
-    if printf '%s\n' "$cursor" > "${cursor_file}.tmp" 2>/dev/null; then
-        mv -f "${cursor_file}.tmp" "$cursor_file" 2>/dev/null || \
-            _nftban_portscan_classic_log "WARN" "journal cursor commit failed — next cycle re-reads this batch"
-    else
-        _nftban_portscan_classic_log "WARN" "journal cursor write failed — next cycle re-reads this batch"
-    fi
+    nftban_put_line "$cursor_file" "$cursor" 027 \
+        || _nftban_portscan_classic_log "WARN" "journal cursor write failed — next cycle re-reads this batch"
     return 0
 }
 
@@ -1065,11 +1063,7 @@ _nftban_portscan_classic_file_commit() {
         _nftban_portscan_classic_log "WARN" "staged file cursor malformed — not committed; next cycle re-reads this batch (replay, not loss)"
         return 0
     fi
-    if printf '%s\n' "$value" > "${statefile}.tmp" 2>/dev/null \
-       && mv -f "${statefile}.tmp" "$statefile" 2>/dev/null; then
-        return 0
-    fi
-    rm -f "${statefile}.tmp" 2>/dev/null || true
+    if nftban_put_line "$statefile" "$value" 027; then return 0; fi
     _nftban_portscan_classic_log "WARN" "file cursor commit failed — next cycle re-reads this batch (replay, not loss)"
     return 0
 }
@@ -1123,8 +1117,8 @@ _nftban_portscan_classic_report_source() {
     [[ -r "$mark" ]] && prev=$(<"$mark")
     [[ "$prev" == "$src" ]] && return 0
     _nftban_portscan_classic_log "INFO" "PORTSCAN_INPUT_SOURCE source=${src} previous=${prev:-none} USE_JOURNALCTL=${PORTSCAN_CLASSIC_USE_JOURNALCTL:-auto} LOG_FILE=${PORTSCAN_CLASSIC_LOG_FILE:-}"
-    if mkdir -p "$PORTSCAN_CLASSIC_CURSOR_DIR" 2>/dev/null; then
-        printf '%s\n' "$src" > "$mark" 2>/dev/null || true
+    if nftban_make_dir "$PORTSCAN_CLASSIC_CURSOR_DIR"; then
+        nftban_put_line "$mark" "$src" 027 || true
     fi
     return 0
 }
@@ -1341,7 +1335,7 @@ nftban_portscan_classic_process_logs() {
     fi
 
     if (( _PORTSCAN_CLASSIC_NOT_KERNEL > 0 )); then
-        _nftban_portscan_classic_log "WARN" "PORTSCAN_LINES_NOT_READ lines=${_PORTSCAN_CLASSIC_NOT_KERNEL}: they have the PortScan prefix, but not the form of a kernel line (time, host, kernel:), so they are not counted. If 'journalctl -k -n 1' shows a line, use the kernel journal: PORTSCAN_CLASSIC_USE_JOURNALCTL=\"true\""
+        _nftban_portscan_classic_log "WARN" "PORTSCAN_LINES_NOT_READ lines=${_PORTSCAN_CLASSIC_NOT_KERNEL}: they have the PortScan prefix, but not the form of a kernel line (time, host, kernel:), so they are not counted. If 'journalctl -q -k -n 1' shows a kernel line, use the kernel journal: PORTSCAN_CLASSIC_USE_JOURNALCTL=\"true\""
     fi
 
     # Analyze and block if needed

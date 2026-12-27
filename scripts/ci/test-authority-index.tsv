@@ -454,6 +454,7 @@ mode_plan_exclusivity_v1229_7_test	cli/lib/nftban/tests/mode_plan_exclusivity_v1
 module_depends_top_sort_v1241_test	cli/lib/nftban/tests/module_depends_top_sort_v1241_test.sh	cli	test	module-report	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 module_effective_config_v1228_7_test	cli/lib/nftban/tests/module_effective_config_v1228_7_test.sh	firewall	test	effective-config-authority	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 module_enablement_vocabulary_test	cli/lib/nftban/tests/module_enablement_vocabulary_test.sh	core	test	module-enablement-vocabulary	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
+module_logs_states_v1242_test	cli/lib/nftban/tests/module_logs_states_v1242_test.sh	security	test	logging	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 module_orchestrator_unbound_var_v1229_7_test	cli/lib/nftban/tests/module_orchestrator_unbound_var_v1229_7_test.sh	firewall	test	daemon-runtime-authority	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 module_reapply_warning_precedence_test	cli/lib/nftban/tests/module_reapply_warning_precedence_test.sh	firewall	test	firewall-reset	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 module_switch_unified_v1238_test	cli/lib/nftban/tests/module_switch_unified_v1238_test.sh	core	test	module-authority	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			

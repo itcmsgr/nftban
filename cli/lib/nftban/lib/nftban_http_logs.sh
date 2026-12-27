@@ -22,6 +22,8 @@
 # meta:inventory.privileges="none"
 # =============================================================================
 set -Eeuo pipefail
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_put_line nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/nft_writers.sh" || true
 # Idempotent source guard
 [[ -n "${_NFTBAN_HTTP_LOGS_SOURCED:-}" ]] && return 0
 _NFTBAN_HTTP_LOGS_SOURCED=1
@@ -880,7 +882,8 @@ nftban_http_read_incremental() {
     # and the caller moves it into place once the batch is processed; an aborted batch is then
     # re-read, never lost. Unset (every other caller): unchanged, persisted here.
     if [[ -n "${NFTBAN_HTTP_CURSOR_PENDING:-}" ]]; then
-        printf '%s\t%s:%s\n' "$statefile" "$inode" "$new_off" > "${NFTBAN_HTTP_CURSOR_PENDING}" 2>/dev/null || true
+        nftban_put_line "${NFTBAN_HTTP_CURSOR_PENDING}" "$(printf '%s\t%s:%s' "$statefile" "$inode" "$new_off")" 027 \
+            || echo "[http-logs] read position not staged (${NFTBAN_HTTP_CURSOR_PENDING}); the next cycle reads these lines again" >&2
         return 0
     fi
     # Persist new offset (atomic-ish).

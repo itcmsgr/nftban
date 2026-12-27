@@ -24,6 +24,8 @@
 # =============================================================================
 
 set -Eeuo pipefail
+# shellcheck source=/usr/lib/nftban/lib/log_append.sh
+declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
 
 # Prevent double sourcing
 [[ -n "${_NFTBAN_PORTSCAN_SURICATA_LOADED:-}" ]] && return 0
@@ -100,7 +102,7 @@ _nftban_portscan_suricata_log() {
     local message="$2"
     local log_file="${PORTSCAN_SURICATA_LOG_FILE:-${NFTBAN_LOG_DIR:-/var/log/nftban}/portscan-suricata.log}"
 
-    mkdir -p "$(dirname "$log_file")" 2>/dev/null || return 1
+    nftban_make_dir "$(dirname "$log_file")" || true
 
     # Use library timestamp if available, fallback to date
     local timestamp
@@ -110,7 +112,7 @@ _nftban_portscan_suricata_log() {
         timestamp="[$(date '+%Y-%m-%d %H:%M:%S')]"
     fi
 
-    echo "${timestamp} [SURICATA] [$level] $message" >> "$log_file"
+    nftban_log_line "$log_file" "${timestamp} [SURICATA] [$level] $message"
 }
 
 # =============================================================================

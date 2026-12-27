@@ -3,7 +3,7 @@
 # repair lower or remove it, or regenerate the file and read the diff (no row may be added):
 #   scripts/ci/check-artifact-class-authority.sh --fs-nofollow --emit-baseline
 # COUNT, RULE, FILE, CONTENT (kind -> target | source line), separated by tabs. v1.241 had 537.
-# TOTAL=430
+# TOTAL=388
 1	contract	build/fhs-spec.yaml	/var/lib/nftban/pro/license: fs_contract missing writers, readers, data_class, write_mechanism, trust_boundary, exceptions
 1	unresolved	cli/lib/nftban/helpers/nftban_task_queue.sh	cp/mv/install/ln dest -> /var/lib/nftban/queue/pending/<dyn:date>-$1-<dyn:head>.task | if cat > "$tmp" && chmod 0640 "$tmp" && mv -f -- "$tmp" "$dest"; then
 1	unresolved	cli/lib/nftban/helpers/nftban_task_queue.sh	redirect > -> /var/lib/nftban/mailspool/mail-<dyn:date>-<dyn:head>/body.$1 | cat > "${mail_dir}/body.${kind}" || return 1
@@ -83,11 +83,6 @@
 1	write	cli/lib/nftban/core/nftban_botscan_adaptive.sh	redirect > -> /var/lib/nftban/botscan/trend.jsonl.tmp | tail -n "${BOTSCAN_TREND_RETENTION:-500}" "$_BS_TREND" > "${_BS_TREND}.tmp" 2>/dev/null \
 1	write	cli/lib/nftban/core/nftban_botscan_adaptive.sh	redirect >> -> /var/lib/nftban/botscan/trend.jsonl | printf '%s\n' "$rec" >> "$_BS_TREND"
 1	write	cli/lib/nftban/core/nftban_botscan_adaptive.sh	redirect >> -> /var/lib/nftban/botscan/trend.jsonl | } 9>>"$_BS_TREND" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_ddos.sh	chmod (follows) -> /var/log/nftban/ddos.log | chmod 640 "$NFTBAN_DDOS_LOG_FILE" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_ddos.sh	redirect >> -> /var/log/nftban/ddos.log | echo "[$(date '+%Y-%m-%d %H:%M:%S')] [DDOS] [$level] $message" >> "$NFTBAN_DDOS_LOG_FILE"
-1	write	cli/lib/nftban/core/nftban_ddos.sh	touch -> /var/log/nftban/ddos.log | touch "$NFTBAN_DDOS_LOG_FILE" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_ddos_classic.sh	redirect >> -> /var/log/nftban/ddos-classic.log | echo "${timestamp} [CLASSIC] [$level] $message" >> "$log_file"
-1	write	cli/lib/nftban/core/nftban_ddos_suricata.sh	redirect >> -> /var/log/nftban/ddos-suricata.log | echo "[$(date '+%Y-%m-%d %H:%M:%S')] [SURICATA] [$level] $message" >> "$log_file"
 1	write	cli/lib/nftban/core/nftban_geoban.sh	chmod (follows) -> /var/cache/nftban/geoban | chmod 750 "${GEOBAN_CACHE_DIR}" 2>/dev/null
 1	write	cli/lib/nftban/core/nftban_login.sh	redirect >> -> /var/log/nftban/login-monitor.log | echo "[$timestamp] [$level] $message" >> "$NFTBAN_LOGIN_LOG_FILE"
 1	write	cli/lib/nftban/core/nftban_login_alert.sh	redirect >> -> /var/log/nftban/bans.log | echo "${date_str}|${time_str}|login|${ip}|${country}|BANNED|${reason}" >> "$NFTBAN_BAN_LOG"
@@ -104,18 +99,6 @@
 1	write	cli/lib/nftban/core/nftban_permissions.sh	dd of= -> /var/log/nftban/permissions_audit.log | | (umask 027; dd of="$PERMS_AUDIT_LOG" oflag=append,nofollow,nonblock conv=notrunc status=none 2>/dev/null) || true
 1	write	cli/lib/nftban/core/nftban_permissions.sh	find -exec chmod -> /var/cache/nftban/<found> | perms_sweep nftban find "$PERMS_CACHE" -type f -not -perm 0640 -- -exec chmod 0640 {} +
 1	write	cli/lib/nftban/core/nftban_permissions.sh	find -exec chmod -> /var/log/nftban/suricata/<found> | perms_sweep suricata find "$PERMS_LOG/suricata" -type f ! -perm 0640 -- -exec chmod 0640 {} +
-1	write	cli/lib/nftban/core/nftban_portscan.sh	chmod (follows) -> /var/log/nftban/portscan.log | chmod 640 "$NFTBAN_PORTSCAN_LOG_FILE" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_portscan.sh	redirect >> -> /var/log/nftban/portscan.log | echo "[$(date '+%Y-%m-%d %H:%M:%S')] [PORTSCAN] [$level] $message" >> "$NFTBAN_PORTSCAN_LOG_FILE"
-1	write	cli/lib/nftban/core/nftban_portscan.sh	redirect >> -> /var/log/nftban/portscan.log | grep "$log_prefix" >> "$portscan_log" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_portscan.sh	redirect >> -> /var/log/nftban/portscan.log | journalctl -k --since "$time_range ago" --no-pager 2>/dev/null | \
-1	write	cli/lib/nftban/core/nftban_portscan.sh	touch -> /var/log/nftban/portscan.log | touch "$NFTBAN_PORTSCAN_LOG_FILE" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_portscan_classic.sh	cp/mv/install/ln dest -> /var/lib/nftban/portscan/log-cursors/journal.cursor | mv -f "${cursor_file}.tmp" "$cursor_file" 2>/dev/null || \
-1	write	cli/lib/nftban/core/nftban_portscan_classic.sh	redirect > -> /var/lib/nftban/portscan/log-cursors/journal.cursor.tmp | if printf '%s\n' "$cursor" > "${cursor_file}.tmp" 2>/dev/null; then
-1	write	cli/lib/nftban/core/nftban_portscan_classic.sh	redirect > -> /var/lib/nftban/portscan/log-cursors/source.effective | printf '%s\n' "$src" > "$mark" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_portscan_classic.sh	redirect >> -> /var/log/nftban/portscan-classic.log | echo "[$(date '+%Y-%m-%d %H:%M:%S')] [CLASSIC] [$level] $message" >> "$log_file"
-1	write	cli/lib/nftban/core/nftban_portscan_classic.sh	redirect >> -> /var/log/nftban/portscan-events.log | && echo "ts=${ts} src=${src} dst=${dst} proto=${proto} dpt=${dpt} flags=${flags}" >> "$event_log"; } 2>/dev/null; then
-1	write	cli/lib/nftban/core/nftban_portscan_classic.sh	redirect >> -> /var/log/nftban/portscan-events.log | if ! { mkdir -p "$(dirname "$event_log")" \
-1	write	cli/lib/nftban/core/nftban_portscan_suricata.sh	redirect >> -> /var/log/nftban/portscan-suricata.log | echo "${timestamp} [SURICATA] [$level] $message" >> "$log_file"
 3	write	cli/lib/nftban/core/nftban_rbl.sh	chmod (follows) -> /var/cache/nftban/rbl/<slashfree:subst>.cache | chmod 640 "$cache_file" 2>/dev/null || true
 1	write	cli/lib/nftban/core/nftban_rbl.sh	cp/mv/install/ln dest -> /var/cache/nftban/rbl/state.dat | mv "$_tmp" "$state_file" 2>/dev/null || { rm -f "$_tmp"; return 0; }
 1	write	cli/lib/nftban/core/nftban_rbl.sh	cp/mv/install/ln dest -> /var/cache/nftban/rbl/state.dat | mv "${state_file}.tmp" "$state_file" || return 1
@@ -153,39 +136,18 @@
 1	write	cli/lib/nftban/core/nftban_report_port.sh	cp/mv/install/ln dest -> /var/log/nftban/reports/port_report_<dyn:date>.html | mv -f "$tmp" "$report_file" || { rm -f "$tmp"; echo "ERROR: publish failed: $report_file" >&2; return 1; }
 3	write	cli/lib/nftban/core/nftban_report_port.sh	redirect > -> /var/log/nftban/reports/<mktemp> | printf '%s\n' "$content" > "$tmp" || { rm -f "$tmp"; echo "ERROR: write failed: $tmp" >&2; return 1; }
 1	write	cli/lib/nftban/core/nftban_stats_format.sh	redirect > -> /var/lib/nftban/snapshots/snapshot-<dyn:date>.json | cat > "$output_file" <<EOF
-1	write	cli/lib/nftban/core/nftban_trust.sh	chmod (follows) -> /var/log/nftban/trust.log | chmod 640 "$TRUST_LOG" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_trust.sh	redirect >> -> /var/log/nftban/trust.log | echo "[${timestamp}] [${level}] ${message}" >> "$TRUST_LOG"
-1	write	cli/lib/nftban/core/nftban_trust.sh	touch -> /var/log/nftban/trust.log | touch "$TRUST_LOG"
-1	write	cli/lib/nftban/core/nftban_tunnel.sh	cp/mv/install/ln dest -> /var/lib/nftban/tunnel/.last_alert | echo "$ts" > "${cooldown_file}.tmp" 2>/dev/null && mv -f "${cooldown_file}.tmp" "$cooldown_file" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_tunnel.sh	cp/mv/install/ln dest -> /var/lib/nftban/tunnel/<dyn:basename></>.state | echo "${ts}|${score}|${level}|${signals}" > "${state_dir}/${safe_ip}.state.tmp" && mv -f "${state_dir}/${safe_ip}.state.tmp" "${state_dir}/${safe_ip}.state"
-1	write	cli/lib/nftban/core/nftban_tunnel.sh	redirect > -> /var/lib/nftban/tunnel/.last_alert.tmp | echo "$ts" > "${cooldown_file}.tmp" 2>/dev/null && mv -f "${cooldown_file}.tmp" "$cooldown_file" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_tunnel.sh	redirect > -> /var/lib/nftban/tunnel/<dyn:basename></>.state.tmp | echo "${ts}|${score}|${level}|${signals}" > "${state_dir}/${safe_ip}.state.tmp" && mv -f "${state_dir}/${safe_ip}.state.tmp" "${state_dir}/${safe_ip}.state"
-1	write	cli/lib/nftban/core/nftban_tunnel.sh	redirect >> -> /var/log/nftban/tunnel.log | echo "$msg" >> "$log_file" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_tunnel.sh	redirect >> -> /var/log/nftban/tunnel.log | echo "$ts_human|ERROR|${_umsg}" >> "$log_file" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_tunnel.sh	redirect >> -> /var/log/nftban/tunnel.log | echo "$ts_human|HIGH|ip=$ip score=$score signals=$signals" >> "$log_file" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_tunnel.sh	redirect >> -> /var/log/nftban/tunnel.log | echo "$ts_human|INFO|Scan complete — $total_records queries, $scored IPs scored, HIGH=$high_count MED=$medium_count LOW=$low_count" >> "$log_file" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_tunnel.sh	redirect >> -> /var/log/nftban/tunnel.log | echo "$ts_human|INFO|Scan complete — 0 queries found" >> "$log_file" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_tunnel.sh	redirect >> -> /var/log/nftban/tunnel.log | echo "$ts_human|MEDIUM|ip=$ip score=$score signals=$signals" >> "$log_file" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_tunnel.sh	redirect >> -> /var/log/nftban/tunnel.log | echo "$ts_human|WARN|${_nmsg}" >> "$log_file" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_tunnel.sh	redirect >> -> /var/log/nftban/tunnel.log | echo "$ts_human|WARN|${_unparsed#UNPARSED }" >> "$log_file" 2>/dev/null || true
 1	write	cli/lib/nftban/core/nftban_watchdog.sh	chmod (follows) -> /var/lib/nftban/metrics/watchdog.prom | chmod 640 "$NFTBAN_WATCHDOG_METRICS_FILE"
 1	write	cli/lib/nftban/core/nftban_watchdog.sh	chmod (follows) -> /var/lib/nftban/watchdog/trend_hourly.json | chmod 640 "$NFTBAN_WATCHDOG_TREND_FILE" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_watchdog.sh	chmod (follows) -> /var/log/nftban/watchdog | chmod 750 "$trend_dir" 2>/dev/null || true
-1	write	cli/lib/nftban/core/nftban_watchdog.sh	chmod (follows) -> /var/log/nftban/watchdog | mkdir -p "$trend_dir" && chown -h nftban:nftban "$trend_dir" && chmod 750 "$trend_dir"
-1	write	cli/lib/nftban/core/nftban_watchdog.sh	chmod (follows) -> /var/log/nftban/watchdog/trends.jsonl | chmod 640 "$trend_file" 2>/dev/null || true
 1	write	cli/lib/nftban/core/nftban_watchdog.sh	cp/mv/install/ln dest -> /var/lib/nftban/metrics/watchdog.prom | mv "$tmp_file" "$NFTBAN_WATCHDOG_METRICS_FILE"
 1	write	cli/lib/nftban/core/nftban_watchdog.sh	cp/mv/install/ln dest -> /var/lib/nftban/watchdog/trend_hourly.json | "$NFTBAN_WATCHDOG_TREND_FILE" > "$temp_file" 2>/dev/null && \
 1	write	cli/lib/nftban/core/nftban_watchdog.sh	cp/mv/install/ln dest -> /var/lib/nftban/watchdog/trend_hourly.json | '.samples += [$new] | .samples = .samples[-$max:]' \
 1	write	cli/lib/nftban/core/nftban_watchdog.sh	cp/mv/install/ln dest -> /var/lib/nftban/watchdog/trend_hourly.json | jq --argjson new "$sample" --argjson max "$NFTBAN_WATCHDOG_TREND_RETENTION" \
 1	write	cli/lib/nftban/core/nftban_watchdog.sh	cp/mv/install/ln dest -> /var/lib/nftban/watchdog/trend_hourly.json | mv "$temp_file" "$NFTBAN_WATCHDOG_TREND_FILE"
-1	write	cli/lib/nftban/core/nftban_watchdog.sh	cp/mv/install/ln dest -> /var/log/nftban/watchdog/trends.jsonl | if mv "$temp_file" "$trend_file" 2>/dev/null; then
 1	write	cli/lib/nftban/core/nftban_watchdog.sh	redirect > -> /var/lib/nftban/metrics/watchdog.prom.tmp | } > "$tmp_file"
 1	write	cli/lib/nftban/core/nftban_watchdog.sh	redirect > -> /var/lib/nftban/watchdog/trend_hourly.json | echo "{\"samples\":[$sample],\"retention_hours\":$NFTBAN_WATCHDOG_TREND_RETENTION}" > "$NFTBAN_WATCHDOG_TREND_FILE"
 1	write	cli/lib/nftban/core/nftban_watchdog.sh	redirect > -> /var/lib/nftban/watchdog/trend_hourly.json.tmp | "$NFTBAN_WATCHDOG_TREND_FILE" > "$temp_file" 2>/dev/null && \
 1	write	cli/lib/nftban/core/nftban_watchdog.sh	redirect > -> /var/lib/nftban/watchdog/trend_hourly.json.tmp | '.samples += [$new] | .samples = .samples[-$max:]' \
 1	write	cli/lib/nftban/core/nftban_watchdog.sh	redirect > -> /var/lib/nftban/watchdog/trend_hourly.json.tmp | jq --argjson new "$sample" --argjson max "$NFTBAN_WATCHDOG_TREND_RETENTION" \
-1	write	cli/lib/nftban/core/nftban_watchdog.sh	redirect > -> /var/log/nftban/watchdog/trends.jsonl.tmp.<pid> | if tail -n "$NFTBAN_WATCHDOG_TRENDS_KEEP_LINES" "$trend_file" > "$temp_file" 2>/dev/null; then
-1	write	cli/lib/nftban/core/nftban_watchdog.sh	redirect >> -> /var/log/nftban/watchdog/trends.jsonl | if ! printf '%s\n' "$json_line" >> "$trend_file" 2>/dev/null; then
 1	write	cli/lib/nftban/core/nftban_watchdog_checks.sh	redirect >> -> /var/log/nftban/watchdog.log | echo "[$timestamp] [$level] $msg" >> "$NFTBAN_WATCHDOG_LOG"
 1	write	cli/lib/nftban/exporters/nftban_exporter_json_compat.sh	cp/mv/install/ln dest -> /var/cache/nftban/metrics/combined.json | cp "$dynamic_file" "$combined_file"
 1	write	cli/lib/nftban/exporters/nftban_exporter_json_compat.sh	cp/mv/install/ln dest -> /var/cache/nftban/metrics/combined.json | mv "${combined_file}.tmp" "$combined_file"
@@ -217,9 +179,6 @@
 1	write	cli/lib/nftban/exporters/nftban_unified_exporter_helpers.sh	redirect > -> /var/cache/nftban/exporter.lock | printf '%s\n' "$$" > "$METRICS_LOCK" 2>/dev/null || true
 1	write	cli/lib/nftban/exporters/nftban_unified_exporter_helpers.sh	touch -> /var/cache/nftban/exporter.lock | if ! touch "$METRICS_LOCK" 2>/dev/null; then
 1	write	cli/lib/nftban/exporters/nftban_unified_exporter_helpers.sh	touch -> /var/cache/nftban/exporter.lock | touch "$METRICS_LOCK" 2>/dev/null || {
-1	write	cli/lib/nftban/helpers/nftban_audit.sh	chmod (follows) -> /var/log/nftban/nftban-actions.log | chmod 640 "$NFTBAN_AUDIT_LOG" 2>/dev/null || true
-1	write	cli/lib/nftban/helpers/nftban_audit.sh	redirect >> -> /var/log/nftban/nftban-actions.log | echo "$audit_entry" >> "$NFTBAN_AUDIT_LOG" 2>/dev/null || true
-1	write	cli/lib/nftban/helpers/nftban_audit.sh	touch -> /var/log/nftban/nftban-actions.log | touch "$NFTBAN_AUDIT_LOG" 2>/dev/null || true
 1	write	cli/lib/nftban/helpers/nftban_task_queue.sh	chmod (follows) -> /var/lib/nftban/metrics/queue.prom | chmod 640 "$QUEUE_METRICS_FILE" 2>/dev/null || true
 2	write	cli/lib/nftban/helpers/nftban_task_queue.sh	chmod (follows) -> /var/lib/nftban/queue/<mktemp> | if cat > "$tmp" && chmod 0640 "$tmp" && mv -f -- "$tmp" "$dest"; then
 5	write	cli/lib/nftban/helpers/nftban_task_queue.sh	chmod (follows) -> /var/lib/nftban/queue/dlq/<mktemp> | if cat > "$tmp" && chmod 0640 "$tmp" && mv -f -- "$tmp" "$dest"; then
@@ -265,7 +224,6 @@
 1	write	cli/lib/nftban/helpers/nftban_trace.sh	cp/mv/install/ln dest -> /var/log/nftban/debug_trace.log.old | mv "$trace_log" "$backup"
 4	write	cli/lib/nftban/helpers/nftban_trace.sh	redirect >> -> /var/log/nftban/debug_trace.log | echo "$entry" >> "$NFTBAN_DEBUG_TRACE_LOG" 2>/dev/null || true
 1	write	cli/lib/nftban/helpers/nftban_trace.sh	redirect >> -> /var/log/nftban/debug_trace.log | echo "[$(date '+%Y-%m-%d %H:%M:%S.%N')] [LOAD] [nftban_trace] Module loaded PID=$$" >> "$NFTBAN_DEBUG_TRACE_LOG" 2>/dev/null || true
-1	write	cli/lib/nftban/lib/nftban_http_logs.sh	redirect > -> /var/lib/nftban/portscan/log-cursors/file.pending | printf '%s\t%s:%s\n' "$statefile" "$inode" "$new_off" > "${NFTBAN_HTTP_CURSOR_PENDING}" 2>/dev/null || true
 1	write	cli/sbin/nftban-botscan-collector	chmod (follows) -> /var/lib/nftban/botscan/spool | chmod 0750 "$SPOOL_DIR" 2>/dev/null || true
 1	write	cli/sbin/nftban-botscan-collector	cp/mv/install/ln dest -> /var/lib/nftban/botscan/spool.status | } > "${SPOOL_STATUS_FILE}.tmp" 2>/dev/null && mv -f "${SPOOL_STATUS_FILE}.tmp" "$SPOOL_STATUS_FILE" 2>/dev/null || true
 1	write	cli/sbin/nftban-botscan-collector	redirect > -> /run/nftban/botscan-processor.lock | ( set -C; umask 022; : > "$SCAN_LOCK_FILE" ) 2>/dev/null || true

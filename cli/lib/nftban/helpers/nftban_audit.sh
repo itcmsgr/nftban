@@ -31,6 +31,8 @@ source "${NFTBAN_CONFIG_DIR:-/etc/nftban}/nftban.conf" 2>/dev/null || true
 # Source timestamp library for unified timestamp formatting
 # shellcheck source=/dev/null
 source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_timestamp.sh" 2>/dev/null || true
+# shellcheck source=/usr/lib/nftban/lib/log_append.sh
+declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
 
 # =============================================================================
 # CONFIGURATION
@@ -89,14 +91,7 @@ nftban_audit_log() {
     audit_dir="$(dirname "$NFTBAN_AUDIT_LOG")"
 
     if [[ ! -d "$audit_dir" ]]; then
-        mkdir -p "$audit_dir" 2>/dev/null || true
-    fi
-
-    # Create audit log if it doesn't exist (with correct ownership)
-    if [[ ! -f "$NFTBAN_AUDIT_LOG" ]]; then
-        touch "$NFTBAN_AUDIT_LOG" 2>/dev/null || true
-        chown -h nftban:nftban "$NFTBAN_AUDIT_LOG" 2>/dev/null || true
-        chmod 640 "$NFTBAN_AUDIT_LOG" 2>/dev/null || true
+        nftban_make_dir "$audit_dir" || true
     fi
 
     # Build audit entry based on format
@@ -132,7 +127,7 @@ EOF
 
     # Write to audit log (with error handling)
     if [[ -w "$audit_dir" ]] || [[ -w "$NFTBAN_AUDIT_LOG" ]]; then
-        echo "$audit_entry" >> "$NFTBAN_AUDIT_LOG" 2>/dev/null || true
+        nftban_log_line "$NFTBAN_AUDIT_LOG" "$audit_entry"
     fi
 }
 

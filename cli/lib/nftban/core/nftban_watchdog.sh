@@ -52,7 +52,7 @@ readonly NFTBAN_WATCHDOG_LOADED=1
 
 # nftban_uint_vars: a number read from a file is checked before it is used (v1.242)
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
-declare -F nftban_uint_vars >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+declare -F nftban_uint_vars nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 
 # =============================================================================
 # CONFIGURATION (defaults - override in conf.d/watchdog.conf)
@@ -1191,21 +1191,13 @@ _watchdog_append_trend() {
 
     # Ensure directory exists with proper permissions
     if [[ ! -d "$trend_dir" ]]; then
-        # Try to create directory
-        if ! mkdir -p "$trend_dir" 2>/dev/null; then
-            # Try with sudo if we're root (shouldn't happen but safety)
-            if [[ $EUID -eq 0 ]]; then
-                mkdir -p "$trend_dir" && chown -h nftban:nftban "$trend_dir" && chmod 750 "$trend_dir"
-            fi
-        fi
+        # 0750, owner nftban when root makes it; no link is followed
+        nftban_make_dir "$trend_dir" || true
         # Verify creation
         if [[ ! -d "$trend_dir" ]]; then
             logger -t nftban-watchdog -p user.warning "Cannot create trend directory: $trend_dir"
             return 1
         fi
-        # Set ownership if we just created it
-        chown -h nftban:nftban "$trend_dir" 2>/dev/null || true
-        chmod 750 "$trend_dir" 2>/dev/null || true
     fi
 
     # Get timestamp in ISO8601 format
@@ -1271,7 +1263,8 @@ _watchdog_append_trend() {
         "$actions_count"
 
     # Append to file (atomic via printf >> which flushes on newline)
-    if ! printf '%s\n' "$json_line" >> "$trend_file" 2>/dev/null; then
+    nftban_log_line "$trend_file" "$json_line"
+    if [[ "${NFTBAN_LOG_WRITTEN:-0}" != 1 ]]; then
         watchdog_log "WARN" "Cannot append to trend file: $trend_file"
         return 1
     fi
@@ -1282,24 +1275,14 @@ _watchdog_append_trend() {
 
     if [[ $line_count -gt $NFTBAN_WATCHDOG_TRENDS_MAX_LINES ]]; then
         # Rotate: keep only the last N lines
-        local temp_file="${trend_file}.tmp.$$"
-
-        if tail -n "$NFTBAN_WATCHDOG_TRENDS_KEEP_LINES" "$trend_file" > "$temp_file" 2>/dev/null; then
-            if mv "$temp_file" "$trend_file" 2>/dev/null; then
-                watchdog_log "INFO" "Rotated trend file: kept last $NFTBAN_WATCHDOG_TRENDS_KEEP_LINES lines"
-            else
-                rm -f "$temp_file" 2>/dev/null
-                watchdog_log "WARN" "Failed to rotate trend file (mv failed)"
-            fi
+        nftban_log_keep "$trend_file" "$NFTBAN_WATCHDOG_TRENDS_KEEP_LINES"
+        line_count=$(wc -l < "$trend_file" 2>/dev/null || echo 0)
+        if [[ $line_count -le $NFTBAN_WATCHDOG_TRENDS_MAX_LINES ]]; then
+            watchdog_log "INFO" "Rotated trend file: kept last $NFTBAN_WATCHDOG_TRENDS_KEEP_LINES lines"
         else
-            rm -f "$temp_file" 2>/dev/null
-            watchdog_log "WARN" "Failed to rotate trend file (tail failed)"
+            watchdog_log "WARN" "Failed to rotate trend file"
         fi
     fi
-
-    # Set permissions (non-fatal if fails)
-    chown -h nftban:nftban "$trend_file" 2>/dev/null || true
-    chmod 640 "$trend_file" 2>/dev/null || true
 
     return 0
 }

@@ -28,7 +28,7 @@
 # v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
 # lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
-declare -F nftban_mktemp nftban_uint_vars >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+declare -F nftban_mktemp nftban_uint_vars nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 
 set -Eeuo pipefail
 
@@ -443,13 +443,13 @@ nftban_tunnel_save_score() {
     local ip="$1" score="$2" signals="$3" level="$4" ts="$5"
     local state_dir
     state_dir=$(nftban_tunnel_state_dir)
-    mkdir -p "$state_dir" 2>/dev/null || true
+    nftban_make_dir "$state_dir" || true
 
     # Sanitize IP for filename (replace : with _)
     local safe_ip="${ip//:/_}"
 
     # Write state file: timestamp|score|level|signals
-    echo "${ts}|${score}|${level}|${signals}" > "${state_dir}/${safe_ip}.state.tmp" && mv -f "${state_dir}/${safe_ip}.state.tmp" "${state_dir}/${safe_ip}.state"
+    nftban_put_line "${state_dir}/${safe_ip}.state" "${ts}|${score}|${level}|${signals}"
 }
 
 nftban_tunnel_load_scores() {
@@ -545,7 +545,7 @@ nftban_tunnel_scan() {
     ts_human=$(date '+%Y-%m-%d %H:%M:%S')
 
     # Ensure log directory exists
-    mkdir -p "$(dirname "$log_file")" 2>/dev/null || true
+    nftban_make_dir "$(dirname "$log_file")" || true
 
     # Check if enabled
     if [[ "${NFTBAN_TUNNEL_ENABLED:-NO}" != "YES" ]]; then
@@ -556,7 +556,7 @@ nftban_tunnel_scan() {
     # Detect DNS source (v1.38.0: BUG-005 — improved messaging)
     if ! nftban_tunnel_detect_dns_source; then
         local msg="$ts_human|WARN|No local DNS resolver detected — cannot scan (no query logs available)"
-        echo "$msg" >> "$log_file" 2>/dev/null || true
+        nftban_log_line "$log_file" "$msg"
         if [[ "$quiet" == "false" ]]; then
             echo "WARNING: No local DNS resolver detected (bind, unbound, dnsmasq, systemd-resolved)"
             echo ""
@@ -604,7 +604,7 @@ nftban_tunnel_scan() {
         fi
         local _umsg="DNS log unavailable: ${TUNNEL_DNS_LOG_PATH} (${_reason})"
         echo "ERROR: ${_umsg}" >&2
-        echo "$ts_human|ERROR|${_umsg}" >> "$log_file" 2>/dev/null || true
+        nftban_log_line "$log_file" "$ts_human|ERROR|${_umsg}"
         return 1
     fi
     # v1.235: lines whose timestamp could not be read are left out of the window and
@@ -613,7 +613,7 @@ nftban_tunnel_scan() {
     _unparsed=$(grep -m1 '^UNPARSED ' "${tmp_dir}/parse.err" 2>/dev/null || true)
     if [[ -n "$_unparsed" ]]; then
         [[ "$quiet" == "false" ]] && echo "WARNING: ${_unparsed#UNPARSED }" >&2
-        echo "$ts_human|WARN|${_unparsed#UNPARSED }" >> "$log_file" 2>/dev/null || true
+        nftban_log_line "$log_file" "$ts_human|WARN|${_unparsed#UNPARSED }"
     fi
     # v1.239 BUG-TUNNEL-PARSERS-NEVER-REPORT-NXDOMAIN: where the log has no response
     # code, every query is scored as NOERROR — say so instead of implying "no NXDOMAIN".
@@ -622,7 +622,7 @@ nftban_tunnel_scan() {
     if [[ -n "$_rcna" ]]; then
         local _nmsg="NXDOMAIN signal unavailable for ${TUNNEL_DNS_TYPE} logs: ${_rcna#RCODE_UNAVAILABLE } (queries scored as NOERROR)"
         [[ "$quiet" == "false" ]] && echo "NOTE: ${_nmsg}"
-        echo "$ts_human|WARN|${_nmsg}" >> "$log_file" 2>/dev/null || true
+        nftban_log_line "$log_file" "$ts_human|WARN|${_nmsg}"
     fi
 
     local total_records
@@ -630,7 +630,7 @@ nftban_tunnel_scan() {
 
     if [[ "$total_records" -eq 0 ]]; then
         [[ "$quiet" == "false" ]] && echo "No DNS queries found in scan interval"
-        echo "$ts_human|INFO|Scan complete — 0 queries found" >> "$log_file" 2>/dev/null || true
+        nftban_log_line "$log_file" "$ts_human|INFO|Scan complete — 0 queries found"
         return 0
     fi
 
@@ -655,7 +655,7 @@ nftban_tunnel_scan() {
     local scored=0 high_count=0 medium_count=0 low_count=0
     local state_dir
     state_dir=$(nftban_tunnel_state_dir)
-    mkdir -p "$state_dir" 2>/dev/null || true
+    nftban_make_dir "$state_dir" || true
 
     for ip_file in "${tmp_dir}"/*.records; do
         [[ ! -f "$ip_file" ]] && continue
@@ -687,12 +687,12 @@ nftban_tunnel_scan() {
         case "$level" in
             HIGH)
                 high_count=$((high_count + 1))
-                echo "$ts_human|HIGH|ip=$ip score=$score signals=$signals" >> "$log_file" 2>/dev/null || true
+                nftban_log_line "$log_file" "$ts_human|HIGH|ip=$ip score=$score signals=$signals"
                 [[ "$quiet" == "false" ]] && printf "  HIGH  %-40s score=%d\n" "$ip" "$score"
                 ;;
             MEDIUM)
                 medium_count=$((medium_count + 1))
-                echo "$ts_human|MEDIUM|ip=$ip score=$score signals=$signals" >> "$log_file" 2>/dev/null || true
+                nftban_log_line "$log_file" "$ts_human|MEDIUM|ip=$ip score=$score signals=$signals"
                 [[ "$quiet" == "false" ]] && printf "  MED   %-40s score=%d\n" "$ip" "$score"
                 ;;
             LOW)
@@ -705,7 +705,7 @@ nftban_tunnel_scan() {
     nftban_tunnel_cleanup_state
 
     # Summary log
-    echo "$ts_human|INFO|Scan complete — $total_records queries, $scored IPs scored, HIGH=$high_count MED=$medium_count LOW=$low_count" >> "$log_file" 2>/dev/null || true
+    nftban_log_line "$log_file" "$ts_human|INFO|Scan complete — $total_records queries, $scored IPs scored, HIGH=$high_count MED=$medium_count LOW=$low_count"
 
     if [[ "$quiet" == "false" ]]; then
         echo ""
@@ -740,7 +740,7 @@ _tunnel_maybe_alert() {
     fi
 
     # Record alert time
-    echo "$ts" > "${cooldown_file}.tmp" 2>/dev/null && mv -f "${cooldown_file}.tmp" "$cooldown_file" 2>/dev/null || true
+    nftban_put_line "$cooldown_file" "$ts" || true
 
     # A1 central-comms: submit the alert to the central authority (never a direct sendmail).
     # Module override NFTBAN_TUNNEL_ALERT_EMAIL → global NFTBAN_MAIL_RECIPIENT. On missing

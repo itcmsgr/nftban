@@ -26,6 +26,8 @@
 # =============================================================================
 
 set -Eeuo pipefail
+# shellcheck source=/usr/lib/nftban/lib/log_append.sh
+declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
 
 # v1.229.7 PR-3A: the apply/teardown halves consume a RESOLVED MODULE PLAN from
 # nftban_module_resolve_plan (lib/module_authority.sh). The daemon sources this
@@ -83,9 +85,8 @@ _nftban_portscan_log() {
     local level="$1"
     local message="$2"
 
-    mkdir -p "$(dirname "$NFTBAN_PORTSCAN_LOG_FILE")" 2>/dev/null || return 1
-
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] [PORTSCAN] [$level] $message" >> "$NFTBAN_PORTSCAN_LOG_FILE"
+    nftban_make_dir "$(dirname "$NFTBAN_PORTSCAN_LOG_FILE")" || true
+    nftban_log_line "$NFTBAN_PORTSCAN_LOG_FILE" "[$(date '+%Y-%m-%d %H:%M:%S')] [PORTSCAN] [$level] $message"
 }
 
 # =============================================================================
@@ -350,17 +351,9 @@ nftban_portscan_init_dirs() {
 
     for dir in "${dirs[@]}"; do
         if [[ ! -d "$dir" ]]; then
-            mkdir -p "$dir" 2>/dev/null || true
-            chmod 750 "$dir" 2>/dev/null || true
+            nftban_make_dir "$dir" || true   # 0750, owner nftban when root makes it
         fi
     done
-
-    # Create log file if it doesn't exist
-    if [[ ! -f "$NFTBAN_PORTSCAN_LOG_FILE" ]]; then
-        touch "$NFTBAN_PORTSCAN_LOG_FILE" 2>/dev/null || true
-        chmod 640 "$NFTBAN_PORTSCAN_LOG_FILE" 2>/dev/null || true
-        chown -h nftban:nftban "$NFTBAN_PORTSCAN_LOG_FILE" 2>/dev/null || true
-    fi
 
     return 0
 }
@@ -1946,14 +1939,14 @@ nftban_portscan_sync_logs() {
     # Ensure log directory exists
     local log_dir
     log_dir=$(dirname "$portscan_log")
-    mkdir -p "$log_dir" 2>/dev/null || true
+    nftban_make_dir "$log_dir" || true
 
     echo "Syncing portscan logs from journalctl (last $time_range)..."
 
     # Extract portscan entries from journalctl and append to log
     if command -v journalctl &>/dev/null; then
         journalctl -k --since "$time_range ago" --no-pager 2>/dev/null | \
-            grep "$log_prefix" >> "$portscan_log" 2>/dev/null || true
+            { grep "$log_prefix" 2>/dev/null || true; } | nftban_log_append "$portscan_log" || true
         echo "Logs synced to: $portscan_log"
     else
         echo "ERROR: journalctl not available" >&2

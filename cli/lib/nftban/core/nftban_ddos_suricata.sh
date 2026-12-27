@@ -41,6 +41,8 @@
 # =============================================================================
 
 set -Eeuo pipefail
+# shellcheck source=/usr/lib/nftban/lib/log_append.sh
+declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
 
 # =============================================================================
 # MODULE GUARD
@@ -133,9 +135,8 @@ _nftban_ddos_suricata_log() {
     local message="$2"
     local log_file="${DDOS_SURICATA_LOG_FILE:-${NFTBAN_LOG_DIR:-/var/log/nftban}/ddos-suricata.log}"
 
-    mkdir -p "$(dirname "$log_file")" 2>/dev/null || return 1
-
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] [SURICATA] [$level] $message" >> "$log_file"
+    nftban_make_dir "$(dirname "$log_file")" || true
+    nftban_log_line "$log_file" "[$(date '+%Y-%m-%d %H:%M:%S')] [SURICATA] [$level] $message"
 }
 
 # =============================================================================
