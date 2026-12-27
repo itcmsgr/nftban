@@ -5372,14 +5372,13 @@ _firewall_rebuild_core() {
         else
             echo "FATAL: Rollback FAILED — manual intervention required!" >&2
             echo "  Snapshot location: $snapshot_dir" >&2
-            echo "  Try: nft -f $snapshot_dir/ruleset.nft" >&2
-            echo "" >&2
-            # v1.96: Enhanced exit 3 recovery instructions (INV-RR-010)
+            # v1.96: Enhanced exit 3 recovery instructions (INV-RR-010). v1.242 (B2-056): not the whole
+            # snapshot by hand; _rebuild_rollback says why.
+            echo "  The rules that are loaded now stay." >&2
             echo "  Recovery procedure:" >&2
-            echo "    1. nft -f $snapshot_dir/ruleset.nft" >&2
-            echo "    2. nftban-validate status" >&2
-            echo "    3. nftban status" >&2
-            echo "    4. rm -f $REBUILD_RECOVERY_MARKER" >&2
+            echo "    1. nftban status" >&2
+            echo "    2. nftban firewall rebuild" >&2
+            echo "  Do not load ruleset.nft by hand: it holds the tables of all programs." >&2
             if declare -f _rebuild_marker_write &>/dev/null; then
                 _rebuild_marker_write "$FC_ROLLBACK_FAILED" "$OR_FAILED_FATAL" "$snapshot_dir" "down"
             fi

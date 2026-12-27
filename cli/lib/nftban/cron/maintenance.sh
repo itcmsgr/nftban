@@ -370,7 +370,7 @@ EOF
             # add-before-delete; VERIFY both sets carry the new port; advance the
             # active-port state ONLY on verified kernel success.
             log "INFO" "Applying SSH-port change to firewall (verified)..."
-            local _kernel_applied=false
+            local _kernel_applied=false _old_port_note="was not removed"   # v1.242 (B1-100): what the mail says
             local _autofix_state
             _autofix_state=$(nftban_ssh_apply_state "${NFTBAN_TABLE_IPV4}" 2>/dev/null || echo no-table)
             if [[ "$_autofix_state" == "ready" ]]; then
@@ -394,11 +394,13 @@ EOF
                         if [[ "$_old_still_listener" -eq 0 && "$OLD_SSH_PORT" != "${_active_ssh_port:-}" ]]; then
                             log "INFO" "Removing stale old SSH port $OLD_SSH_PORT from firewall (both sets)..."
                             local _dset
+                            _old_port_note="removed"
                             for _dset in tcp_ports_in ssh_ports; do
-                                nft_ipc_delete_element "${NFTBAN_TABLE_IPV4}" "$_dset" "$OLD_SSH_PORT" 2>/dev/null || true
-                                nft_ipc_delete_element "${NFTBAN_TABLE_IPV6}" "$_dset" "$OLD_SSH_PORT" 2>/dev/null || true
+                                nft_ipc_delete_element "${NFTBAN_TABLE_IPV4}" "$_dset" "$OLD_SSH_PORT" 2>/dev/null || _old_port_note="was not removed everywhere"
+                                nft_ipc_delete_element "${NFTBAN_TABLE_IPV6}" "$_dset" "$OLD_SSH_PORT" 2>/dev/null || _old_port_note="was not removed everywhere"
                             done
                         else
+                            _old_port_note="is still open"
                             log "INFO" "Keeping old SSH port $OLD_SSH_PORT (still a listener or active session)"
                         fi
                     fi
@@ -430,7 +432,7 @@ EOF
             # Send alert via NFTBan unified mail mechanism (ONLY ONCE)
             if [[ -f "${NFTBAN_CONFIG_DIR}/conf.d/mail.conf" ]]; then
                 local alert_msg="NFTBan Security Alert: SSH port changed to $SSH_PORT"
-                [[ -n "$OLD_SSH_PORT" ]] && alert_msg+=", old port $OLD_SSH_PORT removed"
+                [[ -n "$OLD_SSH_PORT" ]] && alert_msg+=", old port $OLD_SSH_PORT $_old_port_note"
                 alert_msg+=", auto-whitelisted on $(hostname) at $(date) (kernel applied=$_kernel_applied)"
                 _maint_mail_ready
                 nftban_mail_send "$alert_msg" >/dev/null 2>&1 || log "WARN" "SSH port change: the mail notice was not sent"

@@ -260,7 +260,7 @@ func parseFlags() *config {
 
 	if !cfg.showVersion && !cfg.repair && !cfg.revalidate && !cfg.reconcileLifecycle {
 		// v1.100 PR-24: --mode=restore — authority restoration policy
-		// decision engine (pure, no mutation). Validation rules here
+		// decision engine, and as of PR-25 the restore itself. Validation rules here
 		// exist to keep the invocation surface tight per seed §2: the
 		// engine consumes --restore-prior-authority / --panel-auto-
 		// takeover as decision inputs; other execution-oriented flags
@@ -269,7 +269,7 @@ func parseFlags() *config {
 		if cfg.mode == "restore" {
 			if cfg.confirmMutation {
 				fmt.Fprintln(os.Stderr, "error: --confirm-mutation is not valid with --mode=restore")
-				fmt.Fprintln(os.Stderr, "       --mode=restore invokes the PR-24 decision engine; it performs NO mutation.")
+				fmt.Fprintln(os.Stderr, "       --mode=restore has its own checks. When they allow it, it starts CSF and switches NFTBan off.")
 				os.Exit(state.ExitFatal)
 			}
 			// Amendment 2 §55 — `--accept-orphan-nftban` is a
@@ -279,7 +279,7 @@ func parseFlags() *config {
 			// fall-through return below.)
 			if cfg.dryRun {
 				fmt.Fprintln(os.Stderr, "error: --dry-run is not valid with --mode=restore")
-				fmt.Fprintln(os.Stderr, "       --mode=restore is ALWAYS pure policy decision — no mutation path exists.")
+				fmt.Fprintln(os.Stderr, "       there is no preview: when its checks allow it, --mode=restore starts CSF and switches NFTBan off.")
 				os.Exit(state.ExitFatal)
 			}
 			if cfg.takeover {

@@ -112,7 +112,7 @@ _require_usable_backup() {
         unusable+=("$f")
     done < <(_backups_newest_first)
     if [[ -z "$good" ]]; then
-        _update_log INFO "No other usable backup was found. To install a published version: nftban update github <version>"
+        _update_log INFO "No other usable backup was found. To install a published version, also an older one: nftban update github <version> --force"
         return 1
     fi
     _update_log INFO "Newest usable backup: $(basename "$good" .tar.gz) ($good_why)"
@@ -265,7 +265,8 @@ Notes:
   * It restores files, not the package record. When the two then name different
     versions, the output says so and names the command that finishes it. The
     exit code is then 3.
-  * To install a published version instead: nftban update github <version>
+  * To install a published version instead, also an older one:
+    nftban update github <version> --force
 ROLLBACK_HELP
     return 0
 }
@@ -334,7 +335,7 @@ _do_rollback() {
             echo "No changes were made." >&2
             echo "  List the backups:            nftban rollback list" >&2
             echo "  Restore the latest backup:   nftban rollback" >&2
-            echo "  Install a published version: nftban update github <version>" >&2
+            echo "  Install a published version: nftban update github <version> --force" >&2
             return 1
             ;;
     esac

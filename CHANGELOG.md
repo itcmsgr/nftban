@@ -113,6 +113,7 @@ Settings, mail and reports
 - `nftban config set` and similar commands store a value unchanged or refuse it before the file is touched. A value with surrounding quotation marks is refused.
 - `nftban config` accepts keys with a digit, such as `BOTSCAN_404_BAN`.
 - `nftban-report-daily.service` may write to the mail queue of a mail server on the same host again, so that the daily report can be handed over; no other NFTBan service may. With Exim use `NFTBAN_SMTP_HOST`: its log folder stays closed.
+- Advice on the screen and in the mail is corrected. The mail on a changed SSH port says whether the old port is still open. The command for an older version has `--force`. After a failed rollback of the rules NFTBan names `nftban firewall rebuild`. The report does not advise the enforce mode of AppArmor any more. `nftban-installer --mode=restore` says that it can start CSF and switch NFTBan off.
 - The mail queue sends stored mail. Alerts over SMTP are sent once. RBL alerts are sent, and the test command says what happened. An alert unit without a recipient does not fail any more. The test mail of `nftban report email-setup` is sent.
 - `nftban connector push` reports success only after delivery. For syslog over UDP it says that receipt is not confirmed.
 - `nftban trust status` refuses an unknown option.
