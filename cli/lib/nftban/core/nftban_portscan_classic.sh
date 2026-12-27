@@ -1341,7 +1341,7 @@ nftban_portscan_classic_process_logs() {
     fi
 
     if (( _PORTSCAN_CLASSIC_NOT_KERNEL > 0 )); then
-        _nftban_portscan_classic_log "WARN" "PORTSCAN_LINES_NOT_READ lines=${_PORTSCAN_CLASSIC_NOT_KERNEL}: they have the PortScan prefix, but not the form of a kernel line (time, host, kernel:), so they are not counted. If your log file has another form, use the kernel journal: PORTSCAN_CLASSIC_USE_JOURNALCTL=\"true\""
+        _nftban_portscan_classic_log "WARN" "PORTSCAN_LINES_NOT_READ lines=${_PORTSCAN_CLASSIC_NOT_KERNEL}: they have the PortScan prefix, but not the form of a kernel line (time, host, kernel:), so they are not counted. If 'journalctl -k -n 1' shows a line, use the kernel journal: PORTSCAN_CLASSIC_USE_JOURNALCTL=\"true\""
     fi
 
     # Analyze and block if needed

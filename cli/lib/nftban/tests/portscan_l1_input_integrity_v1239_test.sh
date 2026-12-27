@@ -384,7 +384,7 @@ OLINES
 Q="H4_NOT_KERNEL"; setup_arm "$Q" file; two_scanners > "$WORK/$Q/kern.log"
 sed -n '1,5{s/^/<4>/; s/ kernel: / myapp: /; p}' "$WORK/$Q/kern.log" > "$WORK/$Q/other"; cat "$WORK/$Q/other" >> "$WORK/$Q/kern.log"
 cycle "$Q" ok
-n=$(grep -c 'PORTSCAN_LINES_NOT_READ lines=5:.*USE_JOURNALCTL="true"' "$WORK/$Q/log/portscan-classic.log" 2>/dev/null) || n=0
+n=$(grep -c "PORTSCAN_LINES_NOT_READ lines=5:.*If 'journalctl -k -n 1' shows a line, .*USE_JOURNALCTL=\"true\"" "$WORK/$Q/log/portscan-classic.log" 2>/dev/null) || n=0
 [[ "$n" == 1 && "$(bans_of "$Q" 203.0.113.21)" == 1 ]] && ok "5 refused lines are reported once, the others are read" || no "refused lines are not reported" "lines=$n $(tail -n 2 "$WORK/$Q/stderr")"
 cycle "$Q" ok
 n=$(grep -c "PORTSCAN_LINES_NOT_READ" "$WORK/$Q/log/portscan-classic.log" 2>/dev/null) || n=0
