@@ -227,7 +227,6 @@ product	cli/lib/nftban/cli/cmd_update.sh	1f5f5e0d8581923a	1	head	E	n/a	UNVERIFIE
 product	cli/lib/nftban/cli/cmd_update.sh	3e7443d53c392253	2	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_update.sh	7ad344ff2fe0c34a	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_update.sh	8c4616b51533561a	1	grep-q	B	n/a	UNVERIFIED	-
-product	cli/lib/nftban/cli/cmd_update.sh	a4a368b82e0c1459	1	grep-q	E	n/a	UNVERIFIED	fn=_update_finalize_verdict; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_update.sh	bafc5de419c60f63	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_update.sh	d29a0900c971561c	1	head	E	n/a	UNVERIFIED	fn=_render_degraded_failed_units; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_update.sh	e5f0b4b157472df1	1	head	B	n/a	UNVERIFIED	-
