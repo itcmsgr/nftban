@@ -590,6 +590,7 @@ _rebuild_preserve_regression_evidence() {
         cat "$vjson" 2>/dev/null || printf 'null'
         printf '\n}\n'
     } > "$tmp" 2>/dev/null
+    chmod 0640 "$tmp" 2>/dev/null || true   # mktemp makes 0600; the group of the folder may read the record
     sync -f "$tmp" 2>/dev/null || sync 2>/dev/null || true
     mv -f "$tmp" "$out" 2>/dev/null || {
         rm -f "$tmp" 2>/dev/null

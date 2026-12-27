@@ -90,6 +90,7 @@ echo "== 3. rebuild"
 fresh; echo '{"a":1}' > "$W/v.json"
 NFTBAN_RUN_ID=20260102T000000Z-2 bash -c 'source "$NFTBAN_LIB_DIR/core/nftban_rebuild_classify.sh" 2>/dev/null; trap - ERR; set +eE; _rebuild_preserve_regression_evidence "$1" REGRESSION X 1' _ "$W/v.json" >/dev/null 2>&1
 is "the record of a rolled back rebuild" "$(list "$N/20260102T000000Z-2")" "regression-post-validator.json"
+is "the group can read that record" "$(stat -c %a "$N/20260102T000000Z-2/regression-post-validator.json")" 640
 pre(){ NFTBAN_RUN_ID=20260102T000000Z-2 bash -c 'source "$NFTBAN_LIB_DIR/core/nftban_rebuild_classify.sh" 2>/dev/null; trap - ERR; set +eE; _rebuild_preserve_regression_evidence "$1" REGRESSION X 1; echo "rc=$?"' _ "$W/v.json" 2>&1; }
 pre >/dev/null; is "a second one in the same run does not replace it" "$(list "$N/20260102T000000Z-2" | wc -w)" 2
 fresh; mkdir "$W/data/else"; ln -s "$W/data/else" "$N"; o="$(pre)"; is "a link: nothing written" "$(list "$W/data/else")" ""; has "a link: said" "$o" "evidence not preserved"; is "a link: the rollback stands" "$(tail -1 <<<"$o")" "rc=0"
