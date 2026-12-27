@@ -111,8 +111,8 @@ PROTECTION TYPES:
       DDOS_CLASSIC_SYN_BURST="200"              # Burst for the rate above
                                                 # (new TCP connections to open ports have a fixed
                                                 # limit: 25/second, burst 50, not for the whitelist)
-      DDOS_CLASSIC_AUTO_TUNE="true"             # Replaces the SYN and connection limits by the size
-                                                # of the server; "false" uses your own values
+      DDOS_CLASSIC_AUTO_TUNE="true"             # Replaces the SYN rate and burst by the size of
+                                                # the server; "false" uses your own values
       DDOS_CLASSIC_SSH_CONN_LIMIT="15"          # Max concurrent SSH conns PER SOURCE
       DDOS_CLASSIC_HTTP_CONN_LIMIT="200"        # Max concurrent HTTP conns PER SOURCE
       DDOS_CLASSIC_ICMP_RATE="10/second"        # ICMP rate limit
@@ -122,14 +122,19 @@ CONFIGURATION:
     DDoS protection is configured in:
       /etc/nftban/conf.d/ddos/main.conf
 
-    User overrides:
-      /etc/nftban/nftban.conf.local
+    Your own values for DDOS_CLASSIC_*:
+      /etc/nftban/conf.d/ddos/classic.conf.local
 
-    Example overrides (limits count only with DDOS_CLASSIC_AUTO_TUNE="false"):
-      DDOS_CLASSIC_AUTO_TUNE="false"       # Use your own limits
-      DDOS_CLASSIC_HTTP_CONN_LIMIT="400"   # Raise the HTTP cap (default 200)
-      DDOS_CLASSIC_SYN_RATE="200/second"   # Record flood sources later (default 100/second)
-      DDOS_MODE="classic"                   # Force classic mode
+      DDOS_CLASSIC_HTTP_CONN_LIMIT="400"   # Raise the HTTP cap (default 200); then run
+                                           # nftban firewall rebuild
+      DDOS_CLASSIC_AUTO_TUNE="false"       # Use your own SYN values, and
+      DDOS_CLASSIC_SYN_RATE="200/second"   # record flood sources later (default 100/second);
+                                           # then run nftban ddos enable
+
+    Your own mode:
+      /etc/nftban/conf.d/ddos/main.conf.local
+
+      DDOS_MODE="classic"                  # Force classic mode
 
 GUIDED SETUP:
     nftban wizard asks for a security level (standard, strict, paranoid),
