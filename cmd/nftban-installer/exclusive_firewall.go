@@ -152,7 +152,7 @@ func reportRefusal(sf *state.StateFile, log *logging.Logger) {
 	}
 	log.Result("")
 	log.Result("NFTBan's files are installed, but NFTBan is not active and does not protect this server.")
-	log.Result("When no other firewall is active or set to start at boot, run as root:")
+	log.Result("When no other firewall is active or set to start at boot, as root:")
 	log.Result("    /usr/lib/nftban/bin/nftban-installer --repair")
 	if _, err := os.Stat("/var/lib/dpkg/status"); err == nil {
 		log.Result("    dpkg --configure -a")
