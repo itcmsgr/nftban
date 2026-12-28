@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased] - v1.242.0 — True state, corrected updates and one output form
+## [v1.242.0] - 2026-12-29 — True state, corrected updates and one output form
 
 v1.242.0 corrects what NFTBan reports, what an update does and how network bans live. This section lists the changes since v1.241.1. As of v1.242.0 the behaviour below applies.
 
