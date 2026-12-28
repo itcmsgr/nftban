@@ -73,6 +73,8 @@ printf '%s\n' "$good" > "$OLD"
 printf '%s\nadd rule __SSH_PORT__\n' "$good" > "$B"; expect "H3 placeholder in the boot file" 3 "__SSH_PORT__"
 printf '%s\nNOT_NFT\n' "$good" > "$B";               expect "H4 syntax error in the boot file" 3 "fails nft validation"
 rm -f "$B";                                          expect "H5 boot file missing" 1 "is missing"
+expect "H5b missing: the advice writes the file, the rebuild alone does not" 1 "FIX: nftban firewall render-boot, then: nftban firewall rebuild"
+: > "$B";                                            expect "H5c empty: the same advice" 3 "FIX: nftban firewall render-boot, then: nftban firewall rebuild"
 printf '# NFTBAN-PROJECTION-STATE: inert\n' > "$B";  expect "H6 inert, NFTBan switched on" 1 "is inert"
 expect "H7 inert, NFTBan switched off (wanted)" 0 "" 1
 rm -f "$B";                                          expect "H8 missing, NFTBan switched off" 0 "" 1

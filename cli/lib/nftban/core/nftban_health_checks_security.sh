@@ -1374,7 +1374,7 @@ nftban_health_check_boot_safety() {
     elif [[ "$boot_state" == missing || "$boot_state" == inert ]]; then
         if [[ $_sw -ne 1 ]]; then
             boot_issues+=("WARNING: The boot rules file is ${boot_state}: $boot_file — NFTBan rules will not load at the next boot")
-            boot_issues+=("  └─ FIX: nftban firewall rebuild")
+            boot_issues+=("  └─ FIX: nftban firewall render-boot, then: nftban firewall rebuild")
             status=$HEALTH_WARNING
         fi
     elif [[ -z "$boot_file" || ! -r "$boot_file" ]]; then
@@ -1386,7 +1386,7 @@ nftban_health_check_boot_safety() {
         if [[ $_validate_rc -eq 1 ]]; then
             boot_issues+=("CRITICAL: The boot rules file fails nft validation — boot will fail!")
             boot_issues+=("  └─ Error: ${_validate_out}")
-            boot_issues+=("  └─ FIX: nftban firewall rebuild")
+            boot_issues+=("  └─ FIX: nftban firewall render-boot, then: nftban firewall rebuild")
             status=$HEALTH_CRITICAL
         elif [[ $_validate_rc -ne 0 ]]; then
             boot_issues+=("UNKNOWN: The boot rules file was not validated: ${_validate_out}")
