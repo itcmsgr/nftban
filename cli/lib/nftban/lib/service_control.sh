@@ -444,6 +444,7 @@ _nftban_pending_firewall_advice() {
 # _nftban_restore_firewalls [--boot]: starts again every firewall in _NFTBAN_FW_DISABLED. "Restored" is
 # said only when it is active and its rules are in the kernel. Returns 1 otherwise. --boot: the unit
 # runs before the services of this boot, so the start is only requested there.
+# shellcheck disable=SC2120  # commit_confirm.sh passes --boot (another file)
 _nftban_restore_firewalls() {
     local e fw st rc=0 boot="${1:-}" tables
     for e in "${_NFTBAN_FW_DISABLED[@]}"; do
