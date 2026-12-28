@@ -401,9 +401,8 @@ DIAGNOSTICS:
     pro                     Check NFTBan Pro subscription status
     registries              Check registry files validity
     install, verify         Verify installation completeness
-    conflicts [--fix]       Detect conflicting firewalls
-                            --fix: backs up their state, then disables the running ones
-                            (fail2ban, ufw, firewalld, CSF, iptables service); asks first
+    conflicts [--fix]       Detect conflicting firewalls; NFTBan never changes another firewall
+                            --fix: backs up and disables fail2ban only; asks first
     config [--verbose]      Show module and config status
     resources [--json]      Show detected hardware and effective NFTBan resource limits
                             Compares calculated health-service policy with effective

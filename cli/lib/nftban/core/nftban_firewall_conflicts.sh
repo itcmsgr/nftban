@@ -259,7 +259,7 @@ nftban_detect_iptables_service() {
             status=1
             NFTBAN_FIREWALL_CONFLICTS+=("IPTABLES: ${_u}.service is ACTIVE")
             [[ $NFTBAN_FIREWALL_SEVERITY -lt $CONFLICT_CRITICAL ]] && NFTBAN_FIREWALL_SEVERITY=$CONFLICT_CRITICAL
-            NFTBAN_FIREWALL_FIXES+=("Disable ${_u}: nftban health conflicts --fix (backs up first, then disables ${_u} and the other firewalls it lists; asks first unless --yes)")
+            NFTBAN_FIREWALL_FIXES+=("Resolve the conflict with ${_u} manually: NFTBan does not change it")
         fi
     done < <(_nftban_iptables_units)
 
@@ -1248,46 +1248,6 @@ nftban_remove_fail2ban() {
     return 0
 }
 
-# shellcheck disable=SC2120  # Function accepts optional --uninstall flag
-nftban_remove_ufw() {
-    # Remove/disable ufw (distro-aware)
-    # Usage: nftban_remove_ufw [--uninstall]
-    # Returns: 0=success, 1=not installed, 2=failed
-
-    local uninstall=false
-    [[ "${1:-}" == "--uninstall" ]] && uninstall=true
-
-    if ! command -v ufw &>/dev/null; then
-        return 1
-    fi
-
-    echo "Disabling ufw..."
-
-    # Disable ufw (flushes rules)
-    ufw disable 2>/dev/null || true
-    systemctl stop ufw 2>/dev/null || true
-    systemctl disable ufw 2>/dev/null || true
-
-    # Uninstall if requested
-    if [[ "$uninstall" == true ]]; then
-        local pkg_mgr
-        pkg_mgr=$(nftban_get_pkg_manager)
-        case "$pkg_mgr" in
-            apt)
-                apt-get remove -y ufw 2>/dev/null || true
-                ;;
-            pacman)
-                pacman -R --noconfirm ufw 2>/dev/null || true
-                ;;
-        esac
-        echo "  ✓ ufw uninstalled"
-    else
-        echo "  ✓ ufw disabled"
-    fi
-
-    return 0
-}
-
 # =============================================================================
 # CENTRALIZED GHOST TABLE CLEANUP (v1.48.0)
 # =============================================================================
@@ -1395,9 +1355,8 @@ nftban_cleanup_ghost_tables() {
         [[ "$quiet" == "false" ]] && echo "  No ghost tables found"
     elif [[ "$report_only" == "true" ]]; then
         # v1.241 UX-13d: `firewall repair-conflicts` does not exist. Ghost tables are removed by
-        # `health conflicts --fix` (cmd_health_analysis.sh), which also disables the
-        # conflicting firewalls it lists (asks first unless --yes).
-        [[ "$quiet" == "false" ]] && echo "  Found $found ghost table(s) — to remove: nftban health conflicts --fix (also disables the conflicting firewalls it lists; asks first unless --yes)"
+        # `health conflicts --fix` (cmd_health_analysis.sh).
+        [[ "$quiet" == "false" ]] && echo "  Found $found ghost table(s) — to remove: nftban health conflicts --fix"
         return 1
     else
         [[ "$quiet" == "false" ]] && echo "  Cleaned $removed ghost table(s)"
@@ -1606,49 +1565,6 @@ nftban_validate_hook_authority() {
     return $retcode
 }
 
-# shellcheck disable=SC2120  # Function accepts optional --uninstall flag
-nftban_remove_firewalld() {
-    # Remove/disable firewalld (distro-aware)
-    # Usage: nftban_remove_firewalld [--uninstall]
-    # Returns: 0=success, 1=not installed, 2=failed
-
-    local uninstall=false
-    [[ "${1:-}" == "--uninstall" ]] && uninstall=true
-
-    if ! command -v firewall-cmd &>/dev/null; then
-        return 1
-    fi
-
-    echo "Disabling firewalld..."
-
-    systemctl stop firewalld 2>/dev/null || true
-    systemctl disable firewalld 2>/dev/null || true
-    systemctl mask firewalld 2>/dev/null || true
-
-    # Flush any nftables tables created by firewalld
-    # v1.228.11: content-gated (OPEN_FIREWALL_REBUILD_DELETES_POPULATED_FOREIGN_NFT_TABLES)
-    nftban_delete_ghost_table_if_empty inet firewalld || true
-
-    # Uninstall if requested
-    if [[ "$uninstall" == true ]]; then
-        local pkg_mgr
-        pkg_mgr=$(nftban_get_pkg_manager)
-        case "$pkg_mgr" in
-            dnf|yum)
-                $pkg_mgr remove -y firewalld 2>/dev/null || true
-                ;;
-            pacman)
-                pacman -R --noconfirm firewalld 2>/dev/null || true
-                ;;
-        esac
-        echo "  ✓ firewalld uninstalled"
-    else
-        echo "  ✓ firewalld disabled"
-    fi
-
-    return 0
-}
-
 # v1.240 (OPEN_DUPLICATE_AUTHORITY_LOCKOUT_P1S part a, owner decision 2026-12-06: "there must be
 # no other firewall authorities"). An iptables SERVICE that loads a rule set at boot is a competing
 # authority: iptables.service / ip6tables.service (EL iptables-services) and
@@ -1779,142 +1695,6 @@ nftban_table_netavark_associated() {
     [[ $netavark -eq 1 ]]
 }
 
-# shellcheck disable=SC2120  # Function accepts optional --uninstall flag
-nftban_remove_iptables() {
-    # Disable the iptables service authority (never the rules other software writes)
-    # Usage: nftban_remove_iptables [--uninstall]
-    # Returns: 0=success, 1=not installed, 2=failed
-    #
-    # v1.240 (owner 2026-12-06):
-    #   - no container runtime active: stop + disable the iptables service units; then flush the
-    #     FILTER table rules that service loaded (iptables -F/-X, ip6tables -F/-X).
-    #   - a container runtime active: disable only (it no longer loads at boot), do NOT stop it:
-    #     on EL `systemctl stop iptables` flushes ALL tables, including Docker's NAT. Nothing is
-    #     flushed; the operator finishes with a reboot or the explicit command printed below.
-    #   - nat and mangle are never flushed (they carry Docker / panel NAT).
-
-    local uninstall=false
-    [[ "${1:-}" == "--uninstall" ]] && uninstall=true
-
-    echo "Disabling iptables..."
-
-    local _u _active="" _runtime=""
-    while IFS= read -r _u; do _active+="${_active:+ }$_u"; done < <(_nftban_iptables_services_active)
-    _runtime="$(_nftban_container_runtime_active)" || _runtime=""
-
-    if [[ -n "$_runtime" ]]; then
-        while IFS= read -r _u; do
-            systemctl disable "$_u" 2>/dev/null || true
-        done < <(_nftban_iptables_units)
-        echo "  ✓ iptables service(s) disabled: they will not load at the next boot"
-        echo "  ⚠ NOT stopped now: the container runtime '${_runtime}' is active, and on EL"
-        echo "    'systemctl stop iptables' flushes ALL tables, including Docker NAT."
-        echo "    The rules the service loaded stay in the kernel until you finish with ONE of:"
-        echo "      - reboot"
-        if [[ "$_runtime" == podman ]]; then
-            # Rootful Podman has no daemon to restart: netavark re-creates its rules on reload.
-            echo "      - systemctl stop ${_active:-iptables}; podman network reload --all"
-            echo "        (the reload makes netavark recreate its firewall rules)"
-        else
-            echo "      - systemctl stop ${_active:-iptables}; systemctl restart ${_runtime}"
-            echo "        (the restart makes ${_runtime} recreate its NAT rules)"
-        fi
-    else
-        while IFS= read -r _u; do
-            systemctl stop "$_u" 2>/dev/null || true
-            systemctl disable "$_u" 2>/dev/null || true
-        done < <(_nftban_iptables_units)
-
-        # FILTER table only: the rules the iptables service loaded. nat/mangle are left alone.
-        if command -v iptables &>/dev/null; then
-            iptables -F 2>/dev/null || true
-            iptables -X 2>/dev/null || true
-        fi
-        if command -v ip6tables &>/dev/null; then
-            ip6tables -F 2>/dev/null || true
-            ip6tables -X 2>/dev/null || true
-        fi
-        if command -v iptables-legacy &>/dev/null; then
-            iptables-legacy -F 2>/dev/null || true
-            iptables-legacy -X 2>/dev/null || true
-        fi
-        echo "  ✓ iptables service(s) stopped and disabled; filter rules flushed (nat/mangle untouched)"
-    fi
-
-    # Remove shadow nftables tables created by iptables-nft
-    # v1.228.11: these four were unconditional deletes reached by `nftban health --fix`
-    # via nftban_remove_iptables(); a populated operator table was destroyed. Content-gated.
-    nftban_delete_ghost_table_if_empty ip filter  || true
-    nftban_delete_ghost_table_if_empty ip6 filter || true
-    nftban_delete_ghost_table_if_empty ip nat     || true
-    nftban_delete_ghost_table_if_empty ip mangle  || true
-
-    # Uninstall if requested
-    if [[ "$uninstall" == true ]]; then
-        local pkg_mgr
-        pkg_mgr=$(nftban_get_pkg_manager)
-        case "$pkg_mgr" in
-            dnf|yum)
-                $pkg_mgr remove -y iptables-services 2>/dev/null || true
-                ;;
-            apt)
-                apt-get remove -y iptables-persistent 2>/dev/null || true
-                ;;
-        esac
-        echo "  ✓ iptables services uninstalled"
-    fi
-
-    return 0
-}
-
-# shellcheck disable=SC2120  # Function accepts optional --uninstall flag
-nftban_remove_csf() {
-    # Remove/disable CSF (ConfigServer Firewall)
-    # Usage: nftban_remove_csf [--uninstall]
-    # Returns: 0=success, 1=not installed, 2=failed
-    #
-    # v1.48.0: Handles ALL CSF states (production, testing, disabled-but-installed).
-    #          Cleans ghost iptables-nft tables left by CSF regardless of mode.
-
-    local uninstall=false
-    [[ "${1:-}" == "--uninstall" ]] && uninstall=true
-
-    if ! command -v csf &>/dev/null && [[ ! -f /etc/csf/csf.conf ]]; then
-        return 1
-    fi
-
-    echo "Disabling CSF..."
-
-    # Disable CSF (flushes all iptables rules)
-    csf -x 2>/dev/null || true
-
-    # Stop lfd (Login Failure Daemon) — regardless of TESTING mode
-    systemctl stop lfd 2>/dev/null || true
-    systemctl disable lfd 2>/dev/null || true
-    systemctl stop csf 2>/dev/null || true
-    systemctl disable csf 2>/dev/null || true
-
-    # v1.48.0: Clean ghost nftables tables left by CSF's iptables-nft backend.
-    # CSF uses iptables which on modern systems is iptables-nft, creating
-    # shadow tables (ip filter, ip nat, etc.) that persist after CSF is disabled.
-    echo "  Cleaning ghost nftables tables from CSF..."
-    nftban_cleanup_ghost_tables --quiet
-
-    # Uninstall if requested (CSF has its own uninstaller)
-    if [[ "$uninstall" == true ]]; then
-        if [[ -x /etc/csf/uninstall.sh ]]; then
-            /etc/csf/uninstall.sh 2>/dev/null || true
-            echo "  ✓ CSF uninstalled"
-        else
-            echo "  ✓ CSF disabled (uninstall script not found)"
-        fi
-    else
-        echo "  ✓ CSF disabled"
-    fi
-
-    return 0
-}
-
 # =============================================================================
 # PRE-DISARM BACKUP (v1.240, owner 2026-12-06)
 # =============================================================================
@@ -2003,7 +1783,7 @@ _nftban_conflicts_backup() {
             st="${en:-unknown} ${act:-unknown}"
             echo "unit ($fw): $u enabled=${en:-unknown} active=${act:-unknown}" >> "$dir/MANIFEST"
             if [[ "$st" == enabled* || "$act" == active ]]; then
-                # nftban_remove_firewalld masks it; a masked unit cannot be enabled.
+                # An older version masked it; a masked unit cannot be enabled.
                 [[ "$u" != firewalld ]] || restore+=("systemctl unmask $u")
                 restore+=("systemctl enable --now $u")
             fi
@@ -2032,10 +1812,12 @@ _nftban_conflicts_backup() {
 
 # =============================================================================
 # MAIN CONFLICT REMOVAL FUNCTION
+# v1.242 (owner 2026-12-28): NFTBan never stops, disables or changes another firewall. Only fail2ban is
+# switched off here; ufw, firewalld, CSF and the iptables services are named.
 # =============================================================================
 
 nftban_remove_conflicts() {
-    # Remove all conflicting firewalls based on detected panel
+    # Switch fail2ban off and name the other firewalls, based on the detected panel
     # Usage: nftban_remove_conflicts [--yes] [--panel <panel>]
     # Returns: 0=success, 1=nothing to remove, 2=failed
 
@@ -2078,8 +1860,7 @@ nftban_remove_conflicts() {
     echo ""
 
     # Check what's actually installed and active
-    local to_remove=()
-    local _csf_via_takeover=0
+    local to_remove=() _left=""
 
     # v1.240 (OPEN_IFS_WORD_SPLIT_ENFORCEMENT_HOTFIX): the registry value is SPACE-separated,
     # but callers run under strict.sh IFS=$'\n\t', where `for fw in $conflicts` gave ONE word
@@ -2099,29 +1880,19 @@ nftban_remove_conflicts() {
                     local status
                     status=$(ufw status 2>/dev/null | head -1 || echo "")
                     if [[ -n "$status" && "$status" != *"inactive"* ]]; then
-                        to_remove+=("ufw")
+                        _left+="${_left:+, }ufw"
                     fi
                 fi
                 ;;
             firewalld)
                 if systemctl is-active --quiet firewalld 2>/dev/null; then
-                    to_remove+=("firewalld")
+                    _left+="${_left:+, }firewalld"
                 fi
                 ;;
             csf)
-                # v1.48.0: Trigger on ANY installed CSF — not just TESTING="0".
-                # CSF in any mode (production, testing, disabled) leaves ghost
-                # iptables-nft tables that conflict with NFTBan.
+                # Files of a CSF that is switched off are no conflict.
                 if [[ -f /etc/csf/csf.conf ]] || command -v csf &>/dev/null; then
-                    # v1.241 row 1248 (owner 2026-12-20): on a control-panel host CSF goes only
-                    # through the reversible, panel-aware takeover (installer switchop: DirectAdmin
-                    # `build set csf no`, csf -> csf.disabled, restore record). Disabling it here
-                    # writes no restore record and the panel can re-arm it.
-                    if [[ -n "$panel" && "$panel" != none ]]; then
-                        _csf_via_takeover=1
-                    else
-                        to_remove+=("csf")
-                    fi
+                    [[ "$(_nftban_csf_activity)" == not-active ]] || _left+="${_left:+, }CSF"
                 fi
                 ;;
             iptables)
@@ -2129,25 +1900,21 @@ nftban_remove_conflicts() {
                 # (iptables / ip6tables / netfilter-persistent) is a competing authority.
                 # iptables-nft rules written by Docker or a panel are NOT: rules alone never trigger.
                 if [[ -n "$(_nftban_iptables_services_active)" ]]; then
-                    to_remove+=("iptables")
+                    _left+="${_left:+, }iptables"
                 fi
                 ;;
         esac
     done
 
-    if [[ $_csf_via_takeover -eq 1 ]]; then
-        echo "CSF on this $panel host is NOT disabled here (the panel can re-arm it; this path keeps"
-        echo "no restore record). Use the panel-aware takeover (backup first; undo by hand, see the RESTORE file in the backup that the takeover prints):"
-        echo "  nftban firewall takeover --panel-auto-takeover"
+    if [[ -n "$_left" ]]; then
+        echo "Another firewall is active: $_left"
+        echo "Not changed: NFTBan never stops, disables or changes another firewall."
+        echo "NFTBan requires exclusive firewall management. Please resolve the conflict manually."
         echo ""
     fi
 
     if [[ ${#to_remove[@]} -eq 0 ]]; then
-        if [[ $_csf_via_takeover -eq 1 ]]; then
-            echo "No other active conflicting firewalls found."
-        else
-            echo "No active conflicting firewalls found."
-        fi
+        [[ -n "$_left" ]] || echo "No active conflicting firewalls found."
         return 1
     fi
 
@@ -2159,7 +1926,7 @@ nftban_remove_conflicts() {
 
     # v1.241: with NFTBan installed but not active, nothing protects the host after this step.
     local _act_steps="nftban enable"
-    if [[ "$(nftban_check_firewall_authority)" != nftban ]]; then
+    if [[ "$(nftban_check_firewall_authority)" != nftban && -z "$_left" ]]; then
         declare -F nftban_activation_steps >/dev/null 2>&1 \
             || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/service_control.sh" 2>/dev/null || true
         if declare -F nftban_activation_steps >/dev/null 2>&1; then _act_steps="$(nftban_activation_steps)" || true; fi
@@ -2197,10 +1964,6 @@ nftban_remove_conflicts() {
     for fw in "${to_remove[@]}"; do
         case "$fw" in
             fail2ban) nftban_remove_fail2ban && { ((removed_count++)) || true; } ;;
-            ufw) nftban_remove_ufw && { ((removed_count++)) || true; } ;;
-            firewalld) nftban_remove_firewalld && { ((removed_count++)) || true; } ;;
-            iptables) nftban_remove_iptables && { ((removed_count++)) || true; } ;;
-            csf) nftban_remove_csf && { ((removed_count++)) || true; } ;;
         esac
     done
 
@@ -2226,8 +1989,9 @@ nftban_remove_conflicts() {
     echo "=============================================="
     echo ""
     if [[ "$(nftban_check_firewall_authority)" == nftban ]]; then
-        echo "NFTBan is now the primary firewall."
-        echo "Run 'nftban health' to verify."
+        echo "NFTBan is active. Run 'nftban health' to verify."
+    elif [[ -n "$_left" ]]; then
+        echo "NFTBan is NOT active. Still active: $_left"
     else
         echo "WARNING: NFTBan is NOT active: the firewall(s) above are off and NFTBan does not protect this host."
         echo "  Activate NFTBan now, as root:"
@@ -2304,13 +2068,9 @@ export -f nftban_write_authority
 
 # Removal functions
 export -f nftban_remove_fail2ban
-export -f nftban_remove_ufw
-export -f nftban_remove_firewalld
-export -f nftban_remove_iptables
 export -f _nftban_iptables_units _nftban_iptables_services_active _nftban_container_runtime_active _nftban_podman_netavark_active
 export -f nftban_table_docker_managed nftban_table_netavark_associated _nftban_detect_external_load
 export -f _nftban_conflict_units _nftban_conflict_paths _nftban_conflicts_backup
-export -f nftban_remove_csf
 export -f nftban_remove_conflicts
 
 # Detection functions

@@ -76,8 +76,8 @@ run_step1() {  # $1 = UFW_ACTIVE (0|1) [$2 = PATH, default: stub bin + system] [
 out=$(run_step1 1)
 if grep -q '^apt-get ' "$W/calls"; then bad "B1 active UFW: apt-get was called ($(grep '^apt-get' "$W/calls"))"
 else ok "B1 active UFW: no apt-get call"; fi
-[[ "$out" == *"UFW is active"* && "$out" == *"nftban health conflicts --fix"* ]] \
-    && ok "B2 active UFW: impact and the takeover command are printed" || bad "B2 no conflict report: $out"
+[[ "$out" == *"UFW is active"* && "$out" == *"resolve the conflict manually"* ]] \
+    && ok "B2 active UFW: impact printed, not changed" || bad "B2 no conflict report: $out"
 out=$(run_step1 0)
 if grep -q '^apt-get ' "$W/calls"; then bad "B3 inactive UFW: apt-get was called"
 else ok "B3 inactive UFW: no apt-get call"; fi
@@ -89,21 +89,21 @@ csf_untouched() { ! grep -qE '^csf ' "$W/calls" && ! grep -qE '^systemctl .*(csf
 out=$(run_step1 0 "" active directadmin)
 csf_untouched && ok "C1 CSF active (DirectAdmin): no csf call, no systemctl stop/disable of csf/lfd" \
     || bad "C1 CSF touched: $(grep -E '^csf |csf|lfd' "$W/calls" | tr '\n' ' ')"
-[[ "$out" == *"CSF is active"* && "$out" == *"nftban firewall takeover --panel-auto-takeover   (control panel: directadmin)"* \
-   && "$out" == *"undo by hand, see the RESTORE file"* && "$out" != *"firewall restore csf"* ]] && ok "C2 panel host: CSF active reported, takeover --panel-auto-takeover and undo printed" \
+[[ "$out" == *"CSF is active"* && "$out" == *"resolve the conflict manually"* && "$out" != *"takeover"* ]] \
+    && ok "C2 panel host: CSF active reported, no takeover named" \
     || bad "C2 panel host output: $out"
 out=$(run_step1 0 "" active none)
-csf_untouched && grep -qE '^    nftban firewall takeover$' <<<"$out" \
-    && ok "C3 no panel: no CSF change, plain takeover printed" || bad "C3: $out"
+csf_untouched && [[ "$out" == *"CSF is active"* && "$out" != *"takeover"* ]] \
+    && ok "C3 no panel: no CSF change, reported" || bad "C3: $out"
 out=$(run_step1 0 "" not-active none)
 csf_untouched && [[ "$out" == *"CSF is installed but not active"* && "$out" != *"firewall takeover"* ]] \
     && ok "C4 CSF installed, not active: no change, no takeover hint" || bad "C4: $out"
-# (4) firewalld (dnf hosts) and fail2ban are still disabled as before
+# (4) v1.242: firewalld (dnf hosts) is named, not changed; fail2ban is disabled as before
 mkdir -p "$W/bin2"; cp "$W/bin/systemctl" "$W/bin/csf" "$W/bin2/"
 printf '#!/bin/sh\nexit 0\n' > "$W/bin2/dnf"; chmod +x "$W/bin2/dnf"
 out=$(run_step1 0 "$W/bin2" not-active none)
-grep -q '^systemctl disable --now firewalld$' "$W/calls" && grep -q '^systemctl disable --now fail2ban$' "$W/calls" \
-    && ok "F1 dnf host: firewalld and fail2ban still disabled (unchanged)" || bad "F1 calls: $(tr '\n' ' ' < "$W/calls")"
+! grep -qE '^systemctl (stop|disable|mask).*firewalld' "$W/calls" && [[ "$out" == *"firewalld is active"* ]] && grep -q '^systemctl disable --now fail2ban$' "$W/calls" \
+    && ok "F1 dnf host: firewalld only named, fail2ban disabled" || bad "F1 calls: $(tr '\n' ' ' < "$W/calls")"
 
 echo "=== health_fix_never_removes_packages: PASS=$PASS FAIL=$FAIL ==="
 [[ $FAIL -eq 0 ]]

@@ -20,7 +20,7 @@
 # meta:ta.requires_systemd="false"
 # meta:ta.requires_nftables="false"
 # meta:ta.requires_package="false"
-# meta:description="Owner 2026-12-20 (row 1248, all conflict entry points): on a control-panel host CSF/LFD must go only through the reversible, panel-aware 'nftban firewall takeover' (installer switchop: DirectAdmin 'build set csf no', csf -> csf.disabled, restore record). Up to v1.240 'health conflicts --fix' (nftban_remove_conflicts) and the maintenance DRIFT_POLICY=auto path called nftban_remove_csf (csf -x, systemctl stop/disable) on any host. Sources the REAL conflicts lib with the vendor tools stubbed: panel host = CSF not removed, takeover --panel-auto-takeover printed, other conflicts still handled; host without a panel = unchanged (CSF removed after backup). The maintenance arm is checked on the real file: CSF removal only when nftban_detect_panel says none. NFTBAN_TEST_SUBJECT / NFTBAN_TEST_MAINT can point at other copies (BEFORE run). Hermetic."
+# meta:description="v1.242 (owner 2026-12-28): NFTBan never changes another firewall. Runs the real nftban_remove_conflicts and the real conflict arms of cron/maintenance.sh with recording stubs: CSF and firewalld are named with and without a control panel, no command runs; DRIFT_POLICY=auto only logs them; no disable command for them is left in the health, maintenance and enable code. Hermetic."
 # meta:inventory.files="cli/lib/nftban/core/nftban_firewall_conflicts.sh,cli/lib/nftban/cron/maintenance.sh"
 # meta:inventory.privileges="none"
 # =============================================================================
@@ -49,34 +49,24 @@ run() {
         nftban_validate_hook_authority(){ :; }
         nftban_remove_conflicts --yes --panel "$2"; echo "rc=$?"' _ "$SUBJECT" "$1" 2>&1
 }
-echo "=== conflicts --fix: CSF on a panel host goes through the takeover ==="
-out=$(run directadmin "csf firewalld")
-! grep -qE '^(remove csf|csf )' "$W/calls" && ok "P1 DirectAdmin: CSF not removed by conflicts --fix" || bad "P1 calls: $(tr '\n' ' ' < "$W/calls")"
-[[ "$out" == *"nftban firewall takeover --panel-auto-takeover"* && "$out" == *"undo by hand, see the RESTORE file"* && "$out" != *"firewall restore csf"* ]] \
-    && ok "P2 DirectAdmin: takeover --panel-auto-takeover and undo printed" || bad "P2: $out"
-grep -q '^remove firewalld' "$W/calls" && ! grep -q 'backup .*csf' "$W/calls" \
-    && ok "P3 other conflicts still handled (firewalld), CSF not in the backup/remove list" || bad "P3 calls: $(tr '\n' ' ' < "$W/calls")"
-out=$(run cpanel "csf")
-! grep -q '^remove csf' "$W/calls" && [[ "$out" == *"No other active conflicting firewalls found."* && "$out" == *"takeover --panel-auto-takeover"* ]] \
-    && ok "P4 cPanel, CSF only: nothing removed, takeover printed" || bad "P4: $out"
-out=$(run none "csf")
-grep -q '^remove csf' "$W/calls" && grep -q '^backup csf' "$W/calls" && [[ "$out" != *"takeover"* ]] \
-    && ok "N1 no panel: CSF removed after backup as before (unchanged)" || bad "N1: $out / $(tr '\n' ' ' < "$W/calls")"
+echo "=== conflicts --fix: CSF is named, never changed ==="
+for p in directadmin cpanel none; do
+    out=$(run $p "csf firewalld")
+    [[ ! -s "$W/calls" && "$out" == *"Another firewall is active: CSF, firewalld"* && "$out" == *"resolve the conflict manually"* && "$out" != *"takeover"* && "$out" == *"rc=1"* ]] \
+        && ok "P1 panel '$p': CSF and firewalld named, no command" || bad "P1 '$p': $out / $(tr '\n' ' ' < "$W/calls")"
+done
 
-echo "=== maintenance DRIFT_POLICY=auto: CSF arm ==="
-blk=$(awk '/^ *\*CSF\*\|\*LFD\*\)$/{f=1} f{print} f&&/^ *;;$/{exit}' "$MAINT")
-[[ -n "$blk" ]] || { bad "M0 CSF arm not found in maintenance.sh"; blk=""; }
-mrun() {  # $1 = panel answer ("" = detector absent)
+echo "=== maintenance DRIFT_POLICY=auto ==="
+blk=$(awk '/case "\$conflict" in/{f=1} f{print} f&&/^ *esac$/{exit}' "$MAINT")
+[[ -n "$blk" ]] || bad "M0 the conflict arms were not found in maintenance.sh"
+for c in CSF LFD UFW firewalld iptables; do
     : > "$W/calls"
-    ( log(){ echo "log $*" >> "$W/calls"; }
-      nftban_remove_csf(){ echo "remove csf" >> "$W/calls"; }
-      [[ -n "$1" ]] && eval "nftban_detect_panel(){ echo $1; }"
-      eval "arm(){ case CSF in $blk esac; }"; arm ) >/dev/null 2>&1
-}
-mrun directadmin; ! grep -q '^remove csf' "$W/calls" && grep -q 'firewall takeover --panel-auto-takeover' "$W/calls" \
-    && ok "M1 panel host: maintenance does not remove CSF, logs the takeover command" || bad "M1 calls: $(tr '\n' ' ' < "$W/calls")"
-mrun ""; ! grep -q '^remove csf' "$W/calls" && ok "M2 panel unknown (detector absent): CSF not removed" || bad "M2 calls: $(tr '\n' ' ' < "$W/calls")"
-mrun none; grep -q '^remove csf' "$W/calls" && ok "M3 no panel: DRIFT_POLICY=auto still removes CSF (unchanged)" || bad "M3 calls: $(tr '\n' ' ' < "$W/calls")"
+    ( conflict="$c"; log(){ echo "log $*" >> "$W/calls"; }; systemctl(){ echo "systemctl $*" >> "$W/calls"; }; nftban_remove_fail2ban(){ echo "remove $c" >> "$W/calls"; }; eval "$blk" ) >/dev/null 2>&1
+    [[ "$(cat "$W/calls")" == "log WARN Not changed: $c. Please resolve the conflict manually." ]] && ok "M1 $c: only logged" || bad "M1 $c: $(tr '\n' ' ' < "$W/calls")"
+done
+code=$(sed 's/^[[:space:]]*#.*//' "$SUBJECT" "$MAINT" "$LIB_DIR/cli/cmd_health_core.sh" "$LIB_DIR/lib/service_control.sh")
+! grep -qE 'nftban_remove_(ufw|firewalld|iptables|csf)|(stop|disable|disable --now) (firewalld|ufw|csf|lfd)|csf -x' <<<"$(grep -vE 'echo |(FIXES|CONFLICTS)\+=' <<<"$code")" \
+    && ok "S1 no command that switches another firewall off" || bad "S1 a disable command is left"
 
 echo "=== conflicts_csf_panel_takeover_only: PASS=$PASS FAIL=$FAIL ==="
 [[ $FAIL -eq 0 ]]

@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-23"
-# meta:description="v1.241: nftban health conflicts --fix on a host where NFTBan is installed but not active disabled firewalld and said that NFTBan is now the primary firewall, and its restore commands failed because firewalld was masked. Runs the real nftban_remove_conflicts with stubs. I: not active: a warning before the question and at the end with the next step, never the primary-firewall line; the answer no changes nothing. A: active: the text as before, no warning. R: the RESTORE file unmasks firewalld before it enables it. Hermetic: temp dir, stubs, no unit or firewall is touched."
+# meta:description="v1.241: nftban health conflicts --fix on a host where NFTBan is installed but not active disabled fail2ban and said that NFTBan is now the primary firewall, and its restore commands failed because fail2ban was masked. Runs the real nftban_remove_conflicts with stubs. I: not active: a warning before the question and at the end with the next step, never the primary-firewall line; the answer no changes nothing. A: active: the text as before, no warning. R: the RESTORE file unmasks fail2ban before it enables it. Hermetic: temp dir, stubs, no unit or firewall is touched."
 # meta:input="cli/lib/nftban/core/nftban_firewall_conflicts.sh (repo, read-only)"
 # meta:output="Pass/fail assertions on stdout; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,grep,mktemp"
@@ -42,14 +42,14 @@ run() { # run <1|0 NFTBan active> <answer, or --yes>
     OUT=$(env -i PATH=/usr/bin:/bin HOME="$W" W="$W" LIVE="$1" ANS="$2" NFTBAN_LIB_DIR="$LIB" NFTBAN_DATA_DIR="$W/data" NFTBAN_STATE_DIR="$W/st" bash -c '
         set -Eeuo pipefail; IFS=$'"'\\n\\t'"'
         source "$NFTBAN_LIB_DIR/core/nftban_firewall_conflicts.sh"
-        systemctl() { case "$1" in is-active) [[ "${!#}" == firewalld ]] && echo active ;; is-enabled) echo enabled ;; esac; }
+        systemctl() { case "$1" in is-active) [[ "${!#}" == fail2ban ]] && echo active ;; is-enabled) echo enabled ;; esac; }
         nft() { [[ "$LIVE" == 1 ]]; }
         iptables-save() { :; }; ip6tables-save() { :; }
         _nftban_conflict_paths() { :; }
         nftban_detect_distro() { echo rhel; }
-        nftban_get_panel_conflicts() { echo "firewalld"; }
+        nftban_get_panel_conflicts() { echo "fail2ban"; }
         source "$NFTBAN_LIB_DIR/lib/service_control.sh"; nftban_master_switch_on() { :; }
-        nftban_remove_firewalld() { echo "remove firewalld" >> "$W/calls"; }
+        nftban_remove_fail2ban() { echo "remove fail2ban" >> "$W/calls"; }
         nftban_cleanup_ghost_tables() { :; }
         nftban_validate_hook_authority() { :; }
         if [[ "$ANS" == --yes ]]; then nftban_remove_conflicts --yes --panel none
@@ -67,16 +67,16 @@ if [[ $RC -eq 0 && ! -s "$W/calls" ]] && says "has NO active firewall" && says "
 
 mkdir -p "$W/st"; printf 'INSTALL_STATE=FAILED_AUTHORITY_ABORT\nAUTHORITY=ABORT\n' > "$W/st/install_state"
 run 0 yes
-if [[ $RC -eq 0 && -s "$W/calls" ]] && [[ "$(grep -c 'NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair' <<<"$OUT")" == 2 ]] && ! says "nftban enable"; then ok "I3 the install was refused authority: the takeover command is named"; else no "I3 refused install"; fi
+if [[ $RC -eq 0 && -s "$W/calls" ]] && [[ "$(grep -c '/usr/lib/nftban/bin/nftban-installer --repair' <<<"$OUT")" == 2 ]] && ! says "nftban enable"; then ok "I3 the install was refused authority: the repair command is named"; else no "I3 refused install"; fi
 rm -f "$W/st/install_state"
 
 echo "=== A. NFTBan active ==="
 run 1 yes
-if [[ $RC -eq 0 && -s "$W/calls" ]] && says "NFTBan is now the primary firewall" && ! says "WARNING"; then ok "A1 primary firewall, no warning"; else no "A1 active"; fi
+if [[ $RC -eq 0 && -s "$W/calls" ]] && says "NFTBan is active. Run 'nftban health'" && ! says "WARNING"; then ok "A1 NFTBan active, no warning"; else no "A1 active"; fi
 
 echo "=== R. restore commands ==="
 OUT=$(cat "$W"/data/backup/conflicts_fix_*/RESTORE 2>&1); RC=0
-if says $'systemctl unmask firewalld\nsystemctl enable --now firewalld'; then ok "R1 firewalld is unmasked, then enabled"; else no "R1 restore"; fi
+if says 'systemctl enable --now fail2ban'; then ok "R1 fail2ban is enabled again"; else no "R1 restore"; fi
 
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"

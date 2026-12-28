@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-06"
-# meta:description="OPEN_IFS_WORD_SPLIT_ENFORCEMENT_HOTFIX. Sources the REAL core/nftban_firewall_conflicts.sh under the strict.sh IFS ($'\\n\\t', as nftban health does) and runs nftban_remove_conflicts --yes for a panel whose SPACE-separated registry value lists several firewalls. systemctl/command probes and the nftban_remove_* / ghost-cleanup functions are stubs that only RECORD; nothing touches a firewall. Before the fix the whole value was one word, no arm matched and the function printed 'No active conflicting firewalls found' (rc 1). After it, each active entry is detected and its remover is called. iptables, whose service is not active here, stays untouched (its arm is pinned by conflicts_fix_iptables_backup_v1240_test)."
+# meta:description="OPEN_IFS_WORD_SPLIT_ENFORCEMENT_HOTFIX. Sources the REAL core/nftban_firewall_conflicts.sh under the strict.sh IFS ($'\\n\\t', as nftban health does) and runs nftban_remove_conflicts --yes for a panel whose SPACE-separated registry value lists several firewalls. systemctl/command probes and the nftban_remove_* / ghost-cleanup functions are stubs that only RECORD; nothing touches a firewall. Before the fix the whole value was one word, no arm matched and the function printed 'No active conflicting firewalls found' (rc 1). After it, each active entry is detected; since v1.242 only fail2ban is switched off and the other firewalls are named. iptables, whose service is not active here, stays untouched (its arm is pinned by conflicts_fix_iptables_backup_v1240_test)."
 # meta:input="cli/lib/nftban/core/nftban_firewall_conflicts.sh"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,mktemp,grep"
@@ -75,7 +75,7 @@ run(){
 echo "=== plesk:rhel registry = 'fail2ban firewalld iptables', fail2ban + firewalld active ==="
 rc=0; out=$(run plesk "fail2ban firewalld") || rc=$?
 grep -qx 'remove fail2ban' "$W/calls" && ok "fail2ban detected and its remover called" || no "fail2ban not handled" "$out"
-grep -qx 'remove firewalld' "$W/calls" && ok "firewalld detected and its remover called" || no "firewalld not handled" "$out"
+! grep -qx 'remove firewalld' "$W/calls" && [[ "$out" == *"Another firewall is active: firewalld"* ]] && ok "firewalld detected and named, not changed" || no "firewalld not handled" "$out"
 [[ "$out" != *"No active conflicting firewalls found"* && $rc -eq 0 ]] && ok "rc 0, not 'No active conflicting firewalls'" || no "disarm-zero" "rc=$rc"
 if grep -qx 'remove iptables' "$W/calls"; then
     no "iptables remover reached without an active iptables service" "$(cat "$W/calls")"

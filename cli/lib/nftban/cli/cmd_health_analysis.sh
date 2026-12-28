@@ -263,16 +263,14 @@ _nftban_health_conflicts_verdict_box() {
         if [[ "$_HC_GHOST_FOUND" == true ]]; then
             echo "  │  Unattributed foreign nft tables found.                  │"
         fi
-        echo "  │  Run: nftban health conflicts --fix                      │"
-        # v1.241 UX-13d: name what the command disables where it is offered.
-        if [[ -n "${_HC_ACTIVE_NAMES:-}" ]]; then
-            printf "  │  %-56s│\n" "It backs up, asks, then DISABLES what is running:"
-            printf "  │  %-56s│\n" "  ${_HC_ACTIVE_NAMES}"
-            if [[ "$_HC_ACTIVE_NAMES" == *CSF* ]]; then
-                printf "  │  %-56s│\n" "CSF on a control panel host is not disabled by it."
-            fi
-        elif [[ "$_HC_HAS_CONFLICTS" == true ]]; then
-            printf "  │  %-56s│\n" "It disables only a running one; ENABLED is not changed."
+        if [[ "$_HC_HAS_CONFLICTS" == true ]]; then
+            [[ -z "${_HC_ACTIVE_NAMES:-}" ]] || printf "  │  %-56s│\n" "Active: ${_HC_ACTIVE_NAMES}"
+            printf "  │  %-56s│\n" "NFTBan never changes another firewall."
+            printf "  │  %-56s│\n" "Please resolve the conflict manually."
+        fi
+        if [[ "$_HC_GHOST_FOUND" == true || "${_HC_ACTIVE_NAMES:-}" == *fail2ban* ]]; then
+            printf "  │  %-56s│\n" "fail2ban, empty left-over tables:"
+            printf "  │  %-56s│\n" "Run: nftban health conflicts --fix"
         fi
         echo "  └──────────────────────────────────────────────────────────┘"
     elif [[ "$_HC_TABLES_READABLE" != true ]]; then
@@ -301,7 +299,7 @@ _nftban_health_conflicts_verdict_box() {
 nftban_health_cmd_conflicts() {
     # Detect and optionally remove conflicting firewalls
     # Usage: nftban health conflicts [--fix] [--yes]
-    # Args: --fix = remove conflicts, --yes = auto-confirm
+    # Args: --fix = disable fail2ban, clean empty tables; --yes = auto-confirm
 
     local fix_mode=false
     local auto_yes=false
@@ -313,13 +311,13 @@ nftban_health_cmd_conflicts() {
             --help|-h)
                 echo "Usage: nftban health conflicts [--fix] [--yes]"
                 echo ""
-                echo "Detect conflicting firewalls and, with --fix, disable them."
+                echo "Detect conflicting firewalls. NFTBan never stops, disables or changes another firewall:"
+                echo "ufw, firewalld, CSF and the iptables services are only named."
                 echo ""
                 echo "Options:"
-                echo "  --fix, --remove    Back up their state, then disable the running ones:"
-                echo "                     fail2ban, ufw, firewalld, CSF, iptables service (packages stay"
-                echo "                     installed; CSF on a control panel host is not changed)"
-                echo "  --yes, -y          Do not ask before disabling them"
+                echo "  --fix, --remove    Back up the state of fail2ban and disable it (the package stays),"
+                echo "                     and remove empty left-over nftables tables"
+                echo "  --yes, -y          Do not ask before disabling fail2ban"
                 echo ""
                 echo "Detects: fail2ban, ufw, firewalld, CSF, iptables"
                 echo "Panel-aware: Uses correct conflicts per panel+distro"
@@ -329,7 +327,7 @@ nftban_health_cmd_conflicts() {
             *)
                 # v1.241: '--fix --dry-run' dropped the --dry-run and removed the conflicts.
                 nftban_refuse_extra_args "health conflicts" \
-                    "Without --fix nothing is changed: nftban health conflicts. To back up and disable the running conflicting firewalls: nftban health conflicts --fix [--yes]" "$arg" || return 1
+                    "Without --fix nothing is changed: nftban health conflicts. To back up and disable fail2ban: nftban health conflicts --fix [--yes]" "$arg" || return 1
                 ;;
         esac
     done

@@ -88,13 +88,13 @@ box() {
         _nftban_health_conflicts_verdict_box' _ "$L/cli/cmd_health_analysis.sh" "$1" "$2" 2>&1
 }
 out=$(box true false "fail2ban, firewalld")
-has "$out" "Run: nftban health conflicts --fix" && has "$out" "then DISABLES what is running:" && has "$out" "fail2ban, firewalld " \
-    && ok "C1 the box names the running firewalls that --fix disables" || bad "C1: $out"
+has "$out" "Run: nftban health conflicts --fix" && has "$out" "Active: fail2ban, firewalld " && has "$out" "NFTBan never changes another firewall." \
+    && ok "C1 the box names what is running and what --fix is for" || bad "C1: $out"
 out=$(box true false "CSF")
-has "$out" "CSF on a control panel host is not disabled by it." && ok "C2 CSF on a panel host is named as the exception" || bad "C2: $out"
+has "$out" "Active: CSF " && has "$out" "resolve the conflict manually" && ! has "$out" "--fix" && ok "C2 CSF alone: named, --fix is not offered" || bad "C2: $out"
 out=$(box true false "")
-has "$out" "It disables only a running one" && ! has "$out" "DISABLES what is running" \
-    && ok "C3 enabled but stopped: the box says --fix does not change it" || bad "C3: $out"
+has "$out" "resolve the conflict manually" && ! has "$out" "Active:" && ! has "$out" "--fix" \
+    && ok "C3 enabled but stopped: to be resolved by hand" || bad "C3: $out"
 out=$(box false true "")
 has "$out" "Unattributed foreign nft tables found." && ! has "$out" "DISABLES" && ok "C4 only foreign tables: no firewall is named" || bad "C4: $out"
 out=$(box false false "")
@@ -110,14 +110,13 @@ out=$(env -i PATH="$SB:/usr/bin:/bin" bash -c '
     _nftban_health_conflicts_scan >/dev/null 2>&1; echo "$_HC_ACTIVE_NAMES"' _ "$L/cli/cmd_health_analysis.sh" 2>&1)
 [[ "$out" == "fail2ban, firewalld" ]] && ok "C7 the scan records the running firewalls" || bad "C7 names: '$out'"
 usage=$(awk '/^nftban_health_cmd_conflicts\(\)/{p=1} p{print} p&&/return 0/{exit}' "$L/cli/cmd_health_analysis.sh")
-has "$usage" "fail2ban, ufw, firewalld, CSF, iptables service" && ! has "$usage" 'Remove detected conflicts"' \
+has "$usage" "NFTBan never stops, disables or changes another firewall" && has "$usage" "fail2ban and disable it" && ! has "$usage" 'Remove detected conflicts"' \
     && ok "C8 'health conflicts --help' names what --fix disables" || bad "C8 usage"
 help=$(awk '/^    conflicts \[--fix\]/{p=1} p{print; if (++n==3) exit}' "$L/cli/cmd_health.sh")
 has "$help" "disables" && has "$help" "fail2ban" && ok "C9 'health --help' names what --fix disables" || bad "C9 help: $help"
 
-n=$(grep -c 'Run: nftban health conflicts --fix' "$L/cron/maintenance.sh")
-m=$(grep -c 'conflicts --fix (backs up, then disables the running ones: fail2ban, ufw, firewalld, CSF, iptables service' "$L/cron/maintenance.sh")
-[[ "$n" -eq 2 && "$m" -eq 2 ]] && ok "C10 the drift alert (log and mail) names what --fix disables" || bad "C10 $m of $n lines"
+n=$(grep -c 'Please resolve the conflict manually (NFTBan never changes another firewall)' "$L/cron/maintenance.sh")
+[[ "$n" -eq 2 ]] && ! grep -q 'conflicts --fix' "$L/cron/maintenance.sh" && ok "C10 the drift alert (log and mail) sends the reader to the manual way" || bad "C10 $n lines"
 
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"

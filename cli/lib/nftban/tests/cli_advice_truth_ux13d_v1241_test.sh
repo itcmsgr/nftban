@@ -60,10 +60,10 @@ else
 fi
 absent "F1g no 'nftban setup suricata' advice" "nftban setup suricata" "$L/cli/cmd_system.sh" "$L/core/nftban_portscan.sh"
 absent "F1h no 'nftban firewall repair-conflicts' advice" "firewall repair-conflicts" "$L/core/nftban_firewall_conflicts.sh"
-if code "$L/core/nftban_firewall_conflicts.sh" | grep -F "nftban health conflicts --fix (also disables the conflicting firewalls it lists" >/dev/null; then
-    ok "F1i ghost-table advice names 'health conflicts --fix' AND its consequence"
+if code "$L/core/nftban_firewall_conflicts.sh" | grep -F "to remove: nftban health conflicts --fix" >/dev/null; then
+    ok "F1i ghost-table advice names 'health conflicts --fix'"
 else
-    no "F1i ghost-table advice lacks the command or its consequence"
+    no "F1i ghost-table advice lacks the command"
 fi
 
 echo "--- F2. privilege: polkit operator vs root, never sudo ---"

@@ -956,41 +956,25 @@ EOF
 
                 case "$drift_policy" in
                     auto)
-                        log "INFO" "DRIFT_POLICY=auto - Auto-disabling conflicts..."
+                        log "INFO" "DRIFT_POLICY=auto - fail2ban is disabled; NFTBan never changes another firewall"
                         # Use existing removal functions
                         for conflict in "${NFTBAN_FIREWALL_CONFLICTS[@]}"; do
                             case "$conflict" in
-                                *CSF*|*LFD*)
-                                    # v1.241 row 1248 (owner 2026-12-20): never on a control-panel
-                                    # host (or when the panel cannot be read): CSF goes only through
-                                    # the reversible, panel-aware `nftban firewall takeover`.
-                                    local _drift_panel="unknown"
-                                    declare -f nftban_detect_panel >/dev/null 2>&1 && _drift_panel="$(nftban_detect_panel 2>/dev/null)"
-                                    if [[ "$_drift_panel" == none ]]; then
-                                        declare -f nftban_remove_csf >/dev/null 2>&1 && nftban_remove_csf 2>/dev/null || true
-                                    else
-                                        log "WARN" "CSF not auto-disabled (control panel: ${_drift_panel:-unknown}). Run: nftban firewall takeover --panel-auto-takeover"
-                                    fi
-                                    ;;
-                                *UFW*)
-                                    declare -f nftban_remove_ufw >/dev/null 2>&1 && nftban_remove_ufw 2>/dev/null || true
-                                    ;;
-                                *firewalld*|*FIREWALLD*)
-                                    declare -f nftban_remove_firewalld >/dev/null 2>&1 && nftban_remove_firewalld 2>/dev/null || true
-                                    ;;
                                 *fail2ban*|*FAIL2BAN*)
                                     declare -f nftban_remove_fail2ban >/dev/null 2>&1 && nftban_remove_fail2ban 2>/dev/null || true
                                     ;;
+                                *)
+                                    log "WARN" "Not changed: $conflict. Please resolve the conflict manually."
+                                    ;;
                             esac
                         done
-                        log "INFO" "Conflicts auto-disabled"
                         ;;
                     alert)
                         log "WARN" "DRIFT_POLICY=alert - Admin action required!"
-                        log "WARN" "Run: nftban health conflicts --fix (backs up, then disables the running ones: fail2ban, ufw, firewalld, CSF, iptables service; asks first)"
+                        log "WARN" "Please resolve the conflict manually (NFTBan never changes another firewall). Details: nftban health conflicts"
                         # Send alert if mail configured
                         if declare -f nftban_mail_send >/dev/null 2>&1; then
-                            nftban_mail_send "NFTBan DRIFT ALERT: Firewall conflicts detected on $(hostname). Run: nftban health conflicts --fix (backs up, then disables the running ones: fail2ban, ufw, firewalld, CSF, iptables service; asks first)" 2>/dev/null || true
+                            nftban_mail_send "NFTBan DRIFT ALERT: Firewall conflicts detected on $(hostname). Please resolve the conflict manually (NFTBan never changes another firewall). Details: nftban health conflicts" 2>/dev/null || true
                         fi
                         ;;
                     quarantine)
