@@ -20,7 +20,7 @@
 # meta:inventory.network=""
 # meta:inventory.privileges="none"
 # meta:ta.id="report_id_without_xxd_v1242_test"
-# meta:ta.owner="report"
+# meta:ta.owner="cli"
 # meta:ta.module="report"
 # meta:ta.execution_class="CI_HERMETIC_SHELL"
 # meta:ta.gate="ci-bash"

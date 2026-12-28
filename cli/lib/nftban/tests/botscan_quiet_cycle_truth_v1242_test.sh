@@ -35,10 +35,6 @@ set -uo pipefail
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="${HBS_SUBJECT_ROOT:-$(cd "$TEST_DIR/../../../.." && pwd)}"
 LIB="$REPO/cli/lib/nftban"
-for _f in /var/log/nginx/*access* /var/log/httpd/access_log /var/log/apache2/access.log; do
-    # The scanner would find the real web log of this host next to the test logs.
-    [[ -r "$_f" ]] && { echo "NOT_EXECUTED: this host has a readable web log ($_f)" >&2; exit 2; }
-done
 command -v jq >/dev/null 2>&1 || { echo "NOT_EXECUTED: jq missing" >&2; exit 2; }
 [[ "$(id -u)" -ne 0 ]] || { echo "NOT_EXECUTED: file modes do not stop root; run as a normal user" >&2; exit 2; }
 echo "subject: $REPO"
@@ -48,6 +44,14 @@ no(){ FAIL=$((FAIL+1)); echo "  [FAIL] $1${2:+ -- $2}"; }
 eq(){ if [[ "$1" == "$2" ]]; then ok "$3"; else no "$3" "want '$2', got '$1'"; fi; }
 has(){ if [[ "$1" == *"$2"* ]]; then ok "$3"; else no "$3" "'$2' not in: $1"; fi; }
 W=$(mktemp -d); trap 'chmod -R u+rwX "${W:?}" 2>/dev/null; rm -rf "${W:?}"' EXIT
+
+# A private copy of the subject whose fixed web log paths point into the sandbox: the web log of this host
+# (the CI image has one) is never read next to the test logs. Nothing else differs from the subject.
+mkdir -p "$W/repo"; cp -r "$REPO/cli" "$W/repo/cli"; REPO="$W/repo"; LIB="$REPO/cli/lib/nftban"
+sed -i "s#'/var/log/\(nginx\|httpd\|apache2\)/#'$W/hostlogs/\1/#g" "$LIB/lib/nftban_http_logs.sh"
+if grep -qE "'/var/log/(nginx|httpd|apache2)/" "$LIB/lib/nftban_http_logs.sh" || ! grep -q "'$W/hostlogs/nginx/" "$LIB/lib/nftban_http_logs.sh"; then
+    echo "NOT_EXECUTED: the web log paths of the copy were not redirected" >&2; exit 2
+fi
 
 # In-memory unit test: reserved documentation IPs, no traffic, no firewall change.
 mkdir -p "$W/bin"

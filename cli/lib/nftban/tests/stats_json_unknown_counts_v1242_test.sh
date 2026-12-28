@@ -20,7 +20,7 @@
 # meta:inventory.network=""
 # meta:inventory.privileges="none"
 # meta:ta.id="stats_json_unknown_counts_v1242_test"
-# meta:ta.owner="stats"
+# meta:ta.owner="cli"
 # meta:ta.module="stats"
 # meta:ta.execution_class="CI_HERMETIC_SHELL"
 # meta:ta.gate="ci-bash"

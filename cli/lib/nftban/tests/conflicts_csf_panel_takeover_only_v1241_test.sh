@@ -61,6 +61,7 @@ blk=$(awk '/case "\$conflict" in/{f=1} f{print} f&&/^ *esac$/{exit}' "$MAINT")
 [[ -n "$blk" ]] || bad "M0 the conflict arms were not found in maintenance.sh"
 for c in CSF LFD UFW firewalld iptables; do
     : > "$W/calls"
+    # shellcheck disable=SC2034  # read by the evaluated block
     ( conflict="$c"; log(){ echo "log $*" >> "$W/calls"; }; systemctl(){ echo "systemctl $*" >> "$W/calls"; }; nftban_remove_fail2ban(){ echo "remove $c" >> "$W/calls"; }; eval "$blk" ) >/dev/null 2>&1
     [[ "$(cat "$W/calls")" == "log WARN Not changed: $c. Please resolve the conflict manually." ]] && ok "M1 $c: only logged" || bad "M1 $c: $(tr '\n' ' ' < "$W/calls")"
 done
