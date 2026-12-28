@@ -623,7 +623,9 @@ nftban_show_system_whitelist() {
 
     if [[ ! -f "$NFTBAN_WHITELIST_SYSTEM" ]]; then
         if [[ "$json_output" == true ]]; then
-            json_output_error "System whitelist not found: $NFTBAN_WHITELIST_SYSTEM"
+            # v1.242: json_output_error does not exist; the helper is json_error.
+            declare -F json_error >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../helpers/json_output.sh" || return 1
+            json_error "System whitelist not found: $NFTBAN_WHITELIST_SYSTEM"
         else
             echo "❌ System whitelist not found: $NFTBAN_WHITELIST_SYSTEM"
             echo ""
