@@ -38,8 +38,8 @@ import (
 )
 
 // Why this file exists (v1.242). The network ban sets are auto-merge interval sets, like the
-// whitelist (see whitelist_spans.go): the nft program joined a permanent 45.33.32.56/31 and a timed
-// 45.33.32.54/31 into one range with the timeout, and the permanent ban ended with the timed one.
+// whitelist (see whitelist_spans.go): the nft program joined a permanent 192.0.2.56/31 and a timed
+// 192.0.2.54/31 into one range with the timeout, and the permanent ban ended with the timed one.
 // These sets also hold the feeds, many thousand elements, so here only the elements that change are
 // written, never the whole set.
 
