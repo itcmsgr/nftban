@@ -94,6 +94,7 @@ Detection
 Update, backup and install
 - An update from an older version keeps its run record redacted and complete, or says that the record is incomplete. There is one final summary with the real result.
 - A failed download is not recorded as a failed installation.
+- An installation or repair can start `nftband` again after systemd had refused it for too many starts.
 - How long a maintenance job is running comes from the start of its unit, so a job that hangs is reported.
 - **Debian 12 with ufw:** The backup of `/etc/ufw` no longer fails with the `cp` of coreutils 9.1. Up to v1.241.1 the takeover stopped there and ufw stayed as it was. A standard ufw setup still needs your own steps, see Known limitations. `nftban health conflicts --fix` uses the same corrected copy.
 - **The removal script of the package leaves the firewall rules of others alone.** On Enterprise Linux the complete removal reloaded `nftables.service`, which clears all tables: containers lost their outgoing traffic, and tables of the administrator that are in no file were lost. The removal deletes only the NFTBan tables now. The removal runs the script of the installed version: after you remove v1.241.1 or older on a host with Docker, run `systemctl restart docker` and load your own tables again. On Enterprise Linux dnf itself can also remove nftables, and with it all nftables rules, also your own. Use `dnf remove --noautoremove nftban-core`, see Known limitations.

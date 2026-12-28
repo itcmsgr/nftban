@@ -1537,12 +1537,14 @@ nftban_disable_all() {
 # When a service crashes repeatedly, systemd stops retrying and marks
 # it as failed with 'start-limit-hit'. A subsequent 'systemctl start'
 # will fail silently. This function clears that state first.
+# v1.242: also for an inactive unit. A start that ExecCondition skips counts for the
+# limit too, but leaves the unit inactive and not failed.
 # Usage: nftban_service_clear_failed "nftband.service"
 nftban_service_clear_failed() {
     local unit="$1"
     local state
     state=$(systemctl show -p ActiveState --value "$unit" 2>/dev/null) || return 0
-    if [[ "$state" == "failed" ]]; then
+    if [[ "$state" == "failed" || "$state" == "inactive" ]]; then
         systemctl reset-failed "$unit" 2>/dev/null || true
     fi
 }

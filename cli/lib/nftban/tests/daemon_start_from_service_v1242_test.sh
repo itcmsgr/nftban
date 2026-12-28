@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-24"
-# meta:description="BUG-REBUILD-STEP8-DAEMON-RESTART-DENIED-IN-NFTBAND-T-EL9. On Enterprise Linux with SELinux the CLI inside a service may not start units (Access denied). A: nftban_daemon_start asks the daemon through its socket when systemctl start is denied, and only then; when both fail it fails. B: rebuild step 8 uses nftban_daemon_start. C: nftban-health-fix.service starts stopped units that are enabled before the health fix runs, leaves disabled and running ones alone, and its list is the list of the health fix. Hermetic: systemctl is a stub, no service is touched."
+# meta:description="BUG-REBUILD-STEP8-DAEMON-RESTART-DENIED-IN-NFTBAND-T-EL9. On Enterprise Linux with SELinux the CLI inside a service may not start units (Access denied). A: nftban_daemon_start asks the daemon through its socket when systemctl start is denied, and only then; when both fail it fails. A4, A5: before the start the start limit is cleared for a failed or an inactive unit, not for an active or activating one. B: rebuild step 8 uses nftban_daemon_start. C: nftban-health-fix.service starts stopped units that are enabled before the health fix runs, leaves disabled and running ones alone, and its list is the list of the health fix. Hermetic: systemctl is a stub, no service is touched."
 # meta:inventory.files="cli/lib/nftban/lib/service_control.sh,cli/lib/nftban/cli/cmd_firewall.sh,install/systemd/nftban-health-fix.service,cli/lib/nftban/core/nftban_health_fixes.sh"
 # meta:inventory.binaries="bash,sh,sed,awk,grep,sort,mktemp"
 # meta:inventory.env_vars=""
@@ -57,6 +57,32 @@ case_a() (
 r="$(case_a 4 0)"; [[ "$r" == "rc=0 ping=1" ]] && ok "A1 start denied, socket answers: daemon is back" || bad "A1 $r"
 r="$(case_a 0 0)"; [[ "$r" == "rc=0 ping=0" ]] && ok "A2 start allowed: the socket is not asked" || bad "A2 $r"
 r="$(case_a 4 1)"; [[ "$r" == "rc=1 ping=1" ]] && ok "A3 start denied, socket dead: reported as failed" || bad "A3 $r"
+
+# case_a4 <ActiveState, or "fail"> -> "rc=<n> <calls>": the start limit is cleared only for a stopped unit.
+case_a4() (
+    : > "$SB/sc"
+    systemctl() {
+        case "$1" in
+            show) [[ "$STATE" == fail ]] && return 1; printf '%s\n' "$STATE" ;;
+            *) echo "$1:${2:-}" >> "$SB/sc" ;;
+        esac
+        return 0
+    }
+    STATE="$1"
+    eval "$fn"
+    if [[ "${2:-}" == start ]]; then nftban_daemon_start; else nftban_service_clear_failed nftband.service; fi
+    rc=$?
+    echo "rc=$rc $(paste -sd' ' "$SB/sc")"
+)
+for s in failed inactive; do
+    r="$(case_a4 "$s")"; [[ "$r" == "rc=0 reset-failed:nftband.service" ]] && ok "A4 $s: the start limit is cleared" || bad "A4 $s: $r"
+done
+for s in active activating fail ""; do
+    r="$(case_a4 "$s")"; [[ "$r" == "rc=0 " ]] && ok "A4 '$s': the start limit is left alone" || bad "A4 '$s': $r"
+done
+r="$(case_a4 inactive start)"
+[[ "$r" == "rc=0 reset-failed:nftband.service reset-failed:nftband.socket start:nftband.service" ]] \
+    && ok "A5 both units are cleared before the start" || bad "A5 $r"
 
 step8="$(awk '/# Step 8 \(v1.50.1\): Re-apply DDoS/{p=1} /_REBUILD_MODULE_EVIDENCE=\$\(/{exit} p' "$CMD" | sed 's/^[[:space:]]*#.*//')"
 grep -qE '^[[:space:]]*nftban_daemon_start ' <<<"$step8" && ok "B1 rebuild step 8 uses nftban_daemon_start" || bad "B1 step 8 does not use nftban_daemon_start"
