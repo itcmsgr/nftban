@@ -809,10 +809,10 @@ nftban_forward_unmanaged_preflight() {
 # configuration files, nftables itself and container networking are no conflict.
 _nxf_unit() { # <unit>... -> "running" or "boot" (starts at the next boot); rc 1: neither
     for _nxf_u in "$@"; do
-        systemctl is-active --quiet "$_nxf_u" 2>/dev/null && { echo running; return 0; }
+        systemctl is-active --quiet "$_nxf_u" >/dev/null 2>&1 && { echo running; return 0; }
     done
     for _nxf_u in "$@"; do
-        systemctl is-enabled --quiet "$_nxf_u" 2>/dev/null && { echo boot; return 0; }
+        systemctl is-enabled --quiet "$_nxf_u" >/dev/null 2>&1 && { echo boot; return 0; }
     done
     return 1
 }

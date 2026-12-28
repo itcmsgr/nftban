@@ -688,7 +688,8 @@ en(){  # run nftban_enable_all up to the firewall-conflict step
         CC_TRUST_UID="$(id -u)" CC_TRUST_TOP="$SB" \
         bash -c 'source "$1/lib/service_control.sh" >/dev/null 2>&1; set +e
             _firewall_publish_conf(){ echo "publish $2" >> "$SBX/calls.log"; mv -f "$1" "$2"; }
-            nftban_resolve_firewall_conflicts(){ echo "REACHED-NEXT-STEP"; return 1; }
+            _nftban_enable_refuse_beside_firewall(){ return 0; }; _nftban_enable_refuse_foreign_rules(){ return 0; }; nftban(){ :; }
+            _nftban_auto_whitelist_system_ip(){ echo "REACHED-NEXT-STEP"; exit 1; }
             nftban_enable_all' _ "$LIBDIR" > "$SB/en.out" 2>&1 || rc=$?
     return "$rc"
 }

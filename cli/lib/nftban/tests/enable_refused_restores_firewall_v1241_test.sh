@@ -94,30 +94,20 @@ run() { # run <verdict> <answer> <active firewall>...
 }
 says() { [[ "$OUT" == *"$1"* ]]; }
 
-echo "=== F. enable refuses after another firewall was disabled ==="
+echo "=== F. enable refuses beside rules of another authority ==="
 for v in conflict unknown ""; do
-    run "$v" y ufw
-    if [[ $RC -eq 1 && -e "$T/st/ufw" ]] && says "Previous firewall restored: ufw" && ! says "Nothing was changed"; then ok "F1 ufw, verdict '${v:-none}': ufw is active again"; else no "F1 ufw, verdict '${v:-none}'"; fi
+    run "$v" n
+    if [[ $RC -eq 1 ]] && says "Nothing was changed" && ! says "Starting the previous"; then ok "F1 verdict '${v:-none}': refused, nothing changed"; else no "F1 verdict '${v:-none}'"; fi
 done
-run conflict y firewalld
-if [[ $RC -eq 1 && -e "$T/st/firewalld" ]] && says "Previous firewall restored: firewalld"; then ok "F2 firewalld is active again"; else no "F2 firewalld"; fi
-run conflict y iptables ip6tables
-if [[ $RC -eq 1 && -e "$T/st/iptables" && -e "$T/st/ip6tables" ]]; then ok "F3 iptables and ip6tables are active again"; else no "F3 iptables"; fi
-touch "$T/st/broken"; run conflict y ufw; rm -f "$T/st/broken"
-if [[ $RC -eq 1 ]] && says "NOT restored: ufw" && says "ufw enable" && ! says "Previous firewall restored"; then ok "F4 ufw does not start: named, never called restored"; else no "F4 ufw does not start"; fi
-run conflict y
-if [[ $RC -eq 1 ]] && says "Nothing was changed" && ! says "Restoring"; then ok "F5 no other firewall: refused, nothing changed"; else no "F5 no other firewall"; fi
-run conflict n ufw
-if [[ $RC -eq 1 && -e "$T/st/ufw" ]] && ! says "Restoring"; then ok "F6 the operator declines: ufw stays active"; else no "F6 declined"; fi
 
 printf 'INSTALL_STATE=FAILED_AUTHORITY_ABORT\nAUTHORITY=ABORT\n' > "$T/data/install_state"
-run "" y ufw; rm -f "$T/data/install_state"
-if [[ $RC -eq 1 && -e "$T/st/ufw" ]] && says "NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair" && says "Nothing was changed" && ! says "Disabling" && ! says "Restoring"; then ok "F7 the install was refused authority: enable stops first and names the commands"; else no "F7 refused install"; fi
+run "" y; rm -f "$T/data/install_state"
+if [[ $RC -eq 1 ]] && says "/usr/lib/nftban/bin/nftban-installer --repair" && ! says "TAKEOVER" && says "Nothing was changed" && ! says "Disabling" && ! says "Restoring"; then ok "F7 the install was refused authority: enable stops first and names the commands"; else no "F7 refused install"; fi
 
 for s in "COMMITTED ABORT" "FAILED_REBUILD FRESH" "SWITCH_COMPLETE FRESH"; do
     printf 'INSTALL_STATE=%s\nAUTHORITY=%s\n' ${s% *} "${s#* }" > "$T/data/install_state"
-    run "" y ufw
-    if [[ $RC -eq 1 && -e "$T/st/ufw" ]] && says "nftban-installer --repair" && ! says "Disabling"; then ok "F8 $s: enable stops first and names the commands"; else no "F8 $s"; fi
+    run "" y
+    if [[ $RC -eq 1 ]] && says "nftban-installer --repair" && ! says "Disabling"; then ok "F8 $s: enable stops first and names the commands"; else no "F8 $s"; fi
 done
 rm -f "$T/data/install_state"
 

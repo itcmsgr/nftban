@@ -295,8 +295,7 @@ nftban_activation_steps() {
     local ins=/usr/lib/nftban/bin/nftban-installer auth cmd
     auth="$(nftban_master_switch_state() { printf 'on\t\n'; }; nftban_firewall_authority)" || true
     case "$auth" in
-        "DENIED refused "*|"DENIED no-authority-grant "*)              cmd="NFTBAN_TAKEOVER=1 $ins --repair" ;;
-        "DENIED needs-repair "*|"DENIED transaction-interrupted "*)    cmd="$ins --repair" ;;
+        "DENIED refused "*|"DENIED no-authority-grant "*|"DENIED needs-repair "*|"DENIED transaction-interrupted "*) cmd="$ins --repair" ;;
         *) echo "nftban enable"; return 0 ;;
     esac
     echo "$cmd"
@@ -319,8 +318,8 @@ nftban_refuse_without_authority() {
         switch-unusable)
             echo "  Fix NFTBAN_ENABLED in conf.d/services.conf(.local) first; nothing is changed until then." >&2 ;;
         refused)
-            echo "  The installation was REFUSED firewall authority (another firewall manager is active)." >&2
-            echo "  To approve the takeover, as root: NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair" >&2 ;;
+            echo "  The installation was REFUSED firewall authority (another firewall was active)." >&2
+            echo "  NFTBan does not change another firewall. Please resolve the conflict manually, then as root: /usr/lib/nftban/bin/nftban-installer --repair" >&2 ;;
         transaction-interrupted|needs-repair)
             echo "  The last install/upgrade did not complete. Rules already in the kernel are kept; NFTBan makes" >&2
             echo "  no further changes until it is finished:" >&2
@@ -417,24 +416,6 @@ _nftban_fw_rules_loaded() {
         *)         out="$(iptables -S 2>/dev/null)" || out=""; [[ "$out" == *"-A "* ]] ;;
     esac
 }
-# _nftban_fw_note_and_stop NAME: remember the state, stop and disable, and check the result.
-_nftban_fw_note_and_stop() {
-    local fw="$1" en=disabled st
-    _nftban_fw_enabled "$fw" && en=enabled
-    _NFTBAN_FW_DISABLED+=("$fw:$en:active")
-    if [[ "$fw" == ufw ]]; then
-        LC_ALL=C ufw disable >/dev/null 2>&1 || true
-    else
-        systemctl stop "$fw" >/dev/null 2>&1 || true
-        systemctl disable "$fw" >/dev/null 2>&1 || true
-    fi
-    st="$(_nftban_fw_active "$fw")"
-    if [[ "$st" != inactive ]] || _nftban_fw_enabled "$fw"; then
-        echo "    [!] ERROR: $fw could not be switched off (state: $st). NFTBan is not activated beside it." >&2
-        return 1
-    fi
-    echo "    [✓] $fw stopped and disabled (checked)"
-}
 _nftban_pending_firewall_advice() {
     local e
     echo "   If you do not confirm, the rollback removes the NFTBan rules and starts the earlier firewall again."
@@ -483,124 +464,32 @@ _nftban_restore_firewalls() {
     return "$rc"
 }
 
-# _nftban_takeover_authorized: 0 when no other firewall service is active, when a person can answer
-# the questions below, or with the explicit option NFTBAN_TAKEOVER=1. Changes nothing.
-_nftban_takeover_authorized() {
-    local fw active=""
-    for fw in firewalld ufw iptables ip6tables; do
-        [[ "$fw" != ufw ]] || command -v ufw >/dev/null 2>&1 || continue
-        [[ "$(_nftban_fw_active "$fw")" == active ]] && active+="${active:+, }$fw"
-    done
-    [[ -n "$active" && "${NFTBAN_TAKEOVER:-}" != 1 && ! -t 0 ]] || return 0
-    echo "REFUSED: nftban enable: another firewall is active ($active), and there is no terminal to ask you. Nothing was changed." >&2
-    echo "  To switch it off and activate NFTBan, run the command in a terminal, or as root: NFTBAN_TAKEOVER=1 nftban enable" >&2
-    return 1
-}
-# _nftban_takeover_ask QUESTION: Enter means yes; the end of the input is never a yes.
-_nftban_takeover_ask() {
-    local response
-    if [[ "${NFTBAN_TAKEOVER:-}" == 1 ]]; then echo "    Approved with NFTBAN_TAKEOVER=1."; return 0; fi
-    read -r -p "    $1 [Y/n] " response || { echo; return 1; }
-    [[ "${response:-Y}" =~ ^[Yy]$ ]]
-}
-
-# Resolve conflicting firewalls before enabling NFTBan
-# Detects firewalld, ufw, iptables services and offers to disable them
-# Usage: nftban_resolve_firewall_conflicts
-nftban_resolve_firewall_conflicts() {
-    local conflicts_found=0 _unchanged=" Nothing was changed."
-    _NFTBAN_FW_DISABLED=()
-    local backup_dir
-    backup_dir="${NFTBAN_DATA_DIR:-/var/lib/nftban}/backups/firewall-migration-$(date +%Y%m%d-%H%M%S)"
-
-    echo ""
-    echo "Checking for conflicting firewalls..."
-
-    # Check firewalld (RHEL/CentOS/Fedora)
-    if systemctl is-active --quiet firewalld 2>/dev/null; then
-        echo ""
-        echo "[!] CONFLICT: firewalld is ACTIVE"
-        echo "    NFTBan cannot coexist with firewalld."
-        echo ""
-        if _nftban_takeover_ask "Backup firewalld rules and disable it?"; then
-            mkdir -p "$backup_dir" || return 1
-            echo "    Backing up firewalld config to $backup_dir/..."
-            firewall-cmd --list-all-zones > "$backup_dir/firewalld-zones.txt" 2>/dev/null || true
-            cp -r /etc/firewalld "$backup_dir/" 2>/dev/null || true
-            echo "    Stopping and disabling firewalld..."
-            _nftban_fw_note_and_stop firewalld || return 1
-        else
-            echo "    [!] Skipped - firewalld still active (may cause issues)"
-            conflicts_found=1
-        fi
+# _nftban_enable_refuse_beside_firewall: v1.242 (owner 2026-12-28): NFTBan never stops, disables or
+# changes another firewall. rc 1 with a backup and the message when one is active or starts at boot
+# (the check of the package scripts). _nftban_enable_refuse_foreign_rules: the same when loaded iptables
+# rules belong to another authority. Both are called before enable changes anything.
+_nftban_enable_refuse_beside_firewall() {
+    if ! declare -F nftban_exclusive_firewall_preflight >/dev/null 2>&1; then
+        # shellcheck source=/dev/null
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_immutable_owned.sh" 2>/dev/null || true
     fi
-
-    # Check ufw (Ubuntu/Debian)
-    if command -v ufw &>/dev/null && [[ "$(_nftban_fw_active ufw)" == active ]]; then
-        echo ""
-        echo "[!] CONFLICT: ufw is ACTIVE"
-        echo "    NFTBan cannot coexist with ufw."
-        echo ""
-        if _nftban_takeover_ask "Backup ufw rules and disable it?"; then
-            mkdir -p "$backup_dir" || return 1
-            echo "    Backing up ufw config to $backup_dir/..."
-            ufw status verbose > "$backup_dir/ufw-status.txt" 2>/dev/null || true
-            cp -r /etc/ufw "$backup_dir/" 2>/dev/null || true
-            echo "    Disabling ufw..."
-            _nftban_fw_note_and_stop ufw || return 1
-        else
-            echo "    [!] Skipped - ufw still active (may cause issues)"
-            conflicts_found=1
-        fi
-    fi
-
-    # Check iptables service (legacy systems)
-    if [[ "$(_nftban_fw_active iptables)" == active || "$(_nftban_fw_active ip6tables)" == active ]]; then
-        echo ""
-        echo "[!] CONFLICT: iptables service is ACTIVE"
-        echo "    NFTBan uses nftables and cannot coexist with iptables service."
-        echo ""
-        if _nftban_takeover_ask "Backup iptables rules and disable service?"; then
-            mkdir -p "$backup_dir" || return 1
-            echo "    Backing up iptables rules to $backup_dir/..."
-            iptables-save > "$backup_dir/iptables-v4.rules" 2>/dev/null || true
-            ip6tables-save > "$backup_dir/iptables-v6.rules" 2>/dev/null || true
-            echo "    Stopping and disabling iptables service..."
-            local _ipt
-            for _ipt in iptables ip6tables; do
-                [[ "$(_nftban_fw_active "$_ipt")" != active ]] || _nftban_fw_note_and_stop "$_ipt" || return 1
-            done
-        else
-            echo "    [!] Skipped - iptables service still active (may cause issues)"
-            conflicts_found=1
-        fi
-    fi
-
-    # Show backup location if backups were created
-    if [[ -d "$backup_dir" ]]; then
-        echo ""
-        echo "[✓] Firewall configs backed up to: $backup_dir"
-    fi
-
-    if [[ $conflicts_found -eq 1 ]]; then
-        echo ""
-        echo "[!] WARNING: Some conflicting firewalls are still active."
-        echo "    NFTBan may not work correctly until they are disabled."
+    if ! declare -F nftban_exclusive_firewall_preflight >/dev/null 2>&1; then
+        echo "REFUSED: nftban enable: the check for other firewalls could not be loaded; nothing was changed." >&2
         return 1
     fi
-
+    nftban_exclusive_firewall_preflight Activation
+}
+_nftban_enable_refuse_foreign_rules() {
     # v1.241 C2 (owner GO 2026-12-16): iptables RULES, classified by extfw.Detect (the installer's
     # own classifier, read through `nftban-installer --detect-external`). A container runtime's
     # own tables are coexistence; no rules or no iptables at all is empty; both proceed. Rules of
-    # another authority (CONFLICT) or a table that cannot be classified (UNKNOWN) refuse. A firewall
-    # disabled above is started again by the caller (_nftban_restore_firewalls).
-    [[ ${#_NFTBAN_FW_DISABLED[@]} -eq 0 ]] || _unchanged=""
+    # another authority (CONFLICT) or a table that cannot be classified (UNKNOWN) refuse.
     if ! declare -F _nftban_detect_external_load >/dev/null 2>&1; then
         # shellcheck source=/dev/null
         source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_firewall_conflicts.sh" 2>/dev/null || true
     fi
     local _dx_verdict="" _dx_tables=""
-    _NFTBAN_DETECT_JSON=""   # classify the state as it is now (the service flows above may have changed it)
+    _NFTBAN_DETECT_JSON=""   # classify the state as it is now
     if declare -F _nftban_detect_external_load >/dev/null 2>&1 && _nftban_detect_external_load; then
         _dx_verdict="$(jq -r '.verdict' <<<"$_NFTBAN_DETECT_JSON" 2>/dev/null)" || _dx_verdict=""
         _dx_tables="$(jq -r '(.conflict_tables // []) | join(", ")' <<<"$_NFTBAN_DETECT_JSON" 2>/dev/null)" || _dx_tables=""
@@ -610,21 +499,21 @@ nftban_resolve_firewall_conflicts() {
         conflict)
             echo ""
             echo "[!] CONFLICT: iptables rules of another firewall authority are loaded${_dx_tables:+: $_dx_tables}"
-            echo "    NFTBan is not activated beside them.${_unchanged}"
-            echo "    Review: nftban health conflicts   (then: nftban health conflicts --fix, or remove those rules deliberately)"
+            echo "    NFTBan is not activated beside them. Nothing was changed."
+            echo "    Review: nftban health conflicts   (then remove those rules yourself)"
             return 1
             ;;
         unknown)
             echo ""
             echo "[!] UNKNOWN: a firewall table could not be classified${_dx_tables:+: $_dx_tables}"
-            echo "    NFTBan is not activated while the existing firewall state is unknown.${_unchanged}"
+            echo "    NFTBan is not activated while the existing firewall state is unknown. Nothing was changed."
             echo "    Review: nftban health conflicts"
             return 1
             ;;
         *)
             echo ""
             echo "[!] UNKNOWN: the firewall classification is unavailable (${_NFTBAN_DETECT_ERR:-no verdict})"
-            echo "    NFTBan is not activated while the existing firewall state is unknown.${_unchanged}"
+            echo "    NFTBan is not activated while the existing firewall state is unknown. Nothing was changed."
             echo "    Check the package: /usr/lib/nftban/bin/nftban-installer --detect-external --json"
             return 1
             ;;
@@ -698,7 +587,8 @@ nftban_enable_all() {
         echo "  Fix it, then retry. Emergency (this boot only): kernel parameter nftban=disabled." >&2
         return 1
     fi
-    # v1.241: the rebuild below is refused in this state, so nothing is started and no firewall is disabled.
+    _nftban_enable_refuse_beside_firewall || return 1
+    # v1.241: the rebuild below is refused in this state, so nothing is started.
     local _en_steps _en_prev_fw=""
     if ! _en_steps="$(nftban_activation_steps)"; then
         echo "REFUSED: nftban enable: the installation was not finished (another firewall was active, or a step failed). Nothing was changed." >&2
@@ -706,8 +596,7 @@ nftban_enable_all() {
         printf '%s\n' "$_en_steps" | sed 's/^/    /' >&2
         return 1
     fi
-    # v1.242: a takeover without a terminal needs the explicit option; asked before any change.
-    _nftban_takeover_authorized || return 1
+    _nftban_enable_refuse_foreign_rules || return 1
     # v1.235 D10: a FAILED commit-confirm rollback keeps the kernel state for recovery.
     # While the stored choice is ON, enable refuses (retry or abandon the rollback first).
     # After the operator recovered with `disable all --flush-rules` (stored choice OFF),
@@ -798,21 +687,13 @@ nftban_enable_all() {
         fi
     fi
 
-    # Check and resolve firewall conflicts first
-    local _en_conflict_rc=0 _en_ifs="$IFS"
-    nftban_resolve_firewall_conflicts || _en_conflict_rc=1
+    local _en_ifs="$IFS"
     # The firewall of an earlier apply that was never confirmed stays part of the way back.
     if [[ -n "$_en_prev_fw" && ${#_NFTBAN_FW_DISABLED[@]} -eq 0 ]]; then
         IFS=,
         # shellcheck disable=SC2206  # closed word list from the trusted record
         _NFTBAN_FW_DISABLED=($_en_prev_fw)
         IFS="$_en_ifs"
-    fi
-    if [[ $_en_conflict_rc -ne 0 ]]; then
-        # v1.241 row 1208: never leave the host with its firewall off and NFTBan not active.
-        _nftban_restore_firewalls || true
-        echo "ERROR: Failed to resolve firewall conflicts" >&2
-        return 1
     fi
 
     echo ""

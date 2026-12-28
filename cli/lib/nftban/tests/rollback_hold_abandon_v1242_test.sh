@@ -142,7 +142,7 @@ en(){ # SWITCH: the hold part of nftban enable, the real function up to that poi
     env -i PATH="$W/bin:/usr/bin:/bin" TW="$W" SW="$1" NFTBAN_LIB_DIR="$L" NFTBAN_CONFIG_DIR="$W/etc" NFTBAN_DATA_DIR="$W/data" NFTBAN_STATE_DIR="$S" bash -c '
         source "$NFTBAN_LIB_DIR/lib/service_control.sh"
         eval "$(declare -f nftban_enable_all | sed "s/\\\$EUID -ne 0/1 -eq 0/")"
-        nftban_refuse_under_bypass(){ return 0; }; nftban_activation_steps(){ return 0; }; _nftban_takeover_authorized(){ return 0; }
+        nftban_refuse_under_bypass(){ return 0; }; nftban_activation_steps(){ return 0; }; _nftban_enable_refuse_beside_firewall(){ return 0; }; _nftban_enable_refuse_foreign_rules(){ return 0; }
         nftban_master_switch_on(){ [[ $SW == on ]]; }; nftban_master_switch_state(){ echo "$SW"; }
         nft(){ return 1; }; nftban_enable_all' 2>&1; }
 : > "$M"; o="$(en on)"; is "enable, switched on, no record: refused, the hold stays" "$? $(there)" "1 hold"; has "  cause unknown" "$o" "cause unknown"; hasno "  not FAILED" "$o" "FAILED"
