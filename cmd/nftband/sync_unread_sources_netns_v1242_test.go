@@ -107,7 +107,8 @@ func (h *unreadHost) block(rel string) func() {
 		h.t.Fatal(err)
 	}
 	return func() {
-		if err := os.Remove(p); err == nil {
+		err := os.Remove(p)
+		if err == nil {
 			err = os.Rename(p+".aside", p)
 		}
 		if err != nil {
