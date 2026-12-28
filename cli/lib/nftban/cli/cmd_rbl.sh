@@ -771,7 +771,7 @@ nftban_cmd_rbl_server() {
 
     # Get server hostname
     local hostname
-    hostname=$(hostname -f 2>/dev/null || hostname)
+    hostname=$(hostname -f 2>/dev/null || hostname 2>/dev/null || uname -n)
     [[ $quiet -eq 0 ]] && echo "Server: $hostname"
     [[ $quiet -eq 0 ]] && echo ""
 
@@ -818,7 +818,12 @@ nftban_cmd_rbl_server() {
     # explicit exclusion reason otherwise (e.g. a local resolver answering the hostname
     # with 127.0.1.1 must be shown but NOT RBL-checked). Dedup vs self happens below.
     [[ $quiet -eq 0 ]] && echo "━━━ Hostname Resolution ━━━"
-    local _hn_ip _hn_scope
+    local _hn_ip _hn_scope _hn_ips
+    # v1.242: no answer (or no 'host' command) is not an error of this command, and it is not "not listed".
+    _hn_ips=$(host "$hostname" 2>/dev/null | awk '/has (IPv6 )?address/ {print $NF}') || true
+    if [[ -z "$_hn_ips" && $quiet -eq 0 ]]; then
+        echo "  UNKNOWN: no address found for $hostname (no DNS answer, or the command 'host' is not installed)"
+    fi
     while IFS= read -r _hn_ip; do
         [[ -z "$_hn_ip" ]] && continue
         if nftban_hostaddr_is_public "$_hn_ip"; then
@@ -831,7 +836,7 @@ nftban_cmd_rbl_server() {
             # Drop any stale cache entry for a candidate that is no longer admitted.
             nftban_rbl_cache_purge "$_hn_ip" >/dev/null 2>&1 || true
         fi
-    done < <(host "$hostname" 2>/dev/null | grep -E "has (IPv6 )?address" | awk '{print $NF}')
+    done <<< "$_hn_ips"
     [[ $quiet -eq 0 ]] && echo ""
 
     # Dedup by address — same IP from multiple sources yields ONE RBL check.
