@@ -100,6 +100,104 @@ func parseUFWTuples(content, family string) (rules []ufwRule, review []string) {
 	return rules, review
 }
 
+// ufwLimit is an incoming allow/limit rule that UFW applies only to certain addresses or to one
+// interface. ports is ufw's own port text (a port, a range a:b, a list, or "any").
+type ufwLimit struct {
+	proto string // tcp, udp, any
+	ports string
+}
+
+// parseUFWLimits returns the source-, destination- or interface-limited allow rules. They stay
+// listed under Requires review; the plan also says when NFTBan opens such a port for every address.
+func parseUFWLimits(content string) (out []ufwLimit) {
+	anyAddr := map[string]bool{"0.0.0.0/0": true, "::/0": true, "any": true}
+	for _, line := range strings.Split(content, "\n") {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "### tuple ###")
+		if !ok {
+			continue
+		}
+		f := strings.Fields(rest)
+		if n := len(f); n > 0 && strings.HasPrefix(f[n-1], "comment=") {
+			f = f[:n-1]
+		}
+		if len(f) != 7 && len(f) != 9 { // 9: with the two application profile fields
+			continue
+		}
+		dir := f[len(f)-1]
+		if !strings.HasPrefix(f[0], "allow") && !strings.HasPrefix(f[0], "limit") {
+			continue
+		}
+		if (dir == "in" && (!anyAddr[f[3]] || !anyAddr[f[5]])) || strings.HasPrefix(dir, "in_") {
+			out = append(out, ufwLimit{proto: f[1], ports: f[2]})
+		}
+	}
+	return out
+}
+
+func (l ufwLimit) covers(proto string, port int) bool {
+	if l.proto != "any" && l.proto != proto {
+		return false
+	}
+	if l.ports == "any" {
+		return true
+	}
+	for _, p := range strings.Split(l.ports, ",") {
+		lo, hi, isRange := strings.Cut(p, ":")
+		if !isRange {
+			hi = lo
+		}
+		a, errA := strconv.Atoi(lo)
+		b, errB := strconv.Atoi(hi)
+		if errA == nil && errB == nil && a <= port && port <= b {
+			return true
+		}
+	}
+	return false
+}
+
+const ufwLimited = "accepts it only for the addresses or the interface of its rule"
+
+// ufwPortVerdict is ufwVerdict, corrected for a port that UFW opens only in part.
+func ufwPortVerdict(rules []ufwRule, limits []ufwLimit, proto string, port int, defPolicy string) string {
+	v := ufwVerdict(rules, proto, port, defPolicy)
+	if ufwAccepts(v) {
+		return v
+	}
+	for _, l := range limits {
+		if l.covers(proto, port) {
+			return ufwLimited
+		}
+	}
+	return v
+}
+
+// UFWFilters reports whether UFW filters now: its own chains ufw-before-input or ufw-user-input
+// hold a rule. The unit state does not say it (`ufw enable` loads the rules without starting
+// ufw.service), and empty chains with jumps into them can be left over from a finished takeover.
+// ok=false: iptables-save could not be read. Read-only.
+func UFWFilters(exec executor.Executor) (filters, ok bool) {
+	r := exec.Run("iptables-save")
+	if r.ExitCode != 0 {
+		return false, false
+	}
+	for _, line := range strings.Split(r.Stdout, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "-A ufw-before-input ") || strings.HasPrefix(line, "-A ufw-user-input ") {
+			return true, true
+		}
+	}
+	return false, true
+}
+
+// UFWSwitchedOn: /etc/ufw/ufw.conf says ENABLED=yes.
+func UFWSwitchedOn(exec executor.Executor) bool {
+	b, err := exec.ReadFile(ufwConfPath)
+	return err == nil && strings.EqualFold(shellValue(string(b), "ENABLED"), "yes")
+}
+
+// UFWUnitMasked: ufw.service is masked, so UFW does not start with the server.
+func UFWUnitMasked(exec executor.Executor) bool { return unitMasked(exec, "ufw.service") }
+
 func shellValue(content, key string) string {
 	v := ""
 	for _, line := range strings.Split(content, "\n") {
@@ -171,6 +269,7 @@ func BuildUFWPlan(exec executor.Executor, nft NftbanInbound) UFWPlan {
 	r6, rv6 := parseUFWTuples(v6, "IPv6")
 	p.Review = append(p.Review, rv4...)
 	p.Review = append(p.Review, rv6...)
+	l4, l6 := parseUFWLimits(v4), parseUFWLimits(v6)
 	ipv6On := strings.EqualFold(shellValue(defaults, "IPV6"), "yes")
 	if !ipv6On {
 		p.Review = append(p.Review, "UFW IPv6 handling is off (IPV6 is not yes in "+ufwDefaults+"): the IPv6 preview is not computed")
@@ -222,9 +321,9 @@ func BuildUFWPlan(exec executor.Executor, nft NftbanInbound) UFWPlan {
 			name    string
 			verdict string
 		}
-		fams := []fam{{"IPv4", ufwVerdict(r4, k.proto, k.port, defPolicy)}}
+		fams := []fam{{"IPv4", ufwPortVerdict(r4, l4, k.proto, k.port, defPolicy)}}
 		if ipv6On {
-			fams = append(fams, fam{"IPv6", ufwVerdict(r6, k.proto, k.port, defPolicy)})
+			fams = append(fams, fam{"IPv6", ufwPortVerdict(r6, l6, k.proto, k.port, defPolicy)})
 		}
 		// group the families that change in the same way
 		byVerdict := map[string][]string{}
@@ -234,7 +333,7 @@ func BuildUFWPlan(exec executor.Executor, nft NftbanInbound) UFWPlan {
 				p.Review = append(p.Review, fmt.Sprintf("%s %s: UFW verdict unknown", label, f.name))
 				continue
 			}
-			if ufwAccepts(f.verdict) == nftAccepts && f.verdict != "accepts with a rate limit" {
+			if ufwAccepts(f.verdict) == nftAccepts && f.verdict != "accepts with a rate limit" && f.verdict != ufwLimited {
 				p.Same = append(p.Same, fmt.Sprintf("%s %s: UFW %s today; NFTBan will %s", label, f.name, f.verdict, nftWord))
 				continue
 			}
@@ -244,6 +343,11 @@ func BuildUFWPlan(exec executor.Executor, nft NftbanInbound) UFWPlan {
 			byVerdict[f.verdict] = append(byVerdict[f.verdict], f.name)
 		}
 		for _, v := range order {
+			if v == ufwLimited && nftAccepts {
+				p.Changes = append(p.Changes, fmt.Sprintf("%s — access change on %s. UFW %s today; with the NFTBan policy the port OPENS FOR EVERY ADDRESS. The original rule is in the backup.",
+					label, strings.Join(byVerdict[v], " and "), v))
+				continue
+			}
 			p.Changes = append(p.Changes, fmt.Sprintf("%s — access change on %s. UFW %s today; with the NFTBan policy the port will %s. The original rule is in the backup.",
 				label, strings.Join(byVerdict[v], " and "), v, nftWord))
 		}

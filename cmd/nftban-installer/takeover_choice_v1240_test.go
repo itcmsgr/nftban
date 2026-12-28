@@ -28,6 +28,8 @@ func gateMock() *executor.MockExecutor {
 	m.Files["/etc/ufw/user6.rules"] = []byte("### tuple ### allow tcp 22 ::/0 any ::/0 in\n### tuple ### deny tcp 80 ::/0 any ::/0 in\n")
 	m.RunHook = func(name string, args []string) (executor.Result, bool) {
 		switch {
+		case name == "iptables-save":
+			return executor.Result{Stdout: "*filter\n:INPUT DROP [0:0]\n-A ufw-user-input -p tcp --dport 22 -j ACCEPT\nCOMMIT\n"}, true
 		case name == "env" && len(args) > 2 && args[len(args)-1] == "render-effective":
 			return executor.Result{Stdout: "NFTBAN_SVC_TCP_IN=22,80,443\nNFTBAN_SVC_TCP_OUT=53,80,443\nNFTBAN_SVC_UDP_IN=\nNFTBAN_SVC_UDP_OUT=53,123\n"}, true
 		case name == "find" && len(args) > 1 && args[len(args)-2] == "{}":
@@ -119,13 +121,17 @@ func TestTakeoverGateUFWPlanOnlyByDefault(t *testing.T) {
 func TestTakeoverGateOtherFirewallUnchanged(t *testing.T) {
 	for _, cs := range [][]detect.Conflict{
 		{{Name: "firewalld", Service: "firewalld.service"}},
-		{{Name: "UFW", Service: "ufw.service"}, {Name: "iptables", Service: "iptables.service"}},
-		{{Name: "UFW", Service: "ufw.service"}, {Name: "CSF"}},
+		{{Name: "CSF", Service: "csf.service"}},
 	} {
 		m := gateMock()
+		m.Services["ufw.service"] = false
+		m.Files["/etc/ufw/ufw.conf"] = []byte("ENABLED=no\n") // installed and off
+		m.RunHook = func(name string, _ []string) (executor.Result, bool) {
+			return executor.Result{}, name == "iptables-save"
+		}
 		m.Env["NFTBAN_TAKEOVER"] = "1"
 		if stop, _, _ := takeoverGate(m, &phaseData{conflicts: cs, sshPorts: []int{22}}, newTestLogger(t)); stop {
-			t.Fatalf("not UFW-only (%+v), no container runtime: must proceed as before", cs)
+			t.Fatalf("UFW off, another firewall (%+v), no container runtime: must proceed as before", cs)
 		}
 	}
 }
