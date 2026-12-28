@@ -131,11 +131,12 @@ nftban_report_email_generate() {
 
     # Get hostname and date
     local hostname
-    hostname=$(hostname -f 2>/dev/null || hostname)
+    hostname=$(hostname -f 2>/dev/null || hostname 2>/dev/null || uname -n)
     local date_now
     date_now=$(date '+%Y-%m-%d %H:%M')
     local report_id
-    report_id=$(date +%Y%m%d%H%M%S)-$(head -c 4 /dev/urandom | xxd -p)
+    # v1.242: od is always installed, xxd is not; without it no report was made.
+    report_id=$(date +%Y%m%d%H%M%S)-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
 
     # ==========================================================================
     # GET REAL DATA FROM NFTABLES
