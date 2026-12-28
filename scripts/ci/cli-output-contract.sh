@@ -131,7 +131,7 @@ export TAGLINE FATAL
 awk -F'\t' '$2 !~ /^(human|short|machine|raw|stream)$/ {print "FAIL\tCLASS\t" $1 "\tno output_class (" $2 ")"}' "$W/paths" > "$W/res"
 awk -F'\t' '{print $1 "\t" $2}' "$W/paths" | sort > "$W/a"
 grep -v '^#' "$LIB/data/command_output_classes.tsv" 2>/dev/null | cut -f1,2 | sort > "$W/b"
-if cmp -s "$W/a" "$W/b"; then say PASS CLASS "(generated file)" >> "$W/res"
+if [[ "$(< "$W/a")" == "$(< "$W/b")" ]]; then say PASS CLASS "(generated file)" >> "$W/res"
 else say FAIL CLASS "(generated file)" "command_output_classes.tsv does not match the registry" >> "$W/res"; fi
 
 # --- SRC ---------------------------------------------------------------------
