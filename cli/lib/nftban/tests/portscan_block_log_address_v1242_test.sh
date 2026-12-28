@@ -49,6 +49,7 @@ run(){ # <address to ban>; three older addresses are in the state
   # shellcheck source=/dev/null
   source "$LIB/core/nftban_portscan_classic.sh" >/dev/null 2>&1
   set +eu
+  # shellcheck disable=SC2034  # read by the sourced library
   PORTSCAN_CLASSIC_STATE_FILE="$SB/state.db"
   _nftban_portscan_classic_log(){ echo "$*"; }
   unset -f nftban_ban

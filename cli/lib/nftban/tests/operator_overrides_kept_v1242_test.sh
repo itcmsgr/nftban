@@ -33,6 +33,7 @@
 # meta:ta.requires_nftables="false"
 # meta:ta.requires_package="false"
 # =============================================================================
+# shellcheck disable=SC1090  # the sourced files are written by this test
 set -uo pipefail
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="${HBS_SUBJECT_ROOT:-$(cd "$TEST_DIR/../../../.." && pwd)}"

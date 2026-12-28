@@ -86,6 +86,7 @@ _update_repair_summary() { echo "SUMMARY flag=$1"; return "$1"; }
 PM
 call() {
     : > "$S/calls"
+    # shellcheck disable=SC2097,SC2098  # S is set before; it is passed on under the same name
     OUT="$(NFTBAN_LIB_DIR="$T/lib" NFTBAN_CONFIG_DIR="$T/etc" NFTBAN_DATA_DIR="$T/data" NFTBAN_LOG_DIR="$T/log" \
         NFTBAN_RUN_DIR="$T/run" NFTBAN_WRITERS_DIR="$T/run" NFTBAN_NO_BANNER=1 NFTBAN_PROC_LOCKS="$S/locks" S="$S" MGR="${MGR:-dpkg}" \
         PM="$T/pm.sh" bash -c '
@@ -170,6 +171,7 @@ fresh 1.242.0 iF 1.242.0 "1 iF\n1 iF"; call _do_rollback
 
 echo "=== L. automatic update: the mail tells the real result of the rollback ==="
 blk="$(sed -n '/_update_log WARN "Attempting auto-rollback/,/^        else$/p' "$LIB/cli/cmd_update.sh" | sed '$d')"
+# shellcheck disable=SC2034  # both versions are read by the evaluated block
 mail() { ( set -o pipefail; _update_log() { :; }; _update_notify_email() { echo "$4"; }; pre_update_version=1; latest_version=2
     eval "_do_rollback() { echo text; return $1; }; f() { $blk
 }"; f ); }

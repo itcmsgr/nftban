@@ -49,7 +49,7 @@ for b in bash sh env date hostname cat grep sed awk tr cut head tail mktemp rm m
     p=$(command -v "$b" 2>/dev/null) && ln -sf "$p" "$SB/base/$b"
 done
 conf(){ printf '%s\n' 'CONNECTOR_NAME="t"' 'CONNECTOR_ENABLED="true"' "$@" > "$SB/etc/connectors/t.conf"; }
-stub(){ rm -rf "$SB/bin"; mkdir -p "$SB/bin"; [[ "$2" == absent ]] || { printf '#!/bin/sh\ncat > "%s/sent"\nexit %s\n' "$SB" "$2" > "$SB/bin/$1"; chmod 755 "$SB/bin/$1"; }; rm -f "$SB/sent"; }
+stub(){ rm -rf "${SB:?}/bin"; mkdir -p "$SB/bin"; [[ "$2" == absent ]] || { printf '#!/bin/sh\ncat > "%s/sent"\nexit %s\n' "$SB" "$2" > "$SB/bin/$1"; chmod 755 "$SB/bin/$1"; }; rm -f "$SB/sent"; }
 push(){ PATH="$SB/bin:$SB/base" NFTBAN_LIB_DIR="$LIB" NFTBAN_CONFIG_DIR="$SB/etc" bash -c 'source "$1" >/dev/null 2>&1; if _cmd_connector_push t; then exit 0; else exit $?; fi' _ "$LIB/cli/cmd_connector.sh" 2>&1; echo "rc=$?"; }
 check(){ # <label> <tool> <success text>
     local o

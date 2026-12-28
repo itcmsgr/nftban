@@ -620,7 +620,7 @@ if arm_complete OFFLINE_FRESH; then
 fi
 echo; echo "[REPORT-ONLY] the same recent scan without --ban -> named, nothing banned, nothing written"
 for a in REPORT_ONLY REPORT_ONLY_J; do
-    src=file; [[ "$a" == *_J ]] && src=journal
+    src="file"; [[ "$a" == *_J ]] && src=journal
     ENTRY=check run_arm "$a" "$src" "$FX/offline_fresh"
     arm_complete "$a" || continue
     co=""; [[ -f "$WORK/$a/check.out" ]] && co=$(<"$WORK/$a/check.out")

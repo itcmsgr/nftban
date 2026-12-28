@@ -183,8 +183,8 @@ sed 's/EXIT=2/EXIT=3/' "$T/v_deb" > "$T/v_exit3"
 grep -v 'PACKAGE STEP' "$T/v_deb" > "$T/v_silent"
 echo 'INSTALL_STATE=FAILED_SSH_UNKNOWN' > "$T/s_ssh"; echo 'INSTALL_STATE=FAILED_REBUILD' > "$T/s_rebuild"; echo 'INSTALL_STATE=COMMITTED' > "$T/s_ok"
 verdict() { # want label state V_PKG V_ALL args...
-    local want=$1 label=$2 s=$3 p=$4 a=$5 rc=0; shift 5
-    NFTBAN_VERDICT_STATE_FILE="$T/$s" V_PKG="$p" V_ALL="$a" V_RPM="${V_RPM:-0}" PATH="$T/vbin:$PATH" bash "$V" "$@" > "$T/v_out" 2>&1 || rc=$?
+    local want=$1 label=$2 st=$3 p=$4 a=$5 rc=0; shift 5
+    NFTBAN_VERDICT_STATE_FILE="$T/$st" V_PKG="$p" V_ALL="$a" V_RPM="${V_RPM:-0}" PATH="$T/vbin:$PATH" bash "$V" "$@" > "$T/v_out" 2>&1 || rc=$?
     [[ $rc -eq $want ]] && ok "verdict: $label" || no "verdict: $label" "rc=$rc want=$want $(cat "$T/v_out")"
 }
 hconf='install ok half-configured'; one='iF  nftban-core\nii  nftables\n'

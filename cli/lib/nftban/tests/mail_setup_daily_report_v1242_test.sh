@@ -57,6 +57,7 @@ chmod 755 "$SB/bin/systemctl"
 # The old version has fixed paths below /etc/nftban: it runs on a copy with the test directory.
 cp -r "$LIB" "$SB/lib"; sed -i "s|=\"/etc/nftban/conf.d/|=\"$C/|" "$SB/lib/cli/cmd_mail.sh"
 mail(){ PATH="$SB/bin:$PATH" NFTBAN_LIB_DIR="$SB/lib" NFTBAN_CONFIG_DIR="$SB/etc" NFTBAN_DATA_DIR="$SB" NFTBAN_LOG_DIR="$SB" NFTBAN_RUN_DIR="$SB" bash -c 'source "$NFTBAN_LIB_DIR/lib/env.sh" >/dev/null 2>&1; source "$NFTBAN_LIB_DIR/lib/cmd_common.sh" >/dev/null 2>&1; source "$NFTBAN_LIB_DIR/cli/cmd_mail.sh" >/dev/null 2>&1; set +e; nftban_cmd_mail "$@"' _ "$@" 2>&1; }
+# shellcheck source=/dev/null
 val(){ ( set +u; source "$1"; printf '%s' "${!2:-}" ); }
 o=$(mail setup --show); has "$o" "Daily report: off" "before: the daily report is off"
 hasnt "$o" "On Ban:" "no line for an email at each ban"; hasnt "$o" "Health Critical:" "no line for an email at critical health"
