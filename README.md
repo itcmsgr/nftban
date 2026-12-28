@@ -136,6 +136,7 @@ Before you install:
   Install only when the line of your package says `OK`.
 - **64-bit Intel/AMD only.** The packages are for x86_64 (amd64). There is no ARM package.
 - **Mail server question.** On Ubuntu the installation can ask about a mail server (Postfix). NFTBan does not need one: choose "No configuration".
+- **Another firewall:** NFTBan needs exclusive firewall management and never changes another firewall. When ufw, firewalld, CSF or an iptables service is active or starts at boot, the installation stops. Switch it off yourself first: [how to](docs/operator/CSF_REMOVAL_AND_TAKEOVER.md).
 - **Container hosts:** when Docker or Podman already has its firewall rules, NFTBan is installed but not
   active. When it has none yet (service stopped, no container running), NFTBan can be active at once and
   then drops forwarded traffic. Look with `nftban status`, as root, before you start containers.

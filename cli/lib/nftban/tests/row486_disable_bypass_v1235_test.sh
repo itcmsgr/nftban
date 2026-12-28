@@ -480,10 +480,10 @@ _fw="$LIBDIR/cli/cmd_firewall.sh"
 _unguarded=$(awk '/^        [a-z|-]+\)$/{v=$1; sub(/\)$/,"",v); blk=""; next}
     v!="" {blk=blk"\n"$0}
     v!="" && /^            ;;$/ {
-        if (blk ~ /(firewall_rebuild|firewall_reload|firewall_reset|firewall_restore|firewall_takeover|_firewall_render_boot) "\$@"/ \
+        if (blk ~ /(firewall_rebuild|firewall_reload|firewall_reset|firewall_restore|_firewall_render_boot) "\$@"/ \
             && !(blk ~ /_fw_bypass_guard / && blk ~ /_fw_cc_guard /)) printf "%s ", v
         v="" }' "$_fw")
-_loaders=$(grep -cE '^[[:space:]]+(firewall_rebuild|firewall_reload|firewall_reset|firewall_restore|firewall_takeover|_firewall_render_boot) "\$@"' "$_fw" || true)
+_loaders=$(grep -cE '^[[:space:]]+(firewall_rebuild|firewall_reload|firewall_reset|firewall_restore|_firewall_render_boot) "\$@"' "$_fw" || true)
 if [[ "$_loaders" -ge 6 && -z "$_unguarded" ]]; then
     ok "E5 every rule-loading firewall verb ($_loaders call sites) carries the bypass and the rollback-failed guard"
 else ko "E5 rule-loading verbs WITHOUT both guards: ${_unguarded:-none} (loader call sites=$_loaders)"; fi

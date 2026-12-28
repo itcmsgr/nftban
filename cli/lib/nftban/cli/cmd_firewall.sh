@@ -537,8 +537,7 @@ _fw_bypass_guard() {
 # granted firewall authority (lib/service_control.sh nftban_firewall_authority, the twin of
 # the Go state.FirewallAuthority). Refused: a refused/interrupted/failed install, a DISABLED
 # NFTBan (rebuild/init/reload/reset/restore: 'nftban enable' first), the bypass. Fail closed:
-# a library that cannot be loaded refuses. `firewall takeover` is the documented recovery
-# transaction and is not gated here.
+# a library that cannot be loaded refuses. `firewall takeover` changes nothing (v1.242).
 _fw_authority_guard() {
     # Help is inert (v1.141 B5): `<verb> --help` prints and changes nothing, so it is never refused.
     # ONLY -h/--help and ONLY as the verb's FIRST argument (found by the nftban-7c review):
@@ -1116,10 +1115,6 @@ nftban_cmd_firewall() {
             ;;
         takeover)
             shift
-            _fw_bypass_guard "firewall takeover" || return 1
-            _fw_cc_guard "firewall takeover" || return 1
-            _fw_forward_guard "firewall takeover" || return 1
-            nftban_ssh_pre_rebuild_lockout_guard takeover "$@" || true
             firewall_takeover "$@"
             ;;
         whitelist-session)
@@ -1219,7 +1214,7 @@ Notes:
   - Static host-interface entries belong in 00-system.conf (NOT this file).
   - Requires a root shell (writes /etc/nftban/whitelist.d/); membership of the nftban group is not enough.
 
-An install, an update, a firewall takeover and `nftban enable` keep the SSH address of
+An install, an update and `nftban enable` keep the SSH address of
 your session in this file for 30 minutes, also through sudo. When the connection cannot
 be identified (console, tmux, automation) they add nothing and this command adds it.
 
@@ -1745,136 +1740,24 @@ _whitelist_session_cleanup() {
 }
 
 # =============================================================================
-# SUBCOMMAND: TAKEOVER (v1.117 — registry-backed discoverability)
+# SUBCOMMAND: TAKEOVER (v1.242, owner 2026-12-28: it only explains and refuses)
 # =============================================================================
-# Forwards to the installer's panel-auto-takeover flow. The mechanism is
-# unchanged from PR-22B; this is a discoverability surface only. The actual
-# disarm logic lives in cmd/nftban-installer + internal/installer/switchop.
 firewall_takeover() {
-    local panel_auto=false
-    local dry_run=false
+    local text="NFTBan does not take over from another firewall any more.
 
-    while [[ $# -gt 0 ]]; do
-        case "$1" in
-            --panel-auto-takeover) panel_auto=true; shift ;;
-            --dry-run|-n) dry_run=true; shift ;;
-            -h|--help|help)
-                cat <<'HELP_EOF'
-Usage: nftban firewall takeover [--panel-auto-takeover] [--dry-run]
-
-Disarm conflicting external firewalls (CSF/iptables/firewalld) so nftban
-can become the sole authority on this host. There is no automatic undo.
-
-Options:
-  --panel-auto-takeover   Allow detected control-panel presence
-                          (cPanel/Plesk/DirectAdmin) to auto-approve
-                          takeover. Default OFF (PR-22B gate).
-                          This is a PERMISSION flag — it permits
-                          panel-aware conflict handling.
-                          The flag does NOT itself authorize takeover.
-                          The wrapper supplies the real takeover
-                          authorization (--takeover) internally when
-                          this flag is set on a real (non-dry-run) call.
-  --dry-run, -n           Preview the takeover wrapper path only. Uses
-                          an upgrade-mode preview because the installer
-                          does not implement an honest install-mode
-                          dry-run orchestrator (v1.100 PR-22B scope).
-                          --dry-run does NOT perform conflict disarm or
-                          authority transition, and is NOT an exact
-                          simulation of the install-mode takeover phases.
-
-What this wrapper does for a real (non-dry-run) call:
-  nftban firewall takeover --panel-auto-takeover  ← supported takeover
-  is the public CLI for source-install or RPM hosts where install_state
-  AUTHORITY=AMBIGUOUS or CONFLICTS!=(empty). The wrapper invokes the
-  installer with takeover authorization to disarm detected panel /
-  external-firewall conflicts so nftban becomes the sole authority.
-
-Underlying invocation (v1.124+):
-  Real:    nftban-installer --mode=install --takeover --force [--panel-auto-takeover]
-  Dry-run: nftban-installer --mode=upgrade --dry-run [--panel-auto-takeover]
-
-Why two modes:
-  --takeover is the authorizer (cmd/nftban-installer/main.go:104-106;
-  sets NFTBAN_TAKEOVER=1; reaches switchop.DisableConflicts via the
-  authority classifier's takeover branch at phases.go:259).
-  --panel-auto-takeover (flags.go:127-128) only opts panel presence
-  into auto-approval; it does NOT itself initiate the takeover branch.
-  Both flags are passed on real runs.
-
-What disarm does:
-  - Backup first: rules, configuration and unit states, in
-    /var/lib/nftban/backup/conflicts_fix_<UTC>_takeover/
-  - Service stopped, disabled and masked
-  - CSF: csf and lfd renamed to <name>.disabled, their cron jobs removed;
-    /etc/csf is kept. Stopping CSF can also remove other iptables rules.
-
-To undo it by hand:
-  Read the RESTORE file in that backup directory. It holds the commands that
-  put the rules, the configuration and the services back. For CSF also rename
-  /usr/sbin/csf.disabled and lfd.disabled back.
-  'nftban firewall restore csf' does not do this: it refuses.
-
-Env mirror:
-  NFTBAN_PANEL_AUTO_TAKEOVER=1   useful for cloud-init / Ansible /
-                                 package %post hooks.
-
-Requires a root shell (membership of the nftban group is not enough).
-HELP_EOF
-                return 0
-                ;;
-            *)
-                echo "ERROR: Unknown takeover argument: $1" >&2
-                echo "Try 'nftban firewall takeover --help' for more information." >&2
-                return 2
-                ;;
-        esac
-    done
-
-    if [[ "$panel_auto" == "false" && "$dry_run" == "false" ]]; then
-        echo "ERROR: nftban firewall takeover requires --panel-auto-takeover or --dry-run." >&2
-        echo "  --panel-auto-takeover : opt into auto-approve on detected panel hosts (PR-22B gate)" >&2
-        echo "  --dry-run             : preview without changes" >&2
-        echo "Reference: nftban firewall takeover --help" >&2
-        return 2
-    fi
-
-    if [[ $EUID -ne 0 && "$dry_run" == "false" ]]; then
-        echo "ERROR: PolicyKit/polkit authorization failed or insufficient privileges (nftban firewall takeover changes the kernel firewall: run it from a root shell; membership of the nftban group is not enough)." >&2
-        return 1
-    fi
-
-    local installer="${NFTBAN_INSTALLER_BIN:-/usr/lib/nftban/bin/nftban-installer}"
-    if [[ ! -x "$installer" ]]; then
-        echo "ERROR: nftban-installer not found at $installer" >&2
-        echo "       Set NFTBAN_INSTALLER_BIN to override path." >&2
-        return 1
-    fi
-
-    # v1.124 fix (BUG-C / V124_TAKEOVER_CLI_GUIDANCE_AND_WRAPPER_FIX):
-    # Real takeover requires --mode=install --takeover. The --panel-auto-takeover
-    # flag is a permission (cmd/nftban-installer/flags.go:127-128), not an
-    # authorizer; the authorizer is --takeover which sets NFTBAN_TAKEOVER=1
-    # (main.go:104-106) and reaches the authority classifier's takeover branch
-    # (phases.go:259 → switchop.DisableConflicts).
-    # --force is needed because hosts arriving here typically have
-    # install_state INSTALL_STATE=COMMITTED (terminal).
-    # --mode=install --dry-run is explicitly rejected by the installer
-    # ("an honest install dry-run orchestrator is out of scope for v1.100
-    # PR-22B"), so --dry-run preview falls back to --mode=upgrade --dry-run
-    # which exercises the same preflight/plan code path.
-    # dns2 migration evidence:
-    # AUDIT_190_LIFECYCLE/DNS2_MIGRATION_EXECUTED_CLOSURE.md §4.4.
-    local args
-    if [[ "$dry_run" == "true" ]]; then
-        args=(--mode=upgrade --dry-run)
-    else
-        args=(--mode=install --takeover --force)
-    fi
-    [[ "$panel_auto" == "true" ]] && args+=(--panel-auto-takeover)
-
-    echo "Invoking installer: $installer ${args[*]}"
-    exec "$installer" "${args[@]}"
+NFTBan requires exclusive firewall management. It never stops, disables or
+changes another firewall. Please resolve the conflict manually:
+  1. See what is active:      nftban health conflicts
+  2. Make sure that you have another way in (console), then switch the other
+     firewall off with its own commands.
+  3. Installation not finished, as root:
+                              /usr/lib/nftban/bin/nftban-installer --repair
+     NFTBan switched off:     nftban enable"
+    case "${1:-}" in
+        -h|--help|help) printf 'Usage: nftban firewall takeover\n\n%s\n' "$text"; return 0 ;;
+    esac
+    printf '%s\n\nNothing was changed.\n' "$text" >&2
+    return 1
 }
 
 # =============================================================================
@@ -2500,7 +2383,7 @@ _check_nft_collisions() {
         # other managers' included; see the same warning in the rebuild path).
         if [[ "$json_mode" == "false" ]]; then
             echo "       Fix: find the owner (manager) of each table above and reconcile it"
-            echo "            with its manager; CSF/iptables/firewalld: nftban firewall takeover (backup first)."
+            echo "            with its manager; NFTBan does not change another firewall."
             echo "            Then: nftban firewall rebuild. Do NOT run 'nft flush ruleset': it deletes every table."
         fi
         return 1
@@ -6665,7 +6548,7 @@ Operations:
   rebuild       Rebuild schema (fix corruption, keeps IPs)
   reset         Complete reset (flush all, rebuild clean)
   restore       Restore the NFTBan rules from a backup file (list | backup | <file>)
-  takeover      Disarm conflicting external firewalls (CSF/iptables/firewalld); backup first
+  takeover      No longer available: NFTBan never changes another firewall (says what to do)
   forward       Forwarding allows for routed/container traffic
                 (status | list | allow egress|uplink|publish|route|hostzone |
                 remove | migrate)
@@ -6689,11 +6572,12 @@ Firewall authority (v1.235):
   emergency bypass. They REFUSE and change nothing when:
     - NFTBan is disabled (NFTBAN_ENABLED=false) .... run 'nftban enable' first
     - the installation was refused (another firewall is active)
-                     ... as root: NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair
+                     ... resolve the conflict manually, then as root:
+                         /usr/lib/nftban/bin/nftban-installer --repair
     - the last install/upgrade was interrupted or failed
                      ... as root: /usr/lib/nftban/bin/nftban-installer --repair
     - the kernel parameter nftban=disabled is set for this boot
-  'nftban status' shows the reason. 'takeover' is the approval path and is not refused.
+  'nftban status' shows the reason.
 
 Examples:
   # Validate with strict mode (recommended before enabling)
@@ -6736,8 +6620,8 @@ EXTERNAL ADMIN SSH PORT (lockout-net):
   If admin SSH arrives on a port that is an EXTERNAL redirect/NAT to the real
   sshd listener (e.g. :55000 -> :22 via firewalld/iptables-nft/provider/panel),
   nftban does NOT own that redirect: ssh_ports stays the real listener set and a
-  rebuild/takeover may transiently disrupt the external port. Before rebuild /
-  reload / takeover, nftban session-whitelists your active SSH source IP (via the
+  rebuild may transiently disrupt the external port. Before rebuild /
+  reload, nftban session-whitelists your active SSH source IP (via the
   IPC whitelist-session path) so SSH survives by IP regardless of the port.
     - Declare the external port for a precise warning:
         export NFTBAN_EXTERNAL_ADMIN_SSH_PORTS=55000
@@ -6747,7 +6631,7 @@ EXTERNAL ADMIN SSH PORT (lockout-net):
   the NAT — keep the redirect in the host firewall layer.
 
 CTRL+C / INTERRUPTION:
-  Do NOT interrupt rebuild, reset, restore, reload, or takeover with
+  Do NOT interrupt rebuild, reset, restore or reload with
   Ctrl+C once execution has started. These operations apply nft rulesets
   in stages; an interrupted run can leave the kernel between rulesets
   with partial protection. If a recovery is needed after an interruption,
@@ -6756,7 +6640,7 @@ CTRL+C / INTERRUPTION:
 
 REQUIRES:
   Elevated privileges for mutating subcommands:
-    rebuild, reset, restore, reload, takeover, record --write.
+    rebuild, reset, restore, reload, record --write.
 
   Users in the nftban group may be authorized through PolicyKit/polkit
   rules for supported NFTBan operations.
@@ -6818,7 +6702,7 @@ What 'restore <firewall>' does (as of v1.229.x):
   non-zero exit rather than silently changing behaviour.
 
   To go back to another firewall by hand, use the RESTORE file of the backup
-  that the takeover wrote: /var/lib/nftban/backup/conflicts_fix_*_takeover/RESTORE
+  that a takeover of an older version wrote: /var/lib/nftban/backup/conflicts_fix_*_takeover/RESTORE
 
 EOF
 }
@@ -6875,7 +6759,7 @@ Examples:
   fi
 
 See also:
-  nftban health conflicts    - Detect and fix conflicting firewalls
+  nftban health conflicts    - Detect conflicting firewalls (NFTBan does not change them)
   nftban firewall rebuild    - Rebuild schema (keeps bans; whitelist reloaded from whitelist.d, runtime-only entries dropped)
   nftban firewall reset      - Complete reset (flush all data)
 

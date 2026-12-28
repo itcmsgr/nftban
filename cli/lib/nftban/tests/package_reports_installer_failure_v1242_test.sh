@@ -67,8 +67,8 @@ for fam in deb rpm; do
         [[ $RC -eq 1 && "$OUT" == *"PACKAGE STEP FAILED"*"exit $n"* && "$OUT" == *"To recover"* ]] \
             && ok "$fam: installer exit $n ($class), the package step fails and names the recovery" || no "$fam: installer exit $n ($class)" "rc=$RC $OUT"
         case "$fam $n $class" in
-            "deb 3 "*)  want="NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair"; also="dpkg --configure -a" ;;
-            "rpm 3 "*)  want="NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair"; also="" ;;
+            "deb 3 "*)  want="/usr/lib/nftban/bin/nftban-installer --repair"; also="dpkg --configure -a" ;;
+            "rpm 3 "*)  want="/usr/lib/nftban/bin/nftban-installer --repair"; also="" ;;
             "deb 2 REPAIR") want="nftban-installer --repair"; also="dpkg --configure -a" ;;
             "rpm 2 REPAIR"|"rpm 75 "*) want="nftban-installer --repair"; also="" ;;
             "deb 127 "*) want="dpkg -i <the nftban .deb file>"; also="" ;;

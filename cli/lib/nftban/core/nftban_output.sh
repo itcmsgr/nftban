@@ -1267,7 +1267,7 @@ export -f nftban_install_recovery_instruction 2>/dev/null || true
 nftban_authority_way_out() {
     case "${1:-}" in
         disabled)         printf 'nftban enable'; return 0 ;;
-        refused)          printf 'as root, to approve the takeover: NFTBAN_TAKEOVER=1 %s' "$NFTBAN_INSTALL_REPAIR_CMD"; return 0 ;;
+        refused)          printf 'resolve the conflict with the other firewall manually, then as root: %s' "$NFTBAN_INSTALL_REPAIR_CMD"; return 0 ;;
         emergency-bypass) printf 'reboot without the kernel parameter nftban=disabled'; return 0 ;;
         switch-unusable)  printf 'correct NFTBAN_ENABLED in conf.d/services.conf(.local)'; return 0 ;;
     esac

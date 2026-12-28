@@ -1601,7 +1601,7 @@ if [ -x "\$NFTBAN_INSTALLER" ]; then
     # Run the Go installer — it handles everything:
     #   - SSH port detection (4 sources)
     #   - Panel detection (8 panels)
-    #   - Conflict detection + takeover
+    #   - Conflict detection
     #   - Authority classification
     #   - FHS directory creation + permissions
     #   - nftables.conf rendering + validation

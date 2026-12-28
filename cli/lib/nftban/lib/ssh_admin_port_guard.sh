@@ -167,7 +167,7 @@ nftban_ssh_admin_port_audit() {
         [[ -z "$p" ]] && continue
         if ! _nftban_ssh_listeners | grep -qx "$p"; then
             echo "  ⚠ external admin port :$p is NOT an sshd listener → it reaches :$active_port via an EXTERNAL redirect/NAT"
-            echo "    (firewalld / iptables-nft / provider / panel). nftban does NOT own that path; a rebuild/takeover may"
+            echo "    (firewalld / iptables-nft / provider / panel). nftban does NOT own that path; a rebuild may"
             echo "    disrupt :$p while ssh_ports (${ssh_set:-?}) stays valid. nftban will NOT import :$p into ssh_ports"
             echo "    (it is not a listener) and will NOT recreate the NAT — keep the redirect in the host firewall layer."
             mismatch=1

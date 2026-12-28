@@ -1111,7 +1111,6 @@ _status_section_firewall_authority() {
     echo "  NFTBan daemon/timers/repairs and firewall verbs change nothing in this state."
     case "$_r" in
         disabled)  echo "  To resume:           nftban enable" ;;
-        refused)   echo "  To approve takeover: as root: NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair" ;;
         emergency-bypass) echo "  To resume:           reboot without the kernel parameter nftban=disabled" ;;
         *)         echo "  To resume:           $(nftban_authority_way_out "$_r")" ;;
     esac
@@ -1559,11 +1558,8 @@ _status_section_authority() {
     if [[ "$authority" == "AMBIGUOUS" && -n "$conflicts" ]]; then
         echo ""
         echo "  WARNING: $conflicts still active — nftban is not sole authority."
-        echo "  ACTION:  Run 'nftban firewall takeover --panel-auto-takeover' to let nftban"
-        echo "           disarm detected panel/firewall conflicts and become the active"
-        echo "           firewall authority."
-        echo "           Note: --panel-auto-takeover permits panel-aware conflict handling;"
-        echo "           the wrapper invokes the installer with takeover authorization."
+        echo "  ACTION:  NFTBan never changes another firewall. Please resolve the conflict"
+        echo "           manually. Details: nftban health conflicts"
     fi
     echo ""
 }

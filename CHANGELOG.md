@@ -17,6 +17,8 @@ v1.242.0 corrects what NFTBan reports, what an update does and how network bans 
 
 ### Upgrade notes
 
+- **NFTBan does not install or start beside another firewall, and it never changes one.** It needs exclusive firewall management. When ufw, firewalld, CSF or an iptables service is active, or is set to start at boot, a new installation stops before it changes anything, and so does `nftban enable`. The text names the firewall and the folder of the backup of its configuration. Your firewall stays active; resolve the conflict manually and run the installation again. An update of a working NFTBan is not stopped; the other firewall is only reported.
+- **There is no takeover any more.** `NFTBAN_TAKEOVER=1`, `NFTBAN_PANEL_AUTO_TAKEOVER=1`, `--takeover` and `--panel-auto-takeover` have no effect. `nftban firewall takeover` says what to do and ends with exit code 1. `nftban health conflicts --fix`, `nftban health fix all` and the daily maintenance (`DRIFT_POLICY=auto`) do not stop, disable or remove ufw, firewalld, CSF or the iptables services any more; they name them. fail2ban is handled as before. Backups that an older version made keep their `RESTORE` file. Check scripts that use one of these.
 - **The first update from v1.241.1 is run by the old program.** The corrections of `nftban update` itself work from the next update on.
 - **After a return to v1.241.1, run `nftban firewall rebuild` once.** Until then health can report changed rules.
 - **The records of updates and rebuilds have a new place:** `/var/lib/nftban/update-runs` and `/var/lib/nftban/rebuild-modules`. They belong to root, and the group `nftban` can read them. Up to v1.241.1 they were below `/var/log/nftban`; old records stay there and are still read. After a return to v1.241.1, its support bundle and forensic report do not show the records that v1.242.0 made.
@@ -96,8 +98,7 @@ Update, backup and install
 - A failed download is not recorded as a failed installation.
 - An installation or repair can start `nftband` again after systemd had refused it for too many starts.
 - How long a maintenance job is running comes from the start of its unit, so a job that hangs is reported.
-- **Taking over from ufw always starts with the plan.** When ufw was switched on after the last restart of the server, or another firewall was present beside ufw, the first takeover command replaced ufw at once. Now it stops, changes no firewall rule and names the next step. The plan says when a port that ufw limits to certain addresses, for example SSH, opens for every address. It also names the few seconds without a firewall during the change, and that the address of your own SSH session reaches every port for 30 minutes.
-- **Debian 12 with ufw:** The backup of `/etc/ufw` no longer fails with the `cp` of coreutils 9.1. Up to v1.241.1 the takeover stopped there and ufw stayed as it was. A standard ufw setup still needs your own steps, see Known limitations. `nftban health conflicts --fix` uses the same corrected copy.
+- **Debian 12:** The backup of `nftban health conflicts --fix` (fail2ban) no longer fails with the `cp` of coreutils 9.1.
 - **The removal script of the package leaves the firewall rules of others alone.** On Enterprise Linux the complete removal reloaded `nftables.service`, which clears all tables: containers lost their outgoing traffic, and tables of the administrator that are in no file were lost. The removal deletes only the NFTBan tables now. The removal runs the script of the installed version: after you remove v1.241.1 or older on a host with Docker, run `systemctl restart docker` and load your own tables again. On Enterprise Linux dnf itself can also remove nftables, and with it all nftables rules, also your own. Use `dnf remove --noautoremove nftban-core`, see Known limitations.
 - **Logs and state files:** NFTBan sets the owner on the file itself, and `nftban_audit.sh` creates the action log with its first entry, not when it is loaded.
 - The installer stops the metrics exporter before the daemon, so the stop does not run into its time limit.
@@ -166,7 +167,7 @@ Security hardening
 - `nftban rollback` restores files, not the package record. Until you install the package of that version, `nftban status` says that the installation is not complete.
 - Some commands ignore `--json`, or print text when they fail. The list is in `scripts/ci/data/cli-output-contract-exceptions.tsv`.
 - Packages and binaries exist for x86_64 only.
-- Taking over from a standard ufw or iptables-services setup needs the operator's own steps.
+- A server with ufw, firewalld, CSF or an iptables service needs your own steps before the installation: NFTBan does not move their rules.
 - One SSH attempt can write several log lines, and each line counts. The first ban can come at the first or second connection. Whitelist your own address first.
 - Run `nftban update` in `tmux` or `screen`. If the connection broke during an update, run `nftban health fix services`.
 - `nftban port allow-panel directadmin` does not open further TCP ports, for example 2222. Use `nftban panel directadmin enable`.

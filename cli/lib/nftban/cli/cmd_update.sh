@@ -3324,24 +3324,12 @@ _update_session_whitelist_hint() {
 _NFTBAN_HELP_OWNED_VERBS_update="rollback"
 
 nftban_cmd_update() {
-    # v1.117 (registry option update.options.--panel-auto-takeover):
-    # parse-and-forward to the installer via the env mirror that
-    # cmd/nftban-installer/flags.go:141 already honors. install.sh
-    # exec's the installer (install.sh:67) and inherits env, so this
-    # works for every update path (github / git / local / package).
-    # The flag is stripped from argv before the case dispatch so it
-    # doesn't pollute version/branch/path subcommand parsers.
-    #
-    # v1.124 fix (BUG-B / V124_TAKEOVER_CLI_GUIDANCE_AND_WRAPPER_FIX):
-    # This filter MUST run before `cmd="${1:-}"` extraction, otherwise
-    # the bare form `nftban update --panel-auto-takeover` (no subcommand
-    # between `update` and the flag) captures the flag as $cmd and falls
-    # through to the "Unknown command" branch. dns2 migration evidence:
-    # AUDIT_190_LIFECYCLE/DNS2_MIGRATION_EXECUTED_CLOSURE.md §4.2.
+    # v1.242 (owner 2026-12-28): NFTBan never changes another firewall, so --panel-auto-takeover has no
+    # effect. It is taken out before `cmd="${1:-}"`, so that an old script with it still updates.
     local _filtered_args=()
     for arg in "$@"; do
         if [[ "$arg" == "--panel-auto-takeover" ]]; then
-            export NFTBAN_PANEL_AUTO_TAKEOVER=1
+            echo "Note: --panel-auto-takeover has no effect any more: NFTBan never changes another firewall." >&2
         else
             _filtered_args+=("$arg")
         fi

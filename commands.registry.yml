@@ -1815,25 +1815,8 @@ firewall:
         - "nftban firewall transition-health"
         - "nftban firewall transition-health ack"
     takeover:
-      mutates: true
-      requires_root: true
-      description: "Disarm conflicting external firewalls (CSF/iptables/firewalld); a backup is written first; explicit operator approval required"
-      examples:
-        - "nftban firewall takeover --panel-auto-takeover"
-        - "nftban firewall takeover --dry-run"
-      options:
-        --panel-auto-takeover:
-          type: bool
-          default: false
-          description: "Allow detected control-panel presence (cPanel/Plesk/DA) to auto-approve takeover. Default OFF (PR-22B gate)."
-        --dry-run:
-          type: bool
-          default: false
-          description: "Preview takeover actions without changes"
-      notes:
-        - "A backup is written first: /var/lib/nftban/backup/conflicts_fix_<UTC>_takeover/. The CSF binaries are renamed to .disabled and /etc/csf is kept"
-        - "Undo is manual: the commands are in the RESTORE file of that backup. 'nftban firewall restore csf' refuses"
-        - "Env mirror: NFTBAN_PANEL_AUTO_TAKEOVER=1 (useful for cloud-init / Ansible / package %post)"
+      mutates: false
+      description: "No longer available: NFTBan never stops, disables or changes another firewall. Says how to resolve the conflict manually and ends with 1"
     whitelist-session:
       mutates: true
       requires_root: true
@@ -1870,7 +1853,7 @@ firewall:
       notes:
         - "File-based mechanism (Shape E.0): writes /etc/nftban/whitelist.d/00-session.conf with inline EXPIRES_AT=<RFC3339> markers"
         - "The whitelist loader skips expired entries at load time (no kernel set, no systemd timer)"
-        - "Auto-seeded during nftban update / firewall takeover with --session-whitelist-ttl (default 30m); this subcommand is the explicit operator override"
+        - "Auto-seeded during nftban update with --session-whitelist-ttl (default 30m); this subcommand is the explicit operator override"
         - "Permanent operator entries belong in 99-manual.conf, NOT this file"
         - "v1.120 ships text-mode only; --json is REJECTED with operator-actionable error (deferred to v1.121 pending schema-envelope decision)"
         - "Schema 1.83.0 unchanged (per V120_OPERATOR_TEMP_WHITELIST_SCHEMA_IMPACT_DECISION.md verdict SCHEMA_STAYS_FROZEN)"
@@ -3635,7 +3618,7 @@ update:
     --panel-auto-takeover:
       type: bool
       default: false
-      description: "Allow detected control-panel presence to auto-approve takeover of conflicting firewalls during the update. Exported as NFTBAN_PANEL_AUTO_TAKEOVER=1 and forwarded to /usr/lib/nftban/bin/nftban-installer. Default OFF (PR-22B gate)."
+      description: "No effect since v1.242: NFTBan never changes another firewall. Accepted, so that older scripts still update"
   config_file: "/etc/nftban/update.conf"
   config_vars:
     NFTBAN_UPDATE_SOURCE:

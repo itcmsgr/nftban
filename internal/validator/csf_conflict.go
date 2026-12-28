@@ -202,7 +202,7 @@ func csfConflictFinding(r CSFConflictResult) *Finding {
 			Component: "csf",
 			Message: "CSF is effective or able to re-enter — NFTBan is not the sole firewall authority (" +
 				strings.Join(r.Evidence, "; ") + ")",
-			Remediation: "Run an authorized takeover to neutralize CSF, or remove CSF from this host.",
+			Remediation: "NFTBan never changes another firewall. Please resolve the conflict manually: switch CSF off or remove it from this host.",
 		}
 	case CSFUnknown:
 		return &Finding{
