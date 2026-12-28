@@ -66,7 +66,7 @@ v1.242.0 corrects what NFTBan reports, what an update does and how network bans 
 ### Fixed
 
 Bans and firewall
-- A permanent network ban stays when a timed ban beside, inside or around it ends, and a timed network ban keeps its own end time through a successful sync or reload.
+- A permanent network ban stays when a timed ban beside, inside or around it ends, and a timed network ban keeps its own end time through a successful sync, reload or rebuild. In a seldom case it blocks longer, see Known limitations.
 - A full sync, reload or rebuild keeps the permanent network bans when a ban source cannot be read, names the file and loads the other sources. A `blacklist.d` or `geoban.d` that is a broken link counts as unreadable, not as empty.
 - After `nftban enable`, a rollback starts the firewall again that `enable` had switched off.
 - A rollback hold without a record has a name and a way out. After a failed rollback NFTBan keeps the loaded rules and loads no others. When the record of that apply is missing, status shows `D-HOLD-NO-RECORD`, and `nftban firewall rollback --abandon`, run as root, removes the hold without a change of the rules. When parts of an apply are still there, or its record cannot be read, the command changes nothing and names the next step.
@@ -114,7 +114,7 @@ Settings, mail and reports
 - `nftban mail setup` and `nftban update auto enable` keep your other settings and comments in the override file.
 - `nftban config set` and similar commands store a value unchanged or refuse it before the file is touched. A value with surrounding quotation marks is refused.
 - `nftban config` accepts keys with a digit, such as `BOTSCAN_404_BAN`.
-- `nftban-report-daily.service` may write to the mail queue of a mail server on the same host again, so that the daily report can be handed over; no other NFTBan service may. With Exim use `NFTBAN_SMTP_HOST`: its log folder stays closed.
+- `nftban-report-daily.service` may write to the mail queue of a mail server on the same host again, so that the daily report can be handed over; no other NFTBan service may. With Exim use `NFTBAN_SMTP_HOST`: its log folder stays closed. On Enterprise Linux with SELinux enforcing the email is still not delivered, see Known limitations.
 - Advice on the screen and in the mail is corrected. The mail on a changed SSH port says whether the old port is still open. The command for an older version has `--force`. After a failed rollback of the rules NFTBan names `nftban firewall rebuild`. The report does not advise the enforce mode of AppArmor any more. `nftban-installer --mode=restore` says that it can start CSF and switch NFTBan off.
 - `nftban login status`, its help and `scorer.conf` give the measured points of a wrong SSH password. Each log line counts, so the first ban can come at the first or second connection. Up to v1.241.1 they said that five wrong passwords are needed. The points have not changed.
 - The mail queue sends stored mail over SMTP (`NFTBAN_SMTP_HOST`). Alerts over SMTP are sent once. RBL alerts are sent, and the test command says what happened. An alert unit without a recipient does not fail any more. The test mail of `nftban report email-setup` is sent.
@@ -147,6 +147,8 @@ Security hardening
 - **Automatic installation of updates does not complete.** `nftban update auto enable` says so. The daily check works. Install with `nftban update`.
 - A ban source that cannot be read: after a reboot there is nothing in the kernel to keep; while the file is unreadable, ranges removed from other files stay too.
 - A network ban that is added or removed while a full sync runs can be undone by it. The next full sync puts it right. Check it with `nftban search` after the sync.
+- After a rebuild that failed and was taken back, a timed network ban directly beside or around a permanent one can stay without an end. Run `nftban sync`: it removes such a leftover, and also a timed ban of this kind whose time is not over yet.
+- After `nftban sync` a timed network ban can go on blocking after its end, although no list shows it. Seen twice on Ubuntu 24.04, when two such bans ended one second apart. Then run `nftban firewall reload`.
 - `HTTP_BOT_SUSPECT_RATE` in `conf.d/botguard/main.conf` is not applied; the firewall uses 100 per second.
 - New TCP connections to the open ports are limited to 25 per second, burst 50, for each address that is not on the whitelist. This value is fixed. `DDOS_CLASSIC_SYN_RATE` decides when a source is recorded as a flood source.
 - With `DDOS_MODE="suricata"` NFTBan does not detect DDoS attacks. `nftban ddos status` says so. Use `auto` or `classic`.
@@ -168,7 +170,7 @@ Security hardening
 - `nftban port allow-panel directadmin` does not open further TCP ports, for example 2222. Use `nftban panel directadmin enable`.
 - `nftban panel directadmin enable` whitelists all Cloudflare addresses unless you answer `n`; without a terminal it does not ask. The licence check of DirectAdmin can need them. To decide before: `NFTBAN_DIRECTADMIN_AUTO_CLOUDFLARE` in `conf.d/panels/directadmin/main.conf`.
 - After a purge on Debian or Ubuntu look at `/etc/nftables.conf`: NFTBan leaves the line `flush ruleset` switched off. If your own rules need that line, switch it on again before you load the file.
-- Mail of the NFTBan services needs `NFTBAN_SMTP_HOST`. A local Postfix failed on Enterprise Linux 10 and was not tested on other systems. A failed automatic rollback is only in the system log. The maintenance normally sends no mail about another active firewall; look with `nftban health conflicts`.
+- Alerts of the NFTBan services need `NFTBAN_SMTP_HOST`: they cannot use a mail server on the same host. With Postfix they are not delivered (seen on Ubuntu 24.04 and Enterprise Linux 9 and 10), and the mail is not always stored for later. The report on a failed service stays in `/var/lib/nftban/alerts`. The daily report can use a local Postfix (tested on Ubuntu 24.04); with Exim it needs `NFTBAN_SMTP_HOST`. On Enterprise Linux with SELinux enforcing the email of the daily report is not delivered, also not over SMTP (seen on Enterprise Linux 9). A failed automatic rollback is only in the system log. The maintenance normally sends no mail about another active firewall; look with `nftban health conflicts`.
 - Enterprise Linux: plain `dnf remove nftban-core` can also remove nftables, and with it all nftables rules, also your own. Use `dnf remove --noautoremove nftban-core`, and directly after it `dnf mark install nftables`; otherwise the next `dnf autoremove` takes nftables away. Read the list of `dnf autoremove` before you answer `y`: it can name many other packages.
 - `nftban` and `nftban system status` can call login monitoring off while it runs. This does not mean that it is off; look with `nftban status`.
 - `nftban botscan stats` and `history` can show no bans although BotScan bans, and `nftban status pending` always shows 0.

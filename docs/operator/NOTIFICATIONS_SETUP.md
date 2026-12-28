@@ -37,6 +37,8 @@ email for a critical health result, for a ban or for a login:
 nftban mail setup you@example.com --all --test
 ```
 
+On Enterprise Linux with SELinux enforcing the email of the daily report is not delivered in v1.242.
+
 To review the current mail configuration without changing it:
 
 ```
