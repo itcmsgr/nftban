@@ -88,28 +88,15 @@ func hasOrphanNftbanArtifacts(exec executor.Executor) bool {
 //  3. FRESH — No conflicting firewalls detected AND no nftban artifacts
 //     observed.
 //
-//  4. TAKEOVER — Conflicts exist, AND takeover is explicitly approved via one
-//     of:
-//     a. NFTBAN_TAKEOVER=1 environment variable
-//     b. --takeover CLI flag (forceApprove=true)
-//     c. Panel auto-approve ONLY when panelAutoApprove=true
-//     (default is panelAutoApprove=false per PR-22B).
-//
-//  5. ABORT — Conflicts exist and no takeover approval was granted.
-//
-// PR-22B change: panel auto-approve is no longer implicit. An operator who
-// wants the old behaviour must pass --panel-auto-takeover (or set
-// NFTBAN_PANEL_AUTO_TAKEOVER=1). This closes the audit finding that a
-// panel-managed host disabled its own firewall silently on install.
+//  4. ABORT — Conflicts exist. v1.242 (owner 2026-12-28): no variable, flag or panel changes
+//     that; NFTBan never stops, disables or changes another firewall.
 func Classify(
 	exec executor.Executor,
 	conflicts []detect.Conflict,
 	panel detect.PanelType,
-	forceApprove bool,
-	panelAutoApprove bool,
 	log *logging.Logger,
 ) Decision {
-	return ClassifyWithPriorGrant(exec, conflicts, panel, forceApprove, panelAutoApprove, false, log)
+	return ClassifyWithPriorGrant(exec, conflicts, panel, false, log)
 }
 
 // ClassifyWithPriorGrant is Classify for the installer, which knows the decision its
@@ -120,48 +107,12 @@ func ClassifyWithPriorGrant(
 	exec executor.Executor,
 	conflicts []detect.Conflict,
 	panel detect.PanelType,
-	forceApprove bool,
-	panelAutoApprove bool,
 	priorGrant bool,
 	log *logging.Logger,
 ) Decision {
 	// 1. NFTBan fully authoritative — UPDATE.
-	//
-	// CSF-CLOSE-4: this check no longer short-circuits unconditionally.
-	//
-	// Previously `IsNftbanAuthoritative` was evaluated first and returned
-	// Update regardless of what else was live on the host. Runtime proof
-	// (el9-clean, 2026-08-11): with NFTBan COMMITTED **and** CSF active with
-	// 129 kernel rules, an explicit `--takeover --force` produced
-	//
-	//     extfw/detect: AMBIGUOUS — multiple active: [iptables csf]
-	//     [conflict] CSF=service (csf.service)
-	//     [authority] decision=UPDATE          <- foreign-active state discarded
-	//     DisableConflicts markers: 0          <- never entered
-	//     rc=0 · CONFLICTS=<empty> · status=PROTECTED
-	//
-	// so retroactive takeover was UNREACHABLE: the information needed to
-	// contest was produced by detection and then thrown away by the decision
-	// layer. The discriminator was proven by contrast — same binary, same
-	// flags, same live CSF; only NFTBan's own authoritativeness flipped
-	// TAKEOVER into UPDATE.
-	//
-	// NFTBan owning the firewall is NOT evidence that nothing else does.
-	// When the operator has EXPLICITLY approved takeover and conflicts are
-	// actually present, that request must reach the takeover path instead of
-	// being silently downgraded. Deliberately narrow: no conflicts, or no
-	// explicit approval, still yields Update exactly as before — this does
-	// not make ordinary upgrades destructive.
+	// Another active firewall beside it is only reported.
 	if IsNftbanAuthoritative(exec) {
-		if len(conflicts) > 0 && forceApprove {
-			log.Detect("authority", "decision", string(Takeover))
-			log.Detect("authority", "reason",
-				"nftban authoritative BUT conflicts present and takeover explicitly approved — contested, not an update")
-			for _, c := range conflicts {
-				log.Detect("authority", "contested", c.Name)
-			}
-			return Takeover
-		}
 		log.Detect("authority", "decision", string(Update))
 		log.Detect("authority", "reason", "nftban table+chain+daemon all present")
 		return Update
@@ -188,29 +139,7 @@ func ClassifyWithPriorGrant(
 		return Fresh
 	}
 
-	// 4. Conflicts exist — check explicit takeover approval
-	// 4a. Environment variable
-	if exec.Getenv("NFTBAN_TAKEOVER") == "1" {
-		log.Detect("authority", "decision", string(Takeover))
-		log.Detect("authority", "reason", "NFTBAN_TAKEOVER=1")
-		return Takeover
-	}
-
-	// 4b. CLI --takeover flag
-	if forceApprove {
-		log.Detect("authority", "decision", string(Takeover))
-		log.Detect("authority", "reason", "--takeover flag")
-		return Takeover
-	}
-
-	// 4c. Panel auto-approve — PR-22B requires explicit opt-in.
-	if panelAutoApprove && detect.HasPanel(panel) {
-		log.Detect("authority", "decision", string(Takeover))
-		log.Detect("authority", "reason", "panel auto-approve ("+string(panel)+") with --panel-auto-takeover")
-		return Takeover
-	}
-
-	// 4d. No approval, but orphan NFTBan artifacts on a host whose PREVIOUS transaction
+	// 3. Conflicts exist, but orphan NFTBan artifacts on a host whose PREVIOUS transaction
 	// recorded an authorized decision: the repair of that installation (e.g. an upgrade
 	// interrupted after a takeover, while the disarmed firewall's iptables-nft tables are
 	// still loaded and detected as a conflict). Measured on f2-p8-u2604: without this the
@@ -222,12 +151,8 @@ func ClassifyWithPriorGrant(
 		return Ambiguous
 	}
 
-	// 5. No approval → ABORT
+	// 4. ABORT
 	log.Detect("authority", "decision", string(Abort))
-	if detect.HasPanel(panel) && !panelAutoApprove {
-		log.Detect("authority", "reason", "conflicts + panel detected; --panel-auto-takeover not set (PR-22B: implicit panel auto-approve removed)")
-	} else {
-		log.Detect("authority", "reason", "conflicts detected, no takeover approval")
-	}
+	log.Detect("authority", "reason", "another firewall is present")
 	return Abort
 }

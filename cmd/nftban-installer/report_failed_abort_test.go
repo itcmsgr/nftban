@@ -8,7 +8,7 @@
 // meta:version="1.126.2"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-05-23"
-// meta:description="V126.2 regression guard for the FAILED_AUTHORITY_ABORT operator-friendly message: asserts report() emits the unified sudo-safe --repair recovery block (sudo + root-shell variants), Ctrl-C warning, the dpkg --configure -a step after the repair (v1.242), kernel-verification commands, package-state observe-only commands, and conflict-list dynamic population. Asserts the broken legacy command forms are NOT emitted (NFTBAN_TAKEOVER=1 dpkg --configure nftban-core; generic FAILED block with --repair/firewall rebuild retry hints). Includes empty-Conflicts fallback case + ErrorLogOnly primitive unit test."
+// meta:description="The message of an installation refused beside another firewall (FAILED_AUTHORITY_ABORT): report prints the refusal kept by phaseDetect and the way on after the conflict is resolved, offers no takeover and not the generic retry hints; an empty conflict list has a fallback; ErrorLogOnly writes to the log file only."
 // meta:input="state.StateFile{State=StateFailedAbort, Conflicts=...} via in-memory construction; stdout+stderr+log file captured via os.Pipe redirection"
 // meta:output="t.Errorf on missing INCLUDE strings, present EXCLUDE strings, or missing log-file audit trail"
 // meta:depends="testing,bytes,io,os,strings,internal/installer/logging,internal/installer/state"
@@ -89,7 +89,9 @@ func TestReportFailedAbortV126_2HotfixMessage(t *testing.T) {
 	sf.Mode = "install"
 	sf.Conflicts = "UFW,iptables-nft,iptables,CSF"
 	sf.Panel = "directadmin"
-	sf.FailureReason = "conflicts detected, takeover not approved: UFW,iptables-nft,iptables,CSF"
+	sf.FailureReason = "another firewall is active or starts at boot: UFW,iptables-nft,iptables,CSF"
+	globalPhaseData = phaseData{refusal: []string{"Conflicting firewall detected: UFW, iptables, CSF"}}
+	defer func() { globalPhaseData = phaseData{} }()
 	sf.SSHPort = 2222
 
 	// Run report() — this emits the V126.2 friendly block to stdout.
@@ -117,45 +119,9 @@ func TestReportFailedAbortV126_2HotfixMessage(t *testing.T) {
 
 	// ====== Required INCLUDES (V126.2 §4 acceptance criteria 1-22) ======
 	mustInclude := []string{
-		// Header
-		"NFTBan Installation Paused",
-		// v1.241 row 501: what the takeover changes and how SSH stays reachable
-		"Each conflicting service (for UFW: ufw.service) is stopped, disabled and masked.",
-		"nftables table (inet nftban_install_emergency) that accepts the detected SSH port (2222).",
-		"rules; if that cannot be shown, the table is kept.",
-		"Existing Firewalls Detected",
-		// OPTION 1 block
-		"OPTION 1: Let NFTBan Take Control",
-		// REV 4 sudo-safe inline form
-		"sudo NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair",
-		// Root-shell alternative
-		"NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair",
-		// OPTION 2 block (the "stop here" exit path)
-		"OPTION 2: Stop Here",
-		// REV 4 kernel-verification additions (Gemini #2)
-		"nft list tables",
-		"nft list ruleset | grep -i nftban",
-		// REV 4 package-state CHECK commands (ChatGPT refinement)
-		"dpkg -s nftban-core",
-		"apt-get check",
-		"rpm -q nftban-core",
-		"dnf check",
-		// REV 4 Ctrl-C warning (operator dns1 evidence)
-		"do not press Ctrl+C",
-		// REV 4 dpkg-already-configured warning
-		// v1.242 (owner 2026-12-24): the package reports the failure, so dpkg --configure -a finishes
-		// it after the repair. The text said "do not run dpkg --configure" before.
-		"is reported as FAILED while NFTBan is",
-		"        dpkg --configure -a",
-		// Conflict list dynamically populated from sf.Conflicts
-		"• UFW",
-		"• iptables-nft",
-		"• iptables",
-		"• CSF",
-		// Health verification commands
-		"nftban version",
-		"systemctl is-active nftband",
-		"INSTALL_STATE=COMMITTED",
+		"Conflicting firewall detected: UFW, iptables, CSF",
+		"NFTBan is not active and does not protect this server.",
+		"/usr/lib/nftban/bin/nftban-installer --repair",
 	}
 	for _, want := range mustInclude {
 		if !strings.Contains(output, want) {
@@ -168,8 +134,8 @@ func TestReportFailedAbortV126_2HotfixMessage(t *testing.T) {
 	// Detect failed line + JSON dumps come from separate code paths and are
 	// not part of this test scope per V126.2 §6.
 	mustExclude := []string{
-		// BROKEN command from old DEB postinst (dns1 evidence: dpkg refuses)
-		"NFTBAN_TAKEOVER=1 dpkg --configure nftban-core",
+		// v1.242 (owner 2026-12-28): nothing offers to take over from another firewall
+		"NFTBAN_TAKEOVER=1", "OPTION 1", "Take Control", "disabled and masked",
 		// REV 3-era too-detailed RPM command (operator shouldn't need --rpm flag)
 		"nftban-installer --rpm --mode=",
 		// Generic FAILED block retry hints — wrong for the ABORT case
@@ -292,16 +258,7 @@ func TestReportFailedAbortV126_2_EmptyConflicts(t *testing.T) {
 	os.Stdout = origStdout
 	output := buf.String()
 
-	// Should fall back to a clear message, not crash or emit garbage bullets.
-	if !strings.Contains(output, "detected conflicts could not be enumerated") {
-		t.Errorf("V126.2 report() FAILED_AUTHORITY_ABORT with empty Conflicts: expected fallback message, got:\n%s", output)
-	}
-	// Should still emit the main friendly block.
-	if !strings.Contains(output, "OPTION 1: Let NFTBan Take Control") {
-		t.Errorf("V126.2 report() FAILED_AUTHORITY_ABORT with empty Conflicts: friendly block missing OPTION 1 header")
-	}
-	// v1.241 row 501: no SSH port recorded -> the sentence names no number.
-	if !strings.Contains(output, "that accepts the detected SSH port.") {
-		t.Errorf("v1.241 row 501: SSH sentence without a recorded port missing, got:\n%s", output)
+	if !strings.Contains(output, "Conflicting firewall detected: see ") {
+		t.Errorf("no fallback message, got:\n%s", output)
 	}
 }

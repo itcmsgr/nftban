@@ -41,7 +41,7 @@ func authoritativeMock() *executor.MockExecutor {
 }
 
 func TestClassify_Update(t *testing.T) {
-	decision := Classify(authoritativeMock(), nil, detect.PanelNone, false, false, newTestLogger())
+	decision := Classify(authoritativeMock(), nil, detect.PanelNone, newTestLogger())
 	if decision != Update {
 		t.Errorf("decision = %s, want UPDATE", decision)
 	}
@@ -51,7 +51,7 @@ func TestClassify_Update_WithConflicts(t *testing.T) {
 	// UPDATE takes priority even if conflicts exist
 	mock := authoritativeMock()
 	conflicts := []detect.Conflict{{Name: "firewalld", Active: true}}
-	decision := Classify(mock, conflicts, detect.PanelNone, false, false, newTestLogger())
+	decision := Classify(mock, conflicts, detect.PanelNone, newTestLogger())
 	if decision != Update {
 		t.Errorf("decision = %s, want UPDATE (table+chain+daemon exist, ignoring conflicts)", decision)
 	}
@@ -60,53 +60,24 @@ func TestClassify_Update_WithConflicts(t *testing.T) {
 func TestClassify_Fresh(t *testing.T) {
 	mock := executor.NewMockExecutor()
 	// No NFTBan table, no daemon, no conflicts
-	decision := Classify(mock, nil, detect.PanelNone, false, false, newTestLogger())
+	decision := Classify(mock, nil, detect.PanelNone, newTestLogger())
 	if decision != Fresh {
 		t.Errorf("decision = %s, want FRESH", decision)
 	}
 }
 
-func TestClassify_Takeover_EnvVar(t *testing.T) {
-	mock := executor.NewMockExecutor()
-	mock.Env["NFTBAN_TAKEOVER"] = "1"
-
-	conflicts := []detect.Conflict{{Name: "CSF", Active: true}}
-	decision := Classify(mock, conflicts, detect.PanelNone, false, false, newTestLogger())
-	if decision != Takeover {
-		t.Errorf("decision = %s, want TAKEOVER (env var)", decision)
-	}
-}
-
-func TestClassify_Takeover_Flag(t *testing.T) {
-	mock := executor.NewMockExecutor()
-
-	conflicts := []detect.Conflict{{Name: "UFW", Active: true}}
-	decision := Classify(mock, conflicts, detect.PanelNone, true, false, newTestLogger())
-	if decision != Takeover {
-		t.Errorf("decision = %s, want TAKEOVER (--takeover flag)", decision)
-	}
-}
-
-// PR-22B: panel detection ALONE no longer auto-approves takeover.
-// Operators must pass --panel-auto-takeover explicitly.
-func TestClassify_PanelDetected_NoFlag_Aborts(t *testing.T) {
-	mock := executor.NewMockExecutor()
-
-	conflicts := []detect.Conflict{{Name: "firewalld", Active: true}}
-	decision := Classify(mock, conflicts, detect.PanelCPanel, false, false /* panelAutoApprove */, newTestLogger())
-	if decision != Abort {
-		t.Errorf("decision = %s, want ABORT — panel alone must not grant takeover (PR-22B audit fix)", decision)
-	}
-}
-
-// PR-22B: panel auto-approve works ONLY when the explicit flag is set.
-func TestClassify_PanelDetected_WithFlag_Takesover(t *testing.T) {
-	mock := executor.NewMockExecutor()
-
-	conflicts := []detect.Conflict{{Name: "firewalld", Active: true}}
-	decision := Classify(mock, conflicts, detect.PanelCPanel, false, true /* panelAutoApprove */, newTestLogger())
-	if decision != Takeover {
-		t.Errorf("decision = %s, want TAKEOVER (panel + explicit --panel-auto-takeover)", decision)
+// v1.242 (owner 2026-12-28): another firewall always means ABORT on a new installation; neither the
+// variables nor a control panel change that.
+func TestClassify_OtherFirewallAlwaysAborts(t *testing.T) {
+	for _, panel := range []detect.PanelType{detect.PanelNone, detect.PanelCPanel} {
+		mock := executor.NewMockExecutor()
+		mock.Env["NFTBAN_TAKEOVER"] = "1"
+		mock.Env["NFTBAN_PANEL_AUTO_TAKEOVER"] = "1"
+		for _, n := range []string{"UFW", "firewalld", "CSF", "iptables"} {
+			if d := Classify(mock, []detect.Conflict{{Name: n, Active: true}}, panel, newTestLogger()); d != Abort {
+				t.Errorf("%s, panel %s: decision = %s, want ABORT", n, panel, d)
+			}
+		}
 	}
 }
 
@@ -114,7 +85,7 @@ func TestClassify_Abort(t *testing.T) {
 	mock := executor.NewMockExecutor()
 
 	conflicts := []detect.Conflict{{Name: "CSF", Active: true}}
-	decision := Classify(mock, conflicts, detect.PanelNone, false, false, newTestLogger())
+	decision := Classify(mock, conflicts, detect.PanelNone, newTestLogger())
 	if decision != Abort {
 		t.Errorf("decision = %s, want ABORT (conflicts, no approval)", decision)
 	}
@@ -130,7 +101,7 @@ func TestClassify_Ambiguous_OrphanTable(t *testing.T) {
 	mock.RunResults["nft:list:chain:ip:nftban:input"] = executor.Result{ExitCode: 0}
 	// Daemon NOT active.
 
-	decision := Classify(mock, nil, detect.PanelNone, false, false, newTestLogger())
+	decision := Classify(mock, nil, detect.PanelNone, newTestLogger())
 	if decision != Ambiguous {
 		t.Errorf("decision = %s, want AMBIGUOUS (orphan table without active daemon) — PR-22B audit fix", decision)
 	}
@@ -143,7 +114,7 @@ func TestClassify_Ambiguous_DaemonWithoutTable(t *testing.T) {
 	mock.Services[NftbanDaemonUnit] = true
 	// No table.
 
-	decision := Classify(mock, nil, detect.PanelNone, false, false, newTestLogger())
+	decision := Classify(mock, nil, detect.PanelNone, newTestLogger())
 	if decision != Ambiguous {
 		t.Errorf("decision = %s, want AMBIGUOUS (daemon active without kernel table)", decision)
 	}
@@ -157,7 +128,7 @@ func TestClassify_Ambiguous_TableWithoutChain(t *testing.T) {
 	mock.NftTables["ip:nftban"] = true
 	mock.RunResults["nft:list:chain:ip:nftban:input"] = executor.Result{ExitCode: 1, Stderr: "no such chain"}
 
-	decision := Classify(mock, nil, detect.PanelNone, false, false, newTestLogger())
+	decision := Classify(mock, nil, detect.PanelNone, newTestLogger())
 	if decision != Ambiguous {
 		t.Errorf("decision = %s, want AMBIGUOUS (table without chain is orphan) — PR-22B audit fix", decision)
 	}
@@ -174,57 +145,19 @@ func TestClassify_OrphanArtifactsDoNotOverrideUnapprovedConflict(t *testing.T) {
 		mock := executor.NewMockExecutor()
 		setup(mock)
 		conflicts := []detect.Conflict{{Name: "UFW", Active: true}}
-		if d := Classify(mock, conflicts, detect.PanelNone, false, false, newTestLogger()); d != Abort {
+		if d := Classify(mock, conflicts, detect.PanelNone, newTestLogger()); d != Abort {
 			t.Errorf("%s + unapproved UFW: decision = %s, want ABORT", name, d)
-		}
-		if d := Classify(mock, conflicts, detect.PanelNone, true, false, newTestLogger()); d != Takeover {
-			t.Errorf("%s + UFW + --takeover: decision = %s, want TAKEOVER (the path that disables the conflict)", name, d)
 		}
 		// The repair of a previously authorized installation (f2-p8-u2604: upgrade interrupted
 		// after a takeover; UFW's iptables-nft tables still loaded) proceeds; approval still wins.
-		if d := ClassifyWithPriorGrant(mock, conflicts, detect.PanelNone, false, false, true, newTestLogger()); d != Ambiguous {
+		if d := ClassifyWithPriorGrant(mock, conflicts, detect.PanelNone, true, newTestLogger()); d != Ambiguous {
 			t.Errorf("%s + conflict + prior grant: decision = %s, want AMBIGUOUS (repair)", name, d)
-		}
-		if d := ClassifyWithPriorGrant(mock, conflicts, detect.PanelNone, true, false, true, newTestLogger()); d != Takeover {
-			t.Errorf("%s + conflict + prior grant + --takeover: decision = %s, want TAKEOVER", name, d)
 		}
 	}
 	// No orphan artifact: a prior grant alone never bypasses the refusal.
 	if d := ClassifyWithPriorGrant(executor.NewMockExecutor(), []detect.Conflict{{Name: "UFW", Active: true}},
-		detect.PanelNone, false, false, true, newTestLogger()); d != Abort {
+		detect.PanelNone, true, newTestLogger()); d != Abort {
 		t.Errorf("conflict + prior grant, no artifact: decision = %s, want ABORT", d)
-	}
-}
-
-// CONTRACT CHANGED 2026-08-11 (CSF-CLOSE-4). This previously asserted
-// "UPDATE wins ... (overrides everything)" even with forceApprove=true.
-// Runtime proof (el9-clean, R3-P1 #3) showed that rule left NFTBan and CSF
-// BOTH effective — 65 nftban rules alongside 129 CSF rules — with
-// DisableConflicts never entered, rc=0 and status=PROTECTED. Explicit
-// operator approval was being discarded by the decision layer.
-//
-//	NFTBAN OWNING THE FIREWALL != NOTHING ELSE DOES
-//
-// The safety property worth keeping is narrower and is asserted below:
-// UPDATE still wins when takeover was NOT explicitly approved, so routine
-// upgrades on a host that merely has another firewall installed never turn
-// destructive.
-func TestClassify_Priority_ExplicitApprovalContestsUpdate(t *testing.T) {
-	mock := authoritativeMock()
-	conflicts := []detect.Conflict{
-		{Name: "CSF", Active: true},
-		{Name: "UFW", Active: true},
-		{Name: "firewalld", Active: true},
-	}
-
-	// Explicitly approved takeover MUST contest, not silently update.
-	if d := Classify(mock, conflicts, detect.PanelCPanel, true, true, newTestLogger()); d != Takeover {
-		t.Errorf("explicit approval with active conflicts = %s, want TAKEOVER", d)
-	}
-
-	// NEGATIVE CONTROL: without explicit approval the old priority holds.
-	if d := Classify(mock, conflicts, detect.PanelCPanel, false, false, newTestLogger()); d != Update {
-		t.Errorf("unapproved run with conflicts = %s, want UPDATE (upgrades stay safe)", d)
 	}
 }
 

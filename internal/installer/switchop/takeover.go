@@ -32,8 +32,8 @@ import (
 // TakeoverBackupDir is the backup the last DisableConflicts wrote ("" = none), for the summary.
 var TakeoverBackupDir string
 
-// TakeoverBackup writes (and verifies) the pre-takeover backup without changing anything
-// (v1.240: the takeover plan / container-runtime stop in phaseDetect).
+// TakeoverBackup writes (and verifies) the backup of another firewall without changing anything
+// (v1.242: an installation refused beside it).
 func TakeoverBackup(exec executor.Executor, conflicts []detect.Conflict) (string, error) {
 	return takeoverBackupFn(exec, conflicts)
 }
@@ -54,12 +54,13 @@ var takeoverBackupFn = func(exec executor.Executor, conflicts []detect.Conflict)
 			paths = nil // one copy per firewall (CSF has csf + lfd units)
 		}
 		seen["paths|"+c.Name] = true
-		entries = append(entries, backupEntry{Name: c.Name, Unit: c.Service, Paths: paths, Detail: "active conflict, takeover"})
+		entries = append(entries, backupEntry{Name: c.Name, Unit: c.Service, Paths: paths, Detail: "other firewall"})
 	}
-	return writeConflictsBackup(exec, entries, "takeover", true, time.Now())
+	return writeConflictsBackup(exec, entries, "install", true, time.Now())
 }
 
 // DisableConflicts stops, disables, and masks all conflicting firewalls.
+// v1.242 (owner 2026-12-28): nothing calls it any more. NFTBan never changes another firewall.
 // For CSF conflicts on DirectAdmin servers, also disarms CustomBuild so
 // that `./build update` does not re-enable CSF.
 func DisableConflicts(exec executor.Executor, conflicts []detect.Conflict, panel detect.PanelType, log *logging.Logger) error {

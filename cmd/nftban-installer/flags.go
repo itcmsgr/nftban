@@ -145,7 +145,7 @@ func parseFlags() *config {
 	// assertion failures and is semantically "completed-with-warnings", not
 	// a failed-install recovery scenario. Default OFF.
 	flag.BoolVar(&cfg.allowRecommit, "allow-recommit", false, "Explicitly authorize re-running phases on a completed install state (V125 R-4 + V126 Lane A companion to --force). Required together with --force when install_state is COMMITTED or DEGRADED. DEGRADED state means the install completed with non-fatal assertion failures — it is still a completed install for safety-gate purposes. For genuine failed installs (StateFailedSwitch/Rebuild/Render/etc.) use --force without --allow-recommit (recovery flow) or use --repair to resume from last failed phase.")
-	flag.BoolVar(&cfg.takeover, "takeover", false, "Approve takeover of conflicting firewalls (same as NFTBAN_TAKEOVER=1). UFW-only host: backup + access-change preview + plan id, UFW stays active; apply with NFTBAN_TAKEOVER=apply NFTBAN_TAKEOVER_CONFIRM=<plan id>. Active container runtime: stops after the backup")
+	flag.BoolVar(&cfg.takeover, "takeover", false, "No effect any more: NFTBan never stops, disables or changes another firewall (also NFTBAN_TAKEOVER)")
 	flag.BoolVar(&cfg.dryRun, "dry-run", false, "Show what would happen without changes")
 	flag.BoolVar(&cfg.verbose, "verbose", false, "Full diagnostic logging")
 	flag.BoolVar(&cfg.quiet, "quiet", false, "Minimal output")
@@ -163,7 +163,7 @@ func parseFlags() *config {
 	flag.BoolVar(&cfg.forceDeleteOperatorConfig, "force-delete-operator-config", false, "With --purge, also delete .conf.local. Explicit destructive-intent flag. Plan-only in PR-22.")
 	flag.BoolVar(&cfg.restorePriorAuthority, "restore-prior-authority", false, "Restore pre-install external firewall authority. Requires recorded prior-authority record. Plan-only in PR-22.")
 	// v1.100 PR-22B: explicit panel-auto-takeover gate (see config field doc).
-	flag.BoolVar(&cfg.panelAutoTakeover, "panel-auto-takeover", false, "Allow control-panel presence to auto-approve takeover of conflicting firewalls. Default OFF. Set explicitly to preserve pre-PR-22B behaviour.")
+	flag.BoolVar(&cfg.panelAutoTakeover, "panel-auto-takeover", false, "No effect on an installation or update any more (also NFTBAN_PANEL_AUTO_TAKEOVER). Only read with --mode=restore")
 	// v1.100 Amendment 2: --accept-orphan-nftban — explicit-intent
 	// orphan restore. CLI argv only; no env mirror; help text MUST NOT
 	// include "force" or "override" (Amendment 2 §55).

@@ -1706,7 +1706,7 @@ if [ -x "\$NFTBAN_INSTALLER" ]; then
         # Prior message advised "NFTBAN_TAKEOVER=1 nftban-installer --rpm --mode=\$INSTALL_MODE"
         # which required operator to know \$INSTALL_MODE value and the --rpm flag.
         # New canonical command is sudo-safe and unified across DEB/RPM:
-        #   sudo NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair
+        #   /usr/lib/nftban/bin/nftban-installer --repair (after the conflict is resolved)
         # See AUDIT_190_LIFECYCLE/V126_2_INSTALL_ABORT_UX_HOTFIX_SCOPE.md (REV 4).
         :
     else
@@ -1978,8 +1978,9 @@ echo "[NFTBan ERROR] PACKAGE STEP FAILED: the NFTBan installer ended with exit \
 if [ "\$INSTALLER_EXIT" -eq 127 ]; then
     echo "[NFTBan ERROR] To recover, install the package again: dnf reinstall <the nftban .rpm file>"
 elif [ "\$INSTALLER_EXIT" -eq 3 ]; then
-    echo "[NFTBan ERROR] To recover, choose the firewall owner first (OPTION 1 above):"
-    echo "[NFTBan ERROR]   sudo NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair"
+    echo "[NFTBan ERROR] Another firewall is active or starts at boot (see above). NFTBan did not change it."
+    echo "[NFTBan ERROR] To recover, resolve the firewall conflict manually, then:"
+    echo "[NFTBan ERROR]   /usr/lib/nftban/bin/nftban-installer --repair"
 elif [ "\$INSTALLER_EXIT" -eq 75 ]; then
     echo "[NFTBan ERROR] To recover, wait until no other NFTBan installer is running, then:"
     echo "[NFTBan ERROR]   /usr/lib/nftban/bin/nftban-installer --repair"

@@ -85,10 +85,14 @@ type backupEntry struct {
 //
 // Any failure returns an error and the caller must change nothing.
 func writeConflictsBackup(exec executor.Executor, entries []backupEntry, suffix string, withRules bool, now time.Time) (string, error) {
-	if !exec.FileExists(ConflictsBackupBase) {
-		return "", fmt.Errorf("backup location %s does not exist (check: nftban fhs)", ConflictsBackupBase)
+	base := ConflictsBackupBase
+	if !exec.FileExists(base) {
+		if !withRules {
+			return "", fmt.Errorf("backup location %s does not exist (check: nftban fhs)", base)
+		}
+		base = "/root" // a new installation from source: NFTBan's data folder is not there yet
 	}
-	dir := fmt.Sprintf("%s/conflicts_fix_%s_%s", ConflictsBackupBase, now.UTC().Format("20060102_150405"), suffix)
+	dir := fmt.Sprintf("%s/conflicts_fix_%s_%s", base, now.UTC().Format("20060102_150405"), suffix)
 	if err := exec.MkdirAll(dir, 0o700); err != nil {
 		return "", fmt.Errorf("cannot create %s: %w", dir, err)
 	}
@@ -113,6 +117,16 @@ func writeConflictsBackup(exec executor.Executor, entries []backupEntry, suffix 
 			manifest = append(manifest, p.save+": "+f)
 			restore = append(restore, p.restore+" < "+f)
 		}
+	}
+	if withRules && exec.CommandExists("nft") {
+		r := exec.Run("nft", "list", "ruleset")
+		if r.ExitCode != 0 {
+			return "", fmt.Errorf("nft list ruleset failed (exit %d): %s", r.ExitCode, strings.TrimSpace(r.Stderr))
+		}
+		if err := exec.WriteFileAtomic(dir+"/nft-ruleset.txt", []byte(r.Stdout), 0o600); err != nil {
+			return "", fmt.Errorf("cannot write %s/nft-ruleset.txt: %w", dir, err)
+		}
+		manifest = append(manifest, "nft rules (for reading): "+dir+"/nft-ruleset.txt")
 	}
 	for _, e := range entries {
 		for _, p := range e.Paths {
@@ -219,6 +233,7 @@ func VerifyBackup(exec executor.Executor, dir string) error {
 }
 
 // DisableDormant backs up, then disables and masks every dormant competing firewall.
+// v1.242 (owner 2026-12-28): nothing calls it any more. NFTBan never changes another firewall.
 // now is injected for tests.
 func DisableDormant(exec executor.Executor, dormant []extfw.Dormant, now time.Time, log *logging.Logger) DormantResult {
 	var res DormantResult

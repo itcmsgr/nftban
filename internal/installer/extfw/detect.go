@@ -662,8 +662,7 @@ const ufwConfPath = "/etc/ufw/ufw.conf"
 
 // Dormant is a competing firewall that is installed but does not enforce now (v1.240,
 // BUG-INSTALL-ABORTS-ON-INSTALLED-BUT-INACTIVE-UFW). Owner rule: NFTBan is the sole firewall
-// authority, so it is disabled and masked (after a backup) so it cannot start at boot; it is
-// never a reason to abort the install.
+// authority. v1.242 (owner 2026-12-28): NFTBan never changes it; it is only reported.
 type Dormant struct {
 	Name Name `json:"name"`
 	// Unit is the systemd unit that would start it at boot.
@@ -701,6 +700,22 @@ func DetectDormant(exec executor.Executor) []Dormant {
 		out = append(out, Dormant{Name: NameFirewalld, Unit: "firewalld.service", Paths: []string{"/etc/firewalld"}, Detail: d})
 	}
 	return out
+}
+
+// UFWStartsAtBoot reports whether ufw is installed and switched on (ENABLED=yes) and its unit is
+// not masked: it filters now or after the next boot.
+func UFWStartsAtBoot(exec executor.Executor) bool {
+	b, err := exec.ReadFile(ufwConfPath)
+	if err != nil || !exec.CommandExists("ufw") || unitMasked(exec, "ufw.service") {
+		return false
+	}
+	on := false
+	for _, line := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "ENABLED="); ok {
+			on = strings.EqualFold(strings.Trim(strings.TrimSpace(v), "\"'"), "yes")
+		}
+	}
+	return on
 }
 
 // unitMasked reports whether the unit is masked: /etc/systemd/system/<unit> exists and reads as

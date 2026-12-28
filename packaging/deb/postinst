@@ -1498,7 +1498,7 @@ _nftban_migrate_reports_to_log() {
                 # as the single source of truth. Postinst MUST NOT duplicate the message.
                 #
                 # The canonical recovery path is sudo-safe and unified across DEB/RPM:
-                #   sudo NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair
+                #   /usr/lib/nftban/bin/nftban-installer --repair (after the conflict is resolved)
                 # v1.242: this script then fails (_nftban_package_result), so dpkg --configure -a
                 # finishes the package after the repair.
                 # See AUDIT_190_LIFECYCLE/V126_2_INSTALL_ABORT_UX_HOTFIX_SCOPE.md (REV 4).
@@ -1784,9 +1784,9 @@ _nftban_migrate_reports_to_log() {
                 log_error "To recover, install the package again: dpkg -i <the nftban .deb file>"
                 return 1
             elif [ "$1" -eq 3 ]; then
-                log_error "To recover, choose the firewall owner first (OPTION 1 above):"
-                log_error "  1. sudo NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair"
-                log_error "     (UFW: this prints a plan; run the confirm command that it shows)"
+                log_error "Another firewall is active or starts at boot (see above). NFTBan did not change it."
+                log_error "To recover, resolve the firewall conflict manually, then:"
+                log_error "  1. /usr/lib/nftban/bin/nftban-installer --repair"
                 log_error "  2. dpkg --configure -a     (finishes the package)"
             elif [ "$1" -ne 75 ] && [ "$_pr_class" = "REPAIR" ]; then
                 log_error "To recover, remove the cause named above, then:"
