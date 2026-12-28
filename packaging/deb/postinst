@@ -802,6 +802,91 @@ nftban_forward_unmanaged_preflight() {
     fi
     return 1
 }
+
+# v1.242 (owner 2026-12-28): NFTBan never stops, disables or changes another firewall.
+# A new installation and nftban enable find it, back it up, say so and stop.
+# Only services and their own switch are read, no rules: installed but switched-off tools, left-over
+# configuration files, nftables itself and container networking are no conflict.
+_nxf_unit() { # <unit>... -> "running" or "boot" (starts at the next boot); rc 1: neither
+    for _nxf_u in "$@"; do
+        systemctl is-active --quiet "$_nxf_u" 2>/dev/null && { echo running; return 0; }
+    done
+    for _nxf_u in "$@"; do
+        systemctl is-enabled --quiet "$_nxf_u" 2>/dev/null && { echo boot; return 0; }
+    done
+    return 1
+}
+# One line per other firewall: "<name> running" or "<name> boot".
+nftban_exclusive_firewall_conflicts() {
+    # ufw.service is active also when ufw is switched off: its own switch decides.
+    if command -v ufw >/dev/null 2>&1 && grep -Eiq "^[[:space:]]*ENABLED=[\"']?yes" "${NFTBAN_XF_ROOT:-}/etc/ufw/ufw.conf" 2>/dev/null \
+       && [ "$(systemctl is-enabled ufw.service 2>/dev/null)" != masked ]; then
+        echo "ufw $(_nxf_unit ufw.service || echo running)"
+    fi
+    _nxf_s=$(_nxf_unit firewalld.service) && echo "firewalld $_nxf_s"
+    _nxf_s=$(_nxf_unit csf.service lfd.service) && echo "CSF $_nxf_s"
+    _nxf_s=$(_nxf_unit iptables.service ip6tables.service netfilter-persistent.service) && echo "iptables $_nxf_s"
+    return 0
+}
+# Copy of the configuration and the loaded rules in a new folder only root can read. Prints the
+# folder; rc 1 with the reason on stdout when it is not complete. Changes no firewall.
+_nxf_backup() {
+    _nxf_d=$(umask 077; mktemp -d "${NFTBAN_XF_BACKUP_BASE:-/root}/nftban-firewall-backup-$(date -u +%Y%m%d_%H%M%S)-XXXXXX" 2>/dev/null) \
+        || { echo "no folder could be made in ${NFTBAN_XF_BACKUP_BASE:-/root}"; return 1; }
+    (
+        umask 077
+        mkdir "$_nxf_d/files" || exit 1
+        cd "${NFTBAN_XF_ROOT:-}/" || exit 1
+        for _nxf_p in etc/ufw etc/default/ufw etc/firewalld etc/csf etc/sysconfig/iptables etc/sysconfig/ip6tables etc/iptables; do
+            [ -e "$_nxf_p" ] || continue
+            cp -a --parents -- "$_nxf_p" "$_nxf_d/files/" || exit 1
+            find "$_nxf_p" -type f -exec sha256sum {} + >> "$_nxf_d/SHA256SUMS" || exit 1
+        done
+        for _nxf_c in "nft list ruleset" iptables-save ip6tables-save; do
+            command -v "${_nxf_c%% *}" >/dev/null 2>&1 || continue
+            case "$_nxf_c" in
+                nft*) nft list ruleset > "$_nxf_d/nft-ruleset.txt" || exit 1 ;;
+                *)    "$_nxf_c" > "$_nxf_d/$_nxf_c.txt" || exit 1 ;;
+            esac
+        done
+        [ -s "$_nxf_d/SHA256SUMS" ] || exit 0
+        cd "$_nxf_d/files" && sha256sum -c --status ../SHA256SUMS
+    ) >/dev/null 2>&1 || { echo "the copy in $_nxf_d is not complete"; return 1; }
+    echo "$_nxf_d"
+}
+# nftban_exclusive_firewall_preflight <Installation|Activation>: rc 0 without another firewall;
+# else backup, message, rc 1. Nothing is stopped, disabled or changed.
+nftban_exclusive_firewall_preflight() {
+    _nxf_list=$(nftban_exclusive_firewall_conflicts)
+    [ -n "$_nxf_list" ] || return 0
+    _nxf_names=$(printf '%s\n' "$_nxf_list" | awk '{printf "%s%s", (NR > 1 ? ", " : ""), $1}')
+    _nxf_boot=$(printf '%s\n' "$_nxf_list" | awk '$2 == "boot" {printf "%s%s", (n++ ? ", " : ""), $1}')
+    if _nxf_where=$(_nxf_backup); then _nxf_res=SUCCESS; else _nxf_res="FAILED ($_nxf_where)"; _nxf_where=none; fi
+    {
+        echo ""
+        echo "NFTBan — $1 Stopped"
+        echo "══════════════════════════════════════════════"
+        echo ""
+        echo "Conflicting firewall detected: $_nxf_names"
+        echo ""
+        echo "NFTBan requires exclusive firewall management."
+        echo ""
+        echo "Existing configuration backup: $_nxf_res"
+        echo "Backup location: $_nxf_where"
+        echo ""
+        if printf '%s\n' "$_nxf_list" | grep ' running$' >/dev/null; then echo "Your existing firewall remains active."; fi
+        [ -z "$_nxf_boot" ] || echo "Not running now, but set to start at the next boot: $_nxf_boot"
+        echo "No firewall rules have been modified."
+        echo ""
+        echo "Please resolve the firewall conflict manually"
+        echo "before continuing $(printf '%s' "$1" | tr 'IA' 'ia')."
+        echo ""
+        echo "Ensure you have recovery access before making"
+        echo "changes to your existing firewall."
+        echo ""
+    } >&2
+    return 1
+}
 # End of inlined nftban_immutable_owned library.
 # == END GENERATED immutable-owned lib ==
 

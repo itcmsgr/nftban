@@ -890,6 +890,11 @@ trap '_nftban_rc=\$?; if [ "\$_nftban_rc" -ne 0 ]; then nftban_immut_relock_owne
 if [ "\$1" -ge 2 ] 2>/dev/null; then
     nftban_lock_bridge_preflight upgrade "\$(head -n 1 /usr/lib/nftban/VERSION 2>/dev/null)" || exit 1
 fi
+# v1.242 (owner 2026-12-28): a new installation stops beside another firewall. An existing
+# NFTBan (its VERSION file is there) is never stopped for this.
+if [ "\$1" -eq 1 ] 2>/dev/null && [ ! -e /usr/lib/nftban/VERSION ]; then
+    nftban_exclusive_firewall_preflight Installation || exit 1
+fi
 # v1.235 C20 (owner D5): stop before the rebuild would erase forward rules NFTBan did
 # not create (srv1-class Docker hosts). Nothing has changed yet; the trap above relocks.
 # Every install and upgrade (owner 2026-10-08): confirmed absence proceeds; unmanaged
@@ -1007,7 +1012,6 @@ if command -v iptables >/dev/null 2>&1 || command -v ip6tables >/dev/null 2>&1; 
         echo "[i] INFO: iptables-nft detected (advisory)"
         echo "    iptables-nft translates iptables rules into nftables and may"
         echo "    create conflicting tables (e.g. 'ip filter')."
-        echo "    Recommended: switch to iptables-legacy or remove iptables-nft"
     else
         echo "[i] INFO: iptables detected (co-exists with nftables)"
         echo "    iptables-legacy uses a separate kernel API from nftables."
@@ -1058,14 +1062,14 @@ nftban_fw_pkg_wording() {
     if [ "\$fw_active" -eq 1 ]; then
         echo "[!] WARNING: \$fw_name is installed and ACTIVE (conflicts with nftables)"
         echo "    NFTBan manages nftables directly. An active \$fw_name will conflict."
-        echo "    Recommended: \$fw_remove (or stop/disable \$fw_unit)"
+        echo "    NFTBan does not change \$fw_name. Please resolve the conflict manually."
         LEGACY_FOUND=1
     elif [ "\$fw_masked" -eq 1 ]; then
         echo "[i] INFO: \$fw_name is installed but masked — will not start; acceptable"
     elif [ "\$fw_enabled" -eq 1 ]; then
         echo "[!] WARNING: \$fw_name is installed and enabled but inactive"
         echo "    It will start on boot and may then conflict with NFTBan."
-        echo "    Recommended: disable \$fw_unit if unused"
+        echo "    NFTBan does not change \$fw_name. Please resolve the conflict manually."
     else
         echo "[i] INFO: \$fw_name is installed but inactive — no conflict now"
         echo "    Remove (\$fw_remove) or keep it disabled."
@@ -1115,52 +1119,14 @@ fi
 echo ""
 echo "Checking for conflicting firewall services..."
 
-CONFLICTS_FOUND=0
-
-# Check firewalld
-if systemctl is-active firewalld >/dev/null 2>&1; then
-    echo "[!] WARNING: firewalld is ACTIVE"
-    echo "    NFTBan manages nftables directly and may conflict with firewalld."
-    echo "    Recommended action:"
-    echo "      systemctl stop firewalld"
-    echo "      systemctl disable firewalld"
-    echo ""
-    CONFLICTS_FOUND=1
-fi
-
-# Check ufw
-if command -v ufw >/dev/null 2>&1; then
-    if LANGUAGE="" LC_ALL=C ufw status 2>/dev/null | grep -q "Status: active"; then
-        echo "[!] WARNING: ufw is ACTIVE"
-        echo "    NFTBan manages nftables directly and may conflict with ufw."
-        echo "    Recommended action:"
-        echo "      ufw disable"
-        echo ""
-        CONFLICTS_FOUND=1
-    fi
-fi
-
-# Check iptables services - differentiate iptables-nft (conflict) vs iptables-legacy (OK)
-for svc in iptables ip6tables; do
-    if systemctl is-active \$svc >/dev/null 2>&1; then
-        IPT_SVC_VERSION=\$(iptables --version 2>/dev/null || echo "")
-        if echo "\$IPT_SVC_VERSION" | grep -q "nf_tables"; then
-            echo "[!] WARNING: \$svc service is ACTIVE (iptables-nft backend)"
-            echo "    iptables-nft creates nftables tables that may conflict with NFTBan."
-            echo "    Recommended action:"
-            echo "      systemctl stop \$svc"
-            echo "      systemctl disable \$svc"
-            echo ""
-            CONFLICTS_FOUND=1
-        else
-            echo "[i] INFO: \$svc service is ACTIVE (iptables-legacy backend)"
-            echo "    iptables-legacy co-exists with nftables (separate kernel APIs)."
-            echo "    cPanel/WHM, CSF/LFD, and cPHulk may require this service."
-        fi
-    fi
-done
-
-if [ \$CONFLICTS_FOUND -eq 0 ]; then
+# A new installation has stopped above. Here an existing NFTBan is updated: only reported.
+CONFLICTS=\$(nftban_exclusive_firewall_conflicts)
+if [ -n "\$CONFLICTS" ]; then
+    echo "[!] WARNING: another firewall is active or starts at the next boot:"
+    printf '%s\n' "\$CONFLICTS" | sed 's/ running\$/ (active)/; s/ boot\$/ (starts at the next boot)/; s/^/      /'
+    echo "    NFTBan requires exclusive firewall management. The update continues and does not change it."
+    echo "    Please resolve the conflict manually."
+else
     echo "[✓] No conflicting firewall services detected"
 fi
 
@@ -1216,19 +1182,6 @@ if [ \$PREREQ_FAILED -eq 1 ]; then
     # Print root cause to stderr as well (survives RPM/DNF noise)
     [ -n "\$PREREQ_ERRORS" ] && echo "NFTBan: \$PREREQ_ERRORS" >&2
     exit 1
-fi
-
-if [ \$CONFLICTS_FOUND -eq 1 ]; then
-    echo "[!] WARNING: Firewall conflicts detected"
-    echo ""
-    echo "NFTBan can still be installed, but conflicts may cause issues."
-    echo "Recommended: Disable conflicting firewalls before continuing."
-    echo ""
-    echo "To proceed anyway, you can ignore this warning."
-    echo "To abort installation, press Ctrl+C now (waiting 10 seconds)..."
-    echo "════════════════════════════════════════════════════════════════════════════════"
-    echo ""
-    sleep 10
 fi
 
 echo "[✓] All critical prerequisites satisfied"
