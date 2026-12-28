@@ -177,7 +177,7 @@ jobs:
           echo "All binaries validated successfully"
 
       - name: Upload binaries
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: go-binaries
           path: bin/
@@ -363,7 +363,7 @@ jobs:
           echo "All RPM packages validated successfully"
 
       - name: Upload RPM packages (${{ matrix.distro }})
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rpm-${{ matrix.distro }}
           path: dist/packages/*.rpm
@@ -384,7 +384,7 @@ jobs:
           done
 
       - name: Upload RPM parity metadata (${{ matrix.distro }})
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: parity-rpm-${{ matrix.distro }}
           path: dist/parity/rpm-${{ matrix.distro }}-meta.txt
@@ -537,7 +537,7 @@ jobs:
           echo "All DEB packages validated successfully"
 
       - name: Upload DEB packages (${{ matrix.distro }})
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: deb-${{ matrix.distro }}
           path: dist/packages/*.deb
@@ -558,7 +558,7 @@ jobs:
           done
 
       - name: Upload DEB parity metadata (${{ matrix.distro }})
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: parity-deb-${{ matrix.distro }}
           path: dist/parity/deb-${{ matrix.distro }}-meta.txt
@@ -823,7 +823,7 @@ jobs:
 
       - name: Upload RPM parity install artifacts (${{ matrix.distro }})
         if: always() && steps.download.outcome == 'success'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: parity-rpm-install-${{ matrix.distro }}
           path: parity-out/rpm-${{ matrix.distro }}-*.txt
@@ -1132,7 +1132,7 @@ jobs:
 
       - name: Upload DEB parity install artifacts (${{ matrix.distro }})
         if: always() && steps.download.outcome == 'success'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: parity-deb-install-${{ matrix.distro }}
           path: parity-out/deb-${{ matrix.distro }}-*.txt
@@ -1247,7 +1247,7 @@ jobs:
 
       - name: Upload matrix log
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lifecycle-layer-a-${{ matrix.label }}
           path: matrix.log
