@@ -233,8 +233,12 @@ func loadBlacklistFile(filePath string, ipv4Set, ipv6Set util.Set[string]) error
 // loadBlacklistFileTyped loads IPs from a single blacklist file into typed
 // maps, preserving IsCIDR semantics from feeds.ParsedEntry.
 func loadBlacklistFileTyped(filePath string, ipv4, ipv6 map[string]BlacklistEntry) error {
-	return util.LoadLines(filePath, func(line string) error {
+	// v1.242: a damaged file (binary data, a web page, more unusable lines than bans) is told to the
+	// caller; what is usable in it is loaded all the same. An empty file is the administrator's choice.
+	var check feeds.ListCheck
+	err := util.LoadLines(filePath, func(line string) error {
 		entry := feeds.ParseFeedLineSilent(line)
+		check.Line(line, entry != nil)
 		if entry == nil {
 			return nil
 		}
@@ -249,6 +253,10 @@ func loadBlacklistFileTyped(filePath string, ipv4, ipv6 map[string]BlacklistEntr
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	return check.OwnFileErr()
 }
 
 // AddIP adds an IP to the appropriate blacklist file

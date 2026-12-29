@@ -340,7 +340,7 @@ content_emergency() {  # <why the projection is not in force> <validator>
 
 mode_content() {
     local STATE="${STATE_DIR}/boot-content.state"
-    local validate="${NFTBAN_VALIDATE:-/usr/lib/nftban/bin/nftban-validate}" work rc=0 sum infra irc lerr w t0
+    local validate="${NFTBAN_VALIDATE:-/usr/lib/nftban/bin/nftban-validate}" work rc=0 sum infra irc lerr w t0 unread
     # Kernel bypass: the unit is already held by ConditionKernelCommandLine=!nftban=disabled;
     # checked here too, so no other start path can load the emergency ruleset under the bypass.
     for w in $(cat "${NFTBAN_PROC_CMDLINE:-/proc/cmdline}" 2>/dev/null); do
@@ -373,6 +373,9 @@ mode_content() {
         rm -rf -- "$work"; return 0
     fi
     sum="$(grep -m1 '^RULESET_CONTENT' "$work/content.err" 2>/dev/null)"
+    # v1.242: a damaged or unreadable list is left out; at boot there is no earlier content to keep.
+    unread="$(sed -n 's/^RULESET_UNREAD //p' "$work/content.err" 2>/dev/null)"
+    [[ -z "$unread" ]] || sum="${sum:-RULESET_CONTENT (no summary)}; a ban source could not be read and is NOT loaded ($unread)"
     # The write boundary is taken (inline lock: this helper does not load the library);
     # /run/nftban-writers comes from tmpfiles (the unit orders after systemd-tmpfiles-setup.service).
     if lerr="$(nft_load "$work/content.nft")"; then

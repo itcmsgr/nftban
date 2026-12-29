@@ -4,7 +4,7 @@
 // meta:name="sync_unread_sources_netns_v1242_test"
 // meta:type="test"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
-// meta:description="v1.242: a full sync with a blacklist.d file, a country list, a GeoBan exception file, a source directory or a GeoBan switch file that cannot be read keeps the ranges of both families in the kernel, loads the rest and answers partial with the name of the file; a file that was removed or emptied still takes its ranges out. The real sync handler and real nftables in a private network namespace; no traffic."
+// meta:description="v1.242: a full sync with a blacklist.d file, a country list, a GeoBan exception file, a source directory or a GeoBan switch file that cannot be read keeps the ranges of both families in the kernel, loads the rest and answers partial with the name of the file; a removed file and an emptied blacklist.d file still take their ranges out. The real sync handler and real nftables in a private network namespace; no traffic."
 // meta:inventory.privileges="CAP_NET_ADMIN inside a private network and mount namespace"
 package main
 
@@ -203,7 +203,10 @@ func TestFullSyncTakesOutRangesOfRemovedOrEmptiedFile(t *testing.T) {
 	if err := os.Remove(filepath.Join(h.cfg, "geoban.d/50-ban-XX.conf")); err != nil {
 		t.Fatal(err)
 	}
-	h.write("geoban.d/50-ban-YY.conf", "")
+	// v1.242: an emptied country file is damaged, not switched off (sync_damaged_lists_netns_v1242_test.go)
+	if err := os.Remove(filepath.Join(h.cfg, "geoban.d/50-ban-YY.conf")); err != nil {
+		t.Fatal(err)
+	}
 	if effect, why := h.sync(); effect != string(ipc.EffectApplied) {
 		t.Errorf("effect %s (%s)", effect, why)
 	}

@@ -439,6 +439,12 @@ func durableUnion(opts Options, bl4, bl6 []string, complete bool) (v4, v6 []stri
 	if derr != nil {
 		return nil, nil, nil, fmt.Errorf("feed authority: %w", derr)
 	}
+	if complete && fd.DamagedErr != nil {
+		return nil, nil, nil, fmt.Errorf("feed lists: %w", fd.DamagedErr)
+	}
+	if fd.DamagedErr != nil { // v1.242: the ranges in the firewall stay, as for a country list
+		unread = fmt.Errorf("feed lists: %w", fd.DamagedErr)
+	}
 	if len(fd.Enforced) > 0 {
 		ip4, ip6, cidrs4, cidrs6, ferr := feeds.LoadEnforcedFeeds(feedsDir, fd.Enforced)
 		if ferr != nil {
@@ -467,7 +473,7 @@ func durableUnion(opts Options, bl4, bl6 []string, complete bool) (v4, v6 []stri
 			return nil, nil, nil, serr
 		}
 		if off { // "off" may be wrong without that file
-			unread = serr
+			unread = errors.Join(unread, serr)
 		}
 	}
 	if complete || !off {

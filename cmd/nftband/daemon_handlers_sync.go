@@ -452,6 +452,10 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 					Data: map[string]any{ipc.KeyEffect: string(ipc.EffectRefused)}}
 			}
 			feedDecision = fd
+			if fd.DamagedErr != nil {
+				// v1.242: a damaged list is unknown, not switched off (see unreadSources).
+				unreadSources = append(unreadSources, fmt.Errorf("feed lists: %w", fd.DamagedErr))
+			}
 			if fd.NeedsRecord {
 				reason := ""
 				if len(fd.Reasons) > 0 {
@@ -888,6 +892,9 @@ func (d *Daemon) handleLoadCIDRsRequest(params map[string]any) SocketResponse {
 			fd, ferr := feeds.Evaluate(fcfg.ConfigDir, fcfg.DataDir, eff.FeedsEnabled)
 			if ferr != nil {
 				return SocketResponse{Success: false, Error: "feed authority undecidable, nothing loaded: " + ferr.Error()}
+			}
+			if fd.DamagedErr != nil { // v1.242: this request replaces the set, so it needs every list
+				return SocketResponse{Success: false, Error: "stored feed list damaged, nothing loaded: " + fd.DamagedErr.Error()}
 			}
 			if len(fd.Enforced) == 0 {
 				return SocketResponse{Success: true, Data: map[string]any{"loaded": 0, "note": "no enforced feeds"}}

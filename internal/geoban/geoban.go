@@ -21,7 +21,9 @@ package geoban
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -148,6 +150,10 @@ func loadExceptions(geobanDir string) ([]netip.Prefix, error) {
 		if err != nil {
 			return nil, fmt.Errorf("geoban exception file %s unreadable: %w", path, err)
 		}
+		if err := checkCountryFile(f); err != nil {
+			_ = f.Close()
+			return nil, fmt.Errorf("geoban exception file %s: %w", path, err)
+		}
 		sc := bufio.NewScanner(f)
 		for sc.Scan() {
 			line := strings.TrimSpace(sc.Text())
@@ -266,7 +272,25 @@ func splitPrefix(p netip.Prefix) (netip.Prefix, netip.Prefix) {
 	return lo, netip.PrefixFrom(ha, b+1)
 }
 
-// loadCountry loads a single country's ban file
+// entriesMark is the comment in which the downloader (nftban_geoban_fetch_bash) stores the number of
+// ranges of a country file.
+const entriesMark = "# IP Ranges:"
+
+// checkCountryFile tells whether the file is a complete list (feeds.CheckList) and goes back to its
+// start. A country is unblocked by removing its file, so an empty one is damaged, not switched off.
+func checkCountryFile(f *os.File) error {
+	if err := feeds.CheckList(f, 0, entriesMark); err != nil {
+		if _, serr := f.Seek(0, io.SeekStart); serr != nil {
+			return serr
+		}
+		return err
+	}
+	_, err := f.Seek(0, io.SeekStart)
+	return err
+}
+
+// loadCountry loads a single country's ban file. Of an incomplete file it loads what is left and
+// returns the error (v1.242).
 func loadCountry(data *model.SetData, geobanDir, country string) error {
 	// Normalize country code (uppercase)
 	countryCode := strings.ToUpper(country)
@@ -280,6 +304,11 @@ func loadCountry(data *model.SetData, geobanDir, country string) error {
 		return fmt.Errorf("country file not readable: %w", err)
 	}
 	defer file.Close()
+
+	var bad *feeds.DamagedList
+	if err := checkCountryFile(file); err != nil && (!errors.As(err, &bad) || !bad.Usable) {
+		return fmt.Errorf("country file %s: %w", path, err)
+	}
 
 	scanner := bufio.NewScanner(file)
 	lineNum := 0
@@ -304,7 +333,9 @@ func loadCountry(data *model.SetData, geobanDir, country string) error {
 	if err := scanner.Err(); err != nil {
 		return fmt.Errorf("error reading country file %s: %w", path, err)
 	}
-
+	if bad != nil {
+		return fmt.Errorf("country file %s: %w", path, bad)
+	}
 	return nil
 }
 
