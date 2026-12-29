@@ -289,7 +289,11 @@ func ValidateKernel(ctx context.Context) (*ValidationResult, error) {
 	//
 	// Read-only and conservative: UNKNOWN also produces a finding, so an
 	// unqueryable host degrades rather than silently passing.
-	if f := csfConflictFinding(DetectCSFConflict()); f != nil {
+	if f := conflictSeverity(csfConflictFinding(DetectCSFConflict())); f != nil {
+		result.Findings = append(result.Findings, *f)
+	}
+	// v1.242: the same for ufw, firewalld, the iptables services and fail2ban.
+	if f := conflictSeverity(firewallConflictFinding(detectFirewallConflicts())); f != nil {
 		result.Findings = append(result.Findings, *f)
 	}
 
