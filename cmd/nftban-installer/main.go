@@ -256,7 +256,7 @@ func main() {
 	// never reach the gated code in phasePrepare/phaseConfigure.
 	globalPhaseData.source = cfg.source
 	globalPhaseData.sourceDir = cfg.sourceDir
-	globalPhaseData.takeoverAsked = cfg.takeover || cfg.panelAutoTakeover
+	globalPhaseData.takeoverAsked = cfg.takeover || cfg.panelAutoTakeover // both also set by their variable
 	// PR26.2: propagate --no-panel so the panel-survival assertion's
 	// policy can opt out when the operator explicitly disables it.
 	globalPhaseData.noPanel = cfg.noPanel
@@ -379,9 +379,8 @@ func run(ctx context.Context, exec executor.Executor, sf *state.StateFile, cfg *
 		}
 		return runUninstallDryRun(ctx, exec, sf, cfg, log)
 	}
-	// v1.100 PR-24 restore-policy-engine dispatch. Pure decision only;
-	// performs NO kernel / service / filesystem mutation. flags.go
-	// validates that --mode=restore is not combined with mutation flags.
+	// --mode=restore reports only (v1.242, owner 2026-12-29): NO kernel, service, filesystem or
+	// install_state change. flags.go validates that it is not combined with mutation flags.
 	if cfg.mode == "restore" {
 		return runRestoreDecide(ctx, exec, sf, cfg, log)
 	}
@@ -681,6 +680,7 @@ func runRepair(ctx context.Context, exec executor.Executor, sf *state.StateFile,
 	// Without this, repair from SWITCH/CONFIGURE/VALIDATE would crash on nil
 	// distro because Detect was skipped.
 	if startPhase != state.PhaseDetect {
+		pd.rulesWereLoaded = rulesRequired && startPhase != state.PhasePrepare
 		log.Phase("Detect")
 		err := phaseDetect(ctx, exec, sf, log)
 		if err != nil {
@@ -692,7 +692,7 @@ func runRepair(ctx context.Context, exec executor.Executor, sf *state.StateFile,
 			// of a normal install.
 			switch {
 			case err != nil && sf.State == state.StateFailedAbort:
-				return report(sf, log) // refused beside another firewall
+				return report(sf, log) // refused beside another firewall; the stored choice stays
 			case err != nil: // nothing is loaded after a failed Detect; Validate gives the result
 			case len(pd.conflicts) > 0:
 				// An earlier grant is not consent to load a drop policy next to a firewall that is
@@ -775,7 +775,9 @@ func runRepair(ctx context.Context, exec executor.Executor, sf *state.StateFile,
 		}
 		return reportOffByChoice(exec, pd, log)
 	}
-	if rulesRequired {
+	// An installation that this run completed INACTIVE (container host, or beside another firewall)
+	// has no rules to look for; report() says that it is not active.
+	if rulesRequired && !pd.containerPrepared && !pd.conflictInactive {
 		if pd.rules = readRules(exec); pd.rules != rulesPresent && sf.State == state.StateCommitted {
 			if err := sf.Transition(state.StateDegraded, state.PhaseValidate, "the NFTBan rules are not confirmed in the kernel"); err != nil {
 				log.Debug("terminal transition returned: %v", err)
@@ -797,6 +799,10 @@ func reportOffByChoice(exec executor.Executor, pd *phaseData, log *logging.Logge
 		log.Result("[NFTBan] Rules loaded earlier are still in the kernel until the next reboot.")
 	} else {
 		log.Result("[NFTBan] NFTBan does not protect this host now.")
+	}
+	if names := otherProgramNames(serviceConflicts(exec), nil); len(names) > 0 && !pd.bypassActive {
+		log.Result("[NFTBan] Also on this server: %s. NFTBan does not change this.", strings.Join(names, ", "))
+		log.Result("[NFTBan] First: nftban health conflicts")
 	}
 	log.Result("[NFTBan] To turn it on: %s", next)
 	return state.ExitRefused
@@ -847,6 +853,9 @@ func report(sf *state.StateFile, log *logging.Logger) int {
 			log.Result("[NFTBan] %s", r)
 		}
 		reportOtherFirewalls(log)
+		if globalPhaseData.conflictInactive {
+			reportGuide(log)
+		}
 	case state.StateAppliedUnverified:
 		emitAppliedUnverifiedBlock(sf, log)
 
@@ -906,6 +915,9 @@ func report(sf *state.StateFile, log *logging.Logger) int {
 		}
 		if globalPhaseData.rules != rulesPresent {
 			log.Result("[NFTBan] Then check: nftban status")
+		}
+		if globalPhaseData.conflictInactive {
+			reportGuide(log)
 		}
 	case state.StateFailedAbort:
 		reportRefusal(sf, log)

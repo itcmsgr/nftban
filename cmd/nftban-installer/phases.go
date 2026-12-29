@@ -146,8 +146,15 @@ type phaseData struct {
 	// firewalld (not conflicts: they enforce nothing). Only reported.
 	dormant []extfw.Dormant
 
-	// v1.242: the message of an installation refused beside another firewall.
-	refusal []string
+	// v1.242 (owner 2026-12-29): the other firewalls and Fail2ban on this host, running or set to
+	// start at boot. conflictInactive: this run installs INACTIVE because of them (same way as
+	// containerPrepared). guide: the text for the administrator, with the result of the backup.
+	others           []string
+	conflictInactive bool
+	guide            []string
+	// rulesWereLoaded: --repair of an installation that had come as far as its rules. Beside
+	// another firewall it is refused; the stored choice of the administrator is not changed.
+	rulesWereLoaded bool
 }
 
 // nftbanLibDir is the installed library tree (the staged copy phaseSwitch runs after).
@@ -155,11 +162,11 @@ const nftbanLibDir = "/usr/lib/nftban"
 
 // recordContainerPrepared writes NFTBAN_ENABLED=false through the ONE existing writer of the
 // stored choice (_nftban_set_config: conf.d/services.conf.local; `nftban enable` sets it back
-// to true). v1.241 C1 option A: no new state.
+// to true). v1.241 C1 option A: no new state. v1.242: also for an installation beside another firewall.
 func recordContainerPrepared(exec executor.Executor) error {
 	r := exec.Run("bash", "-c", `source "$1/lib/service_control.sh" && _nftban_set_config NFTBAN_ENABLED false`, "_", nftbanLibDir)
 	if r.ExitCode != 0 {
-		return fmt.Errorf("container runtime detected but the inactive install could not be recorded (NFTBAN_ENABLED=false): %s", strings.TrimSpace(r.Stderr))
+		return fmt.Errorf("the inactive install could not be recorded (NFTBAN_ENABLED=false): %s", strings.TrimSpace(r.Stderr))
 	}
 	return nil
 }
@@ -186,6 +193,8 @@ func (pd *phaseData) skipReason() string {
 		return "EMERGENCY BYPASS ACTIVE (kernel nftban=disabled): files updated, no rules loaded, no units started; reboot without the parameter"
 	case pd.switchInvalid:
 		return "NFTBan master switch is " + pd.switchInvalidWhat + ": nothing switch-dependent was changed (no rules loaded or removed, no units changed, boot projection not published)"
+	case pd.conflictInactive:
+		return "also on this server: " + strings.Join(pd.others, ", ") + ": NFTBan installed INACTIVE (stored choice NFTBAN_ENABLED=false)"
 	case pd.containerPrepared:
 		return "container runtime detected (" + strings.Join(pd.coexistence, ", ") + "): NFTBan installed INACTIVE (stored choice NFTBAN_ENABLED=false). Review: nftban firewall forward status — then activate: nftban enable (commit-confirm; rolled back unless confirmed)"
 	case pd.nftbanDisabled:
@@ -347,7 +356,8 @@ func phaseDetect(ctx context.Context, exec executor.Executor, sf *state.StateFil
 		log.Detect("distro", "nft_conf", distro.NftConfPath)
 	}
 
-	// 4. Detect conflicts
+	// 4. Detect conflicts. The record names what is there now, not what an earlier run found.
+	sf.Conflicts = ""
 	pd.conflicts, pd.coexistence = detect.DetectConflictsAndCoexistence(exec, log)
 	pd.conflicts = activeConflicts(pd.conflicts)
 	if len(pd.coexistence) > 0 {
@@ -365,18 +375,6 @@ func phaseDetect(ctx context.Context, exec executor.Executor, sf *state.StateFil
 	for _, d := range pd.dormant {
 		log.Detect("dormant_firewall", string(d.Name), d.Unit+" ("+d.Detail+")")
 	}
-
-	// 4b. CVE-2025-NFTBAN-001 inet-filter guard (v1.161 INST-CVE-PARITY / A-11).
-	// Source-path twin of the DEB postinst / RPM %post classify-then-act guard
-	// (both v1.146 Phase-D). A pre-existing `inet filter` table is classified:
-	// an empty/default distro skeleton is removed here (it would shadow nftban
-	// blocking); a populated, operator-owned table is NEVER auto-deleted (warned
-	// only, unless NFTBAN_ALLOW_REMOVE_INET_FILTER=1 is set). Non-fatal and
-	// idempotent — running after the package scriptlet already cleaned the
-	// skeleton observes NONE and is a clean no-op. Placed before phaseSwitch's
-	// CleanGhostTables so the documented removal + operator messaging happen in
-	// the detect phase, matching the scriptlet timing (pre-activation).
-	detect.CheckCVEInetFilter(exec, log)
 
 	// 5. Detect CT limits (for nftables rendering)
 	pd.ctLimits = detect.ReadCTLimits(exec, log)
@@ -404,9 +402,7 @@ func phaseDetect(ctx context.Context, exec executor.Executor, sf *state.StateFil
 		priorGrant = true
 	}
 	pd.decision = authority.ClassifyWithPriorGrant(exec, pd.conflicts, pd.panel, priorGrant, log)
-	if !pd.enforcementSkipped() {
-		refuseBesideOtherFirewall(exec, pd, sf, log)
-	}
+	decideBesideOthers(exec, pd, sf, log)
 	sf.Authority = string(pd.decision)
 	log.Detect("authority", "decision", string(pd.decision))
 	log.StateChange(string(sf.State), string(state.StateDetectComplete), "authority="+string(pd.decision))
@@ -418,8 +414,16 @@ func phaseDetect(ctx context.Context, exec executor.Executor, sf *state.StateFil
 		log.Info("authority=abort ignored for this run: NFTBan is disabled/bypassed, no rule is loaded")
 	}
 	if pd.decision == authority.Abort && !pd.enforcementSkipped() {
-		return sf.Transition(state.StateFailedAbort, state.PhaseDetect,
-			"another firewall is active or starts at boot: "+sf.Conflicts)
+		if pd.rulesWereLoaded {
+			pd.guide = conflictGuide(exec, pd.others, true, log)
+			return sf.Transition(state.StateFailedAbort, state.PhaseDetect,
+				"another firewall is active or starts at boot: "+sf.Conflicts)
+		}
+		// v1.242 (owner 2026-12-29): a conflict stops the activation, not the installation. The
+		// stored choice is written at the start of phaseSwitch, once the files are staged.
+		pd.nftbanDisabled = true
+		pd.conflictInactive = true
+		log.Info("%s", pd.skipReason())
 	}
 
 	// v1.241 C1 (owner GO 2026-12-16, option A): a container host where NFTBan does not
@@ -435,6 +439,16 @@ func phaseDetect(ctx context.Context, exec executor.Executor, sf *state.StateFil
 		pd.nftbanDisabled = true
 		pd.containerPrepared = true
 		log.Info("%s", pd.skipReason())
+	}
+
+	// 7. CVE-2025-NFTBAN-001 inet-filter guard (v1.161 INST-CVE-PARITY / A-11). An empty/default
+	// distro skeleton `inet filter` is removed (it would shadow nftban blocking); a populated,
+	// operator-owned table is never auto-deleted (warned only, unless
+	// NFTBAN_ALLOW_REMOVE_INET_FILTER=1 is set). Non-fatal and idempotent.
+	// v1.242 (owner 2026-12-29): decided AFTER the conflicts. Beside another program, and in a run
+	// that loads no NFTBan rules, no table is deleted, also not an empty one.
+	if len(pd.others) == 0 && !pd.enforcementSkipped() {
+		detect.CheckCVEInetFilter(exec, log)
 	}
 
 	// V125 R-5: disk-space preflight at the END of phaseDetect, before any
@@ -711,11 +725,14 @@ func phaseSwitch(ctx context.Context, exec executor.Executor, sf *state.StateFil
 	}
 
 	// v1.241 C1 option A: record the inactive container-host install in the stored choice.
-	if pd.containerPrepared {
+	if pd.containerPrepared || pd.conflictInactive {
 		if err := recordContainerPrepared(exec); err != nil {
 			log.Error("%v", err)
 			return sf.Transition(state.StateFailedAbort, state.PhaseSwitch, err.Error())
 		}
+	}
+	if pd.conflictInactive {
+		pd.guide = conflictGuide(exec, pd.others, true, log)
 	}
 
 	// v1.235 row 486 (owner U1 / R-DEC / D4): disabled or bypassed = NO kernel or
@@ -773,9 +790,12 @@ func phaseSwitch(ctx context.Context, exec executor.Executor, sf *state.StateFil
 		return sf.Transition(state.StateFailedRebuild, state.PhaseSwitch, "context cancelled: "+err.Error())
 	}
 
-	// 3. Clean ghost tables (all paths). Emergency table is NOT cleaned here —
-	// its lifecycle is managed explicitly below.
-	switchop.CleanGhostTables(exec, log)
+	// 3. Clean ghost tables. Emergency table is NOT cleaned here — its lifecycle is managed
+	// explicitly below. v1.242 (owner 2026-12-29): beside another program no table is deleted,
+	// also not an empty one: it can belong to that program.
+	if len(pd.others) == 0 {
+		switchop.CleanGhostTables(exec, log)
+	}
 
 	// 4. Enable nftables service
 	if err := switchop.EnableNftables(exec, pd.distro, log); err != nil {

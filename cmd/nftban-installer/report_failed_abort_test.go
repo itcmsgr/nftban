@@ -90,7 +90,7 @@ func TestReportFailedAbortV126_2HotfixMessage(t *testing.T) {
 	sf.Conflicts = "UFW,iptables-nft,iptables,CSF"
 	sf.Panel = "directadmin"
 	sf.FailureReason = "another firewall is active or starts at boot: UFW,iptables-nft,iptables,CSF"
-	globalPhaseData = phaseData{refusal: []string{"Conflicting firewall detected: UFW, iptables, CSF"}}
+	globalPhaseData = phaseData{guide: []string{"GUIDE: ufw, iptables, csf"}}
 	defer func() { globalPhaseData = phaseData{} }()
 	sf.SSHPort = 2222
 
@@ -119,9 +119,9 @@ func TestReportFailedAbortV126_2HotfixMessage(t *testing.T) {
 
 	// ====== Required INCLUDES (V126.2 §4 acceptance criteria 1-22) ======
 	mustInclude := []string{
-		"Conflicting firewall detected: UFW, iptables, CSF",
-		"NFTBan is not active and does not protect this server.",
-		"/usr/lib/nftban/bin/nftban-installer --repair",
+		"GUIDE: ufw, iptables, csf",
+		"NFTBan does not protect this server now.",
+		"Reason: another firewall is active or starts at boot: UFW,iptables-nft,iptables,CSF",
 	}
 	for _, want := range mustInclude {
 		if !strings.Contains(output, want) {
@@ -136,6 +136,9 @@ func TestReportFailedAbortV126_2HotfixMessage(t *testing.T) {
 	mustExclude := []string{
 		// v1.242 (owner 2026-12-28): nothing offers to take over from another firewall
 		"NFTBAN_TAKEOVER=1", "OPTION 1", "Take Control", "disabled and masked",
+		// v1.242 (owner 2026-12-29): one command activates later; no enable/repair loop, no word
+		// of a backup that did not happen
+		"--repair", "dpkg --configure", "SUCCESS",
 		// REV 3-era too-detailed RPM command (operator shouldn't need --rpm flag)
 		"nftban-installer --rpm --mode=",
 		// Generic FAILED block retry hints — wrong for the ABORT case
@@ -150,11 +153,6 @@ func TestReportFailedAbortV126_2HotfixMessage(t *testing.T) {
 			t.Errorf("V126.2 report() FAILED_AUTHORITY_ABORT output contains FORBIDDEN string:\n  unwanted: %q\n  scope: this string belongs to a pre-V126.2 message form or to a different state's output", unwanted)
 		}
 	}
-
-	// Note: this test does NOT assert absence of "--repair" globally, because
-	// the new (correct) recovery command intentionally contains
-	// "/usr/lib/nftban/bin/nftban-installer --repair". Only specific OLD
-	// command forms are forbidden — see mustExclude list.
 
 	// ====== V126.2 REV 4 stderr cleanliness assertion ======
 	// report() itself must NOT emit lifecycle JSON events to stderr. The
@@ -258,7 +256,7 @@ func TestReportFailedAbortV126_2_EmptyConflicts(t *testing.T) {
 	os.Stdout = origStdout
 	output := buf.String()
 
-	if !strings.Contains(output, "Conflicting firewall detected: see ") {
+	if !strings.Contains(output, "Details: nftban health conflicts") {
 		t.Errorf("no fallback message, got:\n%s", output)
 	}
 }

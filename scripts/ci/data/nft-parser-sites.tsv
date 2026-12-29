@@ -1,11 +1,3 @@
-# NFTBan nft read-site coverage pin (v1.228.8 PR1)
-# One row per shipped file containing nft READ invocations (list / get element)
-# with the count of such lines. Regenerate ONLY as the deliberate second half
-# of a registry decision: classify the new/changed site in
-# nft-parser-contract-registry.tsv first, then `check-nft-parser-contract.sh
-# --emit-pins > this file`. The gate (R1) fails on ANY drift in either
-# direction, which is what makes "new parser with unspecified failure policy"
-# impossible to merge (owner ruling 2026-08-08: NEW_FAILURE_TO_ZERO = FORBIDDEN).
 cli/lib/nftban/cli/cmd_ban.sh	3
 cli/lib/nftban/cli/cmd_benchmark.sh	4
 cli/lib/nftban/cli/cmd_blacklist.sh	4
@@ -20,8 +12,8 @@ cli/lib/nftban/cli/cmd_health_core.sh	1
 cli/lib/nftban/cli/cmd_list.sh	10
 cli/lib/nftban/cli/cmd_nftables.sh	1
 cli/lib/nftban/cli/cmd_polkit.sh	1
-cli/lib/nftban/cli/cmd_portscan.sh	3
 cli/lib/nftban/cli/cmd_port.sh	12
+cli/lib/nftban/cli/cmd_portscan.sh	3
 cli/lib/nftban/cli/cmd_search.sh	10
 cli/lib/nftban/cli/cmd_stats.sh	2
 cli/lib/nftban/cli/cmd_status.sh	10
@@ -30,8 +22,8 @@ cli/lib/nftban/cli/cmd_update.sh	11
 cli/lib/nftban/cli/cmd_whitelist.sh	6
 cli/lib/nftban/cli/cmd_zabbix.sh	3
 cli/lib/nftban/core/nftban_config_doctor.sh	3
-cli/lib/nftban/core/nftban_ddos_classic.sh	17
 cli/lib/nftban/core/nftban_ddos.sh	1
+cli/lib/nftban/core/nftban_ddos_classic.sh	17
 cli/lib/nftban/core/nftban_ddos_suricata.sh	2
 cli/lib/nftban/core/nftban_emulate.sh	4
 cli/lib/nftban/core/nftban_feeds.sh	2
@@ -42,11 +34,11 @@ cli/lib/nftban/core/nftban_health_checks_modules.sh	3
 cli/lib/nftban/core/nftban_health_checks_security.sh	19
 cli/lib/nftban/core/nftban_health_fixes.sh	6
 cli/lib/nftban/core/nftban_ip_and_stats.sh	7
-cli/lib/nftban/core/nftban_login_alert.sh	2
 cli/lib/nftban/core/nftban_login.sh	1
+cli/lib/nftban/core/nftban_login_alert.sh	2
 cli/lib/nftban/core/nftban_mail.sh	2
-cli/lib/nftban/core/nftban_portscan_classic.sh	2
 cli/lib/nftban/core/nftban_portscan.sh	12
+cli/lib/nftban/core/nftban_portscan_classic.sh	2
 cli/lib/nftban/core/nftban_report_email.sh	3
 cli/lib/nftban/core/nftban_report_port.sh	8
 cli/lib/nftban/core/nftban_security.sh	1
@@ -62,15 +54,16 @@ cli/lib/nftban/exporters/nftban_unified_exporter_helpers.sh	1
 cli/lib/nftban/helpers/autoheal.sh	2
 cli/lib/nftban/lib/commit_confirm.sh	7
 cli/lib/nftban/lib/derived_state_reconcile.sh	3
+cli/lib/nftban/lib/firewall_conflict_guide.sh	3
 cli/lib/nftban/lib/lifecycle_facts.sh	1
 cli/lib/nftban/lib/module_authority.sh	1
+cli/lib/nftban/lib/nft_fragment.sh	25
+cli/lib/nftban/lib/nft_schema.sh	23
 cli/lib/nftban/lib/nftban_forward.sh	8
-cli/lib/nftban/lib/nftban_immutable_owned.sh	3
+cli/lib/nftban/lib/nftban_immutable_owned.sh	1
 cli/lib/nftban/lib/nftban_ip_evidence.sh	3
 cli/lib/nftban/lib/nftban_panel_common.sh	1
 cli/lib/nftban/lib/nftban_pro.sh	1
-cli/lib/nftban/lib/nft_fragment.sh	25
-cli/lib/nftban/lib/nft_schema.sh	23
 cli/lib/nftban/lib/service_control.sh	7
 cli/lib/nftban/lib/ssh_admin_port_guard.sh	1
 cli/lib/nftban/lib/ssh_port_detect.sh	2

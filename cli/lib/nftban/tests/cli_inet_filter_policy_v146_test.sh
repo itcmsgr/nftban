@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-06-03"
-# meta:description="v1.146 Phase-D — asserts the shared CVE-2025-NFTBAN-001 inet-filter classifier and the deliberate DEB/RPM divergence in the terminal 'refuse' action. (1) Functional: the classifier (extracted from packaging/deb/postinst sentinels) returns NONE when no inet filter exists, REMOVED + issues `nft delete` for the empty default distro skeleton, and POPULATED + does NOT delete when operator rules are present — exercised via a PATH-shadow nft stub. (2) Divergence: DEB postinst refuses a populated fresh install with `exit 1` and never deletes operator rules; RPM %post (packaging/build_nftban.sh) carries the verbatim skip-activation runbook message and exits 0 (rpm %post cannot cleanly abort). (3) Both files define the classifier. Hermetic — PATH-shadow nft stub, no real nft, no daemon, no host mutation."
+# meta:description="v1.146 Phase-D — asserts the shared CVE-2025-NFTBAN-001 inet-filter classifier and the deliberate DEB/RPM divergence in the terminal 'refuse' action. (1) Functional: the classifier (extracted from packaging/deb/postinst sentinels) returns NONE when no inet filter exists, EMPTY for the empty default distro skeleton, POPULATED when operator rules are present and OVERRIDE with the opt-in, and never issues `nft delete` (v1.242: the installer decides after its check for other firewalls) — exercised via a PATH-shadow nft stub. (2) DEB postinst refuses a populated fresh install with `exit 1`; RPM %post (packaging/build_nftban.sh) carries the verbatim skip-activation runbook message. (3) Both files define the classifier. Hermetic — PATH-shadow nft stub, no real nft, no daemon, no host mutation."
 # meta:input="packaging/deb/postinst, packaging/build_nftban.sh"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,awk,grep"
@@ -120,20 +120,22 @@ v=$(run_classify none)
 [[ "$v" == "NONE" ]] && ok "T-F1 no inet filter -> NONE" || no "T-F1 no inet filter -> NONE" "got '$v'"
 
 v=$(run_classify empty)
-if [[ "$v" == "REMOVED" ]]; then ok "T-F2 empty skeleton -> REMOVED"; else no "T-F2 empty skeleton -> REMOVED" "got '$v'"; fi
-if [[ -s "$TMPD/deleted" ]]; then ok "T-F3 empty skeleton triggered a table-delete"; else no "T-F3 empty skeleton triggered a table-delete" "no delete recorded"; fi
+if [[ "$v" == "EMPTY" ]]; then ok "T-F2 empty skeleton -> EMPTY"; else no "T-F2 empty skeleton -> EMPTY" "got '$v'"; fi
+# v1.242 (owner 2026-12-29): the package script deletes no table; the installer decides after its
+# check for other firewalls.
+if [[ ! -s "$TMPD/deleted" ]]; then ok "T-F3 empty skeleton NOT deleted by the package script"; else no "T-F3 empty skeleton NOT deleted by the package script" "delete was recorded"; fi
 
 v=$(run_classify populated)
 if [[ "$v" == "POPULATED" ]]; then ok "T-F4 populated table -> POPULATED"; else no "T-F4 populated table -> POPULATED" "got '$v'"; fi
-if [[ ! -s "$TMPD/deleted" ]]; then ok "T-F5 populated table NOT deleted by default (operator content preserved)"; else no "T-F5 populated table NOT deleted by default" "delete was recorded"; fi
+if [[ ! -s "$TMPD/deleted" ]]; then ok "T-F5 populated table NOT deleted (operator content preserved)"; else no "T-F5 populated table NOT deleted" "delete was recorded"; fi
 
 # explicit opt-in override: NFTBAN_ALLOW_REMOVE_INET_FILTER=1
 v=$(run_classify_override populated)
-if [[ "$v" == "REMOVED_OVERRIDE" ]]; then ok "T-F6 populated + override -> REMOVED_OVERRIDE"; else no "T-F6 populated + override -> REMOVED_OVERRIDE" "got '$v'"; fi
-if [[ -s "$TMPD/deleted" ]]; then ok "T-F7 override triggered a table-delete on populated table"; else no "T-F7 override triggered a table-delete" "no delete recorded"; fi
-# empty skeleton must still REMOVE (not OVERRIDE) even with override set
+if [[ "$v" == "OVERRIDE" ]]; then ok "T-F6 populated + override -> OVERRIDE"; else no "T-F6 populated + override -> OVERRIDE" "got '$v'"; fi
+if [[ ! -s "$TMPD/deleted" ]]; then ok "T-F7 override: still nothing deleted by the package script"; else no "T-F7 override: nothing deleted by the package script" "delete was recorded"; fi
 v=$(run_classify_override empty)
-if [[ "$v" == "REMOVED" ]]; then ok "T-F8 empty skeleton -> REMOVED even with override (not mislabelled)"; else no "T-F8 empty skeleton -> REMOVED with override" "got '$v'"; fi
+if [[ "$v" == "EMPTY" ]]; then ok "T-F8 empty skeleton -> EMPTY even with override (not mislabelled)"; else no "T-F8 empty skeleton -> EMPTY with override" "got '$v'"; fi
+if ! grep -qE '^ *nft +delete +table' "$POSTINST" "$BUILD"; then ok "T-F9 no table delete left in the DEB and RPM scripts"; else no "T-F9 no table delete left in the DEB and RPM scripts" "found one"; fi
 
 # --- T-D: DEB refuse semantics ---------------------------------------------
 if grep -q 'will NOT delete operator-owned' "$POSTINST" && grep -qE '^\s*exit 1' "$POSTINST"; then

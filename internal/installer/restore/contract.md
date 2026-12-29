@@ -4,6 +4,13 @@
 **Authorization basis:** lattice v2 + locked amendments (NoRecord + --restore, legacy ActiveAtInstall, 365-day staleness fixed)
 **Scope:** Authority restoration **policy engine** — decision only. No execution.
 
+> **v1.242 (owner decision 2026-12-29): report only.** `--mode=restore` carries out nothing, in every
+> outcome. It writes no install state and no history, starts or stops no service and changes no rule.
+> The decision below is computed and printed. Exit codes: PROCEED **5** (an earlier firewall was found
+> and was not started: not done is not success), REFUSE 5, REQUIRE_EXPLICIT_INTENT 6, unusable input 4.
+> Part II (PR-25 execution) and the state changes in §7 and §8 describe code that is kept for later
+> evaluation and is not reachable in v1.242.
+
 ---
 
 ## Pinned sentence

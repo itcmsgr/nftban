@@ -130,7 +130,7 @@ nftban_fw_conflict_backup() {
             fi
         done < <(_fwg_paths "$n")
         if [[ $have -eq 0 ]]; then
-            r="$(_fwg_paths "$n" | head -n 1)" || r="$n"
+            r="$(_fwg_paths "$n" | sed -n 1p)" || r="$n"
             res+=("unavailable|$r (does not exist)"); bad=1
         fi
     done < <(nftban_fw_conflicts)
@@ -176,9 +176,11 @@ _fwg_last_backup() {
     printf '%s\n' "$f"
 }
 
-# _fwg_active: 0 when the NFTBan rules are loaded (without root: when nftband runs).
+# _fwg_active: 0 when the NFTBan table is loaded (not readable, or without root: when nftband runs).
 _fwg_active() {
-    if [[ $EUID -eq 0 ]]; then nft list chain ip nftban input >/dev/null 2>&1
+    if [[ $EUID -eq 0 ]] && _fwg_load nftban_nft_probe_table nft_probe.sh \
+       && nftban_nft_probe_table ip nftban firewall-conflict-guide >/dev/null 2>&1; then
+        [[ "$NFTBAN_NFT_PROBE_VERDICT" == "$NFTBAN_NFT_PROBE_PRESENT" ]]
     else systemctl is-active --quiet nftband.service >/dev/null 2>&1; fi
 }
 

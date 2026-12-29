@@ -233,7 +233,7 @@ func VerifyBackup(exec executor.Executor, dir string) error {
 }
 
 // DisableDormant backs up, then disables and masks every dormant competing firewall.
-// v1.242 (owner 2026-12-28): nothing calls it any more. NFTBan never changes another firewall.
+// v1.242: kept for later evaluation, not reachable in v1.242. NFTBan never changes another firewall.
 // now is injected for tests.
 func DisableDormant(exec executor.Executor, dormant []extfw.Dormant, now time.Time, log *logging.Logger) DormantResult {
 	var res DormantResult

@@ -50,7 +50,7 @@ type config struct {
 	// REALITY. ⛔ Not a --force and not a hand-edit: it is strictly harder to
 	// satisfy than either, and it mutates the RECORD ONLY.
 	reconcileLifecycle bool
-	takeover           bool   // approve takeover of conflicting firewalls
+	takeover           bool   // v1.242: no effect (NFTBan never changes another firewall)
 	dryRun             bool   // show what would happen without changes
 	verbose            bool   // full diagnostic logging
 	quiet              bool   // minimal output
@@ -66,14 +66,14 @@ type config struct {
 	// release plan.
 	purge                     bool // --purge: stronger uninstall mode (preserves .conf.local by default)
 	forceDeleteOperatorConfig bool // --force-delete-operator-config: with --purge, also delete .conf.local
-	restorePriorAuthority     bool // --restore-prior-authority: opt into restoring pre-install external firewall (requires recorded prior state)
+	restorePriorAuthority     bool // --restore-prior-authority: read by --mode=restore (report only) and the uninstall plan
 	// v1.100 PR-22B: panel-auto-takeover gate. Previously implicit: any
 	// detected control panel (cPanel/Plesk/DA/etc.) silently auto-approved
 	// takeover of conflicting firewalls. The audit flagged this as
 	// "silent authority takeover" and scope-locked PR-22B to gate it
-	// behind an explicit default-off flag. Operators that relied on the
-	// prior behaviour must now pass --panel-auto-takeover.
-	panelAutoTakeover bool // --panel-auto-takeover: allow panel presence to auto-approve takeover (default OFF)
+	// behind an explicit default-off flag. v1.242: no effect on an
+	// installation; only read by --mode=restore, which reports.
+	panelAutoTakeover bool // --panel-auto-takeover
 	// v1.100 Amendment 2: --accept-orphan-nftban — explicit operator
 	// intent for the narrow restore-from-orphan-NFTBan-on-DirectAdmin
 	// path (contract.md §52–61). MUST be CLI argv only — no env-var
@@ -83,7 +83,7 @@ type config struct {
 	// Authority=AuthorityNFTBan, Prior=NoRecord, and ALL §54.1
 	// evidence rows true. Standalone or under any other classifier the
 	// flag has zero effect — REFUSE remains.
-	acceptOrphanNFTBan bool // --accept-orphan-nftban: explicit-intent CSF restore from orphan NFTBan on DirectAdmin (Amendment 2)
+	acceptOrphanNFTBan bool // --accept-orphan-nftban: read by --mode=restore (report only)
 	// v1.100 PR-23: --confirm-mutation replaces the PR-22 auto-elevate
 	// shim. --mode=uninstall now requires exactly one of:
 	//   --dry-run          (observational plan)
@@ -161,13 +161,13 @@ func parseFlags() *config {
 	// v1.100 PR-22 uninstall flags (plan-only; no mutation in PR-22).
 	flag.BoolVar(&cfg.purge, "purge", false, "Uninstall in purge mode (stronger deletion; preserves .conf.local unless --force-delete-operator-config is also set). Plan-only in PR-22.")
 	flag.BoolVar(&cfg.forceDeleteOperatorConfig, "force-delete-operator-config", false, "With --purge, also delete .conf.local. Explicit destructive-intent flag. Plan-only in PR-22.")
-	flag.BoolVar(&cfg.restorePriorAuthority, "restore-prior-authority", false, "Restore pre-install external firewall authority. Requires recorded prior-authority record. Plan-only in PR-22.")
+	flag.BoolVar(&cfg.restorePriorAuthority, "restore-prior-authority", false, "Only read with --mode=restore, which reports and changes nothing: asks if the firewall from before the installation is recorded. NFTBan does not start it.")
 	// v1.100 PR-22B: explicit panel-auto-takeover gate (see config field doc).
-	flag.BoolVar(&cfg.panelAutoTakeover, "panel-auto-takeover", false, "No effect on an installation or update any more (also NFTBAN_PANEL_AUTO_TAKEOVER). Only read with --mode=restore")
+	flag.BoolVar(&cfg.panelAutoTakeover, "panel-auto-takeover", false, "No effect on an installation or update any more (also NFTBAN_PANEL_AUTO_TAKEOVER). Only read with --mode=restore, which changes nothing")
 	// v1.100 Amendment 2: --accept-orphan-nftban — explicit-intent
 	// orphan restore. CLI argv only; no env mirror; help text MUST NOT
 	// include "force" or "override" (Amendment 2 §55).
-	flag.BoolVar(&cfg.acceptOrphanNFTBan, "accept-orphan-nftban", false, "Explicit-intent CSF restore on a DirectAdmin host where NFTBan is the current authority and no prior-authority record exists. Requires --mode=restore AND --panel-auto-takeover AND DirectAdmin AND on-disk evidence that NFTBan previously took over from CSF. Without all preconditions the restore refuses (Amendment 2).")
+	flag.BoolVar(&cfg.acceptOrphanNFTBan, "accept-orphan-nftban", false, "Only read with --mode=restore, which reports and changes nothing: on a DirectAdmin host without a record, look for traces of an earlier CSF. NFTBan does not start CSF.")
 	// v1.100 PR-23: --confirm-mutation — explicit uninstall mutation entry.
 	flag.BoolVar(&cfg.confirmMutation, "confirm-mutation", false, "Authorize uninstall authority release (real kernel + service mutation). Required for --mode=uninstall without --dry-run. Mutually exclusive with --dry-run.")
 	// v1.100 PR26.2: PANEL-SURVIVAL-001 opt-out.
@@ -260,7 +260,7 @@ func parseFlags() *config {
 
 	if !cfg.showVersion && !cfg.repair && !cfg.revalidate && !cfg.reconcileLifecycle {
 		// v1.100 PR-24: --mode=restore — authority restoration policy
-		// decision engine, and as of PR-25 the restore itself. Validation rules here
+		// report. v1.242: it carries out no restore. Validation rules here
 		// exist to keep the invocation surface tight per seed §2: the
 		// engine consumes --restore-prior-authority / --panel-auto-
 		// takeover as decision inputs; other execution-oriented flags
@@ -269,7 +269,7 @@ func parseFlags() *config {
 		if cfg.mode == "restore" {
 			if cfg.confirmMutation {
 				fmt.Fprintln(os.Stderr, "error: --confirm-mutation is not valid with --mode=restore")
-				fmt.Fprintln(os.Stderr, "       --mode=restore has its own checks. When they allow it, it starts CSF and switches NFTBan off.")
+				fmt.Fprintln(os.Stderr, "       --mode=restore only reports. It changes nothing.")
 				os.Exit(state.ExitFatal)
 			}
 			// Amendment 2 §55 — `--accept-orphan-nftban` is a
@@ -279,7 +279,7 @@ func parseFlags() *config {
 			// fall-through return below.)
 			if cfg.dryRun {
 				fmt.Fprintln(os.Stderr, "error: --dry-run is not valid with --mode=restore")
-				fmt.Fprintln(os.Stderr, "       there is no preview: when its checks allow it, --mode=restore starts CSF and switches NFTBan off.")
+				fmt.Fprintln(os.Stderr, "       --mode=restore only reports. It changes nothing.")
 				os.Exit(state.ExitFatal)
 			}
 			if cfg.takeover {

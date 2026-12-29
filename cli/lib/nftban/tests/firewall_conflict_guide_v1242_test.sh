@@ -59,8 +59,8 @@ EOF
 cat > "$SB/bin/nft" << 'EOF'
 #!/bin/sh
 echo "nft $*" >> "$SB/calls"
-case "$1 $2" in "list chain") [ -n "$NFT_ACTIVE" ]; exit ;; esac
 [ -z "$NFT_FAIL" ] || exit 1
+case "$1 $2" in "list tables") echo "table ip x"; [ -z "$NFT_ACTIVE" ] || echo "table ip nftban"; exit 0 ;; esac
 echo "table ip x {}"
 EOF
 cat > "$SB/bin/installer" << 'EOF'

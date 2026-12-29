@@ -59,7 +59,8 @@ n="$(grep -c 'nftban update github <version>' "$L/cli/cmd_update_backup.sh")"; f
 [[ "$n" -ge 3 && "$n" == "$f" ]] && ok "every command for a chosen version has --force (QA3-035)" || no "QA3-035" "$f of $n"
 if grep -q 'aa-enforce' "$L/lib/nftban_report_data.sh" "$R/docs/security/MAC_PROFILES_SELINUX_APPARMOR.md"; then no "B1-039 enforce mode is still advised"; else ok "no advice to enforce the AppArmor profile (B1-039)"; fi
 g="$R/cmd/nftban-installer/flags.go"
-if grep -qE 'NO mutation|no mutation path exists' "$g" || [[ "$(grep -c 'starts CSF and switches NFTBan off' "$g")" -lt 2 ]]; then no "B2-053 --mode=restore"; else ok "--mode=restore: says that it can start CSF and switch NFTBan off (B2-053)"; fi
+# v1.242 (owner 2026-12-29): --mode=restore only reports, and the texts say so.
+if grep -q 'starts CSF' "$g" || [[ "$(grep -c -- '--mode=restore only reports. It changes nothing.' "$g")" -lt 2 ]]; then no "B2-053 --mode=restore"; else ok "--mode=restore: says that it only reports (B2-053)"; fi
 
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"

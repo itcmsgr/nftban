@@ -1,29 +1,30 @@
 // =============================================================================
-// NFTBan v1.242 - installation beside another firewall is refused, an update goes on
+// NFTBan v1.242 - installation beside another firewall stays inactive, an update goes on
 // =============================================================================
 // SPDX-License-Identifier: MPL-2.0
 // SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
 // meta:name="installer-exclusive-firewall-test"
 // meta:type="test"
-// meta:description="phaseDetect on a new installation: UFW, firewalld, CSF, iptables, running or set to start at boot, end in FAILED_AUTHORITY_ABORT with the backup and the message, no command that changes a firewall, also with the takeover variables and a failed backup; left-over CSF files, Docker, switched-off tools go on; an existing NFTBan goes on beside an active firewall. Mock executor only."
+// meta:description="A new installation beside UFW, firewalld, CSF, the iptables services or Fail2ban, running or set to start at boot, ends COMMITTED with exit 0 and INACTIVE: stored choice off, AUTHORITY=ABORT, all programs named, guidance printed, no command that changes a firewall and no table deleted (owner 2026-12-29). Left-over CSF files, Docker, switched-off tools go on; an existing NFTBan goes on beside another program and names it. Mock executor only."
 // =============================================================================
 package main
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/itcmsgr/nftban/internal/installer/authority"
-	"github.com/itcmsgr/nftban/internal/installer/detect"
 	"github.com/itcmsgr/nftban/internal/installer/executor"
 	"github.com/itcmsgr/nftban/internal/installer/logging"
+	"github.com/itcmsgr/nftban/internal/installer/services"
 	"github.com/itcmsgr/nftban/internal/installer/state"
+	"github.com/itcmsgr/nftban/internal/installer/switchop"
+	"github.com/itcmsgr/nftban/internal/installer/validate"
 )
 
-func detectRun(t *testing.T, backupErr error, setup func(*executor.MockExecutor)) (*executor.MockExecutor, *state.StateFile, *phaseData) {
+func detectRun(t *testing.T, setup func(*executor.MockExecutor)) (*executor.MockExecutor, *state.StateFile, *phaseData) {
 	t.Helper()
 	m := executor.NewMockExecutor()
 	m.Files["/etc/os-release"] = []byte("ID=ubuntu\nVERSION_ID=\"24.04\"\n")
@@ -31,10 +32,8 @@ func detectRun(t *testing.T, backupErr error, setup func(*executor.MockExecutor)
 	m.RunResults["ss:-tlnp"] = executor.Result{Stdout: "LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:((\"sshd\",pid=1,fd=3))\n"}
 	m.RunResults["sshd:-T"] = executor.Result{Stdout: "port 22\n"}
 	setup(m)
-	old := firewallBackupFn
-	firewallBackupFn = func(executor.Executor, []detect.Conflict) (string, error) { return "/backup/x", backupErr }
 	globalPhaseData = phaseData{}
-	t.Cleanup(func() { firewallBackupFn, globalPhaseData = old, phaseData{} })
+	t.Cleanup(func() { globalPhaseData = phaseData{} })
 	dir := t.TempDir()
 	log := logging.New(filepath.Join(dir, "i.log"), false)
 	defer log.Close()
@@ -56,50 +55,52 @@ func ufwOn(m *executor.MockExecutor) {
 	m.Files["/etc/ufw/ufw.conf"] = []byte("ENABLED=yes\n")
 }
 
-func TestNewInstallationBesideAnotherFirewallStops(t *testing.T) {
-	cases := map[string]struct {
-		name  string
-		boot  bool
-		setup func(*executor.MockExecutor)
-	}{
-		"ufw active":                  {"UFW", false, func(m *executor.MockExecutor) { ufwOn(m); m.Services["ufw.service"] = true }},
-		"ufw on, starts at boot":      {"UFW", true, ufwOn},
-		"firewalld active":            {"firewalld", false, func(m *executor.MockExecutor) { m.Services["firewalld.service"] = true }},
-		"firewalld starts at boot":    {"firewalld", true, func(m *executor.MockExecutor) { m.ServicesEnabled["firewalld.service"] = true }},
-		"csf active":                  {"CSF", false, func(m *executor.MockExecutor) { m.Services["csf.service"] = true }},
-		"lfd starts at boot":          {"CSF", true, func(m *executor.MockExecutor) { m.ServicesEnabled["lfd.service"] = true }},
-		"iptables active":             {"iptables", false, func(m *executor.MockExecutor) { m.Services["iptables.service"] = true }},
-		"netfilter-persistent active": {"iptables", false, func(m *executor.MockExecutor) { m.Services["netfilter-persistent.service"] = true }},
-		"firewalld, old variables set": {"firewalld", false, func(m *executor.MockExecutor) {
-			m.Services["firewalld.service"] = true
-			m.Env["NFTBAN_TAKEOVER"] = "1"
-			m.Env["NFTBAN_PANEL_AUTO_TAKEOVER"] = "1"
-		}},
-	}
-	for label, c := range cases {
-		for _, berr := range []error{nil, errors.New("disk full")} {
-			_, sf, pd := detectRun(t, berr, c.setup)
-			msg := strings.Join(pd.refusal, "\n")
-			if sf.State != state.StateFailedAbort || pd.decision != authority.Abort {
-				t.Errorf("%s: state %s decision %s, want a refusal", label, sf.State, pd.decision)
-			}
-			want := []string{"NFTBan — Installation Stopped", "Conflicting firewall detected: " + c.name, "No firewall rules have been modified."}
-			if berr == nil {
-				want = append(want, "Existing configuration backup: SUCCESS", "Backup location: /backup/x")
-			} else {
-				want = append(want, "Existing configuration backup: FAILED", "Backup location: none")
-			}
-			for _, w := range want {
-				if !strings.Contains(msg, w) {
-					t.Errorf("%s: %q missing in\n%s", label, w, msg)
+// emptyInetFilter is the table that Debian and Ubuntu ship in /etc/nftables.conf.
+func emptyInetFilter(m *executor.MockExecutor) {
+	m.NftTables["inet:filter"] = true
+	m.RunResults["nft:list:table:inet:filter"] = executor.Result{Stdout: "table inet filter {\n\tchain input {\n\t\ttype filter hook input priority filter; policy accept;\n\t}\n}\n"}
+}
+
+func TestNewInstallationBesideAnotherProgramIsInactive(t *testing.T) {
+	unit := func(active bool, units ...string) func(*executor.MockExecutor) {
+		return func(m *executor.MockExecutor) {
+			for _, u := range units {
+				if active {
+					m.Services[u] = true
+				} else {
+					m.ServicesEnabled[u] = true
 				}
 			}
-			if strings.Contains(msg, "remains active") == c.boot {
-				t.Errorf("%s: running and starts-at-boot are mixed up:\n%s", label, msg)
-			}
-			if strings.Contains(label, "old variables") != strings.Contains(msg, "have no effect any more") {
-				t.Errorf("%s: note on the old variables wrong:\n%s", label, msg)
-			}
+		}
+	}
+	for label, c := range map[string]struct {
+		names string
+		setup func(*executor.MockExecutor)
+	}{
+		"ufw active":                {"ufw", func(m *executor.MockExecutor) { ufwOn(m); m.Services["ufw.service"] = true }},
+		"ufw on, starts at boot":    {"ufw", ufwOn},
+		"firewalld active":          {"firewalld", unit(true, "firewalld.service")},
+		"firewalld starts at boot":  {"firewalld", unit(false, "firewalld.service")},
+		"csf active":                {"csf", unit(true, "csf.service")},
+		"lfd starts at boot":        {"csf", unit(false, "lfd.service")},
+		"iptables active":           {"iptables", unit(true, "iptables.service")},
+		"ip6tables starts at boot":  {"ip6tables", unit(false, "ip6tables.service")},
+		"netfilter-persistent":      {"netfilter-persistent", unit(true, "netfilter-persistent.service")},
+		"fail2ban active":           {"fail2ban", unit(true, "fail2ban.service")},
+		"fail2ban starts at boot":   {"fail2ban", unit(false, "fail2ban.service")},
+		"all at once, all named":    {"firewalld,csf,fail2ban", unit(true, "firewalld.service", "csf.service", "fail2ban.service")},
+		"one running, one at boot":  {"firewalld,fail2ban", func(m *executor.MockExecutor) { unit(true, "fail2ban.service")(m); unit(false, "firewalld.service")(m) }},
+		"old variables change this": {"firewalld", func(m *executor.MockExecutor) { unit(true, "firewalld.service")(m); m.Env["NFTBAN_TAKEOVER"] = "1"; m.Env["NFTBAN_PANEL_AUTO_TAKEOVER"] = "1" }},
+	} {
+		m, sf, pd := detectRun(t, func(m *executor.MockExecutor) { emptyInetFilter(m); c.setup(m) })
+		if sf.State != state.StateDetectComplete || pd.decision != authority.Abort || !pd.conflictInactive || !pd.enforcementSkipped() {
+			t.Errorf("%s: state %s decision %s inactive %v, want an inactive installation", label, sf.State, pd.decision, pd.conflictInactive)
+		}
+		if sf.Conflicts != c.names {
+			t.Errorf("%s: CONFLICTS=%q, want %q", label, sf.Conflicts, c.names)
+		}
+		if !m.NftTables["inet:filter"] {
+			t.Errorf("%s: the empty inet filter table was deleted beside another program", label)
 		}
 	}
 }
@@ -119,25 +120,178 @@ func TestNoConflictGoesOn(t *testing.T) {
 		},
 		"firewalld off": func(m *executor.MockExecutor) { m.ExistingCommands["firewall-cmd"] = true },
 	} {
-		_, sf, pd := detectRun(t, nil, setup)
-		if sf.State == state.StateFailedAbort || pd.refusal != nil || pd.decision != authority.Fresh {
-			t.Errorf("%s: state %s decision %s %v", label, sf.State, pd.decision, pd.refusal)
+		_, sf, pd := detectRun(t, setup)
+		if sf.State != state.StateDetectComplete || pd.conflictInactive || len(pd.others) > 0 || pd.decision != authority.Fresh {
+			t.Errorf("%s: state %s decision %s %v", label, sf.State, pd.decision, pd.others)
 		}
 	}
 }
 
-func TestUpdateBesideAnotherFirewallGoesOn(t *testing.T) {
-	_, sf, pd := detectRun(t, nil, func(m *executor.MockExecutor) {
+func TestUpdateBesideAnotherProgramGoesOn(t *testing.T) {
+	m, sf, pd := detectRun(t, func(m *executor.MockExecutor) {
+		emptyInetFilter(m)
 		m.NftTables["ip:nftban"] = true
 		m.RunResults["nft:list:chain:ip:nftban:input"] = executor.Result{ExitCode: 0}
 		m.Services[authority.NftbanDaemonUnit] = true
 		m.Services["firewalld.service"] = true
+		m.Services["fail2ban.service"] = true
 		m.Files["/etc/csf/csf.conf"] = []byte("TESTING=\"0\"\n")
 	})
-	if sf.State == state.StateFailedAbort || pd.decision != authority.Update || pd.refusal != nil {
+	if sf.State != state.StateDetectComplete || pd.decision != authority.Update || pd.conflictInactive || pd.enforcementSkipped() {
 		t.Errorf("state %s decision %s", sf.State, pd.decision)
 	}
-	if n := strings.Join(uniqueNames(pd.conflicts), ","); n != "firewalld" {
-		t.Errorf("reported %q, want firewalld only (left-over CSF files are no conflict)", n)
+	if n := strings.Join(pd.others, ","); n != "firewalld,fail2ban" {
+		t.Errorf("reported %q, want firewalld,fail2ban (left-over CSF files are no conflict)", n)
+	}
+	if !m.NftTables["inet:filter"] {
+		t.Error("the empty inet filter table was deleted beside another program")
+	}
+}
+
+// inactiveHost runs the whole installation beside other programs. The shell side is a stub: it keeps
+// the stored choice in the mock file system, and prints a guidance.
+func inactiveHost(t *testing.T, units ...string) *recoveryHost {
+	t.Helper()
+	h := newRecoveryHost(t)
+	delete(h.m.NftTables, "ip:nftban")
+	delete(h.m.NftTables, "ip6:nftban")
+	h.m.Services[authority.NftbanDaemonUnit] = false
+	for _, u := range units {
+		h.m.Services[u] = true
+	}
+	for _, u := range services.BootGuardUnits {
+		h.m.Files["/usr/lib/systemd/system/"+u] = []byte("[Unit]\n")
+	}
+	old := h.m.RunHook
+	h.m.RunHook = func(name string, args []string) (executor.Result, bool) {
+		l := name + " " + strings.Join(args, " ")
+		switch {
+		case strings.HasSuffix(l, "render-boot --quiet --inert"):
+			h.m.Files[switchop.BootProjectionPath] = []byte(validate.BootProjectionInertMarker + "\n")
+			return executor.Result{}, true
+		case strings.Contains(l, "_nftban_set_config NFTBAN_ENABLED false"):
+			h.m.Files["/etc/nftban/conf.d/services.conf.local"] = []byte("NFTBAN_ENABLED=\"false\"\n")
+			return executor.Result{}, true
+		case strings.Contains(l, "nftban_fw_conflict_guide"):
+			if !strings.HasSuffix(l, " backup") {
+				t.Errorf("guidance without a backup: %s", l)
+			}
+			return executor.Result{Stdout: "\nGUIDE-FIRST-LINE\n\nGUIDE-LAST-LINE\n"}, true
+		case name == "nft" && len(args) == 5 && args[1] == "chain" && !h.m.NftTables[args[2]+":nftban"]:
+			return executor.Result{ExitCode: 1}, true
+		}
+		if old != nil {
+			return old(name, args)
+		}
+		return executor.Result{}, false
+	}
+	return h
+}
+
+func TestInstallationBesideAnotherProgram_EndsCommittedInactive(t *testing.T) {
+	for _, units := range [][]string{{"firewalld.service"}, {"fail2ban.service"}, {"firewalld.service", "fail2ban.service"}} {
+		t.Run(strings.Join(units, "+"), func(t *testing.T) {
+			h := inactiveHost(t, units...)
+			gen, n := string(h.m.Files[switchop.ConvergenceGenerationPath]), len(h.m.Commands)
+			check := func(what string, sf *state.StateFile, rc int, out string) {
+				t.Helper()
+				if rc != state.ExitCommitted || sf.State != state.StateCommitted || sf.Authority != string(authority.Abort) {
+					t.Fatalf("%s: rc = %d state = %s authority = %s\n%s", what, rc, sf.State, sf.Authority, out)
+				}
+				if string(h.m.Files[switchop.ConvergenceGenerationPath]) != gen || h.m.NftTables["ip:nftban"] || h.m.Services[authority.NftbanDaemonUnit] {
+					t.Errorf("%s: NFTBan was activated", what)
+				}
+				for _, u := range units {
+					if !h.m.Services[u] {
+						t.Errorf("%s: %s was stopped", what, u)
+					}
+				}
+				for _, bad := range []string{"PROTECTED", "EXCLUSIVE", "--repair", "SUCCESS"} {
+					if strings.Contains(out, "[RESULT] "+bad) || strings.Contains(out, bad+"\n") {
+						t.Errorf("%s: output says %q", what, bad)
+					}
+				}
+			}
+			sf, rc, out := h.runTransaction(t)
+			check("installation", sf, rc, out)
+			for _, w := range []string{"GUIDE-FIRST-LINE", "GUIDE-LAST-LINE"} {
+				if !strings.Contains(out, w) {
+					t.Errorf("the guidance is not printed\n%s", out)
+				}
+			}
+			for _, c := range h.m.Commands[n:] {
+				l := strings.Join(append([]string{c.Name}, c.Args...), " ")
+				for _, u := range units {
+					for _, verb := range []string{"stop", "disable", "mask", "restart"} {
+						if strings.HasPrefix(l, "systemctl "+verb) && strings.Contains(l, strings.TrimSuffix(u, ".service")) {
+							t.Errorf("ran %q", l)
+						}
+					}
+				}
+			}
+
+			// The next package transaction: stays inactive, exit 0, names the programs in short.
+			sf, rc, out = h.runTransaction(t)
+			check("update", sf, rc, out)
+			if strings.Contains(out, "GUIDE-FIRST-LINE") || !strings.Contains(out, "NFTBan stays NOT ACTIVE") {
+				t.Errorf("update of an inactive installation: wrong text\n%s", out)
+			}
+
+			// The programs are gone: the installer step that 'nftban enable' runs records the grant.
+			for _, u := range units {
+				h.m.Services[u] = false
+			}
+			sf, rc, out = h.runTransaction(t)
+			if rc != state.ExitCommitted || sf.State != state.StateCommitted || sf.Authority != string(authority.Fresh) || sf.Conflicts != "" {
+				t.Errorf("after the conflict: rc = %d state = %s authority = %s conflicts = %q\n%s", rc, sf.State, sf.Authority, sf.Conflicts, out)
+			}
+			if h.m.NftTables["ip:nftban"] {
+				t.Error("the installer activated NFTBan; only 'nftban enable' may")
+			}
+		})
+	}
+}
+
+// A host that v1.241 or an earlier build refused (FAILED_AUTHORITY_ABORT): --repair, or the package
+// manager, completes the installation, still inactive.
+func TestRefusedByAnOlderVersion_IsCompletedInactive(t *testing.T) {
+	h := inactiveHost(t, "firewalld.service")
+	rec := state.NewStateFile(h.dir)
+	_ = rec.Read()
+	rec.State, rec.Authority, rec.Conflicts = state.StateFailedAbort, "ABORT", "firewalld"
+	if err := rec.WriteAtomic(); err != nil {
+		t.Fatal(err)
+	}
+	sf, rc, out := h.runRepairMechanism(t)
+	if rc != state.ExitCommitted || sf.State != state.StateCommitted || h.m.NftTables["ip:nftban"] || !strings.Contains(out, "GUIDE-FIRST-LINE") {
+		t.Fatalf("rc = %d state = %s\n%s", rc, sf.State, out)
+	}
+}
+
+func TestInactiveCannotBeRecorded_IsAnError(t *testing.T) {
+	h := inactiveHost(t, "firewalld.service")
+	old := h.m.RunHook
+	h.m.RunHook = func(name string, args []string) (executor.Result, bool) {
+		if strings.Contains(strings.Join(args, " "), "_nftban_set_config") {
+			return executor.Result{ExitCode: 1, Stderr: "read-only file system"}, true
+		}
+		return old(name, args)
+	}
+	sf, rc, out := h.runTransaction(t)
+	if rc == state.ExitCommitted || sf.State == state.StateCommitted || !strings.Contains(out, "read-only file system") {
+		t.Fatalf("rc = %d state = %s\n%s", rc, sf.State, out)
+	}
+}
+
+func TestGuideFallback_WithoutTheLibrary(t *testing.T) {
+	m := executor.NewMockExecutor()
+	m.RunHook = func(string, []string) (executor.Result, bool) { return executor.Result{ExitCode: 1}, true }
+	log := logging.New(filepath.Join(t.TempDir(), "i.log"), false)
+	defer log.Close()
+	out := strings.Join(conflictGuide(m, []string{"firewalld", "fail2ban"}, true, log), "\n")
+	for _, w := range []string{"NOT ACTIVE", "firewalld, fail2ban", "does not protect this server yet", "Backup: none"} {
+		if !strings.Contains(out, w) {
+			t.Errorf("%q missing in\n%s", w, out)
+		}
 	}
 }

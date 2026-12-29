@@ -7,7 +7,7 @@
 // meta:type="cmd"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-04-20"
-// meta:description="--mode=restore dispatcher: gather inputs, call Decide, transition state"
+// meta:description="--mode=restore dispatcher: gather inputs, call Decide, report (v1.242: changes nothing)"
 // meta:inventory.files="cmd/nftban-installer/restore_decide.go"
 // meta:inventory.binaries=""
 // meta:inventory.env_vars=""
@@ -30,14 +30,10 @@
 //   5. Assemble restore.DecisionInput.
 //   6. Call restore.Decide — pure, no side effects.
 //   7. Log structured decision-path record.
-//   8. Transition state file to the terminal (Refused / IntentRequired)
-//      or non-terminal handoff (Decided) state.
-//   9. Return the correct exit code.
+//   8. Say what was found and return the exit code (v1.242: report only).
 //
-// Hard discipline: NO kernel / service / filesystem mutation beyond the
-// state-file write that Transition() performs. NO history entry (Option
-// A continues; main.go's writeHistory gate plus IsApplyTerminal=false
-// for all three restore states closes the write path defensively).
+// Hard discipline: NO kernel / service / filesystem mutation, NO install_state
+// write and NO history entry.
 //
 // =============================================================================
 package main
@@ -56,34 +52,12 @@ import (
 	"github.com/itcmsgr/nftban/internal/installer/uninstall"
 )
 
-// runRestoreDecide orchestrates the PR-24 decision engine invocation
-// AND, on PROCEED, the PR-25 execution engine.
-//
-// On result.Output == OutputProceed, the dispatcher calls
-// restore.PlanFromDecision to resolve TargetAuthority, then
-// restore.Execute to run the §23 six-step sequence, then persists
-// whatever terminal state Execute returns. The four PR-25 execution
-// terminals (StateRestoreExecuted / StateRestoreFailedExecution /
-// StateRestoreFailedVerification / StateRestoreDegraded) replace the
-// PR-24 transitional StateRestoreDecided on the PROCEED path.
-//
-// REFUSE and REQUIRE_EXPLICIT_INTENT paths are byte-identical to
-// PR-24: the dispatcher transitions to StateRestoreRefused /
-// StateRestoreIntentRequired and exits with the same code PR-24 used.
-// No Plan / Execute call on these paths.
-//
-// Production deps live in restore_deps.go (Preflight, SafetyNet,
-// Mutation dispatch, InlineVerify) + restore_deps_csf.go (the csf
-// branch of MutateToTarget). Amendment 1 (§§30-36) authorizes csf
-// only; non-csf §18.2 firewalls land at StateRestoreFailedExecution
-// with ErrCSFRestoreOnlyAuthorized; firewalls outside §18.2 land
-// with ErrRestoreMutationUnknownFirewall. The dispatcher persists
-// each terminal truthfully and main.go's writeHistory gate
-// (mode != "restore", at main.go:132) keeps every restore-mode
-// outcome out of update-history.json.
-//
-// Returns the process exit code derived from the persisted state.
-func runRestoreDecide(ctx context.Context, exec executor.Executor, sf *state.StateFile, cfg *config, log *logging.Logger) int {
+// runRestoreDecide runs the PR-24 decision engine and reports its answer. v1.242 (owner
+// 2026-12-29): report only, in every outcome and on every error. No install_state, authority, mode,
+// version, history, service or firewall is changed, so `nftban enable` keeps working afterwards.
+// Exit: 5 refused (also when an earlier firewall was found, because it is not started),
+// 6 not clear which firewall it was, 4 the record or the classification is unusable.
+func runRestoreDecide(_ context.Context, exec executor.Executor, _ *state.StateFile, cfg *config, log *logging.Logger) int {
 	log.Info("restore decide starting (mode=restore)")
 
 	// 1. Classify authority.
@@ -197,27 +171,24 @@ func runRestoreDecide(ctx context.Context, exec executor.Executor, sf *state.Sta
 		input.Authority, input.Ambiguity, input.Prior,
 		input.Flags.Restore, input.Flags.PanelAutoTakeover, input.PanelPresent)
 
-	// 9. Branch on output.
+	// 9. Report. v1.242 (owner 2026-12-29): in every outcome NFTBan only says what it found. It
+	// writes no install_state and starts, stops or changes no firewall.
+	log.Result("[NFTBan] --mode=restore only reports. Nothing was changed, and no firewall was started or stopped.")
 	switch result.Output {
-
 	case restore.OutputRefuse:
-		// PR-24 byte-identical: terminal refusal, exit ExitRefused.
-		_ = sf.Transition(state.StateRestoreRefused, state.PhaseDetect, result.Reason)
-		log.Result("[NFTBan] restore decision: REFUSE — %s", result.Reason)
-		return sf.State.ExitCode()
+		log.Result("[NFTBan] A restore of the earlier firewall is not possible: %s", result.Reason)
+		return state.StateRestoreRefused.ExitCode()
 
 	case restore.OutputRequireExplicitIntent:
-		// PR-24 byte-identical: terminal intent-required, exit
-		// ExitIntentRequired.
-		_ = sf.Transition(state.StateRestoreIntentRequired, state.PhaseDetect, result.Reason)
-		log.Result("[NFTBan] restore decision: REQUIRE_EXPLICIT_INTENT — %s", result.Reason)
-		return sf.State.ExitCode()
+		log.Result("[NFTBan] It is not clear which firewall was here before: %s", result.Reason)
+		return state.StateRestoreIntentRequired.ExitCode()
 
 	case restore.OutputProceed:
-		// PR-25 commit 4: PROCEED flows to execution. Extracted for
-		// unit testability — see runRestoreExecutionFromProceed.
-		log.Result("[NFTBan] restore decision: PROCEED — %s", result.Reason)
-		return runRestoreExecutionFromProceed(ctx, exec, sf, log, result, input, probe.Record, panel)
+		// The checks found an earlier firewall. NFTBan does not start it: not done is not success,
+		// so the exit code is that of a refusal.
+		log.Result("[NFTBan] An earlier firewall was found: %s", result.Reason)
+		log.Result("[NFTBan] NFTBan does not start it. Only the administrator can do that.")
+		return state.StateRestoreRefused.ExitCode()
 	}
 
 	// Unreachable: restore.Decide returns one of the three closed-enum
@@ -274,13 +245,9 @@ func isStale(rec *uninstall.PriorRecord) bool {
 	return age > time.Duration(restore.StalenessWindowDays)*24*time.Hour
 }
 
-// (PR-25 commit 4 removed the previous restoreStateForOutput helper.
-// PROCEED no longer maps to a single transitional state; it flows
-// through PlanFromDecision + Execute to produce one of four PR-25
-// execution terminals. REFUSE and REQUIRE_EXPLICIT_INTENT now
-// transition inline within runRestoreDecide above; the helper is
-// no longer needed and was unused after the refactor.)
-
+// v1.242 (owner 2026-12-29): the code that carries out a restore is kept for later evaluation,
+// not reachable in v1.242.
+//
 // runRestoreExecutionFromProceed orchestrates the PR-25 §23 path on
 // a PROCEED decision. Extracted from runRestoreDecide so unit tests
 // can exercise the planner + executor + persist flow with controlled

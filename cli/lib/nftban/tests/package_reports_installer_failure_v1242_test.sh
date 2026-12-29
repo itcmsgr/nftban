@@ -61,6 +61,9 @@ for fam in deb rpm; do
         run_end "$fam" "$n" NONE
         [[ $RC -eq 0 && -z "$OUT" ]] && ok "$fam: installer exit $n, the package step succeeds" || no "$fam: installer exit $n" "rc=$RC $OUT"
     done
+    run_end "$fam" 0 $'NONE\nAUTHORITY=ABORT'
+    [[ $RC -eq 0 && "$OUT" == *"installed, but NOT ACTIVE"*"nftban health conflicts"* && "$OUT" != *FAILED* && "$OUT" != *--repair* ]] \
+        && ok "$fam: installed beside another firewall: the package step succeeds, its last line says NOT ACTIVE" || no "$fam: inactive installation" "rc=$RC $OUT"
     for row in "2 REPAIR" "2 RETRY_FULL_TRANSACTION" "3 REPAIR" "4 NONE" "75 NONE" "127 NONE"; do
         read -r n class <<< "$row"
         run_end "$fam" "$n" "$class"
@@ -88,12 +91,15 @@ done
 # A fresh install that finds a filled foreign 'inet filter' table does not activate NFTBan. The real
 # branch of both scripts, with the classifier answer given.
 awk '/^ *case "\$_ifverdict" in$/ {f=1} f {print} f && /^ *esac$/ {exit}' "$REPO/packaging/deb/postinst" > "$T/deb_if"
-awk '/^case "\\\$_ifverdict" in$/ {f=1} f {print} f && /^esac$/ {exit}' "$REPO/packaging/build_nftban.sh" | sed 's/\\\$/$/g; s/%%/%/g' > "$T/rpm_if"
+awk '/^case "\\\$_ifverdict" in$/ {f=1} f {print} f && /^esac$/ {exit}' "$REPO/packaging/build_nftban.sh" | sed "s/\\\\\\$/$/g; s/%%/%/g; s#/usr/lib/nftban/lib/nftban_immutable_owned.sh#$T/owned.sh#" > "$T/rpm_if"
+export T
 for fam in deb rpm; do
     if [[ $fam == deb ]]; then fresh=(configure ""); upgrade=(configure 1.241.1); else fresh=(1); upgrade=(2); fi
-    for mode in fresh upgrade; do
-        if [[ $mode == fresh ]]; then a=("${fresh[@]}"); want=1; else a=("${upgrade[@]}"); want=0; fi
-        RC=0; OUT=$(sh -c 'log_warn(){ echo "$*"; }; log_error(){ echo "$*"; }; _ifverdict=POPULATED; blk=$1; shift; eval "$blk"; exit 0' _ "$(cat "$T/${fam}_if")" "${a[@]}" 2>&1) || RC=$?
+    for mode in fresh upgrade "fresh beside another firewall"; do
+        a=("${fresh[@]}"); want=1; other=""
+        case "$mode" in upgrade) a=("${upgrade[@]}"); want=0 ;; fresh?*) want=0; other="ufw|running|ufw.service" ;; esac
+        printf 'nftban_exclusive_firewall_conflicts(){ [ -z "%s" ] || echo "%s"; }\n' "$other" "$other" > "$T/owned.sh"
+        RC=0; OUT=$(sh -c '. "$T/owned.sh"; log_warn(){ echo "$*"; }; log_error(){ echo "$*"; }; _ifverdict=POPULATED; blk=$1; shift; eval "$blk"; exit 0' _ "$(cat "$T/${fam}_if")" "${a[@]}" 2>&1) || RC=$?
         [[ $RC -eq $want && "$OUT" == *"inet filter"* ]] && ok "$fam: foreign inet filter table, $mode: exit $want and the reason is printed" || no "$fam: foreign inet filter table, $mode: want exit $want" "rc=$RC $OUT"
     done
 done

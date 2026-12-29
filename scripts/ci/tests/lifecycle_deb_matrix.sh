@@ -44,9 +44,8 @@
 #                             cmd/nftban-installer/main.go:107-115
 #   FAILED_NO_FIREWALL path   cmd/nftban-installer/phases.go:474-477 via
 #                             internal/installer/switchop/enable.go:41-46
-#   FAILED_AUTHORITY_ABORT    cmd/nftban-installer/phases.go:244-247 via
-#                             internal/installer/authority/classify.go:157-164 and
-#                             internal/installer/extfw/detect.go:178-184 (ufw.service active)
+#   another firewall present  cmd/nftban-installer/exclusive_firewall.go (v1.242: installed,
+#                             inactive, exit 0)
 #   DEGRADED path             cmd/nftban-installer/phases.go:718-736 via
 #                             internal/installer/validate/timers.go:68-80 +
 #                             internal/installer/services/timers.go:98-100
@@ -1030,7 +1029,7 @@ l6_expect_current_not_stale() { # t0 t1 label
 }
 
 case_L6() {
-    case_begin L6 "terminal states FAILED_NO_FIREWALL / FAILED_AUTHORITY_ABORT / DEGRADED"
+    case_begin L6 "terminal states FAILED_NO_FIREWALL / inactive beside another firewall / DEGRADED"
 
     # ---- 6a FAILED_NO_FIREWALL ------------------------------------------
     # switchop.EnableNftables returns an error when `systemctl start nftables`
@@ -1053,33 +1052,36 @@ case_L6() {
         assert 1 "6a injection: could not mask nftables.service"
     fi
 
-    # ---- 6b FAILED_AUTHORITY_ABORT --------------------------------------
-    # extfw.Detect flags UFW when ufw.service is active (detect.go:178-184);
-    # with no takeover approval authority.Classify returns Abort
-    # (classify.go:157-164) -> phases.go:245 Transition(StateFailedAbort).
-    sub "6b FAILED_AUTHORITY_ABORT (ufw.service active, no NFTBAN_TAKEOVER)"
+    # ---- 6b another firewall: installed, not active ----------------------
+    # v1.242 (owner 2026-12-29): a conflict on a new installation is no failure. The package is
+    # configured, the installer ends with 0, NFTBan stays switched off, ufw is not touched.
+    # ufw's own switch is set after its unit started, so ufw loads no rules here.
+    sub "6b installed beside ufw: exit 0, not active"
     reset_to_absent
     systemctl start ufw.service >/dev/null 2>&1 || true
-    if [[ "$(unit_active_state ufw.service)" == "active" ]]; then
-        assert 0 "6b injection: ufw.service is active (conflict signal, detect.go:178)"
-        local out6b="${WORKDIR}/L6b_failed_authority_abort.txt" t0b t1b rcb
+    if [[ "$(unit_active_state ufw.service)" == "active" && -f /etc/ufw/ufw.conf ]]; then
+        cp -a /etc/ufw/ufw.conf "${WORKDIR}/ufw.conf.before"
+        sed -i 's/^ENABLED=.*/ENABLED=yes/' /etc/ufw/ufw.conf
+        assert 0 "6b injection: ufw is switched on and ufw.service is active"
+        local out6b="${WORKDIR}/L6b_other_firewall.txt" t0b t1b rcb
         t0b="$(date -u +%s)"
         rcb="$(pkg_install "$CANDIDATE_DEB" "$out6b")"
         t1b="$(date -u +%s)"
         snapshot "6b post"
-        if grep -aq "Conflicting populated 'inet filter' table detected" "$out6b"; then
-            assert 1 "6b: postinst aborted at the CVE inet-filter guard (postinst:99-103) before the installer ran — precondition invalid"
-        else
-            assert 0 "6b: CVE inet-filter guard did not pre-empt the installer"
-            assert_package_reports_installer "$out6b" "$rcb" "6b"
-            assert_eq "3" "$(tok "$out6b" NFTBAN_PACKAGE_INSTALLER_EXIT)" \
-                "6b: NFTBAN_PACKAGE_INSTALLER_EXIT (ExitAborted, machine.go:219)"
-            l6_expect_terminal "$out6b" "FAILED_AUTHORITY_ABORT" "INSTALL_FAILED" "6b"
-            l6_expect_current_not_stale "$t0b" "$t1b" "6b"
-        fi
+        assert_eq "0" "$rcb" "6b: apt ends with success"
+        assert_eq "ii" "$(dpkg_status)" "6b: the package is fully configured"
+        assert_eq "0" "$(tok "$out6b" NFTBAN_PACKAGE_INSTALLER_EXIT)" "6b: NFTBAN_PACKAGE_INSTALLER_EXIT"
+        assert_eq "COMMITTED" "$(statefield INSTALL_STATE)" "6b: INSTALL_STATE"
+        assert_eq "ABORT" "$(statefield AUTHORITY)" "6b: AUTHORITY grants nothing"
+        l6_expect_current_not_stale "$t0b" "$t1b" "6b"
+        if grep -aq "NOT ACTIVE" "$out6b" && grep -aq "nftban enable" "$out6b"; then assert 0 "6b: the output says NOT ACTIVE and names nftban enable"
+        else assert 1 "6b: the output does not say NOT ACTIVE and nftban enable"; fi
+        if nft list table ip nftban >/dev/null 2>&1; then assert 1 "6b: NFTBan rules are loaded"; else assert 0 "6b: no NFTBan rules are loaded"; fi
+        assert_eq "active" "$(unit_active_state ufw.service)" "6b: ufw.service still active"
+        cp -a "${WORKDIR}/ufw.conf.before" /etc/ufw/ufw.conf
         systemctl stop ufw.service >/dev/null 2>&1 || true
     else
-        assert 1 "6b injection: ufw.service could not be made active — FAILED_AUTHORITY_ABORT not induced"
+        assert 1 "6b injection: ufw could not be made active — the case was not run"
     fi
 
     # ---- 6c DEGRADED -----------------------------------------------------

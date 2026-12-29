@@ -1,5 +1,5 @@
 // =============================================================================
-// NFTBan v1.242 - NFTBan never changes another firewall: find, back up, inform, stop
+// NFTBan v1.242 - NFTBan never changes another firewall: find, back up, inform
 // =============================================================================
 // SPDX-License-Identifier: MPL-2.0
 // SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
@@ -7,14 +7,14 @@
 // meta:type="lib"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-12-28"
-// meta:description="The refusal of an installation beside another firewall: what counts as another firewall, the backup, and the message (owner 2026-12-28)"
+// meta:description="A new installation beside another firewall or Fail2ban completes INACTIVE (owner 2026-12-29): what counts as another program, the decision, and the guidance (texts and backup: cli/lib/nftban/lib/firewall_conflict_guide.sh)"
 // =============================================================================
 package main
 
 import (
-	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/itcmsgr/nftban/internal/installer/authority"
 	"github.com/itcmsgr/nftban/internal/installer/detect"
@@ -22,11 +22,7 @@ import (
 	"github.com/itcmsgr/nftban/internal/installer/extfw"
 	"github.com/itcmsgr/nftban/internal/installer/logging"
 	"github.com/itcmsgr/nftban/internal/installer/state"
-	"github.com/itcmsgr/nftban/internal/installer/switchop"
 )
-
-// firewallBackupFn is a variable for the tests.
-var firewallBackupFn = switchop.TakeoverBackup
 
 // activeConflicts drops CSF seen only by its configuration file: files left over by a CSF that
 // is switched off or was replaced earlier are no conflict. Its services, and rules it loaded,
@@ -41,17 +37,18 @@ func activeConflicts(conflicts []detect.Conflict) []detect.Conflict {
 	return out
 }
 
-// bootConflicts adds the firewalls that Detect does not report as active but that run, or start
-// at the next boot, by their service (twin of nftban_exclusive_firewall_conflicts in
+// serviceConflicts lists the other firewalls and Fail2ban that run, or start at the next boot, by
+// their service (twin of nftban_exclusive_firewall_conflicts in
 // cli/lib/nftban/lib/nftban_immutable_owned.sh).
-func bootConflicts(exec executor.Executor) []detect.Conflict {
+func serviceConflicts(exec executor.Executor) []detect.Conflict {
 	var out []detect.Conflict
 	if extfw.UFWStartsAtBoot(exec) {
-		out = append(out, detect.Conflict{Name: "UFW", Service: "ufw.service"})
+		out = append(out, detect.Conflict{Name: "ufw", Service: "ufw.service"})
 	}
 	for _, u := range []struct{ name, unit string }{
-		{"firewalld", "firewalld.service"}, {"CSF", "csf.service"}, {"CSF", "lfd.service"},
-		{"iptables", "iptables.service"}, {"iptables", "ip6tables.service"}, {"iptables", "netfilter-persistent.service"},
+		{"firewalld", "firewalld.service"}, {"csf", "csf.service"}, {"csf", "lfd.service"},
+		{"iptables", "iptables.service"}, {"ip6tables", "ip6tables.service"},
+		{"netfilter-persistent", "netfilter-persistent.service"}, {"fail2ban", "fail2ban.service"},
 	} {
 		if a := exec.ServiceActive(u.unit); a || exec.ServiceEnabled(u.unit) {
 			out = append(out, detect.Conflict{Name: u.name, Service: u.unit, Active: a})
@@ -60,75 +57,15 @@ func bootConflicts(exec executor.Executor) []detect.Conflict {
 	return out
 }
 
-// refuseBesideOtherFirewall turns the decision into ABORT when another firewall is active or
-// starts at boot and NFTBan does not protect this host yet, writes the backup and keeps the
-// message for report. An existing NFTBan (UPDATE, AMBIGUOUS) goes on; nothing is changed either way.
-func refuseBesideOtherFirewall(exec executor.Executor, pd *phaseData, sf *state.StateFile, log *logging.Logger) {
-	if pd.decision == authority.Fresh {
-		if b := bootConflicts(exec); len(b) > 0 {
-			pd.conflicts = append(pd.conflicts, b...)
-			pd.decision = authority.Abort
-			sf.Conflicts = strings.Join(uniqueNames(pd.conflicts), ",")
-		}
-	}
-	if pd.decision != authority.Abort {
-		return
-	}
-	running, boot := false, []string{}
-	for _, c := range pd.conflicts {
-		if c.Active {
-			running = true
-		} else if !slices.Contains(boot, c.Name) {
-			boot = append(boot, c.Name)
-		}
-	}
-	res, where := "SUCCESS", ""
-	dir, err := firewallBackupFn(exec, pd.conflicts)
-	if err != nil {
-		res, where = "FAILED ("+err.Error()+")", "none"
-	} else {
-		where = dir
-	}
-	log.Info("another firewall: %s; backup: %s %s", sf.Conflicts, res, where)
-	rep := []string{
-		"NFTBan — Installation Stopped",
-		"══════════════════════════════════════════════",
-		"",
-		"Conflicting firewall detected: " + strings.Join(uniqueNames(pd.conflicts), ", "),
-		"",
-		"NFTBan requires exclusive firewall management.",
-		"",
-		"Existing configuration backup: " + res,
-		"Backup location: " + where,
-		"",
-	}
-	if running {
-		rep = append(rep, "Your existing firewall remains active.")
-	}
-	if len(boot) > 0 {
-		rep = append(rep, "Not running now, but set to start at the next boot: "+strings.Join(boot, ", "))
-	}
-	rep = append(rep,
-		"No firewall rules have been modified.",
-		"",
-		"Please resolve the firewall conflict manually",
-		"before continuing installation.",
-		"",
-		"Ensure you have recovery access before making",
-		"changes to your existing firewall.",
-	)
-	if exec.Getenv("NFTBAN_TAKEOVER") != "" || exec.Getenv("NFTBAN_PANEL_AUTO_TAKEOVER") != "" || pd.takeoverAsked {
-		rep = append(rep, "", "NFTBAN_TAKEOVER, NFTBAN_PANEL_AUTO_TAKEOVER, --takeover and --panel-auto-takeover have no effect any more.")
-	}
-	pd.refusal = rep
-}
-
-func uniqueNames(conflicts []detect.Conflict) []string {
+// otherProgramNames names every other firewall and Fail2ban once, in the words of the shell side:
+// the services, then what Detect found by its rules only.
+func otherProgramNames(services, active []detect.Conflict) []string {
 	var out []string
-	for _, n := range detect.ConflictNames(conflicts) {
-		if n == "iptables-nft" {
-			n = "iptables"
+	for _, c := range slices.Concat(services, active) {
+		if c.Service == "" && len(services) > 0 {
+			continue // rules only: a program found by its service can have loaded them
 		}
+		n := strings.TrimSuffix(strings.ToLower(c.Name), "-nft")
 		if !slices.Contains(out, n) {
 			out = append(out, n)
 		}
@@ -136,37 +73,96 @@ func uniqueNames(conflicts []detect.Conflict) []string {
 	return out
 }
 
-// reportRefusal prints the message of a refused installation (FAILED_AUTHORITY_ABORT).
-func reportRefusal(sf *state.StateFile, log *logging.Logger) {
-	lines := globalPhaseData.refusal
-	if len(lines) == 0 {
-		names := sf.Conflicts
-		if names == "" {
-			names = "see " + log.LogPath()
-		}
-		lines = []string{"NFTBan — Installation Stopped", "", "Conflicting firewall detected: " + names, "NFTBan did not change it. Please resolve the conflict manually."}
+// decideBesideOthers completes the authority decision with the programs Detect does not report.
+// NFTBan does not protect this host yet (FRESH) and another program is there: ABORT, no grant to
+// manage the firewall. An existing NFTBan (UPDATE, AMBIGUOUS) goes on. Nothing is changed.
+func decideBesideOthers(exec executor.Executor, pd *phaseData, sf *state.StateFile, log *logging.Logger) {
+	pd.others = otherProgramNames(serviceConflicts(exec), pd.conflicts)
+	if len(pd.others) == 0 {
+		return
 	}
+	sf.Conflicts = strings.Join(pd.others, ",")
+	log.Detect("conflicts", "programs", sf.Conflicts)
+	if pd.decision != authority.Fresh || pd.bypassActive {
+		return
+	}
+	if pd.rulesWereLoaded && len(pd.others) == 1 && pd.others[0] == "fail2ban" {
+		return // --repair of a working installation loads its rules again; Fail2ban is no firewall
+	}
+	pd.decision = authority.Abort
+}
+
+// conflictGuide returns the guidance of the shell library for this host, one line per element; with
+// backup, the copy of the other programs is made first and its result is part of the text. Neither
+// changes another program. Without the library (nothing staged yet) only the names are given.
+func conflictGuide(exec executor.Executor, names []string, backup bool, log *logging.Logger) []string {
+	const script = `source "$1/lib/firewall_conflict_guide.sh" || exit 1
+f=""
+if [ "$2" = backup ] && f=$(mktemp); then nftban_fw_conflict_backup > "$f" || true; fi
+nftban_fw_conflict_guide install "$f" || exit 1
+[ -z "$f" ] || rm -f -- "$f"`
+	how := "show"
+	if backup {
+		how = "backup"
+	}
+	r := exec.RunTimeout(5*time.Minute, "bash", "-c", script, "_", nftbanLibDir, how)
+	if r.ExitCode == 0 && strings.TrimSpace(r.Stdout) != "" {
+		return strings.Split(strings.Trim(r.Stdout, "\n"), "\n")
+	}
+	log.Warn("the guidance for other firewalls could not be read (exit %d): %s", r.ExitCode, strings.TrimSpace(r.Stderr))
+	return []string{
+		"NFTBan is installed, but NOT ACTIVE",
+		"",
+		"Found on this server: " + strings.Join(names, ", "),
+		"NFTBan did not change this and does not protect this server yet.",
+		"Backup: none",
+		"See this again: nftban health conflicts",
+	}
+}
+
+// reportGuide prints the guidance of an installation that stays inactive beside another program.
+func reportGuide(log *logging.Logger) {
+	pd := &globalPhaseData
 	log.Result("")
-	for _, l := range lines {
+	for _, l := range pd.guide {
 		log.Result("%s", l)
 	}
-	log.Result("")
-	log.Result("NFTBan's files are installed, but NFTBan is not active and does not protect this server.")
-	log.Result("When no other firewall is active or set to start at boot, as root:")
-	log.Result("    /usr/lib/nftban/bin/nftban-installer --repair")
-	if _, err := os.Stat("/var/lib/dpkg/status"); err == nil {
-		log.Result("    dpkg --configure -a")
+	if pd.takeoverAsked {
+		log.Result("NFTBAN_TAKEOVER, NFTBAN_PANEL_AUTO_TAKEOVER, --takeover and --panel-auto-takeover")
+		log.Result("have no effect: NFTBan never changes another firewall.")
 	}
-	log.Result("Or remove NFTBan; your existing firewall is not touched.")
 	log.Result("")
 }
 
-// reportOtherFirewalls names, after a finished run, the other firewalls NFTBan left as they are.
-func reportOtherFirewalls(log *logging.Logger) {
-	if c := uniqueNames(globalPhaseData.conflicts); len(c) > 0 {
-		log.Result("[NFTBan] WARNING: another firewall is present: %s. NFTBan did not change it. Please resolve the conflict manually.", strings.Join(c, ", "))
+// reportRefusal prints FAILED_AUTHORITY_ABORT: --repair found no NFTBan rules in the kernel and
+// another program there, or the inactive installation could not be recorded.
+func reportRefusal(sf *state.StateFile, log *logging.Logger) {
+	log.Result("")
+	log.Result("[NFTBan] The firewall rules of NFTBan are not loaded. NFTBan does not protect this server now.")
+	if sf.FailureReason != "" {
+		log.Result("[NFTBan] Reason: %s", sf.FailureReason)
 	}
-	for _, d := range globalPhaseData.dormant {
+	if len(globalPhaseData.guide) > 0 {
+		reportGuide(log)
+		return
+	}
+	log.Result("[NFTBan] Details: nftban health conflicts, and %s", log.LogPath())
+	log.Result("")
+}
+
+// reportOtherFirewalls names, after a finished run, the other programs NFTBan left as they are.
+func reportOtherFirewalls(log *logging.Logger) {
+	pd := &globalPhaseData
+	if len(pd.others) > 0 && !pd.conflictInactive {
+		log.Result("[NFTBan] WARNING: also on this server: %s. NFTBan did not change this.", strings.Join(pd.others, ", "))
+		if pd.nftbanDisabled {
+			log.Result("[NFTBan] NFTBan stays NOT ACTIVE.")
+		} else {
+			log.Result("[NFTBan] Only one program may manage the firewall and the IP bans.")
+		}
+		log.Result("[NFTBan] Details: nftban health conflicts")
+	}
+	for _, d := range pd.dormant {
 		log.Result("[NFTBan] %s. NFTBan did not change it.", d.Detail)
 	}
 }
