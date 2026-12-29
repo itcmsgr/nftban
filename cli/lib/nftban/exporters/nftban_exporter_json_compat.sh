@@ -833,7 +833,7 @@ _build_legacy_feed_health() {
             [.feeds[] | select(.enabled == true)] as $e
             | {total_feeds: ($e | length),
                active_feeds: ([$e[] | select(.enforcement == "enforced")] | length),
-               stale_feeds: ([$e[] | select(.state == "stale" or .state == "expired" or .state == "missing")] | length),
+               stale_feeds: ([$e[] | select(.state == "stale" or .state == "expired" or .state == "missing" or .state == "damaged")] | length),
                sync_errors_24h: ([$e[] | select((.consecutive_failures // 0) > 0)] | length),
                last_sync_timestamp: ([$e[] | .last_success_at | epoch] | max // 0),
                feeds: ([$e[] | {key: .feed, value: {active: (if .enforcement == "enforced" then 1 else 0 end),

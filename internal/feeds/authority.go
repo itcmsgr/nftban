@@ -16,7 +16,7 @@
 package feeds
 
 import (
-	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -39,6 +39,7 @@ const (
 const (
 	ReasonConfigConflict  = "feeds_config_conflict"
 	ReasonFileNotEnabled  = "feeds_file_not_enabled"
+	ReasonFileDamaged     = "feeds_file_damaged"
 	textConfigConflict    = "feeds loaded but the master switch NFTBAN_FEEDS_ENABLED is off — kept as enforced before the upgrade; choose: nftban feeds enable | nftban feeds disable"
 	textFileNotEnabledFmt = "feed file(s) present but the feed is not enabled, not enforced: %s"
 )
@@ -54,6 +55,8 @@ type Decision struct {
 	Enforced    []string // feed names (file stems) whose files are loaded
 	NotEnabled  []string // files with entries that are not enforced (reported)
 	Expired     []string // v1.238: would be enforced, but older than FEED_<NAME>_MAX_AGE (reported; file kept)
+	Damaged     []string // v1.242: enabled, but the stored list is damaged or incomplete (DamagedErr)
+	DamagedErr  error    // v1.242: the damaged lists and what is wrong with each; nil = none
 	Removed     []string // v1.240: files of feeds removed from the catalogue (never loaded; file kept)
 	Reasons     []string // structured reason keys
 	Texts       []string // one text per reason, same order
@@ -105,40 +108,34 @@ func configValue(raw string) string {
 	return strings.TrimSpace(v)
 }
 
-// FilesWithEntries lists the feed names (file stems) in feedsDir whose file holds at least one
-// valid entry. A missing directory is an empty list; any other read error is returned.
+// FilesWithEntries lists the feed names (file stems) in feedsDir whose file is an address list
+// (list_content.go). A missing directory is an empty list; any other read error is returned.
 func FilesWithEntries(feedsDir string) ([]string, error) {
-	names, err := ListAvailableFeeds(feedsDir)
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, n := range names {
-		has, err := fileHasEntry(filepath.Join(feedsDir, n+".txt"))
-		if err != nil {
-			return nil, err
-		}
-		if has {
-			out = append(out, n)
-		}
-	}
-	sort.Strings(out)
-	return out, nil
+	files, _, err := checkFeedFiles(feedsDir)
+	return files, err
 }
 
-func fileHasEntry(path string) (bool, error) {
-	f, err := os.Open(path) // #nosec G304 -- file under the feeds directory
+// checkFeedFiles lists the files that can be loaded, and by name what is wrong with a damaged one
+// (an incomplete list is in both).
+func checkFeedFiles(feedsDir string) (files []string, damaged map[string]*DamagedList, err error) {
+	names, err := ListAvailableFeeds(feedsDir)
 	if err != nil {
-		return false, err
+		return nil, nil, err
 	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		if ParseFeedLineSilent(sc.Text()) != nil {
-			return true, nil
+	damaged = map[string]*DamagedList{}
+	for _, n := range names {
+		var bad *DamagedList
+		if err := checkFeedFile(feedsDir, n); errors.As(err, &bad) {
+			damaged[n] = bad
+		} else if err != nil {
+			return nil, nil, err
+		}
+		if bad == nil || bad.Usable {
+			files = append(files, n)
 		}
 	}
-	return false, sc.Err()
+	sort.Strings(files)
+	return files, damaged, nil
 }
 
 // ReadState returns the recorded state ("" when the file does not exist). An unreadable or
@@ -263,11 +260,35 @@ func Evaluate(configDir, dataDir string, master bool) (Decision, error) {
 	if err != nil {
 		return Decision{}, err
 	}
-	files, err := FilesWithEntries(filepath.Join(dataDir, "feeds"))
+	files, damaged, err := checkFeedFiles(filepath.Join(dataDir, "feeds"))
 	if err != nil {
 		return Decision{}, fmt.Errorf("feed files: %w", err)
 	}
-	return evaluateAt(configDir, dataDir, master, recorded, files, time.Now()), nil
+	d := evaluateAt(configDir, dataDir, master, recorded, files, time.Now())
+	reportDamaged(&d, configDir, dataDir, damaged, time.Now())
+	return d, nil
+}
+
+// reportDamaged adds the damaged lists of the feeds that are to be enforced. Without it such a feed
+// looked like a disabled one, and the next sync took its addresses out of the firewall. A disabled,
+// expired or removed feed is not reported: its addresses are to go.
+func reportDamaged(d *Decision, configDir, dataDir string, damaged map[string]*DamagedList, now time.Time) {
+	if len(damaged) == 0 {
+		return
+	}
+	names := make([]string, 0, len(damaged))
+	for n := range damaged {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	want := evaluateAt(configDir, dataDir, d.Master, d.State, names, now)
+	for _, n := range want.Enforced {
+		d.Damaged = append(d.Damaged, n)
+		d.DamagedErr = errors.Join(d.DamagedErr, fmt.Errorf("%s: %w", filepath.Join(dataDir, "feeds", n+".txt"), damaged[n]))
+		d.Reasons = append(d.Reasons, ReasonFileDamaged)
+		d.Texts = append(d.Texts, fmt.Sprintf("stored list of feed %s is damaged (%s): its addresses in the firewall are kept; get a new one: nftban feeds update %s",
+			n, damaged[n].Problem, strings.ToUpper(n)))
+	}
 }
 
 // evaluateAt decides, then applies the opt-in per-feed expiry (v1.238 D5-1, expiry.go).
