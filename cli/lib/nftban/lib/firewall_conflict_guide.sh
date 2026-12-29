@@ -41,7 +41,9 @@ nftban_fw_conflicts() {
         echo "[NFTBan] The check for other firewalls could not run: nftban_immutable_owned.sh could not be loaded." >&2
         return 1
     fi
-    nftban_exclusive_firewall_conflicts || true
+    nftban_exclusive_firewall_conflicts && return 0
+    echo "[NFTBan] The check for other firewalls could not run: systemctl does not say which services run (for example in a chroot)." >&2
+    return 1
 }
 
 nftban_fw_conflict_names() {

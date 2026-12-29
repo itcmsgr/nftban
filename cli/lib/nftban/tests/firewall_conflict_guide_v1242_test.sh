@@ -53,8 +53,8 @@ cat > "$SB/bin/systemctl" << 'EOF'
 echo "$*" >> "$SB/calls"
 case "$1" in
     show) case "${ALIAS:-}:$*" in 1:*ip*tables.service) echo netfilter-persistent.service ;; esac; exit 0 ;;
-    is-active)  for a; do case " $ACTIVE " in *" $a "*) exit 0 ;; esac; done; exit 3 ;;
-    is-enabled) for a; do case " $MASKED " in *" $a "*) echo masked; exit 1 ;; esac; case " $ENABLED_U " in *" $a "*) exit 0 ;; esac; done; exit 1 ;;
+    is-active)  for a; do case " $ACTIVE " in *" $a "*) echo active; exit 0 ;; esac; done; [ -z "${CHROOT:-}" ] || exit 0; echo inactive; exit 3 ;;
+    is-enabled) for a; do case " $MASKED " in *" $a "*) echo masked; exit 1 ;; esac; case " $ENABLED_U " in *" $a "*) echo enabled; exit 0 ;; esac; done; echo disabled; exit 1 ;;
 esac
 EOF
 cat > "$SB/bin/nft" << 'EOF'
@@ -76,7 +76,7 @@ chmod 755 "$SB/bin/"*
 # run <code> VAR=value...: under the strictest shell options of the callers
 run(){ local c=$1; shift; o=$(env PATH="$SB/bin:$PATH" ACTIVE= ENABLED_U= MASKED= NFT_FAIL= NFT_ACTIVE= DX=none DX_ACTIVE= NFTBAN_XF_ROOT="$SB/r" NFTBAN_DATA_DIR="$SB/data" NFTBAN_LIB_DIR="$LIB" \
     NFTBAN_INSTALLER_BIN="$SB/bin/installer" "$@" bash -c 'set -Eeuo pipefail; IFS=$'"'\n\t'"'; source "$LIB/lib/firewall_conflict_guide.sh"; '"$c" 2>&1); rc=$?; }
-I6="ip6tables-save"; ok6(){ printf '#!/bin/sh\necho ok\n' > "$SB/bin/$I6"; }; bad6(){ printf '#!/bin/sh\nexit 1\n' > "$SB/bin/$I6"; }
+I6="ip6tables-save"; ok6(){ printf '#!/bin/sh\necho ok\n' > "$SB/bin/$I6"; chmod 755 "$SB/bin/$I6"; }; bad6(){ printf '#!/bin/sh\nexit 1\n' > "$SB/bin/$I6"; chmod 755 "$SB/bin/$I6"; }
 
 echo "facts"
 run 'nftban_fw_conflicts; nftban_fw_conflict_names; nftban_fw_conflict_summary'; eq "$rc:$o" "0:" "nothing found: no line, no name, no summary"
@@ -91,6 +91,8 @@ half(){ local c=$1; o=$(env PATH="$SB/bin:$PATH" ACTIVE="$F2" NFTBAN_XF_ROOT="$S
 half nftban_fw_conflicts; eq "$rc" 1 "helper file missing: exit 1"; has "$o" "could not run" "and a message"
 half nftban_fw_conflict_names; eq "$rc" 1 "names: exit 1"
 half nftban_fw_conflict_summary; eq "$rc:$o" "1:Other firewalls could not be checked." "summary says so"
+run nftban_fw_conflicts CHROOT=1; eq "$rc" 1 "systemctl gives no answer (chroot): exit 1"; has "$o" "could not run" "and a message"
+run 'nftban_fw_conflict_names 2>/dev/null' CHROOT=1; eq "$rc:$o" "1:" "and no name is invented"
 half 'nftban_fw_conflict_guide install'; eq "$rc" 1 "guidance: exit 1"; has "$o" "could not check" "and says so"; hasnt "$o" "No other firewall" "not 'no other firewall'"
 rm -rf "${SB:?}/data/backup"; mkdir -p "$SB/data/backup"; half nftban_fw_conflict_backup; has "$o" "failed|configuration of other firewalls" "backup: a failed part"; rm -rf "${SB:?}/data/backup"; mkdir -p "$SB/data/backup"
 

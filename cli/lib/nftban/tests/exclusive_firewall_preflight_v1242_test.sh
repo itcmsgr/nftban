@@ -51,8 +51,8 @@ cat > "$SB/bin/systemctl" << 'EOF'
 #!/bin/sh
 echo "$*" >> "$SB/calls"
 case "$1" in
-    is-active)  for a; do case " $ACTIVE " in *" $a "*) exit 0 ;; esac; done; exit 3 ;;
-    is-enabled) for a; do case " $MASKED " in *" $a "*) echo masked; exit 1 ;; esac; case " $ENABLED_U " in *" $a "*) exit 0 ;; esac; done; exit 1 ;;
+    is-active)  for a; do case " $ACTIVE " in *" $a "*) echo active; exit 0 ;; esac; done; [ -z "${CHROOT:-}" ] || exit 0; echo inactive; exit 3 ;;
+    is-enabled) for a; do case " $MASKED " in *" $a "*) echo masked; exit 1 ;; esac; case " $ENABLED_U " in *" $a "*) echo enabled; exit 0 ;; esac; done; echo disabled; exit 1 ;;
 esac
 EOF
 printf '#!/bin/sh\necho "ufw $*" >> "$SB/calls"\n' > "$SB/bin/ufw"
@@ -65,6 +65,8 @@ run(){ o=$(env PATH="$SB/bin:$PATH" ACTIVE= ENABLED_U= MASKED= UFW_LOADED= NFTBA
     $SH -c 'set -e; . "$LIB/lib/nftban_immutable_owned.sh"; nftban_exclusive_firewall_conflicts' 2>&1); rc=$?; }
 
 run; eq "$rc:$o" "0:" "all tools installed but switched off, left-over CSF files: no conflict"
+run CHROOT=1; eq "$rc:$o" "1:" "systemctl ends with 0 and says nothing, as in a chroot: no program is invented, and it is 'not checked'"
+run CHROOT=1 ENABLED_U="fail2ban.service"; eq "$rc:$o" "1:fail2ban|boot|fail2ban.service" "there, a unit that is set to start at boot is still named"
 run ACTIVE="docker.service nftables.service ufw.service" ENABLED_U="docker.service nftables.service ufw.service"
 eq "$rc:$o" "0:" "Docker, nftables and the idle ufw unit are no conflict"
 for u in firewalld:firewalld csf:csf lfd:csf iptables:iptables ip6tables:ip6tables netfilter-persistent:netfilter-persistent fail2ban:fail2ban; do

@@ -188,7 +188,9 @@ nftban_fw_conflict_guide install "$f" || exit 1
 			"",
 			"NFTBan could not check whether another firewall or Fail2ban is on this server.",
 			"NFTBan did not change anything of another program and does not protect this server yet.",
-			"A file of NFTBan is missing or damaged. Install NFTBan again. Then, as root: nftban enable",
+			"Either systemd does not run here (for example in a chroot), or a file of NFTBan is",
+			"missing or damaged: then install NFTBan again. After that, on the running server,",
+			"as root: nftban enable",
 		}
 	}
 	return []string{

@@ -352,8 +352,9 @@ func (r *RealExecutor) NftLoad(content string) error {
 // --- systemd ---
 
 func (r *RealExecutor) ServiceActive(unit string) bool {
-	res := r.Run("systemctl", "is-active", "--quiet", unit)
-	return res.ExitCode == 0
+	// In a chroot systemctl ignores is-active: it prints nothing and exits 0 for every unit.
+	res := r.Run("systemctl", "is-active", unit)
+	return res.ExitCode == 0 && strings.TrimSpace(res.Stdout) != ""
 }
 
 func (r *RealExecutor) ServiceEnabled(unit string) bool {

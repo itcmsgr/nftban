@@ -780,19 +780,25 @@ nftban_forward_unmanaged_preflight() {
 # are read, no rules: installed but switched-off tools, left-over configuration files, nftables
 # itself and container networking are no conflict.
 _nxf_line() { # <name> <unit>... -> "<name>|<running|boot|running+boot>|<unit>[,<unit>]"; nothing: neither
+    # The exit code alone is no answer: in a chroot 'systemctl is-active' looks at nothing, prints
+    # nothing and ends with 0 for every unit.
     _nxf_n=$1; shift; _nxf_r=""; _nxf_b=""; _nxf_us=""
     for _nxf_u in "$@"; do
         _nxf_h=""
-        if systemctl is-active --quiet "$_nxf_u" >/dev/null 2>&1; then _nxf_r=running; _nxf_h=1; fi
-        if systemctl is-enabled --quiet "$_nxf_u" >/dev/null 2>&1; then _nxf_b=boot; _nxf_h=1; fi
+        if _nxf_a=$(systemctl is-active "$_nxf_u" 2>/dev/null); then
+            case "$_nxf_a" in active|reloading|refreshing) _nxf_r=running; _nxf_h=1 ;; *) _nxf_blind=1 ;; esac
+        fi
+        if _nxf_a=$(systemctl is-enabled "$_nxf_u" 2>/dev/null) && [ -n "$_nxf_a" ]; then _nxf_b=boot; _nxf_h=1; fi
         [ -z "$_nxf_h" ] || _nxf_us="$_nxf_us,$_nxf_u"
     done
     [ -n "$_nxf_us" ] || return 0
     [ -z "$_nxf_r" ] || [ -z "$_nxf_b" ] || _nxf_r="running+"
     echo "$_nxf_n|$_nxf_r$_nxf_b|${_nxf_us#,}"
 }
-# One line per program that runs or starts at boot; rc 0 always.
+# One line per program that runs or starts at boot. rc 0: checked. rc 1: systemctl gives no answer, so
+# no line is not "no conflict".
 nftban_exclusive_firewall_conflicts() {
+    _nxf_blind=""
     # ufw.service says little: it is active also when ufw is switched off, and 'ufw enable' does not
     # start it. Its loaded chain (the one that 'ufw status' looks at) says that ufw is running, its own
     # switch and a unit that is not masked say that it starts at boot.
@@ -820,7 +826,7 @@ nftban_exclusive_firewall_conflicts() {
     done
     _nxf_line netfilter-persistent netfilter-persistent.service
     _nxf_line fail2ban fail2ban.service
-    return 0
+    [ -z "$_nxf_blind" ]
 }
 # End of inlined nftban_immutable_owned library.
 # == END GENERATED immutable-owned lib ==
