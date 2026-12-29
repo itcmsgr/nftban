@@ -1027,6 +1027,7 @@ nftban_enable_all() {
                 fi
                 if [[ $_undo_rc -eq 0 ]]; then
                     echo "  ❌ Activation failed — previous state restored (NFTBAN_ENABLED and units as before, no partial NFTBan tables)" >&2
+                    echo "     If the cause above is another operation in progress, wait until it has ended, then run again: nftban enable" >&2
                 else
                     echo "  ❌ Activation failed — previous state NOT fully restored (see above)" >&2
                 fi

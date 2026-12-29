@@ -130,7 +130,7 @@ after_rebuild() { sed '1,/^rebuild --confirm$/d' "$T/calls" | grep -E '^systemct
 touch "$T/units" "$T/rebuild.ok"; state COMMITTED UPDATE false; enable
 if [[ "$(before_rebuild)" == *"start nftband.service"* && "$(before_rebuild)" == *"start nftban-health.timer"* && "$(before_rebuild)" != *maintenance* && "$(after_rebuild)" == *"start nftban-maintenance.timer"* ]]; then ok "A3 the maintenance timer starts only after the rebuild"; else no "A3 maintenance timer"; fi
 rm -f "$T/rebuild.ok"; state COMMITTED UPDATE false; enable
-if [[ $RC -eq 1 ]] && called "rebuild --confirm" && ! grep -qE 'start nftban-maintenance' "$T/calls"; then ok "A4 the rebuild is refused: the maintenance timer was never started"; else no "A4 maintenance timer after a refusal"; fi
+if [[ $RC -eq 1 ]] && called "rebuild --confirm" && ! grep -qE 'start nftban-maintenance' "$T/calls" && [[ "$OUT" == *"wait until it has ended, then run again: nftban enable"* ]]; then ok "A4 the rebuild is refused: the maintenance timer was never started, the text says what to do"; else no "A4 maintenance timer after a refusal"; fi
 rm -f "$T/units"
 
 echo "=== S. other states ==="
