@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [v1.242.0] - 2026-12-31 — True state, corrected updates and one output form
+## [v1.242.0] - 2026-12-30 — True state, corrected updates and one output form
 
 v1.242.0 corrects what NFTBan reports, what an update does and how network bans live. This section lists the changes since v1.241.1. As of v1.242.0 the behaviour below applies.
 
@@ -22,6 +22,7 @@ v1.242.0 corrects what NFTBan reports, what an update does and how network bans 
 - **There is no takeover any more.** `NFTBAN_TAKEOVER=1`, `NFTBAN_PANEL_AUTO_TAKEOVER=1`, `--takeover` and `--panel-auto-takeover` have no effect. `nftban firewall takeover` says what to do and ends with exit code 1. `nftban health conflicts --fix`, `nftban health fix all` and the daily maintenance (`DRIFT_POLICY=auto`) do not stop, disable or remove ufw, firewalld, CSF, the iptables services or fail2ban any more; they name them. Backups that an older version made keep their `RESTORE` file. Check scripts that use one of these.
 - **The first update from v1.241.1 is run by the old program.** The corrections of `nftban update` itself work from the next update on.
 - **`nftban-installer --mode=restore` only reports.** Up to v1.241.1 it could start CSF and switch NFTBan off. Now it changes nothing. It ends with exit code 5 also when it finds an earlier firewall, because it does not start it. If the restore of an older version had given the firewall back, the update leaves NFTBan installed but not active; `nftban enable` activates it when no other firewall is there.
+- **Do not run `nftban-installer --mode=restore` on v1.241.1.** It can leave NFTBan unable to apply new bans, also when it says that the restore is refused, and nftband may not start after a restart. After a restore that ran to its end, no way back with the commands of v1.241.1 was found. The tested way is the update to v1.242.0 (Enterprise Linux 9, six results of the restore). After a refused or unfinished restore NFTBan works again after the update. After a restore that changed the firewall, NFTBan is installed but not active: switch the other firewall off yourself, then run `nftban enable` and confirm.
 - **After a return to v1.241.1, run `nftban firewall rebuild` once.** Until then health can report changed rules.
 - **The records of updates and rebuilds have a new place:** `/var/lib/nftban/update-runs` and `/var/lib/nftban/rebuild-modules`. They belong to root, and the group `nftban` can read them. Up to v1.241.1 they were below `/var/log/nftban`; old records stay there and are still read. After a return to v1.241.1, its support bundle and forensic report do not show the records that v1.242.0 made.
 - **PRO health report on a server that is already enrolled:** the report stays off. Start it with `nftban timers enable nftban-pro-health.timer`.
