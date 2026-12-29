@@ -30,6 +30,7 @@ import (
 	"sync"
 
 	"github.com/google/nftables"
+	"github.com/mdlayher/netlink"
 )
 
 // =============================================================================
@@ -90,6 +91,9 @@ type NFTManager struct {
 	// check pointer identity, and a reintroduced shared buffer would slip
 	// through. Test-only injection; never set on the daemon path.
 	newConn func() (*nftables.Conn, error)
+
+	// dialLookup is newConn for the lookup of one element (element_lookup.go). Test-only.
+	dialLookup func() (*netlink.Conn, error)
 
 	// wlRange: per whitelist set, when a timed range ends (whitelist_spans.go); under wlWriteMu.
 	wlRange map[string]*wlRangeState

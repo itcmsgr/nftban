@@ -134,6 +134,9 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 		return *refusal
 	}
 
+	// v1.242: an address unbanned from here on is not imported from the lists read below.
+	defer nftsync.CollectUnbans()()
+
 	// Components that did not commit what was requested (effect "partial").
 	var partialReasons []string
 	// v1.242: ban sources (blacklist.d, country lists, GeoBan switch) that exist and cannot be read.
@@ -315,7 +318,7 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 	// membership exemption (whitelist/system/live-SSH/host-owned).
 	//
 	// v1.236 safety lane stage 1: the surviving IPs are then applied in ONE call per family
-	// (setsync.UpsertPermanentElements: additive, one read, one atomic transaction per plan, the
+	// (setsync.UpsertPermanentElements: additive, in parts of 1000 with one transaction each, the
 	// same per-element semantics as AddIPWithTimeout(ip, 0) incl. the H11 timed->permanent replace)
 	// instead of 2-3 netlink transactions per IP, which made a ~3200-ban sync take 15-30 s.
 	//
@@ -338,24 +341,19 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 		manualAdded += st.IPsAdded
 		manualReplaced += st.IPsReplaced
 		if err == nil {
-			log.Printf("[SYNC] blacklist.d %s -> manual set: %d added, %d timed->permanent, %d already permanent, %d invalid, converged=%t (%v)",
-				family, st.IPsAdded, st.IPsReplaced, st.IPsUnchanged, st.IPsInvalid, st.Converged, st.Duration)
+			log.Printf("[SYNC] blacklist.d %s -> manual set: %d added, %d timed->permanent, %d already permanent, %d invalid, %d unbanned meanwhile, converged=%t (%v)",
+				family, st.IPsAdded, st.IPsReplaced, st.IPsUnchanged, st.IPsInvalid, st.IPsUnbanned, st.Converged, st.Duration)
 			if !st.Converged {
 				partialReasons = append(partialReasons, "blacklist_manual_"+strings.ToLower(family)+"_not_verified_converged")
 			}
 			return
 		}
-		partialReasons = append(partialReasons, "blacklist_manual_"+strings.ToLower(family)+"_per_ip_fallback_uncounted")
-		// Upsert failed (nothing beyond the acknowledged counts was applied): keep the previous
-		// behaviour, each IP tried with AddIPWithTimeout (its own H11 delete+add transaction), each
-		// failure logged, so one bad element never drops the rest. Effect of this path: not counted.
-		log.Printf("[SYNC] Warning: blacklist.d %s upsert failed after %d added / %d timed->permanent (%v); applying per IP, effect not counted",
+		// v1.242: every part that could be written is loaded and nothing that was in the set is lost; the
+		// next sync adds what is missing. There is no second try address by address: with a large list it
+		// ran for minutes, and bans, unbans, feeds and a rebuild had to wait.
+		partialReasons = append(partialReasons, "blacklist_manual_"+strings.ToLower(family)+"_not_all_loaded")
+		log.Printf("[SYNC] Warning: blacklist.d %s not all loaded: %d added, %d timed->permanent; %v",
 			family, st.IPsAdded, st.IPsReplaced, err)
-		for _, ip := range ips {
-			if err := nft.AddIPWithTimeout(set, ip, 0); err != nil {
-				log.Printf("[SYNC] Warning: blacklist.d %s %s -> manual hash set: %v", family, ip, err)
-			}
-		}
 	}
 	applyPermanent("IPv4", manualV4Set, bannable("IPv4", blacklistIPv4Single))
 	applyPermanent("IPv6", manualV6Set, bannable("IPv6", blacklistIPv6Single))

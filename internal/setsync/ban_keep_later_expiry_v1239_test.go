@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/nftables"
 	"github.com/mdlayher/netlink"
+	"github.com/mdlayher/netlink/nltest"
 	"golang.org/x/sys/unix"
 )
 
@@ -21,6 +22,8 @@ var (
 	kleNewElem = netlink.HeaderType((unix.NFNL_SUBSYS_NFTABLES << 8) | unix.NFT_MSG_NEWSETELEM)
 	kleDelElem = netlink.HeaderType((unix.NFNL_SUBSYS_NFTABLES << 8) | unix.NFT_MSG_DELSETELEM)
 	kleGetElem = netlink.HeaderType((unix.NFNL_SUBSYS_NFTABLES << 8) | unix.NFT_MSG_GETSETELEM)
+	kleGetSet  = netlink.HeaderType((unix.NFNL_SUBSYS_NFTABLES << 8) | unix.NFT_MSG_GETSET)
+	kleNewSet  = netlink.HeaderType((unix.NFNL_SUBSYS_NFTABLES << 8) | unix.NFT_MSG_NEWSET)
 )
 
 type kleElem struct {
@@ -42,6 +45,10 @@ type kleKernel struct {
 	mu    sync.Mutex
 	fam   byte
 	elems map[string]kleElem
+	dumps int  // reads of the whole set
+	noSet bool // the set (or its table) is not there
+
+	lookup func(netlink.Message) ([]netlink.Message, error) // another answer to a lookup
 }
 
 func (k *kleKernel) dial(req []netlink.Message) ([]netlink.Message, error) {
@@ -52,11 +59,41 @@ func (k *kleKernel) dial(req []netlink.Message) ([]netlink.Message, error) {
 		return k.commit(req)
 	}
 	for _, m := range req {
-		if m.Header.Type == kleGetElem {
-			return k.dump(m)
+		switch {
+		case m.Header.Type == kleGetElem && m.Header.Flags&netlink.Dump != netlink.Dump:
+			return k.one(m)
+		case m.Header.Type == kleGetElem:
+			k.mu.Lock()
+			defer k.mu.Unlock()
+			k.dumps++
+			return k.answer(m, k.elems)
+		case m.Header.Type == kleGetSet && !k.noSet:
+			return []netlink.Message{{Header: netlink.Header{Type: kleNewSet, Sequence: m.Header.Sequence, PID: m.Header.PID}, Data: []byte{k.fam, 0, 0, 0}}}, nil
+		case m.Header.Type == kleGetSet:
+			return nltest.Error(int(unix.ENOENT), []netlink.Message{m})
 		}
 	}
 	return nil, nil
+}
+
+// one answers the request for one element as the kernel does (v1.242): that element, or ENOENT when
+// the element, the set or the table is not there.
+func (k *kleKernel) one(m netlink.Message) ([]netlink.Message, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.lookup != nil {
+		return k.lookup(m)
+	}
+	want, err := kleParse(m.Data)
+	if err != nil {
+		return nil, err
+	}
+	if len(want) == 1 && !k.noSet {
+		if e, ok := k.elems[string(want[0].key)]; ok {
+			return k.answer(m, map[string]kleElem{string(want[0].key): e})
+		}
+	}
+	return nltest.Error(int(unix.ENOENT), []netlink.Message{m})
 }
 
 func (k *kleKernel) commit(req []netlink.Message) ([]netlink.Message, error) {
@@ -140,15 +177,13 @@ func kleParse(data []byte) ([]klePending, error) {
 	return out, ad.Err()
 }
 
-func (k *kleKernel) dump(m netlink.Message) ([]netlink.Message, error) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
+func (k *kleKernel) answer(m netlink.Message, elems map[string]kleElem) ([]netlink.Message, error) {
 	ae := netlink.NewAttributeEncoder()
 	ae.ByteOrder = binary.BigEndian
 	ae.String(unix.NFTA_SET_ELEM_LIST_TABLE, "nftban")
 	ae.Nested(unix.NFTA_SET_ELEM_LIST_ELEMENTS, func(list *netlink.AttributeEncoder) error {
 		list.ByteOrder = binary.BigEndian
-		for key, e := range k.elems {
+		for key, e := range elems {
 			key, e := key, e
 			list.Nested(unix.NFTA_LIST_ELEM, func(el *netlink.AttributeEncoder) error {
 				el.ByteOrder = binary.BigEndian
@@ -212,6 +247,7 @@ func kleSetup(t *testing.T, v6 bool) (*NFTManager, *kleKernel, *nftables.Set) {
 		newConn: func() (*nftables.Conn, error) {
 			return nftables.New(nftables.WithTestDial(k.dial))
 		},
+		dialLookup: func() (*netlink.Conn, error) { return nltest.Dial(k.dial), nil },
 	}
 	return m, k, set
 }
