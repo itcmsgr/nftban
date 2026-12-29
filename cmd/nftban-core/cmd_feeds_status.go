@@ -371,18 +371,18 @@ func buildFeedsStatus(configDir, dataDir string, master bool, configs []FeedConf
 			excluded = "expired"
 		}
 		if v.State == feedStateDamaged {
-			excluded = "damaged list not loaded"
+			excluded = "damaged list, only its usable part can be loaded"
 		}
 		switch {
+		case v.State == feedStateDamaged: // before "enforced": the usable part of a cut list is loaded
+			v.Enforcement = "unknown"
+			v.EnforcementText = excluded + "; a sync keeps the ranges that are in the firewall (last successful sync: " + lastOK + ")"
 		case in(d.Enforced, name) && appliedLast:
 			v.Enforcement = "enforced"
 			v.EnforcementText = "included in the last successful full sync (" + lastOK + ")"
 		case in(d.Enforced, name):
 			v.Enforcement = "pending_sync"
 			v.EnforcementText = "selected by the feed authority; not yet included in a successful full sync (last successful: " + lastOK + ")"
-		case v.State == feedStateDamaged:
-			v.Enforcement = "unknown"
-			v.EnforcementText = excluded + "; a sync keeps the ranges that are in the firewall (last successful sync: " + lastOK + ")"
 		case appliedLast:
 			// owner 2026-11-21: the last successful sync included it; its removal is not confirmed.
 			v.Enforcement = "pending_removal"

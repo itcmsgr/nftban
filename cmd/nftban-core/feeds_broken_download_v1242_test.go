@@ -86,3 +86,41 @@ func TestBrokenDownloadKeepsStoredList(t *testing.T) {
 		})
 	}
 }
+
+// A damaged list whose usable part is loaded was called "enforced" beside its own damage warning.
+func TestFeedsStatusDamagedIsNotEnforced(t *testing.T) {
+	cfg, data, fd := partBSandbox(t, partBConf)
+	now := time.Now().UTC().Truncate(time.Second)
+	if _, err := feeds.WriteSync(fd, feeds.SyncRecord{At: now, OK: true, Effect: "applied", Enforced: []string{"spamhaus_drop"}}); err != nil {
+		t.Fatal(err)
+	}
+	configs, err := parseFeedsConfig(filepath.Join(cfg, "conf.d", "feeds.conf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := feeds.RecordSuccess(fd, "SPAMHAUS_DROP", 3, "", nil, now); err != nil {
+		t.Fatal(err)
+	}
+	// the second list lost an entry after its download; the rest of it is still loaded
+	for body, want := range map[string]string{"11.0.0.0/24\n11.0.1.0/24\n11.0.2.0/24\n": "enforced", "11.0.0.0/24\n11.0.1.0/24\n": "unknown"} {
+		if err := os.WriteFile(filepath.Join(fd, "spamhaus_drop.txt"), []byte(body), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		rep, err := buildFeedsStatus(cfg, data, true, configs, now, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, f := range rep.Feeds {
+			if strings.EqualFold(f.Feed, "spamhaus_drop") {
+				found = true
+				if f.Enforcement != want || (f.State == feedStateDamaged) != (want == "unknown") {
+					t.Errorf("%q: state %q, enforcement %q (%s); want %q", body, f.State, f.Enforcement, f.EnforcementText, want)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("feed not in the report")
+		}
+	}
+}
