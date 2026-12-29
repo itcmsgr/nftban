@@ -1662,14 +1662,14 @@ if [ -x "\$NFTBAN_INSTALLER" ]; then
     fi
     # --- end Item 2 --------------------------------------------------------------
 
-    if [ \$INSTALLER_EXIT -eq 0 ] && grep -qx 'AUTHORITY=ABORT' /var/lib/nftban/state/install_state 2>/dev/null; then
+    if [ \$INSTALLER_EXIT -eq 0 ] && ! grep -qx 'AUTHORITY=ABORT' /var/lib/nftban/state/install_state 2>/dev/null; then
+        echo "[NFTBan] ========================================"
+        echo "[NFTBan]  NFTBan v\${NFTBAN_VERSION} — COMMITTED"
+        echo "[NFTBan] ========================================"
+    elif [ \$INSTALLER_EXIT -eq 0 ]; then
         # v1.242 (owner 2026-12-29): beside another firewall or Fail2ban.
         echo "[NFTBan] ========================================"
         echo "[NFTBan]  NFTBan v\${NFTBAN_VERSION} — INSTALLED, NOT ACTIVE"
-        echo "[NFTBan] ========================================"
-    elif [ \$INSTALLER_EXIT -eq 0 ]; then
-        echo "[NFTBan] ========================================"
-        echo "[NFTBan]  NFTBan v\${NFTBAN_VERSION} — COMMITTED"
         echo "[NFTBan] ========================================"
     elif [ \$INSTALLER_EXIT -eq 1 ]; then
         echo "[NFTBan] ========================================"

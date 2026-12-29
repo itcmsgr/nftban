@@ -1420,14 +1420,14 @@ _nftban_migrate_reports_to_log() {
             fi
             # --- end Item 2 --------------------------------------------------------------
 
-            if [ $INSTALLER_EXIT -eq 0 ] && grep -qx 'AUTHORITY=ABORT' /var/lib/nftban/state/install_state 2>/dev/null; then
+            if [ $INSTALLER_EXIT -eq 0 ] && ! grep -qx 'AUTHORITY=ABORT' /var/lib/nftban/state/install_state 2>/dev/null; then
+                log_info "========================================"
+                log_info " NFTBan — COMMITTED"
+                log_info "========================================"
+            elif [ $INSTALLER_EXIT -eq 0 ]; then
                 # v1.242 (owner 2026-12-29): beside another firewall or Fail2ban.
                 log_info "========================================"
                 log_info " NFTBan — INSTALLED, NOT ACTIVE"
-                log_info "========================================"
-            elif [ $INSTALLER_EXIT -eq 0 ]; then
-                log_info "========================================"
-                log_info " NFTBan — COMMITTED"
                 log_info "========================================"
             elif [ $INSTALLER_EXIT -eq 1 ]; then
                 log_info "========================================"
