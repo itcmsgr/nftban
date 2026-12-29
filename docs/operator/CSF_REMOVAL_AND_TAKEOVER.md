@@ -1,13 +1,19 @@
-# Another firewall on the server: ufw, firewalld, CSF, iptables services
+# Another firewall or fail2ban on the server
 
 As of v1.242.0 NFTBan needs exclusive firewall management. It does not stop,
-disable, remove or change another firewall, and it does not move its rules.
+disable, mask, remove or change ufw, firewalld, CSF, the iptables services or
+fail2ban, and it does not move their rules or bans.
 
-When another firewall is active, or set to start at boot:
+When one of them is active, or set to start at boot:
 
-- a new installation stops before it changes anything;
-- `nftban enable` stops before it changes anything;
-- an update of a working NFTBan goes on and names the other firewall.
+- a new installation is completed, but NFTBan is **not active** and does not
+  protect the server yet;
+- `nftban enable` names all of them and stops with exit code 20 before it
+  changes anything;
+- an update of a working NFTBan goes on and names them. `nftban status` then
+  says DEGRADED (D-FIREWALL-CONFLICT), because NFTBan is not alone.
+
+Software that is installed, but stopped and disabled, is no conflict.
 
 NFTBan saves a copy of the other firewall's configuration and prints the
 folder. The copy is for you. NFTBan does not use it.
@@ -22,7 +28,7 @@ folder. The copy is for you. NFTBan does not use it.
 2. Write down the ports and addresses that your firewall allows. You enter them
    in NFTBan yourself.
 3. See what is active: `nftban health conflicts` (when NFTBan is installed) or
-   `systemctl status ufw firewalld csf lfd iptables`.
+   `systemctl status ufw firewalld csf lfd iptables fail2ban`.
 
 ## Switch the other firewall off
 
@@ -34,6 +40,7 @@ Use the commands of that firewall, as root:
 | firewalld | `systemctl disable --now firewalld` |
 | iptables services | `systemctl disable --now iptables ip6tables` (Enterprise Linux), `systemctl disable --now netfilter-persistent` (Debian, Ubuntu) |
 | CSF | `csf -x`, then `systemctl disable --now csf lfd` |
+| fail2ban | `systemctl disable --now fail2ban` |
 
 Stopping an iptables service or CSF can also remove the rules of Docker. Run
 `systemctl restart docker` afterwards.
@@ -44,11 +51,23 @@ that and keeps the files. `da build remove_csf` deletes `/etc/csf` too, with
 
 ## Then
 
-- New installation: install the package again.
-- Installation that was stopped: `/usr/lib/nftban/bin/nftban-installer --repair`
-- NFTBan is installed and switched off: `nftban enable`
+Run `nftban enable` as root. This one command is enough, also for an
+installation that an older version refused (FAILED_AUTHORITY_ABORT). It checks
+for other firewalls again. The rules are loaded as a pending change: test a new
+SSH connection, then confirm with the command that is shown. Without a confirm
+NFTBan goes back by itself.
 
 Check the result with `nftban status`.
+
+| Exit code of `nftban enable` | Meaning |
+|---|---|
+| 0 | activated, pending until you confirm |
+| 20 | another firewall or fail2ban is active or starts at boot; nothing was changed |
+| 1 | another reason; the text names it |
+
+After a restore or an uninstall (`RESTORE_*` or `UNINSTALL_*` in
+`/var/lib/nftban/state/install_state`) `nftban enable` stops and says so. It does
+not reset that record.
 
 ## Backups of older versions
 
