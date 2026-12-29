@@ -101,9 +101,11 @@ readonly CORE_TIMERS=(
     "nftban-core-feeds.timer"
     "nftban-watchdog.timer"
     "nftban-queue.timer"
-    "nftban-update-check.timer"
     "nftban-geoban-refresh.timer"
 )
+# Opt-in since v1.241 (owner policy; internal/installer/services/timers.go): a fresh install
+# leaves it off, and no later transaction of this matrix may switch it on.
+readonly OPT_IN_TIMERS=("nftban-update-check.timer")
 # internal/installer/services/timers.go:98-100
 readonly CRITICAL_TIMERS=("nftban-maintenance.timer")
 # internal/installer/services/daemon.go:65-91
@@ -325,6 +327,11 @@ snapshot() { # label
             "$(unit_active_state "$u")" \
             "$(systemctl is-enabled "$u" 2>/dev/null || true)"
     done
+    for u in "${OPT_IN_TIMERS[@]}"; do
+        printf '  systemd.%-32s active=%s enabled=%s (opt-in)\n' "$u" \
+            "$(unit_active_state "$u")" \
+            "$(systemctl is-enabled "$u" 2>/dev/null || true)"
+    done
     printf '  systemd.failed_nftban    = %s\n' "$(failed_nftban_units | tr '\n' ' ')"
     printf '  nft.ip_nftban            = %s\n' "$(nft_table_state ip nftban)"
     printf '  nft.ip6_nftban           = %s\n' "$(nft_table_state ip6 nftban)"
@@ -415,6 +422,10 @@ assert_runtime_healthy() {
         enabled="$(systemctl is-enabled "$u" 2>/dev/null || true)"
         assert_eq_vm "active"  "$active"  "core timer ${u} is-active"
         assert_eq_vm "enabled" "$enabled" "core timer ${u} is-enabled"
+    done
+    for u in "${OPT_IN_TIMERS[@]}"; do
+        assert_eq_vm "inactive" "$(unit_active_state "$u")" "opt-in timer ${u} is not active"
+        assert_eq_vm "disabled" "$(systemctl is-enabled "$u" 2>/dev/null || true)" "opt-in timer ${u} is not enabled"
     done
     for u in "${CRITICAL_TIMERS[@]}"; do
         assert_eq_vm "active" "$(unit_active_state "$u")" \
@@ -553,16 +564,16 @@ plant_operator_config() {
     [[ -f "$CONF_MAIN" ]] || return 0
     # NFTBan protects nftban.conf with the immutable flag; preinst clears it for
     # its own transaction (preinst:78-89). A real controlled operator edit must
-    # therefore clear the flag and put it back -- appending blind fails with
-    # "Operation not permitted" and aborts the run before any case completes.
+    # therefore clear the flag -- appending blind fails with "Operation not
+    # permitted" and aborts the run before any case completes. The flag is NOT put
+    # back here: a +i that NFTBan did not set itself belongs to the administrator and
+    # is never removed by a package step (nftban_immutable_owned.sh, NOT_PROVEN), so
+    # dpkg could not purge the file (L9). The next install transaction sets and records it.
     #
     # Every step below is fail-closed. A silent `|| true` here would either leave
     # the fixture unplanted (so the preservation assertions prove nothing) or
-    # leave a product-protected config permanently unprotected.
-    local was_immutable=0
+    # prove less than the case claims.
     if is_immutable "$CONF_MAIN"; then
-        was_immutable=1
-        RESTORE_IMMUTABLE+=("$CONF_MAIN")   # trap safety net for an interrupted run
         chattr -i "$CONF_MAIN" || fatal "cannot clear immutable flag on ${CONF_MAIN}"
         if is_immutable "$CONF_MAIN"; then
             fatal "immutable flag still set on ${CONF_MAIN} after chattr -i"
@@ -575,18 +586,6 @@ plant_operator_config() {
     fi
     grep -q "$OPERATOR_MARK" "$CONF_MAIN" \
         || fatal "operator marker not present in ${CONF_MAIN} after writing it"
-
-    if [[ "$was_immutable" -eq 1 ]]; then
-        chattr +i "$CONF_MAIN" || fatal "cannot restore immutable flag on ${CONF_MAIN}"
-        is_immutable "$CONF_MAIN" \
-            || fatal "immutable flag NOT restored on ${CONF_MAIN} -- refusing to continue with the product config left unprotected"
-        # restored: drop it from the trap ledger
-        local keep=() f
-        for f in "${RESTORE_IMMUTABLE[@]:-}"; do
-            [[ "$f" == "$CONF_MAIN" ]] || keep+=("$f")
-        done
-        RESTORE_IMMUTABLE=("${keep[@]:-}")
-    fi
 
     mkdir -p "$(dirname "$CONF_LOCAL_MARKER")"
     printf '%s\n' "$OPERATOR_MARK" >"$CONF_LOCAL_MARKER" \
@@ -1219,7 +1218,7 @@ case_L7() {
         assert_eq_vm "inactive" "$(unit_active_state "$u")" \
             "after remove: ${u} not active (prerm:105 deb-systemd-invoke stop)"
     done
-    for u in "${CORE_TIMERS[@]}"; do
+    for u in "${CORE_TIMERS[@]}" "${OPT_IN_TIMERS[@]}"; do
         assert_eq_vm "inactive" "$(unit_active_state "$u")" \
             "after remove: ${u} not active"
     done
@@ -1628,7 +1627,9 @@ case_L11() {
 
     # Restore a healthy host so this case cannot poison anything downstream.
     local fix="${WORKDIR}/L11_restore.txt"
-    pkg_reinstall "$CANDIDATE_DEB" "$fix" >/dev/null
+    # dpkg, not apt: apt-get cannot reinstall a local file over a half-configured package
+    # ("Internal Error, No file name for nftban-core").
+    DEBIAN_FRONTEND=noninteractive dpkg -i "$CANDIDATE_DEB" >"$fix" 2>&1 || true
     if [[ -x "$INSTALLER" ]]; then
         assert 0 "host restored — real candidate reinstalled, installer executable again"
     else
