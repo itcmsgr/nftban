@@ -151,6 +151,12 @@ nftban_system_enable() {
             echo "  suricata  - Enable Suricata IDS"
             echo "  login     - Enable login monitoring"
             echo "  timers    - List timers by class (enable one: nftban timers enable <timer>)"
+            echo ""
+            echo "Exit codes of 'nftban enable':"
+            echo "  0   Activated. It is rolled back unless you confirm it with the command shown"
+            echo "  20  Another firewall or fail2ban runs or starts at boot. Nothing was changed."
+            echo "      See: nftban health conflicts"
+            echo "  1   Any other reason; the text names it"
             return 0
             ;;
         *)

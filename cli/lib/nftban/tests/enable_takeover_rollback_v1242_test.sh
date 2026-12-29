@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-25"
-# meta:description="v1.242 ENABLE-OTHER-FIREWALL. Runs the real nftban_enable_all from a private copy with the root gate opened, and the real commit-confirm engine; firewalls, systemctl, nft and nftban are stubs with state in a temp dir. T: beside an active or boot-enabled firewall enable refuses before any change, also with NFTBAN_TAKEOVER=1 or a y on the input; the backup is written. R (records of an apply made by an earlier version): the record of the apply holds that state; the automatic rollback, a rollback by hand and the boot rollback start the firewall again; restored is said only with active state and rules in the kernel; a service that was disabled before is not enabled; a record of an older version and a confirmed apply start nothing; a changed or untrusted value is refused. No unit, firewall or network is touched."
+# meta:description="v1.242 ENABLE-OTHER-FIREWALL. Runs the real nftban_enable_all from a private copy with the root gate opened, and the real commit-confirm engine; firewalls, systemctl, nft and nftban are stubs with state in a temp dir. T: beside an active or boot-enabled firewall or fail2ban enable returns 20 before any change, also with NFTBAN_TAKEOVER=1 or a y on the input, and prints the guidance. R (records of an apply made by an earlier version): the record of the apply holds that state; the automatic rollback, a rollback by hand and the boot rollback start the firewall again; restored is said only with active state and rules in the kernel; a service that was disabled before is not enabled; a record of an older version and a confirmed apply start nothing; a changed or untrusted value is refused. No unit, firewall or network is touched."
 # meta:input="cli/lib/nftban/lib/service_control.sh, cli/lib/nftban/lib/commit_confirm.sh (repo, read-only)"
 # meta:output="Pass/fail assertions on stdout; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,sed,jq,mktemp,cp,flock,join,sha256sum"
@@ -41,6 +41,13 @@ for c in jq flock join sha256sum; do command -v "$c" >/dev/null || { echo "NOT_E
 T=$(mktemp -d) || exit 2; trap 'rm -rf -- "$T"' EXIT
 cp -r "$SRC" "$T/lib"; mkdir -p "$T/bin" "$T/st"
 sed -i -E 's/\[\[ \$EUID -ne 0 \]\]/[[ 1 -eq 0 ]]/' "$T/lib/lib/service_control.sh"
+# The conflict library: a stub with its contract, the conflicts are the lines of $T/fwl.
+: > "$T/fwl"; cat > "$T/lib/lib/firewall_conflict_guide.sh" <<'EOF'
+nftban_fw_conflicts() { cat "$T/fwl"; }
+nftban_fw_conflict_names() { cut -d'|' -f1 "$T/fwl" | paste -sd, -; }
+nftban_fw_conflict_backup() { echo "dir|$T/bk"; }
+nftban_fw_conflict_guide() { echo "GUIDE $1 $(nftban_fw_conflict_names)"; }
+EOF
 # st/NAME: active. st/NAME.en: enabled. st/stuck: stop does nothing. st/broken: start does nothing.
 # st/norules: active without rules in the kernel.
 cat > "$T/bin/ufw" <<'EOF'
@@ -104,16 +111,17 @@ enable() { # enable <NFTBAN_TAKEOVER value>; the input comes from the caller
 }
 
 echo "=== T. another firewall: refused, nothing changed ==="
-for fw in ufw firewalld iptables ip6tables csf lfd; do for take in "" 1; do
-    state "$fw" "$fw.en"; enable "$take" <<< y
-    if [[ $RC -eq 1 && -e "$T/st/$fw" && -e "$T/st/$fw.en" && ! -e "$T/etc/conf.d/services.conf.local" ]] && says "NFTBan — Activation Stopped" \
-       && says "Your existing firewall remains active." && says "backup: SUCCESS" && ! says "--repair" && ! grep -qE "stop|disable|enable |start|mask|record=" "$T/calls"; then
-        ok "T1 $fw active, NFTBAN_TAKEOVER='$take': refused, nothing changed"; else no "T1 $fw NFTBAN_TAKEOVER='$take'"; fi
+for fw in ufw firewalld iptables ip6tables csf fail2ban; do for take in "" 1; do
+    state "$fw" "$fw.en"; echo "$fw|running+boot|$fw" > "$T/fwl"; enable "$take" <<< y
+    if [[ $RC -eq 20 && -e "$T/st/$fw" && -e "$T/st/$fw.en" && ! -e "$T/etc/conf.d/services.conf.local" ]] && says "GUIDE enable $fw" \
+       && ! says "--repair" && ! grep -qE "stop|disable|enable |start|mask|record=" "$T/calls"; then
+        ok "T1 $fw active, NFTBAN_TAKEOVER='$take': refused with 20, nothing changed"; else no "T1 $fw NFTBAN_TAKEOVER='$take'"; fi
 done; done
-state firewalld.en; enable "" < /dev/null
-if [[ $RC -eq 1 && ! -e "$T/st/firewalld" ]] && says "set to start at the next boot: firewalld" && ! says "remains active"; then ok "T2 firewalld starts at the next boot: refused"; else no "T2 starts at boot"; fi
+state firewalld.en; echo "firewalld|boot|firewalld" > "$T/fwl"; enable "" < /dev/null
+if [[ $RC -eq 20 && ! -e "$T/st/firewalld" ]] && says "GUIDE enable firewalld"; then ok "T2 firewalld starts at the next boot: refused"; else no "T2 starts at boot"; fi
+: > "$T/fwl"
 state; enable "" < /dev/null
-if called "record=" && ! says "Activation Stopped"; then ok "T3 no other firewall: the activation goes on"; else no "T3 no other firewall"; fi
+if called "record=" && ! says "GUIDE"; then ok "T3 no other firewall: the activation goes on"; else no "T3 no other firewall"; fi
 
 echo "=== R. the record and the rollback ==="
 REC="$T/data/state/commit-confirm.state"
