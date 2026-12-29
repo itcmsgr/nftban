@@ -255,11 +255,8 @@ func (m *NFTManager) AddIPWithTimeout(set *nftables.Set, ipStr string, timeout t
 	// would shorten the ban. Permanent element -> unchanged; remaining >= requested -> unchanged;
 	// remaining < requested -> extended (delete + add in ONE transaction, the IP is never absent).
 	if timeout > 0 {
-		rconn, err := m.readConn()
-		if err != nil {
-			return err
-		}
-		current, err := rconn.GetSetElements(set)
+		// v1.242: only this element is read. The read of the whole set took 0.14 s with 20000 bans.
+		current, err := m.lookupHashElement(set, key)
 		if err != nil {
 			return fmt.Errorf("failed to read %s before timed add: %w", set.Name, err)
 		}
@@ -312,7 +309,7 @@ const (
 	timedAddExtend                       // remaining time < requested: replace with the requested timeout
 )
 
-// planTimedAdd decides a timed add of key (timeout > 0) against the set's current elements:
+// planTimedAdd decides a timed add of key (timeout > 0) against the element the set holds for it, if any:
 // the later expiry wins and a permanent element is never given a timeout. Pure (unit-tested).
 func planTimedAdd(current []nftables.SetElement, key []byte, timeout time.Duration) timedAddAction {
 	for _, e := range current {
