@@ -171,7 +171,7 @@ cli/lib/nftban/tests/stats_ip_history_v170_test.sh	2
 cli/lib/nftban/tests/stats_json_top_sources_v150_test.sh	1
 cli/lib/nftban/tests/stats_manual_cache_v150_test.sh	6
 cli/lib/nftban/tests/stats_producer_reconcile_v152_test.sh	1
-cli/lib/nftban/tests/status_consistency_v153_test.sh	5
+cli/lib/nftban/tests/status_consistency_v153_test.sh	4
 cli/lib/nftban/tests/support_bundle_redaction_test.sh	12
 cli/lib/nftban/tests/suricata_subcommand_authority_v1228_2_test.sh	4
 cli/lib/nftban/tests/suricata_usr2_guard_gateb_test.sh	2
