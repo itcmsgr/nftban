@@ -44,7 +44,7 @@ sed -i -E 's/\[\[ \$EUID -ne 0 \]\]/[[ 1 -eq 0 ]]/' "$T/lib/lib/service_control.
 cat > "$T/guide.sh" <<'EOF'
 # Stub with the contract of lib/firewall_conflict_guide.sh; the conflicts are the lines of $T/fw.
 nftban_fw_conflicts() { cat "$T/fw"; }
-nftban_fw_conflict_names() { cut -d'|' -f1 "$T/fw" | paste -sd, -; }
+nftban_fw_conflict_names() { if [[ -e "$T/blind" ]] && grep -q '^rebuild' "$T/calls"; then return 1; fi; cut -d'|' -f1 "$T/fw" | paste -sd, -; }
 nftban_fw_conflict_backup() { echo "BACKUP" >> "$T/calls"; echo "dir|$T/bk"; echo "verified|/etc/x"; }
 nftban_fw_conflict_guide() {
     [[ ! -e "$T/guide.fail" ]] || return 1
@@ -129,6 +129,10 @@ before_rebuild() { sed '/^rebuild --confirm$/,$d' "$T/calls" | grep -E '^systemc
 after_rebuild() { sed '1,/^rebuild --confirm$/d' "$T/calls" | grep -E '^systemctl (enable|start) '; }
 touch "$T/units" "$T/rebuild.ok"; state COMMITTED UPDATE false; enable
 if [[ "$(before_rebuild)" == *"start nftband.service"* && "$(before_rebuild)" == *"start nftban-health.timer"* && "$(before_rebuild)" != *maintenance* && "$(after_rebuild)" == *"start nftban-maintenance.timer"* ]]; then ok "A3 the maintenance timer starts only after the rebuild"; else no "A3 maintenance timer"; fi
+NC="not checked at the end whether another firewall or fail2ban runs"
+says "$NC" && no "A5 checked: no warning" || ok "A5 checked at the end: no warning"
+touch "$T/blind"; state COMMITTED UPDATE false; enable; rm -f "$T/blind"
+says "WARNING: $NC" && ok "A5 the check at the end cannot run: said, not taken as 'no conflict'" || no "A5 not checked at the end"
 rm -f "$T/rebuild.ok"; state COMMITTED UPDATE false; enable
 if [[ $RC -eq 1 ]] && called "rebuild --confirm" && ! grep -qE 'start nftban-maintenance' "$T/calls" && [[ "$OUT" == *"wait until it has ended, then run again: nftban enable"* ]]; then ok "A4 the rebuild is refused: the maintenance timer was never started, the text says what to do"; else no "A4 maintenance timer after a refusal"; fi
 rm -f "$T/units"

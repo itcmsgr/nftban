@@ -90,8 +90,23 @@ eq "$o" $'ufw|running|ufw.service\nfirewalld|boot|firewalld.service\nfail2ban|ru
 eq "$(grep -vE '^(is-active|is-enabled|show) |^iptables -n -L ' "$SB/calls")" "" "only read commands ran: nothing stopped, disabled or changed"
 
 eq "$(grep -c 'exclusive_firewall_preflight' "$REPO/packaging/deb/preinst" "$REPO/packaging/deb/postinst" "$REPO/packaging/build_nftban.sh" | cut -d: -f2 | paste -sd ' ')" "0 0 0" "no package script stops because of another firewall"
-eq "$(grep -A9 'nftban_exclusive_firewall_conflicts | cut' "$REPO/packaging/deb/preinst" | grep -c 'installed, but NOT ACTIVE\|does not change this')" 2 "DEB: names it before the installation"
-eq "$(grep -A9 'nftban_exclusive_firewall_conflicts | cut' "$REPO/packaging/build_nftban.sh" | grep -c 'installed, but NOT ACTIVE\|does not change this')" 2 "RPM: names it before the installation"
+# CHECK 4 of the package scripts, as it is, under 'set -e'; the RPM one is inside a here-document.
+blk='/^# CHECK 4: Conflicting Firewall Services/,/^# CHECK 5/p'
+sed -n "$blk" "$REPO/packaging/deb/preinst" > "$SB/deb.sh"; sed -n "$blk" "$REPO/packaging/build_nftban.sh" | sed 's/\\\$/$/g' > "$SB/rpm.sh"
+echo 'ENABLED=no' > "$SB/r/etc/ufw/ufw.conf"
+pkg(){ local s=$1 a=$2; shift 2; o=$(env PATH="$SB/bin:$PATH" ACTIVE= ENABLED_U= MASKED= UFW_LOADED= NFTBAN_XF_ROOT="$SB/r" "$@" \
+    $SH -c 'set -e; . "$LIB/lib/nftban_immutable_owned.sh"; . "$0"' "$SB/$s.sh" "$a" 2>&1); rc=$?; }
+said(){ local w=""; case "$o" in *"Also on this server: fail2ban"*) w="$w named" ;; esac; case "$o" in *"NOT CHECKED"*) w="$w unchecked" ;; esac
+    case "$o" in *"installed, but NOT ACTIVE"*) w="$w inactive" ;; esac; case "$o" in *"does not change this"*) w="$w goes-on" ;; esac; case "$o" in *"No conflicting"*) w="$w ok" ;; esac; echo "$rc:$w"; }
+if [[ -e /usr/lib/nftban/VERSION ]]; then new=goes-on; else new=inactive; fi   # the scripts look at the real file
+for s in deb:install:upgrade rpm:1:2; do
+    IFS=: read -r p i u <<< "$s"
+    pkg "$p" "$i";                          eq "$(said)" "0: ok" "$p: nothing found"
+    pkg "$p" "$i" ACTIVE="fail2ban.service"; eq "$(said)" "0: named $new" "$p: names it before the installation"
+    pkg "$p" "$u" ACTIVE="fail2ban.service"; eq "$(said)" "0: named goes-on" "$p: names it before an update"
+    pkg "$p" "$i" CHROOT=1;                 eq "$(said)" "0: unchecked $new" "$p: systemctl gives no answer: said, not called OK, and the package goes on"
+    pkg "$p" "$u" CHROOT=1 ENABLED_U="fail2ban.service"; eq "$(said)" "0: named unchecked goes-on" "$p: not checked, but set to start at boot: both are said"
+done
 eq "$(grep -cE 'press Ctrl\+C now|To proceed anyway' "$REPO/packaging/deb/preinst" "$REPO/packaging/build_nftban.sh" | paste -sd ' ')" "$REPO/packaging/deb/preinst:0 $REPO/packaging/build_nftban.sh:0" "no text offers to go on beside another firewall"
 
 echo ""

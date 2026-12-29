@@ -1867,6 +1867,7 @@ ENDJSON
     echo "Firewall Conflicts:"
     # v1.242: the shared check. ufw.service is active also when ufw is switched off.
     if ! nftban_fw_guide_load; then echo "  Not checked: lib/firewall_conflict_guide.sh could not be loaded"
+    elif ! nftban_fw_conflicts >/dev/null 2>&1; then echo "  Not checked: systemctl gives no answer"
     elif [[ -n "$(nftban_fw_conflict_names)" ]]; then echo "  WARNING: $(nftban_fw_conflict_summary)"
     else echo "  None detected"; fi
 

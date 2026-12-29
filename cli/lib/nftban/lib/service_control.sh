@@ -1274,7 +1274,10 @@ nftban_enable_all() {
 
     # Check 7: another firewall or fail2ban that started in the meantime.
     local _en_fw
-    _en_fw="$(nftban_fw_conflict_names)" || _en_fw=""
+    if ! _en_fw="$(nftban_fw_conflict_names 2>/dev/null)"; then
+        _en_fw=""
+        echo "WARNING: not checked at the end whether another firewall or fail2ban runs. See: nftban health conflicts"
+    fi
     [[ -z "$_en_fw" ]] || validation_failures+=("firewall conflict: $_en_fw (details: nftban health conflicts)")
 
     # v1.241 C3: the activation stays pending until the admin confirms it.

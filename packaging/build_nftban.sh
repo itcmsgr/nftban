@@ -1115,9 +1115,12 @@ echo ""
 echo "Checking for conflicting firewall services..."
 
 # v1.242 (owner 2026-12-29): another firewall or Fail2ban never stops the package and is never changed.
-CONFLICTS=\$(nftban_exclusive_firewall_conflicts | cut -d'|' -f1 | paste -sd ' ' -)
-if [ -n "\$CONFLICTS" ]; then
-    echo "[!] Also on this server: \$CONFLICTS"
+# The answer first: in a pipe its exit code is lost (1 = not checked, which is not "no conflict").
+if _nxf_found=\$(nftban_exclusive_firewall_conflicts); then _nxf_checked=1; else _nxf_checked=0; fi
+CONFLICTS=\$(printf '%s\n' "\$_nxf_found" | cut -d'|' -f1 | paste -sd ' ' -)
+if [ "\$_nxf_checked" -eq 0 ] || [ -n "\$CONFLICTS" ]; then
+    [ -z "\$CONFLICTS" ] || echo "[!] Also on this server: \$CONFLICTS"
+    [ "\$_nxf_checked" -eq 1 ] || echo "[!] WARNING: NOT CHECKED whether another firewall or Fail2ban runs: systemctl gives no answer (for example in a chroot)."
     if [ "\$1" -eq 1 ] 2>/dev/null && [ ! -e /usr/lib/nftban/VERSION ]; then
         echo "    NFTBan will be installed, but NOT ACTIVE. The steps follow at the end."
     else
