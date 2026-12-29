@@ -50,7 +50,7 @@ _nftban_path_reject() {
 # -----------------------------------------------------------------------------
 # Get the output path of an export
 # Arguments:
-#   $1 - user input: empty (a timestamped name is used), a file name, or the approved
+#   $1 - user input: empty (a name with the time and the process number is used), a file name, or the approved
 #        directory followed by a file name
 #   $2 - approved directory
 #   $3 - required extension (.json, .csv or .html)
@@ -64,7 +64,8 @@ nftban_path_get_safe_output() {
     local LC_ALL=C
 
     if [[ -z "$name" ]]; then
-        name="report-$(date +%Y%m%d-%H%M%S)${ext}"
+        # v1.242: the process number keeps two runs in one second apart
+        name="report-$(date +%Y%m%d-%H%M%S)-${BASHPID}${ext}"
     elif [[ "$name" == */* ]]; then
         if [[ "${name%/*}" != "$dir" ]]; then
             _nftban_path_reject "$input" "$dir" "$ext" "exports are written only directly in $dir"

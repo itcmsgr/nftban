@@ -132,6 +132,7 @@ Settings, mail and reports
 - `nftban metrics enable` switches the export on; `disable` leaves services that NFTBan did not write running.
 - The exporter keeps every value under its own name when another value is missing. Before, the values after a missing one could move by one place in the runs that reuse the last result.
 - Reports, status and exporter check a number that they read from a file. A value that is not a number is not used.
+- `nftban stats export` and `nftban report generate` work also when they run twice in one second. The name that they make themselves now ends with a number; before, the second run failed or wrote over the first file.
 
 Enterprise Linux with SELinux
 - A rebuild started by a service gets the daemon running again.
