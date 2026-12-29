@@ -707,6 +707,7 @@ status_health_enforcement_split_v1241_test	cli/lib/nftban/tests/status_health_en
 status_health_no_authority_v1242_test	cli/lib/nftban/tests/status_health_no_authority_v1242_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	600		
 status_health_recorded_vs_live_v1242_test	cli/lib/nftban/tests/status_health_recorded_vs_live_v1242_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	180		
 status_health_words_agree_v1242_test	cli/lib/nftban/tests/status_health_words_agree_v1242_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	180		
+status_inactive_installation_v1242_test	cli/lib/nftban/tests/status_inactive_installation_v1242_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	300		
 status_installation_consistency_v1234_test	cli/lib/nftban/tests/status_installation_consistency_v1234_test.sh	cli	test	status	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 status_other_firewall_v1242_test	cli/lib/nftban/tests/status_other_firewall_v1242_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	180		
 status_plain_words_v1240_test	cli/lib/nftban/tests/status_plain_words_v1240_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
