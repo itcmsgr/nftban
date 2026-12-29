@@ -177,6 +177,9 @@ Security hardening
 - Some commands ignore `--json`, or print text when they fail. The list is in `scripts/ci/data/cli-output-contract-exceptions.tsv`.
 - Packages and binaries exist for x86_64 only.
 - A server with ufw, firewalld, CSF, an iptables service or fail2ban needs your own steps before the activation: NFTBan does not move their rules or bans.
+- **Docker Compose:** `docker compose down` and `up` give the network a new bridge name. Where `/proc/sys/net/bridge/bridge-nf-call-iptables` is 1 (seen with Docker 26.1.5), the NFTBan rule for traffic between containers then no longer matches and that traffic stops; published ports and their source limits stay. Allow the new bridge with the command that `nftban firewall forward status` prints, or give the bridge a fixed name in the compose file. A rule by subnet or by network name is not possible.
+- Where that value is missing or 0 (seen with Docker 29.10.2), traffic between containers of one network does not pass NFTBan: it needs no rule, and NFTBan cannot limit it.
+- A container can reach the open ports of its own host, SSH among them. Docker with its own nftables backend is not supported.
 - One SSH attempt can write several log lines, and each line counts. The first ban can come at the first or second connection. Whitelist your own address first.
 - Run `nftban update` in `tmux` or `screen`. If the connection broke during an update, run `nftban health fix services`.
 - `nftban port allow-panel directadmin` does not open further TCP ports, for example 2222. Use `nftban panel directadmin enable`.
