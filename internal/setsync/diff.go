@@ -179,6 +179,7 @@ type SyncStats struct {
 	IPsUnchanged int
 	IPsReplaced  int  // UpsertPermanentElements: timed element made permanent (audit H11)
 	IPsInvalid   int  // UpsertPermanentElements: not a single IP of the set's family (skipped)
+	IPsUnbanned  int  // UpsertPermanentElements: unbanned since the sync began, so left out (v1.242)
 	Converged    bool // UpsertPermanentElements: the final read showed every wanted key permanent
 	TotalDesired int
 	TotalCurrent int
