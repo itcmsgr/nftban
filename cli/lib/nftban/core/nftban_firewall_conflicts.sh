@@ -1609,6 +1609,15 @@ nftban_table_docker_managed() {
     return 1
 }
 
+# nftban_table_left_over <family> <name> — rc 0 when extfw.Detect calls the table "empty": no rule, or
+# only jumps to empty chains, and every policy accept. That is what `ufw disable` or a stopped iptables
+# service leaves (v1.242). It decides nothing about any packet and is no conflict; it is not deleted here.
+nftban_table_left_over() {
+    _nftban_detect_external_load || return 1
+    jq -e --arg t "$1 $2" 'any(.result.tables[]?; .table == $t and .class == "empty")' \
+        <<<"$_NFTBAN_DETECT_JSON" >/dev/null 2>&1
+}
+
 # nftban_table_netavark_associated <family> <name> — rc 0 when the LIVE table is rootful Podman's
 # netavark nftables table, rc 1 otherwise (v1.241 F3, the Y1-e pattern; owner GO QP3 2026-12-14).
 # Recognition is by CONTENT only (no runtime-active check). Associated means ALL of:

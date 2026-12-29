@@ -191,6 +191,16 @@ if grep -qx "RC=0" <<<"$out" && grep -qx "WRITE delete table ip mangle" "$d/rec"
     ok "D4 empty ip mangle skeleton deleted (only write), Docker tables untouched, post-fix rc 0"
 else no "D4: rec=$(tr '\n' '|' < "$d/rec") out=$(tr '\n' '|' <<<"$out" | tail -c 900)"; fi
 
+# D9 — (v1.242) what 'ufw disable' leaves: jumps to empty chains, class "empty": no conflict, no --fix
+# advice, not deleted; the same table with a real rule (class "foreign") stays unresolved.
+UFW_LEFT=$'table ip filter {\n\tchain ufw-before-input {\n\t}\n\tchain INPUT {\n\t\ttype filter hook input priority filter; policy accept;\n\t\tcounter packets 1 bytes 1 jump ufw-before-input\n\t}\n}'
+d="$(mkfix d9 "")"; printf '%s\n' "$UFW_LEFT" > "$d/t.ip.filter"; sed -i 's/^ip filter .*/ip filter empty/' "$d/classes"
+out="$(run "$REPO" "$d")"; out2="$(run "$REPO" "$d" --fix)"; sed -i 's/^ip filter .*/ip filter foreign/' "$d/classes"; out3="$(run "$REPO" "$d")"
+if grep -qx "RC=0" <<<"$out" && grep -q "ip filter: empty left-over" <<<"$out" && ! grep -q -- "--fix" <<<"$out" && grep -qx "RC=0" <<<"$out2" \
+   && [[ -f "$d/t.ip.filter" ]] && ! grep -q "^WRITE" "$d/rec" && grep -qx "RC=1" <<<"$out3"; then
+    ok "D9 the rest of ufw is no conflict and is kept; with a real rule rc 1"
+else no "D9: $(tr '\n' '|' <<<"$out$out2" | tail -c 900)"; fi
+
 # D5 — a populated NON-Docker ip filter stays an unresolved ghost.
 d="$(mkfix d5 "")"; printf '%s\n' "$OPERATOR_FILTER" > "$d/t.ip.filter"; sed -i 's/^ip filter .*/ip filter foreign/' "$d/classes"
 out="$(run "$REPO" "$d")"

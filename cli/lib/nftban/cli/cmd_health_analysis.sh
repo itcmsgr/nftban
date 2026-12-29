@@ -159,6 +159,10 @@ _nftban_health_conflicts_scan() {
                 _HC_TABLES_READABLE=false
                 continue
             fi
+            if declare -F nftban_table_left_over >/dev/null 2>&1 && nftban_table_left_over "${tspec%% *}" "${tspec#* }"; then
+                printf "│  ● %-56s│\n" "$tspec: empty left-over (no effect, no conflict)"
+                continue
+            fi
             printf "│  ✗ %-56s│\n" "$tspec"
             ghost_found=true
             ((ghost_count++)) || true

@@ -123,10 +123,14 @@ state COMMITTED UPDATE false; enable
 if called "rebuild --confirm" && ! grep -q '^installer' "$T/calls"; then ok "A2 a granted authority is not recorded again"; else no "A2 granted"; fi
 
 echo "=== S. other states ==="
-for s in RESTORE_EXECUTED RESTORE_FAILED RESTORE_INTENT UNINSTALL_COMPLETE; do
+for s in RESTORE_EXECUTED RESTORE_DEGRADED RESTORE_FAILED_VERIFICATION UNINSTALL_COMPLETE; do
     state "$s" ABORT false; enable
     if [[ $RC -eq 1 ]] && unchanged && [[ ! -s "$T/calls" ]] && says "INSTALL_STATE=$s" && says "does not reset this record" && says "Nothing was changed" && ! says "--repair"; then ok "S1 $s: not reset, clear message"; else no "S1 $s"; fi
 done
+for s in RESTORE_REFUSED RESTORE_INTENT_REQUIRED RESTORE_FAILED_EXECUTION; do for sw in true false; do
+    state "$s" FRESH "$sw"; enable; a=1; says "so after it: nftban enable" && a=0
+    if [[ $RC -eq 1 ]] && unchanged && [[ ! -s "$T/calls" ]] && says "INSTALL_STATE=$s" && says "Nothing was changed" && says "nftban-installer --repair" && [[ "$a" == "$([[ $sw == true ]]; echo $((1 - $?)))" ]]; then ok "S3 $s, switch $sw: nothing changed, the verified way back is named"; else no "S3 $s, switch $sw"; fi
+done; done
 for s in FAILED_REBUILD SWITCH_COMPLETE; do
     state "$s" FRESH false; enable
     if [[ $RC -eq 1 ]] && unchanged && [[ ! -s "$T/calls" ]] && says "nftban-installer --repair"; then ok "S2 $s: the interrupted installation still names --repair"; else no "S2 $s"; fi
@@ -136,7 +140,15 @@ echo "=== L. late and failed steps ==="
 state COMMITTED ABORT false; echo "firewalld|running|firewalld" > "$T/late"; enable
 if [[ $RC -eq 20 ]] && says "GUIDE enable: firewalld" && ! called "rebuild --confirm" && ! grep -q '^systemctl' "$T/calls"; then ok "L1 a firewall that starts during the steps stops the activation"; else no "L1 late conflict"; fi
 state FAILED_AUTHORITY_ABORT ABORT true; touch "$T/ins.fail"; enable
-if [[ $RC -eq 1 ]] && says "NFTBan was not activated" && says "installer.log" && ! called "rebuild --confirm" && [[ "$(sed -n 's/^NFTBAN_ENABLED=//p' "$T/etc/conf.d/services.conf.local")" == '"true"' ]]; then ok "L2 the installer fails: not activated, the switch is as before"; else no "L2 installer fails"; fi
+if [[ $RC -eq 1 ]] && says "NFTBan was not activated" && says "installer.log" && ! called "rebuild --confirm" && [[ ! -e "$T/etc/conf.d/services.conf.local" ]] && grep -qx 'NFTBAN_ENABLED="true"' "$T/etc/conf.d/services.conf"; then ok "L2 the installer fails: not activated, the switch is as before"; else no "L2 installer fails"; fi
+# A failed enable puts the stored choice back as it was: also when it was on, and byte for byte.
+LOC="$T/etc/conf.d/services.conf.local"
+for how in rebuild late; do for sw in true false; do for f in with without; do
+    if [[ $how == rebuild ]]; then state COMMITTED UPDATE "$sw"; else state COMMITTED ABORT "$sw"; echo "firewalld|running|firewalld" > "$T/late"; fi
+    if [[ $f == with ]]; then printf '# mine\nNFTBAN_ENABLED="%s"\nX=1' "$sw" > "$LOC"; a="$(sha256sum < "$LOC")"; else a=absent; fi
+    enable; b=absent; [[ ! -e "$LOC" ]] || b="$(sha256sum < "$LOC")"
+    if [[ $RC -ne 0 && "$a" == "$b" ]] && { [[ $how == late ]] || called "rebuild --confirm"; }; then ok "L4 $how fails, switch $sw, $f a local file: the stored choice is as before"; else no "L4 $how, $sw, $f local file"; fi
+done; done; done
 state COMMITTED ABORT false; rm "$T/lib/lib/firewall_conflict_guide.sh"; enable
 if [[ $RC -eq 1 ]] && unchanged && [[ ! -s "$T/calls" ]] && says "could not be run"; then ok "L3 no check, no activation"; else no "L3 library missing"; fi
 
