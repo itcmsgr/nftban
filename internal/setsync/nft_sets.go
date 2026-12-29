@@ -123,11 +123,13 @@ func (m *NFTManager) GetOrCreateHashSet(table *nftables.Table, setName string, i
 		return nil, fmt.Errorf("failed to create hash set: %w", err)
 	}
 
-	// Return set object for compatibility
+	// v1.242: without HasTimeout the library leaves out the time of an element, and a timed ban
+	// would be permanent.
 	set := &nftables.Set{
-		Table:   table,
-		Name:    setName,
-		KeyType: keyType,
+		Table:      table,
+		Name:       setName,
+		KeyType:    keyType,
+		HasTimeout: true,
 	}
 
 	return set, nil

@@ -138,7 +138,13 @@ func replaceSetElementsOnConn(conn nftConn, set *nftables.Set, elements []SetEle
 		seen[string(key)] = struct{}{}
 
 		el := nftables.SetElement{Key: key}
+		if e.Timeout < 0 {
+			return fmt.Errorf("replace set %s: %s: invalid timeout %s", set.Name, e.Value, e.Timeout)
+		}
 		if e.Timeout > 0 {
+			if !set.HasTimeout {
+				return errNoTimeoutSupport(set)
+			}
 			el.Timeout = e.Timeout
 		}
 		nlElems = append(nlElems, el)
