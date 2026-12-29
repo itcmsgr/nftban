@@ -137,6 +137,7 @@ Before you install:
 - **64-bit Intel/AMD only.** The packages are for x86_64 (amd64). There is no ARM package.
 - **Mail server question.** On Ubuntu the installation can ask about a mail server (Postfix). NFTBan does not need one: choose "No configuration".
 - **Another firewall:** NFTBan needs exclusive firewall management and never changes another firewall or fail2ban. When ufw, firewalld, CSF, an iptables service or fail2ban is active or starts at boot, NFTBan is installed but not active: it does not protect the server yet. Switch the other program off yourself, then run `nftban enable` as root: [how to](docs/operator/CSF_REMOVAL_AND_TAKEOVER.md).
+- **You use NFTBan together with Fail2ban today:** after the update to v1.242 NFTBan goes on protecting the server, and Fail2ban is not changed. `nftban status` says DEGRADED instead of PROTECTED and names fail2ban. To solve it: `nftban health conflicts`, then as root `systemctl disable --now fail2ban`. NFTBan does not take over the jails or the bans of Fail2ban.
 - **Container hosts:** when Docker or Podman already has its firewall rules, NFTBan is installed but not
   active. When it has none yet (service stopped, no container running), NFTBan can be active at once and
   then drops forwarded traffic. Look with `nftban status`, as root, before you start containers.
