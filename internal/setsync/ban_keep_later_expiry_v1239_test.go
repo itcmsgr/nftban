@@ -48,6 +48,8 @@ type kleKernel struct {
 	dumps int  // reads of the whole set
 	noSet bool // the set (or its table) is not there
 
+	hide map[string]bool // keys that a read of the whole set leaves out (v1.242)
+
 	lookup func(netlink.Message) ([]netlink.Message, error) // another answer to a lookup
 }
 
@@ -66,7 +68,13 @@ func (k *kleKernel) dial(req []netlink.Message) ([]netlink.Message, error) {
 			k.mu.Lock()
 			defer k.mu.Unlock()
 			k.dumps++
-			return k.answer(m, k.elems)
+			seen := map[string]kleElem{}
+			for key, e := range k.elems {
+				if !k.hide[key] {
+					seen[key] = e
+				}
+			}
+			return k.answer(m, seen)
 		case m.Header.Type == kleGetSet && !k.noSet:
 			return []netlink.Message{{Header: netlink.Header{Type: kleNewSet, Sequence: m.Header.Sequence, PID: m.Header.PID}, Data: []byte{k.fam, 0, 0, 0}}}, nil
 		case m.Header.Type == kleGetSet:

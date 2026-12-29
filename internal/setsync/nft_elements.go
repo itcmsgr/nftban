@@ -452,13 +452,50 @@ func commitPermanentUpsert(conn upsertConn, set *nftables.Set, add, replace [][]
 // and adds what is missing.
 //
 // Accounting follows ACKNOWLEDGED commits only, each key counted once, so a retry never counts
-// twice. Converged reports whether the final read showed every wanted key present and permanent;
-// Converged=false with a nil error means "applied, not verified converged" (another writer kept
-// changing them).
+// twice. Converged reports whether the final read, or a lookup of what it did not show (confirmUnseen),
+// found every wanted key present and permanent; Converged=false with a nil error means "applied, not
+// verified converged" (another writer kept changing them).
 func (m *NFTManager) UpsertPermanentElements(set *nftables.Set, values []string) (*SyncStats, error) {
-	return upsertPermanentElements(set, values,
+	st, err := upsertPermanentElements(set, values,
 		func() (setReader, error) { return m.readConn() },
 		func() (upsertConn, error) { return m.txConn() })
+	if err != nil || st.Converged {
+		return st, err
+	}
+	started := time.Now()
+	if conn, derr := m.lookupConn(); derr == nil {
+		confirmUnseen(set, st, func(key []byte) ([]nftables.SetElement, error) { return lookupElementOn(conn, set, key) })
+		_ = conn.Close()
+	}
+	st.unseen = nil
+	st.Duration += time.Since(started)
+	return st, nil
+}
+
+// confirmUnseen asks the kernel for each address that the final read did not show as permanent. The
+// kernel gives a set out in parts and goes on by position: when an element is removed between two parts
+// (an unban, a ban that ends), a read leaves out elements that are there, and not every kernel marks
+// such a read as interrupted. 'nftban sync' then reported a complete import as partial (v1.242). The
+// first address that is not permanent ends the pass, and one that cannot be looked up counts as not
+// verified. An address unbanned since the sync began is not missing.
+func confirmUnseen(set *nftables.Set, st *SyncStats, lookup func(key []byte) ([]nftables.SetElement, error)) {
+	for _, k := range st.unseen {
+		els, err := lookup(k)
+		if err != nil {
+			return
+		}
+		if len(els) == 1 && els[0].Timeout == 0 && els[0].Expires == 0 {
+			continue
+		}
+		hashWriteMu.Lock()
+		still := withoutUnbanned(set, [][]byte{k})
+		hashWriteMu.Unlock()
+		if len(still) > 0 {
+			return
+		}
+		st.IPsUnbanned++
+	}
+	st.Converged = true
 }
 
 // setReader is the subset of *nftables.Conn the upsert reads with (unit-testable).
@@ -526,6 +563,7 @@ func upsertPermanentElements(set *nftables.Set, values []string,
 			return done(nil)
 		}
 		if round == upsertMaxCommits {
+			stats.unseen = append(add, replace...)
 			return done(nil) // applied what the kernel acknowledged; not verified converged
 		}
 		missing, firstErr := 0, error(nil)

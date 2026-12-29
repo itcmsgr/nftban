@@ -53,7 +53,11 @@ func (m *NFTManager) lookupHashElement(set *nftables.Set, key []byte) ([]nftable
 		return nil, fmt.Errorf("netlink: %w", err)
 	}
 	defer func() { _ = conn.Close() }()
+	return lookupElementOn(conn, set, key)
+}
 
+// lookupElementOn is lookupHashElement on an open connection, for many keys one after the other.
+func lookupElementOn(conn *netlink.Conn, set *nftables.Set, key []byte) ([]nftables.SetElement, error) {
 	reply, err := lookupRequest(conn, set, unix.NFT_MSG_GETSETELEM, func(ae *netlink.AttributeEncoder) {
 		ae.String(unix.NFTA_SET_ELEM_LIST_TABLE, set.Table.Name)
 		ae.String(unix.NFTA_SET_ELEM_LIST_SET, set.Name)
