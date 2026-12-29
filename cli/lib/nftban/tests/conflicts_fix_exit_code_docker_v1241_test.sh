@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-13"
-# meta:description="BUG-HEALTH-CONFLICTS-FIX-EXIT-1-AFTER-SUCCESSFUL-FIX-DOCKER-TABLES-COUNT-AS-GHOST (v1.241 Y1-e). `nftban health conflicts --fix --yes` returned 1 after a successful fix, and the detect-only run kept returning 1 and advising --fix on Docker hosts, because the return code was computed from the PRE-fix scan and Docker's iptables-nft tables counted as ghost tables. Sources the REAL cli/cmd_health_analysis.sh + core/nftban_firewall_conflicts.sh + core/nftban_table_classify.sh in a child bash under set -Eeuo pipefail and IFS=$'\\n\\t' (as nftban health does). Stubs: a PATH `nft` script serving per-table text fixtures shaped from a real Docker 29 / iptables-nft host (ip nat, ip filter, ip6 nat, ip6 filter, ip raw; documentation addresses 192.0.2.0/24 only), systemctl from an ACTIVE list, nftban_nft_write that RECORDS and removes the fixture (so the post-fix scan sees the deletion), the backup and per-firewall removers recording only. Arms: D1 Docker host detect-only rc 0, the four tables reported Docker-managed, no --fix advice; D2 the same with --fix --yes rc 0, no write at all, the ghost/hook pass runs ONCE; D3 Docker host + active fail2ban, --fix disables it -> rc 0 (pre-fix verdict was a conflict), one ghost pass; D4 an empty ip mangle skeleton is still deleted (removal set unchanged) and the Docker tables are not -> rc 0; D5 a populated non-Docker ip filter (INPUT accept rule) stays a ghost: detect rc 1, --fix rc 1 NOT RESOLVED, not deleted; D6 Docker chains plus an INPUT rule in the same table are NOT attributed -> rc 1; D7 Docker table content unreadable -> not attributed -> rc 1; D8 the table list unreadable -> CONFLICT CHECK INCOMPLETE, rc 1 (never clean); D9 backup failure -> rc 2, nothing disabled. With CONFLICTS_REF_ROOT=<older tree> D1/D2 must FAIL there (negative control). In-memory/hermetic, documentation IPs, no traffic/firewall change."
+# meta:description="BUG-HEALTH-CONFLICTS-FIX-EXIT-1-AFTER-SUCCESSFUL-FIX-DOCKER-TABLES-COUNT-AS-GHOST (v1.241 Y1-e). `nftban health conflicts --fix --yes` returned 1 after a successful fix, and the detect-only run kept returning 1 and advising --fix on Docker hosts, because the return code was computed from the PRE-fix scan and Docker's iptables-nft tables counted as ghost tables. Sources the REAL cli/cmd_health_analysis.sh + core/nftban_firewall_conflicts.sh + core/nftban_table_classify.sh in a child bash under set -Eeuo pipefail and IFS=$'\\n\\t' (as nftban health does). Stubs: a PATH `nft` script serving per-table text fixtures shaped from a real Docker 29 / iptables-nft host (ip nat, ip filter, ip6 nat, ip6 filter, ip raw; documentation addresses 192.0.2.0/24 only), systemctl from an ACTIVE list, nftban_nft_write that RECORDS and removes the fixture (so the post-fix scan sees the deletion), the conflict library with its contract (v1.242). Arms: D1 Docker host detect-only rc 0, the four tables reported Docker-managed, no --fix advice; D2 the same with --fix --yes rc 0, no write at all, the ghost/hook pass runs ONCE; D3 (v1.242) Docker host + active fail2ban, --fix runs no command and keeps also an empty table -> rc 1; D4 an empty ip mangle skeleton is still deleted (removal set unchanged) and the Docker tables are not -> rc 0; D5 a populated non-Docker ip filter (INPUT accept rule) stays a ghost: detect rc 1, --fix rc 1 NOT RESOLVED, not deleted; D6 Docker chains plus an INPUT rule in the same table are NOT attributed -> rc 1; D7 Docker table content unreadable -> not attributed -> rc 1; D8 the table list unreadable -> CONFLICT CHECK INCOMPLETE, rc 1 (never clean). With CONFLICTS_REF_ROOT=<older tree> D1/D2 must FAIL there (negative control). In-memory/hermetic, documentation IPs, no traffic/firewall change."
 # meta:input="cli/lib/nftban/cli/cmd_health_analysis.sh, cli/lib/nftban/core/nftban_firewall_conflicts.sh, cli/lib/nftban/core/nftban_table_classify.sh"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,mktemp,cp,mkdir,grep,sed"
@@ -129,7 +129,7 @@ run() {
             local IFS=" " verb="${1:-}" u="${!#}"
             case "$verb" in
                 is-active|is-enabled) grep -qw -- "$u" "$FIX/active" ;;
-                *) return 0 ;;
+                *) echo "SYSTEMCTL $*" >> "$FIX/rec" ;;
             esac
         }
         nftban_detect_panel() { echo none; }
@@ -143,15 +143,8 @@ run() {
             if [[ "$v $t" == "delete table" ]]; then rm -f "$FIX/t.$f.$n"; fi
             return 0
         }
-        _nftban_conflicts_backup() {
-            if [[ -f "$FIX/backup.fail" ]]; then echo "backup refused (test)" >&2; return 1; fi
-            echo "BACKUP $*" >> "$FIX/rec"; return 0
-        }
-        nftban_remove_fail2ban() {
-            echo "DISABLE fail2ban" >> "$FIX/rec"
-            sed -i "s/\bfail2ban\b//" "$FIX/active"
-            return 0
-        }
+        nftban_fw_conflicts() { if grep -qw fail2ban "$FIX/active"; then echo "fail2ban|running+boot|fail2ban"; fi; }
+        nftban_fw_conflict_guide() { echo "GUIDE $1"; }
         rc=0
         nftban_health_cmd_conflicts "$@" || rc=$?
         echo "RC=$rc"
@@ -182,13 +175,12 @@ check_suite() {
 echo "=== conflicts_fix_exit_code_docker_v1241 (Y1-e) ==="
 check_suite "$REPO"
 
-# D3 — Docker host + active fail2ban: the fix disables it; the pre-fix verdict was a conflict.
-d="$(mkfix d3 "docker fail2ban")"
+# D3 — Docker host + active fail2ban (v1.242): --fix changes nothing, an empty table included.
+d="$(mkfix d3 "docker fail2ban")"; printf '%s\n' "$EMPTY_MANGLE" > "$d/t.ip.mangle"; echo "ip mangle empty" >> "$d/classes"
 out="$(run "$REPO" "$d" --fix --yes)"
-if grep -qx "RC=0" <<<"$out" && grep -q "DISABLE fail2ban" "$d/rec" && grep -q "^BACKUP fail2ban" "$d/rec" \
-   && grep -q "CONFLICTS DETECTED" <<<"$out" && [[ "$(count "Cleaning ghost nftables tables..." "$out")" == 1 ]] \
-   && grep -q "Conflicting firewalls: none active" <<<"$out"; then
-    ok "D3 fail2ban active -> backed up + disabled -> post-fix verdict clean, rc 0 (was 1), one ghost pass"
+if grep -qx "RC=1" <<<"$out" && [[ ! -s "$d/rec" && -f "$d/t.ip.mangle" ]] && grep -q "CONFLICTS DETECTED" <<<"$out" \
+   && grep -q "Nothing was changed" <<<"$out" && grep -q "Conflicting firewalls: STILL PRESENT: fail2ban" <<<"$out" && grep -q "Result: NOT RESOLVED; exit 1" <<<"$out"; then
+    ok "D3 fail2ban active -> no command, the empty table is kept, NOT RESOLVED, rc 1"
 else no "D3: rec=$(tr '\n' '|' < "$d/rec") out=$(tr '\n' '|' <<<"$out" | tail -c 900)"; fi
 
 # D4 — an empty ip mangle skeleton is still removed (removal set unchanged); Docker tables kept.
@@ -241,13 +233,6 @@ out="$(run "$REPO" "$d")"
 if grep -qx "RC=1" <<<"$out" && grep -q "CONFLICT CHECK INCOMPLETE" <<<"$out" && ! grep -q "System is clean" <<<"$out"; then
     ok "D8 nft list tables unreadable -> CONFLICT CHECK INCOMPLETE, rc 1 (not clean)"
 else no "D8: $(tr '\n' '|' <<<"$out" | tail -c 900)"; fi
-
-# D9 — backup failure: nothing disabled, exit 2.
-d="$(mkfix d9 "docker fail2ban")"; : > "$d/backup.fail"
-out="$(run "$REPO" "$d" --fix --yes)"
-if grep -qx "RC=2" <<<"$out" && ! grep -q "DISABLE" "$d/rec" && grep -q "FIX FAILED" <<<"$out"; then
-    ok "D9 backup failure -> nothing disabled, rc 2"
-else no "D9: $(tr '\n' '|' <<<"$out" | tail -c 900)"; fi
 
 if [[ -n "${CONFLICTS_REF_ROOT:-}" ]]; then
     echo "--- negative control: reference tree $CONFLICTS_REF_ROOT (D1/D2 must FAIL) ---"

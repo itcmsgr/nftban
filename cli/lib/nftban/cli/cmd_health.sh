@@ -402,7 +402,8 @@ DIAGNOSTICS:
     registries              Check registry files validity
     install, verify         Verify installation completeness
     conflicts [--fix]       Detect conflicting firewalls; NFTBan never changes another firewall
-                            --fix: backs up and disables fail2ban only; asks first
+                            and never fail2ban. --fix: removes empty left-over nftables
+                            tables, only when no other firewall is active
     config [--verbose]      Show module and config status
     resources [--json]      Show detected hardware and effective NFTBan resource limits
                             Compares calculated health-service policy with effective
@@ -741,6 +742,9 @@ nftban_health_cmd_truth() {
     printf "  %-14s %s\n" "Overall:" "$(echo "$status" | tr '[:lower:]' '[:upper:]')"
     printf "  %-14s %s\n" "Daemon:" "$nftband_state"
     printf "  %-14s %s\n" "Consistency:" "$consistency"
+    if nftban_fw_guide_load && [[ -n "$(nftban_fw_conflict_names 2>/dev/null)" ]]; then
+        printf "  %-14s %s\n" "Conflict:" "$(nftban_fw_conflict_summary 2>/dev/null)"
+    fi
 
     # v1.198.2 PR-B (BUG-HEALTH-VERDICT-IGNORES-FW-TRANSITION-CRITICAL): compute
     # firewall-transition health ONCE here, BEFORE the readiness verdict, so an

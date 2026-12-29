@@ -555,7 +555,7 @@ nftban_health_cmd_fix() {
             # If whitelist is not synced FIRST, the admin gets locked out.
             #
             # CORRECT ORDER:
-            # 1. Conflicting firewalls: only named, never changed (v1.242); fail2ban is disabled
+            # 1. Other firewalls and fail2ban: only named, never changed (v1.242)
             # 2. Fix directories (needed for whitelist sync)
             # 3. Fix permissions (needed for nftables access)
             # 4. Fix whitelist (MUST be BEFORE nftables creates DROP chains)
@@ -564,49 +564,19 @@ nftban_health_cmd_fix() {
             # 7. Fix everything else
             # =================================================================
 
-            # v1.48.0: conflicting firewalls. v1.241 row 1248: UFW is reported, never removed.
-            echo "[1/9] Conflicting firewalls (no package is removed)..."
-            if command -v apt-get &>/dev/null; then
-                # Debian/Ubuntu. v1.241 row 1248 (owner 2026-12-20): health fix never removes
-                # UFW or any other package (it ran `apt-get remove -y ufw`). It reports the
-                # conflict; NFTBan never changes another firewall (v1.242, owner 2026-12-28).
-                if command -v ufw &>/dev/null; then
-                    if systemctl is-active --quiet ufw 2>/dev/null; then
-                        echo "  ⚠ UFW is active: its rules are applied in addition to NFTBan's (a packet dropped by either is dropped)"
-                        echo "    Not changed: NFTBan never changes another firewall. Please resolve the conflict manually."
-                    else
-                        echo "  ✓ UFW is installed but not active: no conflict (left as is)"
-                    fi
+            # v1.242 (owner 2026-12-29): other firewalls and fail2ban are named, never changed.
+            local _hf_conflicts=unknown
+            echo "[1/9] Other firewalls and fail2ban (only named, never changed)..."
+            if nftban_fw_guide_load; then
+                _hf_conflicts="$(nftban_fw_conflict_names)" || _hf_conflicts=unknown
+                if [[ -n "$_hf_conflicts" ]]; then
+                    echo "  ⚠ $(nftban_fw_conflict_summary)"
+                    echo "    NFTBan did not change them."
+                else
+                    echo "  ✓ None is active or starts at boot"
                 fi
-            elif command -v dnf &>/dev/null; then
-                # RHEL/Fedora
-                if systemctl is-active --quiet firewalld 2>/dev/null; then
-                    echo "  ⚠ firewalld is active: its rules are applied in addition to NFTBan's"
-                    echo "    Not changed: NFTBan never changes another firewall. Please resolve the conflict manually."
-                fi
-            fi
-            systemctl disable --now fail2ban 2>/dev/null && echo "  ✓ Disabled fail2ban" || true
-            # v1.241 row 1248 (owner 2026-12-20): CSF/LFD is NOT disabled here any more. The old
-            # `csf -x` + systemctl stop/disable wrote no restore record, and on DirectAdmin
-            # custombuild can re-arm CSF. Only the state is reported (no vendor binary is run).
-            if command -v csf &>/dev/null || [[ -f /etc/csf/csf.conf ]]; then
-                if ! declare -F _nftban_csf_activity >/dev/null 2>&1; then
-                    # shellcheck source=/dev/null
-                    source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_firewall_conflicts.sh" 2>/dev/null || true
-                fi
-                local _csf_state="cannot-verify"
-                declare -F _nftban_csf_activity >/dev/null 2>&1 && _csf_state="$(_nftban_csf_activity)"
-                case "$_csf_state" in
-                    not-active) echo "  ✓ CSF is installed but not active: no conflict (left as is)" ;;
-                    *)
-                        if [[ "$_csf_state" == active ]]; then
-                            echo "  ⚠ CSF is active (csf/lfd): its rules are applied in addition to NFTBan's"
-                        else
-                            echo "  ? CSF is installed; its state cannot be verified (systemd did not answer)"
-                        fi
-                        echo "    Not changed: NFTBan never changes another firewall. Please resolve the conflict manually."
-                        ;;
-                esac
+            else
+                echo "  ? Not checked: lib/firewall_conflict_guide.sh could not be loaded"
             fi
 
             echo ""
@@ -630,7 +600,9 @@ nftban_health_cmd_fix() {
             # v1.48.0: Centralized ghost table cleanup (replaces hardcoded list)
             echo ""
             echo "[5/9] Cleaning ghost nftables tables..."
-            if declare -f nftban_cleanup_ghost_tables &>/dev/null; then
+            if [[ -n "$_hf_conflicts" ]]; then
+                echo "  Skipped: a table can belong to the other firewall (see [1/9])"
+            elif declare -f nftban_cleanup_ghost_tables &>/dev/null; then
                 nftban_cleanup_ghost_tables
             else
                 # Fallback if function not loaded

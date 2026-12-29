@@ -1750,9 +1750,7 @@ changes another firewall. Please resolve the conflict manually:
   1. See what is active:      nftban health conflicts
   2. Make sure that you have another way in (console), then switch the other
      firewall off with its own commands.
-  3. Installation not finished, as root:
-                              /usr/lib/nftban/bin/nftban-installer --repair
-     NFTBan switched off:     nftban enable"
+  3. Activate NFTBan, as root: nftban enable"
     case "${1:-}" in
         -h|--help|help) printf 'Usage: nftban firewall takeover\n\n%s\n' "$text"; return 0 ;;
     esac
@@ -1867,14 +1865,10 @@ ENDJSON
     # Conflicts
     echo ""
     echo "Firewall Conflicts:"
-    local has_conflict=false
-    for fw in fail2ban firewalld ufw csf lfd; do
-        if systemctl is-active "${fw}.service" &>/dev/null 2>&1 || systemctl is-active "${fw}d.service" &>/dev/null 2>&1; then
-            echo "  WARNING: $fw is ACTIVE (conflicts with NFTBan)"
-            has_conflict=true
-        fi
-    done
-    [[ "$has_conflict" == "false" ]] && echo "  None detected"
+    # v1.242: the shared check. ufw.service is active also when ufw is switched off.
+    if ! nftban_fw_guide_load; then echo "  Not checked: lib/firewall_conflict_guide.sh could not be loaded"
+    elif [[ -n "$(nftban_fw_conflict_names)" ]]; then echo "  WARNING: $(nftban_fw_conflict_summary)"
+    else echo "  None detected"; fi
 
     echo ""
     echo "For details: nftban firewall validate --strict"
@@ -5720,10 +5714,7 @@ firewall_restore() {
     #   list      - Show available backups
     #   backup    - Create manual backup
     #   <file>    - Restore from specific backup file
-    #   fail2ban  - Re-enable fail2ban
-    #   csf       - Re-enable CSF
-    #   ufw       - Re-enable UFW
-    #   firewalld - Re-enable firewalld
+    #   fail2ban, csf, ufw, firewalld - refused, nothing changes
 
     local action="${1:-list}"
     shift 2>/dev/null || true

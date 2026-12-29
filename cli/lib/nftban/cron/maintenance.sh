@@ -956,18 +956,8 @@ EOF
 
                 case "$drift_policy" in
                     auto)
-                        log "INFO" "DRIFT_POLICY=auto - fail2ban is disabled; NFTBan never changes another firewall"
-                        # Use existing removal functions
-                        for conflict in "${NFTBAN_FIREWALL_CONFLICTS[@]}"; do
-                            case "$conflict" in
-                                *fail2ban*|*FAIL2BAN*)
-                                    declare -f nftban_remove_fail2ban >/dev/null 2>&1 && nftban_remove_fail2ban 2>/dev/null || true
-                                    ;;
-                                *)
-                                    log "WARN" "Not changed: $conflict. Please resolve the conflict manually."
-                                    ;;
-                            esac
-                        done
+                        # v1.242 (owner 2026-12-29): auto changes no other program, fail2ban included.
+                        log "WARN" "DRIFT_POLICY=auto - nothing was changed: NFTBan never changes another firewall or fail2ban. Please resolve the conflict manually. Details: nftban health conflicts"
                         ;;
                     alert)
                         log "WARN" "DRIFT_POLICY=alert - Admin action required!"
@@ -978,8 +968,12 @@ EOF
                         fi
                         ;;
                     quarantine)
-                        log "CRITICAL" "DRIFT_POLICY=quarantine - Stopping NFTBan to prevent firewall fight!"
-                        systemctl stop nftban 2>/dev/null || true
+                        # The result is reported as it is: without nftban.service nothing stops.
+                        if systemctl stop nftban 2>/dev/null; then
+                            log "CRITICAL" "DRIFT_POLICY=quarantine - nftban.service was stopped. The other firewall was not changed"
+                        else
+                            log "CRITICAL" "DRIFT_POLICY=quarantine - NFTBan was NOT stopped (systemctl stop nftban failed). NFTBan and the other firewall both stay active. Details: nftban health conflicts"
+                        fi
                         ;;
                     *)
                         log "INFO" "DRIFT_POLICY=$drift_policy - No action taken"
