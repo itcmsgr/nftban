@@ -739,7 +739,14 @@ nftban_health_cmd_truth() {
     echo "NFTBan Health — Four-Axis Truth Table"
     echo "═══════════════════════════════════════════════════════════════"
     echo ""
-    printf "  %-14s %s\n" "Overall:" "$(echo "$status" | tr '[:lower:]' '[:upper:]')"
+    # v1.242: switched off by the administrator (validator finding VAL-INACTIVE-001), not broken.
+    local _off=0 _overall
+    _overall="$(echo "$status" | tr '[:lower:]' '[:upper:]')"
+    if [[ "$output" == *'"VAL-INACTIVE-001"'* ]]; then
+        _off=1
+        _overall="NOT ACTIVE — ${NFTBAN_OFF_TEXT:-NFTBan is switched off}"
+    fi
+    printf "  %-14s %s\n" "Overall:" "$_overall"
     printf "  %-14s %s\n" "Daemon:" "$nftband_state"
     printf "  %-14s %s\n" "Consistency:" "$consistency"
     if nftban_fw_guide_load && [[ -n "$(nftban_fw_conflict_names 2>/dev/null)" ]]; then
@@ -803,6 +810,8 @@ nftban_health_cmd_truth() {
     if (( _bp_fail )); then
         [[ "$_ready_rc" =~ ^[0-9]+$ ]] && (( _ready_rc < 2 )) && _ready_rc=2
         [[ "$validator_rc" =~ ^[0-9]+$ ]] && (( validator_rc < 1 )) && validator_rc=1
+        # v1.242: a switched-off NFTBan has rc 2 anyway; 3 keeps this fault visible there.
+        (( _off == 0 )) || _ready_rc=3
     fi
     # v1.241 UX-12: BotScan is not in the validator JSON, so its verdict never reached the
     # readiness lines: a host with BotScan DEGRADED_INPUT_BLIND printed "Action needed: NONE"
@@ -921,6 +930,10 @@ nftban_health_cmd_truth() {
                 loaded)   entries="country data applied by the last full sync (daemon record)" ;;
                 degraded) entries="country data not usable or not readable (VAL-GEOBAN-002)" ;;
             esac
+        fi
+        # Without the tables there is nothing to read.
+        if [[ "$_off" == 1 && "$state" != disabled && "$state" != idle ]]; then
+            state="off"; entries="not loaded (NFTBan is switched off)"
         fi
         printf "  %-11s  %-9s  %s\n" "$sub" "$state" "$entries"
     done

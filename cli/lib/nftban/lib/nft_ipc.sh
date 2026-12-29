@@ -790,7 +790,7 @@ nft_smart_ban() {
         nft_emergency_ban "$1" "${2:-0}"
     else
         echo "ERROR: Daemon not running and emergency mode not enabled" >&2
-        echo "Start daemon: systemctl start nftband" >&2
+        echo "Start daemon: $(nftban_daemon_start_hint 2>/dev/null || echo 'systemctl start nftband')" >&2
         echo "Or enable emergency mode: export NFTBAN_EMERGENCY_MODE=1" >&2
         return 1
     fi
@@ -1037,7 +1037,7 @@ nftban_ipc_check_or_emergency() {
     fi
 
     # 3. No daemon, no valid emergency gate — fail
-    echo "ERROR: nftband daemon is not running. Start with: systemctl start nftband" >&2
+    echo "ERROR: nftband daemon is not running. Start with: $(nftban_daemon_start_hint 2>/dev/null || echo 'systemctl start nftband')" >&2
     echo "       For emergency access (as root): touch $emergency_gate   (remove it after recovery: rm $emergency_gate)" >&2
     return 2
 }

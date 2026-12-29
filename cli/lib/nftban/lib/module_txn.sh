@@ -386,7 +386,7 @@ _nftban_mtxn_lifecycle() {
     local i ready="false" expect gen_now
     if ! systemctl is-active --quiet nftband 2>/dev/null; then
         _MT_STAGE="DEGRADED"
-        _MT_REASON="kernel rules verified (${_MT_KDETAIL}), but nftband is not running — ${_MT_WHAT} is NOT active. Start it: systemctl start nftband"
+        _MT_REASON="kernel rules verified (${_MT_KDETAIL}), but nftband is not running — ${_MT_WHAT} is NOT active. Start it: $(nftban_daemon_start_hint 2>/dev/null || echo 'systemctl start nftband')"
         return 0
     fi
     echo "  Restarting nftband daemon (lifecycle action)..."

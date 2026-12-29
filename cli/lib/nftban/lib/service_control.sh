@@ -287,6 +287,14 @@ nftban_new_bans_refused() {
     printf '%s' "$r"
 }
 
+# nftban_is_switched_off (v1.242): rc 0 when the administrator's choice is off (NFTBAN_ENABLED=false) and
+# nftband does not run. No rules, no daemon and no timers are then the expected state, not a fault. A choice
+# that is invalid or cannot be read is not "off".
+nftban_is_switched_off() {
+    [[ "$(nftban_master_switch_state)" == off* ]] || return 1
+    ! systemctl is-active --quiet nftband.service 2>/dev/null
+}
+
 # _nftban_authority_if_on: the authority as if the stored choice were on: enable switches it on.
 _nftban_authority_if_on() {
     ( nftban_master_switch_state() { printf 'on\t\n'; }; nftban_firewall_authority ) || true
@@ -321,8 +329,11 @@ nftban_released_text() {
             echo "  To let NFTBan manage the firewall again, from a root shell: /usr/lib/nftban/bin/nftban-installer --repair"
             nftban_master_switch_on || echo "  NFTBan is switched off, so after it: nftban enable"
             return 0 ;;
-        *)  echo "  A firewall restore was started or finished on this host, and NFTBan gave up the firewall ($1)."
-            echo "  No command is verified that brings NFTBan back from this state." ;;
+        *)  # Verified on DEB (v1.242) for RESTORE_EXECUTED, RESTORE_DEGRADED and RESTORE_FAILED_VERIFICATION:
+            # the package step records "installed, not active"; then one 'nftban enable' activates NFTBan.
+            echo "  A firewall restore was carried out on this host, and NFTBan gave up the firewall ($1)."
+            echo "  The next update of the NFTBan package, or a reinstallation of the same version, records NFTBan as"
+            echo "  installed and not active. After it, when no other firewall is active, as root: nftban enable" ;;
     esac
     echo "  'nftban enable' does not reset this record. What was done: /var/log/nftban/installer.log"
 }

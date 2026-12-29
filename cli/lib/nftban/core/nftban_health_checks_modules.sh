@@ -1215,6 +1215,11 @@ _nftban_health_botscan_web_expected() {
 # Args: health_state timer last. Return 0 and print the state; 1 = not one of these states.
 _nftban_health_botscan_neutral() {
     local hs="$1" timer="$2" last="$3" run since up age st
+    # v1.242: a stopped timer is a fault only while NFTBan is switched on.
+    if [[ "$timer" != "active" ]] && declare -F nftban_switched_off >/dev/null 2>&1 && nftban_switched_off; then
+        printf 'not running: NFTBan is switched off'
+        return 0
+    fi
     [[ "$timer" == "active" ]] || return 1
     IFS=' ' read -r run _ _ < <(_nftban_health_botscan_run_staleness "$last")
     if [[ "$hs" == NO_INPUT_* && "$run" == "FRESH" ]]; then

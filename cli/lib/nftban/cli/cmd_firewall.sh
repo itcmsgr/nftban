@@ -1996,6 +1996,8 @@ firewall_validate() {
             local _val_status
             _val_status=$(echo "$_val_json" | jq -r '.status' 2>/dev/null)
             echo "Validator Status: $(echo "$_val_status" | tr '[:lower:]' '[:upper:]')"
+            # v1.242: the words for a switched-off NFTBan; the exit code is the one of DOWN.
+            [[ "$_val_json" != *'"VAL-INACTIVE-001"'* ]] || echo "  Not active: ${NFTBAN_OFF_TEXT:-NFTBan is switched off}"
             # v1.167 PR-2 (D): shell-side INFO filter (mirrors cmd_health.sh).
             # Default drops info-severity findings; --verbose / NFTBAN_VALIDATE_VERBOSE=1
             # shows them. Count hidden INFO so the operator knows they exist.

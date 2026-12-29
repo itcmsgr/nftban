@@ -316,6 +316,29 @@ nftban_no_new_bans_reason() {
 }
 export -f nftban_no_new_bans_reason 2>/dev/null || true
 
+# nftban_switched_off (v1.242): rc 0 when NFTBan is switched off by the administrator's choice
+# (lib/service_control.sh nftban_is_switched_off). NFTBAN_OFF_TEXT are the words for it on every screen.
+NFTBAN_OFF_TEXT="NFTBan is switched off (to turn it on, as root: nftban enable)"
+nftban_switched_off() {
+    declare -F nftban_is_switched_off >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/service_control.sh" >/dev/null 2>&1 || true
+    declare -F nftban_is_switched_off >/dev/null 2>&1 && nftban_is_switched_off
+}
+export NFTBAN_OFF_TEXT
+export -f nftban_switched_off 2>/dev/null || true
+
+# nftban_daemon_start_hint (v1.242): how nftband gets started on this host. Where NFTBan may not write
+# firewall rules the unit refuses to start, so 'systemctl start nftband' would be wrong advice.
+nftban_daemon_start_hint() {
+    local r
+    if r="$(nftban_no_new_bans_reason 2>/dev/null)" && [[ -n "$r" ]]; then
+        nftban_authority_way_out "$r"
+    else
+        printf 'systemctl start nftband'
+    fi
+}
+export -f nftban_daemon_start_hint 2>/dev/null || true
+
 # The state of the protection, only from a result that exists already: the state 'nftban status'
 # has just established (argument), or the last validator result written by
 # nftban-firewall-validate.service when it is at most 5 minutes old, shown with its age.
@@ -349,7 +372,8 @@ _nftban_banner_protection() {
         *D-EMERGENCY*)        icon="🟠"; text="EMERGENCY rules only ($when)" ;;
         DEGRADED*)            icon="🟠"; text="DEGRADED ($when)" ;;
         DOWN|DOWN:*)          icon="🔴"; text="DOWN ($when)"
-                              [[ "$state" == "DOWN:D-UNVERIFIED" ]] && { icon="⚪"; text="not confirmed"; } ;;
+                              if [[ "$state" == "DOWN:D-UNVERIFIED" ]]; then icon="⚪"; text="not confirmed"
+                              elif nftban_switched_off; then icon="⚪"; text="NOT ACTIVE, NFTBan is switched off ($when)"; fi ;;
         *)                    icon="⚪"; text="not confirmed" ;;
     esac
     [[ "$NFTBAN_BANNER_EMOJI" == "yes" ]] || icon=""
@@ -1281,7 +1305,7 @@ nftban_authority_way_out() {
     case "${1:-}" in
         disabled)         printf 'nftban enable'; return 0 ;;
         refused|no-authority-grant) printf 'solve the conflict (see: nftban health conflicts), then as root: nftban enable'; return 0 ;;
-        released)         printf 'this host was given back by a restore or an uninstall; no command resets that record. See /var/log/nftban/installer.log'; return 0 ;;
+        released)         printf 'this host was given back by a restore or an uninstall; what to do is printed by: nftban enable. See also /var/log/nftban/installer.log'; return 0 ;;
         emergency-bypass) printf 'reboot without the kernel parameter nftban=disabled'; return 0 ;;
         switch-unusable)  printf 'correct NFTBAN_ENABLED in conf.d/services.conf(.local)'; return 0 ;;
     esac
@@ -1576,7 +1600,21 @@ nftban_render_operator_readiness() {
         *)              action="NONE" ;;
     esac
 
+    # v1.242: switched off by the administrator (finding VAL-INACTIVE-001 of the validator). Nothing is
+    # broken; only a problem of the last installation is still something to do.
+    local _switched_off=0
+    if [[ "$_json" == *'"VAL-INACTIVE-001"'* ]]; then
+        _switched_off=1
+        if [[ "$_istate_verdict" == COMMITTED || "$_istate_verdict" == NOT_SUPPLIED ]] \
+            && [[ "$max_sev" == info || "$max_sev" == none ]] \
+            && (( _rc <= 2 && _fth_alarm == 0 && _mod_alarm == 0 )); then
+            readiness="PASS"; action="NONE"
+            (( _comms_alarm == 0 )) || { readiness="PASS_WITH_WARN"; action="WARN"; }
+        fi
+    fi
+
     local op_line="$operational"
+    [[ "$_switched_off" -eq 0 ]] || op_line="NO: ${NFTBAN_OFF_TEXT}"
     # v1.241 UX-2 (BUG-HEALTH-IDLE-SAYS-NO-ACTIVE-BANS-WHILE-BAN-ENTRIES-EXIST): the
     # validator's IDLE means "all axes pass, no relevant traffic observed"; it says
     # nothing about bans. The text claimed "no active bans" on hosts holding ban

@@ -231,7 +231,9 @@ validate_structure() {
             | map("CRITICAL: " + (.message // "unknown error"))) as $errors |
         (($go.findings // [])
             | map(select(.severity == "warn"))
-            | map("WARNING: " + (.message // "unknown warning"))) as $warnings |
+            | map("WARNING: " + (.message // "unknown warning"))) as $warn |
+        # v1.242: a switched-off NFTBan protects nothing: never "OK" for a program that reads this.
+        ($warn + (($go.findings // []) | map(select(.code == "VAL-INACTIVE-001")) | map("NOT ACTIVE: " + .message))) as $warnings |
         (if ($errors | length) > 0 then "ERROR"
          elif ($warnings | length) > 0 then "WARNING"
          else "OK" end) as $shell_status |
@@ -273,6 +275,8 @@ validate_structure() {
     if [[ "$output_json" == "true" ]]; then
         printf '%s\n' "$shell_json"
     else
+        # v1.242: switched off by choice is neither OK nor an error.
+        [[ "$go_output" != *'"VAL-INACTIVE-001"'* || "$errors_count" -ne 0 ]] || status="NOT ACTIVE"
         echo "NFTBan Structure Validation"
         echo "============================"
         echo ""

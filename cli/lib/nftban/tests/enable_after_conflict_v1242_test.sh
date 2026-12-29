@@ -125,7 +125,7 @@ if called "rebuild --confirm" && ! grep -q '^installer' "$T/calls"; then ok "A2 
 echo "=== S. other states ==="
 for s in RESTORE_EXECUTED RESTORE_DEGRADED RESTORE_FAILED_VERIFICATION UNINSTALL_COMPLETE; do
     state "$s" ABORT false; enable
-    if [[ $RC -eq 1 ]] && unchanged && [[ ! -s "$T/calls" ]] && says "INSTALL_STATE=$s" && says "does not reset this record" && says "Nothing was changed" && ! says "--repair"; then ok "S1 $s: not reset, clear message"; else no "S1 $s"; fi
+    if [[ $RC -eq 1 ]] && unchanged && [[ ! -s "$T/calls" ]] && says "INSTALL_STATE=$s" && says "does not reset this record" && says "Nothing was changed" && ! says "--repair" && { [[ $s == UNINSTALL_* ]] || says "After it, when no other firewall is active, as root: nftban enable"; } && ! says "No command is verified"; then ok "S1 $s: not reset, clear message"; else no "S1 $s"; fi
 done
 for s in RESTORE_REFUSED RESTORE_INTENT_REQUIRED RESTORE_FAILED_EXECUTION; do for sw in true false; do
     state "$s" FRESH "$sw"; enable; a=1; says "so after it: nftban enable" && a=0

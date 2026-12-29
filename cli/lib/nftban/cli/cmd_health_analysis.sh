@@ -1411,7 +1411,7 @@ nftban_health_cmd_botguard() {
             echo "  Daemon:              ✅ Running"
         else
             echo "  Daemon:              ❌ Not running"
-            echo "                       FIX: systemctl start nftband"
+            echo "                       FIX: $(nftban_daemon_start_hint 2>/dev/null || echo 'systemctl start nftband')"
             ((issues++)) || true
         fi
     else

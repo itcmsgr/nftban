@@ -512,8 +512,10 @@ nftban_detect_ufw() {
 
     local status=0
 
-    # Primary check: is the service actually running?
-    if systemctl is-active ufw.service &>/dev/null; then
+    # Primary check: is the service actually running? ufw.service stays "active" after 'ufw disable'
+    # (v1.242), so ufw itself is asked; no clear answer = it counts as active.
+    if systemctl is-active ufw.service &>/dev/null \
+        && [[ "$(LC_ALL=C ufw status 2>/dev/null)" != "Status: inactive"* ]]; then
         status=2
         NFTBAN_FIREWALL_CONFLICTS+=("UFW: ACTIVE - Critical conflict with nftban")
         NFTBAN_FIREWALL_FIXES+=("Disable ufw:")

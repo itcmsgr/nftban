@@ -227,6 +227,8 @@ nftban_health_cmd_brief() {
     local info_count=$((warning_count + error_count)) _nb=""
     # v1.242 (QA3-083): a host that refuses every new ban is not OK.
     if [[ $error_count -eq 0 ]] && _nb=$(nftban_no_new_bans_reason); then
+        # Switched off by the administrator: the exit code is the same, the words are not an alarm.
+        [[ "$_nb" != disabled ]] || { echo "NOT ACTIVE | ${NFTBAN_OFF_TEXT:-NFTBan is switched off} | ${warning_count} warnings${_unk}"; return 1; }
         echo "WARNING | ${ok_count} checks passed | ${warning_count} warnings${_unk} | NEW BANS ARE NOT APPLIED (${_nb}), see nftban status"
         return 1
     elif [[ $error_count -gt 0 ]]; then
@@ -279,6 +281,7 @@ nftban_health_cmd_summary() {
     # v1.242 (QA3-083): a host that refuses every new ban is not OK.
     local _nb=""
     if [[ ${NFTBAN_HEALTH_ERROR_COUNT:-0} -eq 0 ]] && _nb=$(nftban_no_new_bans_reason); then
+        [[ "$_nb" != disabled ]] || { echo "Health: NOT ACTIVE: ${NFTBAN_OFF_TEXT:-NFTBan is switched off}, ${NFTBAN_HEALTH_WARNING_COUNT:-0} warnings"; return 1; }
         echo "Health: WARNING (NEW BANS ARE NOT APPLIED: ${_nb}; ${NFTBAN_HEALTH_WARNING_COUNT:-0} warnings), see nftban status"
         return 1
     fi
@@ -789,6 +792,7 @@ nftban_health_cmd_nagios() {
         return 2
     elif _nb=$(nftban_no_new_bans_reason); then
         # v1.242 (QA3-083): a host that refuses every new ban is not OK.
+        [[ "$_nb" != disabled ]] || { echo "WARNING - NFTBan: NOT ACTIVE, ${NFTBAN_OFF_TEXT:-NFTBan is switched off}, ${warning_count} warnings | ${perfdata}"; return 1; }
         echo "WARNING - NFTBan: NEW BANS ARE NOT APPLIED (${_nb}), ${warning_count} warnings of ${total_checks} checks | ${perfdata}"
         return 1
     elif [[ $warning_count -gt 0 ]]; then

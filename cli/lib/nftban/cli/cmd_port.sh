@@ -404,6 +404,13 @@ _port_nftban_is_off() {
     [[ "$(nftban_master_switch_state)" == off* ]]
 }
 
+# rc 0 when an nftban table is loaded, and also when the tables cannot be listed (not known).
+_port_nftban_table_loaded() {
+    local t
+    t=$(nft list tables 2>/dev/null) || return 0
+    [[ $'\n'"$t"$'\n' == *" nftban"$'\n'* ]]
+}
+
 nftban_cmd_port() {
     # Handle port subcommands
     # Args: $@ = port subcommand and arguments
@@ -956,8 +963,12 @@ nftban_cmd_port() {
                 fi
             else
                 _NFTBAN_PORT_RESULT=unread
+                if _port_nftban_is_off && ! _port_nftban_table_loaded; then
+                    echo "✓ Port $port is out of the configuration. NFTBan is switched off; no firewall was changed."
+                else
                 echo "⚠ Firewall not initialized, or it cannot be read - port removed from config only"
                 echo "  To see the state: nftban firewall validate"
+                fi
             fi
 
             return 0
@@ -1339,6 +1350,8 @@ nftban_port_allow_remove() {
             echo "⚠ IPC revoke failed: $(nft_ipc_error "$response")" >&2
             _v143_rc=1
         fi
+    elif _port_nftban_is_off && ! _port_nftban_table_loaded; then
+        echo "NFTBan is switched off: no NFTBan rule is loaded, so there is nothing to close in the firewall"
     else
         # v1.242 (B1-107): neither the start of nftband nor a reload takes the entry out of the kernel.
         echo "⚠ nftband is not running: the entry is out of the configuration, but $ip still has access to port $port ($proto) in the firewall" >&2
@@ -1445,6 +1458,8 @@ nftban_port_allow_flush() {
             echo "⚠ Config cleared but ${#_v143_failed[@]} kernel set(s) failed to flush: ${_v143_failed[*]}" >&2
             echo "  The access in these sets is still open. Run this command again: nftban port allow flush" >&2
         fi
+    elif _port_nftban_is_off && ! _port_nftban_table_loaded; then
+        echo "NFTBan is switched off: no NFTBan rule is loaded, so there is nothing to close in the firewall"
     else
         # v1.242 (B1-107): as in 'port allow remove'.
         echo "⚠ nftband is not running: the configuration is cleared, but the per-IP access is still open in the firewall" >&2

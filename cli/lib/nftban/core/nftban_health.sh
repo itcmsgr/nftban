@@ -669,6 +669,26 @@ _nftban_health_derive_counts() {
     export NFTBAN_HEALTH_NOTCHECKED_NAMES="${_e% }"
 }
 
+# v1.242: rc 0 when an nftban table is loaded, and also when the tables cannot be listed.
+_nftban_health_table_loaded() {
+    local t
+    t=$(nft list tables 2>/dev/null) || return 0
+    [[ $'\n'"$t"$'\n' == *" nftban"$'\n'* ]]
+}
+
+# _nftban_health_run_if_on NAME [ARGS] (v1.242): runs nftban_health_check_NAME. While NFTBan is switched
+# off its rules, daemon and timers are absent by choice: the check is DISABLED, with that reason. It is
+# never OK, and it is no error.
+_nftban_health_run_if_on() {
+    local name="$1"; shift
+    if [[ "${_NFTBAN_HEALTH_OFF:-0}" == 1 ]]; then
+        NFTBAN_HEALTH_RESULTS["$name"]=$HEALTH_DISABLED
+        NFTBAN_HEALTH_ISSUES["$name"]="not evaluated: NFTBan is switched off"
+        return 0
+    fi
+    "nftban_health_check_$name" "$@"
+}
+
 nftban_health_check_all() {
     # Run all health checks and collect results
     # Args: $1 = auto_heal (1 to auto-fix, 0 to just report)
@@ -683,6 +703,14 @@ nftban_health_check_all() {
     nftban_health_init
 
     # v1.19.20 FIX: Added || true to all ((var++)) to prevent set -e failures
+    # v1.242: these checks read the rules, the daemon and the timers of a running NFTBan.
+    local _NFTBAN_HEALTH_OFF=0
+    if declare -F nftban_switched_off >/dev/null 2>&1 && nftban_switched_off && ! _nftban_health_table_loaded; then
+        _NFTBAN_HEALTH_OFF=1
+    fi
+    # Read by the renderers: nothing wrong was found, but nothing protects either.
+    export NFTBAN_HEALTH_SWITCHED_OFF=$_NFTBAN_HEALTH_OFF
+
     # Run core checks
     nftban_health_check_binaries || { ((errors++)) || true; }
     nftban_health_check_binary_integrity || { ((errors++)) || true; }
@@ -695,41 +723,41 @@ nftban_health_check_all() {
     nftban_health_check_resources || { ((warnings++)) || true; }
 
     # Run security checks
-    nftban_health_check_nftables_security || { ((warnings++)) || true; }
-    nftban_health_check_set_sizes || { ((warnings++)) || true; }
-    nftban_health_check_limiter_capacity || { [[ $? -eq 6 ]] || ((warnings++)) || true; }   # 6 = UNKNOWN
-    nftban_health_check_conflicting_firewalls || { ((warnings++)) || true; }
-    nftban_health_check_ruleset_fingerprint || { ((warnings++)) || true; }
+    _nftban_health_run_if_on nftables_security || { ((warnings++)) || true; }
+    _nftban_health_run_if_on set_sizes || { ((warnings++)) || true; }
+    _nftban_health_run_if_on limiter_capacity || { [[ $? -eq 6 ]] || ((warnings++)) || true; }   # 6 = UNKNOWN
+    _nftban_health_run_if_on conflicting_firewalls || { ((warnings++)) || true; }
+    _nftban_health_run_if_on ruleset_fingerprint || { ((warnings++)) || true; }
     nftban_health_check_immutable_flags || { ((warnings++)) || true; }
     nftban_health_check_ssh_port "$auto_heal" || { ((warnings++)) || true; }
     nftban_health_check_systemd_hardening || { ((warnings++)) || true; }
     nftban_health_check_memory_protection || { ((warnings++)) || true; }
     nftban_health_check_boot_safety || { [[ $? -eq 6 ]] || ((errors++)) || true; }   # 6 = UNKNOWN
-    nftban_health_check_portscan_placement || { ((warnings++)) || true; }
-    nftban_health_check_module_jump_placement || { ((errors++)) || true; }
+    _nftban_health_run_if_on portscan_placement || { ((warnings++)) || true; }
+    _nftban_health_run_if_on module_jump_placement || { ((errors++)) || true; }
     # v1.240: HEALTH_DISABLED (5) = penalty ladder not deployed; not a warning.
-    nftban_health_check_ddos_penalty_ladder || {
+    _nftban_health_run_if_on ddos_penalty_ladder || {
         [[ $? -eq 5 ]] || { ((warnings++)) || true; }
     }
-    nftban_health_check_anchor_integrity || { ((errors++)) || true; }
-    nftban_health_check_kernel_parity || { ((errors++)) || true; }
-    nftban_health_check_firewall_transition || { ((errors++)) || true; }
-    nftban_health_check_forward_egress || { ((warnings++)) || true; }
-    nftban_health_check_forward_route_subnet || { ((warnings++)) || true; }
-    nftban_health_check_forward_wan_internal || { ((warnings++)) || true; }
-    nftban_health_check_forward_hostzone_whitelist || { ((warnings++)) || true; }
+    _nftban_health_run_if_on anchor_integrity || { ((errors++)) || true; }
+    _nftban_health_run_if_on kernel_parity || { ((errors++)) || true; }
+    _nftban_health_run_if_on firewall_transition || { ((errors++)) || true; }
+    _nftban_health_run_if_on forward_egress || { ((warnings++)) || true; }
+    _nftban_health_run_if_on forward_route_subnet || { ((warnings++)) || true; }
+    _nftban_health_run_if_on forward_wan_internal || { ((warnings++)) || true; }
+    _nftban_health_run_if_on forward_hostzone_whitelist || { ((warnings++)) || true; }
 
     # Run service checks
     nftban_health_check_services || { ((warnings++)) || true; }
-    nftban_health_check_daemon "$auto_heal" || { ((errors++)) || true; }
-    nftban_health_check_timers "$auto_heal" || { ((warnings++)) || true; }
+    _nftban_health_run_if_on daemon "$auto_heal" || { ((errors++)) || true; }
+    _nftban_health_run_if_on timers "$auto_heal" || { ((warnings++)) || true; }
     nftban_health_check_protection || { [[ $? -eq 6 ]] || ((warnings++)) || true; }   # 6 = UNKNOWN
     nftban_health_check_maintenance_lock "$auto_heal" || { [[ $? -eq 6 ]] || ((warnings++)) || true; }   # 6 = UNKNOWN
     # v1.231.0 (P1S-D): the check now returns HEALTH_DISABLED (5) for "not
     # evaluated" — daemon inactive, or the Go LoginMon gate is off. That is not
     # an IPC error and must not be counted as one; a genuinely unreadable gate
     # returns HEALTH_WARNING (1) instead, which still lands in this branch.
-    nftban_health_check_login_monitor_ipc || {
+    _nftban_health_run_if_on login_monitor_ipc || {
         [[ $? -eq 5 ]] || { ((errors++)) || true; }
     }
     nftban_health_check_hung_processes "$auto_heal" || { ((warnings++)) || true; }
@@ -738,14 +766,14 @@ nftban_health_check_all() {
 
     # Run structure validation checks
     nftban_health_check_fhs || { ((warnings++)) || true; }
-    nftban_health_check_nft_schema || { ((errors++)) || true; }
+    _nftban_health_run_if_on nft_schema || { ((errors++)) || true; }
     nftban_health_check_polkit "$auto_heal" || { ((warnings++)) || true; }
     nftban_health_check_registry || { ((warnings++)) || true; }
     nftban_health_check_cli_errors || { ((warnings++)) || true; }
 
     # Run optional feature checks (don't count as errors)
     nftban_health_check_modules 2>/dev/null || true
-    nftban_health_check_geoip 2>/dev/null || true
+    _nftban_health_run_if_on geoip 2>/dev/null || true
     nftban_health_check_geoban 2>/dev/null || true
     nftban_health_check_rbl 2>/dev/null || true
     nftban_health_check_communication 2>/dev/null || true
@@ -757,10 +785,10 @@ nftban_health_check_all() {
         || NFTBAN_HEALTH_WARNINGS+=("BotScan: ${NFTBAN_HEALTH_ISSUES[botscan]:-state could not be evaluated}")
     nftban_health_check_tunnel 2>/dev/null || true
     nftban_health_check_databases 2>/dev/null || true
-    nftban_health_check_metrics 2>/dev/null || true
+    _nftban_health_run_if_on metrics 2>/dev/null || true
     nftban_health_check_zabbix 2>/dev/null || true
     nftban_health_check_connectors 2>/dev/null || true
-    nftban_health_check_watchdog 2>/dev/null || true
+    _nftban_health_run_if_on watchdog 2>/dev/null || true
     # v1.19.20 FIX
     nftban_health_check_portscan_prefix 2>/dev/null || { ((warnings++)) || true; }
     nftban_health_check_v030_helpers 2>/dev/null || true

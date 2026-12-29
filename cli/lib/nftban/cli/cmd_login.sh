@@ -164,7 +164,7 @@ nftban_login_cmd_status() {
         esac
     else
         echo "⚠️  Daemon: nftband not running (login monitoring inactive)"
-        echo "   Start with: systemctl start nftband"
+        echo "   Start with: $(nftban_daemon_start_hint 2>/dev/null || echo 'systemctl start nftband')"
     fi
 
     echo ""
@@ -574,7 +574,7 @@ nftban_login_cmd_install() {
         echo "✅ nftband daemon is running (loginmon module active)"
     else
         echo "⚠️  nftband daemon is not running"
-        echo "   Start it with: systemctl start nftband"
+        echo "   Start it with: $(nftban_daemon_start_hint 2>/dev/null || echo 'systemctl start nftband')"
     fi
 
     echo ""
@@ -637,7 +637,7 @@ _nftban_login_apply_daemon_state() {
             return 0
         fi
         echo "ERROR: saved LOGIN_ENABLED=\"true\", but nftband is not running — login monitoring is NOT active." >&2
-        echo "       Start it: systemctl start nftband" >&2
+        echo "       Start it: $(nftban_daemon_start_hint 2>/dev/null || echo 'systemctl start nftband')" >&2
         return 1
     fi
     local i raw st=""
@@ -1312,7 +1312,8 @@ CONF
 
         if [[ $EUID -eq 0 ]]; then
             echo "   Attempting to start nftband..."
-            if systemctl start nftband.service 2>/dev/null; then
+            # v1.242: 'systemctl start' also returns 0 when the unit refuses to run (no firewall authority).
+            if systemctl start nftband.service 2>/dev/null && systemctl is-active --quiet nftband.service; then
                 echo "   ✅ nftband started"
                 ((issues_fixed++)) || true
             else
@@ -1372,6 +1373,10 @@ nftban_login_cmd_restart() {
     echo "================================================="
     echo ""
 
+    if declare -F nftban_switched_off >/dev/null 2>&1 && nftban_switched_off; then
+        echo "ERROR: nftband was not restarted: ${NFTBAN_OFF_TEXT:-NFTBan is switched off}" >&2
+        return 1
+    fi
     if ! systemctl is-active --quiet nftband.service 2>/dev/null && \
        ! systemctl is-enabled --quiet nftband.service 2>/dev/null; then
         echo "ERROR: nftband daemon not installed." >&2

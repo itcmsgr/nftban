@@ -232,6 +232,8 @@ nftban_health_render_terminal() {
 
     if [[ $error_count -eq 0 && $warning_count -eq 0 && ${NFTBAN_HEALTH_NOTCHECKED_COUNT:-0} -gt 0 ]]; then
         printf "  %s UNKNOWN (not checked: %s)\n" "$(pad_with_dots "Overall")" "${NFTBAN_HEALTH_NOTCHECKED_NAMES// /, }"
+    elif [[ $error_count -eq 0 && $warning_count -eq 0 && "${NFTBAN_HEALTH_SWITCHED_OFF:-0}" == 1 ]]; then
+        printf "  %s NOT ACTIVE — %s\n" "$(pad_with_dots "Overall")" "${NFTBAN_OFF_TEXT:-NFTBan is switched off}"
     elif [[ $error_count -eq 0 && $warning_count -eq 0 ]]; then
         printf "  %s OK\n" "$(pad_with_dots "Overall")"
     elif [[ $error_count -eq 0 ]]; then
@@ -359,6 +361,8 @@ nftban_health_render_json() {
         # v1.242 (BUG-HEALTH-JSON-OVERALL-OK-WHILE-CHECKS-ARE-UNKNOWN): a protection in use was
         # not checked. Expected unknowns (first BotScan run pending, no web server) stay "ok".
         overall_status="unknown"
+    elif [[ "${NFTBAN_HEALTH_SWITCHED_OFF:-0}" == 1 ]]; then
+        overall_status="disabled"   # v1.242: switched off by the administrator; never "ok"
     fi
     local _nc_json=""
     [[ -z "${NFTBAN_HEALTH_NOTCHECKED_NAMES:-}" ]] || _nc_json="\"${NFTBAN_HEALTH_NOTCHECKED_NAMES// /\", \"}\""

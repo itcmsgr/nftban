@@ -310,6 +310,12 @@ nftban_health_check_auditor_acls() {
         fi
     done
 
+    # v1.242: the maintenance of a running NFTBan sets them; switched off is not a fault.
+    if [[ ${#acl_issues[@]} -gt 0 ]] && declare -F nftban_switched_off >/dev/null 2>&1 && nftban_switched_off; then
+        acl_issues=()
+        status=$HEALTH_OK
+    fi
+
     # Auto-heal: Set ACLs if missing
     if [[ ${#acl_issues[@]} -gt 0 ]]; then
         if [[ $auto_heal -eq 1 ]] || [[ "${NFTBAN_HEALTH_AUTO_HEAL:-false}" == "true" ]]; then

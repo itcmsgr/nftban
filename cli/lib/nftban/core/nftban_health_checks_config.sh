@@ -161,7 +161,9 @@ nftban_health_check_config() {
 
     # Check system.conf (UID/GID configuration)
     local system_conf="${NFTBAN_DATA_DIR}/config/system.conf"
-    if [[ ! -f "$system_conf" ]]; then
+    if [[ ! -f "$system_conf" ]] && declare -F nftban_switched_off >/dev/null 2>&1 && nftban_switched_off; then
+        :   # v1.242: the maintenance of a running NFTBan writes it
+    elif [[ ! -f "$system_conf" ]]; then
         config_issues+=("System config missing: $system_conf (will auto-create)")
         [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
     else
