@@ -157,6 +157,15 @@ func (m *NFTManager) addSetElementsBatch(set *nftables.Set, ips []string) error 
 // The netlink library doesn't properly handle interval markers for single IPs,
 // which can cause corrupted ranges like "1.2.3.4-255.255.255.255".
 func (m *NFTManager) AddIPWithTimeout(set *nftables.Set, ipStr string, timeout time.Duration) error {
+	if timeout < 0 {
+		return fmt.Errorf("%s: invalid timeout %s", ipStr, timeout) // v1.242: it was written as permanent
+	}
+	if timeout > 0 {
+		var err error
+		if set, err = m.setForTimed(set); err != nil {
+			return err
+		}
+	}
 	if isWhitelistSet(set) {
 		return m.addWhitelistElement(set, ipStr, timeout) // v1.241: never through nft's auto-merge
 	}
@@ -301,6 +310,28 @@ func (m *NFTManager) AddIPWithTimeout(set *nftables.Set, ipStr string, timeout t
 	}
 
 	return nil
+}
+
+// setForTimed returns set for the write of a timed element. A caller can hold a set from before a
+// rebuild, so the live one decides whether it takes a time.
+func (m *NFTManager) setForTimed(set *nftables.Set) (*nftables.Set, error) {
+	if set.HasTimeout {
+		return set, nil
+	}
+	live, err := m.FindSetInTable(set.Table, set.Name)
+	if err != nil {
+		return nil, err
+	}
+	if live == nil || !live.HasTimeout {
+		return nil, errNoTimeoutSupport(set)
+	}
+	return live, nil
+}
+
+// errNoTimeoutSupport refuses a timed element for a set without the timeout flag (v1.242): the library
+// would leave out the time without an error, and the ban would be permanent.
+func errNoTimeoutSupport(set *nftables.Set) error {
+	return fmt.Errorf("%s: the live set has no timeout support, a timed ban would become permanent; run 'nftban firewall rebuild'", set.Name)
 }
 
 // timedAddAction is what a timed add does to an element that may already be in the set.

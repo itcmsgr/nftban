@@ -158,7 +158,7 @@ func (c *Client) Ban(ip string, timeout int, reason, source string) (*Response, 
 	params := map[string]any{
 		"ip": ip,
 	}
-	if timeout > 0 {
+	if timeout != 0 { // nftband refuses a negative one; left out it would mean permanent
 		params["timeout"] = timeout
 	}
 	if reason != "" {
@@ -203,7 +203,7 @@ func (c *Client) AddElement(table, set, element string, timeout int) (*Response,
 		"set":     set,
 		"element": element,
 	}
-	if timeout > 0 {
+	if timeout != 0 {
 		params["timeout"] = timeout
 	}
 	return c.Call("add_element", params)

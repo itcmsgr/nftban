@@ -150,7 +150,11 @@ func main() {
 		for i := 3; i < len(os.Args); i++ {
 			arg := os.Args[i]
 			if arg == "--timeout" && i+1 < len(os.Args) {
-				fmt.Sscanf(os.Args[i+1], "%d", &timeout)
+				// v1.242: a value that is no number of seconds was taken as permanent
+				if n, err := fmt.Sscanf(os.Args[i+1], "%d", &timeout); n != 1 || err != nil || timeout < 0 || (timeout == 0 && os.Args[i+1] != "0") {
+					fmt.Fprintf(os.Stderr, "Error: invalid --timeout %q: want a number of seconds; nothing banned\n", os.Args[i+1])
+					os.Exit(1)
+				}
 				i++
 			} else if arg == "--reason" && i+1 < len(os.Args) {
 				reason = os.Args[i+1]

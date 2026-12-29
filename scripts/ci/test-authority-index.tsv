@@ -393,6 +393,7 @@ installer_wording_v153_test	cli/lib/nftban/tests/installer_wording_v153_test.sh	
 interval_timers_on_active_sec_v1235_test	cli/lib/nftban/tests/interval_timers_on_active_sec_v1235_test.sh	packaging	test	systemd-timers	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 ipc_role_refusal_wording_v1241_test	cli/lib/nftban/tests/ipc_role_refusal_wording_v1241_test.sh	cli	test	cli-dispatch	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	120		
 ipc_sync_coalesce_truth_test	cli/lib/nftban/tests/ipc_sync_coalesce_truth_test.sh	firewall	test	ipc-sync-contract	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
+ipc_unknown_timeout_v1242_test	cli/lib/nftban/tests/ipc_unknown_timeout_v1242_test.sh	firewall	test	ipc	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 k2_7b_verdict_falsifiability_v1235_test	cli/lib/nftban/tests/k2_7b_verdict_falsifiability_v1235_test.sh	packaging	test	installer	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 l2e_replace_set_reachability_guard_test	cli/lib/nftban/tests/l2e_replace_set_reachability_guard_test.sh	firewall	test	set-apply-replace	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 l3a_never_ban_add_element_guard_test	cli/lib/nftban/tests/l3a_never_ban_add_element_guard_test.sh	firewall	test	never-ban-guard	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			

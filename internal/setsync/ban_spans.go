@@ -349,7 +349,7 @@ func banDeltaElements(set *nftables.Set, live []nftables.SetElement, del, add []
 	if !set.HasTimeout {
 		for _, s := range add {
 			if !s.expires.IsZero() {
-				return nil, nil, fmt.Errorf("%s: the live set has no timeout support, a timed ban would become permanent; run 'nftban firewall rebuild'", set.Name)
+				return nil, nil, errNoTimeoutSupport(set)
 			}
 		}
 	}

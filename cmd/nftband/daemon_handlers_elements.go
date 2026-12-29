@@ -69,12 +69,12 @@ func (d *Daemon) handleAddElementRequest(params map[string]any) SocketResponse {
 		return SocketResponse{Success: false, Error: msg}
 	}
 
-	timeout := 0
-	if t, ok := params["timeout"].(float64); ok {
-		timeout = int(t)
+	timeout, err := timeoutParam(params)
+	if err != nil {
+		return SocketResponse{Success: false, Error: err.Error()}
 	}
 
-	err := d.backend.AddElement(d.ctx, nftbackend.AddElementRequest{
+	err = d.backend.AddElement(d.ctx, nftbackend.AddElementRequest{
 		Table:   table,
 		Set:     set,
 		Element: element,

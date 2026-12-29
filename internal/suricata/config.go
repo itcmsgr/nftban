@@ -247,6 +247,10 @@ func (c *Config) parseFilterLine(name, value string, lineNum int) error {
 			return fmt.Errorf("filter '%s' invalid ban_type '%s' (must be temporary/permanent/escalate:N:PERIOD)", name, banType)
 		}
 	}
+	// v1.242: an empty ban_time is 0, and a ban of 0 seconds is permanent.
+	if action == "ban" && banType != "permanent" && banTime <= 0 {
+		return fmt.Errorf("filter '%s' has no ban_time and is not permanent", name)
+	}
 
 	// Description
 	description := parts[6]

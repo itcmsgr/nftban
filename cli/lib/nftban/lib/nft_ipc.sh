@@ -242,20 +242,23 @@ nft_ipc_error() {
 # HIGH-LEVEL API FUNCTIONS
 # =============================================================================
 
+# v1.242: a time that is empty or no number of seconds is an error. It was sent as 0 = permanent.
+_nft_ipc_timeout_ok() {
+    [[ "$1" =~ ^[0-9]+$ ]] && return 0
+    echo "ERROR: timeout '$1' is not a number of seconds; nothing added" >&2
+    return 1
+}
+
 # Ban an IP address
-# Usage: nft_ipc_ban <ip> [timeout_seconds] [reason] [source]
+# Usage: nft_ipc_ban <ip> [timeout_seconds] [reason] [source]; no timeout or 0 = permanent
 nft_ipc_ban() {
     local ip="$1"
-    local timeout="${2:-0}"
+    local timeout="${2-0}"
     local reason="${3:-}"
     local source="${4:-cli}"
 
     [[ -z "$ip" ]] && { echo "ERROR: IP required" >&2; return 1; }
-
-    # Ensure timeout is a valid number for --argjson
-    if ! [[ "$timeout" =~ ^[0-9]+$ ]]; then
-        timeout=0
-    fi
+    _nft_ipc_timeout_ok "$timeout" || return 1
 
     # v1.19.20 FIX: Remove insecure manual JSON escaping fallback - jq is required
     local params
@@ -301,17 +304,14 @@ nft_ipc_add_element() {
     local table="$1"
     local set="$2"
     local element="$3"
-    local timeout="${4:-0}"
+    local timeout="${4-0}"
 
     [[ -z "$table" || -z "$set" || -z "$element" ]] && {
         echo "ERROR: table, set, and element required" >&2
         return 1
     }
 
-    # Ensure timeout is a valid number for --argjson
-    if ! [[ "$timeout" =~ ^[0-9]+$ ]]; then
-        timeout=0
-    fi
+    _nft_ipc_timeout_ok "$timeout" || return 1
 
     # v1.19.20 FIX: Remove insecure manual JSON escaping fallback - jq is required
     local params
@@ -712,7 +712,8 @@ nft_emergency_ban() {
     }
 
     local ip="$1"
-    local timeout="${2:-0}"
+    local timeout="${2-0}"
+    _nft_ipc_timeout_ok "$timeout" || return 1
 
     # v1.19.27 SECURITY: Validate IP before constructing nft command (defense-in-depth)
     # Prevents command injection even if caller failed to validate
@@ -787,7 +788,7 @@ nft_smart_ban() {
     if nft_ipc_is_daemon_running; then
         nft_ipc_ban "$@"
     elif [[ "$NFTBAN_EMERGENCY_MODE" == "1" ]]; then
-        nft_emergency_ban "$1" "${2:-0}"
+        nft_emergency_ban "$1" "${2-0}"
     else
         echo "ERROR: Daemon not running and emergency mode not enabled" >&2
         echo "Start daemon: $(nftban_daemon_start_hint 2>/dev/null || echo 'systemctl start nftband')" >&2
@@ -904,6 +905,7 @@ export -f nft_ipc_is_daemon_running
 export -f nft_ipc_request
 export -f nft_ipc_success
 export -f nft_ipc_error
+export -f _nft_ipc_timeout_ok
 export -f nft_ipc_ban
 export -f nft_ipc_unban
 export -f nft_ipc_add_element
@@ -1105,7 +1107,7 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
             nft_ipc_status
             ;;
         ban)
-            nft_ipc_ban "${2:-}" "${3:-0}" "${4:-}" "${5:-cli}"
+            nft_ipc_ban "${2:-}" "${3-0}" "${4:-}" "${5:-cli}"
             ;;
         unban)
             nft_ipc_unban "${2:-}"

@@ -197,6 +197,9 @@ func (d *Daemon) Run() error {
 		if dur, ok := e.Data["duration"].(string); ok {
 			if parsed, err := time.ParseDuration(dur); err == nil {
 				timeout = int(parsed.Seconds())
+				if timeout == 0 && parsed != 0 {
+					timeout = 1 // v1.242: less than a second is not 0 = permanent
+				}
 			}
 		}
 
