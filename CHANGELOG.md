@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [v1.242.0] - 2026-12-29 — True state, corrected updates and one output form
+## [v1.242.0] - 2026-12-31 — True state, corrected updates and one output form
 
 v1.242.0 corrects what NFTBan reports, what an update does and how network bans live. This section lists the changes since v1.241.1. As of v1.242.0 the behaviour below applies.
 
@@ -73,7 +73,11 @@ Bans and firewall
 - A permanent network ban stays when a timed ban beside, inside or around it ends, and a timed network ban keeps its own end time through a successful sync, reload or rebuild. In a seldom case it blocks longer, see Known limitations.
 - A full sync, reload or rebuild keeps the permanent network bans when a ban source cannot be read, names the file and loads the other sources. A `blacklist.d` or `geoban.d` that is a broken link counts as unreadable, not as empty.
 - One `nftban enable` is enough. The maintenance timer started before the rules were loaded, and its first run could stop the activation; it starts after them now. When another NFTBan operation is running, the text says to wait and run the command again.
-- After `nftban enable`, a rollback starts the firewall again that `enable` had switched off.
+- **A timed ban never becomes permanent.** When the server had started with the emergency rules, each timed ban of a single address stayed without an end until nftband was started again, IPv4 and IPv6. Such bans of an older version stay after the update: look with `nftban list banned`, and remove them with `nftban unban <address>`. A ban time that is not a whole number of seconds is refused in the requests to nftband; before, it counted as permanent. A Suricata filter that bans for a time but has no `ban_time` is skipped with a warning.
+- **A new ban is fast also when many bans exist.** NFTBan read the whole ban set for each timed ban. With 75,000 bans in the set one ban took about 0.7 seconds and the last of 30 at the same time more than 20; now it is about 0.02 and 0.5 (2 cores, 2 GB).
+- **A large list of single addresses in `blacklist.d` is loaded in parts.** From about 13,000 new IPv4 or 7,500 new IPv6 addresses it failed as a whole and was tried again address by address; bans, unbans and a rebuild had to wait for minutes. An address that is unbanned during the import does not come back. When a part fails, the sync says so and the next one adds what is missing.
+- **A network ban that is made or removed while a full sync, a feed update, a reload or a rebuild runs is kept.** The same holds for a rollback, also the automatic one without a confirmation.
+- **A broken feed or country list does not replace a good one.** A web page, binary data, a text without addresses or with many unusable lines is refused. A damaged stored list keeps its addresses in the firewall, and `nftban feeds status` names it. A list that is only shorter is accepted.
 - A rollback hold without a record has a name and a way out. After a failed rollback NFTBan keeps the loaded rules and loads no others. When the record of that apply is missing, status shows `D-HOLD-NO-RECORD`, and `nftban firewall rollback --abandon`, run as root, removes the hold without a change of the rules. When parts of an apply are still there, or its record cannot be read, the command changes nothing and names the next step.
 - Stopping `nftban-firewall-init.service` no longer deletes the firewall tables.
 - Uninstall and firewall restore take the write lock before the first change; when it stays busy they stop with exit 75 and change nothing.
@@ -119,7 +123,8 @@ Settings, mail and reports
 - `nftban config set` and similar commands store a value unchanged or refuse it before the file is touched. A value with surrounding quotation marks is refused.
 - `nftban config` accepts keys with a digit, such as `BOTSCAN_404_BAN`.
 - `nftban-report-daily.service` may write to the mail queue of a mail server on the same host again, so that the daily report can be handed over; no other NFTBan service may. With Exim use `NFTBAN_SMTP_HOST`: its log folder stays closed. On Enterprise Linux with SELinux enforcing the email is still not delivered, see Known limitations.
-- Advice on the screen and in the mail is corrected. The mail on a changed SSH port says whether the old port is still open. The command for an older version has `--force`. After a failed rollback of the rules NFTBan names `nftban firewall rebuild`. The report does not advise the enforce mode of AppArmor any more.- `nftban login status`, its help and `scorer.conf` give the measured points of a wrong SSH password. Each log line counts, so the first ban can come at the first or second connection. Up to v1.241.1 they said that five wrong passwords are needed. The points have not changed.
+- Advice on the screen and in the mail is corrected. The mail on a changed SSH port says whether the old port is still open. The command for an older version has `--force`. After a failed rollback of the rules NFTBan names `nftban firewall rebuild`. The report does not advise the enforce mode of AppArmor any more.
+- `nftban login status`, its help and `scorer.conf` give the measured points of a wrong SSH password. Each log line counts, so the first ban can come at the first or second connection. Up to v1.241.1 they said that five wrong passwords are needed. The points have not changed.
 - The mail queue sends stored mail over SMTP (`NFTBAN_SMTP_HOST`). Alerts over SMTP are sent once. RBL alerts are sent, and the test command says what happened. An alert unit without a recipient does not fail any more. The test mail of `nftban report email-setup` is sent.
 - `nftban connector push` reports success only after delivery. For syslog over UDP it says that receipt is not confirmed.
 - `nftban trust status` refuses an unknown option.
@@ -146,10 +151,12 @@ Security hardening
 - Do not write a comment behind a value in the same line. The daemon can then read a switch as off while the firewall has its rules.
 - Debian and Ubuntu: the AppArmor profile of nftband is installed in complain mode. Leave it so: enforce mode is not tested, and new bans can fail.
 - GeoBan blocks IPv4 addresses only.
-- `FEEDS_MIN_ENTRIES` is used only by `nftban feeds update <name>`, not by the automatic download. There a very short list replaces the old one.
+- `FEEDS_MIN_ENTRIES` only warns. A very short list with valid addresses replaces the old one.
+- A download that was cut and does not say how long it should be cannot be recognised as incomplete.
+- Very many single addresses in `blacklist.d` need much memory. With 450,000 of them on a server with 2 GB, nftband was stopped by the system for lack of memory and started again. Use networks (CIDR) or a shorter list there.
+- While a full sync writes its lists, a new ban of a network waits, mostly 1 to 2 seconds. Bans of single addresses do not wait for this.
 - **Automatic installation of updates does not complete.** `nftban update auto enable` says so. The daily check works. Install with `nftban update`.
 - A ban source that cannot be read: after a reboot there is nothing in the kernel to keep; while the file is unreadable, ranges removed from other files stay too.
-- A network ban that is added or removed while a full sync runs can be undone by it. The next full sync puts it right. Check it with `nftban search` after the sync.
 - After a rebuild that failed and was taken back, a timed network ban directly beside or around a permanent one can stay without an end. Run `nftban sync`: it removes such a leftover, and also a timed ban of this kind whose time is not over yet.
 - After `nftban sync` a timed network ban can go on blocking after its end, although no list shows it. Seen twice on Ubuntu 24.04, when two such bans ended one second apart. Then run `nftban firewall reload`.
 - `HTTP_BOT_SUSPECT_RATE` in `conf.d/botguard/main.conf` is not applied; the firewall uses 100 per second.
@@ -168,7 +175,7 @@ Security hardening
 - `nftban rollback` restores files, not the package record. Until you install the package of that version, `nftban status` says that the installation is not complete.
 - Some commands ignore `--json`, or print text when they fail. The list is in `scripts/ci/data/cli-output-contract-exceptions.tsv`.
 - Packages and binaries exist for x86_64 only.
-- A server with ufw, firewalld, CSF or an iptables service needs your own steps before the installation: NFTBan does not move their rules.
+- A server with ufw, firewalld, CSF, an iptables service or fail2ban needs your own steps before the activation: NFTBan does not move their rules or bans.
 - One SSH attempt can write several log lines, and each line counts. The first ban can come at the first or second connection. Whitelist your own address first.
 - Run `nftban update` in `tmux` or `screen`. If the connection broke during an update, run `nftban health fix services`.
 - `nftban port allow-panel directadmin` does not open further TCP ports, for example 2222. Use `nftban panel directadmin enable`.
