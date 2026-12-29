@@ -370,7 +370,9 @@ cc_apply_begin() {
     # v1.242: systemd runs the start of the earlier firewall after the rollback program, see cc_previous_firewalls_after.
     local _post=()
     [[ -z "$prev_fw" ]] || _post=(--property="ExecStopPost=/bin/bash -c \". ${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/commit_confirm.sh && cc_previous_firewalls_after $id\"")
-    if ! _arm_err=$(systemd-run --quiet --property="$CC_ROLLBACK_GROUP" "${_post[@]}" --unit="nftban-commit-rollback-${id}" --on-active="${grace}s" \
+    local CC_TIMER
+    _cc_timer_in "$grace"
+    if ! _arm_err=$(systemd-run --quiet --property="$CC_ROLLBACK_GROUP" "${_post[@]}" --unit="nftban-commit-rollback-${id}" "${CC_TIMER[@]}" \
             --timer-property=AccuracySec=1s --description="NFTBan commit-confirm rollback for apply ${id}" \
             "$CC_NFTBAN_BIN" firewall rollback "$id" --auto 2>&1 >/dev/null); then
         echo "REFUSED: the automatic rollback could not be armed (systemd-run failed: $(_cc_oneline "$_arm_err")); nothing was changed." >&2
@@ -808,6 +810,23 @@ CC_RETRY_MAX=5
 CC_ROLLBACK_GROUP="SupplementaryGroups=nftban"
 CC_RETRY_INTERVAL=60
 
+# v1.242: the time of a one-time rollback unit, as the systemd-run option in CC_TIMER. 'systemctl daemon-reload'
+# (every package installation runs it) starts an --on-active countdown again from zero, so the time is counted
+# from the boot: a reload has nothing to start again and a changed clock does not move it. Rounded up, never
+# early. /proc/timer_list has the clock that systemd uses; /proc/uptime also counts a suspend. In a container
+# systemd counts the boot from its own start: there the wall clock is used. One option only: a timer with two
+# of them runs its program twice.
+_cc_timer_in() {  # seconds from now
+    local up=""
+    CC_TIMER=()
+    if ! systemd-detect-virt --quiet --container 2>/dev/null; then
+        up=$(awk '/^now at [0-9]+ nsecs/ { printf "%d", $3 / 1000000000 + 1; exit }' /proc/timer_list 2>/dev/null) || up=""
+        [[ "$up" =~ ^[0-9]+$ ]] || up=$(awk '{ printf "%d", $1 + 1; exit }' /proc/uptime 2>/dev/null) || up=""
+    fi
+    if [[ "$up" =~ ^[0-9]+$ ]]; then CC_TIMER=(--on-boot="$(( up + $1 ))s")
+    else CC_TIMER=(--on-calendar="$(date -u -d "@$(( $(cc_now) + $1 + 1 ))" '+%Y-%m-%d %H:%M:%S UTC')"); fi
+}
+
 # v1.239.1 (S1-retry, lab 2026-12-04): the v1.239.0 retry was armed by the FAILED attempt itself,
 # i.e. by `systemd-run` called from inside the rollback unit. On EL9 that unit runs confined
 # (/usr/sbin/nftban = nftband_exec_t -> nftband_t) and systemd refuses it: "Failed to start
@@ -821,10 +840,10 @@ CC_RETRY_INTERVAL=60
 # a finished rollback and an abort stop them; one that still fires changes nothing.
 # stdout/stderr are systemd-run's own.
 _cc_arm_retry() {  # apply_id k grace [more systemd-run options]
-    local id="$1" k="$2" grace="$3"
+    local id="$1" k="$2" grace="$3" CC_TIMER
+    _cc_timer_in "$(( grace + k * (CC_RETRY_INTERVAL + 60) ))"
     systemd-run --quiet --property="$CC_ROLLBACK_GROUP" "${@:4}" --unit="nftban-commit-rollback-${id}-retry${k}" \
-        --on-active="$(( grace + k * (CC_RETRY_INTERVAL + 60) ))s" \
-        --timer-property=AccuracySec=1s --setenv="_NFTBAN_CC_ROLLBACK_ATTEMPT=${k}" \
+        "${CC_TIMER[@]}" --timer-property=AccuracySec=1s --setenv="_NFTBAN_CC_ROLLBACK_ATTEMPT=${k}" \
         --description="NFTBan commit-confirm rollback for apply ${id} (retry ${k}/${CC_RETRY_MAX})" \
         "$CC_NFTBAN_BIN" firewall rollback "$id" --auto
 }
@@ -972,7 +991,9 @@ _cc_start_previous_firewalls() {
     if [[ "$1" == --boot ]]; then
         # In the background: this runs before sysinit.target, the timer starts after it, and systemd-run waits
         # for the timer also with --no-block. In the foreground the boot would wait for ever.
-        ( systemd-run --quiet --unit="nftban-previous-firewall-check" --on-active=60s \
+        local CC_TIMER
+        _cc_timer_in 60
+        ( systemd-run --quiet --unit="nftban-previous-firewall-check" "${CC_TIMER[@]}" \
             --description="NFTBan: check the earlier firewall after the rollback at boot" /bin/bash -c \
             ". ${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/commit_confirm.sh && cc_previous_firewalls_after $(cc_get apply_id)" \
             || logger -t nftban -p auth.crit "commit-confirm rollback: the later check of the earlier firewall could not be planned" ) </dev/null >/dev/null 2>&1 &

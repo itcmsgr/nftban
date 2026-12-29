@@ -91,6 +91,7 @@ exit 1
 EOF
 printf '#!/bin/bash\nexit 0\n' | tee "$T/bin/firewall-cmd" "$T/bin/iptables-save" "$T/bin/ip6tables-save" "$T/bin/ip6tables" "$T/bin/logger" >/dev/null
 printf '#!/bin/bash\necho "systemd-run $*" >> "$T/calls"\n[[ ! -e "$T/slow" ]] || sleep 8\n' > "$T/bin/systemd-run"
+printf '#!/bin/bash\nexit 1\n' > "$T/bin/systemd-detect-virt"
 printf '#!/bin/bash\necho "{\\"verdict\\":\\"empty\\"}"\n' > "$T/bin/installer"
 chmod 755 "$T"/bin/*
 says() { [[ "$OUT" == *"$1"* ]]; }
@@ -189,7 +190,7 @@ facts; if says "Previous firewall restored: ufw"; then ok "S9 the status facts s
 pending "firewalld:enabled:active"; touch "$T/slow"; t0=$SECONDS; cc "cc_rollback $ID --boot; cc_previous_firewalls_after --boot"
 if (( SECONDS - t0 < 7 )); then ok "S9a the boot step does not wait for systemd-run: the timer can start only after this step"; else no "S9a the boot waits"; fi
 rm -f "$T/slow"; sleep 1
-if [[ "$(rec previous_firewall_due)" == "$ID" ]] && grep -q "^systemd-run .*--on-active=60s .*cc_previous_firewalls_after $ID" "$T/calls"; then ok "S9b at boot the check is planned and the record stays open"; else no "S9b boot check"; fi
+if [[ "$(rec previous_firewall_due)" == "$ID" ]] && grep -q "^systemd-run .*--on-boot=[0-9]*s .*cc_previous_firewalls_after $ID" "$T/calls"; then ok "S9b at boot the check is planned and the record stays open"; else no "S9b boot check"; fi
 cc "cc_previous_firewalls_after $ID"
 if [[ "$(rec previous_firewall_result)" == *"Previous firewall restored: firewalld"* && -z "$(rec previous_firewall_due)" ]]; then ok "S9c the later check writes the result"; else no "S9c later check"; fi
 : > "$T/calls"; cc "cc_previous_firewalls_after $ID; cc_previous_firewalls_after --boot"
