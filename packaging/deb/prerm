@@ -800,8 +800,12 @@ nftban_exclusive_firewall_conflicts() {
     fi
     _nxf_line firewalld firewalld.service
     _nxf_line csf csf.service lfd.service
-    _nxf_line iptables iptables.service
-    _nxf_line ip6tables ip6tables.service
+    # On Debian and Ubuntu these two units are only other names of netfilter-persistent.
+    for _nxf_i in iptables ip6tables; do
+        _nxf_w=$(_nxf_line "$_nxf_i" "$_nxf_i.service")
+        [ -n "$_nxf_w" ] || continue
+        [ "$(systemctl show -p Id --value "$_nxf_i.service" 2>/dev/null)" = netfilter-persistent.service ] || echo "$_nxf_w"
+    done
     _nxf_line netfilter-persistent netfilter-persistent.service
     _nxf_line fail2ban fail2ban.service
     return 0

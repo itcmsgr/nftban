@@ -86,6 +86,12 @@ func TestNewInstallationBesideAnotherProgramIsInactive(t *testing.T) {
 		"iptables active":          {"iptables", unit(true, "iptables.service")},
 		"ip6tables starts at boot": {"ip6tables", unit(false, "ip6tables.service")},
 		"netfilter-persistent":     {"netfilter-persistent", unit(true, "netfilter-persistent.service")},
+		"iptables is an alias": {"netfilter-persistent", func(m *executor.MockExecutor) {
+			unit(true, "iptables.service", "ip6tables.service", "netfilter-persistent.service")(m)
+			for _, u := range []string{"iptables.service", "ip6tables.service"} {
+				m.RunResults["systemctl:show:-p:Id:--value:"+u] = executor.Result{Stdout: "netfilter-persistent.service\n"}
+			}
+		}},
 		"fail2ban active":          {"fail2ban", unit(true, "fail2ban.service")},
 		"fail2ban starts at boot":  {"fail2ban", unit(false, "fail2ban.service")},
 		"all at once, all named":   {"firewalld,csf,fail2ban", unit(true, "firewalld.service", "csf.service", "fail2ban.service")},
@@ -177,7 +183,7 @@ func inactiveHost(t *testing.T, units ...string) *recoveryHost {
 			h.m.Files["/etc/nftban/conf.d/services.conf.local"] = []byte("NFTBAN_ENABLED=\"false\"\n")
 			return executor.Result{}, true
 		case strings.Contains(l, "nftban_fw_conflict_guide"):
-			if !strings.HasSuffix(l, " backup") {
+			if len(units) > 0 && !strings.HasSuffix(l, " backup") {
 				t.Errorf("guidance without a backup: %s", l)
 			}
 			return executor.Result{Stdout: "\nGUIDE-FIRST-LINE\n\nGUIDE-LAST-LINE\n"}, true
@@ -261,6 +267,57 @@ func TestInstallationBesideAnotherProgram_EndsCommittedInactive(t *testing.T) {
 				t.Error("the installer activated NFTBan; only 'nftban enable' may")
 			}
 		})
+	}
+}
+
+// Records that --mode=restore of v1.241.1 left. RESTORE_REFUSED, RESTORE_INTENT_REQUIRED and
+// RESTORE_FAILED_EXECUTION changed no rule: a working NFTBan is updated and the record says so. After
+// a restore that was carried out, an update does not activate NFTBan, with and without CSF.
+func TestUpdateAfterRestoreRecords(t *testing.T) {
+	for _, st := range []state.InstallState{state.StateRestoreExecuted, state.StateRestoreDegraded, state.StateRestoreFailedVerification} {
+		for _, units := range [][]string{nil, {"csf.service"}} {
+			t.Run(string(st)+"/"+strings.Join(units, ""), func(t *testing.T) {
+				h := inactiveHost(t, units...)
+				rec := state.NewStateFile(h.dir)
+				_ = rec.Read()
+				rec.State, rec.Authority = st, "FRESH"
+				if err := rec.WriteAtomic(); err != nil {
+					t.Fatal(err)
+				}
+				h.m.NftTables["ip:nftban"] = true // a reboot loaded a part of the old rules again
+				list, old := "nftband.service masked enabled\nnftban-health.timer enabled enabled\nnftban-botscan.timer masked enabled\nnftban-boot-normal.service enabled enabled\n", h.m.RunHook
+				h.m.RunHook = func(name string, args []string) (executor.Result, bool) {
+					if name == "systemctl" && args[0] == "list-unit-files" {
+						now := list
+						list = "nftban-boot-normal.service enabled enabled\n" // the first caller has disabled the rest
+						return executor.Result{Stdout: now}, true
+					}
+					return old(name, args)
+				}
+				n := len(h.m.Commands)
+				sf, _, out := h.runTransaction(t)
+				if sf.Authority != string(authority.Abort) || sf.State != state.StateCommitted || !strings.Contains(out, "GUIDE-FIRST-LINE") {
+					t.Errorf("state = %s authority = %s\n%s", sf.State, sf.Authority, out)
+				}
+				if h.m.Services[authority.NftbanDaemonUnit] {
+					t.Error("an update activated NFTBan after a restore")
+				}
+				var got []string
+				for _, c := range h.m.Commands[n:] {
+					if c.Name == "systemctl" && len(c.Args) == 2 && (c.Args[0] == "unmask" || c.Args[0] == "disable") {
+						got = append(got, strings.Join(c.Args, " "))
+					}
+				}
+				if want := ",unmask nftband.service,disable nftband.service,disable nftban-health.timer"; !strings.HasSuffix(strings.Join(got, ","), want) || strings.Contains(strings.Join(got, ","), "botscan") {
+					t.Errorf("unit changes = %q, want %q", got, want)
+				}
+			})
+		}
+	}
+	for _, st := range []state.InstallState{state.StateRestoreRefused, state.StateRestoreIntentRequired, state.StateRestoreFailedExecution, state.StateCommitted} {
+		if gaveFirewallBack(st) {
+			t.Errorf("%s gave nothing back", st)
+		}
 	}
 }
 

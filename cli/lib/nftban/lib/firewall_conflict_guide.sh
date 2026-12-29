@@ -215,13 +215,13 @@ _fwg_show_cmds() {
         firewalld:*)        _fwg_cmd "firewall-offline-cmd --list-all-zones" ;;
         ufw:running*)       _fwg_cmd "ufw status verbose" ;;
         ufw:*)              _fwg_cmd "ufw show added" ;;
-        iptables:running*)  _fwg_cmd "iptables -S" ;;
+        iptables:running*)  _fwg_cmd "iptables-save" ;;
         iptables:*)         _fwg_cmd "cat /etc/sysconfig/iptables" ;;
-        ip6tables:running*) _fwg_cmd "ip6tables -S" ;;
+        ip6tables:running*) _fwg_cmd "ip6tables-save" ;;
         ip6tables:*)        _fwg_cmd "cat /etc/sysconfig/ip6tables" ;;
-        netfilter-persistent:running*) _fwg_cmd "iptables -S" "ip6tables -S" ;;
+        netfilter-persistent:running*) _fwg_cmd "iptables-save" "ip6tables-save" ;;
         netfilter-persistent:*) _fwg_cmd "cat /etc/iptables/rules.v4 /etc/iptables/rules.v6" ;;
-        csf:*)              _fwg_cmd "grep -E '^(TCP|UDP)6?_(IN|OUT)' /etc/csf/csf.conf" "cat /etc/csf/csf.allow" ;;
+        csf:*)              echo "     CSF: its files csf.conf and csf.allow in /etc/csf." ;;
         fail2ban:running*)  _fwg_cmd "fail2ban-client status" ;;
     esac
 }
@@ -241,7 +241,7 @@ nftban_fw_conflict_guide() {
         foreign="$(nftban_fw_foreign_rules)" || foreign=""
         [[ -z "$foreign" ]] || { only_f2b=0; fw_running=1; any_running=1; }
     fi
-    ! _fwg_active || active=1
+    [[ "$ctx" == install ]] || ! _fwg_active || active=1   # install: only for an inactive one
 
     # 1. State
     echo ""
@@ -332,11 +332,11 @@ nftban_fw_conflict_guide() {
         for k in "${!names[@]}"; do _fwg_show_cmds "${names[$k]}" "${states[$k]}"; done
         [[ -z "$foreign" ]] || _fwg_cmd "nft list ruleset"
     fi
-    _fwg_step "Prepare NFTBan. Add each port and address that must stay open, like:"
-    _fwg_cmd "nftban port add 8443 tcp in" "nftban whitelist add --static 192.0.2.10"
+    _fwg_step "Prepare NFTBan. Add each port that must stay open (SSH is added by itself):"
+    _fwg_cmd "nftban port add 8443 tcp in"
     [[ $active -eq 1 ]] || {
-        echo "     This only saves the settings. It changes no firewall. A message that the"
-        echo "     entry is not active yet, or not in the kernel, is normal now."
+        echo "     This only saves the port. It changes no firewall. See what is saved:"
+        _fwg_cmd "cat /etc/nftban/ports.d/90-custom.conf"
     }
     _fwg_step "Switch off the other program:"
     if [[ -n "$foreign" ]]; then
@@ -350,11 +350,9 @@ nftban_fw_conflict_guide() {
             csf)
                 _fwg_load nftban_panel_detect nftban_panel_common.sh && panel="$(nftban_panel_detect 2>/dev/null)" || panel=none
                 case "$panel" in
-                    none|"") ;;
-                    directadmin) _fwg_cmd "da build set csf no" ;;
-                    *) echo "     $(_fwg_panel_name "$panel") can start CSF again. Use the guide of $(_fwg_panel_name "$panel") first." ;;
-                esac
-                _fwg_cmd "csf -x"; units+=(csf lfd) ;;
+                    none|"") echo "     CSF: use the guide of CSF to switch it off." ;;
+                    *) echo "     CSF: use the guide of $(_fwg_panel_name "$panel") to switch it off. The panel can start it again." ;;
+                esac ;;
             *) units+=("$n") ;;
         esac
     done
@@ -363,6 +361,9 @@ nftban_fw_conflict_guide() {
         _fwg_cmd "systemctl disable --now$v"
         # Its stop leaves the rules loaded.
         [[ "$v " != *" netfilter-persistent "* ]] || _fwg_cmd "netfilter-persistent flush"
+        if [[ "$v " == *" iptables "* || "$v " == *" ip6tables "* ]]; then
+            echo "     If 'nftban enable' still names iptables rules after this: reboot."
+        fi
     fi
     if [[ $active -eq 0 ]]; then
         v=$((_fwg_n + 1))
@@ -370,9 +371,9 @@ nftban_fw_conflict_guide() {
         elif [[ $only_f2b -eq 1 && $any_running -eq 1 ]]; then echo "     From here until step $v ends, no attacker is banned."; fi
         _fwg_step "Activate NFTBan:"
         _fwg_cmd "nftban enable"
-        echo "     It prints a command 'nftban firewall confirm <ID>' and a time. Test a new"
-        echo "     login, then run that command before this time. Without it NFTBan switches"
-        echo "     itself off again."
+        echo "     It prints a command 'nftban firewall confirm <ID>'. Test a new login, then"
+        echo "     run that command within 5 minutes. Without it, or after a reboot before it,"
+        echo "     NFTBan goes back to the state before."
     fi
     _fwg_step "Check:"
     _fwg_cmd "nftban status"

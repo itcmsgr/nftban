@@ -79,7 +79,7 @@ run; eq "$rc:$o" "0:ufw|running|ufw.service" "ufw switched on, its unit off"
 run ACTIVE="ufw.service" MASKED="ufw.service"; eq "$rc:$o" "0:" "ufw masked: no conflict"
 run ACTIVE="ufw.service fail2ban.service" ENABLED_U="firewalld.service fail2ban.service"
 eq "$o" $'ufw|running|ufw.service\nfirewalld|boot|firewalld.service\nfail2ban|running+boot|fail2ban.service' "several programs: all are listed"
-eq "$(grep -vE '^(is-active|is-enabled) ' "$SB/calls")" "" "only read commands ran: nothing stopped, disabled or changed"
+eq "$(grep -vE '^(is-active|is-enabled|show) ' "$SB/calls")" "" "only read commands ran: nothing stopped, disabled or changed"
 
 eq "$(grep -c 'exclusive_firewall_preflight' "$REPO/packaging/deb/preinst" "$REPO/packaging/deb/postinst" "$REPO/packaging/build_nftban.sh" | cut -d: -f2 | paste -sd ' ')" "0 0 0" "no package script stops because of another firewall"
 eq "$(grep -A9 'nftban_exclusive_firewall_conflicts | cut' "$REPO/packaging/deb/preinst" | grep -c 'installed, but NOT ACTIVE\|does not change this')" 2 "DEB: names it before the installation"

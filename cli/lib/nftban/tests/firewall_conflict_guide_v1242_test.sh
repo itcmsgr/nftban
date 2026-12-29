@@ -52,6 +52,7 @@ cat > "$SB/bin/systemctl" << 'EOF'
 #!/bin/sh
 echo "$*" >> "$SB/calls"
 case "$1" in
+    show) case "${ALIAS:-}:$*" in 1:*ip*tables.service) echo netfilter-persistent.service ;; esac; exit 0 ;;
     is-active)  for a; do case " $ACTIVE " in *" $a "*) exit 0 ;; esac; done; exit 3 ;;
     is-enabled) for a; do case " $MASKED " in *" $a "*) echo masked; exit 1 ;; esac; case " $ENABLED_U " in *" $a "*) exit 0 ;; esac; done; exit 1 ;;
 esac
@@ -129,13 +130,16 @@ run 'nftban_fw_conflict_guide show' ENABLED_U="$FD"; has "$o" "not running now, 
 has "$o" "firewall-offline-cmd" "the command that works while it is stopped"
 echo 'ENABLED=yes' > "$SB/r/etc/ufw/ufw.conf"; run 'nftban_fw_conflict_guide enable' ACTIVE="ufw.service"; has "$o" "ufw disable" "ufw: its own command"
 has "$o" "The activation was stopped before it changed anything." "enable: says so"; echo 'ENABLED=no' > "$SB/r/etc/ufw/ufw.conf"
-run 'nftban_panel_detect(){ echo directadmin; }; nftban_fw_conflict_guide show' ACTIVE="csf.service"; has "$o" "da build set csf no" "DirectAdmin: CustomBuild must not bring CSF back"
-run 'nftban_panel_detect(){ echo cpanel; }; nftban_fw_conflict_guide show' ACTIVE="csf.service"; has "$o" "Use the guide of cPanel first." "another panel: its own guide"; hasnt "$o" "da build" "no DirectAdmin command"
-run 'nftban_panel_detect(){ echo none; }; nftban_fw_conflict_guide show' ACTIVE="csf.service"; hasnt "$o" "guide of" "no panel: no word about one"
+run 'nftban_panel_detect(){ echo directadmin; }; nftban_fw_conflict_guide show' ACTIVE="csf.service"; has "$o" "CSF: use the guide of DirectAdmin to switch it off." "CSF on a panel: the guide of the panel"; hasnt "$o" "da build" "no command that was not run"; hasnt "$o" "csf -x" "nor one of CSF"; hasnt "$o" "disable --now csf" "nor of systemctl for it"
+run 'nftban_panel_detect(){ echo cpanel; }; nftban_fw_conflict_guide show' ACTIVE="csf.service fail2ban.service"; has "$o" "CSF: use the guide of cPanel to switch it off." "another panel: its own guide"; has "$o" "systemctl disable --now fail2ban" "Fail2ban beside it: its command"
+run 'nftban_panel_detect(){ echo none; }; nftban_fw_conflict_guide show' ACTIVE="csf.service"; has "$o" "CSF: use the guide of CSF to switch it off." "no panel: the guide of CSF"
+run 'nftban_fw_conflict_guide show' ACTIVE="iptables.service ip6tables.service"; has "$o" "systemctl disable --now iptables ip6tables" "the iptables services"; has "$o" "still names iptables rules after this: reboot" "and the reboot that they can need"
+run 'nftban_fw_conflict_guide show' ACTIVE="iptables.service ip6tables.service netfilter-persistent.service" ALIAS=1; has "$o" "systemctl disable --now netfilter-persistent" "Ubuntu: one product, not three"; has "$o" "netfilter-persistent flush" "and its rules go"; hasnt "$o" "ip6tables   " "the other names are not listed"
+has "$o" "nftban port add 8443 tcp in" "prepare: the port command"; hasnt "$o" "whitelist add" "prepare: no whitelist command"; has "$o" "within 5 minutes" "the time to confirm"; eq "$(awk 'length > 80' <<< "$o")" "" "no line is longer than 80"
 run 'nftban_fw_conflict_guide show' DX=conflict; has "$o" "NFTBan does not know the program that loaded these rules." "rules without a known service: no guessed command"; hasnt "$o" "systemctl disable" "nothing to disable is invented"
 [[ $EUID -ne 0 ]] || { run 'nftban_fw_conflict_guide show' ACTIVE="$F2" NFT_ACTIVE=1; eq "$(sed -n 2p <<< "$o")" "NFTBan is active, but it is not alone" "on a working NFTBan"; hasnt "$o" "nftban enable" "no activation needed"; }
 run 'nftban_fw_conflict_guide show'; has "$o" "No other firewall and no Fail2ban is running or starts at boot." "nothing found"; has "$o" "nftban enable" "then one command activates"
-eq "$(grep -vE '^(is-active|is-enabled) |^nft list |^ip6?tables-save ' "$SB/calls")" "" "only read commands ran: nothing stopped, disabled or changed"
+eq "$(grep -vE '^(is-active|is-enabled|show) |^nft list |^ip6?tables-save ' "$SB/calls")" "" "only read commands ran: nothing stopped, disabled or changed"
 
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"

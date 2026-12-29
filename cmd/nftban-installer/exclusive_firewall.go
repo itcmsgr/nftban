@@ -21,6 +21,7 @@ import (
 	"github.com/itcmsgr/nftban/internal/installer/executor"
 	"github.com/itcmsgr/nftban/internal/installer/extfw"
 	"github.com/itcmsgr/nftban/internal/installer/logging"
+	"github.com/itcmsgr/nftban/internal/installer/services"
 	"github.com/itcmsgr/nftban/internal/installer/state"
 )
 
@@ -51,6 +52,11 @@ func serviceConflicts(exec executor.Executor) []detect.Conflict {
 		{"netfilter-persistent", "netfilter-persistent.service"}, {"fail2ban", "fail2ban.service"},
 	} {
 		if a := exec.ServiceActive(u.unit); a || exec.ServiceEnabled(u.unit) {
+			// On Debian and Ubuntu iptables and ip6tables are only other names of netfilter-persistent.
+			if strings.HasSuffix(u.name, "tables") &&
+				strings.TrimSpace(exec.Run("systemctl", "show", "-p", "Id", "--value", u.unit).Stdout) == "netfilter-persistent.service" {
+				continue
+			}
 			out = append(out, detect.Conflict{Name: u.name, Service: u.unit, Active: a})
 		}
 	}
@@ -58,13 +64,14 @@ func serviceConflicts(exec executor.Executor) []detect.Conflict {
 }
 
 // otherProgramNames names every other firewall and Fail2ban once, in the words of the shell side:
-// the services, then what Detect found by its rules only.
+// the services, which are complete; without one, what Detect found (rules of an unknown program).
 func otherProgramNames(services, active []detect.Conflict) []string {
+	found := services
+	if len(found) == 0 {
+		found = active
+	}
 	var out []string
-	for _, c := range slices.Concat(services, active) {
-		if c.Service == "" && len(services) > 0 {
-			continue // rules only: a program found by its service can have loaded them
-		}
+	for _, c := range found {
 		n := strings.TrimSuffix(strings.ToLower(c.Name), "-nft")
 		if !slices.Contains(out, n) {
 			out = append(out, n)
@@ -78,6 +85,9 @@ func otherProgramNames(services, active []detect.Conflict) []string {
 // manage the firewall. An existing NFTBan (UPDATE, AMBIGUOUS) goes on. Nothing is changed.
 func decideBesideOthers(exec executor.Executor, pd *phaseData, sf *state.StateFile, log *logging.Logger) {
 	pd.others = otherProgramNames(serviceConflicts(exec), pd.conflicts)
+	if pd.gaveBack && pd.decision != authority.Update && !pd.bypassActive {
+		pd.decision = authority.Abort
+	}
 	if len(pd.others) == 0 {
 		return
 	}
@@ -90,6 +100,42 @@ func decideBesideOthers(exec executor.Executor, pd *phaseData, sf *state.StateFi
 		return // --repair of a working installation loads its rules again; Fail2ban is no firewall
 	}
 	pd.decision = authority.Abort
+}
+
+// gaveFirewallBack: the record of a --mode=restore of v1.241.1 or older that had started CSF, removed
+// the NFTBan rules and masked NFTBan units. The administrator asked for that, so an update activates
+// NFTBan only when it works all the same (UPDATE); else it ends inactive, and 'nftban enable'
+// activates it. The other RESTORE_* records changed nothing: the ordinary decision applies.
+func gaveFirewallBack(s state.InstallState) bool {
+	return s == state.StateRestoreExecuted || s == state.StateRestoreDegraded || s == state.StateRestoreFailedVerification
+}
+
+// settleOwnUnits makes the NFTBan units of such a host match the inactive installation: the units
+// that the restore masked are unmasked, so that 'nftban enable' can start them, and no NFTBan unit
+// but the boot guards stays enabled. Units of other programs are not touched.
+func settleOwnUnits(exec executor.Executor, log *logging.Logger) {
+	masked := append([]string{nftbandUnit, nftbandSocketUnit}, nftbanTableTouchingTimers...)
+	r := exec.Run("systemctl", "list-unit-files", "--no-legend", "--plain", "nftban*", "nftband*")
+	for _, l := range strings.Split(r.Stdout, "\n") {
+		f := strings.Fields(l)
+		if len(f) < 2 || slices.Contains(services.BootGuardUnits, f[0]) {
+			continue
+		}
+		wasMasked := f[1] == "masked" && slices.Contains(masked, f[0])
+		if !wasMasked && f[1] != "enabled" {
+			continue
+		}
+		if wasMasked {
+			if err := exec.ServiceUnmask(f[0]); err != nil {
+				log.Warn("%v", err)
+			}
+		}
+		_ = exec.ServiceStop(f[0])
+		if err := exec.ServiceDisable(f[0]); err != nil {
+			log.Warn("%v", err)
+		}
+		log.Info("NFTBan unit %s (%s): now disabled, NFTBan is inactive after an earlier restore", f[0], f[1])
+	}
 }
 
 // conflictGuide returns the guidance of the shell library for this host, one line per element; with

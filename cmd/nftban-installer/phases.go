@@ -152,6 +152,9 @@ type phaseData struct {
 	others           []string
 	conflictInactive bool
 	guide            []string
+	// gaveBack: --mode=restore of an earlier version started another firewall and took NFTBan out
+	// of service (gaveFirewallBack). Such a host is not activated by an update.
+	gaveBack bool
 	// rulesWereLoaded: --repair of an installation that had come as far as its rules. Beside
 	// another firewall it is refused; the stored choice of the administrator is not changed.
 	rulesWereLoaded bool
@@ -193,6 +196,8 @@ func (pd *phaseData) skipReason() string {
 		return "EMERGENCY BYPASS ACTIVE (kernel nftban=disabled): files updated, no rules loaded, no units started; reboot without the parameter"
 	case pd.switchInvalid:
 		return "NFTBan master switch is " + pd.switchInvalidWhat + ": nothing switch-dependent was changed (no rules loaded or removed, no units changed, boot projection not published)"
+	case pd.conflictInactive && len(pd.others) == 0:
+		return "an earlier restore gave the firewall back to another program: NFTBan stays INACTIVE (stored choice NFTBAN_ENABLED=false)"
 	case pd.conflictInactive:
 		return "also on this server: " + strings.Join(pd.others, ", ") + ": NFTBan installed INACTIVE (stored choice NFTBAN_ENABLED=false)"
 	case pd.containerPrepared:
@@ -396,10 +401,11 @@ func phaseDetect(ctx context.Context, exec executor.Executor, sf *state.StateFil
 	// v1.235: the decision this host's PREVIOUS transaction recorded (sf.Authority, before it
 	// is overwritten below) — only an authorized one lets orphan artifacts beside a conflict
 	// be repaired; a refused (ABORT) or absent record never does.
+	pd.gaveBack = gaveFirewallBack(sf.State)
 	priorGrant := false
 	switch authority.Decision(sf.Authority) {
 	case authority.Fresh, authority.Takeover, authority.Update, authority.Ambiguous:
-		priorGrant = true
+		priorGrant = !pd.gaveBack
 	}
 	pd.decision = authority.ClassifyWithPriorGrant(exec, pd.conflicts, pd.panel, priorGrant, log)
 	decideBesideOthers(exec, pd, sf, log)
@@ -737,7 +743,7 @@ func phaseSwitch(ctx context.Context, exec executor.Executor, sf *state.StateFil
 		}
 	}
 	if pd.conflictInactive {
-		pd.guide = conflictGuide(exec, pd.others, true, log)
+		pd.guide = conflictGuide(exec, pd.others, len(pd.others) > 0, log)
 	}
 
 	// v1.235 row 486 (owner U1 / R-DEC / D4): disabled or bypassed = NO kernel or
@@ -1032,6 +1038,9 @@ func phaseConfigure(ctx context.Context, exec executor.Executor, sf *state.State
 		// Disabled or bypassed: no NFTBan unit is started or enabled (owner D5: the
 		// operator's per-unit choices are restored only by `nftban enable`).
 		log.Info("daemon/timers/panel/login NOT started or enabled: %s", pd.skipReason())
+		if pd.gaveBack && pd.nftbanDisabled && !pd.bypassActive {
+			settleOwnUnits(exec, log)
+		}
 	} else {
 		// 1. Start daemon (socket + service)
 		services.StartDaemon(exec, log)
