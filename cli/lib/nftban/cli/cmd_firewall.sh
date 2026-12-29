@@ -5335,6 +5335,15 @@ _firewall_rebuild_core() {
     [[ "${_REBUILD_MODULE_BOTGUARD:-}" == "${MR_FAILED:-RESTORE_FAILED}" ]] && _rebuild_failed_modules+=" botguard"
     _rebuild_failed_modules="${_rebuild_failed_modules# }"
 
+    # v1.242: the rebuild is not rolled back beside another firewall or fail2ban, but the last line then
+    # neither says PROTECTED nor "all checks passed".
+    local _final_word="${post_status^^}" _final_other=""
+    declare -F nftban_fw_guide_load >/dev/null 2>&1 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_output.sh" 2>/dev/null || true
+    if declare -F nftban_fw_guide_load >/dev/null 2>&1 && nftban_fw_guide_load; then
+        _final_other="$(nftban_fw_conflict_summary 2>/dev/null)" || _final_other=""
+    fi
+    [[ -z "$_final_other" ]] || _final_word="RULES LOADED, NOT ALONE"
+
     case "$_final_case" in
         protected|idle)
             # v1.228.5: "all checks passed" is reserved for ACTUAL convergence. A deferred
@@ -5343,14 +5352,16 @@ _firewall_rebuild_core() {
             # is not a failure, but it is not "all checks passed" either.
             if [[ "$_final_case" != "$post_status" ]]; then
                 # v1.234.0: validator status is DEGRADED only by VAL-TIMER-001 (see above).
-                [[ "$quiet" == "false" ]] && echo "Final status: ${post_status^^} validator status; firewall checks passed; timer liveness DEFERRED to the installer${_rebuild_whitelist_converged:+ (whitelist: ${_rebuild_whitelist_converged})}"
+                [[ "$quiet" == "false" ]] && echo "Final status: ${_final_word} validator status; firewall checks passed; timer liveness DEFERRED to the installer${_rebuild_whitelist_converged:+ (whitelist: ${_rebuild_whitelist_converged})}"
             elif [[ "${_rebuild_whitelist_converged:-true}" == "deferred" ]]; then
-                [[ "$quiet" == "false" ]] && echo "Final status: ${post_status^^} (schema checks passed; whitelist projection DEFERRED)"
+                [[ "$quiet" == "false" ]] && echo "Final status: ${_final_word} (schema checks passed; whitelist projection DEFERRED)"
             elif [[ -n "$_rebuild_failed_modules" ]]; then
-                [[ "$quiet" == "false" ]] && echo "Final status: ${post_status^^} (firewall checks passed; module re-apply FAILED: ${_rebuild_failed_modules})"
+                [[ "$quiet" == "false" ]] && echo "Final status: ${_final_word} (firewall checks passed; module re-apply FAILED: ${_rebuild_failed_modules})"
+            elif [[ -n "$_final_other" && "$quiet" == "false" ]]; then echo "Final status: ${_final_word} (the NFTBan rules passed their checks)"
             else
                 [[ "$quiet" == "false" ]] && echo "Final status: ${post_status^^} (all checks passed)"
             fi
+            [[ -z "$_final_other" || "$quiet" != "false" ]] || echo "WARNING: ${_final_other}"
             # v1.96: SUCCESS — clear any stale recovery marker
             # idle = structurally equivalent to protected (no traffic observed yet)
             declare -f _rebuild_marker_clear &>/dev/null && _rebuild_marker_clear

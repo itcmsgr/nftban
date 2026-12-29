@@ -136,6 +136,21 @@ for s in FAILED_REBUILD SWITCH_COMPLETE; do
     if [[ $RC -eq 1 ]] && unchanged && [[ ! -s "$T/calls" ]] && says "nftban-installer --repair"; then ok "S2 $s: the interrupted installation still names --repair"; else no "S2 $s"; fi
 done
 
+echo "=== R. the last line of a rebuild (the real lines of cmd_firewall.sh) ==="
+state COMMITTED UPDATE true
+{ echo 'r() { local post_status="$1" _final_case="$1" quiet="$2" _rebuild_whitelist_converged="$3" _rebuild_failed_modules=""'
+  sed -n '/^    local _final_word=/,/WARNING: ${_final_other}"$/p' "$T/lib/cli/cmd_firewall.sh"; echo '    esac; }'; } > "$T/last.sh"
+last() { OUT="$(env -i PATH="$T/bin:/usr/bin:/bin" T="$T" NFTBAN_LIB_DIR="$T/lib" bash -c 'source "$NFTBAN_LIB_DIR/core/nftban_output.sh"; set +eu; source "$T/last.sh"; r "$@"' _ "$@" 2>&1)"; RC=$?; }
+echo "fail2ban|running|fail2ban" > "$T/fw"
+for a in "protected false true" "idle false true" "protected false deferred"; do
+    # shellcheck disable=SC2086  # three words
+    last $a
+    if says "Final status: RULES LOADED, NOT ALONE" && says "WARNING: SUMMARY fail2ban" && ! says PROTECTED && ! says "all checks passed"; then ok "R1 beside fail2ban ($a): no PROTECTED, the conflict is named"; else no "R1 $a"; fi
+done
+last protected true true; if [[ -z "$OUT" ]]; then ok "R2 --quiet prints nothing"; else no "R2 quiet"; fi
+: > "$T/fw"; last protected false true
+if [[ "$OUT" == "Final status: PROTECTED (all checks passed)" ]]; then ok "R3 no conflict: as before"; else no "R3 no conflict"; fi
+
 echo "=== L. late and failed steps ==="
 state COMMITTED ABORT false; echo "firewalld|running|firewalld" > "$T/late"; enable
 if [[ $RC -eq 20 ]] && says "GUIDE enable: firewalld" && ! called "rebuild --confirm" && ! grep -q '^systemctl' "$T/calls"; then ok "L1 a firewall that starts during the steps stops the activation"; else no "L1 late conflict"; fi
