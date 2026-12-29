@@ -23,6 +23,7 @@ package validator
 
 import (
 	"context"
+	"os"
 	"strings"
 	"time"
 
@@ -257,7 +258,7 @@ func ValidateKernel(ctx context.Context) (*ValidationResult, error) {
 	} else if timerCount == 0 {
 		result.Findings = append(result.Findings, Finding{
 			Code:        CodeTimerNone,
-			Severity:    SeverityError,
+			Severity:    timerNoneSeverity(),
 			Component:   "service",
 			Message:     "no active nftban timers found — maintenance, watchdog, and exports will not run",
 			Remediation: "Run: systemctl enable --now nftban-maintenance.timer nftban-watchdog.timer",
@@ -636,6 +637,15 @@ func checkServiceState() ServiceState {
 // On query error, returns (0, err) so callers can distinguish real zero from failure.
 func checkTimerState() (int, error) {
 	return defaultTimerChecker.CountActiveTimers()
+}
+
+// timerNoneSeverity: a rebuild cannot start timers ('nftban enable' starts the maintenance timer only
+// after it), so in its own before/after comparison (NFTBAN_VALIDATE_IN_REBUILD) no timer is a warning.
+func timerNoneSeverity() Severity {
+	if os.Getenv("NFTBAN_VALIDATE_IN_REBUILD") == "1" {
+		return SeverityWarn
+	}
+	return SeverityError
 }
 
 // evaluateOverallStatus determines the final status from results.

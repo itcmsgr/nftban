@@ -339,6 +339,8 @@ fth_record_transition() {
     local trigger="${1:-rebuild}" dur="${2:-0}" atomic="${3:-Y}"
     [[ "$dur" =~ ^[0-9]+$ ]] || dur=0
     [[ "${FTH_SKIP_GATHER:-}" == "1" ]] || _fth_gather
+    # v1.242: switched off and nothing loaded (an activation that was undone): no harm to record.
+    if [[ "${FTH_SKIP_GATHER:-}" != "1" ]] && _fth_nothing_expected; then return 0; fi
     _fth_compute_breaches
 
     local svc floor tbl bl na

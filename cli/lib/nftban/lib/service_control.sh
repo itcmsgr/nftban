@@ -959,8 +959,12 @@ nftban_enable_all() {
     # converge"), and its post-validation needs active NFTBan timers (VAL-TIMER-001). Restore
     # the daemon socket/service and the core timers first (per the unit record, as below); a
     # failed enable stops again only those this run started.
+    # v1.242: not the maintenance timer. After a pause systemd runs a missed maintenance at once, and its
+    # 'nftban firewall reload' loads the NFTBan rules: the rebuild below was then refused (lock), or it
+    # recorded those rules as the state before, so its rollback did not return to the inactive state.
+    # Step 7 starts this timer, when the rollback is armed. Health and watchdog do not change the firewall.
     for _pre_u in "${!_pre_en[@]}"; do
-        [[ -n "${_pre_act[$_pre_u]:-}" ]] && continue
+        [[ -n "${_pre_act[$_pre_u]:-}" || "$_pre_u" == "${NFTBAN_TIMER_MAINTENANCE:-nftban-maintenance.timer}" ]] && continue
         _nftban_restore_unit "$_pre_u" core
     done
     echo "[4/10] Initializing firewall..."

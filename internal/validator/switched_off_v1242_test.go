@@ -22,6 +22,16 @@ import (
 	"testing"
 )
 
+// 'nftban enable' starts the maintenance timer only after its rebuild: no timer is then no reason to undo it.
+func TestNoTimerDuringRebuild(t *testing.T) {
+	for env, want := range map[string]Severity{"": SeverityError, "1": SeverityWarn} {
+		t.Setenv("NFTBAN_VALIDATE_IN_REBUILD", env)
+		if got := timerNoneSeverity(); got != want {
+			t.Errorf("env %q: %s, want %s", env, got, want)
+		}
+	}
+}
+
 func TestSwitchedOff(t *testing.T) {
 	old := ConfigDir
 	defer func() { ConfigDir = old }()

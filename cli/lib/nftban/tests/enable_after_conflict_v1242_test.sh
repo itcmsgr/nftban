@@ -67,7 +67,7 @@ echo "installer $1 $(sed -n 's/^NFTBAN_ENABLED=//p' "$T/etc/conf.d/services.conf
 printf 'INSTALL_STATE=COMMITTED\nAUTHORITY=UPDATE\n' > "$T/data/install_state"
 [[ ! -e "$T/late" ]] || cp "$T/late" "$T/fw"
 EOF
-printf '#!/bin/bash\n[[ "$*" == "firewall rebuild --confirm" ]] || exit 0\necho "rebuild --confirm" >> "$T/calls"\nexit 1\n' > "$T/bin/nftban"
+printf '#!/bin/bash\n[[ "$*" == "firewall rebuild --confirm" ]] || exit 0\necho "rebuild --confirm" >> "$T/calls"\n[[ -e "$T/rebuild.ok" ]] || exit 1\necho "Keep it: nftban firewall confirm A1"\n' > "$T/bin/nftban"
 printf '#!/bin/bash\necho "$(basename "$0") $*" >> "$T/calls"\n' | tee "$T/bin/ufw" "$T/bin/csf" "$T/bin/fail2ban-client" "$T/bin/firewall-cmd" >/dev/null
 printf '#!/bin/bash\nexit 0\n' | tee "$T/bin/nft" "$T/bin/iptables" "$T/bin/ip6tables" "$T/bin/iptables-save" "$T/bin/ip6tables-save" "$T/bin/logger" "$T/bin/systemd-run" >/dev/null
 printf '#!/bin/bash\nexit 1\n' | tee "$T/bin/dpkg-query" "$T/bin/rpm" >/dev/null
@@ -121,6 +121,15 @@ for s in "COMMITTED ABORT" "FAILED_AUTHORITY_ABORT ABORT" "DEGRADED ABORT"; do f
 done; done
 state COMMITTED UPDATE false; enable
 if called "rebuild --confirm" && ! grep -q '^installer' "$T/calls"; then ok "A2 a granted authority is not recorded again"; else no "A2 granted"; fi
+
+# A missed maintenance run starts at once with its timer, and its 'firewall reload' loads the rules: the
+# rebuild was refused, or rolled back to those rules. The timer starts only after the rebuild and its rollback.
+before_rebuild() { sed '/^rebuild --confirm$/,$d' "$T/calls" | grep -E '^systemctl (enable|start) '; }
+after_rebuild() { sed '1,/^rebuild --confirm$/d' "$T/calls" | grep -E '^systemctl (enable|start) '; }
+touch "$T/rebuild.ok"; state COMMITTED UPDATE false; enable
+if [[ "$(before_rebuild)" == *"start nftband.service"* && "$(before_rebuild)" == *"start nftban-health.timer"* && "$(before_rebuild)" != *maintenance* && "$(after_rebuild)" == *"start nftban-maintenance.timer"* ]]; then ok "A3 the maintenance timer starts only after the rebuild"; else no "A3 maintenance timer"; fi
+rm -f "$T/rebuild.ok"; state COMMITTED UPDATE false; enable
+if [[ $RC -eq 1 ]] && called "rebuild --confirm" && ! grep -qE 'start nftban-maintenance' "$T/calls"; then ok "A4 the rebuild is refused: the maintenance timer was never started"; else no "A4 maintenance timer after a refusal"; fi
 
 echo "=== S. other states ==="
 for s in RESTORE_EXECUTED RESTORE_DEGRADED RESTORE_FAILED_VERIFICATION UNINSTALL_COMPLETE; do
