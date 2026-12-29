@@ -106,6 +106,9 @@ for st in PROTECTED DOWN; do
     hasnt="$(cf "" $st "$G" "$B")"; [[ -n "$hasnt" && "$hasnt" != *CONFLICT* ]] && ok "F6 brief, $st: nothing without a conflict" || bad "F6 '$hasnt'"
 done
 is "F7 json: not checked is null" "$(cf "" PROTECTED 'nftban_fw_conflicts() { return 1; }; nftban_fw_conflict_names() { return 1; }' "$J" | jq -c .firewall.current_conflicts 2>&1)" null
+# As installed: the functions come only when the loader runs (found on a real package installation: an empty row).
+lazy="nftban_fw_guide_load() { $G; }; $S"
+is "F8 text: the summary line, functions loaded on demand" "$(cf "$two" DOWN : "$lazy" | sed -n 's/^  Conflict\.\.\.\.\.\.\.\.\.\.\.\. //p')" "Also on this server: ufw,fail2ban. Details: nftban health conflicts"
 
 echo "=== status_other_firewall_v1242_test: PASS=$PASS FAIL=$FAIL ==="
 [[ $FAIL -eq 0 ]]

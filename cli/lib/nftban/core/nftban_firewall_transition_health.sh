@@ -395,6 +395,17 @@ fth_note_blacklist_empty() {
 # never "missing". `nft list tables` succeeds with an empty answer when nothing is loaded.
 fth_kernel_readable() { "$FTH_NFT" list tables >/dev/null 2>&1; }
 
+# _fth_nothing_expected: NFTBan is switched off and none of its tables is loaded: installed, not
+# active (v1.242). Missing ports and rules are no harm then, and a rebuild would be refused.
+_fth_nothing_expected() {
+    [[ "${FTH_TABLE_PRESENT:-Y}" == N ]] || return 1
+    # One family alone is a damaged ruleset, not an inactive NFTBan.
+    if "$FTH_NFT" list table ip nftban >/dev/null 2>&1 || "$FTH_NFT" list table ip6 nftban >/dev/null 2>&1; then return 1; fi
+    declare -F nftban_master_switch_state >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/service_control.sh" >/dev/null 2>&1 || return 1
+    [[ "$(nftban_master_switch_state)" == off* ]]
+}
+
 fth_eval_health() {
     local svc floor tbl bl na
     svc=$(_fth_json_get service_port_breach_count 0); floor=$(_fth_json_get floor_breach_count 0)
@@ -407,7 +418,8 @@ fth_eval_health() {
         _fth_compute_breaches
     elif fth_kernel_readable; then
         _fth_gather
-        _fth_compute_breaches
+        if _fth_nothing_expected; then FTH_B_SVC=0; FTH_B_FLOOR=0; FTH_B_TABLE=0; FTH_REASON=""
+        else _fth_compute_breaches; fi
     else
         FTH_B_SVC=0; FTH_B_FLOOR=0; FTH_B_TABLE=0; FTH_REASON=""   # recorded counters only
     fi

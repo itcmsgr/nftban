@@ -1314,7 +1314,8 @@ _status_section_system() {
         printf "  %-20s %s\n" "Firewall............" "$_rt_plain"
         [[ -z "$_oa" ]] || printf "  %-20s %s\n" "Other firewall......" "${_oa} is active. NFTBan did not check what it blocks."
         [[ -z "$_ou" ]] || printf "  %-20s %s\n" "Other firewall......" "${_ou} is switched on in its configuration; UNKNOWN whether it is active (not readable by this account)"
-        if [[ -n "$(_status_conflict_names)" ]]; then
+        # Loaded here: the function below loads it only for its own subshell.
+        if declare -F nftban_fw_guide_load >/dev/null 2>&1 && nftban_fw_guide_load && [[ -n "$(_status_conflict_names)" ]]; then
             printf "  %-20s %s\n" "Conflict............" "$(nftban_fw_conflict_summary 2>/dev/null)"
         fi
         _status_forward_rows
