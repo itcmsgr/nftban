@@ -142,7 +142,6 @@ product	cli/lib/nftban/cli/cmd_firewall.sh	fa0fc8a5f3c97c81	1	grep-q	B	n/a	UNVER
 product	cli/lib/nftban/cli/cmd_geoip.sh	0c6b281df674b83a	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_geoip.sh	333cfb4ed522639a	1	head	A	n/a	UNVERIFIED	fn=nftban_geoip_cmd_config; security_or_count_surface=statement; INFERRED ~65024; depends on endpoint payload
 product	cli/lib/nftban/cli/cmd_geoip.sh	4fde0edc096dba8e	1	head	A	n/a	UNVERIFIED	fn=nftban_geoip_cmd_config; security_or_count_surface=statement; INFERRED ~65024; depends on endpoint payload
-product	cli/lib/nftban/cli/cmd_health_analysis.sh	7542887c8f757abd	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_health_analysis.sh	7d66bc5c6d35f3fc	1	awk-exit	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_health_analysis.sh	ddca6bc1532e0abb	1	head	E	n/a	UNVERIFIED	fn=nftban_health_cmd_rbl; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_login.sh	cd075aad3fd5abe7	1	head	B	n/a	UNVERIFIED	-
@@ -291,7 +290,6 @@ product	cli/lib/nftban/core/nftban_emulate.sh	c67a148f2330fd83	1	head	E	n/a	UNVE
 product	cli/lib/nftban/core/nftban_emulate.sh	f48d2a0c6948d511	1	head	E	n/a	UNVERIFIED	fn=_hex_to_bin; needs a producer-size probe on a representative host
 product	cli/lib/nftban/core/nftban_firewall_conflicts.sh	1a54887afabda790	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_firewall_conflicts.sh	1d16d682ddc877b2	1	head	E	n/a	UNVERIFIED	fn=nftban_detect_conflicting_tables; needs a producer-size probe on a representative host
-product	cli/lib/nftban/core/nftban_firewall_conflicts.sh	4728157d7a7b6271	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_firewall_conflicts.sh	541c3071f3613c9f	1	head	E	n/a	UNVERIFIED	fn=nftban_detect_conflicting_tables; needs a producer-size probe on a representative host
 product	cli/lib/nftban/core/nftban_firewall_conflicts.sh	b40cf07a4da5053e	1	head	E	n/a	UNVERIFIED	fn=nftban_detect_conflicting_tables; needs a producer-size probe on a representative host
 product	cli/lib/nftban/core/nftban_firewall_conflicts.sh	d56d82085e9c0ec8	1	head	C	n/a	UNVERIFIED	-

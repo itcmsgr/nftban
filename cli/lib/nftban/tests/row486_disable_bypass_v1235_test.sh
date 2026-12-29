@@ -316,7 +316,8 @@ for _f in nftban_disable_all nftban_enable_all; do
     eval "$(declare -f "$_f" | sed 's/\[\[ \$EUID -ne 0 \]\]/[[ 0 -ne 0 ]]/')"
 done
 EOF
-svc_root(){ svc "source \"$SB/euid_shim.sh\"; $1"; }
+# v1.242: no other firewall; the conflict library with its contract (its texts: enable_after_conflict_v1242_test).
+svc_root(){ svc "source \"$SB/euid_shim.sh\"; nftban_fw_conflicts(){ :; }; nftban_fw_conflict_names(){ :; }; $1"; }
 
 if ! grep -q '^_nftban_record_units()' "$SVC" 2>/dev/null; then
     absent "C0 disable unit record" "_nftban_record_units missing"

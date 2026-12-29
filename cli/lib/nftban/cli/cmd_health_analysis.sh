@@ -48,7 +48,8 @@ declare -F nftban_has_non_whitespace >/dev/null 2>&1 || \
 # the verdict globals. v1.241 Y1-e: a function so that `--fix` can re-run the SAME scan after the
 # fix (output suppressed) and return the post-fix verdict.
 #   _HC_HAS_CONFLICTS   true|false  a competing firewall service is active/enabled
-#   _HC_ACTIVE_NAMES    text        the running ones, by name: what --fix disables (v1.241 UX-13d)
+#   _HC_ACTIVE_NAMES    text        their names
+#   _HC_CHECKED         true|false  false = the state of the other firewalls could not be established
 #   _HC_GHOST_FOUND     true|false  an unattributed foreign table exists
 #   _HC_GHOST_COUNT     n
 #   _HC_DOCKER_COUNT    n           foreign tables attributed to a container runtime (extfw.Detect,
@@ -66,90 +67,35 @@ _nftban_health_conflicts_scan() {
     _HC_DOCKER_COUNT=0
     _HC_NETAVARK_COUNT=0
     _HC_TABLES_READABLE=true
+    _HC_CHECKED=true
 
-    # Show DETECTED CONFLICTS (what's ACTUALLY active)
+    # v1.242: the facts come from lib/firewall_conflict_guide.sh, the same as for the installation and
+    # 'nftban enable'. Running and starting at boot are two facts and have two columns.
     echo "┌────────────────────────────────────────────────────────────┐"
     echo "│ ACTIVE CONFLICTS (detected on this system)                 │"
     echo "├────────────────────────────────────────────────────────────┤"
 
-    local has_conflicts=false
-
-    # Check each potential conflict and show status
-    # fail2ban
-    if systemctl is-active --quiet fail2ban 2>/dev/null; then
-        echo "│  ✗ fail2ban      ACTIVE (running)                         │"
-        _HC_ACTIVE_NAMES+=", fail2ban"
-        has_conflicts=true
-    elif systemctl is-enabled --quiet fail2ban 2>/dev/null; then
-        echo "│  ⚠ fail2ban      ENABLED (not running)                    │"
-        has_conflicts=true
+    local has_conflicts=false _hc_list="" _hc_n _hc_s _hc_u _hc_r _hc_b
+    if ! _hc_list="$(nftban_fw_conflicts 2>/dev/null)"; then
+        _HC_CHECKED=false
+        printf "│  %-58s│\n" "? Other firewalls could not be checked"
+    elif [[ -z "$_hc_list" ]]; then
+        printf "│  %-58s│\n" "✓ No other firewall and no fail2ban runs or starts at boot"
     else
-        echo "│  ✓ fail2ban      not installed/disabled                   │"
+        has_conflicts=true
+        printf "│  %-24s%-12s%-22s│\n" "NAME" "RUNNING" "STARTS AT BOOT"
+        while IFS='|' read -r _hc_n _hc_s _hc_u; do
+            [[ -n "$_hc_n" ]] || continue
+            _hc_r=no; [[ "$_hc_s" != *running* ]] || _hc_r=yes
+            _hc_b=no; [[ "$_hc_s" != *boot* ]] || _hc_b=yes
+            printf "│  %-24s%-12s%-22s│\n" "$_hc_n" "$_hc_r" "$_hc_b"
+            _HC_ACTIVE_NAMES+=", $_hc_n"
+        done <<<"$_hc_list"
     fi
-
-    # firewalld
-    if systemctl is-active --quiet firewalld 2>/dev/null; then
-        echo "│  ✗ firewalld     ACTIVE (running)                         │"
-        _HC_ACTIVE_NAMES+=", firewalld"
-        has_conflicts=true
-    elif systemctl is-enabled --quiet firewalld 2>/dev/null; then
-        echo "│  ⚠ firewalld     ENABLED (not running)                    │"
-        has_conflicts=true
-    else
-        echo "│  ✓ firewalld     not installed/disabled                   │"
-    fi
-
-    # ufw
-    if command -v ufw &>/dev/null && ufw status 2>/dev/null | grep -q "^Status: active"; then
-        echo "│  ✗ ufw           ACTIVE (enabled)                         │"
-        _HC_ACTIVE_NAMES+=", ufw"
-        has_conflicts=true
-    elif command -v ufw &>/dev/null; then
-        echo "│  ✓ ufw           installed but inactive                   │"
-    else
-        echo "│  ✓ ufw           not installed                            │"
-    fi
-
-    # CSF — v1.229.0 R0 SITE 2. Observation must not execute vendor binaries.
-    # REMOVED the `csf -s ... | grep -q` probe: `csf -s` STARTS CSF (measured
-    # 0 -> 129 kernel rules). CORRECTED the activity test to csf.service OR
-    # lfd.service — `lfd` alone reported an enforcing CSF as "disabled".
-    # _nftban_csf_activity is defined in nftban_firewall_conflicts.sh, which
-    # this command sources above before any conflict rendering.
-    local csf_activity
-    csf_activity="$(_nftban_csf_activity)"
-
-    if [[ ! -f /etc/csf/csf.conf ]] && ! command -v csf &>/dev/null; then
-        echo "│  ✓ CSF           not installed                            │"
-    elif [[ "$csf_activity" == "cannot-verify" ]]; then
-        # Neither ACTIVE nor DISABLED may be asserted. has_conflicts is left
-        # unchanged — this line IS the signal; it must not manufacture a clean
-        # verdict, nor a conflict that was never observed.
-        echo "│  ⚠ CSF           cannot-verify (systemd unavailable)      │"
-    elif [[ "$csf_activity" == "active" ]] && [[ -f /etc/csf/csf.conf ]]; then
-        if grep -q "^TESTING = \"0\"" /etc/csf/csf.conf 2>/dev/null; then
-            echo "│  ✗ CSF           ACTIVE (production mode)                 │"
-        else
-            echo "│  ✗ CSF           ACTIVE (testing mode)                    │"
-        fi
-        _HC_ACTIVE_NAMES+=", CSF"
-        has_conflicts=true
-    elif [[ -f /etc/csf/csf.conf ]]; then
-        echo "│  ✓ CSF           disabled (no conflict)                   │"
-    else
-        echo "│  ✓ CSF           not installed                            │"
-    fi
-
-    # iptables service
-    if systemctl is-active --quiet iptables 2>/dev/null || systemctl is-active --quiet ip6tables 2>/dev/null; then
-        echo "│  ✗ iptables      ACTIVE (service running)                 │"
-        _HC_ACTIVE_NAMES+=", iptables"
-        has_conflicts=true
-    elif systemctl is-enabled --quiet iptables 2>/dev/null; then
-        echo "│  ⚠ iptables      ENABLED (not running)                    │"
-        has_conflicts=true
-    else
-        echo "│  ✓ iptables      service not active                       │"
+    # Observation must not execute vendor binaries (v1.229.0 R0): `csf -s` starts CSF.
+    if [[ "$_hc_list" != *csf* && -f /etc/csf/csf.conf && "$(_nftban_csf_activity)" == cannot-verify ]]; then
+        _HC_CHECKED=false
+        printf "│  %-58s│\n" "? CSF: cannot-verify (systemd unavailable)"
     fi
 
     echo "└────────────────────────────────────────────────────────────┘"
@@ -164,9 +110,11 @@ _nftban_health_conflicts_scan() {
         # the case where nothing was read at all. Track readability explicitly.
         local live_tables tables_readable=true
         live_tables=$(nft list tables 2>/dev/null) || tables_readable=false
-        # rc=0 with no output is not an empty table list: nft lists what it can
-        # see, and this host is running NFTBan's own tables.
-        nftban_has_non_whitespace "$live_tables" || tables_readable=false
+        # rc=0 with no output is not an empty table list while NFTBan runs: its own tables are
+        # missing. v1.242: installed and not active, no table is a normal answer.
+        if ! nftban_has_non_whitespace "$live_tables" && systemctl is-active --quiet nftband.service 2>/dev/null; then
+            tables_readable=false
+        fi
         _HC_TABLES_READABLE="$tables_readable"
         echo "┌────────────────────────────────────────────────────────────┐"
         echo "│ GHOST NFT TABLES (live state)                              │"
@@ -211,6 +159,10 @@ _nftban_health_conflicts_scan() {
                 _HC_TABLES_READABLE=false
                 continue
             fi
+            if declare -F nftban_table_left_over >/dev/null 2>&1 && nftban_table_left_over "${tspec%% *}" "${tspec#* }"; then
+                printf "│  ● %-56s│\n" "$tspec: empty left-over (no effect, no conflict)"
+                continue
+            fi
             printf "│  ✗ %-56s│\n" "$tspec"
             ghost_found=true
             ((ghost_count++)) || true
@@ -226,6 +178,8 @@ _nftban_health_conflicts_scan() {
             printf "│  ✓ %-56s│\n" "No ghost tables (Docker tables are not a conflict)"
         elif [[ "$ghost_found" == "false" && "$netavark_count" -gt 0 ]]; then
             printf "│  ✓ %-56s│\n" "No ghost tables (Podman tables are not a conflict)"
+        elif [[ "$ghost_found" == "false" && ( "$has_conflicts" == true || "$_HC_CHECKED" != true || "$live_tables" != *"table ip nftban"* ) ]]; then
+            printf "│  ✓ %-56s│\n" "No ghost tables"
         elif [[ "$ghost_found" == "false" ]]; then
             echo "│  ✓ No ghost tables — NFTBan has sole authority             │"
         fi
@@ -245,7 +199,7 @@ _nftban_health_conflicts_scan() {
 # 1 = a conflict or an unattributed ghost table remains, or the live tables could not be read
 # (an unread table list is never a clean verdict); 0 = clean.
 _nftban_health_conflicts_rc() {
-    if [[ "$_HC_HAS_CONFLICTS" == true || "$_HC_GHOST_FOUND" == true || "$_HC_TABLES_READABLE" != true ]]; then
+    if [[ "$_HC_HAS_CONFLICTS" == true || "$_HC_GHOST_FOUND" == true || "$_HC_TABLES_READABLE" != true || "$_HC_CHECKED" != true ]]; then
         return 1
     fi
     return 0
@@ -264,20 +218,19 @@ _nftban_health_conflicts_verdict_box() {
             echo "  │  Unattributed foreign nft tables found.                  │"
         fi
         if [[ "$_HC_HAS_CONFLICTS" == true ]]; then
-            [[ -z "${_HC_ACTIVE_NAMES:-}" ]] || printf "  │  %-56s│\n" "Active: ${_HC_ACTIVE_NAMES}"
-            printf "  │  %-56s│\n" "NFTBan never changes another firewall."
-            printf "  │  %-56s│\n" "Please resolve the conflict manually."
-        fi
-        if [[ "$_HC_GHOST_FOUND" == true || "${_HC_ACTIVE_NAMES:-}" == *fail2ban* ]]; then
-            printf "  │  %-56s│\n" "fail2ban, empty left-over tables:"
+            printf "  │  %-56s│\n" "Found: ${_HC_ACTIVE_NAMES}"
+            printf "  │  %-56s│\n" "NFTBan did not change them."
+        elif [[ "$_HC_GHOST_FOUND" == true ]]; then
+            printf "  │  %-56s│\n" "To remove the empty ones:"
             printf "  │  %-56s│\n" "Run: nftban health conflicts --fix"
         fi
         echo "  └──────────────────────────────────────────────────────────┘"
-    elif [[ "$_HC_TABLES_READABLE" != true ]]; then
+    elif [[ "$_HC_TABLES_READABLE" != true || "$_HC_CHECKED" != true ]]; then
         echo "  ┌──────────────────────────────────────────────────────────┐"
         echo "  │  CONFLICT CHECK INCOMPLETE                               │"
         echo "  │                                                          │"
-        echo "  │  Live nft tables could not be read or classified:        │"
+        [[ "$_HC_TABLES_READABLE" == true ]] || echo "  │  Live nft tables could not be read or classified:        │"
+        [[ "$_HC_CHECKED" == true ]] || echo "  │  The other firewalls could not be checked:               │"
         echo "  │  verdict UNKNOWN.                                        │"
         echo "  └──────────────────────────────────────────────────────────┘"
     else
@@ -297,37 +250,37 @@ _nftban_health_conflicts_verdict_box() {
 }
 
 nftban_health_cmd_conflicts() {
-    # Detect and optionally remove conflicting firewalls
-    # Usage: nftban health conflicts [--fix] [--yes]
-    # Args: --fix = disable fail2ban, clean empty tables; --yes = auto-confirm
+    # Name the other firewalls and fail2ban, with the full guidance. They are never changed.
+    # Usage: nftban health conflicts [--fix]
+    # Args: --fix = remove empty left-over nftables tables, only without another active firewall;
+    #       --yes = accepted for older scripts, no effect
 
     local fix_mode=false
-    local auto_yes=false
 
     for arg in "$@"; do
         case "$arg" in
             --fix|--remove) fix_mode=true ;;
-            --yes|-y) auto_yes=true ;;
+            --yes|-y) ;;   # nothing asks any more (v1.242)
             --help|-h)
-                echo "Usage: nftban health conflicts [--fix] [--yes]"
+                echo "Usage: nftban health conflicts [--fix]"
                 echo ""
-                echo "Detect conflicting firewalls. NFTBan never stops, disables or changes another firewall:"
-                echo "ufw, firewalld, CSF and the iptables services are only named."
+                echo "Name the other firewalls and fail2ban that run or start at boot, and say what to do."
+                echo "NFTBan never stops, disables, masks or removes them."
                 echo ""
                 echo "Options:"
-                echo "  --fix, --remove    Back up the state of fail2ban and disable it (the package stays),"
-                echo "                     and remove empty left-over nftables tables"
-                echo "  --yes, -y          Do not ask before disabling fail2ban"
+                echo "  --fix, --remove    Remove empty left-over nftables tables. Only when no other"
+                echo "                     firewall and no fail2ban runs or starts at boot"
+                echo "  --yes, -y          No effect (accepted for older scripts)"
                 echo ""
-                echo "Detects: fail2ban, ufw, firewalld, CSF, iptables"
-                echo "Panel-aware: Uses correct conflicts per panel+distro"
+                echo "Detects: ufw, firewalld, CSF, iptables services, fail2ban"
+                echo "Exit: 0 no conflict, 1 a conflict or a check that was not possible"
                 return 0
                 ;;
             --verbose|-v) ;;   # accepted, no effect here ('nftban health' strips it)
             *)
                 # v1.241: '--fix --dry-run' dropped the --dry-run and removed the conflicts.
                 nftban_refuse_extra_args "health conflicts" \
-                    "Without --fix nothing is changed: nftban health conflicts. To back up and disable fail2ban: nftban health conflicts --fix [--yes]" "$arg" || return 1
+                    "Without --fix nothing is changed: nftban health conflicts. To remove empty left-over tables: nftban health conflicts --fix" "$arg" || return 1
                 ;;
         esac
     done
@@ -340,6 +293,13 @@ nftban_health_cmd_conflicts() {
             echo "ERROR: Firewall conflicts module not found" >&2
             return 1
         fi
+    fi
+
+    # shellcheck source=/dev/null
+    declare -F nftban_fw_guide_load >/dev/null 2>&1 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_output.sh" || return 1
+    if ! nftban_fw_guide_load; then
+        echo "ERROR: the check for other firewalls could not be loaded (lib/firewall_conflict_guide.sh)" >&2
+        return 1
     fi
 
     # Detect panel and distro
@@ -360,6 +320,10 @@ nftban_health_cmd_conflicts() {
 
     _nftban_health_conflicts_scan
     _nftban_health_conflicts_verdict_box
+    if [[ "$_HC_HAS_CONFLICTS" == true ]]; then
+        nftban_fw_conflict_guide show || true
+        echo ""
+    fi
 
     # Show registry info as reference (smaller, informational)
     local expected_conflicts
@@ -375,23 +339,14 @@ nftban_health_cmd_conflicts() {
 
     # Fix requested.
     # v1.241 Y1-e (BUG-HEALTH-CONFLICTS-FIX-EXIT-1-AFTER-SUCCESSFUL-FIX-DOCKER-TABLES-COUNT-AS-GHOST):
-    # the exit code is the POST-FIX verdict (a fresh scan after the fix), not the pre-fix one,
-    # and the fix's own failure (rc 2: backup failed, nothing disabled) is propagated.
-    # nftban_remove_conflicts contract: 0 = done (or aborted at the prompt), 1 = nothing to
-    # remove, 2 = failed.
+    # the exit code is the POST-FIX verdict (a fresh scan after the fix), not the pre-fix one.
+    # v1.242 (owner 2026-12-29): beside another firewall nothing is changed, empty tables included:
+    # they can belong to it.
     echo ""
-    local fix_rc=0
-    NFTBAN_CONFLICTS_GHOST_PASS_DONE=0
-    if [[ "$auto_yes" == true ]]; then
-        nftban_remove_conflicts --yes --panel "$panel" || fix_rc=$?
-    else
-        nftban_remove_conflicts --panel "$panel" || fix_rc=$?
-    fi
-    # v1.48.0: Always run ghost cleanup on --fix (idempotent). v1.241 Y1-e: ONE pass —
-    # nftban_remove_conflicts already ran it when it disabled something; the same tables are
-    # removed either way (removal stays gated by nftban_table_content_class).
-    if [[ "${NFTBAN_CONFLICTS_GHOST_PASS_DONE:-0}" != 1 ]] && declare -f nftban_cleanup_ghost_tables &>/dev/null; then
-        echo ""
+    if [[ "$_HC_HAS_CONFLICTS" == true || "$_HC_CHECKED" != true ]]; then
+        echo "Nothing was changed. NFTBan never changes another firewall or fail2ban."
+        echo "Please resolve the conflict manually."
+    elif declare -f nftban_cleanup_ghost_tables &>/dev/null; then
         echo "Cleaning ghost nftables tables..."
         nftban_cleanup_ghost_tables
         echo ""
@@ -404,7 +359,9 @@ nftban_health_cmd_conflicts() {
     echo ""
     echo "Post-fix check:"
     if [[ "$_HC_HAS_CONFLICTS" == true ]]; then
-        echo "  Conflicting firewalls: STILL PRESENT (see: nftban health conflicts)"
+        echo "  Conflicting firewalls: STILL PRESENT: $_HC_ACTIVE_NAMES"
+    elif [[ "$_HC_CHECKED" != true ]]; then
+        echo "  Conflicting firewalls: UNKNOWN (could not be checked)"
     else
         echo "  Conflicting firewalls: none active"
     fi
@@ -420,10 +377,6 @@ nftban_health_cmd_conflicts() {
     fi
     if [[ "$_HC_NETAVARK_COUNT" -gt 0 ]]; then
         echo "  Podman/Netavark-associated tables: ${_HC_NETAVARK_COUNT} (netavark's own NAT/filter rules; preserved, not a conflict)"
-    fi
-    if [[ $fix_rc -eq 2 ]]; then
-        echo "  Result: FIX FAILED (see the reason above); exit 2"
-        return 2
     fi
     if _nftban_health_conflicts_rc; then
         echo "  Result: RESOLVED; exit 0"

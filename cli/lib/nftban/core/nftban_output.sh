@@ -1246,6 +1246,10 @@ export -f nftban_install_recovery_class 2>/dev/null || true
 # One operator line for the recorded RECOVERY_CLASS. UNRECORDED never falls back
 # to --repair: a surface that cannot name the installer's answer points at it.
 nftban_install_recovery_instruction() {
+    # v1.242 (owner 2026-12-29): refused beside another firewall. 'nftban enable' looks again and records it.
+    if [[ "$(nftban_install_state_field "${1-}" "INSTALL_STATE")" == FAILED_AUTHORITY_ABORT ]]; then
+        nftban_authority_way_out refused; return 0
+    fi
     case "$(nftban_install_recovery_class "${1-}")" in
         REPAIR)
             printf '%s' "$NFTBAN_INSTALL_REPAIR_CMD" ;;
@@ -1260,6 +1264,15 @@ nftban_install_recovery_instruction() {
 }
 export -f nftban_install_recovery_instruction 2>/dev/null || true
 
+# nftban_fw_guide_load: the facts and texts about other firewalls and fail2ban
+# (lib/firewall_conflict_guide.sh). rc 1 = not available: then nothing is claimed about a conflict.
+nftban_fw_guide_load() {
+    declare -F nftban_fw_conflicts >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/firewall_conflict_guide.sh" 2>/dev/null || true
+    declare -F nftban_fw_conflicts >/dev/null 2>&1
+}
+export -f nftban_fw_guide_load 2>/dev/null || true
+
 # nftban_authority_way_out [REASON]: the one way out when NFTBan may not write, so that no screen names two
 # (v1.242, QA3-080). REASON is the one of nftban_firewall_authority: a choice of the administrator has its own
 # way back. For an install or upgrade that did not finish it is the way that the installer recorded, and
@@ -1267,7 +1280,8 @@ export -f nftban_install_recovery_instruction 2>/dev/null || true
 nftban_authority_way_out() {
     case "${1:-}" in
         disabled)         printf 'nftban enable'; return 0 ;;
-        refused)          printf 'resolve the conflict with the other firewall manually, then as root: %s' "$NFTBAN_INSTALL_REPAIR_CMD"; return 0 ;;
+        refused|no-authority-grant) printf 'solve the conflict (see: nftban health conflicts), then as root: nftban enable'; return 0 ;;
+        released)         printf 'this host was given back by a restore or an uninstall; no command resets that record. See /var/log/nftban/installer.log'; return 0 ;;
         emergency-bypass) printf 'reboot without the kernel parameter nftban=disabled'; return 0 ;;
         switch-unusable)  printf 'correct NFTBAN_ENABLED in conf.d/services.conf(.local)'; return 0 ;;
     esac

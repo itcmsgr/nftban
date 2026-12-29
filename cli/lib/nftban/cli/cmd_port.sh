@@ -396,6 +396,14 @@ _nftban_port_refuse_extra() {
     return 0
 }
 
+# rc 0 when the stored choice is off (NFTBAN_ENABLED=false): the way to open the port is then
+# 'nftban enable'; a rebuild would be refused (v1.242).
+_port_nftban_is_off() {
+    declare -F nftban_master_switch_state >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/service_control.sh" >/dev/null 2>&1 || return 1
+    [[ "$(nftban_master_switch_state)" == off* ]]
+}
+
 nftban_cmd_port() {
     # Handle port subcommands
     # Args: $@ = port subcommand and arguments
@@ -706,12 +714,19 @@ nftban_cmd_port() {
                     echo ""
                     echo "⚠ Port saved to config but daemon not running"
                     echo ""
-                    echo "To activate the port, start the daemon:"
-                    echo "  systemctl start nftband"
-                    echo ""
-                    echo "Or reload ports manually after starting daemon:"
-                    echo "  nftban firewall reload"
+                    if _port_nftban_is_off; then
+                        echo "NFTBan is switched off. The port opens when you activate NFTBan: nftban enable"
+                    else
+                        echo "To activate the port, start the daemon:"
+                        echo "  systemctl start nftband"
+                        echo ""
+                        echo "Or reload ports manually after starting daemon:"
+                        echo "  nftban firewall reload"
+                    fi
                 fi
+            elif _port_nftban_is_off; then
+                echo "✓ Port saved. NFTBan is not active; no firewall was changed."
+                echo "The port opens when you activate NFTBan: nftban enable"
             else
                 echo "⚠ Firewall not initialized - port saved but not active yet"
                 echo "Run: nftban firewall rebuild"

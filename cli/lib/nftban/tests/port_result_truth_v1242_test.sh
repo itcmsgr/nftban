@@ -47,13 +47,14 @@ rc=0; nftban_cmd_port "$@" || rc=$?; exit "$rc"
 EOF
 run(){ # <mode> <arguments>: MODE ok | fail (IPv6 not written) | stop | notable | notpl
     local mode="$1"; shift
-    rm -rf "${W:?}/etc" "${W:?}/data"; mkdir -p "$W/etc/ports.d" "$W/etc/access.d" "$W/etc/conf.d/panels/plesk" "$W/data/panels"
+    rm -rf "${W:?}/etc" "${W:?}/data"; mkdir -p "$W/etc/conf.d" "$W/etc/ports.d" "$W/etc/access.d" "$W/etc/conf.d/panels/plesk" "$W/data/panels"
     printf '8080/T/I\n443/T/I\n8443/T/I\n9500/T/IO\n' > "$W/etc/ports.d/90-custom.conf"; echo '9500/T/I' > "$W/etc/ports.d/00-system.conf"
     [[ -z "${LINES_MORE:-}" ]] || printf '%s\n' "$LINES_MORE" >> "$W/etc/ports.d/90-custom.conf"
     [[ -z "${KEEP_MORE:-}" ]] || printf '%s\n' "$KEEP_MORE" >> "$W/etc/ports.d/00-system.conf"
     echo '8080|192.0.2.7|tcp|0' > "$W/etc/access.d/port_allow.conf"
     echo 'NFTBAN_PLESK_TCP_IN="25,8440-8450" # web' > "$W/etc/conf.d/panels/plesk/main.conf"
     printf '# state\nplesk=%s\n' "${PANEL:-enabled}" > "$W/data/panels/enabled.conf"
+    [[ -z "${SWITCH:-}" ]] || echo "NFTBAN_ENABLED=\"$SWITCH\"" > "$W/etc/conf.d/services.conf.local"
     if [[ "$mode" == notpl ]]; then rm -f "$W/tpl/nftables.conf.tpl"; else cp "$R/install/nftables/nftables.conf.tpl" "$W/tpl/"; fi
     RC=0; OUT="$(env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin MODE="$mode" NFTBAN_LIB_DIR="$W/lib" NFTBAN_CONFIG_DIR="$W/etc" NFTBAN_DATA_DIR="$W/data" NFTBAN_STATE_DIR="$W/data" NFTBAN_LOG_DIR="$W/log" bash "$W/run.sh" "$@" 2>&1)" || RC=$?
 }
@@ -78,6 +79,10 @@ echo "== nftband stopped"
 run stop add 8090 tcp in; want "add, stopped" 0 "daemon not running" "$act"
 run stop remove 8080;     want "remove, stopped" 0 "still open in the firewall" "$good"
 run stop block 8080;      want "block, stopped (C)" 1 "is NOT blocked" "$blk"
+echo "== NFTBan is switched off: the way is 'nftban enable', a rebuild would be refused"
+SWITCH=false run notable add 8090 tcp in; want "add, off, no table" 0 "when you activate NFTBan: nftban enable" "firewall rebuild"
+SWITCH=false run stop add 8090 tcp in;    want "add, off, tables loaded" 0 "when you activate NFTBan: nftban enable" "systemctl start nftband"
+SWITCH=true run notable add 8090 tcp in;  want "add, on, no table" 0 "Run: nftban firewall rebuild" "nftban enable"
 echo "== kept"
 run ok remove 443;        want "remove, baseline (A)" 0 "443 is still open in the firewall: tcp in" "$good"
 run ok block 443;         want "block, baseline (A)" 1 "is NOT blocked" "$blk" "$good"

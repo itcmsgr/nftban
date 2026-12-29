@@ -257,16 +257,16 @@ health:
           description: "Show detailed output"
     conflicts:
       mutates: conditional
-      description: "Detect and remove conflicting firewalls"
+      description: "Name the other firewalls and fail2ban that run or start at boot, and say what to do. They are never changed"
       requires_root: true
       options:
         --fix:
           type: bool
-          description: "Remove detected conflicts"
+          description: "Remove empty left-over nftables tables; only when no other firewall and no fail2ban runs or starts at boot"
         --yes:
           type: bool
           alias: "-y"
-          description: "Auto-confirm"
+          description: "No effect (accepted for older scripts)"
     config:
       mutates: false
       description: "Show enabled modules and config status"
@@ -397,7 +397,7 @@ preflight:
 
 enable:
   category: setup_discovery
-  description: "Enable NFTBan services (all, or one target: nftables, suricata, login, timers). Same as 'nftban system enable'"
+  description: "Enable NFTBan services (all, or one target: nftables, suricata, login, timers). 'all' is refused with exit 20 while another firewall or fail2ban runs or starts at boot; nothing is changed. Same as 'nftban system enable'"
   risk: advanced
   audience: [cli]
   capability: service_control

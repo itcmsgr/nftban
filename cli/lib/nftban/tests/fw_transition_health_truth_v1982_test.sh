@@ -121,6 +121,22 @@ fth_reset_transition_health "test: should refuse"; RC=$?
 [[ "$RC" -eq 2 ]] && ok "A- reset REFUSES (rc 2) while a current breach exists" || bad "A- reset rc=$RC (want 2)"
 [[ "$(floor_count)" == "1" ]] && ok "A- counters UNCHANGED on refusal (no masking)" || bad "A- floor_breach_count=$(floor_count) (want 1, unchanged)"
 
+echo "== N. v1.242: installed, not active: absent rules are no alarm =="
+rm -f "$STATE"
+# shellcheck disable=SC2034  # FTH_* are read by the sourced _fth_compute_breaches
+_fth_gather() { FTH_FLOOR_4=N; FTH_FLOOR_6=N; FTH_TABLE_PRESENT=N; FTH_COMMITTED=Y; FTH_EXPECT_TABLE_PRESENT=Y; FTH_EFF_TCPIN="22"; FTH_LIVE_TCPIN_4=""; FTH_LIVE_TCPIN_6=""; FTH_EFF_TCPOUT=""; FTH_EFF_UDPIN=""; FTH_EFF_UDPOUT=""; }
+LOADED=""; SWITCH=off
+_n_nft() { [[ "$*" == "list tables" || ( -n "$LOADED" && "$*" == "list table $LOADED nftban" ) ]]; }
+nftban_master_switch_state() { printf '%s\t\t\n' "$SWITCH"; }
+_old_nft="$FTH_NFT"; FTH_NFT=_n_nft
+n_is() { local r; r="$(fth_eval_health)"; [[ "${r%%|*}" == "$1" ]] && ok "$2" || bad "$2: '$r'"; }
+n_is 0 "N1 switched off, no table: no alarm"
+SWITCH=on;      n_is 3 "N2 switched on, no table: CRITICAL"
+SWITCH=invalid; n_is 3 "N3 the switch is not readable as off: CRITICAL"
+SWITCH=off; LOADED=ip6; n_is 3 "N4 switched off, one family still loaded: CRITICAL"
+LOADED=""; write_state 1; n_is 3 "N5 a recorded harm stays visible"
+FTH_NFT="$_old_nft"; unset -f nftban_master_switch_state
+
 echo "== A. no ban loss / no nft mutation (structural) =="
 # fth_reset_transition_health must touch ONLY the state JSON — never nft/ban sets.
 BODY=$(declare -f fth_reset_transition_health)

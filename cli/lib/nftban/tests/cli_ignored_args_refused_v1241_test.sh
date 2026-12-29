@@ -49,7 +49,7 @@ declare -A SPEC=(
     [metrics]="nftban_cmd_metrics|nftban_metrics_disable _metrics_enable_pro _metrics_enable_remote_user nftban_metrics_check_deps nftban_metrics_install_deps nftban_metrics_start_stack _set_metrics_backend"
     [mail]="nftban_cmd_mail|nftban_mail_send nftban_mail_send_test nftban_mail_test_dryrun"
     [queue]="nftban_cmd_queue|_queue_is_root _queue_as_service_account _queue_dlq_retry_all"
-    [health_analysis]="nftban_health_cmd_conflicts|nftban_detect_all_conflicts nftban_detect_panel nftban_detect_distro nftban_get_panel_conflicts _nftban_health_conflicts_scan _nftban_health_conflicts_verdict_box _nftban_health_conflicts_rc nftban_remove_conflicts nftban_cleanup_ghost_tables nftban_validate_hook_authority"
+    [health_analysis]="nftban_health_cmd_conflicts|nftban_detect_all_conflicts nftban_detect_panel nftban_detect_distro nftban_get_panel_conflicts _nftban_health_conflicts_scan _nftban_health_conflicts_verdict_box _nftban_health_conflicts_rc nftban_fw_guide_load nftban_fw_conflict_guide nftban_cleanup_ghost_tables nftban_validate_hook_authority"
     [port]="nftban_cmd_port|nftban_port_allow_drop_entry"
     [trust]="nftban_cmd_trust|"
     [ddos]="nftban_cmd_ddos|_nftban_ddos_mode"
@@ -178,7 +178,7 @@ echo "health conflicts"
 refused --dry-run "nftban health conflicts --fix" health_analysis --fix --dry-run
 refused --dry-run "nftban health conflicts --fix" health_analysis --fix --yes --dry-run
 refused ufw       "nftban health conflicts --fix" health_analysis --fix ufw
-reaches "nftban_remove_conflicts --yes" health_analysis --fix --yes --json
+reaches "_nftban_health_conflicts_scan" health_analysis --fix --yes --json
 echo "port allow remove"
 refused --dry-run "nftban port allow remove <port> from <ip>" port allow remove 443 from 192.0.2.7 --dry-run
 refused 192.0.2.8 "nftban port allow remove <port> from <ip>" port allow remove 443 from 192.0.2.7 192.0.2.8

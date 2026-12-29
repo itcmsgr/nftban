@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-23"
-# meta:description="v1.241 row 1208: nftban enable disabled ufw, then refused because of the remaining iptables rules, and left the host without a firewall while it said that nothing was changed. Runs the real nftban_enable_all of service_control.sh from a private copy with the root gate opened; ufw, systemctl, nft and the installer are stubs with state in a temp dir. F: conflict, unknown and no verdict start ufw, firewalld or iptables again and do not say that nothing was changed; a firewall that does not start is named, never called restored; without another firewall the text stays; a declined question changes nothing; an install that was refused authority stops enable before anything changes. A: the advice for an unconfirmed activation prints one start command for each disabled firewall. No unit, firewall or network is touched."
+# meta:description="v1.241 row 1208: nftban enable disabled ufw, then refused because of the remaining iptables rules, and left the host without a firewall while it said that nothing was changed. Runs the real nftban_enable_all of service_control.sh from a private copy with the root gate opened; ufw, systemctl, nft and the installer are stubs with state in a temp dir. F: conflict, unknown and no verdict start ufw, firewalld or iptables again and do not say that nothing was changed; a firewall that does not start is named, never called restored; without another firewall the text stays; a declined question changes nothing; an unfinished installation stops enable before anything changes (a refused one: enable_after_conflict_v1242_test). A: the advice for an unconfirmed activation prints one start command for each disabled firewall. No unit, firewall or network is touched."
 # meta:input="cli/lib/nftban/lib/service_control.sh (repo, read-only)"
 # meta:output="Pass/fail assertions on stdout; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,sed,jq,mktemp,cp"
@@ -40,6 +40,13 @@ command -v jq >/dev/null || { echo "NOT_EXECUTED: jq missing" >&2; exit 2; }
 T=$(mktemp -d) || exit 2; trap 'rm -rf -- "$T"' EXIT
 cp -r "$SRC" "$T/lib"; mkdir -p "$T/bin" "$T/etc" "$T/data" "$T/st"
 sed -i -E 's/\[\[ \$EUID -ne 0 \]\]/[[ 1 -eq 0 ]]/' "$T/lib/lib/service_control.sh"
+# No other firewall: a stub with the contract of the conflict library.
+cat > "$T/lib/lib/firewall_conflict_guide.sh" <<'EOF'
+nftban_fw_conflicts() { :; }
+nftban_fw_conflict_names() { :; }
+nftban_fw_conflict_backup() { :; }
+nftban_fw_conflict_guide() { :; }
+EOF
 # st/<name> exists = that firewall is active; st/broken = nothing starts again
 cat > "$T/bin/ufw" <<'EOF'
 #!/bin/bash
@@ -96,15 +103,12 @@ says() { [[ "$OUT" == *"$1"* ]]; }
 
 echo "=== F. enable refuses beside rules of another authority ==="
 for v in conflict unknown ""; do
-    run "$v" n
-    if [[ $RC -eq 1 ]] && says "Nothing was changed" && ! says "Starting the previous"; then ok "F1 verdict '${v:-none}': refused, nothing changed"; else no "F1 verdict '${v:-none}'"; fi
+    run "$v" n; want=1; [[ "$v" != conflict ]] || want=20
+    if [[ $RC -eq $want ]] && says "Nothing was changed" && ! says "Starting the previous"; then ok "F1 verdict '${v:-none}': refused with $want, nothing changed"; else no "F1 verdict '${v:-none}'"; fi
 done
 
-printf 'INSTALL_STATE=FAILED_AUTHORITY_ABORT\nAUTHORITY=ABORT\n' > "$T/data/install_state"
-run "" y; rm -f "$T/data/install_state"
-if [[ $RC -eq 1 ]] && says "/usr/lib/nftban/bin/nftban-installer --repair" && ! says "TAKEOVER" && says "Nothing was changed" && ! says "Disabling" && ! says "Restoring"; then ok "F7 the install was refused authority: enable stops first and names the commands"; else no "F7 refused install"; fi
-
-for s in "COMMITTED ABORT" "FAILED_REBUILD FRESH" "SWITCH_COMPLETE FRESH"; do
+# v1.242: a refused installation needs only 'nftban enable' (enable_after_conflict_v1242_test.sh).
+for s in "FAILED_REBUILD FRESH" "SWITCH_COMPLETE FRESH"; do
     printf 'INSTALL_STATE=%s\nAUTHORITY=%s\n' ${s% *} "${s#* }" > "$T/data/install_state"
     run "" y
     if [[ $RC -eq 1 ]] && says "nftban-installer --repair" && ! says "Disabling"; then ok "F8 $s: enable stops first and names the commands"; else no "F8 $s"; fi

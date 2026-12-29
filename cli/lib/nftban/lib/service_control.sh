@@ -287,20 +287,44 @@ nftban_new_bans_refused() {
     printf '%s' "$r"
 }
 
+# _nftban_authority_if_on: the authority as if the stored choice were on: enable switches it on.
+_nftban_authority_if_on() {
+    ( nftban_master_switch_state() { printf 'on\t\n'; }; nftban_firewall_authority ) || true
+}
+
 # nftban_activation_steps: prints the command(s) that activate NFTBan from the recorded state, one
 # per line; rc 1 when 'nftban enable' cannot work yet, because the firewall rebuild it needs is refused
 # in this state (v1.241: enable disabled the other firewall, failed, and named no way out).
-# The authority is asked as if the stored choice were on: enable switches it on.
+# v1.242 (owner 2026-12-29): an installation that was refused beside another firewall needs only
+# 'nftban enable', which has the authority recorded again. After a restore or an uninstall no command
+# is known to be right, so none is printed (rc 1).
 nftban_activation_steps() {
-    local ins=/usr/lib/nftban/bin/nftban-installer auth cmd
-    auth="$(nftban_master_switch_state() { printf 'on\t\n'; }; nftban_firewall_authority)" || true
-    case "$auth" in
-        "DENIED refused "*|"DENIED no-authority-grant "*|"DENIED needs-repair "*|"DENIED transaction-interrupted "*) cmd="$ins --repair" ;;
+    local ins=/usr/lib/nftban/bin/nftban-installer cmd
+    case "$(_nftban_authority_if_on)" in
+        "DENIED needs-repair "*|"DENIED transaction-interrupted "*) cmd="$ins --repair" ;;
+        "DENIED released "*) return 1 ;;
         *) echo "nftban enable"; return 0 ;;
     esac
     echo "$cmd"
     nftban_master_switch_on || echo "nftban enable"
     return 1
+}
+
+# nftban_released_text <detail>: what a RESTORE_* or UNINSTALL_* record means. The record is not reset.
+nftban_released_text() {
+    case "$1" in
+        INSTALL_STATE=UNINSTALL_*) echo "  An uninstall of NFTBan was started or finished on this host ($1)." ;;
+        "INSTALL_STATE=RESTORE_REFUSED "*|"INSTALL_STATE=RESTORE_INTENT_REQUIRED "*|"INSTALL_STATE=RESTORE_FAILED_EXECUTION "*)
+            # Verified on v1.241.1 and v1.242: --repair ends COMMITTED; with NFTBan switched off it
+            # says so, and 'nftban enable' is then the last step.
+            echo "  A firewall restore was asked for on this host and did not run to its end ($1)."
+            echo "  To let NFTBan manage the firewall again, from a root shell: /usr/lib/nftban/bin/nftban-installer --repair"
+            nftban_master_switch_on || echo "  NFTBan is switched off, so after it: nftban enable"
+            return 0 ;;
+        *)  echo "  A firewall restore was started or finished on this host, and NFTBan gave up the firewall ($1)."
+            echo "  No command is verified that brings NFTBan back from this state." ;;
+    esac
+    echo "  'nftban enable' does not reset this record. What was done: /var/log/nftban/installer.log"
 }
 
 # nftban_refuse_without_authority <action>: rc 0 when authority is granted; otherwise rc 1
@@ -319,7 +343,11 @@ nftban_refuse_without_authority() {
             echo "  Fix NFTBAN_ENABLED in conf.d/services.conf(.local) first; nothing is changed until then." >&2 ;;
         refused)
             echo "  The installation was REFUSED firewall authority (another firewall was active)." >&2
-            echo "  NFTBan does not change another firewall. Please resolve the conflict manually, then as root: /usr/lib/nftban/bin/nftban-installer --repair" >&2 ;;
+            echo "  NFTBan does not change another firewall. See: nftban health conflicts. After you solved the conflict, as root: nftban enable" >&2 ;;
+        no-authority-grant)
+            echo "  This installation has no permission to manage the firewall yet. See: nftban health conflicts. Then, as root: nftban enable" >&2 ;;
+        released)
+            nftban_released_text "$detail" >&2 ;;
         transaction-interrupted|needs-repair)
             echo "  The last install/upgrade did not complete. Rules already in the kernel are kept; NFTBan makes" >&2
             echo "  no further changes until it is finished:" >&2
@@ -464,20 +492,72 @@ _nftban_restore_firewalls() {
     return "$rc"
 }
 
-# _nftban_enable_refuse_beside_firewall: v1.242 (owner 2026-12-28): NFTBan never stops, disables or
-# changes another firewall. rc 1 with a backup and the message when one is active or starts at boot
-# (the check of the package scripts). _nftban_enable_refuse_foreign_rules: the same when loaded iptables
-# rules belong to another authority. Both are called before enable changes anything.
+# _nftban_enable_refuse_beside_firewall: v1.242 (owner 2026-12-29): NFTBan never stops, disables,
+# masks or changes another firewall or fail2ban. rc 20 with the backup and the full guidance when one
+# runs or starts at boot; rc 1 when that could not be checked; rc 0 when there is none.
+# _nftban_enable_refuse_foreign_rules: the same when loaded iptables rules belong to another
+# authority. Both are called before enable changes anything.
 _nftban_enable_refuse_beside_firewall() {
-    if ! declare -F nftban_exclusive_firewall_preflight >/dev/null 2>&1; then
+    local found bk
+    if ! declare -F nftban_fw_conflicts >/dev/null 2>&1; then
         # shellcheck source=/dev/null
-        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_immutable_owned.sh" 2>/dev/null || true
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/firewall_conflict_guide.sh" 2>/dev/null || true
     fi
-    if ! declare -F nftban_exclusive_firewall_preflight >/dev/null 2>&1; then
-        echo "REFUSED: nftban enable: the check for other firewalls could not be loaded; nothing was changed." >&2
+    if ! declare -F nftban_fw_conflicts >/dev/null 2>&1 || ! found="$(nftban_fw_conflicts)"; then
+        echo "REFUSED: nftban enable: the check for other firewalls could not be run; nothing was changed." >&2
         return 1
     fi
-    nftban_exclusive_firewall_preflight Activation
+    [[ -n "$found" ]] || return 0
+    bk="$(mktemp "${NFTBAN_DATA_DIR:-/var/lib/nftban}/.conflict-guide.XXXXXX" 2>/dev/null)" || bk=""
+    if [[ -n "$bk" ]]; then nftban_fw_conflict_backup > "$bk" || true; fi
+    # The path is given only when the lines of the backup could be kept.
+    nftban_fw_conflict_guide enable ${bk:+"$bk"} >&2 || {
+        echo "REFUSED: nftban enable: another firewall or fail2ban runs or starts at boot: $(nftban_fw_conflict_names)" >&2
+        echo "  Nothing was changed. See: nftban health conflicts" >&2
+    }
+    [[ -z "$bk" ]] || rm -f -- "$bk"
+    return 20
+}
+
+# _nftban_enable_keep_choice / _nftban_enable_choice_back: the file with the stored choice as it was
+# before 'nftban enable', put back byte for byte when nothing was activated (v1.242: a failed enable
+# left NFTBAN_ENABLED=false on a host that was on, and the next boot loaded no rules).
+_nftban_enable_keep_choice() {
+    _NFTBAN_EN_CHOICE=""
+    [[ ! -e "$NFTBAN_SERVICES_LOCAL" ]] || _NFTBAN_EN_CHOICE="$(cat -- "$NFTBAN_SERVICES_LOCAL" && echo x)"
+}
+_nftban_enable_choice_back() {
+    if [[ -z "$_NFTBAN_EN_CHOICE" ]]; then rm -f -- "$NFTBAN_SERVICES_LOCAL"
+    else printf '%s' "${_NFTBAN_EN_CHOICE%x}" > "$NFTBAN_SERVICES_LOCAL"; fi && return 0
+    echo "  ❌ NFTBAN_ENABLED could not be put back in $NFTBAN_SERVICES_LOCAL" >&2
+    return 1
+}
+
+# _nftban_enable_renew_authority: an installation that was refused beside another firewall has
+# AUTHORITY=ABORT in its record, and every rebuild is refused. The installer is the only writer of that
+# record, so it looks again and records what is true now. NFTBan is switched off for that step: the
+# installer then loads no rule and starts no service, and the activation stays the one below, with its
+# confirmation. rc 1: not possible; the switch is as before.
+_nftban_enable_renew_authority() {
+    local ins="${NFTBAN_INSTALLER_BIN:-/usr/lib/nftban/bin/nftban-installer}" auth rc=0
+    local -a how=(--mode=install)
+    auth="$(_nftban_authority_if_on)"
+    case "$auth" in "DENIED refused "*|"DENIED no-authority-grant "*) ;; *) return 0 ;; esac
+    echo "This installation has no permission to manage the firewall yet. No other firewall is active now."
+    echo "Recording the permission..."
+    if nftban_master_switch_on; then _nftban_set_config NFTBAN_ENABLED false; fi
+    # The word for the update history: which package system installed NFTBan.
+    if dpkg-query -W nftban-core >/dev/null 2>&1; then how+=(--deb); elif rpm -q nftban-core >/dev/null 2>&1; then how+=(--rpm); fi
+    "$ins" "${how[@]}" >/dev/null 2>&1 || rc=$?
+    auth="$(_nftban_authority_if_on)"
+    if [[ $rc -eq 0 && "$auth" == GRANTED\ * ]]; then
+        echo "  ✅ Recorded (${auth#GRANTED * })"
+        return 0
+    fi
+    _nftban_enable_choice_back || true
+    echo "REFUSED: nftban enable: the installer did not record the permission (exit $rc; $auth). NFTBan was not activated." >&2
+    echo "  See: /var/log/nftban/installer.log" >&2
+    return 1
 }
 _nftban_enable_refuse_foreign_rules() {
     # v1.241 C2 (owner GO 2026-12-16): iptables RULES, classified by extfw.Detect (the installer's
@@ -501,7 +581,7 @@ _nftban_enable_refuse_foreign_rules() {
             echo "[!] CONFLICT: iptables rules of another firewall authority are loaded${_dx_tables:+: $_dx_tables}"
             echo "    NFTBan is not activated beside them. Nothing was changed."
             echo "    Review: nftban health conflicts   (then remove those rules yourself)"
-            return 1
+            return 20
             ;;
         unknown)
             echo ""
@@ -554,6 +634,8 @@ nftban_rules_boot_loader() {
 # Enable all NFTBan services — SINGLE SOURCE OF TRUTH (v1.22.0)
 # Implements Minimum Safe State: either PROTECTED or explicit FAIL.
 # No partial success. No false "ACTIVE" state.
+# Exit: 0 activated (pending until 'nftban firewall confirm'), 20 another firewall or fail2ban is in
+# conflict (the code of 'nftban firewall validate' for it), 1 anything else.
 # Usage: nftban_enable_all
 # v1.242: on a host with bridges (Docker, VMs) 'nftban enable' names what the forward policy drops,
 # in the time in which the administrator can still let the change roll back. Read-only.
@@ -587,16 +669,22 @@ nftban_enable_all() {
         echo "  Fix it, then retry. Emergency (this boot only): kernel parameter nftban=disabled." >&2
         return 1
     fi
-    _nftban_enable_refuse_beside_firewall || return 1
-    # v1.241: the rebuild below is refused in this state, so nothing is started.
     local _en_steps _en_prev_fw=""
+    _nftban_enable_refuse_beside_firewall || return $?
+    # v1.241: the rebuild below is refused in this state, so nothing is started.
     if ! _en_steps="$(nftban_activation_steps)"; then
-        echo "REFUSED: nftban enable: the installation was not finished (another firewall was active, or a step failed). Nothing was changed." >&2
+        if [[ -z "$_en_steps" ]]; then
+            _en_steps="$(_nftban_authority_if_on)"
+            echo "REFUSED: nftban enable: NFTBan does not manage the firewall of this host any more. Nothing was changed." >&2
+            nftban_released_text "${_en_steps#DENIED released }" >&2
+            return 1
+        fi
+        echo "REFUSED: nftban enable: the last installation or update was not finished. Nothing was changed." >&2
         echo "  To activate NFTBan, run from a root shell:" >&2
         printf '%s\n' "$_en_steps" | sed 's/^/    /' >&2
         return 1
     fi
-    _nftban_enable_refuse_foreign_rules || return 1
+    _nftban_enable_refuse_foreign_rules || return $?
     # v1.235 D10: a FAILED commit-confirm rollback keeps the kernel state for recovery.
     # While the stored choice is ON, enable refuses (retry or abandon the rollback first).
     # After the operator recovered with `disable all --flush-rules` (stored choice OFF),
@@ -673,6 +761,15 @@ nftban_enable_all() {
         _pre_en[$_pre_u]=$(systemctl is-enabled "$_pre_u" 2>/dev/null) || true
         systemctl is-active --quiet "$_pre_u" 2>/dev/null && _pre_act[$_pre_u]=1
     done
+    if ! _nftban_enable_keep_choice; then
+        echo "REFUSED: nftban enable: $NFTBAN_SERVICES_LOCAL cannot be read; nothing was changed." >&2
+        return 1
+    fi
+    _nftban_enable_renew_authority || return 1
+    # Once more, immediately before the activation: the steps above take time.
+    local _en_rc=0
+    _nftban_enable_refuse_beside_firewall || _en_rc=$?
+    if [[ $_en_rc -ne 0 ]]; then _nftban_enable_choice_back || true; return "$_en_rc"; fi
     # v1.241 C3: with no NFTBan table loaded, the running state is "no NFTBan rules" produced by
     # the configuration as it is NOW (stored choice off). Record that as the applied baseline
     # before this run changes anything, so the commit-confirm activation below can roll back to
@@ -682,7 +779,8 @@ nftban_enable_all() {
         if ! { declare -F cc_record_applied_baseline >/dev/null 2>&1 \
                || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/commit_confirm.sh" 2>/dev/null; } \
            || ! cc_record_applied_baseline /dev/null; then
-            echo "REFUSED: nftban enable: the pre-activation state could not be recorded for commit-confirm; nothing was changed." >&2
+            _nftban_enable_choice_back || true
+            echo "REFUSED: nftban enable: the pre-activation state could not be recorded for commit-confirm; NFTBan was not activated." >&2
             return 1
         fi
     fi
@@ -888,12 +986,12 @@ nftban_enable_all() {
                 fi
                 # ROLLBACK: Restore previous firewall if we disabled one
                 _nftban_restore_firewalls || true
-                # v1.235: a failed enable leaves NFTBan in its previous (disabled) state.
+                # v1.235: a failed enable leaves NFTBan in its previous state (v1.242: also when that was on).
                 # v1.241 C4 (row 1287): exactly the recorded state: each core unit back to its
                 # enablement and activity before this run, and when no NFTBan table was loaded
                 # before, none is left (foreign tables are never touched).
-                _nftban_set_config "NFTBAN_ENABLED" "false"
                 local _undo_rc=0
+                _nftban_enable_choice_back || _undo_rc=1
                 for _pre_u in nftband.socket "${!_pre_en[@]}"; do
                     [[ -n "${_pre_act[$_pre_u]:-}" ]] || systemctl stop "$_pre_u" >/dev/null 2>&1 || true
                 done
@@ -913,7 +1011,7 @@ nftban_enable_all() {
                     fi
                 fi
                 if [[ $_undo_rc -eq 0 ]]; then
-                    echo "  ❌ Activation failed — previous state restored (switch off, units as before, no partial NFTBan tables)" >&2
+                    echo "  ❌ Activation failed — previous state restored (NFTBAN_ENABLED and units as before, no partial NFTBan tables)" >&2
                 else
                     echo "  ❌ Activation failed — previous state NOT fully restored (see above)" >&2
                 fi
@@ -1157,6 +1255,11 @@ nftban_enable_all() {
     if [[ $geoip_present -eq 0 && "$_geo_sw" == "on" ]]; then
         validation_failures+=("GeoIP database: missing (DEGRADED)")
     fi
+
+    # Check 7: another firewall or fail2ban that started in the meantime.
+    local _en_fw
+    _en_fw="$(nftban_fw_conflict_names)" || _en_fw=""
+    [[ -z "$_en_fw" ]] || validation_failures+=("firewall conflict: $_en_fw (details: nftban health conflicts)")
 
     # v1.241 C3: the activation stays pending until the admin confirms it.
     if [[ -n "$_en_apply" ]]; then
